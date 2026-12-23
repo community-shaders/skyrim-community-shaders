@@ -14,6 +14,7 @@
 
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "RenderGraph/Native/Native.h"
 #include "Utils/NativeHooks.h"
 #include "Utils/Switches.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
@@ -21,6 +22,7 @@
 #include <intrin.h>
 
 #include <atomic>
+#include <cstdint>
 #include <string>
 
 namespace DCLF::Features::MenuViews
@@ -43,8 +45,9 @@ namespace DCLF::Features::MenuViews
 
 		/**
 		 * @brief LocalMapRenderer::Render (SE 16094, AE 16335): the local map's land, objects and fog of war. CS draws it from the scene
-		 * (Scenes::Native::RenderLocalMap), and the engine's function is not entered. Another plugin calls it from the game thread for a
-		 * minimap of its own. Only the render owner can draw it, so that call draws nothing.
+		 * (Scenes::Native::RenderLocalMap), and the engine's function is not entered. The map menu's call comes from the UI stage, which
+		 * draws the map at once. Another plugin calls it for a minimap of its own, most from the game thread in a menu's PreDisplay. In
+		 * native mode such a call copies the scene now, and the render thread draws the copy (RequestLocalMap).
 		 */
 		struct LocalMapRender
 		{
@@ -52,12 +55,20 @@ namespace DCLF::Features::MenuViews
 			{
 				const void* const caller = _ReturnAddress();
 				NativeHooks::Fired<LocalMapRender>();
-				if (!::FrameAnchors::IsRenderOwner()) {
-					RenderGraph::Engine::Tripwire::PluginGaps::Note(caller, "LocalMapRenderer", "Render", "off the thread that draws the frame, so no map is drawn");
+				// The render owner's call in DrawInterface runs while the game thread waits, so it may read the scene too.
+				const bool owner = ::FrameAnchors::IsRenderOwner();
+				const bool native = RenderGraph::Engine::Native::Active();
+				if (native && (owner || ::FrameAnchors::IsMainThread()) && !(owner && RenderGraph::Engine::Scaleform::InMapPreDisplay())) {
+					Scenes::Native::RequestLocalMap(a_renderer);
+					return;
+				}
+				if (!owner) {
+					RenderGraph::Engine::Tripwire::PluginGaps::Note(caller, "LocalMapRenderer", "Render",
+						native ? "on a thread that may not read the scene, so no map is drawn" : "off the thread that draws the frame, so no map is drawn");
 					// A plugin may also reach it through an engine function, and then the caller is the game's code.
 					static std::atomic_flag s_logged;
 					if (RenderGraph::Engine::Tripwire::IsGameCode(caller) && !s_logged.test_and_set())
-						logger::warn("[DCLF] local map: the game's own code asked for it off the thread that draws the frame ({}); nothing is drawn",
+						logger::warn("[DCLF] local map: the game's own code asked for it on a thread that cannot draw it ({}); nothing is drawn",
 							RenderGraph::Engine::Tripwire::DescribeCaller(caller));
 					return;
 				}
@@ -87,6 +98,7 @@ namespace DCLF::Features::MenuViews
 			// The frame may render on CS's render thread, so the game half copies the scene graph and the effect data into the frame
 			// ticket (TicketPart::Membranes).
 			Scenes::Native::RegisterMembranesCapture();
+			Scenes::Native::RegisterLocalMapRequests();
 			a_context.RegisterPass(kFirstPersonMembranes);
 			a_context.RegisterViewWork({ .view = FirstPerson::gView, .point = Api::ViewPoint::EpochBefore, .run = &Scenes::Native::RenderFirstPersonMembranes });
 			a_context.RegisterViewWork({ .view = FirstPerson::gView, .point = Api::ViewPoint::EpochCommit, .run = &Scenes::SceneDraws::CommitFirstPerson });
@@ -99,7 +111,10 @@ namespace DCLF::Features::MenuViews
 	{
 		std::string Status()
 		{
-			return std::string("menu scenes: ") + Scenes::SceneDraws::Status();
+			const auto maps = Scenes::Native::PluginLocalMapCosts();
+			const auto each = [&](std::uint64_t a_sum) { return maps.drawn ? a_sum / maps.drawn : 0; };
+			return fmt::format("menu scenes: {}; plugins' local maps: {} asked for, {} drawn, {} us on the game thread and {} us on the render thread each",
+				Scenes::SceneDraws::Status(), maps.asked, maps.drawn, each(maps.gameUs), each(maps.renderUs));
 		}
 	}
 
