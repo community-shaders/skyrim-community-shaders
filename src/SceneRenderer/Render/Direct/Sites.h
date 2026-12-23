@@ -121,10 +121,10 @@ namespace SceneRenderer::Direct
 
 	/**
 	 * @brief Render thread, at deferred range a_range's engine batch (0 the water mask, 1 the surface). Takes the colour commit's water
-	 * site for it, drawing target set a_variant, for the water family's anchor pass. Null without one: no colour commit this frame, no
-	 * water member, or a GPU-driven frame. It stays valid until the frame's slot retires.
+	 * site for it, drawing target set a_variant with the range's alternate programs or not, for the water family's anchor pass. Null
+	 * without one: no colour commit this frame, no water member, or a GPU-driven frame. It stays valid until the frame's slot retires.
 	 */
-	void* TakeWaterRun(std::uint32_t a_range, std::uint32_t a_variant);
+	void* TakeWaterRun(std::uint32_t a_range, std::uint32_t a_variant, bool a_alternate);
 
 	/**
 	 * @brief The thread recording the anchor pass. Records a_run's water draws into a_list, in a rendering of a_colours (the run's target

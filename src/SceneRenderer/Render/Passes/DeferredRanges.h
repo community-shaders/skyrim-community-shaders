@@ -30,15 +30,15 @@ namespace SceneRenderer::Draws
 	/**
 	 * @brief Render thread, inside a_epoch's trigger scope. Submits a_epoch, an epoch sharing main.colour's shape whose passes draw
 	 * deferred ranges, at most once a frame and only after this frame's colour epoch. Skipped, boundary included, while no deferred
-	 * range has a bucket, and always for a dormant epoch. Each range draws the target set its variant picks now. Returns whether it
+	 * range has a bucket, and always for a dormant epoch. Each range draws the target set and the programs it picks now. Returns whether it
 	 * was submitted.
 	 */
 	bool SubmitDeferredEpoch(std::uint32_t a_epoch, std::uint32_t a_range);
 
 	/**
 	 * @brief Render thread, at a deferred range's engine batch in a CPU-driven frame. The colour commit's CPU-culled draws of range
-	 * a_range, drawn into the target set a_variant picks now (Direct::RecordWaterDraws), or null: not a CPU-driven graph, the range is not
-	 * registered, or the commit opened none.
+	 * a_range, drawn into the target set a_variant picks now with the programs the range picks now (Direct::RecordWaterDraws), or null:
+	 * not a CPU-driven graph, the range is not registered, or the commit opened none.
 	 */
 	void* TakeCpuRange(std::uint32_t a_range, std::uint32_t& a_variant);
 
@@ -48,7 +48,8 @@ namespace SceneRenderer::Draws
 	/**
 	 * @brief Render thread, at a deferred range's engine batch in a GPU-driven frame whose CS stage draws the range
 	 * (RenderGraph::Frame::Recipes::WaterInDeferredStage). The colour commit's draws of range a_range, into the target set a_variant
-	 * picks now, or null: a CPU-driven frame, the range is not registered, no colour commit this frame, or no bucket of the range.
+	 * picks now with the programs the range picks now, or null: a CPU-driven frame, the range is not registered, no colour commit this
+	 * frame, or no bucket of the range.
 	 * a_owners gets what the drawing pass's run holds until its execution retires; the range itself must be held as long.
 	 */
 	std::shared_ptr<const GpuRange> TakeGpuRange(std::uint32_t a_range, std::uint32_t& a_variant, std::shared_ptr<const void>& a_owners);

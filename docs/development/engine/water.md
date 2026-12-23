@@ -94,6 +94,13 @@ CS draws the water in both graph modes; the engine's two water batches never run
   mesh, and any water the scene path refuses) are computed in `WaterNative.cpp` from the frame ticket's water shapes
   (`TicketPart::WaterScene`), GetRenderPasses' port and the water port's constants (`Features/Water/Port`). A batch that cannot be
   computed is not drawn and logs why once (`[DCLF] water: a batch is not drawn`).
+- **What changes by frame.** DCLF classifies a water shape once and keeps its key, so GetRenderPasses' frame inputs reach the draw
+  another way (`Port/WaterPasses.h`, `FrameDescriptors`; `WaterPassesTests.cpp` in `tests/DrawcallLimitFixCPU` toggles every one).
+  With the camera under water the surface range draws the key's second pipeline, technique 8 of the same shape, which is built with
+  the first. The Interior bit comes from the frame row. The water type's stencil bit is a frame value too: `TESWaterSystem::Update`
+  clears `water+0x8c` and hands the bits out again in every update, to the waters in view with a displacement. DCLF's mask therefore
+  leaves the stencil alone, and while a wading mask is in view the batch draws the plain mask again over DCLF's water of the same bit
+  (a stamp: depth test only) to write it, before the wading passes that test it.
 - **The pass** (`WaterDraws.cpp`). Each view has a client (`cs.water.mask`, `cs.water.surface`) at the EngineDraws anchor whose pass draws
   the run's draws in the engine's order, one RasterProgram draw each, with `Water.hlsl` built for ORG: the defines are ShaderCache's for
   the vertex descriptor (the pixel stage reads Wading at run time), and `DrawDesc::stencilReference` sets the draw's reference. Targets:

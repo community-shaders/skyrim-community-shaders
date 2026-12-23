@@ -1,9 +1,13 @@
 #pragma once
 
 // Water drawn by DCLF: the Water program family and its two deferred
-// ranges, the mask (the Stencil technique) and the surface (techniques 0, 9 and 11). Water.hlsl's DCLF_BINDLESS path draws both.
+// ranges, the mask (the Stencil technique) and the surface (techniques 0, 9 and 11, and 8 while the camera
+// is under water). Water.hlsl's DCLF_BINDLESS path draws both.
 // - The family's keys come from the water port (Features/Water/Scene). Each key gets one plain pipeline per range, with the engine's
-//   blend, depth and stencil state (DrawPipelines' TryRequestDeferred and BuildDeferred).
+//   blend, depth and stencil state (DrawPipelines' TryRequestDeferred and BuildDeferred). The surface range has a second one, the
+//   underwater technique's, which the frames with the camera under water draw. Both are built before the key is drawn at all.
+// - DCLF's mask never writes a water type's stencil bit. The engine hands the bits out again in every water update, to the waters with
+//   a wading displacement in view, so they are values of the frame. WaterNative.cpp's stamps write them.
 // - A key DCLF cannot draw in both ranges fails its build, so its objects stay the water batches' (WaterBatches.cpp).
 // - The ranges are culled in the colour segment. The deferred+water stage's water passes draw them (WaterDraws.cpp), or with
 //   CS_DCLF_WATER_STAGE=0 the water.mask and water.surface epochs (WaterEpochs.cpp), triggered at the main pass's two water batches.
@@ -39,11 +43,6 @@ namespace DCLF::Features::Water::Indirect
 	inline constexpr std::array<std::uint32_t, 7> kFrameTextureRegisters{ kRefractionRegister, kDisplacementRegister, kDepthRegister, kFlowMapRegister, kSsrRegister,
 		kSsrRawRegister, kGlobalCubeRegister };
 
-	/**
-	 * @brief The mask's stencil mode for water-type bit 1 << index is kMaskStencilModeBase + index (SetupGeometry's modes 2-9 write the
-	 * bit). Unverified: the pipelines check the engine's state's write mask against the bit, so a wrong base keeps water native.
-	 */
-	inline constexpr std::uint8_t kMaskStencilModeBase = 2;
 	/**
 	 * @brief The depth modes. The engine's mask tests and writes depth (3) and its surface tests it (1). The SSR ray march between
 	 * them reads that depth as each water pixel's start, so the mask writes it here too. DCLF's mask and surface pipelines land one

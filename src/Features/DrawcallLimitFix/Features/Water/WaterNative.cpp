@@ -22,6 +22,7 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
+#include "Snapshot/Retire.h"
 
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
@@ -168,8 +169,11 @@ namespace DCLF::Features::Water::Native
 				write = a_passEnum - 0x5C00006Bu < 6 ? 9u : 1u;
 			}
 
-			/** @brief SetupGeometry's depth and stencil for a pass of a property with water-type bit a_bit. */
-			void Geometry(std::uint32_t a_passEnum, std::uint32_t a_descriptor, std::uint32_t a_bit)
+			/**
+			 * @brief SetupGeometry's depth and stencil for a pass of a property with water-type bit a_bit. A stamp is the mask of water
+			 * whose mask DCLF drew already: it tests the depth and leaves it.
+			 */
+			void Geometry(std::uint32_t a_passEnum, std::uint32_t a_descriptor, std::uint32_t a_bit, bool a_stamp)
 			{
 				const std::uint32_t technique = Port::TechniqueOf(a_descriptor);
 				// Bit 1 is index 0; anything that is not one bit up to 0x80 takes the stencil off.
@@ -185,7 +189,7 @@ namespace DCLF::Features::Water::Native
 				} else if (!(a_descriptor & Port::Flag::kWading)) {
 					if (technique == Port::kTechniqueStencil) {
 						// The mask writes the water type's bit: modes 2-9 for bits 1-0x80, the bit as reference.
-						depth = 3;
+						depth = a_stamp ? 1 : 3;
 						if (index <= 7) {
 							stencil = 2 + index;
 							stencilRef = a_bit;
@@ -389,10 +393,10 @@ namespace DCLF::Features::Water::Native
 
 		/**
 		 * @brief One pass's draw, as SetupTechnique, SetupMaterial, SetupGeometry and CS's hooks on them would make it, from a_object.
-		 * Of a_pass only the shader, the pass enum and its scene lights are read.
+		 * Of a_pass only the shader, the pass enum and its scene lights are read. a_stamp: Modes::Geometry's.
 		 */
-		bool BuildPass(const Frame& a_frame, RE::BSRenderPass* a_pass, const PassObject& a_object, Modes& a_modes, Draw& a_draw, Family::Owners& a_owners,
-			std::string& a_why)
+		bool BuildPass(const Frame& a_frame, RE::BSRenderPass* a_pass, const PassObject& a_object, bool a_stamp, Modes& a_modes, Draw& a_draw,
+			Family::Owners& a_owners, std::string& a_why)
 		{
 			if (!a_object.water) {
 				a_why = "a pass that is not a BSWaterShaderProperty's";
@@ -419,7 +423,7 @@ namespace DCLF::Features::Water::Native
 			}
 
 			a_modes.Technique(a_pass->passEnum, descriptor, a_frame.start.blend);
-			a_modes.Geometry(a_pass->passEnum, descriptor, a_object.object.stencilBit);
+			a_modes.Geometry(a_pass->passEnum, descriptor, a_object.object.stencilBit, a_stamp);
 			auto* depthStencil = Pipeline::EngineDepthStencilState(a_modes.depth, a_modes.stencil);
 			auto* blend = Pipeline::EngineBlendState(a_modes.blend, a_modes.alphaToCoverage, a_modes.write, a_modes.blendExtra);
 			auto* raster = Pipeline::EngineRasterState(a_modes.fill, a_modes.cull, a_modes.depthBias, a_modes.scissor);
@@ -562,6 +566,17 @@ namespace DCLF::Features::Water::Native
 		};
 
 		/**
+		 * @brief The ticket's part: the shapes, and a reference on each texture their material bytes name. The engine replaces a water
+		 * material's textures in place, so without it one could be freed while a render of the ticket reads it. The ticket lets the
+		 * part go on the game thread, through the frame lane.
+		 */
+		struct ScenePart
+		{
+			std::shared_ptr<SceneShapes> scene;
+			std::vector<Snapshot::EngineRef> textures;
+		};
+
+		/**
 		 * @brief Whether the main camera's cull would reach an object: it hangs under the world root, and neither it nor an ancestor is
 		 * app-culled (NiAVObject::Cull skips such an object with everything under it). A shape detached by a cell change stays tracked
 		 * until Core lets it go, and is not reached. Each node's answer is kept for one capture: the tracked shapes share their
@@ -642,6 +657,15 @@ namespace DCLF::Features::Water::Native
 			}
 			if (!out)
 				out = std::make_shared<SceneShapes>();
+			auto part = std::make_shared<ScenePart>();
+			part->scene = out;
+			static ankerl::unordered_dense::set<const void*> held;
+			held.clear();
+			const auto holdTextures = [&](const std::array<std::byte, Port::kMaterialBytes>& a_bytes) {
+				for (const std::uint16_t field : WaterScene::kMaterialTextureFields)
+					if (auto* texture = Field<RE::NiSourceTexture*>(a_bytes.data(), field); texture && held.insert(texture).second)
+						part->textures.emplace_back(texture);
+			};
 			out->shapes.clear();
 			out->shapes.reserve(tracked.size());
 			for (const void* entry : tracked) {
@@ -657,8 +681,10 @@ namespace DCLF::Features::Water::Native
 				shape.sub = SubPassOf(alpha && alpha->GetAlphaTesting(), property->flags.underlying());
 				shape.ranged = Extensions::GeometryTypeRanged(static_cast<std::uint8_t>(geometry->GetType().get()));
 				TakeObject(geometry, property, shape.object);
+				if (shape.object.material)
+					holdTextures(shape.object.bytes);
 			}
-			return out;
+			return part;
 		}
 
 		/** @brief A water shape's pass as the main camera's registration would hold it. */
@@ -667,7 +693,36 @@ namespace DCLF::Features::Water::Native
 			const SceneShape* shape = nullptr;
 			std::uint32_t passEnum = 0;
 			std::uint8_t hint = 0;
+			bool stamp = false;  // Stamps
 		};
+
+		/**
+		 * @brief The mask passes that write the water-type bits of claimed water. TESWaterSystem::Update clears the bits and hands them out
+		 * again in every update, so DCLF's mask, whose pipelines are fixed, leaves the stencil alone. Only a wading mask reads a bit,
+		 * so a_out gets a stamp for each shape in view that DCLF draws and whose bit one of its wading passes tests, and none in other frames.
+		 * DCLF's mask is drawn first and the wading passes last (their pass ids are above the plain mask's), as the engine orders them.
+		 */
+		void Stamps(const SceneShapes& a_scene, const BatchInputs& a_inputs, const Port::FrameInputs& a_port, const SetSnapshot& a_claims,
+			const ShadowCameras::Planes& a_planes, std::vector<ScenePass>& a_out)
+		{
+			std::uint32_t tested = 0;
+			for (const auto& pass : a_out)
+				if (pass.passEnum - kWadingMaskFirst < 2)
+					tested |= pass.shape->object.object.stencilBit;
+			tested &= 0xFEu;  // bit 0 is not a water type's
+			if (!tested)
+				return;
+			for (const auto& shape : a_scene.shapes) {
+				const std::uint32_t bit = shape.object.object.stencilBit;
+				if (!std::has_single_bit(bit) || !(bit & tested) || shape.ranged || !(a_claims.PhasesOf(shape.geometry) & kSetMain) ||
+					Outside(shape.bound, a_planes))
+					continue;
+				const auto passes = Port::DeriveRenderPasses(shape.object.object, kMainRenderMode, 0, a_port);
+				const auto& stencil = passes.stencil;
+				if (stencil.present && stencil.passEnum < kWadingMaskFirst && stencil.passEnum >= a_inputs.first && stencil.passEnum <= a_inputs.last)
+					a_out.push_back({ &shape, stencil.passEnum, stencil.accumulationHint, true });
+			}
+		}
 
 		/**
 		 * @brief The passes the main camera's registration would hold in a batch's range and group: each water shape of the frame ticket
@@ -710,6 +765,8 @@ namespace DCLF::Features::Water::Native
 					a_out.push_back({ &shape, spec.passEnum, spec.accumulationHint });
 				}
 			}
+			if (a_inputs.view == View::Mask)
+				Stamps(a_scene, a_inputs, a_port, *claims, planes, a_out);
 			std::ranges::stable_sort(a_out, [](const ScenePass& a_left, const ScenePass& a_right) {
 				return a_left.passEnum != a_right.passEnum ? a_left.passEnum < a_right.passEnum : a_left.shape->sub < a_right.shape->sub;
 			});
@@ -743,13 +800,13 @@ namespace DCLF::Features::Water::Native
 			batch.group = a_inputs.group;
 			batch.why.clear();
 			batch.passes.clear();
-			const auto* scene = static_cast<const SceneShapes*>(TicketPartOf(TicketPart::WaterScene));
-			if (!scene) {
+			const auto* part = static_cast<const ScenePart*>(TicketPartOf(TicketPart::WaterScene));
+			if (!part) {
 				batch.ok = false;
 				batch.why = "the frame's ticket holds no water shapes";
 				return batch;
 			}
-			batch.ok = ScenePasses(*scene, a_inputs, a_port, batch.passes, batch.why);
+			batch.ok = ScenePasses(*part->scene, a_inputs, a_port, batch.passes, batch.why);
 			return batch;
 		}
 	}
@@ -800,7 +857,7 @@ namespace DCLF::Features::Water::Native
 			pass.shader = shader;
 			pass.passEnum = scenePass.passEnum;
 			pass.accumulationHint = scenePass.hint;
-			if (BuildPass(frame, &pass, scenePass.shape->object, modes, a_draws.emplace_back(), a_owners, a_why))
+			if (BuildPass(frame, &pass, scenePass.shape->object, scenePass.stamp, modes, a_draws.emplace_back(), a_owners, a_why))
 				continue;
 			a_why = std::format("pass {:#x}: {}", scenePass.passEnum, a_why);
 			if (!Family::DrawnLater(a_why))

@@ -293,7 +293,7 @@ namespace SceneRenderer
 							missingRange = r;
 							continue;
 						}
-						buckets.push_back({ entry.setIndex, 0u, a_layout.slotCapacity[p], 0u, draws.stencilRef[r], pipelines[entry.setIndex] });
+						buckets.push_back({ entry.setIndex, 0u, a_layout.slotCapacity[p], 0u, draws.stencilRef[r], pipelines[entry.setIndex], a_indirect.deferredAlternate[r][entry.setIndex] });
 					}
 					// The engine sorts a batch's passes by pass id, so a range draws its references in order.
 					std::ranges::sort(buckets, [](const DeferredCall& a_left, const DeferredCall& a_right) {

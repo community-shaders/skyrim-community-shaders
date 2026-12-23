@@ -1100,22 +1100,30 @@ namespace SceneRenderer
 			const auto& entry = Extensions::DeferredRanges()[r];
 			auto& range = ranges[r];
 			range.drawn = true;
-			// Another technique's program, such as the water mask's Stencil technique for a surface key.
-			if (entry.contribution.programKey) {
-				const auto programKey = entry.contribution.programKey(key);
+			// Another technique's program, such as the water mask's Stencil technique for a surface key, or the surface's technique in the
+			// frames with the camera under water. Null for the key's own. False when the key fails or waits for it.
+			const auto programOf = [&](Api::DeferredKey (*a_programKey)(const Api::DeferredKey&), std::shared_ptr<const ShaderPrograms::Program>& a_out) {
+				if (!a_programKey)
+					return true;
+				const auto programKey = a_programKey(key);
 				PipelineKey other = a_key;
 				other.vertexDescriptor = programKey.vertexDescriptor;
 				other.pixelDescriptor = programKey.pixelDescriptor;
-				if (other.vertexDescriptor != a_key.vertexDescriptor || other.pixelDescriptor != a_key.pixelDescriptor) {
-					range.program = ShaderPrograms::Get().FindFamily(family, other, *shader, &programFailed);
-					if (programFailed)
-						return fail(fmt::format("range {}'s program (VS {:08X} PS {:08X}) failed", entry.name, other.vertexDescriptor, other.pixelDescriptor));
-					if (!range.program) {
-						l.programWaiters[ShaderPrograms::Get().FamilyProgramId(family, other)].push_back(a_key);
-						return;
-					}
+				if (other.vertexDescriptor == a_key.vertexDescriptor && other.pixelDescriptor == a_key.pixelDescriptor)
+					return true;
+				a_out = ShaderPrograms::Get().FindFamily(family, other, *shader, &programFailed);
+				if (programFailed) {
+					fail(fmt::format("range {}'s program (VS {:08X} PS {:08X}) failed", entry.name, other.vertexDescriptor, other.pixelDescriptor));
+					return false;
 				}
-			}
+				if (!a_out) {
+					l.programWaiters[ShaderPrograms::Get().FamilyProgramId(family, other)].push_back(a_key);
+					return false;
+				}
+				return true;
+			};
+			if (!programOf(entry.contribution.programKey, range.program) || !programOf(entry.contribution.alternateKey, range.alternate))
+				return;
 			Api::DeferredRangeState wanted{};
 			if (!entry.contribution.state(key, wanted))
 				return fail(fmt::format("range {} has no state for it", entry.name));
@@ -1197,36 +1205,40 @@ namespace SceneRenderer
 			const auto& range = a_ranges[r];
 			if (!range.drawn)
 				continue;
-			const auto& program = range.program ? *range.program : a_program;
-			auto [vertex, pixel, pulledVertex, pulledPixel] = Parse<4>({ program.vertex, program.pixel, program.pulledVertex, program.pulledPixel });
-			CheckPulledBindings(pulledVertex, false);
-			CheckPulledBindings(pulledPixel, true);
-			CheckVertexAttributes(program.vertexAttributes, a_key.vertexLayout);
-			// The device-generated stages bind the registers the pulled ones read, so the commit resolves them for both.
-			for (const auto variant : { kColorVariant, kDepthVariant }) {
-				AddUsage(vertex, false, built->usage[variant]);
-				AddUsage(pixel, true, built->usage[variant]);
-			}
-			PipelineDesc desc(a_zLayout, program.pulledVertex, program.pulledPixel, a_depthFormat);
-			desc.raster.rs.cull = range.twoSided ? rhi::CullMode::None : rhi::CullMode::Back;
-			desc.raster.rs.frontCCW = a_frontCCW;
-			desc.depth.ds = range.state.depthStencil;
-			desc.blend.bs = range.state.blend;
-			desc.blend.bs.independentBlend = true;
-			for (std::uint32_t i = 0; i < range.targets.count; ++i)
-				desc.targets.rt.formats[desc.targets.rt.count++] = range.targets.formats[i];
-			desc.blend.bs.numAttachments = desc.targets.rt.count;
-			// An attachment the pixel stage has no output for keeps its contents, as DXVK builds the engine's pipeline.
-			for (std::uint32_t i = 0; i < desc.targets.rt.count; ++i)
-				if (!((pulledPixel.outputLocations >> i) & 1u)) {
-					desc.blend.bs.attachments[i].enable = false;
-					desc.blend.bs.attachments[i].writeMask = static_cast<rhi::ColorWriteEnable>(0);
-				}
 			const auto& name = Extensions::DeferredRanges()[r].name;
-			desc.Create(a_device, built->pulledDeferred[r], fmt::format("{} {} VS {:08X} PS {:08X} layout {:016X}", a_keyName, name, a_key.vertexDescriptor,
-				a_key.pixelDescriptor, a_key.vertexLayout));
-			if (!built->pulledDeferred[r])
-				throw std::runtime_error(fmt::format("{} key: its {} pipeline was not created", a_keyName, name));
+			const auto create = [&](const ShaderPrograms::Program& a_from, rhi::PipelinePtr& a_into, std::string_view a_use) {
+				auto [vertex, pixel, pulledVertex, pulledPixel] = Parse<4>({ a_from.vertex, a_from.pixel, a_from.pulledVertex, a_from.pulledPixel });
+				CheckPulledBindings(pulledVertex, false);
+				CheckPulledBindings(pulledPixel, true);
+				CheckVertexAttributes(a_from.vertexAttributes, a_key.vertexLayout);
+				// The device-generated stages bind the registers the pulled ones read, so the commit resolves them for both.
+				for (const auto variant : { kColorVariant, kDepthVariant }) {
+					AddUsage(vertex, false, built->usage[variant]);
+					AddUsage(pixel, true, built->usage[variant]);
+				}
+				PipelineDesc desc(a_zLayout, a_from.pulledVertex, a_from.pulledPixel, a_depthFormat);
+				desc.raster.rs.cull = range.twoSided ? rhi::CullMode::None : rhi::CullMode::Back;
+				desc.raster.rs.frontCCW = a_frontCCW;
+				desc.depth.ds = range.state.depthStencil;
+				desc.blend.bs = range.state.blend;
+				desc.blend.bs.independentBlend = true;
+				for (std::uint32_t i = 0; i < range.targets.count; ++i)
+					desc.targets.rt.formats[desc.targets.rt.count++] = range.targets.formats[i];
+				desc.blend.bs.numAttachments = desc.targets.rt.count;
+				// An attachment the pixel stage has no output for keeps its contents, as DXVK builds the engine's pipeline.
+				for (std::uint32_t i = 0; i < desc.targets.rt.count; ++i)
+					if (!((pulledPixel.outputLocations >> i) & 1u)) {
+						desc.blend.bs.attachments[i].enable = false;
+						desc.blend.bs.attachments[i].writeMask = static_cast<rhi::ColorWriteEnable>(0);
+					}
+				desc.Create(a_device, a_into, fmt::format("{} {}{} VS {:08X} PS {:08X} layout {:016X}", a_keyName, name, a_use, a_key.vertexDescriptor,
+					a_key.pixelDescriptor, a_key.vertexLayout));
+				if (!a_into)
+					throw std::runtime_error(fmt::format("{} key: its {}{} pipeline was not created", a_keyName, name, a_use));
+			};
+			create(range.program ? *range.program : a_program, built->pulledDeferred[r], "");
+			if (range.alternate)
+				create(*range.alternate, built->pulledDeferredAlternate[r], " alternate");
 		}
 		return built;
 	}
@@ -1309,6 +1321,7 @@ namespace SceneRenderer
 				if (anyDeferred)
 					for (std::size_t r = 0; r < Api::kDeferredRanges; ++r) {
 						state.deferred[r].emplace_back();
+						state.deferredAlternate[r].emplace_back();
 						state.deferredStencil[r].push_back(0);
 					}
 				continue;
@@ -1326,6 +1339,8 @@ namespace SceneRenderer
 				for (std::size_t r = 0; r < Api::kDeferredRanges; ++r) {
 					const auto& deferred = built->pulledDeferred[r];
 					state.deferred[r].push_back(deferred ? deferred->GetHandle() : decltype(deferred->GetHandle()){});
+					const auto& alternate = built->pulledDeferredAlternate[r] ? built->pulledDeferredAlternate[r] : deferred;
+					state.deferredAlternate[r].push_back(alternate ? alternate->GetHandle() : decltype(alternate->GetHandle()){});
 					state.deferredStencil[r].push_back(built->deferredStencil[r]);
 				}
 		}

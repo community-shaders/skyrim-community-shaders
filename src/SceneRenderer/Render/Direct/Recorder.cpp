@@ -127,7 +127,7 @@ namespace SceneRenderer::Direct
 			case RecordPass::WaterMask:
 			case RecordPass::WaterSurface:
 				{
-					const auto& deferred = bindings.main->deferred[a_pass == RecordPass::WaterMask ? 0 : 1];
+					const auto& deferred = (bindings.alternatePrograms ? bindings.main->deferredAlternate : bindings.main->deferred)[a_pass == RecordPass::WaterMask ? 0 : 1];
 					return index < deferred.size() ? deferred[index] : rhi::PipelineHandle{};
 				}
 			case RecordPass::Shadow:

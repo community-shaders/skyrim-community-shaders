@@ -26,15 +26,20 @@ namespace DCLF::Integrations::TruePBR
 		// CS's pixel split keeps bits 3-5, TruePbr and Deferred. Only the shadow light count in bits 6-8 is dropped.
 		constexpr std::uint32_t kPixelKeep = 0x38u;
 
-		// The property capture: the PBR test as CS's GetRenderPasses does it, then the PBR material's glint.
+		// The property capture: the PBR test as CS's GetRenderPasses hook does it, then its glint test: the material's own glint, or for a
+		// projected property its material object's (projected snow that glints on a surface that does not).
 		std::uint16_t CaptureMaterial(const RE::BSShaderProperty& a_property)
 		{
 			if (!a_property.flags.any(Flag::kVertexLighting))
 				return 0;
 			if (IsMaterialOfType<BSLightingShaderMaterialPBRLandscape>(a_property.material))
 				return static_cast<const BSLightingShaderMaterialPBRLandscape*>(a_property.material)->HasGlint() ? std::uint16_t(kPbrLandscape | kGlints) : kPbrLandscape;
-			if (IsMaterialOfType<BSLightingShaderMaterialPBR>(a_property.material))
-				return static_cast<const BSLightingShaderMaterialPBR*>(a_property.material)->glintParameters.enabled ? std::uint16_t(kPbrObject | kGlints) : kPbrObject;
+			if (IsMaterialOfType<BSLightingShaderMaterialPBR>(a_property.material)) {
+				const auto& material = *static_cast<const BSLightingShaderMaterialPBR*>(a_property.material);
+				const bool glints = material.glintParameters.enabled ||
+				                    (a_property.flags.any(Flag::kProjectedUV) && material.projectedMaterialGlintParameters.enabled);
+				return glints ? std::uint16_t(kPbrObject | kGlints) : kPbrObject;
+			}
 			return 0;
 		}
 

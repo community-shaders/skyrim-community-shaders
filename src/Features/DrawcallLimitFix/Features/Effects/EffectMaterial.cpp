@@ -36,7 +36,7 @@ namespace DCLF::Features::Effects
 		constexpr std::uint32_t kFilterAnisotropic = 3;
 		constexpr std::uint16_t kEffectTextureFields[] = { kSourceTexture, kGreyscaleTexture };
 
-		// Effect controllers change falloff and base colour every frame, so the frame owns these variables rather than the record.
+		// Effect controllers change falloff, base colour and its scale every frame, so the frame owns these variables rather than the record.
 		// No other record value reads those bytes. Linear Lighting converts the base colour as the record does.
 		constexpr std::uint16_t kNoScale = Api::MaterialFrameComponent::kNoScale;
 		constexpr Api::MaterialFrameVariable kEffectFrameVariables[] = {
@@ -48,6 +48,9 @@ namespace DCLF::Features::Effects
 				.alternate = { { { kBaseColor, kNoScale }, { kBaseColor + 4, kNoScale }, { kBaseColor + 8, kNoScale }, { kBaseColor + 12, kNoScale } } },
 				.workingColour = true,
 				.workingColourExceptBits = EffectFlag::GrayscaleToColor | EffectFlag::Blood },
+			// The shader reads x alone, and only for a palette colour, where BaseColor leaves the scale out.
+			{ .pixel = true, .variable = kEffectPSBaseColorScale, .first = kBaseColorScale, .end = kBaseColorScale + 4,
+				.components = { { { kBaseColorScale, kNoScale }, { kBaseColorScale, kNoScale }, { kBaseColorScale, kNoScale }, { kBaseColorScale, kNoScale } } } },
 		};
 
 		const StageLayout& EffectVSLayout()

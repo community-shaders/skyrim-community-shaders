@@ -27,8 +27,9 @@ namespace DCLF::Features::Effects
 			return *reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::byte*>(a_controller) + 0x50);
 		}
 
-		// What an effect controller can write in BSEffectShaderMaterial. Texture transforms, falloff, and base colour.
-		constexpr std::size_t kEffectWrittenFirst = 0x0c, kEffectWrittenEnd = 0x58;
+		// What an effect controller can write in BSEffectShaderMaterial: the texture transforms, the falloff, the base colour, and past the
+		// textures the base colour's scale at +0x6C (the float controller's type 0, "Emissive Multiple").
+		constexpr std::size_t kEffectWrittenFirst = 0x0c, kEffectWrittenEnd = 0x70;
 		constexpr std::size_t kEffectBaseAlpha = 0x54;  // baseColor.alpha, read by the shading
 		using EffectWritten = std::array<std::byte, kEffectWrittenEnd - kEffectWrittenFirst>;
 		EffectWritten EffectWrittenOf(const RE::BSShaderMaterial* a_material)

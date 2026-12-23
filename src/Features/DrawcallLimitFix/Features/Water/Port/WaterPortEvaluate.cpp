@@ -7,6 +7,7 @@
 
 #include "Features/LinearLighting.h"
 #include "Globals.h"
+#include "ShaderCache.h"
 #include "State.h"
 #include "Utils/Game.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
@@ -25,6 +26,11 @@ namespace DCLF::Features::Water::Port
 	namespace
 	{
 		using namespace DirectX;
+
+		// State::ModifyShaderLookup drops these bits of a water descriptor, by ShaderCache's names.
+		static_assert(kRuntimeBits == (static_cast<std::uint32_t>(SIE::ShaderCache::WaterShaderFlags::Reflections) |
+										  static_cast<std::uint32_t>(SIE::ShaderCache::WaterShaderFlags::Cubemap) |
+										  static_cast<std::uint32_t>(SIE::ShaderCache::WaterShaderFlags::Interior)));
 
 		// BSWaterShaderMaterial fields SetupMaterial reads.
 		constexpr std::size_t kShallowColor = 0x60;  // rgb and sun sparkle power
@@ -551,84 +557,11 @@ namespace DCLF::Features::Water::Port
 
 	RenderPasses DeriveRenderPasses(const ObjectInputs& a_object, std::uint32_t a_renderMode, std::uint32_t a_lightCount, const FrameInputs& a_frame)
 	{
-		RenderPasses out;
-		// Render modes 12-17 take no water passes, nor does a disabled water system.
-		if (!a_frame.waterEnabled || (a_renderMode - 0xC) < 4 || (a_renderMode - 0x10) < 2) {
-			out.none = true;
-			return out;
-		}
-		if (a_frame.localMapPasses) {
-			out.localMap = true;
-			return out;
-		}
-		// GetRenderPasses makes kUnderwater follow the camera, clearing the property's passes when it changes.
-		std::uint32_t flags = a_object.waterFlags;
-		flags = a_frame.cameraUnderwater ? (flags | 0x20) : (flags & ~0x20u);
-		out.waterFlags = flags;
-		const bool underwater = (flags & 0x20) != 0;
-		const bool reflections = (flags & 0x40) != 0;
-		const bool depth = (flags & 0x4) != 0;
-		const bool lod = (flags & 0x2) != 0;
-		const bool wading = (flags & 0x1) != 0;  // also the hint 13 surface and the 6F/70 stencil pass
-		const bool alphaDepth = (flags & 0x200) != 0;
-		const bool vc = (flags & 0x100) != 0 || alphaDepth;
-		const bool cubemap = (flags & 0x4000) != 0;
-		const bool flowmap = (flags & 0x8000) != 0;
-		const bool blendNormals = (flags & 0x10000) != 0;
-		const bool hasUv = (a_object.vertexDescLow & 0xF00) != 0;
-		const bool hasColors = ((a_object.vertexDescLow >> 0x16) & 0x3C) != 0;
-
-		std::uint32_t d = vc ? Flag::kVc : 0;
-		if (wading || hasUv)
-			d |= Flag::kNormalTexCoord;
-		if (reflections)
-			d |= Flag::kReflections;
-		if (flags & 0x80)
-			d |= Flag::kRefractions;
-		if (depth)
-			d |= Flag::kDepth;
-		if (a_frame.interior)
-			d |= Flag::kInterior;
-		if (wading)
-			d |= Flag::kWading;
-		if (alphaDepth)
-			d |= Flag::kVertexAlphaDepth;
-		if (cubemap)
-			d |= Flag::kCubemap;
-		if (flowmap)
-			d |= blendNormals ? (Flag::kFlowmap | Flag::kBlendNormals) : Flag::kFlowmap;
-		std::uint32_t technique = 0;
-		if (underwater) {
-			d = reflections ? (cubemap ? 0x10Eu : 0xEu) : 0xAu;
-			if (wading)
-				d |= Flag::kWading;
-			if (flowmap)
-				d |= blendNormals ? (Flag::kFlowmap | Flag::kBlendNormals) : Flag::kFlowmap;
-			technique = kTechniqueUnderwater;
-		}
-		if (lod) {
-			d = reflections ? (cubemap ? 0x104u : 0x4u) : 0u;
-			technique = kTechniqueLod;
-		}
-		out.surfaceDescriptor = technique << 11 | d;
-		out.surface = { kSurfacePassBase + out.surfaceDescriptor, static_cast<std::uint8_t>(wading ? 13 : 0), true };
-		// The stencil pass is cached on the property (+0xC0) the first time, so a later flag change keeps the first id.
-		if (wading)
-			out.stencil = { hasColors ? 0x5C000070u : 0x5C00006Fu, 0, true };
-		else
-			out.stencil = { hasColors ? 0x5C00006Eu : 0x5C00006Du, 0, true };
-		if (!underwater && a_lightCount > 1) {
-			const std::uint32_t lights = std::min(a_lightCount - 1, 7u);
-			std::uint32_t l = (vc ? Flag::kVc : 0) | Flag::kNormalTexCoord | lights << 11;
-			if (wading)
-				l |= Flag::kWading;
-			out.lights = { kSurfacePassBase + l, 0, true };
-		}
-		std::uint32_t vertex = out.surfaceDescriptor, pixel = out.surfaceDescriptor;
-		if (globals::state)
-			globals::state->ModifyShaderLookup(RE::BSShader::Type::Water, vertex, pixel);
-		out.lookupDescriptor = vertex;
-		return out;
+		return DeriveRenderPasses(PassShape{ .waterFlags = a_object.waterFlags, .vertexDescLow = a_object.vertexDescLow }, a_renderMode, a_lightCount,
+			PassFrame{ .cameraUnderwater = a_frame.cameraUnderwater,
+				.interior = a_frame.interior,
+				.waterEnabled = a_frame.waterEnabled,
+				.localMapPasses = a_frame.localMapPasses });
 	}
 
 	BindingRewrites EvaluateBindingRewrites(const FrameInputs& a_frame)

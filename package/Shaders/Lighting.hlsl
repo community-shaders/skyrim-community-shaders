@@ -573,7 +573,7 @@ VS_OUTPUT main(VS_INPUT input)
 		Skinned::GetBoneTransformMatrix(PreviousBones, actualIndices, PreviousBonesPivot, input.BoneWeights);
 #		endif
 	precise float4 previousWorldPosition =
-		float4(mul(inputPosition, transpose(previousWorldMatrix)), 1);
+		float4(mul(previousInputPosition, transpose(previousWorldMatrix)), 1);
 
 #		if defined(DCLF_BINDLESS)
 	float3x4 worldMatrix = Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, actualIndices, BonesPivot, input.BoneWeights);
@@ -584,11 +584,7 @@ VS_OUTPUT main(VS_INPUT input)
 
 	DCLF_PRECISE float4 viewPos = mul(ViewProj, worldPosition);
 #	else  // !SKINNED
-#		if defined(TREE_WIND_VS)
 	precise float4 previousWorldPosition = float4(mul(PreviousWorld, previousInputPosition), 1);
-#		else
-	precise float4 previousWorldPosition = float4(mul(PreviousWorld, inputPosition), 1);
-#		endif
 	precise float4 worldPosition = float4(mul(World, inputPosition), 1);
 	precise float4x4 world4x4 = float4x4(World[0], World[1], World[2], float4(0, 0, 0, 1));
 	precise float4x4 modelView = mul(ViewProj, world4x4);

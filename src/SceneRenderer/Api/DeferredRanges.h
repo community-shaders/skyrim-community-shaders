@@ -15,6 +15,9 @@
 //   Draws::TakeGpuRange and records it with Draws::RecordGpuRange, and the schedule has no epoch for it.
 // - Targets that change by frame: a range may have several target sets. Core makes one pass per set, recorded at execution and
 //   keyed by its skip answer, and each frame draws only the set the range's variant picks at the submission.
+// - Programs that change by frame: a key's descriptors never depend on the frame, so a frame input that changes the technique (the
+//   camera under water) picks between two pipelines of the key instead: its own and its alternate. Both are built before the key is
+//   usable, so a frame that switches waits for nothing.
 
 #include "SceneRenderer/Api/DrawFamilies.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -78,6 +81,10 @@ namespace SceneRenderer::Api
 	 * - variant: render thread, inside the epoch's trigger, at its submission. This frame's target set. Null always picks set 0.
 	 * - programKey: the pipeline lane, pure. The key whose program draws this range, such as another technique of the same shape.
 	 *   Null draws the key's own program.
+	 * - alternateKey: the pipeline lane, pure. The key whose program draws this range in the frames alternate picks, with the same state.
+	 *   A key it returns unchanged has one pipeline for every frame. Null for a range whose program never depends on the frame.
+	 * - alternate: render thread, inside the epoch's trigger, at its submission. Whether this frame draws the alternate programs. Set
+	 *   exactly when alternateKey is.
 	 * - state: the pipeline lane, pure. The range pipeline's state for a key. False keeps the key native.
 	 * - hostReady: render thread, at the frame's coverage, while a CS stage's pass draws the range. Whether that pass is in this frame's
 	 *   graphs. False keeps the frame from claiming draws, since nothing would draw the range's members. Null is always ready.
@@ -92,6 +99,8 @@ namespace SceneRenderer::Api
 		std::uint32_t variants = 1;
 		std::uint32_t (*variant)() = nullptr;
 		DeferredKey (*programKey)(const DeferredKey& a_key) = nullptr;
+		DeferredKey (*alternateKey)(const DeferredKey& a_key) = nullptr;
+		bool (*alternate)() = nullptr;
 		bool (*state)(const DeferredKey& a_key, DeferredRangeState& a_state) = nullptr;
 		bool (*hostReady)() = nullptr;
 	};
