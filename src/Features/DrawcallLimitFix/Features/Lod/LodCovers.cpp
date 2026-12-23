@@ -462,7 +462,7 @@ namespace DCLF::Features::Lod::Covers
 					return;
 				keptCellsUnfollowed = false;
 			}
-			const auto* tes = RE::TES::GetSingleton();
+			const auto* tes = RE::TES::GetSingleton();  // engine-read: the terrain update runs on the game thread, which moves the grid
 			const auto* grid = tes && !tes->interiorCell ? tes->gridCells : nullptr;
 			if (!grid)
 				return;
