@@ -2380,7 +2380,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			culler->SetFrustum(&camera->GetRuntimeData2().viewFrustum);
 		}
 		// The menu scenes' scene graph is the shader manager's second (State +0x8, AE 390952), whose queued lights become active here.
-		updateLights(RE::BSShaderManager::State::GetSingleton().shadowSceneNode[1], a_manager->cullingProcess);
+		updateLights(CS_ENGINE_READ(ShaderManagerState, CapturePoint, RE::BSShaderManager::State::GetSingleton()).shadowSceneNode[1], a_manager->cullingProcess);
 
 		// The draw half: the colour pass from the scene graph into CS's frame.
 		// Scheme 4 with its depth pass renders the shadow lights' maps (RenderShadowsAndDepth); otherwise they are plain lights of their passes.

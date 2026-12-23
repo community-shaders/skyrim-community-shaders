@@ -118,10 +118,10 @@ namespace DCLF::Features::ShadowMask
 		/** @brief FUN_1415221e0: the vertex descriptor of a raw Utility technique (the technique less 0x2B). */
 		std::uint32_t VertexDescriptorOf(std::uint32_t a_raw);
 
-		/** @brief The menu scenes' shadow scene node, whose caster array their masks walk, or null. */
+		/** @brief The menu scenes' shadow scene node, whose caster array their masks walk, or null. On the thread that runs the game, which draws a menu scene itself. */
 		const RE::ShadowSceneNode* MenuSceneNode();
 
-		/** @brief The world scene node's sun light, which the cascaded mask reads, read now. */
+		/** @brief The world scene node's sun light, which the cascaded mask reads, read now. As MenuSceneNode. */
 		Shadows::Native::SunSplits ReadSun();
 
 		/** @brief The world's sun cascade map (the map its mask draw binds at t4), or null. */
