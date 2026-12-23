@@ -52,6 +52,12 @@ struct ShadowCascadeCacheFix : EngineFix
 	 */
 	static bool SkipsTerrain(const RE::BSShaderAccumulator* accumulator);
 
+	/** @brief Whether the sun cascade at this descriptor index keeps its earlier shadow map this frame. */
+	static bool IsReused(size_t index) { return index < kMaxCascades && cascades[index].reused; }
+
+	/** @brief Times the sun cascade at this descriptor index was drawn; unchanged while its shadow map is kept. */
+	static uint32_t DrawCount(size_t index) { return index < kMaxCascades ? cascades[index].drawCount : 0; }
+
 	/** @brief Drops every cached cascade so the next frame draws them all again. */
 	static void Invalidate()
 	{
@@ -77,6 +83,7 @@ private:
 		float w = 0;           // slice centre along the light's view axis when drawn
 		RE::NiPoint3 sunVector;
 		uint32_t framesReused = 0;
+		uint32_t drawCount = 0;
 		float texelSize = 0;  // world units per shadow map texel of the cascade's current contents
 		float sign = 1.0f;    // sign of the engine's culling plane distances on the inside
 		REX::W32::XMFLOAT4X4 lightTransform{};
