@@ -2,7 +2,7 @@
 
 From a worktree: build/<preset>/CommunityShaders.dll, .pdb and CommunityShadersCrashDump.exe into
 SKSE/Plugins, build/<preset>/D3D12Agility into SKSE/Plugins/CommunityShaders/D3D12, package/Shaders plus every features/*/Shaders into Shaders, and every features/*/SKSE (the
-default presets) into SKSE. The rest of the mod (the AIO's meshes, interface files and so on) comes from a
+default presets) into SKSE, and the cache lists package/ ships into the folder the build caches in. The rest of the mod (the AIO's meshes, interface files and so on) comes from a
 base AIO folder the first time.
 From an AIO folder: the whole folder, as cs-ab.ps1 stage did (PDBs left out unless --pdb).
 """
@@ -18,6 +18,8 @@ import sys
 from pathlib import Path
 
 PLUGIN_FILES = ["CommunityShaders.dll", "CommunityShaders.pdb", "CommunityShadersCrashDump.exe"]
+# The folders in Data a build of ours caches in: its own, and the one before it, shared with builds without the render graph.
+CACHE_FOLDERS = ("ShaderCacheORG", "ShaderCache")
 ADDRESS_LIBRARY = Path("Address Library for SKSE Plugins") / "SKSE" / "Plugins"
 
 
@@ -133,6 +135,17 @@ def feature_skse_files(worktree):
     return files
 
 
+def stage_cache_lists(worktree, mod):
+    """The lists package/<cache folder>/pack ships. The folder a stage has them in says where its build caches (lab.cache_folder),
+    so a restage from another revision takes the other folder's away."""
+    for folder in CACHE_FOLDERS:
+        source, dest = Path(worktree) / "package" / folder / "pack", Path(mod) / folder / "pack"
+        if source.is_dir():
+            mirror_map(tree(source), dest)
+        elif dest.is_dir():
+            shutil.rmtree(dest)
+
+
 def copy_map(files, dest):
     """Copies files (relative path -> source path) into dest where they differ, deleting nothing. Returns the count copied."""
     copied = 0
@@ -226,6 +239,7 @@ def stage(paths, source, name, preset="Dev-Fast", base_aio=None, pad_count=0, pd
         manifest["shaders"] = {"copied": copied, "deleted": deleted}
         # Without the default presets the game starts on other lighting features, and every reference shot differs.
         manifest["feature_files"] = {"copied": copy_map(feature_skse_files(source), mod)}
+        stage_cache_lists(source, mod)
         manifest["preset"] = preset
         manifest["git"] = {
             "cs": git_info(source),

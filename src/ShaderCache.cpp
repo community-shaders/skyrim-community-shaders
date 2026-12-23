@@ -2650,16 +2650,6 @@ namespace SIE
 		std::scoped_lock lock{ compilationSet.compilationMutex };
 		// Through the store: it holds the index in memory too, and would save it back.
 		Util::SharedShaderStore()->Clear();
-		std::error_code ec;
-		for (const auto& entry : std::filesystem::directory_iterator(L"Data/ShaderCache", ec)) {
-			// The shipped lists are the mod's files, not a cache.
-			if (Util::KeptShaderCacheEntry(entry.path().filename().wstring()))
-				continue;
-			std::error_code removeError;
-			std::filesystem::remove_all(entry.path(), removeError);
-			if (removeError)
-				logger::error("Failed to delete disk cache entry {}: {}", Util::WStringToString(entry.path().wstring()), removeError.message());
-		}
 		logger::info("Deleted disk cache");
 	}
 
@@ -3047,7 +3037,7 @@ namespace SIE
 	{
 		const auto usage = Util::SharedShaderStore()->MeasureArtifacts();
 		std::error_code ec;
-		const std::filesystem::path relative = std::filesystem::path(L"Data/ShaderCache") / Util::kShaderStoreDirName;
+		const std::filesystem::path relative = Util::ShaderStoreFolder();
 		const auto absolute = std::filesystem::absolute(relative, ec);
 		return { Util::WStringToString((ec ? relative : absolute).wstring()), usage.count, usage.bytes,
 			static_cast<uint64_t>(globals::state->shaderStoreMaxMB.load(std::memory_order_relaxed)) << 20 };

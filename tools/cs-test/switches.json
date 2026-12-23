@@ -1971,7 +1971,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "org",
-			"description": "false: no on-disk pipeline cache (Data/ShaderCache/v3/pipelines-*.bin); every pipeline is built again each run"
+			"description": "false: no on-disk pipeline cache (Data/ShaderCacheORG/v3/pipelines-*.bin); every pipeline is built again each run"
 		},
 		{
 			"name": "CS_ORG_RAW_ACCESS_CHECK",

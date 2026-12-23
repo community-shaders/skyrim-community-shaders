@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <memory>
 #include <string_view>
 
@@ -11,16 +12,16 @@ namespace org::services
 /// The plugin's one shader store. FXC and DXC builds share it, and a cache folder can only have one owner.
 namespace Util
 {
-	/// Subdirectory of Data/ShaderCache holding the store. v3 is the pack-file layout. A start deletes every other
-	/// entry of Data/ShaderCache except kShippedCacheDirName, so the v2 folder of loose artifact files goes once, and v3 is rebuilt.
-	inline constexpr std::wstring_view kShaderStoreDirName = L"v3";
+	/// The folder of everything this build caches on disk. Not Data/ShaderCache: builds without the render graph keep their cache
+	/// there and delete what they don't know, so a user who switches between the two would compile everything at each switch.
+	inline constexpr std::wstring_view kShaderCacheRoot = L"Data/ShaderCacheORG";
 
-	/// Subdirectory of Data/ShaderCache with the read-only lists the package ships (DCLF's pipeline and engine draw program
-	/// manifests). The mod installs it, so neither the start's cleanup nor deleting the disk cache may touch it.
-	inline constexpr std::wstring_view kShippedCacheDirName = L"pack";
+	/// The store's folder, with the pipeline caches and manifests beside the packs. v3 is the pack-file layout.
+	inline std::filesystem::path ShaderStoreFolder() { return std::filesystem::path(kShaderCacheRoot) / L"v3"; }
 
-	/// Whether a_name, an entry directly under Data/ShaderCache, is one the cache sweeps keep.
-	inline bool KeptShaderCacheEntry(std::wstring_view a_name) { return a_name == kShaderStoreDirName || a_name == kShippedCacheDirName; }
+	/// The read-only lists the package ships (DCLF's pipeline and engine draw program manifests). The mod installs them, so
+	/// deleting the disk cache leaves them alone.
+	inline std::filesystem::path ShippedCacheFolder() { return std::filesystem::path(kShaderCacheRoot) / L"pack"; }
 
 	/// The store, opened on first use. Settings must be loaded by then: the disk cache setting decides whether it saves anything.
 	std::shared_ptr<org::services::ShaderStore> SharedShaderStore();

@@ -28,7 +28,7 @@ namespace RenderGraph::PipelineCache
 	{
 		if (Switches::Off("CS_ORG_PIPELINE_CACHE"))
 			return {};
-		const auto folder = std::filesystem::path(L"Data/ShaderCache") / Util::kShaderStoreDirName;
+		const auto folder = Util::ShaderStoreFolder();
 		std::error_code ec;
 		std::filesystem::create_directories(folder, ec);
 		return (folder / (a_backend == rhi::Backend::D3D12 ? "pipelines-d3d12.bin" : "pipelines-vulkan.bin")).string();

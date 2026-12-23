@@ -1,7 +1,7 @@
 # Shader cache
 
 Every shader Community Shaders builds, with FXC or DXC, goes through one store: `org::services::ShaderStore`
-(`extern/ORGModuleServices`). It lives in `Data/ShaderCache/v3`. The rule it follows is simple: a saved shader is used
+(`extern/ORGModuleServices`). It lives in `Data/ShaderCacheORG/v3`. The rule it follows is simple: a saved shader is used
 only when every file it read last time still has the same contents.
 
 ## How one shader is resolved
@@ -99,9 +99,14 @@ kept in the index as retired and deleted on a later start.
 
 ## The v2 layout
 
-v3 replaced v2's one file per artifact (`cas/xx/<key>.bin`). The old folder is not migrated: the first v3 start deletes
-it with the rest of `Data/ShaderCache`'s old entries (logging "Deleted N files (M MB) of the old shader cache") and
-compiles everything once.
+v3 replaced v2's one file per artifact (`cas/xx/<key>.bin`).
+
+## Beside other builds
+
+Builds without the render graph (upstream's) cache in `Data/ShaderCache` and delete what they don't know there. This build keeps
+everything in `Data/ShaderCacheORG`, so both caches survive switching between the two. In `Data/ShaderCache` it only deletes `v2` and
+`v3`, the stores it kept there before. They are not migrated: the first start logs "Deleted N files (M MB) of the old shader
+cache" and compiles everything once.
 
 ## Disk cache off
 
@@ -122,9 +127,6 @@ Decided by the agent, to confirm:
 
 - **Level 9, no dictionary.** Level 19 is 15% smaller but compresses about 12 times slower, which a cold start would feel.
 - **No migration from v2.** One full compile on the first start is simpler than reading the old files, and it is stated.
-- **A new folder, v3.** A v2 build deletes every `Data/ShaderCache` entry but `v2`, and a v3 build every entry but
-  `v3`. On one shared store (cs-test's), each switch between a v2 and a v3 build compiles everything, until every
-  stage has v3. Putting the packs inside `v2` under new file names would avoid that, at the cost of a misleading name.
 - **Another process does not write.** A second game on the same folder reads what the owner saved but saves no
   artifacts; its compiles count as "not saved". Two processes appending to one pack would need a cross-process lock.
 - **Compaction runs at startup, in the store's constructor.** It is bounded by the live half of the packs it rewrites,

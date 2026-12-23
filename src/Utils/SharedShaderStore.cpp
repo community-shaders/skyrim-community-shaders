@@ -14,21 +14,21 @@ namespace Util
 		std::atomic<org::services::ShaderStore*> g_openedStore{ nullptr };
 
 		/**
-		 * @brief Deletes what the old cache left in Data/ShaderCache: everything except the store's own folder and the shipped lists.
-		 * This can be thousands of files, so it runs on the blocking lane, and a later start finishes what an exit interrupted.
+		 * @brief Deletes the stores this build kept in Data/ShaderCache before it had its own folder. Everything else there belongs to
+		 * builds without the render graph and stays. This can be thousands of files, so it runs on the blocking lane, and a later start
+		 * finishes what an exit interrupted.
 		 */
 		void RemoveOldCacheFiles()
 		{
 			const bool posted = RenderGraph::Frame::Detach(RenderGraph::Frame::Executor::Streaming, "old shader cache cleanup", [] {
 				std::error_code ec;
 				uint64_t removed = 0, bytes = 0;
-				for (const auto& entry : std::filesystem::directory_iterator(L"Data/ShaderCache", ec)) {
-					if (KeptShaderCacheEntry(entry.path().filename().wstring()))
+				for (const auto name : { L"v2", L"v3" }) {
+					const std::filesystem::directory_entry entry(std::filesystem::path(L"Data/ShaderCache") / name, ec);
+					if (!entry.is_directory(ec))
 						continue;
 					// The size first, so the log says what the old layout took.
 					std::error_code sizeError;
-					if (entry.is_regular_file(sizeError))
-						bytes += entry.file_size(sizeError);
 					for (std::filesystem::recursive_directory_iterator it(entry.path(), sizeError), end; !sizeError && it != end; it.increment(sizeError)) {
 						std::error_code fileError;
 						if (it->is_regular_file(fileError))
@@ -54,7 +54,7 @@ namespace Util
 		static const auto* store = new std::shared_ptr<org::services::ShaderStore>([] {
 			org::services::ShaderStoreOptions options;
 			options.sourceRoot = L"Data";
-			options.cacheDirectory = std::filesystem::path(L"Data/ShaderCache") / kShaderStoreDirName;
+			options.cacheDirectory = ShaderStoreFolder();
 			options.persistent = SIE::ShaderCache::Instance().IsDiskCache();
 			options.maxBytes = static_cast<uint64_t>(globals::state->shaderStoreMaxMB.load(std::memory_order_relaxed)) << 20;
 			// The periodic index save writes a file: the blocking lane.

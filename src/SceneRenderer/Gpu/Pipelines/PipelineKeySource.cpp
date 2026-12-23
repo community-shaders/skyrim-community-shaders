@@ -25,16 +25,16 @@ namespace SceneRenderer
 			return std::wstring(::RenderGraph::Backend::IsD3D12() ? L"dclf-pipelines-d3d12" : L"dclf-pipelines-vulkan") + std::wstring(a_suffix) + L".txt";
 		}
 
-		/** @brief In the store's folder. The store and the old-cache cleanup leave it alone. */
+		/** @brief In the store's folder. The store leaves it alone. */
 		std::filesystem::path LocalPath(std::wstring_view a_suffix)
 		{
-			return std::filesystem::path(L"Data/ShaderCache") / ::Util::kShaderStoreDirName / FileName(a_suffix);
+			return ::Util::ShaderStoreFolder() / FileName(a_suffix);
 		}
 
 		/** @brief The read-only copy a build ships beside the shader pack. */
 		std::filesystem::path ShippedPath()
 		{
-			return std::filesystem::path(L"Data/ShaderCache") / ::Util::kShippedCacheDirName / FileName();
+			return ::Util::ShippedCacheFolder() / FileName();
 		}
 
 		/** @brief A manifest's version line. */

@@ -5,7 +5,7 @@ import json
 import pytest
 from test_runner import game  # noqa: F401  (a fixture)
 
-from cstest import lab as lab_mod, runner
+from cstest import lab as lab_mod, runner, stage as stage_mod
 
 QUIET = {"log": lambda *_: None}
 
@@ -140,3 +140,59 @@ def test_a_run_stopped_while_compiling(fake, game, monkeypatch, mode):  # noqa: 
     assert saved == result["shader_cache"] and saved["mode"] == mode
     assert saved["end"]["kept"] == (mode == "warm") and saved["end"]["reason"]
     assert shared_pack(lab_mod.Lab(fake), "p35").exists() == (mode == "warm")
+
+
+def upstream_stage(lab, stage):
+    plugins = lab.paths.mods / f"CS AB {stage}" / "SKSE" / "Plugins"
+    plugins.mkdir(parents=True)
+    (plugins / "CommunityShaders.dll").write_text("upstream")
+
+
+def our_stage(lab, stage):
+    (lab.paths.mods / f"CS AB {stage}" / lab_mod.CACHE_FOLDER / "pack").mkdir(parents=True)
+
+
+def test_an_upstream_build_and_ours_keep_their_own_caches(lab):
+    """One slot switches between the two. Upstream's deletes what it does not know in Data/ShaderCache."""
+    slot = lab.slot(0)
+    our_stage(lab, "ours")
+    our_stage(lab, "later")
+    upstream_stage(lab, "up")
+    lab_mod.prepare_cache(lab, slot, "ours", cold=False, run="r1", **QUIET)
+    assert slot.cache.name == "ShaderCacheORG"
+    compile_shader(slot, text="ours")
+    lab_mod.merge_cache(lab, slot, clean=True, **QUIET)
+
+    start = lab_mod.prepare_cache(lab, slot, "up", cold=False, run="r2", **QUIET)
+    assert start["seed"]["from"] == "" and slot.cache.name == "ShaderCache"
+    assert not (slot.cache / "v3").exists()
+    (slot.cache / "ContentStore").mkdir(parents=True)
+    (slot.cache / "ContentStore" / "a.bin").write_text("upstream's")
+    assert (slot.data / "ShaderCacheORG" / "v3" / "packs" / "00000001.pack").read_text() == "ours"
+    lab_mod.merge_cache(lab, slot, clean=True, **QUIET)
+
+    # Upstream's was put back last, and a new stage of ours still starts from ours.
+    start = lab_mod.prepare_cache(lab, slot, "later", cold=False, run="r3", **QUIET)
+    assert start["seed"]["from"].endswith("ours") and shared_pack(lab, "later").read_text() == "ours"
+    assert (lab.stage_cache("up")[0] / "ContentStore" / "a.bin").read_text() == "upstream's"
+
+
+def test_a_killed_runs_cache_goes_back_from_its_own_folder(lab):
+    slot = lab.slot(0)
+    our_stage(lab, "ours")
+    lab_mod.prepare_cache(lab, slot, "ours", cold=False, run="r1", **QUIET)
+    compile_shader(slot, text="killed")
+    # The next stage caches in the other folder.
+    start = lab_mod.prepare_cache(lab, slot, "s2", cold=False, run="r2", **QUIET)
+    assert start["recovered"]["kept"] and shared_pack(lab, "ours").read_text() == "killed"
+
+
+def test_a_restage_from_another_revision_changes_the_cache_folder(lab, tmp_path):
+    mod = lab.paths.mods / "CS AB s"
+    for revision, folder in (("old", "ShaderCache"), ("new", "ShaderCacheORG")):
+        pack = tmp_path / revision / "package" / folder / "pack"
+        pack.mkdir(parents=True)
+        (pack / "list.txt").write_text(revision)
+    for revision, folder in (("old", "ShaderCache"), ("new", "ShaderCacheORG"), ("old", "ShaderCache")):
+        stage_mod.stage_cache_lists(tmp_path / revision, mod)
+        assert lab_mod.cache_folder(lab, "s") == folder and not lab_mod.foreign_build(lab, "s")
