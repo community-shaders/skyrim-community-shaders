@@ -559,6 +559,12 @@ bool ORGSkylighting::Update(const Skylighting& a_feature)
 	return true;
 }
 
+void ORGSkylighting::ClearFirstMap()
+{
+	if (IsActive() && !impl->state->mapCleared)
+		impl->state->clearOcclusion = static_cast<bool>(impl->resources->clearProgram);
+}
+
 ID3D11ShaderResourceView* ORGSkylighting::SRV(Volume a_volume) const
 {
 	return IsActive() && a_volume < Volume::Count ? impl->resources->volumes[static_cast<std::size_t>(a_volume)]->SRV() : nullptr;

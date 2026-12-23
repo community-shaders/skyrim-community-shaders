@@ -390,12 +390,14 @@ ID3D11ComputeShader* ScreenSpaceShadows::GetComputeRaymarch()
 
 bool ScreenSpaceShadows::ShouldDraw() const
 {
-	return bendSettings.Enable && SkyFull();
+	return bendSettings.Enable && SunShadowsRead();
 }
 
-bool ScreenSpaceShadows::SkyFull()
+bool ScreenSpaceShadows::SunShadowsRead()
 {
-	return Snapshot::Core().fullSky;
+	const auto& core = Snapshot::Core();
+	const auto& snapshot = Snapshot::Current();
+	return core.fullSky && !(core.noSky && snapshot && snapshot->interior);
 }
 
 ScreenSpaceShadows::Dispatches ScreenSpaceShadows::BuildDispatches() const
