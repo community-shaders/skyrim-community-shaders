@@ -241,8 +241,13 @@ void TerrainVTBake::EndBake()
 	savedPSConstants = nullptr;
 	savedPSViews[0] = nullptr;
 	savedPSViews[1] = nullptr;
-	context->VSSetShader(reinterpret_cast<ID3D11VertexShader*>((*globals::game::currentVertexShader)->shader), nullptr, 0);
-	context->PSSetShader(reinterpret_cast<ID3D11PixelShader*>((*globals::game::currentPixelShader)->shader), nullptr, 0);
+	// The next terrain draw can reuse the last replayed technique without calling BeginTechnique.
+	// Its hooks keep the vanilla shaders in the engine cache even when CS replacements are bound.
+	auto* state = globals::state;
+	auto* vs = state->customVertexShader ? state->customVertexShader : *globals::game::currentVertexShader;
+	auto* ps = state->customPixelShader ? state->customPixelShader : *globals::game::currentPixelShader;
+	context->VSSetShader(vs ? reinterpret_cast<ID3D11VertexShader*>(vs->shader) : nullptr, nullptr, 0);
+	context->PSSetShader(ps ? reinterpret_cast<ID3D11PixelShader*>(ps->shader) : nullptr, nullptr, 0);
 	// The engine binds its own input layout, topology and s0 only when they are dirty. The replayed draws
 	// already cleared those flags, so state saved before the bake may be stale; mark it dirty instead.
 	auto* flags = globals::game::stateUpdateFlags;
