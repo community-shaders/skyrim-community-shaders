@@ -24,7 +24,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 	struct Mirror
 	{
 		winrt::com_ptr<ID3D11Texture2D> source;  // the engine's texture handle, kept so its address is never reused for another
-		rhi::ResourceHandle backing{};           // the engine texture's image when the mirror was made
+		D3D11_TEXTURE2D_DESC shape{};            // the engine texture's description when the mirror was made
 		std::shared_ptr<SideDevice::RingTexture> texture;
 		std::string name;
 		UINT mips = 1, layers = 1;
@@ -105,33 +105,35 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 		std::atomic<std::uint64_t> g_copies{ 0 };
 		std::atomic<bool> g_anyMade{ false };
 
-		bool SameBacking(const rhi::ResourceHandle& a_left, const rhi::ResourceHandle& a_right)
+		/** @brief Whether a mirror still has its engine texture's shape. A new image of the same shape (a new version, a move) keeps the mirror. */
+		bool SameShape(const Mirror& a_mirror, const D3D11_TEXTURE2D_DESC& a_desc)
 		{
-			return a_left.index == a_right.index && a_left.generation == a_right.generation;
+			const auto& shape = a_mirror.shape;
+			return shape.Width == a_desc.Width && shape.Height == a_desc.Height && shape.MipLevels == a_desc.MipLevels && shape.ArraySize == a_desc.ArraySize &&
+			       shape.Format == a_desc.Format && shape.SampleDesc.Count == a_desc.SampleDesc.Count;
 		}
 
-		/** @brief a_texture's mirror, made or remade (a new size or backing) under the cache lock. Null when it cannot be mirrored. */
+		/** @brief a_texture's mirror, made or remade (a new shape) under the cache lock. Null when it cannot be mirrored. */
 		MirrorPtr MirrorOfLocked(Cache& a_cache, SideDevice::Backend& a_side, ID3D11Texture2D* a_texture)
 		{
 			if (!a_texture || a_cache.refused.contains(a_texture))
 				return nullptr;
+			D3D11_TEXTURE2D_DESC desc{};
+			a_texture->GetDesc(&desc);
+			if (auto found = a_cache.byTexture.find(a_texture); found != a_cache.byTexture.end() && SameShape(*found->second, desc))
+				return found->second;
 			const auto graph = GraphResourceOf(a_texture);
 			const auto api = graph ? graph->GetAPIResource() : rhi::Resource{};
-			const auto backing = api.GetHandle();
-			if (auto found = a_cache.byTexture.find(a_texture); found != a_cache.byTexture.end() && SameBacking(found->second->backing, backing))
-				return found->second;
 			const auto info = Describe(a_texture);
 			const std::string name = fmt::format("ForeignDraws::Mirror {}", info.name.empty() ? "engine texture" : info.name);
-			if (!graph || !backing.valid()) {
+			if (!graph || !api.GetHandle().valid()) {
 				a_cache.refused.insert(a_texture);
 				logger::warn("[ORG] foreign draws: {} has no native image; a plugin's bind of it stays null", name);
 				return nullptr;
 			}
-			D3D11_TEXTURE2D_DESC desc{};
-			a_texture->GetDesc(&desc);
 			auto texture = desc.SampleDesc.Count == 1 ? a_side.MakeMirror(name.c_str(), desc, api) : nullptr;
 			if (!texture) {
-				// A new backing may succeed where this one failed (a resize): only a texture that never mirrored is refused for good.
+				// A new shape may succeed where this one failed (a resize): only a texture that never mirrored is refused for good.
 				if (!a_cache.byTexture.contains(a_texture)) {
 					a_cache.refused.insert(a_texture);
 					logger::warn("[ORG] foreign draws: {} ({}x{}, format {}, {} samples) cannot be mirrored; a plugin's bind of it stays null", name, desc.Width,
@@ -141,7 +143,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			}
 			auto mirror = std::make_shared<Mirror>();
 			mirror->source.copy_from(a_texture);
-			mirror->backing = backing;
+			mirror->shape = desc;
 			mirror->texture = std::move(texture);
 			mirror->name = name;
 			D3D11_TEXTURE2D_DESC made{};
@@ -277,8 +279,11 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 		std::vector<ExternalWork::Access> accesses;
 		for (const auto& mirror : a_mirrors) {
 			auto source = GraphResourceOf(mirror->source.get());
-			// The engine texture changed size or backing since: the next bind makes a new mirror, and this one keeps its last copy.
-			if (!source || !SameBacking(source->GetAPIResource().GetHandle(), mirror->backing))
+			// The copy reads the image the engine texture has now. Once its shape changed, the next bind makes a new mirror and this
+			// one keeps its last copy: a view a plugin made on it cannot follow.
+			D3D11_TEXTURE2D_DESC desc{};
+			mirror->source->GetDesc(&desc);
+			if (!source || !source->GetAPIResource().GetHandle().valid() || !SameShape(*mirror, desc))
 				continue;
 			accesses.push_back(org::ExternalClient::Access::CopySource(*source));
 			copies->push_back({ mirror, std::move(source) });

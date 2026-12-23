@@ -58,7 +58,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 	/**
 	 * @brief Native's present, render owner, before the side device runs lists that use a_mirrors: copies each mirror's engine texture
 	 * (its current version) into it through native's external work, after the frame's epochs, then waits until that is on the queue,
-	 * so the side device's submission reads it. A mirror whose engine texture changed size or backing since it was made is skipped.
+	 * so the side device's submission reads it. A mirror whose engine texture changed shape since it was made is skipped.
 	 */
 	void Refresh(std::span<const MirrorPtr> a_mirrors);
 
