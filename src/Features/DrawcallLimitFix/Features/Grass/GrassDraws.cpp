@@ -14,7 +14,6 @@
 #include "SceneRenderer/Render/FrameDriver.h"
 #include "SceneRenderer/Render/LoadHold.h"
 #include "Snapshot/EngineReads.h"
-#include "Snapshot/FrameCamera.h"
 #include "Snapshot/Holders.h"
 
 #include "GrassShared/GrassCapture.h"
@@ -75,11 +74,8 @@ namespace DCLF::Features::Grass
 			// Nothing draws grass during a load hold either, even before DCLF owns the family.
 			const bool standDown = a_owned || LoadHold::Active();
 			GrassShared::SetDclfOwned(standDown);
-			if (!standDown)
-				return;
-			// Not the renderer's posAdjust, which belongs to the last pass here rather than the main view.
-			const auto eye = Snapshot::FrameCamera::DrawnEye();
-			GrassShared::RunStoodDownFrame({ .eye = { eye.x, eye.y, eye.z } });
+			if (standDown)
+				GrassShared::RunStoodDownFrame();
 		}
 
 		// Falls back to the shader GrassShared saw until the BSGrassShader singleton is known.

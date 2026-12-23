@@ -19,20 +19,13 @@ namespace GrassShared
 	void SetDclfOwned(bool owned);
 
 	/**
-	 * @brief The frame a stood-down callback runs for. The engine's renderer state is not the main view's at DCLF's frame point
-	 * (the shadow state's posAdjust holds whatever the last pass set), so what the callbacks would read from it inside the grass pass
-	 * comes from here.
+	 * @brief Registers a callback for frames DCLF owns grass. Holds at most four; register during PostPostLoad. A callback runs in the
+	 * frame's game half: in native the frame's camera is not built yet there. The engine's renderer state is not the main view's either.
 	 */
-	struct StoodDownFrame
-	{
-		float eye[3]{};  // the drawn main view's eye (Snapshot::FrameCamera::DrawnEye): posAdjust inside the main view's grass pass
-	};
-
-	/** @brief Registers a callback for frames DCLF owns grass. Holds at most four; register during PostPostLoad. */
-	void OnStoodDownFrame(void (*callback)(const StoodDownFrame& frame));
+	void OnStoodDownFrame(void (*callback)());
 
 	/** @brief Runs every stood-down callback in registration order. DCLF calls it on the frames it owns grass. */
-	void RunStoodDownFrame(const StoodDownFrame& frame);
+	void RunStoodDownFrame();
 
 	/** @brief Grass Optimizations' cull settings. The defaults are the vanilla-equivalent ones used without it. */
 	struct CullSettings

@@ -187,7 +187,7 @@ public:
 
 	/** @brief GrassShared stood-down callback, on frames DCLF owns grass and no grass SetupGeometry runs: updates the
 	    collision texture and publishes it with its constants for DCLF's grass draws. */
-	static void StoodDownUpdate(const GrassShared::StoodDownFrame& a_frame);
+	static void StoodDownUpdate();
 
 	/** @brief Direction grass leans: the shared wind's, or the engine's when the setting or the feature is off. */
 	[[nodiscard]] float2 GetWindDirection(float2 a_engineDirection) const;

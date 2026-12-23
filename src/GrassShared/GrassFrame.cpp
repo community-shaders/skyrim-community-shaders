@@ -12,7 +12,7 @@ namespace GrassShared
 		std::atomic<bool> dclfOwned{ false };
 
 		// Filled during PostPostLoad, then only read; the count publishes each entry.
-		std::array<void (*)(const StoodDownFrame&), kMaxStoodDownCallbacks> stoodDownCallbacks{};
+		std::array<void (*)(), kMaxStoodDownCallbacks> stoodDownCallbacks{};
 		std::atomic<uint32_t> stoodDownCount{ 0 };
 
 		// Written by the settings UI and the render thread, read by DCLF: each publish swaps in a whole snapshot.
@@ -32,7 +32,7 @@ namespace GrassShared
 		dclfOwned.store(owned, std::memory_order_release);
 	}
 
-	void OnStoodDownFrame(void (*callback)(const StoodDownFrame& frame))
+	void OnStoodDownFrame(void (*callback)())
 	{
 		if (!callback)
 			return;
@@ -45,11 +45,11 @@ namespace GrassShared
 		stoodDownCount.store(n + 1, std::memory_order_release);
 	}
 
-	void RunStoodDownFrame(const StoodDownFrame& frame)
+	void RunStoodDownFrame()
 	{
 		const uint32_t n = stoodDownCount.load(std::memory_order_acquire);
 		for (uint32_t i = 0; i < n; ++i)
-			stoodDownCallbacks[i](frame);
+			stoodDownCallbacks[i]();
 	}
 
 	void PublishSettings(const CullSettings& published)
