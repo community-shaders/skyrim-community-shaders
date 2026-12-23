@@ -201,7 +201,8 @@ script that steers the game from outside races the frames.
 5. **GPU:** [Nsight Perf](./nsight-perf.md) for counters per pass on NVIDIA. On AMD take an RGP profile and read it with
    [tools/rgp](../../tools/rgp/README.md). On Intel, turn on the "Intel GPU capture" setting (or `CS_INTEL_GPU_CAPTURE=1`): a
    diagnostic capture's `intel/passes.csv` then has the driver's counters per pass, and the log each pipeline's SIMD width and
-   scratch memory.
+   scratch memory. On Linux the driver hides its counters until `sysctl dev.i915.perf_stream_paranoid=0` (with the xe kernel driver,
+   `dev.xe.observation_paranoid=0`) is set, before the game starts.
 6. **Uneven motion at a good frame rate:** `smooth.py`, `judder.py` and [tools/pacing](../../tools/pacing/README.md).
    From a user, a diagnostic capture's `motion/` folder ([the bundle](./diagnostic-capture.md#the-bundle)).
 

@@ -183,7 +183,13 @@ namespace GpuCounters::detail
 				deviceProc(endQuery, "vkCmdEndQuery");
 				// The driver returns no entry point of an extension the device was not created with.
 				if (!acquireLock || !enumerateCounters || !getPassCount) {
-					unavailable = "the device was created without Intel's performance counters; turn on the Intel GPU capture and restart the game";
+					// Mesa's driver leaves the extension out unless the kernel lets every program read the counters.
+					unavailable = DriverCountersRequested() ?
+					                  "the graphics driver does not offer its performance counters; on Linux, set dev.i915.perf_stream_paranoid (or "
+					                  "dev.xe.observation_paranoid with the xe kernel driver) to 0 with sysctl and restart the game" :
+					                  "the device was created without Intel's performance counters; turn on the Intel GPU capture and restart the game";
+					if (DriverCountersRequested())
+						logger::warn("[Intel counters] not available: {}", unavailable);
 					return;
 				}
 				lead = a_host.FramesInFlight() + 1;
