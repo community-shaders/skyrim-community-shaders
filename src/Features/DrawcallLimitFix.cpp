@@ -41,6 +41,7 @@
 #include "SceneRenderer/Render/FrameTicket.h"
 #include "SceneRenderer/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Features/FeatureList.h"
+#include "Features/DrawcallLimitFix/Features/LocalLights/LocalShadowLights.h"
 #include "Utils/NativeHooks.h"
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
@@ -117,6 +118,12 @@ namespace
 			.gameHalfStart = [] { globals::features::drawcallLimitFix.OnNativeGameHalfStart(); },
 			.gameTicket = [] { return globals::features::drawcallLimitFix.NativeGameTicket(); },
 			.gameHalfEnd = [] { globals::features::drawcallLimitFix.OnNativeGameHalfEnd(); },
+			.capturePlainLights = [](const Snapshot::FrameSnapshot& a_snapshot) -> std::shared_ptr<const void> {
+				return DCLF::LocalShadowLights::CapturePlainLights(&a_snapshot);
+			},
+			.adoptPlainLights = [](std::shared_ptr<const void> a_lights) {
+				DCLF::LocalShadowLights::AdoptPlainLights(std::static_pointer_cast<const DCLF::PlainLights>(std::move(a_lights)));
+			},
 			.beginRenderHalf = [] { globals::features::drawcallLimitFix.BeginNativeRenderHalf(); },
 			.depthPassDrawn = [] { globals::features::drawcallLimitFix.DepthPassDrawn(); },
 			.ticketSuperseded = [](const std::shared_ptr<const void>& a_old, const std::shared_ptr<const void>& a_fresh) {

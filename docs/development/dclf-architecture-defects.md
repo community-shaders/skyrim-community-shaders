@@ -71,7 +71,8 @@ Then the engine and frame lanes, the budget and its rules can go, leaving the re
 The read detector exempts Renderer, GraphicsState, ShadowState, Shaders, the accumulator and bound state (`EngineReads.cpp`
 `RenderOwned`) without checking that the game thread never writes them, and about 20 sites read
 `globals::game::graphicsState`, `shadowState` or `renderer` without `CS_ENGINE_READ`, so the detector does not count them
-(ChainSteps, MenuSteps, WorldSteps, Steps, NativePost, `Utils/D3D.cpp`, `Utils/WorldCamera.cpp`, `FaceTint.cpp`, the Scaleform
+(`tools/check-engine-reads.py --list` names them, and keeps new ones out;
+ChainSteps, MenuSteps, WorldSteps, Steps, NativePost, `Utils/D3D.cpp`, `Utils/WorldCamera.cpp`, `FaceTint.cpp`, the Scaleform
 renderer). `FrameConstants.cpp`'s read of the projected-UV textures at the start of `BSGraphics::State` is the first to check.
 **Next:** wrap the unwrapped reads, list the fields of these objects the game thread writes and move them to the snapshot, and
 add a debug switch with hardware write watchpoints on chosen fields for the game thread.

@@ -2,6 +2,9 @@
 
 #include "RenderGraph/Frame/FrameDescription.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/FrameAnchors.h"
+#include "RenderGraph/Native/RenderThread.h"
+#include "Render/Runtime/LateRecordingThread.h"
 #include "Utils/Switches.h"
 #include "Testing/Testing.h"
 
@@ -99,6 +102,16 @@ namespace Snapshot::EngineReads
 				SourcePath(a_site.where.file_name()), a_site.where.line());
 		}
 
+		/** @brief A site's first misplaced read. */
+		void WarnMisplaced(const Site& a_site)
+		{
+			const bool game = ::FrameAnchors::IsMainThread();
+			logger::warn("[Snapshot] misplaced engine read: {}:{} reads {} on the {} while the render thread runs, tagged {}; {}", SourcePath(a_site.where.file_name()),
+				a_site.where.line(), kObjectNames[static_cast<std::size_t>(a_site.object)], game ? "game thread" : "render side",
+				kCategoryNames[static_cast<std::size_t>(a_site.category)],
+				game ? "a recording read belongs to the render side" : "the game update writes it, so the value belongs in the snapshot or a ticket part");
+		}
+
 		struct Totals
 		{
 			std::uint64_t live = 0, liveRender = 0, world = 0, captured = 0, ui = 0, frameStart = 0;
@@ -124,9 +137,23 @@ namespace Snapshot::EngineReads
 			}
 			if (t_frameStartDepth)
 				frameStart.fetch_add(1, std::memory_order_relaxed);
+#ifndef CS_RELEASE_PROFILE
+			if (!t_uiDepth && Misplaced() && !misplaced.fetch_add(1, std::memory_order_relaxed)) [[unlikely]]
+				WarnMisplaced(*this);
+#endif
 		}
 		if (!listed.load(std::memory_order_relaxed))
 			List(*this);
+	}
+
+	bool Site::Misplaced() const noexcept
+	{
+		namespace RenderThread = RenderGraph::Engine::Native::RenderThread;
+		if (!RenderThread::Running())
+			return false;
+		if (RenderThread::OnRenderThread() || org::runtime::OnLateRecordingWorker())
+			return !RenderOwned(object);
+		return ::FrameAnchors::IsMainThread() && (category == Category::RecordTime || category == Category::BoundState);
 	}
 
 	std::uint64_t Site::Live() const noexcept
@@ -293,12 +320,18 @@ namespace Snapshot::EngineReads
 			if (row.site->object == Object::Camera)
 				if (const auto n = row.site->half[static_cast<std::size_t>(Half::Record)].load(std::memory_order_relaxed))
 					cameraReads.push_back({ { "site", fmt::format("{}:{}", row.path, row.site->where.line()) }, { "per_world_frame", n / worldFrames } });
+		nlohmann::json misplacedReads = nlohmann::json::array();
+		for (const auto& row : rows)
+			if (const auto n = row.site->misplaced.load(std::memory_order_relaxed))
+				misplacedReads.push_back({ { "site", fmt::format("{}:{}", row.path, row.site->where.line()) },
+					{ "object", kObjectNames[static_cast<std::size_t>(row.site->object)] }, { "tag", kCategoryNames[static_cast<std::size_t>(row.site->category)] },
+					{ "reads", n } });
 		nlohmann::json kinds = nlohmann::json::object();
 		for (std::uint32_t k = 0; k < kKinds; ++k)
 			kinds[kKindKeys[k]] = frames[k];
 		::Testing::SetReport("engine_reads", { { "mode", RenderGraph::Frame::Driver::ModeName() }, { "frames", kinds }, { "sites", rows.size() }, { "live", all.live },
 												 { "captured", all.captured }, { "ui_frame", all.ui }, { "frame_start", all.frameStart }, { "world_per_frame", all.world / worldFrames }, { "world_per_frame_by_category", byCategory },
-												 { "render_half_per_world_frame", halves }, { "camera_record_reads", cameraReads }, { "features", features } });
+												 { "render_half_per_world_frame", halves }, { "camera_record_reads", cameraReads }, { "misplaced_reads", misplacedReads }, { "features", features } });
 
 		if (!Logging())
 			return;

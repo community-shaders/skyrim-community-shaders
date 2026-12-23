@@ -936,15 +936,13 @@ void InteriorSun::PreShadowMaps()
 		BindReceivers(none);
 		windows.receiverBound = false;
 	}
-	auto cell = globals::game::tes ? globals::game::tes->interiorCell : nullptr;
-	if (IsInteriorWithSun(cell))
-		ApplyInteriorShadowDistance();
-	if (!InteriorSunWindows::Wanted())
-		return;
 	// The graph modes' window maps are Drawcall Limit Fix's (DCLF::Integrations::InteriorSun::WindowEntries), so the scan and the
-	// window rasterization here run on D3D11 only.
+	// window rasterization here run on D3D11 only, on the game's own thread. The render thread never reads the cell.
+	if (RenderGraph::Engine::GraphMode() || !InteriorSunWindows::Wanted())
+		return;
+	auto cell = globals::game::tes ? globals::game::tes->interiorCell : nullptr;
 	if ((windows.masks.empty() && !settings.DetectOpenings) || !IsInteriorWithSun(cell) || !globals::shaderCache->IsEnabled() ||
-		!globals::state->ShaderEnabled(RE::BSShader::Type::Utility) || RenderGraph::Engine::GraphMode()) {
+		!globals::state->ShaderEnabled(RE::BSShader::Type::Utility)) {
 		if (windows.cell)
 			OnSceneTransitionReset(true);
 		return;

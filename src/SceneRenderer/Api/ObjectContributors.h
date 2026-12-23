@@ -184,7 +184,7 @@ namespace SceneRenderer::Api
 	/**
 	 * @brief Makes an object class DCLF's.
 	 *
-	 * - categoryRoot: the engine root the class's objects live under, or null for none yet. Called once per frame on the render thread.
+	 * - categoryRoot: the engine root the class's objects live under, or null for none yet. Called once per game update on the game thread.
 	 *   Two classes may share a root.
 	 * - categoryRoots: several such roots, listed into the sink. Called where categoryRoot is, so keep it to a few reads.
 	 *   Edits under a listed root are structural events like a cell's. A root that moves or goes away must also move the list.

@@ -78,6 +78,13 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	bool IsForeign(const void* a_caller);
 
 	/**
+	 * @brief IsForeign for the caller the innermost OuterCaller names, looked up through other plugins' patches of the method. A detour
+	 * that feeds CS's tables from the engine's calls asks it after naming its caller: another plugin's call is its own work, may come
+	 * from any thread, and must not reach them. False without an OuterCaller on this thread.
+	 */
+	bool OuterIsForeign();
+
+	/**
 	 * @brief The deferred context a context call made from a_caller goes to, or null when the call is the engine's or CS's, outside
 	 * guest mode, or with the switch off. a_draws marks a draw or dispatch, which makes the thread's list worth running. Any thread.
 	 */

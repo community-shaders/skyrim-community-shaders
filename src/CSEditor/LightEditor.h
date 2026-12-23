@@ -28,6 +28,9 @@ struct LightEditor : ExternalTool
 	/** @brief Gather all active scene lights into the internal list for display and editing. */
 	void GatherLights();
 
+	/** @brief The editor closed: lets go of the scene's lights it kept for the list. */
+	static void ReleaseSceneLights();
+
 	/** @brief Reset all light overrides to their original values. */
 	void ResetOverrides();
 

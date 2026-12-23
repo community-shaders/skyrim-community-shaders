@@ -1163,8 +1163,13 @@ namespace RenderGraph::Engine::Native
 		bool NativeState::InitializeTracked(NativeResource& a_record, const TextureRequest& a_request, rhi::Format a_format, uint32_t a_mips, uint32_t a_layers, uint32_t a_depth)
 		{
 			auto& texture = *a_record.graphOwned;
-			if (a_request.data)
+			if (a_request.data) {
+				// Only the render owner takes queued uploads ahead of its own work. Contents another thread queued would be copied after a
+				// write that thread makes next, so there the copy is submitted now.
+				if (!::FrameAnchors::IsRenderOwner() && !(a_request.bindFlags & D3D11_BIND_DEPTH_STENCIL))
+					return CopyTracked(a_record, a_request, a_format, a_mips, a_layers, a_depth);
 				return UploadTracked(a_record, a_request, a_format, a_mips, a_layers, a_depth);
+			}
 			const rhi::Resource& resource = texture.GetAPIResource();
 			ZeroWork zero;
 			if (!PrepareZero(a_record, resource.GetHandle(), zero))
@@ -1306,6 +1311,38 @@ namespace RenderGraph::Engine::Native
 				a_request.width, a_request.height, a_depth > 1 ? a_depth : 1, a_mips, a_layers, sources.data(), static_cast<uint32_t>(sources.size()),
 				__FILE__, __LINE__);
 			return true;
+		}
+
+		bool NativeState::CopyTracked(NativeResource& a_record, const TextureRequest& a_request, rhi::Format a_format, uint32_t a_mips, uint32_t a_layers, uint32_t a_depth)
+		{
+			auto& texture = *a_record.graphOwned;
+			const rhi::ResourceHandle handle = texture.GetAPIResource().GetHandle();
+			std::shared_ptr<rhi::ResourcePtr> upload;
+			std::vector<InitialCopy> copies;
+			rhi::TextureSubresourceRange all{};
+			if (!StageInitialData(handle, a_request, a_format, a_mips, a_layers, a_depth, upload, copies, all) || copies.empty())
+				return false;
+			// The layouts the context's copies use (RunOp).
+			const ::RenderGraph::ExternalWork::Access access{ &texture, {},
+				{ rhi::ResourceAccessType::CopyDest, OnD3D12() ? rhi::ResourceLayout::Common : rhi::ResourceLayout::CopyDest, rhi::ResourceSyncState::Copy } };
+			NativeResource* const used[] = { &a_record };
+			Immediate::Work work;
+			work.accesses = { &access, 1 };
+			work.used = used;
+			return immediate.Run(
+				"initial contents " + a_request.name, work,
+				[&](rhi::CommandList& a_list, const Immediate::Descriptors&) {
+					for (const auto& copy : copies) {
+						rhi::BufferTextureCopyFootprint region{};
+						region.texture = handle;
+						region.buffer = (*upload)->GetHandle();
+						region.mip = copy.mip;
+						region.arraySlice = copy.slice;
+						region.footprint = copy.footprint;
+						a_list.CopyBufferToTexture(region);
+					}
+				},
+				{ upload }) != 0;
 		}
 
 		uint64_t NativeState::InitializeShaderRead(NativeResource& a_record, const TextureRequest& a_request, rhi::Format a_format, uint32_t a_mips, uint32_t a_layers,

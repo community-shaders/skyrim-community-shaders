@@ -81,6 +81,8 @@ namespace RenderGraph::Engine::Native::Scene
 		std::shared_ptr<const DCLF::Features::Shadows::Native::LightSet> shadowLights;
 		// Light Limit Fix's scene lights, taken after the queued lights and the casters. Null without Light Limit Fix.
 		std::shared_ptr<const LightLimitFixLights> pointLights;
+		// Without Light Limit Fix: DCLF's plain lights, taken at the same place (SceneClient::capturePlainLights).
+		std::shared_ptr<const void> plainLights;
 		/**
 		* @brief The first-person camera (415007) between the shift and the shift back, and Main::DrawWorld's eye (415027): the first-person
 		* node's position, where the engine puts the first-person view. It is not the world camera's position: while the player runs it

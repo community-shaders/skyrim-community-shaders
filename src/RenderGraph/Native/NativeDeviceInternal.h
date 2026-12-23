@@ -704,7 +704,7 @@ namespace RenderGraph::Engine::Native
 			/**
 			 * @brief A tracked texture's first contents. With data they go through the graphs' upload service, which copies them ahead
 			 * of the next work that can use the texture (the graphs' next submission, or the context's next operation on the render
-			 * thread). Without data the external client moves it out of Undefined and the same submission zeroes it. No wait, since the
+			 * thread). On another thread they are copied at once (CopyTracked). Without data the external client moves it out of Undefined and the same submission zeroes it. No wait, since the
 			 * ledger orders every later use.
 			 */
 			bool InitializeTracked(NativeResource& a_record, const TextureRequest& a_request, rhi::Format a_format, uint32_t a_mips, uint32_t a_layers, uint32_t a_depth);
@@ -726,6 +726,9 @@ namespace RenderGraph::Engine::Native
 
 			/** @brief InitializeTracked's contents, through the graphs' upload service. False, logged once, when it cannot take them. */
 			bool UploadTracked(NativeResource& a_record, const TextureRequest& a_request, rhi::Format a_format, uint32_t a_mips, uint32_t a_layers, uint32_t a_depth);
+
+			/** @brief InitializeTracked's contents in a submission of their own, off the render owner: work the calling thread makes next follows them. */
+			bool CopyTracked(NativeResource& a_record, const TextureRequest& a_request, rhi::Format a_format, uint32_t a_mips, uint32_t a_layers, uint32_t a_depth);
 
 			/**
 			 * @brief Uploads an exempt texture and leaves it in shader-read. No wait. Returns the timeline value it is ready at, or 0.

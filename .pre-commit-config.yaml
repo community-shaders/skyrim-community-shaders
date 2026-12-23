@@ -80,6 +80,16 @@ repos:
             pass_filenames: false
             files: ^(src/.*\.(cpp|h|hpp|inl)|tools/(check-holders\.py|holders-baseline\.json))$
 
+    # No new raw reads of engine memory outside the live-read detector (docs/development/engine-rules.md).
+    - repo: local
+      hooks:
+          - id: engine-reads
+            name: engine reads check
+            entry: python tools/check-engine-reads.py
+            language: python
+            pass_filenames: false
+            files: ^(src/.*\.(cpp|h|hpp|inl)|tools/(check-engine-reads\.py|check-game-writes\.py|engine-reads-baseline\.json))$
+
     - repo: https://github.com/rbubley/mirrors-prettier
       rev: v3.10.3
       hooks:

@@ -24,7 +24,7 @@ namespace DCLF::Features::Effects
 		 */
 		RE::NiNode* WeatherNode()
 		{
-			const auto* state = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState);
+			const auto* state = CS_ENGINE_READ(ShaderManagerState, CapturePoint, globals::game::smState);
 			auto* sceneNode = state ? state->shadowSceneNode[0] : nullptr;
 			if (!sceneNode)
 				return nullptr;
@@ -42,7 +42,7 @@ namespace DCLF::Features::Effects
 			return found;
 		}
 
-		/** @brief Render thread, every frame and at each category capture: the effects' own category roots. */
+		/** @brief Game thread, every update and at each category capture: the effects' own category roots. */
 		void GatherRoots(Api::CategoryRootSink& a_sink)
 		{
 			a_sink.Add(WeatherNode());

@@ -50,6 +50,8 @@ namespace SceneRenderer
 		Portals,      // the main camera's portal programs (Features/Portals/PortalsFeature.cpp)
 		Membranes,  // the shader effects' membrane geometry, the world's and first person's (Features/MenuViews/MenuScenesMembranes.cpp)
 		Precipitation,   // the rain and snow geometry (Features/Precipitation/PrecipitationNative.cpp)
+		TreeLodAtlas,    // the worldspace's tree LOD atlas, held (Features/TreeLod/TreeLodTables.cpp)
+		GrassShown,      // there while the engine shows its grass node (Features/Grass/GrassDraws.cpp)
 		Count
 	};
 	inline constexpr std::size_t kTicketParts = static_cast<std::size_t>(TicketPart::Count);

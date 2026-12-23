@@ -151,10 +151,10 @@ namespace DCLF::Features::Reflection
 	void CullHiddenByUpdate(Api::CullHiddenNodes& a_nodes)
 	{
 		// TESWaterReflections::Update (AE 0x140520570) hides the player's 3D while it renders the faces, then restores it.
-		if (auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton()))
+		if (auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()))
 			a_nodes.Add(player->Get3D(false));
 		// It hides the water objects' shapes around the faces too.
-		if (auto* water = CS_ENGINE_READ(Water, RecordTime, RE::TESWaterSystem::GetSingleton()))
+		if (auto* water = CS_ENGINE_READ(Water, CapturePoint, RE::TESWaterSystem::GetSingleton()))
 			for (const auto& object : water->waterObjects)
 				if (object && object->shape)
 					a_nodes.Add(object->shape.get());

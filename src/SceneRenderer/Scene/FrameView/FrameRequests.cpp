@@ -166,7 +166,7 @@ namespace SceneRenderer::Scene
 			ForEachGatheredRoot(listing, [&hash](RE::NiNode* a_root) { hash.Mix(a_root); });
 			if (const auto& unheld = Extensions::RegisteredUnheldRoots(); unheld.owner)
 				hash.Mix(unheld.owner());
-			if (auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton())) {
+			if (auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton())) {
 				hash.Mix(tes->objRoot);
 				hash.Mix(tes->interiorCell);
 				const auto* grid = tes->gridCells;
@@ -217,7 +217,7 @@ namespace SceneRenderer::Scene
 					}
 				}
 			};
-			if (auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton())) {
+			if (auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton())) {
 				if (auto* objRoot = tes->objRoot)
 					hash.Mix(objRoot->GetChildren().size());
 				mix(tes->objRoot);
@@ -236,7 +236,7 @@ namespace SceneRenderer::Scene
 			if (const auto& unheld = Extensions::RegisteredUnheldRoots(); unheld.owner)
 				mix(unheld.owner());
 			// Watched whether or not a cell is loaded yet.
-			for (auto* sceneNode : CS_ENGINE_READ(ShaderManagerState, RecordTime, RE::BSShaderManager::State::GetSingleton()).shadowSceneNode)
+			for (auto* sceneNode : CS_ENGINE_READ(ShaderManagerState, CapturePoint, RE::BSShaderManager::State::GetSingleton()).shadowSceneNode)
 				watch(sceneNode);
 			return hash.value;
 		}
@@ -323,7 +323,7 @@ namespace SceneRenderer::Scene
 				}
 			};
 
-			if (auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton())) {
+			if (auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton())) {
 				if (auto* objRoot = tes->objRoot) {
 					for (auto& child : Engine::Children(*objRoot)) {
 						if (auto* multiBound = child ? netimmerse_cast<RE::BSMultiBoundNode*>(child.get()) : nullptr)

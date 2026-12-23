@@ -6,6 +6,11 @@
 #include <cstdint>
 #include <memory>
 
+namespace Snapshot
+{
+	struct FrameSnapshot;
+}
+
 namespace RenderGraph::Engine::Native
 {
 	struct SceneClient
@@ -16,6 +21,10 @@ namespace RenderGraph::Engine::Native
 		std::shared_ptr<const void> (*gameTicket)() = nullptr;
 		/** @brief The game half ends: the late poses are confirmed with the scene graph as the render half sees it. Game thread. */
 		void (*gameHalfEnd)() = nullptr;
+		/** @brief Without Light Limit Fix: the update's plain lights, for the point light table. Game thread, after the queued lights and the shadow casters. */
+		std::shared_ptr<const void> (*capturePlainLights)(const ::Snapshot::FrameSnapshot& a_snapshot) = nullptr;
+		/** @brief The plain lights of the world render that starts, or null. Render thread. */
+		void (*adoptPlainLights)(std::shared_ptr<const void> a_lights) = nullptr;
 		/** @brief A routed render starts: the frame renders the game half's ticket. Render thread. */
 		void (*beginRenderHalf)() = nullptr;
 		/** @brief The world's depth draws are done. Render thread. */

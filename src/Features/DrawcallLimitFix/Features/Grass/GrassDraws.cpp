@@ -11,8 +11,10 @@
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
 #include "SceneRenderer/Render/DrawFamilies/FamilySlots.h"
+#include "SceneRenderer/Render/FrameDriver.h"
 #include "SceneRenderer/Render/LoadHold.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/Holders.h"
 
 #include "GrassShared/GrassCapture.h"
@@ -24,6 +26,7 @@
 #include <rhi.h>
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -44,12 +47,17 @@ namespace DCLF::Features::Grass
 		// Out of the world no grass frame runs, so the render side drains the removals the world's unload sends.
 		[[maybe_unused]] const bool g_grassOutOfWorld = Snapshot::Holders::AddOutOfWorldDrain(Snapshot::Holders::Side::Render, [] { RenderMirror().Drain(0, TakenFadeClock()); });
 
-		// The tg console command hides BGSGrassManager's grass node (+0xF4 bit 0).
-		bool EngineGrassShown()
+		/**
+		 * @brief The game half (TicketPart::GrassShown): a part while the engine shows its grass. The tg console command hides
+		 * BGSGrassManager's grass node (+0xF4 bit 0).
+		 */
+		std::shared_ptr<const void> TakeGrassShown()
 		{
+			static const auto shown = std::make_shared<const bool>(true);
+			CS_ENGINE_READ_MARK(Scene, CapturePoint);
 			const auto* manager = Engine::Global<const std::byte*>(Address::kGrassManager);
 			const auto* node = manager ? *reinterpret_cast<const std::byte* const*>(manager + Address::kGrassManagerNode) : nullptr;
-			return node && (*reinterpret_cast<const std::uint32_t*>(node + 0xF4) & 1u) == 0;
+			return node && (*reinterpret_cast<const std::uint32_t*>(node + 0xF4) & 1u) == 0 ? shown : nullptr;
 		}
 
 		bool Decide(const Api::DrawFamilyFrame& a_frame)
@@ -57,7 +65,7 @@ namespace DCLF::Features::Grass
 			const auto& mirror = RenderMirror();
 			if (!a_frame.scene || !TablesOf(*a_frame.scene) || !mirror.BucketSlots())
 				return false;
-			return a_frame.Pipelines(EngineGrassShown());
+			return a_frame.Pipelines(TicketPartOf(TicketPart::GrassShown) != nullptr);
 		}
 
 		// Grass Optimizations and Grass Collision stand down on the frames DCLF draws grass.
@@ -70,10 +78,7 @@ namespace DCLF::Features::Grass
 			if (!standDown)
 				return;
 			// Not the renderer's posAdjust, which belongs to the last pass here rather than the main view.
-			auto* camera = CS_ENGINE_READ(Camera, RecordTime, RE::Main::WorldRootCamera());
-			if (!camera)
-				return;
-			const auto& eye = camera->world.translate;
+			const auto eye = Snapshot::FrameCamera::DrawnEye();
 			GrassShared::RunStoodDownFrame({ .eye = { eye.x, eye.y, eye.z } });
 		}
 
@@ -179,6 +184,7 @@ namespace DCLF::Features::Grass
 
 	void RegisterFamily(Api::InstallContext& a_context)
 	{
+		RegisterTicketPart(TicketPart::GrassShown, &TakeGrassShown);
 		a_context.RegisterDrawFamily({ .family = Api::DrawFamily::Grass,
 			.objectClass = Api::ObjectClass::Grass,
 			.resources = TablesId(),

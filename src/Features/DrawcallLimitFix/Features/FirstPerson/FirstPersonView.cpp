@@ -223,7 +223,7 @@ namespace DCLF::Features::FirstPerson
 	void CullHiddenSkeleton(Api::CullHiddenNodes& a_nodes)
 	{
 		// Main::Draw (AE 0x1406444b0) keeps the skeleton hidden for every view except its own first-person draw.
-		if (auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton())) {
+		if (auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton())) {
 			const RE::NiAVObject* thirdPerson = player->Get3D(false);
 			const RE::NiAVObject* firstPerson = player->Get3D(true);
 			if (firstPerson && firstPerson != thirdPerson)

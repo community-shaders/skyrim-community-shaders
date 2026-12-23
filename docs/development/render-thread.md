@@ -118,7 +118,7 @@ All paths are under `src/`.
 | Input thread | `Input/InputThread.{h,cpp}`, `Features/CameraLatencyFix/InputTap.{h,cpp}` | Raw Input mouse, XInput pad, `ClipCursor`; the game's mouse read served from it. |
 | Game-visible side effects | `Snapshot/SideEffects.{h,cpp}` | What the engine's render half did that game code reads, listed in the header: stage events, visibility, fades, decal queue, CS's own engine writes. |
 | Retire queue | `Snapshot/Retire.{h,cpp}` | Engine lane (drained on the main thread at MainTick, after the frame-job wait) and render lane (drained at adoption). |
-| Live-read detector | `Snapshot/EngineReads.{h,cpp}` | `CS_ENGINE_READ`, scopes by half (`RenderHalfScope`, `FrameStartScope`). |
+| Live-read detector | `Snapshot/EngineReads.{h,cpp}` | `CS_ENGINE_READ`, scopes by half (`RenderHalfScope`, `FrameStartScope`), the check of a read against its thread (`Site::Misplaced`). |
 | Copy group | `Snapshot/CopyGroup.{h,cpp}` | The update's CS jobs that read game state, from the game half's start to the update's seal. Only where the simulation lane is not installed do they read engine memory, and then the group holds the engine's later writers. |
 | UI command stream | `Snapshot/UiCommandStream.h` | Scaleform calls recorded per stream with a start-state header. |
 | Other blocks | `FaceTint`, `PrecipitationOcclusion`, `StealthLights` | Face tint bakes, precipitation projection, stealth light sums. |
@@ -145,7 +145,7 @@ All paths are under `src/`.
 |---|---|---|
 | Frame ticket | `SceneRenderer/Render/FrameTicket.h` | The game half's product: frame globals, scene step, installed frame, late-pose plan, sampling sequence, ticket parts, the scene fragment. |
 | Game half and render half | `SceneRenderer/Render/FrameDriver.{h,cpp}` | `GameFrameStart` (game), `BeginFrame` (render), `GameHalfEnd`, `TicketSuperseded`. |
-| Ticket parts | `FrameDriver.h` `TicketPart`, `RegisterTicketPart`, `TicketPartOf` | WaterScene, SkyRoot, Fades, AnimatedFades, FirstPerson, Portals, Membranes, Precipitation. A part may have a fold for skipped tickets. |
+| Ticket parts | `FrameDriver.h` `TicketPart`, `RegisterTicketPart`, `TicketPartOf` | WaterScene, SkyRoot, Fades, AnimatedFades, FirstPerson, Portals, Membranes, Precipitation, TreeLodAtlas, GrassShown. A part may have a fold for skipped tickets. |
 | Frame values producer | `SceneRenderer/Gpu/FrameValues.{h,cpp}`, `Api/FrameValues.h` | `KickSample` per ticket on the game half; `Kick` per render on the render side; staged records applied in ticket order; `perRender` pools. |
 | Scene state per half | `SceneRenderer/Scene/FrameView/` | `InstalledFrame` copied per ticket and adopted per render; `SceneStep`, `RenderSerial`. |
 | Shadow light set | `Features/Shadows/Native/LightSet.{h,cpp}` | Captured shadow lights, boards and portal context; the render side reads only this. |
@@ -160,7 +160,7 @@ All paths are under `src/`.
 | What | Where | Notes |
 |---|---|---|
 | Game-thread queue | `Utils/GameThread.{h,cpp}` | `Post` runs a task at the next main tick; `Run` runs now on the main thread, else posts; `UiFrameScope` marks the ImGui frame. CS's writes to game state go through `GameThread::Write`. |
-| Thread ownership checks | `Utils/ThreadSide.{h,cpp}` | `ExpectRender`, `ExpectGame`: log once per call site on the wrong side. |
+| Thread ownership checks | `Utils/ThreadSide.{h,cpp}`, `Utils/ThreadOwned.h` | `ExpectRender`, `ExpectGame`: log once per call site on the wrong side. `OwnedBy<Side, T>`: a value whose every access is checked. |
 
 ### The simulation (`src/Simulation/`)
 
@@ -282,6 +282,7 @@ mode in particular:
 | Check | How to turn it on | What it tells you |
 |---|---|---|
 | Live-read detector | `--set env.CS_SNAPSHOT_DETECT=1` | `[Snapshot]` tables at loads and exit: engine reads per world frame by site, feature, category and half (capture, game half, record half, frame start, frame end). The record half's game-mutated reads must stay near 0. |
+| Misplaced engine reads | always on in development builds | `[Snapshot] misplaced engine read:` once per site, and `report.engine_reads.misplaced_reads`: the render side read a game-mutated object outside a capture, or the game thread made a read tagged as recording. Raw reads are not seen: `tools/check-engine-reads.py` counts those. |
 | Engine-render detector | same switch (`CS_ENGINE_ZONES=1` installs only the sites, for Tracy) | `[EngineZones]` tables: engine render calls per frame by kind. Unrouted world frames: 1 (Main::DrawFrame), routed updates 0. |
 | Off-thread `Current()` | always on | `[Snapshot] Current() read off the render thread while it renders` names the call site. |
 | `ThreadSide` | always on | One line per call site that touches owned state from the wrong thread. |
