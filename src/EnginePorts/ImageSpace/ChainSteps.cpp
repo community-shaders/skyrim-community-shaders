@@ -29,6 +29,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/OneShot.h"
 #include "RenderGraph/Frame/PostChain.h"
 #include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -1481,8 +1482,15 @@ namespace RenderGraph::Engine::ImageSpace
 			Frame::Driver::NoteStepLag(segment, client.id, what());
 			return true;
 		}
+		// The save screenshot copies the final target. After a routed tonemap with no TAA, that has the image only once the
+		// pass-through copy ran.
+		const bool saveShot = key.scope == WorldScope::Screenshot;
+		if (saveShot)
+			QueueThrough();
 		const auto staged = client.batch.size();
 		const bool taken = StageStep(client, entry, part.SpecOf(entry), a_effect, a_compute, a_groups);
+		if (saveShot && client.batch.size() > staged)
+			client.batch.back().shot = &NativePost::SaveShot();
 		// A draw of only the dynamic-resolution part into the scratch target takes the image's copy first.
 		if (client.batch.size() > staged && part.preCopy[entry] != kNoCopy) {
 			const auto& viewport = client.batch[staged].at.viewport;
@@ -1574,11 +1582,17 @@ namespace RenderGraph::Engine::ImageSpace
 
 	void OpenThrough()
 	{
+		if (QueueThrough() && Usable())
+			Flush();
+	}
+
+	bool QueueThrough()
+	{
 		auto& chain = Chain();
 		const bool written = std::exchange(chain.scratchWritten, false);
 		const bool taa = std::exchange(chain.taaRouted, false);
 		if (!written || taa)
-			return;
+			return false;
 		constexpr std::size_t p = 2;
 		auto& client = IS().post[static_cast<std::size_t>(kChainParts[p])];
 		// The routed tonemap drew from the held build, so that build has the copy. A schedule without it is a mismatch.
@@ -1587,11 +1601,10 @@ namespace RenderGraph::Engine::ImageSpace
 		if (entry == kNoCopy || !RowOn(Frame::SegmentId::Ui, held->table->parts[p].RowOf(entry)) || !held->table->parts[p].Made(entry)) {
 			Frame::Driver::NoteTapError(Frame::Driver::TapError::NotInDescription, Frame::SegmentId::Ui,
 				"the routed tonemap wrote the LDR scratch, and the pass-through copy is not in the frame's schedule");
-			return;
+			return false;
 		}
 		client.batch.push_back({ .entry = entry });
-		if (Usable())
-			Flush();
+		return true;
 	}
 
 	void OpenCapture()

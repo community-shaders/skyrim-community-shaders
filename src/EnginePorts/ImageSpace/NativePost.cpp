@@ -55,7 +55,12 @@
 
 namespace RenderGraph::Engine::ImageSpace
 {
-	std::atomic<std::uint32_t> NativePost::g_saveShotsDone{ 0 };
+	Frame::OneShot& NativePost::SaveShot()
+	{
+		static Frame::OneShot shot("the save screenshot's copy",
+			[] { return FrameAnchors::EngineTexture(FrameAnchors::Colour(RE::RENDER_TARGET::kSAVE_GAME_SCREENSHOT)).Version(); });
+		return shot;
+	}
 
 	namespace NativePost
 	{
@@ -446,7 +451,8 @@ namespace RenderGraph::Engine::ImageSpace
 					taa.rows = TaaRows(a_f, route.taaOut);
 					steps.push_back(std::move(taa));
 				}
-				if (!route.direct && a_f.screenshot)
+				// The copy reads the final target, which every route ends in.
+				if (a_f.screenshot)
 					steps.push_back(Step(WorldScope::Screenshot, E::ISCopy, 0, ChainGroup::kScreenshot));
 				if (!route.direct && a_f.upsample && a_f.DynamicResolution()) {
 					auto up = Step(WorldScope::Upsample, E::ISUpsampleDynamicResolution, 0, ChainGroup::kUpsample);
@@ -1456,9 +1462,13 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto taa = Field<std::uintptr_t>(base, 0x1f0);
 			EnterScope(ScopeKind::Effect);
 			const auto tail = EofTailSteps(f, r.state, route);
-			for (const auto& step : tail)
+			SaveShot().Expect();
+			for (const auto& step : tail) {
+				if (step.key.scope == WorldScope::Screenshot)
+					SaveShot().Offer();
 				if (step.key.scope != WorldScope::Upsample)
 					Stage(step);
+			}
 			for (const auto& call : route.ldr)
 				RunSlot(call, true);
 			for (const auto& step : tail)
@@ -1478,12 +1488,8 @@ namespace RenderGraph::Engine::ImageSpace
 				Field<float>(taa, 0x28) = trunc(h * ry) * (1.0f / h);
 				RenderGraph::Engine::Native::WorldPass::SetTaaForm(0);
 			}
-			if (!route.direct && f.screenshot) {
-				// The copy is reported back; the capture completes the request on the game thread (Screenshots.cpp).
-				if (const auto* block = NativeBlock())
-					g_saveShotsDone.store(block->saveShots, std::memory_order_release);
+			if (f.screenshot)
 				globals::game::renderer->UpdateViewPort(0, 0, false);
-			}
 			KeepTargets(a_final);
 			if (!route.direct && f.upsample && f.DynamicResolution())
 				globals::game::renderer->UpdateViewPort(0, 0, true);

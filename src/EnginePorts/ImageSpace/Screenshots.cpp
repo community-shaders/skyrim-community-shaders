@@ -8,9 +8,9 @@
 // and the render side has CS's Screenshot feature save the frame to each. So DrawFrame's two PrintScreen copies never run.
 //
 // A save's screenshot: the save request pump asks for it through the manager's +0x211. The capture takes it as a count, the render
-// side's end-of-frame effects copy the frame into kSAVE_GAME_SCREENSHOT and report the count back, and a later capture completes the
-// request as the engine's end-of-frame effects did (+0x211 cleared, +0x218 the frame counter). Main::DrawFrame's handshake then
-// marks it ready and the pump writes the save.
+// side's end-of-frame effects copy the frame into kSAVE_GAME_SCREENSHOT (SaveShot), and once a stage with the copy is submitted, a
+// later capture completes the request as the engine's end-of-frame effects did (+0x211 cleared, +0x218 the frame counter).
+// Main::DrawFrame's handshake then marks it ready and the pump writes the save.
 
 #include "Features/ScreenshotFeature.h"
 #include "Globals.h"
@@ -133,8 +133,8 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto base = ManagerBase();
 			if (!base)
 				return;
-			// The render side copied the request: complete it as RenderEndOfFrameEffects did.
-			if (s_inFlight && g_saveShotsDone.load(std::memory_order_acquire) >= s_inFlight) {
+			// The render side submitted the request's copy: complete it as RenderEndOfFrameEffects did.
+			if (s_inFlight && SaveShot().Completed() >= s_inFlight) {
 				Field<bool>(base, 0x211) = false;
 				Field<std::uint64_t>(base, 0x218) = (std::max)(std::uint64_t{ 1 }, static_cast<std::uint64_t>(*G().frameCounter));
 				if (s_inFlight <= 16)
