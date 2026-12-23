@@ -34,7 +34,9 @@ namespace RenderGraph::Engine
 				return true;
 			};
 			if (engine[a_input].texture && engine[a_input].SRV && !unbacked(a_input)) {
-				targets.input = FrameAnchors::EngineTexture(FrameAnchors::Colour(a_input));
+				// The tonemap is after the upscale: kMAIN is at the render size, its display twin holds the scene.
+				const auto twin = Engine::Targets::DisplayTwinOf(FrameAnchors::Colour(a_input));
+				targets.input = twin ? twin : FrameAnchors::EngineTexture(FrameAnchors::Colour(a_input));
 				D3D11_TEXTURE2D_DESC desc{};
 				REX::W32::AsReal(engine[a_input].texture)->GetDesc(&desc);
 				targets.inputFormat = rhi::helpers::ToRHI(desc.Format);
