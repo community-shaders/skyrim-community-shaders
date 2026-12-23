@@ -132,6 +132,11 @@ namespace SceneRenderer
 		static void BeginGameHalf(std::shared_ptr<const FrameGlobals> a_globals);
 		/** @brief Native, game thread: the end of the driver's game half. */
 		static void EndGameHalf();
+		/**
+		 * @brief Native, game thread: the newest capture a game half had, for a copy made at a plugin's call outside one, which binds it
+		 * with a Scope. Null before the world's first.
+		 */
+		static std::shared_ptr<const FrameGlobals> OfUpdate();
 		/** @brief The capture this thread reads: its Scope's, the game half's on the game thread, or the latest adopted on the thread that owns rendering. */
 		static const FrameGlobals& Current();
 		/** @brief Reads since the last call from a thread with neither a scope nor render ownership. The live-read detector's FrameGlobals site holds the count. */

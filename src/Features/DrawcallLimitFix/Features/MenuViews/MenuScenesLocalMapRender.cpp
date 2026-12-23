@@ -467,6 +467,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 	{
 		// Asked for now, so the memory can be there when the request arrives.
 		::RenderGraph::Frame::MemoryDemand::Want(MapMemory::LocalMap);
+		const auto globals = FrameGlobals::OfUpdate();
+		if (!globals)
+			return;
+		const FrameGlobals::Scope scope(globals);
 		auto request = CopyLocalMap(a_renderer);
 		if (!request)
 			return;

@@ -4,6 +4,7 @@
 #include "Utils/Zones.h"
 #include "SceneRenderer/Shading/GeometryPort.h"
 #include "SceneRenderer/Shading/LightingConstants.h"
+#include "Snapshot/Holders.h"
 #include "Snapshot/FrameCamera.h"
 #include "SceneRenderer/Shading/MaterialPort.h"
 #include "SceneRenderer/EngineAccess/Walkers.h"
@@ -260,6 +261,11 @@ namespace SceneRenderer
 		thread_local const FrameGlobals* scoped = nullptr;
 		// The driver's game half's capture (BeginGameHalf), on the game thread.
 		thread_local std::shared_ptr<const FrameGlobals> gameHalf;
+		// The newest of them, kept after its game half (OfUpdate). The game thread's.
+		std::shared_ptr<const FrameGlobals> ofUpdate;
+		[[maybe_unused]] const bool ofUpdateHolder = Snapshot::Holders::Register({ .name = "FrameGlobals.OfUpdate", .bound = Snapshot::Holders::Bound::World,
+			.side = Snapshot::Holders::Side::Game, .count = [] { return Snapshot::Holders::Count{ .items = ofUpdate ? 1u : 0u }; },
+			.holds = "the newest update's engine globals, with their views", .end = [] { ofUpdate = nullptr; } });
 
 		/** @brief The first unscoped read's thread and callers, as module+offset, for the log line. */
 		std::string UnscopedReader()
@@ -422,6 +428,12 @@ namespace SceneRenderer
 	void FrameGlobals::BeginGameHalf(std::shared_ptr<const FrameGlobals> a_globals)
 	{
 		gameHalf = std::move(a_globals);
+		ofUpdate = gameHalf;
+	}
+
+	std::shared_ptr<const FrameGlobals> FrameGlobals::OfUpdate()
+	{
+		return ofUpdate;
 	}
 
 	void FrameGlobals::EndGameHalf()
