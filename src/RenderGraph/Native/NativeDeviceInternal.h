@@ -883,6 +883,8 @@ namespace RenderGraph::Engine::Native
 		HRESULT CheckFormatSupport(DXGI_FORMAT a_format, UINT* a_support);
 		HRESULT CheckFeatureSupport(D3D11_FEATURE a_feature, void* a_data, UINT a_size);
 		std::shared_ptr<NativeResource> Resolve(const void* a_object);
+		/** @brief The record behind a streamed texture's current window, or null. */
+		std::shared_ptr<NativeResource> WindowOf(NativeResource& a_shell);
 		HRESULT ContextMap(ID3D11Resource* a_resource, UINT a_subresource, D3D11_MAP a_type, UINT a_flags, D3D11_MAPPED_SUBRESOURCE* a_out);
 		void ContextUnmap(ID3D11Resource* a_resource, UINT a_subresource);
 		void ContextUpdateSubresource(ID3D11Resource* a_resource, UINT a_subresource, const D3D11_BOX* a_box, const void* a_data, UINT a_rowPitch, UINT a_depthPitch);

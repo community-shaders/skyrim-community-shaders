@@ -1061,6 +1061,39 @@ namespace RenderGraph::Engine::Native
 			return RunOp("generate mips " + a_record->name, uses, record, { a_record, scratch }, &a_routed) != 0;
 		}
 
+		/** @brief Logs once per operation that it named a streamed texture's shell, which has no storage. */
+		void RefuseShell(std::atomic_flag& a_logged, const char* a_operation, const NativeResource& a_shell)
+		{
+			if (!a_logged.test_and_set())
+				logger::error("[ORG native] {} \"{}\", a streamed texture: it has no storage of its own, so that is not done (logged once)", a_operation,
+					a_shell.debugName.empty() ? a_shell.name : a_shell.debugName);
+		}
+
+		/** @brief A shell's window for a copy that reads it. */
+		struct ShellWindow
+		{
+			std::shared_ptr<NativeResource> record;  // null when it has none, or none that is an image
+			uint32_t shellMips = 1;
+			uint32_t missing = 0;  // the shell's first levels, which the window does not hold
+		};
+
+		ShellWindow ReadWindow(NativeResource& a_shell, ID3D11Resource* a_texture)
+		{
+			ShellWindow window;
+			window.record = WindowOf(a_shell);
+			if (window.record && window.record->kind != NativeResource::Kind::Image)
+				window.record = nullptr;
+			// Every shell is a 2D texture (CreateStreamShell).
+			winrt::com_ptr<ID3D11Texture2D> texture;
+			if (!window.record || FAILED(a_texture->QueryInterface(IID_PPV_ARGS(texture.put()))))
+				return {};
+			D3D11_TEXTURE2D_DESC desc{};
+			texture->GetDesc(&desc);
+			window.shellMips = (std::max)(desc.MipLevels, 1u);
+			window.missing = window.shellMips > window.record->shape.mips ? window.shellMips - window.record->shape.mips : 0;
+			return window;
+		}
+
 		/** @brief The image subresources an RTV, DSV or UAV covers. */
 		template <class ViewDesc>
 		VkImageSubresourceRange ViewRange(const ViewDesc& a_desc, const Shape& a_shape, VkImageAspectFlags a_aspects)
@@ -1257,6 +1290,16 @@ namespace RenderGraph::Engine::Native
 			return wrapped && wrapped != a_object && Tripwire::IsHandle(wrapped) ? Resolve(wrapped) : nullptr;
 		}
 
+		std::shared_ptr<NativeResource> WindowOf(NativeResource& a_shell)
+		{
+			winrt::com_ptr<ID3D11ShaderResourceView> window;
+			{
+				std::lock_guard guard(a_shell.windowLock);
+				window = a_shell.window;
+			}
+			return window ? Resolve(window.get()) : nullptr;
+		}
+
 		void RecordZero(rhi::CommandList& a_list, const Immediate::Descriptors& a_descriptors, NativeResource& a_record, const rhi::Resource& a_texture,
 			const ZeroWork& a_work, rhi::ResourceAccessType a_restAccess, rhi::ResourceSyncState a_restSync)
 		{
@@ -1384,6 +1427,11 @@ namespace RenderGraph::Engine::Native
 			if (!record) {
 				static std::atomic_flag logged;
 				Unknown(logged, "UpdateSubresource", a_resource);
+				return;
+			}
+			if (record->kind == NativeResource::Kind::Shell) {
+				static std::atomic_flag logged;
+				RefuseShell(logged, "UpdateSubresource into", *record);
 				return;
 			}
 			// Image updates are noted where they run, in NoteRun.
@@ -1533,11 +1581,26 @@ namespace RenderGraph::Engine::Native
 			UINT a_sourceSub, const D3D11_BOX* a_box)
 		{
 			const auto destination = Resolve(a_destination);
-			const auto source = Resolve(a_source);
+			auto source = Resolve(a_source);
 			if (!destination || !source) {
 				static std::atomic_flag logged;
 				Unknown(logged, "CopySubresourceRegion", destination ? static_cast<const void*>(a_source) : a_destination);
 				return;
+			}
+			if (destination->kind == NativeResource::Kind::Shell) {
+				static std::atomic_flag logged;
+				RefuseShell(logged, "CopySubresourceRegion into", *destination);
+				return;
+			}
+			if (source->kind == NativeResource::Kind::Shell) {
+				const auto window = ReadWindow(*source, a_source);
+				if (!window.record || a_sourceSub % window.shellMips < window.missing) {
+					static std::atomic_flag logged;
+					RefuseShell(logged, "CopySubresourceRegion of a level not loaded from", *source);
+					return;
+				}
+				a_sourceSub = a_sourceSub % window.shellMips - window.missing + a_sourceSub / window.shellMips * window.record->shape.mips;
+				source = window.record;
 			}
 			// D3D11's runtime drops a copy onto itself, and Vulkan copies must not overlap.
 			if (destination == source && a_destinationSub == a_sourceSub)
@@ -1557,11 +1620,32 @@ namespace RenderGraph::Engine::Native
 		void ContextCopyResource(ID3D11Resource* a_destination, ID3D11Resource* a_source)
 		{
 			const auto destination = Resolve(a_destination);
-			const auto source = Resolve(a_source);
+			auto source = Resolve(a_source);
 			if (!destination || !source) {
 				static std::atomic_flag logged;
 				Unknown(logged, "CopyResource", destination ? static_cast<const void*>(a_source) : a_destination);
 				return;
+			}
+			if (destination->kind == NativeResource::Kind::Shell) {
+				static std::atomic_flag logged;
+				RefuseShell(logged, "CopyResource into", *destination);
+				return;
+			}
+			if (source->kind == NativeResource::Kind::Shell) {
+				const auto window = ReadWindow(*source, a_source);
+				if (!window.record || window.missing) {
+					static std::atomic_flag logged;
+					RefuseShell(logged, "CopyResource of levels not loaded from", *source);
+					if (!window.record)
+						return;
+					// What is loaded still goes to its place.
+					for (uint32_t sub = 0; sub < window.record->shape.Subresources(); ++sub) {
+						const uint32_t level = sub % window.record->shape.mips + window.missing, layer = sub / window.record->shape.mips;
+						ContextCopySubresourceRegion(a_destination, level + layer * window.shellMips, 0, 0, 0, a_source, level + layer * window.shellMips, nullptr);
+					}
+					return;
+				}
+				source = window.record;
 			}
 			// D3D11's runtime drops a copy onto itself.
 			if (destination == source)

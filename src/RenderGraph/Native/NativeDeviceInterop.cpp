@@ -70,14 +70,8 @@ namespace RenderGraph::Engine::Native
 		std::shared_ptr<NativeResource> ImageRecordOf(const void* a_object)
 		{
 			auto record = a_object ? Resolve(a_object) : nullptr;
-			if (record && record->kind == NativeResource::Kind::Shell) {
-				winrt::com_ptr<ID3D11ShaderResourceView> window;
-				{
-					std::lock_guard guard(record->windowLock);
-					window = record->window;
-				}
-				record = window ? Resolve(window.get()) : nullptr;
-			}
+			if (record && record->kind == NativeResource::Kind::Shell)
+				record = WindowOf(*record);
 			return record && record->kind == NativeResource::Kind::Image ? record : nullptr;
 		}
 
@@ -322,12 +316,7 @@ namespace RenderGraph::Engine::Native
 		auto record = a_object ? Resolve(a_object) : nullptr;
 		if (record && record->kind == NativeResource::Kind::Shell) {
 			// A shell has no storage. Shaders read its window, so the window is described.
-			winrt::com_ptr<ID3D11ShaderResourceView> window;
-			{
-				std::lock_guard guard(record->windowLock);
-				window = record->window;
-			}
-			record = window ? Resolve(window.get()) : nullptr;
+			record = WindowOf(*record);
 			a_out.streamed = true;
 		}
 		if (!record)
