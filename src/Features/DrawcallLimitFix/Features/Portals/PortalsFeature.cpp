@@ -141,6 +141,7 @@ namespace DCLF::Features::Portals
 			using RemoveRoom = RoomWrite<1>;
 
 			void OnGraphEvent(const SWF_EventHeader*, std::uintptr_t*, void*) { PortalViews::Get().NoteGraphLists(); }
+			void OnGraphDestroyed(const SWF_EventHeader*, std::uintptr_t*, void*) { PortalViews::Get().NoteGraphEnded(); }
 
 			void Install()
 			{
@@ -148,7 +149,7 @@ namespace DCLF::Features::Portals
 				stl::detour_thunk<RemoveRoom>(REL::RelocationID(74406, 76130));
 				SceneWriter::Follow(SWF_EVENT_ALWAYS_RENDER, &OnGraphEvent);
 				// A new graph may have the address of one that went.
-				SceneWriter::FollowCall(SWF_HOOK_PORTAL_GRAPH_DESTROY, &OnGraphEvent, SWF_PHASE_POST);
+				SceneWriter::FollowCall(SWF_HOOK_PORTAL_GRAPH_DESTROY, &OnGraphDestroyed, SWF_PHASE_POST);
 			}
 		}
 

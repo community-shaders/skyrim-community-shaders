@@ -82,6 +82,7 @@ namespace RenderGraph::Engine::Buffers
 			std::uint32_t bytes = 0;
 			std::uint32_t frame = 0;  // when it was made
 			std::uint32_t moves = 0;
+			bool rewritten = false;  // a plugin has written into it since, so the checksum no longer describes it
 		};
 
 		std::uint64_t Checksum(const void* a_data, std::size_t a_bytes);

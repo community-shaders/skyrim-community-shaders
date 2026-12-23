@@ -1,5 +1,6 @@
 #include "SkinPartitionWatch.h"
 
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneEvents.h"
 #include "SceneRenderer/EngineAccess/EngineReleases.h"
 #include "SceneRenderer/EngineAccess/HookSites.h"
@@ -96,6 +97,7 @@ namespace SceneRenderer::SkinPartitionWatch
 					if (live.erase(a_this))
 						liveCount.store(static_cast<std::uint32_t>(live.size()), std::memory_order_relaxed);
 				}
+				SceneCapture::ForgetPartition(a_this);
 				return func(a_this, a_flags);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

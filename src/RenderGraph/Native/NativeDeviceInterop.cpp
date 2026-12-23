@@ -56,8 +56,7 @@ namespace RenderGraph::Engine::Native
 			std::lock_guard guard(a_record.graphLock);
 			if (a_record.described)
 				return true;
-			auto range = a_record.geometry->Current();
-			range->HandOut();
+			auto range = a_record.geometry->HandOut();
 			if (!NativeState::DescribeBuffer(a_record, range->Resource()->GetAPIResource()))
 				return false;
 			a_record.offset += range->Offset();

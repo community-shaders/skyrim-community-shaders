@@ -159,7 +159,7 @@ namespace DCLF::Diagnostics::MeshCapture
 		/** @brief A buffer's bytes on the GPU against the checksum it was made with. */
 		Check CheckSource(Mesh& a_mesh, ByteSpan a_gpu, const std::optional<History::Record>& a_record, const char* a_what)
 		{
-			if (a_gpu.empty() || !a_record)
+			if (a_gpu.empty() || !a_record || a_record->rewritten)
 				return Check::None;
 			if (History::Checksum(a_gpu.data(), a_gpu.size()) == a_record->checksum)
 				return Check::Good;

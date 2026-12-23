@@ -39,6 +39,7 @@ namespace
 	{
 		Place buffer;
 		std::uint64_t generation = 0;
+		std::uint64_t contents = 0;
 		std::shared_ptr<const void> owner;
 	};
 
@@ -52,9 +53,10 @@ namespace
 			std::weak_ptr<const std::uint32_t> owner;
 		};
 		std::unordered_map<ID3D11Buffer*, Entry> entries;
+		std::unordered_map<ID3D11Buffer*, std::uint64_t> contents;  // kept over a move, erased by a test that writes the buffer
 		std::set<std::uint32_t> held;  // the view slots some lease names
 		MovedBuffers moves;
-		std::uint64_t generations = 0;
+		std::uint64_t generations = 0, contentNumbers = 0;
 		std::uint32_t views = 0;
 		bool refuse = false, track = true;
 
@@ -62,9 +64,12 @@ namespace
 		{
 			if (!a_buffer || refuse)
 				return std::nullopt;
+			auto& number = contents[a_buffer];
+			if (!number)
+				number = ++contentNumbers;
 			if (const auto it = entries.find(a_buffer); it != entries.end())
 				if (auto owner = it->second.owner.lock())
-					return Lease{ it->second.place, it->second.generation, std::move(owner) };
+					return Lease{ it->second.place, it->second.generation, number, std::move(owner) };
 			const std::uint32_t view = ++views;
 			if (track)
 				held.insert(view);
@@ -75,7 +80,7 @@ namespace
 			});
 			Entry entry{ { 1024, 0x1000ull * view, { view, 0 } }, ++generations, owner };
 			entries.insert_or_assign(a_buffer, entry);
-			return Lease{ entry.place, entry.generation, std::move(owner) };
+			return Lease{ entry.place, entry.generation, number, std::move(owner) };
 		}
 		void BeginFrame(std::span<ID3D11Buffer* const> a_moved = {})
 		{
@@ -170,7 +175,7 @@ namespace
 			auto vertex = registry.Acquire(&a_vertices);
 			auto index = registry.Acquire(&a_indices);
 			records[a_slot] = { &a_vertices, &a_indices, vertex->buffer.address, index->buffer.address, vertex->buffer.ref, index->buffer.ref, vertex->buffer.size,
-				std::uint64_t(a_indexCount) * 2, index->generation, a_indexCount };
+				std::uint64_t(a_indexCount) * 2, index->contents, a_indexCount };
 			imports[a_slot] = { vertex->generation, index->generation, vertex->owner, index->owner };
 			slots.Add(a_slot, &a_vertices, &a_indices);
 			log.push_back(a_slot);
@@ -329,6 +334,16 @@ namespace
 		tables.retired.clear();
 		auto update = pool.Update(tables, true);
 		Require(update.copies.empty() && !update.firstsMoved && update.changed.empty(), "a move alone copies nothing");
+		pool.Check(tables, update);
+
+		// The indices of one slot are written again.
+		ID3D11Buffer* written[] = { &buffers[5] };
+		registry.contents.erase(&buffers[5]);
+		registry.BeginFrame(written);
+		Require(tables.Follow() == 1, "the written slot follows");
+		tables.retired.clear();
+		update = pool.Update(tables, true);
+		Require(update.copies.size() == 1, "a write copies its indices again");
 		pool.Check(tables, update);
 
 		// In one update: a move, the older move's source, a new version and a slot given to another mesh.

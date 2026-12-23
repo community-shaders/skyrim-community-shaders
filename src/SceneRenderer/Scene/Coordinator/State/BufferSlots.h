@@ -101,13 +101,13 @@ namespace SceneRenderer::Scene
 				continue;
 			if (vertex->generation == import.vertexGeneration && index->generation == import.indexGeneration)
 				continue;
-			// indexContents stays, since it names the indices and not their place.
 			record.vertexAddress = vertex->buffer.address;
 			record.vertexRef = vertex->buffer.ref;
 			record.vertexBytes = vertex->buffer.size;
 			record.indexAddress = index->buffer.address;
 			record.indexRef = index->buffer.ref;
 			record.indexBytes = index->buffer.size;
+			record.indexContents = index->contents;  // the same after a move, so the index pool copies only after a write
 			a_retire(std::exchange(import.vertexOwner, std::move(vertex->owner)));
 			a_retire(std::exchange(import.indexOwner, std::move(index->owner)));
 			import.vertexGeneration = vertex->generation;

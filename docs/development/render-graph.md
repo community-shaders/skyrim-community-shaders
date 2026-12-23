@@ -397,7 +397,8 @@ place that says how objects are packed:
 `org.relocation_poison` and `org.relocation_overlap_check` find whoever keeps a place that he doesn't hold.
 
 Each buffer the engine makes is one object, a `RangeItem`. The object's `Current()` is a `Range`: bytes at a place, which never change
-and never move. A moved object gets another range, with the same bytes.
+and never move. A moved object gets another range, with the same bytes. The one exception is a plugin that writes into a mesh
+(`WriteGeometry`, `RangePool::Write`): the current range gets the bytes, and a move under way is dropped so that it can't miss them.
 
 -   **The D3D11 buffer holds the object.** In native mode it is a handle over nothing else. In guest mode it is DXVK's buffer over the
     range's buffer, which must start at byte 0, since DXVK's wrap takes no offset.
@@ -407,11 +408,12 @@ and never move. A moved object gets another range, with the same bytes.
     byte 0 of its view, or that the view ends with it.
 -   **The size is the object's**, rounded up to 4 bytes, not the range's and not the view's. A read past it is not caught: it can
     return another object's bytes.
--   **Bytes are named by `Contents()`**, which no other object has and which a move keeps. Whoever caches something made from the bytes
-    (the index pool) keys it by that. Who caches a ref asks the pool what moved (`ReadMoves`). `GpuResources` does that for DCLF and
-    passes it on with `MovedSince`, together with the moves of DXVK's own buffers.
+-   **Bytes are named by `Contents()`**, which no other object has, which a move keeps and which a write changes, once the GPU is past
+    it. Whoever caches something made from the bytes (the index pool, the ray scene's structures) keys it by that. Who caches a ref
+    or such a number asks the pool what moved or was written (`ReadMoves`). `GpuResources` does that for DCLF and passes it on with
+    `MovedSince`, together with the moves of DXVK's own buffers.
 -   **A pass capture stops the moves** while it is armed (`RangePool::SetPaused`) and writes only the bytes the captured draws fetch.
--   **A range given to somebody who keeps no lease stays where it is.** `Native::DescribeResource` calls `HandOut` on it and keeps it
+-   **A range given to somebody who keeps no lease stays where it is.** `Native::DescribeResource` calls the object's `HandOut` and keeps the range
     for the life of the D3D11 buffer. The log names each module that asks.
 -   **Every build but a release profile checks the rows** that go to the GPU (`Diagnostics/Draws/LeaseCheck.cpp`): each ref and address
     must lie in what the same snapshot's leases hold. A miss stops the game, as other mismatches do (`CS_ORG_MISMATCH_FATAL`).

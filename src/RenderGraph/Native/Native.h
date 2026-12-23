@@ -169,8 +169,8 @@ namespace RenderGraph::Engine::Native
 
 	/**
 	* @brief Reads ORG's relocation journal and points each graph-owned texture's record at its new image (NativeResource::Rebind,
-	* ImageRegistry::Rekey). WrapGraphTexture's records are checked against their texture's image every call, since a frame placement
-	* changes it with no journal entry. Render thread, at the frame's end after the host's commit (RenderGraphRuntime::SealPresented).
+	* ImageRegistry::Rekey). A texture that leaves its frame placement is in the journal too, under the ID it keeps. Render thread, at
+	* the frame's end after the host's commit (RenderGraphRuntime::SealPresented).
 	*/
 	void FollowRelocations();
 

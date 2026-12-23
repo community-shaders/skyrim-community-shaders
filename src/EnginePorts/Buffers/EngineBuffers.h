@@ -52,7 +52,8 @@ namespace RenderGraph::Engine::Buffers
 	/**
 	* @brief Any thread. Writes a_size bytes at a_offset of a static geometry buffer, as another plugin's UpdateSubresource asks (a body
 	* morph uploaded straight to the GPU). The bytes are staged now and reach the object's current range in the next graph submission's
-	* upload pass, before any draw of it. False when a_buffer is not a geometry pool object or the write falls outside it.
+	* upload pass, before any draw of it. The object gets a new contents number once the GPU has them, so what was made from its bytes is
+	* made again. False when a_buffer is not a geometry pool object or the write falls outside it.
 	*/
 	bool WriteGeometry(ID3D11Buffer* a_buffer, std::uint64_t a_offset, const void* a_data, std::uint64_t a_size);
 

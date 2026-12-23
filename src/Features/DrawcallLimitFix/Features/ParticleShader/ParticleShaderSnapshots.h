@@ -74,6 +74,8 @@ namespace DCLF::Features::ParticleShader
 		 * writer the block's size. Producer, one thread per record.
 		 */
 		const Slot* Take(Record& a_record, std::uint32_t a_blockQuads);
+		/** @brief Core captured a_geometry's record. Without a property in it, the writer has one to push again. Any thread. */
+		void NoteCaptured(const RE::BSGeometry& a_geometry);
 		/** @brief Prunes records, publishes a changed table and frees what no writer can hold. Producer, after its items. */
 		void EndRun();
 
@@ -111,7 +113,10 @@ namespace DCLF::Features::ParticleShader
 		std::uint32_t runs = 0;
 		std::atomic<std::uint32_t> runClock{ 0 };  // runs, for the writers
 
-		/** @brief A geometry no record follows: the property its last leaf recapture pushed, and the run the writer last saw it in. */
+		/**
+		 * @brief A geometry no record follows: the property its last leaf recapture pushed, and the run the writer last saw it in.
+		 * Ends when Core captures the geometry without a property, as it does a new one at a reused address.
+		 */
 		struct Unfollowed
 		{
 			const void* property = nullptr;

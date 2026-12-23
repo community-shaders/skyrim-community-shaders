@@ -278,8 +278,8 @@ namespace SceneRenderer
 			const auto held = e->second.owner.lock();
 			if (!held || !held->range)
 				return;
-			if (const auto now = RenderGraph::Engine::Buffers::Resolve(a_buffer); now && now->range == held->range)
-				return;  // leased after the move
+			if (const auto now = RenderGraph::Engine::Buffers::Resolve(a_buffer); now && now->range == held->range && now->contents == held->contents)
+				return;  // leased after the move or the write
 			moves.Note(a_buffer);
 			Erase(e);
 			Bump(counters.relocated, 1);

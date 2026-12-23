@@ -859,8 +859,8 @@ namespace RenderGraph::Engine::Native
 		extern NativeState* g_device;
 
 		/**
-		 * @brief The records WrapGraphTexture made. A frame placement gives their textures new images with no journal entry, so they
-		 * are checked every frame. Expired entries are dropped as they are found.
+		 * @brief The records WrapGraphTexture made. FollowRelocations points those of moved textures at their new images. Expired entries
+		 * are dropped as they are found.
 		 */
 		struct GraphTextureRecords
 		{

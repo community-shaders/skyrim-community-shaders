@@ -86,7 +86,9 @@ namespace DCLF::Features::ParticleShader
 			// The allocation, not the vertex count: the engine grows it in the update and never shrinks it. A geometry is captured when
 			// it attaches, before its first update allocates, so it gets a block for one quad: with a block the rows class follows it,
 			// and its writer asks for a bigger block once the allocation outgrows it.
-			const std::uint32_t quads = AllocatedQuads(*static_cast<const RE::BSGeometry*>(a_geometry));
+			const auto& geometry = *static_cast<const RE::BSGeometry*>(a_geometry);
+			Snapshots::Get().NoteCaptured(geometry);
+			const std::uint32_t quads = AllocatedQuads(geometry);
 			return std::max(quads, 1u) + 1;
 		}
 

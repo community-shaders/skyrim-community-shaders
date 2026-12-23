@@ -17,7 +17,6 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 {
@@ -46,7 +45,8 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			std::unordered_map<const void*, MirrorPtr> byTexture;  // engine texture handle -> its current mirror
 			std::unordered_map<const void*, View> byHandle;        // engine view handle -> the view on its mirror
 			std::unordered_map<const void*, View> made;            // a plugin's side view on a mirror -> its mirror
-			std::unordered_set<const void*> refused;               // engine textures that cannot be mirrored (logged once each)
+			// Engine textures that cannot be mirrored (logged once each), kept so a refused address is never another texture's.
+			std::unordered_map<const void*, winrt::com_ptr<ID3D11Texture2D>> refused;
 		};
 
 		Cache& GetCache()
@@ -63,13 +63,14 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 		{
 			std::unordered_map<const void*, MirrorPtr> textures;
 			std::unordered_map<const void*, View> handles;
+			std::unordered_map<const void*, winrt::com_ptr<ID3D11Texture2D>> refused;
 			std::vector<View> unheld;
 			{
 				auto& cache = GetCache();
 				std::scoped_lock lock(cache.lock);
 				textures.swap(cache.byTexture);
 				handles.swap(cache.byHandle);
-				cache.refused.clear();
+				refused.swap(cache.refused);
 				for (auto it = cache.made.begin(); it != cache.made.end();) {
 					it->second.key->AddRef();
 					if (it->second.key->Release() == 1) {
@@ -90,7 +91,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 					std::scoped_lock lock(cache.lock);
 					return H::Count{ .items = cache.byTexture.size() + cache.byHandle.size() + cache.refused.size() };
 				},
-				.holds = "an engine texture or view reference and its side-device mirror, or a refused texture's address", .end = &EndWorld });
+				.holds = "an engine texture or view reference and its side-device mirror, or a refused texture's reference", .end = &EndWorld });
 			H::Register({ .name = "ForeignDraws.PluginViews", .bound = H::Bound::Process, .side = H::Side::Any,
 				.count = [] {
 					auto& cache = GetCache();
@@ -127,7 +128,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			const auto info = Describe(a_texture);
 			const std::string name = fmt::format("ForeignDraws::Mirror {}", info.name.empty() ? "engine texture" : info.name);
 			if (!graph || !api.GetHandle().valid()) {
-				a_cache.refused.insert(a_texture);
+				a_cache.refused[a_texture].copy_from(a_texture);
 				logger::warn("[ORG] foreign draws: {} has no native image; a plugin's bind of it stays null", name);
 				return nullptr;
 			}
@@ -135,7 +136,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			if (!texture) {
 				// A new shape may succeed where this one failed (a resize): only a texture that never mirrored is refused for good.
 				if (!a_cache.byTexture.contains(a_texture)) {
-					a_cache.refused.insert(a_texture);
+					a_cache.refused[a_texture].copy_from(a_texture);
 					logger::warn("[ORG] foreign draws: {} ({}x{}, format {}, {} samples) cannot be mirrored; a plugin's bind of it stays null", name, desc.Width,
 						desc.Height, static_cast<int>(desc.Format), desc.SampleDesc.Count);
 				}

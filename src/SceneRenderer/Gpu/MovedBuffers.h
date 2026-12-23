@@ -1,6 +1,7 @@
 #pragma once
 
-// The buffers a registry's imports moved, for every user that keeps refs across frames. Each user reads with a cursor of its own.
+// The buffers whose place or bytes changed under a registry's imports, for every user that keeps refs across frames. Each user reads
+// with a cursor of its own.
 
 #include <ORGModuleServices/Async/KeptState.h>
 
