@@ -1678,7 +1678,7 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 
 		// Menu frames reach this while a load has the sun light torn down; a zero direction would normalize to NaN in shaders.
 		data.DirLightDirection = { 0.0f, 0.0f, 1.0f, 0.0f };
-		const auto* sunLight = shaderManager->shadowSceneNode[0]->GetRuntimeData().sunLight;
+		const auto* sunLight = isLoadingMenuOpen ? nullptr : shaderManager->shadowSceneNode[0]->GetRuntimeData().sunLight;
 		if (auto* dirLight = sunLight ? skyrim_cast<RE::NiDirectionalLight*>(sunLight->light.get()) : nullptr) {
 			auto& lightRuntimeData = dirLight->GetLightRuntimeData();
 			lighting.directionalLight = dirLight;

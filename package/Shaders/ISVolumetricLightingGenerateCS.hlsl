@@ -50,6 +50,8 @@ cbuffer PerTechnique : register(b0)
 	float DensityContribution : packoffset(c23.z);
 }
 
+// Mirrors the constant depth biases in ShadowmapRasterizerFix::cascadeDescriptors, in 16-bit shadow map steps
+static const float3 CascadeRasterDepthBias = float3(160, 100, 100) / 65535.0;
 // Halvings used to place a light edge inside the interval it falls in
 static const uint EdgeSearchSteps = 3;
 // Distance over which VL fades in, so light shafts don't clip with the camera
@@ -83,6 +85,9 @@ bool IsSunlit(float3 positionWS, float shadowMapDepth, bool hasWindows)
 		uint cascadeIndex = ShadowMapCount >= 3.0f && shadowMapDepth > EndSplitDistances.y ? 2 : shadowMapDepth > EndSplitDistances.x ? 1 :
 		                                                                                                                                0;
 		float shadowMapThreshold = cascadeIndex == 0 ? 0.01f : 0.0f;
+		// Interior walls are thin, so undo the raster bias to keep sunlit air from showing through them
+		if (SharedData::InInterior)
+			shadowMapThreshold = -CascadeRasterDepthBias[cascadeIndex];
 		float4x3 lightProjectionMatrix = ShadowMapProj[cascadeIndex];
 
 		float3 positionLS = mul(transpose(lightProjectionMatrix), float4(positionWS, 1)).xyz;
