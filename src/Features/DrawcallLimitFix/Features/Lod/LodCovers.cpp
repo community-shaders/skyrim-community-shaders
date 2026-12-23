@@ -432,9 +432,58 @@ namespace DCLF::Features::Lod::Covers
 								UpdateSegments(node);
 					}
 				func(a_cell, a_flag);
+				// FollowKeptCells can have opened one between the two, and a cover may not outlive its cell.
+				if (Followed(*a_cell)) {
+					TerrainLock lock;
+					while (true) {
+						const auto it = std::ranges::find(covers, a_cell, &Cover::cell);
+						if (it == covers.end())
+							break;
+						Close(*it);
+					}
+				}
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		// The world ended, and the cells that stay attached through the load have no covers yet. Under the terrain lock.
+		bool keptCellsUnfollowed = false;
+
+		/**
+		 * @brief After a load, opens the covers of the cells the engine kept. A save loaded near the player's place keeps the grid's cells
+		 * attached, so CellFinishAttach does not run for them, while the world's end closed their covers. Without one, a cell's LOD never
+		 * hides and is drawn over it.
+		 */
+		void FollowKeptCells()
+		{
+			{
+				TerrainLock lock;
+				if (!keptCellsUnfollowed || LoadScreenUp())
+					return;
+				keptCellsUnfollowed = false;
+			}
+			const auto* tes = RE::TES::GetSingleton();
+			const auto* grid = tes && !tes->interiorCell ? tes->gridCells : nullptr;
+			if (!grid)
+				return;
+			for (std::uint32_t x = 0; x < grid->length; ++x)
+				for (std::uint32_t y = 0; y < grid->length; ++y) {
+					auto* cell = grid->GetCell(x, y);
+					const auto* at = cell && Followed(*cell) ? cell->GetCoordinates() : nullptr;
+					if (!at)
+						continue;
+					std::vector<RE::NiPointer<RE::NiAVObject>> roots;
+					CollectCell(*cell, roots);
+					TerrainLock lock;
+					if (cell->cellState.get() != RE::TESObjectCELL::CellState::kAttached || Find(Kind::Cell, at->cellX, at->cellY))
+						continue;
+					NameLand(*cell, at->cellX, at->cellY);
+					auto* cover = Open(Kind::Cell, at->cellX, at->cellY, cell);
+					cover->holds = false;  // its references are shown already
+					if (Loaded(*cell))
+						Name(*cover, roots);
+				}
+		}
 
 		/** @brief TESObjectCELL::IsLODHideTimeReached: asked by the segment update alone, for an attached cell. */
 		struct CellHideTimeReached
@@ -577,6 +626,7 @@ namespace DCLF::Features::Lod::Covers
 				func(a_manager, &eye, a_type);
 				if (RE::BGSTerrainManager::GetActiveManager() != a_manager || !a_manager->rootNode)
 					return;
+				FollowKeptCells();
 				// References that were still loading when their cell attached. Collected outside the lock, since the walk takes the cell's.
 				static std::vector<RE::TESObjectCELL*> late;
 				late.clear();
@@ -722,6 +772,7 @@ namespace DCLF::Features::Lod::Covers
 			TerrainLock lock;
 			while (!covers.empty())
 				Close(covers.back());
+			keptCellsUnfollowed = true;
 		}
 
 		[[maybe_unused]] const bool g_coverHolders = Snapshot::Holders::Register({ .name = "DCLF.Lod.CoverHolds", .bound = Snapshot::Holders::Bound::World,
