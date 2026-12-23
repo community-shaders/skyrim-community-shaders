@@ -45,6 +45,7 @@ public:
 		float boundExtent = 0.0f;
 		float canopyHeight = 1.0f;
 		float occlusionRadius = 0.0f;
+		bool pinBase = true;
 		// The LOD .nif is authored separately, so its vertex format need not match the source mesh's.
 		uint32_t vertexStride = 0;
 		uint64_t vertexDesc = 0;
@@ -73,6 +74,8 @@ public:
 	void ReleaseDrawResources(const GrassDrawResources& asset);
 	/** @brief Captures the material inputs shared by an optimized draw. */
 	static GrassMaterialKey CaptureMaterial(RE::BSShaderMaterial* material, bool pbr);
+	/** @brief True when vertices near the ground have alpha, so wind would slide the base unless sway is capped by height. */
+	static bool NeedsBasePin(RE::BSTriShape* shape);
 	/** @brief Returns cached texture classification, or nullptr while it is unavailable. */
 	ID3D11ShaderResourceView* GetTextureClassification(RE::NiSourceTexture* texture, ID3D11DeviceContext* context);
 	/** @brief Releases the classification shader and allows a failed compile to retry. */
@@ -125,10 +128,21 @@ private:
 	uint32_t lodGeneration = 0;
 };
 
+/** @brief How a grass type takes the grass wind, chosen from its GRAS record when the engine loads the type. */
+enum class GrassWindClass : uint32_t
+{
+	kNormal = 0,      // Full grass wind.
+	kStill = 1,       // Low ground cover its author froze with a near-zero wave period: no wind at all.
+	kUnderwater = 2,  // Placed under water: the vanilla wave along the model's own axis, no air wind.
+};
+
 /** @brief Property and geometry inputs shared by every instance in an optimized draw. */
 struct GrassDrawParams
 {
 	float wavePeriod = 1.0f;
+	GrassWindClass windClass = GrassWindClass::kNormal;
+	// Cap sway by height above the ground, for meshes with vertex alpha at their base.
+	bool pinBase = true;
 	std::array<float, 2> windDirection{};
 	bool uniformScale = false;
 	bool pbrMaterial = false;
@@ -188,6 +202,8 @@ struct GrassBucketKeyHash
 			combine(value);
 
 		combine(k.draw.wavePeriod);
+		combine(static_cast<uint32_t>(k.draw.windClass));
+		combine(k.draw.pinBase);
 
 		for (float value : k.draw.windDirection)
 			combine(value);

@@ -74,11 +74,11 @@ public:
 		PortalStrict = (1 << 0),
 		Shadow = (1 << 1), /**< Has an engine shadow mask channel (shadowMaskIndex). */
 		Simple = (1 << 2),
-		ShadowCaster = (1 << 3),   /**< Is a BSShadowLight, whether or not it has shadow data this frame. */
-		LocalShadow = (1 << 4),    /**< Has a cached local shadow slice (localShadowIndex). */
-		Lightning = (1 << 5),      /**< Current-frame source; excluded from fog's light history. */
-		NoWater = (1 << 6),        /**< BSLight::affectWater is off, so water skips it. */
-		PlayerAttached = (1 << 7), /**< Under the player's 3D (a held torch); excluded from local contact shadows. */
+		ShadowCaster = (1 << 3),  /**< Is a BSShadowLight, whether or not it has shadow data this frame. */
+		LocalShadow = (1 << 4),   /**< Has a cached local shadow slice (localShadowIndex). */
+		Lightning = (1 << 5),     /**< Current-frame source; excluded from fog's light history. */
+		NoWater = (1 << 6),       /**< BSLight::affectWater is off, so water skips it. */
+		ContactShadow = (1 << 7), /**< Casts local contact shadows (Screen Space Shadows). */
 
 		Initialised = (1 << 8),
 		Disabled = (1 << 9),
@@ -303,8 +303,22 @@ public:
 	eastl::unique_ptr<Buffer> lightGrid = nullptr;
 
 	std::uint32_t lightCount = 0;
-	/** @brief Scene lights at the start of the lights buffer, in its order. The entries after them have no NiLight. Valid within the frame. */
-	std::vector<RE::NiLight*> sceneLights;
+	/// Larger lights fill a room rather than burn in one spot. Pillars and walls would cast their contact shadows, which
+	/// come and go as the caster crosses the edge of the screen. A forge has 512.
+	static constexpr float CONTACT_MAX_LIGHT_RADIUS = 768.0f;
+	struct ContactLight
+	{
+		float3 position;  ///< Relative to eyePositionCached; the rest position of a flickering light
+		float radius;     ///< At rest, without flicker
+		float intensity;  ///< At rest, without flicker
+	};
+	struct AverageFade
+	{
+		float fade;
+		bool seen;  ///< This frame
+	};
+	eastl::hash_map<const RE::NiLight*, AverageFade> contactLightFades;
+	std::vector<ContactLight> contactLights;  ///< This frame's lights flagged LightFlags::ContactShadow.
 	std::uint32_t particleLightCount = 0;
 	float lightsNear = 1;
 	float lightsFar = 16384;
@@ -444,6 +458,10 @@ public:
 	RE::NiLight* PinLocalShadowOrigin(RE::BSShadowLight* a_light, RE::NiPoint3& a_saved);
 	/** @brief Movement amplitude of a light whose LIGH flickers or pulses, 0 otherwise. Slow flicker never moves the light, and the sign of the LIGH value is ignored. */
 	static float GetFlickerAmplitude(RE::NiLight* a_niLight);
+	/** @brief Factor from a light's current brightness to its average over the last seconds, which evens out flicker. Call once per frame and light. */
+	float GetFlickerRestScale(const RE::NiLight* a_niLight, float a_fade);
+	/** @brief World position of the parent node a flickering light jitters around, or nullopt when the light does not move or is not near it. */
+	static std::optional<RE::NiPoint3> GetFlickerRestPosition(const RE::NiLight* a_niLight, float a_amplitude);
 	/** @brief Copies this frame's engine shadow map slices into the cache and uploads the projection data. */
 	void CopyLocalShadowMaps();
 	/** @brief Binds the local shadow cache and projection buffer for pixel shaders. */

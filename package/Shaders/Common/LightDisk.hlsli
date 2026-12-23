@@ -10,10 +10,8 @@ namespace LightDisk
 	float2 DirectionalSource()
 	{
 #if defined(PHYSICAL_SKY)
-		if (SharedData::physSkyData.enabled) {
-			const float radius = SharedData::physSkyData.diskAngularRadius.w;
-			return float2(sin(radius), cos(radius));
-		}
+		if (SharedData::physSkyData.enabled)
+			return SharedData::physSkyData.dirLightDiskSinCos.xy;
 #endif
 		return float2(0.0, 1.0);
 	}

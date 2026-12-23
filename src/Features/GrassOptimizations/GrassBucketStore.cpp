@@ -1,5 +1,6 @@
 #include "GrassBucketStore.h"
 
+#include "Features/GrassLighting.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 
 #include <numbers>
@@ -34,7 +35,40 @@ GrassBucketStore::~GrassBucketStore()
 	activeShapes.clear();
 }
 
-void GrassBucketStore::RegisterModel(RE::BSMultiStreamInstanceTriShape* shape, const char* modelPath)
+GrassWindClass GrassBucketStore::ClassifyWind(const RE::GrassParam* param, const RE::BSMultiStreamInstanceTriShape* shape)
+{
+	if (!param || !shape)
+		return GrassWindClass::kNormal;
+
+	// Canopy height from the model bounds, as Grass Lighting estimates it (negative = no reliable estimate).
+	const auto& bound = shape->GetModelData().modelBound;
+	const float canopyHeight = std::abs(GrassLighting::GetCanopyHeight(bound.center.z, bound.radius));
+
+	if (const auto* grass = RE::TESForm::LookupByID<RE::TESGrass>(param->grassFormID)) {
+		using State = RE::TESGrass::GRASS_WATER_STATE;
+		const auto state = grass->data.underwater.get();
+		const float waterDistance = static_cast<float>(grass->data.distanceFromWaterLevel);
+
+		// Plants placed only under water. "Both" types also grow on dry land, so they keep the air wind.
+		// A shallow plant ("at most N below") that is taller than N reaches out of the water and keeps the air wind too.
+		// "At least N below" plants are deep-water kelp and river-bed grass, often taller than N, so they get no height check.
+		if (state == State::kBelowOnlyAtLeast)
+			return GrassWindClass::kUnderwater;
+		if (state == State::kBelowOnlyAtMost && canopyHeight <= waterDistance)
+			return GrassWindClass::kUnderwater;
+	}
+
+	// Authors freeze ground cover (leaf litter, needles, debris, pebbles) with a near-zero wave period, which stops the vanilla wave.
+	// Tall plants with a low wave period (lupins, tall flowers) still sway.
+	constexpr float kStillWavePeriod = 20.0f;
+	constexpr float kStillMaxCanopy = 45.0f;
+	if (param->wavePeriod < kStillWavePeriod && canopyHeight < kStillMaxCanopy)
+		return GrassWindClass::kStill;
+
+	return GrassWindClass::kNormal;
+}
+
+void GrassBucketStore::RegisterModel(RE::BSMultiStreamInstanceTriShape* shape, const char* modelPath, GrassWindClass windClass)
 {
 	if (!shape || !modelPath || !*modelPath)
 		return;
@@ -46,6 +80,8 @@ void GrassBucketStore::RegisterModel(RE::BSMultiStreamInstanceTriShape* shape, c
 	auto registration = std::make_shared<GrassShapeRegistration>();
 	registration->native = shape;
 	registration->mesh = &mesh;
+	registration->windClass = windClass;
+	registration->pinBase = GrassMeshLibrary::NeedsBasePin(shape);
 	registration->geometry.reset(static_cast<RE::BSMultiStreamInstanceTriShape*>(shape->Clone()));
 
 	if (!registration->geometry)
@@ -135,6 +171,8 @@ void GrassBucketStore::CaptureEngineGroup(const std::shared_ptr<GrassShapeRegist
 	if (!capture)
 		return;
 
+	capture->drawResources.key.draw.windClass = registration->windClass;
+	capture->drawResources.key.draw.pinBase = registration->pinBase;
 	capture->shape = registration;
 	capture->slice.owner = registration.get();
 	capture->slice.engineGroup = engineGroup;
