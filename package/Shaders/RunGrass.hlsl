@@ -135,22 +135,44 @@ struct VS_OUTPUT
 #		endif
 #	endif
 #endif
-#ifdef GRASS_OPTIMIZATIONS
+#if defined(GRASS_OPTIMIZATIONS) && !defined(DCLF_PULLED)
 	nointerpolation float IsComplex: TEXCOORD8;
 #endif
-#if defined(GRASS_CULLED_INSTANCES) && !defined(RENDER_DEPTH)
+#if defined(GRASS_CULLED_INSTANCES) && !defined(RENDER_DEPTH) && !defined(DCLF_PULLED)
 	nointerpolation float IsFar: TEXCOORD9;
 	// 0 = full mesh, 1 = middle LOD mesh, 2 = far LOD mesh.
 	nointerpolation float LodTier: TEXCOORD10;
 #endif
 #if defined(DCLF_PULLED)
-	// The instance's bucket, whose row the colour stages read their textures and samplers from.
+	// The instance's bucket, whose row the colour stages read their textures and samplers from. The colour stages' also has the
+	// kDCLFGrassPacked* bits: dense grass is bound by the size of its vertices, so what a row or a bit can give is not interpolated.
 	nointerpolation uint Bucket: TEXCOORD11;
+#	if defined(RENDER_DEPTH)
 	// The bucket's diffuse and the pass's sampler (descriptor heap indices), its alpha reference and 1 for a complex diffuse
 	// (DCLFGrassPixelValues).
 	nointerpolation uint4 BucketPixel: TEXCOORD12;
+#	endif
 #endif
 };
+
+#if defined(DCLF_PULLED) && !defined(RENDER_DEPTH)
+static const uint kDCLFGrassPackedBucketMask = 0xFFFFu;
+static const uint kDCLFGrassPackedComplex = 1u << 16;
+static const uint kDCLFGrassPackedFar = 1u << 17;
+static const uint kDCLFGrassPackedTierShift = 18;
+#	define GRASS_IS_FAR(a_input) (((a_input).Bucket & kDCLFGrassPackedFar) ? 1.0 : 0.0)
+#	define GRASS_LOD_TIER(a_input) float((a_input).Bucket >> kDCLFGrassPackedTierShift)
+#else
+#	define GRASS_IS_FAR(a_input) (a_input).IsFar
+#	define GRASS_LOD_TIER(a_input) (a_input).LodTier
+#endif
+#if defined(DCLF_PULLED) && defined(RENDER_DEPTH)
+#	define GRASS_BUCKET(a_input) (a_input).Bucket
+#	define GRASS_IS_COMPLEX(a_input) ((a_input).BucketPixel.w != 0)
+#elif defined(DCLF_PULLED)
+#	define GRASS_BUCKET(a_input) ((a_input).Bucket & kDCLFGrassPackedBucketMask)
+#	define GRASS_IS_COMPLEX(a_input) (((a_input).Bucket & kDCLFGrassPackedComplex) != 0)
+#endif
 
 #if defined(DCLF_PULLED)
 // PerGeometry's values that DCLF's draws read (none of its transforms: an instance's position is its shape's origin plus its own),
@@ -466,8 +488,8 @@ VS_OUTPUT DCLFGrassVertex(VS_INPUT input, float3 a_origin, uint4 a_frame, uint a
 #			endif
 	vsout.WorldPosition = eyeRel;
 	vsout.PreviousWorldPosition = previousEyeRel;
-	vsout.IsFar = (a_frame.w & kDCLFGrassSimpleShading) != 0 ? 1.0 : 0.0;
-	vsout.LodTier = float(a_frame.w & kDCLFGrassTierMask);
+	vsout.Bucket |= (a_frame.w & kDCLFGrassSimpleShading) != 0 ? kDCLFGrassPackedFar : 0u;
+	vsout.Bucket |= (a_frame.w & kDCLFGrassTierMask) << kDCLFGrassPackedTierShift;
 #			ifdef GRASS_LIGHTING
 	float3x3 world3x3 = float3x3(input.InstanceData2.xyz, input.InstanceData3.xyz, float3(input.InstanceData4.x, input.InstanceData2.w, input.InstanceData3.w));
 	vsout.VertexNormal.xyz = mul(world3x3, input.Normal.xyz * 2.0 - 1.0);
@@ -579,7 +601,11 @@ VS_OUTPUT main(uint a_vertex : SV_VertexID, uint a_instance : SV_InstanceID DCLF
 	input.InstanceData3 = float4(DCLFHalf2(high.x), DCLFHalf2(high.y));
 	input.InstanceData4 = float4(DCLFHalf2(high.z), DCLFHalf2(high.w));
 	VS_OUTPUT vsout = DCLFGrassVertex(input, origin, frame, bucket);
+#		if defined(RENDER_DEPTH)
 	vsout.BucketPixel = DCLFGrassPixelValues();
+#		else
+	vsout.Bucket |= DCLFGrassPixelValues().w ? kDCLFGrassPackedComplex : 0u;
+#		endif
 	return vsout;
 }
 #	elif defined(GRASS_OPTIMIZATIONS)
@@ -753,12 +779,17 @@ static uint DCLFGrassNormal, DCLFGrassRmaos, DCLFGrassFeatures, DCLFGrassFuzz, D
 // The colour stages then read DCLFGrassStatics and the rest of the bucket's row. The depth stage reads no row.
 void DCLFGrassPixelStatics(PS_INPUT a_input)
 {
+	// The bucket's alpha reference takes the engine's (b11) place.
+#		if defined(RENDER_DEPTH)
 	DCLFGrassDiffuse = a_input.BucketPixel.x;
 	DCLFGrassSampler = a_input.BucketPixel.y;
-	// The bucket's alpha reference, in place of the engine's (b11).
 	AlphaTestRefRS = asfloat(a_input.BucketPixel.z);
-#		if !defined(RENDER_DEPTH)
-	DCLFGrassStatics(a_input.Bucket);
+#		else
+	DCLFGrassStatics(GRASS_BUCKET(a_input));
+	const uint4 textures = DeviceLoad(uint4, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketTextures), 4);
+	DCLFGrassDiffuse = textures.x;
+	DCLFGrassSampler = textures.z;
+	AlphaTestRefRS = asfloat(textures.w);
 	DCLFGrassShadowMask = DCLFGrassDrawUint(kDCLFGrassShadowMaskIndex);
 #			if defined(GRASS_LIGHTING) && defined(TRUE_PBR)
 	PBRFlags = DeviceLoad(uint, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketPbrFlags), 4);
@@ -924,7 +955,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	DCLFGrassPixelStatics(input);
 #			endif
 #			if defined(DCLF_TEX_FEEDBACK)
-	DCLFGrassFeedback(input.Bucket, input.TexCoord.xy, uint2(input.HPosition.xy));
+	DCLFGrassFeedback(GRASS_BUCKET(input), input.TexCoord.xy, uint2(input.HPosition.xy));
 #			endif
 #			if defined(RENDER_DEPTH)
 	float diffuseAlpha = input.Fade * TexBaseSampler.SampleBias(SampBaseSampler, input.TexCoord.xy, SharedData::MipBias).w;
@@ -964,7 +995,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		vertexNormal = -vertexNormal;
 
 #				ifdef GRASS_CULLED_INSTANCES
-	const bool pbrDetail = input.IsFar <= 0.5;
+	const bool pbrDetail = GRASS_IS_FAR(input) <= 0.5;
 #				else
 	const bool pbrDetail = true;
 #				endif
@@ -1018,7 +1049,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		grassBrightness *= SharedData::grassLightingSettings.BasicGrassBrightness;
 
 #				ifdef GRASS_CULLED_INSTANCES
-	grassBrightness *= GetLODBrightness(input.LodTier);
+	grassBrightness *= GetLODBrightness(GRASS_LOD_TIER(input));
 #				endif
 	baseColor.xyz *= grassBrightness;
 
@@ -1131,7 +1162,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float dirFrontContactShadow = 1.0;
 #				if defined(SCREEN_SPACE_SHADOWS)
 #					ifdef GRASS_OPTIMIZATIONS
-	if (!SharedData::InInterior && input.IsFar <= 0.5)
+	if (!SharedData::InInterior && GRASS_IS_FAR(input) <= 0.5)
 #					else
 	if (!SharedData::InInterior)
 #					endif
@@ -1332,7 +1363,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			if defined(DCLF_PULLED)
 	// The vertex stage made the test, from the texel the bucket's row packs where a streamed texture has only coarser mips
 	// (DCLFGrassPixelValues). It leaves True PBR grass out.
-	bool complex = input.BucketPixel.w != 0;
+	bool complex = GRASS_IS_COMPLEX(input);
 #			else
 	// Exclude TruePBR textures from the atlas test to avoid false positives.
 	const bool pbr = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::GrassPBR) != 0;
@@ -1355,7 +1386,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	const float2 diffuseUV = float2(input.TexCoord.x, input.TexCoord.y * (complex ? 0.5 : 1.0));
 #			if defined(DCLF_TEX_FEEDBACK)
-	DCLFGrassFeedback(input.Bucket, diffuseUV, uint2(input.HPosition.xy));
+	DCLFGrassFeedback(GRASS_BUCKET(input), diffuseUV, uint2(input.HPosition.xy));
 #			endif
 #			if defined(RENDER_DEPTH)
 	const float baseAlpha = TexBaseSampler.SampleBias(SampBaseSampler, diffuseUV, SharedData::MipBias).w;
@@ -1386,7 +1417,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #				ifdef GRASS_CULLED_INSTANCES
 	// Keep the atlas selection above independent of the distant-detail cutoff.
-	const bool complexDetail = complex && input.IsFar <= 0.5;
+	const bool complexDetail = complex && GRASS_IS_FAR(input) <= 0.5;
 	float4 specColor = complexDetail ? TexBaseSampler.SampleBias(SampBaseSampler, float2(input.TexCoord.x, 0.5 + input.TexCoord.y * 0.5), SharedData::MipBias) : 1;
 #				else
 	float4 specColor = complex ? TexBaseSampler.SampleBias(SampBaseSampler, float2(input.TexCoord.x, 0.5 + input.TexCoord.y * 0.5), SharedData::MipBias) : 1;
@@ -1436,7 +1467,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		baseColor.xyz *= SharedData::grassLightingSettings.BasicGrassBrightness;
 
 #				ifdef GRASS_CULLED_INSTANCES
-	baseColor.xyz *= GetLODBrightness(input.LodTier);
+	baseColor.xyz *= GetLODBrightness(GRASS_LOD_TIER(input));
 #				endif
 
 	float roughness = saturate(1.0 - specColor.w);
@@ -1511,7 +1542,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #				if defined(SCREEN_SPACE_SHADOWS)
 #					ifdef GRASS_CULLED_INSTANCES
-	if (!SharedData::InInterior && input.IsFar <= 0.5)
+	if (!SharedData::InInterior && GRASS_IS_FAR(input) <= 0.5)
 #					else
 	if (!SharedData::InInterior)
 #					endif
@@ -1744,7 +1775,7 @@ PS_OUTPUT main(PS_INPUT input)
 	DCLFGrassPixelStatics(input);
 #		endif
 #		if defined(DCLF_TEX_FEEDBACK)
-	DCLFGrassFeedback(input.Bucket, input.TexCoord.xy, uint2(input.HPosition.xy));
+	DCLFGrassFeedback(GRASS_BUCKET(input), input.TexCoord.xy, uint2(input.HPosition.xy));
 #		endif
 
 #		if defined(SKYLIGHTING_SHADOW_VIS)
@@ -1775,7 +1806,7 @@ PS_OUTPUT main(PS_INPUT input)
 	baseColor.xyz = Color::Albedo(ColorManagement::DiffuseToWorking(baseColor.xyz));
 
 #			ifdef GRASS_CULLED_INSTANCES
-	baseColor.xyz *= GetLODBrightness(input.LodTier);
+	baseColor.xyz *= GetLODBrightness(GRASS_LOD_TIER(input));
 #			endif
 
 	if (SharedData::lodBlendingSettings.DisableTerrainVertexColors)
@@ -1820,7 +1851,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 #			if defined(SCREEN_SPACE_SHADOWS)
 #				ifdef GRASS_CULLED_INSTANCES
-	if (!SharedData::InInterior && input.IsFar <= 0.5)
+	if (!SharedData::InInterior && GRASS_IS_FAR(input) <= 0.5)
 #				else
 	if (!SharedData::InInterior)
 #				endif
