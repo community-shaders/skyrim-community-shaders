@@ -297,6 +297,7 @@ namespace SceneRenderer
 		{
 			Plan::Item item;
 			const void* actor = nullptr;
+			RE::FormID actorID = 0;
 			std::uint64_t listedAt = 0;  // the sampling job that last listed it
 		};
 		ankerl::unordered_dense::map<const void*, WrittenItem> writtenItems;
