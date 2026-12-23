@@ -185,6 +185,7 @@ namespace DCLF::Features::Effects
 			.variants = &EffectVariants,
 			.variantNames = kEffectVariantNames,
 			.emissiveOf = &EffectEmissive,
+			.colourOf = &EffectLightColour,
 		};
 		if (a_context.RegisterMaterialPort(port) != kMaterialKindEffect)
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the Effect port did not take material kind 1 (a feature before Effects registered a port)");

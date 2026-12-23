@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string_view>
 #include <vector>
 
 struct LightLimitFixLights;
@@ -31,6 +32,8 @@ struct LightLimitFix : OverlayFeature
 		ankerl::unordered_dense::map<std::string, ParticleLightConfig> configs;
 
 		void Load();
+		/** @brief The config named as a_texturePath's file without its extension, or null. Any thread: Load runs once, at start-up. */
+		const ParticleLightConfig* Find(std::string_view a_texturePath) const;
 	};
 
 	struct ResolvedParticleLight
@@ -50,6 +53,8 @@ struct LightLimitFix : OverlayFeature
 	};
 
 	ParticleLightConfigStore particleLightConfigs;
+	/** @brief The particle light config of a source texture, or null. Any thread. */
+	const ParticleLightConfig* FindParticleLightConfig(const char* a_texturePath) const { return a_texturePath ? particleLightConfigs.Find(a_texturePath) : nullptr; }
 
 	eastl::hash_map<RE::BSGeometry*, VertexColorCacheEntry> vertexColorCache;
 	eastl::vector<ResolvedParticleLight> queuedParticleLights;
@@ -317,6 +322,9 @@ public:
 	};
 
 	void AddParticleLightsToBuffer(eastl::vector<LightData>& a_lightsData);
+	/** @brief Where CS draws the frame: the lights of the sprites Drawcall Limit Fix draws or hides, placed for the drawn camera. */
+	void AddSpriteLightsToBuffer(eastl::vector<LightData>& a_lightsData);
+	void AddParticleLight(const ResolvedParticleLight& a_light, eastl::vector<LightData>& a_lightsData);
 
 	struct ClusterAABB
 	{

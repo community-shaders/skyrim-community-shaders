@@ -2384,7 +2384,8 @@ the frame rows (`EffectFrame.cpp`) and the controllers' write hooks (`EffectWrit
     particle causes.
 -   **Membership.** The membership pass is derived from the property every time (`MakeMembershipPass`).
 -   **Mirror.** An effect property's record holds its `emittanceColor` and whether its material's two texture paths are set
-    (`kEffectHasSourcePath`, `kEffectHasGreyscalePath`).
+    (`kEffectHasSourcePath`, `kEffectHasGreyscalePath`), and whether the source texture has a particle light config
+    (`kEffectParticleLight`, `kEffectParticleLightCull`).
 -   **Material port.** SetupMaterial's non-membrane half and SetupTechnique's filter modes as a pure function of the material snapshot,
     in the effect shader's variable space (`Features/Effects/EffectConstants.h`). `LightingInfluence.y` holds `softFalloffDepth`. The
     port declares `FalloffData` and `BaseColor` as frame variables, so the controllers' per-frame writes to them move no record
@@ -2414,6 +2415,21 @@ the frame rows (`EffectFrame.cpp`) and the controllers' write hooks (`EffectWrit
     (SetupGeometry writes World only when the descriptor's bit 3 is clear); DCLF draws the partition slots with its placement row.
 -   **Weapon blood**: the descriptor's Blood bit; the record's alpha test reference = threshold / 255 (`AlphaTestRefOf`); the two
     globals `BSTempEffectWeaponBlood` writes each update are a frame value.
+
+#### Particle lights
+
+Light Limit Fix makes a light of a soft, depth tested, additive effect right under an `NiBillboardNode` whose source texture has a
+config in `Data\ParticleLights`. In the native modes no engine pass draws such a sprite, so
+`Integrations/LightLimitFix/ParticleLightSprites.*` follows them:
+-   A coordinator component lists the resident sprites. A hidden, switched off or detached sprite is no resident, so it gives no light.
+-   A sprite's vertex colours are averaged where its geometry record is captured (`GeometryRecord::copy`, the tri-shape's contribution).
+-   At each sampling job's cut (`ScenePublish::FollowCuts`) the lane that makes the scene table copies every sprite's placement, turn,
+    emittance and base colour out of it into one block. The base colour and its scale are the shading inputs' `portColour`, which the
+    effect controllers' hooks publish for these effects only.
+-   `LightLimitFix::UpdateLights` reads the newest block, blends the positions as it does the scene's lights', turns the
+    sprite to the drawn camera and skips lights outside the drawn view.
+-   A config with `Cull=true` hides the sprite. It stays a resident and carries `kVetoHold`, so no view draws it. The setting is a
+    classify input.
 
 #### Opaque effects
 

@@ -102,6 +102,7 @@ namespace SceneRenderer::Extensions
 			entry.variants = port.variants;
 			entry.variantNames = port.variantNames;
 			entry.emissiveOf = port.emissiveOf;
+			entry.colourOf = port.colourOf;
 		}
 	}
 

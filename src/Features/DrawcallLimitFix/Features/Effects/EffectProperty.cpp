@@ -7,11 +7,21 @@
 #include "Features/DrawcallLimitFix/Features/Effects/EffectDescriptors.h"
 #include "Features/DrawcallLimitFix/Integrations/LinearLighting/LinearLighting.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
+#include "Features/LightLimitFix.h"
 
 #include <algorithm>
 
 namespace DCLF::Features::Effects
 {
+	namespace
+	{
+		/** @brief The particle light config of a_material's source texture, or null. The caller holds the material. */
+		const ::LightLimitFix::ParticleLightConfig* LightConfigOf(const RE::BSEffectShaderMaterial& a_material)
+		{
+			return globals::features::lightLimitFix.FindParticleLightConfig(a_material.sourceTexturePath.data());
+		}
+	}
+
 	void CaptureEffectProperty(const Api::MaterialPortCapture& a_capture)
 	{
 		// Read here while the property holds the material. GetRenderPasses tests a texture path by its string pointer, not the texture.
@@ -20,6 +30,10 @@ namespace DCLF::Features::Effects
 			const auto* bytes = reinterpret_cast<const std::byte*>(material);
 			const auto pathAt = [&](std::size_t a_offset) { return *reinterpret_cast<const char* const*>(bytes + a_offset) != nullptr; };
 			a_capture.feature = (pathAt(0x70) ? kEffectHasSourcePath : 0u) | (pathAt(0x78) ? kEffectHasGreyscalePath : 0u);
+			// An effect the engine lights itself gives none.
+			if (!a_capture.property.lightData)
+				if (const auto* config = LightConfigOf(*static_cast<const RE::BSEffectShaderMaterial*>(material)))  // lifetime-ok: the property holds it
+					a_capture.feature |= kEffectParticleLight | (config->cull ? kEffectParticleLightCull : 0u);
 		}
 	}
 
@@ -27,6 +41,25 @@ namespace DCLF::Features::Effects
 	{
 		// FUN_141480fc0 re-points emittanceColor as it does a Lighting property's emissiveColor.
 		return static_cast<const RE::BSEffectShaderProperty&>(a_property).emittanceColor;
+	}
+
+	bool EffectLights(const RE::BSShaderProperty& a_property)
+	{
+		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+		constexpr std::uint64_t kSprite = static_cast<std::uint64_t>(Flag::kSoftEffect) | static_cast<std::uint64_t>(Flag::kZBufferTest);
+		const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(a_property.material);  // lifetime-ok: the property holds it
+		return material && (static_cast<std::uint64_t>(a_property.flags.underlying()) & kSprite) == kSprite && LightConfigOf(*material);
+	}
+
+	void EffectLightColour(const RE::BSShaderProperty& a_property, float (&a_colour)[4])
+	{
+		if (!EffectLights(a_property))
+			return;
+		const auto& material = *static_cast<const RE::BSEffectShaderMaterial*>(a_property.material);  // lifetime-ok: the property holds it
+		a_colour[0] = material.baseColor.red;
+		a_colour[1] = material.baseColor.green;
+		a_colour[2] = material.baseColor.blue;
+		a_colour[3] = material.baseColorScale;
 	}
 
 	void SampleEffectShading(Api::MaterialPortShading& a_shading)

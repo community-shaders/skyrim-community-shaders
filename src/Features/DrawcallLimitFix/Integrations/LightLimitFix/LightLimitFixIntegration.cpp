@@ -1,5 +1,5 @@
 // Light Limit Fix: the classify input, the room index, the light buffers at t35-t37, the local shadow cache at t102 and t103,
-// and StrictLightData at PS b3 as a per-draw buffer. Callbacks read the feature live.
+// StrictLightData at PS b3 as a per-draw buffer, and the particle lights' sprites (ParticleLightSprites.h). Callbacks read the feature live.
 
 #include "Features/DrawcallLimitFix/Integrations/LightLimitFix/LightLimitFix.h"
 #include "SceneRenderer/Extensions/IntegrationStatus.h"
@@ -8,6 +8,7 @@
 #include "SceneRenderer/Handoff/ShadowViews.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
+#include "Features/DrawcallLimitFix/Integrations/LightLimitFix/ParticleLightSprites.h"
 
 #include "Features/LightLimitFix.h"
 #include "Features/LightLimitFix/ORGLightCulling.h"
@@ -88,6 +89,8 @@ namespace DCLF::Integrations::LightLimitFix
 			a_context.RegisterFrameTexture({ .name = "light limit fix local shadow maps", .textureRegister = kLocalShadowMapsRegister,
 				.graphResources = { ORGLocalShadows::kCacheId } });
 			::LightLimitFix::FollowAttachedFixtures();
+			// The effect sprites that give lights.
+			ParticleSprites::Install(a_context);
 			// StrictLightData, bound per draw, so frame blocks leave PS b3 out.
 			a_context.DeclarePerDrawBuffer({ .name = "StrictLightData", .stage = Api::ShaderStage::Pixel, .constantRegister = kStrictLightDataRegister });
 		}

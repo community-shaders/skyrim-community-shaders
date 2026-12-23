@@ -183,6 +183,7 @@ namespace SceneRenderer::Extensions
 		decltype(Api::MaterialPortContribution::variants) variants = nullptr;
 		std::span<const std::string_view> variantNames;
 		decltype(Api::MaterialPortContribution::emissiveOf) emissiveOf = nullptr;
+		decltype(Api::MaterialPortContribution::colourOf) colourOf = nullptr;
 	};
 	using MaterialPortEntries = std::array<MaterialPortEntry, kMaterialKinds>;
 
