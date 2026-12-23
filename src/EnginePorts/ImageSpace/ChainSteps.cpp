@@ -1611,6 +1611,8 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		auto& chain = Chain();
 		auto& state = IS();
+		auto& background = Frame::PostChain::MenuBackground();
+		background.Offer();
 		constexpr auto segment = Frame::SegmentId::Ui;
 		constexpr std::size_t p = 2;
 		auto& client = state.post[static_cast<std::size_t>(kChainParts[p])];
@@ -1619,11 +1621,13 @@ namespace RenderGraph::Engine::ImageSpace
 		const auto row = entry == kNoCopy ? 256u : held->table->parts[p].RowOf(entry);
 		const bool made = entry != kNoCopy && held->table->parts[p].Made(entry);
 		if (!RowOn(segment, row) || !made) {
-			logger::warn("[ORG] ImageSpace: the frozen background's copy is not in frame {}'s schedule (made {}, row {}); kMENUBG keeps its last image",
-				Frame::Driver::Current().frame, made, row);
+			static std::uint64_t missed = 0;
+			if (missed++ < 16)
+				logger::warn("[ORG] ImageSpace: the frozen background's copy is not in frame {}'s schedule (made {}, row {}); the next frozen frame tries again",
+					Frame::Driver::Current().frame, made, row);
 			return;
 		}
-		client.batch.push_back({ .entry = entry });
+		client.batch.push_back({ .entry = entry, .shot = &background });
 		if (Usable())
 			Flush();
 		static std::uint64_t logged = 0;

@@ -107,6 +107,9 @@ namespace RenderGraph::Engine::ImageSpace
 		} else {
 			chain.inEndOfFrame = false;
 			OpenThrough();
+			const auto& frame = Frame::Driver::Current();
+			if (frame.kind == Frame::Kind::FrozenWorld && frame.capture)
+				Frame::PostChain::MenuBackground().Expect();
 			if (std::exchange(chain.captureFrame, false))
 				OpenCapture();
 		}

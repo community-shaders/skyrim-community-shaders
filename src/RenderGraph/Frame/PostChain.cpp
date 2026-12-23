@@ -13,6 +13,7 @@
 #include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Native/WorldPass.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/OneShot.h"
 #include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/RenderGraphRuntime.h"
@@ -251,6 +252,13 @@ namespace RenderGraph::Frame::PostChain
 		fields.upscaler = upscaling.loaded && !Upscaling::IsUpscalerSuspended() &&
 		                  (method == Upscaling::UpscaleMethod::kDLSS || method == Upscaling::UpscaleMethod::kFSR || method == Upscaling::UpscaleMethod::kXeSS);
 		return fields;
+	}
+
+	OneShot& MenuBackground()
+	{
+		static OneShot background("the menu background's copy",
+			[] { return FrameAnchors::EngineTexture(FrameAnchors::Colour(RE::RENDER_TARGET::kMENUBG)).Version(); });
+		return background;
 	}
 
 	bool InChain()
