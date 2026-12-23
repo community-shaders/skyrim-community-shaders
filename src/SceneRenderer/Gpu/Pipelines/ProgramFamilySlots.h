@@ -17,7 +17,7 @@ namespace SceneRenderer
 		Api::ProgramFamily family;
 		std::uint32_t keyBit;
 		std::uint32_t spareShift;  // kProgramFamilySpareBits of them
-		std::uint64_t stageKeyBit;
+		std::uint64_t stageKeyBit;  // free of the other fields of a stage key (StageKeyOf checks)
 		std::uint64_t programIdBit;
 		std::uint64_t zSalt;  // XORed into its pipelines' Z key's vertex hash
 	};
@@ -28,7 +28,7 @@ namespace SceneRenderer
 		{ Api::ProgramFamily::Effect, 1u << 17, 21, 1ull << 37, 1ull << 63, 0xEFFEC7EFFEC7EFFEull },
 		// Spare bits 21-23 only: bits 24-27 read as terrain and forward bits on every key.
 		{ Api::ProgramFamily::Water, 1u << 18, 21, 1ull << 39, 1ull << 62, 0x3A7E53A7E53A7E5Full },
-		{ Api::ProgramFamily::ParticleShader, 1u << 19, 21, 1ull << 49, 1ull << 61, 0x9A27C1E59A27C1E5ull },
+		{ Api::ProgramFamily::ParticleShader, 1u << 19, 21, 1ull << 63, 1ull << 61, 0x9A27C1E59A27C1E5ull },
 	} };
 	static_assert(kProgramFamilySlots[static_cast<std::size_t>(Api::ProgramFamily::Effect)].family == Api::ProgramFamily::Effect &&
 	                  kProgramFamilySlots[static_cast<std::size_t>(Api::ProgramFamily::Water)].family == Api::ProgramFamily::Water &&

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cstring>
@@ -620,6 +621,33 @@ namespace SceneRenderer
 			});
 		}
 
+		// StageKeyOf's first word: the descriptor, then these fields and the families' bits (ProgramFamilySlots.h, DrawFamilyLaneSlots.h).
+		constexpr std::uint32_t kStagePixelBit = 32, kStageDepthBit = 33, kStageUtilityBit = 34, kStagePulledBit = 35, kStageLiteralsShift = 40, kStageDepthTexBit = 48,
+								kStageDepthAlphaBit = 49, kStageLateDepthBit = 50, kStagePixelViewShift = 51;
+		// The largest pixel view: a view set's index plus one.
+		constexpr std::uint64_t kStagePixelViewMask = std::bit_ceil(std::uint64_t{ Api::kMaxViewSets } + 1) - 1;
+
+		/** @brief Whether no two fields of a stage key share a bit. Two stages that did would take each other's shader. */
+		constexpr bool StageKeyFieldsApart()
+		{
+			std::uint64_t taken = 0xFFFFFFFFull;
+			bool apart = true;
+			const auto take = [&](std::uint64_t a_bits) {
+				apart = apart && a_bits && !(taken & a_bits);
+				taken |= a_bits;
+			};
+			for (const std::uint32_t bit : { kStagePixelBit, kStageDepthBit, kStageUtilityBit, kStagePulledBit, kStageDepthTexBit, kStageDepthAlphaBit, kStageLateDepthBit })
+				take(1ull << bit);
+			take(std::uint64_t{ kLiteralBoth } << kStageLiteralsShift);
+			take(kStagePixelViewMask << kStagePixelViewShift);
+			for (const auto& slot : kProgramFamilySlots)
+				take(slot.stageKeyBit);
+			for (const auto& slot : kDrawFamilyLaneSlots)
+				take(slot.stageKeyBit);
+			return apart;
+		}
+		static_assert(StageKeyFieldsApart(), "two fields of a stage key share a bit");
+
 		/** @brief A stage's key in the stage cache, and whether it is a pulled build. Only a pulled build takes literals. */
 		StageKey StageKeyOf(const RE::BSShader& a_shader, const ShaderStageSpec& a_stage, bool& a_pulled)
 		{
@@ -631,11 +659,12 @@ namespace SceneRenderer
 			const std::uint8_t literals = a_pulled ? a_stage.literals : std::uint8_t(0);
 			const std::uint64_t runtime = ((literals & kLiteralVertex) ? std::uint64_t(a_stage.runtimeVertex) << 32 : 0ull) |
 			                              ((literals & kLiteralPixel) ? a_stage.runtimePixel : 0u);
-			return { a_stage.descriptor | (std::uint64_t(a_stage.pixel) << 32) | (std::uint64_t(a_stage.depth) << 33) | (std::uint64_t(utility) << 34) |
-						 (std::uint64_t(a_pulled) << 35) | DrawStageKeyBitOf(drawFamily) | StageKeyBitOf(family) | (std::uint64_t(literals) << 40) |
-						 (std::uint64_t(a_pulled && a_stage.depthTex) << 48) | (std::uint64_t(a_pulled && a_stage.depthAlpha) << 49) |
-						 (std::uint64_t(a_stage.pixel && !a_stage.depth && a_stage.lateDepth) << 50) |
-						 (std::uint64_t(a_stage.pixel ? a_stage.pixelView : 0u) << 51),
+			return { a_stage.descriptor | (std::uint64_t(a_stage.pixel) << kStagePixelBit) | (std::uint64_t(a_stage.depth) << kStageDepthBit) |
+						 (std::uint64_t(utility) << kStageUtilityBit) | (std::uint64_t(a_pulled) << kStagePulledBit) | DrawStageKeyBitOf(drawFamily) | StageKeyBitOf(family) |
+						 (std::uint64_t(literals) << kStageLiteralsShift) | (std::uint64_t(a_pulled && a_stage.depthTex) << kStageDepthTexBit) |
+						 (std::uint64_t(a_pulled && a_stage.depthAlpha) << kStageDepthAlphaBit) |
+						 (std::uint64_t(a_stage.pixel && !a_stage.depth && a_stage.lateDepth) << kStageLateDepthBit) |
+						 (std::uint64_t(a_stage.pixel ? a_stage.pixelView : 0u) << kStagePixelViewShift),
 				runtime };
 		}
 
