@@ -598,6 +598,8 @@ namespace RenderGraph::Engine::Tripwire
 		void STDMETHODCALLTYPE CopySubresourceRegion(ID3D11Resource* a_destination, UINT a_destinationSubresource, UINT a_x, UINT a_y, UINT a_z,
 			ID3D11Resource* a_source, UINT a_sourceSubresource, const D3D11_BOX* a_box) override;
 		void STDMETHODCALLTYPE GenerateMips(ID3D11ShaderResourceView* a_view) override;
+		void STDMETHODCALLTYPE ResolveSubresource(ID3D11Resource* a_destination, UINT a_destinationSubresource, ID3D11Resource* a_source,
+			UINT a_sourceSubresource, DXGI_FORMAT a_format) override;
 		void STDMETHODCALLTYPE ClearRenderTargetView(ID3D11RenderTargetView* a_view, const FLOAT a_color[4]) override;
 		void STDMETHODCALLTYPE ClearUnorderedAccessViewUint(ID3D11UnorderedAccessView* a_view, const UINT a_values[4]) override;
 		void STDMETHODCALLTYPE ClearUnorderedAccessViewFloat(ID3D11UnorderedAccessView* a_view, const FLOAT a_values[4]) override;
