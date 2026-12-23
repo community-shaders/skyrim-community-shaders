@@ -335,6 +335,15 @@ namespace Snapshot::PresentationClock
 		return frame.snapshot == a_snapshot.id ? frame.gameTime : a_snapshot.gameTime;
 	}
 
+	double StepGameTime(GameClock& a_clock, const FrameSnapshot& a_snapshot)
+	{
+		const double now = GameTime(a_snapshot);
+		const double step = a_clock.started ? (std::max)(now - a_clock.at, 0.0) : 0.0;
+		a_clock.at = a_clock.started ? (std::max)(now, a_clock.at) : now;
+		a_clock.started = true;
+		return step;
+	}
+
 	void NoteCameraAlpha(float a_alpha)
 	{
 		Get().cameraAlpha = a_alpha;

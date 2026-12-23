@@ -286,9 +286,10 @@ void TreeWind::Reset()
 	statusStorminess = storminess;
 	statusGust = gustStrength;
 
-	// The clock steps once per new snapshot, by the game time it stands for (0 while paused), so a repeated snapshot holds the
-	// trees still. Capped so a hitch or a load does not jump the trees.
-	const double deltaTime = std::min(static_cast<double>(Snapshot::StepOnce(steppedSnapshot)), 0.25);
+	// The clock moves with the render's game time (0 while paused), so the sway goes on between two game updates as the camera does.
+	// Capped so a hitch or a load does not jump the trees.
+	const auto& snapshot = Snapshot::Current();
+	const double deltaTime = snapshot ? std::min(Snapshot::PresentationClock::StepGameTime(windClock, *snapshot), 0.25) : 0.0;
 	prevPhase = phase;
 	phase += deltaTime * (settings.BaseSpeed + settings.WindSpeedGain * std::clamp(windSpeed, 0.0f, 1.0f));
 	// Wraps at 200 pi, a whole number of cycles for every sway frequency in TreeWind.hlsli, and keeps float
@@ -301,7 +302,6 @@ void TreeWind::Reset()
 
 	// The map menus draw the LOD too, and it should stand still there. While off, the draws skip all
 	// per-draw work; both buffers then read as off, whatever is still bound at VS b3.
-	const auto& snapshot = Snapshot::Current();
 	swayActive = settings.Enabled && !(snapshot && snapshot->menus.map);
 	boundWindCB = nullptr;
 	boundBendWeights = nullptr;

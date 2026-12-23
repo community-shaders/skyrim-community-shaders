@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Snapshot/FrameSnapshot.h"
+#include "Snapshot/PresentationClock.h"
 #include "Utils/AsyncShaderSet.h"
 #include "Utils/ChangeKey.h"
 #include "Utils/Setting.h"
@@ -789,9 +790,9 @@ struct PhysicalSky final : public Feature
 	void RenderCloudBoundary(const CloudBoundaryCB& a_data, NdfTextureSet a_textures);
 	void LoadCloudTextures();
 	void UpdateCloudWind();
-	/// The game seconds the frame's snapshot stands for the first time Reset sees it, 0 on a repeat. Lightning and the wind step by it.
-	float frameGameDelta = 0.f;
-	std::uint64_t steppedSnapshot = 0;  ///< the snapshot Reset last stepped for
+	/// The game seconds the presentation time moved since the last Reset, 0 while paused. Lightning and the wind step by it.
+	double frameGameDelta = 0.0;
+	Snapshot::PresentationClock::GameClock gameClock;  ///< the game time Reset last stepped to
 	/// Resolves the worldspace-scoped storm and rejects invalid authored parameters.
 	void UpdateCloudStorm(const std::string& worldspace);
 	/// Identifies geometry owned by the configured reference while its cloud replacement is ready. Any thread: the culls call it.

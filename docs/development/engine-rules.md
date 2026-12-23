@@ -60,7 +60,8 @@ Notes:
 
 ### Frames and values
 
-12. **A render may repeat a snapshot or skip one.** Step world state once per snapshot (`GameStep()`, `StepOnce`). Take "previous frame"
+12. **A render may repeat a snapshot or skip one.** Step world state once per snapshot (`GameStep()`, `StepOnce`), and visible game-timed
+    motion (wind, clouds) every render (`PresentationClock::StepGameTime`). Take "previous frame"
     values from the last *render*.
 13. **Blend positions, never input.** Values the game updates at its own rate are presented through `Presented<T>` and `PresentationClock`.
     Mouse and gamepad rotation is applied late and never blended.

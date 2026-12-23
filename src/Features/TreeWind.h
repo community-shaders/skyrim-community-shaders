@@ -3,6 +3,7 @@
 #include "Buffer.h"
 #include "Feature.h"
 #include "Snapshot/FrameSnapshot.h"
+#include "Snapshot/PresentationClock.h"
 #include "TreeWind/TreeShapes.h"
 
 /**
@@ -125,7 +126,7 @@ private:
 
 	double phase = 0.0;
 	double prevPhase = 0.0;
-	std::uint64_t steppedSnapshot = 0;  // the snapshot the wind clock last stepped for: a repeated snapshot does not move it
+	Snapshot::PresentationClock::GameClock windClock;  // the game time the wind clock last stepped to
 
 	// Shown on the settings page
 	float statusWind = 0.0f;

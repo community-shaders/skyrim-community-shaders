@@ -146,7 +146,8 @@ Then look at everything that moves with time. The render thread can draw one gam
 
 | The value | Step it with |
 |---|---|
-| Follows the game's time (wind, clouds, wetness) | `Snapshot::GameStep()`, or `StepOnce` when the step may miss a frame |
+| World state in the game's time (wetness, collision) | `Snapshot::GameStep()`, or `StepOnce` when the step may miss a frame |
+| Visible motion in the game's time (wind, clouds) | `Snapshot::PresentationClock::StepGameTime` |
 | Is only visual (lens adaptation, glare) | `Snapshot::VisualDelta()` |
 | "Previous frame" for a history or motion vectors | What the last *render* used, kept by the port |
 | Must restart after a teleport or a load | `Snapshot::HistoryBreak()` |

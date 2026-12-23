@@ -497,7 +497,7 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 		triggerSeed = seed;
 	}
 	previousTime = time;
-	// The snapshot's game time, once per new snapshot (PhysicalSky::Reset): 0 while paused and on a repeated snapshot.
+	// The game time the render moved by (PhysicalSky::Reset): 0 while paused.
 	if (const double elapsed = physicalSky.frameGameDelta; std::isfinite(elapsed))
 		time += std::clamp(elapsed, 0.0, 0.25);
 	color = settings.lightning.color;

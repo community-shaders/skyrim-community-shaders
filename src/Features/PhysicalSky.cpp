@@ -778,11 +778,11 @@ void PhysicalSky::Reset()
 {
 	ThreadSide::ExpectRender("Physical Sky's frame state");
 	UpdateShaders();
-	// The adopted snapshot is Reset's only game input. Lightning and the cloud wind step by its game time once, the first time
-	// Reset sees it: a repeated snapshot holds them, a dropped one does not lose time.
+	// The adopted snapshot is Reset's only game input. Lightning and the cloud wind step by the render's game time, so they move
+	// between two game updates as the camera does, and a dropped snapshot loses no time.
 	const auto& snapshot = Snapshot::Current();
 	const Block* frame = Snapshot::CurrentBlock<Block>();
-	frameGameDelta = Snapshot::StepOnce(steppedSnapshot);
+	frameGameDelta = snapshot ? Snapshot::PresentationClock::StepGameTime(gameClock, *snapshot) : 0.0;
 	static const std::string noWorldspace;
 	const std::string& worldspaceID = frame ? frame->worldspace : noWorldspace;
 	if (cloudAmbientWorldspace != worldspaceID) {
