@@ -44,7 +44,7 @@ namespace RenderGraph
 				if (!Util::ShaderStoreSaves())
 					return;
 				// The name holds the checker's version, so another version's results are never read.
-				const std::filesystem::path folder = std::filesystem::path(L"Data/ShaderCache") / Util::kShaderStoreDirName;
+				const std::filesystem::path folder = Util::ShaderStoreFolder();
 				const std::string prefix = "shader-check-", name = prefix + CS_SHADER_CHECK_VERSION ".txt";
 				std::error_code ec;
 				for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {

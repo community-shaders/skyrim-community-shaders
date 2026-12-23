@@ -10,7 +10,7 @@
 // (gpu-crash-<stamp>-shader-<identifier>.nvdbg) is looked up by its identifier in the dump's folder, or
 // in --debug-info. The JSON (by default <dump>.json) holds everything the SDK can decode.
 //
-// --spirv names ORGModuleServices' shader cache (Data/ShaderCache/v3, in MO2's overwrite folder): the
+// --spirv names ORGModuleServices' shader cache (Data/ShaderCacheORG/v3, in MO2's overwrite folder): the
 // SPIR-V of every shader DCLF compiled. It is opened read-only through the store, so a running game keeps
 // it. The decoder hands the SDK the binary whose Aftermath hash an active shader carries, so the JSON maps
 // the faulting warps to SPIR-V, and to HLSL lines when the shader was built with CS_DCLF_SHADER_DEBUG=1.

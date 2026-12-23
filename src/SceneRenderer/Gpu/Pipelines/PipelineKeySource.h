@@ -115,7 +115,7 @@ namespace SceneRenderer
 	void CollectPipelineKeys(PipelineKeySource& a_source, PipelineKeySet& a_set);
 
 	/**
-	 * @brief The local manifest, Data/ShaderCache/v3/dclf-pipelines-<backend>.txt. Loaded once, on first use. Any thread.
+	 * @brief The local manifest, Data/ShaderCacheORG/v3/dclf-pipelines-<backend>.txt. Loaded once, on first use. Any thread.
 	 * A key is recorded once its build succeeded, and dropped when a build of it fails.
 	 */
 	class PipelineManifest
@@ -162,7 +162,7 @@ namespace SceneRenderer
 		void Collect(PipelineKeySet& a_set) override;
 	};
 
-	/** @brief The shipped manifest, Data/ShaderCache/pack/dclf-pipelines-<backend>.txt, read-only. Nothing when absent. */
+	/** @brief The shipped manifest, Data/ShaderCacheORG/pack/dclf-pipelines-<backend>.txt, read-only. Nothing when absent. */
 	class ShippedPipelineManifestSource final : public PipelineKeySource
 	{
 	public:

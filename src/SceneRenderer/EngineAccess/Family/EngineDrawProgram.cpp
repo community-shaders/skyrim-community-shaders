@@ -41,15 +41,15 @@ namespace SceneRenderer::Family
 
 	namespace
 	{
-		/** @brief The manifest of keys sessions drew with, in the store's folder. The store and the old-cache cleanup leave it alone. */
+		/** @brief The manifest of keys sessions drew with, in the store's folder. The store leaves it alone. */
 		std::filesystem::path ManifestPath()
 		{
-			return std::filesystem::path(L"Data/ShaderCache") / ::Util::kShaderStoreDirName / L"engine-draw-programs.txt";
+			return ::Util::ShaderStoreFolder() / L"engine-draw-programs.txt";
 		}
 		/** @brief The read-only copy the package ships, read with the local one so a first run prebuilds the keys our runs drew. */
 		std::filesystem::path ShippedManifestPath()
 		{
-			return std::filesystem::path(L"Data/ShaderCache") / ::Util::kShippedCacheDirName / L"engine-draw-programs.txt";
+			return ::Util::ShippedCacheFolder() / L"engine-draw-programs.txt";
 		}
 		// A line is the family's tag, a tab, then the key's words.
 		constexpr std::size_t kKeyWords = 6 + 4 + kBlendWords + kDepthStencilWords + kRasterWords;

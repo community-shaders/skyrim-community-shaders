@@ -62,6 +62,7 @@ def fake(tmp_path):
     write(paths.mods / "CommunityShaders_ORG_Staging" / "SKSE" / "Plugins" / "CommunityShaders.dll", "old cs")
     write(paths.mods / "CS AB p35" / "SKSE" / "Plugins" / "CommunityShaders.dll", "cs p35")
     write(paths.mods / "CS AB p35" / "TerrainHelper.esp", "th")
+    write(paths.mods / "CS AB p35" / "ShaderCache" / "pack" / "engine-draw-programs.txt", "list")
     write(paths.mods / "CS AB p35" / "Shaders" / "Common.hlsli", "hlsl")
     write(paths.overwrite / "ShaderCache" / "v3" / "index.a", "original")
     write(paths.overwrite / "SKSE" / "Plugins" / "CommunityShaders" / "Captures" / "big.rdc", "capture")

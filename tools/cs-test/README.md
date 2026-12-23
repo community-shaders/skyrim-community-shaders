@@ -909,14 +909,16 @@ Each game runs from a lab slot, so several run at once (the idea comes from Ocul
   harness stops it. It ends `crashed` when the game exits first and `never-loaded` without data-loaded. `--stage` still names a
   stage (for the run's name and lock); its files are not used: `run compat-menus --stage nfg --set build.cs_off=true`.
 - `ShaderCaches\<stage>\`: each stage's shared shader cache (`<stage>.json` beside it holds its generation). Stages built from
-  different sources compile different shaders, so they don't share one. Every slot has its own copy in `Data\ShaderCache`,
+  different sources compile different shaders, so they don't share one. Every slot has its own copy in `Data\ShaderCacheORG`
+  (`Data\ShaderCache` for builds without the render graph, such as upstream's, and for ours from before that folder),
   because the shader store allows one writer per folder and each game rewrites its pipeline cache whole. A run starts from its
   stage's shared cache, and a run puts its copy back however it ended (also one the harness stopped mid-compile, so the next run picks up from there), unless another run on the same stage did so after it
   started (the log says "not kept"). It is put back only once the game process is gone (signaled, not just reporting an exit
   code). When cs-test itself was killed, or the game would not go, the slot's next run puts that cache back first, by the same
   rule. The store survives a game stopped at any moment: it drops a torn last record, and one of its two indexes is always
   whole. A put-back that is stopped halfway leaves a readable cache too. Copies compare each file's own size and time, not the folder listing's, which Windows leaves stale while a game
-  still holds the file. A new stage's cache starts as a copy of the stage cache a run put back last (stages are mostly built from the newest sources), else `ShaderCache\` (the first shared cache), else MO2's `overwrite\ShaderCache`. Lab slots set the shader store's limit to 16 GB (`LAB_SHADER_STORE_MB`), because one cache holds
+  still holds the file. A new stage's cache starts as a copy of the stage cache a run put back last (stages are mostly built from the newest sources), else `ShaderCache\` (the first shared cache), else MO2's `overwrite\ShaderCache`.
+  A build without the render graph is told by the `pack` lists its package lacks. Its cache is only seeded from another such stage's, or starts empty, and never seeds one of ours. Lab slots set the shader store's limit to 16 GB (`LAB_SHADER_STORE_MB`), because one cache holds
   every graph mode's shaders; a config's `[saved_settings]` can set its own. `build.shader_cache = cold` empties the slot's
   copy and keeps nothing.
   Every run folder has a `cache.json` (also `shader_cache` in `result.json`) with these decisions. `start`: the stage, the

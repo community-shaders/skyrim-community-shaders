@@ -43,7 +43,7 @@ CODE_EXT = (".dll", ".pdb", ".exe")
 # Never in a slot: RenderDoc captures (14 GB in overwrite), MO2's meta.ini, cs-ab's usvfs padding, and the shader cache,
 # which has its own copy per slot (prepare_cache).
 EXCLUDE_NAMES = ("*.rdc",)
-EXCLUDE_ROOT = ("meta.ini", "_cs-ab-pad", "shadercache")
+EXCLUDE_ROOT = ("meta.ini", "_cs-ab-pad", "shadercache", "shadercacheorg")
 # The game folder's own files: copied, but these are left out (captures, dumps, screenshots, logs) or hard-linked.
 ROOT_SKIP = ("*.rdc", "*.dmp", "*.log", "*.png", "*.bak", "*.unpacked")
 ROOT_LINK = ("*.pdb",)
@@ -77,7 +77,11 @@ class Slot:
         self.manifest = self.dir / "manifest.json"
         self.state_path = self.dir / "slot.json"
         self.exe = self.game / GAME_EXE
-        self.cache = self.data / "ShaderCache"
+
+    @property
+    def cache(self):
+        """The cache folder of the build the slot holds a cache for (cache_folder): a run's put-back needs it after the stage changed."""
+        return self.data / self.state().get("cache_folder", OLD_CACHE_FOLDER)
 
     def state(self):
         try:
@@ -366,7 +370,7 @@ def build_slot(lab, slot, mods, stage_mod, log=print, plugins_only=False):
     started = time.monotonic()
     root_placed, root_deleted = sync(slot.game, lab.root_entries(), slot.dir / "manifest-root.json", top_only=True)
     entries = lab.data_entries(mods, stage_mod, plugins_only)
-    placed, deleted = sync(slot.data, entries, slot.manifest, skip_top=("shadercache",))
+    placed, deleted = sync(slot.data, entries, slot.manifest, skip_top=("shadercache", "shadercacheorg"))
     copies = sum(1 for e in entries.values() if e.mode == "copy")
     log(f"Slot {slot.number}: {len(entries)} files in Data ({copies} copied, the rest hard links); {placed + root_placed} placed, "
         f"{deleted + root_deleted} deleted, in {time.monotonic() - started:.1f} s")
@@ -589,6 +593,22 @@ def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=pr
 CACHE_RECORD = "cache.json"
 
 
+CACHE_FOLDER = "ShaderCacheORG"
+OLD_CACHE_FOLDER = "ShaderCache"  # builds without the render graph, and ours from before it had its own folder
+
+
+def cache_folder(lab, stage):
+    """The folder in Data that a stage's build caches in: the one its package ships its lists in."""
+    mod = lab.paths.mods / f"CS AB {stage}"
+    return CACHE_FOLDER if (mod / CACHE_FOLDER / "pack").is_dir() else OLD_CACHE_FOLDER
+
+
+def foreign_build(lab, stage):
+    """Whether a stage is a build without the render graph (upstream's). It ships no lists, and it deletes our store."""
+    mod = lab.paths.mods / f"CS AB {stage}"
+    return mod.is_dir() and not any((mod / name / "pack").is_dir() for name in (CACHE_FOLDER, OLD_CACHE_FOLDER))
+
+
 def cache_state(lab, stage):
     try:
         state = json.loads(lab.stage_cache(stage)[1].read_text(encoding="utf-8"))
@@ -602,8 +622,11 @@ def cache_generation(lab, stage):
 
 
 def newest_stage_cache(lab, exclude):
-    """The stage cache a run put back last (its generation file is the newest), other than exclude's; None without one."""
-    states = [state for state in lab.caches.glob("*.json") if state.stem != exclude and (lab.caches / state.stem).is_dir()]
+    """The stage cache a run put back last (its generation file is the newest), other than exclude's, of the same kind of build
+    (only ours has a v3 store); None without one."""
+    ours = not foreign_build(lab, exclude)
+    states = [state for state in lab.caches.glob("*.json")
+              if state.stem != exclude and (lab.caches / state.stem).is_dir() and (lab.caches / state.stem / "v3").is_dir() == ours]
     if not states:
         return None
     return lab.caches / max(states, key=lambda state: state.stat().st_mtime).stem
@@ -615,6 +638,8 @@ def cache_seed(lab, stage):
     if newest:
         put_back = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(lab.stage_cache(newest.name)[1].stat().st_mtime))
         return newest, f"the stage cache put back last ({put_back}, generation {cache_generation(lab, newest.name)})"
+    if foreign_build(lab, stage):
+        return None, "a build without the render graph, and no other stage has a cache of that kind: empty"
     if lab.cache.exists():
         return lab.cache, "no other stage has a cache: the first shared one"
     return lab.paths.overwrite / "ShaderCache", "the lab has no cache yet: MO2's"
@@ -665,6 +690,7 @@ def prepare_cache(lab, slot, stage, cold, log=print, run=None, keep=True):
     recovered = recover_cache(lab, slot, log)
     if recovered:
         record["recovered"] = recovered
+    slot.set_state(cache_folder=cache_folder(lab, stage))
     if cold:
         slot.set_state(cache=-1, cache_stage=None, cache_run=None, cache_pending=None)
         if slot.cache.exists():
@@ -677,12 +703,13 @@ def prepare_cache(lab, slot, stage, cold, log=print, run=None, keep=True):
     try:
         if cache_generation(lab, stage) == 0:
             seed, reason = cache_seed(lab, stage)
-            log(f"Making stage {stage}'s shared shader cache from {seed}: {reason}")
+            log(f"Making stage {stage}'s shared shader cache from {seed or 'nothing'}: {reason}")
             started = time.monotonic()
-            copied_n, deleted = mirror(seed, shared, exclude=lambda _: False, exact=True)
+            shared.mkdir(parents=True, exist_ok=True)
+            copied_n, deleted = mirror(seed, shared, exclude=lambda _: False, exact=True) if seed else (0, 0)
             seconds = round(time.monotonic() - started, 1)
-            record["seed"] = {"from": str(seed), "reason": reason, "copied": copied_n, "deleted": deleted, "seconds": seconds}
-            locks.write_json(state, {"generation": 1, "run": run, "seed": {"from": str(seed), "reason": reason}})
+            record["seed"] = {"from": str(seed or ""), "reason": reason, "copied": copied_n, "deleted": deleted, "seconds": seconds}
+            locks.write_json(state, {"generation": 1, "run": run, "seed": {"from": str(seed or ""), "reason": reason}})
             log(f"  {seconds} s")
         current = cache_state(lab, stage)
         generation, put_back_by = current["generation"], current.get("run")

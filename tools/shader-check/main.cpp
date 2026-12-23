@@ -31,7 +31,7 @@ namespace
 	{
 		std::fputs(
 			"shader-check [--related] [--times] [-j N] <file.spv>...\n"
-			"shader-check [--related] [--times] [-j N] --store <Data/ShaderCache/v3> [--keys <file>] [--extract <folder>]\n"
+			"shader-check [--related] [--times] [-j N] --store <Data/ShaderCacheORG/v3> [--keys <file>] [--extract <folder>]\n"
 			"  --related  also the forms close to a failing one\n"
 			"  --times    each module's check time and size\n"
 			"  --keys     only the store's artifacts named in the file, one 32-digit key per line\n"
