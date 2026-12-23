@@ -186,7 +186,7 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	auto* uav = localContactTraceTexture->uav.get();
 	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 	context->CSSetShader(localContactShader.get(), nullptr, 0);
-	context->Dispatch(((sizeX + 1) / 2 + 7) / 8, (sizeY + 7) / 8, 1);  // every other texel
+	context->Dispatch(((sizeX + 1) / 2 + 7) / 8, ((sizeY + 1) / 2 + 7) / 8, 1);  // quarter resolution
 
 	uav = localContactTexture->uav.get();
 	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
@@ -228,6 +228,7 @@ void ScreenSpaceShadows::CreateLocalContactTexture()
 	};
 	localContactTexture = create("SSS::LocalContact");
 	texDesc.Width = (texDesc.Width + 1u) / 2u;
+	texDesc.Height = (texDesc.Height + 1u) / 2u;
 	localContactTraceTexture = create("SSS::LocalContactTrace");
 }
 

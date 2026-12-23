@@ -72,7 +72,7 @@ public:
 
 	ConstantBuffer* localContactCB = nullptr;
 	std::unique_ptr<Texture2D> localContactTexture;       ///< Half-resolution result read by lighting at t46.
-	std::unique_ptr<Texture2D> localContactTraceTexture;  ///< Trace result: every other texel, packed to half width.
+	std::unique_ptr<Texture2D> localContactTraceTexture;  ///< Quarter-resolution trace result, input of the blur.
 
 	winrt::com_ptr<ID3D11ComputeShader> localContactShader;
 	winrt::com_ptr<ID3D11ComputeShader> localContactBlurShader;
@@ -82,7 +82,7 @@ public:
 
 	/** @brief Fills the light list with the nearest small lights in view. */
 	void GatherContactLights(LocalContactCB& a_data);
-	/** @brief Creates the half-resolution local contact textures. */
+	/** @brief Creates the local contact textures. */
 	void CreateLocalContactTexture();
 	/** @brief True once the trace and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
 	bool LocalContactShaderReady();

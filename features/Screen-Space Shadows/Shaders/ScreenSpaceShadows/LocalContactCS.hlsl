@@ -1,9 +1,8 @@
-// Tiny contact shadows for small local lights such as candles, at half resolution. The trace casts one short ray per
-// texel toward the light that contributes most there, for every other texel of each row in a checkerboard. BLUR, the
-// second pass, fills in the rest and smooths the ray pattern. There is no history, so the result is stable and only
-// depends on the current frame's depth.
+// Tiny contact shadows for small local lights such as candles. The trace casts one short ray per quarter-resolution
+// texel toward the light that contributes most there. BLUR, the second pass, smooths the ray pattern into soft edges at
+// half resolution. There is no history, so the result is stable and only depends on the current frame's depth.
 // Output (R16G16_FLOAT): r = occlusion of the lights flagged ContactShadow (-1 = none reaches the surface),
-// g = linear view depth (0 = sky). The trace packs its texels: (x, y) holds texel (2x + (y & 1), y).
+// g = linear view depth (0 = sky).
 // The sun is covered by Bend (RaymarchCS).
 
 #include "Common/FrameBuffer.hlsli"
@@ -51,10 +50,10 @@ static const uint STEPS = 8;
 static const float LIGHT_SIZE = 4.0;             // Radius of the disk the rays aim at, which softens shadow edges
 static const float MAX_THICKNESS = 1.4 * REACH;  // Assumed depth of objects
 
-// Extent of the packed trace result.
-float2 PackedSize()
+// Extent of the trace result. Its texel (x, y) lies on half-resolution texel (2x, 2y).
+float2 TraceSize()
 {
-	return float2(ceil(OutputSize.x * 0.5), OutputSize.y);
+	return ceil(OutputSize * 0.5);
 }
 
 #if !defined(BLUR)
@@ -120,11 +119,10 @@ float Trace(float3 origin, float3 lightPosition, float stepOffset)
 	return occlusion;
 }
 
-[numthreads(8, 8, 1)] void main(uint2 packed : SV_DispatchThreadID) {
-	uint2 id = uint2(packed.x * 2 + (packed.y & 1), packed.y);
-	if (any(float2(packed) >= PackedSize()))
+[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {
+	if (any(float2(id) >= TraceSize()))
 		return;
-	int2 pixel = int2(id * 2);
+	int2 pixel = int2(id * 4);
 	float depth = DepthTexture.Load(int3(pixel, 0));
 	float viewZ = SharedData::GetScreenDepth(depth);
 	float2 result = float2(0.0, min(viewZ, 60000.0));  // half-float range
@@ -164,41 +162,39 @@ float Trace(float3 origin, float3 lightPosition, float stepOffset)
 				// Fades out where two lights are about equal, so there is no seam where the traced light changes.
 				float share = best / total * saturate(4.0 * (best - second) / best);
 				float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START)) * saturate(4.0 * bestFalloff);
-				// 8 combinations of step offset and target on the light, one per traced texel of a 4x4 block, which BLUR
-				// cancels out. Fixed to the screen, so nothing flickers.
+				// 16 combinations of step offset and target on the light, one per texel of a 4x4 block, which BLUR cancels
+				// out. Fixed to the screen, so nothing flickers.
 				uint2 b = id & 3u;
-				uint pattern = 4u * (b.y & 1u) + ((b.x ^ b.y) >> 1) * 2u + (b.y >> 1);
-				float stepOffset = (((pattern * 3u + 1u) & 7u) + 0.5) / 8.0;
+				uint pattern = 4u * (((b.x ^ b.y) & 1u) * 2u + (b.y & 1u)) + ((b.x ^ b.y) >> 1) * 2u + (b.y >> 1);
+				float stepOffset = (((pattern * 7u + 3u) & 15u) + 0.5) / 16.0;
 				float3 tangent = normalize(cross(toLight, abs(toLight.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
 				float2 disk;
 				sincos(pattern * 2.399963, disk.y, disk.x);  // golden angle
-				disk *= sqrt((pattern + 0.5) / 8.0) * LIGHT_SIZE;
+				disk *= sqrt((pattern + 0.5) / 16.0) * LIGHT_SIZE;
 				float3 target = light.Position + tangent * disk.x + cross(toLight, tangent) * disk.y;
 				float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
 				result.x = Trace(origin, target, stepOffset) * share * fade * light.Strength * Strength;
 			}
 		}
 	}
-	Output[packed] = result;
+	Output[id] = result;
 }
 #else
-// Smooths with a 7x7 tent, a 4x4 average applied twice: it cancels the 4x4 ray pattern and, unlike a single average,
-// leaves no visible blocks in soft edges. Only traced texels at a similar depth count.
-groupshared float2 Texels[16 * 8];  // Traced texels the group's tents cover: 16 rows of 8
+// Smooths with a tent reaching 8 texels to each side. That is a 4x4 average of trace texels applied twice: it cancels
+// the ray pattern and, unlike a single average, leaves no visible blocks. Only texels at a similar depth count.
+groupshared float2 Texels[12 * 12];  // Trace texels the group's tents cover
 groupshared uint AnyShadow;
-static const float ROW_WEIGHT[7] = { 0.25, 0.5, 0.75, 1.0, 0.75, 0.5, 0.25 };
 
 [numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID, uint2 group : SV_GroupID, uint2 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
 	if (index == 0)
 		AnyShadow = 0;
 	GroupMemoryBarrierWithGroupSync();
 
-	int2 first = int2(group * uint2(4, 8)) - int2(2, 3);
-	int2 last = int2(PackedSize()) - 1;
-	[unroll] for (uint i = 0; i < 2; i++)
+	int2 first = int2(group * 4) - 3;
+	int2 last = int2(TraceSize()) - 1;
+	[unroll] for (uint slot = index; slot < 12 * 12; slot += 64)
 	{
-		uint slot = index * 2 + i;
-		Texels[slot] = TraceTexture[clamp(first + int2(slot % 8, slot / 8), 0, last)];
+		Texels[slot] = TraceTexture[clamp(first + int2(slot % 12, slot / 12), 0, last)];
 		if (Texels[slot].x > 0.0)
 			InterlockedOr(AnyShadow, 1);
 	}
@@ -211,26 +207,26 @@ static const float ROW_WEIGHT[7] = { 0.25, 0.5, 0.75, 1.0, 0.75, 0.5, 0.25 };
 	[branch] if (AnyShadow && viewZ < MAX_DISTANCE)
 	{
 		float tolerance = 1.0 / (0.05 * viewZ + 0.5);
-		// Four packed texels per row reach from 4 (even texels) or 3 (odd texels) to the left; odd rows sit one further right.
-		uint column = (local.x + 1) / 2;
-		float4 offset = float4(0.0, 2.0, 4.0, 6.0) - ((local.x & 1) ? 3.0 : 4.0);
-		float4 evenRow = saturate(1.0 - 0.25 * abs(offset));
-		float4 oddRow = saturate(1.0 - 0.25 * abs(offset + 1.0));
+		// The 8x8 trace texels start 6 (even texels) or 7 (odd texels) to the left and above.
+		uint2 corner = local / 2;
+		float2 start = -6.0 - float2(local & 1);
+		float4 leftWeights = saturate(1.0 - abs(start.x + float4(0.0, 2.0, 4.0, 6.0)) / 8.0);
+		float4 rightWeights = saturate(1.0 - abs(start.x + float4(8.0, 10.0, 12.0, 14.0)) / 8.0);
 		float sum = 0.0;
 		float weight = 0.0;
-		[unroll] for (uint y = 0; y < 7; y++)
+		[unroll] for (uint i = 0; i < 16; i++)
 		{
-			uint slot = (local.y + y) * 8 + column;
+			uint row = i / 2;
+			uint slot = (corner.y + row) * 12 + corner.x + (i % 2) * 4;
 			float4x2 texels = float4x2(Texels[slot], Texels[slot + 1], Texels[slot + 2], Texels[slot + 3]);
 			float4 occlusion = texels._m00_m10_m20_m30;
-			// The first row lies 3 above the texel, so its parity is the opposite.
-			float4 w = ROW_WEIGHT[y] * (((local.y + y) & 1) ? evenRow : oddRow);
+			float4 w = saturate(1.0 - abs(start.y + 2.0 * row) / 8.0) * ((i % 2) ? rightWeights : leftWeights);
 			w *= saturate(1.0 - abs(texels._m01_m11_m21_m31 - viewZ) * tolerance) * (occlusion >= 0.0);
 			sum += dot(occlusion, w);
 			weight += dot(w, 1.0);
 		}
 		// The minimum weight fades lone texels, whose estimate comes from a bad normal on an edge.
-		result.x = weight > 0.0 ? sum / max(weight, 1.0) : -1.0;
+		result.x = weight > 0.0 ? sum / max(weight, 2.0) : -1.0;
 	}
 	Output[id] = result;
 }
