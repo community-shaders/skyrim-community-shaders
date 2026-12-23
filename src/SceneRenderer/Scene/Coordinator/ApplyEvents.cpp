@@ -190,7 +190,6 @@ namespace SceneRenderer::Scene
 				SceneCapture::Update apply{ SceneCapture::PropertyRecord::kMaterialAlpha, std::move(update) };
 				apply.sequence = written.sequence;
 				mirror.Update(apply);
-				propertyChanged.push_back(key);
 				MaterialWrites::NoteShading(static_cast<const RE::BSShaderProperty*>(key));
 			}
 	}
@@ -260,6 +259,7 @@ namespace SceneRenderer::Scene
 		stats.tracked = static_cast<std::uint32_t>(tracked.size());
 		stats.categoryNodes = static_cast<std::uint32_t>(categoryNodes.size());
 		HoldLeafProperties(index);
+		FollowRecordChanges();
 		PrewarmLoadTextures(index);
 		if (batch->oldestNs && (!unpublishedNs || batch->oldestNs < unpublishedNs)) {
 			unpublishedNs = batch->oldestNs;
@@ -406,11 +406,8 @@ namespace SceneRenderer::Scene
 				if (const auto it = tracked.find(static_cast<RE::BSGeometry*>(const_cast<void*>(geometry.key))); it != tracked.end()) {
 					++attachStats.leafHolds;
 					HoldProperties(it->second);
-					// Written while the mirror had no record, or classified from another property than the leaf has now: a property set
-					// after the attach, as an effect sets its particle shader geometry's. The cached verdict names the old property.
-					const auto& verdict = it->second.verdict;
-					const bool swapped = verdict.cached && verdict.property != geometry.property;
-					if (std::exchange(it->second.leafWaiting, false) || swapped) {
+					// Evaluated while the mirror had no record. A record that changed is FollowRecordChanges'.
+					if (std::exchange(it->second.leafWaiting, false)) {
 						it->second.candidateFrame = 0;
 						pendingEvaluation.push_back(it->first);
 						++leafStats.rescheduled;
@@ -418,6 +415,92 @@ namespace SceneRenderer::Scene
 				}
 		}
 		attachStats.leafMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - leafStart).count();
+	}
+
+	namespace
+	{
+		// What a changed record field makes stale in the entries that read the record.
+		enum RecordDependents : std::uint8_t
+		{
+			kNothing = 0,
+			kClassification = 1u << 0,  // the entry's verdict and its pass
+			kBinding = 1u << 1,         // its descriptors and slots, for a field the kept binding is not compared by (MemberBindingStands)
+			kShadingRow = 1u << 2,      // the property's row and the objects' extras (MaterialWrites::NoteShading)
+		};
+		// By field bit, as the records number them. Every field has a line, so a new one is answered here.
+		constexpr std::array<std::uint8_t, SceneCapture::GeometryRecord::kFieldCount> kGeometryFieldDependents{
+			kClassification | kBinding,  // type
+			kClassification,             // renderer
+			kClassification,             // skin
+			kClassification,             // dismember
+			kClassification,             // property
+			kClassification,             // alpha
+			kClassification,             // layer
+			kClassification | kBinding,  // extra
+			kShadingRow,                 // multi-index parameters
+			kNothing,                    // segments: object LOD's component has an event of its own for them
+		};
+		constexpr std::array<std::uint8_t, SceneCapture::PropertyRecord::kFieldCount> kPropertyFieldDependents{
+			kClassification | kBinding,                // rtti, with the port
+			kClassification,                           // flags
+			kClassification,                           // material
+			kClassification,                           // material alpha
+			kClassification | kBinding,                // material other: the feature and the contributors' bits
+			kClassification,                           // fade node
+			kClassification,                           // emissive
+			kClassification,                           // controllers
+			kNothing,                                  // alpha: read each frame from the published shading
+			kClassification | kBinding | kShadingRow,  // projected UV: for a material port, what it classifies by
+			kShadingRow,                               // land blend
+			kClassification | kBinding,                // shadow passes
+		};
+		static_assert(SceneCapture::GeometryRecord::kRanges == 1u << 9 && SceneCapture::PropertyRecord::kShadowPasses == 1u << 11);
+	}
+
+	void Coordinator::FollowRecordChanges()
+	{
+		// The mirror compares what a capture or an update wrote with what it held, so no writer has to know which of its fields an entry
+		// was classified by. An entry not tracked yet, or not evaluated, reads the new record at its first evaluation.
+		DCLF_ZONE("CS.DCLF.Scene.RecordChanges");
+		auto follow = [&](RE::BSGeometry* a_geometry, std::uint8_t a_dependents) {
+			const auto it = tracked.find(a_geometry);
+			if (it == tracked.end() || !(a_dependents & kClassification))
+				return;
+			auto& entry = it->second;
+			entry.verdict.cached = false;
+			entry.candidateFrame = 0;
+			if (a_dependents & kBinding) {
+				entry.derived.valid = entry.layerDerived.valid = false;
+				entry.membershipDerived = entry.membershipLayerDerived = {};
+			}
+			pendingEvaluation.push_back(a_geometry);
+			++recordFollowStats.followed;
+		};
+		auto dependentsOf = [](const auto& a_table, std::uint32_t a_fields) {
+			std::uint8_t dependents = kNothing;
+			for (; a_fields; a_fields &= a_fields - 1)
+				dependents |= a_table[static_cast<std::size_t>(std::countr_zero(a_fields))];
+			return dependents;
+		};
+		for (const auto& [record, fields] : mirror.TakeChanges()) {
+			++recordFollowStats.records;
+			const auto [type, key] = SceneMirror::TypeOfKey(record);
+			if (type == 1) {
+				const std::uint8_t dependents = dependentsOf(kGeometryFieldDependents, fields);
+				follow(static_cast<RE::BSGeometry*>(const_cast<void*>(key)), dependents);  // lifetime-ok: a key
+				const auto* geometry = (dependents & kShadingRow) ? mirror.Geometry(key) : nullptr;
+				if (geometry && geometry->property)
+					MaterialWrites::NoteShading(static_cast<const RE::BSShaderProperty*>(geometry->property));  // lifetime-ok: a key
+				continue;
+			}
+			// Any field of an alpha record is its entries' classification.
+			const std::uint8_t dependents = type == 2 ? dependentsOf(kPropertyFieldDependents, fields) : kClassification;
+			if (const auto* entries = (dependents & kClassification) ? propertyDependents.Find(key) : nullptr)
+				for (auto* geometry : *entries)
+					follow(geometry, dependents);
+			if (dependents & kShadingRow)
+				MaterialWrites::NoteShading(static_cast<const RE::BSShaderProperty*>(key));  // lifetime-ok: a key
+		}
 	}
 
 	void Coordinator::PrewarmLoadTextures(const BatchIndex& a_index)
@@ -521,19 +604,13 @@ namespace SceneRenderer::Scene
 			const auto* hidden = a_event.update.hiddenSite != ~0u ? std::get_if<SceneCapture::NodeRecord>(&a_event.update.record) : nullptr;
 			const CoordinatorHidden::BatchHidden hiddenEvent = hidden ? CoordinatorHidden::BatchHidden{ hidden->key, a_event.update.hiddenSite, (hidden->flags & 1u) != 0, a_event.update.sequence } : CoordinatorHidden::BatchHidden{};
 			// A skin update applies to every geometry on the skin. RaceMenu's overlays share their base's skin instance, so armour over a
-			// painted body hides the paint's partitions too.
+			// painted body hides the paint's partitions too. The entries follow the records that changed (FollowRecordChanges).
 			if (auto* skinUpdate = std::get_if<SceneCapture::GeometryRecord>(&a_event.update.record); skinUpdate && !skinUpdate->key && skinUpdate->skin) {
 				const auto sharers = a_mirror.GeometriesOfSkin(skinUpdate->skin);
-				for (std::size_t i = 1; i < sharers.size(); ++i) {
-					SceneCapture::Update copy = a_event.update;
-					std::get<SceneCapture::GeometryRecord>(copy.record).key = sharers[i];
-					const auto [sharerType, sharer] = a_mirror.UpdateTaking(copy);
-					DCLF::Diagnostics::Notify(DCLF::Diagnostics::MirrorUpdateApplied{ sharerType, sharer, a_event.update.fields });
-					if (sharer)
-						a_mirrorSkinGeometries.insert(sharer);
-				}
-				if (!sharers.empty())
-					skinUpdate->key = sharers.front();
+				a_mirror.UpdateTaking(a_event.update);
+				for (const void* sharer : sharers)
+					DCLF::Diagnostics::Notify(DCLF::Diagnostics::MirrorUpdateApplied{ 1, sharer, a_event.update.fields });
+				return;
 			}
 			const auto [type, key] = a_mirror.UpdateTaking(a_event.update);
 			DCLF::Diagnostics::Notify(DCLF::Diagnostics::MirrorUpdateApplied{ type, key, a_event.update.fields });
@@ -543,7 +620,7 @@ namespace SceneRenderer::Scene
 			if (key && type == 0 && (a_event.update.fields & (SceneCapture::NodeRecord::kControllers | SceneCapture::NodeRecord::kBody)))
 				a_mirrorMotionNodes.insert(key);
 			else if (key && type == 1 &&
-					 (a_event.update.fields & (SceneCapture::GeometryRecord::kDismember | SceneCapture::GeometryRecord::kSkin | SceneCapture::GeometryRecord::kRenderer)))
+					 (a_event.update.fields & (SceneCapture::GeometryRecord::kSkin | SceneCapture::GeometryRecord::kRenderer)))
 				a_mirrorSkinGeometries.insert(key);
 			if (hidden)
 				a_batchHidden.push_back(hiddenEvent);

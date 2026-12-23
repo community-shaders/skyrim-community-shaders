@@ -269,6 +269,11 @@ namespace DCLF::Reports
 					l.missing, l.rescheduled);
 				l = {};
 			}
+			if (auto& f = V::recordFollowStats(s); f.records) {
+				text += fmt::format("[DCLF] record changes: {} geometry, property and alpha records with a changed field, {} entries classified again for them\n",
+					f.records, f.followed);
+				f = {};
+			}
 			if (const auto c = SceneCapture::TakeCounters(); c.attaches || c.outOfWorld || c.materialsFreed || c.materialsUncounted)
 				text += fmt::format("[DCLF] scene capture (6e F3): {} attaches in the world captured ({} records, {:.1f} us in all; {} on the main thread, {:.1f} us), {} out of the "
 									"world left to their world attach; materials not read: {} freed{}, {} with count zero\n",

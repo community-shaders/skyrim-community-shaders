@@ -681,6 +681,8 @@ namespace SceneRenderer
 		void ApplyAttachDetach(const BatchIndex& a_index);
 		void ApplyDetaches(const std::vector<RE::BSGeometry*>& a_detached);
 		void HoldLeafProperties(const BatchIndex& a_index);
+		/** @brief Classifies the entries again whose records changed, by the field that did, and names the shading rows a field is in. */
+		void FollowRecordChanges();
 		/** @brief During a load, requests the batch's diffuse textures early so the hold after the load waits less. Reads no other engine memory. */
 		void PrewarmLoadTextures(const BatchIndex& a_index);
 

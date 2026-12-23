@@ -33,6 +33,7 @@ namespace SceneRenderer
 		using KeySet = ankerl::unordered_dense::set<const void*>;
 		using FieldMap = ankerl::unordered_dense::map<std::uintptr_t, std::uint32_t>;
 		static std::uintptr_t Key(const void* a_object, std::uint8_t a_type) { return reinterpret_cast<std::uintptr_t>(a_object) | a_type; }
+		static std::pair<std::uint8_t, const void*> TypeOfKey(std::uintptr_t a_key) { return { static_cast<std::uint8_t>(a_key & 3u), reinterpret_cast<const void*>(a_key & ~std::uintptr_t{ 3 }) }; }
 		/** @brief The record type (node 0, geometry 1, property 2, alpha 3) and key of an update. */
 		static std::pair<std::uint8_t, const void*> TypeOf(const SceneCapture::Update& a_update);
 
@@ -83,7 +84,11 @@ namespace SceneRenderer
 		 * holds another object, so it and every record under it go.
 		 */
 		void Evict(const void* a_key, std::string_view a_what);
-		/** @brief Returns the record's type and key, with a null key when the mirror holds no record. An object out of the world has none. */
+		/**
+		 * @brief Returns the record's type and key, with a null key when the mirror holds no record. An object out of the world has none.
+		 * An update that names a skin alone goes to every geometry on it, and returns a null key. Updates apply in the order of their
+		 * numbers however they are pushed: the later ones of its record go on again.
+		 */
 		std::pair<std::uint8_t, const void*> Update(const SceneCapture::Update& a_update);
 		/** @brief Update that moves a_update's record into the replay log. Its fields, leaf, sequence and hidden site stay for other readers. */
 		std::pair<std::uint8_t, const void*> UpdateTaking(SceneCapture::Update& a_update);
@@ -95,6 +100,12 @@ namespace SceneRenderer
 		std::vector<const void*> TakeMaterialsLetGo() { return std::exchange(materialsLetGo, {}); }
 		/** @brief The keys whose node, geometry, property or alpha record went since the last call. */
 		std::vector<const void*> TakeRecordsLetGo() { return std::exchange(recordsLetGo, {}); }
+		/**
+		 * @brief The fields whose value changed since the last call in a geometry, property or alpha record the mirror already held, by
+		 * Key(object, type). A capture and an update count alike, and one that wrote the value the record had does not.
+		 * Not the nodes': each of their changes has an event of its own.
+		 */
+		FieldMap TakeChanges() { return std::exchange(changes, {}); }
 		/** @brief The recorded switches that selected another child since the last call, or whose selected child became or ceased to be current. */
 		std::vector<const void*> TakeSwitchesSelected() { return std::exchange(switchesSelected, {}); }
 		/** @brief Whether any record has a_key. */
@@ -179,8 +190,21 @@ namespace SceneRenderer
 		ankerl::unordered_dense::map<const void*, SceneCapture::GeometryRecord> geometries;
 		ankerl::unordered_dense::map<const void*, Counted<SceneCapture::PropertyRecord>> properties;
 		ankerl::unordered_dense::map<const void*, Counted<SceneCapture::AlphaRecord>> alphas;
+		FieldMap changes;
+		void NoteChange(const void* a_key, std::uint8_t a_type, std::uint32_t a_fields);
 		// RaceMenu's overlays share their base's skin instance, so a skin's update applies to every geometry on it.
-		ankerl::unordered_dense::map<const void*, std::vector<const void*>> geometriesBySkin;
+		struct Sharers
+		{
+			std::vector<const void*> geometries;
+			const void* partition = nullptr;  // the newest one a record of theirs took from the skin
+			std::uint64_t sequence = 0;       // and that record's number
+		};
+		ankerl::unordered_dense::map<const void*, Sharers> geometriesBySkin;
+		/**
+		 * @brief A skin has one partition, which RaceMenu replaces with no event for each geometry on it. So the newest one a record took
+		 * goes to the skin's other geometries, or to a_key if another one's is newer.
+		 */
+		void ShareSkinPartition(const void* a_key, std::uint64_t a_sequence);
 		void LinkSkin(const void* a_skin, const void* a_key);
 		void UnlinkSkin(const void* a_skin, const void* a_key);
 		// A material's capture finds the properties that cache its alpha through this.
@@ -233,7 +257,10 @@ namespace SceneRenderer
 		bool replaying = false;
 		std::uint64_t replayed = 0, stale = 0, superseded = 0;
 		std::pair<std::uint8_t, const void*> UpdateRecord(const SceneCapture::Update& a_update);
-		void Replay(std::uintptr_t a_key, std::uint64_t a_after);
+		/** @brief Applies an update that names a skin alone to one geometry, if it still has that skin and draws by it. */
+		void UpdateSharer(const SceneCapture::Update& a_update, const void* a_geometry);
+		/** @brief Applies the updates of a_key's record numbered after a_after again, and a geometry's skin's, in the order of their numbers. */
+		void Replay(std::uint8_t a_type, const void* a_key, std::uint64_t a_after);
 		std::uint64_t applied = 0, detached = 0, updates = 0, updatesUnheld = 0;
 		std::uint64_t evictions = 0, evictedRecords = 0, lightEvictions = 0;  // lights: ShadowSceneNode's queued removal, no detach
 		std::string firstEviction;

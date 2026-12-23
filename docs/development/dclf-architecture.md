@@ -490,7 +490,14 @@ the changed value on the writer's thread; the event applies it, in order, to the
 -   Every classification, record write, join and verdict reads the mirror (`SceneMirror::Leaf`, `SceneCapture::LeafView`).
 -   `SceneMirror::Prepare` copies an attach capture's records by kind on the pool; `Apply` moves them into the maps. A capture's
     replays of the updates numbered after it walk an update log (`SceneMirror::Recent`), and a capture numbered after every kept
-    update looks nothing up. One walk of the batch indexes it for the steps after the mirror (`BatchIndex`).
+    update looks nothing up. An update applied after a later one of the same record has the later ones applied again, so the order
+    of the numbers decides, not the order of the pushes. One walk of the batch indexes it for the steps after the mirror (`BatchIndex`).
+-   **A changed record finds its readers by its fields.** The mirror compares what a capture or an update wrote into a geometry,
+    property or alpha record with what the record held (`SceneMirror::TakeChanges`). `Coordinator::FollowRecordChanges` has a table
+    from each field to what depends on it: the entry's classification, its kept binding (a field `MemberBindingStands` does not
+    compare), or the shading row. So a writer only pushes the fields it wrote, and a new record field needs a line in that table.
+    `PushPropertyChange` and `PushAlphaChange` add a key: it wakes the pass, and covers a change no record field shows. Node records are
+    not compared, since each of their changes has an event of its own.
 -   **An attach writes its parent.** The capture records the attached subtree alone. Its event also carries an update of the
     parent's record (`CaptureChildEdit`): the child in its slot, with the capture's number, so the two are applied together and
     the edit is replayed onto an older capture of the parent like any other update. A child is listed only under the parent its own
@@ -540,7 +547,7 @@ times in 1,200 steady frames.
     a pass every finished push. An `EventQueue` can hide one behind a cell that another thread has claimed and not filled, so it
     carries only keys, and other events that lose nothing by coming a pass later.
 -   **Node events**: Havok node writes and controller additions. A mirror update of a node's body or controllers, or of a
-    geometry's dismember or skin, reclassifies its dependents (`ApplyMotionUpdate`). A sun entry node's membership change takes its
+    geometry's skin or renderer data, reclassifies its dependents (`ApplyMotionUpdate`). A sun entry node's membership change takes its
     other dependents (`rootDependents`).
 -   **Fade resets**: 11 inline stores of `currentFade` outside any hooked function (cell and sky placement among them) are patched
     by SceneWriterFramework (`SWF_EVENT_FADE_RESET`, `OnFadeReset`), so the mirror's `currentFade` misses none. A placement snap (`FUN_14147aa20`) is an event
@@ -588,8 +595,10 @@ external-mod-requirements.md):
     -   *Shown flags.* A dismember skin's partitions draw only while shown (`SkinPartitions::Mask`), and the flags are the skin
         instance's, but each geometry record holds a copy. An overlay captured while armour hid the body kept the armour's flags after
         RaceMenu relinked it to the new body skin, so it drew only the neck. A `kSkin` update now brings the new instance's flags, and
-        a dismember update, which names only the skin, reaches every geometry on it (`SceneMirror::geometriesBySkin`,
-        `ApplyMirrorUpdate`).
+        a dismember update, which names only the skin, reaches every geometry on it, one captured later with an older number
+        included (`SceneMirror::geometriesBySkin`, `UpdateSharer`). A skinned decal, which draws its own buffers whole, takes neither
+        the flags nor the partitions (`GeometryRecord::ownBuffers`). The skin's partition is shared the same way: the newest one
+        captured through any geometry goes to the others (`ShareSkinPartition`), since the watch above ends with its first capture.
     -   *Material alpha.* RaceMenu stores an overlay's alpha into its material with no setter. The texture load that follows rewrites
         the material's values, which captures it, but the property record caches the alpha (`PropertyRecord::materialAlpha`) and the
         shading row samples it only when told. A Lighting material's capture now updates the records of the properties on it
@@ -2514,7 +2523,7 @@ epoch (Features/ParticleShader: feature, port, programs, rows, snapshots, census
     It also keeps Core's capture current. Core captures the property at attach, before `TESEffectShader`'s first update sets its
     textures, technique and blend flags, so the writer pushes a property and alpha recapture the first time it sees them and when
     they change. A geometry attached before its property is set has no property in Core's capture and is never followed, so the
-    writer pushes a leaf update for it; a leaf update whose property differs from the cached verdict's reschedules it.
+    writer pushes a leaf update for it, and the record's changed property has it classified again.
 -   **Rows.** The palette rows class writes a 12-row header (`SetupGeometry`'s fVars0-4, Color1-3, Velocity, Acceleration, Wind, then
     ScaleAdjust and the quad count) and the quads, three rows a vertex. ScaleAdjust and VParams are frame globals (`particle-shader`).
 -   **Draw.** `ProgramFamily::ParticleShader` (raster bit 19) builds Particle.hlsl's `DCLF_BINDLESS` build: techniques 0-3, no vertex

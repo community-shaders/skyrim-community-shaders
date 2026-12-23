@@ -168,6 +168,8 @@ namespace SceneRenderer::SceneCapture
 		std::uint32_t boneCount = 0;
 		std::vector<Partition> partitions;
 		std::vector<std::uint8_t> shown;  // a dismember skin's partitions' visible
+		// A skinned decal: it draws its own renderer data as one partition, so its skin's partitions and shown flags are not its own (kType).
+		bool ownBuffers = false;
 		const void* property = nullptr;
 		const void* alpha = nullptr;
 		const void* layerProperty = nullptr;

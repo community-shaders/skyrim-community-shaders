@@ -52,6 +52,7 @@ namespace DCLF::Diagnostics
 		static void componentsReportLines(Store& s, Api::ReportPoint a_point, std::uint32_t a_frame) { s.ComponentsReportLines(a_point, a_frame); }
 		static auto& referenceStats(Store& s) { return s.referenceStats; }
 		static auto& leafStats(Store& s) { return s.leafStats; }
+		static auto& recordFollowStats(Store& s) { return s.recordFollowStats; }
 		static auto& subtreesUnmirrored(Store& s) { return s.subtreesUnmirrored; }
 		static auto& geometriesUnmirrored(Store& s) { return s.geometriesUnmirrored; }
 		static auto& categoryChildrenMissing(Store& s) { return s.categoryChildrenMissing; }

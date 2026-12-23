@@ -1,5 +1,6 @@
-// The scene mirror's order rules: an attach's child edit against its parent's captures, detaches and other attaches, applied in every
-// order the event stack can give them. The scene is made of keys: the mirror never reads an object.
+// The scene mirror's order rules: an attach's child edit against its parent's captures, detaches and other attaches, and a field's
+// updates against each other and against captures, applied in every order the event stack can give them. Also what the geometries on one
+// skin share, and which changes the mirror reports. The scene is made of keys: the mirror never reads an object.
 
 #include <atomic>
 #include <cstddef>
@@ -67,11 +68,13 @@ namespace RE
 #include <cstdlib>
 
 using namespace SceneRenderer;
+using SceneCapture::GeometryRecord;
 using SceneCapture::NodeRecord;
+using SceneCapture::PropertyRecord;
 
 namespace SceneRenderer::SceneCapture
 {
-	// Of the fields an update carries, the tests read these two.
+	// Of the fields an update carries, the tests read these.
 	void NodeRecord::Assign(const NodeRecord& a_from, std::uint32_t a_fields)
 	{
 		if (a_fields & kChildren)
@@ -79,9 +82,29 @@ namespace SceneRenderer::SceneCapture
 		if (a_fields & kSwitch)
 			switchIndex = a_from.switchIndex;
 	}
-	void GeometryRecord::Assign(const GeometryRecord&, std::uint32_t) {}
-	void PropertyRecord::Assign(const PropertyRecord&, std::uint32_t) {}
+	void GeometryRecord::Assign(const GeometryRecord& a_from, std::uint32_t a_fields)
+	{
+		if (a_fields & kSkin) {
+			skin = a_from.skin;
+			skinPartition = a_from.skinPartition;
+			partitions = a_from.partitions;
+		}
+		if (a_fields & (kSkin | kDismember))
+			shown = a_from.shown;
+	}
+	void PropertyRecord::Assign(const PropertyRecord& a_from, std::uint32_t a_fields)
+	{
+		if (a_fields & kFlags)
+			flags = a_from.flags;
+	}
 	void AlphaRecord::Assign(const AlphaRecord&, std::uint32_t) {}
+	std::uint32_t GeometryRecord::Differ(const GeometryRecord& a_other) const
+	{
+		return (skin != a_other.skin || skinPartition != a_other.skinPartition ? kSkin : 0u) | (shown != a_other.shown ? kDismember : 0u) |
+		       (property != a_other.property ? kProperty : 0u);
+	}
+	std::uint32_t PropertyRecord::Differ(const PropertyRecord& a_other) const { return flags != a_other.flags ? kFlags : 0u; }
+	std::uint32_t AlphaRecord::Differ(const AlphaRecord&) const { return 0; }
 }
 
 namespace
@@ -304,6 +327,135 @@ namespace
 		scene.mirror.UpdateTaking(update);
 		Check(scene.Under(kCell) == Children{ kA, kB } && scene.mirror.Node(kCell)->switchIndex == 1, "a whole list");
 	}
+
+	const void* const kProperty = Object(20);
+	const void* const kSkin = Object(30);
+	const void* const kOldPartition = Object(31);
+	const void* const kNewPartition = Object(32);
+	using Shown = std::vector<std::uint8_t>;
+
+	GeometryRecord Skinned(const void* a_key, const void* a_partition, Shown a_shown, bool a_ownBuffers = false)
+	{
+		GeometryRecord record;
+		record.key = a_key;
+		record.skin = kSkin;
+		record.skinPartition = a_partition;
+		record.partitions.resize(1);
+		record.partitions[0].rendererData = a_ownBuffers ? a_key : a_partition;
+		record.shown = std::move(a_shown);
+		record.ownBuffers = a_ownBuffers;
+		record.property = kProperty;
+		return record;
+	}
+	void CaptureSkinned(Scene& a_scene, std::uint64_t a_number, GeometryRecord a_geometry, std::uint64_t a_flags = 0)
+	{
+		SceneCapture::Records records;
+		records.nodes.push_back(Node(a_geometry.key, kCell));
+		PropertyRecord property;
+		property.key = a_geometry.property;
+		property.flags = a_flags;
+		records.properties.push_back(std::move(property));
+		records.geometries.push_back(std::move(a_geometry));
+		records.sequence = a_number;
+		a_scene.mirror.Apply(records);
+	}
+	void WriteFlags(Scene& a_scene, std::uint64_t a_number, std::uint64_t a_flags)
+	{
+		PropertyRecord property;
+		property.key = kProperty;
+		property.flags = a_flags;
+		SceneCapture::Update update{ PropertyRecord::kFlags, std::move(property) };
+		update.sequence = a_number;
+		a_scene.mirror.UpdateTaking(update);
+	}
+	/** @brief The dismember setter's update, which knows the skin alone. */
+	void ShowPartitions(Scene& a_scene, std::uint64_t a_number, Shown a_shown)
+	{
+		GeometryRecord record;
+		record.skin = kSkin;
+		record.shown = std::move(a_shown);
+		SceneCapture::Update update{ GeometryRecord::kDismember, std::move(record) };
+		update.sequence = a_number;
+		a_scene.mirror.UpdateTaking(update);
+	}
+	void WriteSkin(Scene& a_scene, std::uint64_t a_number, GeometryRecord a_record)
+	{
+		SceneCapture::Update update{ GeometryRecord::kSkin, std::move(a_record) };
+		update.sequence = a_number;
+		a_scene.mirror.UpdateTaking(update);
+	}
+	std::uint32_t Changed(SceneMirror::FieldMap& a_changes, const void* a_key, std::uint8_t a_type)
+	{
+		const auto it = a_changes.find(SceneMirror::Key(a_key, a_type));
+		return it != a_changes.end() ? it->second : 0u;
+	}
+
+	void TwoWritesPushedInTheOtherOrder()
+	{
+		auto scene = World();
+		CaptureSkinned(scene, 2, Skinned(kA, kOldPartition, { 1 }));
+		WriteFlags(scene, 5, 0b100);
+		WriteFlags(scene, 4, 0b10);
+		Check(scene.mirror.Property(kProperty)->flags == 0b100, "the later write of a field stays however late the older one is pushed");
+		CaptureSkinned(scene, 3, Skinned(kB, kOldPartition, { 1 }), 0b1);
+		Check(scene.mirror.Property(kProperty)->flags == 0b100, "and over an older capture");
+	}
+
+	void ChangedFieldsAreReported()
+	{
+		auto scene = World();
+		CaptureSkinned(scene, 2, Skinned(kA, kOldPartition, { 1 }), 1);
+		Check(scene.mirror.TakeChanges().empty(), "a new record is no change");
+		WriteFlags(scene, 3, 1);
+		CaptureSkinned(scene, 4, Skinned(kA, kOldPartition, { 1 }), 1);
+		Check(scene.mirror.TakeChanges().empty(), "nor is a write of the value it had");
+		WriteFlags(scene, 5, 2);
+		auto changes = scene.mirror.TakeChanges();
+		Check(changes.size() == 1 && Changed(changes, kProperty, 2) == PropertyRecord::kFlags, "an update's change");
+		CaptureSkinned(scene, 6, Skinned(kA, kOldPartition, { 0 }), 3);
+		changes = scene.mirror.TakeChanges();
+		Check(Changed(changes, kProperty, 2) == PropertyRecord::kFlags && Changed(changes, kA, 1) == GeometryRecord::kDismember, "a capture's changes");
+		const auto [type, key] = SceneMirror::TypeOfKey(SceneMirror::Key(kA, 1));
+		Check(type == 1 && key == kA, "a change's key names its record");
+	}
+
+	void ASkinsShownPartitions()
+	{
+		auto scene = World();
+		CaptureSkinned(scene, 2, Skinned(kA, kOldPartition, { 1, 1 }));
+		CaptureSkinned(scene, 3, Skinned(kB, kOldPartition, { 1, 1 }));
+		CaptureSkinned(scene, 4, Skinned(kC, kOldPartition, {}, true));
+		ShowPartitions(scene, 7, { 1, 0 });
+		Check(scene.mirror.Geometry(kA)->shown == Shown{ 1, 0 } && scene.mirror.Geometry(kB)->shown == Shown{ 1, 0 }, "every geometry on the skin takes its flags");
+		Check(scene.mirror.Geometry(kC)->shown.empty(), "but one that draws its own buffers");
+		ShowPartitions(scene, 6, { 0, 0 });
+		Check(scene.mirror.Geometry(kA)->shown == Shown{ 1, 0 } && scene.mirror.Geometry(kB)->shown == Shown{ 1, 0 }, "an older write of them pushed later");
+
+		// The geometry's capture read the flags before the write, and is applied after it.
+		scene = World();
+		ShowPartitions(scene, 6, { 1, 0 });
+		CaptureSkinned(scene, 5, Skinned(kA, kOldPartition, { 1, 1 }));
+		Check(scene.mirror.Geometry(kA)->shown == Shown{ 1, 0 }, "flags written before any capture of the skin's geometries is applied");
+		CaptureSkinned(scene, 8, Skinned(kB, kOldPartition, { 0, 1 }));
+		Check(scene.mirror.Geometry(kB)->shown == Shown{ 0, 1 }, "a newer capture already has them");
+	}
+
+	void ASkinsNewPartition()
+	{
+		auto scene = World();
+		CaptureSkinned(scene, 2, Skinned(kA, kOldPartition, { 1 }));
+		CaptureSkinned(scene, 3, Skinned(kB, kOldPartition, { 1 }));
+		CaptureSkinned(scene, 4, Skinned(kC, kOldPartition, {}, true));
+		scene.mirror.TakeChanges();
+		WriteSkin(scene, 6, Skinned(kA, kNewPartition, { 1 }));
+		const auto drawn = [&](const void* a_key) { return scene.mirror.Geometry(a_key)->partitions[0].rendererData; };
+		Check(drawn(kA) == kNewPartition && drawn(kB) == kNewPartition, "a partition captured through one geometry is the skin's");
+		Check(drawn(kC) == kC, "a geometry with its own buffers keeps them");
+		auto changes = scene.mirror.TakeChanges();
+		Check((Changed(changes, kB, 1) & GeometryRecord::kSkin) != 0, "the other geometry's change is reported");
+		CaptureSkinned(scene, 5, Skinned(Object(13), kOldPartition, { 1 }));
+		Check(drawn(Object(13)) == kNewPartition, "an older capture on the skin takes the newest partition");
+	}
 }
 
 int main()
@@ -316,6 +468,10 @@ int main()
 	AMovedChild();
 	ACaptureOlderThanADetach();
 	AWholeListStillApplies();
+	TwoWritesPushedInTheOtherOrder();
+	ChangedFieldsAreReported();
+	ASkinsShownPartitions();
+	ASkinsNewPartition();
 	std::puts("scene mirror tests passed");
 	return 0;
 }

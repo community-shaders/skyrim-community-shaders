@@ -25,7 +25,8 @@ namespace SceneRenderer::Scene
 
 	/**
 	 * @brief Pushes the values a hooked writer changed, captured after the write on its thread. They apply in order with the
-	 * attaches and detaches.
+	 * attaches and detaches. A geometry's, property's or alpha's field that then differs from the mirror's record has the entries that
+	 * read it classified again (Coordinator::FollowRecordChanges), so a writer only names the fields it wrote.
 	 */
 	inline void PushNodeUpdate(const RE::NiAVObject* a_node, std::uint32_t a_fields)
 	{
@@ -98,7 +99,10 @@ namespace SceneRenderer::Scene
 	// No wake, since Havok writes movers' transforms every frame. The next pass takes them.
 	inline RenderGraph::Frame::EventQueue<RE::NiPointer<RE::NiAVObject>> nodeEvents;
 
-	/** @brief A property's changed values and the key that has the entries naming it classified again. */
+	/**
+	 * @brief A property's changed values, and its key: it wakes the scene pass, and has the entries naming the property classified again
+	 * even for a change none of the record's fields shows.
+	 */
 	inline void PushPropertyChange(const RE::BSShaderProperty* a_property, std::uint32_t a_fields)
 	{
 		if (a_property)
