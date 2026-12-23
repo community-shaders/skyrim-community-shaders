@@ -265,6 +265,18 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	/** @brief A plugin's write to a_resource on the side immediate context (a copy, update or unmap into it). Cheap when nothing is watched. */
 	void NoteSideWrite(ID3D11Resource* a_resource);
 
+	/** @brief Notes a plugin's unmap of a_resource on the side immediate context when it leaves scope, after the call made it. */
+	struct SideWrite
+	{
+		explicit SideWrite(ID3D11Resource* a_resource) noexcept :
+			resource(a_resource) {}
+		~SideWrite() { NoteSideWrite(resource); }
+		SideWrite(const SideWrite&) = delete;
+		SideWrite& operator=(const SideWrite&) = delete;
+
+		ID3D11Resource* resource;
+	};
+
 	/** @brief A plugin's write through a_view recorded in its thread's open list (a render target or UAV bind, a clear, mips). */
 	void NoteListWrite(ID3D11View* a_view);
 
