@@ -28,6 +28,7 @@
 #include "EnginePorts/Targets/TargetRef.h"
 #include "EnginePorts/Targets/EngineTargetSet.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
+#include "EnginePorts/UiTargets.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/ProgramSet.h"
@@ -324,6 +325,8 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 			if (a_permutation & kLoadedSourcePermutation)
 				defines.emplace_back("ORG_LOADED_SOURCE", "");
+			if (a_permutation & kHdrUiPermutation)
+				defines.emplace_back("ORG_HDR_UI", "");
 			return AnchorPasses::Defines(defines);
 		}
 
@@ -508,6 +511,8 @@ namespace RenderGraph::Engine::ImageSpace
 			return "flowmap";
 		if (a_name & kHdrSceneOutput)
 			return "hdr-scene";
+		if (a_name & kHdrUiOutput)
+			return "hdr-ui";
 		if (a_name & kDisplayTarget)
 			return a_name & kDepthInput ? "display-depth" : "display-colour";
 		if (a_name & kLatchSourceInput)
@@ -679,6 +684,8 @@ namespace RenderGraph::Engine::ImageSpace
 			return FlowMapImport();
 		if (a_name & kHdrSceneOutput)
 			return ORGHDRDisplay::Get().GraphOf(ChainHdrTarget());
+		if (a_name & kHdrUiOutput)
+			return Engine::UiTargets::With(true).hdrUi;
 		if (a_name & kDisplayTarget)
 			return a_name & kDepthInput ? Engine::Targets::DisplayDepth() : Engine::Targets::DisplayColour();
 		const auto index = IndexOfName(a_name);
@@ -690,12 +697,15 @@ namespace RenderGraph::Engine::ImageSpace
 			return FrameAnchors::EngineTexture(FrameAnchors::Depth(index));
 		if (a_name & kCubeInput)
 			return FrameAnchors::EngineTexture(FrameAnchors::Cubemap(index));
+		if (index == static_cast<std::uint32_t>(RE::RENDER_TARGET::kFRAMEBUFFER))
+			if (auto backBuffer = Engine::UiTargets::With(false).backBuffer)
+				return backBuffer;
 		return FrameAnchors::EngineTexture(FrameAnchors::Colour(index));
 	}
 
 	rhi::Format RtvFormatOf(std::int32_t a_name, const FrameAnchors::Texture& a_import)
 	{
-		if (a_name >= 0 && (a_name & (kHdrSceneOutput | kDisplayTarget)))
+		if (a_name >= 0 && (a_name & (kHdrSceneOutput | kHdrUiOutput | kDisplayTarget)))
 			return a_import ? a_import.Format() : rhi::Format::Unknown;
 		const auto& targets = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets;
 		if (auto* rtv = REX::W32::AsReal(targets[IndexOfName(a_name)].RTV)) {

@@ -53,11 +53,17 @@ namespace RenderGraph::Engine::ImageSpace
 	/** @brief HDR Display's float scene texture, the post chain's final target while HDR is on. */
 	inline constexpr std::int32_t kHdrSceneOutput = 0x2000000;
 	/**
+	* @brief HDR Display's UI texture, the interface's target while HDR is on (Engine::UiTargets). What a step hides of the scene goes
+	* in its alpha.
+	*/
+	inline constexpr std::int32_t kHdrUiOutput = 0x8000000;
+	/**
 	* @brief The display pair (Engine::Targets::DisplayColour, DisplayDepth): the scene after the upscale. Named with kMAIN's index
 	* (DisplayMain) or, with kDepthInput, main depth's (DisplayMainDepth), so a lookup by index finds the target the pair copies.
 	*/
 	inline constexpr std::int32_t kDisplayTarget = 0x4000000;
-	inline constexpr std::int32_t kKindBits = kDepthInput | kCubeInput | kFlowMapOutput | kLatchSourceInput | kDefaultTextureInput | kHdrSceneOutput | kDisplayTarget;
+	inline constexpr std::int32_t kKindBits = kDepthInput | kCubeInput | kFlowMapOutput | kLatchSourceInput | kDefaultTextureInput | kHdrSceneOutput | kHdrUiOutput |
+	                                            kDisplayTarget;
 	inline constexpr std::int32_t kDisplayMain = kDisplayTarget | static_cast<std::int32_t>(RE::RENDER_TARGET::kMAIN);
 	inline constexpr std::int32_t kDisplayMainDepth = kDisplayTarget | kDepthInput | static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 	inline constexpr std::int32_t kInputIndexMask = 0xFFFF;
@@ -483,6 +489,9 @@ namespace RenderGraph::Engine::ImageSpace
 	inline constexpr std::uint32_t kSsrPermutation = 1;
 	/** @brief A copy whose t0 is a loaded texture read by the heap index the latch holds (ORG_LOADED_SOURCE), such as the book's page. */
 	inline constexpr std::uint32_t kLoadedSourcePermutation = 2;
+
+	/** @brief A whole-screen image drawn into HDR's UI texture (ORG_HDR_UI): in SDR as the interface is, with alpha 1. */
+	inline constexpr std::uint32_t kHdrUiPermutation = 4;
 
 	/** @brief The slots an effect's program reads by latched heap index: its own, and t0 for a loaded-source copy. */
 	constexpr std::uint32_t LatchedSlots(std::size_t a_effect, std::uint32_t a_permutation)

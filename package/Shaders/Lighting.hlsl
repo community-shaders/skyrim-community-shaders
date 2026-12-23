@@ -5070,6 +5070,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (outputColorToAuxiliaryTarget)
 		psout.NormalGlossiness.rgb = PreExposure::EncodeScene(psout.NormalGlossiness.rgb);
 #		endif
+#		if defined(LIGHTING_ORG_OPAQUE)
+	// The HDR composite reads the alpha as how much of the scene the interface hides, and an unblended model hides all of it.
+	psout.Diffuse.w = 1.0;
+#		endif
 	return psout;
 #	endif
 }

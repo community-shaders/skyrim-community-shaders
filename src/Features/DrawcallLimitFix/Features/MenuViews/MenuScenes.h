@@ -78,12 +78,14 @@ namespace DCLF::Features::MenuViews::Scenes
 	const char* NameOf(View a_view);
 
 	/** @brief RE::RENDER_TARGET values the batches draw into. */
-	inline constexpr std::int32_t kFramebufferTarget = 0;        // kFRAMEBUFFER
+	inline constexpr std::int32_t kFramebufferTarget = 0;        // kFRAMEBUFFER: the interface's target (Engine::UiTargets)
 	inline constexpr std::int32_t kMainTarget = 1;               // kMAIN
 	inline constexpr std::int32_t kNormalTaaMaskTarget = 4;      // kNORMAL_TAAMASK_SSRMASK
 	inline constexpr std::int32_t kNormalTaaMaskSwapTarget = 5;  // kNORMAL_TAAMASK_SSRMASK_SWAP
 	inline constexpr std::int32_t kMotionVectorTarget = 7;       // kMOTION_VECTOR
 	inline constexpr std::int32_t kLocalMapSwapTarget = 17;      // kLOCAL_MAP_SWAP
+	/** @brief No engine target: what kFramebufferTarget stands for while HDR is on, HDR Display's UI texture. */
+	inline constexpr std::int32_t kHdrUiTarget = 0x10000;
 
 	/** @brief The colour targets a view's client imports. Empty for none. */
 	std::span<const std::int32_t> TargetsOf(View a_view);
@@ -141,6 +143,8 @@ namespace DCLF::Features::MenuViews::Scenes
 	 * draws them. The local map's land takes the plain one, in the engine's own units: its target stores the shader's output.
 	 */
 	inline constexpr std::uint32_t kLightingLinearVariant = 1;
+	/** @brief The linear variant writing alpha 1 (LIGHTING_ORG_OPAQUE), for a menu model's unblended draws into HDR's UI texture. */
+	inline constexpr std::uint32_t kLightingOpaqueVariant = 2;
 
 	/** @brief LightingOrgDraw in Lighting.hlsl, 1376 bytes. */
 	struct LightingSceneConstants
@@ -207,6 +211,8 @@ namespace DCLF::Features::MenuViews::Scenes
 	static_assert(sizeof(EffectSceneConstants) == 752 && sizeof(EffectSceneConstants) % 16 == 0, "EffectOrgDraw's layout");
 	/** @brief ProgramKey::variant of an Effect draw that reads a scene object's placement and palettes by slot (EFFECT_ORG_OBJECT_ROWS). */
 	inline constexpr std::uint32_t kEffectObjectRowsVariant = 1;
+	/** @brief ProgramKey::variant of a menu model's unblended Effect draw into HDR's UI texture: alpha 1 (EFFECT_ORG_OPAQUE). */
+	inline constexpr std::uint32_t kEffectOpaqueVariant = 2;
 	/**
 	 * @brief Where such a draw finds its object, in place of vsGeometry's World and PreviousWorld: the frame values the object's own
 	 * draws read. Only a view whose client declares those reads may use it (ReadsObjectRows).
@@ -250,6 +256,7 @@ namespace DCLF::Features::MenuViews::Scenes
 		std::shared_ptr<const void> program;              // the RasterProgram (MenuScenesDraws.cpp)
 		std::array<std::uint8_t, kMaxColours> colours{};  // indices into the view's imports (TargetsOf)
 		std::uint32_t colourCount = 0;
+		bool intoHdrUi = false;         // its first target is HDR's UI texture, whose alpha says how much of the scene is hidden
 		std::uint32_t latchOffset = 0;  // its constants in the run's latch
 		std::uint32_t bonesOffset = 0;  // its palettes in the run's latch (a skinned draw's; 0 otherwise, never read)
 		std::uint32_t frameOffset = 0;  // its FrameBuffer rows in the run's latch

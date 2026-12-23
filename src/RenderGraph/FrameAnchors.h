@@ -364,6 +364,8 @@ namespace FrameAnchors
 	* A colour target the engine keeps (a mip-generating one), or any colour target before the set is declared, is imported as
 	* "cs.engine.target.<index>"; each image has one graph resource, so that may return an existing slot. Other kinds are null
 	* before the set is declared. Null for an index past the engine's table. The view and slice of a_target are ignored.
+	* kFRAMEBUFFER comes from Engine::UiTargets, which knows whether HDR moves the interface and the scene off it. Asking for it here
+	* is reported in development builds.
 	*/
 	Texture EngineTexture(TargetRef a_target, const std::source_location& a_caller = std::source_location::current());
 

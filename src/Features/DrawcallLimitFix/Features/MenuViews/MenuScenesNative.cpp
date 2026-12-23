@@ -47,6 +47,7 @@
 #include "EnginePorts/Scaleform/Scaleform.h"
 #include "EnginePorts/Skeleton/Skeleton.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
+#include "EnginePorts/UiTargets.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/MemoryDemand.h"
@@ -1373,7 +1374,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 					break;
 				if (worldOutputsOff && (a_targets[i] == kMotionVectorTarget || a_targets[i] == kNormalTaaMaskSwapTarget))
 					break;
-				const auto found = std::ranges::find(imports, a_targets[i]);
+				// The interface's target follows HDR.
+				const bool hdrUi = a_targets[i] == kFramebufferTarget && ::RenderGraph::Engine::UiTargets::DrawsIntoHdrUi();
+				a_draw.intoHdrUi = a_draw.intoHdrUi || hdrUi;
+				const auto found = std::ranges::find(imports, hdrUi ? kHdrUiTarget : a_targets[i]);
 				if (found == imports.end())
 					return "a colour target its view's client does not import";
 				const auto index = static_cast<std::uint32_t>(found - imports.begin());
@@ -1575,12 +1579,33 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return nullptr;
 		}
 
+		/**
+		 * @brief Makes a draw into HDR's UI texture write in the alpha how much of the scene it hides, which the HDR composite reads
+		 * (Engine::UiTargets). Drawn over: the draw's own alpha is added. Multiplied or added light: the alpha stays. Unblended: the
+		 * shader's alpha is written, which the opaque variants make 1.
+		 */
+		void WriteCoverage(Family::ProgramKey& a_key)
+		{
+			// The first target's words (ProgramKey::blend), in D3D11_RENDER_TARGET_BLEND_DESC's order.
+			auto* target = &a_key.blend[2];
+			if (target[0]) {
+				const bool over = target[2] == D3D11_BLEND_INV_SRC_ALPHA;
+				target[4] = over ? D3D11_BLEND_ONE : D3D11_BLEND_ZERO;
+				target[5] = over ? D3D11_BLEND_INV_SRC_ALPHA : D3D11_BLEND_ONE;
+				target[6] = D3D11_BLEND_OP_ADD;
+			}
+			target[7] |= D3D11_COLOR_WRITE_ENABLE_ALPHA;
+		}
+
+		/** @brief a_draw's states, for the targets MapColours gave it. */
 		const char* DescribeStates(Draw& a_draw, const DrawState& a_state)
 		{
 			a_draw.stencilRef = a_state.stencilRef;
 			if (!Family::DescribeStates(a_draw.key, Pipeline::EngineBlendState(a_state.blend, 0, a_state.write, 0), Pipeline::EngineDepthStencilState(a_state.depth, a_state.stencil),
 					Pipeline::EngineRasterState(0, a_state.cull, a_state.depthBias, 0)))
 				return "a depth-stencil, blend or rasterizer state with no description";
+			if (a_draw.intoHdrUi)
+				WriteCoverage(a_draw.key);
 			return nullptr;
 		}
 
@@ -1615,6 +1640,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				state.stencil = 0;
 			if (const char* why = DescribeStates(draw, state))
 				return why;
+			if (draw.intoHdrUi && !state.blend)
+				draw.key.variant = kLightingOpaqueVariant;
 			auto* shader = EngineShaders::Lighting();
 			auto* vs = globals::shaderCache->GetVertexShader(*shader, r.vertex);
 			LightingSceneConstants c = r.constants;
@@ -1761,6 +1788,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			}
 			if (a_facts && a_facts->object)
 				draw.key.variant = kEffectObjectRowsVariant;
+			else if (draw.intoHdrUi && !a_state.blend)
+				draw.key.variant = kEffectOpaqueVariant;
 			bool building = false;
 			draw.program = SceneDraws::EffectProgram(draw.key, *shader, &building);
 			if (!draw.program)

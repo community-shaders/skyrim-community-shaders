@@ -127,8 +127,12 @@ No stencil.
   Lighting. The objects are unlit. Menu models have lights of their own, which nothing puts in physical units, and keep Linear Lighting.
 - **A menu's 3D scene can be drawn more than once a frame** (`kMenuScenePlaces`). The game draws it once, but plugins draw it again,
   such as a character under the movie and the item over it. The UI stage alternates scenes and movies, and each render takes the next
-  place in call order. A later render clears its own depth and draws into the back buffer only. Loading screens' scenes and the HDR
+  place in call order. A later render clears its own depth and draws into the interface's target only. Loading screens' scenes and the HDR
   effect have the first place alone. A render without a place is left out before any of its clears, and logged.
+- **The interface's target follows HDR** (`Engine::UiTargets`). What the engine draws into `kFRAMEBUFFER` here (an item's or book's
+  model, a loading screen's tonemap and copy) goes into HDR Display's UI texture while HDR is on. The HDR composite lays it over the
+  scene by its alpha, so a blended draw adds its alpha, added or multiplied light leaves the alpha, and unblended draws and
+  whole-screen images write 1.
 - **A draw CS cannot compute is left out and logged once per reason**, since a plugin can put any of the world's objects in a menu. A
   slot that holds a graph target the batch does not declare reads the null texture. One whose program still builds or whose texture still
   streams in is left out of that render. The local map's draws read whatever window of a streamed texture is loaded, so streaming leaves

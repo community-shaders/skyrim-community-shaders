@@ -17,6 +17,8 @@
 #include "RenderGraph/Native/Native.h"
 #include "EnginePorts/Pipeline/Descriptions.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
+#include "EnginePorts/UiTargets.h"
+#include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Variables.h"
 #include "State.h"
 #include "Utils/Logging.h"
@@ -286,18 +288,18 @@ namespace DCLF::Features::BloodSplatter
 				Refusals().Report("no BSBloodSplatterShader or CS state");
 				return nullptr;
 			}
-			const auto& target = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER];
-			std::uint32_t format = 0;
-			if (target.RTV) {
-				D3D11_RENDER_TARGET_VIEW_DESC desc{};
-				REX::W32::AsReal(target.RTV)->GetDesc(&desc);
-				format = static_cast<std::uint32_t>(rhi::helpers::ToRHI(desc.Format));
-			}
+			// The blood multiplies the finished scene. HDR's scene texture keeps the world a menu froze, with the blood the capture
+			// frame drew on it, so drawing again there would darken it frame by frame. Without HDR each frame composes the frozen world anew.
+			const auto targets = ::RenderGraph::Engine::UiTargets::Current();
+			const auto& frame = ::RenderGraph::Frame::Driver::Current();
+			if (targets.hdr && frame.kind != ::RenderGraph::Frame::Kind::World && !frame.capture)
+				return nullptr;
+			const auto format = static_cast<std::uint32_t>(rhi::helpers::ToRHI(targets.sceneFormat));
 			if (!format) {
-				Refusals().Report("no back buffer");
+				Refusals().Report("no scene target");
 				return nullptr;
 			}
-			// The whole back buffer: SetRenderTarget(kFRAMEBUFFER) with the engine's viewport at full size. The shadow state's viewport
+			// The whole target: SetRenderTarget(kFRAMEBUFFER) with the engine's viewport at full size. The shadow state's viewport
 			// is CS's render resolution here, which the engine's draws only ever had when CS upscales.
 			namespace Vars = ::RenderGraph::Frame::Vars;
 			const auto display = Vars::Adopted(Vars::DisplaySize());

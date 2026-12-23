@@ -182,6 +182,10 @@ PS_OUTPUT main(PS_INPUT input)
 	static const float MENU_SCENE_ISHDR_BYPASS_THRESHOLD = 0.9;  // encoding 1.0 == main/loading
 	if (menuSceneEncoding > MENU_SCENE_ISHDR_BYPASS_THRESHOLD)
 		isHDR = false;
+#		if defined(ORG_HDR_UI)
+	// A menu scene's tonemap into HDR Display's UI texture, which holds the interface in SDR.
+	isHDR = false;
+#		endif
 
 #		if defined(POSTPROCESS)
 	if (SharedData::TonemapOwner == SharedData::TonemapOwnerPostProcessing) {

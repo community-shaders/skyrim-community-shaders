@@ -12,6 +12,7 @@
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
 #include "EnginePorts/Engine.h"
 #include "EnginePorts/Targets/EngineTargetSet.h"
+#include "EnginePorts/UiTargets.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 
@@ -64,7 +65,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		using ::RenderGraph::Engine::Tripwire::Unwrap;
 
 		constexpr std::size_t kViews = static_cast<std::size_t>(View::Count);
-		constexpr std::size_t kMaxImports = 5;
+		constexpr std::size_t kMaxImports = 6;
 
 		/** @brief The push block of both builds, in list order. Lighting's UNREAD entries take no words. */
 		struct UtilityBlock
@@ -92,18 +93,18 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			std::array<Family::RunDraws<Run>, kMenuScenePlaces> draws;
 			std::uint32_t instances = 1;
 			bool objectRows = false;  // its draws may read scene objects by slot (ReadsObjectRows)
-			// A committed run drew into the back buffer. Its first execution is logged once.
-			std::atomic<bool> backBufferCommitted{ false };
-			std::atomic<bool> backBufferLogged{ false };
+			// A committed run drew into the interface's target. Its first execution is logged once.
+			std::atomic<bool> interfaceCommitted{ false };
+			std::atomic<bool> interfaceLogged{ false };
 		};
 
-		/** @brief Whether a run has a draw into the back buffer, such as an item menu's model. */
-		bool DrawsIntoBackBuffer(const Run& a_run)
+		/** @brief Whether a run has a draw into the interface's target, such as an item menu's model. */
+		bool DrawsIntoInterface(const Run& a_run)
 		{
 			const auto targets = TargetsOf(a_run.view);
 			for (const auto& draw : a_run.draws)
 				for (std::uint32_t k = 0; k < draw.colourCount; ++k)
-					if (draw.program && draw.colours[k] < targets.size() && targets[draw.colours[k]] == kFramebufferTarget)
+					if (draw.program && draw.colours[k] < targets.size() && (targets[draw.colours[k]] == kFramebufferTarget || targets[draw.colours[k]] == kHdrUiTarget))
 						return true;
 			return false;
 		}
@@ -310,19 +311,23 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			return { { L"WATER_ORG_SCENE", L"" } };
 		}
 
-		/** @brief ProgramKey::variant's defines for Lighting: LIGHTING_ORG_LINEAR for kLightingLinearVariant. */
+		/** @brief ProgramKey::variant's defines for Lighting: LIGHTING_ORG_LINEAR, and LIGHTING_ORG_OPAQUE for kLightingOpaqueVariant. */
 		Family::Defines LightingVariantDefines(std::uint32_t a_variant)
 		{
 			if (a_variant == kLightingLinearVariant)
 				return { { L"LIGHTING_ORG_LINEAR", L"" } };
+			if (a_variant == kLightingOpaqueVariant)
+				return { { L"LIGHTING_ORG_LINEAR", L"" }, { L"LIGHTING_ORG_OPAQUE", L"" } };
 			return {};
 		}
 
-		/** @brief ProgramKey::variant's defines for Effect: EFFECT_ORG_OBJECT_ROWS for kEffectObjectRowsVariant. */
+		/** @brief ProgramKey::variant's defines for Effect: EFFECT_ORG_OBJECT_ROWS for kEffectObjectRowsVariant, EFFECT_ORG_OPAQUE for kEffectOpaqueVariant. */
 		Family::Defines EffectVariantDefines(std::uint32_t a_variant)
 		{
 			if (a_variant == kEffectObjectRowsVariant)
 				return { { L"EFFECT_ORG_OBJECT_ROWS", L"" } };
+			if (a_variant == kEffectOpaqueVariant)
+				return { { L"EFFECT_ORG_OPAQUE", L"" } };
 			return {};
 		}
 
@@ -424,6 +429,19 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			for (const auto target : TargetsOf(a_view)) {
 				if (client->colourCount >= kMaxImports)
 					break;
+				if (target == kFramebufferTarget || target == kHdrUiTarget) {
+					// Both of the interface's targets are imported for the session. A draw takes the one its frame has (MapColours).
+					const auto ui = ::RenderGraph::Engine::UiTargets::With(target == kHdrUiTarget);
+					// Without HDR Display there is no UI texture. It is its view's last target, so the others keep their indices.
+					if (target == kHdrUiTarget && !ui.hdr)
+						break;
+					client->colours[client->colourCount] = ui.uiTarget;
+					client->colourFormats[client->colourCount] = static_cast<std::uint32_t>(rhi::helpers::ToRHI(ui.uiFormat));
+					if (!client->colours[client->colourCount] || !client->colourFormats[client->colourCount])
+						::RenderGraph::Fatal("menu scenes", std::format("the interface's target cannot be imported for {}", client->id));
+					++client->colourCount;
+					continue;
+				}
 				const auto index = client->colourCount++;
 				client->colours[index] = afterUpscale ? ::RenderGraph::Engine::Targets::DisplayTwinOf(::RenderGraph::Engine::Targets::Colour(static_cast<std::uint32_t>(target))) :
 				                                        FrameAnchors::Texture{};
@@ -498,15 +516,15 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				CommitRun(client->id, client->draws[instance], run, latchRun);
 				if (!run)
 					return;
-				if (!client->backBufferLogged.load(std::memory_order_relaxed) && DrawsIntoBackBuffer(*run))
-					client->backBufferCommitted.store(true, std::memory_order_relaxed);
+				if (!client->interfaceLogged.load(std::memory_order_relaxed) && DrawsIntoInterface(*run))
+					client->interfaceCommitted.store(true, std::memory_order_relaxed);
 			};
 			a_desc.executed = [client = a_client](const FrameAnchors::Point&) {
 				if (client->CountExecuted())
 					logger::info("[DCLF] menu scenes: the first {} run drawn by the graph", client->id);
-				// The model lands in the back buffer after its menu's movie and before TAA's UI form reads it.
-				if (client->backBufferCommitted.exchange(false, std::memory_order_relaxed) && !client->backBufferLogged.exchange(true, std::memory_order_relaxed))
-					logger::info("[DCLF] menu scenes: the first {} run into the back buffer (rt0) drawn by the graph, such as an item menu's model", client->id);
+				// The model lands in the interface's target after its menu's movie.
+				if (client->interfaceCommitted.exchange(false, std::memory_order_relaxed) && !client->interfaceLogged.exchange(true, std::memory_order_relaxed))
+					logger::info("[DCLF] menu scenes: the first {} run into the interface's target drawn by the graph, such as an item menu's model", client->id);
 			};
 			a_desc.active = [client = a_client] { return client->pending; };
 			// Its stage's passes only (SegmentOf). A batch while no open stage holds the client is a mismatch.
@@ -664,10 +682,10 @@ namespace DCLF::Features::MenuViews::Scenes
 	{
 		constexpr std::array<std::int32_t, 1> kLocalMapTargets{ kLocalMapSwapTarget };
 		constexpr std::array<std::int32_t, 4> kMenuTargets{ kMainTarget, kMotionVectorTarget, kNormalTaaMaskTarget, kNormalTaaMaskSwapTarget };
-		// An item menu's model (scene types 0-2 and 7) draws straight into the back buffer its menu's movie drew into.
-		// UI3DSceneManager::Render (AE 0x140972590) binds no colour target for it. TAA's UI form then reads the back buffer.
-		constexpr std::array<std::int32_t, 5> kMenuColourTargets{ kMainTarget, kMotionVectorTarget, kNormalTaaMaskTarget, kNormalTaaMaskSwapTarget,
-			kFramebufferTarget };
+		// An item menu's model (scene types 0-2 and 7) draws straight into the target its menu's movie drew into, the interface's.
+		// UI3DSceneManager::Render (AE 0x140972590) binds no colour target for it.
+		constexpr std::array<std::int32_t, 6> kMenuColourTargets{ kMainTarget, kMotionVectorTarget, kNormalTaaMaskTarget, kNormalTaaMaskSwapTarget,
+			kFramebufferTarget, kHdrUiTarget };
 		// First person's opaque draws' targets. A membrane writes only the first.
 		constexpr std::array<std::int32_t, 2> kFirstPersonTargets{ kMainTarget, kMotionVectorTarget };
 		// The world pass's forward targets after the deferred composite (Deferred::EndDeferred restores them): kMAIN, the motion vectors and

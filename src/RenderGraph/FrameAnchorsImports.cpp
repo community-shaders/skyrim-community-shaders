@@ -38,6 +38,7 @@
 #include "Snapshot/EngineReads.h"
 #include "RenderGraph/Testing/GraphFrames.h"
 #include "Utils/Hash.h"
+#include "Utils/Logging.h"
 
 #include <DirectXTex.h>
 #include <OpenRenderGraph/Host/HostAccess.h>
@@ -718,6 +719,13 @@ namespace FrameAnchors
 		default:
 			break;
 		}
+#if !defined(CS_RELEASE_PROFILE)
+		// With HDR on, the composite writes all of kFRAMEBUFFER, so what draws there before it is lost. UiTargets knows the frame's target.
+		if (a_target.kind == Kind::Colour && index == static_cast<std::uint32_t>(RE::RENDER_TARGET::kFRAMEBUFFER) && Targets::SetDeclared()) {
+			static Util::ReasonLog s_named("[ORG] frame anchors: kFRAMEBUFFER is asked for as an engine target; take it from Engine::UiTargets", spdlog::level::err);
+			s_named.Report(fmt::format("{}:{}", a_caller.file_name(), a_caller.line()));
+		}
+#endif
 		// The engine target set's declared slot, stable for the session. Only the engine's own colour targets (mip-generating ones)
 		// import, and so does any colour target before the set is declared.
 		const bool imported = a_target.kind == Kind::Colour && (!Targets::SetDeclared() || Targets::EngineOwned(Targets::Colour(index)));
