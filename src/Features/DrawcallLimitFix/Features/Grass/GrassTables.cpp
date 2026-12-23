@@ -455,6 +455,18 @@ namespace DCLF::Features::Grass
 			TextureFeedback::PublishGrassViews(std::move(views));
 		}
 
+		// A new backing's contents are undefined, and GrassIndicesCS copies from every row up to its capacity, also in a frame that draws
+		// no grass. Rows from a_first on are made empty while the backing has no sent rows, so the copy never loads through an index ref left
+		// in the memory: a garbage heap slot can lose the device.
+		void ClearUnsentMeshes(const Draws::NamedVersions& a_sealed, const GrassTables& a_tables, Draws::LatchedUploads& a_uploads, std::uint32_t a_first)
+		{
+			const auto& meshes = a_sealed.Of(*a_tables.meshes);
+			if (a_tables.filled[4].Holds(meshes) || meshes.units <= a_first)
+				return;
+			const std::vector<MeshRow> none(meshes.units - a_first);
+			a_uploads(a_tables.meshes, none.data(), none.size() * sizeof(MeshRow), std::uint64_t(a_first) * sizeof(MeshRow));
+		}
+
 		// A bucket that has never had all its textures is sent with no instances and retried at the next commit. One whose texture only
 		// changed its window draws the old one until the new one binds.
 		void SendChanges(const Draws::NamedVersions& a_sealed, Mirror& a_mirror, GrassTables& a_tables, Draws::LatchedUploads& a_uploads)
@@ -466,16 +478,10 @@ namespace DCLF::Features::Grass
 			const auto& buckets = a_sealed.Of(*a_tables.buckets);
 			const auto& meshes = a_sealed.Of(*a_tables.meshes);
 			const std::uint32_t generation = GpuTextures::Get().Generation();
-			const bool freshMeshes = !filled[4].Holds(meshes);
-			if (!filled[0].Holds(instances) || !filled[1].Holds(owners) || !filled[2].Holds(shapes) || !filled[3].Holds(buckets) || freshMeshes ||
+			if (!filled[0].Holds(instances) || !filled[1].Holds(owners) || !filled[2].Holds(shapes) || !filled[3].Holds(buckets) || !filled[4].Holds(meshes) ||
 				generation != a_tables.bindingGeneration)
 				a_mirror.MarkAllChanged();
-			// A new backing's contents are undefined, and GrassIndicesCS copies from every row up to its capacity. Rows no slot has
-			// yet are made empty, so the copy never reads a count or index ref left in the memory.
-			if (freshMeshes && meshes.units > a_mirror.MeshSlots()) {
-				const std::vector<MeshRow> none(meshes.units - a_mirror.MeshSlots());
-				a_uploads(a_tables.meshes, none.data(), none.size() * sizeof(MeshRow), std::uint64_t(a_mirror.MeshSlots()) * sizeof(MeshRow));
-			}
+			ClearUnsentMeshes(a_sealed, a_tables, a_uploads, a_mirror.MeshSlots());
 			a_tables.bindingGeneration = generation;
 			for (const std::uint32_t slot : std::exchange(a_tables.unbound, {}))
 				a_mirror.MarkBucket(slot);
@@ -626,8 +632,10 @@ namespace DCLF::Features::Grass
 			std::vector<std::shared_ptr<const void>>& a_owners, bool a_owned, std::uint32_t a_frame)
 		{
 			a_tables.ready.store(false, std::memory_order_release);
-			if (!a_tables.cull || !a_tables.instances)
+			if (!a_tables.instances)
 				return;
+			if (!a_tables.cull)
+				return ClearUnsentMeshes(a_sealed, a_tables, a_uploads, 0);
 			a_tables.owned = a_owned;
 			a_mirror.FollowMoves();
 			const bool fits = Fits(a_sealed, a_mirror, a_tables);
@@ -638,8 +646,10 @@ namespace DCLF::Features::Grass
 				a_tables.sentInstanceSlots = a_mirror.InstanceSlots();
 				a_tables.sentShapeSlots = a_mirror.ShapeSlots();
 				a_tables.sentBucketSlots = a_mirror.BucketSlots();
-			} else
+			} else {
+				ClearUnsentMeshes(a_sealed, a_tables, a_uploads, 0);
 				++a_tables.outgrown;
+			}
 			++a_tables.uploads;
 			WriteDrawRow(a_sealed, a_mirror, a_tables, a_uploads, a_owned && HoldsSentRows(a_sealed, a_tables), a_frame);
 		}
