@@ -543,6 +543,29 @@ namespace DCLF::Features::Lod::Covers
 			}
 		}
 
+		/**
+		 * @brief The position to choose LOD levels from. Any thread that runs the terrain manager's update.
+		 *
+		 * In the free camera (tfc) the engine updates the terrain manager from two places: PlayerCharacter's free camera update passes
+		 * the camera's position, and the "Partial Terrain Manager Update" job passes PlayerCamera's cached one, which stays where the
+		 * camera was when tfc began. Far from there the two want different levels, so each update undoes the other's block swaps, for
+		 * as long as the camera is away. The job gets the free camera's position instead.
+		 */
+		RE::NiPoint3 LodEye(const RE::NiPoint3& a_eye, std::uint32_t a_type)
+		{
+			static std::optional<RE::NiPoint3> freeEye;  // under the terrain lock
+			const auto* camera = RE::PlayerCamera::GetSingleton();
+			const bool free = camera && camera->IsInFreeCameraMode();
+			TerrainLock lock;
+			if (!free)
+				freeEye.reset();
+			else if (a_type & 1)  // a whole update; the job's partial one has no bits set
+				freeEye = a_eye;
+			else if (a_type == 0 && freeEye)
+				return *freeEye;
+			return a_eye;
+		}
+
 		/** @brief The terrain manager's update, each game update and on every grid move. */
 		struct TerrainUpdate
 		{
@@ -550,7 +573,8 @@ namespace DCLF::Features::Lod::Covers
 			{
 				if (RE::BGSTerrainManager::GetActiveManager() == a_manager && a_manager->rootNode && a_manager->worldSpace)
 					ShowDrawnCovers(a_manager);
-				func(a_manager, a_eye, a_type);
+				const auto eye = LodEye(*a_eye, *a_type);
+				func(a_manager, &eye, a_type);
 				if (RE::BGSTerrainManager::GetActiveManager() != a_manager || !a_manager->rootNode)
 					return;
 				// References that were still loading when their cell attached. Collected outside the lock, since the walk takes the cell's.
