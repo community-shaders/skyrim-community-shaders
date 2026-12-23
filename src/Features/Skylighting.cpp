@@ -208,6 +208,17 @@ void Skylighting::SetupResources()
 		samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
 		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, comparisonSampler.put()));
 		Util::SetResourceName(comparisonSampler.get(), "Skylighting::ComparisonSampler");
+
+		D3D11_SAMPLER_DESC wrapDesc = {};
+		wrapDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		wrapDesc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+		wrapDesc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+		wrapDesc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+		wrapDesc.MaxAnisotropy = 1;
+		wrapDesc.MinLOD = 0;
+		wrapDesc.MaxLOD = D3D11_FLOAT32_MAX;
+		DX::ThrowIfFailed(device->CreateSamplerState(&wrapDesc, linearWrapSampler.put()));
+		Util::SetResourceName(linearWrapSampler.get(), "Skylighting::LinearWrapSampler");
 	}
 
 	CompileComputeShaders();
