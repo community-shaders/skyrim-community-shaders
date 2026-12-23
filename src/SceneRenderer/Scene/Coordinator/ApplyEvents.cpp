@@ -467,7 +467,6 @@ namespace SceneRenderer::Scene
 			if (it == tracked.end() || !(a_dependents & kClassification))
 				return;
 			auto& entry = it->second;
-			entry.verdict.cached = false;
 			entry.candidateFrame = 0;
 			if (a_dependents & kBinding) {
 				entry.derived.valid = entry.layerDerived.valid = false;
