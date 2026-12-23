@@ -103,7 +103,7 @@ arg = "Upscaling.qualityMode=0"
 at = "previous"
 frames = 1
 do = "console"
-arg = "player.setpos x 19300"
+arg = "player.setpos x 19900"
 
 [[steps]]
 at = "previous"
