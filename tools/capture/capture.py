@@ -11,6 +11,7 @@
                                                             the passes that wrote a texel, back to what they read, with the values
     python tools/capture/capture.py diff <zip> <zip>        the passes and work commands two frames do not share
     python tools/capture/capture.py diff <zip>              the same for the capture's own two frames: as played, and the anchor
+    python tools/capture/capture.py engine <zip> [zip2]     what the game's updates took and waited for, or two captures side by side
 
 A name is a whole name, a pattern with * or ?, or a part of one. summary and diff end with 1 when they have findings, trace and pixel
 when they find where a NaN starts, and any command with 2 when it cannot read the capture. Needs Python 3.10 or later and nothing else.
@@ -21,6 +22,7 @@ import sys
 
 import checks
 import contents as texels
+import enginewaits
 import report
 from frame import Capture, CaptureError
 
@@ -61,6 +63,8 @@ def main(argv=None):
     sub.add_argument("other", metavar="zip2", nargs="?", help="without it: the capture's frame as played against its anchor frame")
     sub.add_argument("--state", action="store_true", help="also compare areas, viewports, scissors and pipelines")
     sub.add_argument("--known", metavar="FILE", help="patterns of passes to leave out, one a line, # for comments")
+    sub = command("engine", "what the game's updates took and waited for", engine)
+    sub.add_argument("other", metavar="zip2", nargs="?", help="compare the first capture with this one")
     args = parser.parse_args(argv)
     try:
         return args.run(args)
@@ -122,6 +126,12 @@ def diff(args):
     different, lines = report.diff(first.need_frame(), second, args.state, [k for k in known if k])
     print("\n".join(lines))
     return 1 if different else 0
+
+
+def engine(args):
+    first = Capture.open(args.capture)
+    print("\n".join(enginewaits.compare(first, Capture.open(args.other)) if args.other else enginewaits.summary(first)))
+    return 0
 
 
 if __name__ == "__main__":
