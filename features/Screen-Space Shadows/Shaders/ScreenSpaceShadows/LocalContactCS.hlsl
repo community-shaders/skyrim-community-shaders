@@ -1,6 +1,6 @@
 // Tiny contact shadows for small local lights such as candles: one short ray per half-resolution texel, toward the
-// light that contributes most there. A single pass without blur or history, so the result is stable and only depends on
-// the current frame's depth.
+// light that contributes most there. BLUR is the second pass, which smooths the ray pattern. There is no history, so
+// the result is stable and only depends on the current frame's depth.
 // Output (R16G16_FLOAT): r = occlusion of the lights flagged ContactShadow (-1 = none reaches the surface),
 // g = linear view depth (0 = sky).
 // The sun is covered by Bend (RaymarchCS).
@@ -8,7 +8,10 @@
 #include "Common/FrameBuffer.hlsli"
 #include "Common/SharedData.hlsli"
 
-#if defined(TERRAIN_BLENDING)
+#if defined(BLUR)
+Texture2D<float2> Input : register(t0);
+SamplerState ClampSampler : register(s0);
+#elif defined(TERRAIN_BLENDING)
 Texture2D<float> DepthTexture : register(t0);
 #else
 Texture2D<unorm float> DepthTexture : register(t0);
@@ -42,7 +45,11 @@ static const float FADE_START = 768.0;
 // furniture across the room, and those shadows vanish as soon as the object leaves the screen.
 static const float REACH = 24.0;
 static const float LIGHT_CLEARANCE = 16.0;  // Rays stop this far from the light, whose own candlestick or lantern would block them
-static const uint STEPS = 8;
+static const uint STEPS = 6;
+static const float LIGHT_SIZE = 4.0;             // Radius of the disk the rays aim at, which softens shadow edges
+static const float MAX_THICKNESS = 1.4 * REACH;  // Assumed depth of objects
+
+#if !defined(BLUR)
 
 float2 RenderSize()
 {
@@ -100,7 +107,7 @@ float Trace(float3 origin, float3 lightPosition, float stepOffset)
 		// Behind the visible surface, but not so deep that the ray passes behind a separate object in front of it.
 		// Both ends are gradual, as is the end of the ray, so shadows have soft edges without extra rays.
 		float minGap = max(0.5, 0.002 * clip.w);
-		occlusion = max(occlusion, saturate(gap / minGap - 1.0) * saturate(2.0 - 2.0 * gap / REACH) * saturate(2.0 - 2.0 * t));
+		occlusion = max(occlusion, saturate(gap / minGap - 1.0) * saturate(2.0 - 2.0 * gap / MAX_THICKNESS) * saturate(2.0 - 2.0 * t));
 	}
 	return occlusion;
 }
@@ -139,20 +146,56 @@ float Trace(float3 origin, float3 lightPosition, float stepOffset)
 		{
 			ContactLight light = Lights[bestIndex];
 			float3 normal = ReconstructNormal(pixel, depth, center, position);
-			// Facing away from the light: no estimate, so the upsample skips the texel. Counted as unoccluded it would leave
+			// Facing away from the light (with a margin, so facets of a curved surface have no lit gaps): no estimate, so the upsample skips the texel. Counted as unoccluded it would leave
 			// a lit rim on the shadowed floor around an object.
-			if (dot(normal, light.Position - position) <= 0.0) {
+			float3 toLight = normalize(light.Position - position);
+			if (dot(normal, toLight) <= -0.1) {
 				result.x = -1.0;
 			} else {
 				// Fades out where two lights are about equal, so there is no seam where the traced light changes.
 				float share = best / total * saturate(4.0 * (best - second) / best);
 				float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START)) * saturate(4.0 * bestFalloff);
-				// A 2x2 pattern fixed to the screen, which the upsample averages, hides the steps of the ray.
-				float stepOffset = ((id.x ^ id.y) & 1u) * 0.5 + (id.y & 1u) * 0.25;
+				// 16 combinations of step offset and target on the light, one per texel of a 4x4 block. BLUR averages
+				// exactly one block. Fixed to the screen, so nothing flickers.
+				uint2 b = id & 3u;
+				uint pattern = 4u * (((b.x ^ b.y) & 1u) * 2u + (b.y & 1u)) + ((b.x ^ b.y) >> 1) * 2u + (b.y >> 1);
+				float stepOffset = (((pattern * 7u + 3u) & 15u) + 0.5) / 16.0;
+				float3 tangent = normalize(cross(toLight, abs(toLight.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+				float2 disk;
+				sincos(pattern * 2.399963, disk.y, disk.x);  // golden angle
+				disk *= sqrt((pattern + 0.5) / 16.0) * LIGHT_SIZE;
+				float3 target = light.Position + tangent * disk.x + cross(toLight, tangent) * disk.y;
 				float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
-				result.x = Trace(origin, light.Position, stepOffset) * share * fade * light.Strength * Strength;
+				result.x = Trace(origin, target, stepOffset) * share * fade * light.Strength * Strength;
 			}
 		}
 	}
 	Output[id] = result;
 }
+#else
+// Averages the 4x4 texels around each texel that lie at a similar depth.
+[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {
+	if (any(float2(id) >= OutputSize))
+		return;
+	float2 center = Input[id];
+	[branch] if (center.y < MAX_DISTANCE)
+	{
+		float2 size;
+		Input.GetDimensions(size.x, size.y);
+		float tolerance = 1.0 / (0.05 * center.y + 0.5);
+		float sum = 0.0;
+		float weight = 0.0;
+		[unroll] for (uint i = 0; i < 4; i++)
+		{
+			float2 uv = min(float2(id) + 2.0 * float2(i & 1, i >> 1), OutputSize - 1.0) / size;
+			float4 occlusion = Input.GatherRed(ClampSampler, uv);
+			float4 w = saturate(1.0 - abs(Input.GatherGreen(ClampSampler, uv) - center.y) * tolerance) * (occlusion >= 0.0);
+			sum += dot(occlusion, w);
+			weight += dot(w, 1.0);
+		}
+		// The minimum weight fades lone texels, whose estimate comes from a bad normal on an edge.
+		center.x = weight > 0.0 ? sum / max(weight, 3.0) : -1.0;
+	}
+	Output[id] = center;
+}
+#endif

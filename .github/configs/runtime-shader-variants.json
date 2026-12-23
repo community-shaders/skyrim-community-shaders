@@ -15,7 +15,11 @@
             { "defines": ["LINEAR_FILTER", "HALF_RES"] },
             { "defines": ["LINEAR_FILTER", "QUARTER_RES"] }
         ],
-        "ScreenSpaceShadows/LocalContactCS.hlsl": [{ "defines": [] }, { "defines": ["TERRAIN_BLENDING"] }],
+        "ScreenSpaceShadows/LocalContactCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["TERRAIN_BLENDING"] },
+            { "defines": ["BLUR"] }
+        ],
         "ScreenSpaceShadows/RaymarchCS.hlsl": [
             { "defines": ["SAMPLE_COUNT=64"] },
             { "defines": ["SAMPLE_COUNT=64", "TERRAIN_BLENDING"] },

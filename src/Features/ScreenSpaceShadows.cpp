@@ -1,5 +1,6 @@
 #include "ScreenSpaceShadows.h"
 
+#include "Deferred.h"
 #include "Features/LightLimitFix.h"
 #include "Features/TerrainBlending.h"
 #include "I18n/I18n.h"
@@ -77,15 +78,16 @@ bool ScreenSpaceShadows::LocalContactShaderReady()
 	if (localContactInvalidateRequested.exchange(false)) {
 		pendingLocalContactShader.Cancel();
 		localContactShader = nullptr;
+		localContactBlurShader = nullptr;
 		localContactFailureGeneration = UINT64_MAX;
 	}
 	pendingLocalContactShader.Publish();
 	if (pendingLocalContactShader.Pending())
 		return false;
-	if (localContactShader)
+	if (localContactShader && localContactBlurShader)
 		return true;
 
-	// Nothing queued and the shader missing: first use, an invalidation, or a failed compile. Retry a failure only
+	// Nothing queued and a shader missing: first use, an invalidation, or a failed compile. Retry a failure only
 	// after the compile failure memo has been cleared (any shader or include edit); otherwise the pass stays off.
 	const auto failureGeneration = Util::GetShaderCompileFailureGeneration();
 	if (failureGeneration != localContactFailureGeneration) {
@@ -95,6 +97,7 @@ bool ScreenSpaceShadows::LocalContactShaderReady()
 		if (globals::features::terrainBlending.loaded)
 			defines.push_back({ "TERRAIN_BLENDING", "" });
 		pendingLocalContactShader.Add(localContactShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", std::move(defines));
+		pendingLocalContactShader.Add(localContactBlurShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", { { "BLUR", "" } });
 	}
 	return false;
 }
@@ -179,13 +182,23 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	context->CSSetConstantBuffers(1, 1, &buffer);
 	auto* depthSRV = Util::GetCurrentSceneDepthSRV(false);
 	context->CSSetShaderResources(0, 1, &depthSRV);
-	auto* uav = localContactTexture->uav.get();
+	auto* uav = localContactTraceTexture->uav.get();
 	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 	context->CSSetShader(localContactShader.get(), nullptr, 0);
 	context->Dispatch((sizeX + 7) / 8, (sizeY + 7) / 8, 1);
 
+	uav = localContactTexture->uav.get();
+	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+	auto* traceSRV = localContactTraceTexture->srv.get();
+	context->CSSetShaderResources(0, 1, &traceSRV);
+	context->CSSetSamplers(0, 1, &globals::deferred->linearSampler);
+	context->CSSetShader(localContactBlurShader.get(), nullptr, 0);
+	context->Dispatch((sizeX + 7) / 8, (sizeY + 7) / 8, 1);
+
 	ID3D11ShaderResourceView* nullView = nullptr;
 	context->CSSetShaderResources(0, 1, &nullView);
+	ID3D11SamplerState* nullSampler = nullptr;
+	context->CSSetSamplers(0, 1, &nullSampler);
 	ID3D11UnorderedAccessView* nullUAV = nullptr;
 	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
 	context->CSSetShader(nullptr, nullptr, 0);
@@ -209,9 +222,14 @@ void ScreenSpaceShadows::CreateLocalContactTexture()
 	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{ .Format = texDesc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D };
 	srvDesc.Texture2D.MipLevels = 1;
 	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{ .Format = texDesc.Format, .ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D };
-	localContactTexture = std::make_unique<Texture2D>(texDesc, "SSS::LocalContact");
-	localContactTexture->CreateSRV(srvDesc);
-	localContactTexture->CreateUAV(uavDesc);
+	const auto create = [&](const char* a_name) {
+		auto texture = std::make_unique<Texture2D>(texDesc, a_name);
+		texture->CreateSRV(srvDesc);
+		texture->CreateUAV(uavDesc);
+		return texture;
+	};
+	localContactTraceTexture = create("SSS::LocalContactTrace");
+	localContactTexture = create("SSS::LocalContact");
 }
 
 uint ScreenSpaceShadows::GetScaledSampleCount()

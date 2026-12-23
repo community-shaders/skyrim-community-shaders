@@ -71,21 +71,23 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 
 	ConstantBuffer* localContactCB = nullptr;
-	std::unique_ptr<Texture2D> localContactTexture;  ///< Half-resolution result read by lighting at t46.
+	std::unique_ptr<Texture2D> localContactTexture;       ///< Half-resolution result read by lighting at t46.
+	std::unique_ptr<Texture2D> localContactTraceTexture;  ///< Unblurred trace result.
 
 	winrt::com_ptr<ID3D11ComputeShader> localContactShader;
+	winrt::com_ptr<ID3D11ComputeShader> localContactBlurShader;
 	Util::AsyncShaderSet pendingLocalContactShader;
 	std::atomic_bool localContactInvalidateRequested{ false };
 	std::uint64_t localContactFailureGeneration = UINT64_MAX;  ///< Compile failure generation of the last queued compile; UINT64_MAX queues one now.
 
 	/** @brief Fills the light list with the nearest small lights in view. */
 	void GatherContactLights(LocalContactCB& a_data);
-	/** @brief Creates the half-resolution local contact texture. */
+	/** @brief Creates the half-resolution local contact textures. */
 	void CreateLocalContactTexture();
-	/** @brief True once the trace shader is ready; queues its compile if missing. False while compiling or after a failed compile (the pass then stays off). */
+	/** @brief True once the trace and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
 	bool LocalContactShaderReady();
 	/**
-	 * @brief Traces local-light contact shadows. Needs Light Limit Fix.
+	 * @brief Traces and blurs local-light contact shadows. Needs Light Limit Fix.
 	 * @return False when the pass could not run or no small light is in view; the caller then leaves t46 unbound so lighting skips it.
 	 */
 	bool DrawLocalContactShadows();
