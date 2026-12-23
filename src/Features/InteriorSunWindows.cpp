@@ -19,6 +19,7 @@
 #include "Utils/FileSystem.h"
 #include "Utils/Format.h"
 #include "Utils/Game.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/Switches.h"
 
 #define I18N_KEY_PREFIX "feature.interior_sun."
@@ -669,12 +670,15 @@ void InteriorSun::InstallWindowGlowHooks()
 {
 	stl::write_vfunc<0x27, BSLightingShaderProperty_SetupGeometry>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
+	NativeHooks::ReplacedBy<BSLightingShaderProperty_SetupGeometry, BSLightingShader_SetupGeometry>("the pane glow object bit (Integrations/InteriorSun)");
 }
 
 void InteriorSun::InstallWindowShadowHooks()
 {
-	if (InteriorSunWindows::Wanted())
-		stl::write_vfunc<0x25, StartShadowCamera>(RE::VTABLE_BSShaderAccumulator[0]);
+	if (!InteriorSunWindows::Wanted())
+		return;
+	stl::write_vfunc<0x25, StartShadowCamera>(RE::VTABLE_BSShaderAccumulator[0]);
+	NativeHooks::ReplacedBy<StartShadowCamera>("the window shadow entries (Integrations/InteriorSun/WindowEntries.cpp)");
 }
 
 void InteriorSun::LoadWindowTextures()

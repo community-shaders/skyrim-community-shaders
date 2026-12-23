@@ -1,0 +1,198 @@
+# HDR on with what menus draw outside Scaleform: an item's model, a book and a loading screen's model.
+# - "sdr-inventory" and "hdr-inventory": the enchanted sword's model stands beside the item list in both. Wrong: in HDR the list is there
+#   without the model.
+# - "hdr-book": an open book with its text. Wrong: the world with no book, or the text alone.
+# - "hdr-loading": the forced model on the loading screen's black background. Wrong: no model, or the last world frame behind the texts.
+# - "hdr-world" after the load: the world, not a menu's leftovers.
+# The hdr shots are HDR10 PNGs (PQ, Rec. 2020): they look pale and grey in an SDR viewer. Judge what is there, not its brightness.
+# Compose it: native-vulkan+bh-hdr-menus, native-d3d12+bh-hdr-menus.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[features]
+HDRDisplay = true
+
+# A pinned scene: god mode, AI and combat off, time stopped at 13:00, the weather locked.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# Chillrend, an enchanted sword, alone in the inventory.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.removeallitems"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.additem 000F8318 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "hdr"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "key"
+arg = "Right"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "sdr-inventory"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "hdr"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "key"
+arg = "Right"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "hdr-inventory"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "book"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "hdr-book"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "Book Menu=hide"
+
+# A save of this place, loaded again: its loading screen shows the forced model.
+[[steps]]
+at = "previous"
+frames = 60
+do = "loadscreen"
+arg = "loadscreen"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "save"
+arg = "CSLabMenus"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "held-frame"
+frames = 0
+do = "shot"
+arg = "hdr-loading"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "shot"
+arg = "hdr-world"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["sdr-inventory", "hdr-inventory", "hdr-book", "hdr-loading", "hdr-world"]
+no_log = ["frame tap error", "fatal:"]
+
+[expect.graph_frames]
+min = { "cs.hdr" = 60 }

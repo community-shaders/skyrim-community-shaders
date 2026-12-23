@@ -50,6 +50,16 @@ repos:
             pass_filenames: false
             files: ^(src/.*\.(cpp|h|hpp|inl)|include/.*\.h|tools/re/address_audit\.py)$
 
+    # Every hook on the engine's rendering says what becomes of it in native (src/Utils/NativeHooks.h).
+    - repo: local
+      hooks:
+          - id: native-hooks
+            name: native hook declarations
+            entry: python tools/check-native-hooks.py
+            language: python
+            pass_filenames: false
+            files: ^(src/.*\.(cpp|h|hpp|inl)|tools/check-native-hooks\.py)$
+
     # The include layers of src/ (tools/layer-rules.txt): no include goes the wrong way.
     - repo: local
       hooks:

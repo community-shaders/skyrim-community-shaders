@@ -887,6 +887,7 @@ void Deferred::Hooks::InstallPostWaterHook()
 		return;
 	}
 	stl::write_thunk_call<PostWater_SetCamera>(callSite);
+	NativeHooks::ReplacedBy<PostWater_SetCamera>("the world's passes (Native::RenderWorld)");
 	globals::deferred->postWaterHookInstalled = true;
 }
 
@@ -965,6 +966,7 @@ void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 {
 	if (PluginsOnly::active)
 		return;
+	NativeHooks::Fired<Main_RenderShadowMaps>();
 	globals::state->DispatchSceneTransitions();
 	// Pair setup and cleanup even if the toggle changes during rendering.
 	const bool enabled = globals::shaderCache->IsEnabled();
@@ -994,6 +996,7 @@ void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 
 void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 {
+	NativeHooks::Fired<Main_RenderWorld>();
 	std::optional<GpuFrameTimer::Section> gpuSection("World: setup");
 	auto* const state = globals::state;
 	state->DispatchSceneTransitions();
@@ -1106,6 +1109,7 @@ void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camer
 
 void Deferred::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)
 {
+	NativeHooks::Fired<Main_RenderFirstPersonView>();
 	const GpuFrameTimer::Section gpuSection("First person");
 	auto* const state = globals::state;
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);

@@ -27,6 +27,7 @@
 #include "Upscaling/FramePresenter.h"
 #include "Upscaling/PresentationRevision.h"
 #include "Util.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/Wine.h"
 #include <algorithm>
 #include <dxgi1_4.h>
@@ -247,6 +248,7 @@ namespace
 	{
 		static void thunk(RE::BSGraphics::State* a_state)
 		{
+			NativeHooks::Fired<HDR_Main_UpdateJitter>();
 			globals::features::hdrDisplay.BeginRenderFrame();
 			func(a_state);
 		}
@@ -776,10 +778,12 @@ void HDRDisplay::PostPostLoad()
 	if (!globals::features::upscaling.loaded) {
 		logger::info("[HDR Display] Installing HDR pipeline hooks (Upscaling not loaded)");
 		stl::detour_thunk<HDR_MenuManagerDrawInterfaceStartHook>(REL::RelocationID(79947, 82084));
+		NativeHooks::ReplacedBy<HDR_MenuManagerDrawInterfaceStartHook>("the interface point (Scaleform::ReplaySnapshotUi)");
 		// The same call site as Upscaling::PostPostLoad's. Its offset differs on GOG and 1.7.99; a thunk written at another
 		// runtime's offset patches the wrong instruction, and the game dies on a worker thread during load with no Community
 		// Shaders frame on the stack.
 		stl::write_thunk_call<HDR_Main_UpdateJitter>(Util::VersionedRelocation::RendererBeginJitterCall());
+		NativeHooks::Reached<HDR_Main_UpdateJitter>();
 		if (!RenderGraph::Engine::GraphMode())
 			stl::write_thunk_call<HDR_Main_PostProcessing>(REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7));
 	}

@@ -1,0 +1,238 @@
+# Riverwood's river with DLSS, depth of field off: its reflections at two render sizes, saves, and its surface from below.
+# - "river-native" (DLSS at native size) and "river-quality" (Quality, 1.5x): the bank, the trees and the sky must be reflected in the
+#   same places in both; the second may only be a little softer. Wrong: in the second the reflections are shifted or magnified away
+#   from the top left corner, or smeared over water that reflects something else in the first.
+# - The saves: both must get their screenshot, which the log tells ("save screenshot 1 copied", then 2). Nothing in the frame reads the
+#   image after the tonemap here (no TAA, no depth of field), so the final target is the only place to copy it from. Wrong: the lines are
+#   missing, the run fails on them, and "saved" may show the save still waiting. essshot.py reads the picture out of a .ess.
+# - "below-up" and "below-ahead", the camera under the surface: from below the surface is see-through, with the sky and the banks
+#   bent by the waves. Wrong: an opaque, mirror-like or evenly fogged sheet, as the river looks from above.
+# Compose it: native-vulkan+bh-river, native-d3d12+bh-river.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[prefs_ini.Imagespace]
+bDoDepthOfField = 0
+
+# A pinned scene: god mode, AI and combat off, time stopped at 13:00, the weather locked.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+# No clip, so the camera holds a set height over and under the water.
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "dlss"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "river-native"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "setting"
+arg = "Upscaling.qualityMode=1"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "river-quality"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "call"
+arg = "imagespace.save=auto"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "call"
+arg = "imagespace.save=quick"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "saved"
+
+# Down in two moves: just above the water first, then under it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 19900"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setpos z -400"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -50"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "below-up"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.setangle x -10"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "below-ahead"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["river-native", "river-quality", "saved", "below-up", "below-ahead"]
+log = ["save screenshot 1 copied by the render side", "save screenshot 2 copied by the render side"]
+no_log = ["frame tap error", "fatal:"]

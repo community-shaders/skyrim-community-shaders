@@ -5,6 +5,7 @@
 #include "EnginePorts/Engine.h"
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/VersionedRelocation.h"
 
 #include <thread>
@@ -457,6 +458,7 @@ namespace GrassShared
 				stl::write_vfunc<0x3C, AddGroup>(RE::VTABLE_BSMultiStreamInstanceTriShape[0]);
 				stl::write_vfunc<0x3D, RemoveGroup>(RE::VTABLE_BSMultiStreamInstanceTriShape[0]);
 				stl::write_vfunc<0x2A, BSGrassShaderProperty_GetRenderPasses>(RE::VTABLE_BSGrassShaderProperty[0]);
+				NativeHooks::NotNeeded<BSGrassShaderProperty_GetRenderPasses>("the grass draws read the engine's grass shader global first");
 
 				// Queued groups (generated grass, queued cache groups) get their slots when the engine drains its attach queue.
 				stl::write_thunk_call<AddQueuedGroupGIDBuffer>(sites[0].address);

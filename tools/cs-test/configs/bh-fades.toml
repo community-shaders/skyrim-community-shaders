@@ -1,0 +1,334 @@
+# Fades, hides and shows after a load from inside the game, with the render side running for one game update in three
+# (CS_SNAPSHOT_CADENCE drop:3), so every render stands for several updates.
+# - The bursts "fade-out" and "fade-in", near objects faded by a script: over the frames the objects dissolve in steps. Wrong: they are
+#   whole in one frame and gone in the next, or appear at once.
+# - The burst "moving", a flight over the ground: far objects dissolve in as they come near. Wrong: they pop.
+# - "first" and "third" after the load: first person without the body, then third person with the whole player. Wrong: the player or a part
+#   is missing in "third".
+# - "before", "hidden" and "shown": near objects are gone in "hidden" only. Wrong: they stay in "hidden", or are missing in "shown".
+# - "away" is three cells on, where new cells came in: the ground, trees and houses once each. Wrong: the coarse distant ones still stand
+#   in the full ones. "returned" is the first place again and looks as "before" does (compared). Wrong: gaps or doubles in the distance.
+# Compose it: native-vulkan+bh-fades, native-d3d12+bh-fades. Native only. Step frames count game updates.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[snapshot]
+cadence = "drop:3"
+
+# A pinned scene: god mode, AI and combat off, time stopped at 13:00, the weather locked.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# The load from inside the game.
+[[steps]]
+at = "previous"
+frames = 1
+do = "save"
+arg = "CSLabFades"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "load"
+arg = "recent"
+
+# The load brought back the time and the weather the save has.
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "dclf:script-fade"
+arg = "disable:12"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "fade-out:40"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "hidden"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "dclf:script-fade"
+arg = "enable"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "fade-in:40"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "shown"
+
+# Three cells on, at 1500 units a second: about eight seconds.
+[[steps]]
+at = "previous"
+frames = 10
+do = "fly"
+arg = "1:1500:400:32216,-29000"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "burst"
+arg = "moving:60"
+
+[[steps]]
+at = "previous"
+frames = 300
+wait = "signal:1"
+wait_s = 60
+do = "shot"
+arg = "away"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "returned"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["first", "third", "before", "hidden", "shown", "away", "returned"]
+no_log = ["frame tap error", "fatal:"]
+
+# Every frame of the bursts: the fades are judged frame by frame.
+[expect.flicker]
+keep_pngs = true
+
+# Trees and grass move, so a share of the cells may differ.
+[expect.shot_pairs.shown-again]
+a = "before"
+b = "shown"
+max_off = 0.15
+
+[expect.shot_pairs.returned]
+a = "before"
+b = "returned"
+max_off = 0.15

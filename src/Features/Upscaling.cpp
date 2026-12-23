@@ -35,6 +35,7 @@
 #include "Upscaling/PresentationRevision.h"
 #include "Upscaling/Streamline.h"
 #include "Utils/Game.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/UI.h"
 #include "Utils/ImportCallSites.h"
 #include "Utils/VersionedRelocation.h"
@@ -526,9 +527,11 @@ void Upscaling::PostPostLoad()
 	FrameAnchors::SetLateEpochHook([] { globals::features::upscaling.SeparateFromGraphEpochs(); });
 
 	stl::detour_thunk<MenuManagerDrawInterfaceStartHook>(REL::RelocationID(79947, 82084));
+	NativeHooks::ReplacedBy<MenuManagerDrawInterfaceStartHook>("the interface point (Scaleform::ReplaySnapshotUi)");
 
 	// Calculates render resolution and temporal jitter.
 	stl::write_thunk_call<Main_UpdateJitter>(Util::VersionedRelocation::RendererBeginJitterCall());
+	NativeHooks::Reached<Main_UpdateJitter>();
 
 	// Performs upscaling between volumetric lighting and post-processing.
 	if (!RenderGraph::Engine::GraphMode())
@@ -1361,6 +1364,7 @@ void Upscaling::UpscaleDepth()
 
 void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 {
+	NativeHooks::Fired<Main_UpdateJitter>();
 	auto& upscaling = globals::features::upscaling;
 	upscaling.BeginRenderFrame();
 	auto* streamline = Streamline::GetSingleton();

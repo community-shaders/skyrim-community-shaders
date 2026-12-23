@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Utils/NativeHooks.h"
 #include "Utils/Setting.h"
 #include "Utils/VersionedRelocation.h"
 
@@ -241,6 +242,7 @@ public:
 
 			// To manipulate the depth buffer write, depth testing, alpha blending
 			stl::write_thunk_call<BSBatchRenderer__RenderPassImmediately>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
+			NativeHooks::ReplacedBy<Main_RenderDepth, BSBatchRenderer__RenderPassImmediately>("the depth pass (Native::RenderDepth, Integrations/TerrainBlending)");
 
 			logger::info("[Terrain Blending] Installed hooks");
 		}

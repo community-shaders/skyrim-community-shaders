@@ -6,6 +6,7 @@
 #include "Menu/Fonts.h"
 #include "Snapshot/EngineReads.h"
 #include "State.h"
+#include "Utils/NativeHooks.h"
 
 #include <cctype>
 
@@ -215,6 +216,7 @@ struct TerrainVariation::Hooks
 	static void Install()
 	{
 		stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
+		NativeHooks::ReplacedBy<BSLightingShader_SetupGeometry>("the object records, whose join decides the mesh variation");
 		logger::info("TerrainVariation: Installed hooks - BSLightingShader_SetupGeometry");
 	}
 };

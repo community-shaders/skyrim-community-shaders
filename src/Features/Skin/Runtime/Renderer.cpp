@@ -8,6 +8,7 @@
 #include "RenderGraph/Native/Native.h"
 #include "Snapshot/Publication.h"
 #include "State.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/ThreadSide.h"
 
 #include <cmath>
@@ -91,6 +92,7 @@ void Skin::PostPostLoad()
 {
 	stl::write_vfunc<0x6, Hooks::SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
 	stl::write_vfunc<0x7, Hooks::RestoreGeometry>(RE::VTABLE_BSLightingShader[0]);
+	NativeHooks::ReplacedBy<Hooks::SetupGeometry, Hooks::RestoreGeometry>("the skin records (Integrations/AdvancedSkin)");
 	Snapshot::RegisterCapture(&Skin::Capture);
 }
 

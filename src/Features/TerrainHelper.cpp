@@ -7,6 +7,7 @@
 #include "ShaderCache.h"
 #include "Snapshot/Retire.h"
 #include "State.h"
+#include "Utils/NativeHooks.h"
 
 namespace
 {
@@ -294,4 +295,5 @@ void TerrainHelper::PostPostLoad()
 {
 	logger::info("[Terrain Helper] Hooking BSLightingShader::SetupMaterial");
 	stl::write_vfunc<0x4, TH_BSLightingShader_SetupMaterial>(RE::VTABLE_BSLightingShader[0]);
+	NativeHooks::ReplacedBy<TH_BSLightingShader_SetupMaterial>("the landscape materials (Features/Landscape)");
 }

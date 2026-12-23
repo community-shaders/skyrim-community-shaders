@@ -11,6 +11,7 @@
 #include "SceneRenderer/Settings/Switches.h"
 
 #include "RenderGraph/Fatal.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/Switches.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
@@ -28,6 +29,7 @@ namespace DCLF::Features::MenuViews
 		{
 			static DWORD thunk(RE::UI3DSceneManager* a_manager, int a_scheme, RE::NiCamera* a_camera, bool a_arg4)
 			{
+				NativeHooks::Fired<Menu3DRender>();
 				RenderGraph::Engine::Scaleform::NoteOtherUiWork("a menu scene");
 				return a_manager ? Scenes::Native::Render(a_manager, a_scheme, a_camera, a_arg4) : 0;
 			}
@@ -42,6 +44,7 @@ namespace DCLF::Features::MenuViews
 		{
 			static void thunk(void* a_renderer)
 			{
+				NativeHooks::Fired<LocalMapRender>();
 				RenderGraph::Engine::Scaleform::NoteOtherUiWork("the local map's render");
 				Scenes::Native::RenderLocalMap(a_renderer);
 			}
@@ -52,6 +55,8 @@ namespace DCLF::Features::MenuViews
 		{
 			stl::detour_thunk<Menu3DRender>(REL::RelocationID(51855, 52727));
 			stl::detour_thunk<LocalMapRender>(REL::RelocationID(16094, 16335));
+			NativeHooks::Reached<Menu3DRender>("a menu that shows a 3D object");
+			NativeHooks::Reached<LocalMapRender>("the local map");
 			if (!Menu3DRender::func.address() || !LocalMapRender::func.address())
 				::RenderGraph::Fatal("menu views", fmt::format("a menu scene detour did not attach (menu 3D {}, local map {}), and nothing else draws that scene",
 													   Menu3DRender::func.address() != 0, LocalMapRender::func.address() != 0));

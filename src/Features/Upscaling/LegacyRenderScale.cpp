@@ -9,6 +9,7 @@
 #include "RenderGraph/Native/Native.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/VersionedRelocation.h"
 
 namespace LegacyRenderScale
@@ -61,6 +62,7 @@ namespace LegacyRenderScale
 		{
 			static void thunk()
 			{
+				NativeHooks::Fired<Main_RenderPrecipitation>();
 				// Graph mode's occlusion maps make no engine render call (Snapshot::PrecipitationOcclusion), so they need no lock. The world
 				// starts here: ConfigureUpscaling locks the frame's start, and what draws after this point is scaled.
 				if (RenderGraph::Engine::GraphMode()) {
@@ -136,6 +138,7 @@ namespace LegacyRenderScale
 	{
 		// The precipitation point is where the frame's world starts, in every mode.
 		stl::write_thunk_call<Main_RenderPrecipitation>(REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x3A1, 0x3A1, 0x3BF));
+		NativeHooks::Reached<Main_RenderPrecipitation>();
 
 		// Native never sets the engine's ratios, so its face textures are drawn at full size already.
 		if (RenderGraph::Engine::Native::Requested())

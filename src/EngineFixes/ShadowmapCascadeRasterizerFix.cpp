@@ -1,11 +1,13 @@
 #include "ShadowmapCascadeRasterizerFix.h"
 
 #include "ShadowCascadeCacheFix.h"
+#include "Utils/NativeHooks.h"
 
 void ShadowmapRasterizerFix::Install()
 {
 	// This function is called once per cascade to begin the updating and rendering process
 	stl::write_thunk_call<BSShadowDirectionalLight_RenderShadowmaps_RenderCascade>(REL::RelocationID(101495, 108489).address() + REL::Relocate(0xC6, 0xC6));
+	NativeHooks::ReplacedBy<BSShadowDirectionalLight_RenderShadowmaps_RenderCascade>("the sun cascades' pipelines, which hold their bias");
 
 	gRasterStates = reinterpret_cast<RasterStateArray*>(REL::RelocationID(524748, 411363).address());
 }
