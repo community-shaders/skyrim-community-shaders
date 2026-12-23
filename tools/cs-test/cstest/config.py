@@ -14,6 +14,7 @@ from .flickerscope import check_expect as check_scope_expect
 from .capturecutout import check_expect as check_cutout_expect
 from .shotpairs import check_expect as check_pairs_expect
 from .capturedrawn import check_expect as check_capture_expect
+from .captureengine import check_expect as check_engine_expect
 from .capturesections import check_expect as check_sections_expect, check_files_expect
 from .capturetrace import check_expect as check_trace_expect
 from .holders import check_expect as check_holders_expect
@@ -24,7 +25,7 @@ from .schema import ConfigError
 
 # pipelines-ready: DCLF's startup pipeline step built and saved. It runs behind the main menu, and the first load waits for it.
 MILESTONES = ["plugin", "data-loaded", "shaders-ready", "main-menu", "pipelines-ready", "load-start", "loading-screen", "held-frame", "world-ready"]
-WAITS = ("settled", "shaders", "reload", "defines", "nvperf", "capture-done", "capture-cancelled", "vram-settled", "holders-released", "rayscene", "rayprobe", "elapsed")
+WAITS = ("settled", "shaders", "reload", "defines", "nvperf", "capture-recording", "capture-done", "capture-cancelled", "vram-settled", "holders-released", "rayscene", "rayprobe", "elapsed")
 DEFAULT_TIMEOUTS = {"launch": 60, "compile": 600, "load": 120, "step_wait": 60}
 
 # Tables with fixed fields, and each field's type.
@@ -59,12 +60,13 @@ FIXED = {
     # expect.capture_cutout: alpha-tested objects its depth picture shows drawn as solid cards (capturecutout.py);
     # expect.capture_sections: what the capture's manifest says of its sections, expect.capture_files: what its files hold (capturesections.py);
     # expect.capture_trace: the pass its reader must find behind a pixel (capturetrace.py);
+    # expect.capture_engine: what its engine/ files must hold (captureengine.py);
     # expect.streaming: what texture streaming and the memory target did (streaming.py);
     # expect.holders: the holder census's limits (holders.py); expect.log: texts that must each be in the run's logs, as no_log's
     # must not (runner.py).
     # All the harness's, not the game's.
     "expect": {"reach": str, "shots": list, "no_log": list, "log": list, "live_frames": int, "graph_frames": dict, "shot_refs": list, "flicker": dict,
-               "sched": dict, "flicker_scope": dict, "capture_drawn": dict, "capture_cutout": dict, "shot_pairs": dict, "capture_sections": dict, "capture_files": dict, "capture_trace": dict, "holders": dict, "streaming": dict},
+               "sched": dict, "flicker_scope": dict, "capture_drawn": dict, "capture_cutout": dict, "shot_pairs": dict, "capture_sections": dict, "capture_files": dict, "capture_trace": dict, "capture_engine": dict, "holders": dict, "streaming": dict},
     # fg.presentmon: the game's presents per second from the PresentMon service, next to the [FGTEST] lines (presentmon.py).
     "fg": {"presentmon": bool},
     # profile: CPU profiles of a window after the step "mark <profile.mark>", profile.seconds long, reduced to the render thread
@@ -219,6 +221,7 @@ def check_fixed(merged):
                      or check_sections_expect(merged.get("expect", {}).get("capture_sections", {}))
                      or check_files_expect(merged.get("expect", {}).get("capture_files", {}))
                      or check_trace_expect(merged.get("expect", {}).get("capture_trace", {}))
+                     or check_engine_expect(merged.get("expect", {}).get("capture_engine", {}))
                      or check_holders_expect(merged.get("expect", {}).get("holders", {}))
                      or check_streaming_expect(merged.get("expect", {}).get("streaming", {})))
     if flicker_error:
@@ -536,6 +539,7 @@ def flatten(merged, schema, name):
         "capture_sections": dict(expect.get("capture_sections", {})),
         "capture_files": dict(expect.get("capture_files", {})),
         "capture_trace": dict(expect.get("capture_trace", {})),
+        "capture_engine": dict(expect.get("capture_engine", {})),
         "holders": dict(expect.get("holders", {})),
         "streaming": dict(expect.get("streaming", {})),
         "first": first_session(merged.get("first", {}), schema),
