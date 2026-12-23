@@ -10,6 +10,7 @@
 #include "EnginePorts/Targets/EngineTargetSet.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Revision.h"
+#include "RenderGraph/Frame/TemporalHistory.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/RenderGraphRuntime.h"
@@ -889,19 +890,18 @@ namespace ORGPostChain
 				const auto& rs = *r.sized;
 				const auto& run = a_commit.Run();
 				const auto* camera = lens.owner ? lens.owner->GetActivePhysicalCameraState() : nullptr;
-				const unsigned frame = globals::state->frameCount;
 				float focusM = 0.f;
 				const auto stamp = readback->Commit(a_commit, r.stamp);
 				if (camera) {
 					// As ResolveCameraFocus: a frame gap or a history reset starts the focus over at the manual distance.
-					const bool reset = lastFocusFrame == ~0u || frame != lastFocusFrame + 1 || globals::state->ShouldResetHistory();
+					const bool reset = !focusHistory.Valid();
 					if (reset) {
 						// A readback of a run before the reset is dropped.
 						firstFocusStamp = stamp;
 						resolvedFocusM = camera->ManualDistanceM;
 					}
 					TakeFocus();
-					lastFocusFrame = frame;
+					focusHistory.Written();
 					if (r.ownFocus) {
 						a_commit.Write(r.focusConstants, lens.FocusInputsFor(*camera, reset || r.focusReset > 0));
 						a_commit.Open(r.focusGate, 1);
@@ -909,7 +909,7 @@ namespace ORGPostChain
 					focusM = resolvedFocusM;
 					lens.SetResolvedFocus(focusM);
 				} else {
-					lastFocusFrame = ~0u;
+					focusHistory.Clear();
 				}
 				if (r.focusReset > 0)
 					--r.focusReset;
@@ -955,12 +955,12 @@ namespace ORGPostChain
 						CopyModel(data, *std::static_pointer_cast<const Parameters>(model));
 						if (model.get() != beamModel) {
 							beamModel = model.get();
-							lastGhostFrame = ~0u;
+							ghostHistory.Clear();
 						}
 					}
 					sensorWidth = data.sensorWidth;
 					sensorHeight = data.sensorHeight;
-					data.beamState = lastGhostFrame != ~0u && frame == lastGhostFrame + 1 && !globals::state->ShouldResetHistory() ? 2.f : 1.f;
+					data.beamState = ghostHistory.Valid() ? 2.f : 1.f;
 					constants->WriteValue(run, kLensOffset, data);
 					a_commit.Open(r.lensEntry, 1);
 					a_commit.Open(r.extractEntry, 64, 36);
@@ -1013,9 +1013,9 @@ namespace ORGPostChain
 					a_commit.Open(r.jobsEntry, static_cast<uint32_t>(lens.settings.MaxSources));
 					a_commit.Open(r.ghostEntry, 1);
 					a_commit.Open(r.resolveEntry, (rs.ghostSize[0] + 7) / 8, (rs.ghostSize[1] + 7) / 8);
-					lastGhostFrame = frame;
+					ghostHistory.Written();
 				} else if (!r.ghostsOn || !configured)
-					lastGhostFrame = ~0u;
+					ghostHistory.Clear();
 				if (r.ghostsOn)
 					a_commit.Write(r.mipGroups, mips);
 				constants->WriteValue(run, kGhostSeedOffset, drawGhosts ? kGhostSeed : std::array<uint32_t, 32>{});
@@ -1572,7 +1572,7 @@ namespace ORGPostChain
 
 			std::shared_ptr<RunReadback> readback;  // kept across builds; each build has its stamp region
 			std::uint32_t firstFocusStamp = 0;      // the stamp of the last reset's run
-			unsigned lastFocusFrame = ~0u, lastGhostFrame = ~0u;
+			RenderGraph::Frame::TemporalHistory focusHistory, ghostHistory;  // the resolved focus and the traced beams
 			const void* beamModel = nullptr;  // the paths snapshot the beams last traced
 			float resolvedFocusM = 10.f;
 			bool lastMapped = false, lastConfigured = true;  // for the log line when either changes

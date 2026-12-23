@@ -1,4 +1,5 @@
 // volk must precede every Vulkan header in this translation unit.
+#include "RenderGraph/Frame/TemporalHistory.h"
 #include "RenderGraph/Frame/Variables.h"
 #include <rhi_interop_vulkan.h>
 
@@ -371,7 +372,7 @@ namespace ORGPostChain
 			std::unique_ptr<GraphResources::Texture2D> focus;
 			org::OwnedDescriptorBinding sampler;
 			DoF::Frame frame;                       // this frame's, from Update
-			std::uint32_t lastCommit = UINT32_MAX;  // the frame count of the last commit, for the focus snap
+			RenderGraph::Frame::TemporalHistory focusHistory;  // the last commit's focus, for the focus snap
 		};
 
 		void DoFRun::Commit(const CommitContext& a_commit, PostProcessFeature& a_feature)
@@ -384,9 +385,8 @@ namespace ORGPostChain
 				frame.constants.HighlightShape = 0;
 			}
 			// As DoF::Draw: the focus snaps when DoF did not run the previous frame or the history resets.
-			const std::uint32_t frameCount = globals::state->frameCount;
-			const bool resetFocus = effect.lastCommit == UINT32_MAX || frameCount != effect.lastCommit + 1 || globals::state->ShouldResetHistory();
-			effect.lastCommit = frameCount;
+			const bool resetFocus = !effect.focusHistory.Valid();
+			effect.focusHistory.Written();
 			a_commit.Write(constants, DoFLatch{ .cb = frame.constants, .resetFocus = resetFocus ? 1u : 0u });
 			a_commit.Write(samples, static_cast<DoF&>(a_feature).BokehSamples(frame));
 		}

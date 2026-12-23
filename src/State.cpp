@@ -521,6 +521,15 @@ bool State::ShouldResetHistory() const
 	return frameCount == historyResetFrame || Snapshot::HistoryBreak() || RenderGraph::Engine::ImageSpace::TaaResetDue();
 }
 
+std::uint32_t State::HistoryBreaks()
+{
+	if (historyBreakFrame != frameCount && ShouldResetHistory()) {
+		historyBreakFrame = frameCount;
+		++historyBreaks;
+	}
+	return historyBreaks;
+}
+
 float State::Timer() const
 {
 	const auto& snapshot = Snapshot::Current();
@@ -1964,6 +1973,8 @@ void State::UpdateSharedData(bool a_inWorld)
 		data.FrameCount = frameCount * temporal;
 		data.FrameCountAlwaysActive = frameCount;
 		data.ResetHistory = ShouldResetHistory();
+		// Every world render comes here, so no break goes uncounted while the histories' producers are off.
+		(void)HistoryBreaks();
 
 		if (a_inWorld) {
 			// The shaders count WaterData's cells from the drawn eye's (SharedData::GetWaterData) and compare its heights with positions

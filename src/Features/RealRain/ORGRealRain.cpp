@@ -20,6 +20,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
+#include "RenderGraph/Frame/TemporalHistory.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/ProgramService.h"
@@ -243,9 +244,9 @@ struct ORGRealRain::Impl
 	Frame::DeclaredClientOf<const ClientKey> client;
 
 	std::optional<PendingRun> pending;
-	// Whether the last drawn frame traced curtains, so this frame's trace can blend with them. A gap leaves a trace made with an
-	// older camera than the one the shaders reproject from.
-	bool tracedLastFrame = false, tracedThisFrame = false;
+	// Whether this frame's trace can blend with the last one. A gap leaves a trace made with an older camera than the one the shaders
+	// reproject from.
+	Frame::TemporalHistory traceHistory;
 
 	/** @brief What a revision that carries a_seen draws: the wanted parts, while it rains. */
 	static Wanted Drawn(const Seen* a_seen)
@@ -460,8 +461,6 @@ void ORGRealRain::Prepass()
 {
 	if (!impl)
 		return;
-	impl->tracedLastFrame = std::exchange(impl->tracedThisFrame, false);
-
 	const auto& rain = globals::features::realRain;
 	const auto& frame = rain.GetFrame();
 	const auto* block = Snapshot::CurrentBlock<RealRain::Block>();
@@ -493,7 +492,7 @@ void ORGRealRain::Draw(const Rain& a_rain)
 	run.values.occlusion = a_rain.occlusion;
 	run.values.occlusionSize = a_rain.occlusionSize;
 	run.values.cubeSize = a_rain.cubeSize;
-	if (drawn.curtains && impl->tracedLastFrame && Frame::Revision::Adopted().Written(impl->curtainHistory)) {
+	if (drawn.curtains && impl->traceHistory.Valid() && Frame::Revision::Adopted().Written(impl->curtainHistory)) {
 		// The same trail in time at any frame rate. A frame that adds no time keeps the share of one at the reference rate
 		const float seconds = rain.GetFrameSeconds();
 		run.values.historyWeight = seconds > 0.0f ? std::pow(kHistoryWeight, std::min(seconds * kHistoryRate, 60.0f)) : kHistoryWeight;
@@ -513,7 +512,7 @@ void ORGRealRain::Draw(const Rain& a_rain)
 	}
 	if (drawn.curtains) {
 		Frame::NoteWritten(impl->curtainHistory, history);
-		impl->tracedThisFrame = true;
+		impl->traceHistory.Written();
 	}
 }
 
