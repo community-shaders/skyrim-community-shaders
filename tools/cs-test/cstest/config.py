@@ -62,8 +62,8 @@ FIXED = {
     # expect.capture_trace: the pass its reader must find behind a pixel (capturetrace.py);
     # expect.capture_engine: what its engine/ files must hold (captureengine.py);
     # expect.streaming: what texture streaming and the memory target did (streaming.py);
-    # expect.holders: the holder census's limits (holders.py); expect.log: texts that must each be in the run's logs, as no_log's
-    # must not (runner.py); expect.focus_windows: classes of windows a mod in the run opens, which may take the focus in a background
+    # expect.holders: the holder census's limits (holders.py); expect.log: texts that must each be in the run's logs or a mod's
+    # (skse/), expect.no_log: texts that must not be in the run's (runner.py); expect.focus_windows: classes of windows a mod in the run opens, which may take the focus in a background
     # run (cursor.py). The game's own window still may not.
     # All the harness's, not the game's.
     "expect": {"reach": str, "shots": list, "no_log": list, "log": list, "live_frames": int, "graph_frames": dict, "shot_refs": list, "flicker": dict,

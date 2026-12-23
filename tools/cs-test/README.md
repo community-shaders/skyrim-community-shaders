@@ -446,7 +446,7 @@ A new CS, ORG or OMS thread needs a name (`SetThreadDescription`, or `org::NameC
 ### Log lines
 
 `expect.no_log` lists substrings that fail the run if they are in Community Shaders' log or DXVK's; `expect.log` lists substrings
-that fail a passed run if none of those logs has them. Name a check's success line in `log`: a check that never ran logs no
+that fail a passed run if neither those logs nor a mod's own log (`skse/` in the run) has them. Name a check's success line in `log`: a check that never ran logs no
 failure. A layer's list replaces the one of the config it extends. The lines in `ALWAYS_NO_LOG` (`cstest/runner.py`) fail every
 run, such as a render area larger than its attachments.
 

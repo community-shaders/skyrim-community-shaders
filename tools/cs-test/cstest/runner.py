@@ -291,7 +291,9 @@ def check_expectations(contract, run_dir, status, final, refs=None, bursts=None,
     if found:
         return Final("failed", f"logged: {', '.join(sorted(found))} (harness)", "harness")
     needed = list(dict.fromkeys(expect.get("log", [])))
-    seen = set().union(*(collect.log_contains(Path(run_dir) / name, needed) for name in (LOG_FILE, *DXVK_LOG_FILES)))
+    # A mod's own log can be the only one to say that it drew.
+    logs = [*(Path(run_dir) / name for name in (LOG_FILE, *DXVK_LOG_FILES)), *sorted((Path(run_dir) / "skse").rglob("*.log"))]
+    seen = set().union(*(collect.log_contains(path, needed) for path in logs))
     if absent := [text for text in needed if text not in seen]:
         return Final("failed", f"not logged: {', '.join(absent)} (harness)", "harness")
     reach = expect.get("reach")

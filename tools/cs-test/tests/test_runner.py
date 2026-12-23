@@ -462,6 +462,9 @@ def test_a_required_line_missing_from_the_logs_fails_the_run(tmp_path):
     final = runner.check_expectations({"expect": {"log": ["VERIFY PASS one", "VERIFY PASS two"]}}, tmp_path, {"milestones": {}}, passed)
     assert final.outcome == "failed"
     assert "not logged: VERIFY PASS two" in final.reason and "VERIFY PASS one" not in final.reason
+    (tmp_path / "skse").mkdir()
+    (tmp_path / "skse" / "SomeMod.log").write_text("VERIFY PASS two\n")
+    assert runner.check_expectations({"expect": {"log": ["VERIFY PASS one", "VERIFY PASS two"]}}, tmp_path, {"milestones": {}}, passed) == passed
 
 
 class TwoGames(FakeGame):
