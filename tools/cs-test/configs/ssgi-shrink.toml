@@ -1,0 +1,79 @@
+# Screen Space GI without its blur, so it copies its frame counts, while DLSS's quality changes the render size: 1920x1080 at
+# quality 0, then smaller at 1, 3 and 4, and back up. Its passes must never record a copy larger than the new textures: D3D12
+# refuses such a command list at Close and the game stops ("Owned command list close failed before submission").
+# Compose it with a native mode: native-d3d12+ssgi-shrink, native-vulkan+ssgi-shrink. Native Vulkan shows it only as a validation
+# message (--set org.validation=true).
+extends = ["base"]
+
+[run]
+timeout_s = 200
+
+[features]
+ScreenSpaceGI = true
+
+[saved_settings."Screen Space GI"]
+Enabled = true
+EnableGI = true
+EnableBlur = false
+EnableTemporalDenoiser = false
+ResolutionMode = 0
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "upscale"
+arg = "dlss"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=0"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "setting"
+await = "adopted"
+arg = "Upscaling.qualityMode=1"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "setting"
+await = "adopted"
+arg = "Upscaling.qualityMode=3"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "setting"
+await = "adopted"
+arg = "Upscaling.qualityMode=0"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "setting"
+await = "adopted"
+arg = "Upscaling.qualityMode=4"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+await = "adopted"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["end"]
+no_log = ["frame tap error", "could not be built", "could not be made", "Close failed"]
+
+[expect.graph_frames]
+min = { "cs.ssgi" = 200 }
