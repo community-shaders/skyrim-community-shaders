@@ -746,7 +746,7 @@ void LightLimitFix::UpdateLights()
 							float radius = light.radius;
 							if (bsLight->pointLight && light.lightFlags.any(LightFlags::InverseSquare))
 								radius = CalculateRadius(4.0f * runtimeData->fade * restScale, bsLight->IsShadowLight(), runtimeData->cutoffOverride, runtimeData->size);
-							if (radius < CONTACT_MAX_LIGHT_RADIUS) {
+							if (radius < CONTACT_MAX_LIGHT_RADIUS && lightsData.size() < MAX_LIGHTS) {
 								light.lightFlags.set(LightFlags::ContactShadow);
 								// At a shallow angle the jitter of a flickering light would sweep its shadows across the surface.
 								const RE::NiPoint3 position = GetFlickerRestPosition(niLight, GetFlickerAmplitude(niLight)).value_or(niLight->world.translate) - eyePositionCached;

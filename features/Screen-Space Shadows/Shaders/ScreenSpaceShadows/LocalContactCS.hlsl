@@ -184,30 +184,29 @@ float GetWeight(uint i, float3 position, float3 normal, out float falloff)
 		bool inRange = false;
 		float total = 0.0;
 		float falloff = 0.0;
-		uint reaching[16];  // Lights that reach the texel; any beyond 16 go untraced
-		float weights[16];
-		uint count = 0;
-		[unroll] for (uint word = 0; word < 2; word++)
+		uint word;
+		[unroll] for (word = 0; word < 2; word++)
 		{
-			[loop] for (uint bits = TileLights[word]; bits && count < 16; bits &= bits - 1)
+			[loop] for (uint bits = TileLights[word]; bits; bits &= bits - 1)
 			{
-				uint i = word * 32 + firstbitlow(bits);
-				float weight = GetWeight(i, position, normal, falloff);
+				total += GetWeight(word * 32 + firstbitlow(bits), position, normal, falloff);
 				inRange = inRange || falloff > 0.0;
-				if (weight > 0.0) {
-					reaching[count] = i;
-					weights[count++] = weight;
-					total += weight;
-				}
 			}
 		}
 		[branch] if (total > 0.0)
 		{
 			float pick = (((pattern * 11u + 5u) & 15u) + 0.5) / 16.0 * total;
-			uint slot = 0;
-			[loop] while (slot < count - 1 && pick >= weights[slot])
-				pick -= weights[slot++];
-			uint picked = reaching[slot];
+			uint picked = 0;
+			[unroll] for (word = 0; word < 2; word++)
+			{
+				[loop] for (uint bits = TileLights[word]; bits && pick >= 0.0; bits &= bits - 1)
+				{
+					uint i = word * 32 + firstbitlow(bits);
+					float weight = GetWeight(i, position, normal, falloff);
+					picked = weight > 0.0 ? i : picked;
+					pick -= weight;
+				}
+			}
 			ContactLight light = Lights[picked];
 			float3 toLight = light.Position - position;
 			falloff = saturate(1.0 - dot(toLight, toLight) * light.InvRange * light.InvRange);

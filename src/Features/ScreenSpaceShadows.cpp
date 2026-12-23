@@ -131,8 +131,11 @@ void ScreenSpaceShadows::GatherContactLights(LocalContactCB& a_data)
 		cutoff = candidates[MAX_CONTACT_LIGHTS].distance;
 		candidates.resize(MAX_CONTACT_LIGHTS);
 	}
-	// Rays are dealt out in list order, and the engine reorders its lights. A world axis gives an order that stays put.
-	std::ranges::sort(candidates, {}, [](const Candidate& candidate) { return candidate.light->position.x; });
+	// Rays are dealt out in list order, and the engine reorders its lights. Their positions give an order that stays put.
+	std::ranges::sort(candidates, {}, [](const Candidate& candidate) {
+		const auto& position = candidate.light->position;
+		return std::tuple(position.x, position.y, position.z);
+	});
 	for (const auto& [light, distance] : candidates) {
 		const float range = kRange * light->radius;
 		const RE::NiPoint3 position = llf.eyePositionCached + RE::NiPoint3(light->position.x, light->position.y, light->position.z);
