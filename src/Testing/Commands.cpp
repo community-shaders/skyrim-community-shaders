@@ -1085,6 +1085,23 @@ namespace Testing
 				});
 				return true;
 			});
+			// "sky-mode": interior|dome|full, the sky's mode (RE::Sky::Mode), which the engine sets by the cell. "full" in an interior draws
+			// CS's outdoor reflection faces there, in play, with no load.
+			RegisterCommand("sky-mode", [](const std::string& a_arg, std::string& a_error) {
+				using Mode = RE::Sky::Mode;
+				const auto mode = a_arg == "interior" ? Mode::kInterior : a_arg == "dome" ? Mode::kSkyDomeOnly : a_arg == "full" ? Mode::kFull : Mode::kNone;
+				if (mode == Mode::kNone) {
+					a_error = "sky-mode takes interior, dome or full";
+					return false;
+				}
+				AddTask([mode] {
+					if (auto* sky = RE::Sky::GetSingleton()) {
+						logger::info("[TEST] sky mode {} -> {}", static_cast<int>(sky->mode.get()), static_cast<int>(mode));
+						sky->mode = mode;
+					}
+				});
+				return true;
+			});
 			// "campin": 1|0, every render frame drawn from the camera the first pinned frame drew (Snapshot::FrameCamera::Pin), whatever
 			// the game camera does. Graph modes only: a frame that still changes while the game camera moves reads the game's camera.
 			RegisterCommand("campin", [](const std::string& a_arg, std::string& a_error) {

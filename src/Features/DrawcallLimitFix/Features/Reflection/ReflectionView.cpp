@@ -99,11 +99,17 @@ namespace DCLF::Features::Reflection
 			return;
 		auto& reflection = FrameState();
 		// The faces' targets are known before any face is drawn, so the reflection phase is the set's from the start.
-		if (state->targets.colour == DXGI_FORMAT_UNKNOWN)
+		if (state->targets.colour == DXGI_FORMAT_UNKNOWN || !reflection.cube)
 			if (auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer))
 				if (auto* face = REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].cubeSideRTV[0])) {
-					draws.SetViewTargets(gView, { TargetOf(face).format, DXGI_FORMAT_D24_UNORM_S8_UINT });
-					draws.PostViewInputs();
+					auto target = TargetOf(face);
+					if (state->targets.colour == DXGI_FORMAT_UNKNOWN) {
+						draws.SetViewTargets(gView, { target.format, DXGI_FORMAT_D24_UNORM_S8_UINT });
+						draws.PostViewInputs();
+					}
+					reflection.cube = std::move(target.texture);
+					reflection.width = target.width;
+					reflection.height = target.height;
 				}
 		const bool on = state->targets.colour != DXGI_FORMAT_UNKNOWN && Extensions::ViewRegistered(gView);
 		auto& drawPipelines = DrawPipelines::Get();
@@ -135,8 +141,10 @@ namespace DCLF::Features::Reflection
 		reflection.lodSlots = pipelines.slots;
 		reflection.programsReady = pipelines.programs;
 		reflection.pipelinesReady = pipelines.ready;
-		if (on)
-			draws.SetUpView(gView);
+		// The cube is imported here, not at the first face: a face is drawn only in a view whose target its graph has, and the session's
+		// first face can come in play, with no load to hold it back, when the game started in an interior that draws none.
+		if (on && draws.SetUpView(gView))
+			draws.ImportViewTarget(gView, reflection.cube.get());
 		draws.DecideViewFaces(gView);
 	}
 
