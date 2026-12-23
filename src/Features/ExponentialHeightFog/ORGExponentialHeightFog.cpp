@@ -53,6 +53,7 @@ std::uint32_t ORGExponentialHeightFog::Debug()
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
+#include "RenderGraph/Frame/TemporalHistory.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/ProgramService.h"
@@ -753,8 +754,8 @@ struct ORGExponentialHeightFog::Impl
 	std::shared_ptr<const FogState> state;
 	// Written at Prepass and latched by the commit.
 	std::optional<LatchData> pending;
-	bool hasScatteringHistory = false, hasDepthHistory = false, hasScatteringHistoryFar = false, hasDepthHistoryFar = false;
-	std::uint64_t lastFrame = UINT64_MAX;  // the render frame (FrameClock) of the last run
+	RenderGraph::Frame::TemporalHistory nearHistory, farHistory;
+	bool hasDepthHistory = false, hasDepthHistoryFar = false;
 	bool ranLastFrame = false;
 	bool reportedConstants = false;  // the first graph frame's constants are logged once
 	const FogState* reportedUnbound = nullptr;  // the last state Commit turned flags off for, logged once each
@@ -994,11 +995,17 @@ struct ORGExponentialHeightFog::Impl
 		// had written: recycled memory, kept by the temporal blend (huge but finite values that overflow the half-float volume).
 		const auto& observedShape = a_state.shape.observed;
 		const bool temporal = observedShape.temporal;
-		hasScatteringHistory = temporal;
+		const bool temporalFar = temporal && observedShape.farEnabled;
+		const auto note = [](RenderGraph::Frame::TemporalHistory& a_history, bool a_copied) {
+			if (a_copied)
+				a_history.Written();
+			else
+				a_history.Clear();
+		};
+		note(nearHistory, temporal);
+		note(farHistory, temporalFar);
 		hasDepthHistory = temporal && static_cast<bool>(observedShape.inputs[kDepth]);
-		hasScatteringHistoryFar = temporal && observedShape.farEnabled;
-		hasDepthHistoryFar = hasScatteringHistoryFar && static_cast<bool>(observedShape.inputs[kDepth]);
-		lastFrame = RenderGraph::FrameClock::BeginFrame();
+		hasDepthHistoryFar = temporalFar && static_cast<bool>(observedShape.inputs[kDepth]);
 	}
 
 	/** @brief Mode 9's clears of each volume's histories and the textures copied into them, to zero, every run. Nothing gates them. */
@@ -1226,13 +1233,11 @@ bool ORGExponentialHeightFog::Prepass()
 	inputs.ibl = bound[kEnvIBL] && bound[kSkyIBL] && !globals::features::ibl.IsDisabledForCurrentScene();
 	inputs.skylighting = static_cast<bool>(bound[kProbes]);
 
-	// As the D3D11 Prepass keeps it. A history no run wrote yet holds none.
-	const auto frame = RenderGraph::FrameClock::BeginFrame();
-	const bool consecutive = impl->lastFrame != UINT64_MAX && frame == impl->lastFrame + 1u;
+	// A version no run wrote yet holds no history.
 	const bool temporal = impl->state->shape.observed.temporal;
 	inputs.temporal = temporal;
-	inputs.historyValid = temporal && impl->hasScatteringHistory && consecutive && impl->textures->nearVolume.HistoryWritten();
-	inputs.historyValidFar = temporal && impl->hasScatteringHistoryFar && consecutive && impl->textures->farVolume.HistoryWritten();
+	inputs.historyValid = temporal && impl->nearHistory.Valid() && impl->textures->nearVolume.HistoryWritten();
+	inputs.historyValidFar = temporal && impl->farHistory.Valid() && impl->textures->farVolume.HistoryWritten();
 	inputs.depthHistory = impl->hasDepthHistory && impl->textures->nearVolume.HistoryWritten();
 	inputs.depthHistoryFar = impl->hasDepthHistoryFar && impl->textures->farVolume.HistoryWritten();
 	data.fog = fog.BuildConstants(inputs, farEnabled);

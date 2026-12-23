@@ -655,6 +655,11 @@ public:
 	* or the game's TAA reset (ImageSpace::TaaResetDue, native).
 	*/
 	bool ShouldResetHistory() const;
+	/**
+	* @brief The render frames that reset temporal histories so far, this one included. A history written at another count is from before a
+	* break, also when its producer did not run in the break's frame (RenderGraph::Frame::TemporalHistory). Render owner.
+	*/
+	std::uint32_t HistoryBreaks();
 
 	uint frameCount = 0;
 	// Frozen for all views/passes in a frame, including reflection rendering.
@@ -805,6 +810,8 @@ private:
 	bool postProcessingFallback = false;
 	inline static SharedDataCB sharedData{};
 	uint historyResetFrame = UINT_MAX;
+	uint historyBreakFrame = UINT_MAX;  // the frame historyBreaks last counted
+	std::uint32_t historyBreaks = 0;
 	winrt::com_ptr<ID3DUserDefinedAnnotation> pPerf;
 	std::mutex statsMutex;
 };

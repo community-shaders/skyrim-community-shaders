@@ -1002,7 +1002,7 @@ namespace RenderGraph::Engine::Skeleton
 			case ColourTarget::kNORMAL_TAAMASK_SSRMASK:
 			case ColourTarget::kNORMAL_TAAMASK_SSRMASK_SWAP:
 				return Host::Prepass;
-			// The water blend (SE 100304, AE 107285) clears the three water targets together.
+			// The water blend clears its histories before it draws. The engine's (SE 100304, AE 107285) clears the three water targets together.
 			case ColourTarget::kWATER_1:
 			case ColourTarget::kWATER_2:
 			case ColourTarget::kRAW_WATER:

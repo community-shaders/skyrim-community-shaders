@@ -116,6 +116,7 @@ namespace Snapshot
 		float delta = 0.0f;                   // wall-clock seconds since the previous adoption point
 		bool repeat = false;                  // this render frame adopted nothing new: it renders the previous frame's snapshot again
 		std::uint32_t rendersOfSnapshot = 0;  // how many render frames have adopted Current(), this one included
+		std::uint64_t adoptions = 0;          // render frames that adopted a new snapshot so far: the clock of work done once per game update
 	};
 
 	/** @brief The render frame's identity. Render owner. */

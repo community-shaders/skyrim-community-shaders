@@ -364,6 +364,7 @@ struct ORGSkylighting::Impl
 			resources->latch->WriteValue(RenderGraph::RunGate::Current(), 0, *state->pending);
 			resources->gate->OpenDispatch(kUpdateEntry, resources->groups[0], resources->groups[1], resources->groups[2]);
 			state->pending.reset();
+			globals::features::skylighting.NoteProbesUpdated();
 		};
 		logger::info("[ORG] Skylighting: a client for the next revision (occlusion {}, shadow cascades {}, ESRAM shadows {})", a_imports.occlusion.Id(),
 			a_imports.shadowCascades.Id(), a_imports.esramShadows.Id());

@@ -50,6 +50,7 @@ namespace CameraLatency::LateLook
 		{
 			InputTap::TapCounts applied{};  // the tap's consumed counts at the last Apply: those are turned or left to the game
 			bool lastApplyTurned = false;   // the last Apply turned the camera (else it left look input to the game)
+			bool yawUnlocked = false;       // Apply keeps third person's free rotation on for the setting (not for True Directional Movement)
 			// The turn Apply made since the last capture (radians): the capture's split leaves it out of the game-driven turn.
 			double appliedYaw = 0.0, appliedElevation = 0.0;
 			// The game-driven turn's run (LookCamera::gameTurn): the last capture's values while the camera followed look input.
@@ -442,6 +443,26 @@ namespace CameraLatency::LateLook
 		}
 
 		/**
+		* @brief Gives third person's free rotation back to the game once the yaw unlock ends: off, with the camera's direction kept by turning
+		* its target there, as look input turns both again. The game turns it on itself where it wants it. Game thread.
+		*/
+		void ReleaseYaw(const LookTarget& a_target)
+		{
+			auto* camera = CS_ENGINE_READ(Camera, CapturePoint, RE::PlayerCamera::GetSingleton());
+			auto* third = camera ? static_cast<RE::ThirdPersonState*>(camera->GetRuntimeData().cameraStates[RE::CameraStates::kThirdPerson].get()) : nullptr;
+			if (!third || !third->freeRotationEnabled)
+				return;
+			if (a_target.third == third && a_target.actor) {
+				auto* actor = a_target.actor.get();
+				actor->SetHeading(actor->data.angle.z + third->freeRotation.x);
+				actor->SetLooking(actor->data.angle.x - third->freeRotation.y);
+			}
+			third->freeRotation.x = 0.0f;
+			third->freeRotation.y = 0.0f;
+			third->freeRotationEnabled = false;
+		}
+
+		/**
 		* @brief Splits the capture's turn into CS's look application and the game's: the game's is the change Apply did not make since
 		* the previous capture, for heading and elevation alike. Game thread.
 		*/
@@ -714,7 +735,13 @@ namespace CameraLatency::LateLook
 		LookTarget target;
 		row.why = GameReasons(target);
 		row.cameraState = target.cameraState;
-		if (!globals::features::cameraLatencyFix.settings.LateLook.Adopted() || row.why) {
+		const bool lateLook = globals::features::cameraLatencyFix.settings.LateLook.Adopted();
+		// After the menu that changed the setting closed, when the camera is the game's to turn again.
+		if (game.yawUnlocked && !row.why && !(lateLook && YawUnlocked())) {
+			game.yawUnlocked = false;
+			ReleaseYaw(target);
+		}
+		if (!lateLook || row.why) {
 			// The game applies its look vector itself, as it always did.
 			game.leftToGame.fetch_add(1, std::memory_order_relaxed);
 			Record(row);
@@ -725,8 +752,11 @@ namespace CameraLatency::LateLook
 		auto* third = target.third;
 		const bool mounted = target.Mounted();
 		// The horse camera keeps its own yaw offset (HandleLookInput below), so the unlock has nothing to free there.
-		if (third && !mounted && YawUnlocked())
+		if (third && !mounted && YawUnlocked()) {
 			third->freeRotationEnabled = true;
+			// True Directional Movement keeps it on by itself, so then it is not CS's to turn off.
+			game.yawUnlocked = !TrueDirectionalMovementLoaded();
+		}
 		auto gains = ReadGains();
 		gains.mounted = mounted;
 		{

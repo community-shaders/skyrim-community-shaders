@@ -117,12 +117,13 @@ void VolumetricLighting::LoadSettings(json& o_json)
 	settings = o_json;
 	settings.ExteriorQuality = std::clamp(settings.ExteriorQuality.Get(), 0, static_cast<int32_t>(Quality::Count) - 1);
 	settings.InteriorQuality = std::clamp(settings.InteriorQuality.Get(), 0, static_cast<int32_t>(Quality::Count) - 1);
-	// Custom sizes are stored in texels; the sliders only offer whole 32/32/10 texel steps
+	// Custom sizes are stored in texels, in whole 32/32/10 texel steps as the sliders offer them: the volume's passes run in groups of
+	// 32x32, so other sizes would leave texels unwritten
 	for (auto* setting : { &settings.ExteriorCustomSize, &settings.InteriorCustomSize }) {
 		auto size = setting->Get();
-		size.Width = std::clamp(size.Width, 32, 640);
-		size.Height = std::clamp(size.Height, 32, 640);
-		size.Depth = std::clamp(size.Depth, 10, 640);
+		size.Width = std::clamp(size.Width, 32, 640) / 32 * 32;
+		size.Height = std::clamp(size.Height, 32, 640) / 32 * 32;
+		size.Depth = std::clamp(size.Depth, 10, 640) / 10 * 10;
 		*setting = size;
 	}
 }

@@ -336,8 +336,6 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 	if (globals::state->isMapMenuOpen)
 		return Skylighting::SkylightingCB{};
 
-	static float3 prevCellID = { 0, 0, 0 };
-
 	auto eyePosNI = Util::GetEyePosition();
 	auto eyePos = float3{ eyePosNI.x, eyePosNI.y, eyePosNI.z };
 
@@ -356,8 +354,13 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 	cellID = float3{ round(cellID.x), round(cellID.y), round(cellID.z) };
 	auto cellOrigin = cellID * cellSize;
 	probeGridBottomZ = ProbeGridBottomZ(eyePos.z);
-	float3 cellIDDiff = prevCellID - cellID;
-	prevCellID = cellID;
+	gridCell = cellID;
+	// Probes that came into the grid since the last update hold another place's data. The margin marks them as invalid by how far the
+	// grid moved, which works only below the grid's size: after a longer jump no probe is valid, as a margin of the whole grid says.
+	const float3 moved = updatedGridCell - cellID;
+	const std::array<int, 3> dims{ static_cast<int>(probeArrayDims[0]), static_cast<int>(probeArrayDims[1]), static_cast<int>(probeArrayDims[2]) };
+	const bool left = std::abs(moved.x) >= dims[0] || std::abs(moved.y) >= dims[1] || std::abs(moved.z) >= dims[2];
+	const std::array<int, 3> margin = left ? dims : std::array<int, 3>{ static_cast<int>(moved.x), static_cast<int>(moved.y), static_cast<int>(moved.z) };
 
 	return {
 		.OcclusionViewProj = OcclusionTransform,
@@ -368,7 +371,7 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 			((int)cellID.x - probeArrayDims[0] / 2) % probeArrayDims[0],
 			((int)cellID.y - probeArrayDims[1] / 2) % probeArrayDims[1],
 			((int)cellID.z - probeArrayDims[2] / 2) % probeArrayDims[2] },
-		.ValidMargin = { (int)cellIDDiff.x, (int)cellIDDiff.y, (int)cellIDDiff.z },
+		.ValidMargin = { margin[0], margin[1], margin[2] },
 		.ZenithOffset = eyePos - zenithEyePos,
 		// False once Skylighting is switched off live: its capture is no longer bound for the shaders that read it
 		.ZenithValid = loaded && zenithValid,
@@ -439,6 +442,7 @@ void Skylighting::Prepass()
 			globals::profiler->BeginPass("Skylighting::ProbeUpdate");
 			context->Dispatch((probeArrayDims[0] + 7u) >> 3, (probeArrayDims[1] + 7u) >> 3, probeArrayDims[2]);
 			globals::profiler->EndPass();
+			NoteProbesUpdated();
 		}
 
 		// Reset

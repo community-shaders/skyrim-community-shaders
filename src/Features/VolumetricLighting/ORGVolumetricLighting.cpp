@@ -28,6 +28,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
+#include "RenderGraph/Frame/TemporalHistory.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/ProgramService.h"
@@ -578,6 +579,7 @@ struct ORGVolumetricLighting::Impl
 	RenderGraph::Frame::Observed<VLInputs> observed{ "VolumetricLighting.Inputs" };
 	VLPending pending;
 	std::optional<VLRun> run;
+	RenderGraph::Frame::TemporalHistory history;  // the last run's blurred result, which the next apply blends with
 	bool inRender = false;
 	bool noiseDone = false;
 	bool announced = false;
@@ -988,7 +990,9 @@ struct ORGVolumetricLighting::Impl
 		data.noise = { static_cast<float>(noiseSize.width), static_cast<float>(noiseSize.height), static_cast<float>(noiseSize.depth), 0.0f };
 		data.raymarch = { static_cast<float>(size.width), static_cast<float>(size.height), static_cast<float>(size.depth), 0.0f };
 		data.blur = BlurArea();
-		data.applyIntensityTemporal = { pending.intensity, pending.temporal, 0.0f, 0.0f };
+		// The apply blends with the last render's result at the last render's camera, so only a run without a gap or a cut has a history.
+		const RenderGraph::Frame::TemporalHistory::Key historyKey{ static_cast<std::uint32_t>(data.blur[0]), static_cast<std::uint32_t>(data.blur[1]) };
+		data.applyIntensityTemporal = { pending.intensity, history.Valid(historyKey) ? pending.temporal : 0.0f, 0.0f, 0.0f };
 		data.applyRepartition = { pending.rangeFactor, 0.0f, 0.0f, 0.0f };
 		data.generate = pending.generateConstants;
 		// One group per row or column, each covering kBlurGroup - 2 * kBlurWindow pixels.
@@ -1004,6 +1008,8 @@ struct ORGVolumetricLighting::Impl
 			skip(fmt::format("the anchor's run did not submit (status {})", static_cast<std::uint32_t>(result.status)));
 		else if (!opened)
 			skip("the frame's graph does not hold the client yet (until the revision that registered it is adopted), or a pass was left out");
+		else
+			history.Written(historyKey);
 		clear();
 	}
 

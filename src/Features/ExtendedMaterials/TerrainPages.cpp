@@ -85,6 +85,8 @@ void TerrainPages::SeeLand(LandQuads a_land)
 {
 	g_scenes.fetch_add(1, std::memory_order_relaxed);
 	events.Push(std::move(a_land));
+	// The event holds a scene until the lane reads it, and no other work may be coming.
+	(void)lane->Notify();
 }
 
 const TerrainVT::Counters& TerrainPages::Shown()

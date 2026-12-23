@@ -24,6 +24,7 @@
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
+#include "RenderGraph/Frame/TemporalHistory.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/GraphResources.h"
@@ -201,9 +202,8 @@ struct ORGViewAtmosphereReflection::Impl
 	bool transportWritten = false;  // the sky SH holds a run's output, so it is cleared when the medium stops
 	bool reportedRun = false;       // the first run is logged once
 	std::uint64_t ranFrame = UINT64_MAX;  // the render frame (FrameClock) whose first cubemap render ran the client
-	// The last medium run, for the history rule: the frame it ran in and its flags. UINT64_MAX: no medium since the last stop.
-	std::uint64_t mediumFrame = UINT64_MAX;
-	std::array<std::uint32_t, 4> mediumFlags{};
+	// The medium runs with the reflection's faces, once a game update. Its flags are the key.
+	RenderGraph::Frame::TemporalHistory mediumHistory{ RenderGraph::Frame::HistoryClock::GameUpdate };
 
 	/** @brief The null descriptor, made once. */
 	void MakeNull()
@@ -288,14 +288,12 @@ struct ORGViewAtmosphereReflection::Impl
 		Parameters words{};
 		if (held && RunsNow(*held)) {
 			words = ViewAtmosphere::ReflectionParameters(FlagsOf(*held));
-			// As RenderReflection: the history holds only across consecutive medium runs with the same flags.
-			std::array<std::uint32_t, 4> flags{};
+			// The history holds only across consecutive updates' medium runs with the same flags.
+			RenderGraph::Frame::TemporalHistory::Key flags{};
 			std::copy_n(words.begin() + kFlagsWord, flags.size(), flags.begin());
-			const bool historyValid = mediumFrame != UINT64_MAX && mediumFrame + 1u == frame && !globals::state->ShouldResetHistory() && flags == mediumFlags;
-			const float historyWeight = historyValid ? std::clamp(globals::features::viewAtmosphere.settings.historyWeight, 0.0f, 0.99f) : 0.0f;
+			const float historyWeight = mediumHistory.Valid(flags) ? std::clamp(globals::features::viewAtmosphere.settings.historyWeight, 0.0f, 0.99f) : 0.0f;
 			words[kHistoryWord] = std::bit_cast<std::uint32_t>(historyWeight);
-			mediumFrame = frame;
-			mediumFlags = flags;
+			mediumHistory.Written(flags);
 			gate->OpenDispatch(kSkyEntry, 1, 1, 1);
 			gate->OpenDispatch(kMediumEntry, kMediumGroups[0], kMediumGroups[1], kMediumGroups[2]);
 			gate->OpenDispatch(kHistoryEntry, 1, 1, 1);
@@ -304,7 +302,7 @@ struct ORGViewAtmosphereReflection::Impl
 				logger::info("[ORG] Atmosphere and Fog: the first reflection medium runs at frame {} (flags.y {}, flags.z {}, clouds {})", RenderGraph::FrameClock::BeginFrame(),
 					words[kFlagsWord + 1], words[kFlagsWord + 2], held->clouds);
 		} else {
-			mediumFrame = UINT64_MAX;
+			mediumHistory.Clear();
 			// D3D11's CloudDiffuseTransport() is null without the medium. Zero reads as no transport.
 			if (std::exchange(transportWritten, false))
 				gate->OpenDispatch(kClearEntry, 1, 1, 1);

@@ -821,6 +821,7 @@ namespace Snapshot
 			Retire::RenderedSnapshot(std::exchange(side.current, std::move(*taken)), lastRendered);
 			side.render.repeat = false;
 			side.render.rendersOfSnapshot = 1;
+			++side.render.adoptions;
 			g_currentId.store(side.current->id, std::memory_order_release);
 			stats.adopted.fetch_add(1, std::memory_order_relaxed);
 			return;
