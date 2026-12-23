@@ -151,6 +151,16 @@ namespace SceneRenderer::Scene
 			}
 		}
 
+		/**
+		 * @brief The exterior's own portal graph. A worldspace such as the Karthspire's keeps its rooms on itself: its cells have no graph,
+		 * and the engine moves their references into those rooms as the cells attach.
+		 */
+		RE::BSPortalGraph* WorldspaceGraph(const RE::TES& a_tes)
+		{
+			const auto* world = a_tes.interiorCell ? nullptr : a_tes.GetRuntimeData2().worldSpace;
+			return world ? world->portalGraph.get() : nullptr;
+		}
+
 		/** @brief The signature inputs that cost O(1) to read, compared every frame. The rest is read only after a watched edit or a change here. */
 		std::uint64_t CategoryInputs()
 		{
@@ -169,6 +179,11 @@ namespace SceneRenderer::Scene
 			if (auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton())) {
 				hash.Mix(tes->objRoot);
 				hash.Mix(tes->interiorCell);
+				if (const auto* graph = WorldspaceGraph(*tes)) {
+					hash.Mix(graph);
+					hash.Mix(graph->rooms.size());
+					hash.Mix(graph->alwaysRenderChildren.size());
+				}
 				const auto* grid = tes->gridCells;
 				hash.Mix(grid);
 				if (grid) {
@@ -193,6 +208,22 @@ namespace SceneRenderer::Scene
 				if (a_watch && a_node)
 					a_watch->push_back(a_node);
 			};
+			auto mixGraph = [&](const RE::BSPortalGraph* a_graph) {
+				mix(a_graph);
+				if (!a_graph)
+					return;
+				hash.Mix(a_graph->rooms.size());
+				for (const auto& room : a_graph->rooms)
+					mix(room.get());
+				mix(a_graph->portalSharedNode.get());
+				watch(a_graph->portalSharedNode.get());
+				hash.Mix(a_graph->alwaysRenderChildren.size());
+				for (const auto& child : a_graph->alwaysRenderChildren) {
+					mix(child.get());
+					mix(child ? child->parent : nullptr);
+					watch(child.get());
+				}
+			};
 			auto mixCell = [&](RE::TESObjectCELL* a_cell) {
 				mix(a_cell);
 				if (!a_cell || !a_cell->IsAttached())
@@ -206,16 +237,7 @@ namespace SceneRenderer::Scene
 					watch(cell3D);
 					watch(cell3D->parent);
 				}
-				if (const auto* graph = loaded ? loaded->portalGraph.get() : nullptr) {
-					mix(graph->portalSharedNode.get());
-					watch(graph->portalSharedNode.get());
-					hash.Mix(graph->alwaysRenderChildren.size());
-					for (const auto& child : graph->alwaysRenderChildren) {
-						mix(child.get());
-						mix(child ? child->parent : nullptr);
-						watch(child.get());
-					}
-				}
+				mixGraph(loaded ? loaded->portalGraph.get() : nullptr);
 			};
 			if (auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton())) {
 				if (auto* objRoot = tes->objRoot)
@@ -231,6 +253,7 @@ namespace SceneRenderer::Scene
 				hash.Mix(rootListing);
 				MixViewRootInputs(mix);
 				mix(tes->interiorCell);
+				mixGraph(WorldspaceGraph(*tes));
 				Engine::ForEachLoadedCell(*tes, mixCell);
 			}
 			if (const auto& unheld = Extensions::RegisteredUnheldRoots(); unheld.owner)
@@ -290,6 +313,22 @@ namespace SceneRenderer::Scene
 
 			GatherUnheldRoots(a_capture);
 
+			auto addGraph = [&](RE::BSPortalGraph* a_graph) {
+				if (!a_graph)
+					return;
+				for (auto& room : a_graph->rooms) {
+					if (room)
+						current.insert(room.get());
+				}
+				if (auto* shared = a_graph->portalSharedNode.get()) {
+					current.insert(shared);
+					// Parentless references the graph draws, such as Bleak Falls Barrow's chamber pieces. Held, so a root that leaves the list can still be walked.
+					for (const auto& child : a_graph->alwaysRenderChildren) {
+						if (child && !child->parent)
+							currentRoots.try_emplace(child.get(), CategoryCapture::Root{ child, shared, child.get() });
+					}
+				}
+			};
 			auto addCell = [&](RE::TESObjectCELL* a_cell) {
 				if (!a_cell || !a_cell->IsAttached())
 					return;
@@ -304,23 +343,10 @@ namespace SceneRenderer::Scene
 							current.insert(node);
 					}
 				}
-				// The engine moves references out of the category nodes into multibounds in exteriors and portal graph rooms in interiors.
+				// The engine moves references out of the category nodes into multibounds and portal graph rooms.
 				if (auto* multiBound = loaded->multiBoundNode.get())
 					current.insert(multiBound);
-				if (auto* graph = loaded->portalGraph.get()) {
-					for (auto& room : graph->rooms) {
-						if (room)
-							current.insert(room.get());
-					}
-					if (auto* shared = graph->portalSharedNode.get()) {
-						current.insert(shared);
-						// Parentless references the graph draws, such as Bleak Falls Barrow's chamber pieces. Held, so a root that leaves the list can still be walked.
-						for (const auto& child : graph->alwaysRenderChildren) {
-							if (child && !child->parent)
-								currentRoots.try_emplace(child.get(), CategoryCapture::Root{ child, shared, child.get() });
-						}
-					}
-				}
+				addGraph(loaded->portalGraph.get());
 			};
 
 			if (auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton())) {
@@ -341,6 +367,7 @@ namespace SceneRenderer::Scene
 							}
 					ForEachGatheredRoot(rootListing, [&current](RE::NiNode* a_root) { current.insert(a_root); });
 				}
+				addGraph(WorldspaceGraph(*tes));
 				Engine::ForEachLoadedCell(*tes, addCell);
 			}
 			// The first-person skeleton (PlayerCharacter +0x8F8) has no parent. As a category node and parentless root, its equipment attaches
