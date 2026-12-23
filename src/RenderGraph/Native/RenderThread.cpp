@@ -278,6 +278,57 @@ namespace RenderGraph::Engine::Native::RenderThread
 			}
 		}
 
+		/**
+		 * @brief Other plugins' hooks on Main::DrawFrame's call of Renderer::End (SE 35556 +0x596, AE 36555 +0x601). Plugins count frames
+		 * there. Hitch Hunter spreads the actors' 3D rebuilds that way: until its count moves on, it puts each rebuild task back in the
+		 * engine's queue whenever the queue runs. Each waiting task holds a reference to its actor, and an actor's count has 10 bits: at
+		 * 1024 it wraps to 0 and the engine destroys the actor while it is in use.
+		 *
+		 * A routed update runs no DrawFrame, so the game thread runs the hook at the update's end. The hook goes on to Renderer::End,
+		 * which returns at once there: the render half runs the frame's End, and RunPresentHooks the hooks inside it.
+		 */
+		namespace EndCallHook
+		{
+			thread_local bool t_running = false;
+
+			struct EngineEnd
+			{
+				static void thunk(RE::BSGraphics::Renderer* a_renderer)
+				{
+					if (!t_running)
+						func(a_renderer);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+
+			void Run()
+			{
+				static const auto site = REL::RelocationID(35556, 36555).address() + REL::Relocate(0x596, 0x601);
+				static const auto end = REL::RelocationID(75461, 77246).address();
+				const auto target = Util::VersionedRelocation::GetCallTarget(site);
+				if (!target || target == end)
+					return;
+				ZoneScopedN("CS.Native.EndCallHook");
+				static std::once_flag s_first;
+				std::call_once(s_first, [&] {
+					logger::info(
+						"[ORG native] Main::DrawFrame's call of Renderer::End is hooked by {}; the hook runs on the game thread at each routed "
+						"update's end",
+						PresentHooks::Owner(target));
+				});
+				t_running = true;
+				reinterpret_cast<decltype(&EngineEnd::thunk)>(target)(RE::BSGraphics::Renderer::GetSingleton());  // engine-read: the hooked call's own argument, on the game thread
+				t_running = false;
+			}
+
+			void Install()
+			{
+				stl::detour_thunk<EngineEnd>(REL::RelocationID(75461, 77246));
+				if (!EngineEnd::func.address())
+					RenderGraph::Fatal("native render thread", "Renderer::End could not be hooked, so other plugins' hooks on its call would present");
+			}
+		}
+
 		/** @brief The render thread's frame-rate waits inside End, moved to before its next frame (EndWaitMover). Render thread. */
 		namespace EndWait
 		{
@@ -821,6 +872,12 @@ namespace RenderGraph::Engine::Native::RenderThread
 		if (!DrawFrame::func.address())
 			RenderGraph::Fatal("native render thread", "Main::DrawFrame could not be hooked, so its frames could not park the render thread");
 		PresentHooks::Install();
+		EndCallHook::Install();
+	}
+
+	void RunEndCallHook()
+	{
+		EndCallHook::Run();
 	}
 
 	void RunPresentHooks()

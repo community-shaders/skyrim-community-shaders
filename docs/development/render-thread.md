@@ -184,7 +184,9 @@ Game thread, inside Main::Update's call of Main::DrawFrame (`MainUpdate_DrawFram
    save screenshot request, the scene graph's upkeep.
 5. **Seal** (`SideEffects::AtSeal`, `CopyGroup::Seal`): the stage events 5-9 that release the engine's later jobs, the fade step,
    the frame counter.
-6. **Other plugins' present hooks** (`RunPresentHooks`), on this thread, where Main::DrawFrame would have run them.
+6. **Other plugins' present hooks**, on this thread, where Main::DrawFrame would have run them: those inside Renderer::End
+   (`RunPresentHooks`) and the one on DrawFrame's call of End (`RunEndCallHook`). Plugins count frames there, so a skipped hook can
+   stop work they spread over frames.
 7. **Publish** the snapshot with its payload. `OnPublished` starts or wakes the render thread. A snapshot that was never adopted
    is superseded: its events merge into the new one and its ticket's scene fragment is handed on (`Superseded`,
    `TicketSuperseded`).

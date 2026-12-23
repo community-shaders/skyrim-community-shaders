@@ -617,6 +617,7 @@ namespace Snapshot
 					Routed::Park(Routed::ParkReason::Interface);
 				else if (!renderHere)
 					Routed::RunPresentHooks();  // other plugins' hooks at End's timer call, on this thread where DrawFrame's End runs them
+				Routed::RunEndCallHook();
 				Publish(a_fresh);
 				LogFirst(*a_fresh);
 				if (renderHere) {

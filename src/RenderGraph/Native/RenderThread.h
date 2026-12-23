@@ -76,6 +76,9 @@ namespace RenderGraph::Engine::Native::RenderThread
 	* features' own hooks, because the legacy adapters check that call site first.
 	*/
 	void InstallFrameCamera();
+	/** @brief Game thread, at every routed update's end: another plugin's hook on Main::DrawFrame's call of Renderer::End. */
+	void RunEndCallHook();
+
 	/**
 	 * @brief Game thread, at a routed update's end that the render thread renders: other plugins' hooks on Renderer::End's timer call,
 	 * which the render thread's End does not run (where Main::DrawFrame would have called End).

@@ -313,6 +313,10 @@ Reflex (2026-12-15: `1215-232416-*-reflex4`, `1215-232711-*-a-noreflex`). Native
 - A plugin's `OMGetRenderTargets` and `RSGetViewports` answer from its thread's deferred context: the overlay target and its size,
   unless it bound others. In native its other state getters answer there too. The engine's own binds may be empty in native.
 - Native always runs the engine's Renderer::End, so a plugin's hook anywhere inside it runs.
+- A hook on Main::DrawFrame's call of Renderer::End (35556 +0x596 / 36555 +0x601) runs at each routed update's end
+  (`RenderThread::RunEndCallHook`), with an End that returns at once. Hitch Hunter's frame count is there. Without it, its
+  "Spread NPC rebuilds" puts the actors' 3D tasks back in the engine's queue forever, and each holds a reference to its actor.
+  Config `actor-refs` watches the counts.
   A frame-rate limiter another plugin runs there (SSE Display Tweaks) would hold a frame that is already recorded. The render
   thread measures the time from End's entry to CS's Present hook and sleeps that long before the next frame instead
   (`EndWaitMover`; `CS_NATIVE_MOVE_END_WAIT=0` turns it off). It does not look for the limiter or read its rate.
