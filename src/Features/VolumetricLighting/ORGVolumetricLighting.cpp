@@ -581,6 +581,13 @@ struct ORGVolumetricLighting::Impl
 	VLPending pending;
 	std::optional<VLRun> run;
 	RenderGraph::Frame::TemporalHistory history;  // the last run's blurred result, which the next apply blends with
+	/** @brief What the last commit opened, until its stage is submitted. */
+	struct CommittedRun
+	{
+		bool noise = false;
+		VolumeSize size;
+	};
+	std::optional<CommittedRun> committed;
 	bool inRender = false;
 	bool noiseDone = false;
 	bool announced = false;
@@ -1017,6 +1024,7 @@ struct ORGVolumetricLighting::Impl
 	/** @brief For the registration whose build this run executes. */
 	void Commit(const VLRegistration& a_registration)
 	{
+		committed.reset();
 		if (!run)
 			return;
 		// A pass this build left out (logged at the build) leaves the frame without volumetric lighting.
@@ -1029,6 +1037,7 @@ struct ORGVolumetricLighting::Impl
 		if (run->size != a_registration.size)
 			return;
 		run->opened = true;
+		committed = CommittedRun{ .noise = run->noise, .size = run->size };
 		const auto& gate = *fixed->gate;
 		fixed->latch->WriteValue(RenderGraph::RunGate::Current(), 0, run->data);
 		const auto& size = run->size;
@@ -1048,16 +1057,17 @@ struct ORGVolumetricLighting::Impl
 	/** @brief The noise volume counts as made once a run with it is submitted. */
 	void Executed()
 	{
-		if (!run || !run->opened)
+		const auto done = std::exchange(committed, std::nullopt);
+		if (!done)
 			return;
-		if (run->noise && !noiseDone) {
+		if (done->noise && !noiseDone) {
 			noiseDone = true;
 			// The fill is its only write. From now on ORG may move the volume (ReadOnly).
 			::RenderGraph::Relocation::Seal(fixed->noiseVolume->Graph());
 			logger::info("{}: the noise volume ({}x{}x{}) is made on the graph", kLogPrefix, fixed->noiseSize.width, fixed->noiseSize.height, fixed->noiseSize.depth);
 		}
 		if (!std::exchange(announced, true))
-			logger::info("{}: the first frame's volumetric lighting ran on the graph ({}x{}x{} volume)", kLogPrefix, run->size.width, run->size.height, run->size.depth);
+			logger::info("{}: the first frame's volumetric lighting ran on the graph ({}x{}x{} volume)", kLogPrefix, done->size.width, done->size.height, done->size.depth);
 	}
 
 	// ---- Native ----

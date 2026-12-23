@@ -534,8 +534,16 @@ namespace Snapshot::FrameCamera
 			render.jitter = a_jitter;
 			render.pastUpscale = false;
 			render.wrote = WriteMain(render.drawn, a_jitter, a_ratios, render.last, render.haveLast, render.main);
-			if (render.wrote)
+			if (render.wrote) {
 				WriteMain(render.drawn, {}, a_ratios, render.last, render.haveLast, render.post);
+				return;
+			}
+			// No camera (before the first world): the blocks keep their camera rows, and the rest is valid for a full-size frame, so a
+			// shader that scales by the ratios divides by 1 and not by the zeros of a block never written.
+			for (auto* block : { &render.main, &render.post }) {
+				WriteRatios({}, Core().drClampOffset, reinterpret_cast<float*>(&block->data));
+				block->data.FrameParams = float4{ Core().inverseGamma, 1.0f, 0.0f, 0.0f };
+			}
 		}
 
 		/**

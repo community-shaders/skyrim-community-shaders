@@ -1811,6 +1811,16 @@
 			"description": "0 (lab only): no device-generated commands; native Vulkan leaves VK_EXT_device_generated_commands off and DCLF draws colour with plain indirect draws, so the validation layer's GPU-assisted validation can run"
 		},
 		{
+			"name": "CS_ORG_DROP_COMMIT_TEST",
+			"key": "",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "org",
+			"description": "<n>: development builds: every nth commit of a CS stage is dropped, to test that work which must happen once is done in a later frame. Use a prime, so that every stage has its turn"
+		},
+		{
 			"name": "CS_ORG_ENGINE_CENSUS_TAP",
 			"key": "",
 			"type": "bool",

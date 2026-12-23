@@ -107,6 +107,9 @@ namespace RenderGraph::Engine::ImageSpace
 		} else {
 			chain.inEndOfFrame = false;
 			OpenThrough();
+			const auto& frame = Frame::Driver::Current();
+			if (frame.kind == Frame::Kind::FrozenWorld && frame.capture)
+				Frame::PostChain::MenuBackground().Expect();
 			if (std::exchange(chain.captureFrame, false))
 				OpenCapture();
 		}
@@ -238,7 +241,11 @@ namespace RenderGraph::Engine::ImageSpace
 	bool SaveScreenshotDue()
 	{
 		const auto* block = NativePost::NativeBlock();
-		return block && block->saveShots != NativePost::g_saveShotsDone.load(std::memory_order_relaxed);
+		if (!block)
+			return false;
+		auto& shot = NativePost::SaveShot();
+		shot.RequestUpTo(block->saveShots);
+		return shot.Due();
 	}
 
 	const WorldSettings* SnapshotWorld()

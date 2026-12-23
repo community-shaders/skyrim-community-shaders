@@ -40,13 +40,20 @@ namespace RenderGraph::Frame::Revision
 
 	namespace
 	{
-		std::string Percentiles(std::vector<std::uint64_t> a_values)
+		std::string Percentiles(const ValueCounts& a_values)
 		{
-			if (a_values.empty())
+			if (!a_values.total)
 				return "none";
-			std::ranges::sort(a_values);
-			const auto at = [&](double a_fraction) { return a_values[static_cast<std::size_t>(a_fraction * static_cast<double>(a_values.size() - 1) + 0.5)]; };
-			return fmt::format("{}/{}/{}", at(0.5), at(0.95), a_values.back());
+			const auto at = [&](double a_fraction) {
+				auto rank = static_cast<std::uint64_t>(a_fraction * static_cast<double>(a_values.total - 1) + 0.5);
+				for (std::size_t value = 0; value + 1 < a_values.counts.size(); ++value) {
+					if (rank < a_values.counts[value])
+						return static_cast<std::uint64_t>(value);
+					rank -= a_values.counts[value];
+				}
+				return a_values.highest;
+			};
+			return fmt::format("{}/{}/{}", at(0.5), at(0.95), a_values.highest);
 		}
 	}
 
@@ -184,7 +191,7 @@ namespace RenderGraph::Frame::Revision
 		auto& coordinator = GetCoordinator();
 		const std::lock_guard lock(coordinator.bufferMutex);
 		const auto it = coordinator.adoptedPayloads.find(a_buffer.Key());
-		return it != coordinator.adoptedPayloads.end() ? it->second : nullptr;
+		return it != coordinator.adoptedPayloads.end() && !it->second.buffer.expired() ? it->second.payload : nullptr;
 	}
 
 	AdoptionMark Mark()

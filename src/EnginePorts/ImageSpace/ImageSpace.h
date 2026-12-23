@@ -69,8 +69,8 @@ namespace RenderGraph::Engine::ImageSpace
 	bool SaoDraws(const WorldSettings& a_world);
 
 	/**
-	* @brief Whether a save's screenshot is due, that is the snapshot's save screenshot count is ahead of the last copy.
-	* False before the first snapshot. Render owner.
+	* @brief Whether a save's screenshot is due: the snapshot's save screenshot count is ahead of the last submitted copy, or the
+	* copy's target was replaced since. False before the first snapshot. Render owner.
 	*/
 	bool SaveScreenshotDue();
 

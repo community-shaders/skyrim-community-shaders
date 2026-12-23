@@ -544,8 +544,16 @@ namespace FrameAnchors
 				a_texture = RenderGraph::Engine::Tripwire::Unwrap(a_texture);
 			const auto found = state.imports.find(a_id);
 			const std::shared_ptr<EngineImport> previous = found != state.imports.end() ? found->second : nullptr;
-			if (previous && previous->texture.get() == a_texture)
+			if (previous && previous->texture.get() == a_texture) {
+				// The same texture again. This caller may ask for views the first one did not.
+				D3D11_TEXTURE2D_DESC textureDesc{};
+				a_texture->GetDesc(&textureDesc);
+				auto desc = a_describe(textureDesc);
+				desc.isCubemap = (textureDesc.MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) != 0;
+				DescribeSubresources(desc, previous->info);
+				EnsureViews(previous, desc, a_id, a_caller);
 				return Texture(a_id, previous->slot);
+			}
 
 			DxvkOrgInteropResourceInfo info{};
 			if (!runtime.DescribeResource(a_texture, info) || info.kind != DXVK_ORG_INTEROP_RESOURCE_IMAGE) {
@@ -669,6 +677,7 @@ namespace FrameAnchors
 	std::uint32_t Texture::Width() const { return WidthOf(Current().get()); }
 	std::uint32_t Texture::Height() const { return HeightOf(Current().get()); }
 	rhi::Format Texture::Format() const { return FormatOf(Current().get()); }
+	std::uint64_t Texture::Version() const { return slot ? slot->CurrentNumber() : 0; }
 
 	Texture::Size Texture::PreparedSize(const org::FramePreparationContext& a_context) const
 	{

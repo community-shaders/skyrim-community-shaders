@@ -6,6 +6,7 @@
 #include "Features/LinearLighting.h"
 #include "Features/PostProcessing/HistogramAutoExposure.h"
 #include "Globals.h"
+#include "RenderGraph/Frame/OneShot.h"
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/ShaderBindings.h"
@@ -68,15 +69,14 @@ namespace ORGPostChain
 			LatchRegion<HistogramAutoExposure::AutoExposureCB> constants;
 			LatchRegion<org::RunReadback::Stamp> stamp;
 			GateEntry resetGate;
-			bool resetOpened = false;  // the last commit opened the reset
 		};
 
 		/**
 		* @brief HistogramAutoExposure::Draw on the graph. The histogram and adaptation are history buffers owned here, for the session.
 		* They are declared buffers of a fixed size, made once at Declare, so they follow no variable and get no version. Their first
-		* frame (and the first after a shader reload) opens a gated CS_Reset, until a frame with it reached the GPU. The readback stays
-		* a per-frame, late-bound value: its passes copy every run, so a kept recording replays them, and the pre-exposure takes what
-		* arrived.
+		* frame opens a gated CS_Reset, until a frame with it was submitted. After a shader reload the adaptation starts over the same
+		* way, through the constants. The readback stays a per-frame, late-bound value: its passes copy every run, so a kept recording
+		* replays them, and the pre-exposure takes what arrived.
 		*/
 		class HistogramAutoExposureEffect final : public Effect
 		{
@@ -90,8 +90,7 @@ namespace ORGPostChain
 					history);
 				adaptation = DeclareBuffer("PostProcessing::HistogramAutoExposure::Adaptation", {}, [](const Inputs&) { return StructuredDesc(1, sizeof(float)); }, history);
 				// New buffers hold nothing yet.
-				firstFrame = true;
-				reset = true;
+				fill.Request();
 			}
 
 			const char* Update(PostProcessFeature& a_feature, std::vector<std::uint64_t>&) override
@@ -100,7 +99,7 @@ namespace ORGPostChain
 				const auto generation = a_feature.shaderGeneration.load(std::memory_order_relaxed);
 				if (generation != shaderGeneration) {
 					shaderGeneration = generation;
-					reset = true;
+					restart.Request();
 				}
 				return nullptr;
 			}
@@ -197,27 +196,27 @@ namespace ORGPostChain
 			RenderGraph::Frame::DeclaredBuffer adaptation;
 			std::shared_ptr<RunReadback> readback;  // kept across builds
 			std::uint64_t shaderGeneration = 0;
-			bool firstFrame = false;        // the buffers hold nothing yet, until a frame that reset them reached the GPU
-			bool reset = true;              // the adaptation starts over at the next commit
+			RenderGraph::Frame::OneShot fill{ "the auto exposure buffers' first fill" };
+			RenderGraph::Frame::OneShot restart{ "the auto exposure's restart" };  // the adaptation starts over
 		};
 
 		void HistogramAutoExposureRun::Commit(const CommitContext& a_commit, PostProcessFeature& a_feature)
 		{
 			auto& exposure = static_cast<HistogramAutoExposure&>(a_feature);
-			resetOpened = effect.firstFrame;
-			if (resetOpened)
+			const bool fill = effect.fill.Due(), restart = effect.restart.Due();
+			if (fill) {
 				a_commit.Open(resetGate, 1);
-			a_commit.Write(constants, exposure.Constants(effect.reset || effect.firstFrame));
-			effect.reset = false;
+				effect.fill.Take();
+			}
+			if (restart)
+				effect.restart.Take();
+			a_commit.Write(constants, exposure.Constants(fill || restart));
 			effect.readback->Commit(a_commit, stamp);
 			effect.TakeReadbacks(exposure);
 		}
 
-		// The reset ran with the frame that opened it.
 		void HistogramAutoExposureRun::Executed(PostProcessFeature&)
 		{
-			if (resetOpened)
-				effect.firstFrame = false;
 			effect.readback->Executed();
 		}
 	}

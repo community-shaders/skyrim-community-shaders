@@ -6,6 +6,7 @@
 #include "EnginePorts/Constants/EngineConstants.h"
 #include "EnginePorts/Pipeline/Descriptions.h"
 #include "RenderGraph/Frame/Declare.h"
+#include "RenderGraph/Frame/OneShot.h"
 #include "RenderGraph/Frame/ProgramSet.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameStaging.h"
@@ -369,6 +370,8 @@ namespace RenderGraph::Engine::ImageSpace
 		std::optional<LatchWords> record;
 		// False for an entry that only holds latch words another entry's pass reads. Its gate entry stays closed.
 		bool open = true;
+		// The request this draw serves. Taken as its gate entry opens, so a dropped run leaves it due.
+		Frame::OneShot* shot = nullptr;
 	};
 
 	struct EffectScope
@@ -426,7 +429,7 @@ namespace RenderGraph::Engine::ImageSpace
 		std::uint32_t frame = UINT32_MAX;
 		std::uint32_t scopeDepth = 0;
 		std::optional<EffectScope> current;
-		bool executed = false;
+		bool tapped = false;  // the anchor's run reached a part's commit
 		// The engine has made its ImageSpace manager, effects and blend states. Until then each Begin raises the shape (RaiseShape).
 		bool shapeMade = false;
 		// The compute SAO has run, so its textures stay for the session (ImageSpaceShape::saoCs).

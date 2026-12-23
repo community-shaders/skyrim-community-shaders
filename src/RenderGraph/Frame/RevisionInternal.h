@@ -262,11 +262,26 @@ namespace RenderGraph::Frame::Revision
 			bool stuckLogged = false;
 		};
 
+		/** @brief Counts of small values: exact up to the last bucket, which holds the rest. */
+		struct ValueCounts
+		{
+			std::array<std::uint32_t, 256> counts{};
+			std::uint64_t total = 0;
+			std::uint64_t highest = 0;
+
+			void Note(std::uint64_t a_value)
+			{
+				++counts[(std::min)(a_value, static_cast<std::uint64_t>(counts.size() - 1))];
+				++total;
+				highest = (std::max)(highest, a_value);
+			}
+		};
+
 		struct RevisionStats
 		{
 			std::uint64_t prepared = 0, adopted = 0, superseded = 0, askedAgain = 0, builds = 0, buffers = 0, variableRevisions = 0;
 			std::uint32_t maxMembers = 0, maxRecordings = 0, maxBuilds = 0;
-			std::vector<std::uint64_t> inputFrames;
+			ValueCounts inputFrames;
 			// Fragments: adopted alone, adopted with a revision, and dropped by FragmentDrop.
 			std::uint64_t fragmentsAlone = 0, fragmentsWithRevision = 0;
 			std::array<std::uint64_t, 4> fragmentsDropped{};
@@ -301,6 +316,13 @@ namespace RenderGraph::Frame::Revision
 			bool reported = false;       // logged as still held
 		};
 
+		/** @brief The payload of a buffer's adopted version. The weak buffer tells a destroyed one from a new one at its address. */
+		struct AdoptedPayloadEntry
+		{
+			std::weak_ptr<org::VersionedBuffer> buffer;
+			std::shared_ptr<const void> payload;
+		};
+
 		std::array<std::uint8_t, kMaxSegments> MakeSegmentSources();
 
 		struct Coordinator
@@ -316,7 +338,8 @@ namespace RenderGraph::Frame::Revision
 			std::mutex textureMutex;
 			std::map<const void*, TextureRequest> textureRequests;
 			std::uint64_t textureFirstInput = 0;
-			std::map<const void*, std::shared_ptr<const void>> adoptedPayloads;
+			// Under bufferMutex. An entry goes when its buffer does (ReleaseRetired).
+			std::map<const void*, AdoptedPayloadEntry> adoptedPayloads;
 			// The fragment sources, registered before the first frame and read without a lock after.
 			std::array<std::unique_ptr<SourceState>, kMaxFragmentSources> sources;
 			std::uint32_t sourceCount = 0;

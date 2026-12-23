@@ -80,7 +80,7 @@ Not in this task: `CopyResource` at AE 107193+0x466 (0x1414d1af0, the ImageSpace
   for that view and flags, the registration is in the anchor's built graph (`FrameAnchors::RequestJoin`) and the anchor can run
   now (`FrameAnchors::CanRun`). The bind thunk (and ClearColor/ClearDepthStencil, which have no bind) flushes: each group with
   clears runs its anchor, whose commit writes each colour clear's value into the group's colour latch and opens the draws'
-  gate entries. The engine's `OMSetRenderTargets` follows. A run that did not submit (no `executed` signal) gets the engine's
+  gate entries. The engine's `OMSetRenderTargets` follows. A run that did not reach the client (no `tapped` signal) gets the engine's
   calls, in order.
 - **Why draws.** An anchor's passes are fixed and its recordings are kept, and an ORG clear cannot be switched off per run. A
   fullscreen triangle through a `RunGate` can: the clear programs (`package/Shaders/RenderGraph/EngineClear.hlsl`) write depth 1
@@ -104,7 +104,7 @@ With `CS_ORG_ENGINE_SKELETON=1` the graph is the only path for the clears and th
 `[ORG] frame anchors: graphs built at CS's setup; every registered client is in its anchors' graphs`.
 - **Deleted:** the groups' and the copy's `joined` flags and their `RequestJoin` polling. `CanRun` stays: it is false only on
   a full ring or between a resize's re-registration and the next build point.
-- **A run that did not execute** (no `executed` signal) is an error: `[ORG] engine skeleton: a run of <group> did not execute
+- **A run that did not reach the client** (no `tapped` signal) is an error: `[ORG] engine skeleton: a run of <group> did not execute
   (run status N); the engine's calls were made for it`, once per group and status. The engine's calls are still made for that
   run, in order, so the frame stays whole.
 - **Rebuild trigger:** a target of a group made again (a resize). The group registers once with new passes, and the next build

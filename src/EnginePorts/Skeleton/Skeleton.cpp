@@ -551,7 +551,7 @@ namespace RenderGraph::Engine::Skeleton
 			// Each registration's state is its key, so the frame reads the adopted textures from client.Adopted().
 			RF::DeclaredClientOf<CopyFacts> client, hostedClient, uiClient;
 			bool wanted = false;
-			bool executed = false;
+			bool tapped = false;  // the copy's run reached its commit
 			bool announced = false;
 			std::uint64_t dropped = 0;  // native mode: copies with no reader
 		};
@@ -1755,7 +1755,7 @@ namespace RenderGraph::Engine::Skeleton
 						own->OpenDispatch(0, 1);
 				};
 				client.active = [a_kind] { return CopyOf(a_kind).wanted; };
-				client.executed = [a_kind](const FrameAnchors::Point&) { CopyOf(a_kind).executed = true; };
+				client.tapped = [a_kind](const FrameAnchors::Point&) { CopyOf(a_kind).tapped = true; };
 			} else {
 				// The engine's call stages the entry, or the stage runs it every frame, so the step has no tap.
 				client.active = [] { return false; };
@@ -1875,13 +1875,13 @@ namespace RenderGraph::Engine::Skeleton
 				return true;
 			}
 			copy.wanted = true;
-			copy.executed = false;
+			copy.tapped = false;
 			auto& state = Skel();
 			state.flushing = true;
 			const auto result = FrameAnchors::Run(kCopyAnchors[index]);
 			state.flushing = false;
 			copy.wanted = false;
-			const bool done = result && copy.executed;
+			const bool done = result && copy.tapped;
 			if (done && !std::exchange(copy.announced, true))
 				logger::info("[ORG] engine skeleton: {} runs on the graph ({} anchor)", kCopyNames[index], FrameAnchors::Name(kCopyAnchors[index]));
 			if (!done)

@@ -17,6 +17,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/BoundaryCheck.h"
 #include "RenderGraph/Frame/MemoryDemand.h"
+#include "RenderGraph/Frame/OneShot.h"
 #include "RenderGraph/Frame/PostChain.h"
 #include "RenderGraph/Frame/Recipe.h"
 #include "RenderGraph/Frame/Revision.h"
@@ -62,7 +63,7 @@ namespace RenderGraph::Frame::Driver
 			Description previous{};
 			bool began = false;
 			std::array<bool, kSegments> tapped{};
-			bool captured = false;  // gIsInMenuMode2, so no more capture until no menu freezes the background
+			bool frozen = false;  // a frozen menu's background was asked for, so no more until no menu freezes the world
 			std::atomic<std::uint64_t> freezeChanges{ 0 };  // frames where the engine's own test differed from Begin's
 			std::mutex mutex;  // the log windows and kindChanges
 			std::atomic<std::uint64_t> loadStart{ 0 };     // the frame a loading screen started in plus one, 0 for none
@@ -156,8 +157,9 @@ namespace RenderGraph::Frame::Driver
 		}
 
 		/**
-		 * @brief The kind of the frame Begin starts: the adopted snapshot's. A frozen menu draws the world behind it once, at its first
-		 * frame with the world loaded, until a main-thread frame no menu freezes.
+		 * @brief The kind of the frame Begin starts: the adopted snapshot's. A frozen menu draws the world behind it once (the
+		 * PostChain::MenuBackground request), at its first frame with the world loaded. It draws it again when that frame's copy was
+		 * not submitted, or when the copy's target is replaced while the menu is open.
 		 */
 		Kind DecideKind(State& a_state, bool& a_capture)
 		{
@@ -176,13 +178,24 @@ namespace RenderGraph::Frame::Driver
 			t_freezes = snapshot->menus.freezesBackground;
 			t_freezesFrame = FrameClock::BeginFrame();
 			if (snapshot->kind != Snapshot::FrameKind::MenuOverWorld) {
-				a_state.captured = false;
+				a_state.frozen = false;
 				return snapshot->kind == Snapshot::FrameKind::World ? Kind::World : Kind::MainMenu;
 			}
-			if (!a_state.captured && snapshot->worldLoaded) {
-				a_capture = true;
-				a_state.captured = true;
+			const bool opened = !std::exchange(a_state.frozen, true);
+			if (!Engine::GraphMode()) {
+				// The engine draws and keeps the background itself, once.
+				a_capture = opened && snapshot->worldLoaded;
+				a_state.frozen = !opened || snapshot->worldLoaded;
+				return Kind::FrozenWorld;
 			}
+			auto& background = PostChain::MenuBackground();
+			if (opened)
+				background.Request();
+			a_capture = snapshot->worldLoaded && background.Due();
+			// Main::DrawFrame draws the world behind the menu only while gIsInMenuMode2 is clear, and sets it when it has. A frame of
+			// this kind is drawn by the game thread inside Main::DrawFrame, before that test.
+			if (a_capture)
+				*reinterpret_cast<bool*>(REL::RelocationID(516934, 403436).address()) = false;
 			return Kind::FrozenWorld;
 		}
 	}
@@ -402,6 +415,8 @@ namespace RenderGraph::Frame::Driver
 			ZoneScopedN("CS.Frame.Begin.IssueAdoptionRequests");
 			Builds::IssueAdoptionRequests();
 		}
+		// Before the adoption, so a request whose output is replaced now is not reported for the last frame.
+		OneShot::CheckExpected();
 		// The newest prepared frame revision switches in whole, before anything reads what it changes.
 		Revision::AdoptLatest();
 		// After the adoption, so the values it adopted are the ones compared.
@@ -553,6 +568,8 @@ namespace RenderGraph::Frame::Driver
 			return "undeclared access";
 		case TapError::D3D11Path:
 			return "D3D11 path in a graph mode";
+		case TapError::Untaken:
+			return "one-time work not taken";
 		default:
 			return "?";
 		}
@@ -619,6 +636,8 @@ namespace RenderGraph::Frame::Driver
 			return "CS gave a shader a raw index or ref of a resource no pass declared, so the graph does not order it";
 		case TapError::D3D11Path:
 			return "a client the graph runs reached its D3D11 path, which graph mode never takes";
+		case TapError::Untaken:
+			return "work that must happen once was due, and the frame had no pass that took it";
 		default:
 			return "the frame did not match its schedule";
 		}

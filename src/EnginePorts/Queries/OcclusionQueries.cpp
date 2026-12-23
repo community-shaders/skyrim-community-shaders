@@ -231,8 +231,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 				run.harvested = true;
 				return true;
 			}
-			// A stage's tap calls executed at its commit, before the stage submits the run, so the point Executed took names only earlier
-			// work. The run is submitted by the frame's end, so the first seal after Executed covers it: its point is the run's.
+			// The first seal after Executed covers the run, and its point is the run's.
 			if (!a_retired && !run.sealed) {
 				auto* host = RenderGraphRuntime::Get().Host();
 				if (!host || host->Seals() <= run.seals)
@@ -387,10 +386,10 @@ namespace RenderGraph::Engine::OcclusionQueries
 		if (state->runs.size() <= range)
 			state->runs.resize(static_cast<std::size_t>(range) + 1);
 		auto& run = state->runs[range];
-		// Another tap of the same run adds its queries. Executed comes after each tap, so only the frame tells a stage's next tap from
-		// the next use of a published copy's reference.
+		// Another tap of the same run adds its queries. A run dropped before its submission left its record here, so the frame tells
+		// a stage's next tap from a later frame's use of the same staging run.
 		const auto frame = RenderGraph::FrameClock::BeginFrame();
-		const bool same = run.committed && !run.harvested && run.ref == a_run && (!run.submitted || run.frame == frame);
+		const bool same = run.committed && !run.harvested && run.ref == a_run && !run.submitted && run.frame == frame;
 		if (!same) {
 			// The lease's last run retired before reopening, so its counts are there.
 			Harvest(globals, *state, range, true);

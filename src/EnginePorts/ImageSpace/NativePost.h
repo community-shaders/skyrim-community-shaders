@@ -177,10 +177,10 @@ namespace RenderGraph::Engine::ImageSpace
 			bool blurMoved = false;
 		};
 		/**
-		* @brief The snapshot's save screenshot count the end-of-frame effects copied last (native). Written by the render side, read by the
-		* render side's due test and the capture on the game thread (Screenshots.cpp).
+		* @brief The save screenshot's copy. Its request numbers are the snapshot's save screenshot counts. Render owner, but for Completed,
+		* which the capture reads on the game thread (Screenshots.cpp).
 		*/
-		extern std::atomic<std::uint32_t> g_saveShotsDone;
+		Frame::OneShot& SaveShot();
 
 		Runtime& R();
 

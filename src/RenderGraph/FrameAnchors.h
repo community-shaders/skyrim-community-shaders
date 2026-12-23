@@ -122,6 +122,9 @@ namespace FrameAnchors
 		std::uint32_t Height() const;
 		rhi::Format Format() const;
 
+		/** @brief The number of the current (adopted) version, never 0 for a slot that has one. 0 for a plain resource. Render thread. */
+		std::uint64_t Version() const;
+
 		/** @brief A width and a height. */
 		struct Size
 		{
@@ -236,6 +239,8 @@ namespace FrameAnchors
 	/**
 	* @brief A feature's passes and hooks. Callbacks run on the render thread. Registering an id again replaces it.
 	* Inactive clients' passes still run in other clients' runs, so gate per-run work. Only executed confirms a submission.
+	* A commit only stages its values: the stage submits them at its last step, and drops them when it can't. Work that must happen
+	* once is a Frame::OneShot (Frame/OneShot.h), or a gate the commit opens until executed says it ran.
 	*/
 	struct ClientDesc
 	{
@@ -246,7 +251,11 @@ namespace FrameAnchors
 		std::function<bool()> active;
 		bool sharedConstants = false;
 		std::vector<std::shared_ptr<RenderGraph::RunGate>> gates;
+		// After the stage that holds the client was submitted with what this tap's commit wrote, once per tap. Its Run returned by then.
 		std::function<void(const Point&)> executed;
+		// At the tap, right after the commit wrote its values. For a caller that checks whether its Run reached the client. No
+		// submission yet, so nothing counts as done here.
+		std::function<void(const Point&)> tapped;
 		// Whether the client works this frame, read at BeginFrame from settings and scene state, never from this frame's hooks.
 		// Off means its passes record only barriers and its commit is skipped. Null means always on.
 		std::function<bool()> declared;
@@ -303,7 +312,7 @@ namespace FrameAnchors
 	/** @brief What a run did. */
 	enum class RunStatus : std::uint8_t
 	{
-		Ran,       // the epoch was submitted; the executed callbacks of the clients in the built graph ran
+		Ran,       // the clients' values are staged, or at the stage's last step submitted
 		Idle,      // nothing to run: no client active, or no stage takes the tap now
 		Refused,   // the caller does not own rendering (IsRenderOwner), or the runtime is not active
 		Failed,    // the epoch failed (its clients are dropped at the next poll), or the graph stopped
@@ -422,6 +431,10 @@ namespace FrameAnchors
 	/** @brief Inside a commit at a stage's tap: holds a_owner until the GPU is done with the stage's run this frame, or until the
 	*  stage's work is dropped when it is never submitted. Released on any thread. Render owner. */
 	void HoldForRun(std::shared_ptr<const void> a_owner);
+
+	/** @brief Inside a commit at a stage's tap: a_done runs once the stage's run this frame is submitted, before the executed
+	*  callbacks. It never runs when the stage's work is dropped. Render owner. Frame::OneShot is built on it. */
+	void AfterSubmit(std::function<void()> a_done);
 
 	/** @brief Whether a CS stage holds a_anchor wholly, rather than sharing it with other stages. False before init. Any thread. */
 	bool HeldByStage(Anchor a_anchor);

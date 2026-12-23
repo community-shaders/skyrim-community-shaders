@@ -654,6 +654,12 @@ namespace FrameAnchors
 						if (client->sharedConstants)
 							snapshot->sharedConstantSteps[d] |= steps;
 					}
+			// A description has a bit per client of a stage. A client past them would replay every frame and never commit.
+			for (std::uint32_t d = 0; d < kDeclared; ++d)
+				if (snapshot->segmentClients[d].size() > RenderGraph::Frame::kSegmentClients)
+					RenderGraph::Fatal("frame anchors", fmt::format("the {} holds {} clients and a frame's description has room for {}; {} does not fit (raise kSegmentClients)",
+															declaredInfo[d].names.label, snapshot->segmentClients[d].size(), RenderGraph::Frame::kSegmentClients,
+															snapshot->segmentClients[d].back()->id));
 			for (std::uint32_t i = 0; i < snapshot->clients.size(); ++i)
 				snapshot->clientById.emplace(snapshot->clients[i]->id, i);
 			for (std::uint32_t d = 0; d < kDeclared; ++d)

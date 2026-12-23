@@ -41,6 +41,7 @@
 #include "Snapshot/EngineReads.h"
 #include "RenderGraph/Testing/GraphFrames.h"
 #include "Utils/Hash.h"
+#include "Utils/Switches.h"
 
 #include <DirectXTex.h>
 #include <OpenRenderGraph/Host/EpochRecording.h>
@@ -424,6 +425,7 @@ namespace FrameAnchors
 			const auto& built = a_state.frameBuilt[a_declared];
 			a_state.stepTaps[a_declared].fill(0);
 			a_state.stagedExecuted[a_declared].clear();
+			a_state.stagedDone[a_declared].clear();
 			a_state.stagedOwners[a_declared].reset();
 			if (!built)
 				return;
@@ -454,7 +456,8 @@ namespace FrameAnchors
 			const auto recording = a_state.frameRecording[a_declared];
 			const auto built = a_state.frameBuilt[a_declared];
 			const auto staging = a_state.stagingRun[a_declared];
-			auto executed = std::exchange(a_state.stagedExecuted[a_declared], {});
+			const auto executed = std::exchange(a_state.stagedExecuted[a_declared], {});
+			const auto done = std::exchange(a_state.stagedDone[a_declared], {});
 			std::shared_ptr<const void> owners = std::exchange(a_state.stagedOwners[a_declared], nullptr);
 			const auto mismatch = [&](Driver::TapError a_error, std::string_view a_what) {
 				Driver::NoteTapError(a_error, segment, a_what);
@@ -469,6 +472,16 @@ namespace FrameAnchors
 				return mismatch(Driver::TapError::StaleRecording,
 					fmt::format("slot {} of its graph published a new version after the frame's Begin; versions are published only at a frame boundary",
 						host.EpochRecordingStaleVersion(*recording, frame.slot)));
+#if !defined(CS_RELEASE_PROFILE)
+			// CS_ORG_DROP_COMMIT_TEST=<n>: every nth stage commit is dropped as a mismatch drops one, with no tap error.
+			static const std::uint64_t s_dropEvery = Switches::Number("CS_ORG_DROP_COMMIT_TEST", 0);
+			static std::uint64_t s_commits = 0;
+			if (s_dropEvery && ++s_commits % s_dropEvery == 0) {
+				logger::info("[ORG] CS_ORG_DROP_COMMIT_TEST: the {}'s commit {} is dropped at frame {}", declaredInfo[a_declared].names.label, s_commits, frame.frame);
+				DropStaged(a_state, a_declared);
+				return { RunStatus::Idle };
+			}
+#endif
 			const auto expected = host.EpochCopyRun(epoch, frame.slot);
 			RenderGraphRuntime::EpochResult result = RenderGraphRuntime::EpochResult::Stopped;
 			try {
@@ -525,11 +538,35 @@ namespace FrameAnchors
 			if (SegmentUsesSharedConstants(*built, a_declared))
 				SharedConstants::CheckAfterRun();
 			PruneRetired(a_state);
-			// Last, since an executed callback may register or refresh.
+			// Last, since these may register or refresh.
+			for (const auto& completed : done)
+				completed();
 			for (const auto& [client, point] : executed)
 				if (client->executed)
 					client->executed(point);
 			return { RunStatus::Ran };
+		}
+
+		RunResult TapDeclared(State& a_state, const Point& a_point, std::uint32_t a_declared, std::uint32_t a_step, const std::vector<RunClient>& a_clients);
+
+		/**
+		* @brief Ends the stages before a_declared that are still open because their commit point did not come, as a_declared opens.
+		* Their tickets go first, in recipe order, so its work follows theirs on the GPU. Render owner, under the mutex.
+		*/
+		void EndEarlierStages(State& a_state, std::uint32_t a_declared)
+		{
+			const auto& frame = Driver::Current();
+			for (std::uint32_t before = 0; before < a_declared; ++before) {
+				if (a_state.endedFrame[before] == frame.frame || !a_state.declaredEpochs[before] || !frame.Segment(static_cast<SegmentId>(before)).declared)
+					continue;
+				if (a_state.stagedFrame[before] != frame.frame && !PointEnded(before))
+					continue;
+				for (std::uint32_t k = 0; k < declaredInfo[before].stepCount; ++k)
+					if (declaredInfo[before].steps[k].point) {
+						(void)TapDeclared(a_state, Point{}, before, k, {});
+						break;
+					}
+			}
 		}
 
 		/**
@@ -550,20 +587,8 @@ namespace FrameAnchors
 				Driver::NoteTapError(Driver::TapError::NotDeclared, segment, fmt::format("the {} tap fired", tap));
 				return { RunStatus::Idle };
 			}
-			// A stage's first tap ends earlier stages that are still open because their commit point did not come.
-			// Their tickets go first, in recipe order, so this stage's work follows theirs on the GPU.
 			if (a_state.stagedFrame[a_declared] != frame.frame)
-				for (std::uint32_t before = 0; before < a_declared; ++before) {
-					if (a_state.endedFrame[before] == frame.frame || !a_state.declaredEpochs[before] || !frame.Segment(static_cast<SegmentId>(before)).declared)
-						continue;
-					if (a_state.stagedFrame[before] != frame.frame && !PointEnded(before))
-						continue;
-					for (std::uint32_t k = 0; k < declaredInfo[before].stepCount; ++k)
-						if (declaredInfo[before].steps[k].point) {
-							(void)TapDeclared(a_state, Point{}, before, k, {});
-							break;
-						}
-				}
+				EndEarlierStages(a_state, a_declared);
 			if (!fields.graph) {
 				// No schedule for this slot yet, so the stage is absent and draws nothing.
 				// Its end tap still ends it, so later stages' windows open on time.
@@ -672,16 +697,16 @@ namespace FrameAnchors
 				a_state.tapInstance = 0;
 				a_state.commitStage = kDeclared;
 			}
-			if (!end) {
-				// A staged tap counts as run. Its values reach the GPU with the stage's commit, before later work reads them.
-				// Last, since an executed callback may register, refresh or rearm.
-				for (std::uint32_t k = 0; k < committedCount; ++k)
-					if (const auto& client = clients[committed[k].index]; client->executed)
-						client->executed(a_point);
-				return { RunStatus::Ran };
+			// The values reach the GPU with the stage's commit, before later work reads them. Only then is the work done (executed).
+			for (std::uint32_t k = 0; k < committedCount; ++k) {
+				const auto& client = clients[committed[k].index];
+				if (client->executed)
+					a_state.stagedExecuted[a_declared].emplace_back(client, a_point);
+				if (client->tapped)
+					client->tapped(a_point);
 			}
-			for (std::uint32_t k = 0; k < committedCount; ++k)
-				a_state.stagedExecuted[a_declared].emplace_back(clients[committed[k].index], a_point);
+			if (!end)
+				return { RunStatus::Ran };
 			a_state.endedFrame[a_declared] = frame.frame;
 			return SubmitSegment(a_state, a_declared);
 		}
@@ -864,6 +889,7 @@ namespace FrameAnchors
 			a_state.stagedFrame[a_declared] = 0;
 			CloseStagingWindow(a_state, a_declared);
 			a_state.stagedExecuted[a_declared].clear();
+			a_state.stagedDone[a_declared].clear();
 			a_state.stagedOwners[a_declared].reset();
 			UpdateStagesOpen(a_state);
 		}
@@ -1015,6 +1041,14 @@ namespace FrameAnchors
 		owners->push_back(std::move(a_owner));
 	}
 
+	void AfterSubmit(std::function<void()> a_done)
+	{
+		auto& state = Anchors();
+		if (state.commitStage >= kDeclared)
+			RenderGraph::Fatal("frame segments", "work was to be counted done outside a commit at a stage's tap, so no submission would complete it");
+		state.stagedDone[state.commitStage].push_back(std::move(a_done));
+	}
+
 	bool HeldByStage(Anchor a_anchor)
 	{
 		const auto& state = Anchors();
@@ -1088,6 +1122,12 @@ namespace FrameAnchors
 			const auto i = static_cast<std::size_t>(std::ranges::find(clients, client->desc) - clients.begin());
 			if (i >= RenderGraph::Frame::kSegmentClients || !(frame.Segment(static_cast<SegmentId>(d)).clientsOn >> i & 1u))
 				continue;
+			// The stage opens here as at a first tap. The window was open, so the earlier stages staged nothing: ending them submits
+			// nothing and runs no callback.
+			if (state.stagedFrame[d] != frame.frame) {
+				EndEarlierStages(state, d);
+				state.host->HurryEpoch(EpochOfDeclared(d));
+			}
 			struct StagingScope
 			{
 				org::GraphHost& host;

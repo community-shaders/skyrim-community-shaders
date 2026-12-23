@@ -211,7 +211,7 @@ Most of these come from ports that looked finished.
 |---|---|
 | Nothing is drawn, and there is no error | A D3D11 draw or dispatch is left, or a hook that native doesn't run did the work |
 | It works in guest and is missing in native | The per-frame work sat in an engine render function. Find who calls your code in native |
-| A lookup table or a first fill stays empty | It ran before its source was ready, or in a run that was never submitted. Open its gate until `executed` says it ran |
+| A lookup table or a first fill stays empty | It ran before its source was ready, or in a run that was never submitted. Open its gate while a `Frame::OneShot` is due |
 | Wrong only when the frame rate is above the update rate | A repeated snapshot counted as a new frame, so a history advanced twice or a "current" test failed |
 | The effect resets again and again during a weather change | The history restarts on every rebuild or parameter change. Restart it only on a real break |
 | A hitch when the weather or the place changes | That state is in the client's key, so each change builds the graphs again. Keep only settings in the key. Open and shut gates for the rest, and give a texture its size only while it is needed |

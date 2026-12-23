@@ -5,6 +5,11 @@
 #include <array>
 #include <cstdint>
 
+namespace RenderGraph::Frame
+{
+	class OneShot;
+}
+
 /**
  * @brief Reads the world post chain's engine state for CS's own post passes.
  *
@@ -14,6 +19,12 @@
  */
 namespace RenderGraph::Frame::PostChain
 {
+	/**
+	 * @brief The world's image behind a menu that freezes it: the post stage's copy of the final target into kMENUBG. While it is due,
+	 * a frozen frame draws the world again. Render owner.
+	 */
+	OneShot& MenuBackground();
+
 	/** @brief The world post chain into a_target, in place of the engine's RenderWorldPostProcess. Render owner. */
 	void RunWorld(std::uint32_t a_target);
 

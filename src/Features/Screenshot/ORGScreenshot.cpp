@@ -330,7 +330,7 @@ namespace
 				.repeat = render.repeat };
 			owner->runs.Store(RenderGraph::RunGate::Current(), request);
 		};
-		// No executed callback, since in a stage it would run before the commit submits. The next capture point takes the GPU point instead.
+		// No executed callback: the next capture point takes the GPU point, which covers the run.
 		return true;
 	}
 

@@ -265,7 +265,13 @@ namespace RenderGraph::Engine::ImageSpace
 	/** @brief In a routed frame with no TAA, copies the scratch into the final target. Render owner. */
 	void OpenThrough();
 
-	/** @brief Runs the frozen background copy last in the post stage. Without it in the schedule this capture is lost and logged. Render owner. */
+	/** @brief OpenThrough's draw without the flush, for a draw after it in the same batch. Returns whether it was needed. Render owner. */
+	bool QueueThrough();
+
+	/**
+	* @brief Runs the frozen background copy last in the post stage. Without it in the schedule the request stays due
+	* (Frame::PostChain::MenuBackground), so the next frozen frame draws the world again. Render owner.
+	*/
 	void OpenCapture();
 
 	struct ChainHdrGuard

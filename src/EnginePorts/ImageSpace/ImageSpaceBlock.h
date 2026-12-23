@@ -126,7 +126,8 @@ namespace RenderGraph::Engine::ImageSpace
 		// native water blend after the count moves starts without a history.
 		std::uint32_t waterClears = 0;
 		// Save screenshots asked for so far: the capture takes the manager's request (+0x211) as a count. The render side copies the
-		// frame into kSAVE_GAME_SCREENSHOT once the count moves and reports the count back; the next capture completes the request.
+		// frame into kSAVE_GAME_SCREENSHOT once the count moves (NativePost::SaveShot). The capture after the copy's submission completes
+		// the request.
 		std::uint32_t saveShots = 0;
 		// Vanilla screenshots asked for so far (PrintScreen, the capture mode, Papyrus's TakeScreenshot), and the newest files, request
 		// n at n % kScreenshotRing. The render side hands each new one to the Screenshot feature.
