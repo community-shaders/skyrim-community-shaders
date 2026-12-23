@@ -10,6 +10,41 @@ namespace SceneRenderer::MeshDetail
 
 namespace SceneRenderer::Scene
 {
+	/**
+	 * @brief A holder's reference to a slot. Each holder counts its own through Move and gives it back the same way, so the counts
+	 * are always the sum of the holders and are never made again from a list of them. A copy is not counted. A table's Clear
+	 * drops every count, so the holders must be cleared with it (ResetSlotTables).
+	 */
+	struct SlotReference
+	{
+		static constexpr std::uint32_t kNone = ~0u;
+		std::uint32_t slot = kNone, generation = 0;
+		bool operator==(const SlotReference&) const = default;
+		explicit operator bool() const { return slot != kNone; }
+		/** @brief To a_slot's occupant, none for a free slot. Not counted yet. */
+		static SlotReference To(const org::async::SlotTable& a_table, std::uint32_t a_slot)
+		{
+			SlotReference reference;
+			if (a_table.Alive(a_slot)) {
+				reference.slot = a_slot;
+				reference.generation = a_table.Generation(a_slot);
+			}
+			return reference;
+		}
+		/** @brief Gives back what it holds and counts a_to instead. */
+		void Move(org::async::SlotTable& a_table, const SlotReference& a_to)
+		{
+			if (*this == a_to)
+				return;
+			if (slot != kNone)
+				a_table.Release(slot, generation);
+			if (a_to.slot != kNone)
+				a_table.AddRef(a_to.slot, a_to.generation);
+			*this = a_to;
+		}
+		void Drop(org::async::SlotTable& a_table) { Move(a_table, SlotReference()); }
+	};
+
 	struct CoordinatorSlots
 	{
 		SceneTables tables;
@@ -26,19 +61,13 @@ namespace SceneRenderer::Scene
 		// Slot liveness, counted from the logs. Objects drawing a stale geometry slot are rewritten.
 		struct SlotReferences
 		{
-			static constexpr std::uint32_t kNone = ~0u;
-			struct Reference
-			{
-				std::uint32_t slot = kNone, generation = 0;
-				bool operator==(const Reference&) const = default;
-			};
 			struct Counted
 			{
-				Reference geometry, pipeline, material;
+				SlotReference geometry, pipeline, material;
 			};
 			LogCursor objects, links;
 			std::vector<Counted> object;  // per object slot
-			std::vector<Reference> link;  // per geometry slot
+			std::vector<SlotReference> link;  // per geometry slot
 		} slotReferences;
 		std::vector<std::uint32_t> freedGeometry;
 		std::vector<std::uint32_t> staleGeometrySlots;

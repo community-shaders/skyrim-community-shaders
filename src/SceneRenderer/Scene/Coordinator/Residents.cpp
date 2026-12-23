@@ -44,12 +44,11 @@ namespace SceneRenderer::Scene
 		if (!IsResidentSlot(a_slot) || a_slot >= tables.objects.size() || tables.IsLayer(a_slot))
 			return;
 		const std::uint32_t pipeline = tables.objects[a_slot].pipelineIndex;
-		if (pipeline >= tables.pipelines.size())
+		if (pipeline >= tables.pipelines.size() || !tables.pipelineSlots.Alive(pipeline))
 			return;
 		ReleaseHiddenHold(a_geometry);
-		const HiddenHold hold{ pipeline, tables.pipelineSlots.Generation(pipeline) };
-		hiddenHolds.emplace(a_geometry, hold);
-		tables.pipelineSlots.AddRef(hold.pipeline, hold.generation);
+		auto& hold = hiddenHolds[a_geometry];
+		hold.Move(tables.pipelineSlots, SlotReference::To(tables.pipelineSlots, pipeline));
 		if (hiddenHoldCount.size() <= pipeline)
 			hiddenHoldCount.resize(std::size_t(pipeline) + 1, 0);
 		++hiddenHoldCount[pipeline];
@@ -61,11 +60,11 @@ namespace SceneRenderer::Scene
 		const auto it = hiddenHolds.find(a_geometry);
 		if (it == hiddenHolds.end())
 			return;
-		const HiddenHold hold = it->second;
+		const std::uint32_t pipeline = it->second.slot;
+		it->second.Drop(tables.pipelineSlots);
 		hiddenHolds.erase(it);
-		tables.pipelineSlots.Release(hold.pipeline, hold.generation);
-		--hiddenHoldCount[hold.pipeline];
-		hiddenHoldTouched.push_back(hold.pipeline);
+		--hiddenHoldCount[pipeline];
+		hiddenHoldTouched.push_back(pipeline);
 	}
 
 	void Coordinator::MarkResidentSlot(std::uint32_t a_slot, const ResidentPatch& a_patch)
@@ -116,28 +115,14 @@ namespace SceneRenderer::Scene
 			DropResidentSlot(partner, a_restore, a_why);
 	}
 
-	void Coordinator::ReleaseStagedReferences(const StagedBinding& a_staged)
-	{
-		tables.pipelineSlots.Release(a_staged.pipeline, a_staged.pipelineGeneration);
-		tables.materialSlots.Release(a_staged.material, a_staged.materialGeneration);
-	}
-
-	void Coordinator::AddStagedReferences(const StagedBinding& a_staged)
-	{
-		tables.pipelineSlots.AddRef(a_staged.pipeline, a_staged.pipelineGeneration);
-		tables.materialSlots.AddRef(a_staged.material, a_staged.materialGeneration);
-	}
-
 	void Coordinator::StageBinding(std::uint32_t a_slot, std::uint32_t a_pipeline, std::uint32_t a_material)
 	{
 		auto [it, fresh] = stagedBindings.try_emplace(a_slot);
-		if (!fresh && it->second.pipeline == a_pipeline && it->second.material == a_material)
+		if (!fresh && it->second.pipeline.slot == a_pipeline && it->second.material.slot == a_material)
 			return;
-		if (!fresh)
-			ReleaseStagedReferences(it->second);
 		// Referenced like a record's binding, or the sweep would free the slots before they are ready.
-		it->second = { a_pipeline, a_material, tables.pipelineSlots.Generation(a_pipeline), tables.materialSlots.Generation(a_material) };
-		AddStagedReferences(it->second);
+		it->second.pipeline.Move(tables.pipelineSlots, SlotReference::To(tables.pipelineSlots, a_pipeline));
+		it->second.material.Move(tables.materialSlots, SlotReference::To(tables.materialSlots, a_material));
 		NoteResidentTouched(a_slot);
 	}
 
@@ -146,7 +131,8 @@ namespace SceneRenderer::Scene
 		const auto it = stagedBindings.find(a_slot);
 		if (it == stagedBindings.end())
 			return;
-		ReleaseStagedReferences(it->second);
+		it->second.pipeline.Drop(tables.pipelineSlots);
+		it->second.material.Drop(tables.materialSlots);
 		stagedBindings.erase(it);
 		NoteResidentTouched(a_slot);
 	}
@@ -176,7 +162,7 @@ namespace SceneRenderer::Scene
 		auto stagedKeysOf = [&](std::uint32_t a_slot) {
 			ResidentCounted keys;
 			if (const auto it = stagedBindings.find(a_slot); it != stagedBindings.end() && IsResidentSlot(a_slot))
-				keys = { it->second.pipeline, it->second.material };
+				keys = { it->second.pipeline.slot, it->second.material.slot };
 			return keys;
 		};
 		auto uncountIn = [&](SlotMembers& a_pipelines, ResidentCounted& a_was, std::uint32_t a_slot) {
@@ -210,12 +196,11 @@ namespace SceneRenderer::Scene
 			fadeCompanions.resize(tables.objects.size());
 		auto dropCompanion = [&](std::uint32_t a_slot) {
 			auto& companion = fadeCompanions[a_slot];
-			if (companion.pipeline == ResidentCounted::kNone)
+			if (!companion)
 				return;
-			fadeCompanionMembers.Remove(companion.pipeline, a_slot);
-			pipelinesTouched.push_back(companion.pipeline);
-			tables.pipelineSlots.Release(companion.pipeline, companion.generation);
-			companion = {};
+			fadeCompanionMembers.Remove(companion.slot, a_slot);
+			pipelinesTouched.push_back(companion.slot);
+			companion.Drop(tables.pipelineSlots);
 		};
 		// Before the slot is recounted: a_was is what it was counted with, keysOf what it is bound to now.
 		auto settleCompanion = [&](std::uint32_t a_slot, const ResidentCounted& a_was) {
@@ -229,18 +214,19 @@ namespace SceneRenderer::Scene
 				return;
 			if (a_was.fading == now.fading) {
 				// Rebound for another reason, such as a material change: the pipeline it left is no longer one of its own.
-				if (companion.pipeline != now.pipeline)
+				if (companion.slot != now.pipeline)
 					dropCompanion(a_slot);
 				return;
 			}
 			// A switch into or out of its fade: the pipeline it left is its other one now.
-			if (companion.pipeline == a_was.pipeline)
+			if (companion.slot == a_was.pipeline)
 				return;
 			dropCompanion(a_slot);
-			companion = { a_was.pipeline, tables.pipelineSlots.Generation(a_was.pipeline) };
-			tables.pipelineSlots.AddRef(companion.pipeline, companion.generation);
-			fadeCompanionMembers.Add(companion.pipeline, a_slot);
-			pipelinesTouched.push_back(companion.pipeline);
+			companion.Move(tables.pipelineSlots, SlotReference::To(tables.pipelineSlots, a_was.pipeline));
+			if (!companion)
+				return;
+			fadeCompanionMembers.Add(companion.slot, a_slot);
+			pipelinesTouched.push_back(companion.slot);
 		};
 		auto uncount = [&](std::uint32_t a_slot) {
 			uncountIn(pipelineMembers, counted[a_slot], a_slot);
@@ -262,12 +248,12 @@ namespace SceneRenderer::Scene
 				count(slot);
 			fadeCompanionMembers.Clear();
 			for (const std::uint32_t slot : residents)
-				if (slot < fadeCompanions.size() && fadeCompanions[slot].pipeline != ResidentCounted::kNone) {
-					fadeCompanionMembers.Add(fadeCompanions[slot].pipeline, slot);
-					pipelinesTouched.push_back(fadeCompanions[slot].pipeline);
+				if (slot < fadeCompanions.size() && fadeCompanions[slot]) {
+					fadeCompanionMembers.Add(fadeCompanions[slot].slot, slot);
+					pipelinesTouched.push_back(fadeCompanions[slot].slot);
 				}
 			for (const auto& [geometry, hold] : hiddenHolds)
-				pipelinesTouched.push_back(hold.pipeline);
+				pipelinesTouched.push_back(hold.slot);
 			ComponentsRecount(true, {});
 			residentMaintenanceDirty = false;
 		} else {

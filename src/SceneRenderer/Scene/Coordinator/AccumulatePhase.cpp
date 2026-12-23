@@ -795,13 +795,13 @@ namespace SceneRenderer::Scene
 		if (!a_group || stagedBindings.empty() || (!refraction(a_pipeline) && !refraction(tables.objects[a_slot].pipelineIndex)))
 			return false;
 		for (const auto& [slot, staged] : stagedBindings) {
-			if (slot == a_slot || slot >= tables.objects.size() || !IsResidentSlot(slot) || (!refraction(staged.pipeline) && !refraction(tables.objects[slot].pipelineIndex)))
+			if (slot == a_slot || slot >= tables.objects.size() || !IsResidentSlot(slot) || (!refraction(staged.pipeline.slot) && !refraction(tables.objects[slot].pipelineIndex)))
 				continue;
 			const auto* geometry = slot < tables.objectGeometry.size() ? tables.objectGeometry[slot] : nullptr;
 			const auto entry = geometry ? tracked.find(const_cast<RE::BSGeometry*>(geometry)) : tracked.end();
 			if (entry == tracked.end() || entry->second.moveKey != a_group)
 				continue;
-			if (std::uint32_t why = 0; !MainReadyWith(slot, staged.pipeline, staged.material, why) && StagedWaitSettles(slot, staged.pipeline, why))
+			if (std::uint32_t why = 0; !MainReadyWith(slot, staged.pipeline.slot, staged.material.slot, why) && StagedWaitSettles(slot, staged.pipeline.slot, why))
 				return true;
 		}
 		return false;

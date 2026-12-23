@@ -246,11 +246,11 @@ namespace SceneRenderer
 	 * True when a key on the way had no record. That key is passed over.
 	 */
 	template <class State, class Visit>
-	bool ForEachMirror(const SceneMirror& a_mirror, const void* a_root, State a_state, Visit&& a_visit, std::size_t a_limit = ~std::size_t{ 0 })
+	bool ForEachMirror(const SceneMirror& a_mirror, const void* a_root, State a_state, Visit&& a_visit)
 	{
 		bool missing = false;
 		std::vector<std::pair<const void*, State>> stack{ { a_root, std::move(a_state) } };
-		for (std::size_t visited = 0; !stack.empty() && visited < a_limit; ++visited) {
+		while (!stack.empty()) {
 			auto [key, state] = std::move(stack.back());
 			stack.pop_back();
 			const auto* record = a_mirror.Node(key);
@@ -272,11 +272,10 @@ namespace SceneRenderer
 	}
 
 	template <class Visit>
-	bool ForEachMirror(const SceneMirror& a_mirror, const void* a_root, Visit&& a_visit, std::size_t a_limit = ~std::size_t{ 0 })
+	bool ForEachMirror(const SceneMirror& a_mirror, const void* a_root, Visit&& a_visit)
 	{
 		return ForEachMirror(
 			a_mirror, a_root, std::uint8_t{ 0 },
-			[&](const void* a_key, const SceneCapture::NodeRecord& a_record, std::uint8_t, std::uint8_t&) { return Engine::Detail::Answer(a_visit, a_key, a_record); },
-			a_limit);
+			[&](const void* a_key, const SceneCapture::NodeRecord& a_record, std::uint8_t, std::uint8_t&) { return Engine::Detail::Answer(a_visit, a_key, a_record); });
 	}
 }

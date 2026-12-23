@@ -61,6 +61,9 @@ namespace SceneRenderer::Scene
 		hiddenHoldTouched.clear();
 		residentMaintenanceDirty = true;
 		ComponentsReset();
+		// The clear drops every count, so what the records were counted with goes too.
+		slotReferences.object.clear();
+		slotReferences.link.clear();
 		tables.Clear();
 		ResetMaterialBindings();
 		ResetSharedBindings();
@@ -140,10 +143,8 @@ namespace SceneRenderer::Scene
 	void Coordinator::ClearGeometrySlot(std::uint32_t a_slot)
 	{
 		auto& link = slotReferences.link;
-		if (a_slot < link.size()) {
-			tables.geometrySlots.Release(link[a_slot].slot, link[a_slot].generation);
-			link[a_slot] = {};
-		}
+		if (a_slot < link.size())
+			link[a_slot].Drop(tables.geometrySlots);
 		geometryIndex.erase(tables.geometrySlotKey[a_slot]);
 		tables.geometrySlotKey[a_slot] = nullptr;
 		bufferSlots.Remove(a_slot, tables.geometries[a_slot].vertexBuffer, tables.geometries[a_slot].indexBuffer);
@@ -229,18 +230,8 @@ namespace SceneRenderer::Scene
 	void Coordinator::UpdateSlotReferences()
 	{
 		auto& r = slotReferences;
-		using Reference = SlotReferences::Reference;
-		auto referenceTo = [](const org::async::SlotTable& a_table, std::uint32_t a_slot) {
-			return a_table.Alive(a_slot) ? Reference{ a_slot, a_table.Generation(a_slot) } : Reference{};
-		};
-		auto move = [&](org::async::SlotTable& a_table, Reference& a_counted, const Reference& a_now) {
-			if (a_counted == a_now)
-				return;
-			if (a_counted.slot != SlotReferences::kNone)
-				a_table.Release(a_counted.slot, a_counted.generation);
-			if (a_now.slot != SlotReferences::kNone)
-				a_table.AddRef(a_now.slot, a_now.generation);
-			a_counted = a_now;
+		const auto referenceTo = [](const org::async::SlotTable& a_table, std::uint32_t a_slot, bool a_held) {
+			return a_held ? SlotReference::To(a_table, a_slot) : SlotReference{};
 		};
 		auto countObject = [&](std::uint32_t o) {
 			if (r.object.size() <= o)
@@ -249,28 +240,24 @@ namespace SceneRenderer::Scene
 			const bool live = o < tables.objects.size() && !(tables.objects[o].flags & kObjectFree);
 			const bool bound = live && !(tables.objects[o].flags & kObjectNoBindings);
 			const auto& object = live ? tables.objects[o] : ObjectRecord{};
-			move(tables.geometrySlots, counted.geometry, live ? referenceTo(tables.geometrySlots, object.geometryIndex) : Reference{});
-			move(tables.pipelineSlots, counted.pipeline, bound ? referenceTo(tables.pipelineSlots, object.pipelineIndex) : Reference{});
-			move(tables.materialSlots, counted.material, bound ? referenceTo(tables.materialSlots, object.materialIndex) : Reference{});
+			counted.geometry.Move(tables.geometrySlots, referenceTo(tables.geometrySlots, object.geometryIndex, live));
+			counted.pipeline.Move(tables.pipelineSlots, referenceTo(tables.pipelineSlots, object.pipelineIndex, bound));
+			counted.material.Move(tables.materialSlots, referenceTo(tables.materialSlots, object.materialIndex, bound));
 		};
 		auto countLink = [&](std::uint32_t g) {
 			if (r.link.size() <= g)
 				r.link.resize(std::size_t(g) + 1);
 			const bool linked = tables.geometrySlots.Alive(g) && tables.geometries[g].nextPartition != kNoPartition;
-			move(tables.geometrySlots, r.link[g], linked ? referenceTo(tables.geometrySlots, tables.geometries[g].nextPartition) : Reference{});
+			r.link[g].Move(tables.geometrySlots, referenceTo(tables.geometrySlots, linked ? tables.geometries[g].nextPartition : kNoPartition, linked));
 		};
 		if (!r.objects.Continues(tables.changeLog, tablesGeneration) || !r.links.Continues(tables.geometryLog, tablesGeneration)) {
-			tables.geometrySlots.ResetReferences();
-			tables.pipelineSlots.ResetReferences();
-			tables.materialSlots.ResetReferences();
-			r.object.assign(tables.objects.size(), {});
-			r.link.assign(tables.geometries.size(), {});
-			for (std::uint32_t o = 0; o < tables.objects.size(); ++o)
+			// The logs do not say what changed, so every record is compared with what it was counted with. The counts stand, and with
+			// them what the staged bindings, the fade companions and the hidden holds count for themselves.
+			const std::size_t objects = std::max(r.object.size(), tables.objects.size()), links = std::max(r.link.size(), tables.geometries.size());
+			for (std::uint32_t o = 0; o < objects; ++o)
 				countObject(o);
-			for (std::uint32_t g = 0; g < tables.geometries.size(); ++g)
+			for (std::uint32_t g = 0; g < links; ++g)
 				countLink(g);
-			for (const auto& [slot, staged] : stagedBindings)
-				AddStagedReferences(staged);
 			r.objects.Restart(tablesGeneration);
 			r.links.Restart(tablesGeneration);
 		} else {

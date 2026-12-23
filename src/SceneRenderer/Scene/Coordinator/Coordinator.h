@@ -72,6 +72,7 @@ namespace SceneRenderer
 }
 
 #include "SceneRenderer/Scene/Coordinator/State/Timing.h"
+#include "SceneRenderer/Scene/Coordinator/State/DependentIndex.h"
 #include "SceneRenderer/Scene/Coordinator/State/Tracked.h"
 #include "SceneRenderer/Scene/Coordinator/State/Mirror.h"
 #include "SceneRenderer/Scene/Coordinator/State/Dependents.h"
@@ -738,6 +739,8 @@ namespace SceneRenderer
 		std::uint32_t ResolveEntryRangeSlots(const SceneCapture::GeometryRecord& a_geometry, const std::vector<Api::EntryRange>& a_ranges, PartTimer& a_timer);
 
 		void SweepSlots();
+		/** @brief Development builds: every index names the entries that list themselves in it, and every slot's count is its holders'. */
+		void AuditRelations() const;
 		/** @brief Teardown must leave nothing pointing at dead slots. */
 		void ResetSlotTables();
 		/** @brief Every bound object must name live slots of this frame, or it is neutralised. */
@@ -931,8 +934,6 @@ namespace SceneRenderer
 		bool StagedWaitSettles(std::uint32_t a_slot, std::uint32_t a_pipeline, std::uint32_t a_why) const;
 		void StageBinding(std::uint32_t a_slot, std::uint32_t a_pipeline, std::uint32_t a_material);
 		void UnstageBinding(std::uint32_t a_slot);
-		void AddStagedReferences(const StagedBinding& a_staged);
-		void ReleaseStagedReferences(const StagedBinding& a_staged);
 		void RequestSettledPipeline(const OrderEntry& a_entry, const JoinResult& a_result);
 		/** @brief Binds the bind queue's records as residents from membership passes. They stay until rewritten. */
 		void BindByMembership();
@@ -947,7 +948,7 @@ namespace SceneRenderer
 		bool MemberBindingStands(std::uint32_t a_slot, const Tracked& a_entry) const;
 		bool IsResidentSlot(std::uint32_t a_slot) const { return a_slot < residentPos.size() && residentPos[a_slot] != kNotResident; }
 		void MarkResidentSlot(std::uint32_t a_slot, const ResidentPatch& a_patch);
-		/** @brief Keeps a_slot's pipeline used while its geometry is hidden but attached (HiddenHold). Call before its slot is released. */
+		/** @brief Keeps a_slot's pipeline used while its geometry is hidden but attached (hiddenHolds). Call before its slot is released. */
 		void HoldHiddenPipeline(const RE::BSGeometry* a_geometry, std::uint32_t a_slot);
 		void ReleaseHiddenHold(const RE::BSGeometry* a_geometry);
 		/** @brief a_restore resets its accumulated half now. */

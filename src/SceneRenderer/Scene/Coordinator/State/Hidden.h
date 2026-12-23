@@ -7,7 +7,7 @@ namespace SceneRenderer::Scene
 {
 	struct CoordinatorHidden
 	{
-		ankerl::unordered_dense::map<const void*, std::vector<RE::BSGeometry*>> hiddenDependents;
+		DependentIndex hiddenDependents;  // Tracked::hiddenChain
 		struct BatchHidden
 		{
 			const void* key = nullptr;

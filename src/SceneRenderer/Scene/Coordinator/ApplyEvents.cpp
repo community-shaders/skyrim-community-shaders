@@ -813,7 +813,7 @@ namespace SceneRenderer::Scene
 						++delta.switchReclassified;
 					}
 				return true;
-			}, kMaxEventNodes);
+			});
 		}
 		switchesSelected.clear();
 	}
@@ -847,7 +847,7 @@ namespace SceneRenderer::Scene
 					entry != tracked.end() && !placedEveryFrame(entry->second) && PlacementMatters(entry->second))
 					Reclassify(entry->first, entry->second);
 			return true;
-		}, kMaxEventNodes);
+		});
 	}
 
 	void Coordinator::ApplyMotionUpdate(const void* a_node)
@@ -872,7 +872,7 @@ namespace SceneRenderer::Scene
 				if (const auto entry = tracked.find(static_cast<RE::BSGeometry*>(const_cast<void*>(a_key))); entry != tracked.end())
 					Reclassify(entry->first, entry->second);
 			return true;
-		}, kMaxEventNodes);
+		});
 	}
 
 	void Coordinator::ValidateSlice(const EventBatch& a_batch)
@@ -951,21 +951,24 @@ namespace SceneRenderer::Scene
 	void Coordinator::ListHiddenChain(RE::BSGeometry* a_geometry, Tracked& a_tracked)
 	{
 		// The chain above a tracked geometry does not change while tracked.
-		if (!a_tracked.hiddenChain.empty())
+		if (a_tracked.hiddenChainEpoch == hiddenDependents.Epoch())
 			return;
+		a_tracked.hiddenChainEpoch = hiddenDependents.Epoch();
+		a_tracked.hiddenChain.clear();
 		// Up to but not including the category node, which thousands share.
 		++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::HiddenChain)];
 		for (const void* key = a_geometry; key && key != a_tracked.categoryNode; key = mirror.Parent(key)) {
 			const auto* object = static_cast<const RE::NiAVObject*>(key);
 			a_tracked.hiddenChain.push_back(object);
-			List(hiddenDependents, hiddenDependentsAt, object, a_geometry);
+			hiddenDependents.Add(object, a_geometry);
 		}
 	}
 
 	void Coordinator::UnlistHiddenChain(RE::BSGeometry* a_geometry, Tracked& a_tracked)
 	{
-		for (const auto* object : a_tracked.hiddenChain)
-			Unlist(hiddenDependents, hiddenDependentsAt, object, a_geometry);
+		if (std::exchange(a_tracked.hiddenChainEpoch, 0) == hiddenDependents.Epoch())
+			for (const auto* object : a_tracked.hiddenChain)
+				hiddenDependents.Remove(object, a_geometry);
 		a_tracked.hiddenChain.clear();
 	}
 
@@ -985,10 +988,8 @@ namespace SceneRenderer::Scene
 			// The first-person root is toggled within every frame, so its events are skipped.
 			if (categoryNodes.contains(static_cast<RE::NiNode*>(const_cast<void*>(a_key))) && !ViewRoot(a_key))
 				categoryEvents.insert(a_key);
-			const auto dependents = hiddenDependents.find(a_key);
-			if (dependents == hiddenDependents.end())
-				return;
-			announced.insert(dependents->second.begin(), dependents->second.end());
+			if (const auto* dependents = hiddenDependents.Find(a_key))
+				announced.insert(dependents->begin(), dependents->end());
 		};
 		// Nodes in the frame's capture are judged by the capture's bit. An event after the capture may be newer, as when first person hides
 		// the third-person skeleton (FUN_140736150). Such a key is announced again at the first pass with a newer capture.

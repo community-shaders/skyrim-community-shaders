@@ -386,10 +386,10 @@ namespace SceneRenderer::Scene
 		auto prepare = [&](std::size_t a_begin, std::size_t a_end) {
 			auto& out = prepared[a_begin / kGrain];
 			for (std::size_t k = a_begin; k < a_end; ++k) {
-				const auto dependents = propertyDependents.find(a_keys[k]);
-				if (dependents == propertyDependents.end())
+				const auto* dependents = propertyDependents.Find(a_keys[k]);
+				if (!dependents)
 					continue;
-				for (auto* geometry : dependents->second) {
+				for (auto* geometry : *dependents) {
 					const auto it = tracked.find(geometry);
 					if (it == tracked.end() || it->second.slot == kNoObjectSlot || it->second.objectStamp != objectStamp)
 						continue;
