@@ -73,7 +73,7 @@ namespace DCLF::Features::Water
 					continue;
 				}
 				Family::Header header;
-				GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+				Util::Outcome failure;
 				ID3D11ShaderResourceView* view = nullptr;
 				const auto result = Family::ResolveHeader(kHeaderRegisters[h], kHeaderKinds[h], GpuTextures::Tag(GpuTextures::Source::FamilyHeader, static_cast<std::uint32_t>(h)),
 					header, a_run.owners, &failure, &view);

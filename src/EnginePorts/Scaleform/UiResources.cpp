@@ -4,6 +4,7 @@
 #include "EnginePorts/Tripwire/ForeignDraws.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
+#include "EnginePorts/Scaleform/UiStream.h"
 #include "Snapshot/Retire.h"
 #include "Testing/Testing.h"
 #include "Utils/D3D.h"
@@ -76,6 +77,8 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			D3D11_BOX box{};
 			UINT rowPitch = 0;
 			std::vector<std::byte> bytes;
+			// Set for a texture's new version (StartVersion): all of this one is copied into texture, and there are no bytes.
+			winrt::com_ptr<ID3D11Texture2D> copyOf;
 		};
 
 		struct Uploads
@@ -95,7 +98,7 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 
 		struct Stats
 		{
-			std::atomic<std::uint64_t> textures{ 0 }, targets{ 0 }, live{ 0 }, uploads{ 0 }, uploadBytes{ 0 }, applied{ 0 };
+			std::atomic<std::uint64_t> textures{ 0 }, targets{ 0 }, live{ 0 }, uploads{ 0 }, uploadBytes{ 0 }, applied{ 0 }, versions{ 0 };
 		};
 
 		Stats& Counts()
@@ -186,6 +189,10 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 				a_texture.view->Release();
 			a_texture.texture = nullptr;
 			a_texture.view = nullptr;
+			// Map's copy has this data's size and contents, and the next data may be larger.
+			delete[] a_texture.mapped;
+			a_texture.mapped = nullptr;
+			a_texture.mappedSize = 0;
 		}
 
 		void DataChanged(Texture& a_texture)
@@ -284,6 +291,58 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			uploads.queue.push_back(std::move(a_upload));
 		}
 
+		/**
+		 * @brief Whether writing a_rects would change what a draw of the open stream reads: a stream's uploads are all applied before its
+		 * first draw. The glyph cache writes a glyph over one it dropped, which text drawn earlier in the frame may still show.
+		 */
+		bool OverwritesDrawn(const Texture& a_texture, std::int32_t a_level, std::int32_t a_count, const RE::GTexture::UpdateRect* a_rects)
+		{
+			const float width = static_cast<float>((std::max)(a_texture.desc.Width >> a_level, 1u));
+			const float height = static_cast<float>((std::max)(a_texture.desc.Height >> a_level, 1u));
+			for (std::int32_t i = 0; i < a_count; ++i) {
+				const auto& rect = a_rects[i];
+				const float x = static_cast<float>(rect.dest.x), y = static_cast<float>(rect.dest.y);
+				// Neighbouring glyphs may share a texel of padding, which overwrites nothing that is seen.
+				const float uv[4] = { (x + 1.0f) / width, (y + 1.0f) / height, (x + static_cast<float>(rect.src.right - rect.src.left) - 1.0f) / width,
+					(y + static_cast<float>(rect.src.bottom - rect.src.top) - 1.0f) / height };
+				if (uv[0] < uv[2] && uv[1] < uv[3] && OpenStreamDrew(reinterpret_cast<const RE::GTexture*>(&a_texture), uv))
+					return true;
+			}
+			return false;
+		}
+
+		/**
+		 * @brief Gives a_texture new memory with the old contents, for writes that draws already recorded must not see: those hold the old
+		 * view, and draws from here on name the new one. False, and nothing changed, when it cannot be made.
+		 */
+		bool StartVersion(Texture& a_texture, std::uint64_t a_sequence)
+		{
+			auto* device = Device();
+			// A watched side texture keeps writing the memory it knows.
+			if (!device || !a_texture.view || a_texture.sideWatch || a_texture.desc.Usage != D3D11_USAGE_DEFAULT || a_texture.desc.BindFlags != D3D11_BIND_SHADER_RESOURCE)
+				return false;
+			winrt::com_ptr<ID3D11Texture2D> made;
+			winrt::com_ptr<ID3D11ShaderResourceView> view;
+			if (FAILED(device->CreateTexture2D(&a_texture.desc, nullptr, made.put())) || FAILED(device->CreateShaderResourceView(made.get(), nullptr, view.put())))
+				return false;
+			Util::SetResourceName(made.get(), "Scaleform::Texture %ux%u format %u", a_texture.desc.Width, a_texture.desc.Height, static_cast<unsigned>(a_texture.desc.Format));
+			Upload copy;
+			copy.sequence = a_sequence;
+			copy.texture = made;
+			copy.copyOf.copy_from(a_texture.texture);
+			Queue(std::move(copy));
+			{
+				// The census reads the live textures under this lock.
+				std::scoped_lock lock(Live().mutex);
+				a_texture.texture->Release();
+				a_texture.view->Release();
+				a_texture.texture = made.detach();
+				a_texture.view = view.detach();
+			}
+			Counts().versions.fetch_add(1, std::memory_order_relaxed);
+			return true;
+		}
+
 		// ---------------------------------------------------------------------------------------------------------------------
 		// GTextureD3D1x's slots, CS's ports.
 
@@ -296,7 +355,6 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			}
 			ReleaseData(*a_self);
 			FreeHandlers(a_self->multipleHandlers, a_self->handlers);
-			delete[] a_self->mapped;
 			Counts().live.fetch_sub(1, std::memory_order_relaxed);
 			if (a_flags & 1)
 				delete a_self;
@@ -461,6 +519,11 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			const std::uint32_t bpp = format == kImageARGB ? 4u : format == kImageRGB ? 3u :
 			                                                                            1u;
 			const auto sequence = g_uploadSequence.load(std::memory_order_acquire);
+			if (OverwritesDrawn(*a_self, a_level, a_count, a_rects) && !StartVersion(*a_self, sequence)) {
+				static std::atomic_flag logged;
+				if (!logged.test_and_set())
+					logger::warn("[ORG] Scaleform: a texture written after a draw of the same frame read it could not get new memory; the draw shows the new contents (logged once)");
+			}
 			for (std::int32_t i = 0; i < a_count; ++i) {
 				const auto& rect = a_rects[i];
 				const auto width = static_cast<std::uint32_t>(rect.src.right - rect.src.left);
@@ -1017,6 +1080,12 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		auto textures = std::make_shared<std::vector<winrt::com_ptr<ID3D11Texture2D>>>();
 		textures->reserve(ready.size());
 		for (auto& upload : ready) {
+			if (upload.copyOf) {
+				context->CopyResource(upload.texture.get(), upload.copyOf.get());
+				textures->push_back(std::move(upload.copyOf));
+				textures->push_back(std::move(upload.texture));
+				continue;
+			}
 			context->UpdateSubresource(upload.texture.get(), upload.subresource, upload.whole ? nullptr : &upload.box, upload.bytes.data(), upload.rowPitch, 0);
 			textures->push_back(std::move(upload.texture));
 		}
@@ -1123,7 +1192,7 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			// A native handle wraps nothing; a handle that wraps an object hands out another device's texture.
 			const bool wraps = row.texture && RenderGraph::Engine::Tripwire::WrappedOf(row.texture.get());
 			out += fmt::format("{},{:#x},{},{},\"{}\",{},{},{},{},{},{:#x},{:#x},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:#010x}\n", row.serial,
-				reinterpret_cast<std::uintptr_t>(row.object), row.refs, row.made < 4 ? kMade[row.made] : "?", FailureName(row.failed), row.desc.Width, row.desc.Height,
+				reinterpret_cast<std::uintptr_t>(row.object), row.refs, row.made < std::size(kMade) ? kMade[row.made] : "?", FailureName(row.failed), row.desc.Width, row.desc.Height,
 				row.desc.MipLevels, static_cast<int>(row.desc.Format), static_cast<int>(row.desc.Usage), row.desc.BindFlags, row.desc.CPUAccessFlags, row.texture ? 1 : 0,
 				row.view ? 1 : 0, row.mapped ? 1 : 0, row.updates, row.unmaps, row.lastUpload, row.texture ? PendingUploads(row.texture.get()) : 0, wraps ? 1 : 0,
 				native ? 1 : 0, facts.serial, facts.initialData ? 1 : 0, facts.written ? 1 : 0, facts.ownership, facts.promoted ? 1 : 0, facts.graphOwned ? 1 : 0,
@@ -1141,8 +1210,8 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			std::scoped_lock lock(uploads.mutex);
 			queued = uploads.queue.size();
 		}
-		return fmt::format("CS UI objects: {} textures and {} targets made, {} alive; {} uploads ({} KiB) queued, {} applied, {} waiting; temp pool {} targets, {} stencils",
+		return fmt::format("CS UI objects: {} textures and {} targets made, {} alive; {} uploads ({} KiB) queued, {} applied, {} waiting, {} new versions; temp pool {} targets, {} stencils",
 			counts.textures.exchange(0), counts.targets.exchange(0), counts.live.load(), counts.uploads.exchange(0), counts.uploadBytes.exchange(0) / 1024,
-			counts.applied.exchange(0), queued, Pool().targets.size(), Pool().stencils.size());
+			counts.applied.exchange(0), queued, counts.versions.exchange(0), Pool().targets.size(), Pool().stencils.size());
 	}
 }

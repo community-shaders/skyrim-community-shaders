@@ -19,6 +19,7 @@
 #include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "State.h"
+#include "Utils/Logging.h"
 
 #include <array>
 #include <cstdint>
@@ -224,12 +225,21 @@ namespace RenderGraph::Engine::ImageSpace
 				table->parts[0].count, a_build.levels, a_build.width, a_build.height, a_build.finalWidth, a_build.finalHeight);
 		}
 
+		/** @brief A step's loaded textures by heap index, and what keeps them. */
+		struct LoadedSources
+		{
+			SourcesAt sources{};
+			std::shared_ptr<const void> owners;
+		};
+
 		/**
-		* @brief Stages the loaded textures of a_slots by heap index, held with the run: the sixteen tint masks, or a book page copy's t0. An
+		* @brief The loaded textures of a_slots by heap index, held with the run: the sixteen tint masks, or a book page copy's t0. An
 		* unset slot reads the null texture. A slot holding an engine render target reads the null texture, since the graph has no declared
-		* read of it. Logged once.
+		* read of it. Logged once. A texture that can never be read reads the null texture too.
+		* @return False while a texture is still loading. These steps' results are kept (a baked face, a page of a book), so the step is not
+		* drawn with a texture missing: whoever asked for it asks again.
 		*/
-		void StageLoadedSources(Pending& a_pending, std::uint32_t a_slots)
+		bool ResolveLoadedSources(std::uint32_t a_slots, LoadedSources& a_out)
 		{
 			auto owners = std::make_shared<std::vector<std::shared_ptr<const void>>>();
 			SourcesAt sources{};
@@ -245,10 +255,16 @@ namespace RenderGraph::Engine::ImageSpace
 				if (target >= 0)
 					targets += fmt::format("{}t{} {}", targets.empty() ? "" : ", ", slot, NameForLog(target));
 				auto& textures = ::DCLF::GpuTextures::Get();
-				auto binding = view && target < 0 ? textures.ResolveBinding(view, kImageSpaceTag) : ::DCLF::GpuTextures::Binding{};
-				if (!binding)
-					binding = textures.NullOf(::DCLF::GpuTextures::ViewKind::Texture2D);
-				if (!binding)
+				auto resolved = textures.ResolveBinding(target < 0 ? view : nullptr, kImageSpaceTag);
+				if (resolved.State().answer == Util::Answer::Never) {
+					static Util::ReasonLog s_unread("[ORG] ImageSpace: a loaded-texture step reads the null texture", spdlog::level::warn);
+					s_unread.Report("a texture was rejected", ::DCLF::GpuTextures::DescribeFailure(view, slot, resolved.State()));
+				}
+				::DCLF::GpuTextures::Binding binding;
+				const auto outcome = textures.OrNull(std::move(resolved)).Take(binding);
+				if (outcome.Waits())
+					return false;
+				if (!outcome.Ready())
 					RenderGraph::Fatal("ImageSpace", "the zero Texture2D view could not be made");
 				sources[slot] = binding.index;
 				if (binding.owner)
@@ -259,8 +275,9 @@ namespace RenderGraph::Engine::ImageSpace
 				if (count++ == 0)
 					logger::info("[ORG] ImageSpace: a loaded-texture step's slots {} hold engine targets; they read the null texture (counted, logged once)", targets);
 			}
-			a_pending.sources = sources;
-			a_pending.source = std::move(owners);
+			a_out.sources = sources;
+			a_out.owners = std::move(owners);
+			return true;
 		}
 	}
 
@@ -356,9 +373,16 @@ namespace RenderGraph::Engine::ImageSpace
 		}
 		const auto before = client.batch.size();
 		const auto* spec = find.Part().SpecOf(entry);
+		const auto latched = spec ? LatchedSlots(spec->key.effect, spec->permutation) : 0u;
+		LoadedSources loaded;
+		// Before the step is staged, so a step that has to wait is not counted as taken.
+		if (latched && !ResolveLoadedSources(latched, loaded))
+			return true;
 		StageStep(client, entry, spec, a_effect, a_compute, a_groups);
-		if (const auto latched = spec ? LatchedSlots(spec->key.effect, spec->permutation) : 0u; latched && client.batch.size() > before)
-			StageLoadedSources(client.batch.back(), latched);
+		if (latched && client.batch.size() > before) {
+			client.batch.back().sources = loaded.sources;
+			client.batch.back().source = std::move(loaded.owners);
+		}
 		return true;
 	}
 }

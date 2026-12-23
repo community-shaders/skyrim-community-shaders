@@ -79,10 +79,10 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		// One run gate entry per command. A longer segment is drawn in several runs.
 		constexpr std::uint32_t kGateEntries = 1024;
 		// The UI stage's fixed instances. Interface runs before a menu's scene use 16 to 31 and runs after it use 0 to 15. Runs after
-		// a second and a third scene in the frame, which only plugins draw, use 32 to 39 and 40 to 47.
-		// All are declared every frame and unused ones stay closed. More runs at one step than that is a mismatch, and the
-		// segment is left out. Each open menu draws at least one segment, and UI mods add menus that stay open over the HUD
-		// and the main menu, so 8 a side is too few.
+		// a second and a third scene in the frame, which only plugins draw, use 32 to 39 and 40 to 47. Runs past a step's own instances
+		// use the next step's, so a frame has all of them whether or not a menu scene is drawn.
+		// All are declared every frame and unused ones stay closed. More runs than that is a mismatch, and the segment is left out.
+		// Each open menu draws at least one segment, and UI mods add menus that stay open over the HUD and the main menu.
 		constexpr std::uint32_t kInstances = 48;
 		// Scratch images for GFx render targets. A blur needs its source and two intermediates, plus one for a nested target.
 		constexpr std::uint32_t kScratchTargets = 4;
@@ -314,7 +314,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			bool committed = false;
 			bool executed = false;
 			const char* commitReason = nullptr;
-			bool commitLagged = false;  // the commit's reason is schedule lag, not a refusal
+			const char* partialReason = nullptr;  // why some of the pending display's draws are missing while the rest is drawn
 		};
 
 		PathState& Path()
@@ -764,6 +764,8 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			++state.commits;
 			std::vector<std::uint32_t> textures(display.textures.size(), 0);
 			std::vector<const void*> reads(display.textures.size(), nullptr);
+			// Textures that cannot be read yet. Only the draws that read them are left out: the rest of the segment is a menu's too.
+			std::vector<bool> waiting(display.textures.size(), false);
 			const bool tracing = UiTrace::On();
 			for (std::size_t i = 0; i < display.textures.size(); ++i) {
 				auto* view = display.textures[i];
@@ -795,23 +797,35 @@ namespace RenderGraph::Engine::Scaleform::Passes
 					if (tracing)
 						UiTrace::Resolved(i, readKind, ~0u, added ? "a new engine target read, declared from the next build" : "");
 					if (added) {
-						state.commitReason = "a new engine target read (drawn once the UI stage's build declares it)";
-						state.commitLagged = true;
-						return;
+						state.partialReason = "a draw of a new engine target read (drawn once the UI stage's build declares it)";
+						waiting[i] = true;
 					}
 					continue;
 				}
-				const auto* kept = state.bindings.Resolve(view, ::DCLF::GpuTextures::Tag(::DCLF::GpuTextures::Source::Scaleform));
+				const KeptBindings::Kept* kept = nullptr;
+				const auto outcome = state.bindings.Resolve(view, ::DCLF::GpuTextures::Tag(::DCLF::GpuTextures::Source::Scaleform)).Take(kept);
 				declared.reset();
-				if (!kept) {
-					if (tracing) {
-						// Asked again for the trace, so it can say why there is no binding.
-						::DCLF::GpuTextures::ResolveFailure failure{};
-						(void)::DCLF::GpuTextures::Get().ResolveBinding(view, ::DCLF::GpuTextures::Tag(::DCLF::GpuTextures::Source::Scaleform), &failure);
-						UiTrace::Resolved(i, readKind, ~0u, ::DCLF::GpuTextures::DescribeFailure(view, 0, failure));
+				if (!outcome.Ready()) {
+					if (tracing)
+						UiTrace::Resolved(i, readKind, ~0u, ::DCLF::GpuTextures::DescribeFailure(view, 0, outcome));
+					if (outcome.Waits()) {
+						state.partialReason = "a draw of a texture that is still loading";
+						waiting[i] = true;
+						continue;
 					}
-					state.commitReason = "a texture's view cannot be resolved";
-					return;
+					// It can never be read. Its draws read zero, as D3D11 reads a texture without a view.
+					auto null = ::DCLF::GpuTextures::Get().NullOf(::DCLF::GpuTextures::ViewKind::Texture2D);
+					if (!null) {
+						state.commitReason = "the zero Texture2D view could not be made";
+						return;
+					}
+					state.partialReason = "a texture that cannot be read (its draws read zero)";
+					::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::Refused, ::RenderGraph::Frame::SegmentId::Count,
+						fmt::format("a Scaleform texture reads zero: {}", ::DCLF::GpuTextures::DescribeFailure(view, 0, outcome)));
+					textures[i] = null.index;
+					reads[i] = nullptr;
+					frame->owners.push_back(std::move(null.owner));
+					continue;
 				}
 				if (tracing)
 					UiTrace::Resolved(i, readKind, kept->index, {});
@@ -831,7 +845,9 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			kept.lastFrame = frameNumber;
 			if (!kept.staging || kept.bytes != display.staging) {
 				kept.staging = AcquireStaging("Scaleform", display.staging.size());
-				std::memcpy(kept.staging->mapped, display.staging.data(), display.staging.size());
+				// A segment that only clears has no bytes.
+				if (!display.staging.empty())
+					std::memcpy(kept.staging->mapped, display.staging.data(), display.staging.size());
 				kept.bytes = display.staging;
 			}
 			frame->staging = kept.staging;
@@ -839,13 +855,16 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			const std::size_t first = state.pendingFirst;
 			const std::size_t last = std::min<std::size_t>(first + state.pendingCount, display.commands.size());
 			frame->commands.reserve(last - first);
+			const auto waits = [&](const Command& a_command) {
+				return std::ranges::any_of(a_command.textures, [&](std::int32_t a_texture) { return a_texture >= 0 && waiting[static_cast<std::size_t>(a_texture)]; });
+			};
 			for (std::size_t i = first; i < last; ++i) {
 				const Command& command = display.commands[i];
 				FrameCommand& out = frame->commands.emplace_back();
 				out.kind = command.kind;
 				if (command.kind != Command::Kind::Draw)
 					continue;
-				out.program = state.pendingPrograms[i].get();
+				out.program = waits(command) ? nullptr : state.pendingPrograms[i].get();
 				out.stencilRef = command.stencilRef;
 				out.lines = command.state.lines != 0;
 				const auto textureOf = [&](std::uint32_t a_stage) {
@@ -919,7 +938,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			state.instances->OpenDraw(run, instance, 1);
 			state.filled[instance].push_back(slots);
 			for (std::size_t i = first; i < last; ++i)
-				if (display.commands[i].kind == Command::Kind::Draw && state.pendingPrograms[i])
+				if (display.commands[i].kind == Command::Kind::Draw && state.pendingPrograms[i] && !waits(display.commands[i]))
 					state.gate->OpenDraw(instance * kGateEntries + static_cast<std::uint32_t>(i - first), display.commands[i].vertexCount);
 			state.committed = true;
 		}
@@ -1635,27 +1654,29 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			return false;
 		}
 
-		// One run per kGateEntries commands. The target and depth carry each run's result into the next.
+		// One run per kGateEntries commands, and one for a segment that only clears. The target and depth carry each run's result into
+		// the next.
 		state.pending = &a_display;
 		state.pendingSurface = surface;
 		state.pendingDepth = needsDepth;
+		state.partialReason = nullptr;
 		a_reason = nullptr;
-		for (std::uint32_t first = 0; first < commandCount && !a_reason; first += kGateEntries) {
+		std::uint32_t first = 0;
+		do {
 			state.pendingFirst = first;
 			state.pendingCount = std::min(kGateEntries, commandCount - first);
 			state.committed = false;
 			state.executed = false;
 			state.commitReason = nullptr;
-			state.commitLagged = false;
 			const auto result = FrameAnchors::Run(Anchor::Interface);
 			if (!result)
 				a_reason = ReasonOf(result.status);
-			else if (!state.committed) {
+			else if (!state.committed)
 				a_reason = state.commitReason ? state.commitReason : "the commit did not run";
-				a_lagged = state.commitLagged;
-			} else if (!state.executed)
+			else if (!state.executed)
 				a_reason = "the client was not in the Interface epoch";
-		}
+			first += kGateEntries;
+		} while (first < commandCount && !a_reason);
 		state.pending = nullptr;
 		state.pendingSurface = nullptr;
 		state.pendingFirst = state.pendingCount = 0;
@@ -1663,8 +1684,10 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		// New tracked reads register the client again now that the display's runs are done.
 		if (state.readsChanged)
 			RegisterReads(state);
-		if (!a_reason)
+		if (!a_reason) {
+			a_reason = state.partialReason;
 			return true;
+		}
 		Failure(a_reason);
 		return false;
 	}

@@ -80,8 +80,8 @@ namespace ImGuiRenderer
 			// An icon's ORG copy is one of the backend's exempt textures, read through its own views.
 			if (auto icon = Util::IconLoader::OrgBinding(view); icon.texture)
 				return icon;
-			const auto* kept = Renderer().bindings.Resolve(view, DCLF::GpuTextures::Tag(DCLF::GpuTextures::Source::ImGui));
-			if (!kept)
+			const RenderGraph::KeptBindings::Kept* kept = nullptr;
+			if (!Renderer().bindings.Resolve(view, DCLF::GpuTextures::Tag(DCLF::GpuTextures::Source::ImGui)).Take(kept).Ready())
 				return {};
 			return { kept->index, kept->owner };
 		}

@@ -14,10 +14,11 @@ namespace RenderGraph
 		constexpr std::uint64_t kIdleFrames = 60;
 	}
 
-	const KeptBindings::Kept* KeptBindings::Resolve(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::source_location a_where)
+	Util::Resolved<const KeptBindings::Kept*> KeptBindings::Resolve(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::source_location a_where)
 	{
+		using Result = Util::Resolved<const Kept*>;
 		if (!a_view)
-			return nullptr;
+			return Result::Empty();
 		auto& textures = ::DCLF::GpuTextures::Get();
 		const std::uint32_t generation = textures.Generation();
 		const std::uint64_t frame = Frame::Driver::Current().frame;
@@ -28,13 +29,15 @@ namespace RenderGraph
 		const auto found = std::ranges::find_if(entries, [&](const Entry& a_entry) { return a_entry.key.get() == a_view; });
 		if (found != entries.end() && !UndeclaredAccess::On() && found->generation == generation && !::DCLF::GpuTextures::Superseded(found->kept.owner.get())) {
 			found->lastFrame = frame;
-			return &found->kept;
+			return Result::Ready(&found->kept);
 		}
-		auto binding = textures.ResolveBinding(a_view, a_sourceTag, nullptr, a_where);
-		if (!binding || binding.pending) {
+		::DCLF::GpuTextures::Binding binding;
+		if (const auto outcome = textures.ResolveBinding(a_view, a_sourceTag, a_where).Take(binding); !outcome.Ready()) {
 			if (found != entries.end())
 				entries.erase(found);
-			return nullptr;
+			return outcome.answer == Util::Answer::Pending ? Result::Pending(outcome.wake, outcome.why) :
+			       outcome.answer == Util::Answer::Failed  ? Result::Failed(outcome.wake, outcome.why) :
+			                                                 Result::Never(outcome.why);
 		}
 		Entry* entry = found != entries.end() ? &*found : &entries.emplace_back();
 		if (!entry->key) {
@@ -49,6 +52,6 @@ namespace RenderGraph
 		entry->kept.owner = std::move(binding.owner);
 		entry->generation = generation;
 		entry->lastFrame = frame;
-		return &entry->kept;
+		return Result::Ready(&entry->kept);
 	}
 }

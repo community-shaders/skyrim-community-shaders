@@ -31,7 +31,7 @@ namespace DCLF::Features::Precipitation
 			const std::uint32_t reg = Water::kHeaderRegisters[h];
 			const Kind kind = Water::kHeaderKinds[h];
 			Family::Header header;
-			GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+			Util::Outcome failure;
 			ID3D11ShaderResourceView* view = nullptr;
 			const auto result = Family::ResolveHeader(reg, kind, GpuTextures::Tag(GpuTextures::Source::FamilyHeader, static_cast<std::uint32_t>(h)), header, a_run.owners,
 				&failure, &view);

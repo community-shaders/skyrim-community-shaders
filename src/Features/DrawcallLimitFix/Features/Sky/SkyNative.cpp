@@ -499,11 +499,11 @@ namespace DCLF::Features::Sky::Native
 			Slots slots{ .views = a_views, .used = a_used };
 			for (std::uint32_t t = 0; t < 3; ++t) {
 				auto* view = a_views[t];
-				GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+				Util::Outcome failure;
 				if (Family::SlotTexture(view, GpuTextures::ViewKind::Texture2D, GpuTextures::Tag(GpuTextures::Source::FrameSlot, t), slots.textures[t], slots.owners, &failure) !=
 					Family::SlotResult::Ok) {
 					a_why = std::format("t{}: {}", t, GpuTextures::DescribeFailure(view, t, failure));
-					a_streaming = failure == GpuTextures::ResolveFailure::Pending || failure == GpuTextures::ResolveFailure::StreamedWindow;
+					a_streaming = failure.Waits();
 					return nullptr;
 				}
 				// t0 and t1: WRAP, LINEAR (SetupGeometry); t2: WRAP, POINT (SetupTechnique).
@@ -1450,7 +1450,7 @@ namespace DCLF::Features::Sky::Native
 			for (std::uint32_t t = 0; t < Scenes::kEffectSlots; ++t) {
 				const bool written = t < Scenes::kEffectSlotsRead && ((result.record.textureWritten >> t) & 1);
 				auto* view = written ? Unwrap(result.record.textures[t]) : nullptr;
-				GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+				Util::Outcome failure;
 				const auto slot = Family::SlotTexture(view, GpuTextures::ViewKind::Texture2D, GpuTextures::Tag(GpuTextures::Source::FrameSlot, t), c.textures[t], a_owners, &failure);
 				if (slot == Family::SlotResult::Published) {
 					// A target a graph pass writes, such as the depth copy a soft effect samples, is read by its published id.
@@ -1461,7 +1461,7 @@ namespace DCLF::Features::Sky::Native
 					}
 				} else if (slot != Family::SlotResult::Ok) {
 					a_why = std::format("t{}: {}", t, GpuTextures::DescribeFailure(view, t, failure));
-					const bool streaming = failure == GpuTextures::ResolveFailure::Pending || failure == GpuTextures::ResolveFailure::StreamedWindow;
+					const bool streaming = failure.Waits();
 					return streaming ? PassResult::LeftOut : PassResult::Failed;
 				}
 				const std::uint32_t filter = result.record.filterModes[t] == kUnwrittenFilterMode ? 0u : result.record.filterModes[t];

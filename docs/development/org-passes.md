@@ -349,7 +349,9 @@ and passes declare `twin.Graph()`. Every twin states its lifetime:
 - Any other D3D11 texture: `FrameAnchors::ImportTexture("cs.d3d11.<name>", { .texture, .srv, .uav, .rtv })`. Import inside a
   declared client's key or make, never mid-frame.
 - A texture a D3D11 feature produces can be read untracked through `DCLF::GpuTextures::ResolveBinding(srv)`. Retain the binding in
-  the recording.
+  the recording. It returns a `Util::Resolved` (`src/Utils/Resolved.h`): take the binding with `Take` and look at the outcome. Leave the
+  draw out while it `Waits`, and use `OrNull` where an empty slot or a texture that can never be read should read zero. Never keep a
+  result (a bake, a cached copy) that was drawn while a texture was waited for.
 
 ### Across epochs
 

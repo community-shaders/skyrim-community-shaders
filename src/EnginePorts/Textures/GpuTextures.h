@@ -12,6 +12,7 @@
 
 #include "RenderGraph/Async/EventQueue.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
+#include "Utils/Resolved.h"
 
 struct ID3D11ShaderResourceView;
 
@@ -139,16 +140,6 @@ namespace DCLF
 			Buffer,
 		};
 
-		/** @brief Why ResolveBinding gave no binding. */
-		enum class ResolveFailure : std::uint8_t
-		{
-			None,
-			Rejected,  // DescribeFailure says why
-			Pending,  // a later call takes it
-			StreamedWindow,  // full window not loaded yet, a later call takes it
-			NoContext,
-		};
-
 		static GpuTextures& Get();
 
 		/** @brief The scene renderer's hooks (GpuTextureSceneHooks). */
@@ -157,8 +148,12 @@ namespace DCLF
 		/** @brief Who asked for the superseded imports still alive, each holding an old storage. */
 		std::string DescribeSuperseded() const;
 
-		/** @brief Resolve with ownership of this exact import and descriptor slot, importing inline if needed. a_sourceTag is diagnostic only. */
-		Binding ResolveBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag = ~0u, ResolveFailure* a_failure = nullptr,
+		/**
+		 * @brief Resolve with ownership of this exact import and descriptor slot, importing inline if needed. a_sourceTag is diagnostic only.
+		 * No view is Empty. A texture whose import or full window is on its way is Pending, one whose load is tried again Failed, and a
+		 * rejected one Never. For a register that must read something, see OrNull.
+		 */
+		Util::Resolved<Binding> ResolveBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag = ~0u,
 			std::source_location a_where = std::source_location::current());
 
 		/**
@@ -166,11 +161,17 @@ namespace DCLF
 		 * waiting for the full one. The import is superseded when the window changes (RelocatedViews names it, Superseded says so),
 		 * and the holder resolves again then.
 		 */
-		Binding ResolveFollowingWindow(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag = ~0u, ResolveFailure* a_failure = nullptr,
+		Util::Resolved<Binding> ResolveFollowingWindow(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag = ~0u,
 			std::source_location a_where = std::source_location::current());
 
 		/** @brief Any thread that resolves. A zero-reading binding of a_kind for an empty slot, or kInvalid if it could not be made. */
 		Binding NullOf(ViewKind a_kind);
+
+		/**
+		 * @brief a_resolved, with a_kind's zero-reading view in place of an empty slot or a texture that can never be read. What is still
+		 * waited for stays so: a caller that drew it as zero would show, or bake, the wrong image. Never only if NullOf fails.
+		 */
+		Util::Resolved<Binding> OrNull(Util::Resolved<Binding> a_resolved, ViewKind a_kind = ViewKind::Texture2D);
 
 		/** @brief Render thread. The 1x1 zero D3D11 view of a_kind that NullOf imports, or null for a buffer or when it could not be made. */
 		static ID3D11ShaderResourceView* NullView(ViewKind a_kind);
@@ -178,8 +179,8 @@ namespace DCLF
 		/** @brief The words DescribeFailure ends with for a texture still on its way (importing, or streaming its window in). */
 		static constexpr std::string_view kLaterBatch = "a later batch takes it";
 
-		/** @brief One log line describing a refusal: the texture's file or name, its shape and what refused it. Takes the registry lock. */
-		static std::string DescribeFailure(ID3D11ShaderResourceView* a_view, std::uint32_t a_slot, ResolveFailure a_failure);
+		/** @brief One log line for a resolve that gave no binding: the texture's file or name, its shape and why. Takes the registry lock. */
+		static std::string DescribeFailure(ID3D11ShaderResourceView* a_view, std::uint32_t a_slot, const Util::Outcome& a_outcome);
 
 		/** @brief A source tag in words, for logs. */
 		static std::string SourceName(std::uint32_t a_tag);
@@ -223,14 +224,15 @@ namespace DCLF
 
 		/**
 		 * @brief Any thread. Views superseded since a_cursor, which it advances: those DXVK moved (ORG's commit, at Present) and those
-		 * that name another image now (NoteViewChanged).
+		 * that name another image now (NoteViewChanged), a rejected view among them when its texture loaded after all.
 		 * False when the log no longer reaches a_cursor, so every binding should be resolved again.
 		 */
 		bool RelocatedViews(std::uint64_t& a_cursor, std::vector<ID3D11ShaderResourceView*>& a_out) const;
 
 		/**
 		 * @brief Any thread. The view names another image now, so supersede its import: a streamed texture got a new window, or the
-		 * engine target set pointed an engine target's view at a new version (a resize). a_view is an identity, never dereferenced.
+		 * engine target set pointed an engine target's view at a new version (a resize). A view rejected because its texture had not
+		 * loaded can be imported again. a_view is an identity, never dereferenced.
 		 */
 		void NoteViewChanged(const ID3D11ShaderResourceView* a_view);
 
@@ -257,7 +259,7 @@ namespace DCLF
 
 	private:
 		GpuTextures();
-		Binding Resolve(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, ResolveFailure* a_failure, std::source_location a_where, bool a_pinFull);
+		Util::Resolved<Binding> Resolve(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::source_location a_where, bool a_pinFull);
 
 		std::atomic<std::uint32_t> generation{ 0 };
 

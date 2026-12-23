@@ -64,13 +64,25 @@ namespace TextureStreaming
 	};
 
 	/**
+	 * @brief CurrentWindow, with a_graph filled when the render graph owns that window (no owner in it otherwise). Read as one, so a window
+	 * replaced meanwhile is not taken for a D3D11 one. The caller releases the view. Any thread; a_shell must be alive.
+	 */
+	ID3D11ShaderResourceView* CurrentWindow(ID3D11ShaderResourceView* a_shell, GraphWindow& a_graph);
+
+	/**
 	 * @brief Whether a_window (what CurrentWindow returned for a_shell) is a window the render graph owns, and if so its index. Any
 	 * thread; a_shell must be alive. False for a D3D11 window, or one replaced since.
 	 */
 	bool GraphWindowOf(ID3D11ShaderResourceView* a_shell, const ID3D11ShaderResourceView* a_window, GraphWindow& a_out);
 
-	/** @brief Whether a view needs nothing more to be drawn: not a shell, or it has its base window, or its load failed. Any thread. */
+	/** @brief Whether a view needs nothing more to be drawn: not a shell, or it has its base window, or its load failed (TriesAgain). Any thread. */
 	bool BaseReady(const ID3D11ShaderResourceView* a_view);
+
+	/**
+	 * @brief Whether a view is a shell whose window, if it has none, may still come: a failed load is tried again until it failed several
+	 * times in a row. The window listener hears of the window that ends such a wait. Any thread.
+	 */
+	bool TriesAgain(const ID3D11ShaderResourceView* a_view);
 
 	/** @brief Asks for a view's base window, once. Any thread, never blocks; nothing for a view that is not a shell. */
 	void RequestBase(const ID3D11ShaderResourceView* a_view);
@@ -92,7 +104,7 @@ namespace TextureStreaming
 	/**
 	 * @brief A holder keeps this view's first import rather than follow swaps (tree LOD, the engine draw families): its texture stays at full resolution,
 	 * from the first call on, and whether or not the full window is there already.
-	 * @return whether the full window is there; if not, it was asked for (again every second while it is missing, since the
+	 * @return whether the full window is there, or its load was given up; if not, it was asked for (again every second while it is missing, since the
 	 * controller's later requests replace the ask), and the holder asks again later. A pinned texture's upgrade counts as on screen.
 	 */
 	bool PinFull(const ID3D11ShaderResourceView* a_view);
@@ -135,7 +147,7 @@ namespace TextureStreaming
 	};
 	void SetScheduler(Scheduler a_scheduler);
 
-	/** @brief A shell's window changed. a_shell is an identity: it may not be dereferenced. On the building thread, outside every lock here. */
+	/** @brief A shell's window changed, or its first one came after a failed load. a_shell is an identity: it may not be dereferenced. On the building thread, outside every lock here. */
 	void SetWindowListener(std::function<void(const ID3D11ShaderResourceView* a_shell)> a_listener);
 
 	/** @brief Where a demand comes from: what is on screen is the last to lose detail when VRAM is short. */

@@ -204,6 +204,9 @@ namespace RenderGraph::Engine::Scaleform::Translation
 		std::vector<Redirect> redirects;
 		std::uint64_t redirectSerial = 0;
 		std::uint32_t pinnedScratch = 0;  // one bit per scratch image a filter holds between its passes
+		// One bit per scratch image a segment was drawn into since AcquireScratch gave it out. Without it the image holds what an earlier
+		// target or frame left, so nothing may read it, and the next segment into it clears it.
+		std::uint32_t scratchFilled = 0;
 		std::uint32_t leftOut = 0;
 		std::uint32_t graphSegments = 0;
 		// The pixel stage last bound, for a draw with the fill off, since ApplyFillStyle sets nothing then.

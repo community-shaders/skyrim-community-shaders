@@ -331,10 +331,11 @@ namespace RenderGraph::Engine::ImageSpace
 		} else if (id == E::ISCopySubRegionCS) {
 			// BGSAutoWater loads these and never writes them, so the graph exempts them from declarations. Held until the run retires.
 			auto* view = StepSource::FlowSource();
-			auto binding = view ? ::DCLF::GpuTextures::Get().ResolveBinding(view, kImageSpaceTag) : ::DCLF::GpuTextures::Binding{};
-			if (!binding) {
+			::DCLF::GpuTextures::Binding binding;
+			if (const auto outcome = ::DCLF::GpuTextures::Get().ResolveBinding(view, kImageSpaceTag).Take(binding); !outcome.Ready()) {
 				client.batch.pop_back();
-				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment, "a flow copy's source texture has no heap index");
+				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment,
+					fmt::format("a flow copy's source texture has no heap index: {}", ::DCLF::GpuTextures::DescribeFailure(view, 0, outcome)));
 			} else {
 				pending.at.source = binding.index;
 				pending.source = std::move(binding.owner);
