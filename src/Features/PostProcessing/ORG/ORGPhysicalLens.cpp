@@ -953,8 +953,8 @@ namespace ORGPostChain
 						// The ghosts use the model of the paths version the adopted revision holds. A new model starts the beams over, as PrepareOptics does.
 						const auto model = paths->Current();
 						CopyModel(data, *std::static_pointer_cast<const Parameters>(model));
-						if (model.get() != beamModel) {
-							beamModel = model.get();
+						if (model != beamModel) {
+							beamModel = model;
 							lastGhostFrame = ~0u;
 						}
 					}
@@ -1005,7 +1005,7 @@ namespace ORGPostChain
 						}
 					}
 					// Cache only selected paths' plans. A new model or sensor starts the table over.
-					const PlanKey key{ paths->Current().get(), sensorWidth, sensorHeight };
+					const PlanKey key{ paths->Current(), sensorWidth, sensorHeight };
 					if (!madePlan || madePlan->model != key.model || madePlan->sensorWidth != key.sensorWidth || madePlan->sensorHeight != key.sensorHeight) {
 						a_commit.Open(r.planClearEntry, (kPlanCount + 63) / 64);
 						pendingPlan = key;
@@ -1046,7 +1046,7 @@ namespace ORGPostChain
 
 			struct PlanKey
 			{
-				const void* model = nullptr;  // the current ghost paths' snapshot
+				std::shared_ptr<const void> model;  // the current ghost paths' snapshot, held so that another cannot take its address
 				float sensorWidth = 0, sensorHeight = 0;
 			};
 
@@ -1573,7 +1573,7 @@ namespace ORGPostChain
 			std::shared_ptr<RunReadback> readback;  // kept across builds; each build has its stamp region
 			std::uint32_t firstFocusStamp = 0;      // the stamp of the last reset's run
 			unsigned lastFocusFrame = ~0u, lastGhostFrame = ~0u;
-			const void* beamModel = nullptr;  // the paths snapshot the beams last traced
+			std::shared_ptr<const void> beamModel;  // the paths snapshot the beams last traced, held as PlanKey::model
 			float resolvedFocusM = 10.f;
 			bool lastMapped = false, lastConfigured = true;  // for the log line when either changes
 
