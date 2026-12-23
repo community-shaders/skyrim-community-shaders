@@ -10,7 +10,7 @@
 // - Cell water and water inside statics (a horse trough, 'Water1024'): under objRoot's BSMultiBoundNode children. Core already
 //   tracks those as category nodes, so they need no root here. An entry has one category node, the nearest, so nothing is
 //   tracked twice: the trough's Lighting shapes and its water shape are each one entry under the same multibound.
-// AddWater itself attaches no shape. It writes the property's plane and flags, then SetMaterial, which is a property event.
+// AddWater attaches no cell water shape. It writes the property's plane and flags, then SetMaterial, which is a property event.
 
 #include "Features/DrawcallLimitFix/Features/Water/Scene/WaterScene.h"
 #include "Snapshot/EngineReads.h"

@@ -327,7 +327,26 @@ namespace DCLF::Features::Water::WaterScene
 													SceneCapture::PropertyRecord::kProjected);
 		}
 
-		void OnWaterAdd(const SWF_EventHeader* a_event, std::uintptr_t*, void*) { PushWaterProperty(SceneWriter::Arg<RE::NiAVObject*>(a_event, 1)); }
+		/**
+		 * @brief AddWater ends by copying the shape's plane, flags and material to the displacement mesh it draws ripples with, which it may
+		 * have attached, and so had captured, before that. The mesh is only reachable from the shape's new water object.
+		 */
+		void OnWaterAdd(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
+		{
+			auto* system = SceneWriter::Arg<RE::TESWaterSystem*>(a_event, 0);
+			auto* shape = SceneWriter::Arg<RE::NiAVObject*>(a_event, 1);
+			PushWaterProperty(shape);
+			if (!system || !shape)
+				return;
+			RE::BSSpinLockGuard guard(system->lock);  // recursive: the call takes it too
+			const auto& objects = system->waterObjects;
+			for (auto i = objects.size(); i-- > 0;)
+				if (const auto& object = objects[i]; object && object->shape.get() == shape) {
+					if (object->displacement)
+						PushWaterProperty(object->displacement->displacementGeometry.get());
+					return;
+				}
+		}
 
 		void OnWaterFlowmap(const SWF_EventHeader* a_event, std::uintptr_t*, void*) { PushWaterProperty(SceneWriter::Arg<RE::NiAVObject*>(a_event, 2)); }
 

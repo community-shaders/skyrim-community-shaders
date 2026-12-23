@@ -9,7 +9,7 @@
 # - "inventory" and "inventory-resized": behind the menu, the world as it was when the menu opened, also after the window's change to
 #   1600x900. Wrong: the second has a black background.
 # - In the race menu, with no helmet over the cheeks and once its camera has stopped moving, "paint-first" is the first face tint with a cheek mask that nothing used before, and "paint-again" the same tint
-#   made again. Both must show green on the face. Wrong: "paint-first" has none, since its mask was still loading, and only the second
+#   made again. Both must show green on the face (judged by eye, since the character sways). Wrong: "paint-first" has none, since its mask was still loading, and only the second
 #   has it. Both without paint: the mask's file is not in the profile (CBBE has it), which the log's "[TEST] player-tint: head" line names.
 # Compose it: native-vulkan+bh-window, native-d3d12+bh-window.
 extends = ["base"]
@@ -267,17 +267,3 @@ no_log = ["frame tap error", "fatal:"]
 a = "grown"
 b = "blend-on"
 max_off = 0.15
-
-# The face, right of the race menu's list.
-[expect.shot_pairs.painted]
-a = "face"
-b = "paint-first"
-region = [0.6, 0.08, 0.76, 0.5]
-min_off = 0.05
-
-[expect.shot_pairs.paint-kept]
-a = "paint-first"
-b = "paint-again"
-region = [0.6, 0.08, 0.76, 0.5]
-cell_off = 20
-max_off = 0.1
