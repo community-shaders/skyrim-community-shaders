@@ -168,6 +168,9 @@ namespace RenderGraph::Engine::Targets
 		Frame::DeclaredTexture2D g_displayColour;
 		Frame::DeclaredTexture2D g_displayDepth;
 
+		/** @brief The local map's depth (LocalMapDepth), in both graph modes. */
+		Frame::DeclaredTexture2D g_localMapDepth;
+
 		/** @brief a_shape at the display size. */
 		Shape AtDisplay(Shape a_shape, Frame::Vars::Extent2D a_display)
 		{
@@ -209,6 +212,26 @@ namespace RenderGraph::Engine::Targets
 				[](const Frame::Inputs& a_in) { return Desc2D(AtDisplay(a_in.Get(Vars::EngineTargetShapes()).depths[kMainDepth], a_in.Get(Vars::DisplaySize()))); },
 				TwinOptions(a_table.depths[kMainDepth].bindFlags, Lifetime::Persistent));
 			Publish(g_displayDepth, depthName);
+		}
+
+		/** @brief The local map's depth. Its pass clears it before its draws, so nothing in it has to last. */
+		void DeclareLocalMapDepth(const ShapeTable& a_table)
+		{
+			namespace Vars = Frame::Vars;
+			constexpr auto kMainDepth = static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
+			constexpr auto kMap = static_cast<std::uint32_t>(RT::kLOCAL_MAP_SWAP);
+			g_localMapDepth = Frame::DeclareTexture2D(
+				"Engine::LocalMapDepth", Frame::DependsOn(Vars::EngineTargetShapes()),
+				[](const Frame::Inputs& a_in) {
+					const auto shapes = a_in.Get(Vars::EngineTargetShapes());
+					auto shape = shapes.depths[kMainDepth];
+					shape.width = shapes.colours[kMap].width;
+					shape.height = shapes.colours[kMap].height;
+					return Desc2D(shape);
+				},
+				TwinOptions(a_table.depths[kMainDepth].bindFlags), ExistenceFor(Frame::MemoryDemand::Use::LocalMap));
+			if (!g_localMapDepth)
+				RenderGraph::Fatal("engine targets", "the local map's depth could not be declared");
 		}
 
 		/**
@@ -473,6 +496,8 @@ namespace RenderGraph::Engine::Targets
 		}
 		if (Native::Active())
 			DeclareDisplayPair(table);
+		if (table.colours[RT::kLOCAL_MAP_SWAP].width && table.depths[static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN)].width)
+			DeclareLocalMapDepth(table);
 		for (std::uint32_t i = 0; i < kCubeSlots; ++i) {
 			auto& record = state.cubes[i];
 			if (!record.known)
@@ -657,6 +682,11 @@ namespace RenderGraph::Engine::Targets
 		if (a_target.kind == Kind::Depth && a_target.index == static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN))
 			return DisplayDepth();
 		return {};
+	}
+
+	FrameAnchors::Texture LocalMapDepth()
+	{
+		return g_localMapDepth ? FrameAnchors::Texture(g_localMapDepth->Name(), g_localMapDepth->Versioned()) : FrameAnchors::Texture{};
 	}
 
 	std::optional<DemandTarget> DemandTargetOf(const ID3D11Resource* a_texture)

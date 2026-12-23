@@ -85,7 +85,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			std::uint32_t colourCount = 0;
 			FrameAnchors::Texture depth;
 			std::uint32_t depthFormat = 0;
-			std::uint32_t depthTarget = 0;  // RE::RENDER_TARGETS_DEPTHSTENCIL: kMAIN, or the shadow maps for the shadow batch
+			std::uint32_t depthTarget = 0;  // RE::RENDER_TARGETS_DEPTHSTENCIL: kMAIN, whose format the local map's own depth has too, or the shadow maps for the shadow batch
 			std::uint32_t depthSlices = 1;  // the slices its passes draw into
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
@@ -243,8 +243,9 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				const auto& storage = *committed->storage;
 				const auto& c = *a_frame.client;
 				const auto shared = a_frame.scene ? a_frame.scene->Handles() : SharedConstants::Index(a_recording, a_bindings.shared);
-				// The first menu scene's depth is cleared by the skeleton's step before it. A later one clears its own.
-				bool clearDepth = a_frame.instance > 0;
+				// The first menu scene's depth is cleared by the skeleton's step before it. A later one clears its own, and so do the local
+				// map's land and objects. The fog of war neither tests nor writes depth.
+				bool clearDepth = a_frame.instance > 0 || c.view == View::LocalMap;
 				for (std::uint32_t i = 0; i < run.draws.size(); ++i) {
 					const auto& draw = run.draws[i];
 					if (!draw.program || draw.depthSlice >= c.depthSlices)
@@ -453,8 +454,12 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			}
 			client->depthTarget = static_cast<std::uint32_t>(a_view == View::MenuShadow ? RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS : RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 			const auto& depthData = renderer->GetDepthStencilData().depthStencils[client->depthTarget];
-			client->depth = afterUpscale ? ::RenderGraph::Engine::Targets::DisplayTwinOf(::RenderGraph::Engine::Targets::Depth(client->depthTarget)) : FrameAnchors::Texture{};
-			if (!client->depth)
+			// The local map can be drawn in a world frame, whose depth is still read, so it has a depth of its own.
+			const bool localMap = a_view == View::LocalMap || a_view == View::LocalMapFog;
+			client->depth = localMap     ? ::RenderGraph::Engine::Targets::LocalMapDepth() :
+			                afterUpscale ? ::RenderGraph::Engine::Targets::DisplayTwinOf(::RenderGraph::Engine::Targets::Depth(client->depthTarget)) :
+			                               FrameAnchors::Texture{};
+			if (!client->depth && !localMap)
 				client->depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(client->depthTarget));
 			client->depthFormat = FormatOf(REX::W32::AsReal(depthData.views[0]));
 			if (a_view == View::MenuShadow && depthData.texture) {

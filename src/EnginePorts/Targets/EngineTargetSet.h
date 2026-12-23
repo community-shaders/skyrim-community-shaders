@@ -65,6 +65,12 @@ namespace RenderGraph::Engine::Targets
 	*/
 	FrameAnchors::Texture DisplayTwinOf(TargetRef a_target);
 
+	/**
+	* @brief The local map's own depth and stencil: kMAIN's depth format at kLOCAL_MAP_SWAP's size. A map can be drawn in a world frame,
+	* whose main depth other plugins and the menus still read. It has memory only while the local map does (MemoryDemand).
+	*/
+	FrameAnchors::Texture LocalMapDepth();
+
 	/** @brief Slot(Colour(kFRAMEBUFFER)): the scene back buffer, which present copies into the swap chain. For Engine::UiTargets. */
 	FrameAnchors::Texture FramebufferSlot();
 
