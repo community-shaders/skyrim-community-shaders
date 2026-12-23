@@ -243,7 +243,7 @@ namespace SceneRenderer
 		const bool startup = precompile.main.contains(a_key);
 		const bool warmed = l.warmed.contains(a_key);
 		std::uint8_t onDemand = 0;
-		bool programFailed = false;
+		ProgramFailure programFailed;
 		const auto* shader = member ? static_cast<const RE::BSShader*>(input->familySource[f]) : input->lighting;
 		const auto program = member ? ShaderPrograms::Get().FindFamily(family, a_key, *shader, &programFailed) :
 		                              ShaderPrograms::Get().Find(a_key, *input->lighting, &onDemand, &programFailed);
@@ -255,14 +255,19 @@ namespace SceneRenderer
 				DescribeKey(a_key));
 		const auto manifestTag = MainManifestTag(a_key);
 		auto manifestIdentity = MainManifestIdentity(a_key, input->targets, *input->frontCCW);
-		if (programFailed) {
-			// Its objects stay native until a shader reload makes its program again.
+		const auto fail = [&] {
 			l.FailForGood(a_key);
 			l.dirty = true;
-			if (member && !precompile.expandedMain.contains(a_key))
+			if (member)
 				l.programFamilyCounters[f].failed.fetch_add(1, std::memory_order_relaxed);
 			PipelineManifest::Get().Forget(manifestTag, manifestIdentity);
-			return;
+		};
+		if (programFailed.failed) {
+			if (StartupOnly(a_key))
+				return ForgetStartupKey(a_key, ProgramFailureReason(programFailed));
+			RequireCompiled(programFailed);
+			// Its objects stay native until a shader reload makes its program again.
+			return fail();
 		}
 		if (!program) {
 			l.programWaiters[member ? ShaderPrograms::Get().FamilyProgramId(family, a_key) : ShaderPrograms::Get().LightingProgramId(a_key)].push_back(a_key);
@@ -290,8 +295,17 @@ namespace SceneRenderer
 		bool blendOnly = false;
 		const std::uint32_t stateBits = EngineStateBitsOf(a_key, blendOnly);
 		const auto* found = stateOf(stateBits);
-		if (!found || !found->valid)
+		if (!found)
 			return;
+		if (!found->valid) {
+			// The state is read once, so no later input changes this. The render thread logged why it cannot be built.
+			if (StartupOnly(a_key))
+				return ForgetStartupKey(a_key, fmt::format("the engine's state {:05X} cannot be built", stateBits));
+			l.counters.failed.fetch_add(1, std::memory_order_relaxed);
+			if (l.loggedFailures++ < kMaxLoggedFailures)
+				logger::warn("[DCLF] pipeline {}: its objects {}: the engine's state {:05X} cannot be built", DescribeKey(a_key), LeftOutPhrase(true), stateBits);
+			return fail();
+		}
 		EngineState state{};
 		if (blendOnly) {
 			state.blend = found->blend;
@@ -320,17 +334,17 @@ namespace SceneRenderer
 		if (s_keepBuilds)
 			l.codeBuilds.insert_or_assign(a_key, [build, program] { return build(*program); });
 		// A built key is listed in the pipeline manifest for the next startup, and a failed one is dropped from it. An expanded key
-		// is listed only once play asks for it (PromoteExpanded).
+		// is listed only once it is built and play asked for it (PromoteExpanded).
 		// The startup step's build queues behind play's until play asks for its key.
 		std::shared_ptr<BackgroundBuild> background;
 		if (startup && !precompile.playAskedMain.contains(a_key))
 			precompile.backgroundMain.insert_or_assign(a_key, background = std::make_shared<BackgroundBuild>());
 		auto done = [completions = completions, key = a_key, generation = l.generation, live = std::move(live), manifestTag, manifestIdentity = std::move(manifestIdentity),
 						manifestInputs = std::move(manifestInputs), expanded = precompile.expandedMain.contains(a_key)](Artifact a_artifact) {
-			if (a_artifact && !expanded)
-				PipelineManifest::Get().Record(manifestTag, manifestIdentity, manifestInputs);
-			else
+			if (!a_artifact)
 				PipelineManifest::Get().Forget(manifestTag, manifestIdentity);
+			else if (!expanded)
+				PipelineManifest::Get().Record(manifestTag, manifestIdentity, manifestInputs);
 			completions->main.Push({ key, generation, a_artifact, live });
 			WakePipelineLane();
 		};
@@ -376,12 +390,12 @@ namespace SceneRenderer
 				return;
 			l.dirty = true;
 			if (!artifact) {
+				precompile.listWhenBuiltMain.erase(key);
+				if (StartupOnly(key))
+					return ForgetStartupKey(key, artifact.error);
 				entry.failed = true;
 				++l.failedEntries;
 				l.usedSince.erase(key);
-				// An expanded key may well not build. The startup step lists it as unbuildable and counts it in its summary.
-				if (precompile.expandedMain.contains(key))
-					return;
 				l.counters.failed.fetch_add(1, std::memory_order_relaxed);
 				const auto family = KeyFamily(key.rasterFlags);
 				const bool member = family != Api::ProgramFamily::Count;
@@ -394,6 +408,7 @@ namespace SceneRenderer
 						key.vertexLayout, artifact.error);
 				return;
 			}
+			ListBuilt(precompile.listWhenBuiltMain, key);
 			l.warmed.insert(key);
 			l.warming.erase(key);
 			// No object in the scene uses it: its build warmed the driver's caches, and the pipeline goes. No GPU work ever saw it,
@@ -506,14 +521,6 @@ namespace SceneRenderer
 				ReleaseMain(key);
 		}
 		const auto now = std::chrono::steady_clock::now();
-		// A warming key is built once and dropped unless the scene uses it by then.
-		completions->warmRequests.Drain([&](PipelineKey&& a_key) {
-			if (l.warmed.contains(a_key) || l.asked.contains(a_key))
-				return;
-			l.asked.try_emplace(a_key, ~0u);
-			l.warming.insert(a_key);
-			TryRequest(a_key);
-		});
 		// Each key once while the scene uses it. A key the startup step asked for is in already; if the expander made it, play asking
 		// for it lists it in the manifest.
 		for (const auto& [key, slot] : l.used) {
@@ -532,6 +539,19 @@ namespace SceneRenderer
 		}
 	}
 
+	void DrawPipelines::Impl::TakeWarmRequests()
+	{
+		auto& l = lane;
+		// A warming key is built once and dropped unless the scene uses it by then.
+		completions->warmRequests.Drain([&](PipelineKey&& a_key) {
+			if (l.warmed.contains(a_key) || l.asked.contains(a_key))
+				return;
+			l.asked.try_emplace(a_key, ~0u);
+			l.warming.insert(a_key);
+			TryRequest(a_key);
+		});
+	}
+
 	void DrawPipelines::Impl::ReleaseMain(const PipelineKey& a_key)
 	{
 		auto& l = lane;
@@ -548,35 +568,7 @@ namespace SceneRenderer
 		l.entries.erase(found);
 		if (index == kNotReady)
 			return;
-		const auto* built = static_cast<const Built*>(l.setPipelines[index].get());
-		if (index < l.classOf.size() && l.classOf[index] != kNoSetClass) {
-			const std::uint32_t c = l.classOf[index] >> kSetClassShift, position = l.classOf[index] & kSetClassIndexMask;
-			l.classMembers[c][position] = kFreeMember;
-			l.classFree[c].push_back(position);
-			l.classOf[index] = kNoSetClass;
-		}
-		if (index < l.zGroupOf.size() && l.zGroupOf[index] != kNoZGroup) {
-			const std::uint32_t group = std::exchange(l.zGroupOf[index], kNoZGroup);
-			if (--l.zGroupMembers[group] == 0) {
-				l.zGroups.erase(l.zGroupKeys[group]);
-				l.zGroupFirst[group] = kNoZGroup;
-				l.freeZGroups.push_back(group);
-				l.counters.zPipelines.fetch_sub(1, std::memory_order_relaxed);
-				if (built && built->zKey.pixel == 0)
-					l.counters.zDepthOnly.fetch_sub(1, std::memory_order_relaxed);
-			} else if (l.zGroupFirst[group] == index) {
-				// Every member builds the group's depth pipeline, so any other member's serves.
-				const auto other = std::ranges::find(l.zGroupOf, group);
-				l.zGroupFirst[group] = static_cast<std::uint32_t>(other - l.zGroupOf.begin());
-			}
-		}
-		l.setPipelines[index] = {};
-		l.setSlots[index] = {};
-		l.usage[index] = {};
-		l.constantTables[index] = {};
-		l.freeIndices.push_back(index);
-		++l.setSerial;
-		l.dirty = true;
+		ReleaseIndex(index);
 		l.residency.released.fetch_add(1, std::memory_order_relaxed);
 		auto& releases = l.releases[a_key];
 		const auto now = std::chrono::steady_clock::now();
@@ -591,6 +583,40 @@ namespace SceneRenderer
 		releases.last = now;
 		if (times > l.mostReleases.load(std::memory_order_relaxed))
 			l.mostReleases.store(times, std::memory_order_relaxed);
+	}
+
+	void DrawPipelines::Impl::ReleaseIndex(std::uint32_t a_index)
+	{
+		auto& l = lane;
+		const auto* built = static_cast<const Built*>(l.setPipelines[a_index].get());
+		if (a_index < l.classOf.size() && l.classOf[a_index] != kNoSetClass) {
+			const std::uint32_t c = l.classOf[a_index] >> kSetClassShift, position = l.classOf[a_index] & kSetClassIndexMask;
+			l.classMembers[c][position] = kFreeMember;
+			l.classFree[c].push_back(position);
+			l.classOf[a_index] = kNoSetClass;
+		}
+		if (a_index < l.zGroupOf.size() && l.zGroupOf[a_index] != kNoZGroup) {
+			const std::uint32_t group = std::exchange(l.zGroupOf[a_index], kNoZGroup);
+			if (--l.zGroupMembers[group] == 0) {
+				l.zGroups.erase(l.zGroupKeys[group]);
+				l.zGroupFirst[group] = kNoZGroup;
+				l.freeZGroups.push_back(group);
+				l.counters.zPipelines.fetch_sub(1, std::memory_order_relaxed);
+				if (built && built->zKey.pixel == 0)
+					l.counters.zDepthOnly.fetch_sub(1, std::memory_order_relaxed);
+			} else if (l.zGroupFirst[group] == a_index) {
+				// Every member builds the group's depth pipeline, so any other member's serves.
+				const auto other = std::ranges::find(l.zGroupOf, group);
+				l.zGroupFirst[group] = static_cast<std::uint32_t>(other - l.zGroupOf.begin());
+			}
+		}
+		l.setPipelines[a_index] = {};
+		l.setSlots[a_index] = {};
+		l.usage[a_index] = {};
+		l.constantTables[a_index] = {};
+		l.freeIndices.push_back(a_index);
+		++l.setSerial;
+		l.dirty = true;
 	}
 
 	void DrawPipelines::Impl::IndexMainBuilt(std::uint32_t a_index, const Built& a_built)
@@ -1071,7 +1097,11 @@ namespace SceneRenderer
 		// The manifest lists the key and the winding; the build reads the session's range states and targets.
 		const auto manifestTag = DeferredManifestTag(a_key);
 		auto manifestIdentity = DeferredManifestIdentity(a_key, *input->frontCCW);
+		ProgramFailure programFailed;
 		auto fail = [&](std::string_view a_why) {
+			if (StartupOnly(a_key))
+				return ForgetStartupKey(a_key, a_why);
+			RequireCompiled(programFailed);
 			// Its objects are left out until a shader reload makes its programs again.
 			PipelineManifest::Get().Forget(manifestTag, manifestIdentity);
 			l.FailForGood(a_key);
@@ -1081,10 +1111,9 @@ namespace SceneRenderer
 				logger::warn("[DCLF] {} pipeline {}: its objects {}: {}", familyEntry.name, DescribeKey(a_key), LeftOutPhrase(true), a_why);
 			NoteDropped("pipelines", "a program family's pipeline cannot be built", fmt::format("{} pipeline {}", familyEntry.name, DescribeKey(a_key)));
 		};
-		bool programFailed = false;
 		const auto own = ShaderPrograms::Get().FindFamily(family, a_key, *shader, &programFailed);
-		if (programFailed)
-			return fail("its program failed");
+		if (programFailed.failed)
+			return fail(ProgramFailureReason(programFailed));
 		if (!own) {
 			l.programWaiters[ShaderPrograms::Get().FamilyProgramId(family, a_key)].push_back(a_key);
 			return;
@@ -1108,7 +1137,7 @@ namespace SceneRenderer
 				other.pixelDescriptor = programKey.pixelDescriptor;
 				if (other.vertexDescriptor != a_key.vertexDescriptor || other.pixelDescriptor != a_key.pixelDescriptor) {
 					range.program = ShaderPrograms::Get().FindFamily(family, other, *shader, &programFailed);
-					if (programFailed)
+					if (programFailed.failed)
 						return fail(fmt::format("range {}'s program (VS {:08X} PS {:08X}) failed", entry.name, other.vertexDescriptor, other.pixelDescriptor));
 					if (!range.program) {
 						l.programWaiters[ShaderPrograms::Get().FamilyProgramId(family, other)].push_back(a_key);

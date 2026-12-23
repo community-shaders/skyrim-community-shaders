@@ -179,6 +179,7 @@ namespace SceneRenderer
 		std::uint8_t remaining = 0;  // stages not completed when requested
 		std::shared_ptr<P> program;  // shared with the builds made from it
 		bool failed = false;
+		std::string error;  // a failed stage's name and messages; empty when a source is missing
 		std::uint8_t onDemand = 0;  // stages no precompile had asked for
 		std::chrono::steady_clock::time_point requested;
 	};
@@ -1172,15 +1173,15 @@ namespace SceneRenderer
 	namespace
 	{
 		template <class E>
-		auto Found(const E* a_entry, bool* a_failed) -> std::shared_ptr<const typename decltype(E::program)::element_type>
+		auto Found(const E* a_entry, ProgramFailure* a_failed) -> std::shared_ptr<const typename decltype(E::program)::element_type>
 		{
 			if (a_failed)
-				*a_failed = a_entry && a_entry->failed;
+				*a_failed = a_entry && a_entry->failed ? ProgramFailure{ true, a_entry->error } : ProgramFailure{};
 			return a_entry ? a_entry->program : nullptr;
 		}
 	}
 
-	std::shared_ptr<const ShaderPrograms::Program> ShaderPrograms::Find(const PipelineKey& a_key, RE::BSShader& a_lighting, std::uint8_t* a_onDemand, bool* a_failed)
+	std::shared_ptr<const ShaderPrograms::Program> ShaderPrograms::Find(const PipelineKey& a_key, RE::BSShader& a_lighting, std::uint8_t* a_onDemand, ProgramFailure* a_failed)
 	{
 		if (a_onDemand)
 			*a_onDemand = 0;
@@ -1204,7 +1205,7 @@ namespace SceneRenderer
 		return Found(slot.get(), a_failed);
 	}
 
-	std::shared_ptr<const ShaderPrograms::Program> ShaderPrograms::FindFamily(Api::ProgramFamily a_family, const PipelineKey& a_key, const RE::BSShader& a_shader, bool* a_failed)
+	std::shared_ptr<const ShaderPrograms::Program> ShaderPrograms::FindFamily(Api::ProgramFamily a_family, const PipelineKey& a_key, const RE::BSShader& a_shader, ProgramFailure* a_failed)
 	{
 		if (!Enabled())
 			return Found<FamilyEntry>(nullptr, a_failed);
@@ -1217,7 +1218,7 @@ namespace SceneRenderer
 	}
 
 	std::shared_ptr<const ShaderPrograms::ShadowProgram> ShaderPrograms::FindShadow(std::uint32_t a_technique, RE::BSShader& a_utility, bool a_allowRequest, bool* a_requested,
-		std::uint8_t* a_onDemand, bool* a_failed)
+		std::uint8_t* a_onDemand, ProgramFailure* a_failed)
 	{
 		if (a_requested)
 			*a_requested = false;
@@ -1237,7 +1238,7 @@ namespace SceneRenderer
 		return Found(slot.get(), a_failed);
 	}
 
-	std::shared_ptr<const ShaderPrograms::DrawProgram> ShaderPrograms::FindDrawFamily(Api::DrawFamily a_family, RE::BSShader& a_shader, bool* a_failed)
+	std::shared_ptr<const ShaderPrograms::DrawProgram> ShaderPrograms::FindDrawFamily(Api::DrawFamily a_family, RE::BSShader& a_shader, ProgramFailure* a_failed)
 	{
 		if (!Enabled())
 			return Found<DrawFamilyEntry>(nullptr, a_failed);
@@ -1248,7 +1249,7 @@ namespace SceneRenderer
 		return Found(slot.get(), a_failed);
 	}
 
-	std::shared_ptr<const ShaderPrograms::ForwardProgram> ShaderPrograms::FindForward(const ProgramDescriptors& a_descriptors, RE::BSShader& a_lighting, bool* a_failed)
+	std::shared_ptr<const ShaderPrograms::ForwardProgram> ShaderPrograms::FindForward(const ProgramDescriptors& a_descriptors, RE::BSShader& a_lighting, ProgramFailure* a_failed)
 	{
 		if (!Enabled())
 			return Found<ForwardEntry>(nullptr, a_failed);
@@ -1260,7 +1261,7 @@ namespace SceneRenderer
 		return Found(slot.get(), a_failed);
 	}
 
-	std::shared_ptr<const ShaderPrograms::ForwardProgram> ShaderPrograms::FindDrawFamilyForward(Api::DrawFamily a_family, RE::BSShader& a_shader, bool* a_failed)
+	std::shared_ptr<const ShaderPrograms::ForwardProgram> ShaderPrograms::FindDrawFamilyForward(Api::DrawFamily a_family, RE::BSShader& a_shader, ProgramFailure* a_failed)
 	{
 		if (!Enabled())
 			return Found<ForwardEntry>(nullptr, a_failed);
@@ -1332,8 +1333,8 @@ namespace SceneRenderer
 		}
 	}
 
-	template <class E, class LogFailure>
-	void ShaderPrograms::FinishEntry(E& a_entry, std::atomic<std::uint32_t>* a_ready, std::atomic<std::uint32_t>& a_failed, LogFailure&& a_logFailure)
+	template <class E, class Describe>
+	void ShaderPrograms::FinishEntry(E& a_entry, std::atomic<std::uint32_t>* a_ready, std::atomic<std::uint32_t>& a_failed, Describe&& a_describe)
 	{
 		std::uint32_t cached = 0;
 		for (std::size_t i = 0; i < a_entry.stages.size(); ++i) {
@@ -1341,7 +1342,8 @@ namespace SceneRenderer
 			if (!artifact) {
 				a_entry.failed = true;
 				a_failed.fetch_add(1, std::memory_order_relaxed);
-				a_logFailure(i, artifact);
+				a_entry.error = a_describe(i, artifact);
+				logger::error("[DCLF] {}", a_entry.error);
 				return;
 			}
 			cached += artifact.fromCache ? 1u : 0u;
@@ -1363,8 +1365,7 @@ namespace SceneRenderer
 		const auto& family = Extensions::DrawFamilies()[f];
 		if (IsDrawFamilyForward(user)) {
 			FinishEntry(*drawFamilyForwardEntries[f], nullptr, laneStats.failed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
-				// A failed build is a shader bug, and nothing else draws what needs it.
-				RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of the forward {} {} failed:\n{}", family.name, a_stage ? "PS" : "VS", a_artifact.diagnostics.substr(0, 1500)));
+				return fmt::format("SPIR-V build of the forward {} {} failed:\n{}", family.name, a_stage ? "PS" : "VS", a_artifact.diagnostics.substr(0, 1500));
 			});
 			a_finished.drawFamilyForward[f] = true;
 			return;
@@ -1372,8 +1373,7 @@ namespace SceneRenderer
 		auto& entry = *drawFamilyEntries[f];
 		FinishEntry(entry, nullptr, laneStats.failed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
 			static constexpr const char* kStages[] = { "VS", "PS", "VS (depth)", "PS (depth)", "VS (colour 2)", "PS (colour 2)" };
-			// A failed build is a shader bug, and nothing else draws what needs it.
-			RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of {} {} failed; {}:\n{}", family.name, kStages[a_stage], family.nativeNote, a_artifact.diagnostics.substr(0, 1500)));
+			return fmt::format("SPIR-V build of {} {} failed; {}:\n{}", family.name, kStages[a_stage], family.nativeNote, a_artifact.diagnostics.substr(0, 1500));
 		});
 		if (entry.program) {
 			KeepColourPrograms(static_cast<Api::DrawFamily>(f), *entry.program);
@@ -1420,17 +1420,15 @@ namespace SceneRenderer
 					OnDemandOutcome(fmt::format("Utility technique {:08X}", technique).c_str(), entry.onDemand, entry.requested,
 						{ { kOnDemandVertex, &ArtifactOf(entry.stages[0]) }, { kOnDemandPixel, &ArtifactOf(entry.stages[1]) } });
 					FinishEntry(entry, &laneStats.shadowReady, laneStats.shadowFailed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
-						// A failed build is a shader bug, and nothing else draws what needs it.
-						RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of Utility {} {:08X} failed:\n{}", a_stage ? "PS" : "VS", technique, a_artifact.diagnostics.substr(0, 1500)));
+						return fmt::format("SPIR-V build of Utility {} {:08X} failed:\n{}", a_stage ? "PS" : "VS", technique, a_artifact.diagnostics.substr(0, 1500));
 					});
 					a_finished.shadow.push_back(technique);
 				}
 				continue;
 			case StageUser::Forward:
 				FinishEntry(*forwardEntries.find(id)->second, nullptr, laneStats.failed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
-					// A failed build is a shader bug, and nothing else draws what needs it.
-					RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of the forward {} {} failed:\n{}", fmt::format("Lighting VS {:08X} PS {:08X}", vertex, pixel), a_stage ? "PS" : "VS",
-							a_artifact.diagnostics.substr(0, 1500)));
+					return fmt::format("SPIR-V build of the forward {} {} failed:\n{}", fmt::format("Lighting VS {:08X} PS {:08X}", vertex, pixel), a_stage ? "PS" : "VS",
+							a_artifact.diagnostics.substr(0, 1500));
 				});
 				a_finished.forward.push_back(id);
 				continue;
@@ -1446,10 +1444,9 @@ namespace SceneRenderer
 					const auto& family = Extensions::ProgramFamilies()[f];
 					auto& entry = *familyEntries[f].find(id)->second;
 					FinishEntry(entry, &laneStats.ready, laneStats.failed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
-						// A failed build is a shader bug, and nothing else draws what needs it.
-						RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of {} {}{} {:08X} failed; its {}:\n{}", family.name, a_stage == 0 || a_stage == 3 ? "VS" : "PS",
+						return fmt::format("SPIR-V build of {} {}{} {:08X} failed; its {}:\n{}", family.name, a_stage == 0 || a_stage == 3 ? "VS" : "PS",
 								a_stage >= 3 ? " (pulled)" : "", a_stage == 0 || a_stage == 3 ? vertex : pixel,
-								family.nativeNote, a_artifact.diagnostics.substr(0, 1500)));
+								family.nativeNote, a_artifact.diagnostics.substr(0, 1500));
 					});
 					if (entry.program)
 						entry.program->vertexAttributes = entry.stages[0]->vertexAttributes;
@@ -1467,9 +1464,8 @@ namespace SceneRenderer
 			FinishEntry(entry, &laneStats.ready, laneStats.failed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
 				static constexpr const char* kStages[] = { "VS", "PS", "PS (depth)", "VS (pulled)", "PS (pulled depth)", "PS (pulled)", "VS (pulled depth)",
 					"VS (pulled depth texture)" };
-				// A failed build is a shader bug, and nothing else draws what needs it.
-				RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of Lighting {} {:08X} failed:\n{}", kStages[a_stage], a_stage == 0 || a_stage == 3 || a_stage == 6 || a_stage == 7 ? vertex : pixel,
-						a_artifact.diagnostics.substr(0, 1500)));
+				return fmt::format("SPIR-V build of Lighting {} {:08X} failed:\n{}", kStages[a_stage], a_stage == 0 || a_stage == 3 || a_stage == 6 || a_stage == 7 ? vertex : pixel,
+						a_artifact.diagnostics.substr(0, 1500));
 			});
 			// DrawPipelines checks the key's vertex layout has these attributes.
 			if (entry.program)
