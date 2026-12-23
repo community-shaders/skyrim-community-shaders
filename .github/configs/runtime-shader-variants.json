@@ -25,29 +25,14 @@
         "DeferredCompositeCS.hlsl": [
             { "defines": [] },
             {
-                "defines": [
-                    "RAYTRACED_GI",
-                    "IBL",
-                    "PHYSICAL_SKY",
-                    "TERRAIN_BLENDING"
-                ]
+                "defines": ["RAYTRACED_GI", "IBL", "PHYSICAL_SKY", "TERRAIN_BLENDING"]
             },
             {
-                "defines": [
-                    "RAYTRACED_GI",
-                    "IBL",
-                    "PHYSICAL_SKY",
-                    "TERRAIN_BLENDING"
-                ]
+                "defines": ["RAYTRACED_GI", "IBL", "PHYSICAL_SKY", "TERRAIN_BLENDING"]
             },
             { "defines": ["INTERIOR"] },
             {
-                "defines": [
-                    "INTERIOR",
-                    "RAYTRACED_GI",
-                    "IBL",
-                    "TERRAIN_BLENDING"
-                ]
+                "defines": ["INTERIOR", "RAYTRACED_GI", "IBL", "TERRAIN_BLENDING"]
             }
         ],
         "PostProcessing/ColorGrading/colorgrading.hlsl": [
@@ -165,12 +150,7 @@
             { "defines": ["PHYSICAL_SKY"] },
             { "defines": ["EXP_HEIGHT_FOG"] },
             {
-                "defines": [
-                    "PHYSICAL_SKY",
-                    "EXP_HEIGHT_FOG",
-                    "IBL",
-                    "EXTENDED_HORIZON"
-                ]
+                "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG", "IBL", "EXTENDED_HORIZON"]
             }
         ],
         "PostProcessing/DoF/dof.cs.hlsl": [
