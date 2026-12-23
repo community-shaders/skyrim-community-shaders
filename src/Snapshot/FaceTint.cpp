@@ -156,9 +156,15 @@ namespace Snapshot::FaceTint
 		{
 			auto* head = reinterpret_cast<RE::NiPointer<RE::NiSourceTexture>*>(a_job + kJobHead)->get();
 			const auto& properties = RE::BSGraphics::RenderTargetManager::GetSingleton()->GetRenderTargetProperties(RE::RENDER_TARGET::kPLAYER_FACEGEN_TINT);
-			const bool playerFace = !head;
-			if (playerFace)
-				head = PlayerFaceTint(properties.width, properties.height);
+			// A plugin can queue a job of its own after a menu tint change, for the texture the player's face material names. That is the
+			// texture PlayerFaceTint takes the material away from, so the job draws for the one the face keeps, or it would never show.
+			const bool menuTexture = head && head->name == kPlayerFaceTint && (!head->rendererTexture || !head->rendererTexture->texture);
+			bool playerFace = !head;
+			if (playerFace || menuTexture)
+				if (auto* face = PlayerFaceTint(properties.width, properties.height)) {
+					head = face;
+					playerFace = true;
+				}
 			// Nothing reads the result of a job with no head outside the race menu.
 			if (!head)
 				return nullptr;

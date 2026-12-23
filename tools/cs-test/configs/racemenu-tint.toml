@@ -1,6 +1,7 @@
 # The player's hair and skin colours changed in the race menu as RaceMenu's sliders do (the "player-tint" step), then its update
 # after a preset load, a shot after each. RaceMenu stores the colours straight into the materials. The hair must turn red, then
-# blue, then green, the head and the body must have one skin colour in every shot, and the shots must match d3d11's.
+# blue, then green, the head and the body must have one skin colour in every shot but "head", and the shots must match d3d11's. For
+# "head" a tint job that names the face's own texture follows the menu's: the face must turn green, the body stay as it was.
 extends = ["base"]
 
 [run]
@@ -73,6 +74,18 @@ arg = "skin"
 at = "previous"
 frames = 10
 do = "player-tint"
+arg = "head=FF208020"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "head"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "player-tint"
 arg = "hair=10A010"
 
 [[steps]]
@@ -94,4 +107,4 @@ do = "exit"
 
 [expect]
 reach = "world-ready"
-shots = ["open", "hair-red", "hair-blue", "skin", "preset"]
+shots = ["open", "hair-red", "hair-blue", "skin", "head", "preset"]

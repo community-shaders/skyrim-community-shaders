@@ -1429,11 +1429,50 @@ namespace Testing
 			});
 			// "player-tint": hair=<rrggbb>, skin=<aarrggbb> or update. The colours as RaceMenu's sliders set them (racemenu.psc): hair through
 			// its own colour form and Game.UpdateHairColor, skin through the skin tone mask (type 6) and Game.UpdateTintMaskColors. "update" is
-			// what it does after a preset load: both calls, then the player's 3D is made again.
+			// what it does after a preset load: both calls, then the player's 3D is made again. head=<aarrggbb>: a menu tint update, then
+			// the skin mask's colour set and a tint job queued for the texture the face's material names, all in one update, as some
+			// plugins do. Only the face changes.
 			RegisterCommand("player-tint", [](const std::string& a_arg, std::string& a_error) {
 				const bool hair = a_arg.starts_with("hair="), skin = a_arg.starts_with("skin=");
+				if (a_arg.starts_with("head=")) {
+					AddTask([argb = static_cast<std::uint32_t>(std::strtoul(a_arg.c_str() + 5, nullptr, 16))] {
+						using UpdateTints = void();
+						using QueueTintJob = bool(RE::BSTArray<RE::TintMask*>*, RE::NiSourceTexture*);
+						static REL::Relocation<UpdateTints> updateTints{ REL::RelocationID(51521, 52396) };
+						static REL::Relocation<QueueTintJob> queueTintJob{ REL::RelocationID(26454, 27040) };
+						auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+						auto* root = player ? player->Get3D1(false) : nullptr;
+						RE::BSTArray<RE::TintMask*>* tints = nullptr;
+						RE::TintMask* mask = nullptr;
+						if (player) {
+							auto& info = player->GetPlayerRuntimeData();
+							tints = info.overlayTintMasks ? info.overlayTintMasks : &info.tintMasks;
+							for (auto* tint : *tints)
+								if (!mask && tint && tint->type == RE::TintMask::Type::kSkinTone)
+									mask = tint;
+						}
+						if (!root || !mask) {
+							logger::info("[TEST] player-tint: the player has no 3D or no skin tone mask");
+							return;
+						}
+						updateTints();
+						mask->color = RE::Color(static_cast<std::uint8_t>(argb >> 16), static_cast<std::uint8_t>(argb >> 8), static_cast<std::uint8_t>(argb), static_cast<std::uint8_t>(argb >> 24));
+						RE::NiSourceTexture* face = nullptr;
+						RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geometry) {
+							auto* property = a_geometry->GetGeometryRuntimeData().shaderProperty.get();
+							auto* material = property ? property->material : nullptr;
+							if (!material || material->GetFeature() != RE::BSShaderMaterial::Feature::kFaceGen)
+								return RE::BSVisit::BSVisitControl::kContinue;
+							face = static_cast<RE::BSLightingShaderMaterialFacegen*>(material)->tintTexture.get();
+							return RE::BSVisit::BSVisitControl::kStop;
+						});
+						const bool queued = face && queueTintJob(tints, face);
+						logger::info("[TEST] player-tint: head {:08X}, job {}", argb, queued ? "queued" : "not queued");
+					});
+					return true;
+				}
 				if (!hair && !skin && a_arg != "update") {
-					a_error = fmt::format("'{}' is not hair=<rrggbb>, skin=<aarrggbb> or update", a_arg);
+					a_error = fmt::format("'{}' is not hair=<rrggbb>, skin=<aarrggbb>, head=<aarrggbb> or update", a_arg);
 					return false;
 				}
 				const auto argb = hair || skin ? static_cast<std::uint32_t>(std::strtoul(a_arg.c_str() + 5, nullptr, 16)) : 0u;
