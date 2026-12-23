@@ -135,7 +135,7 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 		// curr_normal = ViewToWorldVector(curr_normal, FrameBuffer::CameraViewInverse);
 		float3 curr_pos = ScreenToViewPosition(screen_pos, curr_depth);
 		curr_pos = ViewToWorldPosition(curr_pos, FrameBuffer::CameraViewInverse);
-#	if defined(GI) && defined(TEMPORAL_DENOISER)
+#	ifdef TEMPORAL_DENOISER
 		// Camera turns move stationary surfaces on screen without invalidating their reprojected lighting.
 		float4 staticPrevClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered,
 			float4(curr_pos + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz, 1.0));

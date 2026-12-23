@@ -109,7 +109,12 @@ void CalculateGI(
 
 	// Use screen-space position for noise indexing.
 	uint2 noiseCoord = uint2(normalizedScreenPos * OUT_FRAME_DIM);
+#ifdef TEMPORAL_DENOISER
+	// FrameCount stays 0 without TAA or upscaling, and the denoiser needs the noise to change every frame.
+	const float2 localNoise = SpatioTemporalNoise(noiseCoord, SharedData::FrameCountAlwaysActive);
+#else
 	const float2 localNoise = SpatioTemporalNoise(noiseCoord, SharedData::FrameCount);
+#endif
 	const float noiseSlice = localNoise.x;
 	const float noiseStep = localNoise.y;
 
