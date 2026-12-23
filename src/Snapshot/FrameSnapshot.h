@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Snapshot/Retire.h"
+#include "Snapshot/Ticks.h"
 
 #include <array>
 #include <chrono>

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Snapshot/Ticks.h"
+
 #include <cstdint>
 
 /**
@@ -73,7 +75,7 @@ namespace Simulation
 	* @brief The NPC generation, for captures that keep what they made from NPCs' records: it steps at every sync point, and those
 	* records change only there. The player and the camera are not covered: they change every update. Main thread.
 	*/
-	std::uint64_t NpcGeneration() noexcept;
+	Snapshot::LaneStep NpcGeneration() noexcept;
 
 	/** @brief For the variants. */
 	namespace detail

@@ -375,7 +375,7 @@ void State::Debug()
 State::TonemapOwner State::GetTonemapOwner()
 {
 	// The owner belongs to the render frame whose menus it was resolved with (AdoptMenus).
-	const auto frame = Snapshot::Render().frame;
+	const auto frame = Snapshot::Render().Tick();
 	if (tonemapOwner && tonemapOwnerFrame == frame)
 		return *tonemapOwner;
 	tonemapOwner = TonemapOwnerFor(IsMainOrLoadingMenuOpen());
@@ -416,7 +416,7 @@ void State::SetPostProcessingFallback(bool fallback)
 
 State::TonemapOwner State::PeekTonemapOwner() const
 {
-	if (tonemapOwner && tonemapOwnerFrame == Snapshot::Render().frame)
+	if (tonemapOwner && tonemapOwnerFrame == Snapshot::Render().Tick())
 		return *tonemapOwner;
 	return TonemapOwnerFor(IsMainOrLoadingMenuOpen());
 }

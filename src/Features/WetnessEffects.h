@@ -213,7 +213,7 @@ private:
 	void DrawWeatherAnalysis() const;
 
 	size_t rainTimer = 0;  // microseconds; size_t for precision
-	std::uint64_t steppedSnapshot = 0;  // the snapshot the rain clock last stepped for
+	Snapshot::UpdateTick steppedSnapshot;  // the snapshot the rain clock last stepped for
 	bool splashesOfStormsLoaded = false;
 
 	// Weather wetness calculation result for debug display

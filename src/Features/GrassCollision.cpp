@@ -535,7 +535,8 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 	const RE::NiPoint3 cameraPosition = camera.position;
 	block.eye = cameraPosition;
 	// A load lets go of every actor's 3D. Otherwise the bodies no publish used lately go, once a step.
-	static std::uint64_t s_loadEpoch = ~0ull, s_generation = 0;
+	static std::uint64_t s_loadEpoch = ~0ull;
+	static Snapshot::LaneStep s_generation;
 	const bool loaded = std::exchange(s_loadEpoch, a_builder.Built().loadEpoch) != a_builder.Built().loadEpoch;
 	if (const auto generation = Simulation::NpcGeneration(); std::exchange(s_generation, generation) != generation || loaded) {
 		published.step.fetch_add(1, std::memory_order_relaxed);

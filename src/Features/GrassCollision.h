@@ -182,7 +182,7 @@ public:
 	float2 prevCellID = { 0, 0 };
 	RE::NiPoint3 prevEyePos{};
 	bool hasPrevEye = false;
-	std::uint64_t steppedSnapshot = 0;  // the snapshot the collision decay last stepped for: a repeat does not step it
+	Snapshot::UpdateTick steppedSnapshot;  // the snapshot the collision decay last stepped for: a repeat does not step it
 
 	/** @brief GrassShared stood-down callback, on frames DCLF owns grass and no grass SetupGeometry runs: updates the
 	    collision texture and publishes it with its constants for DCLF's grass draws. */

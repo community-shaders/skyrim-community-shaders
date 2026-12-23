@@ -258,7 +258,7 @@ namespace SceneRenderer
 		// of one lane step nothing but the player moved: the NPCs' engine state is what the last job read, so their re-samples would
 		// read the same bytes (they were 2 of every 5 jobs' NPC samples in crowd-anim). Only the player's come due then.
 		const bool npcsStill = a_job.mainOnly && a_job.npcGeneration == lastMainOnlyGeneration;
-		lastMainOnlyGeneration = a_job.mainOnly ? a_job.npcGeneration : 0;
+		lastMainOnlyGeneration = a_job.mainOnly ? a_job.npcGeneration : Snapshot::LaneStep{};
 		const auto markSettling = [&](const void* a_key) {
 			if (!npcsStill) {
 				markKey(a_key);

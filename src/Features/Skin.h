@@ -240,7 +240,7 @@ private:
 	};
 	uint32_t wetnessCaptures = 0;
 	// The NPCs' entries, read once a lane step (Simulation::NpcGeneration) and reused until the next; the fade time between.
-	std::uint64_t wetnessNpcGeneration = 0;
+	Snapshot::LaneStep wetnessNpcGeneration;
 	float wetnessNpcFadeSeconds = 0.0f;
 	uint32_t wetnessNpcCapture = 0;  // the capture of the last NPC read
 	std::vector<WetnessBlock::Entry> wetnessNpcEntries;
