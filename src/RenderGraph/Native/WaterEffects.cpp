@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstring>
 #include <deque>
 #include <iterator>
@@ -130,33 +131,41 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			}
 
 			/**
-			* @brief The faces to draw this frame: the longest-waiting, and every one the cube has no contents for.
+			* @brief The faces to draw this frame: the longest-waiting, and every one the cube has no contents for. They wait until Settle.
 			* @param a_most The most faces one of the frame's updates asked for. 0 keeps the last count, so waiting faces are still drawn.
 			*/
-			std::vector<Face> Take(std::size_t a_most)
+			std::vector<Face> Next(std::size_t a_most)
 			{
 				if (a_most)
 					most = a_most;
-				std::vector<Waiting*> order;
-				for (auto& entry : waiting)
+				std::vector<const Waiting*> order;
+				for (const auto& entry : waiting)
 					if (entry.face)
 						order.push_back(&entry);
 				std::ranges::sort(order, {}, &Waiting::since);
-				std::vector<Face> taken;
-				for (auto* entry : order) {
-					if (taken.size() >= most && (filled >> entry->face->face & 1u))
+				std::vector<Face> next;
+				for (const auto* entry : order) {
+					if (next.size() >= most && (filled >> entry->face->face & 1u))
 						continue;
-					taken.push_back(*entry->face);
-					entry->face.reset();
+					next.push_back(*entry->face);
 				}
-				return taken;
+				return next;
 			}
 
-			/** @brief The taken faces were drawn, so the cube has contents for them. */
-			void Drawn(std::span<const Face> a_faces)
+			/**
+			* @brief What became of the faces Next gave. A drawn face has contents and waits no more, nor does one CS never draws (a_refused). The
+			* others wait on, behind the rest, so one that keeps failing holds up no other. Both masks have a bit per face.
+			*/
+			void Settle(std::span<const Face> a_faces, std::uint32_t a_drawn, std::uint32_t a_refused)
 			{
-				for (const auto& face : a_faces)
-					filled |= 1u << face.face;
+				filled |= a_drawn;
+				for (const auto& face : a_faces) {
+					auto& entry = waiting[face.face];
+					if ((a_drawn | a_refused) >> face.face & 1u)
+						entry.face.reset();
+					else
+						entry.since = ++turn;
+				}
 			}
 
 		private:
@@ -760,12 +769,11 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		}
 		if (merged->clearCube)
 			WaterReflectionCubemapFix::ClearCubemap();
-		merged->faces = Faces().Take(mostFaces);
+		merged->faces = Faces().Next(mostFaces);
 		if (!merged->faces.empty()) {
-			const auto drawn = DCLF::Features::Reflection::ReflectionFaces::DrawRecorded(merged->faces);
-			if (drawn == merged->faces.size())
-				Faces().Drawn(merged->faces);
-			Counts().drawnFaces.fetch_add(drawn, std::memory_order_relaxed);
+			const auto result = DCLF::Features::Reflection::ReflectionFaces::DrawRecorded(merged->faces);
+			Faces().Settle(merged->faces, result.drawn, result.refused);
+			Counts().drawnFaces.fetch_add(std::popcount(result.drawn), std::memory_order_relaxed);
 		}
 		stage(*merged);
 		auto mask = merged->mask ? std::make_shared<Work>() : nullptr;

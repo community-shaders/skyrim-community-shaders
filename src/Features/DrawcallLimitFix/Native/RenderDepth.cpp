@@ -18,7 +18,6 @@
 #include "RenderGraph/Native/SceneClient.h"
 #include "RenderGraph/Native/WorldPass.h"
 #include "EnginePorts/Skeleton/Skeleton.h"
-#include "Snapshot/EngineReads.h"
 #include "Utils/Logging.h"
 
 #include "Globals.h"
@@ -59,11 +58,8 @@ namespace RenderGraph::Engine::Native
 			// The focus targets' stencil marks (one StartAccumulating per focus target, stencil reference index + 1) come from DCLF's depth
 			// epoch, committed at the point above: its focus mark views redraw each target's members with stencil index + 1.
 			// The first-person block: its cull, camera and node shift and draw are not made (DCLF draws first person). Its draw point remains.
-			if (a_firstPerson) {
-				auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
-				if (auto* root = player ? player->Get3D(true) : nullptr; root && root->AsNode())
-					DCLF::Features::FirstPerson::DepthDrawPoint(a_controlDriven);
-			}
+			if (a_firstPerson && Scene::Current().firstPersonNode)
+				DCLF::Features::FirstPerson::DepthDrawPoint(a_controlDriven);
 			// CopyResource(kPOST_ZPREPASS_COPY, the main depth).
 			Access::MustTake(Skeleton::CopyDepthPassDepth(), "RenderDepth's copy of the main depth");
 			// The shadow state RenderDepth leaves (the main depth bound, its viewport, no colour target, the depth and raster modes) is not

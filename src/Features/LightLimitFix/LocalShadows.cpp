@@ -1201,7 +1201,6 @@ void LightLimitFix::Hooks::CalculateActiveShadowCasterLights::thunk()
 
 void LightLimitFix::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)
 {
-	NativeHooks::Fired<Main_RenderFirstPersonView>();
 	auto& lightLimitFix = globals::features::lightLimitFix;
 	lightLimitFix.localShadowFirstPersonPass = lightLimitFix.IsLocalShadowCacheActive();
 	func(a1, a2);

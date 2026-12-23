@@ -5,7 +5,8 @@
 // The engine's order (FUN_1414b39d0) sorts the blended list by view distance, farthest first (FUN_1414e8fc0, stable), and merges
 // in ordered node groups by their node's distance (0x1414f55e0). A group draws whole in child order, before a nearer list pass
 // and after one at its distance or farther (FUN_1414f5330). Ties break by group, ordinal, object index and first index, so the
-// order is the same every frame whatever the atomic append gave.
+// order is the same every frame whatever the atomic append gave. Draws equal in all of those take their staged order: each needs a
+// rank of its own, or a sorted slot stays unwritten.
 //
 // The rank is O(n^2) with no cap, reading keys through groupshared memory a tile of 64 at a time. A much larger class would need
 // a radix or bitonic sort with the same contract. Each state class sorts in its own dispatch, so order across classes is the classes'.
@@ -42,6 +43,7 @@ struct SortKey
 	uint ordinal;  // 0 for a plain draw
 	uint object;
 	uint first;
+	uint slot;  // its staged slot
 };
 
 SortKey LoadKey(RWByteAddressBuffer a_sequences, uint a_slot)
@@ -53,6 +55,7 @@ SortKey LoadKey(RWByteAddressBuffer a_sequences, uint a_slot)
 	key.ordinal = a_sequences.Load(at + kVertexOffsetOffset);
 	key.object = a_sequences.Load(at + kObjectWordOffset) & kObjectIndexMask;
 	key.first = a_sequences.Load(at + kFirstIndexOffset);
+	key.slot = a_slot;
 	return key;
 }
 
@@ -69,7 +72,9 @@ bool Before(SortKey a, SortKey b)
 		return a.ordinal < b.ordinal;
 	if (a.object != b.object)
 		return a.object < b.object;
-	return a.first < b.first;
+	if (a.first != b.first)
+		return a.first < b.first;
+	return a.slot < b.slot;
 }
 
 groupshared float sharedDepth[kTile];
@@ -112,6 +117,7 @@ groupshared uint sharedFirst[kTile];
 				key.ordinal = sharedOrdinal[k];
 				key.object = sharedObject[k];
 				key.first = sharedFirst[k];
+				key.slot = tile + k;
 				rank += Before(key, mine) ? 1u : 0u;
 			}
 		}

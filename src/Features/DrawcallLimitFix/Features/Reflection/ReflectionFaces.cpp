@@ -273,11 +273,11 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		roots.clear();
 	}
 
-	std::uint32_t DrawRecorded(std::span<const ::RenderGraph::Engine::Native::WaterEffects::Face> a_faces)
+	DrawnFaces DrawRecorded(std::span<const ::RenderGraph::Engine::Native::WaterEffects::Face> a_faces)
 	{
 		// A face is drawn only while DCLF can draw every LOD root a face shows. It cannot before the load's first publications.
 		const std::uint32_t owned = rootsOwned();
-		std::uint32_t drawn = 0;
+		DrawnFaces result;
 		for (const auto& face : a_faces) {
 			const CubeView view{ .translate = face.translate, .scale = face.scale, .frustum = face.frustum, .port = face.port };
 			faceLodRoots = face.lodRoots;
@@ -285,6 +285,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 				++faceStats.left;
 				faceStats.leftWhy = "a face with silhouettes, which CS does not draw";
 				Refusals().Report(fmt::format("face {}", face.face), faceStats.leftWhy);
+				result.refused |= 1u << face.face;
 				continue;
 			}
 			if (owned != (kLodRoots | kTreeRoot)) {
@@ -297,9 +298,10 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 				faceOriented(camera, face.face);
 				continue;
 			}
-			drawn += DrawFace(view, face.face, face.clear, face.noSky) ? 1u : 0u;
+			if (DrawFace(view, face.face, face.clear, face.noSky))
+				result.drawn |= 1u << face.face;
 		}
-		return drawn;
+		return result;
 	}
 
 	std::string TakeReport()

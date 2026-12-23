@@ -197,7 +197,7 @@ namespace RenderGraph::Engine::Targets
 
 		void WriteEngineSize(const EngineSize& a_size)
 		{
-			if (auto* state = CS_ENGINE_READ(GraphicsState, RecordTime, RE::BSGraphics::State::GetSingleton())) {
+			if (auto* state = CS_ENGINE_READ(GraphicsState, Other, RE::BSGraphics::State::GetSingleton())) {
 				state->screenWidth = a_size.width;
 				state->screenHeight = a_size.height;
 				state->frameBufferViewport[0] = a_size.viewport[0];

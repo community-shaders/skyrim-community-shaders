@@ -153,7 +153,8 @@ namespace Snapshot::EngineReads
 			return false;
 		if (RenderThread::OnRenderThread() || org::runtime::OnLateRecordingWorker())
 			return !RenderOwned(object);
-		return ::FrameAnchors::IsMainThread() && (category == Category::RecordTime || category == Category::BoundState);
+		// A frame the game thread draws itself, such as a menu's 3D scene, makes that thread the render owner: it records there rightly.
+		return ::FrameAnchors::IsMainThread() && !::FrameAnchors::IsRenderOwner() && (category == Category::RecordTime || category == Category::BoundState);
 	}
 
 	std::uint64_t Site::Live() const noexcept

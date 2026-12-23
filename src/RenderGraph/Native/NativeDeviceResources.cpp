@@ -1365,19 +1365,58 @@ namespace RenderGraph::Engine::Native
 
 		HRESULT NativeState::MakeBuffer(const D3D11_BUFFER_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, std::shared_ptr<NativeResource>& a_out)
 		{
-			const bool hostVisible = a_desc.Usage != D3D11_USAGE_DEFAULT || a_desc.CPUAccessFlags || (a_data && a_data->pSysMem);
+			const bool contents = a_data && a_data->pSysMem;
+			// A buffer shaders write lives in device memory, whatever it starts with: upload memory takes no unordered access.
+			const bool shaderWritten = a_desc.Usage == D3D11_USAGE_DEFAULT && !a_desc.CPUAccessFlags && (a_desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS);
+			const bool hostVisible = a_desc.Usage != D3D11_USAGE_DEFAULT || a_desc.CPUAccessFlags || (contents && !shaderWritten);
 			auto record = std::make_shared<NativeResource>();
 			record->name = "Native::Buffer";
 			record->bufferDesc = a_desc;
 			record->bindFlags = a_desc.BindFlags;
 			record->d3dUsage = a_desc.Usage;
 			record->dimension = D3D11_RESOURCE_DIMENSION_BUFFER;
-			record->initialData = a_data && a_data->pSysMem;
+			record->initialData = contents && hostVisible;
 			record->readback = (a_desc.CPUAccessFlags & D3D11_CPU_ACCESS_READ) != 0;
 			const auto heap = record->readback ? rhi::HeapType::Readback : hostVisible ? rhi::HeapType::Upload : rhi::HeapType::DeviceLocal;
 			if (!MakeBufferResource(*record, (std::max)(a_desc.ByteWidth, 1u), heap, (a_desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0))
 				return E_OUTOFMEMORY;
-			if (a_data && a_data->pSysMem && hostVisible) {
+			if (contents && !hostVisible) {
+				record->initialData = true;
+				const auto upload = MakeUpload(a_desc.ByteWidth);
+				void* mapped = nullptr;
+				if (upload)
+					upload->resource->Map(&mapped);
+				if (!mapped)
+					return E_OUTOFMEMORY;
+				std::memcpy(mapped, a_data->pSysMem, a_desc.ByteWidth);
+				upload->resource->Unmap(0, a_desc.ByteWidth);
+				const auto barrier = [](const NativeResource& a_buffer, rhi::ResourceAccessType a_access, bool a_leave) {
+					rhi::BufferBarrier result{};
+					result.buffer = a_buffer.resource->GetHandle();
+					result.beforeSync = a_leave ? rhi::ResourceSyncState::Copy : rhi::ResourceSyncState::All;
+					result.afterSync = a_leave ? rhi::ResourceSyncState::All : rhi::ResourceSyncState::Copy;
+					result.beforeAccess = a_leave ? a_access : rhi::ResourceAccessType::Common;
+					result.afterAccess = a_leave ? rhi::ResourceAccessType::Common : a_access;
+					return result;
+				};
+				const auto barriers = [&](rhi::CommandList& a_list, bool a_leave) {
+					const std::array both{ barrier(*upload, rhi::ResourceAccessType::CopySource, a_leave), barrier(*record, rhi::ResourceAccessType::CopyDest, a_leave) };
+					a_list.Barriers({ {}, { both.data(), static_cast<uint32_t>(both.size()) }, {} });
+				};
+				NativeResource* const used[] = { upload.get(), record.get() };
+				const uint64_t value = immediate.RunUntracked(
+					"initial contents " + record->name,
+					[&](rhi::CommandList& a_list, const Immediate::Descriptors&) {
+						barriers(a_list, false);
+						a_list.CopyBufferRegion(record->resource->GetHandle(), 0, upload->resource->GetHandle(), 0, a_desc.ByteWidth);
+						barriers(a_list, true);
+					},
+					{ upload, record }, used);
+				// Waited for, as an image's contents are: a graph may read it on another queue.
+				if (!value || !immediate.Wait(value))
+					return E_FAIL;
+			}
+			if (contents && hostVisible) {
 				void* mapped = nullptr;
 				record->resource->Map(&mapped);
 				if (!mapped)

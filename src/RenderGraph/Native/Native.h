@@ -174,7 +174,7 @@ namespace RenderGraph::Engine::Native
 	*/
 	void FollowRelocations();
 
-	/** @brief An exempt texture as a read-only graph resource, made on first call. Null when the texture is not exempt. Any thread. */
+	/** @brief An exempt texture as a read-only graph resource whose view has a_srvFormat (UNKNOWN: any), made on first call. Null when the texture is not exempt. Any thread. */
 	std::shared_ptr<org::ExternalTextureResource> ImmutableTextureOf(const IUnknown* a_texture, DXGI_FORMAT a_srvFormat);
 
 	/** @brief The graph resource of an exempt texture the context wrote after creation. Null for any other texture. Any thread. */

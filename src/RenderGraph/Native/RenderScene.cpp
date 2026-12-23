@@ -295,7 +295,8 @@ namespace RenderGraph::Engine::Native::Scene
 				ShiftFirstPerson(a_player, false);
 				p.firstPersonCamera = TakeFirstPersonCamera(*a_camera, a_snapshot.id);
 				// RenderDepth's first-person cull: its hidden bits are taken here, on the game thread, where the game half stands in for it.
-				if (firstPersonRoot->AsNode())
+				p.firstPersonNode = firstPersonRoot->AsNode() != nullptr;
+				if (p.firstPersonNode)
 					DCLF::Features::FirstPerson::CullPoint();
 			}
 			// +0x2EC, RenderShadowMaps, comes after the first-person shift, as in the game, and after the first-person cull above. The

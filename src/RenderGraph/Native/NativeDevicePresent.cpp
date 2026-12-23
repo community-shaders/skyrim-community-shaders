@@ -406,6 +406,8 @@ namespace RenderGraph::Engine::Native
 		HRESULT NativeState::QueuePresent(UINT a_syncInterval)
 		{
 			PaceQueuedPresent();
+			// This frame's, taken also when nothing presents: a later present must not wait for them.
+			auto waits = RenderGraphRuntime::Get().TakePresentWaits();
 			const uint64_t queued = queuedPresents.load(std::memory_order_relaxed);
 			PresentSource source;
 			{
@@ -418,7 +420,7 @@ namespace RenderGraph::Engine::Native
 					return S_OK;
 			}
 			queuedPresents.store(queued + 1, std::memory_order_relaxed);
-			RenderGraphRuntime::Get().QueueOnSubmitThread([this, source = std::move(source), a_syncInterval, queued, waits = RenderGraphRuntime::Get().TakePresentWaits(),
+			RenderGraphRuntime::Get().QueueOnSubmitThread([this, source = std::move(source), a_syncInterval, queued, waits = std::move(waits),
 															  asked = std::chrono::steady_clock::now(),
 															  markerFrame = Streamline::PresentMarkersOnSubmit() ? Streamline::GetSingleton()->MarkerFrameId() : 0u] {
 				ZoneScopedN("CS.Native.QueuedPresent");

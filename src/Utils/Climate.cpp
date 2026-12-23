@@ -73,6 +73,7 @@ namespace Util::Climate
 
 	RE::Calendar* GetCalendar()
 	{
-		return CS_ENGINE_READ(Calendar, RecordTime, globals::game::calendar) ? CS_ENGINE_READ(Calendar, RecordTime, globals::game::calendar) : CS_ENGINE_READ(Calendar, RecordTime, RE::Calendar::GetSingleton());
+		auto* const calendar = CS_ENGINE_READ(Calendar, Other, globals::game::calendar);
+		return calendar ? calendar : CS_ENGINE_READ(Calendar, Other, RE::Calendar::GetSingleton());
 	}
 }

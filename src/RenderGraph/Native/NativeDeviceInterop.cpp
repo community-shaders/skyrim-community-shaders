@@ -69,14 +69,8 @@ namespace RenderGraph::Engine::Native
 		std::shared_ptr<NativeResource> ImageRecordOf(const void* a_object)
 		{
 			auto record = a_object ? Resolve(a_object) : nullptr;
-			if (record && record->kind == NativeResource::Kind::Shell) {
-				winrt::com_ptr<ID3D11ShaderResourceView> window;
-				{
-					std::lock_guard guard(record->windowLock);
-					window = record->window;
-				}
-				record = window ? Resolve(window.get()) : nullptr;
-			}
+			if (record && record->kind == NativeResource::Kind::Shell)
+				record = WindowOf(*record);
 			return record && record->kind == NativeResource::Kind::Image ? record : nullptr;
 		}
 
@@ -253,11 +247,28 @@ namespace RenderGraph::Engine::Native
 		const auto record = g_device ? ImageRecordOf(a_texture) : nullptr;
 		if (!record || record->ownership != NativeResource::Ownership::Exempt)
 			return nullptr;
+		const rhi::Format asked = a_srvFormat != DXGI_FORMAT_UNKNOWN ? rhi::helpers::ToRHI(a_srvFormat) : rhi::Format::Unknown;
 		std::lock_guard guard(record->graphLock);
 		// Made on the first call, and found through the registry after it.
+		std::shared_ptr<org::ExternalTextureResource> made;
 		if (const auto entry = ::RenderGraph::ImageRegistry::Find(reinterpret_cast<std::uint64_t>(record->image.image)))
-			if (auto made = std::dynamic_pointer_cast<org::ExternalTextureResource>(entry->resource))
+			made = std::dynamic_pointer_cast<org::ExternalTextureResource>(entry->resource);
+		if (made) {
+			if (asked == rhi::Format::Unknown || made->GetDescription().srvFormat == asked)
 				return made;
+			// Its view reads the texels in another format. No ledger follows an exempt texture, so it can have a resource per format.
+			for (const auto& [format, resource] : record->exemptFormats)
+				if (format == asked)
+					return resource;
+			// A written one is followed by the ledger of its one resource.
+			if (record->promoted.load(std::memory_order_acquire)) {
+				static std::atomic_flag logged;
+				if (!logged.test_and_set())
+					logger::error("[ORG native] {}: written after creation and read in a second format ({}); the first one is used (logged once)", record->name,
+						static_cast<int>(a_srvFormat));
+				return made;
+			}
+		}
 		// No graph may read it before its transfer is done.
 		if (!g_device->immediate.Wait(record->readyValue)) {
 			logger::warn("[ORG native] {}: its transfer did not finish; not handed to the graph", record->name);
@@ -273,29 +284,33 @@ namespace RenderGraph::Engine::Native
 		texture.mips = shape.mips;
 		texture.miscFlags = cube && shape.layers % 6 == 0 ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0u;
 		::RenderGraph::TextureViews views;
-		const rhi::Format srvFormat = a_srvFormat != DXGI_FORMAT_UNKNOWN ? rhi::helpers::ToRHI(a_srvFormat) : rhi::Format::Unknown;
-		views.image = srvFormat != rhi::Format::Unknown ? srvFormat : shape.viewFormat;
+		views.image = asked != rhi::Format::Unknown ? asked : shape.viewFormat;
 		views.srv = views.image;
 		views.channels = 4;
 		auto desc = ::RenderGraph::DescribeTexture(rhi::ContentLifetime::Persistent, texture, views, ::RenderGraph::ImageEntries::PerMip);
 		desc.initialLayout = rhi::ResourceLayout::ShaderResource;
-		const std::string id = fmt::format("cs.native.texture.{}", record->serial);
+		const std::string id = made ? fmt::format("cs.native.texture.{}.format{}", record->serial, static_cast<int>(a_srvFormat)) : fmt::format("cs.native.texture.{}", record->serial);
 		auto image = ::RenderGraph::ImportDxvkImage(g_device->Rhi(), record->image, id.c_str());
 		if (!image) {
 			logger::warn("[ORG native] {}: could not be imported as an exempt graph texture", record->name);
 			return nullptr;
 		}
+		std::shared_ptr<org::ExternalTextureResource> resource;
 		try {
-			auto resource = org::ExternalTextureResource::CreateShared(std::move(image), desc, false);
+			resource = org::ExternalTextureResource::CreateShared(std::move(image), desc, false);
 			resource->SetName(id);
 			// A texture already promoted is tracked from the start, with shader-read as its home.
 			if (!record->promoted.load(std::memory_order_acquire))
 				resource->SetGraphOwnership(org::Resource::GraphOwnership::ExternalImmutableShaderResource);
-			record->exemptResource = std::move(resource);
 		} catch (const std::exception& e) {
 			logger::warn("[ORG native] {}: could not be made an exempt graph texture: {}", record->name, e.what());
 			return nullptr;
 		}
+		if (made) {
+			record->exemptFormats.emplace_back(asked, resource);
+			return resource;
+		}
+		record->exemptResource = std::move(resource);
 		// Registered so a read-only import returns this resource instead of importing the image again.
 		::RenderGraph::ImageRegistry::Register(reinterpret_cast<std::uint64_t>(record->image.image),
 			{ record->exemptResource, nullptr, std::make_shared<const org::TextureDescription>(desc), "native", id, ::RenderGraph::ImageRegistry::Kind::Made });
@@ -321,12 +336,7 @@ namespace RenderGraph::Engine::Native
 		auto record = a_object ? Resolve(a_object) : nullptr;
 		if (record && record->kind == NativeResource::Kind::Shell) {
 			// A shell has no storage. Shaders read its window, so the window is described.
-			winrt::com_ptr<ID3D11ShaderResourceView> window;
-			{
-				std::lock_guard guard(record->windowLock);
-				window = record->window;
-			}
-			record = window ? Resolve(window.get()) : nullptr;
+			record = WindowOf(*record);
 			a_out.streamed = true;
 		}
 		if (!record)

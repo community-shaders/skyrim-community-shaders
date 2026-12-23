@@ -917,14 +917,15 @@ void GrassCollision::LogColliders(const char* a_path, const Block& a_block)
 		std::min((uint)a_block.boxes.size(), MAX_BOUNDING_BOXES), a_block.collisions.size());
 }
 
-void GrassCollision::StoodDownUpdate(const GrassShared::StoodDownFrame& a_frame)
+void GrassCollision::StoodDownUpdate()
 {
 	auto& self = globals::features::grassCollision;
 	// The render graph's path updates and publishes at EarlyPrepass, before DCLF's depth commit reads what is published.
 	if (!self.collisionTexture || !self.perFrame || ORGGrassCollision::Get().IsActive())
 		return;
 
-	self.Update(RE::NiPoint3(a_frame.eye[0], a_frame.eye[1], a_frame.eye[2]));
+	// The drawn main view's eye. The renderer's posAdjust belongs to the last pass here, not to the main view.
+	self.Update(Snapshot::FrameCamera::DrawnEye());
 	self.PublishCollision();
 }
 

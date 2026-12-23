@@ -18,6 +18,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "State.h"
+#include "Utils/Game.h"
 #include "Utils/Runtime.h"
 #include "Utils/VersionedRelocation.h"
 
@@ -30,19 +31,14 @@ namespace RenderGraph::Frame::PostChain
 	namespace
 	{
 		// Engine globals the chain reads, each the value the engine's own test reads (SE 1.5.97 / AE 1.6.1170).
-		// RenderEndOfFrameEffects (99023 / 105674) counts the active end-of-frame slots only when this is set.
-		constexpr REL::RelocationID kEnableEndOfFrame{ 513299, 391055 };
-		// When set the HDR effect (effects[30]) renders, else a copy (effects[34]).
-		constexpr REL::RelocationID kHdrEnabled{ 513463, 391301 };
+		// The refraction effect's IsActive: set where refraction geometry draws and cleared by the effect, both on the render side.
+		constexpr REL::RelocationID kRefractionDrawn{ 528346, 415292 };
 		// ImageSpaceEffectHDR::Render (100465 / 107183) state. The adapt target is below 0 when there is none.
 		// The last-level parity flips on each render.
 		constexpr REL::RelocationID kAdaptTarget{ 513465, 391303 };
-		constexpr REL::RelocationID kAdaptReset{ 528108, 415053 };
 		constexpr REL::RelocationID kLuminanceStopAt2{ 513488, 391336 };
 		constexpr REL::RelocationID kLuminanceStopOverride{ 528106, 415051 };
 		constexpr REL::RelocationID kLuminanceParity{ 528109, 415054 };
-		// When set the depth of field blurs through the compute helper at manager +0x188 (100488).
-		constexpr REL::RelocationID kDofComputeBlur{ 513727, 391684 };
 
 		// RenderWorld scope state. The minify loop in RenderSSAO (100520 / 107245) runs levels 1 to count - 1.
 		constexpr REL::RelocationID kSaoLevels{ 528105, 415050 };
@@ -68,13 +64,8 @@ namespace RenderGraph::Frame::PostChain
 		constexpr std::uintptr_t kSao = 0x1c8;
 
 		// ImageSpaceManager members, the same on SE and AE. Raw offsets where CommonLib's names are wrong.
-		constexpr std::uintptr_t kBloomRadius = 0xcc;        // float
-		constexpr std::uintptr_t kFade = 0x118;              // above 0 picks the tonemap's fade form
-		constexpr std::uintptr_t kLensFlares = 0x180;        // active at +0x30
-		constexpr std::uintptr_t kSil = 0x1d8;               // active at +0x10, counter at +0x14
-		constexpr std::uintptr_t kTemporal = 0x1f0;          // enabled +0x18, form +0x2c, history +0x34, water +0x38
-		constexpr std::uintptr_t kUsesLdr = 0x210;
-		constexpr std::uintptr_t kScreenshot = 0x211;
+		constexpr std::uintptr_t kBloomRadius = 0xcc;  // float
+		constexpr std::uintptr_t kFade = 0x118;        // above 0 picks the tonemap's fade form
 
 		constexpr std::uint32_t kDownsampleTarget = 26;  // kHDR_DOWNSAMPLE0, whose size sets the luminance chain's level count
 
@@ -105,14 +96,6 @@ namespace RenderGraph::Frame::PostChain
 			return state;
 		}
 
-		RE::ImageSpaceEffect* EffectAt(std::uint32_t a_index)
-		{
-			auto* manager = CS_ENGINE_READ(ImageSpace, RecordTime, RE::ImageSpaceManager::GetSingleton());
-			if (!manager || a_index >= manager->effects.free_idx() || a_index >= manager->effects.capacity())
-				return nullptr;
-			return manager->effects[static_cast<std::uint16_t>(a_index)];
-		}
-
 		/** @brief The luminance chain's levels from kHDR_DOWNSAMPLE0's size, as ImageSpaceEffectHDR::Render loops over them. */
 		std::uint32_t Levels()
 		{
@@ -127,12 +110,6 @@ namespace RenderGraph::Frame::PostChain
 			}
 			return levels;
 		}
-
-		bool Active(const RE::ImageSpaceEffect* a_effect)
-		{
-			return a_effect && const_cast<RE::ImageSpaceEffect*>(a_effect)->IsActive();
-		}
-
 	}
 
 	void RunWorld(std::uint32_t a_target)
@@ -173,11 +150,8 @@ namespace RenderGraph::Frame::PostChain
 		// CS's own index from the first call on. The engine's starts it, so the sequence continues where the engine left it.
 		if (!std::exchange(state.jitterIndexRead, true))
 			state.jitterIndex = *index;
-		auto* manager = CS_ENGINE_READ(ImageSpace, RecordTime, RE::ImageSpaceManager::GetSingleton());
-		const auto taa = manager ? Member<std::uintptr_t>(reinterpret_cast<std::uintptr_t>(manager), kTemporal) : 0;
 		std::array<float, 2> jitter{};
-		const bool on = taa && Member<bool>(taa, 0x18);
-		if (on) {
+		if (Util::GetTemporal()) {
 			state.jitterIndex = (state.jitterIndex + 1) & 7;
 			const auto width = static_cast<float>(*reinterpret_cast<const std::uint32_t*>(base + 0x24));
 			const auto height = static_cast<float>(*reinterpret_cast<const std::uint32_t*>(base + 0x28));
@@ -198,51 +172,30 @@ namespace RenderGraph::Frame::PostChain
 	PostFields Read()
 	{
 		PostFields fields;
-		auto* manager = CS_ENGINE_READ(ImageSpace, RecordTime, RE::ImageSpaceManager::GetSingleton());
-		if (!manager)
+		// What the game decides comes from the snapshot, as the effects CS draws do. Refraction's slot is render state: its geometry turns it
+		// on. The adaptation resets by the snapshot's count.
+		const auto* in = Engine::ImageSpace::SnapshotInputs();
+		if (!in || !in->read)
 			return fields;
-		const auto base = reinterpret_cast<std::uintptr_t>(manager);
 		fields.read = true;
 		fields.volumetric = ORGVolumetricLighting::NativeActive();
-		if (const auto sil = Member<std::uintptr_t>(base, kSil))
-			fields.sil = Member<bool>(sil, 0x10);
-		if (const auto lens = Member<std::uintptr_t>(base, kLensFlares))
-			fields.lensFlares = Member<bool>(lens, 0x30);
-		fields.eof = Global<bool>(kEnableEndOfFrame);
-		fields.ldr = Member<bool>(base, kUsesLdr);
-		if (fields.eof)
-			for (std::uint32_t slot = 0; slot < 8; ++slot)
-				if (Active(EffectAt(slot)))
-					fields.slots |= static_cast<std::uint8_t>(1u << slot);
-		fields.dofCompute = Global<bool>(kDofComputeBlur);
-		fields.hdr = Global<bool>(kHdrEnabled);
+		fields.sil = in->sil;
+		fields.lensFlares = in->iblf;
+		fields.eof = in->eof;
+		fields.ldr = in->usesLdr;
+		fields.slots = in->eof ? static_cast<std::uint8_t>(in->gameSlots | (Global<bool>(kRefractionDrawn) ? 2u : 0u)) : std::uint8_t(0);
+		fields.dofCompute = in->dofCompute;
+		fields.hdr = in->hdr;
 		fields.effects11 = globals::state && globals::state->PeekTonemapOwner() == ::State::TonemapOwner::kEffects11;
-		fields.bloom = static_cast<std::uint8_t>(std::clamp(static_cast<std::int32_t>(Member<float>(base, kBloomRadius)) - 1, 0, 6));
-		fields.fade = Member<float>(base, kFade) > 0.0f;
-		fields.adapt = Global<std::int32_t>(kAdaptTarget) >= 0 && !Global<bool>(kAdaptReset);
+		fields.bloom = static_cast<std::uint8_t>(std::clamp(static_cast<std::int32_t>(in->At(kBloomRadius)) - 1, 0, 6));
+		fields.fade = in->At(kFade) > 0.0f;
+		fields.adapt = Global<std::int32_t>(kAdaptTarget) >= 0;
 		fields.lumLevels = static_cast<std::uint8_t>(Levels());
-		if (const auto taa = Member<std::uintptr_t>(base, kTemporal)) {
-			fields.taa = Member<bool>(taa, 0x18);
-			fields.taaMode = static_cast<std::uint8_t>(Engine::Native::WorldPass::TaaForm());
-			fields.taaWater = Member<bool>(taa, 0x38);
-		}
+		fields.taa = Util::GetTemporal();
+		fields.taaMode = static_cast<std::uint8_t>(Engine::Native::WorldPass::TaaForm());
+		fields.taaWater = in->taaWater;
 		// The dynamic-resolution upsample (100548) is not read: a ratio is no build input. Its group is always on, gated.
-		fields.screenshot = Member<bool>(base, kScreenshot);
-		// CS draws the effects from the snapshot's ImageSpace inputs, so the description takes them too. Refraction's slot stays
-		// a read (its geometry turns it on), and the adaptation resets by the snapshot's count, not the engine's flag.
-		if (const auto* in = Engine::ImageSpace::SnapshotInputs(); in && in->read) {
-			fields.sil = in->sil;
-			fields.lensFlares = in->iblf;
-			fields.eof = in->eof;
-			fields.ldr = in->usesLdr;
-			fields.slots = in->eof ? static_cast<std::uint8_t>(in->gameSlots | (Active(EffectAt(1)) ? 2u : 0u)) : std::uint8_t(0);
-			fields.dofCompute = in->dofCompute;
-			fields.hdr = in->hdr;
-			fields.bloom = static_cast<std::uint8_t>(std::clamp(static_cast<std::int32_t>(in->At(kBloomRadius)) - 1, 0, 6));
-			fields.fade = in->At(kFade) > 0.0f;
-			fields.adapt = Global<std::int32_t>(kAdaptTarget) >= 0;
-			fields.screenshot = Engine::ImageSpace::SaveScreenshotDue();
-		}
+		fields.screenshot = Engine::ImageSpace::SaveScreenshotDue();
 		// Upscaling turns the engine's TAA on just before the end-of-frame effects and off after, so the flag at Begin says nothing.
 		auto& upscaling = globals::features::upscaling;
 		// The adopted revision's method, so the evaluate switches in with its build and textures.
@@ -290,8 +243,10 @@ namespace RenderGraph::Frame::PostChain
 		// attaches behind a menu, and the first world frame after the menu runs those. Recorded for a chain that is off, they hold only
 		// its gated passes: the upsample would scale the menu's finished image up once more.
 		auto& last = Get().lastChain;
-		if (a_frame.kind == Kind::World || (a_frame.kind == Kind::FrozenWorld && a_frame.capture))
-			last = Read();
+		if (a_frame.kind == Kind::World || (a_frame.kind == Kind::FrozenWorld && a_frame.capture)) {
+			if (const auto now = Read(); now.read)
+				last = now;
+		}
 		a_frame.post = last;
 	}
 

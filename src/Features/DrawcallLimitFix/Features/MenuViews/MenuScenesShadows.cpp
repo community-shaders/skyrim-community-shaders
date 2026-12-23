@@ -186,7 +186,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 	void RenderShadowsAndDepth(const RE::UI3DSceneManager& a_manager, const RE::NiCamera& a_camera, RE::NiAVObject* a_root, const Inputs& a_in,
 		std::span<const ScenePass> a_passes)
 	{
-		auto* node = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[1];
+		auto* node = CS_ENGINE_READ(ShaderManagerState, CapturePoint, RE::BSShaderManager::State::GetSingleton()).shadowSceneNode[1];
 		if (!node)
 			::RenderGraph::Fatal("menu scenes", "a loading model's render with no menu scene node");
 

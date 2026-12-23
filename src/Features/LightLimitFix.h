@@ -541,7 +541,10 @@ public:
 	mutable std::mutex localShadowRotationLock;
 	std::shared_ptr<const std::vector<const RE::BSShadowLight*>> localShadowRotation;
 	bool localShadowPinInstalled = false;  ///< The EnableLight call hook is in place, so flickering casters are pinned for both EnableLight and UpdateCamera.
-	/** @brief True inside the first-person pass, which rebases posAdjust, so shaders take the world eye from WorldEyePosition. */
+	/**
+	* @brief True inside the engine's first-person pass, which rebases posAdjust, so shaders take the world eye from WorldEyePosition.
+	* Never set in native, whose first-person view draws with the eye its rows are relative to.
+	*/
 	bool localShadowFirstPersonPass = false;
 	uint32_t localShadowFrame = 0;
 	uint32_t localShadowEngineBudget = SHADOW_MASK_CHANNEL_COUNT - 1;

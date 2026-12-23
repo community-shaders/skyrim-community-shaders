@@ -49,7 +49,7 @@ namespace Snapshot::EngineReads
 		CapturePoint,  // in a hook that captures game state, scattered across the engine's render sequence
 		RecordTime,    // while CS records its frame (commits, passes, feature draw code)
 		BoundState,    // reads what the engine bound to the D3D11 context
-		Other,         // setup, settings UI, load-time work, writes to engine state
+		Other,         // setup, settings UI, load-time work, game-thread work outside the frame's recording, writes to engine state
 		Count
 	};
 
@@ -87,7 +87,7 @@ namespace Snapshot::EngineReads
 		/**
 		* @brief Whether a live read here, outside the ImGui frame, is on the wrong side of native's split frame: the render side reads an
 		* object the game update writes, whatever the tag says, or the game side makes a read tagged as part of CS's recording. False
-		* while one thread runs both sides. Memory only render code writes (RenderOwned) may be read anywhere on the render side.
+		* while one thread runs both sides, which includes a frame the game thread draws itself while the render thread waits. Memory only render code writes (RenderOwned) may be read anywhere on the render side.
 		*/
 		bool Misplaced() const noexcept;
 

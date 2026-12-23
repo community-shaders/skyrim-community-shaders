@@ -122,7 +122,6 @@ namespace RenderGraph::Engine::ImageSpace
 			// The end-of-frame entry: Upscaling's call-site hook turns TAA on just before it, and sets the dynamic resolution.
 			bool taa = false;
 			std::int32_t taaMode = 0;
-			bool taaWater = false;
 
 			float D(std::uintptr_t a_offset) const { return data[(a_offset - kDataFirst) / 4]; }
 			bool DynamicResolution() const { return !locked && (ratioX != 1.0f || ratioY != 1.0f); }

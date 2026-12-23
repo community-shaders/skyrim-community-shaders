@@ -68,11 +68,18 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 	/** @brief The cube camera's LOD roots (BSCubeMapCamera +0x188), released after an update's last face as the face render does. */
 	void ReleaseRoots(RE::NiCamera* a_camera);
 
+	/** @brief DrawRecorded's faces, a bit each. One in neither mask was not drawn this time. */
+	struct DrawnFaces
+	{
+		std::uint32_t drawn = 0;
+		std::uint32_t refused = 0;  // CS never draws a face like it
+	};
+
 	/**
 	 * @brief Draws the faces the game half recorded (Native/WaterEffects.h), each with its sky and LOD, or, without the sky (bReflectSky
-	 * off), with its LOD on its clear colour. Returns the faces drawn. Render thread.
+	 * off), with its LOD on its clear colour. Render thread.
 	 */
-	std::uint32_t DrawRecorded(std::span<const ::RenderGraph::Engine::Native::WaterEffects::Face> a_faces);
+	DrawnFaces DrawRecorded(std::span<const ::RenderGraph::Engine::Native::WaterEffects::Face> a_faces);
 
 	/** @brief The faces' report line since the last call. */
 	std::string TakeReport();

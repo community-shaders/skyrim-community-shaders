@@ -2453,7 +2453,8 @@ config in `Data\ParticleLights`. In the native modes no engine pass draws such a
 -   At each sampling job's cut (`ScenePublish::FollowCuts`) the lane that makes the scene table copies every sprite's placement, turn,
     emittance and base colour out of it into one block. The base colour and its scale are the shading inputs' `portColour`, which the
     effect controllers' hooks publish for these effects only.
--   `LightLimitFix::UpdateLights` reads the newest block, blends the positions as it does the scene's lights', turns the
+-   `LightLimitFix::UpdateLights` reads the newest block (`LLFSprites::Source`, `Features/LightLimitFix/SpriteLights.h`, which the
+    integration sets at install), blends the positions as it does the scene's lights', turns the
     sprite to the drawn camera and skips lights outside the drawn view.
 -   A config with `Cull=true` hides the sprite. It stays a resident and carries `kVetoHold`, so no view draws it. The setting is a
     classify input.

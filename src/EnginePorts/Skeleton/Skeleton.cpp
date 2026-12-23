@@ -2259,7 +2259,8 @@ namespace RenderGraph::Engine::Skeleton
 
 		bool TakeContextCopy(ID3D11Resource* a_destination, ID3D11Resource* a_source)
 		{
-			if (!Engine::GraphMode() || !CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer) || !a_destination || FrameAnchors::InRun())
+			// The frame's copies are the rendering thread's. A context copy the game makes on another thread is none of them.
+			if (!Engine::GraphMode() || !FrameAnchors::IsRenderOwner() || !a_destination || FrameAnchors::InRun() || !CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer))
 				return false;
 			for (std::size_t i = 0; i < kCopies; ++i) {
 				const auto kind = static_cast<CopyKind>(i);

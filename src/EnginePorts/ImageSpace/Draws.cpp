@@ -35,7 +35,10 @@ namespace RenderGraph::Engine::ImageSpace
 		Frame::Vars::ImageSpaceShape EngineShapeNow()
 		{
 			Frame::Vars::ImageSpaceShape shape;
-			if (!CS_ENGINE_READ(ImageSpace, RecordTime, RE::ImageSpaceManager::GetSingleton()))
+			// The manager makes some effects after the first lookups, and each one it makes can take its pass. None: it is not made yet.
+			for (std::size_t i = 0; i < kEffects.size(); ++i)
+				shape.effects += ShaderOf(i) ? 1u : 0u;
+			if (!shape.effects)
 				return shape;
 			shape.luminanceLevels = Frame::PostChain::LuminanceLevels();
 			shape.saoLevels = EngineSaoLevels();
@@ -43,9 +46,6 @@ namespace RenderGraph::Engine::ImageSpace
 			shape.saoCs = IS().saoCsRan;
 			shape.sao = SaoWanted();
 			WaterShapeNow(shape);
-			// The manager makes some effects after the first lookups, and each one it makes can take its pass.
-			for (std::size_t i = 0; i < kEffects.size(); ++i)
-				shape.effects += ShaderOf(i) ? 1u : 0u;
 			// A pass needs its blend state when its build makes it.
 			for (const auto blend : kShapeBlends) {
 				D3D11_BLEND_DESC desc{};
@@ -127,9 +127,9 @@ namespace RenderGraph::Engine::ImageSpace
 
 	bool TaaWaterNow()
 	{
-		const auto* manager = CS_ENGINE_READ(ImageSpace, RecordTime, RE::ImageSpaceManager::GetSingleton());
-		const auto taa = manager ? *reinterpret_cast<const std::uintptr_t*>(reinterpret_cast<std::uintptr_t>(manager) + 0x1f0) : 0;
-		return taa && *reinterpret_cast<const bool*>(taa + 0x38);
+		// Frames whose snapshot has no ImageSpace inputs keep the last raised value.
+		const auto* inputs = SnapshotInputs();
+		return inputs && inputs->read ? inputs->taaWater : RaisedShape().taaWater;
 	}
 
 	bool SaoWanted()

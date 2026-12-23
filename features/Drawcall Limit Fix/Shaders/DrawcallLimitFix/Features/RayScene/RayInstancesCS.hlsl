@@ -191,9 +191,12 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 	const uint a_slot = LinearThread(a_thread.xy, 64);
 	RWStructuredBuffer<uint> frame = ResourceDescriptorHeap[FrameIndex];
 	if (Begin) {
-		if (a_slot < 32)
-			frame[a_slot] = 0;
+		// One thread writes the whole row, each word once: nothing orders two threads' writes of one word.
 		if (a_slot == 0) {
+			[unroll] for (uint word = 5; word < 32; ++word) {
+				if (word != 8 && word != 9 && word != 11 && word != 12)
+					frame[word] = 0;
+			}
 			frame[0] = asuint(Anchor.x);
 			frame[1] = asuint(Anchor.y);
 			frame[2] = asuint(Anchor.z);

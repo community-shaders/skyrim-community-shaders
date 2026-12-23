@@ -136,7 +136,10 @@ namespace RenderGraph::Engine::Native
 			// An exempt texture follows a ledger only once a write promoted it.
 			if (a_record.ownership == NativeResource::Ownership::Exempt && !a_record.promoted.load(std::memory_order_acquire))
 				return nullptr;
-			// The image's one graph resource: a tracked texture's own, a promoted exempt one's, or a host image's import.
+			// A tracked texture's own. Not looked up by its image, which the mover may be changing.
+			if (a_record.ownership == NativeResource::Ownership::Tracked && a_record.graphOwned)
+				return a_record.graphOwned->IsRenderGraphManaged() ? a_record.graphOwned : nullptr;
+			// The image's one graph resource: a promoted exempt texture's, or a host image's import.
 			const auto entry = ::RenderGraph::ImageRegistry::Find(reinterpret_cast<std::uint64_t>(a_record.image.image));
 			return entry && entry->resource->IsRenderGraphManaged() ? entry->resource : nullptr;
 		}
@@ -274,11 +277,13 @@ namespace RenderGraph::Engine::Native
 			bool* a_routed = nullptr)
 		{
 			std::vector<rhi::Resource> handles;
+			std::vector<std::shared_ptr<org::Resource>> ledgers;  // by use, null for one with no ledger
 			std::vector<Use> moved;
 			std::vector<NativeResource*> used, untracked;
 			std::vector<::RenderGraph::ExternalWork::Access> accesses, backToShaderRead;
 			std::vector<std::shared_ptr<const void>> backKeep;
 			handles.reserve(a_uses.size());
+			ledgers.reserve(a_uses.size());
 			const auto note = [](std::vector<NativeResource*>& a_into, NativeResource* a_record) {
 				if (std::ranges::find(a_into, a_record) == a_into.end())
 					a_into.push_back(a_record);
@@ -294,11 +299,13 @@ namespace RenderGraph::Engine::Native
 						logger::error("[ORG native] {}: \"{}\" has neither a graph resource nor an import, so the operation does nothing (logged once)", a_label,
 							use.record ? use.record->name : std::string("null"));
 					handles.emplace_back();
+					ledgers.emplace_back();
 					continue;
 				}
 				note(used, use.record);
 				if (ledger) {
-					handles.push_back(ledger->GetAPIResource());
+					handles.emplace_back();
+					ledgers.push_back(ledger);
 					// A copy leaves a tracked image in the layout its access names. Drawcall Limit Fix may read the image through a
 					// raw view made while it rested in shader-read (an exempt texture a write promoted), which no graph pass moves
 					// back. D3D12's Common layout takes copies and shader reads, so copies name it there and the raw view stays valid.
@@ -316,12 +323,17 @@ namespace RenderGraph::Engine::Native
 					continue;
 				}
 				handles.push_back(use.record->resource.Get());
+				ledgers.emplace_back();
 				moved.push_back(use);
 				note(untracked, use.record);
 			}
 			if (a_routed)
 				*a_routed = !accesses.empty();
 			const auto body = [&](rhi::CommandList& a_list, const Immediate::Descriptors& a_descriptors) {
+				// Read here, where the external client holds the resources in place: the mover may switch one until then.
+				for (std::size_t i = 0; i < ledgers.size(); ++i)
+					if (ledgers[i])
+						handles[i] = ledgers[i]->GetAPIResource();
 				Transition(a_list, moved, false);
 				a_record(a_list, a_descriptors, handles);
 				Transition(a_list, moved, true);
@@ -429,6 +441,16 @@ namespace RenderGraph::Engine::Native
 			return rows;
 		}
 
+		/**
+		 * @brief Whether a footprint of a_height rows steps from slice to slice as a_staging does. A footprint has no slice pitch: its
+		 * slices follow each other at its own height, which is short of the staging's when a box takes a part of it.
+		 */
+		bool SlicesLineUp(const NativeResource& a_staging, uint32_t a_sub, uint32_t a_height, uint32_t a_depth)
+		{
+			const auto& shape = a_staging.shape;
+			return a_depth <= 1 || shape.Rows(a_height) == shape.Rows(shape.Height(a_sub % shape.mips));
+		}
+
 		/** @brief The bounce buffer's row pitch, with rows aligned to 256 bytes as every backend's footprints require. */
 		uint32_t BouncePitch(const StagingRows& a_rows)
 		{
@@ -519,7 +541,7 @@ namespace RenderGraph::Engine::Native
 				copy.y = a_box ? a_box->top : 0;
 				copy.z = a_box ? a_box->front : 0;
 				copy.footprint = { entry.offset, entry.rowPitch, FootprintExtent(sourceShape, width), FootprintExtent(sourceShape, height), depth };
-				if (!a_x && !a_y && !a_z) {
+				if (!a_x && !a_y && !a_z && SlicesLineUp(a_destination, a_destinationSub, height, depth)) {
 					a_list.CopyTextureToBuffer(copy);
 					return true;
 				}
@@ -569,13 +591,13 @@ namespace RenderGraph::Engine::Native
 					return true;
 				}
 				copy.footprint = { entry.offset, entry.rowPitch, FootprintExtent(sourceShape, width), FootprintExtent(sourceShape, height), depth };
-				if (!a_box || (!a_box->left && !a_box->top && !a_box->front)) {
+				if ((!a_box || (!a_box->left && !a_box->top && !a_box->front)) && SlicesLineUp(a_source, a_sourceSub, height, depth)) {
 					a_list.CopyBufferToTexture(copy);
 					return true;
 				}
 				if (!a_bounce)
 					return false;
-				const auto rows = RowsOf(a_source, a_sourceSub, a_box->left, a_box->top, a_box->front, width, height, depth);
+				const auto rows = RowsOf(a_source, a_sourceSub, a_box ? a_box->left : 0, a_box ? a_box->top : 0, a_box ? a_box->front : 0, width, height, depth);
 				const uint32_t pitch = BouncePitch(rows);
 				const auto bounce = a_bounce->resource->GetHandle();
 				BounceBarrier(a_list, *a_bounce, rhi::ResourceAccessType::Common, rhi::ResourceAccessType::CopyDest);
@@ -659,15 +681,17 @@ namespace RenderGraph::Engine::Native
 			std::vector<std::shared_ptr<const void>> keep{ a_destination, a_source };
 			std::shared_ptr<NativeResource> bounce;
 			if (!buffers && !a_all) {
-				const bool intoStaging = a_source->kind == Kind::Image && a_destination->kind == Kind::Staging && (a_x || a_y || a_z);
-				const bool fromStaging = a_source->kind == Kind::Staging && a_destination->kind == Kind::Image && a_box && (a_box->left || a_box->top || a_box->front);
+				const uint32_t mip = a_sourceSub % a_source->shape.mips;
+				const uint32_t width = a_box ? a_box->right - a_box->left : a_source->shape.Width(mip);
+				const uint32_t height = a_box ? a_box->bottom - a_box->top : a_source->shape.Height(mip);
+				const uint32_t depth = a_box ? a_box->back - a_box->front : a_source->shape.Depth(mip);
+				const bool intoStaging = a_source->kind == Kind::Image && a_destination->kind == Kind::Staging &&
+				                         (a_x || a_y || a_z || !SlicesLineUp(*a_destination, a_destinationSub, height, depth));
+				const bool fromStaging = a_source->kind == Kind::Staging && a_destination->kind == Kind::Image &&
+				                         ((a_box && (a_box->left || a_box->top || a_box->front)) || !SlicesLineUp(*a_source, a_sourceSub, height, depth));
 				if (intoStaging || fromStaging) {
 					const auto& staging = intoStaging ? *a_destination : *a_source;
 					const uint32_t sub = intoStaging ? a_destinationSub : a_sourceSub;
-					const uint32_t mip = a_sourceSub % a_source->shape.mips;
-					const uint32_t width = a_box ? a_box->right - a_box->left : a_source->shape.Width(mip);
-					const uint32_t height = a_box ? a_box->bottom - a_box->top : a_source->shape.Height(mip);
-					const uint32_t depth = a_box ? a_box->back - a_box->front : a_source->shape.Depth(mip);
 					const auto rows = RowsOf(staging, sub, 0, 0, 0, width, height, depth);
 					bounce = g_device->MakeBounce(uint64_t(BouncePitch(rows)) * rows.rows * rows.depth);
 					if (!bounce) {
@@ -1049,13 +1073,46 @@ namespace RenderGraph::Engine::Native
 			return RunOp("generate mips " + a_record->name, uses, record, { a_record, scratch }, &a_routed) != 0;
 		}
 
+		/** @brief Logs once per operation that it named a streamed texture's shell, which has no storage. */
+		void RefuseShell(std::atomic_flag& a_logged, const char* a_operation, const NativeResource& a_shell)
+		{
+			if (!a_logged.test_and_set())
+				logger::error("[ORG native] {} \"{}\", a streamed texture: it has no storage of its own, so that is not done (logged once)", a_operation,
+					a_shell.debugName.empty() ? a_shell.name : a_shell.debugName);
+		}
+
+		/** @brief A shell's window for a copy that reads it. */
+		struct ShellWindow
+		{
+			std::shared_ptr<NativeResource> record;  // null when it has none, or none that is an image
+			uint32_t shellMips = 1;
+			uint32_t missing = 0;  // the shell's first levels, which the window does not hold
+		};
+
+		ShellWindow ReadWindow(NativeResource& a_shell, ID3D11Resource* a_texture)
+		{
+			ShellWindow window;
+			window.record = WindowOf(a_shell);
+			if (window.record && window.record->kind != NativeResource::Kind::Image)
+				window.record = nullptr;
+			// Every shell is a 2D texture (CreateStreamShell).
+			winrt::com_ptr<ID3D11Texture2D> texture;
+			if (!window.record || FAILED(a_texture->QueryInterface(IID_PPV_ARGS(texture.put()))))
+				return {};
+			D3D11_TEXTURE2D_DESC desc{};
+			texture->GetDesc(&desc);
+			window.shellMips = (std::max)(desc.MipLevels, 1u);
+			window.missing = window.shellMips > window.record->shape.mips ? window.shellMips - window.record->shape.mips : 0;
+			return window;
+		}
+
 		/** @brief The image subresources an RTV, DSV or UAV covers. */
 		template <class ViewDesc>
 		VkImageSubresourceRange ViewRange(const ViewDesc& a_desc, const Shape& a_shape, VkImageAspectFlags a_aspects)
 		{
 			VkImageSubresourceRange range{ a_aspects, 0, 1, 0, a_shape.layers };
-			// RTVs and UAVs number BUFFER 1 and textures from 2, and DSVs have no buffer.
-			// After the shift all three number TEXTURE1D 1, TEXTURE1DARRAY 2, TEXTURE2D 3, TEXTURE2DARRAY 4.
+			// RTVs and UAVs number BUFFER 1 and textures from 2, and DSVs have no buffer. After the shift all three number TEXTURE1D 1,
+			// TEXTURE1DARRAY 2, TEXTURE2D 3, TEXTURE2DARRAY 4, TEXTURE2DMS 5, TEXTURE2DMSARRAY 6 and TEXTURE3D 7, as far as each has them.
 			int dimension = static_cast<int>(a_desc.ViewDimension);
 			if constexpr (!std::is_same_v<ViewDesc, D3D11_DEPTH_STENCIL_VIEW_DESC>)
 				--dimension;
@@ -1078,8 +1135,30 @@ namespace RenderGraph::Engine::Native
 				range.baseArrayLayer = a_desc.Texture2DArray.FirstArraySlice;
 				range.layerCount = a_desc.Texture2DArray.ArraySize;
 				break;
-			default:  // a 3D view, or one not narrowed, covers the whole first mip
-				break;
+			default:
+				{
+					bool known = false;
+					// No multisampled UAVs, and no 3D depth views.
+					if constexpr (!std::is_same_v<ViewDesc, D3D11_UNORDERED_ACCESS_VIEW_DESC>) {
+						if (dimension == 5) {
+							range.layerCount = 1;
+							known = true;
+						} else if (dimension == 6) {
+							range.baseArrayLayer = a_desc.Texture2DMSArray.FirstArraySlice;
+							range.layerCount = a_desc.Texture2DMSArray.ArraySize;
+							known = true;
+						}
+					}
+					if constexpr (!std::is_same_v<ViewDesc, D3D11_DEPTH_STENCIL_VIEW_DESC>) {
+						// The mip's slices are no array layers, so a view of some of them covers them all.
+						if (dimension == 7) {
+							range.baseMipLevel = a_desc.Texture3D.MipSlice;
+							known = true;
+						}
+					}
+					if (!known)
+						::RenderGraph::Fatal("native context", fmt::format("a view with dimension {}, whose subresources CS does not know", static_cast<int>(a_desc.ViewDimension)));
+				}
 			}
 			range.layerCount = (std::min)(range.layerCount, a_shape.layers - (std::min)(range.baseArrayLayer, a_shape.layers));
 			return range;
@@ -1245,6 +1324,16 @@ namespace RenderGraph::Engine::Native
 			return wrapped && wrapped != a_object && Tripwire::IsHandle(wrapped) ? Resolve(wrapped) : nullptr;
 		}
 
+		std::shared_ptr<NativeResource> WindowOf(NativeResource& a_shell)
+		{
+			winrt::com_ptr<ID3D11ShaderResourceView> window;
+			{
+				std::lock_guard guard(a_shell.windowLock);
+				window = a_shell.window;
+			}
+			return window ? Resolve(window.get()) : nullptr;
+		}
+
 		void RecordZero(rhi::CommandList& a_list, const Immediate::Descriptors& a_descriptors, NativeResource& a_record, const rhi::Resource& a_texture,
 			const ZeroWork& a_work, rhi::ResourceAccessType a_restAccess, rhi::ResourceSyncState a_restSync)
 		{
@@ -1372,6 +1461,11 @@ namespace RenderGraph::Engine::Native
 			if (!record) {
 				static std::atomic_flag logged;
 				Unknown(logged, "UpdateSubresource", a_resource);
+				return;
+			}
+			if (record->kind == NativeResource::Kind::Shell) {
+				static std::atomic_flag logged;
+				RefuseShell(logged, "UpdateSubresource into", *record);
 				return;
 			}
 			// Image updates are noted where they run, in NoteRun.
@@ -1521,11 +1615,26 @@ namespace RenderGraph::Engine::Native
 			UINT a_sourceSub, const D3D11_BOX* a_box)
 		{
 			const auto destination = Resolve(a_destination);
-			const auto source = Resolve(a_source);
+			auto source = Resolve(a_source);
 			if (!destination || !source) {
 				static std::atomic_flag logged;
 				Unknown(logged, "CopySubresourceRegion", destination ? static_cast<const void*>(a_source) : a_destination);
 				return;
+			}
+			if (destination->kind == NativeResource::Kind::Shell) {
+				static std::atomic_flag logged;
+				RefuseShell(logged, "CopySubresourceRegion into", *destination);
+				return;
+			}
+			if (source->kind == NativeResource::Kind::Shell) {
+				const auto window = ReadWindow(*source, a_source);
+				if (!window.record || a_sourceSub % window.shellMips < window.missing) {
+					static std::atomic_flag logged;
+					RefuseShell(logged, "CopySubresourceRegion of a level not loaded from", *source);
+					return;
+				}
+				a_sourceSub = a_sourceSub % window.shellMips - window.missing + a_sourceSub / window.shellMips * window.record->shape.mips;
+				source = window.record;
 			}
 			// D3D11's runtime drops a copy onto itself, and Vulkan copies must not overlap.
 			if (destination == source && a_destinationSub == a_sourceSub)
@@ -1545,11 +1654,32 @@ namespace RenderGraph::Engine::Native
 		void ContextCopyResource(ID3D11Resource* a_destination, ID3D11Resource* a_source)
 		{
 			const auto destination = Resolve(a_destination);
-			const auto source = Resolve(a_source);
+			auto source = Resolve(a_source);
 			if (!destination || !source) {
 				static std::atomic_flag logged;
 				Unknown(logged, "CopyResource", destination ? static_cast<const void*>(a_source) : a_destination);
 				return;
+			}
+			if (destination->kind == NativeResource::Kind::Shell) {
+				static std::atomic_flag logged;
+				RefuseShell(logged, "CopyResource into", *destination);
+				return;
+			}
+			if (source->kind == NativeResource::Kind::Shell) {
+				const auto window = ReadWindow(*source, a_source);
+				if (!window.record || window.missing) {
+					static std::atomic_flag logged;
+					RefuseShell(logged, "CopyResource of levels not loaded from", *source);
+					if (!window.record)
+						return;
+					// What is loaded still goes to its place.
+					for (uint32_t sub = 0; sub < window.record->shape.Subresources(); ++sub) {
+						const uint32_t level = sub % window.record->shape.mips + window.missing, layer = sub / window.record->shape.mips;
+						ContextCopySubresourceRegion(a_destination, level + layer * window.shellMips, 0, 0, 0, a_source, level + layer * window.shellMips, nullptr);
+					}
+					return;
+				}
+				source = window.record;
 			}
 			// D3D11's runtime drops a copy onto itself.
 			if (destination == source)

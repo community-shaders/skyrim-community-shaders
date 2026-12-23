@@ -5,12 +5,14 @@
 #include "Features/DrawcallLimitFix/Features/Effects/EffectConstants.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include "Features/LightLimitFix.h"
+#include "Features/LightLimitFix/SpriteLights.h"
 #include "SceneRenderer/Api/EntryRanges.h"
 #include "SceneRenderer/Api/Feature.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 #include "SceneRenderer/Extensions/ClassifyInputs.h"
 #include "SceneRenderer/Extensions/CoordinatorComponents.h"
 #include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Gpu/PlacementRows/BillboardRow.h"
 #include "SceneRenderer/Gpu/ScenePublish.h"
 #include "SceneRenderer/Observe/ReportSchedule.h"
 #include "SceneRenderer/Scene/Model/SceneMirror.h"
@@ -24,13 +26,20 @@
 #include <ankerl/unordered_dense.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <memory>
 #include <utility>
+#include <vector>
 
 namespace DCLF::Integrations::LightLimitFix::ParticleSprites
 {
 	namespace
 	{
+		using LLFSprites::Block;
+		using LLFSprites::Light;
+		using LLFSprites::VertexTint;
+
 		using PropertyFlag = RE::BSShaderProperty::EShaderPropertyFlag;
 		constexpr std::uint64_t kSpriteFlags = static_cast<std::uint64_t>(PropertyFlag::kSoftEffect) | static_cast<std::uint64_t>(PropertyFlag::kZBufferTest);
 		// Blended, source alpha to one, not alpha tested: the alpha property of the glow sprites.
@@ -341,6 +350,23 @@ namespace DCLF::Integrations::LightLimitFix::ParticleSprites
 			});
 		}
 
+		std::shared_ptr<const Block> Newest() { return newest.Load(); }
+
+		/** @brief The place and radius a_turn gives a sprite for a camera, its outermost billboard at a_place. Render thread. */
+		std::array<float, 4> Turned(const LLFSprites::Turn& a_turn, const std::array<float, 3>& a_place, const RE::NiMatrix3& a_rotation, const RE::NiPoint3& a_eye)
+		{
+			namespace Rows = SceneRenderer::PlacementRows;
+			static std::vector<std::array<float, 4>> turnRows;
+			static std::vector<float> palette;
+			turnRows.assign(a_turn->begin(), a_turn->begin() + Rows::TurnBlendedRows(*a_turn));
+			for (std::size_t c = 0; c < 3; ++c)
+				turnRows[c][3] = a_place[c];
+			palette.resize(std::size_t(Rows::TurnPaletteRows(*a_turn)) * 4);
+			float world[12], bound[4];
+			Rows::TurnTo(*a_turn, turnRows.front().data(), Rows::Viewer::Of(a_rotation, a_eye), world, bound, palette.data());
+			return { world[3], world[7], world[11], bound[3] };
+		}
+
 		void Lines(std::uint32_t a_frame)
 		{
 			const auto listed = listedCount.load(std::memory_order_relaxed);
@@ -365,7 +391,6 @@ namespace DCLF::Integrations::LightLimitFix::ParticleSprites
 			.commit = { .settle = &SpriteSettle, .published = &SpritesPublished } });
 		a_context.RegisterReportLines({ .name = "particle lights", .point = Api::ReportPoint::RenderThread, .lines = &Lines });
 		ScenePublish::FollowCuts(&FollowCut);
+		LLFSprites::SetSource({ .newest = &Newest, .turned = &Turned });
 	}
-
-	std::shared_ptr<const Block> Newest() { return newest.Load(); }
 }
