@@ -1504,7 +1504,7 @@ namespace ORGPostChain
 					return sized;
 				auto next = std::make_shared<LensSized>();
 				try {
-					const GraphResources::Options persistent{ .lifetime = GraphResources::Lifetime::Persistent };
+					const GraphResources::Options persistent{ .lifetime = GraphResources::Lifetime::Persistent, .remadeOnResize = true };
 					next->width = a_width;
 					next->height = a_height;
 					const uint32_t tiles = ((a_width + 15) / 16) * ((a_height + 15) / 16);

@@ -101,6 +101,7 @@ Look here before you write a queue, a cache or a thread.
 | Give a pass a larger CPU object per run | `RunSlots<T>` | ORG `Render/RunSlots.h` |
 | Upload data each run | `RenderGraph::AcquireStaging` | `src/RenderGraph/FrameStaging.h` |
 | Make a texture that follows the render or display size | `Frame::DeclareTexture2D` with `RenderSized` or `DisplaySized` | `src/RenderGraph/Frame/Declare.h` |
+| Dispatch over a list that can pass 65535 groups | `RenderGraph::LinearGroups`, with `LinearThread` in the shader | `src/RenderGraph/LinearDispatch.h`, `Common/LinearDispatch.hlsli` |
 | Let another epoch read a resource | `PublishedResources::Publish`, once at setup | `src/RenderGraph/PublishedResources.h` |
 | Read a result back from the GPU | `org::RunReadback` | ORG `Render/RunReadback.h` |
 | Copy game data for the render side | A snapshot block (`Snapshot::RegisterCapture`) | `src/Snapshot/FrameSnapshot.h`; [the walkthrough](./org-passes.md#game-data-for-a-pass) |

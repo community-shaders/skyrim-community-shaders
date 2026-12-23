@@ -16,6 +16,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/BoundaryCheck.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/ImageRegistry.h"
 #include "RenderGraph/Relocation/Holders.h"
 #include "RenderGraph/RenderGraphRuntime.h"
@@ -1189,6 +1190,40 @@ namespace GraphResources
 			Util::SetResourceName(dsv.get(), "%s DSV", name.c_str());
 	}
 
+#if !defined(CS_RELEASE_PROFILE)
+	namespace
+	{
+		/**
+		* @brief Logs an error for a plain texture of the screen's size, or a half or a quarter of it (Options::remadeOnResize). cs-test fails
+		* a run that logs it. Textures no GPU work writes hold loaded pictures, whose size is their own, and a transient is made again with
+		* its client.
+		*/
+		void CheckScreenSized(const D3D11_TEXTURE2D_DESC& a_desc, const std::string& a_name, const Options& a_options)
+		{
+			constexpr UINT kWritten = D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS;
+			if (a_options.versioned || a_options.remadeOnResize || a_options.lifetime == Lifetime::Transient || !(a_desc.BindFlags & kWritten) ||
+				!RenderGraph::Engine::GraphMode())
+				return;
+			namespace Vars = RenderGraph::Frame::Vars;
+			for (const auto& variable : { Vars::DisplaySize(), Vars::RenderSize() }) {
+				const auto size = Vars::Written(variable);
+				// Fixed-size textures are mostly square, so a square screen says nothing.
+				if (!size.width || !size.height || size.width == size.height)
+					continue;
+				for (const std::uint32_t divisor : { 1u, 2u, 4u }) {
+					const bool down = a_desc.Width == size.width / divisor && a_desc.Height == size.height / divisor;
+					const bool up = a_desc.Width == (size.width + divisor - 1) / divisor && a_desc.Height == (size.height + divisor - 1) / divisor;
+					if (!down && !up)
+						continue;
+					logger::error("[ORG] graph resources: {} ({}x{}) has the size of {} over {} but is not declared on it, so it would keep it after a resize",
+						a_name, a_desc.Width, a_desc.Height, variable.name, divisor);
+					return;
+				}
+			}
+		}
+	}
+#endif
+
 	Texture2D::Texture2D(const D3D11_TEXTURE2D_DESC& a_desc, std::string a_name, Options a_options) :
 		Resource(std::move(a_name), a_options), desc(a_desc)
 	{
@@ -1198,6 +1233,9 @@ namespace GraphResources
 			options.nativeOwned = false;
 		if (join && !options.versioned)
 			RenderGraph::Fatal("graph resources", fmt::format("{} joins a slot but is not versioned", name));
+#if !defined(CS_RELEASE_PROFILE)
+		CheckScreenSized(desc, name, options);
+#endif
 		Create();
 		AdoptSlot(std::move(join));
 	}

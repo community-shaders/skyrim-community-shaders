@@ -340,6 +340,9 @@ and passes declare `twin.Graph()`. Every twin states its lifetime:
 - A twin keeps its size for life. A resource whose size follows a variable is declared: `Frame::DeclareTexture2D` or
   `Frame::DeclareBuffer`. A new size is then a new version of the same slot, made off the render thread and adopted with its
   revision. Passes declare the slot (`Versioned()`, or `BufferVersions()` for a buffer), so a new version needs no build.
+- A slot can have its next size before the pass's client is registered for it, so a draw takes its render area from the bound
+  version: `AnchorPasses::Draw` without a viewport, or `FrameAnchors::Texture::PreparedSize` in `Prepare`. A render area past an
+  attachment is clipped and logged by the Vulkan backend, which fails a cs-test run.
 - `Options::birth` says what a new version holds before its first writer (`Frame::Birth::Zero()`). A history is born zeroed; use
   that instead of a clear pass.
 

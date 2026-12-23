@@ -699,8 +699,8 @@ namespace FlickerScope::Graph
 		gpu->slots = inst.slots;
 		const auto& l = inst.layout;
 		const auto name = [&](std::string_view a_what) { return std::format("FlickerScope::{}::{}", inst.desc.name, a_what); };
-		const GraphResources::Options history{ .lifetime = GraphResources::Lifetime::History };
-		const GraphResources::Options ring{ .lifetime = GraphResources::Lifetime::History, .array = true };
+		const GraphResources::Options history{ .lifetime = GraphResources::Lifetime::History, .remadeOnResize = true };
+		const GraphResources::Options ring{ .lifetime = GraphResources::Lifetime::History, .array = true, .remadeOnResize = true };
 		constexpr UINT kReadWrite = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 		gpu->current = std::make_unique<GraphResources::Texture2D>(TextureDesc(l.displayWidth, l.displayHeight, inst.sourceFormat, 1, D3D11_BIND_SHADER_RESOURCE),
 			name("Current"), history);
