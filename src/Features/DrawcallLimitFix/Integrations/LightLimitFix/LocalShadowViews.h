@@ -26,9 +26,9 @@ namespace DCLF::Integrations::LightLimitFix
 
 	/**
 	 * @brief Render thread, from Main::RenderShadowMaps' return (EarlyPrepass) to the next frame's light selection.
-	 * The local lights whose first view DCLF's shadow epoch draws this frame, once each, in the engine's order. Focus views,
-	 * views DCLF does not draw, and lights past their first descriptor are left out. Empty when DCLF draws no shadow
-	 * views this frame or its selection has not run this frame.
+	 * The local lights whose first view this frame's submitted shadow epochs draw, once each, in the engine's order. Focus views,
+	 * views DCLF does not draw or could not draw yet, and lights past their first descriptor are left out: the slice of a view that
+	 * was not drawn holds no depth of its light. Empty when DCLF draws no shadow views this frame or its selection has not run this frame.
 	 */
 	void DrawnLocalShadowViews(std::vector<LocalShadowView>& a_out);
 

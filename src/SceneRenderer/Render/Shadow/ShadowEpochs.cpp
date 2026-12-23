@@ -877,6 +877,8 @@ namespace SceneRenderer
 		epochStats.setWaiting += payload.setWaiting;
 		if (epochStats.setWaitingFirst.empty())
 			epochStats.setWaitingFirst = payload.setWaitingFirst;
+		for (const auto& view : pendingViews)
+			ShadowViews::Get().NoteDrawn(view.viewId);
 		pendingViews.clear();
 	}
 

@@ -104,7 +104,7 @@ namespace DCLF::Integrations::LightLimitFix
 			return;
 		for (const auto& view : views.All()) {
 			const bool local = view.kind == ShadowViews::Kind::Frustum || view.kind == ShadowViews::Kind::Parabolic;
-			if (!local || view.focus || !view.covered || view.descriptor != 0 || !view.light)
+			if (!local || view.focus || !view.drawn || view.descriptor != 0 || !view.light)
 				continue;
 			// A light's views repeat per slot it takes, but it draws once.
 			if (std::ranges::any_of(a_out, [&](const LocalShadowView& a_seen) { return a_seen.light == view.light; }))
