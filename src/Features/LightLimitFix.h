@@ -2,6 +2,7 @@
 
 #include "Buffer.h"
 #include "OverlayFeature.h"
+#include "Snapshot/Ticks.h"
 #include "Utils/Setting.h"
 
 #include <memory>
@@ -494,6 +495,12 @@ public:
 	ankerl::unordered_dense::map<RE::BSShadowLight*, uint32_t> localShadowCasterLookup;
 	eastl::vector<RE::BSShadowLight*> localShadowAllowed;
 	eastl::vector<RE::BSShadowLight*> localShadowSliceOwner;
+	/** @brief An actor in the newest snapshot, and how far it moved to it. */
+	struct LocalShadowActorStep
+	{
+		RE::NiPoint3 position;
+		float speed = 0.0f;
+	};
 	struct LocalShadowActor
 	{
 		RE::NiPoint3 position;
@@ -501,8 +508,10 @@ public:
 	};
 
 	eastl::vector<LocalShadowActor> localShadowActors;
-	ankerl::unordered_dense::map<RE::FormID, RE::NiPoint3> localShadowActorHistory;
-	ankerl::unordered_dense::map<RE::FormID, RE::NiPoint3> localShadowActorHistoryNext;
+	ankerl::unordered_dense::map<RE::FormID, LocalShadowActorStep> localShadowActorHistory;
+	ankerl::unordered_dense::map<RE::FormID, LocalShadowActorStep> localShadowActorHistoryNext;
+	Snapshot::UpdateTick localShadowActorTick;  // the snapshot the actors' history last stepped for
+	float localShadowStepSeconds = 0.0f;        // the game seconds of that step, kept while the snapshot repeats
 	bool localShadowSelecting = false;
 	bool localShadowHooksInstalled = false;
 	/**
