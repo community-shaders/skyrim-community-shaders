@@ -450,7 +450,7 @@ void OrderIndependentTransparency::RestoreDefaultSettings()
 	ClearShaderCache();
 }
 
-void SetupRenderTarget(RE::RENDER_TARGET target, D3D11_TEXTURE2D_DESC texDesc, D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc, D3D11_RENDER_TARGET_VIEW_DESC rtvDesc, D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc, DXGI_FORMAT format, uint bindFlags);
+void SetupRenderTarget(RE::RENDER_TARGET target, D3D11_TEXTURE2D_DESC texDesc, D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc, D3D11_RENDER_TARGET_VIEW_DESC rtvDesc, D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc, DXGI_FORMAT format, uint bindFlags, const char* name);
 
 // Create texture with both SRV and RTV
 static void CreateTextureSR(std::optional<Texture2D>& texture, std::string_view name, const D3D11_TEXTURE2D_DESC& baseDesc, DXGI_FORMAT format)
@@ -473,17 +473,17 @@ void OrderIndependentTransparency::SetupResources()
 	// When you want to align with the main texture format
 	auto& mainTex = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 	D3D11_TEXTURE2D_DESC mainDesc;
-	mainTex.texture->GetDesc(&mainDesc);
+	REX::W32::AsReal(mainTex.texture)->GetDesc(&mainDesc);
 	{
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
 		D3D11_RENDER_TARGET_VIEW_DESC rtvDesc = {};
 		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
 
-		mainTex.SRV->GetDesc(&srvDesc);
-		mainTex.RTV->GetDesc(&rtvDesc);
-		mainTex.UAV->GetDesc(&uavDesc);
+		REX::W32::AsReal(mainTex.SRV)->GetDesc(&srvDesc);
+		REX::W32::AsReal(mainTex.RTV)->GetDesc(&rtvDesc);
+		REX::W32::AsReal(mainTex.UAV)->GetDesc(&uavDesc);
 
-		SetupRenderTarget(RE::RENDER_TARGETS::kMAIN_ONLY_ALPHA, mainDesc, srvDesc, rtvDesc, uavDesc, mainDesc.Format, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+		SetupRenderTarget(RE::RENDER_TARGETS::kMAIN_ONLY_ALPHA, mainDesc, srvDesc, rtvDesc, uavDesc, mainDesc.Format, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS, "OIT MainOnlyAlpha");
 	}
 
 	logger::info("[OIT] Setting up Order Independent Transparency resources...");
@@ -628,16 +628,18 @@ void OrderIndependentTransparency::SetupResources()
 
 		try {
 			D3D11_TEXTURE2D_DESC texDesc;
-			mainDepth.texture->GetDesc(&texDesc);
-			DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, NULL, &postWaterCopy.texture));
+			REX::W32::AsReal(mainDepth.texture)->GetDesc(&texDesc);
+			DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, NULL, REX::W32::AsReal(&postWaterCopy.texture)));
 
 			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc;
-			mainDepth.depthSRV->GetDesc(&srvDesc);
-			DX::ThrowIfFailed(device->CreateShaderResourceView(postWaterCopy.texture, &srvDesc, &postWaterCopy.depthSRV));
+			REX::W32::AsReal(mainDepth.depthSRV)->GetDesc(&srvDesc);
+			DX::ThrowIfFailed(device->CreateShaderResourceView(REX::W32::AsReal(postWaterCopy.texture), &srvDesc, REX::W32::AsReal(&postWaterCopy.depthSRV)));
 
 			D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc;
-			mainDepth.views[0]->GetDesc(&dsvDesc);
-			DX::ThrowIfFailed(device->CreateDepthStencilView(postWaterCopy.texture, &dsvDesc, &postWaterCopy.views[0]));
+			REX::W32::AsReal(mainDepth.views[0])->GetDesc(&dsvDesc);
+			ID3D11DepthStencilView* postWaterDsv = nullptr;
+			DX::ThrowIfFailed(device->CreateDepthStencilView(REX::W32::AsReal(postWaterCopy.texture), &dsvDesc, &postWaterDsv));
+			postWaterCopy.views[0] = REX::W32::AsW32(postWaterDsv);
 		} catch (const DX::com_exception& e) {
 			logger::error("Failed to create post-water depth copy: {}", e.what());
 			disable();
@@ -739,7 +741,7 @@ bool OrderIndependentTransparency::SetupPixelBuffers()
 	auto* renderer = globals::game::renderer;
 	auto& mainTex = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 	D3D11_TEXTURE2D_DESC mainDesc;
-	mainTex.texture->GetDesc(&mainDesc);
+	REX::W32::AsReal(mainTex.texture)->GetDesc(&mainDesc);
 	return SetupPixelBuffers(mainDesc.Width * mainDesc.Height);
 }
 
@@ -980,8 +982,8 @@ void OrderIndependentTransparency::BeginAlphaGroup()
 	// When player is swimming or underwater, water renders after the OIT pass
 	const auto* waterSystem = RE::TESWaterSystem::GetSingleton();
 	[[maybe_unused]] const bool playerUnderwater = waterSystem && waterSystem->playerUnderwater;
-	const auto& shaderManagerState = RE::BSShaderManager::State::GetSingleton();
-	bool cameraUnderWater = shaderManagerState.cameraInWaterState >= std::to_underlying(CameraInWaterState::kPartiallyUnderWater) || shaderManagerState.waterIntersect > 0;
+	auto& shaderManagerState = RE::BSShaderManager::State::GetSingleton();
+	bool cameraUnderWater = shaderManagerState.cameraInWaterState >= std::to_underlying(CameraInWaterState::kPartiallyUnderWater) || shaderManagerState.GetWaterIntersect() > 0;
 
 	cameraPos = Util::GetEyePosition();
 	auto cameraWorld = RE::PlayerCamera::GetSingleton()->cameraRoot->world;
@@ -992,7 +994,9 @@ void OrderIndependentTransparency::BeginAlphaGroup()
 	closeEnough = settings.Method == Method::OIT_BLENDED || cameraUnderWater ||
 	              settings.DistanceThreshold + 1.f >= Settings::InfDistanceThreshold;
 
-	logger::debug("Beginning OIT alpha group camera pos = {}, camera world position = {}", cameraPos, cameraWorld.translate);
+	logger::debug("Beginning OIT alpha group camera pos = ({:.2f}, {:.2f}, {:.2f}), camera world position = ({:.2f}, {:.2f}, {:.2f})",
+		cameraPos.x, cameraPos.y, cameraPos.z,
+		cameraWorld.translate.x, cameraWorld.translate.y, cameraWorld.translate.z);
 
 	static constexpr bool resetUAVCounter = true;
 
@@ -1014,7 +1018,7 @@ void OrderIndependentTransparency::BeginAlphaGroup()
 		// Copying it so that we can read from MainCopy and write write to Main (depth cannot be UAV)
 		auto& main = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 		auto& mainCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_WATER_COPY];
-		context->CopyResource(mainCopy.texture, main.texture);
+		context->CopyResource(REX::W32::AsReal(mainCopy.texture), REX::W32::AsReal(main.texture));
 	}
 
 	context->ClearUnorderedAccessViewUint(headerUAV, clearValuesHead);
@@ -1024,27 +1028,27 @@ void OrderIndependentTransparency::BeginAlphaGroup()
 	auto& alphaOnly = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_ONLY_ALPHA];
 	// Need to capture pre-water depth
 	auto& preWaterDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
-	dsv = preWaterDepth.readOnlyViews[0];
+	dsv = REX::W32::AsReal(preWaterDepth.readOnlyViews[0]);
 	static constexpr UINT uavcounters[2] = { 1, 1 };
 
 	if (settings.Method == OIT_BLENDED)
 	{
 		static constexpr float clearAccum[4] = { 0, 0, 0, 0 };
 		static constexpr float clearRevealage[4] = { 1, 1, 0, 1 };
-		rtvs = { main.RTV, TAAMask.RTV, alphaOnly.RTV, accumalationBuffer->rtv.get(), accumalationWaterBuffer->rtv.get(), revealageBuffer->rtv.get() };
+		rtvs = { REX::W32::AsReal(main.RTV), REX::W32::AsReal(TAAMask.RTV), REX::W32::AsReal(alphaOnly.RTV), accumalationBuffer->rtv.get(), accumalationWaterBuffer->rtv.get(), revealageBuffer->rtv.get() };
 		context->ClearRenderTargetView(rtvs[3], clearAccum);
 		context->ClearRenderTargetView(rtvs[4], clearAccum);
 		context->ClearRenderTargetView(rtvs[5], clearRevealage);
 		context->OMSetRenderTargets((UINT)rtvs.size(), rtvs.data(), dsv);
 
 		using globals::features::terrainBlending;
-		ID3D11ShaderResourceView* waterDepthSrv = terrainBlending.loaded ? terrainBlending.depthSRVBackup : renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV;
+		ID3D11ShaderResourceView* waterDepthSrv = terrainBlending.loaded ? terrainBlending.depthSRVBackup : REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
 		context->PSSetShaderResources(120, 1, &waterDepthSrv);
 		context->OMSetBlendState(wboitBlendState.get(), nullptr, 0xffffffff);
 	}
 	else if (settings.Method == OIT_RVO)
 	{
-		rtvs = { main.RTV, TAAMask.RTV, alphaOnly.RTV };
+		rtvs = { REX::W32::AsReal(main.RTV), REX::W32::AsReal(TAAMask.RTV), REX::W32::AsReal(alphaOnly.RTV) };
 		uavs = { headerBuffer->uav.get(), colorBuffer->uav.get(), depthBuffer->uav.get() };
 		context->OMSetRenderTargetsAndUnorderedAccessViews(3, rtvs.data(), dsv, 3, 3, uavs.data(), nullptr);
 	}
@@ -1055,7 +1059,7 @@ void OrderIndependentTransparency::BeginAlphaGroup()
 			logger::error("Failed to get UAVs for OIT capture pass.");
 		}
 
-		rtvs = { main.RTV, TAAMask.RTV, alphaOnly.RTV };
+		rtvs = { REX::W32::AsReal(main.RTV), REX::W32::AsReal(TAAMask.RTV), REX::W32::AsReal(alphaOnly.RTV) };
 		uavs = { headerBuffer->uav.get(), nodesBuffer->uav.get(), nullptr };
 		context->OMSetRenderTargetsAndUnorderedAccessViews(3, rtvs.data(), dsv, 3, 2, uavs.data(), uavcounters);
 	}
@@ -1131,9 +1135,9 @@ void OrderIndependentTransparency::EndAlphaGroup()
 	auto& mainDepthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_WATER_COPY];
 
 	using globals::features::terrainBlending;
-	ID3D11ShaderResourceView* waterDepthSrv = mainDepth.depthSRV;
+	ID3D11ShaderResourceView* waterDepthSrv = REX::W32::AsReal(mainDepth.depthSRV);
 	// If we need to write depth in composition pass, we need to use the copied depth
-	if (settings.WriteDepth) waterDepthSrv =  mainDepthCopy.depthSRV;
+	if (settings.WriteDepth) waterDepthSrv = REX::W32::AsReal(mainDepthCopy.depthSRV);
 	// Water depth is rendered at kMain after water pass
 	// But mainDepth.depthSRV was REDIRECTED by terrain blending to its own copy (for UAV access)
 	// At this point, we need to access the actual main depth as SRV
@@ -1182,10 +1186,10 @@ void OrderIndependentTransparency::EndAlphaGroup()
 	context->OMSetDepthStencilState(resolveDepthStencilState.get(), 1);
 
 	// Set up pixel shader resources
-	ID3D11RenderTargetView* _rtvs[3] = { main.RTV, alpha.RTV, alphaDepth->rtv.get() };
+	ID3D11RenderTargetView* _rtvs[3] = { REX::W32::AsReal(main.RTV), REX::W32::AsReal(alpha.RTV), alphaDepth->rtv.get() };
 	ID3D11DepthStencilView* _dsv = nullptr;
 	if (settings.WriteDepth) {
-		_dsv = mainDepth.views[0];
+		_dsv = REX::W32::AsReal(mainDepth.views[0]);
 	}
 	static constexpr float clearAlphaDepth[4] = { 0, 0, 0, 0 };
 	if (settings.WriteDepth) {
@@ -1242,7 +1246,7 @@ void OrderIndependentTransparency::BeginWater()
 	auto* renderer = globals::game::renderer;
 	ID3D11DeviceContext* context = globals::d3d::context;
 	auto& alpha = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_ONLY_ALPHA];
-	ID3D11ShaderResourceView* srv[] = { alpha.SRV, settings.WriteDepth ? alphaDepth->srv.get() : nullptr };
+	ID3D11ShaderResourceView* srv[] = { REX::W32::AsReal(alpha.SRV), settings.WriteDepth ? alphaDepth->srv.get() : nullptr };
 	context->PSSetShaderResources(66, ARRAYSIZE(srv), srv);
 }
 

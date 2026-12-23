@@ -1304,9 +1304,6 @@ VTBakeOutput TerrainVTBakePS(PS_INPUT input)
 [earlydepthstencil]
 #	endif
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
-#else
-PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
-#endif
 {
 	PS_OUTPUT psout;
 
