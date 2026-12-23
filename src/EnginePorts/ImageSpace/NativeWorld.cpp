@@ -22,6 +22,7 @@
 #include "EnginePorts/ImageSpace/StartSteps.h"
 #include "EnginePorts/ImageSpace/Steps.h"
 #include "EnginePorts/ImageSpace/WorldSteps.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Native/WorldPass.h"
 #include "EnginePorts/Skeleton/SkeletonSites.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
@@ -448,15 +449,24 @@ namespace RenderGraph::Engine::ImageSpace
 				return step;
 			}
 
-			/** @brief The water blend's clear request (AE 107285, bit 0 of +0x0C): kWATER_1, kWATER_2 and kRAW_WATER to zero. */
-			void ClearWaterTargets()
+			/** @brief Clears one of the water blend's histories to zero, before the blend: zero coverage is no history. */
+			void ClearWaterHistory(RE::RENDER_TARGET a_target)
 			{
 				constexpr FLOAT kZero[4]{};
-				for (const auto target : { RE::RENDER_TARGET::kWATER_1, RE::RENDER_TARGET::kWATER_2, RE::RENDER_TARGET::kRAW_WATER }) {
-					auto* view = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[target].RTV);
-					if (view && !RenderGraph::Engine::Skeleton::Sites::TakeColourClear(globals::d3d::context, view, kZero))
-						globals::d3d::context->ClearRenderTargetView(Tripwire::Unwrap(view), kZero);
-				}
+				auto* view = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[a_target].RTV);
+				if (view && !RenderGraph::Engine::Skeleton::Sites::TakeColourClear(globals::d3d::context, view, kZero))
+					globals::d3d::context->ClearRenderTargetView(Tripwire::Unwrap(view), kZero);
+			}
+
+			/** @brief Takes the water blend effect's clear request (ImageSpaceManager +0x200, +0x0C): whether it asks for its histories' clear. */
+			bool TakeWaterClear()
+			{
+				// In guest mode the engine's own water blend takes it.
+				if (!Native::Active())
+					return false;
+				const auto base = ManagerBase();
+				const auto blend = base ? Field<std::uintptr_t>(base, 0x200) : 0;
+				return blend && (std::exchange(Field<std::int32_t>(blend, 0x0c), 0) & 1);
 			}
 		}
 	}
@@ -574,7 +584,7 @@ namespace RenderGraph::Engine::ImageSpace
 		{
 			if (!G().ready)
 				return;
-			static std::uint32_t s_adaptResets = 0, s_taaResets = 0;
+			static std::uint32_t s_adaptResets = 0, s_taaResets = 0, s_waterClears = 0;
 			Block block;
 			ReadGameA(block.inputs);
 			ReadGameB(block.inputs);
@@ -588,6 +598,9 @@ namespace RenderGraph::Engine::ImageSpace
 				*G().taaReset = false;
 				++s_taaResets;
 			}
+			if (TakeWaterClear())
+				++s_waterClears;
+			block.waterClears = s_waterClears;
 			block.adaptResets = s_adaptResets;
 			block.taaResets = s_taaResets;
 			CaptureScreenshots(block);
@@ -701,12 +714,22 @@ namespace RenderGraph::Engine::ImageSpace
 			++R().native[6];
 			if (!Field<bool>(blend, 0x08))
 				return;
-			if (auto& clear = Field<std::int32_t>(blend, 0x0c); clear != 0) {
-				if (clear & 1)
-					ClearWaterTargets();
-				clear = 0;
-			}
+			// As WaterBlendStep's histories: odd parity writes kWATER_2 and reads kWATER_1.
+			const bool odd = Frame::Driver::Current().parity != 0;
+			const auto output = odd ? RE::RENDER_TARGET::kWATER_2 : RE::RENDER_TARGET::kWATER_1;
+			const auto previous = odd ? RE::RENDER_TARGET::kWATER_1 : RE::RENDER_TARGET::kWATER_2;
+			const auto shapes = Frame::Vars::Adopted(Frame::Vars::EngineTargetShapes());
+			const auto& shape = shapes.colours[previous];
+			const auto* block = NativeBlock();
+			const Frame::TemporalHistory::Key key{ shape.width, shape.height, block ? block->waterClears : 0u };
+			auto& history = R().waterHistory;
+			// The blend discards the pixels without water, which would keep older water for the next render to blend with.
+			ClearWaterHistory(output);
+			// The game's request clears kRAW_WATER too, but here that holds the water this frame just drew, the blend's source.
+			if (!history.Valid(key))
+				ClearWaterHistory(previous);
 			StageScope(ScopeKind::Effect, { WaterBlendStep() });
+			history.Written(key);
 		}
 	}
 }

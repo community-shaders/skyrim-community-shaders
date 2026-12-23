@@ -12,6 +12,7 @@
 #include "EnginePorts/ImageSpace/ImageSpaceBlock.h"
 #include "RenderGraph/Native/WaterEffects.h"
 #include "RenderGraph/Frame/PostChain.h"
+#include "RenderGraph/Frame/TemporalHistory.h"
 #include "State.h"
 
 #include <array>
@@ -180,6 +181,7 @@ namespace RenderGraph::Engine::ImageSpace
 			std::uint32_t taaResets = 0, taaResetsApplied = 0;
 			std::uint64_t taaResetFrame = UINT64_MAX;
 			bool taaResetNow = false;
+			::RenderGraph::Frame::TemporalHistory waterHistory;  // the water blend's last output, kWATER_1 or kWATER_2 by the frame's parity (native)
 			// Native: Main::RenderWorld's camera test for the full-screen blur, kept by CS per render (StepBlurCamera).
 			std::array<float, 3> blurRotation{}, blurPosition{};
 			bool blurMoved = false;

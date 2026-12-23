@@ -121,6 +121,9 @@ namespace RenderGraph::Engine::ImageSpace
 		// TAA history resets the game asked for so far (the loading menu sets the engine's flag as it opens and closes; the capture
 		// takes it). The first native world render after the count moves resets the histories (State::ShouldResetHistory).
 		std::uint32_t taaResets = 0;
+		// Clears of the water blend's history the game asked for so far (its effect's +0x0C, bit 0; the capture takes it). The first
+		// native water blend after the count moves starts without a history.
+		std::uint32_t waterClears = 0;
 		// Save screenshots asked for so far: the capture takes the manager's request (+0x211) as a count. The render side copies the
 		// frame into kSAVE_GAME_SCREENSHOT once the count moves and reports the count back; the next capture completes the request.
 		std::uint32_t saveShots = 0;
