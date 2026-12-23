@@ -731,14 +731,14 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		}
 		// The simulation's state on the render side, and the newest update's mask.
 		static Simulation s_simulation;
-		static std::shared_ptr<const Work> s_mask;
+		static auto& s_mask = *new std::shared_ptr<const Work>;  // never destroyed: the process's end may not free the engine's quad
 		const auto stage = [&](const Work& a_work) {
 			ImageSpace::StageNativeWater(a_work, s_simulation);
 			displacementTarget.store(s_simulation.newest, std::memory_order_release);
 		};
 		if (ready.empty()) {
 			// A repeat draws the mask again, since the post chain cleared it after the last render, and steps that still wait.
-			static const Work s_nothing;
+			static const Work s_nothing{};
 			stage(s_mask && Snapshot::Render().repeat ? *s_mask : s_nothing);
 			return;
 		}

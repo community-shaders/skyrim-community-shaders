@@ -222,6 +222,7 @@ The shipped configs:
 | `ssr-divider4` | Riverwood's river with `iReflectionResolutionDivider:Display` set to 4 (`setini`), two shots: the SSR mask's compute downsample (ISDownsampleIgnoreBrightestCS) is a world scope step, no `frame tap error`; compose it, `guest+ssr-divider4`, `native-vulkan+ssr-divider4` |
 | `taa-water` | TAA's water form (Riverwood's river with `ttaaw`, the console's water-blending toggle): their CS steps, and `CheckStepState`'s once-a-session comparison with the engine's state; compose it, `guest+taa-water`, `native-vulkan+taa-water` |
 | `river-sgtm` | Riverwood's river with the global time multiplier at 4, then 1: the water client's heightmap bound changes with a frame revision; compose it, `native-vulkan+river-sgtm` |
+| `river-wade-drop` | The player wading in Riverwood's river while the render half runs for one update in three (`snapshot.cadence`): every ripple and heightmap step must be drawn once, in order; compose it, `native-vulkan+river-wade-drop` |
 | `water-save105` | Save105's shallow water: a shot at the load, a flight 14 cells east and back, shots on arrival and from the load's view: water in cells that stream in is drawn as at the load (no reference shots: the tile check misses a missing surface); compose it, `native-vulkan+water-save105`, `d3d11+water-save105` |
 
 | `sss` | Subsurface Scattering's mode switched (Burley, separable, back) and character lighting toggled in Dragonsreach (`setting` steps): the mode's programs and client switch with frame revisions; compose it, `native-vulkan+sss` |
