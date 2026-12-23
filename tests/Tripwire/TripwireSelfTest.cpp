@@ -460,7 +460,7 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 
 			const auto setBefore = Detail::Calls(Kind::Texture2D, "SetEvictionPriority");
 			outer->SetEvictionPriority(5);
-			a_check(Detail::Calls(Kind::Texture2D, "SetEvictionPriority") == setBefore + 1, "a forwarded call is not recorded");
+			a_check(Detail::Calls(Kind::Texture2D, "SetEvictionPriority") == setBefore, "a forwarded call is not recorded");
 			a_check(inner->GetEvictionPriority() == 5, "a forwarded call reaches the wrapped object");
 
 			constexpr std::string_view name = "SelfTest::Renamed";
