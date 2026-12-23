@@ -1,17 +1,16 @@
 // Particle lights: effect particles whose texture has a config in Data\ParticleLights become point lights.
 // This file loads those configs, reads each particle's color from its vertices and material, and queues it.
 // Each frame the queued particles are added to the light buffer next to the scene's lights.
-// Where CS draws the frame no engine pass draws them: Drawcall Limit Fix follows the sprites (Integrations/LightLimitFix/
-// ParticleLightSprites.h) and their lights come from its newest block.
+// Where CS draws the frame no engine pass draws them: Drawcall Limit Fix follows the sprites and their lights come from its newest
+// block (SpriteLights.h).
 // It is kept apart from LightLimitFix.cpp so the clustered light code stays readable.
 
 #include "Features/LightLimitFix.h"
 
-#include "Features/DrawcallLimitFix/Integrations/LightLimitFix/ParticleLightSprites.h"
 #include "Features/Effects11.h"
+#include "Features/LightLimitFix/SpriteLights.h"
 #include "Features/LinearLighting.h"
 #include "RenderGraph/Native/RenderScene.h"
-#include "SceneRenderer/Gpu/PlacementRows/BillboardRow.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/PresentationTrack.h"
 #include "Snapshot/ShadowCameras.h"
@@ -19,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <numbers>
 
@@ -70,6 +70,15 @@ namespace
 		std::transform(stem.begin(), stem.end(), stem.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 		return stem;
 	}
+
+	std::atomic<const LLFSprites::Source*> spriteSource{ nullptr };
+}
+
+void LLFSprites::SetSource(const Source& a_source)
+{
+	static Source source;
+	source = a_source;
+	spriteSource.store(&source, std::memory_order_release);
 }
 
 const LightLimitFix::ParticleLightConfig* LightLimitFix::ParticleLightConfigStore::Find(std::string_view a_texturePath) const
@@ -336,17 +345,17 @@ void LightLimitFix::AddParticleLight(const ResolvedParticleLight& a_light, eastl
 
 void LightLimitFix::AddSpriteLightsToBuffer(eastl::vector<LightData>& a_lightsData)
 {
-	namespace Sprites = DCLF::Integrations::LightLimitFix::ParticleSprites;
 	namespace Clocks = Snapshot::PresentationClock;
 	// The newest complete block. A render that repeats a snapshot finds the same one and blends on; one that comes after several
 	// updates finds the last of them.
-	const auto block = Sprites::Newest();
+	const auto* source = spriteSource.load(std::memory_order_acquire);
+	const auto block = source ? source->newest() : nullptr;
 	if (!block)
 		return;
 
 	// The sprites' positions, blended to the render's presentation time as the scene's lights are (LLFDetail::SyncLightTrack).
 	static Snapshot::PresentationTrack track;
-	const auto keyOf = [](const Sprites::Light& a_light) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(a_light.geometry)); };
+	const auto keyOf = [](const LLFSprites::Light& a_light) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(a_light.geometry)); };
 	const auto& view = Snapshot::FrameCamera::View();
 	bool blend = false;
 	if (Clocks::Available() && Snapshot::FrameCamera::Owned()) {
@@ -360,20 +369,16 @@ void LightLimitFix::AddSpriteLightsToBuffer(eastl::vector<LightData>& a_lightsDa
 	}
 
 	DCLF::ShadowCameras::Planes planes{};
-	SceneRenderer::PlacementRows::Viewer viewer{};
 	if (view.valid) {
 		RE::NiTransform world;
 		world.rotate = view.rotation;
 		world.translate = view.position;
 		world.scale = 1.0f;
 		DCLF::ShadowCameras::FrustumPlanes(view.frustum, world, planes);
-		viewer = SceneRenderer::PlacementRows::Viewer::Of(view.rotation, view.position);
 	}
 
 	const auto& linearLighting = globals::features::linearLighting;
 	const bool linear = linearLighting.IsLinearLightingActive();
-	static std::vector<std::array<float, 4>> turnRows;
-	static std::vector<float> palette;
 	for (const auto& sprite : block->lights) {
 		std::array<float, 3> place = sprite.position;
 		if (std::array<float, 3> drawn{}; blend && track.Evaluate(keyOf(sprite), drawn))
@@ -382,15 +387,9 @@ void LightLimitFix::AddSpriteLightsToBuffer(eastl::vector<LightData>& a_lightsDa
 		ResolvedParticleLight resolved;
 		resolved.radius = sprite.radius;
 		if (sprite.turn && view.valid) {
-			namespace Rows = SceneRenderer::PlacementRows;
-			turnRows.assign(sprite.turn->begin(), sprite.turn->begin() + Rows::TurnBlendedRows(*sprite.turn));
-			for (std::size_t c = 0; c < 3; ++c)
-				turnRows[c][3] = place[c];
-			palette.resize(std::size_t(Rows::TurnPaletteRows(*sprite.turn)) * 4);
-			float world[12], bound[4];
-			Rows::TurnTo(*sprite.turn, turnRows.front().data(), viewer, world, bound, palette.data());
-			place = { world[3], world[7], world[11] };
-			resolved.radius = bound[3];
+			const auto turned = source->turned(sprite.turn, place, view.rotation, view.position);
+			place = { turned[0], turned[1], turned[2] };
+			resolved.radius = turned[3];
 		}
 		resolved.position = { place[0], place[1], place[2] };
 
