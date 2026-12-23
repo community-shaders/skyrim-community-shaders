@@ -183,6 +183,9 @@ public:
 	/** @brief The mask the terrain draws read at t55: the graph's mask on the ORG path, else the terrain depth (holding the main depth). */
 	ID3D11ShaderResourceView* GetMaskSRV() const;
 
+	/** @brief The terrain depth's view for D3D11 draws: the graph texture's current export on the ORG path, else the D3D11 texture's. */
+	ID3D11DepthStencilView* GetTerrainDepthDSV() const;
+
 	/**
 	 * @brief The D3D11 blended depths, for the D3D11 path or a frame the graph does not blend (ORGTerrainBlending): makes them if needed and,
 	 * while the depth table names a blended depth, points it at them.
@@ -196,7 +199,8 @@ public:
 	/** @brief Makes the D3D11 blended depths if they do not exist yet. */
 	void CreateBlendedDepthTextures();
 
-	RE::BSGraphics::DepthStencilData terrainDepth;
+	// The D3D11 path's terrain depth. Empty on the ORG path, where ORGTerrainBlending has it.
+	RE::BSGraphics::DepthStencilData terrainDepth{};
 
 	ID3D11DepthStencilState* terrainDepthStencilState = nullptr;
 

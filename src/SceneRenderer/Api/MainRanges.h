@@ -10,12 +10,11 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <string_view>
 
-namespace org
+namespace FrameAnchors
 {
-	class ExternalTextureResource;
+	class Texture;
 }
 
 namespace SceneRenderer::Api
@@ -72,7 +71,7 @@ namespace SceneRenderer::Api
 	 *
 	 * - target: render thread. The engine depth texture to import, or null when the feature is not loaded.
 	 * - nearTest: render thread, per depth commit. Writes eye xyz and distance w. False means no test this frame.
-	 * - graph: optional. The graph's own resource for the target, so the Z-prepass declares it instead of importing it again.
+	 * - graph: optional. The graph's own texture for the target, empty to import it, so the Z-prepass declares it instead of importing it again.
 	 */
 	struct NearTwinContribution
 	{
@@ -81,6 +80,6 @@ namespace SceneRenderer::Api
 		std::string_view resource;
 		void* (*target)() = nullptr;
 		bool (*nearTest)(float (&a_eyeDistance)[4]) = nullptr;
-		std::shared_ptr<org::ExternalTextureResource> (*graph)() = nullptr;
+		FrameAnchors::Texture (*graph)() = nullptr;
 	};
 }

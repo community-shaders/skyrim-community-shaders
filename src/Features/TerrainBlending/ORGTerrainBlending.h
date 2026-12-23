@@ -8,21 +8,20 @@
 #include <memory>
 #include <string_view>
 
-namespace org
+namespace FrameAnchors
 {
-	class ExternalTextureResource;
-	class Resource;
+	class Texture;
 }
 
 /**
 * @brief Terrain Blending's depth blend on the render graph, in graph mode.
 *
-* The terrain depth is a persistent, published depth twin exported to D3D11. Near terrain is drawn into it a second time
+* The terrain depth is a persistent, published depth texture exported to D3D11. Near terrain is drawn into it a second time
 * without the depth offset, by DCLF or by the engine through the export. Its clear runs at EarlyPrepass.
 * One compute pass at DepthDone writes min(main, terrain) as R32 and R16 blended depths, and copies the main depth into the mask.
 * All three are exported, because the engine reads the blended depth through the depth table, and published for graph readers.
-* They are declared on the display size and their client on Enabled (Frame/Declare.h), so a resize or a toggle switches in
-* with a frame revision. The terrain depth and its clear are made once; the clear follows Enabled too.
+* All four textures are declared on the world's size and the clients on Enabled (Frame/Declare.h), so a resize or a toggle
+* switches in with a frame revision.
 * In graph mode any failure is fatal. Render thread throughout. Free of ORG/Vulkan includes.
 */
 class ORGTerrainBlending : public RenderGraph::Port<ORGTerrainBlending>
@@ -42,18 +41,21 @@ public:
 	*/
 	bool Setup();
 	/**
-	* @brief Call before Setup. Fills a_target with the twin's exports, one reference each as D3D11's Create gives.
-	* The twin lives as long as the game. Fatal on failure in graph mode. @return False outside graph mode: make a D3D11 texture.
+	* @brief Call before Setup, with the main depth's description and view formats. The texture lives as long as the game, and its
+	* size follows the main depth's. Fatal on failure in graph mode. @return False outside graph mode: make a D3D11 texture.
 	*/
-	bool MakeTerrainDepth(RE::BSGraphics::DepthStencilData& a_target, const D3D11_TEXTURE2D_DESC& a_desc, DXGI_FORMAT a_srvFormat, DXGI_FORMAT a_dsvFormat);
-	/** @brief Null outside graph mode, where Terrain Blending makes a D3D11 one. */
-	std::shared_ptr<org::ExternalTextureResource> TerrainDepthGraph() const;
+	bool MakeTerrainDepth(const D3D11_TEXTURE2D_DESC& a_desc, DXGI_FORMAT a_srvFormat, DXGI_FORMAT a_dsvFormat);
+	/** @brief The terrain depth's slot. Empty outside graph mode, where Terrain Blending makes a D3D11 one. */
+	FrameAnchors::Texture TerrainDepthGraph() const;
+	/** @brief The current version's exported views, null outside graph mode. A resize replaces them, so don't keep one. */
+	ID3D11ShaderResourceView* TerrainDepthSRV() const;
+	ID3D11DepthStencilView* TerrainDepthDSV() const;
 	/** @brief Whether this frame's EarlyPrepass run already cleared it, so the D3D11 clear can be skipped. */
 	bool TerrainDepthCleared() const;
 
 	/**
-	* @brief At every depth pass, while the depth table holds the engine's own views. Imports the main and the terrain depth;
-	* new ones make the next revision register the blend's client for them.
+	* @brief At every depth pass, while the depth table holds the engine's own views. Once the main and the terrain depth both
+	* exist, the next revision registers the blend's client for them.
 	*/
 	void Observe();
 
