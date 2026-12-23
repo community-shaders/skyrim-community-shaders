@@ -72,4 +72,4 @@ do = "exit"
 
 [expect]
 reach = "world-ready"
-no_log = ["\\[TEST\\] presenthook: FAIL"]
+no_log = ["[TEST] presenthook: FAIL"]

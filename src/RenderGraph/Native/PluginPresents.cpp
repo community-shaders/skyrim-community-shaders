@@ -131,6 +131,29 @@ namespace RenderGraph::Engine::Native::PluginPresents
 			return std::atomic_ref(*a_slot).compare_exchange_strong(a_found, g_entries[a_entry], std::memory_order_acq_rel);
 		}
 
+		HMODULE ModuleOf(const void* a_code)
+		{
+			HMODULE module = nullptr;
+			::GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(a_code), &module);
+			return module;
+		}
+
+		/**
+		 * @brief Whether a_caller is in a module with a hook on Present. Another plugin's call is not a hook's: SSE Display Tweaks makes the
+		 * engine's own call for it, on the thread that renders.
+		 */
+		bool OfHook(const void* a_caller)
+		{
+			const auto top = g_top.load(std::memory_order_acquire);
+			if (!top || !Tripwire::ForeignDraws::IsForeign(a_caller))
+				return false;
+			const auto module = ModuleOf(a_caller);
+			for (std::size_t i = 0; module && i < top; ++i)
+				if (ModuleOf(reinterpret_cast<const void*>(g_hooks[i].load(std::memory_order_acquire))) == module)
+					return true;
+			return false;
+		}
+
 		/** @brief Whether any plugin hooks Present now. */
 		bool Hooked()
 		{
@@ -267,7 +290,7 @@ namespace RenderGraph::Engine::Native::PluginPresents
 		if (!On())
 			return;
 		g_arguments.store((std::uint64_t(a_syncInterval) << 32) | a_flags, std::memory_order_relaxed);
-		if (RenderThread::OnRenderThread() && Tripwire::ForeignDraws::IsForeign(a_caller))
+		if (RenderThread::OnRenderThread() && OfHook(a_caller))
 			Add(g_counts.offThread);
 	}
 

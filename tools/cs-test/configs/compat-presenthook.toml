@@ -53,4 +53,4 @@ do = "exit"
 
 [expect]
 reach = "world-ready"
-no_log = ["\\[TEST\\] presenthook: FAIL", "more than 16 hooks"]
+no_log = ["[TEST] presenthook: FAIL", "more than 16 hooks"]
