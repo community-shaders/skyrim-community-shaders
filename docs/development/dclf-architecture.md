@@ -2877,9 +2877,12 @@ drawn and comes back before the cover detaches (`Features/Lod/LodCovers.{h,cpp}`
 -   **Held.** Outside a load screen, and where the LOD block has objects for the cell, the cover's references are held at fade amount
     0 (`+0x100`) from their attach: loaded and made ready, but not drawn, so a reference that waits for its textures never shows beside
     its LOD. A held reference in the player's own cell is let go at once.
--   **Unresolved large references.** A cell's list of large references can have entries with form ID 0, for references their plugin does
-    not have. The engine never counts such a cell as loaded and keeps its LOD beside its large references, and so does the cover: the
-    missing object may be a building only the LOD shows (`HasUnresolvedLarge`). Its references are not held. This concerns only the LOD
+-   **Removed large references.** The engine takes a reference out of its cell's list when the last plugin that changes it has no master
+    flag (AE `0x14028d890`, from `TESObjectREFR::InitItemImpl`), and does not load it outside the loaded cells. The removal has a bug: it
+    moves the last entry into the gap and zeroes the last slot, but does not lower the count. `BGSLargeRefData::LoadCell` then queues
+    form 0, which never loads, so the cell never counts as loaded and its LOD stays, drawn over the large references that did load. The
+    cover does the same (`HasUnresolvedLarge`), because the LOD can be the only thing that shows the removed object, such as a building.
+    LOD that keeps such objects out of its large reference shapes would not need this. The cover does not hold the cell's references. This concerns only the LOD
     shapes made for large references (DynDOLOD's `obj...-LargeRef`), and only outside the loaded cells: the other shapes, trees among
     them, and every shape over an attached cell go by the cell's own cover.
 -   **The swap** is made in the next terrain manager update. The references' fade-in ends there (`EndFadeIn`) and the cell's segments and

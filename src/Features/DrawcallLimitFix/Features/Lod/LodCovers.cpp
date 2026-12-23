@@ -196,9 +196,10 @@ namespace DCLF::Features::Lod::Covers
 		}
 
 		/**
-		 * @brief Whether a cell's list of large references has an entry without a form: 0, for one whose plugin does not have the reference.
-		 * The engine waits for it forever, so it keeps the cell's LOD beside the references that do load. Nothing says which object is
-		 * missing, and it can be a whole building that only the LOD shows.
+		 * @brief Whether the engine took a reference out of a cell's list of large references. It does so for one whose last plugin has no
+		 * master flag (TESObjectREFR::InitItemImpl), and never loads it as a large reference. The removal zeroes the list's last entry but
+		 * leaves the count, so the cell's load waits for form 0 forever and its LOD stays beside the references that do load. LOD made for
+		 * all of the cell's large references can be the only thing that shows the removed one, which can be a whole building.
 		 */
 		bool HasUnresolvedLarge(const RE::TESWorldSpace& a_world, std::int32_t a_x, std::int32_t a_y)
 		{
