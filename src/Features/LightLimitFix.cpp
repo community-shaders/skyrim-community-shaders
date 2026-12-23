@@ -743,7 +743,13 @@ void LightLimitFix::UpdateLights()
 							light.lightFlags.set(LightFlags::ContactShadow);
 							// At a shallow angle the jitter of a flickering light would sweep its shadows across the surface.
 							const RE::NiPoint3 position = GetFlickerRestPosition(niLight, GetFlickerAmplitude(niLight)).value_or(niLight->world.translate) - eyePositionCached;
-							contactLights.push_back({ { position.x, position.y, position.z }, light.radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade });
+							// Intensity and radius decide which light a ray is traced to, so their flicker would shuffle the rays.
+							const auto* runtimeData = LLFCommon::RuntimeLightDataExt::Get(niLight);
+							const float restScale = GetFlickerRestScale(niLight, runtimeData->fade);
+							float radius = light.radius;
+							if (bsLight->pointLight && light.lightFlags.any(LightFlags::InverseSquare))
+								radius = CalculateRadius(4.0f * runtimeData->fade * restScale, bsLight->IsShadowLight(), runtimeData->cutoffOverride, runtimeData->size);
+							contactLights.push_back({ { position.x, position.y, position.z }, radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade * restScale });
 						}
 						lightsData.push_back(light);
 					}
@@ -758,6 +764,7 @@ void LightLimitFix::UpdateLights()
 	for (auto& e : shadowSceneNode->GetRuntimeData().activeShadowLights) {
 		addLight(e);
 	}
+	eastl::erase_if(contactLightFades, [](auto& entry) { return !std::exchange(entry.second.seen, false); });
 
 	AddParticleLightsToBuffer(lightsData);
 	const auto& flash = globals::features::physicalSky.cbData;
@@ -1590,6 +1597,20 @@ float LightLimitFix::GetFlickerAmplitude(RE::NiLight* a_niLight)
 		return 0.0f;
 	const float amplitude = std::abs(ligh->data.flickerMovementAmplitude);
 	return std::isfinite(amplitude) ? amplitude : 0.0f;
+}
+
+float LightLimitFix::GetFlickerRestScale(const RE::NiLight* a_niLight, float a_fade)
+{
+	static constexpr float kSeconds = 2.0f;  // Well above the period of a candle's flicker
+	auto [it, isNew] = contactLightFades.try_emplace(a_niLight, AverageFade{ a_fade, true });
+	auto& average = it->second;
+	average.seen = true;
+	// Far from the average the light was switched or replaced, not flickering.
+	if (isNew || !(a_fade > 0.5f * average.fade && a_fade < 2.0f * average.fade))
+		average.fade = a_fade;
+	else
+		average.fade += (a_fade - average.fade) * std::clamp(*globals::game::deltaTime / kSeconds, 0.0f, 1.0f);
+	return a_fade > 0.0f ? average.fade / a_fade : 1.0f;
 }
 
 std::optional<RE::NiPoint3> LightLimitFix::GetFlickerRestPosition(const RE::NiLight* a_niLight, float a_amplitude)

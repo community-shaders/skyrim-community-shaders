@@ -49,7 +49,7 @@ public:
 
 	LocalContactSettings localContact;
 
-	static constexpr uint32_t MAX_CONTACT_LIGHTS = 16;      ///< Mirrored in LocalContactCS.hlsl; each light adds about 0.0002 ms at 1440p.
+	static constexpr uint32_t MAX_CONTACT_LIGHTS = 64;      ///< Mirrored in LocalContactCS.hlsl; one thread per light in its 8x8 groups.
 	static constexpr float CONTACT_MAX_DISTANCE = 1024.0f;  ///< Mirrors MAX_DISTANCE in LocalContactCS.hlsl.
 
 	struct alignas(16) LocalContactCB

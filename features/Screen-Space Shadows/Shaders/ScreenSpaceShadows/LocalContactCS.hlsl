@@ -19,7 +19,7 @@ Texture2D<unorm float> DepthTexture : register(t0);
 #endif
 RWTexture2D<float2> Output : register(u0);
 
-#define MAX_CONTACT_LIGHTS 16  // Mirrors ScreenSpaceShadows::MAX_CONTACT_LIGHTS
+#define MAX_CONTACT_LIGHTS 64  // Mirrors ScreenSpaceShadows::MAX_CONTACT_LIGHTS
 
 struct ContactLight
 {
@@ -116,17 +116,63 @@ float Trace(float3 origin, float3 lightPosition, float reach, float stepOffset)
 	return occlusion;
 }
 
-[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {
-	if (any(float2(id) >= TraceSize()))
-		return;
+groupshared int3 TileMin;  // Bounds of the group's surface positions
+groupshared int3 TileMax;
+groupshared uint TileLights[2];  // Bit per light that reaches the bounds
+
+// How much light i adds to a surface, which decides its share of the rays.
+float GetWeight(uint i, float3 position, float3 normal, out float falloff)
+{
+	float3 toLight = (Lights[i].Position - position) * Lights[i].InvRange;
+	falloff = saturate(1.0 - dot(toLight, toLight));
+	// Weighted by angle, as the lighting is: a flickering candle nearly level with a surface lights it little, and
+	// must not switch shadows on and off across it. The margin leaves no lit gaps on the facets of a curved surface.
+	float facing = saturate(dot(normal, toLight) / max(length(toLight), 1e-4) + 0.1);
+	return Lights[i].Intensity * Lights[i].Strength * falloff * falloff * facing;
+}
+
+// The group has a thread per light: MAX_CONTACT_LIGHTS = 8 * 8.
+[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
+	if (index == 0) {
+		TileMin = 2147483647;
+		TileMax = -2147483647;
+		TileLights[0] = 0;
+		TileLights[1] = 0;
+	}
+	GroupMemoryBarrierWithGroupSync();
+
 	int2 pixel = int2(id * 4);
 	float depth = DepthTexture.Load(int3(pixel, 0));
 	float viewZ = SharedData::GetScreenDepth(depth);
-	float2 result = float2(0.0, min(viewZ, 60000.0));  // half-float range
-	[branch] if (viewZ < MAX_DISTANCE)
+	bool inside = all(float2(id) < TraceSize());
+	bool traced = inside && viewZ < MAX_DISTANCE;
+	float4 center = 0.0;
+	float3 position = 0.0;
+	[branch] if (traced)
 	{
-		float4 center;
-		float3 position = ReconstructPosition(pixel, depth, center);
+		position = ReconstructPosition(pixel, depth, center);
+		int3 low = int3(floor(position));
+		InterlockedMin(TileMin.x, low.x);
+		InterlockedMin(TileMin.y, low.y);
+		InterlockedMin(TileMin.z, low.z);
+		InterlockedMax(TileMax.x, low.x + 1);
+		InterlockedMax(TileMax.y, low.y + 1);
+		InterlockedMax(TileMax.z, low.z + 1);
+	}
+	GroupMemoryBarrierWithGroupSync();
+
+	if (index < LightCount && TileMin.x <= TileMax.x) {
+		float3 toBounds = (clamp(Lights[index].Position, float3(TileMin), float3(TileMax)) - Lights[index].Position) * Lights[index].InvRange;
+		if (dot(toBounds, toBounds) < 1.0)
+			InterlockedOr(TileLights[index / 32], 1u << (index % 32));
+	}
+	GroupMemoryBarrierWithGroupSync();
+
+	if (!inside)
+		return;
+	float2 result = float2(0.0, min(viewZ, 60000.0));  // half-float range
+	[branch] if (traced && (TileLights[0] | TileLights[1]))
+	{
 		float3 normal = ReconstructNormal(pixel, depth, center, position);
 		// 16 combinations of light, step offset and target on the light, one per texel of a 4x4 block, which BLUR cancels
 		// out. Fixed to the screen, so nothing flickers.
@@ -137,27 +183,34 @@ float Trace(float3 origin, float3 lightPosition, float reach, float stepOffset)
 		// One ray per texel keeps the cost the same for any number of lights.
 		bool inRange = false;
 		float total = 0.0;
-		float weights[MAX_CONTACT_LIGHTS];
-		[loop] for (uint i = 0; i < LightCount; i++)
+		float falloff = 0.0;
+		uint reaching[16];  // Lights that reach the texel; any beyond 16 go untraced
+		float weights[16];
+		uint count = 0;
+		[unroll] for (uint word = 0; word < 2; word++)
 		{
-			float3 toLight = (Lights[i].Position - position) * Lights[i].InvRange;
-			float falloff = saturate(1.0 - dot(toLight, toLight));
-			inRange = inRange || falloff > 0.0;
-			// Weighted by angle, as the lighting is: a flickering candle nearly level with a surface lights it little, and
-			// must not switch shadows on and off across it. The margin leaves no lit gaps on the facets of a curved surface.
-			float facing = saturate(dot(normal, toLight) / max(length(toLight), 1e-4) + 0.1);
-			weights[i] = Lights[i].Intensity * Lights[i].Strength * falloff * falloff * facing;
-			total += weights[i];
+			[loop] for (uint bits = TileLights[word]; bits && count < 16; bits &= bits - 1)
+			{
+				uint i = word * 32 + firstbitlow(bits);
+				float weight = GetWeight(i, position, normal, falloff);
+				inRange = inRange || falloff > 0.0;
+				if (weight > 0.0) {
+					reaching[count] = i;
+					weights[count++] = weight;
+					total += weight;
+				}
+			}
 		}
 		[branch] if (total > 0.0)
 		{
 			float pick = (((pattern * 11u + 5u) & 15u) + 0.5) / 16.0 * total;
-			uint index = 0;
-			[loop] while (index < LightCount - 1 && pick >= weights[index])
-				pick -= weights[index++];
-			ContactLight light = Lights[index];
+			uint slot = 0;
+			[loop] while (slot < count - 1 && pick >= weights[slot])
+				pick -= weights[slot++];
+			uint picked = reaching[slot];
+			ContactLight light = Lights[picked];
 			float3 toLight = light.Position - position;
-			float falloff = saturate(1.0 - dot(toLight, toLight) * light.InvRange * light.InvRange);
+			falloff = saturate(1.0 - dot(toLight, toLight) * light.InvRange * light.InvRange);
 			toLight = normalize(toLight);
 			float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START)) * saturate(4.0 * falloff);
 			float stepOffset = (((pattern * 7u + 3u) & 15u) + 0.5) / 16.0;
