@@ -740,16 +740,18 @@ void LightLimitFix::UpdateLights()
 					if ((light.color.x + light.color.y + light.color.z) * light.fade > 1e-4 && light.radius > 1e-4) {
 						// A light the player carries would shadow everything it lights with the player's body.
 						if (light.lightFlags.none(LightFlags::Disabled) && !isPlayerAttached(niLight)) {
-							light.lightFlags.set(LightFlags::ContactShadow);
-							// At a shallow angle the jitter of a flickering light would sweep its shadows across the surface.
-							const RE::NiPoint3 position = GetFlickerRestPosition(niLight, GetFlickerAmplitude(niLight)).value_or(niLight->world.translate) - eyePositionCached;
 							// Intensity and radius decide which light a ray is traced to, so their flicker would shuffle the rays.
 							const auto* runtimeData = LLFCommon::RuntimeLightDataExt::Get(niLight);
 							const float restScale = GetFlickerRestScale(niLight, runtimeData->fade);
 							float radius = light.radius;
 							if (bsLight->pointLight && light.lightFlags.any(LightFlags::InverseSquare))
 								radius = CalculateRadius(4.0f * runtimeData->fade * restScale, bsLight->IsShadowLight(), runtimeData->cutoffOverride, runtimeData->size);
-							contactLights.push_back({ { position.x, position.y, position.z }, radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade * restScale });
+							if (radius < CONTACT_MAX_LIGHT_RADIUS) {
+								light.lightFlags.set(LightFlags::ContactShadow);
+								// At a shallow angle the jitter of a flickering light would sweep its shadows across the surface.
+								const RE::NiPoint3 position = GetFlickerRestPosition(niLight, GetFlickerAmplitude(niLight)).value_or(niLight->world.translate) - eyePositionCached;
+								contactLights.push_back({ { position.x, position.y, position.z }, radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade * restScale });
+							}
 						}
 						lightsData.push_back(light);
 					}

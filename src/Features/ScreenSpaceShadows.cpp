@@ -120,15 +120,11 @@ void ScreenSpaceShadows::GatherContactLights(LocalContactCB& a_data)
 	};
 	static std::vector<Candidate> candidates;
 	candidates.clear();
-	for (const auto& light : llf.contactLights) {
-		const float distance = light.position.Length();
-		const float range = kRange * light.radius;
-		const RE::NiPoint3 position = llf.eyePositionCached + RE::NiPoint3(light.position.x, light.position.y, light.position.z);
-		if (distance - range < CONTACT_MAX_DISTANCE && (!camera || Util::IsSphereInFrustum(frustum, position, range)))
-			candidates.push_back({ &light, distance });
-	}
+	for (const auto& light : llf.contactLights)
+		candidates.push_back({ &light, light.position.Length() });
 
-	// With more lights than fit, fade the farthest ones out before they are dropped.
+	// With more lights than fit, fade the farthest ones out before they are dropped. Lights out of view count too, so
+	// that turning the camera does not change the fade.
 	float cutoff = FLT_MAX;
 	if (candidates.size() > MAX_CONTACT_LIGHTS) {
 		std::ranges::nth_element(candidates, candidates.begin() + MAX_CONTACT_LIGHTS, {}, &Candidate::distance);
@@ -138,14 +134,18 @@ void ScreenSpaceShadows::GatherContactLights(LocalContactCB& a_data)
 	// Rays are dealt out in list order, and the engine reorders its lights. A world axis gives an order that stays put.
 	std::ranges::sort(candidates, {}, [](const Candidate& candidate) { return candidate.light->position.x; });
 	for (const auto& [light, distance] : candidates) {
+		const float range = kRange * light->radius;
+		const RE::NiPoint3 position = llf.eyePositionCached + RE::NiPoint3(light->position.x, light->position.y, light->position.z);
+		if (distance - range >= CONTACT_MAX_DISTANCE || (camera && !Util::IsSphereInFrustum(frustum, position, range)))
+			continue;
 		auto& entry = a_data.Lights[a_data.LightCount++];
 		entry.Position = light->position;
-		entry.InvRange = 1.0f / (kRange * light->radius);
+		entry.InvRange = 1.0f / range;
 		entry.Intensity = light->intensity;
 		entry.Strength = std::clamp(4.0f * (1.0f - distance / cutoff), 0.0f, 1.0f);
-		// 24 units (a third of a metre) for a candle, 48 for a forge. Longer rays cast furniture across the room, and
+		// 24 units (a third of a metre) for a candle, 48 for a forge or larger. Longer rays cast furniture across the room, and
 		// those shadows vanish as soon as the object leaves the screen.
-		entry.Reach = std::clamp(light->radius * (24.0f / 256.0f), 24.0f, 64.0f);
+		entry.Reach = std::clamp(light->radius * (24.0f / 256.0f), 24.0f, 48.0f);
 	}
 }
 
@@ -159,10 +159,14 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 
 	LocalContactCB data{};
 	GatherContactLights(data);
-	if (!data.LightCount)
-		return false;
-
 	auto context = globals::d3d::context;
+	if (!data.LightCount) {
+		// Stays bound, so GetLocalContactFaceShadow does not switch off for the lights that are not traced.
+		static constexpr float kUnoccluded[4]{};
+		context->ClearUnorderedAccessViewFloat(localContactTexture->uav.get(), kUnoccluded);
+		return true;
+	}
+
 	const float2 screenSize{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight };
 	const float2 renderSize = Util::ConvertToDynamic(screenSize);
 	const uint32_t sizeX = std::min(((uint32_t)renderSize.x + 1u) / 2u, localContactTexture->desc.Width);

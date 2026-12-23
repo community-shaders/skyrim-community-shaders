@@ -303,6 +303,9 @@ public:
 	eastl::unique_ptr<Buffer> lightGrid = nullptr;
 
 	std::uint32_t lightCount = 0;
+	/// Larger lights fill a room rather than burn in one spot. Pillars and walls would cast their contact shadows, which
+	/// come and go as the caster crosses the edge of the screen. A forge has 512.
+	static constexpr float CONTACT_MAX_LIGHT_RADIUS = 768.0f;
 	struct ContactLight
 	{
 		float3 position;  ///< Relative to eyePositionCached; the rest position of a flickering light
