@@ -113,10 +113,11 @@ void Skylighting::ReleaseProbeVolumes()
 {
 	if (!texProbeArray)
 		return;
-	ID3D11ShaderResourceView* nullViews[2] = {};
+	ID3D11ShaderResourceView* nullViews[4] = {};
 	auto context = globals::d3d::context;
 	context->PSSetShaderResources(50, 2, nullViews);
 	context->PSSetShaderResources(53, 1, nullViews);
+	context->VSSetShaderResources(50, 4, nullViews);
 	for (auto** volume : { &texProbeArray, &texAccumFramesArray, &texProbeCoverage, &texShadowBitmask, &texShadowVisibility }) {
 		delete *volume;
 		*volume = nullptr;

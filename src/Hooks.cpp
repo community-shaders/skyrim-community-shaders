@@ -253,6 +253,9 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 	state->lastModifiedVertexDescriptor = state->modifiedVertexDescriptor;
 	state->lastModifiedPixelDescriptor = state->modifiedPixelDescriptor;
 
+	if (type == RE::BSShader::Type::Grass)
+		VanillaBinding::BindGrassResources();
+
 	return shaderFound;
 }
 
