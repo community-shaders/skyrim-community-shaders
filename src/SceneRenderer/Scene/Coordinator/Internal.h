@@ -45,8 +45,6 @@ namespace SceneRenderer
 	namespace Scene
 	{
 		using Engine::kMaxParentDepth;
-		// Bounded. Whatever an event's walk leaves out, the frame's walk still covers.
-		constexpr std::size_t kMaxEventNodes = 4096;
 		constexpr std::size_t kValidationSlice = 256;
 		constexpr std::uint32_t kIndexFormatR16 = 57;  // DXGI_FORMAT_R16_UINT
 		constexpr std::uint32_t kSpecularBit = 0x200;  // pass descriptor Specular
@@ -69,25 +67,6 @@ namespace SceneRenderer
 
 		inline bool IsHidden(const RE::NiAVObject* a_object) { return Engine::IsHidden(a_object); }
 
-
-		/** @brief True when others remain under the key. */
-		template <class Map, class Key>
-		bool Unlist(Map& a_map, Key a_key, RE::BSGeometry* a_geometry)
-		{
-			const auto it = a_map.find(a_key);
-			if (it == a_map.end())
-				return false;
-			auto& list = it->second;
-			if (const auto at = std::find(list.begin(), list.end(), a_geometry); at != list.end()) {
-				*at = list.back();
-				list.pop_back();
-			}
-			if (list.empty()) {
-				a_map.erase(it);
-				return false;
-			}
-			return true;
-		}
 
 		template <class Map, class At, class Key>
 		void List(Map& a_map, At& a_at, Key a_key, RE::BSGeometry* a_geometry)

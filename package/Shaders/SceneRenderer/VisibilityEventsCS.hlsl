@@ -8,6 +8,8 @@
 // list back asynchronously and decodes it on DCLF's executor.
 // A root's word is keyed by its listing's generation. An object slot has no generation, so the host resolves its occupant with
 // the tables of the event's frame. A change that does not fit stays unreported and is appended next frame, so none is dropped.
+// Both kinds of word also carry the reset epoch they were reported in. The host raises it when its decoder starts again (a new
+// world, grown words), and a word of an earlier epoch counts as never reported.
 
 // Must match VisibilityEventsConstants in GpuLayouts.h.
 cbuffer VisibilityEventsConstants : register(b0)
@@ -16,8 +18,8 @@ cbuffer VisibilityEventsConstants : register(b0)
 	uint StatesIndex;          // StructuredBuffer<FadeNodeState>, FadeStateCS's rows after this frame's update
 	uint FrameIndex;           // StructuredBuffer<FadeFrame>, one row
 	uint FrustumIndex;         // ByteAddressBuffer, per object depth phase 1's frustum stamp
-	uint RootReportedIndex;    // RWStructuredBuffer<uint2>, per root the generation and bits last reported
-	uint ObjectReportedIndex;  // RWStructuredBuffer<uint>, per object the bits last reported
+	uint RootReportedIndex;    // RWStructuredBuffer<uint4>, per root the generation, bits, fade word and reset epoch last reported
+	uint ObjectReportedIndex;  // RWStructuredBuffer<uint>, per object the reset epoch and bits last reported
 	uint EventsIndex;          // RWStructuredBuffer<uint>, the header then the events
 	uint EventCapacity;        // the events the list and every readback slot hold
 	uint RootSlots;            // root threads, followed by the object threads
@@ -105,7 +107,8 @@ static const uint kFadeVerdictInView = 1u << 0;
 // The stamp in the low 28 bits, the fade drop in bit 31.
 static const uint kFrustumStampMask = 0x0FFFFFFFu;
 static const uint kFrustumFadeHidden = 0x80000000u;
-// A four-word header with the appended count, which may pass capacity, and the run's stamp, which the host writes. Then four words per event.
+// A four-word header with the appended count, which may pass capacity, the run's stamp and the reset epoch, which the host writes.
+// Then four words per event.
 static const uint kHeaderWords = 4;
 static const uint kKindRoot = 0;
 static const uint kKindObject = 1;
@@ -116,10 +119,12 @@ static const uint kBitVisible = 1u << 0;   // root InView, or an object stamped 
 static const uint kBitInMargin = 1u << 1;  // reserved for widened planes, not produced yet
 static const uint kBitVerdict = 1u << 2;   // FadeStateCS updated the root's listing this frame
 static const uint kBitFadeHidden = 1u << 3;  // an object stamped in view but dropped by its root's fade
-// An object's reported word, with kReportedValid once a verdict was reported for the slot.
-static const uint kReportedValid = 1u << 31;
+// An object's reported word: the bits, and the reset epoch above them.
+static const uint kReportedEpochShift = 4;
+static const uint kReportedBits = (1u << kReportedEpochShift) - 1u;
 
 static uint SceneFrame;
+static uint ResetEpoch;
 
 // Appends an event. False when it does not fit, so the caller keeps its word and it is appended next frame.
 bool Append(uint a_slot, uint a_generation, uint a_kind, uint a_bits)
@@ -205,7 +210,7 @@ void RootSlot(uint a_slot, FadeFrame a_frame)
 	RWStructuredBuffer<uint4> reported = ResourceDescriptorHeap[RootReportedIndex];
 	uint4 last = reported[a_slot];
 	// A listing with no report yet has no verdict as far as the host knows.
-	const uint lastBits = last.x == root.Generation ? last.y : 0u;
+	const uint lastBits = (last.x == root.Generation && last.w == ResetEpoch) ? last.y : 0u;
 	last.y = lastBits;
 	// No camera this frame means FadeStateCS updated nothing, so the words stand.
 	if (a_frame.LodAdjust != 0.0f) {
@@ -222,6 +227,7 @@ void RootSlot(uint a_slot, FadeFrame a_frame)
 	if (TrackLatchIndex != 0u)
 		last.z = TrackFade(a_slot, root, last.x == root.Generation ? last.z : 0xFFFFFFFFu);
 	last.x = root.Generation;
+	last.w = ResetEpoch;
 	reported[a_slot] = last;
 }
 
@@ -240,13 +246,14 @@ void ObjectSlot(uint a_slot)
 	const uint bits = stamped ? ((stamp & kFrustumFadeHidden) == 0 ? kBitVisible : kBitFadeHidden) : 0u;
 	const uint last = reported[a_slot];
 	// A slot with no report yet was out of view as far as the host knows.
-	const uint lastBits = (last & kReportedValid) != 0 ? (last & ~kReportedValid) : 0u;
+	const uint lastBits = (last >> kReportedEpochShift) == ResetEpoch ? (last & kReportedBits) : 0u;
+	const uint word = (ResetEpoch << kReportedEpochShift) | bits;
 	if (lastBits == bits) {
-		reported[a_slot] = kReportedValid | bits;
+		reported[a_slot] = word;
 		return;
 	}
 	if (Append(a_slot, 0u, kKindObject, bits))
-		reported[a_slot] = kReportedValid | bits;
+		reported[a_slot] = word;
 }
 
 [numthreads(64, 1, 1)] void main(uint3 dispatchID : SV_DispatchThreadID)
@@ -254,6 +261,8 @@ void ObjectSlot(uint a_slot)
 	StructuredBuffer<FadeFrame> frames = ResourceDescriptorHeap[FrameIndex];
 	const FadeFrame frame = frames[0];
 	SceneFrame = frame.SceneFrame;
+	RWStructuredBuffer<uint> events = ResourceDescriptorHeap[EventsIndex];
+	ResetEpoch = events[2];
 	const uint index = dispatchID.x;
 	// The fade track's frame mark: the frame's time step, the shorter fade time, and the roots FadeStateCS stepped.
 	if (index == 0u && TrackLatchIndex != 0u)

@@ -104,7 +104,6 @@ namespace SceneRenderer::Scene
 			// Lives and dies with the base.
 			std::uint32_t layerSlot = kNoObjectSlot;
 			Derived layerDerived;
-			const void* listedLayerProperty = nullptr;  // the layer's property in propertyDependents
 			MembershipDerived membershipDerived, membershipLayerDerived;
 			// perFrame means its inputs change every frame. It is set by a classifying evaluation and kept.
 			bool perFrame = false;
@@ -116,11 +115,20 @@ namespace SceneRenderer::Scene
 			// With several references on its chain, the innermost is here and the outermost in moveKeyOuter. With none, its category node.
 			const void* moveKey = nullptr;
 			const void* moveKeyOuter = nullptr;
-			std::vector<const RE::NiAVObject*> hiddenChain;  // the nodes whose hidden stores name it (DrainHiddenEvents)
-			const void* listedProperty = nullptr;
-			const void* listedAlpha = nullptr;
-			const void* listedEmittance = nullptr;  // external emittance's shared colour (emittanceEvents)
-			const void* listedFadeNode = nullptr;   // its property's fade node: a blended fade starting or ending (BlendFading)
+			// The nodes whose hidden stores name it (DrainHiddenEvents), listed in hiddenDependents while the epoch is the index's.
+			std::vector<const RE::NiAVObject*> hiddenChain;
+			std::uint32_t hiddenChainEpoch = 0;
+			/** @brief What its evaluation read, each listed in propertyDependents. */
+			enum PropertyListing : std::uint8_t
+			{
+				kListedProperty,
+				kListedAlpha,
+				kListedEmittance,      // external emittance's shared colour (emittanceEvents)
+				kListedFadeNode,       // its property's fade node: a blended fade starting or ending (BlendFading)
+				kListedLayerProperty,  // the layer's property
+				kPropertyListings
+			};
+			std::array<DependentIndex::Listing, kPropertyListings> propertyListings;
 			const RE::NiAVObject* listedRoot = nullptr;
 			std::uint32_t fullWalk = 0;  // the walk that must write it in full (an event, not the per-frame set)
 			std::uint8_t bucket = kNoBucket;

@@ -1110,7 +1110,7 @@ namespace SceneRenderer::Scene
 				if (const auto* geometry = mirror.Geometry(a_key))
 					moves = geometry->skin != nullptr;
 			return !moves;
-		}, kMaxEventNodes);
+		});
 		return moves;
 	}
 
@@ -1118,72 +1118,36 @@ namespace SceneRenderer::Scene
 	{
 		// An event on any property this evaluation read classifies the entry again.
 		const auto leaf = mirror.Leaf(a_geometry);
-		const void* property = leaf.geometry ? leaf.geometry->property : nullptr;
-		const void* alpha = leaf.geometry ? leaf.geometry->alpha : nullptr;
-		if (property != a_tracked.listedProperty) {
-			if (a_tracked.listedProperty)
-				Unlist(propertyDependents, propertyDependentsAt, a_tracked.listedProperty, a_geometry);
-			if (property)
-				List(propertyDependents, propertyDependentsAt, property, a_geometry);
-			a_tracked.listedProperty = property;
-		}
-		if (alpha != a_tracked.listedAlpha) {
-			if (a_tracked.listedAlpha)
-				Unlist(propertyDependents, propertyDependentsAt, a_tracked.listedAlpha, a_geometry);
-			if (alpha)
-				List(propertyDependents, propertyDependentsAt, alpha, a_geometry);
-			a_tracked.listedAlpha = alpha;
+		std::array<const void*, Tracked::kPropertyListings> keys{};
+		if (leaf.geometry) {
+			keys[Tracked::kListedProperty] = leaf.geometry->property;
+			keys[Tracked::kListedAlpha] = leaf.geometry->alpha;
+			keys[Tracked::kListedLayerProperty] = leaf.geometry->Layer();
 		}
 		// The weather rewrites the shared external emittance colour in place, so it is followed by emittance events.
 		const auto* lighting = SceneCapture::LeafView::Lighting(leaf.property);
 		const auto* port = SceneCapture::LeafView::Port(leaf.property);
-		const void* emittance = lighting && (lighting->flags & static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kExternalEmittance)) ? lighting->emissive :
-		                        port && Extensions::PortRules(port->port).emissiveAlwaysListed                                                  ? port->emissive :
-		                                                                                                                                          nullptr;
-		if (emittance != a_tracked.listedEmittance) {
-			if (a_tracked.listedEmittance)
-				Unlist(propertyDependents, propertyDependentsAt, a_tracked.listedEmittance, a_geometry);
-			if (emittance)
-				List(propertyDependents, propertyDependentsAt, emittance, a_geometry);
-			a_tracked.listedEmittance = emittance;
-		}
+		if (lighting && (lighting->flags & static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kExternalEmittance)))
+			keys[Tracked::kListedEmittance] = lighting->emissive;
+		else if (port && Extensions::PortRules(port->port).emissiveAlwaysListed)
+			keys[Tracked::kListedEmittance] = port->emissive;
 		// The fade node crossing 1 changes the synthetic pass's hint.
 		const auto* fadeRecord = lighting && lighting->fadeNode ? leaf.FadeNodeOf(lighting) : nullptr;
-		const void* fadeNode = fadeRecord ? fadeRecord->key : nullptr;
-		if (fadeNode != a_tracked.listedFadeNode) {
-			if (a_tracked.listedFadeNode)
-				Unlist(propertyDependents, propertyDependentsAt, a_tracked.listedFadeNode, a_geometry);
-			if (fadeNode)
-				List(propertyDependents, propertyDependentsAt, fadeNode, a_geometry);
-			a_tracked.listedFadeNode = fadeNode;
-		}
-		const void* layer = leaf.geometry ? leaf.geometry->Layer() : nullptr;
-		if (layer != a_tracked.listedLayerProperty) {
-			if (a_tracked.listedLayerProperty)
-				Unlist(propertyDependents, propertyDependentsAt, a_tracked.listedLayerProperty, a_geometry);
-			if (layer)
-				List(propertyDependents, propertyDependentsAt, layer, a_geometry);
-			a_tracked.listedLayerProperty = layer;
-		}
+		if (fadeRecord)
+			keys[Tracked::kListedFadeNode] = fadeRecord->key;
+		// Every key it no longer reads goes first, since a property can move from the layer to the base.
+		auto& listings = a_tracked.propertyListings;
+		for (std::size_t i = 0; i < keys.size(); ++i)
+			if (listings[i].key != keys[i])
+				propertyDependents.Set(listings[i], nullptr, a_geometry);
+		for (std::size_t i = 0; i < keys.size(); ++i)
+			propertyDependents.Set(listings[i], keys[i], a_geometry);
 	}
 
 	void Coordinator::UnlistDependents(RE::BSGeometry* a_geometry, Tracked& a_tracked, bool a_root)
 	{
-		if (a_tracked.listedProperty)
-			Unlist(propertyDependents, propertyDependentsAt, a_tracked.listedProperty, a_geometry);
-		if (a_tracked.listedAlpha)
-			Unlist(propertyDependents, propertyDependentsAt, a_tracked.listedAlpha, a_geometry);
-		if (a_tracked.listedEmittance)
-			Unlist(propertyDependents, propertyDependentsAt, a_tracked.listedEmittance, a_geometry);
-		if (a_tracked.listedLayerProperty)
-			Unlist(propertyDependents, propertyDependentsAt, a_tracked.listedLayerProperty, a_geometry);
-		if (a_tracked.listedFadeNode)
-			Unlist(propertyDependents, propertyDependentsAt, a_tracked.listedFadeNode, a_geometry);
-		a_tracked.listedFadeNode = nullptr;
-		a_tracked.listedProperty = nullptr;
-		a_tracked.listedAlpha = nullptr;
-		a_tracked.listedEmittance = nullptr;
-		a_tracked.listedLayerProperty = nullptr;
+		for (auto& listing : a_tracked.propertyListings)
+			propertyDependents.Set(listing, nullptr, a_geometry);
 		if (a_root)
 			UnlistHiddenChain(a_geometry, a_tracked);
 		if (a_root && a_tracked.listedRoot) {
@@ -1787,6 +1751,10 @@ namespace SceneRenderer::Scene
 			DCLF_SCENE_PART(EntryCandidates, "CS.DCLF.Scene.EntryCandidates");
 			UpdateEntryCandidates(full);
 		}
+#if !defined(CS_RELEASE_PROFILE)
+		if (full)
+			AuditRelations();
+#endif
 		{
 			DCLF_SCENE_PART(FaceWalk, "CS.DCLF.Scene.FaceWalk");
 			ComponentsWalkEnded();
@@ -1808,8 +1776,7 @@ namespace SceneRenderer::Scene
 		propertyChanged.clear();
 		HandBack(nodeChanged);
 		dirtyRoots.clear();
-		propertyDependents.clear();
-		propertyDependentsAt.clear();
+		propertyDependents.Clear();
 		rootMotion.clear();
 		movingRoots.clear();
 		moverSet.clear();
@@ -1817,17 +1784,14 @@ namespace SceneRenderer::Scene
 		placementDirty = true;
 		mirrorMotionNodes.clear();
 		mirrorSkinGeometries.clear();
-		hiddenDependents.clear();
-		hiddenDependentsAt.clear();
+		hiddenDependents.Clear();
 		tables.InvalidateChangeLog();
 		buckets = {};
 		for (auto& [geometry, entry] : tracked) {
 			entry.perFrameListed = false;
-			entry.hiddenChain.clear();  // hiddenDependents cleared above: listed anew at classification
 			entry.bucket = Tracked::kNoBucket;
-			entry.listedProperty = nullptr;
-			entry.listedAlpha = nullptr;
-			entry.listedFadeNode = nullptr;
+			// Only a classification lists the hidden chain and finds the moving root again, both cleared above.
+			entry.candidateFrame = 0;
 		}
 		BuildFullOrder();
 	}
@@ -1895,10 +1859,10 @@ namespace SceneRenderer::Scene
 		delta.propertyEvents += propertyChanged.size();
 		delta.nodeEvents += nodeChanged.size();
 		for (const void* key : propertyChanged) {
-			const auto dependents = propertyDependents.find(key);
-			if (dependents == propertyDependents.end())
+			const auto* dependents = propertyDependents.Find(key);
+			if (!dependents)
 				continue;
-			for (auto* geometry : dependents->second)
+			for (auto* geometry : *dependents)
 				if (const auto it = tracked.find(geometry); it != tracked.end())
 					Reclassify(it->first, it->second);
 		}

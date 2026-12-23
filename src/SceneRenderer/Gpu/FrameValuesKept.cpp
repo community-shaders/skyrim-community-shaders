@@ -91,23 +91,30 @@ namespace SceneRenderer
 				continue;
 			auto [it, added] = writtenItems.try_emplace(item.geometry.get());
 			auto& kept = it->second;
-			kept.listedAt = writtenJobs;
-			if (!added)
+			const bool listedAgain = std::exchange(kept.listedAt, writtenJobs) == writtenJobs;
+			// Written again with another slot, layer, root or palette, the entry takes the newest item: it is what the records are composed
+			// for. The list holds the newest first, and an unchanged item costs a compare.
+			if (!added && (listedAgain || Plan::Key::Of(kept.item) == Plan::Key::Of(item)))
 				continue;
+			ReleaseItem(kept.item);
 			kept.item = item;
 			// The scene family keeps written and settling items too, so their other half comes from records after the first.
 			keptChanged = true;
 			// The nearest reference above the geometry names its owner (a key: compared, never followed).
-			RE::FormID actorID = 0;
+			const void* const actorBefore = kept.actor;
 			ScenePublish::ChainFacts facts;
 			if (ScenePublish::ChainFactsOf(item.geometry.get(), facts) != ScenePublish::ChainState::Unknown) {
-				if (facts.ownerType == RE::FormType::ActorCharacter)
-					kept.actor = facts.owner, actorID = facts.ownerID;
+				const bool actor = facts.ownerType == RE::FormType::ActorCharacter;
+				kept.actor = actor ? facts.owner : nullptr;
+				kept.actorID = actor ? facts.ownerID : 0;
 			} else
 				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, item.geometry.get(),
 					[&] { return Engine::LiveReads::Describe(item.geometry.get(), "written item's owner"); });
+			// The new target before the old one goes, so a geometry that stays with its actor is never without one.
 			if (kept.actor)
-				WriterPublish::Index({ &kept.actor, 1 }, { item.geometry.get(), item.listedRoot.get(), item.layerSlot != kNoObjectSlot, true, actorID, item.skinPartition, item.boneRows });
+				WriterPublish::Index({ &kept.actor, 1 }, { item.geometry.get(), item.listedRoot.get(), item.layerSlot != kNoObjectSlot, true, kept.actorID, item.skinPartition, item.boneRows });
+			if (actorBefore)
+				WriterPublish::Unindex({ &actorBefore, 1 }, item.geometry.get());
 		}
 		if (writtenJobs % 16)
 			return;

@@ -600,6 +600,11 @@ namespace SceneRenderer::Direct
 		return taken;
 	}
 
+	void RestartCpuVisibility()
+	{
+		arm.everArmed = false;
+	}
+
 	namespace
 	{
 		std::atomic<StrictGatesSource> strictGatesSource{ nullptr };
@@ -950,7 +955,7 @@ namespace SceneRenderer::Direct
 			batch->publication = a_frame.publication;
 			batch->retirement = a_frame.retirement;
 			batch->candidates = a_frame.candidates;
-			// A reset reports every verdict again, as a new backing's zeroed words do on the GPU.
+			// A reset reports every verdict again, as a new reset epoch does on the GPU.
 			if (batch->reset) {
 				diff.objectReported.clear();
 				diff.roots.clear();

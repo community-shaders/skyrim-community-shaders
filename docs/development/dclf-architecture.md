@@ -904,7 +904,13 @@ hold (OMS `ORGModuleServices/Async/KeptState.h`, aliased into DCLF by `SceneRend
     and reference counts. Liveness is by reference, never by idle time: `DrainUnreferenced` frees a slot after a complete batch of
     reference changes, in the batch where the last reference went. A freed slot is retired and returns to the free list only once
     no publication names it. References: an object's geometry slot while it has a record, its pipeline and material slots while it
-    is bound, a skin partition by the partition before it (`UpdateSlotReferences`, from the logs).
+    is bound, a skin partition by the partition before it (`UpdateSlotReferences`, from the logs), a staged binding, a fade
+    companion and a hidden object's pipeline. Each holder keeps a `SlotReference` and counts for itself. When the logs do not
+    continue, every record is compared with what it was counted with; the counts are never made again.
+-   **Dependents** (`State/DependentIndex.h`). An entry's listing carries the index's epoch, so clearing the property or hidden
+    index ends every listing at once. A full evaluation clears both and classifies every entry again. Development builds then
+    compare each index with its entries and each slot count with its holders (`AuditRelations`); a fault is a `SceneMismatch`
+    tap error.
 -   **Object slots.** Every tracked eligible geometry keeps one object slot for as long as it has a record (`AcquireObjectSlot`,
     `FreeObjectRecord`: a free slot is `kObjectFree | kObjectNoBindings | kObjectNoShadow` with a null geometry). Every per-object
     table is slot-indexed; loops skip free slots by their flags. The per-object index lives in the tracked entry
@@ -1739,9 +1745,14 @@ gate (`FUN_1402cff60`), the tree clock (`BSLeafAnimNode`), and the dynamic light
 `VisibilityEventsCS.hlsl` (pass `core.z.visibility-events`, after both phases; `SceneRenderer/Render/Passes/VisibilityEvents.cpp`) turns the
 verdicts into change events. A root's verdict is FadeStateCS's `kFadeVerdictInView`; an object's is depth phase 1's frustum stamp,
 which carries the fade drop (`kVisibilityBitFadeHidden`). One thread per root slot, then per object slot, compares the verdict
-with its last reported word and appends only changes after a header (count, scene frame). A root's word is keyed by its listing's
-generation; an object's by its slot. A change that does not fit stays unreported and is appended again next frame; the overflow
-count grows the list. Nothing is dropped or capped.
+with its last reported word and appends only changes after a header (count, run stamp, reset epoch). A root's word is keyed by its
+listing's generation; an object's by its slot. A change that does not fit stays unreported and is appended again next frame; the
+overflow count grows the list. Nothing is dropped or capped.
+
+The GPU's words and the decoder's verdicts are two halves of one state, so they start again together:
+`VisibilityReadback::resetEpoch` is raised when a world ends and when the reported words grow, the depth commit writes it into the
+list's header, and each reported word carries the epoch it was written in. The pass takes a word of an earlier epoch as never
+reported, and the decoder drops its verdicts at the first batch of a new epoch.
 
 **The readback** (`SceneRenderer/Render/Readback/Readbacks.h`, a `RenderGraph::RunReadback` list, `VisibilityReadback`; `Visibility.cpp`):
 the readback pass copies the whole list into its stable run's region, in the buffer set of the revision's list capacity. Sets are

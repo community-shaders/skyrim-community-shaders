@@ -70,8 +70,7 @@ namespace SceneRenderer::Scene
 		// Keeps its pipeline and material used so they get built and resolved before the switch.
 		struct StagedBinding
 		{
-			std::uint32_t pipeline = 0, material = 0;
-			std::uint32_t pipelineGeneration = 0, materialGeneration = 0;
+			SlotReference pipeline, material;
 		};
 		ankerl::unordered_dense::map<std::uint32_t, StagedBinding> stagedBindings;
 		std::vector<ResidentCounted> stagedCounted;
@@ -80,19 +79,11 @@ namespace SceneRenderer::Scene
 		// A fading object (an actor fading in, out or near the camera) is keyed to its blended forward pipeline while it fades and to
 		// its opaque one otherwise, and the engine switches it back and forth while it stays in the scene. Once it has switched, it
 		// holds the other pipeline too until it leaves, so a switch never waits for a pipeline it gave up a moment ago.
-		struct FadeCompanion
-		{
-			std::uint32_t pipeline = ResidentCounted::kNone, generation = 0;
-		};
-		std::vector<FadeCompanion> fadeCompanions;  // by object slot
+		std::vector<SlotReference> fadeCompanions;  // by object slot
 		SlotMembers fadeCompanionMembers;
 		// A resident the engine hides (app-culled, such as a shield's symbol or a water LOD tile) leaves the set but stays attached,
 		// and the engine shows it again without any scene change. Its pipeline stays used until it is shown again or detached.
-		struct HiddenHold
-		{
-			std::uint32_t pipeline = 0, generation = 0;
-		};
-		ankerl::unordered_dense::map<const RE::BSGeometry*, HiddenHold> hiddenHolds;
+		ankerl::unordered_dense::map<const RE::BSGeometry*, SlotReference> hiddenHolds;
 		std::vector<std::uint32_t> hiddenHoldCount;    // by pipeline slot
 		std::vector<std::uint32_t> hiddenHoldTouched;  // pipelines to recount, since the last KeepResidentsAlive
 		// CS_DCLF_RESIDENCY_TRACE: who took each pipeline slot's last user away, and who brought it back.

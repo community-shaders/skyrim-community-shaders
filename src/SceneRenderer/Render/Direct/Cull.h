@@ -147,6 +147,8 @@ namespace SceneRenderer::Direct
 		bool observer = false;
 	};
 	CpuFrameArm TakeCpuFrameArm();
+	/** @brief Render thread, at a world's end: the next armed frame reports every verdict again. */
+	void RestartCpuVisibility();
 	/** @brief Any thread: whether the frame's root states come from the CPU stage. */
 	bool CpuRootStatesFor(std::uint32_t a_sceneFrame);
 

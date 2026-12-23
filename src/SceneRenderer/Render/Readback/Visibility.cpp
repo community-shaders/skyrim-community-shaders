@@ -4,6 +4,7 @@
 // See dclf-architecture.md, "The visibility events".
 
 #include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Direct/Cull.h"
 #include "Utils/Zones.h"
 #include "SceneRenderer/EngineAccess/EngineReleases.h"
 #include "SceneRenderer/Scene/Coordinator/EntrySpaceTable.h"
@@ -45,6 +46,7 @@ namespace SceneRenderer
 			std::uint64_t rootEpoch = 0;         // root states' journal epoch the root classes were judged at
 			bool rootsHeld = false;
 			std::uint32_t cutVisited = 0;        // the cut whose pass visited everything
+			std::uint32_t resetEpoch = 0;        // the reported words' epoch the verdicts are of
 			std::shared_ptr<const EntrySpace> candidates;  // the snapshot entryMembers indexes into
 			// Per root slot: class as last judged (0 not written, 1 owned, 2 wide), node, and the object slots under it.
 			std::vector<std::uint8_t> rootClass;
@@ -70,7 +72,7 @@ namespace SceneRenderer
 			return *static_cast<VisibilityDecode*>(a_readback.decodeState.get());
 		}
 
-		/** @brief Clears the verdicts on a reset frame, when the reported words get a new empty backing. */
+		/** @brief Clears the verdicts at a new reset epoch, whose first frame reports everything in view again. */
 		void StartAgain(Readback& a_readback, VisibilityDecode& a_decode)
 		{
 			a_readback.roots.assign(a_readback.roots.size(), {});
@@ -88,13 +90,16 @@ namespace SceneRenderer
 			std::push_heap(a_decode.expiries.begin(), a_decode.expiries.end(), std::greater<>{});
 		}
 
-		/** @brief Applies one batch to the verdicts, against its frame's tables. Each slot it touches is visited. */
-		void Apply(Readback& a_readback, VisibilityDecode& a_decode, const Readback::Batch& a_batch)
+		/** @brief Applies one batch to the verdicts, against its frame's tables. Each slot it touches is visited. True when they started again. */
+		bool Apply(Readback& a_readback, VisibilityDecode& a_decode, const Readback::Batch& a_batch)
 		{
 			const auto& tables = *a_batch.tables;
 			const auto rootList = Extensions::RootListOf(tables);
-			if (a_batch.reset)
+			const bool reset = a_batch.reset || (a_batch.resetEpoch && a_batch.resetEpoch != a_decode.resetEpoch);
+			if (reset)
 				StartAgain(a_readback, a_decode);
+			if (a_batch.resetEpoch)
+				a_decode.resetEpoch = a_batch.resetEpoch;
 			if (a_readback.roots.size() < rootList.rows.size()) {
 				a_readback.roots.resize(rootList.rows.size());
 				a_readback.rootApplied.resize(rootList.rows.size(), 0u);
@@ -153,6 +158,7 @@ namespace SceneRenderer
 			a_readback.batches.fetch_add(1, std::memory_order_relaxed);
 			a_readback.events.fetch_add(a_batch.events.size(), std::memory_order_relaxed);
 			a_readback.stale.fetch_add(stale, std::memory_order_relaxed);
+			return reset;
 		}
 
 		struct Pass
@@ -757,7 +763,7 @@ namespace SceneRenderer
 			if (a_read.words) {
 				auto* batch = new Readback::Batch();
 				batch->frame = armed.frame;
-				batch->reset = armed.reset || std::exchange(a_readback.carryReset, false);
+				batch->resetEpoch = armed.resetEpoch;
 				batch->tables = std::move(armed.tables);
 				batch->publication = armed.publication;
 				batch->retirement = std::move(armed.retirement);
@@ -768,8 +774,7 @@ namespace SceneRenderer
 				a_readback.pending.push_back(batch);
 				return;
 			}
-			// No readback ran for that frame, so the GPU reports its changes next frame. A carried reset goes with the next batch.
-			a_readback.carryReset = a_readback.carryReset || armed.reset;
+			// No readback ran for that frame, so the GPU reports its changes next frame.
 			armed.tables.reset();
 			armed.candidates.reset();
 			armed.retirement.reset();
@@ -1158,8 +1163,7 @@ namespace SceneRenderer
 				const auto start = std::chrono::steady_clock::now();
 				bool reset = false;
 				for (auto* batch : batches) {
-					reset = reset || batch->reset;
-					Apply(*readback, state, *batch);
+					reset = Apply(*readback, state, *batch) || reset;
 					if (FadeTrack::Enabled())
 						FadeTrack::Take(*batch);
 				}
@@ -1193,22 +1197,21 @@ namespace SceneRenderer
 		const std::uint32_t frameSlot = commit.region;
 		if (frameSlot >= readback.armed.size())
 			return;
-		// A zero count and the run's stamp, which the read matches.
-		const std::uint32_t header[kVisibilityEventHeaderWords]{ 0u, commit.stamp, 0u, 0u };
-		a_uploads(a_scene.visibilityEvents, header, sizeof(header), 0);
-		// A reported-words version the decoder has not followed is zero-filled from growth, so decoding restarts with this batch.
-		bool reset = false;
+		// A reported-words version the decoder has not followed is zero-filled from growth. Only one of the two may be new, so both start again.
 		auto& followed = a_scene.visibilityReportedFollowed;
 		const auto &roots = Adopted().Of(a_scene.visibilityRootReported), &objects = Adopted().Of(a_scene.visibilityObjectReported);
 		if (!followed[0].Holds(roots) || !followed[1].Holds(objects)) {
 			followed[0].Filled(roots);
 			followed[1].Filled(objects);
-			reset = true;
+			++readback.resetEpoch;
 		}
+		// A zero count, the run's stamp, which the read matches, and the reset epoch, which the pass reads.
+		const std::uint32_t header[kVisibilityEventHeaderWords]{ 0u, commit.stamp, readback.resetEpoch, 0u };
+		a_uploads(a_scene.visibilityEvents, header, sizeof(header), 0);
 		auto& armed = readback.armed[frameSlot];
 		armed.armed = true;
 		armed.frame = Scene::FrameView::Get().SceneStep();
-		armed.reset = reset;
+		armed.resetEpoch = readback.resetEpoch;
 		armed.tables = Scene::FrameView::Get().AcceptedTables();
 		armed.publication = Scene::FrameView::Get().InstalledSequence();
 		armed.retirement = Scene::FrameView::Get().InstalledRetirement();
@@ -1246,11 +1249,11 @@ namespace SceneRenderer
 		if (!impl->scene || !impl->scene->visibilityReadback)
 			return;
 		auto& r = *impl->scene->visibilityReadback;
-		for (auto& armed : r.armed) {
-			// The next world's first batch restarts the decoder, as after a missed arm.
-			r.carryReset = r.carryReset || armed.armed;
+		// The next world gives the slots to other objects, and what the frames below reported is dropped unread.
+		++r.resetEpoch;
+		Direct::RestartCpuVisibility();
+		for (auto& armed : r.armed)
 			armed = {};
-		}
 		for (auto* batch : r.pending)
 			Release(batch);
 		r.pending.clear();

@@ -118,7 +118,9 @@ namespace SceneRenderer::Draws
 		struct Batch
 		{
 			std::uint32_t frame = 0;
-			bool reset = false;     // the commit zeroed the reported words, so the verdicts start again
+			// The reported words' reset epoch its frame ran with, 0 for a CPU diff's batch. The verdicts start again at another one.
+			std::uint32_t resetEpoch = 0;
+			bool reset = false;     // a CPU diff that reported every verdict again
 			bool complete = true;   // every change fit, so no verdict arrives a frame late
 			std::uint64_t publication = 0;
 			std::shared_ptr<const void> retirement;  // keeps the slots the events name theirs until decoded
@@ -133,7 +135,7 @@ namespace SceneRenderer::Draws
 		{
 			bool armed = false;
 			std::uint32_t frame = 0;
-			bool reset = false;
+			std::uint32_t resetEpoch = 0;
 			std::uint64_t publication = 0;
 			std::shared_ptr<const void> retirement;
 			std::shared_ptr<const SceneTables> tables;
@@ -143,7 +145,9 @@ namespace SceneRenderer::Draws
 		// Render thread state. Each range's arm, and harvested batches not yet handed to a task, in frame order.
 		std::vector<Armed> armed;
 		std::vector<Batch*> pending;
-		bool carryReset = false;  // a missed reset arm, so the next batch restarts the decoder
+		// Raising it starts both sides again: the pass takes words reported in an earlier epoch as never reported, and the decoder
+		// drops its verdicts at the first batch of a new one. The depth commit writes it into the list's header.
+		std::uint32_t resetEpoch = 1;
 		// Lock-free stack of decoded batches. The task pushes and the render thread takes all.
 		org::runtime::IntrusiveStack<Batch, &Batch::next> decoded;
 		std::atomic<bool> running{ false };
