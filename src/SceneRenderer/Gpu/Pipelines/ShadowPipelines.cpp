@@ -160,7 +160,7 @@ namespace SceneRenderer
 		// The startup pipeline step's keys build before play, so they are not logged as on demand.
 		const bool startup = precompile.shadow.contains(a_key);
 		std::uint8_t onDemand = 0;
-		bool programFailed = false;
+		ProgramFailure programFailed;
 		const ShadowRasterState rasterState = (*input->shadowStates)[a_key.viewState - 1];
 		// A window-clip state's views draw their casters with the program that clips them at the window entries.
 		const std::uint32_t programTechnique = a_key.technique | (rasterState.windowClip ? kShadowWindowCasterTechnique : 0u);
@@ -173,7 +173,10 @@ namespace SceneRenderer
 				casters);
 		const DXGI_FORMAT depthFormat = input->shadowFormat;
 		auto manifestIdentity = ShadowManifestIdentity(a_key, depthFormat, rasterState);
-		if (programFailed) {
+		if (programFailed.failed) {
+			if (StartupOnly(a_key))
+				return ForgetStartupKey(a_key, ProgramFailureReason(programFailed));
+			RequireCompiled(programFailed);
 			// Its casters stay native in this key's views until a shader reload makes its program again.
 			s.FailForGood(a_key);
 			lane.dirty = true;
@@ -199,7 +202,7 @@ namespace SceneRenderer
 			build);
 		s.entries.try_emplace(a_key);
 		// A built key is listed in the pipeline manifest for the next startup, and a failed one is dropped from it. An expanded key
-		// is listed only once play asks for it (PromoteExpandedShadow).
+		// is listed only once it is built and play asked for it (PromoteExpandedShadow).
 		// The startup step's build queues behind play's until play asks for its key.
 		std::shared_ptr<BackgroundBuild> background;
 		if (startup && !precompile.playAskedShadow.contains(a_key))
@@ -207,10 +210,10 @@ namespace SceneRenderer
 		RequestBuild([build, program] { return build(*program); },
 			[completions = completions, key = a_key, generation = s.generation, live = std::move(live), manifestIdentity = std::move(manifestIdentity),
 				expanded = precompile.expandedShadow.contains(a_key)](Artifact a_artifact) {
-				if (a_artifact && !expanded)
-					PipelineManifest::Get().Record(std::string(kShadowPipelineTag), manifestIdentity, {});
-				else
+				if (!a_artifact)
 					PipelineManifest::Get().Forget(std::string(kShadowPipelineTag), manifestIdentity);
+				else if (!expanded)
+					PipelineManifest::Get().Record(std::string(kShadowPipelineTag), manifestIdentity, {});
 				completions->shadow.Push({ key, generation, a_artifact, live });
 				WakePipelineLane();
 			},
@@ -235,16 +238,17 @@ namespace SceneRenderer
 			auto& entry = found->second;
 			lane.dirty = true;
 			if (!artifact) {
+				precompile.listWhenBuiltShadow.erase(key);
+				if (StartupOnly(key))
+					return ForgetStartupKey(key, artifact.error);
 				entry.failed = true;
 				++s.failedEntries;
-				// An expanded key may well not build. The startup step lists it as unbuildable and counts it in its summary.
-				if (precompile.expandedShadow.contains(key))
-					return;
 				s.counters.failed.fetch_add(1, std::memory_order_relaxed);
 				if (s.loggedFailures++ < kMaxLoggedFailures)
 					logger::warn("[DCLF] shadow pipeline technique {:08X} layout {:016X} failed: {}", key.technique, key.vertexLayout, artifact.error);
 				return;
 			}
+			ListBuilt(precompile.listWhenBuiltShadow, key);
 			const auto* built = static_cast<const Built*>(artifact.payload.get());
 			entry.slot = static_cast<std::uint32_t>(s.setPipelines.size());
 			s.setPipelines.push_back(artifact.payload);
@@ -386,6 +390,17 @@ namespace SceneRenderer
 		state.version = std::move(version);
 		state.valid = true;
 		return state;
+	}
+
+	DirectDrawLayouts GetDirectDrawLayouts()
+	{
+		const auto& impl = *DrawPipelines::Get().impl;
+		DirectDrawLayouts layouts;
+		if (impl.zLayout)
+			layouts.main = impl.zLayout->GetHandle();
+		if (impl.shadowLayout)
+			layouts.shadow = impl.shadowLayout->GetHandle();
+		return layouts;
 	}
 
 	ShadowIndirectState FrameShadowIndirectState()

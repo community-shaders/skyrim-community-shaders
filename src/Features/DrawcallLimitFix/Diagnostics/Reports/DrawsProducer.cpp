@@ -89,6 +89,10 @@ namespace SceneRenderer
 		if (!madeBy.empty())
 			madeBy += ")";
 		std::string text = fmt::format("[DCLF] revision shapes: made at {} makes{}, kept at {}\n", std::exchange(shapesMade, 0), madeBy, std::exchange(shapesKept, 0));
+		if (keptShapes.checks) {
+			text += fmt::format("[DCLF] kept shapes against ones made again: {} checks, {} differ{}\n", keptShapes.checks, keptShapes.mismatches, keptShapes.Verdict(true));
+			keptShapes.Reset();
+		}
 		// Builder wakes, passes that found nothing, publications passed through with only deltas, and scene pass ends that woke nobody.
 		text += fmt::format("[DCLF] snapshot builder: {} passes, {} found nothing to do, {} publications passed through (deltas only); scene pass ends not waking it: {}\n",
 			std::exchange(snapshotBuilder.passes, 0), std::exchange(snapshotBuilder.idlePasses, 0), std::exchange(snapshotBuilder.passedThrough, 0),

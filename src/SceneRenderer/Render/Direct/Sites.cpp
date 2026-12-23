@@ -17,6 +17,7 @@
 #include "SceneRenderer/Extensions/RootStates.h"
 #include "SceneRenderer/Extensions/ShadowViews.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
 #include "SceneRenderer/Render/Epochs/GraphConditions.h"
 #include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
 #include "SceneRenderer/Render/Passes/DrawHelpers.h"
@@ -1267,15 +1268,17 @@ namespace SceneRenderer::Direct::detail
 		constexpr std::uint32_t kMinimumIndirectDraws = 1u << 15;
 
 		/**
-		 * @brief D3D12's instance word signature for a layout (below Shader Model 6.8), made once per layout. A root constant argument names its root signature,
-		 * so each layout needs its own. Null when it cannot be made.
+		 * @brief Render thread. Makes the instance word signatures (D3D12 below Shader Model 6.8), once. A root constant argument names its
+		 * root signature, so each layout the recorders bind needs its own. False while the pipelines have no layouts yet.
 		 */
-		rhi::CommandSignatureHandle IndirectSignatureFor(rhi::PipelineLayoutHandle a_layout)
+		bool EnsureLayoutSignatures()
 		{
 			auto& s = S();
-			const auto same = [&](const auto& a_entry) { return a_entry.first.index == a_layout.index && a_entry.first.generation == a_layout.generation; };
-			if (const auto found = std::find_if(s.layoutSignatures.begin(), s.layoutSignatures.end(), same); found != s.layoutSignatures.end())
-				return found->second ? found->second->GetHandle() : rhi::CommandSignatureHandle{};
+			if (s.layoutSignatures.back().signature)
+				return true;
+			const auto layouts = GetDirectDrawLayouts();
+			if (!layouts.main.valid() || !layouts.shadow.valid())
+				return false;
 			rhi::IndirectArg args[2]{};
 			args[0].kind = rhi::IndirectArgKind::Constant;
 			args[0].u.rootConstants = { 0, kDrawPushInstance, 1 };
@@ -1283,13 +1286,14 @@ namespace SceneRenderer::Direct::detail
 			rhi::CommandSignatureDesc desc{};
 			desc.args = { args, 2 };
 			desc.byteStride = sizeof(IndirectDraw);
-			auto& entry = s.layoutSignatures.emplace_back(a_layout, rhi::CommandSignaturePtr{});
-			if (s.device.CreateCommandSignature(desc, a_layout, entry.second) != rhi::Result::Ok || !entry.second) {
-				entry.second = {};
-				logger::error("[DCLF] CPU pipeline: a D3D12 indirect draws' signature could not be made; those runs draw nothing");
-				return {};
+			const std::array<rhi::PipelineLayoutHandle, 2> bound{ layouts.main, layouts.shadow };
+			for (std::size_t i = 0; i < bound.size(); ++i) {
+				auto& entry = s.layoutSignatures[i];
+				entry.layout = bound[i];
+				if (s.device.CreateCommandSignature(desc, bound[i], entry.signature) != rhi::Result::Ok || !entry.signature)
+					::RenderGraph::Fatal("Drawcall Limit Fix", "a D3D12 indirect draws' signature could not be made");
 			}
-			return entry.second->GetHandle();
+			return true;
 		}
 
 		/** @brief Render thread. Grows the slot's draw buffer to what its last frame used plus slack. None outside Indirect mode. */
@@ -1313,6 +1317,10 @@ namespace SceneRenderer::Direct::detail
 					return;
 				}
 			}
+			// D3D12 below Shader Model 6.8 writes the instance word through a per-layout signature. Else the draws start past it.
+			const bool instanceWord = ::RenderGraph::Backend::D3D12InstanceWord();
+			if (instanceWord && !EnsureLayoutSignatures())
+				return;
 			if (a_slot.drawBuffer && reserved <= a_slot.indirect.capacity)
 				return;
 			const std::uint32_t capacity = std::max(kMinimumIndirectDraws, reserved + reserved / 4);
@@ -1330,9 +1338,7 @@ namespace SceneRenderer::Direct::detail
 				logger::error("[DCLF] CPU pipeline: the indirect draws' buffer has no {}; its views draw directly", mapped ? "buffer view ref" : "mapping");
 				return;
 			}
-			// D3D12 below Shader Model 6.8 writes the instance word through a per-layout signature. Else the draws start past it.
-			const bool instanceWord = ::RenderGraph::Backend::D3D12InstanceWord();
-			a_slot.indirect = { s.indirectSignature->GetHandle(), instanceWord ? &IndirectSignatureFor : nullptr, instanceWord ? 0u : offsetof(IndirectDraw, indexCount), resource.GetHandle(),
+			a_slot.indirect = { s.indirectSignature->GetHandle(), instanceWord ? std::span<const LayoutSignature>(s.layoutSignatures) : std::span<const LayoutSignature>{}, instanceWord ? 0u : offsetof(IndirectDraw, indexCount), resource.GetHandle(),
 				ref, static_cast<IndirectDraw*>(mapped), capacity, &a_slot.drawCursor };
 		}
 	}

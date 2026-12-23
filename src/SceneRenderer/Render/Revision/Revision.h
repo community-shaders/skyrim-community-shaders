@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SceneRenderer/Gpu/ShapeFields.h"
 #include "Utils/Hash.h"
 
 // What a scene revision is made from and what it holds. Included by Internal.h, in its order.
@@ -17,6 +18,18 @@ namespace SceneRenderer::Draws
 		std::uint32_t slots = 0, sequenceDraws = 0, bucketCountWords = 0;
 	};
 
+	/** @brief A graph build number per segment. Compared whole: a sum can stay the same while two segments' builds change. */
+	using SegmentBuilds = std::array<std::uint64_t, static_cast<std::size_t>(RenderGraphRuntime::Segment::Count)>;
+
+	/** @brief Whether any segment's build in a_now is newer than in a_then. */
+	inline bool AnyNewerBuild(const SegmentBuilds& a_now, const SegmentBuilds& a_then)
+	{
+		for (std::size_t segment = 0; segment < a_now.size(); ++segment)
+			if (a_now[segment] > a_then[segment])
+				return true;
+		return false;
+	}
+
 	/**
 	 * @brief The frame state a scene revision reads, as the render thread last posted it. Immutable once posted, and the latest wins.
 	 * The revision reads only this copy, never the live frame state.
@@ -29,10 +42,10 @@ namespace SceneRenderer::Draws
 		std::uint64_t mainGeneration = 0;
 		std::shared_ptr<ShadowResources> shadow;
 		std::shared_ptr<SceneBuffers> scene;
-		// epochBuilds is each segment's own build, which is what its recordings are of: its staged build while one is staged, else its
-		// attached one. buildGeneration is their sum over DCLF's segments.
-		std::uint64_t buildGeneration = 0;
-		std::array<std::uint64_t, static_cast<std::size_t>(RenderGraphRuntime::Segment::Count)> epochBuilds{};
+		// Each segment's own build, which is what its recordings are of: its staged build while one is staged, else its attached one.
+		SegmentBuilds epochBuilds{};
+		// The same for DCLF's segments only, 0 for the others, whose builds do not invalidate DCLF's recordings.
+		SegmentBuilds dclfBuilds{};
 		rhi::DescriptorHeapHandle resourceHeap{}, samplerHeap{};
 		bool claims = false;       // !IndirectDraws::Failed
 		std::uint32_t shadowRasterStates = 0;  // DrawPipelines::ShadowRasterStateCount
@@ -61,7 +74,32 @@ namespace SceneRenderer::Draws
 		// pending ones while it has DCLF epochs in its closure, else null for the adopted ones. The serial tags the snapshot.
 		std::shared_ptr<const org::IResourceVersions> frameVersions;
 		std::uint64_t frameVersionsSerial = 0;
+
+		/** @brief What makes a post new (ShapeFields.h). A member added above must be added here. The generations only number the posts. */
+		auto Fields() const
+		{
+			using enum FieldUse;
+			const auto& [generation_, main_, mainGeneration_, shadow_, scene_, epochBuilds_, dclfBuilds_, resourceHeap_, samplerHeap_, claims_, shadowRasterStates_,
+				shadowCandidates_, occlusionLayouts_, shadowPlacements_, shadowActiveViews_, mainKnown_, viewport_, blockSizes_, views_, resourceInputs_, poolRows_,
+				shadowSlots_, asyncEpochs_, uploads_, cpuPipeline_, build_, frameVersions_, frameVersionsSerial_] = *this;
+			return std::make_tuple(FieldOf("main", main_), FieldOf("shadow", shadow_), FieldOf("scene", scene_), FieldOf("dclfBuilds", dclfBuilds_),
+				FieldOf("resourceHeap", resourceHeap_), FieldOf("samplerHeap", samplerHeap_), FieldOf("claims", claims_), FieldOf("shadowRasterStates", shadowRasterStates_),
+				FieldOf("shadowCandidates", shadowCandidates_), FieldOf("occlusionLayouts", occlusionLayouts_), FieldOf("shadowPlacements", shadowPlacements_),
+				FieldOf("shadowActiveViews", shadowActiveViews_), FieldOf("mainKnown", mainKnown_), FieldOf("viewport", viewport_), FieldOf("blockSizes", blockSizes_),
+				FieldOf("views", views_), FieldOf("resourceInputs", resourceInputs_), FieldOf("poolRows", poolRows_), FieldOf("shadowSlots", shadowSlots_),
+				FieldOf("asyncEpochs", asyncEpochs_), FieldOf("uploads", uploads_), FieldOf("cpuPipeline", cpuPipeline_), FieldOf("build", build_),
+				FieldOf("frameVersionsSerial", frameVersionsSerial_),
+				// The set goes once its revision is adopted, under the same serial. Kept here, it would hold every texture the revision made.
+				FieldOf("frameVersions", frameVersions_), FieldOf<Ignored>("epochBuilds", epochBuilds_), FieldOf<Ignored>("generation", generation_),
+				FieldOf<Ignored>("mainGeneration", mainGeneration_));
+		}
 	};
+
+	/**
+	 * @brief A hash of the frame-moved values the requirement pass reads besides the inputs and the publication. The render thread
+	 * wakes the builder when it moves.
+	 */
+	std::uint64_t VolatileInputs(const RevisionInputs& a_inputs);
 
 	/** @brief A latch layout's key in the scene's set. A different layout gets a different block. */
 	template <class Layout>

@@ -445,9 +445,12 @@ namespace SceneRenderer
 			inputsChanged = true;
 			l.dirty = true;  // the catalog names the shadow format and the forward targets
 		}
+		inputsChanged = TakeDrawFamilySources() || inputsChanged;
 		TakeUsedKeys();
+		TakeWarmRequests();
 		TakeCodeRequests();
 		completions->shadowRequests.Drain([&](ShadowRequest&& a_request) {
+			precompile.startupOnlyShadow.erase(a_request.viewKey);
 			if (s.asked.try_emplace(a_request.viewKey, a_request).second) {
 				TryRequestShadow(a_request.viewKey);
 			} else {
@@ -456,12 +459,15 @@ namespace SceneRenderer
 			}
 		});
 		completions->forwardRequests.Drain([&](ForwardPipelineKey&& a_key) {
+			precompile.startupOnlyForward.erase(a_key);
 			if (f.asked.insert(a_key).second)
 				TryRequestForward(a_key);
 		});
 		TakeFamilyRequests();
-		if (completions->refractionRequest.exchange(false, std::memory_order_acq_rel))
+		if (completions->refractionRequest.exchange(false, std::memory_order_acq_rel)) {
 			l.refraction.asked = true;
+			precompile.refractionStartupOnly = false;
+		}
 		// A shader reload began, so keys parked on a program and failed keys are requested again.
 		if (ShaderPrograms::Get().FollowSources()) {
 			RetryAfterSourcesMoved();
@@ -504,6 +510,8 @@ namespace SceneRenderer
 		AdmitLane();
 		AdmitShadow();
 		AdmitFamiliesAndForward();
+		l.RetryRefused([&](const auto& a_key) { TryRequest(a_key); });
+		s.RetryRefused([&](const auto& a_key) { TryRequestShadow(a_key); });
 		UpdatePrecompile();
 		if (l.dirty)
 			PublishCatalog();

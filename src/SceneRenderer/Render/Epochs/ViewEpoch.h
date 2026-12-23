@@ -171,20 +171,25 @@ namespace SceneRenderer::Draws
 		// Latched copies. Unwritten copies are zeroed apart from the faces' values.
 		static constexpr std::size_t kFrameList = 2;
 		std::array<LatchedList, 3> latched;
-		// Not compared, because the latch implies it.
 		ViewLatchLayout latchLayout;
 		// Each pipeline slot's bucket. Part of the shape, as PassFrame::zPlan is.
 		std::shared_ptr<const std::vector<std::uint32_t>> map;
 		// Set when the set culls in two passes this revision: its pyramid, whose per-layer history the commit reads and moves on.
 		std::shared_ptr<DepthPyramid> pyramid;
 
-		bool SameShape(const ViewFrame& o) const
+		/** @brief The shape's field list (ShapeFields.h). A member added above must be added here. */
+		auto Fields() const
 		{
-			return latch == o.latch && latched == o.latched && resourceHeap == o.resourceHeap && samplerHeap == o.samplerHeap && pyramid == o.pyramid &&
-			       SameIndirect(indirect, o.indirect) && width == o.width && height == o.height && depthRange == o.depthRange &&
-			       sequenceDraws == o.sequenceDraws && buckets == o.buckets && push == o.push && forwardRanges == o.forwardRanges &&
-			       forwardEntry == o.forwardEntry && faces == o.faces && (map == o.map || (map && o.map && *map == *o.map));
+			using enum FieldUse;
+			const auto& [kind_, resourceHeap_, samplerHeap_, indirect_, latch_, width_, height_, depthRange_, sequenceDraws_, buckets_, forwardRanges_, forwardEntry_, push_,
+				faces_, latched_, latchLayout_, map_, pyramid_] = *this;
+			return std::make_tuple(FieldOf("kind", kind_), FieldOf("latch", latch_), FieldOf("resourceHeap", resourceHeap_), FieldOf("samplerHeap", samplerHeap_),
+				FieldOf("pyramid", pyramid_), FieldOf("width", width_), FieldOf("height", height_), FieldOf("depthRange", depthRange_),
+				FieldOf("sequenceDraws", sequenceDraws_), FieldOf("forwardEntry", forwardEntry_), FieldOf("latched", latched_), FieldOf("buckets", buckets_),
+				FieldOf("push", push_), FieldOf("forwardRanges", forwardRanges_), FieldOf("faces", faces_), FieldOf("indirect", indirect_),
+				FieldOf<Contents>("map", map_), FieldOf<Implied>("latchLayout", latchLayout_));
 		}
+		bool SameShape(const ViewFrame& o) const { return !DifferingField(*this, o); }
 	};
 
 	/** @brief A view's graph resources. The revision producer grows its buffers to hold the view's plan. */

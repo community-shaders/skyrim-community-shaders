@@ -4,6 +4,7 @@
 
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Backend.h"
+#include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/SharedShaderStore.h"
 
 #include <Windows.h>
@@ -36,13 +37,47 @@ namespace SceneRenderer
 			return std::filesystem::path(L"Data/ShaderCache") / ::Util::kShippedCacheDirName / FileName();
 		}
 
-		/** @brief Reads a manifest into a_lines, skipping malformed lines and lines past a tag's cap. Returns the lines read and skipped. */
-		std::pair<std::size_t, std::size_t> Parse(const std::filesystem::path& a_path, PipelineManifestLines& a_lines)
+		/** @brief A manifest's version line. */
+		std::string ManifestVersion()
+		{
+			return std::format("# key layout {:016X}", PipelineKeyLayout());
+		}
+
+		/** @brief The unbuildable list's version line: what a build may also fail for, the shader files and the driver that compiled them. */
+		std::string UnbuildableVersion()
+		{
+			std::uint64_t sources = 0;
+			if (RenderGraphRuntime::PipelineRegistry())
+				for (const auto& path : RenderGraphRuntime::ShaderSourceFiles()) {
+					std::error_code ec;
+					const auto size = std::filesystem::file_size(path, ec);
+					const auto written = std::filesystem::last_write_time(path, ec);
+					// A sum, since the files are listed in no fixed order.
+					sources += std::hash<std::string>{}(std::format("{}|{}|{}", path.generic_string(), size, written.time_since_epoch().count()));
+				}
+			const auto device = RenderGraphRuntime::Describe();
+			return std::format("{} sources {:016X} driver {:X}:{:X}:{:X}", ManifestVersion(), sources, device.vendorId, device.deviceId, device.driverVersion);
+		}
+
+		/** @brief What Parse found in a file. */
+		struct Parsed
+		{
+			std::size_t read = 0, skipped = 0;
+			bool otherVersion = false;  // written for another version, so nothing was read
+		};
+
+		/** @brief Reads a manifest of version a_version into a_lines, skipping malformed lines and lines past a tag's cap. */
+		Parsed Parse(const std::filesystem::path& a_path, std::string_view a_version, PipelineManifestLines& a_lines)
 		{
 			std::ifstream in{ a_path };
 			if (!in)
 				return {};
 			std::string line;
+			std::getline(in, line);
+			if (!line.empty() && line.back() == '\r')
+				line.pop_back();
+			if (line != a_version)
+				return { .otherVersion = true };
 			std::size_t read = 0, skipped = 0;
 			while (std::getline(in, line)) {
 				if (!line.empty() && line.back() == '\r')
@@ -75,7 +110,7 @@ namespace SceneRenderer
 				tagLines.insert_or_assign(std::move(identity), std::move(inputs));
 				++read;
 			}
-			return { read, skipped };
+			return { .read = read, .skipped = skipped };
 		}
 
 		std::string Format(const PipelineManifestLines& a_lines)
@@ -129,13 +164,13 @@ namespace SceneRenderer
 	PipelineManifest& PipelineManifest::Get()
 	{
 		// Never destroyed, because a build may record a key while the process tears down.
-		static auto* manifest = new PipelineManifest(L"", "pipeline manifest");
+		static auto* manifest = new PipelineManifest(L"", "pipeline manifest", &PipelineManifestDetail::ManifestVersion);
 		return *manifest;
 	}
 
 	PipelineManifest& PipelineManifest::Unbuildable()
 	{
-		static auto* unbuildable = new PipelineManifest(L"-unbuildable", "unbuildable pipeline list");
+		static auto* unbuildable = new PipelineManifest(L"-unbuildable", "unbuildable pipeline list", &PipelineManifestDetail::UnbuildableVersion);
 		return *unbuildable;
 	}
 
@@ -144,7 +179,13 @@ namespace SceneRenderer
 		if (loaded)
 			return;
 		loaded = true;
-		const auto [read, skipped] = PipelineManifestDetail::Parse(PipelineManifestDetail::LocalPath(suffix), lines);
+		version = makeVersion();
+		const auto [read, skipped, otherVersion] = PipelineManifestDetail::Parse(PipelineManifestDetail::LocalPath(suffix), version, lines);
+		if (otherVersion) {
+			logger::info("[DCLF] {}: written for other keys, shaders or another driver, so it starts empty", label);
+			SaveSoon();
+			return;
+		}
 		logger::info("[DCLF] {}: {} keys listed{}", label, read, skipped ? std::format(" ({} malformed lines skipped)", skipped) : std::string());
 	}
 
@@ -209,7 +250,7 @@ namespace SceneRenderer
 		std::string text;
 		{
 			std::scoped_lock lock(mutex);
-			text = PipelineManifestDetail::Format(lines);
+			text = version + '\n' + PipelineManifestDetail::Format(lines);
 		}
 		std::error_code ec;
 		const auto path = PipelineManifestDetail::LocalPath(suffix);
@@ -243,7 +284,11 @@ namespace SceneRenderer
 		if (!std::filesystem::exists(path, ec))
 			return;
 		PipelineManifestLines shipped;
-		const auto [read, skipped] = PipelineManifestDetail::Parse(path, shipped);
+		const auto [read, skipped, otherVersion] = PipelineManifestDetail::Parse(path, PipelineManifestDetail::ManifestVersion(), shipped);
+		if (otherVersion) {
+			logger::info("[DCLF] shipped pipeline manifest: written for other keys, so it is not read");
+			return;
+		}
 		logger::info("[DCLF] shipped pipeline manifest: {} keys listed{}", read, skipped ? std::format(" ({} malformed lines skipped)", skipped) : std::string());
 		for (const auto& [tag, tagLines] : shipped)
 			for (const auto& [identity, inputs] : tagLines)

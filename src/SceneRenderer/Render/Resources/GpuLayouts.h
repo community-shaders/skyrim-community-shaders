@@ -690,6 +690,7 @@ namespace SceneRenderer::Draws
 			return (ClassMapOffset() + (kClassHeaderWords + classMapWords) * static_cast<std::uint32_t>(sizeof(std::uint32_t)) + 15u) & ~15u;
 		}
 		std::uint32_t Bytes() const { return PreviousCameraOffset() + static_cast<std::uint32_t>(sizeof(GpuFaceRecord)); }
+		bool operator==(const MainLatchLayout&) const = default;
 	};
 	// A view set's reach: cullPlanes[5] holds a world sphere (centre, radius) a bound must touch, and cullPlaneMask leaves plane 5 out.
 	constexpr std::uint32_t kCullSphere = 0x400000;

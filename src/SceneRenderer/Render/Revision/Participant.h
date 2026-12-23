@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SceneRenderer/Gpu/ShapeFields.h"
 #include "Utils/Hash.h"
 
 // The scene revision participants, one per ShapeKind. Each owns its kind's part of making a revision, posting inputs and building
@@ -53,6 +54,26 @@ namespace SceneRenderer
 					std::uint64_t word;
 					std::memcpy(&word, bytes.data() + b, 8);
 					Mix(word);
+				}
+			}
+			/** @brief A shape part's fields (ShapeFields.h), so the key moves with everything the kept shape is compared by. */
+			template <HasShapeFields Shape>
+			void Fields(const Shape& a_shape)
+			{
+				std::apply([this](const auto&... a_field) { (Field(a_field), ...); }, a_shape.Fields());
+			}
+
+		private:
+			template <FieldUse Use, class T>
+			void Field(const ShapeField<Use, T>& a_field)
+			{
+				if constexpr (Use == FieldUse::KeyOnly)
+					Ptr(a_field.value.get());
+				else if constexpr (Use == FieldUse::Compared) {
+					if constexpr (requires { a_field.value.get(); })
+						Ptr(a_field.value.get());
+					else
+						Raw(a_field.value);
 				}
 			}
 		};

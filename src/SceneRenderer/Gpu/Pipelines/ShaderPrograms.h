@@ -113,6 +113,13 @@ namespace SceneRenderer
 	 * Completions push to a lock-free queue and wake the pipeline lane, which owns every program entry. Nothing polls a compile.
 	 * For hot reload, every stage, entry and program belongs to one sources generation. When it moves, the lane drops its entries.
 	 */
+	/** @brief Whether a program can never be made from the current sources, and what the compiler said. */
+	struct ProgramFailure
+	{
+		bool failed = false;
+		std::string compile;  // the stage's messages; empty when a source is missing, so nothing was compiled
+	};
+
 	/**
 	 * @brief A shadow program's technique bit that no Utility descriptor uses: the sun cascades' window casters, built with
 	 * INTERIOR_WINDOW_CASTER (Interior Sun's caster clip). Only program requests carry it, never a key slot's technique.
@@ -170,9 +177,9 @@ namespace SceneRenderer
 
 		/**
 		 * @brief The pipeline lane. The key's program once its stages compiled, requesting them on the first call. Null otherwise.
-		 * a_failed is set when the program can never be made.
+		 * a_failed tells whether the program can never be made, and why.
 		 */
-		std::shared_ptr<const Program> Find(const PipelineKey& a_key, RE::BSShader& a_lighting, std::uint8_t* a_onDemand = nullptr, bool* a_failed = nullptr);
+		std::shared_ptr<const Program> Find(const PipelineKey& a_key, RE::BSShader& a_lighting, std::uint8_t* a_onDemand = nullptr, ProgramFailure* a_failed = nullptr);
 		/**
 		 * @brief Whether a Lighting pixel descriptor's colour build can drop fragments: Lighting.hlsl discards only under DO_ALPHA_TEST
 		 * (alpha test, AdditionalAlphaMask) and SPARKLE (the MultiIndexSparkle technique).
@@ -233,7 +240,7 @@ namespace SceneRenderer
 		 * a_allowRequest false returns null for an unseen technique without starting builds.
 		 */
 		std::shared_ptr<const ShadowProgram> FindShadow(std::uint32_t a_technique, RE::BSShader& a_utility, bool a_allowRequest = true, bool* a_requested = nullptr,
-			std::uint8_t* a_onDemand = nullptr, bool* a_failed = nullptr);
+			std::uint8_t* a_onDemand = nullptr, ProgramFailure* a_failed = nullptr);
 
 		/** @brief A draw family's programs: colour and depth, each a pulled vertex and pixel stage, plus an optional second colour program. */
 		struct DrawProgram
@@ -243,7 +250,7 @@ namespace SceneRenderer
 			StageBinary vertex2, pixel2;          // empty with one colour program
 			std::uint64_t fingerprint = 0, sourcesGeneration = 0;
 		};
-		std::shared_ptr<const DrawProgram> FindDrawFamily(Api::DrawFamily a_family, RE::BSShader& a_shader, bool* a_failed = nullptr);
+		std::shared_ptr<const DrawProgram> FindDrawFamily(Api::DrawFamily a_family, RE::BSShader& a_shader, ProgramFailure* a_failed = nullptr);
 
 		/** @brief A forward view's program. One forward pass draws colour and depth together with plain draws, so both stages are pulled builds. */
 		struct ForwardProgram
@@ -252,18 +259,18 @@ namespace SceneRenderer
 			std::uint64_t fingerprint = 0, sourcesGeneration = 0;
 		};
 		/** @brief The Lighting forward program of these descriptors, requesting it. Null until both stages are compiled. */
-		std::shared_ptr<const ForwardProgram> FindForward(const ProgramDescriptors& a_descriptors, RE::BSShader& a_lighting, bool* a_failed = nullptr);
+		std::shared_ptr<const ForwardProgram> FindForward(const ProgramDescriptors& a_descriptors, RE::BSShader& a_lighting, ProgramFailure* a_failed = nullptr);
 		/** @brief The pipeline lane. Which forward program these descriptors draw with. Below every draw family's forward program id. */
 		std::uint64_t ForwardProgramId(const ProgramDescriptors& a_descriptors) { return ProgramId(a_descriptors); }
 		/**
 		 * @brief A program family key's program, vertex and pixel stages only. A forward object is no depth segment input, so it has no
 		 * Z-prepass pipeline. Null until both are compiled.
 		 */
-		std::shared_ptr<const Program> FindFamily(Api::ProgramFamily a_family, const PipelineKey& a_key, const RE::BSShader& a_shader, bool* a_failed = nullptr);
+		std::shared_ptr<const Program> FindFamily(Api::ProgramFamily a_family, const PipelineKey& a_key, const RE::BSShader& a_shader, ProgramFailure* a_failed = nullptr);
 		/** @brief The pipeline lane. Which family program a key draws with. Distinct from every LightingProgramId. */
 		std::uint64_t FamilyProgramId(Api::ProgramFamily a_family, const PipelineKey& a_key) { return LightingProgramId(a_key) | ProgramFamilySlotOf(a_family).programIdBit; }
 		/** @brief A draw family's forward program. */
-		std::shared_ptr<const ForwardProgram> FindDrawFamilyForward(Api::DrawFamily a_family, RE::BSShader& a_shader, bool* a_failed = nullptr);
+		std::shared_ptr<const ForwardProgram> FindDrawFamilyForward(Api::DrawFamily a_family, RE::BSShader& a_shader, ProgramFailure* a_failed = nullptr);
 
 		/** @brief The programs one UpdateLane made or failed, so the lane retries the keys that waited on them. */
 		struct Finished
@@ -416,8 +423,8 @@ namespace SceneRenderer
 		E& MakeEntry(std::unique_ptr<E>& a_slot, std::uint8_t a_user, std::uint64_t a_id, std::atomic<std::uint32_t>* a_requested, std::atomic<std::uint32_t>& a_failed,
 			MakeStages&& a_makeStages);
 		/** @brief The pipeline lane. Gives an entry whose stages all completed its program, or fails it at its first failed stage. */
-		template <class E, class LogFailure>
-		void FinishEntry(E& a_entry, std::atomic<std::uint32_t>* a_ready, std::atomic<std::uint32_t>& a_failed, LogFailure&& a_logFailure);
+		template <class E, class Describe>
+		void FinishEntry(E& a_entry, std::atomic<std::uint32_t>* a_ready, std::atomic<std::uint32_t>& a_failed, Describe&& a_describe);
 		void FinishDrawFamily(std::uint8_t a_user, Finished& a_finished);
 
 		/** @brief The pipeline lane. A small id per descriptors, made on first use and kept for the process. */

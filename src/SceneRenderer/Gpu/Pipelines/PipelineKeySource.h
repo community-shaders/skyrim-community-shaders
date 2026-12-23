@@ -4,6 +4,9 @@
 //
 // A manifest line is a tag, a tab, the key's identity words, a "|" token, then the resolved inputs its build needs:
 //   <tag>\t<identity words> | <input words>
+// The first line names the version the file was written for: PipelineKeyLayout() for a manifest, plus the shader sources and the
+// graphics driver for the unbuildable list. A file of another version, or without that line, is ignored and written anew. A manifest
+// survives a shader change: a line that no longer builds is dropped on its own.
 // Words are decimal. A line that does not parse is skipped. The tag is "shadow" for a shadow key, "forward" for a forward key,
 // "refraction" for the refraction pipeline, "draw-family-<key name>" for a draw family's pipelines, "deferred-<key name>" for a
 // deferred range family's key (its key and winding only: the build reads its range states and targets from the session), else the
@@ -56,6 +59,9 @@ namespace SceneRenderer
 	// A shadow line's identity: the key without its view state (technique, raster, layout low and high), the shadow map format and
 	// the view's rasterizer state (6).
 	inline constexpr std::size_t kShadowManifestIdentityWords = 4 + 1 + 6;
+
+	/** @brief A hash of what the words of every line mean (PipelinePrecompile.cpp), so a file written with other meanings is not read. */
+	std::uint64_t PipelineKeyLayout();
 
 	/** @brief Keys per tag a manifest or key set holds, so a broken file cannot make startup build without bound. */
 	inline constexpr std::size_t kMaxPipelineKeysPerTag = 4096;
@@ -110,7 +116,7 @@ namespace SceneRenderer
 
 	/**
 	 * @brief The local manifest, Data/ShaderCache/v3/dclf-pipelines-<backend>.txt. Loaded once, on first use. Any thread.
-	 * A key is recorded when it is first built and dropped when its build fails.
+	 * A key is recorded once its build succeeded, and dropped when a build of it fails.
 	 */
 	class PipelineManifest
 	{
@@ -118,7 +124,7 @@ namespace SceneRenderer
 		static PipelineManifest& Get();
 		/**
 		 * @brief The expanded keys whose build failed, dclf-pipelines-<backend>-unbuildable.txt beside the manifest, so the expander
-		 * does not offer them again each start. Same line format, with no inputs. Deleting the file offers them again.
+		 * does not offer them again each start. Same line format, with no inputs. Other shader sources or another driver offer them again.
 		 */
 		static PipelineManifest& Unbuildable();
 
@@ -130,7 +136,9 @@ namespace SceneRenderer
 		PipelineManifestLines Lines();
 
 	private:
-		PipelineManifest(std::wstring a_suffix, std::string a_label) : suffix(std::move(a_suffix)), label(std::move(a_label)) {}
+		PipelineManifest(std::wstring a_suffix, std::string a_label, std::string (*a_makeVersion)()) :
+			suffix(std::move(a_suffix)), label(std::move(a_label)), makeVersion(a_makeVersion)
+		{}
 		void LoadOnce();
 		void SaveSoon();
 		void Save();
@@ -142,6 +150,8 @@ namespace SceneRenderer
 		PipelineManifestLines lines;
 		std::wstring suffix;  // after the backend in the file name
 		std::string label;    // for the log
+		std::string (*makeVersion)();
+		std::string version;  // the file's first line, made at the load
 	};
 
 	/** @brief The local manifest as a key source. */

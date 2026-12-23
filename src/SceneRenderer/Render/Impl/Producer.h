@@ -3,8 +3,10 @@
 // IndirectDraws::Impl's revision producer and scene revision state. Included by Impl.h, before the struct.
 
 #include "RenderGraph/Frame/EpochRecordings.h"
+#include "SceneRenderer/Observe/ParityCounter.h"
 
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace SceneRenderer
@@ -38,14 +40,16 @@ namespace SceneRenderer
 			MainLayoutWindows mainWindows;
 			bool mainLayoutMade = false;
 			std::uint32_t shadowBucketWords = 0;
-			// The graph build a frame request needs, 0 for none. Nothing is sealed before it, or the recordings would lack its declarations.
-			std::uint64_t buildWanted = 0;
+			// The builds a frame request was made at, while the build it needs is outstanding. Nothing is sealed before a newer one, or
+			// the recordings would lack its declarations.
+			std::optional<SegmentBuilds> buildWantedAfter;
 		} producer;
 		/** @brief Brings the draw bound up to date with the tables' change log. */
 		void UpdateDrawBound(const SceneTables& a_tables, std::uint32_t a_generation);
 		/** @brief The newest RevisionInputs from the render thread, latest wins. Taken at each make's start. */
 		::RenderGraph::Frame::LatestSlot<RevisionInputs, ::RenderGraph::Frame::WholeValue> revisionInputsSlot;
 		RevisionInputs postedInputs;  // what the render thread last posted
+		std::uint64_t postedVolatiles = 0;  // the render thread's: VolatileInputs at its last post
 		/** @brief Shadow view slot requests, served at the build point before its build. */
 		::RenderGraph::Frame::LatestSlot<ShadowSlotsRequest, ::RenderGraph::Frame::WholeValue> shadowSlotsSlot;
 		/**
@@ -63,7 +67,7 @@ namespace SceneRenderer
 			// A recording belongs to the graph build it was made on, so a new build needs a new fragment and every epoch is recorded again.
 			std::shared_ptr<const org::async::RevisionFragment> versionsFragment;
 			std::shared_ptr<const NamedVersions> versionsFragmentSet;  // the sealed set versionsFragment was made for
-			std::uint64_t graphBuilds = ~0ull;  // the build versionsFragment was made for (RevisionInputs::buildGeneration)
+			SegmentBuilds graphBuilds{};  // the builds versionsFragment was made for (RevisionInputs::dclfBuilds)
 			// The frame versions versionsFragment was made for (RevisionInputs::frameVersionsSerial). New ones make every epoch record
 			// again against them.
 			std::uint64_t frameVersions = ~0ull;
@@ -160,6 +164,8 @@ namespace SceneRenderer
 		ShapesKey revisionShapesKey{};
 		std::array<std::uint64_t, kKeyGroups> shapesMadeBy{};  // since the last report, by the group whose inputs moved
 		std::uint64_t shapesMade = 0, shapesKept = 0;
+		// Development runs with the parity checks: kept shapes compared with ones made again (AuditKeptShapes).
+		DCLF::Diagnostics::ParityCounter keptShapes;
 		// A move of the casting bound alone keeps the shapes. Only outgrowing it remakes them.
 		std::uint64_t shadowBoundChecked = ~0ull, shadowBoundOutgrown = 0;
 	};

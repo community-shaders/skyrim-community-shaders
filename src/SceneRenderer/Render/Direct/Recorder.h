@@ -75,12 +75,20 @@ namespace SceneRenderer::Direct
 	};
 	static_assert(sizeof(IndirectDraw) == 32 && offsetof(IndirectDraw, indexCount) == 4 && offsetof(IndirectDraw, sequence) == 24);  // must match DCLFDrawSequence
 
+	/** @brief An indirect draw signature that names its layout's root signature. */
+	struct LayoutSignature
+	{
+		rhi::PipelineLayoutHandle layout{};
+		rhi::CommandSignaturePtr signature;
+	};
+
 	/** @brief A frame slot's draw buffer as its recordings read it. */
 	struct IndirectBuffer
 	{
 		rhi::CommandSignatureHandle signature{};  // the plain one, for every layout
-		// The instance word signature (D3D12 below Shader Model 6.8), made per bound layout because it names a root signature. Else null.
-		rhi::CommandSignatureHandle (*signatureFor)(rhi::PipelineLayoutHandle a_layout) = nullptr;
+		// The instance word signatures (D3D12 below Shader Model 6.8), one per layout a recording binds. Else empty. Many threads record
+		// at once, so all are made before the first recording.
+		std::span<const LayoutSignature> layoutSignatures;
 		std::uint64_t argumentsOffset = 0;  // the plain signature starts past the instance word
 		rhi::ResourceHandle buffer{};
 		RenderGraph::BufferRef ref;  // the draws' buffer view ref, which the pulled stages read their records through

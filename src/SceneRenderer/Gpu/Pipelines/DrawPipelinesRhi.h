@@ -8,11 +8,14 @@
 #include <rhi.h>
 #include <span>
 #include <string>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "SceneRenderer/Api/DeferredRanges.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/ShapeFields.h"
 
 namespace SceneRenderer
 {
@@ -29,6 +32,7 @@ namespace SceneRenderer
 			std::array<rhi::IndirectPipelineSetHandle, kVariantCount> sets{};
 			std::array<rhi::CommandSignatureHandle, kVariantCount> signatures{};
 			std::uint32_t pipelines = 0;
+			bool operator==(const Class&) const = default;
 		};
 		std::vector<Class> classes;  // in creation order, which is the calls' order within a range
 		// By set index: class << kSetClassShift | index in the class. BuildDraws routes colour draws by it.
@@ -63,6 +67,28 @@ namespace SceneRenderer
 		// While any copy of this state lives, the version's sets are not written. Hold it for as long as the handles are recorded with.
 		std::shared_ptr<const void> version;
 		bool valid = false;
+
+		/**
+		 * @brief What a recording is made with (ShapeFields.h). The handles by set index are compared too: one can appear, or go
+		 * null, without any class changing.
+		 */
+		auto Fields() const
+		{
+			using enum FieldUse;
+			const auto& [layout_, classes_, classOf_, zGroups_, zPipelines_, zAlphaTested_, zMarkPipelines_, plainColour_, colour_, depth_, plainDepth_, deferred_,
+				deferredAlternate_, deferredStencil_, zLayout_, zDrawSignature_, refraction_, refractionFormat_, refractionLayout_, refractionDrawSignature_, version_, valid_] = *this;
+			return std::make_tuple(FieldOf("indirect.valid", valid_), FieldOf<Versioned>("indirect.layout", layout_), FieldOf<Versioned>("indirect.classes", classes_),
+				FieldOf<Versioned>("indirect.classOf", classOf_), FieldOf<Versioned>("indirect.zGroups", zGroups_), FieldOf<Versioned>("indirect.zPipelines", zPipelines_),
+				FieldOf<Versioned>("indirect.zAlphaTested", zAlphaTested_), FieldOf<Versioned>("indirect.zMarkPipelines", zMarkPipelines_),
+				FieldOf<Versioned>("indirect.plainColour", plainColour_), FieldOf<Versioned>("indirect.colour", colour_), FieldOf<Versioned>("indirect.depth", depth_),
+				FieldOf<Versioned>("indirect.plainDepth", plainDepth_), FieldOf<Versioned>("indirect.deferred", deferred_),
+				FieldOf<Versioned>("indirect.deferredAlternate", deferredAlternate_),
+				FieldOf<Versioned>("indirect.deferredStencil", deferredStencil_), FieldOf<Versioned>("indirect.zLayout", zLayout_),
+				FieldOf<Versioned>("indirect.zDrawSignature", zDrawSignature_),
+				// The refraction pipeline is the catalog's own, not part of the set version.
+				FieldOf("indirect.refraction", refraction_), FieldOf("indirect.refractionFormat", refractionFormat_), FieldOf("indirect.refractionLayout", refractionLayout_),
+				FieldOf("indirect.refractionDrawSignature", refractionDrawSignature_), FieldOf<KeyOnly>("indirect.version", version_));
+		}
 	};
 
 	/**
@@ -98,6 +124,16 @@ namespace SceneRenderer
 		rhi::CommandSignatureHandle drawSignature{};
 		std::shared_ptr<const void> version;
 		bool valid = false;
+
+		/** @brief What a recording is made with (ShapeFields.h). The version covers the pipelines the buckets bind. */
+		auto Fields() const
+		{
+			using enum FieldUse;
+			const auto& [layout_, pipelines_, vertexLayouts_, discards_, drawSignature_, version_, valid_] = *this;
+			return std::make_tuple(FieldOf("indirect.valid", valid_), FieldOf("indirect.version", version_), FieldOf("indirect.layout", layout_),
+				FieldOf<Implied>("indirect.pipelines", pipelines_), FieldOf<Implied>("indirect.vertexLayouts", vertexLayouts_),
+				FieldOf<Implied>("indirect.discards", discards_), FieldOf<Implied>("indirect.drawSignature", drawSignature_));
+		}
 	};
 
 	/** @brief Any thread. The shadow set version of a_catalog. Invalid once the format differs from the set's. */
@@ -106,6 +142,14 @@ namespace SceneRenderer
 	/** @brief Render thread. Whether the frame catalog's indirect state is valid, without building it. */
 	bool FrameIndirectStateValid();
 	ShadowIndirectState FrameShadowIndirectState();
+
+	/** @brief The layouts the plain draws bind (IndirectState::zLayout; ShadowIndirectState::layout and refractionLayout), made once at setup. */
+	struct DirectDrawLayouts
+	{
+		rhi::PipelineLayoutHandle main{}, shadow{};
+	};
+	/** @brief Render thread. Invalid handles before the pipelines are set up. */
+	DirectDrawLayouts GetDirectDrawLayouts();
 
 	/**
 	 * @brief A forward view's pipeline for the given targets, or null while it waits or after it failed.
@@ -121,7 +165,10 @@ namespace SceneRenderer
 		rhi::CommandSignatureHandle drawSignature{};
 		// 4 for the instance word signatures past the word (Vulkan, and D3D12 with Shader Model 6.8), else 0.
 		std::uint64_t argumentsOffset = 0;
+		bool operator==(const FamilyPipelines&) const = default;
 	};
+	// The remake key hashes its bytes.
+	static_assert(std::has_unique_object_representations_v<FamilyPipelines>);
 
 	/** @brief a_family's pipelines in a_catalog. False while waiting or after failure. Any thread. */
 	bool CatalogFamilyPipelines(const PipelineCatalog* a_catalog, Api::DrawFamily a_family, FamilyPipelines& a_out);

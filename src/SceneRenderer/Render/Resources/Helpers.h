@@ -39,23 +39,6 @@ namespace SceneRenderer::Draws
 		return std::min(a_limit, std::max(256u, std::bit_ceil(a_needed)));
 	}
 
-	inline bool SameIndirect(const IndirectState& a, const IndirectState& b)
-	{
-		if (a.valid != b.valid || a.layout != b.layout || a.classes.size() != b.classes.size())
-			return false;
-		// Each state class's sets, signatures and pipeline counts. The class map is the commit's.
-		for (std::size_t c = 0; c < a.classes.size(); ++c) {
-			const auto &left = a.classes[c], &right = b.classes[c];
-			if (left.pipelines != right.pipelines)
-				return false;
-			for (std::size_t v = 0; v < left.sets.size(); ++v)
-				if (left.sets[v] != right.sets[v] || left.signatures[v] != right.signatures[v])
-					return false;
-		}
-		return a.zLayout == b.zLayout && a.zDrawSignature == b.zDrawSignature && a.refraction == b.refraction &&
-		       a.refractionFormat == b.refractionFormat;
-	}
-
 	// The dispatch signature every BuildDraws pass records with. One Dispatch argument, read from a latch.
 	inline rhi::CommandSignaturePtr CreateDispatchSignature(rhi::Device a_device, rhi::PipelineLayoutHandle a_layout)
 	{

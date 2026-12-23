@@ -101,16 +101,17 @@ namespace SceneRenderer::Family
 
 		/**
 		 * @brief Render thread. The key's program once built. Null while it builds, and for a key whose states have no ORG form
-		 * (logged once). Never builds and never waits: an unseen key is posted to the program service and listed in the manifest.
-		 * A failed first build of a key is fatal; a failed rebuild (RebuildAll) is logged once per family and the key keeps its
-		 * previous program. The defines follow from the family's shader type, so a_shader is not read.
+		 * (logged once). Never builds and never waits: an unseen key is posted to the program service, and listed in the manifest
+		 * once it is built. A failed build of a key a draw asked for is fatal; a failed rebuild (RebuildAll) is logged once per family
+		 * and the key keeps its previous program. The defines follow from the family's shader type, so a_shader is not read.
 		 * a_building, when given, is set true when null means the program is still building, and false otherwise.
 		 */
 		std::shared_ptr<const RasterProgram> Get(const ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building = nullptr);
 
 		/**
 		 * @brief Render thread, once at CS's setup, before the setup batch is joined. Queues the manifest's keys on the program
-		 * service. The descriptors' defines need only the shader type, so the engine need not have loaded the family's shader.
+		 * service. One that cannot be built is dropped from the manifest and logged. The descriptors' defines need only the shader type, so the
+		 * engine need not have loaded the family's shader.
 		 */
 		void Prebuild();
 

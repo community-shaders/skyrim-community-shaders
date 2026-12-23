@@ -5,6 +5,7 @@
 #include "Utils/Zones.h"
 #include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Extensions/Triggers.h"
+#include "SceneRenderer/Observe/Observation.h"
 #include "SceneRenderer/Render/Epochs/GraphConditions.h"
 #include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
 
@@ -29,8 +30,15 @@ namespace SceneRenderer
 		template <class Frame>
 		std::shared_ptr<const Frame> Kept(const std::shared_ptr<const Frame>& a_old, const std::shared_ptr<const Frame>& a_made, bool& a_changed)
 		{
-			if (a_old && a_made && a_old->SameShape(*a_made))
+			if (a_old && a_made && a_old->SameShape(*a_made)) {
+				if (DCLF::Diagnostics::Observe().parity)
+					if (const char* field = DifferingField(*a_old, *a_made, true)) {
+						static std::uint32_t s_logged = 0;  // the builder's
+						if (s_logged++ < 8)
+							logger::error("[DCLF] a kept shape has another \"{}\" than the one made now, though the fields that imply it are equal <- DIFFER", field);
+					}
 				return a_old;
+			}
 			a_changed = true;
 			// Copy, because live recordings are prepared against the identity of the live shape.
 			return std::make_shared<const Frame>(*a_made);
@@ -251,7 +259,7 @@ namespace SceneRenderer
 		using R = SceneRevisions;
 		auto& rv = revisions;
 		// Wait for a graph build we asked the frame for. Recording now would use the graph it is about to replace.
-		if (producer.buildWanted && producer.inputs.buildGeneration < producer.buildWanted) {
+		if (producer.buildWantedAfter && !AnyNewerBuild(producer.inputs.dclfBuilds, *producer.buildWantedAfter)) {
 			++rv.buildWaits;
 			return;
 		}
@@ -269,11 +277,11 @@ namespace SceneRenderer
 						stale->builds.attached, stale->builds.staged, rv.staleBuildWaitsTotal);
 				return;
 			}
-		producer.buildWanted = 0;
+		producer.buildWantedAfter.reset();
 		auto draft = rv.assembler.Begin();
 		// Keep the versions fragment while nothing changed, so every recording stays valid.
 		// A graph build or new frame versions get a new fragment, which forces every epoch to record again.
-		const std::uint64_t builds = producer.inputs.buildGeneration;
+		const SegmentBuilds& builds = producer.inputs.dclfBuilds;
 		const std::uint64_t frameVersions = producer.inputs.frameVersionsSerial;
 		const auto& seal = rv.sealed;
 		if (rv.versionsFragmentSet != seal.named || rv.graphBuilds != builds || rv.frameVersions != frameVersions) {

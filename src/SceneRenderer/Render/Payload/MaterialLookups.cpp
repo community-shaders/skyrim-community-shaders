@@ -170,7 +170,7 @@ namespace SceneRenderer::Draws
 			std::set_union(states.casters.begin(), states.casters.end(), states.volumetric.begin(), states.volumetric.end(), std::back_inserter(modeStates[m]));
 		}
 		// A resolution that found every pipeline for the same inputs would find the same ones again, so it is skipped.
-		// A found pipeline stays in the set until the set is recreated.
+		// A found pipeline stays in the set until the set is recreated. A failed one may be built in any later catalog.
 		auto& resolvedFor = a_state.shadowResolvedScratch;
 		resolvedFor.clear();
 		resolvedFor.push_back(a_lookups.instance);
@@ -188,12 +188,12 @@ namespace SceneRenderer::Draws
 			for (const std::uint32_t state : modeStates[m])
 				resolvedFor.push_back(state);
 		}
-		if (resolvedFor == a_state.shadowPipelinesResolvedFor) {
+		if (resolvedFor == a_state.shadowPipelinesResolvedFor && (!a_state.shadowFailedAtRevision || a_state.shadowFailedAtRevision == a_catalog->revision)) {
 			++a_state.shadowSkipped;
 			return;
 		}
 		++a_state.shadowResolved;
-		bool resolved = true;
+		bool resolved = true, failed = false;
 		auto& pipelines = DrawPipelines::Get();
 		// Merged view pipelines use the canonical depth-only technique and no layout, so slots of one output share a bucket.
 		for (std::uint32_t m = 0; m < kShadowModeCount; ++m) {
@@ -225,8 +225,9 @@ namespace SceneRenderer::Draws
 						pipelines.RequestShadow(viewKey, key, occlusion);
 					const auto* built = inSet ? a_catalog->FindShadow(viewKey) : nullptr;
 					const std::uint32_t index = built ? built->setIndex : Lookups::kNone;
-					// A pending pipeline is looked up again next pass. A failed key is final until the inputs change.
+					// A pending pipeline is looked up again next pass. A failed key is final for its catalog.
 					resolved &= !inSet || (built && (built->setIndex != PipelineCatalog::kNone || built->failed));
+					failed |= built && built->failed;
 					auto [it, inserted] = a_lookups.shadowPipelines.try_emplace(viewKey, index);
 					if (inserted || it->second != index) {
 						++a_lookups.shadowGeneration;
@@ -251,6 +252,7 @@ namespace SceneRenderer::Draws
 			}
 		}
 		// Only remember a full resolution. Swapped so the scratch keeps its buffer.
+		a_state.shadowFailedAtRevision = failed ? a_catalog->revision : 0;
 		if (resolved)
 			std::swap(a_state.shadowPipelinesResolvedFor, resolvedFor);
 		else

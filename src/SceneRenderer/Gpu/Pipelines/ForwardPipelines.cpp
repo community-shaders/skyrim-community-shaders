@@ -101,6 +101,7 @@ namespace SceneRenderer
 		requested = false;
 		failed = programFailed;
 		format = DXGI_FORMAT_UNKNOWN;
+		++generation;
 	}
 
 	void DrawPipelines::Impl::TryRequestRefraction()
@@ -113,9 +114,12 @@ namespace SceneRenderer
 		if (!input || !input->refractionUtility || input->refractionFormat == DXGI_FORMAT_UNKNOWN || input->targets.depth == DXGI_FORMAT_UNKNOWN || !input->frontCCW ||
 			!shadowLayout)
 			return;
-		bool programFailed = false;
+		ProgramFailure programFailed;
 		const auto program = ShaderPrograms::Get().FindShadow(kRefractionTechnique, *input->refractionUtility, true, nullptr, nullptr, &programFailed);
-		if (programFailed) {
+		if (programFailed.failed) {
+			if (precompile.refractionStartupOnly)
+				return ForgetStartupRefraction(ProgramFailureReason(programFailed));
+			RequireCompiled(programFailed);
 			r.failed = r.programFailed = true;
 			r.counters.failed.fetch_add(1, std::memory_order_relaxed);
 			lane.dirty = true;
@@ -141,7 +145,7 @@ namespace SceneRenderer
 		r.format = format;
 		// A built pipeline is listed in the pipeline manifest for the next startup, and a failed one is dropped from it.
 		RequestBuild([build, program] { return build(*program); },
-			[completions = completions, generation = lane.generation, format, live = std::move(live), manifestIdentity = std::move(manifestIdentity)](Artifact a_artifact) {
+			[completions = completions, generation = r.generation, format, live = std::move(live), manifestIdentity = std::move(manifestIdentity)](Artifact a_artifact) {
 				if (a_artifact)
 					PipelineManifest::Get().Record(std::string(kRefractionPipelineTag), manifestIdentity, {});
 				else
@@ -166,19 +170,23 @@ namespace SceneRenderer
 		const auto view = Extensions::ForwardKeyView(a_key.flags);
 		const bool cullBack = view != Api::kNoViewSet && Extensions::ViewEntryOf(view).keys.cullBackFaces;
 		const auto* input = lane.input.get();
+		auto* const source = familyKey ? lane.drawFamilySource[d] : input ? input->lighting : nullptr;
 		const ForwardTargets* keyTargets = input && view != Api::kNoViewSet ? &input->viewTargets[view.index] : nullptr;
 		if (!input || !keyTargets || keyTargets->colour == DXGI_FORMAT_UNKNOWN || keyTargets->depth == DXGI_FORMAT_UNKNOWN || !input->frontCCW ||
-			!(familyKey ? input->drawFamilySource[d] : input->lighting) || !zLayout) {
+			!source || !zLayout) {
 			f.blocked.push_back(a_key);
 			return;
 		}
-		bool programFailed = false;
+		ProgramFailure programFailed;
 		const std::uint32_t pixelView = Extensions::ViewEntryOf(view).pixelDefine.empty() ? 0u : view.index + 1u;
 		const ProgramDescriptors descriptors{ a_key.vertexDescriptor, a_key.pixelDescriptor, a_key.runtimeVertex, a_key.runtimePixel, 0, pixelView };
-		const auto program = familyKey ? ShaderPrograms::Get().FindDrawFamilyForward(family, *input->drawFamilySource[d], &programFailed) :
-		                                 ShaderPrograms::Get().FindForward(descriptors, *input->lighting, &programFailed);
+		const auto program = familyKey ? ShaderPrograms::Get().FindDrawFamilyForward(family, *source, &programFailed) :
+		                                 ShaderPrograms::Get().FindForward(descriptors, *source, &programFailed);
 		auto manifestIdentity = ForwardManifestIdentity(a_key, *keyTargets, *input->frontCCW);
-		if (programFailed) {
+		if (programFailed.failed) {
+			if (StartupOnly(a_key))
+				return ForgetStartupKey(a_key, ProgramFailureReason(programFailed));
+			RequireCompiled(programFailed);
 			// Its objects are left out of the views that draw with it.
 			PipelineManifest::Get().Forget(std::string(kForwardPipelineTag), manifestIdentity);
 			f.FailForGood(a_key);
@@ -198,7 +206,7 @@ namespace SceneRenderer
 		const auto build = [device = device, zLayout = zLayout->GetHandle(), forwardTargets, cull, frontCCW = *input->frontCCW](const ShaderPrograms::ForwardProgram& a_program) {
 			return BuildForward(device, zLayout, &a_program, forwardTargets, cull, frontCCW);
 		};
-		const RE::BSShader* shader = familyKey ? input->drawFamilySource[d] : input->lighting;
+		const RE::BSShader* shader = source;
 		auto live = MakeLive(id, ShaderPrograms::SourcePathOf(*shader), *program,
 			[family, familyKey, shader, descriptors](ShaderPrograms::Rebuilt<ShaderPrograms::ForwardProgram> a_done) {
 				if (familyKey)

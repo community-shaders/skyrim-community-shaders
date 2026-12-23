@@ -198,6 +198,8 @@ namespace SceneRenderer
 	{
 		ankerl::unordered_dense::set<ShadowPipelineKey, ShadowPipelineKeyHash> shadowRequested;
 		std::vector<std::uint64_t> shadowPipelinesResolvedFor;
+		// The catalog of that resolution when it held a failed key, else 0. A later catalog may hold the key built, after a shader reload.
+		std::uint64_t shadowFailedAtRevision = 0;
 		// A slot whose witness stands would resolve to what it holds, since a key changes only with a new binding version and a catalog is immutable.
 		const void* pipelineCatalog = nullptr;
 		std::uint64_t pipelineCatalogRevision = 0;

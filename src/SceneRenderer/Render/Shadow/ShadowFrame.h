@@ -108,7 +108,6 @@ namespace SceneRenderer::Draws
 		// View blocks, zeroed counts, and the commit's SharedData and FeatureData.
 		std::array<LatchedList, 3> latched;
 		static constexpr std::size_t kCommitList = 2;
-		// Not compared, because the latch implies it.
 		ShadowLatchLayout latchLayout;
 		// Each view's buckets and its key slots' buckets, and the key slots' vertex layouts and techniques. Both are part of the shape:
 		// a new key slot can resolve to a pipeline the buckets already bind (a caster with another vertex layout drawn by the same
@@ -121,6 +120,15 @@ namespace SceneRenderer::Draws
 		// and target load and store. The first variant has all of them and the latch is written against it.
 		std::uint64_t activeViews = ~0ull;
 
+		/** @brief The shape's field list (ShapeFields.h). A member added above must be added here. */
+		auto Fields() const
+		{
+			using enum FieldUse;
+			const auto& [resourceHeap_, samplerHeap_, indirect_, views_, latch_, latched_, latchLayout_, rows_, slotLayouts_, activeViews_] = *this;
+			return std::make_tuple(FieldOf("latch", latch_), FieldOf("activeViews", activeViews_), FieldOf("resourceHeap", resourceHeap_), FieldOf("samplerHeap", samplerHeap_),
+				FieldOf("indirect", indirect_), FieldOf("latched", latched_), FieldOf("views", views_), FieldOf<Contents>("rows", rows_),
+				FieldOf<Contents>("slotLayouts", slotLayouts_), FieldOf<Implied>("latchLayout", latchLayout_));
+		}
 		/** @brief Whether a recording and latch tables made for o serve this frame (ShadowShape.cpp). */
 		bool SameShape(const ShadowFrame& o) const;
 	};

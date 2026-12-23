@@ -16,6 +16,7 @@
 #include "SceneRenderer/Extensions/Views.h"
 #include "Globals.h"
 #include "RenderGraph/Async/Lanes.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/PipelineCache.h"
 #include "SceneRenderer/Runtime/SceneScheduler.h"
 #include "Utils/SharedShaderStore.h"
@@ -399,8 +400,9 @@ namespace SceneRenderer
 		// The draw families' engine shaders, as their frame decisions post them (SetFamilyInputs).
 		for (std::size_t f = 0; f < kDrawFamilyLanes; ++f) {
 			const auto& family = Extensions::DrawFamilies()[f];
-			if (!input.drawFamilySource[f] && family.taken && family.contribution.frame.programSource)
-				input.drawFamilySource[f] = static_cast<RE::BSShader*>(const_cast<void*>(family.contribution.frame.programSource()));
+			auto& source = impl->drawFamilySource[f];
+			if (!source.load(std::memory_order_relaxed) && family.taken && family.contribution.frame.programSource)
+				source.store(static_cast<RE::BSShader*>(const_cast<void*>(family.contribution.frame.programSource())), std::memory_order_release);
 		}
 		if (!input.states)
 			input.states = std::make_shared<const decltype(impl->engineStates)>(impl->engineStates);
@@ -445,7 +447,7 @@ namespace SceneRenderer
 					}
 					const auto view = Extensions::ForwardKeyView(key.flags);
 					const auto family = PrecompileForwardFamilyOf(key.flags);
-					const bool sourced = family == Api::DrawFamily::Count ? input.lighting != nullptr : input.drawFamilySource[static_cast<std::size_t>(family)] != nullptr;
+					const bool sourced = family == Api::DrawFamily::Count ? input.lighting != nullptr : impl->drawFamilySource[static_cast<std::size_t>(family)].load(std::memory_order_relaxed) != nullptr;
 					if (view == Api::kNoViewSet || !sourced || !input.frontCCW || frontCCW != *input.frontCCW) {
 						++job->otherTargets;
 						continue;
@@ -495,7 +497,7 @@ namespace SceneRenderer
 						++f;
 					TargetFormats lineTargets{};
 					bool frontCCW = false;
-					if (f == kDrawFamilyLanes || !input.drawFamilySource[f]) {
+					if (f == kDrawFamilyLanes || !impl->drawFamilySource[f].load(std::memory_order_relaxed)) {
 						++job->otherTargets;  // a family this session does not draw
 						continue;
 					}
@@ -572,6 +574,25 @@ namespace SceneRenderer
 		WakePipelineLane();
 	}
 
+	std::uint64_t PipelineKeyLayout()
+	{
+		using namespace PipelinePrecompileDetail;
+		// Raise it when words keep their count but change meaning in a way none of the constants below shows, such as a vertex layout's
+		// or a descriptor's bits.
+		constexpr std::uint64_t kRevision = 1;
+		constexpr std::uint64_t kMeaning[]{ kRevision, sizeof(PipelineKey), sizeof(ShadowPipelineKey), sizeof(ForwardPipelineKey), kMainManifestKeyWords,
+			kMainManifestIdentityWords, kManifestAttachmentWords, kManifestStateWords, kShadowManifestIdentityWords, kForwardIdentityWords, kDrawFamilyIdentityWords,
+			kRefractionIdentityWords, kLastBlendFactor, kLastBlendOp, kLastCullMode, kRasterTwoSided, kRasterDecalGroupShift, kRasterDecalNudge, kRasterDepthBiasShift,
+			kRasterBlendModeShift, kRasterAlphaToCoverage, kRasterWriteModeShift, kRasterBlendExtra, kRasterEffect, kRasterWater, kRasterParticleShader,
+			kRasterSourceAlphaBlend, kRasterHairNormalFlow, kRasterLightingSpareShift, kRasterTerrainGroupShift, kRasterForward, kRasterForwardDepthTest,
+			kRasterForwardDepthWrite, kRasterRefraction, kRasterRefractionFalloff, kRasterRefractionClamp, ForwardPipelineKey::kForwardTwoSided,
+			ForwardPipelineKey::kForwardTreeLod };
+		std::uint64_t hash = 14695981039346656037ull;
+		for (const std::uint64_t value : kMeaning)
+			hash = (hash ^ value) * 1099511628211ull;
+		return hash;
+	}
+
 	std::optional<std::uint32_t> DrawPipelines::Impl::ManifestStateBits(const PipelineWords& a_identity)
 	{
 		if (a_identity.size() != kMainManifestIdentityWords)
@@ -629,6 +650,9 @@ namespace SceneRenderer
 		p.otherTargets = job->otherTargets;
 		p.startedAt = job->started;
 		p.pumpBusyAtStart = BuildPumpBusyNanoseconds();
+		// The draw families' shaders were set before the job was posted.
+		if (TakeDrawFamilySources())
+			l.forward.RetryBlocked([&](const auto& a_key) { TryRequestForward(a_key); });
 		// The render thread reads each recorded state's live one at its first deferred pass, to check the recorded one against.
 		for (const auto& [bits, state] : job->states)
 			if (p.recordedStates.try_emplace(bits, state).second && l.statesAsked.insert(bits).second)
@@ -683,6 +707,7 @@ namespace SceneRenderer
 					continue;
 				}
 				p.forward.insert(key);
+				p.startupOnlyForward.insert(key);
 				TryRequestForward(key);
 			}
 			// The draw families are requested by TryRequestFamilies, later in this pass.
@@ -694,7 +719,7 @@ namespace SceneRenderer
 					continue;
 				}
 				l.families[d].asked = true;
-				p.families[d] = true;
+				p.families[d] = p.familyStartupOnly[d] = true;
 			}
 		}
 		// The refraction pipeline is requested by TryRequestRefraction, later in this pass, once its inputs are in.
@@ -703,7 +728,7 @@ namespace SceneRenderer
 				p.deferred.fetch_add(1, std::memory_order_relaxed);
 			} else {
 				l.refraction.asked = true;
-				p.refraction = true;
+				p.refraction = p.refractionStartupOnly = true;
 			}
 		}
 		if (!shadowReady) {
@@ -715,6 +740,7 @@ namespace SceneRenderer
 					continue;
 				}
 				p.shadow.insert(key);
+				p.startupOnlyShadow.insert(key);
 				if (const auto expanded = job->expandedShadow.find(key); expanded != job->expandedShadow.end())
 					p.expandedShadow.insert_or_assign(key, std::move(expanded->second));
 				TryRequestShadow(key);
@@ -728,16 +754,6 @@ namespace SceneRenderer
 		if (!p.active)
 			return;
 		auto& l = lane;
-		// An expanded key that failed is listed as unbuildable, so the expander does not offer it again. Any other failure is logged.
-		const auto listUnbuildable = [&](auto& a_expanded, const auto& a_key) {
-			const auto found = a_expanded.find(a_key);
-			if (found == a_expanded.end())
-				return false;
-			PipelineManifest::Unbuildable().Record(found->second.tag, found->second.identity, {});
-			a_expanded.erase(found);
-			++p.expandedFailed;
-			return true;
-		};
 		const auto settle = [&](auto& a_family, auto& a_keys, auto&& a_built, auto&& a_failed) {
 			using Keys = std::remove_cvref_t<decltype(a_keys)>;
 			using Key = typename Keys::key_type;
@@ -755,7 +771,7 @@ namespace SceneRenderer
 						continue;
 					p.deferred.fetch_add(1, std::memory_order_relaxed);
 				} else if (found->second.failed) {
-					// The failed build or program already dropped its manifest line.
+					// Play needs it too, so it stays failed (ForgetStartupKey counts the others). Its manifest line is dropped already.
 					p.failed.fetch_add(1, std::memory_order_relaxed);
 					a_failed(key);
 				} else if (a_built(found->second)) {
@@ -768,14 +784,12 @@ namespace SceneRenderer
 			for (const auto& key : settled)
 				a_keys.erase(key);
 		};
-		settle(l, p.main, [](const Entry& a_entry) { return a_entry.index != kNotReady; }, [&](const PipelineKey& a_key) {
-			if (!listUnbuildable(p.expandedMain, a_key))
-				logger::warn("[DCLF] pipeline precompile: {} failed; dropped from the pipeline manifest", DescribeKey(a_key));
+		settle(l, p.main, [](const Entry& a_entry) { return a_entry.index != kNotReady; }, [](const PipelineKey& a_key) {
+			logger::warn("[DCLF] pipeline precompile: {} failed; dropped from the pipeline manifest", DescribeKey(a_key));
 		});
-		settle(l.shadow, p.shadow, [](const Entry& a_entry) { return a_entry.index != kNotReady; }, [&](const ShadowPipelineKey& a_key) {
-			if (!listUnbuildable(p.expandedShadow, a_key))
-				logger::warn("[DCLF] pipeline precompile: shadow technique {:08X}, raster {:X}, vertex layout {:016X}, view state {} failed; dropped from the pipeline manifest",
-					a_key.technique, a_key.rasterFlags, a_key.vertexLayout, a_key.viewState);
+		settle(l.shadow, p.shadow, [](const Entry& a_entry) { return a_entry.index != kNotReady; }, [](const ShadowPipelineKey& a_key) {
+			logger::warn("[DCLF] pipeline precompile: shadow technique {:08X}, raster {:X}, vertex layout {:016X}, view state {} failed; dropped from the pipeline manifest",
+				a_key.technique, a_key.rasterFlags, a_key.vertexLayout, a_key.viewState);
 		});
 		settle(l.forward, p.forward, [](const ForwardEntry& a_entry) { return a_entry.built != nullptr; }, [](const ForwardPipelineKey& a_key) {
 			logger::warn("[DCLF] pipeline precompile: forward VS {:08X} PS {:08X} flags {:X} failed; dropped from the pipeline manifest", a_key.vertexDescriptor,
@@ -797,7 +811,7 @@ namespace SceneRenderer
 				// Not requested yet: its program is on its way when every input is in, else it waits for an input only play gives.
 				const std::uint32_t bits = std::uint32_t(Extensions::DrawFamilies()[d].contribution.program.writeMode) << kRasterWriteModeShift;
 				const bool stateKnown = input && input->states && (input->states->contains(bits) || p.recordedStates.contains(bits));
-				if (input && input->drawFamilySource[d] && input->frontCCW && stateKnown && zLayout && FamilySignature(static_cast<Api::DrawFamily>(d)))
+				if (input && l.drawFamilySource[d] && input->frontCCW && stateKnown && zLayout && FamilySignature(static_cast<Api::DrawFamily>(d)))
 					continue;
 				p.deferred.fetch_add(1, std::memory_order_relaxed);
 			}
@@ -928,8 +942,11 @@ namespace SceneRenderer
 				}
 				if (found->second.failed)
 					--l.failedEntries;
-				// Its set index stays in the published sets, unused from the next catalog on.
+				// Set versions already published keep the old pipeline until their holders retire.
+				const std::uint32_t index = found->second.slot;
 				l.entries.erase(found);
+				if (index != kNotReady)
+					ReleaseIndex(index);
 			}
 			// Built in play from here on, so it logs as on demand.
 			if (p.main.erase(key))
@@ -948,58 +965,181 @@ namespace SceneRenderer
 		return on;
 	}
 
+	bool DrawPipelines::Impl::StartupOnly(const PipelineKey& a_key) const
+	{
+		return !lane.used.contains(a_key) && !lane.warming.contains(a_key);
+	}
+
+	bool DrawPipelines::Impl::StartupOnly(const ShadowPipelineKey& a_key) const { return precompile.startupOnlyShadow.contains(a_key); }
+
+	bool DrawPipelines::Impl::StartupOnly(const ForwardPipelineKey& a_key) const { return precompile.startupOnlyForward.contains(a_key); }
+
+	std::string_view DrawPipelines::Impl::ProgramFailureReason(const ProgramFailure& a_failure)
+	{
+		return a_failure.compile.empty() ? "a source of its program is missing" : "its program does not compile (the compiler's messages are logged above)";
+	}
+
+	void DrawPipelines::Impl::RequireCompiled(const ProgramFailure& a_failure)
+	{
+		if (!a_failure.compile.empty())
+			::RenderGraph::Fatal("DCLF shaders", a_failure.compile);
+	}
+
+	void DrawPipelines::Impl::ForgetStartupKey(const PipelineKey& a_key, std::string_view a_why)
+	{
+		// The caller's key may be one of those erased here.
+		const PipelineKey key = a_key;
+		auto& p = precompile;
+		auto& l = lane;
+		l.entries.erase(key);
+		l.asked.erase(key);
+		p.backgroundMain.erase(key);
+		p.recordedUse.erase(key);
+		if (p.main.erase(key))
+			p.failed.fetch_add(1, std::memory_order_relaxed);
+		if (const auto line = p.expandedMain.find(key); line != p.expandedMain.end()) {
+			PipelineManifest::Unbuildable().Record(line->second.tag, line->second.identity, {});
+			p.expandedMain.erase(line);
+			++p.expandedFailed;
+			return;
+		}
+		if (l.input && l.input->frontCCW) {
+			const auto family = KeyFamily(key.rasterFlags);
+			if (family != Api::ProgramFamily::Count && Extensions::FamilyRules(key.rasterFlags).deferredRanges)
+				PipelineManifest::Get().Forget(DeferredManifestTag(key), DeferredManifestIdentity(key, *l.input->frontCCW));
+			else
+				PipelineManifest::Get().Forget(MainManifestTag(key), MainManifestIdentity(key, l.input->targets, *l.input->frontCCW));
+		}
+		logger::warn("[DCLF] pipeline precompile: {} failed: {}; dropped from the pipeline manifest, built again if the scene asks for it", DescribeKey(key), a_why);
+	}
+
+	void DrawPipelines::Impl::ForgetStartupKey(const ShadowPipelineKey& a_key, std::string_view a_why)
+	{
+		const ShadowPipelineKey key = a_key;
+		auto& p = precompile;
+		auto& s = lane.shadow;
+		s.entries.erase(key);
+		s.asked.erase(key);
+		p.backgroundShadow.erase(key);
+		p.startupOnlyShadow.erase(key);
+		if (p.shadow.erase(key))
+			p.failed.fetch_add(1, std::memory_order_relaxed);
+		if (const auto line = p.expandedShadow.find(key); line != p.expandedShadow.end()) {
+			PipelineManifest::Unbuildable().Record(line->second.tag, line->second.identity, {});
+			p.expandedShadow.erase(line);
+			++p.expandedFailed;
+			return;
+		}
+		// Its request found the view state among these.
+		if (const auto* input = lane.input.get(); input && input->shadowStates && key.viewState && key.viewState <= input->shadowStates->size())
+			PipelineManifest::Get().Forget(std::string(kShadowPipelineTag), ShadowManifestIdentity(key, input->shadowFormat, (*input->shadowStates)[key.viewState - 1]));
+		logger::warn("[DCLF] pipeline precompile: shadow technique {:08X}, raster {:X}, vertex layout {:016X}, view state {} failed: {}; dropped from the pipeline manifest, "
+					 "built again if a view asks for it",
+			key.technique, key.rasterFlags, key.vertexLayout, key.viewState, a_why);
+	}
+
+	void DrawPipelines::Impl::ForgetStartupKey(const ForwardPipelineKey& a_key, std::string_view a_why)
+	{
+		const ForwardPipelineKey key = a_key;
+		auto& p = precompile;
+		auto& f = lane.forward;
+		f.entries.erase(key);
+		f.asked.erase(key);
+		p.startupOnlyForward.erase(key);
+		if (p.forward.erase(key))
+			p.failed.fetch_add(1, std::memory_order_relaxed);
+		const auto view = Extensions::ForwardKeyView(key.flags);
+		if (const auto* input = lane.input.get(); input && input->frontCCW && view != Api::kNoViewSet)
+			PipelineManifest::Get().Forget(std::string(kForwardPipelineTag), ForwardManifestIdentity(key, input->viewTargets[view.index], *input->frontCCW));
+		logger::warn("[DCLF] pipeline precompile: forward VS {:08X} PS {:08X} flags {:X} failed: {}; dropped from the pipeline manifest, built again if a view asks for it",
+			key.vertexDescriptor, key.pixelDescriptor, key.flags, a_why);
+	}
+
+	void DrawPipelines::Impl::ForgetStartupFamily(std::size_t a_family, std::string_view a_why)
+	{
+		auto& p = precompile;
+		auto& t = lane.families[a_family];
+		t.asked = t.requested = t.failed = t.programFailed = false;
+		p.familyStartupOnly[a_family] = false;
+		p.familyRecordedBits[a_family] = ~0u;
+		if (std::exchange(p.families[a_family], false))
+			p.failed.fetch_add(1, std::memory_order_relaxed);
+		if (lane.input && lane.input->frontCCW)
+			PipelineManifest::Get().Forget(DrawFamilyManifestTag(static_cast<Api::DrawFamily>(a_family)), DrawFamilyManifestIdentity(lane.input->targets, *lane.input->frontCCW));
+		logger::warn("[DCLF] pipeline precompile: {} pipelines failed: {}; dropped from the pipeline manifest, built again if the scene asks for them",
+			Extensions::DrawFamilies()[a_family].label, a_why);
+	}
+
+	void DrawPipelines::Impl::ForgetStartupRefraction(std::string_view a_why)
+	{
+		auto& p = precompile;
+		auto& r = lane.refraction;
+		r.asked = r.requested = r.failed = r.programFailed = false;
+		p.refractionStartupOnly = false;
+		if (std::exchange(p.refraction, false))
+			p.failed.fetch_add(1, std::memory_order_relaxed);
+		if (const auto* input = lane.input.get(); input && input->frontCCW)
+			PipelineManifest::Get().Forget(std::string(kRefractionPipelineTag),
+				RefractionManifestIdentity(input->refractionFormat, input->targets.depth, input->refractionWriteMask, *input->frontCCW));
+		logger::warn("[DCLF] pipeline precompile: the refraction pipeline failed: {}; dropped from the pipeline manifest, built again if the scene asks for it", a_why);
+	}
+
+	namespace
+	{
+		/**
+		 * @brief Moves the line of an expanded key play asked for to where it is recorded from: the manifest if the key is built, a_waiting
+		 * if it is being built. A key not requested yet is recorded by its own build, as any key of play's.
+		 */
+		template <class Family, class Lines, class Key>
+		void PromoteLine(const Family& a_family, Lines& a_expanded, Lines& a_waiting, const Key& a_key)
+		{
+			const auto found = a_expanded.find(a_key);
+			if (found == a_expanded.end())
+				return;
+			auto line = std::move(found->second);
+			a_expanded.erase(found);
+			const auto entry = a_family.entries.find(a_key);
+			if (entry == a_family.entries.end() || entry->second.failed)
+				return;
+			if (entry->second.slot != DrawPipelines::kNotReady)
+				PipelineManifest::Get().Record(line.tag, line.identity, line.inputs);
+			else
+				a_waiting.insert_or_assign(a_key, std::move(line));
+		}
+	}
+
 	void DrawPipelines::Impl::PromoteExpanded(const PipelineKey& a_key)
 	{
-		auto& expanded = precompile.expandedMain;
-		const auto found = expanded.find(a_key);
-		if (found == expanded.end())
-			return;
-		const auto line = std::move(found->second);
-		expanded.erase(found);
-		// A failed build stays out. One still building is listed now, and dropped again if it fails.
-		if (const auto entry = lane.entries.find(a_key); entry != lane.entries.end() && entry->second.failed)
-			return;
-		PipelineManifest::Get().Record(line.tag, line.identity, line.inputs);
+		PromoteLine(lane, precompile.expandedMain, precompile.listWhenBuiltMain, a_key);
 	}
 
 	void DrawPipelines::Impl::PromoteExpandedShadow(const ShadowPipelineKey& a_key)
 	{
-		auto& expanded = precompile.expandedShadow;
-		const auto found = expanded.find(a_key);
-		if (found == expanded.end())
-			return;
-		const auto line = std::move(found->second);
-		expanded.erase(found);
-		if (const auto entry = lane.shadow.entries.find(a_key); entry != lane.shadow.entries.end() && entry->second.failed)
-			return;
-		PipelineManifest::Get().Record(line.tag, line.identity, {});
+		PromoteLine(lane.shadow, precompile.expandedShadow, precompile.listWhenBuiltShadow, a_key);
 	}
 
 	void DrawPipelines::Impl::PromoteBackground(const PipelineKey& a_key)
 	{
 		auto& p = precompile;
-		if (!p.main.contains(a_key))
+		// A key not requested yet (its program, or an input, is on its way) has no handle, and its build then queues with play's.
+		if (!p.main.contains(a_key) || !p.playAskedMain.insert(a_key).second)
 			return;
+		++p.promoted;
 		if (const auto found = p.backgroundMain.find(a_key); found != p.backgroundMain.end()) {
 			found->second->Promote();
 			p.backgroundMain.erase(found);
-			++p.promoted;
-		} else if (p.playAskedMain.insert(a_key).second) {
-			++p.promoted;  // not requested yet (its program, or an input, is on its way)
 		}
 	}
 
 	void DrawPipelines::Impl::PromoteBackgroundShadow(const ShadowPipelineKey& a_key)
 	{
 		auto& p = precompile;
-		if (!p.shadow.contains(a_key))
+		if (!p.shadow.contains(a_key) || !p.playAskedShadow.insert(a_key).second)
 			return;
+		++p.promoted;
 		if (const auto found = p.backgroundShadow.find(a_key); found != p.backgroundShadow.end()) {
 			found->second->Promote();
 			p.backgroundShadow.erase(found);
-			++p.promoted;
-		} else if (p.playAskedShadow.insert(a_key).second) {
-			++p.promoted;
 		}
 	}
 }

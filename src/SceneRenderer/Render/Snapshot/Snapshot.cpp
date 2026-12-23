@@ -595,7 +595,7 @@ namespace SceneRenderer
 					b.sealedSequence = rv.assembler.LatestSequence();
 					b.sealedAt = std::chrono::steady_clock::now();
 					const auto& sealed = producer.inputs;
-					b.sealedInputs = { sealed.generation, sealed.buildGeneration, sealed.mainGeneration, sealed.epochBuilds, sealed.build };
+					b.sealedInputs = { sealed.generation, sealed.mainGeneration, sealed.epochBuilds, sealed.build };
 					// Rebuild the draws when the sealed set names other versions than they embed. A snapshot must never pair draws
 					// and a revision of different versions.
 					const auto& versions = rv.revisionVersions;
@@ -683,7 +683,7 @@ namespace SceneRenderer
 		snapshot->revision = std::move(a_revision);
 		// With a revision, what it was sealed from: the frame attaches the builds named here, and its recordings are of those.
 		const SnapshotBuilder::SealedInputs of = snapshot->revision ? b.sealedInputs :
-		                                                              SnapshotBuilder::SealedInputs{ inputs.generation, inputs.buildGeneration, inputs.mainGeneration, inputs.epochBuilds, inputs.build };
+		                                                              SnapshotBuilder::SealedInputs{ inputs.generation, inputs.mainGeneration, inputs.epochBuilds, inputs.build };
 		snapshot->inputsGeneration = of.generation;
 		// Complete means both main payloads exist for the current main resources. Without that, frames make no claims.
 		bool complete = b.draws != nullptr && inputs.main != nullptr;
@@ -707,7 +707,6 @@ namespace SceneRenderer
 					snapshot->serial, b.draws != nullptr, inputs.main != nullptr, snapshot->revision != nullptr, payloadState(kAsyncZPrepass), payloadState(kAsyncColour));
 			}
 		}
-		snapshot->buildGeneration = of.buildGeneration;
 		snapshot->epochBuilds = of.epochBuilds;
 		snapshot->build = of.build;
 		snapshot->mainGeneration = of.mainGeneration;

@@ -85,7 +85,7 @@ namespace SceneRenderer
 			// Both main payloads were built for the main resources. Without them its frames have no claims.
 			bool drawsComplete = false;
 			// Its toggles are its publication's, which become the frame's once installed, so they are never stale.
-			std::uint64_t buildGeneration = 0, mainGeneration = 0;
+			std::uint64_t mainGeneration = 0;
 			// The build each segment's recordings are of: its attached or its staged one when the inputs were posted.
 			std::array<std::uint64_t, static_cast<std::size_t>(RenderGraphRuntime::Segment::Count)> epochBuilds{};
 			// What its graphs are built from. It becomes the attached build state when the snapshot is adopted.
@@ -226,7 +226,7 @@ namespace SceneRenderer
 			/** @brief What a posted snapshot says of the RevisionInputs its revision was sealed from. */
 			struct SealedInputs
 			{
-				std::uint64_t generation = 0, buildGeneration = 0, mainGeneration = 0;
+				std::uint64_t generation = 0, mainGeneration = 0;
 				std::array<std::uint64_t, static_cast<std::size_t>(RenderGraphRuntime::Segment::Count)> epochBuilds{};
 				std::shared_ptr<const Draws::BuildState> build;
 			} sealedInputs;

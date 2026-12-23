@@ -726,7 +726,7 @@ namespace SceneRenderer
 		};
 		struct RefractionDone
 		{
-			std::uint32_t generation = 0;
+			std::uint32_t generation = 0;  // Refraction::generation at its request
 			DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;  // the refraction normals format it was built for
 			Artifact artifact;
 			std::shared_ptr<const Live> live;
@@ -901,7 +901,6 @@ namespace SceneRenderer
 			RE::BSShader* utility = nullptr;
 			DXGI_FORMAT shadowFormat = DXGI_FORMAT_UNKNOWN;
 			std::shared_ptr<const std::vector<ShadowRasterState>> shadowStates;
-			std::array<RE::BSShader*, kDrawFamilyLanes> drawFamilySource{};
 			std::array<ForwardTargets, Extensions::kViewSets> viewTargets{};
 			// Every deferred state asked for, valid or not, and each range's target formats.
 			std::shared_ptr<const ankerl::unordered_dense::map<std::uint64_t, DeferredEngineState>> deferredStates;
@@ -912,8 +911,8 @@ namespace SceneRenderer
 		};
 		::RenderGraph::Frame::LatestSlot<FrameInput, ::RenderGraph::Frame::WholeValue> inputSlot;
 		FrameInput renderInput;
-		// Native's game half sets the families' shaders (SetFamilyInputs) while the render side posts: both hold it, briefly.
-		std::mutex renderInputLock;
+		// The draw families' engine shaders. Any thread sets one (SetFamilyInputs), and the lane takes each when it changes.
+		std::array<std::atomic<RE::BSShader*>, kDrawFamilyLanes> drawFamilySource{};
 		std::vector<std::uint32_t> pendingStateBits;  // asked for by the lane but not readable until the deferred pass
 		::RenderGraph::Frame::LatestSlot<PipelineCatalog, ::RenderGraph::Frame::WholeValue> catalogSlot;
 		// The scene lane's newest used keys (DrawPipelines::PostUsedKeys). Latest wins: the lane diffs it against the last it took.
@@ -922,13 +921,8 @@ namespace SceneRenderer
 		/** @brief Render thread. Posts the current frame inputs and wakes the lane. */
 		void PostInput(const DrawPipelines& a_owner)
 		{
-			std::unique_ptr<FrameInput> input;
-			{
-				const std::scoped_lock lock(renderInputLock);
-				renderInput.targets = a_owner.targets;
-				input = std::make_unique<FrameInput>(renderInput);
-			}
-			inputSlot.Post(std::move(input));
+			renderInput.targets = a_owner.targets;
+			inputSlot.Post(std::make_unique<FrameInput>(renderInput));
 			WakePipelineLane();
 		}
 
@@ -967,12 +961,15 @@ namespace SceneRenderer
 			// Each program family logs its own failures, so Lighting's cannot use up the log for a family's.
 			std::array<std::uint32_t, Extensions::kProgramFamilies> familyLoggedFailures{};
 			FamilyCounters counters;
+			bool refusedFull = false;  // Full turned a key away, which waits in blocked
 
+			bool HasRoom() const { return entries.size() - failedEntries < kMaxPipelines; }
 			/** @brief At capacity, counting queued builds: no pipeline of another key is made, which is a frame error. */
-			bool Full() const
+			bool Full()
 			{
-				if (entries.size() - failedEntries < kMaxPipelines)
+				if (HasRoom())
 					return false;
+				refusedFull = true;
 				::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::DrawInputs, ::RenderGraph::Frame::SegmentId::Count,
 					fmt::format("the scene needs more than the {} pipelines a set holds; the objects of any other are not drawn", kMaxPipelines));
 				return true;
@@ -1000,8 +997,18 @@ namespace SceneRenderer
 				for (const auto& key : std::exchange(blocked, {}))
 					a_request(key);
 			}
+			/** @brief Retries the keys Full turned away, once a key left. */
+			template <class Request>
+			void RetryRefused(Request&& a_request)
+			{
+				if (!refusedFull || !HasRoom())
+					return;
+				refusedFull = false;
+				RetryBlocked(a_request);
+			}
 			void StartOver()
 			{
+				refusedFull = false;
 				entries.clear();
 				failedEntries = 0;
 				++generation;
@@ -1022,6 +1029,7 @@ namespace SceneRenderer
 		struct Lane : PipelineFamily<PipelineKey, PipelineKeyHash, Entry, ankerl::unordered_dense::map<PipelineKey, std::uint32_t, PipelineKeyHash>>
 		{
 			std::shared_ptr<const FrameInput> input;
+			std::array<RE::BSShader*, kDrawFamilyLanes> drawFamilySource{};  // Impl::drawFamilySource as last taken
 			ankerl::unordered_dense::set<std::uint32_t> statesAsked;
 			// Each main key's build, kept for RequestCode while CS_INTEL_GPU_CAPTURE is on.
 			ankerl::unordered_dense::map<PipelineKey, std::function<org::services::PipelinePayload()>, PipelineKeyHash> codeBuilds;
@@ -1119,6 +1127,7 @@ namespace SceneRenderer
 				bool requested = false;
 				bool failed = false;
 				bool programFailed = false;  // for good
+				std::uint32_t generation = 0;  // Reset starts a new one, so a build for earlier inputs is dropped
 				DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
 				org::services::PipelinePayload built;
 				std::shared_ptr<org::services::LivePipelineSlot> slot;
@@ -1188,10 +1197,19 @@ namespace SceneRenderer
 			ankerl::unordered_dense::set<ForwardPipelineKey, ForwardPipelineKeyHash> forward;
 			std::array<bool, kDrawFamilyLanes> families{};
 			bool refraction = false;
+			// Shadow and forward keys, draw families and the refraction pipeline only the step asked for. Play's request of one takes it out.
+			// Main keys need no set: play's are in Lane::used or Lane::warming.
+			ankerl::unordered_dense::set<ShadowPipelineKey, ShadowPipelineKeyHash> startupOnlyShadow;
+			ankerl::unordered_dense::set<ForwardPipelineKey, ForwardPipelineKeyHash> startupOnlyForward;
+			std::array<bool, kDrawFamilyLanes> familyStartupOnly{};
+			bool refractionStartupOnly = false;
 			// Expanded keys play has not asked for, with their manifest lines. A build of one is not recorded in the manifest until
 			// play asks for it, and a failed one is listed as unbuildable. Kept for the session.
 			ankerl::unordered_dense::map<PipelineKey, ManifestLine, PipelineKeyHash> expandedMain;
 			ankerl::unordered_dense::map<ShadowPipelineKey, ManifestLine, ShadowPipelineKeyHash> expandedShadow;
+			// Expanded keys play asked for while they were building. Their lines join the manifest once the build succeeded.
+			ankerl::unordered_dense::map<PipelineKey, ManifestLine, PipelineKeyHash> listWhenBuiltMain;
+			ankerl::unordered_dense::map<ShadowPipelineKey, ManifestLine, ShadowPipelineKeyHash> listWhenBuiltShadow;
 			std::uint32_t expandedFailed = 0;
 			// The step's builds queue behind play's. A key play asks for is promoted: its handle while queued, else marked so its build
 			// queues with play's when requested. Cleared at the step's end.
@@ -1270,7 +1288,36 @@ namespace SceneRenderer
 		static bool DrawFamilyFromManifest(const PipelineWords& a_identity, TargetFormats& a_targets, bool& a_frontCCW);
 		/** @brief The refraction pipeline's manifest identity: the normals format, the depth format, the write mask and the winding. */
 		static PipelineWords RefractionManifestIdentity(DXGI_FORMAT a_format, DXGI_FORMAT a_depthFormat, std::uint8_t a_writeMask, bool a_frontCCW);
-		/** @brief Lane. Play asked for a main key. If the expander made it, it joins the local manifest now, unless its build failed. */
+		/** @brief Lane. Whether only the startup step asked for the key: nothing in the scene needs it yet. */
+		bool StartupOnly(const PipelineKey& a_key) const;
+		bool StartupOnly(const ShadowPipelineKey& a_key) const;
+		bool StartupOnly(const ForwardPipelineKey& a_key) const;
+		/**
+		 * @brief Lane. A key only the startup step asked for cannot be built. It leaves the lane and the manifest, or joins the unbuildable
+		 * list when the expander made it. If the scene asks for it later, it is requested as a new key.
+		 */
+		void ForgetStartupKey(const PipelineKey& a_key, std::string_view a_why);
+		void ForgetStartupKey(const ShadowPipelineKey& a_key, std::string_view a_why);
+		void ForgetStartupKey(const ForwardPipelineKey& a_key, std::string_view a_why);
+		void ForgetStartupFamily(std::size_t a_family, std::string_view a_why);
+		void ForgetStartupRefraction(std::string_view a_why);
+		static std::string_view ProgramFailureReason(const ProgramFailure& a_failure);
+		/** @brief Ends the session when a stage of a program the scene needs did not compile, since nothing else draws what needs it. */
+		static void RequireCompiled(const ProgramFailure& a_failure);
+		/** @brief Lane. A key's build succeeded: records its line if play asked for the expanded key while it was building. */
+		template <class Key, class Hash>
+		static void ListBuilt(ankerl::unordered_dense::map<Key, ManifestLine, Hash>& a_lines, const Key& a_key)
+		{
+			const auto found = a_lines.find(a_key);
+			if (found == a_lines.end())
+				return;
+			PipelineManifest::Get().Record(found->second.tag, found->second.identity, found->second.inputs);
+			a_lines.erase(found);
+		}
+		/**
+		 * @brief Lane. Play asked for a main key. If the expander made it, it joins the local manifest: now if it is built, else once its
+		 * build succeeded.
+		 */
 		void PromoteExpanded(const PipelineKey& a_key);
 		/** @brief The lane. Play asked for a key the startup step asked for first: its build moves ahead of the step's other builds. */
 		void PromoteBackground(const PipelineKey& a_key);
@@ -1348,6 +1395,10 @@ namespace SceneRenderer
 		 * longer names.
 		 */
 		void TakeUsedKeys();
+		/** @brief Requests the keys WarmLighting named. */
+		void TakeWarmRequests();
+		/** @brief Takes the draw families' shaders set since the last pass. True when one changed. */
+		bool TakeDrawFamilySources();
 		/** @brief Pipeline lane. Starts the builds RequestCode asked for. */
 		void TakeCodeRequests();
 		/**
@@ -1355,6 +1406,8 @@ namespace SceneRenderer
 		 * group membership, and the next set version and catalog leave it out. Older versions keep it until their holders retire.
 		 */
 		void ReleaseMain(const PipelineKey& a_key);
+		/** @brief Takes an admitted pipeline out of the main set and frees its index for the next. */
+		void ReleaseIndex(std::uint32_t a_index);
 		/** @brief Whether only the scene's keys stay built. Off with CS_DCLF_PIPELINE_RESIDENCY=0: every build stays for the session. */
 		static bool SceneResidency();
 		/** @brief The main set's pipelines resident in the lane now. */

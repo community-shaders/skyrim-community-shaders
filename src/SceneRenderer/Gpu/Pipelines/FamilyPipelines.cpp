@@ -53,14 +53,22 @@ namespace SceneRenderer
 
 	void DrawPipelines::SetFamilyInputs(Api::DrawFamily a_family, RE::BSShader& a_shader)
 	{
-		{
-			const std::scoped_lock lock(impl->renderInputLock);
-			auto& source = impl->renderInput.drawFamilySource[static_cast<std::size_t>(a_family)];
-			if (source == &a_shader || !Enabled())
-				return;
-			source = &a_shader;
-		}
-		impl->PostInput(*this);
+		auto& source = impl->drawFamilySource[static_cast<std::size_t>(a_family)];
+		if (source.load(std::memory_order_relaxed) == &a_shader || !Enabled())
+			return;
+		source.store(&a_shader, std::memory_order_release);
+		WakePipelineLane();
+	}
+
+	bool DrawPipelines::Impl::TakeDrawFamilySources()
+	{
+		bool changed = false;
+		for (std::size_t f = 0; f < kDrawFamilyLanes; ++f)
+			if (auto* source = drawFamilySource[f].load(std::memory_order_acquire); source != lane.drawFamilySource[f]) {
+				lane.drawFamilySource[f] = source;
+				changed = true;
+			}
+		return changed;
 	}
 
 	void DrawPipelines::Impl::TryRequestFamilies()
@@ -72,8 +80,10 @@ namespace SceneRenderer
 	void DrawPipelines::Impl::TakeFamilyRequests()
 	{
 		for (std::size_t f = 0; f < kDrawFamilyLanes; ++f)
-			if (completions->familyRequest[f].exchange(false, std::memory_order_acq_rel))
+			if (completions->familyRequest[f].exchange(false, std::memory_order_acq_rel)) {
 				lane.families[f].asked = true;
+				precompile.familyStartupOnly[f] = false;
+			}
 	}
 
 	void DrawPipelines::Impl::RetryFamilyPrograms(const ShaderPrograms::Finished& a_finished)
@@ -95,7 +105,8 @@ namespace SceneRenderer
 		const auto& family = Extensions::DrawFamilyOf(a_family);
 		// Missing inputs arrive later, and DrainLane retries each pass.
 		const auto* input = lane.input.get();
-		if (!input || !input->drawFamilySource[f] || input->targets.colorCount == 0 || input->targets.depth == DXGI_FORMAT_UNKNOWN || !input->frontCCW || !input->states ||
+		auto* const source = lane.drawFamilySource[f];
+		if (!input || !source || input->targets.colorCount == 0 || input->targets.depth == DXGI_FORMAT_UNKNOWN || !input->frontCCW || !input->states ||
 			!zLayout || !FamilySignature(a_family))
 			return;
 		// Colour blends as the engine's write mode the program names. Another mode is asked of the render thread once. If inexpressible,
@@ -117,15 +128,20 @@ namespace SceneRenderer
 			return;
 		}
 		if (!state->valid) {
+			if (precompile.familyStartupOnly[f])
+				return ForgetStartupFamily(f, fmt::format("write mode {}'s state cannot be read", program.writeMode));
 			t.failed = true;
 			t.counters.failed.fetch_add(1, std::memory_order_relaxed);
 			lane.dirty = true;
 			logger::warn("[DCLF] {}'s pipelines cannot be built: write mode {}'s state cannot be read; {}", family.label, program.writeMode, family.nativeNote);
 			return;
 		}
-		bool programFailed = false;
-		const auto drawProgram = ShaderPrograms::Get().FindDrawFamily(a_family, *input->drawFamilySource[f], &programFailed);
-		if (programFailed) {
+		ProgramFailure programFailed;
+		const auto drawProgram = ShaderPrograms::Get().FindDrawFamily(a_family, *source, &programFailed);
+		if (programFailed.failed) {
+			if (precompile.familyStartupOnly[f])
+				return ForgetStartupFamily(f, ProgramFailureReason(programFailed));
+			RequireCompiled(programFailed);
 			t.failed = t.programFailed = true;
 			t.counters.failed.fetch_add(1, std::memory_order_relaxed);
 			lane.dirty = true;
@@ -142,8 +158,8 @@ namespace SceneRenderer
 							   label = std::string_view(family.label)](const ShaderPrograms::DrawProgram& a_program) {
 			return BuildDrawFamily(device, zLayout, &a_program, colours, formats, blend, frontCCW, label);
 		};
-		auto live = MakeLive(id, ShaderPrograms::SourcePathOf(*input->drawFamilySource[f]), *drawProgram,
-			[a_family, shader = input->drawFamilySource[f]](ShaderPrograms::Rebuilt<ShaderPrograms::DrawProgram> a_done) {
+		auto live = MakeLive(id, ShaderPrograms::SourcePathOf(*source), *drawProgram,
+			[a_family, shader = source](ShaderPrograms::Rebuilt<ShaderPrograms::DrawProgram> a_done) {
 				ShaderPrograms::Get().RebuildDrawFamily(a_family, *shader, std::move(a_done));
 			},
 			build);
@@ -174,6 +190,8 @@ namespace SceneRenderer
 					return;  // from an earlier generation
 				lane.dirty = true;
 				if (!a_done.artifact) {
+					if (precompile.familyStartupOnly[d])
+						return ForgetStartupFamily(d, a_done.artifact.error);
 					t.failed = true;
 					t.counters.failed.fetch_add(1, std::memory_order_relaxed);
 					logger::warn("[DCLF] {}'s pipelines failed: {}; {}", family.label, a_done.artifact.error, family.nativeNote);
@@ -187,10 +205,12 @@ namespace SceneRenderer
 		}
 		auto& r = lane.refraction;
 		completions->refraction.Drain([&](RefractionDone&& a_done) {
-			if (a_done.generation != lane.generation || a_done.format != r.format || !r.requested || r.built)
-				return;  // from before a target or format change
+			if (a_done.generation != r.generation || !r.requested || r.built)
+				return;  // built for earlier inputs
 			lane.dirty = true;
 			if (!a_done.artifact) {
+				if (precompile.refractionStartupOnly)
+					return ForgetStartupRefraction(a_done.artifact.error);
 				r.failed = true;
 				r.counters.failed.fetch_add(1, std::memory_order_relaxed);
 				logger::warn("[DCLF] the refraction pipeline failed: {}; refraction draws nothing", a_done.artifact.error);
@@ -211,6 +231,8 @@ namespace SceneRenderer
 			auto& entry = found->second;
 			lane.dirty = true;
 			if (!a_done.artifact) {
+				if (StartupOnly(a_done.key))
+					return ForgetStartupKey(a_done.key, a_done.artifact.error);
 				entry.failed = true;
 				f.counters.failed.fetch_add(1, std::memory_order_relaxed);
 				if (f.loggedFailures++ < kMaxLoggedFailures)
