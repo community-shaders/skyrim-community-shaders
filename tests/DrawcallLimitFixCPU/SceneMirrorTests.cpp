@@ -30,6 +30,7 @@ namespace RE
 	{
 	public:
 		T* get() const { return object; }
+		explicit operator bool() const { return object != nullptr; }
 
 	private:
 		T* object = nullptr;
