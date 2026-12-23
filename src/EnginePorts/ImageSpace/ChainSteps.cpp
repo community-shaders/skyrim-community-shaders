@@ -190,8 +190,8 @@ namespace RenderGraph::Engine::ImageSpace
 			if (!shape || !IS().on)
 				return std::nullopt;
 			const auto temporal = TemporalOf(a_values);
-			return ChainKey{ a_values.Get(Frame::Vars::DisplaySize()), a_values.Get(Frame::Vars::HdrOutputTarget()), shape->luminanceLevels, shape->effects,
-				shape->states, temporal.taa, temporal.taaWater, temporal.saoCs };
+			return ChainKey{ a_values.Get(Frame::Vars::DisplaySize()), Frame::Vars::WorldSize(a_values), a_values.Get(Frame::Vars::HdrOutputTarget()),
+				shape->luminanceLevels, shape->effects, shape->states, temporal.taa, temporal.taaWater, temporal.saoCs };
 		}
 
 		void BuildChainSteps(ChainBuild& a_build);
@@ -1378,8 +1378,9 @@ namespace RenderGraph::Engine::ImageSpace
 		// Published once, so DCLF's graphs read it by id. A new level count is a new version of each slot and publishes nothing.
 		for (const auto& target : chain.adapt)
 			PublishedResources::Publish(*target.texture);
-		// The ratios are no dependency: the VL composite's render-size viewport is latched at each draw.
-		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineTargetShapes(), Frame::Vars::HdrOutputTarget(), Frame::Vars::EngineImageSpace(), Frame::Vars::UpscaleMethod());
+		// Most steps follow the display size, but those that write kMAIN before the upscale have the world's size, so the render size is a
+		// dependency too. The ratios are none: the VL composite's render-size viewport is latched at each draw.
+		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::RenderSize(), Frame::Vars::EngineTargetShapes(), Frame::Vars::HdrOutputTarget(), Frame::Vars::EngineImageSpace(), Frame::Vars::UpscaleMethod());
 		chain.group.Declare(kChainParts, dependencies, [](const Frame::Inputs& a_in) { return ChainKeyOf(a_in); },
 			[](ChainBuild& a_build) { BuildChainSteps(a_build); });
 	}

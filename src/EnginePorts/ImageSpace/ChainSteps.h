@@ -46,6 +46,8 @@ namespace RenderGraph::Engine::ImageSpace
 	struct ChainKey
 	{
 		Frame::Vars::Extent2D display{};
+		// kMAIN's size (Frame::Vars::WorldSize): the lens flare sprites and the VL composite draw into it before the upscale.
+		Frame::Vars::Extent2D world{};
 		Frame::Vars::TargetIdentity hdr{};  // HDR Display's scene texture, the final target while HDR is on
 		std::uint32_t levels = 0, effects = 0, states = 0;
 		// The steps whose histories the revision makes at full size (TemporalOf).
