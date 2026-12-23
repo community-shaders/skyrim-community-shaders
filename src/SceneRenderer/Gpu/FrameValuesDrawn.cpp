@@ -477,7 +477,15 @@ namespace SceneRenderer
 						PushRow(a_applying, slot, at, mode, held);
 						continue;
 					}
-					if (mode == kKeepPrevious && rowBlends.Find(slot)) {
+					if (auto* track = mode == kKeepPrevious ? rowBlends.Find(slot) : nullptr) {
+						// Its transform is the newest sample's still. The sun entry the blend writes comes from the samples, so a row with
+						// a new one takes that sample's place.
+						const auto& newest = track->Newest();
+						if (std::memcmp(newest.ticket->rows[newest.at].sunEntry, row.sunEntry, sizeof(row.sunEntry)) != 0) {
+							InTicket sample{ &a_applying.ticket, static_cast<std::uint32_t>(at) };
+							sample.Take();
+							track->ReplaceNewest(sample);
+						}
 						std::memcpy(held.lodFadeNode, row.lodFadeNode, sizeof(held.lodFadeNode));
 						std::memcpy(held.forwardSort, row.forwardSort, sizeof(held.forwardSort));
 						continue;

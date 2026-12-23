@@ -149,7 +149,7 @@ namespace SceneRenderer::SceneCapture
 	std::uint32_t GeometryRecord::Differ(const GeometryRecord& a_o) const
 	{
 		std::uint32_t d = 0;
-		d |= type != a_o.type ? kType : 0u;
+		d |= (type != a_o.type || ownBuffers != a_o.ownBuffers) ? kType : 0u;
 		d |= (rendererData != a_o.rendererData || vertexBuffer != a_o.vertexBuffer || indexBuffer != a_o.indexBuffer || vertexDesc != a_o.vertexDesc ||
 				 shapeVertexDesc != a_o.shapeVertexDesc ||
 				 vertexCount != a_o.vertexCount || triangleCount != a_o.triangleCount || particles != a_o.particles ||
@@ -262,8 +262,10 @@ namespace SceneRenderer::SceneCapture
 
 	void GeometryRecord::Assign(const GeometryRecord& a_o, std::uint32_t a_f)
 	{
-		if (a_f & kType)
+		if (a_f & kType) {
 			type = a_o.type;
+			ownBuffers = a_o.ownBuffers;
+		}
 		if (a_f & kRenderer) {
 			rendererData = a_o.rendererData;
 			vertexBuffer = a_o.vertexBuffer;
@@ -650,7 +652,6 @@ namespace SceneRenderer::SceneCapture
 			r.skinRtti = const_cast<RE::NiSkinInstance*>(skin)->GetRTTI();
 			const auto* partition = skin->skinPartition.get();
 			r.skinPartition = partition;
-			SkinPartitionWatch::Captured(partition);
 			r.skinData = skin->skinData.get();
 			r.boneCount = skin->skinData ? skin->skinData->GetBoneCount() : 0u;
 			if (partition) {
@@ -679,6 +680,10 @@ namespace SceneRenderer::SceneCapture
 			// partition loop. So it is one partition of its own buffers, with no dismember flags.
 			static const REL::Relocation<std::uintptr_t> skinnedDecalVtable{ RE::VTABLE_BSSkinnedDecalTriShape[0] };
 			const bool skinnedDecal = *reinterpret_cast<const std::uintptr_t*>(&a_geometry) == skinnedDecalVtable.address();
+			r.ownBuffers = skinnedDecal;
+			// The mirror gives a captured partition to every geometry of the skin. A decal's capture holds none to give.
+			if (!skinnedDecal)
+				SkinPartitionWatch::Captured(partition);
 			if (skinnedDecal) {
 				r.partitions.clear();
 				if (r.rendererData) {

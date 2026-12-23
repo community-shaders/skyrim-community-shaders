@@ -36,6 +36,7 @@ namespace Simulation::Publication::Times
 		GraphPlace,
 		DynamicPass,
 		CellNode,
+		ForeignObject,
 		Texcoords,
 		kCount
 	};

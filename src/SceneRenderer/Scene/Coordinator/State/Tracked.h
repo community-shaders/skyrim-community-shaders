@@ -61,7 +61,6 @@ namespace SceneRenderer::Scene
 			/** @brief The cull-only verdict. It stands until a delta walk event retakes it. */
 			std::uint32_t candidateFrame = 0;  // the pass that classified it (PassStamp); 0: never classified
 			Ineligible candidateReason = Ineligible::None;
-			const void* candidateProperty = nullptr;  // the leaf's property that classification read, an identity only
 			// Resolved once by the walk.
 			Api::EntryClass entryClass = Api::EntryClass::None;
 			bool entryClassResolved = false;

@@ -58,6 +58,11 @@ namespace SceneRenderer::Scene
 		{
 			std::uint64_t missing = 0, rescheduled = 0;
 		} leafStats;
+		/** @brief The records whose fields changed, and the entries classified again for them (FollowRecordChanges). */
+		struct RecordFollowStats
+		{
+			std::uint64_t records = 0, followed = 0;
+		} recordFollowStats;
 		/** @brief An attach whose parent the mirror holds no record of yet (ResolveUnparented). */
 		struct Unparented
 		{

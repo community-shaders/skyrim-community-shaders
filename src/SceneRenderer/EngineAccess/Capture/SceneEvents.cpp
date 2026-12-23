@@ -284,7 +284,8 @@ namespace SceneRenderer::Scene
 		void OnPropertiesProjectedUV(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
 			if (auto* geometry = GeometryArg(a_event, 0))
-				PushPropertyUpdate(geometry->GetGeometryRuntimeData().shaderProperty.get(), SceneCapture::PropertyRecord::kProjected);
+				PushPropertyUpdate(geometry->GetGeometryRuntimeData().shaderProperty.get(),
+					SceneCapture::PropertyRecord::kFlags | SceneCapture::PropertyRecord::kProjected);
 		}
 
 		// BSGeometry::AttachProperty (0x140267cf0) sets the alpha property (+0x120) after attach, as object LOD blocks do.
@@ -568,6 +569,19 @@ namespace SceneRenderer::Scene
 			PushPropertyChange(a_property, (1u << SceneCapture::PropertyRecord::kFieldCount) - 1);
 		}
 
+		// An NiSwitchNode's index changed. Under a hold, the node is pushed once when the hold ends.
+		void PushSwitchIndex(RE::NiAVObject* a_switch)
+		{
+			if (a_switch && switchHoldDepth)
+				heldSwitches.emplace_back(a_switch);
+			else
+				PushSwitch(a_switch);
+		}
+
+		// The report's bits something here or elsewhere follows: HiddenStores the hidden bit, FadeEvents the fade, FaceSnapshots the skin too.
+		constexpr SWF_Fields kFollowedFields = SWF_FIELD_HIDDEN | SWF_FIELD_TRANSFORM | SWF_FIELD_FADE | SWF_FIELD_SWITCH_INDEX | SWF_FIELD_CHILDREN |
+		                                       SWF_FIELD_PROPERTIES | SWF_FIELD_SHADER_FLAGS | SWF_FIELD_MATERIAL | SWF_FIELD_SKIN;
+
 		// A plugin's report of its own direct store, such as RaceMenu's NiOverride values and body morphs.
 		void OnWritten(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
@@ -575,6 +589,11 @@ namespace SceneRenderer::Scene
 			if (!written.object)
 				return;
 			const SWF_Fields fields = written.fields;
+			if (const SWF_Fields unknown = fields & ~kFollowedFields) {
+				static std::atomic_flag logged;
+				if (!logged.test_and_set(std::memory_order_relaxed))
+					logger::warn("[DCLF] scene events: a plugin reported a write of fields {:#x}, which nothing follows: the scene keeps their old values", unknown);
+			}
 			// A material is no NiObject, so tell it by its vtable, never by a virtual call.
 			const void* vtable = *static_cast<const void* const*>(written.object);
 			if (Extensions::MaterialClassOf(vtable) || Extensions::PortOfVtable(vtable)) {
@@ -603,6 +622,8 @@ namespace SceneRenderer::Scene
 				PushNode(node);
 				FrameValueMoves::PushNode(node);
 			}
+			if ((fields & SWF_FIELD_SWITCH_INDEX) && netimmerse_cast<RE::NiSwitchNode*>(node))
+				PushSwitchIndex(node);
 			// A fade node's current fade stored straight, as the engine's fade state machine stores it.
 			if (fields & SWF_FIELD_FADE)
 				if (auto* fade = node->AsFadeNode()) {
@@ -630,7 +651,10 @@ namespace SceneRenderer::Scene
 		 */
 		void OnSwitchChildUpdate(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
-			ScenePublish::PublishPlacementsUnder(SceneWriter::Arg<RE::NiAVObject*>(a_event, 1));
+			auto* child = SceneWriter::Arg<RE::NiAVObject*>(a_event, 1);
+			ScenePublish::PublishPlacementsUnder(child);
+			// A mover's row draws from its object record instead.
+			WriterPublish::OnSubtreeUpdated(child);
 			PushSwitch(SceneWriter::Arg<RE::NiAVObject*>(a_event, 0));
 		}
 
@@ -733,16 +757,10 @@ namespace SceneRenderer::Scene
 		ScenePublish::NoteFade(event.node);
 	}
 
-	/** @brief An engine store changed an NiSwitchNode's index. Under a hold, the node is pushed once when the hold ends. */
+	/** @brief An engine store changed an NiSwitchNode's index. */
 	void OnSwitchIndex(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 	{
-		auto* node = static_cast<RE::NiAVObject*>(const_cast<void*>(reinterpret_cast<const SWF_SwitchIndexEvent*>(a_event)->node));
-		if (switchHoldDepth) {
-			if (node)
-				heldSwitches.emplace_back(node);
-			return;
-		}
-		PushSwitch(node);
+		PushSwitchIndex(static_cast<RE::NiAVObject*>(const_cast<void*>(reinterpret_cast<const SWF_SwitchIndexEvent*>(a_event)->node)));
 	}
 
 	void PushHiddenUpdate(const void* a_object, std::uint32_t a_site)

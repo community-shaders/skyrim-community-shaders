@@ -52,7 +52,6 @@ namespace SceneRenderer::Scene
 			bool candidateSet = false;                         // classified, or its frame verdict changed
 			std::uint32_t candidateFrame = 0;
 			Ineligible candidateReason = Ineligible::None;
-			const void* candidateProperty = nullptr;
 		};
 		/** @brief Reads only the frozen mirror, the entry's own Tracked and the pass snapshot. Never a table, slot or other entry. */
 		struct EvalResult

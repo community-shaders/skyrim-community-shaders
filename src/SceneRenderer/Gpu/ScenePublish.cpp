@@ -419,8 +419,9 @@ namespace SceneRenderer::ScenePublish
 		};
 
 		/**
-		* @brief a_composed into the state. True when the entry's value changed. One that can't be composed keeps its last value: so do its rows,
-		* and there is nothing to sample them again for.
+		* @brief a_composed into the state. True when the entry's value changed. One that can't be composed keeps its last value, as its rows
+		* do, and there is nothing to sample them again for yet. A row with no last value was sampled with neutral ones meanwhile, so the next
+		* value counts as a change even when it equals the last.
 		*/
 		bool Apply(State& a_state, std::uint32_t a_entry, const Composed& a_composed)
 		{
@@ -432,6 +433,7 @@ namespace SceneRenderer::ScenePublish
 			}
 			if (!a_composed.valid) {
 				g_stats.missing.fetch_add(1, std::memory_order_relaxed);
+				entry.valid = false;
 				return false;
 			}
 			const bool changed = !std::exchange(entry.valid, true) || std::memcmp(&entry.value, &a_composed.value, sizeof(OtherHalf)) != 0;

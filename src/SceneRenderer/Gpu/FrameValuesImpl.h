@@ -1001,6 +1001,7 @@ namespace SceneRenderer
 			void* state = nullptr;
 			bool layerChanged = false;
 			bool renderExpands = false;  // its write could hand a copy (PaletteRowsChunk::renderExpands)
+			bool hidden = false;         // under the ticket's hidden root
 			BindlessPlacement row{};
 		};
 		struct DeferredChunk

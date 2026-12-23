@@ -242,7 +242,6 @@ namespace SceneRenderer::Scene
 		d.candidateSet = true;
 		d.candidateFrame = PassStamp();
 		d.candidateReason = reason;
-		d.candidateProperty = leaf.geometry->property;
 		++c.ineligible[static_cast<std::size_t>(reason)];
 		a_out.reason = reason;
 		if (reason == Ineligible::Technique)
@@ -360,7 +359,6 @@ namespace SceneRenderer::Scene
 		if (d.candidateSet) {
 			trackedEntry->candidateFrame = d.candidateFrame;
 			trackedEntry->candidateReason = d.candidateReason;
-			trackedEntry->candidateProperty = d.candidateProperty;
 			// The accumulate phase takes a deferred verdict again.
 			if (r.write != EvalResult::Write::Record || (r.shadowOnly && !Eligibility::DeferredToAccumulate(d.candidateReason)))
 				NoteRefused(geometry, d.candidateReason, r.write == EvalResult::Write::Record);
