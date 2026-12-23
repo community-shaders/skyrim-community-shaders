@@ -677,7 +677,7 @@ namespace FrameAnchors
 	std::uint32_t Texture::Width() const { return WidthOf(Current().get()); }
 	std::uint32_t Texture::Height() const { return HeightOf(Current().get()); }
 	rhi::Format Texture::Format() const { return FormatOf(Current().get()); }
-	std::uint64_t Texture::Version() const { return slot ? slot->CurrentNumber() : 0; }
+	std::uint64_t Texture::Version() const { return slot ? static_cast<const org::IVersionedResource&>(*slot).CurrentNumber() : 0; }
 
 	Texture::Size Texture::PreparedSize(const org::FramePreparationContext& a_context) const
 	{
