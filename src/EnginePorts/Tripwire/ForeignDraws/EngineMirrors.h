@@ -9,9 +9,12 @@
 // next frame may read them (history), and a plugin that writes what it binds must not change native's frame.
 //
 // What is mirrored: engine shader resource views and depth stencil views a plugin binds (VS/PS/CS shader resources, the depth of
-// OMSetRenderTargets), and the views a plugin makes on the side device of an engine texture. Engine render target views still
-// become the overlay target (ForeignDraws). Copies, updates and maps on the side immediate context that name an engine handle stay
-// dropped: they run at once, outside the present, where no copy of the frame exists.
+// OMSetRenderTargets), the views a plugin makes on the side device of an engine texture, and the engine textures it copies from.
+// Such a copy is recorded into the plugin's list, since the mirror is filled only at the present. Engine render target views still
+// become the overlay target (ForeignDraws). A copy or update into an engine texture, and a map of one, stay dropped.
+//
+// A target whose memory is made on demand (Targets::DemandTargetOf) is one texel until something wants it. Its mirror has the full
+// shape from the start and holds zeros until the target was drawn, and each use of the mirror wants the memory (Want).
 
 #include <d3d11.h>
 #include <winrt/base.h>
@@ -51,6 +54,18 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 	/** @brief The same for CreateDepthStencilView. */
 	HRESULT CreateDepthStencilView(SideDevice::Backend& a_side, ID3D11Resource* a_resource, const D3D11_DEPTH_STENCIL_VIEW_DESC* a_desc,
 		ID3D11DepthStencilView** a_out);
+
+	/**
+	 * @brief The mirror's texture for an engine texture handle a plugin copies from, or null when it cannot be mirrored (logged once).
+	 * a_used gets the mirror. Any thread.
+	 */
+	ID3D11Texture2D* Texture(SideDevice::Backend& a_side, ID3D11Resource* a_handle, MirrorPtr& a_used);
+
+	/** @brief The mirror whose side-device texture a_sideTexture is, or null. Cheap when there are none. */
+	MirrorPtr OfTexture(const ID3D11Resource* a_sideTexture);
+
+	/** @brief A plugin's list uses a_mirror: the engine texture needs its memory, if that is made on demand. Any thread. */
+	void Want(const MirrorPtr& a_mirror);
 
 	/** @brief The mirror a side-device view a plugin made with the creates above belongs to, or null. Cheap when there are none. */
 	MirrorPtr UsedBy(const void* a_sideView);

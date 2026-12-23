@@ -4,10 +4,12 @@
 
 #include "EnginePorts/Tripwire/ForeignDraws/EngineMirrors.h"
 
+#include "EnginePorts/Targets/EngineTargets.h"
 #include "EnginePorts/Tripwire/ForeignDraws/SideDevice.h"
 #include "EnginePorts/Tripwire/ForeignDraws/SideObjects.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/ExternalWork.h"
+#include "RenderGraph/Frame/MemoryDemand.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/D3D.h"
 
@@ -16,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -28,6 +31,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 		std::shared_ptr<SideDevice::RingTexture> texture;
 		std::string name;
 		UINT mips = 1, layers = 1;
+		std::optional<Frame::MemoryDemand::Use> demand;  // the memory the engine texture waits for, wanted while a plugin uses the mirror
 	};
 
 	namespace
@@ -122,6 +126,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 				return nullptr;
 			D3D11_TEXTURE2D_DESC desc{};
 			a_texture->GetDesc(&desc);
+			// A target made on demand is one texel now. Plugins see it at its full shape, and so is its mirror.
+			const auto demand = Targets::DemandTargetOf(a_texture);
+			if (demand)
+				desc = demand->desc;
 			if (auto found = a_cache.byTexture.find(a_texture); found != a_cache.byTexture.end() && SameShape(*found->second, desc))
 				return found->second;
 			const auto graph = GraphResourceOf(a_texture);
@@ -130,15 +138,15 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			const std::string name = fmt::format("ForeignDraws::Mirror {}", info.name.empty() ? "engine texture" : info.name);
 			if (!graph || !api.GetHandle().valid()) {
 				a_cache.refused[a_texture].copy_from(a_texture);
-				logger::warn("[ORG] foreign draws: {} has no native image; a plugin's bind of it stays null", name);
+				logger::warn("[ORG] foreign draws: {} has no native image; a plugin's bind or copy of it does nothing", name);
 				return nullptr;
 			}
-			auto texture = desc.SampleDesc.Count == 1 ? a_side.MakeMirror(name.c_str(), desc, api) : nullptr;
+			auto texture = desc.SampleDesc.Count == 1 ? a_side.MakeMirror(name.c_str(), desc, api, demand.has_value()) : nullptr;
 			if (!texture) {
 				// A new shape may succeed where this one failed (a resize): only a texture that never mirrored is refused for good.
 				if (!a_cache.byTexture.contains(a_texture)) {
 					a_cache.refused[a_texture].copy_from(a_texture);
-					logger::warn("[ORG] foreign draws: {} ({}x{}, format {}, {} samples) cannot be mirrored; a plugin's bind of it stays null", name, desc.Width,
+					logger::warn("[ORG] foreign draws: {} ({}x{}, format {}, {} samples) cannot be mirrored; a plugin's bind or copy of it does nothing", name, desc.Width,
 						desc.Height, static_cast<int>(desc.Format), desc.SampleDesc.Count);
 				}
 				return nullptr;
@@ -148,11 +156,13 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			mirror->shape = desc;
 			mirror->texture = std::move(texture);
 			mirror->name = name;
+			if (demand)
+				mirror->demand = demand->use;
 			D3D11_TEXTURE2D_DESC made{};
 			mirror->texture->texture->GetDesc(&made);
 			mirror->mips = made.MipLevels;
 			mirror->layers = made.ArraySize;
-			logger::info("[ORG] foreign draws: {} ({}x{}, format {}) mirrored on the side device; native copies it at each present whose lists bind it",
+			logger::info("[ORG] foreign draws: {} ({}x{}, format {}) mirrored on the side device; native copies it at each present whose lists read it",
 				name, made.Width, made.Height, static_cast<int>(made.Format));
 			a_cache.byTexture[a_texture] = mirror;
 			return mirror;
@@ -264,6 +274,40 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			});
 	}
 
+	ID3D11Texture2D* Texture(SideDevice::Backend& a_side, ID3D11Resource* a_handle, MirrorPtr& a_used)
+	{
+		winrt::com_ptr<ID3D11Texture2D> texture;
+		if (!a_handle || FAILED(a_handle->QueryInterface(IID_PPV_ARGS(texture.put()))))
+			return nullptr;
+		auto& cache = GetCache();
+		std::lock_guard guard(cache.lock);
+		a_used = MirrorOfLocked(cache, a_side, texture.get());
+		return a_used ? a_used->texture->texture.get() : nullptr;
+	}
+
+	MirrorPtr OfTexture(const ID3D11Resource* a_sideTexture)
+	{
+		// A plugin gets a mirror's texture from a view of it.
+		if (!a_sideTexture || !g_anyMade.load(std::memory_order_acquire))
+			return nullptr;
+		auto& cache = GetCache();
+		std::lock_guard guard(cache.lock);
+		const auto is = [&](const MirrorPtr& a_mirror) { return a_mirror && static_cast<const ID3D11Resource*>(a_mirror->texture->texture.get()) == a_sideTexture; };
+		for (const auto& [handle, mirror] : cache.byTexture)
+			if (is(mirror))
+				return mirror;
+		for (const auto& [handle, view] : cache.made)
+			if (is(view.mirror))
+				return view.mirror;
+		return nullptr;
+	}
+
+	void Want(const MirrorPtr& a_mirror)
+	{
+		if (a_mirror && a_mirror->demand)
+			Frame::MemoryDemand::Want(*a_mirror->demand);
+	}
+
 	MirrorPtr UsedBy(const void* a_sideView)
 	{
 		if (!a_sideView || !g_anyMade.load(std::memory_order_acquire))
@@ -291,7 +335,8 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 		for (const auto& mirror : a_mirrors) {
 			auto source = GraphResourceOf(mirror->source.get());
 			// The copy reads the image the engine texture has now. Once its shape changed, the next bind makes a new mirror and this
-			// one keeps its last copy: a view a plugin made on it cannot follow.
+			// one keeps its last copy: a view a plugin made on it cannot follow. A target made on demand has another shape while it
+			// has no memory, so its mirror keeps what it holds.
 			D3D11_TEXTURE2D_DESC desc{};
 			mirror->source->GetDesc(&desc);
 			if (!source || !source->GetAPIResource().GetHandle().valid() || !SameShape(*mirror, desc))

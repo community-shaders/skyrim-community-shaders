@@ -659,6 +659,23 @@ namespace RenderGraph::Engine::Targets
 		return {};
 	}
 
+	std::optional<DemandTarget> DemandTargetOf(const ID3D11Resource* a_texture)
+	{
+		const auto ref = Identify(a_texture);
+		if (!ref || ref->view != View::Texture || (ref->kind != Kind::Colour && ref->kind != Kind::Depth))
+			return std::nullopt;
+		const bool colour = ref->kind == Kind::Colour;
+		const auto use = colour ? ColourDemand(ref->index) : DepthDemand(ref->index);
+		if (!use)
+			return std::nullopt;
+		// The render thread's adopted shapes are its own. The newest written ones differ from them only during a resize.
+		const auto table = std::make_unique<const ShapeTable>(Frame::Vars::Written(Frame::Vars::EngineTargetShapes()));
+		const auto& shape = colour ? table->colours[ref->index] : table->depths[ref->index];
+		if (!shape.width || !shape.height)
+			return std::nullopt;
+		return DemandTarget{ *use, Desc2D(shape) };
+	}
+
 	void CheckFields(std::string_view a_where)
 	{
 		if (!g_handles.load(std::memory_order_acquire))

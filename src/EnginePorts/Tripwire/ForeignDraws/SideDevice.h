@@ -46,9 +46,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 		/**
 		 * @brief An engine mirror: a texture for a_desc (the engine's own description; its bind flags are the side device's), at the
 		 * size and format of a_source, the native image native copies the engine texture from. The format must match a_source's
-		 * exactly, as the copy reinterprets nothing. Null when it cannot be made (logged).
+		 * exactly, as the copy reinterprets nothing. a_sizeOfDesc takes the size from a_desc instead, for an engine texture whose
+		 * image is one texel until its memory is wanted. A new mirror holds zeros. Null when it cannot be made (logged).
 		 */
-		virtual std::shared_ptr<RingTexture> MakeMirror(const char* a_name, const D3D11_TEXTURE2D_DESC& a_desc, rhi::Resource a_source) = 0;
+		virtual std::shared_ptr<RingTexture> MakeMirror(const char* a_name, const D3D11_TEXTURE2D_DESC& a_desc, rhi::Resource a_source, bool a_sizeOfDesc) = 0;
 
 		/** @brief Brackets the side device's use of a shared texture on its immediate context; the caller flushes after EndUse. */
 		virtual void BeginUse(RingTexture&) {}
