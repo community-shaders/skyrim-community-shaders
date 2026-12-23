@@ -42,9 +42,15 @@ namespace LandscapeSeams
 	{
 		return max(Descriptor(index), 1u) - 1u;
 	}
+	// A pulled build's waves can hold lanes of several quads' draws, so its indices are marked as the material row's are.
+#	if defined(DCLF_PULLED)
+#		define DCLF_SEAM_INDEX(a_index) DCLF_ROW_INDEX(a_index)
+#	else
+#		define DCLF_SEAM_INDEX(a_index) (a_index)
+#	endif
 	Texture2D<float4> Borrowed(uint layer, uint texture)
 	{
-		return ResourceDescriptorHeap[HeapIndex(2 + layer * 3 + texture)];
+		return ResourceDescriptorHeap[DCLF_SEAM_INDEX(HeapIndex(2 + layer * 3 + texture))];
 	}
 
 	/**
@@ -93,7 +99,7 @@ namespace LandscapeSeams
 	float4 FetchSlice(int2 cell, float2 blend, int slice)
 	{
 #if defined(DCLF_BINDLESS_DRAW)
-		Texture2DArray<float4> Weights = ResourceDescriptorHeap[HeapIndex(0)];
+		Texture2DArray<float4> Weights = ResourceDescriptorHeap[DCLF_SEAM_INDEX(HeapIndex(0))];
 #endif
 		float4 w00 = Weights.Load(int4(cell, slice, 0));
 		float4 w10 = Weights.Load(int4(cell + int2(1, 0), slice, 0));
