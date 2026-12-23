@@ -27,6 +27,7 @@
 #include "Globals.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Variables.h"
+#include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/ProgramService.h"
 #include "RenderGraph/PublishedResources.h"
@@ -351,6 +352,7 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 		struct Frame
 		{
 			std::shared_ptr<const Resources> resources;
+			std::array<FrameAnchors::Texture::Size, kCascades> maps{};  // EntriesPass: the size of each map the preparation binds
 		};
 
 		/** @brief Draws the panes into each sun cascade's entry map with that cascade's view block, MAX-blended. */
@@ -376,7 +378,13 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 
 			void Revision(std::vector<std::uint64_t>&) const {}
 
-			Frame Prepare(const EntriesBindings&, const org::PassPrepareContext&) const { return { resources }; }
+			Frame Prepare(const EntriesBindings&, const org::PassPrepareContext& a_context) const
+			{
+				Frame frame{ .resources = resources };
+				for (std::uint32_t c = 0; c < kCascades; ++c)
+					frame.maps[c] = FrameAnchors::Texture(std::string(kEntryIds[c]), resources->entries[c]->Versioned()).PreparedSize(a_context);
+				return frame;
+			}
 
 			static bool SkipsAtExecution(const EntriesBindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
 			{
@@ -397,6 +405,10 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 				RasterProgram::PassRun passes(a_recording);
 				for (std::uint32_t c = 0; c < run->maps; ++c) {
 					const auto& cascade = run->cascades[c];
+					// Leaving a windowed cell makes the maps one texel, which a recording can bind while its run still has the cell's panes.
+					// Nothing reads those maps.
+					if (a_frame.maps[c].width != run->width || a_frame.maps[c].height != run->height)
+						continue;
 					// The whole map starts cleared: no pane anywhere, so every receiver of the cascade is shut in. The clear's render area is
 					// the map, since a cascade's viewport can be a part of its slice.
 					const RasterProgram::Colour clear{ .view = &a_bindings.targets[c], .load = rhi::LoadOp::Clear };
