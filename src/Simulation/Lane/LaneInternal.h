@@ -44,6 +44,12 @@ namespace Simulation::Lane
 		extern bool g_overlapPass;
 		extern thread_local bool t_inline3D;
 		extern bool g_flipOwed;
+		/**
+		* @brief Main thread, at a lane step's end, its jobs done and before its sync point: its controllers wrote the texture transforms' other
+		* buffer. With the overlapped tail the index flips to it here, so there is one flip a step and none beside a running step, whose
+		* controllers pick their buffer from the index. Without it the next pass keeps Main::Update's flip.
+		*/
+		void TexturesWritten();
 
 		struct Window
 		{
