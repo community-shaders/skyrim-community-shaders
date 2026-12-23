@@ -48,12 +48,12 @@ namespace RenderGraph::Frame
 	};
 
 	/**
-	 * @brief Which of the world post chain's effects are on this frame, read from the engine's own state.
+	 * @brief Which of the world post chain's effects are on this frame (PostChain::Read).
 	 * Per-frame variants such as ping-pong targets are not here, since every variant of an effect that is on is recorded.
 	 */
 	struct PostFields
 	{
-		bool read = false;          // the ImageSpace manager exists
+		bool read = false;          // the snapshot has the ImageSpace manager's inputs
 		bool volumetric = false;    // VL enabled and its effect active
 		bool sil = false;           // +0x1d8
 		bool lensFlares = false;    // +0x180

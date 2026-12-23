@@ -11,7 +11,7 @@ namespace RenderGraph::Frame
 }
 
 /**
- * @brief Reads the world post chain's engine state for CS's own post passes.
+ * @brief Reads the world post chain's state for CS's own post passes.
  *
  * The chain is ImageSpaceManager::RenderWorldPostProcess (SE 100430, AE 107148), which runs the volumetric lighting,
  * RenderPreTonemapComposites (99024 / 105675) and RenderEndOfFrameEffects (99023 / 105674).
@@ -34,7 +34,7 @@ namespace RenderGraph::Frame::PostChain
 	 */
 	void RunEndOfFrame(std::int32_t a_source, std::int32_t a_final);
 
-	/** @brief Reads the post fields from the engine now. Render owner. read is false before the ImageSpace manager exists. */
+	/** @brief The post fields of this frame: the game's part from the snapshot, the rest render state. Render owner. read is false without a snapshot of the ImageSpace manager. */
 	PostFields Read();
 
 	/** @brief The RenderWorld scopes (Main::RenderWorld, SE 100424 / AE 107142), in the order it runs them. */

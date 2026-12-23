@@ -42,6 +42,7 @@
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 #include "State.h"
+#include "Utils/Game.h"
 
 #include <algorithm>
 #include <array>
@@ -1035,6 +1036,8 @@ namespace RenderGraph::Engine::ImageSpace
 				a_in.sil = Field<bool>(sil, 0x10);
 			if (const auto iblf = Field<std::uintptr_t>(base, 0x180))
 				a_in.iblf = Field<bool>(iblf, 0x30);
+			if (const auto taa = Field<std::uintptr_t>(base, 0x1f0))
+				a_in.taaWater = Field<bool>(taa, 0x38);
 			a_in.taaK = *g.taaK;
 			std::memcpy(a_in.taaBlend.data(), g.taaBlend, sizeof(a_in.taaBlend));
 			a_in.taaThreshold = *g.taaThreshold;
@@ -1153,7 +1156,8 @@ namespace RenderGraph::Engine::ImageSpace
 			if (!block)
 				return;
 			f.slots = f.gameSlots;
-			if (auto* refraction = reinterpret_cast<RE::ImageSpaceEffect*>(EffectAt(1)); f.eof && refraction && refraction->IsActive())
+			// Refraction's IsActive returns this flag, which its geometry's draws set on the render side.
+			if (f.eof && G().refractionDrawn[1])
 				f.slots |= 1u << 1;
 			R().lastSlots = f.slots;
 			f.vlParity = Frame::PostChain::VolumetricParity();
@@ -1191,12 +1195,8 @@ namespace RenderGraph::Engine::ImageSpace
 			if (const auto base = ManagerBase())
 				if (const auto upsample = Field<std::uintptr_t>(base, 0x1f8))
 					f.upsample = Field<bool>(upsample, 0x08);
-			if (const auto base = ManagerBase())
-				if (const auto taa = Field<std::uintptr_t>(base, 0x1f0)) {
-					f.taa = Field<bool>(taa, 0x18);
-					f.taaMode = RenderGraph::Engine::Native::WorldPass::TaaForm();
-					f.taaWater = Field<bool>(taa, 0x38);
-				}
+			f.taa = Util::GetTemporal();
+			f.taaMode = RenderGraph::Engine::Native::WorldPass::TaaForm();
 		}
 
 		NativeSteps::Rows RowsOf(std::size_t a_effect)

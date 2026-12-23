@@ -28,6 +28,7 @@ namespace RenderGraph::Engine::ImageSpace
 		std::array<std::int32_t, 7> blurRadius{};
 		std::array<bool, 7> blurBright{};
 		bool hdr = false, eof = false, usesLdr = false, sil = false, iblf = false;
+		bool taaWater = false;  // TAA's water form (manager +0x1f0 -> +0x38), which the console can switch
 		float taaK = 1, taaThreshold = 0;
 		std::array<float, 4> taaBlend{};
 		// The end-of-frame slots the game turns on (bit per slot). Refraction (bit 1) is not here: its geometry turns it on.
