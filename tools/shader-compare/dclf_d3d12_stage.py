@@ -38,7 +38,8 @@ SDK = os.environ.get('VULKAN_SDK', r'C:\VulkanSDK\1.4.357.0')
 SHADERTOOL = os.path.join(ROOT, 'build', 'shader-tools', 'dclf-shadertool.exe')
 DEFAULT_SHADERS = os.path.join(MO2, 'mods', 'CS AB pascal', 'Shaders')
 # The game's options line (CS_DCLF_STAGE_DUMP), used when no options line is given.
-DEFAULT_OPTIONS = {'materialTextures': [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91],
+DEFAULT_OPTIONS = {'materialTextures': [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91,
+                                        92, 93, 94, 95, 96, 97],
                    'shadowMaskSlot': 14, 'samplerSlots': 16, 'lazyRows': True}
 FRAME_DEFINE = 'DCLF_D3D12_FRAME'
 SHADOW_FRAME_DEFINE = 'DCLF_D3D12_SHADOW_FRAME'

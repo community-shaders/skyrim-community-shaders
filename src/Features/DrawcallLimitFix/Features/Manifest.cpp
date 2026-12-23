@@ -44,6 +44,7 @@
 #include "Features/DrawcallLimitFix/Integrations/InteriorSun/WindowEntries.h"
 #include "Features/DrawcallLimitFix/Integrations/SubsurfaceScattering/SubsurfaceScattering.h"
 #include "Features/DrawcallLimitFix/Integrations/TerrainBlending/TerrainBlending.h"
+#include "Features/DrawcallLimitFix/Integrations/TerrainHelper/TerrainHelper.h"
 #include "Features/DrawcallLimitFix/Integrations/TerrainShadows/TerrainShadows.h"
 #include "Features/DrawcallLimitFix/Integrations/TerrainVariation/TerrainVariation.h"
 #include "Features/DrawcallLimitFix/Integrations/TruePBR/TruePBRIntegration.h"
@@ -209,6 +210,7 @@ namespace DCLF::Features
 		// MaterialRecord's feature slots.
 		constexpr std::span<const std::uint32_t> kFeatureTextureRegisters[] = {
 			Integrations::TruePBR::kTextureRegisters,
+			Integrations::TerrainHelper::kTextureRegisters,
 		};
 
 		constexpr bool FrameRegisterListed(std::uint32_t a_register)

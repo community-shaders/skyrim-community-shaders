@@ -3,8 +3,29 @@
 
 #include "Globals.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
+#include "Features/DrawcallLimitFix.h"
 #include "ShaderCache.h"
+#include "Snapshot/Retire.h"
 #include "State.h"
+
+namespace
+{
+	/**
+	 * @brief A block to store. Its last holder may be a capture on any thread, and the last release of a texture runs the engine's
+	 * destructor, so that goes to the main thread.
+	 */
+	std::shared_ptr<const TerrainHelper::ExtendedSlots> MakeSlots(TerrainHelper::ExtendedSlots&& a_slots)
+	{
+		return { new TerrainHelper::ExtendedSlots(std::move(a_slots)), [](TerrainHelper::ExtendedSlots* a_block) {
+					for (auto& texture : a_block->parallax) {
+						RE::NiPointer<RE::NiRefObject> reference(std::move(texture));
+						if (reference && !Snapshot::Retire::ReleaseUnlessLast(reference))
+							Snapshot::Retire::Gather(std::move(reference));
+					}
+					delete a_block;
+				} };
+	}
+}
 
 void TerrainHelper::DataLoaded()
 {
@@ -39,6 +60,7 @@ bool TerrainHelper::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)
 	for (uint32_t quadI = 0; quadI < 4; ++quadI) {
 		// Get hash key of vanilla material
 		uint32_t hashKey = 0;
+		const RE::BSShaderMaterial* material = nullptr;
 
 		if (land->loadedData->mesh[quadI] == nullptr) {
 			// continue if cannot find mesh
@@ -50,7 +72,8 @@ bool TerrainHelper::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)
 		if (geometry != nullptr) {
 			const auto shaderProp = static_cast<RE::BSLightingShaderProperty*>(geometry->GetGeometryRuntimeData().shaderProperty.get());
 			if (shaderProp != nullptr) {
-				hashKey = shaderProp->GetBaseMaterial()->hashKey;
+				material = shaderProp->GetBaseMaterial();
+				hashKey = material->hashKey;
 			}
 		}
 
@@ -83,22 +106,33 @@ bool TerrainHelper::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)
 			}
 		}
 
-		// Assign textures to material
-		{
-			const std::unique_lock lock(extendedSlotsMutex);
-			auto& slot = extendedSlots.try_emplace(hashKey).first->second;
-
-			for (uint32_t textureI = 0; textureI < 6; ++textureI) {
-				if (textureSets[textureI] == nullptr) {
-					continue;
-				}
-
-				auto txSet = textureSets[textureI];
-				if (txSet->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(3)) != nullptr) {
-					txSet->SetTexture(static_cast<RE::BSTextureSet::Texture>(3), slot.parallax[textureI]);
-				}
+		// Load the textures outside the lock, which draws and captures take
+		ExtendedSlots block;
+		std::array<bool, 6> named{};
+		for (uint32_t textureI = 0; textureI < 6; ++textureI) {
+			auto txSet = textureSets[textureI];
+			if (txSet != nullptr && txSet->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(3)) != nullptr) {
+				txSet->SetTexture(static_cast<RE::BSTextureSet::Texture>(3), block.parallax[textureI]);
+				named[textureI] = true;
 			}
 		}
+
+		// Assign textures to material. A layer that names none keeps what the hash had.
+		std::shared_ptr<const ExtendedSlots> replaced;
+		{
+			const std::unique_lock lock(extendedSlotsMutex);
+			auto& slots = extendedSlots[hashKey];
+			for (uint32_t textureI = 0; slots && textureI < 6; ++textureI) {
+				if (!named[textureI]) {
+					block.parallax[textureI] = slots->parallax[textureI];
+				}
+			}
+			if (!slots || slots->parallax != block.parallax) {
+				replaced = std::exchange(slots, MakeSlots(std::move(block)));
+			}
+		}
+		// The material may have been captured before its textures were here
+		DrawcallLimitFix::NoteMaterialWritten(material);
 	}
 
 	return true;
@@ -164,6 +198,13 @@ void TerrainHelper::SetShaderResources(ID3D11DeviceContext* a_context)
 	thExtendedRendererState.PSResourceModifiedBits = 0;
 }
 
+std::shared_ptr<const TerrainHelper::ExtendedSlots> TerrainHelper::SlotsOf(uint32_t a_hashKey)
+{
+	const std::shared_lock lock(extendedSlotsMutex);
+	const auto it = extendedSlots.find(a_hashKey);
+	return it != extendedSlots.end() ? it->second : nullptr;
+}
+
 void TerrainHelper::BSLightingShader_SetupMaterial(RE::BSLightingShaderMaterialBase const* material)
 {
 	if (!enabled) {
@@ -183,7 +224,7 @@ void TerrainHelper::BSLightingShader_SetupMaterial(RE::BSLightingShaderMaterialB
 		// hash does not exists
 		return;
 	}
-	const auto& materialBase = it->second;
+	const auto& materialBase = *it->second;
 
 	const auto state = globals::state;
 	const auto& stateData = CS_ENGINE_READ(GraphicsState, CapturePoint, globals::game::graphicsState)->GetRuntimeData();

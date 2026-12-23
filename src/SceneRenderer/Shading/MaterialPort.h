@@ -58,6 +58,9 @@ namespace SceneRenderer
 			std::array<std::byte, kMaxMaterialBytes> bytes{};
 			std::uint32_t textureCount = 0;
 			std::array<TextureField, kMaxTextureFields> textures{};
+			// By resolved contributor: the byte offset of the pointers its `textures` callback gave, which follow the material's own
+			// bytes and are texture fields like its own. 0 without any.
+			std::array<std::uint16_t, Extensions::kMaterialContributorSlots> ownTextures{};
 
 			template <class T>
 			T At(std::size_t a_offset) const
@@ -79,8 +82,11 @@ namespace SceneRenderer
 			bool HasTexture(std::uint16_t a_offset) const { return At<const void*>(a_offset) != nullptr; }
 		};
 
-		/** @brief Any thread that may read the material. */
-		bool Capture(const RE::BSShaderMaterial& a_material, MaterialSnapshot& a_out);
+		/** @brief The owners of the textures the contributors keep beside a material (Api::MaterialContributor::textures). */
+		using TextureOwners = std::array<std::shared_ptr<const void>, Extensions::kMaterialContributorSlots>;
+
+		/** @brief Any thread that may read the material. a_owners takes the contributors' texture owners, for a caller that keeps the snapshot. */
+		bool Capture(const RE::BSShaderMaterial& a_material, MaterialSnapshot& a_out, TextureOwners* a_owners = nullptr);
 
 		/**
 		 * @brief A snapshot on its way to the scene work, holding a reference on the material taken at capture.
@@ -94,6 +100,8 @@ namespace SceneRenderer
 			// A reference on each view, taken while the material and its textures are alive.
 			// A writer may swap a texture out and free it before the scene work asks for its binding, so the snapshot holds them.
 			std::array<winrt::com_ptr<ID3D11ShaderResourceView>, kMaxTextureFields> views;
+			// The contributors' textures are not the material's, so its reference does not keep them.
+			TextureOwners owners;
 		};
 		/** @brief The captures for the scene work, its only consumer. */
 		// No wake of its own. Requests and attaches wake the pass themselves, and writers' captures wait for the frame's pass.

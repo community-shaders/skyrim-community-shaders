@@ -93,7 +93,7 @@ names it ([The DCLF set](#the-dclf-set)).
 
 -   **With Community Shaders' features**, each through its integration (`Integrations/IntegrationList.cpp`): Advanced Skin, Cloud
     Shadows, Dynamic Cubemaps, Exponential Height Fog, Extended Translucency, IBL, Light Limit Fix, Linear Lighting, Skylighting,
-    Subsurface Scattering, Terrain Blending, Terrain Shadows, Terrain Variation, TruePBR, Volumetric Shadows and
+    Subsurface Scattering, Terrain Blending, Terrain Helper, Terrain Shadows, Terrain Variation, TruePBR, Volumetric Shadows and
     Water Effects. An integration supplies the feature's frame textures, material feature textures, per-object values and held
     groups as data; a feature's shader setup is never called per DCLF draw. A hook on a shader setup function must not assume every
     call is a real draw.
@@ -2712,7 +2712,10 @@ from the shape (Features/Faces).
 
 -   **Landscape** (Features/Landscape): the terrain's MTLand and MTLandLODBlend techniques (8, 19). Core keeps the
     MTLand material handling, the landscape lights (`kObjectLandscapeLights`) and the land-blend extras (`kObjectLandBlend`). TruePBR
-    landscape layers' displacement (t80-t85) and RMAOS (t86-t91) are material feature textures.
+    landscape layers' displacement (t80-t85) and RMAOS (t86-t91) are material feature textures. So are Terrain Helper's height maps
+    (t92-t97), which belong to a vanilla landscape material but are kept beside it, by its hash: the material's capture reads them
+    (`Api::MaterialContributor::textures`) and holds their owner, and the material row carries a flag per layer
+    (`MaterialRowHeader::featureFlags`). The terrain virtual texture's bakes draw from the same rows.
 -   **Terrain Variation on meshes** (Integrations/TerrainVariation): the join gives a mesh that shares a texture with the landscape a
     feature object bit, whose record flag (`DCLFRecordFlags` bit 3) Lighting.hlsl reads beside the feature's setting.
 -   **Under Terrain Blending** (`Integrations/TerrainBlending`), DCLF draws the terrain

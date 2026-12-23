@@ -418,7 +418,7 @@ namespace SceneRenderer::Extensions
 			for (std::size_t i = 0; i < registers.size(); ++i)
 				registersValid = registersValid && registers[i] >= kPixelTextureSlots && registers[i] < kTextureRegisters && (i == 0 || registers[i] > registers[i - 1]);
 			return !a_contributor.name.empty() && a_contributor.sample && a_contributor.evaluate && stageValid && (classCallbacks == 0 || classCallbacks == 3) &&
-			       registersValid;
+			       registersValid && (!a_contributor.textures || !registers.empty());
 		}
 
 		/** @brief Adds a_contributor. Each contributor's registers take consecutive feature texture slots. */
@@ -463,6 +463,7 @@ namespace SceneRenderer::Extensions
 			entry.witnessWords = a_contributor.witnessWords;
 			entry.signatureBits = a_contributor.signatureBits;
 			entry.materialClass = a_contributor.materialClass;
+			entry.textures = a_contributor.textures;
 			entry.sample = a_contributor.sample;
 			entry.takesPass = a_contributor.takesPass;
 			entry.covers = a_contributor.covers;

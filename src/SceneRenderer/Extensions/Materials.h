@@ -39,7 +39,7 @@ namespace SceneRenderer::Extensions
 	 * @brief Number of MaterialRecord::featureTextures slots, frozen by DCLFObjects.hlsli's DCLFMaterialTextureIndex decode.
 	 * Contributors' registers fill them in ascending order from slot 0.
 	 */
-	inline constexpr std::uint32_t kFeatureTextureSlots = 14;
+	inline constexpr std::uint32_t kFeatureTextureSlots = 18;
 	/** @brief Total frame witness words across all contributors. */
 	inline constexpr std::uint32_t kMaterialContributorWitnessWords = 4;
 	/** @brief A snapshot not of any contributor's class. A class is its contributor's resolved index plus 1. */
@@ -140,6 +140,10 @@ namespace SceneRenderer::Api
 		}
 		bool HasTexture(std::uint16_t a_offset) const { return At<const void*>(a_offset) != nullptr; }
 		ID3D11ShaderResourceView* View(std::uint16_t a_offset) const;
+		/** @brief The texture its `textures` callback gave for the register at a_local, or null. A key, never followed. */
+		const void* OwnTexture(std::uint32_t a_local) const;
+		/** @brief OwnTexture's view, null while the texture loads. */
+		ID3D11ShaderResourceView* OwnView(std::uint32_t a_local) const;
 
 		// Record writes, evaluate only. Stage floats use Lighting's StageLayout order. Feature textures go by local index, and extras are dropped.
 		void ResetRecord();
@@ -150,6 +154,8 @@ namespace SceneRenderer::Api
 		/** @brief Takes the material's texture out of a slot, so a projected technique's own texture is read there. */
 		void ClearTexture(std::uint32_t a_slot);
 		void FeatureTexture(std::uint32_t a_local, ID3D11ShaderResourceView* a_view);
+		/** @brief Sets bits of the material row's feature flags word (MaterialRowHeader::featureFlags), which every contributor shares. */
+		void SetFeatureFlags(std::uint32_t a_flags);
 
 	private:
 		const Extensions::MaterialContributorInputs& inputs;
@@ -157,6 +163,7 @@ namespace SceneRenderer::Api
 		MaterialRecord* out;      // null for takesPass and covers
 
 		const void* HeldPointer() const;
+		std::uint16_t OwnOffset(std::uint32_t a_local) const;  // OwnTexture's byte offset in the snapshot, or 0
 		// Copies a_bytes at a_offset into a_out if the snapshot has them, otherwise leaves a_out as it is.
 		void Read(std::size_t a_offset, void* a_out, std::size_t a_bytes) const;
 	};
@@ -176,6 +183,7 @@ namespace SceneRenderer::Extensions
 		std::uint32_t signatureBits = 0;
 		Api::MaterialClass materialClass;
 		std::uint8_t classIndex = kNoMaterialClass;
+		decltype(Api::MaterialContributor::textures) textures = nullptr;
 		decltype(Api::MaterialContributor::sample) sample = nullptr;
 		decltype(Api::MaterialContributor::takesPass) takesPass = nullptr;
 		decltype(Api::MaterialContributor::covers) covers = nullptr;
