@@ -920,8 +920,11 @@ namespace SceneRenderer
 		if (++s.scenesDroppedLogged <= 16 || s.scenesDroppedLogged % 100 == 0)
 			logger::info("[DCLF] scene {} not adopted ({}): {} ({} not adopted)", snapshot->serial, kWhy[kind], a_text, s.scenesDroppedLogged);
 		// A build that is staged again and again and never switches in (like the anchors' Starved).
-		// A new build state is a new input. Without one, scenes dropped for their builds this often are a schedule bug.
-		if (a_why == Drop::BuildReplaced) {
+		// A new build state is a new input, and so is a replacing build still to come (a_epochs). Without one, scenes dropped for
+		// their builds this often are a schedule bug.
+		if (a_why == Drop::BuildReplaced && !a_epochs.empty()) {
+			s.restageWatch.NoteInput();
+		} else if (a_why == Drop::BuildReplaced) {
 			const std::uint64_t stateSerial = s.buildState ? s.buildState->serial : 0;
 			if (stateSerial != s.restageInputSerial) {
 				s.restageInputSerial = stateSerial;

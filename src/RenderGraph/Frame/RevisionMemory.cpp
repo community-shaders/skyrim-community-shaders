@@ -44,6 +44,9 @@ namespace RenderGraph::Frame::Revision
 				a_coordinator.retiring.pop_front();
 			// The assembler keeps the publication the last adoption replaced until it is reclaimed. It names that revision's versions.
 			a_coordinator.assembler->ReclaimRetired();
+			// The payloads of buffers that are gone. A later Begin does it when a caller is posting contents now.
+			if (const std::unique_lock lock(a_coordinator.bufferMutex, std::try_to_lock); lock.owns_lock())
+				std::erase_if(a_coordinator.adoptedPayloads, [](const auto& a_entry) { return a_entry.second.buffer.expired(); });
 			// A replaced version goes once its retiring revision, the recordings that bound it and the frames that ran it are gone.
 			// One still held long after is a holder this rule missed.
 			constexpr std::uint64_t kHeldFrames = 600;

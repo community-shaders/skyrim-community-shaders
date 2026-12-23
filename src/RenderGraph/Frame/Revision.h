@@ -179,7 +179,7 @@ namespace RenderGraph::Frame::Revision
 	enum class FragmentDrop
 	{
 		Stale,          // recorded against other frame versions
-		BuildReplaced,  // an epoch's build it was recorded on is neither attached nor staged any more
+		BuildReplaced,  // an epoch's build it was recorded on is neither attached nor staged any more, or its staged one is outdated
 		Refused,        // ORG refused its staged builds at the adoption
 		Superseded,     // a newer fragment for the same revision, or its revision was superseded
 	};
@@ -208,7 +208,8 @@ namespace RenderGraph::Frame::Revision
 		std::function<void(const std::shared_ptr<const void>& a_value)> taken;
 		// Inside the adoption point, after its staged builds attached.
 		std::function<void(const std::shared_ptr<const void>& a_value)> adopt;
-		// Not adopted. The source keeps it to release it off the render thread, and makes a new one.
+		// Not adopted. The source keeps it to release it off the render thread, and makes a new one. a_epochs: the epochs refused, or
+		// those whose replacing builds are still to come (BuildReplaced). A new fragment is dropped too until they are staged.
 		std::function<void(const std::shared_ptr<const void>& a_value, FragmentDrop a_why, std::string_view a_text, std::span<const std::uint32_t> a_epochs)> drop;
 		// Once per Begin, before taking: what this Begin takes of the source. Newest: its newest posted fragment. Given: the fragment the
 		// source hands in a_given (empty for none), taken out of the post earlier by a game-side taker (TakePostedFragment). Skip: nothing,

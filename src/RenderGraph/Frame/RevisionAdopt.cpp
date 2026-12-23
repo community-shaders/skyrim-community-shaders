@@ -164,7 +164,7 @@ namespace RenderGraph::Frame::Revision
 								if (const auto old = buffer->Current(); old && old != entry.version)
 									WatchReplaced(a_coordinator, old->resource, entry.name, a_frame);
 								buffer->Adopt(entry.version);
-								a_coordinator.adoptedPayloads[entry.key] = entry.payload;
+								a_coordinator.adoptedPayloads[entry.key] = { buffer, entry.payload };
 							}
 					}
 					// A declared buffer's twin makes its D3D11 export of the version and reads its count from it.
@@ -231,7 +231,7 @@ namespace RenderGraph::Frame::Revision
 					stats->maxMembers = (std::max)(stats->maxMembers, static_cast<std::uint32_t>(members.size()));
 					stats->maxRecordings = (std::max)(stats->maxRecordings, revision->recordingCount);
 					stats->maxBuilds = (std::max)(stats->maxBuilds, static_cast<std::uint32_t>(stagedEpochs.size()));
-					stats->inputFrames.push_back(inputFrames);
+					stats->inputFrames.Note(inputFrames);
 					stats->fragmentsWithRevision += fragmentCount;
 				}
 			}
@@ -341,6 +341,33 @@ namespace RenderGraph::Frame::Revision
 			if (awaiting.empty())
 				return true;
 			a_revision.blocked = fmt::format("graphs of epochs [{}] for frame placement {}", fmt::join(awaiting, ", "), a_revision.layout->Id());
+			return false;
+		}
+
+		/**
+		* @brief Whether no staged build the revision or its held fragments attach is outdated (GraphHost::StagedOutdated). An outdated
+		* one is a replaced build whose replacement is still to come: the revision waits for it and records again on it. Render thread.
+		*/
+		bool StagedBuildsCurrent(const Coordinator& a_coordinator, PreparedRevision& a_revision)
+		{
+			std::vector<std::uint32_t> outdated;
+			const auto note = [&](std::uint32_t a_epoch) {
+				if (a_revision.host->StagedOutdated(a_epoch) && std::ranges::find(outdated, a_epoch) == outdated.end())
+					outdated.push_back(a_epoch);
+			};
+			if (a_revision.recordings)
+				for (const auto epoch : FrameAnchors::RevisionStagedEpochs(*a_revision.recordings))
+					note(epoch);
+			for (std::uint32_t s = 0; s < a_coordinator.sourceCount; ++s)
+				if (const auto& held = a_coordinator.sources[s]->held; held && HasSourceMember(&a_revision, s))
+					for (const auto& [epoch, build] : held->builds)
+						if (build == a_revision.host->StagedGeneration(epoch))
+							note(epoch);
+			if (outdated.empty())
+				return true;
+			a_revision.blocked = fmt::format("new graphs of epochs [{}], whose configuration changed after they were staged", fmt::join(outdated, ", "));
+			static Util::ReasonLog s_outdated("[ORG] frame revision: staged graphs are outdated, and their replacements are awaited");
+			s_outdated.Report(fmt::format("epochs [{}]", fmt::join(outdated, ", ")), fmt::format("revision {}", a_revision.serial));
 			return false;
 		}
 
@@ -515,6 +542,8 @@ namespace RenderGraph::Frame::Revision
 					return;
 				}
 			}
+			if (!StagedBuildsCurrent(a_coordinator, revision))
+				return;
 			// A layout's graphs attach as one set, before anything else of the revision is adopted.
 			if (std::string refused; revision.layout && !AttachLayoutBuilds(a_coordinator, revision, refused)) {
 				Supersede(a_coordinator, fmt::format("its frame placement's graphs could not attach: {}", refused));

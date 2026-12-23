@@ -150,9 +150,11 @@ namespace RenderGraph::Frame::Revision
 	{
 		/**
 		* @brief Whether every build a_fragment's recordings are of is attached or staged. a_staged gets the staged ones, which attach
-		* with it. a_why says which is neither.
+		* with it. a_why says which is neither. An outdated staged build (GraphHost::StagedOutdated) counts as replaced: it goes to
+		* a_outdated, and the build that replaces it is still to come.
 		*/
-		bool FragmentBuildsReady(const Fragment& a_fragment, std::vector<std::uint32_t>& a_staged, std::string& a_why)
+		bool FragmentBuildsReady(const Fragment& a_fragment, std::vector<std::uint32_t>& a_staged, std::string& a_why,
+			std::vector<std::uint32_t>* a_outdated = nullptr)
 		{
 			a_staged.clear();
 			if (a_fragment.builds.empty())
@@ -164,6 +166,12 @@ namespace RenderGraph::Frame::Revision
 					continue;
 				const std::uint64_t staged = host->StagedGeneration(epoch);
 				if (generation != 0 && generation == staged) {
+					if (host->StagedOutdated(epoch)) {
+						a_why = fmt::format("{}'s staged build {} was made before the epoch's configuration changed", EpochText(epoch), staged);
+						if (a_outdated)
+							a_outdated->push_back(epoch);
+						return false;
+					}
 					if (std::ranges::find(a_staged, epoch) == a_staged.end())
 						a_staged.push_back(epoch);
 					continue;
@@ -268,9 +276,10 @@ namespace RenderGraph::Frame::Revision
 		bool AttachFragmentBuilds(Coordinator& a_coordinator, SourceState& a_state, Fragment& a_fragment)
 		{
 			std::vector<std::uint32_t> staged;
+			std::vector<std::uint32_t> outdated;
 			std::string why;
-			if (!FragmentBuildsReady(a_fragment, staged, why)) {
-				DropFragment(a_coordinator, a_state, std::move(a_fragment), FragmentDrop::BuildReplaced, why);
+			if (!FragmentBuildsReady(a_fragment, staged, why, &outdated)) {
+				DropFragment(a_coordinator, a_state, std::move(a_fragment), FragmentDrop::BuildReplaced, why, outdated);
 				return false;
 			}
 			if (staged.empty())
