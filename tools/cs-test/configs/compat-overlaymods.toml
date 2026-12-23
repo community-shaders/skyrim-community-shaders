@@ -5,6 +5,9 @@
 # "loot" on. "[ORG] plugin calls" lines in the log name each call a mod did not get.
 # A loot beam needs an item worth at least 30 gold (LootBeamMinGoldValue), in sight of the player and not owned. Custom Markers looks for
 # new ones once a second.
+# "Compat - Custom Markers" has a CustomMarkers.ini with [NavigationOverlay] LootBeamRequireLOS=0 and LootBeamOcclusion=0, so
+# no rock on the way hides the beam, and [Logging] LootBeamPerfLog=1: CustomMarkers.log then says why each beam is drawn or
+# not, and expect.log below needs one that was.
 # Magelight's launcher needs "demoViews" in its Magelight.json, which "Compat - MagelightUI" has. In native mode its page is still
 # not drawn: it skips frames on the render thread (docs/development/mod-compatibility.md).
 # SkyLine opens a window of its own while the game starts, which takes the focus: expect.focus_windows.
@@ -42,23 +45,50 @@ frames = 1
 do = "presentshot"
 arg = "start-presented"
 
+# placeatme puts an object at the player's feet whatever distance it is given, so the player goes to the open path ahead, leaves an ore
+# vein (MineOreIron03) there and comes back. A dropped weapon would fall through the ground here. The player stays beside the vein for two
+# of the mod's scans, as it marks only what the player has been near.
 [[steps]]
 at = "previous"
-frames = 10
+frames = 30
 do = "console"
-arg = "player.placeatme 13989 1 200 0"
+arg = "player.setpos x 31764"
 
 [[steps]]
 at = "previous"
-frames = 10
+frames = 1
 do = "console"
-arg = "player.placeatme 13989 1 350 0"
+arg = "player.setpos y -17060"
 
 [[steps]]
 at = "previous"
-frames = 10
+frames = 1
 do = "console"
-arg = "player.placeatme 13989 1 250 3"
+arg = "player.setpos z -4380"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.placeatme 10D063 1"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4440"
 
 [[steps]]
 at = "previous"
@@ -150,6 +180,7 @@ frames = 10
 do = "exit"
 
 [expect]
+log = ["LootBeam DRAW SUCCESS"]
 reach = "world-ready"
 shots = ["start", "loot", "apocrypha", "magelight"]
 focus_windows = ["SkyLineWindow"]
