@@ -39,7 +39,7 @@ namespace DCLF::Features::Effects
 				std::memcpy(out.data(), reinterpret_cast<const std::byte*>(a_material) + kEffectWrittenFirst, out.size());
 			return out;
 		}
-		// The base colour and its scale (+0x6c, past the bytes above), which a particle light follows.
+		// The base colour and its scale (+0x6c), which a particle light follows.
 		std::array<float, 4> EffectColourOf(const RE::BSShaderMaterial* a_material)
 		{
 			const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(a_material);  // lifetime-ok: the property the controller updates holds it
