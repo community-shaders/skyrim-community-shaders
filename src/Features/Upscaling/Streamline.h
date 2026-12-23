@@ -79,6 +79,8 @@ public:
 	[[nodiscard]] bool IsXeSSHardwareAccelerated() const { return featureXeSS && isIntelGPU; }
 	[[nodiscard]] bool IsFSRSupported() const { return featureFSR; }
 	[[nodiscard]] bool IsFSRFGSupported() const { return featureFSRFG; }
+	/** @brief Whether FSR frame generation was left out because the graphics driver offers too few graphics queues for it. */
+	[[nodiscard]] bool FSRFGLacksQueues() const { return fsrfgLacksQueues; }
 
 	/** @brief Outcome of one regular upscaler evaluation. */
 	enum class EvaluationResult : uint8_t
@@ -250,6 +252,7 @@ private:
 
 	// DLSS-G requires VK_NV_optical_flow before Streamline initialization.
 	bool dlssgHardware = false;
+	bool fsrfgLacksQueues = false;
 	// Native mode: the adapter the device is made on (InitializeForNative), which the DLSS-G hardware probe checks.
 	uint64_t nativeAdapterLuid = 0;
 

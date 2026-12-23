@@ -188,26 +188,29 @@ static bool VulkanMutableDescriptorsSupported(PFN_vkGetInstanceProcAddr a_gipa, 
 	return mutableFeatures.mutableDescriptorType == VK_TRUE;
 }
 
-// Probe with the system loader before slInit decides which FG plugin to load. A nonzero a_luid (native mode) checks only the
-// adapter the device is made on, so a second GPU's optical flow does not load DLSS-G for a device that lacks it.
-static bool ProbeDLSSGHardware(uint64_t a_luid)
+// What the frame generation plugins need of the GPU.
+struct FrameGenHardware
 {
-	if (Switches::On("CS_FORCE_FSR_FG")) {
-		logger::info("[Streamline] CS_FORCE_FSR_FG=1: hardware probe reports no DLSS-G (FSR-FG path forced)");
-		return false;
-	}
+	bool opticalFlow = false;     // DLSS-G: VK_NV_optical_flow
+	uint32_t graphicsQueues = 0;  // the graphics family's queues, on the GPU with the most; 0 when Vulkan did not say
+};
 
+// Probe with the system loader before slInit decides which FG plugins to load. A nonzero a_luid (native mode) checks only the
+// adapter the device is made on, so a second GPU's optical flow does not load DLSS-G for a device that lacks it.
+static FrameGenHardware ProbeFrameGenHardware(uint64_t a_luid)
+{
+	FrameGenHardware hardware;
 	wchar_t sysDir[MAX_PATH]{};
 	if (!GetSystemDirectoryW(sysDir, MAX_PATH))
-		return false;
+		return hardware;
 	const auto vkPath = std::wstring(sysDir) + L"\\vulkan-1.dll";
 	HMODULE vk = LoadLibraryExW(vkPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
 	if (!vk) {
 		logger::warn("[Streamline] system vulkan-1.dll unavailable - assuming no DLSS-G hardware");
-		return false;
+		return hardware;
 	}
 
-	bool found = false;
+	bool& found = hardware.opticalFlow;
 	// Why the probe found nothing, when it isn't "the adapter has no optical flow": a Vulkan setup that can't see the adapter
 	// at all also fails CS's device creation, and the log should say so rather than blame the GPU.
 	std::string failure;
@@ -231,6 +234,7 @@ static bool ProbeDLSSGHardware(uint64_t a_luid)
 			auto enumExts = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(gipa(instance, "vkEnumerateDeviceExtensionProperties"));
 			auto destroyInstance = reinterpret_cast<PFN_vkDestroyInstance>(gipa(instance, "vkDestroyInstance"));
 			auto getProps2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(gipa(instance, "vkGetPhysicalDeviceProperties2"));
+			auto getQueues = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(gipa(instance, "vkGetPhysicalDeviceQueueFamilyProperties"));
 			if (enumDevices && enumExts && (!a_luid || getProps2)) {
 				uint32_t count = 0;
 				enumDevices(instance, &count, nullptr);
@@ -249,6 +253,16 @@ static bool ProbeDLSSGHardware(uint64_t a_luid)
 							continue;
 					}
 					adapterListed = true;
+					if (getQueues) {
+						uint32_t familyCount = 0;
+						getQueues(dev, &familyCount, nullptr);
+						std::vector<VkQueueFamilyProperties> families(familyCount);
+						getQueues(dev, &familyCount, families.data());
+						// The first graphics family is the one the device takes its queues from.
+						const auto graphics = std::ranges::find_if(families, [](const auto& a_family) { return (a_family.queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0; });
+						if (graphics != families.end())
+							hardware.graphicsQueues = std::max(hardware.graphicsQueues, graphics->queueCount);
+					}
 					uint32_t extCount = 0;
 					enumExts(dev, nullptr, &extCount, nullptr);
 					std::vector<VkExtensionProperties> exts(extCount);
@@ -259,8 +273,6 @@ static bool ProbeDLSSGHardware(uint64_t a_luid)
 							break;
 						}
 					}
-					if (found)
-						break;
 				}
 			}
 			if (destroyInstance)
@@ -276,11 +288,18 @@ static bool ProbeDLSSGHardware(uint64_t a_luid)
 	if (!failure.empty()) {
 		logger::warn("[Streamline] hardware probe: Vulkan can't see {}: {}; DLSS-G is treated as unavailable",
 			a_luid ? "the native device's adapter" : "any GPU", failure);
-		return false;
+		return hardware;
 	}
 	logger::info("[Streamline] hardware probe: DLSS-G-class GPU (VK_NV_optical_flow) {}{}", found ? "present" : "absent",
 		a_luid ? " on the native device's adapter" : "");
-	return found;
+	if (Switches::On("CS_FORCE_FSR_FG")) {
+		logger::info("[Streamline] CS_FORCE_FSR_FG=1: hardware probe reports no DLSS-G (FSR-FG path forced)");
+		found = false;
+	}
+	// The device is made with the same cap (NativeDevice.cpp).
+	if (const auto cap = Switches::Number("CS_ORG_VK_QUEUES"); a_luid && cap > 0)
+		hardware.graphicsQueues = std::min(hardware.graphicsQueues, static_cast<uint32_t>(cap));
+	return hardware;
 }
 
 bool Streamline::Initialize()
@@ -335,7 +354,12 @@ bool Streamline::Initialize()
 	const auto slDirWide = slDir.wstring();
 	const wchar_t* pluginPaths[] = { slDirWide.c_str() };
 	// The controller keeps at most one frame-generation feature loaded at runtime.
-	dlssgHardware = ProbeDLSSGHardware(native ? nativeAdapterLuid : 0);
+	const auto hardware = ProbeFrameGenHardware(native ? nativeAdapterLuid : 0);
+	dlssgHardware = hardware.opticalFlow;
+	// sl.fsr_g presents on graphics queues of its own: 3, beside the device's one (mirrors its slOnPluginLoad). A device that cannot
+	// give a loaded plugin its queues gets no Streamline at all, which would take FSR and XeSS upscaling with it.
+	constexpr uint32_t kFsrFrameGenQueues = 3;
+	fsrfgLacksQueues = !d3d11 && !d3d12 && hardware.graphicsQueues && hardware.graphicsQueues < 1 + kFsrFrameGenQueues;
 
 	// Frame generation needs Reflex and PCL. DLSS-G does not load without Reflex. FSR-FG needs PCL's present marker: without it
 	// sl.common never recycles the input copies it makes each frame, and holds 32 frames of them (3.3 GB at 4K, past the budget of
@@ -351,7 +375,11 @@ bool Streamline::Initialize()
 	// offered there.
 	std::vector<sl::Feature> featuresToLoad;
 	if (!d3d11)
-		featuresToLoad = { sl::kFeatureFSR, sl::kFeatureXeSS, sl::kFeatureFSR_G };
+		featuresToLoad = { sl::kFeatureFSR, sl::kFeatureXeSS };
+	if (!d3d11 && !fsrfgLacksQueues)
+		featuresToLoad.push_back(sl::kFeatureFSR_G);
+	if (fsrfgLacksQueues)
+		logger::info("[Streamline] FSR-FG is not loaded: it needs {} graphics queues, and the graphics driver offers {}", 1 + kFsrFrameGenQueues, hardware.graphicsQueues);
 	if (dlssRequested)
 		featuresToLoad.push_back(sl::kFeatureDLSS);
 	else

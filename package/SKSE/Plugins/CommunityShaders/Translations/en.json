@@ -4896,6 +4896,7 @@
     "feature.upscaling.display_header": "Display",
     "feature.upscaling.fg_auto": "Auto",
     "feature.upscaling.fg_dynamic": "Dynamic",
+    "feature.upscaling.fg_fsr_queues_note": "FSR frame generation is not available: this graphics driver offers too few graphics queues for it. Upscaling is not affected.",
     "feature.upscaling.fg_header": "Frame Generation",
     "feature.upscaling.fg_method": "Frame Generation Method",
     "feature.upscaling.fg_method_dlssg": "DLSS FG",

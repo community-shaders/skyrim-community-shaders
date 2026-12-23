@@ -318,6 +318,10 @@ void Upscaling::DrawSettings()
 				settings.frameGenMethod = (uint)fgMethods[std::clamp(fgSel, 0, static_cast<int>(fgMethods.size()) - 1)];
 		}
 
+		if (streamline->FSRFGLacksQueues())
+			ImGui::TextWrapped("%s", T(TKEY("fg_fsr_queues_note"),
+				"FSR frame generation is not available: this graphics driver offers too few graphics queues for it. Upscaling is not affected."));
+
 		if (settings.frameGeneration && GetFrameGenMethod() == FrameGenMethod::kDLSSG && dlssgAvailable) {
 			const uint32_t maxFrames = streamline->GetDLSSGMaxFramesToGenerate();
 			const uint     maxMultiplier = std::clamp<uint>(maxFrames > 0u ? maxFrames + 1u : 2u, 2u, 6u);

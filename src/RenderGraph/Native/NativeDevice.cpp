@@ -363,6 +363,9 @@ namespace RenderGraph::Engine::Native
 			// The graph binds through descriptor buffers, as on DXVK's device, or update-after-bind descriptor sets on devices without
 			// mutable descriptors (Pascal).
 			ci.vulkanBindingModels = rhi::vulkan::BindingModel_DescriptorBuffer | rhi::vulkan::BindingModel_DescriptorSets;
+			// CS_ORG_VK_QUEUES=<n> plays a driver that offers n queues of each family (1 on Intel).
+			if (const auto cap = Switches::Number("CS_ORG_VK_QUEUES"); cap > 0)
+				ci.vulkanQueuesPerFamily = static_cast<uint32_t>(cap);
 			// CS_ORG_VK_RESOURCE_HEAP=<n> caps the resource heap at n descriptors, down to BasicRHI's minimum. It plays a device whose set
 			// layouts hold fewer descriptors than its limits say (65535 on Intel Arc under Mesa).
 			if (const auto cap = Switches::Number("CS_ORG_VK_RESOURCE_HEAP"); cap != 0)

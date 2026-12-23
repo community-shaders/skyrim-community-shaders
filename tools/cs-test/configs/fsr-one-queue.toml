@@ -1,0 +1,47 @@
+# FSR upscaling on a driver that offers one graphics queue (Intel's): org.vk_queues plays it. FSR frame generation needs queues of its
+# own and must be left out alone: Streamline, and with it FSR and XeSS upscaling, has to stay. DLSS frame generation wants a queue
+# too, so it is left out as on a GPU without it. Frame generation is on in the settings, which must change nothing.
+# Compose it: native-vulkan+fsr-one-queue.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[env]
+CS_ORG_VK_QUEUES = "1"
+CS_FORCE_FSR_FG = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "setting"
+arg = "Upscaling.frameGeneration=true"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=1"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "quality"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["quality"]
+log = ["at most 1 queue(s) of each family are used", "FSR=true XeSS=true FSR-G=false", "-> FSR quality 1"]
+no_log = ["frame tap error", "disabling Streamline"]

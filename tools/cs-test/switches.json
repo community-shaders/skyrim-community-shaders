@@ -2074,6 +2074,16 @@
 			"description": "1: guest resource, view, shader, state and query handles log the first use of every method per call site"
 		},
 		{
+			"name": "CS_ORG_VK_QUEUES",
+			"key": "org.vk_queues",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "<n>: native Vulkan: the device uses at most n queues of each queue family, and FSR frame generation is chosen by that number; 1 plays an Intel GPU"
+		},
+		{
 			"name": "CS_ORG_VK_RESOURCE_HEAP",
 			"key": "org.vk_resource_heap",
 			"type": "int",
