@@ -105,8 +105,11 @@ namespace DCLF::Features::TreeWind
 
 			bool Same(const Api::GeometryCopy& a_other) const override
 			{
+				const auto* other = Api::CopyAs<ShapeCopy>(&a_other);
+				if (!other)
+					return false;
 				const auto& x = *shape;
-				const auto& y = *static_cast<const ShapeCopy&>(a_other).shape;
+				const auto& y = *other->shape;
 				return x.vertexBuffer == y.vertexBuffer && x.facts.vertexCount == y.facts.vertexCount && x.blockKey == y.blockKey &&
 				       x.facts.worldScale == y.facts.worldScale && x.kind == y.kind && x.treeMods == y.treeMods;
 			}
@@ -379,8 +382,7 @@ namespace DCLF::Features::TreeWind
 			const auto& tables = a_context.tables;
 			const auto* geometry = a_slot < tables.objectGeometry.size() ? tables.objectGeometry[a_slot] : nullptr;
 			const auto* record = geometry ? a_context.Mirror().Geometry(geometry) : nullptr;
-			// Only the sub-index type has a copy contribution, so the copy is a ShapeCopy.
-			const auto* copy = record ? static_cast<const ShapeCopy*>(record->copy.get()) : nullptr;
+			const auto* copy = record ? Api::CopyAs<ShapeCopy>(record->copy.get()) : nullptr;
 			auto& state = a_context.State<LodComponent>();
 			if (const auto it = state.bySlot.find(a_slot); it != state.bySlot.end()) {
 				if (copy && it->second == copy->shape)

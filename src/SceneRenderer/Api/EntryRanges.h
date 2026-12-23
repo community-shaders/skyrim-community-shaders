@@ -25,9 +25,19 @@ namespace SceneRenderer::Api
 	{
 	public:
 		virtual ~GeometryCopy() = default;
-		/** @brief Whether a_other, made by the same contribution, is a copy of the same data. */
+		/** @brief Whether a_other is a copy of the same data. It can be another feature's: use CopyAs. */
 		virtual bool Same(const GeometryCopy& a_other) const = 0;
 	};
+
+	/**
+	 * @brief a_copy as the feature's own type, or null. Each geometry type's feature attaches its own kind of copy, so a component
+	 * that sees every resident also meets other features' copies.
+	 */
+	template <class T>
+	const T* CopyAs(const GeometryCopy* a_copy)
+	{
+		return dynamic_cast<const T*>(a_copy);
+	}
 
 	/** @brief Whether two records' copies are of the same data, or both missing. */
 	inline bool SameCopies(const std::shared_ptr<const GeometryCopy>& a_left, const std::shared_ptr<const GeometryCopy>& a_right)

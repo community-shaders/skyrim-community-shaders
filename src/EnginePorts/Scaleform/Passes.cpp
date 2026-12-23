@@ -1221,8 +1221,13 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		FrameAnchors::Texture ColourOf(Role a_role, ID3D11Texture2D* a_colour, DXGI_FORMAT a_format, std::string& a_ownId)
 		{
 			a_ownId.clear();
-			if (const auto target = EngineTargetOf(a_colour); target >= 0)
+			if (const auto target = EngineTargetOf(a_colour); target >= 0) {
+				// UiTargetOf sends the displays to HDR's texture, so a surface of the back buffer is only drawn while HDR is off.
+				if (target == static_cast<std::int32_t>(RE::RENDER_TARGET::kFRAMEBUFFER))
+					if (auto backBuffer = RenderGraph::Engine::UiTargets::With(false).backBuffer)
+						return backBuffer;
 				return AfterUpscale(FrameAnchors::Colour(static_cast<std::uint32_t>(target)));
+			}
 			if (auto owned = ORGHDRDisplay::Get().GraphOf(a_colour)) {
 				// The graph-owned HDR UI twin, which the composite reads.
 				a_ownId = "cs.scaleform.hdr-ui";

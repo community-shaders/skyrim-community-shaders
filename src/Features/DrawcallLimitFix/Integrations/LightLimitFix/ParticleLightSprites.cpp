@@ -54,7 +54,11 @@ namespace DCLF::Integrations::LightLimitFix::ParticleSprites
 		struct TintCopy final : Api::GeometryCopy
 		{
 			VertexTint tint;
-			bool Same(const Api::GeometryCopy& a_other) const override { return tint == static_cast<const TintCopy&>(a_other).tint; }
+			bool Same(const Api::GeometryCopy& a_other) const override
+			{
+				const auto* other = Api::CopyAs<TintCopy>(&a_other);
+				return other && tint == other->tint;
+			}
 		};
 
 		/** @brief The capture of every tri-shape: null for all but a possible light with vertex colours. */
@@ -208,8 +212,8 @@ namespace DCLF::Integrations::LightLimitFix::ParticleSprites
 			Listed listed;
 			listed.sprite.geometry = a_geometry;
 			listed.sprite.property = property->key;
-			if (a_leaf.Type() == kTriShapeType && a_leaf.geometry->copy)
-				listed.sprite.tint = static_cast<const TintCopy&>(*a_leaf.geometry->copy).tint;
+			if (const auto* copy = a_leaf.geometry ? Api::CopyAs<TintCopy>(a_leaf.geometry->copy.get()) : nullptr)
+				listed.sprite.tint = copy->tint;
 			if (!(property->flags & static_cast<std::uint64_t>(PropertyFlag::kVertexAlpha)))
 				listed.sprite.tint.alpha = 1.0f;
 			listed.cull = (property->feature & Features::Effects::kEffectParticleLightCull) != 0;
