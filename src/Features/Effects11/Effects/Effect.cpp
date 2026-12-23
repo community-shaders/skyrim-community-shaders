@@ -950,8 +950,6 @@ void Effect::UpdateUIVariables()
 			break;
 		}
 	}
-	// A technique's enable bindings and the selected technique are part of the ORG FX chain's shape.
-	globals::features::effects11.NoteShapeWrite();
 }
 
 void Effect::RenderImGui()

@@ -75,7 +75,7 @@ namespace
 	*/
 	void NoteEffects11SettingsWrite()
 	{
-		globals::features::effects11.NoteShapeWrite();
+		globals::features::effects11.NoteSettingsWrite();
 	}
 }
 
