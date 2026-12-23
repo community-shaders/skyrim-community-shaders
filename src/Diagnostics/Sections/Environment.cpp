@@ -149,10 +149,10 @@ namespace Diagnostics::Sections
 					j["worldspace"] = { { "formId", fmt::format("{:08X}", world->GetFormID()) }, { "editorId", world->GetFormEditorID() ? world->GetFormEditorID() : "" },
 						{ "flags", fmt::format("{:02X}", world->flags.underlying()) } };
 			}
-			// Whether the place shows a sky: what the engine holds, and what CS's shaders and passes make of it.
+			// Whether the place shows a sky. CS takes interior cells and worldspaces flagged 0x20 or 0x40 as having none (Util::IsInterior).
 			if (const auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky))
 				j["sky"] = { { "mode", sky->mode.underlying() }, { "hideSky", sky->flags.any(RE::Sky::Flags::kHideSky) },
-					{ "rootCulled", sky->root && sky->root->GetAppCulled() }, { "noSky", Util::IsInterior() } };
+					{ "rootCulled", sky->root && sky->root->GetAppCulled() } };
 			return j.dump(1);
 		}
 	}
