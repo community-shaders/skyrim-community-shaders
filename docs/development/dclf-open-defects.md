@@ -504,6 +504,18 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     distances, perhaps the outdoor weather's, and not at colour grading alone. **Next:** the same steps without CS; if
     it is clean there, turn features off by halves (those that read the sky or the weather first), and log the fog
     constants and the sky's weather and transition each frame from the load on.
+-   **LOD is drawn over large references that did load, in cells with a removed one.** Outside the loaded cells, the engine takes a
+    large reference off its cell's list when the last plugin that changes it has no master flag. An engine bug in the removal leaves
+    the list's count too high, so the cell never counts as loaded and its large reference LOD never hides
+    ([LOD covers](./dclf-architecture.md#lod-covers-loaded-cells-over-lod), "Removed large references"). DCLF does the same on purpose
+    (`HasUnresolvedLarge` in `Features/Lod/LodCovers.cpp`): the LOD can be the only thing that shows the removed object, and hiding it
+    made Windhelm's palace disappear. Tree LOD and the loaded cells are not affected. **Shown by:** `native-vulkan+lod-pines` and
+    `lodcoverage.py`'s "LOD over loaded large references": 297 cell seconds, 40 with the LOD hidden. For the palace, stand near
+    `cow Tamriel 31 6` with `SR Exterior Cities.esp` and look north. **Next:** CS's LOD generator should put an object into the
+    `-LargeRef` shapes only when the engine will load it as a large reference: it is on its cell's list and the last plugin that
+    changes it has the master flag. Everything else goes into the normal shapes. It must mark its files, so that the cover ignores
+    the zeroed entries for that LOD only; LOD from other tools keeps today's rule. Not tried: stopping the engine's removal, so the
+    real object loads at a distance. Why the engine leaves these objects out is not known, and it would cost memory.
 
 ## Timing windows
 
