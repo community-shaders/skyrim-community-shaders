@@ -169,7 +169,7 @@ namespace ORGPostChain
 		class CompositeEffect final : public Effect
 		{
 		public:
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t>) override
+			void Programs(ProgramSource& a_programs, const EffectInputs&) override
 			{
 				// Whether an earlier effect made an image of its own is known only in the build, so both forms are listed.
 				const auto contributors = Contributors::Of(a_programs);
@@ -178,7 +178,7 @@ namespace ORGPostChain
 					CompositeProgram(a_programs, contributors, true);
 			}
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t>) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs&) override
 			{
 				auto run = std::make_shared<CompositeRun>();
 				const auto bloom = a_builder.Find(Published::kBloomOutput);

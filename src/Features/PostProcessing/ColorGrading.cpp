@@ -1383,10 +1383,9 @@ ColorGrading::ColorCB ColorGrading::BuildConstants()
 	return colorCBData;
 }
 
-std::string_view ColorGrading::TonemapFunctionName() const
+std::string_view ColorGrading::TonemapFunctionName(std::uint32_t a_id)
 {
-	const auto& tonemappers = TonemapperInfo::GetTonemappers();
-	return settings.useOpenDrt ? "OpenDRTTransform"sv : tonemappers[tonemapperType].func_name;
+	return a_id ? TonemapperInfo::GetTonemappers()[a_id - 1].func_name : "OpenDRTTransform"sv;
 }
 
 void ColorGrading::UpdateConstantsAndLUT()

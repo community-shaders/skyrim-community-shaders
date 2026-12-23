@@ -115,7 +115,7 @@ namespace ORGPostChain
 					options, exists());
 			}
 
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t>) override
+			void Programs(ProgramSource& a_programs, const EffectInputs&) override
 			{
 				LoadPrograms(a_programs);
 				a_programs.Publishes(Published::kLogLuminance);
@@ -124,7 +124,7 @@ namespace ORGPostChain
 				a_programs.Publishes(Published::kLocalExposureConstants);
 			}
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t>) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs&) override
 			{
 				const auto shape = a_builder.GetShape();
 				if (!linearSampler || !mirrorSampler) {

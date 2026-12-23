@@ -202,9 +202,9 @@ namespace ORGPostChain
 						DeclareTexture2D(std::format("PostProcessing::PhysicalGlare::PSF_FFT_{}", kChannels[channel]), dependencies, desc, options, ExistsWhen(glare.enabled));
 			}
 
-			void Key(const RenderGraph::Frame::Inputs& a_values, PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override
+			void Key(const RenderGraph::Frame::Inputs& a_values, const PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override
 			{
-				const auto& glare = static_cast<PhysicalGlare&>(a_feature);
+				const auto& glare = static_cast<const PhysicalGlare&>(a_feature);
 				// The FFT size, and pupil mode (the tear film's pass needs it).
 				a_key.push_back(PhysicalGlare::NormaliseFFTResolution(a_values.Get(glare.settings.FFTResolution)));
 				a_key.push_back(a_values.Get(glare.settings.ApertureMode) == 1 ? 1u : 0u);
@@ -214,28 +214,27 @@ namespace ORGPostChain
 			{
 				auto& glare = static_cast<PhysicalGlare&>(a_feature);
 				// The tear film's strength is no variable yet.
-				tearFilmStrength = glare.GetEffectiveSettings().TearFilmStrength > 0.f;
-				a_observed.push_back(tearFilmStrength ? 1u : 0u);
+				a_observed.push_back(glare.GetEffectiveSettings().TearFilmStrength > 0.f ? 1u : 0u);
 				return nullptr;
 			}
 
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t> a_key) override
+			void Programs(ProgramSource& a_programs, const EffectInputs& a_inputs) override
 			{
 				// The build fails on another key.
-				if (a_key.size() != 2)
+				if (a_inputs.key.size() != 2 || a_inputs.observed.size() != 1)
 					return;
-				LoadPrograms(a_programs, static_cast<uint>(a_key[0]), TearFilm(a_key));
+				LoadPrograms(a_programs, static_cast<uint>(a_inputs.key[0]), TearFilm(a_inputs));
 				a_programs.Publishes(Published::kGlare);
 			}
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t> a_key) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs& a_inputs) override
 			{
-				if (a_key.size() != 2) {
+				if (a_inputs.key.size() != 2 || a_inputs.observed.size() != 1) {
 					a_builder.Fail("its key is not the one Key gives");
 					return nullptr;
 				}
-				const uint size = static_cast<uint>(a_key[0]);
-				const bool tearFilm = TearFilm(a_key);
+				const uint size = static_cast<uint>(a_inputs.key[0]);
+				const bool tearFilm = TearFilm(a_inputs);
 				const auto& shape = a_builder.GetShape();
 
 				auto& wrapSampler = persistent.wrapSampler;
@@ -370,8 +369,8 @@ namespace ORGPostChain
 				std::shared_ptr<const ComputeProgram> rowForward, colForward, rowInverse, colInverse;  // at the FFT size
 			};
 
-			/** @brief Whether the build has the tear film's pass: pupil mode in a_key (2 words), and the strength this frame's Update observed. */
-			bool TearFilm(std::span<const std::uint64_t> a_key) const { return a_key[1] != 0 && tearFilmStrength; }
+			/** @brief Whether the build has the tear film's pass: pupil mode (Key), and the strength Update observed. */
+			static bool TearFilm(const EffectInputs& a_inputs) { return a_inputs.key[1] != 0 && a_inputs.observed[0] != 0; }
 
 			/** @brief Listed in Programs and built on the programs lane, for FFT size a_size. */
 			static GlarePrograms LoadPrograms(ProgramSource& a_programs, uint a_size, bool a_tearFilm)
@@ -400,7 +399,6 @@ namespace ORGPostChain
 			}
 
 			Persistent persistent;
-			bool tearFilmStrength = false;  // this frame's, from Update: the tear film's strength is above zero
 		};
 	}
 

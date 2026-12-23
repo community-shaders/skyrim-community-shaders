@@ -111,9 +111,9 @@ namespace ORGPostChain
 					a_dependencies.push_back(dependency);
 			}
 
-			void Key(const RenderGraph::Frame::Inputs& a_values, PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override
+			void Key(const RenderGraph::Frame::Inputs& a_values, const PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override
 			{
-				const auto& settings = static_cast<DoF&>(a_feature).settings;
+				const auto& settings = static_cast<const DoF&>(a_feature).settings;
 				a_key.push_back(a_values.Get(settings.UseAdaptiveGather) ? 1u : 0u);
 				a_key.push_back(static_cast<std::uint64_t>(std::clamp(a_values.Get(settings.GatherQuality), 0, 1)));
 				a_key.push_back(static_cast<std::uint64_t>(std::clamp(a_values.Get(settings.BokehMode), 0, 1)));
@@ -134,39 +134,40 @@ namespace ORGPostChain
 				// Target Focus without a target still gives whole constants: a 1 mm lens and no near blur, so the image barely changes.
 				frame = dof.PrepareFrame(static_cast<float>(display.width), static_cast<float>(display.height));
 
-				shape = {};
+				FrameAnchors::Texture custom;
 				if (frame.constants.BokehMode == 1) {
 					const auto& texture = dof.owner->bokehResources.texBokehShapes[frame.customShapeIndex];
-					shape = texture ? FrameAnchors::ImportTexture(std::format("cs.d3d11.PostProcessing::BokehShape{}", frame.customShapeIndex),
-										  { .texture = texture->resource.get(), .srv = texture->srv.get(), .immutable = true }) :
-					                  nullptr;
-					if (!shape)
+					custom = texture ? FrameAnchors::ImportTexture(std::format("cs.d3d11.PostProcessing::BokehShape{}", frame.customShapeIndex),
+										   { .texture = texture->resource.get(), .srv = texture->srv.get(), .immutable = true }) :
+					                   nullptr;
+					if (!custom)
 						return "its custom aperture cannot be imported";
+					shape = custom;
 				}
 
 				// The settings come from the revision (Key). These are not frame variables. The depth's slot is stable, so it is not one.
 				for (const std::uint64_t word : { std::uint64_t(frame.cameraLens), std::uint64_t(frame.postSmoothing),
-						 std::uint64_t(reinterpret_cast<std::uintptr_t>(shape.Key())) })
+						 std::uint64_t(reinterpret_cast<std::uintptr_t>(custom.Key())) })
 					a_key.push_back(word);
 				return nullptr;
 			}
 
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t> a_key) override
+			void Programs(ProgramSource& a_programs, const EffectInputs& a_inputs) override
 			{
 				// The build fails on an incomplete key.
-				if (a_key.size() < 4)
+				if (a_inputs.key.size() < 4 || a_inputs.observed.size() < 3)
 					return;
-				LoadPrograms(a_programs, Built(a_key));
+				LoadPrograms(a_programs, Built(a_inputs));
 				a_programs.Publishes(Published::kDoFFocus);
 			}
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t> a_key) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs& a_inputs) override
 			{
-				if (a_key.size() < 4) {
+				if (a_inputs.key.size() < 4 || a_inputs.observed.size() < 3) {
 					a_builder.Fail("its key is incomplete");
 					return nullptr;
 				}
-				const DoFShape built = Built(a_key);
+				const DoFShape built = Built(a_inputs);
 				if (!sampler) {
 					// DoF::linearSampler: linear, mirrored, every mip.
 					sampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::LinearMirror);
@@ -321,15 +322,16 @@ namespace ORGPostChain
 					postfilter, combine, smooth1, smooth2;
 			};
 
-			/** @brief The build's passes from its key and this frame's Update. a_key has at least 4 words. */
-			DoFShape Built(std::span<const std::uint64_t> a_key) const
+			/** @brief The build's passes, from Key's 4 words and Update's 3. */
+			static DoFShape Built(const EffectInputs& a_inputs)
 			{
 				// As DoF::PrepareFrame: a Cinematic Camera lens always gathers and draws no custom shape.
 				DoFShape built;
-				built.adaptiveGather = frame.cameraLens || a_key[0] != 0;
-				built.gatherQuality = static_cast<std::size_t>(a_key[1]);
-				built.postSmoothing = frame.postSmoothing;
-				built.customShape = !frame.cameraLens && a_key[2] == 1 && static_cast<bool>(shape);
+				const bool cameraLens = a_inputs.observed[0] != 0;
+				built.adaptiveGather = cameraLens || a_inputs.key[0] != 0;
+				built.gatherQuality = static_cast<std::size_t>(a_inputs.key[1]);
+				built.postSmoothing = a_inputs.observed[1] != 0;
+				built.customShape = !cameraLens && a_inputs.key[2] == 1 && a_inputs.observed[2] != 0;
 				return built;
 			}
 
@@ -365,7 +367,8 @@ namespace ORGPostChain
 				return programs;
 			}
 
-			FrameAnchors::Texture depth, shape;
+			FrameAnchors::Texture depth;
+			FrameAnchors::Texture shape;  // the last custom aperture imported. Kept while none is used, since a build may be for older words
 			// Focus distance in km, updated in place each frame. It is no declared texture: Physical Lens reads it as a plain
 			// resource (its focus readback), and it never changes size.
 			std::unique_ptr<GraphResources::Texture2D> focus;

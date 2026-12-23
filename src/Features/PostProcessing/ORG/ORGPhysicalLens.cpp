@@ -767,9 +767,9 @@ namespace ORGPostChain
 					generateMips = RF::DeclareProgram("PostProcessing::PhysicalLens::GenerateMips", RF::Dependencies{}, [](const RF::Inputs&) { return 0u; }, [device = org::host::Device(*host)](const unsigned&) { return ComputeProgram::Load(device, ComputeProgram::GenerateMips(false)); });
 			}
 
-			void Key(const RenderGraph::Frame::Inputs& a_values, PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override
+			void Key(const RenderGraph::Frame::Inputs& a_values, const PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override
 			{
-				const auto& settings = static_cast<PhysicalLens&>(a_feature).settings;
+				const auto& settings = static_cast<const PhysicalLens&>(a_feature).settings;
 				a_key.push_back(a_values.Get(settings.ImageEffects) ? 1u : 0u);
 				a_key.push_back(a_values.Get(settings.Diffraction) ? 1u : 0u);
 				a_key.push_back(a_values.Get(ghostsVariable) != 0 ? 1u : 0u);
@@ -791,10 +791,10 @@ namespace ORGPostChain
 				return nullptr;
 			}
 
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t> a_key) override
+			void Programs(ProgramSource& a_programs, const EffectInputs& a_inputs) override
 			{
 				ListLensPrograms(a_programs);
-				const auto parts = LensParts::Of(a_key);
+				const auto parts = LensParts::Of(a_inputs.key);
 				if (!parts || !parts->Any())
 					return;
 				a_programs.Publishes(Published::kPhysicalLensDiffraction);
@@ -806,9 +806,9 @@ namespace ORGPostChain
 				}
 			}
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t> a_key) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs& a_inputs) override
 			{
-				const auto parts = LensParts::Of(a_key);
+				const auto parts = LensParts::Of(a_inputs.key);
 				if (!parts) {
 					a_builder.Fail("its key is incomplete");
 					return nullptr;

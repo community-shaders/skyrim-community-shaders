@@ -43,9 +43,9 @@ namespace ORGPostChain
 		class CameraEffect final : public Effect
 		{
 		public:
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t>) override { LoadPrograms(a_programs); }
+			void Programs(ProgramSource& a_programs, const EffectInputs&) override { LoadPrograms(a_programs); }
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t>) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs&) override
 			{
 				if (!sampler) {
 					// Linear, clamped, every mip.

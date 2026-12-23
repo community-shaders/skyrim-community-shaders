@@ -209,9 +209,9 @@ namespace ORGPostChain
 				}
 			}
 
-			void Key(const RenderGraph::Frame::Inputs& a_values, PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override
+			void Key(const RenderGraph::Frame::Inputs& a_values, const PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override
 			{
-				const auto& flare = static_cast<LensFlare&>(a_feature);
+				const auto& flare = static_cast<const LensFlare&>(a_feature);
 				const int mode = a_values.Get(flare.settings.GhostModeInt);
 				a_key.push_back(static_cast<std::uint64_t>(static_cast<std::uint32_t>(mode)));
 				// The FFT size matters on the FFT path only.
@@ -223,36 +223,33 @@ namespace ORGPostChain
 				auto& flare = static_cast<LensFlare&>(a_feature);
 				// Disable Ghosts: the graph builds no flare, so Composite sees it off, as D3D11's cleared ghost buffer adds nothing.
 				// Disable Threshold is a constant (BuildConstants). A debug switch is no variable, so it is observed.
-				observedDebugOff = flare.debugsettings.disableGhosts;
-				a_observed.push_back(observedDebugOff ? 1u : 0u);
+				a_observed.push_back(flare.debugsettings.disableGhosts ? 1u : 0u);
 				// The ghosts and the debug blur are not frame variables.
-				observedGroups = LiveGroups(flare);
-				observedBlurPasses = LiveBlurPasses(flare);
-				a_observed.push_back(observedGroups);
-				a_observed.push_back(observedBlurPasses);
+				a_observed.push_back(LiveGroups(flare));
+				a_observed.push_back(LiveBlurPasses(flare));
 				return nullptr;
 			}
 
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t> a_key) override
+			void Programs(ProgramSource& a_programs, const EffectInputs& a_inputs) override
 			{
 				// The build fails on another key.
-				if (a_key.size() != 2 || observedDebugOff)
+				if (a_inputs.key.size() != 2 || a_inputs.observed.size() != 3 || a_inputs.observed[0])
 					return;
-				LoadPrograms(a_programs, ShapeFor(a_key));
+				LoadPrograms(a_programs, ShapeFor(a_inputs));
 				a_programs.Publishes(Published::kLensFlareOutput);
 			}
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t> a_key) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs& a_inputs) override
 			{
-				if (a_key.size() != 2) {
+				if (a_inputs.key.size() != 2 || a_inputs.observed.size() != 3) {
 					a_builder.Fail("its key is not the one Key gives");
 					return nullptr;
 				}
 				// A debug switch builds no passes and publishes nothing.
-				if (observedDebugOff)
+				if (a_inputs.observed[0])
 					return std::make_shared<NoFlareRun>();
 				auto run = std::make_shared<LensFlareRun>();
-				run->shape = ShapeFor(a_key);
+				run->shape = ShapeFor(a_inputs);
 				const auto& shape = run->shape;
 				const auto programs = LoadPrograms(a_builder, shape);
 				run->fullWidth = a_builder.GetShape().width;
@@ -298,18 +295,18 @@ namespace ORGPostChain
 				std::shared_ptr<const ComputeProgram> fftThreshold, rowForward, colForward, rowInverse, colInverse, multiply, prepare, compose, composeFirst;
 			};
 
-			/** @brief The build's passes from its key (2 words) and this frame's Update. */
-			PassShape ShapeFor(std::span<const std::uint64_t> a_key) const
+			/** @brief The build's passes, from Key's 2 words and Update's 3. */
+			static PassShape ShapeFor(const EffectInputs& a_inputs)
 			{
 				PassShape shape;
-				const int mode = static_cast<int>(static_cast<std::uint32_t>(a_key[0]));
+				const int mode = static_cast<int>(static_cast<std::uint32_t>(a_inputs.key[0]));
 				shape.fft = FFTMode(mode);
 				if (shape.fft) {
-					shape.fftSize = static_cast<std::uint32_t>(a_key[1]);
+					shape.fftSize = static_cast<std::uint32_t>(a_inputs.key[1]);
 					// Quality has one group. Ultra's count is observed by Update.
-					shape.groups = static_cast<LensFlare::GhostMode>(mode) == LensFlare::GhostMode::Ultra ? observedGroups : 1u;
+					shape.groups = static_cast<LensFlare::GhostMode>(mode) == LensFlare::GhostMode::Ultra ? static_cast<std::uint32_t>(a_inputs.observed[1]) : 1u;
 				} else {
-					shape.blurPasses = observedBlurPasses;
+					shape.blurPasses = static_cast<std::uint32_t>(a_inputs.observed[2]);
 				}
 				return shape;
 			}
@@ -491,10 +488,6 @@ namespace ORGPostChain
 			org::OwnedDescriptorBinding colorSampler, borderSampler;
 			// Declared once. A build uses the first of them, one per kernel group.
 			std::array<RenderGraph::Frame::DeclaredTexture2D, LensFlare::MAX_KERNEL_GROUPS> spectra;
-			// This frame's, from Update.
-			std::uint32_t observedGroups = 1;
-			std::uint32_t observedBlurPasses = 0;
-			bool observedDebugOff = false;  // Disable Ghosts, from Update
 		};
 	}
 
