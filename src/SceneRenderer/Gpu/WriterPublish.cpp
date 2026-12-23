@@ -833,7 +833,7 @@ namespace SceneRenderer::WriterPublish
 			using Publication = Simulation::Publication::Family;
 			constexpr std::size_t kSources = static_cast<std::size_t>(ObjectSource::kCount);
 			constexpr std::array<const char*, kSources> kSourceNames{ "graph-animation", "world-pass", "reference-3d", "projectile", "havok-job", "havok-other", "feature-move", "graph-place", "dynamic-pass",
-				"cell-node" };
+				"cell-node", "foreign" };
 
 			ObjectRecords g_records;
 
@@ -856,7 +856,7 @@ namespace SceneRenderer::WriterPublish
 				// A write hook: its reads are on the writer's thread.
 				const Engine::LiveReads::HookScope hook;
 				constexpr auto kFirst = static_cast<std::size_t>(Times::Hook::GraphAnimation);
-				static_assert(static_cast<std::size_t>(Times::Hook::CellNode) == kFirst + static_cast<std::size_t>(ObjectSource::CellNode));
+				static_assert(static_cast<std::size_t>(Times::Hook::ForeignObject) == kFirst + static_cast<std::size_t>(ObjectSource::Foreign));
 				Times::HookTime time(static_cast<Times::Hook>(kFirst + static_cast<std::size_t>(a_source)));
 				auto& c = sourceCounts[static_cast<std::size_t>(a_source)];
 				c.publishes.fetch_add(1, std::memory_order_relaxed);
@@ -897,6 +897,15 @@ namespace SceneRenderer::WriterPublish
 				time.Enter(Times::HookPart::Rest);
 				g_records.Send(batch, main);
 				c.records.fetch_add(read, std::memory_order_relaxed);
+			}
+
+			/** @brief What is keyed under a_owner, after a write by a caller no other source names. */
+			void PublishForeign(const RE::TESObjectREFR* a_owner)
+			{
+				if (Indexed(a_owner))
+					PublishKey(a_owner, ObjectSource::Foreign);
+				else
+					ScenePublish::PublishBounds(a_owner);
 			}
 
 			/** @brief A SceneWriterFramework moved event: the writer's movers publish. */
@@ -1175,7 +1184,8 @@ namespace SceneRenderer::WriterPublish
 		* NiAVObject::Update (SE 68900 / AE 70251) through SWF_HOOK_OBJECT_UPDATE's POST, on the writer's thread after its write: an actor's 3D
 		* root updated by any caller outside the actor's own publishing writers publishes the actor (the main thread's records reach the next
 		* frame's take, and the sync point publishes it again, which also sees geometries FrameValues lists later). Any other node publishes
-		* what is under it: the task pool's 3D tasks and a flickering light's update move the root's bound and the lights under it.
+		* what is under it, the movers its reference keys included: the task pool's 3D tasks and a flickering light's update move the
+		* geometries, the root's bound and the lights under it.
 		*/
 		void OnObjectUpdate(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
@@ -1188,9 +1198,11 @@ namespace SceneRenderer::WriterPublish
 				Actors::Publish(owner, ActorSource::Foreign);
 			} else if (owner)
 				// All that is under the object answers to its reference.
-				ScenePublish::PublishBounds(owner);
-			else if (object)
+				Objects::PublishForeign(owner);
+			else if (object) {
 				ScenePublish::PublishPlacementsUnder(object);
+				OnSubtreeUpdated(object);
+			}
 		}
 	}
 
@@ -1290,6 +1302,13 @@ namespace SceneRenderer::WriterPublish
 	{
 		if (a_key)
 			Objects::PublishKey(a_key, ObjectSource::FeatureMove);
+	}
+
+	void OnSubtreeUpdated(const RE::NiAVObject* a_object)
+	{
+		const auto* owner = OwnerOf(a_object);
+		if (owner && owner->GetFormType() != RE::FormType::ActorCharacter)
+			Objects::PublishForeign(owner);
 	}
 
 	void OnHavokNode(const RE::NiAVObject* a_node)

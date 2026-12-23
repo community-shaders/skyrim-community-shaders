@@ -68,6 +68,11 @@ namespace SceneRenderer::WriterPublish
 	void OnReservedMove(const void* a_key);
 	/** @brief Any thread: Havok wrote a_node's transform from its rigid body (the object family). */
 	void OnHavokNode(const RE::NiAVObject* a_node);
+	/**
+	 * @brief Any thread, after the write: a world update of a_object's subtree by a caller the object family does not list. What is
+	 * keyed under its reference publishes, or its row would keep the record of its last listed writer. An actor publishes itself.
+	 */
+	void OnSubtreeUpdated(const RE::NiAVObject* a_object);
 
 	// ---- The actor family of the simulation publication ----
 	//
@@ -261,6 +266,8 @@ namespace SceneRenderer::WriterPublish
 	//   above it, so the propagation to their children is included. A Havok node write outside the job publishes at once.
 	// - the animated reference roots' world updates that job queues (SE 36019 / AE 36995, SWF_HOOK_UPDATE_CELL_NODE), at each one's end:
 	//   they write the subtree after the cells' world pass, so without this hook their values reach the records a step late.
+	// - any other caller's NiAVObject::Update of a reference's 3D (SWF_HOOK_OBJECT_UPDATE) and a switch's catch-up of its new child
+	//   (OnSubtreeUpdated), on the caller's thread.
 	// Records are keyed by geometry; geometries are keys only, never followed by readers.
 
 	/** @brief What published an object record. */
@@ -276,6 +283,7 @@ namespace SceneRenderer::WriterPublish
 		GraphPlace,      // SWF_MOVE_ANIMATION_GRAPH_PLACE: the animation graph placed a reference (SE 36373 / AE 37364, list 3)
 		DynamicPass,     // SWF_MOVE_SELECTIVE_UPDATE with a node key: the Dynamic node's pass, published for each of its children
 		CellNode,        // SWF_HOOK_UPDATE_CELL_NODE: an animated reference root's world update, a job Animated cell object update queues
+		Foreign,         // a world update by a caller none of the others names: a 3D task, a flickering light, a switch's newly shown child
 		kCount
 	};
 

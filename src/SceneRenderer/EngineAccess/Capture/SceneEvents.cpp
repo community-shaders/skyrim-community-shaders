@@ -630,7 +630,10 @@ namespace SceneRenderer::Scene
 		 */
 		void OnSwitchChildUpdate(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
-			ScenePublish::PublishPlacementsUnder(SceneWriter::Arg<RE::NiAVObject*>(a_event, 1));
+			auto* child = SceneWriter::Arg<RE::NiAVObject*>(a_event, 1);
+			ScenePublish::PublishPlacementsUnder(child);
+			// A mover's row draws from its object record instead.
+			WriterPublish::OnSubtreeUpdated(child);
 			PushSwitch(SceneWriter::Arg<RE::NiAVObject*>(a_event, 0));
 		}
 
