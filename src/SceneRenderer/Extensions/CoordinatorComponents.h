@@ -131,8 +131,20 @@ namespace SceneRenderer::Api
 		TrackedState TrackedStateOf(const void* a_entry) const;
 		/** @brief Adds a delta for the next publication, which this forces. The delta reaches the component's adoption. */
 		void PublishDelta(std::shared_ptr<const void> a_delta) const;
-		/** @brief Appends the tracked entries under a_root as the mirror holds the subtree. a_lacking is set if the mirror lacks any record. */
-		void SubtreeEntries(const void* a_root, std::vector<const void*>& a_out, bool& a_lacking) const;
+		/**
+		 * @brief What the scene lane knows of a root's subtree. An empty subtree is one with no record lacking, a place and nothing untracked:
+		 * anything else can be an object that is still on its way.
+		 */
+		struct SubtreeState
+		{
+			bool recorded = false;        // the mirror has a record of the root
+			bool lacking = false;         // it lacks the root's or one below it, which is on its way
+			bool placed = false;          // the root is under a node the scene draws from
+			bool left = false;            // no record, and its detach is why
+			std::uint32_t untracked = 0;  // geometries with a record and no entry. While a batch's events are applied, its attaches have none yet.
+		};
+		/** @brief Appends the tracked entries under a_root as the mirror holds the subtree. */
+		[[nodiscard]] SubtreeState SubtreeEntries(const void* a_root, std::vector<const void*>& a_out) const;
 
 	private:
 		Scene::Coordinator& coordinator;

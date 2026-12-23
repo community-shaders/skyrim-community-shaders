@@ -2917,7 +2917,9 @@ drawn and comes back before the cover detaches (`Features/Lod/LodCovers.{h,cpp}`
     objects fade in over the LOD, both drawn. It lowers terrain LOD under the whole loaded grid, also under cells whose land is not there.
 -   **Drawn.** The attach hands the cover's geometry to the scene lane (`Extensions::PushStacked`). When every part is claimed, the commit
     settles the cover and its delta carries the token. The frame that adopts the publication notes the token (`NoteDrawn`), one atomic per
-    cover. A cover waits for all of its cell's references, trees too.
+    cover. A cover waits for all of its cell's references, trees too. Its geometries are listed after the batch that attaches them,
+    when they have entries. A reference with a missing record, or not yet under a node the scene draws from, keeps the cover waiting
+    until it is there, its root detaches or the cover closes.
 -   **Held.** Outside a load screen, and where the LOD block has objects for the cell, the cover's references are held at fade amount
     0 (`+0x100`) from their attach: loaded and made ready, but not drawn, so a reference that waits for its textures never shows beside
     its LOD. A held reference in the player's own cell is let go at once.

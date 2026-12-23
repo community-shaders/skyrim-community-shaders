@@ -274,15 +274,25 @@ namespace SceneRenderer::Api
 					coordinator.requeued.push_back(slot);
 	}
 
-	void CoordinatorComponentContext::SubtreeEntries(const void* a_root, std::vector<const void*>& a_out, bool& a_lacking) const
+	CoordinatorComponentContext::SubtreeState CoordinatorComponentContext::SubtreeEntries(const void* a_root, std::vector<const void*>& a_out) const
 	{
+		SubtreeState subtree;
+		subtree.recorded = coordinator.mirror.Node(a_root) != nullptr;
+		if (!subtree.recorded) {
+			subtree.lacking = true;
+			subtree.left = coordinator.mirror.LeftAfter({ &a_root, 1 }, 0) != 0;
+			return subtree;
+		}
 		std::vector<std::pair<RE::BSGeometry*, Ineligible>> found;
-		if (!coordinator.mirror.Node(a_root))
-			a_lacking = true;
-		coordinator.MirrorSubtree(a_root, Ineligible::None, found, a_lacking);
-		for (const auto& [geometry, reason] : found)
+		coordinator.MirrorSubtree(a_root, Ineligible::None, found, subtree.lacking);
+		subtree.placed = coordinator.FindCategoryNode(static_cast<RE::NiAVObject*>(const_cast<void*>(a_root)), nullptr) != nullptr;
+		for (const auto& [geometry, reason] : found) {
 			if (coordinator.tracked.contains(geometry))
 				a_out.push_back(geometry);
+			else
+				++subtree.untracked;
+		}
+		return subtree;
 	}
 }
 
