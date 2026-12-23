@@ -1,0 +1,152 @@
+# Mods that draw simple things over the frame with D3D11: Custom Markers (its radar minimap, on by default, and loot beams on an iron
+# sword and gold dropped at the player), Apocrypha Menu Framework (its window on F1), SkyLine (its bar while the game starts) and
+# Magelight UI (its launcher on PageUp). Keys go through the device poll's input dispatch ("dikey"). In native mode a presented shot
+# holds the plugins' draws alone, and the ordinary shot shows them over the frame. The minimap is in every shot, the beams from
+# "loot" on. "[ORG] plugin calls" lines in the log name each call a mod did not get.
+# Custom Markers' inspect view is not covered: it reads its key with GetAsyncKeyState, which "dikey" does not reach.
+# Compose it with a native mode: native-vulkan+compat-overlaymods, native-d3d12+compat-overlaymods. Guest mode does not answer
+# Magelight's getters, which the no_log lines below would report.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+mods_on = [
+    "Compat - Custom Markers",
+    "Compat - Apocrypha Menu Framework",
+    "Compat - SkyLine",
+    "Compat - MagelightUI",
+]
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "start-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.placeatme 12eb7 1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.placeatme f 1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "loot"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "loot-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "59"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "59,up"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "apocrypha"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "apocrypha-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "59"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "59,up"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "dikey"
+arg = "201"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "201,up"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "magelight"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "magelight-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "201"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "201,up"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "loot", "apocrypha", "magelight"]
+no_log = [
+    "the side device has not finished",
+    "calls ID3D11RenderTargetView::GetDevice",
+    "calls ID3D11DeviceContext::OMGetRenderTargetsAndUnorderedAccessViews",
+    "calls ID3D11DeviceContext::SOGetTargets",
+    "calls ID3D11DeviceContext::GetPredication",
+    "calls ID3D11DeviceContext::QueryInterface 9B7E4E00",
+    "calls ID3D11Device::QueryInterface 9B7E4E00",
+]

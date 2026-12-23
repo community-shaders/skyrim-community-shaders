@@ -13,6 +13,7 @@
 #	include "Snapshot/Holders.h"
 #	include "Snapshot/EngineReads.h"
 #	include "Snapshot/FrameCamera.h"
+#	include "Testing/ForeignApi.h"
 #	include "Testing/ForeignCompute.h"
 #	include "Testing/ForeignDepth.h"
 #	include "Testing/ForeignScene.h"
@@ -2133,6 +2134,18 @@ namespace Testing
 					return false;
 				}
 				ForeignCompute::Start(updates);
+				return true;
+			});
+			// "foreignapi": the D3D11 calls a plugin makes around its drawing, from outside CS and the game (Testing/ForeignApi.h): the
+			// device of every object, the state getters, a full state save and restore; "check": the run fails naming the calls.
+			RegisterCommand("foreignapi", [](const std::string& a_arg, std::string& a_error) {
+				if (a_arg == "check")
+					return ForeignApi::Check(a_error);
+				if (!a_arg.empty()) {
+					a_error = fmt::format("'{}' is not check or empty", a_arg);
+					return false;
+				}
+				AddTask([] { ForeignApi::Run(); });
 				return true;
 			});
 			// "foreignscene": <displays>, a scene the game thread submits to the engine in each of that many HUD displays, as a minimap plugin
