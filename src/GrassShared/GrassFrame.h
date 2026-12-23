@@ -25,7 +25,7 @@ namespace GrassShared
 	 */
 	struct StoodDownFrame
 	{
-		float eye[3]{};  // the main view's eye (the world root camera's world translation): posAdjust inside the main view's grass pass
+		float eye[3]{};  // the drawn main view's eye (Snapshot::FrameCamera::DrawnEye): posAdjust inside the main view's grass pass
 	};
 
 	/** @brief Registers a callback for frames DCLF owns grass. Holds at most four; register during PostPostLoad. */

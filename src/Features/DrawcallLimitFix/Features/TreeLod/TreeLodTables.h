@@ -79,10 +79,11 @@ namespace DCLF::Features::TreeLod
 	Api::SceneResourcesId TablesId();
 
 	/**
-	 * @brief Binds the engine's tree LOD atlas (static at 0x1433dcd18) and slot 0's sampler into a_row. False with no texture.
+	 * @brief Binds the frame ticket's tree LOD atlas (TicketPart::TreeLodAtlas) and slot 0's sampler into a_row. False with no texture.
+	 * Render thread.
 	 */
 	bool TreeLodTextureBinding(OwnedRow<TreeInstances::DrawRow>& a_row);
 
-	/** @brief Whether the engine's tree LOD atlas is there to draw with. */
+	/** @brief Whether the frame ticket has a tree LOD atlas to draw with. Render thread. */
 	bool TreeLodAtlasReady();
 }

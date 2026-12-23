@@ -11,6 +11,7 @@
 #include "SceneRenderer/Extensions/PassContext.h"
 #include "SceneRenderer/Extensions/SceneResources.h"
 #include "EnginePorts/Textures/GpuTextures.h"
+#include "SceneRenderer/Render/FrameDriver.h"
 #include "SceneRenderer/Render/IndirectDraws.h"
 #include "SceneRenderer/Render/Payload/Uploads.h"
 #include "SceneRenderer/Render/Payload/Versioned.h"
@@ -20,12 +21,14 @@
 #include "Features/DrawcallLimitFix/Features/TreeLod/Diagnostics/TreeLodEvents.h"
 #include "SceneRenderer/Observe/LeaseEvents.h"
 #include "SceneRenderer/Observe/Hooks.h"
+#include "Snapshot/EngineReads.h"
 #include "Features/TreeWind.h"
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include <Resources/Buffers/Buffer.h>
 #include <rhi.h>
+#include <winrt/base.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -206,6 +209,32 @@ namespace DCLF::Features::TreeLod
 				a_tables.ready.store(true, std::memory_order_release);
 		}
 
+		/** @brief The tree LOD atlas a game update had. Its reference keeps the view until the ticket's last render let go of it. */
+		struct AtlasPart
+		{
+			winrt::com_ptr<ID3D11ShaderResourceView> view;
+		};
+
+		/** @brief The game half (TicketPart::TreeLodAtlas). A worldspace change frees the texture on the game thread, so the render half cannot follow the engine's pointer. */
+		std::shared_ptr<const void> TakeAtlas()
+		{
+			CS_ENGINE_READ_MARK(Data, CapturePoint);
+			const auto* texture = Engine::Global<RE::NiSourceTexture*>(Address::kTreeLodAtlas);
+			auto* view = texture && texture->rendererTexture ? texture->rendererTexture->resourceView : nullptr;
+			if (!view)
+				return nullptr;
+			auto out = std::make_shared<AtlasPart>();
+			out->view.copy_from(REX::W32::AsReal(view));
+			return out;
+		}
+
+		/** @brief The rendered ticket's atlas, or null. */
+		ID3D11ShaderResourceView* TicketAtlas()
+		{
+			const auto* part = static_cast<const AtlasPart*>(TicketPartOf(TicketPart::TreeLodAtlas));
+			return part ? part->view.get() : nullptr;
+		}
+
 		// The depth commit's tree LOD uploads, after the other features' hooks.
 		void Commit(const Api::CommitContext& a_commit)
 		{
@@ -244,18 +273,16 @@ namespace DCLF::Features::TreeLod
 	{
 		DCLF_ZONE("CS.DCLF.TreeLod.TextureBinding");
 		using TreeInstances::DrawRow;
-		const auto* texture = Engine::Global<RE::NiSourceTexture*>(Address::kTreeLodAtlas);
-		auto* view = texture && texture->rendererTexture ? texture->rendererTexture->resourceView : nullptr;
+		auto* view = TicketAtlas();
 		if (!view)
 			return false;
 		auto& textures = GpuTextures::Get();
-		return a_row.Bind(&DrawRow::textureIndex, textures.ResolveBinding(REX::W32::AsReal(view), 0)) && a_row.Bind(&DrawRow::samplerIndex, textures.SamplerBinding(0, 2));
+		return a_row.Bind(&DrawRow::textureIndex, textures.ResolveBinding(view, 0)) && a_row.Bind(&DrawRow::samplerIndex, textures.SamplerBinding(0, 2));
 	}
 
 	bool TreeLodAtlasReady()
 	{
-		const auto* texture = Engine::Global<RE::NiSourceTexture*>(Address::kTreeLodAtlas);
-		return texture && texture->rendererTexture && texture->rendererTexture->resourceView;
+		return TicketAtlas() != nullptr;
 	}
 
 	void RegisterTables(Api::InstallContext& a_context)
@@ -263,5 +290,6 @@ namespace DCLF::Features::TreeLod
 		tablesId = a_context.RegisterSceneResources({ .name = "tree-lod", .setup = &Setup, .registerGraph = &RegisterGraph, .require = &Require, .postInputs = &PostInputs,
 			.inputWords = kInputWords, .latched = &Latched });
 		a_context.RegisterCommitHook({ .name = "tree-lod", .commit = &Commit });
+		RegisterTicketPart(TicketPart::TreeLodAtlas, &TakeAtlas);
 	}
 }
