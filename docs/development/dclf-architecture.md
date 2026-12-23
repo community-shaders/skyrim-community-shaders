@@ -1886,7 +1886,10 @@ clustered lights replace them) a DCLF Lighting draw had no point lights. Now:
     "light limit fix" classify input is off. It holds the lights the engine's light selection (`FUN_1414fcf80`) can give a pass,
     valued as the point light routine writes them: the shadow lights, the selection's kept lights after the sun, with their mask
     indices; then `ShadowSceneNode::activeLights` in order, less a frustum-culled light (`+0x5C` 0xFF) or a hidden one. Colour is
-    the diffuse times the NiLight's fade and the BSLight's `lodDimmer`; positions are absolute, as the object rows.
+    the diffuse times the NiLight's fade and the BSLight's `lodDimmer`; positions are absolute, as the object rows. The plain lights are
+    captured on the game thread after the queued lights and the shadow casters (`LocalShadowLights::CapturePlainLights`, where Light
+    Limit Fix's capture runs with it loaded) and handed over with the prepared world frame. The render side blends their positions to
+    its presentation time, so a light on an actor moves with the body.
 -   **Shadow rows first.** A shadow light has a channel (its mask index + 1) only for mask indices 0-3, the four bits of
     `DCLFLocalShadowMask`. `SamplePointLightTable` stable-partitions the rows: the lights with a channel first, then every other
     light, a shadow light with a mask index of 4 or more among them as a plain light. The shader counts a draw's first

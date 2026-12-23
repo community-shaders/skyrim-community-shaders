@@ -286,6 +286,8 @@ namespace RenderGraph::Engine::Native::Scene
 			if (globals::features::lightLimitFix.loaded) {
 				const StallProbe::SlowScope slow("scene prepare: LLF light capture");
 				p.pointLights = globals::features::lightLimitFix.CaptureLights(a_snapshot);
+			} else {
+				p.plainLights = sceneClient.capturePlainLights(a_snapshot);
 			}
 			// The first-person depth epoch takes the camera the shift placed, before the port below (as RenderDepth saw it).
 			if (p.firstPerson) {
@@ -390,6 +392,7 @@ namespace RenderGraph::Engine::Native::Scene
 			} rendering(a_frame);
 			// The shadow maps, masks and lens flares draw from the game half's light set.
 			DCLF::Features::Shadows::Native::AdoptSet(a_frame.shadowLights);
+			sceneClient.adoptPlainLights(a_frame.plainLights);
 			// +0x2EC, the shadow maps: CS's hook only. The game half ran the plugins' detours around it.
 			Deferred::Hooks::Main_RenderShadowMaps::thunk();
 			// +0x395, +0x39C, +0x3A1: the depth pass, the masks, the precipitation.
