@@ -125,6 +125,13 @@ No stencil.
   as it is, with no exposure or tonemapping, so Sky Sync's physical sun would turn the land white. The sun is the light's colour before
   Sky Sync's override, the ambient the one before Linear Lighting's conversion, and the land's and water's programs go without Linear
   Lighting. The objects are unlit. Menu models have lights of their own, which nothing puts in physical units, and keep Linear Lighting.
+- **The local map is drawn in two halves** (`MenuScenesLocalMapRender.cpp`). The first copies all the draws read of the scene into a
+  request that nothing changes afterwards, the second makes the draws from it. The map menu runs both at once in the UI stage. A
+  plugin that calls `LocalMapRenderer::Render` on the game thread, as a minimap does, gets the copy made there. The frame ticket takes
+  it to the render thread (`TicketPart::LocalMap`), which draws each request once, before the interface. A request waits until the
+  targets have memory, its shaders are compiled and its textures are loaded, and while the map menu is open. A newer one replaces it.
+- **The local map has a depth target of its own** (`Engine::LocalMapDepth`). The engine uses the main depth, which plugins and frame
+  generation read as the scene's.
 - **A menu's 3D scene can be drawn more than once a frame** (`kMenuScenePlaces`). The game draws it once, but plugins draw it again,
   such as a character under the movie and the item over it. The UI stage alternates scenes and movies, and each render takes the next
   place in call order. A later render clears its own depth and draws into the interface's target only. Loading screens' scenes and the HDR

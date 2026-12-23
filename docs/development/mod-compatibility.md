@@ -273,6 +273,10 @@ ImGui frame draws them) and `presentshot` saves the overlay texture alone.
     call sites of the main world pass, which act only on the thread that draws that pass (`State::inWorld`, one value per thread).
     The engine's draws are dropped in the graph modes, so the minimap's picture stays empty there; the log names the plugin
     (`[ORG] scene views: ... fell through`). Config `compat-foreignscene` submits such a scene without the plugin.
+  - A plugin that calls the engine's `LocalMapRenderer::Render` instead gets its map in native, in `kLOCAL_MAP`, as the map menu
+    does (engine/menus.md). The game thread copies the scene in the call and the render thread draws it, so the map is there in a
+    later frame, not when the call returns. A call from a third thread draws nothing and is logged as a gap. Config
+    `compat-localmap-plugin` makes such calls and reads the map back.
 
 Config `compat-imgui2` (SKSE Menu Framework on F1, dMenu on Home, OBody NG on O, Wheeler held on CapsLock) and `compat-flick`
 (FLICK on F7, with Feet of Skyrim). All of them show in d3d11, native Vulkan and native D3D12, as their windows in the shots
