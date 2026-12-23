@@ -119,6 +119,14 @@ namespace SceneRenderer::Blend
 			++count;
 		}
 
+		/** @brief Puts a_sample, whose use is already counted, in the newest one's place: values beside the blended ones changed. */
+		void ReplaceNewest(S a_sample)
+		{
+			sample[count - 1].Drop();
+			sample[count - 1] = std::move(a_sample);
+			drewNewest = false;
+		}
+
 		/** @brief What Push did. */
 		enum class Pushed : std::uint8_t
 		{

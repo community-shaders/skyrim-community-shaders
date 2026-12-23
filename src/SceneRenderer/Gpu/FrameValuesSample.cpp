@@ -48,6 +48,9 @@ namespace SceneRenderer
 			return composed;
 		}
 
+		/** @brief No view draws the row. Whoever writes a row's bound does this after it. */
+		void HideRow(BindlessPlacement& a_row) { a_row.bound[3] = kHiddenBoundRadius; }
+
 		/** @brief The row's other half from the scene family's record, and the layer's row from the row. */
 		void ApplyOtherHalf(const ScenePublish::OtherHalf& a_record, bool a_layer, BindlessPlacement& a_row, BindlessPlacement& a_layerRow)
 		{
@@ -971,6 +974,7 @@ namespace SceneRenderer
 		bool changes = false;
 		// The transform half is a sample's, not the slot's last or a class's.
 		bool sampled = false;
+		bool hidden = false;  // under the ticket's hidden root
 		PlacementRows::Turn turn;
 		// An actor's transform half and palette come from the simulation publication's record.
 		const WriterPublish::ActorRecord* record = nullptr;
@@ -1036,8 +1040,11 @@ namespace SceneRenderer
 							[&] { return Engine::LiveReads::Describe(item.geometry.get(), mover ? "mover's placement" : "written item's placement"); });
 				}
 			}
-			if (a_out.hiddenRoot && Under(*item.geometry, a_out.hiddenRoot))
-				row.bound[3] = layer.bound[3] = kHiddenBoundRadius;
+			hidden = a_out.hiddenRoot && Under(*item.geometry, a_out.hiddenRoot);
+			if (hidden) {
+				HideRow(row);
+				HideRow(layer);
+			}
 			// A new owner's first sample has no motion: its previous transform is its current one, not the engine's previous (the origin
 			// for fresh 3D) nor the slot's last owner's.
 			if (!continued && sampled) {
@@ -1068,6 +1075,7 @@ namespace SceneRenderer
 		Deferred* waiting = classItem ? &Defer(a_listed, paletteClass - 1, *classItem, a_scratch) : nullptr;
 		if (waiting) {
 			waiting->row = row;
+			waiting->hidden = hidden;
 			waiting->slotsAt = a_mine.slots.size();
 		} else if (!own || std::memcmp(&out[item.slot], &row, sizeof(row)) != 0 || (!firstPerson && a_out.rowTurn[item.slot] != slotTurn)) {
 			// A new owner's row is staged even when equal, so the drawn rows start it anew.
@@ -1161,6 +1169,9 @@ namespace SceneRenderer
 				std::memcpy(row.world, write.world, sizeof(row.world));
 				std::memcpy(row.previousWorld, write.world, sizeof(row.previousWorld));
 				std::memcpy(row.bound, write.bound, sizeof(row.bound));
+				// The class's bound came with its write, over the hidden one.
+				if (deferred.hidden)
+					HideRow(row);
 			}
 			bool changes = deferred.layerChanged;
 			if (std::memcmp(&out[item.slot], &row, sizeof(row)) != 0) {
@@ -1298,16 +1309,17 @@ namespace SceneRenderer
 					if (dependent.firstPerson || dependent.slot >= out.size() || !dependent.geometry || Stale(rowOwners, dependent.slot, dependent.slotGeneration) ||
 						(dependent.layerSlot != kNoObjectSlot && Stale(rowOwners, dependent.layerSlot, dependent.layerGeneration)))
 						continue;
-					// The sun entry and fade nodes come from the table. Without them the dependent's rows keep their values.
+					// The other half comes from the table. Without it the dependent's rows keep their values.
 					ScenePublish::OtherHalf scene;
 					if (!ComposeRow(a_out.scene, dependent, root.root.get(), ScenePublish::ReadKind::Root, "root dependent's other half", scene))
 						continue;
 					const auto write = [&](std::uint32_t a_slot, const float* a_fade) {
-						auto& row = out[a_slot];
-						if (std::memcmp(row.sunEntry, scene.half, sizeof(row.sunEntry)) == 0 && std::memcmp(row.lodFadeNode, a_fade, sizeof(row.lodFadeNode)) == 0)
+						auto half = std::to_array(scene.half);
+						std::memcpy(half.data() + 4, a_fade, sizeof(BindlessPlacement::lodFadeNode));
+						auto* row = reinterpret_cast<float*>(&out[a_slot]) + offsetof(BindlessPlacement, sunEntry) / sizeof(float);
+						if (std::memcmp(row, half.data(), sizeof(half)) == 0)
 							return;
-						std::memcpy(row.sunEntry, scene.half, sizeof(row.sunEntry));
-						std::memcpy(row.lodFadeNode, a_fade, sizeof(row.lodFadeNode));
+						std::memcpy(row, half.data(), sizeof(half));
 						a_rootChanged[r].push_back(a_slot);
 					};
 					write(dependent.slot, scene.half + 4);
