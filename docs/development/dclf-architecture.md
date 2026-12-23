@@ -2879,7 +2879,9 @@ drawn and comes back before the cover detaches (`Features/Lod/LodCovers.{h,cpp}`
     its LOD. A held reference in the player's own cell is let go at once.
 -   **Unresolved large references.** A cell's list of large references can have entries with form ID 0, for references their plugin does
     not have. The engine never counts such a cell as loaded and keeps its LOD beside its large references, and so does the cover: the
-    missing object may be a building only the LOD shows (`HasUnresolvedLarge`). Its references are not held.
+    missing object may be a building only the LOD shows (`HasUnresolvedLarge`). Its references are not held. This concerns only the LOD
+    shapes made for large references (DynDOLOD's `obj...-LargeRef`), and only outside the loaded cells: the other shapes, trees among
+    them, and every shape over an attached cell go by the cell's own cover.
 -   **The swap** is made in the next terrain manager update. The references' fade-in ends there (`EndFadeIn`) and the cell's segments and
     tree billboards hide in the same update, so one publication carries both.
 -   **The land.** The rectangle in which terrain LOD is lowered (`HighDetailRect`) holds only cells whose land is drawn.
