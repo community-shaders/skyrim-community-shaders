@@ -46,15 +46,6 @@ namespace SceneRenderer
 		impl->ReleaseTicketsForRecordings(*host, RenderGraphRuntime::Get().TakeSubmittedSegments());
 	}
 
-	std::uint64_t IndirectDraws::Impl::GraphBuildGeneration(const org::GraphHost& a_host)
-	{
-		std::uint64_t builds = 0;
-		for (std::uint32_t segment = 0; segment < static_cast<std::uint32_t>(RenderGraphRuntime::Segment::Count); ++segment)
-			if (SceneRenderer::IsDclfSegment(static_cast<RenderGraphRuntime::Segment>(segment)))
-				builds += a_host.BuildGeneration(RenderGraphRuntime::EpochOf(static_cast<RenderGraphRuntime::Segment>(segment)));
-		return builds;
-	}
-
 	void IndirectDraws::Impl::BuildIfAsked()
 	{
 		ServeRevisionRequests();
@@ -80,26 +71,6 @@ namespace SceneRenderer
 	{
 		if (impl)
 			impl->PostRevisionInputs();
-	}
-
-	namespace
-	{
-		/** @brief Whether a_next equals a_previous, ignoring generations. */
-		bool SameRevisionInputs(const RevisionInputs& a_next, const RevisionInputs& a_previous)
-		{
-			return a_next.main == a_previous.main && a_next.shadow == a_previous.shadow && a_next.views == a_previous.views && a_next.scene == a_previous.scene &&
-			       a_next.buildGeneration == a_previous.buildGeneration && a_next.resourceHeap == a_previous.resourceHeap &&
-			       a_next.samplerHeap == a_previous.samplerHeap && a_next.shadowRasterStates == a_previous.shadowRasterStates && a_next.claims == a_previous.claims &&
-			       a_next.shadowCandidates == a_previous.shadowCandidates && a_next.occlusionLayouts == a_previous.occlusionLayouts &&
-			       a_next.shadowPlacements == a_previous.shadowPlacements && a_next.shadowActiveViews == a_previous.shadowActiveViews && a_next.mainKnown == a_previous.mainKnown && a_next.viewport == a_previous.viewport &&
-			       a_next.blockSizes == a_previous.blockSizes &&
-			       a_next.resourceInputs == a_previous.resourceInputs && a_next.poolRows == a_previous.poolRows &&
-			       a_next.shadowSlots == a_previous.shadowSlots && a_next.asyncEpochs == a_previous.asyncEpochs && a_next.cpuPipeline == a_previous.cpuPipeline &&
-			       a_next.build == a_previous.build && a_next.frameVersionsSerial == a_previous.frameVersionsSerial &&
-			       // The set goes once its revision is adopted, under the same serial. Kept here, it would hold every texture the revision made.
-			       a_next.frameVersions == a_previous.frameVersions &&
-			       !a_next.uploads.owner_before(a_previous.uploads) && !a_previous.uploads.owner_before(a_next.uploads);
-		}
 	}
 
 	namespace
@@ -136,14 +107,14 @@ namespace SceneRenderer
 		next.scene = scene;
 		if (auto* host = RenderGraphRuntime::Get().Host()) {
 			// Each segment records on its staged build when one is staged, else on its attached one. The staged one attaches with the
-			// snapshot. buildGeneration is their sum over DCLF's segments, so a staging makes every recording again.
+			// snapshot. A staging in any of DCLF's segments makes every recording again.
 			for (std::size_t segment = 0; segment < next.epochBuilds.size(); ++segment) {
 				const auto kind = static_cast<RenderGraphRuntime::Segment>(segment);
 				const auto epoch = RenderGraphRuntime::EpochOf(kind);
 				const std::uint64_t staged = host->StagedGeneration(epoch);
 				next.epochBuilds[segment] = staged ? staged : host->BuildGeneration(epoch);
 				if (SceneRenderer::IsDclfSegment(kind))
-					next.buildGeneration += next.epochBuilds[segment];
+					next.dclfBuilds[segment] = next.epochBuilds[segment];
 			}
 			if (auto* descriptors = host->Descriptors()) {
 				next.resourceHeap = descriptors->GetSRVDescriptorHeap().GetHandle();
@@ -186,9 +157,18 @@ namespace SceneRenderer
 		next.frameVersionsSerial = frameVersions.serial;
 		const auto& previous = postedInputs;
 		next.mainGeneration = previous.mainGeneration + (next.main != previous.main ? 1u : 0u);
-		const bool same = SameRevisionInputs(next, previous);
-		if (same && previous.generation)
+		const bool same = !DifferingField(next, previous);
+		// Values the producer reads by itself (VolatileInputs), such as the index pool's fragmentation. When only they
+		// moved, the posted inputs stand, but the builder must look again: nothing else would wake it in a still scene.
+		const std::uint64_t volatiles = VolatileInputs(next);
+		const bool volatilesMoved = std::exchange(postedVolatiles, volatiles) != volatiles;
+		if (same && previous.generation) {
+			if (volatilesMoved) {
+				snapshotInputsMoved.store(true, std::memory_order_release);
+				WakeSnapshotBuilder();
+			}
 			return;
+		}
 		next.generation = previous.generation + 1;
 		postedInputs = next;
 		revisionInputsSlot.Post(std::make_unique<RevisionInputs>(std::move(next)));
@@ -265,16 +245,21 @@ namespace SceneRenderer
 				                                             std::string("UNCOVERED"),
 				EpochTraitsOf(e).claims ? " (claims)" : "", inputs);
 		}
+		std::string builds;
+		for (std::size_t segment = 0; segment < static_cast<std::size_t>(RenderGraphRuntime::Segment::Count); ++segment)
+			if (const auto kind = static_cast<RenderGraphRuntime::Segment>(segment); SceneRenderer::IsDclfSegment(kind))
+				builds += fmt::format("{}{} {}/{}", builds.empty() ? "" : ", ", RenderGraphRuntime::SegmentName(kind), adopted ? adopted->epochBuilds[segment] : 0,
+					host ? host->BuildGeneration(RenderGraphRuntime::EpochOf(kind)) : 0);
 		const char* revisionSet = !versions ? "none" : versions.get() == s.adoptedSet ? "the same" :
 		                                                                                "ANOTHER";
 		return fmt::format(
-			"adopted snapshot serial {} (revision {}, draws complete {}, current {}, versions stale {}, addresses current {}, frame versions {}, build "
-			"generation {} against {} attached, main generation {} against {}), newest taken dropped {}, payload {}, adopted set {}, revision's set {}, "
+			"adopted snapshot serial {} (revision {}, draws complete {}, current {}, versions stale {}, addresses current {}, frame versions {}, builds "
+			"{} (recorded on/attached), main generation {} against {}), newest taken dropped {}, payload {}, adopted set {}, revision's set {}, "
 			"pools {}, CPU pipeline {} (view batches {}, forward batches {}); epochs: {}",
 			adopted ? adopted->serial : 0, adopted && adopted->revision, adopted && adopted->drawsComplete, s.AdoptedCurrent(), s.sceneVersionsStale,
 			!s.adoptedSet || SceneBufferSet::Get().AddressesCurrent(*s.adoptedSet),
 			adopted ? adopted->frameVersions : 0,
-			adopted ? adopted->buildGeneration : 0, host ? Impl::GraphBuildGeneration(*host) : 0,
+			builds,
 			adopted ? adopted->mainGeneration : 0, s.postedInputs.mainGeneration, s.snapshotStale, !payload ? "none" : FrameValues::Get().Available() ? "installed" : "installed, NO FRAME VALUES",
 			s.adoptedSet ? "named" : "none", revisionSet, PayloadPools::Available(),
 			Draws::AttachedGraphConditions().cpuPipeline, Direct::FrameBatches() != nullptr, Direct::ForwardBatches() != nullptr, epochs);

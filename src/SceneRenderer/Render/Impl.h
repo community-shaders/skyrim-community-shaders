@@ -295,10 +295,6 @@ namespace SceneRenderer
 		void UpdateConditionsAtAdoption();
 		/** @brief Render thread, after the scene step. Counts a Begin that took no scene (snapshotFramesKept). */
 		void CountSceneKept();
-		/**
-		 * @brief The sum of DCLF's own epochs' build generations. Other epochs' builds do not invalidate DCLF's recordings.
-		 */
-		static std::uint64_t GraphBuildGeneration(const org::GraphHost& a_host);
 		/** @brief Render thread. Gives back ready tickets of epochs not in a_submitted while recordings are outstanding. */
 		void ReleaseTicketsForRecordings(org::GraphHost& a_host, std::uint64_t a_submitted);
 		/** @brief Render thread. Posts the revision inputs when anything moved. */
@@ -329,6 +325,11 @@ namespace SceneRenderer
 		using FamilyPipelinesSet = std::array<const FamilyPipelines*, Extensions::kDrawFamilies>;
 		/** @brief The key the make's shapes are built from. */
 		ShapesKey RevisionShapesKey(const NamedVersions& a_sealed, const RevisionMake& a_make, std::size_t a_pipelines) const;
+		/**
+		 * @brief Parity runs only. Makes the shapes again where the key kept them, names the first field that differs, and leaves the
+		 * kept shapes in place.
+		 */
+		void AuditKeptShapes(RevisionMake& a_make, const NamedVersions& a_sealed, const MainLayout& a_layout);
 		void MixMainShapesKey(const RevisionMake& a_make, ShapesKeyMixer& a_mixer) const;
 		void MixViewShapesKey(ShapesKeyMixer& a_mixer, const FamilyPipelinesSet& a_families) const;
 		// Registered in ShapeKind order, which every loop over the participants relies on.

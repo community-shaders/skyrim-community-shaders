@@ -108,7 +108,6 @@ namespace SceneRenderer::Draws
 		};
 		std::vector<ZCall> zCalls;
 		LatchedList latched;
-		// Not compared, because the latch implies it.
 		MainLatchLayout latchLayout;
 		// The tables BuildDraws finds each draw's bucket in, and the plain buckets the passes record. Both are part of the shape: a
 		// pipeline that starts to draw can change them alone (a decal's, in a state class that already has decals), and the latch's
@@ -116,6 +115,19 @@ namespace SceneRenderer::Draws
 		std::shared_ptr<const ZBucketPlan> zPlan;
 		std::shared_ptr<const SetClassPlan> classPlan;
 
+		/** @brief The shape's field list (ShapeFields.h). A member added above must be added here. */
+		auto Fields() const
+		{
+			using enum FieldUse;
+			const auto& [classes_, terrainCapacity_, forwardCapacity_, refractionCapacity_, deferred_, sequenceDraws_, sequenceDecals_, cullMode_, width_, height_, minDepth_,
+				maxDepth_, resourceHeap_, samplerHeap_, indirect_, families_, latch_, zCalls_, latched_, latchLayout_, zPlan_, classPlan_] = *this;
+			return std::make_tuple(FieldOf("latch", latch_), FieldOf("sequenceDraws", sequenceDraws_), FieldOf("sequenceDecals", sequenceDecals_),
+				FieldOf("terrainCapacity", terrainCapacity_), FieldOf("forwardCapacity", forwardCapacity_), FieldOf("refractionCapacity", refractionCapacity_),
+				FieldOf("cullMode", cullMode_), FieldOf("width", width_), FieldOf("height", height_), FieldOf("minDepth", minDepth_), FieldOf("maxDepth", maxDepth_),
+				FieldOf("resourceHeap", resourceHeap_), FieldOf("samplerHeap", samplerHeap_), FieldOf("classes", classes_), FieldOf("deferred", deferred_),
+				FieldOf("zCalls", zCalls_), FieldOf("latched", latched_), FieldOf("indirect", indirect_), FieldOf<Contents>("families", families_),
+				FieldOf<Contents>("zPlan", zPlan_), FieldOf<Contents>("classPlan", classPlan_), FieldOf<Implied>("latchLayout", latchLayout_));
+		}
 		/** @brief Whether a recording and latch tables made for o serve this frame (Producer.cpp). */
 		bool SameShape(const PassFrame& o) const;
 	};

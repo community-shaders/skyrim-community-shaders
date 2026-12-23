@@ -69,13 +69,18 @@ namespace SceneRenderer
 			for (std::uint32_t p = 0; p < slots; ++p) {
 				const std::uint32_t flags = a_tables.pipelines[p].rasterFlags;
 				const std::uint32_t draws = a_bound.PipelineDraws(p);
-				if (RasterDecalGroup(flags))
-					continue;
-				if (RasterForward(flags) && RasterRefraction(flags)) {
-					refractionDraws += draws;
+				auto& capacity = a_layout.slotCapacity[p];
+				const bool refraction = RasterForward(flags) && RasterRefraction(flags);
+				if (RasterDecalGroup(flags) || refraction) {
+					if (refraction && !RasterDecalGroup(flags))
+						refractionDraws += draws;
+					// These keys take no room here. The slot may have held a key that did.
+					if (std::exchange(capacity, 0u)) {
+						a_windows.slots[p] = {};
+						++a_layout.slotsLayout;
+					}
 					continue;
 				}
-				auto& capacity = a_layout.slotCapacity[p];
 				if (org::services::FitCapacity(capacity, a_windows.slots[p], std::min(draws, 1u << 30), kSlotGrowth, shrink, a_now))
 					++a_layout.slotsLayout;
 				// A deferred family's key takes room in each deferred range it draws in, and none in the main range.
@@ -176,8 +181,14 @@ namespace SceneRenderer
 		windows.zBuckets.resize(slots);
 		for (std::uint32_t p = 0; p < slots; ++p) {
 			// Keys outside the depth segment draw only in the forward range and have no Z-prepass pipeline.
-			if (!Extensions::FamilyRules(tables.pipelines[p].rasterFlags).depthSegment)
+			if (!Extensions::FamilyRules(tables.pipelines[p].rasterFlags).depthSegment) {
+				// The slot may have held a key that had a bucket.
+				if (std::exchange(layout.zBucketCapacity[p], 0u)) {
+					windows.zBuckets[p] = {};
+					moved = true;
+				}
 				continue;
+			}
 			if (org::services::FitCapacity(layout.zBucketCapacity[p], windows.zBuckets[p], drawBound.PipelineDraws(p), org::services::GrowthPolicy::Doubling(), shrink, now))
 				moved = true;
 		}
@@ -317,7 +328,7 @@ namespace SceneRenderer
 					draws = std::max(draws, buffers.Asked(a_build, args));
 			a_producer.shadowSlotsSlot.Post(std::make_unique<ShadowSlotsRequest>(
 				ShadowSlotsRequest{ layout.viewSlots, static_cast<std::uint32_t>(std::min<std::uint64_t>(draws, UINT32_MAX)), std::max(layout.keySlots, 64u) }));
-			producer.buildWanted = producer.inputs.buildGeneration + 1;
+			producer.buildWantedAfter = producer.inputs.dclfBuilds;
 		}
 	}
 

@@ -78,8 +78,7 @@ namespace SceneRenderer
 		const auto& inputs = producer.inputs;
 		const auto& latches = producer.latches;
 		group = ImplProducer::kKeyPipelines;
-		ptr(revisionScratch.indirect.version.get());
-		mix(revisionScratch.indirect.valid);
+		a_mixer.Fields(revisionScratch.indirect);
 		group = ImplProducer::kKeyShadow;
 		if (const auto& s = inputs.shadow) {
 			ptr(s.get());

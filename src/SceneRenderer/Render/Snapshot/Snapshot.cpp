@@ -690,7 +690,6 @@ namespace SceneRenderer
 					snapshot->serial, b.draws != nullptr, inputs.main != nullptr, snapshot->revision != nullptr, payloadState(kAsyncZPrepass), payloadState(kAsyncColour));
 			}
 		}
-		snapshot->buildGeneration = inputs.buildGeneration;
 		snapshot->epochBuilds = inputs.epochBuilds;
 		snapshot->build = inputs.build;
 		snapshot->mainGeneration = inputs.mainGeneration;

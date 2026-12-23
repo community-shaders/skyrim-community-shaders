@@ -213,16 +213,7 @@ namespace SceneRenderer
 		return out;
 	}
 
-	bool Draws::ShadowFrame::SameShape(const ShadowFrame& o) const
-	{
-		// The version covers the pipelines the buckets bind.
-		if (!(latch == o.latch && latched == o.latched && resourceHeap == o.resourceHeap && samplerHeap == o.samplerHeap && indirect.valid == o.indirect.valid &&
-				indirect.layout == o.indirect.layout && indirect.version == o.indirect.version && views == o.views && activeViews == o.activeViews))
-			return false;
-		// The tables by value: a revision makes them anew each time, mostly with the same contents.
-		const auto same = [](const auto& a_a, const auto& a_b) { return a_a == a_b || (a_a && a_b && *a_a == *a_b); };
-		return same(rows, o.rows) && same(slotLayouts, o.slotLayouts);
-	}
+	bool Draws::ShadowFrame::SameShape(const ShadowFrame& o) const { return !DifferingField(*this, o); }
 
 	std::shared_ptr<ShadowFrame> Draws::MakeShadowShape(const ShadowResources& a_resources, const ShadowShapeInputs& a_in)
 	{

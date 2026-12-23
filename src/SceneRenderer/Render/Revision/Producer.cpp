@@ -15,6 +15,7 @@
 #include "SceneRenderer/Extensions/Registry.h"
 #include "SceneRenderer/Extensions/SceneResources.h"
 #include "SceneRenderer/Observe/DrawEvents.h"
+#include "SceneRenderer/Observe/Observation.h"
 
 namespace SceneRenderer
 {
@@ -365,19 +366,7 @@ namespace SceneRenderer
 					std::ranges::count_if(mainSets, [](std::uint32_t a_capacity) { return a_capacity != 0; }));
 		}
 
-		bool PassFrame::SameShape(const PassFrame& o) const
-		{
-			// The tables by value: a revision makes them anew each time, mostly with the same contents.
-			const auto same = [](const auto& a_a, const auto& a_b) { return a_a == a_b || (a_a && a_b && *a_a == *a_b); };
-			return zCalls == o.zCalls && latched == o.latched && classes == o.classes &&
-			       terrainCapacity == o.terrainCapacity && forwardCapacity == o.forwardCapacity && refractionCapacity == o.refractionCapacity &&
-			       deferred == o.deferred && sequenceDraws == o.sequenceDraws &&
-			       sequenceDecals == o.sequenceDecals && cullMode == o.cullMode &&
-			       width == o.width && height == o.height &&
-			       minDepth == o.minDepth && maxDepth == o.maxDepth && resourceHeap == o.resourceHeap &&
-			       samplerHeap == o.samplerHeap && SameIndirect(indirect, o.indirect) && latch == o.latch &&
-			       same(zPlan, o.zPlan) && same(classPlan, o.classPlan);
-		}
+		bool PassFrame::SameShape(const PassFrame& o) const { return !DifferingField(*this, o); }
 
 		std::vector<LatchedCopy> MainLatchedLayout(const Resources& a_resources, bool a_depthOnly, const FrameBlockSizes& a_blocks, std::uint32_t a_buckets,
 			std::uint32_t a_classWords)
@@ -572,38 +561,6 @@ namespace SceneRenderer
 			return hash;
 		}
 
-		/** @brief A hash of the frame-moved values the requirement pass reads besides the inputs and the publication. */
-		std::uint64_t VolatileWitness(const RevisionInputs& a_inputs)
-		{
-			std::uint64_t hash = Util::Fnv1a::kOffset;
-			const auto targets = [&hash](const auto& a_latched) {
-				const auto keys = a_latched.load(std::memory_order_acquire);
-				MixWitness(hash, keys ? keys->size() + 1 : 0);
-				if (keys)
-					for (const void* key : *keys)
-						MixWitness(hash, reinterpret_cast<std::uintptr_t>(key));
-			};
-			if (const auto& s = a_inputs.scene) {
-				MixWitness(hash, s->visibilityEvents && s->visibilityReadback ? s->visibilityReadback->list->Wanted() : 0u);
-				MixWitness(hash, s->pool ? s->pool->fragmentedAt.load(std::memory_order_relaxed) : 0u);
-			}
-			if (a_inputs.main)
-				targets(a_inputs.main->latchedTargets);
-			if (a_inputs.shadow)
-				targets(a_inputs.shadow->latchedTargets);
-			for (const auto& view : a_inputs.views) {
-				const auto frameBuffers = view.resources ? view.resources->frameBuffers.Load() : nullptr;
-				MixWitness(hash, frameBuffers ? frameBuffers->size() + 1 : 0);
-				if (!frameBuffers)
-					continue;
-				for (const auto& frameBuffer : *frameBuffers) {
-					MixWitness(hash, reinterpret_cast<std::uintptr_t>(frameBuffer.copy.get()));
-					MixWitness(hash, (std::uint64_t(frameBuffer.elements) << 32) | frameBuffer.stride);
-				}
-			}
-			return hash;
-		}
-
 		/**
 		 * @brief A hash of exactly what the requirement pass reads from a_tables and the draw bound.
 		 * Anything the pass starts reading must be added here, or a stale revision will be kept.
@@ -668,10 +625,41 @@ namespace SceneRenderer
 			a_producer.UpdateDrawBound(tables, a_publication.tablesGeneration);
 			a_key = { TablesWitness(tables, producer.drawBound), a_publication.catalog, a_publication.tablesGeneration, a_publication.revision, inputs.generation,
 				a_publication.toggles, LookupsWitness(a_lookups, tables), ShadowRowsWitness(a_lookups, inputs.shadowPlacements, producer.occlusionLayouts),
-				VolatileWitness(inputs) };
+				VolatileInputs(inputs) };
 			return a_reuse.valid ? MovedRequirements(a_reuse.key, a_key) : ~0u;
 		}
 
+	}
+
+	std::uint64_t Draws::VolatileInputs(const RevisionInputs& a_inputs)
+	{
+		std::uint64_t hash = Util::Fnv1a::kOffset;
+		const auto targets = [&hash](const auto& a_latched) {
+			const auto keys = a_latched.load(std::memory_order_acquire);
+			MixWitness(hash, keys ? keys->size() + 1 : 0);
+			if (keys)
+				for (const void* key : *keys)
+					MixWitness(hash, reinterpret_cast<std::uintptr_t>(key));
+		};
+		if (const auto& s = a_inputs.scene) {
+			MixWitness(hash, s->visibilityEvents && s->visibilityReadback ? s->visibilityReadback->list->Wanted() : 0u);
+			MixWitness(hash, s->pool ? s->pool->fragmentedAt.load(std::memory_order_relaxed) : 0u);
+		}
+		if (a_inputs.main)
+			targets(a_inputs.main->latchedTargets);
+		if (a_inputs.shadow)
+			targets(a_inputs.shadow->latchedTargets);
+		for (const auto& view : a_inputs.views) {
+			const auto frameBuffers = view.resources ? view.resources->frameBuffers.Load() : nullptr;
+			MixWitness(hash, frameBuffers ? frameBuffers->size() + 1 : 0);
+			if (!frameBuffers)
+				continue;
+			for (const auto& frameBuffer : *frameBuffers) {
+				MixWitness(hash, reinterpret_cast<std::uintptr_t>(frameBuffer.copy.get()));
+				MixWitness(hash, (std::uint64_t(frameBuffer.elements) << 32) | frameBuffer.stride);
+			}
+		}
+		return hash;
 	}
 
 	void IndirectDraws::Impl::EnsureRevisionLatches()
@@ -823,6 +811,7 @@ namespace SceneRenderer
 		}();
 		if (shapesKey == revisionShapesKey) {
 			++shapesKept;
+			AuditKeptShapes(make, sealed, mainLayout);
 			assemble();
 			return;
 		}
@@ -836,6 +825,34 @@ namespace SceneRenderer
 				participant->MakeShapes(make, sealed, mainLayout);
 		}
 		assemble();
+	}
+
+	void IndirectDraws::Impl::AuditKeptShapes(RevisionMake& a_make, const NamedVersions& a_sealed, const MainLayout& a_layout)
+	{
+		if (!DCLF::Diagnostics::Observe().parity)
+			return;
+		const MadeShapes kept = producer.made;
+		const std::uint32_t bucketWords = producer.shadowBucketWords;
+		for (auto* participant : participants)
+			participant->MakeShapes(a_make, a_sealed, a_layout);
+		const auto compare = [this](const auto& a_kept, const auto& a_remade, const char* a_what, std::size_t a_index) {
+			const char* field = !a_kept == !a_remade ? nullptr : "the shape itself";
+			if (a_kept && a_remade)
+				field = DifferingField(*a_kept, *a_remade, true);
+			(void)keptShapes.Check(!field, [&] { return fmt::format("{} shape {}: {}", a_what, a_index, field); });
+			if (field && keptShapes.mismatches <= 8)
+				logger::error("[DCLF] a kept {} shape ({}) differs from one made now in \"{}\", which the shapes key does not carry <- DIFFER", a_what, a_index, field);
+		};
+		const auto& remade = producer.made;
+		for (std::size_t s = 0; s < kept.main.size(); ++s)
+			compare(kept.main[s], remade.main[s], "main", s);
+		for (std::size_t v = 0; v < kept.views.size(); ++v)
+			compare(kept.views[v], remade.views[v], "view", v);
+		const std::shared_ptr<const ShadowFrame> none;
+		for (std::size_t v = 0; v < std::max(kept.shadow.size(), remade.shadow.size()); ++v)
+			compare(v < kept.shadow.size() ? kept.shadow[v] : none, v < remade.shadow.size() ? remade.shadow[v] : none, "shadow", v);
+		producer.made = kept;
+		producer.shadowBucketWords = bucketWords;
 	}
 
 	void IndirectDraws::Impl::RequireRevisionSet(RevisionMake& a_make, GrowthBuild& a_build)
@@ -1076,24 +1093,13 @@ namespace SceneRenderer
 		auto raw = [&a_mixer]<class T>(const T& a_value) { a_mixer.Raw(a_value); };
 		const auto& inputs = producer.inputs;
 		const auto& latches = producer.latches;
-		// The refraction pipeline is the catalog's own, not part of the set version, so it is mixed separately.
 		group = kKeyPipelines;
-		ptr(a_make.indirect.version.get());
-		mix(a_make.indirect.valid);
-		mix(a_make.indirect.refraction.index);
-		mix(a_make.indirect.refraction.generation);
-		mix(static_cast<std::uint64_t>(a_make.indirect.refractionFormat));
+		a_mixer.Fields(a_make.indirect);
 		for (std::size_t d = 0; d < Extensions::kDrawFamilies; ++d) {
 			mix(a_make.familyOn[d] ? 1u : 0u);
 			if (!a_make.familyOn[d])
 				continue;
-			const auto& family = a_make.familyPipelines[d];
-			for (const auto& pipeline : { family.depth, family.colour, family.colour2 }) {
-				mix(pipeline.index);
-				mix(pipeline.generation);
-			}
-			mix(family.drawSignature.index);
-			mix(family.drawSignature.generation);
+			raw(a_make.familyPipelines[d]);
 		}
 		group = kKeyMain;
 		const auto& r = *inputs.main;
