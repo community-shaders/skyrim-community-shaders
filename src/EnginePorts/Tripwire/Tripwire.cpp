@@ -1,4 +1,5 @@
 #include "EnginePorts/Tripwire/GuestDevice.h"
+#include "EnginePorts/Tripwire/PluginGaps.h"
 #include "Snapshot/Holders.h"
 #include "EnginePorts/Tripwire/TripwireHandles.h"
 #include "EnginePorts/Tripwire/TripwireInternal.h"
@@ -585,6 +586,7 @@ namespace RenderGraph::Engine::Tripwire
 					if (reporter.wake.wait_for(wait, a_stop, a_interval, [] { return false; }) || a_stop.stop_requested())
 						return;
 				}
+				PluginGaps::Report("periodic");
 				auto& sites = GetSites();
 				std::lock_guard guard(sites.lock);
 				if (sites.calls != sites.reportedCalls)
@@ -692,6 +694,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	namespace Detail
 	{
+		std::atomic<ID3D11Device*> pairedDevice{ nullptr };
 		std::atomic<ContextObserver> contextObserver{ nullptr };
 		std::atomic<const NativeServices*> nativeServices{ nullptr };
 		std::atomic<const MapHooks*> mapHooks{ nullptr };
@@ -771,6 +774,12 @@ namespace RenderGraph::Engine::Tripwire
 		if (module != self)
 			return fmt::format("{}+{:#x} (another plugin calls D3D11: see org-extension-api-notes.md)", name, offset);
 		return fmt::format("{}+{:#x}", name, offset);
+	}
+
+	std::string ModuleNameAt(const void* a_address)
+	{
+		const HMODULE module = ModuleAt(a_address);
+		return module ? ModuleName(module) : std::string("code outside any module");
 	}
 
 	std::string DescribeCode(const void* a_address)
@@ -889,11 +898,14 @@ namespace RenderGraph::Engine::Tripwire
 
 	namespace
 	{
-		// The detail text is only built for the first call at a site.
+		// The detail text is only built for the first call at a site, and for a call that another plugin did not get.
 		template <class D>
 		void RecordSite(const HandleCore& a_core, std::uint16_t a_slot, const char* a_method, void* a_caller, bool a_forwarded, D&& a_detail)
 		{
 			auto& sites = GetSites();
+			// Native has no D3D11 behind a handle, and the guest context draws nothing itself. What fails there is a call some plugin needed.
+			if (!a_forwarded && !sites.selfTest && (NativeServicesInstalled() || a_core.kind == Kind::DeviceContext) && !IsGameCode(a_caller))
+				PluginGaps::Note(a_caller, InterfaceName(a_core.kind), a_method, "not supported, so it fails or returns null", a_detail());
 			std::lock_guard guard(sites.lock);
 			++sites.calls;
 			auto [entry, added] = sites.sites.try_emplace(SiteKey{ a_caller, a_slot, a_core.kind });
@@ -911,20 +923,6 @@ namespace RenderGraph::Engine::Tripwire
 				logger::info("{}", message);
 			else
 				logger::warn("{}", message);
-			// In native mode another plugin's D3D11 call has nothing behind it, so name it as an error once per site.
-			if (!a_forwarded && !sites.selfTest && NativeServicesInstalled() && !IsOwnCode(a_caller) && !IsGameCode(a_caller)) {
-				const HMODULE module = ModuleAt(a_caller);
-				logger::error("[ORG native] {} calls {}::{} ({}): native mode (CS_ORG_NATIVE=1) has no D3D11, so the call failed and this "
-							  "plugin's rendering does not work. Disable the plugin for native runs, or run on DXVK. Recorded in "
-							  "docs/development/org-extension-api-notes.md.",
-					module ? ModuleName(module) : std::string("code outside any module"), InterfaceName(a_core.kind), a_method, entry->second.where);
-			} else if (!a_forwarded && !sites.selfTest && a_core.kind == Kind::DeviceContext && !IsOwnCode(a_caller) && !IsGameCode(a_caller)) {
-				// The guest context draws nothing either.
-				const HMODULE module = ModuleAt(a_caller);
-				logger::error("[ORG] {} calls ID3D11DeviceContext::{} ({}) on the engine's context: in graph mode it keeps binds and draws "
-							  "nothing, so this plugin's rendering does not work. Disable the plugin, or run with CS_ORG=0.",
-					module ? ModuleName(module) : std::string("code outside any module"), a_method, entry->second.where);
-			}
 		}
 	}
 
@@ -1301,6 +1299,9 @@ namespace RenderGraph::Engine::Tripwire
 			return false;
 		static_cast<DeviceHandle*>(a_device)->immediate.copy_from(a_context);
 		static_cast<DeviceContextHandle*>(a_context)->device.store(a_device, std::memory_order_release);
+		// The first pair is the engine's (the self-test's own pair is gone before it).
+		ID3D11Device* none = nullptr;
+		Detail::pairedDevice.compare_exchange_strong(none, a_device, std::memory_order_acq_rel);
 		return true;
 	}
 
@@ -1399,7 +1400,7 @@ namespace RenderGraph::Engine::Tripwire
 		if (!core->Wrapped()) {
 			static std::array<std::atomic<bool>, kKinds> warned{};
 			if (!warned[static_cast<std::size_t>(core->kind)].exchange(true))
-				// Usually ImGui's restore of the binds it read back, which are the engine's (getters answer the engine's binds).
+				// The plugin took it from an engine field: its getters answer its own binds, so a restored state holds none.
 				logger::info("[ORG] foreign draws: another plugin passed a native {} (\"{}\"), which its own device gets as null", InterfaceName(core->kind),
 					core->Name());
 		}
@@ -1645,6 +1646,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void Report(std::string_view a_reason)
 	{
+		PluginGaps::Report(a_reason);
 		if (!LogRequested())
 			return;
 		auto& sites = GetSites();

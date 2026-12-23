@@ -20,6 +20,9 @@ namespace RenderGraph::Engine::Tripwire
 {
 	namespace Detail
 	{
+		/** @brief The device handle every handle answers GetDevice with, without a reference: the first one paired with a context. */
+		extern std::atomic<ID3D11Device*> pairedDevice;
+
 		extern std::atomic<ContextObserver> contextObserver;
 
 		extern std::atomic<const NativeServices*> nativeServices;
@@ -174,8 +177,12 @@ namespace RenderGraph::Engine::Tripwire
 			if (!a_object || !IsHandle(a_object))
 				return a_object;
 			// Another plugin's call (TW_TRIP_CONTEXT's site, without a core): the wrapped D3D11 object, null for a native handle.
-			if (!a_site.core)
-				return static_cast<T*>(WrappedObject(const_cast<IUnknown*>(static_cast<const IUnknown*>(a_object))));
+			if (!a_site.core) {
+				auto* const plain = static_cast<T*>(WrappedObject(const_cast<IUnknown*>(static_cast<const IUnknown*>(a_object))));
+				if (!plain)
+					PluginGaps::Note(a_site.caller, "ID3D11DeviceContext", a_site.method, "an engine object that the plugin's device cannot use, so it is passed as null");
+				return plain;
+			}
 			NoteHandleArgument(a_site, a_object);
 			return Unwrap(a_object);
 		}
@@ -231,8 +238,8 @@ namespace RenderGraph::Engine::Tripwire
 	}
 
 // The context forwards nothing it does not implement itself to D3D11, in either mode. Another plugin's call goes to its thread's
-// deferred context (ForeignDraws), with handle arguments unwrapped (Args' TW_UNWRAP, null for a native handle); getters are not
-// forwarded.
+// deferred context (ForeignDraws), with handle arguments unwrapped (Args' TW_UNWRAP, null for a native handle). In native mode its
+// getters of bound state are answered there too.
 #define TW_TRIP_CONTEXT(Ret, Name, Params, Args, Fail)                                                                \
 	Ret STDMETHODCALLTYPE Name Params override                                                                        \
 	{                                                                                                                 \
@@ -242,6 +249,13 @@ namespace RenderGraph::Engine::Tripwire
 			if (auto* const twForeign = ::RenderGraph::Engine::Tripwire::ForeignDraws::For(twCaller,                  \
 					::RenderGraph::Engine::Tripwire::ForeignDraws::Draws(#Name),                                      \
 					::RenderGraph::Engine::Tripwire::ForeignDraws::Dispatches(#Name))) {                              \
+				[[maybe_unused]] const ::RenderGraph::Engine::Tripwire::Detail::CallSite twSite{ nullptr,             \
+					static_cast<std::uint16_t>(Slot::Name), #Name, twCaller };                                        \
+				return twForeign->Name Args;                                                                          \
+			}                                                                                                         \
+		}                                                                                                             \
+		if constexpr (::RenderGraph::Engine::Tripwire::ForeignDraws::Reads(#Name)) {                                  \
+			if (auto* const twForeign = ::RenderGraph::Engine::Tripwire::ForeignDraws::Reader(twCaller)) {            \
 				[[maybe_unused]] const ::RenderGraph::Engine::Tripwire::Detail::CallSite twSite{ nullptr,             \
 					static_cast<std::uint16_t>(Slot::Name), #Name, twCaller };                                        \
 				return twForeign->Name Args;                                                                          \
@@ -361,8 +375,39 @@ namespace RenderGraph::Engine::Tripwire
 		Handle() = default;
 	};
 
+	/**
+	 * @brief A handle that a device makes. Plugins ask an engine object for its device and create their own objects there, so
+	 * GetDevice answers the paired device handle. A wrapping handle forwards it.
+	 */
+	template <class Self, class Trips, Kind K>
+	class ChildHandle : public Handle<Self, Trips, K>
+	{
+	public:
+		void STDMETHODCALLTYPE GetDevice(ID3D11Device** a_out) override
+		{
+			constexpr auto slot = static_cast<std::uint16_t>(Trips::Slot::GetDevice);
+			if (!this->core.Wrapped()) {
+				if (auto* const paired = Detail::pairedDevice.load(std::memory_order_acquire)) {
+					if (a_out) {
+						paired->AddRef();
+						*a_out = paired;
+					}
+					return;
+				}
+			}
+			if (this->core.Enter(slot, "GetDevice", _ReturnAddress())) {
+				static_cast<typename Trips::Interface*>(this->core.Wrapped())->GetDevice(a_out);
+				return;
+			}
+			Detail::Zero(a_out);
+		}
+
+	protected:
+		ChildHandle() = default;
+	};
+
 	template <class Trips, Kind K, class Desc, D3D11_RESOURCE_DIMENSION Dimension>
-	class ResourceHandle final : public Handle<ResourceHandle<Trips, K, Desc, Dimension>, Trips, K>
+	class ResourceHandle final : public ChildHandle<ResourceHandle<Trips, K, Desc, Dimension>, Trips, K>
 	{
 	public:
 		explicit ResourceHandle(const Desc& a_desc) :
@@ -394,7 +439,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	/** @brief Views answer GetResource when made with their resource. */
 	template <class Trips, Kind K, class Desc>
-	class ViewHandle final : public Handle<ViewHandle<Trips, K, Desc>, Trips, K>
+	class ViewHandle final : public ChildHandle<ViewHandle<Trips, K, Desc>, Trips, K>
 	{
 	public:
 		ViewHandle(ID3D11Resource* a_resource, const Desc& a_desc) :
@@ -439,7 +484,7 @@ namespace RenderGraph::Engine::Tripwire
 	};
 
 	template <class Trips, Kind K, class Desc>
-	class DescHandle final : public Handle<DescHandle<Trips, K, Desc>, Trips, K>
+	class DescHandle final : public ChildHandle<DescHandle<Trips, K, Desc>, Trips, K>
 	{
 	public:
 		explicit DescHandle(const Desc& a_desc) :
@@ -454,11 +499,11 @@ namespace RenderGraph::Engine::Tripwire
 	};
 
 	template <class Trips, Kind K>
-	class ShaderHandle final : public Handle<ShaderHandle<Trips, K>, Trips, K>
+	class ShaderHandle final : public ChildHandle<ShaderHandle<Trips, K>, Trips, K>
 	{
 	};
 
-	class InputLayoutHandle final : public Handle<InputLayoutHandle, ID3D11InputLayoutTrips, Kind::InputLayout>
+	class InputLayoutHandle final : public ChildHandle<InputLayoutHandle, ID3D11InputLayoutTrips, Kind::InputLayout>
 	{
 	public:
 		explicit InputLayoutHandle(std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements);
@@ -509,14 +554,32 @@ namespace RenderGraph::Engine::Tripwire
 		HRESULT STDMETHODCALLTYPE CreateDeferredContext(UINT a_flags, ID3D11DeviceContext** a_out) override;
 		/** @} */
 
+		/** @name Another plugin's only, on its own device (ForeignDraws) in native mode. The engine calls none of them. */
+		/** @{ */
+		HRESULT STDMETHODCALLTYPE CreateGeometryShader(const void* a_bytecode, SIZE_T a_length, ID3D11ClassLinkage* a_linkage, ID3D11GeometryShader** a_out) override;
+		HRESULT STDMETHODCALLTYPE CreateGeometryShaderWithStreamOutput(const void* a_bytecode, SIZE_T a_length, const D3D11_SO_DECLARATION_ENTRY* a_entries, UINT a_entryCount,
+			const UINT* a_strides, UINT a_strideCount, UINT a_stream, ID3D11ClassLinkage* a_linkage, ID3D11GeometryShader** a_out) override;
+		HRESULT STDMETHODCALLTYPE CreateHullShader(const void* a_bytecode, SIZE_T a_length, ID3D11ClassLinkage* a_linkage, ID3D11HullShader** a_out) override;
+		HRESULT STDMETHODCALLTYPE CreateDomainShader(const void* a_bytecode, SIZE_T a_length, ID3D11ClassLinkage* a_linkage, ID3D11DomainShader** a_out) override;
+		HRESULT STDMETHODCALLTYPE CreatePredicate(const D3D11_QUERY_DESC* a_desc, ID3D11Predicate** a_out) override;
+		HRESULT STDMETHODCALLTYPE CreateCounter(const D3D11_COUNTER_DESC* a_desc, ID3D11Counter** a_out) override;
+		HRESULT STDMETHODCALLTYPE OpenSharedResource(HANDLE a_handle, REFIID a_riid, void** a_out) override;
+		HRESULT STDMETHODCALLTYPE CheckCounter(const D3D11_COUNTER_DESC* a_desc, D3D11_COUNTER_TYPE* a_type, UINT* a_active, LPSTR a_name, UINT* a_nameLength, LPSTR a_units,
+			UINT* a_unitsLength, LPSTR a_description, UINT* a_descriptionLength) override;
+		HRESULT STDMETHODCALLTYPE SetExceptionMode(UINT a_flags) override;
+		void STDMETHODCALLTYPE CheckCounterInfo(D3D11_COUNTER_INFO* a_info) override;
+		UINT STDMETHODCALLTYPE GetExceptionMode() override;
+		/** @} */
+
 		/** @brief The paired context, set once by PairDeviceAndContext. */
 		winrt::com_ptr<ID3D11DeviceContext> immediate;
 	};
 
 	/**
-	 * @brief The context, in either graph mode. It keeps every bind and answers its getters, and drops draws, dispatches and
-	 * everything else it does not implement. A guest context forwards only Map, Unmap, UpdateSubresource, the copies, the clears,
-	 * GenerateMips, Begin, End, GetData and Flush to DXVK; a native one answers those through the native services.
+	 * @brief The context, in either graph mode. It keeps the engine's binds and answers its getters, and drops draws, dispatches and
+	 * everything else it does not implement. Another plugin's calls go to its thread's deferred context (ForeignDraws). A guest
+	 * context forwards only Map, Unmap, UpdateSubresource, the copies, the clears, GenerateMips, Begin, End, GetData and Flush to
+	 * DXVK; a native one answers those through the native services.
 	 * GetDevice answers the paired device handle.
 	 */
 	class DeviceContextHandle final : public Handle<DeviceContextHandle, ID3D11DeviceContextTrips, Kind::DeviceContext>
@@ -542,7 +605,7 @@ namespace RenderGraph::Engine::Tripwire
 		void STDMETHODCALLTYPE Begin(ID3D11Asynchronous* a_query) override;
 		void STDMETHODCALLTYPE End(ID3D11Asynchronous* a_query) override;
 		HRESULT STDMETHODCALLTYPE GetData(ID3D11Asynchronous* a_query, void* a_data, UINT a_size, UINT a_flags) override;
-		/** @name Binds. A setter stores its bind and a getter answers it, in both modes. Nothing draws with them. */
+		/** @name Binds. A setter stores the engine's bind and a getter answers it, in both modes. Nothing draws with them. */
 		/** @{ */
 		void STDMETHODCALLTYPE VSSetShaderResources(UINT a_start, UINT a_count, ID3D11ShaderResourceView* const* a_items) override;
 		void STDMETHODCALLTYPE VSGetShaderResources(UINT a_start, UINT a_count, ID3D11ShaderResourceView** a_out) override;
@@ -598,6 +661,22 @@ namespace RenderGraph::Engine::Tripwire
 		void STDMETHODCALLTYPE IASetIndexBuffer(ID3D11Buffer* a_buffer, DXGI_FORMAT a_format, UINT a_offset) override;
 		void STDMETHODCALLTYPE IAGetIndexBuffer(ID3D11Buffer** a_buffer, DXGI_FORMAT* a_format, UINT* a_offset) override;
 		void STDMETHODCALLTYPE ClearState() override;
+		/** @} */
+		/** @name Another plugin's only, on its thread's deferred context (ForeignDraws). The engine calls none of them. */
+		/** @{ */
+		void STDMETHODCALLTYPE ExecuteCommandList(ID3D11CommandList* a_list, BOOL a_restore) override;
+		void STDMETHODCALLTYPE OMSetRenderTargetsAndUnorderedAccessViews(UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth,
+			UINT a_uavStart, UINT a_uavCount, ID3D11UnorderedAccessView* const* a_uavs, const UINT* a_initialCounts) override;
+		void STDMETHODCALLTYPE SOSetTargets(UINT a_count, ID3D11Buffer* const* a_items, const UINT* a_offsets) override;
+		void STDMETHODCALLTYPE GSSetShaderResources(UINT a_start, UINT a_count, ID3D11ShaderResourceView* const* a_items) override;
+		void STDMETHODCALLTYPE GSSetConstantBuffers(UINT a_start, UINT a_count, ID3D11Buffer* const* a_items) override;
+		void STDMETHODCALLTYPE GSSetSamplers(UINT a_start, UINT a_count, ID3D11SamplerState* const* a_items) override;
+		void STDMETHODCALLTYPE HSSetShaderResources(UINT a_start, UINT a_count, ID3D11ShaderResourceView* const* a_items) override;
+		void STDMETHODCALLTYPE HSSetConstantBuffers(UINT a_start, UINT a_count, ID3D11Buffer* const* a_items) override;
+		void STDMETHODCALLTYPE HSSetSamplers(UINT a_start, UINT a_count, ID3D11SamplerState* const* a_items) override;
+		void STDMETHODCALLTYPE DSSetShaderResources(UINT a_start, UINT a_count, ID3D11ShaderResourceView* const* a_items) override;
+		void STDMETHODCALLTYPE DSSetConstantBuffers(UINT a_start, UINT a_count, ID3D11Buffer* const* a_items) override;
+		void STDMETHODCALLTYPE DSSetSamplers(UINT a_start, UINT a_count, ID3D11SamplerState* const* a_items) override;
 		/** @} */
 		/** @brief Succeeds silently in native mode, since every native operation is submitted when made. */
 		void STDMETHODCALLTYPE Flush() override;

@@ -489,6 +489,25 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 			a_check(owner.get() == device.get(), "a paired context answers GetDevice with its device");
 			immediate = nullptr;
 			owner = nullptr;
+			// One handle of each class that answers GetDevice with the paired device.
+			D3D11_TEXTURE2D_DESC textureDesc{ 16, 16, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+			auto texture = CreateTexture2D(textureDesc, { .name = "SelfTest::PairedTexture" });
+			D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
+			viewDesc.Format = textureDesc.Format;
+			viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+			viewDesc.Texture2D.MipLevels = 1;
+			auto view = CreateShaderResourceView(texture.get(), viewDesc, { .name = "SelfTest::PairedSRV" });
+			auto shader = CreateVertexShader({ .name = "SelfTest::PairedVS" });
+			auto query = CreateQuery({ D3D11_QUERY_EVENT, 0 }, { .name = "SelfTest::PairedQuery" });
+			const auto answersPaired = [&](ID3D11DeviceChild* a_object, Kind a_kind) {
+				winrt::com_ptr<ID3D11Device> answered;
+				a_object->GetDevice(answered.put());
+				a_check(answered.get() == device.get(), std::string(InterfaceName(a_kind)) + " answers GetDevice with the paired device");
+			};
+			answersPaired(texture.get(), Kind::Texture2D);
+			answersPaired(view.get(), Kind::ShaderResourceView);
+			answersPaired(shader.get(), Kind::VertexShader);
+			answersPaired(query.get(), Kind::Query);
 			a_check(device->AddRef() == 2 && device->Release() == 1, "the device's count is balanced after GetDevice");
 			a_check(context->AddRef() == 3 && context->Release() == 2, "the context is held once by the device");
 			device = nullptr;
@@ -497,6 +516,8 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 				context->GetDevice(&out);
 				return out == nullptr;
 			});
+			CheckGetDevice(a_check, texture.get(), Kind::Texture2D);
+			CheckGetDevice(a_check, query.get(), Kind::Query);
 			CheckFinalRelease(a_check, context, Kind::DeviceContext);
 		}
 
