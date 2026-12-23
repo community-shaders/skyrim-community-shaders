@@ -280,7 +280,7 @@ namespace RenderGraph::Frame::Revision
 
 			FragmentSource source;
 			// Its newest fragment, from its builder (PublishFragment). A replaced one is released on the poster's thread.
-			LatestSlot<Fragment> posted;
+			LatestSlot<Fragment, WholeValue> posted;
 			// Render thread from here. A fragment recorded against the revision in preparation, adopted with it.
 			std::optional<Fragment> held;
 			// The last adopted revision that had its epochs in the closure: the frame versions a fragment adopted alone must name.
@@ -307,7 +307,7 @@ namespace RenderGraph::Frame::Revision
 		{
 			bool installed = false;
 			// The lane's hand-off: the render thread posts one revision, the lane takes it.
-			LatestSlot<std::shared_ptr<PreparedRevision>> laneJob;
+			LatestSlot<std::shared_ptr<PreparedRevision>, WholeValue> laneJob;
 			// Buffer contents, from any thread.
 			std::mutex bufferMutex;
 			std::map<const void*, BufferRequest> bufferRequests;

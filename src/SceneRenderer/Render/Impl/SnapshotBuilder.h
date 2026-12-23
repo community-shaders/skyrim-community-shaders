@@ -54,10 +54,10 @@ namespace SceneRenderer
 			std::array<SceneFit, 2> fit{};
 			std::uint64_t fitSerial = 0;
 		};
-		::RenderGraph::Frame::LatestSlot<AheadPost> aheadSlot;
+		::RenderGraph::Frame::LatestSlot<AheadPost, ::RenderGraph::Frame::WholeValue> aheadSlot;
 		AheadPost aheadTaken;  // the coordinator's
 		// Context for main resources made at a frame's Setup, so a snapshot for new resources never waits for a coordinator publication.
-		::RenderGraph::Frame::LatestSlot<AheadContext> resourcesAheadSlot;
+		::RenderGraph::Frame::LatestSlot<AheadContext, ::RenderGraph::Frame::WholeValue> resourcesAheadSlot;
 		AheadContext resourcesAhead;  // the builder's
 		std::vector<std::shared_ptr<MainPayload>> payloadPool;  // the snapshot builder's
 		// Builds ahead posted by the coordinator and done by the builder. Fallback streams are refused while one is pending.
@@ -105,7 +105,7 @@ namespace SceneRenderer
 		};
 		// A snapshot whose recordings named frame versions the builder no longer knows. The frame revision never adopts one.
 		static constexpr std::uint64_t kUnknownFrameVersions = UINT64_MAX - 1;
-		::RenderGraph::Frame::LatestSlot<SnapshotWork> snapshotWorkSlot;  // the coordinator -> the builder
+		::RenderGraph::Frame::LatestSlot<SnapshotWork, ::RenderGraph::Frame::WholeValue> snapshotWorkSlot;  // the coordinator -> the builder
 		// The builder posts its snapshots to the frame revision (Frame::Revision::PublishFragment), which adopts them.
 		// Publication pacing. The builder stores with release and the coordinator loads with acquire.
 		std::atomic<std::uint64_t> snapshotWorkTaken{ 0 };
@@ -309,7 +309,7 @@ namespace SceneRenderer
 		 */
 		std::unique_ptr<SnapshotWork> WorkToBuild();
 		std::atomic<bool> producerReportWanted{ false };
-		::RenderGraph::Frame::LatestSlot<std::string> producerReportSlot;      // the builder's report lines, for the frame's report
+		::RenderGraph::Frame::LatestSlot<std::string, ::RenderGraph::Frame::WholeValue> producerReportSlot;      // the builder's report lines, for the frame's report
 		std::string producerReport;                      // the frame's: the newest taken
 	};
 }

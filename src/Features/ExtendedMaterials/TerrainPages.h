@@ -116,14 +116,14 @@ private:
 	org::async::SerializedTaskPump* lane = nullptr;
 
 	// Render thread to lane. A scene is queued ahead of the report of the pages it drew.
-	RenderGraph::Frame::LatestSlot<State> states;
-	RenderGraph::Frame::LatestSlot<Feedback> feedbacks;
+	RenderGraph::Frame::LatestSlot<State, RenderGraph::Frame::WholeValue> states;
+	RenderGraph::Frame::LatestSlot<Feedback, RenderGraph::Frame::WholeValue> feedbacks;
 	RenderGraph::Frame::EventQueue<Event, 64> events;
 	std::atomic<std::uint32_t> resets{ 0 };
 	std::atomic<TestMode> testMode{ TestMode::Pages };
 	// Lane to render thread.
-	RenderGraph::Frame::LatestSlot<Plan> plans;
-	RenderGraph::Frame::LatestSlot<TerrainVT::Counters> windows;
+	RenderGraph::Frame::LatestSlot<Plan, RenderGraph::Frame::WholeValue> plans;
+	RenderGraph::Frame::LatestSlot<TerrainVT::Counters, RenderGraph::Frame::WholeValue> windows;
 
 	// Render thread.
 	std::unique_ptr<Plan> plan;

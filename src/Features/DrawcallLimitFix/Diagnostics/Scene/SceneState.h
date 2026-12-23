@@ -42,7 +42,7 @@ namespace DCLF::Diagnostics
 		SceneMirror::FieldMap eventFields;
 		// Coordinator to render thread, one slice at a time, and the records back.
 		RenderGraph::Frame::EventQueue<std::shared_ptr<MirrorProbeRequest>, 16> probeRequests;
-		::RenderGraph::Frame::LatestSlot<MirrorProbe> probePosted;
+		::RenderGraph::Frame::LatestSlot<MirrorProbe, ::RenderGraph::Frame::WholeValue> probePosted;
 		std::atomic<bool> probeAsked{ false };
 		// The check by record type and field.
 		struct Pending

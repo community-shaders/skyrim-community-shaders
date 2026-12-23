@@ -120,14 +120,14 @@ namespace SceneRenderer::Scene
 		}
 
 		// Render thread -> coordinator.
-		::RenderGraph::Frame::LatestSlot<FrameInputs> frameInputs;
-		::RenderGraph::Frame::LatestSlot<std::shared_ptr<const CategoryCapture>> categoryPosted;
-		::RenderGraph::Frame::LatestSlot<GeometryPort::PipelineFrame> pipelineFramePosted;
-		::RenderGraph::Frame::LatestSlot<AncestorMapInput> ancestorMapPosted;
+		::RenderGraph::Frame::LatestSlot<FrameInputs, ::RenderGraph::Frame::WholeValue> frameInputs;
+		::RenderGraph::Frame::LatestSlot<std::shared_ptr<const CategoryCapture>, ::RenderGraph::Frame::WholeValue> categoryPosted;
+		::RenderGraph::Frame::LatestSlot<GeometryPort::PipelineFrame, ::RenderGraph::Frame::WholeValue> pipelineFramePosted;
+		::RenderGraph::Frame::LatestSlot<AncestorMapInput, ::RenderGraph::Frame::WholeValue> ancestorMapPosted;
 		// Peeked, not taken: the scene lane compares it with the capture it saw last.
 		org::async::PublishedValue<const SharedBindings::ProjectedCapture> projectedPosted;
 		// The owned fade roots, whole, latest wins.
-		::RenderGraph::Frame::LatestSlot<std::vector<const void*>> ownedRootsPosted;
+		::RenderGraph::Frame::LatestSlot<std::vector<const void*>, ::RenderGraph::Frame::WholeValue> ownedRootsPosted;
 		RenderGraph::Frame::EventQueue<std::unique_ptr<PipelineConstantsPost>, 256> pipelineConstantsPosted;
 		// While a load screen is up the passes run no live check.
 		std::atomic<bool> loadingSeen{ false };

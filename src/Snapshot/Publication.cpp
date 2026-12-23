@@ -151,10 +151,11 @@ namespace Snapshot
 		}
 
 		// Latest wins. The producer takes back what the consumer did not adopt before it posts the next (Publish), so the two only
-		// ever exchange the pointer: one producer at a time (g_publishing), one consumer.
-		RenderGraph::Frame::LatestSlot<std::shared_ptr<const FrameSnapshot>>& Slot()
+		// ever exchange the pointer: one producer at a time (g_publishing), one consumer. Whole when it is posted: Publish has joined the events
+		// and the ticket's steps of the ones not adopted, on the thread that may let go of them.
+		RenderGraph::Frame::LatestSlot<std::shared_ptr<const FrameSnapshot>, RenderGraph::Frame::WholeValue>& Slot()
 		{
-			static auto* slot = new RenderGraph::Frame::LatestSlot<std::shared_ptr<const FrameSnapshot>>;
+			static auto* slot = new RenderGraph::Frame::LatestSlot<std::shared_ptr<const FrameSnapshot>, RenderGraph::Frame::WholeValue>;
 			return *slot;
 		}
 
