@@ -108,6 +108,9 @@ namespace SceneRenderer::WriterPublish
 
 			// The table the last take made. Main thread.
 			std::shared_ptr<const ActorTable> g_table;
+			// The actors whose merged record lists a geometry a removal took out of the table's index, with the removal's order. Their
+			// next newer record is indexed whatever it lists. Main thread.
+			ankerl::unordered_dense::map<const void*, std::uint64_t> g_unindexed;
 
 			// Actors to republish at the sync point, by form id: true when another writer updated the root.
 			std::mutex dirtyLock;
@@ -543,6 +546,7 @@ namespace SceneRenderer::WriterPublish
 					empty->main = std::make_shared<const ActorTable::Actors>();
 					empty->geometries = std::make_shared<const ActorTable::Geometries>();
 					g_table = std::move(empty);
+					g_unindexed.clear();
 				}
 				if (merge.empty() && removed.empty() && !(a_seal && !g_table->main->empty()))
 					return g_table;
@@ -579,7 +583,13 @@ namespace SceneRenderer::WriterPublish
 					if (before && before->seq > record->seq)
 						continue;
 					g_merged.fetch_add(1, std::memory_order_relaxed);
-					if (!before || !SameGeometries(*before, *record)) {
+					// A removal took one of its geometries out of the index and left the record that lists it, so equal lists say nothing.
+					bool unindexed = false;
+					if (const auto it = g_unindexed.find(record->actor); it != g_unindexed.end() && record->seq > it->second) {
+						g_unindexed.erase(it);
+						unindexed = true;
+					}
+					if (!before || unindexed || !SameGeometries(*before, *record)) {
 						auto& geometryIndex = editGeometries();
 						if (before)
 							for (const auto& geometry : before->geometries)
@@ -608,10 +618,14 @@ namespace SceneRenderer::WriterPublish
 							return at != geometryIndex.end() && at->second == owner;
 						})) {
 						sealed->erase(actor);
+						g_unindexed.erase(owner);
 						auto& shard = NewestOf(owner);
 						std::scoped_lock guard(shard.lock);
 						if (const auto kept = shard.actors.find(owner); kept != shard.actors.end() && kept->second->seq <= seq)
 							shard.actors.erase(kept);
+					} else if (actor != sealed->end()) {
+						auto& order = g_unindexed[owner];
+						order = (std::max)(order, seq);
 					}
 				}
 				auto table = std::make_shared<ActorTable>();
@@ -1223,7 +1237,7 @@ namespace SceneRenderer::WriterPublish
 			objectSeq = Objects::g_records.LastPublish();
 		}
 		// Another source still keys the geometry: its records stay. A removal now would drop it from the actor table's geometry index
-		// for good, because the actor's next records list the same geometries and the merge rebuilds the index only on a change.
+		// until the actor publishes again, which an actor at rest does not.
 		if (keyed) {
 			g_unindexKept.fetch_add(1, std::memory_order_relaxed);
 			return;
