@@ -464,6 +464,9 @@ namespace SceneRenderer::SceneCapture
 	/** @brief An attach's write of its parent: a_child in its slot of a_parent's list, and the fields that follow from that list. */
 	Update CaptureChildEdit(const RE::NiNode& a_parent, const RE::NiAVObject& a_child, std::uint64_t a_sequence);
 
+	/** @brief Any thread, at the end of a skin partition, before its memory is freed: a new one at its address gets no copy made for it. */
+	void ForgetPartition(const void* a_partition);
+
 	/** @brief Capture counters since the last call. */
 	struct Counters
 	{

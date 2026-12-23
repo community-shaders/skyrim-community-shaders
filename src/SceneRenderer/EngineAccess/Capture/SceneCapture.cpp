@@ -487,6 +487,38 @@ namespace SceneRenderer::SceneCapture
 	namespace
 	{
 		/**
+		 * @brief MorphedPartitionCopy's copies. A key names addresses, so it is good only while its partition lives: ForgetPartition takes
+		 * the partition's copies out at its end, and whoever draws one holds it.
+		 */
+		struct MorphedCopies
+		{
+			struct Key
+			{
+				const void* partition;
+				std::uint32_t index;
+				const void* engine;
+				const void* raw;
+				bool operator==(const Key&) const = default;
+			};
+			struct KeyHash
+			{
+				std::size_t operator()(const Key& a_key) const
+				{
+					return std::hash<const void*>{}(a_key.partition) ^ (std::hash<const void*>{}(a_key.raw) << 1) ^ a_key.index;
+				}
+			};
+			std::mutex lock;
+			std::unordered_map<Key, winrt::com_ptr<ID3D11Buffer>, KeyHash> copies;
+			std::atomic<std::uint32_t> count{ 0 };  // copies.size(), so a partition's end usually takes no lock
+
+			static MorphedCopies& Get()
+			{
+				static auto* made = new MorphedCopies;  // never destroyed: partitions go during the exit too
+				return *made;
+			}
+		};
+
+		/**
 		 * @brief DCLF's DEFAULT-usage copy of a RaceMenu-morphed skin partition's vertices, or null.
 		 * RaceMenu's body morphs leave a partition on a DYNAMIC vertex buffer, which DXVK cannot import. Each morph writes a new partition
 		 * with its vertices in CPU data and tags the shape with "SHAPEDATA", so the vertices are fixed once stored and can be copied. Its
@@ -509,25 +541,10 @@ namespace SceneRenderer::SceneCapture
 			if (!stride || !bytes || bytes > desc.ByteWidth)
 				return nullptr;
 
-			struct Key
-			{
-				const void* partition;
-				std::uint32_t index;
-				const void* engine;
-				const void* raw;
-				bool operator==(const Key&) const = default;
-			};
-			struct KeyHash
-			{
-				std::size_t operator()(const Key& a_key) const
-				{
-					return std::hash<const void*>{}(a_key.partition) ^ (std::hash<const void*>{}(a_key.raw) << 1) ^ a_key.index;
-				}
-			};
-			static std::mutex lock;
-			static std::unordered_map<Key, winrt::com_ptr<ID3D11Buffer>, KeyHash> copies;
-			const Key key{ &a_partition, a_index, a_engine, shape->rawVertexData };
-			std::scoped_lock guard(lock);
+			auto& cache = MorphedCopies::Get();
+			auto& copies = cache.copies;
+			const MorphedCopies::Key key{ &a_partition, a_index, a_engine, shape->rawVertexData };
+			std::scoped_lock guard(cache.lock);
 			if (const auto it = copies.find(key); it != copies.end())
 				return it->second.get();
 			// A partition already copied was a morphed one, so its overlays reuse the copy.
@@ -554,8 +571,26 @@ namespace SceneRenderer::SceneCapture
 			if (logged++ < 4)
 				logger::info("[DCLF] {}: a RaceMenu-morphed skin partition ({} bytes) draws from DCLF's copy of its vertices ({} copies kept)",
 					a_geometry.name.c_str(), desc.ByteWidth, copies.size() + 1);
-			return copies.emplace(key, std::move(copy)).first->second.get();
+			auto* const made = copies.emplace(key, std::move(copy)).first->second.get();
+			cache.count.store(static_cast<std::uint32_t>(copies.size()), std::memory_order_relaxed);
+			return made;
 		}
+	}
+
+	void ForgetPartition(const void* a_partition)
+	{
+		auto& cache = MorphedCopies::Get();
+		if (!cache.count.load(std::memory_order_relaxed))
+			return;
+		std::vector<winrt::com_ptr<ID3D11Buffer>> gone;  // released without the lock
+		std::scoped_lock guard(cache.lock);
+		std::erase_if(cache.copies, [&](auto& a_entry) {
+			if (a_entry.first.partition != a_partition)
+				return false;
+			gone.push_back(std::move(a_entry.second));
+			return true;
+		});
+		cache.count.store(static_cast<std::uint32_t>(cache.copies.size()), std::memory_order_relaxed);
 	}
 
 	GeometryRecord CaptureGeometry(const RE::BSGeometry& a_geometry, bool a_copy)
