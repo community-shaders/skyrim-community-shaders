@@ -113,6 +113,9 @@ namespace DCLF::Features::Effects
 	/** @brief Bits in PropertyRecord::feature for an effect material. */
 	inline constexpr std::uint32_t kEffectHasSourcePath = 1u << 0;
 	inline constexpr std::uint32_t kEffectHasGreyscalePath = 1u << 1;
+	// The source texture has a particle light config, and that config hides the sprite itself (Integrations/LightLimitFix/ParticleLightSprites.h).
+	inline constexpr std::uint32_t kEffectParticleLight = 1u << 2;
+	inline constexpr std::uint32_t kEffectParticleLightCull = 1u << 3;
 
 	// Address Library ids.
 	namespace Address

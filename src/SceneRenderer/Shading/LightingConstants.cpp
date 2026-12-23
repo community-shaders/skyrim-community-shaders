@@ -246,6 +246,9 @@ namespace SceneRenderer
 			if (const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(a_property.material)) {  // lifetime-ok: the property holds it
 				a_in.hasMaterial = true;
 				a_in.materialAlpha = material->baseColor.alpha;
+				if (const std::uint8_t port = Extensions::PortOfRtti(a_property.GetRTTI()))
+					if (const auto colourOf = Extensions::MaterialPorts()[port].colourOf)
+						colourOf(a_property, a_in.portColour);
 			}
 			// FUN_141480fc0 re-points emittanceColor as it does a Lighting property's emissiveColor.
 			if (const auto* colour = a_property.emittanceColor) {

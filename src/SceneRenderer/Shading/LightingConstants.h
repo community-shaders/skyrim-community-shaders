@@ -219,6 +219,7 @@ namespace SceneRenderer
 		float emissiveMult = 0.0f;
 		float emissive[3]{};                // the emissive colour's value when read
 		const void* emissiveKey = nullptr;  // the colour the property points at: a key, never followed (shared colours change in place)
+		float portColour[4]{};              // what the property's port gives of its material (MaterialPortContribution::colourOf)
 		bool hasMaterial = false;
 		bool hasEmissive = false;
 		bool read = false;  // filled by ReadShadingInputs

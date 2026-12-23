@@ -39,6 +39,14 @@ namespace DCLF::Features::Effects
 				std::memcpy(out.data(), reinterpret_cast<const std::byte*>(a_material) + kEffectWrittenFirst, out.size());
 			return out;
 		}
+		// The base colour and its scale (+0x6c, past the bytes above), which a particle light follows.
+		std::array<float, 4> EffectColourOf(const RE::BSShaderMaterial* a_material)
+		{
+			const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(a_material);  // lifetime-ok: the property the controller updates holds it
+			if (!material)
+				return {};
+			return { material->baseColor.red, material->baseColor.green, material->baseColor.blue, material->baseColorScale };
+		}
 		// Kept on a per-thread stack because updates can nest and the bytes outgrow the event's scratch.
 		struct Update
 		{
@@ -47,6 +55,7 @@ namespace DCLF::Features::Effects
 			EffectWritten before;
 			bool propertyColour;
 			bool captured;  // the Effect class was on at PRE
+			std::array<float, 4> colour;
 		};
 		thread_local std::vector<Update> updates;
 
@@ -59,7 +68,8 @@ namespace DCLF::Features::Effects
 				auto* property = static_cast<RE::BSShaderProperty*>(controller->target);
 				auto* material = property ? property->material : nullptr;
 				const bool captured = Extensions::ObjectClassOn(Api::ObjectClass::Effect);
-				updates.push_back({ property, material, captured ? EffectWrittenOf(material) : EffectWritten{}, a_propertyColour, captured });
+				updates.push_back({ property, material, captured ? EffectWrittenOf(material) : EffectWritten{}, a_propertyColour, captured,
+					captured ? EffectColourOf(material) : std::array<float, 4>{} });
 				return;
 			}
 			const Update update = updates.back();
@@ -80,9 +90,10 @@ namespace DCLF::Features::Effects
 												   std::memcmp(after.data(), before.data(), after.size()) != 0);
 			if ((swapped || moved) && property->material)
 				Api::NoteMaterialWritten(property->material);
-			// The shading reads only the base colour's alpha from these bytes.
+			// The shading reads only the base colour's alpha from these bytes, and the whole colour with its scale for an effect that lights.
 			const auto alpha = kEffectBaseAlpha - kEffectWrittenFirst;
-			if (swapped || update.propertyColour || (material && std::memcmp(after.data() + alpha, before.data() + alpha, sizeof(float)) != 0))
+			if (swapped || update.propertyColour || (material && std::memcmp(after.data() + alpha, before.data() + alpha, sizeof(float)) != 0) ||
+				(material && EffectColourOf(material) != update.colour && EffectLights(*property)))
 				Api::NotePropertyShading(property);
 		}
 

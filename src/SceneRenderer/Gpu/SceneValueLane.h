@@ -152,12 +152,13 @@ namespace SceneRenderer::ScenePublish
 			{
 				std::uint64_t flags;
 				const void* emissiveKey;
-				float values[9];
+				float values[13];
 				std::uint32_t bits;
 			} packed{ a_write.flags, a_write.emissiveKey,
-				{ a_write.envmapLODFade, a_write.specularLODFade, a_write.alpha, a_write.materialAlpha, a_write.refractionPower, a_write.emissiveMult, a_write.emissive[0], a_write.emissive[1], a_write.emissive[2] },
+				{ a_write.envmapLODFade, a_write.specularLODFade, a_write.alpha, a_write.materialAlpha, a_write.refractionPower, a_write.emissiveMult, a_write.emissive[0], a_write.emissive[1], a_write.emissive[2],
+					a_write.portColour[0], a_write.portColour[1], a_write.portColour[2], a_write.portColour[3] },
 				(a_write.hasMaterial ? 1u : 0u) | (a_write.hasEmissive ? 2u : 0u) | (a_write.read ? 4u : 0u) };
-			static_assert(sizeof(packed) == 56);
+			static_assert(sizeof(packed) == 72);
 			return HashOf(&packed, sizeof(packed));
 		}
 

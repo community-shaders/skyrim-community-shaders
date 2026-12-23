@@ -1077,6 +1077,18 @@ namespace SceneRenderer::ScenePublish
 		return newest.lock();
 	}
 
+	namespace
+	{
+		// Written at install, read by the main thread's cuts.
+		std::vector<CutFollower>& CutFollowers()
+		{
+			static std::vector<CutFollower> followers;
+			return followers;
+		}
+	}
+
+	void FollowCuts(CutFollower a_follower) { CutFollowers().push_back(a_follower); }
+
 	std::shared_ptr<const Promised<SceneTable>> SendCut()
 	{
 		const auto start = NowNs();
@@ -1093,6 +1105,8 @@ namespace SceneRenderer::ScenePublish
 		g_stats.cuts.fetch_add(1, std::memory_order_relaxed);
 		g_stats.cutNs.fetch_add(ns, std::memory_order_relaxed);
 		AddMax(g_stats.cutMaxNs, ns);
+		for (const auto follower : CutFollowers())
+			follower(*table);
 		return table;
 	}
 

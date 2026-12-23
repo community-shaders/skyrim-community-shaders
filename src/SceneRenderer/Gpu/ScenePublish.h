@@ -205,6 +205,14 @@ namespace SceneRenderer::ScenePublish
 	*/
 	std::shared_ptr<const Promised<SceneTable>> SendCut();
 
+	/**
+	* @brief A reader of the sampling jobs' tables beside the jobs. SendCut calls it on the main thread with each cut's promised table, which it
+	* reads through WhenMade: that reader runs on the lane that makes the table, ahead of frame work, so it copies out what it follows and returns.
+	*/
+	using CutFollower = void (*)(const Promised<SceneTable>& a_table);
+	/** @brief At install, before the first cut. */
+	void FollowCuts(CutFollower a_follower);
+
 	/** @brief The sampling job: FrameValues' kept set changed. */
 	void Keep(std::shared_ptr<const Kept> a_kept);
 

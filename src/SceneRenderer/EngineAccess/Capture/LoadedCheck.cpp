@@ -395,14 +395,15 @@ namespace SceneRenderer::LoadedCheck
 			kShadingEmissive,
 			kShadingEmissiveKey,
 			kShadingMaterial,
+			kShadingPortColour,
 			kShadingFields
 		};
 		constexpr std::array<const char*, kShadingFields> kShadingNames{ "flags", "envmap fade", "specular fade", "alpha", "material alpha", "refraction power",
-			"emissive multiplier", "emissive colour", "emissive source", "has material or emissive" };
+			"emissive multiplier", "emissive colour", "emissive source", "has material or emissive", "port colour" };
 		// The property record's fields whose writers move each.
 		constexpr std::array<std::uint32_t, kShadingFields> kShadingWriters{ PropertyRecord::kFlags, 0, 0, PropertyRecord::kAlphaValue,
 			PropertyRecord::kMaterialAlpha | PropertyRecord::kMaterial, PropertyRecord::kMaterial, 0, PropertyRecord::kEmissive, PropertyRecord::kEmissive,
-			PropertyRecord::kMaterial | PropertyRecord::kEmissive };
+			PropertyRecord::kMaterial | PropertyRecord::kEmissive, PropertyRecord::kMaterial | PropertyRecord::kFlags };
 
 		std::uint32_t DifferShading(const LightingShadingInputs& a_held, const LightingShadingInputs& a_now)
 		{
@@ -419,6 +420,7 @@ namespace SceneRenderer::LoadedCheck
 			note(std::memcmp(a_held.emissive, a_now.emissive, sizeof(a_held.emissive)) != 0, kShadingEmissive);
 			note(a_held.emissiveKey != a_now.emissiveKey, kShadingEmissiveKey);
 			note(a_held.hasMaterial != a_now.hasMaterial || a_held.hasEmissive != a_now.hasEmissive, kShadingMaterial);
+			note(std::memcmp(a_held.portColour, a_now.portColour, sizeof(a_held.portColour)) != 0, kShadingPortColour);
 			return d;
 		}
 
@@ -552,7 +554,7 @@ namespace SceneRenderer::LoadedCheck
 					difference.covers.push_back({ held.key, NoteKind::Shading, kAllFields });
 					if (kShadingWriters[at])
 						difference.covers.push_back({ held.key, NoteKind::Property, kShadingWriters[at] });
-					if (at == kShadingMaterialAlpha || at == kShadingRefraction)
+					if (at == kShadingMaterialAlpha || at == kShadingRefraction || at == kShadingPortColour)
 						difference.covers.push_back({ it->second->material, NoteKind::Material, kAllFields });
 					if (at == kShadingEmissive)
 						difference.covers.push_back({ held.shading.emissiveKey, NoteKind::Shading, kAllFields });
