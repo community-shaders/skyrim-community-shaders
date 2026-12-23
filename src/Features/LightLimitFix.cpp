@@ -1419,7 +1419,7 @@ void LightLimitFix::Hooks::InstallLocalShadows(bool a_rotation)
 			"the shadow light selection (Features/LocalLights/LightSelection.cpp)");
 	}
 	stl::detour_thunk<Main_RenderFirstPersonView>(REL::RelocationID(100411, 107129));
-	NativeHooks::Reached<Main_RenderFirstPersonView>("first person with Enable Local Shadows on");
+	NativeHooks::NotNeeded<Main_RenderFirstPersonView>("the engine's pass moves the eye the shaders rebuild world positions from; native's first-person view carries its own");
 
 	const auto enableLightCall = REL::RelocationID(100419, 107137).address() + Util::VersionedRelocation::Select(0x259, 0x259, 0x239);
 	if (Util::VersionedRelocation::IsCallHookedByPlugin(enableLightCall) || Util::VersionedRelocation::IsCallTo(enableLightCall, REL::RelocationID(99708, 106342).address())) {
