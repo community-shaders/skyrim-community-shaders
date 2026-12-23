@@ -102,6 +102,7 @@ namespace Snapshot::EngineReads
 				SourcePath(a_site.where.file_name()), a_site.where.line());
 		}
 
+#ifndef CS_RELEASE_PROFILE
 		/** @brief A site's first misplaced read. */
 		void WarnMisplaced(const Site& a_site)
 		{
@@ -111,6 +112,7 @@ namespace Snapshot::EngineReads
 				kCategoryNames[static_cast<std::size_t>(a_site.category)],
 				game ? "a recording read belongs to the render side" : "the game update writes it, so the value belongs in the snapshot or a ticket part");
 		}
+#endif
 
 		struct Totals
 		{
