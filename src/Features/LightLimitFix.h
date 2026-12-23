@@ -305,7 +305,7 @@ public:
 	std::uint32_t lightCount = 0;
 	struct ContactLight
 	{
-		float3 position;  ///< Relative to eyePositionCached
+		float3 position;  ///< Relative to eyePositionCached; the rest position of a flickering light
 		float radius;
 		float intensity;
 	};
@@ -449,6 +449,8 @@ public:
 	RE::NiLight* PinLocalShadowOrigin(RE::BSShadowLight* a_light, RE::NiPoint3& a_saved);
 	/** @brief Movement amplitude of a light whose LIGH flickers or pulses, 0 otherwise. Slow flicker never moves the light, and the sign of the LIGH value is ignored. */
 	static float GetFlickerAmplitude(RE::NiLight* a_niLight);
+	/** @brief World position of the parent node a flickering light jitters around, or nullopt when the light does not move or is not near it. */
+	static std::optional<RE::NiPoint3> GetFlickerRestPosition(const RE::NiLight* a_niLight, float a_amplitude);
 	/** @brief Copies this frame's engine shadow map slices into the cache and uploads the projection data. */
 	void CopyLocalShadowMaps();
 	/** @brief Binds the local shadow cache and projection buffer for pixel shaders. */

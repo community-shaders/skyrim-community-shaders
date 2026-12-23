@@ -1,5 +1,5 @@
 // Short contact shadows for local lights such as candles, campfires and forges. The trace casts one short ray per quarter-resolution
-// texel toward the light that contributes most there. BLUR, the second pass, smooths the ray pattern into soft edges at
+// texel toward one of the lights that reach it. BLUR, the second pass, smooths the ray pattern into soft edges at
 // half resolution. There is no history, so the result is stable and only depends on the current frame's depth.
 // Output (R16G16_FLOAT): r = occlusion of the lights flagged ContactShadow (-1 = none reaches the surface),
 // g = linear view depth (0 = sky).
@@ -128,41 +128,38 @@ float Trace(float3 origin, float3 lightPosition, float reach, float stepOffset)
 		float4 center;
 		float3 position = ReconstructPosition(pixel, depth, center);
 		float3 normal = ReconstructNormal(pixel, depth, center, position);
-		// The strongest light the surface faces and the runner-up. Tracing one light per texel keeps the cost the same
-		// for any number.
+		// 16 combinations of light, step offset and target on the light, one per texel of a 4x4 block, which BLUR cancels
+		// out. Fixed to the screen, so nothing flickers.
+		uint2 b = id & 3u;
+		uint pattern = 4u * (((b.x ^ b.y) & 1u) * 2u + (b.y & 1u)) + ((b.x ^ b.y) >> 1) * 2u + (b.y >> 1);
+		// Each light the surface faces gets a share of the block's rays that matches its share of the light. Two
+		// flickering lights then blend; tracing only the stronger one would make shadows jump as they trade places.
+		// One ray per texel keeps the cost the same for any number of lights.
 		bool inRange = false;
-		float best = 0.0;
-		float bestFalloff = 0.0;
-		float second = 0.0;
 		float total = 0.0;
-		uint bestIndex = 0;
+		float weights[MAX_CONTACT_LIGHTS];
 		[loop] for (uint i = 0; i < LightCount; i++)
 		{
 			float3 toLight = (Lights[i].Position - position) * Lights[i].InvRange;
 			float falloff = saturate(1.0 - dot(toLight, toLight));
 			inRange = inRange || falloff > 0.0;
-			// The margin leaves no lit gaps on the facets of a curved surface.
-			bool facing = dot(normal, toLight) > -0.1 * length(toLight);
-			float weight = facing ? Lights[i].Intensity * Lights[i].Strength * falloff * falloff : 0.0;
-			total += weight;
-			second = max(second, min(weight, best));
-			if (weight > best) {
-				best = weight;
-				bestFalloff = falloff;
-				bestIndex = i;
-			}
+			// Weighted by angle, as the lighting is: a flickering candle nearly level with a surface lights it little, and
+			// must not switch shadows on and off across it. The margin leaves no lit gaps on the facets of a curved surface.
+			float facing = saturate(dot(normal, toLight) / max(length(toLight), 1e-4) + 0.1);
+			weights[i] = Lights[i].Intensity * Lights[i].Strength * falloff * falloff * facing;
+			total += weights[i];
 		}
-		[branch] if (best > 0.0)
+		[branch] if (total > 0.0)
 		{
-			ContactLight light = Lights[bestIndex];
-			float3 toLight = normalize(light.Position - position);
-			// Fades out where two lights are about equal, so there is no seam where the traced light changes.
-			float share = best / total * saturate(4.0 * (best - second) / best);
-			float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START)) * saturate(4.0 * bestFalloff);
-			// 16 combinations of step offset and target on the light, one per texel of a 4x4 block, which BLUR cancels
-			// out. Fixed to the screen, so nothing flickers.
-			uint2 b = id & 3u;
-			uint pattern = 4u * (((b.x ^ b.y) & 1u) * 2u + (b.y & 1u)) + ((b.x ^ b.y) >> 1) * 2u + (b.y >> 1);
+			float pick = (((pattern * 11u + 5u) & 15u) + 0.5) / 16.0 * total;
+			uint index = 0;
+			[loop] while (index < LightCount - 1 && pick >= weights[index])
+				pick -= weights[index++];
+			ContactLight light = Lights[index];
+			float3 toLight = light.Position - position;
+			float falloff = saturate(1.0 - dot(toLight, toLight) * light.InvRange * light.InvRange);
+			toLight = normalize(toLight);
+			float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START)) * saturate(4.0 * falloff);
 			float stepOffset = (((pattern * 7u + 3u) & 15u) + 0.5) / 16.0;
 			float3 tangent = normalize(cross(toLight, abs(toLight.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
 			float2 disk;
@@ -170,7 +167,7 @@ float Trace(float3 origin, float3 lightPosition, float reach, float stepOffset)
 			disk *= sqrt((pattern + 0.5) / 16.0) * light.Reach / 6.0;  // bigger fires cast softer shadows
 			float3 target = light.Position + tangent * disk.x + cross(toLight, tangent) * disk.y;
 			float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
-			result.x = Trace(origin, target, light.Reach, stepOffset) * share * fade * light.Strength * Strength;
+			result.x = Trace(origin, target, light.Reach, stepOffset) * fade * light.Strength * Strength;
 		}
 		else if (inRange)
 		{

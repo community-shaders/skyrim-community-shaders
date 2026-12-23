@@ -741,7 +741,9 @@ void LightLimitFix::UpdateLights()
 						// A light the player carries would shadow everything it lights with the player's body.
 						if (light.lightFlags.none(LightFlags::Disabled) && !isPlayerAttached(niLight)) {
 							light.lightFlags.set(LightFlags::ContactShadow);
-							contactLights.push_back({ light.positionWS.data, light.radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade });
+							// At a shallow angle the jitter of a flickering light would sweep its shadows across the surface.
+							const RE::NiPoint3 position = GetFlickerRestPosition(niLight, GetFlickerAmplitude(niLight)).value_or(niLight->world.translate) - eyePositionCached;
+							contactLights.push_back({ { position.x, position.y, position.z }, light.radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade });
 						}
 						lightsData.push_back(light);
 					}
@@ -1356,16 +1358,9 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 		const auto* runtimeData = LLFCommon::RuntimeLightDataExt::Get(niLight);
 		const RE::FormID flickerLighFormId = runtimeData->flags.any(LightFlags::Initialised) ? runtimeData->lighFormId : 0;
 		const float flickerAmplitude = newLight || flickerLighFormId != caster->flickerLighFormId ? GetFlickerAmplitude(niLight) : caster->flickerAmplitude;
-		RE::NiPoint3 origin = niLight->world.translate;
-		bool pinned = false;
-		if (localShadowPinInstalled && flickerAmplitude > 0.0f && niLight->parent) {
-			const auto& parentWorld = niLight->parent->world;
-			const float reach = flickerAmplitude * LOCAL_SHADOW_FLICKER_REACH * parentWorld.scale + 1.0f;
-			if (parentWorld.translate.GetSquaredDistance(origin) <= reach * reach) {
-				origin = parentWorld.translate;
-				pinned = true;
-			}
-		}
+		const auto restPosition = localShadowPinInstalled ? GetFlickerRestPosition(niLight, flickerAmplitude) : std::nullopt;
+		const RE::NiPoint3 origin = restPosition.value_or(niLight->world.translate);
+		const bool pinned = restPosition.has_value();
 
 		const float teleportDistance = std::max(LOCAL_SHADOW_TELEPORT_DISTANCE, niLight->GetLightRuntimeData().radius.x * LOCAL_SHADOW_TELEPORT_RADIUS_FRACTION);
 		const bool teleported = caster->lastRenderedFrame != 0 &&
@@ -1595,6 +1590,17 @@ float LightLimitFix::GetFlickerAmplitude(RE::NiLight* a_niLight)
 		return 0.0f;
 	const float amplitude = std::abs(ligh->data.flickerMovementAmplitude);
 	return std::isfinite(amplitude) ? amplitude : 0.0f;
+}
+
+std::optional<RE::NiPoint3> LightLimitFix::GetFlickerRestPosition(const RE::NiLight* a_niLight, float a_amplitude)
+{
+	if (a_amplitude <= 0.0f || !a_niLight->parent)
+		return std::nullopt;
+	const auto& parentWorld = a_niLight->parent->world;
+	const float reach = a_amplitude * LOCAL_SHADOW_FLICKER_REACH * parentWorld.scale + 1.0f;
+	if (parentWorld.translate.GetSquaredDistance(a_niLight->world.translate) > reach * reach)
+		return std::nullopt;
+	return parentWorld.translate;
 }
 
 void LightLimitFix::ReleaseLocalShadowResources()
