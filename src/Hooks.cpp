@@ -1259,6 +1259,7 @@ namespace Hooks
 				auto shaderCache = globals::shaderCache;
 				auto& vl = globals::features::volumetricLighting;
 				bool isVLGenerate = false;
+				bool isVLRaymarch = false;
 
 				if (shaderCache->IsEnabled() && state->ShaderEnabled(RE::BSShader::Type::ImageSpace)) {
 					RE::BSImagespaceShader* isShader = CurrentlyDispatchedShader;
@@ -1272,6 +1273,7 @@ namespace Hooks
 								vl.SetGenerateResources(true);
 							} else if (CurrentlyDispatchedComputeShader->name == "ISVolumetricLightingRaymarchCS"sv) {
 								isShader = vl.GetOrCreateRaymarchCS(CurrentlyDispatchedComputeShader);
+								isVLRaymarch = true;
 							}
 						} else if (CurrentlyDispatchedComputeShader->name == "ISVolumetricLightingBlurHCS"sv) {
 							techniqueId = 0;
@@ -1286,11 +1288,16 @@ namespace Hooks
 						}
 					}
 					if (isShader != nullptr) {
-						if (auto* computeShader = shaderCache->GetComputeShader(*isShader, techniqueId)) {
+						auto* computeShader = shaderCache->GetComputeShader(*isShader, techniqueId);
+						if (computeShader)
 							shader = computeShader;
-						}
+						if (isVLGenerate)
+							vl.OnGenerateDispatch(computeShader != nullptr, threadGroupCountZ);
 					}
 				}
+				// Our generate shader already accumulates the volume along depth
+				if (isVLRaymarch && vl.IsVolumeAccumulated())
+					return;
 				func(renderer, shader, threadGroupCountX, threadGroupCountY, threadGroupCountZ);
 				if (isVLGenerate)
 					vl.SetGenerateResources(false);

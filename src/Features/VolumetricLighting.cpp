@@ -321,6 +321,13 @@ void VolumetricLighting::SetGenerateResources(const bool bind) const
 	context->CSSetShaderResources(CloudShadowMeanSlot, 1, &shadowMean);
 }
 
+void VolumetricLighting::OnGenerateDispatch(const bool isReplaced, uint32_t& threadGroupCountZ)
+{
+	volumeAccumulated = isReplaced;
+	if (isReplaced)
+		threadGroupCountZ = 1;
+}
+
 void VolumetricLighting::SetGroupCountsHCS(uint32_t& threadGroupCountX, uint32_t& threadGroupCountY) const
 {
 	threadGroupCountX = (vlData.screenX + BlurThreadGroupSizeX - BlurWindow * 2u - 1u) / (BlurThreadGroupSizeX - BlurWindow * 2u);
