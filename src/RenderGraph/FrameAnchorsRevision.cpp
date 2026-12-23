@@ -188,6 +188,14 @@ namespace FrameAnchors
 				if ((need.segments >> d & 1u) && state.declaredEpochs[d] &&
 					std::ranges::none_of(a_revision.members, [&](const RevisionRecordings::Member& a_member) { return a_member.declared == d; }))
 					a_revision.members.push_back({ d });
+		// The need a member still waits for, or null. A needed build must be the one the member installs: staged, or already attached.
+		const auto lacking = [&](const RevisionRecordings::Member& a_member) -> const StageBuildNeed* {
+			const auto built = a_member.staged ? a_member.stagedBuilt : state.declaredSnapshots[a_member.declared].load(std::memory_order_acquire);
+			for (const auto& need : a_revision.needs)
+				if ((need.segments >> a_member.declared & 1u) && !(built && built->serial >= need.serial))
+					return &need;
+			return nullptr;
+		};
 		for (auto& member : a_revision.members) {
 			const auto declared = member.declared;
 			const auto& label = declaredInfo[declared].names.label;
@@ -210,6 +218,15 @@ namespace FrameAnchors
 				++progress.builds;
 				member.stagedFields = DescribeDeclaredFrom(state, declared, true, member.stagedBuilt, state.stagedPasses[declared].load(std::memory_order_acquire),
 					member.staged, member.stagedKey.get(), true);
+			}
+			// Nothing is recorded on a build the member will not install. Its passes were made for the clients' old keys, so with this
+			// revision's versions they can be wrong: a copy at the old size does not fit a smaller texture.
+			if (const auto* need = lacking(member)) {
+				if (progress.ready)
+					progress.missing = declared;
+				progress.ready = false;
+				note(progress.waiting, fmt::format("{} build holding {}", label, need->what));
+				continue;
 			}
 			const auto usable = [&](const std::shared_ptr<const org::EpochRecording>& a_recording) {
 				return a_recording && (member.staged ? a_recording->buildGeneration == member.staged : host.EpochRecordingCurrent(*a_recording));
@@ -262,19 +279,6 @@ namespace FrameAnchors
 					missing(declared, s);
 			}
 		}
-		// A needed build must be the one the member installs: staged, or already attached.
-		for (const auto& need : a_revision.needs)
-			for (const auto& member : a_revision.members) {
-				if (!(need.segments >> member.declared & 1u))
-					continue;
-				const auto built = member.staged ? member.stagedBuilt : state.declaredSnapshots[member.declared].load(std::memory_order_acquire);
-				if (built && built->serial >= need.serial)
-					continue;
-				if (progress.ready)
-					progress.missing = member.declared;
-				progress.ready = false;
-				note(progress.waiting, fmt::format("{} build holding {}", declaredInfo[member.declared].names.label, need.what));
-			}
 		return progress;
 	}
 
