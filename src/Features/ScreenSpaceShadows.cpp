@@ -1,6 +1,5 @@
 #include "ScreenSpaceShadows.h"
 
-#include "Deferred.h"
 #include "Features/LightLimitFix.h"
 #include "Features/TerrainBlending.h"
 #include "I18n/I18n.h"
@@ -193,14 +192,11 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 	auto* traceSRV = localContactTraceTexture->srv.get();
 	context->CSSetShaderResources(1, 1, &traceSRV);
-	context->CSSetSamplers(0, 1, &globals::deferred->linearSampler);
 	context->CSSetShader(localContactBlurShader.get(), nullptr, 0);
 	context->Dispatch((sizeX + 7) / 8, (sizeY + 7) / 8, 1);
 
 	ID3D11ShaderResourceView* nullViews[2]{};
 	context->CSSetShaderResources(0, 2, nullViews);
-	ID3D11SamplerState* nullSampler = nullptr;
-	context->CSSetSamplers(0, 1, &nullSampler);
 	ID3D11UnorderedAccessView* nullUAV = nullptr;
 	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
 	context->CSSetShader(nullptr, nullptr, 0);

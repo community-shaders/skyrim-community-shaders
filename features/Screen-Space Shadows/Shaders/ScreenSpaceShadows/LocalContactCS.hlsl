@@ -11,7 +11,6 @@
 
 #if defined(BLUR)
 Texture2D<float2> TraceTexture : register(t1);
-SamplerState ClampSampler : register(s0);
 #endif
 
 #if defined(TERRAIN_BLENDING)
@@ -165,8 +164,8 @@ float Trace(float3 origin, float3 lightPosition, float stepOffset)
 				// Fades out where two lights are about equal, so there is no seam where the traced light changes.
 				float share = best / total * saturate(4.0 * (best - second) / best);
 				float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START)) * saturate(4.0 * bestFalloff);
-				// 8 combinations of step offset and target on the light, one per traced texel of a 4x4 block. BLUR averages
-				// exactly one block. Fixed to the screen, so nothing flickers.
+				// 8 combinations of step offset and target on the light, one per traced texel of a 4x4 block, which BLUR
+				// cancels out. Fixed to the screen, so nothing flickers.
 				uint2 b = id & 3u;
 				uint pattern = 4u * (b.y & 1u) + ((b.x ^ b.y) >> 1) * 2u + (b.y >> 1);
 				float stepOffset = (((pattern * 3u + 1u) & 7u) + 0.5) / 8.0;
@@ -183,30 +182,55 @@ float Trace(float3 origin, float3 lightPosition, float stepOffset)
 	Output[packed] = result;
 }
 #else
-// Averages the traced texels of the 4x4 block around each texel that lie at a similar depth.
-[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {
+// Smooths with a 7x7 tent, a 4x4 average applied twice: it cancels the 4x4 ray pattern and, unlike a single average,
+// leaves no visible blocks in soft edges. Only traced texels at a similar depth count.
+groupshared float2 Texels[16 * 8];  // Traced texels the group's tents cover: 16 rows of 8
+groupshared uint AnyShadow;
+static const float ROW_WEIGHT[7] = { 0.25, 0.5, 0.75, 1.0, 0.75, 0.5, 0.25 };
+
+[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID, uint2 group : SV_GroupID, uint2 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
+	if (index == 0)
+		AnyShadow = 0;
+	GroupMemoryBarrierWithGroupSync();
+
+	int2 first = int2(group * uint2(4, 8)) - int2(2, 3);
+	int2 last = int2(PackedSize()) - 1;
+	[unroll] for (uint i = 0; i < 2; i++)
+	{
+		uint slot = index * 2 + i;
+		Texels[slot] = TraceTexture[clamp(first + int2(slot % 8, slot / 8), 0, last)];
+		if (Texels[slot].x > 0.0)
+			InterlockedOr(AnyShadow, 1);
+	}
+	GroupMemoryBarrierWithGroupSync();
+
 	if (any(float2(id) >= OutputSize))
 		return;
 	float viewZ = min(SharedData::GetScreenDepth(DepthTexture.Load(int3(id * 2, 0))), 60000.0);  // half-float range
 	float2 result = float2(0.0, viewZ);
-	[branch] if (viewZ < MAX_DISTANCE)
+	[branch] if (AnyShadow && viewZ < MAX_DISTANCE)
 	{
-		float2 size;
-		TraceTexture.GetDimensions(size.x, size.y);
 		float tolerance = 1.0 / (0.05 * viewZ + 0.5);
+		// Four packed texels per row reach from 4 (even texels) or 3 (odd texels) to the left; odd rows sit one further right.
+		uint column = (local.x + 1) / 2;
+		float4 offset = float4(0.0, 2.0, 4.0, 6.0) - ((local.x & 1) ? 3.0 : 4.0);
+		float4 evenRow = saturate(1.0 - 0.25 * abs(offset));
+		float4 oddRow = saturate(1.0 - 0.25 * abs(offset + 1.0));
 		float sum = 0.0;
 		float weight = 0.0;
-		[unroll] for (uint i = 0; i < 2; i++)
+		[unroll] for (uint y = 0; y < 7; y++)
 		{
-			// Each gather covers 2 packed columns (4 texels) and 2 rows.
-			float2 uv = clamp(float2((id.x + 1) / 2, id.y + 2 * i), 1.0, PackedSize() - 1.0) / size;
-			float4 occlusion = TraceTexture.GatherRed(ClampSampler, uv);
-			float4 w = saturate(1.0 - abs(TraceTexture.GatherGreen(ClampSampler, uv) - viewZ) * tolerance) * (occlusion >= 0.0);
+			uint slot = (local.y + y) * 8 + column;
+			float4x2 texels = float4x2(Texels[slot], Texels[slot + 1], Texels[slot + 2], Texels[slot + 3]);
+			float4 occlusion = texels._m00_m10_m20_m30;
+			// The first row lies 3 above the texel, so its parity is the opposite.
+			float4 w = ROW_WEIGHT[y] * (((local.y + y) & 1) ? evenRow : oddRow);
+			w *= saturate(1.0 - abs(texels._m01_m11_m21_m31 - viewZ) * tolerance) * (occlusion >= 0.0);
 			sum += dot(occlusion, w);
 			weight += dot(w, 1.0);
 		}
 		// The minimum weight fades lone texels, whose estimate comes from a bad normal on an edge.
-		result.x = weight > 0.0 ? sum / max(weight, 1.5) : -1.0;
+		result.x = weight > 0.0 ? sum / max(weight, 1.0) : -1.0;
 	}
 	Output[id] = result;
 }
