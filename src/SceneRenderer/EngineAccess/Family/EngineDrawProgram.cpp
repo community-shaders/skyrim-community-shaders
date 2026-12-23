@@ -8,6 +8,7 @@
 
 #include "EnginePorts/Pipeline/Descriptions.h"
 #include "EnginePorts/Pipeline/StateConversion.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/ProgramService.h"
 #include "RenderGraph/RasterProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
@@ -22,6 +23,7 @@
 #include <charconv>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -233,6 +235,14 @@ namespace SceneRenderer::Family
 				return false;
 			}
 
+			/** @brief Drops a_key from a_tag's keys. True when it was listed, so the caller saves. */
+			bool Remove(const std::string& a_tag, const ProgramKey& a_key)
+			{
+				std::scoped_lock lock(mutex);
+				const auto found = keys.find(a_tag);
+				return found != keys.end() && found->second.erase(a_key) != 0;
+			}
+
 			/** @brief Writes every key to a temporary file, then renames it over the manifest. One save at a time: the pool runs jobs at once. */
 			void Save()
 			{
@@ -329,23 +339,28 @@ namespace SceneRenderer::Family
 		std::string family;
 		std::string tag;
 		ProgramSource source;
-		// A key's build on the program service, or null when the key has no ORG form. Posted on the render thread.
-		mutable std::mutex mutex;
-		std::map<ProgramKey, std::shared_ptr<Service::Slot>> entries;
-		// A rebuild's failure. Its build hands this back in place of a program, so the program service does not end the session.
-		struct RebuildFailure
+		// The failure of a build no draw needs yet. The build hands this back in place of a program, so the program service does not
+		// end the session.
+		struct BuildFailure
 		{
 			std::string why;
 		};
-		// A rebuild posted by PostRebuilds: its slot, null when the key has no ORG form, and the failure its build returns.
-		struct Rebuild
+		// A key's build on the program service: its slot, null when the key has no ORG form, and the failure its build may return,
+		// null for a key a draw asked for.
+		struct Build
 		{
 			std::shared_ptr<Service::Slot> slot;
-			std::shared_ptr<RebuildFailure> failure;
+			std::shared_ptr<BuildFailure> failure;
+
+			/** @brief Whether the finished build failed. */
+			bool Failed() const { return failure && slot->program == failure; }
 		};
+		// Posted on the render thread.
+		mutable std::mutex mutex;
+		std::map<ProgramKey, Build> entries;
 		// Rebuilds with the defines as they are now (RebuildAll). The entry draws until its rebuild is done, then the rebuild takes its
 		// place. A failed rebuild leaves the entry drawing its previous program.
-		std::map<ProgramKey, Rebuild> rebuilds;
+		std::map<ProgramKey, Build> rebuilds;
 		std::atomic<bool> stale{ false };  // RebuildAll asked for rebuilds, posted on the render thread at the next Get or Epoch
 		std::atomic<bool> rebuilding{ false };  // rebuilds is not empty
 		std::atomic<std::uint64_t> epoch{ 0 };  // see EngineDrawPrograms::Epoch
@@ -433,26 +448,33 @@ namespace SceneRenderer::Family
 		/**
 		 * @brief Render thread. Posts the key's build on the program service. Null, with a_why set, when the key has no ORG form.
 		 * It gates no revision, since draws find it by key. A failed build is fatal at the next revision start (Programs::Collect).
+		 * The manifest lists the key once its program is built, so a key that ends the session is not built again at the next start.
 		 */
 		std::shared_ptr<Service::Slot> Queue(const ProgramKey& a_key, std::string& a_why) const
 		{
 			auto desc = DescOf(a_key, a_why);
 			if (!desc)
 				return nullptr;
-			return Service::Queue(LabelOf(a_key), [desc = std::move(*desc)]() -> std::shared_ptr<const void> { return ProgramsDetail::Load(desc); }, false);
+			return Service::Queue(LabelOf(a_key), [desc = std::move(*desc), key = a_key, tag = tag]() -> std::shared_ptr<const void> {
+				auto program = ProgramsDetail::Load(desc);
+				if (program && Manifest::Get().Add(tag, key))
+					ProgramsDetail::Post([] { Manifest::Get().Save(); });
+				return program;
+			}, false);
 		}
 
 		/**
-		 * @brief Render thread. Posts the key's rebuild as Queue does, except that a failed build hands back its RebuildFailure in place
-		 * of a program, so the session goes on and TakeRebuild keeps the previous program drawing.
+		 * @brief Render thread. Posts the key's build as Queue does, except that a failed build hands back its BuildFailure in place of a
+		 * program, so the session goes on. For a key no draw needs a new program of yet: a rebuild, or a key only the manifest lists.
+		 * a_onFailure runs on the build's thread.
 		 */
-		Rebuild QueueRebuild(const ProgramKey& a_key, std::string& a_why) const
+		Build QueueOptional(const ProgramKey& a_key, std::string& a_why, std::function<void(const std::string&)> a_onFailure = {}) const
 		{
 			auto desc = DescOf(a_key, a_why);
 			if (!desc)
 				return {};
-			auto failure = std::make_shared<RebuildFailure>();
-			auto slot = Service::Queue(LabelOf(a_key), [desc = std::move(*desc), failure]() -> std::shared_ptr<const void> {
+			auto failure = std::make_shared<BuildFailure>();
+			auto slot = Service::Queue(LabelOf(a_key), [desc = std::move(*desc), failure, onFailure = std::move(a_onFailure)]() -> std::shared_ptr<const void> {
 				try {
 					if (auto program = ProgramsDetail::Load(desc))
 						return program;
@@ -460,6 +482,8 @@ namespace SceneRenderer::Family
 				} catch (const std::exception& e) {
 					failure->why = e.what();
 				}
+				if (onFailure)
+					onFailure(failure->why);
 				return failure;
 			}, false);
 			return { std::move(slot), std::move(failure) };
@@ -475,7 +499,7 @@ namespace SceneRenderer::Family
 			{
 				std::scoped_lock lock(mutex);
 				keys.reserve(entries.size());
-				for (const auto& [key, slot] : entries)
+				for (const auto& [key, build] : entries)
 					keys.push_back(key);
 			}
 			{
@@ -485,7 +509,7 @@ namespace SceneRenderer::Family
 			}
 			for (const auto& key : keys) {
 				std::string why;
-				auto rebuild = QueueRebuild(key, why);
+				auto rebuild = QueueOptional(key, why);
 				std::scoped_lock lock(mutex);
 				rebuilds.insert_or_assign(key, std::move(rebuild));
 				rebuilding.store(true, std::memory_order_release);
@@ -508,29 +532,22 @@ namespace SceneRenderer::Family
 		 * rebuild is dropped and the entry keeps drawing its previous program. The family's first failure is logged with its reason; the
 		 * rest are counted (ReasonLog).
 		 */
-		void TakeRebuild(std::map<ProgramKey, Rebuild>::iterator a_rebuilt)
+		void TakeRebuild(std::map<ProgramKey, Build>::iterator a_rebuilt)
 		{
 			auto& rebuild = a_rebuilt->second;
 			if (rebuild.slot && !rebuild.slot->done.load(std::memory_order_acquire))
 				return;
-			if (rebuild.slot && rebuild.slot->program == rebuild.failure) {
+			if (rebuild.slot && rebuild.Failed()) {
 				static Util::ReasonLog failures("[DCLF] engine draw programs: a rebuild after a shader cache reload failed; the previous program keeps drawing",
 					spdlog::level::err);
 				failures.Report(family, std::format("first {}: {}", rebuild.slot->label, rebuild.failure->why));
 			} else {
-				entries.insert_or_assign(a_rebuilt->first, std::move(rebuild.slot));
+				entries.insert_or_assign(a_rebuilt->first, std::move(rebuild));
 			}
 			rebuilds.erase(a_rebuilt);
 			epoch.fetch_add(1, std::memory_order_acq_rel);
 			if (rebuilds.empty())
 				rebuilding.store(false, std::memory_order_release);
-		}
-
-		/** @brief Lists a key in the manifest. A new one is saved on the program service's pool. */
-		void Remember(const ProgramKey& a_key) const
-		{
-			if (Manifest::Get().Add(tag, a_key))
-				ProgramsDetail::Post([] { Manifest::Get().Save(); });
 		}
 	};
 
@@ -608,7 +625,8 @@ namespace SceneRenderer::Family
 	{
 		std::scoped_lock lock(impl->mutex);
 		return static_cast<std::size_t>(std::ranges::count_if(impl->entries, [](const auto& a_entry) {
-			return a_entry.second && a_entry.second->done.load(std::memory_order_acquire) && a_entry.second->program;
+			const auto& build = a_entry.second;
+			return build.slot && build.slot->done.load(std::memory_order_acquire) && build.slot->program && !build.Failed();
 		}));
 	}
 
@@ -619,10 +637,10 @@ namespace SceneRenderer::Family
 		std::scoped_lock lock(registry.mutex);
 		for (auto* family : registry.families) {
 			std::scoped_lock entries(family->mutex);
-			for (const auto& [key, slot] : family->entries)
-				if (slot) {
+			for (const auto& [key, build] : family->entries)
+				if (build.slot) {
 					++counts.requested;
-					counts.done += slot->done.load(std::memory_order_acquire) ? 1u : 0u;
+					counts.done += build.slot->done.load(std::memory_order_acquire) ? 1u : 0u;
 				}
 		}
 		return counts;
@@ -639,12 +657,16 @@ namespace SceneRenderer::Family
 			if (const auto rebuilt = impl->rebuilds.find(a_key); rebuilt != impl->rebuilds.end())
 				impl->TakeRebuild(rebuilt);
 			if (const auto found = impl->entries.find(a_key); found != impl->entries.end()) {
-				const auto& slot = found->second;
+				const auto& slot = found->second.slot;
 				// No ORG form, logged when the key was first seen.
 				if (!slot)
 					return nullptr;
-				if (slot->done.load(std::memory_order_acquire))
+				if (slot->done.load(std::memory_order_acquire)) {
+					// Nothing else draws it.
+					if (found->second.Failed())
+						::RenderGraph::Fatal("Programs", std::format("{} could not be built: {}", slot->label, found->second.failure->why));
 					return std::static_pointer_cast<const RasterProgram>(slot->program);
+				}
 				// Never waited for. The setup batch builds the manifest's keys, so only a key first seen after setup gets here.
 				if (a_building)
 					*a_building = true;
@@ -664,7 +686,7 @@ namespace SceneRenderer::Family
 		const bool posted = slot != nullptr;
 		{
 			std::scoped_lock lock(impl->mutex);
-			impl->entries.emplace(a_key, std::move(slot));
+			impl->entries.emplace(a_key, Impl::Build{ std::move(slot), nullptr });
 		}
 		if (!posted) {
 			logger::warn("[DCLF] {}: the program for descriptor {:#x} (variant {}) cannot be built: {}", impl->family, a_key.descriptor,
@@ -673,9 +695,8 @@ namespace SceneRenderer::Family
 		}
 		logger::warn(
 			"[DCLF] {}: the program for descriptor {:#x} (variant {}, key {:08x}) was not prebuilt: it builds on the program service and its draws are "
-			"left out until then; the manifest lists it from now on",
+			"left out until then; the manifest lists it once it is built",
 			impl->family, a_key.descriptor, a_key.variant, HashOf(a_key));
-		impl->Remember(a_key);
 		if (a_building)
 			*a_building = true;
 		return nullptr;
@@ -728,10 +749,15 @@ namespace SceneRenderer::Family
 				continue;
 			}
 			std::string why;
-			auto slot = impl->Queue(key, why);
-			(slot ? queued : refused) += 1;
+			// No draw needs it yet, so a failure drops it from the manifest. It ends the session only once a draw asks for it (Get).
+			auto build = impl->QueueOptional(key, why, [key, tag = impl->tag, label = impl->LabelOf(key)](const std::string& a_failure) {
+				if (Manifest::Get().Remove(tag, key))
+					ProgramsDetail::Post([] { Manifest::Get().Save(); });
+				logger::warn("[DCLF] {} of the program manifest could not be built and is dropped from it: {}", label, a_failure);
+			});
+			(build.slot ? queued : refused) += 1;
 			std::scoped_lock lock(impl->mutex);
-			impl->entries.emplace(key, std::move(slot));
+			impl->entries.emplace(key, std::move(build));
 		}
 		logger::info("[DCLF] {}: {} programs from the manifest queued on the program service{}{}", impl->family, queued,
 			refused ? std::format(" ({} listed keys have no ORG form)", refused) : std::string(),

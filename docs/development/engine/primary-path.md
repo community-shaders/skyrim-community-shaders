@@ -129,7 +129,7 @@ each family has its own doc).
   variant, the target formats and the D3D11 descriptions of the blend, depth-stencil and rasterizer states field by field
   (`Family::DescribeStates` over `Pipeline::FindBlend/FindDepthStencil/FindRaster`). A program is built from its key alone. The
   manifest is `Data/ShaderCache/v3/engine-draw-programs.txt` (one line a key, family tag then the key's words; at most 512 keys a
-  family; written on ProgramCache's thread when a key is first drawn). At setup each family asks for the manifest's keys
+  family; written on ProgramCache's thread once a key first drawn is built, and a listed key that no longer builds is dropped). At setup each family asks for the manifest's keys
   (`EngineDrawPrograms::Prebuild`), which are queued on ProgramCache's build thread as soon as the family's shader object is known
   (setup, the LoadShaders enumeration, or at the latest the first draw). The `not prebuilt` line carries the key's hash: one descriptor
   has several keys when its draws differ in state (a face's sky with and without its depth, say).
@@ -137,7 +137,7 @@ each family has its own doc).
   feature's SetupResources and before `RenderGraph::Engine::PostSetup`'s `FrameAnchors::BuildPending`), so their clients are in the
   setup's graph build and the prebuilds have the whole main menu and the load. A setup without a graph host is fatal. A draw whose program is
   still building is left out until it is built, and a load hold waits for it. A key in neither the enumeration nor the manifest is
-  built from its first draw on (`was not prebuilt`, a warning, once per key), and the manifest lists it from then on. `EngineDrawPrograms` keeps its own
+  built from its first draw on (`was not prebuilt`, a warning, once per key), and the manifest lists it once it is built. `EngineDrawPrograms` keeps its own
   map and uses only ProgramCache's build thread and `Load`.
 - **Producers trusted (rule 3).** Every client registers at CS's setup with its fixed published inputs and is in the setup's graph
   build. The engine targets a family lists are imported at setup (`PublishedInputs::AddEngine`), which publishes them before that build.
