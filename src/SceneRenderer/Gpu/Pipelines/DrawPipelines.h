@@ -535,6 +535,13 @@ namespace SceneRenderer
 		 */
 		std::uint32_t ShadowWindowClipTwin(std::uint32_t a_state);
 
+		/**
+		 * @brief Render thread. The id of a_state's unculled twin, for views that draw most of their casters without culling
+		 * (Extensions::CasterCulling). No pipeline is built for the id: the lookups resolve it to a_state's own pipelines, two-sided or
+		 * not by caster (ShadowLookupInputs::twoSidedStates). 0 when a_state is not a registered id.
+		 */
+		std::uint32_t ShadowTwoSidedTwin(std::uint32_t a_state);
+
 		/** @brief How many shadow rasterizer states are registered, ids 1 to this. */
 		std::uint32_t ShadowRasterStateCount() const;
 

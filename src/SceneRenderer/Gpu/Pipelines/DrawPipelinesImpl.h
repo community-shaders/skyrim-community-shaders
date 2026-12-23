@@ -771,6 +771,8 @@ namespace SceneRenderer
 			// A sun cascade's while it has Interior Sun window entries: its pipelines clip casters sunward of a window pane
 			// (kShadowWindowCasterTechnique).
 			bool windowClip = false;
+			// Only names an unculled twin's id (ShadowTwoSidedTwin). No pipeline is built from such a state, so no manifest line has one.
+			bool twoSidedTwin = false;
 
 			bool operator==(const ShadowRasterState&) const = default;
 		};

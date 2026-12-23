@@ -322,8 +322,9 @@ namespace SceneRenderer
 		/** @brief Render thread. The draw families whose decision this frame waited for their pipelines. */
 		std::uint32_t DrawFamiliesWaiting() const;
 		/**
-		 * @brief Render thread. While the sun cascades clip their casters at windows (Extensions::SetSunWindowClip), the shadow casters
-		 * that waited for a pipeline at the last shadow commit; else 0.
+		 * @brief Render thread. While the sun cascades clip their casters at windows (Extensions::SetSunWindowClip) or the unculled
+		 * pipelines are kept ready (Extensions::CasterCulling), the shadow casters that waited for a pipeline at the last shadow commit;
+		 * else 0.
 		 */
 		std::uint32_t SunWindowCastersWaiting() const;
 		/**

@@ -110,7 +110,10 @@ public:
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	/** @brief Hook that updates the raster cull mode before each render pass to support double-sided rendering. */
+	/**
+	 * @brief Hook that updates the raster cull mode before each render pass to support double-sided rendering. For the shadow maps the
+	 * engine draws; Drawcall Limit Fix draws its own with the same rule (its Interior Sun integration's CullCasters).
+	 */
 	struct BSBatchRenderer_RenderPassImmediately
 	{
 		static void thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags);
@@ -178,6 +181,7 @@ public:
 
 		bool interior = false;    // the TES has an interior cell
 		bool cellHasSun = false;  // CellHasSun of that cell
+		bool unculledCasters = false;  // Settings::ForceDoubleSidedRendering
 		bool operator==(const Block&) const = default;
 	};
 

@@ -325,6 +325,9 @@ namespace SceneRenderer::Scene
 		};
 		if (shadowReject == ShadowReject::None || shadowReject == ShadowReject::VolumetricOnly) {
 			a_out.shadowTechnique = ShadowUtilityTechnique(leaf);
+			if (shadowProperty && !(shadowProperty->flags & static_cast<std::uint64_t>(PropertyFlag::kTwoSided)) &&
+				(shadowProperty->flags & (static_cast<std::uint64_t>(PropertyFlag::kAssumeShadowmask) | static_cast<std::uint64_t>(PropertyFlag::kSkinned))))
+				a_out.shadowTechnique |= kShadowKeepsCulling;
 			if (a_out.shadowTechnique & 0x80)
 				sampleDiffuse();
 		}

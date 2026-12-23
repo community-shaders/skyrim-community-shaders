@@ -389,6 +389,20 @@ namespace SceneRenderer::Extensions
 	void SetSunWindowMapsPending(bool a_pending);
 	/** @brief Render thread. What SetSunWindowMapsPending last set. */
 	bool SunWindowMapsPending();
+	/** @brief How the shadow views (the sun's and the local lights', not the occlusion maps) cull their casters' back faces this frame. */
+	struct CasterCulling
+	{
+		// The views' unculled pipelines are kept ready, so `unculled` can change without a caster missing.
+		bool ready = false;
+		// Casters draw without culling, except those with kShadowKeepsCulling. Only with `ready`.
+		bool unculled = false;
+	};
+	/** @brief At install. a_rule is asked once a frame on the render thread, before the shadow views are captured. */
+	void SetCasterCullingRule(CasterCulling (*a_rule)());
+	/** @brief Any thread, after install. */
+	bool HasCasterCullingRule();
+	/** @brief Render thread. The rule's answer for this frame, or the engine's culling without one. */
+	CasterCulling FrameCasterCulling();
 	/** @brief The clip texture index a view block carries when its view has none this frame. */
 	inline constexpr std::uint32_t kNoCasterClipTexture = ~0u;
 	/** @brief A view's caster clip texture: its heap index and its texels per pixel of the view. */

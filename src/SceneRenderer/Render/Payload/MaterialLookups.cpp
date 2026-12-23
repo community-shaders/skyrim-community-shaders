@@ -216,7 +216,10 @@ namespace SceneRenderer::Draws
 				const std::uint32_t slot = slotIt->second;
 				const std::uint32_t occlusion = IsOcclusionMode(m) ? OcclusionOfMode(m) : ~0u;
 				for (const std::uint32_t state : modeStates[m]) {
-					const ShadowPipelineKey viewKey{ technique, slotKey.rasterFlags, 0, state };
+					// An unculled state draws with its culled state's pipelines: the two-sided one, unless the caster keeps its culling.
+					const std::uint32_t culled = a_inputs.CulledStateOf(state);
+					const bool unculled = culled && !(key.technique & kShadowKeepsCulling);
+					const ShadowPipelineKey viewKey{ technique, slotKey.rasterFlags | (unculled ? kRasterTwoSided : 0u), 0, culled ? culled : state };
 					// Ask the lane once per key. It keeps every key and rebuilds them all after a format change.
 					if (a_state.shadowRequested.insert(viewKey).second)
 						pipelines.RequestShadow(viewKey, key, occlusion);
@@ -301,6 +304,7 @@ namespace SceneRenderer
 			inputs.rasterStates = views.rasterStates;
 			inputs.dsvFormat = views.dsvFormat;
 			inputs.occlusionFormats = engine.OcclusionFormats();
+			inputs.twoSidedStates = engine.twoSidedStates;
 		}
 		// Post only on change. The latest wins.
 		if (inputs == engine.postedShadowLookups)

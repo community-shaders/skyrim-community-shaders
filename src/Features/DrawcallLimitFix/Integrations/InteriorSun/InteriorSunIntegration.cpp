@@ -10,6 +10,7 @@
 #include "Features/InteriorSun.h"
 #include "Features/InteriorSunWindows.h"
 #include "Globals.h"
+#include "Snapshot/Publication.h"
 
 #include <array>
 #include <cstdint>
@@ -63,8 +64,19 @@ namespace DCLF::Integrations::InteriorSun
 			return sun.loaded && sun.settings.StabilizeShadows && sun.isInteriorWithSun.load(std::memory_order_relaxed);
 		}
 
+		// Force Double-Sided Rendering. A sunlit interior keeps both sets of pipelines, so the setting changes without a hitch there, and
+		// other cells need neither. The load hold waits for them.
+		Extensions::CasterCulling CullCasters()
+		{
+			const auto* block = Snapshot::CurrentBlock<::InteriorSun::Block>();
+			const bool sunlit = block && ::InteriorSun::IsInteriorWithSun(block->interior, block->cellHasSun);
+			return { .ready = sunlit, .unculled = sunlit && block->unculledCasters };
+		}
+
 		void Install(Api::InstallContext& a_context)
 		{
+			if (globals::features::interiorSun.loaded)
+				Extensions::SetCasterCullingRule(&CullCasters);
 			WindowEntries::RegisterPasses(a_context);
 			if (!InteriorSunWindows::Wanted())
 				return;

@@ -142,25 +142,35 @@ namespace SceneRenderer
 		 */
 		std::vector<ShadowViewLayout> shadowPlacements;
 		bool BuildShadowPlacements();
+		std::vector<std::uint32_t> placementStates;  // by placement: its plain state, whatever twin it draws with now
 		/**
-		 * @brief The rasterizer states of the sun cascades and their volumetric copies, and their window-clip twins
-		 * (DrawPipelines::ShadowWindowClipTwin), registered with the placements, so every latch has map rows for both.
+		 * @brief A plain state the placements of a mode draw with, and its twins: with window clipping (DrawPipelines::ShadowWindowClipTwin),
+		 * without culling (ShadowTwoSidedTwin), and with both. Registered with the placements, so every latch has map rows for them all.
 		 */
-		struct SunWindowTwin
+		struct CasterStateTwins
 		{
-			std::uint32_t plain = 0, twin = 0;
-			std::uint32_t classes = 0;  // the caster classes that clip: bit 0 the cascades', bit 1 the copies'
-			std::uint32_t others = 0;   // the classes that sun-mode views outside both draw plain (a spot light's)
+			std::uint32_t mode = 0, plain = 0;
+			std::uint32_t clip = 0, unculled = 0, clipUnculled = 0;  // 0 without a feature that asks for it
+			std::uint32_t clipClasses = 0;  // the caster classes that clip: bit 0 the cascades', bit 1 their volumetric copies'
+			std::uint32_t others = 0;       // the classes of the views that never clip (a spot light's)
 		};
-		std::vector<SunWindowTwin> sunWindowTwins;
-		bool sunWindowClipOn = false;
+		std::vector<CasterStateTwins> casterTwins;
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> twoSidedStates;  // each unculled twin and the state it is of
+		/** @brief Which twins the shadow views draw their casters with. */
+		struct CasterStates
+		{
+			bool windowClip = false;     // the sun's views, at Interior Sun's windows
+			bool unculledReady = false;  // the unculled twins are in the catalog, so their pipelines are made
+			bool unculled = false;       // every view draws with its unculled twin
+			bool operator==(const CasterStates&) const = default;
+		} casterStates;
 		/**
-		 * @brief Render thread, before the frame's views are captured. Puts the sun cascade placements and the catalog on their
-		 * window-clip twins (a_on) or back on the plain states. True when that changed them.
+		 * @brief Render thread, before the frame's views are captured. Puts the placements and the catalog on a_states' twins. True when
+		 * that changed them.
 		 */
-		bool ApplySunWindowClip(bool a_on);
-		// While the sun cascades clip at windows, the shadow casters that waited for a pipeline at the last shadow commit. Each casts no
-		// shadow until its pipelines are built. The load hold waits on them.
+		bool ApplyCasterStates(const CasterStates& a_states);
+		// While the sun cascades clip at windows or the unculled twins are kept ready, the shadow casters that waited for a pipeline at the
+		// last shadow commit. Each casts no shadow until its pipelines are built. The load hold waits on them.
 		std::uint32_t sunWindowWaits = 0;
 		bool sunWindowReadyLogged = false;
 		/** @brief The placement a captured view drew at, or SIZE_MAX. */

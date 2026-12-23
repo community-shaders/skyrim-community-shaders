@@ -136,8 +136,9 @@ namespace SceneRenderer
 			LoadHold::NoteUndrawable(LoadHold::View::Shadow, "the shadow views have no resources or no placements");
 			return 0;
 		}
-		// The frame's views take their placements' states, so the window clip switches before any is captured.
-		engine.ApplySunWindowClip(Extensions::SunWindowClip());
+		// The frame's views take their placements' states, so the casters' states switch before any is captured.
+		const auto culling = Extensions::FrameCasterCulling();
+		engine.ApplyCasterStates({ .windowClip = Extensions::SunWindowClip(), .unculledReady = culling.ready, .unculled = culling.ready && culling.unculled });
 		// The shadow maps were imported when the placements were built. The engine target set keeps their textures for the
 		// session, so they are never replaced.
 		if (Scene::FrameView::Get().NotDrawingYet())

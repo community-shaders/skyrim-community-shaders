@@ -220,6 +220,12 @@ namespace SceneRenderer
 		return technique | kSkinned;
 	}
 
+	/**
+	 * @brief A bit of a caster's shadow technique, set where a view that draws its casters unculled (Extensions::CasterCulling) still
+	 * culls this one. Only a key slot's technique carries it, never a pipeline's. It is Utility's fog of war bit, which no caster has.
+	 */
+	inline constexpr std::uint32_t kShadowKeepsCulling = 1u << 28;
+
 	struct ShadowPipelineKeyHash
 	{
 		using is_avalanching = void;

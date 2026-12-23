@@ -3002,7 +3002,12 @@ passes (render modes `0x10`/`0x11`, `GetRenderPasses_ShadowMapOrMask`) are not w
 -   **The view's rasterizer state.** Each view draws with its own: depth bias, slope, clamp and cull, as the engine binds it. A view's
     state is its rasterizer table entry at cull mode 1, not the renderer's current one (the Utility shader sets the cull mode per pass,
     so the renderer's is whatever drew last); a view with no entry at 1 (the volumetric copy) takes its entry at 0. A two-sided caster
-    draws without culling (`kRasterTwoSided`). A state with `DepthClipEnable` off draws with depth clamped to the viewport's range
+    draws without culling (`kRasterTwoSided`). In a sunlit interior Interior Sun's Force Double-Sided Rendering draws every shadow view's
+    casters without culling, except skinned ones and those with `kAssumeShadowmask` (`kShadowKeepsCulling` in the key slot's technique).
+    Each placement then draws with its state's unculled twin (`ShadowEngine::CasterStateTwins`), an id whose map row names the culled
+    state's two-sided pipelines. The twins are in the catalog only in such a cell (`Extensions::CasterCulling`), beside the culled
+    states, so the setting changes at once and other cells build nothing for it.
+    A state with `DepthClipEnable` off draws with depth clamped to the viewport's range
     (`ShadowRasterState::depthClip` to BasicRHI's `RasterState::depthClip`, Vulkan `depthClamp`, as DXVK draws it), where
     `FixedFunctionFeatureInfo::depthClipDisable` says the device can. The engine's own states all clip,
     so the path is not reached in normal play. CS's `ShadowmapCascadeRasterizerFix` swaps per-cascade states in around the cascade

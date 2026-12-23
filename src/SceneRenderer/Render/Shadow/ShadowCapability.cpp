@@ -116,23 +116,35 @@ namespace SceneRenderer
 		if (placements.empty() || !plainState || !unclampedState)
 			return false;
 		// The new placements start on the plain states.
-		if (sunWindowClipOn)
-			ApplySunWindowClip(false);
+		ApplyCasterStates({});
 		shadowPlacements = std::move(placements);
-		sunWindowTwins.clear();
-		// Only a feature with caster clip textures ever clips, so without one no twin exists.
+		placementStates.clear();
+		casterTwins.clear();
+		twoSidedStates.clear();
+		// Only a feature with caster clip textures ever clips, and only one with a culling rule stops the culling. Without them no twin exists.
 		const bool clips = !Extensions::SunCasterClipIds().empty();
+		const bool unculls = Extensions::HasCasterCullingRule();
 		for (const auto& placement : shadowPlacements) {
-			if (!clips || placement.modeIndex != kSunShadowMode)
-				continue;
-			auto pair = std::ranges::find(sunWindowTwins, placement.rasterState, &SunWindowTwin::plain);
-			if (pair == sunWindowTwins.end())
-				pair = sunWindowTwins.insert(pair, { .plain = placement.rasterState });
-			(SunWindowClips(placement) ? pair->classes : pair->others) |= placement.target == 2 ? 2u : 1u;
+			placementStates.push_back(placement.rasterState);
+			auto twins = std::ranges::find_if(casterTwins,
+				[&](const CasterStateTwins& a_twins) { return a_twins.mode == placement.modeIndex && a_twins.plain == placement.rasterState; });
+			if (twins == casterTwins.end())
+				twins = casterTwins.insert(twins, { .mode = placement.modeIndex, .plain = placement.rasterState });
+			(clips && SunWindowClips(placement) ? twins->clipClasses : twins->others) |= placement.target == 2 ? 2u : 1u;
 		}
-		for (auto& pair : sunWindowTwins)
-			pair.twin = pair.classes ? DrawPipelines::Get().ShadowWindowClipTwin(pair.plain) : 0u;
-		std::erase_if(sunWindowTwins, [](const SunWindowTwin& a_pair) { return !a_pair.twin; });
+		const auto unculledTwin = [&](std::uint32_t a_state) {
+			const std::uint32_t twin = unculls && a_state ? DrawPipelines::Get().ShadowTwoSidedTwin(a_state) : 0u;
+			// Modes share states.
+			if (const std::pair entry{ twin, a_state }; twin && std::ranges::find(twoSidedStates, entry) == twoSidedStates.end())
+				twoSidedStates.push_back(entry);
+			return twin;
+		};
+		for (auto& twins : casterTwins) {
+			twins.clip = twins.clipClasses ? DrawPipelines::Get().ShadowWindowClipTwin(twins.plain) : 0u;
+			twins.unculled = unculledTwin(twins.plain);
+			twins.clipUnculled = unculledTwin(twins.clip);
+		}
+		std::erase_if(casterTwins, [](const CasterStateTwins& a_twins) { return !a_twins.clip && !a_twins.unculled; });
 		if (shadow)
 			ShareDrawArgs(*shadow, shadowPlacements);
 		// The next revision reserves the latch and slots for these placements.
@@ -141,37 +153,50 @@ namespace SceneRenderer
 		return true;
 	}
 
-	bool ShadowEngine::ApplySunWindowClip(bool a_on)
+	bool ShadowEngine::ApplyCasterStates(const CasterStates& a_states)
 	{
-		if (a_on == sunWindowClipOn)
+		if (a_states == casterStates)
 			return false;
-		sunWindowClipOn = a_on;
-		sunWindowReadyLogged = false;
-		for (auto& placement : shadowPlacements)
-			for (const auto& [plain, twin, classes, others] : sunWindowTwins)
-				if (SunWindowClips(placement) && placement.rasterState == (a_on ? plain : twin)) {
-					placement.rasterState = a_on ? twin : plain;
-					break;
-				}
-		// The catalog follows, so the shadow build makes and waits for the pipelines of the states the views now draw with.
-		auto& states = readyStates[kSunShadowMode];
-		const auto add = [&](std::uint32_t a_state, std::uint32_t a_classes) {
-			for (std::uint32_t c = 0; c < 2; ++c)
-				if (a_classes & (1u << c))
-					states.Add(a_state, c != 0);
-		};
-		std::string pairs;
-		for (const auto& [plain, twin, classes, others] : sunWindowTwins) {
-			if (a_on) {
-				const std::uint32_t held = states.Remove(plain);
-				add(plain, held & others);
-				add(twin, held & classes);
-			} else {
-				add(plain, states.Remove(twin));
-			}
-			pairs += fmt::format("{}{}->{}", pairs.empty() ? "" : ", ", a_on ? plain : twin, a_on ? twin : plain);
+		const auto before = std::exchange(casterStates, a_states);
+		if (before.windowClip != a_states.windowClip || before.unculledReady != a_states.unculledReady)
+			sunWindowReadyLogged = false;
+		for (std::size_t p = 0; p < shadowPlacements.size(); ++p) {
+			auto& placement = shadowPlacements[p];
+			const auto twins = std::ranges::find_if(casterTwins,
+				[&](const CasterStateTwins& a_twins) { return a_twins.mode == placement.modeIndex && a_twins.plain == placementStates[p]; });
+			if (twins == casterTwins.end())
+				continue;
+			const bool clip = a_states.windowClip && twins->clip && SunWindowClips(placement);
+			const std::uint32_t culled = clip ? twins->clip : twins->plain;
+			const std::uint32_t unculled = clip ? twins->clipUnculled : twins->unculled;
+			placement.rasterState = a_states.unculled && unculled ? unculled : culled;
 		}
-		logger::info("[DCLF] sun cascades draw their casters with {} pipelines (states {})", a_on ? "window-clip" : "plain", pairs);
+		// The catalog follows, so the shadow build makes and waits for the pipelines of the states the views draw with now. The unculled
+		// twins join it beside the culled states, so a change between the two finds both built.
+		std::string changed;
+		for (const auto& twins : casterTwins) {
+			auto& states = readyStates[twins.mode];
+			std::uint32_t held = 0;
+			for (const std::uint32_t state : { twins.plain, twins.clip, twins.unculled, twins.clipUnculled })
+				held |= state ? states.Remove(state) : 0u;
+			const auto add = [&](std::uint32_t a_state, std::uint32_t a_classes) {
+				for (std::uint32_t c = 0; c < 2; ++c)
+					if (a_state && (a_classes & (1u << c)))
+						states.Add(a_state, c != 0);
+			};
+			const bool clip = a_states.windowClip && twins.clip;
+			add(twins.plain, clip ? held & twins.others : held);
+			if (clip)
+				add(twins.clip, held & twins.clipClasses);
+			if (a_states.unculledReady) {
+				add(twins.unculled, held & (clip ? twins.others : twins.others | twins.clipClasses));
+				if (clip)
+					add(twins.clipUnculled, held & twins.clipClasses);
+			}
+			changed += fmt::format("{}{}", changed.empty() ? "" : ", ", twins.plain);
+		}
+		logger::info("[DCLF] the shadow views draw their casters {}{}{} (states {})", a_states.unculled ? "without culling" : "with the engine's culling",
+			a_states.unculledReady && !a_states.unculled ? ", the unculled pipelines ready" : "", a_states.windowClip ? ", the sun's clipped at windows" : "", changed);
 		shadowHost.PostRevisionInputs();
 		return true;
 	}

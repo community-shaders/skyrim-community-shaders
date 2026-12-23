@@ -26,6 +26,8 @@ namespace SceneRenderer::Draws
 	 */
 	inline std::uint32_t ViewPipelineTechnique(std::uint32_t a_keyTechnique, std::uint32_t a_mode)
 	{
+		if (!IsOcclusionMode(a_mode))
+			a_keyTechnique &= ~kShadowKeepsCulling;
 		return CanonicalShadowTechnique(a_keyTechnique | ModeBitsOf(a_mode));
 	}
 
@@ -245,6 +247,17 @@ namespace SceneRenderer::Draws
 		std::array<ModeRasterStates, kShadowModeCount> rasterStates{};
 		DXGI_FORMAT dsvFormat = DXGI_FORMAT_UNKNOWN;
 		std::array<DXGI_FORMAT, kOcclusionViews> occlusionFormats{};
+		// The unculled states' ids (DrawPipelines::ShadowTwoSidedTwin), each with the state whose pipelines it draws with.
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> twoSidedStates;
+
+		/** @brief The state a_state is the unculled twin of, or 0 when it is none. */
+		std::uint32_t CulledStateOf(std::uint32_t a_state) const
+		{
+			for (const auto& [twin, culled] : twoSidedStates)
+				if (twin == a_state)
+					return culled;
+			return 0;
+		}
 
 		bool operator==(const ShadowLookupInputs&) const = default;
 	};

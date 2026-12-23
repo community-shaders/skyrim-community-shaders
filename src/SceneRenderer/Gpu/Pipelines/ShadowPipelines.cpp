@@ -349,6 +349,19 @@ namespace SceneRenderer
 		return id;
 	}
 
+	std::uint32_t DrawPipelines::ShadowTwoSidedTwin(std::uint32_t a_state)
+	{
+		if (a_state == 0 || a_state > impl->shadowRasterStates.size())
+			return 0;
+		Impl::ShadowRasterState state = impl->shadowRasterStates[a_state - 1];
+		state.twoSidedTwin = true;
+		bool added = false;
+		const std::uint32_t id = impl->ShadowRasterStateIdOf(state, added);
+		if (added)
+			logger::info("[DCLF] shadow view rasterizer state {}: state {} without culling", id, a_state);
+		return id;
+	}
+
 	std::uint32_t DrawPipelines::ShadowRasterStateCount() const
 	{
 		return static_cast<std::uint32_t>(impl->shadowRasterStates.size());

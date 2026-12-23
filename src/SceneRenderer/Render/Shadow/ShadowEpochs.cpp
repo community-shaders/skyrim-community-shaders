@@ -734,14 +734,16 @@ namespace SceneRenderer
 			TracyCZoneN(shadowCommitZone, "CS.DCLF.ShadowInputs.CommitShared", true);
 			const auto inputsStart = std::chrono::steady_clock::now();
 			Draws::CommitShadowShared(commit, modeUsed, owners.List());
-			// A payload built before the switch counts the plain states' waits, so until one has the window-clip states every caster waits.
+			// A payload built before a switch to twins counts the other states' waits, so until one has the twins every caster waits.
 			const bool clipPayload = payload.inputs.modeRasterStates[kSunShadowMode] == engine.readyStates[kSunShadowMode];
-			engine.sunWindowWaits = !engine.sunWindowClipOn ? 0u : clipPayload ? payload.deferredPipelines : std::max(payload.deferredPipelines, 1u);
+			const bool twins = engine.casterStates.windowClip || engine.casterStates.unculledReady;
+			engine.sunWindowWaits = !twins ? 0u : clipPayload ? payload.deferredPipelines : std::max(payload.deferredPipelines, 1u);
 			if (Extensions::SunWindowMapsPending())
 				engine.sunWindowWaits = std::max(engine.sunWindowWaits, 1u);
-			if (engine.sunWindowClipOn && !engine.sunWindowWaits && !engine.sunWindowReadyLogged) {
+			if (twins && !engine.sunWindowWaits && !engine.sunWindowReadyLogged) {
 				engine.sunWindowReadyLogged = true;
-				logger::info("[DCLF] every shadow caster has its window-clip pipelines: the sun clips its casters at the windows");
+				logger::info("[DCLF] every shadow caster has its {} pipelines",
+					!engine.casterStates.unculledReady ? "window-clip" : engine.casterStates.windowClip ? "window-clip and unculled" : "unculled");
 			}
 			inputsMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - inputsStart).count();
 			TracyCZoneEnd(shadowCommitZone);

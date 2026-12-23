@@ -5,6 +5,7 @@
 #include "InteriorSunOpenings.h"
 #include "InteriorSunWindows.h"
 #include "RE/B/BSVolumetricLightingRenderData.h"
+#include "RenderGraph/Native/Native.h"
 #include "State.h"
 #include "Utils/Serialize.h"
 #include "Utils/ThreadSide.h"
@@ -129,7 +130,9 @@ void InteriorSun::PostPostLoad()
 	Snapshot::RegisterCapture(&InteriorSun::Capture);
 	InstallWindowGlowHooks();
 	InstallWindowShadowHooks();
-	stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
+	// In native mode no shadow map is drawn by the engine.
+	if (!RenderGraph::Engine::Native::Requested())
+		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
 
 	// Hooks and patch to enable directional lighting for interiors
 	stl::write_thunk_call<GetWorldSpace>(REL::RelocationID(35562, 36561).address() + REL::Relocate(0x399, 0x37D));
@@ -167,6 +170,7 @@ void InteriorSun::Capture(Snapshot::Builder& a_builder)
 		block.interior = true;
 		block.cellHasSun = CellHasSun(tes->interiorCell);
 	}
+	block.unculledCasters = globals::features::interiorSun.settings.ForceDoubleSidedRendering;
 	a_builder.Set(block);
 	// The replacement job arrays belong to the shadow cull, on the game side; out of a sunlit interior they let go of its rooms here.
 	auto& singleton = globals::features::interiorSun;

@@ -364,7 +364,7 @@ namespace SceneRenderer::LoadHold
 			const bool lag = hold.lagThisFrame || a_familyPrograms;
 			// The startup pipeline step still building: the world shows once every object it lists can draw.
 			const bool precompiling = DrawPipelines::Get().PrecompileHoldsLoads();
-			// While the sun clips its casters at Interior Sun's windows, each caster casts no shadow until its pipelines are built.
+			// While Interior Sun clips the sun's casters at windows or has them drawn unculled, each caster casts no shadow until its pipelines are built.
 			const std::uint32_t windowCasters = IndirectDraws::Get().SunWindowCastersWaiting();
 			const bool others = fresh && objectsSettled && stable && !families && !lag && !hold.heldThisFrame && !precompiling && !windowCasters;
 			// Last, since it walks the world: nobody draws what the scene does not hold.
