@@ -464,7 +464,9 @@ namespace SceneRenderer
 		float snapRadiusLimit = 0.0f;     // 0x141ad29f4
 		float treeHeightBase = 0.0f;      // BSTreeNode::OnVisible's height test: 0x14332a2f0
 		float treeHeightLimit = 0.0f;     // 0x142032fa0, +infinity while the test is off
-		std::uint32_t padding = 0;
+		// The game updates this render stands for, 1 at least. The counter rises once in each, so a root the last render drew was last
+		// visible this many counts ago.
+		std::uint32_t updates = 1;
 		float divisors[16]{};             // 0x142032e00, per LOD type
 		// Per-frame values, since the invocation is prepared ahead of the commit. outSlot is the published states this render writes
 		// (FrameView::RenderSerial's parity). carryIndex is the SRV of the states FadeStateCS last published while the step states
@@ -475,7 +477,8 @@ namespace SceneRenderer
 		float animLodAdjust = 0.0f;
 		std::int32_t animCounter = 0;
 		float animDeltaTime = 0.0f;
-		std::uint32_t animPadding[2]{};
+		float animStepMax = 0.0f;  // stepMax for one update: the job's updates step one at a time
+		std::uint32_t animPadding = 0;
 	};
 	// Per root, the scene frame of the batch that updated it and how many updates it made. The job can update a node more than once between culls.
 	inline constexpr std::uint32_t kFadeAnimatedCountBits = 4;

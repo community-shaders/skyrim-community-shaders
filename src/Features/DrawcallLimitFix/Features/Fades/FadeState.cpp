@@ -67,14 +67,18 @@ namespace DCLF::FadeState
 
 		std::uint32_t TypeOf(const FadeNodeState& a_state) { return (a_state.levels >> 8) & 0xFu; }
 
-		/** @brief Frames since last visible, with the engine's 32-bit wraparound. */
-		std::int32_t SinceVisible(const FadeNodeState& a_state, const FadeFrame& a_frame)
+		/**
+		 * @brief The engine's test for a root its last cull missed: more than one count since it was last visible, with the 32-bit
+		 * wraparound. The counter counts game updates and a render can stand for several, so one drawn by the last render is not missed.
+		 */
+		bool Missed(const FadeNodeState& a_state, const FadeFrame& a_frame)
 		{
-			return static_cast<std::int32_t>(static_cast<std::uint32_t>(a_frame.counter) - static_cast<std::uint32_t>(a_state.lastVisible));
+			return static_cast<std::int32_t>(static_cast<std::uint32_t>(a_frame.counter) - static_cast<std::uint32_t>(a_state.lastVisible)) > static_cast<std::int32_t>(a_frame.updates);
 		}
+		/** @brief Last visible more than 20 counts before the updates this render stands for. */
 		bool LongUnseen(const FadeNodeState& a_state, const FadeFrame& a_frame)
 		{
-			return a_state.lastVisible < static_cast<std::int32_t>(static_cast<std::uint32_t>(a_frame.counter) - 20u);
+			return a_state.lastVisible < static_cast<std::int32_t>(static_cast<std::uint32_t>(a_frame.counter) - (19u + a_frame.updates));
 		}
 
 		/** @brief FUN_14147b110: the fade value; writes the LOD metric and the unscaled distance. */
@@ -204,7 +208,7 @@ namespace DCLF::FadeState
 				const float current = a_state.currentFade;
 				const bool fadeIn = (!fadedIn && value > a_frame.fadeInAbove) || (current > 0.0f && current < one && value > a_frame.fadeOutBelow);
 				if (fadeIn) {
-					if (SinceVisible(a_state, a_frame) > 1 && type != 8) {
+					if (Missed(a_state, a_frame) && type != 8) {
 						a_state.currentFade = 1.0f;
 						a_state.flags |= kFadeFlagFadedIn;
 						return;
@@ -229,7 +233,7 @@ namespace DCLF::FadeState
 				fadeOut = true;
 			}
 			if (fadeOut) {
-				if (SinceVisible(a_state, a_frame) > 1 && type != 8) {
+				if (Missed(a_state, a_frame) && type != 8) {
 					a_state.currentFade = 0.0f;
 				} else {
 					const float fade = MaxSS(a_state.currentFade - MinSS(a_frame.deltaTime / a_frame.fadeOutTime, a_frame.stepMax), 0.0f);
@@ -257,7 +261,7 @@ namespace DCLF::FadeState
 					a_state.currentFade = 1.0f;
 				}
 				if (!(a_state.flags & kFadeFlagFadedIn)) {
-					if (SinceVisible(a_state, a_frame) > 1) {
+					if (Missed(a_state, a_frame)) {
 						a_state.currentFade = 1.0f;
 						a_state.flags |= kFadeFlagFadedIn;
 					} else {
@@ -283,6 +287,7 @@ namespace DCLF::FadeState
 		frame.lodAdjust = a_frame.animLodAdjust;
 		frame.counter = a_frame.animCounter;
 		frame.deltaTime = a_frame.animDeltaTime;
+		frame.stepMax = a_frame.animStepMax;
 		for (std::uint32_t u = 0; u < a_updates; ++u)
 			FadeUpdate(a_state, a_root, a_centre, a_root.fadeAmount, frame);
 	}
@@ -364,8 +369,11 @@ namespace DCLF::FadeState
 		// The engine steps a visible root's fade once per game update by that update's step. The render steps it once by the sum of
 		// the updates the adopted snapshot stands for, and not at all on a repeated render (the cadence test mode's drop and repeat).
 		const auto& snapshot = Snapshot::Current();
-		const float updates = !snapshot ? 1.0f : Snapshot::Render().repeat ? 0.0f :
-		                                                                     static_cast<float>(snapshot->events.gameUpdates);
+		const std::uint32_t covered = !snapshot ? 1u : Snapshot::Render().repeat ? 0u :
+		                                                                           snapshot->events.gameUpdates;
+		const float updates = static_cast<float>(covered);
+		frame.updates = std::max(covered, 1u);
+		frame.animStepMax = frame.stepMax;
 		frame.deltaTime *= updates;
 		frame.stepMax *= updates;  // each update's step is clamped on its own
 		const auto treeHeight = TreeHeightTest();
