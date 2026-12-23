@@ -22,6 +22,7 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
+#include "Snapshot/Retire.h"
 
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
@@ -565,6 +566,17 @@ namespace DCLF::Features::Water::Native
 		};
 
 		/**
+		 * @brief The ticket's part: the shapes, and a reference on each texture their material bytes name. The engine replaces a water
+		 * material's textures in place, so without it one could be freed while a render of the ticket reads it. The ticket lets the
+		 * part go on the game thread, through the frame lane.
+		 */
+		struct ScenePart
+		{
+			std::shared_ptr<SceneShapes> scene;
+			std::vector<Snapshot::EngineRef> textures;
+		};
+
+		/**
 		 * @brief Whether the main camera's cull would reach an object: it hangs under the world root, and neither it nor an ancestor is
 		 * app-culled (NiAVObject::Cull skips such an object with everything under it). A shape detached by a cell change stays tracked
 		 * until Core lets it go, and is not reached. Each node's answer is kept for one capture: the tracked shapes share their
@@ -645,6 +657,15 @@ namespace DCLF::Features::Water::Native
 			}
 			if (!out)
 				out = std::make_shared<SceneShapes>();
+			auto part = std::make_shared<ScenePart>();
+			part->scene = out;
+			static ankerl::unordered_dense::set<const void*> held;
+			held.clear();
+			const auto holdTextures = [&](const std::array<std::byte, Port::kMaterialBytes>& a_bytes) {
+				for (const std::uint16_t field : WaterScene::kMaterialTextureFields)
+					if (auto* texture = Field<RE::NiSourceTexture*>(a_bytes.data(), field); texture && held.insert(texture).second)
+						part->textures.emplace_back(texture);
+			};
 			out->shapes.clear();
 			out->shapes.reserve(tracked.size());
 			for (const void* entry : tracked) {
@@ -660,8 +681,10 @@ namespace DCLF::Features::Water::Native
 				shape.sub = SubPassOf(alpha && alpha->GetAlphaTesting(), property->flags.underlying());
 				shape.ranged = Extensions::GeometryTypeRanged(static_cast<std::uint8_t>(geometry->GetType().get()));
 				TakeObject(geometry, property, shape.object);
+				if (shape.object.material)
+					holdTextures(shape.object.bytes);
 			}
-			return out;
+			return part;
 		}
 
 		/** @brief A water shape's pass as the main camera's registration would hold it. */
@@ -777,13 +800,13 @@ namespace DCLF::Features::Water::Native
 			batch.group = a_inputs.group;
 			batch.why.clear();
 			batch.passes.clear();
-			const auto* scene = static_cast<const SceneShapes*>(TicketPartOf(TicketPart::WaterScene));
-			if (!scene) {
+			const auto* part = static_cast<const ScenePart*>(TicketPartOf(TicketPart::WaterScene));
+			if (!part) {
 				batch.ok = false;
 				batch.why = "the frame's ticket holds no water shapes";
 				return batch;
 			}
-			batch.ok = ScenePasses(*scene, a_inputs, a_port, batch.passes, batch.why);
+			batch.ok = ScenePasses(*part->scene, a_inputs, a_port, batch.passes, batch.why);
 			return batch;
 		}
 	}
