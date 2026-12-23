@@ -1739,9 +1739,14 @@ gate (`FUN_1402cff60`), the tree clock (`BSLeafAnimNode`), and the dynamic light
 `VisibilityEventsCS.hlsl` (pass `core.z.visibility-events`, after both phases; `SceneRenderer/Render/Passes/VisibilityEvents.cpp`) turns the
 verdicts into change events. A root's verdict is FadeStateCS's `kFadeVerdictInView`; an object's is depth phase 1's frustum stamp,
 which carries the fade drop (`kVisibilityBitFadeHidden`). One thread per root slot, then per object slot, compares the verdict
-with its last reported word and appends only changes after a header (count, scene frame). A root's word is keyed by its listing's
-generation; an object's by its slot. A change that does not fit stays unreported and is appended again next frame; the overflow
-count grows the list. Nothing is dropped or capped.
+with its last reported word and appends only changes after a header (count, run stamp, reset epoch). A root's word is keyed by its
+listing's generation; an object's by its slot. A change that does not fit stays unreported and is appended again next frame; the
+overflow count grows the list. Nothing is dropped or capped.
+
+The GPU's words and the decoder's verdicts are two halves of one state, so they start again together:
+`VisibilityReadback::resetEpoch` is raised when a world ends and when the reported words grow, the depth commit writes it into the
+list's header, and each reported word carries the epoch it was written in. The pass takes a word of an earlier epoch as never
+reported, and the decoder drops its verdicts at the first batch of a new epoch.
 
 **The readback** (`SceneRenderer/Render/Readback/Readbacks.h`, a `RenderGraph::RunReadback` list, `VisibilityReadback`; `Visibility.cpp`):
 the readback pass copies the whole list into its stable run's region, in the buffer set of the revision's list capacity. Sets are
