@@ -47,6 +47,15 @@ namespace Scheduling::EngineJobs
 	/** @brief Whether the calling thread runs a Skyrim job list's entries now: a host thread, or a list's Begin thread running it inline. Any thread. */
 	bool InJob() noexcept;
 
+	/** @brief Whether the job lists run as tasks, so that their rounds, entries and waits can be traced (EngineTrace). Any thread. */
+	bool Installed() noexcept;
+
+	/** @brief The name of the list with this number in EngineTrace's rows. It began at least once. Any thread. */
+	const char* ListName(std::uint32_t a_list) noexcept;
+
+	/** @brief The engine's function behind a stall probe's frame-job thunk (WatchFrameJob); any other address is returned as it is. Any thread. */
+	std::uintptr_t EngineFunction(std::uintptr_t a_function) noexcept;
+
 	/**
 	* @brief The stall probe's frame-job thunk a_thunk (EngineZones), named a_name for as long as the process runs: a_calls
 	* counts the calls it made. The dispatch hook counts the jobs it sees run through that thunk; OnUpdateEnd compares the

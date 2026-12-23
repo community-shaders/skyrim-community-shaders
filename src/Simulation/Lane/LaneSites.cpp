@@ -9,6 +9,7 @@
 #include "EnginePorts/CodeCheck.h"
 #include "EnginePorts/MainTick.h"
 #include "RenderGraph/Fatal.h"
+#include "Scheduling/EngineTrace.h"
 #include "Testing/Testing.h"
 #include "Utils/FrameTiming.h"
 #include "Utils/Runtime.h"
@@ -25,6 +26,13 @@ namespace Simulation::Lane
 
 	namespace detail
 	{
+		namespace Trace = Scheduling::EngineTrace;
+
+		/** @brief What the LaneCall and LaneCallDelta sites call, for the capture's timeline. */
+		constexpr std::array kCallNames{ "start the frame jobs", "tree manager", "wait for list 1 (job event 0x18)", "projectiles", "hazards", "magic casters", "ImageSpace block",
+			"screen splatter", "grid update", "pending projectiles", "temp node roots", "process lists", "AE queue 1", "AE queue 2", "AE queue 3", "AE queue 4", "AE queue 5" };
+		constexpr std::array kDeltaCallNames{ "interface effects", "temp effects" };
+
 		/** @brief A call or jump site: SE function id and offset, AE function id and offset (the same on AE 1.6.1170 and 1.7.104). */
 		std::uintptr_t At(int a_seFn, std::ptrdiff_t a_seOff, int a_aeFn, std::ptrdiff_t a_aeOff)
 		{
@@ -77,10 +85,16 @@ namespace Simulation::Lane
 				// The player's main iteration first, with the main iteration's delta, before any frame job reads it.
 				const auto playerBegin = std::chrono::steady_clock::now();
 				Physics::FrontBegin();
-				UpdatePlayerOriginal(g_pass.main);
-				CameraLatency::UpdateChain::PollIfPlayerDidNot(*g_realDelta);
+				{
+					const Trace::Scope traced(Trace::Part::Player, "Main::UpdatePlayer");
+					UpdatePlayerOriginal(g_pass.main);
+					CameraLatency::UpdateChain::PollIfPlayerDidNot(*g_realDelta);
+				}
 				const auto moveBegin = std::chrono::steady_clock::now();
-				PlayerMovementAndAnimation();
+				{
+					const Trace::Scope traced(Trace::Part::Player, "player movement and animation");
+					PlayerMovementAndAnimation();
+				}
 				Physics::FrontEnd();
 				g_pass.playerMs = std::chrono::duration<double, std::milli>(moveBegin - playerBegin).count();
 				g_pass.moveAnimMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - moveBegin).count();
@@ -102,6 +116,7 @@ namespace Simulation::Lane
 				if (!g_pass.active) {
 					// A paused pass runs Papyrus, the task queues and the garbage collector inline, which needs the engine to itself.
 					Tail::JoinAndReset(Tail::JoinReason::Special);
+					const Trace::Scope traced(Trace::Part::Player, "Main::UpdatePlayer");
 					func(a_main);
 					return;
 				}
@@ -116,9 +131,15 @@ namespace Simulation::Lane
 				}
 				// The player phase does not run beside the tail's Havok step, and the step waits for it.
 				Physics::FrontBegin();
-				func(a_main);
-				CameraLatency::UpdateChain::PollIfPlayerDidNot(*g_realDelta);
-				PlayerMovementAndAnimation();
+				{
+					const Trace::Scope traced(Trace::Part::Player, "Main::UpdatePlayer");
+					func(a_main);
+					CameraLatency::UpdateChain::PollIfPlayerDidNot(*g_realDelta);
+				}
+				{
+					const Trace::Scope traced(Trace::Part::Player, "player movement and animation");
+					PlayerMovementAndAnimation();
+				}
 				Physics::FrontEnd();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -158,6 +179,8 @@ namespace Simulation::Lane
 					g_skips.fetch_add(1, std::memory_order_relaxed);
 					return 0;
 				}
+				static_assert(N < kCallNames.size());
+				const Trace::Scope traced(Trace::Part::EngineCall, kCallNames[N]);
 				return func(a, b, c, d);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -176,6 +199,7 @@ namespace Simulation::Lane
 					g_skips.fetch_add(1, std::memory_order_relaxed);
 					return;
 				}
+				const Trace::Scope traced(Trace::Part::EngineCall, kDeltaCallNames[N]);
 				func(a_this, a_delta);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -255,7 +279,10 @@ namespace Simulation::Lane
 					Tail::Join(Tail::JoinReason::Other);
 				}
 			}
-			Player3D();
+			{
+				const Trace::Scope traced(Trace::Part::Player, "player 3D");
+				Player3D();
+			}
 			// Without the engine's frame-time smoothing: it drops the longest of the last samples, and the passes alternate
 			// short main-only passes with longer lane passes, so the smoothed deltas would sum to less than the wall clock.
 			auto* smoothing = reinterpret_cast<std::uint8_t*>(REL::RelocationID(508788, 380751).address());
@@ -265,6 +292,7 @@ namespace Simulation::Lane
 			*smoothing = userSmoothing;
 			auto& w = g_window;
 			const auto now = std::chrono::steady_clock::now();
+			Trace::PassEnds();
 			const double passMs = std::chrono::duration<double, std::milli>(now - g_pass.begin).count();
 			(g_pass.lane ? w.lanePassMs : w.mainPassMs) += passMs;
 			(g_pass.lane ? w.laneCpuMs : w.mainCpuMs) += FrameTiming::ThreadCpuMs(FrameTiming::Thread::Main) - g_pass.cpuAtBegin;

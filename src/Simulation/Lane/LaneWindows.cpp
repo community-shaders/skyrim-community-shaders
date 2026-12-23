@@ -6,6 +6,7 @@
 #include "Simulation/Lane/LaneInternal.h"
 
 #include "Compat/Compat.h"
+#include "Scheduling/EngineTrace.h"
 #include "Utils/AtomicStats.h"
 
 #include <atomic>
@@ -95,6 +96,8 @@ namespace Simulation::Lane
 					g_reading.store(true, std::memory_order_release);
 					return id;
 				}
+				static_assert(Scheduling::EngineTrace::kReadWindows.size() == static_cast<std::size_t>(WindowSite::Epilogue) + 1);
+				const Scheduling::EngineTrace::Scope traced(Scheduling::EngineTrace::Part::ReadWindowWait, nullptr, static_cast<std::uint8_t>(site));
 				const auto start = Util::SteadyNowNs();
 				g_stats.windowWaits.fetch_add(1, std::memory_order_relaxed);
 				g_stats.siteWaits[site].fetch_add(1, std::memory_order_relaxed);
