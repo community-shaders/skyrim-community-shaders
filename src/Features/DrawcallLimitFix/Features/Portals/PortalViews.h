@@ -70,6 +70,12 @@ namespace DCLF
 
 		/** @brief Any thread, after its write: a portal graph's rooms or always-render children changed. The next Build reads them again. */
 		void NoteGraphLists() { graphListWrites.fetch_add(1, std::memory_order_release); }
+		/** @brief Any thread, after it: a portal graph was destroyed. A graph at the same address from now on is another one. */
+		void NoteGraphEnded()
+		{
+			graphsEnded.fetch_add(1, std::memory_order_release);
+			NoteGraphLists();
+		}
 
 		/** @brief Builds this frame's programs. Render thread, after Main::Update's walk. */
 		void Build();
@@ -142,6 +148,7 @@ namespace DCLF
 			struct GraphKeys
 			{
 				const void* graph = nullptr;
+				std::uint64_t version = 0;    // graphVersion when it was built: an address and counts can be another graph's
 				std::uint64_t signature = 0;  // the room and portal counts it was built from
 				ankerl::unordered_dense::set<const void*> rooms;
 				ankerl::unordered_dense::map<const void*, std::array<const void*, 2>> shared;  // a null room: unbound space
@@ -424,6 +431,8 @@ namespace DCLF
 		std::uint64_t graphVersion = 0;             // bumped with every new graph or room list
 		std::atomic<std::uint64_t> graphListWrites{ 1 };  // NoteGraphLists
 		std::uint64_t graphListsRead = 0;                 // graphListWrites when Build last read the lists
+		std::atomic<std::uint64_t> graphsEnded{ 0 };      // NoteGraphEnded
+		std::uint64_t edgeGraphEnded = 0;                 // graphsEnded when Build took edgeGraph
 		Portals::ContextHold mainContext;
 		std::uint64_t contextGeneration = 0;
 
@@ -432,7 +441,7 @@ namespace DCLF
 		org::async::PublishedValue<const VisibleSet> visibleSet;
 		std::atomic<std::uint64_t> visibleGeneration{ 0 };
 		std::shared_ptr<const VisibleSet> visibleOwned;  // Build's thread: the set it published last
-		std::shared_ptr<const VisibleSet::GraphKeys> graphKeys;  // reused while the graph's counts hold
+		std::shared_ptr<const VisibleSet::GraphKeys> graphKeys;  // reused while graphVersion and the graph's counts hold
 		Reports::Window visibleReports;                          // RoomVisibility's line every 300 sets
 
 		/**

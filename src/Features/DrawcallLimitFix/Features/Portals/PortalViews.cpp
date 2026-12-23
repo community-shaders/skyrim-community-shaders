@@ -1160,17 +1160,21 @@ namespace DCLF
 		} encodeOnExit{ *this };
 		const auto* sceneGraph = Global<const std::byte*>(Engine::Address::kWorldSceneGraph);
 		const auto* cam = sceneGraph ? At<const std::byte*>(sceneGraph, 0x128) : nullptr;
+		// Read before the graph, so one that ends after this is seen by the next build.
+		const std::uint64_t ended = graphsEnded.load(std::memory_order_acquire);
 		const auto* sceneNode = Global<const std::byte*>(Engine::Address::kShadowSceneNode);
 		const void* graph = sceneNode ? At<const void*>(sceneNode, kSceneNodeGraph) : nullptr;
 		frame.graph = graph;
-		NoteTimeline(graph, graph && graph != edgeGraph, false);
+		// The same address is a new graph's when any graph ended since.
+		const bool newGraph = graph && (graph != edgeGraph || ended != edgeGraphEnded);
+		NoteTimeline(graph, newGraph, false);
 		if (!cam || !graph) {
 			return;
 		}
-		const bool newGraph = graph != edgeGraph;
 		if (newGraph) {
 			edgeFlags.clear();
 			edgeGraph = graph;
+			edgeGraphEnded = ended;
 		}
 		// Read before the lists, so a write during this walk is read by the next.
 		const std::uint64_t listWrites = graphListWrites.load(std::memory_order_acquire);
@@ -1814,9 +1818,10 @@ namespace DCLF
 			for (std::uint32_t i = 0; i < roomCount; ++i)
 				if (rooms[i])
 					signature = signature * 0x100000001B3ull ^ ListCount(rooms[i], kRoomPortals);
-			if (!graphKeys || graphKeys->graph != graph || graphKeys->signature != signature) {
+			if (!graphKeys || graphKeys->graph != graph || graphKeys->version != graphVersion || graphKeys->signature != signature) {
 				auto keys = std::make_shared<VisibleSet::GraphKeys>();
 				keys->graph = graph;
+				keys->version = graphVersion;
 				keys->signature = signature;
 				const auto addPortal = [&](const void* a_portal) {
 					if (const void* shared = a_portal ? At<const void*>(a_portal, kPortalShared) : nullptr)
