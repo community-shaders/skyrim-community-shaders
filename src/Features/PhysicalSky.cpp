@@ -850,8 +850,10 @@ void PhysicalSky::Reset()
 	const SkySync::Block skyBlock = skyFrame ? *skyFrame : SkySync::Block{};
 	// World-space directions, as Sky Sync's capture computed them.
 	const auto sunDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Sun)];
-	// What the sky needs besides its toggle, for Atmosphere and Fog's composite (RendersWhenEnabled).
-	const bool usable = loaded && !globals::features::effects11.OwnsFeature(E11Handoff::Feature::PhysicalSky) && ShadersOK() && skySync.loaded &&
+	// What the sky needs besides its toggle, for Atmosphere and Fog's composite (RendersWhenEnabled). Outside Post Processing mode
+	// IsActive is false and the shaders get an all-zero sky, so the shared volume must not run either.
+	const bool usable = loaded && PostProcessingMode::Get() == PostProcessingMode::Mode::PostProcessing &&
+	                    !globals::features::effects11.OwnsFeature(E11Handoff::Feature::PhysicalSky) && ShadersOK() && skySync.loaded &&
 	                    skySync.settings.Enabled;
 	bool allGood = IsActive() && usable;
 
