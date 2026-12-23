@@ -1499,6 +1499,7 @@ void EditorWindow::UpdateOpenState()
 		if (IsInPreviewMode())
 			ExitPreviewMode();
 		lightEditor.ResetOverrides();
+		LightEditor::ReleaseSceneLights();
 		ShowGameMenus();
 		Effects11Editor::GetSingleton().Close(false);
 		if (std::exchange(returnToMenu, false))

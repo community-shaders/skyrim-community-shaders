@@ -13,16 +13,107 @@
 #include "RE/E/ExtraEmittanceSource.h"
 #include "RE/T/TESRegion.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/Holders.h"
+#include "Snapshot/Retire.h"
 #include "WeatherUtils.h"
 #include "imgui_internal.h"
 
 #define I18N_KEY_PREFIX "feature.light_editor."
 
+#include <ORGModuleServices/Async/PublishedValue.h>
 #include <array>
+#include <atomic>
 #include <filesystem>
+#include <memory>
 #include <numbers>
 #include <regex>
 #include <sstream>
+
+namespace
+{
+	/** @brief The scene's active lights, then its active shadow lights, as the game thread copied them. The references keep them alive. */
+	struct SceneLights
+	{
+		std::vector<RE::NiPointer<RE::BSLight>> lights;  // holder: LightEditor.SceneLights
+
+		SceneLights() = default;
+		SceneLights(const SceneLights&) = delete;
+		SceneLights& operator=(const SceneLights&) = delete;
+		~SceneLights()
+		{
+			// The menu's thread may drop the last reference to a light the scene let go of. Its destructor belongs on the game thread.
+			for (auto& light : lights) {
+				RE::NiPointer<RE::NiRefObject> reference(std::move(light));
+				// Most lights are still in the scene, so this is seldom the last reference.
+				if (!Snapshot::Retire::ReleaseUnlessLast(reference))
+					Snapshot::Retire::Gather(std::move(reference));
+			}
+		}
+	};
+
+	/** @brief The editor's list of scene lights. The engine's arrays grow and move on the game thread, beside the menu's frame. */
+	struct SceneLightList
+	{
+		org::async::PublishedValue<const SceneLights> newest;
+		std::atomic<bool> wanted{ false };  // the editor is open
+		std::atomic<bool> queued{ false };  // a copy is on its way
+	};
+
+	SceneLightList& SceneLightsKept()
+	{
+		// Never destroyed: a release at process exit would come after the retire queue's own end.
+		static auto& list = *new SceneLightList;
+		return list;
+	}
+
+	[[maybe_unused]] const bool g_sceneLightHolder = Snapshot::Holders::Register({ .name = "LightEditor.SceneLights", .bound = Snapshot::Holders::Bound::Process,
+		.side = Snapshot::Holders::Side::Any,
+		.count = [] {
+			const auto kept = SceneLightsKept().newest.Read();
+			return Snapshot::Holders::Count{ .items = kept ? kept->lights.size() : 0 };
+		},
+		.limit = "the scene's active lights, while the editor is open", .varies = "the lights near the player", .holds = "a reference to an active light" });
+
+	/** @brief Game thread: copies the scene's light arrays. */
+	void CopySceneLights()
+	{
+		auto& kept = SceneLightsKept();
+		auto copy = std::make_shared<SceneLights>();
+		const auto* state = CS_ENGINE_READ(ShaderManagerState, CapturePoint, globals::game::smState);
+		if (auto* sceneNode = state ? state->shadowSceneNode[0] : nullptr) {
+			const auto& runtime = sceneNode->GetRuntimeData();
+			copy->lights.reserve(runtime.activeLights.size() + runtime.activeShadowLights.size());
+			for (const auto& light : runtime.activeLights)
+				if (light)
+					copy->lights.emplace_back(light.get());
+			for (const auto& light : runtime.activeShadowLights)
+				if (light)
+					copy->lights.emplace_back(light.get());
+		}
+		kept.queued.store(false);
+		kept.newest.Publish(std::move(copy));
+		// The editor may have closed since.
+		if (!kept.wanted.load())
+			kept.newest.Publish(nullptr);
+	}
+
+	/** @brief Menu thread, each editor frame: the newest copy, null before the first, with another one asked for. */
+	std::shared_ptr<const SceneLights> TakeSceneLights()
+	{
+		auto& kept = SceneLightsKept();
+		kept.wanted.store(true);
+		if (const auto* tasks = SKSE::GetTaskInterface(); tasks && !kept.queued.exchange(true))
+			tasks->AddTask(&CopySceneLights);
+		return kept.newest.Load();
+	}
+}
+
+void LightEditor::ReleaseSceneLights()
+{
+	auto& kept = SceneLightsKept();
+	kept.wanted.store(false);
+	kept.newest.Publish(nullptr);
+}
 
 std::vector<std::pair<std::string, RE::TESObjectLIGH*>> LightEditor::s_lighFormList;
 std::vector<std::pair<std::string, RE::TESForm*>> LightEditor::s_emittanceFormList;
@@ -1944,6 +2035,11 @@ void LightEditor::GatherLights()
 		return;
 	}
 
+	const auto sceneLights = TakeSceneLights();
+	// The first copy comes with the next game update. Until then the selection stays as it is.
+	if (!sceneLights)
+		return;
+
 	bool foundSelected = false;
 
 	auto addLight = [&](const RE::NiPointer<RE::BSLight>& light) {
@@ -2049,20 +2145,8 @@ void LightEditor::GatherLights()
 	lightsAttached.clear();
 	totalLightCount = 0;
 	activeShadowLightCount = 0;
-	const auto smState = CS_ENGINE_READ(ShaderManagerState, Other, globals::game::smState);
-	const auto shadowSceneNode = smState->shadowSceneNode[0];
-
-	const auto& activeLights = shadowSceneNode->GetRuntimeData().activeLights;
-
-	for (auto& light : activeLights) {
+	for (const auto& light : sceneLights->lights)
 		addLight(light);
-	}
-
-	const auto& activeShadowLights = shadowSceneNode->GetRuntimeData().activeShadowLights;
-
-	for (auto& light : activeShadowLights) {
-		addLight(light);
-	}
 
 	if (!foundSelected) {
 		RestoreOriginal();
@@ -2084,8 +2168,9 @@ void LightEditor::GatherAttachedBulbs(RE::TESObjectREFR* refr)
 	if (!refr)
 		return;
 
-	const auto smState = CS_ENGINE_READ(ShaderManagerState, Other, globals::game::smState);
-	const auto shadowSceneNode = smState->shadowSceneNode[0];
+	const auto sceneLights = TakeSceneLights();
+	if (!sceneLights)
+		return;
 	std::unordered_map<RE::TESObjectREFR*, uint32_t> running;
 
 	auto collect = [&](const RE::NiPointer<RE::BSLight>& light) {
@@ -2112,9 +2197,7 @@ void LightEditor::GatherAttachedBulbs(RE::TESObjectREFR* refr)
 		attachedBulbs.push_back(std::move(bulb));
 	};
 
-	for (auto& light : shadowSceneNode->GetRuntimeData().activeLights)
-		collect(light);
-	for (auto& light : shadowSceneNode->GetRuntimeData().activeShadowLights)
+	for (const auto& light : sceneLights->lights)
 		collect(light);
 }
 
