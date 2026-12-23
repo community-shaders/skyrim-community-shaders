@@ -36,16 +36,29 @@ groupshared float3 g_scratchRadiance[8][8];
 	// MIP 0
 	const uint2 baseCoord = dispatchThreadID;
 	const uint2 pixCoord = baseCoord * 2;
-	const float2 uv = (pixCoord + .5) * RcpFrameDim;
+	const uint2 lastPixel = max(uint2(OUT_FRAME_DIM), 1u) - 1u;
+	float3 radiance0, radiance1, radiance2, radiance3;
+	// All lanes participate in the mip reduction, including those beyond the working image.
+	[branch] if (any(pixCoord >= lastPixel))
+	{
+		radiance0 = srcRadiance[min(pixCoord, lastPixel)];
+		radiance1 = srcRadiance[min(pixCoord + uint2(1, 0), lastPixel)];
+		radiance2 = srcRadiance[min(pixCoord + uint2(0, 1), lastPixel)];
+		radiance3 = srcRadiance[min(pixCoord + 1, lastPixel)];
+	}
+	else
+	{
+		const float2 uv = (pixCoord + .5) * RcpFrameDim;
 
-	float4 rad0 = srcRadiance.GatherRed(samplerPointClamp, uv * frameScale);
-	float4 rad1 = srcRadiance.GatherGreen(samplerPointClamp, uv * frameScale);
-	float4 rad2 = srcRadiance.GatherBlue(samplerPointClamp, uv * frameScale);
+		float4 rad0 = srcRadiance.GatherRed(samplerPointClamp, uv * frameScale);
+		float4 rad1 = srcRadiance.GatherGreen(samplerPointClamp, uv * frameScale);
+		float4 rad2 = srcRadiance.GatherBlue(samplerPointClamp, uv * frameScale);
 
-	float3 radiance0 = float3(rad0.w, rad1.w, rad2.w);
-	float3 radiance1 = float3(rad0.z, rad1.z, rad2.z);
-	float3 radiance2 = float3(rad0.x, rad1.x, rad2.x);
-	float3 radiance3 = float3(rad0.y, rad1.y, rad2.y);
+		radiance0 = float3(rad0.w, rad1.w, rad2.w);
+		radiance1 = float3(rad0.z, rad1.z, rad2.z);
+		radiance2 = float3(rad0.x, rad1.x, rad2.x);
+		radiance3 = float3(rad0.y, rad1.y, rad2.y);
+	}
 
 	outRadiance0[pixCoord + uint2(0, 0)] = radiance0;
 	outRadiance0[pixCoord + uint2(1, 0)] = radiance1;

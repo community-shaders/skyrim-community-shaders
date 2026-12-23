@@ -33,7 +33,7 @@ void readHistory(
 {
 	const float2 uv = (pixCoord + .5) * RCP_OUT_FRAME_DIM;
 	const float2 screen_pos = uv;
-	if (any(screen_pos < 0) || any(screen_pos > 1))
+	if (any(pixCoord < 0) || any(pixCoord >= int2(OUT_FRAME_DIM)))
 		return;
 
 	const half3 prev_geo = srcPrevGeo[pixCoord];
@@ -98,6 +98,8 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 }
 
 [numthreads(8, 8, 1)] void main(const uint2 pixCoord : SV_DispatchThreadID) {
+	if (any(pixCoord >= uint2(OUT_FRAME_DIM)))
+		return;
 	const float2 frameScale = FrameDim * RcpTexDim;
 
 	const float2 uv = (pixCoord + .5) * RCP_OUT_FRAME_DIM;
@@ -124,6 +126,8 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 	if (curr_depth < FP_Z) {
 		outRadianceDisocc[pixCoord] = half3(0, 0, 0);
 		outAccumFrames[pixCoord] = 1.0 / 255.0;
+		outRemappedAo[pixCoord] = 0;
+		outRemappedPrevGISpecular[pixCoord] = 0;
 		outRemappedIlY[pixCoord] = half4(0, 0, 0, 0);
 		outRemappedIlCoCg[pixCoord] = half2(0, 0);
 		return;

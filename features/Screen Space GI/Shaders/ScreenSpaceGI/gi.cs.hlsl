@@ -181,10 +181,10 @@ void CalculateGI(
 				float2 sampleOffset = s * omega;
 
 				float2 samplePxCoord = dtid + .5 + sampleOffset * sideSign;
+				// Reduced resolutions round down, so the last fractional pixel has no data.
+				[branch] if (any(samplePxCoord < 0) || any(samplePxCoord >= uint2(OUT_FRAME_DIM))) continue;
 				float2 sampleUV = samplePxCoord * RCP_OUT_FRAME_DIM;
-
 				float2 sampleScreenPos = sampleUV;
-				[branch] if (any(sampleScreenPos > 1.0) || any(sampleScreenPos < 0.0)) continue;
 
 				// Mip level grows with pixel-space distance from the centre.
 				// logLenOmega is the per-slice log2 of |omega|. s > 0 since s += minS > 0.
@@ -301,7 +301,7 @@ void CalculateGI(
 	radianceY *= radianceScale;
 	radianceY = lerp(radianceY, 0, depthFade);
 
-	radianceCoCg = Color::RGBToYCoCg(radianceSum).gb * (radianceScale * GISaturation);
+	radianceCoCg = Color::RGBToYCoCg(radianceSum).gb * (radianceScale * GISaturation * (1.0 - depthFade));
 
 #	ifdef GI_SPECULAR
 	// Same estimator as visibilitySpecular; reflectance applies the BRDF.
@@ -320,6 +320,8 @@ void CalculateGI(
 }
 
 [numthreads(8, 8, 1)] void main(const uint2 dtid : SV_DispatchThreadID) {
+	if (any(dtid >= uint2(OUT_FRAME_DIM)))
+		return;
 	const float2 frameScale = FrameDim * RcpTexDim;
 
 	uint2 pxCoord = dtid;
@@ -362,18 +364,20 @@ void CalculateGI(
 		// so the marginal bounding effect doesn't justify the bandwidth.
 		[branch] if (lerpFactor >= 0.15)
 		{
-			float4 yL = srcPrevY[pxCoord + int2(-1, 0)];
-			float4 yR = srcPrevY[pxCoord + int2(1, 0)];
-			float4 yU = srcPrevY[pxCoord + int2(0, -1)];
-			float4 yD = srcPrevY[pxCoord + int2(0, 1)];
-			float2 cL = srcPrevCoCg[pxCoord + int2(-1, 0)];
-			float2 cR = srcPrevCoCg[pxCoord + int2(1, 0)];
-			float2 cU = srcPrevCoCg[pxCoord + int2(0, -1)];
-			float2 cD = srcPrevCoCg[pxCoord + int2(0, 1)];
-			float aL = srcPrevAo[pxCoord + int2(-1, 0)];
-			float aR = srcPrevAo[pxCoord + int2(1, 0)];
-			float aU = srcPrevAo[pxCoord + int2(0, -1)];
-			float aD = srcPrevAo[pxCoord + int2(0, 1)];
+			const uint2 extent = uint2(OUT_FRAME_DIM);
+			// Repeating the old centre would include the outlier in its own bounds.
+			float4 yL = pxCoord.x > 0 ? srcPrevY[pxCoord + int2(-1, 0)] : currY;
+			float4 yR = pxCoord.x + 1 < extent.x ? srcPrevY[pxCoord + int2(1, 0)] : currY;
+			float4 yU = pxCoord.y > 0 ? srcPrevY[pxCoord + int2(0, -1)] : currY;
+			float4 yD = pxCoord.y + 1 < extent.y ? srcPrevY[pxCoord + int2(0, 1)] : currY;
+			float2 cL = pxCoord.x > 0 ? srcPrevCoCg[pxCoord + int2(-1, 0)] : currCoCg;
+			float2 cR = pxCoord.x + 1 < extent.x ? srcPrevCoCg[pxCoord + int2(1, 0)] : currCoCg;
+			float2 cU = pxCoord.y > 0 ? srcPrevCoCg[pxCoord + int2(0, -1)] : currCoCg;
+			float2 cD = pxCoord.y + 1 < extent.y ? srcPrevCoCg[pxCoord + int2(0, 1)] : currCoCg;
+			float aL = pxCoord.x > 0 ? srcPrevAo[pxCoord + int2(-1, 0)] : currAo;
+			float aR = pxCoord.x + 1 < extent.x ? srcPrevAo[pxCoord + int2(1, 0)] : currAo;
+			float aU = pxCoord.y > 0 ? srcPrevAo[pxCoord + int2(0, -1)] : currAo;
+			float aD = pxCoord.y + 1 < extent.y ? srcPrevAo[pxCoord + int2(0, 1)] : currAo;
 
 			float nMinAo = min(min(min(aL, aR), min(aU, aD)), currAo);
 			float nMaxAo = max(max(max(aL, aR), max(aU, aD)), currAo);

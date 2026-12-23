@@ -699,7 +699,10 @@ void ScreenSpaceGI::CompileComputeShaders()
 
 bool ScreenSpaceGI::ShadersOK()
 {
-	return texNoise && prefilterDepthsCompute && prefilterRadianceCompute && prefilterNormalCompute && radianceDisoccCompute && giCompute && blurCompute && upsampleCompute;
+	return texNoise && prefilterDepthsCompute && prefilterNormalCompute && radianceDisoccCompute && giCompute &&
+	       (!settings.EnableGI || prefilterRadianceCompute) &&
+	       (!settings.EnableBlur || blurCompute) &&
+	       (settings.ResolutionMode == 0 || upsampleCompute);
 }
 
 void ScreenSpaceGI::UpdateSB()
@@ -729,25 +732,30 @@ void ScreenSpaceGI::UpdateSB()
 
 		data.NumSlices = settings.NumSlices;
 		data.NumSteps = settings.NumSteps;
-		data.MinScreenRadius = settings.MinScreenRadius * dynres.x;
+		// The shader measures offsets in working pixels at the selected resolution.
+		const auto workingWidth = static_cast<uint>(dynres.x) >> settings.ResolutionMode;
+		data.MinScreenRadius = settings.MinScreenRadius * static_cast<float>(workingWidth);
 
-		data.EffectRadius = std::max(settings.AORadius, settings.GIRadius);
-		data.AORadius = settings.AORadius / data.EffectRadius;
-		data.GIRadius = settings.GIRadius / data.EffectRadius;
+		const float aoRadius = std::clamp(settings.AORadius, 10.f, 1024.f);
+		const float giRadius = std::clamp(settings.GIRadius, 10.f, 1024.f);
+		data.EffectRadius = settings.EnableGI ? std::max(aoRadius, giRadius) : aoRadius;
+		data.AORadius = aoRadius / data.EffectRadius;
+		data.GIRadius = settings.EnableGI ? giRadius / data.EffectRadius : 0.f;
 		data.Thickness = settings.Thickness;
-		data.DepthFadeRange = settings.DepthFadeRange;
-		data.DepthFadeScaleConst = 1 / (settings.DepthFadeRange.y - settings.DepthFadeRange.x);
+		const auto [nearDepth, farDepth] = std::minmax(settings.DepthFadeRange.x, settings.DepthFadeRange.y);
+		data.DepthFadeRange = { nearDepth, farDepth };
+		data.DepthFadeScaleConst = 1.f / std::max(farDepth - nearDepth, 1.f);
 
 		data.GISaturation = settings.GISaturation;
 		data.GIDistanceCompensation = settings.GIDistanceCompensation;
-		data.GICompensationMaxDist = settings.AORadius;
+		data.GICompensationMaxDist = giRadius;
 
 		data.AOPower = settings.AOPower;
 		data.GIStrength = settings.GIStrength;
 
 		data.DepthDisocclusion = settings.DepthDisocclusion;
 		data.NormalDisocclusion = settings.NormalDisocclusion;
-		data.MaxAccumFrames = settings.MaxAccumFrames;
+		data.MaxAccumFrames = std::clamp(settings.MaxAccumFrames, 1u, 64u);
 		data.BlurRadius = settings.BlurRadius;
 		data.DistanceNormalisation = settings.DistanceNormalisation;
 	}
@@ -766,7 +774,11 @@ void ScreenSpaceGI::DrawSSGI()
 	if (BSImagespaceShaderISSAOBlurH)
 		BSImagespaceShaderISSAOBlurH->enableSAO = settings.EnableVanillaSSAO;
 
-	if (!(settings.Enabled && ShadersOK()) || globals::state->IsFlatWorldMapOpen()) {
+	const bool active = settings.Enabled && !globals::state->IsFlatWorldMapOpen();
+	if (active && recompileFlag)
+		ClearShaderCache();
+
+	if (!active || !ShadersOK()) {
 		queuedResetHistory = true;
 		FLOAT clr[4] = { 0.f, 0.f, 0.f, 0.f };
 		context->ClearUnorderedAccessViewFloat(texAoOutput->uav.get(), clr);
@@ -794,9 +806,6 @@ void ScreenSpaceGI::DrawSSGI()
 	}
 
 	//////////////////////////////////////////////////////
-
-	if (recompileFlag)
-		ClearShaderCache();
 
 	UpdateSB();
 
