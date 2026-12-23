@@ -264,10 +264,19 @@ ImGui frame draws them) and `presentshot` saves the overlay texture alone.
   - A plugin that draws in a Present hook asks the swap chain for its back buffer and makes its own render target view. In
     native, a foreign caller's `GetBuffer` gets the overlay target (`ForeignDraws::NativeBackBuffer`), so its view is one the
     side device can bind. Before, FLICK passed native's back buffer to DXVK and crashed in `CreateRenderTargetView`.
-  - Native runs menus' PostDisplay on the main thread (Scaleform's DisplayMenus) and the swap chain's Present chain on the render
-    thread; the engine runs both on one thread. FLICK draws ImGui from both, whichever comes first each frame, and crashed in
-    ImGui's error recovery when they overlapped (one Vulkan run in three). Both call sites take one lock when the code they call
-    is another plugin's (`ForeignDraws::SerializeForeignHook`), so such hooks take turns.
+  - The engine runs menus' PostDisplay, Renderer::End and the swap chain's Present on one thread, and plugins count on it: FLICK
+    draws ImGui from PostDisplay or Present, whichever comes first each frame. Native presents on the render thread, so it calls
+    plugins' Present hooks on the game thread instead, once at each routed update's end after the publish
+    (`RenderGraph/Native/PluginPresents.h`). Such a call shows nothing and returns the last real present's result. The render
+    thread's present goes past the hooks and waits for none of them. What a plugin sees there:
+    - It runs once a game update, not once a rendered or generated frame. A frame counter shows the update rate, and a hook that
+      sleeps slows the updates, not the presents.
+    - The sync interval and flags it passes on are not used. `ResizeBuffers` to another size is refused and logged.
+    - A frame another thread draws (menus that stop the world, loading screens, lockstep) presents through the hooks on that thread.
+    - `CS_NATIVE_PRESENT_HOOKS=0` calls the hooks in the render thread's present instead, where they take turns with PostDisplay
+      under one lock (`ForeignDraws::SerializeForeignHook`).
+    - Configs `compat-presenthook`, `compat-presenthook-sleep` and `compat-presenthook-off` check the thread, the count and the
+      present rate. The log's `plugins' Present hooks` line has the counts and times.
   - A plugin can render a scene of its own through the engine: Dragon's Eye Minimap submits a local map scene from
     HUDMenu::PreDisplay, on the game thread, while the render thread draws the world. The engine's functions for it hold CS's
     call sites of the main world pass, which act only on the thread that draws that pass (`State::inWorld`, one value per thread).
@@ -636,19 +645,14 @@ D3D12 `1220-043509-*-compat-flick-f111` and `*-f110`, PGLite and OAR on D3D12 `*
   thread of its own (`pageGpu async`); without one it runs them in its frame on the game's stack.
   - It binds its frames to the thread of the first frame after the world is ready and skips frames on every other thread
     ("frame on foreign thread ... skipping Ultralight work"), expecting End and Present on one thread as in the engine. In native
-    the first world frames run inline on the main thread (the load hold), later ones on the render thread, and other plugins'
-    End hooks at the game thread's update end. Its pages never step on the render thread and no view is drawn, on either backend.
-    Running its End hook on the render thread does not help, since the main thread's inline frame comes first.
+    the first world frames run inline on the main thread (the load hold), and its End and Present hooks run there afterwards too.
+    The runs in the table are from before its Present hook did; it ran on the render thread, and no view was drawn.
   - Native refused `ID3D11Device::CreateDeferredContext` and `CheckMultisampleQualityLevels` from other plugins. Both now go to
     the side device on native Vulkan, as other plugins' creates do (`TripwireDevice.cpp`), so Magelight records on its page thread
     with MSAA, as in guest. On D3D12, Magelight's frame faulted inside D3D11On12 with such lists ("could not draw and is off for
     this session"), so there `CreateDeferredContext` still fails.
   - Its state backup calls `OMGetRenderTargetsAndUnorderedAccessViews`, `SOGetTargets` and `GetPredication`. In native they answer
     the state of the plugin's own list; in guest the context handle does not answer them (zeroed outputs).
-  - Approach (B3): Magelight would move its frame owner to the thread that presents when that changes, or accept frames from End
-    and Present on two threads with its page thread; or draw through a CS overlay API ([cs-plugins-api.md](cs-plugins-api.md)).
-    In CS, a per-mod rule could hide its hooks from the inline frames so its first frame is the render thread's, but its Present
-    hook sits in the swap chain's vtable chain with no handle on its trampoline.
 
 ### .NET Script Framework (SE 1.5.97, 2026-12-07)
 

@@ -8,8 +8,8 @@
 # "Compat - Custom Markers" has a CustomMarkers.ini with [NavigationOverlay] LootBeamRequireLOS=0 and LootBeamOcclusion=0, so
 # no rock on the way hides the beam, and [Logging] LootBeamPerfLog=1: CustomMarkers.log then says why each beam is drawn or
 # not, and expect.log below needs one that was.
-# Magelight's launcher needs "demoViews" in its Magelight.json, which "Compat - MagelightUI" has. In native mode its page is still
-# not drawn: it skips frames on the render thread (docs/development/mod-compatibility.md).
+# Magelight's launcher needs "demoViews" in its Magelight.json, which "Compat - MagelightUI" has. In native mode its
+# page needs its Present hook on the game thread (CS_NATIVE_PRESENT_HOOKS, on by default).
 # SkyLine opens a window of its own while the game starts, which takes the focus: expect.focus_windows.
 # Custom Markers' inspect view is not covered: it reads its key with GetAsyncKeyState, which "dikey" does not reach.
 # Compose it with a native mode: native-vulkan+compat-overlaymods, native-d3d12+compat-overlaymods. Guest mode does not answer
