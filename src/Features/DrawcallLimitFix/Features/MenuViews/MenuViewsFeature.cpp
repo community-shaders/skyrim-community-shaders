@@ -5,15 +5,20 @@
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
 #include "EnginePorts/Engine.h"
 #include "EnginePorts/Scaleform/Scaleform.h"
+#include "EnginePorts/Tripwire/PluginGaps.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 
 #include "SceneRenderer/Api/Passes.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
 #include "SceneRenderer/Settings/Switches.h"
 
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/FrameAnchors.h"
 #include "Utils/NativeHooks.h"
 #include "Utils/Switches.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
+
+#include <intrin.h>
 
 #include <atomic>
 #include <string>
@@ -38,13 +43,24 @@ namespace DCLF::Features::MenuViews
 
 		/**
 		 * @brief LocalMapRenderer::Render (SE 16094, AE 16335): the local map's land, objects and fog of war. CS draws it from the scene
-		 * (Scenes::Native::RenderLocalMap), and the engine's function is not entered.
+		 * (Scenes::Native::RenderLocalMap), and the engine's function is not entered. Another plugin calls it from the game thread for a
+		 * minimap of its own. Only the render owner can draw it, so that call draws nothing.
 		 */
 		struct LocalMapRender
 		{
 			static void thunk(void* a_renderer)
 			{
+				const void* const caller = _ReturnAddress();
 				NativeHooks::Fired<LocalMapRender>();
+				if (!::FrameAnchors::IsRenderOwner()) {
+					RenderGraph::Engine::Tripwire::PluginGaps::Note(caller, "LocalMapRenderer", "Render", "off the thread that draws the frame, so no map is drawn");
+					// A plugin may also reach it through an engine function, and then the caller is the game's code.
+					static std::atomic_flag s_logged;
+					if (RenderGraph::Engine::Tripwire::IsGameCode(caller) && !s_logged.test_and_set())
+						logger::warn("[DCLF] local map: the game's own code asked for it off the thread that draws the frame ({}); nothing is drawn",
+							RenderGraph::Engine::Tripwire::DescribeCaller(caller));
+					return;
+				}
 				RenderGraph::Engine::Scaleform::NoteOtherUiWork("the local map's render");
 				Scenes::Native::RenderLocalMap(a_renderer);
 			}

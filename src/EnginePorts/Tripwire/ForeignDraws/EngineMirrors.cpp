@@ -5,6 +5,7 @@
 #include "EnginePorts/Tripwire/ForeignDraws/EngineMirrors.h"
 
 #include "EnginePorts/Tripwire/ForeignDraws/SideDevice.h"
+#include "EnginePorts/Tripwire/ForeignDraws/SideObjects.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/ExternalWork.h"
 #include "RenderGraph/RenderGraphRuntime.h"
@@ -193,6 +194,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 				// Kept as the view's own pointer (not a QueryInterface for IUnknown), so it casts back.
 				view.side.copy_from(static_cast<IUnknown*>(made.get()));
 				view.mirror = mirror;
+				// A plugin's getter returns this view, and may bind it again.
+				SideObjects::Adopt(a_side.device.get(), made.get());
+				SideObjects::Adopt(a_side.device.get(), mirror->texture->texture.get());
+				g_anyMade.store(true, std::memory_order_release);
 			}
 			a_used = mirror;
 			return static_cast<ViewT*>(view.side.get());
@@ -216,6 +221,8 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			if (SUCCEEDED(result) && a_out && *a_out) {
 				auto& view = cache.made[*a_out];
 				view.key.copy_from(static_cast<IUnknown*>(*a_out));
+				// The view's GetResource gives the plugin the mirror.
+				SideObjects::Adopt(a_side.device.get(), mirror->texture->texture.get());
 				view.mirror = std::move(mirror);
 				g_anyMade.store(true, std::memory_order_release);
 			}
@@ -263,8 +270,11 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			return nullptr;
 		auto& cache = GetCache();
 		std::lock_guard guard(cache.lock);
-		const auto found = cache.made.find(a_sideView);
-		return found != cache.made.end() ? found->second.mirror : nullptr;
+		if (const auto found = cache.made.find(a_sideView); found != cache.made.end())
+			return found->second.mirror;
+		// A view a getter returned, bound again.
+		const auto handed = std::ranges::find_if(cache.byHandle, [&](const auto& a_entry) { return a_entry.second.side.get() == a_sideView; });
+		return handed != cache.byHandle.end() ? handed->second.mirror : nullptr;
 	}
 
 	void Refresh(std::span<const MirrorPtr> a_mirrors)

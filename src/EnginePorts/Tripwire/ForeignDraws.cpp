@@ -6,6 +6,7 @@
 #include "RenderGraph/Native/Native.h"
 #include "EnginePorts/Tripwire/ForeignDraws/EngineMirrors.h"
 #include "EnginePorts/Tripwire/ForeignDraws/SideDevice.h"
+#include "EnginePorts/Tripwire/ForeignDraws/SideObjects.h"
 #include "EnginePorts/Tripwire/GuestDevice.h"
 #include "EnginePorts/Tripwire/TripwireHandles.h"
 #include "RenderGraph/FrameClock.h"
@@ -436,6 +437,9 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			Util::SetResourceName(texture.get(), "ForeignDraws::Overlay");
 			Util::SetResourceName(rtv.get(), "ForeignDraws::Overlay RTV");
 			Util::SetResourceName(srv.get(), "ForeignDraws::Overlay SRV");
+			// Plugins get the texture as the back buffer and the view as the bound target.
+			AdoptSideObject(texture.get());
+			AdoptSideObject(rtv.get());
 			a_overlay.texture = std::move(texture);
 			a_overlay.rtv = std::move(rtv);
 			a_overlay.srv = std::move(srv);
@@ -686,6 +690,8 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 
 	OuterCaller::~OuterCaller() { t_outerCaller = previous; }
 
+	const void* JudgedCaller(const void* a_caller) { return EffectiveCaller(a_caller); }
+
 	bool IsForeign(const void* a_caller)
 	{
 		a_caller = EffectiveCaller(a_caller);
@@ -697,18 +703,36 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		return t_outerCaller && !IsGameCode(t_outerCaller) && !IsOwnCode(t_outerCaller) && Enabled();
 	}
 
+	namespace
+	{
+		/** @brief The calling thread's record when a call from a_caller is another plugin's, else null. */
+		ThreadRecord* RecordFor(const void* a_caller)
+		{
+			a_caller = EffectiveCaller(a_caller);
+			if (IsGameCode(a_caller) || IsOwnCode(a_caller) || !Enabled())
+				return nullptr;
+			auto* record = Record();
+			if (record && record->firstCaller.empty()) {
+				record->firstCaller = DescribeCaller(a_caller);
+				logger::info("[ORG] foreign draws: thread {} records {} on the engine's context into a deferred context", ::GetCurrentThreadId(), record->firstCaller);
+			}
+			return record;
+		}
+	}
+
+	ID3D11DeviceContext* Reader(const void* a_caller, bool a_inGuest)
+	{
+		if (!a_inGuest && !NativeSide())
+			return nullptr;
+		auto* const record = RecordFor(a_caller);
+		return record ? record->context.get() : nullptr;
+	}
+
 	ID3D11DeviceContext* For(const void* a_caller, bool a_draws, bool a_dispatches)
 	{
-		a_caller = EffectiveCaller(a_caller);
-		if (IsGameCode(a_caller) || IsOwnCode(a_caller) || !Enabled())
-			return nullptr;
-		auto* record = Record();
+		auto* const record = RecordFor(a_caller);
 		if (!record)
 			return nullptr;
-		if (record->firstCaller.empty()) {
-			record->firstCaller = DescribeCaller(a_caller);
-			logger::info("[ORG] foreign draws: thread {} records {} on the engine's context into a deferred context", ::GetCurrentThreadId(), record->firstCaller);
-		}
 		record->touched = true;
 		// Guest mode runs compute with the draws at the present.
 		record->drew |= a_draws || (a_dispatches && !NativeSide());
@@ -743,38 +767,76 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		record->ranCompute = true;
 	}
 
+	namespace
+	{
+		/** @brief The targets a plugin binds, as its list takes them. */
+		struct ListTargets
+		{
+			std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> views{};
+			UINT count = 0;
+			ID3D11DepthStencilView* depth = nullptr;
+			winrt::com_ptr<ID3D11RenderTargetView> overlay;  // held until the bind holds it
+		};
+
+		void ResolveTargets(ListTargets& a_out, UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth)
+		{
+			a_out.count = (std::min)(a_count, static_cast<UINT>(a_out.views.size()));
+			D3D11_VIEWPORT viewport{};
+			for (UINT i = 0; i < a_out.count && a_views; ++i) {
+				// A handle stands for an engine target. A plugin's own view of the back buffer may be of an overlay a resize replaced.
+				if (a_views[i] && (IsHandle(a_views[i]) || IsOverlay(a_views[i]))) {
+					if (!a_out.overlay)
+						a_out.overlay = OverlayTarget(viewport);
+					a_out.views[i] = a_out.overlay.get();
+				} else {
+					a_out.views[i] = a_views[i];
+					NoteListWrite(a_views[i]);
+				}
+			}
+			ID3D11DepthStencilView* depth = a_depth;
+			if (a_depth && NativeSide()) {
+				EngineMirrors::MirrorPtr used = IsHandle(a_depth) ? nullptr : EngineMirrors::UsedBy(a_depth);
+				if (IsHandle(a_depth))
+					depth = Side() ? EngineMirrors::DepthStencil(*Side(), a_depth, used) : nullptr;
+				if (used && t_record)
+					EngineMirrors::AddUnique(t_record->mirrors, used);
+			} else if (a_depth && IsHandle(a_depth))
+				depth = nullptr;
+			a_out.depth = depth;
+		}
+
+		/** @brief After a bind of a_first as render target 0: the plugin's blend as that target needs it. */
+		void TargetBound(ID3D11DeviceContext* a_context, ID3D11RenderTargetView* a_first)
+		{
+			auto* const record = t_record.get();
+			if (!record)
+				return;
+			if (const bool onOverlay = IsOverlay(a_first); std::exchange(record->onOverlay, onOverlay) != onOverlay && record->blend)
+				ApplyBlend(a_context, *record);
+		}
+	}
+
 	void SetRenderTargets(ID3D11DeviceContext* a_context, UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth)
 	{
-		std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> views{};
-		const UINT count = (std::min)(a_count, static_cast<UINT>(views.size()));
-		D3D11_VIEWPORT viewport{};
-		winrt::com_ptr<ID3D11RenderTargetView> overlay;
-		for (UINT i = 0; i < count && a_views; ++i) {
-			// A handle stands for an engine target. A plugin's own view of the back buffer may be of an overlay a resize replaced.
-			if (a_views[i] && (IsHandle(a_views[i]) || IsOverlay(a_views[i]))) {
-				if (!overlay)
-					overlay = OverlayTarget(viewport);
-				views[i] = overlay.get();
-			} else {
-				views[i] = a_views[i];
-				NoteListWrite(a_views[i]);
-			}
-		}
-		ID3D11DepthStencilView* depth = a_depth;
-		if (a_depth && NativeSide()) {
-			EngineMirrors::MirrorPtr used = IsHandle(a_depth) ? nullptr : EngineMirrors::UsedBy(a_depth);
-			if (IsHandle(a_depth))
-				depth = Side() ? EngineMirrors::DepthStencil(*Side(), a_depth, used) : nullptr;
-			if (used && t_record)
-				EngineMirrors::AddUnique(t_record->mirrors, used);
-		} else if (a_depth && IsHandle(a_depth))
-			depth = nullptr;
-		a_context->OMSetRenderTargets(count, a_views ? views.data() : nullptr, depth);
-		auto* const record = t_record.get();
-		if (!record)
-			return;
-		if (const bool onOverlay = IsOverlay(views[0]); std::exchange(record->onOverlay, onOverlay) != onOverlay && record->blend)
-			ApplyBlend(a_context, *record);
+		ListTargets targets;
+		ResolveTargets(targets, a_count, a_views, a_depth);
+		a_context->OMSetRenderTargets(targets.count, a_views ? targets.views.data() : nullptr, targets.depth);
+		TargetBound(a_context, targets.views[0]);
+	}
+
+	void SetRenderTargetsAndViews(ID3D11DeviceContext* a_context, UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth,
+		UINT a_uavStart, UINT a_uavCount, ID3D11UnorderedAccessView* const* a_uavs, const UINT* a_initialCounts)
+	{
+		if (a_uavs && a_uavCount != D3D11_KEEP_UNORDERED_ACCESS_VIEWS)
+			for (UINT i = 0; i < a_uavCount && i < D3D11_1_UAV_SLOT_COUNT; ++i)
+				NoteListWrite(a_uavs[i]);
+		if (a_count == D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL)
+			return a_context->OMSetRenderTargetsAndUnorderedAccessViews(a_count, nullptr, nullptr, a_uavStart, a_uavCount, a_uavs, a_initialCounts);
+		ListTargets targets;
+		ResolveTargets(targets, a_count, a_views, a_depth);
+		a_context->OMSetRenderTargetsAndUnorderedAccessViews(targets.count, a_views ? targets.views.data() : nullptr, targets.depth, a_uavStart, a_uavCount, a_uavs,
+			a_initialCounts);
+		TargetBound(a_context, targets.views[0]);
 	}
 
 	void SetBlendState(ID3D11DeviceContext* a_context, ID3D11BlendState* a_state, const FLOAT a_factor[4], UINT a_sampleMask)
@@ -789,6 +851,29 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			record->blendFactor.fill(1.0f);
 		record->sampleMask = a_sampleMask;
 		ApplyBlend(a_context, *record);
+	}
+
+	void GetBlendState(ID3D11BlendState** a_state, FLOAT a_factor[4], UINT* a_sampleMask)
+	{
+		const auto* const record = t_record.get();
+		if (a_state) {
+			*a_state = nullptr;
+			if (record && record->blend)
+				record->blend.copy_to(a_state);
+		}
+		if (a_factor)
+			for (int i = 0; i < 4; ++i)
+				a_factor[i] = record ? record->blendFactor[i] : 1.0f;
+		if (a_sampleMask)
+			*a_sampleMask = record ? record->sampleMask : 0xffffffffu;
+	}
+
+	void NoteStateReset()
+	{
+		if (auto* const record = t_record.get()) {
+			ResetBlend(*record);
+			record->onOverlay = false;
+		}
 	}
 
 	void ClearState(ID3D11DeviceContext* a_context)
@@ -1358,6 +1443,75 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			logger::info("[ORG] foreign draws: {} asked for the back buffer and gets the overlay target", DescribeCaller(a_caller));
 		});
 		return texture ? texture->QueryInterface(a_riid, a_out) : E_FAIL;
+	}
+
+	void AdoptSideObject(ID3D11DeviceChild* a_object)
+	{
+		if (NativeSide())
+			SideObjects::Adopt(SideDeviceOrNull(), a_object);
+	}
+
+	namespace
+	{
+		/** @brief ID3D10Multithread on the engine's context or device handle, for plugins (QueryMultithread). */
+		class PluginMultithread final : public ID3D10Multithread
+		{
+		public:
+			PluginMultithread(IUnknown* a_handle, winrt::com_ptr<ID3D10Multithread> a_side) :
+				side(std::move(a_side))
+			{
+				handle.copy_from(a_handle);
+			}
+
+			// It is one more interface of the handle, so the handle answers for every other one.
+			HRESULT STDMETHODCALLTYPE QueryInterface(REFIID a_riid, void** a_out) override
+			{
+				if (!a_out)
+					return E_POINTER;
+				if (a_riid != __uuidof(ID3D10Multithread))
+					return handle->QueryInterface(a_riid, a_out);
+				AddRef();
+				*a_out = static_cast<ID3D10Multithread*>(this);
+				return S_OK;
+			}
+			ULONG STDMETHODCALLTYPE AddRef() override { return ++references; }
+			ULONG STDMETHODCALLTYPE Release() override
+			{
+				const ULONG left = --references;
+				if (left == 0)
+					delete this;
+				return left;
+			}
+			void STDMETHODCALLTYPE Enter() override { side->Enter(); }
+			void STDMETHODCALLTYPE Leave() override { side->Leave(); }
+			BOOL STDMETHODCALLTYPE SetMultithreadProtected(BOOL a_protect) override { return Asked().exchange(a_protect ? TRUE : FALSE); }
+			BOOL STDMETHODCALLTYPE GetMultithreadProtected() override { return Asked().load(); }
+
+		private:
+			/** @brief What plugins asked for last. The game's own device starts unprotected. */
+			static std::atomic<BOOL>& Asked()
+			{
+				static std::atomic<BOOL> s_asked{ FALSE };
+				return s_asked;
+			}
+
+			std::atomic<ULONG> references{ 1 };
+			winrt::com_ptr<IUnknown> handle{ nullptr };
+			winrt::com_ptr<ID3D10Multithread> side;
+		};
+	}
+
+	HRESULT QueryMultithread(IUnknown* a_handle, void** a_out)
+	{
+		if (!a_out)
+			return E_POINTER;
+		*a_out = nullptr;
+		auto* const immediate = SideImmediateOrNull();
+		winrt::com_ptr<ID3D10Multithread> side;
+		if (!immediate || FAILED(immediate->QueryInterface(IID_PPV_ARGS(side.put()))))
+			return E_NOINTERFACE;
+		*a_out = static_cast<ID3D10Multithread*>(new PluginMultithread(a_handle, std::move(side)));
+		return S_OK;
 	}
 
 	std::unique_lock<std::recursive_mutex> SerializeForeignHook(const void* a_target)

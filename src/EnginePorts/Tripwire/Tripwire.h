@@ -264,7 +264,7 @@ namespace RenderGraph::Engine::Tripwire
 		void Run();
 	}
 
-	/** @brief Logs every call site with its count when CS_ORG_TRIPWIRE_LOG=1. */
+	/** @brief Logs what other plugins' calls did not get (PluginGaps.h), and every call site with its count when CS_ORG_TRIPWIRE_LOG=1. */
 	void Report(std::string_view a_reason);
 
 	/** @brief Stops the periodic report's thread and logs the exit report. */
@@ -284,6 +284,9 @@ namespace RenderGraph::Engine::Tripwire
 
 	/** @brief The file name of the DLL that made or patched an object that is not CS's handle, or empty when it cannot be told. */
 	std::string ReplacingModule(const void* a_object);
+
+	/** @brief The file name of the module a_address lies in, for logs. */
+	std::string ModuleNameAt(const void* a_address);
 
 	/** @brief Whether a_address lies in CS's own image. */
 	bool IsOwnCode(const void* a_address);

@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+#include "EnginePorts/Tripwire/PluginGaps.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
 
 /**
@@ -24,7 +25,8 @@
  * nothing. A call from code outside CS and the game goes to a DXVK deferred context of the calling thread instead, with handle
  * arguments unwrapped, and stays out of the engine's binds. Each list starts with CS's overlay target bound, and a handle render
  * target (the engine's) is replaced by it, so a plugin that draws on whatever is bound draws on the overlay. The render targets and
- * viewports a plugin asks for are its list's too: the engine may have none bound, or a smaller viewport. Plugins that take the
+ * viewports a plugin asks for are its list's too: the engine may have none bound, or a smaller viewport. In native mode so is all
+ * other state it asks for (Reader), so a plugin that saves the state, draws and restores it gets back what it had. Plugins that take the
  * device and context in a hook on device creation get the handles too: guest mode wraps them inside device creation (Hooks.cpp).
  *
  * A thread's list ends at its frame boundary: its present (the render thread, a loading screen's thread) or the game update's end
@@ -39,11 +41,12 @@
  * Native mode has no D3D11 device of its own, so other plugins get a side device on native's own device and graphics queue
  * (ForeignDraws/SideDevice.h): DXVK on Vulkan, D3D11On12 on D3D12. Their creates on the engine's device go to it, their
  * context calls go to deferred contexts as in guest mode, and their copies, updates, maps and queries go to its immediate context.
- * The two devices share no D3D11 objects: an engine texture a plugin binds as a shader resource or depth, or makes a view of, is
- * read through its mirror instead (ForeignDraws/EngineMirrors.h), a copy native makes at the present that runs the list. Other
- * engine handles are null there, and a copy or update that names one is dropped. At native's present the lists run into the
- * overlay target, which is copied into one of three ring textures with straight alpha. Ring textures stay in
- * the state both devices use them in (GENERAL on Vulkan, common on D3D12), so native reads them as they are. CS's ImGui frame
+ * A plugin sees one device all the same: every handle and every object it made answers GetDevice with the engine's device handle
+ * (ForeignDraws/SideObjects.h). The two devices share no D3D11 objects: an engine texture a plugin binds as a shader resource
+ * or depth, or makes a view of, is read through its mirror instead (ForeignDraws/EngineMirrors.h), a copy native makes at the
+ * present that runs the list. Other engine handles are null there, and a copy or update that names one is dropped (PluginGaps.h
+ * logs which). At native's present the lists run into the overlay target, which is copied into one of three ring textures with
+ * straight alpha. Ring textures stay in the state both devices use them in (GENERAL on Vulkan, common on D3D12), so native reads them as they are. CS's ImGui frame
  * draws the newest finished texture full-screen on its background draw list, so plugins' overlays show a frame or two late. A
  * ring texture is reused only after the GPU finished the frames that read it.
  *
@@ -84,11 +87,20 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	 */
 	bool OuterIsForeign();
 
+	/** @brief The caller to judge a call from a_caller by: the one an OuterCaller names when a_caller is CS's code, else a_caller. */
+	const void* JudgedCaller(const void* a_caller);
+
 	/**
 	 * @brief The deferred context a context call made from a_caller goes to, or null when the call is the engine's or CS's, outside
 	 * guest mode, or with the switch off. a_draws marks a draw or dispatch, which makes the thread's list worth running. Any thread.
 	 */
 	ID3D11DeviceContext* For(const void* a_caller, bool a_draws, bool a_dispatches = false);
+
+	/**
+	 * @brief The deferred context whose binds answer a getter called from a_caller, or null when the engine's binds do. Reading leaves
+	 * the thread's list as it is. Guest mode answers only the getters that pass a_inGuest. Any thread.
+	 */
+	ID3D11DeviceContext* Reader(const void* a_caller, bool a_inGuest = false);
 
 	/**
 	* @brief Native mode, the calling thread, before another plugin's call on the side device's immediate context (a copy, update, map
@@ -106,10 +118,23 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	void SetRenderTargets(ID3D11DeviceContext* a_context, UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth);
 
 	/**
+	 * @brief Native mode, a foreign OMSetRenderTargetsAndUnorderedAccessViews on a_context: SetRenderTargets' rules for the targets
+	 * and depth, which stay as they are when a_count keeps them. The UAVs are unwrapped already.
+	 */
+	void SetRenderTargetsAndViews(ID3D11DeviceContext* a_context, UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth,
+		UINT a_uavStart, UINT a_uavCount, ID3D11UnorderedAccessView* const* a_uavs, const UINT* a_initialCounts);
+
+	/**
 	 * @brief A foreign OMSetBlendState on a_context. While the overlay is the target, a blend that layers colour but leaves the
 	 * target's alpha alone also writes its coverage, since the overlay is laid over the frame by its alpha.
 	 */
 	void SetBlendState(ID3D11DeviceContext* a_context, ID3D11BlendState* a_state, const FLOAT a_factor[4], UINT a_sampleMask);
+
+	/** @brief A foreign OMGetBlendState: the state the calling thread's plugin bound, not the one SetBlendState put in its place. */
+	void GetBlendState(ID3D11BlendState** a_state, FLOAT a_factor[4], UINT* a_sampleMask);
+
+	/** @brief After a foreign ExecuteCommandList that did not restore the state: the thread's list has D3D11's default state bound. */
+	void NoteStateReset();
 
 	/** @brief A foreign ClearState on a_context: cleared, then the overlay target bound again. */
 	void ClearState(ID3D11DeviceContext* a_context);
@@ -230,6 +255,28 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	 */
 	std::unique_lock<std::recursive_mutex> SerializeForeignHook(const void* a_target);
 
+	/**
+	 * @brief Native mode: an object the side device made for a plugin, or that a plugin's getter may return, answers GetDevice with
+	 * the engine's device from then on (SideObjects.h). Any thread.
+	 */
+	void AdoptSideObject(ID3D11DeviceChild* a_object);
+
+	/** @brief AdoptSideObject for what a plugin's create returned. */
+	template <class T>
+	HRESULT Adopted(HRESULT a_result, T** a_out)
+	{
+		if (SUCCEEDED(a_result) && a_out && *a_out)
+			AdoptSideObject(*a_out);
+		return a_result;
+	}
+
+	/**
+	 * @brief The ID3D10Multithread (also ID3D11Multithread) of the engine's context or device a_handle, for a plugin in native mode.
+	 * It locks the side device's immediate context, where the plugin's work ends up. The present uses that context too, so a plugin
+	 * that turns the protection off changes only what it reads back.
+	 */
+	HRESULT QueryMultithread(IUnknown* a_handle, void** a_out);
+
 	/** @brief Whether any of a_objects is one of the engine's handles, which the side device cannot use. */
 	bool AnyHandle(std::initializer_list<const void*> a_objects);
 
@@ -292,11 +339,16 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	/** @brief Registers the main thread's boundary at the game update's end. At load (PostPostLoad). */
 	void Install();
 
-	/** @brief Whether a context method forwards to the deferred context. Getters answer the engine's binds instead. */
+	/** @brief Whether a context method asks for bound state. In native mode a plugin gets its own list's (Reader). */
+	constexpr bool Reads(std::string_view a_name)
+	{
+		return a_name == "GetPredication" || (a_name.size() > 2 && a_name.substr(2).starts_with("Get"));
+	}
+
+	/** @brief Whether a context method forwards to the deferred context. Getters do not: Reads tells those of bound state. */
 	constexpr bool Forwards(std::string_view a_name)
 	{
-		const bool getter = a_name.starts_with("Get") || (a_name.size() > 2 && a_name.substr(2).starts_with("Get"));
-		return !getter && a_name.find("PrivateData") == std::string_view::npos && a_name != "FinishCommandList";
+		return !a_name.starts_with("Get") && !Reads(a_name) && a_name.find("PrivateData") == std::string_view::npos && a_name != "FinishCommandList";
 	}
 
 	/** @brief Whether a context method draws: a list with one is run at the present, into the overlay. */
@@ -339,42 +391,61 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 		return plain;
 	}
 
-	/** @brief One array argument unwrapped into local storage, for the binds that take arrays of interfaces. */
+	/**
+	 * @brief One foreign bind's arguments, unwrapped: an array goes into local storage. An engine object that becomes null is noted
+	 * for the plugin (PluginGaps).
+	 */
 	struct Unwrapper
 	{
+		const void* caller = nullptr;
+		const char* method = "";
 		std::array<void*, 128> items{};
+
+		template <class T>
+		T* Noted(T* a_given, T* a_taken) const
+		{
+			if (a_given && !a_taken)
+				PluginGaps::Note(caller, "ID3D11DeviceContext", method, "an engine object that the plugin's device cannot use, so it is bound as null");
+			return a_taken;
+		}
+
+		template <class T>
+		T* Plain(T* a_object) const
+		{
+			return Noted(a_object, ForeignDraws::Plain(a_object));
+		}
+
+		/** @brief Shader resource views go through ShaderResource: native mode reads an engine texture through its mirror. */
+		ID3D11ShaderResourceView* Plain(ID3D11ShaderResourceView* a_view) const { return Noted(a_view, ShaderResource(a_view)); }
+
+		template <class T>
+		T* Essential(T* a_object) const
+		{
+			return Noted(a_object, ForeignDraws::Essential(a_object));
+		}
 
 		template <class T>
 		T* const* Array(T* const* a_items, UINT a_count)
 		{
-			if (!a_items)
-				return nullptr;
-			const UINT count = (std::min)(a_count, static_cast<UINT>(items.size()));
-			for (UINT i = 0; i < count; ++i)
-				items[i] = Plain(a_items[i]);
-			return reinterpret_cast<T* const*>(items.data());
-		}
-
-		/** @brief Shader resource views go through ShaderResource: native mode reads an engine texture through its mirror. */
-		ID3D11ShaderResourceView* const* Array(ID3D11ShaderResourceView* const* a_items, UINT a_count)
-		{
-			if (!a_items)
-				return nullptr;
-			const UINT count = (std::min)(a_count, static_cast<UINT>(items.size()));
-			for (UINT i = 0; i < count; ++i)
-				items[i] = ShaderResource(a_items[i]);
-			return reinterpret_cast<ID3D11ShaderResourceView* const*>(items.data());
+			return Fill(a_items, a_count, [this](T* a_item) { return Plain(a_item); });
 		}
 
 		/** @brief Array with Essential's check, for vertex buffers. */
 		template <class T>
 		T* const* Essentials(T* const* a_items, UINT a_count)
 		{
+			return Fill(a_items, a_count, [this](T* a_item) { return Essential(a_item); });
+		}
+
+	private:
+		template <class T, class F>
+		T* const* Fill(T* const* a_items, UINT a_count, F&& a_take)
+		{
 			if (!a_items)
 				return nullptr;
 			const UINT count = (std::min)(a_count, static_cast<UINT>(items.size()));
 			for (UINT i = 0; i < count; ++i)
-				items[i] = Essential(a_items[i]);
+				items[i] = a_take(a_items[i]);
 			return reinterpret_cast<T* const*>(items.data());
 		}
 	};
