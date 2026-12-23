@@ -1362,7 +1362,7 @@ namespace DCLF
 		if (RenderGraph::UndeclaredAccess::On())
 			RenderGraph::UndeclaredAccess::NoteView(a_view, SourceName(a_sourceTag), a_where);
 		// ResolveBinding's holders keep the full window and do not follow a swap. They ask again until it exists.
-		if (a_pinFull && !TextureStreaming::PinFull(a_view))
+		if (a_pinFull && !TextureStreaming::PinFull(a_view, a_where.file_name()))
 			return Util::Resolved<Binding>::Pending(Util::Wake::WindowInstalled, "it is still loading at full size");
 		using Result = Util::Resolved<Binding>;
 		// An answer the registry has. False for a view it does not know.

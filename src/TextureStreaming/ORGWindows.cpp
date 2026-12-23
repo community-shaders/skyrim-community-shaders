@@ -163,6 +163,8 @@ namespace TextureStreaming::ORG
 		D3D11_TEXTURE2D_DESC desc{};
 		std::string path;
 		Shell shell;
+		// When its shell stopped showing it (steady clock, ms), or 0.
+		mutable std::atomic<std::int64_t> hiddenAtMs{ 0 };
 
 		/** @brief The mover's worker. See IReversion: a copy of this window in new memory, shown at the commit if the shell still shows this one. */
 		std::unique_ptr<org::relocation::Relocation> PrepareReversion(org::relocation::IgnoreReason& a_why) override;
@@ -422,6 +424,54 @@ namespace TextureStreaming::ORG
 	std::uint32_t IndexOf(const Window& a_window)
 	{
 		return a_window.index;
+	}
+
+	namespace
+	{
+		std::int64_t NowMs()
+		{
+			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		}
+	}
+
+	void NoteHidden(const Window& a_window)
+	{
+		a_window.hiddenAtMs.store(NowMs(), std::memory_order_relaxed);
+	}
+
+	std::vector<LiveWindow> LiveWindows()
+	{
+		std::vector<std::shared_ptr<Window>> held;
+		{
+			auto& state = S();
+			std::scoped_lock lock(state.mutex);
+			held.reserve(state.live.size());
+			for (const auto& window : state.live)
+				if (auto live = window.lock())
+					held.push_back(std::move(live));
+		}
+		// Out of the lock: shows takes the texture's, and a window this list held last takes the state's as it goes.
+		const auto now = NowMs();
+		std::vector<LiveWindow> out;
+		out.reserve(held.size());
+		for (const auto& window : held) {
+			const auto hidden = window->hiddenAtMs.load(std::memory_order_relaxed);
+			out.push_back({ window->path, window->image ? window->image->Size() : 0, window->shell.shows && window->shell.shows(*window),
+				hidden ? static_cast<double>(now - hidden) / 1000.0 : -1.0, window.use_count() - 1 });
+		}
+		return out;
+	}
+
+	Waiting WaitingForRelease()
+	{
+		auto& state = S();
+		std::scoped_lock lock(state.mutex);
+		Waiting waiting;
+		for (const auto& parts : state.retired) {
+			++waiting.count;
+			waiting.bytes += parts.image ? parts.image->Size() : 0;
+		}
+		return waiting;
 	}
 
 	std::shared_ptr<PendingWindow> Queue(Upload a_upload)

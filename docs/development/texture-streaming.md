@@ -207,6 +207,21 @@ the cost of overflow. Loading a base window costs about a millisecond from a war
 -   **Native textures use the path too,** not only DCLF's objects. Without it, a native draw of a shared file would need a
     second full allocation or a "materialize" state.
 
+## The memory report
+
+The log says where file textures' memory is, in lines marked `[TextureReport]`: when use first passes the target, when it reaches a new
+high by 1 GiB, and once a change of place has settled. It reads in this order:
+
+-   **Streamed:** what the windows take, and why each has its size. `pinned to full size` is memory the budget cannot take back, and the next line
+    names the code that pinned it.
+-   **Windows alive:** a window no texture shows should go within a few frames. `LEFT BEHIND` counts those that did not: a leak, with their holders.
+-   **Loaded whole:** what the engine loaded itself, by the reason streaming did not take it. Further copies of a file, and holder counts that
+    differ from most, point at textures the engine let go of and something still holds.
+-   **UNEXPLAINED:** what the allocator holds of windows, and of textures loaded whole, beyond the lists above. Large only while many are
+    being released; if it stays, their memory is let go but never freed. A few MiB either way is rounding.
+
+A leak shows as one figure that grows from report to report while the place stays the same.
+
 ## Switches and commands
 
 | Name | Purpose |

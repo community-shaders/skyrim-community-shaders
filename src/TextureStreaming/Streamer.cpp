@@ -10,6 +10,7 @@
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "RenderGraph/Native/Native.h"
 #include "TextureStreaming/ORGWindows.h"
+#include "TextureStreaming/Report.h"
 #include "Utils/Logging.h"
 #include "Utils/Switches.h"
 #include "Vram/Debug.h"
@@ -179,6 +180,7 @@ namespace TextureStreaming
 			std::atomic<std::uint32_t> failures{ 0 };  // loads failed in a row; a window that is shown ends the row
 			bool GaveUp() const { return failures.load(std::memory_order_relaxed) >= kMaxLoadTries; }
 			std::atomic<bool> baseRequested{ false };
+			std::atomic<const char*> pinnedBy{ "" };  // set before pinned
 			std::atomic<bool> pinned{ false };  // set under stateMutex, so an install sees it or has ended before
 			// When PinFull last asked for the full window (steady clock, ms): it asks again while the window is not there (a later revision
 			// of the controller's may have replaced the request).
@@ -500,6 +502,8 @@ namespace TextureStreaming
 				a_texture.residentBytes = a_bytes;
 				// A replaced graph window goes once its imports let go of it too, and then after D3D11's last use of it.
 				replaced = std::exchange(a_texture.graphWindow, std::move(a_owner));
+				if (replaced)
+					ORG::NoteHidden(*replaced);
 				resident = a_texture.residentTop.exchange(a_top, std::memory_order_acq_rel);
 				hadFailed = a_texture.failures.exchange(0, std::memory_order_acq_rel) != 0;
 				NoteStep(a_texture, BuildStep::Shown, a_top);
@@ -534,6 +538,8 @@ namespace TextureStreaming
 				shell = a_texture.shell;
 				Dxvk().setWindow(a_texture.shell, ORG::ViewOf(*a_to));
 				replaced = std::exchange(a_texture.graphWindow, a_to);
+				if (replaced)
+					ORG::NoteHidden(*replaced);
 			}
 			std::function<void(const ID3D11ShaderResourceView*)> listener;
 			{
@@ -657,6 +663,8 @@ namespace TextureStreaming
 				g_residentBytes.fetch_sub(texture->residentBytes, std::memory_order_relaxed);
 				texture->residentBytes = 0;
 				graphWindow = std::move(texture->graphWindow);
+				if (graphWindow)
+					ORG::NoteHidden(*graphWindow);
 			}
 			if (texture->residentTop.load(std::memory_order_acquire) != Policy::kNoWindow)
 				g_withWindow.fetch_sub(1, std::memory_order_relaxed);
@@ -745,18 +753,25 @@ namespace TextureStreaming
 		}
 
 		// Reads the file's header into a description. Anything but a plain block-compressed 2D texture with mips stays the engine's.
-		bool Describe(const std::byte* a_file, std::uint32_t a_bytes, D3D11_TEXTURE2D_DESC& a_desc, std::uint32_t& a_headerBytes)
+		// Returns why it does, or null when it can stream.
+		const char* WhyNotStreamable(const std::byte* a_file, std::uint32_t a_bytes, D3D11_TEXTURE2D_DESC& a_desc, std::uint32_t& a_headerBytes)
 		{
 			DirectX::TexMetadata meta{};
 			if (a_bytes < kHeaderBytes || FAILED(DirectX::GetMetadataFromDDSMemory(a_file, a_bytes, DirectX::DDS_FLAGS_NONE, meta)))
-				return false;
-			if (meta.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || meta.arraySize != 1 || meta.IsCubemap() || meta.mipLevels < 2 || !BlockCompressed(meta.format))
-				return false;
-			if (meta.width > kMaxDimension || meta.height > kMaxDimension || std::max(meta.width, meta.height) <= BaseSize())
-				return false;
+				return "not a DDS file DirectXTex reads";
+			if (meta.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || meta.arraySize != 1 || meta.IsCubemap())
+				return "a cube, array or 3D texture";
+			if (!BlockCompressed(meta.format))
+				return "not block-compressed";
+			if (std::max(meta.width, meta.height) <= BaseSize())
+				return "no larger than the smallest size";
+			if (meta.mipLevels < 2)
+				return "no mips";
+			if (meta.width > kMaxDimension || meta.height > kMaxDimension)
+				return "too large";
 			const auto* words = reinterpret_cast<const std::uint32_t*>(a_file);
 			if (words[0] != kDdsMagic)
-				return false;
+				return "no DDS header";
 			a_headerBytes = words[21] == kDx10FourCC ? kDx10HeaderBytes : kHeaderBytes;
 			a_desc = {};
 			a_desc.Width = static_cast<UINT>(meta.width);
@@ -767,26 +782,31 @@ namespace TextureStreaming
 			a_desc.SampleDesc.Count = 1;
 			a_desc.Usage = D3D11_USAGE_DEFAULT;
 			a_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			return true;
+			return nullptr;
 		}
 
-		// The block the engine's loader allocates (BSGraphics::Texture), holding the shell. Null: the engine's load goes ahead.
-		RE::BSGraphics::Texture* MakeShell(ID3D11Device* a_device, RE::NiBinaryStream* a_stream, void* a_header)
+		// The block the engine's loader allocates (BSGraphics::Texture), holding the shell. Null: the engine's load goes ahead, for a_left.
+		RE::BSGraphics::Texture* MakeShell(ID3D11Device* a_device, RE::NiBinaryStream* a_stream, void* a_header, const char*& a_left)
 		{
 			// Only for a file that should have streamed. Most that stay the engine's are of a kind never streamed.
-			const auto refuse = [](std::string_view a_why, const std::string& a_path) -> RE::BSGraphics::Texture* {
+			const auto refuse = [&](const char* a_why, const std::string& a_path) -> RE::BSGraphics::Texture* {
+				a_left = a_why;
 				static Util::ReasonLog s_refused("[TextureStreaming] a texture is left to the engine's loader", spdlog::level::warn);
 				s_refused.Report(std::format("{}: {}", a_path, a_why));
 				return nullptr;
 			};
 			auto path = OpenablePath(StreamName(a_stream));
-			if (path.empty() || DeniedPath(path))
+			if (path.empty() || DeniedPath(path)) {
+				a_left = path.empty() ? "its stream has no file name" : "a folder that is never streamed";
 				return nullptr;
+			}
 			std::array<std::byte, kDx10HeaderBytes> file{};
 			RE::NiBinaryStream::BufferInfo info{};
 			a_stream->get_info(info);
-			if (info.totalSize < file.size())
+			if (info.totalSize < file.size()) {
+				a_left = "smaller than a DDS header";
 				return nullptr;
+			}
 			// The header comes from a stream of its own. The engine's load needs its stream untouched: it reads the whole file, and a rewind of
 			// a stream already read did not give that back, so whatever was left to the engine failed to load.
 			RE::BSResourceNiBinaryStream header(path.c_str());
@@ -794,8 +814,10 @@ namespace TextureStreaming
 				return refuse("its header could not be read", path);
 
 			auto entry = std::make_shared<Texture>();
-			if (!Describe(file.data(), static_cast<std::uint32_t>(file.size()), entry->desc, entry->headerBytes))
+			if (const char* why = WhyNotStreamable(file.data(), static_cast<std::uint32_t>(file.size()), entry->desc, entry->headerBytes)) {
+				a_left = why;
 				return nullptr;
+			}
 			const auto bytes = BytesFrom(entry->desc, 0);
 			if (!bytes || info.totalSize < entry->headerBytes + bytes)
 				return refuse("its file is shorter than its header says", path);
@@ -865,6 +887,8 @@ namespace TextureStreaming
 			const void* world = nullptr;     // an identity: the worldspace last seen
 			std::uint32_t worldChangeTicks = 0;
 			bool measured = false;
+			std::uint64_t reportedBytes = 0;  // the highest use a report was written for
+			bool reportedOver = false;        // use has been over the target since the last report of it
 		};
 
 		/** @brief What the controller reads of the device's memory: the driver's figures, and what CS's allocators hold. */
@@ -1111,13 +1135,65 @@ namespace TextureStreaming
 			}
 		}
 
+		// Why the texture's window has the size it has. The tick's thread, after the tick chose what each wants.
+		const char* CauseOf(const Texture& a_texture)
+		{
+			const auto resident = a_texture.residentTop.load(std::memory_order_acquire);
+			if (resident == Policy::kNoWindow)
+				return a_texture.GaveUp() ? "nothing loaded, given up" : a_texture.baseRequested.load(std::memory_order_relaxed) ? "nothing loaded yet" :
+				                                                                                                                   "never asked for";
+			if (a_texture.pinned.load(std::memory_order_relaxed))
+				return "pinned to full size";
+			if (resident >= a_texture.baseTop)
+				return "at the smallest size";
+			if (a_texture.wantedTop > resident)
+				return "larger than wanted";
+			if (a_texture.nativeTicks >= Policy::kNativeTicks)
+				return "drawn by the engine";
+			return std::isfinite(a_texture.visibleFootprint) ? "wanted on screen" : "wanted by distance";
+		}
+
+		// Writes the report when it tells something new: after a change of place has settled, when use first passes the target, and each time
+		// use reaches a new high by this much, so that a slow leak shows as a row of reports with one figure growing.
+		void ReportMemory(Controller& a_controller, const std::vector<std::shared_ptr<Texture>>& a_textures, bool a_settled)
+		{
+			constexpr std::uint64_t kNewHigh = 1ull << 30;
+			const auto used = g_usedBytes.load(std::memory_order_relaxed);
+			const auto target = g_targetBytes.load(std::memory_order_relaxed);
+			const bool over = target && used > target;
+			const char* why = nullptr;
+			if (over && !a_controller.reportedOver)
+				why = "use passed the target";
+			else if (used >= a_controller.reportedBytes + kNewHigh)
+				why = "use reached a new high";
+			else if (a_settled)
+				why = "the change of place has settled";
+			// Use within a twentieth of the target is not back under it, so use that hovers there is reported once.
+			if (over || used < target - target / 20)
+				a_controller.reportedOver = over;
+			if (!why)
+				return;
+			a_controller.reportedBytes = std::max(a_controller.reportedBytes, used);
+			std::vector<Report::Streamed> streamed;
+			streamed.reserve(a_textures.size());
+			for (const auto& texture : a_textures) {
+				const auto& t = *texture;
+				const auto resident = t.residentTop.load(std::memory_order_acquire);
+				const bool has = resident != Policy::kNoWindow;
+				streamed.push_back({ t.path, CauseOf(t), t.pinnedBy.load(std::memory_order_relaxed), has ? t.bytesFrom[resident] : 0, has ? t.bytesFrom[t.wantedTop] : 0, t.fullBytes });
+			}
+			Report::Write(why, GetStats(), streamed);
+		}
+
 		void Tick(Controller& a_controller)
 		{
 			ZoneScopedN("CS.TextureStreaming.Tick");
 			DrainRetired();
 			RunDirectBuilds();
 			ReadRequestedTexels();
+			const bool settling = a_controller.worldChangeTicks != 0;
 			CheckWorld(a_controller);
+			const bool settled = settling && a_controller.worldChangeTicks == 0;
 
 			std::vector<std::shared_ptr<Texture>> textures;
 			{
@@ -1127,6 +1203,10 @@ namespace TextureStreaming
 					textures.push_back(texture);
 			}
 			if (textures.empty()) {
+				// Nothing to fit, but the report is of what is not streamed too.
+				std::uint64_t allowance = 0;
+				if (MeasureAllowance(a_controller, allowance))
+					ReportMemory(a_controller, textures, settled);
 				WriteDumps(textures);
 				return;
 			}
@@ -1300,6 +1380,8 @@ namespace TextureStreaming
 				g_upgrades.fetch_add(1, std::memory_order_relaxed);
 				post(candidate);
 			}
+			if (bounded)
+				ReportMemory(a_controller, textures, settled);
 			WriteDumps(textures);
 		}
 
@@ -1338,15 +1420,22 @@ namespace TextureStreaming
 		{
 			static HRESULT thunk(ID3D11Device* a_device, RE::NiBinaryStream* a_stream, RE::BSGraphics::Texture** a_out, void* a_header, std::uint32_t a_arg5, std::uint32_t a_arg6)
 			{
-				if (a_device && a_out && a_arg5 == 0 && a_arg6 == 0 && Dxvk() && HasRenderer()) {
-					if (auto* block = MakeShell(a_device, a_stream, a_header)) {
+				const char* left = "a load the engine asked for in another way";
+				if (a_device && a_out && a_arg5 == 0 && a_arg6 == 0) {
+					if (Dxvk() && HasRenderer()) {
+						// Also when this one is left to the engine: the tick writes the report that says how many were.
 						StartTicks();
-						*a_out = block;
-						return S_OK;
+						if (auto* block = MakeShell(a_device, a_stream, a_header, left)) {
+							*a_out = block;
+							return S_OK;
+						}
+					} else {
+						left = Dxvk() ? "loaded before the renderer could stream" : "the device has no streaming";
 					}
 				}
 				g_passedThrough.fetch_add(1, std::memory_order_relaxed);
 				const auto name = StreamName(a_stream);
+				Report::NoteLeft(name, left);
 				const auto result = func(a_device, a_stream, a_out, a_header, a_arg5, a_arg6);
 				if (FAILED(result)) {
 					g_engineFailures.fetch_add(1, std::memory_order_relaxed);
@@ -1495,7 +1584,7 @@ namespace TextureStreaming
 			PostBuild(*texture, kBaseRevision, kBaseTop);
 	}
 
-	bool PinFull(const ID3D11ShaderResourceView* a_view)
+	bool PinFull(const ID3D11ShaderResourceView* a_view, const char* a_holder)
 	{
 		if (!Enabled() || !a_view)
 			return true;
@@ -1506,6 +1595,8 @@ namespace TextureStreaming
 		const bool first = !texture->pinned.load(std::memory_order_acquire);
 		if (first) {
 			std::scoped_lock state(texture->stateMutex);
+			if (!texture->pinned.load(std::memory_order_relaxed))
+				texture->pinnedBy.store(a_holder, std::memory_order_relaxed);
 			texture->pinned.store(true, std::memory_order_release);
 		}
 		if (texture->residentTop.load(std::memory_order_acquire) == 0)

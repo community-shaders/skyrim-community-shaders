@@ -41,6 +41,29 @@ namespace TextureStreaming::ORG
 		std::function<bool(const std::shared_ptr<Window>& a_from, const std::shared_ptr<Window>& a_to)> replace;
 	};
 
+	/** @brief Any thread. No shell shows a_window from now on; the reports count from here how long it stays alive. */
+	void NoteHidden(const Window& a_window);
+
+	/** @brief One window that is alive, for the reports. */
+	struct LiveWindow
+	{
+		std::string path;
+		std::uint64_t bytes = 0;
+		bool shown = false;
+		double hiddenSeconds = -1.0;  // since its shell stopped showing it; negative if none has yet
+		long holders = 0;             // the shell that shows it, imports, and a move under way
+	};
+	/** @brief Any thread; the last holder may let a window go on this thread. */
+	std::vector<LiveWindow> LiveWindows();
+
+	/** @brief The windows let go whose release the next FrameTick begins. */
+	struct Waiting
+	{
+		std::uint64_t count = 0;
+		std::uint64_t bytes = 0;
+	};
+	Waiting WaitingForRelease();
+
 	/** @brief The shell redirects the engine's binds here. Lives as long as a_window. */
 	ID3D11ShaderResourceView* ViewOf(const Window& a_window);
 

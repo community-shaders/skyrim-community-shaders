@@ -433,8 +433,9 @@ namespace RenderGraph::Engine::Native
 			return "it is an engine target kept without memory";
 		const auto record = Resolve(a_object);
 		if (!record) {
+			// Its vtable's module says whose object it is: another D3D11 device's, or a plugin's wrapper.
 			if (!Tripwire::IsHandle(a_object))
-				return "native mode did not make it";
+				return fmt::format("native mode did not make it (an object of {})", CodeCheck::ModuleName(*reinterpret_cast<const std::uintptr_t*>(a_object)));
 			return fmt::format("its handle \"{}\" {}", Tripwire::Describe(a_object).name,
 				Tripwire::OwnerOf(a_object) ? "has an owner that is not a live native resource" : "has no native resource behind it");
 		}
