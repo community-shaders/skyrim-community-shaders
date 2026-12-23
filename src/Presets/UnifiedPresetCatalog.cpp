@@ -33,6 +33,7 @@
 #include <ranges>
 #include <span>
 #include <stb_image.h>
+#include <stop_token>
 #include <vector>
 
 using json = nlohmann::json;
@@ -260,6 +261,64 @@ namespace
 		if (pack.screenshotPaths.size() > kMaxScreenshots)
 			pack.screenshotPaths.resize(kMaxScreenshots);
 	}
+
+	/** @brief What the conflict scan needs of a pack, copied so the worker never touches the catalog. */
+	struct FootprintSource
+	{
+		std::string id;
+		std::filesystem::path rootPath;
+		bool pipelineNeutral = false;
+	};
+
+	/** @brief Reads every address a pack sets; partial once stop is requested. Runs on the conflict scan's worker. */
+	PresetActivation::Footprint ReadFootprint(const FootprintSource& pack, const std::stop_token& stop)
+	{
+		PresetActivation::Footprint footprint;
+		std::vector<std::filesystem::path> files;
+		std::error_code error;
+		for (std::filesystem::recursive_directory_iterator it(pack.rootPath, std::filesystem::directory_options::skip_permission_denied, error), end;
+			!error && it != end && !stop.stop_requested(); it.increment(error)) {
+			std::error_code entryError;
+			if (!it->is_regular_file(entryError) || entryError)
+				continue;
+			const auto relative = it->path().lexically_relative(pack.rootPath);
+			if (relative.empty() || relative.extension() != ".json")
+				continue;
+			const auto first = Util::PathHelpers::ToUtf8(*relative.begin());
+			if (PresetActivation::IsSceneFile(relative) || first == "Baseline" || first == "Forms")
+				files.push_back(relative);
+		}
+		// Scene discovery reads files in path order and keeps the first value, so the footprint must too.
+		std::ranges::sort(files);
+		for (const auto& relative : files) {
+			if (stop.stop_requested())
+				return footprint;
+			if (const auto document = Util::FileHelpers::ReadJsonObject(pack.rootPath / relative, "preset contents"))
+				for (const auto& [key, value] : PresetActivation::Describe(relative, *document))
+					footprint.try_emplace(key, value);
+		}
+		const auto manifest = UnifiedPresetCatalog::ReadPackManifest(pack.rootPath);
+		for (const auto& spec : SceneSettingsManager::kTransitionControlSpecs)
+			if (manifest.contains(spec.key))
+				footprint[std::string("transition/") + spec.key] = manifest.at(spec.key);
+		// Only the active CS or Effects 11 pack sets handoffs (LoadSceneControl), so a pipeline-neutral pack's
+		// sceneControl is never applied and must not make it conflict.
+		if (!pack.pipelineNeutral && manifest.contains(UnifiedPresetCatalog::kSceneControlKey))
+			PresetActivation::CollectValues(manifest.at(UnifiedPresetCatalog::kSceneControlKey), "handoff", footprint);
+		return footprint;
+	}
+
+	/** @brief The conflict scan's worker: the footprint of each pack. */
+	PresetActivation::PackFootprints ReadFootprints(const std::vector<FootprintSource>& sources, const std::stop_token& stop)
+	{
+		PresetActivation::PackFootprints footprints;
+		for (const auto& pack : sources) {
+			if (stop.stop_requested())
+				break;
+			footprints[pack.id] = ReadFootprint(pack, stop);
+		}
+		return footprints;
+	}
 }
 
 UnifiedPresetCatalog& UnifiedPresetCatalog::GetSingleton()
@@ -355,6 +414,7 @@ bool UnifiedPresetCatalog::IsScenePackEnabled(const std::string& id) const
 std::vector<std::string> UnifiedPresetCatalog::GetConflictingPacks(const std::string& id) const
 {
 	std::vector<std::string> result;
+	const auto& sceneFootprints = GetSceneFootprints();
 	const auto own = sceneFootprints.find(id);
 	if (own == sceneFootprints.end())
 		return result;
@@ -369,9 +429,12 @@ std::vector<std::string> UnifiedPresetCatalog::GetConflictingPacks(const std::st
 bool UnifiedPresetCatalog::ConflictsWithActivePack(const std::string& id) const
 {
 	const auto* pack = FindPack(id);
+	if (!pack || !pack->IsPipelineNeutral())
+		return false;
+	const auto& sceneFootprints = GetSceneFootprints();
 	const auto own = sceneFootprints.find(id);
 	const auto active = sceneFootprints.find(activePackId);
-	return pack && pack->IsPipelineNeutral() && own != sceneFootprints.end() && active != sceneFootprints.end() &&
+	return own != sceneFootprints.end() && active != sceneFootprints.end() &&
 	       PresetActivation::Conflicts(own->second, active->second);
 }
 
@@ -629,45 +692,45 @@ void UnifiedPresetCatalog::DiscoverEffects11Presets()
 	}
 }
 
-void UnifiedPresetCatalog::DiscoverSceneActivation()
+bool UnifiedPresetCatalog::IsConflictScanDone() const
 {
-	sceneFootprints.clear();
-	for (const auto& pack : packs) {
-		if (!pack.valid || (!pack.hasCSPresets && !pack.hasFormEdits && !pack.hasEffects11))
-			continue;
-		PresetActivation::Footprint footprint;
-		if (pack.source == SourceKind::UnifiedPack) {
-			std::vector<std::filesystem::path> files;
-			std::error_code error;
-			for (std::filesystem::recursive_directory_iterator it(pack.rootPath, std::filesystem::directory_options::skip_permission_denied, error), end;
-				!error && it != end; it.increment(error)) {
-				std::error_code entryError;
-				if (!it->is_regular_file(entryError) || entryError)
-					continue;
-				const auto relative = it->path().lexically_relative(pack.rootPath);
-				if (relative.empty() || relative.extension() != ".json")
-					continue;
-				const auto first = Util::PathHelpers::ToUtf8(*relative.begin());
-				if (PresetActivation::IsSceneFile(relative) || first == "Baseline" || first == "Forms")
-					files.push_back(relative);
-			}
-			// Scene discovery reads files in path order and keeps the first value, so the footprint must too.
-			std::ranges::sort(files);
-			for (const auto& relative : files)
-				if (const auto document = Util::FileHelpers::ReadJsonObject(pack.rootPath / relative, "preset contents"))
-					for (const auto& [key, value] : PresetActivation::Describe(relative, *document))
-						footprint.try_emplace(key, value);
-			const auto manifest = ReadPackManifest(pack.rootPath);
-			for (const auto& spec : SceneSettingsManager::kTransitionControlSpecs)
-				if (manifest.contains(spec.key))
-					footprint[std::string("transition/") + spec.key] = manifest.at(spec.key);
-			// Only the active CS or Effects 11 pack sets handoffs (LoadSceneControl), so a pipeline-neutral pack's
-			// sceneControl is never applied and must not make it conflict.
-			if (!pack.IsPipelineNeutral() && manifest.contains(kSceneControlKey))
-				PresetActivation::CollectValues(manifest.at(kSceneControlKey), "handoff", footprint);
-		}
-		sceneFootprints[pack.id] = std::move(footprint);
-	}
+	return !conflictScan.valid() || conflictScan.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
+void UnifiedPresetCatalog::WaitForConflictScan() const
+{
+	if (conflictScan.valid())
+		conflictScan.wait();
+}
+
+void UnifiedPresetCatalog::StopConflictScan()
+{
+	conflictScanWorker.request_stop();
+	WaitForConflictScan();
+}
+
+const PresetActivation::PackFootprints& UnifiedPresetCatalog::GetSceneFootprints() const
+{
+	static const PresetActivation::PackFootprints none;
+	return conflictScan.valid() ? conflictScan.get() : none;
+}
+
+void UnifiedPresetCatalog::StartConflictScan()
+{
+	assert(IsConflictScanDone());
+	// Copied, since packs may be rescanned or sorted while the worker runs.
+	std::vector<FootprintSource> sources;
+	for (const auto& pack : packs)
+		if (pack.valid && pack.source == SourceKind::UnifiedPack && pack.HasReplaceablePayload())
+			sources.push_back({ pack.id, pack.rootPath, pack.IsPipelineNeutral() });
+	std::packaged_task<PresetActivation::PackFootprints(std::stop_token)> scan(
+		[sources = std::move(sources)](const std::stop_token& stop) { return ReadFootprints(sources, stop); });
+	conflictScan = scan.get_future().share();
+	conflictScanWorker = std::jthread(std::move(scan));
+}
+
+void UnifiedPresetCatalog::PruneEnabledScenePacks()
+{
 	// Not persisted here, so a pack hidden for one session (e.g. by MO2) keeps its place until the next save.
 	// Only the active pack may own the pipeline; pipeline-neutral packs stack beside it.
 	std::erase_if(enabledScenePackIds, [this](const std::string& id) {
@@ -680,6 +743,8 @@ void UnifiedPresetCatalog::DiscoverSceneActivation()
 
 void UnifiedPresetCatalog::Discover()
 {
+	// Before the migration below, which may write pack files.
+	StopConflictScan();
 	ReleaseAllArtwork();
 	packs.clear();
 	Util::FileHelpers::EnsureDirectoryExists(Util::PathHelpers::GetUnifiedPresetsRealPath());
@@ -689,7 +754,8 @@ void UnifiedPresetCatalog::Discover()
 	PostProcessingPresets::MigrateLegacyPresets();
 	DiscoverUnifiedPacks();
 	DiscoverEffects11Presets();
-	DiscoverSceneActivation();
+	PruneEnabledScenePacks();
+	StartConflictScan();
 	// Not persisted here, so a pack hidden for one session (e.g. by MO2) keeps its place until the next save.
 	std::erase_if(baselinePackIds, [this](const std::string& id) { return !FindPack(id); });
 

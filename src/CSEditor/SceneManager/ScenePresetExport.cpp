@@ -992,6 +992,7 @@ void ScenePresetExport::Draw()
 	if (exportConfirmation.Draw()) {
 		auto sanitizedName = Util::FileHelpers::SanitizeFileName(form.name);
 		auto info = BuildExportInfo(sanitizedName);
+		UnifiedPresetCatalog::GetSingleton().WaitForConflictScan();
 		const bool exported = CaptureBaselines(info) && manager->ExportPreset(info);
 		ReportExportResult(sanitizedName, exported);
 		if (exported) {
