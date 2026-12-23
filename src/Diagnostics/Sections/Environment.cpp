@@ -144,10 +144,15 @@ namespace Diagnostics::Sections
 				j["position"] = { position.x, position.y, position.z };
 				if (auto* cell = player->GetParentCell())
 					j["cell"] = { { "formId", fmt::format("{:08X}", cell->GetFormID()) }, { "editorId", cell->GetFormEditorID() ? cell->GetFormEditorID() : "" },
-						{ "interior", cell->IsInteriorCell() } };
+						{ "interior", cell->IsInteriorCell() }, { "flags", fmt::format("{:04X}", cell->cellFlags.underlying()) } };
 				if (auto* world = player->GetWorldspace())
-					j["worldspace"] = { { "formId", fmt::format("{:08X}", world->GetFormID()) }, { "editorId", world->GetFormEditorID() ? world->GetFormEditorID() : "" } };
+					j["worldspace"] = { { "formId", fmt::format("{:08X}", world->GetFormID()) }, { "editorId", world->GetFormEditorID() ? world->GetFormEditorID() : "" },
+						{ "flags", fmt::format("{:02X}", world->flags.underlying()) } };
 			}
+			// Whether the place shows a sky: what the engine holds, and what CS's shaders and passes make of it.
+			if (const auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky))
+				j["sky"] = { { "mode", sky->mode.underlying() }, { "hideSky", sky->flags.any(RE::Sky::Flags::kHideSky) },
+					{ "rootCulled", sky->root && sky->root->GetAppCulled() }, { "noSky", Util::IsInterior() } };
 			return j.dump(1);
 		}
 	}
