@@ -139,6 +139,10 @@ PS_OUTPUT main(PS_INPUT input)
 #	elif defined(MASK)
 	color.w = 1 - color.x;
 #	endif
+#	if defined(ORG_HDR_UI)
+	// The HDR composite reads the alpha as how much of the scene the interface hides, and this copy covers the screen.
+	color.w = 1.0;
+#	endif
 
 #	if defined(DEPTHBUFFER_COPY)
 	psout.Depth = color.x;

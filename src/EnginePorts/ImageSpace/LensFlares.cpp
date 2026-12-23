@@ -381,15 +381,13 @@ namespace RenderGraph::Engine::ImageSpace
 				const auto& in = block->lensFlares;
 				++s.frames;
 				if (Gather(s, in, *camera, Snapshot::Render().frame, lights) != 0) {
-					const auto shapes = RenderGraph::Frame::Vars::Adopted(RenderGraph::Frame::Vars::EngineTargetShapes());
-					const auto& main = shapes.colours[RE::RENDER_TARGET::kMAIN];
-					const float width = static_cast<float>(main.width), height = static_cast<float>(main.height);
+					// The sprites draw into kMAIN.
+					const auto [width, height] = OutputExtent({ WorldScope::LensFlare, Effects::ISLensFlare, 0 });
 					const auto* visibility = ShaderOfEffect(Effects::ISLensFlareVisibility);
 					const auto* sprites = ShaderOfEffect(Effects::ISLensFlare);
 					const auto visibilityEffect = EffectIndexOf(Effects::ISLensFlareVisibility);
 					const auto spriteEffect = EffectIndexOf(Effects::ISLensFlare);
-					// The sprites' quad (AE 414874, SE 527927), made with the lens flares. The sprites draw into kMAIN (the gather sets it as the
-					// sprite effect's output).
+					// The sprites' quad (AE 414874, SE 527927), made with the lens flares.
 					const auto* quad = *REL::Relocation<const RE::BSGeometry**>{ REL::RelocationID(527927, 414874) }.get();
 					if (!visibility || !sprites || visibilityEffect < 0 || spriteEffect < 0 || !quad)
 						RenderGraph::Fatal("lens flares", "the ImageSpace manager has no lens flare effects or sprite quad");
@@ -422,7 +420,7 @@ namespace RenderGraph::Engine::ImageSpace
 							const auto c = SpriteRows(in, place, values, data == in.sun, history->seen, history->slot, s.rotation, width, height);
 							if (const char* why = NativeSteps::BuildRowsFrom(*sprites, c.pixel.data(), static_cast<std::uint32_t>(c.pixel.size() / 4), native.rows))
 								RenderGraph::Fatal("lens flares", std::format("a sprite's pixel rows: {}", why));
-							if (const char* why = NativeSteps::BuildSpriteFrom(*sprites, RE::RENDER_TARGET::kMAIN, c.vertex.data(), static_cast<std::uint32_t>(c.vertex.size() / 4), quad, -1, texture,
+							if (const char* why = NativeSteps::BuildSpriteFrom(*sprites, { width, height }, c.vertex.data(), static_cast<std::uint32_t>(c.vertex.size() / 4), quad, -1, texture,
 									native.sprite))
 								RenderGraph::Fatal("lens flares", std::format("a sprite: {}", why));
 							Stage(static_cast<std::size_t>(spriteEffect), sprites);

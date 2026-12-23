@@ -11,6 +11,7 @@
 #include "EnginePorts/ImageSpace/Steps.h"
 #include "EnginePorts/ImageSpace/WorldSteps.h"
 #include "EnginePorts/Textures/GpuTextures.h"
+#include "EnginePorts/UiTargets.h"
 #include "Globals.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
@@ -46,7 +47,8 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto shape = ReadyShape(a_values);
 			if (!shape || !IS().on)
 				return std::nullopt;
-			return MenuKey{ a_values.Get(Frame::Vars::DisplaySize()), shape->luminanceLevels, shape->effects, shape->states };
+			return MenuKey{ a_values.Get(Frame::Vars::DisplaySize()), shape->luminanceLevels, shape->effects, shape->states,
+				Engine::UiTargets::With(a_values.Get(Frame::Vars::HdrEnabled())).hdr };
 		}
 
 		void BuildMenuSteps(MenuBuild& a_build);
@@ -79,8 +81,11 @@ namespace RenderGraph::Engine::ImageSpace
 			StepDesc desc;
 		};
 
-		/** @brief The composites' steps for a_levels luminance levels, in the engine's order. Empty before the engine made kMAIN. */
-		std::vector<MenuStep> MenuStepList(std::uint32_t a_levels)
+		/**
+		* @brief The composites' steps for a_levels luminance levels, in the engine's order. Empty before the engine made kMAIN.
+		* @param a_hdr The interface draws into HDR's UI texture (MenuKey::hdr).
+		*/
+		std::vector<MenuStep> MenuStepList(std::uint32_t a_levels, bool a_hdr)
 		{
 			std::vector<MenuStep> steps;
 			const auto& targets = globals::game::renderer->GetRuntimeData().renderTargets;
@@ -90,8 +95,11 @@ namespace RenderGraph::Engine::ImageSpace
 			using T = RE::RENDER_TARGET;
 			const auto engine = [](std::int32_t a_target) { return StepTexture::Engine(a_target); };
 			constexpr StepSampler kLinear{ 0, 1 };
-			// kSource is the engine call's source, which keys the steps. The steps read the scene from the display pair.
+			// The engine call's source and destination, which key the steps. The steps read the scene from the display pair and write the
+			// interface's target.
 			constexpr std::int32_t kSource = T::kMAIN, kFinal = T::kFRAMEBUFFER;
+			const auto interfaceTarget = engine(a_hdr ? kHdrUiOutput : kFinal);
+			const std::uint32_t permutation = a_hdr ? kHdrUiPermutation : 0u;
 			const auto display = StepTexture::Engine(kDisplayMain);
 			const auto add = [&](WorldScope a_scope, E::ImageSpaceEffectEnum a_effect, std::uint16_t a_variant, StepDesc a_desc) {
 				a_desc.effect = a_effect;
@@ -113,7 +121,7 @@ namespace RenderGraph::Engine::ImageSpace
 					[&](const HdrStep& a_step, StepDesc a_desc) { add(a_step.key.scope, a_step.key.effect, a_step.key.variant, std::move(a_desc)); });
 				for (const bool fade : { false, true })
 					for (std::uint16_t p = 0; p < 2; ++p) {
-						StepDesc d{ .name = fmt::format("tonemap{}.p{}", fade ? ".fade" : "", p), .output = engine(kFinal) };
+						StepDesc d{ .name = fmt::format("tonemap{}.p{}", fade ? ".fade" : "", p), .output = interfaceTarget, .permutation = permutation };
 						d.inputs[0] = engine(T::kHDR_BLOOM);
 						d.inputs[1] = display;
 						d.inputs[2] = engine(HdrLastTarget(levels, p));
@@ -125,12 +133,16 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 			// kMAIN with every channel written, and kMENUBG with alpha write mode 1 (SE 0x1412e2550).
 			{
-				StepDesc d{ .name = "copy.main", .output = engine(kFinal) };
+				// The copy hides the whole scene. kMAIN's alpha is not that: a loading screen's model is drawn over a clear to alpha 0.
+				StepDesc d{ .name = "copy.main", .output = interfaceTarget, .permutation = permutation };
 				d.inputs[0] = display;
 				add(WorldScope::MenuCopy, E::ISCopy, Variant::InOut(T::kMAIN, kFinal), std::move(d));
-				StepDesc f{ .name = "copy.frozen", .output = engine(kFinal), .blend = PackBlend(0, 0, 1, 0) };
-				f.inputs[0] = engine(T::kMENUBG);
-				add(WorldScope::MenuCopy, E::ISCopy, Variant::InOut(T::kMENUBG, kFinal), std::move(f));
+				// With HDR on, the composite takes the frozen world from the scene texture (StageMenuKey).
+				if (!a_hdr) {
+					StepDesc f{ .name = "copy.frozen", .output = interfaceTarget, .blend = PackBlend(0, 0, 1, 0) };
+					f.inputs[0] = engine(T::kMENUBG);
+					add(WorldScope::MenuCopy, E::ISCopy, Variant::InOut(T::kMENUBG, kFinal), std::move(f));
+				}
 			}
 
 			// The local map (LocalMapRenderer::Render, AE 16335): ISLocalMap from kLOCAL_MAP_SWAP, which its batches drew, into kLOCAL_MAP, which
@@ -179,7 +191,7 @@ namespace RenderGraph::Engine::ImageSpace
 			a_build.finalWidth = framebuffer.width;
 			a_build.finalHeight = framebuffer.height;
 			a_build.levels = a_build.key.levels;
-			auto steps = MenuStepList(a_build.levels);
+			auto steps = MenuStepList(a_build.levels, a_build.key.hdr);
 
 			for (const auto part : kMenuParts)
 				state.post[static_cast<std::size_t>(part)].batch.clear();
@@ -218,7 +230,7 @@ namespace RenderGraph::Engine::ImageSpace
 			for (std::size_t part = 0; part < kMenuParts.size(); ++part)
 				if (!partPasses[part].empty())
 					a_build.descs[part] = makeDesc(kMenuParts[part], std::move(partPasses[part]));
-			if (!a_build.descs[1])
+			if (!a_build.descs[1] && !a_build.key.hdr)
 				logger::info("[ORG] ImageSpace: the frozen composite has no pass; a menu over a frozen world draws no frozen frame");
 			logger::info("[ORG] ImageSpace: the menus' and the loading screen's composites are CS passes: {} passes ({} luminance levels), {}x{} into {}x{}, built "
 						 "for the revision starting now",
@@ -289,7 +301,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 	void DeclareMenuSteps()
 	{
-		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineTargetShapes(), Frame::Vars::EngineImageSpace());
+		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineTargetShapes(), Frame::Vars::EngineImageSpace(), Frame::Vars::HdrEnabled());
 		Menu().group.Declare(kMenuParts, dependencies, [](const Frame::Inputs& a_in) { return MenuKeyOf(a_in); },
 			[](MenuBuild& a_build) { BuildMenuSteps(a_build); });
 	}
@@ -298,8 +310,10 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		if (!IS().on || a_shape.effects == 0)
 			return;
+		// For the HDR state the frames start with. Turning HDR on or off builds the other's with its revision.
+		const bool hdr = Engine::UiTargets::With(Frame::Vars::Written(Frame::Vars::HdrEnabled())).hdr;
 		std::size_t made = 0;
-		for (const auto& step : MenuStepList(a_shape.luminanceLevels)) {
+		for (const auto& step : MenuStepList(a_shape.luminanceLevels, hdr)) {
 			std::string error;
 			made += MakeStepSpec(step.desc, 0, error) ? 1 : 0;
 		}
@@ -344,6 +358,9 @@ namespace RenderGraph::Engine::ImageSpace
 		const bool known = a_known;
 		// In a capture frame the post stage already copied the final image into kMENUBG and left it in the final target. Nothing to draw.
 		if (known && key == FrozenKey() && Frame::Driver::Current().kind == Frame::Kind::FrozenWorld && Frame::Driver::Current().capture)
+			return true;
+		// With HDR on, the scene texture still holds the frozen world, and the HDR composite draws the interface over it.
+		if (known && key == FrozenKey() && Engine::UiTargets::DrawsIntoHdrUi())
 			return true;
 		const auto find = known ? menu.group.Find(key, Anchor::ImageSpace) : StepFind<MenuBuild>{ .found = menu.group.AheadOfNewest() ? StepFound::Behind : StepFound::NoPass };
 		if (find.found == StepFound::Behind) {

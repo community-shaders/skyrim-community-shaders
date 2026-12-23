@@ -108,6 +108,15 @@ namespace RenderGraph::Engine::ImageSpace
 	*/
 	std::pair<std::uint32_t, std::uint32_t> StepOutputExtent(const StepTexture& a_output, const FrameAnchors::Texture& a_import);
 
+	/** @brief A bound texture's size in texels, as the constants take it. */
+	using Extent = std::pair<float, float>;
+
+	/** @brief The size of what a step reads at input a_slot: its texture's adopted version, at the mip it binds. 1 x 1 without one. */
+	Extent InputExtentOf(const Spec& a_spec, std::uint32_t a_slot);
+
+	/** @brief The size of what a step writes, as InputExtentOf. */
+	Extent OutputExtentOf(const Spec& a_spec);
+
 	/** @brief Null with a_error when the effect is not covered or a texture is missing. */
 	std::shared_ptr<const Spec> MakeStepSpec(const StepDesc& a_desc, std::uint32_t a_entry, std::string& a_error);
 
@@ -317,6 +326,25 @@ namespace RenderGraph::Engine::ImageSpace
 			out.at = found->second;
 			out.found = StepFound::Draw;
 			return out;
+		}
+
+		/**
+		* @brief Render owner. The size of input a_slot of a_key's step in the build the frame runs, which is what the step's constants
+		* are computed from. 1 x 1 when that build has no such step: nothing draws it then.
+		*/
+		Extent InputExtent(const StepKey& a_key, std::uint32_t a_slot) const
+		{
+			const auto find = Find(a_key);
+			const auto* spec = find.found == StepFound::Draw ? find.Part().SpecOf(find.at.entry) : nullptr;
+			return spec ? InputExtentOf(*spec, a_slot) : Extent{ 1.0f, 1.0f };
+		}
+
+		/** @brief Render owner. The size of a_key's step's output, as InputExtent. */
+		Extent OutputExtent(const StepKey& a_key) const
+		{
+			const auto find = Find(a_key);
+			const auto* spec = find.found == StepFound::Draw ? find.Part().SpecOf(find.at.entry) : nullptr;
+			return spec ? OutputExtentOf(*spec) : Extent{ 1.0f, 1.0f };
 		}
 
 		/**

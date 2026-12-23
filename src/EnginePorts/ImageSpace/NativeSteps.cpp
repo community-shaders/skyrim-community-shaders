@@ -146,7 +146,7 @@ namespace RenderGraph::Engine::ImageSpace
 			return nullptr;
 		}
 
-		const char* BuildSpriteFrom(const RE::BSImagespaceShader& a_shader, std::int32_t a_output, const float* a_constants, std::uint32_t a_rows,
+		const char* BuildSpriteFrom(const RE::BSImagespaceShader& a_shader, const std::pair<float, float>& a_output, const float* a_constants, std::uint32_t a_rows,
 			const void* a_geometry, std::int32_t a_target, const RE::NiTexture* a_texture, State::Sprite& a_out)
 		{
 			a_out = {};
@@ -159,9 +159,6 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 			if (!vertex)
 				return "no vertex shader";
-			auto* manager = RE::BSGraphics::RenderTargetManager::GetSingleton();
-			if (a_output < 0 || a_output >= RE::RENDER_TARGET::kTOTAL || !manager)
-				return "no output target";
 			if (!*reinterpret_cast<const bool*>(base + 0x1A0)) {
 				const auto count = *reinterpret_cast<const std::uint32_t*>(base + 0x148);
 				if (count > vertex->constantTable.size())
@@ -169,9 +166,8 @@ namespace RenderGraph::Engine::ImageSpace
 				if (count > 1 && (!a_constants || a_rows < count - 1))
 					return "a param with too few vertex constants";
 				const auto resolution = LegacyRenderScale::Addressing();
-				const auto& target = manager->GetRenderTargetProperties(a_output);
-				const auto scaled = [](std::uint32_t a_size, float a_ratio) {
-					return static_cast<float>(static_cast<std::uint32_t>(static_cast<std::int64_t>(static_cast<float>(a_size) * a_ratio)));
+				const auto scaled = [](float a_size, float a_ratio) {
+					return static_cast<float>(static_cast<std::uint32_t>(static_cast<std::int64_t>(a_size * a_ratio)));
 				};
 				for (std::uint32_t row = 0; row < count; ++row) {
 					const auto offset = static_cast<std::uint8_t>(vertex->constantTable[row]);
@@ -179,8 +175,8 @@ namespace RenderGraph::Engine::ImageSpace
 						return "a vertex constant past the rows a step holds";
 					float values[4]{};
 					if (row == 0) {
-						values[2] = 0.5f / scaled(target.width, resolution.Width());
-						values[3] = 0.5f / scaled(target.height, resolution.Height());
+						values[2] = 0.5f / scaled(a_output.first, resolution.Width());
+						values[3] = 0.5f / scaled(a_output.second, resolution.Height());
 					} else {
 						std::memcpy(values, a_constants + (row - 1) * 4u, 16);
 					}

@@ -82,12 +82,6 @@ namespace RenderGraph::Engine::ImageSpace
 				return step;
 			}
 
-			std::pair<float, float> TargetSize(std::int32_t a_target)
-			{
-				const auto& data = G().targets->GetRenderTargetProperties(a_target);
-				return { static_cast<float>(data.width), static_cast<float>(data.height) };
-			}
-
 			/** @brief The dynamic-resolution ratios the engine's compute blur reads (1 when locked). */
 			std::pair<float, float> BlurRatios()
 			{
@@ -120,7 +114,6 @@ namespace RenderGraph::Engine::ImageSpace
 				bool blur = false;
 				std::array<float, 4> ray{};
 				std::array<float, 3> point{};  // kSsrPoint in the world camera's view space
-				std::pair<float, float> main{}, mask{}, raw{}, blurred{};
 				std::pair<float, float> ratios{ 1.0f, 1.0f };
 				std::uint32_t gridX = 0, gridY = 0;
 			};
@@ -128,7 +121,6 @@ namespace RenderGraph::Engine::ImageSpace
 			/** @brief Render owner, at the reflections pass's hook, after the camera data is set. */
 			ReflectionInputs ReadReflections()
 			{
-				using T = RE::RENDER_TARGET;
 				const auto s = WorldSettingsNow();
 				ReflectionInputs in;
 				in.normals = EngineNormalsParity();
@@ -144,10 +136,6 @@ namespace RenderGraph::Engine::ImageSpace
 				const std::array<float, 16> view = Snapshot::FrameCamera::View().view;
 				for (std::uint32_t c = 0; c < 3; ++c)
 					in.point[c] = kSsrPoint[1] * view[4 + c] + kSsrPoint[0] * view[c] + kSsrPoint[2] * view[8 + c] + view[12 + c];
-				in.main = TargetSize(T::kMAIN);
-				in.mask = TargetSize(T::kNORMAL_TAAMASK_SSRMASK_DOWNSAMPLED);
-				in.raw = TargetSize(T::kSSR_RAW);
-				in.blurred = TargetSize(T::kSSR_BLURRED0);
 				if (in.blur) {
 					in.ratios = BlurRatios();
 					const auto blur = Field<std::uintptr_t>(ManagerBase(), 0x188);
@@ -169,15 +157,18 @@ namespace RenderGraph::Engine::ImageSpace
 				if (a_in.divider == 4) {
 					auto step = WorldStep(WorldScope::Reflections, E::ISDownsampleIgnoreBrightestCS, Variant::Parity(a_in.normals), 19);
 					step.compute = true;
-					SetId(step.rows, 0, 1.0f / a_in.main.first, 1.0f / a_in.main.second);
+					const auto normals = InputExtent(step.key, 0);
+					SetId(step.rows, 0, 1.0f / normals.first, 1.0f / normals.second);
 					SetBits(step.rows, 0, 2, 4);
 					for (std::uint32_t t = 0; t < 4; ++t)
 						SetId(step.rows, 1 + t, kSsrMaskTaps[t][0], kSsrMaskTaps[t][1], kSsrMaskTaps[t][2], kSsrMaskTaps[t][3]);
-					step.groups = { (static_cast<std::uint32_t>(a_in.mask.first) * 4 + kSsrMaskGrid - 1) / kSsrMaskGrid, static_cast<std::uint32_t>(a_in.mask.second), 1 };
+					const auto mask = OutputExtent(step.key);
+					step.groups = { (static_cast<std::uint32_t>(mask.first) * 4 + kSsrMaskGrid - 1) / kSsrMaskGrid, static_cast<std::uint32_t>(mask.second), 1 };
 					steps.push_back(std::move(step));
 				} else if (raster) {
 					auto step = WorldStep(WorldScope::Reflections, E::ISDownsampleIgnoreBrightest, Variant::Parity(a_in.normals), 17);
-					SetId(step.rows, 0, 1.0f / a_in.main.first, 1.0f / a_in.main.second);
+					const auto normals = InputExtent(step.key, 0);
+					SetId(step.rows, 0, 1.0f / normals.first, 1.0f / normals.second);
 					SetBits(step.rows, 0, 2, 4);
 					SetBits(step.rows, 0, 3, 1);
 					for (std::uint32_t t = 0; t < 4; ++t)
@@ -190,10 +181,10 @@ namespace RenderGraph::Engine::ImageSpace
 				steps.push_back(std::move(ray));
 				if (a_in.blur) {
 					auto h = WorldStep(WorldScope::Reflections, E::ISReflectionBlurHCS, 0, 2);
-					SetBlurCs(h, a_in.raw, a_in.blurred, a_in.ratios.first, a_in.ratios.second, false, a_in.gridX);
+					SetBlurCs(h, a_in.ratios.first, a_in.ratios.second, false, a_in.gridX);
 					steps.push_back(std::move(h));
 					auto v = WorldStep(WorldScope::Reflections, E::ISReflectionBlurVCS, 0, 2);
-					SetBlurCs(v, a_in.blurred, TargetSize(RE::RENDER_TARGET::kSSR), a_in.ratios.first, a_in.ratios.second, true, a_in.gridY);
+					SetBlurCs(v, a_in.ratios.first, a_in.ratios.second, true, a_in.gridY);
 					steps.push_back(std::move(v));
 				}
 				return steps;
@@ -643,13 +634,13 @@ namespace RenderGraph::Engine::ImageSpace
 
 		NativeStep SnowCopyStep()
 		{
-			const auto shapes = Frame::Vars::Adopted(Frame::Vars::EngineTargetShapes());
-			const auto& main = shapes.colours[RE::RENDER_TARGET::kMAIN];
 			auto step = WorldStep(WorldScope::Snow, Effects::ISCopySubRegionCS, 0, 2);
-			SetBits(step.rows, 0, 2, main.width);
-			SetBits(step.rows, 0, 3, main.height);
+			const auto main = InputExtent(step.key, 0);
+			const auto width = static_cast<std::uint32_t>(main.first), height = static_cast<std::uint32_t>(main.second);
+			SetBits(step.rows, 0, 2, width);
+			SetBits(step.rows, 0, 3, height);
 			step.compute = true;
-			step.groups = { (main.width + 7) >> 3, (main.height + 7) >> 3, 1 };
+			step.groups = { (width + 7) >> 3, (height + 7) >> 3, 1 };
 			return step;
 		}
 

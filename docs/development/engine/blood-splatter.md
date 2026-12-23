@@ -44,7 +44,8 @@ pieces are `SceneRenderer/EngineAccess/Family` (render-graph.md, "Shared helpers
   `Snapshot::BlockId::ScreenBlood`.
 - **The draws.** At Main::Draw's call of RenderScreenSplatter CS walks ScreenSplatter's root and makes the draws the engine would. The
   flare's t3 is the adapted luminance, read as a published engine target.
-- **The pass** (`BloodSplatterDraws.cpp`). The client (`cs.blood-splatter`) at the EngineDraws anchor draws them into the back buffer
+- **The pass** (`BloodSplatterDraws.cpp`). The client (`cs.blood-splatter`) at the EngineDraws anchor draws them into the finished
+  scene (`UiTargets::Targets::sceneTarget`: the back buffer, or HDR Display's scene texture while HDR is on)
   with `BloodSplatter.hlsl` built for ORG. The engine keeps at most `iBloodSplatterMaxCount` splatters (a game setting: 25 in
   Skyrim.esm), each a splatter and a flare draw. The client registers at setup, and a back buffer made again is
   its slot's next version, so the first hit does not rebuild a graph mid-fight.

@@ -8,6 +8,8 @@
 // - under a menu that freezes the world, the frozen frame (kMENUBG) is composited into the framebuffer,
 // - the book menu copies its page texture into each kBOOK_TEXT target before Scaleform draws the page's text there.
 // - the local map runs ISLocalMap from kLOCAL_MAP_SWAP, which its batches drew, into kLOCAL_MAP, which the map menu's displays read.
+// The framebuffer here is the interface's target (Engine::UiTargets): HDR Display's UI texture while HDR is on. The frozen frame then
+// draws nothing, as the HDR composite reads the scene texture, which still holds it.
 // Each is a step of the UI stage in every frame kind. The player's face tint at a load is a step of the pre-depth stage in a
 // world frame and of the UI stage in a loading screen. Hooks only stage the engine's constants, and the stage records at execution.
 
@@ -31,6 +33,7 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		Frame::Vars::Extent2D display{};
 		std::uint32_t levels = 0, effects = 0, states = 0;
+		bool hdr = false;  // the interface draws into HDR Display's UI texture
 		friend bool operator==(const MenuKey&, const MenuKey&) = default;
 	};
 

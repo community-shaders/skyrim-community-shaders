@@ -14,6 +14,7 @@
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/DxvkImageImport.h"
 #include "EnginePorts/Targets/EngineTargetSet.h"
+#include "EnginePorts/UiTargets.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
 #include "RenderGraph/Frame/FrameDriver.h"
@@ -718,7 +719,7 @@ namespace
 		// HDR's clean composite is its output twin in graph mode, ordered after its writes, else an imported D3D11 texture.
 		const auto& framebuffer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER];
 		if (REX::W32::AsReal(framebuffer.texture) == a_texture)
-			return FrameAnchors::EngineTexture(FrameAnchors::Colour(RE::RENDER_TARGETS::kFRAMEBUFFER));
+			return RenderGraph::Engine::UiTargets::Current().backBuffer;
 		if (auto slot = ORGHDRDisplay::Get().GraphOf(a_texture))
 			return slot;
 		return FrameAnchors::ImportTexture("cs.d3d11.Upscaling::HudlessSource", { .texture = a_texture, .srv = a_view });

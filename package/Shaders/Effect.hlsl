@@ -1742,6 +1742,10 @@ PS_OUTPUT main(PS_INPUT input)
 	psout.Color2.rgb = PreExposure::EncodeScene(psout.Color2.rgb);
 #		endif
 #	endif
+#	if defined(EFFECT_ORG_OPAQUE)
+	// The HDR composite reads the alpha as how much of the scene the interface hides, and an unblended model hides all of it.
+	psout.Diffuse.w = 1.0;
+#	endif
 	return psout;
 }
 #	if defined(DCLF_PULLED)

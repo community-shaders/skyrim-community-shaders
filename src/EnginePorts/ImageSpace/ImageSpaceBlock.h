@@ -37,6 +37,7 @@ namespace RenderGraph::Engine::ImageSpace
 		// The slot effects' inputs.
 		std::array<float, 4> refractionTint{};  // manager +0x98
 		bool dofCompute = false;
+		std::array<bool, 5> dofSteps{};  // the depth of field's step flags (its +0x98 array): downsample, blur, composites 2 to 4
 		std::int32_t underwater = 0;
 		bool underwaterData = false;  // manager +0xB8, the underwater depth of field
 		std::array<float, 4> underwaterDof{};
