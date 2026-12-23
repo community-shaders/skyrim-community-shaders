@@ -301,7 +301,7 @@ is a hint and no failure, since some of the game's meshes do.
 
 The picture has what the GPU-driven Z-prepass draws. It leaves out grass and tree LOD, first person, decals, water, and blended and effect
 draws. Cells the CPU-driven pipeline draws (interiors) have no picture: there the meshes of every object in a draw set are checked, seen or
-not. Meshes the engine rewrites (faces) have no checksum.
+not. Meshes the engine rewrites (faces) have no checksum, and a mesh a plugin wrote into has none from then on.
 
 The history is always recorded (`EnginePorts/Buffers/GeometryHistory.h`, `Diagnostics/MeshCapture/MeshHistory.h`): the checksum is
 taken on the thread that makes the buffer, and the events go into rings of a fixed size. `pools.txt` has the times and the memory.

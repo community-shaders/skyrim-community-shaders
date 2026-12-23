@@ -144,7 +144,7 @@ namespace SceneRenderer
 		RenderGraph::BufferRef indexRef;
 		std::uint64_t vertexBytes = 0;
 		std::uint64_t indexBytes = 0;
-		std::uint64_t indexContents = 0;  // the index lease's contents: no other buffer's, even at the same address, and kept over a move. 0 without one
+		std::uint64_t indexContents = 0;  // the index lease's contents: no other buffer's, even at the same address, kept over a move and new after a write. 0 without one
 		// For a skin partition, the next partition slot whatever the frame's mask.
 		std::uint32_t nextPartition = kNoPartition;
 	};

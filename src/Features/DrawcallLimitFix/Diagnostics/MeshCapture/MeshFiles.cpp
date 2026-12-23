@@ -132,8 +132,9 @@ namespace DCLF::Diagnostics::MeshCapture
 					text += fmt::format("  {}: contents {}, not in the geometry pool\n", a_what, a_contents);
 					return;
 				}
-				text += fmt::format("  {}: contents {}, made at frame {} at {}:{}, {} bytes, checksum {:016x}, moved {} times\n", a_what, a_contents, a_record->frame,
-					a_record->made.view, a_record->made.offset, a_record->bytes, a_record->checksum, a_record->moves);
+				text += fmt::format("  {}: contents {}, made at frame {} at {}:{}, {} bytes, checksum {:016x}, moved {} times{}\n", a_what, a_contents, a_record->frame,
+					a_record->made.view, a_record->made.offset, a_record->bytes, a_record->checksum, a_record->moves,
+					a_record->rewritten ? ", then written by a plugin" : "");
 				if (const auto at = movesOf.find(a_contents); at != movesOf.end())
 					for (const auto* move : at->second)
 						text += fmt::format("    frame {}: moved from {}:{} to {}:{} in batch {}\n", move->frame, move->from.view, move->from.offset, move->to.view, move->to.offset,

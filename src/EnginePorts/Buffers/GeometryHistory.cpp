@@ -65,6 +65,23 @@ namespace RenderGraph::Engine::Buffers::GeometryHistory
 			a_record.last = to;
 			++a_record.moves;
 		}
+
+		/** @brief One object the pool named: a move is noted, and a written object is filed under its new number. */
+		void Follow(Ledger& a_ledger, std::uint64_t a_contents, std::uint32_t a_frame, std::uint64_t a_batch)
+		{
+			const auto it = a_ledger.records.find(a_contents);
+			if (it == a_ledger.records.end())
+				return;
+			NoteMove(a_ledger, a_contents, it->second, a_frame, a_batch);
+			const auto item = it->second.item.lock();
+			const std::uint64_t now = item ? item->Contents() : a_contents;
+			if (now == a_contents)
+				return;
+			Record record = std::move(it->second);
+			record.rewritten = true;
+			a_ledger.records.erase(it);
+			a_ledger.records.insert_or_assign(now, std::move(record));
+		}
 	}
 
 	std::uint64_t Checksum(const void* a_data, std::size_t a_bytes)
@@ -108,13 +125,16 @@ namespace RenderGraph::Engine::Buffers::GeometryHistory
 		const bool complete = pool->ReadMoves(ledger.cursor, [&](const org::RangeMoves& a_moves) {
 			batch = a_moves.sequence;
 			for (const auto contents : a_moves.contents)
-				if (const auto it = ledger.records.find(contents); it != ledger.records.end())
-					NoteMove(ledger, contents, it->second, frame, batch);
+				Follow(ledger, contents, frame, batch);
 		});
 		if (!complete) {
 			++ledger.costs.movesMissed;
-			for (auto& [contents, record] : ledger.records)
-				NoteMove(ledger, contents, record, frame, ledger.cursor);
+			std::vector<std::uint64_t> all;
+			all.reserve(ledger.records.size());
+			for (const auto& [contents, record] : ledger.records)
+				all.push_back(contents);
+			for (const auto contents : all)
+				Follow(ledger, contents, frame, ledger.cursor);
 		}
 		for (std::size_t i = 0; i < kPrunedPerFrame && !ledger.records.empty(); ++i) {
 			if (ledger.pruned >= ledger.records.size())
@@ -149,7 +169,7 @@ namespace RenderGraph::Engine::Buffers::GeometryHistory
 			auto& kind = kinds[item->Kind()];
 			++kind.buffers;
 			kind.bytes += record.bytes;
-			if (!seen.emplace(record.checksum, record.bytes).second) {
+			if (!record.rewritten && !seen.emplace(record.checksum, record.bytes).second) {
 				++kind.copies;
 				kind.copyBytes += record.bytes;
 			}

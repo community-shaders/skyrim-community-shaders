@@ -43,7 +43,7 @@ namespace SceneRenderer
 	 * With pinless imports DXVK may move a buffer. Each import is registered with Relocation::DxvkSource, which hands the lease's owner
 	 * the old storage and tells the instance. The entry goes at the next BeginFrame, and the next Acquire imports the new storage.
 	 * The engine's static geometry lies in the geometry pool instead. Its lease holds the range the bytes lie in, and BeginFrame reads
-	 * from the pool which objects have another range now.
+	 * from the pool which objects have another range or other bytes now.
 	 */
 	class GpuResources
 	{
@@ -60,7 +60,7 @@ namespace SceneRenderer
 		{
 			Buffer buffer;
 			std::uint64_t generation = 0;  // unique on successful import, including pointer reuse
-			std::uint64_t contents = 0;  // names the bytes, so it stays the same when the pool moves them. Unique as generation is
+			std::uint64_t contents = 0;  // names the bytes: the same after the pool moves them, another after a write. Unique as generation is
 			std::shared_ptr<const void> owner;  // pins the D3D11 buffer and its range, and keeps the entry
 		};
 
@@ -102,8 +102,8 @@ namespace SceneRenderer
 		void BeginFrame();
 
 		/**
-		 * @brief The owner's thread, after BeginFrame. The moves since a_cursor last read, for users that keep refs across frames to
-		 * acquire again. False: the log no longer reaches back that far, so the user checks everything it keeps.
+		 * @brief The owner's thread, after BeginFrame. The buffers moved or written since a_cursor last read, for users that keep refs, or
+		 * something made from the bytes, across frames to acquire again. False: the log no longer reaches back that far, so the user checks everything it keeps.
 		 */
 		bool MovedSince(MovedBuffers::Cursor& a_cursor, std::vector<ID3D11Buffer*>& a_moved) const { return moves.Read(a_cursor, a_moved); }
 

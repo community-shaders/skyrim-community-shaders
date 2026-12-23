@@ -299,7 +299,7 @@ namespace SceneRenderer
 			geometryLog.Push(a_slot);
 			++geometryShapes;
 		}
-		/** @brief Only the buffers' place in the record changed. */
+		/** @brief Only the buffers' place or bytes changed, and in the record only what names them. */
 		void NoteGeometryMoved(std::uint32_t a_slot) { geometryLog.Push(a_slot); }
 		SharedEventLog<std::uint32_t> materialLog;
 		void NoteMaterial(std::uint32_t a_slot) { materialLog.Push(a_slot); }
