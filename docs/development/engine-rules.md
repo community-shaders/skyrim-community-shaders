@@ -110,7 +110,8 @@ Look here before you write a queue, a cache or a thread.
 | Run work off the frame | A lane (`Frame::MakeLane`, `JobLane`) or `Frame::Detach` | `src/RenderGraph/Async/Lanes.h` |
 | Free something once the GPU is done with it | The retirement clock, or `Snapshot::Retire` for engine objects | `src/RenderGraph/Async/Retirement.h`, `src/Snapshot/Retire.h` |
 | Write engine state from any thread | `GameThread::Write` | `src/Utils/GameThread.h` |
-| Assert which thread owns some state | `ThreadSide::ExpectRender`, `ExpectGame` | `src/Utils/ThreadSide.h` |
+| Read an engine object | `CS_ENGINE_READ`, in a capture | `src/Snapshot/EngineReads.h` |
+| Assert which thread owns some state | `ThreadSide::OwnedBy<Side, T>` for a value, `ThreadSide::ExpectRender`, `ExpectGame` for code | `src/Utils/ThreadOwned.h`, `ThreadSide.h` |
 
 - **Don't use `std::atomic<std::shared_ptr>` for a new per-frame hand-off.** MSVC's version takes a lock. `LatestSlot` does not.
 - **Don't start a thread.** Use a lane on the shared executor. If you really need one, name it and add a row to
@@ -136,6 +137,7 @@ The rules are in [shader-rules.md](./shader-rules.md). These cause the most trou
 | DCLF's layout rules | `python tools/dclf-layout-check.py` |
 | Holders and engine lifetimes | `python tools/check-holders.py`, `python tools/check-engine-lifetimes.py` |
 | Writes to game state | `python tools/check-game-writes.py` |
+| Raw reads of engine memory | `python tools/check-engine-reads.py` (`--list <file>` shows them) |
 | Menu text and debug sections | `python tools/check-hardcoded-ui-strings.py --check`, `python tools/check-debug-sections.py` |
 | Translations | `python tools/extract-i18n.py --write`, then `python tools/sort-i18n.py --write --prune-extra` |
 | It works in game | `python tools/cs-test/cs_test.py run native-vulkan+quick --stage <name>` |
