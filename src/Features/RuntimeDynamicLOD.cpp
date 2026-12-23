@@ -562,10 +562,10 @@ void RuntimeDynamicLOD::MakeLOD()
 			logger::info("[Runtime Dynamic LOD] LOD goes into {}", PathText(paths.output));
 		}
 		const cslod::ingame::Options options{ .settings = MakeRequest(settings, lod4Chosen), .dynamic = settings.DynamicLOD };
-		cslod::ingame::ProgressWindow window(LogLine, { .title = L"Community Shaders",
-														  .message = Wide(T(TKEY("window_message"), "Making distant LOD for your load order. Skyrim starts when it's done.")),
-														  .skip = Wide(T(TKEY("window_skip"), "Skip this time")),
-														  .stopping = Wide(T(TKEY("window_stopping"), "Stopping")) });
+		cslod::ingame::ProgressWindow window(LogLine, { .title = L"Community Shaders Dynamic LOD",
+														  .message = Wide(T(TKEY("window_message"), "Building LOD for your load order. Skyrim will start when it's done.")),
+														  .skip = Wide(T(TKEY("window_skip"), "Skip This Time")),
+														  .stopping = Wide(T(TKEY("window_stopping"), "Stopping...")) });
 		cslod::ingame::Prepared prepared;
 		window.Run([&] { prepared = cslod::ingame::Prepare(paths, options, window); });
 
