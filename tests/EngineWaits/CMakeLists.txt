@@ -1,0 +1,10 @@
+# The engine trace's own logic: the recorder, the import swap and the interval arithmetic. It builds without the game.
+cmake_minimum_required(VERSION 3.21)
+project(EngineWaitsTests LANGUAGES CXX)
+enable_testing()
+set(SCHEDULING ../../src/Scheduling)
+add_executable(EngineWaitsTests EngineWaitsTests.cpp ${SCHEDULING}/EngineTrace.cpp ${SCHEDULING}/ImportWaits.cpp)
+target_compile_features(EngineWaitsTests PRIVATE cxx_std_23)
+target_compile_definitions(EngineWaitsTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_include_directories(EngineWaitsTests PRIVATE ../../src)
+add_test(NAME EngineWaitsTests COMMAND EngineWaitsTests)
