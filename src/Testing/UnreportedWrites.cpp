@@ -96,8 +96,11 @@ namespace Testing
 				if (w.report && a_api) {
 					if (hidden || buffers)
 						a_api->NotifyWritten(a_object, SWF_FIELD_HIDDEN);
-					if (buffers || positions)
-						a_api->NotifyWritten(a_object, SWF_FIELD_SKIN);
+					if (buffers || positions) {
+						auto* const geometry = a_object->AsGeometry();
+						const bool ownMesh = !positions && geometry && !geometry->GetGeometryRuntimeData().skinInstance;
+						a_api->NotifyWritten(a_object, ownMesh ? SWF_FIELD_MESH : SWF_FIELD_SKIN);
+					}
 				}
 			}
 			if (auto* node = a_object->AsNode())

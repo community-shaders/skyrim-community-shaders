@@ -580,7 +580,7 @@ namespace SceneRenderer::Scene
 
 		// The report's bits something here or elsewhere follows: HiddenStores the hidden bit, FadeEvents the fade, FaceSnapshots the skin too.
 		constexpr SWF_Fields kFollowedFields = SWF_FIELD_HIDDEN | SWF_FIELD_TRANSFORM | SWF_FIELD_FADE | SWF_FIELD_SWITCH_INDEX | SWF_FIELD_CHILDREN |
-		                                       SWF_FIELD_PROPERTIES | SWF_FIELD_SHADER_FLAGS | SWF_FIELD_MATERIAL | SWF_FIELD_SKIN;
+		                                       SWF_FIELD_PROPERTIES | SWF_FIELD_SHADER_FLAGS | SWF_FIELD_MATERIAL | SWF_FIELD_SKIN | SWF_FIELD_MESH;
 
 		// A plugin's report of its own direct store, such as RaceMenu's NiOverride values and body morphs.
 		void OnWritten(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
@@ -618,6 +618,8 @@ namespace SceneRenderer::Scene
 			if (geometry && (fields & SWF_FIELD_SKIN))
 				PushGeometryUpdate(geometry, SceneCapture::GeometryRecord::kSkin | SceneCapture::GeometryRecord::kRenderer |
 												 SceneCapture::GeometryRecord::kDismember);
+			else if (geometry && (fields & SWF_FIELD_MESH))
+				PushGeometryUpdate(geometry, SceneCapture::GeometryRecord::kRenderer);
 			if (fields & SWF_FIELD_TRANSFORM) {
 				PushNode(node);
 				FrameValueMoves::PushNode(node);
