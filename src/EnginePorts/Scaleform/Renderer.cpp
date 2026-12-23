@@ -1402,6 +1402,36 @@ namespace RenderGraph::Engine::Scaleform
 		};
 	}
 
+	bool OpenStreamDrew(const RE::GTexture* a_texture, const float (&a_uv)[4])
+	{
+		// Only the thread that records the UI may look at its stream.
+		if (t_uiMode == UiMode::None || !Rec().stream)
+			return false;
+		const auto& stream = *Rec().stream;
+		const auto named = stream.named.find(a_texture);
+		if (named == stream.named.end())
+			return false;
+		const auto view = ReadTextureInfo(a_texture).view;
+		if (stream.textures[named->second].view != view)
+			return false;
+		// Back to where the stream first named the texture with this view.
+		for (auto it = stream.commands.rbegin(); it != stream.commands.rend(); ++it) {
+			if (it->key != a_texture)
+				continue;
+			if (it->op == UiOp::Texture && stream.textures[static_cast<std::size_t>(it->a)].view != view)
+				return false;
+			if (it->op != UiOp::DrawBitmaps)
+				continue;
+			const auto* bitmaps = it->a > 0 ? &PayloadAs<BitmapDesc>(stream, *it) : nullptr;
+			for (std::int32_t i = 0; i < it->a; ++i) {
+				const auto& uv = bitmaps[i].texCoords;
+				if (uv[0] < a_uv[2] && uv[2] > a_uv[0] && uv[1] < a_uv[3] && uv[3] > a_uv[1])
+					return true;
+			}
+		}
+		return false;
+	}
+
 	/** @brief Logs, with the census, how native mode's DrawInterface calls ran and CS's UI objects. */
 	void Translation::ReportNativeUi()
 	{
