@@ -44,7 +44,8 @@ void TerrainPages::Setup()
 	contentWrites.Reserve(kContentStagingBytes, kContentStagingRegions);
 	tableWrites.Reserve(kTableStagingBytes, kTableStagingRegions);
 	lane = &RenderGraph::Frame::MakeLane({ .name = "ExtendedMaterials.TerrainPages" }, [this] { Run(); });
-	residency.SetupGraph(tableWrites, ORGTerrainVT::TileRows());
+	tileRows = port.TileRows();
+	residency.SetupGraph(tableWrites, tileRows);
 	lod.SetupGraph(contentWrites, tableWrites, [this] { (void)lane->Notify(); });
 	port.SetWorkSource([] { return g_pages->TakeWork(); });
 }
@@ -55,8 +56,13 @@ void TerrainPages::BeginFrame(const std::vector<std::pair<std::int32_t, std::int
 	landDrawn = false;
 	auto view = LodTerrain::CurrentView(world);
 	const auto wanted = testMode.load(std::memory_order_relaxed);
-	const bool changed = view.worldSpace != worldSpace || wanted != mode;
+	// A resize can bring a pool with more or fewer rows, whose tiles hold nothing yet: every page is wrong, as in a new worldspace.
+	const auto rows = port.TileRows();
+	const bool changed = view.worldSpace != worldSpace || wanted != mode || rows != tileRows;
+	if (rows != tileRows)
+		port.PoolChanged();
 	if (changed) {
+		tileRows = rows;
 		worldSpace = view.worldSpace;
 		mode = wanted;
 		view.world = ++world;
@@ -72,7 +78,7 @@ void TerrainPages::BeginFrame(const std::vector<std::pair<std::int32_t, std::int
 	// Without land there is nothing to page, and the lane has cleared its state once it saw the change.
 	if (!worldSpace && !changed)
 		return;
-	states.Post(std::make_unique<State>(view, a_landCells, a_contentKey * 31 + resets.load(std::memory_order_relaxed), mode != TestMode::Direct, mode == TestMode::Broken));
+	states.Post(std::make_unique<State>(view, a_landCells, a_contentKey * 31 + resets.load(std::memory_order_relaxed), tileRows, mode != TestMode::Direct, mode == TestMode::Broken));
 	(void)lane->Notify();
 }
 
@@ -175,7 +181,7 @@ void TerrainPages::Run()
 	if (state.view.world != laneWorld) {
 		laneWorld = state.view.world;
 		// The render thread has put the empty table and window in their place.
-		residency.ResetTable();
+		residency.ResetTable(state.tileRows);
 		tableWrites.ForgetConstants();
 	}
 	Feedback feedback;

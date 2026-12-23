@@ -27,7 +27,7 @@
  * run it (TakeWork), which reports the pages it baked. A page whose loaded land did not draw stays requested. The next plan follows that report.
  * So nothing waits: until a page is there, land shows a coarser page or blends its layers itself (Lighting.hlsl).
  *
- * A worldspace change makes every page wrong at once. The render thread then uploads an empty page table made at setup, and takes from a plan
+ * A worldspace change makes every page wrong at once, and so does a new pool after a resize. The render thread then uploads an empty page table made at setup, and takes from a plan
  * of another worldspace only its LOD data and layers, which are keyed.
  */
 class TerrainPages
@@ -87,6 +87,7 @@ private:
 		LodTerrain::View view;
 		std::vector<std::pair<std::int32_t, std::int32_t>> landCells;
 		std::uint64_t contentKey = 0;
+		std::uint32_t tileRows = 0;  // the pool's, which change only with view.world
 		bool pages = true;
 		bool broken = false;  // TestMode::Broken
 	};
@@ -131,7 +132,8 @@ private:
 	std::uint64_t world = 0;
 	RE::TESWorldSpace* worldSpace = nullptr;
 	TestMode mode = TestMode::Pages;
-	bool tableStale = false;  // the GPU's page table is another worldspace's
+	std::uint32_t tileRows = 0;  // the pool's this frame
+	bool tableStale = false;  // the GPU's page table is another worldspace's or another pool's
 	bool landDrawn = false;
 	TerrainVT::Counters shown;
 

@@ -581,9 +581,10 @@ void TerrainVT::InvalidateAll()
 	asked.clear();
 }
 
-void TerrainVT::ResetTable()
+void TerrainVT::ResetTable(uint32_t a_tileRows)
 {
 	InvalidateAll();
+	tiles.assign(static_cast<size_t>(kTilesX) * a_tileRows, Tile{});
 	dirtyMips = (1u << kMips) - 1;
 }
 

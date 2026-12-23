@@ -168,8 +168,8 @@ public:
 	/** @brief Evicts every resident page and drops the bake queue. */
 	void InvalidateAll();
 
-	/** @brief InvalidateAll, and sends the whole page table again: the GPU's no longer matches. */
-	void ResetTable();
+	/** @brief InvalidateAll for a pool of a_tileRows rows, and sends the whole page table again: the GPU's no longer matches. */
+	void ResetTable(uint32_t a_tileRows);
 
 	/** @brief Replaces the request set with a readback's kRequestUints words. */
 	void DecodeRequests(const uint32_t* data);
