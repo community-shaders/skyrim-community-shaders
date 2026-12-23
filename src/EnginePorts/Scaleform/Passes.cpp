@@ -312,7 +312,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			bool pendingDepth = false;
 			std::vector<std::shared_ptr<const RasterProgram>> pendingPrograms;  // null for a clear
 			bool committed = false;
-			bool executed = false;
+			bool tapped = false;  // the run reached the client's commit
 			const char* commitReason = nullptr;
 			bool commitLagged = false;  // the commit's reason is schedule lag, not a refusal
 		};
@@ -988,10 +988,10 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			client.active = [] { return Path().pending != nullptr; };
 			client.gates = { a_state.gate, a_state.instances };
 			// New reads register only once the display's last run is done, never between its runs.
-			client.executed = [](const FrameAnchors::Point&) {
+			client.tapped = [](const FrameAnchors::Point&) {
 				auto& state = Path();
 				if (state.pending)
-					state.executed = true;
+					state.tapped = true;
 			};
 			return client;
 		}
@@ -1644,7 +1644,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			state.pendingFirst = first;
 			state.pendingCount = std::min(kGateEntries, commandCount - first);
 			state.committed = false;
-			state.executed = false;
+			state.tapped = false;
 			state.commitReason = nullptr;
 			state.commitLagged = false;
 			const auto result = FrameAnchors::Run(Anchor::Interface);
@@ -1653,7 +1653,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			else if (!state.committed) {
 				a_reason = state.commitReason ? state.commitReason : "the commit did not run";
 				a_lagged = state.commitLagged;
-			} else if (!state.executed)
+			} else if (!state.tapped)
 				a_reason = "the client was not in the Interface epoch";
 		}
 		state.pending = nullptr;

@@ -686,6 +686,8 @@ struct ORGPostProcessing::Impl
 	bool exposureResolved = true;
 	// The build this frame's schedule holds. Every registration's commit runs it, since the client taps by id.
 	std::shared_ptr<ChainBuild> readyBuild;
+	// The build the last commit wrote, until its stage is submitted. A second tonemap may clear readyBuild before that.
+	std::shared_ptr<ChainBuild> committedBuild;
 	float2 displaySize{};
 	// A tonemap after the post stage was seen and logged.
 	bool passedLogged = false;
@@ -1032,12 +1034,16 @@ struct ORGPostProcessing::Impl
 		};
 		// The newest registration's callbacks run for the one the schedule holds (it taps by id), so they use the held build.
 		client.commit = [this](const FrameAnchors::Point&) {
-			if (readyBuild)
-				Commit(*readyBuild);
+			committedBuild = nullptr;
+			if (!readyBuild)
+				return;
+			Commit(*readyBuild);
+			if (ran)
+				committedBuild = readyBuild;
 		};
 		client.executed = [this](const FrameAnchors::Point&) {
-			if (readyBuild)
-				Executed(*readyBuild);
+			if (const auto committed = std::exchange(committedBuild, nullptr))
+				Executed(*committed);
 		};
 		client.active = [this] { return ready; };
 		std::string steps = "input";
@@ -1077,7 +1083,7 @@ struct ORGPostProcessing::Impl
 		ran = true;
 	}
 
-	/** @brief After a run whose commit reached the GPU with a_build. */
+	/** @brief After the stage that a_build's commit wrote was submitted. */
 	void Executed(const ChainBuild& a_build)
 	{
 		auto& pp = globals::features::postProcessing;

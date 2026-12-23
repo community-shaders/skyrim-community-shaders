@@ -127,6 +127,7 @@ namespace RenderGraph::Frame::Driver
 		OutsideLedgers,        // native mode: the immediate context ran work no graph pass or graph resource orders
 		UndeclaredAccess,      // development builds: CS handed a shader a raw index or ref of a resource no pass declared
 		D3D11Path,             // a ported client ran its D3D11 path in a graph mode
+		Untaken,               // one-time work was due and the frame had no pass that took it (OneShot.h)
 		Count
 	};
 

@@ -476,14 +476,14 @@ namespace RenderGraph::Engine::ImageSpace
 		{
 			auto& state = IS();
 			const auto count = a_count;
-			state.executed = false;
+			state.tapped = false;
 			state.flushing = true;
 			const auto result = FrameAnchors::Run(Anchor::ImageSpace);
 			state.flushing = false;
-			if (!result || !state.executed) {
+			if (!result || !state.tapped) {
 				state.lost += count;
 				static Util::ReasonLog s_lost("[ORG] ImageSpace: a batch the anchor could run did not draw", spdlog::level::err);
-				s_lost.Report(result ? "its graph did not hold the client" : "the anchor's run did not submit", fmt::format("{} draws missed this frame", count));
+				s_lost.Report(result ? "its graph did not hold the client" : "no stage took the anchor's run", fmt::format("{} draws missed this frame", count));
 				return;
 			}
 			state.taken += count;
@@ -929,6 +929,8 @@ namespace RenderGraph::Engine::ImageSpace
 				a_gate.OpenDispatch(pending.entry, pending.groups[0], pending.groups[1], pending.groups[2]);
 			else
 				a_gate.OpenDraw(pending.entry, pending.vertices);
+			if (pending.shot)
+				pending.shot->Take();
 		}
 	}
 

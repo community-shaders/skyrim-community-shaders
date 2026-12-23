@@ -334,8 +334,11 @@ void ORGVolumetricClouds::Setup(const PhysicalSky& a_feature)
 
 void ORGVolumetricClouds::RequestNeutral()
 {
-	if (impl)
-		impl->neutral = true;
+	if (!impl)
+		return;
+	impl->neutral = true;
+	// A run committed before this request does not answer it, though it may be submitted after.
+	impl->neutralCommitted = false;
 }
 
 bool ORGVolumetricClouds::OutputsWritten()

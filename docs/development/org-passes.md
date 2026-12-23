@@ -197,7 +197,8 @@ function:
 | `registerResources`  | registers the client's resources with the graph at each build.                                                |
 | `commit`             | render owner, each run, before submission: writes the run's latches, opens gates.                             |
 | `gates`              | the client's run gates, closed at each run before any commit.                                                 |
-| `executed`           | after a run whose submission held this registration's passes. The signal that work reached the GPU.           |
+| `executed`           | after the stage with what this tap committed was submitted. The signal that work reached the GPU.             |
+| `tapped`             | at the tap, right after the commit. Only tells a caller that its run reached the client.                      |
 | `active`, `declared` | whether the client works this run, or this frame. Off: its passes record only barriers.                       |
 | `sharedConstants`    | the stage copies CS's FrameBuffer, SharedData, FeatureData and Permutation into graph buffers.                |
 
@@ -221,8 +222,9 @@ function:
 
     - A gated dispatch or draw reads its group or vertex counts from the gate, so a closed gate does no work and the kept recording
       stays valid (`RenderGraph::RunGate`, `src/RenderGraph/RunGate.h`).
-    - Work that must happen once (a reset, a first fill) is a gate entry the commit opens until `executed` says it ran. It is never
-      a pass that leaves the graph.
+    - Work that must happen once (a reset, a first fill, a capture) is a gate entry the commit opens while a `Frame::OneShot`
+      (`src/RenderGraph/Frame/OneShot.h`) is due. The request completes when the stage is submitted, so a dropped frame leaves it
+      due, and it is due again when the texture it wrote is replaced. It is never a pass that leaves the graph.
     - A new key builds the graphs again off the render thread, often several of them, since they share memory for transients. The old
       graphs draw until the new ones are ready, so a client needs no transition code of its own, and its change shows a few frames
       late. When game state may do this is rule 18 in [engine-rules.md](./engine-rules.md).
@@ -468,8 +470,9 @@ debugging.md picks the tool for each symptom.
 - **Passes.** Three dispatches: a gated reset, the histogram (reads the scene, writes the histogram) and the average
   (moves the adaptation on from the histogram and the value the last frame left). A readback copy of the histogram sits before
   the average, which clears it, and one of the adaptation after it.
-- **First frame.** The commit opens the reset gate while the buffers hold nothing. `Executed` closes that state only once
-  a run with the reset reached submission. No frame counting.
+- **First frame.** The buffers' first fill is a `Frame::OneShot`: the commit opens the reset gate and takes the request, which
+  completes once a run with the reset was submitted. A shader reload restarts the adaptation through a second one. No frame
+  counting.
 - **Readback.** Results arrive some frames later and are taken without waiting.
 - **Publishing.** The adaptation and the constants are published for later passes in the chain.
 

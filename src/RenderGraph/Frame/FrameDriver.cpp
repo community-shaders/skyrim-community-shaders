@@ -17,6 +17,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/BoundaryCheck.h"
 #include "RenderGraph/Frame/MemoryDemand.h"
+#include "RenderGraph/Frame/OneShot.h"
 #include "RenderGraph/Frame/PostChain.h"
 #include "RenderGraph/Frame/Recipe.h"
 #include "RenderGraph/Frame/Revision.h"
@@ -402,6 +403,8 @@ namespace RenderGraph::Frame::Driver
 			ZoneScopedN("CS.Frame.Begin.IssueAdoptionRequests");
 			Builds::IssueAdoptionRequests();
 		}
+		// Before the adoption, so a request whose output is replaced now is not reported for the last frame.
+		OneShot::CheckExpected();
 		// The newest prepared frame revision switches in whole, before anything reads what it changes.
 		Revision::AdoptLatest();
 		// After the adoption, so the values it adopted are the ones compared.
@@ -553,6 +556,8 @@ namespace RenderGraph::Frame::Driver
 			return "undeclared access";
 		case TapError::D3D11Path:
 			return "D3D11 path in a graph mode";
+		case TapError::Untaken:
+			return "one-time work not taken";
 		default:
 			return "?";
 		}
@@ -619,6 +624,8 @@ namespace RenderGraph::Frame::Driver
 			return "CS gave a shader a raw index or ref of a resource no pass declared, so the graph does not order it";
 		case TapError::D3D11Path:
 			return "a client the graph runs reached its D3D11 path, which graph mode never takes";
+		case TapError::Untaken:
+			return "work that must happen once was due, and the frame had no pass that took it";
 		default:
 			return "the frame did not match its schedule";
 		}

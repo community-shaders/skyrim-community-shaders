@@ -616,7 +616,7 @@ Each anchor's ordering rule is in [org-extension-api-notes.md](./org-extension-a
     step, so nothing is reserved before the graph starts.
 2.  Once the runtime is active (`SetupResources`): make its programs and resources, then declare the client with `Frame::DeclareClient`.
     A client is an id, its passes (name, anchor, order key, kind, and a `make` that returns a new `TypedRenderGraphPass` at each
-    build), and optional callbacks: `registerResources`, `commit` (latch writes inside the epoch), `active` and
+    build), and optional callbacks: `registerResources`, `commit` (latch writes inside the epoch), `active`, `tapped` and
     `executed`, and its run gates (below, "Per-run work").
 3.  The passes declare what they read and write as any graph pass does. There are three import entry points. Engine targets
     come from `FrameAnchors::EngineTexture(FrameAnchors::Colour(RE::RENDER_TARGET))`, or `Depth(...)` and `Cubemap(...)`: the
@@ -744,11 +744,16 @@ Use these instead of counters, flags or frame counts. A pass's revision stays a 
     does (`OpenDispatch`, `OpenDraw`). An inactive client, or a commit that opens nothing, therefore costs a kept recording with
     no work, and never repeats an older run's counts. A copy has no indirect form: one that runs on some runs only is a raster
     copy through a gate, or a separate one-shot pass.
--   **Work that runs once.** A clear, an upload or a fill is a run gate entry: the commit opens it until `executed` says it ran. The pass
-    never leaves the graph. Its work must give the same result if it ran twice. A reset is a declared texture's renew count instead
-    (a History version is born cleared).
--   **The executed signal** (`ClientDesc::executed`). Called on the render thread after a run whose epoch was submitted with this
-    registration's passes in its graph and whose commit ran.
+-   **Work that runs once.** A clear, an upload, a fill or a capture is a run gate entry with a `Frame::OneShot`
+    (`src/RenderGraph/Frame/OneShot.h`): `Request()` where the need arises, and in the commit `if (shot.Due()) { open the entry;
+    shot.Take(); }`. The request completes when the stage is submitted. A dropped stage leaves it due, and so does a new version of
+    the texture it wrote. `Expect()` where the frame reaches its pass reports a request nothing takes (`TapError::Untaken`). The
+    pass never leaves the graph. Its work must give the same result if it ran twice. A reset is a declared texture's renew count
+    instead (a History version is born cleared). `CS_ORG_DROP_COMMIT_TEST=<n>` drops a stage's work every n frames to test this.
+-   **The executed signal** (`ClientDesc::executed`). Called on the render thread after the stage was submitted with this
+    registration's passes in its graph, once for each tap whose commit ran. `Run` has returned by then: a stage's taps only stage,
+    and its last step submits. `ClientDesc::tapped` is the call at the tap itself, for a caller that checks whether its run reached
+    the client. Nothing counts as done there.
     What that commit wrote is then in a submitted execution, and every later GPU use of the client's resources is ordered after
     it. Use it for work that counts as done once it ran (a regenerated table, a history reset), instead of counting frames.
 
@@ -788,11 +793,11 @@ Scaleform):
     that changes every frame rebuilds every frame: register once, gate per run.
 2.  **Check before a run** with `FrameAnchors::Place(id, anchor)`: whether an open stage holds the client and its schedule has it on.
     When not, nobody draws the batch, so it is a tap error that names the client (`Family::HeldForBatch`).
-3.  **Run** with `FrameAnchors::Run(point)`, which returns a `RunResult`: `RunStatus::Ran` (submitted), `Idle` (nothing active,
+3.  **Run** with `FrameAnchors::Run(point)`, which returns a `RunResult`: `RunStatus::Ran` (staged, or at the stage's last step submitted), `Idle` (nothing active,
     or no stage takes the tap), `Refused` (not the render owner, or no runtime) or `Failed` (the epoch failed; its clients
     are dropped at the next poll). It converts to true only for `Ran`. Anything else: the work is not drawn this frame, which is an
     error (DCLF's families report it in `RunClient`).
-4.  **Count it done** in the client's `executed` callback, which runs only for a run that was submitted with this registration's
+4.  **Count it done** in the client's `executed` callback, which runs once the stage was submitted with this registration's
     passes in its graph. It is the standard signal that the work reached submission.
 
 #### Engine draws in graph mode
