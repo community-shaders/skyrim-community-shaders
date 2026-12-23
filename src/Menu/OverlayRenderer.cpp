@@ -14,6 +14,7 @@
 #include "FeatureIssues.h"
 #include "Features/Effects11/Editor/Effects11Editor.h"
 #include "Features/Effects11/EffectManager.h"
+#include "Features/Effects11/ORG/ORGFxRuntime.h"
 #include "Features/RenderDoc.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
@@ -197,11 +198,26 @@ namespace
 		EndOverlaySurface();
 	}
 
-	/** @brief Effects 11 effects that failed to compile, or 0 while the effect manager is not up. */
+	/** @brief The files only the render graph skips: the effect manager reports its own errors for the others. */
+	std::vector<std::pair<std::string, std::string>> GetGraphOnlySkips()
+	{
+		auto skips = ORGFxRuntime::Get().GraphSkips();
+		if (!skips.empty()) {
+			const auto errors = EffectManager::GetSingleton().GetAllErrors();
+			std::erase_if(skips, [&](const auto& skip) {
+				return std::ranges::any_of(errors, [&](const std::string& error) { return error.starts_with(skip.first + ":"); });
+			});
+		}
+		return skips;
+	}
+
+	/** @brief Effects 11 effects that failed to compile, on FX11 or on the render graph, or 0 while the effect manager is not up. */
 	uint32_t GetFailedEffectCount()
 	{
 		auto& effectManager = EffectManager::GetSingleton();
-		return effectManager.IsInitialized() ? effectManager.GetFailedEffectCount() : 0;
+		if (!effectManager.IsInitialized())
+			return 0;
+		return effectManager.GetFailedEffectCount() + static_cast<uint32_t>(GetGraphOnlySkips().size());
 	}
 
 	void DrawShaderCompilationFailures(uint64_t failed, const Menu::ThemeSettings& themeSettings)
@@ -228,6 +244,8 @@ namespace
 					.c_str());
 			for (const auto& err : EffectManager::GetSingleton().GetAllErrors())
 				ImGui::TextColored(themeSettings.StatusPalette.Error, "  %s", err.c_str());
+			for (const auto& [file, reason] : GetGraphOnlySkips())
+				ImGui::TextColored(themeSettings.StatusPalette.Error, "  %s: %s", file.c_str(), reason.c_str());
 		}
 	}
 

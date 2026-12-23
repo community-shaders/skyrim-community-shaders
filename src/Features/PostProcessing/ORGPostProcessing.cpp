@@ -527,16 +527,16 @@ namespace
 
 namespace
 {
-	/** @brief What BeforeTonemap finds that is no variable yet: the chain's order, its mode and the effects' Update words. */
+	/** @brief What BeforeTonemap finds that is no variable yet: the chain's order, its mode and each effect's Update words. */
 	struct ChainSeen
 	{
 		std::vector<Index> order;
 		bool single = false;               // the scene is in kMAIN and only there: the chain neither reads nor writes kMAIN_COPY
 		bool linear = false;               // linear lighting: the scene is stored pre-exposed
 		ORGPostChain::Fusion fusion = ORGPostChain::Fusion::None;
-		std::vector<std::uint64_t> words;  // the effects' slots and Update words, then single, linear and fusion
+		std::vector<std::vector<std::uint64_t>> words;  // per effect in order, what its Update appended
 
-		friend bool operator==(const ChainSeen& a_left, const ChainSeen& a_right) { return a_left.words == a_right.words; }
+		bool operator==(const ChainSeen&) const = default;
 	};
 
 	/** @brief The chain's key: what it observed, the main targets' shape, and per effect in its order what Key read from the revision. */
@@ -794,14 +794,13 @@ struct ORGPostProcessing::Impl
 		const auto key = KeyFor(a_values);
 		if (!key)
 			return plan;
-		auto& pp = globals::features::postProcessing;
 		const auto& shape = key->shape;
 		ProgramPlan source(shape, key->observed.linear, key->observed.fusion, resolved);
 		// As Rebuild: the input copy, the effects in order, then the output copies.
 		source.Raster(ORGPostChain::kCopyShader, ShaderBindings::Words<CopyBlock>(), { ORGPostChain::kInputFormat });
 		for (std::size_t i = 0; i < key->observed.order.size(); ++i) {
 			const auto slot = static_cast<std::size_t>(key->observed.order[i]);
-			effects[slot]->Programs(source, *pp.pipeline[slot], key->effects[i]);
+			effects[slot]->Programs(source, { .key = key->effects[i], .observed = key->observed.words[i] });
 		}
 		// Fusion::Converted's Composite writes kMAIN itself. GradedLast's does so only where it does not read it, which the build knows.
 		if (key->observed.fusion != ORGPostChain::Fusion::Converted)
@@ -924,7 +923,6 @@ struct ORGPostProcessing::Impl
 		next->passes = std::make_unique<RenderGraph::AnchorPasses::Builder>(FrameAnchors::Anchor::Tonemap, ORGPostChain::kClientId, ORGPostChain::kOrderBase,
 			next->latch, next->gate);
 		next->main = main;
-		auto& pp = globals::features::postProcessing;
 		auto build = std::make_shared<ChainBuild>();
 		build->state = next;
 		build->order = order;
@@ -958,7 +956,7 @@ struct ORGPostProcessing::Impl
 				readsMain = false;
 			}
 			ORGPostChain::Builder builder(*next, programSet, shape, linearKey, fusion, StepName(index));
-			auto run = effects[slot]->BuildRun(builder, *pp.pipeline[slot], a_key.effects[i]);
+			auto run = effects[slot]->BuildRun(builder, { .key = a_key.effects[i], .observed = a_key.observed.words[i] });
 			if (!run && !builder.Failed())
 				builder.Fail("it made no run");
 			build->runs.push_back(std::move(run));
@@ -1200,8 +1198,7 @@ void ORGPostProcessing::BeforeTonemap(const RenderGraph::Engine::TonemapTargets&
 		// D3D11 never draws the chain here. Only an effect whose key imports what SetupResources makes is set up.
 		if (s.effects[slot]->ReadsD3D11Resources())
 			pp.EnsureResources(feature);
-		seen.words.push_back(slot);
-		if (const char* why = s.effects[slot]->Update(feature, seen.words))
+		if (const char* why = s.effects[slot]->Update(feature, seen.words.emplace_back()))
 			Fatal(std::format("{}: {}", feature.GetType(), why));
 	}
 
@@ -1218,9 +1215,6 @@ void ORGPostProcessing::BeforeTonemap(const RenderGraph::Engine::TonemapTargets&
 	seen.single = single;
 	seen.linear = linear;
 	seen.fusion = fusion;
-	seen.words.push_back(std::uint64_t(single));
-	seen.words.push_back(std::uint64_t(linear));
-	seen.words.push_back(static_cast<std::uint64_t>(fusion));
 	s.displaySize = Util::DisplaySize();
 
 	// A change is a new key, built when the next revision starts. This frame runs the build its schedule holds.

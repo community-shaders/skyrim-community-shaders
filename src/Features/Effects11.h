@@ -237,20 +237,19 @@ public:
 
 	/**
 	* @brief What the render graph's declarations follow. Not saved.
-	* The writers below raise them: Effects11's SettingManager, its effects' UI variables, reloads and shader cache clears.
+	* The writers below raise them: Effects11's SettingManager and shader cache clears.
 	*/
 	static constexpr std::uint32_t kVolumetricRaysBit = 1u;
 	static constexpr std::uint32_t kSunRaysBit = 2u;
 	static constexpr std::uint32_t kMoonRaysBit = 4u;
 	CS::Setting<std::uint32_t> raysToggles = 0;        // EnableVolumetricRays, EnableSunRays and EnableMoonRays, a bit each
 	CS::Setting<std::uint32_t> shaderCacheClears = 0;  // ClearShaderCache calls: the rays' programs are built again
-	CS::Setting<std::uint32_t> fxShapeWrites = 0;      // writes to what the ORG FX runtime plans its chain from
 
 	/**
-	* @brief Any thread, with SettingManager's lock released. A setting, a UI variable or the effects changed, so the FX chain's
-	* shape and the rays' toggles may have. Raises fxShapeWrites and sets raysToggles.
+	* @brief Any thread, with SettingManager's lock released. A setting changed, so the rays' toggles may have. Sets raysToggles. The FX
+	* chain needs no call: the ORG FX runtime observes what it is planned from.
 	*/
-	void NoteShapeWrite();
+	void NoteSettingsWrite();
 
 	PerFrame GetCommonBufferData();
 	/** @brief Fills the [SKYSCATTERING] and cloud lighting fields of the per-frame buffer. */

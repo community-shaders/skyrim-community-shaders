@@ -22,7 +22,8 @@ namespace DirectX
 *
 * One copy pass at the Capture anchor copies the source into a readback buffer. It is recorded at execution from the capture its
 * run stored, so a kept recording needs nothing new. The bytes come back at a later capture point and the frame never waits.
-* D3D11's staging copy is used only when the graph cannot take a capture at all.
+* A capture the graph cannot take yet is asked for again at a later capture point. D3D11's staging copy is used only for a source the
+* graph cannot import, and never in native mode, which has no D3D11 content.
 * The pre-UI clean scene is a graph copy too: at the UI stage's FrameGeneration step, after the post chain and before the UI, kFRAMEBUFFER
 * is copied into a graph texture that a capture of that frame then reads. It needs no D3D11 content, so it also works in native mode.
 * The texture and its client are declared once, at setup, on DisplaySize and HdrEnabled, so they switch in with a frame revision.
@@ -71,12 +72,15 @@ public:
 	/** @brief At SetupResources. Outside graph mode it does nothing; in graph mode a failure is fatal. */
 	void Setup();
 
-	/**
-	* @brief At the capture point. a_onPixels runs from a later Poll once the GPU copy is done.
-	* @return False when the graph cannot take it. The caller then copies with D3D11, except a burst (a_burst), which skips the
-	* frame and logs nothing.
-	*/
-	bool Capture(const Source& a_source, OnPixels a_onPixels, bool a_burst = false);
+	enum class Taken : std::uint8_t
+	{
+		Yes,
+		Busy,        // earlier captures still hold the source or every buffer: ask again at a later capture point
+		Unsupported  // the graph cannot read the source
+	};
+
+	/** @brief At the capture point. a_onPixels runs from a later Poll once the GPU copy is done, only after Yes. A burst (a_burst) logs nothing. */
+	Taken Capture(const Source& a_source, OnPixels a_onPixels, bool a_burst = false);
 
 	/** @brief The readback buffers to keep from the next source change on (never fewer than before). A burst asks for one per frame in flight. */
 	void SetRing(std::size_t a_buffers);

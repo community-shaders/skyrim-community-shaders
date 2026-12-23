@@ -212,6 +212,7 @@ struct PostProcessing : Feature
 
 	[[nodiscard]] CinematicCamera::Controller& GetCinematicCamera() { return cinematicCamera; }
 
+	/** @brief Render thread, including the menu: UpdatePipeline replaces instances there. Another thread reads a setting by name (CS::AdoptedSetting). */
 	template <typename T>
 	T* GetPipelineFeature(FeaturePipelineIndex idx)
 	{

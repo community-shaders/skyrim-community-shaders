@@ -386,19 +386,28 @@ std::string UnifiedPresetCatalog::DescribeConflicts(const std::vector<std::strin
 
 std::filesystem::path UnifiedPresetCatalog::ResolveActivePackPath(std::string_view utf8Path) const
 {
+	return ResolvePackPath(utf8Path, activePackId, enabledScenePackIds);
+}
+
+std::filesystem::path UnifiedPresetCatalog::ResolvePackPath(std::string_view utf8Path, const std::string& activeId, const std::vector<std::string>& scenePackIds)
+{
 	const auto path = Util::PathHelpers::FromUtf8(utf8Path);
 	std::error_code ec;
 	if (path.empty() || path.is_absolute() || std::filesystem::exists(path, ec))
 		return path;
+	const auto findIn = [&](const std::string& id) -> std::optional<std::filesystem::path> {
+		// An orphan's id is no folder name (GetActivePackRoot).
+		if (id.empty() || id.contains(':'))
+			return std::nullopt;
+		auto packPath = Util::PathHelpers::GetUnifiedPackPath(id) / path;
+		return std::filesystem::exists(packPath, ec) ? std::optional(std::move(packPath)) : std::nullopt;
+	};
 	// The active pack wins, so a stacked pack cannot redirect a path the pipeline owner ships.
-	auto packRoots = GetActivePackRoots();
-	if (const auto activeRoot = GetActivePackRoot(); !activeRoot.empty()) {
-		std::erase(packRoots, activeRoot);
-		packRoots.insert(packRoots.begin(), activeRoot);
-	}
-	for (const auto& packRoot : packRoots)
-		if (auto packPath = packRoot / path; std::filesystem::exists(packPath, ec))
-			return packPath;
+	if (auto found = findIn(activeId))
+		return *found;
+	for (const auto& id : scenePackIds)
+		if (auto found = findIn(id))
+			return *found;
 	return path;
 }
 

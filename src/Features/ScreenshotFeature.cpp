@@ -14,6 +14,7 @@
 #include "Features/PhysicalSky.h"
 #include "Features/Screenshot/Avif.h"
 #include "Features/Screenshot/ORGScreenshot.h"
+#include "RenderGraph/Native/Native.h"
 #include "Features/Upscaling.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
@@ -998,8 +999,8 @@ void ScreenshotFeature::ProcessCaptureRequest()
 		lastTimedPresent = present;
 		presentMs[presentsTimed++ % presentMs.size()] = ScreenshotBurst::NowMs();
 	}
-	// A deferred capture keeps the path it was requested with.
-	if (!captureDeferred) {
+	// A deferred or waiting capture keeps the path it was requested with.
+	if (!captureDeferred && !captureWaiting) {
 		captureOutputPath.clear();
 		captureKeep.reset();
 		captureEngineTarget = -1;
@@ -1043,9 +1044,19 @@ void ScreenshotFeature::ProcessCaptureRequest()
 			captureRequested = true;
 		} else {
 			captureDeferred = false;
+			captureWaiting = false;
+			try {
+				Capture();
+			} catch (const std::exception& e) {
+				logger::error("Screenshot capture failed: {}", e.what());
+			} catch (...) {
+				logger::error("Screenshot capture failed with an unknown exception.");
+			}
+			if (captureWaiting)
+				captureRequested = true;
 #if !defined(CS_RELEASE_PROFILE)
 			// A scripted shot names the snapshot its frame rendered (cs-test's cadence comparison reads it).
-			if (!captureOutputPath.empty()) {
+			if (!captureWaiting && !captureOutputPath.empty()) {
 				// The eye the frame drew with, to compare with the player's place the shot step logged, and in native what DCLF still withholds.
 				const auto& camera = Snapshot::FrameCamera::Main();
 				const auto& eye = camera.GetCameraPosAdjust();
@@ -1056,13 +1067,6 @@ void ScreenshotFeature::ProcessCaptureRequest()
 					Snapshot::FrameCamera::Owned() ? "; " + DrawcallLimitFix::DescribeLoadHold() + "; " + DrawcallLimitFix::AuditFrameRows() : std::string());
 			}
 #endif
-			try {
-				Capture();
-			} catch (const std::exception& e) {
-				logger::error("Screenshot capture failed: {}", e.what());
-			} catch (...) {
-				logger::error("Screenshot capture failed with an unknown exception.");
-			}
 		}
 	}
 	// The render graph's readbacks: finished ones go to the screenshot lane.
@@ -1236,7 +1240,13 @@ void ScreenshotFeature::ShowInGameNotification(std::string message)
 
 void ScreenshotFeature::Capture()
 {
-	(void)CaptureInto(nullptr, nullptr);
+	std::string why;
+	if (CaptureInto(nullptr, &why) || captureWaiting || captureOutputPath.empty())
+		return;
+	// The test runner's exit waits for every scripted capture, so a lost one is counted off.
+	logger::error("[TEST] shot {} was lost ({}); it has no file", captureOutputPath.filename().string(), why);
+	if (scriptedInFlight.load(std::memory_order_acquire) != 0)
+		scriptedInFlight.fetch_sub(1, std::memory_order_acq_rel);
 }
 
 bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst>& a_burst, std::string* a_why)
@@ -1367,14 +1377,22 @@ bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst
 				logger::error("Screenshot failed: could not hand off to the screenshot lane: {}", e.what());
 			}
 		};
-		const bool onGraph = ORGScreenshot::Get().Capture(OrgSource(src), std::move(onPixels), a_burst != nullptr);
-		if (onGraph) {
+		const auto taken = ORGScreenshot::Get().Capture(OrgSource(src), std::move(onPixels), a_burst != nullptr);
+		if (taken == ORGScreenshot::Taken::Yes) {
 			logger::debug("Screenshot copied on the render graph from {}", src.description);
 			return true;
 		}
 		// A burst's frame is never copied with D3D11 in a graph mode: native has no D3D11 content.
 		if (a_burst)
 			return fail("render graph busy");
+		if (taken == ORGScreenshot::Taken::Busy) {
+			captureWaiting = true;
+			return fail("render graph busy");
+		}
+		if (RenderGraph::Engine::Native::Active()) {
+			logger::error("Screenshot failed: the render graph cannot copy {}.", src.description);
+			return fail("the render graph cannot copy its source");
+		}
 		screenshot = std::move(*shared);
 	}
 	// The graph's clean scene has no D3D11 texture to copy instead.

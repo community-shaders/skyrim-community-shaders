@@ -68,13 +68,13 @@ namespace ORGPostChain
 				return nullptr;
 			}
 
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t>) override
+			void Programs(ProgramSource& a_programs, const EffectInputs&) override
 			{
 				LoadProgram(a_programs);
 				LoadClear(a_programs);
 			}
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t>) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs&) override
 			{
 				const auto& shape = a_builder.GetShape();
 				// The output takes kMAIN_COPY's format.

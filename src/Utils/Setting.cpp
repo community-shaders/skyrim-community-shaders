@@ -129,8 +129,10 @@ namespace CS
 		auto& cell = table.cells[a_id];
 		if (!cell)
 			cell = std::make_unique<AdoptedSettingCell>();
-		// Until a revision adopts another value, the bound value is the adopted one.
-		if (a_size <= kAdoptedSettingCapacity)
+		// Until a revision adopts another value, the bound value is the adopted one. A cell that has a value while revisions run keeps
+		// it: storing a new instance's default would stay, since setting the old value again changes no revision.
+		const bool adopted = adopting.load(std::memory_order_acquire) && cell->size == a_size;
+		if (a_size <= kAdoptedSettingCapacity && !adopted)
 			StoreAdopted(*cell, binding.raised.data(), a_size);
 		return cell.get();
 	}
@@ -233,6 +235,14 @@ namespace CS
 		LoadAdopted(*cell->second, a_before);
 		StoreAdopted(*cell->second, a_bytes, a_size);
 		return true;
+	}
+
+	const AdoptedSettingCell* SettingRegistry::AdoptedCell(SettingVariableId a_id)
+	{
+		auto& table = Settings();
+		std::scoped_lock lock(table.mutex);
+		const auto found = table.cells.find(a_id);
+		return found == table.cells.end() ? nullptr : found->second.get();
 	}
 
 	void SettingRegistry::ReadAdopted(const AdoptedSettingCell& a_cell, void* a_out, std::size_t a_size)

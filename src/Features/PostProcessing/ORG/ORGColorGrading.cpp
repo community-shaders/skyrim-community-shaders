@@ -70,8 +70,8 @@ namespace ORGPostChain
 		}
 
 		/**
-		* @brief The constants with no external LUT: the built-in grading at full weight. For frames whose active LUTs are not
-		* the ones the build binds, so the shader never samples a slot the build left empty.
+		* @brief The constants with no external LUT: the built-in grading at full weight. For a build that never ran with the LUTs it
+		* binds active, so the shader never samples a slot the build left empty.
 		*/
 		void DropExternalLuts(ColorGrading::ColorCB& a_data)
 		{
@@ -116,8 +116,12 @@ namespace ORGPostChain
 			{
 				auto& grading = static_cast<ColorGrading&>(a_feature);
 				auto data = grading.BuildConstants();
-				// BuildConstants resolved the active LUTs again. Until the build for a new set runs, this one has other textures bound.
-				if (ActiveExternalVersions(grading) != externalVersions)
+				// Until the build for a new set of LUTs runs, this one has other textures bound, so it keeps the constants it last drew them with.
+				if (ActiveExternalVersions(grading) == externalVersions)
+					lastData = data;
+				else if (lastData)
+					data = *lastData;
+				else
 					DropExternalLuts(data);
 				a_commit.Write(constants, data);
 				// The curve preview: every run draws the ramp and copies it back, and the menu takes it while the preview is open.
@@ -162,6 +166,7 @@ namespace ORGPostChain
 			LatchRegion<org::RunReadback::Stamp> curveStamp;
 			ExternalTwins external;              // held while the build runs
 			ExternalVersions externalVersions;  // what external binds, 0 for an empty slot
+			std::optional<ColorGrading::ColorCB> lastData;  // the last constants whose LUTs were the ones this build binds
 			std::array<char, sizeof(ColorGrading::ColorCB)> lutKey{};
 			bool lutValid = false;
 			// Until Executed.
@@ -224,23 +229,22 @@ namespace ORGPostChain
 				UpdateExternalLuts(grading);
 				for (const std::uint64_t version : boundVersions)
 					a_observed.push_back(version);
-				// The tonemapper is a define, so another one is another program.
-				a_observed.push_back(std::hash<std::string_view>{}(grading.TonemapFunctionName()));
+				// The tonemapper is a define, so another one is another program. LoadPrograms reads it as the last word.
+				a_observed.push_back(grading.TonemapId());
 				return nullptr;
 			}
 
-			void Programs(ProgramSource& a_programs, PostProcessFeature& a_feature, std::span<const std::uint64_t>) override
+			void Programs(ProgramSource& a_programs, const EffectInputs& a_inputs) override
 			{
-				LoadPrograms(a_programs, static_cast<ColorGrading&>(a_feature));
+				LoadPrograms(a_programs, a_inputs);
 				if (Grades(a_programs.GetFusion())) {
 					a_programs.Publishes(Published::kColorGradingLUT);
 					a_programs.Publishes(Published::kColorGradingConstants);
 				}
 			}
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature& a_feature, std::span<const std::uint64_t>) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs& a_inputs) override
 			{
-				auto& grading = static_cast<ColorGrading&>(a_feature);
 				if (!sampler) {
 					// Linear, clamped, every mip.
 					sampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::LinearClamp);
@@ -262,7 +266,7 @@ namespace ORGPostChain
 					if (twin)
 						a_builder.Register(*twin);
 				}
-				auto [bake, grade] = LoadPrograms(a_builder, grading);
+				auto [bake, grade] = LoadPrograms(a_builder, a_inputs);
 				// Fused, Composite draws the grading after this effect's bake, so this effect draws no image of its own.
 				const bool fused = Grades(a_builder.GetFusion());
 				const auto constants = a_builder.Latch<ColorGrading::ColorCB>();
@@ -348,10 +352,10 @@ namespace ORGPostChain
 				std::shared_ptr<const RasterProgram> grade;
 			};
 
-			/** @brief Listed in Programs and built on the programs lane. The tonemapper is observed in the key (Update), so the build and its key agree. */
-			static GradingPrograms LoadPrograms(ProgramSource& a_programs, ColorGrading& a_grading)
+			/** @brief Listed in Programs and built on the programs lane. The tonemapper is the last word Update observed. */
+			static GradingPrograms LoadPrograms(ProgramSource& a_programs, const EffectInputs& a_inputs)
 			{
-				const std::vector<std::pair<std::string, std::string>> defines{ { "TONEMAP_FUNC", std::string(a_grading.TonemapFunctionName()) } };
+				const std::vector<std::pair<std::string, std::string>> defines{ { "TONEMAP_FUNC", std::string(ColorGrading::TonemapFunctionName(static_cast<std::uint32_t>(a_inputs.observed.back()))) } };
 				return { .bake = a_programs.Compute(kShader, ShaderBindings::Words<ColorBlock>(), defines, L"CSLUTGen"),
 					// The grading vertex stage computes the white balance once per draw (colorgrading.hlsl, VSColorGrading).
 					.grade = a_programs.RasterTargets(kShader, ShaderBindings::Words<ColorBlock>(), { RasterProgram::Target{ .format = rhi::helpers::ToRHI(kFormat) } }, defines,

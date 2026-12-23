@@ -1150,9 +1150,11 @@ void PostProcessing::Capture(Snapshot::Builder& a_builder)
 		}
 	}
 
-	// The focus targets, by the DoF console-selection preference (on without DoF).
-	auto* dof = self.GetPipelineFeature<DoF>(FeaturePipelineIndex::DoF);
-	const bool console = !dof || dof->settings.consoleSelection.Adopted();
+	// The focus targets, by the DoF console-selection preference. The render thread may replace the DoF instance (SyncPipelineResources),
+	// so its settings are read by name.
+	static const CS::AdoptedSetting<bool> consoleSelection{ "PostProcessing.DoF.consoleSelection" };
+	static const CS::AdoptedSetting<bool> targetFocus{ "PostProcessing.DoF.targetFocus" };
+	const bool console = consoleSelection.Get();
 	auto& resolver = self.cinematicCamera.focusResolver;
 	const auto resolve = [&](RE::TESObjectREFR* a_ref) {
 		// Only the point: the render side measures it from the drawn camera (Target::Drawn).
@@ -1161,7 +1163,7 @@ void PostProcessing::Capture(Snapshot::Builder& a_builder)
 	block.consoleRefSet = console;
 	if (block.cameraValid && block.camera.Mode == CinematicCamera::FocusMode::Target)
 		block.cameraTarget = resolver.ResolveTarget(console, block.consoleRef);
-	else if (dof && dof->settings.targetFocus.Adopted()) {
+	else if (targetFocus.Get()) {
 		if (auto* target = resolver.FindTarget(console, block.consoleRef))
 			block.dofTarget = resolve(target);
 	}

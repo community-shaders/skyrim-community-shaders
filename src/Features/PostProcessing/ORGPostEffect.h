@@ -461,6 +461,16 @@ namespace ORGPostChain
 		virtual void Executed(PostProcessFeature& a_feature) { (void)a_feature; }
 	};
 
+	/**
+	* @brief All an effect's Programs and BuildRun get of the revision: the words Key and Update appended for it. Both get the same words,
+	* and neither gets the sub-feature, whose settings may be newer.
+	*/
+	struct EffectInputs
+	{
+		std::span<const std::uint64_t> key;       // from Key
+		std::span<const std::uint64_t> observed;  // from Update, as the revision carries them
+	};
+
 	/** @brief One per pipeline slot for the session. Never keep the sub-feature, since SyncPipelineResources may replace it. */
 	class Effect
 	{
@@ -485,9 +495,9 @@ namespace ORGPostChain
 
 		/**
 		* @brief When a revision starts, render thread. Appends what the passes depend on among the revision's values (a_values) to
-		* a_key. BuildRun gets these words back, so a build reads its settings from them, never from the live settings.
+		* a_key. Programs and BuildRun get these words back (EffectInputs::key). a_feature is for its settings' variables, never their live values.
 		*/
-		virtual void Key(const RenderGraph::Frame::Inputs& a_values, PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key)
+		virtual void Key(const RenderGraph::Frame::Inputs& a_values, const PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key)
 		{
 			(void)a_values;
 			(void)a_feature;
@@ -497,7 +507,8 @@ namespace ORGPostChain
 		/**
 		* @brief Render thread, each frame the effect is in the chain. Refreshes imports and appends what the passes depend on that
 		* is no variable yet (an import's identity, a loaded file, a debug switch) to a_observed. A change builds the chain at the
-		* next revision.
+		* next revision. Programs and BuildRun get the words back (EffectInputs::observed). They may be older than what the effect holds from
+		* the last Update, so a choice of passes or programs comes from the words.
 		* @return Null, else why its inputs cannot be read, which is fatal.
 		*/
 		virtual const char* Update(PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_observed)
@@ -508,24 +519,22 @@ namespace ORGPostChain
 		}
 
 		/**
-		* @brief Render thread, when a revision starts, before BuildRun for the same key words. Lists every program BuildRun will
+		* @brief Render thread, when a revision starts, before BuildRun for the same words. Lists every program BuildRun will
 		* ask a_programs for, through the same Raster, RasterTargets and Compute calls, and with Publishes every name BuildRun will
 		* publish. The programs lane builds the chain's list before the revision starts. A program BuildRun asks for that is not
-		* listed fails the build, which is fatal. Read only what BuildRun reads: a_key, the shape, and what Update observed.
+		* listed fails the build, which is fatal. Read only a_inputs and a_programs.
 		*/
-		virtual void Programs(ProgramSource& a_programs, PostProcessFeature& a_feature, std::span<const std::uint64_t> a_key)
+		virtual void Programs(ProgramSource& a_programs, const EffectInputs& a_inputs)
 		{
 			(void)a_programs;
-			(void)a_feature;
-			(void)a_key;
+			(void)a_inputs;
 		}
 
 		/**
-		* @brief Render thread, when a revision builds the chain, in the chain client's make function. a_key holds the words Key
-		* appended for that revision. Programs come from a_builder, never from a compile.
+		* @brief Render thread, when a revision builds the chain, in the chain client's make function. Programs come from a_builder, never from a compile.
 		* @return The build's Run. Null only after failing the builder, which is fatal.
 		*/
-		virtual std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature& a_feature, std::span<const std::uint64_t> a_key) = 0;
+		virtual std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs& a_inputs) = 0;
 	};
 
 	// Add a port's factory here and in MakeEffect.

@@ -5,6 +5,7 @@
 #include "Buffer.h"
 #include "Utils/SceneBlend.h"
 
+#include <atomic>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -68,22 +69,28 @@ struct ColorGrading : public PostProcessFeature
 		std::vector<uint8_t> bytes;  // depth slices of slicePitch bytes each
 	};
 
+	/** @brief One check of a LUT file and, when the file is new, its decode. A lane runs it (ColorGrading.cpp). */
+	struct LutLoad;
+
+	/** @brief One LUT path's last complete load. Render thread. */
 	struct CachedLutTexture
 	{
-		eastl::unique_ptr<Texture3D> texture;
-		std::shared_ptr<const LutVolume> volume;
+		eastl::unique_ptr<Texture3D> texture;     // D3D11 mode only, made from volume
+		std::shared_ptr<const LutVolume> volume;  // null when the file is missing or unusable
 		uint32_t width = 0;
 		uint32_t height = 0;
 		uint32_t depth = 0;
 		bool from2D = false;
-		bool attempted = false;
-		bool attemptedExists = false;
+		bool attempted = false;  // a load has finished
 		std::string error;
 		std::filesystem::path resolvedPath;
 		std::filesystem::file_time_type lastWriteTime{};
-		std::string attemptedPackId;
-		std::vector<std::string> attemptedScenePackIds;
 		uint64_t resourceVersion = 0;
+		std::shared_ptr<const LutLoad> pending;  // the load on the lane, if any. The members above stay until it is done
+		// What the last load was asked for. Another value asks again.
+		uint64_t requestedCheck = 0;
+		std::string requestedPackId;
+		std::vector<std::string> requestedScenePackIds;
 	};
 
 	struct ResolvedDisplayLutSlot
@@ -307,7 +314,11 @@ struct ColorGrading : public PostProcessFeature
 	ColorCB BuildConstants();
 
 	/** @brief The TONEMAP_FUNC the shaders are built with for the current tonemapper (OpenDRT's when it is on). */
-	std::string_view TonemapFunctionName() const;
+	std::string_view TonemapFunctionName() const { return TonemapFunctionName(TonemapId()); }
+	/** @brief The selected tonemapper as a number: 0 for OpenDRT, else its place in the list plus one. */
+	std::uint32_t TonemapId() const { return settings.useOpenDrt ? 0u : static_cast<std::uint32_t>(tonemapperType) + 1u; }
+	/** @brief The shader function of a TonemapId. */
+	static std::string_view TonemapFunctionName(std::uint32_t a_id);
 
 	/**
 	 * @brief True when HDR Display is on, tonemapping is enabled, the active tonemapper is
@@ -338,7 +349,10 @@ struct ColorGrading : public PostProcessFeature
 	bool lutValid = false;
 
 	std::unordered_map<std::string, CachedLutTexture> lutCache;
-	uint64_t nextLutResourceVersion = 1;
+	// Shared by every instance: the graph's copies are kept by version, and turning the effect off makes a new instance.
+	static inline uint64_t nextLutResourceVersion = 1;
+	// Raised when the LUT files may have changed: a rescan, a picked file, loaded settings. Every used LUT's file is then checked again.
+	std::atomic<uint64_t> lutCheck{ 1 };
 	std::vector<std::string> discoveredLutPaths;
 	bool lutListDirty = true;
 	std::string displayLutFilter;
@@ -352,7 +366,13 @@ struct ColorGrading : public PostProcessFeature
 	std::vector<ResolvedDisplayLutSlot> activeDisplayLuts;
 	std::vector<ResolvedFinishingLutSlot> activeFinishingLuts;
 
+	/**
+	 * @brief Render thread. The LUT's last complete load, and a load on the lane when its file may have changed. Never waits: a LUT asked
+	 *        for the first time has no volume until its load is done. Null for an empty path.
+	 */
 	const CachedLutTexture* EnsureLutLoaded(const std::string& relativePath);
+	/** @brief Render thread. Takes a finished load's result, and in D3D11 mode makes its texture. */
+	static void AdoptLutLoad(CachedLutTexture& entry, const std::string& name);
 	void RefreshDiscoveredLuts();
 	void ResolveActiveExternalLuts();
 	void DrawDisplayTransformLutSection();

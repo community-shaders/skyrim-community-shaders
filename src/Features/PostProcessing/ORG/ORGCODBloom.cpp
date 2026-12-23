@@ -61,18 +61,18 @@ namespace ORGPostChain
 				a_dependencies.push_back(RenderGraph::Frame::DependencyOf(usedMips));
 			}
 
-			void Key(const RenderGraph::Frame::Inputs& a_values, PostProcessFeature&, std::vector<std::uint64_t>& a_key) override
+			void Key(const RenderGraph::Frame::Inputs& a_values, const PostProcessFeature&, std::vector<std::uint64_t>& a_key) override
 			{
 				a_key.push_back(a_values.Get(usedMips));
 			}
 
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t>) override
+			void Programs(ProgramSource& a_programs, const EffectInputs&) override
 			{
 				LoadPrograms(a_programs);
 				a_programs.Publishes(Published::kBloomOutput);
 			}
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t> a_key) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs& a_inputs) override
 			{
 				if (!sampler) {
 					// Linear, transparent black border, every mip.
@@ -83,7 +83,7 @@ namespace ORGPostChain
 					}
 				}
 				// Key's one word. Zero before the variable has a value (no graph) builds every mip.
-				const auto keyMips = a_key.empty() ? 0u : static_cast<std::uint32_t>(a_key[0]);
+				const auto keyMips = a_inputs.key.empty() ? 0u : static_cast<std::uint32_t>(a_inputs.key[0]);
 				// A minimized window shrinks kMAIN_COPY below kMips levels.
 				const auto& shape = a_builder.GetShape();
 				const auto chainMips = Util::MipChainLength(shape.width, shape.height, kMips);

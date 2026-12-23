@@ -307,34 +307,42 @@ namespace
 		}
 	};
 
-	/** @brief One pass's lowered source, kept with the effect so a plan lowers each pass once. */
-	struct LoweredText
+	/** @brief One .fx file as it loaded: what the chain is planned from. Never written after it is made, so the programs lane reads it too. */
+	struct FxSource
 	{
-		std::string source;
-		std::size_t hash = 0;  // of source, for the program's key
-		std::uint32_t pushWords = 0;
-		bool ok = false;
-		std::string error;
+		/** @brief One technique of a chain, and the RenderTarget annotation it draws into (empty for the chain's own). */
+		struct Link
+		{
+			std::string technique;
+			std::string target;
+		};
+
+		std::string name;  // the file's
+		std::shared_ptr<const OrgFx::EffectDesc> desc;
+		OrgFx::LoweredEffect lowered;
+		std::vector<bool> files;  // per resource slot: a ResourceName texture is bound
+		std::unordered_map<std::string, std::uint32_t> techniques;
+		std::unordered_map<std::string, std::vector<Link>> chains;  // by the technique the UI selects
 	};
 
+	/** @brief A loaded effect: its source, and what a build binds and a commit writes. Never written after it is made. */
 	struct FxEffect
 	{
+		struct File
+		{
+			winrt::com_ptr<ID3D11Texture2D> texture;
+			winrt::com_ptr<ID3D11ShaderResourceView> view;
+		};
+
 		EffectBase* fx11 = nullptr;
+		std::string name;
+		std::string reason;                       // why it cannot run on the graph, else empty
+		std::shared_ptr<const FxSource> source;   // null with a reason
 		std::shared_ptr<OrgFx::Values> compiled;  // the effect's values as loaded; a reload makes new ones
-		std::string text;                         // the effect's text after the DXC rewrites: what desc and lowered are made from
-		bool built = false;
-		bool ok = false;
-		std::string reason;
-		OrgFx::EffectDesc desc;
-		OrgFx::LoweredEffect lowered;
 		std::int32_t screenSize = -1;
 		std::uint32_t screenSizeBytes = 0;
 		std::vector<org::OwnedDescriptorBinding> samplers;  // per resource slot, empty for textures
-		std::vector<Res> files;                             // per resource slot, its ResourceName texture or null
-		std::unordered_map<std::string, std::uint32_t> techniques;
-		std::map<std::pair<std::uint32_t, std::uint32_t>, LoweredText> passes;  // by technique and pass
-
-		std::string Name() const { return fx11 ? fx11->GetName() : std::string("?"); }
+		std::vector<File> files;                            // per resource slot, its ResourceName texture or null
 	};
 
 	// The UAV, then the latch.
@@ -396,6 +404,7 @@ namespace
 			Input,        // heap index of the pass's input number value
 			LatchHandle,
 			LatchOffset,  // the run's region offset plus value
+			Sampler,      // in a plan: its sampler number value. A frame's is a Literal
 		};
 		Kind kind = Kind::Literal;
 		std::uint32_t value = 0;
@@ -439,11 +448,12 @@ namespace
 		Kind kind = Kind::FxValues;
 		Fx effect = Fx::Effect;
 		std::uint32_t offset = 0;
-		float screenSize[4]{};
+		std::uint32_t size = 0;   // FxValues: the pass's target, as TextureSpec::size
+		float screenSize[4]{};    // FxValues: from the size and the display's, in a frame
 		float amplitude = 0.0f;
 	};
 
-	/** @brief Taken at plan time, because a reload may reset the runtime's effects while an older shape still runs. */
+	/** @brief Taken when the frame is made, because a reload may reset the runtime's effects while an older shape still runs. */
 	struct EffectValues
 	{
 		EffectBase* fx11 = nullptr;
@@ -535,6 +545,8 @@ namespace
 					break;
 				case PushWord::Kind::LatchOffset:
 					words[i] = static_cast<std::uint32_t>(region.offset) + word.value;
+					break;
+				case PushWord::Kind::Sampler:
 					break;
 				}
 			}
@@ -727,6 +739,13 @@ namespace
 		return true;
 	}
 
+	/** @brief A .fx file the graph cannot run: the rest of the chain has a fallback for each one but enbeffect.fx. */
+	void LogSkipped(Fx a_fx, std::string_view a_file, std::string_view a_reason)
+	{
+		logger::warn("[ORG] Effects11: {} does not run on the render graph ({}); {}", a_file, a_reason,
+			a_fx == Fx::Effect ? "without it the preset does not run, and the game's own tonemap draws" : "the preset runs without it");
+	}
+
 	/** @brief $Globals when a_cbuffer is empty. Null when the pass has none. */
 	const OrgFx::ValueRegion* RegionOf(const OrgFx::LoweredEffect& a_lowered, std::string_view a_cbuffer)
 	{
@@ -795,472 +814,584 @@ namespace
 		return fx11 ? fx11->GetSelectedTechnique() : std::string();
 	}
 
-	/**
-	* @brief What the last tonemap found that is not a variable yet: which targets it reads and writes, and the loaded effects. Both keys read it from the revision. The engine's slots are stable, so the targets change only when the tonemap
-	* names other ones, and their formats with them.
-	*/
-	struct FxSeen
+	/** @brief One effect of the chain's shape. A null source does not run. */
+	struct EffectShape
 	{
+		std::shared_ptr<const FxSource> source;
+		std::string chain;    // the selected technique
+		std::string enabled;  // per technique of that chain, '1' when its UIBindings let it run
+
+		bool operator==(const EffectShape&) const = default;
+	};
+
+	/**
+	* @brief What the tonemap sees each frame that is no variable of its own: which targets it reads and writes, and each effect that
+	* runs with its selected techniques. The settings, the UI variables, the overlays and the weather all decide the last, so it is read
+	* after them and no writer has to announce a change. Both keys read it from the revision.
+	*/
+	struct FxObserved
+	{
+		bool ready = false;            // the manager is initialized with a preset loaded; the rest is empty without
+		std::uint64_t generation = 0;  // Invalidate's count: a reload builds every program again
 		Res input, output;
 		rhi::Format inputFormat = rhi::Format::Unknown;
 		rhi::Format outputFormat = rhi::Format::Unknown;
-		std::array<const void*, kEffects> compiled{};  // each effect's values, null while it is not loaded
-		bool ready = false;                            // the manager is initialized with a preset loaded
+		std::array<EffectShape, kEffects> effects{};
+		std::array<std::shared_ptr<const FxEffect>, kEffects> loaded{};  // of the effects that run
 
-		bool operator==(const FxSeen&) const = default;
+		bool operator==(const FxObserved&) const = default;
 	};
 
-	struct ChainInputs
+	/**
+	* @brief Everything the chain is planned from. The planner gets this and nothing else, so equal shapes are one plan. It holds no GPU
+	* resource and no size: a resize or another target of the same format keeps the plan. Default: no chain runs.
+	*/
+	struct FxShape
 	{
-		Res input, main, depth, output;  // main is kMAIN, when it has an RTV for FX11's result
+		std::uint64_t generation = 0;
 		rhi::Format originalFormat = rhi::Format::Unknown;  // kMAIN's view format, Original's
-		bool inputCopies = false;        // same format and size as Original, so a plain copy
-		bool mainCopies = false;
-		rhi::Format mainFormat = rhi::Format::Unknown;
-		std::uint32_t mainWidth = 0;
-		std::uint32_t mainHeight = 0;
+		rhi::Format mainFormat = rhi::Format::Unknown;      // kMAIN's when it has an RTV for FX11's result, else Unknown
 		rhi::Format outputFormat = rhi::Format::Unknown;
-		std::uint32_t outputWidth = 0;
-		std::uint32_t outputHeight = 0;
-		std::array<bool, kEffects> runs{};
-		// CS's adapted luminance pair (ImageSpace::AdaptedLuminanceTargets), by parity. Nulls when CS does not own it.
-		std::array<const GraphResources::Resource*, 2> adapted{};
-		rhi::Format adaptedFormat = rhi::Format::Unknown;
+		rhi::Format adaptedFormat = rhi::Format::Unknown;   // CS's adapted luminance pair's, Unknown when CS does not own it
+		bool inputCopies = false;                           // same format and size as Original, so a plain copy
+		bool mainCopies = false;
+		std::array<EffectShape, kEffects> effects{};
+
+		bool operator==(const FxShape&) const = default;
 	};
 
-	/** @brief One program of a plan: its key and its desc, with the defines resolved on the render thread. */
+	using ProgramDefines = std::vector<std::pair<std::wstring, std::wstring>>;
+
+	/** @brief The defines CS's own programs share. They read State, so the render thread resolves them, never the lane. */
+	struct CommonDefines
+	{
+		ProgramDefines vertex, pixel, compute;
+
+		/** @brief Render thread. */
+		static std::shared_ptr<const CommonDefines> Resolve()
+		{
+			RasterProgram::Desc raster{};
+			ComputeProgram::Desc compute{};
+			RenderGraph::Programs::ResolveDefines(raster);
+			RenderGraph::Programs::ResolveDefines(compute);
+			return std::make_shared<const CommonDefines>(
+				CommonDefines{ std::move(raster.vertexStageDefines), std::move(raster.pixelStageDefines), std::move(compute.defines) });
+		}
+
+		/** @brief a_own, then the common ones it does not name, in the order ResolveDefines gives them, so the shader store hits. */
+		static ProgramDefines With(ProgramDefines a_own, const ProgramDefines& a_common)
+		{
+			const auto own = a_own.size();
+			for (const auto& define : a_common)
+				if (std::ranges::none_of(a_own.begin(), a_own.begin() + own, [&](const auto& a_define) { return a_define.first == define.first; }))
+					a_own.push_back(define);
+			return a_own;
+		}
+
+		void Apply(RasterProgram::Desc& a_desc) const
+		{
+			a_desc.vertexStageDefines = With(a_desc.defines, vertex);
+			a_desc.pixelStageDefines = With(a_desc.defines, pixel);
+		}
+
+		void Apply(ComputeProgram::Desc& a_desc) const
+		{
+			a_desc.defines = With(std::move(a_desc.defines), compute);
+			a_desc.commonDefines = false;
+		}
+	};
+
+	/** @brief The chain's declared program is keyed by the shape. The defines are refreshed as each program builds, so they are not compared. */
+	struct FxPlanKey
+	{
+		FxShape shape;
+		std::shared_ptr<const CommonDefines> common;
+
+		bool operator==(const FxPlanKey& a_other) const { return shape == a_other.shape; }
+	};
+
+	/** @brief An image a plan names. Assemble finds the texture. */
+	struct PlanImage
+	{
+		enum class Kind : std::uint8_t
+		{
+			None,
+			Row,      // index is its kTextures row
+			Input,    // the tonemap's
+			Output,   // the tonemap's
+			Main,     // kMAIN, at the display size
+			Depth,    // the main depth, at the display size
+			Adapted,  // CS's adapted luminance pair, index is the parity
+			File,     // a ResourceName texture of effect, index is the resource slot
+		};
+		Kind kind = Kind::None;
+		Fx effect = Fx::Count;
+		std::uint32_t index = 0;
+
+		explicit operator bool() const { return kind != Kind::None; }
+		bool operator==(const PlanImage&) const = default;
+	};
+
+	constexpr std::uint32_t kDisplaySize = 0;  // as TextureSpec::size
+
+	/** @brief One .fx pass. */
+	struct PlanFxDraw
+	{
+		struct Sampler
+		{
+			Fx effect = Fx::Count;  // Count: the linear clamp sampler
+			std::uint32_t slot = 0;
+		};
+
+		std::string label;
+		std::string program;
+		PlanImage target;
+		std::uint32_t size = kDisplaySize;
+		std::vector<PlanImage> inputs;
+		std::vector<Sampler> samplers;
+		std::vector<PushWord> push;
+		std::optional<std::array<float, 4>> blendFactor;
+
+		std::uint32_t Input(const PlanImage& a_image)
+		{
+			inputs.push_back(a_image);
+			return static_cast<std::uint32_t>(inputs.size() - 1);
+		}
+		std::uint32_t AddSampler(Sampler a_sampler)
+		{
+			samplers.push_back(a_sampler);
+			return static_cast<std::uint32_t>(samplers.size() - 1);
+		}
+	};
+
+	/** @brief One entry of a CS draw's push block. */
+	struct PlanBind
+	{
+		enum class Kind : std::uint8_t
+		{
+			Srv,
+			LinearSampler,
+			Latch,
+		};
+		Kind kind = Kind::Srv;
+		PlanImage image;
+		std::uint32_t offset = 0;
+	};
+
+	/** @brief A fullscreen draw of CS's own. No size: the whole target of the version each preparation binds. */
+	struct PlanDraw
+	{
+		std::string program;
+		PlanImage target;
+		std::optional<std::uint32_t> size;
+		std::vector<PlanBind> bindings;
+	};
+
+	struct PlanCopy
+	{
+		PlanImage source, target;
+		std::uint32_t size = kDisplaySize;
+	};
+
+	/** @brief The colour correction of a_target in place. */
+	struct PlanCorrection
+	{
+		PlanImage target;
+		std::uint32_t region = 0;
+	};
+
+	struct PlanStep
+	{
+		std::string name;
+		std::variant<PlanFxDraw, PlanDraw, PlanCopy, PlanCorrection> work;
+	};
+
+	/** @brief A .fx pass's program: lowered and compiled on the lane. */
+	struct FxPassProgram
+	{
+		Fx effect = Fx::Effect;
+		std::uint32_t technique = 0;
+		std::uint32_t pass = 0;
+		rhi::Format format = rhi::Format::Unknown;
+		PassState state;
+	};
+
+	/** @brief One program a plan's steps name, by key. */
 	struct PlannedProgram
 	{
 		std::string key;
-		std::variant<RasterProgram::Desc, ComputeProgram::Desc> desc;
+		std::variant<FxPassProgram, RasterProgram::Desc, ComputeProgram::Desc> what;
 	};
 
-	/** @brief The chain's declared program: every program one plan of the chain asks for. Equal keys are one plan. */
-	struct FxPlanKey
+	/** @brief A .fx file the chain runs without, and why. */
+	struct SkippedFile
 	{
-		std::uint64_t generation = 0;
-		std::vector<std::string> keys;  // sorted
-		std::shared_ptr<const std::vector<PlannedProgram>> programs;
-
-		bool operator==(const FxPlanKey& a_other) const { return generation == a_other.generation && keys == a_other.keys; }
-	};
-
-	/** @brief The programs one plan lists, by key. Built on the programs lane, read by the chain's build. */
-	struct FxPrograms
-	{
-		std::unordered_map<std::string, std::shared_ptr<const RasterProgram>> raster;
-		std::unordered_map<std::string, std::shared_ptr<const ComputeProgram>> compute;
+		Fx effect = Fx::Effect;
+		std::string file;
+		std::string reason;
 	};
 
 	/**
-	* @brief Every program built this session, by generation and key, so a plan builds only what is new, and the .fx files whose
-	* passes did not build (file name to DXC's reason). Any thread.
+	* @brief A shape's chain: its steps, every program they name, and the files that did not build and are left out of the steps. Made
+	* whole on the programs lane, and the client is assembled from it alone.
 	*/
-	struct ProgramStore
+	struct FxPlan
 	{
+		std::uint64_t generation = 0;
+		bool draws = false;  // false: no preset runs, or enbeffect.fx did not build
+		std::array<bool, kEffects> runs{};
+		std::vector<PlanStep> steps;
+		std::vector<RegionWrite> writes;
+		std::uint32_t latchBytes = 0;
+		std::uint32_t fxPasses = 0;
+		std::unordered_map<std::string, std::shared_ptr<const RasterProgram>> raster;
+		std::unordered_map<std::string, std::shared_ptr<const ComputeProgram>> compute;
+		std::vector<SkippedFile> skipped;
+	};
+
+	/**
+	* @brief Every program built since the last reload, by key, so a plan builds only what is new, and why each pass that did not build
+	* failed. A plan of an older generation neither reads nor writes it. Any thread.
+	*/
+	class ProgramStore
+	{
+	public:
+		using Raster = std::shared_ptr<const RasterProgram>;
+		using Compute = std::shared_ptr<const ComputeProgram>;
+
+		void Reset(std::uint64_t a_generation)
+		{
+			const std::lock_guard lock(mutex);
+			generation = a_generation;
+			raster.clear();
+			compute.clear();
+			failed.clear();
+		}
+
+		Raster FindRaster(std::uint64_t a_generation, const std::string& a_key) { return Find(raster, a_generation, a_key); }
+		Compute FindCompute(std::uint64_t a_generation, const std::string& a_key) { return Find(compute, a_generation, a_key); }
+		/** @brief Empty when the pass did not fail. */
+		std::string FindFailure(std::uint64_t a_generation, const std::string& a_key) { return Find(failed, a_generation, a_key); }
+
+		void Keep(std::uint64_t a_generation, const std::string& a_key, Raster a_program) { Keep(raster, a_generation, a_key, std::move(a_program)); }
+		void Keep(std::uint64_t a_generation, const std::string& a_key, Compute a_program) { Keep(compute, a_generation, a_key, std::move(a_program)); }
+		void KeepFailure(std::uint64_t a_generation, const std::string& a_key, std::string a_reason) { Keep(failed, a_generation, a_key, std::move(a_reason)); }
+
+	private:
+		template <class T>
+		T Find(const std::unordered_map<std::string, T>& a_from, std::uint64_t a_generation, const std::string& a_key)
+		{
+			const std::lock_guard lock(mutex);
+			const auto found = a_generation == generation ? a_from.find(a_key) : a_from.end();
+			return found == a_from.end() ? T{} : found->second;
+		}
+
+		template <class T>
+		void Keep(std::unordered_map<std::string, T>& a_in, std::uint64_t a_generation, const std::string& a_key, T a_value)
+		{
+			const std::lock_guard lock(mutex);
+			if (a_generation == generation)
+				a_in.insert_or_assign(a_key, std::move(a_value));
+		}
+
 		std::mutex mutex;
-		std::unordered_map<std::string, std::shared_ptr<const RasterProgram>> raster;
-		std::unordered_map<std::string, std::shared_ptr<const ComputeProgram>> compute;
-		std::unordered_map<std::string, std::string> failedEffects;
-	};
-
-	/** @brief The .fx file a program key names ("fx|<file>|..."); empty for CS's own programs. */
-	std::string_view EffectOfKey(std::string_view a_key)
-	{
-		if (!a_key.starts_with("fx|"))
-			return {};
-		const auto end = a_key.find('|', 3);
-		return end == std::string_view::npos ? std::string_view{} : a_key.substr(3, end - 3);
-	}
-
-	/**
-	* @brief The client's key: the chain's shape as text, what the build plans from, and the plan's programs. Equal when the text
-	* and the generation are. The programs follow from those, so they are not compared.
-	*/
-	struct Shape
-	{
-		std::string text;
 		std::uint64_t generation = 0;
-		ChainInputs inputs;
-		RF::Vars::Extent2D display{};
-		std::shared_ptr<const FxPrograms> programs;
-
-		bool operator==(const Shape& a_other) const { return text == a_other.text && generation == a_other.generation; }
+		std::unordered_map<std::string, Raster> raster;
+		std::unordered_map<std::string, Compute> compute;
+		std::unordered_map<std::string, std::string> failed;
 	};
-}
 
-struct ORGFxRuntime::Impl
-{
-	std::array<FxEffect, kEffects> effects{};
-	// TextureManager's linear clamp sampler.
-	org::OwnedDescriptorBinding linearSampler;
-	Textures textures;
-	// What the last tonemap found, and Invalidate's count: a reload lists and builds every program again. Both keys read them.
-	RF::Observed<FxSeen> observed{ "Effects11.FxRuntime.Targets" };
-	RF::Observed<std::uint64_t> reloads{ "Effects11.FxRuntime.Reloads" };
-	// Declared at the first tonemap the graph can take, on the display size, Effects11's shape writes and what is observed.
-	RF::DeclaredClientOf<Frame> client;
-	RF::DeclaredProgram<FxPrograms> programs;
-	std::shared_ptr<ProgramStore> store = std::make_shared<ProgramStore>();
-	std::uint64_t generation = 0;  // Invalidate's count, written to reloads
-	// The plan this frame's schedule holds. Every registration's commit runs it, since the client taps by id.
-	std::shared_ptr<Frame> heldFrame;
-	// The last plan and the shape text it was made for, so an equal text does not plan again.
-	std::optional<std::pair<std::string, FxPlanKey>> lastPlan;
-	// Why each .fx file does not run on the render graph, empty while it does: it has no text (encrypted), does not parse or lower,
-	// or a pass did not build. The chain runs without it; without enbeffect.fx no chain runs. Cleared by a reload. The editor
-	// reads it, so it is guarded.
-	mutable std::mutex skipLock;
-	std::array<std::string, kEffects> skipped;
-	std::array<std::string, kEffects> skippedNames;  // the file each reason is for
-	// Why a frame ran on FX11, each reason logged once.
-	// Why a frame drew no chain. FX11 never draws it in graph mode, so the game's own tonemap does.
-	Util::ReasonLog noChainFrames{ "[ORG] Effects11 draws no chain this frame" };
-	bool activeNow = false;
-	bool declaredOwner = false;  // what the client's declared gave at the last Begin
-	std::uint32_t ranFrame = UINT32_MAX;
-	Res frameInput;
-	Res frameOutput;
-	std::vector<std::vector<std::uint8_t>> images = std::vector<std::vector<std::uint8_t>>(kEffects);
-	std::array<std::uint32_t, kEffects> updatedFrame = [] {
-		std::array<std::uint32_t, kEffects> frames{};
-		frames.fill(UINT32_MAX);
-		return frames;
-	}();
-
-	FxEffect& EffectOf(Fx a_fx) { return effects[static_cast<std::size_t>(a_fx)]; }
-
-	/** @brief Whether a_fx is skipped. */
-	bool Skipped(Fx a_fx) const
+	/** @brief The client's key: the plan its programs were built with, and the revision's textures and size it is assembled for. */
+	struct ClientKey
 	{
-		const std::lock_guard lock(skipLock);
-		return !skipped[static_cast<std::size_t>(a_fx)].empty();
-	}
+		std::shared_ptr<const FxPlan> plan;
+		FxObserved observed;
+		RF::Vars::Extent2D display{};
 
-	/** @brief Stops a_fx running on the render graph, logged once per reload. The chain plans without it from the next revision. */
-	void Skip(Fx a_fx, const std::string& a_reason)
-	{
-		const std::lock_guard lock(skipLock);
-		auto& reason = skipped[static_cast<std::size_t>(a_fx)];
-		if (!reason.empty())
-			return;
-		// BuildEffect's and FailEffect's reasons start with the file's name.
-		const auto name = EffectOf(a_fx).Name();
-		reason = a_reason.starts_with(name + ": ") ? a_reason.substr(name.size() + 2) : a_reason;
-		skippedNames[static_cast<std::size_t>(a_fx)] = name;
-		if (a_fx == Fx::Effect)
-			logger::warn("[ORG] Effects11: {} does not run on the render graph ({}); without it the preset does not run, and the game's own tonemap draws", name, reason);
-		else
-			logger::warn("[ORG] Effects11: {} does not run on the render graph ({}); the preset runs without it", name, reason);
-	}
-
-	/** @brief False, with the reason kept, on failure. */
-	bool BuildEffect(Fx a_fx)
-	{
-		auto& e = EffectOf(a_fx);
-		e = FxEffect{};
-		e.fx11 = Fx11Of(a_fx);
-		e.built = true;
-		auto fail = [&](std::string a_reason) {
-			e.reason = fmt::format("{}: {}", e.Name(), a_reason);
-			logger::warn("[ORG] Effects11: {} cannot run on the render graph: {}", e.Name(), a_reason);
-			return false;
-		};
-		auto* fx11 = e.fx11;
-		if (!fx11 || !fx11->IsCompiled() || !fx11->desc || !fx11->values)
-			return fail("it did not load");
-		// Effect::LoadFXFile parsed the rewritten text for the UI, and its values are laid out by the same parse.
-		e.text = fx11->preprocessedSource;
-		e.desc = *fx11->desc;
-		e.compiled = fx11->values;
-		e.lowered = OrgFx::LowerEffect(e.text, e.desc);
-		if (!e.lowered.ok)
-			return fail("lowering failed, " + FirstError(e.lowered.diagnostics));
-		for (const auto& region : e.lowered.regions)
-			if (e.compiled->Bytes(region.cbuffer).size() < region.size)
-				return fail(fmt::format("cbuffer '{}' has {} bytes of values, the lowering {}", region.cbuffer, e.compiled->Bytes(region.cbuffer).size(), region.size));
-		if (const auto* screenSize = e.desc.FindVariable("ScreenSize"); screenSize && screenSize->bufferOffset >= 0 && RegionOf(e.lowered, screenSize->cbuffer)) {
-			e.screenSize = static_cast<std::int32_t>(RegionOf(e.lowered, screenSize->cbuffer)->offset) + screenSize->bufferOffset;
-			e.screenSizeBytes = (std::min)(screenSize->bufferSize, 16u);
-		}
-
-		const auto& slots = e.lowered.resources;
-		e.samplers.resize(slots.size());
-		e.files.resize(slots.size());
-		for (std::size_t i = 0; i < slots.size(); ++i) {
-			const auto& slot = slots[i];
-			if (slot.kind == OrgFx::ResourceSlot::Kind::Sampler) {
-				const OrgFx::SamplerDesc parsed = slot.state >= 0 ? e.desc.states[slot.state].sampler : OrgFx::SamplerDesc{};
-				e.samplers[i] = ShaderBindings::CreateSampler(SamplerOf(parsed));
-				if (!e.samplers[i])
-					return fail(fmt::format("sampler '{}' could not be created", slot.name));
-				continue;
-			}
-			if (slot.variable < 0)
-				continue;
-			const auto file = OrgFx::AnnotationText(e.desc.variables[slot.variable].annotations, "ResourceName");
-			if (file.empty())
-				continue;
-			const auto cached = fx11->customTextureCache.find(file);
-			if (cached == fx11->customTextureCache.end() || !cached->second)
-				continue;  // FX11 could not load it either and binds nothing, so black
-			winrt::com_ptr<ID3D11Resource> resource;
-			cached->second->GetResource(resource.put());
-			winrt::com_ptr<ID3D11Texture2D> texture;
-			if (!resource || !resource.try_as(texture) || !texture)
-				return fail(fmt::format("texture file '{}' is not a 2D texture", file));
-			e.files[i] = FrameAnchors::ImportTexture(fmt::format("cs.d3d11.effects11.{}.{}", e.Name(), slot.name), { .texture = texture.get(), .srv = cached->second.get(), .immutable = true });
-			if (!e.files[i])
-				return fail(fmt::format("texture file '{}' could not be imported", file));
-		}
-
-		for (std::uint32_t t = 0; t < e.desc.techniques.size(); ++t)
-			e.techniques.emplace(e.desc.techniques[t].name, t);
-		e.ok = true;
-		logger::info("[ORG] Effects11: {} parsed and lowered for the render graph ({} techniques, {} resources, {} value bytes)", e.Name(),
-			e.desc.techniques.size(), slots.size(), e.lowered.valuesSize);
-		return true;
-	}
-
-	/** @brief A pass's lowered source, made once per effect build. CPU work only: the plan lists it and the lane compiles it. */
-	const LoweredText& LoweredPassOf(FxEffect& a_effect, std::uint32_t a_technique, std::uint32_t a_pass)
-	{
-		const std::pair<std::uint32_t, std::uint32_t> key{ a_technique, a_pass };
-		if (const auto found = a_effect.passes.find(key); found != a_effect.passes.end())
-			return found->second;
-		auto lowered = OrgFx::LowerPass(a_effect.lowered, a_effect.desc, a_technique, a_pass);
-		LoweredText text;
-		text.ok = lowered.ok;
-		if (lowered.ok) {
-			text.hash = std::hash<std::string>{}(lowered.source);
-			text.pushWords = lowered.layout.pushWords;
-			text.source = std::move(lowered.source);
-		} else
-			text.error = FirstError(lowered.diagnostics);
-		return a_effect.passes.emplace(key, std::move(text)).first->second;
-	}
+		bool operator==(const ClientKey&) const = default;
+	};
 
 	/**
-	* @brief Builds one frame's steps. FX11's ping-pong becomes fixed textures. It runs twice for a plan, on the render thread:
-	* listing (a_listing set), where each program is only described for the programs lane, then building (a_programs set), in the
-	* client's make, where each program is looked up. Both runs take the same path, so the build finds every program it asks for.
+	* @brief Plans one chain from a shape, without the effects a_runs leaves out. FX11's ping-pong becomes fixed textures. It names
+	* images and programs only, so it runs on the programs lane.
 	*/
 	class Planner
 	{
 	public:
-		Planner(Impl& a_impl, const ChainInputs& a_inputs, RF::Vars::Extent2D a_display, const FxPrograms* a_programs, std::vector<PlannedProgram>* a_listing) :
-			impl(a_impl), inputs(a_inputs), frame(std::make_shared<Frame>()), programs(a_programs), listing(a_listing)
+		Planner(const FxShape& a_shape, const std::array<bool, kEffects>& a_runs) :
+			shape(a_shape), runs(a_runs)
 		{
-			frame->width = a_display.width;
-			frame->height = a_display.height;
-			frame->runs = inputs.runs;
-			frame->input = inputs.input;
-			frame->output = inputs.output;
-			for (std::size_t i = 0; i < kEffects; ++i) {
-				if (!inputs.runs[i])
-					continue;
-				const auto& e = impl.effects[i];
-				frame->effects[i] = { e.fx11, e.compiled, e.lowered.regions, e.lowered.valuesSize, e.screenSize, e.screenSizeBytes };
+			plan.generation = shape.generation;
+			plan.runs = runs;
+		}
+
+		FxPlan plan;
+		std::vector<PlannedProgram> programs;
+		std::optional<SkippedFile> failure;  // the first file whose technique cannot be planned
+
+		/** @brief Plans in ExecuteEffects' order. False, with failure set, when a file cannot be planned. */
+		bool Build()
+		{
+			auto run = [&](Fx a_fx) { return runs[static_cast<std::size_t>(a_fx)]; };
+
+			// FX11 copies the input into kMAIN first. Here that is Original, which has a UAV.
+			const PlanImage original = Tex("Original");
+			const PlanImage input{ PlanImage::Kind::Input };
+			const PlanImage main{ PlanImage::Kind::Main };
+			if (shape.inputCopies)
+				CopyTexture("copy-input", input, original, kDisplaySize);
+			else
+				Copy("copy-input", input, original, shape.originalFormat, 0.0f);
+
+			// 1. Colour correction in place.
+			{
+				const std::uint32_t region = Region(sizeof(ColorCorrectionConstants));
+				plan.writes.push_back({ .kind = RegionWrite::Kind::ColorCorrection, .offset = region });
+				Request(std::string(kColorCorrectionKey), ColorCorrectionDesc);
+				AddStep("color-correction", PlanCorrection{ original, region });
 			}
-		}
-
-		std::string error;
-		int failedEffect = -1;  // the effect whose pass made error, when one did (FailEffect)
-
-		Res Tex(std::string_view a_name)
-		{
-			const auto* spec = FindSpec(a_name);
-			if (spec && spec->lifetime == Lifetime::Transient) {
-				const auto row = RowOf(*spec);
-				for (const auto& [used, texture] : frame->transients)
-					if (used == row)
-						return AP::TextureOf(*texture);
-				auto texture = impl.textures.Make(*spec, { frame->width, frame->height });
-				frame->transients.emplace_back(row, texture);
-				return AP::TextureOf(*texture);
-			}
-			auto* texture = spec ? impl.textures.Get(*spec) : nullptr;
-			if (!texture) {
-				Fail(fmt::format("the texture Effects11::{} could not be created", a_name));
-				return nullptr;
-			}
-			const std::pair<std::uint32_t, GraphResources::Texture2D*> used{ RowOf(*spec), texture };
-			if (std::ranges::find(frame->textures, used) == frame->textures.end())
-				frame->textures.push_back(used);
-			// Passes declare the slot, so a new version needs no build.
-			return AP::TextureOf(*texture);
-		}
-
-		Res Black() { return Tex("Black"); }
-
-		void Fail(std::string a_reason)
-		{
-			if (error.empty())
-				error = std::move(a_reason);
-		}
-
-		/** @brief The effect keeps the reason, and failedEffect names it, so the plan is made again without that file. */
-		void FailEffect(FxEffect& a_effect, std::string a_reason)
-		{
-			a_effect.ok = false;
-			a_effect.reason = a_reason;
-			if (error.empty())
-				failedEffect = static_cast<int>(&a_effect - impl.effects.data());
-			Fail(std::move(a_reason));
-		}
-
-		/** @brief Listing: describes the program and returns null. Building: the plan's program, or null with the build failed. */
-		template <class Describe>
-		std::shared_ptr<const RasterProgram> Raster(const std::string& a_key, Describe&& a_describe)
-		{
-			if (listing) {
-				if (listed.insert(a_key).second) {
-					RasterProgram::Desc desc = a_describe();
-					RenderGraph::Programs::ResolveDefines(desc);
-					listing->push_back({ a_key, std::move(desc) });
+			// 2. Depth of field. Each technique reads what FX11's variables hold at that point. EffectManager skips DoF's TextureAperture.
+			if (run(Fx::DepthOfField)) {
+				const PlanImage apertureHistory = Tex("DofApertureHistory");
+				const PlanImage focusHistory = Tex("DofFocusHistory");
+				// DoF runs before adaptation and reads its last completed output, when its Draw writes one.
+				const PlanImage adaptationHistory = run(Fx::Adaptation) && HasTechnique(Fx::Adaptation, "Draw") ? Tex("AdaptationHistory") : Black();
+				Names names{ { "TexturePrevious", apertureHistory }, { "TextureAperture", Black() }, { "TextureCurrent", Black() },
+					{ "TextureFocus", Black() }, { "TextureOriginal", original }, { "TextureAdaptation", adaptationHistory } };
+				// Each helper can be missing. One that does not draw leaves its view null, as ENBDepthOfField::Execute.
+				const bool hasAperture = Technique(Fx::DepthOfField, "Aperture", "DofAperture", names);
+				if (hasAperture)
+					names[1].second = Tex("DofAperture");
+				if (Technique(Fx::DepthOfField, "ReadFocus", "DofReadFocus", names))
+					names[2].second = Tex("DofReadFocus");
+				names[0].second = focusHistory;
+				const bool hasFocus = Technique(Fx::DepthOfField, "Focus", "DofFocus", names);
+				if (hasFocus)
+					names[3].second = Tex("DofFocus");
+				const auto chain = Sequence(Fx::DepthOfField, original, "HDRTemp", "HDRTemp2", names);
+				// FX11 draws the result into kMAIN (CopyToTarget): a plain copy only when Original shares HDRTemp's format.
+				if (chain.executed && (chain.inOutput || chain.inTemp)) {
+					const PlanImage result = Tex(chain.inOutput ? "HDRTemp" : "HDRTemp2");
+					if (shape.originalFormat == rhi::Format::R16G16B16A16_Float)
+						CopyTexture("dof-to-original", result, original, kDisplaySize);
+					else
+						Copy("dof-to-original", result, original, shape.originalFormat, 0.0f);
 				}
-				return nullptr;
+				// Only a written result becomes history. ENBDepthOfField's flags (MarkHistoryValid) blend fully until it has one.
+				if (hasAperture)
+					CopyTexture("dof-aperture-history", Tex("DofAperture"), apertureHistory, 1);
+				if (hasFocus)
+					CopyTexture("dof-focus-history", Tex("DofFocus"), focusHistory, 1);
+				// Later effects read this frame's aperture only when the Aperture technique wrote it.
+				aperture = hasAperture ? Tex("DofAperture") : Black();
 			}
-			if (const auto found = programs->raster.find(a_key); found != programs->raster.end() && found->second)
-				return found->second;
-			Fail(fmt::format("the program {} is not among the plan's programs", a_key));
-			return nullptr;
-		}
 
-		template <class Describe>
-		std::shared_ptr<const ComputeProgram> Compute(const std::string& a_key, Describe&& a_describe)
-		{
-			if (listing) {
-				if (listed.insert(a_key).second) {
-					ComputeProgram::Desc desc = a_describe();
-					RenderGraph::Programs::ResolveDefines(desc);
-					listing->push_back({ a_key, std::move(desc) });
+			// FX11 leaves the corrected image in kMAIN. Do it before the output copy, which may be kMAIN.
+			if (shape.mainFormat != rhi::Format::Unknown) {
+				if (shape.mainCopies)
+					CopyTexture("copy-to-main", original, main, kDisplaySize);
+				else
+					Copy("copy-to-main", original, main, shape.mainFormat, 0.0f);
+			}
+
+			// 3. The 1024 downsample and its two mips.
+			if (run(Fx::Bloom) || run(Fx::Lens) || run(Fx::Adaptation)) {
+				const std::pair<std::string_view, std::uint32_t> levels[] = { { "Downsampled", 1024 }, { "Downsampled512", 512 }, { "Downsampled256", 256 } };
+				PlanImage source = original;
+				for (const auto& [name, size] : levels) {
+					const PlanImage target = Tex(name);
+					Request(std::string(kDownsampleKey), DownsampleDesc);
+					CsDraw(fmt::format("downsample-{}", size), std::string(kDownsampleKey), target, size,
+						{ { PlanBind::Kind::Srv, source }, { PlanBind::Kind::LinearSampler } });
+					source = target;
 				}
-				return nullptr;
 			}
-			if (const auto found = programs->compute.find(a_key); found != programs->compute.end() && found->second)
-				return found->second;
-			Fail(fmt::format("the program {} is not among the plan's programs", a_key));
-			return nullptr;
+
+			const PlanImage downsampled = Tex("Downsampled");
+			PlanImage bloom = Black();
+			PlanImage lens = Black();
+			PlanImage adaptation = Black();
+
+			// 4. Bloom and 5. lens, from the 1024 downsample.
+			if (run(Fx::Bloom)) {
+				const auto chain = Sequence(Fx::Bloom, downsampled, "Bloom", "BloomTemp", { { "TextureDownsampled", downsampled }, { "TextureOriginal", original } });
+				// enbeffect.fx reads black unless the chain wrote this frame (ENBBloom::HasOutput).
+				if (chain.executed)
+					bloom = Tex(chain.inOutput ? "Bloom" : "BloomTemp");
+			}
+			if (run(Fx::Lens)) {
+				const auto chain = Sequence(Fx::Lens, downsampled, "Lens", "HDRTemp", { { "TextureDownsampled", downsampled }, { "TextureOriginal", original } });
+				if (chain.executed)
+					lens = Tex(chain.inOutput ? "Lens" : "HDRTemp");
+			}
+
+			// 6. Adaptation: sun-masked mip, down to 16x16, then blended with last frame's value.
+			if (run(Fx::Adaptation)) {
+				const std::uint32_t region = Region(sizeof(ENBAdaptation::SunMaskCB));
+				plan.writes.push_back({ .kind = RegionWrite::Kind::SunMask, .offset = region });
+				const PlanImage masked = Tex("SunMasked");
+				Request(std::string(kSunMaskKey), SunMaskDesc);
+				CsDraw("adaptation-sun-mask", std::string(kSunMaskKey), masked, ENBAdaptation::kSunMaskSize,
+					{ { PlanBind::Kind::Srv, Tex("Downsampled256") }, { PlanBind::Kind::LinearSampler }, { PlanBind::Kind::Latch, {}, region } });
+				// Without Downsample, Draw samples the masked image directly, as ENBAdaptation::Execute.
+				const bool downsampled16 = Technique(Fx::Adaptation, "Downsample", "AdaptationCurrent", { { "TextureCurrent", masked } });
+				if (Technique(Fx::Adaptation, "Draw", "Adaptation",
+						{ { "TextureCurrent", downsampled16 ? Tex("AdaptationCurrent") : masked }, { "TexturePrevious", Tex("AdaptationHistory") } })) {
+					CopyTexture("adaptation-history", Tex("Adaptation"), Tex("AdaptationHistory"), 1);
+					adaptation = Tex("Adaptation");
+				}
+			}
+
+			// 7. enbeffect.fx into the SDR pair.
+			std::string_view sdr = "SDRTemp";
+			{
+				const auto chain = Sequence(Fx::Effect, original, "SDRTemp", "SDRTemp2",
+					{ { "TextureOriginal", original }, { "TextureBloom", bloom }, { "TextureLens", lens }, { "TextureAdaptation", adaptation } });
+				if (chain.executed && !chain.inOutput)
+					sdr = "SDRTemp2";
+				else if (!chain.executed)
+					// Side-target-only sequences leave the SDR texture unwritten, as ENBEffect::Execute.
+					Copy("copy-original", original, Tex("SDRTemp"), rhi::Format::R10G10B10A2_UNorm, 0.0f);
+			}
+
+			// 8. The post pass, with Scratch as its temp.
+			if (run(Fx::PostPass)) {
+				const std::string_view other = sdr == "SDRTemp" ? "SDRTemp2" : "SDRTemp";
+				const PlanImage postPassInput = Tex(sdr);
+				const auto chain = Sequence(Fx::PostPass, postPassInput, other, "Scratch", { { "TextureOriginal", postPassInput } });
+				if (chain.executed && chain.inOutput)
+					sdr = other;
+				else if (chain.executed && chain.inTemp)
+					sdr = "Scratch";
+			}
+
+			// As EffectManager::PublishAdaptedLuminance: ENB's adaptation, or a neutral 1.0 when its Draw does not run, into CS's adapted pair,
+			// which stands in for the engine's last luminance level. The HDR effect does not run while Effects11 owns the tonemap,
+			// so the engine's next adaptation and every reader of the pair (DCLF's character light) see ENB's value. Both parities
+			// get it, so the history reads it whichever one it names.
+			if (shape.adaptedFormat != rhi::Format::Unknown) {
+				const auto define = adaptation == Black() ? "NEUTRAL_LUMINANCE" : "BROADCAST_FIRST_TEXEL";
+				const auto key = fmt::format("cs|publish-adaptation|{}|{}", define, static_cast<int>(shape.adaptedFormat));
+				Request(key, [&] {
+					auto desc = CopyDesc(shape.adaptedFormat);
+					desc.defines = AP::Defines({ { define, "" } });
+					return desc;
+				});
+				const std::uint32_t region = Region(sizeof(DitherConstants));
+				plan.writes.push_back({ .kind = RegionWrite::Kind::Dither, .offset = region });
+				for (std::uint32_t parity = 0; parity < 2; ++parity)
+					CsDraw(fmt::format("publish-adaptation.p{}", parity), key, { PlanImage::Kind::Adapted, Fx::Count, parity }, std::nullopt,
+						{ { PlanBind::Kind::Srv, adaptation }, { PlanBind::Kind::Latch, {}, region } });
+			}
+
+			// 9. Dithered copy into the tonemap's output.
+			Copy("copy-to-output", Tex(sdr), { PlanImage::Kind::Output }, shape.outputFormat, 1.0f / 255.0f);
+			plan.draws = !failure;
+			return plan.draws;
 		}
 
-		/** @brief A .fx pass's program. False, with a_reason, when the pass cannot be lowered. */
-		bool FxPass(FxEffect& a_effect, std::uint32_t a_technique, std::uint32_t a_pass, rhi::Format a_format, const PassState& a_state,
-			std::shared_ptr<const RasterProgram>& a_program, std::string& a_reason)
+	private:
+		using Names = std::vector<std::pair<std::string_view, PlanImage>>;
+
+		const FxSource& SourceOf(Fx a_fx) const { return *shape.effects[static_cast<std::size_t>(a_fx)].source; }
+
+		/** @brief A kTextures row, by a name the table has. */
+		static PlanImage Tex(std::string_view a_name) { return { PlanImage::Kind::Row, Fx::Count, RowOf(*FindSpec(a_name)) }; }
+		static PlanImage Black() { return Tex("Black"); }
+
+		void Fail(Fx a_fx, std::string a_reason)
 		{
-			const auto& technique = a_effect.desc.techniques[a_technique];
-			const auto& lowered = impl.LoweredPassOf(a_effect, a_technique, a_pass);
-			if (!lowered.ok) {
-				a_reason = fmt::format("{}: technique '{}' pass {} could not be lowered, {}", a_effect.Name(), technique.name, a_pass, lowered.error);
-				return false;
-			}
-			const auto key = fmt::format("fx|{}|{}|{}|{:016x}|{}|{}", a_effect.Name(), technique.name, a_pass, static_cast<std::uint64_t>(lowered.hash),
-				static_cast<int>(a_format), a_state.Key());
-			a_program = Raster(key, [&] {
-				RasterProgram::Desc desc{};
-				desc.pixelSource = fmt::format("Effects11/ORG/{}/{}.{}.hlsl", a_effect.Name(), technique.name, a_pass);
-				desc.vertexSource = desc.pixelSource;
-				desc.pixelEntry = std::wstring(OrgFx::kPixelEntry, OrgFx::kPixelEntry + std::strlen(OrgFx::kPixelEntry));
-				desc.vertexEntry = std::wstring(OrgFx::kVertexEntry, OrgFx::kVertexEntry + std::strlen(OrgFx::kVertexEntry));
-				desc.pixelText = lowered.source;
-				desc.vertexText = lowered.source;
-				// Effects11 builds this code without CS's shader defines.
-				desc.commonDefines = false;
-				desc.languageVersion = L"2018";
-				desc.constantWords = lowered.pushWords;
-				desc.targets = { { .format = a_format, .blend = a_state.blend } };
-				desc.alphaToCoverage = a_state.alphaToCoverage;
-				desc.raster = a_state.raster;
-				return desc;
-			});
-			return true;
+			if (!failure)
+				failure = SkippedFile{ a_fx, SourceOf(a_fx).name, std::move(a_reason) };
+		}
+
+		/** @brief Lists a program once. */
+		template <class Describe>
+		void Request(const std::string& a_key, Describe&& a_describe)
+		{
+			if (requested.insert(a_key).second)
+				programs.push_back({ a_key, a_describe() });
 		}
 
 		std::uint32_t Region(std::uint32_t a_bytes)
 		{
-			const std::uint32_t offset = frame->latchBytes;
-			frame->latchBytes += (std::max)(Util::DivideRoundUp(a_bytes, kRegionAlignment) * kRegionAlignment, kRegionAlignment);
+			const std::uint32_t offset = plan.latchBytes;
+			plan.latchBytes += (std::max)(Util::DivideRoundUp(a_bytes, kRegionAlignment) * kRegionAlignment, kRegionAlignment);
 			return offset;
 		}
 
-		void AddStep(Step a_step, std::string a_name)
+		template <class Work>
+		void AddStep(std::string a_name, Work a_work)
 		{
-			frame->steps.push_back(std::move(a_step));
-			frame->stepNames.push_back(std::move(a_name));
+			plan.steps.push_back({ std::move(a_name), std::move(a_work) });
 		}
 
-		void CsDraw(std::string a_step, std::shared_ptr<const RasterProgram> a_program, Res a_target, std::uint32_t a_width, std::uint32_t a_height,
-			std::vector<AP::Bind> a_bindings)
+		void CsDraw(std::string a_step, std::string a_program, PlanImage a_target, std::optional<std::uint32_t> a_size, std::vector<PlanBind> a_bindings)
 		{
 			// CS's own draws reset EffectManager's states, so the .fx passes after them start from those.
 			state = {};
-			AddStep(AP::Draw{ .name = a_step,
-						.program = std::move(a_program),
-						.bindings = std::move(a_bindings),
-						.target = std::move(a_target),
-						.viewport = { .width = a_width, .height = a_height } },
-				a_step);
+			AddStep(std::move(a_step), PlanDraw{ std::move(a_program), a_target, a_size, std::move(a_bindings) });
 		}
 
-		/** @brief With dither for the output copy, without for EffectManager::CopyTexture's false. */
-		void Copy(std::string a_step, Res a_source, Res a_target, rhi::Format a_format, std::uint32_t a_width, std::uint32_t a_height, float a_amplitude)
+		/** @brief Between display-sized images. With dither for the output copy, without for EffectManager::CopyTexture's false. */
+		void Copy(std::string a_step, PlanImage a_source, PlanImage a_target, rhi::Format a_format, float a_amplitude)
 		{
 			const std::uint32_t region = Region(sizeof(DitherConstants));
-			frame->writes.push_back({ .kind = RegionWrite::Kind::Dither, .offset = region, .amplitude = a_amplitude });
-			CsDraw(std::move(a_step), Raster(CopyKey(a_format), [&] { return CopyDesc(a_format); }), std::move(a_target), a_width, a_height,
-				{ AP::Bind::Srv(std::move(a_source)), AP::Bind::Latch(region) });
+			plan.writes.push_back({ .kind = RegionWrite::Kind::Dither, .offset = region, .amplitude = a_amplitude });
+			const auto key = CopyKey(a_format);
+			Request(key, [&] { return CopyDesc(a_format); });
+			CsDraw(std::move(a_step), key, a_target, kDisplaySize, { { PlanBind::Kind::Srv, a_source }, { PlanBind::Kind::Latch, {}, region } });
 		}
 
 		/** @brief As CopyResource. */
-		void CopyTexture(std::string a_step, Res a_source, Res a_target, std::uint32_t a_width = 1, std::uint32_t a_height = 1)
+		void CopyTexture(std::string a_step, PlanImage a_source, PlanImage a_target, std::uint32_t a_size)
 		{
-			AddStep(AP::Copy{ .name = a_step, .source = std::move(a_source), .target = std::move(a_target), .width = a_width, .height = a_height }, a_step);
+			AddStep(std::move(a_step), PlanCopy{ a_source, a_target, a_size });
 		}
 
-		Res Resolve(const FxEffect& a_effect, std::size_t a_slot, const std::vector<std::pair<std::string_view, Res>>& a_names, const Res& a_color, const Res& a_target)
+		PlanImage Resolve(Fx a_fx, std::size_t a_slot, const Names& a_names, const PlanImage& a_color, const PlanImage& a_target)
 		{
-			const auto& slot = a_effect.lowered.resources[a_slot];
-			Res resource;
-			if (a_effect.files[a_slot])
-				resource = a_effect.files[a_slot];
+			const auto& source = SourceOf(a_fx);
+			const auto& slot = source.lowered.resources[a_slot];
+			PlanImage image;
+			if (source.files[a_slot])
+				image = { PlanImage::Kind::File, a_fx, static_cast<std::uint32_t>(a_slot) };
 			else if (slot.name == "TextureColor")
-				resource = a_color;
+				image = a_color;
 			else if (slot.name == "TextureDepth")
-				resource = inputs.depth;
+				image = { PlanImage::Kind::Depth };
 			else if (IsRenderTargetName(slot.name))
-				resource = Tex(slot.name);
+				image = Tex(slot.name);
 			else
 				for (const auto& [name, named] : a_names)
 					if (name == slot.name) {
-						resource = named;
+						image = named;
 						break;
 					}
 			// The aperture DoF wrote this frame, unless the effect names its own.
-			if (!resource && slot.name == "TextureAperture")
-				resource = aperture;
+			if (!image && slot.name == "TextureAperture")
+				image = aperture;
 			// D3D11 unbinds a view of the bound target, so FX11 reads zero there.
-			if (!resource || resource == a_target)
-				resource = Black();
-			return resource;
+			if (!image || image == a_target)
+				image = Black();
+			return image;
 		}
 
 		/** @brief As Effect::RenderPasses. @return Whether a pass draws. */
-		bool FxTechnique(Fx a_fx, std::uint32_t a_technique, std::string_view a_targetName, const Res& a_color, const std::vector<std::pair<std::string_view, Res>>& a_names)
+		bool FxTechnique(Fx a_fx, std::uint32_t a_technique, std::string_view a_targetName, const PlanImage& a_color, const Names& a_names)
 		{
-			auto& e = impl.EffectOf(a_fx);
+			const auto& e = SourceOf(a_fx);
 			const auto* spec = FindSpec(a_targetName);
-			const Res target = Tex(a_targetName);
-			if (!spec || !target)
+			if (!spec)
 				return false;
+			const PlanImage target = Tex(a_targetName);
 			bool drawn = false;
-			const std::uint32_t width = spec->size ? spec->size : frame->width;
-			const std::uint32_t height = spec->size ? spec->size : frame->height;
-			const rhi::Format format = rhi::helpers::ToRHI(FormatOf(*spec));
-			const auto& technique = e.desc.techniques[a_technique];
+			const rhi::Format format = rhi::helpers::ToRHI(spec->format);
+			const auto& technique = e.desc->techniques[a_technique];
 			for (std::uint32_t p = 0; p < technique.passes.size(); ++p) {
 				std::string reason;
-				if (!ApplyPassStates(e.desc, technique.passes[p], state, reason)) {
-					FailEffect(e, fmt::format("{}: technique '{}': {}", e.Name(), technique.name, reason));
+				if (!ApplyPassStates(*e.desc, technique.passes[p], state, reason)) {
+					Fail(a_fx, fmt::format("technique '{}': {}", technique.name, reason));
 					return false;
 				}
 				// Tessellation needs a patch list and the quad is a triangle list, so D3D11 draws nothing.
@@ -1269,66 +1400,52 @@ struct ORGFxRuntime::Impl
 					return binding.set && !binding.null;
 				};
 				if (sets(OrgFx::Stage::Hull) || sets(OrgFx::Stage::Domain)) {
-					logger::info("[ORG] Effects11: {} technique '{}' pass {} sets tessellation shaders on a quad and draws nothing, as on D3D11", e.Name(), technique.name, p);
+					logger::info("[ORG] Effects11: {} technique '{}' pass {} sets tessellation shaders on a quad and draws nothing, as on D3D11", e.name, technique.name, p);
 					// D3D11 applies the pass and draws, so the technique counts as rendered.
 					drawn = true;
 					continue;
 				}
 				// The target has one sample, so a mask without sample 0 writes nothing.
 				if (!(state.sampleMask & 1u)) {
-					logger::info("[ORG] Effects11: {} technique '{}' pass {} has a sample mask without sample 0 and draws nothing", e.Name(), technique.name, p);
+					logger::info("[ORG] Effects11: {} technique '{}' pass {} has a sample mask without sample 0 and draws nothing", e.name, technique.name, p);
 					// D3D11 applies the pass and draws, so the technique counts as rendered.
 					drawn = true;
 					continue;
 				}
-				std::shared_ptr<const RasterProgram> program;
-				if (!FxPass(e, a_technique, p, format, state, program, reason)) {
-					FailEffect(e, std::move(reason));
-					return false;
-				}
-				auto draw = std::make_shared<DrawSpec>();
-				draw->name = fmt::format("Effects11::{} {} pass {}", e.Name(), technique.name, p);
-				draw->program = std::move(program);
-				draw->target = target;
-				draw->width = width;
-				draw->height = height;
-				draw->vertexCount = OrgFx::kQuadVertexCount;
-				if (state.ReadsFactor())
-					draw->blendFactor = state.blendFactor;
-				const std::uint32_t region = Region(e.lowered.valuesSize);
-				RegionWrite write{ .kind = RegionWrite::Kind::FxValues, .effect = a_fx, .offset = region };
-				const float aspect = static_cast<float>(width) / static_cast<float>(height);
-				write.screenSize[0] = static_cast<float>(width);
-				write.screenSize[1] = 1.0f / static_cast<float>(width);
-				write.screenSize[2] = aspect;
-				write.screenSize[3] = 1.0f / aspect;
-				frame->writes.push_back(write);
 				// Entries past the pass's words read black or any sampler.
-				const auto layout = OrgFx::LayoutPass(e.lowered, e.desc, a_technique, p);
+				const auto layout = OrgFx::LayoutPass(e.lowered, *e.desc, a_technique, p);
 				if (!layout.ok) {
-					FailEffect(e, fmt::format("{}: technique '{}' pass {}: {}", e.Name(), technique.name, p, layout.error));
+					Fail(a_fx, fmt::format("technique '{}' pass {}: {}", technique.name, p, layout.error));
 					return false;
 				}
-				draw->push.assign(layout.pushWords, PushWord{});
-				draw->push[0] = { PushWord::Kind::LatchHandle, 0 };
-				draw->push[1] = { PushWord::Kind::LatchOffset, region };
+				PlanFxDraw draw;
+				draw.label = fmt::format("Effects11::{} {} pass {}", e.name, technique.name, p);
+				draw.program = fmt::format("fx|{}|{}|{}|{}|{}", e.name, a_technique, p, static_cast<int>(format), state.Key());
+				Request(draw.program, [&] { return FxPassProgram{ a_fx, a_technique, p, format, state }; });
+				draw.target = target;
+				draw.size = spec->size;
+				if (state.ReadsFactor())
+					draw.blendFactor = state.blendFactor;
+				const std::uint32_t region = Region(e.lowered.valuesSize);
+				plan.writes.push_back({ .kind = RegionWrite::Kind::FxValues, .effect = a_fx, .offset = region, .size = spec->size });
+				draw.push.assign(layout.pushWords, PushWord{});
+				draw.push[0] = { PushWord::Kind::LatchHandle, 0 };
+				draw.push[1] = { PushWord::Kind::LatchOffset, region };
 				if (layout.shared) {
-					draw->push[OrgFx::kUnusedTextureWord] = { PushWord::Kind::Input, draw->Input(Black()) };
-					draw->push[OrgFx::kUnusedSamplerWord] = { PushWord::Kind::Literal, impl.linearSampler.Index() };
-					draw->samplers.push_back(impl.linearSampler);
+					draw.push[OrgFx::kUnusedTextureWord] = { PushWord::Kind::Input, draw.Input(Black()) };
+					draw.push[OrgFx::kUnusedSamplerWord] = { PushWord::Kind::Sampler, draw.AddSampler({}) };
 				}
 				for (std::size_t i = 0; i < e.lowered.resources.size(); ++i) {
 					const auto word = layout.words[i];
 					if (layout.shared && (word == OrgFx::kUnusedTextureWord || word == OrgFx::kUnusedSamplerWord))
 						continue;
-					if (e.lowered.resources[i].kind == OrgFx::ResourceSlot::Kind::Sampler) {
-						draw->push[word] = { PushWord::Kind::Literal, e.samplers[i].Index() };
-						draw->samplers.push_back(e.samplers[i]);
-					} else
-						draw->push[word] = { PushWord::Kind::Input, draw->Input(Resolve(e, i, a_names, a_color, target)) };
+					if (e.lowered.resources[i].kind == OrgFx::ResourceSlot::Kind::Sampler)
+						draw.push[word] = { PushWord::Kind::Sampler, draw.AddSampler({ a_fx, static_cast<std::uint32_t>(i) }) };
+					else
+						draw.push[word] = { PushWord::Kind::Input, draw.Input(Resolve(a_fx, i, a_names, a_color, target)) };
 				}
-				++frame->fxPasses;
-				AddStep(std::shared_ptr<const DrawSpec>(std::move(draw)), fmt::format("{}.{}.p{}", e.Name(), technique.name, p));
+				++plan.fxPasses;
+				AddStep(fmt::format("{}.{}.p{}", e.name, technique.name, p), std::move(draw));
 				drawn = true;
 			}
 			return drawn;
@@ -1342,37 +1459,36 @@ struct ORGFxRuntime::Impl
 		};
 
 		/**
-		* @brief Effect::ExecuteTechniqueSequence: each technique reads the chain's last write (a_input at first) and writes the
-		* other of a_output and a_temp, or the target its RenderTarget annotation names. A technique that draws nothing is skipped.
+		* @brief Effect::ExecuteTechniqueSequence for the shape's selected chain: each technique reads the chain's last write (a_input at
+		* first) and writes the other of a_output and a_temp, or the target its RenderTarget annotation names. A technique that draws
+		* nothing is skipped.
 		*/
-		ChainResult Sequence(Fx a_fx, const std::string& a_chain, const Res& a_input, std::string_view a_output, std::string_view a_temp,
-			const std::vector<std::pair<std::string_view, Res>>& a_names)
+		ChainResult Sequence(Fx a_fx, const PlanImage& a_input, std::string_view a_output, std::string_view a_temp, const Names& a_names)
 		{
 			ChainResult result;
-			auto& e = impl.EffectOf(a_fx);
-			auto& fx11 = *e.fx11;
-			const auto it = fx11.techniques.find(a_chain);
-			if (a_chain.empty() || it == fx11.techniques.end() || it->second.empty())
+			const auto& e = SourceOf(a_fx);
+			const auto& selected = shape.effects[static_cast<std::size_t>(a_fx)];
+			const auto it = e.chains.find(selected.chain);
+			if (selected.chain.empty() || it == e.chains.end())
 				return result;
-			auto& sequence = it->second;
-			Res input = a_input;
-			for (auto& info : sequence) {
-				if (!fx11.IsTechniqueEnabled(info))
+			PlanImage input = a_input;
+			for (std::size_t i = 0; i < it->second.size(); ++i) {
+				if (i >= selected.enabled.size() || selected.enabled[i] != '1')
 					continue;
-				const auto& name = info.name;
-				const auto technique = e.techniques.find(name);
+				const auto& link = it->second[i];
+				const auto technique = e.techniques.find(link.technique);
 				if (technique == e.techniques.end()) {
-					FailEffect(e, fmt::format("{}: technique '{}' was not parsed", e.Name(), name));
+					Fail(a_fx, fmt::format("technique '{}' was not parsed", link.technique));
 					return result;
 				}
 				std::string_view output = result.inOutput ? a_temp : a_output;
 				// A name FX11 cannot find leaves the output at the chain's, as there.
-				if (!info.renderTargetName.empty())
-					if (const auto target = RenderTargetOf(info.renderTargetName, OwnTargets(a_fx)); !target.empty())
+				if (!link.target.empty())
+					if (const auto target = RenderTargetOf(link.target, OwnTargets(a_fx)); !target.empty())
 						output = target;
 				// A named target can select the previous write again. The pass reads a copy, as FX11's.
-				Res color = input;
-				if (color && color == Tex(output))
+				PlanImage color = input;
+				if (color == Tex(output))
 					color = PassInput(output, color);
 				if (!FxTechnique(a_fx, technique->second, output, color, a_names))
 					continue;
@@ -1390,18 +1506,15 @@ struct ORGFxRuntime::Impl
 		* @brief Copies a_source, the texture a_target names, into the PassInput row of its shape. @return The copy, or a_source when
 		* no row has that shape: Resolve then reads black for it, as D3D11 reads a view of the bound target.
 		*/
-		Res PassInput(std::string_view a_target, const Res& a_source)
+		PlanImage PassInput(std::string_view a_target, const PlanImage& a_source)
 		{
 			const auto* spec = FindSpec(a_target);
-			if (!spec)
-				return a_source;
 			for (const std::string_view row : { "PassInput", "PassInputSDR", "PassInput1024" }) {
 				const auto* copy = FindSpec(row);
-				if (copy->size != spec->size || FormatOf(*copy) != FormatOf(*spec))
+				if (copy->size != spec->size || copy->format != spec->format)
 					continue;
-				const Res target = Tex(row);
-				CopyTexture(fmt::format("pass-input-{}", a_target), a_source, target, spec->size ? spec->size : frame->width,
-					spec->size ? spec->size : frame->height);
+				const PlanImage target = Tex(row);
+				CopyTexture(fmt::format("pass-input-{}", a_target), a_source, target, spec->size);
 				return target;
 			}
 			logger::warn("[ORG] Effects11: no pass input copy has {}'s shape; the pass reads black", a_target);
@@ -1423,233 +1536,423 @@ struct ORGFxRuntime::Impl
 			return {};
 		}
 
-		/** @brief Whether the effect has the technique. Whether it draws is known only once Technique has built it. */
-		bool HasTechnique(Fx a_fx, const char* a_name) { return impl.EffectOf(a_fx).techniques.contains(a_name); }
+		/** @brief Whether the effect has the technique. Whether it draws is known only once Technique has planned it. */
+		bool HasTechnique(Fx a_fx, const char* a_name) const { return SourceOf(a_fx).techniques.contains(a_name); }
 
 		/** @brief ExecuteTechnique, when the effect has it. @return Whether it draws, so a_target holds this frame's result. */
-		bool Technique(Fx a_fx, const char* a_name, std::string_view a_target, const std::vector<std::pair<std::string_view, Res>>& a_names)
+		bool Technique(Fx a_fx, const char* a_name, std::string_view a_target, const Names& a_names)
 		{
-			auto& e = impl.EffectOf(a_fx);
-			const auto it = e.techniques.find(a_name);
-			return it != e.techniques.end() && FxTechnique(a_fx, it->second, a_target, Black(), a_names);
+			const auto& techniques = SourceOf(a_fx).techniques;
+			const auto it = techniques.find(a_name);
+			return it != techniques.end() && FxTechnique(a_fx, it->second, a_target, Black(), a_names);
 		}
 
-		/** @brief In ExecuteEffects' order. Null with error set on failure. */
-		std::shared_ptr<Frame> Build()
-		{
-			const auto& runs = inputs.runs;
-			auto run = [&](Fx a_fx) { return runs[static_cast<std::size_t>(a_fx)]; };
-			const std::uint32_t width = frame->width;
-			const std::uint32_t height = frame->height;
-
-			Black();
-
-			// FX11 copies the input into kMAIN first. Here that is Original, which has a UAV.
-			const Res original = Tex("Original");
-			if (inputs.inputCopies)
-				CopyTexture("copy-input", inputs.input, original, width, height);
-			else
-				Copy("copy-input", inputs.input, original, inputs.originalFormat, width, height, 0.0f);
-
-			// 1. Colour correction in place.
-			{
-				const std::uint32_t region = Region(sizeof(ColorCorrectionConstants));
-				frame->writes.push_back({ .kind = RegionWrite::Kind::ColorCorrection, .offset = region });
-				AddStep(AP::Dispatch{ .name = "color-correction",
-							.program = Compute(std::string(kColorCorrectionKey), ColorCorrectionDesc),
-							.bindings = { AP::Bind::Uav(original), AP::Bind::Latch(region) },
-							.groups = { (width + 7) / 8, (height + 7) / 8, 1 } },
-					"color-correction");
-			}
-			// 2. Depth of field. Each technique reads what FX11's variables hold at that point. EffectManager skips DoF's TextureAperture.
-			if (run(Fx::DepthOfField)) {
-				const Res apertureHistory = Tex("DofApertureHistory");
-				const Res focusHistory = Tex("DofFocusHistory");
-				// DoF runs before adaptation and reads its last completed output, when its Draw writes one.
-				const Res adaptationHistory = run(Fx::Adaptation) && HasTechnique(Fx::Adaptation, "Draw") ? Tex("AdaptationHistory") : Black();
-				std::vector<std::pair<std::string_view, Res>> names{ { "TexturePrevious", apertureHistory }, { "TextureAperture", Black() },
-					{ "TextureCurrent", Black() }, { "TextureFocus", Black() }, { "TextureOriginal", original }, { "TextureAdaptation", adaptationHistory } };
-				// Each helper can be missing. One that does not draw leaves its view null, as ENBDepthOfField::Execute.
-				const bool hasAperture = Technique(Fx::DepthOfField, "Aperture", "DofAperture", names);
-				if (hasAperture)
-					names[1].second = Tex("DofAperture");
-				if (Technique(Fx::DepthOfField, "ReadFocus", "DofReadFocus", names))
-					names[2].second = Tex("DofReadFocus");
-				names[0].second = focusHistory;
-				const bool hasFocus = Technique(Fx::DepthOfField, "Focus", "DofFocus", names);
-				if (hasFocus)
-					names[3].second = Tex("DofFocus");
-				const auto chain = Sequence(Fx::DepthOfField, ChainOf(Fx::DepthOfField), original, "HDRTemp", "HDRTemp2", names);
-				// FX11 draws the result into kMAIN (CopyToTarget): a plain copy only when Original shares HDRTemp's format.
-				if (chain.executed && (chain.inOutput || chain.inTemp)) {
-					const Res result = Tex(chain.inOutput ? "HDRTemp" : "HDRTemp2");
-					if (inputs.originalFormat == rhi::Format::R16G16B16A16_Float)
-						CopyTexture("dof-to-original", result, original, width, height);
-					else
-						Copy("dof-to-original", result, original, inputs.originalFormat, width, height, 0.0f);
-				}
-				// Only a written result becomes history. ENBDepthOfField's flags (MarkHistoryValid) blend fully until it has one.
-				if (hasAperture)
-					CopyTexture("dof-aperture-history", Tex("DofAperture"), apertureHistory);
-				if (hasFocus)
-					CopyTexture("dof-focus-history", Tex("DofFocus"), focusHistory);
-				// Later effects read this frame's aperture only when the Aperture technique wrote it.
-				aperture = hasAperture ? Tex("DofAperture") : Black();
-			}
-
-			// FX11 leaves the corrected image in kMAIN. Do it before the output copy, which may be kMAIN.
-			if (inputs.main) {
-				if (inputs.mainCopies)
-					CopyTexture("copy-to-main", original, inputs.main, width, height);
-				else
-					Copy("copy-to-main", original, inputs.main, inputs.mainFormat, inputs.mainWidth, inputs.mainHeight, 0.0f);
-			}
-
-			// 3. The 1024 downsample and its two mips.
-			if (run(Fx::Bloom) || run(Fx::Lens) || run(Fx::Adaptation)) {
-				const std::pair<std::string_view, std::uint32_t> levels[] = { { "Downsampled", 1024 }, { "Downsampled512", 512 }, { "Downsampled256", 256 } };
-				Res source = original;
-				for (const auto& [name, size] : levels) {
-					const Res target = Tex(name);
-					CsDraw(fmt::format("downsample-{}", size), Raster(std::string(kDownsampleKey), DownsampleDesc), target, size, size,
-						{ AP::Bind::Srv(source), AP::Bind::Handle(impl.linearSampler.Index()) });
-					source = target;
-				}
-			}
-
-			const Res downsampled = Tex("Downsampled");
-			Res bloom = Black();
-			Res lens = Black();
-			Res adaptation = Black();
-
-			// 4. Bloom and 5. lens, from the 1024 downsample.
-			if (run(Fx::Bloom)) {
-				const auto chain = Sequence(Fx::Bloom, ChainOf(Fx::Bloom), downsampled, "Bloom", "BloomTemp",
-					{ { "TextureDownsampled", downsampled }, { "TextureOriginal", original } });
-				// enbeffect.fx reads black unless the chain wrote this frame (ENBBloom::HasOutput).
-				if (chain.executed)
-					bloom = Tex(chain.inOutput ? "Bloom" : "BloomTemp");
-			}
-			if (run(Fx::Lens)) {
-				const auto chain = Sequence(Fx::Lens, ChainOf(Fx::Lens), downsampled, "Lens", "HDRTemp",
-					{ { "TextureDownsampled", downsampled }, { "TextureOriginal", original } });
-				if (chain.executed)
-					lens = Tex(chain.inOutput ? "Lens" : "HDRTemp");
-			}
-
-			// 6. Adaptation: sun-masked mip, down to 16x16, then blended with last frame's value.
-			if (run(Fx::Adaptation)) {
-				constexpr std::uint32_t kSize = ENBAdaptation::kSunMaskSize;
-				const std::uint32_t region = Region(sizeof(ENBAdaptation::SunMaskCB));
-				frame->writes.push_back({ .kind = RegionWrite::Kind::SunMask, .offset = region });
-				const Res masked = Tex("SunMasked");
-				CsDraw("adaptation-sun-mask", Raster(std::string(kSunMaskKey), SunMaskDesc), masked, kSize, kSize,
-					{ AP::Bind::Srv(Tex("Downsampled256")), AP::Bind::Handle(impl.linearSampler.Index()), AP::Bind::Latch(region) });
-				// Without Downsample, Draw samples the masked image directly, as ENBAdaptation::Execute.
-				const bool downsampled16 = Technique(Fx::Adaptation, "Downsample", "AdaptationCurrent", { { "TextureCurrent", masked } });
-				if (Technique(Fx::Adaptation, "Draw", "Adaptation",
-						{ { "TextureCurrent", downsampled16 ? Tex("AdaptationCurrent") : masked }, { "TexturePrevious", Tex("AdaptationHistory") } })) {
-					CopyTexture("adaptation-history", Tex("Adaptation"), Tex("AdaptationHistory"));
-					adaptation = Tex("Adaptation");
-				}
-			}
-
-			// 7. enbeffect.fx into the SDR pair.
-			std::string_view sdr = "SDRTemp";
-			{
-				const auto chain = Sequence(Fx::Effect, ChainOf(Fx::Effect), original, "SDRTemp", "SDRTemp2",
-					{ { "TextureOriginal", original }, { "TextureBloom", bloom }, { "TextureLens", lens }, { "TextureAdaptation", adaptation } });
-				if (chain.executed && !chain.inOutput)
-					sdr = "SDRTemp2";
-				else if (!chain.executed)
-					// Side-target-only sequences leave the SDR texture unwritten, as ENBEffect::Execute.
-					Copy("copy-original", original, Tex("SDRTemp"), rhi::Format::R10G10B10A2_UNorm, width, height, 0.0f);
-			}
-
-			// 8. The post pass, with Scratch as its temp.
-			if (run(Fx::PostPass)) {
-				const std::string_view other = sdr == "SDRTemp" ? "SDRTemp2" : "SDRTemp";
-				const Res postPassInput = Tex(sdr);
-				const auto chain = Sequence(Fx::PostPass, ChainOf(Fx::PostPass), postPassInput, other, "Scratch",
-					{ { "TextureOriginal", postPassInput } });
-				if (chain.executed && chain.inOutput)
-					sdr = other;
-				else if (chain.executed && chain.inTemp)
-					sdr = "Scratch";
-			}
-
-			// As EffectManager::PublishAdaptedLuminance: ENB's adaptation, or a neutral 1.0 when its Draw does not run, into CS's adapted pair,
-			// which stands in for the engine's last luminance level. The HDR effect does not run while Effects11 owns the tonemap,
-			// so the engine's next adaptation and every reader of the pair (DCLF's character light) see ENB's value. Both parities
-			// get it, so the history reads it whichever one it names.
-			if (inputs.adapted[0] && inputs.adapted[1]) {
-				const bool adapted = !(adaptation == Black());
-				const auto define = adapted ? "BROADCAST_FIRST_TEXEL" : "NEUTRAL_LUMINANCE";
-				auto program = Raster(fmt::format("cs|publish-adaptation|{}|{}", define, static_cast<int>(inputs.adaptedFormat)), [&] {
-					auto desc = CopyDesc(inputs.adaptedFormat);
-					desc.defines = AP::Defines({ { define, "" } });
-					return desc;
-				});
-				const std::uint32_t region = Region(sizeof(DitherConstants));
-				frame->writes.push_back({ .kind = RegionWrite::Kind::Dither, .offset = region });
-				state = {};
-				for (std::uint32_t parity = 0; parity < 2; ++parity) {
-					const auto step = fmt::format("publish-adaptation.p{}", parity);
-					// A zero viewport is the whole target of the version each preparation binds.
-					AddStep(AP::Draw{ .name = step,
-								.program = program,
-								.bindings = { AP::Bind::Srv(adapted ? adaptation : Black()), AP::Bind::Latch(region) },
-								.target = AP::TextureOf(*inputs.adapted[parity]) },
-						step);
-				}
-				frame->adapted = inputs.adapted;
-			}
-
-			// 9. Dithered copy into the tonemap's output.
-			Copy("copy-to-output", Tex(sdr), inputs.output, inputs.outputFormat, inputs.outputWidth, inputs.outputHeight, 1.0f / 255.0f);
-
-			if (!error.empty())
-				return nullptr;
-			// A listing needs only the programs.
-			if (listing)
-				return frame;
-			frame->latch = RenderGraph::MakeLatch("cs.effects11.latch", (std::max)(frame->latchBytes, kRegionAlignment));
-			return frame;
-		}
-
-	private:
-		Impl& impl;
-		const ChainInputs& inputs;
-		std::shared_ptr<Frame> frame;
-		const FxPrograms* programs = nullptr;            // building
-		std::vector<PlannedProgram>* listing = nullptr;  // listing
-		std::set<std::string, std::less<>> listed;
-		PassState state;  // what FX11's context holds for the next .fx pass
-		Res aperture;     // null means black, when DoF wrote none
+		const FxShape& shape;
+		const std::array<bool, kEffects> runs;
+		std::set<std::string, std::less<>> requested;
+		PassState state;     // what FX11's context holds for the next .fx pass
+		PlanImage aperture;  // none means black, when DoF wrote none
 	};
 
-	/** @brief The client's key: a change registers a new plan. */
-	std::string ShapeKey(const ChainInputs& a_inputs, RF::Vars::Extent2D a_display)
+	/** @brief A .fx pass's program: its text is lowered and compiled here. Null, with a_reason, when either fails. Any thread. */
+	std::shared_ptr<const RasterProgram> BuildFxPass(rhi::Device a_device, const FxShape& a_shape, const FxPassProgram& a_pass, std::string& a_reason)
 	{
-		// The engine's slots are stable, so a target is named by its id. kMAIN and its depth are fixed, so only whether kMAIN is drawn to counts.
-		std::string key = fmt::format("{}x{} {} {}{} {}", a_display.width, a_display.height, a_inputs.input.Id(), a_inputs.inputCopies ? 'c' : 'd',
-			a_inputs.main ? 'm' : '-', a_inputs.mainCopies ? 'c' : 'd');
-		key += fmt::format(" {} {}", a_inputs.output.Id(), static_cast<std::uint32_t>(a_inputs.outputFormat));
-		key += a_inputs.adapted[0] ? fmt::format(" a{}", static_cast<std::uint32_t>(a_inputs.adaptedFormat)) : std::string(" -");
-		for (std::size_t i = 0; i < kEffects; ++i) {
-			if (!a_inputs.runs[i]) {
-				key += " -";
+		const auto& e = *a_shape.effects[static_cast<std::size_t>(a_pass.effect)].source;
+		const auto& technique = e.desc->techniques[a_pass.technique];
+		const auto lowered = OrgFx::LowerPass(e.lowered, *e.desc, a_pass.technique, a_pass.pass);
+		if (!lowered.ok) {
+			a_reason = fmt::format("technique '{}' pass {} could not be lowered, {}", technique.name, a_pass.pass, FirstError(lowered.diagnostics));
+			return nullptr;
+		}
+		RasterProgram::Desc desc{};
+		desc.pixelSource = fmt::format("Effects11/ORG/{}/{}.{}.hlsl", e.name, technique.name, a_pass.pass);
+		desc.vertexSource = desc.pixelSource;
+		desc.pixelEntry = std::wstring(OrgFx::kPixelEntry, OrgFx::kPixelEntry + std::strlen(OrgFx::kPixelEntry));
+		desc.vertexEntry = std::wstring(OrgFx::kVertexEntry, OrgFx::kVertexEntry + std::strlen(OrgFx::kVertexEntry));
+		desc.pixelText = lowered.source;
+		desc.vertexText = lowered.source;
+		// Effects11 builds this code without CS's shader defines.
+		desc.commonDefines = false;
+		desc.languageVersion = L"2018";
+		desc.constantWords = lowered.layout.pushWords;
+		desc.targets = { { .format = a_pass.format, .blend = a_pass.state.blend } };
+		desc.alphaToCoverage = a_pass.state.alphaToCoverage;
+		desc.raster = a_pass.state.raster;
+		auto program = RasterProgram::Load(a_device, desc);
+		if (!program) {
+			logger::error("[ORG] Effects11: {} did not build on the programs lane (the [ORG] error above gives DXC's messages or the pipeline's failure)", desc.pixelSource);
+			a_reason = fmt::format("{} did not build (DXC's messages or the pipeline's failure are in the log)", desc.pixelSource);
+		}
+		return program;
+	}
+
+	/**
+	* @brief Builds a_programs into a_plan. A preset pass that does not build adds its file to a_failed. False, logged, when one of CS's
+	* own programs does not build. Any thread.
+	*/
+	bool BuildPrograms(ProgramStore& a_store, rhi::Device a_device, const FxPlanKey& a_key, const std::vector<PlannedProgram>& a_programs, FxPlan& a_plan,
+		std::vector<SkippedFile>& a_failed, std::uint32_t& a_compiled)
+	{
+		const auto generation = a_key.shape.generation;
+		for (const auto& planned : a_programs) {
+			if (const auto* compute = std::get_if<ComputeProgram::Desc>(&planned.what)) {
+				auto program = a_store.FindCompute(generation, planned.key);
+				if (!program) {
+					auto desc = *compute;
+					a_key.common->Apply(desc);
+					program = ComputeProgram::Load(a_device, desc);
+					if (!program) {
+						logger::critical("[ORG] Effects11: {} ({}) did not build on the programs lane", desc.source, planned.key);
+						return false;
+					}
+					++a_compiled;
+					a_store.Keep(generation, planned.key, program);
+				}
+				a_plan.compute.emplace(planned.key, std::move(program));
 				continue;
 			}
-			auto& fx11 = *effects[i].fx11;
-			const auto chain = ChainOf(static_cast<Fx>(i));
-			// A reloaded effect is a new plan even with the same techniques, since the plan reads its variables.
-			key += fmt::format(" {:x} ", reinterpret_cast<std::uintptr_t>(effects[i].compiled.get())) + chain + ":";
-			if (const auto it = fx11.techniques.find(chain); it != fx11.techniques.end())
-				for (auto& info : it->second)
-					key += fx11.IsTechniqueEnabled(info) ? '1' : '0';
+			auto program = a_store.FindRaster(generation, planned.key);
+			if (!program) {
+				if (const auto* pass = std::get_if<FxPassProgram>(&planned.what)) {
+					auto reason = a_store.FindFailure(generation, planned.key);
+					if (reason.empty()) {
+						program = BuildFxPass(a_device, a_key.shape, *pass, reason);
+						if (!program)
+							a_store.KeepFailure(generation, planned.key, reason);
+					}
+					if (!program) {
+						if (std::ranges::none_of(a_failed, [&](const SkippedFile& a_file) { return a_file.effect == pass->effect; }))
+							a_failed.push_back({ pass->effect, a_key.shape.effects[static_cast<std::size_t>(pass->effect)].source->name, std::move(reason) });
+						continue;
+					}
+				} else {
+					auto desc = std::get<RasterProgram::Desc>(planned.what);
+					a_key.common->Apply(desc);
+					program = RasterProgram::Load(a_device, desc);
+					if (!program) {
+						logger::critical("[ORG] Effects11: {} ({}) did not build on the programs lane (the [ORG] error above gives DXC's messages or the pipeline's failure)",
+							desc.pixelSource, planned.key);
+						return false;
+					}
+				}
+				++a_compiled;
+				a_store.Keep(generation, planned.key, program);
+			}
+			a_plan.raster.emplace(planned.key, std::move(program));
 		}
-		return key;
+		return true;
+	}
+
+	/**
+	* @brief The declared program's build, on the programs lane: the chain planned and its programs built. A preset file that cannot be
+	* planned, lowered or compiled is left out and the chain planned again without it, so the plan and its programs always agree.
+	* Null, logged, when one of CS's own programs does not build: that is fatal.
+	*/
+	std::shared_ptr<const FxPlan> BuildPlan(ProgramStore& a_store, rhi::Device a_device, const FxPlanKey& a_key)
+	{
+		std::array<bool, kEffects> runs{};
+		for (std::size_t i = 0; i < kEffects; ++i)
+			runs[i] = a_key.shape.effects[i].source != nullptr;
+		std::vector<SkippedFile> skipped;
+		std::uint32_t compiled = 0;
+		// Each round without a plan leaves out one file or more.
+		while (runs[static_cast<std::size_t>(Fx::Effect)]) {
+			Planner planner(a_key.shape, runs);
+			std::vector<SkippedFile> failed;
+			if (!planner.Build())
+				failed.push_back(*planner.failure);
+			else if (!BuildPrograms(a_store, a_device, a_key, planner.programs, planner.plan, failed, compiled))
+				return nullptr;
+			if (failed.empty()) {
+				logger::info("[ORG] Effects11: the FX chain's {} programs are built on the programs lane ({} new)", planner.programs.size(), compiled);
+				planner.plan.skipped = std::move(skipped);
+				return std::make_shared<const FxPlan>(std::move(planner.plan));
+			}
+			for (auto& file : failed) {
+				LogSkipped(file.effect, file.file, file.reason);
+				runs[static_cast<std::size_t>(file.effect)] = false;
+				skipped.push_back(std::move(file));
+			}
+		}
+		auto none = std::make_shared<FxPlan>();
+		none->generation = a_key.shape.generation;
+		none->skipped = std::move(skipped);
+		return none;
+	}
+}
+
+struct ORGFxRuntime::Impl
+{
+	// Each loaded effect, made when it first runs after a reload. Null until then.
+	std::array<std::shared_ptr<const FxEffect>, kEffects> effects{};
+	// TextureManager's linear clamp sampler.
+	org::OwnedDescriptorBinding linearSampler;
+	Textures textures;
+	// What the last tonemap found. Both keys read it from the revision.
+	RF::Observed<FxObserved> observed{ "Effects11.FxRuntime.Chain" };
+	// Declared at the first tonemap the graph can take: the programs on what is observed, the client on the display size too.
+	RF::DeclaredClientOf<Frame> client;
+	RF::DeclaredProgram<FxPlan> programs;
+	std::shared_ptr<ProgramStore> store = std::make_shared<ProgramStore>();
+	std::uint64_t generation = 0;  // Invalidate's count
+	// The plan this frame's schedule holds. Every registration's commit runs it, since the client taps by id.
+	std::shared_ptr<Frame> heldFrame;
+	// Why a frame drew no chain, each reason logged once. FX11 never draws it in graph mode, so the game's own tonemap does.
+	Util::ReasonLog noChainFrames{ "[ORG] Effects11 draws no chain this frame" };
+	bool activeNow = false;
+	bool declaredOwner = false;  // what the client's declared gave at the last Begin
+	std::uint32_t ranFrame = UINT32_MAX;
+	Res frameInput;
+	Res frameOutput;
+	std::vector<std::vector<std::uint8_t>> images = std::vector<std::vector<std::uint8_t>>(kEffects);
+	std::array<std::uint32_t, kEffects> updatedFrame = [] {
+		std::array<std::uint32_t, kEffects> frames{};
+		frames.fill(UINT32_MAX);
+		return frames;
+	}();
+
+	/** @brief Render thread. A loaded effect's source and bindings. With a reason, logged, and no source when the graph cannot run it. */
+	static std::shared_ptr<const FxEffect> LoadEffect(Fx a_fx)
+	{
+		auto effect = std::make_shared<FxEffect>();
+		auto& e = *effect;
+		e.fx11 = Fx11Of(a_fx);
+		e.name = e.fx11 ? e.fx11->GetName() : std::string("?");
+		auto fail = [&](std::string a_reason) {
+			LogSkipped(a_fx, e.name, a_reason);
+			e.reason = std::move(a_reason);
+			return effect;
+		};
+		auto* fx11 = e.fx11;
+		if (!fx11 || !fx11->IsCompiled() || !fx11->desc || !fx11->values)
+			return fail("it did not load");
+		auto source = std::make_shared<FxSource>();
+		source->name = e.name;
+		// Effect::LoadFXFile parsed the rewritten text for the UI, and its values are laid out by the same parse.
+		source->desc = fx11->desc;
+		e.compiled = fx11->values;
+		const auto& desc = *source->desc;
+		source->lowered = OrgFx::LowerEffect(fx11->preprocessedSource, desc);
+		const auto& lowered = source->lowered;
+		if (!lowered.ok)
+			return fail("lowering failed, " + FirstError(lowered.diagnostics));
+		for (const auto& region : lowered.regions)
+			if (e.compiled->Bytes(region.cbuffer).size() < region.size)
+				return fail(fmt::format("cbuffer '{}' has {} bytes of values, the lowering {}", region.cbuffer, e.compiled->Bytes(region.cbuffer).size(), region.size));
+		if (const auto* screenSize = desc.FindVariable("ScreenSize"); screenSize && screenSize->bufferOffset >= 0 && RegionOf(lowered, screenSize->cbuffer)) {
+			e.screenSize = static_cast<std::int32_t>(RegionOf(lowered, screenSize->cbuffer)->offset) + screenSize->bufferOffset;
+			e.screenSizeBytes = (std::min)(screenSize->bufferSize, 16u);
+		}
+
+		const auto& slots = lowered.resources;
+		e.samplers.resize(slots.size());
+		e.files.resize(slots.size());
+		source->files.resize(slots.size());
+		for (std::size_t i = 0; i < slots.size(); ++i) {
+			const auto& slot = slots[i];
+			if (slot.kind == OrgFx::ResourceSlot::Kind::Sampler) {
+				const OrgFx::SamplerDesc parsed = slot.state >= 0 ? desc.states[slot.state].sampler : OrgFx::SamplerDesc{};
+				e.samplers[i] = ShaderBindings::CreateSampler(SamplerOf(parsed));
+				if (!e.samplers[i])
+					return fail(fmt::format("sampler '{}' could not be created", slot.name));
+				continue;
+			}
+			if (slot.variable < 0)
+				continue;
+			const auto file = OrgFx::AnnotationText(desc.variables[slot.variable].annotations, "ResourceName");
+			if (file.empty())
+				continue;
+			const auto cached = fx11->customTextureCache.find(file);
+			if (cached == fx11->customTextureCache.end() || !cached->second)
+				continue;  // FX11 could not load it either and binds nothing, so black
+			winrt::com_ptr<ID3D11Resource> resource;
+			cached->second->GetResource(resource.put());
+			if (!resource || !resource.try_as(e.files[i].texture) || !e.files[i].texture)
+				return fail(fmt::format("texture file '{}' is not a 2D texture", file));
+			e.files[i].view = cached->second;
+			source->files[i] = true;
+		}
+
+		for (std::uint32_t t = 0; t < desc.techniques.size(); ++t)
+			source->techniques.emplace(desc.techniques[t].name, t);
+		for (const auto& [name, links] : fx11->techniques) {
+			auto& chain = source->chains[name];
+			for (const auto& link : links)
+				chain.push_back({ link.name, link.renderTargetName });
+		}
+		logger::info("[ORG] Effects11: {} parsed and lowered for the render graph ({} techniques, {} resources, {} value bytes)", e.name,
+			desc.techniques.size(), slots.size(), lowered.valuesSize);
+		e.source = std::move(source);
+		return effect;
+	}
+
+	/** @brief kMAIN at the display size: the tonemap is after the upscale, so in native mode it is the display pair's. At the adoption point. */
+	static Res MainTarget()
+	{
+		namespace Targets = RenderGraph::Engine::Targets;
+		const auto main = FrameAnchors::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN));
+		const auto twin = Targets::DisplayTwinOf(main);
+		return twin ? twin : FrameAnchors::EngineTexture(main);
+	}
+
+	/** @brief kMAIN's depth, as MainTarget. */
+	static Res MainDepth()
+	{
+		const auto depth = FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
+		const auto twin = RenderGraph::Engine::Targets::DisplayTwinOf(depth);
+		return twin ? twin : FrameAnchors::EngineTexture(depth);
+	}
+
+	/** @brief The texture an image of a_key's plan names, kept in a_frame when the client registers it. Fatal when there is none. */
+	Res TextureFor(const PlanImage& a_image, const ClientKey& a_key, Frame& a_frame)
+	{
+		switch (a_image.kind) {
+		case PlanImage::Kind::Row:
+			{
+				const auto& spec = kTextures[a_image.index];
+				if (spec.lifetime == Lifetime::Transient) {
+					for (const auto& [used, texture] : a_frame.transients)
+						if (used == a_image.index)
+							return AP::TextureOf(*texture);
+					auto texture = textures.Make(spec, a_key.display);
+					if (!texture)
+						break;
+					a_frame.transients.emplace_back(a_image.index, texture);
+					return AP::TextureOf(*texture);
+				}
+				auto* texture = textures.Get(spec);
+				if (!texture)
+					break;
+				const std::pair<std::uint32_t, GraphResources::Texture2D*> used{ a_image.index, texture };
+				if (std::ranges::find(a_frame.textures, used) == a_frame.textures.end())
+					a_frame.textures.push_back(used);
+				// Passes declare the slot, so a new version needs no build.
+				return AP::TextureOf(*texture);
+			}
+		case PlanImage::Kind::Input:
+			return a_key.observed.input;
+		case PlanImage::Kind::Output:
+			return a_key.observed.output;
+		case PlanImage::Kind::Main:
+			if (auto main = MainTarget())
+				return main;
+			break;
+		case PlanImage::Kind::Depth:
+			if (auto depth = MainDepth())
+				return depth;
+			break;
+		case PlanImage::Kind::Adapted:
+			// Declared, and fixed for the session once ImageSpace is set up, which is before the first tonemap.
+			a_frame.adapted = RenderGraph::Engine::ImageSpace::AdaptedLuminanceTargets().twins;
+			if (a_frame.adapted[a_image.index])
+				return AP::TextureOf(*a_frame.adapted[a_image.index]);
+			break;
+		case PlanImage::Kind::File:
+			{
+				const auto& e = *a_key.observed.loaded[static_cast<std::size_t>(a_image.effect)];
+				const auto& file = e.files[a_image.index];
+				const auto& slot = e.source->lowered.resources[a_image.index];
+				if (auto texture = FrameAnchors::ImportTexture(fmt::format("cs.d3d11.effects11.{}.{}", e.name, slot.name),
+						{ .texture = file.texture.get(), .srv = file.view.get(), .immutable = true }))
+					return texture;
+				logger::error("[ORG] Effects11: {}'s texture '{}' could not be imported; the preset reads black for it", e.name, slot.name);
+				return TextureFor({ PlanImage::Kind::Row, Fx::Count, RowOf(*FindSpec("Black")) }, a_key, a_frame);
+			}
+		case PlanImage::Kind::None:
+			break;
+		}
+		Fatal(fmt::format("an image of the chain has no texture (kind {}, {})", static_cast<int>(a_image.kind),
+			a_image.kind == PlanImage::Kind::Row ? kTextures[a_image.index].name : std::string_view("not Effects11's own")));
+	}
+
+	/** @brief One frame's steps for a_key: its plan's, with the images, samplers and sizes the revision has. */
+	std::shared_ptr<Frame> Assemble(const ClientKey& a_key)
+	{
+		const auto& plan = *a_key.plan;
+		auto frame = std::make_shared<Frame>();
+		frame->width = a_key.display.width;
+		frame->height = a_key.display.height;
+		frame->runs = plan.runs;
+		frame->input = a_key.observed.input;
+		frame->output = a_key.observed.output;
+		frame->fxPasses = plan.fxPasses;
+		frame->latchBytes = plan.latchBytes;
+		frame->latch = RenderGraph::MakeLatch("cs.effects11.latch", (std::max)(plan.latchBytes, kRegionAlignment));
+		for (std::size_t i = 0; i < kEffects; ++i) {
+			if (!plan.runs[i])
+				continue;
+			const auto& e = *a_key.observed.loaded[i];
+			frame->effects[i] = { e.fx11, e.compiled, e.source->lowered.regions, e.source->lowered.valuesSize, e.screenSize, e.screenSizeBytes };
+		}
+		const auto width = [&](std::uint32_t a_size) { return a_size == kDisplaySize ? frame->width : a_size; };
+		const auto height = [&](std::uint32_t a_size) { return a_size == kDisplaySize ? frame->height : a_size; };
+		const auto texture = [&](const PlanImage& a_image) { return TextureFor(a_image, a_key, *frame); };
+
+		frame->writes = plan.writes;
+		for (auto& write : frame->writes) {
+			if (write.kind != RegionWrite::Kind::FxValues)
+				continue;
+			const auto w = static_cast<float>(width(write.size));
+			const float aspect = w / static_cast<float>(height(write.size));
+			write.screenSize[0] = w;
+			write.screenSize[1] = 1.0f / w;
+			write.screenSize[2] = aspect;
+			write.screenSize[3] = 1.0f / aspect;
+		}
+
+		const auto add = [&](const std::string& a_name, Step a_step) {
+			frame->steps.push_back(std::move(a_step));
+			frame->stepNames.push_back(a_name);
+		};
+		for (const auto& step : plan.steps) {
+			if (const auto* fx = std::get_if<PlanFxDraw>(&step.work)) {
+				auto draw = std::make_shared<DrawSpec>();
+				draw->name = fx->label;
+				draw->program = plan.raster.at(fx->program);
+				draw->target = texture(fx->target);
+				draw->width = width(fx->size);
+				draw->height = height(fx->size);
+				draw->vertexCount = OrgFx::kQuadVertexCount;
+				draw->blendFactor = fx->blendFactor;
+				draw->push = fx->push;
+				for (auto& word : draw->push) {
+					if (word.kind == PushWord::Kind::Input) {
+						word.value = draw->Input(texture(fx->inputs[word.value]));
+					} else if (word.kind == PushWord::Kind::Sampler) {
+						const auto& planned = fx->samplers[word.value];
+						const auto& sampler = planned.effect == Fx::Count ? linearSampler : a_key.observed.loaded[static_cast<std::size_t>(planned.effect)]->samplers[planned.slot];
+						draw->samplers.push_back(sampler);
+						word = { PushWord::Kind::Literal, sampler.Index() };
+					}
+				}
+				add(step.name, std::shared_ptr<const DrawSpec>(std::move(draw)));
+			} else if (const auto* quad = std::get_if<PlanDraw>(&step.work)) {
+				AP::Draw draw{ .name = step.name, .program = plan.raster.at(quad->program), .target = texture(quad->target) };
+				if (quad->size)
+					draw.viewport = { .width = width(*quad->size), .height = height(*quad->size) };
+				for (const auto& bind : quad->bindings)
+					switch (bind.kind) {
+					case PlanBind::Kind::Srv:
+						draw.bindings.push_back(AP::Bind::Srv(texture(bind.image)));
+						break;
+					case PlanBind::Kind::LinearSampler:
+						draw.bindings.push_back(AP::Bind::Handle(linearSampler.Index()));
+						break;
+					case PlanBind::Kind::Latch:
+						draw.bindings.push_back(AP::Bind::Latch(bind.offset));
+						break;
+					}
+				add(step.name, std::move(draw));
+			} else if (const auto* copy = std::get_if<PlanCopy>(&step.work)) {
+				add(step.name, AP::Copy{ .name = step.name, .source = texture(copy->source), .target = texture(copy->target), .width = width(copy->size), .height = height(copy->size) });
+			} else if (const auto* correction = std::get_if<PlanCorrection>(&step.work)) {
+				add(step.name, AP::Dispatch{ .name = step.name,
+								   .program = plan.compute.at(std::string(kColorCorrectionKey)),
+								   .bindings = { AP::Bind::Uav(texture(correction->target)), AP::Bind::Latch(correction->region) },
+								   .groups = { (frame->width + 7) / 8, (frame->height + 7) / 8, 1 } });
+			}
+		}
+		return frame;
 	}
 
 	/** @brief The registration for a plan, in a_client. False, with a_failure, when the builder refuses a step. */
@@ -1714,250 +2017,80 @@ struct ORGFxRuntime::Impl
 	}
 
 	/**
-	* @brief What a revision's chain plans from, and its display size in a_display. Nullopt while no preset runs. An input the
-	* graph cannot take, or an effect it cannot parse or lower, is fatal: FX11 never takes over. Render thread, no compile.
+	* @brief What the chain is planned from for a_seen. The default shape while no preset runs. An input the graph cannot take is fatal:
+	* FX11 never takes over. Render thread.
 	*/
-	std::optional<ChainInputs> ChainInputsFor(const RF::Inputs& a_in, RF::Vars::Extent2D& a_display)
+	static FxShape ShapeOf(const FxObserved& a_seen)
 	{
-		// Same conditions as Effects11::RenderTonemap and ExecuteEffects. The tonemap owner is the client's declared.
-		auto& manager = EffectManager::GetSingleton();
-		const auto* seen = observed.Get(a_in);
-		if (!seen || !seen->ready || !manager.IsInitialized() || !manager.IsPresetLoaded())
-			return std::nullopt;
-		if (!seen->input || !seen->output)
+		if (!a_seen.ready || !a_seen.effects[static_cast<std::size_t>(Fx::Effect)].source)
+			return {};
+		if (!a_seen.input || !a_seen.output)
 			Fatal("the tonemap's input or output has no slot");
-		// kMAIN and its depth: slots stable for the session, formats fixed.
-		namespace Targets = RenderGraph::Engine::Targets;
-		const auto mainIndex = static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN);
-		// The tonemap is after the upscale, so in native mode kMAIN and its depth are the display pair's.
-		const auto depthRef = FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
-		auto depth = Targets::DisplayTwinOf(depthRef);
-		if (!depth)
-			depth = FrameAnchors::EngineTexture(depthRef);
-		if (!depth)
-			Fatal("kMAIN's depth has no slot");
-		if (seen->outputFormat == rhi::Format::Unknown)
+		if (a_seen.outputFormat == rhi::Format::Unknown)
 			Fatal("the tonemap output's format is not known");
-
-		// A file the graph cannot run is skipped (Skip): the rest of the chain has a fallback for each one but enbeffect.fx.
-		std::unordered_map<std::string, std::string> failedBuilds;
-		{
-			const std::lock_guard lock(store->mutex);
-			failedBuilds = store->failedEffects;
-		}
-		ChainInputs inputs{};
-		for (std::size_t i = 0; i < kEffects; ++i) {
-			const auto fx = static_cast<Fx>(i);
-			inputs.runs[i] = Runs(fx);
-			if (!inputs.runs[i])
-				continue;
-			auto& effect = EffectOf(fx);
-			if (!effect.built)
-				BuildEffect(fx);
-			if (effect.ok)
-				if (const auto failed = failedBuilds.find(effect.Name()); failed != failedBuilds.end())
-					Skip(fx, failed->second);
-			if (!effect.ok)
-				Skip(fx, effect.reason);
-			if (Skipped(fx))
-				inputs.runs[i] = false;
-		}
-		if (!inputs.runs[static_cast<std::size_t>(Fx::Effect)])
-			return std::nullopt;
-
-		// The textures follow the display size, as TextureManager's follow the screen. So do the tonemap's targets and kMAIN.
-		const auto display = DisplayOf(a_in);
-		a_display = display;
-		inputs.input = seen->input;
-		inputs.depth = depth;
-		inputs.output = seen->output;
-		// kMAIN also gets FX11's corrected image when it can be drawn to.
-		auto mainTarget = Targets::DisplayTwinOf(FrameAnchors::Colour(mainIndex));
-		if (!mainTarget)
-			mainTarget = FrameAnchors::EngineTexture(FrameAnchors::Colour(mainIndex));
-		const auto mainFormat = rhi::helpers::ToRHI(Targets::ViewFormat(Targets::Colour(mainIndex, Targets::View::Rtv)));
-		if (mainTarget && mainFormat != rhi::Format::Unknown) {
-			inputs.main = mainTarget;
-			inputs.mainFormat = mainFormat;
-			inputs.mainWidth = display.width;
-			inputs.mainHeight = display.height;
-		}
-		inputs.outputFormat = seen->outputFormat;
-		inputs.outputWidth = display.width;
-		inputs.outputHeight = display.height;
-		inputs.originalFormat = rhi::helpers::ToRHI(MainFormat());
+		FxShape shape{ .generation = a_seen.generation, .outputFormat = a_seen.outputFormat, .effects = a_seen.effects };
+		namespace Targets = RenderGraph::Engine::Targets;
+		// kMAIN's slot and format are fixed for the session.
+		const auto mainIndex = static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN);
+		shape.originalFormat = rhi::helpers::ToRHI(MainFormat());
 		// Where CopyResource would apply: same format and size as Original, mip 0 of one slice.
-		inputs.inputCopies = seen->inputFormat == inputs.originalFormat;
-		// Original has kMAIN's view format, so it copies into kMAIN when the texture has that format and one sample.
-		const auto mainDesc = Targets::Desc(Targets::Colour(mainIndex));
-		inputs.mainCopies = inputs.main && mainDesc.Format == MainFormat() && mainDesc.SampleDesc.Count == 1;
+		shape.inputCopies = a_seen.inputFormat == shape.originalFormat;
+		// kMAIN also gets FX11's corrected image when it can be drawn to. Original has kMAIN's view format, so it copies into kMAIN
+		// when the texture has that format and one sample.
+		if (MainTarget())
+			shape.mainFormat = rhi::helpers::ToRHI(Targets::ViewFormat(Targets::Colour(mainIndex, Targets::View::Rtv)));
+		if (shape.mainFormat != rhi::Format::Unknown) {
+			const auto desc = Targets::Desc(Targets::Colour(mainIndex));
+			shape.mainCopies = desc.Format == MainFormat() && desc.SampleDesc.Count == 1;
+		}
 		// Fixed for the session once ImageSpace is set up, which is before the first tonemap.
-		const auto pair = RenderGraph::Engine::ImageSpace::AdaptedLuminanceTargets();
-		inputs.adapted = pair.twins;
-		inputs.adaptedFormat = pair.format;
-		return inputs;
+		if (const auto pair = RenderGraph::Engine::ImageSpace::AdaptedLuminanceTargets(); pair.twins[0] && pair.twins[1])
+			shape.adaptedFormat = pair.format;
+		return shape;
 	}
 
-	/** @brief Invalidate's count as a_in carries it. */
-	std::uint64_t ReloadsOf(const RF::Inputs& a_in) const
+	/** @brief The declared program's key for a revision's values: the chain's shape. The lane plans and builds it. */
+	FxPlanKey PlanFor(const RF::Inputs& a_in) const
 	{
-		const auto* count = reloads.Get(a_in);
-		return count ? *count : 0;
+		const auto* seen = observed.Get(a_in);
+		return { seen ? ShapeOf(*seen) : FxShape{}, CommonDefines::Resolve() };
 	}
 
 	/**
-	* @brief The declared program's key: every program the chain of a_in's values asks for. A listing run of the planner on the
-	* render thread, CPU only. An equal shape text gives the last plan without planning again.
+	* @brief The client's key for a revision's values: the plan built for them. Nullopt while no chain runs. The revision started once
+	* the plan was built, so it is there.
 	*/
-	FxPlanKey PlanFor(const RF::Inputs& a_in)
+	std::optional<ClientKey> KeyFor(const RF::Inputs& a_in) const
 	{
-		// Nothing may escape a revision's start. A pass of one .fx file that cannot be lowered skips that file (Skip), and the chain
-		// is planned again without it; any other error is fatal.
-		try {
-			FxPlanKey plan{ .generation = ReloadsOf(a_in) };
-			RF::Vars::Extent2D display{};
-			std::string text;
-			std::vector<PlannedProgram> listed;
-			for (std::size_t attempt = 0;; ++attempt) {
-				const auto inputs = ChainInputsFor(a_in, display);
-				if (!inputs)
-					return plan;
-				text = ShapeKey(*inputs, display);
-				if (lastPlan && lastPlan->first == text && lastPlan->second.generation == plan.generation)
-					return lastPlan->second;
-				listed.clear();
-				Planner planner(*this, *inputs, display, nullptr, &listed);
-				planner.Build();
-				if (planner.error.empty())
-					break;
-				if (planner.failedEffect < 0 || attempt >= kEffects)
-					Fatal(fmt::format("the chain could not be planned: {}", planner.error));
-				Skip(static_cast<Fx>(planner.failedEffect), planner.error);
-			}
-			for (const auto& program : listed)
-				plan.keys.push_back(program.key);
-			std::ranges::sort(plan.keys);
-			plan.programs = std::make_shared<const std::vector<PlannedProgram>>(std::move(listed));
-			lastPlan.emplace(std::move(text), plan);
-			return plan;
-		} catch (const std::exception& e) {
-			Fatal(fmt::format("planning threw: {}", e.what()));
-		}
+		const auto* seen = observed.Get(a_in);
+		if (!seen || !seen->ready || !seen->effects[static_cast<std::size_t>(Fx::Effect)].source)
+			return std::nullopt;
+		auto plan = programs.For(a_in);
+		if (!plan || !plan->draws)
+			return std::nullopt;
+		return ClientKey{ std::move(plan), *seen, DisplayOf(a_in) };
 	}
 
-	/**
-	* @brief The declared program's build, on the programs lane. A preset pass that does not build is left out and its file noted
-	* in a_store.failedEffects, so the chain runs without that file. Null, logged, when one of CS's own programs does not build:
-	* that is fatal.
-	*/
-	static std::shared_ptr<const FxPrograms> BuildPlan(ProgramStore& a_store, rhi::Device a_device, const FxPlanKey& a_plan)
-	{
-		auto built = std::make_shared<FxPrograms>();
-		if (!a_plan.programs)
-			return built;
-		std::uint32_t compiled = 0;
-		for (const auto& planned : *a_plan.programs) {
-			const auto stored = fmt::format("{}|{}", a_plan.generation, planned.key);
-			if (const auto* raster = std::get_if<RasterProgram::Desc>(&planned.desc)) {
-				std::shared_ptr<const RasterProgram> program;
-				{
-					const std::lock_guard lock(a_store.mutex);
-					if (const auto found = a_store.raster.find(stored); found != a_store.raster.end())
-						program = found->second;
-				}
-				if (!program) {
-					program = RasterProgram::Load(a_device, *raster);
-					if (!program) {
-						// A preset pass: its file stops running on the render graph and the chain plans again without it. CS's own: fatal.
-						if (const auto effect = EffectOfKey(planned.key); !effect.empty()) {
-							logger::error("[ORG] Effects11: {} did not build on the programs lane (the [ORG] error above gives DXC's messages or the pipeline's failure)", raster->pixelSource);
-							const std::lock_guard lock(a_store.mutex);
-							a_store.failedEffects.try_emplace(std::string(effect), fmt::format("{} did not build (DXC's messages or the pipeline's failure are in the log)", raster->pixelSource));
-							continue;
-						}
-						logger::critical("[ORG] Effects11: {} ({}) did not build on the programs lane (the [ORG] error above gives DXC's messages or the pipeline's failure)", raster->pixelSource,
-							planned.key);
-						return nullptr;
-					}
-					++compiled;
-					const std::lock_guard lock(a_store.mutex);
-					a_store.raster.emplace(stored, program);
-				}
-				built->raster.emplace(planned.key, std::move(program));
-			} else {
-				const auto& compute = std::get<ComputeProgram::Desc>(planned.desc);
-				std::shared_ptr<const ComputeProgram> program;
-				{
-					const std::lock_guard lock(a_store.mutex);
-					if (const auto found = a_store.compute.find(stored); found != a_store.compute.end())
-						program = found->second;
-				}
-				if (!program) {
-					program = ComputeProgram::Load(a_device, compute);
-					if (!program) {
-						logger::critical("[ORG] Effects11: {} ({}) did not build on the programs lane", compute.source, planned.key);
-						return nullptr;
-					}
-					++compiled;
-					const std::lock_guard lock(a_store.mutex);
-					a_store.compute.emplace(stored, program);
-				}
-				built->compute.emplace(planned.key, std::move(program));
-			}
-		}
-		logger::info("[ORG] Effects11: the FX chain's {} programs are built on the programs lane ({} new)", a_plan.programs->size(), compiled);
-		return built;
-	}
-
-	/**
-	* @brief The client's key for a revision's values: the shape text, what the build plans from and the plan's programs. Reads
-	* values and programs only. The revision started once the programs of its values were built, so they are there.
-	*/
-	std::optional<Shape> KeyFor(const RF::Inputs& a_in)
-	{
-		// Nothing may escape a revision's start, and an error is fatal.
-		try {
-			Shape shape;
-			const auto inputs = ChainInputsFor(a_in, shape.display);
-			if (!inputs)
-				return std::nullopt;
-			shape.inputs = *inputs;
-			shape.text = ShapeKey(*inputs, shape.display);
-			shape.generation = ReloadsOf(a_in);
-			shape.programs = programs.For(a_in);
-			return shape;
-		} catch (const std::exception& e) {
-			Fatal(fmt::format("the client's key threw: {}", e.what()));
-		}
-	}
-
-	/** @brief The make function: builds the chain for a_shape. Null is fatal (Frame/Declare.h), so the reason is logged first. */
-	std::shared_ptr<Frame> Make(const Shape& a_shape, FrameAnchors::ClientDesc& a_client)
+	/** @brief The make function: builds the chain for a_key. Null is fatal (Frame/Declare.h), so the reason is logged first. */
+	std::shared_ptr<Frame> Make(const ClientKey& a_key, FrameAnchors::ClientDesc& a_client)
 	{
 		std::string failure;
 		try {
-			if (!a_shape.programs)
-				failure = "its programs are not built";
-			else {
-				const auto started = std::chrono::steady_clock::now();
-				Planner planner(*this, a_shape.inputs, a_shape.display, a_shape.programs.get(), nullptr);
-				const auto frame = planner.Build();
-				if (!frame)
-					failure = planner.error;
-				else if (MakeClient(frame, a_client, failure)) {
-					std::string effectsList;
-					for (std::size_t i = 0; i < kEffects; ++i)
-						if (frame->runs[i])
-							effectsList += fmt::format("{}{}", effectsList.empty() ? "" : ", ", effects[i].Name());
-					const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-					logger::info("[ORG] Effects11: FX chain built for the next revision: {} passes ({} from .fx: {}), {} programs, {} latch bytes, {}x{}, in {:.0f} ms{}",
-						frame->steps.size(), frame->fxPasses, effectsList, a_shape.programs->raster.size() + a_shape.programs->compute.size(),
-						frame->latchBytes, frame->width, frame->height, ms,
-						!frame->adapted[0]                                      ? "" :
-						frame->runs[static_cast<std::size_t>(Fx::Adaptation)] ? "; its adaptation goes into ImageSpace's adapted pair" :
-						                                                          "; ImageSpace's adapted pair gets a neutral 1.0");
-					return frame;
-				}
+			const auto started = std::chrono::steady_clock::now();
+			const auto frame = Assemble(a_key);
+			if (MakeClient(frame, a_client, failure)) {
+				std::string effectsList;
+				for (std::size_t i = 0; i < kEffects; ++i)
+					if (frame->runs[i])
+						effectsList += fmt::format("{}{}", effectsList.empty() ? "" : ", ", a_key.observed.loaded[i]->name);
+				const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+				logger::info("[ORG] Effects11: FX chain built for the next revision: {} passes ({} from .fx: {}), {} programs, {} latch bytes, {}x{}, in {:.0f} ms{}",
+					frame->steps.size(), frame->fxPasses, effectsList, a_key.plan->raster.size() + a_key.plan->compute.size(),
+					frame->latchBytes, frame->width, frame->height, ms,
+					!frame->adapted[0]                                      ? "" :
+					frame->runs[static_cast<std::size_t>(Fx::Adaptation)] ? "; its adaptation goes into ImageSpace's adapted pair" :
+					                                                          "; ImageSpace's adapted pair gets a neutral 1.0");
+				return frame;
 			}
 		} catch (const std::exception& e) {
 			failure = e.what();
@@ -1966,20 +2099,36 @@ struct ORGFxRuntime::Impl
 		return nullptr;
 	}
 
-	/** @brief What this tonemap's targets and the loaded effects are. */
-	static FxSeen Observe(const RenderGraph::Engine::TonemapTargets& a_targets)
+	/** @brief What this tonemap's targets and the running effects are, with the technique bindings as the last frame's values left them. */
+	FxObserved Observe(const RenderGraph::Engine::TonemapTargets& a_targets)
 	{
-		FxSeen now;
+		FxObserved now;
 		auto& manager = EffectManager::GetSingleton();
-		now.ready = manager.IsInitialized() && manager.IsPresetLoaded();
-		for (std::size_t i = 0; i < kEffects; ++i) {
-			auto* fx11 = Fx11Of(static_cast<Fx>(i));
-			now.compiled[i] = fx11 && fx11->IsCompiled() ? static_cast<const void*>(fx11->values.get()) : nullptr;
-		}
+		if (!manager.IsInitialized() || !manager.IsPresetLoaded())
+			return now;
+		now.ready = true;
+		now.generation = generation;
 		now.input = a_targets.input;
 		now.output = a_targets.output;
 		now.inputFormat = a_targets.inputFormat;
 		now.outputFormat = a_targets.outputFormat;
+		for (std::size_t i = 0; i < kEffects; ++i) {
+			const auto fx = static_cast<Fx>(i);
+			if (!Runs(fx))
+				continue;
+			auto& effect = effects[i];
+			if (!effect)
+				effect = LoadEffect(fx);
+			if (!effect->source)
+				continue;
+			now.loaded[i] = effect;
+			auto& shape = now.effects[i];
+			shape.source = effect->source;
+			shape.chain = ChainOf(fx);
+			if (const auto it = effect->fx11->techniques.find(shape.chain); it != effect->fx11->techniques.end())
+				for (auto& info : it->second)
+					shape.enabled += effect->fx11->IsTechniqueEnabled(info) ? '1' : '0';
+		}
 		return now;
 	}
 
@@ -1989,16 +2138,13 @@ struct ORGFxRuntime::Impl
 		linearSampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::LinearClamp);
 		if (!linearSampler)
 			Fatal("its linear sampler could not be made");
-		// Both keys read Effects11's settings, its effects' techniques and the observed targets. Effects11's writers raise
-		// fxShapeWrites, PrepareFrame and Invalidate write the observed values, and a new display size is in the values.
-		const auto dependencies = RF::DependsOn(RF::Vars::DisplaySize(), globals::features::effects11.fxShapeWrites, observed.Var(), reloads.Var());
 		// The first plan is empty (nothing is observed yet), so the declaration builds nothing. Later plans build on the lane.
 		programs = RF::DeclareProgram(
-			"Effects11::FxChain", dependencies, [this](const RF::Inputs& a_in) { return PlanFor(a_in); },
-			[store = store, device = org::host::Device(*RenderGraphRuntime::Get().Host())](const FxPlanKey& a_plan) { return BuildPlan(*store, device, a_plan); });
-		client = RF::DeclareClient<Shape, Frame>(
-			kClientId, dependencies, [this](const RF::Inputs& a_in) { return KeyFor(a_in); },
-			[this](const Shape& a_shape, FrameAnchors::ClientDesc& a_client) -> std::shared_ptr<Frame> { return Make(a_shape, a_client); });
+			"Effects11::FxChain", RF::DependsOn(observed.Var()), [this](const RF::Inputs& a_in) { return PlanFor(a_in); },
+			[store = store, device = org::host::Device(*RenderGraphRuntime::Get().Host())](const FxPlanKey& a_key) { return BuildPlan(*store, device, a_key); });
+		client = RF::DeclareClient<ClientKey, Frame>(
+			kClientId, RF::DependsOn(RF::Vars::DisplaySize(), observed.Var()), [this](const RF::Inputs& a_in) { return KeyFor(a_in); },
+			[this](const ClientKey& a_key, FrameAnchors::ClientDesc& a_client) -> std::shared_ptr<Frame> { return Make(a_key, a_client); });
 		logger::info("[ORG] Effects11: the FX chain's programs and client follow the frame revisions");
 	}
 
@@ -2117,24 +2263,10 @@ void ORGFxRuntime::Invalidate()
 {
 	if (!impl)
 		return;
-	// The current registration keeps its compiled effects, and its commit writes their last values until a new plan is adopted.
-	for (auto& effect : impl->effects)
-		effect = FxEffect{};
-	// A reload lists and builds every program again. Registrations and kept plans hold their own programs.
-	{
-		const std::lock_guard lock(impl->store->mutex);
-		impl->store->raster.clear();
-		impl->store->compute.clear();
-		impl->store->failedEffects.clear();
-	}
-	// The reloaded files get another try.
-	{
-		const std::lock_guard lock(impl->skipLock);
-		impl->skipped = {};
-		impl->skippedNames = {};
-	}
-	impl->lastPlan.reset();
-	impl->reloads.Observe(++impl->generation);
+	// The current registration keeps the effects it was made from, and its commit writes their last values until a new plan is adopted.
+	// The next tonemap observes the reloaded ones. Each file gets another try, and every program is built again.
+	impl->effects = {};
+	impl->store->Reset(++impl->generation);
 }
 
 void ORGFxRuntime::Prepare(const RenderGraph::Engine::TonemapTargets& a_targets)
@@ -2166,7 +2298,7 @@ void ORGFxRuntime::Impl::PrepareFrame(const RenderGraph::Engine::TonemapTargets&
 		noChainFrames.Report("a tonemap after this frame's stage, such as a menu scene's");
 		return;
 	}
-	// Not frame variables: a change of the targets or a reloaded effect plans again at the next revision.
+	// A change plans again at the next revision.
 	const auto now = Observe(a_targets);
 	observed.Observe(now);
 	frameInput = a_targets.input;
@@ -2201,10 +2333,13 @@ std::vector<std::pair<std::string, std::string>> ORGFxRuntime::GraphSkips() cons
 	std::vector<std::pair<std::string, std::string>> skips;
 	if (!impl)
 		return skips;
-	const std::lock_guard lock(impl->skipLock);
-	for (std::size_t i = 0; i < kEffects; ++i)
-		if (!impl->skipped[i].empty())
-			skips.emplace_back(impl->skippedNames[i], impl->skipped[i]);
+	for (const auto& effect : impl->effects)
+		if (effect && !effect->reason.empty())
+			skips.emplace_back(effect->name, effect->reason);
+	// The files the running plan was made without. One planned before a reload says nothing about the reloaded files.
+	if (const auto plan = RF::Revision::Adopted().Program(impl->programs); plan && plan->generation == impl->generation)
+		for (const auto& file : plan->skipped)
+			skips.emplace_back(file.file, file.reason);
 	return skips;
 }
 

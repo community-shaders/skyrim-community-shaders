@@ -159,13 +159,15 @@ its effects; `Effects11::PostPostLoad` reserves the Tonemap anchor. On the plain
   lacks sample 0, or that sets hull or domain shaders, draws nothing on D3D11 and is left out; a compute shader on a pass is
   ignored. `cbuffer` variables are copied into their region.
 - **Skipped files.** A `.fx` file the graph cannot run (encrypted, a parse or lowering error, a geometry shader or UAV, a pass
-  DXC or the pipeline rejects) is skipped until the next reload: the chain runs without it, or not at all without
-  `enbeffect.fx`. The Effects11 editor's status lists each skipped file and why (`ORGFxRuntime::GraphSkips`).
+  DXC or the pipeline rejects) is skipped: the chain runs without it, or not at all without `enbeffect.fx`. A failure is part of
+  the plan it happened in (`FxPlan::skipped`), and that plan is made without the file, so a build of an older preset says nothing
+  about a reloaded one. The overlay's error card and the Effects11 editor's status list each skipped file and why
+  (`ORGFxRuntime::GraphSkips`).
 - **Programs.** Each pass is a `RasterProgram` from generated text (the same text for both stages, entries `OrgFxVS`/`OrgFxPS`,
-  `-HV 2018`), keyed by technique, pass and target format. The chain's programs are one declared program whose key lists every
-  program the plan asks for: the programs lane compiles them before the revision that uses them starts, so the render thread
-  never compiles.
-- **Plan.** `Planner::Build` replays `ExecuteEffects` in order and resolves FX11's ping-pong into fixed graph textures
+  `-HV 2018`), keyed by technique, pass, target format and blend and raster state. The whole chain is one declared program: the
+  programs lane plans it and builds every program the plan names before the revision that uses it starts, so the render thread
+  never compiles, and a client is always assembled from the plan its programs were built for.
+- **Plan.** `Planner` gets an `FxShape` and nothing else: no feature, manager, setting or texture. Its `Build` replays `ExecuteEffects` in order and resolves FX11's ping-pong into fixed graph textures
   (`Effects11::<name>`): the tonemap's input (kMAIN, or another target with an upscaler on) copied into `Original`, a
   graph texture with a UAV, since engine targets may have none (a plain copy when the format and size match, as
   `CopyResource`, else CopyPS); colour correction of `Original` in place; `enbdepthoffield.fx` (Aperture, ReadFocus and
@@ -180,14 +182,15 @@ its effects; `Effects11::PostPostLoad` reserves the Tonemap anchor. On the plain
   (the chain input), `TextureDepth`, a `RenderTarget*` texture, the effect's named inputs (`TextureOriginal`, `TextureBloom`,
   `TextureLens`, `TextureAdaptation`, `TextureDownsampled`, `TextureCurrent`, `TexturePrevious`), else a 1x1 black texture
   (FX11's null view). A slot that names the pass's own target reads black, as D3D11 unbinds it.
-- **Shape.** The plan is one client, `cs.effects11`, declared on the display size and Effects11's settings, with one pass per
+- **Shape.** `Prepare` observes, each tonemap, the targets, the effects that run, and each one's selected chain with its
+  `UIBinding` toggles as they stand after the settings, overlay and weather writes, so no writer has to announce a change. The
+  shape (`FxShape`) is what of that the plan depends on. The images' textures and the display size are looked up when the client is
+  assembled (`Impl::Assemble`), so a resize keeps the plan. A new plan and its textures' new versions switch in together. Value
+  edits never plan again. The plan is one client, `cs.effects11`, declared on the display size and what is observed, with one pass per
   step made through `RenderGraph::AnchorPasses`: CS's own draws (the copies, the downsamples, the sun mask), the colour
   correction dispatch and the plain copies are its `Draw`, `Dispatch` and `Copy`. The .fx passes stay a pass of their own: they
   draw Effects11's six-vertex quad, and one texture may fill several slots (black for every unbound one), which must stay one
-  declared use. The client's key reads the shape (the effects that run, each selected chain and its `UIBinding` toggles) and
-  the built programs. The tonemap's targets and the loaded effects are not frame variables: `Prepare` observes them and a change
-  plans again at the next revision. A new plan, its program builds and its textures' new versions switch in together. Value
-  edits never plan again.
+  declared use.
 - **Values.** The commit runs `EffectManager::UpdateEffectValues` per effect (weather and time-of-day blending, the ENB SDK
   globals, extern bindings, the effect's own), all writing `Effect::values`, copies its constant buffers into the effect's
   image at the lowering's regions, and writes one latch region per pass with that pass's `ScreenSize`. Colour correction, the

@@ -768,9 +768,9 @@ namespace ORGPostChain
 					generateMips = RF::DeclareProgram("PostProcessing::PhysicalLens::GenerateMips", RF::Dependencies{}, [](const RF::Inputs&) { return 0u; }, [device = org::host::Device(*host)](const unsigned&) { return ComputeProgram::Load(device, ComputeProgram::GenerateMips(false)); });
 			}
 
-			void Key(const RenderGraph::Frame::Inputs& a_values, PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override
+			void Key(const RenderGraph::Frame::Inputs& a_values, const PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override
 			{
-				const auto& settings = static_cast<PhysicalLens&>(a_feature).settings;
+				const auto& settings = static_cast<const PhysicalLens&>(a_feature).settings;
 				a_key.push_back(a_values.Get(settings.ImageEffects) ? 1u : 0u);
 				a_key.push_back(a_values.Get(settings.Diffraction) ? 1u : 0u);
 				a_key.push_back(a_values.Get(ghostsVariable) != 0 ? 1u : 0u);
@@ -792,10 +792,10 @@ namespace ORGPostChain
 				return nullptr;
 			}
 
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t> a_key) override
+			void Programs(ProgramSource& a_programs, const EffectInputs& a_inputs) override
 			{
 				ListLensPrograms(a_programs);
-				const auto parts = LensParts::Of(a_key);
+				const auto parts = LensParts::Of(a_inputs.key);
 				if (!parts || !parts->Any())
 					return;
 				a_programs.Publishes(Published::kPhysicalLensDiffraction);
@@ -807,9 +807,9 @@ namespace ORGPostChain
 				}
 			}
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t> a_key) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs& a_inputs) override
 			{
-				const auto parts = LensParts::Of(a_key);
+				const auto parts = LensParts::Of(a_inputs.key);
 				if (!parts) {
 					a_builder.Fail("its key is incomplete");
 					return nullptr;
@@ -953,8 +953,8 @@ namespace ORGPostChain
 						// The ghosts use the model of the paths version the adopted revision holds. A new model starts the beams over, as PrepareOptics does.
 						const auto model = paths->Current();
 						CopyModel(data, *std::static_pointer_cast<const Parameters>(model));
-						if (model.get() != beamModel) {
-							beamModel = model.get();
+						if (model != beamModel) {
+							beamModel = model;
 							ghostHistory.Clear();
 						}
 					}
@@ -1005,7 +1005,7 @@ namespace ORGPostChain
 						}
 					}
 					// Cache only selected paths' plans. A new model or sensor starts the table over.
-					const PlanKey key{ paths->Current().get(), sensorWidth, sensorHeight };
+					const PlanKey key{ paths->Current(), sensorWidth, sensorHeight };
 					if (!madePlan || madePlan->model != key.model || madePlan->sensorWidth != key.sensorWidth || madePlan->sensorHeight != key.sensorHeight) {
 						a_commit.Open(r.planClearEntry, (kPlanCount + 63) / 64);
 						pendingPlan = key;
@@ -1046,7 +1046,7 @@ namespace ORGPostChain
 
 			struct PlanKey
 			{
-				const void* model = nullptr;  // the current ghost paths' snapshot
+				std::shared_ptr<const void> model;  // the current ghost paths' snapshot, held so that another cannot take its address
 				float sensorWidth = 0, sensorHeight = 0;
 			};
 
@@ -1573,7 +1573,7 @@ namespace ORGPostChain
 			std::shared_ptr<RunReadback> readback;  // kept across builds; each build has its stamp region
 			std::uint32_t firstFocusStamp = 0;      // the stamp of the last reset's run
 			RenderGraph::Frame::TemporalHistory focusHistory, ghostHistory;  // the resolved focus and the traced beams
-			const void* beamModel = nullptr;  // the paths snapshot the beams last traced
+			std::shared_ptr<const void> beamModel;  // the paths snapshot the beams last traced, held as PlanKey::model
 			float resolvedFocusM = 10.f;
 			bool lastMapped = false, lastConfigured = true;  // for the log line when either changes
 

@@ -38,9 +38,9 @@ namespace ORGPostChain
 		class VignetteEffect final : public Effect
 		{
 		public:
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t>) override { LoadProgram(a_programs); }
+			void Programs(ProgramSource& a_programs, const EffectInputs&) override { LoadProgram(a_programs); }
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t>) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs&) override
 			{
 				// The output takes kMAIN_COPY's format.
 				const auto format = a_builder.GetShape().mainCopyFormat;

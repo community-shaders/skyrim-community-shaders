@@ -60,7 +60,8 @@ namespace CS
 
 		/**
 		 * @brief Records that a_id's value lives at a_address (a_size bytes). Its current bytes count as raised, and as adopted
-		 * until a revision adopts another value. Setting::Bind calls it. Returns the id's adopted cell.
+		 * until a revision adopts another value. An id bound again while revisions run keeps its adopted value: a new instance's
+		 * defaults were never adopted. Setting::Bind calls it. Returns the id's adopted cell.
 		 */
 		static const AdoptedSettingCell* Attach(SettingVariableId a_id, const void* a_address, std::size_t a_size);
 
@@ -96,6 +97,9 @@ namespace CS
 		/** @brief Any thread. Copies a_cell's adopted value (a_size bytes, more than 8) into a_out. */
 		static void ReadAdopted(const AdoptedSettingCell& a_cell, void* a_out, std::size_t a_size);
 
+		/** @brief Any thread. a_id's adopted cell, which never moves, or null when a_id was never bound. */
+		static const AdoptedSettingCell* AdoptedCell(SettingVariableId a_id);
+
 		/**
 		 * @brief Any thread. Whether frame revisions adopt settings: a raise hook is installed. Without them Setting::Adopted reads
 		 * the value itself.
@@ -104,6 +108,36 @@ namespace CS
 
 	private:
 		static inline std::atomic<bool> adopting{ false };
+	};
+
+	/**
+	 * @brief Another thread's view of a setting: its adopted value, found by name. It holds no pointer to the setting's object, so
+	 * the object may be replaced meanwhile. Make it after the setting was bound once.
+	 */
+	template <class T>
+	class AdoptedSetting
+	{
+		static_assert(std::is_trivially_copyable_v<T> && sizeof(T) <= sizeof(std::uint64_t), "read as one atomic word");
+
+	public:
+		explicit AdoptedSetting(std::string_view a_name) :
+			id(SettingRegistry::Declare(a_name)), cell(SettingRegistry::AdoptedCell(id)) {}
+
+		/** @brief Any thread. Without frame revisions, the value last raised. T{} for a setting that was never bound. */
+		T Get() const
+		{
+			T out{};
+			if (cell && SettingRegistry::Adopting()) {
+				const std::uint64_t word = cell->word.load(std::memory_order_acquire);
+				std::memcpy(&out, &word, sizeof(T));
+			} else
+				SettingRegistry::RaisedBytes(id, &out, sizeof(T));
+			return out;
+		}
+
+	private:
+		SettingVariableId id = 0;
+		const AdoptedSettingCell* cell = nullptr;
 	};
 
 	/** @brief One element of an array setting. A write sets the whole value, so it raises the event. */

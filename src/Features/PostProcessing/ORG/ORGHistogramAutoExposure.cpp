@@ -104,14 +104,14 @@ namespace ORGPostChain
 				return nullptr;
 			}
 
-			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t>) override
+			void Programs(ProgramSource& a_programs, const EffectInputs&) override
 			{
 				LoadPrograms(a_programs);
 				a_programs.Publishes(Published::kAdaptation);
 				a_programs.Publishes(Published::kAutoExposureConstants);
 			}
 
-			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t>) override
+			std::shared_ptr<Run> BuildRun(Builder& a_builder, const EffectInputs&) override
 			{
 				if (!histogram || !adaptation) {
 					a_builder.Fail("its history buffers could not be made");
