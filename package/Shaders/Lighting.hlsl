@@ -2447,7 +2447,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if !defined(LANDSCAPE) && (defined(TERRAIN_VARIATION_MESH) || defined(EMAT))
 	StochasticOffsets meshOffset = (StochasticOffsets)0;
 #		if defined(TERRAIN_VARIATION_MESH)
+#			if defined(DCLF_BINDLESS)
+	// Drawcall Limit Fix: per mesh, from the object record's bit 3 (the permutation is the pipeline's), with the menu's setting beside it.
+	const bool applyMeshTV = (DCLFObjects[DCLFObjectIndex].DCLFRecordFlags & 8u) != 0 && SharedData::terrainVariationSettings.enableMeshSupport != 0;
+#			else
 	const bool applyMeshTV = (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::TVMeshVariation) != 0;
+#			endif
 	[branch] if (applyMeshTV)
 	{
 		meshOffset = ComputeStochasticOffsetsMesh(uvOriginal, input.Position.xy);

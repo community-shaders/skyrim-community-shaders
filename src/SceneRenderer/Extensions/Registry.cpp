@@ -501,7 +501,7 @@ namespace SceneRenderer::Extensions
 			if (rules.propertyBitsCount >= kPropertyBitsSlots)
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s property bits {} are one past kPropertyBitsSlots: grow it first", a_who, a_bits.name));
 			rules.propertyBits[rules.propertyBitsCount++] = { std::string(a_bits.name), a_bits.bits, a_bits.capture };
-			rules.propertyBitsTaken = static_cast<std::uint8_t>(rules.propertyBitsTaken | a_bits.bits);
+			rules.propertyBitsTaken = static_cast<std::uint16_t>(rules.propertyBitsTaken | a_bits.bits);
 		}
 
 		/** @brief Adds a_flag. */
@@ -525,12 +525,15 @@ namespace SceneRenderer::Extensions
 		{
 			auto& rules = a_lists.lightingJoinRules;
 			// Below 1 << 8: the CPU pipeline's Sun lanes carry the exclusions in 8 lane flag bits (Direct::kLaneSunCasterExclusionMask).
-			if (!std::has_single_bit(a_bit.bit) || a_bit.bit >= (1u << 8) || !a_bit.applies)
+			if (!std::has_single_bit(a_bit.bit) || a_bit.bit >= (1u << 8) || !a_bit.applies || (a_bit.recordFlag && !std::has_single_bit(a_bit.recordFlag)))
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete feature object bit", a_who));
 			if (rules.featureBitsTaken & a_bit.bit)
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s feature object bit {:#x} is another registration's", a_who, a_bit.bit));
 			if (rules.featureBitCount >= kFeatureObjectBitSlots)
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s feature object bit {:#x} is one past kFeatureObjectBitSlots: grow it first", a_who, a_bit.bit));
+			for (std::uint32_t i = 0; i < rules.featureBitCount; ++i)
+				if (a_bit.recordFlag && rules.featureBits[i].recordFlag == a_bit.recordFlag)
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s feature object bit {:#x} has the record flag {:#x} of another", a_who, a_bit.bit, a_bit.recordFlag));
 			rules.featureBits[rules.featureBitCount++] = a_bit;
 			rules.featureBitsTaken |= a_bit.bit;
 			if (a_bit.excludesSunCasters)

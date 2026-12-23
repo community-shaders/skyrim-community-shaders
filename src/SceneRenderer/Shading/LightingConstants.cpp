@@ -233,6 +233,9 @@ namespace SceneRenderer
 		if (!(object.flags & kObjectNoBindings) && object.pipelineIndex < a_tables.pipelines.size()) {
 			const auto& key = a_tables.pipelines[object.pipelineIndex];
 			a_out.recordFlags |= RefractionRecordFlagsOf(key) | FamilyRecordFlagsOf(key, object.flags) | DecalRecordFlagsOf(key);
+			// The feature object bits' flags, which share the refraction variants' bits. Only Lighting keys' objects have feature bits.
+			if (!(key.rasterFlags & kRasterRefraction))
+				a_out.recordFlags |= Extensions::FeatureRecordFlagsOf(a_tables.featureBits[a_objectIndex]);
 		}
 	}
 

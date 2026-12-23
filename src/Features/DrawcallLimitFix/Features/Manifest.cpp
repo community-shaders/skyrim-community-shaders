@@ -45,6 +45,7 @@
 #include "Features/DrawcallLimitFix/Integrations/SubsurfaceScattering/SubsurfaceScattering.h"
 #include "Features/DrawcallLimitFix/Integrations/TerrainBlending/TerrainBlending.h"
 #include "Features/DrawcallLimitFix/Integrations/TerrainShadows/TerrainShadows.h"
+#include "Features/DrawcallLimitFix/Integrations/TerrainVariation/TerrainVariation.h"
 #include "Features/DrawcallLimitFix/Integrations/TruePBR/TruePBRIntegration.h"
 #include "Features/DrawcallLimitFix/Integrations/ViewAtmosphere/ViewAtmosphere.h"
 #include "Features/DrawcallLimitFix/Integrations/VolumetricShadows/VolumetricShadows.h"
@@ -310,7 +311,26 @@ namespace DCLF::Features
 			Integrations::InteriorSun::kFeaturePaneGlow,
 			RayScene::kFeatureFading,
 			RayScene::kFeatureObjectLod,
+			Integrations::TerrainVariation::kFeatureMeshVariation,
 		};
+
+		// Every property bits registration's bits of the Lighting property record. None another's.
+		constexpr std::uint16_t kPropertyBits[] = {
+			Integrations::TruePBR::kGlints | Integrations::TruePBR::kPbrObject | Integrations::TruePBR::kPbrLandscape,
+			Integrations::InteriorSun::kPaneRule,
+			Integrations::TerrainVariation::kLandscapeTexture,
+		};
+
+		constexpr bool PropertyBitsValid()
+		{
+			std::uint32_t taken = 0;
+			for (const std::uint32_t bits : kPropertyBits) {
+				if (!bits || (taken & bits))
+					return false;
+				taken |= bits;
+			}
+			return true;
+		}
 
 		// Every Lighting object flag's record bit. One bit each, none Core's or another's.
 		constexpr std::uint32_t kRecordFlags[] = {
@@ -443,6 +463,7 @@ namespace DCLF::Features
 	static_assert(FeatureTextureSlotsDecoded(), "the feature texture registers, ascending, are not DCLFMaterialTextureIndex's slots (t80 on)");
 	static_assert(FrameConstantRowsValid(),"a frame constant row is outside Core's feature rows of PS b13 or another row's");
 	static_assert(ViewBitsValid(kFeatureObjectBits, std::size(kFeatureObjectBits), 0u, 0xFFu), "a feature object bit is not one bit, is past bit 7 or is another's");
+	static_assert(PropertyBitsValid(), "a property bits registration has no bits or another's");
 	static_assert(ObjectFlagsValid(), "a feature's object flags are Core's (outside kFeatureObjectFlags) or another feature's");
 	// Every bit left to the features must be declared by one, so Core cannot take one back unnoticed.
 	static_assert([] {
@@ -457,6 +478,9 @@ namespace DCLF::Features
 		"a Lighting object flag's record bit is not one bit, or is Core's or another's");
 	// DCLFRecordFlags bit 0, which Lighting.hlsl reads as IsBeastRace.
 	static_assert(Integrations::SubsurfaceScattering::kRecordBeastRace == 1u << 0, "Subsurface Scattering's record bit is not Lighting.hlsl's DCLFRecordFlags bit 0");
+	// DCLFRecordFlags bit 3, which Lighting.hlsl reads as Terrain Variation's mesh flag. A refraction draw's record has its falloff there.
+	static_assert(Integrations::TerrainVariation::kRecordMeshVariation == 1u << 3 && Integrations::TerrainVariation::kRecordMeshVariation == kRecordRefractionFalloff,
+		"Terrain Variation's record bit is not Lighting.hlsl's DCLFRecordFlags bit 3, which only a refraction draw's record shares");
 	static_assert(PerDrawRegistersValid(kPerDrawPSRegisters, std::size(kPerDrawPSRegisters), Extensions::kCorePerDrawPS),
 		"a per-draw buffer's register is past b13, Core's or another per-draw buffer's");
 	static_assert(Integrations::AdvancedSkin::kSkinPerGeometryRegister == 7, "a per-draw buffer's register is not its HLSL's");

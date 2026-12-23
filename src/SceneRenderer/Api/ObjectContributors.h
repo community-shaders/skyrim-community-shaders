@@ -468,8 +468,8 @@ namespace SceneRenderer::Api
 	struct PropertyBits
 	{
 		std::string_view name;
-		std::uint8_t bits = 0;
-		std::uint8_t (*capture)(const RE::BSShaderProperty& a_property) = nullptr;
+		std::uint16_t bits = 0;
+		std::uint16_t (*capture)(const RE::BSShaderProperty& a_property) = nullptr;
 	};
 
 	/**
@@ -491,6 +491,8 @@ namespace SceneRenderer::Api
 	 *   (BuildDrawsLatch::viewExcludedFeatureBits, CullView::excludedFeatureBits) drops the object from its casters.
 	 * - emissiveScale: what the emissive colour of the bit's objects is multiplied by, given whether the scene is an interior. Read once a
 	 *   scene walk. The objects' shading is sampled again when it changes.
+	 * - recordFlag: the bit of the object record's flags (DCLFRecordFlags) the shaders read it by, or 0. It may share a refraction
+	 *   variant's bit (LightingConstants.h, kRecordRefraction*), since a refraction draw's record never carries it.
 	 */
 	struct FeatureObjectBit
 	{
@@ -498,6 +500,7 @@ namespace SceneRenderer::Api
 		bool (*applies)(const LightingJoinView& a_view) = nullptr;
 		bool excludesSunCasters = false;
 		float (*emissiveScale)(bool a_interior) = nullptr;
+		std::uint32_t recordFlag = 0;
 	};
 
 	/**

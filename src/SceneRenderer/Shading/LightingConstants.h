@@ -257,6 +257,7 @@ namespace SceneRenderer
 		       ((a_key.rasterFlags & kRasterTwoSided) ? kRecordRefractionTwoSided : 0u);
 	}
 	// A program family's record bits share bits 3-7 with refraction, which is safe because a family's record never has kRecordRefraction.
+	// A feature object bit's record flag (Api::FeatureObjectBit::recordFlag) shares them too: only Lighting keys without refraction get it.
 	/** @brief The record bits a_key's program family sets. None for a Lighting key. */
 	inline std::uint32_t FamilyRecordFlagsOf(const PipelineKey& a_key, std::uint32_t a_objectFlags)
 	{

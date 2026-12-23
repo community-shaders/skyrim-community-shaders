@@ -46,7 +46,7 @@ namespace SceneRenderer::Api
 		const SceneCapture::PropertyRecord& property;
 		const SceneCapture::LeafView& leaf;
 		std::uint32_t referenceFacts = 0;  // each ReferenceFactId's bits
-		std::uint8_t contributorBits = 0;
+		std::uint16_t contributorBits = 0;
 
 		std::uint64_t PropertyFlags() const { return property.flags; }  // BSShaderProperty::EShaderPropertyFlag bits
 		bool Fact(ReferenceFactId a_fact) const { return a_fact.index < 32 && ((referenceFacts >> a_fact.index) & 1u); }
@@ -270,12 +270,12 @@ namespace SceneRenderer::Extensions
 
 	/** @brief Most reference facts. They share the node record's 32 fact bits. Grow it before registering more. */
 	inline constexpr std::size_t kReferenceFactSlots = 4;
-	/** @brief Most property bits registrations. They share the property record's 8 contributor bits. */
+	/** @brief Most property bits registrations. They share the property record's 16 contributor bits. */
 	inline constexpr std::size_t kPropertyBitsSlots = 4;
 	/** @brief Most Lighting object flags. Grow it before registering more. */
 	inline constexpr std::size_t kLightingObjectFlagSlots = 2;
 	/** @brief Number of feature object bit registrations. */
-	inline constexpr std::size_t kFeatureObjectBitSlots = 5;
+	inline constexpr std::size_t kFeatureObjectBitSlots = 6;
 	/** @brief Most derivePass callbacks. */
 	inline constexpr std::size_t kLightingPassDeriveSlots = 2;
 	/** @brief Pass descriptor bits 3-8, the light counts, which the engine's GetPixelTechnique drops. */
@@ -297,7 +297,7 @@ namespace SceneRenderer::Extensions
 	struct PropertyBitsEntry
 	{
 		std::string name;
-		std::uint8_t bits = 0;
+		std::uint16_t bits = 0;
 		decltype(Api::PropertyBits::capture) capture = nullptr;
 	};
 	/** @brief The pass rules' masks, ORed across registrations. */
@@ -319,7 +319,7 @@ namespace SceneRenderer::Extensions
 		float (*projectedValue)(const Api::LightingJoinView& a_view) = nullptr;  // null means 0
 		std::array<PropertyBitsEntry, kPropertyBitsSlots> propertyBits{};
 		std::uint32_t propertyBitsCount = 0;
-		std::uint8_t propertyBitsTaken = 0;
+		std::uint16_t propertyBitsTaken = 0;
 		std::array<Api::LightingObjectFlag, kLightingObjectFlagSlots> objectFlags{};
 		std::uint32_t objectFlagCount = 0;
 		std::array<Api::FeatureObjectBit, kFeatureObjectBitSlots> featureBits{};
@@ -354,11 +354,20 @@ namespace SceneRenderer::Extensions
 		return value ? value(a_view) : 0.0f;
 	}
 	/** @brief Every property bits capture's bits of a_property. */
-	std::uint8_t CapturePropertyBits(const RE::BSShaderProperty& a_property);
+	std::uint16_t CapturePropertyBits(const RE::BSShaderProperty& a_property);
 	/** @brief Per join. The object flags whose applies holds for a_view. */
 	std::uint32_t LightingObjectFlagsOf(const Api::LightingJoinView& a_view);
 	/** @brief Per join. The feature object bits whose applies holds for a_view. */
 	std::uint32_t FeatureObjectBitsOf(const Api::LightingJoinView& a_view);
+	/** @brief The record flags paired with a_featureBits (Api::FeatureObjectBit::recordFlag). */
+	inline std::uint32_t FeatureRecordFlagsOf(std::uint32_t a_featureBits)
+	{
+		const auto& rules = RegisteredLightingJoinRules();
+		std::uint32_t flags = 0;
+		for (std::uint32_t i = 0; i < rules.featureBitCount; ++i)
+			flags |= (a_featureBits & rules.featureBits[i].bit) ? rules.featureBits[i].recordFlag : 0u;
+		return flags;
+	}
 	/** @brief The feature object bit whose objects' emissive colour is scaled, and its scale now. No bit without a registration. */
 	struct EmissiveScale
 	{
