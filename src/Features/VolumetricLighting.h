@@ -129,8 +129,16 @@ public:
 	 * @param threadGroupCountY Output parameter set to the required Y thread group count.
 	 */
 	void SetGroupCountsVCS(uint32_t& threadGroupCountX, uint32_t& threadGroupCountY) const;
-	/** @brief Whether \p shader is one of our blur shaders, which are compiled with WINDOW set to BlurWindowDefine. */
-	bool IsBlurShader(const RE::BSShader& shader) const { return &shader == blurHCS || &shader == blurVCS; }
+	/**
+	 * @brief Whether \p shader is a blur shader we dispatch, which is compiled with WINDOW set to BlurWindowDefine.
+	 *
+	 * Matches by file name, as a queued compile can outlive the wrapper it was queued for.
+	 */
+	bool IsBlurShader(const RE::BSShader& shader) const
+	{
+		const std::string_view fileName = shader.fxpFilename ? shader.fxpFilename : "";
+		return loaded && (fileName == BlurHCSFileName || fileName == BlurVCSFileName);
+	}
 
 	static constexpr int32_t BlurWindow = 14;
 	/// Passed as a define so the cache key ties the blur bytecode to the group counts it is dispatched with.
@@ -195,6 +203,8 @@ private:
 	int32_t fullScreenY = 0;
 	ConstantBuffer* vlDataCB = nullptr;
 
+	static constexpr std::string_view BlurHCSFileName = "ISVolumetricLightingBlurHCS";
+	static constexpr std::string_view BlurVCSFileName = "ISVolumetricLightingBlurVCS";
 	static constexpr int32_t BlurThreadGroupSizeX = 256;
 	static constexpr int32_t BlurThreadGroupSizeY = 256;
 

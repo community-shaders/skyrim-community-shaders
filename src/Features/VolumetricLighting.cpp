@@ -286,14 +286,14 @@ RE::BSImagespaceShader* VolumetricLighting::GetOrCreateRaymarchCS(RE::BSComputeS
 RE::BSImagespaceShader* VolumetricLighting::GetOrCreateBlurHCS(RE::BSComputeShader* computeShader)
 {
 	if (blurHCS == nullptr)
-		blurHCS = CreateShader("BSImagespaceShaderVolumetricLightingBlurHCS", "ISVolumetricLightingBlurHCS", computeShader);
+		blurHCS = CreateShader("BSImagespaceShaderVolumetricLightingBlurHCS", BlurHCSFileName, computeShader);
 	return blurHCS;
 }
 
 RE::BSImagespaceShader* VolumetricLighting::GetOrCreateBlurVCS(RE::BSComputeShader* computeShader)
 {
 	if (blurVCS == nullptr)
-		blurVCS = CreateShader("BSImagespaceShaderVolumetricLightingBlurVCS", "ISVolumetricLightingBlurVCS", computeShader);
+		blurVCS = CreateShader("BSImagespaceShaderVolumetricLightingBlurVCS", BlurVCSFileName, computeShader);
 	return blurVCS;
 }
 
