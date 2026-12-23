@@ -283,6 +283,7 @@ namespace
 		auto& terrain = request["terrain"];
 		terrain["enabled"] = a_settings.Terrain;
 		terrain["lod4Apart"] = a_lod4Chosen;
+		terrain["heightMap"] = true;
 		// Nothing would keep it from replacing the LOD4 that Extended Materials draws on.
 		if (!a_lod4Chosen && globals::features::extendedMaterials.loaded)
 			terrain["levels"] = { 8, 16, 32 };

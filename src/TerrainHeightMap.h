@@ -20,6 +20,7 @@ public:
 		std::string worldspace;
 		float3 pos0, pos1;  // World-space top-left and bottom-right. Z decodes samples 0 and 1.
 		float2 zRange;
+		bool generated = false;  // Made by Runtime Dynamic LOD, and used over any other.
 		bool loadFailed = false;
 	};
 
@@ -40,7 +41,7 @@ public:
 	bool IsReady() const;
 
 	/** @brief True when a DDS was discovered for this worldspace, whether loaded or not. */
-	bool Contains(const std::string& worldspace) const { return heightmaps.contains(worldspace); }
+	bool Contains(const std::string& worldspace) const;
 
 	Texture2D* GetTexture() const { return texHeightMap.get(); }
 	ID3D11ShaderResourceView* GetSRV() const { return texHeightMap ? texHeightMap->srv.get() : nullptr; }
@@ -62,9 +63,9 @@ private:
 	bool discovered = false;
 	uint32_t loadGeneration = 0;
 	uint32_t framesWithoutWorld = 0;
-	static constexpr uint32_t kReleaseFrames = 3600;  // Frames indoors before the map is freed.
-	std::string lastWorldspace;                       // Land worldspace at the previous load call; empty in interiors.
-	std::unordered_map<std::string, Metadata> heightmaps;
+	static constexpr uint32_t kReleaseFrames = 3600;       // Frames indoors before the map is freed.
+	std::string lastWorldspace;                            // Land worldspace at the previous load call; empty in interiors.
+	std::unordered_map<std::string, Metadata> heightmaps;  // By lower-case worldspace editor ID.
 	Metadata* cachedHeightmap = nullptr;
 	std::unique_ptr<Texture2D> texHeightMap = nullptr;
 };

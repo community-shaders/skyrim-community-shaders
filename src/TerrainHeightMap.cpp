@@ -6,6 +6,15 @@
 #include "Globals.h"
 #include "Util.h"
 
+namespace
+{
+	// Runtime Dynamic LOD's height maps, made from the current load order.
+	constexpr std::string_view kGeneratedFolder = "generatedheightmaps";
+
+	// Editor IDs are matched as the game matches them, without case.
+	std::string WorldKey(const std::string& a_editorID) { return pystring::lower(a_editorID); }
+}
+
 void TerrainHeightMap::ParseHeightmapPath(std::filesystem::path p, bool xlodgen_style)
 {
 	auto filename = p.filename();
@@ -19,7 +28,7 @@ void TerrainHeightMap::ParseHeightmapPath(std::filesystem::path p, bool xlodgen_
 		return;
 	}
 
-	bool middle_check = xlodgen_style ? ((splitstr[1] == "Terrain") && (splitstr[2] == "HeightMap")) : (splitstr[1] == "HeightMap");
+	bool middle_check = xlodgen_style ? (WorldKey(splitstr[1]) == "terrain" && WorldKey(splitstr[2]) == "heightmap") : WorldKey(splitstr[1]) == "heightmap";
 	if (middle_check) {
 		Metadata metadata;
 		try {
@@ -58,9 +67,17 @@ void TerrainHeightMap::ParseHeightmapPath(std::filesystem::path p, bool xlodgen_
 		metadata.dir = p.parent_path().wstring();
 		metadata.filename = filename.string();
 
-		if (heightmaps.contains(metadata.worldspace))
-			logger::warn("{} has more than one height maps!", metadata.worldspace);
-		heightmaps[metadata.worldspace] = metadata;
+		metadata.generated = WorldKey(p.parent_path().filename().string()) == kGeneratedFolder;
+
+		const auto key = WorldKey(metadata.worldspace);
+		if (const auto it = heightmaps.find(key); it != heightmaps.end()) {
+			// A generated map matches the load order, so it wins whichever is found first.
+			if (it->second.generated && !metadata.generated)
+				return;
+			if (it->second.generated == metadata.generated)
+				logger::warn("{} has more than one height maps!", metadata.worldspace);
+		}
+		heightmaps[key] = metadata;
 
 		logger::info("{} loaded.", filename.string());
 	} else
@@ -100,7 +117,7 @@ bool TerrainHeightMap::IsReady() const
 {
 	if (auto tes = RE::TES::GetSingleton())
 		if (auto worldspace = Util::GetLandDataWorldspace(tes->GetRuntimeData2().worldSpace))
-			return cachedHeightmap && cachedHeightmap->worldspace == worldspace->GetFormEditorID();
+			return cachedHeightmap && WorldKey(cachedHeightmap->worldspace) == WorldKey(worldspace->GetFormEditorID());
 	return false;
 }
 
@@ -123,7 +140,7 @@ void TerrainHeightMap::LoadForCurrentWorldspace()
 	}
 	framesWithoutWorld = 0;
 
-	std::string worldspace_name = worldspace->GetFormEditorID();
+	const std::string worldspace_name = WorldKey(worldspace->GetFormEditorID());
 	const bool enteredWorldspace = worldspace_name != lastWorldspace;
 	lastWorldspace = worldspace_name;
 
@@ -131,7 +148,7 @@ void TerrainHeightMap::LoadForCurrentWorldspace()
 	if (!heightmaps.contains(worldspace_name))
 		return;
 
-	if (cachedHeightmap && cachedHeightmap->worldspace == worldspace_name)
+	if (cachedHeightmap && WorldKey(cachedHeightmap->worldspace) == worldspace_name)
 		return;
 
 	auto device = globals::d3d::device;
@@ -192,6 +209,11 @@ void TerrainHeightMap::LoadForCurrentWorldspace()
 	}
 
 	++loadGeneration;
+}
+
+bool TerrainHeightMap::Contains(const std::string& worldspace) const
+{
+	return heightmaps.contains(WorldKey(worldspace));
 }
 
 float3 TerrainHeightMap::GetScale() const
