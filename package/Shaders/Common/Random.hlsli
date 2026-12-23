@@ -152,11 +152,16 @@ namespace Random
 		return n;
 	}
 
+	/** @brief Maps the low 23 random bits to [0, 1). */
+	float BitsToFloat(uint bits)
+	{
+		return asfloat((bits & 0x007FFFFFu) | 0x3F800000u) - 1.0f;
+	}
+
 	float f1(inout uint state, out uint randBits)
 	{
 		randBits = pcg(state);
-		uint bits = (randBits & 0x007FFFFFu) | 0x3F800000u;
-		return asfloat(bits) - 1.0f;
+		return BitsToFloat(randBits);
 	}
 
 	float f1(inout uint state)
