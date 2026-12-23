@@ -193,6 +193,8 @@ namespace
 		return *mods / std::filesystem::u8path(name);
 	}
 
+	constexpr std::array kTextureFormats{ "bc7", "bc3", "bc1", "rgba8" };
+
 	/** @brief A texture size as a power of two the game reads, 32 to 4096. */
 	int TextureSize(int a_size)
 	{
@@ -251,8 +253,6 @@ namespace
 		const auto text = a_path.u8string();
 		return { text.begin(), text.end() };
 	}
-
-	constexpr std::array kTextureFormats{ "bc7", "bc3", "bc1", "rgba8" };
 
 	constexpr std::array kAverageColors{ "off", "create", "force" };
 	constexpr std::array kTreeBillboards{ "missing", "always", "never" };
