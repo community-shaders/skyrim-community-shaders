@@ -59,6 +59,13 @@ namespace TextureStreaming
 		// Two ticks of builds keep the workers busy. One still pending after kInFlightTicks stops counting, so a lost build cannot stall the rest.
 		constexpr std::uint32_t kMaxUpgradesInFlight = 8;
 		constexpr std::uint32_t kInFlightTicks = 8;
+		// A window asked for and not there after this many ticks is asked for again: its job failed, or a later one replaced it.
+		constexpr std::uint32_t kAskAgainTicks = 40;
+		// The same for a base window whose load failed, which its objects are drawn without: about a second.
+		constexpr std::uint32_t kBaseAskAgainTicks = 4;
+		// A read can fail for a moment (a file another process holds, video memory at its limit), and a file can be broken for good. After
+		// this many failures in a row the texture stays as it is.
+		constexpr std::uint32_t kMaxLoadTries = 8;
 		// The driver's use at this share of its budget may be clamped to it.
 		constexpr double kClampedShare = 0.995;
 		constexpr std::uint64_t kWindowSlackShare = 8;  // a part in this many of the windows' bytes: see MeasureAllowance
@@ -168,8 +175,9 @@ namespace TextureStreaming
 
 			std::mutex buildMutex;  // one build of a texture at a time
 			std::atomic<std::uint32_t> residentTop{ Policy::kNoWindow };
-			std::atomic<bool> baseReady{ false };  // a window exists, or the load failed
-			std::atomic<bool> failed{ false };
+			std::atomic<bool> baseReady{ false };  // a window exists, or a load failed
+			std::atomic<std::uint32_t> failures{ 0 };  // loads failed in a row; a window that is shown ends the row
+			bool GaveUp() const { return failures.load(std::memory_order_relaxed) >= kMaxLoadTries; }
 			std::atomic<bool> baseRequested{ false };
 			std::atomic<bool> pinned{ false };  // set under stateMutex, so an install sees it or has ended before
 			// When PinFull last asked for the full window (steady clock, ms): it asks again while the window is not there (a later revision
@@ -395,14 +403,17 @@ namespace TextureStreaming
 		void Fail(Texture& a_texture, std::uint32_t a_top, std::string a_why)
 		{
 			g_loadFailures.fetch_add(1, std::memory_order_relaxed);
-			logger::warn("[TextureStreaming] {}: {}", a_texture.path, a_why);
+			const auto failures = a_texture.failures.fetch_add(1, std::memory_order_acq_rel) + 1;
+			if (failures == 1)
+				logger::warn("[TextureStreaming] {}: {}; it is tried again", a_texture.path, a_why);
+			else if (failures == kMaxLoadTries)
+				logger::warn("[TextureStreaming] {}: {}; given up after {} failures in a row", a_texture.path, a_why, failures);
 			{
 				std::scoped_lock state(a_texture.stateMutex);
 				a_texture.failure = std::move(a_why);
 				NoteStep(a_texture, BuildStep::Failed, a_top);
 			}
-			// A base window that cannot come opens the gate: its objects read zero rather than wait for ever.
-			a_texture.failed.store(true, std::memory_order_relaxed);
+			// A base window that failed opens the gate: its objects read zero rather than wait. The tick asks for it again.
 			a_texture.baseReady.store(true, std::memory_order_release);
 		}
 
@@ -474,6 +485,7 @@ namespace TextureStreaming
 		{
 			const ID3D11ShaderResourceView* shell = nullptr;
 			std::uint32_t resident = Policy::kNoWindow;
+			bool hadFailed = false;
 			std::shared_ptr<ORG::Window> replaced;  // let go outside the texture's lock
 			{
 				std::scoped_lock state(a_texture.stateMutex);
@@ -489,6 +501,7 @@ namespace TextureStreaming
 				// A replaced graph window goes once its imports let go of it too, and then after D3D11's last use of it.
 				replaced = std::exchange(a_texture.graphWindow, std::move(a_owner));
 				resident = a_texture.residentTop.exchange(a_top, std::memory_order_acq_rel);
+				hadFailed = a_texture.failures.exchange(0, std::memory_order_acq_rel) != 0;
 				NoteStep(a_texture, BuildStep::Shown, a_top);
 			}
 			if (resident == Policy::kNoWindow)
@@ -501,7 +514,8 @@ namespace TextureStreaming
 				std::shared_lock lock(g_hooksMutex);
 				listener = g_windowListener;
 			}
-			if (listener && resident != Policy::kNoWindow)
+			// Nobody holds a texture's first window yet, but after a failure somebody may hold the answer that there is none.
+			if (listener && (resident != Policy::kNoWindow || hadFailed))
 				listener(shell);
 		}
 
@@ -612,10 +626,11 @@ namespace TextureStreaming
 			g_direct.emplace_back(a_texture.id, a_top);
 		}
 
-		// A bind found no window: no scheduled load got there first. The bind waits for the base rather than read zero.
+		// A bind found no window: no scheduled load got there first. The bind waits for the base rather than read zero, unless its load
+		// failed already: the tick tries that again, and a bind must not read the file each time.
 		void __stdcall OnMissing(std::uint64_t a_id)
 		{
-			if (const auto texture = Find(a_id); texture && !texture->failed.load(std::memory_order_relaxed)) {
+			if (const auto texture = Find(a_id); texture && !texture->failures.load(std::memory_order_relaxed)) {
 				g_safetyNetLoads.fetch_add(1, std::memory_order_relaxed);
 				Build(*texture, kBaseTop);
 			}
@@ -1076,7 +1091,7 @@ namespace TextureStreaming
 				const auto side = [&](std::uint32_t a_top) { return std::max(std::max(t.desc.Width, t.desc.Height) >> a_top, 1u); };
 				out << t.path << '\t' << t.desc.Width << '\t' << t.desc.Height << '\t' << t.baseTop << '\t' << (has ? static_cast<int>(resident) : -1) << '\t' << t.wantedTop << '\t'
 					<< (t.pendingTop == Policy::kNoWindow ? -1 : static_cast<int>(t.pendingTop)) << '\t' << t.pendingTicks << '\t' << t.visibleFootprint << '\t' << t.distanceFootprint << '\t'
-					<< t.nativeTicks << '\t' << t.pinned.load(std::memory_order_relaxed) << '\t' << t.failed.load(std::memory_order_relaxed) << '\t' << (has ? t.bytesFrom[resident] : 0) << '\t'
+					<< t.nativeTicks << '\t' << t.pinned.load(std::memory_order_relaxed) << '\t' << t.failures.load(std::memory_order_relaxed) << '\t' << (has ? t.bytesFrom[resident] : 0) << '\t'
 					<< t.bytesFrom[t.wantedTop] << '\t' << t.fullBytes << '\t' << side(0) << '\t' << (has ? side(resident) : 0u) << '\t' << side(t.wantedTop) << '\n';
 			}
 			logger::info("[TextureStreaming] wrote {} textures to {}", a_textures.size(), a_path.string());
@@ -1149,7 +1164,7 @@ namespace TextureStreaming
 			g_nativeFull.store(nativeFull, std::memory_order_relaxed);
 
 			const auto hasWindow = [](const Texture& a_texture) {
-				return a_texture.residentTop.load(std::memory_order_acquire) != Policy::kNoWindow && !a_texture.failed.load(std::memory_order_relaxed);
+				return a_texture.residentTop.load(std::memory_order_acquire) != Policy::kNoWindow && !a_texture.GaveUp();
 			};
 			const int force = g_forceTop.load(std::memory_order_relaxed);
 			std::uint64_t allowance = std::numeric_limits<std::uint64_t>::max();
@@ -1187,6 +1202,12 @@ namespace TextureStreaming
 				auto& t = *texture;
 				if (!hasWindow(t)) {
 					t.wantedTop = t.baseTop;
+					// A base window whose load failed is asked for again. Its first request came from whoever needs it (RequestBase).
+					if (t.failures.load(std::memory_order_relaxed) && !t.GaveUp() && t.residentTop.load(std::memory_order_acquire) == Policy::kNoWindow &&
+						++t.pendingTicks >= kBaseAskAgainTicks) {
+						t.pendingTicks = 0;
+						PostBuild(t, t.nextRevision.fetch_add(1, std::memory_order_relaxed), kBaseTop);
+					}
 					continue;
 				}
 				const auto resident = t.residentTop.load(std::memory_order_acquire);
@@ -1205,7 +1226,7 @@ namespace TextureStreaming
 
 				// What was asked for and not there yet stays asked for, unless it takes too long (the job failed or was replaced).
 				if (t.pendingTop != Policy::kNoWindow) {
-					if (t.pendingTop != resident && ++t.pendingTicks < 40) {
+					if (t.pendingTop != resident && ++t.pendingTicks < kAskAgainTicks) {
 						if (t.pendingTop < resident) {
 							committed += t.bytesFrom[t.pendingTop] - t.bytesFrom[resident];
 							inFlight += t.pendingTicks < kInFlightTicks ? 1u : 0u;
@@ -1399,6 +1420,24 @@ namespace TextureStreaming
 		return FindShell(a_shell) ? Dxvk().getWindow(a_shell) : nullptr;
 	}
 
+	ID3D11ShaderResourceView* CurrentWindow(ID3D11ShaderResourceView* a_shell, GraphWindow& a_graph)
+	{
+		a_graph = {};
+		if (!Enabled() || !a_shell)
+			return nullptr;
+		const auto texture = FindShell(a_shell);
+		if (!texture)
+			return nullptr;
+		// Both change under this lock.
+		std::scoped_lock state(texture->stateMutex);
+		auto* window = Dxvk().getWindow(a_shell);
+		if (window && texture->graphWindow && ORG::ViewOf(*texture->graphWindow) == window) {
+			a_graph.index = ORG::IndexOf(*texture->graphWindow);
+			a_graph.owner = texture->graphWindow;
+		}
+		return window;
+	}
+
 	bool GraphWindowOf(ID3D11ShaderResourceView* a_shell, const ID3D11ShaderResourceView* a_window, GraphWindow& a_out)
 	{
 		if (!Enabled() || !a_shell || !a_window)
@@ -1420,6 +1459,14 @@ namespace TextureStreaming
 			return true;
 		const auto texture = FindShell(a_view);
 		return !texture || texture->baseReady.load(std::memory_order_acquire);
+	}
+
+	bool TriesAgain(const ID3D11ShaderResourceView* a_view)
+	{
+		if (!Enabled() || !a_view)
+			return false;
+		const auto texture = FindShell(a_view);
+		return texture && !texture->GaveUp();
 	}
 
 	TexelState FileTexel(const ID3D11ShaderResourceView* a_view, std::array<float, 4>& a_out)
@@ -1453,7 +1500,7 @@ namespace TextureStreaming
 		if (!Enabled() || !a_view)
 			return true;
 		const auto texture = FindShell(a_view);
-		if (!texture || texture->failed.load(std::memory_order_relaxed))
+		if (!texture || texture->GaveUp())
 			return true;
 		// Pinned even when the full window is there: the controller would shrink it once nothing on screen wants it.
 		const bool first = !texture->pinned.load(std::memory_order_acquire);

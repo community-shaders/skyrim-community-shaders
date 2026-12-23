@@ -57,6 +57,13 @@ texel from the file (`TextureStreaming::FileTexel`) and the row carries it.
 Holders that do not follow swaps (tree LOD, landscape seams, frame textures, which all use `ResolveBinding`) pin their texture at
 full resolution, and ask again until it is there.
 
+### Failed loads
+
+A window that could not be read or made leaves what was there. The worker asks for a missing base again about once a second, and for an
+upgrade again after ten, until 8 loads in a row failed; then the texture stays as it is (`TextureStreaming::TriesAgain`). Meanwhile its
+objects are drawn and read zero. Its import is rejected for now only: the window that arrives after a failure reaches the window
+listener, which reopens the import (`GpuTextures::NoteViewChanged`) and names the view in `RelocatedViews`, so holders resolve again.
+
 ### Demand
 
 One worker thread, `THREAD_PRIORITY_LOWEST`, ticks at 4 Hz. All demand is a **footprint**: log2 of the UV one screen pixel covers. It
