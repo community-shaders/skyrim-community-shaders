@@ -3,17 +3,12 @@
 #include "Buffer.h"
 
 /**
- * @brief Depth pyramid: farthest depth for conservative occlusion culling (globals::hiZPyramid), or nearest depth
- * for skipping empty space along screen-space rays.
+ * @brief Shared max-depth pyramid for conservative occlusion culling.
  * Depth runs from 0 (near) to 1 (far); padding uses far depth.
  */
 class HiZPyramid
 {
 public:
-	/** @param nearest Keep the nearest instead of the farthest depth of each tile. */
-	explicit HiZPyramid(bool nearest = false) :
-		nearest(nearest) {}
-
 	/**
 	 * @brief Builds from main depth or the prepass copy, reusing this frame's cached pyramid.
 	 * @param device Device for texture and view creation.
@@ -78,7 +73,6 @@ private:
 	/** @brief Creates up to outputMipCount reduction levels, limited by the texture dimensions. */
 	bool CreateTexture(ID3D11Device* device, uint32_t dstW, uint32_t dstH, uint32_t outputMipCount);
 
-	const bool nearest;
 	std::unique_ptr<Texture2D> texture;
 	bool usingLiveDepth = false;
 	// SPD writes mips 1 and above; the texture owns the mip-0 UAV.

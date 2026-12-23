@@ -655,7 +655,7 @@ void LightLimitFix::UpdateLights()
 	static eastl::vector<LightData> lightsData;
 	lightsData.clear();
 	lightsData.reserve(MAX_LIGHTS);
-	sceneLights.clear();
+	contactLights.clear();
 
 	// Process point lights
 
@@ -688,11 +688,9 @@ void LightLimitFix::UpdateLights()
 				if (IsValidLight(bsLight)) {
 					auto light = ProcessLight(bsLight, niLight);
 
-					light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow, LightFlags::NoWater, LightFlags::PlayerAttached);
+					light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow, LightFlags::NoWater, LightFlags::ContactShadow);
 					if (!bsLight->affectWater)
 						light.lightFlags.set(LightFlags::NoWater);
-					if (isPlayerAttached(niLight))
-						light.lightFlags.set(LightFlags::PlayerAttached);
 					// A shadow light's lodDimmer is zeroed past the shadow distance, which would drop demoted lights; use the light LOD fade instead.
 					if (bsLight->IsShadowLight() && IsLocalShadowCacheActive()) {
 						const float radius = niLight->GetLightRuntimeData().radius.x;
@@ -740,8 +738,12 @@ void LightLimitFix::UpdateLights()
 					SetLightPosition(light, niLight->world.translate);
 
 					if ((light.color.x + light.color.y + light.color.z) * light.fade > 1e-4 && light.radius > 1e-4) {
+						// A light the player carries would shadow everything it lights with the player's body.
+						if (light.radius < CONTACT_SHADOW_MAX_RADIUS && light.lightFlags.none(LightFlags::Disabled) && !isPlayerAttached(niLight)) {
+							light.lightFlags.set(LightFlags::ContactShadow);
+							contactLights.push_back({ light.positionWS.data, light.radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade });
+						}
 						lightsData.push_back(light);
-						sceneLights.push_back(niLight);
 					}
 				}
 			}
