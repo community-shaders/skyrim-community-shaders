@@ -280,6 +280,15 @@ namespace SceneRenderer::Draws
 			void PackMaterialTextures(std::uint32_t m, bool a_projected, const Lookups::Material* a_lookup, const MaterialRecord& a_material, MainRows::MaterialState& a_state,
 				MaterialRowHeader& a_header) const;
 			void PackMaterialSamplers(std::uint32_t p, bool a_projected, const MaterialRecord& a_material, MainRows::MaterialState& a_state, MaterialRowHeader& a_header) const;
+			/** @brief Whether a material row packed for one pipeline gives another every PerMaterial variable where that one reads it. */
+			bool RowServes(std::uint32_t a_packedFor, std::uint32_t a_reader) const;
+			/** @brief Whether pipeline p can read the row as it is packed now. */
+			bool RowReadable(std::uint32_t p, const PipelineBlocks& blocks, const MainRows::MaterialState& a_material) const;
+			/**
+			 * @brief The pipeline a material's row must stay packed for, though p has other tables: another resident pair reads it as it is
+			 * and could not read it packed for p. ~0 when p may repack it.
+			 */
+			std::uint32_t RowHolder(std::uint32_t m, std::uint32_t p, const MainRows::MaterialState& a_material) const;
 			/** @brief Rewrites the material's row when its sources changed. A pool chunk's write is marked later by MergeWork. */
 			void WriteMaterialRow(std::uint32_t m, std::uint32_t p, const PipelineBlocks& blocks, PairWork& a_work);
 			/** @brief Merges a_work into the build and rows on the owner thread, in order, then clears it. */
@@ -598,9 +607,9 @@ namespace SceneRenderer::Draws
 		body.missingPixelConstants |= a_work.missingPixelConstants;
 		if (a_work.rowTableConflicts) {
 			if (out.rowTableConflicts == 0)
-				logger::warn("[DCLF] material slot {} was packed with other constant tables than pipeline slot {} has; its draws {}", a_work.conflictMaterial,
+				logger::warn("[DCLF] material slot {} is packed for a pipeline that reads its constants at other offsets than pipeline slot {}; its draws {}", a_work.conflictMaterial,
 					a_work.conflictPipeline, LeftOutPhrase(true));
-			NoteDropped("main draws", "its material row's constant tables differ from its pipeline's",
+			NoteDropped("main draws", "its material row is packed for a pipeline with other constant offsets",
 				fmt::format("material slot {} with pipeline slot {}", a_work.conflictMaterial, a_work.conflictPipeline));
 			out.rowTableConflicts += a_work.rowTableConflicts;
 		}
@@ -621,8 +630,8 @@ namespace SceneRenderer::Draws
 			::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("material slot {} or pipeline slot {} past an input's row fields", m, p));
 		auto fail = [&](Skip a_reason) { resolved.skipReason = static_cast<std::uint32_t>(a_reason); };
 		const auto& pipeline = rows.pipelines[p];
-		// The row was packed with its technique's tables. A pipeline in the same slot with other tables would read it wrong.
-		if (material.tables != blocks.tables) {
+		// The slot has one row. Pipelines that read its constants at different offsets cannot share it (RowHolder).
+		if (!RowReadable(p, blocks, material)) {
 			if (a_work.rowTableConflicts++ == 0) {
 				a_work.conflictMaterial = m;
 				a_work.conflictPipeline = p;
@@ -716,12 +725,50 @@ namespace SceneRenderer::Draws
 			static_cast<std::uint32_t>(blocks.tables >> 32) };
 	}
 
+	bool MainBuild::RowServes(std::uint32_t a_packedFor, std::uint32_t a_reader) const
+	{
+		const std::uint8_t kind = Extensions::FamilyRules(tables.pipelines[a_reader].rasterFlags).kind;
+		if (Extensions::FamilyRules(tables.pipelines[a_packedFor].rasterFlags).kind != kind)
+			return false;
+		const auto& space = Extensions::MaterialSpaceOf(kind);
+		const auto& packed = pipelineBlocks[a_packedFor];
+		const auto& read = pipelineBlocks[a_reader];
+		return ConstantGroupServes(space.vs.layout, packed.vsTable, read.vsTable, space.vs.groups[kPerMaterial], space.vs.first[kPerMaterial]) &&
+		       ConstantGroupServes(space.ps.layout, packed.psTable, read.psTable, space.ps.groups[kPerMaterial], space.ps.first[kPerMaterial]);
+	}
+
+	bool MainBuild::RowReadable(std::uint32_t p, const PipelineBlocks& blocks, const MainRows::MaterialState& a_material) const
+	{
+		if (a_material.tables == blocks.tables)
+			return true;
+		const std::uint32_t q = a_material.packedFor;
+		return q < pipelineBlocks.size() && pipelineBlocks[q].tables == a_material.tables && RowServes(q, p);
+	}
+
+	std::uint32_t MainBuild::RowHolder(std::uint32_t m, std::uint32_t p, const MainRows::MaterialState& a_material) const
+	{
+		if (!region)
+			return ~0u;
+		const auto pairs = region->materialPairs.find(m);
+		if (pairs == region->materialPairs.end())
+			return ~0u;
+		for (const std::uint64_t key : pairs->second) {
+			const auto q = static_cast<std::uint32_t>(key);
+			if (q != p && q < pipelineBlocks.size() && pipelineBlocks[q].setIndex != Lookups::kNone && pipelineBlocks[q].tables == a_material.tables && !RowServes(p, q))
+				return q;
+		}
+		return ~0u;
+	}
+
 	void MainBuild::WriteMaterialRow(std::uint32_t m, std::uint32_t p, const PipelineBlocks& blocks, PairWork& a_work)
 	{
 		auto& state = rows.materials[m];
 		const auto key = MaterialRowKey(m, p, blocks);
 		if (state.written && state.key == key)
 			return;
+		if (state.written && state.tables != blocks.tables)
+			if (const std::uint32_t holder = RowHolder(m, p, state); holder != ~0u)
+				return WriteMaterialRow(m, holder, pipelineBlocks[holder], a_work);  // its own tables, so it has no other holder
 		if (state.written)
 			for (std::size_t k = 0; k < key.size(); ++k)
 				a_work.keyMoved[k] += state.key[k] != key[k] ? 1u : 0u;
@@ -852,6 +899,7 @@ namespace SceneRenderer::Draws
 		PackMaterialTextures(m, projected, lookup, material, state, header);
 		PackMaterialSamplers(p, projected, material, state, header);
 		state.tables = blocks.tables;
+		state.packedFor = p;
 		state.key = a_key;
 		state.written = true;
 	}
@@ -1008,6 +1056,13 @@ namespace SceneRenderer::Draws
 				unlist(r.materialPairs, static_cast<std::uint32_t>(a_key >> 32), pair.materialAt, &ResidentRegion::Pair::materialAt);
 				unlist(r.pipelinePairs, static_cast<std::uint32_t>(a_key), pair.pipelineAt, &ResidentRegion::Pair::pipelineAt);
 				r.pairs.erase(found);
+				// Its pipeline may have held the material's row from these (RowHolder).
+				if (const auto left = r.materialPairs.find(static_cast<std::uint32_t>(a_key >> 32)); left != r.materialPairs.end())
+					for (const std::uint64_t other : left->second)
+						if (const auto waiting = r.pairs.find(other); waiting != r.pairs.end() && waiting->second.skip == static_cast<std::uint32_t>(Skip::Constants)) {
+							waiting->second.witness = 0;  // resolved again whatever the row looks like
+							r.freshPairs.push_back(other);
+						}
 			}
 		}
 		if (const auto state = r.pipelines.find(static_cast<std::uint32_t>(a_key)); state != r.pipelines.end() && --state->second.second == 0)

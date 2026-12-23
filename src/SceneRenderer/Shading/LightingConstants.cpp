@@ -373,6 +373,18 @@ namespace SceneRenderer
 		return (end + 15) & ~std::size_t(15);
 	}
 
+	bool ConstantGroupServes(const StageLayout& a_layout, std::span<const std::uint8_t> a_packed, std::span<const std::uint8_t> a_read, std::uint64_t a_variables,
+		std::uint32_t a_firstVariable)
+	{
+		for (std::uint32_t i = 0; i < a_layout.count; ++i) {
+			if (!((a_variables >> i) & 1))
+				continue;
+			if (const auto offset = OffsetOf(a_read, i, a_firstVariable); offset != ~0u && OffsetOf(a_packed, i, a_firstVariable) != offset)
+				return false;
+		}
+		return true;
+	}
+
 	std::size_t PackConstantGroup(const ConstantBlock& a_block, const StageLayout& a_layout, std::span<const std::uint8_t> a_table, std::uint64_t a_variables,
 		std::uint32_t a_firstVariable, std::span<std::byte> a_out)
 	{

@@ -307,6 +307,8 @@ objects, so nothing pops in and no frame is black.
 -   **A cold shader cache, a first start.** The families ask for their programs at setup from the manifest a start before wrote, or the
     one CS ships. A key neither has is asked for at its first draw, in the world frames under the hold, so the hold waits for it too. A
     key first met during play (another weather) is drawn once it is built, and a warning names it.
+    A manifest names the key layout it was written for; another build's starts empty. A key only the manifest asked for that fails to
+    compile is logged and dropped from it. A key the scene draws with stays fatal.
 -   **Bounded.** A hold whose waiting does not shrink for 5 s (30 s while builds are in flight) ends too, and logs what still waits by reason
     (`[DCLF] load hold: released after ...`). It hands nothing back: what is not ready is not drawn until it is.
 -   **A load with no loading menu** (the coordinator showed none: TES +0x137/+0x138) holds the presents instead: the frame before the

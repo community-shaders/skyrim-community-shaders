@@ -460,12 +460,12 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 -   **`tools/cs-test/stall.py` fails on current runs.** It reads newer float columns of `stall-renders.csv` as integers.
 -   **`<- UNPINNED FADE NODE` fires for requests still in flight at the report.** It should fire only for a request left
     unanswered across reports.
--   **Material rows: a latent packing conflict and no byte readback.** `MainRows::materials[m]` is one row per material
-    slot, packed against the pair's pipeline, so two permutations of one pass with different `PerMaterial` offsets would
-    keep the last pair's packing. There is no evidence that it happens. Nothing reads back a backing's material rows (or
-    the texture transforms' `animated-material-rows` copy) to compare with the kept rows, which would catch a part the
-    four-part journal (`kMaterialRowParts`) failed to send. **Next:** a readback check under `CS_DCLF_PARITY`; if packing
-    ever conflicts, key rows per (material, packing).
+-   **Material rows: one packing per material slot, and no byte readback.** `MainRows::materials[m]` is one row per material
+    slot. When two resident pipelines read `PerMaterial` variables at different offsets, the one the row was packed for keeps it
+    (`MainBuild::RowHolder`); the other's draws are left out with a "material slot ... is packed for a pipeline that reads its
+    constants at other offsets" warning. If a run shows that warning, key rows per (material, packing). Nothing reads back a
+    backing's material rows (or the texture transforms' `animated-material-rows` copy) to compare with the kept rows, which would
+    catch a part the four-part journal (`kMaterialRowParts`) failed to send. **Next:** a readback check under `CS_DCLF_PARITY`.
 
 ## Outside DCLF and waiting on others
 
