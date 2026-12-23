@@ -136,7 +136,10 @@ namespace RenderGraph::Engine::Native
 			// An exempt texture follows a ledger only once a write promoted it.
 			if (a_record.ownership == NativeResource::Ownership::Exempt && !a_record.promoted.load(std::memory_order_acquire))
 				return nullptr;
-			// The image's one graph resource: a tracked texture's own, a promoted exempt one's, or a host image's import.
+			// A tracked texture's own. Not looked up by its image, which the mover may be changing.
+			if (a_record.ownership == NativeResource::Ownership::Tracked && a_record.graphOwned)
+				return a_record.graphOwned->IsRenderGraphManaged() ? a_record.graphOwned : nullptr;
+			// The image's one graph resource: a promoted exempt texture's, or a host image's import.
 			const auto entry = ::RenderGraph::ImageRegistry::Find(reinterpret_cast<std::uint64_t>(a_record.image.image));
 			return entry && entry->resource->IsRenderGraphManaged() ? entry->resource : nullptr;
 		}
@@ -274,11 +277,13 @@ namespace RenderGraph::Engine::Native
 			bool* a_routed = nullptr)
 		{
 			std::vector<rhi::Resource> handles;
+			std::vector<std::shared_ptr<org::Resource>> ledgers;  // by use, null for one with no ledger
 			std::vector<Use> moved;
 			std::vector<NativeResource*> used, untracked;
 			std::vector<::RenderGraph::ExternalWork::Access> accesses, backToShaderRead;
 			std::vector<std::shared_ptr<const void>> backKeep;
 			handles.reserve(a_uses.size());
+			ledgers.reserve(a_uses.size());
 			const auto note = [](std::vector<NativeResource*>& a_into, NativeResource* a_record) {
 				if (std::ranges::find(a_into, a_record) == a_into.end())
 					a_into.push_back(a_record);
@@ -294,11 +299,13 @@ namespace RenderGraph::Engine::Native
 						logger::error("[ORG native] {}: \"{}\" has neither a graph resource nor an import, so the operation does nothing (logged once)", a_label,
 							use.record ? use.record->name : std::string("null"));
 					handles.emplace_back();
+					ledgers.emplace_back();
 					continue;
 				}
 				note(used, use.record);
 				if (ledger) {
-					handles.push_back(ledger->GetAPIResource());
+					handles.emplace_back();
+					ledgers.push_back(ledger);
 					// A copy leaves a tracked image in the layout its access names. Drawcall Limit Fix may read the image through a
 					// raw view made while it rested in shader-read (an exempt texture a write promoted), which no graph pass moves
 					// back. D3D12's Common layout takes copies and shader reads, so copies name it there and the raw view stays valid.
@@ -316,12 +323,17 @@ namespace RenderGraph::Engine::Native
 					continue;
 				}
 				handles.push_back(use.record->resource.Get());
+				ledgers.emplace_back();
 				moved.push_back(use);
 				note(untracked, use.record);
 			}
 			if (a_routed)
 				*a_routed = !accesses.empty();
 			const auto body = [&](rhi::CommandList& a_list, const Immediate::Descriptors& a_descriptors) {
+				// Read here, where the external client holds the resources in place: the mover may switch one until then.
+				for (std::size_t i = 0; i < ledgers.size(); ++i)
+					if (ledgers[i])
+						handles[i] = ledgers[i]->GetAPIResource();
 				Transition(a_list, moved, false);
 				a_record(a_list, a_descriptors, handles);
 				Transition(a_list, moved, true);

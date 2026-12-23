@@ -17,6 +17,7 @@
 #include <atomic>
 #include <mutex>
 #include <string>
+#include <thread>
 
 namespace RenderGraph::ExternalWork
 {
@@ -114,21 +115,30 @@ namespace RenderGraph::ExternalWork
 		// So do the render owner's epochs still on the submission thread.
 		RenderGraphRuntime::Get().DrainSubmissions("external work");
 		auto& state = Get();
-		// One submission at a time. The lock also covers Start and Shutdown.
-		std::lock_guard guard(state.lock);
-		// The window's close: nothing is submitted any more.
-		if (state.shutDown)
-			return false;
-		if (!state.client)
-			RenderGraph::Fatal("external work", fmt::format("'{}' has no ORG external client to submit through (it is made with the native device)", a_label));
-		try {
-			SubmitQueuedUploads(state);
-			state.client->Submit(0, a_accesses, a_record, a_signals, std::move(a_keepAlive), a_waits);
-		} catch (const std::exception& e) {
-			RenderGraph::Fatal("external work", fmt::format("ORG's external client could not submit '{}': {}", a_label, e.what()));
+		for (;;) {
+			{
+				// One submission at a time. The lock also covers Start and Shutdown.
+				std::lock_guard guard(state.lock);
+				// The window's close: nothing is submitted any more.
+				if (state.shutDown)
+					return false;
+				if (!state.client)
+					RenderGraph::Fatal("external work", fmt::format("'{}' has no ORG external client to submit through (it is made with the native device)", a_label));
+				try {
+					SubmitQueuedUploads(state);
+					state.client->Submit(0, a_accesses, a_record, a_signals, a_keepAlive, a_waits);
+					state.submissions.fetch_add(1, std::memory_order_relaxed);
+					return true;
+				} catch (const org::ExternalClient::ResourceMoving&) {
+					// The render thread's commit is switching one of the resources to its new memory right now, and nothing was recorded.
+					// Never thrown on the render thread itself, so that thread never comes to the wait below.
+				} catch (const std::exception& e) {
+					RenderGraph::Fatal("external work", fmt::format("ORG's external client could not submit '{}': {}", a_label, e.what()));
+				}
+			}
+			// The switch takes no lock of CS's and lasts a few calls.
+			std::this_thread::yield();
 		}
-		state.submissions.fetch_add(1, std::memory_order_relaxed);
-		return true;
 	}
 
 	bool SubmitInOrder(std::string_view a_label, std::span<const Access> a_accesses, const std::function<void(rhi::CommandList&)>& a_record,
