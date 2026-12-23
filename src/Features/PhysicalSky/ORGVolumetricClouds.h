@@ -90,6 +90,13 @@ public:
 		const std::array<float, 4>& a_neutral, bool a_lightning);
 
 	/**
+	* @brief In place of a trace target's creation (SetupVolumetricResources). A twin declared on the render size: a quarter of it,
+	* rounded up, or that in tiles of a_tile texels. It exists as the screen targets do, and every version is born a_neutral. A run
+	* writes it before it reads it, so a new version restarts nothing. Null outside graph mode. In graph mode a failure is fatal.
+	*/
+	static Texture2D* MakeTraceTarget(const D3D11_TEXTURE2D_DESC& a_desc, const char* a_name, std::uint32_t a_tile, const std::array<float, 4>& a_neutral);
+
+	/**
 	* @brief Render thread, in every frame the clouds are wanted. Keeps the screen targets' memory (MemoryDemand::Use::Clouds). In
 	* place of the D3D11 path's idle release: once the clouds go unwanted for MemoryDemand's idle time the targets drop to one
 	* texel and the client is not registered, and the next want brings both back. No-op outside graph mode.
