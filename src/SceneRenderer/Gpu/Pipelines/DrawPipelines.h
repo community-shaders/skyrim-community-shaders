@@ -627,6 +627,7 @@ namespace SceneRenderer
 		friend bool ZGroupPipelineReady(const PipelineCatalog&, std::uint32_t);
 		friend struct ForwardPipelineAccess;  // CatalogFamilyPipelines
 		friend struct PicturePipelineAccess;  // MakePicturePipelines
+		friend struct DirectDrawLayouts GetDirectDrawLayouts();
 		friend struct ShadowIndirectState GetShadowIndirectState(const PipelineCatalog&, DXGI_FORMAT);
 	};
 

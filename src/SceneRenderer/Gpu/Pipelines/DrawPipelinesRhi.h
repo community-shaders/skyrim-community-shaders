@@ -140,6 +140,14 @@ namespace SceneRenderer
 	bool FrameIndirectStateValid();
 	ShadowIndirectState FrameShadowIndirectState();
 
+	/** @brief The layouts the plain draws bind (IndirectState::zLayout; ShadowIndirectState::layout and refractionLayout), made once at setup. */
+	struct DirectDrawLayouts
+	{
+		rhi::PipelineLayoutHandle main{}, shadow{};
+	};
+	/** @brief Render thread. Invalid handles before the pipelines are set up. */
+	DirectDrawLayouts GetDirectDrawLayouts();
+
 	/**
 	 * @brief A forward view's pipeline for the given targets, or null while it waits or after it failed.
 	 * Every forward build is kept for the process, so a handle stays valid.

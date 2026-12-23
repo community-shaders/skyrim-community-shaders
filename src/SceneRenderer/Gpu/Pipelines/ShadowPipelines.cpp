@@ -379,6 +379,17 @@ namespace SceneRenderer
 		return state;
 	}
 
+	DirectDrawLayouts GetDirectDrawLayouts()
+	{
+		const auto& impl = *DrawPipelines::Get().impl;
+		DirectDrawLayouts layouts;
+		if (impl.zLayout)
+			layouts.main = impl.zLayout->GetHandle();
+		if (impl.shadowLayout)
+			layouts.shadow = impl.shadowLayout->GetHandle();
+		return layouts;
+	}
+
 	ShadowIndirectState FrameShadowIndirectState()
 	{
 		const auto* catalog = FrameCatalog();

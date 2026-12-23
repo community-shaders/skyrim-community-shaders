@@ -10,6 +10,7 @@
 #include "SceneRenderer/Scene/Model/Records.h"
 #include "SceneRenderer/Shading/LightingConstants.h"
 #include "RenderGraph/Backend.h"
+#include "RenderGraph/Fatal.h"
 
 #include <rhi.h>
 
@@ -232,7 +233,7 @@ namespace SceneRenderer::Direct
 				return true;
 			}
 			// A D3D12 run's signature left its last instance in the instance word, so reset it to 0 for direct draws.
-			if (std::exchange(a_context.runWordsPushed, false) && a_context.indirect && a_context.indirect->signatureFor) {
+			if (std::exchange(a_context.runWordsPushed, false) && a_context.indirect && !a_context.indirect->layoutSignatures.empty()) {
 				const std::uint32_t zero = 0;
 				list.PushConstants(rhi::ShaderStage::AllGraphics, 0, kDrawPushBinding, kDrawPushInstance, 1, &zero);
 			}
@@ -358,11 +359,22 @@ namespace SceneRenderer::Direct
 			return a.first < b.first;
 		}
 
+		/** @brief The signature that draws a_buffer's records with a_layout bound. */
+		rhi::CommandSignatureHandle SignatureFor(const IndirectBuffer& a_buffer, rhi::PipelineLayoutHandle a_layout)
+		{
+			if (a_buffer.layoutSignatures.empty())
+				return a_buffer.signature;
+			for (const auto& entry : a_buffer.layoutSignatures)
+				if (entry.layout.index == a_layout.index && entry.layout.generation == a_layout.generation)
+					return entry.signature->GetHandle();
+			::RenderGraph::Fatal("Drawcall Limit Fix", "an indirect recording binds a layout with no draw signature");
+		}
+
 		/** @brief A batch's indirect draws for one part, one per run. */
 		void RecordRuns(RecordContext& a_context, const CulledBatch& a_batch, std::uint32_t a_part)
 		{
 			const IndirectBuffer& buffer = *a_context.indirect;
-			const rhi::CommandSignatureHandle signature = buffer.signatureFor ? buffer.signatureFor(a_context.layout) : buffer.signature;
+			const rhi::CommandSignatureHandle signature = SignatureFor(buffer, a_context.layout);
 			if (!signature.valid())
 				return;
 			const std::span<const IndirectRun> runs(a_batch.runs + a_batch.runStart[a_part], a_batch.runStart[a_part + 1] - a_batch.runStart[a_part]);
