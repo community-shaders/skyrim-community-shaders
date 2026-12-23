@@ -220,6 +220,14 @@ struct DrawcallLimitFix : Feature
 	 * there is one, and in the pass's commit whether this frame has built it.
 	 */
 	static SceneRenderer::Api::RaySceneAccess GetRayScene();
+	/** @brief The local maps other plugins asked the engine for, and the time the drawn ones took on each thread, summed. */
+	struct PluginLocalMaps
+	{
+		std::uint64_t asked = 0, drawn = 0;
+		std::uint64_t gameUs = 0, renderUs = 0;
+	};
+	/** @brief Any thread. */
+	static PluginLocalMaps GetPluginLocalMaps();
 	/** @brief The feature's state for the diagnostic capture. */
 	struct CaptureInfo
 	{

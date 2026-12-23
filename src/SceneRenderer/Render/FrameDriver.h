@@ -52,6 +52,7 @@ namespace SceneRenderer
 		Precipitation,   // the rain and snow geometry (Features/Precipitation/PrecipitationNative.cpp)
 		TreeLodAtlas,    // the worldspace's tree LOD atlas, held (Features/TreeLod/TreeLodTables.cpp)
 		GrassShown,      // there while the engine shows its grass node (Features/Grass/GrassDraws.cpp)
+		LocalMap,        // the local map another plugin asked for (Features/MenuViews/MenuScenesLocalMapRender.cpp)
 		Count
 	};
 	inline constexpr std::size_t kTicketParts = static_cast<std::size_t>(TicketPart::Count);

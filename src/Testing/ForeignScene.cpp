@@ -29,6 +29,7 @@ namespace Testing::ForeignScene
 			std::uint64_t scenes = 0;
 			bool hooked = false;
 			RE::LocalMapMenu* map = nullptr;
+			void (*hudDisplay)() = nullptr;
 		} g_state;
 
 		RE::LocalMapMenu* MakeLocalMap()
@@ -78,16 +79,14 @@ namespace Testing::ForeignScene
 			auto* sceneNode = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
 			if (!tes || !sceneNode)
 				return;
-			if (!g_state.map)
-				g_state.map = MakeLocalMap();
-			if (!g_state.map)
+			auto* map = PlacedLocalMap();
+			if (!map)
 				return;
-			auto& process = g_state.map->localCullingProcess;
+			auto& process = map->localCullingProcess;
 			auto& camera = *process.GetLocalMapCamera();
 			auto* data = process.GetRendererData();
 			if (!data || !data->accumulator || !camera.camera)
 				return;
-			PlaceCamera(camera);
 
 			// The engine's local map mode: the properties make their local map passes.
 			static REL::Relocation<bool*> localMapMode{ RELOCATION_ID(527793, 414746) };
@@ -127,25 +126,47 @@ namespace Testing::ForeignScene
 					--g_state.left;
 					Render();
 				}
+				if (g_state.hudDisplay)
+					g_state.hudDisplay();
 				func(a_menu);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		void Hook()
+		{
+			if (std::exchange(g_state.hooked, true))
+				return;
+			REL::Relocation<std::uintptr_t> table{ RE::VTABLE_HUDMenu[0] };
+			PreDisplay::func = table.write_vfunc(kPreDisplaySlot, PreDisplay::thunk);
+		}
+	}
+
+	RE::LocalMapMenu* PlacedLocalMap()
+	{
+		if (!g_state.map)
+			g_state.map = MakeLocalMap();
+		if (g_state.map)
+			PlaceCamera(*g_state.map->localCullingProcess.GetLocalMapCamera());
+		return g_state.map;
+	}
+
+	void SetHudDisplay(void (*a_call)())
+	{
+		Hook();
+		g_state.hudDisplay = a_call;
 	}
 
 	void Start(std::uint32_t a_displays)
 	{
-		if (!std::exchange(g_state.hooked, true)) {
-			REL::Relocation<std::uintptr_t> table{ RE::VTABLE_HUDMenu[0] };
-			PreDisplay::func = table.write_vfunc(kPreDisplaySlot, PreDisplay::thunk);
-		}
+		Hook();
 		g_state.left = a_displays;
 		logger::info("[TEST] foreignscene: rendering for {} HUD displays", a_displays);
 	}
 
 	void OnGameUpdate()
 	{
-		if (!g_state.left)
+		if (!g_state.left && !g_state.hudDisplay)
 			return;
 		if (auto* ui = RE::UI::GetSingleton())
 			if (auto hud = ui->GetMenu(RE::HUDMenu::MENU_NAME))
@@ -169,6 +190,8 @@ namespace Testing::ForeignScene
 {
 	void Start(std::uint32_t) {}
 	void OnGameUpdate() {}
+	void SetHudDisplay(void (*)()) {}
+	RE::LocalMapMenu* PlacedLocalMap() { return nullptr; }
 	bool Check(std::string&) { return true; }
 }
 

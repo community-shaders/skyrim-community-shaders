@@ -43,6 +43,7 @@
 #include "Features/DrawcallLimitFix/Features/FeatureList.h"
 #include "Features/DrawcallLimitFix/Features/LocalLights/LocalShadowLights.h"
 #include "Utils/NativeHooks.h"
+#include "Features/DrawcallLimitFix/Features/MenuViews/MenuScenes.h"
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
@@ -216,6 +217,12 @@ DrawcallLimitFix::PlayPipelineProgress DrawcallLimitFix::GetPlayPipelineProgress
 SceneRenderer::Api::RaySceneAccess DrawcallLimitFix::GetRayScene()
 {
 	return globals::features::drawcallLimitFix.installed ? DCLF::Features::RayScene::Access() : SceneRenderer::Api::RaySceneAccess{};
+}
+
+DrawcallLimitFix::PluginLocalMaps DrawcallLimitFix::GetPluginLocalMaps()
+{
+	const auto costs = DCLF::Features::MenuViews::Scenes::Native::PluginLocalMapCosts();
+	return { costs.asked, costs.drawn, costs.gameUs, costs.renderUs };
 }
 
 bool DrawcallLimitFix::WantsWideBackground() const

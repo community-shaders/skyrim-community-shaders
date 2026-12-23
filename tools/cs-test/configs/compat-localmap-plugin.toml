@@ -1,0 +1,65 @@
+# A minimap plugin's local maps: the "localmapplugin" command calls LocalMapRenderer::Render from HUDMenu::PreDisplay on the game
+# thread (Testing/ForeignLocalMap.h), once and then in each of 120 HUD displays. CS copies the scene there and the render thread draws
+# the map. The command reads the map and the main depth back on the engine's device. The check fails when the first map is never drawn,
+# when a map is empty, or when the depth in a map's frame is not the scene's as it was before the first map. The camera stands still.
+# The log has a map's time on each thread ("[DCLF] local map: a plugin's map"). The presented shot shows the map at the top left.
+# Compose it with a native mode: native-vulkan+compat-localmap-plugin, native-d3d12-lockstep+compat-localmap-plugin.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "localmapplugin"
+arg = "120"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "minimap"
+wait = "elapsed"
+wait_s = 12
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "localmapplugin"
+arg = "check"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["minimap"]
+log = ["local map: a plugin's map 1 drawn"]
+no_log = ["\\[TEST\\] localmapplugin: .*(failed|empty|not the scene's)", "Current\\(\\) read off the render thread", "read off the render owner"]

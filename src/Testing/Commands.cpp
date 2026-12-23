@@ -16,6 +16,7 @@
 #	include "Testing/ForeignApi.h"
 #	include "Testing/ForeignCompute.h"
 #	include "Testing/ForeignDepth.h"
+#	include "Testing/ForeignLocalMap.h"
 #	include "Testing/ForeignScene.h"
 #	include "Testing/Internal.h"
 
@@ -2161,6 +2162,21 @@ namespace Testing
 					return false;
 				}
 				ForeignScene::Start(displays);
+				return true;
+			});
+			// "localmapplugin": <maps>, local maps a minimap plugin asks the engine for on the game thread, one alone and then that many in as
+			// many HUD displays, read back with the scene's depth (Testing/ForeignLocalMap.h); "localmapplugin": check, the run fails when a
+			// map was not drawn or is empty, or when the depth it read was not the scene's.
+			RegisterCommand("localmapplugin", [](const std::string& a_arg, std::string& a_error) {
+				if (a_arg == "check")
+					return ForeignLocalMap::Check(a_error);
+				std::uint32_t maps = 0;
+				const auto parsed = std::from_chars(a_arg.data(), a_arg.data() + a_arg.size(), maps);
+				if (parsed.ec != std::errc{} || parsed.ptr != a_arg.data() + a_arg.size() || !maps || maps > 100000) {
+					a_error = fmt::format("'{}' is not check or a count from 1 to 100000", a_arg);
+					return false;
+				}
+				ForeignLocalMap::Start(maps);
 				return true;
 			});
 			// "cursor": <x>,<y>, the menu cursor moved to that fraction of its bounds (MenuCursor::SetPosition, SE 80430 / AE 82542, which

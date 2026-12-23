@@ -14,6 +14,7 @@
 #include "SceneRenderer/EngineAccess/Family/EngineDrawProgram.h"
 #include "SceneRenderer/Shading/ConstantEvaluator.h"
 #include "SceneRenderer/Shading/GeometryPort.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 #include "SceneRenderer/Shading/MaterialPort.h"
 #include "SceneRenderer/Shading/MaterialPortFrame.h"
 #include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
@@ -29,10 +30,14 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
+
+#include <winrt/base.h>
 
 namespace DCLF::ShadowCameras
 {
+	struct Camera;
 	struct Planes;
 }
 
@@ -375,8 +380,21 @@ namespace DCLF::Features::MenuViews::Scenes
 		};
 		LocalMapPass LocalMapPassOf(const RE::BSGeometry& a_geometry, View a_view, bool a_water);
 
-		/** @brief The render's tree detail: each loaded tree's LOD switch shows child 1 (FUN_140438580(BSTreeManager, 1)). */
-		void SetLocalMapTreeDetail();
+		/**
+		 * @brief The render's tree detail while it lives: each loaded tree's LOD switch shows child 1 (FUN_140438580(BSTreeManager, 1)).
+		 * The switches get their children back at its end, since a plugin's map is copied while the world is played.
+		 */
+		class LocalMapTreeDetail
+		{
+		public:
+			LocalMapTreeDetail();
+			~LocalMapTreeDetail();
+			LocalMapTreeDetail(const LocalMapTreeDetail&) = delete;
+			LocalMapTreeDetail& operator=(const LocalMapTreeDetail&) = delete;
+
+		private:
+			std::vector<std::pair<std::int32_t*, std::int32_t>> changed;  // a switch's index, and what it was
+		};
 
 		/** @brief The inputs of the local map's Lighting draws: the world's scene node and the local map camera, with no previous camera. */
 		Inputs SampleLocalMapInputs(const RE::NiCamera& a_camera);
@@ -441,6 +459,63 @@ namespace DCLF::Features::MenuViews::Scenes
 		/** @brief A menu draw's viewport: the target's, with the depth range 0..1 less its depth bias mode's offset. */
 		Family::Viewport MenuViewport(std::int32_t a_target, const DrawState& a_state);
 
+		/**
+		 * @brief A TriShape's buffers, held, so a draw can be made of them without reading its geometry. Without buffers, or for another
+		 * kind of geometry, they are null.
+		 */
+		struct ShapeFacts
+		{
+			winrt::com_ptr<ID3D11Buffer> vertexBuffer, indexBuffer;
+			std::uint64_t vertexDesc = 0;
+			std::uint32_t triangles = 0;
+			bool triShape = false;
+		};
+		/** @brief Reads a_geometry's buffers. A capture point. */
+		ShapeFacts ShapeFactsOf(const RE::BSGeometry& a_geometry);
+
+		/** @brief A draw's lights as GetRenderPasses gives a menu pass: the scene node's sun, its shadow lights, then its point lights. */
+		struct Lights
+		{
+			std::array<RE::BSLight*, 16> lights{};
+			std::uint32_t count = 0;
+			std::uint32_t shadow = 0;
+		};
+
+		/**
+		 * @brief What a Lighting property's draw reads of its geometry. A menu scene reads them where its scene is written and draws at
+		 * once. The local map's game half copies them, and whoever keeps the copy holds the views it names.
+		 */
+		struct LightingFacts
+		{
+			std::uint32_t pass = 0, vertex = 0, pixel = 0, rawPixel = 0;  // the pass and shader descriptors
+			MaterialPort::MaterialSnapshot material;
+			MaterialPort::TextureOwners materialOwners;
+			RE::NiTransform world, previousWorld;
+			BindlessShading shading{};
+			float radius = 0.0f;           // the world bound's
+			bool hairNormalFlow = false;   // Hair Specular's flow map
+			bool waterReflection = false;  // the diffuse is the water reflection target
+			ID3D11ShaderResourceView* heightMap = nullptr;  // the local map's: the graphics state's default height map
+			// Only read where the scene is written: the local map's land has the sun alone, whose light row is empty.
+			Lights lights;
+			DrawState state;  // the caller's
+		};
+		/** @brief Reads a_geometry's Lighting facts but the state. False, with why, when it has no pass or its material has no port. A capture point. */
+		bool LightingFactsOf(const Inputs& a_in, const RE::BSGeometry& a_geometry, LightingFacts& a_out, std::string& a_why);
+
+		/** @brief The states of a land draw of the local map, which tests no stencil (its render leaves stencil mode 0). A capture point. */
+		DrawState LandStateOf(const RE::BSGeometry& a_geometry);
+
+		/** @brief What a local map water draw reads of its geometry. Whoever keeps it holds the view. */
+		struct WaterFacts
+		{
+			Water::Port::ObjectInputs object;
+			std::array<std::byte, Water::Port::kMaterialBytes> material{};
+			ID3D11ShaderResourceView* normals = nullptr;  // the first normal map, or the white texture
+		};
+		/** @brief Reads a_geometry's water facts. False, with why, when it is no water shape. A capture point. */
+		bool WaterFactsOf(const RE::BSGeometry& a_geometry, WaterFacts& a_out, std::string& a_why);
+
 		/** @brief A local map water draw: the latch rows, descriptors, states and the normal map LOD reads. */
 		struct WaterResult
 		{
@@ -459,10 +534,10 @@ namespace DCLF::Features::MenuViews::Scenes
 		/** @brief The engine's water shader object (GetRenderPasses' pass shader). Null before the engine makes it. */
 		RE::BSShader* WaterShader();
 		/**
-		 * @brief The water pass a_geometry makes in the local map (BSWaterShaderProperty::GetRenderPasses' local map branch, AE 0x1414c02e0),
+		 * @brief The water pass a_facts make in the local map (BSWaterShaderProperty::GetRenderPasses' local map branch, AE 0x1414c02e0),
 		 * with BSWaterShader's Setup functions through the water port. False, with why, when it cannot.
 		 */
-		bool ComputeWater(const Water::Port::FrameInputs& a_frame, const RE::BSGeometry& a_geometry, WaterResult& a_out, std::string& a_why);
+		bool ComputeWater(const Water::Port::FrameInputs& a_frame, const WaterFacts& a_facts, WaterResult& a_out, std::string& a_why);
 
 		/** @brief One pass of a menu scene in draw order: a geometry's own pass, or the membrane pass its Lighting property adds. */
 		struct ScenePass
@@ -491,22 +566,55 @@ namespace DCLF::Features::MenuViews::Scenes
 			float frame[kFrameRows][4]{};  // FrameBuffer (b12) as SetCameraData writes it for the camera
 		};
 
+		/** @brief A Utility draw as BSUtilityShader's Setup functions would bind it: its rows, technique, states, t0. */
+		struct UtilityResult
+		{
+			UtilitySceneConstants constants{};
+			std::uint32_t technique = 0, vertex = 0;
+			DrawState state;
+			bool textured = false;                        // a draw that samples its diffuse, t0
+			ID3D11ShaderResourceView* texture = nullptr;  // t0's view. Whoever keeps the result holds it
+			std::uint32_t address = 0, filter = 0;
+		};
+		/**
+		 * @brief The Utility pass a_geometry registers into a_view's accumulator (GetRenderPasses in the depth or shadow map render mode),
+		 * with its constants (BSUtilityShader::SetupTechnique AE 0x1414fa160, SetupMaterial 0x1414faa60, SetupGeometry 0x1414fae40). It
+		 * reads the geometry, and of a_view neither the viewport nor the FrameBuffer rows. False with an empty a_why when the geometry
+		 * has no pass there; false with a_why when CS cannot compute it. A capture point.
+		 */
+		bool ComputeUtility(const UtilityView& a_view, const RE::BSGeometry& a_geometry, UtilityResult& a_out, std::string& a_why);
+
 		/**
 		 * @brief Appends a_geometry's Utility draw in a_view to a_run (none when it has no pass there). Null when added or when it has none,
 		 * else why not; LeftOut tells the reasons that leave a draw out of this render only.
 		 */
 		const char* AddUtility(const UtilityView& a_view, const RE::BSGeometry& a_geometry, Run& a_run, std::string& a_detail);
+		/** @brief AddUtility from a copy: a_result, which ComputeUtility gave for a view of the same camera, and its shape. Reads no geometry. */
+		const char* AddUtility(const UtilityView& a_view, const UtilityResult& a_result, const ShapeFacts& a_shape, Run& a_run, std::string& a_detail);
+		/** @brief Appends a land draw of the local map from its copied facts. a_frame is the run's FrameBuffer rows' offset, ~0u for none yet. */
+		const char* AddLand(const Inputs& a_in, const LightingFacts& a_facts, const ShapeFacts& a_shape, Run& a_run, std::uint32_t& a_frame, std::string& a_detail);
+		/** @brief Appends a water draw of the local map (ComputeWater) from its copied facts, with the local map camera's FrameBuffer rows. */
+		const char* AddWater(const Water::Port::FrameInputs& a_frame, const WaterFacts& a_facts, const ShapeFacts& a_shape, const UtilityView& a_view, Run& a_run,
+			std::string& a_detail);
 		/** @brief Whether a draw's refusal only leaves it out of this render: a program still building, no buffers yet, a streaming texture. */
 		bool LeftOut(const char* a_why);
+		/**
+		 * @brief Whether a refused draw can be made later without anything else asking for it: its texture streams in, or its shader or
+		 * program is being built. A shader that failed to compile is not waited for. a_detail is the refusal's.
+		 */
+		bool Waits(const char* a_why, const std::string& a_detail);
 		/**
 		 * @brief A draw's refusal: one that only leaves it out of this render (LeftOut) is logged when a_leftOut counts its
 		 * first, any other is a warning once per reason. a_scene names the scene for the log, a_batch the draw's batch.
 		 */
 		void Refuse(const char* a_scene, std::string_view a_batch, const RE::BSGeometry& a_geometry, const char* a_why, const std::string& a_detail,
 			std::uint64_t& a_leftOut);
+		/** @brief Refuse, for a draw known by its geometry's name only. */
+		void Refuse(const char* a_scene, std::string_view a_batch, const char* a_name, const char* a_why, const std::string& a_detail, std::uint64_t& a_leftOut);
 
 		/** @brief FrameBuffer rows for a camera: SetCameraData's camera rows, no previous camera, the frame's ratios. */
 		void UtilityFrameRows(const RE::NiCamera& a_camera, float (*a_out)[4]);
+		void UtilityFrameRows(const ShadowCameras::Camera& a_matrices, float (*a_out)[4]);
 
 		/**
 		 * @brief A loading model's shadow lights, depth pass and shadow masks for a native render of scheme 4 with its depth pass, in
@@ -521,9 +629,27 @@ namespace DCLF::Features::MenuViews::Scenes
 		/**
 		 * @brief LocalMapRenderer::Render (AE 16335) by CS: the land and objects, their water and the fog of war computed from the
 		 * scene (CollectLocalMap, LocalMapVisible) into kLOCAL_MAP_SWAP, then ISLocalMap staged into kLOCAL_MAP. No engine render function
-		 * runs. Fatal when a draw CS cannot compute is met.
+		 * runs. It has two halves (MenuScenesLocalMapRender.cpp): the first copies all it reads of the engine, the second draws the copy.
+		 * This runs both at once, for the map menu, whose render the UI stage calls where the scene can be read. Render owner.
 		 */
 		void RenderLocalMap(const void* a_renderer);
+		/**
+		 * @brief Native mode, LocalMapRenderer::Render for another plugin: the first half now, on the game thread. The copy goes to the
+		 * render thread in the next frame ticket (TicketPart::LocalMap) and is drawn once, at the start of a UI stage. Of several asked
+		 * for before that, the newest is drawn.
+		 */
+		void RequestLocalMap(const void* a_renderer);
+		/** @brief At install: the ticket part of RequestLocalMap and its draw at the UI stage's start. */
+		void RegisterLocalMapRequests();
+
+		/** @brief The plugins' maps since start, and what their halves cost. */
+		struct LocalMapCosts
+		{
+			std::uint64_t asked = 0, drawn = 0;
+			std::uint64_t gameUs = 0, renderUs = 0;  // sums over the drawn ones
+		};
+		/** @brief Any thread. */
+		LocalMapCosts PluginLocalMapCosts();
 		/** @brief Render thread, at setup: queues the programs the local map's draws take, so its first render draws them all. */
 		void QueueLocalMapPrograms();
 

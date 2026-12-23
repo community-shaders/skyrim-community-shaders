@@ -16,8 +16,10 @@
 #include "Utils/ShaderDescriptor.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace DCLF::Features::MenuViews::Scenes::Native
@@ -228,7 +230,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		return LocalMapPass::None;
 	}
 
-	void SetLocalMapTreeDetail()
+	LocalMapTreeDetail::LocalMapTreeDetail()
 	{
 		// FUN_140438580(BSTreeManager, 1) (AE 0x140438580): each loaded tree's switch node (+0x180) shows its child 1, or its last.
 		auto* manager = RE::BSTreeManager::GetSingleton();
@@ -242,9 +244,15 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if (!size)
 				continue;
 			const auto index = (std::min)(1, static_cast<int>(size) - 1);
-			if (index > -2 && index < static_cast<int>(At<std::uint16_t>(node, 0x122)))
-				At<std::int32_t>(node, 0x12C) = index;
+			if (auto& shown = At<std::int32_t>(node, 0x12C); index > -2 && index < static_cast<int>(At<std::uint16_t>(node, 0x122)) && shown != index)
+				changed.emplace_back(&shown, std::exchange(shown, index));
 		}
+	}
+
+	LocalMapTreeDetail::~LocalMapTreeDetail()
+	{
+		for (const auto& [shown, index] : changed)
+			*shown = index;
 	}
 
 	Inputs SampleLocalMapInputs(const RE::NiCamera& a_camera)
@@ -307,9 +315,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		return Global<RE::BSShader*>(kWaterShader);
 	}
 
-	bool ComputeWater(const Water::Port::FrameInputs& a_frame, const RE::BSGeometry& a_geometry, WaterResult& a_out, std::string& a_why)
+	bool WaterFactsOf(const RE::BSGeometry& a_geometry, WaterFacts& a_out, std::string& a_why)
 	{
-		namespace Port = Water::Port;
 		a_out = {};
 		const auto* property = netimmerse_cast<const RE::BSWaterShaderProperty*>(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
 		const auto* material = property ? static_cast<const RE::BSWaterShaderMaterial*>(property->material) : nullptr;
@@ -317,12 +324,26 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			a_why = "not a water TriShape with a water material";
 			return false;
 		}
+		a_out.object = Water::Port::CaptureObject(*property, a_geometry);
+		const auto bytes = Water::Port::BytesOf(*material);
+		std::ranges::copy(bytes, a_out.material.begin());
+		// The texture LOD's pixel stage reads: t4, the first normal map (or the white texture).
+		const void* normals = nullptr;
+		std::memcpy(&normals, bytes.data() + kNormal1, sizeof(normals));
+		a_out.normals = MaterialPort::ViewOf(normals ? normals : Global<const void*>(kWhiteTexture));
+		return true;
+	}
+
+	bool ComputeWater(const Water::Port::FrameInputs& a_frame, const WaterFacts& a_facts, WaterResult& a_out, std::string& a_why)
+	{
+		namespace Port = Water::Port;
+		a_out = {};
 		auto* shader = WaterShader();
 		if (!shader) {
 			a_why = "no water shader";
 			return false;
 		}
-		const auto object = Port::CaptureObject(*property, a_geometry);
+		const auto& object = a_facts.object;
 		// The local map's pass: LOD with normal texture coordinates, +1 with vertex colours. Observed: the engine's local map passes carry
 		// no Reflections or Cubemap bit, whatever the property's flags 0x40 and 0x4000.
 		const std::uint32_t descriptor = 0x4802u + (((object.vertexDescLow >> 0x16) & 0x3Cu) ? 1u : 0u);
@@ -340,8 +361,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		Port::ConstantTables tables;
 		std::memcpy(tables.vs.data(), vs->constantTable.data(), tables.vs.size());
 		std::memcpy(tables.ps.data(), ps->constantTable.data(), tables.ps.size());
-		const auto bytes = Port::BytesOf(*material);
-		const auto rows = Port::Assemble(Port::EvaluateTechnique(descriptor, a_frame), Port::EvaluateMaterial(bytes, a_frame), Port::EvaluateObject(object, descriptor, a_frame),
+		const auto rows = Port::Assemble(Port::EvaluateTechnique(descriptor, a_frame), Port::EvaluateMaterial(a_facts.material, a_frame), Port::EvaluateObject(object, descriptor, a_frame),
 			Port::EvaluateGeometry(object, descriptor, a_frame), Port::PassLights{}, tables);
 		auto& c = a_out.constants;
 		PutRows(rows.vsTechnique, c.vsTechnique);
@@ -369,11 +389,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		a_out.state.cull = 0;
 		a_out.state.stencil = 30;
 		a_out.state.stencilRef = 1;
-		// The texture LOD's pixel stage reads: t4, the first normal map (or the white texture). The local map's descriptor carries no
-		// Reflections bit, so t3 stays null.
-		const void* normals = nullptr;
-		std::memcpy(&normals, bytes.data() + kNormal1, sizeof(normals));
-		a_out.normals = { MaterialPort::ViewOf(normals ? normals : Global<const void*>(kWhiteTexture)), 3, 3 };
+		// The local map's descriptor carries no Reflections bit, so t3 stays null.
+		a_out.normals = { a_facts.normals, 3, 3 };
 		return true;
 	}
 }

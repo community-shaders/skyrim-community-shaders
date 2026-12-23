@@ -434,7 +434,7 @@ namespace RenderGraph::Engine::ImageSpace
 		bool shapeMade = false;
 		// The compute SAO has run, so its textures stay for the session (ImageSpaceShape::saoCs).
 		bool saoCsRan = false;
-		std::array<PostClient, 10> post{};
+		std::array<PostClient, 11> post{};
 		std::vector<std::shared_ptr<const void>> postKeep;
 		std::uint64_t taken = 0, batches = 0, lost = 0;
 	};
@@ -589,9 +589,11 @@ namespace RenderGraph::Engine::ImageSpace
 		Frozen,
 		FaceTint,     // pre-depth stage in a world frame, UI stage at a loading screen
 		BookPages,    // the book menu's page copies, before the pages' displays
+		LocalMap,     // the local map's effect, after its draws and before the displays
 		Count
 	};
 	inline constexpr std::array<const char*, static_cast<std::size_t>(PostPart::Count)> kPostIds{ "cs.engine.imagespace.post.composites", "cs.engine.imagespace.post.hdr",
 		"cs.engine.imagespace.post.final", "cs.engine.imagespace.world.scopes", "cs.engine.imagespace.world.water", "cs.engine.imagespace.start",
-		"cs.engine.imagespace.menu", "cs.engine.imagespace.frozen", "cs.engine.imagespace.facetint", "cs.engine.imagespace.book" };
+		"cs.engine.imagespace.menu", "cs.engine.imagespace.frozen", "cs.engine.imagespace.facetint", "cs.engine.imagespace.book",
+		"cs.engine.imagespace.localmap" };
 }

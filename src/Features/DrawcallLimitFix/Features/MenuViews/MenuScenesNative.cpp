@@ -78,37 +78,17 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 {
 	namespace
 	{
-		/** @brief A draw's lights as GetRenderPasses gives a menu pass: the scene node's sun, its shadow lights, then its point lights. */
-		struct Lights
-		{
-			std::array<RE::BSLight*, 16> lights{};
-			std::uint32_t count = 0;
-			std::uint32_t shadow = 0;
-		};
-
-		/** @brief A Lighting draw's constants, its descriptors and material record. */
+		/** @brief A Lighting draw's constants and material record. */
 		struct LightingResult
 		{
 			LightingSceneConstants constants{};
-			std::uint32_t pass = 0, vertex = 0, pixel = 0, rawPixel = 0;
 			MaterialRecord record{};
-			Lights lights;
 		};
 
 		/** @brief CS's permutation block for a draw: the extra shader descriptor and Linear Lighting's two words, as CS's hooks set them. */
 		struct Permutation
 		{
 			std::uint32_t extra = 0, baseTextureIsWorking = 0, renderToUI = 0;
-		};
-
-		/** @brief A Utility draw as BSUtilityShader's Setup functions would bind it: its rows, technique, states, t0. */
-		struct UtilityResult
-		{
-			UtilitySceneConstants constants{};
-			std::uint32_t technique = 0, vertex = 0;
-			DrawState state;
-			const RE::NiSourceTexture* texture = nullptr;  // t0, the diffuse an alpha-tested draw samples
-			std::uint32_t address = 0, filter = 0;
 		};
 
 		/** @brief The engine's Lighting shader object. Null before the engine makes it. */
@@ -382,55 +362,75 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		FrameTailRows(a_out);
 	}
 
-	namespace
+	bool LightingFactsOf(const Inputs& a_in, const RE::BSGeometry& a_geometry, LightingFacts& a_out, std::string& a_why)
 	{
-		/** @brief The Lighting draw of a_geometry as SetupTechnique, SetupMaterial and SetupGeometry would bind it. False, with why, when it cannot. */
-		bool ComputeLighting(const Inputs& a_in, const RE::BSGeometry& a_geometry, LightingResult& a_out, std::string& a_why)
+		a_out = {};
+		const auto* property = netimmerse_cast<const RE::BSLightingShaderProperty*>(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
+		if (!property || !property->material) {
+			a_why = "not a Lighting property with a material";
+			return false;
+		}
+
+		// The pass descriptor: derived from the scene graph, with the shadow lights' bits GetRenderPasses adds from the pass's lights.
+		SelectLights(a_in, a_geometry, a_out.lights);
 		{
-			a_out = {};
-			const auto* property = netimmerse_cast<const RE::BSLightingShaderProperty*>(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
-			if (!property || !property->material) {
-				a_why = "not a Lighting property with a material";
+			SceneCapture::LiveLeaf leaf(a_geometry);
+			LightingDescriptors derived{};
+			const auto reason = leaf.view.property ? DeriveLightingDescriptors(*leaf.view.property, leaf.view, nullptr, derived) : Ineligible::NotLightingShader;
+			if (derived.derivedPass == kNotDerived) {
+				a_why = std::format("no pass descriptor ({})", kIneligibleNames[static_cast<std::size_t>(reason)]);
 				return false;
 			}
-
-			// The pass descriptor: derived from the scene graph, with the shadow lights' bits GetRenderPasses adds from the pass's lights.
-			SelectLights(a_in, a_geometry, a_out.lights);
-			{
-				SceneCapture::LiveLeaf leaf(a_geometry);
-				LightingDescriptors derived{};
-				const auto reason = leaf.view.property ? DeriveLightingDescriptors(*leaf.view.property, leaf.view, nullptr, derived) : Ineligible::NotLightingShader;
-				if (derived.derivedPass == kNotDerived) {
-					a_why = std::format("no pass descriptor ({})", kIneligibleNames[static_cast<std::size_t>(reason)]);
-					return false;
-				}
-				a_out.pass = derived.derivedPass;
-				a_out.rawPixel = derived.rawPixel;
-				// Without shadow maps a shadow light is a plain light of the pass (GetRenderPasses reads the colour accumulator's +0x178). The raw
-				// pixel descriptor takes the same bits: DefShadow reaches the shader through CS's permutation block.
-				if (a_out.lights.shadow && a_in.shadowMaps) {
-					const std::uint32_t bits = (1u << 14) | ((a_out.lights.shadow & 7u) << 6);
-					a_out.pass |= bits;
-					a_out.rawPixel |= bits;
-				}
+			a_out.pass = derived.derivedPass;
+			a_out.rawPixel = derived.rawPixel;
+			// Without shadow maps a shadow light is a plain light of the pass (GetRenderPasses reads the colour accumulator's +0x178). The raw
+			// pixel descriptor takes the same bits: DefShadow reaches the shader through CS's permutation block.
+			if (a_out.lights.shadow && a_in.shadowMaps) {
+				const std::uint32_t bits = (1u << 14) | ((a_out.lights.shadow & 7u) << 6);
+				a_out.pass |= bits;
+				a_out.rawPixel |= bits;
 			}
-			LightingShaderDescriptors(a_out.pass, false, a_out.vertex, a_out.pixel);
-			// The local map's land passes as the engine draws them: True PBR's glint bit from its material (its GetRenderPasses hook,
-			// TruePBR.cpp). The ORG Lighting build compiles glints out, so the bit only names the program. Landscape Seams' bit is a runtime
-			// branch that names no program, and the ORG Lighting build never takes it (LandscapeSeams::IsActive), so it is left off.
-			if (a_in.localMap && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape)) {
-				using LF = SIE::ShaderCache::LightingShaderFlags;
-				const auto seams = static_cast<std::uint32_t>(LF::LandscapeSeams), glint = static_cast<std::uint32_t>(LF::AnisoLighting);
-				const bool glints = (a_out.pass & static_cast<std::uint32_t>(LF::TruePbr)) && static_cast<const BSLightingShaderMaterialPBRLandscape*>(property->material)->HasGlint();
-				for (auto* d : { &a_out.pass, &a_out.pixel, &a_out.rawPixel })
-					*d = (*d & ~(seams | glint)) | (glints ? glint : 0u);
-			}
+		}
+		LightingShaderDescriptors(a_out.pass, false, a_out.vertex, a_out.pixel);
+		// The local map's land passes as the engine draws them: True PBR's glint bit from its material (its GetRenderPasses hook,
+		// TruePBR.cpp). The ORG Lighting build compiles glints out, so the bit only names the program. Landscape Seams' bit is a runtime
+		// branch that names no program, and the ORG Lighting build never takes it (LandscapeSeams::IsActive), so it is left off.
+		if (a_in.localMap && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape)) {
+			using LF = SIE::ShaderCache::LightingShaderFlags;
+			const auto seams = static_cast<std::uint32_t>(LF::LandscapeSeams), glint = static_cast<std::uint32_t>(LF::AnisoLighting);
+			const bool glints = (a_out.pass & static_cast<std::uint32_t>(LF::TruePbr)) && static_cast<const BSLightingShaderMaterialPBRLandscape*>(property->material)->HasGlint();
+			for (auto* d : { &a_out.pass, &a_out.pixel, &a_out.rawPixel })
+				*d = (*d & ~(seams | glint)) | (glints ? glint : 0u);
+		}
+		if (!MaterialPort::Capture(*property->material, a_out.material, &a_out.materialOwners)) {
+			a_why = "the material port does not cover its material";
+			return false;
+		}
+		a_out.world = a_geometry.world;
+		a_out.previousWorld = a_geometry.previousWorld;
+		a_out.radius = a_geometry.worldBound.radius;
+		SampleShading(&a_geometry, *property, a_out.pass, false, a_out.shading, a_in.localMap);
+		a_out.hairNormalFlow = HairSpecular::HasNormalFlow(property);
+		a_out.waterReflection = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->diffuseRenderTargetSourceIndex == RE::RENDER_TARGETS::kWATER_REFLECTIONS;
+		if (a_in.localMap)
+			a_out.heightMap = MaterialPort::ViewOf(RE::BSGraphics::State::GetSingleton()->GetRuntimeData().defaultHeightMap.get());
+		return true;
+	}
 
+	namespace
+	{
+		/**
+		 * @brief The Lighting draw of a_facts as SetupTechnique, SetupMaterial and SetupGeometry would bind it. False, with why, when it
+		 * cannot be made. a_why starts with "no shader" while CS's shader cache has not compiled the shaders.
+		 */
+		bool ComputeLighting(const Inputs& a_in, const LightingFacts& a_facts, LightingResult& a_out, std::string& a_why)
+		{
+			a_out = {};
 			auto* shader = EngineShaders::Lighting();
-			auto* vs = shader ? globals::shaderCache->GetVertexShader(*shader, a_out.vertex) : nullptr;
-			auto* ps = shader ? globals::shaderCache->GetPixelShader(*shader, a_out.pixel) : nullptr;
+			auto* vs = shader ? globals::shaderCache->GetVertexShader(*shader, a_facts.vertex) : nullptr;
+			auto* ps = shader ? globals::shaderCache->GetPixelShader(*shader, a_facts.pixel) : nullptr;
 			if (!vs || !ps) {
-				a_why = std::format("no shader for vs {:#x} ps {:#x}", a_out.vertex, a_out.pixel);
+				a_why = std::format("no shader for vs {:#x} ps {:#x}", a_facts.vertex, a_facts.pixel);
 				return false;
 			}
 			const std::span<const std::uint8_t> vsTable(reinterpret_cast<const std::uint8_t*>(vs->constantTable.data()), vs->constantTable.size());
@@ -441,13 +441,12 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 			// PerTechnique (SetupTechnique).
 			TechniqueConstants technique{};
-			EvaluateTechnique(a_out.pass, a_in.technique, technique);
+			EvaluateTechnique(a_facts.pass, a_in.technique, technique);
 			Pack(technique.vs, vsLayout, vsTable, kVSGroups[kPerTechnique], kVSFirstVariable[kPerTechnique], c.vsTechnique, kLightingVSTechniqueRows);
 			Pack(technique.ps, psLayout, psTable, kPSGroups[kPerTechnique], kPSFirstVariable[kPerTechnique], c.psTechnique, kLightingPSTechniqueRows);
 
 			// PerMaterial (SetupMaterial, with Community Shaders' hooks as the port's contributors, Linear Lighting's SpecularColor among them).
-			MaterialPort::MaterialSnapshot snapshot;
-			if (!MaterialPort::Capture(*property->material, snapshot) || !MaterialPort::Evaluate(snapshot, a_out.pass, a_in.material, a_out.record)) {
+			if (!MaterialPort::Evaluate(a_facts.material, a_facts.pass, a_in.material, a_out.record)) {
 				a_why = "the material port does not cover its material";
 				return false;
 			}
@@ -456,16 +455,15 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 			// PerGeometry (SetupGeometry): the pipeline's frame values from the menu's scene node, then the object's.
 			GeometryConstants geometry{};
-			if (!GeometryPort::PipelineGeometryConstants(a_out.pass, GeometryPort::kMainPassRenderFlags, a_in.pipeline, geometry)) {
+			if (!GeometryPort::PipelineGeometryConstants(a_facts.pass, GeometryPort::kMainPassRenderFlags, a_in.pipeline, geometry)) {
 				a_why = "the menu's scene node has no sun light";
 				return false;
 			}
-			WorldRows(a_geometry.world, a_in.eye, &geometry.vs.floats[vsLayout.offset[kVSWorld]]);
-			WorldRows(a_geometry.previousWorld, a_in.localMap ? RE::NiPoint3{} : a_in.havePrevious ? a_in.previousEye :
+			WorldRows(a_facts.world, a_in.eye, &geometry.vs.floats[vsLayout.offset[kVSWorld]]);
+			WorldRows(a_facts.previousWorld, a_in.localMap ? RE::NiPoint3{} : a_in.havePrevious ? a_in.previousEye :
 																									 a_in.eye,
 				&geometry.vs.floats[vsLayout.offset[kVSPreviousWorld]]);
-			BindlessShading shading{};
-			SampleShading(&a_geometry, *property, a_out.pass, false, shading, a_in.localMap);
+			const auto& shading = a_facts.shading;
 			for (std::uint32_t i = 0; i < 4; ++i)
 				if (shading.written & (1u << i))
 					geometry.ps.floats[psLayout.offset[kPSMaterialData] + i] = shading.shading.materialData[i];
@@ -480,16 +478,16 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			for (std::uint32_t r = 15; r < 29; ++r)
 				for (std::uint32_t i = 0; i < 4; ++i)
 					c.psGeometry[r][i] = 0.0f;
-			PointLightRows(a_in, a_out.lights, a_in.eye, c);
-			if (a_in.shadowMaps && a_out.lights.shadow) {
+			PointLightRows(a_in, a_facts.lights, a_in.eye, c);
+			if (a_in.shadowMaps && a_facts.lights.shadow) {
 				// The point light routine (AE 0x1414df650) zeroes ShadowLightMaskSelect, then gives each shadow light its mask channel.
 				ConstantBlock select;
 				select.Reset();
 				float* channels = &select.floats[psLayout.offset[kPSShadowLightMaskSelect]];
 				for (std::uint32_t i = 0; i < 4; ++i)
 					channels[i] = 0.0f;
-				for (std::uint32_t i = 0; i < a_out.lights.shadow && i < 4; ++i)
-					channels[i] = static_cast<float>(static_cast<const RE::BSShadowLight*>(a_out.lights.lights[1 + i])->GetRuntimeData().maskIndex);
+				for (std::uint32_t i = 0; i < a_facts.lights.shadow && i < 4; ++i)
+					channels[i] = static_cast<float>(static_cast<const RE::BSShadowLight*>(a_facts.lights.lights[1 + i])->GetRuntimeData().maskIndex);
 				float rows[kLightingPSGeometryRows][4]{}, written[kLightingPSGeometryRows][4]{};
 				PackWritten(select, psLayout, psTable, kPSGroups[kPerGeometry], kPSFirstVariable[kPerGeometry], rows, written, kLightingPSGeometryRows);
 				for (std::uint32_t r = 0; r < kLightingPSGeometryRows; ++r)
@@ -500,10 +498,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			// The local map's land draws find the graphics state's default height map in t6 and t14 (observed in every one; the ORG build reads
 			// neither: no parallax layer, no shadows).
 			if (a_in.localMap) {
-				const auto* height = RE::BSGraphics::State::GetSingleton()->GetRuntimeData().defaultHeightMap.get();
 				for (const std::uint32_t slot : { 6u, 14u })
 					if (!((a_out.record.textureWritten >> slot) & 1)) {
-						a_out.record.textures[slot] = MaterialPort::ViewOf(height);
+						a_out.record.textures[slot] = a_facts.heightMap;
 						a_out.record.addressModes[slot] = 3;
 						a_out.record.filterModes[slot] = 3;
 						a_out.record.textureWritten |= 1u << slot;
@@ -512,7 +509,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			// An actor's shape keeps its character light in a menu. Its t11 is the world's adapted luminance, which the lighting does not
 			// sample (only projected UV noise does), so the slot is null, as DCLF's main pass has it.
 			constexpr std::uint32_t kCharacterLightSlot = 11;
-			if (MaterialSources::FrameCharacterLight(a_out.pass))
+			if (MaterialSources::FrameCharacterLight(a_facts.pass))
 				a_out.record.textures[kCharacterLightSlot] = nullptr;
 			// A pass with shadow bits reads the shadow mask in t14 (SetupTechnique): clamped, with the technique's filter.
 			if (technique.shadowMask && technique.shadowMaskTexture) {
@@ -524,31 +521,44 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return true;
 		}
 
-		/** @brief CS's permutation block for a_geometry's draw. */
-		Permutation PermutationOf(const RE::BSGeometry& a_geometry, bool a_effect)
+		/** @brief The extra shader descriptor every menu draw starts from: the frame's bits, without those that are a draw's own. */
+		std::uint32_t FrameExtraDescriptor()
 		{
 			using Extra = State::ExtraShaderDescriptors;
+			return globals::state->permutationData.ExtraShaderDescriptor &
+			       ~(static_cast<std::uint32_t>(Extra::InWorld) | static_cast<std::uint32_t>(Extra::SourceAlphaBlend) | static_cast<std::uint32_t>(Extra::ProjectedTextureIsSRGB) | static_cast<std::uint32_t>(Extra::HairNormalFlow));
+		}
+
+		/** @brief CS's permutation block for a Lighting draw. */
+		Permutation PermutationOf(const LightingFacts& a_facts)
+		{
 			Permutation out;
-			// The per-draw bits are this draw's; the rest is the frame's.
-			out.extra = globals::state->permutationData.ExtraShaderDescriptor &
-			            ~(static_cast<std::uint32_t>(Extra::InWorld) | static_cast<std::uint32_t>(Extra::SourceAlphaBlend) | static_cast<std::uint32_t>(Extra::ProjectedTextureIsSRGB) | static_cast<std::uint32_t>(Extra::HairNormalFlow));
-			if (!a_effect && HairSpecular::HasNormalFlow(a_geometry.GetGeometryRuntimeData().shaderProperty.get()))
-				out.extra |= static_cast<std::uint32_t>(Extra::HairNormalFlow);
+			out.extra = FrameExtraDescriptor();
+			if (a_facts.hairNormalFlow)
+				out.extra |= static_cast<std::uint32_t>(State::ExtraShaderDescriptors::HairNormalFlow);
 			auto& linear = globals::features::linearLighting;
 			if (!linear.loaded || !linear.IsLinearLightingActive())
 				return out;
 			// Linear Lighting's RenderMenuScene sets RenderToUI around UI3DSceneManager::Render, and its SetupGeometry hooks the rest.
 			out.renderToUI = 1;
+			// With RenderToUI set only a water reflection source is in working space.
+			out.baseTextureIsWorking = a_facts.waterReflection;
+			return out;
+		}
+
+		/** @brief CS's permutation block for an Effect draw of a_geometry. */
+		Permutation EffectPermutationOf(const RE::BSGeometry& a_geometry)
+		{
+			Permutation out;
+			out.extra = FrameExtraDescriptor();
+			auto& linear = globals::features::linearLighting;
+			if (!linear.loaded || !linear.IsLinearLightingActive())
+				return out;
+			out.renderToUI = 1;
 			const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
-			if (a_effect) {
-				const auto* alpha = a_geometry.GetGeometryRuntimeData().alphaProperty.get();
-				if (property && alpha && LinearLighting::DecodesSourceAlpha(property->flags.underlying(), alpha->alphaFlags))
-					out.extra |= static_cast<std::uint32_t>(Extra::SourceAlphaBlend);
-			} else if (property && property->material) {
-				// With RenderToUI set only a water reflection source is in working space.
-				const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material);
-				out.baseTextureIsWorking = material->diffuseRenderTargetSourceIndex == RE::RENDER_TARGETS::kWATER_REFLECTIONS;
-			}
+			const auto* alpha = a_geometry.GetGeometryRuntimeData().alphaProperty.get();
+			if (property && alpha && LinearLighting::DecodesSourceAlpha(property->flags.underlying(), alpha->alphaFlags))
+				out.extra |= static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SourceAlphaBlend);
 			return out;
 		}
 
@@ -1199,121 +1209,122 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 	void UtilityFrameRows(const RE::NiCamera& a_camera, float (*a_out)[4])
 	{
-		std::memset(a_out, 0, kFrameBytes);
 		ShadowCameras::Camera matrices;
 		ShadowCameras::CameraMatrices(a_camera, matrices);
-		const RE::NiPoint3 eye{ matrices.eye[0], matrices.eye[1], matrices.eye[2] };
-		Snapshot::FrameCamera::WriteCamera(matrices.view, matrices.proj, matrices.viewProj, eye, { 0.0f, 0.0f }, nullptr, &a_out[0][0]);
+		UtilityFrameRows(matrices, a_out);
+	}
+
+	void UtilityFrameRows(const ShadowCameras::Camera& a_matrices, float (*a_out)[4])
+	{
+		std::memset(a_out, 0, kFrameBytes);
+		const RE::NiPoint3 eye{ a_matrices.eye[0], a_matrices.eye[1], a_matrices.eye[2] };
+		Snapshot::FrameCamera::WriteCamera(a_matrices.view, a_matrices.proj, a_matrices.viewProj, eye, { 0.0f, 0.0f }, nullptr, &a_out[0][0]);
 		FrameTailRows(a_out);
+	}
+
+	bool ComputeUtility(const UtilityView& a_view, const RE::BSGeometry& a_geometry, UtilityResult& a_out, std::string& a_why)
+	{
+		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+		a_out = {};
+		a_why.clear();
+		const auto* property = netimmerse_cast<const RE::BSLightingShaderProperty*>(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
+		if (!property || !property->material)
+			return false;
+		const std::uint64_t flags = property->flags.underlying();
+		const auto* alpha = a_geometry.GetGeometryRuntimeData().alphaProperty.get();
+		const bool testing = alpha && alpha->GetAlphaTesting();
+		const bool blending = alpha && alpha->GetAlphaBlending();
+		// The passes GetRenderPasses registers: the depth pass takes what writes depth and is not blended, a shadow map its casters.
+		std::uint32_t technique = 0;
+		if (a_view.view == View::MenuDepth) {
+			if (!property->flags.any(Flag::kZBufferWrite) || BlendedList(a_geometry) || property->flags.any(Flag::kDecal, Flag::kDynamicDecal))
+				return false;
+			technique = ShadowUtilityTechnique(flags, testing) | ShadowModeBits(0xC);
+		} else if (a_view.view == View::LocalMap) {
+			// GetRenderPasses_LocalMap (vtable 0x2C, AE 0x1414afb00, SE 0x1412c7cd0) in render mode 0x12: none for a skinned or refracting
+			// property, a blended one, or one whose fade times material alpha is below 1 (the constant at SE 0x1415232d8).
+			if ((flags & 0x8002) || blending)
+				return false;
+			auto* fadeNode = SceneRenderer::Engine::Lifetime::FadeNodeOf(a_geometry, property);
+			const float fade = fadeNode ? fadeNode->GetRuntimeData().currentFade : 1.0f;
+			if (fade * static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->materialAlpha < 1.0f)
+				return false;
+			technique = UtilityShaderDecl(flags) | (testing ? 0x80u : 0u) | static_cast<std::uint32_t>(SIE::ShaderCache::UtilityShaderFlags::RenderBaseTexture);
+		} else if (a_view.view == View::LocalMapFog) {
+			// The same function in render mode 0x13 (the fog of war): every property, no alpha test bit.
+			technique = UtilityShaderDecl(flags) | static_cast<std::uint32_t>(SIE::ShaderCache::UtilityShaderFlags::LocalMapFogOfWar);
+		} else {
+			const auto type = static_cast<std::uint8_t>(a_geometry.GetType().underlying());
+			if (ShadowCasterReject(flags, type, blending, property->alpha) != ShadowReject::None)
+				return false;
+			technique = ShadowUtilityTechnique(flags, testing) | ShadowModeBits(a_view.renderMode);
+		}
+		a_out.technique = technique;
+		a_out.vertex = ShadowMask::Native::VertexDescriptorOf(technique);
+		auto& c = a_out.constants;
+		const std::uint32_t t = a_out.vertex;
+		// SetupTechnique: a paraboloid's ParabolaParam (VS c1).
+		if ((t & 0x20004000u) == 0x4000u && (t & 0x10000u)) {
+			c.vsTechnique[1][0] = a_view.parabola[0];
+			c.vsTechnique[1][1] = a_view.parabola[1];
+		}
+		// SetupMaterial: a textured technique's TexcoordOffset, and t0 the diffuse with the material's clamp mode.
+		const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material);
+		if ((t & 0x2u) && (t & 0x2040280u)) {
+			const std::uint32_t buffer = a_view.textureTransformBuffer & 1;
+			c.vsMaterial[0][0] = material->texCoordOffset[buffer].x;
+			c.vsMaterial[0][1] = material->texCoordOffset[buffer].y;
+			c.vsMaterial[0][2] = material->texCoordScale[buffer].x;
+			c.vsMaterial[0][3] = material->texCoordScale[buffer].y;
+			if (t & 0x2040080u) {
+				if (property->material->GetType() != RE::BSShaderMaterial::Type::kLighting) {
+					a_why = "a textured Utility pass of a material that is not a Lighting material";
+					return false;
+				}
+				a_out.textured = material->diffuseTexture != nullptr;
+				a_out.texture = MaterialPort::ViewOf(material->diffuseTexture.get());
+				a_out.address = static_cast<std::uint32_t>(material->textureClampMode);
+				a_out.filter = 3;
+			}
+		}
+		// SetupGeometry: World (VS c1-c4) less the eye, unskinned only; a skinned draw's palettes place it.
+		if (!(t & 0x4u)) {
+			float rows[12];
+			WorldRows(a_geometry.world, a_view.eye, rows);
+			for (std::uint32_t r = 0; r < 3; ++r)
+				for (std::uint32_t i = 0; i < 4; ++i)
+					c.vsGeometry[1 + r][i] = rows[r * 4 + i];
+			const float lastRow[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+			for (std::uint32_t i = 0; i < 4; ++i)
+				c.vsGeometry[4][i] = lastRow[i];
+		}
+		if (t & 0x200u) {
+			a_why = std::format("a Utility technique with an eye position row ({:#x})", t);
+			return false;
+		}
+		// AlphaTestRef.x (PS c2), which only the depth pass's pixel shader declares: 0x3F7EFEFF while the alpha property blends, else the
+		// threshold over 255 plus the exe's bias.
+		// The fog of war's pixel shader has no PerGeometry: the engine writes no row there.
+		if ((a_view.view == View::MenuDepth || a_view.view == View::LocalMap) && alpha && (blending || (t & 0x80u) || (t & 0x14000u) == 0x10000u))
+			c.psGeometry[2][0] = blending ? std::bit_cast<float>(0x3F7EFEFFu) : BiasedAlphaRefOf(*alpha);
+		a_out.state = UtilityStateOf(a_geometry, *property);
+		// The local map's states (LocalMapRenderer::Render): the base textures write colour (mode 1); the fog of war writes alpha only
+		// (mode 8) with no depth test and no culling.
+		if (a_view.view == View::LocalMap || a_view.view == View::LocalMapFog)
+			a_out.state.stencil = 0;
+		if (a_view.view == View::LocalMap)
+			a_out.state.write = 1;
+		else if (a_view.view == View::LocalMapFog) {
+			a_out.state.write = 8;
+			a_out.state.depth = 0;
+			a_out.state.cull = 0;
+		}
+		c.alphaTestRef = a_out.state.alphaRef;
+		return true;
 	}
 
 	namespace
 	{
-		/**
-		 * @brief The Utility pass a_geometry registers into a_view's accumulator (GetRenderPasses in the depth or shadow map render mode),
-		 * with its constants (BSUtilityShader::SetupTechnique AE 0x1414fa160, SetupMaterial 0x1414faa60, SetupGeometry 0x1414fae40). False
-		 * with an empty a_why when the geometry has no pass there; false with a_why when CS cannot compute it.
-		 */
-		bool ComputeUtility(const UtilityView& a_view, const RE::BSGeometry& a_geometry, UtilityResult& a_out, std::string& a_why)
-		{
-			using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
-			a_out = {};
-			a_why.clear();
-			const auto* property = netimmerse_cast<const RE::BSLightingShaderProperty*>(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
-			if (!property || !property->material)
-				return false;
-			const std::uint64_t flags = property->flags.underlying();
-			const auto* alpha = a_geometry.GetGeometryRuntimeData().alphaProperty.get();
-			const bool testing = alpha && alpha->GetAlphaTesting();
-			const bool blending = alpha && alpha->GetAlphaBlending();
-			// The passes GetRenderPasses registers: the depth pass takes what writes depth and is not blended, a shadow map its casters.
-			std::uint32_t technique = 0;
-			if (a_view.view == View::MenuDepth) {
-				if (!property->flags.any(Flag::kZBufferWrite) || BlendedList(a_geometry) || property->flags.any(Flag::kDecal, Flag::kDynamicDecal))
-					return false;
-				technique = ShadowUtilityTechnique(flags, testing) | ShadowModeBits(0xC);
-			} else if (a_view.view == View::LocalMap) {
-				// GetRenderPasses_LocalMap (vtable 0x2C, AE 0x1414afb00, SE 0x1412c7cd0) in render mode 0x12: none for a skinned or refracting
-				// property, a blended one, or one whose fade times material alpha is below 1 (the constant at SE 0x1415232d8).
-				if ((flags & 0x8002) || blending)
-					return false;
-				auto* fadeNode = SceneRenderer::Engine::Lifetime::FadeNodeOf(a_geometry, property);
-				const float fade = fadeNode ? fadeNode->GetRuntimeData().currentFade : 1.0f;
-				if (fade * static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->materialAlpha < 1.0f)
-					return false;
-				technique = UtilityShaderDecl(flags) | (testing ? 0x80u : 0u) | static_cast<std::uint32_t>(SIE::ShaderCache::UtilityShaderFlags::RenderBaseTexture);
-			} else if (a_view.view == View::LocalMapFog) {
-				// The same function in render mode 0x13 (the fog of war): every property, no alpha test bit.
-				technique = UtilityShaderDecl(flags) | static_cast<std::uint32_t>(SIE::ShaderCache::UtilityShaderFlags::LocalMapFogOfWar);
-			} else {
-				const auto type = static_cast<std::uint8_t>(a_geometry.GetType().underlying());
-				if (ShadowCasterReject(flags, type, blending, property->alpha) != ShadowReject::None)
-					return false;
-				technique = ShadowUtilityTechnique(flags, testing) | ShadowModeBits(a_view.renderMode);
-			}
-			a_out.technique = technique;
-			a_out.vertex = ShadowMask::Native::VertexDescriptorOf(technique);
-			auto& c = a_out.constants;
-			const std::uint32_t t = a_out.vertex;
-			// SetupTechnique: a paraboloid's ParabolaParam (VS c1).
-			if ((t & 0x20004000u) == 0x4000u && (t & 0x10000u)) {
-				c.vsTechnique[1][0] = a_view.parabola[0];
-				c.vsTechnique[1][1] = a_view.parabola[1];
-			}
-			// SetupMaterial: a textured technique's TexcoordOffset, and t0 the diffuse with the material's clamp mode.
-			const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material);
-			if ((t & 0x2u) && (t & 0x2040280u)) {
-				const std::uint32_t buffer = a_view.textureTransformBuffer & 1;
-				c.vsMaterial[0][0] = material->texCoordOffset[buffer].x;
-				c.vsMaterial[0][1] = material->texCoordOffset[buffer].y;
-				c.vsMaterial[0][2] = material->texCoordScale[buffer].x;
-				c.vsMaterial[0][3] = material->texCoordScale[buffer].y;
-				if (t & 0x2040080u) {
-					if (property->material->GetType() != RE::BSShaderMaterial::Type::kLighting) {
-						a_why = "a textured Utility pass of a material that is not a Lighting material";
-						return false;
-					}
-					a_out.texture = material->diffuseTexture.get();
-					a_out.address = static_cast<std::uint32_t>(material->textureClampMode);
-					a_out.filter = 3;
-				}
-			}
-			// SetupGeometry: World (VS c1-c4) less the eye, unskinned only; a skinned draw's palettes place it.
-			if (!(t & 0x4u)) {
-				float rows[12];
-				WorldRows(a_geometry.world, a_view.eye, rows);
-				for (std::uint32_t r = 0; r < 3; ++r)
-					for (std::uint32_t i = 0; i < 4; ++i)
-						c.vsGeometry[1 + r][i] = rows[r * 4 + i];
-				const float lastRow[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
-				for (std::uint32_t i = 0; i < 4; ++i)
-					c.vsGeometry[4][i] = lastRow[i];
-			}
-			if (t & 0x200u) {
-				a_why = std::format("a Utility technique with an eye position row ({:#x})", t);
-				return false;
-			}
-			// AlphaTestRef.x (PS c2), which only the depth pass's pixel shader declares: 0x3F7EFEFF while the alpha property blends, else the
-			// threshold over 255 plus the exe's bias.
-			// The fog of war's pixel shader has no PerGeometry: the engine writes no row there.
-			if ((a_view.view == View::MenuDepth || a_view.view == View::LocalMap) && alpha && (blending || (t & 0x80u) || (t & 0x14000u) == 0x10000u))
-				c.psGeometry[2][0] = blending ? std::bit_cast<float>(0x3F7EFEFFu) : BiasedAlphaRefOf(*alpha);
-			a_out.state = UtilityStateOf(a_geometry, *property);
-			// The local map's states (LocalMapRenderer::Render): the base textures write colour (mode 1); the fog of war writes alpha only
-			// (mode 8) with no depth test and no culling.
-			if (a_view.view == View::LocalMap || a_view.view == View::LocalMapFog)
-				a_out.state.stencil = 0;
-			if (a_view.view == View::LocalMap)
-				a_out.state.write = 1;
-			else if (a_view.view == View::LocalMapFog) {
-				a_out.state.write = 8;
-				a_out.state.depth = 0;
-				a_out.state.cull = 0;
-			}
-			c.alphaTestRef = a_out.state.alphaRef;
-			return true;
-		}
-
 		namespace Pipeline = ::RenderGraph::Engine::Pipeline;
 
 		using ::RenderGraph::Engine::Tripwire::Unwrap;
@@ -1422,6 +1433,46 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 	}
 
+	ShapeFacts ShapeFactsOf(const RE::BSGeometry& a_geometry)
+	{
+		ShapeFacts out;
+		out.triShape = a_geometry.GetType().get() == RE::BSGeometry::Type::kTriShape;
+		const auto* shape = out.triShape ? reinterpret_cast<const Family::TriShape*>(a_geometry.GetGeometryRuntimeData().rendererData) : nullptr;
+		if (!shape)
+			return out;
+		out.vertexBuffer.copy_from(shape->vertexBuffer);
+		out.indexBuffer.copy_from(shape->indexBuffer);
+		out.vertexDesc = shape->vertexDesc;
+		out.triangles = static_cast<std::uint32_t>(static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount);
+		return out;
+	}
+
+	namespace
+	{
+		/** @brief Leases a_shape's buffers and gives a draw their refs, layout and range. */
+		const char* LatchShape(const Family::TriShape* a_shape, std::uint32_t a_triangles, std::uint64_t a_vertexDesc, bool a_dynamic, Run& a_run, Draw& a_draw,
+			RenderGraph::BufferRef& a_vertexRef, RenderGraph::BufferRef& a_indexRef, std::uint32_t* a_layout, std::uint32_t& a_stride, std::uint32_t& a_firstIndex,
+			std::string& a_detail)
+		{
+			Family::Geometry geometry;
+			const auto result = Family::LatchGeometry(a_shape, 0, a_triangles, a_vertexDesc, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, a_run.owners, &a_detail);
+			if (result == Family::GeometryResult::Missing)
+				return kNoBuffers;
+			if (result != Family::GeometryResult::Ok)
+				return Family::ReasonOf(result);
+			a_vertexRef = geometry.vertexRef;
+			a_indexRef = geometry.indexRef;
+			if (a_dynamic)
+				geometry.layout = (geometry.layout & ~Draws::kPositionInFirstStream) | Draws::kPositionInSecondStream;
+			a_layout[0] = static_cast<std::uint32_t>(geometry.layout);
+			a_layout[1] = static_cast<std::uint32_t>(geometry.layout >> 32);
+			a_stride = geometry.stride;
+			a_firstIndex = geometry.firstIndex;
+			a_draw.indexCount = geometry.indexCount;
+			return nullptr;
+		}
+	}
+
 	const char* AddGeometry(const RE::BSGeometry& a_geometry, std::uint64_t a_vertexDesc, Run& a_run, Draw& a_draw, RenderGraph::BufferRef& a_vertexRef,
 		RenderGraph::BufferRef& a_indexRef, std::uint32_t* a_layout, std::uint32_t& a_stride, std::uint32_t& a_firstIndex, std::string& a_detail,
 		std::uint32_t a_partition, const MembraneFacts* a_facts)
@@ -1457,22 +1508,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			shape = reinterpret_cast<const Family::TriShape*>(partition.buffData);
 			triangles = partition.triangles;
 		}
-		Family::Geometry geometry;
-		const auto result = Family::LatchGeometry(shape, 0, triangles, a_vertexDesc, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, a_run.owners, &a_detail);
-		if (result == Family::GeometryResult::Missing)
-			return kNoBuffers;
-		if (result != Family::GeometryResult::Ok)
-			return Family::ReasonOf(result);
-		a_vertexRef = geometry.vertexRef;
-		a_indexRef = geometry.indexRef;
-		if (dynamic)
-			geometry.layout = (geometry.layout & ~Draws::kPositionInFirstStream) | Draws::kPositionInSecondStream;
-		a_layout[0] = static_cast<std::uint32_t>(geometry.layout);
-		a_layout[1] = static_cast<std::uint32_t>(geometry.layout >> 32);
-		a_stride = geometry.stride;
-		a_firstIndex = geometry.firstIndex;
-		a_draw.indexCount = geometry.indexCount;
-		return nullptr;
+		return LatchShape(shape, triangles, a_vertexDesc, dynamic, a_run, a_draw, a_vertexRef, a_indexRef, a_layout, a_stride, a_firstIndex, a_detail);
 	}
 
 	namespace
@@ -1511,6 +1547,37 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			}
 			a_run.draws.push_back(std::move(a_draw));
 			a_run.draws.insert(a_run.draws.end(), std::make_move_iterator(draws.begin()), std::make_move_iterator(draws.end()));
+			return nullptr;
+		}
+
+		/** @brief What a draw takes its buffers from: a geometry read now, or a copied shape. */
+		struct DrawnShape
+		{
+			const RE::BSGeometry* live = nullptr;
+			const ShapeFacts* copied = nullptr;
+		};
+
+		/** @brief a_shape's buffers for a_draw, whose constants a_constants take their refs. */
+		template <class Constants>
+		const char* AddShape(const DrawnShape& a_shape, std::uint64_t a_vertexDesc, Run& a_run, Draw& a_draw, Constants& a_constants, std::string& a_detail)
+		{
+			auto& c = a_constants;
+			if (a_shape.live)
+				return AddGeometry(*a_shape.live, a_vertexDesc, a_run, a_draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail);
+			const auto& copied = *a_shape.copied;
+			if (!copied.triShape)
+				return "not a BSTriShape";
+			const Family::TriShape shape{ copied.vertexBuffer.get(), copied.indexBuffer.get(), copied.vertexDesc };
+			return LatchShape(&shape, copied.triangles, a_vertexDesc, false, a_run, a_draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail);
+		}
+
+		/** @brief Pushes a_draw, with the further partitions of a geometry read now (PushDraw). A copied shape has none. */
+		template <class Constants>
+		const char* PushShape(const DrawnShape& a_shape, std::uint64_t a_vertexDesc, Run& a_run, Draw&& a_draw, const Constants& a_constants, std::string& a_detail)
+		{
+			if (a_shape.live)
+				return PushDraw(*a_shape.live, a_vertexDesc, a_run, std::move(a_draw), a_constants, a_detail);
+			a_run.draws.push_back(std::move(a_draw));
 			return nullptr;
 		}
 
@@ -1609,17 +1676,18 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return nullptr;
 		}
 
-		const char* AddLighting(const Inputs& a_in, const RE::BSGeometry& a_geometry, const std::array<std::int32_t, kMaxColours>& a_targets, Run& a_run,
+		/** @brief The Lighting draw a_facts make, with a_shape's buffers. */
+		const char* DrawLighting(const Inputs& a_in, const LightingFacts& a_facts, const DrawnShape& a_shape, const std::array<std::int32_t, kMaxColours>& a_targets, Run& a_run,
 			std::uint32_t& a_frame, std::string& a_detail)
 		{
 			LightingResult r;
 			// A shader CS's cache has not compiled yet (the first frames of a cold cache) leaves the draw out like a building program.
-			if (!ComputeLighting(a_in, a_geometry, r, a_detail))
+			if (!ComputeLighting(a_in, a_facts, r, a_detail))
 				return a_detail.starts_with("no shader") ? kBuilding : "its Lighting constants could not be computed";
 			Draw draw{};
 			draw.shader = Shader::Lighting;
 			constexpr auto kVertexInputs = static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::VC) | static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::Skinned);
-			draw.key.descriptor = (r.pixel & ~kVertexInputs) | (r.vertex & kVertexInputs);
+			draw.key.descriptor = (a_facts.pixel & ~kVertexInputs) | (a_facts.vertex & kVertexInputs);
 			draw.key.defineStage = Family::DefineStage::Pixel;
 			// ISHDR passes a main or loading menu's model through untonemapped under Linear Lighting, so the menu models keep its pipeline:
 			// the vanilla build's output would show untonemapped.
@@ -1627,36 +1695,26 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				draw.key.variant = kLightingLinearVariant;
 			if (const char* why = MapColours(a_run.view, a_targets, kMaxColours, draw))
 				return why;
-			const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
-			auto state = StateOf(a_geometry, *property, false, a_targets[0]);
-			// A blended decal (hint 3) draws in the membrane group's state (FUN_1414b3d50): depth tested, not written, bias mode 10, one
-			// more with the closest point sort. Checked against the engine's draws of a loading model's face paint, brows and hairline.
-			if (a_run.view == View::MenuColour && DecalGroup(a_geometry) == 3) {
-				state.depth = 1;
-				state.depthBias = a_in.closestPoint ? 11u : 10u;
-			}
-			// The local map's draws test no stencil (its render leaves stencil mode 0).
-			if (a_run.view == View::LocalMap)
-				state.stencil = 0;
+			const auto& state = a_facts.state;
 			if (const char* why = DescribeStates(draw, state))
 				return why;
 			if (draw.intoHdrUi && !state.blend)
 				draw.key.variant = kLightingOpaqueVariant;
 			auto* shader = EngineShaders::Lighting();
-			auto* vs = globals::shaderCache->GetVertexShader(*shader, r.vertex);
+			auto* vs = globals::shaderCache->GetVertexShader(*shader, a_facts.vertex);
 			LightingSceneConstants c = r.constants;
 			c.alphaTestRef = state.alphaRef;
 			// CS's permutation block (Hooks.cpp's shader setup): the raw descriptors, the lookup's runtime bits off the pixel one.
-			c.descriptors[0] = r.vertex;
-			c.descriptors[1] = r.rawPixel & ~r.pixel;
-			const auto permutation = PermutationOf(a_geometry, false);
+			c.descriptors[0] = a_facts.vertex;
+			c.descriptors[1] = a_facts.rawPixel & ~a_facts.pixel;
+			const auto permutation = PermutationOf(a_facts);
 			c.descriptors[2] = permutation.extra;
 			c.descriptors[3] = globals::state->permutationData.ExtraFeatureDescriptor;
-			c.effectRadius = a_geometry.worldBound.radius;
+			c.effectRadius = a_facts.radius;
 			c.baseTextureIsWorking = permutation.baseTextureIsWorking;
 			// Linear Lighting's RenderToUI is set around menu scene renders only, not the local map's.
 			c.renderToUI = a_run.view == View::LocalMap ? 0u : permutation.renderToUI;
-			if (const char* why = AddGeometry(a_geometry, vs->vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail))
+			if (const char* why = AddShape(a_shape, vs->vertexDesc, a_run, draw, c, a_detail))
 				return why;
 			auto null = GpuTextures::Get().NullOf(Kind::Texture2D);
 			if (null.index == GpuTextures::kInvalid)
@@ -1674,14 +1732,35 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			draw.program = SceneDraws::LightingProgram(draw.key, *shader, &building);
 			if (!draw.program)
 				return building ? kBuilding : "its ORG program cannot be built";
-			if (r.vertex & static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::Skinned))
-				if (const char* why = AddBones(a_geometry, a_run, draw, a_detail))
+			if (a_facts.vertex & static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::Skinned)) {
+				if (!a_shape.live)
+					return "a skinned draw of a copied shape";
+				if (const char* why = AddBones(*a_shape.live, a_run, draw, a_detail))
 					return why;
+			}
 			draw.frameOffset = FrameOffset(a_in, a_run, a_frame);
 			PlacePositions(draw, a_run, c);
 			draw.latchOffset = a_run.Append(std::as_bytes(std::span<const LightingSceneConstants, 1>(&c, 1)));
 			draw.viewport = MenuViewport(a_targets[0], state);
-			return PushDraw(a_geometry, vs->vertexDesc, a_run, std::move(draw), c, a_detail);
+			return PushShape(a_shape, vs->vertexDesc, a_run, std::move(draw), c, a_detail);
+		}
+
+		/** @brief A menu model's Lighting draw, read from its geometry now. */
+		const char* AddLighting(const Inputs& a_in, const RE::BSGeometry& a_geometry, const std::array<std::int32_t, kMaxColours>& a_targets, Run& a_run,
+			std::uint32_t& a_frame, std::string& a_detail)
+		{
+			LightingFacts facts;
+			if (!LightingFactsOf(a_in, a_geometry, facts, a_detail))
+				return "its Lighting constants could not be computed";
+			auto& state = facts.state;
+			state = StateOf(a_geometry, *a_geometry.GetGeometryRuntimeData().shaderProperty.get(), false, a_targets[0]);
+			// A blended decal (hint 3) draws in the membrane group's state (FUN_1414b3d50): depth tested, not written, bias mode 10, one
+			// more with the closest point sort. Checked against the engine's draws of a loading model's face paint, brows and hairline.
+			if (DecalGroup(a_geometry) == 3) {
+				state.depth = 1;
+				state.depthBias = a_in.closestPoint ? 11u : 10u;
+			}
+			return DrawLighting(a_in, facts, { .live = &a_geometry }, a_targets, a_run, a_frame, a_detail);
 		}
 
 		/**
@@ -1750,7 +1829,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			c.alphaTestRef = a_state.alphaRef;
 			c.descriptors[0] = a_result.vertex;
 			c.descriptors[1] = a_result.rawPixel & ~a_result.pixel;
-			const auto permutation = a_facts ? PermutationOf(*a_facts) : PermutationOf(a_geometry, true);
+			const auto permutation = a_facts ? PermutationOf(*a_facts) : EffectPermutationOf(a_geometry);
 			c.descriptors[2] = permutation.extra;
 			c.descriptors[3] = globals::state->permutationData.ExtraFeatureDescriptor;
 			c.effectRadius = a_facts ? a_facts->radius : a_geometry.worldBound.radius;
@@ -1915,69 +1994,99 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 	}
 
+	namespace
+	{
+		/** @brief The Utility draw a_result makes in a_view, with a_shape's buffers. */
+		const char* DrawUtility(const UtilityView& a_view, const UtilityResult& a_result, const DrawnShape& a_shape, Run& a_run, std::string& a_detail)
+		{
+			const auto& r = a_result;
+			auto* shader = RE::BSUtilityShader::GetSingleton();
+			if (!shader)
+				return "no Utility shader";
+			auto* vs = globals::shaderCache->GetVertexShader(*shader, r.vertex);
+			// A vertex shader CS's cache has not compiled yet (a cold cache compiles on demand) leaves the draw out like a building program.
+			if (!vs) {
+				a_detail = std::format("no shader for vs {:#x}", r.vertex);
+				return kBuilding;
+			}
+			Draw draw{};
+			draw.shader = Shader::Utility;
+			draw.key.descriptor = r.vertex;
+			draw.key.defineStage = Family::DefineStage::Vertex;
+			// The local map's Utility draws write kLOCAL_MAP_SWAP; the depth pass and the shadow maps write depth only.
+			if (a_view.view == View::LocalMap || a_view.view == View::LocalMapFog) {
+				if (const char* why = MapColours(a_view.view, { kLocalMapSwapTarget, -1, -1 }, 1, draw))
+					return why;
+			} else
+				draw.key.depthFormat = SceneDraws::DepthFormat(a_view.view);
+			if (!draw.key.depthFormat)
+				return "no depth import";
+			draw.depthSlice = a_view.slice;
+			if (const char* why = DescribeStates(draw, r.state))
+				return why;
+			UtilitySceneConstants c = r.constants;
+			if (const char* why = AddShape(a_shape, vs->vertexDesc, a_run, draw, c, a_detail))
+				return why;
+			// UTILITY_ORG_SCENE reads t0 and t7; every other slot, and t0 without a texture, gets the null view and the first sampler.
+			for (std::uint32_t slot = 0; slot < kUtilitySlots; ++slot) {
+				if (slot == 0 && r.textured) {
+					if (const char* why = AddTexture(r.texture, r.address, r.filter, slot, a_run, c.textures[slot], c.samplers[slot], a_detail))
+						return why;
+					continue;
+				}
+				if (Family::SlotTexture(nullptr, UtilitySlotKind(slot), GpuTextures::Tag(GpuTextures::Source::FrameSlot, slot), c.textures[slot], a_run.owners) !=
+					Family::SlotResult::Ok)
+					return "no null view";
+				c.samplers[slot] = Family::SlotSampler(0, 0, a_run.owners);
+				if (c.samplers[slot] == GpuTextures::kInvalid)
+					return "its sampler modes have no graph sampler";
+			}
+			bool building = false;
+			draw.program = SceneDraws::UtilityProgram(draw.key, *shader, &building);
+			if (!draw.program)
+				return building ? kBuilding : "its ORG program cannot be built";
+			if (r.vertex & 0x4u) {
+				if (!a_shape.live)
+					return "a skinned draw of a copied shape";
+				if (const char* why = AddBones(*a_shape.live, a_run, draw, a_detail))
+					return why;
+			}
+			// Draws of one camera share its rows: the previous draw's are taken when they are the same.
+			const auto frame = std::as_bytes(std::span<const float[4]>(a_view.frame, kFrameRows));
+			const auto* previous = a_run.draws.empty() ? nullptr : &a_run.draws.back();
+			const bool same = previous && previous->frameOffset + frame.size() <= a_run.latch.size() &&
+			                  std::memcmp(a_run.latch.data() + previous->frameOffset, frame.data(), frame.size()) == 0;
+			draw.frameOffset = same ? previous->frameOffset : a_run.Append(frame);
+			draw.latchOffset = a_run.Append(std::as_bytes(std::span<const UtilitySceneConstants, 1>(&c, 1)));
+			draw.viewport = a_view.viewport;
+			draw.viewport.depthRange[1] -= Family::DepthBiasViewportOffset(r.state.depthBias);
+			return PushShape(a_shape, vs->vertexDesc, a_run, std::move(draw), c, a_detail);
+		}
+	}
+
 	const char* AddUtility(const UtilityView& a_view, const RE::BSGeometry& a_geometry, Run& a_run, std::string& a_detail)
 	{
-		UtilityResult r;
-		if (!ComputeUtility(a_view, a_geometry, r, a_detail))
+		UtilityResult result;
+		if (!ComputeUtility(a_view, a_geometry, result, a_detail))
 			return a_detail.empty() ? nullptr : "its Utility constants could not be computed";
-		auto* shader = RE::BSUtilityShader::GetSingleton();
-		if (!shader)
-			return "no Utility shader";
-		auto* vs = globals::shaderCache->GetVertexShader(*shader, r.vertex);
-		// A vertex shader CS's cache has not compiled yet (a cold cache compiles on demand) leaves the draw out like a building program.
-		if (!vs) {
-			a_detail = std::format("no shader for vs {:#x}", r.vertex);
-			return kBuilding;
-		}
-		Draw draw{};
-		draw.shader = Shader::Utility;
-		draw.key.descriptor = r.vertex;
-		draw.key.defineStage = Family::DefineStage::Vertex;
-		// The local map's Utility draws write kLOCAL_MAP_SWAP; the depth pass and the shadow maps write depth only.
-		if (a_view.view == View::LocalMap || a_view.view == View::LocalMapFog) {
-			if (const char* why = MapColours(a_view.view, { kLocalMapSwapTarget, -1, -1 }, 1, draw))
-				return why;
-		} else
-			draw.key.depthFormat = SceneDraws::DepthFormat(a_view.view);
-		if (!draw.key.depthFormat)
-			return "no depth import";
-		draw.depthSlice = a_view.slice;
-		if (const char* why = DescribeStates(draw, r.state))
-			return why;
-		UtilitySceneConstants c = r.constants;
-		if (const char* why = AddGeometry(a_geometry, vs->vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail))
-			return why;
-		// UTILITY_ORG_SCENE reads t0 and t7; every other slot, and t0 without a texture, gets the null view and the first sampler.
-		for (std::uint32_t slot = 0; slot < kUtilitySlots; ++slot) {
-			if (slot == 0 && r.texture) {
-				if (const char* why = AddTexture(MaterialPort::ViewOf(r.texture), r.address, r.filter, slot, a_run, c.textures[slot], c.samplers[slot], a_detail))
-					return why;
-				continue;
-			}
-			if (Family::SlotTexture(nullptr, UtilitySlotKind(slot), GpuTextures::Tag(GpuTextures::Source::FrameSlot, slot), c.textures[slot], a_run.owners) !=
-				Family::SlotResult::Ok)
-				return "no null view";
-			c.samplers[slot] = Family::SlotSampler(0, 0, a_run.owners);
-			if (c.samplers[slot] == GpuTextures::kInvalid)
-				return "its sampler modes have no graph sampler";
-		}
-		bool building = false;
-		draw.program = SceneDraws::UtilityProgram(draw.key, *shader, &building);
-		if (!draw.program)
-			return building ? kBuilding : "its ORG program cannot be built";
-		if (r.vertex & 0x4u)
-			if (const char* why = AddBones(a_geometry, a_run, draw, a_detail))
-				return why;
-		// Draws of one camera share its rows: the previous draw's are taken when they are the same.
-		const auto frame = std::as_bytes(std::span<const float[4]>(a_view.frame, kFrameRows));
-		const auto* previous = a_run.draws.empty() ? nullptr : &a_run.draws.back();
-		const bool same = previous && previous->frameOffset + frame.size() <= a_run.latch.size() &&
-		                  std::memcmp(a_run.latch.data() + previous->frameOffset, frame.data(), frame.size()) == 0;
-		draw.frameOffset = same ? previous->frameOffset : a_run.Append(frame);
-		draw.latchOffset = a_run.Append(std::as_bytes(std::span<const UtilitySceneConstants, 1>(&c, 1)));
-		draw.viewport = a_view.viewport;
-		draw.viewport.depthRange[1] -= Family::DepthBiasViewportOffset(r.state.depthBias);
-		return PushDraw(a_geometry, vs->vertexDesc, a_run, std::move(draw), c, a_detail);
+		return DrawUtility(a_view, result, { .live = &a_geometry }, a_run, a_detail);
+	}
+
+	const char* AddUtility(const UtilityView& a_view, const UtilityResult& a_result, const ShapeFacts& a_shape, Run& a_run, std::string& a_detail)
+	{
+		return DrawUtility(a_view, a_result, { .copied = &a_shape }, a_run, a_detail);
+	}
+
+	DrawState LandStateOf(const RE::BSGeometry& a_geometry)
+	{
+		auto state = StateOf(a_geometry, *a_geometry.GetGeometryRuntimeData().shaderProperty.get(), false, kLocalMapSwapTarget);
+		state.stencil = 0;
+		return state;
+	}
+
+	const char* AddLand(const Inputs& a_in, const LightingFacts& a_facts, const ShapeFacts& a_shape, Run& a_run, std::uint32_t& a_frame, std::string& a_detail)
+	{
+		return DrawLighting(a_in, a_facts, { .copied = &a_shape }, { kLocalMapSwapTarget, -1, -1 }, a_run, a_frame, a_detail);
 	}
 
 	Family::Viewport MenuViewport(std::int32_t a_target, const DrawState& a_state)
@@ -1990,20 +2099,32 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		return a_why == kBuilding || a_why == kNoBuffers || a_why == kStreaming || a_why == kNoPositions || a_why == kNotDrawn;
 	}
 
+	bool Waits(const char* a_why, const std::string& a_detail)
+	{
+		if (a_why == kStreaming)
+			return true;
+		// The shader cache's refusals say which shader is missing. It has none for a failed compile either.
+		return a_why == kBuilding && (!a_detail.starts_with("no ") || globals::shaderCache->IsCompiling());
+	}
+
 	void Refuse(const char* a_scene, std::string_view a_batch, const RE::BSGeometry& a_geometry, const char* a_why, const std::string& a_detail,
 		std::uint64_t& a_leftOut)
 	{
-		const char* name = a_geometry.name.c_str() ? a_geometry.name.c_str() : "?";
+		Refuse(a_scene, a_batch, a_geometry.name.c_str() ? a_geometry.name.c_str() : "?", a_why, a_detail, a_leftOut);
+	}
+
+	void Refuse(const char* a_scene, std::string_view a_batch, const char* a_name, const char* a_why, const std::string& a_detail, std::uint64_t& a_leftOut)
+	{
 		if (LeftOut(a_why)) {
 			if (a_leftOut++ == 0)
-				logger::info("[DCLF] {}: {} draw {} is left out of this render: {} ({})", a_scene, a_batch, name, a_why, a_detail);
+				logger::info("[DCLF] {}: {} draw {} is left out of this render: {} ({})", a_scene, a_batch, a_name, a_why, a_detail);
 			return;
 		}
 		// A plugin can put anything in a menu's scene, so a draw CS cannot compute is no reason to stop the game.
 		// Once per object and reason, so one bad object does not hide the next.
 		static Util::ReasonLog s_refused("[DCLF] An object in a menu is not drawn", spdlog::level::warn);
-		s_refused.Report(std::format("'{}' ({}, {}): {}", name, a_scene, a_batch, a_why), a_detail);
-		NoteDropped("menu scenes", a_why, std::format("{}' in '{}", name, a_scene));
+		s_refused.Report(std::format("'{}' ({}, {}): {}", a_name, a_scene, a_batch, a_why), a_detail);
+		NoteDropped("menu scenes", a_why, std::format("{}' in '{}", a_name, a_scene));
 	}
 
 	void SceneGeometry(RE::NiAVObject* a_root, const RE::NiCamera& a_camera, bool a_closestPoint, std::vector<ScenePass>& a_out)
@@ -2073,75 +2194,41 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		return accumulator && reinterpret_cast<const std::uint8_t*>(accumulator)[0x51] != 0;
 	}
 
-	namespace
+	const char* AddWater(const Water::Port::FrameInputs& a_frame, const WaterFacts& a_facts, const ShapeFacts& a_shape, const UtilityView& a_view, Run& a_run, std::string& a_detail)
 	{
-		/** @brief A local map water draw (ComputeWater) into kLOCAL_MAP_SWAP, with the local map camera's FrameBuffer rows. */
-		const char* AddWater(const Water::Port::FrameInputs& a_frame, const RE::BSGeometry& a_geometry, const UtilityView& a_view, Run& a_run, std::string& a_detail)
-		{
-			WaterResult r;
-			if (!ComputeWater(a_frame, a_geometry, r, a_detail))
-				return a_detail.starts_with("no water shader for") ? kBuilding : "its water constants could not be computed";
-			Draw draw{};
-			draw.shader = Shader::Water;
-			// The vertex stage reads Wading, which State strips from the pixel descriptor, so the key is the vertex descriptor (the water
-			// family's rule).
-			draw.key.descriptor = r.vertex;
-			draw.key.defineStage = Family::DefineStage::Vertex;
-			if (const char* why = MapColours(a_run.view, { kLocalMapSwapTarget, -1, -1 }, 1, draw))
+		WaterResult r;
+		if (!ComputeWater(a_frame, a_facts, r, a_detail))
+			return a_detail.starts_with("no water shader for") ? kBuilding : "its water constants could not be computed";
+		Draw draw{};
+		draw.shader = Shader::Water;
+		// The vertex stage reads Wading, which State strips from the pixel descriptor, so the key is the vertex descriptor (the water
+		// family's rule).
+		draw.key.descriptor = r.vertex;
+		draw.key.defineStage = Family::DefineStage::Vertex;
+		if (const char* why = MapColours(a_run.view, { kLocalMapSwapTarget, -1, -1 }, 1, draw))
+			return why;
+		if (const char* why = DescribeStates(draw, r.state))
+			return why;
+		auto& c = r.constants;
+		if (const char* why = AddShape(DrawnShape{ .copied = &a_shape }, r.vertexDesc, a_run, draw, c, a_detail))
+			return why;
+		// LOD's pixel stage reads t4 (and t3 with Reflections, which the local map's passes never carry); every other slot is null.
+		for (std::uint32_t t = 0; t < Water::kMaterialSlots; ++t) {
+			const auto slot = t == 4 ? r.normals : WaterResult::Slot{};
+			if (const char* why = AddTexture(slot.view, slot.address, slot.filter, t, a_run, c.textures[t], c.samplers[t], a_detail, Water::MaterialKind(t)))
 				return why;
-			if (const char* why = DescribeStates(draw, r.state))
-				return why;
-			auto& c = r.constants;
-			if (const char* why = AddGeometry(a_geometry, r.vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail))
-				return why;
-			// LOD's pixel stage reads t4 (and t3 with Reflections, which the local map's passes never carry); every other slot is null.
-			for (std::uint32_t t = 0; t < Water::kMaterialSlots; ++t) {
-				const auto slot = t == 4 ? r.normals : WaterResult::Slot{};
-				if (const char* why = AddTexture(slot.view, slot.address, slot.filter, t, a_run, c.textures[t], c.samplers[t], a_detail, Water::MaterialKind(t)))
-					return why;
-			}
-			bool building = false;
-			draw.program = SceneDraws::WaterProgram(draw.key, *r.shader, &building);
-			if (!draw.program)
-				return building ? kBuilding : "its ORG program cannot be built";
-			const auto frame = std::as_bytes(std::span<const float[4]>(a_view.frame, kFrameRows));
-			draw.frameOffset = a_run.Append(frame);
-			draw.latchOffset = a_run.Append(std::as_bytes(std::span<const Water::DrawConstants, 1>(&c, 1)));
-			draw.stencilRef = r.state.stencilRef;
-			draw.viewport = MenuViewport(kLocalMapSwapTarget, r.state);
-			a_run.draws.push_back(std::move(draw));
-			return nullptr;
 		}
-
-		/** @brief The local map's Utility view: its render mode, the camera's eye and rows, kLOCAL_MAP_SWAP's viewport. */
-		UtilityView LocalMapUtilityView(View a_view, const RE::NiCamera& a_camera, const Inputs& a_in)
-		{
-			UtilityView view;
-			view.view = a_view;
-			view.renderMode = a_view == View::LocalMapFog ? 0x13u : 0x12u;
-			view.eye = a_camera.world.translate;
-			view.textureTransformBuffer = a_in.material.vanilla.textureTransformBuffer;
-			view.viewport = MenuViewport(kLocalMapSwapTarget, DrawState{});
-			UtilityFrameRows(a_camera, view.frame);
-			return view;
-		}
-
-		struct LocalMapState
-		{
-			std::uint64_t renders = 0, leftOut = 0;
-		};
-
-		LocalMapState& GetLocalMap()
-		{
-			static LocalMapState state;
-			return state;
-		}
-
-		/** @brief A local map draw's refusal (Refuse). */
-		void Refused(const char* a_batch, const RE::BSGeometry& a_geometry, const char* a_why, const std::string& a_detail)
-		{
-			Refuse("local map", a_batch, a_geometry, a_why, a_detail, GetLocalMap().leftOut);
-		}
+		bool building = false;
+		draw.program = SceneDraws::WaterProgram(draw.key, *r.shader, &building);
+		if (!draw.program)
+			return building ? kBuilding : "its ORG program cannot be built";
+		const auto frame = std::as_bytes(std::span<const float[4]>(a_view.frame, kFrameRows));
+		draw.frameOffset = a_run.Append(frame);
+		draw.latchOffset = a_run.Append(std::as_bytes(std::span<const Water::DrawConstants, 1>(&c, 1)));
+		draw.stencilRef = r.state.stencilRef;
+		draw.viewport = MenuViewport(kLocalMapSwapTarget, r.state);
+		a_run.draws.push_back(std::move(draw));
+		return nullptr;
 	}
 
 	namespace
@@ -2219,97 +2306,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		for (const std::uint32_t descriptor : { 0x4802u, 0x4803u })
 			queue(View::LocalMap, Shader::Water, descriptor, Family::DefineStage::Vertex, 0, DrawState{ .write = 1, .depth = 1, .cull = 0, .stencil = 30, .stencilRef = 1 });
 		logger::info("[DCLF] local map: {} programs queued at setup", queued);
-	}
-
-	void RenderLocalMap(const void* a_renderer)
-	{
-		auto& state = GetLocalMap();
-		// Also asked for when the map opens (Scaleform's PreDisplay hook); here for a plugin that renders the map by itself.
-		using Memory = ::RenderGraph::Frame::MemoryDemand::Use;
-		::RenderGraph::Frame::MemoryDemand::Want(Memory::LocalMap);
-		if (!::RenderGraph::Frame::MemoryDemand::Held(Memory::LocalMap) || !SceneDraws::CanTake(View::LocalMap))
-			return;
-		const auto scene = CollectLocalMap(a_renderer);
-		if (!scene.camera)
-			return;
-		const auto& camera = *scene.camera;
-		SetLocalMapTreeDetail();
-		const auto in = SampleLocalMapInputs(camera);
-		const auto water = SampleLocalMapWater(in, scene.water);
-		const auto mapView = LocalMapUtilityView(View::LocalMap, camera, in);
-
-		// The frame's family resources start before the draws lease theirs. The render clears kMAIN's depth and stencil and kLOCAL_MAP_SWAP to
-		// (0, 0, 0, 1): only the fog of war writes alpha.
-		Family::BeginBatch();
-		if (!::RenderGraph::Engine::Skeleton::ClearDepth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL))
-			::RenderGraph::Fatal("local map", "kMAIN's depth clear was not taken");
-		constexpr float kClear[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
-		if (!::RenderGraph::Engine::Skeleton::ClearColour(RE::RENDER_TARGET::kLOCAL_MAP_SWAP, kClear))
-			::RenderGraph::Fatal("local map", "kLOCAL_MAP_SWAP's clear was not taken");
-
-		// The land and objects batch, then its water (the post-resolve group after them, FinishAccumulatingPostResolveDepth).
-		thread_local std::vector<RE::BSGeometry*> visible;
-		LocalMapVisible(scene.roots, camera, visible);
-		auto run = std::make_shared<Run>();
-		run->view = View::LocalMap;
-		std::uint32_t frame = ~0u;
-		std::vector<const RE::BSGeometry*> waters;
-		constexpr std::array<std::int32_t, kMaxColours> kTargets{ kLocalMapSwapTarget, -1, -1 };
-		for (auto* geometry : visible) {
-			std::string detail;
-			const char* why = nullptr;
-			switch (LocalMapPassOf(*geometry, View::LocalMap, scene.water)) {
-			case LocalMapPass::Utility:
-				why = AddUtility(mapView, *geometry, *run, detail);
-				break;
-			case LocalMapPass::Land:
-				why = AddLighting(in, *geometry, kTargets, *run, frame, detail);
-				break;
-			case LocalMapPass::Water:
-				waters.push_back(geometry);
-				break;
-			case LocalMapPass::Tree:
-				why = "tree LOD (BSDistantTreeShader), which the local map's port does not draw";
-				break;
-			default:
-				break;
-			}
-			if (why)
-				Refused("land and objects", *geometry, why, detail);
-		}
-		for (const auto* geometry : waters) {
-			std::string detail;
-			if (const char* why = AddWater(water, *geometry, mapView, *run, detail))
-				Refused("water", *geometry, why, detail);
-		}
-		const auto mapDraws = run->draws.size();
-		SceneDraws::Hand(std::move(run));
-
-		// The fog of war batch: its root's Utility passes in render mode 0x13, alpha only.
-		std::size_t fogDraws = 0;
-		if (scene.fogOfWar && scene.fogRoot) {
-			const auto fogView = LocalMapUtilityView(View::LocalMapFog, camera, in);
-			const LocalMapRoot fogRoot{ scene.fogRoot, false };
-			LocalMapVisible(std::span(&fogRoot, 1), camera, visible);
-			auto fog = std::make_shared<Run>();
-			fog->view = View::LocalMapFog;
-			for (auto* geometry : visible) {
-				if (LocalMapPassOf(*geometry, View::LocalMapFog, scene.water) != LocalMapPass::Utility)
-					continue;
-				std::string detail;
-				if (const char* why = AddUtility(fogView, *geometry, *fog, detail))
-					Refused("fog of war", *geometry, why, detail);
-			}
-			fogDraws = fog->draws.size();
-			SceneDraws::Hand(std::move(fog));
-		}
-
-		// ISLocalMap from kLOCAL_MAP_SWAP into kLOCAL_MAP, its row 1 / the local map's size.
-		static const REL::Relocation<const std::uint32_t*> width{ RELOCATION_ID(524976, 411457) }, height{ RELOCATION_ID(524977, 411458) };
-		if (!::RenderGraph::Engine::ImageSpace::LocalMapEffect(1.0f / static_cast<float>(*width.get()), 1.0f / static_cast<float>(*height.get())))
-			::RenderGraph::Fatal("local map", "ISLocalMap could not be staged");
-		if (state.renders++ == 0)
-			logger::info("[DCLF] local map: the first native render: {} visible, {} land and object draws, {} fog of war draws", visible.size(), mapDraws, fogDraws);
 	}
 
 	DWORD Render(RE::UI3DSceneManager* a_manager, std::int32_t a_scheme, RE::NiCamera* a_camera, bool a_keepDepth)
