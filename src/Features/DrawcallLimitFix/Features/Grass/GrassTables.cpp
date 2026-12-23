@@ -611,7 +611,17 @@ namespace DCLF::Features::Grass
 				a_tables.ready.store(true, std::memory_order_release);
 		}
 
+		// Whether every table's current version holds the rows sent so far. A version made since then holds undefined memory.
+		bool HoldsSentRows(const Draws::NamedVersions& a_sealed, const GrassTables& a_tables)
+		{
+			const auto& filled = a_tables.filled;
+			return filled[0].Holds(a_sealed.Of(*a_tables.instances)) && filled[1].Holds(a_sealed.Of(*a_tables.owners)) &&
+			       filled[2].Holds(a_sealed.Of(*a_tables.shapes)) && filled[3].Holds(a_sealed.Of(*a_tables.buckets)) &&
+			       filled[4].Holds(a_sealed.Of(*a_tables.meshes));
+		}
+
 		// When the mirror outgrows the tables, it keeps its changes and the commit draws the last sent state until growth is adopted.
+		// A table that was replaced and is outgrown again before a commit fit has no sent state, so that commit draws nothing.
 		void UploadGrass(const Draws::NamedVersions& a_sealed, Mirror& a_mirror, GrassTables& a_tables, Draws::LatchedUploads& a_uploads,
 			std::vector<std::shared_ptr<const void>>& a_owners, bool a_owned, std::uint32_t a_frame)
 		{
@@ -631,7 +641,7 @@ namespace DCLF::Features::Grass
 			} else
 				++a_tables.outgrown;
 			++a_tables.uploads;
-			WriteDrawRow(a_sealed, a_mirror, a_tables, a_uploads, a_owned, a_frame);
+			WriteDrawRow(a_sealed, a_mirror, a_tables, a_uploads, a_owned && HoldsSentRows(a_sealed, a_tables), a_frame);
 		}
 
 		void Commit(const Api::CommitContext& a_commit)
