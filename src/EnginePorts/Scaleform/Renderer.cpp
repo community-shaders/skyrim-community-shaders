@@ -1171,6 +1171,9 @@ namespace RenderGraph::Engine::Scaleform
 			bool temporal = false;
 		};
 
+		/** @brief SetOffscreenDraw's, from install on. */
+		void (*g_offscreenDraw)(bool) = nullptr;
+
 		/**
 		 * @brief Whether the render owner's DrawInterface for a_snapshot records only and the UI point replays after it: a game update's
 		 * unpaused world frame without the map or a menu's 3D scene, by the snapshot and by the UI at DrawInterface's start, and no
@@ -1258,6 +1261,8 @@ namespace RenderGraph::Engine::Scaleform
 				}
 				{
 					const UiModeScope mode(UiMode::PerDisplay);
+					if (g_offscreenDraw)
+						g_offscreenDraw(MapPreDisplay::due || (a_snapshot && a_snapshot->menus.map));
 					BookPreDisplay::RunDue(repeat != nullptr);
 					MapPreDisplay::RunDue(repeat != nullptr);
 					func(a_manager);
@@ -1567,6 +1572,9 @@ namespace RenderGraph::Engine::Scaleform
 				rss.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
 			}
 		}
+		// The map menu's frames are never recorded alone (RecordOnlyFrame).
+		if (g_offscreenDraw)
+			g_offscreenDraw(false);
 		const auto stream = a_snapshot.ui ? a_snapshot.ui->Get() : nullptr;
 		if (!stream)
 			return;
@@ -1575,6 +1583,16 @@ namespace RenderGraph::Engine::Scaleform
 		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Render, std::exchange(replay.stream, nullptr));
 		replay.target = a_target;
 		RunReplay(stream);
+	}
+
+	bool InMapPreDisplay()
+	{
+		return MapPreDisplay::running;
+	}
+
+	void SetOffscreenDraw(void (*a_draw)(bool a_mapMenu))
+	{
+		g_offscreenDraw = a_draw;
 	}
 
 	bool OwnsUiPoint()
