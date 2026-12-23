@@ -10,6 +10,7 @@
 
 #	include <OpenRenderGraph/Host/GraphHostClass.h>
 
+#	include <algorithm>
 #	include <array>
 #	include <atomic>
 #	include <cmath>
@@ -21,6 +22,7 @@
 #	include <mutex>
 #	include <set>
 #	include <string>
+#	include <string_view>
 #	include <vector>
 
 /*
@@ -54,6 +56,74 @@ namespace GpuCounters::detail
 		constexpr std::uint32_t kMaxQueries = 16384;
 		constexpr const char* kRunsMetric = "RunsMeasured";
 		constexpr std::uint32_t kNotMeasured = std::numeric_limits<std::uint32_t>::max();
+
+		/** @brief A counter the capture measures: its name in Intel's Windows driver, and its names in Mesa's Linux driver, which differ by GPU. */
+		struct CounterNames
+		{
+			std::string_view name, mesa, mesaOther = {};
+		};
+
+		// Time and clocks; whether the vector engines work, stall or lack threads; the threads each stage started (with the
+		// pixel counts, the average SIMD width); the instruction mix; what depth tests and blending did; the samplers and
+		// the memory behind them. The set differs between GPU generations: a counter this one lacks is reported, not measured.
+		// Mesa's names are in its src/intel/perf/oa-*.xml.
+		constexpr CounterNames kCounters[]{
+			{ "GpuTime", "GPU Time Elapsed" },
+			{ "GpuCoreClocks", "GPU Core Clocks" },
+			{ "AvgGpuCoreFrequencyMHz", "AVG GPU Core Frequency" },
+			{ "XveActive", "XVE Active" },
+			{ "XveStall", "XVE Stall" },
+			{ "XveThreadOccupancy", "XVE Thread Occupancy" },
+			{ "XveAvgIpcRate", "XVE AVG IPC Rate" },
+			{ "VsThreads", "VS Threads Dispatched" },
+			{ "PsThreads", "FS Threads Dispatched", "PS Threads Dispatched" },
+			{ "CsThreads", "CS Threads Dispatched" },
+			{ "PsFpuActive", "FS FPU Pipe Active" },
+			{ "PsEmActive", "FS EM Pipe Active" },
+			{ "PsSendActive", "FS Send Pipe Active" },
+			{ "VsFpuActive", "VS FPU Pipe Active" },
+			{ "VsSendActive", "VS Send Pipe Active" },
+			{ "RasterizedPixels", "Rasterized Pixels" },
+			{ "HiDepthTestFails", "Early Hi-Depth Test Fails" },
+			{ "EarlyDepthTestFails", "Early Depth Test Fails" },
+			{ "SamplesKilledInPs", "Samples Killed in FS" },
+			{ "PixelsFailingPostPsTests", "Pixels Failing Tests" },
+			{ "SamplesWritten", "Samples Written" },
+			{ "SamplesBlended", "Samples Blended" },
+			{ "SamplerTexels", "Sampler Texels" },
+			{ "SamplerTexelMisses", "Sampler Texels Misses" },
+			{ "ShaderMemoryAccesses", "Shader Memory Accesses" },
+			{ "GtiReadThroughput", "GTI Read Throughput" },
+			{ "GtiWriteThroughput", "GTI Write Throughput" },
+			{ "SamplersBusy", "Samplers Busy" },
+			{ "SamplerBottleneck", "Samplers Bottleneck" },
+			{ "NonSamplerShader00AccessStalledOnL3", "Slice0 Xe Core0 Non-sampler Shader Access Stalled On L3" },
+			{ "XVE_INST_EXECUTED_ALU0_ALL", "XVE INST EXECUTED ALU0 ALL" },
+			{ "XVE_INST_EXECUTED_ALU1_ALL", "XVE INST EXECUTED ALU1 ALL" },
+			{ "XVE_INST_EXECUTED_SEND_ALL", "XVE INST EXECUTED SEND ALL" },
+			{ "XVE_INST_EXECUTED_CONTROL_ALL", "XVE INST EXECUTED CONTROL ALL" },
+			{ "XVE_ACTIVE_PS", "XVE Active FS" },
+			{ "XVE_ACTIVE_VS", "XVE Active VS" },
+			{ "LOAD_STORE_CACHE_BYTE_READ", "LOAD STORE CACHE BYTE READ" },
+			{ "LOAD_STORE_CACHE_BYTE_WRITE", "LOAD STORE CACHE BYTE WRITE" },
+			{ "SAMPLER_L3_READ", "SAMPLER L3 READ" },
+			{ "GPU_MEMORY_BYTE_READ", "GPU MEMORY BYTE READ" },
+			{ "GPU_MEMORY_BYTE_WRITE", "GPU MEMORY BYTE WRITE" },
+			{ "ICACHE_L3_READ_L3BANK0", "ICACHE L3 READ L3BANK0" },
+			{ "L3_STALL_L3BANK0", "L3 BANK STALL L3BANK0", "L3 Stall L3bank0" },
+			{ "L3_SUPERQ_FULL_L3BANK0", "L3 SUPERQ FULL L3BANK0" },
+			{ "THREAD_DISPATCH_STALL_XECORE0", "THREAD DISPATCH STALL XECORE0" },
+			{ "LOAD_STORE_CACHE_ACCESS_XECORE0", "LOAD STORE CACHE ACCESS XECORE0" },
+			{ "LOAD_STORE_CACHE_HIT_XECORE0", "LOAD STORE CACHE HIT XECORE0" },
+			{ "SAMPLER_MEMORY_LATENCY_STALL_XECORE0", "SAMPLER MEMORY LATENCY STALL XECORE0" },
+		};
+
+		/** @brief Equal without regard to case, which Mesa's names differ in between GPU generations. */
+		constexpr bool SameName(std::string_view a_left, std::string_view a_right)
+		{
+			constexpr auto lower = [](char a_char) { return a_char >= 'A' && a_char <= 'Z' ? static_cast<char>(a_char + ('a' - 'A')) : a_char; };
+			return std::ranges::equal(a_left, a_right, {}, lower, lower);
+		}
 
 		class IntelVulkanBackend;
 		// The one backend: the graph host keeps callbacks into it until the process ends.
@@ -134,20 +204,9 @@ namespace GpuCounters::detail
 
 			std::vector<MetricRequest> DefaultMetrics() const override
 			{
-				// Time and clocks; whether the vector engines work, stall or lack threads; the threads each stage started (with the
-				// pixel counts, the average SIMD width); the instruction mix; what depth tests and blending did; the samplers and
-				// the memory behind them. The set differs between GPU generations: a counter this one lacks is reported, not measured.
-				constexpr std::array kNames{ kTimeCounter, "GpuCoreClocks", "AvgGpuCoreFrequencyMHz", "XveActive", "XveStall", "XveThreadOccupancy",
-					"XveAvgIpcRate", "VsThreads", "PsThreads", "CsThreads", "PsFpuActive", "PsEmActive", "PsSendActive", "VsFpuActive", "VsSendActive",
-					"RasterizedPixels", "HiDepthTestFails", "EarlyDepthTestFails", "SamplesKilledInPs", "PixelsFailingPostPsTests", "SamplesWritten",
-					"SamplesBlended", "SamplerTexels", "SamplerTexelMisses", "ShaderMemoryAccesses", "GtiReadThroughput", "GtiWriteThroughput", "SamplersBusy",
-					"SamplerBottleneck", "NonSamplerShader00AccessStalledOnL3", "XVE_INST_EXECUTED_ALU0_ALL", "XVE_INST_EXECUTED_ALU1_ALL",
-					"XVE_INST_EXECUTED_SEND_ALL", "XVE_INST_EXECUTED_CONTROL_ALL", "XVE_ACTIVE_PS", "XVE_ACTIVE_VS", "LOAD_STORE_CACHE_BYTE_READ",
-					"LOAD_STORE_CACHE_BYTE_WRITE", "SAMPLER_L3_READ", "GPU_MEMORY_BYTE_READ", "GPU_MEMORY_BYTE_WRITE", "ICACHE_L3_READ_L3BANK0", "L3_STALL_L3BANK0", "L3_SUPERQ_FULL_L3BANK0",
-					"THREAD_DISPATCH_STALL_XECORE0", "LOAD_STORE_CACHE_ACCESS_XECORE0", "LOAD_STORE_CACHE_HIT_XECORE0", "SAMPLER_MEMORY_LATENCY_STALL_XECORE0" };
 				std::vector<MetricRequest> metrics;
-				for (const char* name : kNames)
-					metrics.push_back({ .name = name, .metricType = kCounter, .rollupOp = kRollupSum });
+				for (const auto& counter : kCounters)
+					metrics.push_back({ .name = std::string(counter.name), .metricType = kCounter, .rollupOp = kRollupSum });
 				return metrics;
 			}
 
@@ -382,22 +441,32 @@ namespace GpuCounters::detail
 				Draining,
 			};
 
+			// The driver's counter of this name: by the name itself, else by the names Mesa's driver has for it.
+			std::uint32_t Find(std::string_view a_name) const
+			{
+				for (std::uint32_t i = 0; i < descriptions.size(); ++i)
+					if (a_name == descriptions[i].name)
+						return i;
+				const auto* const names = std::ranges::find(kCounters, a_name, &CounterNames::name);
+				if (names == std::end(kCounters))
+					return kNotMeasured;
+				for (std::uint32_t i = 0; i < descriptions.size(); ++i)
+					if (SameName(names->mesa, descriptions[i].name) || (!names->mesaOther.empty() && SameName(names->mesaOther, descriptions[i].name)))
+						return i;
+				return kNotMeasured;
+			}
+
 			// Splits the requested counters into groups of one hardware pass. GpuTime is in every group: it weights the averages.
 			bool BuildSchedule(Capture& a_capture, std::string& a_error)
 			{
 				metrics.clear();
 				metricCounters.clear();
+				metricScales.clear();
 				groups.clear();
 				auto& unsupported = a_capture.result.unsupportedMetrics;
-				const auto find = [&](const std::string& a_name) {
-					for (std::uint32_t i = 0; i < descriptions.size(); ++i)
-						if (a_name == descriptions[i].name)
-							return i;
-					return kNotMeasured;
-				};
-				const std::uint32_t time = find(kTimeCounter);
+				const std::uint32_t time = Find(kTimeCounter);
 				if (time == kNotMeasured) {
-					a_error = "this driver has no GpuTime counter";
+					a_error = "this driver has no GpuTime counter; intel/counters.csv in the capture lists the counters it has";
 					return false;
 				}
 				const auto onePass = [&](const std::vector<std::size_t>& a_group) {
@@ -415,13 +484,15 @@ namespace GpuCounters::detail
 				const auto add = [&](const std::string& a_name, std::uint32_t a_counter) {
 					metrics.push_back({ .name = a_name, .metricType = Summed(counters[a_counter]) ? kPlainSummed : kPlainAveraged });
 					metricCounters.push_back(a_counter);
+					// Mesa's driver gives the clock in Hz.
+					metricScales.push_back(a_name.ends_with("MHz") && counters[a_counter].unit == VK_PERFORMANCE_COUNTER_UNIT_HERTZ_KHR ? 1e-6 : 1.0);
 					return metrics.size() - 1;
 				};
 				add(kTimeCounter, time);
 				for (const auto& request : a_capture.configuration.metrics) {
 					if (request.name == kTimeCounter)
 						continue;
-					const std::uint32_t counter = find(request.name);
+					const std::uint32_t counter = Find(request.name);
 					// A range must not wait for a render pass or a command buffer to end.
 					if (counter == kNotMeasured || counters[counter].scope != VK_PERFORMANCE_COUNTER_SCOPE_COMMAND_KHR) {
 						unsupported.push_back(request);
@@ -444,6 +515,7 @@ namespace GpuCounters::detail
 					unsupported.push_back(request);
 					metrics.pop_back();
 					metricCounters.pop_back();
+					metricScales.pop_back();
 				}
 				if (groups.empty())
 					groups.push_back({ 0 });
@@ -587,7 +659,7 @@ namespace GpuCounters::detail
 						const auto& counter = counters[metricCounters[members[v]]];
 						// A share or a rate counts for as long as its run took.
 						const double weight = Summed(counter) ? 1.0 : time;
-						row.sums[members[v]] += ToDouble(values[v], counter.storage) * weight;
+						row.sums[members[v]] += ToDouble(values[v], counter.storage) * metricScales[members[v]] * weight;
 						row.weights[members[v]] += weight;
 					}
 					if (current == 0)
@@ -644,6 +716,7 @@ namespace GpuCounters::detail
 			// Render thread: the capture's schedule and progress.
 			std::vector<MetricRequest> metrics;
 			std::vector<std::uint32_t> metricCounters;     // per metric, its index in counters
+			std::vector<double> metricScales;              // per metric, from the driver's unit to the one its name gives
 			std::vector<std::vector<std::size_t>> groups;  // metrics counted together, GpuTime first
 			std::size_t current = 0;
 			std::unique_ptr<Group> group, retired;

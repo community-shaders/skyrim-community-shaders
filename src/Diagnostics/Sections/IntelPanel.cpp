@@ -162,12 +162,13 @@ namespace Diagnostics::Sections::Intel
 			{
 				if (!result)
 					return;
+				// Written for a failed capture too: it shows which of the counters asked for the driver has, and under which name.
+				a_writer.Text("intel/counters.csv", CounterTable());
 				if (!result->success) {
 					a_writer.Note("intel", "failed: " + result->error);
 					return;
 				}
 				a_writer.Text("intel/passes.csv", PassTable(*result));
-				a_writer.Text("intel/counters.csv", CounterTable());
 				a_writer.Text("intel/README.txt", kReadme);
 				nlohmann::json missing = nlohmann::json::array();
 				for (const auto& metric : result->unsupportedMetrics)
