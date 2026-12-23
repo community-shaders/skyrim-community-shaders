@@ -181,8 +181,8 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
 
 ### 9. Scene write reporting through SWF
 
-- **Who:** Simple Dual Sheath, IED, RaceMenu, OBody; any plugin that stores into scene objects without an engine setter.
-- **SWF has:** `NotifyWritten` and `Write` for hidden bits, shader and alpha properties, alpha flags, transforms, materials and
+- **Who:** Simple Dual Sheath, IED, RaceMenu, OBody, XPMF, Smooth Terrain; any plugin that stores into scene objects without an engine setter.
+- **SWF has:** `NotifyWritten` and `Write` for hidden bits, shader and alpha properties, alpha flags, transforms, materials, meshes and
   skin ([external-mod-requirements.md, "Reporting writes through SWF"](external-mod-requirements.md#reporting-writes-through-swf)).
 - **Missing:**
   - more `Write` kinds where plugins store fields directly (local scale for view hiding; transforms);
@@ -233,6 +233,28 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
   - shaders for both backends: a CS compile service (HLSL to SPIR-V and DXIL with CS's shared headers), or bytecode per backend;
   - the CS constants a plugin's shader reads (`SharedData`, the frame camera) as a documented export.
 - **Open:** which anchors are public and stable across CS releases? Is a plugin's failed pass fatal to that plugin only?
+
+### 14. Projected material sets
+
+- **Who:** XPMF; any mod that gives objects their own projected snow, moss or ash textures.
+- **Why:** the engine has one set of projected textures and tilings for all objects. XPMF swaps its own in around each
+  `SetupGeometry` call, which native never makes
+  ([external-mod-requirements.md, "XPMF"](external-mod-requirements.md#xpmf-extended-projected-materials-framework)).
+- **Direction:**
+  - The mod registers each set once, at load, and gets an ID: projected diffuse, normal, noise and detail normal, and the material
+    and detail tiling in world units. An empty entry means the game's. A set never changes, so any thread reads it without a lock.
+  - The mod marks a shape with the ID as a named integer extra data before the shape is attached. The capture keeps it
+    (`DeclareGeometryExtra`), as it does for PBR projected materials. The mark is on the object, not in a table keyed by its
+    address: an address can be reused by another object.
+  - A later change of the mark is reported through SWF, which needs a field for extra data.
+- **Missing:** the set ID in the material slot's key, whose row already has room for the projected textures; the tiling per
+  material instead of per frame.
+- **Not offered:** a per-draw callback (native has no such step, and it would run mod code while rendering), or binding any texture
+  to any slot (it would fix CS's shader layout). Ordinary texture swaps need neither: give the shape its own material and report
+  `SWF_FIELD_MATERIAL`.
+- **Not part of SWF:** SWF reports changes to engine objects to any listener, with or without CS. Only a renderer can draw a set.
+- **Open:** can XPMF mark object LOD shapes before they are attached (`ProjectedLod`, on a separate path)? Agree the interface with
+  XPMF's author before building it.
 
 ## What would let each src/Compat workaround go
 

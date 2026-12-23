@@ -27,13 +27,19 @@ A vertex or index buffer the plugin makes itself must be `D3D11_USAGE_DEFAULT` o
 vertex or index bind flag, and be created with its data. CS copies the data when the buffer is created, so later changes to it are
 seen only through `UpdateSubresource`.
 
+**Report after the stores and before releasing what they replaced.** DCLF knows a mesh by its `TriShape`'s address. Once the old
+TriShape is freed, a new shape can get the same address, and until the report arrives DCLF holds two objects under one mesh: one of
+them is drawn with the other's.
+
 There are two calls:
 
 - `NotifyWritten(object, fields)` reports a store the plugin already made. `swf.h` lists which object each `SWF_FIELD_*` expects.
   DCLF also takes `SWF_FIELD_HIDDEN` on an `NiAVObject*` for a hidden bit the plugin stored itself, `SWF_FIELD_FADE` on a
   `BSFadeNode*` for its current fade, and `SWF_FIELD_CHILDREN` on an `NiNode*` whose child slots the plugin rewrote in place.
+- `SWF_FIELD_MESH` on a geometry covers a shape's own mesh: its `rendererData` (a `BSGraphics::TriShape`), that TriShape's vertex
+  and index buffers, its vertex description and its counts.
 - `SWF_FIELD_SKIN` on a geometry covers everything its mesh is drawn from: the skin instance and partitions, the vertex and index
-  buffers of its `BSGraphics::TriShape`s, and a `BSDynamicTriShape`'s `dynamicData`.
+  buffers of its `BSGraphics::TriShape`s, and a `BSDynamicTriShape`'s `dynamicData`. Use it for skinned and dynamic shapes.
 - `Write(kind, object, value)` makes the store for the plugin and reports it (`SWF_WRITE_HIDDEN`, `SWF_WRITE_SHADER_PROPERTY`,
   `SWF_WRITE_ALPHA_PROPERTY`, `SWF_WRITE_ALPHA_FLAGS`). Prefer it where a `kind` exists. It reports nothing when the field
   already holds the value, so it cannot report a store made before it.
@@ -318,9 +324,101 @@ Based on the released DLL (Nexus 202918, 2.1); no source was found.
 When an actor comes near, the mod attaches a copy of the plant's model. Each time the plant bends it makes a new vertex buffer and
 stores it into the copy's `BSGraphics::TriShape`. No engine writer runs, so in guest and native the plant stands unbent.
 
-**Needed:** after storing the buffer, call `NotifyWritten(geometry, SWF_FIELD_SKIN)` with the copy's `BSTriShape`, on the thread that
+**Needed:** after storing the buffer, and before releasing the old one, call `NotifyWritten(geometry, SWF_FIELD_MESH)` with the copy's `BSTriShape`, on the thread that
 stored it. With that report, native draws the plant bent as D3D11 does (`cs-test` configs `compat-foliage` and
 `compat-foliage-reported`).
+
+## XPMF (Extended Projected Materials Framework)
+
+Based on the public source (`github.com/hakasapl/XPMF`, commit c0e0651, 2026-12-13).
+
+### Mesh swaps
+
+XPMF gives shapes that take projected snow or moss a variant of their mesh, with other vertex colours and sometimes more triangles.
+`ProjectedVertexData::install` stores the variant's `rendererData`, `vertexDesc` and counts in the shape and releases the previous
+TriShape. A swap from the `Clone3D` hook comes before the object is attached and is captured with it. A swap from the cell pass
+(`ProjectedGeometry::apply`) is made to a shape already in the world, and no engine writer runs. In guest and native:
+
+- the shape keeps its old mesh, so the variant's colours, coverage and triangles are missing;
+- a shape can be drawn with an unrelated object's mesh, when the released TriShape's address goes to a new shape.
+
+`apply` also lowers the alpha threshold of an alpha-tested shape, first giving the shape an alpha property of its own
+(`setAlphaThreshold`). Both are direct stores. Its shader flags go through `SetFlags`, which SWF already follows.
+
+**Needed:** in `install`, for a shape in the world, after the counts are stored and before `release(previous)`:
+
+```cpp
+if (swf)
+    swf->NotifyWritten(&shape, SWF_FIELD_MESH | SWF_FIELD_PROPERTIES);
+```
+
+`SWF_FIELD_PROPERTIES` covers the alpha property and its threshold, which `apply` stores before it calls `install`. `install`
+returns early when the variant is already in place. When the threshold changed in that case, report `SWF_FIELD_PROPERTIES` alone.
+
+### Projected textures and tiling per material
+
+A profile can name its own projected diffuse, normal, noise and detail normal textures, and its own tiling.
+`ProjectedTextures::SetupGeometryHook` swaps them into `BSGraphics::State` and into the engine's tiling settings for one
+`BSLightingShader::SetupGeometry` call. Native has no such call per draw: it binds the engine's projected textures once for the
+frame, so every projected surface gets the game's own textures and tiling. Projected snow is then darker or greyer than the
+snow around it.
+
+SWF cannot carry this. It reports changes to engine objects, and these textures are never stored in one.
+
+**Needed later, nothing to do yet:** this will be part of the planned CS plugins API
+([cs-plugins-api.md, "Projected material sets"](cs-plugins-api.md#14-projected-material-sets)). XPMF would register its texture sets
+once and mark each shape with its set. Its `SetupGeometry` hook stays for D3D11 mode.
+
+### Summary
+
+| Change | Where in XPMF | Without it |
+|---|---|---|
+| `NotifyWritten(shape, SWF_FIELD_MESH \| SWF_FIELD_PROPERTIES)` before releasing the previous mesh | `ProjectedVertexData::install`, called from `ProjectedGeometry::apply` | Stale meshes, and objects drawn with another object's mesh |
+| Later, with the CS plugins API: texture sets registered, shapes marked with their set | `ProjectedTextures`, `Clone3DHook`, `ProjectedLod` | Projected surfaces use the game's textures and tiling |
+
+## Smooth Terrain
+
+Based on the public source (`github.com/hakasapl/SmoothTerrain`, commit 15b10c8, 2026-12-17).
+
+The mod replaces land quads with subdivided meshes near the player, and puts the game's mesh back farther away.
+`TerrainSubdivision::setMesh` stores `rendererData`, the counts and the model bound into the quad's shape. `TerrainFalloff` calls it
+for quads already in the world, from `applyBuiltMesh` and `revertEntry`. No engine writer runs, so in guest and native a quad keeps
+the mesh it was attached with. The mod releases the replaced mesh later (`buryMesh`), and its address can then go to another shape.
+
+**Needed:** at the end of `setMesh`, or right after each of the two calls and before `buryMesh`:
+
+```cpp
+if (swf)
+    swf->NotifyWritten(&shape, SWF_FIELD_MESH);
+```
+
+The mod's buffers come from the engine's own creation functions, so they need no change.
+
+## Dynamic Candles NG
+
+Based on the released source (Nexus 197182, 1.1-Hotfix, 2026-11-06).
+
+The mod lights, puts out and replaces candles and lanterns. It hides and shows objects with CommonLib's `SetAppCulled`, which stores
+the hidden bit inline, so no engine writer runs. In guest and native:
+
+- **A whole model can stay invisible.** `SceneManager::QueueLoaded` hides some models as they load, and `ProcessLoaded` shows them
+  once they are prepared (`Reveal`). If DCLF captures the model while it is hidden, it never hears that the model is shown. Particle
+  flames are drawn on their own path, so they can be left floating.
+- A flame or glow can stay visible after its candle goes out, or stay hidden after it is lit.
+- The wax of an unlit candle can keep glowing: the mod darkens it by storing `emissiveMult` and the colour behind `emissiveColor` in
+  the shape's Lighting property.
+
+**Needed:**
+
+1. Replace every `object->SetAppCulled(hidden)` on an object in the world with `Write(SWF_WRITE_HIDDEN, object, hidden)`, and keep
+   `SetAppCulled` for when SWF is not loaded. One helper for all of them is simplest: the calls are in `SceneManager.cpp`,
+   `EmbeddedCandles.cpp`, `LightManager.cpp`, `AttachedLights.cpp`, `ReLightControl.cpp`, `FlameControl.cpp` and the `Lantern*.cpp`
+   files. The hide and show of a loading model (`QueueLoaded`, `ProcessLoaded`, `EndSession`, `Restore`) matter most.
+2. After the emissive stores (`EmbeddedCandles.cpp` `Piece::Set`, `SceneManager.cpp`), call
+   `NotifyWritten(shape, SWF_FIELD_MATERIAL)`.
+
+The split candle meshes need no report: they are complete before they are attached, and the attach (`SetAt`) and the update after it
+are engine calls that SWF follows.
 
 ## IED and Simple Dual Sheath: the epilogue read window
 
