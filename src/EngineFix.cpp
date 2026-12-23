@@ -9,6 +9,7 @@
 #include "EngineFixes/LandAttachLockFix.h"
 #include "EngineFixes/LandQuadBuildFix.h"
 #include "EngineFixes/LandscapeSeamsFix.h"
+#include "EngineFixes/LateDisableFix.h"
 #include "EngineFixes/LightListSearchFix.h"
 #include "EngineFixes/LoadingActorMoveFix.h"
 #include "EngineFixes/ReferencesMapLockFix.h"
@@ -36,6 +37,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 	static GrassCacheReadFix grassCacheReadFix;
 	static LandAttachLockFix landAttachLockFix;
 	static LandQuadBuildFix landQuadBuildFix;
+	static LateDisableFix lateDisableFix;
 	static LightListSearchFix lightListSearchFix;
 	static LoadingActorMoveFix loadingActorMoveFix;
 	static ReferencesMapLockFix referencesMapLockFix;
@@ -63,6 +65,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 		&LandscapeSeamsFix::GetInstance(),
 		&landAttachLockFix,
 		&landQuadBuildFix,
+		&lateDisableFix,
 		&lightListSearchFix,
 		&loadingActorMoveFix,
 		&referencesMapLockFix,
