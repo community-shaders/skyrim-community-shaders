@@ -2,6 +2,7 @@
 // (cmake/XSEPlugin.cmake adds this file to the plugin). Logs "[ORG] tripwire self-test: PASS", or each failed check and "FAIL".
 #include "EnginePorts/Tripwire/Tripwire.h"
 #include "EnginePorts/Tripwire/TripwireHandles.h"
+#include "RenderGraph/Native/Native.h"
 #include "Utils/Switches.h"
 #include "Utils/D3D.h"
 
@@ -351,11 +352,105 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 			CheckFinalRelease(a_check, device, Kind::Device);
 		}
 
-		// Guest handles wrap native ones here, since no device exists this early.
+		/** @brief A minimal D3D11 object that is no handle, standing in for a DXVK object: no device exists this early. */
+		template <class I>
+		class FakeChild : public I
+		{
+		public:
+			virtual ~FakeChild() = default;
+
+			HRESULT STDMETHODCALLTYPE QueryInterface(REFIID a_riid, void** a_out) override
+			{
+				if (!a_out)
+					return E_POINTER;
+				if (a_riid == __uuidof(IUnknown) || a_riid == __uuidof(ID3D11DeviceChild) || a_riid == __uuidof(I)) {
+					AddRef();
+					*a_out = static_cast<I*>(this);
+					return S_OK;
+				}
+				*a_out = nullptr;
+				return E_NOINTERFACE;
+			}
+			ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+			ULONG STDMETHODCALLTYPE Release() override
+			{
+				const ULONG left = --refs;
+				if (left == 0)
+					delete this;
+				return left;
+			}
+			void STDMETHODCALLTYPE GetDevice(ID3D11Device** a_out) override { Detail::Zero(a_out); }
+			HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID a_guid, UINT* a_size, void* a_data) override
+			{
+				if (!a_size || a_guid != guid || !stored)
+					return DXGI_ERROR_NOT_FOUND;
+				if (*a_size < sizeof(IUnknown*))
+					return DXGI_ERROR_MORE_DATA;
+				stored.copy_to(static_cast<IUnknown**>(a_data));
+				*a_size = sizeof(IUnknown*);
+				return S_OK;
+			}
+			HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID a_guid, UINT a_size, const void* a_data) override
+			{
+				if (a_guid != Util::WKPDID_D3DDebugObjectNameT || !a_data)
+					return E_NOTIMPL;
+				name.assign(static_cast<const char*>(a_data), a_size);
+				return S_OK;
+			}
+			HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID a_guid, const IUnknown* a_data) override
+			{
+				guid = a_guid;
+				stored.copy_from(const_cast<IUnknown*>(a_data));
+				return S_OK;
+			}
+
+			std::string name;
+
+		private:
+			std::atomic<ULONG> refs{ 1 };
+			GUID guid{};
+			winrt::com_ptr<IUnknown> stored;
+		};
+
+		class FakeTexture final : public FakeChild<ID3D11Texture2D>
+		{
+		public:
+			explicit FakeTexture(const D3D11_TEXTURE2D_DESC& a_desc) :
+				desc(a_desc) {}
+			void STDMETHODCALLTYPE GetType(D3D11_RESOURCE_DIMENSION* a_out) override { *a_out = D3D11_RESOURCE_DIMENSION_TEXTURE2D; }
+			void STDMETHODCALLTYPE SetEvictionPriority(UINT a_priority) override { priority = a_priority; }
+			UINT STDMETHODCALLTYPE GetEvictionPriority() override { return priority; }
+			void STDMETHODCALLTYPE GetDesc(D3D11_TEXTURE2D_DESC* a_out) override { *a_out = desc; }
+
+		private:
+			D3D11_TEXTURE2D_DESC desc;
+			UINT priority = 0;
+		};
+
+		class FakeView final : public FakeChild<ID3D11ShaderResourceView>
+		{
+		public:
+			explicit FakeView(const D3D11_SHADER_RESOURCE_VIEW_DESC& a_desc) :
+				desc(a_desc) {}
+			void STDMETHODCALLTYPE GetResource(ID3D11Resource** a_out) override { Detail::Zero(a_out); }
+			void STDMETHODCALLTYPE GetDesc(D3D11_SHADER_RESOURCE_VIEW_DESC* a_out) override { *a_out = desc; }
+
+		private:
+			D3D11_SHADER_RESOURCE_VIEW_DESC desc;
+		};
+
+		template <class Fake, class Desc>
+		winrt::com_ptr<Fake> MakeFake(const Desc& a_desc)
+		{
+			winrt::com_ptr<Fake> fake;
+			fake.attach(new Fake(a_desc));
+			return fake;
+		}
+
 		void Guest(Checks& a_check)
 		{
 			const D3D11_TEXTURE2D_DESC desc{ 16, 16, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-			auto inner = CreateTexture2D(desc, { .name = "SelfTest::Inner" });
+			auto inner = MakeFake<FakeTexture>(desc);
 			auto outer = CreateTexture2D(desc, { .name = "SelfTest::Outer" }, inner.get());
 			a_check(Describe(outer.get()).wrapped == inner.get(), "a guest handle holds the object it wraps");
 			a_check(Unwrap(outer.get()) == inner.get(), "Unwrap returns the wrapped object");
@@ -366,16 +461,17 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 			const auto setBefore = Detail::Calls(Kind::Texture2D, "SetEvictionPriority");
 			outer->SetEvictionPriority(5);
 			a_check(Detail::Calls(Kind::Texture2D, "SetEvictionPriority") == setBefore + 1, "a forwarded call is not recorded");
+			a_check(inner->GetEvictionPriority() == 5, "a forwarded call reaches the wrapped object");
 
 			constexpr std::string_view name = "SelfTest::Renamed";
 			outer->SetPrivateData(Util::WKPDID_D3DDebugObjectNameT, static_cast<UINT>(name.size()), name.data());
-			a_check(Describe(inner.get()).name == name, "a guest handle's debug name reaches the wrapped object");
+			a_check(inner->name == name, "a guest handle's debug name reaches the wrapped object");
 
 			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
 			srvDesc.Format = desc.Format;
 			srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 			srvDesc.Texture2D = { 0, 1 };
-			auto innerSrv = CreateShaderResourceView(inner.get(), srvDesc, { .name = "SelfTest::InnerSRV" });
+			auto innerSrv = MakeFake<FakeView>(srvDesc);
 			auto outerSrv = CreateShaderResourceView(outer.get(), srvDesc, { .name = "SelfTest::OuterSRV" }, innerSrv.get());
 			ID3D11ShaderResourceView* const views[] = { outerSrv.get(), nullptr };
 			a_check(Unwrap(outerSrv.get()) == innerSrv.get(), "a view handle unwraps to the view it wraps");
@@ -408,8 +504,27 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 
 			void* out = reinterpret_cast<void*>(1);
 			const auto queryBefore = Detail::Calls(Kind::Texture2D, "QueryInterface");
-			a_check(inner->QueryInterface(__uuidof(ID3D11Texture3D), &out) == E_NOINTERFACE && out == nullptr, "another texture interface is refused");
+			auto native = CreateTexture2D(desc, { .name = "SelfTest::Native" });
+			a_check(native->QueryInterface(__uuidof(ID3D11Texture3D), &out) == E_NOINTERFACE && out == nullptr, "another texture interface is refused");
 			a_check(Detail::Calls(Kind::Texture2D, "QueryInterface") == queryBefore, "refusing another D3D11 object interface is no tripwire");
+		}
+
+		// An engine field's handle can wrap another handle, which D3D11 must never be given.
+		void Nested(Checks& a_check)
+		{
+			const D3D11_TEXTURE2D_DESC desc{ 16, 16, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+			auto real = MakeFake<FakeTexture>(desc);
+			auto middle = CreateTexture2D(desc, { .name = "SelfTest::NestedMiddle" }, real.get());
+			auto field = CreateTexture2D(desc, { .name = "SelfTest::NestedField" }, middle.get());
+			a_check(Describe(field.get()).wrapped == middle.get(), "a handle holds the handle it wraps");
+			a_check(Unwrap(field.get()) == real.get(), "Unwrap goes through a wrapped handle to the object below it");
+			a_check(WrappedObject(field.get()) == static_cast<IUnknown*>(real.get()), "WrappedObject goes through a wrapped handle to the object below it");
+
+			auto native = CreateTexture2D(desc, { .name = "SelfTest::NestedNative" });
+			auto nativeField = CreateTexture2D(desc, { .name = "SelfTest::NestedNativeField" }, native.get());
+			a_check(WrappedObject(nativeField.get()) == nullptr, "WrappedObject answers null when no object lies below the handles");
+			auto* const expected = Native::Active() ? native.get() : nullptr;
+			a_check(Unwrap(nativeField.get()) == expected, "Unwrap answers the innermost handle in native mode, null otherwise, when no object lies below it");
 		}
 
 		/** @brief The count a COM object has, read with one AddRef and Release. */
@@ -419,7 +534,6 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 			return a_object->Release();
 		}
 
-		// Guest handles over native ones stand in for DXVK's objects, as in Guest.
 		void Retargets(Checks& a_check)
 		{
 			(void)TakeRetired();
@@ -427,8 +541,8 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 			auto secondDesc = firstDesc;
 			secondDesc.Width = 32;
 			secondDesc.Height = 24;
-			auto first = CreateTexture2D(firstDesc, { .name = "SelfTest::RetargetFirst" });
-			auto second = CreateTexture2D(secondDesc, { .name = "SelfTest::RetargetSecond" });
+			auto first = MakeFake<FakeTexture>(firstDesc);
+			auto second = MakeFake<FakeTexture>(secondDesc);
 			auto firstOwner = std::make_shared<int>(1);
 			auto secondOwner = std::make_shared<int>(2);
 			std::weak_ptr<int> firstWatched = firstOwner;
@@ -438,8 +552,8 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 			srvDesc.Format = firstDesc.Format;
 			srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 			srvDesc.Texture2D = { 0, 1 };
-			auto firstSrv = CreateShaderResourceView(first.get(), srvDesc, { .name = "SelfTest::RetargetFirstSRV" });
-			auto secondSrv = CreateShaderResourceView(second.get(), srvDesc, { .name = "SelfTest::RetargetSecondSRV" });
+			auto firstSrv = MakeFake<FakeView>(srvDesc);
+			auto secondSrv = MakeFake<FakeView>(srvDesc);
 			auto fieldSrv = CreateShaderResourceView(field.get(), srvDesc, { .name = "SelfTest::RetargetFieldSRV" }, firstSrv.get());
 
 			a_check(Unwrap(fieldSrv.get()) == firstSrv.get(), "a bound view unwraps to the first object before a retarget");
@@ -464,7 +578,8 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 			auto retired = TakeRetired();
 			a_check(retired.size() == 3, "a retarget queues the old objects and the old owner");
 			retired.clear();
-			a_check(RefsOf(first.get()) == firstRefs - 1 && firstWatched.expired(), "the first object and owner are released once taken from the queue");
+			a_check(RefsOf(first.get()) == firstRefs - 1, "the handle's reference to the first object is released once taken from the queue");
+			a_check(!firstWatched.expired(), "the first object keeps its owner, since it can outlive the handle");
 
 			auto unbacked = CreateUnbackedTexture2D(firstDesc, { .name = "SelfTest::Unbacked" });
 			a_check(IsUnbacked(unbacked.get()) && !IsUnbacked(field.get()), "an unbacked handle is told from a backed one");
@@ -472,7 +587,14 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 			a_check(IsUnbacked(unbackedSrv.get()), "a view of an unbacked texture is unbacked");
 			Retarget(unbacked.get(), { .wrap = first.get(), .desc = firstDesc });
 			a_check(!IsUnbacked(unbacked.get()) && Unwrap(unbacked.get()) == first.get(), "a retargeted unbacked handle is backed");
+			unbackedSrv = nullptr;
+			unbacked = nullptr;
 			(void)TakeRetired();
+			first = nullptr;
+			retired = TakeRetired();
+			a_check(retired.size() == 1 && !firstWatched.expired(), "the first object's destruction queues its owner");
+			retired.clear();
+			a_check(firstWatched.expired(), "the first owner is released once taken from the queue");
 		}
 
 		void Paired(Checks& a_check)
@@ -521,61 +643,12 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 			CheckFinalRelease(a_check, context, Kind::DeviceContext);
 		}
 
-		/** @brief A minimal D3D11 object with private data interfaces, standing in for a DXVK object. */
-		class FakeChild final : public ID3D11DeviceChild
-		{
-		public:
-			HRESULT STDMETHODCALLTYPE QueryInterface(REFIID a_riid, void** a_out) override
-			{
-				if (!a_out)
-					return E_POINTER;
-				if (a_riid == __uuidof(IUnknown) || a_riid == __uuidof(ID3D11DeviceChild)) {
-					AddRef();
-					*a_out = static_cast<ID3D11DeviceChild*>(this);
-					return S_OK;
-				}
-				*a_out = nullptr;
-				return E_NOINTERFACE;
-			}
-			ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
-			ULONG STDMETHODCALLTYPE Release() override
-			{
-				const ULONG left = --refs;
-				if (left == 0)
-					delete this;
-				return left;
-			}
-			void STDMETHODCALLTYPE GetDevice(ID3D11Device** a_out) override { Detail::Zero(a_out); }
-			HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID a_guid, UINT* a_size, void* a_data) override
-			{
-				if (!a_size || a_guid != guid || !stored)
-					return DXGI_ERROR_NOT_FOUND;
-				if (*a_size < sizeof(IUnknown*))
-					return DXGI_ERROR_MORE_DATA;
-				stored.copy_to(static_cast<IUnknown**>(a_data));
-				*a_size = sizeof(IUnknown*);
-				return S_OK;
-			}
-			HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID, UINT, const void*) override { return E_NOTIMPL; }
-			HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID a_guid, const IUnknown* a_data) override
-			{
-				guid = a_guid;
-				stored.copy_from(const_cast<IUnknown*>(a_data));
-				return S_OK;
-			}
-
-		private:
-			std::atomic<ULONG> refs{ 1 };
-			GUID guid{};
-			winrt::com_ptr<IUnknown> stored;
-		};
-
 		void Attached(Checks& a_check)
 		{
 			(void)TakeRetired();
 			auto owner = std::make_shared<int>(2);
 			std::weak_ptr<int> watched = owner;
-			auto* object = new FakeChild;
+			auto* object = new FakeChild<ID3D11DeviceChild>;
 			a_check(AttachGraphResource(object, nullptr, std::move(owner)), "AttachGraphResource ties an owner to a plain object");
 			a_check(!IsHandle(object) && GraphResourceOf(object) == nullptr, "a plain object without a graph resource has none");
 			a_check(!watched.expired() && TakeRetired().empty(), "the owner lives while the object does");
@@ -638,6 +711,7 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 		ShadersAndStates(check);
 		DeviceObjects(check);
 		Guest(check);
+		Nested(check);
 		Retargets(check);
 		Paired(check);
 		Attached(check);

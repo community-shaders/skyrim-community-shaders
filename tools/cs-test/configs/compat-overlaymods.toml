@@ -1,8 +1,13 @@
-# Mods that draw simple things over the frame with D3D11: Custom Markers (its radar minimap, on by default, and loot beams on an iron
-# sword and gold dropped at the player), Apocrypha Menu Framework (its window on F1), SkyLine (its bar while the game starts) and
+# Mods that draw simple things over the frame with D3D11: Custom Markers (its radar minimap, on by default, and loot beams on steel
+# swords placed in front of the player), Apocrypha Menu Framework (its window on F1), SkyLine (its bar while the game starts) and
 # Magelight UI (its launcher on PageUp). Keys go through the device poll's input dispatch ("dikey"). In native mode a presented shot
 # holds the plugins' draws alone, and the ordinary shot shows them over the frame. The minimap is in every shot, the beams from
 # "loot" on. "[ORG] plugin calls" lines in the log name each call a mod did not get.
+# A loot beam needs an item worth at least 30 gold (LootBeamMinGoldValue), in sight of the player and not owned. Custom Markers looks for
+# new ones once a second.
+# Magelight's launcher needs "demoViews" in its Magelight.json, which "Compat - MagelightUI" has. In native mode its page is still
+# not drawn: it skips frames on the render thread (docs/development/mod-compatibility.md).
+# SkyLine opens a window of its own while the game starts, which takes the focus: expect.focus_windows.
 # Custom Markers' inspect view is not covered: it reads its key with GetAsyncKeyState, which "dikey" does not reach.
 # Compose it with a native mode: native-vulkan+compat-overlaymods, native-d3d12+compat-overlaymods. Guest mode does not answer
 # Magelight's getters, which the no_log lines below would report.
@@ -41,17 +46,23 @@ arg = "start-presented"
 at = "previous"
 frames = 10
 do = "console"
-arg = "player.placeatme 12eb7 1"
+arg = "player.placeatme 13989 1 200 0"
 
 [[steps]]
 at = "previous"
 frames = 10
 do = "console"
-arg = "player.placeatme f 1"
+arg = "player.placeatme 13989 1 350 0"
 
 [[steps]]
 at = "previous"
-frames = 60
+frames = 10
+do = "console"
+arg = "player.placeatme 13989 1 250 3"
+
+[[steps]]
+at = "previous"
+frames = 360
 do = "shot"
 arg = "loot"
 
@@ -141,6 +152,7 @@ do = "exit"
 [expect]
 reach = "world-ready"
 shots = ["start", "loot", "apocrypha", "magelight"]
+focus_windows = ["SkyLineWindow"]
 no_log = [
     "the side device has not finished",
     "calls ID3D11RenderTargetView::GetDevice",

@@ -237,7 +237,8 @@ ImGui frame draws them) and `presentshot` saves the overlay texture alone.
 
   The device handle sends a plugin's
   creates there, and the context handle sends its binds and draws to ForeignDraws' deferred contexts on it. Its copies, updates,
-  maps and queries go to the side immediate context; one that names an engine handle is dropped. At native's present the lists
+  maps and queries go to the side immediate context, or into the plugin's list when work before them still waits for a present.
+  A write into an engine texture is dropped. Draws into a plugin's own textures run exactly once. At native's present the lists
   run into the overlay target, which is copied with straight alpha into one of three ring textures. Ring textures stay in the
   state both sides use them in, so native reads them as they are: on Vulkan DXVK rests them in GENERAL (`ImportDxvkImage`); on
   D3D12 native makes them with simultaneous access in the common state and D3D11On12 wraps them, acquired only around the
@@ -248,7 +249,8 @@ ImGui frame draws them) and `presentshot` saves the overlay texture alone.
     depth-stencil view of an engine texture, or binds one of the engine's views, gets a view of a side-device texture of the
     same size and format. Native copies the engine texture into it, under the queue lock and in submission order, before
     running the lists that read it at its present, so a plugin reads that frame's scene (depth, main colour, any render
-    target). The copy happens only in frames that bind a mirror (`[ORG] foreign draws: ... mirrored` in the log). Mirrors are
+    target). A plugin's copy from an engine texture reads the mirror too, and its CPU read of that copy gets the last finished
+    contents without waiting (`ForeignDraws/Readbacks`). The copy happens only in frames that bind a mirror (`[ORG] foreign draws: ... mirrored` in the log). Mirrors are
     copies, not the engine's memory: what a plugin writes to one does not reach the engine. Other native handles (constant
     buffers, samplers, shaders, geometry) still become null, and a list that binds a null shader, input layout or geometry
     buffer (objects a plugin made before the side device existed) is dropped rather than run. Config `compat-foreigndepth`

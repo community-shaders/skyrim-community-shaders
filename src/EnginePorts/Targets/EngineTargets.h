@@ -3,8 +3,14 @@
 #include <d3d11.h>
 
 #include <cstdint>
+#include <optional>
 
 #include "RenderGraph/FrameAnchors.h"
+
+namespace RenderGraph::Frame::MemoryDemand
+{
+	enum class Use : std::uint8_t;
+}
 
 /**
 * @brief The engine's side of the engine target set (EngineTargetSet.h): the four create detours and the set's begin and end.
@@ -55,6 +61,16 @@ namespace RenderGraph::Engine::Targets
 
 	/** @brief Fatal when a colour target's field no longer holds the set's handle (a feature wrote it). Render thread. */
 	void CheckFields(std::string_view a_where);
+
+	/** @brief A target that is one texel until something wants its memory (MemoryDemand), at the shape it has then. */
+	struct DemandTarget
+	{
+		Frame::MemoryDemand::Use use;
+		D3D11_TEXTURE2D_DESC desc;
+	};
+
+	/** @brief The demand target a texture handle in an engine field stands for, or nothing for any other texture. Any thread. */
+	std::optional<DemandTarget> DemandTargetOf(const ID3D11Resource* a_texture);
 
 	/** @brief How a CS feature changes an engine target's shape. Only read by the target's declaration. */
 	struct Plan

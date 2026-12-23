@@ -101,7 +101,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 			 * copy destination state: native copies into it as it is, and D3D11On12 takes it from there and gives it back there.
 			 * Depth cannot have simultaneous access, so it is acquired around the side device's use.
 			 */
-			std::shared_ptr<RingTexture> MakeMirror(const char* a_name, const D3D11_TEXTURE2D_DESC& a_desc, rhi::Resource a_source) override
+			std::shared_ptr<RingTexture> MakeMirror(const char* a_name, const D3D11_TEXTURE2D_DESC& a_desc, rhi::Resource a_source, bool a_sizeOfDesc) override
 			{
 				rhi::D3D12ResourceInfo info{};
 				auto* source = rhi::QueryNativeResource(a_source, rhi::RHI_IID_D3D12_RESOURCE, &info, sizeof(info)) ? static_cast<ID3D12Resource*>(info.resource) :
@@ -118,6 +118,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 				const bool depth = (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) != 0;
 				desc.Format = Typeless(desc.Format);
 				desc.Alignment = 0;
+				if (a_sizeOfDesc) {
+					desc.Width = a_desc.Width;
+					desc.Height = a_desc.Height;
+				}
 				desc.Flags &= depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 				D3D12_HEAP_PROPERTIES heap{};
 				heap.Type = D3D12_HEAP_TYPE_DEFAULT;

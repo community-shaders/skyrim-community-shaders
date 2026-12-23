@@ -77,12 +77,13 @@ namespace CursorWatch
 			return name;
 		}
 
-		/** @brief One call. a_effect groups calls that do the same; a_detail is only written, not grouped by. */
+		/** @brief One call. a_effect groups calls that do the same; a_detail is only written, and groups only calls without a caller. */
 		void Note(const char* a_api, void* a_caller, bool a_focused, const std::string& a_effect, const std::string& a_detail)
 		{
 			const std::string caller = a_caller ? Place(a_caller) : "";
 			std::scoped_lock lock(g_mutex);
-			auto count = ++g_counts[std::string(a_api) + '|' + caller + '|' + a_effect + (a_focused ? "|1" : "|0")];
+			// A change of the foreground window has no caller. Each window's first one is written, so a mod's window doesn't hide the game's.
+			auto count = ++g_counts[std::string(a_api) + '|' + (a_caller ? caller : a_detail) + '|' + a_effect + (a_focused ? "|1" : "|0")];
 			const auto total = count;
 			while (count >= 10 && count % 10 == 0)
 				count /= 10;

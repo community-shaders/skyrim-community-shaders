@@ -96,8 +96,8 @@ The shipped configs:
 | `guest`, `native-vulkan`, `native-d3d12` | the three modes; guest and native run every port |
 | `native-vulkan-lockstep`, `native-d3d12-lockstep` | native with "Multithreaded engine" off (`org.lockstep`): no render thread, input, update and render in order on the main thread; compose them like the modes, `native-vulkan-lockstep+quick` |
 | `compat-foreigndepth` | a foreign full-screen draw on the side device that samples the engine's depth and main colour (`foreigndepth <updates>`, made through stubs outside CS so Tripwire routes it as another plugin's), a present shot of the overlay, and `foreigndepth check`, which fails the run when native made no engine texture mirror; compose it, `native-vulkan-lockstep+compat-foreigndepth` |
-| `compat-foreignapi` | the D3D11 calls a plugin makes around its drawing, from outside CS and the game (`foreignapi`): GetDevice on every kind of object, the state getters, a full state save and restore, the multithread interface; `foreignapi check` fails the run naming the calls; native modes only, `native-vulkan+compat-foreignapi`, `native-d3d12+compat-foreignapi` |
-| `compat-overlaymods` | mods that draw simple things over the frame: Custom Markers (minimap, loot beams on a dropped sword and gold), Apocrypha Menu Framework (F1), SkyLine and Magelight UI (PageUp), with shots and presented shots; compose it, `native-vulkan+compat-overlaymods` |
+| `compat-foreignapi` | the D3D11 calls a plugin makes around its drawing, from outside CS and the game (`foreignapi`): GetDevice on every kind of object, the state getters, a full state save and restore, the multithread interface, and over 60 updates draws into its own textures shown and read back, and copies of engine textures; `foreignapi check` fails the run naming the calls; native modes only, `native-vulkan+compat-foreignapi`, `native-d3d12+compat-foreignapi` |
+| `compat-overlaymods` | mods that draw simple things over the frame: Custom Markers (minimap, loot beams on steel swords placed in front of the player), Apocrypha Menu Framework (F1), SkyLine and Magelight UI (PageUp), with shots and presented shots; compose it, `native-vulkan+compat-overlaymods` |
 | `compat-foreignscene` | a local map scene the game thread submits through the engine in each HUD display, as a minimap plugin does (`foreignscene <displays>`), while the render thread draws the world: CS's main pass points must run only on the thread that draws the world; compose it, `native-vulkan+compat-foreignscene`, `d3d11+compat-foreignscene` |
 | `d3d11` | plain D3D11 mode, the render graph off (`CS_ORG=0`); compose it, `d3d11+quick` |
 | `quick` | god mode, AI and combat off (`tai`, `tcai`) and time held, a shot 6 s after world-ready (past the fade-in), then exit; compose it, `native-vulkan+quick`, `d3d11+quick` |
@@ -951,7 +951,8 @@ kind of call that confines, moves, hides or captures the cursor, or changes the 
 run folder's `CSTestLab-cursor.jsonl`. It sees what gets through to Windows, not what the game held back (the log's `[Cursor]` lines).
 A background run fails when its window became the foreground window without the user's click or key, or when it touched the cursor
 or acquired the keyboard or mouse while unfocused (it would act on what the user types elsewhere); the reason names the caller. `result.json`'s `cursor` has the counts. Runs with CS off, with
-`CS_WINDOW_BACKGROUND=0` or with a `window foreground` step are recorded but not failed. A stage built without the gate fails.
+`CS_WINDOW_BACKGROUND=0` or with a `window foreground` step are recorded but not failed. `expect.focus_windows` names the classes of
+windows a mod in the run opens itself (SkyLine's splash), which may take the focus; the game's own window still fails the run. A stage built without the gate fails.
 
 **Power.** A run keeps the system awake but lets the displays sleep: perf-taa runs at the same frame rate with the monitors
 off. Community Shaders asks for the display while its window has focus; the lab helper drops that request.

@@ -7,6 +7,7 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 #	include "Testing/CaptureTest.h"
+#	include "Testing/ForeignApi.h"
 #	include "Testing/ForeignCompute.h"
 #	include "Testing/ForeignDepth.h"
 #	include "Testing/ForeignScene.h"
@@ -439,6 +440,7 @@ namespace Testing
 
 	void OnGameUpdate()
 	{
+		ForeignApi::OnGameUpdate();
 		ForeignDepth::OnGameUpdate();
 		ForeignCompute::OnGameUpdate();
 		ForeignScene::OnGameUpdate();

@@ -776,6 +776,8 @@ struct IDXGISwapChain_Present
 			// itself.
 			if (holdsPresent) {
 				presenter.HoldPresent();
+				// Other plugins go on drawing into their own textures.
+				RenderGraph::Engine::Tripwire::ForeignDraws::RunHeldPresent();
 				// Driver memory waits for a present to be freed, and frames go on without one.
 				RenderGraph::Engine::Native::FreeSlice::AfterPresent(!RenderGraph::Engine::Native::RenderThread::InRoutedRender());
 				return S_OK;

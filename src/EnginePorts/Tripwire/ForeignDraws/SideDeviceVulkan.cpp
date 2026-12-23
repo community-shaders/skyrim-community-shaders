@@ -56,7 +56,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 				return ring;
 			}
 
-			std::shared_ptr<RingTexture> MakeMirror(const char* a_name, const D3D11_TEXTURE2D_DESC& a_desc, rhi::Resource a_source) override
+			std::shared_ptr<RingTexture> MakeMirror(const char* a_name, const D3D11_TEXTURE2D_DESC& a_desc, rhi::Resource a_source, bool a_sizeOfDesc) override
 			{
 				rhi::VulkanResourceInfo source{};
 				if (!rhi::vulkan::get_resource_info(a_source, source) || !source.resource) {
@@ -64,8 +64,8 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 					return nullptr;
 				}
 				D3D11_TEXTURE2D_DESC desc{};
-				desc.Width = source.width;
-				desc.Height = source.height;
+				desc.Width = a_sizeOfDesc ? a_desc.Width : source.width;
+				desc.Height = a_sizeOfDesc ? a_desc.Height : source.height;
 				desc.MipLevels = source.mipLevels;
 				desc.ArraySize = source.arrayLayers;
 				desc.Format = a_desc.Format;
@@ -90,10 +90,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 				}
 				// The copy moves bytes as they are: DXVK must have picked the engine image's own format (a depth format it does not
 				// support becomes another, as in native).
-				if (static_cast<std::uint32_t>(info.image.format) != source.nativeFormat || info.image.extent.width != source.width ||
-					info.image.extent.height != source.height) {
+				if (static_cast<std::uint32_t>(info.image.format) != source.nativeFormat || info.image.extent.width != desc.Width ||
+					info.image.extent.height != desc.Height) {
 					logger::warn("[ORG] foreign draws: {}: DXVK's image (format {}, {}x{}) does not match the engine's (format {}, {}x{})", a_name,
-						static_cast<int>(info.image.format), info.image.extent.width, info.image.extent.height, source.nativeFormat, source.width, source.height);
+						static_cast<int>(info.image.format), info.image.extent.width, info.image.extent.height, source.nativeFormat, desc.Width, desc.Height);
 					return nullptr;
 				}
 				const auto rest = ::RenderGraph::HomeLayoutOf(info.image.layout);
