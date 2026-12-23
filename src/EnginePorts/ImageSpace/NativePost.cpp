@@ -1080,6 +1080,11 @@ namespace RenderGraph::Engine::ImageSpace
 			a_in.frameCounter = *g.frameCounter;
 			std::memcpy(a_in.refractionTint.data(), reinterpret_cast<const void*>(base + 0x98), sizeof(a_in.refractionTint));
 			a_in.dofCompute = *g.dofCompute;
+			// With the slots above, so the steps drawn are of the update that turned the slot on.
+			a_in.dofSteps = {};
+			if (const auto dof = EffectAt(3))
+				if (const auto* steps = Field<const bool*>(dof, 0x98))
+					std::memcpy(a_in.dofSteps.data(), steps, sizeof(a_in.dofSteps));
 			a_in.underwater = *g.underwater;
 			const auto underwater = Field<std::uintptr_t>(base, 0xb8);
 			a_in.underwaterData = underwater != 0;
@@ -1189,9 +1194,6 @@ namespace RenderGraph::Engine::ImageSpace
 			f.cameraNear = frustum.fNear;
 			f.cameraFar = frustum.fFar;
 			f.jitter = Snapshot::FrameCamera::Jitter();
-			if (const auto dof = EffectAt(3))
-				if (const auto* steps = Field<const bool*>(dof, 0x98))
-					std::memcpy(f.dofSteps.data(), steps, sizeof(f.dofSteps));
 			// The driver took the camera's near and far in its game half.
 			if (const auto& prepared = Native::Scene::Current(); prepared.valid && prepared.dofCamera) {
 				f.dofNear = prepared.dofNear;
