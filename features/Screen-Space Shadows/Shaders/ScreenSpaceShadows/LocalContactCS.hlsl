@@ -2,7 +2,7 @@
 // texel toward one of the lights that reach it. BLUR, the second pass, smooths the ray pattern into soft edges at
 // half resolution. There is no history, so the result is stable and only depends on the current frame's depth.
 // Output (R16G16_FLOAT): r = occlusion of the lights flagged ContactShadow (-1 = none reaches the surface),
-// g = linear view depth (0 = sky).
+// g = linear view depth, clamped to 60000 (half-float range).
 // The sun is covered by Bend (RaymarchCS).
 
 #include "Common/FrameBuffer.hlsli"
