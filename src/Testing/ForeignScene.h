@@ -3,6 +3,11 @@
 #include <cstdint>
 #include <string>
 
+namespace RE
+{
+	struct LocalMapMenu;
+}
+
 /**
  * @brief The test command "foreignscene": a scene another plugin renders through the engine on the game thread, as a minimap plugin does it.
  *
@@ -18,6 +23,15 @@ namespace Testing::ForeignScene
 
 	/** @brief Main thread, each game update (Testing::OnGameUpdate): keeps the HUD among the menus whose PreDisplay the game calls. */
 	void OnGameUpdate();
+
+	/**
+	 * @brief Main thread: calls a_call in each HUD display from now on, in HUDMenu::PreDisplay before the game's own, where a minimap
+	 * plugin renders its map.
+	 */
+	void SetHudDisplay(void (*a_call)());
+
+	/** @brief Main thread: the plugin's own local map, made at the first call, its camera placed over the player. Null when it cannot be. */
+	RE::LocalMapMenu* PlacedLocalMap();
 
 	/** @brief Logs the scenes rendered. False with a_error when none was. */
 	bool Check(std::string& a_error);
