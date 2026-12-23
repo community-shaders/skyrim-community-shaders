@@ -15,6 +15,9 @@
 
 #	include <algorithm>
 #	include <array>
+#	include <cstring>
+#	include <functional>
+#	include <memory>
 #	include <mutex>
 #	include <string>
 #	include <string_view>
@@ -656,6 +659,299 @@ V HSMain(InputPatch<V, 3> p, uint i : SV_OutputControlPointID) { return p[i]; }
 			winrt::com_ptr<ID3D11Device1> device1;
 			Expect(Query(Tripwire::EngineDevice(), device1) == E_NOINTERFACE && !device1, "QueryInterface", "ID3D11Device1 is not refused with E_NOINTERFACE");
 		}
+
+		constexpr std::string_view kFrameSource = R"(
+cbuffer Constants : register(b0) { float4 Colour; };
+Texture2D<float4> Source : register(t0);
+float4 VSMain(uint id : SV_VertexID) : SV_Position { float2 uv = float2((id << 1) & 2, id & 2); return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); }
+float4 PSMain(float4 position : SV_Position) : SV_Target { return Source.Load(int3(uint2(position.xy) % 16, 0)) + Colour; }
+)";
+
+		using Texel = std::array<std::uint8_t, 4>;
+
+		/** @brief A staging texture the plugin copied into, and what must be in it once the copy ran. */
+		struct PendingRead
+		{
+			std::string name;
+			winrt::com_ptr<ID3D11Texture2D> staging;
+			std::function<void(const D3D11_MAPPED_SUBRESOURCE&, const D3D11_TEXTURE2D_DESC&)> verify;
+		};
+
+		/** @brief A plugin's work over several updates (UpdateFrames): what it draws with and what it still waits to read. */
+		struct Frames
+		{
+			std::uint32_t update = 0;
+			winrt::com_ptr<ID3D11VertexShader> vs;
+			winrt::com_ptr<ID3D11PixelShader> ps;
+			winrt::com_ptr<ID3D11Buffer> constants, appended;
+			winrt::com_ptr<ID3D11BlendState> add;
+			struct Target
+			{
+				winrt::com_ptr<ID3D11Texture2D> texture;
+				winrt::com_ptr<ID3D11RenderTargetView> rtv;
+				winrt::com_ptr<ID3D11ShaderResourceView> srv;
+			};
+			Target once, sum, passes, first, second;
+			std::vector<PendingRead> reads;
+		};
+
+		std::unique_ptr<Frames>& GetFrames()
+		{
+			// Never destroyed: a run that ends early leaves D3D11 objects no device may be there for.
+			static auto* s_frames = new std::unique_ptr<Frames>;
+			return *s_frames;
+		}
+
+		constexpr std::uint32_t kDrawUpdates = 60;   // updates that draw
+		constexpr std::uint32_t kLastUpdate = 180;   // a copy not read by then never ran
+		constexpr Texel kOnce{ 200, 100, 50, 255 };  // drawn once by adding it, so a second run shows
+
+		HRESULT MapAs(ID3D11Resource* a_resource, D3D11_MAP a_type, UINT a_flags, D3D11_MAPPED_SUBRESOURCE& a_out)
+		{
+			using MapFn = HRESULT(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, D3D11_MAP, UINT, D3D11_MAPPED_SUBRESOURCE*);
+			auto* const context = Tripwire::EngineContext();
+			const auto map = Foreign<MapFn>(context, Tripwire::Kind::DeviceContext, "Map");
+			return map ? map(context, a_resource, 0, a_type, a_flags, &a_out) : E_NOTIMPL;
+		}
+
+		winrt::com_ptr<ID3D11Texture2D> MakeStaging(D3D11_TEXTURE2D_DESC a_desc)
+		{
+			a_desc.Usage = D3D11_USAGE_STAGING;
+			a_desc.BindFlags = 0;
+			a_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			a_desc.MiscFlags = 0;
+			return Create<ID3D11Texture2D>("CreateTexture2D", &a_desc, static_cast<const D3D11_SUBRESOURCE_DATA*>(nullptr));
+		}
+
+		void ExpectTexel(const D3D11_MAPPED_SUBRESOURCE& a_mapped, UINT a_x, const Texel& a_expected, std::string_view a_call, std::string_view a_what)
+		{
+			constexpr std::size_t kRow = 8;
+			Texel read{};
+			std::memcpy(read.data(), static_cast<const std::uint8_t*>(a_mapped.pData) + kRow * a_mapped.RowPitch + std::size_t(a_x) * read.size(), read.size());
+			Expect(read == a_expected, a_call,
+				fmt::format("{}: expected {} {} {} {}, read {} {} {} {}", a_what, a_expected[0], a_expected[1], a_expected[2], a_expected[3], read[0], read[1], read[2], read[3]));
+		}
+
+		bool MakeFrames(Frames& a_frames)
+		{
+			const auto compile = [](const char* a_entry, const char* a_target) {
+				winrt::com_ptr<ID3DBlob> blob, errors;
+				const HRESULT result = D3DCompile(kFrameSource.data(), kFrameSource.size(), "ForeignApiFrames.hlsl", nullptr, nullptr, a_entry, a_target, 0, 0, blob.put(), errors.put());
+				Expect(SUCCEEDED(result), a_entry, errors ? static_cast<const char*>(errors->GetBufferPointer()) : "the test shader did not compile");
+				return blob;
+			};
+			const auto vsCode = compile("VSMain", "vs_5_0"), psCode = compile("PSMain", "ps_5_0");
+			if (!vsCode || !psCode)
+				return false;
+			constexpr ID3D11ClassLinkage* kNoLinkage = nullptr;
+			constexpr const D3D11_SUBRESOURCE_DATA* kNoData = nullptr;
+			a_frames.vs = Create<ID3D11VertexShader>("CreateVertexShader", static_cast<const void*>(vsCode->GetBufferPointer()), vsCode->GetBufferSize(), kNoLinkage);
+			a_frames.ps = Create<ID3D11PixelShader>("CreatePixelShader", static_cast<const void*>(psCode->GetBufferPointer()), psCode->GetBufferSize(), kNoLinkage);
+			const D3D11_BUFFER_DESC constants{ sizeof(float) * 4, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+			a_frames.constants = Create<ID3D11Buffer>("CreateBuffer", &constants, kNoData);
+			const D3D11_BUFFER_DESC appended{ 256, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+			a_frames.appended = Create<ID3D11Buffer>("CreateBuffer", &appended, kNoData);
+			D3D11_BLEND_DESC add{};
+			add.RenderTarget[0] = { TRUE, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD,
+				D3D11_COLOR_WRITE_ENABLE_ALL };
+			a_frames.add = Create<ID3D11BlendState>("CreateBlendState", static_cast<const D3D11_BLEND_DESC*>(&add));
+			for (auto* target : { &a_frames.once, &a_frames.sum, &a_frames.passes, &a_frames.first, &a_frames.second }) {
+				const auto desc = Texture2(DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+				target->texture = Create<ID3D11Texture2D>("CreateTexture2D", &desc, kNoData);
+				if (!target->texture)
+					return false;
+				auto* const resource = static_cast<ID3D11Resource*>(target->texture.get());
+				target->rtv = Create<ID3D11RenderTargetView>("CreateRenderTargetView", resource, static_cast<const D3D11_RENDER_TARGET_VIEW_DESC*>(nullptr));
+				target->srv = Create<ID3D11ShaderResourceView>("CreateShaderResourceView", resource, static_cast<const D3D11_SHADER_RESOURCE_VIEW_DESC*>(nullptr));
+				if (!target->rtv || !target->srv)
+					return false;
+				constexpr std::array<float, 4> kBlack{};
+				Context("ClearRenderTargetView", target->rtv.get(), kBlack.data());
+			}
+			return a_frames.vs && a_frames.ps && a_frames.constants && a_frames.appended && a_frames.add;
+		}
+
+		/** @brief One draw over a_viewport of a_target: a_source's texels plus a_colour. The colour goes through an update of one buffer. */
+		void DrawOver(const Frames& a_frames, ID3D11RenderTargetView* a_target, const D3D11_VIEWPORT& a_viewport, ID3D11ShaderResourceView* a_source, const Texel& a_colour,
+			ID3D11BlendState* a_blend)
+		{
+			std::array<float, 4> colour{};
+			for (std::size_t i = 0; i < colour.size(); ++i)
+				colour[i] = static_cast<float>(a_colour[i]) / 255.0f;
+			Context("UpdateSubresource", static_cast<ID3D11Resource*>(a_frames.constants.get()), 0u, static_cast<const D3D11_BOX*>(nullptr),
+				static_cast<const void*>(colour.data()), 0u, 0u);
+			// The source was the target of a draw before it, and the target may be the source of one.
+			ID3D11ShaderResourceView* view = nullptr;
+			Context("PSSetShaderResources", 0u, 1u, &view);
+			Context("OMSetRenderTargets", 1u, &a_target, static_cast<ID3D11DepthStencilView*>(nullptr));
+			view = a_source;
+			Context("PSSetShaderResources", 0u, 1u, &view);
+			Context("RSSetViewports", 1u, &a_viewport);
+			Context("RSSetState", static_cast<ID3D11RasterizerState*>(nullptr));
+			Context("OMSetBlendState", a_blend, static_cast<const float*>(nullptr), 0xffffffffu);
+			Context("OMSetDepthStencilState", static_cast<ID3D11DepthStencilState*>(nullptr), 0u);
+			Context("IASetInputLayout", static_cast<ID3D11InputLayout*>(nullptr));
+			Context("IASetPrimitiveTopology", D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			Context("VSSetShader", a_frames.vs.get(), static_cast<ID3D11ClassInstance* const*>(nullptr), 0u);
+			Context("PSSetShader", a_frames.ps.get(), static_cast<ID3D11ClassInstance* const*>(nullptr), 0u);
+			ID3D11Buffer* constants = a_frames.constants.get();
+			Context("PSSetConstantBuffers", 0u, 1u, &constants);
+			Context("Draw", 3u, 0u);
+		}
+
+		/** @brief The plugin's copy of an engine texture, at the size its GetDesc gives the plugin. */
+		void CopyEngineTexture(Frames& a_frames, RE::RENDER_TARGETS::RENDER_TARGET a_target, std::string_view a_name, bool a_drawn)
+		{
+			auto* const texture = reinterpret_cast<ID3D11Texture2D*>(EngineTarget(a_target).texture);
+			const auto getDesc = texture ? Foreign<void(STDMETHODCALLTYPE*)(ID3D11Texture2D*, D3D11_TEXTURE2D_DESC*)>(texture, Tripwire::Kind::Texture2D, "GetDesc") : nullptr;
+			if (!getDesc)
+				return Expect(false, "GetDesc", fmt::format("{} has no texture handle", a_name));
+			D3D11_TEXTURE2D_DESC desc{};
+			getDesc(texture, &desc);
+			Expect(desc.Width > 1 && desc.Height > 1, "GetDesc", fmt::format("{} is {}x{} to a plugin", a_name, desc.Width, desc.Height));
+			auto staging = MakeStaging(desc);
+			if (!staging)
+				return;
+			Context("CopyResource", static_cast<ID3D11Resource*>(staging.get()), static_cast<ID3D11Resource*>(texture));
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			HRESULT result = MapAs(staging.get(), D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, mapped);
+			Expect(result == DXGI_ERROR_WAS_STILL_DRAWING, "Map",
+				fmt::format("a read of {}'s copy in its own update, not waiting, gives {:#x}", a_name, static_cast<std::uint32_t>(result)));
+			if (SUCCEEDED(result))
+				Context("Unmap", static_cast<ID3D11Resource*>(staging.get()), 0u);
+			result = MapAs(staging.get(), D3D11_MAP_READ, 0, mapped);
+			Expect(SUCCEEDED(result) && mapped.pData, "Map", fmt::format("a read of {}'s copy in its own update gives {:#x}", a_name, static_cast<std::uint32_t>(result)));
+			if (SUCCEEDED(result))
+				Context("Unmap", static_cast<ID3D11Resource*>(staging.get()), 0u);
+			a_frames.reads.push_back({ fmt::format("the copy of {}", a_name), std::move(staging),
+				[name = std::string(a_name), a_drawn](const D3D11_MAPPED_SUBRESOURCE& a_mapped, const D3D11_TEXTURE2D_DESC& a_desc) {
+					// A target the frame did not draw is right with zeros.
+					if (!a_drawn)
+						return;
+					bool any = false;
+					for (UINT row = 0; row < a_desc.Height && !any; ++row) {
+						const auto* bytes = static_cast<const std::uint8_t*>(a_mapped.pData) + std::size_t(row) * a_mapped.RowPitch;
+						any = std::any_of(bytes, bytes + a_mapped.RowPitch, [](std::uint8_t a_byte) { return a_byte != 0; });
+					}
+					Expect(any, "CopyResource", fmt::format("the copy of {} is all zeros", name));
+				} });
+		}
+
+		void ReadLater(Frames& a_frames, ID3D11Texture2D* a_texture, const Texel& a_expected, std::string_view a_what)
+		{
+			auto staging = MakeStaging(Texture2(DXGI_FORMAT_R8G8B8A8_UNORM, 0));
+			if (!staging)
+				return;
+			Context("CopyResource", static_cast<ID3D11Resource*>(staging.get()), static_cast<ID3D11Resource*>(a_texture));
+			a_frames.reads.push_back({ std::string(a_what), std::move(staging),
+				[a_expected, what = std::string(a_what)](const D3D11_MAPPED_SUBRESOURCE& a_mapped, const D3D11_TEXTURE2D_DESC&) {
+					ExpectTexel(a_mapped, 8, a_expected, "Draw", what);
+				} });
+		}
+
+		void FirstUpdate(Frames& a_frames)
+		{
+			constexpr D3D11_VIEWPORT kWhole{ 0.0f, 0.0f, 16.0f, 16.0f, 0.0f, 1.0f };
+			constexpr Texel kNothing{};
+			DrawOver(a_frames, a_frames.once.rtv.get(), kWhole, nullptr, kOnce, a_frames.add.get());
+
+			// Two passes through one texture. Each reads what was drawn into it just before.
+			constexpr Texel kFirst{ 10, 20, 30, 255 }, kSecond{ 90, 80, 70, 255 };
+			DrawOver(a_frames, a_frames.passes.rtv.get(), kWhole, nullptr, kFirst, nullptr);
+			DrawOver(a_frames, a_frames.first.rtv.get(), kWhole, a_frames.passes.srv.get(), kNothing, nullptr);
+			DrawOver(a_frames, a_frames.passes.rtv.get(), kWhole, nullptr, kSecond, nullptr);
+			DrawOver(a_frames, a_frames.second.rtv.get(), kWhole, a_frames.passes.srv.get(), kNothing, nullptr);
+			auto wide = Texture2(DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+			wide.Width *= 2;
+			if (auto staging = MakeStaging(wide)) {
+				const auto copy = [&](UINT a_x, ID3D11Texture2D* a_from) {
+					Context("CopySubresourceRegion", static_cast<ID3D11Resource*>(staging.get()), 0u, a_x, 0u, 0u, static_cast<ID3D11Resource*>(a_from), 0u,
+						static_cast<const D3D11_BOX*>(nullptr));
+				};
+				copy(0, a_frames.first.texture.get());
+				copy(16, a_frames.second.texture.get());
+				a_frames.reads.push_back({ "two passes through one texture", std::move(staging),
+					[=](const D3D11_MAPPED_SUBRESOURCE& a_mapped, const D3D11_TEXTURE2D_DESC&) {
+						ExpectTexel(a_mapped, 8, kFirst, "Draw", "the first pass through the shared texture");
+						ExpectTexel(a_mapped, 24, kSecond, "Draw", "the second pass through the shared texture");
+					} });
+			}
+
+			// A plugin appends to a buffer it discarded before a draw that ended the list.
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			for (const auto type : { D3D11_MAP_WRITE_DISCARD, D3D11_MAP_WRITE_NO_OVERWRITE }) {
+				const HRESULT result = MapAs(a_frames.appended.get(), type, 0, mapped);
+				Expect(SUCCEEDED(result) && mapped.pData, "Map",
+					fmt::format("a {} map gives {:#x}", type == D3D11_MAP_WRITE_DISCARD ? "discard" : "no-overwrite", static_cast<std::uint32_t>(result)));
+				if (SUCCEEDED(result))
+					Context("Unmap", static_cast<ID3D11Resource*>(a_frames.appended.get()), 0u);
+				DrawOver(a_frames, reinterpret_cast<ID3D11RenderTargetView*>(EngineTarget(RE::RENDER_TARGETS::kFRAMEBUFFER).RTV), kWhole, nullptr, kNothing,
+					a_frames.add.get());
+			}
+
+			CopyEngineTexture(a_frames, RE::RENDER_TARGETS::kMAIN, "kMAIN", true);
+			CopyEngineTexture(a_frames, RE::RENDER_TARGETS::kLOCAL_MAP, "kLOCAL_MAP", false);
+		}
+
+		/** @brief Reads the copies that arrived, without waiting. */
+		void ReadArrived(Frames& a_frames)
+		{
+			std::erase_if(a_frames.reads, [](const PendingRead& a_read) {
+				D3D11_MAPPED_SUBRESOURCE mapped{};
+				const HRESULT result = MapAs(a_read.staging.get(), D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, mapped);
+				if (result == DXGI_ERROR_WAS_STILL_DRAWING)
+					return false;
+				Expect(SUCCEEDED(result) && mapped.pData, "Map", fmt::format("a read of {} gives {:#x}", a_read.name, static_cast<std::uint32_t>(result)));
+				if (SUCCEEDED(result)) {
+					D3D11_TEXTURE2D_DESC desc{};
+					a_read.staging->GetDesc(&desc);
+					if (mapped.pData)
+						a_read.verify(mapped, desc);
+					Context("Unmap", static_cast<ID3D11Resource*>(a_read.staging.get()), 0u);
+				}
+				return true;
+			});
+		}
+
+		/** @brief One update of the plugin. False once it drew all it draws and read every copy, or gave up. */
+		bool UpdateFrames(Frames& a_frames)
+		{
+			const auto update = a_frames.update++;
+			if (update == 0) {
+				if (!MakeFrames(a_frames))
+					return false;
+				FirstUpdate(a_frames);
+			} else
+				ReadArrived(a_frames);
+			if (update < kDrawUpdates) {
+				// One more in every update: an update no present showed counts too, and one shown for several frames counts once.
+				constexpr D3D11_VIEWPORT kWhole{ 0.0f, 0.0f, 16.0f, 16.0f, 0.0f, 1.0f };
+				DrawOver(a_frames, a_frames.sum.rtv.get(), kWhole, nullptr, { 1, 2, 3, 0 }, a_frames.add.get());
+				// The texture drawn in the first update, shown in every one.
+				constexpr D3D11_VIEWPORT kCorner{ 32.0f, 32.0f, 128.0f, 128.0f, 0.0f, 1.0f };
+				DrawOver(a_frames, reinterpret_cast<ID3D11RenderTargetView*>(EngineTarget(RE::RENDER_TARGETS::kFRAMEBUFFER).RTV), kCorner, a_frames.once.srv.get(), {}, nullptr);
+			}
+			if (update + 1 == kDrawUpdates) {
+				ReadLater(a_frames, a_frames.once.texture.get(), kOnce, "a texture drawn once");
+				ReadLater(a_frames, a_frames.sum.texture.get(), { kDrawUpdates, 2 * kDrawUpdates, 3 * kDrawUpdates, 0 }, "a texture drawn into in every update");
+			}
+			if (update < kDrawUpdates || (!a_frames.reads.empty() && update < kLastUpdate))
+				return true;
+			for (const auto& read : a_frames.reads)
+				Expect(false, "Map", fmt::format("{} never arrived", read.name));
+			return false;
+		}
+
+		void Finish()
+		{
+			auto& result = GetApiResult();
+			std::lock_guard guard(result.lock);
+			result.done = true;
+			if (result.failed.empty())
+				logger::info("[TEST] foreignapi: PASS ({} checks)", result.checks);
+			else
+				logger::error("[TEST] foreignapi: FAILED calls: {} ({} checks)", result.failed, result.checks);
+		}
 	}
 
 	void Run()
@@ -680,14 +976,19 @@ V HSMain(InputPatch<V, 3> p, uint i : SV_OutputControlPointID) { return p[i]; }
 			// A write to an engine texture is dropped, and the log names the plugin and the call.
 			Context("CopyResource", reinterpret_cast<ID3D11Resource*>(EngineTarget(RE::RENDER_TARGETS::kFRAMEBUFFER).texture),
 				static_cast<ID3D11Resource*>(objects.sampled.get()));
+			GetFrames() = std::make_unique<Frames>();
+			return;
 		}
-		auto& result = GetApiResult();
-		std::lock_guard guard(result.lock);
-		result.done = true;
-		if (result.failed.empty())
-			logger::info("[TEST] foreignapi: PASS ({} checks)", result.checks);
-		else
-			logger::error("[TEST] foreignapi: FAILED calls: {} ({} checks)", result.failed, result.checks);
+		Finish();
+	}
+
+	void OnGameUpdate()
+	{
+		auto& frames = GetFrames();
+		if (!frames || UpdateFrames(*frames))
+			return;
+		frames.reset();
+		Finish();
 	}
 
 	bool Check(std::string& a_error)
@@ -695,7 +996,7 @@ V HSMain(InputPatch<V, 3> p, uint i : SV_OutputControlPointID) { return p[i]; }
 		auto& result = GetApiResult();
 		std::lock_guard guard(result.lock);
 		if (!result.done)
-			a_error = "foreignapi did not run";
+			a_error = "foreignapi did not run or did not finish";
 		else if (!result.failed.empty())
 			a_error = "foreignapi failed: " + result.failed;
 		else
@@ -709,6 +1010,7 @@ V HSMain(InputPatch<V, 3> p, uint i : SV_OutputControlPointID) { return p[i]; }
 namespace Testing::ForeignApi
 {
 	void Run() {}
+	void OnGameUpdate() {}
 	bool Check(std::string&) { return true; }
 }
 

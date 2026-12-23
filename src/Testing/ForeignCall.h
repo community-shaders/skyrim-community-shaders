@@ -22,9 +22,9 @@ namespace Testing::ForeignCall
 	namespace Tripwire = RenderGraph::Engine::Tripwire;
 
 	/**
-	 * @brief A call stub in an executable page of its own: it calls the target with up to eight arguments, so the target's return
+	 * @brief A call stub in an executable page of its own: it calls the target with up to nine arguments, so the target's return
 	 * address is in the stub, in no module. Tripwire then takes the caller for another plugin.
-	 *   mov r11, target; sub rsp, 48h; copy arguments 5 to 8 below; call r11; add rsp, 48h; ret
+	 *   mov r11, target; sub rsp, 48h; copy arguments 5 to 9 below; call r11; add rsp, 48h; ret
 	 */
 	inline void* Stub(void* a_target)
 	{
@@ -36,7 +36,7 @@ namespace Testing::ForeignCall
 		constexpr std::size_t kPage = 4096;
 		constexpr std::size_t kStride = 96;
 		// clang-format off
-		std::array<std::uint8_t, 68> code{
+		std::array<std::uint8_t, 81> code{
 			0x49, 0xBB, 0, 0, 0, 0, 0, 0, 0, 0,              // mov r11, target
 			0x48, 0x83, 0xEC, 0x48,                          // sub rsp, 48h
 			0x48, 0x8B, 0x44, 0x24, 0x70,                    // mov rax, [rsp+70h]   (argument 5)
@@ -47,6 +47,8 @@ namespace Testing::ForeignCall
 			0x48, 0x89, 0x44, 0x24, 0x30,                    // mov [rsp+30h], rax
 			0x48, 0x8B, 0x84, 0x24, 0x88, 0x00, 0x00, 0x00,  // mov rax, [rsp+88h]   (argument 8)
 			0x48, 0x89, 0x44, 0x24, 0x38,                    // mov [rsp+38h], rax
+			0x48, 0x8B, 0x84, 0x24, 0x90, 0x00, 0x00, 0x00,  // mov rax, [rsp+90h]   (argument 9)
+			0x48, 0x89, 0x44, 0x24, 0x40,                    // mov [rsp+40h], rax
 			0x41, 0xFF, 0xD3,                                // call r11
 			0x48, 0x83, 0xC4, 0x48,                          // add rsp, 48h
 			0xC3,                                            // ret

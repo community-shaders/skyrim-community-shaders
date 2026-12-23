@@ -1,6 +1,8 @@
 # The D3D11 calls a plugin makes around its own drawing, made from code outside CS and the game (Testing/ForeignApi.h): GetDevice on
 # every kind of engine object and of the plugin's own objects, each state getter after its setter, a save and restore of the whole
-# context state, and the multithread interface. Each failed check is a "[TEST] foreignapi: FAIL <call>" line, and
+# context state, and the multithread interface. Then over 60 updates: a texture drawn once and shown in every one (an orange square in
+# the upper left corner), one drawn into in every update, two passes through one texture, and copies of its own textures, kMAIN and
+# the local map read back. Each failed check is a "[TEST] foreignapi: FAIL <call>" line, and
 # "foreignapi check" fails the run naming the calls. It needs a native mode: native-vulkan+compat-foreignapi,
 # native-d3d12+compat-foreignapi.
 extends = ["base"]
@@ -21,7 +23,7 @@ do = "foreignapi"
 
 [[steps]]
 at = "previous"
-frames = 60
+frames = 240
 do = "foreignapi"
 arg = "check"
 
