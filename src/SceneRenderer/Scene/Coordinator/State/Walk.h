@@ -36,7 +36,6 @@ namespace SceneRenderer::Scene
 			std::array<std::uint32_t, static_cast<std::size_t>(Ineligible::Count)> ineligible{};
 			std::array<std::uint32_t, 64> techniqueRejects{};
 			std::array<std::uint32_t, 16> notTriShapeByType{};  // NotTriShape verdicts by the geometry's type byte (+0x150)
-			std::uint32_t classifyHits = 0;
 			std::uint32_t rootAdmitted = 0;  // records of objects Coordinator::RootAdmitted takes without their flags
 			std::uint64_t leafMissing = 0;  // leafStats.missing
 			std::array<double, static_cast<std::size_t>(BuildPart::Count)> partMs{};  // the chunk's PartTimer (CS_DCLF_PROFILE)
@@ -50,11 +49,10 @@ namespace SceneRenderer::Scene
 			Api::EntryClass entryClass = Api::EntryClass::None;
 			bool ownerSet = false;                             // resolved once
 			Extensions::OwnerClassRule owner;
-			bool verdictSet = false;
-			CoordinatorTracked::Tracked::StaticVerdict verdict;
 			bool candidateSet = false;                         // classified, or its frame verdict changed
 			std::uint32_t candidateFrame = 0;
 			Ineligible candidateReason = Ineligible::None;
+			const void* candidateProperty = nullptr;
 		};
 		/** @brief Reads only the frozen mirror, the entry's own Tracked and the pass snapshot. Never a table, slot or other entry. */
 		struct EvalResult

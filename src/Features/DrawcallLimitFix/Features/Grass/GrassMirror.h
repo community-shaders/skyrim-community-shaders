@@ -138,6 +138,7 @@ namespace DCLF::Features::Grass
 		MeshSource source;
 		GrassInstances::MeshRow row;
 		std::shared_ptr<const void> vertexOwner, indexOwner;  // GpuResources leases
+		std::uint32_t arenaIndices = 0;  // its range of the index arena, from row.firstIndex: indexCount rounded up to even
 		bool resolved = false, failed = false;
 	};
 
@@ -201,9 +202,9 @@ namespace DCLF::Features::Grass
 		std::uint32_t ShapeSlots() const { return static_cast<std::uint32_t>(slotShapes.size()); }
 		std::uint32_t BucketSlots() const { return static_cast<std::uint32_t>(buckets.size()); }
 		std::uint32_t MeshSlots() const { return static_cast<std::uint32_t>(meshSlots.size()); }
-		/** @brief The index arena's used length in indices, and the meshes that found no room in it (drawn by no tier). */
+		/** @brief The index arena's used length in indices, and the meshes that wait for room in it (drawn by no tier). */
 		std::uint32_t IndexArenaEnd() const { return indexEnd; }
-		std::uint32_t IndexArenaMisses() const { return indexMisses; }
+		std::uint32_t IndexArenaMisses() const { return static_cast<std::uint32_t>(arenaWaiting.size()); }
 		/** @brief Resend everything, for a new table backing. */
 		void MarkAllChanged();
 
@@ -212,7 +213,10 @@ namespace DCLF::Features::Grass
 			std::vector<std::uint32_t> shapes, buckets, meshes;
 			std::vector<std::pair<std::uint32_t, std::uint32_t>> freedRanges;  // instance ranges whose owners become ~0u
 		};
-		/** @brief Leases new meshes first. A mesh that cannot be leased draws nothing, and its tier names kNoMesh. */
+		/**
+		 * @brief Leases new meshes first and gives them their index ranges. A mesh without either draws nothing, and its tier names
+		 * kNoMesh. One that only lacks room in the index arena is tried again when another mesh gives its range back.
+		 */
 		void TakeChanges(Changes& a_changes);
 		const GrassInstances::ShapeRow& SlotRow(std::uint32_t a_slot) const;
 		const std::vector<GrassInstances::Instance>* SlotInstances(std::uint32_t a_slot) const;
@@ -251,7 +255,9 @@ namespace DCLF::Features::Grass
 		void RemoveMeshUser(const void* a_key);
 		void LayOutVisible();
 		void PruneTombstones();
-		std::uint32_t PlaceIndices(std::uint32_t a_slot, std::uint32_t a_count);
+		/** @brief Whether the mesh is settled now: it draws, or never will. Otherwise it waits, in a_pending or for the index arena. */
+		bool ResolveMesh(std::uint32_t a_slot, Mesh& a_mesh, std::vector<std::uint32_t>& a_pending);
+		void ReturnIndices(Mesh& a_mesh);
 
 		Shapes shapes;
 		Buckets buckets;
@@ -266,14 +272,11 @@ namespace DCLF::Features::Grass
 		ankerl::unordered_dense::map<const void*, Mesh> meshes;
 		std::vector<const void*> meshSlots;
 		std::vector<std::uint32_t> freeMeshSlots, changedMeshes;
-		// Each mesh slot's range of the index arena. A slot keeps its range for any later mesh that fits in it, so the ranges are
-		// given out once and never move; a larger mesh takes a new range at the end.
-		struct IndexRange
-		{
-			std::uint32_t first = GrassInstances::kNoIndices, capacity = 0;
-		};
-		std::vector<IndexRange> indexRanges;
-		std::uint32_t indexEnd = 0, indexMisses = 0;
+		// The index arena. A mesh's range stays where it is while the mesh lives, and is free again with its slot. GrassIndicesCS
+		// writes every mesh's range again each frame before the draws, so a range can change owners between two commits.
+		std::map<std::uint32_t, std::uint32_t> freeIndices;  // first to count, coalesced
+		std::uint32_t indexEnd = 0;
+		std::vector<std::uint32_t> arenaWaiting;  // slots of meshes that found no room
 		std::uint32_t instanceSlots = 0;
 		std::uint64_t instanceCount = 0;
 		std::map<std::uint32_t, std::uint32_t> freeRanges;  // first to count, coalesced

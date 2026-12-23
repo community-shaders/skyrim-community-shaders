@@ -196,6 +196,8 @@ namespace SceneRenderer
 			std::uint32_t renderMode = 0;
 			/** @brief Whether DCLF draws this view this frame. Only covered views are captured. */
 			bool covered = false;
+			/** @brief The shadow epoch that draws this view was submitted this render. A covered view whose epoch was not ready stays false. */
+			bool drawn = false;
 			/**
 			 * @brief DCLF's prediction of the depth target and slice. A sun cascade with volumetricCopy is drawn twice, the copy first.
 			 */
@@ -229,6 +231,8 @@ namespace SceneRenderer
 		void AdoptList(const ShadowViews& a_list);
 		/** @brief Render side, after AdoptList, the capacity and the drawable decision: covers the views. */
 		void CoverAdopted();
+		/** @brief Render side: the shadow epoch that draws view a_id was submitted. */
+		void NoteDrawn(std::uint32_t a_id);
 		/** @brief Native's render side, on a copy of the game half's list: a_light's views are not drawn this render. */
 		void DropLight(const RE::BSShadowLight* a_light);
 		/** @brief Native's render side, on a copy: a_light's views that draw into kSHADOWMAPS slice a_from draw into a_to instead. */

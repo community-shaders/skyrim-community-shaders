@@ -237,7 +237,13 @@ namespace SceneRenderer
 		unrecorded = false;
 		drawable = true;
 		for (auto& view : views)
-			view.covered = false;
+			view.covered = view.drawn = false;
+	}
+
+	void ShadowViews::NoteDrawn(std::uint32_t a_id)
+	{
+		if (a_id < views.size())
+			views[a_id].drawn = true;
 	}
 
 	void ShadowViews::CoverAdopted()

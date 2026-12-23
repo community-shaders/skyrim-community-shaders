@@ -4,7 +4,8 @@
 // - DCLF's draws read them as frame textures. So the reflection's faces, drawn before the main pass captures, read them too.
 // - The engine draw families (sky, water) latch their heap indices per draw (OrgHandles, Common/PhysicalSkyOrgHandles.hlsli).
 // The LUTs, the AP shadow and the sky tail are graph textures (ORGPhysicalSky). The rest are still D3D11's. In guest mode a draw reads what the feature binds.
-// In native mode no D3D11 work runs, so a draw reads a zero view of the declared kind. Every reader takes zero as no contribution.
+// In native mode no D3D11 work runs, so a draw reads a zero view of the declared kind. Zero is no contribution to
+// every reader but the clouds': there it is zero transmittance, so BeginFrame (ORGPhysicalSky) keeps enableVolumetricClouds off until they are written.
 
 #include "SceneRenderer/Api/Feature.h"
 #include "EnginePorts/Textures/GpuTextures.h"

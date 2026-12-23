@@ -357,6 +357,9 @@ namespace DCLF::Features::Lod::Covers
 		void Close(Cover& a_cover)
 		{
 			ReleaseHeld(a_cover);
+			// The scene stops waiting for references that may never come now.
+			if (a_cover.named)
+				Extensions::PushStacked(coverChannel, a_cover.token | kClosedCover, {}, {});
 			freeSlots.push_back(a_cover.slot);
 			detached.fetch_add(1, std::memory_order_relaxed);
 			covers.erase(covers.begin() + (&a_cover - covers.data()));

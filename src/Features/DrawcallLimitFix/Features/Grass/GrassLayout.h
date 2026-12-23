@@ -41,7 +41,8 @@ namespace DCLF::GrassInstances
 	static_assert(sizeof(ShapeRow) == 32);
 
 	inline constexpr std::uint32_t kNoIndices = ~0u;
-	// The index arena's size in R16 indices. A mesh that finds no room in it is not drawn, and the grass report says so.
+	// The index arena's size in R16 indices. A mesh that finds no room in it is not drawn until another mesh leaves,
+	// and the grass report says so.
 	inline constexpr std::uint32_t kIndexArenaIndices = 1u << 18;
 
 	/**

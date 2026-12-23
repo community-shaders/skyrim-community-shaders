@@ -426,8 +426,6 @@ namespace DCLF::Reports
 				stats.slotViolations, stats.slotViolations ? " <- SLOT VIOLATION" : "");
 			if (const auto admitted = std::exchange(stats.rootAdmitted, 0))
 				logger::info("[DCLF] object LOD shapes without the LOD flags (DynDOLOD's tree LOD and passthru shapes): {} records written since the last report", admitted);
-			if (stats.classifyHits)
-				logger::info("[DCLF] classification cache (the last pass): {} served from the cache", stats.classifyHits);
 			{
 				std::string techniques;
 				for (std::size_t t = 0; t < stats.techniqueRejects.size(); ++t) {

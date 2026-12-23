@@ -70,7 +70,7 @@ namespace DCLF::Features::Grass
 			const auto ready = a_mirror.ReadinessOf();
 			const auto misses = a_mirror.IndexArenaMisses();
 			return fmt::format("[DCLF] grass mirror: {} shapes, {} instances, {} buckets ({} drawable), {} meshes ({} leased, {} failed, {} pending){}; {} adds, {} shape removes, {} group removes, {} stale-seq drops; "
-							   "index arena {} of {} indices, {} meshes without room{}\n",
+							   "index arena {} of {} indices, {} meshes waiting for room{}\n",
 				a_mirror.Size(), a_mirror.InstanceCount(), a_mirror.BucketCount(), ready.bucketsDrawable, a_mirror.MeshCount(), ready.meshesResolved, ready.meshesFailed,
 				ready.meshesPending, installed ? "" : ", sink not installed", s.adds, s.removes, s.groupRemoves,
 				s.stale, a_mirror.IndexArenaEnd(), GrassInstances::kIndexArenaIndices, misses, misses ? " <- GRASS HOLES" : "");

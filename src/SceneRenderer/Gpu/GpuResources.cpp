@@ -195,6 +195,24 @@ namespace SceneRenderer
 		return lease;
 	}
 
+	Util::Resolved<GpuResources::MeshLease> GpuResources::LeaseMesh(ID3D11Buffer* a_vertex, ID3D11Buffer* a_index)
+	{
+		using Result = Util::Resolved<MeshLease>;
+		if (!a_vertex || !a_index)
+			return Result::Empty();
+		if (!Enabled())
+			return Result::Pending(Util::Wake::ContextPublished, "the render graph is not up yet");
+		auto vertex = Acquire(a_vertex);
+		if (!vertex)
+			return Result::Never("its vertex buffer cannot be imported");
+		auto index = Acquire(a_index);
+		if (!index)
+			return Result::Never("its index buffer cannot be imported");
+		if (!vertex->buffer.ref || !index->buffer.ref)
+			return Result::Never("a buffer of it has no view");
+		return Result::Ready({ std::move(*vertex), std::move(*index) });
+	}
+
 	GpuResources::LeasedBuffer GpuResources::Insert(ID3D11Buffer* a_buffer, winrt::com_ptr<ID3D11Buffer> a_reference, const Buffer& a_resolved,
 		const DxvkOrgInteropTrackedResource* a_tracked, RenderGraph::Engine::Buffers::Direct* a_direct)
 	{

@@ -63,11 +63,11 @@ namespace DCLF::Features::Lod::Gates
 		{
 			auto& entries = a_state.gateEntries;
 			entries.clear();
-			bool lacking = false;
-			a_context.SubtreeEntries(a_root, entries, lacking);
+			// Geometries this batch attaches have no entry yet. They are tagged as they get one, by the root's mark.
+			const auto subtree = a_context.SubtreeEntries(a_root, entries);
 			for (const void* geometry : entries)
 				TagGate(a_context, a_state, static_cast<const RE::BSGeometry*>(geometry), a_token, a_side);
-			return lacking;
+			return subtree.lacking;
 		}
 
 		bool GateGeometryReady(const Context& a_context, const RE::BSGeometry* a_geometry)
@@ -188,8 +188,8 @@ namespace DCLF::Features::Lod::Gates
 				}
 				auto& entries = a_state.gateEntries;
 				entries.clear();
-				bool lacking = false;
-				a_context.SubtreeEntries(root, entries, lacking);
+				// Only what the gate tagged or held out matters here, and all of that has an entry.
+				(void)a_context.SubtreeEntries(root, entries);
 				for (const void* key : entries) {
 					const auto* geometry = static_cast<const RE::BSGeometry*>(key);
 					const auto tag = gateTags.find(geometry);

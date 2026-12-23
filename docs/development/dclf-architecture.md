@@ -757,9 +757,9 @@ missing events before.
 -   **The derivation cache** (`Tracked::Derived`): an object's positive derivation (descriptors, static flags, pipeline key,
     geometry, pipeline and material slots), valid while its witnesses hold (TriShape, property and material pointers, fade state,
     interior, alpha below one, technique, sub-pass, hint, decal bias, the slot tables' generation). A slot is checked against its
-    key before it is served. `Tracked::StaticVerdict` caches negative verdicts against the same witnesses (rendererData included:
-    a stale negative would leave an object native for good). A classification stands until an event takes it again; a full
-    evaluation (`BuildFullOrder`) runs only after a reset, a load or a live toggle that enters the classification.
+    key before it is served. A classification (`Tracked::candidateReason`), a refusal too, stands until an event takes it again,
+    and is then made anew from the records: nothing of an earlier refusal is reused. A full evaluation (`BuildFullOrder`) runs
+    only after a reset, a load or a live toggle that enters the classification.
 -   **Two phases.** The scene phase (`BuildFrame(Phase::Scene)`) writes the records; the accumulate phase
     (`BuildFrame(Phase::Accumulate)`) joins them to their membership passes. The scene phase decides nothing that needs the pass:
     `Eligibility::DeferredToAccumulate` defers `Ineligible::Decal` to the join (rejecting decals early dropped 452 accumulated
@@ -2514,7 +2514,8 @@ epoch (Features/ParticleShader: feature, port, programs, rows, snapshots, census
     It also keeps Core's capture current. Core captures the property at attach, before `TESEffectShader`'s first update sets its
     textures, technique and blend flags, so the writer pushes a property and alpha recapture the first time it sees them and when
     they change. A geometry attached before its property is set has no property in Core's capture and is never followed, so the
-    writer pushes a leaf update for it; a leaf update whose property differs from the cached verdict's reschedules it.
+    writer pushes a leaf update for it; a leaf update whose property differs from the one a refusal read
+    (`Tracked::candidateProperty`) reschedules it.
 -   **Rows.** The palette rows class writes a 12-row header (`SetupGeometry`'s fVars0-4, Color1-3, Velocity, Acceleration, Wind, then
     ScaleAdjust and the quad count) and the quads, three rows a vertex. ScaleAdjust and VParams are frame globals (`particle-shader`).
 -   **Draw.** `ProgramFamily::ParticleShader` (raster bit 19) builds Particle.hlsl's `DCLF_BINDLESS` build: techniques 0-3, no vertex
@@ -2916,7 +2917,9 @@ drawn and comes back before the cover detaches (`Features/Lod/LodCovers.{h,cpp}`
     objects fade in over the LOD, both drawn. It lowers terrain LOD under the whole loaded grid, also under cells whose land is not there.
 -   **Drawn.** The attach hands the cover's geometry to the scene lane (`Extensions::PushStacked`). When every part is claimed, the commit
     settles the cover and its delta carries the token. The frame that adopts the publication notes the token (`NoteDrawn`), one atomic per
-    cover. A cover waits for all of its cell's references, trees too.
+    cover. A cover waits for all of its cell's references, trees too. Its geometries are listed after the batch that attaches them,
+    when they have entries. A reference with a missing record, or not yet under a node the scene draws from, keeps the cover waiting
+    until it is there, its root detaches or the cover closes.
 -   **Held.** Outside a load screen, and where the LOD block has objects for the cell, the cover's references are held at fade amount
     0 (`+0x100`) from their attach: loaded and made ready, but not drawn, so a reference that waits for its textures never shows beside
     its LOD. A held reference in the player's own cell is let go at once.

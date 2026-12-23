@@ -176,7 +176,6 @@ namespace SceneRenderer
 			std::uint32_t geometriesAlive = 0, pipelinesAlive = 0, materialsAlive = 0;
 			// Objects left native by Ineligible::Technique, by technique id. 63 is refraction.
 			std::array<std::uint32_t, 64> techniqueRejects{};
-			std::uint32_t classifyHits = 0;
 			// Records written of objects taken without their type's property flags under its class root, since the last report.
 			std::uint64_t rootAdmitted = 0;
 			// In ms. Measured only with CS_DCLF_PROFILE, so the loop makes no clock calls otherwise.
@@ -907,7 +906,7 @@ namespace SceneRenderer
 		void MergeCounters(EvalCounters& a_counters);
 		void MergeMirrorReads(MirrorReadStats& a_counts);
 		std::uint32_t FanoutMode(std::size_t a_count, std::size_t a_least = kFanoutMinEntries) const;
-		/** @brief The caches witness the object, not the switches, so a live toggle the classification reads drops them all. */
+		/** @brief Classifications follow the object's events, not the switches, so a live toggle the classification reads drops them all. */
 		void InvalidateVerdicts();
 
 		void BuildAccumulatePhase();

@@ -122,7 +122,6 @@ namespace SceneRenderer::Scene
 		stats.notTriShapeByType.fill(0);
 		stats.shadowMaskPipelines = 0;
 		stats.materialsEvaluated = 0;
-		stats.classifyHits = 0;
 		stats.derivedHits = 0;
 		stats.skinned = stats.boneRows = 0;
 		stats.projectedUV = stats.landBlend = 0;
@@ -176,8 +175,6 @@ namespace SceneRenderer::Scene
 			return;
 		}
 
-		// A cached verdict stale toward eligible is harmless, since the accumulate phase classifies again. One stale the other way would
-		// leave an accumulated object without a record, so that phase clears the cache for it.
 		Api::EntryClass entryClassOf = entry.entryClass;
 		if (!entry.entryClassResolved) {
 			d.entryClassSet = true;
@@ -235,29 +232,9 @@ namespace SceneRenderer::Scene
 	{
 		auto& c = a_counters;
 		auto& d = a_out.delta;
-		Ineligible reason;
 		bool shadowOnly = false;  // not the main pass's, but a caster the shadow epochs draw (kObjectShadowOnly)
 		LightingDescriptors descriptors;
-		const auto& verdict = entry.verdict;
-		const auto* witnessRenderer = static_cast<const RE::BSGraphics::TriShape*>(leaf.geometry->rendererData);
-		const auto* witnessProperty = static_cast<const RE::BSShaderProperty*>(leaf.geometry->property);
-		const auto* witnessMaterial = leaf.property ? static_cast<const RE::BSShaderMaterial*>(leaf.property->material) : nullptr;
-		const std::uint8_t fadeState = FadeStateOf(leaf.property);
-		const bool hit = verdict.cached && verdict.rendererData == witnessRenderer &&
-		                 verdict.property == witnessProperty && verdict.material == witnessMaterial &&
-		                 verdict.fadeState == fadeState;
-		if (hit) {
-			reason = verdict.reason;
-			++c.classifyHits;
-		} else {
-			reason = Eligibility::Static(leaf, &descriptors, nullptr, RootAdmitted(entry, leaf.Type()));
-			d.verdictSet = true;
-			d.verdict = verdict;
-			if (Eligibility::Cacheable(reason))
-				d.verdict = { true, reason, witnessRenderer, witnessProperty, witnessMaterial, fadeState };
-			else
-				d.verdict.cached = false;
-		}
+		Ineligible reason = Eligibility::Static(leaf, &descriptors, nullptr, RootAdmitted(entry, leaf.Type()));
 		timer.Add(BuildPart::ClassifyStatic);
 		if (reason == Ineligible::None)
 			reason = ClassifyFrame(entry);
@@ -265,6 +242,7 @@ namespace SceneRenderer::Scene
 		d.candidateSet = true;
 		d.candidateFrame = PassStamp();
 		d.candidateReason = reason;
+		d.candidateProperty = leaf.geometry->property;
 		++c.ineligible[static_cast<std::size_t>(reason)];
 		a_out.reason = reason;
 		if (reason == Ineligible::Technique)
@@ -379,11 +357,10 @@ namespace SceneRenderer::Scene
 			trackedEntry->ownerResolved = true;
 			trackedEntry->owner = d.owner;
 		}
-		if (d.verdictSet)
-			trackedEntry->verdict = d.verdict;
 		if (d.candidateSet) {
 			trackedEntry->candidateFrame = d.candidateFrame;
 			trackedEntry->candidateReason = d.candidateReason;
+			trackedEntry->candidateProperty = d.candidateProperty;
 			// The accumulate phase takes a deferred verdict again.
 			if (r.write != EvalResult::Write::Record || (r.shadowOnly && !Eligibility::DeferredToAccumulate(d.candidateReason)))
 				NoteRefused(geometry, d.candidateReason, r.write == EvalResult::Write::Record);
@@ -1516,7 +1493,6 @@ namespace SceneRenderer::Scene
 			stats.techniqueRejects[i] += c.techniqueRejects[i];
 		for (std::size_t i = 0; i < c.notTriShapeByType.size(); ++i)
 			stats.notTriShapeByType[i] += c.notTriShapeByType[i];
-		stats.classifyHits += c.classifyHits;
 		stats.rootAdmitted += c.rootAdmitted;
 		leafStats.missing += c.leafMissing;
 		for (std::size_t p = 0; p < c.partMs.size(); ++p)

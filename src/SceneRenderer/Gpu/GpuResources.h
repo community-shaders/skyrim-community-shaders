@@ -15,6 +15,7 @@
 #include "SceneRenderer/Gpu/MovedBuffers.h"
 #include "RenderGraph/BufferRef.h"
 #include "RenderGraph/Async/EventQueue.h"
+#include "Utils/Resolved.h"
 
 struct DxvkOrgInteropTrackedResource;
 
@@ -92,6 +93,16 @@ namespace SceneRenderer
 
 		/** @brief A lease on the buffer's Vulkan view, resolving it if needed. nullopt if it cannot be made stable. */
 		std::optional<LeasedBuffer> Acquire(ID3D11Buffer* a_buffer, std::source_location a_where = std::source_location::current());
+
+		struct MeshLease
+		{
+			LeasedBuffer vertex, index;
+		};
+		/**
+		 * @brief Leases on both of a mesh's buffers, with refs a shader can read. Only the start waits, for the graph to come up.
+		 * A buffer that cannot be leased after that never can: the game's static buffers do not change what they are.
+		 */
+		Util::Resolved<MeshLease> LeaseMesh(ID3D11Buffer* a_vertex, ID3D11Buffer* a_index);
 		/**
 		 * @brief Describes many buffers in one sync with DXVK's worker, on the preparation pool. Returns at once and Acquire finishes it.
 		 * Results are kept through the next BeginFrame. Repeats and buffers already held cost nothing.

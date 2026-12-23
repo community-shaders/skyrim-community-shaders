@@ -711,7 +711,9 @@ void ORGPhysicalSky::BeginFrame(PhysicalSky& a_feature)
 	// its clients and textures went with it. An on switch waits for the next Reset.
 	if (!a_feature.IsActive())
 		a_feature.cbData = {};
-	else if (!a_feature.VolumetricCloudsEnabled())
+	else if (!a_feature.VolumetricCloudsEnabled() || (ORGVolumetricClouds::On() && !ORGVolumetricClouds::OutputsWritten()))
+		// Before the clouds' first run, draws read zero views in place of their outputs. Zero transmittance is a black sky, so the
+		// shaders are told there are no clouds yet.
 		a_feature.cbData.enableVolumetricClouds = 0;
 }
 

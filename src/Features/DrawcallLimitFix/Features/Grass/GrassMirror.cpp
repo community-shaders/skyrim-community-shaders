@@ -371,6 +371,7 @@ namespace DCLF::Features::Grass
 		for (auto* owner : { &it->second.vertexOwner, &it->second.indexOwner })
 			if (*owner)
 				retired.push_back(std::move(*owner));
+		ReturnIndices(it->second);
 		// GrassIndicesCS copies from every row it covers, so the freed slot's row is cleared rather than left naming the retired lease.
 		meshSlots[it->second.slot] = nullptr;
 		freeMeshSlots.push_back(it->second.slot);
@@ -448,6 +449,7 @@ namespace DCLF::Features::Grass
 		for (std::uint32_t slot = 0; slot < buckets.size(); ++slot)
 			MarkBucket(slot);
 		changedMeshes.clear();
+		arenaWaiting.clear();
 		for (std::uint32_t slot = 0; slot < meshSlots.size(); ++slot)
 			changedMeshes.push_back(slot);
 		// A new owners backing starts empty, so free ranges must be cleared to ~0u again.
@@ -465,8 +467,6 @@ namespace DCLF::Features::Grass
 
 	void Mirror::TakeChanges(Changes& a_changes)
 	{
-		// The render thread's registry. The scene work uses its own on its own thread.
-		auto& gpu = GpuResources::Frame();
 		// Leases stay pinned while the mesh lives. A mesh that cannot be leased is drawn by no tier.
 		std::vector<std::uint32_t> pending;
 		bool settled = false;
@@ -479,25 +479,9 @@ namespace DCLF::Features::Grass
 				continue;
 			}
 			auto& mesh = it->second;
-			if (!mesh.resolved && !mesh.failed) {
-				if (!gpu.Enabled()) {
-					pending.push_back(slot);
-					continue;
-				}
-				auto vertex = gpu.Acquire(mesh.source.vertexBuffer.get());
-				auto index = vertex ? gpu.Acquire(mesh.source.indexBuffer.get()) : std::nullopt;
-				if (vertex && index) {
-					mesh.row = { .vertexRef = vertex->buffer.ref, .indexRef = index->buffer.ref, .vertexDesc = mesh.source.vertexDesc,
-						.indexCount = mesh.source.indexCount, .vertexStride = static_cast<std::uint32_t>(mesh.source.vertexDesc & 0xF) * 4,
-						.firstIndex = PlaceIndices(slot, mesh.source.indexCount) };
-					mesh.vertexOwner = std::move(vertex->owner);
-					mesh.indexOwner = std::move(index->owner);
-					mesh.resolved = true;
-				} else {
-					mesh.failed = true;
-				}
-				settled = true;
-			}
+			if (!mesh.resolved && !mesh.failed)
+				settled |= ResolveMesh(slot, mesh, pending);
+			// Also while it waits, since the row on the GPU can be the slot's last mesh's.
 			a_changes.meshes.push_back(slot);
 		}
 		changedMeshes = std::move(pending);
@@ -529,22 +513,51 @@ namespace DCLF::Features::Grass
 		return a_slot < slotShapes.size() && slotShapes[a_slot] ? &groups[a_slot].instances : nullptr;
 	}
 
-	std::uint32_t Mirror::PlaceIndices(std::uint32_t a_slot, std::uint32_t a_count)
+	bool Mirror::ResolveMesh(std::uint32_t a_slot, Mesh& a_mesh, std::vector<std::uint32_t>& a_pending)
 	{
+		const auto fail = [&](const char* a_why) {
+			a_mesh.failed = true;
+			logger::warn("[DCLF] grass: mesh slot {} ({} indices, vertex desc {:#x}) is not drawn: {}", a_slot, a_mesh.source.indexCount, a_mesh.source.vertexDesc, a_why);
+			return true;
+		};
 		// Even, so each range starts on a word GrassIndicesCS writes whole.
-		const std::uint32_t even = (a_count + 1) & ~1u;
-		if (a_slot >= indexRanges.size())
-			indexRanges.resize(a_slot + 1);
-		auto& range = indexRanges[a_slot];
-		if (range.first != GrassInstances::kNoIndices && range.capacity >= even)
-			return range.first;
-		if (even > GrassInstances::kIndexArenaIndices - indexEnd) {
-			++indexMisses;
-			return GrassInstances::kNoIndices;
+		const std::uint32_t even = (a_mesh.source.indexCount + 1) & ~1u;
+		if (even > GrassInstances::kIndexArenaIndices)
+			return fail("it has more indices than the whole index arena");
+		// The render thread's registry. The scene work uses its own on its own thread.
+		GpuResources::MeshLease lease;
+		const Util::Outcome outcome = GpuResources::Frame().LeaseMesh(a_mesh.source.vertexBuffer.get(), a_mesh.source.indexBuffer.get()).Take(lease);
+		if (outcome.Waits()) {
+			a_pending.push_back(a_slot);
+			return false;
 		}
-		range = { indexEnd, even };
-		indexEnd += even;
-		return range.first;
+		if (!outcome.Ready())
+			return fail(outcome.why);
+		const std::uint32_t first = org::buffers::AllocateRange(freeIndices, indexEnd, even, GrassInstances::kIndexArenaIndices);
+		if (first == org::buffers::kNoRange) {
+			if (std::ranges::find(arenaWaiting, a_slot) == arenaWaiting.end())
+				arenaWaiting.push_back(a_slot);
+			return false;
+		}
+		a_mesh.arenaIndices = even;
+		a_mesh.row = { .vertexRef = lease.vertex.buffer.ref, .indexRef = lease.index.buffer.ref, .vertexDesc = a_mesh.source.vertexDesc,
+			.indexCount = a_mesh.source.indexCount, .vertexStride = static_cast<std::uint32_t>(a_mesh.source.vertexDesc & 0xF) * 4,
+			.firstIndex = first };
+		a_mesh.vertexOwner = std::move(lease.vertex.owner);
+		a_mesh.indexOwner = std::move(lease.index.owner);
+		a_mesh.resolved = true;
+		return true;
+	}
+
+	void Mirror::ReturnIndices(Mesh& a_mesh)
+	{
+		std::erase(arenaWaiting, a_mesh.slot);
+		if (!a_mesh.arenaIndices)
+			return;
+		org::buffers::ReturnRange(freeIndices, indexEnd, a_mesh.row.firstIndex, std::exchange(a_mesh.arenaIndices, 0u));
+		// The next TakeChanges tries every waiting mesh again.
+		changedMeshes.insert(changedMeshes.end(), arenaWaiting.begin(), arenaWaiting.end());
+		arenaWaiting.clear();
 	}
 
 	const GrassInstances::MeshRow& Mirror::MeshSlotRow(std::uint32_t a_slot) const
