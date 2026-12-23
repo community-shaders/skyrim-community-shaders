@@ -48,7 +48,6 @@ namespace DCLF::Features::ShadowMask::Native
 			inline constexpr Engine::Offset kWorldBlend{ { 254901 }, { 304858 } };       // std::uint32_t[4]: the world's write mode by mask channel
 			inline constexpr Engine::Offset kMenuBlend{ { 216241 }, { 270481 } };        // std::uint32_t[4]: a menu scene's
 			inline constexpr Engine::Offset kSceneShadows{ { 390933 }, { 513204 } };     // bool: the scene's shadows are on
-			inline constexpr Engine::Offset kRenderTargets{ { 411451 }, { 524970 } };    // BSGraphics::RenderTargetManager (the object)
 		}
 
 		// Read-only constants of the setup (the same values on both runtimes).
@@ -291,17 +290,9 @@ namespace DCLF::Features::ShadowMask::Native
 				biasScale = a_settings.biasScale;
 				sunBiasScale = a_settings.sunBiasScale;
 				secondBiasScale = a_settings.secondBiasScale;
-				// The frame draws the world's masks into the adopted revision's target, whose size the engine's own takes ahead of it at a resize.
-				// A menu scene is drawn into the engine's.
-				static REL::Relocation<RE::BSGraphics::RenderTargetManager*> targets{ REL::Offset(Address::kRenderTargets) };
-				const auto& live = targets->GetRenderTargetProperties(kShadowMaskTarget);
-				const auto adopted = ::RenderGraph::Frame::Vars::Adopted(::RenderGraph::Frame::Vars::EngineTargetShapes()).colours[kShadowMaskTarget];
-				// With the world at the render size the menu's mask fills the render-sized target too.
-				const bool world = a_view == View::World || ::RenderGraph::Frame::Vars::WorldAtRender();
-				const struct
-				{
-					std::uint32_t width, height;
-				} mask{ world ? adopted.width : live.width, world ? adopted.height : live.height };
+				// The world's masks and a menu scene's are drawn into the adopted revision's target. The engine's own size runs ahead of it at
+				// a resize and does not know the render size.
+				const auto mask = ::RenderGraph::Frame::Vars::Adopted(::RenderGraph::Frame::Vars::EngineTargetShapes()).colours[kShadowMaskTarget];
 				if (!mask.width || !mask.height) {
 					a_why = "kSHADOW_MASK has no size";
 					return false;

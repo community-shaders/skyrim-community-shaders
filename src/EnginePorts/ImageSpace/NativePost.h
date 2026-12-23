@@ -73,7 +73,6 @@ namespace RenderGraph::Engine::ImageSpace
 			const bool* hdr = nullptr;                 // 391301
 			const std::uintptr_t* worldSceneGraph = nullptr;  // 415032, its camera at +0x128
 			const std::uint32_t* frameCounter = nullptr;  // 411489
-			RE::BSGraphics::RenderTargetManager* targets = nullptr;  // 411451, the object itself
 			// The slot effects.
 			bool* refractionDrawn = nullptr;           // 415291 and 415292: refraction geometry was drawn; IsActive reads +1, Render clears both
 			const std::int32_t* underwater = nullptr;  // 391008: 1 or 2 under water, which picks the depth of field's underwater forms
@@ -107,8 +106,6 @@ namespace RenderGraph::Engine::ImageSpace
 		struct ImageSpaceFrame : GameInputs
 		{
 			bool readB = false;
-			// A: target sizes, from the render target manager.
-			std::array<std::pair<std::uint32_t, std::uint32_t>, RE::RENDER_TARGET::kTOTAL> sizes{};
 			float ratioX = 1, ratioY = 1;
 			bool locked = false;
 			bool upsample = false;
@@ -127,12 +124,6 @@ namespace RenderGraph::Engine::ImageSpace
 			bool taaWater = false;
 
 			float D(std::uintptr_t a_offset) const { return data[(a_offset - kDataFirst) / 4]; }
-			std::pair<float, float> Size(std::int32_t a_target) const
-			{
-				if (a_target < 0 || a_target >= static_cast<std::int32_t>(sizes.size()))
-					return { 1.0f, 1.0f };
-				return { static_cast<float>(sizes[a_target].first), static_cast<float>(sizes[a_target].second) };
-			}
 			bool DynamicResolution() const { return !locked && (ratioX != 1.0f || ratioY != 1.0f); }
 		};
 
@@ -245,11 +236,18 @@ namespace RenderGraph::Engine::ImageSpace
 		NativeStep Step(WorldScope a_scope, Effects::ImageSpaceEffectEnum a_effect, std::uint16_t a_variant, std::uint8_t a_group);
 
 		/**
-		* @brief The rows and thread groups of a pass of the engine's separable compute blur (AE 0x1414d40b0 and 0x1414d42d0, rows from
-		* 0x1414d44d0), from a_input into a_output at the dynamic-resolution ratios a_rx and a_ry (1 when locked). a_grid is the shader's
-		* GRIDSIZE_X or GRIDSIZE_Y.
+		* @brief The size of a texture the step of a_key binds, in the build the frame runs: input a_slot, or the output. A step takes the
+		* sizes in its constants only from here. The engine's target sizes and a target's number do not say what a step binds: the world
+		* is drawn at the render size, and after the upscale the steps read the display-size image.
 		*/
-		void SetBlurCs(NativeStep& a_step, std::pair<float, float> a_input, std::pair<float, float> a_output, float a_rx, float a_ry, bool a_vertical, std::uint32_t a_grid);
+		Extent InputExtent(const StepKey& a_key, std::uint32_t a_slot);
+		Extent OutputExtent(const StepKey& a_key);
+
+		/**
+		* @brief The rows and thread groups of a pass of the engine's separable compute blur (AE 0x1414d40b0 and 0x1414d42d0, rows from
+		* 0x1414d44d0), at the dynamic-resolution ratios a_rx and a_ry (1 when locked). a_grid is the shader's GRIDSIZE_X or GRIDSIZE_Y.
+		*/
+		void SetBlurCs(NativeStep& a_step, float a_rx, float a_ry, bool a_vertical, std::uint32_t a_grid);
 
 		/** @brief The VL composite (AE 107213) when VL is on. */
 		std::vector<NativeStep> CompositeSteps(const ImageSpaceFrame& a_f);
@@ -260,8 +258,8 @@ namespace RenderGraph::Engine::ImageSpace
 		/** @brief The shadow state's render targets as a container leaves them: a_target as RT0 (none for -1), nothing else bound. */
 		void KeepTargets(std::int32_t a_target);
 
-		/** @brief The native HDR effect from a_source into a_output, in its own scope, as the engine's end-of-frame effects ran it. */
-		void RunHdr(std::int32_t a_source, std::int32_t a_output);
+		/** @brief The native HDR effect into a_output, in its own scope, as the engine's end-of-frame effects ran it. */
+		void RunHdr(std::int32_t a_output);
 
 		/**
 		* @brief Native: the menu scene's HDR effect (UI3DSceneManager::Render's RenderEndOfFrameEffects with an override; AE 0x140972590),
@@ -387,7 +385,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 		/**
 		* @brief Main::RenderWorld's copy of kMAIN into kSNOW_SWAP (ISCopySubRegionCS, AE 107219 / 107221 / 107217): the region from (0, 0)
-		* at the render target manager's size, which is kMAIN's shape in the adopted revision, to (0, 0). Its block is the region and the
+		* at kMAIN's size, to (0, 0). Its block is the region and the
 		* destination as integers; one group per 8x8 pixels.
 		*/
 		NativeStep SnowCopyStep();
