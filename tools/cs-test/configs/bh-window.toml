@@ -1,0 +1,277 @@
+# A small first window that grows, Terrain Blending switched while objects fade and hide, a window resize behind an open item menu, and
+# a face tint with a texture that is not loaded yet.
+# - "start" is 1280x720 and "grown" 1920x1080. "grown" must be right in every corner. Wrong: right of or below the first window's size
+#   (the right and the bottom third) the ground or the feet of objects are missing, black or unblended, or shadows and ambient occlusion
+#   stop at a straight line.
+# - "blend-off" and "blend-on" follow Terrain Blending off and on again, each time with near objects faded out by a script and brought
+#   back. All objects are there in both, with their own textures, and "blend-on" looks as "grown" does (compared). Wrong: an object is
+#   missing, flickers or has another object's look.
+# - "inventory" and "inventory-resized": behind the menu, the world as it was when the menu opened, also after the window's change to
+#   1600x900. Wrong: the second has a black background.
+# - In the race menu, "paint-first" is the first face tint with a cheek mask that nothing used before, and "paint-again" the same tint
+#   made again. Both must show green on the face. Wrong: "paint-first" has none, since its mask was still loading, and only the second
+#   has it. Both without paint: the mask's file is not in the profile (CBBE has it), which the log's "[TEST] player-tint: head" line names.
+# Compose it: native-vulkan+bh-window, native-d3d12+bh-window.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[features]
+TerrainBlending = true
+
+[prefs_ini.Display]
+"iSize W" = 1280
+"iSize H" = 720
+
+# A pinned scene: god mode, AI and combat off, time stopped at 13:00, the weather locked.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "grown"
+
+# Switched off while the objects fade out, so some fade and some are hidden already.
+[[steps]]
+at = "previous"
+frames = 5
+do = "dclf:script-fade"
+arg = "disable:12"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "setting"
+arg = "TerrainBlending.Enabled=0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "dclf:script-fade"
+arg = "enable"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "blend-off"
+
+# Switched on once they are all hidden.
+[[steps]]
+at = "previous"
+frames = 5
+do = "dclf:script-fade"
+arg = "disable:12"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "setting"
+arg = "TerrainBlending.Enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "dclf:script-fade"
+arg = "enable"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "blend-on"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "inventory"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1600x900"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "inventory-resized"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "showracemenu"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "face"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "player-tint"
+arg = "mask=FF20C020,FemaleHead_Cheeks.dds"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "paint-first"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "player-tint"
+arg = "mask=FF20C020,FemaleHead_Cheeks.dds"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "paint-again"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "grown", "blend-off", "blend-on", "inventory", "inventory-resized", "face", "paint-first", "paint-again"]
+no_log = ["frame tap error", "fatal:"]
+
+# Trees and grass move, so a share of the cells may differ.
+[expect.shot_pairs.blend-back]
+a = "grown"
+b = "blend-on"
+max_off = 0.15
+
+# The face, right of the race menu's list.
+[expect.shot_pairs.painted]
+a = "face"
+b = "paint-first"
+region = [0.6, 0.08, 0.76, 0.5]
+min_off = 0.05
+
+[expect.shot_pairs.paint-kept]
+a = "paint-first"
+b = "paint-again"
+region = [0.6, 0.08, 0.76, 0.5]
+cell_off = 20
+max_off = 0.1

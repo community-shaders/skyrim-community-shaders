@@ -252,6 +252,10 @@ The shipped configs:
 | `particle-load` | particle expansion cost: particle-camera's view with 300 heavy fires and 100 smoke volumes placed at the player and a 20 s look turn, a timing run; read the frame values' report (`--set dclf.stats=true`); compose it, `native-vulkan+particle-load` |
 | `cadence-repeat`, `cadence-drop` | the snapshot cadence test mode (`snapshot.cadence`, native only): each game update is rendered at least three times (`repeat:3`; the render thread keeps a routed snapshot until it rendered it three times), or one update in three is published (`drop:3`; the others' events merge into the next); a shot after settling, after a turn and once settled again; compose them, `native-vulkan+cadence-repeat` |
 | `cadence-drop-cells` | `drop:3` through three cocs into new cells (Whiterun, Dragonsreach, Riverwood), a shot and a burst after each load, pinned scene and references: the game-side side effects under skipped snapshots; compose it, `native-vulkan+cadence-drop-cells` |
+| `bh-river` | Riverwood's river with DLSS and no depth of field: its reflections at native size and at Quality, an autosave and a quicksave that must get their screenshots, the surface seen from below |
+| `bh-window` | a 1280x720 first window grown to 1920x1080, Terrain Blending switched while objects fade and hide, a resize behind the open inventory, and a face tint with a mask that is not loaded yet (made twice; the two must match) |
+| `bh-hdr-menus` | HDR on with an item's model, a book and a loading screen's model, beside the item in SDR |
+| `bh-fades` | `drop:3` after a load from inside the game: script fades and a flight in bursts (all PNGs kept), a point of view change, objects hidden and shown, cells three away and back |
 | `update-cap30`, `update-cap240` | the update-rate cap ("Update Rate Cap", Advanced) at 30 or 240: the game runs slower or faster than the render thread; a shot once settled, one three updates after a turn and one once settled, a burst; pinned scene and references; compose them, `native-vulkan+update-cap30` |
 | `mvec-turn` | the player turning at cap 30, shots mid-turn with TAA then DLSS: a repeated render must draw nothing moving (no smear); compare `native-vulkan+mvec-turn` with `guest+mvec-turn` and `d3d11+mvec-turn` |
 | `poses-sprint` | a 10 s diagnostic capture in Whiterun while the player sprints and turns, for the capture's `poses/` folder (`tools/dclf-capture-poses.py`). `--set env.CS_CAPTURE_POSE_FAULT=bone` or `=palette` injects a fault the reader must find; `--set env.CS_CAPTURE_BONE_WATCH=1` logs the bone's writers; compose it, `native-vulkan+poses-sprint` |
@@ -438,6 +442,12 @@ A new CS, ORG or OMS thread needs a name (`SetThreadDescription`, or `org::NameC
 `expect.no_log` lists substrings that fail the run if they are in Community Shaders' log or DXVK's; `expect.log` lists substrings
 that fail a passed run if none of those logs has them. Name a check's success line in `log`: a check that never ran logs no
 failure. A layer's list replaces the one of the config it extends.
+
+### Hooks native does not reach
+
+In a native run the game checks at exit that every hook declared as reached (`src/Utils/NativeHooks.h`) ran while the world was drawn.
+`status.json`'s `report.native_hooks` lists the `missed` ones, also logged as `[Native hooks] ... never ran while the world was drawn`, and in
+`not_seen` those that need something the run did not have, with what it is. It does not fail the run.
 
 ### Graph frames
 
