@@ -8,6 +8,7 @@
 #include "EnginePorts/Tripwire/ForeignDraws/SideDevice.h"
 #include "EnginePorts/Tripwire/ForeignDraws/SideObjects.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
+#include "Features/TerrainBlending/ORGTerrainBlending.h"
 #include "RenderGraph/ExternalWork.h"
 #include "RenderGraph/Frame/MemoryDemand.h"
 #include "RenderGraph/RenderGraphRuntime.h"
@@ -42,6 +43,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			winrt::com_ptr<IUnknown> key;   // what the view stands for, kept so its address is never reused
 			winrt::com_ptr<IUnknown> side;  // the side device's view on the mirror
 			MirrorPtr mirror;
+			winrt::com_ptr<ID3D11Texture2D> source;  // a view handle's: the engine texture whose mirror it gets (SourceOf)
 		};
 
 		struct Cache
@@ -176,6 +178,38 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			return resource ? resource.try_as<ID3D11Texture2D>() : nullptr;
 		}
 
+		/** @brief The format that reads the depth of a depth texture, or DXGI_FORMAT_UNKNOWN. */
+		DXGI_FORMAT DepthReadFormat(DXGI_FORMAT a_format)
+		{
+			switch (a_format) {
+			case DXGI_FORMAT_R24G8_TYPELESS:
+				return DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+			case DXGI_FORMAT_R32G8X24_TYPELESS:
+				return DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+			case DXGI_FORMAT_R32_TYPELESS:
+				return DXGI_FORMAT_R32_FLOAT;
+			default:
+				return DXGI_FORMAT_UNKNOWN;
+			}
+		}
+
+		/**
+		 * @brief The engine texture whose mirror a view handle gets. While the render thread draws the world, Terrain Blending has its
+		 * blended depth in the engine's main depth view field. A plugin that takes the view on the game thread then means the main depth,
+		 * and the blended depth only has memory inside the frame.
+		 */
+		winrt::com_ptr<ID3D11Texture2D> SourceOf(ID3D11View* a_view)
+		{
+			auto texture = TextureOf(a_view);
+			if (texture && Describe(texture.get()).name == ORGTerrainBlending::kBlendedDepthId) {
+				static std::once_flag s_logged;
+				std::call_once(s_logged, [] { logger::info("[ORG] foreign draws: a plugin took the main depth's view while it was the blended depth's; it gets the main depth"); });
+				auto* const renderer = CS_ENGINE_READ(Renderer, CapturePoint, RE::BSGraphics::Renderer::GetSingleton());
+				texture.copy_from(REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture));
+			}
+			return texture;
+		}
+
 		/**
 		 * @brief The view on a mirror for an engine view handle, made with a_make (the side device's create on the mirror texture with
 		 * the handle's description). Null when the view's texture cannot be mirrored.
@@ -185,14 +219,19 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 		{
 			auto& cache = GetCache();
 			std::lock_guard guard(cache.lock);
-			const auto texture = TextureOf(a_handle);
+			const auto known = cache.byHandle.find(a_handle);
+			const auto texture = known != cache.byHandle.end() ? known->second.source : SourceOf(a_handle);
 			auto mirror = MirrorOfLocked(cache, a_side, texture.get());
 			if (!mirror)
 				return nullptr;
 			auto& view = cache.byHandle[a_handle];
+			view.source = texture;
 			if (view.mirror != mirror || !view.side) {
 				DescT desc{};
 				a_handle->GetDesc(&desc);
+				if constexpr (std::is_same_v<DescT, D3D11_SHADER_RESOURCE_VIEW_DESC>)
+					if (const auto depth = DepthReadFormat(mirror->shape.Format); depth != DXGI_FORMAT_UNKNOWN && desc.Format == DXGI_FORMAT_R32_FLOAT)
+						desc.Format = depth;  // the blended depth's view, or already the depth's own format
 				winrt::com_ptr<ViewT> made;
 				if (FAILED(a_make(mirror->texture->texture.get(), &desc, made.put())) || !made) {
 					static std::once_flag s_logged;
