@@ -172,6 +172,8 @@ private:
 	uint32_t cleanSceneFrame = UINT32_MAX;
 	// Render thread only: a request already waited one frame for its pre-UI snapshot.
 	bool captureDeferred = false;
+	// Render thread only: the graph was busy, so the request is asked for again at the next capture point, with its path.
+	bool captureWaiting = false;
 	// Render thread only: set while the crop preview is drawn so the next frame snapshots the clean scene.
 	bool previewVisible = false;
 	// Render thread only: the burst taking captures, and the last Presents' times (for its frame time before it started).
@@ -180,7 +182,10 @@ private:
 	std::uint32_t presentsTimed = 0;
 	std::uint32_t lastTimedPresent = ~0u;
 
-	/** @brief Capture()'s work. For a burst's frame it saves into the burst and returns false, with a_why, when the frame cannot be taken. */
+	/**
+	* @brief Capture()'s work. For a burst's frame it saves into the burst and returns false, with a_why, when the frame cannot be taken.
+	* A single capture the graph is too busy for returns false with captureWaiting set.
+	*/
 	bool CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst>& a_burst, std::string* a_why);
 	/** @brief Once a Present: the active burst's next capture, its start, or its end. */
 	void StepBurst();

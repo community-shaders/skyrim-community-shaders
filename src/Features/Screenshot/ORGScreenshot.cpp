@@ -472,29 +472,27 @@ bool ORGScreenshot::Ready(const Source& a_source)
 	       FrameAnchors::Place(kClientId).built;
 }
 
-bool ORGScreenshot::Capture(const Source& a_source, OnPixels a_onPixels, bool a_burst)
+ORGScreenshot::Taken ORGScreenshot::Capture(const Source& a_source, OnPixels a_onPixels, bool a_burst)
 {
 	if (!(a_source.cleanScene ? HasFreshCleanScene() : a_source.texture != nullptr) || !a_onPixels || !IsActive())
-		return false;
+		return Taken::Unsupported;
 	auto& state = *impl;
 	auto& shared = *state.shared;
+	// Every capture in flight ends, read back or lost, so a busy graph takes this one later.
+	const bool inFlight = shared.armed || !state.outstanding.empty();
 	// A burst logs the frames it skips itself.
 	if (!SetSource(a_source)) {
+		if (inFlight)
+			return Taken::Busy;
 		if (!a_burst && !std::exchange(state.importWarned, true))
-			logger::warn("[ORG] Screenshot: the capture source cannot be imported into the graph; this capture uses D3D11");
-		return false;
+			logger::warn("[ORG] Screenshot: the capture source cannot be imported into the graph");
+		return Taken::Unsupported;
 	}
-	if (shared.armed) {
-		if (!a_burst)
-			logger::warn("[ORG] Screenshot: a capture is still waiting for its copy; this capture uses D3D11");
-		return false;
-	}
+	if (shared.armed)
+		return Taken::Busy;
 	const auto buffer = FreeBuffer(shared, state.outstanding, nullptr);
-	if (buffer == kNoBuffer) {
-		if (!a_burst)
-			logger::warn("[ORG] Screenshot: every readback buffer holds a capture in flight; this capture uses D3D11");
-		return false;
-	}
+	if (buffer == kNoBuffer)
+		return Taken::Busy;
 	auto request = std::make_shared<Request>();
 	request->id = ++state.nextId;
 	request->armedAt = state.points;
@@ -511,7 +509,7 @@ bool ORGScreenshot::Capture(const Source& a_source, OnPixels a_onPixels, bool a_
 	TryTake(shared);
 	if (!a_burst)
 		logger::info("[ORG] Screenshot: capture {} {}", request->id, request->taken ? "copied on the render graph" : "waits for a run that holds its copy");
-	return true;
+	return Taken::Yes;
 }
 
 void ORGScreenshot::Poll()
