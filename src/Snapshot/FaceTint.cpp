@@ -332,7 +332,7 @@ namespace Snapshot::FaceTint
 	{
 		if (!installed)
 			return {};
-		return fmt::format("face tint bakes queued {}, drawn {}, copied {} ({} frames waited for the step)", stats.queued.exchange(0), stats.drawn.exchange(0),
+		return fmt::format("face tint bakes queued {}, drawn {}, copied {} ({} frames waited for the step or a mask)", stats.queued.exchange(0), stats.drawn.exchange(0),
 			stats.copied.exchange(0), stats.waits.exchange(0));
 	}
 

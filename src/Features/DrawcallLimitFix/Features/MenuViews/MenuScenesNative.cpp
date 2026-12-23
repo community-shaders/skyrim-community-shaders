@@ -1515,7 +1515,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			std::uint32_t& a_sampler, std::string& a_detail, Kind a_kind = Kind::Texture2D)
 		{
 			auto* view = Unwrap(a_view);
-			GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+			Util::Outcome failure;
 			// The local map draws every loaded cell from far above. Full windows of all their textures would cost far more than it shows,
 			// and waiting for them would leave holes in it.
 			const bool map = a_run.view == View::LocalMap || a_run.view == View::LocalMapFog;
@@ -1538,7 +1538,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				}
 			} else if (slot != Family::SlotResult::Ok) {
 				a_detail = GpuTextures::DescribeFailure(view, a_slot, failure);
-				const bool streaming = failure == GpuTextures::ResolveFailure::Pending || failure == GpuTextures::ResolveFailure::StreamedWindow;
+				const bool streaming = failure.Waits();
 				return streaming ? kStreaming : "one of its textures could not be used";
 			}
 			a_sampler = Family::SlotSampler(a_address, a_filter, a_run.owners);

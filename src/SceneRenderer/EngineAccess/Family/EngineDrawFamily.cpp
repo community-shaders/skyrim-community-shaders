@@ -228,7 +228,7 @@ namespace SceneRenderer::Family
 	}
 
 	SlotResult SlotTexture(ID3D11ShaderResourceView* a_view, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, std::uint32_t& a_index, Owners& a_owners,
-		DCLF::GpuTextures::ResolveFailure* a_failure, SlotWindow a_window)
+		Util::Outcome* a_failure, SlotWindow a_window)
 	{
 		DCLF_ZONE("CS.DCLF.Family.SlotTexture");
 		auto& textures = DCLF::GpuTextures::Get();
@@ -236,9 +236,15 @@ namespace SceneRenderer::Family
 		if (a_view && PublishedResources::IsExport(a_view))
 			return SlotResult::Published;
 		// A ready binding is kept for the rest of the frame (GpuTextures::ResolveBinding), so a shared texture resolves once.
-		auto binding = !a_view                         ? textures.NullOf(a_kind) :
-		               a_window == SlotWindow::Current ? textures.ResolveFollowingWindow(a_view, a_tag, a_failure) :
-		                                                 textures.ResolveBinding(a_view, a_tag, a_failure);
+		DCLF::GpuTextures::Binding binding;
+		if (!a_view) {
+			binding = textures.NullOf(a_kind);
+		} else {
+			auto resolved = a_window == SlotWindow::Current ? textures.ResolveFollowingWindow(a_view, a_tag) : textures.ResolveBinding(a_view, a_tag);
+			const auto outcome = resolved.Take(binding);
+			if (a_failure)
+				*a_failure = outcome;
+		}
 		if (binding.index == DCLF::GpuTextures::kInvalid)
 			return SlotResult::Failed;
 		a_index = binding.index;
@@ -447,7 +453,7 @@ namespace SceneRenderer::Family
 	}
 
 	HeaderResult ResolveHeader(std::uint32_t a_register, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
-		DCLF::GpuTextures::ResolveFailure* a_failure, ID3D11ShaderResourceView** a_view)
+		Util::Outcome* a_failure, ID3D11ShaderResourceView** a_view)
 	{
 		CS_ENGINE_READ_MARK(BoundState, BoundState);
 		a_out = {};
@@ -465,7 +471,7 @@ namespace SceneRenderer::Family
 	}
 
 	HeaderResult ResolveHeaderView(ID3D11ShaderResourceView* a_view, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
-		DCLF::GpuTextures::ResolveFailure* a_failure)
+		Util::Outcome* a_failure)
 	{
 		a_out = {};
 		if (!a_view) {
@@ -477,8 +483,11 @@ namespace SceneRenderer::Family
 			return HeaderResult::Ok;
 		if (IsBufferView(a_view))
 			return HeaderResult::Buffer;
-		auto binding = DCLF::GpuTextures::Get().ResolveBinding(a_view, a_tag, a_failure);
-		if (binding.index == DCLF::GpuTextures::kInvalid)
+		DCLF::GpuTextures::Binding binding;
+		const auto outcome = DCLF::GpuTextures::Get().ResolveBinding(a_view, a_tag).Take(binding);
+		if (a_failure)
+			*a_failure = outcome;
+		if (!outcome.Ready())
 			return HeaderResult::Texture;
 		a_out.index = binding.index;
 		if (binding.owner)

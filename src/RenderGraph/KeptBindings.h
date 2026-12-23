@@ -7,6 +7,8 @@
 
 #include <winrt/base.h>
 
+#include "Utils/Resolved.h"
+
 struct ID3D11ShaderResourceView;
 
 namespace RenderGraph
@@ -28,10 +30,10 @@ namespace RenderGraph
 		};
 
 		/**
-		* @brief a_view's binding: the kept one, else GpuTextures::ResolveBinding's, kept when it is ready. Null when a_view has no
-		* binding now. The pointer is valid until the next call.
+		* @brief a_view's binding: the kept one, else GpuTextures::ResolveBinding's, kept when it is ready. The pointer is
+		* valid until the next call.
 		*/
-		const Kept* Resolve(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::source_location a_where = std::source_location::current());
+		Util::Resolved<const Kept*> Resolve(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::source_location a_where = std::source_location::current());
 
 		/** @brief Drops what is kept, such as at a device change. */
 		void Clear() { entries.clear(); }

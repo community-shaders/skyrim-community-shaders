@@ -115,7 +115,7 @@ namespace DCLF::Features::Sky
 			DCLF_ZONE("CS.DCLF.Sky.ResolveHeaders");
 			for (std::size_t h = 0; h < kHeaderRegisters.size(); ++h) {
 				Family::Header header;
-				GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+				Util::Outcome failure;
 				auto* view = FeatureView(kHeaderRegisters[h]);
 				const auto result = Family::ResolveHeaderView(view, kHeaderKinds[h], GpuTextures::Tag(GpuTextures::Source::FamilyHeader, static_cast<std::uint32_t>(h)), header,
 					a_owners, &failure);
@@ -175,9 +175,9 @@ namespace DCLF::Features::Sky
 			a_published.sceneDepth = PublishedResources::ExportedId(sceneDepth);
 			// Terrain Blending's D3D11 depth is read by heap index. Without it the sun's depth test read zero and hid the sun.
 			if (a_published.sceneDepth.empty()) {
-				GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
-				auto binding = GpuTextures::Get().ResolveBinding(sceneDepth, GpuTextures::Tag(GpuTextures::Source::FrameSlot, 17), &failure);
-				if (binding.index == GpuTextures::kInvalid) {
+				GpuTextures::Binding binding;
+				const auto failure = GpuTextures::Get().ResolveBinding(sceneDepth, GpuTextures::Tag(GpuTextures::Source::FrameSlot, 17)).Take(binding);
+				if (!failure.Ready()) {
 					Refusals().Report("a main batch whose scene depth (t17) cannot be read", GpuTextures::DescribeFailure(sceneDepth, 17, failure));
 					return false;
 				}

@@ -203,7 +203,12 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			const auto* rule = InteriorSunWindows::PaneTextureOf(diffuse);
 			auto* mask = rule ? rule->mask : diffuse;
 			auto& textures = GpuTextures::Get();
-			auto maskBinding = textures.ResolveBinding(mask);
+			// A rule without a mask reads zero. A mask still loading gives no binding, and the window is taken up again.
+			GpuTextures::Binding maskBinding;
+			if (!mask)
+				maskBinding = textures.NullBinding();
+			else if (!textures.ResolveBinding(mask).Take(maskBinding).Ready())
+				return "its mask has no descriptor";
 			// A lighting material leaves its diffuse filter to the technique, which sets anisotropic.
 			auto samplerBinding = textures.SamplerBinding(material.addressModes[0], static_cast<std::uint32_t>(RE::BSGraphics::TextureFilterMode::kAnisotropic));
 			if (!maskBinding || !samplerBinding)

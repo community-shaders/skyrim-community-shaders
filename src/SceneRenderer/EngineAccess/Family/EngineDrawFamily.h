@@ -143,7 +143,7 @@ namespace SceneRenderer::Family
 
 	/** @brief A draw's texture slot: a_view's import, or the null view of the slot's kind. a_view is unwrapped first. */
 	SlotResult SlotTexture(ID3D11ShaderResourceView* a_view, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, std::uint32_t& a_index, Owners& a_owners,
-		DCLF::GpuTextures::ResolveFailure* a_failure = nullptr, SlotWindow a_window = SlotWindow::Full);
+		Util::Outcome* a_failure = nullptr, SlotWindow a_window = SlotWindow::Full);
 
 	/** @brief A set of published ids. */
 	using PublishedIds = std::set<std::string, std::less<>>;
@@ -280,11 +280,11 @@ namespace SceneRenderer::Family
 	 * CS binds these on DXVK's own context, not the engine's guest context, which keeps only the engine's binds.
 	 */
 	HeaderResult ResolveHeader(std::uint32_t a_register, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
-		DCLF::GpuTextures::ResolveFailure* a_failure = nullptr, ID3D11ShaderResourceView** a_view = nullptr);
+		Util::Outcome* a_failure = nullptr, ID3D11ShaderResourceView** a_view = nullptr);
 
 	/** @brief Resolves a_view as a header would read it: a published id, an import, or the null view of a_kind when a_view is null. */
 	HeaderResult ResolveHeaderView(ID3D11ShaderResourceView* a_view, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
-		DCLF::GpuTextures::ResolveFailure* a_failure = nullptr);
+		Util::Outcome* a_failure = nullptr);
 
 	/**
 	 * @brief The leases and imports of a family's last two render frames with batches. The registries hold them weakly, so without this

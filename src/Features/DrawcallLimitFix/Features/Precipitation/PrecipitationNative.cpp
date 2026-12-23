@@ -356,7 +356,7 @@ namespace DCLF::Features::Precipitation
 			auto* view = a_frame.rain.enable ? globals::features::realRain.GetRaindropSRV() : nullptr;
 			const auto tag = GpuTextures::Tag(GpuTextures::Source::FamilyHeader, static_cast<std::uint32_t>(Water::kHeaderRegisters.size()));
 			Family::Header header;
-			GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+			Util::Outcome failure;
 			if (Family::ResolveHeaderView(view, Kind::Texture2D, tag, header, a_owners, &failure) != Family::HeaderResult::Ok || !header.publishedId.empty()) {
 				NativeRefusals().Report("the raindrop texture could not be imported", GpuTextures::DescribeFailure(view, RealRain::kRaindropTextureSlot, failure));
 				return false;
@@ -525,7 +525,7 @@ namespace DCLF::Features::Precipitation
 			const std::array<ID3D11ShaderResourceView*, kMaterialSlots> views{ a_fall.source.get(), nullptr, a_frame.occlusionMap, a_frame.underwaterMask };
 			for (std::uint32_t t = 0; t < kMaterialSlots; ++t) {
 				auto* view = SlotRead(t) ? views[t] : nullptr;
-				GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+				Util::Outcome failure;
 				const auto slot = Family::SlotTexture(view, Kind::Texture2D, GpuTextures::Tag(GpuTextures::Source::FrameSlot, t), c.textures[t], a_owners, &failure);
 				if (slot == Family::SlotResult::Published) {
 					const auto id = PublishedResources::ExportedId(view);

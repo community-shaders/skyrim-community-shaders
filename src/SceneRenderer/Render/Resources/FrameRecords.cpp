@@ -225,7 +225,8 @@ namespace SceneRenderer::Draws
 		if (a_heldView != a_view || !a_held.owner || a_held.index == DCLF::GpuTextures::kInvalid || DCLF::GpuTextures::Superseded(a_held.owner.get())) {
 			DCLF_ZONE("CS.DCLF.FrameRecords.HoldFrameTexture");
 			a_heldView = a_view;
-			a_held = DCLF::GpuTextures::Get().ResolveBinding(a_view, DCLF::GpuTextures::Tag(DCLF::GpuTextures::Source::FrameSlot, a_register));
+			if (!DCLF::GpuTextures::Get().ResolveBinding(a_view, DCLF::GpuTextures::Tag(DCLF::GpuTextures::Source::FrameSlot, a_register)).Take(a_held).Ready())
+				a_held = {};
 		}
 		if (a_held.owner)
 			a_owners.push_back(a_held.owner);

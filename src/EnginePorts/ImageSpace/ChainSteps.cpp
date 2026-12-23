@@ -1127,10 +1127,12 @@ namespace RenderGraph::Engine::ImageSpace
 			// The sprite's loaded texture by heap index. The engine binds none for a flare without one, and D3D11 then reads zero.
 			auto& textures = ::DCLF::GpuTextures::Get();
 			const bool target = input >= 0;
-			auto binding = view && !target ? textures.ResolveBinding(view, kImageSpaceTag) : ::DCLF::GpuTextures::Binding{};
-			if (!binding)
-				binding = textures.NullOf(::DCLF::GpuTextures::ViewKind::Texture2D);
-			if (!binding)
+			::DCLF::GpuTextures::Binding binding;
+			const auto outcome = textures.OrNull(textures.ResolveBinding(target ? nullptr : view, kImageSpaceTag)).Take(binding);
+			// A sprite whose texture is still loading draws once it is there.
+			if (outcome.Waits())
+				return;
+			if (!outcome.Ready())
 				RenderGraph::Fatal("ISLensFlare", "the zero Texture2D view could not be made");
 			if (binding.owner)
 				owners->push_back(std::move(binding.owner));

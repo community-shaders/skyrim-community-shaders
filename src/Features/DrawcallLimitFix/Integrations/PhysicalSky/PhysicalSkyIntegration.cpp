@@ -203,7 +203,7 @@ namespace DCLF::Integrations::PhysicalSky
 			const auto tag = GpuTextures::Tag(GpuTextures::Source::FamilyHeader, 4 + static_cast<std::uint32_t>(kOrgTextureRegisters.size()));
 			auto* view = static_cast<ID3D11ShaderResourceView*>(PhysSkyMediumCloudDepthView());
 			Family::Header header;
-			GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+			Util::Outcome failure;
 			if (Family::ResolveHeaderView(view, PhysSkyKind::Texture2D, tag, header, a_owners, &failure) != Family::HeaderResult::Ok) {
 				a_why = std::format("Physical Sky's t{} cannot be read: {}", kMediumCloudDepthRegister,
 					GpuTextures::DescribeFailure(view, kMediumCloudDepthRegister, failure));
@@ -240,7 +240,7 @@ namespace DCLF::Integrations::PhysicalSky
 			if (!view)
 				view = kPhysSkySlots[i].srv(globals::features::physicalSky);
 			Family::Header header;
-			GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+			Util::Outcome failure;
 			const auto result = Family::ResolveHeaderView(view, kOrgTextureKinds[i], tag, header, a_owners, &failure);
 			if (result != Family::HeaderResult::Ok) {
 				a_why = std::format("Physical Sky's t{} cannot be read: {}", r,

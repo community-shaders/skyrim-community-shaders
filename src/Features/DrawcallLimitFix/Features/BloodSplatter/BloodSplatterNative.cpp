@@ -394,7 +394,7 @@ namespace DCLF::Features::BloodSplatter
 						}
 						continue;
 					}
-					GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+					Util::Outcome failure;
 					if (Family::SlotTexture(input.views[t], GpuTextures::ViewKind::Texture2D, GpuTextures::Tag(GpuTextures::Source::FrameSlot, t), c.textures[t], owners,
 							&failure) != Family::SlotResult::Ok) {
 						Refusals().Report(std::format("t{} cannot be read", t), GpuTextures::DescribeFailure(input.views[t], t, failure));

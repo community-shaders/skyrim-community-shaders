@@ -194,14 +194,16 @@ namespace DCLF
 		struct Registry
 		{
 			/**
-			 * @brief A view's import. Rejections are permanent per device generation and kept by key without holding the view.
+			 * @brief A view's import. Rejections are permanent per device generation, except of a streamed texture that had not loaded
+			 * (Reopen), and kept by key without holding the view.
 			 * The view is tagged with the slot's serial, so a new view at a freed address is not mistaken for it.
 			 */
 			struct Slot
 			{
 				std::weak_ptr<Entry> live;
 				bool rejected = false;
-				std::string why;  // a rejection's
+				bool retry = false;  // a rejection's: its texture had not loaded, and may still
+				std::string why;     // a rejection's
 				std::uint64_t serial = 0;
 			};
 			std::mutex mutex;
@@ -250,6 +252,15 @@ namespace DCLF
 				registration.reset();
 			}
 		};
+		struct Work
+		{
+			std::uint32_t sourceTag = ~0u;
+			winrt::com_ptr<ID3D11ShaderResourceView> view;
+			Replies* replies = nullptr;
+			std::uint64_t cookie = 0;
+			std::uint64_t serial = 0;  // its entry in Importer::waiting
+			std::chrono::steady_clock::time_point queued = std::chrono::steady_clock::now();
+		};
 		struct Entry : std::enable_shared_from_this<Entry>
 		{
 			winrt::com_ptr<ID3D11ShaderResourceView> view;
@@ -257,7 +268,8 @@ namespace DCLF
 			org::OwnedDescriptorBinding binding;
 			std::uint32_t index = kInvalid;
 			Reject reject = Reject::None;
-			std::string why;  // what rejected it, and the state it met
+			bool retry = false;  // rejected for want of a window, which the streamer still tries to load
+			std::string why;     // what rejected it, and the state it met
 			std::weak_ptr<Registry> registry;
 			ID3D11ShaderResourceView* key = nullptr;
 			std::uint64_t serial = 0;
@@ -273,6 +285,7 @@ namespace DCLF
 			// The fields above belong to the importing thread until it stores state with release. Readers load state first.
 			std::atomic<State> state{ State::Pending };
 			std::atomic<bool> superseded{ false };  // under the registry's lock
+			std::vector<Work> waiters;              // requests that met it while pending, under the registry's lock
 			~Entry()
 			{
 				if (auto owner = registry.lock()) {
@@ -325,15 +338,6 @@ namespace DCLF
 			std::shared_ptr<org::runtime::ResourceCleanupQueue> cleanup;
 			rhi::Device device;
 			std::shared_ptr<const void> deviceOwner;
-		};
-		struct Work
-		{
-			std::uint32_t sourceTag = ~0u;
-			winrt::com_ptr<ID3D11ShaderResourceView> view;
-			Replies* replies = nullptr;
-			std::uint64_t cookie = 0;
-			std::uint64_t serial = 0;  // its entry in Importer::waiting
-			std::chrono::steady_clock::time_point queued = std::chrono::steady_clock::now();
 		};
 		// Published by the render thread, immutable.
 		struct Published
@@ -397,6 +401,7 @@ namespace DCLF
 			Unknown,
 			Ready,
 			Pending,
+			Retrying,  // rejected for now: NoteViewChanged reopens it when its texture loads
 			Rejected
 		};
 		// Resolve imports inline on any thread that resolves (the render thread, preparation jobs), so these two are swapped atomically.
@@ -503,6 +508,7 @@ namespace DCLF
 			if (a_slot.rejected)
 				return;
 			a_slot.rejected = true;
+			a_slot.retry = a_entry.retry;
 			a_slot.why = a_entry.why;
 			if (!a_entry.view)
 				return;
@@ -546,10 +552,26 @@ namespace DCLF
 				}
 				a_registry.oldWindows.push_back(a_entry.weak_from_this());
 			}
-			a_registry.log.push_back(a_entry.key);
+			LogChanged(a_registry, a_entry.key);
+		}
+
+		/** @brief Tells RelocatedViews' readers to resolve a view again. Call under the registry lock. */
+		static void LogChanged(Registry& a_registry, ID3D11ShaderResourceView* a_key)
+		{
+			a_registry.log.push_back(a_key);
 			++a_registry.logEnd;
 			while (a_registry.log.size() > kRelocationLogEntries)
 				a_registry.log.pop_front();
+		}
+
+		/** @brief Forgets the rejection of a view whose texture has loaded after all, so the next lookup imports it. Call under the registry lock. */
+		static void Reopen(Registry& a_registry, ID3D11ShaderResourceView* a_key)
+		{
+			const auto found = a_registry.entries.find(a_key);
+			if (found == a_registry.entries.end() || !found->second.rejected || !found->second.retry)
+				return;
+			a_registry.entries.erase(found);
+			LogChanged(a_registry, a_key);
 		}
 
 		/** @brief Whether ORG moved the engine texture the entry reads since it was imported. */
@@ -637,7 +659,7 @@ namespace DCLF
 				case State::Rejected:
 					MarkRejected(slot, *live);
 					a_binding = { kInvalid, {} };
-					return Found::Rejected;
+					return slot.retry && TextureStreaming::TriesAgain(a_view) ? Found::Retrying : Found::Rejected;
 				case State::Ready:
 					a_binding.index = live->index;
 					a_binding.owner = live->index == kInvalid ? std::shared_ptr<const void>{} : std::move(live);
@@ -647,7 +669,7 @@ namespace DCLF
 			if (slot.rejected) {
 				if (Tagged(a_view, slot.serial)) {
 					a_binding = { kInvalid, {} };
-					return Found::Rejected;
+					return slot.retry && TextureStreaming::TriesAgain(a_view) ? Found::Retrying : Found::Rejected;
 				}
 				// Another view at a released one's address.
 				a_registry.entries.erase(found);
@@ -656,15 +678,16 @@ namespace DCLF
 		}
 
 		// A streamed shell has no storage of its own, so import its current window. An ungated view makes its base now. False if no window exists.
-		static bool StreamedWindow(Entry& a_entry, winrt::com_ptr<ID3D11ShaderResourceView>& a_window)
+		// a_graph gets an owner when the render graph owns the window.
+		static bool StreamedWindow(Entry& a_entry, winrt::com_ptr<ID3D11ShaderResourceView>& a_window, TextureStreaming::GraphWindow& a_graph)
 		{
-			a_window.attach(TextureStreaming::CurrentWindow(a_entry.view.get()));
+			a_window.attach(TextureStreaming::CurrentWindow(a_entry.view.get(), a_graph));
 			if (!a_window) {
 				const auto streamed = TextureStreaming::IdOf(a_entry.view.get());
 				if (!streamed)
 					return true;
 				TextureStreaming::BuildWindow(streamed, TextureStreaming::kBaseTop);
-				a_window.attach(TextureStreaming::CurrentWindow(a_entry.view.get()));
+				a_window.attach(TextureStreaming::CurrentWindow(a_entry.view.get(), a_graph));
 				if (!a_window)
 					return false;
 			}
@@ -768,7 +791,7 @@ namespace DCLF
 
 		/**
 		 * @brief Records why the import was rejected, for DescribeFailure, with the streaming and video memory state at that moment: a
-		 * rejection is permanent, so a later report would show a state that had no part in it. Also logged here, since the draw that
+		 * rejection lasts, so a later report would show a state that had no part in it. Also logged here, since the draw that
 		 * reports it may come much later, or never.
 		 */
 		static Reject Refused(Entry& a_entry, Reject a_reject, std::string a_why)
@@ -783,8 +806,8 @@ namespace DCLF
 			static std::atomic<std::uint32_t> s_logged{ 0 };
 			if (const auto count = s_logged.fetch_add(1, std::memory_order_relaxed); count < kLogged) {
 				const auto texture = Describe(a_entry.view.get());
-				logger::warn("[DCLF] Game texture '{}' ({}) was rejected ({}) and is not tried again, asked for by {}: {}{}", texture.name, texture.shape,
-					magic_enum::enum_name(a_reject), SourceName(a_entry.sourceTag), a_why, count + 1 == kLogged ? " (further rejections are not logged)" : "");
+				logger::warn("[DCLF] Game texture '{}' ({}) was rejected ({}) and is {}, asked for by {}: {}{}", texture.name, texture.shape,
+					magic_enum::enum_name(a_reject), a_entry.retry ? "imported once it loads" : "not tried again", SourceName(a_entry.sourceTag), a_why, count + 1 == kLogged ? " (further rejections are not logged)" : "");
 			}
 			a_entry.why = std::move(a_why);
 			return a_reject;
@@ -832,12 +855,15 @@ namespace DCLF
 			if (auto engine = RenderGraph::Engine::Textures::Find(a_entry.view.get()))
 				return ImportEngineTexture(a_entry, std::move(engine), a_context, a_sourceTag);
 			winrt::com_ptr<ID3D11ShaderResourceView> window;
+			TextureStreaming::GraphWindow graph;
 			{
 				StepTimer timer{ t_importSteps.window };
-				if (!StreamedWindow(a_entry, window))
+				if (!StreamedWindow(a_entry, window, graph)) {
+					a_entry.retry = TextureStreaming::TriesAgain(a_entry.view.get());
 					return Refused(a_entry, Reject::NotImage, "no part of its file is loaded, and building its smallest window gave none");
+				}
 			}
-			if (TextureStreaming::GraphWindow graph; window && TextureStreaming::GraphWindowOf(a_entry.view.get(), window.get(), graph)) {
+			if (graph.owner) {
 				a_entry.graphWindow = std::move(graph.owner);
 				a_entry.index = graph.index;
 				NoteImported(window.get(), a_sourceTag, nullptr);
@@ -1029,7 +1055,85 @@ namespace DCLF
 			a_importer.requestsAnswered.fetch_add(1, std::memory_order_relaxed);
 		}
 
-		// The registry only holds a pending entry for the import the lane is doing.
+		/** @brief Whether a streamed texture has a window now. */
+		static bool HasWindow(ID3D11ShaderResourceView* a_view)
+		{
+			winrt::com_ptr<ID3D11ShaderResourceView> window;
+			window.attach(TextureStreaming::CurrentWindow(a_view));
+			return window != nullptr;
+		}
+
+		/** @brief An entry for a_view that the registry's lookups do not find. Call under the registry lock. */
+		static std::shared_ptr<Entry> MakeEntry(const std::shared_ptr<Registry>& a_registry, const ImportContext& a_context, ID3D11ShaderResourceView* a_view)
+		{
+			auto entry = a_context.cleanup->Make<Entry>();
+			entry->view.copy_from(a_view);  // keeps the SRV alive, so its address is not reused, while imported
+			entry->registry = a_registry;
+			entry->key = a_view;
+			entry->serial = ++a_registry->nextSerial;
+			return entry;
+		}
+
+		/**
+		 * @brief Puts a pending entry for a_view, which Find did not know, in the registry: whoever asks from here on finds the import being
+		 * done rather than making another. The caller passes it to ImportAndRegister. Call under the registry lock.
+		 */
+		static std::shared_ptr<Entry> Begin(const std::shared_ptr<Registry>& a_registry, const ImportContext& a_context, ID3D11ShaderResourceView* a_view)
+		{
+			auto entry = MakeEntry(a_registry, a_context, a_view);
+			auto& slot = a_registry->entries[a_view];
+			slot = {};
+			slot.live = entry;
+			slot.serial = entry->serial;
+			return entry;
+		}
+
+		/**
+		 * @brief The one way a view is imported, on the lane and inline: makes the import, settles the entry, registers it for what may
+		 * supersede it, and puts the requests that met it while pending back in the lane's queue. Not under the registry lock.
+		 */
+		static Reject ImportAndRegister(Importer& a_importer, Registry& a_registry, const ImportContext& a_context, Counters& a_counters,
+			const std::shared_ptr<Entry>& a_entry, std::uint32_t a_sourceTag)
+		{
+			Reject reject = Reject::Import;
+			try {
+				reject = Import(*a_entry, a_context, a_counters, a_sourceTag);
+			} catch (const std::exception& e) {
+				reject = Refused(*a_entry, Reject::Import, std::format("importing it failed: {}", e.what()));
+				logger::error("[DCLF] A game texture could not be imported; its draws stay native: {}", e.what());
+			}
+			Settle(*a_entry, reject, a_counters);
+			std::vector<Work> waiters;
+			{
+				DCLF_ZONE("CS.DCLF.Texture.Import.Register");
+				std::scoped_lock lock(a_registry.mutex);
+				if (reject != Reject::None) {
+					if (const auto found = a_registry.entries.find(a_entry->key); found != a_registry.entries.end() && found->second.serial == a_entry->serial) {
+						MarkRejected(found->second, *a_entry);
+						// The texture loaded between the import and here, so NoteViewChanged found nothing to reopen.
+						if (a_entry->retry && HasWindow(a_entry->key))
+							Reopen(a_registry, a_entry->key);
+					}
+				} else {
+					Register(a_registry, a_entry);
+					// The window changed between the import and here, so no listener could supersede the entry.
+					if (a_entry->window) {
+						winrt::com_ptr<ID3D11ShaderResourceView> window;
+						window.attach(TextureStreaming::CurrentWindow(a_entry->key));
+						if (window.get() != a_entry->window)
+							Supersede(a_registry, *a_entry);
+					}
+				}
+				waiters.swap(a_entry->waiters);
+			}
+			a_entry->ticket = {};
+			for (auto& work : waiters)
+				a_importer.queue.Push(std::move(work));
+			if (!waiters.empty())
+				a_importer.Notify();
+			return reject;
+		}
+
 		static void Answer(Importer& a_importer, Work& a_work, const Published& a_published)
 		{
 			DCLF_ZONE("CS.DCLF.Texture.Answer");
@@ -1071,51 +1175,37 @@ namespace DCLF
 			auto& table = *a_published.registry;
 			Binding binding{ kInvalid, {} };
 			std::shared_ptr<Entry> entry;
+			// Held past the reply: the check after it reads the view.
+			const auto view = a_work.view;
+			bool retrying = false;
 			{
 				std::scoped_lock lock(table.mutex);
-				if (Find(table, key, binding) == Found::Unknown) {
-					entry = a_published.context.cleanup->Make<Entry>();
-					entry->view = std::move(a_work.view);  // keeps the SRV alive, so its address is not reused, while imported
-					entry->registry = a_published.registry;
-					entry->key = key;
-					entry->serial = ++table.nextSerial;
-					auto& slot = table.entries[key];
-					slot = {};
-					slot.live = entry;
-					slot.serial = entry->serial;
-				}
-			}
-			if (entry) {
-				Reject reject = Reject::Import;
-				try {
-					reject = Import(*entry, a_published.context, *a_published.counters, a_work.sourceTag);
-				} catch (const std::exception& e) {
-					Refused(*entry, reject, std::format("importing it failed: {}", e.what()));
-					logger::error("[DCLF] A game texture could not be imported; its draws stay native: {}", e.what());
-				}
-				if (reject == Reject::None)
-					a_published.counters->importedAsync.fetch_add(1, std::memory_order_relaxed);
-				Settle(*entry, reject, *a_published.counters);
-				{
-					std::scoped_lock lock(table.mutex);
-					if (reject != Reject::None) {
-						if (const auto found = table.entries.find(key); found != table.entries.end() && found->second.serial == entry->serial)
-							MarkRejected(found->second, *entry);
-					} else {
-						Register(table, entry);
-						// The window changed between the import and here, so no listener could supersede the entry.
-						if (entry->window) {
-							winrt::com_ptr<ID3D11ShaderResourceView> window;
-							window.attach(TextureStreaming::CurrentWindow(entry->view.get()));
-							if (window.get() != entry->window)
-								Supersede(table, *entry);
-						}
+				const auto found = Find(table, key, binding);
+				if (found == Found::Pending) {
+					// A thread that resolves is importing it right now. It puts the request back in the queue when it is done.
+					if (const auto importing = table.entries.find(key)->second.live.lock()) {
+						a_importer.Enter(a_work.serial, Importer::Stage::Queued);
+						importing->waiters.push_back(std::move(a_work));
+						return;
 					}
 				}
-				entry->ticket = {};
+				retrying = found == Found::Retrying;
+				if (found == Found::Unknown)
+					entry = Begin(a_published.registry, a_published.context, key);
+			}
+			if (entry) {
+				const auto reject = ImportAndRegister(a_importer, table, a_published.context, *a_published.counters, entry, a_work.sourceTag);
+				if (reject == Reject::None)
+					a_published.counters->importedAsync.fetch_add(1, std::memory_order_relaxed);
 				binding = AnswerOf(entry, reject);
+				retrying = reject != Reject::None && entry->retry;
 			}
 			Answered(a_importer, a_work.serial, *a_work.replies, key, a_work.cookie, std::move(binding));
+			// The texture may have loaded before the reply was out, when its asker had nothing to match the log's line with yet.
+			if (retrying && HasWindow(key)) {
+				std::scoped_lock lock(table.mutex);
+				LogChanged(table, key);
+			}
 		}
 
 		// One pass of the import lane: what was parked once a context is published, then what is queued.
@@ -1188,26 +1278,20 @@ namespace DCLF
 		return textures;
 	}
 
-	GpuTextures::Binding GpuTextures::ResolveBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, ResolveFailure* a_failure,
-		std::source_location a_where)
+	Util::Resolved<GpuTextures::Binding> GpuTextures::ResolveBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::source_location a_where)
 	{
-		return Resolve(a_view, a_sourceTag, a_failure, a_where, true);
+		return Resolve(a_view, a_sourceTag, a_where, true);
 	}
 
-	GpuTextures::Binding GpuTextures::ResolveFollowingWindow(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, ResolveFailure* a_failure,
-		std::source_location a_where)
+	Util::Resolved<GpuTextures::Binding> GpuTextures::ResolveFollowingWindow(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::source_location a_where)
 	{
-		return Resolve(a_view, a_sourceTag, a_failure, a_where, false);
+		return Resolve(a_view, a_sourceTag, a_where, false);
 	}
 
-	GpuTextures::Binding GpuTextures::Resolve(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, ResolveFailure* a_failure,
-		std::source_location a_where, bool a_pinFull)
+	Util::Resolved<GpuTextures::Binding> GpuTextures::Resolve(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::source_location a_where, bool a_pinFull)
 	{
-		ResolveFailure ignored = ResolveFailure::None;
-		auto& failure = a_failure ? *a_failure : ignored;
-		failure = ResolveFailure::None;
 		if (!a_view)
-			return NullBinding();
+			return Util::Resolved<Binding>::Empty();
 		// A frame's resolves mostly repeat (the reflection faces, the sky's layers, a family's shared textures), so a ready binding is
 		// kept for the rest of the frame. It is found again only while its import lives, which holds its view, so a freed view's address
 		// cannot name another texture. The cache holds no import itself: a worker thread may not resolve again for a long time, and what
@@ -1234,7 +1318,7 @@ namespace DCLF
 		for (const auto& entry : t_frameCache)
 			if (entry.view == a_view && entry.line == a_where.line() && entry.file == a_where.file_name() && entry.pinFull == a_pinFull)
 				if (auto owner = entry.owner.lock(); owner && !Superseded(owner.get()))
-					return { entry.index, std::move(owner) };
+					return Util::Resolved<Binding>::Ready({ entry.index, std::move(owner) });
 		// A cached answer has no zone, so a capture counts only the resolves that do work.
 		DCLF_ZONE("CS.DCLF.Texture.ResolveBinding");
 		// The caller, so a capture shows who resolves: "Grass/GrassTables.cpp" and its line as the zone's value. Not formatted, since
@@ -1265,71 +1349,60 @@ namespace DCLF
 		if (RenderGraph::UndeclaredAccess::On())
 			RenderGraph::UndeclaredAccess::NoteView(a_view, SourceName(a_sourceTag), a_where);
 		// ResolveBinding's holders keep the full window and do not follow a swap. They ask again until it exists.
-		if (a_pinFull && !TextureStreaming::PinFull(a_view)) {
-			failure = ResolveFailure::StreamedWindow;
-			return { kInvalid, {} };
-		}
+		if (a_pinFull && !TextureStreaming::PinFull(a_view))
+			return Util::Resolved<Binding>::Pending(Util::Wake::WindowInstalled, "it is still loading at full size");
+		using Result = Util::Resolved<Binding>;
+		// An answer the registry has. False for a view it does not know.
+		const auto known = [&](Impl::Found a_found, const Binding& a_binding, Result& a_out) {
+			switch (a_found) {
+			case Impl::Found::Unknown:
+				return false;
+			case Impl::Found::Pending:
+				a_out = Result::Pending(Util::Wake::ImportAnswered, "it is still being imported");
+				return true;
+			case Impl::Found::Retrying:
+				a_out = Result::Failed(Util::Wake::WindowInstalled, "its load failed and is tried again");
+				return true;
+			case Impl::Found::Rejected:
+				a_out = Result::Never("it was rejected");
+				return true;
+			case Impl::Found::Ready:
+				a_out = a_binding.index == kInvalid ? Result::Never("its import succeeded but gave no descriptor index") : Result::Ready(keep(a_binding));
+				return true;
+			}
+			return false;
+		};
+		Result answer = Result::Never("no reason recorded");
 		auto registry = impl->registry.Load();
 		if (registry) {
 			DCLF_ZONE("CS.DCLF.Texture.RegistryLookup");
 			Binding binding;
 			std::scoped_lock lock(registry->mutex);
 			// A pending import is not waited for. The caller asks again.
-			switch (impl->Find(*registry, a_view, binding)) {
-			case Impl::Found::Unknown:
-				break;
-			case Impl::Found::Pending:
-				failure = ResolveFailure::Pending;
-				return binding;
-			case Impl::Found::Rejected:
-				failure = ResolveFailure::Rejected;
-				return binding;
-			case Impl::Found::Ready:
-				return keep(binding);
-			}
+			if (known(impl->Find(*registry, a_view, binding), binding, answer))
+				return answer;
 		}
 		// Imports are legal only inside an epoch. Do not cache that as a rejection, since the view may import fine at the next epoch.
 		Impl::ImportContext context;
-		if (!Impl::MakeContext(context)) {
-			failure = ResolveFailure::NoContext;
-			return { kInvalid, {} };
-		}
+		if (!Impl::MakeContext(context))
+			return Result::Pending(Util::Wake::ContextPublished, "it was asked for outside a frame's recording, where nothing can be imported");
 		{
 			DCLF_ZONE("CS.DCLF.Texture.Import");
 			impl->cleanup.store(context.cleanup, std::memory_order_release);
 			if (!registry)
 				registry = impl->RegistryOrMake(*context.cleanup);
-			auto entry = context.cleanup->Make<Impl::Entry>();
-			entry->view.copy_from(a_view);
-			entry->registry = registry;
-			entry->key = a_view;
-			const auto reject = Impl::Import(*entry, context, *impl->counters, a_sourceTag);
-			Impl::Settle(*entry, reject, *impl->counters);
+			std::shared_ptr<Impl::Entry> entry;
 			{
-				// The import lane may have imported the view meanwhile. Both results are valid.
-				DCLF_ZONE("CS.DCLF.Texture.Import.Register");
+				Binding binding;
 				std::scoped_lock lock(registry->mutex);
-				// The import lane's entry for the view leaves the registry here, so no window change could reach it any more. Its holders
-				// are told now and ask again, which finds this one.
-				if (const auto found = registry->entries.find(a_view); found != registry->entries.end())
-					if (const auto replaced = found->second.live.lock())
-						Impl::Supersede(*registry, *replaced);
-				entry->serial = ++registry->nextSerial;
-				auto& slot = registry->entries[a_view];
-				slot = {};
-				slot.live = entry;
-				slot.serial = entry->serial;
-				if (reject != Reject::None)
-					Impl::MarkRejected(slot, *entry);
-				else
-					Impl::Register(*registry, entry);
+				// Another thread may have begun the import since the lookup.
+				if (known(impl->Find(*registry, a_view, binding), binding, answer))
+					return answer;
+				entry = Impl::Begin(registry, context, a_view);
 			}
-			entry->ticket = {};
-			if (reject != Reject::None) {
-				failure = ResolveFailure::Rejected;
-				return { kInvalid, {} };
-			}
-			return keep({ entry->index, entry });
+			if (Impl::ImportAndRegister(*impl->importer, *registry, context, *impl->counters, entry, a_sourceTag) != Reject::None)
+				return entry->retry ? Result::Failed(Util::Wake::WindowInstalled, "its load failed and is tried again") : Result::Never("it was rejected");
+			return entry->index == kInvalid ? Result::Never("its import succeeded but gave no descriptor index") : Result::Ready(keep({ entry->index, entry }));
 		}
 	}
 
@@ -1404,40 +1477,49 @@ namespace DCLF
 			hit && hit->binding.index != kInvalid && hit->generation == Generation() && !Superseded(hit->binding.owner.get()))
 			return hit->binding;
 		auto* view = NullView(a_kind);
-		auto binding = view ? ResolveBinding(view, Tag(Source::FamilyNull, static_cast<std::uint32_t>(a_kind))) : Binding{};
-		if (binding.index != kInvalid && !binding.pending)
-			cached.Publish(std::make_shared<const Impl::NullCache>(Impl::NullCache{ binding, Generation() }));
+		Impl::ImportContext context;
+		if (!view || !Impl::MakeContext(context))
+			return {};
+		impl->cleanup.store(context.cleanup, std::memory_order_release);
+		const auto registry = impl->RegistryOrMake(*context.cleanup);
+		std::shared_ptr<Impl::Entry> entry;
+		{
+			// An entry of its own, which no other thread can meet while it is pending: a null view is never waited for.
+			std::scoped_lock lock(registry->mutex);
+			entry = Impl::MakeEntry(registry, context, view);
+		}
+		if (Impl::ImportAndRegister(*impl->importer, *registry, context, *impl->counters, entry, Tag(Source::FamilyNull, static_cast<std::uint32_t>(a_kind))) != Reject::None ||
+			entry->index == kInvalid)
+			return {};
+		Binding binding{ entry->index, entry };
+		cached.Publish(std::make_shared<const Impl::NullCache>(Impl::NullCache{ binding, Generation() }));
 		return binding;
 	}
 
-	std::string GpuTextures::DescribeFailure(ID3D11ShaderResourceView* a_view, std::uint32_t a_slot, ResolveFailure a_failure)
+	Util::Resolved<GpuTextures::Binding> GpuTextures::OrNull(Util::Resolved<Binding> a_resolved, ViewKind a_kind)
+	{
+		if (a_resolved.State().Ready() || a_resolved.State().Waits())
+			return a_resolved;
+		auto null = NullOf(a_kind);
+		return null ? Util::Resolved<Binding>::Ready(std::move(null)) : Util::Resolved<Binding>::Never("the null view of its kind could not be made");
+	}
+
+	std::string GpuTextures::DescribeFailure(ID3D11ShaderResourceView* a_view, std::uint32_t a_slot, const Util::Outcome& a_outcome)
 	{
 		if (!a_view)
 			return std::format("texture slot t{} is empty", a_slot);
 		const auto texture = Impl::Describe(a_view);
-		std::string why = "no reason recorded";
-		switch (a_failure) {
-		case ResolveFailure::Rejected:
-			why = "it was rejected";
+		std::string why = a_outcome.why;
+		if (a_outcome.answer == Util::Answer::Never || a_outcome.answer == Util::Answer::Failed) {
 			if (const auto registry = Get().impl->registry.Load()) {
 				std::scoped_lock lock(registry->mutex);
 				if (const auto found = registry->entries.find(a_view); found != registry->entries.end() && found->second.rejected && !found->second.why.empty())
 					why = found->second.why;
 			}
-			break;
-		case ResolveFailure::Pending:
-			why = "it is still being imported (a later batch takes it)";
-			break;
-		case ResolveFailure::StreamedWindow:
-			why = "it is still loading at full size (a later batch takes it)";
-			break;
-		case ResolveFailure::NoContext:
-			why = "it was asked for outside a frame's recording, where nothing can be imported";
-			break;
-		default:
-			why = "its import succeeded but gave no descriptor index";
-			break;
 		}
+		// Outside a recording nothing is on its way.
+		if (a_outcome.Waits() && a_outcome.wake != Util::Wake::ContextPublished)
+			why += std::format(" ({})", kLaterBatch);
 		return std::format("'{}' in slot t{} ({}): {}", texture.name, a_slot, texture.shape, why);
 	}
 
@@ -1656,10 +1738,18 @@ namespace DCLF
 		if (!published || !published->registry)
 			return;
 		auto& registry = *published->registry;
+		auto* key = const_cast<ID3D11ShaderResourceView*>(a_view);
+		// Before the lock: this may be the last reference, and an Entry's end takes the registry's lock.
+		std::shared_ptr<Impl::Entry> entry;
 		std::scoped_lock lock(registry.mutex);
-		if (const auto found = registry.entries.find(const_cast<ID3D11ShaderResourceView*>(a_view)); found != registry.entries.end())
-			if (const auto entry = found->second.live.lock())
-				Impl::Supersede(registry, *entry);
+		const auto found = registry.entries.find(key);
+		if (found == registry.entries.end())
+			return;
+		entry = found->second.live.lock();
+		if (found->second.rejected)
+			Impl::Reopen(registry, key);
+		else if (entry)
+			Impl::Supersede(registry, *entry);
 	}
 
 	bool GpuTextures::Superseded(const void* a_owner)

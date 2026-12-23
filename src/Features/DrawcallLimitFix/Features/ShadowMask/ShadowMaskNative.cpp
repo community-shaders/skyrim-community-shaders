@@ -528,7 +528,7 @@ namespace DCLF::Features::ShadowMask::Native
 				views[kFocusMapSlot] = Unwrap(depths[RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS].depthSRV);
 			for (std::uint32_t t = 0; t < kSlots; ++t) {
 				auto* view = views[t];
-				GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+				Util::Outcome failure;
 				const auto slot = Family::SlotTexture(view, SlotKind(t), GpuTextures::Tag(GpuTextures::Source::FrameSlot, t), c.textures[t], owners, &failure);
 				if (slot == Family::SlotResult::Published) {
 					// A depth a graph pass writes is read by published id, so the graph orders the write before the masks.

@@ -26,7 +26,8 @@ namespace RenderGraph::Engine::Scaleform::Passes
 
 	/**
 	 * @brief Draws a_display on the graph, one Interface anchor run per run gate's worth of commands. False when it did not,
-	 * with a_reason. a_lagged means the refusal is schedule lag after a surface rebuild, not a mismatch. Render thread.
+	 * with a_reason. a_lagged means the refusal is schedule lag after a surface rebuild, not a mismatch. True with an a_reason means that
+	 * some of its draws were left out or read zero, such as those of a texture still loading. Render thread.
 	 */
 	bool Submit(Display& a_display, const char*& a_reason, bool& a_lagged);
 }

@@ -232,7 +232,8 @@ namespace DCLF::Features::Grass
 		template <class Row>
 		bool Bind(OwnedRow<Row>& a_row, DescriptorIndex Row::*a_field, ID3D11ShaderResourceView* a_view)
 		{
-			return a_view && a_row.Bind(a_field, GpuTextures::Get().ResolveBinding(a_view, 0));
+			GpuTextures::Binding binding;
+			return GpuTextures::Get().ResolveBinding(a_view, 0).Take(binding).Ready() && a_row.Bind(a_field, std::move(binding));
 		}
 
 		// A bucket's texture. It follows a streamed texture's window (FollowRelocatedTextures), and waits for the first one to be loaded
@@ -245,7 +246,8 @@ namespace DCLF::Features::Grass
 				TextureStreaming::RequestBase(a_view);
 				return false;
 			}
-			return a_row.Bind(a_field, GpuTextures::Get().ResolveFollowingWindow(a_view, 0));
+			GpuTextures::Binding binding;
+			return GpuTextures::Get().ResolveFollowingWindow(a_view, 0).Take(binding).Ready() && a_row.Bind(a_field, std::move(binding));
 		}
 
 		template <class Row>

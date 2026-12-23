@@ -508,7 +508,7 @@ namespace DCLF::Features::Water::Native
 				return false;
 			for (std::uint32_t t = 0; t < kMaterialSlots; ++t) {
 				const auto& slot = slots[t];
-				GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+				Util::Outcome failure;
 				const auto result = Family::SlotTexture(slot.view, MaterialKind(t), GpuTextures::Tag(GpuTextures::Source::FrameSlot, t), c.textures[t], a_owners, &failure);
 				if (result == Family::SlotResult::Published) {
 					// An engine target a graph pass writes is read by published id, so the graph orders the write before the water.
