@@ -414,8 +414,11 @@ namespace RenderGraph::Engine::Tripwire
 			descs{ a_desc, a_desc } {}
 		void STDMETHODCALLTYPE GetDesc(Desc* a_out) override
 		{
-			if (a_out)
-				*a_out = CurrentDesc();
+			if (!a_out)
+				return;
+			*a_out = CurrentDesc();
+			if constexpr (K == Kind::Texture2D)
+				ForeignDraws::DescribeForPlugin(_ReturnAddress(), this, *a_out);
 		}
 		void STDMETHODCALLTYPE GetType(D3D11_RESOURCE_DIMENSION* a_out) override
 		{
