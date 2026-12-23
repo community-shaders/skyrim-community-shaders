@@ -1,0 +1,161 @@
+# A save loaded six times in one session, where the player already stands, so the engine keeps the grid's cells attached.
+# - Every load must end. The render side runs for one game update in three (CS_SNAPSHOT_CADENCE drop:3), so a load can start with a scene
+#   that no render took yet. Wrong: the run ends "never-loaded", and the log's "load hold: still held" lines name what it waits for.
+# - "reloaded" must look as "loaded-once" does (compared). Wrong: the coarse distant ground, trees and houses stand in the full ones: smooth
+#   mud over the ground, black cut-outs in the shrubs, blurred walls.
+# Compose it: native-vulkan+reload-in-place, native-d3d12+reload-in-place. Step frames count game updates.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[snapshot]
+cadence = "drop:3"
+
+# A pinned scene: god mode, AI and combat off, time stopped at 13:00, the weather locked.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "loaded-once"
+
+# Each load starts another number of game updates after the last one ended.
+[[steps]]
+at = "previous"
+frames = 1
+do = "save"
+arg = "CSLabReloads"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 61
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 62
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 7
+do = "load"
+arg = "recent"
+
+# The load brought back the time and the weather the save has.
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "reloaded"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["loaded-once", "reloaded"]
+no_log = ["frame tap error", "fatal:"]
+
+# Trees and grass move, so a share of the cells may differ.
+[expect.shot_pairs.reloaded]
+a = "loaded-once"
+b = "reloaded"
+max_off = 0.10
