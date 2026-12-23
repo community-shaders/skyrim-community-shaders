@@ -290,7 +290,8 @@ A display (`BeginDisplay` to `EndDisplay`) is a sequence of graph segments and D
 ### D3D11 parts
 
 Deleted in the parity wave (`parity/scaleform.md`): render targets and filters are graph segments
-into scratch images, and a draw the graph cannot take is left out.
+into scratch images, and a draw the graph cannot take is left out. A draw of a texture still loading is left out alone, and the rest
+of its segment is drawn. A scratch image is read only once a segment was drawn into it since it was given out.
 
 A display is a sequence of graph segments and D3D11 parts. Each segment is one `Passes::Submit` (one Interface epoch run).
 

@@ -170,6 +170,10 @@ namespace RenderGraph::Engine::Scaleform::Translation
 		auto& capture = Current();
 		if (capture.display.commands.empty() && !capture.display.clearTarget)
 			return;
+		const std::uint32_t scratchBit = capture.display.scratch >= 0 ? 1u << capture.display.scratch : 0u;
+		// The segment that was to clear the image may have been left out.
+		if (scratchBit & ~capture.scratchFilled)
+			capture.display.clearTarget = true;
 		const char* reason = nullptr;
 		bool lagged = false;
 		const bool drawn = Passes::Submit(capture.display, reason, lagged);
@@ -177,6 +181,9 @@ namespace RenderGraph::Engine::Scaleform::Translation
 			UiTrace::Segment(capture.display, drawn, reason ? reason : (drawn ? nullptr : "the graph did not draw a segment"), lagged);
 		if (drawn) {
 			++capture.graphSegments;
+			capture.scratchFilled |= scratchBit;
+			if (reason)
+				NoteLeftOut(reason);
 			auto& counters = Count();
 			std::scoped_lock lock(counters.mutex);
 			++counters.segments;
@@ -284,8 +291,13 @@ namespace RenderGraph::Engine::Scaleform::Translation
 		std::int32_t TextureIndex(const RendererState& a_state, RE::GTexture* a_texture)
 		{
 			auto& capture = Current();
-			if (const auto* redirect = FindRedirect(a_texture))
+			if (const auto* redirect = FindRedirect(a_texture)) {
+				if (!(capture.scratchFilled >> redirect->scratch & 1u)) {
+					NoteLeftOut("a draw of a GFx render target whose contents were not drawn");
+					return kNoTexture;
+				}
 				return ScratchTexture(redirect->scratch);
+			}
 			const TextureInfo info = InfoOf(a_state, a_texture);
 			auto* raw = info.view.get();
 			if (!raw) {
@@ -720,6 +732,7 @@ namespace RenderGraph::Engine::Scaleform::Translation
 		capture.targets.clear();
 		capture.redirects.clear();
 		capture.pinnedScratch = 0;
+		capture.scratchFilled = 0;
 	}
 
 	void FinishCapture(RendererState& a_state)
@@ -965,6 +978,7 @@ namespace RenderGraph::Engine::Scaleform::Translation
 				scratch = oldest->scratch;
 				std::erase_if(capture.redirects, [&](const Capture::Redirect& a_redirect) { return a_redirect.scratch == scratch; });
 			}
+			capture.scratchFilled &= ~(1u << scratch);
 			if (a_texture) {
 				if (const TextureInfo info = InfoOf(a_state, a_texture); info.plain) {
 					const float textureWidth = static_cast<float>((std::max)(info.width, 1u));
@@ -1260,9 +1274,9 @@ namespace RenderGraph::Engine::Scaleform::Translation
 			const auto params = *static_cast<const BlurParams*>(a_params);
 			const float sourceRect[4] = { a_sourceRect[0], a_sourceRect[1], a_sourceRect[2], a_sourceRect[3] };
 			const float destRect[4] = { a_destRect[0], a_destRect[1], a_destRect[2], a_destRect[3] };
-			const std::int32_t original = TextureIndex(a_state, a_source);
+			std::int32_t original = TextureIndex(a_state, a_source);
 			if (original == kNoTexture)
-				return false;
+				return !!redirect;  // a scratch image not drawn is counted already
 			const float originalWidth = static_cast<float>((std::max)(info.width, 1u)) / (redirect ? redirect->scaleU : 1.0f);
 			const float originalHeight = static_cast<float>((std::max)(info.height, 1u)) / (redirect ? redirect->scaleV : 1.0f);
 
@@ -1288,6 +1302,15 @@ namespace RenderGraph::Engine::Scaleform::Translation
 			}
 
 			static constexpr float kUnitRect[4] = { -1.0f, -1.0f, 1.0f, 1.0f };
+			// The source stays the caller's through every pass: no pass may take its scratch image for itself.
+			struct Pins
+			{
+				std::uint32_t& pinned;
+				std::uint32_t before;
+				~Pins() { pinned = before; }
+			} pins{ capture.pinnedScratch, capture.pinnedScratch };
+			if (redirect)
+				capture.pinnedScratch |= 1u << redirect->scratch;
 			std::int32_t source = original;
 			float sourceWidth = originalWidth, sourceHeight = originalHeight;
 			std::int32_t held = -1;  // the scratch image the last intermediate pass drew into
@@ -1299,10 +1322,9 @@ namespace RenderGraph::Engine::Scaleform::Translation
 				const auto height = static_cast<std::uint32_t>(std::ceil(sourceRect[3] - sourceRect[1]));
 				const std::int32_t scratch = AcquireScratch(a_state, nullptr, (std::max)(width, 1u), (std::max)(height, 1u));
 				if (scratch == Display::kLostScratch) {
-					NoteLeftOut("a filter pass that no scratch image could take (the filter is left out)");
-					if (held >= 0)
-						capture.pinnedScratch &= ~(1u << held);
-					return true;
+					// The last pass still draws the filter from what there is.
+					NoteLost("a filter pass that no scratch image could take (the filter blurs less)");
+					break;
 				}
 				float constants[32];
 				BlurConstants(set, slot, false, sourceWidth, sourceHeight, originalWidth, originalHeight, constants);
@@ -1325,6 +1347,10 @@ namespace RenderGraph::Engine::Scaleform::Translation
 				capture.stencilRef = 0;
 				ClearSegment();
 				capture.display.clearTarget = true;
+				// A new segment has no textures yet, so the source is named again. The first pass reads it alone.
+				original = TextureIndex(a_state, a_source);
+				if (held < 0)
+					source = original;
 				EmitBlurPass(a_state, kIdentityMatrix, kUnitRect, sourceRect, sourceWidth, sourceHeight, slot, constants, original, source,
 					capture.inMask ? 7 : 9);
 				Flush();
@@ -1335,6 +1361,9 @@ namespace RenderGraph::Engine::Scaleform::Translation
 				capture.stencil = stencil;
 				capture.stencilRef = stencilRef;
 				ClearSegment();
+				// The pass was not drawn, and Flush counted it: there is nothing for the next to read.
+				if (!(capture.scratchFilled >> scratch & 1u))
+					return true;
 				if (held >= 0)
 					capture.pinnedScratch &= ~(1u << held);
 				held = scratch;
@@ -1343,13 +1372,14 @@ namespace RenderGraph::Engine::Scaleform::Translation
 				sourceWidth = static_cast<float>(scratchWidth);
 				sourceHeight = static_cast<float>(scratchHeight);
 			}
+			original = TextureIndex(a_state, a_source);
+			if (held < 0)
+				source = original;
 			float constants[32];
 			BlurConstants(sets[2], lastSlot, true, sourceWidth, sourceHeight, originalWidth, originalHeight, constants);
 			const std::uint8_t blend = capture.inMask ? 7 : static_cast<std::uint8_t>(8 + kBlendStates[capture.blendMode > 14 ? 0 : capture.blendMode]);
 			EmitBlurPass(a_state, a_state.matrix, destRect, sourceRect, sourceWidth, sourceHeight, lastSlot, constants, original,
 				source, blend);
-			if (held >= 0)
-				capture.pinnedScratch &= ~(1u << held);
 			return true;
 		}
 	}
