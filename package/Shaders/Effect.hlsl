@@ -19,7 +19,7 @@
 #	define IS_VOLUMETRIC_FOG
 #endif
 
-#if !defined(DYNAMIC_CUBEMAPS) && defined(IBL)
+#if !defined(RAYTRACED_GI) && defined(IBL)
 #	undef IBL
 #endif
 
@@ -463,8 +463,8 @@ cbuffer PerGeometry : register(b2)
 
 #	define LinearSampler SampBaseSampler
 
-#	if defined(SKYLIGHTING)
-#		include "Skylighting/Skylighting.hlsli"
+#	if defined(RAYTRACED_GI)
+#		include "RTGI/Forward.hlsli"
 #	endif
 
 #	if defined(IBL)
@@ -495,18 +495,11 @@ float GetAuthoredColorScale(float3 light)
 #	if defined(LIGHTING)
 float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPosition, inout float shadowVariance)
 {
-	const float3 sceneAmbientColor = ShadowSampling::GetAmbientLighting(worldPosition);
-	bool suppressExternalEmittance = SharedData::InInterior && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SuppressExternalEmittance);
-
-#		if defined(SKYLIGHTING)
-	float skylightingDiffuse = 1.0;
-	if (!SharedData::InInterior) {
-		float3 positionMSSkylight = worldPosition;
-
-		sh2 skylightingSH = Skylighting::SampleNoBias(positionMSSkylight);
-		skylightingDiffuse = Skylighting::EvaluateDiffuse(skylightingSH, float3(0, 0, 1), Skylighting::GetFadeOutFactor(positionMSSkylight));
-	}
+	float3 sceneAmbientColor = ShadowSampling::GetAmbientLighting(worldPosition);
+#		if defined(RAYTRACED_GI)
+	sceneAmbientColor = RTGI::AmbientLight(sceneAmbientColor, worldPosition, float3(0, 0, 1));
 #		endif
+	bool suppressExternalEmittance = SharedData::InInterior && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SuppressExternalEmittance);
 
 	// Scene lighting, not the engine's DLightColor, so features that change the sun or ambient (IBL, Physical Sky) reach effects
 	const float sceneLightingScale = suppressExternalEmittance ? 1.0 : Color::EffectLightingScale;
@@ -546,15 +539,6 @@ float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPo
 	if (SharedData::physSkyData.enabled) {
 		dirColor *= PhysSky::SampleDirLightTr(SampDepthSampler);
 		dirColor *= PhysSky::GetDirlightTransmittance(worldPosition + FrameBuffer::CameraPosAdjust.xyz, SampDepthSampler, true);
-	}
-#		endif
-
-#		if defined(SKYLIGHTING)
-#			if defined(IBL)
-	if (!SharedData::iblSettings.EnableIBL)
-#			endif
-	{
-		ambientColor = ColorManagement::SceneColor::ScaleByLinear(ambientColor, skylightingDiffuse);
 	}
 #		endif
 
@@ -1107,7 +1091,8 @@ PS_OUTPUT main(PS_INPUT input)
 	psout.Masks2 = float4(1, 0, 0, finalColor.w);
 #			endif
 #		else
-	psout.Albedo = float4(psout.Diffuse.xyz * !(Permutation::VertexShaderDescriptor & Permutation::EffectFlags::SkyObject), finalColor.w);
+	// Its colour is finished: no more light falls on it
+	psout.Albedo = float4(0, 0, 0, finalColor.w);
 	psout.Specular = float4(0, 0, 0, finalColor.w);
 	psout.Reflectance = float4(0, 0, 0, finalColor.w);
 	psout.Masks = float4(0, 0, 0, finalColor.w);

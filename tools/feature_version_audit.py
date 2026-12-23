@@ -559,7 +559,7 @@ def extract_feature_metadata(feature_headers_dir, nexus_metadata=None):
 
         # Fallback: if exact match failed, try fuzzy matching
         if not feature_dir.exists():
-            # Try to find directory by normalizing names (ScreenSpaceGI -> screen space gi)
+            # Try to find directory by normalizing names (LightLimitFix -> light limit fix)
             normalized_name = normalize_feature_key(name)
             for candidate_dir in FEATURES_DIR.iterdir():
                 if candidate_dir.is_dir() and normalize_feature_key(candidate_dir.name) == normalized_name:

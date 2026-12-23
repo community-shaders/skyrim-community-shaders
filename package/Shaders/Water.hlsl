@@ -409,6 +409,10 @@ cbuffer PerGeometry : register(b2)
 #		define SampColorSampler Normals01Sampler
 #		define LinearSampler Normals01Sampler
 
+#		if defined(RAYTRACED_GI)
+#			include "RTGI/Forward.hlsli"
+#		endif
+
 static const float WATER_F0 = 0.02f;
 static const float WATER_SUN_ANGULAR_RADIUS = 0.00465f;
 
@@ -457,10 +461,6 @@ float GetWaterDeltaLightDistributionFromCos(float3 normal, float3 viewDirection,
 
 	return lightMask * GetWaterFresnel(NdotV) / GetWaterProjectedSolidAngle(cosAngularRadius);
 }
-
-#		if defined(SKYLIGHTING)
-#			include "Skylighting/Skylighting.hlsli"
-#		endif
 
 #		if defined(EXP_HEIGHT_FOG)
 #			include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
@@ -737,8 +737,8 @@ FlowmapData GetFlowmapDataWorldSpace(FlowmapData textureSpaceData)
 #				include "WaterEffects/WaterParallax.hlsli"
 #			endif
 
-#			if defined(DYNAMIC_CUBEMAPS)
-#				include "DynamicCubemaps/DynamicCubemaps.hlsli"
+#			if defined(RAYTRACED_GI)
+#				define WORLD_REFLECTIONS
 #			endif
 
 #			if defined(WETNESS_EFFECTS)
@@ -934,38 +934,22 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 	return result;
 }
 
-float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection, float distanceFactor, float skylightingSpecular)
+float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection, float distanceFactor)
 {
-#			if !defined(DYNAMIC_CUBEMAPS)
+#			if !defined(RAYTRACED_GI)
 	if (!(Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections))
 		return ReflectionColor.xyz * VarAmounts.y;
 #			endif
 
 	float3 R = reflect(viewDirection, WaterParams.y * normal + float3(0, 0, 1 - WaterParams.y));
 
-#			if defined(DYNAMIC_CUBEMAPS)
-	float3 reflectionColor;
-	if (SharedData::InInterior) {
-		reflectionColor = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
-	} else {
-		float3 workingSpecularIrradiance = 0.0;
-		if (skylightingSpecular < 1.0)
-			workingSpecularIrradiance = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
-
-		float3 workingSpecularIrradianceReflections = 0.0;
-		if (skylightingSpecular > 0.0) {
-			workingSpecularIrradianceReflections = DynamicCubemaps::EnvReflectionsTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
-			if ((Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections) && !SharedData::HideSky) {
-				// Only the sky-visible lobe, without the specular floor, fades to the engine cube
-				float minVisibility = SharedData::skylightingSettings.MinSpecularVisibility;
-				float skyVisibility = minVisibility < 1.0 ? saturate((skylightingSpecular - minVisibility) / (1.0 - minVisibility)) : 1.0;
-				float reflectionAmount = saturate(length(input.WPosition.xyz) / 1024.0) * skyVisibility;
-				workingSpecularIrradianceReflections = lerp(workingSpecularIrradianceReflections, CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz, reflectionAmount);
-			}
-		}
-
-		reflectionColor = ColorManagement::SceneColor::LerpInLinear(workingSpecularIrradiance, workingSpecularIrradianceReflections, skylightingSpecular);
-	}
+#			if defined(RAYTRACED_GI)
+	// Past the probes the game's cube map takes over, which has distant land in it
+	float3 farLight;
+	[branch] if (RTGI::HasSky() && (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections))
+		farLight = ColorManagement::SceneToLinear(CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz);
+	else farLight = RTGI::FarMirroredLight(R);
+	float3 reflectionColor = ColorManagement::LinearToScene(RTGI::MirroredLight(input.WPosition.xyz, normal, -viewDirection, R, farLight));
 #			else
 	float3 reflectionColor = CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz;
 #			endif
@@ -1245,31 +1229,9 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition);
 	const bool inWorld = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld);
 
-#			if defined(SKYLIGHTING)
-	float wetnessOcclusion = 1.0;
-
-	float3 positionMSSkylight = input.WPosition.xyz;
-
-	sh2 skylightingSH = Skylighting::Sample(positionMSSkylight, float3(0, 0, 1));
-	float skylighting = SphericalHarmonics::Unproject(skylightingSH, float3(0, 0, 1));
-
-	float skylightingDiffuse = Skylighting::EvaluateDiffuse(skylightingSH, float3(0, 0, 1), Skylighting::GetFadeOutFactor(input.WPosition.xyz));
-
-	wetnessOcclusion = inWorld ? pow(saturate(skylighting), 2) : 0;
-#			endif
-
-#			if defined(SKYLIGHTING)
-	WaterNormalData waterData = GetWaterNormal(input, distanceBlendFactor, depthControl.z, viewDirection, depth, wetnessOcclusion);
-#			else
 	WaterNormalData waterData = GetWaterNormal(input, distanceBlendFactor, depthControl.z, viewDirection, depth, inWorld);
-#			endif
 
 	float3 normal = waterData.normal;
-
-#			if defined(SKYLIGHTING)
-	sh2 specularLobe = SphericalHarmonics::FauxSpecularLobe(normal, -viewDirection, 0.0);
-	float skylightingSpecular = Skylighting::EvaluateSpecular(skylightingSH, specularLobe, Skylighting::GetFadeOutFactor(input.WPosition.xyz));
-#			endif
 
 	float fresnel = GetFresnelValue(normal, viewDirection);
 
@@ -1304,11 +1266,7 @@ PS_OUTPUT main(PS_INPUT input)
 	isSpecular = true;
 #			else
 
-#				if defined(SKYLIGHTING)
-	float3 specularColor = GetWaterSpecularColor(input, normal, viewDirection, distanceBlendFactor, skylightingSpecular);
-#				else
-	float3 specularColor = GetWaterSpecularColor(input, normal, viewDirection, distanceBlendFactor, 1.0);
-#				endif
+	float3 specularColor = GetWaterSpecularColor(input, normal, viewDirection, distanceBlendFactor);
 
 	DiffuseOutput diffuseOutput = GetWaterDiffuseColor(input, normal, viewDirection, distanceMul, depthControl.y, fresnel, viewPosition, depth);
 
@@ -1319,11 +1277,14 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 ambientColor;
 	ShadowSampling::ExtractLighting(diffuseOutput.refractionDiffuseColor, input.WPosition.xyz, dirColor, ambientColor);
 
-	dirColor *= dirShadow;
-
-#				if defined(SKYLIGHTING)
-	ambientColor = ColorManagement::SceneColor::ScaleByLinear(ambientColor, skylightingDiffuse);
+#				if defined(RAYTRACED_GI)
+	// The water's colour has the game's ambient light in it: the probes' light changes how much
+	const float3 gameAmbient = ShadowSampling::GetAmbientLighting(input.WPosition.xyz);
+	const float3 probeAmbient = RTGI::AmbientLight(gameAmbient, input.WPosition.xyz, float3(0, 0, 1));
+	ambientColor *= min(Color::RGBToLuminance(probeAmbient) / max(Color::RGBToLuminance(gameAmbient), EPSILON_DIVISION), 4.0);
 #				endif
+
+	dirColor *= dirShadow;
 
 	diffuseOutput.refractionDiffuseColor = dirColor + ambientColor;
 

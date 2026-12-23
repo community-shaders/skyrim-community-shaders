@@ -44,7 +44,7 @@ public:
 	struct alignas(16) Settings
 	{
 		uint enabled = 0;
-		uint useDynamicCubemaps = 1;
+		uint useAmbientLight = 1;
 		float startDistance = 0.0f;
 		float fogHeight = 0.0f;
 		float fogHeightFalloff = 0.2f;

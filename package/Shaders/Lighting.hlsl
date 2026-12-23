@@ -20,7 +20,7 @@
 #	define SKIN
 #endif
 
-#if !defined(DYNAMIC_CUBEMAPS) && defined(IBL)
+#if !defined(RAYTRACED_GI) && defined(IBL)
 #	undef IBL
 #endif
 
@@ -820,17 +820,16 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 #		undef WATER_BLENDING
 #		undef LIGHT_LIMIT_FIX
 #		undef WETNESS_EFFECTS
-#		undef DYNAMIC_CUBEMAPS
 #		undef WATER_EFFECTS
+#	endif
+
+// Distant objects reflect nothing
+#	if defined(RAYTRACED_GI) && !defined(LOD)
+#		define WORLD_REFLECTIONS
 #	endif
 
 #	if defined(WORLD_MAP)
 #		undef CLOUD_SHADOWS
-#		undef SKYLIGHTING
-#	endif
-
-#	if defined(SKYLIGHTING)
-#		define SKYLIGHTING_SHADOW_VIS
 #	endif
 
 #	include "Common/LightingCommon.hlsli"
@@ -863,10 +862,6 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 
 #	if defined(EMAT) && (defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX) || defined(EYE))
 #		define EMAT_ENVMAP
-#	endif
-
-#	if defined(DYNAMIC_CUBEMAPS)
-#		include "DynamicCubemaps/DynamicCubemaps.hlsli"
 #	endif
 
 #	if defined(TRUE_PBR) || defined(PBR_MATO)
@@ -963,23 +958,6 @@ bool HasBackLighting()
 #	endif
 }
 
-bool UseSkylightingShadowVisibility()
-{
-#	if defined(SKYLIGHTING_SHADOW_VIS)
-#		if defined(TRUE_PBR)
-	if (PBR::IsFoliageMaterial(PBRFlags) && (PBRFlags & PBR::Flags::Subsurface) != 0)
-		return true;
-#		endif
-	return HasLightingFlag(Permutation::LightingFlags::SoftLighting | Permutation::LightingFlags::RimLighting | Permutation::LightingFlags::BackLighting);
-#	else
-	return false;
-#	endif
-}
-
-#	if defined(SKYLIGHTING)
-#		include "Skylighting/Skylighting.hlsli"
-#	endif
-
 #	if defined(CS_HAIR_SHADING)
 #		include "Hair/Hair.hlsli"
 #	endif
@@ -1018,6 +996,12 @@ bool UseSkylightingShadowVisibility()
 
 #	define LinearSampler SampColorSampler
 
+#	if defined(RAYTRACED_GI) && !defined(DEFERRED)
+#		include "RTGI/Forward.hlsli"
+#	elif defined(RAYTRACED_GI)
+#		include "RTGI/LightOcclusion.hlsli"
+#	endif
+
 #	include "Common/ShadowSampling.hlsli"
 #	include "Common/WindowShadow.hlsli"
 
@@ -1034,6 +1018,18 @@ bool UseSkylightingShadowVisibility()
 #	endif
 
 #	include "Common/LightingEval.hlsli"
+
+#	if defined(WORLD_REFLECTIONS) && !defined(DEFERRED)
+float3 GetReflectedLight(float3 normal, float3 view, float roughness, float3 positionMS)
+{
+#		if defined(IBL)
+	const bool inScene = Permutation::ExtraShaderDescriptor & (Permutation::ExtraFlags::InWorld | Permutation::ExtraFlags::InReflection);
+	// StaticSpecularIBLTexture has 8 mips
+	[branch] if (SharedData::iblSettings.EnableIBL && SharedData::iblSettings.UseStaticIBL && !inScene) return ImageBasedLighting::StaticSpecularIBLTexture.SampleLevel(SampColorSampler, reflect(-view, normal).xzy, roughness * 7.0).xyz;
+#		endif
+	return RTGI::ReflectedLight(positionMS, normal, view, roughness);
+}
+#	endif
 
 #	if defined(TRUE_PBR) || defined(PBR_MATO)
 float3 GetPBRVertexColor(float3 vertexColor)
@@ -1489,7 +1485,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	if (SharedData::extendedMaterialSettings.EnableParallaxWarpingFix
 #			if defined(LANDSCAPE)
-	    && LANDSCAPE_PARALLAX_ENABLED
+		&& LANDSCAPE_PARALLAX_ENABLED
 #			endif
 	) {
 		float3 ndx = ddx(vertexNormal);
@@ -2577,7 +2573,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #	endif
 
-	bool dynamicCubemap = false;
+	bool realReflection = false;
 
 #	if defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX) || defined(EYE)
 	float envMask = EnvmapData.x * MaterialData.x;
@@ -2601,7 +2597,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3 envColor = 0.0;
 
 	if (envMask > 0.0) {
-#		if defined(DYNAMIC_CUBEMAPS)
+#		if defined(WORLD_REFLECTIONS)
 		uint2 envSize;
 		TexEnvSampler.GetDimensions(envSize.x, envSize.y);
 
@@ -2611,24 +2607,18 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		if (envSize.x == 1 && envSize.y == 1) {
 #			endif
 
-			dynamicCubemap = true;
+			realReflection = true;
 
 #			if defined(EMAT)
 			if (!complexMaterial)
 #			endif
 			{
-				// Dynamic Cubemap Creator sets this value to black, if it is anything but black it is wrong
+				// A texture that asks for real reflections holds black here
 				float3 envColorTest = TexEnvSampler.SampleLevel(SampEnvSampler, float3(0.0, 1.0, 0.0), 15).xyz;
-				dynamicCubemap = all(envColorTest == 0.0);
+				realReflection = all(envColorTest == 0.0);
 			}
 
-#			if defined(CREATOR)
-			if (SharedData::cubemapCreatorSettings.Enabled) {
-				dynamicCubemap = true;
-			}
-#			endif
-
-			if (dynamicCubemap) {
+			if (realReflection) {
 				float4 envColorBase = TexEnvSampler.SampleLevel(SampEnvSampler, float3(1.0, 0.0, 0.0), 15);
 
 				if (envColorBase.a < 1.0) {
@@ -2639,13 +2629,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 					material.Roughness = 1.0 / 8.0;
 				}
 
-#			if defined(CREATOR)
-				if (SharedData::cubemapCreatorSettings.Enabled) {
-					material.F0 = SharedData::cubemapCreatorSettings.CubemapColor.rgb;
-					material.Roughness = SharedData::cubemapCreatorSettings.CubemapColor.a;
-				}
-#			endif
-
 #			if defined(EMAT)
 				float complexMaterialRoughness = 1.0 - complexMaterialColor.y;
 				material.Roughness = lerp(material.Roughness, complexMaterialRoughness, complexMaterial);
@@ -2655,7 +2638,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 #		endif
 
-		if (!dynamicCubemap) {
+		if (!realReflection) {
 			float3 envColorBase = TexEnvSampler.Sample(SampEnvSampler, envSamplingPoint).xyz;
 #		if defined(ENABLE_LL)
 			envColorBase = ColorManagement::TextureToWorking(envColorBase);
@@ -2670,53 +2653,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float porosity = 1.0;
 
-#	if defined(SKYLIGHTING)
-	float3 positionMSSkylight = input.WorldPosition.xyz;
-#		if defined(SKYLIGHTING_SHADOW_VIS)
-	float skylightingShadowVisibility = 1.0;
-#		endif
-#		if defined(DEFERRED)
-#			if defined(SKYLIGHTING_SHADOW_VIS)
-	// One probe pass serves both lookups when the height clamp leaves the position unchanged.
-	const bool skylightingWantsShadowVis = inWorld && UseSkylightingShadowVisibility();
-	const float3 positionMSShadowVis = Skylighting::ClampToArrayHeight(positionMSSkylight);
-	const bool skylightingShadowVisShared = skylightingWantsShadowVis && positionMSShadowVis.z == positionMSSkylight.z;
-	sh2 skylightingSH = Skylighting::Sample(positionMSSkylight, worldNormal, skylightingShadowVisibility, skylightingShadowVisShared);
-	[branch] if (skylightingWantsShadowVis && !skylightingShadowVisShared)
-		Skylighting::Sample(positionMSShadowVis, worldNormal, skylightingShadowVisibility);
-#			else
-	sh2 skylightingSH = Skylighting::Sample(positionMSSkylight, worldNormal);
-#			endif
-#		else
-	sh2 skylightingSH = inWorld ? Skylighting::Sample(positionMSSkylight, worldNormal
-#			if defined(SKYLIGHTING_SHADOW_VIS)
-									  ,
-									  skylightingShadowVisibility,
-									  false
-#			endif
-									  ) :
-	                              Skylighting::UNIT_SH;
-#		endif
-#		if defined(SKYLIGHTING_SHADOW_VIS) && !defined(DEFERRED)
-	// Height clamped so shadow visibility stays valid above the volume, unlike the diffuse SH fade
-	[branch] if (inWorld && UseSkylightingShadowVisibility())
-		Skylighting::Sample(Skylighting::ClampToArrayHeight(positionMSSkylight), worldNormal, skylightingShadowVisibility);
-#		endif
-	sh2 skylightingSpecularSH = inWorld ? Skylighting::SampleSpecular(skylightingSH, positionMSSkylight) : skylightingSH;
-	float skylightingSpecularFadeOut = Skylighting::GetHorizontalFadeOutFactor(positionMSSkylight);
-#	endif
-
 	float4 waterData = SharedData::GetWaterData(input.WorldPosition.xyz);
 	float waterHeight = waterData.w;
 
 	float waterRoughnessSpecular = 1;
 
 #	if defined(WETNESS_EFFECTS)
-#		if defined(SKYLIGHTING)
-	float wetnessOcclusion = inWorld ? saturate(SphericalHarmonics::Unproject(skylightingSH, float3(0, 0, 1))) : 0.0;
-#		else
 	float wetnessOcclusion = inWorld;
-#		endif
 	float rainWetnessOverride = -1.0;
 	float rainWetnessAdd = 0.0;
 
@@ -2905,6 +2848,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float shadowMapDetailedShadow = dirDetailedShadow;
 
+#	if defined(RAYTRACED_GI) && defined(DEFERRED)
+	RTGI::LightOcclusion lightOcclusion = RTGI::NoLightOcclusion();
+	if (inWorld && !inReflection)
+		lightOcclusion = RTGI::LoadLightOcclusion(input.Position.xyz, input.WorldPosition.xyz, vertexNormal.xyz);
+	dirDetailedShadow *= RTGI::LightVisibility(lightOcclusion, DirLightDirection);
+#	endif
+
 #	if defined(EMAT) && defined(LANDSCAPE)
 	// The terrain parallax shadow base height (sh0) is read only by the directional shadow below and by
 	// point-light shadows (hasTerrainParallaxShadow), so it is sampled here, once the directional light's
@@ -2945,24 +2895,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #	endif
 
-#	if defined(SKYLIGHTING_SHADOW_VIS)
-	// Probes are coarse and lagged, so the soft shadow caps them to keep shaded foliage from reading as lit.
-	// Volumetric Shadows gives a stable cap; the shadow mask, which flickers on soft-lit surfaces, is only the fallback.
-	// Probes never see windows, so each side takes its window weight before the min.
-	if (UseSkylightingShadowVisibility()) {
-		dirSoftShadow = min(skylightingShadowVisibility * windowVisibility, dirSoftShadow * softWindowWeight);
-		softWindowWeight = 1.0;
-	}
-#	endif
-
 #	if defined(TRUE_PBR)
 	[branch] if (isFoliage && (PBRFlags & PBR::Flags::Subsurface) != 0)
 	{
 		// Probe sunlight visibility caps canopy transmission.
 		float foliageLeakCap = 1.0;
-#		if defined(SKYLIGHTING_SHADOW_VIS)
-		foliageLeakCap = skylightingShadowVisibility;
-#		endif
 		dirDetailedShadow = PBR::GetFoliageShadowVisibility(dirDetailedShadow, material.Thickness, foliageLeakCap);
 		shadowMapDetailedShadow = PBR::GetFoliageShadowVisibility(shadowMapDetailedShadow, material.Thickness, foliageLeakCap);
 		// Once the soft shadow carries the window weight, its leak cap must carry it too.
@@ -3114,6 +3051,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 
 		float3 normalizedLightDirection = normalize(lightDirection);
+#			if defined(RAYTRACED_GI) && defined(DEFERRED)
+		lightShadow *= RTGI::LightVisibility(lightOcclusion, normalizedLightDirection);
+#			endif
 
 		DirectContext pointLightContext;
 		DirectLightingOutput pointLightOutput;
@@ -3215,11 +3155,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float lightShadow = localContactShadow;
 		float3 normalizedLightDirection = normalize(lightDirection);
 
-#			if defined(SKYLIGHTING)
-		if (light.lightFlags & LightLimitFix::LightFlags::Lightning)
-			lightColor *= Skylighting::EvaluateDiffuse(skylightingSH, normalizedLightDirection, Skylighting::GetFadeOutFactor(positionMSSkylight));
-#			endif
-
 		float shadowComponent = 1.0;
 		[branch] if (light.lightFlags & LightLimitFix::LightFlags::LocalShadow)
 		{
@@ -3277,6 +3212,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float pointLightShadow = lightShadow * parallaxShadow;
 		// Transmission and other soft light keep pointLightShadow: they are lit from behind.
 		float pointLightDetailedShadow = pointLightShadow;
+#			if defined(RAYTRACED_GI) && defined(DEFERRED)
+		pointLightDetailedShadow *= RTGI::LightVisibility(lightOcclusion, normalizedLightDirection);
+#			endif
 #			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
 		if (lightIndex >= LightLimitFix::NumStrictLights && !(light.lightFlags & LightLimitFix::LightFlags::ContactShadowExcluded))
 			pointLightDetailedShadow *= ScreenSpaceShadows::GetLocalContactFaceShadow(contactFaceNormal, normalizedLightDirection);
@@ -3397,9 +3335,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (SharedData::hairSpecularSettings.Enabled)
 		vertexColor = 1;
 #		endif
-#		if defined(SKYLIGHTING)
-	float skylightingDiffuse = Skylighting::GetSkylightingDiffuse(skylightingSH, input.WorldPosition.xyz, ambientNormal);
-#		endif
 #	else
 	float encodedVertexAO = max(max(input.Color.r, input.Color.g), input.Color.b);
 #		if defined(TRUE_PBR)
@@ -3411,16 +3346,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float vertexAO = 1;
 #		else
 	float vertexAO = ColorManagement::SRGBToWorking(encodedVertexAO);
-#		endif
-#		if defined(SKYLIGHTING)
-#			if defined(TRUE_PBR)
-	vertexAO = lerp(1, vertexAO, SharedData::truePBRSettings.VertexAOStrength);
-#			endif
-	float skylightingDiffuse = Skylighting::GetSkylightingDiffuse(skylightingSH, input.WorldPosition.xyz, ambientNormal, vertexAO);
-#			if defined(TRUE_PBR)
-	[branch] if (isFoliage && (PBRFlags & PBR::Flags::Subsurface) != 0)
-		skylightingDiffuse = PBR::GetFoliageSkyVisibility(skylightingDiffuse, material.Thickness);
-#			endif
 #		endif
 #	endif  // defined (HAIR)
 
@@ -3471,7 +3396,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(WETNESS_EFFECTS)
-#		if defined(DYNAMIC_CUBEMAPS)
+#		if defined(WORLD_REFLECTIONS)
 	float3 wetnessReflectance = GetWetnessIndirectLobeWeights(indirectLobeWeights, wetnessNormal, waterRoughnessSpecular, indirectContext);
 #		else
 	float3 wetnessReflectance = 0.0;
@@ -3521,12 +3446,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			float3 transmissionNormal = side == 0 ? ambientNormal : -ambientNormal;
 			float3 ambientColor = GetAmbientLighting(transmissionNormal, input.WorldPosition.xyz, inWorld, inReflection);
 			float3 transmittedAmbient = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal,
-				input.WorldPosition.xyz, vertexAO, isFoliage ? material.Thickness : 1.0f
-#		if defined(SKYLIGHTING)
-				,
-				skylightingSH
-#		endif
-			);
+				input.WorldPosition.xyz, vertexAO, isFoliage ? material.Thickness : 1.0f);
 			if (side == 0) {
 				color.xyz += transmittedAmbient;
 				transmittedAmbientColor = transmittedAmbient;
@@ -3542,8 +3462,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	diffuseColor = reflectionDiffuseColor;
 
 #	if (defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX) || defined(EYE))
-#		if defined(DYNAMIC_CUBEMAPS)
-	if (!dynamicCubemap)
+#		if defined(WORLD_REFLECTIONS)
+	if (!realReflection)
 #		endif
 		specularColor += envColor * ColorManagement::SceneToLinear(diffuseColor);
 	indirectLobeWeights.diffuse += envColor;
@@ -3565,16 +3485,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	directionalAmbientColor *= outputAlbedo;
 
-#	if defined(SKYLIGHTING)
-	float3 skylightingAlbedo = outputAlbedo;
-#		if defined(TRUE_PBR)
-	skylightingAlbedo /= Color::PBRLightingScale;
-#		endif
-	Skylighting::ApplySkylighting(color.xyz, directionalAmbientColor, skylightingAlbedo, skylightingDiffuse);
+#	if defined(RAYTRACED_GI) && !defined(DEFERRED)
+	RTGI::ReplaceAmbient(color.xyz, directionalAmbientColor, outputAlbedo, input.WorldPosition.xyz, ambientNormal);
 #	endif
 
 #	if defined(TRUE_PBR)
-	// Add back-face transmission after Skylighting has occluded the reflected ambient.
+	// Add back-face transmission after the reflected ambient.
 	transmittedAmbientColor *= Color::PBRLightingScale * vertexColor;
 	[branch] if (any(backAmbientColor > 0.0f))
 	{
@@ -3595,15 +3511,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	if (any(indirectLobeWeights.specular > 0)
 #		if defined(WETNESS_EFFECTS) && !defined(PBR_MATO)
-	    || any(wetnessReflectance > 0)
+		|| any(wetnessReflectance > 0)
 #		endif
 	)
-#		if defined(DYNAMIC_CUBEMAPS)
-#			if defined(SKYLIGHTING)
-		color.xyz += indirectLobeWeights.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(specularNormal, viewDirection, material.Roughness, input.WorldPosition.xyz, skylightingSpecularSH, skylightingSpecularFadeOut);
-#			else
-		color.xyz += indirectLobeWeights.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(specularNormal, viewDirection, material.Roughness, input.WorldPosition.xyz);
-#			endif
+#		if defined(WORLD_REFLECTIONS)
+		color.xyz += indirectLobeWeights.specular * GetReflectedLight(specularNormal, viewDirection, material.Roughness, input.WorldPosition.xyz);
 #		else
 		color.xyz += indirectLobeWeights.specular * directionalAmbientColor;
 #		endif
@@ -3617,7 +3529,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		IndirectLobeWeights projectedLobes;
 		PBR::GetIndirectLobeWeights(projectedLobes, projectedContext, projection.material);
 
-#		if defined(WETNESS_EFFECTS) && defined(DYNAMIC_CUBEMAPS)
+#		if defined(WETNESS_EFFECTS) && defined(WORLD_REFLECTIONS)
 		// Both layers share one water film, including its reflection lobe.
 		GetWetnessIndirectLobeWeights(projectedLobes, wetnessNormal, waterRoughnessSpecular, projectedContext);
 #		endif
@@ -3626,19 +3538,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float3 projectedColor = (projection.diffuse * projection.material.BaseColor + projectedAmbient) * Color::PBRLightingScale;
 		projectedAmbient *= Color::PBRLightingScale;
 
-#		if defined(DEFERRED) || defined(SKYLIGHTING)
+#		if defined(DEFERRED)
 #			if defined(EM_TERRAIN_VT_OBJECTS)
 		float projectedVertexAO = ColorManagement::SRGBToWorking(max3(projectedVertexColor));
 #			else
 		float projectedVertexAO = vertexAO;
 #			endif
-		// Deferred SSGI also compensates for the AO baked into the projected albedo via Masks2.x.
+		// The deferred composite also reads the AO baked into the projected albedo via Masks2.x.
 		projectedVertexAO = lerp(1, projectedVertexAO, SharedData::truePBRSettings.VertexAOStrength);
 
-#			if defined(SKYLIGHTING)
-		float projectedVisibility = Skylighting::GetSkylightingDiffuse(skylightingSH, input.WorldPosition.xyz, projection.normal, projectedVertexAO);
-		Skylighting::ApplySkylighting(projectedColor, projectedAmbient, projectedLobes.diffuse, projectedVisibility);
-#			endif
 		vertexAO = lerp(vertexAO, projectedVertexAO, projection.weight);
 #		endif
 
@@ -3653,12 +3561,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		// Forward can resolve each reflection with its own normal and roughness before mixing radiance.
 		projectedColor = ColorManagement::SceneToLinear(projectedColor) + projection.specular;
 
-#			if defined(DYNAMIC_CUBEMAPS)
-#				if defined(SKYLIGHTING)
-		projectedColor += projectedLobes.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(projection.normal, viewDirection, projection.material.Roughness, input.WorldPosition.xyz, skylightingSpecularSH, skylightingSpecularFadeOut);
-#				else
-		projectedColor += projectedLobes.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(projection.normal, viewDirection, projection.material.Roughness, input.WorldPosition.xyz);
-#				endif
+#			if defined(WORLD_REFLECTIONS)
+		projectedColor += projectedLobes.specular * GetReflectedLight(projection.normal, viewDirection, projection.material.Roughness, input.WorldPosition.xyz);
 #			else
 		projectedColor += projectedLobes.specular * projectedAmbient;
 #			endif
@@ -3669,13 +3573,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if !defined(DEFERRED)
-#		if defined(DYNAMIC_CUBEMAPS) && defined(WETNESS_EFFECTS)
+#		if defined(WORLD_REFLECTIONS) && defined(WETNESS_EFFECTS)
 	if (waterRoughnessSpecular < 1)
-#			if defined(SKYLIGHTING)
-		color.xyz += wetnessReflectance * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(wetnessNormal, viewDirection, waterRoughnessSpecular, input.WorldPosition.xyz, skylightingSpecularSH, skylightingSpecularFadeOut);
-#			else
-		color.xyz += wetnessReflectance * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(wetnessNormal, viewDirection, waterRoughnessSpecular, input.WorldPosition.xyz);
-#			endif
+		color.xyz += wetnessReflectance * GetReflectedLight(wetnessNormal, viewDirection, waterRoughnessSpecular, input.WorldPosition.xyz);
 #		endif
 
 	color.xyz = ColorManagement::LinearToScene(color.xyz);
@@ -3745,11 +3645,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #	endif
 
-#	if defined(TESTCUBEMAP) && defined(ENVMAP) && defined(DYNAMIC_CUBEMAPS)
+#	if defined(TESTCUBEMAP) && defined(ENVMAP) && defined(WORLD_REFLECTIONS)
 	baseColor.xyz = 0.0;
 	specularColor = 0.0;
 	diffuseColor = 0.0;
-	dynamicCubemap = true;
+	realReflection = true;
 	envColor = 1.0;
 	material.Roughness = 0.0;
 	color.xyz = 0;
@@ -3913,11 +3813,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.Reflectance = float4(indirectLobeWeights.specular, psout.Diffuse.w);
 	psout.NormalGlossiness = float4(GBuffer::EncodeNormal(screenSpaceNormal), saturate(1.0 - material.Roughness), psout.Diffuse.w);
 
-#		if defined(TRUE_PBR)
-	float masksZ = Color::RGBToYCoCg(directionalAmbientColor + transmittedAmbientColor).x;
-#		else
+	// Ambient light that comes through the surface is not counted: it keeps the game's
 	float masksZ = Color::RGBToYCoCg(directionalAmbientColor).x;
-#		endif
 
 	float masks2AO = vertexAO;
 #		if defined(SSS) && defined(SKIN)

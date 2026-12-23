@@ -1,0 +1,172 @@
+#include "Common/ColorManagement.hlsli"
+#include "RTGI/Reflections.hlsli"
+#include "RTGI/Screen.hlsli"
+#include "RTGI/Shading.hlsli"
+
+Texture2D<float3> IrradianceTexture : register(t14);
+Texture2D<unorm float3> AlbedoTexture : register(t15);
+Texture2D<unorm float> Masks2Texture : register(t16);  // Vertex occlusion, inverted
+Texture2D<unorm float4> OcclusionTexture : register(t17);
+RWTexture2D<float4> MainRW : register(u0);
+RWStructuredBuffer<uint> CountsRW : register(u1);  // Pixels that match, are only on screen, only in the hierarchy, or sky in both
+
+namespace RTGI
+{
+	static const uint VIEW_INSTANCES = 1;
+	static const uint VIEW_ALBEDO = 2;
+	static const uint VIEW_NORMALS = 3;
+	static const uint VIEW_LIGHTING = 4;
+	static const uint VIEW_COST = 5;
+	static const uint VIEW_MATCH = 6;
+	static const uint VIEW_IRRADIANCE = 7;
+	static const uint VIEW_PROBES = 8;
+	static const uint VIEW_PROBE_STATES = 9;
+	static const uint VIEW_SCREEN_COLOR = 10;
+	static const uint VIEW_OCCLUSION = 11;
+	static const uint VIEW_REFLECTION = 12;
+
+	float3 ProbeLight(uint probe, float3 normal)
+	{
+		float2 uv = AtlasUV(ProbeTile(probe), IRRADIANCE_TILE, IRRADIANCE_TEXELS, normal);
+		return pow(max(IrradianceAtlas.SampleLevel(LinearClampSampler, uv, 0).rgb, 0.0), IRRADIANCE_GAMMA);
+	}
+
+	float3 ProbeStateColor(uint probe)
+	{
+		uint info = ProbeInfo[probe];
+		bool inside = (info & PROBE_BACKFACES) > RAYS_PER_PROBE / 4;
+		float3 color = any(ProbeData[probe].xyz != 0.0) ? float3(0.05, 0.25, 1.0) : float3(0.05, 1.0, 0.1);
+		if (inside)
+			color = float3(1.0, 0.0, 1.0);
+		if (info & PROBE_INACTIVE)
+			color = inside ? float3(1.0, 0.05, 0.05) : 0.35;
+		if (!(info & PROBE_TRACED))
+			color = float3(1.0, 0.8, 0.0);
+		return color;
+	}
+
+	// Walks a cascade's cells along the view ray. A cell holds its probe whole: it moves at most 0.45 of a cell
+	// and is drawn with a radius of 0.05
+	float3 DrawProbes(float3 eye, float3 direction, float limit, float3 background)
+	{
+		uint found = 0xFFFFFFFF;
+		float3 foundNormal = 0.0;
+		float3 inverse = InverseDirection(direction);
+		int3 n = ProbeCounts.xyz;
+		uint first = DebugCascade < CascadeCount ? DebugCascade : 0;
+		uint last = DebugCascade < CascadeCount ? DebugCascade : CascadeCount - 1;
+		[loop] for (uint cascade = first; cascade <= last; cascade++)
+		{
+			float spacing = CascadeOrigin[cascade].w;
+			float radius = 0.05 * spacing;
+			int3 base = CascadeBase[cascade].xyz;
+			float enter;
+			if (!RayBox(eye, inverse, (float3(base) - 0.5) * spacing, (float3(base + n) - 0.5) * spacing, limit, enter))
+				continue;
+			int3 cell = clamp(int3(floor((eye + direction * enter) / spacing + 0.5)), base, base + n - 1);
+			int3 stepCell = int3(sign(inverse));
+			float3 next = ((float3(cell) + 0.5 * float3(stepCell)) * spacing - eye) * inverse;
+			float3 delta = spacing * abs(inverse);
+			[loop] for (int i = 0; i < n.x + n.y + n.z; i++)
+			{
+				uint probe = ProbeIndex(cascade, RingPlace(cell));
+				float3 center = float3(cell) * spacing + ProbeData[probe].xyz;
+				float3 toEye = eye - center;
+				float b = dot(toEye, direction);
+				float h = b * b - dot(toEye, toEye) + radius * radius;
+				float t = -b - sqrt(max(h, 0.0));
+				if (h > 0.0 && t > 0.0 && t < limit) {
+					limit = t;
+					found = probe;
+					foundNormal = (eye + direction * t - center) / radius;
+				}
+				float leave = min(next.x, min(next.y, next.z));
+				if (leave >= limit)
+					break;
+				int3 axis = next.x == leave ? int3(1, 0, 0) : next.y == leave ? int3(0, 1, 0) :
+				                                                                int3(0, 0, 1);
+				cell += axis * stepCell;
+				next += float3(axis) * delta;
+				if (any(cell < base) || any(cell >= base + n))
+					break;
+			}
+		}
+		float3 color = background;
+		if (found != 0xFFFFFFFF) {
+			if (DebugView == VIEW_PROBES)
+				color = ProbeLight(found, foundNormal);
+			else
+				color = ProbeStateColor(found) * (0.4 + 0.6 * saturate(dot(foundNormal, -direction)));
+		}
+		return color;
+	}
+
+	float3 DrawScene(uint2 pixel, float3 eye, float3 direction, float shown)
+	{
+		uint seed = Hash(pixel.y * Dimensions.x + pixel.x);
+		Hit hit;
+		bool found = Trace(eye, direction, FAR, false, seed, hit);
+		if (DebugView == VIEW_COST)
+			return Color::TurboColormap(float(hit.steps) / 200.0);
+		float3 normal = found ? HitNormal(hit) : -direction;
+		float shade = 0.3 + 0.7 * abs(dot(normal, direction));
+		if (DebugView == VIEW_MATCH) {
+			// Red is only on screen, blue only in the hierarchy
+			float traced = found ? hit.range : FAR;
+			float tolerance = 4.0 + 0.01 * shown;
+			uint kind = traced > shown + tolerance ? 1 : (traced < shown - tolerance ? 2 : (found ? 0 : 3));
+			InterlockedAdd(CountsRW[kind], 1);
+			static const float3 colors[4] = { float3(0.1, 0.6, 0.1), float3(0.9, 0.05, 0.05), float3(0.1, 0.2, 1.0), float3(0.1, 0.1, 0.1) };
+			return colors[kind] * shade;
+		}
+		if (!found)
+			return FarRadiance(direction);
+		if (DebugView == VIEW_INSTANCES) {
+			uint h = Hash(Instances[hit.instance].firstTriangle);
+			return float3(h & 0xFF, (h >> 8) & 0xFF, (h >> 16) & 0xFF) / 255.0 * shade;
+		}
+		if (DebugView == VIEW_NORMALS)
+			return hit.frontFace ? normal * 0.5 + 0.5 : float3(1.0, 0.0, 1.0);
+		float3 albedo = HitAlbedo(hit, normal);
+		if (DebugView == VIEW_ALBEDO)
+			return ColorManagement::SceneToLinear(albedo);
+		return ShadeHit(eye + direction * hit.range, hit.frontFace ? normal : -normal, albedo, -direction, seed);
+	}
+
+	// The scene as if every surface were a polished mirror
+	float3 DrawReflection(uint2 pixel)
+	{
+		float3 position, normal;
+		float3 color = 0.0;
+		if (LoadSurface(pixel, position, normal))
+			color = GatherReflection(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), 0.1);
+		return color;
+	}
+
+	float3 Draw(uint2 pixel)
+	{
+		float depth = SceneDepthTexture[pixel];
+		float shown = depth < 1.0 ? length(ScreenPosition(pixel, depth)) : FAR;
+		float3 direction = normalize(ScreenPosition(pixel, 0.5));
+		float3 eye = FrameBuffer::CameraPosAdjust.xyz;
+		float3 color;
+		if (DebugView == VIEW_IRRADIANCE)
+			color = IrradianceTexture[pixel];
+		else if (DebugView == VIEW_SCREEN_COLOR)
+			color = ColorManagement::SceneToLinear(AlbedoTexture[pixel]) * (1.0 - Masks2Texture[pixel]);
+		else if (DebugView == VIEW_OCCLUSION)
+			color = OcclusionTexture[pixel].w;
+		else if (DebugView == VIEW_REFLECTION)
+			color = DrawReflection(pixel);
+		else if (DebugView >= VIEW_PROBES)
+			color = DrawProbes(eye, direction, shown, ColorManagement::SceneToLinear(PreExposure::Decode(MainRW[pixel].rgb)));
+		else
+			color = DrawScene(pixel, eye, direction, shown);
+		return color;
+	}
+}
+
+[numthreads(8, 8, 1)] void main(uint2 pixel : SV_DispatchThreadID) {
+	if (all(pixel < RTGI::Dimensions))
+		MainRW[pixel] = float4(PreExposure::Encode(ColorManagement::LinearToScene(RTGI::Draw(pixel))), 1.0);
+}

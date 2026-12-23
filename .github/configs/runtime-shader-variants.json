@@ -10,11 +10,6 @@
             { "profile": "ps_5_0", "entry": "TerrainVTLodBakePS", "defines": [] },
             { "profile": "ps_5_0", "entry": "TerrainVTLodBakePS", "defines": ["TERRAIN_VARIATION"] }
         ],
-        "ScreenSpaceGI/prefilterDepths.cs.hlsl": [
-            { "defines": ["LINEAR_FILTER"] },
-            { "defines": ["LINEAR_FILTER", "HALF_RES"] },
-            { "defines": ["LINEAR_FILTER", "QUARTER_RES"] }
-        ],
         "ScreenSpaceShadows/RaymarchCS.hlsl": [
             { "defines": ["SAMPLE_COUNT=64"] },
             { "defines": ["SAMPLE_COUNT=64", "TERRAIN_BLENDING"] },
@@ -35,9 +30,7 @@
             { "defines": [] },
             {
                 "defines": [
-                    "DYNAMIC_CUBEMAPS",
-                    "SKYLIGHTING",
-                    "SSGI",
+                    "RAYTRACED_GI",
                     "IBL",
                     "PHYSICAL_SKY",
                     "TERRAIN_BLENDING"
@@ -45,10 +38,7 @@
             },
             {
                 "defines": [
-                    "DYNAMIC_CUBEMAPS",
-                    "SKYLIGHTING",
-                    "SSGI",
-                    "SSGI_SPECULAR",
+                    "RAYTRACED_GI",
                     "IBL",
                     "PHYSICAL_SKY",
                     "TERRAIN_BLENDING"
@@ -58,9 +48,7 @@
             {
                 "defines": [
                     "INTERIOR",
-                    "DYNAMIC_CUBEMAPS",
-                    "SSGI",
-                    "SSGI_SPECULAR",
+                    "RAYTRACED_GI",
                     "IBL",
                     "TERRAIN_BLENDING"
                 ]
@@ -185,7 +173,6 @@
                     "PHYSICAL_SKY",
                     "EXP_HEIGHT_FOG",
                     "IBL",
-                    "DYNAMIC_CUBEMAPS",
                     "EXTENDED_HORIZON"
                 ]
             }

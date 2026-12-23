@@ -26,7 +26,7 @@ struct RealRain : Feature
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
 		return { T("feature.real_rain.description", "Rain as real rain looks: refractive drops up close, the streaks and haze of the rain beyond them, gusts and storm curtains."),
-			{ T("feature.real_rain.key_feature_1", "Refractive drops sized and falling as real rain, with Fresnel reflections from Dynamic Cubemaps"),
+			{ T("feature.real_rain.key_feature_1", "Refractive drops sized and falling as real rain, with Fresnel reflections of the surroundings"),
 				T("feature.real_rain.key_feature_2", "Rain shells that fill the air with the streaks and grey veil of real rain"),
 				T("feature.real_rain.key_feature_3", "Wind gusts that sweep sheets of rain past, and rain curtains hanging from thunderstorm clouds"),
 				T("feature.real_rain.key_feature_4", "Driven by the Effects 11 preset and its enbraindrops.png while Effects 11 is active") } };
@@ -309,7 +309,6 @@ private:
 	static constexpr UINT kLayerSegments = 64;
 	static constexpr UINT kLayerSceneDepthSlot = 4;  ///< Mirrors TexSceneDepth in Layers.hlsl
 	static constexpr UINT kLayerHistorySlot = 6;     ///< Mirrors DriftTable in Layers.hlsl
-	static constexpr UINT kZenithDepthSlot = 8;      ///< Mirrors TexZenithDepth in Layers.hlsl
 	/// Element 0 is 0 (now), element k the drops' relative travel since sample k - 1; past the filled samples it repeats the oldest
 	std::array<float2, kMotionHistorySize + 1> motionHistoryUpload{};
 	/// Real s half-width of the window the drift rate is averaged over. Mirrors RainLayers::SlopeWindow in Layers.hlsl

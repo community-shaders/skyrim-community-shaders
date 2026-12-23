@@ -397,14 +397,13 @@ are **blocked** rather than clobbering it, and unknown fields on an entry are pr
       allocation those settings size, so blending them mid-frame is not something the feature can honor.
     - `ImageBasedLighting`'s `DisableInWorldMap` and `DisableInLoadingScreen`.
     - all of `GrassOptimizations`, `TerrainVariation` and `VolumetricLighting`.
+    - `RTGI`'s `ProbeSpacing`, which lights every probe again, `ScreenReflections`, which is a shader define,
+      and its debug settings.
     - upstream's `PostProcessing` entries, kept identical for on-disk compatibility: all of `Border` and
       `LUT` (`LUT::LoadSettings` rereads its texture from disk), DoF `HighlightShape`, Motion Blur
       `VelocityScale`, and the Color Grading tonemapper selection (`enableTonemap`, `useOpenDrt`,
       `currentTonemapper`, `tonemapParams`), which recompiles shaders.
-    - `ScreenSpaceGI`'s `ResolutionMode`, `EnableGI`, `EnableTemporalDenoiser` and
-      `EnableExperimentalSpecularGI`: each is a shader define, so a change recompiles every SSGI compute
-      shader on the render thread and a location transition would hitch.
-- `kLocationFeatureWhitelist` (10) and `kTimeOfDayFeatureWhitelist` (14): which features those scene types
+- `kLocationFeatureWhitelist` (10) and `kTimeOfDayFeatureWhitelist` (13): which features those scene types
   may target. Weather pages use the time-of-day list.
 - `kInteriorFeatureWhitelist`: settings interior and location scenes may set, but a location value applies
   only while the player is indoors (Sky Sync's sun path, which outdoors would jump the sun at a boundary).

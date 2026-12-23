@@ -16,8 +16,6 @@
 
 #if defined(IBL)
 #	include "IBL/IBL.hlsli"
-#elif defined(SKYLIGHTING)
-#	include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 #endif
 
 // Populated once per frame by Deferred::CopyShadowLightData from BSShadowDirectionalLight.

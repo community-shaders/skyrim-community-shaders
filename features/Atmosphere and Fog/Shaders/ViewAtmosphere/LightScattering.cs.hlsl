@@ -70,9 +70,6 @@ float MediumVisibility(float3 position, out float atmosphereVisibility, out floa
 #	define VIEW_ATMOSPHERE_INJECTION
 #	include "ExponentialHeightFog/VolumetricFogCommon.hlsli"
 #	include "IBL/IBL.hlsli"
-TextureCube<float3> MediumEnvironment : register(t31);
-#	define SKYLIGHTING_PROBE_REGISTER t50
-#	include "Skylighting/Skylighting.hlsli"
 #	ifdef LIGHT_LIMIT_FIX
 #		include "LightLimitFix/LightLimitFix.hlsli"
 Texture2DArray<float> EngineLocalShadowMaps : register(t5);
@@ -85,7 +82,6 @@ cbuffer EngineLocalShadowCB : register(b1)
 #	define VolumetricFogInvGridSize (1.0 / VolumetricFogGridSize)
 #	define VolumetricFogHasDirectionalShadowMap ((ViewAtmosphere::Data[0].flags.z & 1u) != 0u)
 #	define VolumetricFogHasIBL ((ViewAtmosphere::Data[0].flags.z & 4u) != 0u)
-#	define VolumetricFogHasSkylighting ((ViewAtmosphere::Data[0].flags.z & 8u) != 0u)
 #	define VolumetricFogHasLocalLights ((ViewAtmosphere::Data[0].flags.z & 32u) != 0u)
 #	define VolumetricFogHasLocalShadowCache ((ViewAtmosphere::Data[0].flags.z & 64u) != 0u)
 #	define VolumetricFogHasEngineLocalShadows ((ViewAtmosphere::Data[0].flags.z & 128u) != 0u)
@@ -132,8 +128,8 @@ float4 AnalyticalFogSource(float3 position, float3 materialPosition, float visib
 	float3 environment = 0.0;
 	if (!SharedData::InInterior && fog.useSkyIBL && VolumetricFogHasIBL)
 		environment = ImageBasedLighting::GetSkyIBLColor(cubeDirection);
-	if (SharedData::InInterior && fog.useDynamicCubemaps && (ViewAtmosphere::Data[0].flags.z & 1024u))
-		environment = MediumEnvironment.SampleLevel(LinearSampler, cubeDirection, fog.cubemapMipLevel).rgb;
+	if (SharedData::InInterior && fog.useAmbientLight)
+		environment = Color::Ambient(max(0.0, SharedData::GetAmbient(cubeDirection)));
 	color += environment * fog.inscatteringTint.rgb * fog.inscatteringTint.a;
 	color += ComputeDirectionalLightColor(position) * ExponentialHeightFog::HenyeyGreenstein(dot(GetFogLightDirection(), direction), fog.directionalInscatteringAnisotropy) * fog.directionalInscatteringMultiplier * visibility;
 	return float4(max(ColorManagement::SceneToLinear(color), 0.0) * extinction, extinction);

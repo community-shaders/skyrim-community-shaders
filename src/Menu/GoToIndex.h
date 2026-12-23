@@ -37,7 +37,7 @@ namespace GoToIndex
 		Kind kind = Kind::Page;
 		std::string id;                                                  ///< Stable key, used to remember recent picks
 		std::string title;                                               ///< Main line
-		std::string breadcrumb;                                          ///< Where it lives, e.g. "Skylighting > Diffuse"
+		std::string breadcrumb;                                          ///< Where it lives, e.g. "RTGI > Probes"
 		std::string haystack;                                            ///< Extra searchable text (short name, category, English label)
 		std::string chord;                                               ///< Shortcut shown on command rows; empty when unbound
 		std::string_view shortcutId;                                     ///< MenuShortcuts ID a command runs through; empty for other entries

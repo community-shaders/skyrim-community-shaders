@@ -73,11 +73,13 @@ namespace SceneSettingsPolicy
 		{ "PostProcessing", "Color Grading and Tone Mapping", "currentTonemapper" },
 		{ "PostProcessing", "Color Grading and Tone Mapping", "tonemapParams" },
 		{ "PostProcessing", "Motion Blur", "VelocityScale" },
-		// Shader defines: a change recompiles every SSGI compute shader on the render thread.
-		{ "ScreenSpaceGI", "ResolutionMode" },
-		{ "ScreenSpaceGI", "EnableGI" },
-		{ "ScreenSpaceGI", "EnableTemporalDenoiser" },
-		{ "ScreenSpaceGI", "EnableExperimentalSpecularGI" },
+		// A new spacing lights every probe again and screen reflections are a shader define; the others are its
+		// debug section.
+		{ "RTGI", "ProbeSpacing" },
+		{ "RTGI", "ScreenReflections" },
+		{ "RTGI", "DebugView" },
+		{ "RTGI", "DebugCascade" },
+		{ "RTGI", "LogStatistics" },
 		// Debug section: backend log verbosity, read only at startup
 		{ "Upscaling", "streamlineLogLevel" },
 		{ "VolumetricLighting" },
@@ -88,6 +90,7 @@ namespace SceneSettingsPolicy
 		{ "ExponentialHeightFog" },
 		{ "ExtendedHorizon" },
 		{ "ImageBasedLighting" },
+		{ "RTGI" },
 		{ "InteriorSun", "DetectOpenings" },
 		{ "InteriorSun", "TraceOpeningRims" },
 		{ "InteriorSun", "MinimumOpeningWidth" },
@@ -99,7 +102,6 @@ namespace SceneSettingsPolicy
 		{ "LinearLighting" },
 		{ "PhysicalSky" },
 		{ "PostProcessing" },
-		{ "ScreenSpaceGI" },
 		{ "ScreenSpaceShadows" },
 		// Sky north everywhere; the rest of Sky Sync is in kInteriorFeatureWhitelist.
 		{ "SkySync", "OverrideSkyNorth" },
@@ -118,15 +120,14 @@ namespace SceneSettingsPolicy
 		{ "ExponentialHeightFog" },
 		{ "GrassLighting" },
 		{ "ImageBasedLighting" },
+		{ "RTGI" },
 		{ "PhysicalSky" },
 		{ "PostProcessing" },
 		{ "ProceduralAurora" },
 		{ "ProceduralSun" },
 		// Rain visibility wants more by day than at night, and rain rate and gusts differ by weather
 		{ "RealRain" },
-		{ "ScreenSpaceGI" },
 		{ "ScreenSpaceShadows" },
-		{ "Skylighting" },
 		{ "SubsurfaceScattering" },
 		{ "WetnessEffects" },
 	};

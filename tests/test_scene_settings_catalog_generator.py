@@ -1365,15 +1365,15 @@ class SceneSettingsCatalogGeneratorTests(unittest.TestCase):
     def test_safe_editor_metadata(self):
         ripple_lifetime = self.entries_by_id[
             ("WetnessEffects", "", "RippleLifetime")]
-        resolution_mode = self.entries_by_id[
-            ("ScreenSpaceGI", "", "ResolutionMode")]
+        scatter_mode = self.entries_by_id[
+            ("SubsurfaceScattering", "", "ScatterMode")]
         fog_density = self.entries_by_id[
             ("ExponentialHeightFog", "", "fogDensity")]
         self.assertEqual(ripple_lifetime["editorSemantic"], "Numeric")
         self.assertFalse(ripple_lifetime["hasNumericBounds"])
         self.assertIn("SceneControllable", ripple_lifetime["flags"])
-        self.assertEqual(resolution_mode["editorSemantic"], "Choice")
-        self.assertEqual([choice[0] for choice in resolution_mode["choices"]], [0, 1, 2])
+        self.assertEqual(scatter_mode["editorSemantic"], "Choice")
+        self.assertEqual([choice[0] for choice in scatter_mode["choices"]], [0, 1, 2])
         self.assertEqual((fog_density["minimum"], fog_density["maximum"]), (0.0, 1.0))
 
     def test_color_grading_luts_are_scene_controllable_blends(self):
@@ -1433,13 +1433,13 @@ class SceneSettingsCatalogGeneratorTests(unittest.TestCase):
                     self.assertTrue(entry["sourceWidget"])
 
     def test_numeric_metadata_uses_raw_bounds_and_display_scale(self):
-        percentage = self.entries_by_id[("ScreenSpaceGI", "", "GISaturation")]
-        angle = self.entries_by_id[("Skylighting", "", "MaxZenith")]
+        percentage = self.entries_by_id[("AtmosphericOptics", "", "HaloDayChance")]
+        angle = self.entries_by_id[("PhysicalSky", "", "sunDiskRad")]
 
         self.assertEqual((percentage["minimum"], percentage["maximum"]), (0.0, 1.0))
         self.assertEqual(percentage["displayScale"], 100.0)
         self.assertAlmostEqual(angle["minimum"], 0.0)
-        self.assertAlmostEqual(angle["maximum"], math.pi / 2.0)
+        self.assertAlmostEqual(angle["maximum"], math.pi / 18.0)
         self.assertAlmostEqual(angle["displayScale"], 180.0 / math.pi)
 
     def test_transformed_shift_slider_helper_preserves_numeric_transform(self):
@@ -1774,7 +1774,6 @@ class SceneSettingsCatalogGeneratorTests(unittest.TestCase):
 
     def test_choice_exceptions_are_complete(self):
         expected_choices = {
-            ("ScreenSpaceGI", "ResolutionMode"): [0, 1, 2],
             ("SubsurfaceScattering", "SSMode"): [0, 1],
             ("SubsurfaceScattering", "ScatterMode"): [0, 1, 2],
             ("ImageBasedLighting", "DALCMode"): [0, 1, 2, 3],

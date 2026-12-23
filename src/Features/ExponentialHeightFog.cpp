@@ -9,7 +9,6 @@
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
 #include "Features/PhysicalSky.h"
-#include "Features/Skylighting.h"
 #include "Features/TerrainShadows.h"
 #include "Features/ViewAtmosphere.h"
 #include "Globals.h"
@@ -23,7 +22,7 @@
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ExponentialHeightFog::Settings,
 	enabled,
-	useDynamicCubemaps,
+	useAmbientLight,
 	startDistance,
 	fogHeight,
 	fogHeightFalloff,
@@ -81,6 +80,8 @@ void ExponentialHeightFog::RestoreDefaultSettings()
 void ExponentialHeightFog::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	if (o_json.contains("useDynamicCubemaps") && !o_json.contains("useAmbientLight"))
+		settings.useAmbientLight = o_json.value("useDynamicCubemaps", settings.useAmbientLight);
 	disableInWorldMap = o_json.value("disableInWorldMap", kDefaultDisableInWorldMap);
 }
 
@@ -185,14 +186,14 @@ void ExponentialHeightFog::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("use_sky_ibl_tooltip"), "Adds the sky IBL color to the fog inscattering in exteriors. Requires the Image Based Lighting feature."));
 	}
-	ImGui::Checkbox(T(TKEY("use_dynamic_cubemaps"), "Use Dynamic Cubemaps for Interior Inscattering"), (bool*)&settings.useDynamicCubemaps);
+	ImGui::Checkbox(T(TKEY("use_ambient_light"), "Use Ambient Light for Interior Inscattering"), (bool*)&settings.useAmbientLight);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("use_dynamic_cubemaps_tooltip"), "Adds the dynamic environment cubemap color to the fog inscattering in interiors."));
+		ImGui::Text("%s", T(TKEY("use_ambient_light_tooltip"), "Adds the ambient light of the place to the fog inscattering in interiors."));
 	}
 	ImGui::ColorEdit4(T(TKEY("inscattering_cubemap_tint"), "Inscattering Cubemap Tint"), (float*)&settings.inscatteringTint);
-	Util::HoverTip(T(TKEY("inscattering_cubemap_tint_tooltip"), "Tint applied to the sky IBL or dynamic cubemap light added to the fog. Alpha is its intensity."));
+	Util::HoverTip(T(TKEY("inscattering_cubemap_tint_tooltip"), "Tint applied to the sky IBL or ambient light added to the fog. Alpha is its intensity."));
 	ImGui::SliderFloat(T(TKEY("cubemap_mip_level"), "Cubemap Mip Level"), &settings.cubemapMipLevel, 1.0f, 8.0f, "%.1f");
-	Util::HoverTip(T(TKEY("cubemap_mip_level_tooltip"), "Leans the color sample toward overhead, straight up at 8. In interiors with dynamic cubemaps it also blurs the color."));
+	Util::HoverTip(T(TKEY("cubemap_mip_level_tooltip"), "Leans the color sample toward overhead, straight up at 8."));
 
 	ImGui::TextWrapped("%s", T("feature.view_atmosphere.quality_location", "Grid quality and temporal sampling are configured in Atmosphere and Fog."));
 	ImGui::SeparatorText(T(TKEY("volumetric_fog"), "Volumetric Fog"));
@@ -620,14 +621,12 @@ void ExponentialHeightFog::Prepass()
 	auto* depthSrv = Util::GetCurrentSceneDepthSRV(true);
 	auto& ibl = globals::features::ibl;
 	auto& physicalSky = globals::features::physicalSky;
-	auto& skylighting = globals::features::skylighting;
 	const bool hasIBL = ibl.loaded &&
 	                    ibl.settings.EnableIBL != 0 &&
 	                    !ibl.IsDisabledForCurrentScene() &&
 	                    ibl.envIBLTexture &&
 	                    ibl.skyIBLTexture;
 	const bool hasPhysicalSky = physicalSky.loaded && physicalSky.texTrLut;
-	const bool hasSkylighting = skylighting.loaded && skylighting.texProbeArray;
 
 	const bool temporalReprojection = Util::GetTemporal();
 	const bool temporalHistoryValid =
@@ -677,7 +676,6 @@ void ExponentialHeightFog::Prepass()
 		(directionalShadowMap && directionalShadowLightData ? 1u : 0u) |
 			(depthSrv ? 2u : 0u) |
 			(hasIBL ? 4u : 0u) |
-			(hasSkylighting ? 8u : 0u) |
 			(depthSrv && temporalHistoryValid && hasConservativeDepthHistory ? 16u : 0u) |
 			(hasLocalLightData ? 32u : 0u) |
 			(hasLocalShadowData ? 64u : 0u) |
@@ -698,7 +696,6 @@ void ExponentialHeightFog::Prepass()
 		(directionalShadowMap && directionalShadowLightData ? 1u : 0u) |
 			(depthSrv ? 2u : 0u) |
 			(hasIBL ? 4u : 0u) |
-			(hasSkylighting ? 8u : 0u) |
 			(depthSrv && temporalHistoryValidFar && hasConservativeDepthFarHistory ? 16u : 0u)
 	};
 	cb.farInvGridSizeAndNearFade = {
@@ -750,12 +747,10 @@ void ExponentialHeightFog::Prepass()
 	context->CSSetSamplers(0, 2, samplers);
 
 	context->CSSetShaderResources(17, 1, &depthSrv);
-	ID3D11ShaderResourceView* skylightingSrv = hasSkylighting ? skylighting.texProbeArray->srv.get() : nullptr;
 	ID3D11ShaderResourceView* iblSrvs[2]{
 		hasIBL ? ibl.envIBLTexture->srv.get() : nullptr,
 		hasIBL ? ibl.skyIBLTexture->srv.get() : nullptr
 	};
-	context->CSSetShaderResources(50, 1, &skylightingSrv);
 	ID3D11ShaderResourceView* physicalSkySrvs[4]{
 		hasPhysicalSky ? physicalSky.texTrLut->srv.get() : nullptr,
 		physicalSky.loaded && physicalSky.texSvLut ? physicalSky.texSvLut->srv.get() : nullptr,

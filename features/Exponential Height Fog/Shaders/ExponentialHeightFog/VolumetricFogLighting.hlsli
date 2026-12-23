@@ -88,21 +88,11 @@ float SampleDirectionalWorldShadow(float3 positionWS)
 float3 ComputeSkyLightScattering(float3 positionWS, float3 viewDirection)
 {
 	float phaseG = SharedData::exponentialHeightFogSettings.volumetricFogScatteringDistribution;
-	float skyVisibility = 1.0f;
-	if (VolumetricFogHasSkylighting && !SharedData::InInterior) {
-		// Visibility SH uses directions toward the source, unlike the IBL cubemap projection.
-		const sh2 phase = SphericalHarmonics::EvaluatePhaseHG(viewDirection, phaseG);
-		const sh2 skylightingSH = Skylighting::SampleNoBias(positionWS);
-		const float visibility = SphericalHarmonics::FuncProductIntegral(skylightingSH, phase);
-		skyVisibility = Skylighting::MixDiffuse(lerp(1.0f, saturate(visibility), Skylighting::GetFadeOutFactor(positionWS)));
-	}
-
 	float3 skyLighting =
 		SharedData::exponentialHeightFogSettings.fogInscatteringColor.rgb *
-		SharedData::exponentialHeightFogSettings.fogInscatteringColor.a *
-		skyVisibility;
+		SharedData::exponentialHeightFogSettings.fogInscatteringColor.a;
 	[branch] if (VolumetricFogHasIBL)
-		skyLighting = ImageBasedLighting::GetPhaseIBLColorOccluded(viewDirection, phaseG, skyVisibility, positionWS);
+		skyLighting = ImageBasedLighting::GetPhaseIBLColorOccluded(viewDirection, phaseG, 1.0f, positionWS);
 
 	return skyLighting *
 	       SharedData::exponentialHeightFogSettings.volumetricSkyLightingIntensity;

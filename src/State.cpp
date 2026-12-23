@@ -30,7 +30,6 @@
 #include "Features/RemoteControl/NvPerf.h"
 #include "Features/Skin.h"
 #include "Features/SkySync.h"
-#include "Features/Skylighting.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
 #include "Features/TreeWind.h"
@@ -192,7 +191,6 @@ void State::Draw(bool a_isCompute)
 	auto& truePBR = globals::features::truePBR;
 	auto context = globals::d3d::context;
 	auto& volumetricShadows = globals::features::volumetricShadows;
-	auto& skylighting = globals::features::skylighting;
 
 	if (shaderCache->IsEnabled()) {
 		if (terrainBlending.loaded && terrainBlending.settings.Enabled) {
@@ -253,8 +251,6 @@ void State::Draw(bool a_isCompute)
 					if (volumetricShadows.loaded)
 						volumetricShadows.CopyShadowLightData();
 					globals::deferred->CaptureDirectionalShadowMap();
-					if (skylighting.loaded)
-						skylighting.CaptureShadowCascadeSRV();
 				}
 			}
 		}
@@ -1363,12 +1359,12 @@ void State::CheckTypedUAVLoadSupport()
 		const char* usage;
 	};
 	static const FormatEntry kFormats[] = {
-		{ DXGI_FORMAT_R11G11B10_FLOAT, "R11G11B10_FLOAT", "Dynamic Cubemaps (envCapture/Raw/Position) — non-HDR" },
-		{ DXGI_FORMAT_R16G16B16A16_FLOAT, "R16G16B16A16_FLOAT", "Dynamic Cubemaps (HDR), Skylighting outProbeArray" },
-		{ DXGI_FORMAT_R32G32B32A32_FLOAT, "R32G32B32A32_FLOAT", "Grass Collision (collisionTexture)" },
+		{ DXGI_FORMAT_R11G11B10_FLOAT, "R11G11B10_FLOAT", "RTGI irradiance" },
+		{ DXGI_FORMAT_R16G16B16A16_FLOAT, "R16G16B16A16_FLOAT", "RTGI probe atlases and cube maps" },
+		{ DXGI_FORMAT_R32G32B32A32_FLOAT, "R32G32B32A32_FLOAT", "Grass Collision (collisionTexture), RTGI sums" },
 		{ DXGI_FORMAT_R16G16_UNORM, "R16G16_UNORM", "Terrain Shadows (RWTexShadowHeights)" },
 		{ DXGI_FORMAT_R8G8B8A8_UNORM, "R8G8B8A8_UNORM", "HDR Display UI brightness (uiTexture)" },
-		{ DXGI_FORMAT_R8_UINT, "R8_UINT", "Skylighting accumulation frames (outAccumFramesArray)" },
+		{ DXGI_FORMAT_R32G32_FLOAT, "R32G32_FLOAT", "RTGI distance atlas" },
 		{ DXGI_FORMAT_R16_FLOAT, "R16_FLOAT", "Vanilla volumetric lighting density (DensityRW)" },
 	};
 
@@ -1396,7 +1392,7 @@ void State::CheckTypedUAVLoadSupport()
 		logger::warn(
 			"[TypedUAVLoad] One or more required formats lack typed-UAV-load support on this GPU. "
 			"Affected features will read undefined data and may produce visual artifacts. "
-			"Consider disabling: Dynamic Cubemaps, Grass Collision, Terrain Shadows, Skylighting, HDR Display.");
+			"Consider disabling: Grass Collision, Terrain Shadows, RTGI, HDR Display.");
 	}
 }
 
@@ -1418,7 +1414,7 @@ void State::SetupResources()
 	permutationCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<PermutationCB>(), "State::PermutationCB");
 	sharedDataCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<SharedDataCB>(), "State::SharedDataCB");
 
-	auto [data, size] = GetFeatureBufferData(false);
+	auto [data, size] = GetFeatureBufferData();
 	(void)data;
 	featureDataCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc((uint32_t)size), "State::FeatureDataCB");
 
@@ -1807,7 +1803,7 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 	}
 
 	{
-		auto [data, size] = GetFeatureBufferData(a_inWorld);
+		auto [data, size] = GetFeatureBufferData();
 
 		featureDataCB->Update(data, size);
 	}

@@ -77,7 +77,7 @@ git submodule update --init --recursive  # If not cloned with --recursive
 ```cpp
 // Feature registry - all graphics features globally accessible
 globals::features::lightLimitFix
-globals::features::screenSpaceGI
+globals::features::rtgi
 globals::features::volumetricLighting
 // ... 25+ more features
 

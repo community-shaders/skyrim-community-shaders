@@ -794,7 +794,7 @@ namespace WetnessEffects
 
 	float3 ApplySurfaceWetnessIndirectLobeWeights(inout float3 diffuseLobeWeight, inout float3 specularLobeWeight, SurfaceWetnessState wetnessState, float3 viewDirection)
 	{
-#if defined(DYNAMIC_CUBEMAPS)
+#if defined(WORLD_REFLECTIONS)
 		if (wetnessState.roughness >= 1.0)
 			return 0.0;
 

@@ -23,7 +23,7 @@ public:
 	static constexpr uint32_t kFrameLatency = 6;
 	static constexpr uint32_t kHistorySize = 300;
 	// Must exceed the longest legitimate gap between samples of a still-running pass;
-	// the DynamicCubemaps state machine spreads its passes over 6 frames.
+	// RTGI filters one mip of the sky a frame, over 6 frames.
 	static constexpr uint64_t kTimerRetireFrames = 60;
 
 	using PerfEventCallback = std::function<void(std::string_view)>;

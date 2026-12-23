@@ -6,13 +6,12 @@
 
 #include "Deferred.h"
 #include "Features/CloudShadows.h"
-#include "Features/DynamicCubemaps.h"
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExtendedHorizon.h"
 #include "Features/IBL.h"
 #include "Features/LightLimitFix.h"
 #include "Features/PhysicalSky.h"
-#include "Features/Skylighting.h"
+#include "Features/RTGI.h"
 #include "Features/TerrainShadows.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -310,10 +309,7 @@ void ViewAtmosphere::Render()
 	auto& terrain = globals::features::terrainShadows;
 	auto& clouds = globals::features::cloudShadows;
 	auto& ibl = globals::features::ibl;
-	auto& skylighting = globals::features::skylighting;
 	auto& lights = globals::features::lightLimitFix;
-	auto& cubemaps = globals::features::dynamicCubemaps;
-	auto* environment = cubemaps.loaded && cubemaps.cubemapValid[0] && cubemaps.envTextureBC6H ? cubemaps.envTextureBC6H->srv.get() : nullptr;
 	const bool localLights = data.flags.y && fog.settings.volumetricFogEnabled && lights.loaded && lights.lights && lights.lightGrid && lights.lightIndexList;
 	const bool localShadows = localLights && lights.IsLocalShadowCacheActive() && lights.localShadowBuffer && lights.localShadowCache;
 	auto [engineShadows, engineShadowCB] = PrepareLocalShadows(localLights);
@@ -324,8 +320,8 @@ void ViewAtmosphere::Render()
 	auto* cloudLayer = clouds.loaded ? clouds.texCloudShadowLayers[CloudShadows::kMaxCloudLayers - 1] : nullptr;
 	const auto previousShadowFlags = data.flags.z & (1u | 256u | 512u);
 	data.flags.z = (shadowView && shadowData ? 1u : 0u) | (useIBL ? 4u : 0u) |
-	               (skylighting.loaded && skylighting.texProbeArray ? 8u : 0u) | (localLights ? 32u : 0u) |
-	               (localShadows ? 64u : 0u) | (engineShadows ? 128u : 0u) | (terrainReady ? 256u : 0u) | (cloudLayer ? 512u : 0u) | (environment ? 1024u : 0u);
+	               (localLights ? 32u : 0u) |
+	               (localShadows ? 64u : 0u) | (engineShadows ? 128u : 0u) | (terrainReady ? 256u : 0u) | (cloudLayer ? 512u : 0u);
 	if ((data.flags.z & (1u | 256u | 512u)) != previousShadowFlags)
 		data.history.x = 0.0f;
 	parameters->Update(&data, sizeof(data));
@@ -346,11 +342,9 @@ void ViewAtmosphere::Render()
 	bind(2, sky.texMsLut->srv.get());
 	bind(5, engineShadows);
 	bind(25, cloudLayer ? cloudLayer->srv.get() : nullptr);
-	bind(31, environment);
 	bind(35, localLights ? lights.lights->srv.get() : nullptr);
 	bind(36, localLights ? lights.lightIndexList->srv.get() : nullptr);
 	bind(37, localLights ? lights.lightGrid->srv.get() : nullptr);
-	bind(50, skylighting.loaded && skylighting.texProbeArray ? skylighting.texProbeArray->srv.get() : nullptr);
 	bind(60, terrainReady ? terrain.texShadowHeight->srv.get() : nullptr);
 	bind(61, sky.texTrLut->srv.get());
 	bind(76, useIBL ? ibl.envIBLTexture->srv.get() : nullptr);
@@ -492,7 +486,6 @@ void ViewAtmosphere::RenderReflection()
 	// SkyTail. Rebuilding its 200x150x30 ray march here would dominate this small cache.
 	auto& terrain = globals::features::terrainShadows;
 	auto& clouds = globals::features::cloudShadows;
-	auto& skylighting = globals::features::skylighting;
 	auto& ibl = globals::features::ibl;
 	const bool useFog = fog.IsActive();
 	const bool useIBL = useFog && ibl.loaded && ibl.settings.EnableIBL && !ibl.IsDisabledForCurrentScene() && ibl.envIBLTexture;
@@ -504,7 +497,7 @@ void ViewAtmosphere::RenderReflection()
 	const float distance = 40000.0f / Util::Units::GAME_UNIT_TO_M;
 	reflection.grids[0].depth = { 0, distance, offset, std::log2(1.0f + distance / offset) };
 	reflection.atlas = { 32, 32, 32, 0 };
-	reflection.flags = { 1u, uint32_t(useFog), (useIBL ? 4u : 0u) | (skylighting.loaded && skylighting.texProbeArray ? 8u : 0u) | (terrainReady ? 256u : 0u) | (cloudLayer ? 512u : 0u), 1u };
+	reflection.flags = { 1u, uint32_t(useFog), (useIBL ? 4u : 0u) | (terrainReady ? 256u : 0u) | (cloudLayer ? 512u : 0u), 1u };
 	// History smooths camera-relative point sampling; it is only valid across consecutive updates of the same inputs.
 	const uint32_t frameCount = globals::state->frameCount;
 	const bool historyValid = reflectionFrame != UINT32_MAX && frameCount - reflectionFrame <= 1u && !globals::state->ShouldResetHistory() &&
@@ -522,7 +515,6 @@ void ViewAtmosphere::RenderReflection()
 	context->CSSetSamplers(0, 1, &sampler);
 	bind(2, sky.texMsLut->srv.get());
 	bind(25, cloudLayer ? cloudLayer->srv.get() : nullptr);
-	bind(50, skylighting.loaded && skylighting.texProbeArray ? skylighting.texProbeArray->srv.get() : nullptr);
 	bind(60, terrainReady ? terrain.texShadowHeight->srv.get() : nullptr);
 	bind(61, sky.texTrLut->srv.get());
 	bind(62, sky.texSvLut->srv.get());
@@ -609,8 +601,8 @@ bool ViewAtmosphere::CompositeEnabled()
 			defines.emplace_back("EXP_HEIGHT_FOG", "");
 		if (globals::features::ibl.loaded)
 			defines.emplace_back("IBL", "");
-		if (globals::features::dynamicCubemaps.loaded)
-			defines.emplace_back("DYNAMIC_CUBEMAPS", "");
+		if (globals::features::rtgi.loaded)
+			defines.emplace_back("RAYTRACED_GI", "");
 		// Far water past the far plane must not be composited as sky (Composite.cs.hlsl)
 		if (globals::features::extendedHorizon.loaded)
 			defines.emplace_back("EXTENDED_HORIZON", "");

@@ -28,8 +28,6 @@ cbuffer EngineLocalShadowCB : register(b1)
 #if defined(PHYSICAL_SKY)
 #	include "PhysicalSky/Common.hlsli"
 #endif
-#define SKYLIGHTING_PROBE_REGISTER t50
-#include "Skylighting/Skylighting.hlsli"
 
 struct DirectionalShadowLightData
 {

@@ -18,7 +18,6 @@
 #include "Utils/ShaderCompileFlags.h"
 #include "Utils/ShaderContentStore.h"
 
-#include "Features/DynamicCubemaps.h"
 #include "Features/ExtendedMaterials.h"
 #include "Features/RenderDoc.h"
 #include "Features/TreeWind.h"

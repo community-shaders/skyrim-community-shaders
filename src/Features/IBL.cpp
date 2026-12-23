@@ -1,7 +1,7 @@
 #include "IBL.h"
 
 #include "Deferred.h"
-#include "DynamicCubemaps.h"
+#include "RTGI.h"
 #include "Shadercache.h"
 #include "State.h"
 
@@ -41,15 +41,15 @@ void IBL::DrawSettings()
 
 	ImGui::Checkbox(T(TKEY("enable_ibl"), "Enable IBL"), (bool*)&settings.EnableIBL);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("enable_ibl_tooltip"), "Toggle IBL. When enabled, ambient lighting is derived from cubemap spherical harmonics instead of the vanilla system."));
+		ImGui::Text("%s", T(TKEY("enable_ibl_tooltip"), "Colours fog, clouds and what is drawn outside the world by the light around it. Where RTGI's probes light the world, surfaces take their light from them instead."));
 	}
 	ImGui::SliderFloat(T(TKEY("env_ibl_scale"), "Env IBL Scale"), &settings.EnvIBLScale, 0.0f, 10.0f, "%.2f");
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("env_ibl_scale_tooltip"), "Intensity multiplier for the environment IBL (from Dynamic Cubemaps).\nControls how strongly the surrounding environment contributes to ambient lighting."));
+		ImGui::Text("%s", T(TKEY("env_ibl_scale_tooltip"), "Intensity multiplier for the environment IBL (from RTGI's probes).\nControls how strongly the surroundings contribute to fog, clouds and what the probes do not light."));
 	}
 	ImGui::SliderFloat(T(TKEY("sky_ibl_scale"), "Sky IBL Scale"), &settings.SkyIBLScale, 0.0f, 10.0f, "%.2f");
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("sky_ibl_scale_tooltip"), "Intensity multiplier for the sky IBL (from the game's native reflections cubemap).\nControls how strongly the sky contributes to ambient lighting."));
+		ImGui::Text("%s", T(TKEY("sky_ibl_scale_tooltip"), "Intensity multiplier for the sky IBL (from the game's native reflections cubemap).\nControls how strongly the sky contributes to fog, clouds and what the probes do not light."));
 	}
 	ImGui::SliderFloat(T(TKEY("env_ibl_saturation"), "Env IBL Saturation"), &settings.EnvIBLSaturation, 0.0f, 2.0f, "%.2f");
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -81,8 +81,8 @@ void IBL::DrawSettings()
 								  "How the DALC-to-IBL brightness ratio is computed:\n"
 								  "Luminance Ratio: Scalar ratio from overall luminance (loses DALC color tint).\n"
 								  "Color Ratio: Per-channel ratio (preserves DALC color tint).\n"
-								  "DALC + Sky: Uses vanilla ambient as base, sky IBL on top. Skylighting only affects sky.\n"
-								  "DALC + Sky (Directional): Same, but Skylighting also dims vanilla ambient per-direction."));
+								  "DALC + Sky: Uses vanilla ambient as base, sky IBL on top.\n"
+								  "DALC + Sky (Directional): Same, but occlusion also dims vanilla ambient."));
 		}
 	}
 	ImGui::Checkbox(T(TKEY("use_static_ibl"), "Use Static IBL For Out-of-World Objects"), (bool*)&settings.UseStaticIBL);
@@ -211,9 +211,7 @@ void IBL::Prepass()
 
 	auto context = globals::d3d::context;
 
-	auto& dynamicCubemaps = globals::features::dynamicCubemaps;
-
-	auto& envTexture = dynamicCubemaps.envTexture;
+	auto& rtgi = globals::features::rtgi;
 
 	// Unset PS shader resource
 	{
@@ -221,7 +219,7 @@ void IBL::Prepass()
 		context->PSSetShaderResources(76, 2, views);
 	}
 
-	std::array<ID3D11ShaderResourceView*, 1> srvs = { (dynamicCubemaps.loaded && envTexture) ? envTexture->srv.get() : nullptr };
+	std::array<ID3D11ShaderResourceView*, 1> srvs = { rtgi.loaded ? rtgi.GetSurroundings() : nullptr };
 	std::array<ID3D11UnorderedAccessView*, 1> uavs = { envIBLTexture->uav.get() };
 	std::array<ID3D11SamplerState*, 1> samplers = { Deferred::GetSingleton()->linearSampler };
 
@@ -397,10 +395,7 @@ void IBL::ClearShaderCache()
 
 ID3D11ComputeShader* IBL::GetDiffuseIBLCS()
 {
-	std::vector<std::pair<const char*, const char*>> defines;
-	if (globals::features::dynamicCubemaps.loaded)
-		defines.push_back({ "DYNAMIC_CUBEMAPS", nullptr });
 	if (!diffuseIBLCS)
-		diffuseIBLCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\IBL\\DiffuseIBLCS.hlsl", defines, "cs_5_0"));
+		diffuseIBLCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\IBL\\DiffuseIBLCS.hlsl", {}, "cs_5_0"));
 	return diffuseIBLCS;
 }

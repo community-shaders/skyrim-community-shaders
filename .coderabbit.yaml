@@ -12,7 +12,7 @@ reviews:
                  Length: 50 characters limit for title, 72 for body
                  Style: lowercase description, no ending period
                  Examples:
-                 - feat(ssgi): add temporal denoising
+                 - feat(lazygi): add probe relocation
                  - fix(water): resolve flowmap bug
                  - docs: update shader documentation
 

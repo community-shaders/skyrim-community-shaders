@@ -120,7 +120,7 @@ void RealRain::DrawSettings()
 		const Util::LockedSection enbLock(IsManagedByENB(), T("common.settings_managed_by_enb", "This setting is managed by Effects 11."));
 		ImGui::Checkbox(T(TKEY("enable"), "Enable"), &settings.Enable);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("enable_tooltip"), "Renders rain as refractive drops. With Dynamic Cubemaps on, they reflect its cubemap."));
+			ImGui::Text("%s", T(TKEY("enable_tooltip"), "Renders rain as refractive drops. With RTGI on, they reflect what surrounds the camera."));
 		}
 	}
 

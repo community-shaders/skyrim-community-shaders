@@ -17,7 +17,7 @@
     "respectVanillaFogFade": 0,
     "startDistance": 0.0,
     "sunlightAttenuationAmount": 1.0,
-    "useDynamicCubemaps": 1,
+    "useAmbientLight": 1,
     "useSkyIBL": 1,
     "volumetricDirectionalScatteringIntensity": 1.0,
     "volumetricFogAlbedo": [1.0, 1.0, 1.0, 1.0],

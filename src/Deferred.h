@@ -102,8 +102,6 @@ public:
 
 	ID3D11ComputeShader* mainCompositeCS = nullptr;
 	ID3D11ComputeShader* mainCompositeInteriorCS = nullptr;
-	bool mainCompositeSsgiSpecular = false;
-	bool mainCompositeInteriorSsgiSpecular = false;
 	bool postWaterHookInstalled = false;
 
 	// Directional shadow structured buffer (t98): cascade splits and projections.

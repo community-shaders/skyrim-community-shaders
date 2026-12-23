@@ -10,10 +10,9 @@ file_common_defines:
     BloodSplatter.hlsl:
         PSHADER:
             - IBL
-            - DYNAMIC_CUBEMAPS
+            - RAYTRACED_GI
             - LIGHT_LIMIT_FIX
             - SCREEN_SPACE_SHADOWS
-            - SKYLIGHTING
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
             - LOD_BLENDING
@@ -22,10 +21,9 @@ file_common_defines:
             - SSS
         VSHADER:
             - IBL
-            - DYNAMIC_CUBEMAPS
+            - RAYTRACED_GI
             - LIGHT_LIMIT_FIX
             - SCREEN_SPACE_SHADOWS
-            - SKYLIGHTING
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
             - LOD_BLENDING
@@ -38,12 +36,10 @@ file_common_defines:
             - IBL
             - SCREEN_SPACE_SHADOWS
             - LIGHT_LIMIT_FIX
-            - DYNAMIC_CUBEMAPS
-            - SKYLIGHTING
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
             - LOD_BLENDING
-            - SSGI
+            - RAYTRACED_GI
             - CLOUD_SHADOWS
             - WATER_EFFECTS
             - SSS
@@ -51,12 +47,10 @@ file_common_defines:
             - IBL
             - SCREEN_SPACE_SHADOWS
             - LIGHT_LIMIT_FIX
-            - DYNAMIC_CUBEMAPS
-            - SKYLIGHTING
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
             - LOD_BLENDING
-            - SSGI
+            - RAYTRACED_GI
             - CLOUD_SHADOWS
             - WATER_EFFECTS
             - SSS
@@ -65,15 +59,13 @@ file_common_defines:
         PSHADER: []
         VSHADER:
             - IBL
-            - DYNAMIC_CUBEMAPS
             - LIGHT_LIMIT_FIX
             - SCREEN_SPACE_SHADOWS
-            - SKYLIGHTING
             - TERRAIN_SHADOWS
             - GRASS_LIGHTING
             - WETNESS_EFFECTS
             - LOD_BLENDING
-            - SSGI
+            - RAYTRACED_GI
             - CLOUD_SHADOWS
             - GRASS_COLLISION
             - WATER_EFFECTS
@@ -84,8 +76,7 @@ file_common_defines:
             - IBL
             - SCREEN_SPACE_SHADOWS
             - LIGHT_LIMIT_FIX
-            - DYNAMIC_CUBEMAPS
-            - SKYLIGHTING
+            - RAYTRACED_GI
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
             - LOD_BLENDING
@@ -97,8 +88,7 @@ file_common_defines:
             - IBL
             - SCREEN_SPACE_SHADOWS
             - LIGHT_LIMIT_FIX
-            - DYNAMIC_CUBEMAPS
-            - SKYLIGHTING
+            - RAYTRACED_GI
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
             - LOD_BLENDING
@@ -110,10 +100,9 @@ file_common_defines:
     Particle.hlsl:
         PSHADER:
             - IBL
-            - DYNAMIC_CUBEMAPS
+            - RAYTRACED_GI
             - LIGHT_LIMIT_FIX
             - SCREEN_SPACE_SHADOWS
-            - SKYLIGHTING
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
             - LOD_BLENDING
@@ -123,10 +112,9 @@ file_common_defines:
             - REAL_RAIN
         VSHADER:
             - IBL
-            - DYNAMIC_CUBEMAPS
+            - RAYTRACED_GI
             - LIGHT_LIMIT_FIX
             - SCREEN_SPACE_SHADOWS
-            - SKYLIGHTING
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
             - LOD_BLENDING
@@ -138,10 +126,9 @@ file_common_defines:
     Effect.hlsl:
         PSHADER:
             - IBL
-            - DYNAMIC_CUBEMAPS
+            - RAYTRACED_GI
             - LIGHT_LIMIT_FIX
             - SCREEN_SPACE_SHADOWS
-            - SKYLIGHTING
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
             - LOD_BLENDING
@@ -152,8 +139,7 @@ file_common_defines:
             - IBL
             - SCREEN_SPACE_SHADOWS
             - LIGHT_LIMIT_FIX
-            - DYNAMIC_CUBEMAPS
-            - SKYLIGHTING
+            - RAYTRACED_GI
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
             - LOD_BLENDING
@@ -166,8 +152,6 @@ file_common_defines:
             - TERRAIN_SHADOWS
             - CS_HAIR
             - SCREEN_SPACE_SHADOWS
-            - DYNAMIC_CUBEMAPS
-            - SKYLIGHTING
             - TERRAIN_VARIATION
             - VC
             - CLOUD_SHADOWS
@@ -177,15 +161,13 @@ file_common_defines:
             - IBL
             - WETNESS_EFFECTS
             - LOD_BLENDING
-            - SSGI
+            - RAYTRACED_GI
             - EXTENDED_MATERIALS
             - EXTENDED_TRANSLUCENCY
         VSHADER:
             - TERRAIN_SHADOWS
             - CS_HAIR
-            - DYNAMIC_CUBEMAPS
             - SCREEN_SPACE_SHADOWS
-            - SKYLIGHTING
             - TERRAIN_VARIATION
             - CLOUD_SHADOWS
             - LIGHT_LIMIT_FIX
@@ -194,7 +176,7 @@ file_common_defines:
             - IBL
             - WETNESS_EFFECTS
             - LOD_BLENDING
-            - SSGI
+            - RAYTRACED_GI
             - EXTENDED_MATERIALS
             - EXTENDED_TRANSLUCENCY
         CSHADER: []
@@ -202,8 +184,7 @@ file_common_defines:
         PSHADER:
             - IBL
             - SCREEN_SPACE_SHADOWS
-            - SKYLIGHTING
-            - DYNAMIC_CUBEMAPS
+            - RAYTRACED_GI
             - LIGHT_LIMIT_FIX
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
@@ -216,8 +197,7 @@ file_common_defines:
         VSHADER:
             - IBL
             - SCREEN_SPACE_SHADOWS
-            - SKYLIGHTING
-            - DYNAMIC_CUBEMAPS
+            - RAYTRACED_GI
             - LIGHT_LIMIT_FIX
             - TERRAIN_SHADOWS
             - WETNESS_EFFECTS
@@ -2033,10 +2013,9 @@ shaders:
                   - D3DCOMPILE_SKIP_OPTIMIZATION
                   - PSHADER
                   - IBL
-                  - DYNAMIC_CUBEMAPS
+                  - RAYTRACED_GI
                   - LIGHT_LIMIT_FIX
                   - SCREEN_SPACE_SHADOWS
-                  - SKYLIGHTING
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
@@ -2056,10 +2035,9 @@ shaders:
                   - D3DCOMPILE_SKIP_OPTIMIZATION
                   - VSHADER
                   - IBL
-                  - DYNAMIC_CUBEMAPS
+                  - RAYTRACED_GI
                   - LIGHT_LIMIT_FIX
                   - SCREEN_SPACE_SHADOWS
-                  - SKYLIGHTING
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
@@ -2083,12 +2061,10 @@ shaders:
                   - IBL
                   - SCREEN_SPACE_SHADOWS
                   - LIGHT_LIMIT_FIX
-                  - DYNAMIC_CUBEMAPS
-                  - SKYLIGHTING
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
-                  - SSGI
+                  - RAYTRACED_GI
                   - CLOUD_SHADOWS
                   - WATER_EFFECTS
                   - SSS
@@ -2120,12 +2096,10 @@ shaders:
                   - IBL
                   - SCREEN_SPACE_SHADOWS
                   - LIGHT_LIMIT_FIX
-                  - DYNAMIC_CUBEMAPS
-                  - SKYLIGHTING
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
-                  - SSGI
+                  - RAYTRACED_GI
                   - CLOUD_SHADOWS
                   - WATER_EFFECTS
                   - SSS
@@ -2148,15 +2122,13 @@ shaders:
                   - D3DCOMPILE_SKIP_OPTIMIZATION
                   - VSHADER
                   - IBL
-                  - DYNAMIC_CUBEMAPS
                   - LIGHT_LIMIT_FIX
                   - SCREEN_SPACE_SHADOWS
-                  - SKYLIGHTING
                   - TERRAIN_SHADOWS
                   - GRASS_LIGHTING
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
-                  - SSGI
+                  - RAYTRACED_GI
                   - CLOUD_SHADOWS
                   - GRASS_COLLISION
                   - WATER_EFFECTS
@@ -2178,8 +2150,7 @@ shaders:
                   - IBL
                   - SCREEN_SPACE_SHADOWS
                   - LIGHT_LIMIT_FIX
-                  - DYNAMIC_CUBEMAPS
-                  - SKYLIGHTING
+                  - RAYTRACED_GI
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
@@ -2269,8 +2240,7 @@ shaders:
                   - IBL
                   - SCREEN_SPACE_SHADOWS
                   - LIGHT_LIMIT_FIX
-                  - DYNAMIC_CUBEMAPS
-                  - SKYLIGHTING
+                  - RAYTRACED_GI
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
@@ -2321,10 +2291,9 @@ shaders:
                   - D3DCOMPILE_SKIP_OPTIMIZATION
                   - PSHADER
                   - IBL
-                  - DYNAMIC_CUBEMAPS
+                  - RAYTRACED_GI
                   - LIGHT_LIMIT_FIX
                   - SCREEN_SPACE_SHADOWS
-                  - SKYLIGHTING
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
@@ -2359,10 +2328,9 @@ shaders:
                   - D3DCOMPILE_SKIP_OPTIMIZATION
                   - VSHADER
                   - IBL
-                  - DYNAMIC_CUBEMAPS
+                  - RAYTRACED_GI
                   - LIGHT_LIMIT_FIX
                   - SCREEN_SPACE_SHADOWS
-                  - SKYLIGHTING
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
@@ -2399,10 +2367,9 @@ shaders:
                   - D3DCOMPILE_SKIP_OPTIMIZATION
                   - PSHADER
                   - IBL
-                  - DYNAMIC_CUBEMAPS
+                  - RAYTRACED_GI
                   - LIGHT_LIMIT_FIX
                   - SCREEN_SPACE_SHADOWS
-                  - SKYLIGHTING
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
@@ -9625,8 +9592,7 @@ shaders:
                   - IBL
                   - SCREEN_SPACE_SHADOWS
                   - LIGHT_LIMIT_FIX
-                  - DYNAMIC_CUBEMAPS
-                  - SKYLIGHTING
+                  - RAYTRACED_GI
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
@@ -14180,8 +14146,6 @@ shaders:
                   - TERRAIN_SHADOWS
                   - CS_HAIR
                   - SCREEN_SPACE_SHADOWS
-                  - DYNAMIC_CUBEMAPS
-                  - SKYLIGHTING
                   - TERRAIN_VARIATION
                   - VC
                   - CLOUD_SHADOWS
@@ -14191,7 +14155,7 @@ shaders:
                   - IBL
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
-                  - SSGI
+                  - RAYTRACED_GI
                   - EXTENDED_MATERIALS
                   - EXTENDED_TRANSLUCENCY
               entries:
@@ -17033,9 +16997,7 @@ shaders:
                   - VSHADER
                   - TERRAIN_SHADOWS
                   - CS_HAIR
-                  - DYNAMIC_CUBEMAPS
                   - SCREEN_SPACE_SHADOWS
-                  - SKYLIGHTING
                   - TERRAIN_VARIATION
                   - CLOUD_SHADOWS
                   - LIGHT_LIMIT_FIX
@@ -17044,7 +17006,7 @@ shaders:
                   - IBL
                   - WETNESS_EFFECTS
                   - LOD_BLENDING
-                  - SSGI
+                  - RAYTRACED_GI
                   - EXTENDED_MATERIALS
                   - EXTENDED_TRANSLUCENCY
               entries:
@@ -17199,8 +17161,7 @@ shaders:
                   - PSHADER
                   - IBL
                   - SCREEN_SPACE_SHADOWS
-                  - SKYLIGHTING
-                  - DYNAMIC_CUBEMAPS
+                  - RAYTRACED_GI
                   - LIGHT_LIMIT_FIX
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
@@ -19443,8 +19404,7 @@ shaders:
                   - VSHADER
                   - IBL
                   - SCREEN_SPACE_SHADOWS
-                  - SKYLIGHTING
-                  - DYNAMIC_CUBEMAPS
+                  - RAYTRACED_GI
                   - LIGHT_LIMIT_FIX
                   - TERRAIN_SHADOWS
                   - WETNESS_EFFECTS
