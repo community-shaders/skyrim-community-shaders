@@ -164,7 +164,7 @@ private:
 	std::string lightSearch;
 
 	std::vector<LightInfo> lights = {};
-	std::unordered_map<RE::TESObjectREFR*, uint32_t> lightsAttached = {};
+	std::unordered_map<const void*, uint32_t> lightsAttached = {};  // by reference, a key
 
 	LightInfo selected = {};
 	LightInfo previous = {};
