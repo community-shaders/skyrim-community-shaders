@@ -147,6 +147,7 @@ namespace DCLF::Features::RayScene
 			std::shared_ptr<const Scene> scene;                    // the one entries follow
 			std::vector<std::uint32_t> pending;                    // nearest first, once measured
 			std::vector<std::uint32_t> uncompacted;                // the Built ones
+			std::vector<std::uint32_t> unlisted;                   // Pending ones no object of the tables had when their turn came. The next scene lists them again
 			std::array<std::optional<Batch>, kRegions> batches;
 			struct Release
 			{
@@ -436,7 +437,10 @@ namespace DCLF::Features::RayScene
 			a_world.scene = g.adopted;
 			const auto& geometries = a_world.scene->geometries;
 			World::Release release{ .stamp = g.stamp };
-			bool left = false, came = false;
+			// Those whose geometry left with their object go below.
+			bool left = !a_world.unlisted.empty(), came = false;
+			a_world.pending.insert(a_world.pending.end(), a_world.unlisted.begin(), a_world.unlisted.end());
+			a_world.unlisted.clear();
 			if (a_world.entries.size() < geometries.size())
 				a_world.entries.resize(geometries.size());
 			for (std::uint32_t i = 0; i < a_world.entries.size(); ++i) {
@@ -672,13 +676,25 @@ namespace DCLF::Features::RayScene
 			a_world.evicted = g.stamp;
 		}
 
-		/** @brief The ranges of a geometry whose structure was taken away, from the nearest object that has it. */
-		std::shared_ptr<const GeometryInputs> InputsOf(const SceneTables& a_tables, const Entry& a_entry)
+		/**
+		 * @brief The ranges of a geometry whose structure was taken away, from an object that has it: the one that was nearest, or any
+		 * other of the scene's. The scene is older than the tables, so none may have it any more: null, and the next scene tells.
+		 */
+		std::shared_ptr<const GeometryInputs> InputsOf(const SceneTables& a_tables, const Scene& a_scene, std::uint32_t a_index, const Entry& a_entry)
 		{
 			std::vector<IndexRange> ranges;
-			if (a_entry.slot >= a_tables.objects.size() || !IsLive(a_tables, a_entry.slot) || KeyOf(a_tables, a_entry.slot, ranges) != a_entry.geometry->key)
+			// An object can keep a geometry whose index ranges it no longer draws, so the buffers decide.
+			const auto has = [&](std::size_t a_slot) {
+				return a_slot < a_scene.rows.size() && a_slot < a_tables.objects.size() && (a_scene.rows[a_slot].geometry & kRowGeometryMask) == a_index + 1 &&
+				       IsLive(a_tables, static_cast<std::uint32_t>(a_slot)) && KeyOf(a_tables, static_cast<std::uint32_t>(a_slot), ranges).SameBuffers(a_entry.geometry->key);
+			};
+			std::size_t slot = a_entry.slot;
+			if (!has(slot))
+				for (slot = 0; slot < a_scene.rows.size() && !has(slot);)
+					++slot;
+			if (slot >= a_scene.rows.size())
 				return nullptr;
-			const auto& import = a_tables.geometryImports[a_tables.objects[a_entry.slot].geometryIndex];
+			const auto& import = a_tables.geometryImports[a_tables.objects[slot].geometryIndex];
 			return std::make_shared<const GeometryInputs>(GpuResources::RangeOf(import.vertexOwner), GpuResources::RangeOf(import.indexOwner));
 		}
 
@@ -744,8 +760,8 @@ namespace DCLF::Features::RayScene
 				}
 				if (ranges.size() > 1 && rangeStarts.size() + ranges.size() > kMaxBatchRanges)
 					break;
-				if (!entry.inputs && !(entry.inputs = InputsOf(a_commit.tables, entry))) {
-					Refuse(entry, "its inputs are gone");
+				if (!entry.inputs && !(entry.inputs = InputsOf(a_commit.tables, *a_world.scene, index, entry))) {
+					a_world.unlisted.push_back(index);
 					continue;
 				}
 				if (key.vertexStride < 12 || key.vertexStride % 4) {
