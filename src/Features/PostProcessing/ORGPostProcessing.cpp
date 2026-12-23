@@ -316,22 +316,14 @@ namespace ORGPostChain
 		return FullViewport();
 	}
 
-	RasterProgram::Viewport Builder::MipViewport(std::uint32_t a_mip) const
-	{
-		if (a_mip == kAllMips)
-			return FullViewport();
-		return { .width = (std::max)(shape.width >> a_mip, 1u), .height = (std::max)(shape.height >> a_mip, 1u) };
-	}
-
 	void Builder::Draw(FullscreenDraw a_draw)
 	{
-		const auto viewport = a_draw.viewport.value_or(MipViewport(a_draw.target.mip));
 		state.passes->Add(RenderGraph::AnchorPasses::Draw{ .name = Step(a_draw.name),
 			.program = std::move(a_draw.program),
 			.bindings = Bases(a_draw.bindings),
 			.target = a_draw.target.graph,
 			.mip = a_draw.target.mip,
-			.viewport = viewport,
+			.viewport = a_draw.viewport.value_or(RasterProgram::Viewport{}),
 			.gate = kDrawEntry });
 	}
 

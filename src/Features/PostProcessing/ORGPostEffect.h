@@ -198,7 +198,9 @@ namespace ORGPostChain
 		std::shared_ptr<const RasterProgram> program;
 		std::vector<Bind> bindings;
 		Image target;                                     // or one mip of it
-		std::optional<RasterProgram::Viewport> viewport;  // default is the whole target or its mip
+		// The default is the whole target, or its mip, of the version each preparation binds. kMAIN takes a new size before the chain
+		// is built for it, so a draw into it leaves this unset.
+		std::optional<RasterProgram::Viewport> viewport;
 	};
 
 	/**
@@ -290,7 +292,6 @@ namespace ORGPostChain
 		/** @brief A transient kMAIN-sized image. The SRV is always there. A null image fails the build. */
 		Image CreateImage(std::string_view a_name, DXGI_FORMAT a_format, UINT a_bindFlags);
 
-		/** @brief A draw into one mip of an image not at kMAIN's size must give its own viewport, since MipViewport assumes kMAIN's size. */
 		Image CreateImage(std::string_view a_name, DXGI_FORMAT a_format, UINT a_bindFlags, UINT a_width, UINT a_height, UINT a_mips = 1);
 
 		/** @brief Each mip is read and written through Image::Mip. */
@@ -346,8 +347,6 @@ namespace ORGPostChain
 		* upscale, where Upscaling locks dynamic resolution, so the dynamic part is the whole image.
 		*/
 		RasterProgram::Viewport DynamicViewport() const;
-		/** @brief As a D3D11 viewport of width >> a_mip. */
-		RasterProgram::Viewport MipViewport(std::uint32_t a_mip) const;
 
 		/** @brief Push words must match the program's, or the build fails. */
 		void Draw(FullscreenDraw a_draw);
