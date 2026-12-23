@@ -221,25 +221,26 @@ namespace DCLF::Features::TreeLod
 				continue;
 			auto& mesh = it->second;
 			if (!mesh.resolved && !mesh.failed) {
-				if (!gpu.Enabled()) {
+				GpuResources::MeshLease lease;
+				const Util::Outcome outcome = gpu.LeaseMesh(mesh.source.vertexBuffer.get(), mesh.source.indexBuffer.get()).Take(lease);
+				if (outcome.Waits()) {
 					pending.push_back(slot);
 					continue;
 				}
-				auto vertex = gpu.Acquire(mesh.source.vertexBuffer.get());
-				auto index = vertex ? gpu.Acquire(mesh.source.indexBuffer.get()) : std::nullopt;
-				if (vertex && index) {
+				if (outcome.Ready()) {
 					const std::uint64_t desc = mesh.source.vertexDesc;
-					mesh.row.vertexRef = vertex->buffer.ref;
-					mesh.row.indexRef = index->buffer.ref;
+					mesh.row.vertexRef = lease.vertex.buffer.ref;
+					mesh.row.indexRef = lease.index.buffer.ref;
 					mesh.row.vertexStride = static_cast<std::uint32_t>(desc & 0xF) * 4;
 					mesh.row.texcoordOffset = static_cast<std::uint32_t>((desc >> 8) & 0xF) * 4;
 					mesh.row.indexCount = mesh.source.indexCount;
-					mesh.vertexOwner = std::move(vertex->owner);
-					mesh.indexOwner = std::move(index->owner);
+					mesh.vertexOwner = std::move(lease.vertex.owner);
+					mesh.indexOwner = std::move(lease.index.owner);
 					mesh.resolved = true;
 					maxIndices = std::max(maxIndices, mesh.row.indexCount);
 				} else {
 					mesh.failed = true;
+					logger::warn("[DCLF] tree LOD: mesh slot {} ({} indices, vertex desc {:#x}) is not drawn: {}", slot, mesh.source.indexCount, mesh.source.vertexDesc, outcome.why);
 				}
 			}
 			a_meshes.push_back(slot);
