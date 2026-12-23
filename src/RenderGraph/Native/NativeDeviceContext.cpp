@@ -1099,8 +1099,8 @@ namespace RenderGraph::Engine::Native
 		VkImageSubresourceRange ViewRange(const ViewDesc& a_desc, const Shape& a_shape, VkImageAspectFlags a_aspects)
 		{
 			VkImageSubresourceRange range{ a_aspects, 0, 1, 0, a_shape.layers };
-			// RTVs and UAVs number BUFFER 1 and textures from 2, and DSVs have no buffer.
-			// After the shift all three number TEXTURE1D 1, TEXTURE1DARRAY 2, TEXTURE2D 3, TEXTURE2DARRAY 4.
+			// RTVs and UAVs number BUFFER 1 and textures from 2, and DSVs have no buffer. After the shift all three number TEXTURE1D 1,
+			// TEXTURE1DARRAY 2, TEXTURE2D 3, TEXTURE2DARRAY 4, TEXTURE2DMS 5, TEXTURE2DMSARRAY 6 and TEXTURE3D 7, as far as each has them.
 			int dimension = static_cast<int>(a_desc.ViewDimension);
 			if constexpr (!std::is_same_v<ViewDesc, D3D11_DEPTH_STENCIL_VIEW_DESC>)
 				--dimension;
@@ -1123,8 +1123,30 @@ namespace RenderGraph::Engine::Native
 				range.baseArrayLayer = a_desc.Texture2DArray.FirstArraySlice;
 				range.layerCount = a_desc.Texture2DArray.ArraySize;
 				break;
-			default:  // a 3D view, or one not narrowed, covers the whole first mip
-				break;
+			default:
+				{
+					bool known = false;
+					// No multisampled UAVs, and no 3D depth views.
+					if constexpr (!std::is_same_v<ViewDesc, D3D11_UNORDERED_ACCESS_VIEW_DESC>) {
+						if (dimension == 5) {
+							range.layerCount = 1;
+							known = true;
+						} else if (dimension == 6) {
+							range.baseArrayLayer = a_desc.Texture2DMSArray.FirstArraySlice;
+							range.layerCount = a_desc.Texture2DMSArray.ArraySize;
+							known = true;
+						}
+					}
+					if constexpr (!std::is_same_v<ViewDesc, D3D11_DEPTH_STENCIL_VIEW_DESC>) {
+						// The mip's slices are no array layers, so a view of some of them covers them all.
+						if (dimension == 7) {
+							range.baseMipLevel = a_desc.Texture3D.MipSlice;
+							known = true;
+						}
+					}
+					if (!known)
+						::RenderGraph::Fatal("native context", fmt::format("a view with dimension {}, whose subresources CS does not know", static_cast<int>(a_desc.ViewDimension)));
+				}
 			}
 			range.layerCount = (std::min)(range.layerCount, a_shape.layers - (std::min)(range.baseArrayLayer, a_shape.layers));
 			return range;
