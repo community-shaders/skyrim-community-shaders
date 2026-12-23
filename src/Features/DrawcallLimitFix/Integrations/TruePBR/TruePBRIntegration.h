@@ -24,7 +24,7 @@ namespace DCLF::Integrations::TruePBR
 	inline constexpr std::uint32_t kGlintsNoiseRegister = 20;
 	// t28: the material objects' values for hybrid passes, a frame binding (Lighting.hlsl, DCLFMaterialObjects).
 	inline constexpr std::uint32_t kMaterialObjectsRegister = 28;
-	// Its contributor bit in the Lighting property record: the material's glint is enabled.
+	// Its contributor bit in the Lighting property record: the material's glint is enabled, or its projected material's.
 	inline constexpr std::uint8_t kGlints = 1u << 0;
 	// The property is PBR, and its material is the object or the landscape class.
 	inline constexpr std::uint8_t kPbrObject = 1u << 1;
