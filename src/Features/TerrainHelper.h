@@ -1,5 +1,10 @@
 #pragma once
 
+#include <atomic>
+#include <memory>
+#include <shared_mutex>
+#include <unordered_map>
+
 /** @brief Provides extended terrain texture slot support for parallax mapping in terrain mods. */
 struct TerrainHelper : Feature
 {
@@ -35,9 +40,11 @@ public:
 	};
 
 	std::shared_mutex extendedSlotsMutex;
-	std::unordered_map<uint32_t, ExtendedSlots> extendedSlots;
+	// By a landscape material's hash. A block is never written once it is stored: a change stores a new one, and a reader that holds the
+	// old one keeps its textures.
+	std::unordered_map<uint32_t, std::shared_ptr<const ExtendedSlots>> extendedSlots;
 	RE::FormID defaultLandTextureID = 0;  // TerrainHelper.esp's LandscapeDefault texture set
-	bool enabled = false;
+	std::atomic<bool> enabled = false;
 
 	/** @brief Installs the TESObjectLAND material setup hook early for compatibility with TruePBR. */
 	virtual void Load() override;
@@ -67,6 +74,9 @@ public:
 	 * @return True if the land object was valid and processed, false otherwise.
 	 */
 	bool TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land);
+
+	/** @brief Any thread. The height maps of the landscape material with hash a_hashKey, or null without any. */
+	std::shared_ptr<const ExtendedSlots> SlotsOf(uint32_t a_hashKey);
 
 	/**
 	 * @brief Sets up extended parallax texture slots for a terrain lighting material during rendering.

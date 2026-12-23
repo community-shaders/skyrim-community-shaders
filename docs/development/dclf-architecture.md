@@ -93,9 +93,10 @@ names it ([The DCLF set](#the-dclf-set)).
 
 -   **With Community Shaders' features**, each through its integration (`Integrations/IntegrationList.cpp`): Advanced Skin, Cloud
     Shadows, Dynamic Cubemaps, Exponential Height Fog, Extended Translucency, IBL, Light Limit Fix, Linear Lighting, Skylighting,
-    Subsurface Scattering, Terrain Blending, Terrain Shadows, TruePBR, Volumetric Shadows and Water Effects. An integration supplies
-    the feature's frame textures, material feature textures, per-object values and held groups as data; a feature's shader setup is
-    never called per DCLF draw. A hook on a shader setup function must not assume every call is a real draw.
+    Subsurface Scattering, Terrain Blending, Terrain Helper, Terrain Shadows, Terrain Variation, TruePBR, Volumetric Shadows and
+    Water Effects. An integration supplies the feature's frame textures, material feature textures, per-object values and held
+    groups as data; a feature's shader setup is never called per DCLF draw. A hook on a shader setup function must not assume every
+    call is a real draw.
 
 What stays the engine's is listed in [What the engine still draws](#what-the-engine-still-draws). Every object class a feature
 takes is DCLF's: there is no switch or toggle that leaves a class to the engine. DCLF installs only in graph mode, and stays on
@@ -2366,8 +2367,9 @@ Lighting geometry with `kRefraction` or `kTempRefraction` (heat haze, streams, i
     `refraction` and `forward` (blend 0, depth tested, not written), `kRasterRefraction` and its falloff and clamp bits; membership
     pass hint 4; view mask `kViewRefraction`. A refraction object is also dropped under a fade root FadeStateCS found stopped.
 -   **Record and range.** `DCLFRecordFlags` bits 2-7 (`kRecordRefraction` and its falloff, clamp, no-normals, vertex-colour and
-    two-sided variants, `RefractionRecordFlagsOf`); the shading row holds the property's `+0x104` in `MaterialData.x` and
-    `refractionPower` in `MaterialData.w`. The range follows the forward range's halves (`MainLayout::refractionCapacity`).
+    two-sided variants, `RefractionRecordFlagsOf`; other records use some of these bits for flags of their own); the shading row
+    holds the property's `+0x104` in `MaterialData.x` and `refractionPower` in `MaterialData.w`. The range follows the forward
+    range's halves (`MainLayout::refractionCapacity`).
 -   **Pipeline** (`DrawPipelines::RequestRefraction`, `BuildRefraction`): one pipeline from the Utility technique `0x20A` (`TEXTURE
     NORMALS RENDER_NORMAL`, pulled), the shadow layout and plain draw signature; one attachment in the normals' format with the
     engine's write mask for write mode 2; depth LESS_EQUAL without writes; no culling. A refraction object joins the main phase only
@@ -2721,7 +2723,12 @@ from the shape (Features/Faces).
 
 -   **Landscape** (Features/Landscape): the terrain's MTLand and MTLandLODBlend techniques (8, 19). Core keeps the
     MTLand material handling, the landscape lights (`kObjectLandscapeLights`) and the land-blend extras (`kObjectLandBlend`). TruePBR
-    landscape layers' displacement (t80-t85) and RMAOS (t86-t91) are material feature textures.
+    landscape layers' displacement (t80-t85) and RMAOS (t86-t91) are material feature textures. So are Terrain Helper's height maps
+    (t92-t97), which belong to a vanilla landscape material but are kept beside it, by its hash: the material's capture reads them
+    (`Api::MaterialContributor::textures`) and holds their owner, and the material row carries a flag per layer
+    (`MaterialRowHeader::featureFlags`). The terrain virtual texture's bakes draw from the same rows.
+-   **Terrain Variation on meshes** (Integrations/TerrainVariation): the join gives a mesh that shares a texture with the landscape a
+    feature object bit, whose record flag (`DCLFRecordFlags` bit 3) Lighting.hlsl reads beside the feature's setting.
 -   **Under Terrain Blending** (`Integrations/TerrainBlending`), DCLF draws the terrain
     as that feature does. Terrain Blending draws near terrain blocks twice into depth (its terrain depth, and the main depth with
     Utility's `OFFSET_DEPTH`), then `BlendPrepassDepths`; in colour it holds the main pass's terrain and replays it after the opaque

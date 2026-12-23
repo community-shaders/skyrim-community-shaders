@@ -7,6 +7,7 @@
 // Callbacks run per material and pass evaluation, never per object per frame.
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
 
@@ -56,6 +57,10 @@ namespace SceneRenderer::Api
 	 *
 	 * - textureRegisters: strictly ascending PS registers in static storage. Local index n is the register at position n.
 	 * - signatureBits: pass descriptor bits that takesPass, covers or evaluate branch on.
+	 * - textures: optional. Any thread the material is alive on, when a vanilla Lighting material is captured: the textures the feature
+	 *   keeps beside it. Writes an NiSourceTexture or null for each texture register into a_out, zeroed, and returns their owner, or
+	 *   null for a material that has none. The capture holds the owner, and evaluate reads them (OwnTexture, OwnView). The feature calls
+	 *   NoteMaterialWritten when it changes them.
 	 * - sample: render thread at the frame's start. Must be cheap and must not write to the engine.
 	 * - takesPass: Replace only. Pure.
 	 * - covers: After only. Pure. False means an input is not ready, so the material is retried with a later frame.
@@ -70,6 +75,7 @@ namespace SceneRenderer::Api
 		std::uint32_t witnessWords = 0;
 		std::uint32_t signatureBits = 0;
 		MaterialClass materialClass;
+		std::shared_ptr<const void> (*textures)(const RE::BSShaderMaterial& a_material, std::span<const void*> a_out) = nullptr;
 		void (*sample)(MaterialContributorFrame& a_frame) = nullptr;
 		bool (*takesPass)(const MaterialContributorEvaluation& a_evaluation) = nullptr;
 		bool (*covers)(const MaterialContributorEvaluation& a_evaluation) = nullptr;

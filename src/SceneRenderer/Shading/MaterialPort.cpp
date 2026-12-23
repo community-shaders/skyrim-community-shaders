@@ -19,10 +19,39 @@
 #include <atomic>
 #include <bit>
 #include <cstring>
+#include <span>
+#include <utility>
 
 namespace SceneRenderer::MaterialPort
 {
-	bool Capture(const RE::BSShaderMaterial& a_material, MaterialSnapshot& a_out)
+	namespace
+	{
+		/** @brief Appends the textures the contributors keep beside a_material to the snapshot's bytes and to its texture fields. */
+		void AppendOwnTextures(const RE::BSShaderMaterial& a_material, MaterialSnapshot& a_out, std::array<std::uint16_t, kMaxTextureFields>& a_fields,
+			std::uint32_t& a_count, TextureOwners& a_owners)
+		{
+			const auto contributors = Extensions::MaterialContributorList();
+			for (std::size_t c = 0; c < contributors.size(); ++c) {
+				if (!contributors[c].textures)
+					continue;
+				std::array<const void*, Extensions::kFeatureTextureSlots> own{};
+				const auto count = static_cast<std::uint32_t>(contributors[c].registers.size());
+				a_owners[c] = contributors[c].textures(a_material, std::span(own).first(count));
+				const std::uint32_t first = (a_out.size + 7u) & ~7u;
+				const std::uint32_t end = first + count * static_cast<std::uint32_t>(sizeof(void*));
+				if (!a_owners[c] || end > kMaxMaterialBytes || a_count + count > kMaxTextureFields)
+					continue;
+				std::memset(a_out.bytes.data() + a_out.size, 0, first - a_out.size);
+				std::memcpy(a_out.bytes.data() + first, own.data(), end - first);
+				a_out.size = end;
+				a_out.ownTextures[c] = static_cast<std::uint16_t>(first);
+				for (std::uint32_t i = 0; i < count; ++i)
+					a_fields[a_count++] = static_cast<std::uint16_t>(first + i * sizeof(void*));
+			}
+		}
+	}
+
+	bool Capture(const RE::BSShaderMaterial& a_material, MaterialSnapshot& a_out, TextureOwners* a_owners)
 	{
 		Snapshot::CopyGroup::Touch("MaterialPort::Capture");
 		a_out.key = &a_material;
@@ -36,6 +65,7 @@ namespace SceneRenderer::MaterialPort
 		a_out.feature = a_out.port ? 0u : static_cast<std::uint32_t>(a_material.GetFeature());
 		a_out.size = a_out.materialClass ? Extensions::MaterialClassBytes(a_out.materialClass, a_material) : a_out.port ? port.materialBytes : VanillaClassSize(a_material);
 		a_out.textureCount = 0;
+		a_out.ownTextures = {};
 		if (!a_out.size || a_out.size > kMaxMaterialBytes)
 			return false;
 		std::memcpy(a_out.bytes.data(), static_cast<const void*>(&a_material), a_out.size);
@@ -48,8 +78,14 @@ namespace SceneRenderer::MaterialPort
 				fields[count++] = port.textureFields[i];
 		else
 			VanillaTextureFields(a_material, fields.data(), count);
+		// Held at least until their views are read below.
+		TextureOwners owners;
+		if (!a_out.materialClass && !a_out.port)
+			AppendOwnTextures(a_material, a_out, fields, count, owners);
 		for (std::uint32_t i = 0; i < count && i < kMaxTextureFields; ++i)
 			a_out.textures[a_out.textureCount++] = { fields[i], ViewOf(a_out.At<const void*>(fields[i])) };
+		if (a_owners)
+			*a_owners = std::move(owners);
 		return true;
 	}
 
@@ -127,7 +163,7 @@ namespace SceneRenderer::MaterialPort
 		held->reference = a_referenced;
 		held->sequence = a_sequence;
 		WriterPublish::NoteTexcoords(a_referenced);
-		Capture(*a_referenced, held->snapshot);  // uncovered, so the scene work keeps it native by its reason
+		Capture(*a_referenced, held->snapshot, &held->owners);  // uncovered, so the scene work keeps it native by its reason
 		for (std::uint32_t i = 0; i < held->snapshot.textureCount; ++i) {
 			auto& field = held->snapshot.textures[i];
 			// A texture with no renderer texture yet: its load gives the held capture its view (MaterialWrites::textureLoads).

@@ -1810,6 +1810,19 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 #	endif
 
 #	if defined(EMAT)
+#		if defined(LANDSCAPE) && defined(DCLF_BINDLESS)
+// Terrain Helper's height map flags: per material, so from the draw's material row (the permutation is the pipeline's). Set before
+// anything reads them, from the row's ref: MaterialRowHeader::featureFlags (DrawPipelines.h).
+static uint DCLFTerrainHelperFlags;
+static const uint kDCLFMaterialFeatureFlags = 984;
+void DCLFTerrainHelperStatics(DeviceRef a_materialRow)
+{
+	DCLFTerrainHelperFlags = DeviceLoad(uint, DeviceRefAdd(a_materialRow, kDCLFMaterialFeatureFlags), 4);
+}
+#			define TERRAIN_HELPER_FLAGS DCLFTerrainHelperFlags
+#		else
+#			define TERRAIN_HELPER_FLAGS Permutation::ExtraFeatureDescriptor
+#		endif
 #		include "ExtendedMaterials/ExtendedMaterials.hlsli"
 #	endif
 
@@ -2092,7 +2105,7 @@ float3 BlendMultilayerParallax(float4 surface, float2 uv, float3 normalColor, fl
 #		else
 #			define LANDSCAPE_PARALLAX_ENABLED                                 \
 				(SharedData::extendedMaterialSettings.EnableTerrainParallax || \
-					(SharedData::extendedMaterialSettings.EnableParallax && ((Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::THLandHasDisplacement) != 0)))
+					(SharedData::extendedMaterialSettings.EnableParallax && ((TERRAIN_HELPER_FLAGS & Permutation::ExtraFeatureFlags::THLandHasDisplacement) != 0)))
 #		endif
 #	endif
 
@@ -2343,6 +2356,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
 	PS_OUTPUT psout;
 
+#	if defined(EMAT) && defined(LANDSCAPE) && defined(DCLF_BINDLESS) && !defined(DCLF_PULLED)
+	DCLFTerrainHelperStatics(DCLFMaterialRowRef(DCLFMaterialRowAddress));  // the push data's is the layout's device address
+#	endif
+
 	float3 viewPosition = mul(FrameBuffer::CameraView, float4(input.WorldPosition.xyz, 1)).xyz;
 	float3 viewDirection = -normalize(input.WorldPosition.xyz);
 #	if defined(TRUE_PBR)
@@ -2447,7 +2464,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if !defined(LANDSCAPE) && (defined(TERRAIN_VARIATION_MESH) || defined(EMAT))
 	StochasticOffsets meshOffset = (StochasticOffsets)0;
 #		if defined(TERRAIN_VARIATION_MESH)
+#			if defined(DCLF_BINDLESS)
+	// Drawcall Limit Fix: per mesh, from the object record's bit 3 (the permutation is the pipeline's), with the menu's setting beside it.
+	const bool applyMeshTV = (DCLFObjects[DCLFObjectIndex].DCLFRecordFlags & 8u) != 0 && SharedData::terrainVariationSettings.enableMeshSupport != 0;
+#			else
 	const bool applyMeshTV = (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::TVMeshVariation) != 0;
+#			endif
 	[branch] if (applyMeshTV)
 	{
 		meshOffset = ComputeStochasticOffsetsMesh(uvOriginal, input.Position.xy);
@@ -5085,6 +5107,9 @@ void DCLFRowStatics(uint4 a_rows)
 	DCLFPerGeometryStatics();
 	DCLFPermutationStatics();
 #		if defined(DCLF_BINDLESS)
+#			if defined(EMAT) && defined(LANDSCAPE)
+	DCLFTerrainHelperStatics(DCLFMaterialRowAddress);
+#			endif
 	// A reflection face's draws are reflection draws, as on D3D11: the pipeline row is shared with the main view's.
 	if (DCLFViewBits.x & kDCLFViewReflection)
 		Permutation::ExtraShaderDescriptor |= Permutation::ExtraFlags::InReflection;

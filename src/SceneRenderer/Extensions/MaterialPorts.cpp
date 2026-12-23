@@ -186,6 +186,7 @@ namespace SceneRenderer::Api
 		out.filterModes.fill(kUnwrittenFilterMode);
 		out.textureWritten = 0;
 		out.featureTextures.fill(nullptr);
+		out.featureFlags = 0;
 		out.kind = a_kind;
 	}
 

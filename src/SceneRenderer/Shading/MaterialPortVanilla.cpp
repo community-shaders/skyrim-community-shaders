@@ -246,6 +246,7 @@ namespace SceneRenderer::MaterialPort
 			a_out.filterModes.fill(kUnwrittenFilterMode);
 			a_out.textureWritten = 0;
 			a_out.featureTextures = {};
+			a_out.featureFlags = 0;
 		}
 
 		/** @brief The +0x94 the draw has, after SetupTechnique's remap (1414db810). Idempotent, so an already remapped descriptor passes unchanged. */

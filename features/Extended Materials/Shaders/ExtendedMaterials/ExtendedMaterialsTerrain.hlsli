@@ -31,7 +31,7 @@ void InitializeTerrainMipLevels(float2 coords, out float mipLevels[6], out float
 	mipLevels[4] = GetMipLevel(coords, TexLandDisplacement4Sampler);
 	mipLevels[5] = GetMipLevel(coords, TexLandDisplacement5Sampler);
 #	else
-	const uint flags = Permutation::ExtraFeatureDescriptor;
+	const uint flags = TERRAIN_HELPER_FLAGS;
 	mipLevels[0] = (flags & Permutation::ExtraFeatureFlags::THLand0HasDisplacement) != 0 ? GetMipLevel(coords, TexLandTHDisp0Sampler) : GetMipLevelFromDims(coords, textureDims);
 	mipLevels[1] = GetTerrainLayerMipLevel(coords, (flags & Permutation::ExtraFeatureFlags::THLand1HasDisplacement) != 0, TexLandTHDisp1Sampler, TexLandColor2Sampler);
 	mipLevels[2] = GetTerrainLayerMipLevel(coords, (flags & Permutation::ExtraFeatureFlags::THLand2HasDisplacement) != 0, TexLandTHDisp2Sampler, TexLandColor3Sampler);
@@ -231,7 +231,7 @@ void ProcessTerrainHeightWeights(TerrainHeightBlend blend, float heights[6], out
 
 #	define EM_TERRAIN_LAYER_SCALAR(N, THFLAG, THSAMPLER, COLSAMPLER, WGT)                                                                \
 		if ((WGT) > 0.01 && (WGT) * params[N].HeightScale >= layerGateThreshold) {                                                        \
-			[branch] if ((Permutation::ExtraFeatureDescriptor & (THFLAG)) != 0)                                                           \
+			[branch] if ((TERRAIN_HELPER_FLAGS & (THFLAG)) != 0)                                                                          \
 			{                                                                                                                             \
 				heights[N] = ScaleDisplacement(TerrainParallaxTexSample(THSAMPLER, coords, mipLevels[N], sharedOffset, N).x, params[N]);  \
 			}                                                                                                                             \
@@ -463,7 +463,7 @@ inline bool TerrainHasAnyDisplacement()
 	return (PBRFlags & TERRAIN_DISPLACEMENT_MASK) != 0;
 #else
 	return SharedData::extendedMaterialSettings.EnableTerrainParallax ||
-	       (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::THLandHasDisplacement) != 0;
+	       (TERRAIN_HELPER_FLAGS & Permutation::ExtraFeatureFlags::THLandHasDisplacement) != 0;
 #endif
 }
 

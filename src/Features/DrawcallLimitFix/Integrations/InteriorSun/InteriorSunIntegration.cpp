@@ -24,9 +24,9 @@ namespace DCLF::Integrations::InteriorSun
 		// The mesh class fact, set at install before any capture.
 		Api::ReferenceFactId meshClass;
 
-		std::uint8_t CaptureRule(const RE::BSShaderProperty& a_property)
+		std::uint16_t CaptureRule(const RE::BSShaderProperty& a_property)
 		{
-			return static_cast<std::uint8_t>(InteriorSunWindows::RuleCode(a_property) << kPaneRuleShift);
+			return static_cast<std::uint16_t>(InteriorSunWindows::RuleCode(a_property) << kPaneRuleShift);
 		}
 
 		std::uint32_t MeshClass(const RE::TESObjectREFR& a_reference) { return InteriorSunWindows::MeshClassOf(a_reference); }

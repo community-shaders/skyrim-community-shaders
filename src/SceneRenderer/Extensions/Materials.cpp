@@ -179,6 +179,25 @@ namespace SceneRenderer::Api
 			std::memcpy(a_out, snapshot.bytes.data() + a_offset, a_bytes);
 	}
 
+	std::uint16_t MaterialContributorEvaluation::OwnOffset(std::uint32_t a_local) const
+	{
+		const std::uint16_t first = snapshot.ownTextures[contributor];
+		const bool named = first && a_local < Extensions::MaterialContributors().entries[contributor].registers.size();
+		return named ? static_cast<std::uint16_t>(first + a_local * sizeof(void*)) : std::uint16_t(0);
+	}
+
+	const void* MaterialContributorEvaluation::OwnTexture(std::uint32_t a_local) const
+	{
+		const std::uint16_t offset = OwnOffset(a_local);
+		return offset ? snapshot.At<const void*>(offset) : nullptr;
+	}
+
+	ID3D11ShaderResourceView* MaterialContributorEvaluation::OwnView(std::uint32_t a_local) const
+	{
+		const std::uint16_t offset = OwnOffset(a_local);
+		return offset ? snapshot.View(offset) : nullptr;
+	}
+
 	void MaterialContributorEvaluation::ResetRecord()
 	{
 		out->vs.Reset();
@@ -188,6 +207,7 @@ namespace SceneRenderer::Api
 		out->filterModes.fill(kUnwrittenFilterMode);
 		out->textureWritten = 0;
 		out->featureTextures = {};
+		out->featureFlags = 0;
 	}
 
 	float* MaterialContributorEvaluation::VSFloats() { return out->vs.floats.data(); }
@@ -215,4 +235,6 @@ namespace SceneRenderer::Api
 		if (a_local < entry.registers.size())
 			out->featureTextures[entry.firstSlot + a_local] = a_view;
 	}
+
+	void MaterialContributorEvaluation::SetFeatureFlags(std::uint32_t a_flags) { out->featureFlags |= a_flags; }
 }

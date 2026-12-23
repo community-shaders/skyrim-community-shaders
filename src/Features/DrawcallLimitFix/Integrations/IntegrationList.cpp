@@ -18,7 +18,9 @@
 #include "Features/DrawcallLimitFix/Integrations/Skylighting/Skylighting.h"
 #include "Features/DrawcallLimitFix/Integrations/SubsurfaceScattering/SubsurfaceScattering.h"
 #include "Features/DrawcallLimitFix/Integrations/TerrainBlending/TerrainBlending.h"
+#include "Features/DrawcallLimitFix/Integrations/TerrainHelper/TerrainHelper.h"
 #include "Features/DrawcallLimitFix/Integrations/TerrainShadows/TerrainShadows.h"
+#include "Features/DrawcallLimitFix/Integrations/TerrainVariation/TerrainVariation.h"
 #include "Features/DrawcallLimitFix/Integrations/TruePBR/TruePBRIntegration.h"
 #include "Features/DrawcallLimitFix/Integrations/ViewAtmosphere/ViewAtmosphere.h"
 #include "Features/DrawcallLimitFix/Integrations/VolumetricShadows/VolumetricShadows.h"
@@ -56,6 +58,8 @@ namespace DCLF::Integrations
 			ScreenSpaceShadows::Integration(),
 			ImprovedCamera::Integration(),
 			InteriorSun::Integration(),
+			TerrainVariation::Integration(),
+			TerrainHelper::Integration(),
 		};
 		return kIntegrations;
 	}

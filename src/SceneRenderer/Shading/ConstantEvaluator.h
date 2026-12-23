@@ -62,6 +62,8 @@ namespace SceneRenderer
 		std::uint32_t textureWritten = 0;
 		// The contributors' registers by slot. Null where the feature binds nothing, so the draw takes the frame's.
 		std::array<ID3D11ShaderResourceView*, Extensions::kFeatureTextureSlots> featureTextures{};
+		// The contributors' own bits, which the shaders read from the material row (MaterialRowHeader::featureFlags).
+		std::uint32_t featureFlags = 0;
 		// Which shader's SetupMaterial made it, which sets the variable space of vs and ps.
 		std::uint8_t kind = kMaterialKindLighting;
 
@@ -71,7 +73,7 @@ namespace SceneRenderer
 			return vs.SameBits(a_other.vs) && ps.SameBits(a_other.ps) &&
 			       textures == a_other.textures && addressModes == a_other.addressModes &&
 			       filterModes == a_other.filterModes && textureWritten == a_other.textureWritten && featureTextures == a_other.featureTextures &&
-			       kind == a_other.kind;
+			       featureFlags == a_other.featureFlags && kind == a_other.kind;
 		}
 	};
 

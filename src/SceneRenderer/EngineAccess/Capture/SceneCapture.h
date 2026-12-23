@@ -239,7 +239,7 @@ namespace SceneRenderer::SceneCapture
 		const void* material = nullptr;
 		float materialAlpha = 1.0f;
 		std::uint32_t feature = 0;
-		std::uint8_t contributorBits = 0;
+		std::uint16_t contributorBits = 0;
 		const void* diffuseView = nullptr;
 		// Held because a texture swap may free the view before the scene work binds it. Not compared.
 		winrt::com_ptr<ID3D11ShaderResourceView> diffuseHeld;
