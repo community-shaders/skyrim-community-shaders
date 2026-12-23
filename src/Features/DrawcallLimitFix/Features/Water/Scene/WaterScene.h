@@ -13,7 +13,6 @@
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
-#include <bit>
 #include <cstdint>
 
 namespace SceneRenderer
@@ -41,31 +40,12 @@ namespace DCLF::Features::Water::WaterScene
 	 */
 	inline constexpr std::uint32_t kWaterRecordWord = 4;
 
-	// The stencil reference, readable from a water key. The key's spare bits 21-23 hold the index of the property's water-type bit
-	// (BSWaterShaderProperty +0x8C, one of 2..0x80): the mask writes and tests 1 << index. Every plain surface uses reference 1.
-	// Bits 24-27 read as terrain and forward bits on every key, so they stay clear.
-	inline constexpr std::uint32_t kStencilIndexShift = 21;
-	inline constexpr std::uint32_t kStencilIndexMask = 7u << kStencilIndexShift;
+	/** @brief Every plain surface's stencil reference. */
 	inline constexpr std::uint8_t kSurfaceStencilRef = 1;
 
-	/** @brief The index of a water-type bit, 1 to 7, or 0 when a_bit is not a single bit from 2 to 0x80. */
-	constexpr std::uint32_t StencilIndexOf(std::uint32_t a_bit)
-	{
-		return (a_bit >= 2 && a_bit <= 0x80 && std::has_single_bit(a_bit)) ? static_cast<std::uint32_t>(std::countr_zero(a_bit)) : 0u;
-	}
-	/** @brief A water key's stencil index (its raster flags' bits 21-23). */
-	constexpr std::uint32_t StencilIndexOfKey(std::uint32_t a_rasterFlags) { return (a_rasterFlags & kStencilIndexMask) >> kStencilIndexShift; }
-	/** @brief The mask's stencil reference for a water key, the water-type bit itself. 0 for a key with no index. */
-	constexpr std::uint8_t MaskStencilRefOfKey(std::uint32_t a_rasterFlags)
-	{
-		const std::uint32_t index = StencilIndexOfKey(a_rasterFlags);
-		return index ? static_cast<std::uint8_t>(1u << index) : std::uint8_t{ 0 };
-	}
-
-	// A water property record's capture (WaterScenePort.cpp). PropertyRecord::feature holds the water flags and the stencil index,
+	// A water property record's capture (WaterScenePort.cpp). PropertyRecord::feature holds the water flags,
 	// PropertyRecord::projected holds the plane and the cell and flow offsets.
 	inline constexpr std::uint32_t kFeatureFlagsMask = 0x00FFFFFFu;  // BSWaterShaderProperty +0x88, kUnderwater (bit 5) cleared
-	inline constexpr std::uint32_t kFeatureStencilShift = 24;         // 3 bits: StencilIndexOf(+0x8C)
 	inline constexpr std::uint32_t kFeatureCaptured = 1u << 31;       // set by every water capture
 	// The material reads the global reflection cube at t3: it has no static cube, or its +0x17D byte picks the global one (SetupMaterial).
 	inline constexpr std::uint32_t kFeatureGlobalCube = 1u << 27;
@@ -94,9 +74,9 @@ namespace DCLF::Features::Water::WaterScene
 		std::int32_t cellX = 0, cellY = 0, flowX = 0, flowY = 0;  // as the property holds them
 		std::array<float, 4> plane{};
 		std::uint32_t waterFlags = 0;          // +0x88 without kUnderwater
-		std::uint32_t stencilBit = 0;          // +0x8C
-		std::uint32_t surfaceDescriptor = 0;   // the surface pass's raw descriptor, without the Interior bit
+		std::uint32_t surfaceDescriptor = 0;   // the surface pass's raw descriptor as classified (Port::kNeutralPassFrame)
 		std::uint32_t generation = 0;          // the row's listing, also its tag in the record
+		std::uint32_t padding = 0;
 	};
 	static_assert(sizeof(WaterObjectRow) == 48);
 
@@ -129,7 +109,7 @@ namespace DCLF::Features::Water::WaterScene
 		UnifiedWaterFlow,    // Unified Water's flowmap width, height and offsets
 		DisplacementOffset,  // the displacement mesh's CellTexCoordOffset
 		WaterLighting,       // the water lighting the colours are multiplied by
-		Flags,               // as uints: camera under water, interior, kRAW_WATER target, Linear Lighting
+		Flags,               // 1 or 0: camera under water, interior, kRAW_WATER target, Linear Lighting
 		ViewProj0,           // the view-projection SetupGeometry uses (jittered or not), four rows
 		ViewProj1,
 		ViewProj2,
@@ -182,7 +162,6 @@ namespace DCLF::Features::Water::WaterScene
 		{
 			None,             // plain water, which DCLF claims
 			Wading,           // wading or hint 13, which the scene path does not draw
-			Stencil,          // no single water-type bit at +0x8C
 			NoLightLimitFix,  // light passes without Light Limit Fix
 			Skinned,
 			NotCaptured,      // the property record has no water capture
@@ -191,7 +170,6 @@ namespace DCLF::Features::Water::WaterScene
 		std::uint32_t attributes = 0;
 		Refusal refusal = Refusal::None;
 		std::uint32_t waterFlags = 0;
-		std::uint32_t stencilBit = 0;
 		std::uint32_t surfaceDescriptor = 0;
 		std::uint32_t stencilPass = 0;
 		std::uint8_t surfaceHint = 0;

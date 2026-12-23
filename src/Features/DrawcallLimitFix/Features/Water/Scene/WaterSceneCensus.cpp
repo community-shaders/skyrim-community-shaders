@@ -29,7 +29,7 @@ namespace DCLF::Features::Water::WaterScene
 		// Procedural: under the water system's root. CellOrStatic: under a cell's category nodes.
 		using Placement = Shapes::Placement;
 		constexpr std::array<const char*, static_cast<std::size_t>(Placement::Count)> kPlacementNames{ "tile", "LOD", "procedural", "cell or static" };
-		constexpr std::array<const char*, static_cast<std::size_t>(Classification::Refusal::Count)> kRefusalNames{ "plain", "wading", "stencil bit",
+		constexpr std::array<const char*, static_cast<std::size_t>(Classification::Refusal::Count)> kRefusalNames{ "plain", "wading",
 			"no Light Limit Fix", "skinned", "not captured" };
 
 		// Classifications queued past this are dropped and counted. A full evaluation of a large scene stays well below it.
@@ -88,10 +88,10 @@ namespace DCLF::Features::Water::WaterScene
 			const auto* parent = node ? a_mirror.Node(node->parent) : nullptr;
 			const auto& c = a_entry.classification;
 			logger::info(
-				"[DCLF] water scene: '{}' under '{}' (reference '{}', geometry {}): {}, flags {:#x}, stencil bit {:#x}, surface {:#x} hint {}, "
+				"[DCLF] water scene: '{}' under '{}' (reference '{}', geometry {}): {}, flags {:#x}, surface {:#x} hint {}, "
 				"stencil pass {:#x}, {}",
 				node && node->name ? node->name : "", parent && parent->name ? parent->name : "", a_reference ? a_reference : "", static_cast<const void*>(a_geometry),
-				kPlacementNames[static_cast<std::size_t>(a_entry.placement)], c.waterFlags, c.stencilBit, c.surfaceDescriptor, c.surfaceHint, c.stencilPass,
+				kPlacementNames[static_cast<std::size_t>(a_entry.placement)], c.waterFlags, c.surfaceDescriptor, c.surfaceHint, c.stencilPass,
 				kRefusalNames[static_cast<std::size_t>(c.refusal)]);
 		}
 

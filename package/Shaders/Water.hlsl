@@ -266,15 +266,15 @@ struct DCLFWaterMaterial
 	float4 ScrollRate[2];
 };
 
-// The water object row (WaterScene::WaterObjectRow): the property's cell and flow offsets, its plane, its flags and stencil bit.
+// The water object row (WaterScene::WaterObjectRow): the property's cell and flow offsets, its plane and its flags.
 struct DCLFWaterObject
 {
 	int4 Offsets;  // cellX, cellY, flowX, flowY, as the property holds them
 	float4 Plane;  // world space, normal and constant
 	uint WaterFlags;
-	uint StencilBit;
 	uint SurfaceDescriptor;
 	uint Generation;
+	uint Padding;
 };
 
 // The frame bindings' registers (WaterScene.h: kMaterialPoolRegister, kFrameRowRegister; WaterDraw.h: kObjectRowsRegister).
@@ -291,6 +291,7 @@ static const uint kDCLFWaterFrameSunColor = 5;
 static const uint kDCLFWaterFrameFlowmap = 9;
 static const uint kDCLFWaterFrameUnifiedWaterFlow = 10;
 static const uint kDCLFWaterFrameDisplacementOffset = 11;
+static const uint kDCLFWaterFrameFlags = 13;         // y 1 in an interior, else 0
 static const uint kDCLFWaterFrameEye = 8;            // w the reflection timer at the render's game time
 static const uint kDCLFWaterFramePresentation = 18;  // x the game seconds from the material rows' capture to the render's game time
 // The water flags and descriptor bits ObjectUV and CellTexCoordOffset depend on (Port::EvaluateObject).
@@ -373,12 +374,17 @@ void DCLFWaterObjectValues(uint a_object, uint a_descriptor, out float3 a_object
 
 #		if defined(DCLF_PULLED)
 // The permutation block (b4) as the draw's pipeline row holds it (Permutation.hlsli, DCLF_PULLED_ROWS; Effect.hlsl's).
-// WaterFlowmapAtlas is a frame value, not a pipeline's: it is set exactly when the frame row's flowmap w says Unified Water rewrites
+// Interior is a frame value, not a pipeline's: the engine sets it for the surface technique alone, in every interior.
+// WaterFlowmapAtlas is one too: it is set exactly when the frame row's flowmap w says Unified Water rewrites
 // ObjectUV and CellTexCoordOffset (DCLFWaterObjectValues), as Unified Water's SetupGeometry hook sets it per engine draw.
 void DCLFWaterPermutation()
 {
 	Permutation::VertexShaderDescriptor = DCLFPermutationVertexDescriptor();
 	Permutation::PixelShaderDescriptor = DCLFPermutationPixelDescriptor();
+#			if defined(SPECULAR)
+	if (DCLFWaterFrameRow(kDCLFWaterFrameFlags).y != 0)
+		Permutation::PixelShaderDescriptor |= Permutation::WaterFlags::Interior;
+#			endif
 	const uint atlas = DCLFWaterFrameRow(kDCLFWaterFrameFlowmap).w != 0 ? Permutation::ExtraFlags::WaterFlowmapAtlas : 0;
 	Permutation::ExtraShaderDescriptor = (DCLFRowUint(DCLFPipelineRowAddress, kDCLFPermutationBlock + 8) & ~Permutation::ExtraFlags::WaterFlowmapAtlas) | atlas;
 	Permutation::ExtraFeatureDescriptor = DCLFRowUint(DCLFPipelineRowAddress, kDCLFPermutationBlock + 12);

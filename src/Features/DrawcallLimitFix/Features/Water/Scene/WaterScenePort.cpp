@@ -1,11 +1,12 @@
 // The water material port: BSWaterShaderProperty with BSWaterShaderMaterial, modelled on Features/Effects' port.
 // capture, derive, evaluate and shading call the functions in Features/Water/Port and never compute a value themselves.
 //
-// - capture: the water flags and the stencil index into the record's feature word, the plane and the cell and flow offsets
-//   into its values. kUnderwater is left out, since GetRenderPasses writes it from the camera every frame.
+// - capture: the water flags into the record's feature word, the plane and the cell and flow offsets into its values. Two fields are
+//   the frame's and left out: kUnderwater, which GetRenderPasses writes from the camera, and the water-type stencil bit (+0x8C),
+//   which TESWaterSystem::Update clears and hands out again in every update.
 // - derive: Port::DeriveRenderPasses with a frame-free input, so a classification never depends on the camera. The key's
-//   descriptors are the surface pass's: raw, and as CS's ModifyShaderLookup leaves them. The stencil index rides in the key's
-//   spare bits (WaterScene.h). Plain water is claimed, the rest is WaterVariant.
+//   descriptors are the surface pass's: raw, and as CS's ModifyShaderLookup leaves them. What the frame changes of them is in
+//   Port/WaterPasses.h (FrameDescriptors). Plain water is claimed, the rest is WaterVariant.
 // - evaluate: Port::EvaluateMaterial with a neutral frame, and SetupMaterial's textures. The frame's values are in the water
 //   material pool (WaterSceneRows.cpp), which the shader reads instead.
 // - shading: water writes no per-object shading. The pool row comes from the WaterMaterial shading field.
@@ -17,7 +18,6 @@
 #include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
 #include "SceneRenderer/Extensions/ClassifyInputs.h"
 #include "SceneRenderer/Extensions/MaterialPorts.h"
-#include "SceneRenderer/Gpu/Pipelines/ProgramFamilySlots.h"
 #include "SceneRenderer/Shading/ConstantEvaluator.h"
 #include "SceneRenderer/Shading/LightingConstants.h"
 #include "SceneRenderer/Shading/LightingDescriptors.h"
@@ -36,10 +36,6 @@ namespace DCLF::Features::Water::WaterScene
 {
 	namespace
 	{
-		static_assert(ProgramFamilySlotOf(Api::ProgramFamily::Water).spareShift == kStencilIndexShift,
-			"the water family's spare bits are not where the stencil index is read");
-		static_assert((kStencilIndexMask >> kStencilIndexShift) == kProgramFamilySpareBits, "the stencil index is not the family's spare bits");
-
 		constexpr std::uint32_t kVsVariables = static_cast<std::uint32_t>(Port::VsVariable::Count);
 		constexpr std::uint32_t kPsVariables = static_cast<std::uint32_t>(Port::PsVariable::Count);
 
@@ -116,12 +112,11 @@ namespace DCLF::Features::Water::WaterScene
 
 		Api::ClassifyInputId lightLimitFix;  // install
 
-		/** @brief The frame the derive and evaluate read: nothing of the camera, no fog, unit water lighting. */
+		/** @brief The frame the evaluate reads: nothing of the camera, no fog, unit water lighting. */
 		const Port::FrameInputs& NeutralFrame()
 		{
 			static const Port::FrameInputs frame = [] {
 				Port::FrameInputs f;
-				f.waterEnabled = true;
 				f.invFrameBufferRange = 1.0f;
 				f.waterLighting = { 1.0f, 1.0f, 1.0f, 1.0f };
 				f.renderWidth = 1;
@@ -135,9 +130,7 @@ namespace DCLF::Features::Water::WaterScene
 		{
 			const auto& water = static_cast<const RE::BSWaterShaderProperty&>(a_capture.property);
 			const std::uint32_t flags = water.waterFlags.underlying() & ~kWaterFlagUnderwater;
-			// No water-type bit (0, every Unified Water tile) is index 0. Any other value that is not one bit from 2 to 0x80 is not captured.
-			const bool stencilValid = water.unk8C == 0 || StencilIndexOf(water.unk8C) != 0;
-			a_capture.feature = (stencilValid ? kFeatureCaptured : 0u) | (flags & kFeatureFlagsMask) | (StencilIndexOf(water.unk8C) << kFeatureStencilShift);
+			a_capture.feature = kFeatureCaptured | (flags & kFeatureFlagsMask);
 			// As EvaluateWater binds t3: the material's static cube, or else the global one, which the draw reads as a frame texture.
 			if (const auto* material = reinterpret_cast<const std::byte*>(water.material);
 				!material || *reinterpret_cast<const std::uint8_t*>(material + kGlobalCubeByte) || !*reinterpret_cast<void* const*>(material + kStaticReflection))
@@ -163,18 +156,14 @@ namespace DCLF::Features::Water::WaterScene
 				c.refusal = NotCaptured;
 				return c;
 			}
-			const std::uint32_t index = (a_property.feature >> kFeatureStencilShift) & 7u;
-			Port::ObjectInputs object;
-			object.waterFlags = a_property.feature & kFeatureFlagsMask;
-			object.stencilBit = index ? 1u << index : 0u;
-			object.vertexDescLow = a_leaf.geometry ? static_cast<std::uint32_t>(a_leaf.geometry->shapeVertexDesc) : 0u;
-			a_passes = Port::DeriveRenderPasses(object, 0, 0, NeutralFrame());
-			c.waterFlags = object.waterFlags;
-			c.stencilBit = object.stencilBit;
+			const Port::PassShape shape{ .waterFlags = a_property.feature & kFeatureFlagsMask,
+				.vertexDescLow = a_leaf.geometry ? static_cast<std::uint32_t>(a_leaf.geometry->shapeVertexDesc) : 0u };
+			a_passes = Port::DeriveRenderPasses(shape, 0, 0, Port::kNeutralPassFrame);
+			c.waterFlags = shape.waterFlags;
 			c.surfaceDescriptor = a_passes.surfaceDescriptor;
 			c.stencilPass = a_passes.stencil.passEnum;
 			c.surfaceHint = a_passes.surface.accumulationHint;
-			const std::uint32_t flags = object.waterFlags;
+			const std::uint32_t flags = shape.waterFlags;
 			c.attributes = ((flags & 0x2) ? Classification::kLodBit : 0u) | ((flags & 0x1) ? Classification::kWading : 0u) |
 			               (c.surfaceHint == 13 ? Classification::kHint13 : 0u) |
 			               ((c.stencilPass == 0x5C00006Eu || c.stencilPass == 0x5C000070u) ? Classification::kVertexColors : 0u) |
@@ -208,7 +197,6 @@ namespace DCLF::Features::Water::WaterScene
 			out.rawPixel = passes.surfaceDescriptor;
 			out.vertex = passes.lookupDescriptor;
 			out.pixel = passes.lookupDescriptor;
-			out.familyKeyBits = static_cast<std::uint8_t>(StencilIndexOf(c.stencilBit));
 			a_derivation.reason = Ineligible::None;
 		}
 
@@ -263,7 +251,8 @@ namespace DCLF::Features::Water::WaterScene
 				a_port.SetSamplerModes(10, 0, kBilinear);
 				a_port.SetSamplerModes(11, 0, kBilinear);
 			}
-			if (pass & Port::Flag::kRefractions)
+			// Every technique but LOD refracts under water, whatever its own Refractions bit.
+			if ((pass & Port::Flag::kRefractions) || Port::TechniqueOf(pass) != Port::kTechniqueLod)
 				a_port.SetSamplerModes(1, 0, kBilinear);
 			if (pass & Port::Flag::kWading)
 				a_port.SetSamplerModes(2, kWrap, kBilinear);

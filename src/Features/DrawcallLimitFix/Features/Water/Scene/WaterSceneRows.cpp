@@ -118,7 +118,6 @@ namespace DCLF::Features::Water::WaterScene
 			row.plane = { values[kValuePlane + 0], values[kValuePlane + 1], values[kValuePlane + 2], values[kValuePlane + 3] };
 			const auto classification = ClassifyLeaf(a_property, a_leaf);
 			row.waterFlags = classification.waterFlags | ((a_property.feature & kFeatureGlobalCube) ? kRowGlobalCube : 0u);
-			row.stencilBit = classification.stencilBit;
 			row.surfaceDescriptor = classification.surfaceDescriptor;
 			return row;
 		}
@@ -560,9 +559,9 @@ namespace DCLF::Features::Water::WaterScene
 			return out;
 		}
 
-		std::array<float, 4> Bits(std::uint32_t a_x, std::uint32_t a_y, std::uint32_t a_z, std::uint32_t a_w)
+		std::array<float, 4> Switches(bool a_x, bool a_y, bool a_z, bool a_w)
 		{
-			return { std::bit_cast<float>(a_x), std::bit_cast<float>(a_y), std::bit_cast<float>(a_z), std::bit_cast<float>(a_w) };
+			return { a_x ? 1.0f : 0.0f, a_y ? 1.0f : 0.0f, a_z ? 1.0f : 0.0f, a_w ? 1.0f : 0.0f };
 		}
 
 		/** @brief The frame row. a_toPresent is the game seconds from the material rows' ticket to the render's presentation time. */
@@ -587,7 +586,7 @@ namespace DCLF::Features::Water::WaterScene
 			at(UnifiedWaterFlow) = { static_cast<float>(uw.width), static_cast<float>(uw.height), static_cast<float>(uw.offsetX), static_cast<float>(uw.offsetY) };
 			at(DisplacementOffset) = a_frame.displacementOffset;
 			at(WaterLighting) = a_frame.waterLighting;
-			at(Flags) = Bits(a_frame.cameraUnderwater, a_frame.interior, a_frame.rawWater, a_frame.linearLighting);
+			at(Flags) = Switches(a_frame.cameraUnderwater, a_frame.interior, a_frame.rawWater, a_frame.linearLighting);
 			for (std::size_t r = 0; r < 4; ++r)
 				for (std::size_t c = 0; c < 4; ++c)
 					out.rows[static_cast<std::size_t>(ViewProj0) + r][c] = a_frame.viewProj[r * 4 + c];

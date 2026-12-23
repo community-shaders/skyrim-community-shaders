@@ -40,11 +40,10 @@ namespace DCLF::Features::Water::Indirect
 			return key;
 		}
 
-		bool DrawsMask(const Api::DeferredKey& a_key, std::uint8_t& a_stencilRef)
+		/** @brief Every water key draws its mask, with the stencil off (MaskState) and so the engine's reference for that, 0xFF. */
+		bool DrawsMask(const Api::DeferredKey&, std::uint8_t& a_stencilRef)
 		{
-			// Every water key draws its mask. Without a water-type bit the stencil is off (MaskState) and the engine's reference is 0xFF.
-			const std::uint8_t bit = WaterScene::MaskStencilRefOfKey(a_key.rasterFlags);
-			a_stencilRef = bit ? bit : std::uint8_t{ 0xFF };
+			a_stencilRef = 0xFF;
 			return true;
 		}
 
@@ -55,22 +54,19 @@ namespace DCLF::Features::Water::Indirect
 			return true;
 		}
 
-		bool MaskState(const Api::DeferredKey& a_key, Api::DeferredRangeState& a_state)
+		/**
+		 * @brief The mask writes only the normals mask and the motion vectors, with the stencil off (mode 0), as the engine draws water
+		 * without a water-type bit. The bits are the frame's, and WaterNative.cpp's stamps write them.
+		 */
+		bool MaskState(const Api::DeferredKey&, Api::DeferredRangeState& a_state)
 		{
-			// SetupGeometry's Stencil technique: bit 1 << index takes mode 2 + index with the bit as reference. Water with no water-type
-			// bit (every Unified Water tile) takes mode 0, the stencil off, and writes only the normals mask and the motion vectors.
-			const std::uint32_t index = WaterScene::StencilIndexOfKey(a_key.rasterFlags);
-			a_state = { .writeMode = kMaskWriteMode,
-				.depthMode = kMaskDepthMode,
-				.stencilMode = index ? static_cast<std::uint8_t>(kMaskStencilModeBase + index) : std::uint8_t{ 0 },
-				.stencilWriteMask = index ? static_cast<std::uint8_t>(1u << index) : std::uint8_t{ 0 },
-				.twoSided = true };
+			a_state = { .writeMode = kMaskWriteMode, .depthMode = kMaskDepthMode, .stencilMode = 0, .stencilWriteMask = 0, .twoSided = true };
 			return true;
 		}
 
 		/**
 		 * @brief The surface's state for the plain techniques: 0, LOD and simple, without Wading. It tests bit 0 (mode 30, ref 1)
-		 * whatever the water-type bit.
+		 * whatever the water-type bit, and the same under water.
 		 */
 		bool SurfaceState(const Api::DeferredKey& a_key, Api::DeferredRangeState& a_state)
 		{
@@ -81,6 +77,22 @@ namespace DCLF::Features::Water::Indirect
 				return false;
 			a_state = { .writeMode = kSurfaceWriteMode, .depthMode = kSurfaceDepthMode, .stencilMode = kSurfaceStencilMode, .twoSided = true };
 			return true;
+		}
+
+		/** @brief The surface's program while the camera is under water: technique 8 of the same shape. The engine's state does not change. */
+		Api::DeferredKey UnderwaterProgramKey(const Api::DeferredKey& a_key)
+		{
+			auto key = a_key;
+			key.vertexDescriptor = Port::UnderwaterDescriptor(a_key.vertexDescriptor);
+			key.pixelDescriptor = Port::UnderwaterDescriptor(a_key.pixelDescriptor);
+			return key;
+		}
+
+		/** @brief Whether this frame's camera is under water, as the adopted snapshot took it, which WaterNative's draws read too. Render thread. */
+		bool CameraUnderwater()
+		{
+			const auto* block = Snapshot::CurrentBlock<Port::GameBlock>();
+			return block && block->inputs.cameraUnderwater;
 		}
 
 		/**
@@ -224,6 +236,8 @@ namespace DCLF::Features::Water::Indirect
 			.target = &SurfaceTarget,
 			.variants = 2,
 			.variant = &SurfaceVariant,
+			.alternateKey = &UnderwaterProgramKey,
+			.alternate = &CameraUnderwater,
 			.state = &SurfaceState,
 			.hostReady = &SurfaceHostReady });
 		// The engine's targets are graph textures written by CS passes, published under their declared names. Their D3D11 views hold

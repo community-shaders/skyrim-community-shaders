@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
 project(DclfCpuTests LANGUAGES CXX)
 enable_testing()
+# What a water draw comes to in each frame, against GetRenderPasses.
+add_executable(DclfWaterPassesTests WaterPassesTests.cpp)
+target_compile_features(DclfWaterPassesTests PRIVATE cxx_std_20)
+target_include_directories(DclfWaterPassesTests PRIVATE ../../src)
+add_test(NAME DclfWaterPassesTests COMMAND DclfWaterPassesTests)
 add_executable(DclfPortalProgramModelTests PortalProgramModelTests.cpp)
 target_compile_features(DclfPortalProgramModelTests PRIVATE cxx_std_20)
 target_include_directories(DclfPortalProgramModelTests PRIVATE ../../src)

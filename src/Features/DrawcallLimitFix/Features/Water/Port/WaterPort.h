@@ -2,13 +2,14 @@
 
 // The water port: every BSWaterShader constant computed from engine objects without the engine's setup.
 // BSWaterShader SetupTechnique, SetupMaterial and SetupGeometry (SE 100601-100605, AE 107362-107365) and
-// BSWaterShaderProperty::GetRenderPasses (SE 100238, AE 106945) as pure functions, with the rewrites CS's own hooks apply.
+// BSWaterShaderProperty::GetRenderPasses (WaterPasses.h) as pure functions, with the rewrites CS's own hooks apply.
 // The outputs are split by scope: a material row,
 // an object row, a frame row, and the object-by-frame geometry rows. Assemble puts them in the latch's layout (Water.h DrawConstants).
 // DCLF's water rows and the batch hooks' computed draws (WaterNative.cpp) both come from them.
 // The captures read the engine on the render thread. Everything else is pure.
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Features/Water/Port/WaterPasses.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
 #include "Snapshot/FrameSnapshot.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
@@ -124,34 +125,8 @@ namespace DCLF::Features::Water::Port
 		std::uint8_t written = 0;
 	};
 
-	// The pass descriptor bits (ShaderCache::WaterShaderFlags) and techniques.
-	namespace Flag
-	{
-		inline constexpr std::uint32_t kVc = 1u << 0;
-		inline constexpr std::uint32_t kNormalTexCoord = 1u << 1;
-		inline constexpr std::uint32_t kReflections = 1u << 2;
-		inline constexpr std::uint32_t kRefractions = 1u << 3;
-		inline constexpr std::uint32_t kDepth = 1u << 4;
-		inline constexpr std::uint32_t kInterior = 1u << 5;
-		inline constexpr std::uint32_t kWading = 1u << 6;
-		inline constexpr std::uint32_t kVertexAlphaDepth = 1u << 7;
-		inline constexpr std::uint32_t kCubemap = 1u << 8;
-		inline constexpr std::uint32_t kFlowmap = 1u << 9;
-		inline constexpr std::uint32_t kBlendNormals = 1u << 10;
-	}
-	inline constexpr std::uint32_t kTechniqueUnderwater = 8;
-	inline constexpr std::uint32_t kTechniqueLod = 9;
-	inline constexpr std::uint32_t kTechniqueStencil = 10;
-	inline constexpr std::uint32_t kTechniqueSimple = 11;
-	inline constexpr std::uint32_t kSurfacePassBase = 0x5C000071;
-
 	/** @brief SetupTechnique's switch: the raw descriptor of a pass id. */
 	std::uint32_t RawDescriptor(std::uint32_t a_passEnum);
-	/** @brief The technique of a raw descriptor: 0 surface, 1-7 lights, 8 underwater, 9 LOD, 10 stencil, 11 simple. */
-	constexpr std::uint32_t TechniqueOf(std::uint32_t a_descriptor) { return (a_descriptor >> 11) & 0xF; }
-	/** @brief How many lights a light technique carries: the technique when below 8, else 0. */
-	constexpr std::uint32_t LightCountOf(std::uint32_t a_descriptor) { return TechniqueOf(a_descriptor) < 8 ? TechniqueOf(a_descriptor) : 0; }
-
 	/** @brief The per-frame engine state the setup functions read. Captured once a frame on the render thread. */
 	struct FrameInputs
 	{
@@ -321,31 +296,7 @@ namespace DCLF::Features::Water::Port
 	Constants Assemble(const TechniqueRows& a_technique, const MaterialRow& a_material, const ObjectRow& a_object, const GeometryRows& a_geometry,
 		const PassLights& a_lights, const ConstantTables& a_tables);
 
-	/** @brief One pass GetRenderPasses makes. */
-	struct PassSpec
-	{
-		std::uint32_t passEnum = 0;
-		std::uint8_t accumulationHint = 0;
-		bool present = false;
-	};
-
-	/** @brief GetRenderPasses for the main path: the pass list and each pass's raw descriptor, and CS's lookup descriptors. */
-	struct RenderPasses
-	{
-		bool none = false;                    // the water system is off or the render mode takes no water passes
-		bool localMap = false;                // the local map's path, not ported here
-		std::uint32_t waterFlags = 0;         // the property's flags after kUnderwater follows the camera (GetRenderPasses writes bit 5)
-		PassSpec surface;                     // technique 0, 8 (underwater) or 9 (LOD)
-		PassSpec stencil;                     // the mask's: 0x5C00006D/6E, or 6F/70 when the surface has hint 13
-		PassSpec lights;                      // technique = light count (1-7), only when lit and not underwater
-		std::uint32_t surfaceDescriptor = 0;  // the surface pass's raw descriptor
-		std::uint32_t lookupDescriptor = 0;   // CS's lookup of it (State::ModifyShaderLookup drops Reflections, Cubemap and Interior)
-	};
-
-	/**
-	 * @brief GetRenderPasses (SE 100238, AE 106945) as a pure function. a_lightCount is what the property's light data returns
-	 * for the pass's lights (the engine's FUN_141310e10), including the first entry: a light pass exists when it is above 1.
-	 */
+	/** @brief DeriveRenderPasses (WaterPasses.h) of a shape in a frame. */
 	RenderPasses DeriveRenderPasses(const ObjectInputs& a_object, std::uint32_t a_renderMode, std::uint32_t a_lightCount, const FrameInputs& a_frame);
 
 	/** @brief The hooks that change what a water draw binds rather than its constants. */
