@@ -159,7 +159,7 @@ namespace ExponentialHeightFog
 }
 #	include "ExponentialHeightFog/VolumetricFogLighting.hlsli"
 
-float4 AnalyticalFogSource(float3 position, float3 materialPosition, float visibility)
+float4 AnalyticalFogSource(float3 position, float3 direction, float3 materialPosition, float visibility)
 {
 	const SharedData::ExponentialHeightFogSettings fog = SharedData::exponentialHeightFogSettings;
 	if (length(materialPosition) < fog.startDistance)
@@ -171,7 +171,6 @@ float4 AnalyticalFogSource(float3 position, float3 materialPosition, float visib
 	if (extinction <= 0.0)
 		return 0.0;
 	float3 color = fog.fogInscatteringColor.rgb * fog.fogInscatteringColor.a;
-	const float3 direction = normalize(position);
 	const float3 cubeDirection = normalize(lerp(position, float3(0, 0, 1), saturate((fog.cubemapMipLevel + 1.0) / 9.0)));
 	float3 environment = 0.0;
 	if (!SharedData::InInterior && fog.useSkyIBL && VolumetricFogHasIBL)
@@ -212,7 +211,8 @@ float3 AtmosphereLight(uint lightIndex, float3 position, float3 direction, float
 	const float3 offset = float3(0.5 + xyJitter * info.history.z, jitter);
 	const float3 position = ViewAtmosphere::Position(grid, coord, offset);
 	const float3 center = ViewAtmosphere::Position(grid, coord, 0.5);
-	const float3 direction = normalize(position);
+	// From the cell's far end: the first cell starts at the camera, where a position has no direction.
+	const float3 direction = normalize(ViewAtmosphere::Position(grid, coord, float3(offset.xy, 1.0)));
 	float atmosphereVisibility;
 	float3 diffuseVisibility;
 	const float visibility = MediumVisibility(position, atmosphereVisibility, diffuseVisibility);
@@ -228,12 +228,12 @@ float3 AtmosphereLight(uint lightIndex, float3 position, float3 direction, float
 	if (info.flags.y != 0u) {
 		float4 fog;
 		if (SharedData::exponentialHeightFogSettings.volumetricFogEnabled) {
-			fog = ComputeLightScattering(coord, offset, visibility, center);
+			fog = ComputeLightScattering(coord, offset, visibility, center, direction);
 			const float fade = saturate((length(center) - SharedData::exponentialHeightFogSettings.volumetricFogStartDistance) /
 										max(SharedData::exponentialHeightFogSettings.volumetricFogNearFadeInDistance, 1.0));
 			fog *= fade;
 		} else {
-			fog = AnalyticalFogSource(position, center, visibility);
+			fog = AnalyticalFogSource(position, direction, center, visibility);
 		}
 		fog *= 1000.0 / GAME_UNIT_TO_M;
 		light += fog.rgb;

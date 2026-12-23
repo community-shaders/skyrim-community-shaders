@@ -271,7 +271,7 @@ float3 AccumulateLocalLightScattering(
 float4 ComputeLightScattering(uint3 coord, float3 cellOffset
 #ifdef VIEW_ATMOSPHERE_INJECTION
 	,
-	float sharedShadow, float3 materialPosition
+	float sharedShadow, float3 materialPosition, float3 viewDirection
 #endif
 )
 {
@@ -291,7 +291,9 @@ float4 ComputeLightScattering(uint3 coord, float3 cellOffset
 		return 0.0;
 #endif
 
+#ifndef VIEW_ATMOSPHERE_INJECTION
 	float3 viewDirection = normalize(positionWS);
+#endif
 	float phase = ExponentialHeightFog::HenyeyGreenstein(
 		dot(GetFogLightDirection(), viewDirection),
 		SharedData::exponentialHeightFogSettings.volumetricFogScatteringDistribution);
