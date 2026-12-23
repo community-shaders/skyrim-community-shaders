@@ -1358,10 +1358,9 @@ HRESULT HDRDisplay::HandleSwapChainPresent(
 	UINT viewportCount = 1;
 	globals::d3d::context->RSGetViewports(&viewportCount, &savedViewport);
 
-	// Unfocused, minimized or being resized: no HDR or UI composite this frame (upscaling and frame generation are suspended too).
-	// The UI still draws, straight into the framebuffer, so the menu and overlays stay visible while another window has focus (a
-	// second monitor). With HDR on they show in SDR until the window is usable again.
-	if (Upscaling::IsWindowUnusable()) {
+	// Minimized or being resized: no HDR or UI composite this frame (upscaling is suspended too). An unfocused window still composes:
+	// it can be seen on another monitor, and with HDR on only the composite writes the back buffer.
+	if (Upscaling::IsUpscalerSuspended()) {
 		ClearUIBuffer();
 		{
 			ZoneScopedN("CS.Present.Overlay");
