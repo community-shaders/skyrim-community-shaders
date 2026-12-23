@@ -15,21 +15,17 @@
             { "defines": ["LINEAR_FILTER", "HALF_RES"] },
             { "defines": ["LINEAR_FILTER", "QUARTER_RES"] }
         ],
+        "ScreenSpaceShadows/LocalContactCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["TERRAIN_BLENDING"] },
+            { "defines": ["BLUR"] },
+            { "defines": ["BLUR", "TERRAIN_BLENDING"] }
+        ],
         "ScreenSpaceShadows/RaymarchCS.hlsl": [
             { "defines": ["SAMPLE_COUNT=64"] },
             { "defines": ["SAMPLE_COUNT=64", "TERRAIN_BLENDING"] },
             { "defines": ["SAMPLE_COUNT=184"] },
             { "defines": ["SAMPLE_COUNT=184", "TERRAIN_BLENDING"] }
-        ],
-        "Common/HiZ/GrassHiZCS.hlsl": [{ "defines": [] }, { "defines": ["NEAREST_DEPTH"] }],
-        "Common/HiZ/SPD.hlsl": [{ "defines": [] }, { "defines": ["NEAREST_DEPTH"] }],
-        "ScreenSpaceShadows/LocalContactCS.hlsl": [
-            { "defines": [] },
-            { "defines": ["TERRAIN_BLENDING"] },
-            { "entry": "Fill", "defines": [] },
-            { "entry": "Fill", "defines": ["TERRAIN_BLENDING"] },
-            { "entry": "Blur", "defines": [] },
-            { "entry": "Blur", "defines": ["TERRAIN_BLENDING"] }
         ],
         "DeferredCompositeCS.hlsl": [
             { "defines": [] },
