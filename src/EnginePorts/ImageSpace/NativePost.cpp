@@ -925,12 +925,14 @@ namespace RenderGraph::Engine::ImageSpace
 				}
 				// The depth of field's Render (AE 107385) clears the underwater mask to zero after a composite once the mask was drawn, and
 				// its flag. The skeleton's clear pass at the post chain's place takes the clear; without one it is the D3D11 clear.
-				if (a_call.slot == 3 && composite && *g.underwaterMaskWritten) {
+				// Native draws the mask itself, and the game half is an update ahead: the flag is the render side's there.
+				bool& maskDrawn = Native::WaterEffects::Owns() ? Start().maskDrawn : *g.underwaterMaskWritten;
+				if (a_call.slot == 3 && composite && maskDrawn) {
 					constexpr FLOAT kZero[4]{};
 					auto* view = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kUNDERWATER_MASK].RTV);
 					if (view && !RenderGraph::Engine::Skeleton::Sites::TakeColourClear(globals::d3d::context, view, kZero))
 						globals::d3d::context->ClearRenderTargetView(view, kZero);
-					*g.underwaterMaskWritten = false;
+					maskDrawn = false;
 				}
 				++r.slotNative;
 			}

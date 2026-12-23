@@ -148,10 +148,10 @@ namespace RenderGraph::Engine::ImageSpace
 
 		// The pre-depth stage's water steps (StartSteps.cpp).
 
-		/** @brief A water displacement step: the target it writes in the high byte, its instance in the frame in the low byte. */
-		constexpr std::uint16_t Displacement(std::int32_t a_target, std::uint32_t a_instance)
+		/** @brief A water displacement step: its slot in the frame's sequence (DisplacementSlotTarget). */
+		constexpr std::uint16_t Displacement(std::uint32_t a_slot)
 		{
-			return static_cast<std::uint16_t>((a_target << 8) | a_instance);
+			return static_cast<std::uint16_t>(a_slot);
 		}
 
 

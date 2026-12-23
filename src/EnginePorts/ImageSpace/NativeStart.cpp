@@ -12,11 +12,16 @@
 #include "EnginePorts/ImageSpace/Steps.h"
 #include "EnginePorts/ImageSpace/WorldSteps.h"
 #include "RenderGraph/Native/WaterEffects.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Utils/Logging.h"
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace RenderGraph::Engine::ImageSpace
@@ -39,52 +44,139 @@ namespace RenderGraph::Engine::ImageSpace
 				}
 			}
 
-			/**
-			* @brief A step's rows: the effect's PS rows with every id the param holds, in id order, as BuildRows copies the param; a ripple's two
-			* vertex rows (TranslationMatrix0 and 1 at c1 and c2, ISWaterDisplacement.hlsl), which its vertex stage reads from the same rows.
-			*/
+			/** @brief A quad step's rows: the effect's PS rows with every id the param holds, in id order, as BuildRows copies the param. */
 			NativeSteps::Rows RowsOf(const Step& a_step, std::size_t a_effect)
 			{
-				if (a_step.kind == Step::Kind::Ripple) {
-					auto rows = NativePost::ExplicitRows(3);
-					for (std::uint32_t id = 0; id < 2; ++id)
-						NativePost::SetId(rows, id + 1, a_step.ids[id][0], a_step.ids[id][1], a_step.ids[id][2], a_step.ids[id][3]);
-					return rows;
-				}
 				auto rows = NativePost::RowsOf(a_effect);
 				for (std::uint32_t id = 0; id < a_step.count; ++id)
 					NativePost::SetId(rows, id, a_step.ids[id][0], a_step.ids[id][1], a_step.ids[id][2], a_step.ids[id][3]);
 				return rows;
 			}
 
-			/** @brief The displacement steps in order: the restart's clear, the texture offset, the ripples, the heightmap steps. */
-			void StageDisplacement(const Native::WaterEffects::Displacement& a_displacement)
+			/** @brief The ripples one draw takes: its rows go up in one Constants::Upload (4 KiB), an unused first row and two a ripple. */
+			constexpr std::size_t kRipplesPerDraw = (4096 / 16 - 1) / 2;
+
+			/**
+			* @brief Sets the rows of a ripple draw: each ripple's two vertex rows (TranslationMatrix0 and 1, ISWaterDisplacement.hlsl) from
+			* c1 on, which the vertex stage reads by ripple.
+			*/
+			void SetRippleRows(std::span<const Step> a_ripples)
+			{
+				StepSource::SetRows({});
+				std::vector<std::array<float, 4>> rows(1 + 2 * a_ripples.size());
+				for (std::size_t r = 0; r < a_ripples.size(); ++r) {
+					rows[1 + 2 * r] = a_ripples[r].ids[0];
+					rows[2 + 2 * r] = a_ripples[r].ids[1];
+				}
+				const auto bytes = std::as_bytes(std::span(rows));
+				auto& native = NativeSteps::Get();
+				native.rowsAt = Constants::Upload(bytes);
+				if (!native.rowsAt.owner)
+					RenderGraph::Fatal("ISWaterDisplacementWadingRipple", "its computed constants have no ring chunk");
+				native.rows.size = static_cast<std::uint32_t>(bytes.size());
+			}
+
+			/** @brief The displacement slots the frame's steps took so far. */
+			struct SlotCursor
+			{
+				std::uint32_t slots = 0;  // the build's
+				std::uint32_t slot = 0;
+				int pass = -1;  // the slot's last pass taken, in the slot's order (PassOf), or -1
+
+				static int PassOf(Step::Kind a_kind) { return a_kind == Step::Kind::TexOffset ? 0 : a_kind == Step::Kind::Ripple ? 1 : 2; }
+
+				/** @brief Moves to the next pass of a_kind into a_target. False when the build has none left. */
+				bool Take(Step::Kind a_kind, std::int32_t a_target)
+				{
+					const int wanted = PassOf(a_kind);
+					auto at = slot;
+					if (DisplacementSlotTarget(at) != a_target)
+						++at;
+					else if (pass >= wanted)
+						at += 2;
+					if (at >= slots)
+						return false;
+					slot = at;
+					pass = wanted;
+					return true;
+				}
+			};
+
+			/** @brief The most quad steps that wait for a frame. Past it the oldest go: a simulation further behind would catch up too late. */
+			constexpr std::size_t kMostWaiting = 64;
+
+			void BoundWaiting(std::vector<Step>& a_steps)
+			{
+				auto quads = static_cast<std::size_t>(std::ranges::count_if(a_steps, [](const Step& a_step) { return a_step.kind != Step::Kind::Ripple; }));
+				std::size_t dropped = 0;
+				while (quads > kMostWaiting)
+					quads -= a_steps[dropped++].kind != Step::Kind::Ripple ? 1 : 0;
+				a_steps.erase(a_steps.begin(), a_steps.begin() + static_cast<std::ptrdiff_t>(dropped));
+			}
+
+			/**
+			* @brief The simulation's waiting steps in order: the restart's clear, then the steps. A quad step writes the texture of the pair that
+			* does not hold the newest state, which it reads, and then does; the ripples draw onto the newest. What the frame's build has no
+			* pass or slot for waits for the next render.
+			*/
+			void StageDisplacement(Native::WaterEffects::Simulation& a_simulation)
 			{
 				auto& start = Start();
+				auto& waiting = a_simulation.waiting;
+				const auto held = start.group.Held(0);
+				if (!held) {
+					Frame::Driver::NoteStepLag(Frame::SegmentId::PreDepth, IS().post[static_cast<std::size_t>(PostPart::Start)].id, "the water displacement");
+					return;
+				}
 				EnterScope(ScopeKind::Water);
 				start.scope = WorldScope::WaterDisplacement;
-				start.target = a_displacement.target;
-				start.swapped = false;
-				start.ripples = 0;
-				start.heightmaps = 0;
-				if (a_displacement.clear) {
+				start.quads = 1;
+				if (waiting.clear) {
 					const auto effect = NativePost::EffectIndex(Effects::ISWaterDisplacementClearSimulation);
 					StepSource::SetRows(NativePost::RowsOf(effect));
 					const ArmedStep armed(effect, ShaderOf(effect));
 					TakeStartStep(effect, false, {});
+					if (start.outcome != StartOutcome::Waits) {
+						waiting.clear = false;
+						a_simulation.newest = RE::RENDER_TARGET::kWATER_DISPLACEMENT;
+					}
 				}
-				for (const auto& step : a_displacement.steps) {
+				SlotCursor cursor{ .slots = held->key.slots };
+				const std::span<const Step> steps = waiting.steps;
+				std::size_t taken = 0;
+				while (!waiting.clear && taken < steps.size()) {
+					const auto& step = steps[taken];
+					const bool ripple = step.kind == Step::Kind::Ripple;
+					const std::int32_t target = ripple ? a_simulation.newest :
+					                                     static_cast<std::int32_t>(RE::RENDER_TARGET::kWATER_DISPLACEMENT) + RE::RENDER_TARGET::kWATER_DISPLACEMENT_SWAP - a_simulation.newest;
+					if (!cursor.Take(step.kind, target))
+						break;
+					start.slot = cursor.slot;
+					std::size_t count = 1;
 					const auto effect = NativePost::EffectIndex(EffectOf(step.kind));
-					StepSource::SetRows(RowsOf(step, effect));
+					if (ripple) {
+						while (count < kRipplesPerDraw && taken + count < steps.size() && steps[taken + count].kind == Step::Kind::Ripple)
+							++count;
+						SetRippleRows(steps.subspan(taken, count));
+					} else
+						StepSource::SetRows(RowsOf(step, effect));
+					start.quads = static_cast<std::uint32_t>(count);
 					const ArmedStep armed(effect, ShaderOf(effect));
-					if (step.kind == Step::Kind::Ripple) {
-						if (const char* why = NativeSteps::BuildShape(a_displacement.rippleGeometry, NativeSteps::Get().sprite)) {
+					if (ripple) {
+						if (const char* why = NativeSteps::BuildShape(waiting.rippleGeometry, NativeSteps::Get().sprite)) {
 							Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::PreDepth, fmt::format("a native water ripple has no quad: {}", why));
+							taken += count;
 							continue;
 						}
 					}
 					TakeStartStep(effect, false, {});
+					if (start.outcome == StartOutcome::Waits)
+						break;
+					if (start.outcome == StartOutcome::Staged && !ripple)
+						a_simulation.newest = target;
+					taken += count;
 				}
+				waiting.steps.erase(waiting.steps.begin(), waiting.steps.begin() + static_cast<std::ptrdiff_t>(taken));
 				start.scope = WorldScope::None;
 				LeaveScope();
 			}
@@ -121,8 +213,10 @@ namespace RenderGraph::Engine::ImageSpace
 					const ArmedStep armed(effect, ShaderOf(effect));
 					if (const char* why = NativeSteps::BuildShape(a_mask.quad.get(), NativeSteps::Get().sprite))
 						Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::PreDepth, fmt::format("the native underwater mask has no quad: {}", why));
-					else
+					else {
 						TakeStartStep(effect, false, {});
+						start.maskDrawn |= start.outcome == StartOutcome::Staged;
+					}
 				}
 				start.scope = WorldScope::None;
 				LeaveScope();
@@ -132,9 +226,11 @@ namespace RenderGraph::Engine::ImageSpace
 
 	namespace NativeStart
 	{
-		void Stage(const Native::WaterEffects::Work& a_work)
+		void Stage(const Native::WaterEffects::Work& a_work, Native::WaterEffects::Simulation& a_simulation)
 		{
 			ZoneScopedN("CS.PostNative.Water");
+			auto& waiting = a_simulation.waiting;
+			BoundWaiting(waiting.steps);
 			if (!Usable() || !IS().on || !Start().group.Registered() || !FrameAnchors::IsRenderOwner()) {
 				static Util::ReasonLog log("[ORG native] water effects: the water work is not staged");
 				log.Report(!IS().on ? "the ImageSpace steps are off" : !Start().group.Registered() ? "the start steps are not registered" :
@@ -147,8 +243,8 @@ namespace RenderGraph::Engine::ImageSpace
 			WaterShapeNow(water);
 			if (!(water == raised))
 				RaiseShape("ImageSpace: the water update's textures or timer changed");
-			if (a_work.displacement.clear || !a_work.displacement.steps.empty())
-				StageDisplacement(a_work.displacement);
+			if (waiting.clear || !waiting.steps.empty())
+				StageDisplacement(a_simulation);
 			if (!a_work.copies.empty())
 				StageFlowCopies(a_work.copies);
 			if (a_work.mask && a_work.mask->quad)

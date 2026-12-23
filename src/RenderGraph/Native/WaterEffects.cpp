@@ -62,6 +62,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 
 		bool installed = false;
 		std::uint64_t sunAndSky = 0;
+		std::atomic<std::int32_t> displacementTarget{ Simulation{}.newest };  // Simulation::newest, for the water draws' recorders
 
 		// Game thread: the update being captured, and the eye and far distance its water test uses.
 		Work* building = nullptr;
@@ -81,7 +82,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			return queue;
 		}
 
-		/** @brief The most updates the queue holds: past it, the oldest folds into the next, keeping its flow copies and clears. */
+		/** @brief The most updates the queue holds: past it, the oldest folds into the next, keeping its displacement steps, flow copies and clears. */
 		constexpr std::size_t kMaxPending = 64;
 
 		void Push(Work&& a_work)
@@ -94,9 +95,10 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			auto oldest = std::move(items.front());
 			items.pop_front();
 			auto& next = items.front();
+			oldest.displacement.Append(std::move(next.displacement));
+			next.displacement = std::move(oldest.displacement);
 			next.copies.insert(next.copies.begin(), std::make_move_iterator(oldest.copies.begin()), std::make_move_iterator(oldest.copies.end()));
 			next.clearCube |= oldest.clearCube;
-			next.displacement.clear |= oldest.displacement.clear;
 		}
 
 		/**
@@ -326,7 +328,8 @@ namespace RenderGraph::Engine::Native::WaterEffects
 
 		/**
 		* @brief The effect's Render without its draws: the texture offset step, a ripple per queued ripple (the queue is drained), then a
-		* heightmap step per 0.025 s of its clock. The displacement pair swaps after the ripples and after each heightmap step.
+		* heightmap step per 0.025 s of its clock. The render side swaps the displacement pair as it draws them (Simulation), so the
+		* engine's indices of the pair stay as they are.
 		*/
 		void PlanEffect(Displacement& a_out)
 		{
@@ -334,8 +337,6 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			auto* effect = manager && manager->effects.size() > 0x1f ? static_cast<void*>(manager->effects[0x1f]) : nullptr;
 			if (!effect)
 				RenderGraph::Fatal("native water effects", "the ImageSpace manager has no water displacement effect");
-			auto& current = Global<std::int32_t>(528285, 415235);
-			auto& other = Global<std::int32_t>(528286, 415236);
 			auto& rendering = Global<std::uint8_t>(528282, 415232);
 			auto& stepped = Global<std::uint8_t>(528283, 415233);
 			auto& rippleCount = Global<std::int32_t>(528284, 415234);
@@ -347,9 +348,6 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			step = 0.025f;
 			clock += delta;
 			sum += clock;
-			// The effect's two textures: the first is its output, the second its input.
-			std::int32_t first = current, second = other;
-			a_out.target = second;
 			if (rendering) {
 				a_out.steps.push_back(QuadStep(effect, DisplacementStep::Kind::TexOffset, 1, clock));
 				rippleCount = 0;
@@ -383,17 +381,13 @@ namespace RenderGraph::Engine::Native::WaterEffects
 				}
 			}
 			stepped = 0;
-			std::swap(first, second);
 			while (step < clock - done) {
 				done += step;
 				if (rendering) {
 					a_out.steps.push_back(QuadStep(effect, DisplacementStep::Kind::Heightmap, 4, clock));
 					stepped = 1;
-					std::swap(first, second);
 				}
 			}
-			current = first;
-			other = second;
 		}
 
 		/** @brief TESWaterSystem::RenderDisplacement (SE 31385, AE 32176) without its draws, in place of its call in the update. */
@@ -417,8 +411,6 @@ namespace RenderGraph::Engine::Native::WaterEffects
 					if (Global<float>(230690, 187405) != 0.5f)
 						RenderGraph::Fatal("native water effects", "the displacement clear colour is not ClearSimulation's 0.5");
 					out.clear = true;
-					Global<std::int32_t>(528285, 415235) = RE::RENDER_TARGET::kWATER_DISPLACEMENT;
-					Global<std::int32_t>(528286, 415236) = RE::RENDER_TARGET::kWATER_DISPLACEMENT_SWAP;
 					restart = 0;
 				}
 				auto& rendering = Global<std::uint8_t>(528282, 415232);
@@ -449,7 +441,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		* @brief The mask render's call in TESWaterSystem::RenderUnderwaterMask (SE 100555 at 31417 +0x5CB, AE 107290 at 32225 +0x56E), in
 		* place of the render: the effect (ImageSpace +0x208) makes its quad from the waterline rows RenderUnderwaterMask just wrote, as the
 		* render does (BSGraphics::Utility::CreateTriShape, two triangles over four corners), and keeps it at +0x10; the quad is recorded
-		* for the render side and the mask is marked drawn (the depth of field's Render clears it after its composite). The render's
+		* for the render side, which marks the mask drawn when it draws it (NativePost clears it after the depth of field's composite). The render's
 		* target, depth and blend changes are the render side's. Returns the render's result: a_pass, or a_drawn once drawn.
 		*/
 		struct UnderwaterMaskRender
@@ -476,7 +468,6 @@ namespace RenderGraph::Engine::Native::WaterEffects
 				held.reset(quad);
 				quad->name = "Underwater Screen Splitter";
 				building->mask = UnderwaterMask{ held };
-				Global<bool>(513680, 391616) = true;
 				Counts().masks.fetch_add(1, std::memory_order_relaxed);
 				return a_drawn;
 			}
@@ -625,6 +616,22 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			"halves (the water update with its faces recorded, RenderDisplacement ported, an eye-distance water test) and CS draws the water work");
 	}
 
+	void Displacement::Append(Displacement&& a_newer)
+	{
+		if (a_newer.clear) {
+			*this = std::move(a_newer);
+			return;
+		}
+		if (a_newer.rippleGeometry)
+			rippleGeometry = a_newer.rippleGeometry;
+		steps.insert(steps.end(), std::make_move_iterator(a_newer.steps.begin()), std::make_move_iterator(a_newer.steps.end()));
+	}
+
+	std::int32_t DisplacementTarget()
+	{
+		return displacementTarget.load(std::memory_order_acquire);
+	}
+
 	bool Owns()
 	{
 		return installed;
@@ -722,29 +729,35 @@ namespace RenderGraph::Engine::Native::WaterEffects
 				items.pop_front();
 			}
 		}
-		if (ready.empty())
+		// The simulation's state on the render side, and the newest update's mask.
+		static Simulation s_simulation;
+		static std::shared_ptr<const Work> s_mask;
+		const auto stage = [&](const Work& a_work) {
+			ImageSpace::StageNativeWater(a_work, s_simulation);
+			displacementTarget.store(s_simulation.newest, std::memory_order_release);
+		};
+		if (ready.empty()) {
+			// A repeat draws the mask again, since the post chain cleared it after the last render, and steps that still wait.
+			static const Work s_nothing;
+			stage(s_mask && Snapshot::Render().repeat ? *s_mask : s_nothing);
 			return;
+		}
 		Counts().rendered.fetch_add(1, std::memory_order_relaxed);
-		// Several updates since the last render point (replaced snapshots): the faces FaceQueue picks, the newest update's displacement
-		// steps (the engine stepped none on updates it did not render either) after any restart's clear, every flow copy.
+		// Several updates since the last render point (replaced snapshots): the faces FaceQueue picks, every displacement step and flow
+		// copy in order, and the newest update's mask, which holds for its camera only.
 		auto merged = std::make_shared<Work>();
 		std::size_t mostFaces = 0;
-		bool clear = false;
 		for (auto& work : ready) {
 			if (work.clearCube) {
 				merged->clearCube = true;
 				Faces().Reset();
 			}
-			clear |= work.displacement.clear;
 			Faces().Add(work.faces);
 			mostFaces = std::max(mostFaces, work.faces.size());
-			if (!work.displacement.steps.empty())
-				merged->displacement = std::move(work.displacement);
+			s_simulation.waiting.Append(std::move(work.displacement));
 			std::move(work.copies.begin(), work.copies.end(), std::back_inserter(merged->copies));
-			if (work.mask)
-				merged->mask = std::move(work.mask);
+			merged->mask = std::move(work.mask);
 		}
-		merged->displacement.clear = clear;
 		if (merged->clearCube)
 			WaterReflectionCubemapFix::ClearCubemap();
 		merged->faces = Faces().Take(mostFaces);
@@ -754,7 +767,12 @@ namespace RenderGraph::Engine::Native::WaterEffects
 				Faces().Drawn(merged->faces);
 			Counts().drawnFaces.fetch_add(drawn, std::memory_order_relaxed);
 		}
-		ImageSpace::StageNativeWater(*merged);
+		stage(*merged);
+		auto mask = merged->mask ? std::make_shared<Work>() : nullptr;
+		if (mask)
+			mask->mask = merged->mask;
+		if (auto drawn = std::exchange(s_mask, std::move(mask)))
+			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Render, std::move(drawn));
 		// The flow copies' sources stay alive until the GPU finished this frame.
 		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Render, std::move(merged));
 	}

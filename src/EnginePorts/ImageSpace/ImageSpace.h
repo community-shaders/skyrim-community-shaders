@@ -37,6 +37,7 @@ namespace RenderGraph::Engine
 namespace RenderGraph::Engine::Native::WaterEffects
 {
 	struct Work;
+	struct Simulation;
 }
 
 namespace RenderGraph::Engine::ImageSpace
@@ -149,10 +150,11 @@ namespace RenderGraph::Engine::ImageSpace
 	bool StageFaceTint(const std::array<ID3D11ShaderResourceView*, 16>& a_masks, const TintRows& a_rows);
 
 	/**
-	* @brief Native: the water work the game side planned (Native/WaterEffects.h) as start steps with CS's rows: the displacement steps in
-	* order, then the flow copies. Nothing is drawn while CS cannot stage the start steps. Render owner.
+	* @brief Native: the water work the game side planned (Native/WaterEffects.h) as start steps with CS's rows: a_simulation's waiting
+	* displacement steps in order, then a_work's flow copies and mask. The displacement steps the frame's build has no room or no pass
+	* for go on waiting; a_work draws nothing while CS cannot stage the start steps. Render owner.
 	*/
-	void StageNativeWater(const Native::WaterEffects::Work& a_work);
+	void StageNativeWater(const Native::WaterEffects::Work& a_work, Native::WaterEffects::Simulation& a_simulation);
 
 	/**
 	* @brief The world chain's end-of-frame effects from a_source into a_final, between OnEndOfFrame's begin and end. Render owner.
