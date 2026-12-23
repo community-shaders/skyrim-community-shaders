@@ -153,6 +153,9 @@ namespace DCLF::Integrations::ExtendedMaterials
 				return;
 			DCLF_ZONE("CS.DCLF.ExecuteTerrainBake");
 			auto& state = State();
+			// Indoors there is no land to page. The next scene outdoors is another one, so it is captured.
+			if (!feature.terrainPages->HasWorld())
+				return;
 			// The scene first, also in a frame without pages: a quad whose textures sharpened makes its pages stale.
 			if (auto scene = draws.CaptureViewDraws(gView, 0, state.seen)) {
 				++state.scenes;
