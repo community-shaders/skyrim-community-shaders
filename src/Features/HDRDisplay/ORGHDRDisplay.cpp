@@ -161,7 +161,7 @@ namespace
 				.gate = kCleanEntry });
 		if (a_in.backBuffer)
 			builder.Add(RenderGraph::AnchorPasses::Copy{
-				.name = "back-buffer", .source = a_in.output, .target = a_in.backBuffer, .width = a_in.width, .height = a_in.height, .gate = kCopyEntry });
+				.name = "back-buffer", .source = a_in.output, .target = a_in.backBuffer, .gate = kCopyEntry });
 		if (a_in.uiClearProgram)
 			builder.Add(RenderGraph::AnchorPasses::Dispatch{ .name = "ui-clear", .program = a_in.uiClearProgram, .bindings = { Bind::Uav(a_in.ui) }, .gate = kUiClearEntry });
 		else

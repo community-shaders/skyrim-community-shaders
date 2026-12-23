@@ -1944,7 +1944,11 @@ struct ORGFxRuntime::Impl
 					}
 				add(step.name, std::move(draw));
 			} else if (const auto* copy = std::get_if<PlanCopy>(&step.work)) {
-				add(step.name, AP::Copy{ .name = step.name, .source = texture(copy->source), .target = texture(copy->target), .width = width(copy->size), .height = height(copy->size) });
+				// A whole copy takes the size of the versions it is recorded for. A resize can record this chain once more for the new ones,
+				// before the chain made for them switches in.
+				const bool whole = copy->size == kDisplaySize;
+				add(step.name, AP::Copy{ .name = step.name, .source = texture(copy->source), .target = texture(copy->target),
+								   .width = whole ? 0 : width(copy->size), .height = whole ? 0 : height(copy->size) });
 			} else if (const auto* correction = std::get_if<PlanCorrection>(&step.work)) {
 				add(step.name, AP::Dispatch{ .name = step.name,
 								   .program = plan.compute.at(std::string(kColorCorrectionKey)),

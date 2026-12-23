@@ -586,8 +586,6 @@ namespace
 		builder.Add(RenderGraph::AnchorPasses::Copy{ .name = "copy",
 			.source = a_key.source,
 			.target = RenderGraph::AnchorPasses::TextureOf(*clean.texture),
-			.width = a_key.display.width,
-			.height = a_key.display.height,
 			.gate = 0u });
 		a_client.passes = builder.TakeOrFatal("Screenshot");
 		a_client.gates = { clean.gate };
