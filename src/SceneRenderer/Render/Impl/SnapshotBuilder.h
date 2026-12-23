@@ -118,6 +118,9 @@ namespace SceneRenderer
 		// other and no wake is missed. Otherwise a pass end, which happens several times a frame, wakes nobody.
 		std::atomic<bool> publicationGated{ false };
 		std::atomic<std::uint64_t> passDoneWakesSkipped{ 0 };
+		// For DescribeBuilderWait only, written by the builder: a literal naming what its last pass waits for, and its last posted serial.
+		std::atomic<const char*> builderWaitsFor{ "its first pass" };
+		std::atomic<std::uint64_t> snapshotPosted{ 0 };
 		/**
 		 * @brief The gate is closed while the frame has not taken the last snapshot, or that frame's scene pass has not ended. No build
 		 * starts while it is closed.
