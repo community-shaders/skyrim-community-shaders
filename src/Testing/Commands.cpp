@@ -1448,11 +1448,18 @@ namespace Testing
 			// its own colour form and Game.UpdateHairColor, skin through the skin tone mask (type 6) and Game.UpdateTintMaskColors. "update" is
 			// what it does after a preset load: both calls, then the player's 3D is made again. head=<aarrggbb>: a menu tint update, then
 			// the skin mask's colour set and a tint job queued for the texture the face's material names, all in one update, as some
-			// plugins do. Only the face changes.
+			// plugins do. Only the face changes. mask=<aarrggbb>,<file>: the same with another layer, whose mask is that file of the tint
+			// masks' folder for this one job: a texture the game may not have loaded yet.
 			RegisterCommand("player-tint", [](const std::string& a_arg, std::string& a_error) {
 				const bool hair = a_arg.starts_with("hair="), skin = a_arg.starts_with("skin=");
-				if (a_arg.starts_with("head=")) {
-					AddTask([argb = static_cast<std::uint32_t>(std::strtoul(a_arg.c_str() + 5, nullptr, 16))] {
+				if (a_arg.starts_with("head=") || a_arg.starts_with("mask=")) {
+					const auto comma = a_arg.find(',');
+					const auto file = a_arg.starts_with("mask=") && comma != std::string::npos ? a_arg.substr(comma + 1) : std::string();
+					if (a_arg.starts_with("mask=") && file.empty()) {
+						a_error = fmt::format("'{}' is not mask=<aarrggbb>,<file>", a_arg);
+						return false;
+					}
+					AddTask([file, argb = static_cast<std::uint32_t>(std::strtoul(a_arg.c_str() + 5, nullptr, 16))] {
 						using UpdateTints = void();
 						using QueueTintJob = bool(RE::BSTArray<RE::TintMask*>*, RE::NiSourceTexture*);
 						static REL::Relocation<UpdateTints> updateTints{ REL::RelocationID(51521, 52396) };
@@ -1465,14 +1472,22 @@ namespace Testing
 							auto& info = player->GetPlayerRuntimeData();
 							tints = info.overlayTintMasks ? info.overlayTintMasks : &info.tintMasks;
 							for (auto* tint : *tints)
-								if (!mask && tint && tint->type == RE::TintMask::Type::kSkinTone)
+								if (!mask && tint && tint->texture && (tint->type == RE::TintMask::Type::kSkinTone) == file.empty())
 									mask = tint;
 						}
 						if (!root || !mask) {
-							logger::info("[TEST] player-tint: the player has no 3D or no skin tone mask");
+							logger::info("[TEST] player-tint: the player has no 3D or no such tint mask");
 							return;
 						}
 						updateTints();
+						const auto color = mask->color;
+						const auto alpha = mask->alpha;
+						const auto name = mask->texture->textureName;
+						if (!file.empty()) {
+							const std::string_view path = name.c_str();
+							mask->texture->textureName = std::string(path.substr(0, path.find_last_of("\\/") + 1)) + file;
+							mask->alpha = 1.0f;
+						}
 						mask->color = RE::Color(static_cast<std::uint8_t>(argb >> 16), static_cast<std::uint8_t>(argb >> 8), static_cast<std::uint8_t>(argb), static_cast<std::uint8_t>(argb >> 24));
 						RE::NiSourceTexture* face = nullptr;
 						RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geometry) {
@@ -1484,12 +1499,18 @@ namespace Testing
 							return RE::BSVisit::BSVisitControl::kStop;
 						});
 						const bool queued = face && queueTintJob(tints, face);
-						logger::info("[TEST] player-tint: head {:08X}, job {}", argb, queued ? "queued" : "not queued");
+						logger::info("[TEST] player-tint: head {:08X} {}, job {}", argb, mask->texture->textureName.c_str(), queued ? "queued" : "not queued");
+						// The mask's texture entry is the race's: the job has its own references, so the entry goes back at once.
+						if (!file.empty()) {
+							mask->texture->textureName = name;
+							mask->color = color;
+							mask->alpha = alpha;
+						}
 					});
 					return true;
 				}
 				if (!hair && !skin && a_arg != "update") {
-					a_error = fmt::format("'{}' is not hair=<rrggbb>, skin=<aarrggbb>, head=<aarrggbb> or update", a_arg);
+					a_error = fmt::format("'{}' is not hair=<rrggbb>, skin=<aarrggbb>, head=<aarrggbb>, mask=<aarrggbb>,<file> or update", a_arg);
 					return false;
 				}
 				const auto argb = hair || skin ? static_cast<std::uint32_t>(std::strtoul(a_arg.c_str() + 5, nullptr, 16)) : 0u;
