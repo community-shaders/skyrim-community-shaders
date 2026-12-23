@@ -21,6 +21,7 @@
 #include "SceneRenderer/Shading/ConstantEvaluator.h"
 #include "SceneRenderer/Shading/LightingConstants.h"
 #include "SceneRenderer/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
 #include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
 #include "RenderGraph/Fatal.h"
@@ -241,8 +242,11 @@ namespace DCLF::Features::Water::WaterScene
 				a_port.SetFilterMode(3, kBilinear);
 			}
 			const auto bindNormal = [&](std::uint32_t a_slot, std::uint16_t a_field) {
+				// A slot without a texture reads white, as SetupGeometry binds it. An empty one would unpack to a normal that points down.
 				if (a_port.HasTexture(a_field))
 					a_port.BindTexture(a_slot, a_port.View(a_field), kWrap);
+				else if (auto* white = a_port.frame.hook.defaultWhiteView)
+					a_port.BindTexture(a_slot, white, kWrap);
 				a_port.SetFilterMode(a_slot, kAnisotropic);
 			};
 			// The frame textures' samplers, as SetupGeometry sets them: refraction, SSR and the displacement bilinear, the flow map
