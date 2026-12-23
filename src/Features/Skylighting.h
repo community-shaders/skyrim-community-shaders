@@ -93,6 +93,9 @@ public:
 	 */
 	SkylightingCB GetCommonBufferData(bool a_inWorld);
 
+	/** @brief The probe update runs this frame: the next one counts the grid's movement (ValidMargin) from here. Render owner. */
+	void NoteProbesUpdated() { updatedGridCell = gridCell; }
+
 	/** @brief The probe array (t50) and shadow visibility (t53) views D3D11 readers bind: the render graph's while its probe update runs. */
 	ID3D11ShaderResourceView* ProbeArraySRV() const;
 	ID3D11ShaderResourceView* ShadowVisibilitySRV() const;
@@ -140,6 +143,8 @@ public:
 	bool inOcclusion = false;
 	// World height of the probe grid's bottom layer, from the snapped grid origin.
 	float probeGridBottomZ = -FLT_MAX;
+	// The probe grid's centre cell in this frame's constants, and in those of the last probe update. Render owner.
+	float3 gridCell{ 0, 0, 0 }, updatedGridCell{ 0, 0, 0 };
 	REX::W32::XMFLOAT4X4 OcclusionTransform;
 	float4 OcclusionSHBasis4Pi;
 	uint frameCount = 0;
