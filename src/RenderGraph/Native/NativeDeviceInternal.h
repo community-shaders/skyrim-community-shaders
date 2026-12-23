@@ -195,6 +195,8 @@ namespace RenderGraph::Engine::Native
 			std::atomic<bool> promoted{ false };
 			std::mutex graphLock;
 			std::shared_ptr<org::ExternalTextureResource> exemptResource;
+			// Under graphLock: the same image for readers whose view has another format. Not in the image registry.
+			std::vector<std::pair<rhi::Format, std::shared_ptr<org::ExternalTextureResource>>> exemptFormats;
 			// A static vertex or index buffer (WrapGeometry), and under graphLock the range the description above names.
 			std::shared_ptr<org::RangeItem> geometry;
 			std::shared_ptr<const org::Range> described;
