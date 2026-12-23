@@ -48,4 +48,4 @@ do = "exit"
 [expect]
 reach = "world-ready"
 shots = ["scene"]
-no_log = ["Current\\(\\) read off the render thread", "read off the render owner"]
+no_log = ["Current() read off the render thread", "read off the render owner"]

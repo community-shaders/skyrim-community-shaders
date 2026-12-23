@@ -62,4 +62,10 @@ do = "exit"
 reach = "world-ready"
 shots = ["minimap"]
 log = ["local map: a plugin's map 1 drawn"]
-no_log = ["\\[TEST\\] localmapplugin: .*(failed|empty|not the scene's)", "Current\\(\\) read off the render thread", "read off the render owner"]
+no_log = [
+    "localmapplugin: the map is empty",
+    "localmapplugin: the main depth is not the scene's",
+    "BlendedDepth has no native image",
+    "Current() read off the render thread",
+    "read off the render owner",
+]

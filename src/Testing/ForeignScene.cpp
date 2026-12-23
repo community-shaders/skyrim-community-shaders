@@ -47,13 +47,18 @@ namespace Testing::ForeignScene
 
 		void PlaceCamera(RE::LocalMapCamera& a_camera)
 		{
-			a_camera.defaultState->initialPosition = RE::PlayerCharacter::GetSingleton()->GetPosition();
+			// The camera looks down from the area's top to its bottom. Which of the two corners is the higher one differs from their names.
+			if (const auto& bound = RE::TES::GetSingleton()->GetRuntimeData2().loadedAreaBound) {
+				const auto &a = bound->boundsMin, &b = bound->boundsMax;
+				RE::NiPoint3 top{ std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z) }, bottom{ std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z) };
+				a_camera.SetAreaBounds(top, bottom);
+			}
+			// Two cells wide, in the shape of the map's target.
+			a_camera.SetDefaultStateMinFrustumDimensions(8192.0f, 4608.0f);
+			auto position = RE::PlayerCharacter::GetSingleton()->GetPosition();
+			a_camera.SetDefaultStateInitialPosition(position);
 			a_camera.defaultState->translation = {};
 			a_camera.Update();
-			if (const auto& bound = RE::TES::GetSingleton()->GetRuntimeData2().loadedAreaBound) {
-				a_camera.minExtent = bound->boundsMin;
-				a_camera.maxExtent = bound->boundsMax;
-			}
 		}
 
 		void CullCell(RE::BSCullingJob& a_job, const RE::TESObjectCELL* a_cell)
