@@ -1278,7 +1278,7 @@ A material's `TexcoordOffset` (offset and scale) is not its record's: the record
     the draw (VS and PS b1) at `animatedRows + animatedRow * 1024` when it has one. Every animated row is copied and every
     entry stored every frame, so the copy is the frame's own, written in place in the set's version.
 -   **Frame variables.** The same list, row set and pass carry a port's declared frame variables (`MaterialPortContribution::frameVariables`,
-    `Api::MaterialFrameVariable`: the Effect port's `FalloffData` and `BaseColor`, which the effect controllers move every frame).
+    `Api::MaterialFrameVariable`: the Effect port's `FalloffData`, `BaseColor` and `BaseColorScale`, which the effect controllers move every frame).
     The main build records where a row placed each (`MainRows::MaterialState::frameVariables`, `PlaceFrameVariables`); the list
     holds an entry per placed variable with its port's read for the row's pass (a source float, optionally times a scale float),
     and the row set reads it from the live material.
