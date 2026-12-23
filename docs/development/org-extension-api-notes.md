@@ -1658,10 +1658,10 @@ Two needs a menu scene's view brings that the graph API does not cover yet:
   with its count. Each module found that way gets its own entry here with the calls it made, and maps to one of the
   other needs (overlay pass, texture upload, render to texture, named targets).
 - **Found by:** P4.1 (2026-11-09).
-- **Done (P6.3, 2026-11-12):** with `CS_ORG_NATIVE=1` such a call is also an error line that names the module:
-  `[ORG native] <Module.dll> calls <Interface>::<Method> (<Module>+0x<offset> ...): native mode (CS_ORG_NATIVE=1) has no
-  D3D11, so the call failed and this plugin's rendering does not work`. Only calls from outside CS and the game get it,
-  once per call site, and only when the handle has nothing behind it. A native device handle makes the objects the
+- **Done (P6.3, 2026-11-12):** with `CS_ORG_NATIVE=1` such a call is also a warning that names the module:
+  `[ORG] plugin calls: <Module.dll> calls <Interface>::<Method>: <reason> (from ...). Only this call is affected; the
+  plugin's other drawing goes on`. Only calls from outside CS and the game get it, once per plugin and call, and only when
+  the plugin did not get what it asked for. A summary with counts per plugin follows at exit. A native device handle makes the objects the
   engine asks for itself (views, shaders, input layouts, states, queries, BasicRHI textures and buffers), so a plugin's
   creation calls succeed, and so do its Map, copies and clears on the context; its draws and binds fail. Plugins found in
   native runs: Improved Camera SE (below).

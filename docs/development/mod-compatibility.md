@@ -296,7 +296,7 @@ for and the render target and viewport it asks the context for on its first fram
 Reflex (2026-12-15: `1215-232416-*-reflex4`, `1215-232711-*-a-noreflex`). Native D3D12 and guest were not run.
 
 - A plugin's `OMGetRenderTargets` and `RSGetViewports` answer from its thread's deferred context: the overlay target and its size,
-  unless it bound others. The engine's own binds may be empty in native.
+  unless it bound others. In native its other state getters answer there too. The engine's own binds may be empty in native.
 - Native always runs the engine's Renderer::End, so a plugin's hook anywhere inside it runs.
   A frame-rate limiter another plugin runs there (SSE Display Tweaks) would hold a frame that is already recorded. The render
   thread measures the time from End's entry to CS's Present hook and sleeps that long before the next frame instead
@@ -637,9 +637,8 @@ D3D12 `1220-043509-*-compat-flick-f111` and `*-f110`, PGLite and OAR on D3D12 `*
     the side device on native Vulkan, as other plugins' creates do (`TripwireDevice.cpp`), so Magelight records on its page thread
     with MSAA, as in guest. On D3D12, Magelight's frame faulted inside D3D11On12 with such lists ("could not draw and is off for
     this session"), so there `CreateDeferredContext` still fails.
-  - Its state backup calls `OMGetRenderTargetsAndUnorderedAccessViews`, `SOGetTargets` and `GetPredication`, which the context
-    handle does not answer (zeroed outputs, in guest too), and `ID3D11RenderTargetView::GetDevice`, which fails in native as for
-    SkyLine.
+  - Its state backup calls `OMGetRenderTargetsAndUnorderedAccessViews`, `SOGetTargets` and `GetPredication`. In native they answer
+    the state of the plugin's own list; in guest the context handle does not answer them (zeroed outputs).
   - Approach (B3): Magelight would move its frame owner to the thread that presents when that changes, or accept frames from End
     and Present on two threads with its page thread; or draw through a CS overlay API ([cs-plugins-api.md](cs-plugins-api.md)).
     In CS, a per-mod rule could hide its hooks from the inline frames so its first frame is the render thread's, but its Present
