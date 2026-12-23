@@ -137,7 +137,7 @@ bool HasActiveCollisionTile(float2 viewXY, float reach)
 	cellHi = clamp(cellHi, 0, 511);
 	const uint2 tileLo = ((uint2(cellLo) + CollisionArrayOrigin) & 511u) >> 3;
 	const uint2 tileHi = ((uint2(cellHi) + CollisionArrayOrigin) & 511u) >> 3;
-	
+
 	if (all(tileLo == tileHi))
 		return CollisionTileMask.Load(int3(tileLo, 0)) > 0.0;
 
@@ -365,7 +365,7 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 	flags = tier << GrassInstance::FlagTierShift;
 	if (distSq < CollisionDistSq
 #ifdef GRASS_COLLISION_MASK
-		&& HasActiveCollisionTile(dv.xy, Bucket.BoundExtent * max(1.0, abs(1.0 + sizeVariance)))
+	    && HasActiveCollisionTile(dv.xy, Bucket.BoundExtent * max(1.0, abs(1.0 + sizeVariance)))
 #endif
 	)
 		flags |= GrassInstance::FlagCollision;
