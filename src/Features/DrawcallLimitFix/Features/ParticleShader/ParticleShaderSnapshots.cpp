@@ -231,6 +231,15 @@ namespace DCLF::Features::ParticleShader
 		leafRecaptured.fetch_add(1, std::memory_order_relaxed);
 	}
 
+	void Snapshots::NoteCaptured(const RE::BSGeometry& a_geometry)
+	{
+		// The pushed recapture itself holds the property, so it never ends its own entry.
+		if (a_geometry.GetGeometryRuntimeData().shaderProperty)
+			return;
+		std::scoped_lock lock(unfollowedLock);
+		unfollowed.erase(&a_geometry);
+	}
+
 	void Snapshots::Capture(const RE::BSGeometry& a_geometry)
 	{
 		thunks.fetch_add(1, std::memory_order_relaxed);
