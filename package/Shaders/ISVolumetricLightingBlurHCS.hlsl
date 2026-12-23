@@ -10,8 +10,9 @@ RWTexture2D<float> OutVLTexture : register(u0);
 #	define TG_DIM 256
 #endif
 
+// Set by VolumetricLighting::BlurWindow. A DLL that doesn't set it sizes its dispatch for 12.
 #ifndef WINDOW
-#	define WINDOW 14
+#	define WINDOW 12
 #endif
 
 cbuffer CBSize : register(b0)
@@ -35,6 +36,8 @@ static const float TapWeights[5] = { 0.125, 0.25, 0.25, 0.25, 0.125 };
 // Rows of the High quality VL volume, taps about one of its cells apart hide the depth slice pattern
 static const uint VolumeHeight = 192;
 static const uint MinTapSpacing = 5;
+// Largest odd spacing that keeps the outer taps inside the window
+static const uint MaxTapSpacing = (WINDOW / 2 - 1) | 1;
 // Relative linear-depth difference range over which a tap fades out, so rejection is the same near and far.
 static const float DepthRejectStart = 0.1;
 static const float DepthRejectEnd = 0.3;
@@ -60,7 +63,7 @@ groupshared float depth[TG_DIM];
 
 	if (base >= 0 && base < TG_DIM - WINDOW * 2 && all(int2(x, y) <= screenSizeMin1.xy)) {
 		float rcpCenterDepth = rcp(max(depthValue, 1e-4));
-		int tapSpacing = clamp((uint(screenSize.y) / VolumeHeight) | 1, MinTapSpacing, WINDOW / 2);
+		int tapSpacing = clamp((uint(screenSize.y) / VolumeHeight) | 1, MinTapSpacing, MaxTapSpacing);
 
 		// The center tap always has full weight, so weightSum is never zero.
 		float weightedSum = 0.0;

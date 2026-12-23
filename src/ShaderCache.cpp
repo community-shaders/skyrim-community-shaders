@@ -23,6 +23,7 @@
 #include "Features/ExtendedMaterials.h"
 #include "Features/RenderDoc.h"
 #include "Features/TreeWind.h"
+#include "Features/VolumetricLighting.h"
 
 #include "Plugin.h"
 
@@ -812,6 +813,8 @@ namespace SIE
 					}
 				}
 			}
+			if (globals::features::volumetricLighting.IsBlurShader(shader))
+				defines[lastIndex++] = { "WINDOW", VolumetricLighting::BlurWindowDefine.c_str() };
 			defines[lastIndex] = { nullptr, nullptr };
 			return;
 		}

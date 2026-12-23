@@ -270,8 +270,9 @@ RE::BSImagespaceShader* VolumetricLighting::CreateShader(const std::string_view&
 
 RE::BSImagespaceShader* VolumetricLighting::GetOrCreateGenerateCS(RE::BSComputeShader* computeShader)
 {
+	// Not named after the game's shader: files or cached bytecode of a per-slice version must never run as a one-pass dispatch
 	if (generateCS == nullptr)
-		generateCS = CreateShader("BSImagespaceShaderVolumetricLightingGenerateCS", "ISVolumetricLightingGenerateCS", computeShader);
+		generateCS = CreateShader("BSImagespaceShaderVolumetricLightingGenerateCS", "ISVolumetricLightingAccumulateCS", computeShader);
 	return generateCS;
 }
 

@@ -129,6 +129,12 @@ public:
 	 * @param threadGroupCountY Output parameter set to the required Y thread group count.
 	 */
 	void SetGroupCountsVCS(uint32_t& threadGroupCountX, uint32_t& threadGroupCountY) const;
+	/** @brief Whether \p shader is one of our blur shaders, which are compiled with WINDOW set to BlurWindowDefine. */
+	bool IsBlurShader(const RE::BSShader& shader) const { return &shader == blurHCS || &shader == blurVCS; }
+
+	static constexpr int32_t BlurWindow = 14;
+	/// Passed as a define so the cache key ties the blur bytecode to the group counts it is dispatched with.
+	inline static const std::string BlurWindowDefine = std::to_string(BlurWindow);
 
 private:
 	struct VolumetricLightingDescriptor
@@ -191,8 +197,6 @@ private:
 
 	static constexpr int32_t BlurThreadGroupSizeX = 256;
 	static constexpr int32_t BlurThreadGroupSizeY = 256;
-	/// Mirrors WINDOW in the ISVolumetricLightingBlur shaders.
-	static constexpr int32_t BlurWindow = 14;
 
 	// Registers declared by FrameBuffer.hlsli and PhysicalSky/ShadowVolume.hlsli / Common.hlsli
 	static constexpr uint32_t PerFrameSlot = 12;
