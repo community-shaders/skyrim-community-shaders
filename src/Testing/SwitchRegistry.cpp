@@ -138,6 +138,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_NATIVE_D3D11", .kind = Other, .description = "1: the plain D3D11 runtime instead of DXVK, with no render graph (the graphics API menu's D3D11 mode sets it)" },
 			{ .name = "CS_NATIVE_INACTIVE_PACE", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: native's render thread keeps rendering at full rate while the game is deactivated (Main::SetActive(false)) instead of once every 50 ms, as the engine's loop passes" },
 			{ .name = "CS_NATIVE_MOVE_END_WAIT", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: a frame-rate limiter another plugin runs inside Renderer::End (SSE Display Tweaks) holds native's recorded frames there, instead of the render thread sleeping that long before the next frame" },
+			{ .name = "CS_NATIVE_PRESENT_HOOKS", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: other plugins' hooks on the swap chain's Present run on native's render thread at each of its presents, instead of on the game thread once at each routed update's end (RenderGraph/Native/PluginPresents.h)" },
 			{ .name = "CS_NVPERF_BASELINE", .kind = Diagnostic, .description = "with CS_NVPERF_TEMPLATE: a report (label or .json path) to compare the trace with" },
 			{ .name = "CS_NVPERF_HALF_WIDTH", .kind = Diagnostic, .description = "with CS_NVPERF_TEMPLATE: the template's relativeHalfWidth (e.g. 0.01)" },
 			{ .name = "CS_NVPERF_LABEL", .kind = Diagnostic, .description = "with CS_NVPERF_TEMPLATE: the report's name (default: the template's)" },

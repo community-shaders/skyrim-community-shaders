@@ -21,6 +21,7 @@
 #include "EnginePorts/MainTick.h"
 #include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Native/RenderScene.h"
+#include "RenderGraph/Native/PluginPresents.h"
 #include "RenderGraph/Native/RenderThread.h"
 #include "RenderGraph/Native/WaterEffects.h"
 #include "RenderGraph/Fatal.h"
@@ -625,6 +626,9 @@ namespace Snapshot
 				}
 				// The render thread renders it, and the game thread goes on to the next update.
 				Routed::OnPublished();
+				// Where the engine would present: other plugins' hooks on the swap chain's Present. After the publish, so a hook that waits
+				// delays only the next update.
+				RenderGraph::Engine::Native::PluginPresents::RunAtUpdateEnd();
 			}
 
 			/** @brief The update's end: the update-rate cap's wait while the render thread renders (a_paced), and the periodic stats lines. */
@@ -641,6 +645,8 @@ namespace Snapshot
 					if (const auto line = RenderGraph::Engine::Native::WaterEffects::TakeStatsLine(); !line.empty())
 						logger::info("{}", line);
 					if (const auto line = RenderGraph::Engine::Native::RenderThread::TakeStatsLine(); !line.empty())
+						logger::info("{}", line);
+					if (const auto line = RenderGraph::Engine::Native::PluginPresents::TakeStatsLine(); !line.empty())
 						logger::info("{}", line);
 				}
 			}
