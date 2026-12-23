@@ -329,4 +329,7 @@ namespace SceneRenderer
 
 	/** @brief Bytes a group spans in a cbuffer layout, a multiple of 16. */
 	std::size_t ConstantGroupSize(const StageLayout& a_layout, std::span<const std::uint8_t> a_table, std::uint64_t a_variables, std::uint32_t a_firstVariable);
+	/** @brief Whether a group packed through a_packed holds every variable a_read has, where a_read looks for it. */
+	bool ConstantGroupServes(const StageLayout& a_layout, std::span<const std::uint8_t> a_packed, std::span<const std::uint8_t> a_read, std::uint64_t a_variables,
+		std::uint32_t a_firstVariable);
 }

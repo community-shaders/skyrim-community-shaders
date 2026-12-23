@@ -57,6 +57,8 @@ namespace SceneRenderer::Draws
 			std::uint32_t samplers = 0;  // s0-s15 likewise
 			std::uint32_t features = 0;  // the feature texture slots likewise (Extensions::FeatureTextureRegister)
 			std::uint64_t tables = 0;    // the constant tables its blocks were packed with (a hash)
+			// The pipeline slot whose tables those are.
+			std::uint32_t packedFor = ~0u;
 			bool blocksOk = false;       // both blocks fit their places
 			// Where the VS block placed TexcoordOffset, which a feature patches on the GPU. ~0 means not placed.
 			std::uint32_t texcoordDword = ~0u;

@@ -163,7 +163,7 @@ namespace SceneRenderer::Draws
 		bool culled = false;
 		// Only the primary segment carries these. The other's are zero.
 		std::uint64_t materialRowsWritten = 0, pipelineRowsWritten = 0;
-		std::uint32_t rowTableConflicts = 0;  // pairs whose pipeline's constant tables are not the ones its material row was packed with
+		std::uint32_t rowTableConflicts = 0;  // pairs whose pipeline cannot read their material row, which another pipeline's constant tables packed
 		std::array<double, 7> partMs{};
 		// The resident region's inputs, which lead the payload's scene list. The body's inputList follows them.
 		KeptView<DrawInput> resident;
