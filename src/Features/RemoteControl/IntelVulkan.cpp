@@ -70,7 +70,7 @@ namespace GpuCounters::detail
 		constexpr CounterNames kCounters[]{
 			{ "GpuTime", "GPU Time Elapsed" },
 			{ "GpuCoreClocks", "GPU Core Clocks" },
-			{ "AvgGpuCoreFrequencyMHz", "AVG GPU Core Frequency" },
+			{ "AvgGpuCoreFrequencyMHz", "AVG GPU Core Frequency", "AvgGpuCoreFrequency" },
 			{ "XveActive", "XVE Active" },
 			{ "XveStall", "XVE Stall" },
 			{ "XveThreadOccupancy", "XVE Thread Occupancy" },
@@ -500,15 +500,22 @@ namespace GpuCounters::detail
 					}
 					const std::size_t metric = add(request.name, counter);
 					bool placed = false;
+					// Mesa's driver goes through the counters in order and takes the first counter set that has each, unless a set it
+					// already took has it. A counter that few sets have must therefore come before those that many have, GpuTime above all:
+					// behind them it costs a second pass although one set has them all.
 					for (auto& candidate : groups) {
 						candidate.push_back(metric);
 						if (placed = onePass(candidate); placed)
 							break;
 						candidate.pop_back();
+						candidate.insert(candidate.begin(), metric);
+						if (placed = onePass(candidate); placed)
+							break;
+						candidate.erase(candidate.begin());
 					}
 					if (placed)
 						continue;
-					if (std::vector<std::size_t> alone{ 0, metric }; onePass(alone)) {
+					if (std::vector<std::size_t> alone{ metric, 0 }; onePass(alone)) {
 						groups.push_back(std::move(alone));
 						continue;
 					}
@@ -636,9 +643,10 @@ namespace GpuCounters::detail
 				const std::uint32_t claimed = group->claimed.load(std::memory_order_relaxed);
 				const std::uint32_t recorded = std::min(claimed, kMaxQueries);
 				// Vulkan has the driver write a query's results at the start of the memory it is given. Intel's writes query q's at q
-				// strides from there. The memory has room for both, and GpuTime, first in every group, shows which place was written.
+				// strides from there. The memory has room for both, and a group's first counter shows which place was written.
 				constexpr std::uint64_t kUnwritten = std::numeric_limits<std::uint64_t>::max();
 				const std::size_t stride = members.size() * sizeof(VkPerformanceCounterResultKHR);
+				const auto timeMember = static_cast<std::size_t>(std::ranges::find(members, std::size_t{ 0 }) - members.begin());
 				std::vector<VkPerformanceCounterResultKHR> results(members.size() * recorded);
 				std::map<std::string, std::uint32_t> seen;
 				std::uint32_t unread = 0;
@@ -654,7 +662,7 @@ namespace GpuCounters::detail
 					const auto* const values = own->uint64 != kUnwritten ? own : results.data();
 					++seen[query.name];
 					auto& row = rows.try_emplace(query.name, metrics.size()).first->second;
-					const double time = static_cast<double>(values[0].uint64);
+					const double time = ToDouble(values[timeMember], counters[metricCounters[0]].storage);
 					for (std::size_t v = 0; v < members.size(); ++v) {
 						const auto& counter = counters[metricCounters[members[v]]];
 						// A share or a rate counts for as long as its run took.
@@ -717,7 +725,7 @@ namespace GpuCounters::detail
 			std::vector<MetricRequest> metrics;
 			std::vector<std::uint32_t> metricCounters;     // per metric, its index in counters
 			std::vector<double> metricScales;              // per metric, from the driver's unit to the one its name gives
-			std::vector<std::vector<std::size_t>> groups;  // metrics counted together, GpuTime first
+			std::vector<std::vector<std::size_t>> groups;  // metrics counted together, in the order the driver is given them; metric 0 is GpuTime
 			std::size_t current = 0;
 			std::unique_ptr<Group> group, retired;
 			Phase phase = Phase::Idle;
