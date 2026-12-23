@@ -2,6 +2,7 @@
 
 #include "Features/GrassCollision.h"
 #include "Profiler.h"
+#include "ShaderCache.h"
 #include "State.h"
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
@@ -299,6 +300,9 @@ GrassOptimizations::GrassPassSetup GrassOptimizations::SetupGrassPass(RE::BSShad
 		return GrassPassSetup::kOptimized;
 	}
 
+	// Native draws use the base shader.
+	RestoreBasePassPS();
+
 	// Restore material setup for draws that bypass optimized buckets.
 	const auto* shaderProperty = pass->shaderProperty;
 	if (loaded && shaderProperty && shaderProperty->material)
@@ -326,6 +330,35 @@ void GrassOptimizations::SetupOptimizedPass(const GrassBucket& b)
 		TruePBR::SetGrassPBRTextures(static_cast<const BSLightingShaderMaterialPBR*>(b.drawResources.material.get()));
 		UINT materialNum = 16;
 		ctx1->PSSetConstantBuffers1(1, 1, &bucketCB, &windowFirst, &materialNum);
+	}
+}
+
+void GrassOptimizations::BindSpecializedPS(const GrassBucket& b)
+{
+	auto* state = globals::state;
+	auto* shaderCache = globals::shaderCache;
+	const auto technique = static_cast<SIE::ShaderCache::GrassShaderTechniques>(state->currentPixelDescriptor & 0b1111);
+	if (technique != SIE::ShaderCache::GrassShaderTechniques::TruePbr || !shaderCache->IsEnabled() || !state->currentShader || !state->customPixelShader)
+		return;
+
+	if (!basePassPS)
+		basePassPS = reinterpret_cast<ID3D11PixelShader*>(state->customPixelShader->shader);
+
+	const uint32_t baseDesc = state->modifiedPixelDescriptor;
+	uint32_t desiredDesc = TruePBR::GetGrassPBRPixelDescriptor(baseDesc, b.drawResources.key.material.constants.flags);
+
+	// Displacement needs the alpha test to keep its offset inside the cutout.
+	const bool hasDisplacement = (desiredDesc & static_cast<uint32_t>(SIE::ShaderCache::GrassShaderFlags::PbrNoDisplacement)) == 0;
+	if (globals::game::shadowState->GetRuntimeData().depthStencilDepthMode == RE::BSGraphics::DepthStencilDepthMode::kTestEqual && !hasDisplacement) {
+		desiredDesc &= ~static_cast<uint32_t>(SIE::ShaderCache::GrassShaderFlags::AlphaTest);
+	}
+
+	auto* specialized = (desiredDesc != baseDesc) ? shaderCache->GetPixelShader(*state->currentShader, desiredDesc) : nullptr;
+	ID3D11PixelShader* d3dPS = specialized ? reinterpret_cast<ID3D11PixelShader*>(specialized->shader) : basePassPS;
+
+	if (d3dPS && d3dPS != boundOverridePS) {
+		globals::d3d::context->PSSetShader(d3dPS, nullptr, 0);
+		boundOverridePS = d3dPS;
 	}
 }
 
@@ -428,9 +461,18 @@ void GrassOptimizations::DrawBucket(GrassBucket& b)
 	}
 }
 
+void GrassOptimizations::RestoreBasePassPS()
+{
+	if (boundOverridePS && basePassPS && boundOverridePS != basePassPS)
+		globals::d3d::context->PSSetShader(basePassPS, nullptr, 0);
+	boundOverridePS = nullptr;
+	basePassPS = nullptr;
+	leanCommitReady = false;
+}
+
 void GrassOptimizations::EndDrawPass()
 {
-	leanCommitReady = false;
+	RestoreBasePassPS();
 	if (std::exchange(drawPassOpen, false))
 		globals::profiler->EndPass();
 }
@@ -691,6 +733,7 @@ void GrassOptimizations::Hooks::DrawInstanceTriShape::thunk(RE::BSRenderPass*, R
 			if (!std::exchange(first, false))
 				self.SetupOptimizedPass(*bucket);
 
+			self.BindSpecializedPS(*bucket);
 			self.DrawBucket(*bucket);
 		}
 

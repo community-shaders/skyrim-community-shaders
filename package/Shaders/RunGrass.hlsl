@@ -530,7 +530,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (!sphereNormal && !frontFace)
 		vertexNormal = -vertexNormal;
 
-#				ifdef GRASS_OPTIMIZATIONS
+#				if defined(GRASS_SIMPLE_SHADING)
+	const bool pbrDetail = false;
+#				elif defined(GRASS_OPTIMIZATIONS)
 	const bool pbrDetail = input.IsFar <= 0.5;
 #				else
 	const bool pbrDetail = true;
@@ -544,7 +546,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (pbrDetail)
 #				endif
 	{
-#				if defined(EXTENDED_MATERIALS)
+#				if defined(EXTENDED_MATERIALS) && !defined(GRASS_PBR_NO_DISPLACEMENT)
 		[branch] if (SharedData::extendedMaterialSettings.EnableParallax && PBRParams5.y > 0.0 &&
 					 (PBRFlags & PBR::Flags::HasDisplacement) != 0)
 		{
@@ -626,7 +628,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 	}
 
-	[branch] if (pbrDetail && (PBRFlags & PBR::Flags::Fuzz) != 0)
+#				if !defined(GRASS_PBR_NO_FUZZ)
+	const bool fuzzDetail = pbrDetail;
+#				else
+	const bool fuzzDetail = false;
+#				endif
+	[branch] if (fuzzDetail && (PBRFlags & PBR::Flags::Fuzz) != 0)
 	{
 		material.FuzzColor = Color::LinearSRGBToWorking(PBRParams3.xyz);
 		material.FuzzWeight = PBRParams3.w;
@@ -640,7 +647,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 
 	const float grassNdotV = clamp(abs(dot(normal, viewDirection)), EPSILON_DOT_CLAMP, 1.0f);
-	material.Fuzz = PBR::CreateFuzzLayer(material, grassNdotV, pbrDetail);
+	material.Fuzz = PBR::CreateFuzzLayer(material, grassNdotV, fuzzDetail);
 	PBR::CacheFuzzLTC(material.Fuzz, normal, viewDirection, grassNdotV);
 
 	float3 viewPosition = mul(FrameBuffer::CameraView, float4(input.WorldPosition.xyz, 1)).xyz;

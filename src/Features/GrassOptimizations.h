@@ -365,8 +365,14 @@ private:
 	/** @brief Binds all geometry and material resources for a ready optimized bucket. */
 	void SetupOptimizedPass(const GrassBucket& b);
 
+	/** @brief Binds the bucket's specialized pixel shader in PBR color passes. */
+	void BindSpecializedPS(const GrassBucket& b);
+
 	/** @brief Issue a bucket's indirect draw for each active tier. */
 	void DrawBucket(GrassBucket& b);
+
+	/** @brief Rebinds the technique's pixel shader and invalidates cached draw state. */
+	void RestoreBasePassPS();
 
 	/** @brief Ends profiling and invalidates cached draw state. */
 	void EndDrawPass();
@@ -376,6 +382,8 @@ private:
 	// Native draws invalidate this technique's cached engine state.
 	bool leanCommitReady = false;
 	float committedAlphaTestRef = 0.0f;
+	ID3D11PixelShader* basePassPS = nullptr;
+	ID3D11PixelShader* boundOverridePS = nullptr;
 
 	GrassBucketStore bucketStore;
 
