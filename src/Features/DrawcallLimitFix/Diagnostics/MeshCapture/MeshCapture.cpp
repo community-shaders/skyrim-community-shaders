@@ -93,7 +93,8 @@ namespace DCLF::Diagnostics::MeshCapture
 			"object-picture.bin  three planes of width x height 32-bit words, top row first: the draw (0xFFFFFFFF: none), the triangle in it,\n"
 			"                    and the depth's bits. With upscaling the frame fills its top left part, drawnWidth x drawnHeight in frame.json\n"
 			"draws.csv           the draws the GPU made in the Z-prepass, by the picture's draw number: their object and mesh\n"
-			"objects.tsv         the objects: name and parents, owner, bound, world matrix, drawn index ranges and material\n"
+			"objects.tsv         the objects: name and parents, owner, bound, world matrix, drawn index ranges and material. \"the shape's\n"
+			"                    mesh\" is \"same\" when the engine's shape has the buffers drawn, and else what it has instead\n"
 			"meshes.tsv          the meshes (geometry slots) and their checks. \"step\" names what broke a failed one:\n"
 			"                      upload           the vertices or indices on the GPU are not what the engine gave, and were never moved\n"
 			"                      move             the same, and the geometry pool has moved them\n"
@@ -104,6 +105,9 @@ namespace DCLF::Diagnostics::MeshCapture
 			"                    Failed meshes and those that leave their bound are also compared with the engine's own copy, others show \"-\"\n"
 			"history.txt         per mesh: when its vertices and indices were made and moved, its ranges in the index pool, and for object LOD\n"
 			"                    when its drawn ranges changed\n"
+			"stale.tsv           every object in the scene, in view or not, that is drawn with another mesh than its shape has now. An object\n"
+			"                    changed within the last frames can be here for that alone. frame.json says how many were compared\n"
+			"shapes.txt          per drawn or stale object: when its shape was read, detached and given a mesh, and with which buffers\n"
 			"pools.txt           both pools' counters, and what the history costs\n"
 			"bytes/              the bytes of suspect meshes and of drawn object LOD, up to a size: the GPU's vertices and indices, and where\n"
 			"                    they differ the index pool's indices and the engine's own copy. Indices have 16 bits, meshes.tsv has the stride\n"
@@ -182,6 +186,7 @@ namespace DCLF::Diagnostics::MeshCapture
 				j["picture"] = "skipped: " + a_run.noPicture;
 			const auto& totals = a_run.totals;
 			j["check"] = { { "meshes", a_run.drawn.meshes.size() }, { "objectLod", lod }, { "failed", totals.failed }, { "leaveTheirBound", leaves },
+				{ "objectsCompared", a_run.scene.compared }, { "objectsStale", a_run.scene.stale.size() },
 				{ "withoutChecksum", unchecked }, { "bytesRead", totals.bytes }, { "bytesKept", totals.keptBytes }, { "leftOutOfBytes", totals.leftOut },
 				{ "copyMs", totals.copyMs }, { "checkMs", totals.checkMs }, { "ms", std::chrono::duration<double, std::milli>(Clock::now() - a_run.start).count() } };
 			if (!a_run.damage.what.empty())
@@ -230,6 +235,9 @@ namespace DCLF::Diagnostics::MeshCapture
 				if (mesh.Failed() && failed.size() < 2000)
 					failed += fmt::format("\n  mesh {} of object {} ({} pixels{}): {}: {}", mesh.slot, mesh.objects[0], mesh.pixels, mesh.lod ? ", object LOD" : "", mesh.step, mesh.detail);
 			run->notes.emplace_back("mesh/meshes.tsv", fmt::format("ok: {} failed of {} meshes", run->totals.failed, run->drawn.meshes.size()));
+			run->notes.emplace_back("mesh/stale.tsv", fmt::format("ok: {} of {} objects drawn with another mesh than their shape's", run->scene.stale.size(), run->scene.compared));
+			if (!run->scene.stale.empty())
+				logger::warn("[DCLF] capture: {} of {} objects are drawn with another mesh than their shape has: mesh/stale.tsv", run->scene.stale.size(), run->scene.compared);
 			run->notes.emplace_back("mesh/object-picture.bin", run->picture ? std::string("ok") : "skipped: " + run->noPicture);
 			if (!run->damageWish.empty())
 				run->notes.emplace_back("mesh/damage", (run->damage.read && run->totals.failed ? "ok: " : "failed: ") + run->damage.what);

@@ -337,12 +337,22 @@ is a hint and no failure, since some of the game's meshes do.
 | `objects.tsv` | Each object's name, parents, owner, bound, world matrix and drawn index ranges. |
 | `meshes.tsv` | Each mesh's checks, places, counts and layout. |
 | `history.txt` | Per mesh: when its buffers were made and moved, its index pool ranges, and when object LOD's drawn ranges changed. |
+| `stale.tsv` | Every object in the scene, in view or not, that is drawn with another mesh than its shape has. |
+| `shapes.txt` | Per drawn or stale object: when its shape was read, attached, detached and given a mesh, and which buffers each had. |
 | `pools.txt` | Both pools' counters, and what recording the history costs. |
 | `bytes/` | The bytes of suspect meshes, up to 192 MB, and of the most visible object LOD, up to 4 MB: the GPU's, and where they differ the index pool's and the engine's own copy. |
 
 The picture has what the GPU-driven Z-prepass draws. It leaves out grass and tree LOD, first person, decals, water, and blended and effect
 draws. Cells the CPU-driven pipeline draws (interiors) have no picture: there the meshes of every object in a draw set are checked, seen or
 not. Meshes the engine rewrites (faces) have no checksum, and a mesh a plugin wrote into has none from then on.
+
+For a whole object in the wrong place or with another object's mesh, look at "the shape's own mesh" of the pixel's object first:
+
+- `DIFFERS`: the scene draws a mesh the engine's shape no longer has. The shape's history below it shows the last mesh the scene read
+  and the last one it drew. A mesh that was read and never drawn is the scene's fault, one never read is a write no hook reported.
+- `same`: the engine's own shape has that mesh. `asked for by` in the mesh's history names the plugin or the game that made the buffer.
+
+A capture finds stale objects that are no longer on the screen too, so it helps even after the player has turned away.
 
 The history is always recorded (`EnginePorts/Buffers/GeometryHistory.h`, `Diagnostics/MeshCapture/MeshHistory.h`): the checksum is
 taken on the thread that makes the buffer, and the events go into rings of a fixed size. `pools.txt` has the times and the memory.

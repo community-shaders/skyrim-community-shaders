@@ -65,6 +65,22 @@ def print_object(row: dict[str, str]) -> None:
     print(f"  bound {row['bound x']} {row['bound y']} {row['bound z']}, radius {row['bound radius']}")
     print(f"  world {row['world (3 rows)']}")
     print(f"  draws index ranges {row['drawn index ranges']}")
+    if own := row.get("the shape's mesh"):
+        print(f"  the shape's own mesh against the drawn one: {own}")
+
+
+def print_shape(capture: Capture, number: str) -> None:
+    """What the scene learned of an object's shape, from shapes.txt. Older captures have none."""
+    if not capture.has("shapes.txt"):
+        return
+    found = False
+    for line in capture.read("shapes.txt").decode("utf-8", "replace").splitlines():
+        if line.startswith("object "):
+            found = line.split(" ", 2)[1] == number
+            if found:
+                print("its shape's history" + (" (drawn with another mesh than the shape has)" if line.endswith(" STALE") else ""))
+        elif found:
+            print(line)
 
 
 def print_mesh(capture: Capture, row: dict[str, str]) -> None:
@@ -112,10 +128,18 @@ def main() -> int:
             sys.exit(f"mesh {args.mesh} was not drawn")
         for number in by_mesh[args.mesh]["objects"].split(","):
             print_object(objects[number])
+            print_shape(capture, number)
         print_mesh(capture, by_mesh[args.mesh])
         return 0
     if args.x is None or args.y is None:
         print_list(meshes, objects)
+        if capture.has("stale.tsv"):
+            stale = capture.rows("stale.tsv", "\t")
+            print(f"{len(stale)} of {frame['check']['objectsCompared']} objects are drawn with another mesh than their shape has")
+            for row in stale[:30]:
+                own = row["the shape's mesh"]
+                print(f"  object {row['object']} at {row['x']} {row['y']} {row['z']}: {row['name < parents']}\n    {own}")
+                print_shape(capture, row["object"])
         return 0
     if not capture.has("object-picture.bin"):
         print(f"There is no object picture ({frame['picture']}). The meshes:")
@@ -141,6 +165,7 @@ def main() -> int:
     print(f"({args.x}, {args.y}), drawn as ({x}, {y}): draw {draw} of phase {row['phase']}, triangle {triangle}, depth {depth:.6f}, {row['pixels']} pixels in all")
     if row["object"] in objects:
         print_object(objects[row["object"]])
+        print_shape(capture, row["object"])
     else:
         print(f"object {row['object']} is not in the tables: the draw itself is wrong")
     if row["mesh"] in by_mesh:

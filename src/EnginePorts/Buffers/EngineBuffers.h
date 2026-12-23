@@ -46,6 +46,9 @@ namespace RenderGraph::Engine::Buffers
 		std::shared_ptr<const org::Range> range;
 	};
 
+	/** @brief Direct::contents of a static geometry buffer, 0 for any other. a_buffer must stay alive during the call. Any thread. */
+	std::uint64_t ContentsOf(ID3D11Buffer* a_buffer);
+
 	/** @brief Nullopt for a plain D3D11 buffer or outside graph mode. a_buffer must stay alive during the call. Any thread. */
 	std::optional<Direct> Resolve(ID3D11Buffer* a_buffer);
 

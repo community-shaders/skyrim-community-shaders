@@ -83,12 +83,13 @@ namespace RenderGraph::Engine::Buffers
 			std::uint32_t frame = 0;  // when it was made
 			std::uint32_t moves = 0;
 			bool rewritten = false;  // a plugin has written into it since, so the checksum no longer describes it
+			std::uintptr_t maker = 0;  // the code that asked for it: the caller of the engine's creator, or of the device
 		};
 
 		std::uint64_t Checksum(const void* a_data, std::size_t a_bytes);
 
-		/** @brief Any thread. a_data are the bytes a_item was made with. */
-		void Created(const std::shared_ptr<org::RangeItem>& a_item, const void* a_data);
+		/** @brief Any thread. a_data are the bytes a_item was made with, a_maker an address in the code that asked for it. */
+		void Created(const std::shared_ptr<org::RangeItem>& a_item, const void* a_data, std::uintptr_t a_maker);
 
 		/** @brief The presenting thread, once a frame. Files what was created and moved since. */
 		void EndFrame();

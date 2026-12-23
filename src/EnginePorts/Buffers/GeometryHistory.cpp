@@ -89,7 +89,7 @@ namespace RenderGraph::Engine::Buffers::GeometryHistory
 		return XXH3_64bits(a_data, a_bytes);
 	}
 
-	void Created(const std::shared_ptr<org::RangeItem>& a_item, const void* a_data)
+	void Created(const std::shared_ptr<org::RangeItem>& a_item, const void* a_data, std::uintptr_t a_maker)
 	{
 		if (!a_item || !a_data)
 			return;
@@ -104,6 +104,7 @@ namespace RenderGraph::Engine::Buffers::GeometryHistory
 		made.record.made = made.record.last = PlaceOf(*a_item);
 		made.record.bytes = static_cast<std::uint32_t>(a_item->Bytes());
 		made.record.frame = FrameNow();
+		made.record.maker = a_maker;
 		Get().created.Push(std::move(made));
 	}
 

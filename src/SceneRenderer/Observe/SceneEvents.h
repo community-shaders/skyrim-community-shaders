@@ -32,6 +32,19 @@ namespace DCLF::Diagnostics
 		std::uint32_t fields;
 	};
 
+	/**
+	 * @brief A geometry slot was given a shape's mesh, or an object now draws from another slot than before. `object` is ~0 for the first.
+	 * The buffers are the slot's, as the tables have them.
+	 */
+	struct MeshSlotWritten
+	{
+		const void* shape;
+		std::uint32_t object;
+		std::uint32_t slot;
+		const SceneRenderer::GeometryBuffers& buffers;
+		const std::shared_ptr<const void>& vertexOwner;
+	};
+
 	/** @brief First in the coordinator's event drains. */
 	struct EventsCollecting
 	{

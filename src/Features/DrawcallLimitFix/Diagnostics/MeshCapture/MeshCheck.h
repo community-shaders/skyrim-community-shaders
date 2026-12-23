@@ -42,6 +42,7 @@ namespace DCLF::Diagnostics::MeshCapture
 		RE::NiTransform world;
 		RE::NiPoint3 centre;
 		float radius = 0.0f;
+		std::string ownMesh = "-";  // "same" when the shape has the buffers it is drawn with, else what it has. "-" when not compared
 	};
 
 	/** @brief The index pool every plain indexed draw reads, as the frame left it. */
@@ -58,6 +59,8 @@ namespace DCLF::Diagnostics::MeshCapture
 		std::shared_ptr<const SceneTables> tables;  // immutable
 		std::optional<PoolRanges> pool;
 		std::map<std::uint32_t, ObjectFacts> objects;  // of the drawn ones
+		std::map<std::uint32_t, ObjectFacts> stale;    // of every object whose shape has another mesh than its own, drawn in the frame or not
+		std::uint32_t compared = 0;                    // objects whose mesh was compared with their shape's
 
 		const ObjectFacts* FactsOf(std::uint32_t a_object) const
 		{

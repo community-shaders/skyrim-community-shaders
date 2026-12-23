@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshCheck.h"
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshHistory.h"
 
+#include "EnginePorts/CodeCheck.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
 #include "SceneRenderer/Gpu/ScenePublish.h"
 #include "SceneRenderer/Render/Main/Resources.h"
@@ -32,7 +33,7 @@ namespace DCLF::Diagnostics::MeshCapture
 			for (const auto& mesh : a_drawn.meshes)
 				for (const auto object : mesh.objects)
 					objects[object].push_back(mesh.slot);
-			std::string text = "object\tmeshes\tobject LOD\towner\tname < parents\ttype\tflags\tbound x\tbound y\tbound z\tbound radius\tworld (3 rows)\tdrawn index ranges\tmaterial\n";
+			std::string text = "object\tmeshes\tobject LOD\towner\tname < parents\ttype\tflags\tbound x\tbound y\tbound z\tbound radius\tworld (3 rows)\tdrawn index ranges\tmaterial\tthe shape's mesh\n";
 			for (const auto& [object, meshes] : objects) {
 				std::string slots, ranges;
 				for (const auto slot : meshes) {
@@ -42,7 +43,7 @@ namespace DCLF::Diagnostics::MeshCapture
 				const auto* shape = object < tables.objectGeometry.size() ? tables.objectGeometry[object] : nullptr;
 				const auto* known = a_scene.FactsOf(object);
 				if (!shape || !known) {
-					text += fmt::format("{}\t{}\t0\t-\t({})\t-\t-\t0\t0\t0\t0\t-\t{}\t-\n", object, slots, shape ? "gone since the frame" : "no shape in the tables", ranges);
+					text += fmt::format("{}\t{}\t0\t-\t({})\t-\t-\t0\t0\t0\t0\t-\t{}\t-\t-\n", object, slots, shape ? "gone since the frame" : "no shape in the tables", ranges);
 					continue;
 				}
 				ScenePublish::ChainFacts facts;
@@ -53,10 +54,10 @@ namespace DCLF::Diagnostics::MeshCapture
 				for (std::uint32_t r = 0; r < 3; ++r)
 					rows += fmt::format("{}{:.6g} {:.6g} {:.6g} {:.6g}", r ? " | " : "", world.rotate.entry[r][0] * world.scale, world.rotate.entry[r][1] * world.scale,
 						world.rotate.entry[r][2] * world.scale, translate[r]);
-				text += fmt::format("{}\t{}\t{}\t{}\t{}\t{}\t{:#x}\t{:.1f}\t{:.1f}\t{:.1f}\t{:.1f}\t{}\t{}\t{}: {}, pixel descriptor {:08X}\n", object, slots, known->lod ? 1 : 0,
+				text += fmt::format("{}\t{}\t{}\t{}\t{}\t{}\t{:#x}\t{:.1f}\t{:.1f}\t{:.1f}\t{:.1f}\t{}\t{}\t{}: {}, pixel descriptor {:08X}\t{}\n", object, slots, known->lod ? 1 : 0,
 					facts.ownerID ? fmt::format("{} {:08X}", RE::FormTypeToString(facts.ownerType), facts.ownerID) : std::string("-"), known->chain, known->type,
 					tables.objects[object].flags, known->centre.x, known->centre.y, known->centre.z, known->radius, rows, ranges, tables.objects[object].materialIndex, known->material,
-					tables.objects[object].pipelineIndex < tables.pipelines.size() ? tables.pipelines[tables.objects[object].pipelineIndex].pixelDescriptor : 0u);
+					tables.objects[object].pipelineIndex < tables.pipelines.size() ? tables.pipelines[tables.objects[object].pipelineIndex].pixelDescriptor : 0u, known->ownMesh);
 			}
 			return text;
 		}
@@ -103,6 +104,69 @@ namespace DCLF::Diagnostics::MeshCapture
 			a_files.push_back(std::move(file));
 		}
 
+		/** @brief The objects whose shape has another mesh than they are drawn with. */
+		std::string StaleText(const FrameScene& a_scene)
+		{
+			std::string text = "object\tmesh\tdrawn\tname < parents\tx\ty\tz\tthe shape's mesh\n";
+			for (const auto& [object, facts] : a_scene.stale)
+				text += fmt::format("{}\t{}\t{}\t{}\t{:.1f}\t{:.1f}\t{:.1f}\t{}\n", object, a_scene.tables->objects[object].geometryIndex, a_scene.objects.contains(object) ? 1 : 0, facts.chain,
+					facts.world.translate.x, facts.world.translate.y, facts.world.translate.z, facts.ownMesh);
+			return text;
+		}
+
+		/** @brief What the scene learned of the drawn and the stale objects' shapes, and drew them with. */
+		std::string ShapesText(const FrameScene& a_scene)
+		{
+			using What = MeshHistory::ShapeEvent::What;
+			std::uint64_t lost = 0;
+			const auto events = MeshHistory::ShapeEvents(lost);
+			ankerl::unordered_dense::map<const void*, std::vector<const MeshHistory::ShapeEvent*>> eventsOf;
+			for (const auto& event : events)
+				eventsOf[event.shape].push_back(&event);
+			std::string text = fmt::format(
+				"The drawn and the stale objects' shapes by render frame: what was read of their mesh, and what they were drawn with.\n"
+				"Kept since the start: the last {} events ({} older ones are gone).\n"
+				"The history goes by the shape's address, so what comes before a detach can be an earlier shape's that lay there.\n"
+				"Contents name a buffer's bytes, as in history.txt and meshes.tsv. A capture whose number is below an earlier one's changes nothing. A capture that read the mesh the last one did is left out.\n\n",
+				events.size(), lost);
+			std::map<std::uint32_t, const ObjectFacts*> shown;
+			for (const auto* facts : { &a_scene.objects, &a_scene.stale })
+				for (const auto& [object, known] : *facts)
+					shown.emplace(object, &known);
+			for (const auto& [object, known] : shown) {
+				const auto* shape = object < a_scene.tables->objectGeometry.size() ? a_scene.tables->objectGeometry[object] : nullptr;
+				text += fmt::format("object {} {}{}\n", object, known->chain, a_scene.stale.contains(object) ? " STALE" : "");
+				const auto at = eventsOf.find(shape);
+				if (at == eventsOf.end())
+					continue;
+				for (const auto* event : at->second) {
+					const auto mesh = fmt::format("{} vertices of contents {}, {} indices of contents {}", event->vertexCount, event->vertices, event->indexCount, event->indices);
+					text += fmt::format("  frame {}: ", event->frame);
+					switch (event->what) {
+					case What::Captured:
+						text += fmt::format("captured (number {}): {}\n", event->sequence, mesh);
+						break;
+					case What::CapturedAtLoad:
+						text += fmt::format("attached with its capture from the load (number {}): {}\n", event->sequence, mesh);
+						break;
+					case What::Updated:
+						text += "a hook reported another mesh\n";
+						break;
+					case What::Detached:
+						text += "detached\n";
+						break;
+					case What::SlotGiven:
+						text += fmt::format("mesh {} given for it: {}\n", event->slot, mesh);
+						break;
+					case What::Drawn:
+						text += fmt::format("object {} draws mesh {}: {}\n", event->object, event->slot, mesh);
+						break;
+					}
+				}
+			}
+			return text;
+		}
+
 		std::string HistoryText(const SceneTables& a_tables, const DrawnMeshes& a_drawn)
 		{
 			using PoolEvent = MeshHistory::PoolEvent;
@@ -132,9 +196,9 @@ namespace DCLF::Diagnostics::MeshCapture
 					text += fmt::format("  {}: contents {}, not in the geometry pool\n", a_what, a_contents);
 					return;
 				}
-				text += fmt::format("  {}: contents {}, made at frame {} at {}:{}, {} bytes, checksum {:016x}, moved {} times{}\n", a_what, a_contents, a_record->frame,
+				text += fmt::format("  {}: contents {}, made at frame {} at {}:{}, {} bytes, checksum {:016x}, moved {} times{}, asked for by {}\n", a_what, a_contents, a_record->frame,
 					a_record->made.view, a_record->made.offset, a_record->bytes, a_record->checksum, a_record->moves,
-					a_record->rewritten ? ", then written by a plugin" : "");
+					a_record->rewritten ? ", then written by a plugin" : "", ::RenderGraph::Engine::CodeCheck::ModuleName(a_record->maker));
 				if (const auto at = movesOf.find(a_contents); at != movesOf.end())
 					for (const auto* move : at->second)
 						text += fmt::format("    frame {}: moved from {}:{} to {}:{} in batch {}\n", move->frame, move->from.view, move->from.offset, move->to.view, move->to.offset,
@@ -232,5 +296,7 @@ namespace DCLF::Diagnostics::MeshCapture
 		if (a_picture)
 			AddPicture(*a_picture, a_drawn, a_files);
 		AddText(a_files, "history.txt", HistoryText(*a_scene.tables, a_drawn));
+		AddText(a_files, "stale.tsv", StaleText(a_scene));
+		AddText(a_files, "shapes.txt", ShapesText(a_scene));
 	}
 }

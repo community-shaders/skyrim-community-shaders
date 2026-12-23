@@ -3,6 +3,9 @@
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshCheck.h"
 #include "SceneRenderer/Render/Main/Resources.h"
 
+#include "EnginePorts/Buffers/EngineBuffers.h"
+#include "EnginePorts/CodeCheck.h"
+#include "Utils/Switches.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
 #include "SceneRenderer/Gpu/GpuResources.h"
 #include "SceneRenderer/Render/Internal.h"
@@ -107,6 +110,37 @@ namespace DCLF::Diagnostics::MeshCapture
 			return shape && a_object < a_now.objectGeometry.size() && a_now.objectGeometry[a_object] == shape ? shape : nullptr;
 		}
 
+		/** @brief Whether the shape has the buffers the tables draw it with, and what it has when they are others. */
+		std::string OwnMesh(const SceneTables& a_tables, std::uint32_t a_slot, const RE::BSGeometry& a_shape)
+		{
+			const auto& data = a_shape.GetGeometryRuntimeData();
+			// A skin's partitions have buffers of their own, and a layer draws a second index list.
+			if (data.skinInstance || !const_cast<RE::BSGeometry&>(a_shape).AsTriShape() || a_slot >= a_tables.geometries.size() ||
+				(a_slot < a_tables.geometryLayerKey.size() && a_tables.geometryLayerKey[a_slot]))
+				return "-";
+			const auto* renderer = data.rendererData;
+			if (!renderer)
+				return "none";
+			auto* const vertices = reinterpret_cast<ID3D11Buffer*>(renderer->vertexBuffer);
+			auto* const indices = reinterpret_cast<ID3D11Buffer*>(renderer->indexBuffer);
+			const auto& drawn = a_tables.geometries[a_slot];
+			if (vertices == drawn.vertexBuffer && indices == drawn.indexBuffer)
+				return "same";
+			using ::RenderGraph::Engine::Buffers::ContentsOf;
+			const auto& shape = static_cast<const RE::BSTriShape&>(a_shape).GetTrishapeRuntimeData();
+			const auto vertexContents = ContentsOf(vertices);
+			const auto made = History::Find(vertexContents);
+			return fmt::format("DIFFERS: {} vertices of contents {} ({}), {} indices of contents {}. Drawn: {} vertices, {} indices of contents {}", shape.vertexCount, vertexContents,
+				made ? fmt::format("made at frame {} by {}", made->frame, ::RenderGraph::Engine::CodeCheck::ModuleName(made->maker)) : std::string("not in the geometry pool"),
+				shape.triangleCount * 3u, ContentsOf(indices), drawn.vertexCount, drawn.indexCount, drawn.indexContents);
+		}
+
+		ObjectFacts FactsOfShape(const RE::BSGeometry& a_shape, std::string&& a_ownMesh)
+		{
+			return { .lod = IsObjectLod(&a_shape), .skinned = a_shape.GetGeometryRuntimeData().skinInstance != nullptr, .type = static_cast<std::uint32_t>(const_cast<RE::BSGeometry&>(a_shape).GetType().underlying()),
+				.chain = Chain(&a_shape), .material = Material(a_shape), .world = a_shape.world, .centre = a_shape.worldBound.center, .radius = a_shape.worldBound.radius, .ownMesh = std::move(a_ownMesh) };
+		}
+
 		const Draws::IndexPool* Pool()
 		{
 			const auto* draws = DrawsView::Find();
@@ -122,8 +156,21 @@ namespace DCLF::Diagnostics::MeshCapture
 					const auto* shape = ShapeOf(*a_scene.tables, tables, object);
 					if (!shape || a_scene.objects.contains(object))
 						continue;
-					a_scene.objects.emplace(object, ObjectFacts{ .lod = IsObjectLod(shape), .skinned = shape->GetGeometryRuntimeData().skinInstance != nullptr, .type = static_cast<std::uint32_t>(shape->GetType().underlying()), .chain = Chain(shape), .material = Material(*shape), .world = shape->world, .centre = shape->worldBound.center, .radius = shape->worldBound.radius });
+					a_scene.objects.emplace(object, FactsOfShape(*shape, OwnMesh(*a_scene.tables, mesh.slot, *shape)));
 				}
+			bool pretend = ::Switches::Value("CS_DCLF_MESH_DAMAGE") == "stale";
+			// Every object, since the one that is wrong may be behind the camera by the time the capture records.
+			for (std::uint32_t object = 0; object < tables.objects.size() && object < tables.setPhases.size() && object < tables.objectGeometry.size(); ++object) {
+				const auto* shape = tables.setPhases[object] ? ShapeOf(*a_scene.tables, tables, object) : nullptr;
+				if (!shape)
+					continue;
+				auto own = OwnMesh(tables, tables.objects[object].geometryIndex, *shape);
+				if (own == kSame && std::exchange(pretend, false))
+					own = "DIFFERS: a test (CS_DCLF_MESH_DAMAGE)";
+				a_scene.compared += own != "-" ? 1u : 0u;
+				if (own != "-" && own != kSame)
+					a_scene.stale.emplace(object, FactsOfShape(*shape, std::move(own)));
+			}
 			for (auto& mesh : a_drawn.meshes)
 				Describe(a_scene, Pool(), mesh);
 			// Object LOD first and by pixels, which is the order the kept bytes fill up in.

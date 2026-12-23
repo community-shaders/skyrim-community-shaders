@@ -65,3 +65,4 @@ shots = ["lod"]
 "frame/contents files" = "ok"
 "mesh/meshes.tsv" = "ok: 0 failed of"
 "mesh/object-picture.bin" = "ok"
+"mesh/stale.tsv" = "ok: 0 of"

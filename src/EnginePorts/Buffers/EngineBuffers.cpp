@@ -137,12 +137,16 @@ namespace RenderGraph::Engine::Buffers
 	{
 		// The creator this thread runs, whose CreateBuffer calls are the engine's VB/IB. kCount outside every creator.
 		thread_local detail::Creator creating = detail::Creator::kCount;
+		// Who called the outermost creator: a plugin that has the engine build a mesh for it is named, not the engine.
+		thread_local std::uintptr_t creatingFor = 0;
 
 		struct CreatorScope
 		{
-			explicit CreatorScope(detail::Creator a_creator) :
+			CreatorScope(detail::Creator a_creator, std::uintptr_t a_caller) :
 				previous(creating)
 			{
+				if (previous == detail::Creator::kCount)
+					creatingFor = a_caller;
 				creating = a_creator;
 				detail::CensusCreate(a_creator);
 			}
@@ -162,7 +166,7 @@ namespace RenderGraph::Engine::Buffers
 		{
 			static Result thunk(Args... a_args)
 			{
-				const CreatorScope scope(Id);
+				const CreatorScope scope(Id, reinterpret_cast<std::uintptr_t>(_ReturnAddress()));
 				return func(a_args...);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -198,7 +202,7 @@ namespace RenderGraph::Engine::Buffers
 		}
 
 		/** @brief A static buffer's object in the geometry pool. Null while the graph has none. */
-		std::shared_ptr<org::RangeItem> MakeItem(detail::Creator a_creator, const D3D11_BUFFER_DESC& a_desc, const void* a_contents)
+		std::shared_ptr<org::RangeItem> MakeItem(detail::Creator a_creator, const D3D11_BUFFER_DESC& a_desc, const void* a_contents, std::uintptr_t a_maker)
 		{
 			auto& runtime = RenderGraphRuntime::Get();
 			auto* host = runtime.Host();
@@ -216,7 +220,7 @@ namespace RenderGraph::Engine::Buffers
 				if (!uploads)
 					RenderGraph::Fatal("engine buffers", "the graph has no upload service");
 				item = pool->Create(a_contents, a_desc.ByteWidth, KindName(a_creator, vertex), *uploads);
-				GeometryHistory::Created(item, a_contents);
+				GeometryHistory::Created(item, a_contents, a_maker);
 			} catch (const std::exception& e) {
 				RenderGraph::Fatal("engine buffers", fmt::format("a static buffer of {} bytes could not be made ({})", a_desc.ByteWidth, e.what()));
 			}
@@ -239,7 +243,7 @@ namespace RenderGraph::Engine::Buffers
 
 		winrt::com_ptr<ID3D11Buffer> MakeStatic(detail::Creator a_creator, const D3D11_BUFFER_DESC& a_desc, const void* a_contents)
 		{
-			auto item = MakeItem(a_creator, a_desc, a_contents);
+			auto item = MakeItem(a_creator, a_desc, a_contents, creatingFor);
 			if (!item)
 				return nullptr;
 			auto view = detail::GeometryView(a_desc, std::move(item));
@@ -253,9 +257,9 @@ namespace RenderGraph::Engine::Buffers
 		* trimmed under a helmet) make a buffer of their own and store it into the engine's TriShape. The plugin may also draw with the
 		* buffer on its own context, so it keeps the one its device made, and the copy hangs on that one for Resolve to find.
 		*/
-		void AttachPluginCopy(ID3D11Buffer* a_buffer, const D3D11_BUFFER_DESC& a_desc, const void* a_contents)
+		void AttachPluginCopy(ID3D11Buffer* a_buffer, const D3D11_BUFFER_DESC& a_desc, const void* a_contents, std::uintptr_t a_maker)
 		{
-			auto item = MakeItem(detail::Creator::Plugin, a_desc, a_contents);
+			auto item = MakeItem(detail::Creator::Plugin, a_desc, a_contents, a_maker);
 			if (item && Tripwire::AttachGraphResource(a_buffer, {}, {}, std::move(item)))
 				CountServed(detail::Creator::Plugin, a_desc.ByteWidth);
 		}
@@ -281,7 +285,7 @@ namespace RenderGraph::Engine::Buffers
 				const HRESULT result = func(a_this, a_desc, a_data, a_buffer);
 				if (creator == detail::Creator::kCount && SUCCEEDED(result) && a_buffer && *a_buffer && a_desc && IsStaticGeometry(*a_desc, a_data) &&
 					Tripwire::ForeignDraws::IsForeign(_ReturnAddress()))
-					AttachPluginCopy(*a_buffer, *a_desc, a_data->pSysMem);
+					AttachPluginCopy(*a_buffer, *a_desc, a_data->pSysMem, reinterpret_cast<std::uintptr_t>(_ReturnAddress()));
 				return result;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -356,6 +360,12 @@ namespace RenderGraph::Engine::Buffers
 			return false;
 		org::RangePool::Write(item, a_offset, a_data, a_size, *uploads);
 		return true;
+	}
+
+	std::uint64_t ContentsOf(ID3D11Buffer* a_buffer)
+	{
+		const auto item = a_buffer && Engine::GraphMode() ? Tripwire::GeometryOf(a_buffer) : nullptr;
+		return item ? item->Contents() : 0;
 	}
 
 	std::optional<Direct> Resolve(ID3D11Buffer* a_buffer)

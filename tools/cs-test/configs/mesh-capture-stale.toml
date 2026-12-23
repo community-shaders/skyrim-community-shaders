@@ -1,0 +1,9 @@
+# mesh-capture with one object said to be drawn with another mesh than its shape's (CS_DCLF_MESH_DAMAGE): the check must name that one alone.
+# Compose it: native-vulkan+mesh-capture-stale, native-d3d12+mesh-capture-stale.
+extends = ["mesh-capture"]
+
+[env]
+CS_DCLF_MESH_DAMAGE = "stale"
+
+[expect.capture_sections]
+"mesh/stale.tsv" = "ok: 1 of"

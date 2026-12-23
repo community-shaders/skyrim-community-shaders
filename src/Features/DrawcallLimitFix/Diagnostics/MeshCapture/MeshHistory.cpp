@@ -1,8 +1,12 @@
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshHistory.h"
 
 #include "Globals.h"
+#include "EnginePorts/Buffers/EngineBuffers.h"
 #include "EnginePorts/Buffers/GeometryHistory.h"
+#include "SceneRenderer/Gpu/GpuResources.h"
 #include "State.h"
+
+#include <ankerl/unordered_dense.h>
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Diagnostics::MeshHistory
@@ -12,6 +16,19 @@ namespace DCLF::Diagnostics::MeshHistory
 		using PoolRing = ::RenderGraph::Engine::Buffers::EventRing<PoolEvent, std::size_t(1) << 17>;
 		using RangeRing = ::RenderGraph::Engine::Buffers::EventRing<RangeEvent, std::size_t(1) << 15>;
 
+		using ShapeRing = ::RenderGraph::Engine::Buffers::EventRing<ShapeEvent, std::size_t(1) << 19>;
+
+		ShapeRing& Shapes()
+		{
+			static auto* ring = new ShapeRing();
+			return *ring;
+		}
+		// The scene lane's: the mesh each shape was last captured with. An attach reads a shape several times over, and only a change is news.
+		ankerl::unordered_dense::map<const void*, std::pair<std::uint64_t, std::uint64_t>>& LastCaptured()
+		{
+			static auto* last = new ankerl::unordered_dense::map<const void*, std::pair<std::uint64_t, std::uint64_t>>();
+			return *last;
+		}
 		PoolRing& Pool()
 		{
 			static auto* ring = new PoolRing();
@@ -66,8 +83,45 @@ namespace DCLF::Diagnostics::MeshHistory
 		Ranges().Push(event);
 	}
 
+	void NoteCapture(const SceneRenderer::SceneCapture::Records& a_records)
+	{
+		namespace Buffers = ::RenderGraph::Engine::Buffers;
+		const auto frame = FrameNow();
+		// A record holds its buffers, so they are alive here.
+		for (const auto& g : a_records.geometries) {
+			const std::pair mesh{ Buffers::ContentsOf(g.vertexBuffer), Buffers::ContentsOf(g.indexBuffer) };
+			const auto [last, first] = LastCaptured().try_emplace(g.key, mesh);
+			if (!first && std::exchange(last->second, mesh) == mesh)
+				continue;
+			Shapes().Push({ .shape = g.key, .vertices = mesh.first, .indices = mesh.second, .sequence = a_records.sequence, .frame = frame,
+				.what = a_records.loaded ? ShapeEvent::What::CapturedAtLoad : ShapeEvent::What::Captured, .vertexCount = g.vertexCount, .indexCount = g.triangleCount * 3u });
+		}
+	}
+
+	void NoteUpdate(const void* a_shape)
+	{
+		Shapes().Push({ .shape = a_shape, .frame = FrameNow(), .what = ShapeEvent::What::Updated });
+	}
+
+	void NoteDetach(std::span<RE::BSGeometry* const> a_shapes)
+	{
+		const auto frame = FrameNow();
+		for (const auto* shape : a_shapes) {
+			LastCaptured().erase(shape);
+			Shapes().Push({ .shape = shape, .frame = frame, .what = ShapeEvent::What::Detached });
+		}
+	}
+
+	void NoteSlot(const MeshSlotWritten& a_event)
+	{
+		Shapes().Push({ .shape = a_event.shape, .vertices = GpuResources::ContentsOf(a_event.vertexOwner), .indices = a_event.buffers.indexContents, .frame = FrameNow(),
+			.what = a_event.object == ~0u ? ShapeEvent::What::SlotGiven : ShapeEvent::What::Drawn, .vertexCount = a_event.buffers.vertexCount, .indexCount = a_event.buffers.indexCount,
+			.object = a_event.object, .slot = a_event.slot });
+	}
+
+	std::vector<ShapeEvent> ShapeEvents(std::uint64_t& a_lost) { return Shapes().Read(a_lost); }
 	std::vector<PoolEvent> PoolEvents(std::uint64_t& a_lost) { return Pool().Read(a_lost); }
 	std::vector<RangeEvent> RangeEvents(std::uint64_t& a_lost) { return Ranges().Read(a_lost); }
 
-	std::uint64_t MemoryBytes() { return PoolRing::Bytes() + RangeRing::Bytes(); }
+	std::uint64_t MemoryBytes() { return PoolRing::Bytes() + RangeRing::Bytes() + ShapeRing::Bytes(); }
 }

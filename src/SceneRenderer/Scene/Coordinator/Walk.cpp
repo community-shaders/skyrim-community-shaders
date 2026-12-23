@@ -394,7 +394,10 @@ namespace SceneRenderer::Scene
 		ObjectRecord object = RecordOfWrite(geometry, leaf, r, geometrySlot, timer, objectBoneRows);
 		// Past the last early return, so a slot is only taken by a record that is written.
 		const std::uint32_t slotBefore = trackedEntry->slot;
+		const std::uint32_t meshBefore = slotBefore != kNoObjectSlot ? tables.objects[slotBefore].geometryIndex : Tables::kSlotFree;
 		const std::uint32_t objectId = AcquireObjectSlot(*trackedEntry, geometry);
+		if (objectId != slotBefore || meshBefore != geometrySlot)
+			DCLF::Diagnostics::Notify(DCLF::Diagnostics::MeshSlotWritten{ geometry, objectId, geometrySlot, tables.geometries[geometrySlot], tables.geometryImports[geometrySlot].vertexOwner });
 		// Otherwise per-frame entries would drop and retake their binding every frame.
 		const bool keepMember = wasMember && objectId == slotBefore && a_bucket == Ineligible::None && !shadowOnly &&
 		                        !(tables.objects[objectId].flags & kObjectFree);
@@ -934,6 +937,7 @@ namespace SceneRenderer::Scene
 			tables.geometryLayerKey[slot] = a_source.layer ? 1 : 0;
 			if (!staleGeometry)
 				geometryIt = geometryIndex.emplace(a_source.key, slot).first;
+			DCLF::Diagnostics::Notify(DCLF::Diagnostics::MeshSlotWritten{ a_source.shape, ~0u, slot, tables.geometries[slot], tables.geometryImports[slot].vertexOwner });
 			a_timer.Add(BuildPart::Resolve);
 		} else if (resolveBuffers && tables.geometryLastUsed[geometryIt->second] != PassStamp()) {
 			a_timer.Add(BuildPart::DedupHit);
