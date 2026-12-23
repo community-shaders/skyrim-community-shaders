@@ -10,6 +10,7 @@
 #include "Features/RenderDoc.h"
 #include "Features/Upscaling.h"
 #include "Features/RemoteControl/GpuCountersTrace.h"
+#include "Diagnostics/RefWatch.h"
 #include "Diagnostics/Sections/IntelPanel.h"
 #include "EngineZones.h"
 #include "FrameAnnotations.h"
@@ -243,6 +244,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				Scheduling::EngineThreads::RaiseServingThread();
 				Scheduling::EngineJobs::LogEngineState();
 				Simulation::Lane::OnDataLoaded();
+				Diagnostics::RefWatch::Install();
 				Simulation::Physics::OnDataLoaded();
 				UnifiedPresetCatalog::GetSingleton().ShowBaselineConflicts();
 				EngineFix::InstallOnDataLoadedFixes();

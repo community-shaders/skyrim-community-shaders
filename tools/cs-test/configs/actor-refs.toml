@@ -1,0 +1,110 @@
+# The handle reference counts of everything near Whiterun, sampled once a second (CS_REF_WATCH, src/Diagnostics/RefWatch.h): a
+# reference whose count only rises is logged as "[RefWatch] climbing", with the call stacks that change it.
+# Riverwood first, where the Survival Mode prompt of a new game is answered: a menu that freezes the background runs the engine's own
+# Main::DrawFrame, which hides what only routed updates leave undone. Then the first visit to Whiterun, where its actors are
+# built, with a group of new NPCs (each needs its 3D rebuilt) and long enough for a reference a step to fill a count (1024). Then a
+# conversation in Dragonsreach. The update rate is uncapped, so a full count takes seconds.
+# With a plugin that spreads work over frames: --set 'game.mods_on=["Compat - Hitch Hunter"]'.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[game]
+save = "none"
+mods_off = ["TressFXSSE", "Skyrim Engine Telemetry"]
+
+[saved_settings.Advanced]
+"Update Rate Cap" = 0
+
+[env]
+CS_REF_WATCH = "1"
+
+[[steps]]
+at = "main-menu"
+frames = 60
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "msgbox"
+arg = "1"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "msgbox"
+arg = "1"
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "msgbox"
+arg = "1"
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "msgbox"
+arg = "1"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "coc WhiterunOrigin"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.placeatme 13B98 8"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+wait = "elapsed"
+wait_s = 30
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "talk"
+arg = "0"
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "talk"
+wait = "elapsed"
+wait_s = 5
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["talk"]

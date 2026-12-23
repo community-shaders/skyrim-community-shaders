@@ -2214,6 +2214,26 @@
 			"description": "1: every five seconds, the driver's Reflex frame report (GPU busy time and frame period, simulation and submit to GPU end) in the log's [Reflex] lines"
 		},
 		{
+			"name": "CS_REF_WATCH",
+			"key": "cs.ref_watch",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1: once a second, the count of every reference in the engine's handle table; one that keeps climbing towards the 10-bit limit is logged with who changes it, by call stack (Diagnostics/RefWatch.cpp)"
+		},
+		{
+			"name": "CS_REF_WATCH_FORM",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "a form ID (hex): CS_REF_WATCH records who changes this reference's count from the start, climbing or not"
+		},
+		{
 			"name": "CS_RENDERDOC_DLL",
 			"key": "",
 			"type": "string",

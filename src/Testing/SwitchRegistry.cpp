@@ -198,6 +198,8 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_PROFILER_LOG", .kind = Diagnostic, .description = "<frames>: the profiling window's rolling averages, logged every that many collected frames, sorted by cost" },
 			{ .name = "CS_REFERENCES_MAP_LOCK", .key = "cs.references_map_lock", .kind = Test, .description = "0: the save system's references maps are read and changed without a lock again, so the cell loader can crash in a moved references lookup (References Map Lock Fix off)" },
 			{ .name = "CS_REFLEX_REPORT", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: every five seconds, the driver's Reflex frame report (GPU busy time and frame period, simulation and submit to GPU end) in the log's [Reflex] lines" },
+			{ .name = "CS_REF_WATCH", .key = "cs.ref_watch", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: once a second, the count of every reference in the engine's handle table; one that keeps climbing towards the 10-bit limit is logged with who changes it, by call stack (Diagnostics/RefWatch.cpp)" },
+			{ .name = "CS_REF_WATCH_FORM", .kind = Diagnostic, .description = "a form ID (hex): CS_REF_WATCH records who changes this reference's count from the start, climbing or not" },
 			{ .name = "CS_RENDERDOC_DLL", .kind = Diagnostic, .description = "the RenderDoc DLL to load instead of the installed one" },
 			{ .name = "CS_RENDERDOC_REF_ALL", .kind = Diagnostic, .description = "0: RenderDoc's \"reference all resources\" option off (on by default: DXVK resources outlive its frame tracking)" },
 			{ .name = "CS_SHADER_DXC", .key = "cs.shader_dxc", .description = "a regular expression on <path>:<target>:<descriptor>: the shaders that build with DXC; empty: every shader with FXC" },
