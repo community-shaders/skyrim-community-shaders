@@ -644,6 +644,11 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		return !IsGameCode(a_caller) && !IsOwnCode(a_caller) && Enabled();
 	}
 
+	bool OuterIsForeign()
+	{
+		return t_outerCaller && !IsGameCode(t_outerCaller) && !IsOwnCode(t_outerCaller) && Enabled();
+	}
+
 	ID3D11DeviceContext* For(const void* a_caller, bool a_draws, bool a_dispatches)
 	{
 		a_caller = EffectiveCaller(a_caller);

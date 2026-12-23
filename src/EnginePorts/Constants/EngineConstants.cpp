@@ -7,6 +7,7 @@
 #include "Utils/Hash.h"
 
 #include "Utils/Switches.h"
+#include "Utils/ThreadOwned.h"
 
 #include "Globals.h"
 #include "EnginePorts/Buffers/UploadRing.h"
@@ -378,7 +379,7 @@ namespace RenderGraph::Engine::Constants
 
 			void LetGoUnseen()
 			{
-				for (auto& entry : entries) {
+				for (auto& entry : entries.Get()) {
 					if (!entry.buffer || frame - entry.seenFrame < kUnseenFrames)
 						continue;
 					entry.buffer = nullptr;
@@ -391,14 +392,15 @@ namespace RenderGraph::Engine::Constants
 
 			Entry* Insert(ID3D11Buffer* a_buffer)
 			{
-				if (entries.size() >= kIndexSize / 2) {
+				auto& known = entries.Get();
+				if (known.size() >= kIndexSize / 2) {
 					if (!warnedFull) {
 						warnedFull = true;
-						logger::warn("[ORG] engine constants: {} constant buffers seen; later ones are not captured", entries.size());
+						logger::warn("[ORG] engine constants: {} constant buffers seen; later ones are not captured", known.size());
 					}
 					return nullptr;
 				}
-				Entry& entry = entries.emplace_back();
+				Entry& entry = known.emplace_back();
 				entry.buffer = a_buffer;
 				entry.held.copy_from(a_buffer);
 				entry.seenFrame = frame;
@@ -522,7 +524,8 @@ namespace RenderGraph::Engine::Constants
 			bool warnedFull = false;
 			std::uint64_t logFrames = 600;
 
-			std::deque<Entry> entries;  // stable addresses
+			// Stable addresses. Adding an entry moves the list and the index, so it belongs to the thread that renders.
+			ThreadSide::OwnedBy<ThreadSide::Side::Render, std::deque<Entry>> entries{ "the engine constants' entries" };
 			std::array<Entry*, kIndexSize> index{};
 
 			std::array<std::array<Binding, kSlots>, kStages> bindings{};

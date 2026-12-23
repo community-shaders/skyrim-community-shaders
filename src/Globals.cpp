@@ -368,7 +368,7 @@ namespace globals
 		{
 			const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
 			HRESULT hr = func(This, pResource, Subresource, MapType, MapFlags, pMappedResource);
-			if (hr == S_OK)
+			if (hr == S_OK && !RenderGraph::Engine::Tripwire::ForeignDraws::OuterIsForeign())
 				OnContextMap(pResource, MapType, pMappedResource);
 			return hr;
 		}
@@ -385,7 +385,8 @@ namespace globals
 		static void thunk(ID3D11DeviceContext* This, ID3D11Resource* pResource, UINT Subresource)
 		{
 			const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
-			OnContextUnmap(pResource);
+			if (!RenderGraph::Engine::Tripwire::ForeignDraws::OuterIsForeign())
+				OnContextUnmap(pResource);
 			func(This, pResource, Subresource);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
@@ -398,8 +399,10 @@ namespace globals
 			UINT SrcDepthPitch)
 		{
 			const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
-			DrawcallLimitFix::OnUpdateSubresource(pDstResource, pDstBox, pSrcData);
-			RenderGraph::Engine::Constants::OnUpdateSubresource(pDstResource, pDstBox, pSrcData);
+			if (!RenderGraph::Engine::Tripwire::ForeignDraws::OuterIsForeign()) {
+				DrawcallLimitFix::OnUpdateSubresource(pDstResource, pDstBox, pSrcData);
+				RenderGraph::Engine::Constants::OnUpdateSubresource(pDstResource, pDstBox, pSrcData);
+			}
 			func(This, pDstResource, DstSubresource, pDstBox, pSrcData, SrcRowPitch, SrcDepthPitch);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
