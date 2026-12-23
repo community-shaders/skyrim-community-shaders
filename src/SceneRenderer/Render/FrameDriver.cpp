@@ -812,16 +812,30 @@ namespace SceneRenderer
 		return ::Snapshot::Holders::Left(::Snapshot::Holders::Scope::World);
 	}
 
+	namespace
+	{
+		/**
+		 * @brief Counts the scene of an ended world's ticket as taken, unless a render's Begin or a newer ticket got it first. The scene
+		 * left the post when the game half took it, so no later take sees it, and the snapshot builder starts nothing new until the last
+		 * scene it posted was taken.
+		 */
+		void PassOverSceneOf(const FrameTicket& a_ticket)
+		{
+			if (!a_ticket.sceneHanded.exchange(true, std::memory_order_acq_rel) && a_ticket.scene)
+				FrameDriver::Get().PassOver(*std::exchange(a_ticket.scene, std::nullopt));
+		}
+	}
+
 	void FrameDriver::EndGameTickets()
 	{
 		auto& driver = Get();
-		// No world frame renders this ticket now, so its scene goes with it rather than back to the post.
+		// No world frame renders this ticket now, so its scene is passed over rather than put back on the post.
 		{
 			std::scoped_lock lock(driver.recentTicketsMutex);
 			driver.leftTickets = std::exchange(driver.recentTickets, {});
 		}
 		if (driver.gameTicket) {
-			driver.gameTicket->sceneHanded.store(true, std::memory_order_release);
+			PassOverSceneOf(*driver.gameTicket);
 			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(driver.gameTicket));
 		}
 	}
@@ -837,9 +851,10 @@ namespace SceneRenderer
 		/** @brief Render side, once the world ended. What a ticket keeps of the world: its installed frame and its scene fragment. */
 		void DropWorldOf(const FrameTicket& a_ticket)
 		{
-			a_ticket.sceneHanded.store(true, std::memory_order_release);
+			PassOverSceneOf(a_ticket);
 			if (a_ticket.installed)
 				Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(a_ticket.installed));
+			// One a newer ticket's scene replaced: that one counts for it.
 			if (a_ticket.scene) {
 				Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::make_shared<RenderGraph::Frame::Revision::Fragment>(std::move(*a_ticket.scene)));
 				a_ticket.scene.reset();
