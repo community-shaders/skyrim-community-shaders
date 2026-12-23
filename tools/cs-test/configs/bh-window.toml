@@ -8,7 +8,7 @@
 #   missing, flickers or has another object's look.
 # - "inventory" and "inventory-resized": behind the menu, the world as it was when the menu opened, also after the window's change to
 #   1600x900. Wrong: the second has a black background.
-# - In the race menu, "paint-first" is the first face tint with a cheek mask that nothing used before, and "paint-again" the same tint
+# - In the race menu, with no helmet over the cheeks and once its camera has stopped moving, "paint-first" is the first face tint with a cheek mask that nothing used before, and "paint-again" the same tint
 #   made again. Both must show green on the face. Wrong: "paint-first" has none, since its mask was still loading, and only the second
 #   has it. Both without paint: the mask's file is not in the profile (CBBE has it), which the log's "[TEST] player-tint: head" line names.
 # Compose it: native-vulkan+bh-window, native-d3d12+bh-window.
@@ -214,11 +214,17 @@ arg = "1920x1080"
 at = "previous"
 frames = 60
 do = "console"
+arg = "player.removeallitems"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
 arg = "showracemenu"
 
 [[steps]]
 at = "previous"
-frames = 400
+frames = 1200
 do = "shot"
 arg = "face"
 
