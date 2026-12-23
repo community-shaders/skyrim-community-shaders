@@ -11,6 +11,7 @@
 #include <rhi.h>
 #include <winrt/base.h>
 
+#include <atomic>
 #include <memory>
 
 namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
@@ -28,6 +29,8 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 		rhi::ResourcePtr image;
 		// The layout native finds it in and leaves it in: Common (Vulkan's GENERAL, D3D12's common state) or CopyDest.
 		rhi::ResourceLayout rest = rhi::ResourceLayout::Common;
+		// Whether what the side device does to the texture when it makes it is on the queue. Native writes it only after that.
+		std::atomic<bool> made{ true };
 	};
 
 	/** @brief A native backend's side device. Made once, on the first foreign call; lives to the process's end. */

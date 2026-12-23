@@ -347,6 +347,9 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 		if (copies->empty())
 			return;
 		ZoneScopedN("CS.ForeignDraws.MirrorCopies");
+		// Submission order only, as for DrainSubmissions below: a mirror was made in an earlier update or this one.
+		for (const auto& copy : *copies)
+			copy.mirror->texture->made.wait(false, std::memory_order_acquire);
 		const bool submitted = ExternalWork::SubmitInOrder("foreign draws: engine texture mirrors", accesses, [&](rhi::CommandList& a_list) {
 			for (const auto& copy : *copies) {
 				const auto target = copy.mirror->texture->image.Get().GetHandle();

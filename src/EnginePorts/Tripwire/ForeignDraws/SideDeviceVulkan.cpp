@@ -24,6 +24,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 		{
 		public:
 			PFN_dxvkGetInteropResourceInfo resourceInfo = nullptr;
+			PFN_dxvkEnqueueQueueCallback enqueueQueueCallback = nullptr;
 
 			std::shared_ptr<RingTexture> MakeRingTexture(const char* a_name, UINT a_width, UINT a_height) override
 			{
@@ -103,6 +104,28 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 					return nullptr;
 				}
 				mirror->rest = *rest;
+				// DXVK clears a new texture in its own stream, which would reach the queue with the plugin's lists, after native's first
+				// copy into it. The callback flushes that stream now and runs once the clear is on the queue. DXVK skips a flush with
+				// nothing recorded on the context, and does not count its own clear, so an event is recorded first.
+				winrt::com_ptr<ID3D11Query> event;
+				constexpr D3D11_QUERY_DESC kEvent{ D3D11_QUERY_EVENT, 0 };
+				if (const HRESULT result = device->CreateQuery(&kEvent, event.put()); FAILED(result)) {
+					logger::warn("[ORG] foreign draws: DXVK could not make the event for {} ({:#x})", a_name, static_cast<std::uint32_t>(result));
+					return nullptr;
+				}
+				immediate->End(event.get());
+				mirror->made.store(false, std::memory_order_relaxed);
+				auto held = std::make_unique<std::shared_ptr<RingTexture>>(mirror);
+				const auto onQueue = [](void* a_held, VkQueue) {
+					const std::unique_ptr<std::shared_ptr<RingTexture>> texture(static_cast<std::shared_ptr<RingTexture>*>(a_held));
+					(*texture)->made.store(true, std::memory_order_release);
+					(*texture)->made.notify_all();
+				};
+				if (const HRESULT result = enqueueQueueCallback(device.get(), onQueue, held.get()); FAILED(result)) {
+					logger::warn("[ORG] foreign draws: DXVK did not take the callback for {} ({:#x})", a_name, static_cast<std::uint32_t>(result));
+					return nullptr;
+				}
+				held.release();
 				return mirror;
 			}
 		};
@@ -113,7 +136,8 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 		const HMODULE module = DxvkLoader::LoadForForeignDraws();
 		const auto create = module ? reinterpret_cast<PFN_dxvkCreateDeviceOnVkDevice>(::GetProcAddress(module, "dxvkCreateDeviceOnVkDevice")) : nullptr;
 		const auto resourceInfo = module ? reinterpret_cast<PFN_dxvkGetInteropResourceInfo>(::GetProcAddress(module, "dxvkGetInteropResourceInfo")) : nullptr;
-		if (!create || !resourceInfo) {
+		const auto enqueue = module ? reinterpret_cast<PFN_dxvkEnqueueQueueCallback>(::GetProcAddress(module, "dxvkEnqueueQueueCallback")) : nullptr;
+		if (!create || !resourceInfo || !enqueue) {
 			logger::warn("[ORG] foreign draws: the DXVK build has no dxvkCreateDeviceOnVkDevice; other plugins' overlays are not shown in native mode");
 			return nullptr;
 		}
@@ -131,6 +155,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 			return nullptr;
 		}
 		backend->resourceInfo = resourceInfo;
+		backend->enqueueQueueCallback = enqueue;
 		logger::info("[ORG] foreign draws: other plugins' D3D11 device is DXVK on the native Vulkan device ({} device extensions)", deviceExtensions.size());
 		return backend;
 	}
