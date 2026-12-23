@@ -95,7 +95,13 @@ cbuffer PerGeometry : register(b2)
 
 #	ifdef GRASS_COLLISION
 #		define GRASS_COLLISION_REGULAR_GRASS
+#		if defined(RENDER_DEPTH)
+#			define GRASS_COLLISION_CURRENT_ONLY
+#		endif
 #		include "GrassCollision\\GrassCollision.hlsli"
+#		if defined(RENDER_DEPTH)
+#			undef GRASS_COLLISION_CURRENT_ONLY
+#		endif
 #		undef GRASS_COLLISION_REGULAR_GRASS
 #	endif  // GRASS_COLLISION
 

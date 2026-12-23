@@ -10,6 +10,10 @@
             { "profile": "ps_5_0", "entry": "TerrainVTLodBakePS", "defines": [] },
             { "profile": "ps_5_0", "entry": "TerrainVTLodBakePS", "defines": ["TERRAIN_VARIATION"] }
         ],
+        "GrassOptimizations/GrassCullingCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["GRASS_WIND", "GRASS_COLLISION_MASK"] }
+        ],
         "ScreenSpaceGI/prefilterDepths.cs.hlsl": [
             { "defines": ["LINEAR_FILTER"] },
             { "defines": ["LINEAR_FILTER", "HALF_RES"] },

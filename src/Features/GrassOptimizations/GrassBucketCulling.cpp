@@ -22,6 +22,8 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const CullView& v
 	BuildFrustumSoA(frustumSoA, frustum);
 
 	globals::features::grassCollision.UpdateWindConstants(eyePosition);
+	if (globals::features::grassCollision.loaded)
+		globals::features::grassCollision.UpdateCollisionData();
 
 	CullParamsCB params{};
 
@@ -125,8 +127,10 @@ ID3D11ComputeShader* GrassOptimizations::GetCullCS()
 {
 	if (!cullCS && !cullCSFailed) {
 		std::vector<std::pair<const char*, const char*>> defines;
-		if (globals::features::grassCollision.loaded)
+		if (globals::features::grassCollision.loaded) {
 			defines.emplace_back("GRASS_WIND", "");
+			defines.emplace_back("GRASS_COLLISION_MASK", "");
+		}
 		cullCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\GrassOptimizations\\GrassCullingCS.hlsl", defines, "cs_5_0")));
 		if (!cullCS) {
 			cullCSFailed = true;
@@ -565,6 +569,7 @@ void GrassOptimizations::UploadCullState(ID3D11DeviceContext* ctx, CullParamsCB&
 	ID3D11Buffer* paramsCB = cullParamsCB->CB();
 	ctx->CSSetConstantBuffers(0, 1, &paramsCB);
 	globals::features::grassCollision.BindWindConstants(ctx);
+	globals::features::grassCollision.BindCullCollisionResources(ctx);
 	ctx->CSSetShader(cullCS.get(), nullptr, 0);
 
 	const uint32_t argumentCount = (uint32_t)visibleBuckets.size() * kTierCount * kArgsStride / sizeof(uint32_t);
@@ -591,8 +596,10 @@ void GrassOptimizations::UploadCullState(ID3D11DeviceContext* ctx, CullParamsCB&
 
 	ID3D11UnorderedAccessView* nullUAVs[2] = {};
 	ctx->CSSetUnorderedAccessViews(0, (UINT)std::size(nullUAVs), nullUAVs, nullptr);
-	ID3D11ShaderResourceView* nullSRVs[5] = {};
+	ID3D11ShaderResourceView* nullSRVs[6] = {};
 	ctx->CSSetShaderResources(0, (UINT)std::size(nullSRVs), nullSRVs);
+	ID3D11Buffer* nullCB = nullptr;
+	ctx->CSSetConstantBuffers(3, 1, &nullCB);
 	ctx->CSSetShader(nullptr, nullptr, 0);
 	globals::profiler->EndPass();
 

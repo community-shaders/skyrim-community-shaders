@@ -105,6 +105,50 @@ Texture2D<float> HiZ : register(t2);
 // x and y are the run's first source and dispatch group indices.
 StructuredBuffer<uint2> SliceTable : register(t3);
 
+#ifdef GRASS_COLLISION_MASK
+cbuffer CollisionCullParams : register(b3)
+{
+	float2 CollisionPosOffset;
+	uint2 CollisionArrayOrigin;
+	int2 CollisionValidMargin;
+	float CollisionTimeDelta;
+	uint CollisionBoundingBoxCount;
+	float CollisionCameraHeightDelta;
+	float3 _collisionPad;
+};
+
+Texture2D<unorm float> CollisionTileMask : register(t5);
+
+// Larger clumps outlast the recovery time in CollisionUpdateCS.
+static const float CollisionTileMaxReach = 256.0;
+
+bool HasActiveCollisionTile(float2 viewXY, float reach)
+{
+	if (reach > CollisionTileMaxReach)
+		return true;
+
+	const float2 cellF = ((viewXY - CollisionPosOffset) / 4096.0 + 0.5) * 512.0;
+	int2 cellLo = (int2)floor(cellF - 3.5);
+	int2 cellHi = (int2)floor(cellF + 3.5);
+	if (any(cellHi < 0) || any(cellLo >= 512))
+		return false;
+
+	cellLo = clamp(cellLo, 0, 511);
+	cellHi = clamp(cellHi, 0, 511);
+	const uint2 tileLo = ((uint2(cellLo) + CollisionArrayOrigin) & 511u) >> 3;
+	const uint2 tileHi = ((uint2(cellHi) + CollisionArrayOrigin) & 511u) >> 3;
+	
+	if (all(tileLo == tileHi))
+		return CollisionTileMask.Load(int3(tileLo, 0)) > 0.0;
+
+	const float active = max(
+		max(CollisionTileMask.Load(int3(tileLo.x, tileLo.y, 0)), CollisionTileMask.Load(int3(tileHi.x, tileLo.y, 0))),
+		max(CollisionTileMask.Load(int3(tileLo.x, tileHi.y, 0)), CollisionTileMask.Load(int3(tileHi.x, tileHi.y, 0))));
+
+	return active > 0.0;
+}
+#endif
+
 // RunGrass resolves each output record against its source instance and group.
 RWByteAddressBuffer Compacted : register(u0);
 // Each tier's DrawIndexedInstanced arguments store the instance count at byte offset 4.
@@ -319,7 +363,11 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 	}
 
 	flags = tier << GrassInstance::FlagTierShift;
-	if (distSq < CollisionDistSq)
+	if (distSq < CollisionDistSq
+#ifdef GRASS_COLLISION_MASK
+		&& HasActiveCollisionTile(dv.xy, Bucket.BoundExtent * max(1.0, abs(1.0 + sizeVariance)))
+#endif
+	)
 		flags |= GrassInstance::FlagCollision;
 
 	if (SimpleShadingPixelSize > 0.0 && projPx < SimpleShadingPixelSize)
