@@ -47,9 +47,10 @@ namespace Simulation::Lane
 		bool g_overlapPass = false;
 		// The inline player 3D update runs: its wait for stage 7 is skipped.
 		thread_local bool t_inline3D = false;
-		// The texture transforms' buffer (BSShaderManager::State +0x120) flips once a lane step: at the first pass after a step's
-		// list 4, where the step's controllers wrote the other buffer. Main::Update flips it every unpaused pass; a main-only pass that
-		// follows no step flips it back, so the passes between two steps read the newest step's values, not two steps in turn. Main thread.
+		// The texture transforms' buffer (BSShaderManager::State +0x120) flips once a lane step, whose controllers wrote the other buffer.
+		// With the overlapped tail CS flips it at the step's end (TexturesWritten) and this is unused. Without it Main::Update flips it every
+		// unpaused pass; a main-only pass that follows no step flips it back, so the passes between two steps read the newest step's
+		// values, not two steps in turn. Main thread.
 		bool g_flipOwed = true;
 		Window g_window;
 		std::atomic<std::uint64_t> g_totalPasses{ 0 }, g_totalLane{ 0 }, g_totalMainOnly{ 0 };
@@ -219,20 +220,27 @@ namespace Simulation::Lane
 			// With a plugin loaded whose use of the Havok world was not checked beside main passes, the whole step runs inside the pass.
 			g_overlapPass = g_pass.lane && Tail::g_available && Physics::TailStepAllowed();
 			g_chainDecoupled.store(true, std::memory_order_release);
-			// Main::Update flipped the texture transforms' buffer (SE +0x210 / AE +0x227); keep it unless a lane step wrote the other one.
-			// Where CS took the flip over (the overlapped tail), it flips here once a lane step's controllers wrote the other buffer.
-			if (Tail::g_available) {
-				if (std::exchange(g_flipOwed, false)) {
-					RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
-					Simulation::detail::NoteTextureFlip();
-				}
-			} else if (g_flipOwed) {
+			// Where CS took the flip over (the overlapped tail), it goes with the step's end (TexturesWritten). Else Main::Update flipped the
+			// texture transforms' buffer (SE +0x210 / AE +0x227): keep it unless a lane step wrote the other one.
+			if (Tail::g_available)
+				return;
+			if (g_flipOwed) {
 				g_flipOwed = false;
 				Simulation::detail::NoteTextureFlip();
 			} else {
 				RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
 				g_flipsUndone.fetch_add(1, std::memory_order_relaxed);
 			}
+		}
+
+		void TexturesWritten()
+		{
+			if (!Tail::g_available) {
+				g_flipOwed = true;
+				return;
+			}
+			RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
+			Simulation::detail::NoteTextureFlip();
 		}
 	}
 
@@ -281,6 +289,11 @@ namespace Simulation::Lane
 	bool TailOutstanding() noexcept
 	{
 		return Tail::g_outstanding.load(std::memory_order_acquire);
+	}
+
+	bool StepUnsealed() noexcept
+	{
+		return Tail::g_step.load(std::memory_order_acquire);
 	}
 
 	std::uint64_t TailJoins() noexcept

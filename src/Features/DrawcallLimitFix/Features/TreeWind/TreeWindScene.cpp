@@ -21,6 +21,7 @@
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <cstdint>
 #include <memory>
@@ -47,8 +48,11 @@ namespace DCLF::Features::TreeWind
 		}
 
 		// The frame's tree clock inputs in the frame's globals, which DCLF's frame start takes on the game side.
-		constexpr std::uint32_t kFrameFloats = sizeof(TreeWindFrame) / sizeof(float);
-		static_assert(sizeof(TreeWindFrame) == kFrameFloats * sizeof(float));
+		// After them the seconds every game update's frame ran, summed: whole seconds, then the rest, since one float would step
+		// unevenly after some hours.
+		constexpr std::uint32_t kSummedWhole = sizeof(TreeWindFrame) / sizeof(float), kSummedRest = kSummedWhole + 1;
+		constexpr std::uint32_t kFrameFloats = kSummedRest + 1;
+		static_assert(sizeof(TreeWindFrame) == kSummedWhole * sizeof(float));
 		Api::FrameGlobalsSlot frameSlot;  // install
 
 		/** @brief The tree clock inputs, game side (after Main::Update). */
@@ -78,11 +82,17 @@ namespace DCLF::Features::TreeWind
 		{
 			const auto frame = CaptureTreeWindFrame();
 			std::memcpy(a_out, &frame, sizeof(frame));
+			// Summed here, once a game update, so an update whose ticket no render draws keeps its time.
+			static double seconds = 0.0;
+			seconds += frame.deltaTime;
+			const double whole = std::floor(seconds);
+			a_out[kSummedWhole] = static_cast<float>(whole);
+			a_out[kSummedRest] = static_cast<float>(seconds - whole);
 		}
 
 		/**
-		* @brief The tree clock inputs as the frame's ticket took them, with the step to the render's game time: the tickets' frame seconds
-		* summed and taken at the render's game time (PresentationClock::AtGameTime), less what the last frame stepped to. So the clocks
+		* @brief The tree clock inputs as the frame's ticket took them, with the step to the render's game time: the game updates' frame
+		* seconds summed (CaptureFrameGlobals) and taken at the render's game time (PresentationClock::AtGameTime), less what the last frame stepped to. So the clocks
 		* move every render, sum to the game's seconds, and never pass the newest ticket.
 		*/
 		TreeWindFrame SampleTreeWindFrame(TreeWindScene& a_scene)
@@ -98,11 +108,8 @@ namespace DCLF::Features::TreeWind
 			frame.camera[0] = eye.x;
 			frame.camera[1] = eye.y;
 			frame.camera[2] = eye.z;
-			if (globals.gameTime != a_scene.summedTicket) {
-				a_scene.summedTicket = globals.gameTime;
-				a_scene.summedSeconds += frame.deltaTime;
-			}
-			const double seconds = Snapshot::PresentationClock::AtGameTime(a_scene.clockSeconds, globals.gameTime, a_scene.summedSeconds);
+			const double summed = static_cast<double>(globals.features[frameSlot.first + kSummedWhole]) + globals.features[frameSlot.first + kSummedRest];
+			const double seconds = Snapshot::PresentationClock::AtGameTime(a_scene.clockSeconds, globals.gameTime, summed);
 			const double step = a_scene.haveDrawnSeconds ? seconds - a_scene.drawnSeconds : frame.deltaTime;
 			frame.deltaTime = static_cast<float>((std::max)(step, 0.0));
 			a_scene.drawnSeconds = (std::max)(seconds, a_scene.drawnSeconds);

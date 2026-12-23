@@ -1,9 +1,10 @@
 // The pre-depth stage's water effects as CS passes, in graph mode.
 //
 // Main::RenderWaterEffects runs the displacement simulation, the flow copies and the underwater mask inside the pre-depth stage's window.
-// How many ripples, heightmap steps and flow copies a frame makes is the engine's late decision. So each is a set of
-// instances, all on, and the k-th draw of its kind is instance k. Unused instances stay closed in the run gate.
-// The heightmap steps' count is the engine's bound from its timer settings (HeightmapStepBound), part of the shape.
+// How many simulation steps and flow copies a frame makes is the engine's late decision. So a flow copy is a set of instances, all on,
+// and the k-th copy is instance k. The displacement simulation is a sequence in which each step reads what the one before it wrote, so
+// its passes are a row of slots (DisplacementSlotTarget) that NativeStart fills in order. Unused passes stay closed in the run gate.
+// The slot count follows the engine's bound of heightmap steps from its timer settings (HeightmapStepBound), part of the shape.
 
 #include "EnginePorts/ImageSpace/StartSteps.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
@@ -40,18 +41,22 @@ namespace RenderGraph::Engine::ImageSpace
 	namespace
 	{
 		/** @brief Instances of each repeated water step a frame. More in one frame is a mismatch. */
-		constexpr std::uint16_t kRippleInstances = 8;  // per target of the pair
 		constexpr std::uint16_t kFlowInstances = 32;
 		constexpr std::uint16_t kUnderwaterMaskInstances = 16;  // the water shapes the mask draws in a frame
 
 		/** @brief The water update's heightmap step in seconds (0x3ccccccd, set by ImageSpaceEffectWaterDisplacement's Render). */
 		constexpr double kHeightmapStep = 0.025;
 
-		/** @brief SE 0x143283ae0, AE 0x1433dcf10. The update may reset it before rendering, so read it at the first draw. */
-		std::int32_t WaterDisplacementTarget()
+		/**
+		* @brief Displacement slots for a_heightmaps, the most heightmap steps of one update: these, its texture offset, the first slot when the
+		* pair's newest state is in that slot's texture, and room for updates no render drew. What does not fit waits for the next render,
+		* so the count bounds the work of a frame, not of the simulation.
+		*/
+		std::uint32_t DisplacementSlots(std::uint32_t a_heightmaps)
 		{
-			static REL::Relocation<const std::int32_t*> target{ REL::RelocationID(528286, 415236) };
-			return *target.get();
+			constexpr std::uint32_t kMost = 64;
+			static_assert(1 + 3 * kMost + kFlowInstances + kUnderwaterMaskInstances <= kGateEntries);
+			return std::min(a_heightmaps + 4, kMost);
 		}
 
 		/** @brief The start steps' key at a revision's values, or none while the engine has no displacement pair. */
@@ -61,7 +66,7 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto shape = ReadyShape(a_values);
 			if (!shape || !IS().on || !shape->displacementSize)
 				return std::nullopt;
-			return StartKey{ shape->displacementSize, shape->flowCopySize, shape->flowMap, shape->effects, shape->states, shape->heightmapSteps,
+			return StartKey{ shape->displacementSize, shape->flowCopySize, shape->flowMap, shape->effects, shape->states, DisplacementSlots(shape->heightmapSteps),
 				a_values.Get(Frame::Vars::DisplaySize()) };
 		}
 
@@ -89,7 +94,6 @@ namespace RenderGraph::Engine::ImageSpace
 			using T = RE::RENDER_TARGET;
 			a_build.displacementSize = a_key.displacementSize;
 			a_build.flowSize = a_key.flowCopySize;
-			a_build.heightmapInstances = static_cast<std::uint16_t>(a_key.heightmaps);
 			// The water draws are ordered after the copies by the published id, which names the map made at setup.
 			if (a_key.flowCopySize && a_key.flowMap != reinterpret_cast<std::uint64_t>(state.publishedFlowMap))
 				RenderGraph::Fatal("ImageSpace",
@@ -107,28 +111,23 @@ namespace RenderGraph::Engine::ImageSpace
 				a_desc.effect = a_effect;
 				steps.push_back({ { a_scope, a_effect, a_variant }, std::move(a_desc) });
 			};
-			// Each step writes one target of the pair (its variant names it) and reads the other.
-			for (const std::int32_t out : { static_cast<std::int32_t>(T::kWATER_DISPLACEMENT), static_cast<std::int32_t>(T::kWATER_DISPLACEMENT_SWAP) }) {
-				const std::int32_t in = out == T::kWATER_DISPLACEMENT ? T::kWATER_DISPLACEMENT_SWAP : T::kWATER_DISPLACEMENT;
-				{
-					StepDesc d{ .name = fmt::format("water.texoffset.{}", out), .output = engine(out) };
-					d.inputs[0] = engine(in);
-					d.samplers[0] = kPoint;
-					add(WorldScope::WaterDisplacement, E::ISWaterDisplacementTexOffset, Variant::Displacement(out, 0), std::move(d));
-				}
-				for (std::uint16_t r = 0; r < kRippleInstances; ++r)
-					add(WorldScope::WaterDisplacement, E::ISWaterDisplacementWadingRipple, Variant::Displacement(out, r),
-						StepDesc{ .name = fmt::format("water.ripple.{}.{}", out, r), .output = engine(out) });
-				for (std::uint16_t h = 0; h < a_build.heightmapInstances; ++h) {
-					StepDesc d{ .name = fmt::format("water.heightmap.{}.{}", out, h), .output = engine(out) };
-					d.inputs[0] = engine(in);
-					d.samplers[0] = kLinear;
-					add(WorldScope::WaterDisplacement, E::ISWaterWadingHeightmap, Variant::Displacement(out, h), std::move(d));
-				}
-			}
 			// The displacement's restart (Native/WaterEffects.h): the engine clears kWATER_DISPLACEMENT to 0.5, what ClearSimulation draws.
+			// Before every slot, since the passes run in the order they are added.
 			add(WorldScope::WaterDisplacement, E::ISWaterDisplacementClearSimulation, 0,
 				StepDesc{ .name = "water.clear", .output = engine(static_cast<std::int32_t>(T::kWATER_DISPLACEMENT)) });
+			for (std::uint32_t s = 0; s < a_key.slots; ++s) {
+				const auto out = DisplacementSlotTarget(s), in = DisplacementSlotTarget(s + 1);
+				StepDesc offset{ .name = fmt::format("water.texoffset.{}", s), .output = engine(out) };
+				offset.inputs[0] = engine(in);
+				offset.samplers[0] = kPoint;
+				add(WorldScope::WaterDisplacement, E::ISWaterDisplacementTexOffset, Variant::Displacement(s), std::move(offset));
+				add(WorldScope::WaterDisplacement, E::ISWaterDisplacementWadingRipple, Variant::Displacement(s),
+					StepDesc{ .name = fmt::format("water.ripple.{}", s), .output = engine(out) });
+				StepDesc heightmap{ .name = fmt::format("water.heightmap.{}", s), .output = engine(out) };
+				heightmap.inputs[0] = engine(in);
+				heightmap.samplers[0] = kLinear;
+				add(WorldScope::WaterDisplacement, E::ISWaterWadingHeightmap, Variant::Displacement(s), std::move(heightmap));
+			}
 			// Each reads its loaded texture by heap index, with no declared input.
 			if (a_build.flowSize)
 				for (std::uint16_t k = 0; k < kFlowInstances; ++k)
@@ -143,8 +142,8 @@ namespace RenderGraph::Engine::ImageSpace
 			std::vector<FrameAnchors::PassDesc> passes;
 			for (auto& step : steps) {
 				if (part.count >= kGateEntries) {
-					logger::error("[ORG] ImageSpace: the start steps do not fit the gate's {} entries ({} heightmap steps per target); {} and later have no pass",
-						kGateEntries, a_build.heightmapInstances, step.desc.name);
+					logger::error("[ORG] ImageSpace: the start steps do not fit the gate's {} entries ({} displacement slots); {} and later have no pass",
+						kGateEntries, a_key.slots, step.desc.name);
 					break;
 				}
 				std::string error;
@@ -165,9 +164,9 @@ namespace RenderGraph::Engine::ImageSpace
 			// An empty client is no client. Its declaration then registers none.
 			if (!desc.passes.empty())
 				a_build.descs[0] = std::move(desc);
-			logger::info("[ORG] ImageSpace: the water effects are pre-depth stage passes: {} passes ({} ripples and {} heightmap steps per target, {} flow copies, "
+			logger::info("[ORG] ImageSpace: the water effects are pre-depth stage passes: {} passes ({} displacement slots, {} flow copies, "
 						 "{} underwater mask draws), displacement {}x{}, flow map {}x{}, built for the revision starting now",
-				part.count, kRippleInstances, a_build.heightmapInstances, a_build.flowSize ? kFlowInstances : 0, kUnderwaterMaskInstances, a_build.displacementSize,
+				part.count, a_key.slots, a_build.flowSize ? kFlowInstances : 0, kUnderwaterMaskInstances, a_build.displacementSize,
 				a_build.displacementSize, a_build.flowSize, a_build.flowSize);
 		}
 
@@ -247,38 +246,13 @@ namespace RenderGraph::Engine::ImageSpace
 			start.masks = 0;
 		}
 		const auto scope = StartStepScope();
+		start.outcome = StartOutcome::Waits;
 		std::uint16_t variant = 0;
 		std::uint16_t limit = 1;
 		std::uint16_t instance = 0;
-		const auto other = [](std::int32_t a_target) {
-			return a_target == RE::RENDER_TARGET::kWATER_DISPLACEMENT ? static_cast<std::int32_t>(RE::RENDER_TARGET::kWATER_DISPLACEMENT_SWAP) :
-			                                                           static_cast<std::int32_t>(RE::RENDER_TARGET::kWATER_DISPLACEMENT);
-		};
 		if (start.scope == WorldScope::WaterDisplacement) {
-			if (start.target < 0)
-				start.target = WaterDisplacementTarget();
-			switch (id) {
-			case E::ISWaterDisplacementTexOffset:
-				variant = Variant::Displacement(start.target, 0);
-				break;
-			case E::ISWaterDisplacementWadingRipple:
-				instance = start.ripples++;
-				limit = kRippleInstances;
-				variant = Variant::Displacement(start.target, instance);
-				break;
-			case E::ISWaterWadingHeightmap:
-				// The pair swaps after the ripples, then after each heightmap step.
-				if (!start.swapped) {
-					start.swapped = true;
-					start.target = other(start.target);
-				}
-				instance = start.heightmaps++;
-				variant = Variant::Displacement(start.target, instance);
-				start.target = other(start.target);
-				break;
-			default:
-				break;
-			}
+			if (id != E::ISWaterDisplacementClearSimulation)
+				variant = Variant::Displacement(start.slot);
 		} else if (scope == WorldScope::FlowCopy) {
 			instance = start.flows++;
 			limit = kFlowInstances;
@@ -290,19 +264,12 @@ namespace RenderGraph::Engine::ImageSpace
 		}
 		auto& client = state.post[static_cast<std::size_t>(PostPart::Start)];
 		const auto what = [&] { return fmt::format("water step {} (variant {:#x})", kEffects[a_effect].effectName, variant); };
-		// The heightmap steps' count is the held build's, from the engine's timer settings it was made for.
-		const auto held = start.group.Held(0);
-		if (start.scope == WorldScope::WaterDisplacement && id == E::ISWaterWadingHeightmap)
-			limit = held ? held->heightmapInstances : std::uint16_t{ 0 };
 		if (instance >= limit) {
-			if (!held) {
+			if (!start.group.Held(0)) {
 				Frame::Driver::NoteStepLag(segment, client.id, what());
 				return true;
 			}
-			// The engine may run more heightmap steps for new timer settings before the revision with them is adopted.
-			if (id == E::ISWaterWadingHeightmap && start.group.Ahead(&held->key)) {
-				return true;
-			}
+			start.outcome = StartOutcome::Dropped;
 			Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment,
 				fmt::format("{} instance {} of the frame is past the pre-depth stage's {} instances; it draws nothing", kEffects[a_effect].effectName, instance, limit));
 			return true;
@@ -318,15 +285,24 @@ namespace RenderGraph::Engine::ImageSpace
 			Frame::Driver::NoteStepLag(segment, client.id, what());
 			return true;
 		}
+		start.outcome = StartOutcome::Dropped;
 		const auto before = client.batch.size();
 		StageStep(client, entry, part.SpecOf(entry), a_effect, a_compute, a_groups);
 		if (client.batch.size() == before)
 			return true;
 		auto& pending = client.batch.back();
 		if (id == E::ISWaterDisplacementWadingRipple || id == E::ISUnderwaterMask) {
-			if (const auto why = StageGeometry(pending); !why.empty()) {
+			auto why = StageGeometry(pending);
+			if (id == E::ISWaterDisplacementWadingRipple) {
+				// The ripples' vertex stage draws the quad's six indices once a ripple (ISWaterDisplacement.hlsl).
+				if (why.empty() && pending.vertices != 6)
+					why = fmt::format("a ripple's quad has {} indices, not 6", pending.vertices);
+				pending.vertices *= start.quads;
+			}
+			if (!why.empty()) {
 				client.batch.pop_back();
 				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment, fmt::format("{}'s geometry could not be staged: {}", kEffects[a_effect].effectName, why));
+				return true;
 			}
 		} else if (id == E::ISCopySubRegionCS) {
 			// BGSAutoWater loads these and never writes them, so the graph exempts them from declarations. Held until the run retires.
@@ -336,11 +312,12 @@ namespace RenderGraph::Engine::ImageSpace
 				client.batch.pop_back();
 				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment,
 					fmt::format("a flow copy's source texture has no heap index: {}", ::DCLF::GpuTextures::DescribeFailure(view, 0, outcome)));
-			} else {
-				pending.at.source = binding.index;
-				pending.source = std::move(binding.owner);
+				return true;
 			}
+			pending.at.source = binding.index;
+			pending.source = std::move(binding.owner);
 		}
+		start.outcome = StartOutcome::Staged;
 		return true;
 	}
 }

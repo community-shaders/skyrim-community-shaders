@@ -920,7 +920,7 @@ namespace SceneRenderer::Scene
 		deltas.stamp = passWorld;
 		channels.publicationLog.Append(std::move(deltas));
 		// A skipped publication loses nothing of the log.
-		IndirectDraws::Get().PostSnapshotWork(std::move(publication));
+		IndirectDraws::Get().PostSnapshotWork(std::move(publication), passWorld);
 	}
 
 	void Coordinator::TakeDeltas(PublicationDeltas& a_deltas)

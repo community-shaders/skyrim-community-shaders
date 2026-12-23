@@ -806,7 +806,7 @@ private:
 	nlohmann::json savedCore;
 
 	std::optional<TonemapOwner> tonemapOwner;
-	std::uint64_t tonemapOwnerFrame = 0;  // the render frame tonemapOwner was resolved in (Snapshot::Render().frame)
+	Snapshot::RenderTick tonemapOwnerFrame;  // the render frame tonemapOwner was resolved in
 	bool postProcessingFallback = false;
 	inline static SharedDataCB sharedData{};
 	uint historyResetFrame = UINT_MAX;

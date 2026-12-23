@@ -910,14 +910,14 @@ namespace SceneRenderer
 			DXGI_FORMAT refractionFormat = DXGI_FORMAT_UNKNOWN;
 			std::uint8_t refractionWriteMask = 0xF;
 		};
-		::RenderGraph::Frame::LatestSlot<FrameInput> inputSlot;
+		::RenderGraph::Frame::LatestSlot<FrameInput, ::RenderGraph::Frame::WholeValue> inputSlot;
 		FrameInput renderInput;
 		// Native's game half sets the families' shaders (SetFamilyInputs) while the render side posts: both hold it, briefly.
 		std::mutex renderInputLock;
 		std::vector<std::uint32_t> pendingStateBits;  // asked for by the lane but not readable until the deferred pass
-		::RenderGraph::Frame::LatestSlot<PipelineCatalog> catalogSlot;
+		::RenderGraph::Frame::LatestSlot<PipelineCatalog, ::RenderGraph::Frame::WholeValue> catalogSlot;
 		// The scene lane's newest used keys (DrawPipelines::PostUsedKeys). Latest wins: the lane diffs it against the last it took.
-		::RenderGraph::Frame::LatestSlot<UsedPipelineKeys> usedSlot;
+		::RenderGraph::Frame::LatestSlot<UsedPipelineKeys, ::RenderGraph::Frame::WholeValue> usedSlot;
 
 		/** @brief Render thread. Posts the current frame inputs and wakes the lane. */
 		void PostInput(const DrawPipelines& a_owner)
@@ -1170,7 +1170,7 @@ namespace SceneRenderer
 			// Whether the inputs posted just before the job can build each kind. When they can, the lane holds the job until it has them.
 			bool mainInputs = false, shadowInputs = false;
 		};
-		::RenderGraph::Frame::LatestSlot<PrecompileJob> precompileSlot;
+		::RenderGraph::Frame::LatestSlot<PrecompileJob, ::RenderGraph::Frame::WholeValue> precompileSlot;
 		std::unique_ptr<PrecompileJob> heldPrecompileJob;  // lane: taken, waiting for its inputs
 		/** @brief The startup pipeline step (PipelinePrecompile.cpp). */
 		struct Precompile

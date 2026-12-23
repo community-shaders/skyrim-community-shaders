@@ -45,7 +45,7 @@ namespace Simulation::Lane
 		// waits for the writers in flight. The tail's reads of the frame-delta globals go to the lane step's copies.
 		namespace Tail
 		{
-			bool g_available = false;                     // the hooks are in (native), and Main::Update's TexcoordOffset flip is CS's (BeginPass, the join)
+			bool g_available = false;                     // the hooks are in (native), and Main::Update's TexcoordOffset flip is CS's (TexturesWritten)
 			std::atomic<bool> g_step{ false };            // the running lane step is overlapped: the job stubs defer, Cell animations starts the tail, list 4's end waits
 			std::atomic<bool> g_outstanding{ false };     // the tail runs beside the main thread
 			std::atomic<std::uint64_t> g_joins{ 0 };      // tails joined (TailJoins)
@@ -487,8 +487,8 @@ namespace Simulation::Lane
 					count.store(0, std::memory_order_relaxed);
 				// The water collision update the tail left: after the batch ends, so no phantom it lists holds freed zones.
 				RunOwedWaterCollisions();
-				// The tail's controllers (Cell animations) wrote the other texture transform buffer: the next pass's start flips to it.
-				g_flipOwed = true;
+				// The tail's controllers (Cell animations) are done.
+				TexturesWritten();
 				g_stats.flipsAtJoin.fetch_add(1, std::memory_order_relaxed);
 				Simulation::detail::SyncPoint(g_laneGame, g_laneReal);
 				const auto end = Util::SteadyNowNs();

@@ -215,9 +215,9 @@ namespace RenderGraph::Engine::ImageSpace
 			NativePost::RunWaterBlend();
 	}
 
-	void StageNativeWater(const Native::WaterEffects::Work& a_work)
+	void StageNativeWater(const Native::WaterEffects::Work& a_work, Native::WaterEffects::Simulation& a_simulation)
 	{
-		NativeStart::Stage(a_work);
+		NativeStart::Stage(a_work, a_simulation);
 	}
 
 	void WorldEndOfFrame(std::int32_t a_source, std::int32_t a_final)

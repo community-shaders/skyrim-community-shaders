@@ -54,10 +54,10 @@ namespace SceneRenderer
 			std::array<SceneFit, 2> fit{};
 			std::uint64_t fitSerial = 0;
 		};
-		::RenderGraph::Frame::LatestSlot<AheadPost> aheadSlot;
+		::RenderGraph::Frame::LatestSlot<AheadPost, ::RenderGraph::Frame::WholeValue> aheadSlot;
 		AheadPost aheadTaken;  // the coordinator's
 		// Context for main resources made at a frame's Setup, so a snapshot for new resources never waits for a coordinator publication.
-		::RenderGraph::Frame::LatestSlot<AheadContext> resourcesAheadSlot;
+		::RenderGraph::Frame::LatestSlot<AheadContext, ::RenderGraph::Frame::WholeValue> resourcesAheadSlot;
 		AheadContext resourcesAhead;  // the builder's
 		std::vector<std::shared_ptr<MainPayload>> payloadPool;  // the snapshot builder's
 		// Builds ahead posted by the coordinator and done by the builder. Fallback streams are refused while one is pending.
@@ -70,6 +70,7 @@ namespace SceneRenderer
 			AheadContext context;
 			std::uint32_t frame = 0;
 			std::uint64_t aheadNumber = 0;  // aheadKicked when posted
+			std::uint64_t world = 0;        // Holders::WorldStamp at the start of the pass that made the publication
 		};
 		/** @brief A complete scene snapshot handed from the builder to the frame. */
 		struct SceneSnapshot
@@ -104,7 +105,7 @@ namespace SceneRenderer
 		};
 		// A snapshot whose recordings named frame versions the builder no longer knows. The frame revision never adopts one.
 		static constexpr std::uint64_t kUnknownFrameVersions = UINT64_MAX - 1;
-		::RenderGraph::Frame::LatestSlot<SnapshotWork> snapshotWorkSlot;  // the coordinator -> the builder
+		::RenderGraph::Frame::LatestSlot<SnapshotWork, ::RenderGraph::Frame::WholeValue> snapshotWorkSlot;  // the coordinator -> the builder
 		// The builder posts its snapshots to the frame revision (Frame::Revision::PublishFragment), which adopts them.
 		// Publication pacing. The builder stores with release and the coordinator loads with acquire.
 		std::atomic<std::uint64_t> snapshotWorkTaken{ 0 };
@@ -219,6 +220,16 @@ namespace SceneRenderer
 			std::uint64_t contextsReplaced = 0;
 			bool drawsPosted = false;  // draws were posted in a snapshot (buildsDiscarded counts those that were not)
 			bool fresh = false;  // work taken and not yet made (PassThrough is tried once, for it)
+			// A make took the frame's inputs and no snapshot of its revision was posted yet: it waits for a buffer or a build, or its
+			// recordings failed. The last posted snapshot is of older inputs meanwhile, so nothing passes through to it.
+			bool inputsUnposted = false;
+			/** @brief What a posted snapshot says of the RevisionInputs its revision was sealed from. */
+			struct SealedInputs
+			{
+				std::uint64_t generation = 0, buildGeneration = 0, mainGeneration = 0;
+				std::array<std::uint64_t, static_cast<std::size_t>(RenderGraphRuntime::Segment::Count)> epochBuilds{};
+				std::shared_ptr<const Draws::BuildState> build;
+			} sealedInputs;
 			/**
 			 * @brief The last snapshot posted with a revision and complete draws, and what it was built from. A publication with the same
 			 * inputs would build the same snapshot, so it is posted again instead to carry that publication's deltas.
@@ -298,7 +309,7 @@ namespace SceneRenderer
 		 */
 		std::unique_ptr<SnapshotWork> WorkToBuild();
 		std::atomic<bool> producerReportWanted{ false };
-		::RenderGraph::Frame::LatestSlot<std::string> producerReportSlot;      // the builder's report lines, for the frame's report
+		::RenderGraph::Frame::LatestSlot<std::string, ::RenderGraph::Frame::WholeValue> producerReportSlot;      // the builder's report lines, for the frame's report
 		std::string producerReport;                      // the frame's: the newest taken
 	};
 }

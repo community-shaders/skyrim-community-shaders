@@ -90,7 +90,7 @@ namespace Simulation
 			[](std::string_view) {
 				if (g_running == Variant::Lane)
 					return Lane::DescribeState();
-				return json{ { "variant", "engine update" }, { "stepping", detail::UpdateStepping() }, { "seconds", FrameSeconds() }, { "steps", NpcGeneration() } }.dump(1);
+				return json{ { "variant", "engine update" }, { "stepping", detail::UpdateStepping() }, { "seconds", FrameSeconds() }, { "steps", NpcGeneration().value } }.dump(1);
 			});
 		// The menu can't be reached from a stop at load, so the message names the setting in the file.
 		const RenderGraph::FatalHint hint(fmt::format("To play {} the simulation lane, set \"Mode\" of \"Simulation Lane\" to \"{}\" under \"Advanced\" in Community Shaders' settings file.",
@@ -121,8 +121,8 @@ namespace Simulation
 		return g_textureFlips.load(std::memory_order_acquire);
 	}
 
-	std::uint64_t NpcGeneration() noexcept
+	Snapshot::LaneStep NpcGeneration() noexcept
 	{
-		return g_steps + 1;
+		return { g_steps + 1 };
 	}
 }

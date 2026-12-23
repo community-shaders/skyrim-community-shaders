@@ -383,14 +383,14 @@ namespace SceneRenderer::ScenePublish
 		// Messages for the tree or values from the hooks wait: a pass is wanted.
 		std::atomic<bool> g_dirtyPending{ false };
 		// To the lane: the newest kept set that the sampling job handed over. To the main thread, for NewestTable: the newest table. Neither is destroyed, as above.
-		RenderGraph::Frame::LatestSlot<std::shared_ptr<const Kept>>& KeptSlot()
+		RenderGraph::Frame::LatestSlot<std::shared_ptr<const Kept>, RenderGraph::Frame::WholeValue>& KeptSlot()
 		{
-			static auto* slot = new RenderGraph::Frame::LatestSlot<std::shared_ptr<const Kept>>();
+			static auto* slot = new RenderGraph::Frame::LatestSlot<std::shared_ptr<const Kept>, RenderGraph::Frame::WholeValue>();
 			return *slot;
 		}
-		RenderGraph::Frame::LatestSlot<std::weak_ptr<const SceneTable>>& NewestSlot()
+		RenderGraph::Frame::LatestSlot<std::weak_ptr<const SceneTable>, RenderGraph::Frame::WholeValue>& NewestSlot()
 		{
-			static auto* slot = new RenderGraph::Frame::LatestSlot<std::weak_ptr<const SceneTable>>();
+			static auto* slot = new RenderGraph::Frame::LatestSlot<std::weak_ptr<const SceneTable>, RenderGraph::Frame::WholeValue>();
 			return *slot;
 		}
 

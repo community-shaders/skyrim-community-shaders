@@ -89,7 +89,7 @@ struct FadeFrame
 	float SnapRadiusLimit;
 	float TreeHeightBase;
 	float TreeHeightLimit;
-	uint Padding;
+	uint Updates;
 	float4 Divisors[4];
 	uint RootCount;
 	uint SceneFrame;
@@ -99,7 +99,8 @@ struct FadeFrame
 	float AnimLodAdjust;
 	int AnimCounter;
 	float AnimDeltaTime;
-	uint2 AnimPadding;
+	float AnimStepMax;
+	uint AnimPadding;
 };
 
 static const uint kNoObject = 0xFFFFFFFFu;

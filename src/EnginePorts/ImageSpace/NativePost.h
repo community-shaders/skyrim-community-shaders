@@ -82,7 +82,7 @@ namespace RenderGraph::Engine::ImageSpace
 			std::array<const float*, 7> underwaterFog{};
 			std::array<const float*, 7> dofCustom{};   // 415136 to 415142, the depth of field's custom range (mode bit 0x80)
 			const bool* dofCompute = nullptr;          // 391684: the depth of field blurs with its compute shaders
-			bool* underwaterMaskWritten = nullptr;     // 391616: the underwater mask was drawn; the depth of field's Render clears it
+			bool* underwaterMaskWritten = nullptr;     // 391616: the engine drew the underwater mask; the depth of field's Render clears it (native: StartSteps::maskDrawn)
 			// The full-screen blur and get hit.
 			const bool* blurCameraGate = nullptr;      // 414598: Main::RenderWorld tracks the camera for the blur
 			const float* getHitScale = nullptr;        // 415419
@@ -419,6 +419,6 @@ namespace RenderGraph::Engine::ImageSpace
 
 	namespace NativeStart
 	{
-		void Stage(const Native::WaterEffects::Work& a_work);
+		void Stage(const Native::WaterEffects::Work& a_work, Native::WaterEffects::Simulation& a_simulation);
 	}
 }

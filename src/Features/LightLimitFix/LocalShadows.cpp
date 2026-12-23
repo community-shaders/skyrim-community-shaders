@@ -157,11 +157,16 @@ bool LightLimitFix::TrackLocalShadowCasters()
 	RE::NiTransform cameraWorld;
 	RE::NiFrustum cameraFrustum;
 	bool blendInputs = false;
+	// Inputs read now are a new step's every render. A snapshot's are once: a repeat keeps the actors' last steps.
+	bool stepped = true;
 	if (const auto& prepared = RenderGraph::Engine::Native::Scene::Current(); prepared.valid && prepared.pointLights && prepared.pointLights->casterInputs) {
 		actors = &prepared.pointLights->actors;
 		shadowLights = &prepared.pointLights->shadowLights;
 		// The lights and actors where they are drawn this render, so the caster selection follows the drawn scene.
 		blendInputs = SyncLightTrack(*prepared.pointLights);
+		stepped = Snapshot::Advanced(localShadowActorTick);
+		if (stepped)
+			localShadowStepSeconds = std::clamp(Snapshot::GameStep(), 0.0f, LOCAL_SHADOW_MAX_FRAME_TIME);
 		// The render frame's camera: the snapshot's, turned by late look.
 		if (const auto* view = &Snapshot::FrameCamera::View(); view->valid) {
 			hasCamera = true;
@@ -198,8 +203,8 @@ bool LightLimitFix::TrackLocalShadowCasters()
 		// The speed is the captured positions' (a step's travel); the place is where the body is drawn.
 		float speed = 0.0f;
 		if (auto it = localShadowActorHistory.find(actor.formID); it != localShadowActorHistory.end())
-			speed = std::min(it->second.GetDistance(actor.position), LOCAL_SHADOW_ACTOR_MAX_SPEED);
-		localShadowActorHistoryNext.insert_or_assign(actor.formID, actor.position);
+			speed = stepped ? std::min(it->second.position.GetDistance(actor.position), LOCAL_SHADOW_ACTOR_MAX_SPEED) : it->second.speed;
+		localShadowActorHistoryNext.insert_or_assign(actor.formID, LocalShadowActorStep{ actor.position, speed });
 		if (actor.dead && speed < LOCAL_SHADOW_ACTOR_REST_SPEED)
 			continue;
 		localShadowActors.push_back({ blendInputs ? BlendedPosition(kActorKey | actor.formID, actor.position) : actor.position, speed });
@@ -1008,10 +1013,10 @@ void LightLimitFix::CopyLocalShadowMaps()
 	}
 
 	const auto& eye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
-	// The update's seconds: CS's frame's game step (0 on a repeated snapshot, summed over dropped ones), else read now.
+	// The seconds of the actors' last step, summed over dropped snapshots and kept on a repeated one, else read now.
 	float frameTime = 0.0f;
 	if (lightSet)
-		frameTime = std::clamp(Snapshot::GameStep(), 0.0f, LOCAL_SHADOW_MAX_FRAME_TIME);
+		frameTime = localShadowStepSeconds;
 	else if (globals::game::deltaTime)
 		frameTime = std::clamp(CS_ENGINE_READ(Timer, RecordTime, Simulation::FrameSeconds()), 0.0f, LOCAL_SHADOW_MAX_FRAME_TIME);
 	// Unwritten slots are zero; no light flagged LocalShadow points at them.

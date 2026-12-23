@@ -701,11 +701,11 @@ namespace SceneRenderer
 		std::vector<std::array<float, 4>> lastSphere;
 		std::vector<std::uint64_t> sphereSeq;
 		std::atomic<bool> spheresWanted{ false };
-		::RenderGraph::Frame::LatestSlot<Direct::SnapshotSpheres> spheresSlot;
+		::RenderGraph::Frame::LatestSlot<Direct::SnapshotSpheres, ::RenderGraph::Frame::WholeValue> spheresSlot;
 		std::atomic<bool> streamSpheresWanted{ false };
-		::RenderGraph::Frame::LatestSlot<Direct::SnapshotSpheres> streamSpheresSlot;
+		::RenderGraph::Frame::LatestSlot<Direct::SnapshotSpheres, ::RenderGraph::Frame::WholeValue> streamSpheresSlot;
 		std::atomic<bool> raySpheresWanted{ false };
-		::RenderGraph::Frame::LatestSlot<Direct::SnapshotSpheres> raySpheresSlot;
+		::RenderGraph::Frame::LatestSlot<Direct::SnapshotSpheres, ::RenderGraph::Frame::WholeValue> raySpheresSlot;
 
 		// The moved-only sampling. Plans are applied in order as deltas onto kept movers and roots, indexed by move key.
 		// Each keeps engine references that go to the render thread when it leaves.
@@ -760,7 +760,7 @@ namespace SceneRenderer
 		std::vector<const void*> owedKeys;
 		// The simulation lane's NPC generation of the last sampling job when it was a main-only pass's, else 0. Two main-only
 		// jobs of one generation have no lane step between them, so only the player can have changed.
-		std::uint64_t lastMainOnlyGeneration = 0;
+		Snapshot::LaneStep lastMainOnlyGeneration;
 		// Each actor's record the last job saw, so a newly sealed record makes the actor's movers due.
 		std::uint64_t actorsVersionSeen = 0;
 		std::uint64_t objectsVersionSeen = 0;  // the last object table the producer marked movers from
@@ -858,7 +858,7 @@ namespace SceneRenderer
 			std::shared_ptr<const FrameGlobals> globals;
 			// A main-only pass of the decoupled simulation lane, and the lane's NPC generation then (0 otherwise).
 			bool mainOnly = false;
-			std::uint64_t npcGeneration = 0;
+			Snapshot::LaneStep npcGeneration;
 			// The simulation publication's step the ticket's snapshot took.
 			std::shared_ptr<const Simulation::Publication::Step> sim;
 			// The job's scene table, set before it is dispatched (ValuesChain::Condition::Table). Null for an upload.

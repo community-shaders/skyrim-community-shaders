@@ -51,9 +51,8 @@ struct VS_OUTPUT
 
 #if defined(VSHADER) && defined(CS_ORG_BINDLESS)
 #	if defined(RIPPLE_MAKER_WADING)
-// The two rows of a 2D affine transform that places the ripple quad (PerGeometry c1, c2).
-static float4 TranslationMatrix0 = OrgEngineRow(PerGeometryAt, 1);
-static float4 TranslationMatrix1 = OrgEngineRow(PerGeometryAt, 2);
+// One draw makes every ripple of a step, the quad's six indices once each.
+static const uint RippleIndices = 6;
 #	endif
 
 // The ripple's geometry (ImageSpace.cpp, TakeDraw): FrameSrv and FrameOffset the vertex buffer's view ref, FrameSize and Source the
@@ -75,10 +74,18 @@ VS_INPUT PullRippleVertex(uint a_vertexID)
 
 VS_OUTPUT main(uint a_vertexID: SV_VertexID)
 {
+#	if defined(RIPPLE_MAKER_WADING)
+	const VS_INPUT input = PullRippleVertex(a_vertexID % RippleIndices);
+#	else
 	const VS_INPUT input = PullRippleVertex(a_vertexID);
+#	endif
 	VS_OUTPUT vsout;
 	vsout.Position = float4(input.Position.xyz, 1);
 #	if defined(RIPPLE_MAKER_WADING)
+	// The two rows of the 2D affine transform that places the ripple's quad (PerGeometry c1 and c2, then two more a ripple).
+	const uint firstRow = 1 + a_vertexID / RippleIndices * 2;
+	const float4 TranslationMatrix0 = OrgEngineRow(PerGeometryAt, firstRow);
+	const float4 TranslationMatrix1 = OrgEngineRow(PerGeometryAt, firstRow + 1);
 	vsout.Position.x = dot(float3(input.Position.xy, 1), TranslationMatrix0.xyz);
 	vsout.Position.y = dot(float3(input.Position.xy, 1), TranslationMatrix1.xyz);
 #	endif

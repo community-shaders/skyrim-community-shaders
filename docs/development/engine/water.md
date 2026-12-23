@@ -81,7 +81,9 @@ ImageSpaceEffectWaterDisplacement (ImageSpace slot 31, shaders 86-94) runs the w
 kWATER_DISPLACEMENT and its swap. The water family does not draw it. Its nine shaders are in ImageSpace's covered list
 (`ISWaterDisplacement*`, the `waterdisplacement` group, `ImageSpace.cpp`; built from `ISWaterDisplacement.hlsl`), so with
 `CS_ORG_IMAGESPACE=1` it is a graph pass. It runs from the water system's update, before the main pass, and the water's draws read
-kWATER_DISPLACEMENT at t2 as the engine binds it, through GpuTextures.
+kWATER_DISPLACEMENT at t2 as the engine binds it, through GpuTextures. In native the game half only plans the steps
+(`Native/WaterEffects.h`); the render side draws each once, in order, and owns which texture of the pair is newest
+(`WaterEffects::DisplacementTarget`).
 
 ## The family
 

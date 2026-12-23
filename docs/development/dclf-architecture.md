@@ -440,7 +440,7 @@ for while no group collects joins the next one, so nothing is refused or dropped
 
 ### Messages, not shared state
 
-What passes between the frame and the coordinator outside a publication is a message: a `LatestSlot` (latest wins,
+What passes between the frame and the coordinator outside a publication is a message: a `LatestSlot` (latest wins, with a declared rule for a value nobody took,
 `RenderGraph/Async/LatestSlot.h`), an `EventQueue`, or the publication log. The frame inputs, the ahead context (`TakeAheadContext`),
 the room map and the pipeline frame are posts
 the pass takes at its start. Replaced publications return to the coordinator, which drops them (`retiredPublications`).

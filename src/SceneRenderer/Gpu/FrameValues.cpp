@@ -484,7 +484,7 @@ namespace SceneRenderer
 				job.shadingSlots = std::max<std::size_t>(job.shadingSlots, std::size_t(value.slot) + 1);
 		job.globals = a_globals;
 		job.mainOnly = Simulation::Lane::MainOnlyPass();
-		job.npcGeneration = job.mainOnly ? Simulation::NpcGeneration() : 0;
+		job.npcGeneration = job.mainOnly ? Simulation::NpcGeneration() : Snapshot::LaneStep{};
 		job.sim = kickBuilding ? kickBuilding->sim : nullptr;
 		// The presentation blend's sample times: Main records at the snapshot's capture, Lane records at their step's lane time. None while
 		// the snapshot has Motion Interpolation off. The snapshot's first-person anchor is taken either way: first-person members are

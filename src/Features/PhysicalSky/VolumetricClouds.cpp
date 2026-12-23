@@ -1110,7 +1110,7 @@ void CloudStormManager::UpdateLighting(float dropletDiameter)
 
 void PhysicalSky::UpdateCloudWind()
 {
-	// The snapshot's game time, once per new snapshot (Reset): 0 while paused and on a repeated snapshot.
+	// The game time the render moved by (Reset): 0 while paused.
 	const double elapsed = frameGameDelta;
 	if (!std::isfinite(elapsed) || elapsed <= 0.0)
 		return;

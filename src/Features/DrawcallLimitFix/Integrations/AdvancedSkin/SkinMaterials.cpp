@@ -198,7 +198,7 @@ namespace DCLF::Integrations::AdvancedSkin
 			std::uint32_t rows = 1;
 			// The slots are walked again only when NPCs may have changed (a lane step), a slot joined or waits for a view, the device
 			// or Skin's revision changed, or a texture moved. Between lane steps only the player changes, and its new surfaces join.
-			std::uint64_t npcGeneration = 0;
+			Snapshot::LaneStep npcGeneration;
 			std::uint64_t walkedRevision = ~0ull;
 			std::uint32_t walkedAt = 0;  // the capture of the last walk
 			bool pending = true;

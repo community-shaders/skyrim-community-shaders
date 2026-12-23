@@ -87,16 +87,26 @@ namespace Snapshot
 	}
 
 	/**
-	* @brief The adopted snapshot's events.gameDelta the first time a caller steps for it, else 0. a_lastId is the caller's record of
-	* the snapshot it last stepped for, so a repeated snapshot holds still and a caller that skipped a frame still steps once. Render owner.
+	* @brief Whether the adopted snapshot is another than the one a_last names, which then names it: true once a snapshot, for state that
+	* follows the snapshots' values and must hold on a repeat. Render owner.
 	*/
-	inline float StepOnce(std::uint64_t& a_lastId)
+	inline bool Advanced(UpdateTick& a_last)
 	{
 		const auto& snapshot = Current();
-		if (!snapshot || snapshot->id == a_lastId)
-			return 0.0f;
-		a_lastId = snapshot->id;
-		return snapshot->events.gameDelta;
+		if (!snapshot || UpdateTick{ snapshot->id } == a_last)
+			return false;
+		a_last = { snapshot->id };
+		return true;
+	}
+
+	/**
+	* @brief The adopted snapshot's events.gameDelta the first time a caller steps for it, else 0. a_last is the caller's record of
+	* the snapshot it last stepped for, so a repeated snapshot holds still and a caller that skipped a frame still steps once. For world
+	* state; a clock of visible motion steps by PresentationClock::StepGameTime. Render owner.
+	*/
+	inline float StepOnce(UpdateTick& a_last)
+	{
+		return Advanced(a_last) ? Current()->events.gameDelta : 0.0f;
 	}
 
 	/** @brief The adopted snapshot's id, 0 before the first. Any thread (for the test runner's status and logs). */
@@ -117,6 +127,8 @@ namespace Snapshot
 		bool repeat = false;                  // this render frame adopted nothing new: it renders the previous frame's snapshot again
 		std::uint32_t rendersOfSnapshot = 0;  // how many render frames have adopted Current(), this one included
 		std::uint64_t adoptions = 0;          // render frames that adopted a new snapshot so far: the clock of work done once per game update
+
+		RenderTick Tick() const { return { frame }; }
 	};
 
 	/** @brief The render frame's identity. Render owner. */

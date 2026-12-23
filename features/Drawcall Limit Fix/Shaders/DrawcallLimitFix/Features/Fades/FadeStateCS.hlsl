@@ -94,7 +94,7 @@ struct FadeFrame
 	float SnapRadiusLimit;
 	float TreeHeightBase;
 	float TreeHeightLimit;
-	uint Padding;
+	uint Updates;  // the game updates this render stands for, 1 at least
 	float4 Divisors[4];
 	// Per-frame values. The pass is prepared before the commit that writes this row.
 	uint RootCount;
@@ -106,7 +106,8 @@ struct FadeFrame
 	float AnimLodAdjust;
 	int AnimCounter;
 	float AnimDeltaTime;
-	uint2 AnimPadding;
+	float AnimStepMax;
+	uint AnimPadding;
 };
 
 static const uint kFadeFlagFadedIn = 1u << 14;
@@ -140,8 +141,9 @@ float MaxSS(float a, float b) { return a > b ? a : b; }
 bool UnorderedEqual(float a, float b) { return !(a < b) && !(a > b); }
 
 uint TypeOf(FadeNodeState s) { return (s.Levels >> 8) & 0xFu; }
-int SinceVisible(FadeNodeState s) { return int(uint(F.Counter) - uint(s.LastVisible)); }
-bool LongUnseen(FadeNodeState s) { return s.LastVisible < int(uint(F.Counter) - 20u); }
+// The counter counts game updates. A root the last render drew was last visible Updates counts ago, so only more is a missed cull.
+bool Missed(FadeNodeState s) { return int(uint(F.Counter) - uint(s.LastVisible)) > int(F.Updates); }
+bool LongUnseen(FadeNodeState s) { return s.LastVisible < int(uint(F.Counter) - (19u + F.Updates)); }
 float Divisor(uint a_type) { return F.Divisors[a_type >> 2][a_type & 3]; }
 
 // FUN_14147b110. The fade value. Writes the LOD metric and the unscaled distance.
@@ -270,7 +272,7 @@ void FadeUpdate(inout FadeNodeState s, FadeRootStatic r, float3 c, float amount)
 		const float current = s.CurrentFade;
 		const bool fadeIn = (!fadedIn && value > F.FadeInAbove) || (current > 0.0f && current < one && value > F.FadeOutBelow);
 		if (fadeIn) {
-			if (SinceVisible(s) > 1 && type != 8) {
+			if (Missed(s) && type != 8) {
 				s.CurrentFade = 1.0f;
 				s.Flags |= kFadeFlagFadedIn;
 				return;
@@ -291,7 +293,7 @@ void FadeUpdate(inout FadeNodeState s, FadeRootStatic r, float3 c, float amount)
 		if (!alwaysOut && !(value < F.FadeInAbove))
 			return;
 	}
-	if (SinceVisible(s) > 1 && type != 8) {
+	if (Missed(s) && type != 8) {
 		s.CurrentFade = 0.0f;
 	} else {
 		precise float fade = MaxSS(s.CurrentFade - MinSS(F.DeltaTime / F.FadeOutTime, F.StepMax), 0.0f);
@@ -318,7 +320,7 @@ bool FadeNodeOnVisible(inout FadeNodeState s, FadeRootStatic r, float3 c)
 			s.CurrentFade = 1.0f;
 		}
 		if ((s.Flags & kFadeFlagFadedIn) == 0) {
-			if (SinceVisible(s) > 1) {
+			if (Missed(s)) {
 				s.CurrentFade = 1.0f;
 				s.Flags |= kFadeFlagFadedIn;
 			} else {
@@ -561,6 +563,7 @@ void ReportMilestone(uint a_index, FadeRootStatic a_root, FadeNodeState a_state)
 		F.LodAdjust = F.AnimLodAdjust;
 		F.Counter = F.AnimCounter;
 		F.DeltaTime = F.AnimDeltaTime;
+		F.StepMax = F.AnimStepMax;
 		for (uint u = 0; u < updates; ++u)
 			FadeUpdate(state, root, centre, root.FadeAmount);
 		F = frame;

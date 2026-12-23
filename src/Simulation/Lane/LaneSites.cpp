@@ -282,10 +282,9 @@ namespace Simulation::Lane
 			FrameTiming::OnMainPass(g_pass.lane);
 			if (g_pass.lane) {
 				++w.lanePasses;
-				// The step's controllers (list 4) wrote the other texture transform buffer: the next pass flips to it. An overlapped step's
-				// run in the tail: its join owes the flip.
+				// The step's controllers (list 4) are done. An overlapped step's run in the tail: its join says so.
 				if (!Tail::g_step.load(std::memory_order_acquire))
-					g_flipOwed = true;
+					TexturesWritten();
 				w.laneGame += g_pass.laneGame;
 				w.laneReal += g_pass.laneReal;
 				g_totalLane.fetch_add(1, std::memory_order_relaxed);

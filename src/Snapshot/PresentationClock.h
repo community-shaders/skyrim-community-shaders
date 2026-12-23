@@ -103,6 +103,19 @@ namespace Snapshot::PresentationClock
 	*/
 	double GameTime(const FrameSnapshot& a_snapshot);
 
+	/** @brief Where a consumer's clock of visible motion stands (StepGameTime). */
+	struct GameClock
+	{
+		double at = 0.0;
+		bool started = false;
+	};
+
+	/**
+	* @brief The game seconds GameTime moved since a_clock's last step, 0 at the first: a wind clock moves every render between two game
+	* updates, as the camera and the actors do, and sums to the game's seconds. Render owner.
+	*/
+	double StepGameTime(GameClock& a_clock, const FrameSnapshot& a_snapshot);
+
 	/**
 	* @brief A time-driven value (a wind timer, a texture scroll) at this render's game time: a_value is its value in the frame's ticket,
 	* taken at game time a_ticketTime (the ticket's snapshot's FrameSnapshot::gameTime). a_track holds the tickets' values on the game-time

@@ -18,6 +18,7 @@
 #include "Features/DrawcallLimitFix/Features/Water/Scene/WaterScene.h"
 #include "Features/DrawcallLimitFix/Features/Water/WaterNative.h"
 #include "EnginePorts/Engine.h"
+#include "RenderGraph/Native/WaterEffects.h"
 #include "RenderGraph/Native/WorldPass.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
@@ -320,11 +321,14 @@ namespace DCLF::Features::Water::Native
 			if (a_descriptor & Port::Flag::kRefractions)
 				bind(1, REX::W32::AsReal(targets[RE::RENDER_TARGET::kMAIN].SRVCopy), 0, 1);
 			if (a_descriptor & Port::Flag::kWading) {
-				if (!Address::kDisplacementTarget.Known()) {
+				// Native draws the simulation itself and knows which texture its last step wrote; else the engine's index says.
+				namespace Water = ::RenderGraph::Engine::Native::WaterEffects;
+				if (!Water::Owns() && !Address::kDisplacementTarget.Known()) {
 					a_why = "a wading pass on a runtime with no address for the displacement target";
 					return false;
 				}
-				const auto target = Field<std::int32_t>(reinterpret_cast<const void*>(REL::Offset(Address::kDisplacementTarget).address()), 0);
+				const auto target = Water::Owns() ? Water::DisplacementTarget() :
+				                                    Field<std::int32_t>(reinterpret_cast<const void*>(REL::Offset(Address::kDisplacementTarget).address()), 0);
 				if (target < 0 || target >= RE::RENDER_TARGET::kTOTAL) {
 					a_why = std::format("a wading pass whose displacement target is {}", target);
 					return false;

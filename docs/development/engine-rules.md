@@ -63,7 +63,8 @@ Notes:
 
 ### Frames and values
 
-12. **A render may repeat a snapshot or skip one.** Step world state once per snapshot (`GameStep()`, `StepOnce`). Take "previous frame"
+12. **A render may repeat a snapshot or skip one.** Step world state once per snapshot (`GameStep()`, `StepOnce`), and visible game-timed
+    motion (wind, clouds) every render (`PresentationClock::StepGameTime`). Take "previous frame"
     values from the last *render*.
 13. **Blend positions, never input.** Values the game updates at its own rate are presented through `Presented<T>` and `PresentationClock`.
     Mouse and gamepad rotation is applied late and never blended.
@@ -110,7 +111,7 @@ Look here before you write a queue, a cache or a thread.
 | Read a result back from the GPU | `org::RunReadback` | ORG `Render/RunReadback.h` |
 | Copy game data for the render side | A snapshot block (`Snapshot::RegisterCapture`) | `src/Snapshot/FrameSnapshot.h`; [the walkthrough](./org-passes.md#game-data-for-a-pass) |
 | Carry data that belongs to one frame's ticket | A ticket part (`RegisterTicketPart`, `TicketPartOf`) | [render-thread.md](./render-thread.md) |
-| Hand over the newest value; older ones may be lost | `LatestSlot` | `src/RenderGraph/Async/LatestSlot.h` |
+| Hand over the newest value | `LatestSlot` with its rule: `WholeValue` if older ones may be lost, `Joined<&Join>` if each holds changes since the last, which are then put together in order | `src/RenderGraph/Async/LatestSlot.h` |
 | Hand over events that must all arrive | `EventQueue` | `src/RenderGraph/Async/EventQueue.h` |
 | Run work off the frame | A lane (`Frame::MakeLane`, `JobLane`) or `Frame::Detach` | `src/RenderGraph/Async/Lanes.h` |
 | Free something once the GPU is done with it | The retirement clock, or `Snapshot::Retire` for engine objects | `src/RenderGraph/Async/Retirement.h`, `src/Snapshot/Retire.h` |
