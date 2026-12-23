@@ -239,6 +239,8 @@ namespace SceneRenderer
 		 * The coordinator waits for this before publishing again, since a newer post would just replace the old one.
 		 */
 		std::uint64_t SnapshotWorkTaken() const;
+		/** @brief Any thread. What the snapshot builder's last pass left it waiting for, and its publication gate, for a log line. */
+		std::string DescribeBuilderWait() const;
 		/** @brief Records the age of the oldest event an installed publication carried, for the snapshot report. */
 		void NoteEventAdoption(double a_ms, std::uint32_t a_frames);
 		/**

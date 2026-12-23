@@ -519,6 +519,7 @@ namespace SceneRenderer
 			b.fresh = true;
 			publicationGated.store(false, std::memory_order_relaxed);
 		};
+		const auto waitsFor = [&](const char* a_what) { builderWaitsFor.store(a_what, std::memory_order_relaxed); };
 		++b.passes;
 		try {
 			for (;;) {
@@ -542,6 +543,10 @@ namespace SceneRenderer
 						revisionReuse.valid = false;
 						b.stage = Stage::Make;
 					} else {
+						waitsFor(!lease || lease->Sequence() < b.sealedSequence ? "the sealed revision's recordings" :
+								 b.payload || b.payloadFailed || !PayloadWanted() ? "the view batches' upload" :
+								 PublicationGateClosed()                          ? "its publication gate, to publish a payload" :
+																				   "the payload's upload");
 						return;
 					}
 					continue;
@@ -551,6 +556,7 @@ namespace SceneRenderer
 				if (auto next = WorkToBuild())
 					takeWork(std::move(next));
 				if (!b.work || !b.work->publication) {
+					waitsFor(b.held ? "its publication gate, to take a held publication" : "a publication");
 					++b.idlePasses;
 					return;
 				}
@@ -578,6 +584,7 @@ namespace SceneRenderer
 					// Remake the snapshot only when the frame's inputs or the set's buffers moved. The move listener only wakes the
 					// builder, and a revision sealed before the move covers nothing.
 					if (!snapshotInputsMoved.exchange(false, std::memory_order_acq_rel) && !Draws::SceneBufferSet::Get().AddressesMoved()) {
+						waitsFor(b.held ? "its publication gate, to take a held publication" : "a publication or new inputs");
 						++b.idlePasses;
 						return;
 					}
@@ -587,6 +594,7 @@ namespace SceneRenderer
 				b.inputsUnposted = true;
 				const auto start = std::chrono::steady_clock::now();
 				const std::uint64_t before = rv.assembler.LatestSequence();
+				const std::uint64_t growths = rv.growthWaits, builds = rv.buildWaits, staleBuilds = rv.staleBuildWaits;
 				const auto& publication = *b.work->publication;
 				MakeRevision(publication, publication.commitFrame);
 				b.timing.shapesMs += msSince(start);
@@ -615,9 +623,14 @@ namespace SceneRenderer
 					PostSnapshot(nullptr);
 					b.inputsUnposted = false;
 					b.stage = Stage::Idle;
+					waitsFor("claims or main resources");
 					return;
 				}
 				b.stage = Stage::Waiting;
+				waitsFor(rv.growthWaits != growths         ? "a buffer growth" :
+						 rv.buildWaits != builds           ? "a graph build it asked for" :
+						 rv.staleBuildWaits != staleBuilds ? "inputs that name the staged builds" :
+															 "the builds of a newer build state");
 				return;
 			}
 		} catch (const std::exception& e) {
@@ -764,6 +777,7 @@ namespace SceneRenderer
 		// A scene of a world that ended since its work was taken is taken back by the post (FrameDriver's stale path), so it keeps
 		// neither its publication nor the world's retired batch through the menu.
 		posting.stamp = snapshotBuilder.stamp;
+		snapshotPosted.store(posting.serial, std::memory_order_relaxed);
 		RenderGraph::Frame::Revision::PublishFragment(SceneSource(), std::move(posting));
 		snapshotsBuilt.fetch_add(1, std::memory_order_relaxed);
 		snapshotTimings.Push(b.timing);
@@ -1067,6 +1081,16 @@ namespace SceneRenderer
 	std::uint64_t IndirectDraws::SnapshotWorkTaken() const
 	{
 		return impl ? impl->snapshotWorkTaken.load(std::memory_order_acquire) : ~0ull;
+	}
+
+	std::string IndirectDraws::DescribeBuilderWait() const
+	{
+		if (!impl)
+			return "none";
+		const auto& s = *impl;
+		return fmt::format("{} (scene {} posted, {} taken at frame {}, scene pass done for frame {}, publication {} taken)", s.builderWaitsFor.load(std::memory_order_relaxed),
+			s.snapshotPosted.load(std::memory_order_relaxed), s.snapshotTaken.load(std::memory_order_acquire), s.snapshotTakenFrame.load(std::memory_order_acquire),
+			s.scenePassDoneFrame.load(std::memory_order_acquire), s.snapshotWorkTaken.load(std::memory_order_acquire));
 	}
 
 	void IndirectDraws::BindAdopted()

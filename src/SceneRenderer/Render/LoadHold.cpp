@@ -625,12 +625,13 @@ namespace SceneRenderer::LoadHold
 			logger::info(
 				"[DCLF] load hold: still held after {:.0f} ms: {} game updates counted; frames skipped: scene repeated {}, no snapshot {}, render "
 				"repeat {}, sub-step {}, other load epoch {} (hold's {}, last seen {}); waits {} (best {}), {:.0f} ms since progress{}; unmet: "
-				"publication {}, objects {}, claims {}, families {}, views {}, not in the scene {}, precompile {}, window-clip casters {}",
+				"publication {}, objects {}, claims {}, families {}, views {}, not in the scene {}, precompile {}, window-clip casters {}; the snapshot "
+				"builder waits for {}",
 				MillisecondsSince(hold.start), hold.frames, hold.skippedScene, hold.skippedSnapshot, hold.skippedRepeat, hold.skippedSub,
 				hold.skippedEpoch, hold.loadEpoch, hold.lastEpochSeen, a_waits == ~0u ? std::string("none") : std::to_string(a_waits),
 				hold.best == ~0u ? std::string("none") : std::to_string(hold.best), MillisecondsSince(hold.progress),
 				a_compiling ? ", compiling" : "", hold.waitedPublication, hold.waitedObjects, hold.waitedClaims, hold.waitedFamilies,
-				hold.waitedViews, hold.waitedMissing, hold.waitedPrecompile, hold.waitedWindowCasters);
+				hold.waitedViews, hold.waitedMissing, hold.waitedPrecompile, hold.waitedWindowCasters, IndirectDraws::Get().DescribeBuilderWait());
 		}
 
 		void LogHoldStatus(bool a_compiling) { LogHoldStatus(a_compiling, ~0u); }
