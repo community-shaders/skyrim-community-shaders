@@ -61,10 +61,12 @@ FIXED = {
     # expect.capture_trace: the pass its reader must find behind a pixel (capturetrace.py);
     # expect.streaming: what texture streaming and the memory target did (streaming.py);
     # expect.holders: the holder census's limits (holders.py); expect.log: texts that must each be in the run's logs, as no_log's
-    # must not (runner.py).
+    # must not (runner.py); expect.focus_windows: classes of windows a mod in the run opens, which may take the focus in a background
+    # run (cursor.py). The game's own window still may not.
     # All the harness's, not the game's.
     "expect": {"reach": str, "shots": list, "no_log": list, "log": list, "live_frames": int, "graph_frames": dict, "shot_refs": list, "flicker": dict,
-               "sched": dict, "flicker_scope": dict, "capture_drawn": dict, "capture_cutout": dict, "shot_pairs": dict, "capture_sections": dict, "capture_files": dict, "capture_trace": dict, "holders": dict, "streaming": dict},
+               "sched": dict, "flicker_scope": dict, "capture_drawn": dict, "capture_cutout": dict, "shot_pairs": dict, "capture_sections": dict, "capture_files": dict, "capture_trace": dict, "holders": dict, "streaming": dict,
+               "focus_windows": list},
     # fg.presentmon: the game's presents per second from the PresentMon service, next to the [FGTEST] lines (presentmon.py).
     "fg": {"presentmon": bool},
     # profile: CPU profiles of a window after the step "mark <profile.mark>", profile.seconds long, reduced to the render thread
@@ -528,6 +530,7 @@ def flatten(merged, schema, name):
         "interactive": bool(run.get("interactive", False)),
         "label": run.get("label", ""),
         "shot_refs": list(expect.get("shot_refs", [])),
+        "focus_windows": list(expect.get("focus_windows", [])),
         "flicker": dict(expect.get("flicker", {})),
         "flicker_scope": dict(expect.get("flicker_scope", {})),
         "capture_drawn": dict(expect.get("capture_drawn", {})),

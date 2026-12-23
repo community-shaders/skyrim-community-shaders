@@ -35,6 +35,19 @@ def _takes_focus(entry):
     return entry.get("api") == "foreground" and entry.get("effect") == "gained"
 
 
+def _class(entry):
+    """The class of the window a focus entry is about."""
+    return entry.get("detail", "").split(",")[0]
+
+
+def _hands_on(entry, allowed):
+    """The focus left the process from a window that is not one of allowed, so the game's own had taken it over from them."""
+    if entry.get("api") != "foreground" or entry.get("effect") != "lost":
+        return False
+    last = entry.get("detail", "").partition(", after ")[2]
+    return bool(last) and last not in allowed
+
+
 def _reads_input(entry):
     """A DirectInput device acquired without the focus reads what the user types and moves in other windows."""
     return entry.get("api") == "Acquire" and not entry.get("focus") and "failed" not in entry.get("effect", "")
@@ -69,6 +82,13 @@ def check_run(contract, harness, run_dir, background):
         return {"checked": False, "reason": "no record: rebuild the lab helper (lab/plugin/build.cmd)", "failures": []}
     entries = read(path)
     focus = [entry for entry in entries if _takes_focus(entry)]
+    allowed = harness.get("focus_windows") or []
+    mods = [entry for entry in focus if _class(entry) in allowed]
+    by_user = any(entry.get("api") == "foreground" and entry.get("effect") == "gained by the user" for entry in entries)
+    if mods:
+        focus = [entry for entry in focus if entry not in mods]
+        if not by_user:
+            focus += [entry for entry in entries if _hands_on(entry, allowed)]
     touches = [entry for entry in entries if _touches(entry)]
     reads = [entry for entry in entries if _reads_input(entry)]
     result = {
@@ -76,7 +96,7 @@ def check_run(contract, harness, run_dir, background):
         "took_focus": len(focus),
         "touched_unfocused": len(touches),
         "read_input_unfocused": len(reads),
-        "focused_by_user": any(entry.get("api") == "foreground" and entry.get("effect") == "gained by the user" for entry in entries),
+        "focused_by_user": by_user,
         "failures": [],
     }
     reason = exempt(contract, harness, background)

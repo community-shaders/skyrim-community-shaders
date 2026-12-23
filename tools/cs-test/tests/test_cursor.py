@@ -55,6 +55,21 @@ def test_taking_the_focus_fails_unless_the_user_gave_it(tmp_path):
     assert len(found["failures"]) == 2 and "SkyrimSE.exe+0x2" in found["failures"][0] and "no call of the game's" in found["failures"][1]
 
 
+def test_a_named_window_may_take_the_focus_and_the_game_still_may_not(tmp_path):
+    splash = {"api": "foreground", "focus": True, "effect": "gained", "detail": "SkyLineWindow, after Chrome_WidgetWin_1"}
+    gone = {"api": "foreground", "focus": False, "effect": "lost", "detail": "Chrome_WidgetWin_1, after SkyLineWindow"}
+    write(tmp_path, splash, gone)
+    assert len(check(tmp_path)["failures"]) == 1
+    found = check(tmp_path, focus_windows=["SkyLineWindow"])
+    assert found["failures"] == [] and found["took_focus"] == 0
+    game = "Skyrim Special Edition"
+    write(tmp_path, splash, gone, {**splash, "detail": f"{game}, after Chrome_WidgetWin_1"})
+    assert len(check(tmp_path, focus_windows=["SkyLineWindow"])["failures"]) == 1
+    # The game's window follows the mod's without the focus leaving the process between them.
+    write(tmp_path, splash, {**gone, "detail": f"Chrome_WidgetWin_1, after {game}"})
+    assert len(check(tmp_path, focus_windows=["SkyLineWindow"])["failures"]) == 1
+
+
 def test_runs_that_may_take_the_focus_are_recorded_only(tmp_path):
     write(tmp_path, {"api": "foreground", "focus": True, "effect": "gained"})
     assert check(tmp_path, background=False)["exempt"] == "a focused run"
