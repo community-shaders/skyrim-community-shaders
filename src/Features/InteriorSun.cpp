@@ -6,6 +6,7 @@
 #include "InteriorSunWindows.h"
 #include "RE/B/BSVolumetricLightingRenderData.h"
 #include "State.h"
+#include "Utils/GameThread.h"
 #include "Utils/Serialize.h"
 #include "Utils/ThreadSide.h"
 #include "Utils/VersionedRelocation.h"
@@ -46,9 +47,7 @@ void InteriorSun::DrawSettings()
 							  "Disables backface culling during sun shadowmap rendering in interiors. "
 							  "Will prevent most light leaking through unmasked/unprepared interiors at a small performance cost. "));
 	}
-	if (ImGui::SliderFloat(T(TKEY("interior_shadow_distance"), "Interior Shadow Distance"), &settings.InteriorShadowDistance, 1000.0f, 8000.0f)) {
-		ApplyInteriorShadowDistance();
-	}
+	ImGui::SliderFloat(T(TKEY("interior_shadow_distance"), "Interior Shadow Distance"), &settings.InteriorShadowDistance, 1000.0f, 8000.0f);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("interior_shadow_distance_tooltip"),
 							  "Sets the distance shadows are rendered at in interiors. "
@@ -97,8 +96,6 @@ void InteriorSun::LoadSettings(json& o_json)
 	settings.WindowGlowMultiplier = Util::ClampFinite(settings.WindowGlowMultiplier, Settings{}.WindowGlowMultiplier, kWindowGlowMin, kWindowGlowMax);
 	for (auto* intensity : { &settings.GlobalDirectionalIntensity, &settings.InteriorDirectionalIntensity, &settings.GlobalVolumetricIntensity, &settings.InteriorVolumetricIntensity })
 		*intensity = Util::ClampFinite(*intensity, 1.0f, 0.0f, kMaxIntensity);
-	if (gInteriorShadowDistance)
-		*gInteriorShadowDistance = settings.InteriorShadowDistance;
 }
 
 void InteriorSun::SaveSettings(json& o_json)
@@ -120,8 +117,6 @@ void InteriorSun::OnSkyUpdateColors()
 void InteriorSun::RestoreDefaultSettings()
 {
 	settings = {};
-	if (gInteriorShadowDistance)
-		*gInteriorShadowDistance = settings.InteriorShadowDistance;
 }
 
 void InteriorSun::PostPostLoad()
@@ -170,6 +165,7 @@ void InteriorSun::Capture(Snapshot::Builder& a_builder)
 	a_builder.Set(block);
 	// The replacement job arrays belong to the shadow cull, on the game side; out of a sunlit interior they let go of its rooms here.
 	auto& singleton = globals::features::interiorSun;
+	singleton.UpdateInteriorShadowDistance(IsInteriorWithSun(block.interior, block.cellHasSun));
 	if (!IsInteriorWithSun(block.interior, block.cellHasSun) && !singleton.arraysCleared) {
 		singleton.ClearArrays();
 		singleton.currentCell = nullptr;
@@ -305,7 +301,7 @@ void InteriorSun::PopulateReplacementJobArrays(RE::TESObjectCELL* cell, const RE
 		}
 	}
 
-	const auto playerPos = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton())->GetPosition();
+	const auto playerPos = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton())->GetPosition();
 	auto lightDir = -dirLight->GetShadowDirectionalLightRuntimeData().sunVector;
 	lightDir.Unitize();
 
@@ -430,15 +426,18 @@ void InteriorSun::StabilizeCascades(RE::BSShadowDirectionalLight& light)
 	}
 }
 
-void InteriorSun::ApplyInteriorShadowDistance()
+void InteriorSun::UpdateInteriorShadowDistance(bool a_sunlitInterior)
 {
 	if (!gInteriorShadowDistance || !gShadowDistance)
 		return;
-	const auto tes = CS_ENGINE_READ(TES, Other, RE::TES::GetSingleton());
-	const bool interior = tes && tes->interiorCell;
-	if (*gInteriorShadowDistance != settings.InteriorShadowDistance || (interior && *gShadowDistance != settings.InteriorShadowDistance)) {
-		*gInteriorShadowDistance = settings.InteriorShadowDistance;
-		RE::BSShaderManager::UpdateShadowDistanceAndInteriorFlag(interior);
-	}
+	const float distance = settings.InteriorShadowDistance;
+	if (*gInteriorShadowDistance == distance && (!a_sunlitInterior || *gShadowDistance == distance))
+		return;
+	GameThread::Write(GameWrite::kInteriorShadowDistance, [this, distance] {
+		*gInteriorShadowDistance = distance;
+		// The cell of the update the write lands in, whose shadows the distance is for.
+		const auto tes = CS_ENGINE_READ(TES, Other, RE::TES::GetSingleton());
+		RE::BSShaderManager::UpdateShadowDistanceAndInteriorFlag(tes && tes->interiorCell);
+	});
 }
 #undef I18N_KEY_PREFIX

@@ -252,6 +252,6 @@ private:
 
 	void PopulateReplacementJobArrays(RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays);
 
-	/** @brief Writes the interior shadow distance and refreshes the engine's current distance when it changed. */
-	void ApplyInteriorShadowDistance();
+	/** @brief Game thread, at each capture: queues a write of the interior shadow distance setting when the engine's values are not it. */
+	void UpdateInteriorShadowDistance(bool a_sunlitInterior);
 };
