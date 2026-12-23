@@ -143,7 +143,7 @@ your own. All times are in ms, `start_ms` and the like from the window's start.
 | `spans.csv` | One part of the main thread's time by name, with `self_ms` for what no part inside it covers. |
 | `list-rounds.csv` | A round of a job list: when it began, when its first job started and its last one ended. |
 | `list-waits.csv` | A thread's wait for a list, how long it was blocked, and the job of the round that ended last. |
-| `entries.csv` | A job: its list, round, function (a number of `functions.csv`), thread, start, length and CPU time. |
+| `entries.csv` | A job: its list, round, function (a number of `functions.csv`), thread, start, length and CPU time. Jobs of one function under 20 µs that a thread ran one right after the other share a row: `jobs` is how many, `longest_ms` the longest. |
 | `waits.csv` | A blocking system call of 50 us or more, or a run of short ones from one place (`calls`): thread, part, `owner` (the first module that is not the C++ runtime) and the stack. |
 | `functions.csv`, `threads.csv` | The numbers' names. A function is named when `EngineNames.h` has it, else by module and offset. |
 

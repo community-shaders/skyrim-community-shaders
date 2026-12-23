@@ -283,6 +283,53 @@ namespace
 		::CloseHandle(never);
 	}
 
+	/** @brief Short jobs in a row share one, and any number of jobs leaves the other rows their room. */
+	void Jobs()
+	{
+		EngineTrace::Prepare(0.0f);
+		EngineTrace::Start({ .main = ::GetCurrentThreadId() });
+		const auto spin = [](double a_ms) { for (const auto start = EngineTrace::Now(); Ms(EngineTrace::Now() - start) < a_ms;) {} };
+		{
+			const EngineTrace::RunScope run;
+			for (int i = 0; i < 1000; ++i)
+				EngineTrace::EntryEnds(1, 1, 0x1111, 1, false);
+			spin(1.0);
+			EngineTrace::EntryEnds(1, 1, 0x1111, 1, false);
+			EngineTrace::EntryEnds(1, 1, 0x1111, 1, false);
+			EngineTrace::EntryEnds(1, 1, 0, 1, true);
+			EngineTrace::EntryEnds(1, 2, 0x1111, 1, false);
+		}
+		EngineTrace::Stop();
+		auto rows = EngineTrace::Take();
+		std::uint32_t jobs = 0, alone = 0;
+		for (const auto& entry : rows.entries.rows) {
+			jobs += entry.jobs;
+			if (Ms(entry.end - entry.start) >= 1.0 && entry.jobs == 1)
+				++alone;
+			Check(entry.round == 1 || entry.jobs == 1, "a row holds one round's jobs");
+		}
+		Check(jobs == 1003, "every job is counted");
+		// The machine may take the thread away between two of them, which makes that one long.
+		Check(rows.entries.rows.size() >= 4 && rows.entries.rows.size() < 200, "short jobs share rows");
+		Check(alone >= 1, "a long one has its own");
+		Check(rows.firstDrop == 0, "nothing dropped");
+
+		EngineTrace::Prepare(0.0f);
+		EngineTrace::Start({ .main = ::GetCurrentThreadId() });
+		{
+			const EngineTrace::RunScope run;
+			for (std::uint64_t i = 0; i < 1'000'000; ++i)
+				EngineTrace::EntryEnds(1, i, 0x1111, 1, false);
+		}
+		for (std::uint64_t i = 0; i < 1000; ++i)
+			EngineTrace::ListBegins(1, i, 1);
+		EngineTrace::Stop();
+		rows = EngineTrace::Take();
+		Check(rows.entries.dropped > 0 && rows.entries.rows.size() + rows.entries.dropped == 1'000'000, "jobs without room are counted");
+		Check(rows.firstDrop > rows.start && rows.firstDrop <= rows.stop, "and when the first was");
+		Check(rows.rounds.rows.size() == 1000 && rows.rounds.dropped == 0, "the other rows still have room");
+	}
+
 	/** @brief More rows than the pool holds: they are counted, and the next recording starts clean. */
 	void Full()
 	{
@@ -317,6 +364,7 @@ int main()
 	Chaining();
 	Swapping();
 	Recording();
+	Jobs();
 	Full();
 	std::printf(failures ? "%d failed\n" : "all passed\n", failures);
 	return failures != 0;

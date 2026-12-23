@@ -1,4 +1,4 @@
-# The capture's engine/ files (Diagnostics/Sections/EngineWaits.cpp): a short capture in Whiterun, with one wait made on the main thread on
+# The capture's engine/ files (Diagnostics/Sections/EngineWaits.cpp): a capture of the menu's default length in Whiterun, with one wait made on the main thread on
 # purpose. Every file is there, each update's parts add up to its interval, and the wait is in waits.csv with its stack.
 # Compose it: native-vulkan+capture-engine, native-d3d12+capture-engine.
 extends = ["base"]
@@ -23,7 +23,7 @@ arg = "coc Whiterun"
 at = "world-ready"
 frames = 120
 do = "capture"
-arg = "4"
+arg = "10"
 
 # The recording starts with the window. The short wait only holds the next step until then.
 [[steps]]
@@ -55,7 +55,7 @@ reach = "world-ready"
 "engine/updates.csv" = "ok"
 
 [expect.capture_engine]
-updates = 60
+updates = 300
 wait_ms = 25
 wait_call = "WaitForMultipleObjects"
 wait_owner = "CommunityShaders.dll"

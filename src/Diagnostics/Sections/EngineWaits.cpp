@@ -417,7 +417,7 @@ namespace Diagnostics::Sections
 				const auto dropped = rows.spans.dropped + rows.updates.dropped + rows.rounds.dropped + rows.entries.dropped + rows.listWaits.dropped + rows.blocks.dropped;
 				if (updates.empty())
 					return "failed: no whole update in the window";
-				return dropped ? fmt::format("ok, {} rows past capacity left out", dropped) : std::string("ok");
+				return dropped ? fmt::format("incomplete: {} rows did not fit, the first {:.0f} ms into the window", dropped, At(rows.firstDrop)) : std::string("ok");
 			}
 
 			double UnseenMs(const Update& a_update) const
@@ -479,7 +479,8 @@ namespace Diagnostics::Sections
 				std::map<std::pair<std::uint32_t, std::uint64_t>, Seen> seen;
 				for (const auto& entry : rows.entries.rows) {
 					auto& round = seen[{ entry.list, entry.round }];
-					round.first = round.ran++ ? std::min(round.first, entry.start) : entry.start;
+					round.first = round.ran ? std::min(round.first, entry.start) : entry.start;
+					round.ran += entry.jobs;
 					round.last = entry.end;  // the rows are sorted by it
 					round.function = entry.function;
 					round.work += entry.end - entry.start;
@@ -526,7 +527,7 @@ namespace Diagnostics::Sections
 
 			std::string Entries()
 			{
-				std::string out = "update,list,round,function,thread,start_ms,ms,cpu_ms,depth\n";
+				std::string out = "update,list,round,function,thread,start_ms,ms,cpu_ms,depth,jobs,longest_ms\n";
 				out.reserve(rows.entries.rows.size() * 56);
 				std::unordered_map<std::uint32_t, std::string> lists;
 				for (std::size_t i = 0; i < rows.entries.rows.size(); ++i) {
@@ -534,8 +535,8 @@ namespace Diagnostics::Sections
 					auto& list = lists[entry.list];
 					if (list.empty())
 						list = Quoted(Scheduling::EngineJobs::ListName(entry.list));
-					fmt::format_to(std::back_inserter(out), "{},{},{},{},{},{:.3f},{:.4f},{:.4f},{}\n", UpdateAt(entry.start), list, entry.round, FunctionId(entry.function), rows.entries.threads[i],
-						At(entry.start), Ms(entry.end - entry.start), CpuMs(entry.cycles), entry.depth);
+					fmt::format_to(std::back_inserter(out), "{},{},{},{},{},{:.3f},{:.4f},{:.4f},{},{},{:.4f}\n", UpdateAt(entry.start), list, entry.round, FunctionId(entry.function), rows.entries.threads[i],
+						At(entry.start), Ms(entry.end - entry.start), CpuMs(entry.cycles), entry.depth, entry.jobs, Ms(entry.longest));
 				}
 				return out;
 			}

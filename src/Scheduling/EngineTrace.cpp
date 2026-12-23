@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -91,7 +92,8 @@ namespace Scheduling::EngineTrace
 		std::array<std::atomic<std::uint64_t>, kKinds> g_dropped{};
 		std::uint32_t g_lastSession = 0;
 		Threads g_named;
-		std::int64_t g_start = 0, g_leastWait = 0, g_spinGap = 0;
+		std::int64_t g_start = 0, g_leastWait = 0, g_spinGap = 0, g_shortJob = 0;
+		std::atomic<std::int64_t> g_firstDrop{ 0 };  // when the first row found no room, 0 while all did
 		std::uint64_t g_startTsc = 0;
 		std::atomic<std::int64_t> g_stop{ 0 };
 		std::atomic<std::uint64_t> g_stopTsc{ 0 };
@@ -178,6 +180,26 @@ namespace Scheduling::EngineTrace
 			return local && local->thread->role == Role::Main ? local : nullptr;
 		}
 
+		/** @brief Adds a job to the row before it, when both are short, of one function and round, and nothing ran between them. */
+		bool Fold(Chunk& a_chunk, const EntryRow& a_row) noexcept
+		{
+			const auto used = a_chunk.used.load(std::memory_order_relaxed);
+			if (!used || a_row.end - a_row.start > g_shortJob)
+				return false;
+			auto* at = a_chunk.rows + (used - 1) * sizeof(EntryRow);
+			EntryRow last;
+			std::memcpy(&last, at, sizeof(last));
+			if (last.end != a_row.start || last.function != a_row.function || last.round != a_row.round || last.list != a_row.list || last.depth != a_row.depth ||
+				last.longest > g_shortJob)
+				return false;
+			last.end = a_row.end;
+			last.cycles += a_row.cycles;
+			last.jobs += a_row.jobs;
+			last.longest = std::max(last.longest, a_row.longest);
+			std::memcpy(at, &last, sizeof(last));
+			return true;
+		}
+
 		/** @brief Adds a row. Take and Prepare wait for `writing` after the session's end, so no row lands in a later recording. */
 		template <class T>
 		void Append(Local& a_local, const T& a_row) noexcept
@@ -188,10 +210,18 @@ namespace Scheduling::EngineTrace
 			thread.writing.store(1, std::memory_order_seq_cst);
 			if (g_session.load(std::memory_order_seq_cst) == a_local.session) {
 				auto*& chunk = a_local.chunks[kind];
+				if constexpr (kind == kEntries) {
+					if (chunk && Fold(*chunk, a_row)) {
+						thread.writing.store(0, std::memory_order_release);
+						return;
+					}
+				}
+				// Jobs leave a quarter of the pool to the other rows: however many there are, the updates and waits are whole.
+				const auto room = kind == kEntries ? g_ready - g_ready / 4 : g_ready;
 				if (!chunk || chunk->used.load(std::memory_order_relaxed) == Chunk::Room<T>()) {
 					chunk = nullptr;
 					// Read first, so the count stays where it is once the pool is full.
-					if (g_nextChunk.load(std::memory_order_relaxed) < g_ready) {
+					if (g_nextChunk.load(std::memory_order_relaxed) < room) {
 						if (const auto index = g_nextChunk.fetch_add(1, std::memory_order_relaxed); index < g_ready) {
 							chunk = &g_chunks[index];
 							chunk->kind = kind;
@@ -205,6 +235,8 @@ namespace Scheduling::EngineTrace
 					chunk->used.store(used + 1, std::memory_order_release);
 				} else {
 					g_dropped[kind].fetch_add(1, std::memory_order_relaxed);
+					if (std::int64_t none = 0; !g_firstDrop.load(std::memory_order_relaxed))
+						g_firstDrop.compare_exchange_strong(none, Now(), std::memory_order_relaxed);
 				}
 			}
 			thread.writing.store(0, std::memory_order_release);
@@ -276,6 +308,7 @@ namespace Scheduling::EngineTrace
 		g_nextThread.store(0, std::memory_order_relaxed);
 		for (auto& dropped : g_dropped)
 			dropped.store(0, std::memory_order_relaxed);
+		g_firstDrop.store(0, std::memory_order_relaxed);
 	}
 
 	void Start(const Threads& a_threads) noexcept
@@ -284,6 +317,7 @@ namespace Scheduling::EngineTrace
 		::QueryPerformanceFrequency(&frequency);
 		g_leastWait = frequency.QuadPart * kLeastWaitUs / 1'000'000;
 		g_spinGap = frequency.QuadPart * 20 / 1'000'000;
+		g_shortJob = frequency.QuadPart * kShortJobUs / 1'000'000;
 		g_named = a_threads;
 		g_start = Now();
 		g_startTsc = __rdtsc();
@@ -307,6 +341,7 @@ namespace Scheduling::EngineTrace
 		out.start = g_start;
 		const auto stopTsc = g_stopTsc.load(std::memory_order_acquire);
 		out.stop = g_stop.load(std::memory_order_relaxed);
+		out.firstDrop = g_firstDrop.load(std::memory_order_relaxed);
 		// QueryThreadCycleTime counts at the time stamp counter's rate.
 		if (out.stop > out.start)
 			out.cyclesPerTick = static_cast<double>(stopTsc - g_startTsc) / static_cast<double>(out.stop - out.start);
@@ -481,6 +516,7 @@ namespace Scheduling::EngineTrace
 				row.round = a_round;
 				row.list = a_list;
 				row.depth = a_depth;
+				row.longest = static_cast<std::uint32_t>(std::min<std::int64_t>(row.end - row.start, std::numeric_limits<std::uint32_t>::max()));
 				EndRun(*local);
 				Append(*local, row);
 			}

@@ -107,6 +107,10 @@ namespace Scheduling::EngineTrace
 		std::uint64_t round = 0;
 		std::uint32_t list = 0, entries = 0;
 	};
+	/** @brief A job longer than this gets a row of its own. */
+	inline constexpr std::int64_t kShortJobUs = 20;
+
+	/** @brief A job, or a run of short ones of one function that a thread ran one right after the other (particles: 300,000 a second). */
 	struct EntryRow
 	{
 		std::int64_t start = 0, end = 0;
@@ -114,6 +118,8 @@ namespace Scheduling::EngineTrace
 		std::uintptr_t function = 0;
 		std::uint64_t round = 0;
 		std::uint32_t list = 0, depth = 0;
+		std::uint32_t jobs = 1;
+		std::uint32_t longest = 0;  // the longest of them, in ticks
 	};
 	struct ListWaitRow
 	{
@@ -170,6 +176,7 @@ namespace Scheduling::EngineTrace
 	struct Recording
 	{
 		std::int64_t start = 0, stop = 0;
+		std::int64_t firstDrop = 0;  // when the first row found no room, 0 when all did
 		double cyclesPerTick = 0.0;  // thread cycles in a tick of the clock
 		std::vector<ThreadInfo> threads;
 		Rows<SpanRow> spans;
