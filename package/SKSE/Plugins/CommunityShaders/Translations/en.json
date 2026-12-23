@@ -3128,6 +3128,7 @@
     "feature.post_processing.color_grading.lut_invalid_extension": "Invalid extension: {extension}. Only DDS, PNG and BMP are supported.",
     "feature.post_processing.color_grading.lut_load_failed": "Failed to decode LUT texture.",
     "feature.post_processing.color_grading.lut_loaded_info": "%s (%ux%ux%u, linear sampling)",
+    "feature.post_processing.color_grading.lut_loading": "Loading the LUT file...",
     "feature.post_processing.color_grading.lut_no_filter_matches": "No LUTs match the filter.",
     "feature.post_processing.color_grading.lut_none": "None",
     "feature.post_processing.color_grading.lut_open_folder_tooltip": "Open Data/SKSE/Plugins/CommunityShaders/LUTs in Explorer.",

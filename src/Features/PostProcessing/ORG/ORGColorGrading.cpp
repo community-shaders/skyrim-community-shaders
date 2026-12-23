@@ -70,8 +70,8 @@ namespace ORGPostChain
 		}
 
 		/**
-		* @brief The constants with no external LUT: the built-in grading at full weight. For frames whose active LUTs are not
-		* the ones the build binds, so the shader never samples a slot the build left empty.
+		* @brief The constants with no external LUT: the built-in grading at full weight. For a build that never ran with the LUTs it
+		* binds active, so the shader never samples a slot the build left empty.
 		*/
 		void DropExternalLuts(ColorGrading::ColorCB& a_data)
 		{
@@ -116,8 +116,12 @@ namespace ORGPostChain
 			{
 				auto& grading = static_cast<ColorGrading&>(a_feature);
 				auto data = grading.BuildConstants();
-				// BuildConstants resolved the active LUTs again. Until the build for a new set runs, this one has other textures bound.
-				if (ActiveExternalVersions(grading) != externalVersions)
+				// Until the build for a new set of LUTs runs, this one has other textures bound, so it keeps the constants it last drew them with.
+				if (ActiveExternalVersions(grading) == externalVersions)
+					lastData = data;
+				else if (lastData)
+					data = *lastData;
+				else
 					DropExternalLuts(data);
 				a_commit.Write(constants, data);
 				// The curve preview: every run draws the ramp and copies it back, and the menu takes it while the preview is open.
@@ -162,6 +166,7 @@ namespace ORGPostChain
 			LatchRegion<org::RunReadback::Stamp> curveStamp;
 			ExternalTwins external;              // held while the build runs
 			ExternalVersions externalVersions;  // what external binds, 0 for an empty slot
+			std::optional<ColorGrading::ColorCB> lastData;  // the last constants whose LUTs were the ones this build binds
 			std::array<char, sizeof(ColorGrading::ColorCB)> lutKey{};
 			bool lutValid = false;
 			// Until Executed.

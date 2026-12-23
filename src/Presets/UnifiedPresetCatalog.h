@@ -160,6 +160,8 @@ public:
 	 *  other enabled scene packs in enable order.
 	 *  @return The first existing candidate, or the path unchanged when none exists. */
 	std::filesystem::path ResolveActivePackPath(std::string_view utf8Path) const;
+	/** @brief ResolveActivePackPath for the given pack ids. Any thread. */
+	static std::filesystem::path ResolvePackPath(std::string_view utf8Path, const std::string& activeId, const std::vector<std::string>& scenePackIds);
 
 	/** @brief The pack with this id, or null. */
 	PackInfo* FindPack(const std::string& id);
