@@ -118,7 +118,8 @@ namespace SceneRenderer::Draws
 			commands.BindLayout(a_frame.program->layout->GetHandle());
 			commands.BindPipeline(a_frame.program->Pipeline(a_recording));
 			commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, DCLF::Features::Grass::kGrassCullConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
-			commands.Dispatch(a_frame.groups, 1, 1);
+			const auto grid = ::RenderGraph::LinearGroups(a_frame.groups);
+			commands.Dispatch(grid.x, grid.y, 1);
 		}
 
 	private:

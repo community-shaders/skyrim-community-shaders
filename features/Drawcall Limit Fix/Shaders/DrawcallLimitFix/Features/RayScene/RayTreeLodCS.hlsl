@@ -6,6 +6,7 @@
 // Only the native path has ray queries, so this shader builds with DXC alone.
 
 #include "Common/DeviceRef.hlsli"
+#include "Common/LinearDispatch.hlsli"
 #include "Common/RayScene.hlsli"
 
 // Must match TreeLodSet::Constants in RayTreeLod.cpp.
@@ -80,7 +81,8 @@ void WriteRow(uint a_mesh)
 	objects[FirstRow + a_mesh] = object;
 }
 
-[numthreads(64, 1, 1)] void main(uint a_thread : SV_DispatchThreadID) {
+[numthreads(64, 1, 1)] void main(uint3 a_id : SV_DispatchThreadID) {
+	const uint a_thread = LinearThread(a_id.xy, 64);
 	RWStructuredBuffer<Instance> instances = ResourceDescriptorHeap[InstancesIndex];
 	if (Mode == kClear) {
 		if (a_thread < Most)

@@ -133,7 +133,8 @@ namespace SceneRenderer::Draws
 			commands.BindLayout(a_frame.program->layout->GetHandle());
 			commands.BindPipeline(a_frame.program->Pipeline(a_recording));
 			commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, kFadeStateConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
-			commands.Dispatch(std::min(a_frame.groups, 65535u), (a_frame.groups + 65534u) / 65535u, 1);
+			const auto grid = ::RenderGraph::LinearGroups(a_frame.groups);
+			commands.Dispatch(grid.x, grid.y, 1);
 		}
 
 	private:

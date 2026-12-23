@@ -5,6 +5,7 @@
 // depth draw, occluded ones go on the retest list.
 // Phase 2 retests each entry against the rebuilt HZB and appends survivors after phase 1's. The colour pass draws both phases'.
 // The depth commit zeroes the counts.
+#include "Common/LinearDispatch.hlsli"
 #include "SceneRenderer/CullEye.hlsli"
 #include "ORGModuleServices/HzbTest.hlsli"
 
@@ -103,19 +104,20 @@ bool Bound(uint a_index, out float3 a_centre, out float a_radius)
 	return true;
 }
 
-[numthreads(64, 1, 1)] void main(uint a_id : SV_DispatchThreadID)
+[numthreads(64, 1, 1)] void main(uint3 a_thread : SV_DispatchThreadID)
 {
+	const uint id = LinearThread(a_thread.xy, 64);
 	RWByteAddressBuffer visible = ResourceDescriptorHeap[VisibleIndex];
 	uint index;
 	if (Phase == 2) {
-		if (a_id >= visible.Load(kRetestCount))
+		if (id >= visible.Load(kRetestCount))
 			return;
-		index = visible.Load(RetestOffset + a_id * 4);
+		index = visible.Load(RetestOffset + id * 4);
 	} else {
 		ByteAddressBuffer draw = ResourceDescriptorHeap[DrawIndex];
-		if (a_id / kMaxGroupInstances >= draw.Load(44))
+		if (id / kMaxGroupInstances >= draw.Load(44))
 			return;
-		index = a_id;
+		index = id;
 	}
 	float3 centre;
 	float radius;

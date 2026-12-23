@@ -385,7 +385,7 @@ namespace SceneRenderer
 			}
 			const std::uint32_t inputs = face.drawn ? a_inputs : 0u;
 			BuildDrawsLatch latch{};
-			latch.dispatch[0] = f == 0 && anyDrawn ? (a_inputs + 63) / 64 : 0u;
+			latch.dispatch[0] = f == 0 && anyDrawn ? Draws::InputGroups(a_inputs) : 0u;
 			latch.dispatch[1] = 1;
 			latch.dispatch[2] = 1;
 			latch.drawCount = inputs;

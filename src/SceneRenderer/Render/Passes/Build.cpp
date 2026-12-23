@@ -4,6 +4,7 @@
 #include "SceneRenderer/Render/Passes/PassesInternal.h"
 #include "SceneRenderer/Render/Epochs/GraphConditions.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
+#include "RenderGraph/LinearDispatch.h"
 
 #include <array>
 #include <cstddef>
@@ -275,7 +276,8 @@ namespace SceneRenderer::Draws
 				commands.BindLayout(a_frame.clearQueries->layout->GetHandle());
 				commands.BindPipeline(a_frame.clearQueries->Pipeline(a_recording));
 				commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, kBuildDrawsConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
-				commands.Dispatch(std::min(a_frame.queryGroups, 65535u), (a_frame.queryGroups + 65534u) / 65535u, 1);
+				const auto grid = ::RenderGraph::LinearGroups(a_frame.queryGroups);
+				commands.Dispatch(grid.x, grid.y, 1);
 				const auto barrier = rhi::FullMemoryBarrier();
 				commands.Barriers(rhi::BarrierBatch{ {}, {}, { &barrier, 1 } });
 			}

@@ -36,7 +36,7 @@ namespace SceneRenderer
 		BuildDrawsLatch ShadowViewLatch(const PendingView& a_view, std::uint32_t a_inputs, std::uint32_t a_frame, std::uint32_t a_seedsIndex)
 		{
 			BuildDrawsLatch latch{};
-			latch.dispatch[0] = (a_inputs + 63) / 64;
+			latch.dispatch[0] = InputGroups(a_inputs);
 			latch.dispatch[1] = 1;
 			latch.dispatch[2] = 1;
 			latch.drawCount = a_inputs;
@@ -174,10 +174,10 @@ namespace SceneRenderer
 		void WriteBuildDispatch(const org::LatchBlock& a_latchBlock, const ShadowLatchLayout& a_layout, const org::RunRef& a_latchRun, std::uint32_t a_inputs,
 			std::uint32_t a_inputsIndex, const ShadowFrame& a_shape)
 		{
-			const std::uint32_t dispatch[4] = { (a_inputs + 63) / 64, ShadowBuildRows(a_shape), 1, 0 };
+			const std::uint32_t dispatch[4] = { Draws::InputGroups(a_inputs), ShadowBuildRows(a_shape), 1, 0 };
 			LatchWrite(a_latchBlock, "shadow culling dispatch", a_latchRun, a_layout.BuildDispatchOffset(), std::as_bytes(std::span(dispatch)));
 			// The caster rows pass runs over the list before the culling reads its output.
-			const std::uint32_t rowsDispatch[4] = { (a_inputs + 63) / 64, 1, 1, 0 };
+			const std::uint32_t rowsDispatch[4] = { Draws::InputGroups(a_inputs), 1, 1, 0 };
 			LatchWrite(a_latchBlock, "shadow caster rows dispatch", a_latchRun, a_layout.RowsDispatchOffset(), std::as_bytes(std::span(rowsDispatch)));
 			const std::uint32_t list[4] = { a_inputsIndex, a_inputs, 0, 0 };
 			LatchWrite(a_latchBlock, "shadow caster rows list", a_latchRun, a_layout.RowsInputsOffset(), std::as_bytes(std::span(list)));

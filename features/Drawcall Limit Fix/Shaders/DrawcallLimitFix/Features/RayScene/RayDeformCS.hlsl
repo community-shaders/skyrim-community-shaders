@@ -12,6 +12,7 @@
 #define DEVICE_REF_ASSUME_UNIFORM
 
 #include "Common/DCLFPlacement.hlsli"
+#include "Common/LinearDispatch.hlsli"
 #include "Common/DCLFVertexPull.hlsli"
 
 // Must match DeformJob in RayStructures.h.
@@ -137,7 +138,8 @@ float3 Deformed(uint a_vertex)
 	return (inverse[0] * offset.x + inverse[1] * offset.y + inverse[2] * offset.z) / determinant;
 }
 
-[numthreads(64, 1, 1)] void main(uint a_vertex : SV_DispatchThreadID) {
+[numthreads(64, 1, 1)] void main(uint3 a_thread : SV_DispatchThreadID) {
+	const uint a_vertex = LinearThread(a_thread.xy, 64);
 	if (a_vertex >= VertexCount)
 		return;
 	if (Flags & kDeformClear) {

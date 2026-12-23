@@ -156,7 +156,8 @@ namespace DCLF::Features::RayScene
 				commands.BindPipeline(program.Pipeline(a_recording));
 				const auto dispatch = [&](const DeformJob& a_job) {
 					commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, sizeof(a_job) / 4, reinterpret_cast<const std::uint32_t*>(&a_job));
-					commands.Dispatch((a_job.vertexCount + kInstanceGroup - 1) / kInstanceGroup, 1, 1);
+					const auto grid = ::RenderGraph::LinearGroups((a_job.vertexCount + kInstanceGroup - 1) / kInstanceGroup);
+					commands.Dispatch(grid.x, grid.y, 1);
 				};
 				// The last frame's traces read what this one writes.
 				Barrier(a_recording.Commands());

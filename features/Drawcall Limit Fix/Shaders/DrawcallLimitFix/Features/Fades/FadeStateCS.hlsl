@@ -7,6 +7,7 @@
 // It runs a frame ahead on the compute queue and publishes into one of two outputs by frame parity. The builds read the other
 // one, so nothing waits for this pass.
 
+#include "Common/LinearDispatch.hlsli"
 #include "SceneRenderer/CullEye.hlsli"
 #include "DrawcallLimitFix/PortalPrograms.hlsli"
 #include "DrawcallLimitFix/PortalQueries.hlsli"
@@ -497,7 +498,7 @@ void ReportMilestone(uint a_index, FadeRootStatic a_root, FadeNodeState a_state)
 }
 
 [numthreads(64, 1, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
-	const uint index = dispatchID.x + dispatchID.y * (64u * 65535u);
+	const uint index = LinearThread(dispatchID.xy, 64);
 	StructuredBuffer<FadeFrame> frames = ResourceDescriptorHeap[FrameIndex];
 	F = frames[0];
 	// The dispatch covers every slot. The frame row's count ends it.
@@ -582,26 +583,26 @@ void ReportMilestone(uint a_index, FadeRootStatic a_root, FadeNodeState a_state)
 	RWStructuredBuffer<PortalQuery> queries = ResourceDescriptorHeap[PortalQueriesIndex];
 	uint capacity, stride;
 	queries.GetDimensions(capacity, stride);
-	if ((id.x + id.y * (64u * 65535u)) >= capacity)
+	if (LinearThread(id.xy, 64) >= capacity)
 		return;
 	StructuredBuffer<FadeFrame> frames = ResourceDescriptorHeap[FrameIndex];
 	F = frames[0];
 	PortalQuery query = (PortalQuery)0;
-	query.Destination = (id.x + id.y * (64u * 65535u));
+	query.Destination = LinearThread(id.xy, 64);
 	query.Generation = F.SceneFrame;
 	query.Flags = 0x80000000u;  // rejected unless a live, seeded root fills this slot
-	if ((id.x + id.y * (64u * 65535u)) < F.RootCount) {
+	if (LinearThread(id.xy, 64) < F.RootCount) {
 		StructuredBuffer<FadeRootStatic> roots = ResourceDescriptorHeap[RootsIndex];
-		FadeRootStatic root = roots[(id.x + id.y * (64u * 65535u))];
+		FadeRootStatic root = roots[LinearThread(id.xy, 64)];
 		float4 bound;
-		if (root.Object != kNoObject && root.Generation != 0 && MergeSeed((id.x + id.y * (64u * 65535u)), root) &&
-			RootBound((id.x + id.y * (64u * 65535u)), root.Generation, bound)) {
+		if (root.Object != kNoObject && root.Generation != 0 && MergeSeed(LinearThread(id.xy, 64), root) &&
+			RootBound(LinearThread(id.xy, 64), root.Generation, bound)) {
 			ByteAddressBuffer latch = ResourceDescriptorHeap[LatchIndex];
 			query.Bound = bound;
 			uint program = kPortalNoProgram;
 			if (RootProgramsIndex != 0) {
 				StructuredBuffer<uint> programs = ResourceDescriptorHeap[RootProgramsIndex];
-				program = programs[(id.x + id.y * (64u * 65535u))];
+				program = programs[LinearThread(id.xy, 64)];
 			}
 			uint programCount = 0;
 			// The frame's published programs, 0 for frustum only.
@@ -619,5 +620,5 @@ void ReportMilestone(uint a_index, FadeRootStatic a_root, FadeNodeState a_state)
 			}
 		}
 	}
-	queries[(id.x + id.y * (64u * 65535u))] = query;
+	queries[LinearThread(id.xy, 64)] = query;
 }
