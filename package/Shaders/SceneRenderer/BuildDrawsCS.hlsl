@@ -3,6 +3,7 @@
 
 #include "Common/DeviceRef.hlsli"
 
+#include "Common/LinearDispatch.hlsli"
 #include "SceneRenderer/CullEye.hlsli"
 #include "ORGModuleServices/HzbTest.hlsli"
 #include "ORGModuleServices/RetestList.hlsli"
@@ -1157,7 +1158,7 @@ static const uint kStampOnlyViews = (1u << 8) | (1u << 9) | (1u << 10) | (1u << 
 	RWStructuredBuffer<uint> claims = ResourceDescriptorHeap[MemberClaimsIndex];
 	uint capacity, stride;
 	queries.GetDimensions(capacity, stride);
-	const uint objectIndex = id.x + id.y * (64u * 65535u);
+	const uint objectIndex = LinearThread(id.xy, 64);
 	if (objectIndex >= capacity)
 		return;
 	PortalQuery query = (PortalQuery)0;

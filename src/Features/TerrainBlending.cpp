@@ -173,8 +173,8 @@ void TerrainBlending::SetupResources()
 		D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc;
 		REX::W32::AsReal(mainDepth.views[0])->GetDesc(&dsvDesc);
 
-		// In graph mode a graph-owned depth exported to D3D11, else a D3D11 texture.
-		if (!ORGTerrainBlending::Get().MakeTerrainDepth(terrainDepth, texDesc, srvDesc.Format, dsvDesc.Format)) {
+		// In graph mode a graph-owned depth exported to D3D11 (TerrainDepthDSV and SRV), else a D3D11 texture.
+		if (!ORGTerrainBlending::Get().MakeTerrainDepth(texDesc, srvDesc.Format, dsvDesc.Format)) {
 			DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, NULL, REX::W32::AsReal(&terrainDepth.texture)));
 			Util::SetResourceName(REX::W32::AsReal(terrainDepth.texture), "TerrainBlending::TerrainDepth");
 
@@ -256,7 +256,16 @@ ID3D11ShaderResourceView* TerrainBlending::GetMaskSRV() const
 {
 	if (auto* view = ORGTerrainBlending::Get().MaskSRV())
 		return view;
+	if (auto* view = ORGTerrainBlending::Get().TerrainDepthSRV())
+		return view;
 	return REX::W32::AsReal(terrainDepth.depthSRV);
+}
+
+ID3D11DepthStencilView* TerrainBlending::GetTerrainDepthDSV() const
+{
+	if (auto* view = ORGTerrainBlending::Get().TerrainDepthDSV())
+		return view;
+	return REX::W32::AsReal(terrainDepth.views[0]);
 }
 
 void TerrainBlending::UseD3D11BlendedDepth()
@@ -313,7 +322,7 @@ void TerrainBlending::TerrainShaderHacks()
 			context->OMSetRenderTargets(0, nullptr, dsv);
 			context->VSSetShader(GetTerrainOffsetVertexShader(), NULL, NULL);
 		} else {
-			auto dsv = REX::W32::AsReal(terrainDepth.views[0]);
+			auto dsv = GetTerrainDepthDSV();
 			context->OMSetRenderTargets(0, nullptr, dsv);
 			auto shadowState = CS_ENGINE_READ(ShadowState, RecordTime, globals::game::shadowState);
 			auto& currentVertexShader = shadowState->GetRuntimeData().currentVertexShader;
@@ -331,7 +340,7 @@ void TerrainBlending::ResetDepth()
 	CS_GPU_ZONE(globals::state->tracyCtx, "Terrain Blending - Reset Depth");
 	auto context = globals::d3d::context;
 
-	auto dsv = REX::W32::AsReal(terrainDepth.views[0]);
+	auto dsv = GetTerrainDepthDSV();
 	globals::profiler->BeginPass("TerrainBlending::ClearDepth");
 	context->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH, 1.0f, 0u);
 	globals::profiler->EndPass();

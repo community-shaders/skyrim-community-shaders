@@ -27,7 +27,6 @@ ORGTerrainBlending::~ORGTerrainBlending() = default;
 #include <OpenRenderGraph/Host/HostOptions.h>
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
-#include <Resources/ExternalTextureResource.h>
 
 #include <array>
 #include <utility>
@@ -36,8 +35,6 @@ namespace
 {
 	constexpr const char* kClientId = "cs.terrain-blending";
 	constexpr const char* kShader = "TerrainBlending/DepthBlend.hlsl";
-	// Used when the twin could not be made.
-	constexpr const char* kTerrainDepthImportId = "cs.terrain-blending.terrain-depth";
 	constexpr const char* kClearClientId = "cs.terrain-blending.terrain-depth-clear";
 	// DepthBlend.hlsl's numthreads.
 	constexpr std::uint32_t kGroupSize = 8;
@@ -58,8 +55,8 @@ struct ORGTerrainBlending::Impl
 	RenderGraph::Frame::DeclaredTexture2D mask;
 	// Registered whatever Enabled is. Its key imports the depth textures the last depth pass, or setup's build point, found.
 	RenderGraph::Frame::DeclaredClient client;
-	// The terrain depth texture Observe saw last, the graph's or Terrain Blending's D3D11 one. Zero before the first
-	// observation. The main depth is an engine target, whose slot never changes.
+	// The terrain depth's slot, noted once the main depth exists too. Zero before that, so no client is made for a depth that is
+	// not there. Neither slot changes afterwards: a new size is a new version.
 	RenderGraph::Frame::Observed<std::uintptr_t> observedTerrainDepth{ "TerrainBlending.TerrainDepth" };
 	// Why a frame blended nothing, each reason logged once.
 	Util::ReasonLog lagReasons{ "[ORG] Terrain Blending" };
@@ -82,10 +79,10 @@ namespace
 		return FrameAnchors::EngineTexture(FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN));
 	}
 
-	/** @brief Null when Terrain Blending made a D3D11 one. */
-	std::unique_ptr<GraphResources::Texture2D>& TerrainDepthTwin()
+	/** @brief The terrain depth, for the session. Empty outside graph mode, where Terrain Blending makes a D3D11 one. */
+	RenderGraph::Frame::DeclaredTexture2D& TerrainDepthTwin()
 	{
-		static std::unique_ptr<GraphResources::Texture2D> s_twin;
+		static RenderGraph::Frame::DeclaredTexture2D s_twin;
 		return s_twin;
 	}
 
@@ -94,24 +91,6 @@ namespace
 	{
 		static std::uint64_t s_frame = UINT64_MAX;
 		return s_frame;
-	}
-
-	/** @brief The terrain depth's texture, the graph's or Terrain Blending's D3D11 one. Null when there is none. */
-	const void* TerrainDepthTexture()
-	{
-		if (auto owned = ORGTerrainBlending::Get().TerrainDepthGraph())
-			return owned.get();
-		return globals::features::terrainBlending.terrainDepth.texture;
-	}
-
-	FrameAnchors::Texture TerrainDepth()
-	{
-		if (auto owned = ORGTerrainBlending::Get().TerrainDepthGraph())
-			return owned;
-		const auto& terrainBlending = globals::features::terrainBlending;
-		if (!terrainBlending.terrainDepth.texture)
-			return nullptr;
-		return FrameAnchors::ImportTexture(kTerrainDepthImportId, { .depth = &terrainBlending.terrainDepth });
 	}
 
 	struct DepthClearFrame
@@ -131,20 +110,19 @@ namespace
 	class TerrainDepthClearPass final : public org::TypedRenderGraphPass<TerrainDepthClearPass, DepthClearFrame, DepthClearBindings>
 	{
 	public:
-		TerrainDepthClearPass(std::shared_ptr<org::ExternalTextureResource> a_depth, std::uint32_t a_width, std::uint32_t a_height,
-			std::shared_ptr<const RenderGraph::RunGate> a_gate) :
-			depth(std::move(a_depth)), frame{ a_width, a_height, depth->GetFormat(), std::move(a_gate) } {}
+		TerrainDepthClearPass(FrameAnchors::Texture a_depth, rhi::Format a_format, std::shared_ptr<const RenderGraph::RunGate> a_gate) :
+			depth(std::move(a_depth)), format(a_format), gate(std::move(a_gate)) {}
 
 		DepthClearBindings Declare(org::PassBuilder& a_builder) { return { a_builder.DepthReadWrite(depth).View() }; }
 
-		void Revision(std::vector<std::uint64_t>& a_out) const
-		{
-			a_out.push_back(frame.width);
-			a_out.push_back(frame.height);
-			a_out.push_back(static_cast<std::uint64_t>(frame.format));
-		}
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, depth.Key(), gate.get()); }
 
-		DepthClearFrame Prepare(const DepthClearBindings&, const org::PassPrepareContext&) const { return frame; }
+		// The size of the version the preparation binds, which a kept recording checks itself.
+		DepthClearFrame Prepare(const DepthClearBindings&, const org::PassPrepareContext& a_context) const
+		{
+			const auto size = depth.PreparedSize(a_context);
+			return { size.width, size.height, format, gate };
+		}
 
 		// A kept late batch keeps its list while SkipsAtExecution's answer holds.
 		static constexpr bool kRecordKeyedBySkip = true;
@@ -180,8 +158,9 @@ namespace
 		}
 
 	private:
-		std::shared_ptr<org::ExternalTextureResource> depth;
-		DepthClearFrame frame;
+		FrameAnchors::Texture depth;
+		rhi::Format format;
+		std::shared_ptr<const RenderGraph::RunGate> gate;
 	};
 
 	/** @brief The terrain depth's clear. Kept for the session, as the twin is. */
@@ -192,8 +171,7 @@ namespace
 	}
 
 	/** @brief The clear's registration while Terrain Blending is on. The commit notes the frame so ResetDepth can skip its D3D11 clear. */
-	bool MakeTerrainDepthClear(FrameAnchors::ClientDesc& a_client, const std::shared_ptr<org::ExternalTextureResource>& a_depth, std::uint32_t a_width,
-		std::uint32_t a_height)
+	bool MakeTerrainDepthClear(FrameAnchors::ClientDesc& a_client, const FrameAnchors::Texture& a_depth)
 	{
 		std::shared_ptr<RenderGraph::RunGate> gate = RenderGraph::RunGate::Create(kClearClientId, 1);
 		a_client.id = kClearClientId;
@@ -201,8 +179,8 @@ namespace
 			.anchor = FrameAnchors::Anchor::EarlyPrepass,
 			.order = -100,
 			.kind = FrameAnchors::PassKind::Render,
-			.make = [a_depth, a_width, a_height, gate]() -> std::shared_ptr<org::RenderPass> {
-				return std::make_shared<TerrainDepthClearPass>(a_depth, a_width, a_height, gate);
+			.make = [a_depth, format = a_depth.Format(), gate]() -> std::shared_ptr<org::RenderPass> {
+				return std::make_shared<TerrainDepthClearPass>(a_depth, format, gate);
 			},
 			.atExecution = true });
 		a_client.gates = { gate };
@@ -218,14 +196,14 @@ namespace
 	* @brief Right before Main::RenderDepth. The clear is registered for the session, whatever Enabled is: a switch of Enabled then
 	* never leaves a frame without it. A frame with Terrain Blending off never draws terrain depth, so its clear is only wasted.
 	*/
-	bool DeclareTerrainDepthClear(std::shared_ptr<org::ExternalTextureResource> a_depth, std::uint32_t a_width, std::uint32_t a_height)
+	bool DeclareTerrainDepthClear(FrameAnchors::Texture a_depth)
 	{
 		using namespace RenderGraph::Frame;
 		TerrainDepthClear() = DeclareClient<bool>(
 			kClearClientId, DependsOn(globals::features::terrainBlending.settings.Enabled),
 			[](const Inputs&) -> std::optional<bool> { return true; },
-			[a_depth = std::move(a_depth), a_width, a_height](const bool&, FrameAnchors::ClientDesc& a_client) {
-				return MakeTerrainDepthClear(a_client, a_depth, a_width, a_height);
+			[a_depth = std::move(a_depth)](const bool&, FrameAnchors::ClientDesc& a_client) {
+				return MakeTerrainDepthClear(a_client, a_depth);
 			});
 		return static_cast<bool>(TerrainDepthClear());
 	}
@@ -280,12 +258,13 @@ namespace
 	}
 }
 
-bool ORGTerrainBlending::MakeTerrainDepth(RE::BSGraphics::DepthStencilData& a_target, const D3D11_TEXTURE2D_DESC& a_desc, DXGI_FORMAT a_srvFormat,
-	DXGI_FORMAT a_dsvFormat)
+bool ORGTerrainBlending::MakeTerrainDepth(const D3D11_TEXTURE2D_DESC& a_desc, DXGI_FORMAT a_srvFormat, DXGI_FORMAT a_dsvFormat)
 {
 	auto& twin = TerrainDepthTwin();
-	if (twin || !On())
+	if (!On())
 		return false;
+	if (twin)
+		return true;
 	if (!RenderGraphRuntime::Get().IsActive())
 		Fatal("the render graph is not available for the terrain depth");
 	// Drawn and read through D3D11, so exported and never aliased.
@@ -294,10 +273,19 @@ bool ORGTerrainBlending::MakeTerrainDepth(RE::BSGraphics::DepthStencilData& a_ta
 	desc.ArraySize = 1;
 	desc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
 	desc.MiscFlags = 0;
-	auto texture = std::make_unique<GraphResources::Texture2D>(desc, std::string(kTerrainDepthId),
+	// The main depth's size (Vars::WorldSize): the blend reads both at the same texels, and the near terrain draws use the main
+	// depth's render area. A new size is a new version of both in one revision.
+	using namespace RenderGraph::Frame;
+	auto texture = DeclareTexture2D(std::string(kTerrainDepthId), DependsOn(Vars::DisplaySize(), Vars::RenderSize()),
+		[desc](const Inputs& a_in) {
+			const auto size = Vars::WorldSize(a_in);
+			auto sized = desc;
+			sized.Width = size.width;
+			sized.Height = size.height;
+			return sized;
+		},
 		GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV | GraphResources::Export::DSV });
-	auto graph = *texture ? std::dynamic_pointer_cast<org::ExternalTextureResource>(texture->Graph()) : nullptr;
-	if (!graph || !texture->D3D11() || !texture->SRV() || !texture->DSV())
+	if (!texture || !*texture || !texture->Versioned() || !texture->D3D11() || !texture->SRV() || !texture->DSV())
 		Fatal(fmt::format("the terrain depth could not be made on the render graph (format {})", static_cast<int>(a_desc.Format)));
 	// The engine's draws and the D3D11 blend use views in the main depth's formats.
 	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
@@ -308,31 +296,37 @@ bool ORGTerrainBlending::MakeTerrainDepth(RE::BSGraphics::DepthStencilData& a_ta
 		Fatal(fmt::format("the graph's terrain depth has views in formats {}/{}, the main depth's are {}/{}", static_cast<int>(srvDesc.Format),
 			static_cast<int>(dsvDesc.Format), static_cast<int>(a_srvFormat), static_cast<int>(a_dsvFormat)));
 	// Published so every graph that declares it gets one resource.
-	PublishedResources::Publish(*texture);
-	if (!DeclareTerrainDepthClear(graph, desc.Width, desc.Height))
+	PublishedResources::Publish(kTerrainDepthId, *texture);
+	if (!DeclareTerrainDepthClear(RenderGraph::AnchorPasses::TextureOf(*texture)))
 		Fatal("the terrain depth's clear could not be put on the EarlyPrepass anchor");
-	// One reference each, as D3D11's Create calls leave.
-	a_target.texture = REX::W32::AsW32(texture->D3D11());
-	a_target.texture->AddRef();
-	a_target.depthSRV = REX::W32::AsW32(texture->SRV());
-	a_target.depthSRV->AddRef();
-	a_target.views[0] = REX::W32::AsW32(texture->DSV());
-	a_target.views[0]->AddRef();
 	twin = std::move(texture);
-	logger::info("[ORG] Terrain Blending: the terrain depth is a graph texture ({}x{}), published as {}", desc.Width, desc.Height, kTerrainDepthId);
+	logger::info("[ORG] Terrain Blending: the terrain depth is a graph texture ({}x{}) that follows the world's size, published as {}", twin->Desc().Width,
+		twin->Desc().Height, kTerrainDepthId);
 	return true;
 }
 
-std::shared_ptr<org::ExternalTextureResource> ORGTerrainBlending::TerrainDepthGraph() const
+FrameAnchors::Texture ORGTerrainBlending::TerrainDepthGraph() const
 {
 	const auto& twin = TerrainDepthTwin();
-	return twin ? std::dynamic_pointer_cast<org::ExternalTextureResource>(twin->Graph()) : nullptr;
+	return twin ? RenderGraph::AnchorPasses::TextureOf(*twin) : FrameAnchors::Texture();
+}
+
+ID3D11ShaderResourceView* ORGTerrainBlending::TerrainDepthSRV() const
+{
+	const auto& twin = TerrainDepthTwin();
+	return twin ? twin->SRV() : nullptr;
+}
+
+ID3D11DepthStencilView* ORGTerrainBlending::TerrainDepthDSV() const
+{
+	const auto& twin = TerrainDepthTwin();
+	return twin ? twin->DSV() : nullptr;
 }
 
 bool ORGTerrainBlending::TerrainDepthCleared() const
 {
 	// Graph mode: the EarlyPrepass client clears it, or the frame lags and keeps the last depth. D3D11 never clears it.
-	return IsActive() && TerrainDepthTwin();
+	return IsActive() && static_cast<bool>(TerrainDepthTwin());
 }
 
 bool ORGTerrainBlending::Holds() const
@@ -393,8 +387,7 @@ bool ORGTerrainBlending::Setup()
 			const auto* terrainDepth = current->observedTerrainDepth.Get(a_in);
 			if (!terrainDepth || !*terrainDepth)
 				return std::nullopt;
-			// Imported here, when the revision starts, so a new texture joins the revision.
-			BlendInputs inputs{ MainDepth(), TerrainDepth() };
+			BlendInputs inputs{ MainDepth(), Get().TerrainDepthGraph() };
 			if (!inputs.mainDepth || !inputs.terrainDepth)
 				Fatal("the main or terrain depth cannot be imported into the render graph");
 			return inputs;
@@ -415,7 +408,7 @@ void ORGTerrainBlending::ObserveAtSetup()
 	if (!IsActive())
 		return;
 	const void* mainDepth = CS_ENGINE_READ(Renderer, Other, globals::game::renderer)->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture;
-	if (!mainDepth || !TerrainDepthTexture()) {
+	if (!mainDepth || !TerrainDepthTwin()) {
 		logger::warn("[ORG] Terrain Blending: the main or the terrain depth is missing at setup; the first depth pass observes them");
 		return;
 	}
@@ -426,13 +419,11 @@ void ORGTerrainBlending::Observe()
 {
 	if (!IsActive())
 		return;
-	// No import here: the client's key imports them when the next revision starts.
 	const void* mainDepth = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture;
-	const void* terrainDepth = TerrainDepthTexture();
+	const auto terrainDepth = TerrainDepthGraph();
 	if (!mainDepth || !terrainDepth)
 		Fatal("the main or the terrain depth is missing");
-	// Not a variable yet: a new terrain depth is an event, and the next revision makes the client for it.
-	impl->observedTerrainDepth.Observe(reinterpret_cast<std::uintptr_t>(terrainDepth));
+	impl->observedTerrainDepth.Observe(reinterpret_cast<std::uintptr_t>(terrainDepth.Key()));
 }
 
 bool ORGTerrainBlending::BeforeDepth()

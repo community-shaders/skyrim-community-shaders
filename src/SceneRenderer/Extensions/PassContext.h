@@ -8,6 +8,7 @@
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "RenderGraph/LinearDispatch.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include <Render/PreparedPass.h>
 #include <Render/RenderGraph/RenderGraphExtension.h>
@@ -155,7 +156,7 @@ namespace SceneRenderer::Draws
 	/** @brief Register for an import handle. An engine target's slot resolves the id, so the id follows the slot's versions. */
 	void Register(org::RenderGraph& a_graph, org::ResourceIdentifier a_id, const FrameAnchors::Texture& a_texture);
 
-	/** @brief One compute dispatch of a_program with its push constants. */
+	/** @brief One compute dispatch of a_program with its push constants. More than 65535 groups wrap into rows, which the shader folds back (LinearThread). */
 	template <class Constants>
 	void RecordDispatch(org::RecordingContext& a_recording, const ComputeProgram& a_program, const Constants& a_constants, std::uint32_t a_groups)
 	{
@@ -163,6 +164,7 @@ namespace SceneRenderer::Draws
 		commands.BindLayout(a_program.layout->GetHandle());
 		commands.BindPipeline(a_program.Pipeline(a_recording));
 		commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, static_cast<std::uint32_t>(sizeof(Constants) / 4), reinterpret_cast<const std::uint32_t*>(&a_constants));
-		commands.Dispatch(a_groups, 1, 1);
+		const auto grid = ::RenderGraph::LinearGroups(a_groups);
+		commands.Dispatch(grid.x, grid.y, 1);
 	}
 }

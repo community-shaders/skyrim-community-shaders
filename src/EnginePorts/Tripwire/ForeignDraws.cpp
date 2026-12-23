@@ -380,7 +380,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 				immediate->Flush();
 		}
 
-		/** @brief The overlay at the swap chain's size, made or remade under the overlay lock. Null without a swap chain. */
+		// Private data every overlay texture carries. A plugin may keep its own view of one that a resize replaced (IsOverlay).
+		constexpr GUID kOverlayTag{ 0x6d0c6f1b, 0x3a55, 0x4d0e, { 0x9b, 0x1e, 0x52, 0x7a, 0x0f, 0x8c, 0x41, 0xd3 } };
+
+		/** @brief The overlay at the swap chain's size, made or remade under the overlay lock. False when it cannot be made. */
 		bool EnsureOverlay(Overlay& a_overlay, UINT a_width, UINT a_height)
 		{
 			if (a_overlay.rtv && a_overlay.width == a_width && a_overlay.height == a_height)
@@ -404,6 +407,9 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 				logger::warn("[ORG] foreign draws: the {}x{} overlay target could not be made", a_width, a_height);
 				return false;
 			}
+			const std::uint32_t tag = 1;
+			if (FAILED(texture->SetPrivateData(kOverlayTag, sizeof(tag), &tag)))
+				return false;
 			Util::SetResourceName(texture.get(), "ForeignDraws::Overlay");
 			Util::SetResourceName(rtv.get(), "ForeignDraws::Overlay RTV");
 			Util::SetResourceName(srv.get(), "ForeignDraws::Overlay SRV");
@@ -416,12 +422,16 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			return true;
 		}
 
-		/** @brief The overlay's render target view, made at the swap chain's size on first use. Null when it cannot be made. */
+		/**
+		 * @brief The overlay's render target view, at the swap chain's size. Null when it cannot be made. In native mode a resize
+		 * remakes the overlay here; guest mode's composite does it from the back buffer it draws on. Lists recorded before keep the
+		 * old texture alive and draw on it, so what they draw is not shown.
+		 */
 		winrt::com_ptr<ID3D11RenderTargetView> OverlayTarget(D3D11_VIEWPORT& a_viewport)
 		{
 			auto& overlay = GetState().overlay;
 			std::lock_guard guard(overlay.lock);
-			if (!overlay.rtv && globals::d3d::swapChain) {
+			if ((!overlay.rtv || NativeSide()) && globals::d3d::swapChain) {
 				DXGI_SWAP_CHAIN_DESC desc{};
 				if (SUCCEEDED(globals::d3d::swapChain->GetDesc(&desc)))
 					EnsureOverlay(overlay, desc.BufferDesc.Width, desc.BufferDesc.Height);
@@ -491,15 +501,16 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			a_record.onOverlay = true;
 		}
 
+		/** @brief Whether a_view is on the overlay, or on one a resize replaced: a plugin that made its own view keeps the old texture. */
 		bool IsOverlay(ID3D11RenderTargetView* a_view)
 		{
 			if (!a_view)
 				return false;
 			winrt::com_ptr<ID3D11Resource> resource;
 			a_view->GetResource(resource.put());
-			auto& overlay = GetState().overlay;
-			std::lock_guard guard(overlay.lock);
-			return resource && resource.get() == static_cast<ID3D11Resource*>(overlay.texture.get());
+			std::uint32_t tag = 0;
+			UINT size = sizeof(tag);
+			return resource && SUCCEEDED(resource->GetPrivateData(kOverlayTag, &size, &tag)) && size == sizeof(tag);
 		}
 
 		ThreadRecord* Record()
@@ -697,7 +708,8 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		D3D11_VIEWPORT viewport{};
 		winrt::com_ptr<ID3D11RenderTargetView> overlay;
 		for (UINT i = 0; i < count && a_views; ++i) {
-			if (a_views[i] && IsHandle(a_views[i])) {
+			// A handle stands for an engine target. A plugin's own view of the back buffer may be of an overlay a resize replaced.
+			if (a_views[i] && (IsHandle(a_views[i]) || IsOverlay(a_views[i]))) {
 				if (!overlay)
 					overlay = OverlayTarget(viewport);
 				views[i] = overlay.get();

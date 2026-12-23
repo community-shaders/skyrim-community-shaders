@@ -365,7 +365,7 @@ namespace SceneRenderer
 			}
 			a_latch.stageWord = depthOnly ? Draws::PassLatchWord() : 0u;
 			PayloadLatch(a_commit.parts, a_latch);
-			a_latch.dispatch[0] = (a_cull.inputCount + 63) / 64;
+			a_latch.dispatch[0] = Draws::InputGroups(a_cull.inputCount);
 			a_latch.dispatch[1] = 1;
 			a_latch.dispatch[2] = 1;
 			a_latch.drawCount = a_cull.inputCount;

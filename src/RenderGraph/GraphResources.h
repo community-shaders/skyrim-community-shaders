@@ -111,6 +111,10 @@ namespace GraphResources
 		// A versioned Transient texture whose contents must last between runs of a repeated epoch (Scaleform's scratch). Each
 		// version is marked (org::Resource::SetContentAcrossRuns), so frame placement gives it one lifetime over every run.
 		bool contentAcrossRuns = false;
+		// A plain Persistent or History texture its owner makes again when the size it was made for changes, such as one of a set kept
+		// per size. Any other GPU-written texture of the screen's size is declared on a size variable (Frame::DeclareTexture2D), or it
+		// would keep that size after a resize. Development builds log an error for one that is neither.
+		bool remadeOnResize = false;
 	};
 
 	/** @brief Whether a live aliasable twin has this graph resource name. Any thread. */

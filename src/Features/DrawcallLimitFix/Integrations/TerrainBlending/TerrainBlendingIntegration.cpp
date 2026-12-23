@@ -9,6 +9,7 @@
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainBlending/ORGTerrainBlending.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
+#include "RenderGraph/FrameAnchors.h"
 
 #include <cstdint>
 
@@ -42,10 +43,10 @@ namespace DCLF::Integrations::TerrainBlending
 			return terrainBlending.loaded && terrainBlending.terrainDepth.texture ? terrainBlending.terrainDepth.texture : nullptr;
 		}
 
-		// Its terrain depth as the graph owns it on the ORG path. Null means a D3D11 texture to import.
-		std::shared_ptr<org::ExternalTextureResource> TerrainDepthGraph()
+		// Its terrain depth as the graph owns it on the ORG path. Empty means a D3D11 texture to import.
+		FrameAnchors::Texture TerrainDepthGraph()
 		{
-			return globals::features::terrainBlending.loaded ? ::ORGTerrainBlending::Get().TerrainDepthGraph() : nullptr;
+			return globals::features::terrainBlending.loaded ? ::ORGTerrainBlending::Get().TerrainDepthGraph() : FrameAnchors::Texture();
 		}
 
 		// Its near test with its depth-pass eye, for the terrain group 1 twin buckets.

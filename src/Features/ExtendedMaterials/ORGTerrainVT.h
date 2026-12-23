@@ -125,8 +125,13 @@ public:
 	/** @brief Whether the terrain virtual texture runs, in every mode: only with CS_EMAT_TERRAIN_VT=1 */
 	static bool Wanted();
 
-	/** @brief The pool's rows of TerrainVT::kTilesX tiles: more for a larger display, TerrainVT::kTilesY at most. The display is made. */
-	static std::uint32_t TileRows();
+	/**
+	 * @brief Render thread, after Setup. The rows of TerrainVT::kTilesX tiles of the pool this frame binds: more for a larger display,
+	 * TerrainVT::kTilesY at most. A new count comes with new pool textures, which hold no page.
+	 */
+	std::uint32_t TileRows() const;
+	/** @brief Render thread, once TileRows changed: notes the new textures' bytes. */
+	void PoolChanged();
 
 	/** @brief At SetupResources in graph mode, when Wanted(): makes the resources, programs and clients. */
 	void Setup();

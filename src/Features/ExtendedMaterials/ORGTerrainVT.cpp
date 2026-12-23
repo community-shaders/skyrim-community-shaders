@@ -10,6 +10,7 @@
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
+#include "RenderGraph/Frame/Revision.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameStaging.h"
 #include "RenderGraph/GraphResources.h"
@@ -139,7 +140,9 @@ struct ORGTerrainVT::Impl
 	RenderGraph::Programs::Fixed<ComputeProgram> compress, feedback, clearRequests;
 	org::OwnedDescriptorBinding bakeSampler;
 
-	std::unique_ptr<GraphResources::Texture2D> poolAlbedo, pool, poolHeight, pageTable, lodData, palette, blocks, smallBlocks, land;
+	// Declared on the display size (PoolRows). A new version holds no page: TerrainPages empties the table with the switch.
+	RenderGraph::Frame::DeclaredTexture2D poolAlbedo, pool, poolHeight;
+	std::unique_ptr<GraphResources::Texture2D> pageTable, lodData, palette, blocks, smallBlocks, land;
 	std::array<std::unique_ptr<GraphResources::Texture2D>, kSlices> scratch;
 	std::unique_ptr<GraphResources::StructuredBuffer> lodConstants, requests;
 
@@ -276,8 +279,8 @@ namespace
 	{
 	public:
 		explicit PoolCopyPass(const Impl& a_impl) :
-			blocks(a_impl.blocks->Graph()), smallBlocks(a_impl.smallBlocks->Graph()), albedo(a_impl.poolAlbedo->Graph()), pool(a_impl.pool->Graph()),
-			height(a_impl.poolHeight->Graph()), slots(a_impl.poolSlots), slices(a_impl.pool->Desc().ArraySize) {}
+			blocks(a_impl.blocks->Graph()), smallBlocks(a_impl.smallBlocks->Graph()), albedo(RenderGraph::AnchorPasses::TextureOf(*a_impl.poolAlbedo)),
+			pool(RenderGraph::AnchorPasses::TextureOf(*a_impl.pool)), height(RenderGraph::AnchorPasses::TextureOf(*a_impl.poolHeight)), slots(a_impl.poolSlots), slices(a_impl.pool->Desc().ArraySize) {}
 
 		PoolBindings Declare(org::PassBuilder& a_builder)
 		{
@@ -316,7 +319,8 @@ namespace
 		}
 
 	private:
-		std::shared_ptr<org::Resource> blocks, smallBlocks, albedo, pool, height;
+		std::shared_ptr<org::Resource> blocks, smallBlocks;
+		FrameAnchors::Texture albedo, pool, height;
 		std::shared_ptr<const RenderGraph::RunSlots<PoolFrame>> slots;
 		std::uint32_t slices;
 	};
@@ -390,7 +394,7 @@ namespace
 		a_client.passes = builder.TakeOrFatal(ORGTerrainVT::kName);
 		a_client.gates = { a_impl.bakeGate };
 		a_client.registerResources = [impl](org::RenderGraph& a_graph) {
-			for (const auto* twin : { impl->poolAlbedo.get(), impl->pool.get(), impl->poolHeight.get(), impl->pageTable.get(), impl->lodData.get(), impl->palette.get(), impl->blocks.get(),
+			for (const auto* twin : { impl->poolAlbedo.Get(), impl->pool.Get(), impl->poolHeight.Get(), impl->pageTable.get(), impl->lodData.get(), impl->palette.get(), impl->blocks.get(),
 					 impl->smallBlocks.get(), impl->land.get() })
 				twin->Register(a_graph);
 			for (const auto& twin : impl->scratch)
@@ -400,6 +404,47 @@ namespace
 		auto* mutableImpl = &a_impl;
 		a_client.commit = [mutableImpl](const FrameAnchors::Point&) { CommitBakes(*mutableImpl); };
 		return true;
+	}
+
+	/** @brief The pool's rows of tiles for a display. A view asks for about 1300 pages at 1920x1080, and for more with its pixels. The rest is room for pages the camera returns to. */
+	std::uint32_t PoolRows(const RenderGraph::Frame::Vars::Extent2D& a_display)
+	{
+		const double pixels = static_cast<double>(a_display.width) * a_display.height / (1920.0 * 1080.0);
+		return std::clamp(static_cast<std::uint32_t>(std::ceil(pixels * 32.0 / 8.0)) * 8, TerrainVT::kTilesY / 2, TerrainVT::kTilesY);
+	}
+
+	/** @brief A pool texture of a_desc's format and slices, PoolRows tiles high. */
+	RenderGraph::Frame::DeclaredTexture2D DeclarePool(const D3D11_TEXTURE2D_DESC& a_desc, const char* a_name)
+	{
+		using namespace RenderGraph::Frame;
+		auto texture = DeclareTexture2D(a_name, DependsOn(Vars::DisplaySize()),
+			[a_desc](const Inputs& a_in) {
+				auto desc = a_desc;
+				desc.Width = TerrainVT::kTilesX * kTile;
+				desc.Height = PoolRows(a_in.Get(Vars::DisplaySize())) * kTile;
+				return desc;
+			},
+			GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent, .array = a_desc.ArraySize > 1 });
+		if (!texture || !texture->Graph())
+			RenderGraph::Fatal(ORGTerrainVT::kName, std::format("{} could not be made", a_name));
+		return texture;
+	}
+
+	/** @brief Notes the lasting textures' bytes for the holder row. */
+	std::uint64_t NoteGraphBytes(const Impl& a_impl)
+	{
+		std::uint64_t bytes = 0;
+		for (const GraphResources::Texture2D* twin : { a_impl.poolAlbedo.Get(), a_impl.pool.Get(), a_impl.poolHeight.Get(), a_impl.pageTable.get(), a_impl.lodData.get(), a_impl.palette.get(),
+				 a_impl.land.get() }) {
+			const auto& d = twin->Desc();
+			for (UINT mip = 0; mip < d.MipLevels; ++mip) {
+				std::size_t row = 0, slice = 0;
+				DirectX::ComputePitch(d.Format, (std::max)(d.Width >> mip, 1u), (std::max)(d.Height >> mip, 1u), row, slice);
+				bytes += slice * d.ArraySize;
+			}
+		}
+		g_graphBytes.store(bytes + sizeof(LodTerrain::WindowCB), std::memory_order_relaxed);
+		return bytes;
 	}
 
 	bool MakeFeedbackClient(Impl& a_impl, FrameAnchors::ClientDesc& a_client)
@@ -489,16 +534,14 @@ void ORGTerrainVT::Setup()
 
 	const D3D11_TEXTURE2D_DESC base{ .MipLevels = 1, .ArraySize = 1, .SampleDesc = { .Count = 1 }, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_SHADER_RESOURCE };
 	auto desc = base;
-	desc.Width = TerrainVT::kTilesX * kTile;
-	desc.Height = TileRows() * kTile;
 	desc.Format = DXGI_FORMAT_BC1_UNORM;
-	next->poolAlbedo = MakeTexture(desc, "ExtendedMaterials::TerrainVT::Albedo", Lifetime::Persistent);
+	next->poolAlbedo = DeclarePool(desc, "ExtendedMaterials::TerrainVT::Albedo");
 	desc.Format = DXGI_FORMAT_BC4_UNORM;
-	next->poolHeight = MakeTexture(desc, "ExtendedMaterials::TerrainVT::Height", Lifetime::Persistent);
+	next->poolHeight = DeclarePool(desc, "ExtendedMaterials::TerrainVT::Height");
 	desc.Format = DXGI_FORMAT_BC3_UNORM;
 	// Legacy land's RMAOS is the same everywhere, which the shaders know.
 	desc.ArraySize = globals::features::truePBR.pbrTextureSets.empty() ? 1 : kPoolSlices;
-	next->pool = MakeTexture(desc, "ExtendedMaterials::TerrainVT::Pool", Lifetime::Persistent);
+	next->pool = DeclarePool(desc, "ExtendedMaterials::TerrainVT::Pool");
 
 	desc = base;
 	desc.Width = desc.Height = TerrainVT::kTableSize;
@@ -563,16 +606,7 @@ void ORGTerrainVT::Setup()
 	next->lodConstants = MakeBuffer(sizeof(LodTerrain::WindowCB) / 16, 16, D3D11_BIND_SHADER_RESOURCE, "ExtendedMaterials::LodTerrain::Constants", Lifetime::Persistent);
 	next->requests = MakeBuffer(TerrainVT::kRequestUints, 4, D3D11_BIND_UNORDERED_ACCESS, "ExtendedMaterials::TerrainVT::Requests", Lifetime::Transient);
 
-	std::uint64_t bytes = 0;
-	for (const auto* twin : { next->poolAlbedo.get(), next->pool.get(), next->poolHeight.get(), next->pageTable.get(), next->lodData.get(), next->palette.get(), next->land.get() }) {
-		const auto& d = twin->Desc();
-		for (UINT mip = 0; mip < d.MipLevels; ++mip) {
-			std::size_t row = 0, slice = 0;
-			DirectX::ComputePitch(d.Format, (std::max)(d.Width >> mip, 1u), (std::max)(d.Height >> mip, 1u), row, slice);
-			bytes += slice * d.ArraySize;
-		}
-	}
-	g_graphBytes.store(bytes + sizeof(LodTerrain::WindowCB), std::memory_order_relaxed);
+	const auto bytes = NoteGraphBytes(*next);
 
 	RasterProgram::Desc lodBake{ .pixelSource = kBakeShader,
 		.pixelEntry = L"TerrainVTLodBakePS",
@@ -610,6 +644,7 @@ void ORGTerrainVT::Setup()
 
 	// Drawcall Limit Fix's land reads them by id, after the bake wrote them.
 	PublishedResources::Publish(kPageTableId, *next->pageTable);
+	// The pool's readers follow its versions.
 	PublishedResources::Publish(kPoolId, *next->pool);
 	PublishedResources::Publish(kAlbedoId, *next->poolAlbedo);
 	PublishedResources::Publish(kHeightId, *next->poolHeight);
@@ -633,18 +668,18 @@ void ORGTerrainVT::Setup()
 		});
 	impl = next;
 	logger::info("[ORG] {}: pages bake on the render graph ({} at Prepass, {} at DeferredPasses), up to {} a frame, into {} tiles{}, {:.0f} MB in all", kName, kBakeClientId,
-		kFeedbackClientId, kMaxBakes, TerrainVT::kTilesX * TileRows(), next->pool->Desc().ArraySize == kPoolSlices ? " with RMAOS" : "", static_cast<double>(bytes) / 1048576.0);
+		kFeedbackClientId, kMaxBakes, TerrainVT::kTilesX * TileRows(), impl->pool->Desc().ArraySize == kPoolSlices ? " with RMAOS" : "", static_cast<double>(bytes) / 1048576.0);
 }
 
-std::uint32_t ORGTerrainVT::TileRows()
+std::uint32_t ORGTerrainVT::TileRows() const
 {
-	static const std::uint32_t rows = [] {
-		// A view asks for about 1300 pages at 1920x1080, and for more with its pixels. The rest is room for pages the camera returns to.
-		const auto* graphics = RE::BSGraphics::State::GetSingleton();
-		const double pixels = static_cast<double>(graphics->screenWidth) * graphics->screenHeight / (1920.0 * 1080.0);
-		return std::clamp(static_cast<std::uint32_t>(std::ceil(pixels * 32.0 / 8.0)) * 8, TerrainVT::kTilesY / 2, TerrainVT::kTilesY);
-	}();
-	return rows;
+	return impl ? impl->pool->Desc().Height / kTile : 0;
+}
+
+void ORGTerrainVT::PoolChanged()
+{
+	if (impl)
+		(void)NoteGraphBytes(*impl);
 }
 
 std::uint32_t* ORGTerrainVT::Upload::TableEntry(std::uint32_t a_mip, std::uint32_t a_x, std::uint32_t a_y) const

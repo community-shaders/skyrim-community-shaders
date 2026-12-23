@@ -1,8 +1,8 @@
 #include "Common/OrgResources.hlsli"
 
 // Dual-target (Common/OrgResources.hlsli). D3D11 binds the registers below (Border::BorderCB at b1). The ORG chain
-// (ORG/ORGBorder.cpp) gives heap handles in the push block and the constants from its latch. Only the ORG chain writes
-// MotionTexture: D3D11 clears the motion vectors after Post Processing's copies (Border::ClearMotionVectorsForFrameGen).
+// (ORG/ORGBorder.cpp) gives heap handles in the push block and the constants from its latch. border_clear_mv.cs.hlsl clears
+// the motion vectors under the border, which have a size of their own.
 struct BorderConstants
 {
 	float4 BorderColor;  // color in xyz, depth threshold in w
@@ -14,7 +14,6 @@ struct BorderConstants
 	X(SRV, Texture2D<float4>, InputTexture, 0)    \
 	X(SRV, Texture2D<float>, DepthTexture, 1)     \
 	X(UAV, RWTexture2D<float4>, OutputTexture, 0) \
-	X(UAV, RWTexture2D<float4>, MotionTexture, 1) \
 	X(LATCH, BorderConstants, Border, 1)
 ORG_PUSH_BLOCK(BORDER_RESOURCES(ORG_HANDLE))
 BORDER_RESOURCES(ORG_RESOURCE)
@@ -30,9 +29,6 @@ BORDER_RESOURCES(ORG_RESOURCE)
 		float2 uv = (DTid.xy + 0.5f) * Border.BufferDim.zw;
 		if (uv.y < Border.Scale.x || uv.y > (1 - Border.Scale.y) || uv.x < Border.Scale.z || uv.x > (1 - Border.Scale.w)) {
 			OutputTexture[DTid.xy] = float4(borderColor, 1.0);
-#if defined(CS_ORG_BINDLESS)
-			MotionTexture[DTid.xy] = float4(0.0, 0.0, 0.0, 1.0);
-#endif
 		} else {
 			OutputTexture[DTid.xy] = InputTexture[DTid.xy];
 		}

@@ -9,6 +9,7 @@
 // Only the native path has ray queries, so this shader builds with DXC alone.
 
 #include "Common/DeviceRef.hlsli"
+#include "Common/LinearDispatch.hlsli"
 #include "Common/RayScene.hlsli"
 
 // Must match GrassSet::Constants in RayGrass.cpp.
@@ -170,7 +171,8 @@ void Place(uint a_slot, DeviceRef a_shape)
 	instances[First + at] = instance;
 }
 
-[numthreads(64, 1, 1)] void main(uint a_thread : SV_DispatchThreadID) {
+[numthreads(64, 1, 1)] void main(uint3 a_id : SV_DispatchThreadID) {
+	const uint a_thread = LinearThread(a_id.xy, 64);
 	RWStructuredBuffer<uint> rings = ResourceDescriptorHeap[RingsIndex];
 	if (Mode == kClear) {
 		RWStructuredBuffer<Instance> instances = ResourceDescriptorHeap[InstancesIndex];

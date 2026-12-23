@@ -5,6 +5,7 @@
 // go on the retest list. Visible ones are appended to their bucket tier's range, draw slot bucket * 3 + tier.
 // Phase 2 retests each list entry against the rebuilt HZB and appends survivors after phase 1's draws.
 // The depth commit zeroes the header and the counts.
+#include "Common/LinearDispatch.hlsli"
 #include "SceneRenderer/CullEye.hlsli"
 #include "ORGModuleServices/HzbTest.hlsli"
 
@@ -347,16 +348,17 @@ uint Tier(Cull a_cull, float a_projPx, float a_dither, uint a_bucketFlags)
 	return tier;
 }
 
-[numthreads(64, 1, 1)] void main(uint a_id : SV_DispatchThreadID)
+[numthreads(64, 1, 1)] void main(uint3 a_thread : SV_DispatchThreadID)
 {
+	const uint id = LinearThread(a_thread.xy, 64);
 	ByteAddressBuffer draw = ResourceDescriptorHeap[DrawIndex];
 	RWByteAddressBuffer draws = ResourceDescriptorHeap[DrawsIndex];
 	const Cull cull = LoadCull(draw);
 	if (Phase == 2) {
-		Retest(a_id, draws, cull);
+		Retest(id, draws, cull);
 		return;
 	}
-	const uint index = a_id;
+	const uint index = id;
 	float3 origin;
 	float spawnStart;
 	uint bucket;

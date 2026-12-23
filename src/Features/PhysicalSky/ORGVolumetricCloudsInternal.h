@@ -258,6 +258,9 @@ namespace ORGVolumetricCloudsDetail
 	/** @brief Whether an entry has one pass per slot of the screen histories: a run opens the slot it writes. */
 	constexpr bool FollowsHistory(std::uint32_t a_entry) { return a_entry >= kReproject && a_entry < kCubeVoxel; }
 
+	/** @brief The trace's extent for a render extent: one texel of four, rounded up. The half-resolution trace uses a part of it. */
+	constexpr std::uint32_t TraceExtent(std::uint32_t a_render) { return (a_render + 3u) / 4u; }
+
 	/** @brief A full-resolution target: its declared twin and the feature's D3D11 wrapper, which follows the bound version. */
 	struct CloudScreenTarget
 	{
@@ -274,6 +277,7 @@ namespace ORGVolumetricCloudsDetail
 		std::map<std::string, GraphResources::D3D11Wrapper<::Texture2D>> wrappers2D;
 		std::map<std::string, GraphResources::D3D11Wrapper<::Texture3D>> wrappers3D;
 		std::map<std::string, CloudScreenTarget> screens;
+		std::map<std::string, CloudScreenTarget> traces;  // the trace's targets (TraceExtent) and their tiles
 		// The wrapper object stays the same across versions, so it names its twin for the session.
 		std::map<const void*, const GraphResources::Resource*> byWrapper;
 		std::uint64_t generation = 0;  // bumped by every new twin, which registers the client again

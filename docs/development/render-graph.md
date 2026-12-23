@@ -440,7 +440,10 @@ and never move. A moved object gets another range, with the same bytes.
     `RenderGraphRuntime::ReleaseAfterD3D11` holds the graph resource until an event query issued after that release completes
     (checked every frame). When D3D11 cannot make the query then, the owner is parked and a later frame issues it: nothing waits,
     and the query still follows the release in the stream. DXVK keeps its own objects alive for in-flight work, but not the image's memory, which the graph owns.
-    A twin keeps its size for life. A texture whose size follows a variable is declared (`Frame::DeclareTexture2D`,
+    A twin keeps its size for life. A development build logs an error for a plain Persistent or History twin that the GPU writes and
+    that is made at the display's or the render size, or a half or a quarter of it; the error fails a cs-test run. An owner that makes
+    its textures again for a new size says so with `Options::remadeOnResize`. A texture whose size follows a variable is declared
+    (`Frame::DeclareTexture2D`,
     `src/RenderGraph/Frame/Declare.h`): a new extent is a new version of the same slot, made on the revision lane and adopted
     at a frame's Begin with every stage that declares it. Passes declare the
     slot (`Versioned()`), so no build follows. A pass reads `Graph()` when it is made, never across builds.

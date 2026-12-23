@@ -445,18 +445,30 @@ void PhysicalSky::SetupVolumetricResources()
 
 	const uint32_t lowW = std::max(1u, (mainDesc.Width + 3u) / 4u);
 	const uint32_t lowH = std::max(1u, (mainDesc.Height + 3u) / 4u);
-	texVolLowTr = CreateCloudTexture(lowW, lowH, DXGI_FORMAT_R16_FLOAT, "PhysicalSky::CloudTraceTr");
-	texVolLowLum = CreateCloudTexture(lowW, lowH, kHistoryRadianceFormat, "PhysicalSky::CloudTraceLum");
-	texVolLowAux = CreateCloudTexture(lowW, lowH, DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::CloudTraceAux");
-	texLightningTrace = CreateCloudTexture(lowW, lowH, DXGI_FORMAT_R16G16_FLOAT, "PhysicalSky::LightningTrace");
-	texVolStormMotion = CreateCloudTexture(lowW, lowH, DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::CloudStormMotion");
-	texStormTiles = CreateCloudTexture((lowW + 7u) / 8u, (lowH + 7u) / 8u, DXGI_FORMAT_R32_UINT, "PhysicalSky::StormTiles");
-	texUpperTiles = CreateCloudTexture((lowW + 7u) / 8u, (lowH + 7u) / 8u, DXGI_FORMAT_R32_UINT, "PhysicalSky::UpperCloudTiles");
+	// A trace target, or one texel per a_tile x a_tile tile of it. On the render graph it follows the render size.
+	const auto createTrace = [&](DXGI_FORMAT a_format, const char* a_name, uint32_t a_tile = 1, const float (&a_neutral)[4] = kClearLuminance) {
+		const D3D11_TEXTURE2D_DESC desc{ .MipLevels = 1,
+			.ArraySize = 1,
+			.Format = a_format,
+			.SampleDesc = { .Count = 1, .Quality = 0 },
+			.Usage = D3D11_USAGE_DEFAULT,
+			.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS };
+		if (auto* twin = ORGVolumetricClouds::MakeTraceTarget(desc, a_name, a_tile, { a_neutral[0], a_neutral[1], a_neutral[2], a_neutral[3] }))
+			return eastl::unique_ptr<Texture2D>(twin);
+		return CreateCloudTexture((lowW + a_tile - 1u) / a_tile, (lowH + a_tile - 1u) / a_tile, a_format, a_name);
+	};
+	texVolLowTr = createTrace(DXGI_FORMAT_R16_FLOAT, "PhysicalSky::CloudTraceTr", 1, kClearTransmittance);
+	texVolLowLum = createTrace(kHistoryRadianceFormat, "PhysicalSky::CloudTraceLum");
+	texVolLowAux = createTrace(DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::CloudTraceAux");
+	texLightningTrace = createTrace(DXGI_FORMAT_R16G16_FLOAT, "PhysicalSky::LightningTrace");
+	texVolStormMotion = createTrace(DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::CloudStormMotion");
+	texStormTiles = createTrace(DXGI_FORMAT_R32_UINT, "PhysicalSky::StormTiles", 8);
+	texUpperTiles = createTrace(DXGI_FORMAT_R32_UINT, "PhysicalSky::UpperCloudTiles", 8);
 	{
 		D3D11_TEXTURE2D_DESC desc = texVolLowAux->desc;
 		desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
 		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-		if (auto* twin = ORGVolumetricClouds::MakeTexture2D(desc, "PhysicalSky::CloudBoundary")) {
+		if (auto* twin = ORGVolumetricClouds::MakeTraceTarget(desc, "PhysicalSky::CloudBoundary", 1, {})) {
 			texCloudBoundary.reset(twin);
 		} else {
 			texCloudBoundary = eastl::make_unique<Texture2D>(desc, "PhysicalSky::CloudBoundary");
@@ -546,11 +558,11 @@ void PhysicalSky::SetupVolumetricResources()
 		}
 		middleBoundsDirty = true;
 	}
-	texVoxelTraceTr = CreateCloudTexture(lowW, lowH, DXGI_FORMAT_R16_FLOAT, "PhysicalSky::VoxelTraceTr");
-	texVoxelTraceLum = CreateCloudTexture(lowW, lowH, kHistoryRadianceFormat, "PhysicalSky::VoxelTraceLum");
-	texVoxelTraceAux = CreateCloudTexture(lowW, lowH, DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::VoxelTraceAux");
-	texVoxelTraceMotion = CreateCloudTexture(lowW, lowH, DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::VoxelTraceMotion");
-	texVoxelTraceLightning = CreateCloudTexture(lowW, lowH, DXGI_FORMAT_R16G16_FLOAT, "PhysicalSky::VoxelTraceLightning");
+	texVoxelTraceTr = createTrace(DXGI_FORMAT_R16_FLOAT, "PhysicalSky::VoxelTraceTr", 1, kClearTransmittance);
+	texVoxelTraceLum = createTrace(kHistoryRadianceFormat, "PhysicalSky::VoxelTraceLum");
+	texVoxelTraceAux = createTrace(DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::VoxelTraceAux");
+	texVoxelTraceMotion = createTrace(DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::VoxelTraceMotion");
+	texVoxelTraceLightning = createTrace(DXGI_FORMAT_R16G16_FLOAT, "PhysicalSky::VoxelTraceLightning");
 
 	auto createCube = [](uint32_t size, DXGI_FORMAT format, const char* name, std::string_view id = {}) {
 		D3D11_TEXTURE2D_DESC desc = {

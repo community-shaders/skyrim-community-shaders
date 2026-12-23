@@ -141,6 +141,11 @@ namespace
 		{
 			copy(std::move(a_name), a_source, a_target, a_entry, a_clientKey.screen[0], a_clientKey.screen[1]);
 		}
+		// The same between two trace targets.
+		auto copyTrace(std::string a_name, const FrameAnchors::Texture& a_source, const FrameAnchors::Texture& a_target, std::uint32_t a_entry)
+		{
+			copy(std::move(a_name), a_source, a_target, a_entry, TraceExtent(a_clientKey.screen[0]), TraceExtent(a_clientKey.screen[1]));
+		}
 
 		/** @brief Imports the cloud targets, the depth copy and the reflection cubemap. Fatal when one is missing. */
 		void ImportTargets();
@@ -450,12 +455,10 @@ void CloudPassBuilder::DeclareBoundary(CloudTable& main)
 {
 	// The boundary raster, into the low-resolution boundary target.
 	{
-		const auto& shape = f.texCloudBoundary->desc;
 		AnchorPasses::Draw draw{ .name = "boundary",
 			.program = boundary.Get(),
 			.bindings = { Bind::Shared(), srv(in.ndfHeight), srv(in.ndfModeling), Bind::Handle(tileable.Index()), Bind::Latch(kBoundaryOffset) },
 			.target = boundaryTarget,
-			.viewport = { .width = shape.Width, .height = shape.Height },
 			.load = rhi::LoadOp::Clear,
 			.clear = { std::numeric_limits<float>::max(), 0.f, std::numeric_limits<float>::max(), 0.f },
 			.gate = kBoundary };
@@ -505,11 +508,11 @@ void CloudPassBuilder::DeclareMainView(const CloudTable& main)
 		const auto outputs = std::initializer_list<std::pair<Slot, Bind>>{ { Slot::RWTexTr, Bind::Uav(voxelTr) }, { Slot::RWTexLum, Bind::Uav(voxelLum) },
 			{ Slot::RWTexAux, Bind::Uav(voxelAux) }, { Slot::RWLightningMask, Bind::Uav(voxelLightning) }, { Slot::RWStormMotion, Bind::Uav(voxelMotion) } };
 		const auto copyBack = [&](const char* a_step, std::uint32_t a_entry) {
-			copy2D(std::format("{}.copy-tr", a_step), voxelTr, lowTr, a_entry, f.texVolLowTr);
-			copy2D(std::format("{}.copy-lum", a_step), voxelLum, lowLum, a_entry, f.texVolLowLum);
-			copy2D(std::format("{}.copy-aux", a_step), voxelAux, lowAux, a_entry, f.texVolLowAux);
-			copy2D(std::format("{}.copy-motion", a_step), voxelMotion, stormMotion, a_entry, f.texVolStormMotion);
-			copy2D(std::format("{}.copy-lightning", a_step), voxelLightning, lightningTrace, a_entry, f.texLightningTrace);
+			copyTrace(std::format("{}.copy-tr", a_step), voxelTr, lowTr, a_entry);
+			copyTrace(std::format("{}.copy-lum", a_step), voxelLum, lowLum, a_entry);
+			copyTrace(std::format("{}.copy-aux", a_step), voxelAux, lowAux, a_entry);
+			copyTrace(std::format("{}.copy-motion", a_step), voxelMotion, stormMotion, a_entry);
+			copyTrace(std::format("{}.copy-lightning", a_step), voxelLightning, lightningTrace, a_entry);
 		};
 		dispatch("voxel-view", CloudProgram::VoxelView, kVoxelView, apSecond.With(outputs), kVoxelRectOffset);
 		dispatch("voxel-view.single", CloudProgram::VoxelViewSingle, kVoxelViewSingle, apSecond.With(outputs), kVoxelRectOffset);
@@ -675,6 +678,8 @@ bool ORGVolumetricClouds::Impl::Make(const PhysicalSky& a_feature, const CloudCl
 			twin->Register(a_graph);
 		for (const auto& [_, screen] : Twins().screens)
 			screen.twin->Register(a_graph);
+		for (const auto& [_, trace] : Twins().traces)
+			trace.twin->Register(a_graph);
 		if (state->candidates)
 			state->candidates->Register(a_graph);
 		if (state->reflectionLower)

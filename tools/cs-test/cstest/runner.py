@@ -31,7 +31,11 @@ POLL_S = 1.0
 # queue that stopped moving, a row past its limit), and the render thread waiting for a frame job (ThreadSide::RefuseRenderWait).
 # The game goes on after each, so the run can otherwise look healthy.
 ALWAYS_NO_LOG = ["was created without a content lifetime", "[HOLDERS] held past world end", "[HOLDERS] record mismatch",
-                 "[HOLDERS] stuck release", "[HOLDERS] over limit", "[ThreadSide] the render thread waited for"]
+                 "[HOLDERS] stuck release", "[HOLDERS] over limit", "[ThreadSide] the render thread waited for",
+                 # BasicRHI's Vulkan backend clipped a pass whose render area is larger than its attachments.
+                 "render area at (",
+                 # A graph texture of the screen's size that a resize leaves behind (GraphResources.cpp).
+                 "but is not declared on it, so it would keep it"]
 EXIT_WAIT_S = 15  # how long a game that reported its outcome gets to exit by itself
 
 # CS_TEST_BACKGROUND=1: an exclusive run, the only kind that may take the focus, never focuses the game or moves the mouse

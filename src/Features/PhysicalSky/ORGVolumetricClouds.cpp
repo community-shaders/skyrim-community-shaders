@@ -388,6 +388,46 @@ Texture2D* ORGVolumetricClouds::MakeScreenTarget(const D3D11_TEXTURE2D_DESC& a_d
 	return object;
 }
 
+Texture2D* ORGVolumetricClouds::MakeTraceTarget(const D3D11_TEXTURE2D_DESC& a_desc, const char* a_name, std::uint32_t a_tile,
+	const std::array<float, 4>& a_neutral)
+{
+	if (!On())
+		return nullptr;
+	using namespace RenderGraph::Frame;
+	const std::string name = a_name;
+	auto& twins = Twins();
+	if (twins.traces.contains(name))
+		return nullptr;
+	D3D11_TEXTURE2D_DESC desc = a_desc;
+	desc.Usage = D3D11_USAGE_DEFAULT;
+	desc.CPUAccessFlags = 0;
+	desc.MiscFlags = 0;
+	const auto exports = CloudExports(desc.BindFlags);
+	const GraphResources::Options options{ .lifetime = GraphResources::Lifetime::History,
+		.d3d11 = exports,
+		.birth = a_neutral == std::array<float, 4>{} ? Birth::Zero() : Birth::Value(a_neutral) };
+	const auto sized = [desc, a_tile](const Inputs& a_inputs) {
+		const auto render = a_inputs.Get(Vars::RenderSize());
+		const auto extent = [a_tile](std::uint32_t a_size) { return (std::max)((TraceExtent(a_size) + a_tile - 1) / a_tile, 1u); };
+		auto out = desc;
+		out.Width = extent(render.width);
+		out.Height = extent(render.height);
+		return out;
+	};
+	const auto& settings = globals::features::physicalSky.settings;
+	auto declared = DeclareTexture2D(name, DependsOn(Vars::RenderSize()), sized, options,
+		MemoryDemand::ExistsFor(MemoryDemand::Use::Clouds, ExistsWhen(settings.enabled, settings.enableVolumetricClouds)));
+	if (!declared->D3D11() || !declared->SRV() || (GraphResources::Has(exports, GraphResources::Export::UAV) && !declared->UAV()) ||
+		(GraphResources::Has(exports, GraphResources::Export::RTV) && !declared->RTV()))
+		Fatal(fmt::format("{} could not be made on the render graph", name));
+	auto wrapper = GraphResources::MakeWrapper(declared, a_name);
+	auto* object = wrapper.Get();
+	twins.byWrapper[static_cast<const void*>(object)] = declared.Get();
+	twins.traces.emplace(name, CloudScreenTarget{ std::move(declared), std::move(wrapper), false });
+	++twins.generation;
+	return object;
+}
+
 void ORGVolumetricClouds::WantScreenTargets()
 {
 	if (On())

@@ -4,6 +4,8 @@
 // One thread per wind entry. Entry 0 is the nodeless trees', entry s + 1 is tree slot s. A row with a new generation starts from the
 // node's values. The buffers alternate by frame and the next frame draws this one's, so nothing waits for this pass.
 
+#include "Common/LinearDispatch.hlsli"
+
 // Must match TreeWindConstants in TreeWind.h.
 cbuffer TreeWindConstants : register(b0)
 {
@@ -96,7 +98,7 @@ float Distance2(float3 a_position)
 
 [numthreads(64, 1, 1)] void main(uint3 dispatchID : SV_DispatchThreadID)
 {
-	const uint entry = dispatchID.x;
+	const uint entry = LinearThread(dispatchID.xy, 64);
 	StructuredBuffer<TreeWindFrameRow> frames = ResourceDescriptorHeap[FrameIndex];
 	W = frames[0];
 	if (entry > W.TreeCount)

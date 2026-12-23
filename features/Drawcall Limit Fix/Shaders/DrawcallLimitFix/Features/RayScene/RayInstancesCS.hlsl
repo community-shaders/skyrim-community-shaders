@@ -12,6 +12,7 @@
 
 #include "Common/DCLFPlacement.hlsli"
 #include "Common/DeviceRef.hlsli"
+#include "Common/LinearDispatch.hlsli"
 #include "Common/RayScene.hlsli"
 
 // Must match InstanceConstants in RayPasses.cpp.
@@ -186,7 +187,8 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 	return min(limit, FadeEye.w) > 0.0f && length(a_fadeNode - FadeEye.xyz) * (a_row.FadeDistance > 0.0f ? FadeEye.w : 1.0f) > limit;
 }
 
-[numthreads(64, 1, 1)] void main(uint a_slot : SV_DispatchThreadID) {
+[numthreads(64, 1, 1)] void main(uint3 a_thread : SV_DispatchThreadID) {
+	const uint a_slot = LinearThread(a_thread.xy, 64);
 	RWStructuredBuffer<uint> frame = ResourceDescriptorHeap[FrameIndex];
 	if (Begin) {
 		if (a_slot < 32)

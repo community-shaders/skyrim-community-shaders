@@ -3,6 +3,8 @@
 // What the passes and graph extensions share: recording helpers and registration. Feature-facing helpers live in
 // Extensions/PassContext.h and Passes/DrawHelpers.h. Part of IndirectDraws' implementation, included by Internal.h.
 
+#include "RenderGraph/Fatal.h"
+#include "RenderGraph/LinearDispatch.h"
 #include "SceneRenderer/Api/Passes.h"
 #include "SceneRenderer/Extensions/PassContext.h"
 #include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
@@ -17,6 +19,18 @@ namespace SceneRenderer::Draws
 	 * is not exact in float. Around 2^18 units the clip position is off by a few 1/32 units, so a cull from it needs a margin.
 	 */
 	void FoldEyeIntoViewProj(const std::array<float, 16>& a_viewProj, const RE::NiPoint3& a_eye, float (&a_out)[16]);
+
+	/**
+	 * @brief BuildDrawsCS's groups along X for a_inputs draws. Y holds the views, so this list can't wrap into rows (RenderGraph::LinearGroups),
+	 * and a dispatch past the axis limit would lose the device.
+	 */
+	inline std::uint32_t InputGroups(std::uint32_t a_inputs)
+	{
+		const std::uint32_t groups = a_inputs / 64 + (a_inputs % 64 != 0 ? 1u : 0u);
+		if (groups > ::RenderGraph::kMaxGroupsPerAxis)
+			::RenderGraph::Fatal("Drawcall Limit Fix", "a view culls more draws than one dispatch holds");
+		return groups;
+	}
 
 	/** @brief Writes a view's culling camera into its latch: the camera-relative view-projection, its eye and the absolute-plane margin. */
 	inline void LatchCullCamera(BuildDrawsLatch& a_latch, const std::array<float, 16>& a_viewProj, const RE::NiPoint3& a_eye)
