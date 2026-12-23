@@ -1,0 +1,61 @@
+# The capture's engine/ files (Diagnostics/Sections/EngineWaits.cpp): a short capture in Whiterun, with one wait made on the main thread on
+# purpose. Every file is there, each update's parts add up to its interval, and the wait is in waits.csv with its stack.
+# Compose it: native-vulkan+capture-engine, native-d3d12+capture-engine.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "coc Whiterun"
+
+# The coc's world-ready.
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "capture"
+arg = "4"
+
+# The recording starts with the window. The short wait only holds the next step until then.
+[[steps]]
+at = "previous"
+frames = 1
+wait = "capture-recording"
+wait_s = 90
+do = "main-wait"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "main-wait"
+arg = "25"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "capture-done"
+wait_s = 120
+do = "exit"
+
+[expect]
+reach = "world-ready"
+
+[expect.capture_sections]
+"engine/summary.txt" = "ok"
+"engine/updates.csv" = "ok"
+
+[expect.capture_engine]
+updates = 60
+wait_ms = 25
+wait_call = "WaitForMultipleObjects"
+wait_owner = "CommunityShaders.dll"

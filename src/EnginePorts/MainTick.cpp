@@ -1,5 +1,7 @@
 #include "EnginePorts/MainTick.h"
 
+#include "Scheduling/EngineTrace.h"
+#include "Snapshot/Publication.h"
 #include "StallProbe.h"
 
 #include <atomic>
@@ -11,6 +13,8 @@
 
 namespace RenderGraph::Engine::MainTick
 {
+	namespace Trace = Scheduling::EngineTrace;
+
 	namespace
 	{
 		struct Callback
@@ -66,9 +70,15 @@ namespace RenderGraph::Engine::MainTick
 		{
 			static void thunk()
 			{
-				const auto hook = g_waitHook.load(std::memory_order_acquire);
-				if (!hook || !hook())
-					func();
+				// A callback's nested frame reaches the wait again, inside the update that runs the callback.
+				static int depth = 0;
+				++depth;
+				{
+					const Trace::Scope traced(Trace::Part::FrameJobWait);
+					const auto hook = g_waitHook.load(std::memory_order_acquire);
+					if (!hook || !hook())
+						func();
+				}
 				const StallProbe::Scope probe(StallProbe::CsPart::MainTick);
 				auto& ticks = Get();
 				std::scoped_lock lock(ticks.mutex);
@@ -86,9 +96,12 @@ namespace RenderGraph::Engine::MainTick
 							continue;
 					}
 					const StallProbe::SlowScope slow(callback.name.c_str());
+					const Trace::Scope traced(Trace::Part::Tick, callback.name.c_str());
 					callback.run();
 				}
 				ticks.ranAtPassStart = false;
+				if (!--depth)
+					Trace::UpdateEnds(::Snapshot::LastGameId());
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -154,6 +167,7 @@ namespace RenderGraph::Engine::MainTick
 			if (!callback.idle)
 				continue;
 			const StallProbe::SlowScope slow(callback.name.c_str());
+			const Trace::Scope traced(Trace::Part::Tick, callback.name.c_str());
 			callback.run();
 		}
 	}

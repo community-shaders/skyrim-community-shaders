@@ -32,6 +32,7 @@ namespace Diagnostics::Sections
 	std::optional<std::string> ReadClipped(const std::filesystem::path& a_path);
 
 	void InstallHost();
+	void RegisterEngineWaits();
 	void RegisterEnvironment();
 	void RegisterFrameCapture();
 	void RegisterFrameContents();

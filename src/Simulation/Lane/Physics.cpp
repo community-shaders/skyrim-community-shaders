@@ -5,6 +5,7 @@
 #include "Simulation/Lane/PhysicsInternal.h"
 
 #include "RenderGraph/FrameAnchors.h"
+#include "Scheduling/EngineTrace.h"
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Lane/PhysicsCost.h"
 #include "Utils/AtomicStats.h"
@@ -171,6 +172,7 @@ namespace Simulation::Physics
 			auto s = g_world.load(std::memory_order_acquire);
 			if (!(s & a_mask))
 				return false;
+			const Scheduling::EngineTrace::Scope traced(Scheduling::EngineTrace::Part::HavokWait);
 			const auto start = Util::SteadyNowNs();
 			while (s & a_mask) {
 				::WaitOnAddress(&g_world, &s, sizeof(s), INFINITE);
@@ -292,6 +294,7 @@ namespace Simulation::Physics
 		bool waited = false;
 		for (auto stepping = g_stepThread.load(std::memory_order_acquire); stepping != 0 && stepping != ::GetCurrentThreadId();
 			 stepping = g_stepThread.load(std::memory_order_acquire)) {
+			const Scheduling::EngineTrace::Scope traced(Scheduling::EngineTrace::Part::HavokWait);
 			::WaitOnAddress(&g_stepThread, &stepping, sizeof(stepping), INFINITE);
 			waited = true;
 		}

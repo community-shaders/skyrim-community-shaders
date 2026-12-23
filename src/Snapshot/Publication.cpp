@@ -27,6 +27,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/Mode.h"
+#include "Scheduling/EngineTrace.h"
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Lane/Physics.h"
 #include "Simulation/Publication.h"
@@ -50,6 +51,8 @@
 
 namespace Snapshot
 {
+	namespace Trace = Scheduling::EngineTrace;
+
 	const char* FrameKindName(FrameKind a_kind)
 	{
 		switch (a_kind) {
@@ -518,7 +521,9 @@ namespace Snapshot
 			{
 				// From here to the frame-job wait the frame's jobs run beside the main thread: game writes post to the main tick.
 				const GameThread::BesideJobsScope besideJobs;
+				const Trace::Scope traced(Trace::Part::GameHalf);
 				auto fresh = [] {
+					const Trace::Scope capture(Trace::Part::Capture);
 					const StallProbe::Scope probe(StallProbe::CsPart::Capture);
 					return Build();
 				}();
@@ -550,7 +555,10 @@ namespace Snapshot
 					for (; rendered < renders && LoadEpoch() == epoch; ++rendered) {
 						StallProbe::OnLookHop(StallProbe::LookHop::DrawIn, 0.0f, 0.0f, fresh->id);
 						g_sealAtPresent = rendered + 1 == renders ? renders : 0;
-						func(a_main);
+						{
+							const Trace::Scope drawn(Trace::Part::EngineFrame);
+							func(a_main);
+						}
 						g_sealAtPresent = 0;
 						StallProbe::OnLookHop(StallProbe::LookHop::DrawOut, 0.0f, 0.0f, fresh->id);
 					}
@@ -582,6 +590,7 @@ namespace Snapshot
 				namespace Routed = RenderGraph::Engine::Native::RenderThread;
 				{
 					const StallProbe::Scope probe(StallProbe::CsPart::GameFrame);
+					const Trace::Scope traced(Trace::Part::GameFrame);
 					a_fresh->nativeFrame = Routed::GameFrame(a_main, *a_fresh);
 				}
 				// The update's game side ends here. The seal releases the engine's next writers (stages 5-9);
@@ -610,6 +619,7 @@ namespace Snapshot
 				Publish(a_fresh);
 				LogFirst(*a_fresh);
 				if (renderHere) {
+					const Trace::Scope drawn(Trace::Part::EngineFrame);
 					Routed::RenderHalf();
 					return;
 				}
@@ -1020,6 +1030,7 @@ namespace Snapshot
 		if (now < next) {
 			ZoneScopedN("CS.Snapshot.UpdateRateWait");
 			const StallProbe::Scope probe(StallProbe::CsPart::PaceWait);
+			const Trace::Scope traced(Trace::Part::RateCap);
 			static const HANDLE timer = [] {
 				const HANDLE made = ::CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 				if (!made)

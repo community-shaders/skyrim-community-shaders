@@ -10,7 +10,7 @@ import signal
 import time
 from pathlib import Path
 
-from . import capturecutout, capturedrawn, capturesections, capturetrace, collect, cursor as cursor_mod, holders as holders_mod, cpuload, flicker, flickerscope, holds, lab as lab_mod, locks, mo2, presentmon, shotpairs, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref, streaming
+from . import capturecutout, capturedrawn, captureengine, capturesections, capturetrace, collect, cursor as cursor_mod, holders as holders_mod, cpuload, flicker, flickerscope, holds, lab as lab_mod, locks, mo2, presentmon, shotpairs, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref, streaming
 from .config import diff, resolve
 from .outcome import Final, Watcher, frames_after, read_status, summary_line
 from .paths import CONFIG_DIR, DATA_DIR, DXVK_LOG_FILES, LOG_FILE, STATUS_FILE, TEST_FILE
@@ -269,12 +269,12 @@ def _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path
             return final, status
 
 
-def check_expectations(contract, run_dir, status, final, refs=None, bursts=None, sched=None, cpus=0, scopes=None, drawn=None, held=None, cutout=None, cursor=None, sections=None, trace=None, streamed=None, pairs=None):
+def check_expectations(contract, run_dir, status, final, refs=None, bursts=None, sched=None, cpus=0, scopes=None, drawn=None, held=None, cutout=None, cursor=None, sections=None, trace=None, streamed=None, pairs=None, engine=None):
     """The harness's own checks, after a passed run: the CPUs CS's scheduler sized itself for (cpus: the run's affinity, else
     the machine's), shots on disk, forbidden and required log lines, the milestone reached, the graph frames, the reference shots (refs,
     from shotref.check_run), the bursts (from flicker.check_run), the capture's drawn objects (drawn, from
     capturedrawn.check_run), the capture's alpha-tested objects (cutout, from capturecutout.check_run),
-    the capture's manifest (sections, from capturesections.check_run), what its reader traces (trace, from capturetrace.check_run), the shots that must match each other (pairs, from shotpairs.check_run), the cursor and the focus (cursor, from cursor.check_run) and the census's limits (sched, from sched.evaluate:
+    the capture's manifest (sections, from capturesections.check_run), what its reader traces (trace, from capturetrace.check_run), what its engine/ files hold (engine, from captureengine.check_run), the shots that must match each other (pairs, from shotpairs.check_run), the cursor and the focus (cursor, from cursor.check_run) and the census's limits (sched, from sched.evaluate:
     inconclusive when only CPU-load limits broke while other processes saturated the CPUs)."""
     if final.outcome != "passed":
         return final
@@ -317,6 +317,8 @@ def check_expectations(contract, run_dir, status, final, refs=None, bursts=None,
         return Final("failed", "; ".join(sections["failures"]) + " (harness)", "harness")
     if trace and trace.get("failures"):
         return Final("failed", "; ".join(trace["failures"]) + " (harness)", "harness")
+    if engine and engine.get("failures"):
+        return Final("failed", "; ".join(engine["failures"]) + " (harness)", "harness")
     if cursor and cursor.get("failures"):
         return Final("failed", "; ".join(cursor["failures"]) + " (harness)", "harness")
     if held and held.get("failures"):
@@ -762,6 +764,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
     cutout = capturecutout.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
     sections = capturesections.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
     trace = capturetrace.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
+    engine = captureengine.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
     # Whatever the outcome: a run that crashed can have taken the focus too.
     cursor = cursor_mod.check_run(contract, harness, run_dir, background)
     for failure in cursor["failures"]:
@@ -772,7 +775,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
     sched = census_result(run_dir, harness, cpu, log) if watch.census else None
     watch.census = None
     if not harness.get("cs_off"):
-        final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0, scopes, drawn, held, cutout, cursor, sections, trace, streamed, pairs)
+        final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0, scopes, drawn, held, cutout, cursor, sections, trace, streamed, pairs, engine)
     scan = collect.scan_log(run_dir / LOG_FILE)
     fault = ((status or {}).get("fault") or {}).get("address") or scan["fault_address"]
     shots = collect.shots_in(run_dir)
@@ -840,6 +843,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         "shot_pairs": pairs,
         "capture_sections": sections,
         "capture_trace": trace,
+        "capture_engine": engine,
         "cursor": cursor,
         "holders": held,
         "streaming": streamed,

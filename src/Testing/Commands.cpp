@@ -20,6 +20,7 @@
 #	include "Testing/Internal.h"
 
 #	include "CSEditor/EditorWindow.h"
+#	include "Diagnostics/Capture/Capture.h"
 #	include "Features/CSEditor.h"
 #	include "Feature.h"
 #	include "Features/Effects11.h"
@@ -2337,6 +2338,18 @@ namespace Testing
 			// "capture-cancelled": fails when the cancel left something on (Testing/CaptureTest.h).
 			RegisterCommand("capture-cancel", [](const std::string& a_arg, std::string& a_error) { return Testing::CaptureTest::RequestCancelled(a_arg, a_error); });
 			RegisterCommand("capture-check", [](const std::string&, std::string& a_error) { return Testing::CaptureTest::CancelCheck(a_error); });
+			// "main-wait": <ms>, a wait on the game thread for an event nothing sets, by a call CS makes nowhere else there: a wait the capture must find.
+			RegisterCommand("main-wait", [](const std::string& a_arg, std::string& a_error) {
+				const auto ms = std::strtoul(a_arg.c_str(), nullptr, 10);
+				if (!ms || ms > 1000) {
+					a_error = "main-wait takes 1 to 1000 ms";
+					return false;
+				}
+				static const HANDLE never = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+				(void)::WaitForMultipleObjects(1, &never, FALSE, ms);
+				logger::info("[TEST] the game thread waited {} ms", ms);
+				return true;
+			});
 			// "graph-trace": every epoch's schedule at the next frame, into graph-trace-<frame>/ in the log folder.
 			RegisterCommand("graph-trace", [](const std::string&, std::string&) {
 				RenderGraph::Frame::Recipes::RequestGraphTrace();
@@ -2404,6 +2417,8 @@ namespace Testing
 			});
 			// The settle check after the newest world end finished: every World-bound holder let go, or its deadline logged what held on.
 			RegisterWait("holders-released", [] { return Snapshot::Holders::Settled(Snapshot::Holders::Scope::World); });
+			// "capture-recording" (the capture's window is open).
+			RegisterWait("capture-recording", [] { return Diagnostics::Capture::CurrentPhase() == Diagnostics::Capture::Phase::Recording; });
 			RegisterWait("capture-done", &Testing::CaptureTest::Done);
 			RegisterWait("capture-cancelled", &Testing::CaptureTest::CancelSettled);
 		}

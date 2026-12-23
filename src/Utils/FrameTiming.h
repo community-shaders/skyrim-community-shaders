@@ -25,6 +25,9 @@ namespace FrameTiming
 	/** @brief Remembers the calling thread as a_thread. Cheap when it is already the one remembered. */
 	void RegisterThread(Thread a_thread);
 
+	/** @brief The role's system thread id, 0 before the thread registered. Any thread. */
+	std::uint32_t ThreadId(Thread a_thread);
+
 	/** @brief Whether two roles are the same thread (d3d11 and guest render on the main thread). */
 	bool SameThread(Thread a_a, Thread a_b);
 

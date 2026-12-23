@@ -3,6 +3,7 @@
 #include "RenderGraph/Async/Lanes.h"
 #include "EnginePorts/MainTick.h"
 #include "RenderGraph/Fatal.h"
+#include "Scheduling/EngineTrace.h"
 #include "StallProbe.h"
 #include "Testing/Testing.h"
 #include "Utils/Hash.h"
@@ -205,6 +206,9 @@ namespace Scheduling::EngineJobs
 			return nullptr;
 		}
 
+		/** @brief The list's number in the capture's rows (ListName). */
+		std::uint32_t IndexOf(const Slot& a_slot) { return static_cast<std::uint32_t>(&a_slot - g_slots.data()); }
+
 		const char* NameOf(const List& a_list) { return a_list.name.empty() ? "(unnamed)" : a_list.name.c_str(); }
 
 		Slot& Insert(const List* a_list)
@@ -362,6 +366,7 @@ namespace Scheduling::EngineJobs
 			slot.roundWaits.store(0);
 			++slot.rounds;
 			slot.version.store(Version(*a_list));
+			EngineTrace::ListBegins(IndexOf(slot), slot.rounds, slot.expected);
 			g_submit(a_list, a_waitFor, a_force);
 		}
 
@@ -380,7 +385,10 @@ namespace Scheduling::EngineJobs
 			t_ran = 0;
 			++t_depth;
 			// No batch limit: the engine's limit only interleaves the lists one JobThread holds.
-			const auto status = (a_site == kInline ? g_runInline : g_run)(a_list, 0, a_state, 0);
+			const auto status = [&] {
+				const EngineTrace::RunScope traced;
+				return (a_site == kInline ? g_runInline : g_run)(a_list, 0, a_state, 0);
+			}();
 			--t_depth;
 			const auto ran = t_ran;
 			t_ran = outer;
@@ -624,6 +632,8 @@ namespace Scheduling::EngineJobs
 			const bool helps = ::RenderGraph::Frame::Executor::OnHostThread();
 			if (helps)
 				++slot->hostWaits;
+			const bool traced = EngineTrace::On();
+			EngineTrace::ListWaitRow wait{ .start = traced ? EngineTrace::Now() : 0, .round = slot->rounds, .list = IndexOf(*slot), .helps = helps };
 			for (;;) {
 				// Read the progress count before the done check. A worker that ends the list after the check bumps the count past
 				// seen, so the wait below returns. Read after the check, the bump could land in between and the wait never end.
@@ -647,7 +657,10 @@ namespace Scheduling::EngineJobs
 				}
 				// Entries other threads hold, or a sync point they have to pass first.
 				const auto start = std::chrono::steady_clock::now();
+				const auto blockedFrom = traced ? EngineTrace::Now() : 0;
 				slot->progress.wait(seen);
+				if (traced)
+					wait.blocked += EngineTrace::Now() - blockedFrom;
 				++slot->blocks;
 				slot->blockedNanoseconds += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
 			}
@@ -657,6 +670,10 @@ namespace Scheduling::EngineJobs
 			// Nobody else signs up now; the engine's own wait, kept as it is.
 			while (Atomic(a_list->numThreadsSignedUp).load() > 0)
 				::WaitForSingleObjectEx(a_list->threadSignOffEvent.event, INFINITE, FALSE);
+			if (traced) {
+				wait.end = EngineTrace::Now();
+				EngineTrace::ListWaited(wait);
+			}
 			Close(*slot, *a_list, Closer::Wait);
 			g_clear(a_list);
 			a_list->flags |= kFlagDone;
@@ -833,7 +850,9 @@ namespace Scheduling::EngineJobs
 				Fail(fmt::format("list '{}': an entry ran at version {} outside its round ({})", slot->name, StateVersion(a_state), round == kNoRound ? "none open" : fmt::format("open at {}", round)));
 			const auto& entry = a_list->jobArray[StateEntry(a_state)];
 			const auto data = reinterpret_cast<std::uintptr_t>(entry.data);
-			if (data == g_signal || data == g_sync)
+			const bool marker = data == g_signal || data == g_sync;
+			EngineTrace::EntryEnds(IndexOf(*slot), slot->rounds, reinterpret_cast<std::uintptr_t>(entry.func), t_depth, marker);
+			if (marker)
 				++slot->markers;
 			++slot->ran;
 			++t_ran;
@@ -1039,6 +1058,21 @@ namespace Scheduling::EngineJobs
 	}
 
 	bool InJob() noexcept { return t_depth != 0; }
+
+	bool Installed() noexcept { return g_installed; }
+
+	const char* ListName(std::uint32_t a_list) noexcept
+	{
+		return a_list < g_slots.size() && g_slots[a_list].list.load(std::memory_order_acquire) ? g_slots[a_list].name : "";
+	}
+
+	std::uintptr_t EngineFunction(std::uintptr_t a_function) noexcept
+	{
+		for (std::uint32_t i = 0, n = g_watchedCount.load(std::memory_order_acquire); i < n; ++i)
+			if (g_watched[i].thunk == a_function)
+				return g_watched[i].original;
+		return a_function;
+	}
 
 	void WatchFrameJob(std::uintptr_t a_thunk, std::uintptr_t a_original, const std::atomic<std::uint64_t>* a_calls, const char* a_name)
 	{

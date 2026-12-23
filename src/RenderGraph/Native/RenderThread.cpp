@@ -21,6 +21,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Mode.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Scheduling/EngineTrace.h"
 #include "Utils/Switches.h"
 #include "Snapshot/FaceTint.h"
 #include "Snapshot/FrameCamera.h"
@@ -539,6 +540,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 		if (servingStateIs(1)) {
 			ZoneScopedN("CS.Native.GameFrame.JobWait");
 			const StallProbe::SlowScope slow("game frame: UI job wait");
+			const Scheduling::EngineTrace::Scope traced(Scheduling::EngineTrace::Part::UiJobWait);
 			const auto start = std::chrono::steady_clock::now();
 			waitForJobTask(0, 2);
 			CountWait(Wait::FrameJobs, std::chrono::steady_clock::now() - start);
@@ -838,6 +840,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 		if (!thread.started || thread.parkAsked)
 			return;
 		const auto start = std::chrono::steady_clock::now();
+		const Scheduling::EngineTrace::Scope traced(Scheduling::EngineTrace::Part::ParkWait);
 		thread.parkAsked = true;
 		thread.changed.wait(lock, [&] { return thread.parked; });
 		// Another thread presents meanwhile: the render thread's waits are measured again once it resumes.

@@ -207,6 +207,7 @@ The shipped configs:
 | `capture-cancel` | the diagnostic capture cancelled in every phase (armed, priming, recording, finishing, packaging): nothing may stay armed, right after the cancel and once the capture's folder is gone, and a whole capture must still come out after them. With `--set 'env.CS_TEST_CAPTURE_SECTIONS="leak"'` it must fail; compose it, `native-vulkan+capture-cancel`, `d3d11+capture-cancel` |
 | `capture-cancel-contents` | the same while each section that changes the frame is at work (`screen/`, `mesh/`, `pass-stats.csv`, `gpu timing`); graph modes only, `native-vulkan+capture-cancel-contents` |
 | `capture-page` | the menu on its Diagnostic Capture section, before a capture and with its result; compose it, `native-vulkan+capture-page` |
+| `capture-engine` | a diagnostic capture in Whiterun with a 25 ms wait made on the main thread: its `engine/` files exist, each update's parts add up to its interval, and the wait is found with its stack (`expect.capture_engine`); compose it, `native-vulkan+capture-engine`, `native-d3d12+capture-engine` |
 | `capture-faults` | a diagnostic capture with sections that throw, never finish or pass their size limit: each is noted in the manifest and the zip is written with the others (`expect.capture_sections`); compose it, `native-vulkan+capture-faults`, `d3d11+capture-faults` |
 | `capture-history` | a graph rebuild and an upscaler change that were over before a capture's window: the zip's `history/` has both, and the features' snapshots say what the frame ran (`expect.capture_files`); `native-vulkan+capture-history`, `native-d3d12+capture-history` |
 | `last-session-crash`, `last-session-hang` | a first game that crashes, or whose render thread stops and is then killed (`[first]`): the next start packages its dump or report and its logs; compose them, `native-vulkan+last-session-crash` |
@@ -581,6 +582,17 @@ match at the file's lines, and one that starts with `!` must not be found.
 ```toml
 [expect.capture_files]
 "history/events.tsv" = ['^-[\d.]+\t\d+\tbuild\tattached\t', "!refused"]
+```
+
+`expect.capture_engine` checks its `engine/` folder (`cstest/captureengine.py`): every file is there and each update's parts add up to its interval.
+`updates` is the least number of updates. `wait_ms`, `wait_call` and `wait_owner` describe the wait a `main-wait` step made.
+
+```toml
+[expect.capture_engine]
+updates = 60
+wait_ms = 25
+wait_call = "WaitForMultipleObjects"
+wait_owner = "CommunityShaders.dll"
 ```
 
 ### A session before the run's own
