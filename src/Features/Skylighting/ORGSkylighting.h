@@ -85,6 +85,12 @@ public:
 	*/
 	bool Update(const Skylighting& a_feature);
 
+	/**
+	* @brief Render thread, at Prepass on a frame without a sky, which updates no probes. Clears the occlusion map if no run has yet, so
+	* the first update outside need not wait for it.
+	*/
+	void ClearFirstMap();
+
 	/** @brief Null when inactive. */
 	ID3D11ShaderResourceView* SRV(Volume a_volume) const;
 

@@ -228,8 +228,7 @@ namespace
 		const bool raymarch = static_cast<bool>(a_shape.program);
 		a_client.commit = [a_fixed, raymarch](const FrameAnchors::Point&) {
 			a_fixed->gate->OpenDispatch(kClearEntry, 1);
-			// A frame without the full sky dispatches nothing.
-			if (!raymarch || !ScreenSpaceShadows::SkyFull())
+			if (!raymarch || !ScreenSpaceShadows::SunShadowsRead())
 				return;
 			// The output and the dispatches cover the render size.
 			const auto dispatches = globals::features::screenSpaceShadows.BuildDispatches();

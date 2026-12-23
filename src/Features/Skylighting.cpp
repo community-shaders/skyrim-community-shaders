@@ -358,9 +358,10 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 	gridCell = cellID;
 	// Probes that came into the grid since the last update hold another place's data. The margin marks them as invalid by how far the
 	// grid moved, which works only below the grid's size: after a longer jump no probe is valid, as a margin of the whole grid says.
+	// The same after a stay without a sky, where the probes are not updated: the grid may come back near where it was, in another world.
 	const float3 moved = updatedGridCell - cellID;
 	const std::array<int, 3> dims{ static_cast<int>(probeArrayDims[0]), static_cast<int>(probeArrayDims[1]), static_cast<int>(probeArrayDims[2]) };
-	const bool left = std::abs(moved.x) >= dims[0] || std::abs(moved.y) >= dims[1] || std::abs(moved.z) >= dims[2];
+	const bool left = probesStale || std::abs(moved.x) >= dims[0] || std::abs(moved.y) >= dims[1] || std::abs(moved.z) >= dims[2];
 	const std::array<int, 3> margin = left ? dims : std::array<int, 3>{ static_cast<int>(moved.x), static_cast<int>(moved.y), static_cast<int>(moved.z) };
 
 	return {
@@ -398,12 +399,24 @@ void Skylighting::Prepass()
 			EnsureProbeVolumes();
 	}
 
+	// Without a sky every reader takes unit SH and full visibility (SharedData::InInterior), though an interior cell that shows its
+	// sky has a full one. The probes keep the place outside until the next update there.
+	const bool read = !Util::IsInterior();
+	if (!read)
+		probesStale = true;
+
 	// Probes update under a full sky only, as the capture found it.
 	const bool volumes = ProbeArraySRV() != nullptr;
 	if (!Snapshot::Core().fullSky || !volumes) {
 		// D3D11 volumes recreated this frame are not bound yet: bind them even when the probes are not updated.
 		if (volumes && !ORGSkylighting::Get().IsActive())
 			BindProbeVolumes();
+		return;
+	}
+
+	if (!read) {
+		ORGSkylighting::Get().ClearFirstMap();
+		BindProbeVolumes();
 		return;
 	}
 

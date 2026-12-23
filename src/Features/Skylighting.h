@@ -94,7 +94,11 @@ public:
 	SkylightingCB GetCommonBufferData(bool a_inWorld);
 
 	/** @brief The probe update runs this frame: the next one counts the grid's movement (ValidMargin) from here. Render owner. */
-	void NoteProbesUpdated() { updatedGridCell = gridCell; }
+	void NoteProbesUpdated()
+	{
+		updatedGridCell = gridCell;
+		probesStale = false;
+	}
 
 	/** @brief The probe array (t50) and shadow visibility (t53) views D3D11 readers bind: the render graph's while its probe update runs. */
 	ID3D11ShaderResourceView* ProbeArraySRV() const;
@@ -135,6 +139,8 @@ public:
 	// Not a saved setting.
 	CS::Setting<std::uint32_t> resets = 0;
 	// D3D11 volumes only: frames in an interior cell so far, freed past kReleaseInteriorFrames.
+	/** @brief The probes hold the place before the interior: the next update takes none of them as history. */
+	bool probesStale = false;
 	uint32_t interiorFrames = 0;
 	static constexpr uint32_t kReleaseInteriorFrames = 60;
 	bool probeVolumesFailed = false;

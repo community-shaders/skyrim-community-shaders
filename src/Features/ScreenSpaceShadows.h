@@ -185,11 +185,15 @@ public:
 		uint32_t count = 0;
 	};
 
-	/** @brief Whether the shadows are drawn this frame: the feature is enabled and the full sky (sun or moon) is up. */
+	/** @brief Whether the shadows are drawn this frame: the feature is enabled and a shader reads them. */
 	bool ShouldDraw() const;
 
-	/** @brief Whether the full sky (sun or moon) is up, in the adopted snapshot. */
-	static bool SkyFull();
+	/**
+	* @brief Whether a shader reads the sun's or moon's contact shadows, in the adopted snapshot: under a full sky, outside interior
+	* cells. An interior cell that shows its sky has a full one too, but there every reader skips them (SharedData::InInterior). A
+	* worldspace without a sky keeps them, for its distant trees (DistantTree.hlsl).
+	*/
+	static bool SunShadowsRead();
 
 	/**
 	 * @brief This frame's raymarch dispatches, from the sun's direction and the render size (Util::RenderSize).
