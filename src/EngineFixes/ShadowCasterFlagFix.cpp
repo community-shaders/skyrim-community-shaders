@@ -1,10 +1,12 @@
 #include "ShadowCasterFlagFix.h"
 
 #include "ShadowCascadeCacheFix.h"
+#include "Utils/NativeHooks.h"
 
 void ShadowCasterFlagFix::Install()
 {
 	stl::write_vfunc<0x2B, BSLightingShaderProperty_GetRenderPasses_ShadowMapOrMask>(RE::VTABLE_BSLightingShaderProperty[0]);
+	NativeHooks::ReplacedBy<BSLightingShaderProperty_GetRenderPasses_ShadowMapOrMask>("the shadow views' caster rules (Extensions/ShadowViews)");
 }
 
 bool ShadowCasterFlagFix::CastsShadows(const RE::BSShaderProperty* property)

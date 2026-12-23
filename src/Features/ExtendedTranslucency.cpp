@@ -4,6 +4,7 @@
 #include "../ShaderCache.h"
 #include "../State.h"
 #include "../Util.h"
+#include "Utils/NativeHooks.h"
 
 #define I18N_KEY_PREFIX "feature.extended_translucency."
 
@@ -72,6 +73,7 @@ struct ExtendedTranslucency::Hooks
 	static void Install()
 	{
 		stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
+		NativeHooks::ReplacedBy<BSLightingShader_SetupGeometry>("the object records (Integrations/ExtendedTranslucency)");
 		logger::info("[ExtendedTranslucency] Installed hooks - BSLightingShader_SetupGeometry");
 	}
 };

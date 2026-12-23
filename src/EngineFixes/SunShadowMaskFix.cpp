@@ -2,6 +2,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
+#include "Utils/NativeHooks.h"
 
 namespace
 {
@@ -15,6 +16,7 @@ void SunShadowMaskFix::Install()
 	shadowDistance = reinterpret_cast<const float*>(REL::RelocationID(528314, 415263).address());
 
 	stl::write_vfunc<0x2A, BSLightingShaderProperty_GetRenderPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
+	NativeHooks::NotNeeded<BSLightingShaderProperty_GetRenderPasses>("it corrects the light masks of the engine's passes, which native does not make");
 }
 
 void SunShadowMaskFix::Update()

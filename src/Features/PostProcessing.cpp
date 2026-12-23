@@ -30,6 +30,7 @@
 #include "EnginePorts/Tripwire/Tripwire.h"
 #include "Utils/ColorSpace.h"
 #include "Utils/GameThread.h"
+#include "Utils/NativeHooks.h"
 #include "Vram/DxvkMemory.h"
 
 #include <algorithm>
@@ -68,6 +69,7 @@ namespace
 	{
 		static bool thunk(RE::ImageSpaceEffectDepthOfField* effect)
 		{
+			NativeHooks::Fired<VanillaDoF_IsActive>();
 			return (!skipVanillaDoF || globals::state->permutationData.RenderToUI) && func(effect);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
@@ -1210,4 +1212,6 @@ void PostProcessing::PostPostLoad()
 	stl::write_vfunc<0x6, VanillaDoF_IsActive>(RE::VTABLE_ImageSpaceEffectDepthOfField[0]);
 	stl::write_vfunc<0x1, VanillaBlur_Render>(RE::VTABLE_ImageSpaceEffectBlur[0]);
 	stl::write_vfunc<0x2, BSImagespaceShaderRefraction_SetupTechnique>(RE::VTABLE_BSImagespaceShaderRefraction[0]);
+	NativeHooks::Reached<VanillaDoF_IsActive>("a frame whose post chain reads the engine's image effects");
+	NativeHooks::ReplacedBy<VanillaBlur_Render, BSImagespaceShaderRefraction_SetupTechnique>("the post chain (EnginePorts/ImageSpace/NativePost.cpp)");
 }

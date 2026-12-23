@@ -30,6 +30,7 @@
 #include "State.h"
 #include "Utils/DebugSection.h"
 #include "Utils/Logging.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/VersionedRelocation.h"
 
 #include <bit>
@@ -1396,10 +1397,12 @@ void LightLimitFix::Hooks::Install()
 	stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
 	stl::write_vfunc<0x6, BSEffectShader_SetupGeometry>(RE::VTABLE_BSEffectShader[0]);
 	stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
+	NativeHooks::ReplacedBy<BSLightingShader_SetupGeometry, BSEffectShader_SetupGeometry, BSWaterShader_SetupGeometry>("the scene lights (LightLimitFix::CaptureLights)");
 
 	stl::write_thunk_call<ValidLight1>(REL::RelocationID(100994, 107781).address() + 0x92);
 	stl::write_thunk_call<ValidLight2>(REL::RelocationID(100997, 107784).address() + REL::Relocate(0x139, 0x12A));
 	stl::write_thunk_call<ValidLight3>(REL::RelocationID(101296, 108283).address() + REL::Relocate(0xB7, 0x7E));
+	NativeHooks::NotNeeded<ValidLight1, ValidLight2, ValidLight3>("they filter the engine's lights per object, which native does not select");
 
 	stl::detour_thunk<BSGeometry_Destroy>(REL::RelocationID(69535, 70936));
 
@@ -1412,12 +1415,16 @@ void LightLimitFix::Hooks::InstallLocalShadows(bool a_rotation)
 		stl::detour_thunk<CalculateActiveShadowCasterLights>(REL::RelocationID(100419, 107137));
 		stl::write_vfunc<0x10, BSShadowParabolicLight_UpdateCamera>(RE::VTABLE_BSShadowParabolicLight[0]);
 		stl::write_vfunc<0x10, BSShadowFrustumLight_UpdateCamera>(RE::VTABLE_BSShadowFrustumLight[0]);
+		NativeHooks::ReplacedBy<CalculateActiveShadowCasterLights, BSShadowParabolicLight_UpdateCamera, BSShadowFrustumLight_UpdateCamera>(
+			"the shadow light selection (Features/LocalLights/LightSelection.cpp)");
 	}
 	stl::detour_thunk<Main_RenderFirstPersonView>(REL::RelocationID(100411, 107129));
+	NativeHooks::Reached<Main_RenderFirstPersonView>("first person with Enable Local Shadows on");
 
 	const auto enableLightCall = REL::RelocationID(100419, 107137).address() + Util::VersionedRelocation::Select(0x259, 0x259, 0x239);
 	if (Util::VersionedRelocation::IsCallHookedByPlugin(enableLightCall) || Util::VersionedRelocation::IsCallTo(enableLightCall, REL::RelocationID(99708, 106342).address())) {
 		stl::write_thunk_call<ShadowSceneNode_EnableLight>(enableLightCall);
+		NativeHooks::ReplacedBy<ShadowSceneNode_EnableLight>("the shadow light selection (Features/LocalLights/LightSelection.cpp)");
 		globals::features::lightLimitFix.localShadowPinInstalled = true;
 	} else {
 		logger::warn("[LLF] Unexpected code at the shadow light enable call, flickering shadows are not pinned");

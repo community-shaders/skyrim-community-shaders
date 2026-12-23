@@ -2,6 +2,7 @@
 
 #include "Utils/FileSystem.h"
 #include "Utils/Format.h"
+#include "Utils/NativeHooks.h"
 
 namespace
 {
@@ -47,6 +48,7 @@ void EmptyOverlayCullFix::Install()
 	emptyOverlayTexture = ReadRaceMenuDefaultTexture();
 	logger::info("[Engine Fixes] Empty Overlay Cull Fix skips skinned SrcAlpha/InvSrcAlpha shapes whose diffuse is {}", emptyOverlayTexture);
 	stl::write_vfunc<0x2A, BSLightingShaderProperty_GetRenderPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
+	NativeHooks::NotNeeded<BSLightingShaderProperty_GetRenderPasses>("a fully transparent overlay draws nothing visible");
 }
 
 RE::BSShaderProperty::RenderPassArray* EmptyOverlayCullFix::BSLightingShaderProperty_GetRenderPasses::thunk(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, uint32_t renderMode, RE::BSShaderAccumulator* accumulator)

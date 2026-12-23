@@ -4,6 +4,7 @@
 
 #include "Buffer.h"
 #include "RE/B/BSShadowDirectionalLight.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/VersionedRelocation.h"
 
 #include <array>
@@ -254,16 +255,21 @@ public:
 		{
 			InstallPostWaterHook();
 			stl::write_vfunc<0x35, BSCubeMapCamera_RenderCubemap>(RE::VTABLE_BSCubeMapCamera[0]);
+			NativeHooks::ReplacedBy<BSCubeMapCamera_RenderCubemap>("the reflection faces (Features/Reflection/ReflectionFaces.cpp)");
 
 			stl::write_thunk_call<Main_RenderShadowMaps>(REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x2EC, 0x2EC, 0x30A));
 
 			stl::write_thunk_call<Main_RenderWorld>(REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x831, 0x841, 0x85E));
 			stl::write_thunk_call<Main_RenderWorld_Start>(REL::RelocationID(99938, 106583).address() + REL::Relocate(0x8E, 0x84));
 			stl::write_thunk_call<Main_RenderWorld_BlendedDecals>(REL::RelocationID(99938, 106583).address() + REL::Relocate(0x319, 0x308));
+			NativeHooks::Reached<Main_RenderShadowMaps, Main_RenderWorld>();
+			NativeHooks::ReplacedBy<Main_RenderWorld_Start, Main_RenderWorld_BlendedDecals>("the world's passes (Native::RenderWorld)");
 
 			stl::write_thunk_call<Main_RenderFirstPersonView>(REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x944, 0x954, 0x971));
+			NativeHooks::Reached<Main_RenderFirstPersonView>("first person");
 
 			stl::detour_thunk<Renderer_ResetState>(REL::RelocationID(75570, 77371));
+			NativeHooks::NotNeeded<Renderer_ResetState>("it binds shared constants on the engine's context, which native draws do not use");
 
 			PlanTargets();
 

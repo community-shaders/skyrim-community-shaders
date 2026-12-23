@@ -3,6 +3,7 @@
 #include "Buffer.h"
 #include "GrassShared/GrassFrame.h"
 #include "Snapshot/FrameSnapshot.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/Setting.h"
 
 #include <numbers>
@@ -283,6 +284,7 @@ public:
 		static void Install()
 		{
 			stl::write_vfunc<0x6, BSGrassShader_SetupGeometry>(RE::VTABLE_BSGrassShader[0]);
+			NativeHooks::ReplacedBy<BSGrassShader_SetupGeometry>("the grass draws (Features/Grass)");
 			logger::info("[GRASS COLLISION] Installed hooks");
 		}
 	};

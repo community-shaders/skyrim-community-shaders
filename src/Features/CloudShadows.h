@@ -4,6 +4,7 @@
 #include "Features/CloudShadows/ORGCloudShadows.h"
 #include "Snapshot/FrameSnapshot.h"
 #include "Utils/Game.h"
+#include "Utils/NativeHooks.h"
 
 struct CloudShadows : Feature
 {
@@ -190,6 +191,7 @@ public:
 		static void Install()
 		{
 			stl::write_vfunc<0x6, BSSkyShader_SetupMaterial>(RE::VTABLE_BSSkyShader[0]);
+			NativeHooks::ReplacedBy<BSSkyShader_SetupMaterial>("the cloud shadow cube's own draws (Integrations/CloudShadows)");
 			logger::info("[Cloud Shadows] Installed hooks");
 		}
 	};

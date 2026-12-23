@@ -30,6 +30,7 @@
 #include "Testing/Testing.h"
 #include "Utils/ExternalEmittance.h"
 #include "Utils/GameThread.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/Runtime.h"
 #include "Utils/Switches.h"
 #include "Utils/VersionedRelocation.h"
@@ -185,6 +186,7 @@ struct BSShader_LoadShaders
 {
 	static void thunk(RE::BSShader* shader, std::uintptr_t stream)
 	{
+		NativeHooks::Fired<BSShader_LoadShaders>();
 		func(shader, stream);
 
 		auto state = globals::state;
@@ -405,6 +407,7 @@ namespace GrassExtensions
 	{
 		static RE::BSLightingShaderProperty* thunk(RE::BSLightingShaderProperty* property)
 		{
+			NativeHooks::Fired<BSGrassShaderProperty_ctor>();
 			const uint64_t stackPointer = reinterpret_cast<uint64_t>(_AddressOfReturnAddress());
 			const uint64_t lightingPropertyAddress = stackPointer + (REL::Module::IsAE() ? 0x68 : 0x70);
 			auto* lightingProperty = *reinterpret_cast<RE::BSLightingShaderProperty**>(lightingPropertyAddress);
@@ -500,6 +503,7 @@ namespace WeatherExtensions
 	{
 		static void thunk(RE::NiPointer<RE::BSGeometry>* geometry, RE::BGSShaderParticleGeometryData* data, float* cubeSize, float* density)
 		{
+			NativeHooks::Fired<Precipitation_Restore>();
 			const auto previous = *geometry;
 			func(geometry, data, cubeSize, density);
 			if (previous != *geometry) {
@@ -514,6 +518,7 @@ namespace WeatherExtensions
 	{
 		static void thunk(RE::Sky* sky, float a_delta)
 		{
+			NativeHooks::Fired<Sky_UpdateColors>();
 			func(sky, a_delta);
 			// Moonlight colours feed Effects11's grading; the dim must follow it, as its colour filter lifts zero
 			globals::features::skySync.ApplyMoonlightColors(sky);
@@ -532,6 +537,7 @@ namespace WeatherExtensions
 	{
 		static void thunk(RE::Sky* sky)
 		{
+			NativeHooks::Fired<Sky_UpdateWeather>();
 			WeatherTransition::BeforeUpdate(sky);
 			func(sky);
 			WeatherTransition::AfterUpdate(sky);
@@ -543,6 +549,7 @@ namespace WeatherExtensions
 	{
 		static void thunk(Effects11::DirectionalAmbientColors& DirectionalAmbientColors, RE::NiColor* AmbientSpecularTint, float AmbientSpecularFresnel)
 		{
+			NativeHooks::Fired<Sky_SetDirectionalAmbientColors>();
 			if (globals::features::effects11.loaded) {
 				const Effects11::GameSideFactors factors;
 				globals::features::effects11.CheckCommonData();
@@ -1164,6 +1171,7 @@ struct BSShaderRenderTargets_Create
 	 */
 	static void thunk()
 	{
+		NativeHooks::Fired<BSShaderRenderTargets_Create>();
 		// DeclareSet checking native resize sizes: the engine's set alone, recording sizes only.
 		if (RenderGraph::Engine::Targets::Probing())
 			return func();
@@ -1367,6 +1375,8 @@ namespace Hooks
 		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<1>>(REL::RelocationID(100877, 107673).address() + REL::Relocate(0x1E5, 0x1EE));
 		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<2>>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
 		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<3>>(REL::RelocationID(100871, 107667).address() + REL::Relocate(0xEE, 0xED));
+		NativeHooks::ReplacedBy<BSBatchRenderer_RenderPassImmediately<1>, BSBatchRenderer_RenderPassImmediately<2>, BSBatchRenderer_RenderPassImmediately<3>,
+			BSBatchRenderer_RenderPassImmediately<4>>("the scene renderer's passes; the particle lights are Light Limit Fix's own port");
 		if (REL::Module::IsAE()) {
 			if (const auto persistentPassCall = FindPersistentPassListDrawCall(); persistentPassCall && SKSE::GetTrampoline().free_size() >= 14)
 				stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<4>>(persistentPassCall);
@@ -1586,6 +1596,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateRenderTarget_Main>();
 			// Modify in place and restore so chained hooks keep a stable pointer.
 			const auto saved = *a_properties;
 			globals::state->ModifyRenderTarget(a_target, *a_properties);
@@ -1602,6 +1613,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateRenderTarget_Snow>();
 			const auto saved = *a_properties;
 			a_properties->format.set(RE::BSGraphics::Format::kR16G16B16A16_FLOAT);
 			func(This, a_target, a_properties);
@@ -1614,6 +1626,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateRenderTarget_SnowSwap>();
 			const auto saved = *a_properties;
 			a_properties->format.set(RE::BSGraphics::Format::kR16G16B16A16_FLOAT);
 			func(This, a_target, a_properties);
@@ -1631,6 +1644,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateRenderTarget_Normals>();
 			const auto saved = *a_properties;
 			globals::state->ModifyRenderTarget(a_target, *a_properties);
 			func(This, a_target, a_properties);
@@ -1643,6 +1657,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateRenderTarget_NormalsSwap>();
 			const auto saved = *a_properties;
 			globals::state->ModifyRenderTarget(a_target, *a_properties);
 			func(This, a_target, a_properties);
@@ -1655,6 +1670,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateRenderTarget_MotionVectors>();
 			const auto saved = *a_properties;
 			globals::state->ModifyRenderTarget(a_target, *a_properties);
 			func(This, a_target, a_properties);
@@ -1667,6 +1683,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateRenderTarget_RefractionNormals>();
 			const auto saved = *a_properties;
 			a_properties->copyable = true;
 			func(This, a_target, a_properties);
@@ -1680,6 +1697,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateRenderTarget_ShadowMask>();
 			const auto saved = *a_properties;
 			globals::state->ModifyRenderTarget(a_target, *a_properties);
 			func(This, a_target, a_properties);
@@ -1691,6 +1709,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateRenderTarget_UnderwaterMask>();
 			const auto saved = *a_properties;
 			a_properties->copyable = true;
 			func(This, a_target, a_properties);
@@ -1768,6 +1787,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, uint32_t a_target, RE::BSGraphics::DepthStencilTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateDepthStencil_PrecipitationMask>();
 			a_properties->use16BitsDepth = true;
 			a_properties->stencil = false;
 			func(This, a_target, a_properties);
@@ -1779,6 +1799,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, uint32_t a_target, RE::BSGraphics::CubeMapRenderTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateCubemapRenderTarget_Reflections>();
 			a_properties->height = 256;
 			a_properties->width = 256;
 			func(This, a_target, a_properties);
@@ -1790,6 +1811,7 @@ namespace Hooks
 	{
 		static void thunk(RE::BSGraphics::Renderer* This, uint32_t a_target, RE::BSGraphics::DepthStencilTargetProperties* a_properties)
 		{
+			NativeHooks::Fired<CreateDepthStencil_Reflections>();
 			a_properties->height = 256;
 			a_properties->width = 256;
 			func(This, a_target, a_properties);
@@ -1802,6 +1824,7 @@ namespace Hooks
 	{
 		static RE::NiPoint3* thunk(RE::PlayerCharacter* a_player, RE::NiPoint3* a_target, int unk1, float unk2)
 		{
+			NativeHooks::Fired<TESWaterReflections_Update_Actor_GetLOSPosition>();
 			auto ret = func(a_player, a_target, unk1, unk2);
 
 			auto camera = CS_ENGINE_READ(Camera, CapturePoint, RE::PlayerCamera::GetSingleton());
@@ -1957,6 +1980,7 @@ namespace Hooks
 			void* a6,
 			void* a7)
 		{
+			NativeHooks::Fired<BSImageSpace_Init_IBLF>();
 			auto* enableIBLF = reinterpret_cast<bool*>(REL::RelocationID(513510, 391362).address());
 			*enableIBLF = false;
 
@@ -1976,6 +2000,7 @@ namespace Hooks
 
 		logger::info("Hooking BSImageSpace::Init::IBLF");
 		stl::detour_thunk<BSImageSpace_Init_IBLF>(REL::RelocationID(100480, 107198));
+		NativeHooks::Reached<BSImageSpace_Init_IBLF>();
 
 		// This input hook also drives per-frame Reflex update (see BSInputDeviceManager_PollInputDevices::thunk).
 		logger::info("Hooking BSInputDeviceManager::PollInputDevices");
@@ -1985,18 +2010,23 @@ namespace Hooks
 
 		logger::info("Hooking BSShader::LoadShaders");
 		stl::detour_thunk<BSShader_LoadShaders>(REL::RelocationID(101339, 108326));
+		NativeHooks::Reached<BSShader_LoadShaders>();
 
 		logger::info("Hooking BSShader::BeginTechnique");
 		stl::detour_thunk<BSShader_BeginTechnique>(REL::RelocationID(101341, 108328));
 
 		stl::write_thunk_call<BSShader__BeginTechnique_SetVertexShader>(REL::RelocationID(101341, 108328).address() + REL::Relocate(0xC3, 0xD5));
 		stl::write_thunk_call<BSShader__BeginTechnique_SetPixelShader>(REL::RelocationID(101341, 108328).address() + REL::Relocate(0xD7, 0xEB));
+		NativeHooks::ReplacedBy<BSShader_BeginTechnique, BSShader__BeginTechnique_SetVertexShader, BSShader__BeginTechnique_SetPixelShader>(
+			"the scene renderer and the native draw ports, which make their pipelines from the descriptors");
 
 		logger::info("Hooking BSGraphics::SetDirtyStates");
 		stl::detour_thunk<BSGraphics_SetDirtyStates>(REL::RelocationID(75580, 77386));
+		NativeHooks::ReplacedBy<BSGraphics_SetDirtyStates>("the native pipelines, which hold the state");
 
 		logger::info("Hooking BSBatchRenderer::RenderPassImmediately (next-pass prefetch)");
 		stl::detour_thunk<BSBatchRenderer_RenderPassImmediately1>(REL::RelocationID(100854, 107644));
+		NativeHooks::NotNeeded<BSBatchRenderer_RenderPassImmediately1>("it only prefetches the engine's next render pass");
 
 		Vram::Debug::InstallGameHooks();
 		TextureStreaming::Census::InstallGameHooks();
@@ -2025,6 +2055,7 @@ namespace Hooks
 
 		logger::info("Hooking BSShaderRenderTargets::Create");
 		stl::detour_thunk<BSShaderRenderTargets_Create>(REL::RelocationID(100458, 107175));
+		NativeHooks::Reached<BSShaderRenderTargets_Create>();
 
 		logger::info("Hooking BSShaderRenderTargets::Create::CreateRenderTarget(s)");
 		stl::write_thunk_call<CreateRenderTarget_Main>(REL::RelocationID(100458, 107175).address() + REL::Relocate(0x3F0, 0x3F3));
@@ -2050,6 +2081,9 @@ namespace Hooks
 		stl::write_thunk_call<CreateDepthStencil_PrecipitationMask>(REL::RelocationID(100458, 107175).address() + REL::Relocate(0x1245, 0x123B));
 		stl::write_thunk_call<CreateCubemapRenderTarget_Reflections>(REL::RelocationID(100458, 107175).address() + REL::Relocate(0xA25, 0xA25));
 		stl::write_thunk_call<CreateDepthStencil_Reflections>(REL::RelocationID(100458, 107175).address() + REL::Relocate(0xA59, 0xA59));
+		NativeHooks::Reached<CreateRenderTarget_Main, CreateRenderTarget_Snow, CreateRenderTarget_SnowSwap, CreateRenderTarget_Normals, CreateRenderTarget_NormalsSwap,
+			CreateRenderTarget_MotionVectors, CreateRenderTarget_RefractionNormals, CreateRenderTarget_ShadowMask, CreateRenderTarget_UnderwaterMask,
+			CreateDepthStencil_PrecipitationMask, CreateCubemapRenderTarget_Reflections, CreateDepthStencil_Reflections>();
 
 		stl::write_thunk_call<Main_Update>(REL::RelocationID(35551, 36544).address() + REL::Relocate(0x11F, 0x160));
 
@@ -2065,6 +2099,8 @@ namespace Hooks
 		logger::info("Hooking BSImagespaceShader");
 		stl::detour_thunk<CSShadersSupport::BSImagespaceShader_DispatchComputeShader>(REL::RelocationID(100952, 107734));
 		stl::write_vfunc<0x1, WaterBlendHistory::BSImagespaceShader_Render>(RE::VTABLE_BSImagespaceShaderISWaterBlend[3]);
+		NativeHooks::ReplacedBy<CSShadersSupport::BSImagespaceShader_DispatchComputeShader>("the ImageSpace ports (EnginePorts/ImageSpace)");
+		NativeHooks::ReplacedBy<WaterBlendHistory::BSImagespaceShader_Render>("the water blend (NativePost::RunWaterBlend)");
 
 		LegacyGraphicsCompatibility::Install();
 
@@ -2073,18 +2109,23 @@ namespace Hooks
 
 		logger::info("Hooking Renderer::DispatchCSShader");
 		stl::detour_thunk<CSShadersSupport::Renderer_DispatchCSShader>(REL::RelocationID(75532, 77329));
+		NativeHooks::ReplacedBy<CSShadersSupport::BSComputeShader_Dispatch, CSShadersSupport::Renderer_DispatchCSShader>("the ImageSpace ports (EnginePorts/ImageSpace)");
 
 		logger::info("Hooking TESWaterReflections::Update_Actor::GetLOSPosition for Sky Reflection Fix");
 		stl::write_thunk_call<TESWaterReflections_Update_Actor_GetLOSPosition>(REL::RelocationID(31373, 32160).address() + REL::Relocate(0x1AD, 0x1CA));
+		NativeHooks::Reached<TESWaterReflections_Update_Actor_GetLOSPosition>("water whose reflections update");
 
 		logger::info("Hooking weather extensions");
 		stl::detour_thunk<WeatherExtensions::Precipitation_Restore>(REL::RelocationID(25640, 26181));
 		stl::detour_thunk<WeatherExtensions::Sky_UpdateColors>(REL::RelocationID(25686, 26233));
 		stl::detour_thunk<WeatherExtensions::Sky_UpdateWeather>(REL::RelocationID(25684, 26231));
 		stl::detour_thunk<WeatherExtensions::Sky_SetDirectionalAmbientColors>(REL::RelocationID(98989, 105643));
+		NativeHooks::Reached<WeatherExtensions::Precipitation_Restore>("a weather with rain or snow");
+		NativeHooks::Reached<WeatherExtensions::Sky_UpdateColors, WeatherExtensions::Sky_UpdateWeather, WeatherExtensions::Sky_SetDirectionalAmbientColors>("a cell with a sky");
 
 		logger::info("Hooking MenuManager::DrawInterfaceStart for menu TAA");
 		stl::detour_thunk<MenuManagerDrawInterfaceStart>(REL::RelocationID(79947, 82084));
+		NativeHooks::ReplacedBy<MenuManagerDrawInterfaceStart>("the interface point (Scaleform::ReplaySnapshotUi)");
 
 		logger::info("Installing SetupGeometry hooks");
 		stl::write_vfunc<0x6, LightingExtensions::BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
@@ -2094,6 +2135,13 @@ namespace Hooks
 		stl::write_vfunc<0x6, GrassExtensions::BSGrassShader_SetupGeometry>(RE::VTABLE_BSGrassShader[0]);
 		stl::write_vfunc<0x6, PostProcessingExtensions::BSParticleShader_SetupGeometry>(RE::VTABLE_BSParticleShader[0]);
 		stl::write_vfunc<0x7, PostProcessingExtensions::BSParticleShader_RestoreGeometry>(RE::VTABLE_BSParticleShader[0]);
+		NativeHooks::ReplacedBy<LightingExtensions::BSLightingShader_SetupGeometry, EffectExtensions::BSEffectShader_SetupGeometry>(
+			"the object records and descriptors (Scene/Coordinator/AccumulatePhase.cpp)");
+		NativeHooks::ReplacedBy<SkyExtensions::BSSkyShader_SetupGeometry>("the sky draws (Features/Sky/SkyNative.cpp)");
+		NativeHooks::ReplacedBy<GrassExtensions::BSGrassShader_SetupGeometry>("the grass draws (Features/Grass)");
+		NativeHooks::ReplacedBy<PostProcessingExtensions::BSParticleShader_SetupGeometry, PostProcessingExtensions::BSParticleShader_RestoreGeometry>(
+			"the particle and precipitation draws (Features/Particles, Features/Precipitation)");
+		NativeHooks::Reached<GrassExtensions::BSGrassShaderProperty_ctor>("a cell with grass");
 
 		logger::info("Installing post-processing hooks");
 		// CS's own post chain calls RenderGraph::Engine::TonemapCallSite itself.
@@ -2126,6 +2174,7 @@ namespace Hooks
 		}
 
 		stl::write_thunk_call<BSLightingShader_SetupGeometry_GeometrySetupConstantPointLights>(REL::RelocationID(100565, 107300).address() + Util::VersionedRelocation::Select(0x523, 0xB0E, 0xB30));
+		NativeHooks::ReplacedBy<BSLightingShader_SetupGeometry_GeometrySetupConstantPointLights>("the point light table (Features/LocalLights)");
 	}
 
 	void InstallEarlyHooks()

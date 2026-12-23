@@ -7,6 +7,7 @@
 #include "Globals.h"
 #include "Snapshot/Publication.h"
 #include "State.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/UI.h"
 #include "Wind.h"
 
@@ -233,6 +234,8 @@ struct TreeWind::Hooks
 		stl::write_vfunc<0x7, BSLightingShader_RestoreGeometry>(RE::VTABLE_BSLightingShader[0]);
 		stl::write_vfunc<0x6, BSUtilityShader_SetupGeometry>(RE::VTABLE_BSUtilityShader[0]);
 		stl::write_vfunc<0x7, BSUtilityShader_RestoreGeometry>(RE::VTABLE_BSUtilityShader[0]);
+		NativeHooks::ReplacedBy<BSLightingShader_SetupGeometry, BSLightingShader_RestoreGeometry, BSUtilityShader_SetupGeometry, BSUtilityShader_RestoreGeometry>(
+			"the tree wind records (Features/TreeWind)");
 		logger::info("[Tree Wind] Installed hooks - BSLightingShader and BSUtilityShader Setup/RestoreGeometry");
 	}
 };

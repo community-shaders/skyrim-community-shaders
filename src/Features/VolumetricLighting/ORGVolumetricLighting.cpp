@@ -44,6 +44,7 @@
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/Logging.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/Switches.h"
 
 #include <OpenRenderGraph/Host/HostOptions.h>
@@ -1190,6 +1191,8 @@ void ORGVolumetricLighting::Install()
 	stl::detour_thunk<ORGVolumetricLightingDetours::Render>(REL::RelocationID(100306, 107023));
 	stl::detour_thunk<ORGVolumetricLightingDetours::Apply>(REL::RelocationID(100475, 107193));
 	stl::detour_thunk<ORGVolumetricLightingDetours::Blur>(REL::RelocationID(100486, 107206));
+	NativeHooks::ReplacedBy<ORGVolumetricLightingDetours::Render, ORGVolumetricLightingDetours::Apply, ORGVolumetricLightingDetours::Blur>(
+		"the volumetric lighting passes (ORGVolumetricLighting::RenderNative)");
 	InstallCapture();
 	logger::info("{}: hooks installed (the VL render, ApplyVL, the VL blur)", kLogPrefix);
 }

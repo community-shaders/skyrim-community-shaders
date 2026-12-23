@@ -16,6 +16,7 @@
 #include "State.h"
 #include "Utils/D3D.h"
 #include "Utils/Logging.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/SphericalHarmonics.h"
 #include "Utils/VersionedRelocation.h"
 
@@ -475,11 +476,14 @@ void Skylighting::PostPostLoad()
 	logger::info("[SKYLIGHTING] Hooking BSLightingShaderProperty::GetPrecipitationOcclusionMapRenderPassesImp");
 	stl::write_vfunc<0x2D, BSLightingShaderProperty_GetPrecipitationOcclusionMapRenderPassesImpl>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::write_thunk_call<Main_Precipitation_RenderOcclusion>(REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x3A1, 0x3A1, 0x3BF));
+	NativeHooks::Reached<Main_Precipitation_RenderOcclusion>();
 
 	stl::write_thunk_call<SetViewFrustum>(REL::RelocationID(25643, 26185).address() + REL::Relocate(0x5D9, 0x59D));
 
 	BSShaderAccumulator_StartGroupingAlphas::GrowPool();
 	stl::write_vfunc<0x28, BSShaderAccumulator_StartGroupingAlphas>(RE::VTABLE_BSShaderAccumulator[0]);
+	NativeHooks::ReplacedBy<BSLightingShaderProperty_GetPrecipitationOcclusionMapRenderPassesImpl, SetViewFrustum>("the occlusion maps (Features/OcclusionMaps)");
+	NativeHooks::NotNeeded<BSShaderAccumulator_StartGroupingAlphas>("nothing fills the engine's alpha group pool");
 
 	MenuOpenCloseEventHandler::Register();
 }
@@ -943,6 +947,7 @@ void Skylighting::CaptureShadowCascadeSRV(ID3D11ShaderResourceView* a_shadowMap)
 
 void Skylighting::Main_Precipitation_RenderOcclusion::thunk()
 {
+	NativeHooks::Fired<Main_Precipitation_RenderOcclusion>();
 	globals::features::skylighting.RenderOcclusion();
 }
 

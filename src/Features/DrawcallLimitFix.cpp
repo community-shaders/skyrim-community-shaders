@@ -41,6 +41,7 @@
 #include "SceneRenderer/Render/FrameTicket.h"
 #include "SceneRenderer/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Features/FeatureList.h"
+#include "Utils/NativeHooks.h"
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
@@ -402,6 +403,7 @@ bool DrawcallLimitFix::ToggleAtBootSetting()
 
 void DrawcallLimitFix::Hooks::Main_Update_Entry::thunk(void* a_stages)
 {
+	NativeHooks::Fired<Main_Update_Entry>();
 	func(a_stages);
 	if (globals::features::drawcallLimitFix.installed) {
 		SceneRenderer::EntryOwnership::Get().AtUpdateEntry();
@@ -411,6 +413,7 @@ void DrawcallLimitFix::Hooks::Main_Update_Entry::thunk(void* a_stages)
 
 std::int64_t DrawcallLimitFix::Hooks::Main_Draw_Early::thunk(void*)
 {
+	NativeHooks::Fired<Main_Draw_Early>();
 	// Main::SetupSunAndSky's game half ran in the capture (Native/WaterEffects.h). The water work the capture queued is drawn here, where
 	// Main::Draw would have called RenderWaterEffects: nothing in between draws.
 	// A routed update's game half (Native::Scene::PrepareFrame) makes DCLF's ticket only: its render half and the water work run at the
@@ -541,6 +544,7 @@ void DrawcallLimitFix::RenderPrecipitationAtShadowMaps()
 
 void DrawcallLimitFix::Hooks::Main_Precipitation_RenderOcclusion::thunk()
 {
+	NativeHooks::Fired<Main_Precipitation_RenderOcclusion>();
 	if (EngineMask())
 		(void)globals::features::drawcallLimitFix.OcclusionDrawn(kPrecipitationOcclusion);
 }
@@ -554,6 +558,7 @@ void DrawcallLimitFix::Prepass()
 
 void DrawcallLimitFix::Hooks::Main_RenderDepth::thunk(bool a_firstPerson, bool a_a2)
 {
+	NativeHooks::Fired<Main_RenderDepth>();
 	auto& passes = SceneRenderer::ShellState::Passes();
 	passes.inDepthPass = true;
 	// CS's frame does Main::RenderDepth's work itself; the engine's function is not entered.
@@ -595,6 +600,7 @@ void DrawcallLimitFix::Hooks::Install()
 	// The main camera's depth pass, hooked where Terrain Blending hooks it.
 	stl::write_thunk_call<Main_RenderDepth>(DepthPassSite());
 	stl::write_thunk_call<Main_Draw_Early>(ScenePhaseSite());
+	NativeHooks::Reached<Main_RenderDepth, Main_Draw_Early, Main_Update_Entry>();
 	logger::info("[DCLF] scene phase hook installed on Main::Draw");
 	// The owned roots' kAccumulated, written at Main::Update's entry. The hook is a detour on the function Main::Update's first
 	// call goes to, which has no other caller, so a plugin's hook on the call itself (ShadowBoost's, .NET Script Framework's frame
@@ -606,6 +612,7 @@ void DrawcallLimitFix::Hooks::Install()
 	// The engine's precipitation mask, without Skylighting, which hooks the same call and drives the mask itself.
 	if (!globals::features::skylighting.loaded) {
 		stl::write_thunk_call<Main_Precipitation_RenderOcclusion>(PrecipitationMaskSite());
+		NativeHooks::Reached<Main_Precipitation_RenderOcclusion>();
 		logger::info("[DCLF] precipitation mask hook installed on Main::Draw (without Skylighting)");
 	}
 	// The game update is over at its capture, so a detach still waiting for a re-attach is a removal. Pushed on the game thread.

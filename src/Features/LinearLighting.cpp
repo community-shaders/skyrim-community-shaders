@@ -20,6 +20,7 @@
 #include "SkySync.h"
 #include "Utils/ColorSpace.h"
 #include "Utils/Game.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/VersionedRelocation.h"
 
 #define I18N_KEY_PREFIX "feature.linear_lighting."
@@ -620,6 +621,7 @@ namespace
 	{
 		static void thunk(Effects11::DirectionalAmbientColors& DirectionalAmbientColors, RE::NiColor* AmbientSpecularTint, float AmbientSpecularFresnel)
 		{
+			NativeHooks::Fired<SetDirectionalAmbientColors>();
 			auto& linearLighting = globals::features::linearLighting;
 			if (linearLighting.IsLinearLightingActive()) {
 				// The engine's own transform for what shades in its units; the converted one replaces it in the shader manager below.
@@ -792,12 +794,22 @@ void LinearLighting::Load()
 		ImageSpaceColorManagement::BSImagespaceShader_Render<RE::ImageSpaceManager::ISCompositeLensFlareVolumetricLighting,
 			ImageSpaceColorManagement::VOLUMETRIC_LIGHTING_COLOR>>(
 		RE::VTABLE_BSImagespaceShaderISCompositeLensFlareVolumetricLighting[3]);
+	NativeHooks::ReplacedBy<ImageSpaceColorManagement::BSImagespaceShader_Render<RE::ImageSpaceManager::ISCompositeVolumetricLighting,
+								ImageSpaceColorManagement::VOLUMETRIC_LIGHTING_COLOR>,
+		ImageSpaceColorManagement::BSImagespaceShader_Render<RE::ImageSpaceManager::ISCompositeLensFlareVolumetricLighting,
+			ImageSpaceColorManagement::VOLUMETRIC_LIGHTING_COLOR>>("the volumetric lighting passes, which convert the colour");
 	stl::detour_thunk<SetDirectionalAmbientColors>(REL::RelocationID(98989, 105643));
 	stl::write_vfunc<0x6, SetupGeometry<RE::BSShader::Type::Lighting>>(RE::VTABLE_BSLightingShader[0]);
 	stl::write_vfunc<0x6, SetupGeometry<RE::BSShader::Type::Effect>>(RE::VTABLE_BSEffectShader[0]);
 	stl::write_vfunc<0x6, SetupGeometry<RE::BSShader::Type::Particle>>(RE::VTABLE_BSParticleShader[0]);
 	stl::write_vfunc<0x6, SetupGeometry<RE::BSShader::Type::Water>>(RE::VTABLE_BSWaterShader[0]);
 	SKSE::GetTrampoline().write_call<6>(waterGeometryAddress, reinterpret_cast<uintptr_t>(WaterGeometryUpload::thunk));
+	NativeHooks::ReplacedBy<LightingMaterialUpload, EffectMaterialUpload, WaterMaterialUpload, LightingGeometryUpload, EffectGeometryUpload, WaterGeometryUpload>(
+		"the material and geometry constants (Integrations/LinearLighting)");
+	NativeHooks::ReplacedBy<SetupGeometry<RE::BSShader::Type::Lighting>, SetupGeometry<RE::BSShader::Type::Effect>, SetupGeometry<RE::BSShader::Type::Particle>,
+		SetupGeometry<RE::BSShader::Type::Water>>("the material and geometry constants (Integrations/LinearLighting)");
+	NativeHooks::ReplacedBy<RenderMenuScene>("the menu scenes (Features/MenuViews)");
+	NativeHooks::Reached<SetDirectionalAmbientColors>("a cell with a sky");
 	for (const auto& [name, address, code] : calls)
 		SKSE::GetTrampoline().write_call<6>(address, reinterpret_cast<uintptr_t>(code));
 }

@@ -13,6 +13,7 @@
 #include "State.h"
 #include "UnifiedWater/LoadWatchdog.h"
 #include "Util.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/VersionedRelocation.h"
 
 #define I18N_KEY_PREFIX "feature.unified_water."
@@ -590,6 +591,7 @@ void UnifiedWater::PostPostLoad()
 	stl::detour_thunk<TESWaterSystem_UpdateDisplacementMeshPosition>(REL::RelocationID(31384, 32175));
 
 	stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
+	NativeHooks::ReplacedBy<BSWaterShader_SetupGeometry>("the water draws (Features/Water)");
 
 	// The frame's exterior state (FrameExteriorActive): the engine's SetupGeometry hook above and the render side read it.
 	Snapshot::RegisterCapture(&UnifiedWater::Capture);

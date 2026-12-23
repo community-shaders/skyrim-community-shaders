@@ -2,6 +2,7 @@
 
 #include "Buffer.h"
 #include "Utils/Game.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/Setting.h"
 
 #define SSSS_N_SAMPLES 21
@@ -232,6 +233,7 @@ public:
 		static void Install()
 		{
 			stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
+			NativeHooks::ReplacedBy<BSLightingShader_SetupGeometry>("the object records (Integrations/SubsurfaceScattering)");
 			logger::info("[SSS] Installed hooks");
 		}
 	};

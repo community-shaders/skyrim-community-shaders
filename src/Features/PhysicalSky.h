@@ -3,6 +3,7 @@
 #include "Snapshot/FrameSnapshot.h"
 #include "Utils/AsyncShaderSet.h"
 #include "Utils/ChangeKey.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/Setting.h"
 #include "Utils/TexturePreview.h"
 
@@ -943,6 +944,10 @@ struct PhysicalSky final : public Feature
 			stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
 			stl::write_vfunc<0x2, BSWaterShader_SetupTechnique>(RE::VTABLE_BSWaterShader[0]);
 			stl::write_vfunc<0x3, BSWaterShader_RestoreTechnique>(RE::VTABLE_BSWaterShader[0]);
+			NativeHooks::ReplacedBy<BSCullingProcess_AppendVirtual, BSEffectShaderProperty_GetRenderPasses>("the sky and effect draws, which leave out the replaced sky geometry");
+			NativeHooks::ReplacedBy<BSSkyShader_SetupGeometry, BSSkyShader_RestoreGeometry>("the sky draws (Features/Sky/SkyNative.cpp)");
+			NativeHooks::ReplacedBy<BSGrassShader_SetupGeometry, BSGrassShader_RestoreGeometry>("the grass draws (Features/Grass)");
+			NativeHooks::ReplacedBy<BSWaterShader_SetupGeometry, BSWaterShader_SetupTechnique, BSWaterShader_RestoreTechnique>("the water draws (Features/Water)");
 		}
 	};
 };

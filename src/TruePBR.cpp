@@ -18,6 +18,7 @@
 #include "Util.h"
 #include "Utils/DebugSection.h"
 #include "Utils/EditorIDCache.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/UI.h"
 #include "Utils/VersionedRelocation.h"
 
@@ -2146,11 +2147,14 @@ void TruePBR::PostPostLoad()
 	stl::write_vfunc<0x1E, BSLightingShaderProperty_PostLinkObject>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::write_vfunc<0x2A, BSLightingShaderProperty_GetRenderPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::write_vfunc<0x2C, BSLightingShaderProperty_GetRenderPasses_LocalMap>(RE::VTABLE_BSLightingShaderProperty[0]);
+	NativeHooks::ReplacedBy<BSLightingShaderProperty_GetRenderPasses>("the object records (Integrations/TruePBR)");
+	NativeHooks::ReplacedBy<BSLightingShaderProperty_GetRenderPasses_LocalMap>("the local map's draws (Features/MenuViews)");
 	stl::detour_thunk<BSLightingShaderProperty_OnLoadTextureSet>(REL::RelocationID(99865, 106510));
 
 	logger::info("[TruePBR] Hooking BSLightingShader");
 	stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
 	stl::detour_thunk_ignore_func<BSLightingShader_GetPixelTechnique>(REL::RelocationID(101633, 108700));
+	NativeHooks::ReplacedBy<BSLightingShader_SetupGeometry, BSLightingShader_GetPixelTechnique>("the object records and descriptors (Integrations/TruePBR)");
 
 	logger::info("[TruePBR] Hooking TESLandTexture");
 	stl::write_vfunc<0x32, TESForm_GetFormEditorID>(RE::VTABLE_TESLandTexture[0]);
@@ -2171,6 +2175,7 @@ void TruePBR::PostPostLoad()
 	logger::info("[TruePBR] Hooking BSGrassShader");
 	stl::write_vfunc<0x2, BSGrassShader_SetupTechnique>(RE::VTABLE_BSGrassShader[0]);
 	stl::write_vfunc<0x4, BSGrassShader_SetupMaterial>(RE::VTABLE_BSGrassShader[0]);
+	NativeHooks::ReplacedBy<BSGrassShaderProperty_GetRenderPasses, BSGrassShader_SetupTechnique, BSGrassShader_SetupMaterial>("the grass draws (Features/Grass)");
 
 	logger::info("[TruePBR] Hooking TESObjectSTAT");
 	stl::write_vfunc<0x4A, TESBoundObject_Clone3D>(RE::VTABLE_TESObjectSTAT[0]);
@@ -2180,6 +2185,7 @@ void TruePBR::PostPostLoad()
 
 	logger::info("[TruePBR] Hooking BSLightingShader::SetupMaterial");
 	stl::write_vfunc<0x4, PBR_BSLightingShader_SetupMaterial>(RE::VTABLE_BSLightingShader[0]);
+	NativeHooks::ReplacedBy<PBR_BSLightingShader_SetupMaterial>("the material records (Integrations/TruePBR)");
 }
 
 void TruePBR::DataLoaded()

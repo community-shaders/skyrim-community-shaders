@@ -6,6 +6,7 @@
 #include "InteriorSunWindows.h"
 #include "RE/B/BSVolumetricLightingRenderData.h"
 #include "State.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/Serialize.h"
 #include "Utils/ThreadSide.h"
 #include "Utils/VersionedRelocation.h"
@@ -130,6 +131,7 @@ void InteriorSun::PostPostLoad()
 	InstallWindowGlowHooks();
 	InstallWindowShadowHooks();
 	stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
+	NativeHooks::ReplacedBy<BSBatchRenderer_RenderPassImmediately>("the sun cascades' draws, whose pipelines choose the culling");
 
 	// Hooks and patch to enable directional lighting for interiors
 	stl::write_thunk_call<GetWorldSpace>(REL::RelocationID(35562, 36561).address() + REL::Relocate(0x399, 0x37D));
@@ -138,10 +140,12 @@ void InteriorSun::PostPostLoad()
 
 	// Hook for overriding the rooms and portals passed to the directional light culling step to fix light leaking through unrendered geometry
 	stl::detour_thunk<DirShadowLightCulling>(REL::RelocationID(101498, 108492));
+	NativeHooks::ReplacedBy<DirShadowLightCulling>("the sun's cascade views (Features/Shadows/Sun), which cull casters themselves, and the cascade hold (Integrations/InteriorSun)");
 
 	// Hooks and patches in AIProcess::CalculateLightValue to force interior cells with directional lights to perform raycast checks
 	REL::safe_fill(REL::RelocationID(38900, 39946).address() + REL::Relocate(0x1E7, 0x1F1), REL::NOP, REL::Module::IsAE() ? 2 : 6);
 	stl::write_thunk_call<GetWorldSpace>(REL::RelocationID(38900, 39946).address() + REL::Relocate(0x1ED, 0x1F3));
+	NativeHooks::Reached<GetWorldSpace>("an interior cell");
 	REL::safe_fill(REL::RelocationID(38900, 39946).address() + REL::Relocate(0x2CA, 0x22B), REL::NOP, REL::Module::IsAE() ? 6 : 2);
 
 	gShadowDistance = reinterpret_cast<float*>(REL::RelocationID(528314, 415263).address());
@@ -201,6 +205,7 @@ bool InteriorSun::IsInteriorWithSun(const RE::TESObjectCELL* cell)
 
 RE::TESWorldSpace* InteriorSun::GetWorldSpace::thunk(RE::TES* tes)
 {
+	NativeHooks::Fired<GetWorldSpace>();
 	if (const auto cell = tes->interiorCell)
 		return IsInteriorWithSun(cell) ? enableInteriorSun : disableInteriorSun;
 	return func(tes);

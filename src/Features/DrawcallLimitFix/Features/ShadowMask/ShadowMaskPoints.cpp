@@ -18,6 +18,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "State.h"
 #include "Utils/Logging.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/VersionedRelocation.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
@@ -44,7 +45,11 @@ namespace DCLF::Features::ShadowMask
 		struct RenderShadowMasks
 		{
 			// CS's frame does Main::RenderShadowMasks' work itself; the engine's function is not entered.
-			static void thunk(bool) { ::RenderGraph::Engine::Native::RenderShadowMasks(); }
+			static void thunk(bool)
+			{
+				NativeHooks::Fired<RenderShadowMasks>();
+				::RenderGraph::Engine::Native::RenderShadowMasks();
+			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
@@ -107,6 +112,7 @@ namespace DCLF::Features::ShadowMask
 	void InstallHooks()
 	{
 		stl::write_thunk_call<RenderShadowMasks>(RenderShadowMasksSite());
+		NativeHooks::Reached<RenderShadowMasks>();
 		Family::AddSetup("shadow mask", &ShadowMaskDraws::Setup);
 	}
 }

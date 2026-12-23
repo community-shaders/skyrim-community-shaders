@@ -26,6 +26,7 @@
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
 #include "Utils/Logging.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/Runtime.h"
 #include "Utils/VersionedRelocation.h"
 
@@ -375,6 +376,7 @@ namespace RenderGraph::Engine::Native::Scene
 			// menu that pauses or freezes its background, so the queue does not grow while one shows.
 			WaterEffects::Render();
 			ZoneScopedN("CS.Native.RenderScene.Render");
+			NativeHooks::NoteWorldFrame();
 			const Snapshot::EngineReads::RenderHalfScope half(Snapshot::EngineReads::Half::Record);
 			// Guest: a plugin that draws on the engine's D3D11 context expects the world camera in its per-frame buffer (b12) and its camera
 			// data. Only this call sets them. CS reads neither.

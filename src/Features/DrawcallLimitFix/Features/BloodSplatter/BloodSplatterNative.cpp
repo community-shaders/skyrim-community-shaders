@@ -20,6 +20,7 @@
 #include "RenderGraph/Frame/Variables.h"
 #include "State.h"
 #include "Utils/Logging.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/VersionedRelocation.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
@@ -417,6 +418,7 @@ namespace DCLF::Features::BloodSplatter
 		{
 			static void thunk()
 			{
+				NativeHooks::Fired<RenderScreenSplatter>();
 				if (!BloodSplatterDraws::CanTake())
 					return;
 				Family::BeginBatch();
@@ -448,6 +450,7 @@ namespace DCLF::Features::BloodSplatter
 	{
 		Snapshot::RegisterCapture(&CaptureBlock);
 		stl::write_thunk_call<RenderScreenSplatter>(ScreenSplatterSite());
+		NativeHooks::Reached<RenderScreenSplatter>("blood on the screen");
 		// The client is made on the main thread once the graph runs, before any blood is drawn.
 		Family::AddSetup("blood splatter", &BloodSplatterDraws::Setup);
 		logger::info("[DCLF] blood splatter: drawn from ScreenSplatter's root at Main::Draw's RenderScreenSplatter call");

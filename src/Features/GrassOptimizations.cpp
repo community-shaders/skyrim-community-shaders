@@ -14,6 +14,7 @@
 #include "State.h"
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/VersionedRelocation.h"
 
 #define I18N_KEY_PREFIX "feature.grass_optimizations."
@@ -691,6 +692,8 @@ void GrassOptimizations::Hooks::Install()
 	std::uint8_t patch[] = { 0x4C, 0x89, 0xF2 };  // mov rdx, r14
 	REL::safe_write(REL::RelocationID(100847, 107637).address() + REL::Relocate(0x660, 0x648), patch, sizeof(patch));
 	stl::write_thunk_call<DrawInstanceTriShape>(REL::RelocationID(100847, 107637).address() + REL::Relocate(0x663, 0x64B));
+	NativeHooks::ReplacedBy<NiNode_OnVisible, BSGrassShader_SetupGeometry, BSGrassShader_SetupMaterial, BSGrassShader_RestoreTechnique, DrawInstanceTriShape>(
+		"the grass draws (Features/Grass)");
 	trampoline.write_branch<5>(REL::RelocationID(100847, 107637).address() + REL::Relocate(0x668, 0x650), REL::RelocationID(100847, 107637).address() + REL::Relocate(0x759, 0x73A));
 
 	// Skip mapping the vanilla dynamic fade buffer.

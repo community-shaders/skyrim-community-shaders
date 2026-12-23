@@ -19,6 +19,7 @@
 #include "Snapshot/Publication.h"
 #include "State.h"
 #include "Utils/Logging.h"
+#include "Utils/NativeHooks.h"
 
 #include <bit>
 
@@ -1195,6 +1196,7 @@ void LightLimitFix::Hooks::CalculateActiveShadowCasterLights::thunk()
 
 void LightLimitFix::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)
 {
+	NativeHooks::Fired<Main_RenderFirstPersonView>();
 	auto& lightLimitFix = globals::features::lightLimitFix;
 	lightLimitFix.localShadowFirstPersonPass = lightLimitFix.IsLocalShadowCacheActive();
 	func(a1, a2);

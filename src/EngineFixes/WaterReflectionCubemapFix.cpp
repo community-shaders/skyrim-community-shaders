@@ -6,6 +6,7 @@
 #include "EnginePorts/Engine.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
 #include "State.h"
+#include "Utils/NativeHooks.h"
 
 namespace
 {
@@ -33,6 +34,9 @@ void WaterReflectionCubemapFix::Install()
 	installed = true;
 	stl::detour_thunk<Main_RenderWaterEffects>(REL::RelocationID(35561, 36560));
 	stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
+	NativeHooks::ReplacedBy<Main_RenderWaterEffects>("the capture's water update (RenderGraph/Native/WaterEffects.cpp)");
+	NativeHooks::ReplacedBy<BSWaterShader_SetupGeometry>("the water draws (Features/Water)");
+	NativeHooks::ReplacedBy<BSCubeMapCamera_RenderCubemap>("the capture's water update, which records the faces");
 	// With DCLF, CS's water update records the faces and calls RenderExteriorCubemap itself. CS_DCLF=0 keeps the engine's face render.
 	faceHook = !RenderGraph::Engine::GraphMode() || !DrawcallLimitFix::SwitchedOn();
 	if (faceHook)

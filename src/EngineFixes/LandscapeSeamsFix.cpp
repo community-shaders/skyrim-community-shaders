@@ -10,6 +10,7 @@
 #include "TruePBR.h"
 #include "Utils/D3D.h"
 #include "Utils/Game.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/ThreadSide.h"
 
 namespace
@@ -770,6 +771,7 @@ struct LandscapeSeamsFix::Hooks
 		stl::detour_thunk<TESObjectLAND_SetupMaterial>(REL::RelocationID(18368, 18791));
 		stl::write_vfunc<0x2A, BSLightingShaderProperty_GetRenderPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
 		stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
+		NativeHooks::ReplacedBy<BSLightingShaderProperty_GetRenderPasses, BSLightingShader_SetupGeometry>("the landscape seams (Features/Landscape/LandscapeSeams.cpp)");
 	}
 };
 

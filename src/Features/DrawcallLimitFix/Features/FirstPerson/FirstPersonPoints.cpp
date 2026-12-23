@@ -10,6 +10,7 @@
 #include "SceneRenderer/Extensions/Views.h"
 #include "SceneRenderer/Settings/Toggles.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
+#include "Utils/NativeHooks.h"
 #include "Utils/VersionedRelocation.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
@@ -29,7 +30,7 @@ namespace DCLF::Features::FirstPerson
 		*/
 		struct ClearMasks
 		{
-			static void thunk() {}
+			static void thunk() { NativeHooks::Fired<ClearMasks>(); }
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 	}
@@ -64,5 +65,6 @@ namespace DCLF::Features::FirstPerson
 	{
 		colourRender = a_context.FindTrigger("fp.colour-render");
 		stl::write_thunk_call<ClearMasks>(ClearMasksSite());
+		NativeHooks::Reached<ClearMasks>("first person");
 	}
 }

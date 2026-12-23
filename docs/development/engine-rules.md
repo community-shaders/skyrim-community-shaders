@@ -56,6 +56,9 @@ Notes:
    last holder. See [lifetimes.md](./lifetimes.md).
 10. **An engine patch checks the bytes it replaces**, and a mismatch is fatal. Detours of the engine's handle methods must keep
     `OuterCaller` working ([mod-compatibility.md](./mod-compatibility.md)).
+    A hook on the engine's rendering also says beside its install what becomes of it in native: `NativeHooks::Reached`, `ReplacedBy` or
+    `NotNeeded` (`src/Utils/NativeHooks.h`). Most of those functions are never entered there, and a hook on one is silent. A test run
+    reports each `Reached` hook that never ran, as a `[Native hooks]` warning at exit.
 11. **Only the game's own poll acquires or releases DirectInput devices.** Two threads doing it can hang on refocus.
 
 ### Frames and values
@@ -133,6 +136,7 @@ The rules are in [shader-rules.md](./shader-rules.md). These cause the most trou
 | Shaders build for every backend | `python tools/check-dual-target-shaders.py <file>` |
 | Runtime D3D11 shaders build | `python tools/validate-runtime-shaders.py --from-source` |
 | Include layers | `python tools/layer-check.py` |
+| Hooks on the engine's rendering | `python tools/check-native-hooks.py` |
 | DCLF's layout rules | `python tools/dclf-layout-check.py` |
 | Holders and engine lifetimes | `python tools/check-holders.py`, `python tools/check-engine-lifetimes.py` |
 | Writes to game state | `python tools/check-game-writes.py` |
