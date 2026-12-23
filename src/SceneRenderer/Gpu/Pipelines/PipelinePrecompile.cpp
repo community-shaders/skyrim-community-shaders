@@ -572,6 +572,25 @@ namespace SceneRenderer
 		WakePipelineLane();
 	}
 
+	std::uint64_t PipelineKeyLayout()
+	{
+		using namespace PipelinePrecompileDetail;
+		// Raise it when words keep their count but change meaning in a way none of the constants below shows, such as a vertex layout's
+		// or a descriptor's bits.
+		constexpr std::uint64_t kRevision = 1;
+		constexpr std::uint64_t kMeaning[]{ kRevision, sizeof(PipelineKey), sizeof(ShadowPipelineKey), sizeof(ForwardPipelineKey), kMainManifestKeyWords,
+			kMainManifestIdentityWords, kManifestAttachmentWords, kManifestStateWords, kShadowManifestIdentityWords, kForwardIdentityWords, kDrawFamilyIdentityWords,
+			kRefractionIdentityWords, kLastBlendFactor, kLastBlendOp, kLastCullMode, kRasterTwoSided, kRasterDecalGroupShift, kRasterDecalNudge, kRasterDepthBiasShift,
+			kRasterBlendModeShift, kRasterAlphaToCoverage, kRasterWriteModeShift, kRasterBlendExtra, kRasterEffect, kRasterWater, kRasterParticleShader,
+			kRasterSourceAlphaBlend, kRasterHairNormalFlow, kRasterLightingSpareShift, kRasterTerrainGroupShift, kRasterForward, kRasterForwardDepthTest,
+			kRasterForwardDepthWrite, kRasterRefraction, kRasterRefractionFalloff, kRasterRefractionClamp, ForwardPipelineKey::kForwardTwoSided,
+			ForwardPipelineKey::kForwardTreeLod };
+		std::uint64_t hash = 14695981039346656037ull;
+		for (const std::uint64_t value : kMeaning)
+			hash = (hash ^ value) * 1099511628211ull;
+		return hash;
+	}
+
 	std::optional<std::uint32_t> DrawPipelines::Impl::ManifestStateBits(const PipelineWords& a_identity)
 	{
 		if (a_identity.size() != kMainManifestIdentityWords)
