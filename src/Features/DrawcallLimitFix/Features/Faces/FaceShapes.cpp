@@ -257,14 +257,17 @@ namespace DCLF::Features::Faces
 		void Listed(const Api::CoordinatorComponentContext& a_context, const Api::EntryWrite& a_write)
 		{
 			const RE::NiNode* head = a_write.source;
+			auto& state = a_context.State<FaceShapes>();
+			// A shape detached and attached again in one batch stays tracked, and can be under another head.
+			if (const auto it = state.listedHeads.find(&a_write.geometry); it != state.listedHeads.end()) {
+				if (it->second == head)
+					return;
+				UnlistFaceShape(state, &a_write.geometry);
+			}
 			if (!head)
 				return;
-			auto& state = a_context.State<FaceShapes>();
-			auto& listed = state.listedHeads[&a_write.geometry];
-			if (listed)
-				return;
 			state.faceHeads[head].push_back(&a_write.geometry);
-			listed = head;
+			state.listedHeads.emplace(&a_write.geometry, head);
 		}
 
 		Api::CoordinatorComponent::Resolution Resolve(const Api::CoordinatorComponentContext& a_context, Api::EntryWrite& a_write)
