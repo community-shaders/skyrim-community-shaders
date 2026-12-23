@@ -216,8 +216,8 @@ namespace SceneRenderer
 		void PostLookupInputs();
 		/** @brief Scene lane. Resolves pipeline entries from the tables and catalog alone. Reads no engine or render-thread state. */
 		void ResolveLookups(const void* a_tables, const PipelineCatalog* a_catalog, Lookups& a_lookups, LookupsResolveState& a_state);
-		/** @brief Hands a publication to the snapshot builder, latest wins. */
-		void PostSnapshotWork(std::shared_ptr<const void> a_publication);
+		/** @brief Hands a publication to the snapshot builder, latest wins. a_world is Holders::WorldStamp at the start of the pass that made it. */
+		void PostSnapshotWork(std::shared_ptr<const void> a_publication, std::uint64_t a_world);
 		/**
 		 * @brief Render thread, at a frame end that draws no world after the world ended (FrameDriver::LeaveWorld). The adopted scene goes
 		 * back to the builder, which then lets go of the work, draws and payload it kept for the last world scene.

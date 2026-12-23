@@ -158,7 +158,7 @@ namespace SceneRenderer
 		return impl ? impl->aheadTaken.fitSerial : 0;
 	}
 
-	void IndirectDraws::PostSnapshotWork(std::shared_ptr<const void> a_publication)
+	void IndirectDraws::PostSnapshotWork(std::shared_ptr<const void> a_publication, std::uint64_t a_world)
 	{
 		if (!impl || !a_publication)
 			return;
@@ -170,6 +170,7 @@ namespace SceneRenderer
 		work->publication = std::move(publication);
 		work->context = s.aheadTaken.context;
 		work->frame = store.SceneStep();
+		work->world = a_world;
 		work->aheadNumber = s.aheadKicked.fetch_add(1, std::memory_order_acq_rel) + 1;
 		// Latest wins, so publications made while the builder is busy coalesce here. The replaced one is dropped on this thread.
 		s.snapshotWorkSlot.Post(std::move(work));
@@ -257,7 +258,7 @@ namespace SceneRenderer
 			closed = PublicationGateClosed();
 		}
 		// A publication that moved only deltas passes through at once with nothing built.
-		if (!closed || (b.stage == SnapshotBuilder::Stage::Idle && !snapshotInputsMoved.load(std::memory_order_acquire) && PassesThrough(b.posted, *b.held)))
+		if (!closed || (b.stage == SnapshotBuilder::Stage::Idle && !b.inputsUnposted && !snapshotInputsMoved.load(std::memory_order_acquire) && PassesThrough(b.posted, *b.held)))
 			return std::move(b.held);
 		++b.heldPasses;
 		return nullptr;
@@ -459,13 +460,18 @@ namespace SceneRenderer
 		// Drop retired snapshots here, never on the render thread.
 		retiredSnapshots.Drop();
 		// The world ended: let go of what was kept for its last scene, unless a make waits for its recordings (a later pass then).
+		// Work of a world that opened since stays: its publication may be the only one that names what changed.
 		if (const std::uint64_t asked = builderLeavesAsked.load(std::memory_order_acquire);
 			asked != builderLeavesApplied && snapshotBuilder.stage != SnapshotBuilder::Stage::Recordings) {
 			builderLeavesApplied = asked;
 			auto& b = snapshotBuilder;
-			(void)snapshotWorkSlot.Take();
-			b.work.reset();
-			b.held.reset();
+			const auto ended = [](const std::unique_ptr<SnapshotWork>& a_work) { return a_work && !::Snapshot::Holders::Current(a_work->world); };
+			if (auto next = snapshotWorkSlot.Take())
+				b.held = std::move(next);
+			if (ended(b.held))
+				b.held.reset();
+			if (ended(b.work))
+				b.work.reset();
 			b.draws.reset();
 			b.payload.reset();
 			b.payloadSource.reset();
@@ -473,7 +479,9 @@ namespace SceneRenderer
 			if (b.viewBatches)
 				b.viewBatches->Reset();
 			b.posted = {};
-			b.stage = SnapshotBuilder::Stage::Idle;
+			b.sealedInputs = {};
+			b.inputsUnposted = false;
+			b.stage = b.work ? SnapshotBuilder::Stage::Make : SnapshotBuilder::Stage::Idle;
 			shadowEngine->aheadShadow = {};
 			// The next build starts its payload products without a previous one, so nothing they keep outlives the world.
 			mainRows.products.clear();
@@ -527,6 +535,7 @@ namespace SceneRenderer
 					if (lease && lease->Sequence() >= b.sealedSequence && PayloadSettled()) {
 						b.timing.recordingsMs = msSince(b.sealedAt);
 						PostSnapshot(std::move(lease));
+						b.inputsUnposted = false;
 						b.stage = Stage::Idle;
 					} else if (failedHere) {
 						// A recording failed or was dropped by a graph build. Make the revision again rather than keep it.
@@ -547,9 +556,10 @@ namespace SceneRenderer
 				}
 				// Only deltas moved, so post the last snapshot again for this publication. The deltas still reach the frame through
 				// the change log. Not while the inputs name a build state whose builds are pending: the snapshot would carry that state
-				// and its conditions with recordings of the old builds, and the frame would run them together.
+				// and its conditions with recordings of the old builds, and the frame would run them together. Nor while a make that took
+				// newer inputs has not posted: the posted snapshot is of the older ones.
 				const bool inputsBuilt = !producer.inputs.build || producer.inputs.build->serial <= Draws::BuiltBuildSerial();
-				if (b.stage == Stage::Make && std::exchange(b.fresh, false) && !snapshotInputsMoved.load(std::memory_order_acquire) && inputsBuilt &&
+				if (b.stage == Stage::Make && std::exchange(b.fresh, false) && !b.inputsUnposted && !snapshotInputsMoved.load(std::memory_order_acquire) && inputsBuilt &&
 					PassesThrough(b.posted, *b.work)) {
 					b.draws = b.posted.draws;
 					b.payload = b.posted.payload;
@@ -574,6 +584,7 @@ namespace SceneRenderer
 					b.timing = {};
 				}
 				snapshotInputsMoved.store(false, std::memory_order_release);
+				b.inputsUnposted = true;
 				const auto start = std::chrono::steady_clock::now();
 				const std::uint64_t before = rv.assembler.LatestSequence();
 				const auto& publication = *b.work->publication;
@@ -583,6 +594,8 @@ namespace SceneRenderer
 				if (rv.assembler.LatestSequence() != before || revisionReuse.reusedNow) {
 					b.sealedSequence = rv.assembler.LatestSequence();
 					b.sealedAt = std::chrono::steady_clock::now();
+					const auto& sealed = producer.inputs;
+					b.sealedInputs = { sealed.generation, sealed.buildGeneration, sealed.mainGeneration, sealed.epochBuilds, sealed.build };
 					// Rebuild the draws when the sealed set names other versions than they embed. A snapshot must never pair draws
 					// and a revision of different versions.
 					const auto& versions = rv.revisionVersions;
@@ -600,6 +613,7 @@ namespace SceneRenderer
 					if (!b.draws)
 						BuildSnapshotDraws(nullptr, nullptr);
 					PostSnapshot(nullptr);
+					b.inputsUnposted = false;
 					b.stage = Stage::Idle;
 					return;
 				}
@@ -667,7 +681,10 @@ namespace SceneRenderer
 		b.drawsPosted = true;
 		snapshot->payload = b.payload;
 		snapshot->revision = std::move(a_revision);
-		snapshot->inputsGeneration = inputs.generation;
+		// With a revision, what it was sealed from: the frame attaches the builds named here, and its recordings are of those.
+		const SnapshotBuilder::SealedInputs of = snapshot->revision ? b.sealedInputs :
+		                                                              SnapshotBuilder::SealedInputs{ inputs.generation, inputs.buildGeneration, inputs.mainGeneration, inputs.epochBuilds, inputs.build };
+		snapshot->inputsGeneration = of.generation;
 		// Complete means both main payloads exist for the current main resources. Without that, frames make no claims.
 		bool complete = b.draws != nullptr && inputs.main != nullptr;
 		for (const std::size_t j : { kAsyncZPrepass, kAsyncColour })
@@ -690,10 +707,10 @@ namespace SceneRenderer
 					snapshot->serial, b.draws != nullptr, inputs.main != nullptr, snapshot->revision != nullptr, payloadState(kAsyncZPrepass), payloadState(kAsyncColour));
 			}
 		}
-		snapshot->buildGeneration = inputs.buildGeneration;
-		snapshot->epochBuilds = inputs.epochBuilds;
-		snapshot->build = inputs.build;
-		snapshot->mainGeneration = inputs.mainGeneration;
+		snapshot->buildGeneration = of.buildGeneration;
+		snapshot->epochBuilds = of.epochBuilds;
+		snapshot->build = of.build;
+		snapshot->mainGeneration = of.mainGeneration;
 		// The frame versions its recordings named: those its versions fragment was made for. A revision of another fragment (one
 		// posted again) names unknown ones, so the frame drops it and a new one is made.
 		if (snapshot->revision) {

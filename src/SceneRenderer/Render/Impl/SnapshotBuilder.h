@@ -70,6 +70,7 @@ namespace SceneRenderer
 			AheadContext context;
 			std::uint32_t frame = 0;
 			std::uint64_t aheadNumber = 0;  // aheadKicked when posted
+			std::uint64_t world = 0;        // Holders::WorldStamp at the start of the pass that made the publication
 		};
 		/** @brief A complete scene snapshot handed from the builder to the frame. */
 		struct SceneSnapshot
@@ -219,6 +220,16 @@ namespace SceneRenderer
 			std::uint64_t contextsReplaced = 0;
 			bool drawsPosted = false;  // draws were posted in a snapshot (buildsDiscarded counts those that were not)
 			bool fresh = false;  // work taken and not yet made (PassThrough is tried once, for it)
+			// A make took the frame's inputs and no snapshot of its revision was posted yet: it waits for a buffer or a build, or its
+			// recordings failed. The last posted snapshot is of older inputs meanwhile, so nothing passes through to it.
+			bool inputsUnposted = false;
+			/** @brief What a posted snapshot says of the RevisionInputs its revision was sealed from. */
+			struct SealedInputs
+			{
+				std::uint64_t generation = 0, buildGeneration = 0, mainGeneration = 0;
+				std::array<std::uint64_t, static_cast<std::size_t>(RenderGraphRuntime::Segment::Count)> epochBuilds{};
+				std::shared_ptr<const Draws::BuildState> build;
+			} sealedInputs;
 			/**
 			 * @brief The last snapshot posted with a revision and complete draws, and what it was built from. A publication with the same
 			 * inputs would build the same snapshot, so it is posted again instead to carry that publication's deltas.
