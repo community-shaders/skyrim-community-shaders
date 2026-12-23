@@ -78,31 +78,36 @@ namespace SharedConstants
 			return requested;
 		}
 
-		/** @brief The FrameBuffer a step's clients read: the frame camera where the engine's block holds the main camera. */
-		const globals::FrameBuffer& FrameOf(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_point)
+		/**
+		* @brief The FrameBuffer a segment's clients read: always the drawn frame's own camera, never the engine's block, which holds
+		* whatever view the engine set last and nothing of a frame CS drives. A pass that draws from another camera (a reflection face, a
+		* menu scene) takes that camera from its own constants.
+		*/
+		const globals::FrameBuffer& FrameOf(RenderGraph::Frame::SegmentId a_segment)
 		{
 			using RenderGraph::Frame::SegmentId;
-			namespace Table = RenderGraph::Frame::Recipes::Table;
 			switch (a_segment) {
-			case SegmentId::Ui:
-				// The post chain's steps (the engine sets the main camera unjittered for it), then the menu scenes' cameras.
-				if (a_point < Table::CsStage(static_cast<std::uint32_t>(SegmentId::Ui)).worldSteps)
-					return Snapshot::FrameCamera::Post().data;
-				return CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached).data;
-			case SegmentId::PreDepth:  // the reflection faces' cameras, then the last shadow view's camera
-				return CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached).data;
-			case SegmentId::Sun:  // the engine sets the main camera unjittered for the sun's query
-				return Snapshot::FrameCamera::Post().data;
-			default:
+			case SegmentId::PreDepth:
+			case SegmentId::PreMain:
+			case SegmentId::Deferred:
+			case SegmentId::Water:
+			case SegmentId::PostWater:
 				return Snapshot::FrameCamera::Main().data;
+			case SegmentId::Sun:  // the engine sets the main camera unjittered for the sun's query, and for the post chain
+			case SegmentId::SunWater:
+			case SegmentId::Ui:
+				return Snapshot::FrameCamera::Post().data;
+			case SegmentId::Count:
+				break;
 			}
+			return Snapshot::FrameCamera::Main().data;
 		}
 
 		/** @brief The bytes D3D11 reads from each block now. Empty where CS has not uploaded one yet. */
-		std::array<std::span<const std::byte>, kBlocks> Sources(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_point)
+		std::array<std::span<const std::byte>, kBlocks> Sources(RenderGraph::Frame::SegmentId a_segment)
 		{
 			std::array<std::span<const std::byte>, kBlocks> sources{};
-			const auto& frame = FrameOf(a_segment, a_point);
+			const auto& frame = FrameOf(a_segment);
 			sources[kFrameBuffer] = std::as_bytes(std::span(&frame, 1));
 			if (auto* state = globals::state) {
 				sources[kSharedData] = std::as_bytes(std::span(&state->lastSharedData, 1));
@@ -285,7 +290,7 @@ namespace SharedConstants
 		const auto& buffers = *state.buffers;
 		// This run's own region, which nothing else reads.
 		const auto run = org::host::CurrentRun(*RenderGraphRuntime::Get().Host());
-		const auto sources = Sources(a_segment, a_point);
+		const auto sources = Sources(a_segment);
 		// Only the check reads back what was committed.
 		const bool keep = CheckRequested();
 		for (std::uint32_t i = 0; i < kBlocks; ++i) {
@@ -323,7 +328,8 @@ namespace SharedConstants
 			++state.mismatches;
 		if (state.checks > 5 && (all || state.mismatches > 20))
 			return;
-		const auto& frame = CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached).data;
+		globals::FrameBuffer frame{};
+		std::memcpy(static_cast<void*>(&frame), state.committed[kFrameBuffer].data(), (std::min)(sizeof(frame), state.committed[kFrameBuffer].size()));
 		const auto& shared = cs->lastSharedData;
 		logger::info(
 			"[ORG] Shared constants check {}: FrameBuffer {}, SharedData {}, FeatureData {} ({} B), Permutation {}; "
