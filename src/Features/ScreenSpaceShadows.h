@@ -40,7 +40,7 @@ public:
 
 	BendSettings bendSettings;
 
-	/** @brief Contact shadows for clustered local lights (the sun stays on Bend), traced for small lights such as candles, without accumulation over frames. */
+	/** @brief Contact shadows for clustered local lights (the sun stays on Bend), kept short and traced without accumulation over frames. */
 	struct LocalContactSettings
 	{
 		bool LocalContactEnable = true;  ///< On by default.
@@ -65,7 +65,8 @@ public:
 			float InvRange;
 			float Intensity;
 			float Strength;
-			float pad[2];
+			float Reach;
+			float pad;
 		} Lights[MAX_CONTACT_LIGHTS];
 	};
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
@@ -80,7 +81,7 @@ public:
 	std::atomic_bool localContactInvalidateRequested{ false };
 	std::uint64_t localContactFailureGeneration = UINT64_MAX;  ///< Compile failure generation of the last queued compile; UINT64_MAX queues one now.
 
-	/** @brief Fills the light list with the nearest small lights in view. */
+	/** @brief Fills the light list with the nearest lights in view. */
 	void GatherContactLights(LocalContactCB& a_data);
 	/** @brief Creates the local contact textures. */
 	void CreateLocalContactTexture();
@@ -88,7 +89,7 @@ public:
 	bool LocalContactShaderReady();
 	/**
 	 * @brief Traces and blurs local-light contact shadows. Needs Light Limit Fix.
-	 * @return False when the pass could not run or no small light is in view; the caller then leaves t46 unbound so lighting skips it.
+	 * @return False when the pass could not run or no light is in view; the caller then leaves t46 unbound so lighting skips it.
 	 */
 	bool DrawLocalContactShadows();
 

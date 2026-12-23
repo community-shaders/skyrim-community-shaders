@@ -1,4 +1,4 @@
-// Tiny contact shadows for small local lights such as candles. The trace casts one short ray per quarter-resolution
+// Short contact shadows for local lights such as candles, campfires and forges. The trace casts one short ray per quarter-resolution
 // texel toward the light that contributes most there. BLUR, the second pass, smooths the ray pattern into soft edges at
 // half resolution. There is no history, so the result is stable and only depends on the current frame's depth.
 // Output (R16G16_FLOAT): r = occlusion of the lights flagged ContactShadow (-1 = none reaches the surface),
@@ -26,8 +26,9 @@ struct ContactLight
 	float3 Position;  // Camera-relative
 	float InvRange;   // Shadows reach part of the light's radius
 	float Intensity;
-	float Strength;  // Fades out with the light's size and distance
-	float2 pad;
+	float Strength;  // Fades out with distance when there are too many lights
+	float Reach;     // Trace length in units
+	float pad;
 };
 
 cbuffer LocalContactCB : register(b1)
@@ -42,13 +43,7 @@ cbuffer LocalContactCB : register(b1)
 
 static const float MAX_DISTANCE = 1024.0;  // View depth beyond which the shadows are too small to see. Mirrors ScreenSpaceShadows::CONTACT_MAX_DISTANCE
 static const float FADE_START = 768.0;
-// Trace length in units (about a third of a metre): the shadow of a cup or plate next to a candle. Longer rays cast
-// furniture across the room, and those shadows vanish as soon as the object leaves the screen.
-static const float REACH = 24.0;
-static const float LIGHT_CLEARANCE = 16.0;  // Rays stop this far from the light, whose own candlestick or lantern would block them
-static const uint STEPS = 8;
-static const float LIGHT_SIZE = 4.0;             // Radius of the disk the rays aim at, which softens shadow edges
-static const float MAX_THICKNESS = 1.4 * REACH;  // Assumed depth of objects
+static const uint STEPS = 6;
 
 // Extent of the trace result. Its texel (x, y) lies on half-resolution texel (2x, 2y).
 float2 TraceSize()
@@ -90,17 +85,19 @@ float3 ReconstructNormal(int2 pixel, float depth, float4 center, float3 position
 }
 
 // How much of the light is blocked near origin, which lies just off the surface.
-float Trace(float3 origin, float3 lightPosition, float stepOffset)
+float Trace(float3 origin, float3 lightPosition, float reach, float stepOffset)
 {
 	float3 toLight = lightPosition - origin;
 	float distanceToLight = length(toLight);
-	float rayLength = min(distanceToLight - LIGHT_CLEARANCE, REACH);
+	// Rays stop short of the light, whose own candlestick, logs or lantern would block them.
+	float rayLength = min(distanceToLight - reach * (2.0 / 3.0), reach);
 	if (rayLength <= 0.0)
 		return 0.0;
 
 	// Clip space is linear in position, so the ray is projected once and samples are interpolated.
 	float4 clipStart = mul(FrameBuffer::CameraViewProj, float4(origin, 1.0));
 	float4 clipStep = mul(FrameBuffer::CameraViewProj, float4(toLight * (rayLength / distanceToLight), 0.0));
+	float maxThickness = 1.4 * reach;  // Assumed depth of objects
 	float occlusion = 0.0;
 	[loop] for (uint i = 1; i <= STEPS; i++)
 	{
@@ -108,13 +105,13 @@ float Trace(float3 origin, float3 lightPosition, float stepOffset)
 		t *= 0.5 + 0.5 * t;  // packed toward the surface, where contact detail is
 		float4 clip = clipStart + clipStep * t;
 		float2 uv = float2(clip.x, -clip.y) / clip.w * 0.5 + 0.5;
-		if (clip.w <= 0.0 || any(uv != saturate(uv)))
+		if (occlusion >= 1.0 || clip.w <= 0.0 || any(uv != saturate(uv)))
 			break;
 		float gap = clip.w - SharedData::GetScreenDepth(DepthTexture.Load(int3(uv * RenderSize(), 0)));
 		// Behind the visible surface, but not so deep that the ray passes behind a separate object in front of it.
 		// Both ends are gradual, as is the end of the ray, so shadows have soft edges without extra rays.
 		float minGap = max(0.5, 0.002 * clip.w);
-		occlusion = max(occlusion, saturate(gap / minGap - 1.0) * saturate(2.0 - 2.0 * gap / MAX_THICKNESS) * saturate(2.0 - 2.0 * t));
+		occlusion = max(occlusion, saturate(gap / minGap - 1.0) * saturate(2.0 - 2.0 * gap / maxThickness) * saturate(2.0 - 2.0 * t));
 	}
 	return occlusion;
 }
@@ -130,7 +127,10 @@ float Trace(float3 origin, float3 lightPosition, float stepOffset)
 	{
 		float4 center;
 		float3 position = ReconstructPosition(pixel, depth, center);
-		// The strongest light and the runner-up. Tracing one light per texel keeps the cost the same for any number.
+		float3 normal = ReconstructNormal(pixel, depth, center, position);
+		// The strongest light the surface faces and the runner-up. Tracing one light per texel keeps the cost the same
+		// for any number.
+		bool inRange = false;
 		float best = 0.0;
 		float bestFalloff = 0.0;
 		float second = 0.0;
@@ -140,7 +140,10 @@ float Trace(float3 origin, float3 lightPosition, float stepOffset)
 		{
 			float3 toLight = (Lights[i].Position - position) * Lights[i].InvRange;
 			float falloff = saturate(1.0 - dot(toLight, toLight));
-			float weight = Lights[i].Intensity * falloff * falloff;
+			inRange = inRange || falloff > 0.0;
+			// The margin leaves no lit gaps on the facets of a curved surface.
+			bool facing = dot(normal, toLight) > -0.1 * length(toLight);
+			float weight = facing ? Lights[i].Intensity * Lights[i].Strength * falloff * falloff : 0.0;
 			total += weight;
 			second = max(second, min(weight, best));
 			if (weight > best) {
@@ -152,29 +155,28 @@ float Trace(float3 origin, float3 lightPosition, float stepOffset)
 		[branch] if (best > 0.0)
 		{
 			ContactLight light = Lights[bestIndex];
-			float3 normal = ReconstructNormal(pixel, depth, center, position);
-			// Facing away from the light (with a margin, so facets of a curved surface have no lit gaps): no estimate, so the upsample skips the texel. Counted as unoccluded it would leave
-			// a lit rim on the shadowed floor around an object.
 			float3 toLight = normalize(light.Position - position);
-			if (dot(normal, toLight) <= -0.1) {
-				result.x = -1.0;
-			} else {
-				// Fades out where two lights are about equal, so there is no seam where the traced light changes.
-				float share = best / total * saturate(4.0 * (best - second) / best);
-				float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START)) * saturate(4.0 * bestFalloff);
-				// 16 combinations of step offset and target on the light, one per texel of a 4x4 block, which BLUR cancels
-				// out. Fixed to the screen, so nothing flickers.
-				uint2 b = id & 3u;
-				uint pattern = 4u * (((b.x ^ b.y) & 1u) * 2u + (b.y & 1u)) + ((b.x ^ b.y) >> 1) * 2u + (b.y >> 1);
-				float stepOffset = (((pattern * 7u + 3u) & 15u) + 0.5) / 16.0;
-				float3 tangent = normalize(cross(toLight, abs(toLight.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
-				float2 disk;
-				sincos(pattern * 2.399963, disk.y, disk.x);  // golden angle
-				disk *= sqrt((pattern + 0.5) / 16.0) * LIGHT_SIZE;
-				float3 target = light.Position + tangent * disk.x + cross(toLight, tangent) * disk.y;
-				float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
-				result.x = Trace(origin, target, stepOffset) * share * fade * light.Strength * Strength;
-			}
+			// Fades out where two lights are about equal, so there is no seam where the traced light changes.
+			float share = best / total * saturate(4.0 * (best - second) / best);
+			float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START)) * saturate(4.0 * bestFalloff);
+			// 16 combinations of step offset and target on the light, one per texel of a 4x4 block, which BLUR cancels
+			// out. Fixed to the screen, so nothing flickers.
+			uint2 b = id & 3u;
+			uint pattern = 4u * (((b.x ^ b.y) & 1u) * 2u + (b.y & 1u)) + ((b.x ^ b.y) >> 1) * 2u + (b.y >> 1);
+			float stepOffset = (((pattern * 7u + 3u) & 15u) + 0.5) / 16.0;
+			float3 tangent = normalize(cross(toLight, abs(toLight.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+			float2 disk;
+			sincos(pattern * 2.399963, disk.y, disk.x);                // golden angle
+			disk *= sqrt((pattern + 0.5) / 16.0) * light.Reach / 6.0;  // bigger fires cast softer shadows
+			float3 target = light.Position + tangent * disk.x + cross(toLight, tangent) * disk.y;
+			float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
+			result.x = Trace(origin, target, light.Reach, stepOffset) * share * fade * light.Strength * Strength;
+		}
+		else if (inRange)
+		{
+			// Facing away from every light: no estimate, so the upsample skips the texel. Counted as unoccluded it would
+			// leave a lit rim on the shadowed floor around an object.
+			result.x = -1.0;
 		}
 	}
 	Output[id] = result;

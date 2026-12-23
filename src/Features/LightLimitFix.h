@@ -78,7 +78,7 @@ public:
 		LocalShadow = (1 << 4),   /**< Has a cached local shadow slice (localShadowIndex). */
 		Lightning = (1 << 5),     /**< Current-frame source; excluded from fog's light history. */
 		NoWater = (1 << 6),       /**< BSLight::affectWater is off, so water skips it. */
-		ContactShadow = (1 << 7), /**< Small light that casts local contact shadows (Screen Space Shadows). */
+		ContactShadow = (1 << 7), /**< Casts local contact shadows (Screen Space Shadows). */
 
 		Initialised = (1 << 8),
 		Disabled = (1 << 9),
@@ -303,8 +303,6 @@ public:
 	eastl::unique_ptr<Buffer> lightGrid = nullptr;
 
 	std::uint32_t lightCount = 0;
-	/** @brief Lights reaching this far or further cast no local contact shadows: candles and torches have a radius of 256. */
-	static constexpr float CONTACT_SHADOW_MAX_RADIUS = 512.0f;
 	struct ContactLight
 	{
 		float3 position;  ///< Relative to eyePositionCached

@@ -739,7 +739,7 @@ void LightLimitFix::UpdateLights()
 
 					if ((light.color.x + light.color.y + light.color.z) * light.fade > 1e-4 && light.radius > 1e-4) {
 						// A light the player carries would shadow everything it lights with the player's body.
-						if (light.radius < CONTACT_SHADOW_MAX_RADIUS && light.lightFlags.none(LightFlags::Disabled) && !isPlayerAttached(niLight)) {
+						if (light.lightFlags.none(LightFlags::Disabled) && !isPlayerAttached(niLight)) {
 							light.lightFlags.set(LightFlags::ContactShadow);
 							contactLights.push_back({ light.positionWS.data, light.radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade });
 						}

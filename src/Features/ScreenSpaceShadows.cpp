@@ -105,8 +105,7 @@ bool ScreenSpaceShadows::LocalContactShaderReady()
 
 void ScreenSpaceShadows::GatherContactLights(LocalContactCB& a_data)
 {
-	static constexpr float kFullStrengthRadius = 320.0f;  // Larger lights fade to none at CONTACT_SHADOW_MAX_RADIUS.
-	static constexpr float kRange = 0.5f;                 // Fraction of a light's radius its contact shadows reach.
+	static constexpr float kRange = 0.5f;  // Fraction of a light's radius its contact shadows reach.
 
 	const auto& llf = globals::features::lightLimitFix;
 	const auto* camera = RE::Main::WorldRootCamera();
@@ -141,8 +140,10 @@ void ScreenSpaceShadows::GatherContactLights(LocalContactCB& a_data)
 		entry.Position = light->position;
 		entry.InvRange = 1.0f / (kRange * light->radius);
 		entry.Intensity = light->intensity;
-		entry.Strength = std::clamp((LightLimitFix::CONTACT_SHADOW_MAX_RADIUS - light->radius) / (LightLimitFix::CONTACT_SHADOW_MAX_RADIUS - kFullStrengthRadius), 0.0f, 1.0f) *
-		                 std::clamp(4.0f * (1.0f - distance / cutoff), 0.0f, 1.0f);
+		entry.Strength = std::clamp(4.0f * (1.0f - distance / cutoff), 0.0f, 1.0f);
+		// 24 units (a third of a metre) for a candle, 48 for a forge. Longer rays cast furniture across the room, and
+		// those shadows vanish as soon as the object leaves the screen.
+		entry.Reach = std::clamp(light->radius * (24.0f / 256.0f), 24.0f, 64.0f);
 	}
 }
 
