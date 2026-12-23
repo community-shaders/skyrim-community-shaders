@@ -178,7 +178,8 @@ private:
 
 	static constexpr int32_t BlurThreadGroupSizeX = 256;
 	static constexpr int32_t BlurThreadGroupSizeY = 256;
-	static constexpr int32_t BlurWindow = 12;
+	/// Mirrors WINDOW in the ISVolumetricLightingBlur shaders.
+	static constexpr int32_t BlurWindow = 14;
 
 	// Registers declared by FrameBuffer.hlsli and PhysicalSky/ShadowVolume.hlsli / Common.hlsli
 	static constexpr uint32_t PerFrameSlot = 12;
