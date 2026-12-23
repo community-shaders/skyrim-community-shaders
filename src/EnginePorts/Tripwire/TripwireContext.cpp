@@ -106,7 +106,7 @@ namespace RenderGraph::Engine::Tripwire
 	void* const twCaller = const_cast<void*>(                                                                         \
 		Detail::ThroughPatches(_ReturnAddress()));                                                                    \
 	[[maybe_unused]] const Detail::CallSite twSite{ &core, static_cast<std::uint16_t>(Slot::Name), #Name, twCaller }; \
-	const NativeServices* const twNative = NativeOf(core)
+	[[maybe_unused]] const NativeServices* const twNative = NativeOf(core)
 #define TW_CONTEXT_FORWARD(Name, ...)                                                       \
 	if (auto* const twWrapped = static_cast<ID3D11DeviceContext*>(core.Wrapped())) {       \
 		if (core.watchAll)                                                                  \
