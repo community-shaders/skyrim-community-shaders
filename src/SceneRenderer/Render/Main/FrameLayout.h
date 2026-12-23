@@ -53,17 +53,19 @@ namespace SceneRenderer::Draws
 		bool operator==(const SetClassRanges&) const = default;
 	};
 	/**
-	 * @brief A deferred range's plain draw bucket: one set index's draws, with its plain pipeline and stencil reference. The draws
+	 * @brief A deferred range's plain draw bucket: one set index's draws, with its plain pipeline, the one it has in the frames that draw
+	 * the range's alternate programs (the same pipeline for a key with one program) and its stencil reference. The draws
 	 * are at [first, first + capacity) of the main sequences, and the count at countWord of classCounts.
 	 */
 	struct DeferredCall
 	{
 		std::uint32_t set = 0, first = 0, capacity = 0, countWord = 0;
 		std::uint8_t stencilRef = 0;
-		rhi::PipelineHandle pipeline{};
+		rhi::PipelineHandle pipeline{}, alternate{};
 		bool operator==(const DeferredCall& o) const
 		{
-			return set == o.set && first == o.first && capacity == o.capacity && countWord == o.countWord && stencilRef == o.stencilRef && pipeline == o.pipeline;
+			return set == o.set && first == o.first && capacity == o.capacity && countWord == o.countWord && stencilRef == o.stencilRef && pipeline == o.pipeline &&
+			       alternate == o.alternate;
 		}
 	};
 

@@ -1,7 +1,8 @@
 // The deferred ranges' draws: what the colour segment culled into a deferred range, drawn bucket by bucket in a later epoch that
 // shares main.colour's shape. Each bucket is one plain indexed indirect draw with its own stencil reference.
-// A range with several target sets has one pass per set. The epoch's commit stores which set this frame draws, for its run, and
-// every other set's pass skips at execution. The passes' lists are kept per skip answer, so nothing records per frame.
+// A range with several target sets has one pass per set, and one per set for its alternate programs if it has any. The epoch's commit
+// stores which of them this frame draws, for its run, and every other pass skips at execution. The passes' lists are kept per skip
+// answer, so nothing records per frame.
 
 // Main/Resources.h first, because volk must precede every Vulkan header.
 #include "SceneRenderer/Render/Main/Resources.h"
@@ -42,11 +43,28 @@ namespace SceneRenderer::Draws
 	{
 		constexpr std::uint32_t kTargets = Api::kDeferredRangeTargets;
 
-		/** @brief The target set each range draws in one run of a deferred epoch. Stored by the epoch's commit. */
+		/**
+		 * @brief The target set each range draws in one run of a deferred epoch, and whether with its alternate programs. Stored by the
+		 * epoch's commit.
+		 */
 		struct DeferredChoice
 		{
 			std::array<std::uint8_t, kDeferredRanges> variant{};
+			std::array<bool, kDeferredRanges> alternate{};
 		};
+
+		/** @brief Render thread, inside the range's trigger. The target set a range draws this frame. */
+		std::uint32_t VariantNow(const Extensions::DeferredRangeEntry& a_entry)
+		{
+			const auto& range = a_entry.contribution;
+			return range.variant ? std::min(range.variant(), range.variants - 1) : 0u;
+		}
+
+		/** @brief Render thread, inside the range's trigger. Whether a range draws its alternate programs this frame. */
+		bool AlternateNow(const Extensions::DeferredRangeEntry& a_entry)
+		{
+			return a_entry.contribution.alternate && a_entry.contribution.alternate();
+		}
 
 		/** @brief Each deferred epoch run's choice, by run. The passes recorded at execution read it on the host's thread. */
 		const ::RenderGraph::RunSlots<DeferredChoice>& DeferredChoices()
@@ -70,7 +88,8 @@ namespace SceneRenderer::Draws
 			std::shared_ptr<const PassFrame> frame;
 			std::array<std::uint32_t, kFramePushWords> framePushWords{};
 			std::uint32_t range = 0, variant = 0, targetCount = 0;
-			bool chosen = false;  // the range has several target sets, so a run draws only the set its commit chose
+			bool alternate = false;  // draws the buckets' alternate pipelines
+			bool chosen = false;     // the range has several passes, so a run draws only the one its commit chose
 			const char* name = nullptr;
 		};
 
@@ -79,9 +98,9 @@ namespace SceneRenderer::Draws
 		{
 		public:
 			DeferredRangePass(std::shared_ptr<Resources> a_resources, RenderGraphRuntime::Segment a_segment, RenderGraphRuntime::Segment a_shape, std::uint32_t a_range,
-				std::uint32_t a_variant, bool a_chosen, std::vector<FrameAnchors::Texture> a_targets) :
+				std::uint32_t a_variant, bool a_alternate, bool a_chosen, std::vector<FrameAnchors::Texture> a_targets) :
 				resources(std::move(a_resources)),
-				segment(a_segment), shape(a_shape), range(a_range), variant(a_variant), chosen(a_chosen), targets(std::move(a_targets))
+				segment(a_segment), shape(a_shape), range(a_range), variant(a_variant), alternate(a_alternate), chosen(a_chosen), targets(std::move(a_targets))
 			{}
 
 			DeferredBindings Declare(org::PassBuilder& a_builder)
@@ -108,6 +127,7 @@ namespace SceneRenderer::Draws
 				a_out.push_back(static_cast<std::uint64_t>(segment));
 				a_out.push_back(range);
 				a_out.push_back(variant);
+				a_out.push_back(alternate);
 			}
 
 			DeferredPrepared Prepare(const DeferredBindings&, const org::PassPrepareContext& a_preparation) const
@@ -120,6 +140,7 @@ namespace SceneRenderer::Draws
 				prepared.framePushWords = MainFramePushWords(resources->frameConstantsAddress, resources->frameConstantsRef, resources->frameBlocks.get());
 				prepared.range = range;
 				prepared.variant = variant;
+				prepared.alternate = alternate;
 				prepared.chosen = chosen;
 				prepared.targetCount = static_cast<std::uint32_t>(targets.size());
 				prepared.name = Extensions::DeferredRanges()[range].colourRange.c_str();
@@ -132,7 +153,7 @@ namespace SceneRenderer::Draws
 			// A late recording worker may record it: Record reads only its run, bindings and frame data.
 			static constexpr bool kRecordOnWorker = true;
 
-			/** @brief Asked only when the pass records at execution, which a range with several target sets does. */
+			/** @brief Asked only when the pass records at execution, which a range with several passes does. */
 			static bool SkipsAtExecution(const DeferredBindings&, const DeferredPrepared& a_prepared, const org::PassRecordContext& a_recording)
 			{
 				if (!a_prepared.frame)
@@ -145,7 +166,7 @@ namespace SceneRenderer::Draws
 						logger::error("[DCLF] deferred range {}: a run has no target set chosen by its commit; it draws nothing <- DEFERRED TARGETS", a_prepared.name);
 					return true;
 				}
-				return choice->variant[a_prepared.range] != a_prepared.variant;
+				return choice->variant[a_prepared.range] != a_prepared.variant || choice->alternate[a_prepared.range] != a_prepared.alternate;
 			}
 
 			static void Record(const DeferredBindings& a_bindings, const DeferredPrepared& a_prepared, org::PassRecordContext& a_recording)
@@ -181,7 +202,7 @@ namespace SceneRenderer::Draws
 						reference = call.stencilRef;
 						commands.SetStencilRef(reference);
 					}
-					RecordBucketDraw(commands, frame.indirect.zDrawSignature, sequences, sequencesRef, call.first, call.pipeline, counts, call.countWord, call.capacity);
+					RecordBucketDraw(commands, frame.indirect.zDrawSignature, sequences, sequencesRef, call.first, a_prepared.alternate ? call.alternate : call.pipeline, counts, call.countWord, call.capacity);
 				}
 				commands.EndPass();
 				// A list's reference starts at 0, and later passes on this list expect that.
@@ -194,6 +215,7 @@ namespace SceneRenderer::Draws
 			RenderGraphRuntime::Segment shape;
 			std::uint32_t range = 0;
 			std::uint32_t variant = 0;
+			bool alternate = false;
 			bool chosen = false;
 			std::vector<FrameAnchors::Texture> targets;
 		};
@@ -218,8 +240,9 @@ namespace SceneRenderer::Draws
 		}
 
 		/**
-		 * @brief Range a_range's passes, one per target set. None while nobody registered it or the main resources lack what it draws
-		 * with. Several sets need the epoch to record at execution, since a frame's set is chosen at its commit.
+		 * @brief Range a_range's passes, one per target set, and as many again for its alternate programs. None while nobody registered it
+		 * or the main resources lack what it draws with. Several passes need the epoch to record at execution, since a frame's pass is
+		 * chosen at its commit.
 		 */
 		void EmitDeferredRange(const Api::PassContext& a_context, Api::PassOut& a_out, std::uint32_t a_range)
 		{
@@ -236,9 +259,10 @@ namespace SceneRenderer::Draws
 				return;
 			}
 			const std::uint32_t variants = entry.contribution.variants;
-			const bool chosen = variants > 1;
+			const std::uint32_t programs = entry.contribution.alternate ? 2 : 1;
+			const bool chosen = variants * programs > 1;
 			if (chosen && !RenderGraphRuntime::Get().RecordsAtExecution(a_context.epoch)) {
-				logger::error("[DCLF] deferred range {} chooses its targets by frame, but epoch {} does not record at execution; it is not drawn", entry.name, a_context.epochId);
+				logger::error("[DCLF] deferred range {} chooses its targets or programs by frame, but epoch {} does not record at execution; it is not drawn", entry.name, a_context.epochId);
 				return;
 			}
 			std::vector<std::vector<FrameAnchors::Texture>> sets;
@@ -248,9 +272,11 @@ namespace SceneRenderer::Draws
 				logger::error("[DCLF] deferred range {}'s target sets are empty or differ in their counts; it is not drawn", entry.name);
 				return;
 			}
-			for (std::uint32_t v = 0; v < variants; ++v)
-				a_out.Add(chosen ? fmt::format("cs.dclf.deferred-range{}.set{}", a_range, v) : fmt::format("cs.dclf.deferred-range{}", a_range), Api::PassKind::Render,
-					std::make_shared<DeferredRangePass>(resources, a_context.segment, shape, a_range, v, chosen, std::move(sets[v])), Api::PassQueue::Default, chosen);
+			for (std::uint32_t p = 0; p < programs; ++p)
+				for (std::uint32_t v = 0; v < variants; ++v)
+					a_out.Add(chosen ? fmt::format("cs.dclf.deferred-range{}.set{}{}", a_range, v, p ? ".alternate" : "") : fmt::format("cs.dclf.deferred-range{}", a_range),
+						Api::PassKind::Render, std::make_shared<DeferredRangePass>(resources, a_context.segment, shape, a_range, v, p != 0, chosen, sets[v]), Api::PassQueue::Default,
+						chosen);
 		}
 
 		void EmitDeferredRange0(const Api::PassContext& a_context, Api::PassOut& a_out) { EmitDeferredRange(a_context, a_out, 0); }
@@ -280,6 +306,7 @@ namespace SceneRenderer::Draws
 		std::shared_ptr<const org::BufferVersion> sequences, classCounts, indices;
 		std::array<std::uint32_t, kFramePushWords> framePushWords{};
 		std::uint32_t range = 0;
+		bool alternate = false;  // draws the buckets' alternate pipelines
 		const char* name = nullptr;
 	};
 
@@ -349,9 +376,10 @@ namespace SceneRenderer::Draws
 		}
 		range->framePushWords = MainFramePushWords(resources.frameConstantsAddress, resources.frameConstantsRef, resources.frameBlocks.get());
 		range->range = a_range;
+		range->alternate = AlternateNow(entry);
 		range->name = entry.colourRange.c_str();
 		range->frame = std::move(commit.shape);
-		a_variant = entry.contribution.variant ? std::min(entry.contribution.variant(), entry.contribution.variants - 1) : 0u;
+		a_variant = VariantNow(entry);
 		a_owners = std::move(commit.owners);
 		++stats.taken;
 		return range;
@@ -409,7 +437,7 @@ namespace SceneRenderer::Draws
 				reference = call.stencilRef;
 				a_list.SetStencilRef(reference);
 			}
-			RecordBucketDraw(a_list, frame.indirect.zDrawSignature, sequences, sequencesRef, call.first, call.pipeline, counts, call.countWord, call.capacity);
+			RecordBucketDraw(a_list, frame.indirect.zDrawSignature, sequences, sequencesRef, call.first, a_range.alternate ? call.alternate : call.pipeline, counts, call.countWord, call.capacity);
 		}
 		a_list.EndPass();
 		// A list's reference starts at 0, and later passes on this list expect that.
@@ -462,12 +490,14 @@ namespace SceneRenderer::Draws
 		// The CPU-driven graph has no deferred range pass: the water family's anchor pass draws the range (TakeCpuRange).
 		if (AttachedGraphConditions().cpuPipeline)
 			return false;
-		// This frame's target set per range, read now inside the trigger. The commit stores it for the execution's run.
+		// This frame's target set and programs per range, read now inside the trigger. The commit stores it for the execution's run.
 		DeferredChoice choice;
 		for (std::uint32_t r = 0; r < kDeferredRanges; ++r) {
 			const auto& entry = Extensions::DeferredRanges()[r];
-			if (entry.taken && entry.contribution.variant)
-				choice.variant[r] = static_cast<std::uint8_t>(std::min(entry.contribution.variant(), entry.contribution.variants - 1));
+			if (!entry.taken)
+				continue;
+			choice.variant[r] = static_cast<std::uint8_t>(VariantNow(entry));
+			choice.alternate[r] = AlternateNow(entry);
 		}
 		const auto store = [](void* a_choice) {
 			if (auto* host = RenderGraphRuntime::Get().Host())
@@ -484,8 +514,8 @@ namespace SceneRenderer::Draws
 		const auto& entry = Extensions::DeferredRanges()[a_range];
 		if (!entry.taken)
 			return nullptr;
-		a_variant = entry.contribution.variant ? std::min(entry.contribution.variant(), entry.contribution.variants - 1) : 0u;
-		return Direct::TakeWaterRun(a_range, a_variant);
+		a_variant = VariantNow(entry);
+		return Direct::TakeWaterRun(a_range, a_variant, AlternateNow(entry));
 	}
 
 	std::uint64_t TakeDeferredRunsWithoutChoice()

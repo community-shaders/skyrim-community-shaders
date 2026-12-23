@@ -2107,7 +2107,7 @@ namespace SceneRenderer::Direct
 		return HandOffRun(*run);
 	}
 
-	void* TakeWaterRun(std::uint32_t a_range, std::uint32_t a_variant)
+	void* TakeWaterRun(std::uint32_t a_range, std::uint32_t a_variant, bool a_alternate)
 	{
 		auto* slot = S().current;
 		if (!slot || !slot->ownsEpochs || a_range >= slot->waterRuns.size())
@@ -2116,6 +2116,7 @@ namespace SceneRenderer::Direct
 		if (!run || !run->valid)
 			return nullptr;
 		run->waterVariant = a_variant;
+		run->bindings.alternatePrograms = a_alternate;
 		return run;
 	}
 

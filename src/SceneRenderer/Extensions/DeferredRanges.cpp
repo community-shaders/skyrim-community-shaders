@@ -26,6 +26,8 @@ namespace SceneRenderer::Extensions
 			if (!registered.target || registered.variants == 0 || registered.variants > Api::kDeferredRangeVariants)
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("deferred range {} has no targets, or {} target sets (1 to {})", registered.name,
 					registered.variants, Api::kDeferredRangeVariants));
+			if ((registered.alternateKey == nullptr) != (registered.alternate == nullptr))
+				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("deferred range {} has only one of its alternate programs' key and choice", registered.name));
 			auto& entry = rangeTable[r];
 			entry.taken = true;
 			entry.name = registered.name;

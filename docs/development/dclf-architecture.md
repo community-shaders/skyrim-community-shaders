@@ -2546,7 +2546,11 @@ its mask, range 1 its surface.
     epoch's commit (`SharedEpochSubmit::commit`) stores the frame's choice for its run; the other sets' passes skip. A run whose
     choice is not found draws nothing (`<- DEFERRED TARGETS`). The pipelines are built for set 0, and a set with other formats
     keeps the range's keys native.
-    The pipelines are `Built::pulledDeferred` (`IndirectState::deferred`); the build point in `DrawPipelines::Impl::Build` refuses
+-   **Programs by frame.** A registration may name an `alternateKey`, the key of a second program for the same draws, and an
+    `alternate` read at the submission (water's surface: the underwater technique while the camera is under water). Both pipelines
+    are built before the key counts as built, so a switch waits for nothing. Each program has its own pass per target set, and the
+    frame's choice names both.
+    The pipelines are `Built::pulledDeferred` and `pulledDeferredAlternate` (`IndirectState::deferred`, `deferredAlternate`); the build point in `DrawPipelines::Impl::Build` refuses
     such keys until a family provides it, so they stay native.
 -   **The epochs.** `water.mask` (`Segment::WaterMask`, trigger `water.mask-batch`) and `water.surface` (`Segment::WaterSurface`,
     trigger `water.surface-batch`), both sharing `main.colour`'s shape and both claims epochs. The triggers are the driver's water points

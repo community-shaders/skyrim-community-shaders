@@ -49,6 +49,8 @@ namespace SceneRenderer
 		std::vector<rhi::PipelineHandle> plainDepth;
 		// Per deferred range and by set index, a deferred family key's plain pipeline there. Null for every other key.
 		std::array<std::vector<rhi::PipelineHandle>, Api::kDeferredRanges> deferred;
+		// The same keys' pipelines in the frames that draw the range's alternate programs: the pipeline above for a key with one program.
+		std::array<std::vector<rhi::PipelineHandle>, Api::kDeferredRanges> deferredAlternate;
 		// The same keys' stencil references there (DeferredDrawsOf), for the CPU pipeline's water sites.
 		std::array<std::vector<std::uint8_t>, Api::kDeferredRanges> deferredStencil;
 		rhi::PipelineLayoutHandle zLayout{};

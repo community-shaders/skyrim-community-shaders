@@ -98,7 +98,7 @@ namespace SceneRenderer::Direct
 		DecalDepth,  // the opaque decals' depth pass (plainDepth)
 		Shadow,      // a shadow view or occlusion map (ShadowIndirectState::pipelines)
 		Refraction,  // the refraction normals (IndirectState::refraction)
-		WaterMask,     // deferred range 0's pipelines (IndirectState::deferred), each with its stencil reference
+		WaterMask,     // deferred range 0's pipelines (IndirectState::deferred or deferredAlternate), each with its stencil reference
 		WaterSurface,  // deferred range 1's
 		FocusMark,     // the focus marks (IndirectState::zMarkPipelines by zGroups), with the view's stencil reference
 	};
@@ -136,6 +136,8 @@ namespace SceneRenderer::Direct
 		std::uint32_t animatedRowsCount = 0;
 		// Terrain Blending's depth offset on every draw, for a terrain group 1 twin's recording.
 		bool offsetDepth = false;
+		// The frame draws the deferred ranges' alternate programs (DeferredRangeContribution::alternate), for a water site's recording.
+		bool alternatePrograms = false;
 		// For each forward draw's sort key, as BuildDrawsCS's StageForwardKey makes it. Indexed by object.
 		std::span<const ForwardSortRow> sortRows;
 		std::array<float, 16> viewProj{};

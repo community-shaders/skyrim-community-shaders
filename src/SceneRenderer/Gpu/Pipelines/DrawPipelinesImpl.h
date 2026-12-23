@@ -810,6 +810,8 @@ namespace SceneRenderer
 			rhi::PipelinePtr pulledDecalDepth;
 			// A deferred family key's plain pipeline per deferred range, null where it does not draw. Its family's build makes them.
 			std::array<rhi::PipelinePtr, Api::kDeferredRanges> pulledDeferred;
+			// The pipeline of its alternate program in each range (DeferredRangeContribution::alternateKey), null where it has none of its own.
+			std::array<rhi::PipelinePtr, Api::kDeferredRanges> pulledDeferredAlternate;
 			// Its stencil reference in each range (DeferredDrawsOf).
 			std::array<std::uint8_t, Api::kDeferredRanges> deferredStencil{};
 			// A DeferredRanges key's: only pulledDeferred is drawn, so it has no state class and no set pipelines.
@@ -1548,13 +1550,15 @@ namespace SceneRenderer
 		{
 			bool drawn = false;
 			std::shared_ptr<const ShaderPrograms::Program> program;
+			std::shared_ptr<const ShaderPrograms::Program> alternate;  // null when every frame draws the program above
 			DeferredEngineState state;
 			DeferredTargets targets;
 			bool twoSided = true;
 		};
 		/**
-		 * @brief A DeferredRanges key's pipelines: a plain pipeline per range it draws in, in the Z-prepass layout, from the pulled stages,
-		 * with the engine's blend, depth and stencil state. Throws when a range's pipeline cannot be built, so the key stays native.
+		 * @brief A DeferredRanges key's pipelines: a plain pipeline per range it draws in, and one for the range's alternate program, in the
+		 * Z-prepass layout, from the pulled stages, with the engine's blend, depth and stencil state. Throws when a range's pipeline cannot
+		 * be built, so the key stays native.
 		 */
 		static org::services::PipelinePayload BuildDeferred(const ProgramFamilySlot& a_slot, std::string_view a_keyName, rhi::Device a_device,
 			rhi::PipelineLayoutHandle a_zLayout, PipelineKey a_key, const ShaderPrograms::Program& a_program,
