@@ -58,6 +58,7 @@ How it reuses the reports:
 | `screen/` | Native only. Which screen buffer has the wrong size and which pass made it (`Diagnostics/Screen/`), with the findings first in `summary.txt`; the folder's `README.txt` describes each file. `passes.csv`: every pass of the frame, the areas, viewports, scissors and group counts it was given, and the size each fits. `buffers.csv`: every screen-sized texture, its last writer and its pictures. `before/`: what an earlier frame left, at its first read. `used/`: every buffer after its last write, and the composite's inputs. `surface/`: the lit colour, the normals and the ambient occlusion right before the composite, every texel. All of one frame, the anchor (`frame/b/`). `size-history.csv`: the session's changes of size and upscaler. |
 | `portals.txt` | In a cell with a portal graph with rooms (interiors). One `CS_DCLF_PORTAL_DUMP` dump, whatever the switch is set to, taken at the window's first walk: `[walk]` holds the walk's lines (start rooms, each portal crossed and why, the occluders, every program against the engine's visibility map, the reached programs' streams, records and plane sets, the shared-node programs, the scene lists by room). `[roots]` holds the next full judge's lines: the summary, an `every root:` line per root, then the sample with chains and the engine's cull path. Each part keeps its first 20,000 (walk) or 40,000 (roots) lines and says how many it left out. `[room placements]` lists the player's cell's room placements from a ring of the last 2,048 placements in interiors with rooms, kept while SceneWriterFramework grants `cell-placement-calls` (the same fields as `CS_DCLF_PORTAL_DUMP=2`'s `room placement` lines, without the callers); it says when the ring is off or has wrapped. With no dump and no placements for the cell (an exterior), the file is left out and the manifest says why. The lines do not go to the log. |
 | `portals/` | The portal history (`Features/Portals/Diagnostics/PortalHistory.h`), a row per frame of the window, whatever `CS_DCLF_PORTAL_DUMP` is set to; the folder's `README.txt` describes each file. `walks.csv`: every main walk (its camera, widening for late look and pad, the rooms it reached, its context's generation). `views.csv`: every render frame's drawn camera against the walk its programs came from (the look's angle past the walk, past its widening or not) and the dump's roots in the drawn view by their programs' answer. `roots.txt`: those roots tested against every frame's programs (PortalPrograms.hlsli's test on the CPU) while their bound is in the drawn view: the ones the walk's view planes culled, the ones that flipped between visible and culled, with frames and reasons, and the totals per room. `graph.txt`: the graph at the first walk and at each change (rooms with bound, multibound, cull mode, lights and children outside the bound; portals with their rooms and shared nodes; DCLF's indexes against the graph's lists), the rooms' bound changes in the window, and the session's graph timeline, kept whether or not a capture runs (the graph, its rooms and portals, and each shadow light's first selection with its engine rooms then). `lights.csv`: every shadow light candidate of every selection with its verdict, DCLF's walk, the engine's rooms before and after native places it again, the rooms holding it, slot and mask index, flagged `ENGINE-DIFFERS`, `STALE`, `PLACE-DIFFERS` or `NOT-HOLDING`. `strict-lights.txt`: each portal-strict light (Light Limit Fix's strict flag) when its engine rooms change. `shadow-picks.csv`: the render side's shadow lights per render frame, picked and why, mask, slices and whether DCLF drew their maps. With no walk of a graph with rooms in the window the files say so. |
+| `engine/` | On SE 1.5.97 and AE 1.6.1170 with the simulation lane, in every build. What each game update took and what the game's threads waited for: see [The capture's engine folder](#the-captures-engine-folder). |
 | `modules.txt` | Every loaded DLL with its file version. |
 | `mesh/` | When DCLF draws on the render graph, in every build. Which object drew each pixel of one frame, and whether its mesh's bytes are still the engine's: see [The capture's mesh folder](#the-captures-mesh-folder). |
 | `late-look.txt` | In `start/` and `end/`, when late look is installed (native, Camera Latency Fix loaded). The settings as adopted, whether True Directional Movement is loaded and third-person yaw unlocked; late look's counters (game updates Community Shaders turned the camera in, and those it left to the game; renders corrected, and the ones left uncorrected and why: each lock, no look block, no view, nothing to turn; how far the game's camera stood behind CS's angles); the early poll's counters; the input thread's and tap's; the game's look settings and the gains they give; and the last snapshot's look state, with every lock reason the capture found and the camera state. `end/` adds `[hooks]`: whether each of Camera Latency Fix's hooks still holds its site and where it calls on to, every slot another DLL replaced in the camera states', look handler's, player controls', movement agent's, mouse device's and PlayerCharacter's vtables, and every entry detour or call into another DLL inside the functions they reach. Its counters also go to `capture.log` at the window's end. |
@@ -94,6 +95,9 @@ failed.
   little DCLF time is not DCLF's render thread. A growing `scene_lag_frames` or queues that stay full mean the scene work falls
   behind. In `environment.json`, check `graph.cpuPipeline`, any `observers` and `warning`. Then compare the two growth censuses for
   containers that grew during the window. `telemetry/capture.stalls.csv` names the scopes that were off the CPU.
+- **Uneven or late game updates, or input that feels uneven.** `engine/summary.txt` says where the median, the p95 and the longest update spent their
+  time, which jobs held the main thread's waits and whose code waited. `python tools/capture/capture.py engine <zip> [zip2]` prints it, or sets two captures
+  side by side.
 - **Memory.** `end/memory.json`'s `summary` says where the memory is. A `vramMB` at `vramBudgetMB` with a large `sharedGpuMB` is video
   memory oversubscribed: the driver moved part of it to system memory, and passes that read it get slow. `vram.json`'s
   reconciliations say who holds each heap's memory; `kernel` there is the same process figure the driver's heaps are compared with.
@@ -127,6 +131,43 @@ failed.
   `lastWriter` (the path that last wrote its fade). `totals.refreshNoMirror` counts the fade refreshes dropped because the mirror
   had no record.
 
+
+## The capture's engine folder
+
+One update runs from the end of the frame-job wait's callbacks to the next one's. `summary.txt` answers the usual questions; the rows beside it are for
+your own. All times are in ms, `start_ms` and the like from the window's start.
+
+| File | A row |
+|---|---|
+| `updates.csv` | An update: its interval, CPU time and kind (`lane`, `main-only`, `paused`), `pass_ms` (what the log's "lane pass" times) and `outside_pass_ms`. Then the parts, `player_ms` to `tick_ms` and `unaccounted_ms`, which add up to `interval_ms`. |
+| `spans.csv` | One part of the main thread's time by name, with `self_ms` for what no part inside it covers. |
+| `list-rounds.csv` | A round of a job list: when it began, when its first job started and its last one ended. |
+| `list-waits.csv` | A thread's wait for a list, how long it was blocked, and the job of the round that ended last. |
+| `entries.csv` | A job: its list, round, function (a number of `functions.csv`), thread, start, length and CPU time. |
+| `waits.csv` | A blocking system call of 50 us or more, or a run of short ones from one place (`calls`): thread, part, `owner` (the first module that is not the C++ runtime) and the stack. |
+| `functions.csv`, `threads.csv` | The numbers' names. A function is named when `EngineNames.h` has it, else by module and offset. |
+
+What the columns of `updates.csv` hold:
+
+- `join_wait_<reason>` waits for the last step's tail; `join_work_<reason>` is what the join then runs on the main thread. The join of a lane pass
+  is inside `pass_ms`, and so is `rate_cap`.
+- `frame_job_wait`, `ui_job_wait`, `read_window_wait` (another plugin is about to write bones), `havok_wait` and `park_wait` are waits too.
+- `player`, `engine_calls` (the calls the lane hooks), `capture`, `game_frame`, `game_half`, `engine_frame` and `tick` (Community Shaders' callbacks) are work.
+- There is no column for the copy group: the main thread never waits for it.
+- `unaccounted_ms` is time no part covers, so the engine's or another plugin's code: `after_tick` (Main::Update after the callbacks), `between_updates` (the
+  message loop), `before_pass` (Main::Update up to the lane's first call) and `in_pass`. `unaccounted_cpu_ms` of it ran on a CPU, `unaccounted_wait_ms`
+  is in `waits.csv`, and `unseen_off_cpu_ms` is the rest: the thread did not run, and no wait was seen.
+
+`waits.csv` comes from the import tables of the game, the plugins and the C++ runtime, which point at Community Shaders while the window is open
+(`src/Scheduling/ImportWaits.h`). It does not see:
+
+- a call through a pointer from `GetProcAddress` or a delay-loaded import, and one that another hook took first (the summary lists those imports);
+- waits inside Windows' own modules, such as a driver's, D3D's or a window message's;
+- a lock that spins without a system call. It counts as CPU time;
+- a thread another program pushed off its CPU, or a page fault. Both show only as `unseen_off_cpu_ms`.
+
+The job threads' waits are recorded while they run jobs, and the render and submission threads' always. The recorder is `src/Scheduling/EngineTrace.h`.
+With no capture running each of its call sites costs one relaxed load.
 
 ## The capture's history folder
 
