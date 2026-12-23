@@ -1,0 +1,56 @@
+# A plugin's hooks on the swap chain's Present, set by the lab helper (!CSTestLab.dll; build lab/plugin first): one in the vtable's
+# slot and one that patches the function ("presenthook", Testing/PresentHooks.h). In native they run on the game thread, once at each
+# routed update's end (RenderGraph/Native/PluginPresents.h). The check fails when one ran on another thread or not once an update, or
+# when a render did not make exactly one real present. The log's "plugins' Present hooks" lines have the counts and the time.
+# Compose it with a native mode: native-vulkan+compat-presenthook, native-d3d12+compat-presenthook.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "presenthook"
+arg = "set"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "presenthook"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presenthook"
+arg = "check"
+wait = "elapsed"
+wait_s = 10
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+no_log = ["\\[TEST\\] presenthook: FAIL", "more than 16 hooks"]

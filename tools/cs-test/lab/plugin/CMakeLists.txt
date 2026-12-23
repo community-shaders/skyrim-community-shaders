@@ -11,7 +11,7 @@ find_package(detours CONFIG QUIET)
 find_path(DETOURS_INCLUDE_DIRS "detours/detours.h" REQUIRED)
 find_library(DETOURS_LIBRARY detours REQUIRED)
 
-add_library(CSTestLab SHARED src/CursorWatch.cpp src/Plugin.cpp)
+add_library(CSTestLab SHARED src/CursorWatch.cpp src/Plugin.cpp src/PresentHook.cpp)
 target_include_directories(CSTestLab PRIVATE "${DETOURS_INCLUDE_DIRS}")
 target_link_libraries(CSTestLab PRIVATE "${DETOURS_LIBRARY}" shell32 user32 ole32 dxguid)
 target_compile_definitions(CSTestLab PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

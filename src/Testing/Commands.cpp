@@ -19,6 +19,7 @@
 #	include "Testing/ForeignLocalMap.h"
 #	include "Testing/ForeignScene.h"
 #	include "Testing/Internal.h"
+#	include "Testing/PresentHooks.h"
 
 #	include "CSEditor/EditorWindow.h"
 #	include "Diagnostics/Capture/Capture.h"
@@ -2108,6 +2109,10 @@ namespace Testing
 				});
 				return true;
 			});
+			// "presenthook": set, sleep=<ms>, start or check, the lab helper's hooks on the swap chain's Present, as a plugin sets them
+			// (Testing/PresentHooks.h). The check fails when they did not run once a game update on the main thread, when a render did not
+			// present once, or when a sleeping hook slowed the real presents.
+			RegisterCommand("presenthook", [](const std::string& a_arg, std::string& a_error) { return PresentHooks::Command(a_arg, a_error); });
 			// "foreigndepth": <updates>, a draw from outside CS and the game in each of that many game updates, binding the engine's main
 			// depth and colour as another plugin would (Testing/ForeignDepth.h); "foreigndepth": check, the run fails when it drew but
 			// native's side device read no engine texture.

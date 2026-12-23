@@ -1,0 +1,7 @@
+# compat-presenthook with CS_NATIVE_PRESENT_HOOKS=0: the hooks run in the render thread's present. The check then fails when a hook did
+# not run once at each real present, or ran on the main thread.
+# Compose it with a native mode: native-vulkan+compat-presenthook-off.
+extends = ["compat-presenthook"]
+
+[env]
+CS_NATIVE_PRESENT_HOOKS = "0"
