@@ -182,7 +182,9 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	 * plugin's list marks it when native's present runs the list. At each present a marked texture is copied into a staging
 	 * texture on the side device, and the copy is read without waiting once the GPU finished it, at a later present, and handed
 	 * to a_onContents. A texture nothing writes costs nothing. Writes through the side device's own context, which a plugin can
-	 * only reach past the engine's handles, are not seen. Returns a token for UnwatchSideTexture, 0 off native mode. Any thread.
+	 * only reach past the engine's handles, are not seen. A caller that also reads the texture (ReadSideTexture) starts the watch
+	 * first, or it misses a write between the two. Returns a token for UnwatchSideTexture, 0 for a texture ReadSideTexture does not
+	 * read. Any thread.
 	 */
 	std::uint64_t WatchSideTexture(ID3D11Texture2D* a_texture, SideContentsCallback a_onContents);
 

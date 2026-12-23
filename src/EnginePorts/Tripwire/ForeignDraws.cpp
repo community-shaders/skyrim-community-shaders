@@ -85,6 +85,8 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			std::vector<Piece> owed;
 			bool executed = false;  // a present ran latest
 			Clock::time_point boundary{};
+
+			std::atomic<bool> ended{ false };  // its thread exited and adds no more lists
 		};
 
 		/** @brief The overlay target every list draws on, and the composite's objects. */
@@ -544,8 +546,22 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 				record->context = nullptr;
 			} else {
 				BindOverlay(record->context.get());
-				std::lock_guard guard(GetState().lock);
-				GetState().threads.push_back(record);
+				{
+					std::lock_guard guard(GetState().lock);
+					GetState().threads.push_back(record);
+				}
+				// Marks the record at the thread's exit. TakeLists drops it, and with it the deferred context, once its lists ran.
+				struct AtExit
+				{
+					std::shared_ptr<ThreadRecord> record;
+					~AtExit()
+					{
+						if (record)
+							record->ended.store(true, std::memory_order_release);
+					}
+				};
+				thread_local AtExit t_atExit;
+				t_atExit.record = record;
 			}
 			t_record = record;
 			return record->context ? record.get() : nullptr;
@@ -987,9 +1003,21 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 				a_from.clear();
 			};
 			const auto now = Clock::now();
+			std::vector<std::shared_ptr<ThreadRecord>> ended;  // released after the lock
 			{
 				auto& state = GetState();
 				std::lock_guard guard(state.lock);
+				std::erase_if(state.threads, [&](const std::shared_ptr<ThreadRecord>& a_thread) {
+					if (!a_thread->ended.load(std::memory_order_acquire))
+						return false;
+					{
+						std::lock_guard threadGuard(a_thread->lock);
+						if (!a_thread->owed.empty() || !a_thread->latest.empty())
+							return false;
+					}
+					ended.push_back(a_thread);
+					return true;
+				});
 				for (auto& thread : state.threads) {
 					std::lock_guard threadGuard(thread->lock);
 					take(thread->owed);
@@ -1384,21 +1412,31 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		return side ? EngineMirrors::CreateDepthStencilView(*side, a_resource, a_desc, a_out) : E_FAIL;
 	}
 
+	namespace
+	{
+		/** @brief Whether a_texture is one of the side device's that CS can read. a_desc gets its description. */
+		bool IsReadableSideTexture(ID3D11Texture2D* a_texture, D3D11_TEXTURE2D_DESC& a_desc)
+		{
+			if (!a_texture || !NativeSide() || IsHandle(a_texture))
+				return false;
+			auto* side = Side();
+			if (!side)
+				return false;
+			winrt::com_ptr<ID3D11Device> owner;
+			a_texture->GetDevice(owner.put());
+			if (owner.get() != side->device.get())
+				return false;
+			a_texture->GetDesc(&a_desc);
+			return Readable(a_desc);
+		}
+	}
+
 	bool ReadSideTexture(ID3D11Texture2D* a_texture, SideTextureContents& a_out)
 	{
-		if (!a_texture || !NativeSide() || IsHandle(a_texture))
+		D3D11_TEXTURE2D_DESC desc{};
+		if (!IsReadableSideTexture(a_texture, desc))
 			return false;
 		auto* side = Side();
-		if (!side)
-			return false;
-		winrt::com_ptr<ID3D11Device> owner;
-		a_texture->GetDevice(owner.put());
-		if (owner.get() != side->device.get())
-			return false;
-		D3D11_TEXTURE2D_DESC desc{};
-		a_texture->GetDesc(&desc);
-		if (!Readable(desc))
-			return false;
 		const auto staging = MakeStaging(*side, desc);
 		if (!staging)
 			return false;
@@ -1410,13 +1448,10 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 
 	std::uint64_t WatchSideTexture(ID3D11Texture2D* a_texture, SideContentsCallback a_onContents)
 	{
-		if (!a_texture || !a_onContents || !NativeSide())
-			return 0;
 		SideWatch watch;
-		watch.texture.copy_from(a_texture);
-		a_texture->GetDesc(&watch.desc);
-		if (!Readable(watch.desc))
+		if (!a_onContents || !IsReadableSideTexture(a_texture, watch.desc))
 			return 0;
+		watch.texture.copy_from(a_texture);
 		watch.onContents = std::move(a_onContents);
 		auto& watches = Watches();
 		std::scoped_lock lock(watches.lock);
