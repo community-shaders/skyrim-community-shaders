@@ -441,6 +441,16 @@ namespace RenderGraph::Engine::Native
 			return rows;
 		}
 
+		/**
+		 * @brief Whether a footprint of a_height rows steps from slice to slice as a_staging does. A footprint has no slice pitch: its
+		 * slices follow each other at its own height, which is short of the staging's when a box takes a part of it.
+		 */
+		bool SlicesLineUp(const NativeResource& a_staging, uint32_t a_sub, uint32_t a_height, uint32_t a_depth)
+		{
+			const auto& shape = a_staging.shape;
+			return a_depth <= 1 || shape.Rows(a_height) == shape.Rows(shape.Height(a_sub % shape.mips));
+		}
+
 		/** @brief The bounce buffer's row pitch, with rows aligned to 256 bytes as every backend's footprints require. */
 		uint32_t BouncePitch(const StagingRows& a_rows)
 		{
@@ -531,7 +541,7 @@ namespace RenderGraph::Engine::Native
 				copy.y = a_box ? a_box->top : 0;
 				copy.z = a_box ? a_box->front : 0;
 				copy.footprint = { entry.offset, entry.rowPitch, FootprintExtent(sourceShape, width), FootprintExtent(sourceShape, height), depth };
-				if (!a_x && !a_y && !a_z) {
+				if (!a_x && !a_y && !a_z && SlicesLineUp(a_destination, a_destinationSub, height, depth)) {
 					a_list.CopyTextureToBuffer(copy);
 					return true;
 				}
@@ -581,13 +591,13 @@ namespace RenderGraph::Engine::Native
 					return true;
 				}
 				copy.footprint = { entry.offset, entry.rowPitch, FootprintExtent(sourceShape, width), FootprintExtent(sourceShape, height), depth };
-				if (!a_box || (!a_box->left && !a_box->top && !a_box->front)) {
+				if ((!a_box || (!a_box->left && !a_box->top && !a_box->front)) && SlicesLineUp(a_source, a_sourceSub, height, depth)) {
 					a_list.CopyBufferToTexture(copy);
 					return true;
 				}
 				if (!a_bounce)
 					return false;
-				const auto rows = RowsOf(a_source, a_sourceSub, a_box->left, a_box->top, a_box->front, width, height, depth);
+				const auto rows = RowsOf(a_source, a_sourceSub, a_box ? a_box->left : 0, a_box ? a_box->top : 0, a_box ? a_box->front : 0, width, height, depth);
 				const uint32_t pitch = BouncePitch(rows);
 				const auto bounce = a_bounce->resource->GetHandle();
 				BounceBarrier(a_list, *a_bounce, rhi::ResourceAccessType::Common, rhi::ResourceAccessType::CopyDest);
@@ -671,15 +681,17 @@ namespace RenderGraph::Engine::Native
 			std::vector<std::shared_ptr<const void>> keep{ a_destination, a_source };
 			std::shared_ptr<NativeResource> bounce;
 			if (!buffers && !a_all) {
-				const bool intoStaging = a_source->kind == Kind::Image && a_destination->kind == Kind::Staging && (a_x || a_y || a_z);
-				const bool fromStaging = a_source->kind == Kind::Staging && a_destination->kind == Kind::Image && a_box && (a_box->left || a_box->top || a_box->front);
+				const uint32_t mip = a_sourceSub % a_source->shape.mips;
+				const uint32_t width = a_box ? a_box->right - a_box->left : a_source->shape.Width(mip);
+				const uint32_t height = a_box ? a_box->bottom - a_box->top : a_source->shape.Height(mip);
+				const uint32_t depth = a_box ? a_box->back - a_box->front : a_source->shape.Depth(mip);
+				const bool intoStaging = a_source->kind == Kind::Image && a_destination->kind == Kind::Staging &&
+				                         (a_x || a_y || a_z || !SlicesLineUp(*a_destination, a_destinationSub, height, depth));
+				const bool fromStaging = a_source->kind == Kind::Staging && a_destination->kind == Kind::Image &&
+				                         ((a_box && (a_box->left || a_box->top || a_box->front)) || !SlicesLineUp(*a_source, a_sourceSub, height, depth));
 				if (intoStaging || fromStaging) {
 					const auto& staging = intoStaging ? *a_destination : *a_source;
 					const uint32_t sub = intoStaging ? a_destinationSub : a_sourceSub;
-					const uint32_t mip = a_sourceSub % a_source->shape.mips;
-					const uint32_t width = a_box ? a_box->right - a_box->left : a_source->shape.Width(mip);
-					const uint32_t height = a_box ? a_box->bottom - a_box->top : a_source->shape.Height(mip);
-					const uint32_t depth = a_box ? a_box->back - a_box->front : a_source->shape.Depth(mip);
 					const auto rows = RowsOf(staging, sub, 0, 0, 0, width, height, depth);
 					bounce = g_device->MakeBounce(uint64_t(BouncePitch(rows)) * rows.rows * rows.depth);
 					if (!bounce) {
