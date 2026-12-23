@@ -35,10 +35,13 @@ namespace RenderGraph::Engine::ImageSpace
 	namespace
 	{
 		/** @brief The composites' clients, in their declarations' order. */
-		constexpr std::array<PostPart, 4> kMenuParts{ PostPart::Menu, PostPart::Frozen, PostPart::FaceTint, PostPart::BookPages };
+		constexpr std::array<PostPart, 5> kMenuParts{ PostPart::Menu, PostPart::Frozen, PostPart::FaceTint, PostPart::BookPages, PostPart::LocalMap };
 
 		/** @brief The part of the book page copies, one entry per kBOOK_TEXT target. */
 		constexpr std::uint8_t kBookPart = 3;
+
+		/** @brief The part of the local map's effect. */
+		constexpr std::uint8_t kLocalMapPart = 4;
 
 		/** @brief The composites' key at a revision's values, or none while the engine is not ready for them. */
 		template <class Values>
@@ -197,10 +200,10 @@ namespace RenderGraph::Engine::ImageSpace
 				state.post[static_cast<std::size_t>(part)].batch.clear();
 			std::array<std::vector<FrameAnchors::PassDesc>, kMenuParts.size()> partPasses;
 			for (auto& step : steps) {
-				// The frozen composite and the face tint are entry 0 of their own clients, the book pages entries of theirs. Other steps take
-				// the menu client's next entry.
+				// The frozen composite, the face tint and the local map's effect are entry 0 of their own clients, the book pages entries of
+				// theirs. Other steps take the menu client's next entry.
 				const bool book = step.key.scope == WorldScope::MenuCopy && step.key.effect == Effects::ISCopy && Variant::InOf(step.key.variant) == kLoadedSource;
-				const auto p = static_cast<std::uint8_t>(step.key == FrozenKey() ? 1 : step.key == TintKey() ? 2 : book ? kBookPart : 0);
+				const auto p = static_cast<std::uint8_t>(step.key == FrozenKey() ? 1 : step.key == TintKey() ? 2 : book ? kBookPart : step.key.effect == Effects::ISLocalMap ? kLocalMapPart : 0);
 				auto& owner = state.post[static_cast<std::size_t>(kMenuParts[p])];
 				const auto entry = table->parts[p].count;
 				if (entry >= kGateEntries || (p != 0 && p != kBookPart && entry != 0))

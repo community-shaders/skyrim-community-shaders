@@ -39,9 +39,9 @@ namespace RenderGraph::Engine::ImageSpace
 
 	/**
 	* @brief The composites' build for a key. Part 0 is the menu client's steps. The frozen composite and the face tint are entry 0 of
-	* parts 1 and 2, their own clients. Part 3 holds the book page copies.
+	* parts 1 and 2, their own clients. Part 3 holds the book page copies, and part 4 the local map's effect as its entry 0.
 	*/
-	struct MenuBuild : StepBuild<MenuKey, 4>
+	struct MenuBuild : StepBuild<MenuKey, 5>
 	{
 		std::uint32_t width = 0, height = 0, finalWidth = 0, finalHeight = 0, levels = 0;
 	};

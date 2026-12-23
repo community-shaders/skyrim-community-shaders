@@ -27,7 +27,7 @@ namespace RenderGraph::Frame::Recipes::Table
 
 	// Prepass holds thirteen.
 	inline constexpr std::size_t kMaxNames = 13;
-	inline constexpr std::size_t kMaxSteps = 36;
+	inline constexpr std::size_t kMaxSteps = 38;
 	inline constexpr std::size_t kMaxEpochs = 10;
 	inline constexpr std::size_t kMaxCommitBefore = 20;
 
@@ -346,6 +346,10 @@ namespace RenderGraph::Frame::Recipes::Table
 				// The frozen frame, and the book menu's page copies before the displays that draw the pages' text over them.
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.frozen", "cs.engine.imagespace.book" } },
 				{ .anchor = Anchor::EngineFrameClear, .clients = { "cs.engine.skeleton.frame@menu-start", "cs.engine.skeleton.shadow@menu-start" } },
+				// The local map, the map menu's or another plugin's, before the displays that show it. Before the first of them too, so that
+				// a map drawn in a frame with menu scenes takes none of the displays' places between them.
+				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.local-map", "cs.menu-scenes.local-map-fog" } },
+				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.localmap" } },
 				// The displays. Each step but the last hands the displays past its instances to the next one, so a frame without a menu scene
 				// can draw as many as one with it.
 				{ .anchor = Anchor::Interface, .clients = { "cs.scaleform" }, .whole = true, .untilLater = true, .nextWhenFull = true, .firstInstance = 16, .instanceCount = 16 },
@@ -356,7 +360,6 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.shadow-mask.menu" } },
 				{ .anchor = Anchor::EngineDepthCopy, .clients = { "cs.engine.skeleton.depth-copy@ui" } },
 				{ .anchor = Anchor::EngineCopy, .clients = { "cs.engine.skeleton.main-copy@ui" } },
-				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.local-map", "cs.menu-scenes.local-map-fog" } },
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.menu-colour" }, .nextWhenFull = true, .firstInstance = 0, .instanceCount = 1 },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.menu" } },
 				{ .anchor = Anchor::EngineFrameClear, .clients = { "cs.engine.skeleton.frame@menu-after", "cs.engine.skeleton.shadow@menu-after" } },
