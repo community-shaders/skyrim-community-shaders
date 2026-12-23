@@ -493,6 +493,8 @@ uint4 DCLFGrassPixelValues()
 #		endif
 	uint complex = 0;
 #		if defined(GRASS_LIGHTING)
+	// A True PBR diffuse is never an atlas, whatever its texel holds. The depth pass draws it with the same program as other grass.
+	const uint flags = DeviceLoad(uint, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketFlags), 4);
 	const uint packedTexel = DeviceLoad(uint, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketLayoutTexel), 4);
 	float3 layoutTexel;
 	[branch] if (packedTexel >> 31)
@@ -507,6 +509,7 @@ uint4 DCLFGrassPixelValues()
 	const float3 complexTest = layoutTexel * 2.0 - 1.0;
 	// Reject diffuse texels that resemble unit normals but point below the surface.
 	complex = (complexTest.z > 0.0 && abs(length(complexTest) - 1.0) < SharedData::grassLightingSettings.ComplexGrassThreshold) ? 1u : 0u;
+	complex = (flags & kDCLFGrassBucketTruePbr) ? 0u : complex;
 #		endif
 	return uint4(textures.x, samplerIndex, textures.w, complex);
 }
@@ -1326,13 +1329,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float skylightingShadowVisibility = 1.0;
 #			endif
 
-	// Exclude TruePBR textures from the atlas test to avoid false positives.
-	const bool pbr = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::GrassPBR) != 0;
 #			if defined(DCLF_PULLED)
 	// The vertex stage made the test, from the texel the bucket's row packs where a streamed texture has only coarser mips
-	// (DCLFGrassPixelValues).
-	bool complex = !pbr && input.BucketPixel.w != 0;
+	// (DCLFGrassPixelValues). It leaves True PBR grass out.
+	bool complex = input.BucketPixel.w != 0;
 #			else
+	// Exclude TruePBR textures from the atlas test to avoid false positives.
+	const bool pbr = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::GrassPBR) != 0;
 #				ifdef GRASS_OPTIMIZATIONS
 	bool complex = !pbr && input.IsComplex > 0.5;
 	[branch] if (!pbr && input.IsComplex < 0.0)
