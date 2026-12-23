@@ -96,8 +96,10 @@ bool ScreenSpaceShadows::LocalContactShaderReady()
 		// TERRAIN_BLENDING switches DepthTexture to R32_FLOAT, as in GetComputeRaymarch.
 		if (globals::features::terrainBlending.loaded)
 			defines.push_back({ "TERRAIN_BLENDING", "" });
+		auto blurDefines = defines;
+		blurDefines.push_back({ "BLUR", "" });
 		pendingLocalContactShader.Add(localContactShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", std::move(defines));
-		pendingLocalContactShader.Add(localContactBlurShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", { { "BLUR", "" } });
+		pendingLocalContactShader.Add(localContactBlurShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", std::move(blurDefines));
 	}
 	return false;
 }
@@ -185,18 +187,18 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	auto* uav = localContactTraceTexture->uav.get();
 	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 	context->CSSetShader(localContactShader.get(), nullptr, 0);
-	context->Dispatch((sizeX + 7) / 8, (sizeY + 7) / 8, 1);
+	context->Dispatch(((sizeX + 1) / 2 + 7) / 8, (sizeY + 7) / 8, 1);  // every other texel
 
 	uav = localContactTexture->uav.get();
 	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 	auto* traceSRV = localContactTraceTexture->srv.get();
-	context->CSSetShaderResources(0, 1, &traceSRV);
+	context->CSSetShaderResources(1, 1, &traceSRV);
 	context->CSSetSamplers(0, 1, &globals::deferred->linearSampler);
 	context->CSSetShader(localContactBlurShader.get(), nullptr, 0);
 	context->Dispatch((sizeX + 7) / 8, (sizeY + 7) / 8, 1);
 
-	ID3D11ShaderResourceView* nullView = nullptr;
-	context->CSSetShaderResources(0, 1, &nullView);
+	ID3D11ShaderResourceView* nullViews[2]{};
+	context->CSSetShaderResources(0, 2, nullViews);
 	ID3D11SamplerState* nullSampler = nullptr;
 	context->CSSetSamplers(0, 1, &nullSampler);
 	ID3D11UnorderedAccessView* nullUAV = nullptr;
@@ -228,8 +230,9 @@ void ScreenSpaceShadows::CreateLocalContactTexture()
 		texture->CreateUAV(uavDesc);
 		return texture;
 	};
-	localContactTraceTexture = create("SSS::LocalContactTrace");
 	localContactTexture = create("SSS::LocalContact");
+	texDesc.Width = (texDesc.Width + 1u) / 2u;
+	localContactTraceTexture = create("SSS::LocalContactTrace");
 }
 
 uint ScreenSpaceShadows::GetScaledSampleCount()
