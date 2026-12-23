@@ -389,22 +389,24 @@ namespace Diagnostics::Sections
 		class StreamedTextures final : public Capture::Contributor
 		{
 		public:
-			void Begin(Capture::Context& a_context) override { Take(a_context, "start"); }
-			void End(Capture::Context& a_context) override { Take(a_context, "end"); }
+			void Begin(Capture::Context& a_context) override { Take(a_context, "start", "a capture began"); }
+			void End(Capture::Context& a_context) override { Take(a_context, "end", "a capture ended"); }
 
 		private:
-			static void Take(Capture::Context& a_context, const std::string& a_label)
+			// The log gets the memory report with each: it is written before the answer, so before the capture copies the log.
+			static void Take(Capture::Context& a_context, const std::string& a_label, const char* a_report)
 			{
 				const auto name = a_label + "/texture-streaming";
 				const auto answer = a_context.Expect(name);
-				const bool asked = TextureStreaming::RequestDump(a_context.Folder(a_label) / "texture-streaming.tsv", [answer, name](std::size_t) {
+				const auto done = [answer, name](std::size_t) {
 					try {
 						answer->File(name + ".json", StreamingJson(), name);
 					} catch (const std::exception& e) {
 						answer->Note(name, fmt::format("failed: {}", e.what()));
 					}
 					answer->Done();
-				});
+				};
+				const bool asked = TextureStreaming::RequestDump(a_context.Folder(a_label) / "texture-streaming.tsv", done, a_report);
 				if (!asked) {
 					answer->Note(name, "skipped: no texture is streamed this session");
 					answer->Done();

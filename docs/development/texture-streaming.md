@@ -210,7 +210,7 @@ the cost of overflow. Loading a base window costs about a millisecond from a war
 ## The memory report
 
 The log says where file textures' memory is, in lines marked `[TextureReport]`: when use first passes the target, when it reaches a new
-high by 1 GiB, and once a change of place has settled. It reads in this order:
+high by 1 GiB, once a change of place has settled, and at a diagnostic capture's start and end. It reads in this order:
 
 -   **Streamed:** what the windows take, and why each has its size. `pinned to full size` is memory the budget cannot take back, and the next line
     names the code that pinned it.

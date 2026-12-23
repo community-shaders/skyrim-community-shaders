@@ -186,8 +186,9 @@ namespace TextureStreaming
 	/**
 	 * @brief For a report: the worker writes every streamed texture's state to a_path on its next tick, one tab-separated line each, then
 	 * calls a_done with their count on its thread. Any thread. False when nothing streams this session: nothing is written or called.
+	 * @param a_report A literal: the memory report (Report.h) goes to the log too, before a_done, as written for this. Null: it does not.
 	 */
-	bool RequestDump(std::filesystem::path a_path, std::function<void(std::size_t a_textures)> a_done = {});
+	bool RequestDump(std::filesystem::path a_path, std::function<void(std::size_t a_textures)> a_done = {}, const char* a_report = nullptr);
 
 	/** @brief A test's override: every window at this top (clamped per texture), or negative for the policy's choice. */
 	void ForceTop(int a_top);

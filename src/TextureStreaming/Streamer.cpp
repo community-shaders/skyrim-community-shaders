@@ -246,7 +246,13 @@ namespace TextureStreaming
 		std::atomic<std::uint64_t> g_behind{ 0 };
 		std::atomic<std::uint64_t> g_worldChanges{ 0 };
 		std::mutex g_dumpMutex;
-		std::vector<std::pair<std::filesystem::path, std::function<void(std::size_t)>>> g_dumps;
+		struct Dump
+		{
+			std::filesystem::path path;
+			std::function<void(std::size_t)> done;
+			const char* report = nullptr;  // what the report is written for, or none is
+		};
+		std::vector<Dump> g_dumps;
 		std::atomic<std::uint64_t> g_residentBytes{ 0 }, g_fullBytes{ 0 }, g_wantedBytes{ 0 }, g_windowsBuilt{ 0 }, g_bytesRead{ 0 }, g_loadFailures{ 0 }, g_safetyNetLoads{ 0 },
 			g_storageFills{ 0 }, g_passedThrough{ 0 }, g_engineFailures{ 0 }, g_upgrades{ 0 }, g_downgrades{ 0 }, g_pressureDowngrades{ 0 }, g_noted{ 0 }, g_nativeFull{ 0 }, g_withWindow{ 0 }, g_feedbackReported{ 0 }, g_feedbackFiner{ 0 },
 			g_baseBuilds{ 0 }, g_baseReadMicros{ 0 }, g_baseCreateMicros{ 0 }, g_otherBuilds{ 0 }, g_otherReadMicros{ 0 }, g_otherCreateMicros{ 0 };
@@ -1121,20 +1127,6 @@ namespace TextureStreaming
 			logger::info("[TextureStreaming] wrote {} textures to {}", a_textures.size(), a_path.string());
 		}
 
-		void WriteDumps(const std::vector<std::shared_ptr<Texture>>& a_textures)
-		{
-			decltype(g_dumps) dumps;
-			{
-				std::scoped_lock lock(g_dumpMutex);
-				dumps.swap(g_dumps);
-			}
-			for (const auto& [path, done] : dumps) {
-				WriteTextures(path, a_textures);
-				if (done)
-					done(a_textures.size());
-			}
-		}
-
 		// Why the texture's window has the size it has. The tick's thread, after the tick chose what each wants.
 		const char* CauseOf(const Texture& a_texture)
 		{
@@ -1151,6 +1143,35 @@ namespace TextureStreaming
 			if (a_texture.nativeTicks >= Policy::kNativeTicks)
 				return "drawn by the engine";
 			return std::isfinite(a_texture.visibleFootprint) ? "wanted on screen" : "wanted by distance";
+		}
+
+		void WriteReport(std::string_view a_why, const std::vector<std::shared_ptr<Texture>>& a_textures)
+		{
+			std::vector<Report::Streamed> streamed;
+			streamed.reserve(a_textures.size());
+			for (const auto& texture : a_textures) {
+				const auto& t = *texture;
+				const auto resident = t.residentTop.load(std::memory_order_acquire);
+				const bool has = resident != Policy::kNoWindow;
+				streamed.push_back({ t.path, CauseOf(t), t.pinnedBy.load(std::memory_order_relaxed), has ? t.bytesFrom[resident] : 0, has ? t.bytesFrom[t.wantedTop] : 0, t.fullBytes });
+			}
+			Report::Write(a_why, GetStats(), streamed);
+		}
+
+		void WriteDumps(const std::vector<std::shared_ptr<Texture>>& a_textures)
+		{
+			decltype(g_dumps) dumps;
+			{
+				std::scoped_lock lock(g_dumpMutex);
+				dumps.swap(g_dumps);
+			}
+			for (const auto& [path, done, report] : dumps) {
+				WriteTextures(path, a_textures);
+				if (report)
+					WriteReport(report, a_textures);
+				if (done)
+					done(a_textures.size());
+			}
 		}
 
 		// Writes the report when it tells something new: after a change of place has settled, when use first passes the target, and each time
@@ -1174,15 +1195,7 @@ namespace TextureStreaming
 			if (!why)
 				return;
 			a_controller.reportedBytes = std::max(a_controller.reportedBytes, used);
-			std::vector<Report::Streamed> streamed;
-			streamed.reserve(a_textures.size());
-			for (const auto& texture : a_textures) {
-				const auto& t = *texture;
-				const auto resident = t.residentTop.load(std::memory_order_acquire);
-				const bool has = resident != Policy::kNoWindow;
-				streamed.push_back({ t.path, CauseOf(t), t.pinnedBy.load(std::memory_order_relaxed), has ? t.bytesFrom[resident] : 0, has ? t.bytesFrom[t.wantedTop] : 0, t.fullBytes });
-			}
-			Report::Write(why, GetStats(), streamed);
+			WriteReport(why, a_textures);
 		}
 
 		void Tick(Controller& a_controller)
@@ -1700,12 +1713,12 @@ namespace TextureStreaming
 		return text;
 	}
 
-	bool RequestDump(std::filesystem::path a_path, std::function<void(std::size_t)> a_done)
+	bool RequestDump(std::filesystem::path a_path, std::function<void(std::size_t)> a_done, const char* a_report)
 	{
 		if (!g_ticking.load(std::memory_order_acquire))
 			return false;
 		std::scoped_lock lock(g_dumpMutex);
-		g_dumps.emplace_back(std::move(a_path), std::move(a_done));
+		g_dumps.push_back({ std::move(a_path), std::move(a_done), a_report });
 		return true;
 	}
 
