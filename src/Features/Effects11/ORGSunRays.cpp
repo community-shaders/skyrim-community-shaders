@@ -206,8 +206,27 @@ namespace
 	struct RaysFrame
 	{
 		std::shared_ptr<const RaysState> state;
+		RasterProgram::Viewport area{};
 		std::uint32_t index = 0;
 	};
+
+	/**
+	* @brief The area a pass draws on the target version it is prepared for. A resize can record a client once more for the new versions
+	* before the client made for them switches in, so a client that draws whole textures takes the version's size, not its shape's.
+	*/
+	RasterProgram::Viewport AreaOn(const RaysState& a_state, const FrameAnchors::Texture& a_target, bool a_half, const org::PassPrepareContext& a_context)
+	{
+		const auto& sizes = a_state.shape.sizes;
+		const auto target = a_target.PreparedSize(a_context);
+		RasterProgram::Viewport area{};
+		area.width = target.width;
+		area.height = target.height;
+		if (sizes.halfWidth != sizes.halfTexWidth || sizes.halfHeight != sizes.halfTexHeight) {
+			area.width = (std::min)(area.width, a_half ? sizes.halfWidth : sizes.width);
+			area.height = (std::min)(area.height, a_half ? sizes.halfHeight : sizes.height);
+		}
+		return area;
+	}
 
 	/** @brief Does no work on runs whose commit did not open the entry. */
 	void GatedDraw(const RaysState& a_state, std::uint32_t a_entry, const RasterProgram& a_program, RasterProgram::DrawDesc a_desc,
@@ -255,7 +274,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, state.get()); }
 
-		RaysFrame Prepare(const RaymarchBindings&, const org::PassPrepareContext&) const { return { state }; }
+		RaysFrame Prepare(const RaymarchBindings&, const org::PassPrepareContext& a_context) const { return { state, AreaOn(*state, Slot(state->fixed->vlScattering), true, a_context) }; }
 
 		static void Record(const RaymarchBindings& a_bindings, const RaysFrame& a_frame, org::PassRecordContext& a_recording)
 		{
@@ -269,10 +288,9 @@ namespace
 			// The raymarch writes every texel of the area, so nothing to keep.
 			const std::array<RasterProgram::Colour, 2> colours{ { { .view = &a_bindings.scattering, .load = rhi::LoadOp::DontCare },
 				{ .view = &a_bindings.depthOut, .load = rhi::LoadOp::DontCare } } };
-			const auto& sizes = s.shape.sizes;
 			GatedDraw(s, kVolumetricDraws, *s.shape.programs->raymarch,
 				{ .colours = colours,
-					.viewport = { .width = sizes.halfWidth, .height = sizes.halfHeight },
+					.viewport = a_frame.area,
 					.constants = ShaderBindings::Data(block),
 					.debugName = "Effects11::VolumetricRays Raymarch" },
 				a_recording);
@@ -309,7 +327,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, state.get()); }
 
-		RaysFrame Prepare(const ApplyBindings&, const org::PassPrepareContext&) const { return { state }; }
+		RaysFrame Prepare(const ApplyBindings&, const org::PassPrepareContext& a_context) const { return { state, AreaOn(*state, state->shape.main, false, a_context) }; }
 
 		static void Record(const ApplyBindings& a_bindings, const RaysFrame& a_frame, org::PassRecordContext& a_recording)
 		{
@@ -321,10 +339,9 @@ namespace
 			block.vl = ShaderBindings::LatchOf(*s.fixed->latch, a_recording.Run(), kVLOffset);
 			block.depth = a_recording.Index(a_bindings.depth);
 			const RasterProgram::Colour colour{ .view = &a_bindings.main, .load = rhi::LoadOp::Load };
-			const auto& sizes = s.shape.sizes;
 			GatedDraw(s, kVolumetricDraws, *s.shape.programs->apply,
 				{ .colours = { &colour, 1 },
-					.viewport = { .width = sizes.width, .height = sizes.height },
+					.viewport = a_frame.area,
 					.constants = ShaderBindings::Data(block),
 					.debugName = "Effects11::VolumetricRays Apply" },
 				a_recording);
@@ -378,7 +395,12 @@ namespace
 			a_out.push_back(pass);
 		}
 
-		RaysFrame Prepare(const SunRaysBindings&, const org::PassPrepareContext&) const { return { state, pass }; }
+		RaysFrame Prepare(const SunRaysBindings&, const org::PassPrepareContext& a_context) const
+		{
+			const bool composite = pass == ORGSunRays::kSunRaysPasses - 1;
+			const auto target = composite ? state->shape.main : Slot(pass % 2 == 0 ? state->fixed->sunA : state->fixed->sunB);
+			return { state, AreaOn(*state, target, !composite, a_context), pass };
+		}
 
 		static void Record(const SunRaysBindings& a_bindings, const RaysFrame& a_frame, org::PassRecordContext& a_recording)
 		{
@@ -398,11 +420,7 @@ namespace
 			const auto& program = pass == 0 ? programs.sunMask : (composite ? programs.sunComposite : programs.sunBlur);
 			static constexpr std::array<const char*, ORGSunRays::kSunRaysPasses> kNames{ "Effects11::SunRays Mask", "Effects11::SunRays Blur 1",
 				"Effects11::SunRays Blur 2", "Effects11::SunRays Blur 3", "Effects11::SunRays Composite" };
-			const auto& sizes = s.shape.sizes;
-			RasterProgram::Viewport viewport{};
-			viewport.width = composite ? sizes.width : sizes.halfWidth;
-			viewport.height = composite ? sizes.height : sizes.halfHeight;
-			GatedDraw(s, kSunDraws, *program, { .colours = { &colour, 1 }, .viewport = viewport, .constants = ShaderBindings::Data(block), .debugName = kNames[pass] },
+			GatedDraw(s, kSunDraws, *program, { .colours = { &colour, 1 }, .viewport = a_frame.area, .constants = ShaderBindings::Data(block), .debugName = kNames[pass] },
 				a_recording);
 		}
 

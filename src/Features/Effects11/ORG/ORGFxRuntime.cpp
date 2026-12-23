@@ -1333,14 +1333,14 @@ namespace
 			AddStep(std::move(a_step), PlanDraw{ std::move(a_program), a_target, a_size, std::move(a_bindings) });
 		}
 
-		/** @brief Between display-sized images. With dither for the output copy, without for EffectManager::CopyTexture's false. */
+		/** @brief Between display-sized images, over the whole version it is recorded for. With dither for the output copy, without for EffectManager::CopyTexture's false. */
 		void Copy(std::string a_step, PlanImage a_source, PlanImage a_target, rhi::Format a_format, float a_amplitude)
 		{
 			const std::uint32_t region = Region(sizeof(DitherConstants));
 			plan.writes.push_back({ .kind = RegionWrite::Kind::Dither, .offset = region, .amplitude = a_amplitude });
 			const auto key = CopyKey(a_format);
 			Request(key, [&] { return CopyDesc(a_format); });
-			CsDraw(std::move(a_step), key, a_target, kDisplaySize, { { PlanBind::Kind::Srv, a_source }, { PlanBind::Kind::Latch, {}, region } });
+			CsDraw(std::move(a_step), key, a_target, std::nullopt, { { PlanBind::Kind::Srv, a_source }, { PlanBind::Kind::Latch, {}, region } });
 		}
 
 		/** @brief As CopyResource. */
