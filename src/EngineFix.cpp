@@ -1,5 +1,6 @@
 ﻿#include "EngineFix.h"
 
+#include "EngineFixes/CullQueueOverflowFix.h"
 #include "EngineFixes/EffectShaderNoDecalsFix.h"
 #include "EngineFixes/EmptyOverlayCullFix.h"
 #include "EngineFixes/LandscapeSeamsFix.h"
@@ -15,6 +16,7 @@
 
 const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 {
+	static CullQueueOverflowFix cullQueueOverflowFix;
 	static EffectShaderNoDecalsFix effectShaderNoDecalsFix;
 	static EmptyOverlayCullFix emptyOverlayCullFix;
 	static LightListSearchFix lightListSearchFix;
@@ -28,6 +30,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 	static WaterReflectionCubemapFix waterReflectionCubemapFix;
 
 	static std::vector<EngineFix*> fixes = {
+		&cullQueueOverflowFix,
 		&effectShaderNoDecalsFix,
 		&emptyOverlayCullFix,
 		&LandscapeSeamsFix::GetInstance(),
