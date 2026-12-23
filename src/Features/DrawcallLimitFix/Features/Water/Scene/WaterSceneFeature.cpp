@@ -26,14 +26,14 @@ namespace DCLF::Features::Water::WaterScene
 		std::atomic<const void*> listedWaterLod{ nullptr };
 		std::atomic<const void*> listedWaterSystem{ nullptr };
 
-		/** @brief Render thread, every frame and at each category capture. Two reads, so it costs nothing to repeat. */
+		/** @brief Game thread, every update and at each category capture. Two reads, so it costs nothing to repeat. */
 		void GatherRoots(Api::CategoryRootSink& a_sink)
 		{
 			RE::NiNode* lod = nullptr;
 			RE::NiNode* system = nullptr;
-			if (const auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton()))
+			if (const auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton()))
 				lod = tes->objLODWaterRoot;
-			if (const auto* water = CS_ENGINE_READ(Water, RecordTime, RE::TESWaterSystem::GetSingleton()))
+			if (const auto* water = CS_ENGINE_READ(Water, CapturePoint, RE::TESWaterSystem::GetSingleton()))
 				system = water->waterRoot.get();
 			listedWaterLod.store(lod, std::memory_order_relaxed);
 			listedWaterSystem.store(system, std::memory_order_relaxed);

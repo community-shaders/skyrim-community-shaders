@@ -74,7 +74,7 @@ namespace DCLF::Features::Actors
 
 		void UpdateActorRate()
 		{
-			auto* lists = CS_ENGINE_READ(Data, RecordTime, RE::ProcessLists::GetSingleton());
+			auto* lists = CS_ENGINE_READ(Data, CapturePoint, RE::ProcessLists::GetSingleton());
 			if (!lists)
 				return;
 			auto& c = actorRate;

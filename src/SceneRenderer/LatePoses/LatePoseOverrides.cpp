@@ -210,7 +210,7 @@ namespace SceneRenderer::LatePoses
 				return search;
 			for (const auto& pose : Extensions::LatePoses())
 				if (const void* root = pose.root ? pose.root() : nullptr) {
-					CS_ENGINE_READ_MARK(Scene, RecordTime);
+					CS_ENGINE_READ_MARK(Scene, CapturePoint);
 					search.rooted = true;
 					SearchRoot(const_cast<RE::NiAVObject*>(static_cast<const RE::NiAVObject*>(root)), search);
 				}

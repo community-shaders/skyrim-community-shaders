@@ -20,10 +20,10 @@ namespace DCLF::Features::ParticleShader
 
 		std::atomic<const void*> listedRoot{ nullptr };
 
-		/** @brief Render thread, every frame and at each category capture. One read. */
+		/** @brief Game thread, every update and at each category capture. One read. */
 		RE::NiNode* EffectParticleRoot()
 		{
-			auto* root = CS_ENGINE_READ(Scene, RecordTime, Engine::Global<RE::NiNode*>(kParticleShaderRoot));
+			auto* root = CS_ENGINE_READ(Scene, CapturePoint, Engine::Global<RE::NiNode*>(kParticleShaderRoot));
 			listedRoot.store(root, std::memory_order_relaxed);
 			return root;
 		}

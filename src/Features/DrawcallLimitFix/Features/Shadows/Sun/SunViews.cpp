@@ -74,7 +74,7 @@ namespace DCLF::Features::Shadows::Sun
 
 	void SunViews::Update(const void* a_light, const RE::NiCamera& a_view)
 	{
-		auto* node = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState) ? CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState)->shadowSceneNode[0] : nullptr;
+		auto* node = CS_ENGINE_READ(ShaderManagerState, CapturePoint, globals::game::smState) ? CS_ENGINE_READ(ShaderManagerState, CapturePoint, globals::game::smState)->shadowSceneNode[0] : nullptr;
 		const auto* sun = node ? node->GetRuntimeData().sunShadowDirLight : nullptr;
 		// The shadow scene node's caster list holds a second directional light whose descriptors are never drawn. Take the sun alone.
 		if (!sun || a_light != sun)

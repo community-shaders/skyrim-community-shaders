@@ -702,7 +702,7 @@ namespace SceneRenderer
 		/** @brief Main thread. Sets kAccumulated on the object root's non-hidden children, as DrawWorld_BuildSceneLists does each frame. */
 		void CellRoots(Readback& a_readback)
 		{
-			const auto* shaderState = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState);
+			const auto* shaderState = CS_ENGINE_READ(ShaderManagerState, CapturePoint, globals::game::smState);
 			const auto* sceneNode = shaderState ? shaderState->shadowSceneNode[0] : nullptr;
 			if (!sceneNode)
 				return;
@@ -712,7 +712,7 @@ namespace SceneRenderer
 				return;
 			// Matches DrawWorld_BuildSceneLists (AE 0x14064bc20). In an exterior it sets every non-hidden child from the third on.
 			// Children 0 and 1 are list entries whose bit the list cull owns. In an interior only the cell's 3D is a cell root.
-			const auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton());
+			const auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton());
 			auto* interior = tes ? tes->interiorCell : nullptr;
 			const auto* loaded = interior ? interior->GetRuntimeData().loadedData : nullptr;
 			const RE::NiAVObject* interior3D = loaded ? loaded->cell3D.get() : nullptr;

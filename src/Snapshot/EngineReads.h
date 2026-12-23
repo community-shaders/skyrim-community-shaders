@@ -10,6 +10,9 @@
 * through CS_ENGINE_READ, which counts each read at its call site. A read inside a CaptureScope is a capture. Any other read is
 * a live read, which native's frame should not make. The counters are always on: one relaxed atomic
 * add per read, on a site object each call site owns. CS_SNAPSHOT_DETECT=1 logs the table at exit and at each load.
+*
+* Development builds also check a live read against the thread that makes it while native's render thread runs (Site::Misplaced), log
+* each site once ("[Snapshot] misplaced engine read") and list the sites in the test report (misplaced_reads).
 */
 namespace Snapshot::EngineReads
 {
@@ -81,6 +84,12 @@ namespace Snapshot::EngineReads
 		void Count() noexcept;
 		/** @brief Live reads at this site so far, every thread and kind. */
 		std::uint64_t Live() const noexcept;
+		/**
+		* @brief Whether a live read here, outside the ImGui frame, is on the wrong side of native's split frame: the render side reads an
+		* object the game update writes, whatever the tag says, or the game side makes a read tagged as part of CS's recording. False
+		* while one thread runs both sides. Memory only render code writes (RenderOwned) may be read anywhere on the render side.
+		*/
+		bool Misplaced() const noexcept;
 
 		std::source_location where;
 		Object object;
@@ -92,6 +101,7 @@ namespace Snapshot::EngineReads
 		std::atomic<std::uint64_t> half[kHalves]{};  // live reads outside the ImGui frame inside a RenderHalfScope in world frames (also counted in live)
 		std::atomic<std::uint64_t> frameStart{ 0 };  // live reads made inside a FrameStartScope (also counted in live)
 		std::atomic<bool> warned{ false };           // a live camera read in native's record half was logged
+		std::atomic<std::uint64_t> misplaced{ 0 };   // live reads that were Misplaced (development builds)
 		std::atomic<std::uint64_t> live[kThreads][kKinds]{};
 	};
 

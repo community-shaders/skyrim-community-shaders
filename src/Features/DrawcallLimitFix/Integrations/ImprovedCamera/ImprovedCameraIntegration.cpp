@@ -20,15 +20,15 @@ namespace DCLF::Integrations::ImprovedCamera
 			return Compat::IsLoaded(Compat::Mod::ImprovedCamera);
 		}
 
-		// Render thread. The player's third-person root while the camera is in first person.
+		// Game thread. The player's third-person root while the camera is in first person.
 		const void* Root()
 		{
 			const auto& value = SwitchValue(latePoseSwitch);
 			if (value == "0" || (value != "1" && !PluginLoaded()))
 				return nullptr;
 			// Which body the player sees, not where the camera is: a player's state.
-			const auto* camera = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCamera::GetSingleton());
-			auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
+			const auto* camera = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCamera::GetSingleton());
+			auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
 			if (!camera || !camera->IsInFirstPerson() || !player)
 				return nullptr;
 			return player->Get3D(false);
