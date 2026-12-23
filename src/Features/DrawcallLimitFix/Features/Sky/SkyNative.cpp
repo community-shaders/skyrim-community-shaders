@@ -667,7 +667,8 @@ namespace DCLF::Features::Sky::Native
 			case 5:
 			case 6:
 			case 7:
-				std::memcpy(c.blendColor, a_object.blendColor.data(), sizeof(c.blendColor));
+				// The first colour only: SetupGeometry leaves the other two zero.
+				std::ranges::copy(a_object.blendColor, c.blendColor);
 				break;
 			default:
 				c.blendColor[3] = 1.0f;
