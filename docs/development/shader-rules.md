@@ -254,7 +254,7 @@ ByteAddressBuffer b = DeviceRefUniformBuffer(ref);
 
 DCLF chooses per build: `DCLF_ROW_INDEX` (`package/Shaders/Common/DCLFObjects.hlsli`) and `DEVICE_REF_ASSUME_UNIFORM`
 (`src/SceneRenderer/Gpu/Pipelines/ShaderPrograms.cpp`). `DCLF_KEYED_DRAWS` shades one draw of the wave at a time so that its
-indices are uniform.
+indices are uniform. AMD and Intel GPUs get it on Vulkan.
 
 **Check.** The ISA shows a `readfirstlane` loop around each marked read. A pass far slower on AMD than on NVIDIA at the same
 resolution is the usual sign.

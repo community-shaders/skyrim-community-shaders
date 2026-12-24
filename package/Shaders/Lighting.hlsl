@@ -5174,8 +5174,8 @@ void DCLFPixelObjectStatics()
 // by each lane's own instance. A wave can hold quads of several draws, so every texture's and sampler's descriptor index (the
 // material row's, read where used) is NonUniformResourceIndex (DCLF_ROW_INDEX). A quad's four lanes are one primitive's, so one
 // draw's, and their derivatives hold.
-// DCLF_KEYED_DRAWS shades one draw of the wave at a time, so its rows and indices are uniform and are marked so: AMD's Vulkan driver
-// wraps every read marked non-uniform in a loop over the wave's distinct indices, hundreds of them in a terrain stage. Each pass
+// DCLF_KEYED_DRAWS shades one draw of the wave at a time, so its rows and indices are uniform and are marked so: AMD's and Intel's Vulkan
+// drivers wrap every read marked non-uniform in a loop over the wave's distinct indices, hundreds of them in a terrain stage. Each pass
 // takes at least one lane, so 64 passes are enough for any wave, and the bound keeps a miscompiled exit from losing the device.
 // One call site, and the exit is one compare (AGENTS.md).
 #		if defined(DCLF_TERRAIN_BAKE)

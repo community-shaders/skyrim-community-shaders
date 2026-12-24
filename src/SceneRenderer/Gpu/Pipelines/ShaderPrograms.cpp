@@ -531,11 +531,12 @@ namespace SceneRenderer
 			// wrap every non-uniform load in a loop: AMD's colour pass 17 ms against 9, NVIDIA's 8.4 against 6.8.
 			if (!::RenderGraph::ShaderTarget::IsSpirv())
 				request.defines.push_back({ L"DEVICE_REF_ASSUME_UNIFORM", L"1" });
-			// AMD's Vulkan driver loops over the distinct indices of every read marked non-uniform. These pixel stages shade one draw of a wave
-			// at a time (Lighting.hlsl only with this define), so their refs and texture indices are marked uniform there (DCLF_ROW_INDEX).
-			constexpr std::uint32_t kAmd = 0x1002;
-			const bool amdVulkan = ::RenderGraph::ShaderTarget::IsSpirv() && RenderGraphRuntime::VendorId() == kAmd;
-			if (a_pixel && !a_depthOnly && a_pulled && amdVulkan) {
+			// AMD's and Intel's Vulkan drivers loop over the distinct indices of every read marked non-uniform. These pixel stages shade one draw
+			// of a wave at a time (Lighting.hlsl only with this define), so their refs and texture indices are marked uniform there (DCLF_ROW_INDEX).
+			constexpr std::uint32_t kAmd = 0x1002, kIntel = 0x8086;
+			const std::uint32_t vulkanVendor = ::RenderGraph::ShaderTarget::IsSpirv() ? RenderGraphRuntime::VendorId() : 0;
+			const bool amdVulkan = vulkanVendor == kAmd;
+			if (a_pixel && !a_depthOnly && a_pulled && (amdVulkan || vulkanVendor == kIntel)) {
 				const std::string_view file = std::string_view(a_sourceName).substr(std::string_view(a_sourceName).find_last_of('/') + 1);
 				if (file == "Lighting.hlsl" || file == "Effect.hlsl" || file == "Water.hlsl" || file == "Particle.hlsl") {
 					request.defines.push_back({ L"DCLF_KEYED_DRAWS", L"1" });
