@@ -79,15 +79,6 @@ namespace
 		});
 	}
 
-	/** @brief A shipped default pack's manifest, or nullopt when the pack is absent or a required feature is not installed. */
-	std::optional<json> ReadAvailableDefaultPack(const std::string& packId)
-	{
-		auto manifest = UnifiedPresetCatalog::ReadPackManifest(Util::PathHelpers::GetUnifiedPackPath(packId));
-		if (manifest.empty() || !AreFeaturesInstalled(PackManifest::Read(manifest, packId).requiredFeatures))
-			return std::nullopt;
-		return manifest;
-	}
-
 	/** @brief The Effects 11 preset id a pack switches to, read off the form of its id. */
 	std::string GetEffects11PresetId(const std::string& packId)
 	{
@@ -753,6 +744,9 @@ void UnifiedPresetCatalog::Discover()
 	// Before the scan, so the packs it creates are listed by it.
 	PostProcessingPresets::MigrateLegacyPresets();
 	DiscoverUnifiedPacks();
+	// Startup marked every installed pack, so a new one was made this session and must not apply itself on the next launch.
+	if (!MarkInstalledPacksSeen().empty())
+		SaveActiveState();
 	DiscoverEffects11Presets();
 	PruneEnabledScenePacks();
 	StartConflictScan();
@@ -988,53 +982,74 @@ void UnifiedPresetCatalog::DisableActivePack()
 	DisablePack(activePackId);
 }
 
+std::vector<std::string> UnifiedPresetCatalog::MarkInstalledPacksSeen()
+{
+	std::vector<std::string> newPacks;
+	for (const auto& pack : packs) {
+		if (!pack.valid || !pack.OwnsPipeline() || IsDefaultPackId(pack.id) || !AreFeaturesInstalled(pack.requiredFeatures) ||
+			pack.compat.versionGap == PresetCompatibility::VersionGap::Major || std::ranges::contains(defaultPacksSeen, pack.id))
+			continue;
+		defaultPacksSeen.push_back(pack.id);
+		newPacks.push_back(pack.id);
+	}
+	return newPacks;
+}
+
 std::optional<json> UnifiedPresetCatalog::ApplyDefaultPackIfNew()
 {
 	static bool checked = false;
 	if (std::exchange(checked, true))
 		return std::nullopt;
 
-	std::string bestId;
-	std::optional<json> bestManifest;
+	DiscoverUnifiedPacks();
+	const bool firstLaunch = defaultPacksSeen.empty();
+
+	const PackInfo* best = nullptr;
 	bool bestIsNew = false;
 	bool anyNew = false;
 	for (const auto candidate : kDefaultPackIds) {
 		const std::string packId(candidate);
-		auto manifest = ReadAvailableDefaultPack(packId);
-		if (!manifest)
+		const auto* pack = FindPack(packId);
+		if (!pack || !pack->valid || !AreFeaturesInstalled(pack->requiredFeatures))
 			continue;
 		const bool isNew = !std::ranges::contains(defaultPacksSeen, packId);
 		if (isNew)
 			defaultPacksSeen.push_back(packId);
 		anyNew |= isNew;
-		if (!bestManifest) {
-			bestId = packId;
-			bestManifest = std::move(manifest);
+		if (!best) {
+			best = pack;
 			bestIsNew = isNew;
 		}
 	}
-	if (!anyNew)
-		return std::nullopt;
 
 	// Another default pack in use is replaced by a better one; anything the user picked is left alone.
 	const bool otherPresetInUse = (!activePackId.empty() && !IsDefaultPackId(activePackId)) ||
 	                              PresetManager::GetSingleton().HasLegacyInstall();
+	const auto newPacks = MarkInstalledPacksSeen();
+	anyNew |= !newPacks.empty();
+	// With no pack active after the first launch the user turned presets off, so a new one waits to be applied by hand.
+	if (!newPacks.empty() && !otherPresetInUse && (firstLaunch || !activePackId.empty())) {
+		best = FindPack(newPacks.front());
+		bestIsNew = true;
+	}
 	if (!bestIsNew || otherPresetInUse) {
-		SaveActiveState();
+		if (anyNew)
+			SaveActiveState();
 		return std::nullopt;
 	}
 
 	// Set directly rather than through ApplyPack: no feature, pipeline or scene layer is loaded yet.
-	std::erase_if(baselinePackIds, IsDefaultPackId);
-	baselinePackIds.push_back(bestId);
-	SetPipelinePack(bestId);
-	activePipeline = PostProcessingMode::Mode::PostProcessing;
+	std::erase_if(baselinePackIds, [&](const std::string& id) { return IsDefaultPackId(id) || id == best->id; });
+	if (best->hasBaseline)
+		baselinePackIds.push_back(best->id);
+	SetPipelinePack(best->id);
+	using PostProcessingMode::Mode;
+	activePipeline = best->IsE11() && best->hasEffects11 ? Mode::Effects11 : Mode::PostProcessing;
 	++pipelineRevision;
 	SaveActiveState();
-	logger::info("[Presets] Applied default pack '{}'", bestId);
+	logger::info("[Presets] Applied {} pack '{}'", IsDefaultPackId(best->id) ? "default" : "installed", best->id);
 
-	const auto disableAtBoot = bestManifest->find(kDisableAtBootKey);
-	return disableAtBoot != bestManifest->end() && disableAtBoot->is_object() ? *disableAtBoot : json::object();
+	return json(best->disableAtBoot);
 }
 
 void UnifiedPresetCatalog::AutoEnableNewBaselines(const json& defaults, std::optional<json>& bootToggles)
@@ -1043,11 +1058,10 @@ void UnifiedPresetCatalog::AutoEnableNewBaselines(const json& defaults, std::opt
 	if (std::exchange(checked, true))
 		return;
 
-	DiscoverUnifiedPacks();
 	std::vector<std::string> added;
 	bool seenChanged = false;
 	for (const auto& pack : packs) {
-		if (!pack.valid || !pack.hasBaseline || pack.HasReplaceablePayload() || !AreFeaturesInstalled(pack.requiredFeatures) ||
+		if (!pack.valid || !pack.hasBaseline || pack.OwnsPipeline() || !AreFeaturesInstalled(pack.requiredFeatures) ||
 			pack.compat.versionGap == PresetCompatibility::VersionGap::Major || std::ranges::contains(defaultPacksSeen, pack.id))
 			continue;
 		defaultPacksSeen.push_back(pack.id);
@@ -1058,19 +1072,32 @@ void UnifiedPresetCatalog::AutoEnableNewBaselines(const json& defaults, std::opt
 
 	const auto isPreset = [this](const std::string& id) {
 		const auto* pack = FindPack(id);
-		return pack && pack->HasReplaceablePayload();
+		return pack && pack->OwnsPipeline();
 	};
 	baselinePackIds.insert(std::ranges::find_if(baselinePackIds, isPreset), added.begin(), added.end());
+
+	bool addsScenePack = false;
+	for (const auto& id : added) {
+		if (!FindPack(id)->HasReplaceablePayload())
+			continue;
+		addsScenePack = true;
+		if (!IsScenePackEnabled(id))
+			enabledScenePackIds.push_back(id);
+	}
+	if (addsScenePack)
+		StartConflictScan();
 
 	auto* baselines = BaselineManager::GetSingleton();
 	baselines->DiscoverFiles();
 
-	// Two Baseline-only packs conflict when what they apply depends on which one layers last.
+	// Two Baseline packs conflict when what they apply depends on which one layers last.
 	const auto conflicts = [&](const std::string& id) {
+		if (ConflictsWithActivePack(id) || !GetConflictingPacks(id).empty())
+			return true;
 		const auto* pack = FindPack(id);
 		return std::ranges::any_of(baselinePackIds, [&](const std::string& otherId) {
 			const auto* other = FindPack(otherId);
-			if (otherId == id || !other || other->HasReplaceablePayload())
+			if (otherId == id || !other || other->OwnsPipeline())
 				return false;
 			const auto togglesDiffer = std::ranges::any_of(pack->disableAtBoot, [&](const auto& toggle) {
 				const auto found = other->disableAtBoot.find(toggle.first);
@@ -1099,6 +1126,7 @@ void UnifiedPresetCatalog::AutoEnableNewBaselines(const json& defaults, std::opt
 		const auto* pack = FindPack(id);
 		if (std::ranges::contains(conflicting, id)) {
 			std::erase(baselinePackIds, id);
+			std::erase(enabledScenePackIds, id);
 			names += (names.empty() ? "" : ", ") + (pack->name.empty() ? id : pack->name);
 			continue;
 		}
@@ -1262,7 +1290,7 @@ void UnifiedPresetCatalog::RemoveReplaceableBaselines(const std::string& keepId)
 	// Copied because RemoveBaseline edits the list.
 	for (const auto& id : std::vector<std::string>(baselinePackIds)) {
 		const auto* pack = FindPack(id);
-		if (id == keepId || !pack || !pack->HasReplaceablePayload() || pack->IsPipelineNeutral())
+		if (id == keepId || !pack || !pack->OwnsPipeline())
 			continue;
 		RemoveBaseline(id);
 		removed.push_back(pack);
