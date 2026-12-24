@@ -17,6 +17,6 @@ side holds.
 | [render-effects.md](render-effects.md) | render-side state game code writes or reads (stage events, frame counters, fades, decals, particles, sky, grass) |
 
 Tools: [tools/re/README.md](../../../tools/re/README.md) (the id helper, Ghidra and run-data scripts). Raw dumps: `data/`
-(`serving-lists-se-ae.md`, the seven lists with SE/AE ids; `physics/`, map-physics' job tables and decompiles). Ghidra over HTTP (GhidraMCP,
+(`serving-lists-se-ae.md`, the seven lists with SE/AE ids). Ghidra over HTTP (GhidraMCP,
 127.0.0.1:8089) has `read_memory`, `decompile_function`, `disassemble_function` and `get_xrefs_to`. Trap: the AE program sometimes
 reports a function about 0x20 bytes from its Address Library entry, because it decompiles the containing function. Trust the ids.
