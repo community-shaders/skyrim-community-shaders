@@ -353,6 +353,28 @@ jobs:
                     fi
                   fi
 
+    # Separate job so a stale feature fails the run without blocking the other uploads.
+    check-stale-packages:
+        name: Check Stale Feature Packages
+        needs: prepare-nexus-matrix
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout release tag
+              uses: actions/checkout@v6
+              with:
+                  ref: ${{ needs.prepare-nexus-matrix.outputs.tag }}
+                  fetch-depth: 0
+
+            - name: Setup Python
+              uses: actions/setup-python@v6
+              with:
+                  python-version: "3.11"
+
+            - name: Compare features with earlier releases of the same version
+              run: |
+                  git show "${GITHUB_SHA}:tools/feature_version_audit.py" > tools/feature_version_audit.py
+                  python tools/feature_version_audit.py --check-published
+
     check-nexus-versions:
         name: Dry Run — Check Nexus Versions
         needs: prepare-nexus-matrix
