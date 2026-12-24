@@ -375,6 +375,15 @@ namespace SIE
 			if (descriptor & static_cast<uint32_t>(ShaderCache::GrassShaderFlags::AlphaTest)) {
 				defines[lastIndex++] = { "DO_ALPHA_TEST", nullptr };
 			}
+			if (descriptor & static_cast<uint32_t>(ShaderCache::GrassShaderFlags::SimpleShading)) {
+				defines[lastIndex++] = { "GRASS_SIMPLE_SHADING", nullptr };
+			}
+			if (descriptor & static_cast<uint32_t>(ShaderCache::GrassShaderFlags::PbrNoFuzz)) {
+				defines[lastIndex++] = { "GRASS_PBR_NO_FUZZ", nullptr };
+			}
+			if (descriptor & static_cast<uint32_t>(ShaderCache::GrassShaderFlags::PbrNoDisplacement)) {
+				defines[lastIndex++] = { "GRASS_PBR_NO_DISPLACEMENT", nullptr };
+			}
 
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::Grass)) {

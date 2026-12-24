@@ -142,40 +142,39 @@ private:
 	struct alignas(16) CullBucketCB
 	{
 		uint32_t groupCount;
+		uint32_t groupBase;  // Records hold group indices relative to this bucket's range in the group pool.
 		uint32_t sliceTableOffset;
 		uint32_t sliceCount;
-		uint32_t groupBase;  // Records hold group indices relative to this bucket's range in the group pool.
 
-		uint32_t tierStride;
+		uint32_t outputCount;
 		uint32_t outputOffset;
 		uint32_t argsOffset;
-		float occlusionRadius;
 
 		float boundExtent;
 		float modelRadius;
+		float occlusionRadius;
+
 		float distScale;
 		float minPixelScale;
-
+		float midLODMeshCost;
+		float farLODMeshCost;
 		float midLODEnabled;
 		float farLODEnabled;
+
+		std::array<float, kTierCount> canopyHeights;
 		float complexThreshold;
-		float midLODMeshCost;
+		// Lowest alpha threshold among the bucket's depth-writing draws.
+		float alphaTestRef;
 
 		float wavePeriod;
 		float timeBase;
 		float prevTimeBase;
-		float farLODMeshCost;
-
-		std::array<float, kTierCount> canopyHeights;
-		// Lowest alpha threshold among the bucket's depth-writing draws.
-		float alphaTestRef;
 	};
 	STATIC_ASSERT_ALIGNAS_16(CullBucketCB);
 	// Draw metadata offsets must match GrassBucket in RunGrass.hlsl.
-	static_assert(sizeof(CullBucketCB) == 96 && offsetof(CullBucketCB, groupCount) == 0 && offsetof(CullBucketCB, groupBase) == 12 && offsetof(CullBucketCB, complexThreshold) == 56 &&
-				  offsetof(CullBucketCB, outputOffset) == 20 && offsetof(CullBucketCB, argsOffset) == 24 && offsetof(CullBucketCB, occlusionRadius) == 28 &&
-				  offsetof(CullBucketCB, midLODMeshCost) == 60 && offsetof(CullBucketCB, farLODMeshCost) == 76 &&
-				  offsetof(CullBucketCB, canopyHeights) == 80 && offsetof(CullBucketCB, alphaTestRef) == 92);
+	static_assert(sizeof(CullBucketCB) == 96 && offsetof(CullBucketCB, groupCount) == 0 && offsetof(CullBucketCB, outputOffset) == 20 &&
+				  offsetof(CullBucketCB, canopyHeights) == 64 && offsetof(CullBucketCB, complexThreshold) == 76);
+	static_assert(offsetof(CullBucketCB, boundExtent) == 28 && offsetof(CullBucketCB, distScale) == 40 && offsetof(CullBucketCB, wavePeriod) == 84);
 
 	/** @brief One bucket's inputs to the cull dispatch, matching CullBucket in GrassCullingCS. */
 	struct alignas(16) CullBucketEntry
@@ -212,18 +211,26 @@ private:
 	};
 	STATIC_ASSERT_ALIGNAS_16(GrassPerGeometry);
 
+	/** @brief One b13 window, matching GrassBucket in RunGrass.hlsl. */
+	struct DrawBucketCB
+	{
+		CullBucketCB cull;
+		// Reciprocal sway cap height per LOD tier, or 0 for no cap.
+		std::array<float, kTierCount> swayRcpHeights;
+		uint32_t outputReversed;
+		std::array<std::byte, 256 - sizeof(CullBucketCB) - 16> padding;
+	};
+	static_assert(sizeof(DrawBucketCB) == 256 && offsetof(DrawBucketCB, swayRcpHeights) == 96 && offsetof(DrawBucketCB, outputReversed) == 108);
+
 	// The b2 window begins at material, placing geometry at the shader's c16.
 	struct CullBucketSlot
 	{
-		CullBucketCB cull;
-		// Read only by RunGrass (GrassPinBase, c6), per LOD tier: 1 = cap sway by height so a base with vertex alpha stays planted.
-		std::array<float, kTierCount> pinBase;
-		float drawPad;
-		std::array<std::byte, 256 - sizeof(CullBucketCB) - 16> cullPadding;
+		DrawBucketCB full;
 		TruePBR::GrassPBRConstants material;
 		std::array<std::byte, 256 - sizeof(TruePBR::GrassPBRConstants)> materialPadding;
 		GrassPerGeometry geometry;
 		std::array<std::byte, 256 - sizeof(GrassPerGeometry)> geometryPadding;
+		DrawBucketCB simple;
 	};
 
 	/** @brief Stores six frustum planes in padded batches of four. */
@@ -367,10 +374,19 @@ private:
 	bool IsBucketDrawable(const GrassBucket& b) const { return HasCurrentCull() && b.sliceTableCount; }
 
 	/** @brief Binds all geometry and material resources for a ready optimized bucket. */
-	void SetupOptimizedPass(const GrassBucket& b);
+	void SetupOptimizedPass(const GrassBucket& b, bool isDepthPass, bool isSimplePass);
+
+	/** @brief Binds the bucket's specialized pixel shader in color passes. */
+	void BindSpecializedPS(const GrassBucket& b, bool isSimplePass);
+
+	/** @brief Issue a bucket's indirect draw for one active draw group. */
+	void DrawBucketDrawGroup(GrassBucket& b, uint32_t drawGroup, uint32_t tier);
 
 	/** @brief Issue a bucket's indirect draw for each active tier. */
-	void DrawBucket(GrassBucket& b);
+	void DrawBucket(GrassBucket& b, bool isSimplePass);
+
+	/** @brief Rebinds the technique's pixel shader and invalidates cached draw state. */
+	void RestoreBasePassPS();
 
 	/** @brief Ends profiling and invalidates cached draw state. */
 	void EndDrawPass();
@@ -380,6 +396,9 @@ private:
 	// Native draws invalidate this technique's cached engine state.
 	bool leanCommitReady = false;
 	float committedAlphaTestRef = 0.0f;
+	ID3D11PixelShader* basePassPS = nullptr;
+	ID3D11PixelShader* boundOverridePS = nullptr;
+	uint32_t activeDrawGroupMask = 0;
 
 	GrassBucketStore bucketStore;
 
@@ -400,6 +419,8 @@ private:
 	bool cullCSFailed = false;
 	// Startup capability decision for replacing engine grass draws.
 	std::atomic<bool> ownsGrass{ false };
+	// Set on a mid-frame failure. Proxies already queued need their owner until Present.
+	bool releaseGrassAtPresent = false;
 
 	std::unique_ptr<ConstantBuffer> cullParamsCB;
 
@@ -407,8 +428,9 @@ private:
 	uint32_t cullBucketCBSlots = 0;
 	inline static constexpr uint32_t kSlotBytes = sizeof(CullBucketSlot);
 	inline static constexpr uint32_t kSlotMaterialOffset = offsetof(CullBucketSlot, material);
-	static_assert(sizeof(CullBucketSlot) == 768 && offsetof(CullBucketSlot, cull) == 0 && offsetof(CullBucketSlot, pinBase) == 96 &&
-				  kSlotMaterialOffset == 256 && offsetof(CullBucketSlot, geometry) == 512);
+	inline static constexpr uint32_t kSlotSimpleOffset = offsetof(CullBucketSlot, simple);
+	static_assert(sizeof(CullBucketSlot) == 1024 && offsetof(CullBucketSlot, full) == 0 &&
+				  kSlotMaterialOffset == 256 && offsetof(CullBucketSlot, geometry) == 512 && kSlotSimpleOffset == 768);
 
 	std::unique_ptr<ConstantBuffer> vanillaDrawCB;
 

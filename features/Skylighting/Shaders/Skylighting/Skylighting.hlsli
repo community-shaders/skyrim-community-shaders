@@ -11,7 +11,7 @@ namespace Skylighting
 {
 #if defined(SKYLIGHTING_PROBE_REGISTER)
 	Texture3D<sh2> SkylightingProbeArray : register(SKYLIGHTING_PROBE_REGISTER);
-#elif defined(PSHADER)
+#elif defined(PSHADER) || defined(VSHADER)
 	Texture3D<sh2> SkylightingProbeArray : register(t50);
 #endif
 
@@ -19,7 +19,7 @@ namespace Skylighting
 	Texture3D<uint> SkylightingProbeCoverage : register(SKYLIGHTING_COVERAGE_REGISTER);
 	Texture2D<float> SkylightingZenithDepth : register(SKYLIGHTING_ZENITH_REGISTER);
 #	define SKYLIGHTING_COVERAGE
-#elif defined(PSHADER)
+#elif defined(PSHADER) || defined(VSHADER)
 	Texture3D<uint> SkylightingProbeCoverage : register(t51);
 	Texture2D<float> SkylightingZenithDepth : register(t52);
 #	define SKYLIGHTING_COVERAGE
@@ -178,7 +178,13 @@ namespace Skylighting
 	}
 #endif
 
-#if defined(PSHADER) || defined(SKYLIGHTING_PROBE_REGISTER)
+#if defined(PSHADER) || defined(VSHADER) || defined(SKYLIGHTING_PROBE_REGISTER)
+	float3 GetWrappedProbeUVW(float3 uvw, uint3 arrayOrigin)
+	{
+		float3 cellVxCoord = clamp(uvw * ARRAY_DIM, 0.5, float3(ARRAY_DIM) - 0.5);
+		return (cellVxCoord + float3(arrayOrigin)) / float3(ARRAY_DIM);
+	}
+
 	sh2 SampleWithOrigin(float3 positionMS, float3 normalWS, float3 positionOffset, uint3 arrayOrigin
 #	if defined(SKYLIGHTING_SHADOW_VIS)
 		,
@@ -213,7 +219,7 @@ namespace Skylighting
 
 		sh2 shSum = 0;
 		float shWsum = 0;
-#	if defined(SKYLIGHTING_SHADOW_VIS)
+#	if defined(SKYLIGHTING_SHADOW_VIS) && !defined(SKYLIGHTING_LINEAR_WRAP_SAMPLER)
 		float shadowSum = 0;
 		float shadowWsum = 0;
 #	endif
@@ -248,7 +254,7 @@ namespace Skylighting
 			shSum = SphericalHarmonics::Add(shSum, SphericalHarmonics::Scale(SkylightingProbeArray[cellTexID], shW));
 			shWsum += shW;
 
-#	if defined(SKYLIGHTING_SHADOW_VIS)
+#	if defined(SKYLIGHTING_SHADOW_VIS) && !defined(SKYLIGHTING_LINEAR_WRAP_SAMPLER)
 			[branch] if (sampleShadowVisibility)
 			{
 				shadowSum += ShadowVisibilityProbeArray[cellTexID] * triW;
@@ -262,7 +268,14 @@ namespace Skylighting
 		float3 dists = min(fadeUVW, 1 - fadeUVW);
 		float edgeDist = min(dists.x, min(dists.y, dists.z));
 		float fadeOut = saturate(edgeDist / FADE_MARGIN);
+#		if defined(SKYLIGHTING_LINEAR_WRAP_SAMPLER)
+		[branch] if (sampleShadowVisibility)
+		{
+			shadowVisibility = lerp(1.0, ShadowVisibilityProbeArray.SampleLevel(SKYLIGHTING_LINEAR_WRAP_SAMPLER, GetWrappedProbeUVW(uvw, arrayOrigin), 0), fadeOut);
+		}
+#		else
 		shadowVisibility = lerp(1.0, shadowSum / max(shadowWsum, EPSILON_WEIGHT_SUM), fadeOut);
+#		endif
 #	endif
 
 		return SphericalHarmonics::Scale(shSum, rcp(shWsum + EPSILON_WEIGHT_SUM));
@@ -283,19 +296,19 @@ namespace Skylighting
 		);
 	}
 
-	float GetSkylightingDiffuse(sh2 skylightingSH, float3 positionMS, float3 evalNormal, float vertexAO = 1.0)
+	float GetSkylightingDiffuse(sh2 skylightingSH, float3 positionMS, float3 evalNormal, float vertexAO = 1.0, float fadeOutFactor = -1.0)
 	{
 		if (SharedData::InInterior)
 			return 1.0;
 
 		float3 candidateNormal = float3(evalNormal.xy, max(0.0, evalNormal.z));
 		float3 biasedNormal = dot(candidateNormal, candidateNormal) > 1e-6 ? normalize(candidateNormal) : float3(0, 0, 1);
-		float fadeOutFactor = GetFadeOutFactor(positionMS);
+		if (fadeOutFactor < 0.0)
+			fadeOutFactor = GetFadeOutFactor(positionMS);
 		float skylightingDiffuse = EvaluateDiffuse(skylightingSH, biasedNormal, fadeOutFactor);
 
 		return saturate(skylightingDiffuse / max(vertexAO, EPSILON_DIVISION));
 	}
-
 	sh2 SampleNoBias(float3 positionMS)
 	{
 		sh2 scaledUnitSH = UNIT_SH / 1e-10;
@@ -309,6 +322,9 @@ namespace Skylighting
 		if (any(uvw < 0) || any(uvw > 1))
 			return scaledUnitSH;
 
+#	if defined(SKYLIGHTING_LINEAR_WRAP_SAMPLER)
+		return SkylightingProbeArray.SampleLevel(SKYLIGHTING_LINEAR_WRAP_SAMPLER, GetWrappedProbeUVW(uvw, SharedData::skylightingSettings.ArrayOrigin.xyz), 0);
+#	else
 		float3 cellVxCoord = uvw * ARRAY_DIM;
 		int3 cell000 = floor(cellVxCoord - 0.5);
 		float3 trilinearPos = cellVxCoord - 0.5 - cell000;
@@ -334,6 +350,45 @@ namespace Skylighting
 		}
 
 		return SphericalHarmonics::Scale(sum, rcp(wsum + EPSILON_WEIGHT_SUM));
+#	endif
+	}
+
+	sh2 SampleFast(float3 positionMS
+#	if defined(SKYLIGHTING_SHADOW_VIS)
+		,
+		out float shadowVisibility, bool sampleShadowVisibility = true
+#	endif
+	)
+	{
+		sh2 scaledUnitSH = UNIT_SH / 1e-10;
+#	if defined(SKYLIGHTING_SHADOW_VIS)
+		shadowVisibility = 1.0;
+#	endif
+		if (SharedData::InInterior)
+			return scaledUnitSH;
+
+		float3 positionMSAdjusted = positionMS - SharedData::skylightingSettings.PosOffset.xyz;
+		float3 uvw = positionMSAdjusted / ARRAY_SIZE + .5;
+		if (any(uvw < 0) || any(uvw > 1))
+			return scaledUnitSH;
+
+#	if defined(SKYLIGHTING_LINEAR_WRAP_SAMPLER)
+		float3 wrappedUVW = GetWrappedProbeUVW(uvw, SharedData::skylightingSettings.ArrayOrigin.xyz);
+#		if defined(SKYLIGHTING_SHADOW_VIS)
+		[branch] if (sampleShadowVisibility)
+		{
+			float3 dists = min(uvw, 1 - uvw);
+			float edgeDist = min(dists.x, min(dists.y, dists.z));
+			float fadeOut = saturate(edgeDist / FADE_MARGIN);
+			shadowVisibility = lerp(1.0, ShadowVisibilityProbeArray.SampleLevel(SKYLIGHTING_LINEAR_WRAP_SAMPLER, wrappedUVW, 0), fadeOut);
+		}
+#		endif
+		return SkylightingProbeArray.SampleLevel(SKYLIGHTING_LINEAR_WRAP_SAMPLER, wrappedUVW, 0);
+#	elif defined(SKYLIGHTING_SHADOW_VIS)
+		return Sample(positionMS, float3(0, 0, 1), shadowVisibility, sampleShadowVisibility);
+#	else
+		return SampleNoBias(positionMS);
+#	endif
 	}
 
 	/** @brief Returns skylightingSH, re-sampled at the clamped height when positionMS lies above or below the probe volume. */

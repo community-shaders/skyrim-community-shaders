@@ -113,10 +113,11 @@ void Skylighting::ReleaseProbeVolumes()
 {
 	if (!texProbeArray)
 		return;
-	ID3D11ShaderResourceView* nullViews[2] = {};
+	ID3D11ShaderResourceView* nullViews[4] = {};
 	auto context = globals::d3d::context;
 	context->PSSetShaderResources(50, 2, nullViews);
 	context->PSSetShaderResources(53, 1, nullViews);
+	context->VSSetShaderResources(50, 4, nullViews);
 	for (auto** volume : { &texProbeArray, &texAccumFramesArray, &texProbeCoverage, &texShadowBitmask, &texShadowVisibility }) {
 		delete *volume;
 		*volume = nullptr;
@@ -208,6 +209,17 @@ void Skylighting::SetupResources()
 		samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
 		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, comparisonSampler.put()));
 		Util::SetResourceName(comparisonSampler.get(), "Skylighting::ComparisonSampler");
+
+		D3D11_SAMPLER_DESC wrapDesc = {};
+		wrapDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		wrapDesc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+		wrapDesc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+		wrapDesc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+		wrapDesc.MaxAnisotropy = 1;
+		wrapDesc.MinLOD = 0;
+		wrapDesc.MaxLOD = D3D11_FLOAT32_MAX;
+		DX::ThrowIfFailed(device->CreateSamplerState(&wrapDesc, linearWrapSampler.put()));
+		Util::SetResourceName(linearWrapSampler.get(), "Skylighting::LinearWrapSampler");
 	}
 
 	CompileComputeShaders();

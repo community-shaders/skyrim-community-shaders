@@ -99,6 +99,7 @@ public:
 	ID3D11ComputeShader* collisionUpdateCS;
 
 	Texture2D* collisionTexture = nullptr;
+	Texture2D* collisionTileMask = nullptr;
 
 	/** @brief Creates the collision texture, structured buffers for bounding boxes and collision instances. */
 	virtual void SetupResources() override;
@@ -114,12 +115,16 @@ public:
 	 * MAX_COLLISIONS_PER_BOUNDING_BOX shapes each.
 	 */
 	void QueueCollisions();
+	/** @brief Uploads queued collision data and updates the collision texture once per frame. */
+	void UpdateCollisionData();
 	/**
-	 * @brief Uploads queued collision data to GPU buffers and dispatches the collision texture update.
+	 * @brief Updates the collision data and binds it to the grass vertex shader.
 	 *
-	 * Called once per frame from the grass shader setup geometry hook.
+	 * Called from the grass shader setup geometry hook.
 	 */
 	void Update();
+	/** @brief Binds the collision constants and tile mask to the culling shader. */
+	void BindCullCollisionResources(ID3D11DeviceContext* context) const;
 
 	/** @brief Direction grass leans: the shared wind's, or the engine's when the setting or the feature is off. */
 	[[nodiscard]] float2 GetWindDirection(float2 a_engineDirection) const;
