@@ -32,6 +32,17 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FarLODPixelSize,
 	MeshLODBandPixels)
 
+namespace
+{
+	using GrassTechnique = SIE::ShaderCache::GrassShaderTechniques;
+
+	bool IsGrassDepthTechnique()
+	{
+		const auto technique = SIE::ShaderCache::GetGrassTechnique(globals::state->currentPixelDescriptor);
+		return technique == GrassTechnique::RenderDepth || technique == GrassTechnique::RenderDepthStencil;
+	}
+}
+
 void GrassOptimizations::LoadSettings(json& o_json)
 {
 	settings = o_json;
@@ -295,7 +306,7 @@ GrassOptimizations::GrassPassSetup GrassOptimizations::SetupGrassPass(RE::BSShad
 		if (first == group->buckets.end())
 			return GrassPassSetup::kCovered;
 
-		SetupOptimizedPass(**first);
+		SetupOptimizedPass(**first, IsGrassDepthTechnique(), false);
 
 		return GrassPassSetup::kOptimized;
 	}
@@ -311,7 +322,7 @@ GrassOptimizations::GrassPassSetup GrassOptimizations::SetupGrassPass(RE::BSShad
 	return GrassPassSetup::kNative;
 }
 
-void GrassOptimizations::SetupOptimizedPass(const GrassBucket& b)
+void GrassOptimizations::SetupOptimizedPass(const GrassBucket& b, bool isDepthPass, bool isSimplePass)
 {
 	ID3D11Buffer* bucketCB = cullBucketCB->CB();
 	UINT windowFirst = (b.cullSlot * kSlotBytes + kSlotMaterialOffset) / 16;
@@ -326,29 +337,35 @@ void GrassOptimizations::SetupOptimizedPass(const GrassBucket& b)
 	// Canopy heights use bucket constants, while shader flags stay shared.
 	globals::state->SetGrassFlags(b.drawResources.key.draw.sphereNormal, b.drawResources.key.draw.pbrMaterial);
 
-	if (b.drawResources.key.draw.pbrMaterial) {
-		TruePBR::SetGrassPBRTextures(static_cast<const BSLightingShaderMaterialPBR*>(b.drawResources.material.get()));
+	if (b.drawResources.key.draw.pbrMaterial && !isDepthPass) {
+		TruePBR::SetGrassPBRTextures(static_cast<const BSLightingShaderMaterialPBR*>(b.drawResources.material.get()), isSimplePass);
 		UINT materialNum = 16;
 		ctx1->PSSetConstantBuffers1(1, 1, &bucketCB, &windowFirst, &materialNum);
 	}
 }
 
-void GrassOptimizations::BindSpecializedPS(const GrassBucket& b)
+void GrassOptimizations::BindSpecializedPS(const GrassBucket& b, bool isSimplePass)
 {
 	auto* state = globals::state;
 	auto* shaderCache = globals::shaderCache;
-	const auto technique = static_cast<SIE::ShaderCache::GrassShaderTechniques>(state->currentPixelDescriptor & 0b1111);
-	if (technique != SIE::ShaderCache::GrassShaderTechniques::TruePbr || !shaderCache->IsEnabled() || !state->currentShader || !state->customPixelShader)
+	if (!shaderCache->IsEnabled() || !state->currentShader || !state->customPixelShader)
 		return;
 
 	if (!basePassPS)
 		basePassPS = reinterpret_cast<ID3D11PixelShader*>(state->customPixelShader->shader);
 
+	const bool isTruePbr = SIE::ShaderCache::GetGrassTechnique(state->currentPixelDescriptor) == GrassTechnique::TruePbr;
 	const uint32_t baseDesc = state->modifiedPixelDescriptor;
-	uint32_t desiredDesc = TruePBR::GetGrassPBRPixelDescriptor(baseDesc, b.drawResources.key.material.constants.flags);
+	uint32_t desiredDesc = baseDesc;
+
+	if (isSimplePass)
+		desiredDesc |= static_cast<uint32_t>(SIE::ShaderCache::GrassShaderFlags::SimpleShading);
+	else if (isTruePbr)
+		desiredDesc = TruePBR::GetGrassPBRPixelDescriptor(desiredDesc, b.drawResources.key.material.constants.flags);
 
 	// Displacement needs the alpha test to keep its offset inside the cutout.
-	const bool hasDisplacement = (desiredDesc & static_cast<uint32_t>(SIE::ShaderCache::GrassShaderFlags::PbrNoDisplacement)) == 0;
+	const bool hasDisplacement = !isSimplePass && isTruePbr &&
+	                             (desiredDesc & static_cast<uint32_t>(SIE::ShaderCache::GrassShaderFlags::PbrNoDisplacement)) == 0;
 	if (globals::game::shadowState->GetRuntimeData().depthStencilDepthMode == RE::BSGraphics::DepthStencilDepthMode::kTestEqual && !hasDisplacement) {
 		desiredDesc &= ~static_cast<uint32_t>(SIE::ShaderCache::GrassShaderFlags::AlphaTest);
 	}
@@ -362,8 +379,12 @@ void GrassOptimizations::BindSpecializedPS(const GrassBucket& b)
 	}
 }
 
-void GrassOptimizations::DrawBucket(GrassBucket& b)
+void GrassOptimizations::DrawBucketDrawGroup(GrassBucket& b, uint32_t drawGroup, uint32_t tier)
 {
+	const auto& records = bucketStore.cullOutput.tiers[tier];
+	if (!((activeDrawGroupMask >> drawGroup) & 1u) || !records)
+		return;
+
 	auto* ctx = globals::d3d::context;
 	const uint64_t vertexDesc = b.drawResources.key.vertexDesc;
 	auto* meshVB = b.drawResources.vertexBuffer.get();
@@ -371,6 +392,22 @@ void GrassOptimizations::DrawBucket(GrassBucket& b)
 	const UINT vertexStride = VertexStrideFromDesc(vertexDesc);
 	if (!meshVB || !indexB || !vertexStride)
 		return;
+
+	ID3D11Buffer* vertexBuffer = meshVB;
+	ID3D11Buffer* indexBuffer = indexB;
+	UINT stride = vertexStride;
+	uint64_t activeVertexDesc = vertexDesc;
+
+	if (tier) {
+		const auto* lod = b.lodMeshes[tier - 1];
+		if (!lod)
+			return;
+
+		vertexBuffer = lod->vertexBuffer;
+		indexBuffer = lod->indexBuffer;
+		stride = lod->vertexStride;
+		activeVertexDesc = lod->vertexDesc;
+	}
 
 	// Profile the technique as one pass, closed by RestoreTechnique.
 	if (!drawPassOpen && globals::profiler->IsActive()) {
@@ -385,8 +422,8 @@ void GrassOptimizations::DrawBucket(GrassBucket& b)
 		shadowState.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_PRIMITIVE_TOPO);
 	}
 
-	if (shadowState.vertexDesc != vertexDesc) {
-		shadowState.vertexDesc = vertexDesc;
+	if (shadowState.vertexDesc != activeVertexDesc) {
+		shadowState.vertexDesc = activeVertexDesc;
 		shadowState.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_VERTEX_DESC);
 	}
 
@@ -420,45 +457,38 @@ void GrassOptimizations::DrawBucket(GrassBucket& b)
 
 	// Share complexity and canopy constants across LOD tiers.
 	ID3D11Buffer* bucketCB = cullBucketCB->CB();
-	UINT bucketFirst = b.cullSlot * (kSlotBytes / 16);
+	UINT bucketFirst = (b.cullSlot * kSlotBytes + (drawGroup >= kTierCount ? kSlotSimpleOffset : 0u)) / 16;
 	UINT bucketNum = 16;
 	ctx1->VSSetConstantBuffers1(13, 1, &bucketCB, &bucketFirst, &bucketNum);
 
-	bool bindSharedViews = true;
-	for (uint32_t tier = 0; tier < kTierCount; ++tier) {
-		ID3D11Buffer* vertexBuffer = meshVB;
-		ID3D11Buffer* indexBuffer = indexB;
-		UINT stride = vertexStride;
+	// A zero-stride instance stream satisfies the input layout while the shader reads cull records.
+	ID3D11Buffer* vbs[2] = { vertexBuffer, vertexBuffer };
+	const UINT strides[2] = { stride, 0 };
+	const UINT offsets[2] = { 0, 0 };
+	ctx->IASetIndexBuffer(indexBuffer, DXGI_FORMAT_R16_UINT, 0);
+	ctx->IASetVertexBuffers(0, 2, vbs, strides, offsets);
 
-		if (tier) {
-			const auto* lod = b.lodMeshes[tier - 1];
-			if (!lod)
-				continue;
+	ID3D11ShaderResourceView* recordSRV = records->srv.get();
+	ctx->VSSetShaderResources(2, 1, &recordSRV);
 
-			vertexBuffer = lod->vertexBuffer;
-			indexBuffer = lod->indexBuffer;
-			stride = lod->vertexStride;
-
-			if (shadowState.vertexDesc != lod->vertexDesc) {
-				shadowState.vertexDesc = lod->vertexDesc;
-				shadowState.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_VERTEX_DESC);
-				SetDirtyStates(0);
-			}
-		}
-
-		// A zero-stride instance stream satisfies the input layout while the shader reads cull records.
-		ID3D11Buffer* vbs[2] = { vertexBuffer, vertexBuffer };
-		const UINT strides[2] = { stride, 0 };
-		const UINT offsets[2] = { 0, 0 };
-		ctx->IASetIndexBuffer(indexBuffer, DXGI_FORMAT_R16_UINT, 0);
-		ctx->IASetVertexBuffers(0, 2, vbs, strides, offsets);
-
-		// The engine does not track VS resources, so only the record SRV changes between tiers.
-		ID3D11ShaderResourceView* instanceViews[4] = { bucketStore.cullOutput.compactedSRVs[tier].get(), bucketStore.InstancePoolSRV(), bucketStore.GroupPoolSRV(), b.complexSRV };
-		ctx->VSSetShaderResources(2, std::exchange(bindSharedViews, false) ? 4 : 1, instanceViews);
-
-		ctx->DrawIndexedInstancedIndirect(bucketStore.arguments->resource.get(), (b.cullSlot * kTierCount + tier) * kArgsStride);
+	if (!IsGrassDepthTechnique()) {
+		ID3D11ShaderResourceView* lightingSRV = bucketStore.cullOutput.lightingTiers[tier] ? bucketStore.cullOutput.lightingTiers[tier]->srv.get() : nullptr;
+		ctx->VSSetShaderResources(6, 1, &lightingSRV);
 	}
+
+	if (!b.drawResources.key.draw.pbrMaterial) {
+		ID3D11ShaderResourceView* complexSRV = b.complexSRV;
+		ctx->VSSetShaderResources(5, 1, &complexSRV);
+	}
+
+	ctx->DrawIndexedInstancedIndirect(bucketStore.arguments->resource.get(), (b.cullSlot * kDrawGroupCount + drawGroup) * kArgsStride);
+}
+
+void GrassOptimizations::DrawBucket(GrassBucket& b, bool isSimplePass)
+{
+	const uint32_t baseDrawGroup = isSimplePass ? kTierCount : 0u;
+	for (uint32_t tier = 0; tier < kTierCount; ++tier)
+		DrawBucketDrawGroup(b, baseDrawGroup + tier, tier);
 }
 
 void GrassOptimizations::RestoreBasePassPS()
@@ -723,22 +753,61 @@ void GrassOptimizations::Hooks::DrawInstanceTriShape::thunk(RE::BSRenderPass*, R
 	auto& self = globals::features::grassOptimizations;
 	const auto* snapshot = self.ActiveSnapshot();
 
-	if (const auto* group = snapshot ? snapshot->FindGroup(geometry) : nullptr) {
-		bool first = true;
+	const auto* group = snapshot ? snapshot->FindGroup(geometry) : nullptr;
+	if (!group) {
+		DrawVanilla(geometry);
+		return;
+	}
 
-		for (auto* bucket : group->buckets) {
-			if (!self.IsBucketDrawable(*bucket))
+	if (IsGrassDepthTechnique()) {
+		// Draw near tiers first for early-Z rejection.
+		for (uint32_t tier = 0; tier < kTierCount; ++tier) {
+			const bool hasFull = ((self.activeDrawGroupMask >> tier) & 1u) != 0;
+			const bool hasSimple = ((self.activeDrawGroupMask >> (tier + kTierCount)) & 1u) != 0;
+
+			if (!hasFull && !hasSimple)
 				continue;
 
-			if (!std::exchange(first, false))
-				self.SetupOptimizedPass(*bucket);
+			for (auto* bucket : group->buckets) {
+				if (!self.IsBucketDrawable(*bucket))
+					continue;
+				if (tier && !bucket->lodMeshes[tier - 1])
+					continue;
 
-			self.BindSpecializedPS(*bucket);
-			self.DrawBucket(*bucket);
+				self.SetupOptimizedPass(*bucket, true, false);
+				
+				if (hasFull)
+					self.DrawBucketDrawGroup(*bucket, tier, tier);
+				if (hasSimple)
+					self.DrawBucketDrawGroup(*bucket, tier + kTierCount, tier);
+			}
 		}
 
-	} else {
-		DrawVanilla(geometry);
+		return;
+	}
+
+	bool first = true;
+	for (auto* bucket : group->buckets) {
+		if (!self.IsBucketDrawable(*bucket))
+			continue;
+
+		if (!std::exchange(first, false))
+			self.SetupOptimizedPass(*bucket, false, false);
+
+		self.BindSpecializedPS(*bucket, false);
+		self.DrawBucket(*bucket, false);
+	}
+
+	if ((self.activeDrawGroupMask & (((1u << kTierCount) - 1u) << kTierCount)) == 0)
+		return;
+
+	for (auto* bucket : group->buckets) {
+		if (!self.IsBucketDrawable(*bucket))
+			continue;
+
+		self.SetupOptimizedPass(*bucket, false, true);
+		self.BindSpecializedPS(*bucket, true);
+		self.DrawBucket(*bucket, true);
 	}
 }
 

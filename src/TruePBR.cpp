@@ -1948,7 +1948,7 @@ struct BSGrassShader_SetupMaterial
 		// Let vanilla bind the diffuse texture and clamp addressing, so it matches the depth pass
 		func(shader, material);
 
-		const auto technique = static_cast<SIE::ShaderCache::GrassShaderTechniques>(globals::state->currentPixelDescriptor & 0b1111);
+		const auto technique = SIE::ShaderCache::GetGrassTechnique(globals::state->currentPixelDescriptor);
 		if (technique != SIE::ShaderCache::GrassShaderTechniques::TruePbr) {
 			return;
 		}
