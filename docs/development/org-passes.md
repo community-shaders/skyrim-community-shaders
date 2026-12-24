@@ -270,7 +270,8 @@ A kept recording points at memory whose contents the commit writes each run:
 
 - **Latches** (`org::LatchBlock`, made with `RenderGraph::MakeLatch`). A small host-visible region per run. The commit writes
   values with `latch->WriteValue(run, offset, value)` or `Write`. `Record` finds the region with `latch->At(a_recording.Run())`
-  and passes its descriptor and offset to the shader. Matrices, counts and stamps go here.
+  and passes its descriptor and offset to the shader. Matrices, counts and stamps go here. A large block that a hot shader reads many
+  times binds the region's constant view instead (`Bind::Constants`, [shader-workflow.md](./shader-workflow.md#dual-target-shaders-d3d11-and-org)).
 - **Run gates** (`RenderGraph::RunGate::Create(name, entries)`). Indirect dispatch or draw counts per entry. The commit opens
   entries with `OpenDispatch` or `OpenDraw`; a closed entry runs zero groups.
 - **Run slots** (`org::RunSlots<T>`). An immutable CPU object per run: the commit calls `Store(run, value)`, and a pass recorded

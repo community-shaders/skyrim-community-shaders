@@ -99,10 +99,10 @@ namespace
 			return a_texture ? Bind::SrvArray(a_texture) : null;
 		}
 
-		// The push block: the shared handles, the table, then the latches in Volumetrics.cs.hlsl's order.
+		// The push block: the shared handles, the table, the cloud constants, then the latches in Volumetrics.cs.hlsl's order.
 		static auto push(std::uint32_t a_dispatchRect)
 		{
-			return std::vector<Bind>{ Bind::Shared(), Bind::Table(), Bind::Latch(kCloudOffset), Bind::Latch(a_dispatchRect), Bind::Latch(kAmbientOffset),
+			return std::vector<Bind>{ Bind::Shared(), Bind::Table(), Bind::Constants(kCloudOffset), Bind::Latch(a_dispatchRect), Bind::Latch(kAmbientOffset),
 				Bind::Latch(kSingleStormOffset), Bind::Latch(kVoxelUpdateOffset), Bind::Latch(kShadowLightOffset), Bind::Latch(kStormsOffset),
 				Bind::Latch(kWeightsOffset), Bind::Latch(kVoxelsOffset), Bind::Latch(kSegmentsOffset) };
 		}

@@ -30,7 +30,7 @@
 
 #define GI_TRACE_RESOURCES(X)                         \
 	X(SHARED, ConstantBuffer, Shared, 0)              \
-	X(EXTERN_LATCH, SSGIConstants, SsgiFrame, 1)      \
+	X(EXTERN, SSGIConstants, SsgiConstants, 1)        \
 	X(EXTERN, SamplerState, samplerPointClamp, 0)     \
 	X(EXTERN, SamplerState, samplerLinearClamp, 1)    \
 	X(SRV, Texture2D<float>, srcWorkingDepth, 0)      \

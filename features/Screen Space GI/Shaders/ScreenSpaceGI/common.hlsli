@@ -20,61 +20,33 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 
+#include "Common/ConstantFields.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/OrgResources.hlsli"
 #include "Common/SharedData.hlsli"
+#include "ScreenSpaceGI/Constants.hlsli"
 
 // SSGI's per-frame constants, read as SsgiFrame.<name> on both paths. D3D11: the cbuffer at b1.
-// ORG: the frame's latch region; each shader lists X(EXTERN_LATCH, SSGIConstants, SsgiFrame, 1)
-// for its handle and offset. The matrix is the four rows C++ writes, so no load depends on matrix
-// packing: read it through SsgiPrevInvViewMat().
+// ORG: a constant buffer view of the frame's latch region; each shader lists X(EXTERN, SSGIConstants, SsgiConstants, 1)
+// for its handle.
 struct SSGIConstants
 {
-	float4 PrevInvViewMat[4];  // the rows C++ writes, which the cbuffer reads as columns
-	float4 NDCToViewMul;
-	float4 NDCToViewAdd;
-
-	float2 TexDim;
-	float2 RcpTexDim;
-	float2 FrameDim;
-	float2 RcpFrameDim;
-
-	float pad0;
-
-	uint NumSlices;
-	uint NumSteps;
-
-	float MinScreenRadius;
-	float AORadius;
-	float GIRadius;
-	float EffectRadius;
-	float Thickness;
-	float2 DepthFadeRange;
-	float DepthFadeScaleConst;
-
-	float GISaturation;
-	float GIDistanceCompensation;
-	float GICompensationMaxDist;
-	float pad1;
-
-	float AOPower;
-	float GIStrength;
-
-	float DepthDisocclusion;
-	float NormalDisocclusion;
-	uint MaxAccumFrames;
-
-	float BlurRadius;
-	float DistanceNormalisation;
-	float2 pad;
+	SSGI_CONSTANT_FIELDS(CONSTANT_FIELD, CONSTANT_FIELD_ARRAY)
 };
 
-ORG_RESOURCE(LATCH, SSGIConstants, SsgiFrame, 1)
+struct SSGIConstantBuffer
+{
+	SSGIConstants frame;
+};
 
-/** The previous frame's inverse view matrix. The rows C++ writes, read as columns as a float4x4 cbuffer member would be. */
+ORG_RESOURCE(CBUFFER, SSGIConstantBuffer, SsgiConstants, 1)
+// Read once for the whole shader. DXC leaves fields undefined in a static copied from the buffer itself, so the copy is of a member.
+static const SSGIConstants SsgiFrame = ORG_CB(SsgiConstants).frame;
+
+/** The previous frame's inverse view matrix. The rows C++ writes, read as columns. */
 float4x4 SsgiPrevInvViewMat()
 {
-	return transpose(float4x4(SsgiFrame.PrevInvViewMat[0], SsgiFrame.PrevInvViewMat[1], SsgiFrame.PrevInvViewMat[2], SsgiFrame.PrevInvViewMat[3]));
+	return transpose(SsgiFrame.PrevInvViewMat);
 }
 
 float ResolveAO(float x)

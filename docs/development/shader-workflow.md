@@ -103,11 +103,29 @@ boundary. Put `PUSH` entries last.
   does the second half for you. The recording stays the same from
   frame to frame. The struct must have the same layout packed tightly as in cbuffer packing (no member crosses a 16-byte row,
   no gaps), because DXC loads it from a raw buffer.
-- **`CBUFFER`**: constants that change only with the graph's build (settings, sizes), in a graph buffer with a CBV.
+- **`CBUFFER`**: constants that change only with the graph's build (settings, sizes), in a graph buffer with a CBV. Also a large
+  latched block that a hot shader reads many times, through the latch region's own constant view (below).
 - **The limit.** The whole push block is at most 32 words (128 bytes), Vulkan's guaranteed push-constant size. D3D12's root
   signature holds 64 words. Handles take one word each, so a pass with 12 resources has 20 words left for `PUSH` data.
   `ShaderBindings::Words<Block>()` fails to compile above the limit, and `tools/check-dual-target-shaders.py` checks the
   shader side.
+
+**Latched constants as a constant buffer.** On NVIDIA a raw `LATCH` load costs a memory read each time a field is used, in a loop
+or in every sample. A `CBUFFER` view of the same region is read through the constant cache. Use it for a block that a hot loop reads,
+and keep `LATCH` for small blocks, indexed tables and data over 64 KB:
+
+- The client writes the block into its latch as usual, at an offset that is a multiple of 256.
+- The bindings name it with `Bind::Constants(offset)` (`AnchorPasses`) or `ShaderBindings::ConstantsOf(*latch, run, offset)`. It takes
+  one word of the push block, the handle, where a `LATCH` takes two.
+- The shader declares `CBUFFER` and reads the fields as `ORG_CB(Name).field`, which works on every path. When many functions read
+  them, copy them once into a `static const` struct: it is faster than reading the buffer at every use. Copy a member that holds the
+  fields, not the buffer itself: DXC leaves fields of such a copy undefined in DXIL. Index arrays in the buffer, not in a copy.
+- List the fields once, with `CONSTANT_FIELD(type, name)` and `CONSTANT_FIELD_ARRAY(type, name, count)`, in an `.hlsli` that both the
+  shader and the C++ struct expand (`package/Shaders/Common/ConstantFields.hlsli`, `src/RenderGraph/ConstantFields.h`).
+  `CS_ASSERT_CONSTANT_LAYOUT(Struct, FIELDS)` then fails the build when C++ places a field elsewhere than cbuffer packing does.
+
+The latch owns the views: one per offset, made on first use and released with the memory after the GPU has finished with it.
+`features/Screen Space GI/Shaders/ScreenSpaceGI/Constants.hlsli` is an example.
 
 **Large constant buffers read as globals.** A shader whose D3D11 code reads a cbuffer's fields by their bare names (Color
 Grading, Depth of Field, Lens Flare) lists the fields once, as `M(type, name)` and `A(type, name, count)`, and declares them

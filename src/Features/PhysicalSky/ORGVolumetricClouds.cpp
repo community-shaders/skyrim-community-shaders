@@ -66,8 +66,8 @@ namespace
 	constexpr const char* kVolumetricsShader = "PhysicalSky/Volumetrics.cs.hlsl";
 	constexpr const char* kMiddleBoundsShader = "PhysicalSky/MidCloudBounds.cs.hlsl";
 	constexpr const char* kBoundaryShader = "PhysicalSky/CloudBoundary.hlsl";
-	// Volumetrics.cs.hlsl's push block: the shared handles, the table, then ten latches.
-	constexpr std::uint32_t kCloudWords = 4 + 2 + 10 * 2;
+	// Volumetrics.cs.hlsl's push block: the shared handles, the table, the cloud constants, then nine latches.
+	constexpr std::uint32_t kCloudWords = 4 + 2 + 1 + 9 * 2;
 	// MidCloudBounds.cs.hlsl's: the weather map, the finer mip and the output mip.
 	constexpr std::uint32_t kMiddleBoundsWords = 3;
 	// CloudBoundary.hlsl's: the shared handles, the NDF height and modeling maps, the sampler and the parameters' latch.

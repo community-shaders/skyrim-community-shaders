@@ -176,12 +176,15 @@ namespace RenderGraph::AnchorPasses
 					break;
 				case Bind::Kind::Latch:
 					{
-						// Builder::Check refuses a Latch entry without a latch.
+						// Builder::Check refuses a Latch or Constants entry without a latch.
 						const auto latch = ShaderBindings::LatchOf(*a_latch, a_recording.Run(), bind.value);
 						words.data[words.count++] = latch.handle;
 						words.data[words.count++] = latch.offset;
 						break;
 					}
+				case Bind::Kind::Constants:
+					words.data[words.count++] = ShaderBindings::ConstantsOf(*a_latch, a_recording.Run(), bind.value);
+					break;
 				case Bind::Kind::Shared:
 					{
 						const auto shared = SharedConstants::Index(a_recording, a_declared.shared);
@@ -734,8 +737,12 @@ namespace RenderGraph::AnchorPasses
 				Fail(std::format("{}: {} is not published", a_name, bind.id));
 				return false;
 			}
-			if (bind.kind == Bind::Kind::Latch && !latch) {
+			if ((bind.kind == Bind::Kind::Latch || bind.kind == Bind::Kind::Constants) && !latch) {
 				Fail(std::format("{}: a latch entry without the client's latch", a_name));
+				return false;
+			}
+			if (bind.kind == Bind::Kind::Constants && (bind.value % org::ConstantViews::kAlignment || bind.value >= latch->Stride())) {
+				Fail(std::format("{}: a constant buffer cannot start at byte {} of the latch", a_name, bind.value));
 				return false;
 			}
 		}

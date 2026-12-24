@@ -117,6 +117,7 @@ namespace ORGVolumetricCloudsDetail
 	static_assert(sizeof(PhysicalSky::VolumetricCloudCB) == 1344 && sizeof(CloudStormData) == 1840 && sizeof(VoxelCloudData) == 96 &&
 					  sizeof(SkyLightning::Segment) == 32 && sizeof(float4) == 16,
 		"Volumetrics.cs.hlsl's latch strides");
+	static_assert(kCloudOffset % org::ConstantViews::kAlignment == 0, "the cloud constants are read through a constant buffer view");
 	// The storm and voxel rects are put as the shader's uint4 (left, top, right, bottom).
 	static_assert(sizeof(Util::ScreenRect) == 16 && offsetof(Util::ScreenRect, bottom) == 12, "CloudDispatch's rect layout");
 	static_assert(kStormRectOffset % 16 == 0 && kAmbientOffset % 16 == 0 && kShadowLightOffset % 16 == 0 && kBoundaryOffset % 16 == 0 &&

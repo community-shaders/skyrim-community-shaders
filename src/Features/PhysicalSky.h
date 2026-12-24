@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RenderGraph/ConstantFields.h"
 #include "Snapshot/FrameSnapshot.h"
 #include "Snapshot/PresentationClock.h"
 #include "Utils/AsyncShaderSet.h"
@@ -16,6 +17,8 @@
 #include "PhysicalSky/Ndf.h"
 #include "PhysicalSky/Storm.h"
 #include "PhysicalSky/VoxelCloud.h"
+// The cloud constants, from the field list the shader includes.
+#include "../../features/Physical Sky/Shaders/PhysicalSky/CloudConstants.hlsli"
 #include <ORGModuleServices/Async/PublishedValue.h>
 
 struct PhysicalSky final : public Feature
@@ -515,114 +518,9 @@ struct PhysicalSky final : public Feature
 	// Volumetric cloud constants (compute-only)
 	struct VolumetricCloudCB
 	{
-		float rayMarchRange;
-		float shadowVolumeRange;
-		float marchStepScale;
-		uint cloudFrameIndex;
-
-		float2 rcpFrameDim;
-		float2 activeFrameDim;
-		float2 lowFrameDim;
-		float2 previousFrameDim;
-
-		float3 dirlightDir;
-		float bottomZ;
-		float3 previousCamera;
-		float planetRadius;
-
-		float lowestCloudAltitude;
-		float highestCloudAltitude;
-		float lowCloudBaseAltitude;
-		float lowCloudTopAltitude;
-
-		float lowCloudTraceBottomAltitude;
-		float lowCloudTraceTopAltitude;
-		float cloudCurvatureRadius;
-		float cloudEvolutionDelta;
-
-		float shadowVolumeBottom;
-		float shadowVolumeTop;
-		uint historyValid;
-		uint cirrusEnabled;
-
-		float2 lowNdfFrequency;
-		float2 noiseWindOffset;
-		float2 cloudWindDelta;
-		float2 cloudShapeShear;
-		float2 previousShapeShear;
-		float2 cirrusWindOffset;
-
-		float2 cirrusWindDelta;
-		float cirrusAltitude;
-		float cirrusUvInvSize;
-
-		float cirrusDensityScale;
-		float cirrusLightThickness;
-		float phaseForwardG;
-		float phaseBackwardG;
-
-		float lowDensityScale;
-		float coverageBottomPower;
-		float coverageHeightRange;
-		float bottomDensityPower;
-
-		float bottomDensityWidth;
-		float topExpansion;
-		float scatterDensityThreshold;
-		float scatterDensityPower;
-
-		float cloudLightingScale;
-		float sunExtinction;
-		float viewExtinction;
-		float ambientStrength;
-
-		float msAlbedo;
-		float msStrength;
-		float msBoundaryWidth;
-		float msTransportExtinction;
-
-		float4 cloudEvolution;
-		float4x4 previousViewProj;
-
-		float4 ndfBoundaryRect;
-		float4 localNdfRect;
-		float4 localNdfAltitude;
-		float4 localNdfAuxiliary;
-		float4 lowCloudPhase;
-		uint32_t stormCount;
-		uint32_t voxelCount;
-		float2 voxelAltitude;
-		uint32_t skipShapeNoise;
-		uint32_t useVoxelNoise;
-		float2 noisePadding;  // Previous curvature radius, weather-history refresh weight.
-		float4 middleLayer;
-		float4 middleShape;
-		std::array<float4, kCloudMsCalibrationSize> msCalibration;
-		float4 middleCells;
-		float4 middleBands;
-		float4 middleBandShape;
-		uint32_t cloudTraceScale;
-		uint32_t cloudAmbientSHOnly;
-		uint32_t cloudCascadeShadows;
-		uint32_t qualityPadding = 0;
+		PHYSSKY_CLOUD_CONSTANT_FIELDS(CONSTANT_FIELD, CONSTANT_FIELD_ARRAY)
 	};
-	static_assert(sizeof(VolumetricCloudCB) == 1344);
-	static_assert(offsetof(VolumetricCloudCB, dirlightDir) == 48);
-	static_assert(offsetof(VolumetricCloudCB, previousCamera) == 64);
-	static_assert(offsetof(VolumetricCloudCB, lowNdfFrequency) == 128);
-	static_assert(offsetof(VolumetricCloudCB, cirrusWindDelta) == 176);
-	static_assert(offsetof(VolumetricCloudCB, cloudLightingScale) == 240);
-	static_assert(offsetof(VolumetricCloudCB, cloudEvolution) == 272);
-	static_assert(offsetof(VolumetricCloudCB, previousViewProj) == 288);
-	static_assert(offsetof(VolumetricCloudCB, localNdfRect) == 368);
-	static_assert(offsetof(VolumetricCloudCB, lowCloudPhase) == 416);
-	static_assert(offsetof(VolumetricCloudCB, stormCount) == 432);
-	static_assert(offsetof(VolumetricCloudCB, middleLayer) == 464);
-	static_assert(offsetof(VolumetricCloudCB, msCalibration) == 496);
-	static_assert(offsetof(VolumetricCloudCB, middleCells) == 1280);
-	static_assert(offsetof(VolumetricCloudCB, middleBands) == 1296);
-	static_assert(offsetof(VolumetricCloudCB, middleBandShape) == 1312);
-	static_assert(offsetof(VolumetricCloudCB, cloudTraceScale) == 1328);
+	static_assert(kCloudMsCalibrationSize == PHYSSKY_CLOUD_MS_CALIBRATION);
 	eastl::unique_ptr<ConstantBuffer> volCloudCb = nullptr;
 	eastl::unique_ptr<ConstantBuffer> cloudDispatchCb;
 	eastl::unique_ptr<Texture2D> texVolStormMotion, texVolCubeStormMotion;
@@ -952,3 +850,5 @@ struct PhysicalSky final : public Feature
 		}
 	};
 };
+
+CS_ASSERT_CONSTANT_LAYOUT(PhysicalSky::VolumetricCloudCB, PHYSSKY_CLOUD_CONSTANT_FIELDS);

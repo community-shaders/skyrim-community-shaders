@@ -27,6 +27,7 @@ namespace ShaderBindings
 	using org::shader_bindings::Words;
 	using Latch = org::shader_bindings::Latch;
 	using org::shader_bindings::LatchOf;
+	using org::shader_bindings::ConstantsOf;
 	using org::shader_bindings::Data;
 	using SamplerPreset = org::shader_bindings::SamplerPreset;
 	using org::shader_bindings::SamplerDescOf;

@@ -21,16 +21,19 @@
 
 // Dual-target (Common/OrgResources.hlsli). On the render graph every program of this file has the same push block, and
 // reads every resource handle from one table (PhysicalSky/CloudTableList.hlsli). The constant
-// buffers and the per-frame structured buffers are latch regions. The C++ side fills the table and the regions.
+// buffers and the per-frame structured buffers are latch regions. The one that every sample reads is a constant buffer view.
+// The C++ side fills the table and the regions.
 #define ORG_SHARED_CONSTANTS
 #define ORG_HEADER_RESOURCES
 #define PS_CLOUD_TRANSPORT_EXTERN
+#include "Common/ConstantFields.hlsli"
 #include "Common/OrgResources.hlsli"
+#include "PhysicalSky/CloudConstants.hlsli"
 #include "PhysicalSky/CloudTableList.hlsli"
 
-// The push block (26 words). Each latch is a handle and a byte offset.
+// The push block (25 words). Each latch is a handle and a byte offset.
 // - CloudTable: the handle table, one uint per PHYSSKY_CLOUD_TABLE entry, at offset 0 of the pass's own buffer.
-// - VolumetricCloudConstants: the D3D11 b1 bytes (VolumetricCloudCB, 1344 bytes).
+// - CloudConstants: the D3D11 b1 bytes (VolumetricCloudCB, 1344 bytes), a constant buffer view: one handle, no offset.
 // - CloudDispatch: the D3D11 b3 bytes (one uint4: StormScreenRect, or VoxelScreenRect in the voxel view).
 // - CloudAmbientVolumeConstants: the D3D11 b2 bytes (CloudAmbientVolumeCB, 32 bytes).
 // - StormInstanceConstants: the D3D11 b0 bytes of SINGLE_CLOUD_STORM (one CloudStormData, 1840 bytes).
@@ -42,7 +45,7 @@
 #define PHYSSKY_CLOUD_PUSH(X)                                                  \
 	X(SHARED, ConstantBuffer, Shared, 0)                                       \
 	X(LATCH, PhysSkyCloudTable, CloudTable, 0)                                 \
-	X(EXTERN_LATCH, VolumetricCloudConstantsData, VolumetricCloudConstants, 1) \
+	X(EXTERN, CloudConstantsData, CloudConstants, 1)                           \
 	X(EXTERN_LATCH, CloudDispatchData, CloudDispatch, 3)                       \
 	X(EXTERN_LATCH, CloudAmbientVolumeData, CloudAmbientVolumeConstants, 2)    \
 	X(EXTERN_LATCH, CloudStormData, StormInstanceConstants, 0)                 \
@@ -70,7 +73,6 @@ PHYSSKY_CLOUD_TABLE(PHYSSKY_CLOUD_TABLE_STATIC)
 
 // The latches this file reads by hand: each one's buffer.
 #	define PHYSSKY_CLOUD_LATCH(N) static ByteAddressBuffer OrgLatch_##N = ResourceDescriptorHeap[OrgHandle_##N];
-PHYSSKY_CLOUD_LATCH(VolumetricCloudConstants)
 PHYSSKY_CLOUD_LATCH(StormInstanceConstants)
 PHYSSKY_CLOUD_LATCH(CloudStorms)
 PHYSSKY_CLOUD_LATCH(LocalNdfWeights)
@@ -128,137 +130,29 @@ struct CloudLayer
 
 struct VolumetricCloudData
 {
-	float rayMarchRange;
-	float shadowVolumeRange;
-	float marchStepScale;
-	uint cloudFrameIndex;
-
-	float2 rcpFrameDim;
-	float2 activeFrameDim;
-	float2 lowFrameDim;
-	float2 previousFrameDim;
-
-	float3 dirlightDir;
-	float bottomZ;
-	float3 previousCamera;
-	float planetRadius;
-
-	float lowestCloudAltitude;
-	float highestCloudAltitude;
-	float lowCloudBaseAltitude;
-	float lowCloudTopAltitude;
-
-	float lowCloudTraceBottomAltitude;
-	float lowCloudTraceTopAltitude;
-	float cloudCurvatureRadius;
-	float cloudEvolutionDelta;
-
-	float shadowVolumeBottom;
-	float shadowVolumeTop;
-	uint historyValid;
-	uint cirrusEnabled;
-
-	float2 lowNdfFrequency;
-	float2 noiseWindOffset;
-	float2 cloudWindDelta;
-	float2 cloudShapeShear;
-	float2 previousShapeShear;
-	float2 cirrusWindOffset;
-
-	float2 cirrusWindDelta;
-	float cirrusAltitude;
-	float cirrusUvInvSize;
-
-	float cirrusDensityScale;
-	float cirrusLightThickness;
-	float phaseForwardG;
-	float phaseBackwardG;
-
-	float lowDensityScale;
-	float coverageBottomPower;
-	float coverageHeightRange;
-	float bottomDensityPower;
-
-	float bottomDensityWidth;
-	float topExpansion;
-	float scatterDensityThreshold;
-	float scatterDensityPower;
-
-	float cloudLightingScale;
-	float sunExtinction;
-	float viewExtinction;
-	float ambientStrength;
-
-	float msAlbedo;
-	float msStrength;
-	float msBoundaryWidth;
-	float msTransportExtinction;
-
-	float4 cloudEvolution;
-	row_major float4x4 previousViewProj;
-
-	float4 ndfBoundaryRect;
-	float4 localNdfRect;
-	float4 localNdfAltitude;
-	float4 localNdfAuxiliary;
-	float4 lowCloudPhase;
-	uint stormCount;
-	uint voxelCount;
-	float2 voxelAltitude;
-	uint skipShapeNoise;
-	uint useVoxelNoise;
-	float2 noisePadding;  // previous curvature radius, weather-history refresh weight
-	float4 middleLayer;   // bottom/top (game units), extinction/metre, weather UV/game unit
-	float4 middleShape;   // edge softness, reserved, detail UV/game unit, 3D detail
+	PHYSSKY_CLOUD_DATA_FIELDS(CONSTANT_FIELD, CONSTANT_FIELD_ARRAY)
 };
 
-#if defined(CS_ORG_BINDLESS)
-// The b1 latch (VolumetricCloudCB): VolumetricCloudData at 0, CloudMsCalibration at 496, then the three middle-cloud rows
-// at 1280. Reads keep D3D11's names. Each read loads only what it uses, and a dynamic index reads one row.
-static const uint kCloudMsCalibrationOffset = 496u;
-static const uint kCloudPreviousViewProjOffset = 288u;
-struct OrgVolumetricCloudBuffer
+struct CloudConstantsData
 {
-	// D3D11's array has one element.
-	VolumetricCloudData operator[](uint a_index)
-	{
-		const uint base = OrgOffset_VolumetricCloudConstants;
-		VolumetricCloudData data = OrgLatch_VolumetricCloudConstants.Load<VolumetricCloudData>(base);
-		// DXC's SPIR-V ignores row_major in a templated load, so the matrix is read by rows.
-		const uint rows = base + kCloudPreviousViewProjOffset;
-		data.previousViewProj = float4x4(asfloat(OrgLatch_VolumetricCloudConstants.Load4(rows)), asfloat(OrgLatch_VolumetricCloudConstants.Load4(rows + 16u)),
-			asfloat(OrgLatch_VolumetricCloudConstants.Load4(rows + 32u)), asfloat(OrgLatch_VolumetricCloudConstants.Load4(rows + 48u)));
-		return data;
-	}
+	VolumetricCloudData data[1];
+	PHYSSKY_CLOUD_TRACE_FIELDS(CONSTANT_FIELD, CONSTANT_FIELD_ARRAY)
 };
-struct OrgCloudMsCalibration
-{
-	float4 operator[](uint a_index)
-	{
-		return asfloat(OrgLatch_VolumetricCloudConstants.Load4(OrgOffset_VolumetricCloudConstants + kCloudMsCalibrationOffset + a_index * 16u));
-	}
-};
-static OrgVolumetricCloudBuffer VolumetricCloudBuffer;
-static OrgCloudMsCalibration CloudMsCalibration;
-static float4 MiddleCloudCells = asfloat(OrgLatch_VolumetricCloudConstants.Load4(OrgOffset_VolumetricCloudConstants + 1280u));
-static float4 MiddleCloudBands = asfloat(OrgLatch_VolumetricCloudConstants.Load4(OrgOffset_VolumetricCloudConstants + 1296u));
-static float4 MiddleCloudBandShape = asfloat(OrgLatch_VolumetricCloudConstants.Load4(OrgOffset_VolumetricCloudConstants + 1312u));
-static uint CloudTraceScale = OrgLatch_VolumetricCloudConstants.Load(OrgOffset_VolumetricCloudConstants + 1328u);
-static uint CloudAmbientSHOnly = OrgLatch_VolumetricCloudConstants.Load(OrgOffset_VolumetricCloudConstants + 1332u);
-static uint CloudCascadeShadows = OrgLatch_VolumetricCloudConstants.Load(OrgOffset_VolumetricCloudConstants + 1336u);
-#else
-cbuffer VolumetricCloudConstants : register(b1)
-{
-	VolumetricCloudData VolumetricCloudBuffer[1];
-	float4 CloudMsCalibration[49];
-	float4 MiddleCloudCells;      // frequency, Ac modulation, As modulation, warp
-	float4 MiddleCloudBands;      // world wave vector (cycles/game unit), bend (wavelengths), organization
-	float4 MiddleCloudBandShape;  // thickness contrast, displacement (game units), wavelength (game units), enabled
-	uint CloudTraceScale;
-	uint CloudAmbientSHOnly;
-	uint CloudCascadeShadows;
-};
-#endif
+ORG_RESOURCE(CBUFFER, CloudConstantsData, CloudConstants, 1)
+
+// The data is read once, here. NVIDIA's Vulkan compiler (621.47) crashes on the storms-only renderCubemap when every function reads it
+// from the buffer again.
+static const VolumetricCloudData VolumetricCloudBuffer[1] = { ORG_CB(CloudConstants).data[0] };
+
+// These name the buffer in place, so a dynamic index into the calibration rows reads one row.
+#define CloudMsCalibration ORG_CB(CloudConstants).msCalibration
+#define MiddleCloudCells ORG_CB(CloudConstants).middleCells
+#define MiddleCloudBands ORG_CB(CloudConstants).middleBands
+#define MiddleCloudBandShape ORG_CB(CloudConstants).middleBandShape
+#define CloudTraceScale ORG_CB(CloudConstants).cloudTraceScale
+#define CloudAmbientSHOnly ORG_CB(CloudConstants).cloudAmbientSHOnly
+#define CloudCascadeShadows ORG_CB(CloudConstants).cloudCascadeShadows
+
 ORG_HEADER_SRV(Texture2D<float4>, TexTransmittance, 1)
 ORG_HEADER_SRV(Texture3D<float4>, TexAerialPerspective, 2)
 

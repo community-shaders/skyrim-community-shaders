@@ -1,7 +1,11 @@
 #pragma once
 
 #include "Buffer.h"
+#include "RenderGraph/ConstantFields.h"
 #include "Utils/Setting.h"
+
+// The constants' field list, which the shaders include too.
+#include "../../features/Screen Space GI/Shaders/ScreenSpaceGI/Constants.hlsli"
 
 struct ScreenSpaceGI : Feature
 {
@@ -154,47 +158,10 @@ public:
 		float DistanceNormalisation = 2.f;
 	} settings;
 
-	struct alignas(16) SSGICB
+	struct SSGICB
 	{
-		float4x4 PrevInvViewMat;
-		float4 NDCToViewMul;
-		float4 NDCToViewAdd;
-
-		float2 TexDim;
-		float2 RcpTexDim;  //
-		float2 FrameDim;
-		float2 RcpFrameDim;  //
-		float pad0;
-
-		uint NumSlices;
-		uint NumSteps;
-
-		float MinScreenRadius;  //
-		float AORadius;
-		float GIRadius;
-		float EffectRadius;
-		float Thickness;  //
-		float2 DepthFadeRange;
-		float DepthFadeScaleConst;
-
-		float GISaturation;  //
-		float GIDistanceCompensation;
-		float GICompensationMaxDist;
-		float pad1;
-
-		float AOPower;  //
-		float GIStrength;
-
-		float DepthDisocclusion;
-		float NormalDisocclusion;
-		uint MaxAccumFrames;  //
-
-		float BlurRadius;
-		float DistanceNormalisation;
-
-		float2 pad;
+		SSGI_CONSTANT_FIELDS(CONSTANT_FIELD, CONSTANT_FIELD_ARRAY)
 	};
-	STATIC_ASSERT_ALIGNAS_16(SSGICB);
 	eastl::unique_ptr<ConstantBuffer> ssgiCB;
 
 	/**
@@ -234,3 +201,5 @@ public:
 	winrt::com_ptr<ID3D11ComputeShader> blurCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> upsampleCompute = nullptr;
 };
+
+CS_ASSERT_CONSTANT_LAYOUT(ScreenSpaceGI::SSGICB, SSGI_CONSTANT_FIELDS);

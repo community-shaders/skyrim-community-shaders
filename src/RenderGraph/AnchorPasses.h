@@ -53,6 +53,7 @@ namespace RenderGraph::AnchorPasses
 
 	/** @brief One entry of a pass's push block, in the shader's resource list order (ShaderBindings.h).
 	*  Srv and Uav declare a texture or one mip. Published reads by id. Handle, Latch and Shared pass descriptor indices or offsets.
+	*  Constants passes a constant buffer view of the latch, for a CBUFFER entry (one word).
 	*  Table passes the pass's handle table (Dispatch::table, Draw::table) as a LATCH entry: its buffer's index, then offset 0. */
 	struct Bind
 	{
@@ -63,13 +64,14 @@ namespace RenderGraph::AnchorPasses
 			Published,
 			Handle,
 			Latch,
+			Constants,
 			Shared,
 			Table,
 		};
 
 		Kind kind = Kind::Handle;
 		std::shared_ptr<org::Resource> resource;
-		std::uint32_t value = 0;             // Handle: the descriptor index; Latch: the region's offset
+		std::uint32_t value = 0;             // Handle: the descriptor index; Latch and Constants: the region's offset
 		std::uint32_t mip = kAllMips;        // Srv and Uav: the one mip the view covers, or the default view
 		std::string id;                      // Published: the id
 		// Srv and Published: the view variant (org::SRVViewType); Uav: org::UAVViewType. UINT32_MAX for the default view.
@@ -96,6 +98,11 @@ namespace RenderGraph::AnchorPasses
 		static Bind Handle(std::uint32_t a_index) { return { Kind::Handle, nullptr, a_index }; }
 		static Bind Unused() { return Handle(0); }
 		static Bind Latch(std::uint32_t a_offset) { return { Kind::Latch, nullptr, a_offset }; }
+		/**
+		* @brief A struct at a_offset of the latch, read as a constant buffer: a CBUFFER entry. Reads cost less than a Latch entry's, so it
+		* suits a struct a hot pass reads often. a_offset is a multiple of 256. Check the struct with CS_ASSERT_CONSTANT_LAYOUT.
+		*/
+		static Bind Constants(std::uint32_t a_offset) { return { Kind::Constants, nullptr, a_offset }; }
 		static Bind Shared() { return { Kind::Shared, nullptr, 0 }; }
 		/** @brief The pass's handle table, as a LATCH entry (two words). */
 		static Bind Table() { return { Kind::Table, nullptr, 0 }; }

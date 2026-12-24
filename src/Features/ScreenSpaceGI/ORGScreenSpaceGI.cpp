@@ -83,10 +83,8 @@ namespace
 		{ "upsample", "ScreenSpaceGI/upsample.cs.hlsl", 5 + 4 },
 	} };
 
-	// Four shared constant handles, the latch handle and offset, point and linear samplers, then the views.
-	constexpr std::uint32_t kFixedWords = 4 + 2 + 2;
-
-	static_assert(sizeof(ScreenSpaceGI::SSGICB) % 16 == 0);
+	// Four shared constant handles, the constants' handle, point and linear samplers, then the views.
+	constexpr std::uint32_t kFixedWords = 4 + 1 + 2;
 
 	/** @brief One revision's shape settings. */
 	struct Config
@@ -588,7 +586,7 @@ struct ORGScreenSpaceGI::Impl
 					logger::error("[ORG] Screen Space GI: {} has no program for its revision", kStepInfo[step].source);
 					return false;
 				}
-				std::vector<Bind> binds{ Bind::Shared(), Bind::Latch(0), Bind::Handle(fixed->pointSampler.Index()), Bind::Handle(fixed->linearSampler.Index()) };
+				std::vector<Bind> binds{ Bind::Shared(), Bind::Constants(0), Bind::Handle(fixed->pointSampler.Index()), Bind::Handle(fixed->linearSampler.Index()) };
 				for (auto& bind : StepBinds(*state, static_cast<Step>(step)))
 					binds.push_back(std::move(bind));
 				builder.Add(AnchorPasses::Dispatch{ .name = kStepInfo[step].name, .program = program, .bindings = std::move(binds), .gate = step });

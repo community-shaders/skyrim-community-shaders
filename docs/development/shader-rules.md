@@ -193,7 +193,8 @@ constant buffers one stage reads small: well under 15.
 
 **How.** For data that cannot be a bound constant buffer, such as per-draw rows, a measurement on Pascal ranked the heap forms
 `StructuredBuffer<float4>` first, then `ConstantBuffer<T>` from the heap, with `ByteAddressBuffer` well behind. Read a row once
-into locals, not field by field at each use.
+into locals, not field by field at each use. A latched block that a hot loop reads goes through the latch's constant view
+(`Bind::Constants`), not a raw load.
 
 Keep push blocks small. BasicRHI pushes a prefix of the push data. The rest spills to a scratch page that shaders read from
 memory (`VkFlushPendingPushData` in `extern/BasicRHI/rhi_vulkan.cpp`).
