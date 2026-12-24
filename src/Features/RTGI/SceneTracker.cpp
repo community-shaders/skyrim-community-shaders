@@ -188,8 +188,63 @@ namespace RTGIScene
 			return base && base->Is(RE::FormType::Tree);
 		}
 
+		bool IsParticles(const RE::BSGeometry& a_geometry)
+		{
+			return a_geometry.GetRTTI() == globals::rtti::NiParticleSystemRTTI.get();
+		}
+
+		// A particle system is traced as three crossed planes that hold its whole texture, whatever number of particles
+		// it has. They reach from -1 to 1
+		constexpr std::uint32_t kPlaneVertices = 12, kPlaneTriangles = 6;
+		// The area they show on average over all directions, which is half of what they have
+		constexpr float kPlanesSeen = 6.0f;
+
+		RE::BSGraphics::TriShape* ParticlePlanes()
+		{
+			struct Vertex
+			{
+				float position[4];
+				DirectX::PackedVector::HALF uv[2];
+			};
+			struct Planes
+			{
+				std::array<Vertex, kPlaneVertices> vertices{};
+				std::array<std::uint16_t, 3 * kPlaneTriangles> indices{};
+				RE::BSGraphics::TriShape shape{};
+
+				Planes()
+				{
+					constexpr std::array<std::uint16_t, 6> kCorners{ 0, 1, 2, 2, 1, 3 };
+					for (std::uint16_t plane = 0; plane < 3; ++plane) {
+						for (std::uint16_t corner = 0; corner < 4; ++corner) {
+							const float u = static_cast<float>(corner & 1), v = static_cast<float>(corner >> 1);
+							auto& vertex = vertices[plane * 4 + corner];
+							vertex.position[(plane + 1) % 3] = 2.0f * u - 1.0f;
+							vertex.position[(plane + 2) % 3] = 2.0f * v - 1.0f;
+							vertex.uv[0] = DirectX::PackedVector::XMConvertFloatToHalf(u);
+							vertex.uv[1] = DirectX::PackedVector::XMConvertFloatToHalf(v);
+						}
+						for (std::uint16_t i = 0; i < kCorners.size(); ++i)
+							indices[plane * 6 + i] = static_cast<std::uint16_t>(plane * 4 + kCorners[i]);
+					}
+					using Layout = RE::BSGraphics::Vertex;
+					std::uint64_t description = sizeof(Vertex) / sizeof(float);
+					std::memcpy(&shape.vertexDesc, &description, sizeof(description));
+					shape.vertexDesc.SetFlag(Layout::VF_VERTEX);
+					shape.vertexDesc.SetFlag(Layout::VF_UV);
+					shape.vertexDesc.SetAttributeOffset(Layout::VA_TEXCOORD0, offsetof(Vertex, uv));
+					shape.rawVertexData = reinterpret_cast<std::uint8_t*>(vertices.data());
+					shape.rawIndexData = indices.data();
+				}
+			};
+			static Planes planes;
+			return &planes.shape;
+		}
+
 		RE::BSGraphics::TriShape* RendererOf(RE::BSGeometry& a_geometry)
 		{
+			if (IsParticles(a_geometry))
+				return ParticlePlanes();
 			const auto& runtime = a_geometry.GetGeometryRuntimeData();
 			if (!runtime.skinInstance)
 				return runtime.rendererData;
@@ -574,7 +629,9 @@ namespace RTGIScene
 		constexpr float kMinAlpha = 0.05f;
 		const auto& runtime = a_geometry.GetGeometryRuntimeData();
 		const auto* property = runtime.shaderProperty.get();
-		if (a_geometry.GetType().get() != RE::BSGeometry::Type::kTriShape || !property || !RendererOf(a_geometry) || runtime.skinInstance)
+		if (IsParticles(a_geometry) && !static_cast<RE::NiParticleSystem&>(a_geometry).GetParticlesRuntimeData().particleData)
+			return false;
+		if (!property || runtime.skinInstance || (!IsParticles(a_geometry) && (a_geometry.GetType().get() != RE::BSGeometry::Type::kTriShape || !RendererOf(a_geometry))))
 			return false;
 		if (property->GetRTTI() != globals::rtti::BSEffectShaderPropertyRTTI.get() || !property->material || property->alpha < kMinAlpha)
 			return false;
@@ -732,7 +789,10 @@ namespace RTGIScene
 		instance.renderer = renderer;
 		instance.material = std::move(material);
 		instance.skeleton.reset(SkeletonOf(a_geometry));
-		instance.world = WorldOf(a_geometry, instance.skeleton.get());
+		if (IsParticles(a_geometry))
+			ReadParticles(instance);
+		else
+			instance.world = WorldOf(a_geometry, instance.skeleton.get());
 		instance.flags = flags;
 		instance.glow = glow;
 		instance.walk = walkIndex;
@@ -782,6 +842,10 @@ namespace RTGIScene
 	void SceneTracker::UpdateTransforms()
 	{
 		const auto read = [&](Instance& a_instance) {
+			if (IsParticles(*a_instance.geometry)) {
+				ReadParticles(a_instance);
+				return;
+			}
 			const auto world = WorldOf(*a_instance.geometry, a_instance.skeleton.get());
 			if (std::memcmp(&world, &a_instance.world, sizeof(world)) == 0)
 				return;
@@ -809,6 +873,72 @@ namespace RTGIScene
 				read(instance);
 		}
 		statistics.moving = moving;
+	}
+
+	// Where a system's particles are and what light they add up to. Flames flicker: the planes stay where they are until
+	// the particles have clearly left them, as moving them builds the tree again
+	void SceneTracker::ReadParticles(Instance& a_instance)
+	{
+		const auto* system = static_cast<const RE::NiParticleSystem*>(a_instance.geometry.get());
+		const auto* data = system->GetParticlesRuntimeData().particleData.get();
+		if (!data)
+			return;
+		const auto& arrays = data->GetParticlesRuntimeData();
+		const std::uint32_t count = arrays.positions && arrays.radii && arrays.sizes ? std::min(arrays.numVertices, data->maxNumVertices) : 0;
+		const bool local = !system->GetParticleSystemRuntimeData().isWorldspace;
+		const auto& linearLighting = globals::features::linearLighting;
+
+		float area = 0.0f, size = 0.0f, squares = 0.0f;
+		float3 center, color;
+		const auto each = [&](auto&& a_visit) {
+			for (std::uint32_t i = 0; i < count; ++i) {
+				const float half = arrays.radii[i] * arrays.sizes[i] * (local ? a_instance.geometry->world.scale : 1.0f);
+				const auto place = local ? a_instance.geometry->world * arrays.positions[i] : arrays.positions[i];
+				const float share = half * half;
+				if (share > 0.0f && std::isfinite(share + place.x + place.y + place.z))
+					a_visit(i, half, share, float3(place.x, place.y, place.z));
+			}
+		};
+		each([&](std::uint32_t a_particle, float a_half, float a_share, const float3& a_place) {
+			area += a_share;
+			size += a_share * a_half;
+			center += a_place * a_share;
+			const auto tint = arrays.color ? arrays.color[a_particle] : RE::NiColorA(1.0f, 1.0f, 1.0f, 1.0f);
+			const auto working = linearLighting.SRGBToWorking(RE::NiColor{ tint.red, tint.green, tint.blue });
+			color += float3(working.red, working.green, working.blue) * (tint.alpha * a_share);
+		});
+		if (area <= 0.0f) {
+			// None now: where some may come is not known, so what there is stays, dark
+			if (a_instance.particles.w != 0.0f)
+				glowsDirty = true;
+			a_instance.particles.w = 0.0f;
+			if (a_instance.world.scale == 1.0f)
+				a_instance.world.translate = a_instance.geometry->worldBound.center;
+			return;
+		}
+		center /= area;
+		color /= area;
+		each([&](std::uint32_t, float, float a_share, const float3& a_place) { squares += a_share * float3::DistanceSquared(a_place, center); });
+		const float radius = size / area + std::sqrt(squares / area);
+
+		constexpr float kLeft = 0.35f, kShrunk = 0.6f, kGrown = 1.5f;
+		auto& world = a_instance.world;
+		const float3 known(world.translate.x, world.translate.y, world.translate.z);
+		if (float3::Distance(known, center) > kLeft * world.scale || radius < kShrunk * world.scale || radius > kGrown * world.scale) {
+			world.rotate = {};
+			world.translate = { center.x, center.y, center.z };
+			world.scale = radius;
+			topLevelDirty = topLevelDirty || a_instance.colors;
+		}
+		// The planes' light over all directions is that of the particles, which face whoever looks
+		constexpr float kQuadArea = 4.0f, kFollow = 0.25f;
+		float filled = kQuadArea * area / (kPlanesSeen * world.scale * world.scale);
+		// Those that also hide what is behind them do not add up without end
+		if (const auto* alpha = system->GetGeometryRuntimeData().alphaProperty.get(); alpha && alpha->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kInvSrcAlpha)
+			filled = std::min(filled, 1.0f);
+		const float4 now(color.x, color.y, color.z, filled);
+		a_instance.particles = a_instance.particles.w > 0.0f ? float4::Lerp(a_instance.particles, now, kFollow) : now;
+		glowsDirty = true;
 	}
 
 	void SceneTracker::RequestMesh(Instance& a_instance)
@@ -848,9 +978,14 @@ namespace RTGIScene
 			return;
 		}
 
-		const auto& shape = static_cast<RE::BSTriShape*>(a_instance.geometry.get())->GetTrishapeRuntimeData();
-		source.vertexCount = shape.vertexCount;
-		source.triangleCount = shape.triangleCount;
+		if (IsParticles(*a_instance.geometry)) {
+			source.vertexCount = kPlaneVertices;
+			source.triangleCount = kPlaneTriangles;
+		} else {
+			const auto& shape = static_cast<RE::BSTriShape*>(a_instance.geometry.get())->GetTrishapeRuntimeData();
+			source.vertexCount = shape.vertexCount;
+			source.triangleCount = shape.triangleCount;
+		}
 		if (source.vertices && source.indices) {
 			PushBuild(source, std::move(result), nullptr);
 			return;
@@ -1111,13 +1246,18 @@ namespace RTGIScene
 	{
 		if (!std::exchange(glowsDirty, false) || glows.empty())
 			return;
-		std::vector<float3> light;
+		std::vector<float4> light;
 		light.reserve(glows.size());
 		for (const auto* geometry : glows) {
 			const auto it = instanceOf.find(geometry);
-			light.push_back(it != instanceOf.end() ? instances[it->second].glow : float3());
+			if (it == instanceOf.end()) {
+				light.emplace_back();
+				continue;
+			}
+			const auto& instance = instances[it->second];
+			light.push_back({ instance.glow.x * instance.particles.x, instance.glow.y * instance.particles.y, instance.glow.z * instance.particles.z, instance.particles.w });
 		}
-		UploadDynamic(glowColors, glowCapacity, light.data(), light.size(), sizeof(float3), "RTGI::GlowColors");
+		UploadDynamic(glowColors, glowCapacity, light.data(), light.size(), sizeof(float4), "RTGI::GlowColors");
 	}
 
 	void SceneTracker::RequestTopLevel()

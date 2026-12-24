@@ -127,7 +127,8 @@ namespace RTGIScene
 			Material material;
 			RE::NiTransform world;
 			std::uint32_t flags = 0;
-			float3 glow;  ///< Scales the light an effect gives
+			float3 glow;                                 ///< Scales the light an effect gives
+			float4 particles{ 1.0f, 1.0f, 1.0f, 1.0f };  ///< So does what particles there are: their colour, and the share of their planes they fill
 			Mesh* mesh = nullptr;
 			Colors* colors = nullptr;
 			std::uint64_t walk = 0;         ///< The walk that last saw it
@@ -172,6 +173,7 @@ namespace RTGIScene
 		void VisitGeometry(RE::BSGeometry& a_geometry, bool a_reported);
 		static bool Accepts(RE::BSGeometry& a_geometry, std::uint32_t& a_flags);
 		static bool Glows(RE::BSGeometry& a_geometry);
+		void ReadParticles(Instance& a_instance);
 		static Material ReadGlow(RE::BSGeometry& a_geometry, float3& a_glow);
 		static Material ReadMaterial(RE::BSGeometry& a_geometry);
 		void Remove(std::size_t a_index);

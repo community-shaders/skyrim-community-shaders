@@ -22,7 +22,7 @@ namespace RTGI
 {
 	StructuredBuffer<LightLimitFix::Light> Lights : register(t9);
 	TextureCube<float3> SkyTexture : register(t10);
-	StructuredBuffer<float3> GlowColors : register(t23);
+	StructuredBuffer<float4> GlowColors : register(t23);  // w the share of a surface that particles fill
 
 	static const float SURFACE_OFFSET = 1.0;    // Where a ray leaves a surface, clear of rounding
 	static const float LIGHT_CLEARANCE = 40.0;  // A light's own lamp or flame does not shadow it
@@ -56,8 +56,9 @@ namespace RTGI
 			Hit hit;
 			if (!Trace(GlowRoot, origin + direction * start, direction, limit - start, false, seed, hit))
 				break;
-			float3 color = HitColor(hit.instance, hit.primitive, hit.barycentrics) * GlowColors[hit.instance - FirstGlow];
-			light += ColorManagement::SceneToLinear(Color::AdditiveEffect(Color::EffectMult(color), false, true)) *
+			float4 glow = GlowColors[hit.instance - FirstGlow];
+			float3 color = HitColor(hit.instance, hit.primitive, hit.barycentrics) * glow.rgb;
+			light += glow.w * ColorManagement::SceneToLinear(Color::AdditiveEffect(Color::EffectMult(color), false, true)) *
 			         Coverage(Instances[hit.instance].firstColor, hit.primitive - Instances[hit.instance].firstTriangle, hit.barycentrics);
 			start += hit.range + STEP;
 		}
