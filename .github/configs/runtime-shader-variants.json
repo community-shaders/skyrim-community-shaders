@@ -41,6 +41,35 @@
             { "defines": ["LINEAR_FILTER", "HALF_RES"] },
             { "defines": ["LINEAR_FILTER", "QUARTER_RES"] }
         ],
+        "RealRain/Curtains.hlsl": [
+            { "profile": "vs_5_0", "defines": [] },
+            { "profile": "ps_5_0", "defines": ["CURTAINS_TRACE"] },
+            { "profile": "ps_5_0", "defines": ["CURTAINS_COMPOSITE"] },
+            {
+                "profile": "ps_5_0",
+                "defines": ["CURTAINS_TRACE", "PHYSICAL_SKY", "EXP_HEIGHT_FOG"]
+            },
+            {
+                "profile": "ps_5_0",
+                "defines": ["CURTAINS_COMPOSITE", "PHYSICAL_SKY", "EXP_HEIGHT_FOG"]
+            }
+        ],
+        "RealRain/DropSkyLight.hlsl": [
+            { "profile": "vs_5_0", "defines": [] },
+            { "profile": "ps_5_0", "defines": [] },
+            { "profile": "ps_5_0", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG"] }
+        ],
+        "RealRain/Layers.hlsl": [
+            { "profile": "vs_5_0", "defines": [] },
+            { "profile": "vs_5_0", "defines": ["SHELL_FIELDS"] },
+            { "profile": "ps_5_0", "defines": [] },
+            { "profile": "ps_5_0", "defines": ["SHELL_FIELDS"] },
+            { "profile": "ps_5_0", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG"] },
+            {
+                "profile": "ps_5_0",
+                "defines": ["SHELL_FIELDS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG"]
+            }
+        ],
         "ScreenSpaceShadows/LocalContactCS.hlsl": [
             { "defines": [] },
             { "defines": ["TERRAIN_BLENDING"] },
