@@ -316,14 +316,16 @@ namespace DCLF::Features::Faces
 		return hooksInstalled;
 	}
 
-	/** @brief Runs on the job's thread right after it morphs a head (FUN_140432550). */
+	/**
+	 * @brief The whole morph job of one head (FUN_1404334e0), on the job's thread. A detour of the job, not of the morph call in it: other
+	 * plugins hook that call and write the head's positions after the engine's morph, and one of them can always hook it after us. Around
+	 * the job, the copy sees what all of them wrote. The job drops its reference to the head, so afterwards the head is only a key.
+	 */
 	struct FaceSnapshots::MorphHook
 	{
-		static void thunk(RE::BSFaceGenNiNode* a_head, std::uint8_t a_flag)
+		static void thunk(RE::BSFaceGenNiNode* a_head)
 		{
-			func(a_head, a_flag);
-			if (!a_head)
-				return;
+			func(a_head);
 			auto& impl = *Get().impl;
 			// Pairs with the walk's fence before a head's first copy (Shape). The morph resets the positions without the shape's lock,
 			// so the engine orders nothing here. Either this lookup finds the record, or the walk's copy reads this morph's data.
@@ -360,14 +362,13 @@ namespace DCLF::Features::Faces
 
 	namespace
 	{
-		// FUN_1404334e0 calls FUN_140432550 at +0x13. Job_Face_morphing calls JobList::Finish at +0x4D. Same offsets on SE.
-		constexpr Engine::Offset kMorphCallSite{ { 26999, 0x13 }, { 26418, 0x13 } };
+		// The job of one head, FUN_1404334e0. Job_Face_morphing calls JobList::Finish at +0x4D, the same offset on SE.
+		constexpr Engine::Offset kMorphJob{ { 26999 }, { 26418 } };
 		constexpr Engine::Offset kJoinCallSite{ { 39096, 0x4d }, { 38139, 0x4d } };
 	}
 
 	void FaceSnapshots::Preflight()
 	{
-		HookSites::RequireCall("the face morphing's per-head morph call", REL::Offset(kMorphCallSite).address());
 		HookSites::RequireCall("the face morphing's stage join", REL::Offset(kJoinCallSite).address());
 	}
 
@@ -375,10 +376,10 @@ namespace DCLF::Features::Faces
 	{
 		if (hooksInstalled)
 			return;
-		// Chains onto whatever the calls hold. Preflight requires CALLs.
-		const auto morphCall = REL::Offset(kMorphCallSite).address();
+		stl::detour_thunk<MorphHook>(REL::Offset(kMorphJob).address());
+		HookSites::NoteDetour("the face morphing's per-head job", MorphHook::func.address());
+		// Chains onto whatever the call holds. Preflight requires a CALL.
 		const auto joinCall = REL::Offset(kJoinCallSite).address();
-		stl::write_thunk_call<MorphHook>(morphCall);
 		stl::write_thunk_call<StageJoinHook>(joinCall);
 		SceneWriter::Follow(SWF_EVENT_WRITTEN, [](const SWF_EventHeader* a_event, std::uintptr_t*, void*) {
 			const auto& written = *reinterpret_cast<const SWF_WrittenEvent*>(a_event);
