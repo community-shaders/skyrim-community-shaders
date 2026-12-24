@@ -145,7 +145,7 @@ namespace SceneRenderer::Scene
 		if (a_slot < link.size())
 			link[a_slot].Drop(tables.geometrySlots);
 		geometryIndex.erase(tables.geometrySlotKey[a_slot]);
-		tables.geometrySlotKey[a_slot] = nullptr;
+		tables.geometrySlotKey[a_slot] = {};
 		bufferSlots.Remove(a_slot, tables.geometries[a_slot].vertexBuffer, tables.geometries[a_slot].indexBuffer);
 		// The leases outlive the frames in flight.
 		auto& import = tables.geometryImports[a_slot];

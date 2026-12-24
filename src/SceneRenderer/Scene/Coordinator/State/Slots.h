@@ -50,7 +50,7 @@ namespace SceneRenderer::Scene
 		SceneTables tables;
 		// Bumping it invalidates every entry's object index at once.
 		std::uint32_t objectStamp = 1;
-		ankerl::unordered_dense::map<const RE::BSGraphics::TriShape*, std::uint32_t> geometryIndex;
+		ankerl::unordered_dense::map<GeometryKey, std::uint32_t, GeometryKeyHash> geometryIndex;
 		ankerl::unordered_dense::map<PipelineKey, std::uint32_t, PipelineKeyHash> pipelineIndex;
 		ankerl::unordered_dense::map<std::pair<const RE::BSShaderMaterial*, std::uint32_t>, std::uint32_t> materialIndex;
 		ankerl::unordered_dense::map<const RE::BSShaderMaterial*, std::vector<std::uint32_t>> materialDependents;
@@ -97,6 +97,9 @@ namespace SceneRenderer::Scene
 			std::uint32_t firstIndex = 0;  // an index range (object LOD's visible ranges); 0: the whole
 			std::shared_ptr<MeshDetail::Detail> detail;
 			bool layer = false;            // a non-TriShape key (Tables::geometryLayerKey): a layer's second index list, particle quads
+			bool ownsBuffers = false;      // key is DCLF's own and never reused: its slot follows it to other buffers, for every object on it
+
+			GeometryKey SlotKey() const { return ownsBuffers ? GeometryKey{ key } : GeometryKey{ key, vertexBuffer, indexBuffer }; }
 
 			/**
 			 * @brief The index count to draw from an index buffer of a_indexBytes (0: not known yet): whole triangles inside it.

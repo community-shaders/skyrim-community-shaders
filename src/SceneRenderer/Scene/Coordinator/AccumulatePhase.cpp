@@ -620,7 +620,7 @@ namespace SceneRenderer::Scene
 		const PipelineKey& key = a_binding.key;
 		derived.valid = true;
 		derived.generation = tablesGeneration;
-		derived.triShape = tables.geometrySlotKey[a_result.geometrySlot];
+		derived.triShape = static_cast<const RE::BSGraphics::TriShape*>(tables.geometrySlotKey[a_result.geometrySlot].shape);
 		derived.property = a_result.property;
 		derived.material = a_result.material;
 		derived.flags = a_result.flags;

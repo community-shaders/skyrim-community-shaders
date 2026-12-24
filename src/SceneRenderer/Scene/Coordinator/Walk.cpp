@@ -738,6 +738,7 @@ namespace SceneRenderer::Scene
 			source.vertexCount = palette.vertexCount;
 			source.indexCount = palette.indexCount;
 			source.layer = true;  // its key is no TriShape (Tables::geometryLayerKey: never read as one)
+			source.ownsBuffers = true;
 			return ResolveGeometrySource(source, a_timer);
 		}
 		const void* key = a_partition ? a_partition->rendererData : a_geometry.rendererData;
@@ -860,9 +861,10 @@ namespace SceneRenderer::Scene
 	{
 		auto& gpu = GpuResources::Scene();
 		const bool resolveBuffers = frameResolveBuffers;
-		auto geometryIt = geometryIndex.find(a_source.key);
+		const GeometryKey slotKey = a_source.SlotKey();
+		auto geometryIt = geometryIndex.find(slotKey);
 		const bool newGeometry = geometryIt == geometryIndex.end();
-		// Differing buffers mean a TriShape reallocated at the same address, or one resolved while the graph was off.
+		// A slot resolved while the graph was off, or a palette moved to other buffers. Any other key names its buffers.
 		const bool staleGeometry = !newGeometry &&
 		                           ((resolveBuffers && tables.geometries[geometryIt->second].vertexAddress == 0) ||
 		                               tables.geometries[geometryIt->second].firstIndex != a_source.firstIndex ||
@@ -933,10 +935,10 @@ namespace SceneRenderer::Scene
 			tables.geometryImports[slot] = vertexLease && indexLease ? Tables::GeometryImport{ vertexLease->generation, indexLease->generation,
 				vertexLease->owner, indexLease->owner, a_source.detail } : Tables::GeometryImport{};
 			tables.NoteGeometry(slot);
-			tables.geometrySlotKey[slot] = a_source.key;
+			tables.geometrySlotKey[slot] = slotKey;
 			tables.geometryLayerKey[slot] = a_source.layer ? 1 : 0;
 			if (!staleGeometry)
-				geometryIt = geometryIndex.emplace(a_source.key, slot).first;
+				geometryIt = geometryIndex.emplace(slotKey, slot).first;
 			DCLF::Diagnostics::Notify(DCLF::Diagnostics::MeshSlotWritten{ a_source.shape, ~0u, slot, tables.geometries[slot], tables.geometryImports[slot].vertexOwner });
 			a_timer.Add(BuildPart::Resolve);
 		} else if (resolveBuffers && tables.geometryLastUsed[geometryIt->second] != PassStamp()) {

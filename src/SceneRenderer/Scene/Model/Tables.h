@@ -370,7 +370,7 @@ namespace SceneRenderer
 		static constexpr std::uint32_t kSlotFree = ~0u;  // a geometryLastUsed never written; ResolveGeometrySlot's "no slot"
 		org::async::SlotTable geometrySlots, pipelineSlots, materialSlots;
 		std::vector<std::uint32_t> geometryLastUsed;  // parallel to geometries: the walk's last write (PassStamp)
-		std::vector<const RE::BSGraphics::TriShape*> geometrySlotKey;
+		std::vector<GeometryKey> geometrySlotKey;
 		// A layer's geometry key is the shape's second index list, never read as a TriShape.
 		std::vector<std::uint8_t> geometryLayerKey;  // parallel to geometries
 		std::vector<std::pair<const RE::BSShaderMaterial*, std::uint32_t>> materialSlotKey;

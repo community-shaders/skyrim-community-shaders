@@ -235,6 +235,28 @@ namespace SceneRenderer
 		}
 	};
 
+	/**
+	 * @brief What a geometry slot is found by: the engine's TriShape and its buffers. The address alone is not enough. The scene holds the
+	 * buffers it draws, but not the TriShape, so a TriShape swapped out by a plugin can be freed while an object still draws its
+	 * buffers, and another shape's TriShape can then be made at its address.
+	 */
+	struct GeometryKey
+	{
+		const void* shape = nullptr;  // a TriShape, or the key of a range, a second index list or a palette
+		const void* vertexBuffer = nullptr;
+		const void* indexBuffer = nullptr;
+		bool operator==(const GeometryKey&) const = default;
+	};
+
+	struct GeometryKeyHash
+	{
+		using is_avalanching = void;
+		std::uint64_t operator()(const GeometryKey& a_key) const noexcept
+		{
+			return ankerl::unordered_dense::detail::wyhash::hash(&a_key, sizeof(a_key));
+		}
+	};
+
 	struct PipelineKeyHash
 	{
 		using is_avalanching = void;
