@@ -1,5 +1,6 @@
 #define GRASS_INSTANCE_LIGHTING
 #define PHYSSKY_CACHED_DIRLIGHT_TR
+#define SKYLIGHTING_SETTINGS_REGISTER b7
 #include "Common/GrassInstance.hlsli"
 #include "Common/Random.hlsli"
 #ifdef GRASS_COLLISION
@@ -421,7 +422,7 @@ GrassInstance::InstanceLighting GetInstanceLighting(float3 eyeRel, float3 up, bo
 }
 
 // The versioned name must match GetCullCS, so a DLL with a different buffer layout cannot load this shader.
-[numthreads(64, 1, 1)] void CullGrassV2(uint3 groupId : SV_GroupID, uint threadIdx : SV_GroupIndex) {
+[numthreads(64, 1, 1)] void CullGrassV3(uint3 groupId : SV_GroupID, uint threadIdx : SV_GroupIndex) {
 	if (threadIdx < DrawGroupCount)
 		LocalDrawGroupCount[threadIdx] = 0;
 
