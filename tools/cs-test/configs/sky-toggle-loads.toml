@@ -1,0 +1,364 @@
+# Stress for a D3D12 page fault (DEVICE_HUNG) in Physical Sky's cloud ambient projection: cocs between Dragonsreach, Whiterun and
+# Riverwood, and after each load into an exterior the sky and the clouds go off and on while its actors load. The fault needs
+# memory freed while the pass runs, so a run may pass: repeat it. The D3D12 submit log names the stopped pass's indirect arguments.
+# Compose it: native-d3d12+sky-toggle-loads.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+stall_s = 60
+
+[features]
+PhysicalSky = true
+
+# The ambient transport's passes (ambient.*) have work only without the spherical harmonics shortcut.
+[saved_settings.PhysicalSky]
+cloudAmbientSHOnly = false
+
+[env]
+BASICRHI_DX12_SUBMIT_LOG = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 27
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 25
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 34
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 41
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 35
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 27
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 25
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 34
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 41
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 35
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 27
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 25
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 34
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "setting"
+arg = "PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 41
+do = "setting"
+arg = "PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=false"
+
+[[steps]]
+at = "previous"
+frames = 35
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["end"]
