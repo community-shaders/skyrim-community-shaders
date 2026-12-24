@@ -18,6 +18,11 @@ add_executable(DclfStreamingPolicyTests StreamingPolicyTests.cpp)
 target_compile_features(DclfStreamingPolicyTests PRIVATE cxx_std_20)
 target_include_directories(DclfStreamingPolicyTests PRIVATE ../../src)
 add_test(NAME DclfStreamingPolicyTests COMMAND DclfStreamingPolicyTests)
+# A skin's one index list, against the engine's rule for each of its partitions.
+add_executable(DclfSkinIndicesTests SkinIndicesTests.cpp)
+target_compile_features(DclfSkinIndicesTests PRIVATE cxx_std_20)
+target_include_directories(DclfSkinIndicesTests PRIVATE ../../src)
+add_test(NAME DclfSkinIndicesTests COMMAND DclfSkinIndicesTests)
 # The tests assert in every configuration.
 foreach(flags CMAKE_CXX_FLAGS_RELEASE CMAKE_CXX_FLAGS_RELWITHDEBINFO CMAKE_CXX_FLAGS_MINSIZEREL)
     string(REGEX REPLACE "[/-]DNDEBUG" "" ${flags} "${${flags}}")

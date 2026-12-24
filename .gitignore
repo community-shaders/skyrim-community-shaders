@@ -18,3 +18,5 @@ shadertoolsconfig.json
 /package/Shaders/ORGModuleServices/
 # Old copies of ORG's built-in shaders, from before they moved to ORGModuleServices.
 /package/Shaders/OpenRenderGraph/
+# Copies of the game's meshes, made by tools/cs-test/data/make_skin_meshes.py.
+/tools/cs-test/data/skin-meshes/

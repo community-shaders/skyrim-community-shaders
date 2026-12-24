@@ -123,7 +123,7 @@ namespace SceneRenderer::Scene
 			return a_why = 4, false;
 		if (!IndirectDraws::Get().FitsScene(&tables, a_slot, false))
 			return a_why = 10, false;
-		// A decal needs its ordered slots in its group's range, one per partition for blood decals.
+		// A decal needs its ordered slots in its group's range, one per range it draws.
 		if (const std::uint32_t group = ObjectDecalGroup(object.flags))
 			if (a_slot >= tables.rangeOrdinal.size() || tables.rangeOrdinal[a_slot] >= tables.rangeCount[group - 1])
 				return a_why = 5, false;
@@ -1310,8 +1310,7 @@ namespace SceneRenderer::Scene
 				a_column(a_left.occlusionTechnique[v], a_right.occlusionTechnique[v], kChangeShadow);
 			a_column(a_left.streamRow, a_right.streamRow, kChangeAll);
 			a_column(a_left.sceneFlags, a_right.sceneFlags, kChangeAll);
-			a_column(a_left.skinPartitions, a_right.skinPartitions, kChangeSkin);
-			a_column(a_left.skinLodPartitions, a_right.skinLodPartitions, kChangeSkin);
+			a_column(a_left.drawnRanges, a_right.drawnRanges, kChangeSkin);
 			a_column(a_left.shadowReject, a_right.shadowReject, kChangeShadow);
 			// Residency is written ahead of the accumulate phase's snapshot, so any cause.
 			a_column(a_left.residentSlot, a_right.residentSlot, kChangeAll);

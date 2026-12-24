@@ -246,8 +246,8 @@ namespace SceneRenderer::Scene
 		auto countLink = [&](std::uint32_t g) {
 			if (r.link.size() <= g)
 				r.link.resize(std::size_t(g) + 1);
-			const bool linked = tables.geometrySlots.Alive(g) && tables.geometries[g].nextPartition != kNoPartition;
-			r.link[g].Move(tables.geometrySlots, referenceTo(tables.geometrySlots, linked ? tables.geometries[g].nextPartition : kNoPartition, linked));
+			const bool linked = tables.geometrySlots.Alive(g) && tables.geometries[g].nextRange != kNoNextRange;
+			r.link[g].Move(tables.geometrySlots, referenceTo(tables.geometrySlots, linked ? tables.geometries[g].nextRange : kNoNextRange, linked));
 		};
 		if (!r.objects.Continues(tables.changeLog, tablesGeneration) || !r.links.Continues(tables.geometryLog, tablesGeneration)) {
 			// The logs do not say what changed, so every record is compared with what it was counted with. The counts stand, and with

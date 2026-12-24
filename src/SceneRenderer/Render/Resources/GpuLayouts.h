@@ -206,15 +206,13 @@ namespace SceneRenderer::Draws
 			std::uint32_t decalOrdinal;        // a main list's decal input: its slot in the group's range
 			std::uint32_t sunCasterExclusion;  // a shadow list's input: the object's feature bits that drop it from a sun view that excludes them
 		};
-		// Skins: bit i draws partition i. 0 draws the whole geometry, kNoPartitions nothing.
-		std::uint32_t partitions;
+		std::uint32_t ranges;  // what it draws of its geometry (Records.h's kRangeChain and kRangeLod bits)
 		// A face shape's second vertex stream: the GeometryDraw holding its row, or ~0u.
 		std::uint32_t streamIndex = ~0u;
 		// Fade root slot or ~0u. Depth phase 1 drops the input while OnVisible stops its root, shadow views while it fades.
 		std::uint32_t fadeRoot = ~0u;
 		std::uint32_t shadowRow = 0;  // a caster's ShadowMaterialRow
-		// LOD skins: byte L masks the partitions at level L. 0 uses partitions as is.
-		std::uint32_t lodPartitions = 0;
+		std::uint32_t reserved = 0;
 		float fadeDistance = 0.0f;
 	};
 	static_assert(sizeof(DrawInput) == 64);
@@ -293,10 +291,11 @@ namespace SceneRenderer::Draws
 		std::uint32_t indexBufferSize;
 		std::uint32_t indexCount;
 		std::uint32_t firstIndex;
-		std::uint32_t nextPartition;  // GeometryBuffers::nextPartition
+		std::uint32_t nextRange;  // GeometryBuffers::nextRange
+		std::array<std::uint32_t, 2> lodEnds;  // GeometryBuffers::lodEnds
 	};
 #pragma pack(pop)
-	static_assert(sizeof(GeometryDraw) == 40);
+	static_assert(sizeof(GeometryDraw) == 48);
 
 	// Only values fixed for a pass across executions. Per-execution values live in BuildDrawsLatch, so the recorded dispatch never changes.
 	struct BuildDrawsConstants

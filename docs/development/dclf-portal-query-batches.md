@@ -25,8 +25,8 @@ Fade roots use two passes before `fades.state`:
    root slots. The state pass checks the frame before consuming a verdict, retaining the previous frame-ahead fade publication timing.
 
 Main-camera members now use a separate batch before `core.z.build-draws`. `core.z.portal-queries` clears every published object slot,
-then walks the existing GPU draw inputs with the latched dispatch. An atomic claim emits one bound query per object, shared by skin
-partitions and other inputs for that object. `SetFadeRow` assigns the same root from the object-root column to those inputs. The producer
+then walks the existing GPU draw inputs with the latched dispatch. An atomic claim emits one bound query per object, shared by
+every input of that object. `SetFadeRow` assigns the same root from the object-root column to those inputs. The producer
 also covers decal, forward, and refraction stamp-only inputs, and preserves the zero-view-mask meaning. Unclaimed slots receive current
 rejected verdicts. Cheap frustum rejection and legitimate no-program outcomes are resolved before evaluation.
 

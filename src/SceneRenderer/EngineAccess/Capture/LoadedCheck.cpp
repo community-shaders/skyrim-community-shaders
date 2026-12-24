@@ -154,7 +154,7 @@ namespace SceneRenderer::LoadedCheck
 			for (const auto& node : r.nodes)
 				bytes += (node.children.capacity() + node.captured.capacity()) * sizeof(void*);
 			for (const auto& geometry : r.geometries)
-				bytes += geometry.partitions.capacity() * sizeof(GeometryRecord::Partition) + geometry.shown.capacity() + geometry.ranges.capacity() * sizeof(geometry.ranges[0]);
+				bytes += geometry.shown.capacity() + geometry.ranges.capacity() * sizeof(geometry.ranges[0]);
 			// A material goes as a held snapshot, with its views.
 			return bytes + a_loaded.materials.size() * sizeof(MaterialPort::HeldSnapshot);
 		}

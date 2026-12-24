@@ -4,9 +4,9 @@
 
 namespace SceneRenderer::Draws
 {
-	/** @brief Visits the geometry slots an object draws, in BuildDrawsCS's order. A skin follows nextPartition for each partition in its mask. */
+	/** @brief Visits the geometry slots an object draws, in BuildDrawsCS's order: its own, or its chain's. */
 	template <class F>
-	void ForEachDrawnGeometry(const SceneTables& a_tables, std::uint32_t a_firstSlot, std::uint32_t a_partitions, F&& a_draw);
+	void ForEachDrawnGeometry(const SceneTables& a_tables, std::uint32_t a_firstSlot, std::uint32_t a_ranges, F&& a_draw);
 
 	/** @brief What the buffer versions a_sealed names can hold. The payload holds all its records, so those parts are unbounded. */
 	inline SceneFit SceneFitOf(const NamedVersions& a_sealed, const SceneBuffers& a_scene, std::uint64_t a_objectBuffers)
@@ -38,36 +38,19 @@ namespace SceneRenderer::Draws
 	}
 
 	template <class F>
-	void ForEachDrawnGeometry(const SceneTables& a_tables, std::uint32_t a_firstSlot, std::uint32_t a_partitions, F&& a_draw)
+	void ForEachDrawnGeometry(const SceneTables& a_tables, std::uint32_t a_firstSlot, std::uint32_t a_ranges, F&& a_draw)
 	{
-		if (a_partitions == kNoPartitions)
-			return;
 		std::uint32_t slot = a_firstSlot;
-		if (a_partitions & kPartitionChain) {
-			for (std::uint32_t i = 0; i < (a_partitions & kPartitionChainCount) && slot < a_tables.geometries.size(); ++i) {
-				a_draw(slot);
-				slot = a_tables.geometries[slot].nextPartition;
-			}
-			return;
-		}
-		for (std::uint32_t i = 0; i < kMaxSkinPartitions && slot < a_tables.geometries.size(); ++i) {
-			if (a_partitions == 0 || ((a_partitions >> i) & 1))
-				a_draw(slot);
-			if ((a_partitions >> (i + 1)) == 0)
-				break;
-			slot = a_tables.geometries[slot].nextPartition;
+		const std::uint32_t links = a_ranges & kRangeChain ? a_ranges & kRangeChainCount : 1u;
+		for (std::uint32_t i = 0; i < links && slot < a_tables.geometries.size(); ++i) {
+			a_draw(slot);
+			slot = a_tables.geometries[slot].nextRange;
 		}
 	}
 
-	inline std::uint32_t PartitionsOf(const SceneTables& a_tables, std::uint32_t a_object)
+	inline std::uint32_t DrawnRangesOf(const SceneTables& a_tables, std::uint32_t a_object)
 	{
-		return a_object < a_tables.skinPartitions.size() ? a_tables.skinPartitions[a_object] : 0u;
-	}
-
-	/** @brief A LOD skin's partitions per LOD level, 0 for any other object. */
-	inline std::uint32_t LodPartitionsOf(const SceneTables& a_tables, std::uint32_t a_object)
-	{
-		return a_object < a_tables.skinLodPartitions.size() ? a_tables.skinLodPartitions[a_object] : 0u;
+		return a_object < a_tables.drawnRanges.size() ? a_tables.drawnRanges[a_object] : 0u;
 	}
 
 	/** @brief Each object's root slot. Empty without a producer. Fetch once per build or commit, not per object. */
@@ -89,7 +72,6 @@ namespace SceneRenderer::Draws
 	{
 		if (a_object < a_objectRoots.size())
 			a_input.fadeRoot = a_objectRoots[a_object];
-		a_input.lodPartitions = LodPartitionsOf(a_tables, static_cast<std::uint32_t>(a_object));
 		if (!(a_input.flags & (kObjectFadeTest | kObjectHeightTest)) || a_object >= a_tables.fadeDistance.size() || a_object >= a_tables.hasFadeNode.size())
 			return;
 		if (!a_tables.hasFadeNode[a_object])
@@ -119,7 +101,7 @@ namespace SceneRenderer::Draws
 		const auto& geometry = a_tables.geometries[a_slot];
 		return { geometry.vertexRef, static_cast<std::uint32_t>(std::min<std::uint64_t>(geometry.vertexBytes, UINT32_MAX)), geometry.vertexStride,
 			geometry.indexAddress, static_cast<std::uint32_t>(std::min<std::uint64_t>(geometry.indexBytes, UINT32_MAX)), geometry.indexCount, geometry.firstIndex,
-			geometry.nextPartition < a_count ? geometry.nextPartition : kNoPartition };
+			geometry.nextRange < a_count ? geometry.nextRange : kNoNextRange, geometry.lodEnds };
 	}
 
 	/** @brief Updates the geometry slots' draws from the store's log, or packs them all without a store. */
@@ -151,14 +133,14 @@ namespace SceneRenderer::Draws
 		for (const auto& row : a_tables.streamRows) {
 			GeometryDraw draw{};
 			if (row.object == Api::VertexStreamRow::kNoObject) {
-				draw.nextPartition = kNoPartition;
+				draw.nextRange = kNoNextRange;
 				a_out.push_back(draw);
 				continue;
 			}
 			draw.vertexBufferRef = a_vertices + std::uint64_t(row.first) * kStreamVertexBytes;
 			draw.vertexBufferSize = row.count * kStreamVertexBytes;
 			draw.vertexStride = kStreamVertexBytes;
-			draw.nextPartition = kNoPartition;
+			draw.nextRange = kNoNextRange;
 			a_out.push_back(draw);
 		}
 	}

@@ -161,8 +161,8 @@ upload job's thread once it knows the changes, or in the commit when it knows th
 wait for the same job's culls. Nothing waits for it on the render thread. Most often the job knows the changes before the commit asks, so the choice (about 0.1 ms in a crowded place) is made there. It cannot
 go to a worker: the next upload writes over the changes it reads, and nothing would hold that upload back. When the upload fails, everything counts as changed.
 
-A structure has one geometry per partition, for the partitions of every LOD level: which level the raster draws is decided on the GPU. When the set of
-partitions changes, the object gets a new structure in the same frame. `RayScene::Parts` says where each partition's vertices, indices and positions are,
+A skin's structure has the triangles of every LOD level: which level the raster draws is decided on the GPU. When the shown
+partitions change, the object gets a new structure in the same frame. `RayScene::Parts` says where each part's vertices, indices and positions are,
 and `RayScene_FetchTriangle` reads it.
 
 A structure must be whole before its first refit. So every run builds a new one again, and sends its address again, until the GPU finished a run that

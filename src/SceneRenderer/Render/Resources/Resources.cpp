@@ -189,12 +189,12 @@ namespace SceneRenderer::Draws
 	{
 		/** @brief One object slot's share of the scene draw bound, and the pipeline slot whose Z-prepass bucket it counts toward.
 		 * Decals count toward none, since the depth segment draws no decals. */
-		std::pair<std::uint32_t, std::uint32_t> DrawShareOf(const SceneTables& a_tables, std::size_t a_slot, bool a_partitioned)
+		std::pair<std::uint32_t, std::uint32_t> DrawShareOf(const SceneTables& a_tables, std::size_t a_slot, bool a_ranged)
 		{
 			const auto& object = a_tables.objects[a_slot];
 			if (object.flags & kObjectFree)
 				return { 0u, DrawBoundStore::kNoPipeline };
-			const std::uint32_t produced = PartitionDraws(a_partitioned ? a_tables.skinPartitions[a_slot] : 0u);
+			const std::uint32_t produced = RangeDraws(a_ranged ? a_tables.drawnRanges[a_slot] : 0u);
 			return { produced, (object.flags & kObjectDecal) ? DrawBoundStore::kNoPipeline : object.pipelineIndex };
 		}
 
@@ -777,10 +777,10 @@ namespace SceneRenderer
 		ScannedDrawBound out;
 		std::uint64_t draws = 0;
 		const std::size_t objects = a_tables.objects.size();
-		const bool partitioned = a_tables.skinPartitions.size() >= objects;
+		const bool ranged = a_tables.drawnRanges.size() >= objects;
 		out.perPipeline.assign(a_tables.pipelines.size(), 0u);
 		for (std::size_t o = 0; o < objects; ++o) {
-			const auto [produced, pipeline] = DrawShareOf(a_tables, o, partitioned);
+			const auto [produced, pipeline] = DrawShareOf(a_tables, o, ranged);
 			draws += produced;
 			if (pipeline < out.perPipeline.size())
 				out.perPipeline[pipeline] += produced;
@@ -794,11 +794,11 @@ namespace SceneRenderer
 	{
 		auto& s = producer.drawBound;
 		const std::size_t count = a_tables.objects.size();
-		const bool partitioned = a_tables.skinPartitions.size() >= count;
+		const bool ranged = a_tables.drawnRanges.size() >= count;
 		const std::uint32_t generation = a_generation;
 		constexpr auto kNoPipeline = DrawBoundStore::kNoPipeline;
 		auto set = [&](std::size_t a_slot) {
-			const auto [produced, pipeline] = DrawShareOf(a_tables, a_slot, partitioned);
+			const auto [produced, pipeline] = DrawShareOf(a_tables, a_slot, ranged);
 			// Most logged changes, such as placement or shading, leave the casting share unchanged.
 			if (auto share = ShadowShareOf(a_tables, a_slot, produced); !(share == s.shadow[a_slot])) {
 				CountShadowShare(s.modeKeyDraws, s.shadow[a_slot], false);
@@ -820,8 +820,8 @@ namespace SceneRenderer
 			}
 		};
 		++s.updates;
-		// Recount every slot on new tables, a lost log, fewer slots, or the partition column coming or going, which is not logged.
-		if (!s.cursor.Continues(a_tables.changeLog, generation) || s.produced.size() > count || s.partitioned != partitioned) {
+		// Recount every slot on new tables, a lost log, fewer slots, or the ranges column coming or going, which is not logged.
+		if (!s.cursor.Continues(a_tables.changeLog, generation) || s.produced.size() > count || s.ranged != ranged) {
 			s.produced.assign(count, 0u);
 			s.pipeline.assign(count, kNoPipeline);
 			s.perPipeline.clear();
@@ -830,7 +830,7 @@ namespace SceneRenderer
 				keys.clear();
 			s.casterRows = 0;
 			s.draws = 0;
-			s.partitioned = partitioned;
+			s.ranged = ranged;
 			for (std::size_t o = 0; o < count; ++o)
 				set(o);
 			s.cursor.Restart(generation);

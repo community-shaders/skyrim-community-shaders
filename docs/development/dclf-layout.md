@@ -15,7 +15,7 @@ src/SceneRenderer/                      the scene renderer: what every DCLF feat
   Runtime/        the building blocks (KeptState aliases of OMS's, EventQueue, LatestSlot, ...) and the scene
                   executor, graph and scheduler
   EngineAccess/   engine access, the read window, the releases, the render-thread budget, shell state, the frame clock,
-                  skin palettes and partitions, walkers
+                  skin palettes and meshes, walkers
     Capture/        the engine's writers hooked, record reads, the event channels (SceneCapture, SceneEvents, SceneTracker,
                     ConstantMirror)
     Family/         the engine draw families
@@ -458,7 +458,7 @@ What Core keeps that a feature alone uses, and why. The first is the largest.
   `package/Shaders/SceneRenderer/BuildDrawsCS.hlsl`) runs once per view and phase and holds, switched by latch
   words and bindings rather than by features registering code:
   - Features/Portals' room programs (`PortalPrograms.hlsli`, phase 1 and FadeStateCS);
-  - Features/Fades' root fading, LOD partitions and seed state (`RootFading`, `LodPartitions`, `SeedState`; the fade test reads the
+  - Features/Fades' root fading, skin LOD levels and seed state (`RootFading`, `LodLevel`, `SeedState`; the fade test reads the
     latch's `fadeEye`/`treeHeight`, written from Fades' `latchGlobals`);
   - LocalLights' local shadow mask (object-word bits 26-29, `LocalShadowMask`), and Shadows/Sun's cascade test and sun miss
     (`InSunCascades`, `kObjectSunMiss`, `OutsideSunEntry`);
@@ -524,9 +524,8 @@ What Core keeps that a feature alone uses, and why. The first is the largest.
 - **Kept in Core on purpose (not flaws, recorded so they are not moved by accident):**
   - **The turn under billboards** (`SceneRenderer/Gpu/PlacementRows/BillboardRow.h`): part of every sample's transform half and of the upload.
     Features/Billboards owns the switches, toggle and parent contributions.
-  - **Skin partitions** (`SceneRenderer/EngineAccess/SkinPartitions.h`, the `skinPartitions`/`skinLodPartitions` columns): the engine's rule for which
-    partitions a skinned geometry draws, woven through the walk's geometry slots, the main build and the index pool's sizing, like the
-    LOD rows. Moving them means generalising `Api::EntryRanges` to partition chains on the walk's per-geometry path.
+  - **Skins as one mesh** (`SceneRenderer/EngineAccess/SkinMesh.h`, `SkinIndices.h`): the capture that joins a skin's partitions, and the
+    engine's rule for which of them are shown and at which LOD level. The walk resolves its geometry slot from it like any mesh's.
   - **The ProjectedUv toggle and the particle capture fields** (`SceneRenderer/Settings/Toggles`, `LightingDescriptors.cpp`;
     `SceneCapture`'s particle fields, `PaletteItemClassOf`): each would need a contract it does not have (a property-flag rule with a
     reason other than LOD; a geometry-capture contribution, the geometry counterpart of `NodeCapture`) for a few dozen lines.

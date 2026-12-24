@@ -19,8 +19,8 @@ namespace DCLF::Features::Fades
 		void RootsLines(std::uint32_t)
 		{
 			const auto& lodTables = Scene::FrameView::Get().GetTables();
-			const auto lodSkins = std::count_if(lodTables.skinLodPartitions.begin(), lodTables.skinLodPartitions.end(), [](std::uint32_t a_word) { return a_word != 0; });
-			logger::info("[DCLF] fade roots: {} owned; {} LOD skins (partitions by their root's level on the GPU)",
+			const auto lodSkins = std::ranges::count_if(lodTables.drawnRanges, [](std::uint32_t a_ranges) { return (a_ranges & (kRangeChain | kRangeLod)) == kRangeLod; });
+			logger::info("[DCLF] fade roots: {} owned; {} LOD skins (drawn at their root's level on the GPU)",
 				Scene::OwnedFadeRoots(), lodSkins);
 		}
 

@@ -588,16 +588,16 @@ external-mod-requirements.md):
     Without it DCLF drew the old partition until the actor's 3D was attached again. A moving actor's publish (`WriterPublish`,
     `SkinReplaced`) sees the store too. The new partition's buffers are DYNAMIC (skee's `bBodyMorphRebind`), which DXVK cannot
     import; a partition RaceMenu morphed (a live deep copy, or its shape carries "SHAPEDATA") draws from a DEFAULT copy of its CPU
-    vertices instead (`MorphedPartitionCopy`, at the capture). RaceMenu writes every morph into a new partition,
+    vertices instead (`SkinMesh::Capture`). RaceMenu writes every morph into a new partition,
     so a copy keyed by the partition never goes stale; a writer that maps a buffer in place stays native (`UnstableBuffer`).
 -   **Overlays** (body, hand, feet and face paint) copy their base's skin, so they share its partition, vertices and depth. They are
     blended decals (RaceMenu forces the decal flag), which DCLF's decal group 2 draws after the base. Two things kept them unseen:
-    -   *Shown flags.* A dismember skin's partitions draw only while shown (`SkinPartitions::Mask`), and the flags are the skin
+    -   *Shown flags.* A dismember skin's partitions draw only while shown (`SkinMesh::ListOf`), and the flags are the skin
         instance's, but each geometry record holds a copy. An overlay captured while armour hid the body kept the armour's flags after
         RaceMenu relinked it to the new body skin, so it drew only the neck. A `kSkin` update now brings the new instance's flags, and
         a dismember update, which names only the skin, reaches every geometry on it, one captured later with an older number
         included (`SceneMirror::geometriesBySkin`, `UpdateSharer`). A skinned decal, which draws its own buffers whole, takes neither
-        the flags nor the partitions (`GeometryRecord::ownBuffers`). The skin's partition is shared the same way: the newest one
+        the flags nor the mesh (`GeometryRecord::ownBuffers`). The skin's partition is shared the same way: the newest one
         captured through any geometry goes to the others (`ShareSkinPartition`), since the watch above ends with its first capture.
     -   *Material alpha.* RaceMenu stores an overlay's alpha into its material with no setter. The texture load that follows rewrites
         the material's values, which captures it, but the property record caches the alpha (`PropertyRecord::materialAlpha`) and the
@@ -803,8 +803,8 @@ phase (`SceneRenderer/Scene/Model/SceneSet.h`, `SceneRenderer/Scene/Coordinator/
 -   **Membership is decided once per scene pass**, after the joins (`Coordinator::CommitSet`). An object is a member when it is
     eligible, takes part in the phase (main: bound; shadow and occlusion: casts or occludes) and is ready (pipeline compiled,
     textures imported, shadow mask and shared lookups resolved, geometry and decal slot; for the shadow and occlusion phases
-    `IndirectDraws::PhaseReady`). Every eligible object is a member: fading objects, skins whose LOD row selects no partition
-    (`kNoPartitions`) and decals too.
+    `IndirectDraws::PhaseReady`). Every eligible object is a member: fading objects, skins with no partition shown or
+    none at their LOD level, and decals too.
 -   **A claim is the whole object**: it joins the set in every phase it takes part in once everything every one of them draws it
     with is ready (`MainReady`, `PhaseReady`), and leaves all of them together.
 -   **Readiness is judged by events and readiness sources, never a scan.** A drawn member being rebound keeps its record, its claim
@@ -916,7 +916,7 @@ hold (OMS `ORGModuleServices/Async/KeptState.h`, aliased into DCLF by `SceneRend
     and reference counts. Liveness is by reference, never by idle time: `DrainUnreferenced` frees a slot after a complete batch of
     reference changes, in the batch where the last reference went. A freed slot is retired and returns to the free list only once
     no publication names it. References: an object's geometry slot while it has a record, its pipeline and material slots while it
-    is bound, a skin partition by the partition before it (`UpdateSlotReferences`, from the logs), a staged binding, a fade
+    is bound, a chain's range by the range before it (`UpdateSlotReferences`, from the logs), a staged binding, a fade
     companion and a hidden object's pipeline. Each holder keeps a `SlotReference` and counts for itself. When the logs do not
     continue, every record is compared with what it was counted with; the counts are never made again.
 -   **Dependents** (`State/DependentIndex.h`). An entry's listing carries the index's epoch, so clearing the property or hidden
@@ -1020,7 +1020,7 @@ with its pair's record, the depth segment's cull-only candidates, decals (the co
 decal is `kRegionDecal`, its sequence in its group's range) and face shapes with their position streams.
 -   It changes only through the change log (its own `LogCursor`), a pipeline's set index changing, or a pair's record failing or
     recovering.
--   The per-frame loop (`loopList`) holds only what the region cannot: a decal with no ordinal or with several partitions, and a
+-   The per-frame loop (`loopList`) holds only what the region cannot: a decal with no ordinal or with several ranges, and a
     shape whose stream is missing.
 -   The payloads share the inputs copy-on-write, and the inputs part's next version uploads only what changed since the last.
 -   The shadow build writes its words into the same region's entries (`sharedRegion`, `sideOf`).
@@ -2237,22 +2237,34 @@ milestones are written back onto them (`Features/Fades/FadeRecords.h`, `FadeScen
 
 While a root crosses LOD levels (`+0x153 & 0x70` is not `0x20`), the main views also draw the engine's hint-10 copy, DCLF's way
 (`BuildDrawsCS.hlsl`).
--   FadeStateCS steps the level and the blend; BuildDraws adds the partitions of row L+1 less row L
+-   FadeStateCS steps the level and the blend; BuildDraws adds what level L+1 draws and level L does not
     to a main view's draws, marked `kObjectCrossfadeCopy` (object word bit 30), with the cross-fade factor (`+0x14C`) as alpha.
 -   The engine's stencil test (mode 0xB, ref `int(blend * 31)` GREATER than the stencil) is taken as the exterior's (stencil 0),
     so the copy draws while `int(blend * 31) > 0`. DCLF draws it in both the Z-prepass and colour; the engine draws it in the
     G-buffer only.
 -   SE's settings never start a crossing; the path exists for load orders that do.
 
-### Skin LOD partitions
+### Skins as one mesh
 
-A skin is one object whose draw writes one sequence per partition the engine would draw (`SceneRenderer/EngineAccess/SkinPartitions.h`,
-`Tables::skinPartitions`). `Tables::skinLodPartitions` holds the skin's mask per level 0-3 (the table at `0x14202a030`, indexed by
-the pass's LOD row and the partition's LOD byte; cumulative, so row 3 is every level's), and each drawing dispatch picks the byte by
-its root's FadeStateCS level (`DrawInput::lodPartitions`, `LodPartitions` in BuildDrawsCS). A dispatch without the fade buffers
-draws row 3. A `BSDismemberSkinInstance` first skips partitions whose flag is clear. A mask of 0 (the current level draws none) is
-still a member with no draw. Each partition is a `GeometryDraw` link (`nextPartition`); an object stays one record, one visibility
-word and one cull verdict, and only its draws multiply. `LodRowOf` gives a pass's row: its index, plus 4 for `0x80`.
+The engine draws a skin partition by partition, because its palettes held few bones. A skin's partitions index one vertex buffer and
+the whole skin's bones, so DCLF draws them together (`SceneRenderer/EngineAccess/SkinMesh.h`): one geometry slot, one draw.
+
+-   **Capture.** `SkinMesh::Capture` reads a partition set once, in a capture: the shared vertex buffer, each partition's CPU indices
+    and its LOD byte. Every geometry on the set shares the mesh. A set whose buffers can't be used is refused with a reason, which
+    the log gives ("skin shape not drawn").
+-   **Lists.** `SkinMesh::ListOf` gives the index list for a set of shown partitions (a `BSDismemberSkinInstance`'s flags; a missing
+    flag counts as shown). It is made once and kept with the mesh. A single drawn partition is the engine's own index buffer. The
+    bytes are staged when it is made, and the next graph submission copies them before its own work, so new armour is drawn whole
+    in its first frame. When the flags change, the object takes another list's slot in the same walk.
+-   **LOD.** The engine picks partitions by the table at `0x14202a030` from the pass's LOD row and the partition's LOD byte. It is
+    cumulative, so the list is sorted by LOD byte and each level draws a prefix (`SkinIndices::LevelEnds`,
+    `GeometryDraw::lodEnds`). The engine's order stands within a level. A kMeshLOD skin under a fade node carries `kRangeLod`, and
+    each drawing dispatch takes the level from its root's FadeStateCS state (`LodLevel` in BuildDrawsCS, `LodMask` on the CPU).
+    A dispatch without the fade buffers draws level 3, as every other skin does.
+-   **Nothing shown** is a chain of no slots (`kRangeChain` with a count of 0): still a member, with no draw.
+-   **Skinned decals** (blood) share their target's skin but draw their own renderer data, so they have no such mesh.
+
+`SkinIndices.h` holds the rules without the engine; `DclfSkinIndicesTests` compares them with the engine's rule per partition.
 
 ## Object classes
 
@@ -2439,7 +2451,7 @@ the frame rows (`EffectFrame.cpp`) and the controllers' write hooks (`EffectWrit
     data's: a skinned shape's renderer data is another TriShape.
 -   **Rigid skins** (dog eyes): a skin instance under a descriptor without the Skinned bit. The
     engine's skin path still draws each partition, with the unskinned vertex shader and World from the geometry's world
-    (SetupGeometry writes World only when the descriptor's bit 3 is clear); DCLF draws the partition slots with its placement row.
+    (SetupGeometry writes World only when the descriptor's bit 3 is clear); DCLF draws the skin's one mesh with its placement row.
 -   **Weapon blood**: the descriptor's Blood bit; the record's alpha test reference = threshold / 255 (`AlphaTestRefOf`); the two
     globals `BSTempEffectWeaponBlood` writes each update are a frame value.
 
@@ -2623,7 +2635,7 @@ each group in the engine's order (Features/Decals).
 -   **Groups** (`kDecalGroups` = 3: opaque, blended, layers). A decal's sequence goes to a fixed slot by its ordinal
     (`SceneTables::rangeOrdinal`), so overlapping decals keep the engine's order without flicker; a culled or unbuildable decal
     writes a zero-count draw into its slot. Each group's draw reads its own count word. Capacities grow (`decalCapacity`). A
-    multi-partition decal (skinned blood decals) takes a slot per partition (`DecalSpanOf`).
+    decal takes a slot per range it draws (`RangeSlots`): one, but for an object LOD chain.
 -   **Decal order** (`Features/Decals/DecalOrder.cpp`, `OrderDecals`, a coordinator component). The engine draws a decal chain in
     reverse registration order; DCLF reconstructs that order from the mirror's parent chains: an ordered (`BSOrderedNode`) group, then
     the position from the scene's top, then the child path, with a `BGSDecalNode`'s decals by reverse index. It re-sorts only when the
@@ -2660,8 +2672,8 @@ Core keeps the path.
     once a frame by `FUN_140e4ff90`, the previous palette beside it) is sampled by FrameValues into the frame's palettes (t122,
     `SceneRenderer/EngineAccess/SkinPalettes.h`), as it is: absolute. The record carries `boneOffset` / `previousBoneOffset` / `boneRows`
     (`kObjectPaletteBlock`).
--   A skinned draw binds the partition's own TriShape (`partition->buffData`), not `geometry->rendererData`.
--   Partitions by LOD level: [Skin LOD partitions](#skin-lod-partitions).
+-   A skinned draw is one mesh made of the skin's partitions, not `geometry->rendererData`: [Skins as one mesh](#skins-as-one-mesh).
+-   A palette holds up to 256 bones (`SkinPalettes::kMaxRows`), as many as a vertex's bone index can name. The engine's own hold 80.
 
 ### Trees and actors
 
@@ -2823,8 +2835,8 @@ shape's drawn ranges again (`DrawnRanges`: the runs when clean, the enabled segm
 into `SetEntryRanges`, and a change re-queues the shape in the same frame's walk.
 
 A ranged geometry type (`Api::GeometryTypeContribution::ranges`) keeps its drawn ranges in the coordinator (`entryRanges`): whole is
-the TriShape's own slot; none is `kNoPartitions` (a member that draws nothing); otherwise a chain of range slots
-(`kPartitionChain | count`, linked by `nextPartition`, each with its own `firstIndex`), resolved again at each ranges event
+the TriShape's own slot; none is a chain of no slots (a member that draws nothing); otherwise a chain of range slots
+(`kRangeChain | count`, linked by `nextRange`, each with its own `firstIndex`), resolved again at each ranges event
 (`Coordinator::EvaluateRecordInputs`). BuildDrawsCS and `ForEachDrawnGeometry` walk the chain with no cap.
 
 #### Terrain LOD

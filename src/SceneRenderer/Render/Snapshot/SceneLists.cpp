@@ -127,8 +127,7 @@ namespace SceneRenderer::Draws::detail
 					batch.pipelineBucket[l] = lane.bucketKey;
 					batch.fadeRoot[l] = lane.fadeRoot;
 					batch.fadeDistance[l] = lane.fadeDistance;
-					batch.partitions[l] = lane.partitions;
-					batch.lodPartitions[l] = lane.lodPartitions;
+					batch.ranges[l] = lane.ranges;
 					std::array<float, 4> sphere{ 0.0f, 0.0f, 0.0f, -1.0f };
 					std::uint32_t flags = lane.flags;
 					if (!SnapshotSphere(a_tables, a_spheres, lane.object, sphere)) {

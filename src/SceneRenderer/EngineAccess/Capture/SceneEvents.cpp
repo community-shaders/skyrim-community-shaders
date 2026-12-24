@@ -213,10 +213,7 @@ namespace SceneRenderer::Scene
 				return;
 			SceneCapture::GeometryRecord record;
 			record.skin = a_skin;
-			const auto& data = a_skin->GetRuntimeData();
-			if (data.partitions)
-				for (std::int32_t i = 0; i < data.numPartitions; ++i)
-					record.shown.push_back(data.partitions[i].visible ? 1 : 0);
+			record.shown = SkinMesh::ShownOf(*a_skin);
 			SceneTracker::Get().PushUpdate(SceneCapture::Update{ SceneCapture::GeometryRecord::kDismember, std::move(record) });
 		}
 

@@ -40,6 +40,10 @@ There are two calls:
   and index buffers, its vertex description and its counts.
 - `SWF_FIELD_SKIN` on a geometry covers everything its mesh is drawn from: the skin instance and partitions, the vertex and index
   buffers of its `BSGraphics::TriShape`s, and a `BSDynamicTriShape`'s `dynamicData`. Use it for skinned and dynamic shapes.
+- DCLF draws a skin's partitions as one mesh. They must share one vertex buffer and each keep its CPU indices (`rawIndexData`), as the
+  engine's loader leaves them; otherwise the shape is not drawn, and the log says why. Any number of partitions works, and up to 256
+  bones. A new index list or vertex buffer needs a new `NiSkinPartition`: the mesh is kept as long as its partition set and vertex
+  buffer stay the same.
 - `Write(kind, object, value)` makes the store for the plugin and reports it (`SWF_WRITE_HIDDEN`, `SWF_WRITE_SHADER_PROPERTY`,
   `SWF_WRITE_ALPHA_PROPERTY`, `SWF_WRITE_ALPHA_FLAGS`). Prefer it where a `kind` exists. It reports nothing when the field
   already holds the value, so it cannot report a store made before it.
@@ -103,7 +107,7 @@ Face sculpting (`FaceMorphInterface.cpp`) replaces a head's partition the same w
     each one's partition against the one DCLF planned (`SkinPartitionWatch::CheckHolders`). Without it, a morph showed only after
     a cell change or reload. It is a guess from the copy, not a report of the swap: a copy for any other reason makes a few
     needless checks.
-- (2) removes `MorphedPartitionCopy` (`SceneCapture.cpp`). DCLF builds its own copy of each morphed partition from the CPU-side
+- (2) removes the vertex copy in `SkinMesh::Capture` (`SkinMesh.cpp`). DCLF builds its own copy of each morphed partition set from the CPU-side
   vertices, which costs a second copy of the vertex data in video memory. It copies a partition that is a live deep copy or whose
   shape carries skee's `SHAPEDATA` marker; a mod that rewrites any other dynamic buffer in place is still drawn by the game.
 
@@ -165,7 +169,7 @@ actor's own shapes. This also makes the game's own renderer fade the overlay wit
 | Change in skee | Where | DCLF workaround it removes |
 | --- | --- | --- |
 | `NotifyWritten(geometry, SWF_FIELD_SKIN)` after the partition swap, for each sharer (body morphs and face sculpting) | `NIOVTaskUpdateSkinPartition::Run`, `FaceMorphInterface` | Per-frame partition check, `CreateDeepCopy` watch |
-| DEFAULT, non-CPU vertex buffer for a new partition, left unchanged | `NIOVTaskUpdateSkinPartition::Run` (`bBodyMorphRebind`) | `MorphedPartitionCopy` |
+| DEFAULT, non-CPU vertex buffer for a new partition, left unchanged | `NIOVTaskUpdateSkinPartition::Run` (`bBodyMorphRebind`) | The vertex copy in `SkinMesh::Capture` |
 | `NotifyWritten(overlay, SWF_FIELD_SKIN)` after relinking | `OverlayInterface::RelinkOverlay` | Per-frame partition check |
 | `NotifyWritten(property, SWF_FIELD_MATERIAL)` after override values | `SetShaderProperty` | Stale values after a slider change |
 | `Write(SWF_WRITE_ALPHA_FLAGS, ...)` for flags on attached overlays | none today | none (future-proofing) |

@@ -41,7 +41,7 @@ namespace SceneRenderer::Draws::detail
 		std::uint32_t bucketKey = 0, pipelineSlot = ~0u;
 		std::uint32_t flags = 0, fadeRoot = 0;
 		float fadeDistance = 0.0f;
-		std::uint32_t partitions = 0, lodPartitions = 0;
+		std::uint32_t ranges = 0;  // DrawInput::ranges
 		std::uint32_t decalGroup = 0;  // 1 to 3, decal list only
 	};
 	/** @brief A run of resident sequences, made the first time an input appears in a view class. */
@@ -142,6 +142,11 @@ namespace SceneRenderer::Draws::detail
 		/** @brief Emit one plain pulled draw's sequence. The pool's first index is left out because the recorder adds it. */
 		void Emit(const DrawSequence& a_rows, std::uint32_t a_slot, const GeometryDraw& a_geometry, const GeometryDraw* a_stream)
 		{
+			Emit(a_rows, a_slot, a_geometry, a_stream, 0, a_geometry.indexCount);
+		}
+		/** @brief Emit the draw of the geometry's indices from a_begin to a_end. */
+		void Emit(const DrawSequence& a_rows, std::uint32_t a_slot, const GeometryDraw& a_geometry, const GeometryDraw* a_stream, std::uint32_t a_begin, std::uint32_t a_end)
+		{
 			DrawSequence s = a_rows;
 			const GeometryDraw& second = a_stream ? *a_stream : a_geometry;
 			s.vertexBufferRef = a_geometry.vertexBufferRef;
@@ -155,63 +160,42 @@ namespace SceneRenderer::Draws::detail
 			s.indexBufferAddress = a_geometry.indexBufferAddress;
 			s.indexBufferSize = a_geometry.indexBufferSize;
 			s.indexFormat = kIndexFormatR16;
-			s.indexCount = a_geometry.indexCount;
+			s.indexCount = a_end - a_begin;
 			s.instanceCount = 1;
-			s.firstIndex = a_geometry.firstIndex;
+			s.firstIndex = a_geometry.firstIndex + a_begin;
 			s.vertexOffset = 0;
 			s.firstInstance = 0;
 			sequences.push_back(s);
-			args.push_back({ a_geometry.indexCount, a_geometry.firstIndex, a_slot });
+			args.push_back({ s.indexCount, s.firstIndex, a_slot });
 		}
 		/**
-		 * @brief Emit a sequence for every partition any LOD level may draw. Must walk the same way as BuildDrawsCS.
-		 * A LOD skin's level masks are ORed together.
+		 * @brief Emit a sequence for each of the input's drawn ranges. A LOD skin gets kLodSequences, which the cull picks from. Must
+		 * walk the same way as BuildDrawsCS.
 		 */
-		Run EmitPartitions(const DrawSequence& a_rows, const DrawInput& a_input)
+		Run EmitRanges(const DrawSequence& a_rows, const DrawInput& a_input)
 		{
-			const std::uint32_t lod = a_input.lodPartitions;
-			const std::uint32_t mask = lod ? ((lod | (lod >> 8) | (lod >> 16) | (lod >> 24)) & 0xFFu) : a_input.partitions;
 			Run run{ base + static_cast<std::uint32_t>(sequences.size()), 0 };
-			if (mask == kNoPartitions)
-				return run;
 			const GeometryDraw* stream = a_input.streamIndex != ~0u ? At(a_input.streamIndex) : nullptr;
-			const bool chain = (mask & kPartitionChain) != 0;
-			const std::uint32_t links = chain ? (mask & kPartitionChainCount) : kMaxSkinPartitions;
+			const std::uint32_t links = a_input.ranges & kRangeChain ? a_input.ranges & kRangeChainCount : 1u;
 			std::uint32_t slot = a_input.geometryIndex;
-			for (std::uint32_t partition = 0; partition < links && slot != kNoPartition; ++partition) {
+			for (std::uint32_t link = 0; link < links && slot != kNoNextRange; ++link) {
 				const GeometryDraw* geometry = At(slot);
 				if (walked)
 					walked->push_back(slot);
 				if (!geometry)
 					break;
-				if (chain || mask == 0 || ((mask >> partition) & 1u)) {
+				if (a_input.ranges & kRangeLod) {
+					const std::array<std::uint32_t, 3> ends{ geometry->lodEnds[0], geometry->lodEnds[1], geometry->indexCount };
+					for (const std::uint32_t end : ends)
+						Emit(a_rows, slot, *geometry, stream, 0, end);
+					for (std::size_t level = 1; level < ends.size(); ++level)
+						Emit(a_rows, slot, *geometry, stream, ends[level - 1], ends[level]);
+					run.count += Direct::kLodSequences;
+				} else {
 					Emit(a_rows, slot, *geometry, stream);
 					++run.count;
 				}
-				slot = geometry->nextPartition;
-			}
-			return run;
-		}
-		/** @brief Emit a decal's drawn partitions in slot order. Must match BuildDrawsCS's decal walk. */
-		Run EmitDecal(const DrawSequence& a_rows, const DrawInput& a_input)
-		{
-			const std::uint32_t p = a_input.partitions;
-			const bool chain = (p & kPartitionChain) != 0;
-			const std::uint32_t span = chain ? (p & kPartitionChainCount) :
-			                           (p == 0 || p == kNoPartitions) ? 1u :
-			                                                            static_cast<std::uint32_t>(std::bit_width(p & (kNoPartitions - 1)));
-			const GeometryDraw* stream = a_input.streamIndex != ~0u ? At(a_input.streamIndex) : nullptr;
-			Run run{ base + static_cast<std::uint32_t>(sequences.size()), 0 };
-			std::uint32_t slot = a_input.geometryIndex;
-			for (std::uint32_t k = 0; k < span && slot != kNoPartition; ++k) {
-				const GeometryDraw* geometry = At(slot);
-				if (!geometry)
-					break;
-				if (chain || p == 0 || ((p >> k) & 1u)) {
-					Emit(a_rows, slot, *geometry, stream);
-					++run.count;
-				}
-				slot = geometry->nextPartition;
+				slot = geometry->nextRange;
 			}
 			return run;
 		}
@@ -379,7 +363,7 @@ namespace SceneRenderer::Draws::detail
 			const bool forward = (a_input.flags & kObjectForward) != 0;
 			const auto mainRuns = [&]() -> const Run& {
 				if (mainRun.first == kNoKey)
-					mainRun = decalGroup ? sink.EmitDecal(rows.Main(a_input), a_input) : sink.EmitPartitions(rows.Main(a_input), a_input);
+					mainRun = sink.EmitRanges(rows.Main(a_input), a_input);
 				return mainRun;
 			};
 			if (forwardOnly) {
@@ -416,7 +400,7 @@ namespace SceneRenderer::Draws::detail
 			const std::uint32_t caster = a_input.view.shadowKey;
 			const auto casters = [&]() -> const Run& {
 				if (casterRun.first == kNoKey)
-					casterRun = sink.EmitPartitions(rows.Shadow(a_input, caster), a_input);
+					casterRun = sink.EmitRanges(rows.Shadow(a_input, caster), a_input);
 				return casterRun;
 			};
 			if (caster != kNoKey) {
@@ -432,7 +416,7 @@ namespace SceneRenderer::Draws::detail
 				if (key == kNoKey || !occlusionBits[v] || !(mask & occlusionBits[v]) || occlusionView[v] == ViewType::kCount)
 					continue;
 				if (occlusionRuns[v].first == kNoKey)
-					occlusionRuns[v] = sink.EmitPartitions(rows.Shadow(a_input, key), a_input);
+					occlusionRuns[v] = sink.EmitRanges(rows.Shadow(a_input, key), a_input);
 				AddShadow(occlusionView[v], a_input, occlusionRuns[v], key);
 			}
 			return out;
@@ -453,8 +437,7 @@ namespace SceneRenderer::Draws::detail
 				lane.flags |= (a_input.sunCasterExclusion << Direct::kLaneSunCasterExclusionShift) & Direct::kLaneSunCasterExclusionMask;
 			lane.fadeRoot = a_input.fadeRoot == ~0u ? 0u : a_input.fadeRoot + 1;
 			lane.fadeDistance = a_input.fadeDistance;
-			lane.partitions = a_input.partitions;
-			lane.lodPartitions = a_input.lodPartitions;
+			lane.ranges = a_input.ranges;
 			return lane;
 		}
 		Lane& AddMain(ViewType a_view, const DrawInput& a_input, const Run& a_run, std::uint32_t a_k0, std::uint32_t a_k1)
@@ -498,7 +481,7 @@ namespace SceneRenderer::Draws::detail
 	};
 
 	/** @brief The bytes a lane takes in its batch. Must match LayOut's columns. */
-	constexpr std::size_t kLaneWords = 20;  // object, sequence, pipelineBucket, flags, fadeRoot, fadeDistance, partitions, lodPartitions, 4 spheres, 8 live
+	constexpr std::size_t kLaneWords = 19;  // object, sequence, pipelineBucket, flags, fadeRoot, fadeDistance, ranges, 4 spheres, 8 live
 	constexpr std::size_t kLaneHalves = 1;  // sequenceCount
 	constexpr std::size_t kLaneBytes = kLaneWords * 4 + kLaneHalves * 2;
 
@@ -518,8 +501,7 @@ namespace SceneRenderer::Draws::detail
 		a_batch.flags = column();
 		a_batch.fadeRoot = column();
 		a_batch.fadeDistance = floats();
-		a_batch.partitions = column();
-		a_batch.lodPartitions = column();
+		a_batch.ranges = column();
 		a_batch.cx = floats();
 		a_batch.cy = floats();
 		a_batch.cz = floats();

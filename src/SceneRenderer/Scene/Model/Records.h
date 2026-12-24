@@ -103,28 +103,23 @@ namespace SceneRenderer
 	inline constexpr std::uint32_t ObjectDecalGroup(std::uint32_t a_flags) { return (a_flags & kObjectDecal) ? (a_flags >> kObjectDecalGroupShift) & 3u : 0u; }
 	inline constexpr std::uint32_t ObjectTerrainGroup(std::uint32_t a_flags) { return (a_flags & kObjectDecal) ? 0u : (a_flags >> kObjectTerrainGroupShift) & 3u; }
 
-	/** @brief The last partition, or a TriShape that is not a partition. */
-	inline constexpr std::uint32_t kNoPartition = ~0u;
-	/** @brief One bit each in the draw's partition mask. */
-	inline constexpr std::uint32_t kMaxSkinPartitions = 8;
-	/** @brief The current LOD level draws no partition. Still a member, but no draw. */
-	inline constexpr std::uint32_t kNoPartitions = 1u << kMaxSkinPartitions;
-	/** @brief For an Object LOD chain, the low bits count the nextPartition links drawn. */
-	inline constexpr std::uint32_t kPartitionChain = 1u << 15;
-	inline constexpr std::uint32_t kPartitionChainCount = kPartitionChain - 1;
-	/** @brief The slots a blood decal takes, one per partition up to the last its mask names. BuildDrawsCS writes each every frame. */
-	inline constexpr std::uint32_t DecalSpanOf(std::uint32_t a_partitions)
+	/** @brief The last range of a chain, or a mesh that is no chain's. */
+	inline constexpr std::uint32_t kNoNextRange = ~0u;
+	// What an object draws of its geometry slot (Tables::drawnRanges). BuildDrawsCS.hlsl reads the same bits. 0: the whole mesh.
+	/** @brief The geometry slots linked from the first by nextRange (object LOD's shown segments), counted in the low bits. 0 of them: nothing. */
+	inline constexpr std::uint32_t kRangeChain = 1u << 15;
+	/**
+	 * @brief A LOD skin: level n of its fade root draws the first GeometryBuffers::lodEnds of the mesh. Low bit n is set when level n+1
+	 * draws more than level n does.
+	 */
+	inline constexpr std::uint32_t kRangeLod = 1u << 14;
+	inline constexpr std::uint32_t kRangeChainCount = kRangeLod - 1;
+	/** @brief The slots a decal takes, which BuildDrawsCS writes every frame. */
+	inline constexpr std::uint32_t RangeSlots(std::uint32_t a_ranges) { return a_ranges & kRangeChain ? std::max(a_ranges & kRangeChainCount, 1u) : 1u; }
+	/** @brief The most draws a view makes of it. A LOD skin that crosses levels in a main view also draws the cross-fade copy. */
+	inline constexpr std::uint32_t RangeDraws(std::uint32_t a_ranges)
 	{
-		if (a_partitions & kPartitionChain)
-			return std::max(a_partitions & kPartitionChainCount, 1u);
-		const std::uint32_t mask = a_partitions & (kNoPartitions - 1);
-		return a_partitions == kNoPartitions || !mask ? 1u : static_cast<std::uint32_t>(std::bit_width(mask));
-	}
-	inline constexpr std::uint32_t PartitionDraws(std::uint32_t a_partitions)
-	{
-		if (a_partitions & kPartitionChain)
-			return a_partitions & kPartitionChainCount;
-		return a_partitions == kNoPartitions ? 0u : a_partitions ? static_cast<std::uint32_t>(std::popcount(a_partitions)) : 1u;
+		return a_ranges & kRangeChain ? a_ranges & kRangeChainCount : a_ranges & kRangeLod ? 2u : 1u;
 	}
 
 	/** @brief Shared by every object that uses the same BSGraphics::TriShape. The buffers are the game's. */
@@ -145,8 +140,9 @@ namespace SceneRenderer
 		std::uint64_t vertexBytes = 0;
 		std::uint64_t indexBytes = 0;
 		std::uint64_t indexContents = 0;  // the index lease's contents: no other buffer's, even at the same address, kept over a move and new after a write. 0 without one
-		// For a skin partition, the next partition slot whatever the frame's mask.
-		std::uint32_t nextPartition = kNoPartition;
+		std::array<std::uint32_t, 2> lodEnds{};  // a skin's index counts at LOD levels 1 and 2. Level 3 draws them all
+		// For a ranged shape (object LOD), the next shown range's slot.
+		std::uint32_t nextRange = kNoNextRange;
 	};
 
 	/** @brief Light Limit Fix's room index, the record's word 0. -1 until a join takes it. */

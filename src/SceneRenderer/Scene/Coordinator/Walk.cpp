@@ -9,7 +9,6 @@
 #include "SceneRenderer/Extensions/PaletteRows.h"
 #include "SceneRenderer/Extensions/ShadowViews.h"
 #include "SceneRenderer/EngineAccess/SkinPalettes.h"
-#include "SceneRenderer/EngineAccess/SkinPartitions.h"
 #include "SceneRenderer/Runtime/SceneScheduler.h"
 #include "RenderGraph/BufferRefs.h"
 
@@ -204,7 +203,6 @@ namespace SceneRenderer::Scene
 		if (rootAdmitted && a_out.reason == Ineligible::None)
 			++c.rootAdmitted;
 		EvaluateShadowInputs(leaf, rootAdmitted, a_out);
-		a_out.skinLodWord = a_out.lodChain ? 0u : SkinPartitions::LodOf(leaf);
 	}
 
 	bool Coordinator::EvaluateKeptVerdict(const Tracked& entry, const SceneCapture::LeafView& leaf, EvalCounters& a_counters, EvalResult& a_out) const
@@ -259,19 +257,36 @@ namespace SceneRenderer::Scene
 		return true;
 	}
 
+	namespace
+	{
+		/** @brief What a skin draws of its merged mesh (Records.h's kRange bits), 0 for a shape without one. */
+		std::uint16_t SkinRangesOf(const SceneCapture::LeafView& a_leaf)
+		{
+			const auto& g = *a_leaf.geometry;
+			if (!g.mesh)
+				return 0;
+			const auto ends = g.mesh->EndsOf(g.shown);
+			if (!ends.back())
+				return static_cast<std::uint16_t>(kRangeChain);
+			// Every other shape draws the engine's row 3, its whole list. A kMeshLOD one draws its fade node's level, which the GPU knows.
+			if (!(a_leaf.node->flags & static_cast<std::uint32_t>(RE::NiAVObject::Flag::kMeshLOD)) || !a_leaf.property || !a_leaf.property->fadeNode)
+				return 0;
+			return static_cast<std::uint16_t>(kRangeLod | (ends[0] ? 1u : 0u) | (ends[1] > ends[0] ? 2u : 0u) | (ends[2] > ends[1] ? 4u : 0u));
+		}
+	}
+
 	void Coordinator::EvaluateRecordInputs(RE::BSGeometry* geometry, const SceneCapture::LeafView& leaf, EvalResult& a_out) const
 	{
 		const auto& g = *leaf.geometry;
-		// Every LOD level's partitions for a LOD skin. The draw narrows to its root's level.
-		std::uint16_t partitionMask = SkinPartitions::Of(g);
 		// A ranged geometry type's drawn ranges, such as object LOD's. Resolved again at each ranges event.
 		const auto* shapeRanges = Extensions::GeometryTypeRanged(g.type) ? EntryRangesOf(geometry) : nullptr;
 		const bool lodChain = shapeRanges && !shapeRanges->empty() && !Api::EntryRangesWhole(g.triangleCount, *shapeRanges);
 		if (shapeRanges && shapeRanges->empty())
-			partitionMask = static_cast<std::uint16_t>(kNoPartitions);
+			a_out.drawnRanges = static_cast<std::uint16_t>(kRangeChain);
 		else if (lodChain)
-			partitionMask = static_cast<std::uint16_t>(kPartitionChain | std::min<std::size_t>(shapeRanges->size(), kPartitionChainCount));
-		a_out.partitionMask = partitionMask;
+			a_out.drawnRanges = static_cast<std::uint16_t>(kRangeChain | std::min<std::size_t>(shapeRanges->size(), kRangeChainCount));
+		else
+			a_out.drawnRanges = SkinRangesOf(leaf);
 		a_out.lodChain = lodChain;
 		if (leaf.Skinned() && Extensions::ObjectClassOn(Api::ObjectClass::Skinned)) {
 			a_out.skinCandidate = true;
@@ -422,14 +437,12 @@ namespace SceneRenderer::Scene
 		Ineligible& a_bucket)
 	{
 		const Ineligible reason = r.reason;
-		// Geometry slots are shared by every object drawing the same TriShape. A skinned shape draws each partition's buffers.
-		const bool skinned = g.skin && g.skinPartition && !g.partitions.empty();
-		const SceneCapture::GeometryRecord::Partition* skinPartition = skinned ? &g.partitions[0] : nullptr;
+		// Geometry slots are shared by every object drawing the same mesh.
 		const bool lodChain = r.lodChain;
 		// entryRanges is written only by events, never during the walk.
 		const auto* shapeRanges = lodChain ? EntryRangesOf(geometry) : nullptr;
 		assert(!lodChain || shapeRanges);
-		const std::uint32_t geometrySlot = lodChain ? ResolveEntryRangeSlots(g, *shapeRanges, timer) : ResolveGeometrySlot(g, skinPartition, timer);
+		const std::uint32_t geometrySlot = lodChain ? ResolveEntryRangeSlots(g, *shapeRanges, timer) : ResolveGeometrySlot(g, timer);
 		if (geometrySlot == Tables::kSlotFree) {
 			--stats.ineligible[static_cast<std::size_t>(reason)];
 			++stats.ineligible[static_cast<std::size_t>(Ineligible::UnstableBuffer)];
@@ -437,46 +450,15 @@ namespace SceneRenderer::Scene
 			NoteUnstable(geometry, g);
 			return Tables::kSlotFree;
 		}
-		// All partitions whatever this frame's mask, since the main camera's may differ.
-		if (skinned && g.partitions.size() > 1) {
-			std::uint32_t previous = geometrySlot;
-			bool unstable = false;
-			for (std::size_t i = 1; i < g.partitions.size() && !unstable; ++i) {
-				const std::uint32_t slot = ResolveGeometrySlot(g, &g.partitions[i], timer);
-				if (slot == Tables::kSlotFree) {
-					unstable = true;
-					break;
-				}
-				if (tables.geometries[previous].nextPartition != slot) {
-					tables.geometries[previous].nextPartition = slot;
-					tables.NoteGeometry(previous);
-				}
-				IndexLink(previous, slot);
-				previous = slot;
-			}
-			if (unstable) {
-				--stats.ineligible[static_cast<std::size_t>(reason)];
-				++stats.ineligible[static_cast<std::size_t>(Ineligible::UnstableBuffer)];
-				a_bucket = Ineligible::UnstableBuffer;
-				NoteUnstable(geometry, g);
-				return Tables::kSlotFree;
-			}
-			if (tables.geometries[previous].nextPartition != kNoPartition) {
-				tables.geometries[previous].nextPartition = kNoPartition;
-				tables.NoteGeometry(previous);
-			}
-		}
 		return geometrySlot;
 	}
 
 	void Coordinator::NoteUnstable(RE::BSGeometry* a_geometry, const SceneCapture::GeometryRecord& a_record)
 	{
 		const auto forEachBuffer = [&](auto&& a_visit) {
-			if (a_record.skin && a_record.skinPartition && !a_record.partitions.empty()) {
-				for (const auto& p : a_record.partitions)
-					for (auto* buffer : { p.vertexBuffer, p.indexBuffer })
-						if (buffer)
-							a_visit(buffer);
+			if (a_record.mesh) {
+				if (auto* buffer = a_record.mesh->VertexBuffer())
+					a_visit(buffer);
 			} else {
 				for (auto* buffer : { a_record.vertexBuffer, a_record.indexBuffer })
 					if (buffer)
@@ -601,7 +583,7 @@ namespace SceneRenderer::Scene
 		auto* trackedEntry = &a_tracked;
 		const auto& leaf = r.leaf;
 		const bool shadowOnly = r.shadowOnly;
-		const std::uint16_t partitionMask = r.partitionMask;
+		const std::uint16_t drawnRanges = r.drawnRanges;
 		ResolveSunEntry(*trackedEntry, *geometry);
 		tables.listedRoot[objectId] = trackedEntry->entryRoot;
 		tables.hasFadeNode[objectId] = leaf.property && leaf.property->fadeNode ? 1 : 0;
@@ -636,9 +618,8 @@ namespace SceneRenderer::Scene
 			trackedEntry->identity);
 		if (trackedEntry->owner.published)
 			tables.classMembers[static_cast<std::size_t>(trackedEntry->owner.ownerClass)].objects.push_back(objectId);
-		ComponentsRewritten(objectId, true, tables.skinPartitions[objectId], partitionMask);
-		tables.skinPartitions[objectId] = partitionMask;
-		tables.skinLodPartitions[objectId] = r.skinLodWord;
+		ComponentsRewritten(objectId, true, tables.drawnRanges[objectId], drawnRanges);
+		tables.drawnRanges[objectId] = drawnRanges;
 		trackedEntry->objectStamp = objectStamp;
 		trackedEntry->objectId = objectId;
 		if (a_bucket == Ineligible::None && !shadowOnly)
@@ -687,7 +668,7 @@ namespace SceneRenderer::Scene
 		ComponentsSlotWritten(slot);
 		tables.objectIdentity[slot] = a_tracked.identity;
 		tables.objectGroup[slot] = a_tracked.groupIdentity;
-		ComponentsRewritten(slot, true, 0u, 0u);  // a layer's partitions are not rewritten here
+		ComponentsRewritten(slot, true, 0u, 0u);  // a layer has no ranges
 		tables.layerBase[slot] = a_base;
 		// Replayed by slot only when noted, and the base's write may note no change.
 		if (std::exchange(tables.layerOf[a_base], slot) != slot)
@@ -707,8 +688,7 @@ namespace SceneRenderer::Scene
 			tables.featureBits[slot] = 0;
 		}
 		tables.SetClassMembers(slot, Api::EntryClass::None, 0, a_tracked.identity);
-		tables.skinPartitions[slot] = 0;
-		tables.skinLodPartitions[slot] = 0;
+		tables.drawnRanges[slot] = 0;
 		tables.draws[slot] = DrawTemplateOf(tables.geometries[geometrySlot], keepMember ? keptPipeline : 0);
 		IndexObjectHead(slot, geometrySlot);
 		if (same)
@@ -721,13 +701,12 @@ namespace SceneRenderer::Scene
 	}
 
 	/** @brief Returns Tables::kSlotFree when the buffers cannot be made stable for the render graph. */
-	std::uint32_t Coordinator::ResolveGeometrySlot(const SceneCapture::GeometryRecord& a_geometry, const SceneCapture::GeometryRecord::Partition* a_partition,
-		PartTimer& a_timer)
+	std::uint32_t Coordinator::ResolveGeometrySlot(const SceneCapture::GeometryRecord& a_geometry, PartTimer& a_timer)
 	{
 		// A palette geometry draws its class's geometry slot, vertices pulled from its palette block: a particle system the renderer's
 		// own quads (FUN_1414f2ad0 type 1). One slot per capacity bucket, keyed by a DCLF address.
-		const auto itemClass = !a_partition && a_geometry.particles.palette ? Extensions::GeometryTypeContributionOf(a_geometry.type).itemClass :
-		                                                                     Api::FrameValueItemClass::None;
+		const auto itemClass = !a_geometry.mesh && a_geometry.particles.palette ? Extensions::GeometryTypeContributionOf(a_geometry.type).itemClass :
+		                                                                         Api::FrameValueItemClass::None;
 		if (itemClass != Api::FrameValueItemClass::None) {
 			Api::PaletteGeometrySource palette;
 			if (!Extensions::PaletteGeometryOf(itemClass, a_geometry.particles.capacity, palette))
@@ -743,19 +722,30 @@ namespace SceneRenderer::Scene
 			source.ownsBuffers = true;
 			return ResolveGeometrySource(source, a_timer);
 		}
-		const void* key = a_partition ? a_partition->rendererData : a_geometry.rendererData;
-		if (!key)
-			return Tables::kSlotFree;
 		GeometrySource source;
-		source.key = static_cast<const RE::BSGraphics::TriShape*>(key);
 		source.shape = a_geometry.key;
-		source.vertexBuffer = a_partition ? a_partition->vertexBuffer : a_geometry.vertexBuffer;
-		source.indexBuffer = a_partition ? a_partition->indexBuffer : a_geometry.indexBuffer;
-		source.vertexDesc = a_partition ? a_partition->vertexDesc : a_geometry.vertexDesc;
-		source.vertexCount = a_partition ? a_partition->vertices : a_geometry.vertexCount;
-		source.indexCount = (a_partition ? a_partition->triangles : a_geometry.triangleCount) * 3u;
-		if (!a_partition)
-			source.detail = a_geometry.detail;
+		if (const auto* mesh = a_geometry.mesh.get()) {
+			const auto* list = mesh->ListOf(a_geometry.shown);
+			if (!list)
+				return Tables::kSlotFree;
+			source.key = static_cast<const RE::BSGraphics::TriShape*>(mesh->Key());
+			source.vertexBuffer = mesh->VertexBuffer();
+			source.indexBuffer = list->indexBuffer.get();
+			source.vertexDesc = mesh->VertexDesc();
+			source.vertexCount = mesh->VertexCount();
+			source.indexCount = list->ends.back();
+			source.lodEnds = { list->ends[0], list->ends[1] };
+			return ResolveGeometrySource(source, a_timer);
+		}
+		if (!a_geometry.rendererData)
+			return Tables::kSlotFree;
+		source.key = static_cast<const RE::BSGraphics::TriShape*>(a_geometry.rendererData);
+		source.vertexBuffer = a_geometry.vertexBuffer;
+		source.indexBuffer = a_geometry.indexBuffer;
+		source.vertexDesc = a_geometry.vertexDesc;
+		source.vertexCount = a_geometry.vertexCount;
+		source.indexCount = a_geometry.triangleCount * 3u;
+		source.detail = a_geometry.detail;
 		return ResolveGeometrySource(source, a_timer);
 	}
 
@@ -782,16 +772,16 @@ namespace SceneRenderer::Scene
 			if (previous == Tables::kSlotFree) {
 				first = slot;
 			} else {
-				if (tables.geometries[previous].nextPartition != slot) {
-					tables.geometries[previous].nextPartition = slot;
+				if (tables.geometries[previous].nextRange != slot) {
+					tables.geometries[previous].nextRange = slot;
 					tables.NoteGeometry(previous);
 				}
 				IndexLink(previous, slot);
 			}
 			previous = slot;
 		}
-		if (tables.geometries[previous].nextPartition != kNoPartition) {
-			tables.geometries[previous].nextPartition = kNoPartition;
+		if (tables.geometries[previous].nextRange != kNoNextRange) {
+			tables.geometries[previous].nextRange = kNoNextRange;
 			tables.NoteGeometry(previous);
 		}
 		return first;
@@ -835,9 +825,9 @@ namespace SceneRenderer::Scene
 			const auto* g = mirror.Geometry(order[i].geometry);
 			if (!g)
 				continue;
-			if (g->skin && g->skinPartition) {
-				for (const auto& p : g->partitions)
-					add(p.rendererData, p.vertexBuffer, p.indexBuffer);
+			if (g->mesh) {
+				if (const auto* list = g->mesh->ListOf(g->shown))
+					add(g->mesh.get(), g->mesh->VertexBuffer(), list->indexBuffer.get());
 			} else {
 				add(g->rendererData, g->vertexBuffer, g->indexBuffer);
 			}
@@ -904,6 +894,7 @@ namespace SceneRenderer::Scene
 			record.vertexCount = a_source.vertexCount;
 			record.indexCount = a_source.indexCount;
 			record.firstIndex = a_source.firstIndex;
+			record.lodEnds = a_source.lodEnds;
 			if (vertexLease && indexLease && (!vertexLease->buffer.ref || !indexLease->buffer.ref)) {
 				static std::atomic<bool> logged{ false };
 				if (!logged.exchange(true))
@@ -953,13 +944,13 @@ namespace SceneRenderer::Scene
 	void Coordinator::IndexObjectHead(std::uint32_t a_object, std::uint32_t a_head)
 	{
 		if (objectHead.size() <= a_object) {
-			objectHead.resize(std::size_t(a_object) + 1, kNoPartition);
+			objectHead.resize(std::size_t(a_object) + 1, kNoNextRange);
 			objectHeadAt.resize(std::size_t(a_object) + 1, 0);
 		}
 		const std::uint32_t old = objectHead[a_object];
 		if (old == a_head)
 			return;
-		if (old != kNoPartition)
+		if (old != kNoNextRange)
 			if (const auto it = headObjects.find(old); it != headObjects.end()) {
 				auto& list = it->second;
 				const std::uint32_t at = objectHeadAt[a_object];
@@ -979,7 +970,7 @@ namespace SceneRenderer::Scene
 
 	void Coordinator::IndexLink(std::uint32_t a_from, std::uint32_t a_to)
 	{
-		if (a_to == kNoPartition)
+		if (a_to == kNoNextRange)
 			return;
 		auto& from = linkedFrom[a_to];
 		if (std::find(from.begin(), from.end(), a_from) == from.end())
@@ -998,7 +989,7 @@ namespace SceneRenderer::Scene
 				if (it == linkedFrom.end())
 					continue;
 				for (const std::uint32_t from : it->second)
-					if (from < tables.geometries.size() && tables.geometries[from].nextPartition == g && seen.insert(from).second)
+					if (from < tables.geometries.size() && tables.geometries[from].nextRange == g && seen.insert(from).second)
 						heads.push_back(from);
 			}
 		}
@@ -1052,12 +1043,6 @@ namespace SceneRenderer::Scene
 			return false;
 		skinnedObjects.push_back(a_geometry);
 		++stats.lightSkins;
-		if (tables.skinPartitions[slot] != a_result.skinPartitions || tables.skinLodPartitions[slot] != a_result.skinLodPartitions)
-			tables.NoteChange(slot, kChangeSkin);
-		if (tables.skinPartitions[slot] != a_result.skinPartitions)
-			ComponentsRewritten(slot, false, tables.skinPartitions[slot], a_result.skinPartitions);
-		tables.skinPartitions[slot] = a_result.skinPartitions;
-		tables.skinLodPartitions[slot] = a_result.skinLodPartitions;
 		++stats.skinned;
 		stats.boneRows += rows;
 		return true;
@@ -1340,8 +1325,6 @@ namespace SceneRenderer::Scene
 				if (kept) {
 					r.lightSkin = true;
 					r.skinRows = rows;
-					r.skinPartitions = SkinPartitions::Of(*record);
-					r.skinLodPartitions = SkinPartitions::LodOf(mirror.Leaf(geometry));
 				}
 			}
 			if (kept) {
@@ -1962,12 +1945,10 @@ namespace SceneRenderer::Scene
 					return false;
 				bool stale = false;
 				std::uint32_t g = object.geometryIndex;
-				const std::uint32_t links = (tables.skinPartitions[s] & kPartitionChain) ? (tables.skinPartitions[s] & kPartitionChainCount) : kMaxSkinPartitions;
-				for (std::uint32_t link = 0; !stale && link < links && g != kNoPartition; ++link) {
+				const std::uint32_t links = RangeSlots(tables.drawnRanges[s]);
+				for (std::uint32_t link = 0; !stale && link < links && g != kNoNextRange; ++link) {
 					stale = g >= tables.geometries.size() || std::binary_search(staleGeometrySlots.begin(), staleGeometrySlots.end(), g);
-					if (!stale && !tables.skinPartitions[s] && !(object.flags & kObjectPaletteBlock))
-						break;
-					g = stale ? g : tables.geometries[g].nextPartition;
+					g = stale ? g : tables.geometries[g].nextRange;
 				}
 				return stale;
 			};

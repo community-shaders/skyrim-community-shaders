@@ -5,6 +5,7 @@
 #include "SceneRenderer/EngineAccess/EngineReleases.h"
 #include "SceneRenderer/EngineAccess/HookSites.h"
 #include "SceneRenderer/EngineAccess/LiveReads.h"
+#include "SceneRenderer/EngineAccess/SkinMesh.h"
 #include "RenderGraph/FrameAnchors.h"
 
 #include <ankerl/unordered_dense.h>
@@ -97,7 +98,7 @@ namespace SceneRenderer::SkinPartitionWatch
 					if (live.erase(a_this))
 						liveCount.store(static_cast<std::uint32_t>(live.size()), std::memory_order_relaxed);
 				}
-				SceneCapture::ForgetPartition(a_this);
+				SkinMesh::Forget(a_this);
 				return func(a_this, a_flags);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

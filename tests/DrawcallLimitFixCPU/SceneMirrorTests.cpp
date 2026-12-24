@@ -88,7 +88,7 @@ namespace SceneRenderer::SceneCapture
 		if (a_fields & kSkin) {
 			skin = a_from.skin;
 			skinPartition = a_from.skinPartition;
-			partitions = a_from.partitions;
+			mesh = a_from.mesh;
 		}
 		if (a_fields & (kSkin | kDismember))
 			shown = a_from.shown;
@@ -341,8 +341,9 @@ namespace
 		record.key = a_key;
 		record.skin = kSkin;
 		record.skinPartition = a_partition;
-		record.partitions.resize(1);
-		record.partitions[0].rendererData = a_ownBuffers ? a_key : a_partition;
+		// The mirror only passes the mesh on, so the partition's address stands for one.
+		if (!a_ownBuffers)
+			record.mesh = { std::shared_ptr<const void>(), static_cast<const SkinMesh*>(a_partition) };
 		record.shown = std::move(a_shown);
 		record.ownBuffers = a_ownBuffers;
 		record.property = kProperty;
@@ -449,9 +450,9 @@ namespace
 		CaptureSkinned(scene, 4, Skinned(kC, kOldPartition, {}, true));
 		scene.mirror.TakeChanges();
 		WriteSkin(scene, 6, Skinned(kA, kNewPartition, { 1 }));
-		const auto drawn = [&](const void* a_key) { return scene.mirror.Geometry(a_key)->partitions[0].rendererData; };
+		const auto drawn = [&](const void* a_key) { return static_cast<const void*>(scene.mirror.Geometry(a_key)->mesh.get()); };
 		Check(drawn(kA) == kNewPartition && drawn(kB) == kNewPartition, "a partition captured through one geometry is the skin's");
-		Check(drawn(kC) == kC, "a geometry with its own buffers keeps them");
+		Check(!drawn(kC), "a geometry with its own buffers keeps them");
 		auto changes = scene.mirror.TakeChanges();
 		Check((Changed(changes, kB, 1) & GeometryRecord::kSkin) != 0, "the other geometry's change is reported");
 		CaptureSkinned(scene, 5, Skinned(Object(13), kOldPartition, { 1 }));

@@ -59,7 +59,7 @@ namespace SceneRenderer::Draws
 	{
 		static constexpr std::uint32_t kNoPipeline = ~0u;
 		LogCursor cursor;
-		bool partitioned = false;                 // the tables had a skin partition column (SceneDrawBound reads it only then)
+		bool ranged = false;                      // the tables had a drawn ranges column (SceneDrawBound reads it only then)
 		std::vector<std::uint32_t> produced;      // by object slot: its draws (a free slot's none)
 		std::vector<std::uint32_t> pipeline;      // by object slot: the pipeline slot they count toward (kNoPipeline: a decal's)
 		std::vector<std::uint64_t> perPipeline;   // by pipeline slot

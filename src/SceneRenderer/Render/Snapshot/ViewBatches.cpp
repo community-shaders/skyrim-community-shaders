@@ -1,5 +1,5 @@
 // The CPU pipeline's view batches. Each view gets a list of fixed-size SoA batches built from the scene list. The resident
-// sequences are what BuildDrawsCS would store for each drawn partition, kept in a pooled buffer version of their own.
+// sequences are what BuildDrawsCS would store for each drawn range, kept in a pooled buffer version of their own.
 
 #include "SceneRenderer/Render/Internal.h"
 #include "Utils/Zones.h"
@@ -143,8 +143,7 @@ namespace SceneRenderer::Draws
 					batch.pipelineBucket[l] = lane.bucketKey;
 					batch.fadeRoot[l] = lane.fadeRoot;
 					batch.fadeDistance[l] = lane.fadeDistance;
-					batch.partitions[l] = lane.partitions;
-					batch.lodPartitions[l] = lane.lodPartitions;
+					batch.ranges[l] = lane.ranges;
 					std::array<float, 4> sphere{ 0.0f, 0.0f, 0.0f, -1.0f };
 					std::uint32_t flags = lane.flags;
 					if (!SnapshotSphere(*a_in.tables, a_spheres, lane.object, sphere)) {

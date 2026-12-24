@@ -80,7 +80,7 @@ namespace DCLF::Features::RayScene
 	bool IsDeformed(const SceneTables& a_tables, std::uint32_t a_slot);
 	/** @brief Whether a deformed object's vertex stage blends bones. One without keeps its positions as they are uploaded. */
 	bool BlendsBones(const SceneTables& a_tables, std::uint32_t a_slot);
-	/** @brief The vertices of a geometry's buffer. A skin partition counts its own, and indexes the whole skin's. */
+	/** @brief The vertices of a geometry's buffer. An object LOD range counts its own, and indexes the whole shape's. */
 	inline std::uint32_t VerticesOf(const GeometryBuffers& a_geometry)
 	{
 		return a_geometry.vertexStride ? static_cast<std::uint32_t>(a_geometry.vertexBytes / a_geometry.vertexStride) : 0;
@@ -117,20 +117,16 @@ namespace DCLF::Features::RayScene
 	GeometryKey KeyOf(const SceneTables& a_tables, std::uint32_t a_slot, std::vector<IndexRange>& a_ranges);
 	/** @brief The key of a structure that is a_slot's alone, whether or not its mesh could be shared. */
 	GeometryKey OwnKeyOf(const SceneTables& a_tables, std::uint32_t a_slot, std::vector<IndexRange>& a_ranges);
-	/** @brief The geometry slots a_slot draws, in draw order: its own, a skin's partitions of any level, or an object LOD shape's shown ranges. */
+	/** @brief The geometry slots a_slot draws, in draw order: its own, or an object LOD shape's shown ranges. */
 	template <class F>
 	void ForEachRange(const SceneTables& a_tables, std::uint32_t a_slot, F&& a_visit)
 	{
-		const std::uint32_t partitions = a_tables.skinPartitions[a_slot];
-		if (partitions == kNoPartitions)
-			return;
-		const bool chain = (partitions & kPartitionChain) != 0;
+		const std::uint32_t ranges = a_tables.drawnRanges[a_slot];
 		std::uint32_t geometry = a_tables.objects[a_slot].geometryIndex;
-		const std::uint32_t links = chain ? partitions & kPartitionChainCount : DecalSpanOf(partitions);
+		const std::uint32_t links = ranges & kRangeChain ? ranges & kRangeChainCount : 1u;
 		for (std::uint32_t link = 0; link < links && geometry < a_tables.geometries.size(); ++link) {
-			if (chain || !partitions || ((partitions >> link) & 1))
-				a_visit(geometry);
-			geometry = a_tables.geometries[geometry].nextPartition;
+			a_visit(geometry);
+			geometry = a_tables.geometries[geometry].nextRange;
 		}
 	}
 	/** @brief Whether a_slot draws one of the geometry slots marked in a_written. */

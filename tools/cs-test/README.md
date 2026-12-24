@@ -342,6 +342,7 @@ The shipped configs:
 | `river-flicker` | 120-frame bursts down at Riverwood's river and along it |
 | `river-match` | `river`'s two shots with the player held on the dock at z -153 by `tcl`: native sinks through the dock (vis-defects item 4), so plain `river` shots put native's camera 67 units lower and do not compare between modes; compose it, `d3d11+river-match`, `guest+river-match`, `native-vulkan+river-match` |
 | `dragonsreach-bursts` | Dragonsreach and eight 300-frame bursts, scored for one-frame breaks (broken repeat renders); compose it, `native-vulkan+dragonsreach-bursts`, and with `--set dclf.cull=frustum` it breaks more often |
+| `skin-partitions` | skins with 12 and 25 partitions, LOD bytes and 100 bones against the armour they were cut from, body parts under boots and gauntlets, membranes on them and on a RaceMenu-morphed body, the inventory, a decapitated bandit, and trees with a partition per LOD level; run `data/make_skin_meshes.py` first; compose it, `native-vulkan+skin-partitions` |
 | `membranes-run` | a spell effect's glow on a moving body: a burning effect on the player while it runs in third person, with two bursts; look for glow that leaves the body or has holes; compose it with `cap30`, where most renders blend two poses, `native-vulkan+membranes-run+cap30` |
 | `membranes-fp` | membranes in first person: Ebonyflesh's shell on bare arms, in third person, back in first person and off, then Detect Life's shader, an enchanted weapon, and Flames and a bound battleaxe (blended) over the shell; the shell must lie on the arms as in `d3d11+membranes-fp`; compose it, `d3d11+membranes-fp`, `native-vulkan+membranes-fp`, with `--set 'env.CS_DCLF_PIPELINE="cpu"'` for the CPU pipeline |
 | `membranes-fp-swing` | Ebonyflesh's shell on the first-person arms while the player turns, punches and swings a sword, six bursts, all PNGs kept; look for a shell that leaves the arms, has holes or misses a frame; compose it with `cap30`, where most renders blend two poses, `native-vulkan+membranes-fp-swing+cap30` |
@@ -367,7 +368,8 @@ native runs then agree closely enough for reference shots. A new config with sho
 the run (the next slot build deletes them): `fx-adapt` is a plain Effects11 preset with an adaptation (loose `enbseries.ini` and
 `enbseries/`, which Effects11's legacy preset reads from Data), `storm-tamriel` puts Physical Sky storm instances in Tamriel
 (`storm-tamriel.toml`), `ps-assets` holds a synthetic voxel cloud and local cloud map (`clouds-assets.toml`; written by
-`data/make_ps_assets.py`). A plugin at such a folder's root is enabled for the run, as a `mods_on` mod's is:
+`data/make_ps_assets.py`), `skin-meshes` the game's iron cuirass with its skin cut up in ways no game mesh is
+(`skin-partitions.toml`; copies of game meshes, so the folder is not in the repository: `data/make_skin_meshes.py` makes it). A plugin at such a folder's root is enabled for the run, as a `mods_on` mod's is:
 `isw-dragonsreach` gives Dragonsreach the cell flags Interior Sun needs, which no cell of the lab's plugins has, and a window rule
 (`interior-sun-windows.toml`, `interior-sun-openings.toml`; the plugin is written by `data/make_isw_plugin.py`, the rule's lattice mask by `data/make_isw_mask.py`).
 

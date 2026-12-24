@@ -267,8 +267,8 @@ namespace DCLF::Features::RayScene
 					pipeline ? (pipeline->pixelDescriptor >> 24) & 0x3F : 0u, pipeline ? pipeline->rasterFlags : 0u, (sample[4] & 0xFF) / 255.0f, ((sample[4] >> 8) & 0xFF) / 16.0f);
 				if (known && IsDeformed(a_tables, slot)) {
 					const auto& geometry = a_tables.geometries[a_tables.objects[slot].geometryIndex];
-					logger::info("[RayScene] agreement: slot {} is deformed: {} bone rows at {}, stream row {}, partitions {:X}, {} vertices of {} bytes, layout {:016X}", slot,
-						BlendsBones(a_tables, slot) ? a_tables.boneRows[slot] : 0u, a_tables.boneOffset[slot], static_cast<std::int32_t>(a_tables.streamRow[slot]), a_tables.skinPartitions[slot],
+					logger::info("[RayScene] agreement: slot {} is deformed: {} bone rows at {}, stream row {}, drawn ranges {:X}, {} vertices of {} bytes, layout {:016X}", slot,
+						BlendsBones(a_tables, slot) ? a_tables.boneRows[slot] : 0u, a_tables.boneOffset[slot], static_cast<std::int32_t>(a_tables.streamRow[slot]), a_tables.drawnRanges[slot],
 						VerticesOf(geometry), geometry.vertexStride, geometry.vertexDesc);
 				}
 			}
