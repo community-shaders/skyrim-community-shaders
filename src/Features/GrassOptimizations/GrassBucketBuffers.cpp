@@ -9,6 +9,7 @@
 void GrassOptimizations::SetupResources()
 {
 	cullParamsCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<CullParamsCB>(), "GrassOptimizations::CullParamsCB");
+	cullSkylightingCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<Skylighting::SkylightingCB>(), "GrassOptimizations::CullSkylightingCB");
 	{
 		// Select the engine instance stream in the optimized shader.
 		std::array<uint32_t, sizeof(DrawBucketCB) / sizeof(uint32_t)> marker{};

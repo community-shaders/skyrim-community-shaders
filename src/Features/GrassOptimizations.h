@@ -423,6 +423,8 @@ private:
 	bool releaseGrassAtPresent = false;
 
 	std::unique_ptr<ConstantBuffer> cullParamsCB;
+	// FeatureData has no skylighting data yet when culling runs.
+	std::unique_ptr<ConstantBuffer> cullSkylightingCB;
 
 	std::unique_ptr<ConstantBuffer> cullBucketCB;
 	uint32_t cullBucketCBSlots = 0;
