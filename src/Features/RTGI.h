@@ -126,6 +126,8 @@ private:
 		uint multiBounce;
 		uint debugView;
 		uint debugCascade;
+		uint glowRoot;
+		uint firstGlow;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 

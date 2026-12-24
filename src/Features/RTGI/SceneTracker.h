@@ -20,7 +20,8 @@ namespace RTGIScene
 		struct Statistics
 		{
 			std::uint32_t instances = 0;
-			std::uint32_t placed = 0;  ///< Instances in the current top level
+			std::uint32_t glowing = 0;  ///< Effects that give light
+			std::uint32_t placed = 0;   ///< Instances in the current top level
 			std::uint32_t moving = 0;
 			std::uint32_t meshes = 0;
 			std::uint32_t triangles = 0;  ///< Of the unique meshes
@@ -52,7 +53,7 @@ namespace RTGIScene
 		~SceneTracker();
 
 		/** @brief Follows the scene for one frame, and uploads what became ready. Render thread. */
-		void Update(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler);
+		void Update(const BakeShaders& a_shaders, std::array<ID3D11SamplerState*, 2> a_samplers);
 		/**
 		 * @brief Lets go of the objects no longer followed. Call once a frame is presented: the draws of a frame refer
 		 * to objects without keeping them, so none may be destroyed under way.
@@ -68,8 +69,10 @@ namespace RTGIScene
 		bool Settled() const { return settled; }
 
 		bool Ready() const { return topLevelNodes && statistics.placed; }
-		/** @brief Top level nodes, instances, nodes, triangles, colours. */
-		std::array<ID3D11ShaderResourceView*, 5> Views() const;
+		/** @brief Top level nodes, instances, nodes, triangles, colours, the light of effects. */
+		std::array<ID3D11ShaderResourceView*, 6> Views() const;
+		/** @brief The top level node the effects that give light start from, and the first of them. 0 without any. */
+		std::pair<std::uint32_t, std::uint32_t> Glow() const { return { glowRoot, firstGlow }; }
 		const Statistics& GetStatistics() const { return statistics; }
 
 	private:
@@ -105,7 +108,15 @@ namespace RTGIScene
 			bool vertexAlpha = false;
 			bool alphaTested = false;
 			std::uint8_t alphaThreshold = 0;
+			bool glow = false;  ///< An effect. What follows is for those alone
+			bool textureAlpha = false;
+			bool paletteColor = false;
+			bool paletteAlpha = false;
+			float paletteRow = 1.0f;
+			float paletteAlphaRow = 1.0f;
 			std::uint64_t key = 0;
+
+			void AddTextures();  ///< To the key
 		};
 
 		struct Instance
@@ -116,6 +127,7 @@ namespace RTGIScene
 			Material material;
 			RE::NiTransform world;
 			std::uint32_t flags = 0;
+			float3 glow;  ///< Scales the light an effect gives
 			Mesh* mesh = nullptr;
 			Colors* colors = nullptr;
 			std::uint64_t walk = 0;         ///< The walk that last saw it
@@ -139,6 +151,8 @@ namespace RTGIScene
 			float milliseconds = 0.0f;
 			std::vector<BvhNode> nodes;
 			std::vector<BvhInstance> instances;
+			std::vector<const RE::BSGeometry*> glows;  ///< What the last instances are of
+			std::uint32_t glowRoot = 0;
 			std::uint64_t generation = 0;
 			bool complete = false;  ///< Nothing seen was left to be built when it was asked for
 		};
@@ -157,6 +171,8 @@ namespace RTGIScene
 		void VisitObject(const RE::NiPointer<RE::NiAVObject>& a_visit, std::vector<RE::NiPointer<RE::NiAVObject>>& a_stack, bool a_reported);
 		void VisitGeometry(RE::BSGeometry& a_geometry, bool a_reported);
 		static bool Accepts(RE::BSGeometry& a_geometry, std::uint32_t& a_flags);
+		static bool Glows(RE::BSGeometry& a_geometry);
+		static Material ReadGlow(RE::BSGeometry& a_geometry, float3& a_glow);
 		static Material ReadMaterial(RE::BSGeometry& a_geometry);
 		void Remove(std::size_t a_index);
 		void Retire(RE::NiPointer<RE::NiRefObject> a_object);
@@ -169,8 +185,9 @@ namespace RTGIScene
 		bool AllBuilt() const;
 		void ReceiveMeshes();
 		void AssignData();
-		void Bake(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler);
+		void Bake(const BakeShaders& a_shaders, std::array<ID3D11SamplerState*, 2> a_samplers);
 		void ReceiveTopLevel();
+		void UpdateGlows();
 		void RequestTopLevel();
 		void EvictUnused();
 		void PushRoots();
@@ -215,8 +232,11 @@ namespace RTGIScene
 		std::deque<Readback> readbacks;
 
 		std::unique_ptr<BufferPool> nodePool, trianglePool, vertexPool, colorPool;
-		std::unique_ptr<Buffer> topLevelNodes, topLevelInstances;
-		std::uint32_t topLevelNodeCapacity = 0, topLevelInstanceCapacity = 0;
+		std::unique_ptr<Buffer> topLevelNodes, topLevelInstances, glowColors;
+		std::uint32_t topLevelNodeCapacity = 0, topLevelInstanceCapacity = 0, glowCapacity = 0;
+		std::uint32_t glowRoot = 0, firstGlow = 0;
+		std::vector<const RE::BSGeometry*> glows;  ///< Only named: in the order of their instances
+		bool glowsDirty = false;
 		std::unique_ptr<ConstantBuffer> bakeConstants;
 		Statistics statistics;
 		std::unique_ptr<Workers> workers;  ///< Last: its threads end before what they write to goes

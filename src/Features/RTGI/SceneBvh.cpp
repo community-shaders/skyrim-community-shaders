@@ -294,6 +294,18 @@ namespace RTGIScene
 		return joined;
 	}
 
+	std::uint32_t AppendBvh(std::vector<BvhNode>& a_nodes, std::uint32_t a_firstCount, std::span<const BvhNode> a_tree)
+	{
+		const auto root = static_cast<std::uint32_t>(a_nodes.size());
+		a_nodes.reserve(a_nodes.size() + a_tree.size());
+		for (auto node : a_tree) {
+			node.firstNode += root;
+			node.firstLeaf += a_firstCount;
+			a_nodes.push_back(node);
+		}
+		return root;
+	}
+
 	std::uint64_t MeshSource::ContentHash() const
 	{
 		std::uint64_t hash = descriptor * 0x9E3779B97F4A7C15ull ^ (static_cast<std::uint64_t>(vertexCount) << 32 | triangleCount);

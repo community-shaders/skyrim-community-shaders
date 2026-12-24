@@ -87,6 +87,9 @@ namespace RTGIScene
 	/** @brief One tree over two. What the second one's leaves hold comes after the a_firstCount that the first one's do. */
 	std::vector<BvhNode> JoinBvhs(std::span<const BvhNode> a_first, std::uint32_t a_firstCount, std::span<const BvhNode> a_second);
 
+	/** @brief Puts a tree after the nodes of another, for rays of its own. What its leaves hold comes after a_firstCount. */
+	std::uint32_t AppendBvh(std::vector<BvhNode>& a_nodes, std::uint32_t a_firstCount, std::span<const BvhNode> a_tree);
+
 	/** @brief A mesh ready for upload. */
 	struct MeshData
 	{

@@ -48,7 +48,7 @@ namespace
 	constexpr uint kDebugProbes = 8;
 	constexpr uint kDebugScreenColor = 10;
 	constexpr uint kDebugViews = 13;
-	constexpr uint kSceneViews = 23;
+	constexpr uint kSceneViews = 24;
 	constexpr uint kFilteredSkyView = 19;
 	constexpr uint kDepthView = 12;
 	constexpr uint kForwardOcclusionView = 58;
@@ -706,6 +706,7 @@ void RTGI::UpdateConstants()
 	data.frame = static_cast<uint>(scheduleFrame);
 	data.debugView = settings.DebugView;
 	data.debugCascade = settings.DebugCascade;
+	std::tie(data.glowRoot, data.firstGlow) = tracker->Glow();
 	constantBuffer->Update(data);
 }
 
@@ -739,7 +740,8 @@ void RTGI::BindFrame()
 		filteredSky->srv.get(),
 		ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,
 		ibl.loaded ? ibl.skyIBLTexture->srv.get() : nullptr,
-		broadAtlas->srv.get()
+		broadAtlas->srv.get(),
+		scene[5]
 	};
 	context->CSSetShaderResources(0, kSceneViews, views.data());
 
@@ -1004,7 +1006,7 @@ void RTGI::DrawIrradiance()
 		tracker->Reset();
 	BindSharedConstants();
 	globals::profiler->BeginPass("RTGI::Scene");
-	tracker->Update({ GetShader(kBake), GetShader(kBakeLandscape), GetShader(kBakeCoverage) }, wrapSampler.get());
+	tracker->Update({ GetShader(kBake), GetShader(kBakeLandscape), GetShader(kBakeCoverage) }, { wrapSampler.get(), clampSampler.get() });
 	globals::profiler->EndPass();
 	if (tracker->Ready()) {
 		KeepCamera();
@@ -1069,8 +1071,8 @@ void RTGI::LogStatistics()
 	if (++logFrame % kInterval != 0)
 		return;
 	const auto& s = tracker->GetStatistics();
-	logger::info("[RTGI] objects {} placed {} moving {} | meshes {} triangles {} | pending {} meshes {} bakes | walk {} frames | top level builds {} | read back {} unreadable {} corrected {} | {} MB | cpu {:.3f} ms peak {:.3f} | background: top level {:.2f} ms, meshes {:.0f} ms in all",
-		s.instances, s.placed, s.moving, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.walkFrames, s.topLevelBuilds, s.readBack, s.unreadable, s.corrected, s.bytes >> 20, s.cpuMs, s.cpuPeakMs, s.topLevelMs, s.meshMs);
+	logger::info("[RTGI] objects {} placed {} glowing {} moving {} | meshes {} triangles {} | pending {} meshes {} bakes | walk {} frames | top level builds {} | read back {} unreadable {} corrected {} | {} MB | cpu {:.3f} ms peak {:.3f} | background: top level {:.2f} ms, meshes {:.0f} ms in all",
+		s.instances, s.placed, s.glowing, s.moving, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.walkFrames, s.topLevelBuilds, s.readBack, s.unreadable, s.corrected, s.bytes >> 20, s.cpuMs, s.cpuPeakMs, s.topLevelMs, s.meshMs);
 	logger::info("[RTGI] probes: pending {} full {} slices {} of {} rays | at rest {} seen {} lighting them {} | events {} | settled {}", pending.size(), fullCount, sliceCount, kSliceRays, inactiveCount, seenCount, litCount, eventCount, sceneSettled);
 	if (settings.DebugView == kDebugMatch)
 		logger::info("[RTGI] pixels: match {} screen only {} traced only {} sky {}", matchCounts[0], matchCounts[1], matchCounts[2], matchCounts[3]);

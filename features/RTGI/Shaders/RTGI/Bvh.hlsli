@@ -142,8 +142,9 @@ namespace RTGI
 		return normalize(n.x * instance.worldToObject[0].xyz + n.y * instance.worldToObject[1].xyz + n.z * instance.worldToObject[2].xyz);
 	}
 
-	// Walks both levels with one stack. seed keeps the holes in alpha tested surfaces the same for a ray.
-	bool Trace(float3 origin, float3 direction, float limit, bool anyHit, uint seed, out Hit hit)
+	// Walks both levels with one stack, from a node of the top one. seed keeps the holes in alpha tested surfaces the
+	// same for a ray.
+	bool Trace(uint root, float3 origin, float3 direction, float limit, bool anyHit, uint seed, out Hit hit)
 	{
 		hit = (Hit)0;
 		hit.range = limit;
@@ -153,7 +154,7 @@ namespace RTGI
 		// to go to, in its order. Above those, for nodes, which of the children are such, or that they are instances
 		uint base = GroupThread * BVH_STACK;
 		uint depth = 0;
-		uint node = 0;
+		uint node = root;
 
 		float3 o = origin, d = direction, inverse = InverseDirection(direction);
 		uint octant = Octant(inverse);

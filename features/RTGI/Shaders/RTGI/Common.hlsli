@@ -85,6 +85,8 @@ namespace RTGI
 		uint MultiBounce;
 		uint DebugView;
 		uint DebugCascade;
+		uint GlowRoot;   // Where the tree of the effects that give light starts among the top nodes. 0 without any
+		uint FirstGlow;  // The first of them among the instances
 	};
 
 	SamplerState LinearClampSampler : register(s0);

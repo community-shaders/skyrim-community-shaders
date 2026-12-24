@@ -115,7 +115,7 @@ namespace RTGI
 	{
 		uint seed = Hash(pixel.y * Dimensions.x + pixel.x);
 		Hit hit;
-		bool found = Trace(eye, direction, FAR, false, seed, hit);
+		bool found = Trace(0, eye, direction, FAR, false, seed, hit);
 		if (DebugView == VIEW_COST)
 			return Color::TurboColormap(float(hit.steps) / 200.0);
 		float3 normal = found ? HitNormal(hit) : -direction;
@@ -129,8 +129,9 @@ namespace RTGI
 			static const float3 colors[4] = { float3(0.1, 0.6, 0.1), float3(0.9, 0.05, 0.05), float3(0.1, 0.2, 1.0), float3(0.1, 0.1, 0.1) };
 			return colors[kind] * shade;
 		}
+		float3 glow = DebugView == VIEW_LIGHTING ? GlowAlong(eye, direction, min(shown, hit.range), seed) : 0.0;
 		if (!found)
-			return FarRadiance(direction);
+			return FarRadiance(direction) + glow;
 		if (DebugView == VIEW_INSTANCES) {
 			uint h = Hash(Instances[hit.instance].firstTriangle);
 			return float3(h & 0xFF, (h >> 8) & 0xFF, (h >> 16) & 0xFF) / 255.0 * shade;
@@ -140,7 +141,7 @@ namespace RTGI
 		float3 albedo = HitAlbedo(hit, normal);
 		if (DebugView == VIEW_ALBEDO)
 			return ColorManagement::SceneToLinear(albedo);
-		return ShadeHit(eye + direction * hit.range, hit.frontFace ? normal : -normal, albedo, -direction, seed);
+		return glow + ShadeHit(eye + direction * hit.range, hit.frontFace ? normal : -normal, albedo, -direction, seed);
 	}
 
 	// The scene as if every surface were a polished mirror

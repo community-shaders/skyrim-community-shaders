@@ -28,7 +28,7 @@ namespace RTGI
 		float3 radiance = 0.0;
 		float range;
 		Hit hit;
-		if (!Trace(origin, direction, FAR, false, seed, hit)) {
+		if (!Trace(0, origin, direction, FAR, false, seed, hit)) {
 			range = MAX_RAY_DISTANCE;
 			radiance = FarRadiance(direction);
 		} else if (!hit.frontFace && !(Instances[hit.instance].flags & INSTANCE_ALPHA_TESTED)) {
@@ -42,6 +42,9 @@ namespace RTGI
 				MarkProbes(origin + direction * range, hit.frontFace ? normal : -normal, -direction, false);
 			radiance = ShadeHit(origin + direction * range, hit.frontFace ? normal : -normal, albedo, -direction, seed);
 		}
+
+		if (range > 0.0)
+			radiance += GlowAlong(origin, direction, hit.range, seed);
 
 		uint slot = probe * RAYS_PER_PROBE + ray;
 		if (!full) {
