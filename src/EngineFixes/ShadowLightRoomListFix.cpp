@@ -12,8 +12,7 @@ void ShadowLightRoomListFix::EnableLight::thunk(RE::ShadowSceneNode* shadowScene
 		return;
 	}
 
-	auto* shadowLight = static_cast<RE::BSShadowLight*>(light);
-	auto& rooms = REL::Module::IsVR() ? shadowLight->GetVRRuntimeData().sceneAccumArray : shadowLight->GetRuntimeData().sceneAccumArray;
+	auto& rooms = static_cast<RE::BSShadowLight*>(light)->GetRuntimeData().sceneAccumArray;
 	const auto staleCount = rooms.size();
 	func(shadowSceneNode, light);
 
