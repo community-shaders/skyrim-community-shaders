@@ -42,14 +42,11 @@ namespace RTGI
 			return NoLightOcclusion();
 		LightOcclusion result;
 		result.normal = normal;
-		// Blocked up to a sine of h (1 - k cos), the light leans by a tangent of 3/2 h^2 k. A lean that the blocked share
-		// cannot explain is no lean: on an edge a pixel or two wide the occlusion takes the normal of the face beside it
-		static const float BELIEVED = 1.5, DISMISSED = 3.0;
+		// Blocked up to a sine of h (1 - k cos), the light leans by a tangent of 3/2 h^2 k
 		float blocked = 1.0 - occlusion.w;
 		result.lean = (open / along - face) / (1.5 * blocked);
-		float leaning = length(result.lean);
-		result.lean /= max(leaning, 1.0);
-		result.height = sqrt(blocked / (1.0 + 0.5 * dot(result.lean, result.lean))) * (1.0 - smoothstep(BELIEVED, DISMISSED, leaning));
+		result.lean /= max(length(result.lean), 1.0);
+		result.height = sqrt(blocked / (1.0 + 0.5 * dot(result.lean, result.lean)));
 		return result;
 	}
 

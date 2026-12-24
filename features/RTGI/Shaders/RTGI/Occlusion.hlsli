@@ -49,7 +49,7 @@ namespace RTGI
 		float error0 = abs(2.0 * d0 - SceneDepthTexture[max(pixel - 2 * along, 0)] - depth);
 		float error1 = abs(2.0 * d1 - SceneDepthTexture[min(pixel + 2 * along, last)] - depth);
 		float3 position = OcclusionPosition(pixel, depth);
-		bool first = any(after == pixel) || (error0 < error1 && all(before != pixel || along == 0));
+		bool first = all(after == pixel) || (error0 < error1 && all(before != pixel || along == 0));
 		return first ? position - OcclusionPosition(before, d0) : OcclusionPosition(after, d1) - position;
 	}
 
