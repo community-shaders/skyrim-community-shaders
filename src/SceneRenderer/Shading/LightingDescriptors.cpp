@@ -423,6 +423,9 @@ namespace SceneRenderer
 				d |= Bit(LightingFlag::DoAlphaTest);
 			if (f & Bit(Flag::kCharacterLighting))
 				d |= Bit(LightingFlag::CharacterLight);
+			// The world map draws distant land and objects with its own look, and puts kMenuScreen on them for it.
+			if ((f & Bit(Flag::kMenuScreen)) && (f & (Bit(Flag::kLODLandscape) | Bit(Flag::kLODObjects) | Bit(Flag::kHDLODObjects))))
+				d |= Bit(LightingFlag::WorldMap);
 
 			// The pass rules' GetRenderPasses hooks, such as TruePBR swapping Specular for TruePbr.
 			const Api::LightingJoinView view{ a_property, a_leaf, a_leaf.node ? a_leaf.node->facts : Extensions::ReferenceFactsNone(), a_property.contributorBits };

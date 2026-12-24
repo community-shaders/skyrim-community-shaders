@@ -338,6 +338,8 @@ namespace SceneRenderer::MaterialPort
 					views.push_back(a_view);
 			};
 			add(a_frame.vanilla.envMaskDefaultView);
+			for (auto* view : a_frame.vanilla.worldMapOverlayViews)
+				add(view);
 			for (auto* view : a_frame.vanilla.renderTargetViews)
 				add(view);
 			for (auto* view : a_frame.hook.renderTargetViews)

@@ -63,6 +63,9 @@ namespace SceneRenderer::MaterialPort
 		// The view t5 takes when an envmap material has no mask: the default texture global at 0x14328ccb8.
 		ID3D11ShaderResourceView* envMaskDefaultView = nullptr;
 
+		// The world map's rock and snow normals, t12 and t13 of WorldMap passes: BSShaderManager::State +0x70 and +0x78.
+		std::array<ID3D11ShaderResourceView*, 2> worldMapOverlayViews{};
+
 		// Every render target's SRV, for t0 and t11.
 		std::array<ID3D11ShaderResourceView*, kVanillaRenderTargetCapacity> renderTargetViews{};
 	};
