@@ -58,12 +58,13 @@ namespace SceneRenderer::Extensions
 		return facts;
 	}
 
-	std::uint16_t CapturePropertyBits(const RE::BSShaderProperty& a_property)
+	std::uint16_t CapturePropertyBits(const RE::BSShaderProperty& a_property, bool a_port)
 	{
 		const auto& rules = RegisteredLightingJoinRules();
 		std::uint16_t bits = 0;
 		for (std::uint32_t i = 0; i < rules.propertyBitsCount; ++i)
-			bits = static_cast<std::uint16_t>(bits | (rules.propertyBits[i].capture(a_property) & rules.propertyBits[i].bits));
+			if (!a_port || rules.propertyBits[i].ports)
+				bits = static_cast<std::uint16_t>(bits | (rules.propertyBits[i].capture(a_property) & rules.propertyBits[i].bits));
 		return bits;
 	}
 
@@ -111,12 +112,12 @@ namespace SceneRenderer::Extensions
 	void SetSunCasterClipIds(std::span<const std::string_view> a_ids) { sunCasterClipIds.assign(a_ids.begin(), a_ids.end()); }
 	std::span<const std::string_view> SunCasterClipIds() { return sunCasterClipIds; }
 
-	std::uint32_t FeatureObjectBitsOf(const Api::LightingJoinView& a_view)
+	std::uint32_t FeatureObjectBitsOf(const Api::LightingJoinView& a_view, bool a_port)
 	{
 		const auto& rules = RegisteredLightingJoinRules();
 		std::uint32_t bits = 0;
 		for (std::uint32_t i = 0; i < rules.featureBitCount; ++i)
-			bits |= rules.featureBits[i].applies(a_view) ? rules.featureBits[i].bit : 0u;
+			bits |= (!a_port || rules.featureBits[i].ports) && rules.featureBits[i].applies(a_view) ? rules.featureBits[i].bit : 0u;
 		return bits;
 	}
 

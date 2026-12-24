@@ -501,7 +501,7 @@ namespace SceneRenderer::Extensions
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s property bits {} ({:#x}) take bits another registration has", a_who, a_bits.name, a_bits.bits));
 			if (rules.propertyBitsCount >= kPropertyBitsSlots)
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s property bits {} are one past kPropertyBitsSlots: grow it first", a_who, a_bits.name));
-			rules.propertyBits[rules.propertyBitsCount++] = { std::string(a_bits.name), a_bits.bits, a_bits.capture };
+			rules.propertyBits[rules.propertyBitsCount++] = { std::string(a_bits.name), a_bits.bits, a_bits.capture, a_bits.ports };
 			rules.propertyBitsTaken = static_cast<std::uint16_t>(rules.propertyBitsTaken | a_bits.bits);
 		}
 

@@ -1074,7 +1074,7 @@ namespace SceneRenderer::Scene
 		                (descriptors.forward ? kObjectForward : 0u) |
 		                (!descriptors.port && (a_property.flags & LandscapeLightFlags()) ? kObjectLandscapeLights : 0u) |
 		                (!descriptors.port ? Extensions::LightingObjectFlagsOf(view) : 0u);  // Integrations/SubsurfaceScattering's kObjectBeastRace
-		r.featureBits = !descriptors.port ? Extensions::FeatureObjectBitsOf(view) : 0u;
+		r.featureBits = Extensions::FeatureObjectBitsOf(view, descriptors.port != 0);
 	}
 
 	bool Coordinator::MemberBindingStands(std::uint32_t a_slot, const Tracked& a_entry) const

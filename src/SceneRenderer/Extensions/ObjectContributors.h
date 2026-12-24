@@ -275,7 +275,7 @@ namespace SceneRenderer::Extensions
 	/** @brief Most Lighting object flags. Grow it before registering more. */
 	inline constexpr std::size_t kLightingObjectFlagSlots = 2;
 	/** @brief Number of feature object bit registrations. */
-	inline constexpr std::size_t kFeatureObjectBitSlots = 6;
+	inline constexpr std::size_t kFeatureObjectBitSlots = 7;
 	/** @brief Most derivePass callbacks. */
 	inline constexpr std::size_t kLightingPassDeriveSlots = 2;
 	/** @brief Pass descriptor bits 3-8, the light counts, which the engine's GetPixelTechnique drops. */
@@ -299,6 +299,7 @@ namespace SceneRenderer::Extensions
 		std::string name;
 		std::uint16_t bits = 0;
 		decltype(Api::PropertyBits::capture) capture = nullptr;
+		bool ports = false;
 	};
 	/** @brief The pass rules' masks, ORed across registrations. */
 	struct LightingPassMasks
@@ -354,11 +355,11 @@ namespace SceneRenderer::Extensions
 		return value ? value(a_view) : 0.0f;
 	}
 	/** @brief Every property bits capture's bits of a_property. */
-	std::uint16_t CapturePropertyBits(const RE::BSShaderProperty& a_property);
+	std::uint16_t CapturePropertyBits(const RE::BSShaderProperty& a_property, bool a_port);
 	/** @brief Per join. The object flags whose applies holds for a_view. */
 	std::uint32_t LightingObjectFlagsOf(const Api::LightingJoinView& a_view);
 	/** @brief Per join. The feature object bits whose applies holds for a_view. */
-	std::uint32_t FeatureObjectBitsOf(const Api::LightingJoinView& a_view);
+	std::uint32_t FeatureObjectBitsOf(const Api::LightingJoinView& a_view, bool a_port);
 	/** @brief The record flags paired with a_featureBits (Api::FeatureObjectBit::recordFlag). */
 	inline std::uint32_t FeatureRecordFlagsOf(std::uint32_t a_featureBits)
 	{

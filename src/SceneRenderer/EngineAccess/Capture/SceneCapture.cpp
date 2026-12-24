@@ -767,7 +767,7 @@ namespace SceneRenderer::SceneCapture
 				r.diffuseHeld.copy_from(static_cast<ID3D11ShaderResourceView*>(const_cast<void*>(r.diffuseView)));
 				const auto feature = const_cast<RE::BSLightingShaderMaterialBase*>(material)->GetFeature();
 				r.feature = static_cast<std::uint32_t>(feature);
-				r.contributorBits = Extensions::CapturePropertyBits(a_property);
+				r.contributorBits = Extensions::CapturePropertyBits(a_property, false);
 				// Techniques 8 and 19, the landscape materials.
 				if (feature == RE::BSShaderMaterial::Feature::kMultiTexLand || feature == RE::BSShaderMaterial::Feature::kMultiTexLandLODBlend) {
 					const auto& blend = static_cast<const RE::BSLightingShaderMaterialLandscape*>(material)->landBlendParams;
@@ -778,6 +778,8 @@ namespace SceneRenderer::SceneCapture
 			// Taken here, where the property holds the material.
 			r.port = port;
 			Extensions::CapturePort(port, a_property, r.emissive, r.feature, r.projected);
+			if (a_readMaterial)
+				r.contributorBits = Extensions::CapturePropertyBits(a_property, true);
 		}
 		return r;
 	}

@@ -474,6 +474,7 @@ namespace SceneRenderer::Api
 		std::string_view name;
 		std::uint16_t bits = 0;
 		std::uint16_t (*capture)(const RE::BSShaderProperty& a_property) = nullptr;
+		bool ports = false;  // also for the properties a material port draws, such as the Effect shader's
 	};
 
 	/**
@@ -505,6 +506,7 @@ namespace SceneRenderer::Api
 		bool excludesSunCasters = false;
 		float (*emissiveScale)(bool a_interior) = nullptr;
 		std::uint32_t recordFlag = 0;
+		bool ports = false;  // also asked of objects a material port draws, whose view holds only the property bits with ports
 	};
 
 	/**
