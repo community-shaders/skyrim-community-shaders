@@ -153,6 +153,52 @@ namespace HangWatchdog
 				logger::info("[HANG] no register or stack value of the stuck thread points into a recently freed shader resource view");
 		}
 
+		/** @brief A thread's name and whether it still runs, for a report. Windows reuses ids, so a dead owner's id can name another thread. */
+		std::string DescribeThread(std::uint32_t a_thread)
+		{
+			const HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, a_thread);
+			if (!thread)
+				return GetLastError() == ERROR_INVALID_PARAMETER ? fmt::format("thread {}, which no longer exists", a_thread) :
+				                                                   fmt::format("thread {} (it could not be opened)", a_thread);
+			std::string name;
+			if (wchar_t* wide = nullptr; SUCCEEDED(::GetThreadDescription(thread, &wide)) && wide) {
+				char text[128]{};
+				if (WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, static_cast<int>(sizeof(text)) - 1, nullptr, nullptr))
+					name = text;
+				LocalFree(wide);
+			}
+			const bool ended = WaitForSingleObject(thread, 0) == WAIT_OBJECT_0;
+			CloseHandle(thread);
+			return fmt::format("thread {}{}{}", a_thread, name.empty() ? "" : fmt::format(" \"{}\"", name), ended ? ", which has ended" : "");
+		}
+
+		/**
+		 * @brief Logs who holds the engine's global spin locks that cell changes and activation take. The minidump leaves out the game's
+		 * globals, and a waiter's stack shows only that it waits. An owner whose stack is in none of the lock's functions left it locked.
+		 */
+		void LogEngineLocks()
+		{
+			struct EngineLock
+			{
+				const char* name;
+				REL::RelocationID id;
+			};
+			const EngineLock locks[] = {
+				{ "queued level checks", REL::RelocationID(517924, 404440) },
+				{ "ActivateRef", REL::RelocationID(514940, 401080) },
+				{ "terrain manager", REL::RelocationID(516179, 402330) },
+			};
+			for (const auto& lock : locks) {
+				// BSSpinLock's words: the owning thread, then how many times it took the lock. Read without the lock, so they can be torn.
+				const auto* words = reinterpret_cast<const volatile std::uint32_t*>(lock.id.address());
+				const std::uint32_t owner = words[0], count = words[1];
+				if (!owner && !count)
+					logger::critical("[HANG] engine lock '{}': free", lock.name);
+				else
+					logger::critical("[HANG] engine lock '{}': held {} time(s) by {}", lock.name, count, owner ? DescribeThread(owner) : "no recorded thread");
+			}
+		}
+
 		/** @brief The report itself: the state logs, then every thread's stack and a minidump. a_thread (0 for none) is written first. */
 		void WriteFiles(std::string_view a_why, std::uint32_t a_thread)
 		{
@@ -165,6 +211,7 @@ namespace HangWatchdog
 			logger::critical("[HANG] {}; writing every thread's stack to {}", a_why, text.filename().string());
 			if (thread)
 				LogFreedViews(thread);
+			LogEngineLocks();
 			// The render graph host's runs in flight and what each waits for (read racily): a stall waiting on the GPU names its points.
 			if (auto* host = RenderGraphRuntime::Get().Host())
 				logger::critical("[HANG] render graph host state: {}", host->DescribeAsyncState());

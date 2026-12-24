@@ -489,6 +489,9 @@ and state); with the shadow site on it loses the device (dclf-architecture.md, "
     minidump `CommunityShaders-Hang-<time>.dmp` for cdb or WinDbg. The log has `[HANG]` lines: the stall, the report written,
     one line a minute while it lasts, and the recovery if it ends. There is one report per stall and at most three a session,
     and the six newest are kept. The [diagnostic capture](./diagnostic-capture.md) copies the reports into `logs/`.
+-   **Engine locks.** `[HANG] engine lock` lines name the thread that holds each of the engine's global locks for queued level
+    checks, `ActivateRef` and the terrain manager, and how many times it took it. Find that thread in the `.txt`: if its stack
+    is in none of the lock's functions, it left the lock locked.
 -   **The stuck thread is the last one that presented.** A loading screen presents from one of the engine's job threads, the
     game from `Skyrim Main`.
 -   **`CS_TEST_HANG=<seconds>`** makes the render thread sleep past the threshold once, that many seconds after the watch

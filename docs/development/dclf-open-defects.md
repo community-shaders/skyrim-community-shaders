@@ -324,6 +324,23 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
 -   **Access violations at exit.** Twice, while the game closed, on worker threads in engine code. It looked like a
     shutdown race; not verified. **Next:** on a repeat, check whether a CS or DCLF thread still ran while the engine tore
     down.
+-   **Freeze after a loading screen: engine jobs deadlock on the queued level checks lock.** Once, a user's report: native
+    Vulkan, RX 9070, AE 1.6.1170, build `2e72124b1`, a long mod list. It froze 4 s after a loading screen ended, with both
+    Vulkan queues idle.
+    - Host worker 0 holds `ActivateRef`'s lock (AE 19796, lock 401080) and waits in `MoveRefToNewSpace` for the level checks lock
+      (AE 41343, lock 404440). Workers 1 and 2 wait for `ActivateRef`'s lock. Worker 4 waits for the level checks lock under
+      `WarpToRecord`. The main thread waits for these jobs in the frame-job wait.
+    - No thread's stack is in a function that takes the level checks lock, except the two that wait for it. So it was probably left
+      locked, perhaps long before: its owner can take it again without noticing. Who did is unknown. The engine's paths that were
+      read all release it, CS doesn't name it, and no access violation was logged in the 71 minutes before.
+    - SLID's and Baked Goods' hooks are on the waiting stacks and seem only to pass the call on. `cetweaks` patches the engine
+      too. None was tested.
+    - The picture froze as well: the submission thread waits for a late recording whose inputs never came (`JoinLateRecording`,
+      `WaitReady`). Probably the scene's culls wait for the frame values' job, and that for a sampling job that starts at a point
+      of the engine's update. That is read from the code, not shown by the dump.
+    - **Next:** on a repeat, read the `[HANG] engine lock` lines for the owner and find its stack. Ask for a run without `cetweaks`,
+      then without Baked Goods. Separately, find which input the late recording waits for, so that a stuck game side doesn't stop
+      the render thread.
 -   **FSR-FG hung once at startup** in 7 runs, with a forced focus change in the same second as the swap chain recreate;
     not in 31 `fgboot` runs since. **Next:** on a repeat, keep the hang dump's stacks.
 
