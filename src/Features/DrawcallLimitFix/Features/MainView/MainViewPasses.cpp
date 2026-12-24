@@ -110,7 +110,7 @@ namespace SceneRenderer::Draws
 			// A family that writes IDs draws after the buckets, which hide part of it. The other draws attach no colour target, which
 			// keeps their depth-only rate. Phase one's pass starts the frame's IDs, so it runs without a draw too.
 			for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f)
-				if (a_prepared.families[f].drawn && Extensions::Resolves(f) && a_bindings.familyTargets[f].Resource().globalResourceID) {
+				if (a_prepared.families[f].drawn && Extensions::Resolves(f)) {
 					rhi::ColorAttachment ids{};
 					ids.rtv = a_recording.View(a_bindings.familyTargets[f]);
 					ids.resource = a_recording.Resolve(a_bindings.familyTargets[f].Resource()).GetHandle();
@@ -512,7 +512,7 @@ namespace SceneRenderer::Draws
 						.arguments = std::span(&bindings.familyArguments[f], 1), .indices = &bindings.familyIndices[f], .depth = depth };
 					family.contribution.main.declare(declare);
 					bindings.familyRows[f] = declare.row;
-					// Interiors draw no family that writes IDs.
+					// An interior's graph has none of the passes of a family that writes IDs.
 					if (const auto target = family.contribution.main.target; target && depth && !interior)
 						if (const auto ids = target(*resources->scene); ids.Key())
 							bindings.familyTargets[f] = a_builder.RenderTarget(ids).View();
@@ -533,7 +533,7 @@ namespace SceneRenderer::Draws
 					family.contribution.main.revision({ *resources->scene, kNoPipelines }, a_out);
 		}
 
-		PreparedDraws Prepare(const PassBindings& a_bindings, [[maybe_unused]] const org::PassPrepareContext& a_preparation) const
+		PreparedDraws Prepare(const PassBindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 		{
 			PreparedDraws prepared{};
 			const auto now = segment;
@@ -551,6 +551,9 @@ namespace SceneRenderer::Draws
 			for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f)
 				if (const auto family = static_cast<Api::DrawFamily>(f); FamilySetUp(*resources->scene, family))
 					prepared.families[f] = { frame->families[f], a_bindings.familyRows[f] };
+			for (std::size_t f = 0; depth && f < Extensions::kDrawFamilies; ++f)
+				if (Extensions::Resolves(f) && !HasIdTarget(a_preparation, a_bindings.familyTargets[f]))
+					prepared.families[f] = {};
 			prepared.frame = std::move(frame);
 			prepared.targetCount = resources->targetCount;
 			if (prepared.zPrepass && resources->terrainDepth)

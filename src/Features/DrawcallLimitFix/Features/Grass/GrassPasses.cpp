@@ -9,6 +9,7 @@
 #include "SceneRenderer/Render/Resources/Helpers.h"
 #include "SceneRenderer/Render/Revision/Shapes.h"
 #include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/DrawFamilies/FamilySlots.h"
 #include "SceneRenderer/Render/Passes/DrawHelpers.h"
 #include "SceneRenderer/Extensions/FrameBindings.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
@@ -320,9 +321,12 @@ namespace SceneRenderer::Draws
 
 		void Revision(std::vector<std::uint64_t>&) const {}
 
-		GrassResolvePrepared Prepare(const GrassResolveBindings&, const org::PassPrepareContext& a_preparation) const
+		GrassResolvePrepared Prepare(const GrassResolveBindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 		{
 			GrassResolvePrepared prepared{};
+			// The depth draws wrote no IDs then.
+			if (!HasIdTarget(a_preparation, a_bindings.ids))
+				return prepared;
 			auto frame = CurrentFrame(a_preparation, segment);
 			if (!frame || !frame->indirect.valid)
 				return prepared;

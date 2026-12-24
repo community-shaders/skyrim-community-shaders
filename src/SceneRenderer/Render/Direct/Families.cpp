@@ -136,7 +136,8 @@ namespace SceneRenderer::Direct::detail
 			record(pass, plain);
 		}
 		for (std::size_t f = 0; a_depthPass && f < families.size(); ++f)
-			if ((resolves >> f) & 1u) {
+			// The site's pass leaves out a target that does not exist (Draws::HasIdTarget).
+			if (((resolves >> f) & 1u) && a_run.familyTargets[f].resource.valid()) {
 				FamilyPass pass(a_run, false, "DCLF direct family IDs");
 				pass.UseIds(a_run.familyTargets[f]);
 				record(pass, 1u << f);

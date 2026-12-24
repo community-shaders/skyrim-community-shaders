@@ -44,8 +44,13 @@ namespace SceneRenderer::Direct
 			std::vector<std::uint32_t> order;  // SitePass's a_order
 		};
 
+		struct PreparedSite
+		{
+			std::uint32_t noTarget = 0;  // the depth site's: a bit per declared colour that its family does not draw into (Draws::HasIdTarget)
+		};
+
 		/** @brief A draw site's late pass, recording the executing run's draws. */
-		class SitePass final : public org::TypedRenderGraphPass<SitePass, org::EmptyPassFrameData, SiteBindings>
+		class SitePass final : public org::TypedRenderGraphPass<SitePass, PreparedSite, SiteBindings>
 		{
 		public:
 			using Textures = std::vector<FrameAnchors::Texture>;
@@ -81,11 +86,16 @@ namespace SceneRenderer::Direct
 				return bindings;
 			}
 
-			org::EmptyPassFrameData Prepare(const SiteBindings& a_bindings, const org::PassPrepareContext& a_preparation) const
+			PreparedSite Prepare(const SiteBindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 			{
 				// The draws read the ref latched when the frame took the set. This checks it against the declaration's.
 				RenderGraph::CheckDeclaredRefs(a_bindings.sequences, a_preparation, "a CPU draw site");
-				return {};
+				PreparedSite prepared{};
+				if (a_bindings.site == Site::Depth)
+					for (std::size_t i = 0; i < a_bindings.colours.size(); ++i)
+						if (!Draws::HasIdTarget(a_preparation, a_bindings.colours[i].View()))
+							prepared.noTarget |= 1u << i;
+				return prepared;
 			}
 
 			void Revision(std::vector<std::uint64_t>& a_out) const
@@ -95,13 +105,13 @@ namespace SceneRenderer::Direct
 			}
 
 			// A worker gets the recording only once the run's culls and sorts are in, so it never waits on the pool work that makes them.
-			static void WhenRecordable(const SiteBindings& a_bindings, const org::EmptyPassFrameData&, const org::PassRecordContext& a_recording,
+			static void WhenRecordable(const SiteBindings& a_bindings, const PreparedSite&, const org::PassRecordContext& a_recording,
 				std::function<void()> a_ready)
 			{
 				detail::WhenSiteRecordable(a_bindings.site, a_recording.Run(), std::move(a_ready));
 			}
 
-			static void Record(const SiteBindings& a_bindings, org::PassRecordContext& a_recording)
+			static void Record(const SiteBindings& a_bindings, const PreparedSite& a_prepared, org::PassRecordContext& a_recording)
 			{
 				// Find the run through the epoch's run, since the render thread may have opened the next site by now.
 				const org::RunRef run = a_recording.Run();
@@ -113,6 +123,9 @@ namespace SceneRenderer::Direct
 				};
 				resolve(a_bindings.colours, images.colours);
 				resolve(a_bindings.depths, images.depths);
+				for (std::size_t i = 0; i < images.colours.size(); ++i)
+					if ((a_prepared.noTarget >> i) & 1u)
+						images.colours[i] = {};
 				if (!a_bindings.order.empty()) {
 					std::vector<detail::SiteImages::Image> ordered;
 					ordered.reserve(a_bindings.order.size());
@@ -193,7 +206,7 @@ namespace SceneRenderer::Direct
 			for (const auto& view : hosted)
 				if (const auto* built = a_context.Build().ViewOf(view.get()); built && built->target && view->traits && DrawsOwnTarget(Direct::ViewTypeOfSet(view->traits->kind)))
 					cubes.push_back({ built->target, view->traits->faces });
-			// The families' ID targets. Interiors draw none of those families.
+			// The families' ID targets. An interior's graph has none of those families' passes.
 			SitePass::Textures ids;
 			for (const auto& family : Extensions::DrawFamilies())
 				if (family.taken && family.contribution.main.target && !a_context.Interior())

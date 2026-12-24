@@ -12,6 +12,8 @@
 #include "SceneRenderer/Gpu/Pipelines/DrawFamilyLaneSlots.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
 
+#include <Render/PreparedPass.h>
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -41,6 +43,16 @@ namespace SceneRenderer::Draws
 	{
 		const auto& entry = Extensions::DrawFamilyOf(a_family);
 		return entry.taken && Extensions::SceneResourcesStateOf(a_scene, entry.contribution.resources) != nullptr;
+	}
+
+	/**
+	 * @brief Whether a family that writes IDs draws in this frame: only with an ID target that exists. This is the one condition for its
+	 * depth draws on both pipelines and for its resolve. A graph without the family's passes (an interior's) declares no target. While the
+	 * graph changes, a frame can have the exterior's graph with a target that does not exist any more, which is then one texel.
+	 */
+	inline bool HasIdTarget(const org::PassPrepareContext& a_preparation, const org::DeclaredViewToken& a_ids)
+	{
+		return a_ids.layout && a_preparation.Describe(a_ids).texture.width > 1;
 	}
 
 	/** @brief Any thread: a_family's pipelines as the lane published them, null before the first. */
