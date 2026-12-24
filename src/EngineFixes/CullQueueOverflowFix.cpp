@@ -4,7 +4,7 @@
 
 namespace
 {
-	// Culling jobs share the pool and can pop between the check and the append, so this must exceed the thread count.
+	// Other threads can each pop one entry between the check and the append: at most the engine's 32 job threads plus the walking thread.
 	constexpr std::uint32_t ReservedEntries = 64;
 
 	constexpr std::int32_t NoAlphaGroup = -1;
