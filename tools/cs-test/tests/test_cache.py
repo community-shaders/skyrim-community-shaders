@@ -196,3 +196,19 @@ def test_a_restage_from_another_revision_changes_the_cache_folder(lab, tmp_path)
     for revision, folder in (("old", "ShaderCache"), ("new", "ShaderCacheORG"), ("old", "ShaderCache")):
         stage_mod.stage_cache_lists(tmp_path / revision, mod)
         assert lab_mod.cache_folder(lab, "s") == folder and not lab_mod.foreign_build(lab, "s")
+
+
+@pytest.mark.parametrize("cold", [False, True])
+def test_a_builds_shipped_cache_files_reach_the_slot_and_stay_out_of_the_shared_cache(lab, cold):
+    slot = lab.slot(0)
+    pack = lab.paths.mods / "CS AB s1" / lab_mod.CACHE_FOLDER / "pack"
+    (pack / "shaders" / "1").mkdir(parents=True)
+    (pack / "shaders" / "1" / "index.a").write_text("shipped")
+    lab_mod.prepare_cache(lab, slot, "s1", cold=cold, run="r1", **QUIET)
+    lab_mod.place_pack(lab, slot, "s1", **QUIET)
+    assert (slot.cache / "pack" / "shaders" / "1" / "index.a").read_text() == "shipped"
+    (slot.cache / "v3" / "packs").mkdir(parents=True, exist_ok=True)
+    compile_shader(slot)
+    lab_mod.merge_cache(lab, slot, clean=True, **QUIET)
+    assert not list(lab.caches.rglob("pack"))
+    assert shared_pack(lab, "s1").exists() is not cold

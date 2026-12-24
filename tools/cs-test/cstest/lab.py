@@ -742,6 +742,22 @@ def prepare_cache(lab, slot, stage, cold, log=print, run=None, keep=True):
     return record
 
 
+def place_pack(lab, slot, stage, log=print):
+    """Before a run, after prepare_cache: the files the staged build ships for its cache folder (<folder>/pack, read-only to the
+    game), which build_slot leaves out with the rest of that folder. They never go into the stage's shared cache."""
+    mod = lab.paths.mods / f"CS AB {stage}"
+    source = mod / cache_folder(lab, stage) / "pack"
+    target = slot.cache / "pack"
+    if not source.is_dir():
+        if target.exists():
+            shutil.rmtree(target)
+        return
+    target.mkdir(parents=True, exist_ok=True)
+    copied_n, deleted = mirror(source, target, exclude=lambda _: False, exact=True)
+    if copied_n or deleted:
+        log(f"Slot {slot.number}: the build's shipped cache files: {copied_n} copied, {deleted} deleted")
+
+
 def merge_cache(lab, slot, clean, log=print, why=None):
     """After a run: the slot's cache becomes its stage's shared one, unless the caller says it can't be kept (clean false, and why:
     a private cache, or a game still running) or another run on the stage put its cache back since this one started. A slot
@@ -777,8 +793,10 @@ def merge_cache(lab, slot, clean, log=print, why=None):
         started = time.monotonic()
         # The generation goes up before the files change, so no run that started from the old ones takes them for its own.
         take = lambda: locks.write_json(state, {**current, "generation": generation + 1, "run": run})  # noqa: E731
-        # A .tmp file is a save the game did not finish (its pipeline caches write one and rename it into place).
-        copied_n, deleted = mirror(slot.cache, shared, exclude=lambda rel: rel.endswith(".tmp"), exact=True, on_change=take)
+        # A .tmp file is a save the game did not finish (its pipeline caches write one and rename it into place). pack/ is the
+        # build's own (place_pack).
+        copied_n, deleted = mirror(slot.cache, shared, exclude=lambda rel: rel.endswith(".tmp") or rel.replace("\\", "/").startswith("pack/"),
+                                  exact=True, on_change=take)
         seconds = round(time.monotonic() - started, 1)
         reason = "no file changed"
         if copied_n or deleted:

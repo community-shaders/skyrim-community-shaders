@@ -491,6 +491,7 @@ def prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command,
     write_saved_settings(slot, saved, log)
     cache = lab_mod.prepare_cache(lab, slot, stage, harness["shader_cache"] == "cold", log=log, run=contract["run_id"],
                                   keep=harness["shader_cache"] != "private")
+    lab_mod.place_pack(lab, slot, stage, log)
     lab_mod.write_cache_record(contract["run_dir"], mode=harness["shader_cache"], start=cache)
     save = lab_mod.write_home(paths, slot, contract, harness["prefs_ini"], plugins_off, set_ini_values, log=log,
                                plugins_on=plugins_on, autoload_save=harness.get("autoload_save", ""), game_ini=harness.get("game_ini"))
