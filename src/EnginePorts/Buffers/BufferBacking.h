@@ -56,6 +56,7 @@ namespace RenderGraph::Engine::Buffers::detail
 		SharedVertexBuffer,  // SE 75502 / AE 77293: a skin partition set's VB, and the weight-blended actor parts
 		IndexBuffer,         // SE 75503 / AE 77294: the shared land IB, and effect particle geometry's IB
 		Plugin,              // no engine function: another plugin's own CreateBuffer of a static VB or IB
+		SkinMesh,            // no engine function: DCLF's own buffers of a skin (SceneRenderer/EngineAccess/SkinMesh.h)
 		kCount
 	};
 	inline constexpr std::size_t kCreators = static_cast<std::size_t>(Creator::kCount);

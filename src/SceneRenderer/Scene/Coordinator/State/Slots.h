@@ -77,10 +77,10 @@ namespace SceneRenderer::Scene
 		std::vector<std::uint32_t> movedSlots;
 		/**
 		 * @brief Geometry slot to object slots, keys only and checked again at the scan. An entry may go stale but none is missing.
-		 * A stale slot's objects are those under the heads its partition links lead back to.
+		 * A stale slot's objects are those under the heads its range links lead back to.
 		 */
 		ankerl::unordered_dense::map<std::uint32_t, std::vector<std::uint32_t>> headObjects;
-		std::vector<std::uint32_t> objectHead, objectHeadAt;  // per object slot: its head (kNoPartition: none) and its index under it
+		std::vector<std::uint32_t> objectHead, objectHeadAt;  // per object slot: its head (kNoNextRange: none) and its index under it
 		ankerl::unordered_dense::map<std::uint32_t, std::vector<std::uint32_t>> linkedFrom;  // geometry slot: the slots linked to it
 		bool geometryResolvedLastWalk = false;
 		// Only a freed slot can leave a bound object pointing at a dead slot, so CheckObjectSlots runs only then.
@@ -95,6 +95,7 @@ namespace SceneRenderer::Scene
 			std::uint32_t vertexCount = 0;
 			std::uint32_t indexCount = 0;
 			std::uint32_t firstIndex = 0;  // an index range (object LOD's visible ranges); 0: the whole
+			std::array<std::uint32_t, 2> lodEnds{};  // GeometryBuffers::lodEnds
 			std::shared_ptr<MeshDetail::Detail> detail;
 			bool layer = false;            // a non-TriShape key (Tables::geometryLayerKey): a layer's second index list, particle quads
 			bool ownsBuffers = false;      // key is DCLF's own and never reused: its slot follows it to other buffers, for every object on it

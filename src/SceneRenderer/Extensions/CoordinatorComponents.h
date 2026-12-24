@@ -82,10 +82,10 @@ namespace SceneRenderer::Api
 		std::uint32_t ObjectSlots() const;
 		/** @brief a_slot's geometry, or null. */
 		const RE::BSGeometry* ObjectGeometry(std::uint32_t a_slot) const;
-		/** @brief The slots a_slot takes in its fixed range, one per skin partition. */
+		/** @brief The slots a_slot takes in its fixed range, one per range it draws. */
 		std::uint32_t RangeSpan(std::uint32_t a_slot) const;
-		/** @brief The slots a range member with a_partitions skin partitions takes. */
-		static std::uint32_t RangeSpanOf(std::uint32_t a_partitions);
+		/** @brief The slots a range member with drawn ranges a_ranges (Records.h's kRange bits) takes. */
+		static std::uint32_t RangeSpanOf(std::uint32_t a_ranges);
 		/** @brief Each object slot's ordinal in its fixed range, or ~0u. Resized to the object slots first. */
 		std::span<std::uint32_t> SizedRangeOrdinals() const;
 		std::span<std::uint32_t, kFixedMainRanges> RangeCounts() const;
@@ -158,12 +158,12 @@ namespace SceneRenderer::Api
 		std::uint64_t chain;
 	};
 
-	/** @brief A walk's rewrite of a slot: whether its scene half was rewritten, and its skin partitions before and after. */
+	/** @brief A walk's rewrite of a slot: whether its scene half was rewritten, and its drawn ranges before and after. */
 	class SlotRewrite
 	{
 	public:
 		bool written;
-		std::uint32_t partitionsBefore, partitionsNow;
+		std::uint32_t rangesBefore, rangesNow;
 	};
 
 	/**

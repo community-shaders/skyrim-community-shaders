@@ -185,7 +185,7 @@ namespace SceneRenderer::Direct
 	 */
 	void SettleCullFrame(const CullPromise& a_promise);
 	/**
-	 * @brief A CullFrame for a_set with no root words, states or portal programs: each lane's LOD partitions are drawn as they are.
+	 * @brief A CullFrame for a_set with no root words, states or portal programs: a LOD skin draws its last level.
 	 * It uses the newest frame values that wrote a_set's live spheres. When none did yet, it says that its spheres are unknown.
 	 */
 	std::shared_ptr<CullFrame> PlainCullFrame(std::shared_ptr<const ViewBatchSet> a_set);

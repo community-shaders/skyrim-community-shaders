@@ -23,33 +23,20 @@ namespace SceneRenderer::Eligibility
 			if (g.skin) {
 				if (!Extensions::ObjectClassOn(Api::ObjectClass::Skinned))
 					return Ineligible::Skinned;
-				// For a skinned shape each drawn partition is one draw of that partition's buffer, not rendererData, which is a different TriShape.
-				// The native shader can index at most 240 palette rows.
+				// NiSkinInstance and BSDismemberSkinInstance are the engine's only two.
 				static const REL::Relocation<const RE::NiRTTI*> niSkinInstance{ RE::NiSkinInstance::Ni_RTTI };
 				static const REL::Relocation<const RE::NiRTTI*> dismemberSkinInstance{ RE::BSDismemberSkinInstance::Ni_RTTI };
 				const bool dismember = g.skinRtti == dismemberSkinInstance.get();
 				if (g.skinRtti != niSkinInstance.get() && !dismember)
 					return Ineligible::SkinShape;
-				const auto partitions = static_cast<std::uint32_t>(g.partitions.size());
-				if (!g.skinPartition || !g.skinData || partitions == 0 || !SkinPalettes::Fits(g.boneCount * SkinPalettes::kRowsPerBone))
+				if (!g.skinPartition || !g.skinData || !SkinPalettes::Fits(g.boneCount * SkinPalettes::kRowsPerBone))
 					return Ineligible::SkinShape;
-				if ((partitions > 1 || dismember) && !Extensions::ObjectClassOn(Api::ObjectClass::SkinPartitions))
+				if ((dismember || (g.mesh && g.mesh->Partitions() > 1)) && !Extensions::ObjectClassOn(Api::ObjectClass::SkinPartitions))
 					return Ineligible::SkinShape;
-				if (partitions > kMaxSkinPartitions)
+				if (g.ownBuffers)
+					return g.rendererData && g.vertexBuffer && g.indexBuffer ? Ineligible::None : Ineligible::NoRendererData;
+				if (!g.mesh || g.mesh->Refusal())
 					return Ineligible::SkinShape;
-				// The engine reads dismember flag i for skin partition i. Extra flags go unread: many meshes (armour, hairlines, skinned
-				// decals) list a flag per body part but keep one skin partition. With fewer flags than partitions it would read past them.
-				if (dismember && !g.shown.empty() && g.shown.size() < partitions)
-					return Ineligible::SkinShape;
-				// Every partition draws with the first one's pipeline, so they must share its vertex layout. A LOD byte past 2 would index
-				// the next row of the engine's table.
-				const auto& first = g.partitions[0];
-				for (const auto& p : g.partitions) {
-					if (!p.vertexBuffer || !p.indexBuffer)
-						return Ineligible::NoRendererData;
-					if (p.vertexDesc != first.vertexDesc || p.lodByte > 2)
-						return Ineligible::SkinShape;
-				}
 			} else if (!g.rendererData || !g.vertexBuffer || !g.indexBuffer) {
 				return Ineligible::NoRendererData;
 			}
@@ -68,19 +55,12 @@ namespace SceneRenderer::Eligibility
 				if (seen.size() >= kMax || !seen.insert(g.key).second)
 					return;
 			}
-			std::unordered_set<std::uint64_t> layouts;
-			std::uint32_t lod = 0;
-			for (const auto& p : g.partitions) {
-				layouts.insert(p.vertexDesc);
-				lod = std::max<std::uint32_t>(lod, p.lodByte);
-			}
 			static const REL::Relocation<const RE::NiRTTI*> dismemberSkinInstance{ RE::BSDismemberSkinInstance::Ni_RTTI };
-			logger::info(
-				"[DCLF] skin shape not drawn: '{}' under '{}': {} bones ({} palette rows fit: {}), {} partitions (max {}), {} vertex layouts, LOD byte "
-				"max {}, {} instance, {} shown flags",
+			logger::info("[DCLF] skin shape not drawn: '{}' under '{}': {} bones (at most {}), {} partitions, {} instance, {} shown flags{}{}",
 				a_leaf.node->name ? a_leaf.node->name : "", a_leaf.parent && a_leaf.parent->name ? a_leaf.parent->name : "", g.boneCount,
-				g.boneCount * SkinPalettes::kRowsPerBone, SkinPalettes::Fits(g.boneCount * SkinPalettes::kRowsPerBone), g.partitions.size(), kMaxSkinPartitions,
-				layouts.size(), lod, g.skinRtti == dismemberSkinInstance.get() ? "dismember" : "other", g.shown.size());
+				SkinPalettes::kMaxRows / SkinPalettes::kRowsPerBone, g.mesh ? g.mesh->Partitions() : 0,
+				g.skinRtti == dismemberSkinInstance.get() ? "dismember" : "other", g.shown.size(), g.mesh && g.mesh->Refusal() ? ": " : "",
+				g.mesh && g.mesh->Refusal() ? g.mesh->Refusal() : "");
 		}
 	}
 

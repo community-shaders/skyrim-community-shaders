@@ -735,8 +735,8 @@ namespace SceneRenderer
 		/** @brief Returns Tables::kSlotFree when the buffers cannot be made stable for the graph. */
 		std::uint32_t ResolveGeometrySource(const GeometrySource& a_source, PartTimer& a_timer);
 		std::uint32_t ResolveLayerGeometrySlot(const SceneCapture::GeometryRecord& a_geometry, PartTimer& a_timer);
-		std::uint32_t ResolveGeometrySlot(const SceneCapture::GeometryRecord& a_geometry, const SceneCapture::GeometryRecord::Partition* a_partition, PartTimer& a_timer);
-		/** @brief Slots for a ranged entry's drawn ranges, linked by nextPartition. Tables::kSlotFree if any fails. */
+		std::uint32_t ResolveGeometrySlot(const SceneCapture::GeometryRecord& a_geometry, PartTimer& a_timer);
+		/** @brief Slots for a ranged entry's drawn ranges, linked by nextRange. Tables::kSlotFree if any fails. */
 		std::uint32_t ResolveEntryRangeSlots(const SceneCapture::GeometryRecord& a_geometry, const std::vector<Api::EntryRange>& a_ranges, PartTimer& a_timer);
 
 		void SweepSlots();
@@ -982,7 +982,7 @@ namespace SceneRenderer
 		/** @brief Runs before the tables are cleared. */
 		void ComponentsReset();
 		void ComponentsAccumulated(std::uint32_t a_slot, std::uint64_t a_chain);
-		void ComponentsRewritten(std::uint32_t a_slot, bool a_written, std::uint32_t a_partitionsBefore, std::uint32_t a_partitionsNow);
+		void ComponentsRewritten(std::uint32_t a_slot, bool a_written, std::uint32_t a_rangesBefore, std::uint32_t a_rangesNow);
 		void ComponentsJoinsDone();
 		void ComponentsWalkBegun();
 		void ComponentsScheduling(bool a_full);

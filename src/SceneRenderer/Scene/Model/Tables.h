@@ -41,7 +41,7 @@ namespace SceneRenderer
 		kChangeBindings = 1u << 0,    // flags, material, pipeline (the draw's too), the fade distance, whether it has a fade node
 		kChangeAncestorValue = 1u << 1,  // the ancestor value (Integrations/LightLimitFix's room index)
 		kChangeRetired2 = 1u << 2,    // retired (was the record's tree animation, never written); noted only within kChangeAll
-		kChangeSkin = 1u << 3,        // skin partitions, palette block (offset and rows)
+		kChangeSkin = 1u << 3,        // drawn ranges, palette block (offset and rows)
 		kChangeExtras = 1u << 4,      // the extras block and its rows
 		kChangeShadow = 1u << 5,      // shadow technique and reason, sky technique, shadow material and diffuse
 		kChangeGeometry = 1u << 6,    // geometry slot, the draw's geometry half, face stream, the object's geometry
@@ -143,10 +143,8 @@ namespace SceneRenderer
 					return true;
 			return false;
 		}
-		// Bit i draws partition i along nextPartition from geometryIndex, 0 for one geometry. A LOD skin holds the union of its levels.
-		std::vector<std::uint16_t> skinPartitions;            // parallel to objects
-		// Byte L is level L's partitions. BuildDraws picks by FadeStateCS's level, never the node's, so the record is written once.
-		std::vector<std::uint32_t> skinLodPartitions;         // parallel to objects
+		// What each object draws of its geometry slot (kRangeChain, kRangeLod), 0 for the whole mesh.
+		std::vector<std::uint16_t> drawnRanges;            // parallel to objects
 		// The property that supplied each pipeline's per-frame constants. The coordinator's alone, empty in a publication.
 		std::vector<RE::BSShaderProperty*> geometryTemplate;  // parallel to pipelines
 		// One row per TechniqueKey, shared by its pipelines. Never freed, there are only a few dozen.
@@ -331,8 +329,7 @@ namespace SceneRenderer
 			std::uint32_t boneOffset = 0, boneRows = 0, extraOffset = kNoExtraRows, shadowTechnique = 0, streamRow = kNoStreamRow;
 			std::array<std::uint32_t, kOcclusionViews> occlusionTechnique{};
 			std::uint32_t sceneFlags = 0;
-			std::uint16_t skinPartitions = 0;
-			std::uint32_t skinLodPartitions = 0;
+			std::uint16_t drawnRanges = 0;
 			std::uint8_t shadowReject = 0, resident = 0, hasFadeNode = 0;
 		};
 		Columns ColumnsOf(std::uint32_t a_slot) const;

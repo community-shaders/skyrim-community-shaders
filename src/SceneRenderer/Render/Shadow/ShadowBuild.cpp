@@ -61,8 +61,8 @@ namespace SceneRenderer::Draws
 			// Keep the focus-only marker, which shares a bit with kObjectDecal. Views use it to skip the object outside focus shadows.
 			const std::uint32_t kept = ObjectFocusOnly(object.flags) ? kObjectFocusOnly : 0u;
 			return { casterKey == ~0u ? 0u : casterKey, a_record, object.geometryIndex, (object.flags & ~(kObjectDecal | kObjectForward)) | kept | kInputDrawable,
-				{ mask, casterKey, { occlusionKey[0], occlusionKey[1] } }, a_object, SunCasterExclusionOf(a_tables, a_object), PartitionsOf(a_tables, a_object), a_stream, FadeRootOf(a_tables, a_object),
-				a_record, LodPartitionsOf(a_tables, a_object) };
+				{ mask, casterKey, { occlusionKey[0], occlusionKey[1] } }, a_object, SunCasterExclusionOf(a_tables, a_object), DrawnRangesOf(a_tables, a_object), a_stream, FadeRootOf(a_tables, a_object),
+				a_record };
 		}
 
 		/**
@@ -653,7 +653,7 @@ namespace SceneRenderer::Draws
 				c.contentEpoch = 0;
 			}
 			const auto apply = [&](const ShadowKept::ModeCounts::Entry& a_entry, bool a_add) {
-				const std::uint32_t draws = PartitionDraws(a_entry.partitions);
+				const std::uint32_t draws = RangeDraws(a_entry.ranges);
 				for (std::uint32_t m = 0; m < kShadowModeCount; ++m) {
 					if (!(a_entry.view.mask & c.modeBits[m]))
 						continue;
@@ -683,7 +683,7 @@ namespace SceneRenderer::Draws
 				auto& entry = c.entries[a_entry];
 				apply(entry, false);
 				const DrawInput& input = (*region.elements)[a_entry];
-				entry = { input.view, input.partitions };
+				entry = { input.view, input.ranges };
 				apply(entry, true);
 				++a_counted;
 			};
@@ -716,7 +716,7 @@ namespace SceneRenderer::Draws
 		}
 
 		/**
-		 * @brief Counts the draws each used mode can produce, in total and per key slot. Skinned inputs draw once per partition.
+		 * @brief Counts the draws each used mode can produce, in total and per key slot. A ranged input draws once per range.
 		 * These sizes set the draw buckets.
 		 */
 		void CountModeDraws(ShadowPayload& a_out, ShadowKept::ModeCounts* a_counts = nullptr, const void* a_source = nullptr, std::uint64_t* a_counted = nullptr)
@@ -744,7 +744,7 @@ namespace SceneRenderer::Draws
 					const DrawInput& input = n < regionCount ? (*a_out.regionInputs.elements)[n] : a_out.inputList[n - regionCount];
 					if (!(input.view.mask & usedBits))
 						continue;
-					const std::uint32_t inputDraws = PartitionDraws(input.partitions);
+					const std::uint32_t inputDraws = RangeDraws(input.ranges);
 					for (std::uint32_t m = 0; m < kShadowModeCount; ++m) {
 						if (!((used >> m) & 1) || !(input.view.mask & a_out.modeBits[m]))
 							continue;

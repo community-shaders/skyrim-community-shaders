@@ -15,6 +15,7 @@
 
 #include "SceneRenderer/Api/EntryRanges.h"
 #include "SceneRenderer/EngineAccess/Capture/NodeKinds.h"
+#include "SceneRenderer/EngineAccess/SkinMesh.h"
 #include "SceneRenderer/Shading/VertexInput.h"
 
 struct ID3D11Buffer;
@@ -138,18 +139,6 @@ namespace SceneRenderer::SceneCapture
 		static constexpr std::array<const char*, kFieldCount> kFieldNames{ "type", "renderer", "skin", "dismember", "property", "alpha", "layer", "extra",
 			"multi-index parameters", "segments" };
 
-		struct Partition
-		{
-			const void* rendererData = nullptr;  // a geometry slot's key
-			ID3D11Buffer* vertexBuffer = nullptr;
-			ID3D11Buffer* indexBuffer = nullptr;
-			std::array<winrt::com_ptr<ID3D11Buffer>, 2> buffersHeld;
-			std::uint64_t vertexDesc = 0;
-			std::uint16_t vertices = 0, triangles = 0;
-			std::uint8_t lodByte = 0;
-			bool operator==(const Partition&) const = default;
-		};
-
 		const void* key = nullptr;
 		std::uint8_t type = 0;
 		const void* rendererData = nullptr;
@@ -167,9 +156,9 @@ namespace SceneRenderer::SceneCapture
 		const void* skinPartition = nullptr;
 		const void* skinData = nullptr;
 		std::uint32_t boneCount = 0;
-		std::vector<Partition> partitions;
-		std::vector<std::uint8_t> shown;  // a dismember skin's partitions' visible
-		// A skinned decal: it draws its own renderer data as one partition, so its skin's partitions and shown flags are not its own (kType).
+		std::shared_ptr<const SkinMesh> mesh;  // skinPartition's, one for every geometry on it
+		std::vector<std::uint8_t> shown;       // a dismember skin's partitions' visible
+		// A skinned decal: it draws its own renderer data with its target's skin, so it has no mesh and no shown flags (kType).
 		bool ownBuffers = false;
 		const void* property = nullptr;
 		const void* alpha = nullptr;
@@ -333,7 +322,7 @@ namespace SceneRenderer::SceneCapture
 				return false;
 			const auto& g = *geometry;
 			constexpr std::uint32_t kColor = 1u << 5;  // BSGraphics::Vertex::VA_COLOR
-			return VertexLayoutAttributes(g.ownBuffers || g.partitions.empty() ? g.vertexDesc : g.partitions.front().vertexDesc) & kColor;
+			return VertexLayoutAttributes(g.mesh ? g.mesh->VertexDesc() : g.vertexDesc) & kColor;
 		}
 		// NiAlphaProperty::GetAlphaBlending, GetAlphaTesting.
 		bool AlphaBlending() const { return alpha && (alpha->flags & 1u); }
@@ -478,9 +467,6 @@ namespace SceneRenderer::SceneCapture
 	std::unique_ptr<Records> CaptureAttached(const RE::NiAVObject& a_root, bool a_loaded = false);
 	/** @brief An attach's write of its parent: a_child in its slot of a_parent's list, and the fields that follow from that list. */
 	Update CaptureChildEdit(const RE::NiNode& a_parent, const RE::NiAVObject& a_child, std::uint64_t a_sequence);
-
-	/** @brief Any thread, at the end of a skin partition, before its memory is freed: a new one at its address gets no copy made for it. */
-	void ForgetPartition(const void* a_partition);
 
 	/** @brief Capture counters since the last call. */
 	struct Counters

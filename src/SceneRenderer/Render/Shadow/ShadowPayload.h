@@ -90,7 +90,7 @@ namespace SceneRenderer::Draws
 		// Unique per build. A commit stages the arena only into a buffer that does not already hold this serial.
 		std::uint64_t arenaSerial = 0;
 		KeptView<ShadowMaterialRow> materialRows;
-		// The most draws each mode's inputs can produce. Skinned inputs draw once per partition.
+		// The most draws each mode's inputs can produce. A ranged input draws once per range.
 		std::array<std::uint32_t, kShadowModeCount> modeDraws{};
 		// The same per key slot. This sizes each view's buckets.
 		std::array<std::vector<std::uint32_t>, kShadowModeCount> keySlotDraws;

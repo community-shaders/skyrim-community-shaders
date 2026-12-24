@@ -60,6 +60,12 @@ namespace RenderGraph::Engine::Buffers
 	*/
 	bool WriteGeometry(ID3D11Buffer* a_buffer, std::uint64_t a_offset, const void* a_data, std::uint64_t a_size);
 
+	/**
+	* @brief A static vertex or index buffer of CS's own in the geometry pool, as the engine's are. Any thread: the bytes are staged now,
+	* and the next graph submission copies them before its own work. Null while the graph has no pool.
+	*/
+	winrt::com_ptr<ID3D11Buffer> CreateOwnGeometry(bool a_index, const void* a_data, std::uint32_t a_bytes);
+
 	/** @brief Like Resolve, without making a ref. Any thread. */
 	bool Owns(ID3D11Buffer* a_buffer);
 

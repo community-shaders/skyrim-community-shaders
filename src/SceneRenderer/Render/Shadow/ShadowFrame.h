@@ -154,7 +154,7 @@ namespace SceneRenderer::Draws
 		Versioned visibility;
 		// Inputs, geometries and material rows come from the installed payload.
 		std::shared_ptr<SceneBuffers> scene;
-		// One row per caster, partition and view family, laid out like the DrawSequence fields the vertex stage reads.
+		// One row per caster, drawn range and view family, laid out like the DrawSequence fields the vertex stage reads.
 		// Each frame's culling writes the rows of what it draws.
 		Versioned casterRows;
 		Versioned casterFirsts;

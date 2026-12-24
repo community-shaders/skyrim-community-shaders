@@ -123,12 +123,12 @@ namespace SceneRenderer::Api
 
 	std::uint32_t CoordinatorComponentContext::RangeSpan(std::uint32_t a_slot) const
 	{
-		return RangeSpanOf(a_slot < tables.skinPartitions.size() ? tables.skinPartitions[a_slot] : 0u);
+		return RangeSpanOf(a_slot < tables.drawnRanges.size() ? tables.drawnRanges[a_slot] : 0u);
 	}
 
-	std::uint32_t CoordinatorComponentContext::RangeSpanOf(std::uint32_t a_partitions)
+	std::uint32_t CoordinatorComponentContext::RangeSpanOf(std::uint32_t a_ranges)
 	{
-		return DecalSpanOf(a_partitions);
+		return RangeSlots(a_ranges);
 	}
 
 	std::span<std::uint32_t> CoordinatorComponentContext::SizedRangeOrdinals() const
@@ -384,10 +384,10 @@ namespace SceneRenderer::Scene
 				registered[c].accumulate.patched({ tables, ComponentState(c), *this, c }, a_slot, patch);
 	}
 
-	void Coordinator::ComponentsRewritten(std::uint32_t a_slot, bool a_written, std::uint32_t a_partitionsBefore, std::uint32_t a_partitionsNow)
+	void Coordinator::ComponentsRewritten(std::uint32_t a_slot, bool a_written, std::uint32_t a_rangesBefore, std::uint32_t a_rangesNow)
 	{
 		const auto registered = Extensions::RegisteredCoordinatorComponents();
-		const Api::SlotRewrite rewrite{ a_written, a_partitionsBefore, a_partitionsNow };
+		const Api::SlotRewrite rewrite{ a_written, a_rangesBefore, a_rangesNow };
 		for (std::uint32_t c = 0; c < registered.size(); ++c)
 			if (registered[c].walk.rewritten)
 				registered[c].walk.rewritten({ tables, ComponentState(c), *this, c }, a_slot, rewrite);

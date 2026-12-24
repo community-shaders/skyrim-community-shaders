@@ -8,7 +8,6 @@
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 #include "SceneRenderer/EngineAccess/Lifetime.h"
 #include "SceneRenderer/EngineAccess/SkinPalettes.h"
-#include "SceneRenderer/EngineAccess/SkinPartitions.h"
 #include "SceneRenderer/Extensions/MaterialPorts.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Gpu/GpuResources.h"
@@ -204,13 +203,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			bool material = false, fade = false, alpha = false;
 			std::uint16_t alphaFlags = 0;
 			std::uint8_t alphaThreshold = 0;
-			std::uint32_t partitions = 0;
 			bool skinned = false;
-			// The buffers AddGeometry draws (MembraneFacts::shapes), and the partition that owns them, held so RaceMenu's swap cannot free
-			// them before the render half draws.
-			RE::NiPointer<RE::NiSkinPartition> partition;
-			std::vector<const Family::TriShape*> shapes;
-			std::vector<std::uint32_t> triangles;
+			ShapeFacts shape;  // the buffers the render half draws, held so RaceMenu's swap of a skin cannot free them first
 		};
 
 		/** @brief A game update's membranes (TicketPart::Membranes). */
@@ -236,10 +230,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			f.alpha = a_copy.alpha;
 			f.alphaFlags = a_copy.alphaFlags;
 			f.alphaThreshold = a_copy.alphaThreshold;
-			f.partitions = a_copy.partitions;
-			f.shapes = a_copy.shapes.data();
-			f.triangles = a_copy.triangles.data();
-			f.shapeCount = static_cast<std::uint32_t>(a_copy.shapes.size());
+			f.shape = &a_copy.shape;
 			return f;
 		}
 
@@ -269,21 +260,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			a_out.alpha = live.alpha;
 			a_out.alphaFlags = live.alphaFlags;
 			a_out.alphaThreshold = live.alphaThreshold;
-			a_out.partitions = DrawnPartitions(a_geometry);
-			// The buffers the render half draws: each partition's for a shape that draws partitions, else its own renderer data.
-			if (a_out.partitions) {
-				auto* partition = runtime.skinInstance->skinPartition.get();
-				a_out.partition.reset(partition);
-				a_out.shapes.resize(partition->numPartitions, nullptr);
-				a_out.triangles.resize(partition->numPartitions, 0);
-				for (std::uint32_t i = 0; i < partition->numPartitions; ++i) {
-					a_out.shapes[i] = reinterpret_cast<const Family::TriShape*>(partition->partitions[i].buffData);
-					a_out.triangles[i] = partition->partitions[i].triangles;
-				}
-			} else if (a_geometry.AsTriShape()) {
-				a_out.shapes.push_back(reinterpret_cast<const Family::TriShape*>(runtime.rendererData));
-				a_out.triangles.push_back(static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount);
-			}
+			a_out.shape = ShapeFactsOf(a_geometry);
 			a_out.skinned = runtime.skinInstance != nullptr;
 			return true;
 		}

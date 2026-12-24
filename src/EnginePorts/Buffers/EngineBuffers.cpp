@@ -189,6 +189,7 @@ namespace RenderGraph::Engine::Buffers
 				{ "Skin IB", "Skin VB" },
 				{ "Shared IB", "Shared VB" },
 				{ "Plugin IB", "Plugin VB" },
+				{ "Merged skin IB", "Morphed skin VB" },
 			};
 			return kNames[static_cast<std::size_t>(a_creator)][a_vertex ? 1 : 0];
 		}
@@ -290,6 +291,12 @@ namespace RenderGraph::Engine::Buffers
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+	}
+
+	winrt::com_ptr<ID3D11Buffer> CreateOwnGeometry(bool a_index, const void* a_data, std::uint32_t a_bytes)
+	{
+		const D3D11_BUFFER_DESC desc{ .ByteWidth = a_bytes, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = static_cast<UINT>(a_index ? D3D11_BIND_INDEX_BUFFER : D3D11_BIND_VERTEX_BUFFER) };
+		return MakeStatic(detail::Creator::SkinMesh, desc, a_data);
 	}
 
 	void InstallGameHooks()

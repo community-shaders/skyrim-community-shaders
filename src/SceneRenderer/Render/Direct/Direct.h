@@ -113,7 +113,7 @@ namespace SceneRenderer::Direct
 		kLaneDecal = 1u << 5,
 		kLaneVolumetricOnly = 1u << 6,  // a shadow caster drawn only by the volumetric copy (kObjectVolumetricOnly)
 		kLaneLandscapeLights = 1u << 7,
-		kLaneCrossfadeCopy = 1u << 8,  // a lane that draws the cross-fade copy's partitions
+		kLaneCrossfadeCopy = 1u << 8,  // a lane that draws the cross-fade copy
 		// Terrain Blending's held groups. Drawn in depth with the rest, but in colour by their own range after the decals.
 		kLaneTerrainGroup1 = 1u << 9,
 		kLaneTerrainGroup2 = 1u << 10,
@@ -129,6 +129,12 @@ namespace SceneRenderer::Direct
 	};
 
 	/**
+	 * @brief A LOD skin's sequences: the indices of LOD levels 1, 2 and 3, then what a level adds for the cross-fade copy at levels 1
+	 * and 2. The copy at level 0 is all of level 1.
+	 */
+	inline constexpr std::uint16_t kLodSequences = 5;
+
+	/**
 	 * @brief One fixed-size SoA batch of a view type's list. Immutable after the snapshot builder makes it, except the live spheres.
 	 * Lanes are sorted by pipeline bucket, then object, so the recorder binds only on change. Lanes past count are never read.
 	 */
@@ -139,15 +145,13 @@ namespace SceneRenderer::Direct
 		// Per lane:
 		std::uint32_t* object = nullptr;  // bits 0-25 of the object word
 		std::uint32_t* sequence = nullptr;
-		std::uint16_t* sequenceCount = nullptr;   // its partitions' sequences, consecutive from sequence
+		std::uint16_t* sequenceCount = nullptr;   // its drawn ranges' sequences, consecutive from sequence
 		std::uint32_t* pipelineBucket = nullptr;  // the view's pipeline bucket (BucketsOf)
 		std::uint32_t* flags = nullptr;           // LaneFlags
 		std::uint32_t* fadeRoot = nullptr;        // 0 without one, else root + 1
 		float* fadeDistance = nullptr;
-		// Partition masks, byte L for LOD level L. A LOD lane has one sequence per set bit across its four bytes, in bit order,
-		// and the cull picks the level's. Without LOD every sequence is drawn.
-		std::uint32_t* partitions = nullptr;
-		std::uint32_t* lodPartitions = nullptr;
+		// DrawInput::ranges. The cull picks a LOD skin's sequences (kLodSequences). Any other lane draws all of its own.
+		std::uint32_t* ranges = nullptr;
 		// Snapshot spheres, read by static lanes.
 		float *cx = nullptr, *cy = nullptr, *cz = nullptr, *r = nullptr;
 		// Live spheres per frame parity. Movers are written by FrameValues' producer before it signals done.
@@ -209,7 +213,7 @@ namespace SceneRenderer::Direct
 		bool forwardOnly = false;  // only the forward family's lanes and the focus marks' candidates (actors' main lanes) are filled
 		std::array<std::vector<ViewBatch>, kViewTypes> lists;
 		std::array<ViewBuckets, kViewTypes> buckets;
-		// One resolved 136 B DrawSequence per drawn (object, partition, view class), append-only. The per-frame object word bits
+		// One resolved 136 B DrawSequence per drawn (object, range, view class), append-only. The per-frame object word bits
 		// are not in them, the recorder pushes that word per draw.
 		std::uint64_t sequencesAddress = 0;
 		RenderGraph::BufferRef sequencesRef;

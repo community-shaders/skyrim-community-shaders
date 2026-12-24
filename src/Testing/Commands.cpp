@@ -1608,6 +1608,17 @@ namespace Testing
 				});
 				return true;
 			});
+			// "decapitate": <n>, Actor::Decapitate on the n-th nearest dead actor in the player's cell.
+			RegisterCommand("decapitate", [](const std::string& a_arg, std::string&) {
+				const auto index = static_cast<std::size_t>(std::strtoul(a_arg.c_str(), nullptr, 10));
+				AddTask([index] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* actor = NearestActor(index, [&](RE::Actor& a_actor) { return player && a_actor.GetParentCell() == player->GetParentCell() && a_actor.IsDead(); }).first;
+					if (actor)
+						logger::info("[TEST] decapitate: {} ({:08X}): {}", actor->GetDisplayFullName(), actor->GetFormID(), actor->Decapitate());
+				});
+				return true;
+			});
 			// "shot-ui": a capture as the menu's button takes it, of the next frame's clean scene, into the user's screenshot folder.
 			RegisterCommand("shot-ui", [](const std::string&, std::string&) {
 				globals::features::screenshotFeature.captureRequested = true;

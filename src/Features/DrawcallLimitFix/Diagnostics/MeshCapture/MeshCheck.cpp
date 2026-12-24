@@ -389,7 +389,7 @@ namespace DCLF::Diagnostics::MeshCapture
 			std::uint32_t mesh = ObjectPicture::kNone, own = ObjectPicture::kNone;
 			if (object < tables.objects.size()) {
 				own = tables.objects[object].geometryIndex;
-				Draws::ForEachDrawnGeometry(tables, own, Draws::PartitionsOf(tables, object), [&](std::uint32_t a_slot) {
+				Draws::ForEachDrawnGeometry(tables, own, Draws::DrawnRangesOf(tables, object), [&](std::uint32_t a_slot) {
 					if (mesh == ObjectPicture::kNone && DrawsRange(tables, pool, a_slot, sequence))
 						mesh = a_slot;
 				});
@@ -432,7 +432,7 @@ namespace DCLF::Diagnostics::MeshCapture
 		DrawnMeshes drawn;
 		for (std::uint32_t object = 0; object < tables.objects.size() && object < tables.setPhases.size() && object < tables.objectGeometry.size(); ++object)
 			if (tables.setPhases[object] && tables.objectGeometry[object])
-				Draws::ForEachDrawnGeometry(tables, tables.objects[object].geometryIndex, Draws::PartitionsOf(tables, object),
+				Draws::ForEachDrawnGeometry(tables, tables.objects[object].geometryIndex, Draws::DrawnRangesOf(tables, object),
 					[&](std::uint32_t a_slot) { drawn.Add(a_slot, object, 0); });
 		DescribeAll(a_scene, drawn);
 		return drawn;

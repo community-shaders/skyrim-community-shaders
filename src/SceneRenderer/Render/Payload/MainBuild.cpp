@@ -978,17 +978,17 @@ namespace SceneRenderer::Draws
 		}
 		const auto& blocks = pipelineBlocks[object.pipelineIndex];
 		const auto pair = r.pairs.find(PairKeyOf(object));
-		// One slot per partition. An undrawable decal is still an input, drawn with zero counts.
+		// One slot per drawn range. An undrawable decal is still an input, drawn with zero counts.
 		const bool decal = ObjectDecalGroup(object.flags) != 0;
 		const std::uint32_t ordinal = decal ? tables.rangeOrdinal[o] : 0u;
-		const std::uint32_t partitions = PartitionsOf(tables, o);
+		const std::uint32_t ranges = DrawnRangesOf(tables, o);
 		const bool drawable = InSet(o) && blocks.setIndex != Lookups::kNone && pair != r.pairs.end() && pair->second.ok;
 		a_input = { drawable ? blocks.setIndex : 0u, drawable ? pair->second.slot : 0u, object.geometryIndex, object.flags | (drawable ? kInputDrawable : 0u),
-			{ MainMaskOf(tables, o) }, o, ordinal, partitions, StreamGeometry(tables, o, in.addresses.streamBuffer) };
+			{ MainMaskOf(tables, o) }, o, ordinal, ranges, StreamGeometry(tables, o, in.addresses.streamBuffer) };
 		SetFadeRow(a_input, objectRoots, tables, o);
 		if (!drawable)
 			return 0;
-		return decal ? kRegionDecal : static_cast<std::uint8_t>(PartitionDraws(partitions));
+		return decal ? kRegionDecal : static_cast<std::uint8_t>(RangeDraws(ranges));
 	}
 
 	void MainBuild::RegionAcquire(std::uint64_t a_key, std::uint32_t o)
@@ -1136,9 +1136,9 @@ namespace SceneRenderer::Draws
 	DrawInput MainBuild::DecalBlank(std::uint32_t o) const
 	{
 		const auto& object = tables.objects[o];
-		// Not drawable. The partitions word names the decal's slots, each a zero-count draw.
+		// Not drawable. The ranges word names the decal's slots, each a zero-count draw.
 		return { 0, 0, object.geometryIndex < tables.geometries.size() ? object.geometryIndex : 0u, object.flags, { MainMaskOf(tables, o) }, o, tables.rangeOrdinal[o],
-			o < tables.skinPartitions.size() ? tables.skinPartitions[o] : 0u };
+			o < tables.drawnRanges.size() ? tables.drawnRanges[o] : 0u };
 	}
 
 	void MainBuild::RegionWrite(std::uint32_t i, const DrawInput& a_entry)
@@ -1765,7 +1765,7 @@ namespace SceneRenderer::Draws
 		if (decalGroup) {
 			decalSlot.inputs = &drawInputs;
 			decalSlot.blank = { 0, 0, object.geometryIndex, object.flags, { MainMaskOf(tables, o) }, static_cast<std::uint32_t>(o), tables.rangeOrdinal[o],
-				o < tables.skinPartitions.size() ? tables.skinPartitions[o] : 0u };
+				o < tables.drawnRanges.size() ? tables.drawnRanges[o] : 0u };
 		}
 		const auto& blocks = pipelineBlocks[object.pipelineIndex];
 		if (blocks.setIndex == Lookups::kNone) {
@@ -1787,8 +1787,8 @@ namespace SceneRenderer::Draws
 			Skipped(Skip::NotInSet);
 			return;
 		}
-		// A multi-partition skin writes a sequence per drawn partition. A skinned decal such as blood writes one per slot of its span.
-		const std::uint32_t partitions = PartitionsOf(tables, o);
+		// A ranged shape writes a sequence per drawn range, a decal one per slot.
+		const std::uint32_t ranges = DrawnRangesOf(tables, o);
 		// Without its stream row, the geometry's other attributes would draw as positions.
 		const std::uint32_t streamIndex = StreamGeometry(tables, o, in.addresses.streamBuffer);
 		if (streamIndex == ~0u && (IsStreamObject(tables, o) || PositionInSecondStream(tables.pipelines[object.pipelineIndex].vertexLayout))) {
@@ -1813,7 +1813,7 @@ namespace SceneRenderer::Draws
 			const std::uint32_t ordinal = tables.rangeOrdinal[o];
 			decalSlot.inputs = nullptr;  // drawn: the blank is not needed
 			drawInputs.push_back({ blocks.setIndex, recordIndex, object.geometryIndex, object.flags | kInputDrawable, { MainMaskOf(tables, o) },
-				static_cast<std::uint32_t>(o), ordinal, partitions, streamIndex });
+				static_cast<std::uint32_t>(o), ordinal, ranges, streamIndex });
 			decalTemplates[decalGroup - 1][ordinal] = sequence;
 			++body.decalsDrawn;
 			if (o < body.objectState.size())
@@ -1822,15 +1822,15 @@ namespace SceneRenderer::Draws
 			if (o < body.objectState.size())
 				body.objectState[o] = kObjectStateDrawable;
 			drawInputs.push_back({ blocks.setIndex, recordIndex, object.geometryIndex, object.flags | kInputDrawable, { MainMaskOf(tables, o) },
-				static_cast<std::uint32_t>(o), 0, partitions, streamIndex });
+				static_cast<std::uint32_t>(o), 0, ranges, streamIndex });
 			SetFadeRow(drawInputs.back(), objectRoots, tables, o);
-			if (!partitions) {
+			if (!ranges) {
 				sequences.push_back(sequence);
 			} else {
-				ForEachDrawnGeometry(tables, object.geometryIndex, partitions, [&](std::uint32_t a_slot) {
-					auto partitionSequence = sequence;
-					SetSequenceGeometry(partitionSequence, tables.geometries[a_slot], streamIndex != ~0u);
-					sequences.push_back(partitionSequence);
+				ForEachDrawnGeometry(tables, object.geometryIndex, ranges, [&](std::uint32_t a_slot) {
+					auto rangeSequence = sequence;
+					SetSequenceGeometry(rangeSequence, tables.geometries[a_slot], streamIndex != ~0u);
+					sequences.push_back(rangeSequence);
 				});
 			}
 		}

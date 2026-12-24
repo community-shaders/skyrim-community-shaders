@@ -7,8 +7,8 @@
 
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 #include "SceneRenderer/EngineAccess/Lifetime.h"
+#include "SceneRenderer/EngineAccess/SkinMesh.h"
 #include "SceneRenderer/EngineAccess/SkinPalettes.h"
-#include "SceneRenderer/EngineAccess/SkinPartitions.h"
 #include "SceneRenderer/Extensions/MaterialPorts.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Gpu/GpuResources.h"
@@ -563,24 +563,27 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 
 		/**
-		 * @brief A skinned geometry's palettes as VS b9 (previous) and b10 (current) hold them, after the engine's per-frame palette update.
-		 * False without skin or with more bones than the palettes hold.
+		 * @brief A skinned geometry's palettes after the engine's per-frame palette update, row by row: the previous frame's, then this
+		 * one's (OrgBoneRow). Empty without skin or with more bones than a vertex can name.
 		 */
-		bool BoneRows(const RE::BSGeometry& a_geometry, std::span<std::byte, kBonesBytes> a_out)
+		std::vector<float> BoneRows(const RE::BSGeometry& a_geometry)
 		{
+			std::vector<float> out;
 			auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 			if (!skin)
-				return false;
+				return out;
 			// The update also makes the matrices: a skin no engine draw reads has none before it.
 			SkinPalettes::Update(skin, a_geometry.world);
 			const std::uint32_t rows = skin->numMatrices * SkinPalettes::kRowsPerBone;
 			const float *current = nullptr, *previous = nullptr;
-			if (!rows || rows > kPaletteRows || !SkinPalettes::Of(a_geometry, rows, current, previous))
-				return false;
-			std::fill(a_out.begin(), a_out.end(), std::byte{ 0 });
-			std::memcpy(a_out.data(), previous, rows * 16);
-			std::memcpy(a_out.data() + kBonesBytes / 2, current, rows * 16);
-			return true;
+			if (!SkinPalettes::Fits(rows) || !SkinPalettes::Of(a_geometry, rows, current, previous))
+				return out;
+			out.reserve(std::size_t(rows) * 8);
+			for (std::uint32_t row = 0; row < rows; ++row) {
+				out.insert(out.end(), previous + row * 4, previous + row * 4 + 4);
+				out.insert(out.end(), current + row * 4, current + row * 4 + 4);
+			}
+			return out;
 		}
 
 		/** @brief An Effect constant variable's floats in a block. */
@@ -1403,24 +1406,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 	}
 
-	std::uint32_t DrawnPartitions(const RE::BSGeometry& a_geometry)
-	{
-		if (a_geometry.GetGeometryRuntimeData().rendererData)
-			return 0;
-		const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
-		return skin && skin->skinPartition ? SkinPartitions::Mask(*skin, 3) : 0u;
-	}
-
-	std::uint32_t DrawnPartitions(const RE::BSGeometry& a_geometry, const MembraneFacts* a_facts)
-	{
-		return a_facts && a_facts->partitions != ~0u ? a_facts->partitions : DrawnPartitions(a_geometry);
-	}
-
 	namespace
 	{
 		/**
 		 * @brief Copies a dynamic shape's positions (a face's or hair's, which expressions move) into a_run's latch. ~0u while it has none.
-		 * Every partition of its skin reads the one copy, as each indexes the whole shape.
 		 */
 		std::uint32_t AppendPositions(const RE::BSGeometry& a_geometry, Run& a_run)
 		{
@@ -1437,25 +1426,43 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 	{
 		ShapeFacts out;
 		out.triShape = a_geometry.GetType().get() == RE::BSGeometry::Type::kTriShape;
-		const auto* shape = out.triShape ? reinterpret_cast<const Family::TriShape*>(a_geometry.GetGeometryRuntimeData().rendererData) : nullptr;
-		if (!shape)
+		auto* const triShape = const_cast<RE::BSGeometry&>(a_geometry).AsTriShape();
+		if (!triShape)
 			return out;
-		out.vertexBuffer.copy_from(shape->vertexBuffer);
-		out.indexBuffer.copy_from(shape->indexBuffer);
-		out.vertexDesc = shape->vertexDesc;
-		out.triangles = static_cast<std::uint32_t>(static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount);
+		const auto& runtime = a_geometry.GetGeometryRuntimeData();
+		if (const auto* shape = reinterpret_cast<const Family::TriShape*>(runtime.rendererData)) {
+			out.vertexBuffer.copy_from(shape->vertexBuffer);
+			out.indexBuffer.copy_from(shape->indexBuffer);
+			out.vertexDesc = shape->vertexDesc;
+			out.triangles = triShape->GetTrishapeRuntimeData().triangleCount;
+			return out;
+		}
+		const auto* skin = runtime.skinInstance.get();
+		if (!skin || !skin->skinPartition)
+			return out;
+		out.skinMesh = true;
+		const auto mesh = SkinMesh::Capture(a_geometry, *skin->skinPartition);
+		const auto shown = SkinMesh::ShownOf(*skin);
+		const auto* list = mesh->EndsOf(shown).back() ? mesh->ListOf(shown) : nullptr;
+		if (!list)
+			return out;
+		out.vertexBuffer.copy_from(mesh->VertexBuffer());
+		out.indexBuffer = list->indexBuffer;
+		out.vertexDesc = mesh->VertexDesc();
+		out.triangles = list->ends.back() / 3;
 		return out;
 	}
 
 	namespace
 	{
 		/** @brief Leases a_shape's buffers and gives a draw their refs, layout and range. */
-		const char* LatchShape(const Family::TriShape* a_shape, std::uint32_t a_triangles, std::uint64_t a_vertexDesc, bool a_dynamic, Run& a_run, Draw& a_draw,
+		const char* LatchShape(const ShapeFacts& a_shape, std::uint64_t a_vertexDesc, bool a_dynamic, Run& a_run, Draw& a_draw,
 			RenderGraph::BufferRef& a_vertexRef, RenderGraph::BufferRef& a_indexRef, std::uint32_t* a_layout, std::uint32_t& a_stride, std::uint32_t& a_firstIndex,
 			std::string& a_detail)
 		{
 			Family::Geometry geometry;
-			const auto result = Family::LatchGeometry(a_shape, 0, a_triangles, a_vertexDesc, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, a_run.owners, &a_detail);
+			const Family::TriShape shape{ a_shape.vertexBuffer.get(), a_shape.indexBuffer.get(), a_shape.vertexDesc };
+			const auto result = Family::LatchGeometry(&shape, 0, a_shape.triangles, a_vertexDesc, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, a_run.owners, &a_detail);
 			if (result == Family::GeometryResult::Missing)
 				return kNoBuffers;
 			if (result != Family::GeometryResult::Ok)
@@ -1475,7 +1482,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 	const char* AddGeometry(const RE::BSGeometry& a_geometry, std::uint64_t a_vertexDesc, Run& a_run, Draw& a_draw, RenderGraph::BufferRef& a_vertexRef,
 		RenderGraph::BufferRef& a_indexRef, std::uint32_t* a_layout, std::uint32_t& a_stride, std::uint32_t& a_firstIndex, std::string& a_detail,
-		std::uint32_t a_partition, const MembraneFacts* a_facts)
+		const MembraneFacts* a_facts)
 	{
 		const auto type = a_geometry.GetType().get();
 		// Only the Lighting and Effect builds read latched positions.
@@ -1487,28 +1494,19 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if (a_draw.positionsAt == ~0u)
 				return kNoPositions;
 		}
-		const auto* shape = reinterpret_cast<const Family::TriShape*>(a_geometry.GetGeometryRuntimeData().rendererData);
-		auto triangles = static_cast<std::uint32_t>(static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount);
 		if (a_facts) {
-			const auto mask = a_facts->partitions;
-			if (mask && !(a_facts->object && a_facts->object->paletteRows))
+			if (a_facts->shape->skinMesh && !(a_facts->object && a_facts->object->paletteRows))
 				return kNotDrawn;
-			const auto index = !mask ? 0u : a_partition == ~0u ? static_cast<std::uint32_t>(std::countr_zero(mask)) : a_partition;
-			if (index >= a_facts->shapeCount)
-				return kNoBuffers;
-			shape = a_facts->shapes[index];
-			triangles = a_facts->triangles[index];
-		} else if (const auto mask = DrawnPartitions(a_geometry, a_facts)) {
+			return LatchShape(*a_facts->shape, a_vertexDesc, dynamic, a_run, a_draw, a_vertexRef, a_indexRef, a_layout, a_stride, a_firstIndex, a_detail);
+		}
+		const auto shape = ShapeFactsOf(a_geometry);
+		if (shape.skinMesh) {
 			auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 			SkinPalettes::Update(skin, a_geometry.world);
 			if (!skin->numMatrices || !skin->boneMatrices)
 				return kNoBuffers;
-			const auto index = a_partition == ~0u ? static_cast<std::uint32_t>(std::countr_zero(mask)) : a_partition;
-			const auto& partition = skin->skinPartition->partitions[index];
-			shape = reinterpret_cast<const Family::TriShape*>(partition.buffData);
-			triangles = partition.triangles;
 		}
-		return LatchShape(shape, triangles, a_vertexDesc, dynamic, a_run, a_draw, a_vertexRef, a_indexRef, a_layout, a_stride, a_firstIndex, a_detail);
+		return LatchShape(shape, a_vertexDesc, dynamic, a_run, a_draw, a_vertexRef, a_indexRef, a_layout, a_stride, a_firstIndex, a_detail);
 	}
 
 	namespace
@@ -1520,34 +1518,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if constexpr (requires { a_constants.positionsOffset; })
 				if (a_draw.positionsAt != ~0u)
 					a_constants.positionsOffset = a_draw.positionsAt - static_cast<std::uint32_t>(a_run.NextOffset());
-		}
-
-		/**
-		 * @brief Pushes a_draw, whose latch holds a_constants, then one draw for each further partition a skinned shape without renderer
-		 * data draws (DrawnPartitions): a copy with that partition's buffers in its own constants, the same program, palettes and frame rows.
-		 * Every partition's buffers are taken before any draw is pushed, so a shape is drawn whole or left out.
-		 */
-		template <class Constants>
-		const char* PushDraw(const RE::BSGeometry& a_geometry, std::uint64_t a_vertexDesc, Run& a_run, Draw&& a_draw, const Constants& a_constants, std::string& a_detail,
-			const MembraneFacts* a_facts = nullptr)
-		{
-			auto further = DrawnPartitions(a_geometry, a_facts);
-			further &= further - 1;  // the first drawn partition is a_draw's
-			std::vector<Draw> draws;
-			while (further) {
-				const auto index = static_cast<std::uint32_t>(std::countr_zero(further));
-				further &= further - 1;
-				Draw draw = a_draw;
-				Constants c = a_constants;
-				if (const char* why = AddGeometry(a_geometry, a_vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail, index, a_facts))
-					return why;
-				PlacePositions(draw, a_run, c);
-				draw.latchOffset = a_run.Append(std::as_bytes(std::span<const Constants, 1>(&c, 1)));
-				draws.push_back(std::move(draw));
-			}
-			a_run.draws.push_back(std::move(a_draw));
-			a_run.draws.insert(a_run.draws.end(), std::make_move_iterator(draws.begin()), std::make_move_iterator(draws.end()));
-			return nullptr;
 		}
 
 		/** @brief What a draw takes its buffers from: a geometry read now, or a copied shape. */
@@ -1567,18 +1537,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			const auto& copied = *a_shape.copied;
 			if (!copied.triShape)
 				return "not a BSTriShape";
-			const Family::TriShape shape{ copied.vertexBuffer.get(), copied.indexBuffer.get(), copied.vertexDesc };
-			return LatchShape(&shape, copied.triangles, a_vertexDesc, false, a_run, a_draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail);
-		}
-
-		/** @brief Pushes a_draw, with the further partitions of a geometry read now (PushDraw). A copied shape has none. */
-		template <class Constants>
-		const char* PushShape(const DrawnShape& a_shape, std::uint64_t a_vertexDesc, Run& a_run, Draw&& a_draw, const Constants& a_constants, std::string& a_detail)
-		{
-			if (a_shape.live)
-				return PushDraw(*a_shape.live, a_vertexDesc, a_run, std::move(a_draw), a_constants, a_detail);
-			a_run.draws.push_back(std::move(a_draw));
-			return nullptr;
+			return LatchShape(copied, a_vertexDesc, false, a_run, a_draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail);
 		}
 
 		/** @brief A texture slot of a material record and its sampler. A slot the record leaves unwritten reads the null view. */
@@ -1634,15 +1593,15 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		/** @brief A skinned draw's palettes, appended to the run's latch. */
 		const char* AddBones(const RE::BSGeometry& a_geometry, Run& a_run, Draw& a_draw, std::string& a_detail)
 		{
-			std::array<std::byte, kBonesBytes> bones;
-			if (!BoneRows(a_geometry, bones)) {
+			const auto bones = BoneRows(a_geometry);
+			if (bones.empty()) {
 				const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
-				a_detail = skin ? std::format("{} matrices ({} rows fit), palettes {} and {}", skin->numMatrices, kPaletteRows, skin->boneMatrices != nullptr,
+				a_detail = skin ? std::format("{} matrices ({} rows fit), palettes {} and {}", skin->numMatrices, SkinPalettes::kMaxRows, skin->boneMatrices != nullptr,
 									  skin->prevBoneMatrices != nullptr) :
 				                  std::string("no skin instance");
 				return "a skinned draw whose palettes could not be computed";
 			}
-			a_draw.bonesOffset = a_run.Append(bones);
+			a_draw.bonesOffset = a_run.Append(std::as_bytes(std::span(bones)));
 			return nullptr;
 		}
 
@@ -1742,7 +1701,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			PlacePositions(draw, a_run, c);
 			draw.latchOffset = a_run.Append(std::as_bytes(std::span<const LightingSceneConstants, 1>(&c, 1)));
 			draw.viewport = MenuViewport(a_targets[0], state);
-			return PushShape(a_shape, vs->vertexDesc, a_run, std::move(draw), c, a_detail);
+			a_run.draws.push_back(std::move(draw));
+			return nullptr;
 		}
 
 		/** @brief A menu model's Lighting draw, read from its geometry now. */
@@ -1849,8 +1809,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				// No particles: the engine draws nothing.
 				if (!draw.indexCount)
 					return nullptr;
-			} else if (const char* why = AddGeometry(a_geometry, vs->vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail, ~0u,
-						   a_facts))
+			} else if (const char* why = AddGeometry(a_geometry, vs->vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail, a_facts))
 				return why;
 			auto null = GpuTextures::Get().NullOf(Kind::Texture2D);
 			if (null.index == GpuTextures::kInvalid)
@@ -1897,7 +1856,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				draw.viewport.depthRange[1] -= Family::DepthBiasViewportOffset(a_state.depthBias);
 			} else
 				draw.viewport = MenuViewport(a_targets[0], a_state);
-			return PushDraw(a_geometry, vs->vertexDesc, a_run, std::move(draw), c, a_detail, a_facts);
+			a_run.draws.push_back(std::move(draw));
+			return nullptr;
 		}
 	}
 
@@ -2060,7 +2020,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			draw.latchOffset = a_run.Append(std::as_bytes(std::span<const UtilitySceneConstants, 1>(&c, 1)));
 			draw.viewport = a_view.viewport;
 			draw.viewport.depthRange[1] -= Family::DepthBiasViewportOffset(r.state.depthBias);
-			return PushShape(a_shape, vs->vertexDesc, a_run, std::move(draw), c, a_detail);
+			a_run.draws.push_back(std::move(draw));
+			return nullptr;
 		}
 	}
 

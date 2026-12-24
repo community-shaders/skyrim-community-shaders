@@ -66,8 +66,6 @@ namespace DCLF::Features::RayScene
 			return Refusal::NotDrawn;
 		if (object.geometryIndex >= a_tables.geometries.size() || (!shadowOnly && object.pipelineIndex >= a_tables.pipelines.size()))
 			return Refusal::NoDraw;
-		if (a_tables.skinPartitions[a_slot] == kNoPartitions)
-			return Refusal::NoDraw;
 		bool draws = false;
 		ForEachRange(a_tables, a_slot, [&](std::uint32_t a_geometry) { draws = draws || a_tables.geometries[a_geometry].indexCount >= 3; });
 		if (!draws)
@@ -90,16 +88,14 @@ namespace DCLF::Features::RayScene
 			if (!held)
 				return Refusal::VertexStream;
 		}
-		// The ranges of a rigid shape name the same two buffers. A structure reads both, so all of them must be pooled, and the same. A skin's
-		// partitions may have buffers of their own.
-		const bool deformed = IsDeformed(a_tables, a_slot);
+		// The ranges of a shape name the same two buffers. A structure reads both, so all of them must be pooled, and the same.
 		const auto& first = a_tables.geometryImports[object.geometryIndex];
 		bool pooled = true;
 		ForEachRange(a_tables, a_slot, [&](std::uint32_t a_geometry) {
 			const auto& import = a_tables.geometryImports[a_geometry];
 			pooled = pooled && import.vertexOwner && import.indexOwner && GpuResources::RangeOf(import.vertexOwner) && GpuResources::RangeOf(import.indexOwner) &&
-			         (deformed || (GpuResources::ContentsOf(import.vertexOwner) == GpuResources::ContentsOf(first.vertexOwner) &&
-									  GpuResources::ContentsOf(import.indexOwner) == GpuResources::ContentsOf(first.indexOwner)));
+			         GpuResources::ContentsOf(import.vertexOwner) == GpuResources::ContentsOf(first.vertexOwner) &&
+			         GpuResources::ContentsOf(import.indexOwner) == GpuResources::ContentsOf(first.indexOwner);
 		});
 		if (!pooled)
 			return Refusal::NotPooled;

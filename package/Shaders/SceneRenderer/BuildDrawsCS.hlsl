@@ -44,7 +44,7 @@ cbuffer BuildDrawsConstants : register(b0)
 	uint DecalStride;
 	uint PipelineRowStride;
 	// FadeStateCS's root model, 0 where unbound. Phase 1 drops an input while its root's OnVisible stops, a shadow view drops a caster
-	// while its root fades, and every dispatch picks LOD partitions by the root's level.
+	// while its root fades, and every dispatch picks a LOD skin's level by the root's.
 	uint FadeRootsIndex;
 	// Shadow views and colour. Each object's strict-light gate, which the latch's StrictGatesIndex verdicts refer to. 0 elsewhere.
 	uint ObjectGatesIndex;
@@ -195,16 +195,16 @@ bool RootFading(uint a_root)
 	return RootState(a_root, row).CurrentFade < 1.0;
 }
 
-// A LOD skin's partitions at its root's level (+0x152 & 0xF), as GetRenderPasses gives every view's pass.
-// While the root crosses levels, a_copy gets the hint-10 copy, row L+1 less row L, drawn with the cross-fade factor as alpha.
-// Main views only.
-uint LodPartitions(uint a_partitions, uint a_lod, uint a_root, bool a_main, out uint a_copy)
+// The level a LOD skin is drawn at, its root's (+0x152 & 0xF), as GetRenderPasses gives every view's pass. 3 without a root's state.
+// a_copy is set while the root crosses levels: the hint-10 copy, what level L+1 draws and L does not, is drawn too, with the cross-fade
+// factor as alpha. Main views only.
+uint LodLevel(uint a_root, bool a_main, out bool a_copy)
 {
-	a_copy = 0;
+	a_copy = false;
 	// One compare for every null guard, because AMD's compiler for RDNA2 can fold a value to 0 past an early exit on an || of == 0 tests.
 	// ~a_root is zero only for the no-root sentinel.
-	if (min(min(a_lod, ~a_root), min(FadeRootsIndex, FadeStatesIndex)) == 0u)
-		return a_partitions;
+	if (min(~a_root, min(FadeRootsIndex, FadeStatesIndex)) == 0u)
+		return 3;
 	StructuredBuffer<FadeRootStatic> fadeRoots = ResourceDescriptorHeap[FadeRootsIndex];
 	const FadeRootStatic row = fadeRoots[a_root];
 	StructuredBuffer<FadeNodeState> fadeStates = ResourceDescriptorHeap[FadeStatesIndex];
@@ -212,10 +212,8 @@ uint LodPartitions(uint a_partitions, uint a_lod, uint a_root, bool a_main, out 
 	if (state.Generation != row.Generation)
 		state = SeedState(a_root, row);
 	const uint level = min(state.Levels & 0xFu, 3u);
-	const uint mask = (a_lod >> (8u * level)) & 0xFFu;
-	if (a_main && ((state.Levels >> 8) & 0x70u) != 0x20u && level < 3 && int(state.Blend * 31.0) > 0)
-		a_copy = ((a_lod >> (8u * (level + 1))) & 0xFFu) & ~mask;
-	return mask == 0 && a_copy == 0 ? (1u << 8) : mask;  // kNoPartitions, declared below
+	a_copy = a_main && ((state.Levels >> 8) & 0x70u) != 0x20u && level < 3 && int(state.Blend * 31.0) > 0;
+	return level;
 }
 
 // Whether OnVisible stops at a fade root for a cull without cameraRelatedUpdates, such as the occlusion maps. An unsettled root
@@ -776,16 +774,15 @@ bool PlainBucketOf(uint a_section, uint a_set, out uint a_bucket, out uint2 a_ra
 
 // DrawInput from Core/GpuLayouts.h, 64 bytes.
 static const uint kInputStride = 64;
-// GeometryDraw from Core/GpuLayouts.h, 40 bytes.
-static const uint kGeometryStride = 40;
-// A multi-partition skin draws once per partition the engine would. The input's mask names them and each GeometryDraw links to the next.
-static const uint kMaxPartitions = 8;
-static const uint kNoPartition = 0xFFFFFFFFu;
-// A skin whose LOD level draws none of its partitions, so no draw at all.
-static const uint kNoPartitions = 1u << 8;
-// An object LOD chain. Every slot is linked from the first, with the count in the low bits.
-static const uint kPartitionChain = 1u << 15;
-static const uint kPartitionChainCount = kPartitionChain - 1;
+// GeometryDraw from Core/GpuLayouts.h, 48 bytes.
+static const uint kGeometryStride = 48;
+static const uint kNoNextRange = 0xFFFFFFFFu;
+// An input's ranges word (Records.h). 0 draws its whole geometry once.
+// A chain (object LOD's shown segments): every slot is linked from the first, with the count in the low bits. 0 of them draws nothing.
+static const uint kRangeChain = 1u << 15;
+// A LOD skin: a level draws the first GeometryDraw::lodEnds of the indices, and level 3 all of them.
+static const uint kRangeLod = 1u << 14;
+static const uint kRangeChainCount = kRangeLod - 1;
 // DrawSequence from Records.h, 136 bytes, 4-byte packed. Words 1-24 are the push data, laid out as DrawPipelines.h's kDrawPush*.
 // The pad keeps pushed addresses 8-byte aligned for BasicRHI. Slot 1's vertex view is a face shape's positions, else slot 0 again.
 static const uint kSequenceStride = 136;
@@ -866,28 +863,12 @@ void StoreShadowDraw(RWByteAddressBuffer a_draws, uint a_slot, uint a_row, uint 
 	a_draws.Store(base + 20, a_row);
 }
 
-// The partitions an input can draw in any frame, its LOD levels' masks ORed.
-uint CasterPartitionMask(uint a_partitions, uint a_lod)
+// An input's rows in one view family, one per draw it can make (Records.h's RangeDraws).
+uint CasterSpan(uint a_ranges)
 {
-	if ((a_partitions & kPartitionChain) != 0)
-		return a_partitions;
-	return a_partitions | (a_lod != 0 ? ((a_lod | (a_lod >> 8) | (a_lod >> 16) | (a_lod >> 24)) & 0xFFu) : 0u);
-}
-
-// An input's rows in one view family, one per partition.
-uint CasterSpan(uint a_mask)
-{
-	if ((a_mask & kPartitionChain) != 0)
-		return a_mask & kPartitionChainCount;
-	return a_mask == 0 ? 1u : countbits(a_mask & (kNoPartitions - 1));
-}
-
-uint CasterOrdinal(uint a_mask, uint a_partition)
-{
-	const uint counted = (a_mask & kPartitionChain) != 0 ? 0u : a_mask;
-	if (counted == 0u)
-		return a_partition;
-	return countbits(counted & ((1u << a_partition) - 1u));
+	if ((a_ranges & kRangeChain) != 0)
+		return a_ranges & kRangeChainCount;
+	return (a_ranges & kRangeLod) != 0 ? 2u : 1u;
 }
 
 // ---- The one place a draw's material row address is computed. ----
@@ -935,18 +916,16 @@ void StageForwardKey(RWByteAddressBuffer sequences, uint a_slot, uint a_object)
 // Appends a deferred range object's draw to its set index's bucket in each deferred range. Pooled, the slot as instance, as the plain
 // main buckets' draws. Deferred families draw unskinned shapes: one draw of the input's geometry, or for a ranged shape (sub-index LOD
 // water) one draw per drawn range along its chain, and none while the engine has every segment off, as the engine draws it.
-void AppendDeferred(uint a_set, uint4 a_rows, uint a_objectWord, uint a_geometry, uint a_partitions, uint a_streamIndex)
+void AppendDeferred(uint a_set, uint4 a_rows, uint a_objectWord, uint a_geometry, uint a_ranges, uint a_streamIndex)
 {
-	if (a_partitions == kNoPartitions)
-		return;
 	ByteAddressBuffer geometries = ResourceDescriptorHeap[GeometriesBuffer];
 	RWByteAddressBuffer sequences = ResourceDescriptorHeap[SequencesIndex];
 	RWByteAddressBuffer count = ResourceDescriptorHeap[CountIndex];
 	RWByteAddressBuffer classCounts = ResourceDescriptorHeap[ClassCountsIndex];
 	ByteAddressBuffer poolFirsts = ResourceDescriptorHeap[PoolFirstsIndex];
-	const bool chain = (a_partitions & kPartitionChain) != 0;
+	const bool chain = (a_ranges & kRangeChain) != 0;
 	// As the main draws' walk: the cap keeps a stale or cyclic chain from walking 32767 links.
-	const uint links = chain ? min(a_partitions & kPartitionChainCount, 1024u) : 1u;
+	const uint links = chain ? min(a_ranges & kRangeChainCount, 1024u) : 1u;
 	const bool streamed = a_streamIndex != kNoStream;
 	const uint4 streamBuffer = streamed ? geometries.Load4(a_streamIndex * kGeometryStride) : uint4(0, 0, 0, 0);
 	uint scratch;
@@ -960,7 +939,7 @@ void AppendDeferred(uint a_set, uint4 a_rows, uint a_objectWord, uint a_geometry
 			continue;  // the set index does not draw in this range
 		any = true;
 		uint geometry = a_geometry;
-		[loop] for (uint link = 0; link < links && geometry != kNoPartition; ++link) {
+		[loop] for (uint link = 0; link < links && geometry != kNoNextRange; ++link) {
 			const uint geometryOffset = geometry * kGeometryStride;
 			uint taken;
 			classCounts.InterlockedAdd(countWord * 4, 1, taken);
@@ -973,7 +952,7 @@ void AppendDeferred(uint a_set, uint4 a_rows, uint a_objectWord, uint a_geometry
 				StoreShadowSequence(sequences, range.x + taken, taken, a_rows, a_objectWord, vertexBuffer, streamed ? streamBuffer : vertexBuffer, indexBuffer,
 					indexBuffer.w, firstIndex, poolFirsts.Load(geometry * 4));
 			}
-			geometry = geometries.Load(geometryOffset + 36);  // GeometryDraw::nextPartition
+			geometry = geometries.Load(geometryOffset + 36);  // GeometryDraw::nextRange
 		}
 	}
 	// A deferred input whose set index has no bucket anywhere is drawn by nobody.
@@ -1151,7 +1130,7 @@ bool MainFrustumRejected(uint objectIndex)
 // Decal, forward and refraction inputs still need the main camera's cull for kAccumulated, so phase 1 stamps their frustum verdict only.
 static const uint kStampOnlyViews = (1u << 8) | (1u << 9) | (1u << 10) | (1u << 12);
 
-// Every slot is initialized before draw inputs claim their object. Shared skin-partition inputs perform just one bound test.
+// Every slot is initialized before draw inputs claim their object. Inputs of one object perform just one bound test.
 [numthreads(64, 1, 1)] void ClearPortalQueries(uint3 id : SV_DispatchThreadID) {
 	LoadLatch();
 	RWStructuredBuffer<PortalQuery> queries = ResourceDescriptorHeap[MemberQueriesIndex];
@@ -1380,15 +1359,11 @@ void BuildInput(uint draw, DrawInputWords a_words)
 			count.InterlockedAdd(kCountClassUnplanned, 1, scratch);
 		const uint4 rows = RowsOf(input.y);
 		const uint decalStreamIndex = a_words.words[2].w;
-		// Blood decals copy their actor's dismember skin, so they take a slot per partition from their ordinal.
-		const uint decalPartitions = a_words.words[2].z;
-		const bool decalChain = (decalPartitions & kPartitionChain) != 0;
-		// kNoPartitions is one bit above the partition bits, so clearing it makes both 0 and kNoPartitions 0. One compare: after an `||` of
-		// equalities AMD's RDNA2 compiler takes the mask for 0 and drops the firstbithigh.
-		const uint decalSpan = decalChain                               ? (decalPartitions & kPartitionChainCount) :
-		                       (decalPartitions & ~kNoPartitions) == 0u ? 1u :
-		                                                                  firstbithigh(decalPartitions & (kNoPartitions - 1)) + 1;
-		// Plain decal buckets. A drawn partition is appended to its bucket's staging half keyed by its slot's ordinal, with no fillers.
+		// A slot per range of a chain, from the decal's ordinal, and one for any other. A chain with nothing shown keeps one, not drawn.
+		const uint decalRanges = a_words.words[2].z;
+		const uint decalLinks = (decalRanges & kRangeChain) != 0 ? (decalRanges & kRangeChainCount) : 1u;
+		const uint decalSpan = max(decalLinks, 1u);
+		// Plain decal buckets. A drawn range is appended to its bucket's staging half keyed by its slot's ordinal, with no fillers.
 		const bool decalBuckets = PlainBuckets(kDecalSection) != 0;
 		uint decalBucket = 0, decalCountWord = 0;
 		uint2 decalBucketRange = uint2(0, 0);
@@ -1404,13 +1379,12 @@ void BuildInput(uint draw, DrawInputWords a_words)
 		{
 			if (decalOrdinal + k >= DecalStride)
 				break;  // never, the range holds every slot of the group
-			const bool partitionDrawn = decalChain || decalPartitions == 0 || ((decalPartitions >> k) & 1) != 0;
-			const uint geometryOffset = (decalGeometry != kNoPartition ? decalGeometry : input.z) * kGeometryStride;
+			const uint geometryOffset = (decalGeometry != kNoNextRange ? decalGeometry : input.z) * kGeometryStride;
 			const uint4 vertexBuffer = geometries.Load4(geometryOffset);
 			const uint4 indexBuffer = geometries.Load4(geometryOffset + 16);
 			const uint firstIndex = geometries.Load(geometryOffset + 32);
 			const uint4 decalStream = decalStreamIndex != kNoStream ? geometries.Load4(decalStreamIndex * kGeometryStride) : vertexBuffer;
-			const uint indexCount = (culled || !partitionDrawn || decalGeometry == kNoPartition) ? 0 : indexBuffer.w;
+			const uint indexCount = (culled || k >= decalLinks || decalGeometry == kNoNextRange) ? 0 : indexBuffer.w;
 			if (decalBuckets) {
 				if (indexCount != 0 && decalBucketRange.y != 0) {
 					RWByteAddressBuffer classCounts = ResourceDescriptorHeap[ClassCountsIndex];
@@ -1422,15 +1396,15 @@ void BuildInput(uint draw, DrawInputWords a_words)
 						const uint staged = decalBucketRange.x + taken;
 						ByteAddressBuffer decalFirsts = ResourceDescriptorHeap[PoolFirstsIndex];
 						StoreShadowSequence(sequences, staged, 0, rows, objectWord, vertexBuffer, decalStream, indexBuffer, indexCount, firstIndex,
-							decalFirsts.Load((decalGeometry != kNoPartition ? decalGeometry : input.z) * 4));
+							decalFirsts.Load((decalGeometry != kNoNextRange ? decalGeometry : input.z) * 4));
 						// Sort key "depth" minus the slot's ordinal, so lower ordinals draw first.
 						sequences.Store(staged * kSequenceStride + kSequenceInstanceCount, 0);
 						sequences.Store(staged * kSequenceStride + kSequenceVertexOffset, 0);
 						sequences.Store(staged * kSequenceStride + kSequenceFirstInstance, asuint(-float(decalOrdinal + k)));
 					}
 				}
-				if (decalGeometry != kNoPartition)
-					decalGeometry = geometries.Load(geometryOffset + 36);  // GeometryDraw::nextPartition
+				if (decalGeometry != kNoNextRange)
+					decalGeometry = geometries.Load(geometryOffset + 36);  // GeometryDraw::nextRange
 				continue;
 			}
 			[loop] for (uint c = 0; c < classes; ++c)
@@ -1442,8 +1416,8 @@ void BuildInput(uint draw, DrawInputWords a_words)
 				StoreSequence(sequences, range.x + decalOrdinal + k, own ? decalIndex : 0u, rows, objectWord, vertexBuffer, decalStream, indexBuffer,
 					own ? indexCount : 0u, firstIndex);
 			}
-			if (decalGeometry != kNoPartition)
-				decalGeometry = geometries.Load(geometryOffset + 36);  // GeometryDraw::nextPartition
+			if (decalGeometry != kNoNextRange)
+				decalGeometry = geometries.Load(geometryOffset + 36);  // GeometryDraw::nextRange
 		}
 		// A decal is never drawn in depth, and drawn in colour unless culled. A dropped one publishes nothing.
 		if (phase == kPhaseColour && kept)
@@ -1649,22 +1623,23 @@ void BuildInput(uint draw, DrawInputWords a_words)
 		slotTechnique = entry.z;
 	}
 
-	// One draw per partition the mask names. All share one visibility word.
-	uint copyPartitions;
-	const uint basePartitions = LodPartitions(a_words.words[2].z, a_words.words[3].z, a_words.words[3].x, keyWord == 0, copyPartitions);
-	if (basePartitions == kNoPartitions)
-		return;
-	const uint partitions = basePartitions | copyPartitions;
-	// A face shape's positions are the whole shape's, so the second stream is the same for every partition.
+	// One draw per range. All share one visibility word.
+	const uint ranges = a_words.words[2].z;
+	const bool chain = (ranges & kRangeChain) != 0;
+	const bool lodSkin = (ranges & kRangeLod) != 0;
+	bool lodCopy = false;
+	uint lodLevel = 3;
+	if (lodSkin)
+		lodLevel = LodLevel(a_words.words[3].x, keyWord == 0, lodCopy);
+	// A face shape's positions are the whole shape's, so the second stream is the same for every range.
 	const uint streamIndex = a_words.words[2].w;
 	const uint4 stream = streamIndex != kNoStream ? geometries.Load4(streamIndex * kGeometryStride) : uint4(0, 0, 0, 0);
-	uint geometryIndex = input.z;
-	const bool chain = (partitions & kPartitionChain) != 0;
-	// A chain walks the geometries' nextPartition links. 1024 is far past any object's LOD chain: a stale or cyclic chain then
-	// draws wrong for a frame instead of walking 32767 links per input, long enough to lose the device.
-	const uint links = chain ? min(partitions & kPartitionChainCount, 1024u) : kMaxPartitions;
+	uint nextGeometry = input.z;
+	// A chain walks the geometries' nextRange links. 1024 is far past any object's LOD chain: a stale or cyclic chain then
+	// draws wrong for a frame instead of walking 16383 links per input, long enough to lose the device.
+	const uint links = chain ? min(ranges & kRangeChainCount, 1024u) : (lodCopy ? 2u : 1u);
 	// This input's rows in its shadow family. Dropped before any bucket slot is taken, so a bucket has no hole.
-	uint casterFirst = 0, casterMask = 0, casterSpan = 0;
+	uint casterFirst = 0, casterSpan = 0;
 	if (CasterRowsIndex != 0) {
 		// Its draws are bucketed.
 		if (BucketTableOffset == 0)
@@ -1675,29 +1650,37 @@ void BuildInput(uint draw, DrawInputWords a_words)
 			count.InterlockedAdd(kCountCasterRowsLost, 1, scratch);
 			return;
 		}
-		casterMask = CasterPartitionMask(a_words.words[2].z, a_words.words[3].z);
-		casterSpan = CasterSpan(casterMask);
+		casterSpan = CasterSpan(ranges);
 		const uint4 keys = a_words.words[1];
 		casterFirst += casterSpan * ((keyWord >= 2 && keys.y != 0xFFFFFFFFu ? 1u : 0u) + (keyWord == 3 && keys.z != 0xFFFFFFFFu ? 1u : 0u));
 	}
-	[loop] for (uint partition = 0; partition < links && geometryIndex != kNoPartition; ++partition)
+	[loop] for (uint link = 0; link < links && nextGeometry != kNoNextRange; ++link)
 	{
+		const uint geometryIndex = nextGeometry;
 		const uint geometryOffset = geometryIndex * kGeometryStride;
-		if (chain || partitions == 0 || ((partitions >> partition) & 1) != 0) {
-			const uint drawWord = ((copyPartitions >> partition) & 1) != 0 ? (objectWord | kObjectCrossfadeCopy) : objectWord;
+		if (chain)
+			nextGeometry = geometries.Load(geometryOffset + 36);  // GeometryDraw::nextRange
+		const uint4 indexBuffer = geometries.Load4(geometryOffset + 16);  // address lo, hi, size, index count
+		uint indexCount = indexBuffer.w;
+		uint firstIndex = geometries.Load(geometryOffset + 32);
+		if (lodSkin) {
+			// Link 0 draws the level, link 1 the cross-fade copy.
+			const uint4 ends = uint4(0u, geometries.Load2(geometryOffset + 40), indexCount);
+			const uint begin = link == 0 ? 0u : ends[lodLevel];
+			indexCount = ends[min(lodLevel + link, 3u)] - begin;
+			firstIndex += begin;
+		}
+		if (indexCount != 0) {
+			const uint drawWord = lodSkin && link != 0 ? (objectWord | kObjectCrossfadeCopy) : objectWord;
 			const uint4 vertexBuffer = geometries.Load4(geometryOffset);      // address lo, hi, size, stride
-			const uint4 indexBuffer = geometries.Load4(geometryOffset + 16);  // address lo, hi, size, index count
-			const uint firstIndex = geometries.Load(geometryOffset + 32);
 
 			// Each range holds every draw it can receive. The guards keep each inside its range regardless.
 			const uint4 secondStream = streamIndex != kNoStream ? stream : vertexBuffer;
 			uint slot;
 			if (BucketTableOffset != 0) {
 				// Bucketed draws take the bucket's next slot. The slot is the instance the pulled vertex stage finds the sequence by.
-				const uint casterOrdinal = CasterRowsIndex != 0 ? CasterOrdinal(casterMask, partition) : 0u;
-				if (CasterRowsIndex != 0 && casterOrdinal >= casterSpan) {
+				if (CasterRowsIndex != 0 && link >= casterSpan) {
 					count.InterlockedAdd(kCountCasterRowsLost, 1, scratch);
-					geometryIndex = geometries.Load(geometryOffset + 36);
 					continue;
 				}
 				RWByteAddressBuffer bucketCounts = ResourceDescriptorHeap[BucketCountsIndex];
@@ -1708,15 +1691,15 @@ void BuildInput(uint draw, DrawInputWords a_words)
 					ByteAddressBuffer poolFirsts = ResourceDescriptorHeap[PoolFirstsIndex];
 					if (forwardBucket) {
 						// First-person forward staging, a main-format sequence with its sort key.
-						StoreSequence(sequences, bucket.x + slot, classIndex, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexBuffer.w, firstIndex);
+						StoreSequence(sequences, bucket.x + slot, classIndex, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexCount, firstIndex);
 						StageForwardKey(sequences, bucket.x + slot, objectIndex);
 					} else if (CasterRowsIndex != 0) {
-						const uint casterRow = casterFirst + casterOrdinal;
+						const uint casterRow = casterFirst + link;
 						RWByteAddressBuffer casterRows = ResourceDescriptorHeap[CasterRowsIndex];
 						StoreCasterRow(casterRows, casterRow, slotTechnique, rows, drawWord, vertexBuffer, secondStream);
-						StoreShadowDraw(sequences, bucket.x + slot, casterRow, indexBuffer.w, firstIndex, poolFirsts.Load(geometryIndex * 4));
+						StoreShadowDraw(sequences, bucket.x + slot, casterRow, indexCount, firstIndex, poolFirsts.Load(geometryIndex * 4));
 					} else {
-						StoreShadowSequence(sequences, bucket.x + slot, slot, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexBuffer.w,
+						StoreShadowSequence(sequences, bucket.x + slot, slot, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexCount,
 							firstIndex, poolFirsts.Load(geometryIndex * 4));
 						sequences.Store((bucket.x + slot) * kSequenceStride, slotTechnique);
 					}
@@ -1727,7 +1710,7 @@ void BuildInput(uint draw, DrawInputWords a_words)
 				if (slot >= RefractionCapacity)
 					return;
 				ByteAddressBuffer refractionFirsts = ResourceDescriptorHeap[PoolFirstsIndex];
-				StoreShadowSequence(sequences, ForwardBase + 2 * ForwardCapacity + slot, slot, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexBuffer.w,
+				StoreShadowSequence(sequences, ForwardBase + 2 * ForwardCapacity + slot, slot, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexCount,
 					firstIndex, refractionFirsts.Load(geometryIndex * 4));
 			} else if (forwardInput) {
 				// Forward draws go to their class's staging half or their forward bucket, with the sort key.
@@ -1748,12 +1731,12 @@ void BuildInput(uint draw, DrawInputWords a_words)
 					}
 					slot = range.x + taken;
 					ByteAddressBuffer forwardFirsts = ResourceDescriptorHeap[PoolFirstsIndex];
-					StoreShadowSequence(sequences, slot, 0, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexBuffer.w, firstIndex,
+					StoreShadowSequence(sequences, slot, 0, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexCount, firstIndex,
 						forwardFirsts.Load(geometryIndex * 4));
 				} else {
 					if (!TakeClassSlot(setClass, kClassRangeForward, slot))
 						return;
-					StoreSequence(sequences, slot, classIndex, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexBuffer.w, firstIndex);
+					StoreSequence(sequences, slot, classIndex, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexCount, firstIndex);
 				}
 				StageForwardKey(sequences, slot, objectIndex);
 			} else if (terrainGroup != 0) {
@@ -1775,12 +1758,12 @@ void BuildInput(uint draw, DrawInputWords a_words)
 						return;
 					}
 					ByteAddressBuffer terrainFirsts = ResourceDescriptorHeap[PoolFirstsIndex];
-					StoreShadowSequence(sequences, range.x + taken, taken, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexBuffer.w, firstIndex,
+					StoreShadowSequence(sequences, range.x + taken, taken, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexCount, firstIndex,
 						terrainFirsts.Load(geometryIndex * 4));
 				} else {
 					if (!TakeClassSlot(setClass, 3 + terrainGroup, slot))
 						return;
-					StoreSequence(sequences, slot, classIndex, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexBuffer.w, firstIndex);
+					StoreSequence(sequences, slot, classIndex, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexCount, firstIndex);
 				}
 			} else if (classed && PlainBuckets(kMainSection) != 0) {
 				// Plain main buckets, pooled and unsorted.
@@ -1799,7 +1782,7 @@ void BuildInput(uint draw, DrawInputWords a_words)
 				}
 				count.InterlockedAdd(kCountDrawn, 1, scratch);
 				ByteAddressBuffer mainFirsts = ResourceDescriptorHeap[PoolFirstsIndex];
-				StoreShadowSequence(sequences, range.x + taken, taken, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexBuffer.w, firstIndex,
+				StoreShadowSequence(sequences, range.x + taken, taken, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexCount, firstIndex,
 					mainFirsts.Load(geometryIndex * 4));
 			} else if (classed) {
 				// Colour draws go to their class's main sub-range, sorted by pipeline within the class. Capacity is checked first so staging
@@ -1818,25 +1801,22 @@ void BuildInput(uint draw, DrawInputWords a_words)
 					uint rank;
 					sortCounts.InterlockedAdd(sortKey * 4, 1, rank);
 					ranks.Store(slot * 4, (sortKey << kSortRankBits) | rank);
-					StoreSequence(staging, slot, classIndex, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexBuffer.w, firstIndex);
+					StoreSequence(staging, slot, classIndex, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexCount, firstIndex);
 					staging.Store(slot * kSequenceStride + kSequenceInstanceCount, ClassRange(setClass, kClassRangeMain).x);
 					staging.Store(slot * kSequenceStride + kSequenceFirstInstance, ClassKeyBase(setClass));
 				} else {
 					count.InterlockedAdd(kCountDrawn, 1, scratch);
-					StoreSequence(sequences, classSlot, classIndex, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexBuffer.w, firstIndex);
+					StoreSequence(sequences, classSlot, classIndex, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexCount, firstIndex);
 				}
 			} else {
 				// Any other unbucketed draw, appended unsorted. There are none today.
 				count.InterlockedAdd(secondRange ? kCountDrawnPhaseTwo : kCountDrawn, 1, slot);
 				if (slot >= PhaseTwoBase)
 					return;
-				StoreSequence(sequences, slot + (secondRange ? PhaseTwoBase : 0), pipeline, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexBuffer.w,
+				StoreSequence(sequences, slot + (secondRange ? PhaseTwoBase : 0), pipeline, rows, drawWord, vertexBuffer, secondStream, indexBuffer, indexCount,
 					firstIndex);
 			}
 		}
-		if (!chain && (partitions >> (partition + 1)) == 0)
-			break;
-		geometryIndex = geometries.Load(geometryOffset + 36);  // GeometryDraw::nextPartition
 	}
 }
 
@@ -1971,7 +1951,7 @@ void LoadShadowView(ShadowBuildView a_view)
 	BuildInput(draw, LoadInputWords(inputs, draw));
 }
 
-// Hands out the frame's caster rows before the shadow epoch's culling. Each caster gets consecutive rows, one per partition per
+// Hands out the frame's caster rows before the shadow epoch's culling. Each caster gets consecutive rows, one per draw per
 // view family it has a key in. An object past the rows gets none and its views count it.
 [numthreads(64, 1, 1)] void ShadowCasterRows(uint3 dispatchID : SV_DispatchThreadID) {
 	ByteAddressBuffer latch = ResourceDescriptorHeap[LatchIndex];
@@ -1984,7 +1964,7 @@ void LoadShadowView(ShadowBuildView a_view)
 	const uint families = (keys.x != 0xFFFFFFFFu ? 1u : 0u) + (keys.y != 0xFFFFFFFFu ? 1u : 0u) + (keys.z != 0xFFFFFFFFu ? 1u : 0u);
 	if (families == 0)
 		return;
-	const uint rows = families * CasterSpan(CasterPartitionMask(inputs.Load(inputOffset + 40), inputs.Load(inputOffset + 56)));
+	const uint rows = families * CasterSpan(inputs.Load(inputOffset + 40));
 	RWByteAddressBuffer used = ResourceDescriptorHeap[PushCountIndex];
 	uint first;
 	used.InterlockedAdd(0, rows, first);

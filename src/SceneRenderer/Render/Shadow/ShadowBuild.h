@@ -181,7 +181,7 @@ namespace SceneRenderer::Draws
 			struct Entry
 			{
 				DrawInput::ViewWords view;  // what the entry was counted as. A zero mask counts nothing.
-				std::uint32_t partitions = 0;
+				std::uint32_t ranges = 0;
 			};
 			const void* source = nullptr;
 			std::uint64_t contentEpoch = 0;  // 0 means the region is counted whole every build

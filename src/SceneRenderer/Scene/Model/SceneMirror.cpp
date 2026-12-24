@@ -661,7 +661,7 @@ namespace SceneRenderer
 			a_to.skinPartition = a_from.skinPartition;
 			a_to.skinData = a_from.skinData;
 			a_to.boneCount = a_from.boneCount;
-			a_to.partitions = a_from.partitions;
+			a_to.mesh = a_from.mesh;
 			NoteChange(a_to.key, 1, GeometryRecord::kSkin);
 		};
 		if (a_sequence < sharers.sequence) {

@@ -22,8 +22,7 @@ namespace SceneRenderer
 		objectIdentity.resize(a_count, 0);
 		objectGroup.resize(a_count, 0);
 		ancestorValue.resize(a_count, ObjectAncestorValue{});
-		skinPartitions.resize(a_count, 0);
-		skinLodPartitions.resize(a_count, 0);
+		drawnRanges.resize(a_count, 0);
 		draws.resize(a_count, DrawSequence{});
 		boneOffset.resize(a_count, 0);
 		boneRows.resize(a_count, 0);
@@ -78,8 +77,7 @@ namespace SceneRenderer
 			columns.occlusionTechnique[v] = occlusionTechnique[v][a_slot];
 		columns.streamRow = streamRow[a_slot];
 		columns.sceneFlags = sceneFlags[a_slot];
-		columns.skinPartitions = skinPartitions[a_slot];
-		columns.skinLodPartitions = skinLodPartitions[a_slot];
+		columns.drawnRanges = drawnRanges[a_slot];
 		columns.shadowReject = shadowReject[a_slot];
 		columns.resident = residentSlot[a_slot];
 		return columns;
@@ -97,7 +95,7 @@ namespace SceneRenderer
 			causes |= kChangeBindings;
 		if (!same(a.ancestorValue, b.ancestorValue))
 			causes |= kChangeAncestorValue;
-		if (a.skinPartitions != b.skinPartitions || a.skinLodPartitions != b.skinLodPartitions || a.boneOffset != b.boneOffset || a.boneRows != b.boneRows)
+		if (a.drawnRanges != b.drawnRanges || a.boneOffset != b.boneOffset || a.boneRows != b.boneRows)
 			causes |= kChangeSkin;
 		if (a.extraOffset != b.extraOffset || !same(a.extras, b.extras))
 			causes |= kChangeExtras;
@@ -172,8 +170,7 @@ namespace SceneRenderer
 		releasedSlots.push_back({ a_slot, 0, slotGeneration[a_slot] });
 		slotGeneration[a_slot] = ++ownerSerial;
 		ancestorValue[a_slot] = ObjectAncestorValue{};
-		skinPartitions[a_slot] = 0;
-		skinLodPartitions[a_slot] = 0;
+		drawnRanges[a_slot] = 0;
 		draws[a_slot] = DrawSequence{};
 		shadowTechnique[a_slot] = 0;
 		shadowReject[a_slot] = 0;
@@ -283,8 +280,7 @@ namespace SceneRenderer
 		families.Clear();
 		for (auto& members : classMembers)
 			members.objects.clear();
-		skinPartitions.clear();
-		skinLodPartitions.clear();
+		drawnRanges.clear();
 		geometryTemplate.clear();
 		techniqueKeys.clear();
 		techniqueRow.clear();

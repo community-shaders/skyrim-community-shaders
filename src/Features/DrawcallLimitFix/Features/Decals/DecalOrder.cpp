@@ -169,7 +169,7 @@ namespace DCLF::Features::Decals
 			ankerl::unordered_dense::map<std::uint32_t, std::uint32_t> previous(before.begin(), before.end());
 			for (const auto& entry : a_order.kept) {
 				const std::uint32_t group = static_cast<std::uint32_t>(entry.chain >> 60) - 1;
-				// A skinned decal with several partitions takes one slot per partition.
+				// A decal takes a slot per range it draws.
 				const std::uint32_t ordinal = rangeCount[group];
 				rangeCount[group] += a_context.RangeSpan(entry.object);
 				a_ordinals[entry.object] = ordinal;
@@ -241,9 +241,9 @@ namespace DCLF::Features::Decals
 			// A rewritten decal may have moved in the scene graph.
 			if (a_rewrite.written && order.memberDecals.contains(a_slot))
 				order.decalsChanged.push_back(a_slot);
-			// A blood decal's slot count follows its partitions.
+			// A decal's slot count follows its ranges.
 			using Context = Api::CoordinatorComponentContext;
-			if (Context::RangeSpanOf(a_rewrite.partitionsBefore) != Context::RangeSpanOf(a_rewrite.partitionsNow))
+			if (Context::RangeSpanOf(a_rewrite.rangesBefore) != Context::RangeSpanOf(a_rewrite.rangesNow))
 				order.decalsChanged.push_back(a_slot);
 		}
 	}

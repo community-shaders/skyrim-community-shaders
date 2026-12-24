@@ -68,8 +68,6 @@ namespace SceneRenderer::Scene
 			bool lightRecorded = false;
 			bool lightSkin = false;
 			std::uint32_t skinRows = 0;
-			std::uint16_t skinPartitions = 0;
-			std::uint32_t skinLodPartitions = 0;
 			Write write = Write::None;
 			TrackedDelta delta;
 			SceneCapture::LeafView leaf;
@@ -77,17 +75,16 @@ namespace SceneRenderer::Scene
 			bool shadowOnly = false;
 			bool focusOnly = false;  // with shadowOnly: a hidden actor part, drawn only by focus views (kObjectFocusOnly)
 			bool entryTaken = false;       // a taken entry class's: its snapshot is the merge's (ComponentsResolve)
-			std::uint16_t partitionMask = 0;
+			std::uint16_t drawnRanges = 0;
 			bool lodChain = false;
 			bool skinCandidate = false;  // in this walk's skinnedObjects
-			std::uint32_t boneRows = 0;  // 0 without a palette (or past 240)
+			std::uint32_t boneRows = 0;  // 0 without a palette, or with one that does not fit
 			std::uint32_t particleRows = 0;  // a particle member's block of the frame's palettes (its palette rows class's rule)
 			std::uint8_t shadowReject = 0;
 			std::uint32_t shadowTechnique = 0;
 			const RE::BSShaderMaterial* shadowMaterial = nullptr;  // the alpha-tested techniques' diffuse
 			ID3D11ShaderResourceView* shadowDiffuse = nullptr;
 			std::array<std::uint32_t, kOcclusionViews> occlusion{};
-			std::uint32_t skinLodWord = 0;  // SkinLodPartitionsOf (0 for a LOD chain)
 			bool classified = false;
 			std::uint32_t traits = 0;
 			bool mayRecord = false;

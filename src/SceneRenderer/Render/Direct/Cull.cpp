@@ -356,41 +356,23 @@ namespace SceneRenderer::Direct
 			return a_object < a_frame.fadeNode.size() && a_frame.fadeNode[a_object][2] - a_frame.treeHeight[0] > a_frame.treeHeight[1];
 		}
 
-		/** @brief Maps a lane's partition bits to its sequence bits. The k-th set bit is sequence k. */
-		std::uint32_t SequenceBits(std::uint32_t a_partitions, std::uint32_t a_union)
-		{
-			std::uint32_t bits = 0;
-			for (std::uint32_t rest = a_partitions & a_union; rest; rest &= rest - 1) {
-				const std::uint32_t bit = static_cast<std::uint32_t>(std::countr_zero(rest));
-				bits |= 1u << std::popcount(a_union & ((1u << bit) - 1u));
-			}
-			return bits;
-		}
-
 		/**
-		 * @brief A LOD skin's partitions at its root's level as a draw mask. In a main view, a root crossing levels also draws
-		 * the cross-fade copy. False when the level draws none of them.
+		 * @brief The sequences (kLodSequences) a LOD skin draws at its root's level, as a draw mask. In a main view, a root crossing
+		 * levels also draws the cross-fade copy. False when the level draws nothing.
 		 */
-		bool LodMask(const CullFrame& a_frame, std::uint32_t a_lod, std::uint32_t a_partitions, std::uint32_t a_root, bool a_mainFamily, std::uint32_t& a_mask)
+		bool LodMask(const CullFrame& a_frame, std::uint32_t a_ranges, std::uint32_t a_root, bool a_mainFamily, std::uint32_t& a_mask)
 		{
 			a_mask = kDrawAll;
-			if (a_lod == 0)
+			if (!(a_ranges & kRangeLod))
 				return true;
-			const std::uint32_t all = (a_lod | (a_lod >> 8) | (a_lod >> 16) | (a_lod >> 24)) & 0xFFu;
 			const std::uint32_t rootWord = a_root != kNoRoot ? RootWordOf(a_frame, a_root) : 0u;
-			if (!(rootWord & kRootListed)) {
-				// No LOD state, so the partitions are used as is.
-				if (a_partitions != 0)
-					a_mask = SequenceBits(a_partitions, all);
-				return a_mask != 0;
-			}
-			const std::uint32_t level = (rootWord >> kRootLodShift) & 3u;
-			const std::uint32_t mask = (a_lod >> (8u * level)) & 0xFFu;
-			const std::uint32_t copy = a_mainFamily && (rootWord & kRootLodCopy) && level < 3 ? ((a_lod >> (8u * (level + 1))) & 0xFFu) & ~mask : 0u;
-			if (mask == 0 && copy == 0)
-				return false;
-			a_mask = SequenceBits(mask | copy, all) | (SequenceBits(copy, all) << 16);
-			return true;
+			// Without LOD state it draws the last level, which is the whole mesh.
+			const std::uint32_t level = rootWord & kRootListed ? (rootWord >> kRootLodShift) & 3u : 3u;
+			const bool draws = (a_ranges & ((1u << level) - 1u)) != 0;
+			const bool copies = a_mainFamily && (rootWord & kRootLodCopy) && level < 3 && ((a_ranges >> level) & 1u);
+			const std::uint32_t copy = !copies ? 0u : level == 0 ? 1u : 1u << (2 + level);
+			a_mask = (draws ? 1u << (level - 1) : 0u) | copy | (copy << 16);
+			return a_mask != 0;
 		}
 
 		struct Lane
@@ -853,7 +835,7 @@ namespace SceneRenderer::Direct
 			if (!keep)
 				return;
 			std::uint32_t mask = kDrawAll;
-			if (a_batch.lodPartitions && !LodMask(a_frame, a_batch.lodPartitions[i], a_batch.partitions ? a_batch.partitions[i] : 0u, lane.root, mainFamily, mask))
+			if (a_batch.ranges && !LodMask(a_frame, a_batch.ranges[i], lane.root, mainFamily, mask))
 				return;
 			lanes[kept] = static_cast<std::uint16_t>(i);
 			words[kept] = ObjectWordOf(a_view, lane.object, lane.flags, lane.bound);

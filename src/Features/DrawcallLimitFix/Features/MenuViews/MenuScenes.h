@@ -239,10 +239,6 @@ namespace DCLF::Features::MenuViews::Scenes
 	inline constexpr std::uint32_t kFrameRows = 45;
 	inline constexpr std::uint32_t kFrameBytes = kFrameRows * 16;
 
-	/** @brief A skinned draw's palettes for ORG_LATCHED_BONES: previous frame's (VS b9), then this one's (b10). */
-	inline constexpr std::uint32_t kPaletteRows = 240;
-	inline constexpr std::uint32_t kBonesBytes = 2 * kPaletteRows * 16;
-
 	/** @brief The engine renders at most four of a scene's shadow lights. */
 	inline constexpr std::uint32_t kMaxShadowSlices = 4;
 
@@ -460,15 +456,16 @@ namespace DCLF::Features::MenuViews::Scenes
 		Family::Viewport MenuViewport(std::int32_t a_target, const DrawState& a_state);
 
 		/**
-		 * @brief A TriShape's buffers, held, so a draw can be made of them without reading its geometry. Without buffers, or for another
-		 * kind of geometry, they are null.
+		 * @brief The buffers a TriShape draws, held, so a draw can be made of them without reading its geometry: its renderer data's, or
+		 * those of its skin's shown partitions (SkinMesh). Without buffers, or for another kind of geometry, they are null.
 		 */
 		struct ShapeFacts
 		{
 			winrt::com_ptr<ID3D11Buffer> vertexBuffer, indexBuffer;
 			std::uint64_t vertexDesc = 0;
 			std::uint32_t triangles = 0;
-			bool triShape = false;
+			bool triShape = false;  // a plain one, not a dynamic shape
+			bool skinMesh = false;  // drawn with its skin's partitions, so only with palettes
 		};
 		/** @brief Reads a_geometry's buffers. A capture point. */
 		ShapeFacts ShapeFactsOf(const RE::BSGeometry& a_geometry);
@@ -674,14 +671,10 @@ namespace DCLF::Features::MenuViews::Scenes
 			bool alpha = false;  // an alpha property
 			std::uint16_t alphaFlags = 0;
 			std::uint8_t alphaThreshold = 0;
-			std::uint32_t partitions = ~0u;  // DrawnPartitions' mask; ~0u reads the geometry's
 			// The scene object the pass covers, whose placement and palettes the vertex stage reads. Null: world, previousWorld and the
 			// geometry's own palettes.
 			const EffectObjectRows* object = nullptr;
-			// The game half's buffers: the renderer data's at 0 for a shape with its own, else each partition's at its index.
-			const Family::TriShape* const* shapes = nullptr;
-			const std::uint32_t* triangles = nullptr;
-			std::uint32_t shapeCount = 0;
+			const ShapeFacts* shape = nullptr;  // the game half's buffers
 			// The world pass's positions of a dynamic shape, which its vertex buffer does not hold. Its glow must lie on what that pass drew.
 			std::uint32_t positionsAt = ~0u;  // where the run's latch holds them, ~0u for none
 			bool AlphaTesting() const { return alpha && (alphaFlags & (1u << 9)); }
@@ -711,25 +704,14 @@ namespace DCLF::Features::MenuViews::Scenes
 		inline constexpr const char* kNoPositions = "the scene has no positions of its dynamic shape yet";
 
 		/**
-		 * @brief The skin partitions a skinned shape without renderer data of its own draws, a bit each (0 for a shape with its own). Such a
-		 * shape, the book's pages for one, draws each partition's buffers as the engine's skinned draw does: the partitions row 3 draws
-		 * (DCLF's world rule), every one with the whole skin's palette (the bone setter, AE 0x14150be30).
-		 */
-		std::uint32_t DrawnPartitions(const RE::BSGeometry& a_geometry);
-
-		/** @brief DrawnPartitions, the game half's copy when a_facts holds one. */
-		std::uint32_t DrawnPartitions(const RE::BSGeometry& a_geometry, const MembraneFacts* a_facts);
-
-		/**
-		 * @brief The draw's geometry by device address, and its index count. A skinned shape without renderer data draws partition
-		 * a_partition (DrawnPartitions); ~0u takes its first drawn one. A skin whose palette update makes no matrices (a first-person hand
-		 * on a loading model) is left out. A world membrane (a_facts) reads only the game half's buffers and the drawn palettes. A menu scene's draw
-		 * reads its geometry: Render runs right after the root's update on the same thread, under the manager's lock, so the palette
-		 * update and the partitions are read where the scene is written, as the engine's own render reads them.
+		 * @brief The draw's geometry by device address, and its index count. A skin whose palette update makes no matrices (a first-person
+		 * hand on a loading model) is left out. A world membrane (a_facts) reads only the game half's buffers and the drawn palettes. A
+		 * menu scene's draw reads its geometry: Render runs right after the root's update on the same thread, under the manager's lock, so
+		 * the palette update and the skin are read where the scene is written, as the engine's own render reads them.
 		 */
 		const char* AddGeometry(const RE::BSGeometry& a_geometry, std::uint64_t a_vertexDesc, Run& a_run, Draw& a_draw, RenderGraph::BufferRef& a_vertexRef,
 			RenderGraph::BufferRef& a_indexRef, std::uint32_t* a_layout, std::uint32_t& a_stride, std::uint32_t& a_firstIndex, std::string& a_detail,
-			std::uint32_t a_partition = ~0u, const MembraneFacts* a_facts = nullptr);
+			const MembraneFacts* a_facts = nullptr);
 
 		/**
 		 * @brief A Lighting property's membrane pass, in the membrane group (accumulation hint 3). The engine gave every observed menu

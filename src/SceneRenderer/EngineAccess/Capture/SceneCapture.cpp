@@ -157,7 +157,7 @@ namespace SceneRenderer::SceneCapture
 		         kRenderer :
 		         0u;
 		d |= (skin != a_o.skin || skinRtti != a_o.skinRtti || skinPartition != a_o.skinPartition || skinData != a_o.skinData || boneCount != a_o.boneCount ||
-				 partitions != a_o.partitions) ?
+				 mesh != a_o.mesh) ?
 		         kSkin :
 		         0u;
 		d |= shown != a_o.shown ? kDismember : 0u;
@@ -285,7 +285,7 @@ namespace SceneRenderer::SceneCapture
 			skinPartition = a_o.skinPartition;
 			skinData = a_o.skinData;
 			boneCount = a_o.boneCount;
-			partitions = a_o.partitions;
+			mesh = a_o.mesh;
 		}
 		// The shown flags belong to the skin instance. RaceMenu relinks an overlay onto a new skin instance after an armor change, and
 		// the old flags drew only the partitions the armor had left shown.
@@ -486,115 +486,6 @@ namespace SceneRenderer::SceneCapture
 		return r;
 	}
 
-	namespace
-	{
-		/**
-		 * @brief MorphedPartitionCopy's copies. A key names addresses, so it is good only while its partition lives: ForgetPartition takes
-		 * the partition's copies out at its end, and whoever draws one holds it.
-		 */
-		struct MorphedCopies
-		{
-			struct Key
-			{
-				const void* partition;
-				std::uint32_t index;
-				const void* engine;
-				const void* raw;
-				bool operator==(const Key&) const = default;
-			};
-			struct KeyHash
-			{
-				std::size_t operator()(const Key& a_key) const
-				{
-					return std::hash<const void*>{}(a_key.partition) ^ (std::hash<const void*>{}(a_key.raw) << 1) ^ a_key.index;
-				}
-			};
-			std::mutex lock;
-			std::unordered_map<Key, winrt::com_ptr<ID3D11Buffer>, KeyHash> copies;
-			std::atomic<std::uint32_t> count{ 0 };  // copies.size(), so a partition's end usually takes no lock
-
-			static MorphedCopies& Get()
-			{
-				static auto* made = new MorphedCopies;  // never destroyed: partitions go during the exit too
-				return *made;
-			}
-		};
-
-		/**
-		 * @brief DCLF's DEFAULT-usage copy of a RaceMenu-morphed skin partition's vertices, or null.
-		 * RaceMenu's body morphs leave a partition on a DYNAMIC vertex buffer, which DXVK cannot import. Each morph writes a new partition
-		 * with its vertices in CPU data and tags the shape with "SHAPEDATA", so the vertices are fixed once stored and can be copied. Its
-		 * overlays share that partition untagged and draw from the same copy. A partition is taken as morphed when its own shape carries
-		 * the tag or when it is a live deep copy (SkinPartitionWatch::IsCopy), which is how RaceMenu makes every morphed partition. The
-		 * capture reads only its own geometry and partition, never the rest of the actor's 3D, which other threads may be changing.
-		 */
-		ID3D11Buffer* MorphedPartitionCopy(const RE::BSGeometry& a_geometry, const RE::NiSkinPartition& a_partition, std::uint32_t a_index,
-			ID3D11Buffer* a_engine)
-		{
-			const auto* shape = a_partition.partitions[a_index].buffData;
-			if (!a_engine || !shape || !shape->rawVertexData)
-				return nullptr;
-			D3D11_BUFFER_DESC desc{};
-			a_engine->GetDesc(&desc);
-			if (desc.Usage != D3D11_USAGE_DYNAMIC && !desc.CPUAccessFlags)
-				return nullptr;
-			const std::uint32_t stride = (std::bit_cast<std::uint64_t>(shape->vertexDesc) & 0xFu) * 4u;
-			const std::uint64_t bytes = std::uint64_t(a_partition.vertexCount) * stride;
-			if (!stride || !bytes || bytes > desc.ByteWidth)
-				return nullptr;
-
-			auto& cache = MorphedCopies::Get();
-			auto& copies = cache.copies;
-			const MorphedCopies::Key key{ &a_partition, a_index, a_engine, shape->rawVertexData };
-			std::scoped_lock guard(cache.lock);
-			if (const auto it = copies.find(key); it != copies.end())
-				return it->second.get();
-			// A partition already copied was a morphed one, so its overlays reuse the copy.
-			static const RE::BSFixedString marker{ "SHAPEDATA" };
-			if (!SkinPartitionWatch::IsCopy(&a_partition) && !const_cast<RE::BSGeometry&>(a_geometry).GetExtraData(marker))
-				return nullptr;
-			// Drop copies only the cache still holds before making a new one.
-			std::erase_if(copies, [](auto& a_entry) {
-				a_entry.second->AddRef();
-				return a_entry.second->Release() == 1;
-			});
-			D3D11_BUFFER_DESC copyDesc = desc;
-			copyDesc.Usage = D3D11_USAGE_DEFAULT;
-			copyDesc.CPUAccessFlags = 0;
-			std::vector<std::uint8_t> data(desc.ByteWidth, 0);
-			std::memcpy(data.data(), shape->rawVertexData, bytes);
-			D3D11_SUBRESOURCE_DATA initial{ data.data(), desc.ByteWidth, 0 };
-			winrt::com_ptr<ID3D11Buffer> copy;
-			if (!globals::d3d::device || FAILED(globals::d3d::device->CreateBuffer(&copyDesc, &initial, copy.put())))
-				return nullptr;
-			Util::SetResourceName(copy.get(), "DCLF::MorphedSkinPartition");
-			// A RaceMenu slider drag makes one per step, so log only the first few.
-			static std::uint32_t logged = 0;
-			if (logged++ < 4)
-				logger::info("[DCLF] {}: a RaceMenu-morphed skin partition ({} bytes) draws from DCLF's copy of its vertices ({} copies kept)",
-					a_geometry.name.c_str(), desc.ByteWidth, copies.size() + 1);
-			auto* const made = copies.emplace(key, std::move(copy)).first->second.get();
-			cache.count.store(static_cast<std::uint32_t>(copies.size()), std::memory_order_relaxed);
-			return made;
-		}
-	}
-
-	void ForgetPartition(const void* a_partition)
-	{
-		auto& cache = MorphedCopies::Get();
-		if (!cache.count.load(std::memory_order_relaxed))
-			return;
-		std::vector<winrt::com_ptr<ID3D11Buffer>> gone;  // released without the lock
-		std::scoped_lock guard(cache.lock);
-		std::erase_if(cache.copies, [&](auto& a_entry) {
-			if (a_entry.first.partition != a_partition)
-				return false;
-			gone.push_back(std::move(a_entry.second));
-			return true;
-		});
-		cache.count.store(static_cast<std::uint32_t>(cache.copies.size()), std::memory_order_relaxed);
-	}
-
 	GeometryRecord CaptureGeometry(const RE::BSGeometry& a_geometry, bool a_copy)
 	{
 		Snapshot::CopyGroup::Touch("SceneCapture::CaptureGeometry");
@@ -654,56 +545,18 @@ namespace SceneRenderer::SceneCapture
 			r.skinPartition = partition;
 			r.skinData = skin->skinData.get();
 			r.boneCount = skin->skinData ? skin->skinData->GetBoneCount() : 0u;
-			if (partition) {
-				r.partitions.reserve(partition->numPartitions);
-				for (std::uint32_t i = 0; i < partition->numPartitions; ++i) {
-					const auto& p = partition->partitions[i];
-					GeometryRecord::Partition out;
-					if (p.buffData) {
-						out.rendererData = p.buffData;
-						out.vertexBuffer = reinterpret_cast<ID3D11Buffer*>(p.buffData->vertexBuffer);
-						if (auto* copy = MorphedPartitionCopy(a_geometry, *partition, i, out.vertexBuffer))
-							out.vertexBuffer = copy;
-						out.indexBuffer = reinterpret_cast<ID3D11Buffer*>(p.buffData->indexBuffer);
-						out.buffersHeld[0].copy_from(out.vertexBuffer);
-						out.buffersHeld[1].copy_from(out.indexBuffer);
-						out.vertexDesc = std::bit_cast<std::uint64_t>(p.buffData->vertexDesc);
-					}
-					out.vertices = p.vertices;
-					out.triangles = p.triangles;
-					out.lodByte = p.lodCategory;
-					r.partitions.push_back(out);
-				}
-			}
 			// A skinned decal (BSSkinnedDecalTriShape, the blood on an actor) shares its target's skin instance, partitions and all, but
 			// draws its own renderer data once with the whole palette: its vfunc 0x1B0 sends SetupAndDrawPass (0x1414f3dc0) past the
-			// partition loop. So it is one partition of its own buffers, with no dismember flags.
+			// partition loop. So it has no skin mesh and no dismember flags.
 			static const REL::Relocation<std::uintptr_t> skinnedDecalVtable{ RE::VTABLE_BSSkinnedDecalTriShape[0] };
 			const bool skinnedDecal = *reinterpret_cast<const std::uintptr_t*>(&a_geometry) == skinnedDecalVtable.address();
 			r.ownBuffers = skinnedDecal;
 			// The mirror gives a captured partition to every geometry of the skin. A decal's capture holds none to give.
-			if (!skinnedDecal)
+			if (!skinnedDecal) {
+				if (partition)
+					r.mesh = SkinMesh::Capture(a_geometry, *partition);
+				r.shown = SkinMesh::ShownOf(*skin);
 				SkinPartitionWatch::Captured(partition);
-			if (skinnedDecal) {
-				r.partitions.clear();
-				if (r.rendererData) {
-					GeometryRecord::Partition own;
-					own.rendererData = r.rendererData;
-					own.vertexBuffer = r.vertexBuffer;
-					own.indexBuffer = r.indexBuffer;
-					own.buffersHeld = r.buffersHeld;
-					own.vertexDesc = r.vertexDesc;
-					own.vertices = static_cast<std::uint16_t>(r.vertexCount);
-					own.triangles = static_cast<std::uint16_t>(r.triangleCount);
-					r.partitions.push_back(own);
-				}
-			}
-			static const REL::Relocation<const RE::NiRTTI*> dismember{ RE::BSDismemberSkinInstance::Ni_RTTI };
-			if (r.skinRtti == dismember.get() && !skinnedDecal) {
-				const auto& flags = static_cast<const RE::BSDismemberSkinInstance*>(skin)->GetRuntimeData();
-				if (flags.partitions)
-					for (std::int32_t i = 0; i < flags.numPartitions; ++i)
-						r.shown.push_back(flags.partitions[i].visible ? 1 : 0);
 			}
 		}
 		r.property = data.shaderProperty.get();

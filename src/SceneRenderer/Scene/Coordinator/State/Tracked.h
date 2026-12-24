@@ -94,7 +94,7 @@ namespace SceneRenderer::Scene
 			bool perFrame = false;
 			bool perFrameListed = false;
 			// Why it is per frame: it moves, is skinned or is an actor's. Never 0 while perFrame. While its classification stands the light
-			// path retakes only a skin's partitions, and only when an event names it.
+			// path keeps its record, and a skin's when its palette still fits its block.
 			std::uint32_t lightTraits = 0;
 			std::uint32_t movedWalk = 0;
 			// With several references on its chain, the innermost is here and the outermost in moveKeyOuter. With none, its category node.

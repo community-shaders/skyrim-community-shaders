@@ -20,7 +20,7 @@ static ByteAddressBuffer OrgBonesBuffer = ResourceDescriptorHeap[OrgHandle_Bones
 /** @brief Row a_row of palette a_palette (0 previous, 1 current) of the draw's latched bones. */
 float4 OrgBoneRow(uint a_palette, uint a_row)
 {
-	return asfloat(OrgBonesBuffer.Load4(OrgOffset_Bones + (a_palette * 240 + a_row) * 16));
+	return asfloat(OrgBonesBuffer.Load4(OrgOffset_Bones + (a_row * 2 + a_palette) * 16));
 }
 #endif
 

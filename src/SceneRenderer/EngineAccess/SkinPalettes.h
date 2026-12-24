@@ -8,14 +8,14 @@
 namespace SceneRenderer::SkinPalettes
 {
 	inline constexpr std::uint32_t kRowsPerBone = 3;  // float4 rows per bone
-	inline constexpr std::uint32_t kMaxRows = 240;  // the engine's palette limit, 80 bones
+	inline constexpr std::uint32_t kMaxRows = 768;   // 256 bones, what a vertex's bone indices can name; the engine's own palettes hold 80
 
 	/** @brief The palette rows a skin's record needs, 0 without skin data. */
 	inline std::uint32_t RowsOf(const SceneCapture::GeometryRecord& a_geometry)
 	{
 		return a_geometry.skinData ? a_geometry.boneCount * kRowsPerBone : 0u;
 	}
-	/** @brief Whether a skin of a_rows takes a palette block, within the engine's limit. */
+	/** @brief Whether a skin of a_rows takes a palette block. */
 	inline bool Fits(std::uint32_t a_rows) { return a_rows && a_rows <= kMaxRows; }
 
 	/**

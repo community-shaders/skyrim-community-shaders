@@ -1902,8 +1902,8 @@ namespace SceneRenderer::Direct
 		 * After the set changes (a menu closes, a load ends, the scene attaches objects) the newest one is often still the old
 		 * set's: its root words may describe another scene's roots, and its frame values never wrote this set's live spheres, where
 		 * a mover starts with an unknown (negative) radius that the cull drops as hidden. The marks then take a frame of their own:
-		 * the newest frame values that wrote this set's live spheres, and no root words, so each lane's LOD partitions are drawn as
-		 * they are. When no frame values wrote the set yet (often in guest, whose frame values for the set's first frame finish
+		 * the newest frame values that wrote this set's live spheres, and no root words, so a LOD skin draws its
+		 * last level. When no frame values wrote the set yet (often in guest, whose frame values for the set's first frame finish
 		 * after the depth commit), the frame says its spheres are unknown and the marks keep the target's rows a ticket may hide
 		 * for that frame: a hidden row's marks only send its pixels to the target's own focus map. A frame without marks reads
 		 * stencil 0, and the focus targets lose their focus shading for it.
@@ -1966,7 +1966,7 @@ namespace SceneRenderer::Direct
 			AttachHostedViews(*slot, run, shapes);
 			// The marks take the newest cull frame, often the last frame's: this frame's is published on the pool, sometimes after
 			// this commit, and the late pass must not wait for it. They skip the frustum test, so an older cull frame only feeds
-			// their hidden rows and LOD partitions (MarkCullFrame).
+			// their hidden rows and LOD levels (MarkCullFrame).
 			const auto frame = MarkCullFrame(LatestCullFrame(), slot->set);
 			const bool markFrame = frame && a_inputs.resources->pool;
 			const std::uint32_t marks = markFrame ? AddFocusMarkViews(*slot, run, *a_inputs.latch, markRoots, markTargets) : 0u;
