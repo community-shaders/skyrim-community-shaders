@@ -59,9 +59,11 @@ void InteriorSun::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("window_glow_multiplier"), "Window Glow Multiplier"), &settings.WindowGlowMultiplier, kWindowGlowMin, kWindowGlowMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextWrapped("%s", T(TKEY("window_glow_tooltip"), "Scales Emissive Multiple on interior shapes with External Emittance, Own Emit, and a matching window texture. A value of 1 preserves the mesh's glow."));
-	ImGui::Checkbox(T(TKEY("window_shadows"), "Sunlight Through Windows Only"), &settings.WindowShadows);
+	// Without a rule file the setting does nothing unless holes are found, so it brings the detection with it. The player can still turn that off.
+	if (ImGui::Checkbox(T(TKEY("window_shadows"), "Sunlight Through Windows Only"), &settings.WindowShadows) && settings.WindowShadows)
+		settings.DetectOpenings = true;
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextWrapped("%s", T(TKEY("window_shadows_tooltip"), "Lets the sun into a room only through its windows and holes. Windows need a rule file (InteriorSunWindows.json) that names their textures. Holes need Detect Physical Openings. A room with neither keeps its usual sunlight."));
+		ImGui::TextWrapped("%s", T(TKEY("window_shadows_tooltip"), "Lets the sun into a room only through its windows and holes. Windows need a rule file (InteriorSunWindows.json) that names their textures. Holes are found by Detect Physical Openings, which this turns on. With that off, a room without such windows keeps its usual sunlight."));
 	{
 		Util::DisableGuard disabled(!settings.WindowShadows);
 		ImGui::Checkbox(T(TKEY("detect_openings"), "Detect Physical Openings"), &settings.DetectOpenings);

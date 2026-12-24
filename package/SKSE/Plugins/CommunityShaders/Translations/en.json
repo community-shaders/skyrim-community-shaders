@@ -1819,7 +1819,7 @@
     "feature.interior_sun.window_glow_multiplier": "Window Glow Multiplier",
     "feature.interior_sun.window_glow_tooltip": "Scales Emissive Multiple on interior shapes with External Emittance, Own Emit, and a matching window texture. A value of 1 preserves the mesh's glow.",
     "feature.interior_sun.window_shadows": "Sunlight Through Windows Only",
-    "feature.interior_sun.window_shadows_tooltip": "Lets the sun into a room only through its windows and holes. Windows need a rule file (InteriorSunWindows.json) that names their textures. Holes need Detect Physical Openings. A room with neither keeps its usual sunlight.",
+    "feature.interior_sun.window_shadows_tooltip": "Lets the sun into a room only through its windows and holes. Windows need a rule file (InteriorSunWindows.json) that names their textures. Holes are found by Detect Physical Openings, which this turns on. With that off, a room without such windows keeps its usual sunlight.",
     "feature.key_features": "Key features:",
     "feature.light_editor.add_bulb": "Add Bulb",
     "feature.light_editor.add_light_failed": "Failed to add light — see log",

@@ -16,6 +16,7 @@ data_files = ["isw-dragonsreach"]
 
 [saved_settings."Interior Sun"]
 WindowShadows = true
+DetectOpenings = false
 
 [env]
 CS_GPU_EVENT_TIMERS = "1000000"

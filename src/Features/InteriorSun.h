@@ -73,7 +73,7 @@ public:
 		float WindowGlowMultiplier = 1.0f;
 		// The sun enters a room only by its mapped windows and, with DetectOpenings, by the holes in its shell.
 		bool WindowShadows = false;
-		bool DetectOpenings = false;
+		bool DetectOpenings = true;  // only with WindowShadows
 		bool TraceOpeningRims = false;
 		bool StabilizeShadows = true;
 		float MinimumOpeningWidth = 16.0f;

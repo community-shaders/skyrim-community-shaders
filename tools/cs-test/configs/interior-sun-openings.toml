@@ -10,6 +10,7 @@ data_files = ["isw-dragonsreach"]
 
 [saved_settings."Interior Sun"]
 WindowShadows = true
+DetectOpenings = false
 
 [run]
 timeout_s = 420
