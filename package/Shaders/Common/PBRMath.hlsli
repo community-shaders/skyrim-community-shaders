@@ -180,13 +180,19 @@ namespace PBR
 		return dot(N, V) < 0.0f ? -N : N;
 	}
 
-	// Bent vertex normals do not identify the visible face. Derivatives require uniform control flow.
-	float3 GetThinSurfaceFaceNormal(float3 worldPosition, float3 V, float3 fallbackNormal)
+	// Bent vertex normals do not identify the visible face. The position's screen derivatives do.
+	float3 GetThinSurfaceFaceNormal(float3 positionDdx, float3 positionDdy, float3 V, float3 fallbackNormal)
 	{
-		float3 faceNormal = cross(ddx(worldPosition), ddy(worldPosition));
+		float3 faceNormal = cross(positionDdx, positionDdy);
 		float lengthSq = dot(faceNormal, faceNormal);
 		faceNormal = lengthSq > 1e-12f ? faceNormal * rsqrt(lengthSq) : fallbackNormal;
 		return GetThinSurfaceNormal(faceNormal, V);
+	}
+
+	// Derivatives require uniform control flow.
+	float3 GetThinSurfaceFaceNormal(float3 worldPosition, float3 V, float3 fallbackNormal)
+	{
+		return GetThinSurfaceFaceNormal(ddx(worldPosition), ddy(worldPosition), V, fallbackNormal);
 	}
 
 	/// @brief Splits albedo into reflection and front- and back-face transmission.

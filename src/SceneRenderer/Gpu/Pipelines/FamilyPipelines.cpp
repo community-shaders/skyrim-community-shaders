@@ -155,8 +155,9 @@ namespace SceneRenderer
 		auto manifestInputs = EngineStateWords(stateBits, *state);
 		const std::string id = fmt::format("dclf.{}", family.keyName);
 		const auto build = [device = device, zLayout = zLayout->GetHandle(), formats = inputTargets, blend, frontCCW = *input->frontCCW, colours = program.colours,
+							   visibility = program.build == Api::DrawFamilyBuild::VisibilityThenResolve,
 							   label = std::string_view(family.label)](const ShaderPrograms::DrawProgram& a_program) {
-			return BuildDrawFamily(device, zLayout, &a_program, colours, formats, blend, frontCCW, label);
+			return BuildDrawFamily(device, zLayout, &a_program, colours, visibility, formats, blend, frontCCW, label);
 		};
 		auto live = MakeLive(id, ShaderPrograms::SourcePathOf(*source), *drawProgram,
 			[a_family, shader = source](ShaderPrograms::Rebuilt<ShaderPrograms::DrawProgram> a_done) {
@@ -247,7 +248,7 @@ namespace SceneRenderer
 	}
 
 	org::services::PipelinePayload DrawPipelines::Impl::BuildDrawFamily(rhi::Device a_device, rhi::PipelineLayoutHandle a_zLayout, const ShaderPrograms::DrawProgram* a_program,
-		std::uint8_t a_colours, TargetFormats a_targets, rhi::BlendState a_blend, bool a_frontCCW, std::string_view a_label)
+		std::uint8_t a_colours, bool a_visibility, TargetFormats a_targets, rhi::BlendState a_blend, bool a_frontCCW, std::string_view a_label)
 	{
 		const bool second = a_colours == 2;
 		if (second != !a_program->vertex2.empty() || second != !a_program->pixel2.empty())
@@ -272,18 +273,23 @@ namespace SceneRenderer
 			{ a_program->vertex, a_program->pixel, built->colours[0], "colour" }, { a_program->vertex2, a_program->pixel2, built->colours[1], "colour 2" } } };
 		for (std::size_t p = 0; p < (second ? 3u : 2u); ++p) {
 			const bool colour = p > 0;
-			PipelineDesc desc(a_zLayout, made[p].vertex, made[p].pixel, a_targets.depth);
+			// The resolve is a fullscreen draw without depth.
+			const bool resolve = colour && a_visibility;
+			PipelineDesc desc(a_zLayout, made[p].vertex, made[p].pixel, resolve ? DXGI_FORMAT_UNKNOWN : a_targets.depth);
 			desc.raster.rs.cull = rhi::CullMode::None;  // the engine draws tree LOD with culling off in both passes
 			desc.raster.rs.frontCCW = a_frontCCW;
-			desc.depth.ds.depthEnable = true;
+			desc.depth.ds.depthEnable = !resolve;
 			desc.depth.ds.depthWrite = !colour;
 			desc.depth.ds.depthFunc = colour ? rhi::CompareOp::Equal : rhi::CompareOp::Less;
 			if (colour) {
 				desc.blend.bs = a_blend;
 				desc.Colours(a_targets);
+			} else if (a_visibility) {
+				desc.Colour(kFamilyIdFormat);
 			}
 			desc.Create(a_device, made[p].out, fmt::format("{} {}", a_label, made[p].name));
 		}
+		built->frontCCW = a_frontCCW;
 		return built;
 	}
 
@@ -301,7 +307,7 @@ namespace SceneRenderer
 			const auto kind = Extensions::DrawFamilyOf(a_family).contribution.program.signature;
 			const bool instanceWord = kind == Api::DrawFamilySignature::InstanceWordDrawInstanced || kind == Api::DrawFamilySignature::InstanceWordDrawIndexedInstanced;
 			a_out = FamilyPipelines{ built->depth->GetHandle(), built->colours[0]->GetHandle(), built->colours[1] ? built->colours[1]->GetHandle() : rhi::PipelineHandle{},
-				signature->GetHandle(), instanceWord && !impl.instanceWord ? 4u : 0u };
+				signature->GetHandle(), instanceWord && !impl.instanceWord ? 4u : 0u, built->frontCCW ? 1u : 0u };
 			return true;
 		}
 	};

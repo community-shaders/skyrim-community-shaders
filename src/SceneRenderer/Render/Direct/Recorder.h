@@ -246,5 +246,5 @@ namespace SceneRenderer::Direct
 	 * @brief The draw families' instanced indirect draws. Leaves the families' pipeline and push data bound, so call BeginList again
 	 * before more DCLF draws.
 	 */
-	void RecordFamilyDraws(RecordContext& a_context);
+	void RecordFamilyDraws(RecordContext& a_context, std::uint32_t a_families = ~0u);
 }

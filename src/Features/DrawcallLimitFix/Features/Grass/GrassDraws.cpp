@@ -19,6 +19,7 @@
 #include "GrassShared/GrassCapture.h"
 #include "GrassShared/GrassFrame.h"
 
+#include "RenderGraph/AnchorPasses.h"
 #include "ShaderCache.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <Render/PassBuilders.h>
@@ -86,7 +87,7 @@ namespace DCLF::Features::Grass
 			return GrassShared::GrassShader();
 		}
 
-		// Colour has no AlphaTest because the EQUAL depth test already decides coverage. Grass has no forward program.
+		// Colour has no AlphaTest because the Z-prepass's IDs already decide coverage. Grass has no forward program.
 		using GrassTechnique = SIE::ShaderCache::GrassShaderTechniques;
 		constexpr std::uint32_t kGrassColour = 0x3;
 		constexpr Api::DrawFamilyProgram kProgram{ .shaderType = static_cast<std::uint8_t>(RE::BSShader::Type::Grass),
@@ -101,16 +102,16 @@ namespace DCLF::Features::Grass
 				.colour2 = static_cast<std::uint32_t>(GrassTechnique::TruePbr) },
 			.colours = 2,
 			.writeMode = kWriteMode,
-			.build = Api::DrawFamilyBuild::DepthThenEqualColour,
+			.build = Api::DrawFamilyBuild::VisibilityThenResolve,
 			.signature = Api::DrawFamilySignature::InstanceWordDrawIndexedInstanced };
 		static_assert(kProgram.descriptors.depth == 0x8 && kProgram.descriptors.colour2 == 0x9 &&
 						  (kProgram.descriptors.colour & static_cast<std::uint32_t>(SIE::ShaderCache::GrassShaderFlags::AlphaTest)) == 0,
 			"grass's descriptors are not the engine's (RenderDepth, TruePbr; the colour program without AlphaTest)");
 
 		// Matches DCLFGrassPush in RunGrass.hlsl (b190).
-		void Push(rhi::CommandList& a_commands, RenderGraph::BufferRef a_draw, std::uint32_t a_phase, std::uint32_t a_program)
+		void Push(rhi::CommandList& a_commands, RenderGraph::BufferRef a_draw, std::uint32_t a_phase)
 		{
-			std::uint32_t words[kDrawPushWords]{ a_draw.viewSlot, a_draw.byteOffset, a_phase, a_program };
+			std::uint32_t words[kDrawPushWords]{ a_draw.viewSlot, a_draw.byteOffset, a_phase };
 			a_commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kDrawPushBinding, 0, kDrawPushWords, words);
 		}
 
@@ -128,12 +129,15 @@ namespace DCLF::Features::Grass
 			for (const auto& table : { tables->instances, tables->owners, tables->frame, tables->visible, tables->shapes, tables->buckets, tables->meshes })
 				builder.ShaderResource(*table, noViews);
 			builder.ShaderResource(tables->draw, noViews);
-			// Both programs' vertex stages read the collision texture. Only the colour programs sample the shadow mask. RenderDepth
-			// reads just its diffuse alpha (RunGrass.hlsl).
+			builder.ShaderResource(tables->indexArena, noViews);  // the vertex stage's copied vertices
 			static constexpr std::string_view kCollisionIds[] = { GrassShared::kCollisionGraphId };
 			Extensions::DeclareGraphTextures(builder, kCollisionIds);
-			if (!a_declare.depth)
-				Extensions::DeclareGraphTextures(builder, Extensions::ShadowMaskGraphTextureIds());
+		}
+
+		FrameAnchors::Texture MainTarget(const Draws::SceneBuffers& a_scene)
+		{
+			const auto* tables = TablesOf(a_scene);
+			return tables ? ::RenderGraph::AnchorPasses::TextureOf(*tables->ids) : FrameAnchors::Texture{};
 		}
 
 		bool MainDirect(Api::DrawFamilyDirect& a_draw)
@@ -161,20 +165,11 @@ namespace DCLF::Features::Grass
 			if (!a_record.indices.valid())
 				return;
 			commands.SetIndexBuffer(rhi::IndexBufferView{ a_record.indices, 0, 0, rhi::Format::R16_UInt });
-			if (a_record.pass != Api::DrawFamilyPass::Colour) {
-				const bool phaseTwo = a_record.pass == Api::DrawFamilyPass::DepthPhaseTwo;
-				commands.BindPipeline(pipelines.depth);
-				Push(commands, a_record.row, phaseTwo ? 2u : 1u, 0u);
-				commands.ExecuteIndirect(pipelines.drawSignature, a_record.arguments, (phaseTwo ? kPhaseTwoArgs : kPhaseOneArgs) + pipelines.argumentsOffset, a_record.arguments,
-					phaseTwo ? offsetof(DrawsHeader, phaseTwoDraws) : offsetof(DrawsHeader, phaseOneDraws), kMaxDrawSlots);
-				return;
-			}
-			for (std::uint32_t program = 0; program < 2; ++program) {
-				commands.BindPipeline(program ? pipelines.colour2 : pipelines.colour);
-				Push(commands, a_record.row, 0u, program);
-				commands.ExecuteIndirect(pipelines.drawSignature, a_record.arguments, kColourArgs[program] + pipelines.argumentsOffset, a_record.arguments,
-					offsetof(DrawsHeader, colourDraws) + program * sizeof(std::uint32_t), kMaxDrawSlots);
-			}
+			const bool phaseTwo = a_record.pass == Api::DrawFamilyPass::DepthPhaseTwo;
+			commands.BindPipeline(pipelines.depth);
+			Push(commands, a_record.row, phaseTwo ? 2u : 1u);
+			commands.ExecuteIndirect(pipelines.drawSignature, a_record.arguments, (phaseTwo ? kPhaseTwoArgs : kPhaseOneArgs) + pipelines.argumentsOffset, a_record.arguments,
+				phaseTwo ? offsetof(DrawsHeader, phaseTwoDraws) : offsetof(DrawsHeader, phaseOneDraws), kMaxDrawSlots);
 		}
 	}
 
@@ -184,9 +179,8 @@ namespace DCLF::Features::Grass
 		a_context.RegisterDrawFamily({ .family = Api::DrawFamily::Grass,
 			.objectClass = Api::ObjectClass::Grass,
 			.resources = TablesId(),
-			.colourRange = "cs.dclf.colour.grass",
 			.frame = { .serve = &Serve, .decide = &Decide, .owned = &Owned, .programSource = &ProgramSource },
-			.main = { .declare = &MainDeclare, .revision = &MainRevision, .record = &MainRecord, .direct = &MainDirect },
+			.main = { .declare = &MainDeclare, .revision = &MainRevision, .record = &MainRecord, .direct = &MainDirect, .target = &MainTarget },
 			.program = kProgram });
 	}
 }

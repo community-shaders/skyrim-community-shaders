@@ -6,10 +6,16 @@
 #include "SceneRenderer/Api/ObjectContributors.h"
 #include "SceneRenderer/Api/SceneResources.h"
 #include "SceneRenderer/Api/Views.h"
+#include "RenderGraph/FrameAnchors.h"
 
 #include <cstdint>
 #include <string_view>
 #include <vector>
+
+namespace SceneRenderer::Draws
+{
+	struct SceneBuffers;
+}
 
 namespace SceneRenderer::Api
 {
@@ -39,6 +45,9 @@ namespace SceneRenderer::Api
 		// A depth pipeline with LESS and depth write, then colour pipelines with EQUAL and no depth write. Culling is off.
 		// The colour pipelines blend as the program's engine write mode says.
 		DepthThenEqualColour,
+		// A depth pipeline that also writes an ID target (main.target, kFamilyIdFormat), drawn in a raster pass of its own. The colour
+		// pipelines are fullscreen draws without depth, which the feature's own pass records. main.record is not called for colour.
+		VisibilityThenResolve,
 	};
 	/** @brief The draw signature a family's draws execute with. */
 	enum class DrawFamilySignature : std::uint8_t
@@ -91,7 +100,7 @@ namespace SceneRenderer::Api
 		DrawFamily family = DrawFamily::Count;
 		ObjectClass objectClass = ObjectClass::Count;
 		SceneResourcesId resources;
-		std::string_view colourRange;
+		std::string_view colourRange;  // the timing range of its colour draws, empty for VisibilityThenResolve
 		struct Frame
 		{
 			void (*serve)(const DrawFamilyFrame& a_frame) = nullptr;
@@ -106,6 +115,8 @@ namespace SceneRenderer::Api
 			void (*record)(const DrawFamilyRecord& a_record) = nullptr;
 			// Optional main draw for the CPU-driven pipeline. Without it CPU frames leave the family out.
 			bool (*direct)(DrawFamilyDirect& a_direct) = nullptr;
+			// VisibilityThenResolve only: the graph texture the depth draws write their IDs into, at the main depth's size.
+			FrameAnchors::Texture (*target)(const Draws::SceneBuffers& a_scene) = nullptr;
 		} main;
 		struct Faces
 		{

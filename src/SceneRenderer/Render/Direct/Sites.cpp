@@ -841,7 +841,14 @@ namespace SceneRenderer::Direct::detail
 			if (!a_run.targets)
 				return;
 			const auto& made = *a_run.targets;
-			const std::uint32_t colours = std::min<std::uint32_t>(made.count, static_cast<std::uint32_t>(a_images.colours.size()));
+			const bool depthSite = a_run.site == Site::Depth;
+			if (depthSite)
+				for (std::size_t f = 0, next = 0; f < Extensions::kDrawFamilies && next < a_images.colours.size(); ++f)
+					if (const auto& family = Extensions::DrawFamilies()[f]; family.taken && family.contribution.main.target) {
+						const auto& image = a_images.colours[next++];
+						a_run.familyTargets[f] = { image.view, image.resource };
+					}
+			const std::uint32_t colours = depthSite ? 0u : std::min<std::uint32_t>(made.count, static_cast<std::uint32_t>(a_images.colours.size()));
 			// Forward declares refraction normals after the main colours.
 			const bool refraction = a_run.site == Site::Forward && a_images.colours.size() > made.count && made.refractionResource.valid();
 			bool differs = refraction && !SameImage(made.refractionResource, a_images.colours[made.count].resource);

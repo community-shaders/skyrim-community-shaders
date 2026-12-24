@@ -79,15 +79,16 @@ namespace SceneRenderer::Draws
 			auto* stats = a_pass.stats;
 			const std::uint32_t statsSlot = a_pass.statsSlot;
 			const auto depthKind = a_prepared.phaseTwo ? PassStats::kDepthPhaseTwo : PassStats::kDepth;
-			if (stats)
+			// The query covers the families' ID passes too, so it begins and ends outside every raster pass.
+			if (stats) {
 				stats->Start(commands, statsSlot, depthKind);
+				stats->Begin(commands, statsSlot, depthKind);
+			}
 			commands.BeginPass(begin);
 			commands.SetPrimitiveTopology(rhi::PrimitiveTopology::TriangleList);
 			commands.BindLayout(frame.indirect.zLayout);
 			commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, a_prepared.framePushWords.data());
 			commands.SetIndexBuffer(rhi::IndexBufferView{ a_recording.Resolve(a_bindings.pool).GetHandle(), 0, 0, rhi::Format::R16_UInt });
-			if (stats)
-				stats->Begin(commands, statsSlot, depthKind);
 			const auto counts = a_recording.Resolve(a_bindings.bucketCounts).GetHandle();
 			const RenderGraph::BufferRef sequencesRef = SceneRenderer::Draws::RecordingBufferRef(a_recording, a_bindings.sequences);
 			const std::uint64_t phaseBase = a_prepared.phaseTwo ? std::uint64_t(frame.sequenceDraws) : 0;
@@ -101,12 +102,32 @@ namespace SceneRenderer::Draws
 				drawCall(call, call.terrainNear);
 				terrainNear = terrainNear || call.terrainNear;
 			}
+			const auto familyPass = a_prepared.phaseTwo ? Api::DrawFamilyPass::DepthPhaseTwo : Api::DrawFamilyPass::Depth;
 			for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f)
-				if (a_prepared.families[f].drawn)
-					RecordFamily(f, a_bindings, a_prepared, a_recording, commands, a_prepared.phaseTwo ? Api::DrawFamilyPass::DepthPhaseTwo : Api::DrawFamilyPass::Depth);
+				if (a_prepared.families[f].drawn && !Extensions::Resolves(f))
+					RecordFamily(f, a_bindings, a_prepared, a_recording, commands, familyPass);
+			commands.EndPass();
+			// A family that writes IDs draws after the buckets, which hide part of it. The other draws attach no colour target, which
+			// keeps their depth-only rate. Phase one's pass starts the frame's IDs, so it runs without a draw too.
+			for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f)
+				if (a_prepared.families[f].drawn && Extensions::Resolves(f)) {
+					rhi::ColorAttachment ids{};
+					ids.rtv = a_recording.View(a_bindings.familyTargets[f]);
+					ids.resource = a_recording.Resolve(a_bindings.familyTargets[f].Resource()).GetHandle();
+					ids.loadOp = a_prepared.phaseTwo ? rhi::LoadOp::Load : rhi::LoadOp::Clear;
+					ids.clear.rgba[3] = 0.0f;  // all zero: no ID
+					rhi::PassBeginInfo idBegin = begin;
+					idBegin.colors = { &ids, 1u };
+					idBegin.debugName = "DCLF family IDs";
+					commands.BeginPass(idBegin);
+					commands.SetPrimitiveTopology(rhi::PrimitiveTopology::TriangleList);
+					commands.BindLayout(frame.indirect.zLayout);
+					commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, a_prepared.framePushWords.data());
+					RecordFamily(f, a_bindings, a_prepared, a_recording, commands, familyPass);
+					commands.EndPass();
+				}
 			if (stats)
 				stats->End(commands, statsSlot, depthKind);
-			commands.EndPass();
 			// Draw the twins again without the offset into Terrain Blending's terrain depth. BlendPrepassDepths reads it after this epoch.
 			if (terrainNear && a_prepared.terrainDepth) {
 				rhi::DepthAttachment terrainDepth = a_pass.depth;
@@ -354,7 +375,7 @@ namespace SceneRenderer::Draws
 			}
 			// A draw family's colour tests EQUAL against its Z-prepass draw, under the Z-prepass layout.
 			for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f)
-				if (a_prepared.families[f].drawn) {
+				if (a_prepared.families[f].drawn && !Extensions::Resolves(f)) {
 					const bool familyPart = subRange(Extensions::DrawFamilies()[f].colourRange.c_str());
 					commands.BindLayout(frame.indirect.zLayout);
 					commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, a_prepared.framePushWords.data());
@@ -448,8 +469,8 @@ namespace SceneRenderer::Draws
 	{
 	public:
 		// depth records the main depth shape. phaseTwo draws what the rebuilt HZB brought back.
-		MainOpaquePass(std::shared_ptr<Resources> a_resources, RenderGraphRuntime::Segment a_segment, bool a_depth, bool a_phaseTwo = false) :
-			resources(std::move(a_resources)), segment(a_segment), depth(a_depth), phaseTwo(a_phaseTwo) {}
+		MainOpaquePass(std::shared_ptr<Resources> a_resources, RenderGraphRuntime::Segment a_segment, bool a_depth, bool a_interior, bool a_phaseTwo = false) :
+			resources(std::move(a_resources)), segment(a_segment), depth(a_depth), phaseTwo(a_phaseTwo), interior(a_interior) {}
 
 		PassBindings Declare(org::PassBuilder& a_builder)
 		{
@@ -486,11 +507,15 @@ namespace SceneRenderer::Draws
 			DeclareFrameBuffers(a_builder, *resources, depth ? FrameRecordKind::Depth : FrameRecordKind::Colour);
 			a_builder.ShaderResource(resources->frameConstants, noViews);  // the frame record's slots, by address
 			for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f)
-				if (const auto& family = Extensions::DrawFamilies()[f]; family.taken) {
+				if (const auto& family = Extensions::DrawFamilies()[f]; family.taken && (depth || !Extensions::Resolves(f))) {
 					Api::DrawFamilyDeclare declare{ .builder = a_builder, .scene = *resources->scene, .view = nullptr,
 						.arguments = std::span(&bindings.familyArguments[f], 1), .indices = &bindings.familyIndices[f], .depth = depth };
 					family.contribution.main.declare(declare);
 					bindings.familyRows[f] = declare.row;
+					// An interior's graph has none of the passes of a family that writes IDs.
+					if (const auto target = family.contribution.main.target; target && depth && !interior)
+						if (const auto ids = target(*resources->scene); ids.Key())
+							bindings.familyTargets[f] = a_builder.RenderTarget(ids).View();
 				}
 			return bindings;
 		}
@@ -508,7 +533,7 @@ namespace SceneRenderer::Draws
 					family.contribution.main.revision({ *resources->scene, kNoPipelines }, a_out);
 		}
 
-		PreparedDraws Prepare(const PassBindings& a_bindings, [[maybe_unused]] const org::PassPrepareContext& a_preparation) const
+		PreparedDraws Prepare(const PassBindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 		{
 			PreparedDraws prepared{};
 			const auto now = segment;
@@ -526,6 +551,9 @@ namespace SceneRenderer::Draws
 			for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f)
 				if (const auto family = static_cast<Api::DrawFamily>(f); FamilySetUp(*resources->scene, family))
 					prepared.families[f] = { frame->families[f], a_bindings.familyRows[f] };
+			for (std::size_t f = 0; depth && f < Extensions::kDrawFamilies; ++f)
+				if (Extensions::Resolves(f) && !HasIdTarget(a_preparation, a_bindings.familyTargets[f]))
+					prepared.families[f] = {};
 			prepared.frame = std::move(frame);
 			prepared.targetCount = resources->targetCount;
 			if (prepared.zPrepass && resources->terrainDepth)
@@ -572,6 +600,7 @@ namespace SceneRenderer::Draws
 		RenderGraphRuntime::Segment segment;
 		bool depth = false;
 		bool phaseTwo = false;
+		bool interior = false;
 	};
 }
 
@@ -588,12 +617,12 @@ namespace DCLF::Features::MainView
 
 		std::shared_ptr<org::RenderPass> MainDraws(const Api::PassContext& a_context)
 		{
-			return std::make_shared<Draws::MainOpaquePass>(a_context.Main(), a_context.segment, DepthShape(a_context));
+			return std::make_shared<Draws::MainOpaquePass>(a_context.Main(), a_context.segment, DepthShape(a_context), a_context.Interior());
 		}
 
 		std::shared_ptr<org::RenderPass> DepthDrawPhaseTwo(const Api::PassContext& a_context)
 		{
-			return a_context.PhaseTwo() ? std::make_shared<Draws::MainOpaquePass>(a_context.Main(), a_context.segment, DepthShape(a_context), true) : nullptr;
+			return a_context.PhaseTwo() ? std::make_shared<Draws::MainOpaquePass>(a_context.Main(), a_context.segment, DepthShape(a_context), a_context.Interior(), true) : nullptr;
 		}
 	}
 

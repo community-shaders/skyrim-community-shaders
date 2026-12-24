@@ -45,14 +45,9 @@ namespace GrassLighting
 	}
 
 	// http://www.thetenthplanet.de/archives/1180
-	float3x3 CalculateTBN(float3 N, float3 p, float2 uv)
+	// dp1, dp2, duv1 and duv2 are the screen derivatives of the position and the UV: the edge vectors of the pixel triangle.
+	float3x3 CalculateTBN(float3 N, float3 dp1, float3 dp2, float2 duv1, float2 duv2)
 	{
-		// get edge vectors of the pixel triangle
-		float3 dp1 = ddx_coarse(p);
-		float3 dp2 = ddy_coarse(p);
-		float2 duv1 = ddx_coarse(uv);
-		float2 duv2 = ddy_coarse(uv);
-
 		// solve the linear system
 		float3 dp2perp = cross(dp2, N);
 		float3 dp1perp = cross(N, dp1);
@@ -63,5 +58,10 @@ namespace GrassLighting
 		float maxLengthSq = max(dot(T, T), dot(B, B));
 		float invmax = rsqrt(maxLengthSq == 0.0 ? 1.0 : maxLengthSq);
 		return float3x3(T * invmax, B * invmax, N);
+	}
+
+	float3x3 CalculateTBN(float3 N, float3 p, float2 uv)
+	{
+		return CalculateTBN(N, ddx_coarse(p), ddy_coarse(p), ddx_coarse(uv), ddy_coarse(uv));
 	}
 }

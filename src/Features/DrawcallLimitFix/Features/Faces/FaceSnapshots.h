@@ -21,9 +21,10 @@ namespace DCLF::Features::Faces
 	 * @brief Dynamic shapes' positions: an NPC's face shapes, copied out by hooks in the engine's own face morph job, and the dynamic
 	 * shapes under any other node, such as RaceMenu's face overlays.
 	 *
-	 * This way no draw or upload reads BSDynamicTriShape::dynamicData. One hook runs after each head's morph job
-	 * (0x1404334f3). Another runs after the stage join (0x1406d36fd), for the shapes no morph job writes. The first snapshot is the
-	 * scene walk's, when it adds the shapes: the morph stage does not run while a load's hold pauses the game, and never queues some heads.
+	 * This way no draw or upload reads BSDynamicTriShape::dynamicData. One hook runs after each head's whole morph job
+	 * (0x1404334e0), so it also copies what other plugins' hooks on the morph call wrote. Another runs after the stage join
+	 * (0x1406d36fd), for the shapes no morph job writes. The first snapshot is the scene walk's, when it adds the shapes: the morph
+	 * stage does not run while a load's hold pauses the game, and never queues some heads.
 	 * See docs/development/skyrim-engine-notes.md, "Face morphing".
 	 *
 	 * A record holds the dynamic shapes directly under one node (its head). No morph job runs for a node that is not a face node, and
@@ -49,8 +50,8 @@ namespace DCLF::Features::Faces
 		static void Preflight();
 
 		/**
-		 * @brief Takes a head's positions again after another plugin rewrote those of a_shape and reported it. A plugin that deforms
-		 * hair or a face writes after the engine's morph, which the morph hook's copy comes before. Any thread.
+		 * @brief Takes a head's positions again after another plugin rewrote those of a_shape and reported it. Needed for
+		 * a write made outside the head's morph job: the job's own hook copies what is written inside it. Any thread.
 		 */
 		void Retake(const RE::BSGeometry& a_shape);
 

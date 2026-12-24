@@ -15,6 +15,11 @@
 // instance's mesh row (RunGrass.hlsl).
 static uint2 DCLFDrawVertexLayout;
 
+// How the attributes below are loaded. A stage whose lanes read different geometries' buffers defines its own non-uniform load.
+#	ifndef DCLFStreamLoad
+#		define DCLFStreamLoad(T, a_ref) DeviceLoad(T, a_ref)
+#	endif
+
 // D3D12's SV_InstanceID does not count the draw's first instance. With Shader Model 6.8 (DCLF_START_INSTANCE, D3D12 only) a vertex
 // entry also takes SV_StartInstanceLocation (DCLF_START_INSTANCE_INPUT, after its SV_InstanceID) and adds it to its instance
 // (DCLF_ADD_START_INSTANCE), so the draw needs no root constant for it. Without it both are empty: Vulkan counts the first
@@ -84,7 +89,7 @@ float4 DCLFPullFloat4(uint a_attribute, DCLFStream a_first, DCLFStream a_second)
 {
 	if (!DCLFHasAttribute(a_attribute))
 		return float4(0, 0, 0, 1);
-	return asfloat(DeviceLoad(uint4, DCLFAttribute(a_attribute, a_first, a_second)));
+	return asfloat(DCLFStreamLoad(uint4, DCLFAttribute(a_attribute, a_first, a_second)));
 }
 // The position (attribute 0, R32G32B32A32_FLOAT), loaded whatever the layout says: every drawable geometry has one. AMD's driver
 // culls a vertex stage's triangles before rasterization (its primitive shader: back faces, small and off-screen triangles) only
@@ -92,32 +97,32 @@ float4 DCLFPullFloat4(uint a_attribute, DCLFStream a_first, DCLFStream a_second)
 // to the rasterizer.
 float4 DCLFPullPosition(DCLFStream a_first, DCLFStream a_second)
 {
-	return asfloat(DeviceLoad(uint4, DCLFAttribute(0, a_first, a_second)));
+	return asfloat(DCLFStreamLoad(uint4, DCLFAttribute(0, a_first, a_second)));
 }
 float DCLFPullFloat(uint a_attribute, DCLFStream a_first, DCLFStream a_second)  // R32_FLOAT
 {
 	if (!DCLFHasAttribute(a_attribute))
 		return 0;
-	return asfloat(DeviceLoad(uint, DCLFAttribute(a_attribute, a_first, a_second)));
+	return asfloat(DCLFStreamLoad(uint, DCLFAttribute(a_attribute, a_first, a_second)));
 }
 float2 DCLFPullHalf2(uint a_attribute, DCLFStream a_first, DCLFStream a_second)  // R16G16_FLOAT
 {
 	if (!DCLFHasAttribute(a_attribute))
 		return float2(0, 0);
-	return DCLFHalf2(DeviceLoad(uint, DCLFAttribute(a_attribute, a_first, a_second)));
+	return DCLFHalf2(DCLFStreamLoad(uint, DCLFAttribute(a_attribute, a_first, a_second)));
 }
 float4 DCLFPullHalf4(uint a_attribute, DCLFStream a_first, DCLFStream a_second)  // R16G16B16A16_FLOAT
 {
 	if (!DCLFHasAttribute(a_attribute))
 		return float4(0, 0, 0, 1);
-	const uint2 words = DeviceLoad(uint2, DCLFAttribute(a_attribute, a_first, a_second));
+	const uint2 words = DCLFStreamLoad(uint2, DCLFAttribute(a_attribute, a_first, a_second));
 	return float4(DCLFHalf2(words.x), DCLFHalf2(words.y));
 }
 float4 DCLFPullUnorm4(uint a_attribute, uint a_offset, DCLFStream a_first, DCLFStream a_second)  // R8G8B8A8_UNORM
 {
 	if (!DCLFHasAttribute(a_attribute))
 		return float4(0, 0, 0, 1);
-	return DCLFUnorm4(DeviceLoad(uint, DeviceRefAdd(DCLFAttribute(a_attribute, a_first, a_second), a_offset)));
+	return DCLFUnorm4(DCLFStreamLoad(uint, DeviceRefAdd(DCLFAttribute(a_attribute, a_first, a_second), a_offset)));
 }
 #endif  // DCLF_PULLED || DCLF_PULLED_VERTICES
 

@@ -307,15 +307,33 @@ is drawn unpushed, over the helmet.
    `NotifyWritten(geometry, SWF_FIELD_SKIN)`.
 2. Show and hide hair, and its parents, with `Write(SWF_WRITE_HIDDEN, object, hidden)` in place of `SetAppCulled`.
 3. Push the positions again after the morph instead of in the cull. Hook the call of the per-head morph
-   (SE 26418+0x13 / AE 26999+0x13, `void(BSFaceGenNiNode*, std::uint8_t)`; keep the target it held, since CS hooks it too), run
-   `ReapplyIfOverwritten` after the original, and call `NotifyWritten(shape, SWF_FIELD_SKIN)` for each shape written. It runs on a job thread, one head per job, and DCLF takes the report from any thread. Report the first push
-   and the restore, made outside the morph, the same way.
+   (SE 26418+0x13 / AE 26999+0x13, `void(BSFaceGenNiNode*, std::uint8_t)`; keep the target it held) and run
+   `ReapplyIfOverwritten` after the original. It runs on a job thread, one head per job. DCLF copies the head once the whole job is
+   done, so a push made there needs no report. Report the first push and the restore, made outside the morph, with
+   `NotifyWritten(shape, SWF_FIELD_SKIN)`, from any thread.
 
 **What Community Shaders handles itself:** hair the engine shows again when the helmet comes off is seen even if the mod had already
 stored the bit (`HiddenStores.cpp`, `HairVisibility`).
 
 The `cs-test` configs are `compat-helmet-hair`, `compat-helmet-hair-ks` (SMP hair) and `compat-face-push` (reported positions, no mod
 needed).
+
+## Better Facial Animations
+
+Based on the public source (`github.com/cyberquach/better-facial-animations`, 7.0.1, which matches Nexus 193598's 7.0.1).
+
+While a line plays, the mod holds back the game's own lip movement and adds its own to the head's `dynamicData`, through
+`BSDynamicTriShape::UpdateDynamicData` (SE 69570 / AE 70954), in its hook on every call of the per-head morph (SE 26407 / AE 26988):
+the morph job's (SE 26418+0x13 / AE 26999+0x13), and the one `Main::Update` makes for the player in the race menu. At `kDataLoaded`
+it puts its hook back in front of any plugin that hooked the call since, so its write comes after theirs.
+
+**Needed:** nothing for speech. DCLF copies the head after the whole morph job, whoever hooked the call in it.
+
+**Recommended, for versions of Community Shaders that copy the head inside that call** (in guest and native their faces have no lip
+movement with this mod): in `WriteFace`, after the last `UpdateDynamicData`, call `NotifyWritten(shape, SWF_FIELD_SKIN)` once, with
+any one of the head's shapes. DCLF then copies the whole head again. One call for each shape works too, but copies the head each time.
+
+The `cs-test` config is `compat-facial-animations`.
 
 ## Responsive Foliage
 

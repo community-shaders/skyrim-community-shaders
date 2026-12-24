@@ -6,6 +6,7 @@
 #include "Utils/Zones.h"
 #include "SceneRenderer/Render/Resources/Helpers.h"
 #include "SceneRenderer/Gpu/NamedRefs.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
 #include "Features/DrawcallLimitFix/Features/Grass/GrassTables.h"
 #include "Features/DrawcallLimitFix/Features/Grass/GrassMirror.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
@@ -32,6 +33,7 @@
 
 #include "GrassShared/GrassFrame.h"
 
+#include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include <Resources/Buffers/Buffer.h>
@@ -364,11 +366,24 @@ namespace DCLF::Features::Grass
 			tables->draw = Draws::CreateWords(sizeof(DrawRow) / 4, false, "cs.dclf.grass-draw");
 			tables->draws = Draws::CreateWords(kDrawsBytes / 4, true, "cs.dclf.grass-draws");
 			tables->indexArena = Draws::CreateWords(kIndexArenaIndices / 2, true, "cs.dclf.grass-indices");
+			// The Z-prepass draws into it with the main depth, so it has the main depth's size (Vars::WorldSize).
+			using namespace ::RenderGraph::Frame;
+			tables->ids = DeclareTexture2D("cs.dclf.grass-ids", DependsOn(Vars::DisplaySize(), Vars::RenderSize()),
+				[](const Inputs& a_in) {
+					const auto size = Vars::WorldSize(a_in);
+					return D3D11_TEXTURE2D_DESC{ .Width = size.width, .Height = size.height, .MipLevels = 1, .ArraySize = 1, .Format = kFamilyIdFormat, .SampleDesc = { .Count = 1 },
+						.Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE };
+				},
+				::GraphResources::Options{ .lifetime = ::GraphResources::Lifetime::Persistent },
+				ExistsWhen(DependsOn(Vars::Interior()), [](const Inputs& a_in) { return !a_in.Get(Vars::Interior()); }));
+			if (!tables->ids || !*tables->ids)
+				::RenderGraph::Fatal("Drawcall Limit Fix", "grass's ID target could not be made");
 			auto device = a_setup.device;
 			// The versioned tables' refs are made here only to check that refs can be made. Each frame's draw row carries the real ones.
 			auto refOf = [&](org::Buffer& a_buffer) { return RenderGraph::DeclaredRefOf(device, a_buffer); };
 			tables->drawRef = refOf(*tables->draw);
-			bool addressed = static_cast<bool>(tables->drawRef);
+			tables->indexArenaRef = refOf(*tables->indexArena);
+			bool addressed = tables->drawRef && tables->indexArenaRef;
 			for (const auto* table : { &tables->instances, &tables->owners, &tables->frame, &tables->visible, &tables->shapes, &tables->buckets, &tables->meshes })
 				addressed = addressed && static_cast<bool>(refOf(*(*table)->Get()));
 			if (!addressed) {
@@ -398,6 +413,7 @@ namespace DCLF::Features::Grass
 			Draws::Register(a_graph.graph, org::ResourceIdentifier("cs.dclf.grass-draw"), tables.draw);
 			Draws::Register(a_graph.graph, org::ResourceIdentifier("cs.dclf.grass-draws"), tables.draws);
 			Draws::Register(a_graph.graph, org::ResourceIdentifier("cs.dclf.grass-indices"), tables.indexArena);
+			Draws::Register(a_graph.graph, org::ResourceIdentifier("cs.dclf.grass-ids"), ::RenderGraph::AnchorPasses::TextureOf(*tables.ids));
 		}
 
 		// Never below the first capacity. Shrinking in an interior left the first exterior commits unable to fit grass, so none drew.
@@ -583,6 +599,7 @@ namespace DCLF::Features::Grass
 			row.frame = DCLF::RefOf(a_sealed.Of(*a_tables.frame));
 			row.visible = DCLF::RefOf(a_sealed.Of(*a_tables.visible));
 			row.feedback = TextureFeedback::Ref();
+			row.indexArena = a_tables.indexArenaRef;
 			SampleWind(row.windVector);
 			// Each render's time is its own game time's, and the previous is what the last render drew. New tables start without motion.
 			if (const auto last = std::exchange(a_tables.timeFrame, a_frame); last != a_frame) {
