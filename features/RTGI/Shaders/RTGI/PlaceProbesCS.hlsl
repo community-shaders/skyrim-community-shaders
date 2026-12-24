@@ -1,3 +1,4 @@
+#include "Common/SharedData.hlsli"
 #include "RTGI/Common.hlsli"
 
 StructuredBuffer<uint2> TraceList : register(t0);
@@ -16,6 +17,30 @@ namespace RTGI
 			EventsRW[slot + 1] = probe | (event << 24);
 	}
 
+	// Keeps how much of the rain reaches a probe: the share of open sky among its rays towards where the rain comes from
+	void Shelter(uint entry, uint probe, uint cycle)
+	{
+		static const float CONE = 8.0;  // Cosine power
+		float4 rotation = CycleRotation(cycle);
+		float open = 0.0, sum = 0.0;
+		[loop] for (uint ray = 0; ray < RAYS_PER_PROBE; ray++)
+		{
+			float range = UnpackRay(Rays[probe * RAYS_PER_PROBE + ray]).w;
+			float weight = range != 0.0 ? pow(saturate(dot(RayDirection(ray, rotation), RainSource)), CONE) : 0.0;
+			sum += weight;
+			open += range >= 0.99 * MAX_RAY_DISTANCE ? weight : 0.0;
+		}
+		if (sum <= 0.0)
+			return;
+		uint info = ProbeInfoRW[probe];
+		float reaches = SharedData::InInterior || SharedData::HideSky ? 0.0 : open / sum;
+		// The rays turn from cycle to cycle: at the edge of a roof they do not always agree
+		if (entry >= FullCount)
+			reaches = lerp(float((info >> PROBE_SHELTER_SHIFT) & PROBE_SHELTER) / float(PROBE_SHELTER), reaches, 0.35);
+		uint stored = uint(reaches * float(PROBE_SHELTER) + 0.5);
+		ProbeInfoRW[probe] = (info & ~(PROBE_SHELTER << PROBE_SHELTER_SHIFT)) | (stored << PROBE_SHELTER_SHIFT);
+	}
+
 	// Moves a probe out of geometry and away from surfaces, and rests one that nothing can gather. It is judged
 	// once all its rays come from where it stands: after a full trace, or its cycle's last slice, and not before
 	// a cycle has passed since it moved. It moves only so often, or one between two surfaces would step to and
@@ -26,7 +51,10 @@ namespace RTGI
 		uint probe = item.x & 0xFFFFFF;
 		uint state = asuint(ProbeDataRW[probe].w);
 		uint moves = state >> 24;
-		if ((entry >= FullCount && (item.x >> 24) + 1 != SliceStride) || item.y < (state & 0xFFFFFF))
+		if (entry >= FullCount && (item.x >> 24) + 1 != SliceStride)
+			return;
+		Shelter(entry, probe, item.y);
+		if (item.y < (state & 0xFFFFFF))
 			return;
 
 		uint cascade;

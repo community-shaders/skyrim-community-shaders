@@ -128,6 +128,7 @@ private:
 		uint debugCascade;
 		uint glowRoot;
 		uint firstGlow;
+		float3 rainSource;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -195,7 +196,7 @@ private:
 	void KeepCamera();
 	void BindForward();
 	void UnbindForward();
-	void UpdateForward(bool a_ready);
+	void UpdateForward(const float3& a_eye);
 	void UpdateSky();
 	void UpdateConstants();
 	void UpdateProbes();
@@ -235,6 +236,7 @@ private:
 	std::array<DirectX::XMINT3, kCascades> cascadeBase{};
 	std::array<double, kCascades> cascadeMovedAt{};
 	float3 cascadeCenter{};
+	bool forwardReady = false;  ///< Whether the probes have light for the shaders of what is drawn
 	bool cascadesPlaced = false;
 	bool sceneSettled = false;
 	bool arriving = true;

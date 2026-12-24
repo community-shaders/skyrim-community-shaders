@@ -82,6 +82,45 @@ namespace RTGI
 		return GatherIrradiance(position + Eye(), normal, -normalize(position));
 	}
 
+	// How much of the rain reaches a surface, up to 1. Each probe keeps its own share, so this reads none of their maps
+	float RainReaching(float3 position, float3 normal)
+	{
+		float3 surface = position + Eye();
+		float3 biased = surface + normal * NormalBias;
+		float result = 0.0, remaining = 1.0;
+		[loop] for (uint cascade = 0; cascade < CascadeCount && remaining > 1e-2; cascade++)
+		{
+			float fade = CascadeFade(cascade, biased);
+			if (fade <= 0.0)
+				continue;
+			float spacing = CascadeOrigin[cascade].w;
+			int3 base = CascadeBase[cascade].xyz;
+			float3 grid = biased / spacing - float3(base);
+			int3 corner = clamp(int3(floor(grid)), 0, ProbeCounts.xyz - 2);
+			float3 alpha = saturate(grid - float3(corner));
+			float sum = 0.0, weightSum = 0.0;
+			[loop] for (uint i = 0; i < 8; i++)
+			{
+				int3 offset = int3(i & 1, (i >> 1) & 1, i >> 2);
+				int3 coord = base + corner + offset;
+				uint info = ProbeInfo[ProbeIndex(cascade, RingPlace(coord))];
+				if (!Usable(info))
+					continue;
+				// Those behind the surface are under the roof it may be
+				float3 toProbe = float3(coord) * spacing - surface;
+				float facing = saturate(dot(toProbe, normal) / max(length(toProbe), 1e-2)) + 0.01;
+				float weight = facing * CornerWeight(alpha, offset);
+				sum += weight * float((info >> PROBE_SHELTER_SHIFT) & PROBE_SHELTER) / float(PROBE_SHELTER);
+				weightSum += weight;
+			}
+			if (weightSum > 0.0) {
+				result += remaining * fade * sum / weightSum;
+				remaining *= 1.0 - fade;
+			}
+		}
+		return saturate(result + remaining);
+	}
+
 	// The probes' light in place of the game's ambient light, in the same terms
 	float3 AmbientLight(float3 ambient, float3 position, float3 normal)
 	{

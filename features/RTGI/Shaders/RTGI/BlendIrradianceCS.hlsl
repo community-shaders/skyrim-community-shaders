@@ -119,7 +119,7 @@ namespace RTGI
 			return;
 		backfaces = backfaces * int(FIXED_RAY_STRIDE) + (full ? 0 : int(info & PROBE_BACKFACES));
 		uint age = full ? 0 : uint(min(float(info >> PROBE_AGE_SHIFT) * unchanged + 1.0, float(PROBE_LONGEST_AGE)));
-		ProbeInfoRW[probe] = uint(clamp(backfaces, 0, int(RAYS_PER_PROBE))) | PROBE_TRACED | (info & PROBE_INACTIVE) | (age << PROBE_AGE_SHIFT);
+		ProbeInfoRW[probe] = uint(clamp(backfaces, 0, int(RAYS_PER_PROBE))) | PROBE_TRACED | (info & (PROBE_INACTIVE | (PROBE_SHELTER << PROBE_SHELTER_SHIFT))) | (age << PROBE_AGE_SHIFT);
 		if (!full && FixedRay(slice)) {
 			// Against what its rays see on average: a dim one among the few does not count for much
 			float seen = Color::RGBToLuminance(sum.rgb) / max(sum.w, 1e-4) * float(SliceRays);

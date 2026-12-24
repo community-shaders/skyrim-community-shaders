@@ -29,6 +29,8 @@ namespace RTGI
 	static const uint EVENT_INACTIVE = 2;
 	static const uint EVENT_ACTIVE = 3;         // And trace all its rays again
 	static const uint PROBE_BACKFACES = 0x1FF;  // Rays that saw a back face
+	static const uint PROBE_SHELTER_SHIFT = 9;  // How much of the rain reaches it
+	static const uint PROBE_SHELTER = 0x7F;     // What those bits hold
 	static const uint PROBE_TRACED = 0x10000;
 	static const uint PROBE_INACTIVE = 0x20000;
 	static const uint PROBE_AGE_SHIFT = 18;         // Above it: updates since its light last changed
@@ -85,8 +87,9 @@ namespace RTGI
 		uint MultiBounce;
 		uint DebugView;
 		uint DebugCascade;
-		uint GlowRoot;   // Where the tree of the effects that give light starts among the top nodes. 0 without any
-		uint FirstGlow;  // The first of them among the instances
+		uint GlowRoot;      // Where the tree of the effects that give light starts among the top nodes. 0 without any
+		uint FirstGlow;     // The first of them among the instances
+		float3 RainSource;  // Towards where the rain comes from
 	};
 
 	SamplerState LinearClampSampler : register(s0);

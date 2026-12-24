@@ -1002,9 +1002,10 @@ bool HasBackLighting()
 
 #	define LinearSampler SampColorSampler
 
-#	if defined(RAYTRACED_GI) && !defined(DEFERRED)
+#	if defined(RAYTRACED_GI) && (!defined(DEFERRED) || defined(WETNESS_EFFECTS))
 #		include "RTGI/Forward.hlsli"
-#	elif defined(RAYTRACED_GI)
+#	endif
+#	if defined(RAYTRACED_GI) && defined(DEFERRED)
 #		include "RTGI/LightOcclusion.hlsli"
 #	endif
 
@@ -1491,7 +1492,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	if (SharedData::extendedMaterialSettings.EnableParallaxWarpingFix
 #			if defined(LANDSCAPE)
-	    && LANDSCAPE_PARALLAX_ENABLED
+		&& LANDSCAPE_PARALLAX_ENABLED
 #			endif
 	) {
 		float3 ndx = ddx(vertexNormal);
@@ -2670,6 +2671,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(WETNESS_EFFECTS)
 	float wetnessOcclusion = inWorld;
+#		if defined(RAYTRACED_GI)
+	[branch] if (SharedData::wetnessEffectsSettings.Wetness > 0.0 && RTGI::LightsForward())
+		wetnessOcclusion = RTGI::RainReaching(input.WorldPosition.xyz, worldNormal.xyz);
+#		endif
 	float rainWetnessOverride = -1.0;
 	float rainWetnessAdd = 0.0;
 
@@ -3551,7 +3556,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	if (any(indirectLobeWeights.specular > 0)
 #		if defined(WETNESS_EFFECTS) && !defined(PBR_MATO)
-	    || any(wetnessReflectance > 0)
+		|| any(wetnessReflectance > 0)
 #		endif
 	)
 #		if defined(WORLD_REFLECTIONS)

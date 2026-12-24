@@ -707,6 +707,12 @@ void RTGI::UpdateConstants()
 	data.debugView = settings.DebugView;
 	data.debugCascade = settings.DebugCascade;
 	std::tie(data.glowRoot, data.firstGlow) = tracker->Glow();
+	const auto rain = RE::Precipitation::GetDirection();
+	data.rainSource = { -rain.x, -rain.y, -rain.z };
+	// None has fallen yet, or it is no direction that rain comes from
+	if (!(data.rainSource.z > 0.0f))
+		data.rainSource = { 0.0f, 0.0f, 1.0f };
+	data.rainSource.Normalize();
 	constantBuffer->Update(data);
 }
 
@@ -885,6 +891,9 @@ void RTGI::Prepass()
 {
 	UnbindForward();
 	DrawOcclusion();
+	// The probes are the last frame's, but what is drawn now is placed from where the camera is now
+	const auto eye = Util::GetEyePosition();
+	UpdateForward({ eye.x, eye.y, eye.z });
 	BindForward();
 }
 
@@ -980,18 +989,19 @@ void RTGI::BindCompute(bool a_bind)
 	context->CSSetShaderResources(kForwardSkyView, static_cast<UINT>(farViews.size()), farViews.data());
 }
 
-void RTGI::UpdateForward(bool a_ready)
+void RTGI::UpdateForward(const float3& a_eye)
 {
 	ForwardGrid grid{};
 	for (uint cascade = 0; cascade < kCascades; ++cascade) {
-		grid.cascadeOrigin[cascade] = { cascadeCenter.x, cascadeCenter.y, cascadeCenter.z, CascadeSpacing(cascade) };
+		grid.cascadeOrigin[cascade] = { a_eye.x, a_eye.y, a_eye.z, CascadeSpacing(cascade) };
 		grid.cascadeBase[cascade] = { cascadeBase[cascade].x, cascadeBase[cascade].y, cascadeBase[cascade].z, 0 };
 	}
 	grid.probeCounts = { kProbesXY, kProbesXY, kProbesZ, static_cast<int>(kProbesPerCascade) };
 	grid.cascadeCount = kCascades;
 	grid.normalBias = settings.NormalBias * kUnitsPerMetre;
 	grid.viewBias = settings.ViewBias * kUnitsPerMetre;
-	grid.ready = a_ready;
+	// Far from where the cascades last were, the probes know nothing of what is drawn
+	grid.ready = forwardReady && float3::Distance(a_eye, cascadeCenter) < kProbesXY / 4 * CascadeSpacing(0);
 	forwardGrid->Update(&grid, sizeof(grid));
 }
 
@@ -1024,7 +1034,8 @@ void RTGI::DrawIrradiance()
 		globals::d3d::context->ClearUnorderedAccessViewFloat(surroundingsTexture->uav.get(), black);
 		globals::d3d::context->GenerateMips(surroundingsTexture->srv.get());
 	}
-	UpdateForward(tracker->Ready() && !firstLight);
+	forwardReady = tracker->Ready() && !firstLight;
+	UpdateForward(cascadeCenter);
 	BindForward();
 	if (settings.LogStatistics)
 		LogStatistics();

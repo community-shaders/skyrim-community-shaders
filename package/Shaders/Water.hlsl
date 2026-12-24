@@ -1229,7 +1229,12 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition);
 	const bool inWorld = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld);
 
-	WaterNormalData waterData = GetWaterNormal(input, distanceBlendFactor, depthControl.z, viewDirection, depth, inWorld);
+	float rainReaching = inWorld;
+#			if defined(RAYTRACED_GI) && defined(WETNESS_EFFECTS)
+	[branch] if (SharedData::wetnessEffectsSettings.Raining > 0.0 && RTGI::LightsForward())
+		rainReaching = RTGI::RainReaching(input.WPosition.xyz, float3(0, 0, 1));
+#			endif
+	WaterNormalData waterData = GetWaterNormal(input, distanceBlendFactor, depthControl.z, viewDirection, depth, rainReaching);
 
 	float3 normal = waterData.normal;
 

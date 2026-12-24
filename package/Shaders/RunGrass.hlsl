@@ -724,6 +724,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float waterHeight = waterData.w;
 	float3 wetnessWorldPosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
 	float wetnessOcclusion = 1.0;
+#					if defined(RAYTRACED_GI)
+	[branch] if (SharedData::wetnessEffectsSettings.Wetness > 0.0 && RTGI::LightsForward())
+		wetnessOcclusion = RTGI::RainReaching(input.WorldPosition.xyz, float3(0, 0, 1));
+#					endif
 	WetnessEffects::SurfaceWetnessState wetnessState = WetnessEffects::GetSurfaceWetnessState(input.WorldPosition.xyz, wetnessWorldPosition, wetnessWorldPosition, normal, vertexNormal, waterHeight, wetnessOcclusion, nearFactor, GetGrassRainWetness(vertexNormal), 0.0, false, false);
 	float wetnessPorosity = 1.0;
 	WetnessEffects::ApplySurfaceWetnessAlbedo(material.BaseColor, wetnessState, wetnessPorosity);
@@ -1030,6 +1034,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float waterHeight = waterData.w;
 	float3 wetnessWorldPosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
 	float wetnessOcclusion = 1.0;
+#					if defined(RAYTRACED_GI)
+	[branch] if (SharedData::wetnessEffectsSettings.Wetness > 0.0 && RTGI::LightsForward())
+		wetnessOcclusion = RTGI::RainReaching(input.WorldPosition.xyz, float3(0, 0, 1));
+#					endif
 	WetnessEffects::SurfaceWetnessState wetnessState = WetnessEffects::GetSurfaceWetnessState(input.WorldPosition.xyz, wetnessWorldPosition, wetnessWorldPosition, normal, vertexNormal, waterHeight, wetnessOcclusion, nearFactor, GetGrassRainWetness(vertexNormal), 0.0, false, false);
 	float wetnessPorosity = 1.0;
 	WetnessEffects::ApplySurfaceWetnessAlbedo(baseColor.xyz, wetnessState, wetnessPorosity);
