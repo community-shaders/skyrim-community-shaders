@@ -94,6 +94,7 @@ namespace SceneRenderer
 		mix(producer.recentActiveViews.size());
 		for (const auto active : producer.recentActiveViews)
 			mix(active);
+		mix(inputs.shadowHoldableViews);
 		group = ImplProducer::kKeyBound;
 		mix(owner.shadowBoundOutgrown);
 	}
@@ -175,12 +176,19 @@ namespace SceneRenderer
 		// Variants share the full shape but record only a recent set of views, such as an interior frame without the maps.
 		const auto full = made.shadow.back();
 		const std::uint64_t all = full->views.size() >= 64 ? ~0ull : ((1ull << full->views.size()) - 1);
-		for (const auto active : producer.recentActiveViews) {
-			if ((active & all) == all || (active & all) == 0)
-				continue;
+		const std::size_t first = made.shadow.size();
+		const auto record = [&](std::uint64_t a_views) {
+			if (a_views == all || a_views == 0 ||
+				std::any_of(made.shadow.begin() + first, made.shadow.end(), [&](const auto& a_made) { return a_made->activeViews == a_views; }))
+				return;
 			auto variant = std::make_shared<ShadowFrame>(*full);
-			variant->activeViews = active & all;
+			variant->activeViews = a_views;
 			made.shadow.push_back(std::move(variant));
+		};
+		for (const auto active : producer.recentActiveViews) {
+			record(active & all);
+			// Most frames of a set whose maps are reused draw it without them.
+			record(active & all & ~inputs.shadowHoldableViews);
 		}
 	}
 
@@ -221,6 +229,7 @@ namespace SceneRenderer
 		a_next.occlusionLayouts = OcclusionLayouts();
 		a_next.shadowPlacements = shadowPlacements;
 		a_next.shadowActiveViews = lastActiveViews;
+		a_next.shadowHoldableViews = holdableViews;
 		a_next.shadowSlots = SlotBuffers();
 	}
 

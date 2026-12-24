@@ -2989,6 +2989,15 @@ the parities.
     and caster volume and the full-frustum camera. DCLF derives view, projection, eye, viewport and each culling process's planes
     (`SunViews::CullPlanes`: the cascade process's `customCullPlanes` when `doCustomCullPlanes`), which feed the shadow epoch
     and the entry rule.
+-   **Reused sun cascades** (`Features/Shadows/Native/SunReuse`, `CS_DCLF_SUN_REUSE`): the second and third cascades' maps are kept for
+    up to 8 and 16 render frames, as D3D11's `ShadowCascadeCacheFix` keeps them, which bounds how far a moving caster's shadow lags.
+    The render side decides when it adopts the light set. A redraw places the cascade in a texel-snapped square around its slice's
+    bounding sphere, 15% wider (5% along the sun, as the depth bias grows with the range), with every caster of that box (`ShadowCameras::Camera::wholeBox`: no full-frustum entry test). A frame
+    that keeps the map puts the camera and light transform of its draw into the frame's set, so every reader samples it with the
+    matrices it was drawn with. The slice of the frame's own camera is tested against the box each frame, and one that is not wholly
+    inside redraws the cascade in the same frame, so a turn or a step never samples past a map. A reused view is neither captured nor
+    cleared (`IndirectDraws::HoldShadowView`), and the revisions record the recent view sets with and without the held views. Interiors
+    reuse nothing, because Interior Sun's window entry maps belong to the frame that drew the cascade.
 -   **Local light views** (`Features/Shadows/Local/LightViews`): the same arithmetic per descriptor. A point light's
     `BSParabolicCullingProcess` culls without planes: by the light's sphere and descriptor 0's equatorial plane, which
     `FUN_141519d20` takes from that camera (its position and forward, the NiLight's `radius.x`). Each view carries them

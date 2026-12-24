@@ -170,6 +170,18 @@ namespace SceneRenderer
 		if (ShadowViews::Get().Unrecorded())
 			++impl->shadowUnrecorded;
 		impl->shadowEngine->pendingViews.clear();
+		impl->shadowEngine->heldViews = 0;
+	}
+
+	void IndirectDraws::HoldShadowView(std::uint32_t a_target, std::uint32_t a_slice)
+	{
+		using T = RE::RENDER_TARGETS_DEPTHSTENCIL;
+		const std::uint32_t targetIndex = a_target == T::kSHADOWMAPS_ESRAM ? 0u : a_target == T::kVOLUMETRIC_LIGHTING_SHADOWMAPS_ESRAM ? 2u :
+		                                                                                                                                 ~0u;
+		auto& engine = *impl->shadowEngine;
+		for (const auto& placement : engine.shadowPlacements)
+			if (placement.target == targetIndex && placement.slice == a_slice && placement.slot - kFirstShadowViewSlot < 64)
+				engine.heldViews |= 1ull << (placement.slot - kFirstShadowViewSlot);
 	}
 
 	void IndirectDraws::TraceShadowViews(std::vector<ShadowViewTrace>& a_out) const
@@ -236,6 +248,7 @@ namespace SceneRenderer
 		const auto* camera = OwnCameraOf(*shadowView, Scene::FrameView::Get().SceneStep(), view);
 		if (!camera || !ApplyOwnViewport(view, *camera, target))
 			return fmt::format("its {} source has no camera for it", ShadowViews::KindName(shadowView->kind));
+		view.sunEntry = view.sunView && !camera->wholeBox;
 		// A focus view draws over its whole slice. See FocusToSlice.
 		if (shadowView->focus)
 			if (auto* texture = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer)->GetDepthStencilData().depthStencils[target].texture) {

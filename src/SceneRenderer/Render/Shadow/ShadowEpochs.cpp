@@ -311,7 +311,7 @@ namespace SceneRenderer
 					auto latch = ShadowViewLatch(view, inputCount, frameNumber, seedsIndex);
 					const std::uint32_t classFlags = view.casterClass ? kCullVolumetricOnly : view.modeIndex == kParabolicShadowMode ? 0u : kCullCastersOnly;
 					latch.cullFlags = (view.hasViewProj ? (1u | (view.renderMode == 0xE ? kCullNoNearPlane : 0u)) : 0u) | classFlags |
-					                  (view.sunView ? kCullSunEntry : 0u) | KeyWordOf(view.modeIndex);
+					                  (view.sunEntry ? kCullSunEntry : 0u) | KeyWordOf(view.modeIndex);
 					// Only sun views drop casters below the texel threshold. Occlusion maps use their own minRadius.
 					if (view.sunView && view.hasViewProj)
 						if (const float radius = SunCasterMinRadius(latch.viewProj, view.width, view.height, minTexels); radius > 0.0f) {
@@ -765,7 +765,8 @@ namespace SceneRenderer
 			const auto record = Draws::UploadShadowArena(commit);
 			impl->revisions.latchedMisses += Draws::LatchShadowCsBlocks(commit, latchRun, record);
 			TracyCZoneEnd(arenaZone);
-			engine.lastActiveViews = active;
+			engine.lastActiveViews = active | engine.heldViews;
+			engine.holdableViews |= engine.heldViews;
 			// Views that share draw arguments must not draw in the same frame, or they overwrite each other's draws.
 			if (revisionShape) {
 				std::uint64_t ownersSeen = 0;

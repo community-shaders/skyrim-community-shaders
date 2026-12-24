@@ -306,11 +306,16 @@ namespace DCLF::Features::Shadows::Engine
 		// Where the frame's views were decided, what keeps DCLF from drawing them was named already.
 		bool drawn = SceneRenderer::ShadowViews::Get().DclfDraws();
 		if (drawn)
-			for (const auto& draw : a_light.draws)
+			for (const auto& draw : a_light.draws) {
+				if (draw.reused) {
+					SceneRenderer::IndirectDraws::Get().HoldShadowView(static_cast<std::uint32_t>(draw.target), draw.slice);
+					continue;
+				}
 				if (const auto why = SceneRenderer::IndirectDraws::Get().CaptureShadowView(draw.view, draw.mode, draw.parabola); !why.empty())
 					drawn = undrawn(fmt::format("view {} (mode {:#x}): {}", draw.view, draw.mode, why));
+			}
 		for (const auto& draw : a_light.draws)
-			if (draw.clear && draw.target >= 0)
+			if (draw.clear && draw.target >= 0 && !draw.reused)
 				ClearSlice(static_cast<std::uint32_t>(draw.target), draw.slice);
 		ApplyLeft(a_light.left, parabolic);
 		return drawn;

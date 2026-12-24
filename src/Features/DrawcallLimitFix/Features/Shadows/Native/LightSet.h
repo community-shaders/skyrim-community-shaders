@@ -74,6 +74,7 @@ namespace DCLF::Features::Shadows::Native
 		std::int32_t target = -1;         // the depth target and slice the draw clears when clear is set
 		std::uint32_t slice = 0;
 		bool clear = false;
+		bool reused = false;  // native's render side: the slice keeps an earlier frame's draw (ReuseSun), so it is neither cleared nor drawn
 	};
 
 	/** @brief What the light's last draw leaves for the world's later passes: SetCameraData's inputs, the accumulator and render mode. */
@@ -147,6 +148,8 @@ namespace DCLF::Features::Shadows::Native
 		// half made them (the sun trace's reference).
 		std::array<bool, 3> refit{};
 		std::array<std::array<float, 16>, 3> fitted{};
+		// Which cascades' maps keep an earlier frame's draw. Their light transforms are that draw's.
+		std::array<bool, 3> reused{};
 	};
 
 	/**

@@ -172,7 +172,7 @@ namespace DCLF::Features::Actors
 		drawn.fullFrusta = a_board.fullFrusta;
 		for (std::uint32_t i = 0; i < a_board.count && i < Shadows::Sun::SunFrame::kMaxCascades; ++i)
 			if (a_board.cascades[i].valid)
-				drawn.cascades.push_back(a_board.cascades[i].cull);
+				drawn.cascades.push_back(a_board.cascades[i].wholeBox ? a_board.cascades[i].caster : a_board.cascades[i].cull);
 		std::scoped_lock lock(Drawn().mutex);
 		auto& boards = Drawn().boards;
 		if (boards.size() >= kMaxDrawnSuns)

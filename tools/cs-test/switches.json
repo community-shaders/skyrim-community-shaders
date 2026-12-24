@@ -1067,6 +1067,16 @@
 			"description": "1: the periodic report"
 		},
 		{
+			"name": "CS_DCLF_SUN_REUSE",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "feature",
+			"family": "dclf",
+			"description": "0: native: the far sun shadow cascades are drawn every frame instead of reusing their maps for up to 8 and 16 frames (dclf:sun-reuse turns it on or off in a session)"
+		},
+		{
 			"name": "CS_DCLF_TABLE_START",
 			"key": "",
 			"type": "string",

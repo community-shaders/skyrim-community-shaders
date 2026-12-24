@@ -37,6 +37,7 @@
 #include "State.h"
 #include "Vram/VramLedger.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Native/SunReuse.h"
 #include "Features/DrawcallLimitFix/Features/TextureStreaming/TextureStreaming.h"
 #include "TextureStreaming/Census.h"
 #include "EnginePorts/Textures/TextureFeedback.h"
@@ -318,6 +319,11 @@ namespace DCLF
 				const auto path = ::Testing::RunDirectory() / (command.substr(16) + ".txt");
 				if (!Diagnostics::WriteSlotTable(path))
 					a_error = fmt::format("{}: could not write {}", command, path.string());
+				return true;
+			}
+			// "dclf:sun-reuse=0|1" draws the far sun cascades every frame, or reuses their maps (Features/Shadows/Native/SunReuse.h).
+			if (command.rfind("dclf:sun-reuse=", 0) == 0) {
+				Features::Shadows::Native::SetSunReuse(command.substr(15) != "0");
 				return true;
 			}
 			// "dclf:shadow-min-texels=<texels>" sets the sun cascades' size cull, 0 for off.

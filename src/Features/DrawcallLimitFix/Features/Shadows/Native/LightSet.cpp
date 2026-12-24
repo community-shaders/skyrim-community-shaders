@@ -9,6 +9,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/SunCamera.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Native/SunReuse.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunViews.h"
 #include "Features/DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
 #include "Snapshot/FrameCamera.h"
@@ -437,7 +438,8 @@ namespace DCLF::Features::Shadows::Native
 		 * @brief a_set as this render frame draws it. The render side draws with its own camera (Snapshot::FrameCamera::View),
 		 * which late look and the presentation blend move away from the camera the game half fitted the sun's cascades to. The copy
 		 * carries the cascades refitted to the drawn camera (RefitSun): the board the maps, the caster culls and the colour pass read,
-		 * and the light transforms the masks, Deferred and volumetric lighting read. Of the candidates it keeps those the
+		 * and the light transforms the masks, Deferred and volumetric lighting read. A far cascade whose map is reused has the camera and
+		 * transform the map was drawn with instead, and is not drawn (ReuseSun). Of the candidates it keeps those the
 		 * drawn camera sees (PickLights). Every reader of the frame reads the one copy.
 		 */
 		std::shared_ptr<const LightSet> Drawn(std::shared_ptr<const LightSet> a_set)
@@ -454,14 +456,22 @@ namespace DCLF::Features::Shadows::Native
 				auto board = std::make_shared<Sun::SunFrame>();
 				CascadeTransforms refitted{};
 				std::array<bool, 3> moved{};
-				if (RefitSun(*a_set->boards.sun, drawn, fitted, transforms, *board, refitted, moved)) {
+				const bool refit = RefitSun(*a_set->boards.sun, drawn, fitted, transforms, *board, refitted, moved);
+				if (!refit)
+					*board = *a_set->boards.sun;
+				SunReuse reuse;
+				if (a_set->Find(a_set->sun.light))
+					reuse = ReuseSun(a_set->sun.light, drawn, *board, refitted, transforms);
+				else
+					ForgetSunMaps();
+				if (refit || reuse.Any()) {
 					// The next update's animation stamp tests the cascades this render draws (ActorRate.cpp).
 					Actors::PostDrawnSun(*board);
 					set = std::make_shared<LightSet>(*a_set);
 					set->boards.sun = std::move(board);
 					const auto sunLight = std::ranges::find(set->lights, set->sun.light, &ShadowLight::light);
 					for (std::uint32_t i = 0; i < transforms; ++i) {
-						if (!moved[i])
+						if (!moved[i] && !reuse.placed[i] && !reuse.reused[i])
 							continue;
 						set->sun.refit[i] = true;
 						set->sun.fitted[i] = fitted[i];
@@ -469,7 +479,15 @@ namespace DCLF::Features::Shadows::Native
 						if (sunLight != set->lights.end() && i < sunLight->descriptors.size())
 							sunLight->descriptors[i].lightTransform = refitted[i];
 					}
+					set->sun.reused = reuse.reused;
+					using T = RE::RENDER_TARGETS_DEPTHSTENCIL;
+					if (sunLight != set->lights.end())
+						for (auto& draw : sunLight->draws)
+							draw.reused = (draw.target == T::kSHADOWMAPS_ESRAM || draw.target == T::kVOLUMETRIC_LIGHTING_SHADOWMAPS_ESRAM) &&
+							              draw.slice < reuse.reused.size() && reuse.reused[draw.slice];
 				}
+			} else {
+				ForgetSunMaps();
 			}
 			if (!set)
 				set = std::make_shared<LightSet>(*a_set);

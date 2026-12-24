@@ -53,6 +53,7 @@ namespace SceneRenderer::Draws
 		// 0 for ordinary casters, 1 for the volumetric lighting copy, which draws only volumetric-only casters.
 		std::uint32_t casterClass = 0;
 		bool sunView = false;
+		bool sunEntry = false;  // a sun view that also drops the casters whose shadows miss the whole view frustum
 		bool focus = false;    // draws only focusTarget's members
 		const void* focusTarget = nullptr;
 		std::uint32_t portalContext = 0;

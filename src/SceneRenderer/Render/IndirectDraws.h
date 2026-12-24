@@ -505,6 +505,12 @@ namespace SceneRenderer
 		 */
 		std::string CaptureShadowView(std::uint32_t a_viewId, std::uint32_t a_renderMode, const std::array<float, 2>& a_parabola);
 
+		/**
+		 * @brief A sun cascade's map (depth target a_target, slice a_slice) keeps an earlier frame's draw this frame: its view is not
+		 * captured. The revisions then record the shadow epoch without the views seen held here too.
+		 */
+		void HoldShadowView(std::uint32_t a_target, std::uint32_t a_slice);
+
 		/** @brief A captured shadow view's draw values, for the sun trace (SunWatch.cpp). */
 		struct ShadowViewTrace
 		{
@@ -523,6 +529,7 @@ namespace SceneRenderer
 		 * flattened caster's depth carries (1: bits 0-4, 2: 5-9, 3: 10-14; Utility.hlsl, DCLFEyeDelta.w). Render thread.
 		 */
 		static void SetShadowTraceBits(std::uint32_t a_bits) { shadowTraceBits = a_bits; }
+		static std::uint32_t ShadowTraceBits() { return shadowTraceBits; }
 
 	private:
 		static inline std::uint32_t shadowTraceBits = 0;

@@ -707,6 +707,7 @@ namespace DCLF::Features::ShadowMask
 			row.Add(cell("port_b"), fitCascade.port[3]);
 			row.Add(cell("units_per_texel"), fitCascade.unitsPerTexel);
 			row.Add(cell("refit"), have && a_set->sun.refit[i] ? 1 : 0);
+			row.Add(cell("reused"), have && a_set->sun.reused[i] ? 1 : 0);
 			for (std::uint32_t k = 0; k < 16; ++k)
 				row.Add(cell(std::format("lt{}", k)), transform[k]);
 
@@ -761,7 +762,7 @@ namespace DCLF::Features::ShadowMask
 					if (a_bad)
 						problems += std::format(" cascade {}: {};", i, a_text);
 				};
-				note(!view, "no captured view draws its map");
+				note(!view && !a_set->sun.reused[i], "no captured view draws its map");
 				// The engine's own fit leaves the fitted slice a little outside (about 0.001 of the depth range and, for the last cascade,
 				// some tens of texels), so the drawn slice is judged by what it adds to that.
 				note(drawnReach.depthFar - fitReach.depthFar > 5e-4,
