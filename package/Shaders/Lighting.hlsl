@@ -2546,6 +2546,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// image-based and deferred reflections follow the page like TruePBR land (min roughness: PBR::Constants).
 	material.F0 = lerp(lodPbrRmaos.w, baseColor.xyz, lodPbrRmaos.y) * lodPbrWeight;
 	material.Roughness = lerp(1.0, clamp(lodPbrRmaos.x, 0.04, 1.0), lodPbrWeight);
+	material.AO = lerp(1.0, lodPbrRmaos.z, lodPbrWeight);
 #		else
 	material.SpecularColor = hasSpecular ? SpecularColor.xyz : 0;
 #		endif
@@ -3081,7 +3082,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		dirLightOutput.specular *= saturate(dot(N, dirLightContext.lightDir));
 		[branch] if (lodPbrWeight > 0.0)
 		{
-			// TruePBR land's sun specular (PBR::GetDirectLightInput without glints, fuzz or thin surfaces).
+			// TruePBR land's sun lighting (PBR::GetDirectLightInput without glints, fuzz or thin surfaces).
 			const float roughness = material.Roughness;
 			const float3 L = LightDisk::SpecularDirection(N, V, dirLightContext.lightDir, dirLightContext.lightDisk);
 			const float3 H = normalize(V + L);
@@ -3092,7 +3093,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			const float3 F = BRDF::F_Schlick(material.F0 / lodPbrWeight, saturate(dot(V, H)));
 			// Legacy light units, scaled as EvaluateWetnessLighting scales its PBR lobe in legacy shaders.
 			const float3 pbrSpecular = D * visibility * F * dirLightContext.lightColor * dirLightContext.detailedShadow * NdotL * Color::PBRLightingCompensation * Color::PBRLightingScale;
-			dirLightOutput.specular = lerp(dirLightOutput.specular, pbrSpecular, lodPbrWeight);
+			const float microShadow = SharedData::truePBRSettings.EnableMicroShadows != 0 ? lerp(1.0, ApproximateDirectOcculusion(material.AO, dot(N, dirLightContext.lightDir)), SharedData::truePBRSettings.MicroShadowStrength) : 1.0;
+			dirLightOutput.specular = lerp(dirLightOutput.specular, pbrSpecular * microShadow, lodPbrWeight);
+			dirLightOutput.diffuse *= lerp(1.0, (1.0 - F) * microShadow, lodPbrWeight);
 		}
 #	endif
 		dirLightOutput.transmission *= dirTransmissionContactShadow;
@@ -3495,6 +3498,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		GetIndirectLobeWeights(indirectLobeWeights, indirectContext, material,
 			uvOriginal);
 
+#	if defined(EM_LOD_TERRAIN) && !defined(TRUE_PBR)
+	// Ambient occlusion as PBR::GetIndirectLobeWeights applies it; a legacy page's AO is 1, which changes nothing.
+	indirectLobeWeights.diffuse *= MultiBounceAO(material.BaseColor, material.AO);
+	indirectLobeWeights.specular *= SpecularOcclusion(saturate(dot(indirectContext.worldNormal, indirectContext.viewDir)), material.Roughness * material.Roughness, material.AO);
+#	endif
+
 #	if defined(CS_SKIN_SHADING) && defined(SSS) && defined(DEFERRED)
 	const float skinDiffuseAO = skinEnabled ? saturate(Skin::DiffuseAO(material)) : 1.0f;
 #	endif
@@ -3588,6 +3597,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		specularColor *= Color::PBRLightingScale;
 		indirectLobeWeights.diffuse *= Color::PBRLightingScale;
 	}
+#	elif defined(EM_LOD_TERRAIN)
+	// The PBR sun specular above already carries the scale.
+	const float lodPbrScale = lerp(1.0, Color::PBRLightingScale, lodPbrWeight);
+	color.xyz *= lodPbrScale;
+	indirectLobeWeights.diffuse *= lodPbrScale;
 #	endif
 
 	float3 outputAlbedo = indirectLobeWeights.diffuse * vertexColor.xyz;
@@ -3598,6 +3612,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3 skylightingAlbedo = outputAlbedo;
 #		if defined(TRUE_PBR)
 	skylightingAlbedo /= Color::PBRLightingScale;
+#		elif defined(EM_LOD_TERRAIN)
+	skylightingAlbedo /= lodPbrScale;
 #		endif
 	Skylighting::ApplySkylighting(color.xyz, directionalAmbientColor, skylightingAlbedo, skylightingDiffuse);
 #	endif
