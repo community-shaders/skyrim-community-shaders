@@ -17,8 +17,6 @@
 
 #if defined(IBL)
 #	include "IBL/IBL.hlsli"
-#elif defined(SKYLIGHTING)
-#	include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 #endif
 
 #include "Common/DirectionalShadowLightData.hlsli"

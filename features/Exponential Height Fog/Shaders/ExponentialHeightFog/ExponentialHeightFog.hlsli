@@ -8,10 +8,6 @@
 #include "Common/SharedData.hlsli"
 #include "ExponentialHeightFog/VolumetricFogCommon.hlsli"
 
-#if defined(DYNAMIC_CUBEMAPS)
-#	include "DynamicCubemaps/DynamicCubemaps.hlsli"
-#endif
-
 #if defined(IBL)
 #	include "IBL/IBL.hlsli"
 #endif
@@ -250,26 +246,22 @@ namespace ExponentialHeightFog
 		float3 fogInscatteringColor = originalFogColor * SharedData::exponentialHeightFogSettings.originalFogColorAmount;
 		fogInscatteringColor += SharedData::exponentialHeightFogSettings.fogInscatteringColor.rgb * SharedData::exponentialHeightFogSettings.fogInscatteringColor.a;
 
-#if defined(IBL) || defined(DYNAMIC_CUBEMAPS)
 		float cubemapMipLevel = SharedData::exponentialHeightFogSettings.cubemapMipLevel;
 		float3 cubemapDirection = normalize(lerp(positionWS, float3(0, 0, 1), saturate((cubemapMipLevel + 1) / 9)));
 		float3 inscattering = 0.0;
 		[branch] if (SharedData::InInterior)
 		{
-#	if defined(DYNAMIC_CUBEMAPS)
-			if (SharedData::exponentialHeightFogSettings.useDynamicCubemaps > 0)
-				inscattering = DynamicCubemaps::EnvTexture.SampleLevel(SampColorSampler, cubemapDirection, cubemapMipLevel).xyz;
-#	endif
+			if (SharedData::exponentialHeightFogSettings.useAmbientLight > 0)
+				inscattering = Color::Ambient(max(0.0, SharedData::GetAmbient(cubemapDirection)));
 		}
 		else
 		{
-#	if defined(IBL)
+#if defined(IBL)
 			if (SharedData::exponentialHeightFogSettings.useSkyIBL > 0)
 				inscattering = ImageBasedLighting::GetSkyIBLColor(cubemapDirection);
-#	endif
+#endif
 		}
 		fogInscatteringColor += inscattering * SharedData::exponentialHeightFogSettings.inscatteringTint.rgb * SharedData::exponentialHeightFogSettings.inscatteringTint.a;
-#endif
 
 		// Callers blend with the returned opacity (.w), so the color must not be pre-weighted by it.
 		fogColor = fogInscatteringColor;

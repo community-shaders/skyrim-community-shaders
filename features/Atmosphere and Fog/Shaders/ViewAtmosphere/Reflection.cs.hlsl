@@ -60,8 +60,6 @@ VIEW_ATMOSPHERE_REFLECTION_HEADER_RESOURCES(ORG_RESOURCE)
 
 #include "IBL/IBL.hlsli"
 #include "PhysicalSky/Common.hlsli"
-#define SKYLIGHTING_PROBE_REGISTER t50
-#include "Skylighting/Skylighting.hlsli"
 #ifdef EXP_HEIGHT_FOG
 #	include "ExponentialHeightFog/VolumetricFogCommon.hlsli"
 #endif
@@ -214,15 +212,6 @@ float DirectVisibility(float3 position, float terrainBlur, out float fogVisibili
 	return saturate(visibility * cloudVisibility);
 }
 
-float SkyVisibility(float3 position, float3 direction, float g)
-{
-	if (!(ViewAtmosphere::Data[0].flags.z & 8u))
-		return 1.0;
-	const sh2 phase = SphericalHarmonics::EvaluatePhaseHG(direction, g);
-	const float visibility = saturate(dot(Skylighting::SampleNoBias(position), phase));
-	return Skylighting::MixDiffuse(lerp(1.0, visibility, Skylighting::GetFadeOutFactor(position)));
-}
-
 float3 AtmosphereSource(uint lightIndex, float3 position, float3 lightDirection, float3 color,
 	float3 rayleigh, float3 mie, float rayleighPhase, float miePhase, float directVisibility, float3 diffuseVisibility)
 {
@@ -271,17 +260,16 @@ float3 FogSource(float3 position, float3 direction, float visibility, float phas
 	const SharedData::ExponentialHeightFogSettings fog = SharedData::exponentialHeightFogSettings;
 	const bool volumetric = fog.volumetricFogEnabled != 0u;
 	const float g = volumetric ? fog.volumetricFogScatteringDistribution : fog.directionalInscatteringAnisotropy;
-	const float skyVisibility = SkyVisibility(position, direction, g);
-	float3 ambient = fog.fogInscatteringColor.rgb * fog.fogInscatteringColor.a * skyVisibility;
+	float3 ambient = fog.fogInscatteringColor.rgb * fog.fogInscatteringColor.a;
 	if (ViewAtmosphere::Data[0].flags.z & 4u) {
 		if (volumetric)
-			ambient = ImageBasedLighting::GetPhaseIBLColorOccluded(direction, g, skyVisibility, position);
+			ambient = ImageBasedLighting::GetPhaseIBLColorOccluded(direction, g, 1.0, position);
 		else if (fog.useSkyIBL) {
 			const sh2 phase = SphericalHarmonics::EvaluatePhaseHG(-direction, g);
 			float3 skyColor = max(0.0, float3(dot(ImageBasedLighting::SkyIBLTexture.Load(int3(0, 0, 0)), phase),
 										   dot(ImageBasedLighting::SkyIBLTexture.Load(int3(1, 0, 0)), phase), dot(ImageBasedLighting::SkyIBLTexture.Load(int3(2, 0, 0)), phase)));
 			skyColor = Color::Saturation(skyColor, SharedData::iblSettings.SkyIBLSaturation) * SharedData::iblSettings.SkyIBLScale;
-			ambient += skyColor * skyVisibility * fog.inscatteringTint.rgb * fog.inscatteringTint.a;
+			ambient += skyColor * fog.inscatteringTint.rgb * fog.inscatteringTint.a;
 		}
 	}
 	const float3 lightDirection = FogLightDirection();
@@ -329,7 +317,7 @@ float3 FogSource(float3 position, float3 direction, float visibility, float phas
 	const float terrainBlur = 0.5 * (length(position) * abs(rowZ.x - rowZ.y) + (farDistance - nearDistance) * abs(direction.z));
 	float fogVisibility;
 	const float directVisibility = DirectVisibility(position, terrainBlur, fogVisibility);
-	const float3 diffuseVisibility = SkyVisibility(position, direction, 0.0) * PhysSky::GetCloudDiffuseTransmittance(position + FrameBuffer::CameraPosAdjust.xyz);
+	const float3 diffuseVisibility = PhysSky::GetCloudDiffuseTransmittance(position + FrameBuffer::CameraPosAdjust.xyz);
 	const SharedData::PhysSkyData sky = SharedData::physSkyData;
 	// Existing world shadow data follows the active directional caster only.
 	const float3 caster = PhysSky::GetCloudShadowLightDirection();

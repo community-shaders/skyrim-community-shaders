@@ -110,14 +110,6 @@ namespace SharedData
 		uint2 pad0;
 	};
 
-	struct CubemapCreatorSettings
-	{
-		uint Enabled;
-		float3 pad0;
-
-		float4 CubemapColor;
-	};
-
 	struct TerraOccSettings
 	{
 		ORG_SHARED_BOOL EnableTerrainShadow;
@@ -194,25 +186,6 @@ namespace SharedData
 		float WallRainDarkening;
 		ORG_SHARED_BOOL EnableWallRain;
 		float WallRainTrailLength;
-	};
-
-	struct SkylightingSettings
-	{
-		row_major float4x4 OcclusionViewProj;
-		row_major float4x4 ZenithViewProj;
-		float4 OcclusionSHBasis4Pi;  // SH basis of the occlusion direction, times 4 pi (Monte Carlo weight)
-
-		float4 PosOffset;   // xyz: cell origin in camera model space
-		uint4 ArrayOrigin;  // xyz: array origin
-		int4 ValidMargin;
-
-		float3 ZenithOffset;  // eye movement since the zenith capture
-		uint ZenithValid;
-
-		float MinDiffuseVisibility;
-		float MinSpecularVisibility;
-		uint AccumulateOcclusion;  // 0 on zenith frames, whose capture is not a sky visibility sample
-		uint pad0;
 	};
 
 	struct CloudShadowsSettings
@@ -482,7 +455,7 @@ namespace SharedData
 	struct ExponentialHeightFogSettings
 	{
 		uint enabled;
-		uint useDynamicCubemaps;
+		uint useAmbientLight;
 		float startDistance;
 		float fogHeight;
 		float fogHeightFalloff;
@@ -626,6 +599,7 @@ namespace SharedData
 		float4 dirLightDisc;
 		float4 diskBillboardScale;
 		float4 moonDiscRadiance[2];  // Masser, Secunda; w = 0: rgb is radiance per texture colour, 1: rgb is mean * solid angle / light Y for the glare tint, -1: vanilla
+		float4 dirLightDiskSinCos;   // xy = sin/cos(diskAngularRadius.w)
 	};
 
 	struct RealRainSettings
@@ -715,11 +689,9 @@ namespace SharedData
 	{
 		GrassLightingSettings NSCB(SharedData, grassLightingSettings);
 		CPMSettings NSCB(SharedData, extendedMaterialSettings);
-		CubemapCreatorSettings NSCB(SharedData, cubemapCreatorSettings);
 		TerraOccSettings NSCB(SharedData, terraOccSettings);
 		LightLimitFixSettings NSCB(SharedData, lightLimitFixSettings);
 		WetnessEffectsSettings NSCB(SharedData, wetnessEffectsSettings);
-		SkylightingSettings NSCB(SharedData, skylightingSettings);
 		CloudShadowsSettings NSCB(SharedData, cloudShadowsSettings);
 		LODBlendingSettings NSCB(SharedData, lodBlendingSettings);
 		HairSpecularSettings NSCB(SharedData, hairSpecularSettings);

@@ -4,13 +4,19 @@
 #include "Common/ColorManagement.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/OrgResources.hlsli"
+#if defined(PSHADER)
+#	include "Common/Permutation.hlsli"
+#endif
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 
 namespace ImageBasedLighting
 {
-#if defined(IBL_DEFERRED)
+#if defined(IBL_PROBES)
+	ORG_HEADER_SRV(Texture2D<sh2>, EnvIBLTexture, 20)
+	ORG_HEADER_SRV(Texture2D<sh2>, SkyIBLTexture, 21)
+#elif defined(IBL_DEFERRED)
 	// The deferred composite's: EXTERN entries of its resource list under ORG.
 	ORG_RESOURCE(SRV, Texture2D<sh2>, EnvIBLTexture, 14)
 	ORG_RESOURCE(SRV, Texture2D<sh2>, SkyIBLTexture, 15)
@@ -156,31 +162,23 @@ namespace ImageBasedLighting
 		return ApplyAmbientReflectionFallback(terms.env, terms.sky, positionMS);
 	}
 
+	/// Whether RTGI's probes light what is drawn. They hold the light of the sky and of the surroundings already
+	bool LitByProbes()
+	{
+#if defined(RAYTRACED_GI) && (defined(DEFERRED) || defined(IBL_DEFERRED))
+		return true;
+#elif defined(RAYTRACED_GI) && defined(PSHADER)
+		return (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection);
+#else
+		return false;
+#endif
+	}
+
+	/// Ambient light of what the probes do not light. The rest keeps the game's, which their light then takes the place of.
 	float3 GetDiffuseIBL(float3 vanillaDALC, float3 rayDir, float3 positionMS = float3(0, 0, 0))
 	{
+		[branch] if (LitByProbes()) return vanillaDALC;
 		return GetDiffuseIBL(GetDiffuseIBLTerms(vanillaDALC, rayDir), positionMS);
-	}
-
-	/// Compute diffuse IBL ambient with a skylighting visibility factor applied per DALCMode
-	/// (mode 3 dims both DALC and sky; modes 0-2 dim only the sky contribution).
-	float3 GetDiffuseIBLOccluded(DiffuseIBLTerms terms, float visibility, float3 positionMS = float3(0, 0, 0))
-	{
-		float3 linEnv = terms.env;
-		if (SharedData::iblSettings.DALCMode == 3)
-			linEnv *= visibility;
-		return ApplyAmbientReflectionFallback(linEnv, terms.sky * visibility, positionMS);
-	}
-
-	float3 GetDiffuseIBLOccluded(float3 vanillaDALC, float3 rayDir, float visibility, float3 positionMS = float3(0, 0, 0))
-	{
-		return GetDiffuseIBLOccluded(GetDiffuseIBLTerms(vanillaDALC, rayDir), visibility, positionMS);
-	}
-
-	/// Combined env + sky IBL color with a visibility factor applied to the sky term.
-	float3 GetIBLColorOccluded(float3 rayDir, float visibility, float3 positionMS = float3(0, 0, 0))
-	{
-		const float3 skyColor = GetSkyIBLColor(rayDir) * visibility;
-		return ApplyIBLReflectionFallback(GetEnvIBLColor(rayDir) + skyColor, skyColor, positionMS);
 	}
 
 	// Integrate radiance against the normalized HG phase, rather than a surface cosine lobe.
