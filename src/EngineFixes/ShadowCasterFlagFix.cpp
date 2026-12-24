@@ -45,6 +45,9 @@ RE::BSShaderProperty::RenderPassArray* ShadowCasterFlagFix::BSLightingShaderProp
 	if (IsShadowMapPass(renderMode)) {
 		if (!CastsShadows(property))
 			return nullptr;
+		// Only drawing empties a batch, so a pass added to a cascade that is not drawn would outlive its owner.
+		if (ShadowCascadeCacheFix::IsReused(accumulator))
+			return nullptr;
 		// Terrain Shadows already shadows the far cascade's range from the heightmap.
 		if (IsTerrain(property) && ShadowCascadeCacheFix::SkipsTerrain(accumulator))
 			return nullptr;
