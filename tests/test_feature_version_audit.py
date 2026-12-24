@@ -185,3 +185,10 @@ class PublishedVersionTests(unittest.TestCase):
                 result = audit.analyze_features(self.features, {}, "v1.1.0")[0][0]
                 self.assertEqual(result["needs_bump"], needs_bump)
                 self.assertEqual(result["proposed_ver_str"], "1-0-2")
+
+    def test_breaking_promotion_names_the_free_version(self):
+        self.commit("feat: beta", "0-2-0", "beta", "v1.1.0", flag="Beta = true")
+        audit.get_stable_tags.cache_clear()
+        self.commit("feat!: rework", "0-2-0", "rework", flag="Beta = true")
+        actions = audit.analyze_features(self.features, {}, "v1.1.0")[5]["Fog"]["actions"]
+        self.assertIn("Breaking change: promote to release (set 1-0-2, remove Alpha/Beta flag)", actions)

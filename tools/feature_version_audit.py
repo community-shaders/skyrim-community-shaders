@@ -979,7 +979,7 @@ def analyze_features(FEATURES_DIR, feature_meta_map, base_ref, only_changed=Fals
                 reason = f" ({conflict_tag} already shipped {conflict_ver_str} with different files)" if conflict_tag else ""
                 feat_act["actions"].append(f"Needs version bump to {proposed_ver_str}{reason}")
             if needs_flag_removal:
-                feat_act["actions"].append("Breaking change: promote to release (set 1-0-0, remove Alpha/Beta flag)")
+                feat_act["actions"].append(f"Breaking change: promote to release (set {proposed_ver_str}, remove Alpha/Beta flag)")
 
     return feature_analysis, bump_suggestions, new_features, new_code_features, actionable, feature_actions
 
