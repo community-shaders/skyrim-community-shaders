@@ -248,11 +248,10 @@ bool OccludedSphere(float4 clipC, float radius)
 	return true;
 }
 
-uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, out float3 worldPos, out uint packedZ, out uint packedW, out float2 wind, out float fade, out uint flags, out float3 up, out float3 canopyOffset)
+uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, out float3 worldPos, out float4 rotation, out float sizeVariance, out float2 wind, out float fade, out uint flags, out float3 up, out float3 canopyOffset)
 {
 	worldPos = 0.0;
-	packedZ = 0;
-	packedW = 0;
+	rotation = float4(0.0, 0.0, 0.0, 1.0);
 	wind = 0.0;
 	fade = 0.0;
 	flags = 0;
@@ -261,7 +260,6 @@ uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, o
 
 	const uint4 packed = Instances.Load4(idx * GrassInstance::Stride);
 	float3 localPos;
-	float sizeVariance;
 	GrassInstance::DecodePosScale(packed, localPos, sizeVariance);
 
 	const float3 world = localPos + group.Origin;
@@ -353,14 +351,15 @@ uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, o
 	if (fade <= InvisibleFadeCull)
 		return DrawGroupCulled;
 
-	// Match the vertex shader's 16-bit fade and allow for interpolation rounding.
+	// Match the vertex shader's packed fade and allow for interpolation rounding.
 	const float storedFade = round(saturate(fade) * GrassInstance::RecordFadeMask) / GrassInstance::RecordFadeMask;
 	if (storedFade < bucket.AlphaTestRef - 1e-3)
 		return DrawGroupCulled;
 
 	const float3 canopyHeights = bucket.CanopyHeights;
 	const float canopyMid = 0.5 * abs(tier == 0 ? canopyHeights.x : (tier == 1 ? canopyHeights.y : canopyHeights.z));
-	up = GrassInstance::DecodeUpVector(packed.z, packed.w);
+	rotation = GrassInstance::DecodeQuaternion(packed.z, packed.w);
+	up = GrassInstance::GetUpVector(rotation);
 	canopyOffset = canopyMid * (1.0 + sizeVariance) * up;
 
 	// Occlusion uses the canopy sphere without frustum deformation padding.
@@ -386,8 +385,6 @@ uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, o
 	}
 
 	worldPos = world;
-	packedZ = packed.z;
-	packedW = packed.w;
 
 	const float wavePeriod = bucket.WavePeriod;
 	wind = float2(
@@ -478,8 +475,8 @@ GrassInstance::InstanceLighting GetInstanceLighting(float3 eyeRel, float3 up, bo
 
 	uint drawGroup = DrawGroupCulled;
 	float3 worldPos = 0.0;
-	uint packedZ = 0;
-	uint packedW = 0;
+	float4 rotation = float4(0.0, 0.0, 0.0, 1.0);
+	float sizeVariance = 0.0;
 	float2 wind = 0.0;
 	float fade = 0.0;
 	uint flags = 0;
@@ -487,7 +484,7 @@ GrassInstance::InstanceLighting GetInstanceLighting(float3 eyeRel, float3 up, bo
 	float3 canopyOffset = 0.0;
 
 	if (activeGroup && threadIdx < group.Count)
-		drawGroup = CullInstance(bucket, group.SourceStart + threadIdx, group, worldPos, packedZ, packedW, wind, fade, flags, up, canopyOffset);
+		drawGroup = CullInstance(bucket, group.SourceStart + threadIdx, group, worldPos, rotation, sizeVariance, wind, fade, flags, up, canopyOffset);
 
 	uint localSlot = 0;
 	if (drawGroup != DrawGroupCulled)
@@ -517,8 +514,8 @@ GrassInstance::InstanceLighting GetInstanceLighting(float3 eyeRel, float3 up, bo
 	const uint lightingOffset = slot * GrassInstance::LightingStride;
 	const uint3 lighting = GrassInstance::PackLighting(GetInstanceLighting(worldPos + canopyOffset - CameraPos.xyz, up, drawGroup >= TierCount));
 
-	const uint4 row0 = uint4(asuint(worldPos), GrassInstance::PackMeta(fade, flags));
-	const uint4 row1 = uint4(packedZ, packedW, GrassInstance::PackRecordHalf2(wind), lighting.x);
+	const uint4 row0 = uint4(asuint(worldPos), GrassInstance::PackMeta(fade, flags, sizeVariance));
+	const uint4 row1 = uint4(GrassInstance::PackRotation(rotation), GrassInstance::PackRecordHalf2(wind), lighting.x);
 
 	// Shader Model 5.0 requires literal UAV array indices.
 	[unroll] for (uint outTier = 0; outTier < TierCount; ++outTier)

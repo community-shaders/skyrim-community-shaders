@@ -199,9 +199,9 @@ float GetCanopyHeight(VS_INPUT input, float canopyHeight)
 }
 
 // A pivot below the root gives the clump a dome-shaped normal field.
-float3 GetClumpNormal(VS_INPUT input, float3x3 world3x3, float canopyHeight)
+float3 GetClumpNormal(VS_INPUT input, float canopyHeight)
 {
-	return mul(world3x3, input.Position.xyz + float3(0, 0, 0.5 * max(abs(canopyHeight), 1.0)));
+	return input.Position.xyz + float3(0, 0, 0.5 * max(abs(canopyHeight), 1.0));
 }
 
 float4 GetMSPosition(VS_INPUT input, float3x3 world3x3)
@@ -289,7 +289,7 @@ VS_OUTPUT VanillaVertex(VS_INPUT input)
 	const float3 vsProbeNormal = normalize(mul(world3x3, input.Normal.xyz * 2.0 - 1.0));
 	vsout.VertexNormal.xyz = mul(world3x3, input.Normal.xyz * 2.0 - 1.0);
 	vsout.VertexNormal.w = GetCanopyHeight(input, Permutation::GrassCanopyHeight);
-	vsout.ClumpNormal = GetClumpNormal(input, world3x3, Permutation::GrassCanopyHeight);
+	vsout.ClumpNormal = mul(world3x3, GetClumpNormal(input, Permutation::GrassCanopyHeight));
 #		else
 	float3 instanceNormal = float3(input.InstanceData2.z, input.InstanceData3.zw);
 	const float3 vsProbeNormal = normalize(instanceNormal);
@@ -327,14 +327,12 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 	const uint4 record1 = InstanceRecords.Load4(byteOffset + 16);
 
 	const float3 world = asfloat(record0.xyz);
-	float fade;
+	float fade, sizeVariance;
 	uint flags;
-	GrassInstance::UnpackMeta(record0.w, fade, flags);
-	const uint quatZ = record1.x;
-	const uint quatWScale = record1.y;
+	GrassInstance::UnpackMeta(record0.w, fade, flags, sizeVariance);
+	const float4 rotation = GrassInstance::UnpackRotation(record1.xy);
 	const float2 wind = GrassInstance::UnpackRecordHalf2(record1.z);
-	const float sizeVariance = f16tof32(quatWScale >> 16);
-	const float3 inputPosition = input.Position.xyz * (sizeVariance * ScaleMask.xyz + float3(1, 1, 1));
+	const float3 inputPosition = input.Position.xyz * mad(sizeVariance, ScaleMask.xyz, 1.0);
 
 #		if !defined(TRUE_PBR)
 	const float normalLength = GrassTextureNormalLength[0];
@@ -342,8 +340,7 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 #		endif
 	vsout.TexCoord = input.TexCoord.xy;
 
-	const float3x3 world3x3 = GrassInstance::DecodeRotationMatrix(quatZ, quatWScale);
-	const float3 transformedPosition = mul(world3x3, inputPosition);
+	const float3 transformedPosition = GrassInstance::Rotate(rotation, inputPosition);
 #		if defined(RENDER_DEPTH)
 	vsout.IsComplex = isComplex;
 #		endif
@@ -368,7 +365,8 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 #		endif
 
 	const float vertexTerm = WindVector.z * (0.5 * (input.Color.w * input.Color.w));
-	eyeRel += float3(WindVector.xy, 0) * (wind.x * vertexTerm);
+	// The color pass tests for equal depth. An explicit mad rounds the same way in both passes.
+	eyeRel.xy = mad(WindVector.xy, wind.x * vertexTerm, eyeRel.xy);
 	vsout.HPosition = mul(FrameBuffer::CameraViewProj, float4(eyeRel, 1.0));
 
 #		if defined(RENDER_DEPTH)
@@ -378,7 +376,7 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 	vsout.Color = float4(input.Color.xyz, fade);
 	const uint lodTier = flags >> GrassInstance::FlagTierShift;
 #			ifndef GRASS_LIGHTING
-	float3 instanceNormal = float3(world3x3[0][2], world3x3[1][2], world3x3[2][2]);
+	const float3 instanceNormal = GrassInstance::GetUpVector(rotation);
 	vsout.DirLightAngle = dot(DirLightDirection.xyz, instanceNormal);
 #			endif
 	vsout.WorldPosition = eyeRel;
@@ -391,11 +389,10 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 	vsout.GrassMeta = float3(isFar, lodBrightness, isComplex);
 #			endif
 #			ifdef GRASS_LIGHTING
-	const float3 vsNormal = mul(world3x3, input.Normal.xyz * 2.0 - 1.0);
-	vsout.VertexNormal.xyz = vsNormal;
+	vsout.VertexNormal.xyz = GrassInstance::Rotate(rotation, input.Normal.xyz * 2.0 - 1.0);
 	const float canopyHeight = GrassCanopyHeights[lodTier];
 	vsout.VertexNormal.w = GetCanopyHeight(input, canopyHeight);
-	vsout.ClumpNormal = GetClumpNormal(input, world3x3, canopyHeight);
+	vsout.ClumpNormal = GrassInstance::Rotate(rotation, GetClumpNormal(input, canopyHeight));
 #			endif
 #			if defined(SKYLIGHTING)
 	const uint2 packedSH = InstanceLightingRecords.Load2(recordIndex * GrassInstance::LightingStride);

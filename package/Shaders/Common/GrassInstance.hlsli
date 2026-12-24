@@ -10,9 +10,10 @@ namespace GrassInstance
 	static const uint RecordStride = 32;
 	static const uint LightingStride = 8;
 
-	// Metadata packs 16-bit unorm fade in the low bits and flags in the high bits.
-	static const uint RecordFadeMask = 0xFFFFu;
-	static const uint RecordFlagsShift = 16;
+	// Metadata packs 12-bit unorm fade, 4 bits of flags and the size variance as a half.
+	static const uint RecordFadeMask = 0xFFFu;
+	static const uint RecordFlagsShift = 12;
+	static const uint RecordFlagsMask = 0xFu;
 
 	// Flags select collision, simple shading and the LOD tier (0 = full, 1 = middle, 2 = far).
 	static const uint FlagCollision = 1;
@@ -31,15 +32,35 @@ namespace GrassInstance
 	// This group count selects the engine's instance stream.
 	static const uint VanillaDrawMarker = 0xFFFFFFFF;
 
-	uint PackMeta(float fade, uint flags)
+	uint PackMeta(float fade, uint flags, float sizeVariance)
 	{
-		return (uint)round(saturate(fade) * 65535.0) | (flags << RecordFlagsShift);
+		return (uint)round(saturate(fade) * RecordFadeMask) | (flags << RecordFlagsShift) | (f32tof16(sizeVariance) << 16);
 	}
 
-	void UnpackMeta(uint meta, out float fade, out uint flags)
+	void UnpackMeta(uint meta, out float fade, out uint flags, out float sizeVariance)
 	{
-		fade = (float)(meta & RecordFadeMask) / 65535.0;
-		flags = meta >> RecordFlagsShift;
+		fade = (float)(meta & RecordFadeMask) / RecordFadeMask;
+		flags = (meta >> RecordFlagsShift) & RecordFlagsMask;
+		sizeVariance = f16tof32(meta >> 16);
+	}
+
+	/** @brief Packs a rotation quaternion as four 16-bit snorm components. */
+	uint2 PackRotation(float4 q)
+	{
+		const int4 bits = (int4)round(q * 32767.0);
+		return uint2(bits.xz & 0xFFFF) | uint2(bits.yw << 16);
+	}
+
+	float4 UnpackRotation(uint2 packed)
+	{
+		return float4(asint(uint4(packed.x << 16, packed.x, packed.y << 16, packed.y)) >> 16) * (1.0 / 32767.0);
+	}
+
+	/** @brief Rotates a vector by a quaternion. Explicit mads round the same way in every pass. */
+	float3 Rotate(float4 q, float3 v)
+	{
+		const float3 t = 2.0 * mad(q.yzx, v.zxy, -(q.zxy * v.yzx));
+		return mad(q.w, t, v) + mad(q.yzx, t.zxy, -(q.zxy * t.yzx));
 	}
 
 	struct InstanceLighting
@@ -122,23 +143,9 @@ namespace GrassInstance
 		                                                            float4(a, b, c, big);
 	}
 
-	float3 DecodeUpVector(uint packedZ, uint packedW)
+	float3 GetUpVector(float4 q)
 	{
-		const float4 q = DecodeQuaternion(packedZ, packedW);
-		const float x = q.x, y = q.y, z = q.z, w = q.w;
-
-		return float3(2.0 * (x * z + y * w), 2.0 * (y * z - x * w), 1.0 - 2.0 * (x * x + y * y));
-	}
-
-	float3x3 DecodeRotationMatrix(uint packedZ, uint packedW)
-	{
-		const float4 q = DecodeQuaternion(packedZ, packedW);
-		const float x = q.x, y = q.y, z = q.z, w = q.w;
-
-		return float3x3(
-			1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w),
-			2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w),
-			2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y));
+		return float3(2.0 * (q.x * q.z + q.y * q.w), 2.0 * (q.y * q.z - q.x * q.w), 1.0 - 2.0 * (q.x * q.x + q.y * q.y));
 	}
 }
 
