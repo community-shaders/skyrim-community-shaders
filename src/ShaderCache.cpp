@@ -22,6 +22,7 @@
 #include "Features/ExtendedMaterials.h"
 #include "Features/RenderDoc.h"
 #include "Features/TreeWind.h"
+#include "Features/VolumetricLighting.h"
 
 #include "Plugin.h"
 
@@ -372,6 +373,15 @@ namespace SIE
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::GrassShaderFlags::AlphaTest)) {
 				defines[lastIndex++] = { "DO_ALPHA_TEST", nullptr };
+			}
+			if (descriptor & static_cast<uint32_t>(ShaderCache::GrassShaderFlags::SimpleShading)) {
+				defines[lastIndex++] = { "GRASS_SIMPLE_SHADING", nullptr };
+			}
+			if (descriptor & static_cast<uint32_t>(ShaderCache::GrassShaderFlags::PbrNoFuzz)) {
+				defines[lastIndex++] = { "GRASS_PBR_NO_FUZZ", nullptr };
+			}
+			if (descriptor & static_cast<uint32_t>(ShaderCache::GrassShaderFlags::PbrNoDisplacement)) {
+				defines[lastIndex++] = { "GRASS_PBR_NO_DISPLACEMENT", nullptr };
 			}
 
 			for (auto* feature : Feature::GetFeatureList()) {
@@ -811,6 +821,8 @@ namespace SIE
 					}
 				}
 			}
+			if (globals::features::volumetricLighting.IsBlurShader(shader))
+				defines[lastIndex++] = { "WINDOW", VolumetricLighting::BlurWindowDefine.c_str() };
 			defines[lastIndex] = { nullptr, nullptr };
 			return;
 		}

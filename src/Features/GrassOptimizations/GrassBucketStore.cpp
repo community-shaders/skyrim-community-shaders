@@ -703,6 +703,14 @@ void GrassBucketStore::PublishCullSnapshot()
 		}
 	}
 
+	// Group buckets that share a material, so consecutive draws change less state.
+	for (auto& group : snapshot->proxyGroups) {
+		std::ranges::sort(group.buckets, {}, [](const GrassBucket* bucket) {
+			const auto& key = bucket->drawResources.key;
+			return std::tie(key.draw.pbrMaterial, key.draw.sphereNormal, key.material.constants.flags, key.material.textures, key.triCount);
+		});
+	}
+
 	retiredSnapshot = std::move(cullSnapshot);
 	cullSnapshot = std::move(snapshot);
 	publishedSnapshot.store(cullSnapshot.get(), std::memory_order_release);

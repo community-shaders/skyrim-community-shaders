@@ -7,6 +7,17 @@
 void HiZPyramid::SetupResources()
 {
 	paramsCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<BaseParams>(), "HiZPyramid::ParamsCB");
+
+	D3D11_SAMPLER_DESC samplerDesc{};
+	samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+	samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+	samplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+	samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+	samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+	samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+
+	DX::ThrowIfFailed(globals::d3d::device->CreateSamplerState(&samplerDesc, pointClampSampler.put()));
+	Util::SetResourceName(pointClampSampler.get(), "HiZPyramid::PointClampSampler");
 }
 
 void HiZPyramid::ClearShaderCache()
@@ -54,6 +65,15 @@ ID3D11ShaderResourceView* HiZPyramid::GetLiveDepthSRV()
 		return nullptr;
 
 	return REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
+}
+
+ID3D11ShaderResourceView* HiZPyramid::GetTerrainDepthSRV()
+{
+	auto& terrainBlending = globals::features::terrainBlending;
+	if (terrainBlending.BlendsDepth() && terrainBlending.renderDepth)
+		return REX::W32::AsReal(terrainBlending.terrainDepth.depthSRV);
+
+	return nullptr;
 }
 
 bool HiZPyramid::CreateTexture(ID3D11Device* device, uint32_t dstW, uint32_t dstH, uint32_t outputMipCount)
@@ -168,6 +188,8 @@ bool HiZPyramid::Build(ID3D11Device* device, ID3D11DeviceContext* ctx, bool forc
 		}
 	}
 
+	ID3D11ShaderResourceView* terrainSRV = usingLiveDepth ? GetTerrainDepthSRV() : nullptr;
+
 	if (!spdCS && !spdCSFailed) {
 		spdCS.attach(static_cast<ID3D11ComputeShader*>(
 			Util::CompileShader(L"Data\\Shaders\\Common\\HiZ\\SPD.hlsl", {}, "cs_5_0")));
@@ -177,10 +199,28 @@ bool HiZPyramid::Build(ID3D11Device* device, ID3D11DeviceContext* ctx, bool forc
 		}
 	}
 
-	paramsCB->Update(BaseParams{ srcW, srcH, padW, padH });
+	float invTexW = 1.0f / std::max(1.0f, screenSize.x);
+	float invTexH = 1.0f / std::max(1.0f, screenSize.y);
+	{
+		winrt::com_ptr<ID3D11Resource> srcResource;
+		srcSRV->GetResource(srcResource.put());
+
+		if (auto srcTex = srcResource.try_as<ID3D11Texture2D>()) {
+			D3D11_TEXTURE2D_DESC texDesc{};
+			srcTex->GetDesc(&texDesc);
+
+			if (texDesc.Width > 0 && texDesc.Height > 0) {
+				invTexW = 1.0f / (float)texDesc.Width;
+				invTexH = 1.0f / (float)texDesc.Height;
+			}
+		}
+	}
+
+	paramsCB->Update(BaseParams{ srcW, srcH, padW, padH, invTexW, invTexH, terrainSRV ? 1u : 0u, 0 });
 
 	ID3D11UnorderedAccessView* nullUAVs[kOutputMipCount]{};
-	ID3D11ShaderResourceView* nullSRV = nullptr;
+	ID3D11ShaderResourceView* nullSRVs[2]{};
+	ID3D11SamplerState* nullSampler = nullptr;
 	ctx->CSSetUnorderedAccessViews(0, kOutputMipCount, nullUAVs, nullptr);
 
 	globals::profiler->BeginPass("HiZPyramid::Base");
@@ -194,13 +234,19 @@ bool HiZPyramid::Build(ID3D11Device* device, ID3D11DeviceContext* ctx, bool forc
 
 	ID3D11Buffer* cb = paramsCB->CB();
 	ID3D11UnorderedAccessView* baseUAV = texture->uav.get();
+	ID3D11ShaderResourceView* baseSRVs[2] = { srcSRV, terrainSRV };
+	ID3D11SamplerState* samp = pointClampSampler.get();
+
 	ctx->CSSetShader(baseCS.get(), nullptr, 0);
 	ctx->CSSetConstantBuffers(0, 1, &cb);
-	ctx->CSSetShaderResources(0, 1, &srcSRV);
+	ctx->CSSetSamplers(0, 1, &samp);
+	ctx->CSSetShaderResources(0, 2, baseSRVs);
 	ctx->CSSetUnorderedAccessViews(0, 1, &baseUAV, nullptr);
 	ctx->Dispatch((padW + 7) / 8, (padH + 7) / 8, 1);
+
 	ctx->CSSetUnorderedAccessViews(0, 1, nullUAVs, nullptr);
-	ctx->CSSetShaderResources(0, 1, &nullSRV);
+	ctx->CSSetShaderResources(0, 2, nullSRVs);
+	ctx->CSSetSamplers(0, 1, &nullSampler);
 
 	if (usingLiveDepth) {
 		ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
@@ -235,7 +281,7 @@ bool HiZPyramid::Build(ID3D11Device* device, ID3D11DeviceContext* ctx, bool forc
 		ctx->Dispatch(groupsX, groupsY, 1);
 
 		ctx->CSSetUnorderedAccessViews(0, kOutputMipCount, nullUAVs, nullptr);
-		ctx->CSSetShaderResources(0, 1, &nullSRV);
+		ctx->CSSetShaderResources(0, 1, nullSRVs);
 		globals::profiler->EndPass();
 	}
 

@@ -289,7 +289,7 @@ void PhysicalLens::SetupResources()
 	ghostMaterial = std::make_unique<Texture2D>(edgeDesc, "PhysicalLens::GhostPupilMaterial");
 	ghostMaterial->CreateSRV(edgeSRV);
 	ghostMaterial->CreateUAV(edgeUAV);
-	ghostWaveParameters = std::make_unique<ConstantBuffer>(ConstantBufferDesc<PhysicalLensGhostWave::Parameters>(), "PhysicalLens::GhostWaveParameters");
+	ghostWaveParameters = std::make_unique<ConstantBuffer>(ConstantBufferDesc<PhysicalLensGhostWave::Parameters>(false), "PhysicalLens::GhostWaveParameters");
 	cameraReady = cameraValid = false;
 	waveReady = waveValid = false;
 	planningValid = false;

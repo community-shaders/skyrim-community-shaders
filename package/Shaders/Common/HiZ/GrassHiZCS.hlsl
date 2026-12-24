@@ -1,5 +1,7 @@
 // Reduce 4x4 blocks to farthest depth (0 near, 1 far).
 Texture2D<unorm float> SrcDepth : register(t0);
+Texture2D<unorm float> TerrainDepth : register(t1);
+SamplerState PointClampSampler : register(s0);
 
 RWTexture2D<float> HiZ : register(u0);
 
@@ -10,22 +12,57 @@ cbuffer HiZParams : register(b0)
 {
 	uint2 SrcSize;
 	uint2 DstSize;
+	float2 InvTexSize;
+	uint UseTerrainDepth;
+	uint _pad;
 };
+
+float4 GatherMinDepth(float2 uv)
+{
+	float4 depth = SrcDepth.GatherRed(PointClampSampler, uv);
+	[branch] if (UseTerrainDepth)
+		depth = min(depth, TerrainDepth.GatherRed(PointClampSampler, uv));
+
+	return depth;
+}
+
+float LoadMinDepth(int2 pixel)
+{
+	float depth = SrcDepth.Load(int3(pixel, 0));
+	[branch] if (UseTerrainDepth)
+		depth = min(depth, TerrainDepth.Load(int3(pixel, 0)));
+
+	return depth;
+}
 
 [numthreads(8, 8, 1)] void main(uint3 tid : SV_DispatchThreadID) {
 	if (any(tid.xy >= DstSize))
 		return;
 
 	const int2 sourceOrigin = int2(tid.xy) * HIZ_DOWNSAMPLE_FACTOR;
-
-	// Far-depth padding keeps partial tiles from occluding visible geometry.
 	float maxDepth = 0.0;
-	[unroll] for (int y = 0; y < HIZ_DOWNSAMPLE_FACTOR; ++y)
+
+	[branch] if (all(sourceOrigin + (HIZ_DOWNSAMPLE_FACTOR - 1) < int2(SrcSize)))
 	{
-		[unroll] for (int x = 0; x < HIZ_DOWNSAMPLE_FACTOR; ++x)
+		const float2 base = float2(sourceOrigin);
+		const float4 q00 = GatherMinDepth((base + float2(1.0, 1.0)) * InvTexSize);
+		const float4 q20 = GatherMinDepth((base + float2(3.0, 1.0)) * InvTexSize);
+		const float4 q02 = GatherMinDepth((base + float2(1.0, 3.0)) * InvTexSize);
+		const float4 q22 = GatherMinDepth((base + float2(3.0, 3.0)) * InvTexSize);
+
+		const float4 q = max(max(q00, q20), max(q02, q22));
+		maxDepth = max(max(q.x, q.y), max(q.z, q.w));
+	}
+	else
+	{
+		// Far-depth padding keeps partial tiles from occluding visible geometry.
+		[unroll] for (int y = 0; y < HIZ_DOWNSAMPLE_FACTOR; ++y)
 		{
-			const int2 sourcePixel = sourceOrigin + int2(x, y);
-			maxDepth = max(maxDepth, all(sourcePixel < int2(SrcSize)) ? SrcDepth.Load(int3(sourcePixel, 0)) : 1.0);
+			[unroll] for (int x = 0; x < HIZ_DOWNSAMPLE_FACTOR; ++x)
+			{
+				const int2 sourcePixel = sourceOrigin + int2(x, y);
+				maxDepth = max(maxDepth, all(sourcePixel < int2(SrcSize)) ? LoadMinDepth(sourcePixel) : 1.0);
+			}
 		}
 	}
 

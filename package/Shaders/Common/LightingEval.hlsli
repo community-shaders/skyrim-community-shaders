@@ -49,6 +49,23 @@ DirectContext CreateDirectLightingContext(float3 worldNormal, float3 vertexNorma
 	return context;
 }
 
+#if defined(TRUE_PBR)
+DirectContext CreateGrassDirectContext(float3 worldNormal, float3 vertexNormal, float3 viewDir, float3 lightDir, float3 lightColor, float detailedShadow, float softShadow)
+{
+	DirectContext context = (DirectContext)0;
+	context.worldNormal = worldNormal;
+	context.vertexNormal = vertexNormal;
+	context.viewDir = viewDir;
+	context.lightDir = lightDir;
+	context.lightColor = lightColor;
+	context.detailedShadow = detailedShadow;
+	context.softShadow = softShadow;
+	context.frontTransmissionVisibility = 1.0f;
+	context.backTransmissionVisibility = 1.0f;
+	return context;
+}
+#endif
+
 IndirectContext CreateIndirectLightingContext(float3 worldNormal, float3 vertexNormal, float3 viewDir)
 {
 	IndirectContext context = (IndirectContext)0;
@@ -282,14 +299,9 @@ float3 GetAmbientLighting(float3 normal, float3 position, bool inWorld, bool inR
 float3 GetThinSurfaceTransmissionLighting(float3 ambientColor, float3 transmissionWeight, float3 transmissionNormal,
 	float3 worldPosition, float vertexAO, float skyOccluderOpacity)
 {
-#	if defined(IBL)
-	// What shines through is not replaced by the probes' light, so it takes its final ambient light here
-#		if defined(GRASS_LIGHTING)
-	const bool gameAmbient = true;
-#		else
-	const bool gameAmbient = ImageBasedLighting::LitByProbes();
-#		endif
-	if (SharedData::iblSettings.EnableIBL && gameAmbient)
+#	if defined(IBL) && !defined(GRASS_LIGHTING)
+	// What shines through is not replaced by the probes' light, so it takes its final ambient light here. Grass hands it over
+	if (SharedData::iblSettings.EnableIBL && ImageBasedLighting::LitByProbes())
 		ambientColor = ImageBasedLighting::GetDiffuseIBL(ImageBasedLighting::GetDiffuseIBLTerms(ambientColor, -transmissionNormal), worldPosition);
 #	endif
 	float3 transmittedAmbientColor = transmissionWeight * ambientColor;

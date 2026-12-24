@@ -96,6 +96,8 @@ public:
 		bool IsBaseline() const { return type ? *type == PresetType::Baseline : hasBaseline; }
 		/** @brief Declared Baseline without an Effects 11 payload: stacks under any pipeline and never becomes the active pack. */
 		bool IsPipelineNeutral() const { return type && *type == PresetType::Baseline && !hasEffects11; }
+		/** @brief Applying it makes it the active pack; every other pack only adds layers beneath or beside that one. */
+		bool OwnsPipeline() const { return HasReplaceablePayload() && !IsPipelineNeutral(); }
 		/** @brief Grouped under the given type. */
 		bool IsType(PresetType presetType) const
 		{
@@ -195,17 +197,20 @@ public:
 	void DisableActivePack();
 
 	/** @brief Makes the best shipped default pack active and enables its Baseline the first time it becomes available
-	 *  (every required feature installed) while no other preset is in use. Runs once per session, before features load.
+	 *  (every required feature installed) while no other preset is in use. A newly installed CS or
+	 *  Effects 11 pack takes its place, or replaces the default pack in use, unless it conflicts
+	 *  with an enabled Baseline pack. Runs once per session, before features load.
 	 *  @return The applied pack's disableAtBoot object for the caller to merge, or nullopt when none was applied. */
 	std::optional<nlohmann::json> ApplyDefaultPackIfNew();
 
-	/** @brief Enables each newly installed Baseline-only pack below the CS and E11 packs, unless it sets a setting
-	 *  differently from another Baseline-only pack. Runs once per session, before features load.
+	/** @brief Enables each newly installed Baseline pack below the CS and E11 packs, along with any scene files and form
+	 *  edits it ships, unless it sets a setting differently from another Baseline pack or a scene address differently
+	 *  from an enabled pack. Runs once per session, after ApplyDefaultPackIfNew has discovered the packs.
 	 *  @param defaults Every feature's default settings, which the packs are compared over.
 	 *  @param bootToggles Gains the enabled packs' disableAtBoot entries. */
 	void AutoEnableNewBaselines(const nlohmann::json& defaults, std::optional<nlohmann::json>& bootToggles);
-	/** @brief Toasts the packs AutoEnableNewBaselines left off; call once ImGui is initialised. */
-	void ShowBaselineConflicts() const;
+	/** @brief Toasts the packs startup left off because they conflict; call once ImGui is initialised. */
+	void ShowStartupConflicts() const;
 
 	/** @brief Ids of packs whose Baseline overwrites are enabled, in layering order (a later pack wins conflicts). */
 	const std::vector<std::string>& GetBaselinePackIds() const { return baselinePackIds; }
@@ -283,6 +288,11 @@ private:
 	/** @brief Adds a pack whose Baseline sets settings the user changed to the pending overlap prompt. */
 	void QueueBaselineOverlap(const std::string& packId, const std::vector<Feature*>& features);
 
+	/** @brief Marks every usable CS and Effects 11 pack that is not a shipped default as seen; the caller persists.
+	 *  @return The ids not seen before, in discovery order. */
+	std::vector<std::string> MarkInstalledPacksSeen();
+	/** @brief Logs a startup conflict and queues it for ShowStartupConflicts. */
+	void AddStartupConflict(std::string message);
 	/** @brief Adds each folder under Presets as a pack, read from its manifest. */
 	void DiscoverUnifiedPacks();
 	/** @brief Adds the Effects 11 install at the game root or Data folder, when present, and the library presets
@@ -313,11 +323,11 @@ private:
 	/// A thread rather than std::async, whose future waits forever at process exit once Windows has killed the worker.
 	std::jthread conflictScanWorker;
 	std::vector<std::string> baselinePackIds;
-	/// Default and Baseline-only packs seen before, so each is auto-enabled at most once.
+	/// Packs seen before, so each is auto-applied or auto-enabled at most once. Empty until the first launch.
 	std::vector<std::string> defaultPacksSeen;
 	std::optional<PostProcessingMode::Mode> activePipeline;
 	uint32_t pipelineRevision = 0;
-	std::string baselineConflictMessage;
+	std::vector<std::string> startupConflictMessages;
 	/// Pack id → the user's Effects 11 handoff choices for it, over the pack's own sceneControl.
 	nlohmann::json sceneControlOverrides = nlohmann::json::object();
 

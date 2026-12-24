@@ -62,11 +62,12 @@ cbuffer PerFrame : register(b0)
 					// scale UI brightness (multiplier based on paperWhite)
 					uiLinear *= uiBrightness;
 				}
-				if (postProcessOutput) {
-					compositedColorLinear = Color::BT709ToBT2020(uiLinear) + sceneLinear * (1.0 - ui.a);
-				} else {
-					compositedColorLinear = uiLinear + sceneLinear * (1.0 - ui.a);
-				}
+				if (postProcessOutput)
+					uiLinear = Color::BT709ToBT2020(uiLinear);
+
+				// Menu opacity is authored for gamma-space blending; blending in linear lets far more of the scene through.
+				float3 compositedColorGamma22 = TransferFunctions::LinearToGamma22(uiLinear) + TransferFunctions::LinearToGamma22(sceneLinear) * (1.0 - ui.a);
+				compositedColorLinear = TransferFunctions::Gamma22ToLinear(compositedColorGamma22);
 			}
 		} else {
 			float3 sceneGamma22 = scene.rgb;

@@ -10,6 +10,30 @@
             { "profile": "ps_5_0", "entry": "TerrainVTLodBakePS", "defines": [] },
             { "profile": "ps_5_0", "entry": "TerrainVTLodBakePS", "defines": ["TERRAIN_VARIATION"] }
         ],
+        "GrassOptimizations/GrassCullingCS.hlsl": [
+            { "entry": "CullGrassV3", "defines": [] },
+            { "entry": "CullGrassV3", "defines": ["GRASS_COLLISION"] },
+            {
+                "entry": "CullGrassV3",
+                "defines": [
+                    "GRASS_COLLISION",
+                    "GRASS_LIGHTING",
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "CLOUD_SHADOWS",
+                    "TERRAIN_SHADOWS"
+                ]
+            },
+            {
+                "entry": "CullGrassV3",
+                "defines": [
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "CLOUD_SHADOWS",
+                    "TERRAIN_SHADOWS"
+                ]
+            }
+        ],
         "ScreenSpaceShadows/LocalContactCS.hlsl": [
             { "defines": [] },
             { "defines": ["TERRAIN_BLENDING"] },

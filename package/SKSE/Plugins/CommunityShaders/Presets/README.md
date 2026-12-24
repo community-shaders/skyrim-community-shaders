@@ -63,7 +63,7 @@ Presets/MyModpack/
 - Enabled Baseline packs are remembered in the `Presets` section of `SettingsUser.json` and re-applied every launch, so the values win over saved settings until the user changes a setting themselves (their change is kept as a delta; a change back to the pack's own value is not, so removing the pack later takes that setting with it). **Remove Baseline** stops applying the pack right away: the settings it set fall back to the layers beneath, and the user's own changes stay.
 - Per-file `_metadata` holds `version` and `description`; `"enabled": false` keeps the file from loading.
 - Files left in `CommunityShaders/Overrides/` by older versions are no longer read; move them into a pack's `Baseline/` folder.
-- A newly installed Baseline-only pack is enabled at startup, above older Baseline packs and below CS and E11 packs. If it sets a setting differently from another Baseline-only pack it stays off and a toast asks the user to pick one. Each pack is auto-enabled at most once.
+- A newly installed Baseline pack is enabled at startup, above older Baseline packs and below CS and E11 packs. A pack declared `"type": "Baseline"` also gets its scene files and form edits enabled. If it sets a setting differently from another Baseline pack, or a scene setting differently from an enabled pack, it stays off and a toast asks the user to pick one. Each pack is auto-enabled at most once.
 - Author one from **Export Overwrite** (feature header or Scene Manager): tick _Save as Baseline preset pack_ and the selected settings are written to `Presets/<Mod Name>/Baseline/<Feature>.json` with a starter manifest.
 
 ## Stacking scene packs
@@ -77,7 +77,7 @@ A pack declared `"type": "Baseline"` without an Effects 11 payload is pipeline-n
 
 ## Default packs
 
-`Default Physical Sky` ships with Physical Sky and `Default Post Processing` with Post Processing. At startup, the first of these whose `requiredFeatures` are all installed is applied (made active, its Baseline enabled and its `disableAtBoot` saved) the first time it becomes available, unless another preset or an Effects 11 Legacy install (`enbseries.ini` plus an `enbseries` folder) is in use. A better default replaces a lesser one in use. Each pack is applied at most once, so turning it off sticks; the packs already seen are kept as `defaultPacksSeen` in the `Presets` section of `SettingsUser.json`.
+`Default Physical Sky` ships with Physical Sky and `Default Post Processing` with Post Processing. At startup, the first of these whose `requiredFeatures` are all installed is applied (made active, its Baseline enabled and its `disableAtBoot` saved) the first time it becomes available, unless another preset or an Effects 11 Legacy install (`enbseries.ini` plus an `enbseries` folder) is in use. A newly installed CS or Effects 11 pack whose `requiredFeatures` are all installed takes priority: it is applied on the first launch, and later whenever a default pack is the active one; with several new packs, the first one found. It is never applied over another CS or Effects 11 pack, while presets are turned off, or when it was made in game. If it sets a scene setting or form record differently from an enabled Baseline pack it stays off and a toast says so. A better default replaces a lesser one in use. Each pack is applied at most once, so turning it off sticks; the packs already seen are kept as `defaultPacksSeen` in the `Presets` section of `SettingsUser.json`.
 
 ## Discovery
 

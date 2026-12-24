@@ -52,6 +52,10 @@ private:
 		uint32_t srcHeight;
 		uint32_t dstWidth;
 		uint32_t dstHeight;
+		float invTexWidth;
+		float invTexHeight;
+		uint32_t useTerrainDepth;
+		uint32_t pad;
 	};
 	STATIC_ASSERT_ALIGNAS_16(BaseParams);
 
@@ -70,6 +74,9 @@ private:
 	/** @brief Returns the original main-depth SRV, or nullptr. */
 	static ID3D11ShaderResourceView* GetLiveDepthSRV();
 
+	/** @brief Returns Terrain Blending's depth SRV, or nullptr. */
+	static ID3D11ShaderResourceView* GetTerrainDepthSRV();
+
 	/** @brief Creates up to outputMipCount reduction levels, limited by the texture dimensions. */
 	bool CreateTexture(ID3D11Device* device, uint32_t dstW, uint32_t dstH, uint32_t outputMipCount);
 
@@ -82,6 +89,7 @@ private:
 
 	winrt::com_ptr<ID3D11ComputeShader> baseCS;
 	winrt::com_ptr<ID3D11ComputeShader> spdCS;
+	winrt::com_ptr<ID3D11SamplerState> pointClampSampler;
 	// Failed compiles are retried only after ClearShaderCache.
 	bool baseCSFailed = false;
 	bool spdCSFailed = false;

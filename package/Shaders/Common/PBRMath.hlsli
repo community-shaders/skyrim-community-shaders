@@ -236,6 +236,16 @@ namespace PBR
 		transmission = transmissionAlbedo * diffuseCosines.y * irradiance * transmissionShadow;
 	}
 
+	void GetThinSurfaceDirectScattering(float3 reflectionAlbedo, float3 frontTransmissionAlbedo, float3 transmissionAlbedo,
+		float3 irradiance, float NdotL, float wrap, float reflectionShadow, float2 transmissionShadows,
+		out float3 reflection, out float3 transmission, float2 lightDisk = float2(0.0, 1.0))
+	{
+		GetThinSurfaceDirectScattering(reflectionAlbedo, transmissionAlbedo, irradiance,
+			NdotL, wrap, reflectionShadow, transmissionShadows.y, reflection, transmission, lightDisk);
+
+		transmission += frontTransmissionAlbedo * LightDisk::DiffuseCosine(NdotL, lightDisk) * irradiance * transmissionShadows.x;
+	}
+
 	void GetThinSurfaceDirectScattering(float3 reflectionAlbedo, float3 frontTransmissionAlbedo, float3 backTransmissionAlbedo,
 		float3 shineThroughAlbedo, float opacity, float3 irradiance, float NdotL, float wrap, float reflectionShadow, float2 transmissionShadows,
 		out float3 reflection, out float3 transmission, float2 lightDisk = float2(0.0, 1.0))
@@ -244,11 +254,11 @@ namespace PBR
 #if defined(TRUE_PBR)
 		transmittance = Color::LinearToPBRMaterial(transmittance);
 #endif
+
 		// Share the wrapped shading response so flat sheet boundaries do not split the transmission lobe.
 		float3 transmissionAlbedo = saturate(shineThroughAlbedo * transmittance + backTransmissionAlbedo);
-		GetThinSurfaceDirectScattering(reflectionAlbedo, transmissionAlbedo, irradiance,
-			NdotL, wrap, reflectionShadow, transmissionShadows.y, reflection, transmission, lightDisk);
-		transmission += frontTransmissionAlbedo * LightDisk::DiffuseCosine(NdotL, lightDisk) * irradiance * transmissionShadows.x;
+		GetThinSurfaceDirectScattering(reflectionAlbedo, frontTransmissionAlbedo, transmissionAlbedo, irradiance,
+			NdotL, wrap, reflectionShadow, transmissionShadows, reflection, transmission, lightDisk);
 	}
 
 	// Normal-variance filtering from Tokuyoshi and Kaplanyan (2019).
