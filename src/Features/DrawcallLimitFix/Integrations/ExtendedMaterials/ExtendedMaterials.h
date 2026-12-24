@@ -20,8 +20,10 @@ namespace DCLF::Integrations::ExtendedMaterials
 	inline constexpr std::uint32_t kLodConstantsRegister = 33;
 	// The bake faces' ForwardPipelineKey bit. Core's are 1 and 2, first person's 4.
 	inline constexpr std::uint32_t kForwardKeyTerrainBake = 8;
-	// The Lighting key value of an object that does not fade into the ground, below Extended Translucency's.
-	inline constexpr std::uint32_t kNoBlendKeyValue = 1;
+	/** @brief The feature bit of an object that does not fade into the ground: actors, loose items and meshes that opt out. */
+	inline constexpr std::uint32_t kFeatureNoGroundBlend = 1u << 7;
+	/** @brief Its record's bit, which Lighting.hlsl reads. A refraction draw's record has another meaning for it. */
+	inline constexpr std::uint32_t kRecordNoGroundBlend = 1u << 4;
 
 	/** @brief Registers the material contributor of multilayer parallax under a projected material (ProjectedMultilayer.cpp). */
 	void InstallProjectedMultilayer(Api::InstallContext& a_context);

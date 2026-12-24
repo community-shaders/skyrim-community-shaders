@@ -1782,7 +1782,8 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 
 // Terrain Blending through the terrain virtual texture: static objects fade into the ground material they stand on.
 // Actors walk over the ground, so skinned meshes keep their own. Skinned tangent-space meshes reach the pixel shader
-// without SKINNED; TerrainBlending flags those, and loose items, TerrainNoBlend per draw.
+// without SKINNED; TerrainBlending flags those, and loose items, TerrainNoBlend per draw,
+// and Drawcall Limit Fix in their object records.
 #	if defined(TERRAIN_BLENDING_OBJECTS) && defined(EM_TERRAIN_VT) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(LOD) && !defined(SKINNED)
 #		define EM_TERRAIN_VT_OBJECTS
 // World units above the ground over which an object fades into it.
@@ -3399,7 +3400,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	const float2 groundFold = -surfaceNormal.xy / (1.0 + saturate(surfaceNormal.z));
 	const float2 groundDX = ddx(input.WorldPosition.xy) + groundFold * ddx(input.WorldPosition.z);
 	const float2 groundDY = ddy(input.WorldPosition.xy) + groundFold * ddy(input.WorldPosition.z);
-	[branch] if (SharedData::terrainBlendingSettings.Enabled && (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::TerrainNoBlend) == 0)
+#		if defined(DCLF_BINDLESS)
+	const bool keepsOutOfGround = (DCLFObjects[DCLFObjectIndex].DCLFRecordFlags & 16u) != 0;  // Drawcall Limit Fix, kRecordNoGroundBlend
+#		else
+	const bool keepsOutOfGround = (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::TerrainNoBlend) != 0;
+#		endif
+	[branch] if (SharedData::terrainBlendingSettings.Enabled && !keepsOutOfGround)
 	{
 		const float3 absolutePosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
 		float groundZ;

@@ -31,9 +31,6 @@
 
 namespace DCLF::Integrations
 {
-	// Both share the Lighting key's spare bits.
-	static_assert(ExtendedMaterials::kNoBlendKeyValue < ExtendedTranslucency::kFirstKeyValue);
-
 	std::span<const Api::Feature> List()
 	{
 		static const std::array kIntegrations{

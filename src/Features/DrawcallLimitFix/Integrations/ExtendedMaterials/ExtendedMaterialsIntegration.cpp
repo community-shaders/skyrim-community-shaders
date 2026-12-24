@@ -252,17 +252,12 @@ namespace DCLF::Integrations::ExtendedMaterials
 			return base && base->IsInventoryObject();
 		}
 
-		std::uint32_t KeyBits(const Api::LightingJoinView& a_view)
+		bool KeepsOutOfGround(const Api::LightingJoinView& a_view)
 		{
 			using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 			if (!::ORGTerrainVT::Get().LandTarget())
-				return 0;
-			const bool optedOut = (a_view.PropertyFlags() & static_cast<std::uint64_t>(Flag::kNoTransparencyMultiSample)) != 0;
-			return optedOut || a_view.Fact(movableFact) ? kNoBlendKeyValue : 0u;
-		}
-		std::uint32_t Permutation(std::uint32_t a_keyBits)
-		{
-			return a_keyBits == kNoBlendKeyValue ? static_cast<std::uint32_t>(::State::ExtraFeatureDescriptors::TerrainNoBlend) : 0u;
+				return false;
+			return (a_view.PropertyFlags() & static_cast<std::uint64_t>(Flag::kNoTransparencyMultiSample)) != 0 || a_view.Fact(movableFact);
 		}
 
 		void Install(Api::InstallContext& a_context)
@@ -277,11 +272,10 @@ namespace DCLF::Integrations::ExtendedMaterials
 			RegisterTexture<::ORGTerrainVT::kPoolId>(a_context, "terrain virtual texture pool", kPoolRegister);
 			RegisterTexture<::ORGTerrainVT::kAlbedoId>(a_context, "terrain virtual texture albedo", kAlbedoRegister);
 			RegisterTexture<::ORGTerrainVT::kHeightId>(a_context, "terrain virtual texture height", kHeightRegister);
-			RegisterTexture<::ORGTerrainVT::kLodConstantsId>(a_context, "LOD terrain constants", kLodConstantsRegister);
+			RegisterTexture<::ORGTerrainVT::kLodConstantsId>(a_context, "LOD terrain constants", kLodConstantsRegister, true);
 
 			movableFact = a_context.RegisterReferenceFact({ .name = "moves over the ground", .none = false, .sample = &MovesOverGround });
-			// After Extended Translucency in the list, whose blended objects keep their model.
-			a_context.RegisterLightingKeyBits({ .keyBits = &KeyBits, .permutation = &Permutation });
+			a_context.RegisterFeatureObjectBit({ .bit = kFeatureNoGroundBlend, .applies = &KeepsOutOfGround, .recordFlag = kRecordNoGroundBlend });
 			InstallProjectedMultilayer(a_context);
 		}
 	}
