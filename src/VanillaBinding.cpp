@@ -90,6 +90,7 @@ namespace VanillaBinding
 		bind(52, skylighting.texZenithOcclusion);
 		bind(53, skylighting.texShadowVisibility);
 		bind(60, terrainShadows.texShadowHeight);
+		bind(61, physicalSky.texTrLut);
 		bind(69, physicalSky.texCloudShadowMean);
 		bind(112, physicalSky.texShadowVolume);
 	}

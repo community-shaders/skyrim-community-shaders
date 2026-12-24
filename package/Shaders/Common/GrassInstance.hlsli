@@ -171,7 +171,7 @@ SamplerState SampSkylightingWrap : register(s1);
 
 namespace GrassInstance
 {
-	/** @brief Height fog, cloud and world shadow attenuation. @param cameraPos Origin of eyeRel, which PerFrame may not match during culling. */
+	/** @brief Height fog, atmosphere, cloud and world shadow attenuation. @param cameraPos Origin of eyeRel, which PerFrame may not match during culling. */
 	float3 GetSunAttenuation(float3 eyeRel, float3 cameraPos, SamplerState linearClamp)
 	{
 		float3 attenuation = 1.0;
@@ -181,7 +181,7 @@ namespace GrassInstance
 #	endif
 #	if defined(PHYSICAL_SKY)
 		if (SharedData::physSkyData.enabled)
-			attenuation *= PhysSky::GetDirlightTransmittance(eyeRel + cameraPos, linearClamp, true);
+			attenuation *= PhysSky::SampleDirLightTr(linearClamp) * PhysSky::GetDirlightTransmittance(eyeRel + cameraPos, linearClamp, true);
 #	endif
 		if (!SharedData::InInterior)
 			attenuation *= ShadowSampling::GetWorldShadow(eyeRel, cameraPos);

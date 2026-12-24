@@ -46,7 +46,7 @@ groupshared uint SharedTileActive;
 	const float WORLD_SIZE = 4096;
 	float2 ZRANGE = float2(2048.0, -2048.0);
 	// ProceduralAnimation has decayed by this height gap, about 13 seconds after contact.
-	// A 256-unit clump then moves at most about 0.05 units.
+	// A 256-unit instance then moves at most about 0.05 units.
 	const float RECOVERED_GAP = 1320.0;
 
 	uint2 cellID = uint2(max(int2(dispatchThreadId.xy) - ArrayOrigin, 0) % TEXTURE_SIZE);
