@@ -19,10 +19,6 @@
 #	define IS_VOLUMETRIC_FOG
 #endif
 
-#if !defined(RAYTRACED_GI) && defined(IBL)
-#	undef IBL
-#endif
-
 #if defined(VSHADER)
 struct VS_INPUT
 {

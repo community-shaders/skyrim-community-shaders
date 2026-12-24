@@ -378,22 +378,22 @@ void Deferred::DeferredPasses()
 		TracyD3D11Zone(globals::state->tracyCtx, "Deferred Composite");
 
 		ID3D11ShaderResourceView* srvs[]{
-			REX::W32::AsReal(specular.SRV),                             // t0  SpecularTexture
-			REX::W32::AsReal(albedo.SRV),                               // t1  AlbedoTexture
-			REX::W32::AsReal(normalRoughness.SRV),                      // t2  NormalRoughnessTexture
-			REX::W32::AsReal(masks.SRV),                                // t3  MasksTexture
-			Util::GetCurrentSceneDepthSRV(false),                       // t4  DepthTexture (24/32-bit; HLSL type baked at compile via TERRAIN_BLENDING)
-			rtgi.loaded ? REX::W32::AsReal(reflectance.SRV) : nullptr,  // t5  ReflectanceTexture
-			nullptr,                                                    // t6
-			nullptr,                                                    // t7
-			nullptr,                                                    // t8
-			REX::W32::AsReal(masks2.SRV),                               // t9  Masks2Texture (vertexAO in .x)
-			rtgi.loaded ? rtgi.GetIrradiance() : nullptr,               // t10 RTGIIrradianceTexture
-			rtgi.loaded ? rtgi.GetOcclusion() : nullptr,                // t11 RTGIOcclusionTexture
-			nullptr,                                                    // t12
-			nullptr,                                                    // t13
-			ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,        // t14 EnvIBLTexture
-			ibl.loaded ? ibl.skyIBLTexture->srv.get() : nullptr,        // t15 SkyIBLTexture
+			REX::W32::AsReal(specular.SRV),                       // t0  SpecularTexture
+			REX::W32::AsReal(albedo.SRV),                         // t1  AlbedoTexture
+			REX::W32::AsReal(normalRoughness.SRV),                // t2  NormalRoughnessTexture
+			REX::W32::AsReal(masks.SRV),                          // t3  MasksTexture
+			Util::GetCurrentSceneDepthSRV(false),                 // t4  DepthTexture (24/32-bit; HLSL type baked at compile via TERRAIN_BLENDING)
+			REX::W32::AsReal(reflectance.SRV),                    // t5  ReflectanceTexture
+			nullptr,                                              // t6
+			nullptr,                                              // t7
+			nullptr,                                              // t8
+			REX::W32::AsReal(masks2.SRV),                         // t9  Masks2Texture (vertexAO in .x)
+			rtgi.loaded ? rtgi.GetIrradiance() : nullptr,         // t10 RTGIIrradianceTexture
+			rtgi.loaded ? rtgi.GetOcclusion() : nullptr,          // t11 RTGIOcclusionTexture
+			nullptr,                                              // t12
+			nullptr,                                              // t13
+			ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,  // t14 EnvIBLTexture
+			ibl.loaded ? ibl.skyIBLTexture->srv.get() : nullptr,  // t15 SkyIBLTexture
 			physSky.loaded ? physSky.texApLut->srv.get() : nullptr,
 			physSky.loaded ? physSky.texApShadow->srv.get() : nullptr,
 			physSky.loaded && physSky.texVolTr ? physSky.texVolTr->srv.get() : nullptr,

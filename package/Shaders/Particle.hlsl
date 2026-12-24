@@ -9,10 +9,6 @@
 #	include "PhysicalSky/Lightning.hlsli"
 #endif
 
-#if !defined(RAYTRACED_GI) && defined(IBL)
-#	undef IBL
-#endif
-
 #if defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
 #	include "RealRain/Raindrop.hlsli"
 

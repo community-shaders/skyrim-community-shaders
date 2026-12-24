@@ -41,11 +41,11 @@ void IBL::DrawSettings()
 
 	ImGui::Checkbox(T(TKEY("enable_ibl"), "Enable IBL"), (bool*)&settings.EnableIBL);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("enable_ibl_tooltip"), "Colours fog, clouds and what is drawn outside the world by the light around it. Where RTGI's probes light the world, surfaces take their light from them instead."));
+		ImGui::Text("%s", T(TKEY("enable_ibl_tooltip"), "Colours surfaces, fog and clouds by the light around them. Where RTGI's probes light the world, surfaces take their light from them instead."));
 	}
 	ImGui::SliderFloat(T(TKEY("env_ibl_scale"), "Env IBL Scale"), &settings.EnvIBLScale, 0.0f, 10.0f, "%.2f");
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("env_ibl_scale_tooltip"), "Intensity multiplier for the environment IBL (from RTGI's probes).\nControls how strongly the surroundings contribute to fog, clouds and what the probes do not light."));
+		ImGui::Text("%s", T(TKEY("env_ibl_scale_tooltip"), "Intensity multiplier for the environment IBL (from RTGI's probes, or the game's ambient light without RTGI).\nControls how strongly the surroundings contribute to fog, clouds and what the probes do not light."));
 	}
 	ImGui::SliderFloat(T(TKEY("sky_ibl_scale"), "Sky IBL Scale"), &settings.SkyIBLScale, 0.0f, 10.0f, "%.2f");
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -230,14 +230,13 @@ void IBL::Prepass()
 		context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
 		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
 		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-		context->CSSetShader(GetDiffuseIBLCS(), nullptr, 0);
+		context->CSSetShader(rtgi.loaded ? GetDiffuseIBLCS() : GetAmbientIBLCS(), nullptr, 0);
 		globals::profiler->BeginPass("ImageBasedLighting::EnvDiffuseIBL");
 		context->Dispatch(1, 1, 1);
 		globals::profiler->EndPass();
 	} else {
-		// Still need to set sampler and shader for sky IBL dispatch below
+		// Still need to set the sampler for the sky IBL dispatch below
 		context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
-		context->CSSetShader(GetDiffuseIBLCS(), nullptr, 0);
 	}
 
 	// IBL with sky (use game's native reflections cubemap directly)
@@ -249,6 +248,7 @@ void IBL::Prepass()
 
 		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
 		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
+		context->CSSetShader(GetDiffuseIBLCS(), nullptr, 0);
 		globals::profiler->BeginPass("ImageBasedLighting::SkyDiffuseIBL");
 		context->Dispatch(1, 1, 1);
 		globals::profiler->EndPass();
@@ -391,6 +391,9 @@ void IBL::ClearShaderCache()
 	if (diffuseIBLCS)
 		diffuseIBLCS->Release();
 	diffuseIBLCS = nullptr;
+	if (ambientIBLCS)
+		ambientIBLCS->Release();
+	ambientIBLCS = nullptr;
 }
 
 ID3D11ComputeShader* IBL::GetDiffuseIBLCS()
@@ -398,4 +401,11 @@ ID3D11ComputeShader* IBL::GetDiffuseIBLCS()
 	if (!diffuseIBLCS)
 		diffuseIBLCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\IBL\\DiffuseIBLCS.hlsl", {}, "cs_5_0"));
 	return diffuseIBLCS;
+}
+
+ID3D11ComputeShader* IBL::GetAmbientIBLCS()
+{
+	if (!ambientIBLCS)
+		ambientIBLCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\IBL\\DiffuseIBLCS.hlsl", { { "GAME_AMBIENT", "" } }, "cs_5_0"));
+	return ambientIBLCS;
 }

@@ -25,25 +25,20 @@ Texture2D<float> DepthTexture : register(t4);
 Texture2D<unorm float> DepthTexture : register(t4);
 #endif
 
-#if defined(RAYTRACED_GI)
 Texture2D<float3> ReflectanceTexture : register(t5);
+
+#if defined(IBL)
+#	define IBL_DEFERRED
+#	include "IBL/IBL.hlsli"
+#endif
+
+#if defined(RAYTRACED_GI)
 Texture2D<float3> RTGIIrradianceTexture : register(t10);       // Mean radiance, linear
 Texture2D<unorm float4> RTGIOcclusionTexture : register(t11);  // How much light comes in, in w
 
 SamplerState LinearSampler : register(s0);
 
-#	if defined(IBL)
-#		define IBL_DEFERRED
-#	endif
 #	include "RTGI/Forward.hlsli"
-#endif
-
-#if defined(IBL)
-#	if !defined(RAYTRACED_GI)
-#		undef IBL
-#	else
-#		include "IBL/IBL.hlsli"
-#	endif
 #endif
 
 #if defined(PHYSICAL_SKY)
@@ -123,7 +118,6 @@ SamplerState LinearSampler : register(s0);
 
 	float3 color = linDiffuseColor + specularColor;
 
-#if defined(RAYTRACED_GI)
 	float3 reflectance = ReflectanceTexture[dispatchID.xy];
 
 	[branch] if (any(reflectance > 0.0))
@@ -131,12 +125,23 @@ SamplerState LinearSampler : register(s0);
 		float3 view = -normalize(positionWS.xyz);
 		float roughness = 1.0 - glossiness;
 		float3 reflected;
+#if defined(RAYTRACED_GI)
 		[branch] if (RTGI::Grids[0].Ready)
 			reflected = RTGI::GatherReflection(positionWS.xyz + FrameBuffer::CameraPosAdjust.xyz, normalWS, view, roughness);
 		else reflected = RTGI::ReflectedAmbient(reflect(-view, normalWS), roughness);
-		color += reflectance * reflected * RTGIOcclusionTexture[dispatchID.xy].w;
-	}
+		reflected *= RTGIOcclusionTexture[dispatchID.xy].w;
+#else
+		// No surroundings to look up: a reflection takes the ambient light of its direction
+		float3 direction = reflect(-view, normalWS);
+		reflected = Color::Ambient(max(0.0, SharedData::GetAmbient(direction)));
+#	if defined(IBL)
+		if (SharedData::iblSettings.EnableIBL)
+			reflected = ImageBasedLighting::GetDiffuseIBL(reflected, -direction, positionWS.xyz);
+#	endif
+		reflected = ColorManagement::SceneToLinear(reflected);
 #endif
+		color += reflectance * reflected;
+	}
 
 	color = ColorManagement::LinearToScene(color);
 

@@ -21,10 +21,6 @@
 #	define SKIN
 #endif
 
-#if !defined(RAYTRACED_GI) && defined(IBL)
-#	undef IBL
-#endif
-
 #if (defined(TREE_ANIM) || defined(LANDSCAPE)) && !defined(VC)
 #	define VC
 #endif  // TREE_ANIM || LANDSCAPE || !VC

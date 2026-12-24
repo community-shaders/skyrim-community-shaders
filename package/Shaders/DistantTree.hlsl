@@ -8,10 +8,6 @@
 #include "Common/Permutation.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
-#if !defined(RAYTRACED_GI) && defined(IBL)
-#	undef IBL
-#endif
-
 #if defined(VSHADER)
 struct VS_INPUT
 {
