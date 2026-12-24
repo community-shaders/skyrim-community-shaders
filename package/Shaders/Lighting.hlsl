@@ -990,6 +990,68 @@ bool UseSkylightingShadowVisibility()
 #		include "Skylighting/Skylighting.hlsli"
 #	endif
 
+#	if defined(WETNESS_EFFECTS)
+/** @brief Whether rain follows the model instead of the world, so it does not slide over animated meshes. */
+bool IsWetnessAttachedToModel()
+{
+#		if defined(LANDSCAPE)
+	return false;
+#		else
+	return (Permutation::VertexShaderDescriptor & Permutation::LightingFlags::Skinned) != 0 || ((Permutation::VertexShaderDescriptor >> 24) & 0x3F) == Permutation::LightingTechnique::TreeAnim;
+#		endif
+}
+
+/** @brief Whether splashes certainly cover the rain flow, from a cheaper occlusion estimate than the lighting uses. */
+bool IsWallRainHidden(float3 worldPosition, float3 vertexNormal)
+{
+#		if defined(SKIN) || defined(HAIR)
+	return false;
+#		else
+	bool hidden = WetnessEffects::GetSplashCoverage(vertexNormal, 1.0) >= 1.0;
+#			if defined(SKYLIGHTING)
+	const float occlusionMargin = 0.25;
+	[branch] if (hidden)
+	{
+		float occlusion = SphericalHarmonics::Unproject(Skylighting::SampleNoBias(worldPosition), float3(0, 0, 1));
+		hidden = occlusion >= WetnessEffects::SPLASH_OCCLUSION_CUTOFF + occlusionMargin;
+	}
+#			endif
+	return hidden;
+#		endif
+}
+
+/**
+ * @brief Evaluates the surface rain flow, empty where it cannot show.
+ *
+ * Call it where few values are live: its registers add to the caller's for every pixel, raining or not.
+ */
+WetnessEffects::WallRainState EvaluateWallRain(PS_INPUT input, float3 vertexNormal, bool inWorld, float nearFactor, float2 parallaxOffset)
+{
+	WetnessEffects::WallRainState rainFlow = (WetnessEffects::WallRainState)0;
+	[branch] if (WetnessEffects::GetWallRainFlowBlend(input.WorldPosition.xyz, vertexNormal, inWorld, nearFactor) > 0.0)
+	{
+		// Differentiate before adding the camera offset to preserve nearby detail far from the origin.
+		float3 positionDx = ddx(input.WorldPosition.xyz);
+		float3 positionDy = ddy(input.WorldPosition.xyz);
+		float3 rainPosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
+		float3 rainPositionDx = positionDx;
+		float3 rainPositionDy = positionDy;
+		const bool attachToModel = IsWetnessAttachedToModel();
+		if (attachToModel) {
+			rainPosition = input.ModelPosition.xyz;
+			rainPositionDx = ddx(rainPosition);
+			rainPositionDy = ddy(rainPosition);
+		}
+		rainPosition += rainPositionDx * parallaxOffset.x + rainPositionDy * parallaxOffset.y;
+		[branch] if (!IsWallRainHidden(input.WorldPosition.xyz, vertexNormal))
+		{
+			rainFlow = WetnessEffects::GetWallRainState(rainPosition, normalize(vertexNormal), positionDx, positionDy, rainPositionDx, rainPositionDy, attachToModel);
+		}
+	}
+	return rainFlow;
+}
+#	endif
+
 #	if defined(CS_HAIR_SHADING)
 #		include "Hair/Hair.hlsli"
 #	endif
@@ -1751,6 +1813,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 	wetnessParallaxOffset = WetnessEffects::GetParallaxSampleOffset(uv - uvOriginal, uvOriginal_ddx, uvOriginal_ddy, parallaxSurfaceHeight.y);
 #		endif
+#		if !defined(MODELSPACENORMALS) && !defined(LANDSCAPE)
+	WetnessEffects::WallRainState wetnessRainFlow = EvaluateWallRain(input, vertexNormal, inWorld, nearFactor, wetnessParallaxOffset);
+#		endif
 #	endif
 
 #	if defined(SPARKLE)
@@ -2404,6 +2469,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3 vertexNormal = worldNormal;
 #	endif
 
+	// Landscape waits until its layers are blended: their weights and mips are live before that.
+#	if defined(WETNESS_EFFECTS) && (defined(MODELSPACENORMALS) || defined(LANDSCAPE))
+	WetnessEffects::WallRainState wetnessRainFlow = EvaluateWallRain(input, vertexNormal, inWorld, nearFactor, wetnessParallaxOffset);
+#	endif
+
 	float3 screenSpaceNormal = normalize(FrameBuffer::WorldToView(worldNormal, false));
 #	if defined(TRUE_PBR)
 	// Lighting uses the face-oriented normal. Deferred reflections need it facing the camera.
@@ -2753,13 +2823,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 
 	bool wetnessSkinned = (Permutation::VertexShaderDescriptor & Permutation::LightingFlags::Skinned) != 0;
-	bool attachWetnessToModel = wetnessSkinned || ((Permutation::VertexShaderDescriptor >> 24) & 0x3F) == Permutation::LightingTechnique::TreeAnim;
 #		if defined(DEFERRED)
 	float3 wetnessRipplePosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
 #		else
 	float3 wetnessRipplePosition = !FrameBuffer::FrameParams.y ? input.ModelPosition.xyz : input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
 #		endif
-	if (attachWetnessToModel)
+	if (IsWetnessAttachedToModel())
 		wetnessRipplePosition = input.ModelPosition.xyz;
 #		if !(defined(SKIN) && defined(CS_SKIN))
 	bool enableWetnessPuddleEffects = !wetnessSkinned;
@@ -2774,7 +2843,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (skinEnabled && skinWetness > 0.0f)
 		wetnessBaseNormal = skinWetNormal;
 #		endif
-	WetnessEffects::SurfaceWetnessState wetnessState = WetnessEffects::GetSurfaceWetnessState(input.WorldPosition.xyz, wetnessRipplePosition, wetnessPuddlePosition, wetnessBaseNormal, vertexNormal.xyz, waterHeight, wetnessOcclusion, nearFactor, rainWetnessOverride, rainWetnessAdd, enableWetnessPuddleEffects, enableWetnessRainFlowEffects, attachWetnessToModel, wetnessParallaxOffset, parallaxSurfaceHeight);
+	WetnessEffects::SurfaceWetnessState wetnessState = WetnessEffects::GetSurfaceWetnessState(input.WorldPosition.xyz, wetnessRipplePosition, wetnessPuddlePosition, wetnessBaseNormal, vertexNormal.xyz, waterHeight, wetnessOcclusion, nearFactor, rainWetnessOverride, rainWetnessAdd, enableWetnessPuddleEffects, enableWetnessRainFlowEffects, wetnessRainFlow, parallaxSurfaceHeight);
 
 #		if defined(CS_SKIN_SHADING)
 	if (skinEnabled) {
