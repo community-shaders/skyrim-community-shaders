@@ -1,0 +1,113 @@
+# Water whose mesh file asks for vertex colours it has none of, as some mods' water does ("color-flags" in
+# src/Testing/UnreportedWrites.cpp). The surface shader reads no colour without the vertex alpha depth, so the water stays drawn:
+# "before" and "after" show the same river.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+# God mode and AI off (NPCs wander), so the shots compare with references.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat AI running. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 199
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 390
+do = "shot"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "color-flags"
+arg = "water"
+
+# Long enough for the new pipelines to build. Until then an object keeps what it had.
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "after"
+wait = "elapsed"
+wait_s = 25
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["before", "after"]
+log = ["color-flags: "]
+no_log = ["are not in the geometry's layout"]

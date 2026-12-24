@@ -1,0 +1,122 @@
+# Snowy shapes whose material asks for vertex colours their mesh has none of, as when a plugin swaps in a coloured mesh and only the
+# flag is reported ("color-flags" in src/Testing/UnreportedWrites.cpp). They stay drawn: "before" and "after" show the same scene.
+extends = ["base"]
+
+[run]
+timeout_s = 360
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "cow Tamriel 31 6"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 127180"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 25725"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -13340"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 270"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "color-flags"
+arg = "snow,6000"
+
+# Long enough for the new pipelines to build. Until then an object keeps what it had.
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "after"
+wait = "elapsed"
+wait_s = 25
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["before", "after"]
+log = ["color-flags: "]
+no_log = ["are not in the geometry's layout"]

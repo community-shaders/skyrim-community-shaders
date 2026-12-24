@@ -3,6 +3,8 @@
 // hidden bit, the vertex and index buffers of its renderer data and skin partitions, and a dynamic shape's positions. A run that logs
 // the stores shows what a plugin writes. A shape hidden and shown again within one frame looks unchanged, so a buffer swap reports
 // the hidden bit with it. The "face-push" command moves a head shape's positions as a plugin that deforms hair does. A run that also reports them shows whether DCLF draws the plugin's work once it is told.
+// The "mesh-reuse" command gives a mesh's address to another shape's mesh.
+// The "color-flags" command asks for vertex colours of meshes that have none.
 // Release builds (CS_RELEASE_PROFILE) have none of it.
 #include "Testing/Internal.h"
 
@@ -218,10 +220,182 @@ namespace Testing
 		}
 	}
 
+	namespace
+	{
+		struct Reuse
+		{
+			RE::NiPointer<RE::BSTriShape> first, second;
+			RE::BSGraphics::TriShape* own = nullptr;     // the first shape's
+			RE::BSGraphics::TriShape* reused = nullptr;  // drawn by the first, then by the second
+		};
+		Reuse g_reuse;  // the main thread's
+
+		void FillReused(RE::BSGraphics::TriShape& a_to, const RE::BSGraphics::TriShape& a_from)
+		{
+			std::memcpy(&a_to, &a_from, sizeof(a_to));
+			a_to.vertexBuffer->AddRef();
+			a_to.indexBuffer->AddRef();
+			// Never freed: the shapes' own releases do not bring the count to 0.
+			a_to.refCount = 1u << 20;
+		}
+
+		void SetMesh(RE::BSTriShape& a_shape, RE::BSGraphics::TriShape* a_mesh, bool a_report)
+		{
+			a_shape.GetGeometryRuntimeData().rendererData = a_mesh;
+			if (const auto* api = SceneRenderer::SceneWriter::Api(); api && a_report)
+				api->NotifyWritten(&a_shape, SWF_FIELD_MESH);
+		}
+
+		/** @brief The first shape draws a copy of its TriShape at a new address, reported. */
+		void ReuseMake(float a_radius)
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* tes = RE::TES::GetSingleton();
+			std::vector<RE::BSTriShape*> found;
+			if (player && tes)
+				tes->ForEachReferenceInRange(player, a_radius, [&](RE::TESObjectREFR* a_reference) {
+					auto* root = a_reference && !a_reference->As<RE::Actor>() ? a_reference->Get3D() : nullptr;
+					if (root && !root->GetAppCulled())
+						RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geometry) {
+							auto* shape = a_geometry->GetType() == RE::BSGeometry::Type::kTriShape ? a_geometry->AsTriShape() : nullptr;
+							const auto& data = a_geometry->GetGeometryRuntimeData();
+							if (shape && !shape->GetAppCulled() && !data.skinInstance && data.rendererData && data.rendererData->vertexBuffer &&
+								data.rendererData->indexBuffer && shape->worldBound.radius > 60.0f)
+								found.push_back(shape);
+							return RE::BSVisit::BSVisitControl::kContinue;
+						});
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			const auto meshOf = [](RE::BSTriShape* a_shape) { return a_shape->GetGeometryRuntimeData().rendererData; };
+			for (auto* first : found)
+				for (auto* second : found)
+					if (!g_reuse.first && meshOf(first)->vertexBuffer != meshOf(second)->vertexBuffer &&
+						std::bit_cast<std::uint64_t>(meshOf(first)->vertexDesc) == std::bit_cast<std::uint64_t>(meshOf(second)->vertexDesc) &&
+						second->GetTrishapeRuntimeData().triangleCount > first->GetTrishapeRuntimeData().triangleCount * 3 / 2) {
+						g_reuse.first.reset(first);
+						g_reuse.second.reset(second);
+					}
+			if (!g_reuse.first) {
+				logger::error("[TEST] mesh-reuse: no two shapes of one layout among {}", found.size());
+				return;
+			}
+			g_reuse.own = meshOf(g_reuse.first.get());
+			g_reuse.reused = static_cast<RE::BSGraphics::TriShape*>(RE::malloc(sizeof(RE::BSGraphics::TriShape)));
+			FillReused(*g_reuse.reused, *g_reuse.own);
+			SetMesh(*g_reuse.first, g_reuse.reused, true);
+			logger::info("[TEST] mesh-reuse: '{}' ({} triangles) draws a TriShape of its own; '{}' ({}) takes its address next", g_reuse.first->name.c_str(),
+				g_reuse.first->GetTrishapeRuntimeData().triangleCount, g_reuse.second->name.c_str(), g_reuse.second->GetTrishapeRuntimeData().triangleCount);
+		}
+
+		/** @brief The first shape's mesh is swapped back unreported, and the second's TriShape is made at the address it left. */
+		void ReuseTake()
+		{
+			if (!g_reuse.first)
+				return;
+			SetMesh(*g_reuse.first, g_reuse.own, false);
+			FillReused(*g_reuse.reused, *g_reuse.second->GetGeometryRuntimeData().rendererData);
+			SetMesh(*g_reuse.second, g_reuse.reused, true);
+			logger::info("[TEST] mesh-reuse: the address is '{}''s now", g_reuse.second->name.c_str());
+		}
+
+		/**
+		 * @brief make,<radius> | take. Two shapes whose TriShapes had one address, one after the other, as when a plugin swaps a mesh without a
+		 * report and the engine frees the old one. Each keeps its own mesh, so the picture must not change, and mesh/stale.tsv names none.
+		 */
+		bool StartReuse(const std::string& a_arg, std::string& a_error)
+		{
+			float radius = 0.0f;
+			if (a_arg == "take") {
+				AddTask([] { ReuseTake(); });
+				return true;
+			}
+			if (std::sscanf(a_arg.c_str(), "make,%f", &radius) != 1 || radius <= 0.0f) {
+				a_error = fmt::format("'{}' is not make,<radius> or take", a_arg);
+				return false;
+			}
+			AddTask([radius] { ReuseMake(radius); });
+			return true;
+		}
+	}
+
+	namespace
+	{
+		/** @brief Sets the vertex colour flag of every shape near the player that has none in its mesh: snowy shapes, or water. */
+		void SetColorFlags(float a_radius, bool a_water)
+		{
+			using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* tes = RE::TES::GetSingleton();
+			if (!player || !tes)
+				return;
+			std::uint32_t seen = 0, set = 0, environment = 0;
+			std::string names;
+			const auto visit = [&](RE::BSGeometry* a_geometry) {
+				const auto& data = a_geometry->GetGeometryRuntimeData();
+				auto* property = data.shaderProperty.get();
+				if (!property || !data.rendererData || data.skinInstance)
+					return RE::BSVisit::BSVisitControl::kContinue;
+				const bool colors = data.rendererData->vertexDesc.HasFlag(RE::BSGraphics::Vertex::Flags::VF_COLORS);
+				if (a_water) {
+					auto* water = netimmerse_cast<RE::BSWaterShaderProperty*>(property);
+					if (!water)
+						return RE::BSVisit::BSVisitControl::kContinue;
+					++seen;
+					using WaterFlag = RE::BSWaterShaderProperty::WaterFlag;
+					if (colors || water->waterFlags.any(WaterFlag::kVertexUV))
+						return RE::BSVisit::BSVisitControl::kContinue;
+					water->waterFlags.set(WaterFlag::kVertexUV);
+					if (const auto* api = SceneRenderer::SceneWriter::Api())
+						api->NotifyWritten(a_geometry, SWF_FIELD_PROPERTIES | SWF_FIELD_SHADER_FLAGS | SWF_FIELD_MATERIAL);
+				} else {
+					if (!netimmerse_cast<RE::BSLightingShaderProperty*>(property) || !property->flags.any(Flag::kProjectedUV))
+						return RE::BSVisit::BSVisitControl::kContinue;
+					++seen;
+					if (colors || property->flags.any(Flag::kVertexColors))
+						return RE::BSVisit::BSVisitControl::kContinue;
+					environment += property->flags.any(Flag::kEnvMap) ? 1u : 0u;
+					property->SetFlags(RE::BSShaderProperty::EShaderPropertyFlag8::kVertexColors, true);
+				}
+				if (set++ < 6)
+					names += fmt::format("{}'{}' ({:.0f} {:.0f} {:.0f})", names.empty() ? "" : ", ", a_geometry->name.c_str(), a_geometry->worldBound.center.x,
+						a_geometry->worldBound.center.y, a_geometry->worldBound.center.z);
+				return RE::BSVisit::BSVisitControl::kContinue;
+			};
+			if (a_water) {
+				if (auto* world = RE::Main::WorldRootNode())
+					RE::BSVisit::TraverseScenegraphGeometries(world, visit);
+			} else {
+				tes->ForEachReferenceInRange(player, a_radius, [&](RE::TESObjectREFR* a_reference) {
+					auto* root = a_reference && !a_reference->As<RE::Actor>() ? a_reference->Get3D() : nullptr;
+					if (root)
+						RE::BSVisit::TraverseScenegraphGeometries(root, visit);
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			}
+			logger::info("[TEST] color-flags: {} of {} {} shapes ({} with an environment map) ask for colours their mesh lacks: {}", set, seen,
+				a_water ? "water" : "snowy", environment, names);
+		}
+
+		/** @brief snow,<radius> | water: as a plugin does that gives a shape a coloured mesh and reports only the flag. */
+		bool StartColorFlags(const std::string& a_arg, std::string& a_error)
+		{
+			float radius = 0.0f;
+			const bool water = a_arg == "water";
+			if (!water && (std::sscanf(a_arg.c_str(), "snow,%f", &radius) != 1 || radius <= 0.0f)) {
+				a_error = fmt::format("'{}' is not snow,<radius> or water", a_arg);
+				return false;
+			}
+			AddTask([radius, water] { SetColorFlags(radius, water); });
+			return true;
+		}
+	}
+
 	void RegisterUnreportedWritesCommand()
 	{
 		RegisterCommand("unreported-writes", Start);
 		RegisterCommand("face-push", StartPush);
+		RegisterCommand("mesh-reuse", StartReuse);
+		RegisterCommand("color-flags", StartColorFlags);
 	}
 
 	void TickUnreportedWrites()
