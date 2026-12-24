@@ -282,9 +282,15 @@ float3 GetAmbientLighting(float3 normal, float3 position, bool inWorld, bool inR
 float3 GetThinSurfaceTransmissionLighting(float3 ambientColor, float3 transmissionWeight, float3 transmissionNormal,
 	float3 worldPosition, float vertexAO, float skyOccluderOpacity)
 {
-#	if defined(IBL) && defined(GRASS_LIGHTING)
-	if (SharedData::iblSettings.EnableIBL)
-		ambientColor = ImageBasedLighting::GetDiffuseIBL(ambientColor, -transmissionNormal, worldPosition);
+#	if defined(IBL)
+	// What shines through is not replaced by the probes' light, so it takes its final ambient light here
+#		if defined(GRASS_LIGHTING)
+	const bool gameAmbient = true;
+#		else
+	const bool gameAmbient = ImageBasedLighting::LitByProbes();
+#		endif
+	if (SharedData::iblSettings.EnableIBL && gameAmbient)
+		ambientColor = ImageBasedLighting::GetDiffuseIBL(ImageBasedLighting::GetDiffuseIBLTerms(ambientColor, -transmissionNormal), worldPosition);
 #	endif
 	float3 transmittedAmbientColor = transmissionWeight * ambientColor;
 	return transmittedAmbientColor;

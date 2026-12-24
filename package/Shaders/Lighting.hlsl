@@ -3378,7 +3378,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 #	endif  // defined (HAIR)
 
+#	if defined(RAYTRACED_GI)
+	float3 reflectionDiffuseColor = diffuseColor;
+#	else
 	float3 reflectionDiffuseColor = diffuseColor + directionalAmbientColor;
+#	endif
 
 	float2 screenMotionVector = MotionBlur::GetSSMotionVector(input.WorldPosition, input.PreviousWorldPosition);
 
@@ -3495,7 +3499,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (!realReflection)
 #		endif
 		specularColor += envColor * ColorManagement::SceneToLinear(diffuseColor);
+#		if !defined(RAYTRACED_GI)
 	indirectLobeWeights.diffuse += envColor;
+#		endif
 #	endif
 
 #	if defined(EMAT_ENVMAP)
@@ -3511,6 +3517,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 	float3 outputAlbedo = indirectLobeWeights.diffuse * vertexColor.xyz;
+
+#	if defined(RAYTRACED_GI) && (defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX) || defined(EYE))
+	{
+		// The ambient light in a material's own reflections counts as diffuse, so that the probes' light takes the place of both
+		float3 reflectingAlbedo = ColorManagement::LinearToScene(ColorManagement::SceneToLinear(outputAlbedo) + envColor);
+		color.xyz += (reflectingAlbedo - outputAlbedo) * directionalAmbientColor;
+		outputAlbedo = reflectingAlbedo;
+	}
+#	endif
 
 	directionalAmbientColor *= outputAlbedo;
 

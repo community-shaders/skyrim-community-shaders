@@ -100,9 +100,9 @@ SamplerState LinearSampler : register(s0);
 		}
 #	endif
 
-		float3 ambientYCoCg = Color::RGBToYCoCg(directionalAmbientColor * albedo);
-		ambientYCoCg.x = MasksTexture[dispatchID.xy].z;
-		directionalAmbientColor = max(0, Color::YCoCgToRGB(ambientYCoCg));
+		// Leaves and grass let less of it through than this, so it is brought to the brightness they wrote
+		directionalAmbientColor *= albedo;
+		directionalAmbientColor *= MasksTexture[dispatchID.xy].z / max(Color::RGBToYCoCg(directionalAmbientColor).x, EPSILON_DIVISION);
 
 		{
 			float maxScale = 1.0;
