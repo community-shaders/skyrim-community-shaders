@@ -677,6 +677,19 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	return data;
 }
 
+namespace
+{
+	/** @brief Share of a cloud layer the weather shows, 0-1, blended through the transition. Needs a current weather. */
+	float GetCloudLayerShare(const RE::Sky* a_sky, int a_layer)
+	{
+		const auto shown = [a_layer](const RE::TESWeather* a_weather) {
+			return a_weather->cloudLayerDisabledBits & (1u << a_layer) ? 0.0f : 1.0f;
+		};
+		const float current = shown(a_sky->currentWeather);
+		return a_sky->lastWeather ? std::lerp(shown(a_sky->lastWeather), current, std::clamp(a_sky->currentWeatherPct, 0.0f, 1.0f)) : current;
+	}
+}
+
 void RealRain::SetSkyColors(PerFrame& a_data)
 {
 	a_data.SkyUpper = {};
@@ -693,14 +706,15 @@ void RealRain::SetSkyColors(PerFrame& a_data)
 
 	// The cloud layers the vanilla sky draws: colours averaged by layer opacity, and the sky share they cover together
 	const auto* clouds = sky->clouds;
-	if (!clouds)
+	if (!clouds || !sky->currentWeather)
 		return;
 	RE::NiColor sum{};
 	float weight = 0.0f;
 	float clear = 1.0f;
 	const int layers = std::min<int>(clouds->numLayers, RE::Clouds::kTotalLayers);
 	for (int i = 0; i < layers; ++i) {
-		const float alpha = std::clamp(clouds->alphas[i], 0.0f, 1.0f);
+		// Layers the weather disables are only hidden: they keep their geometry, colour and alpha
+		const float alpha = std::clamp(clouds->alphas[i], 0.0f, 1.0f) * GetCloudLayerShare(sky, i);
 		if (!clouds->clouds[i] || alpha <= 0.0f)
 			continue;
 		sum.red += clouds->colors[i].red * alpha;
