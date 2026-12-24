@@ -10,6 +10,8 @@
 #include "GrassShared/GrassFrame.h"
 
 #include "RenderGraph/ComputeProgram.h"
+#include "RenderGraph/Frame/Declare.h"
+#include "RenderGraph/GraphResources.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <ORGModuleServices/GrowableBufferTypes.h>
 #include <Render/RunReadback.h>
@@ -42,7 +44,7 @@ namespace DCLF::Features::Grass
 	inline constexpr std::uint32_t kGrassCullConstantWords = sizeof(GrassCullConstants) / 4;
 	static_assert(kGrassCullConstantWords == 16);
 
-	// One thread per draw slot (bucket * 3 + tier). The colour mode also zeroes the counts.
+	// One thread per draw slot (bucket * 3 + tier). The colour mode only counts the slots of each colour program.
 	inline constexpr const char* kGrassArgsShader = "DrawcallLimitFix/Features/Grass/GrassArgsCS.hlsl";
 	inline constexpr std::uint32_t kGrassArgsGroup = 64;
 	inline constexpr std::uint32_t kArgsPhaseOne = 1, kArgsPhaseTwo = 2, kArgsColour = 3;
@@ -59,7 +61,7 @@ namespace DCLF::Features::Grass
 	inline constexpr std::uint32_t kGrassIndicesGroup = 64;
 	struct GrassIndicesConstants
 	{
-		std::uint32_t meshesIndex = 0, arenaIndex = 0, meshSlots = 0, padding = 0;
+		std::uint32_t meshesIndex = 0, arenaIndex = 0, meshSlots = 0, drawsIndex = 0;
 	};
 	inline constexpr std::uint32_t kGrassIndicesConstantWords = sizeof(GrassIndicesConstants) / 4;
 	static_assert(kGrassIndicesConstantWords == 4);
@@ -69,7 +71,7 @@ namespace DCLF::Features::Grass
 	{
 		std::shared_ptr<org::RunReadback> readback;  // one draws header per stable run
 		std::vector<std::uint8_t> filled;            // by region: its copy holds a frame's counts
-		std::atomic<std::uint64_t> frames{ 0 }, live{ 0 }, beyond{ 0 }, outside{ 0 }, thinned{ 0 }, faded{ 0 }, tested{ 0 }, phaseOne{ 0 }, retests{ 0 }, phaseTwo{ 0 };
+		std::atomic<std::uint64_t> frames{ 0 }, live{ 0 }, beyond{ 0 }, outside{ 0 }, thinned{ 0 }, faded{ 0 }, tested{ 0 }, phaseOne{ 0 }, retests{ 0 }, phaseTwo{ 0 }, copies{ 0 };
 		std::atomic<std::uint64_t> phaseOneDraws{ 0 }, phaseTwoDraws{ 0 }, colourDraws{ 0 }, pbrDraws{ 0 };
 	};
 
@@ -84,6 +86,9 @@ namespace DCLF::Features::Grass
 		std::shared_ptr<org::Buffer> draw, draws;
 		// Every mesh's R16 indices at its MeshRow::firstIndex, the index buffer the draws bind. Fixed size, GrassInstances::kIndexArenaIndices.
 		std::shared_ptr<org::Buffer> indexArena;
+		RenderGraph::BufferRef indexArenaRef;
+		// The Z-prepass's IDs, which the resolve pass shades from: the instance slot + 1 (0: no grass), then the triangle. One texel in interiors.
+		RenderGraph::Frame::DeclaredTexture2D ids;
 		RenderGraph::BufferRef drawRef;
 		std::shared_ptr<const ComputeProgram> cull, args, copyIndices;
 		std::atomic<bool> ready{ false };

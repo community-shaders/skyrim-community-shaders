@@ -163,6 +163,13 @@ namespace SceneRenderer::Direct::detail
 
 	struct FrameSlot;
 
+	/** @brief The ID target a draw family's depth draws write, as the depth site's recording resolved it. Not valid without one. */
+	struct FamilyTarget
+	{
+		rhi::DescriptorSlot view{};
+		rhi::ResourceHandle resource{};
+	};
+
 	/** @brief One site's frame, with its inputs, views and what its callback records. */
 	struct SiteRun
 	{
@@ -177,6 +184,7 @@ namespace SceneRenderer::Direct::detail
 		std::shared_ptr<org::ExternalEpochExecution> execution;
 		std::shared_ptr<const CullFrame> cullFrame;  // written only by the dispatch
 		RecordBindings bindings, refractionBindings;
+		std::array<FamilyTarget, Extensions::kDrawFamilies> familyTargets{};  // the depth site's
 		std::vector<SiteView*> views;
 		SiteView *main = nullptr, *decal = nullptr, *forward = nullptr, *refractionView = nullptr;
 		bool refraction = false;
@@ -409,7 +417,7 @@ namespace SceneRenderer::Direct::detail
 			rhi::DescriptorSlot view{};
 			rhi::ResourceHandle resource{};
 		};
-		std::vector<Image> colours, depths;
+		std::vector<Image> colours, depths;  // the depth site's colours are the families' ID targets, in family order
 	};
 
 	/**

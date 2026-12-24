@@ -43,6 +43,7 @@ public:
 		ID3D11Buffer* vertexBuffer = nullptr;
 		ID3D11Buffer* indexBuffer = nullptr;
 		uint32_t indexCount = 0;
+		uint32_t vertexCount = 0;
 		float boundExtent = 0.0f;
 		float canopyHeight = 1.0f;
 		float occlusionRadius = 0.0f;

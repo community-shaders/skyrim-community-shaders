@@ -61,6 +61,7 @@ namespace SceneRenderer::Direct::detail
 		struct FamilyPass
 		{
 			std::array<rhi::ColorAttachment, Draws::kColorTargets> colours{};
+			rhi::ColorAttachment ids{};
 			rhi::DepthAttachment depth{};
 			rhi::PassBeginInfo begin{};
 
@@ -88,6 +89,15 @@ namespace SceneRenderer::Direct::detail
 				begin.contents = rhi::PassContents::Inline;
 				begin.debugName = a_name;
 			}
+			/** @brief A family's depth draws with its ID target, which the CPU pipeline's one depth pass starts at no ID. */
+			void UseIds(const FamilyTarget& a_target)
+			{
+				ids.rtv = a_target.view;
+				ids.resource = a_target.resource;
+				ids.loadOp = rhi::LoadOp::Clear;
+				ids.clear.rgba[3] = 0.0f;
+				begin.colors = { &ids, 1u };
+			}
 			FamilyPass(const FamilyPass&) = delete;
 			FamilyPass& operator=(const FamilyPass&) = delete;
 		};
@@ -109,11 +119,27 @@ namespace SceneRenderer::Direct::detail
 			return;
 		auto& slot = *a_run.slot;
 		auto& list = a_out.Inline();
-		FamilyPass pass(a_run, !a_depthPass, a_depthPass ? "DCLF direct families depth" : "DCLF direct families colour");
-		list.BeginPass(pass.begin);
-		RecordContext context{ list, *slot.set, ViewType::Main, 0, a_run.site, a_depthPass, a_run.bindings, &slot.counters };
-		if (BeginList(context))
-			RecordFamilyDraws(context);
-		list.EndPass();
+		const auto record = [&](const FamilyPass& a_pass, std::uint32_t a_families) {
+			list.BeginPass(a_pass.begin);
+			RecordContext context{ list, *slot.set, ViewType::Main, 0, a_run.site, a_depthPass, a_run.bindings, &slot.counters };
+			if (BeginList(context))
+				RecordFamilyDraws(context, a_families);
+			list.EndPass();
+		};
+		// A family that writes IDs draws in a pass of its own, and its colour is its feature's resolve pass.
+		std::uint32_t plain = 0, resolves = 0;
+		for (std::size_t f = 0; f < families.size(); ++f)
+			if (families[f].pipelines)
+				(Extensions::Resolves(f) ? resolves : plain) |= 1u << f;
+		if (plain) {
+			const FamilyPass pass(a_run, !a_depthPass, a_depthPass ? "DCLF direct families depth" : "DCLF direct families colour");
+			record(pass, plain);
+		}
+		for (std::size_t f = 0; a_depthPass && f < families.size(); ++f)
+			if ((resolves >> f) & 1u) {
+				FamilyPass pass(a_run, false, "DCLF direct family IDs");
+				pass.UseIds(a_run.familyTargets[f]);
+				record(pass, 1u << f);
+			}
 	}
 }

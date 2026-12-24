@@ -28,7 +28,7 @@ namespace DCLF::Features::Grass
 		const void* key = nullptr;  // the BSGraphics::TriShape, or the LOD mesh entry
 		winrt::com_ptr<ID3D11Buffer> vertexBuffer, indexBuffer;  // held from the sink on, and leased again after a move
 		std::uint64_t vertexDesc = 0;
-		std::uint32_t indexCount = 0;
+		std::uint32_t indexCount = 0, vertexCount = 0;
 		float canopyHeight = 1.0f;
 		float occlusionRadius = 0.0f;
 	};
@@ -138,7 +138,7 @@ namespace DCLF::Features::Grass
 		MeshSource source;
 		GrassInstances::MeshRow row;
 		std::shared_ptr<const void> vertexOwner, indexOwner;  // GpuResources leases
-		std::uint32_t arenaIndices = 0;  // its range of the index arena, from row.firstIndex: indexCount rounded up to even
+		std::uint32_t arenaIndices = 0;  // its range of the index arena, from row.firstIndex (MeshArenaIndices)
 		bool resolved = false, failed = false;
 	};
 

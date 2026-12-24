@@ -191,6 +191,7 @@ namespace SceneRenderer::Draws
 		std::array<org::ResourceBindingToken, Extensions::kDrawFamilies> familyArguments;
 		std::array<org::ResourceBindingToken, Extensions::kDrawFamilies> familyIndices;  // a family's own index buffer, if it declares one
 		std::array<RenderGraph::BufferRef, Extensions::kDrawFamilies> familyRows{};
+		std::array<org::DeclaredViewToken, Extensions::kDrawFamilies> familyTargets{};  // the ID target of a family that has one (main.target)
 	};
 
 	// The main epochs' shape producers. A segment's shape depends only on what a scene revision names and on engine setup,

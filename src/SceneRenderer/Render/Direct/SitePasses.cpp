@@ -193,7 +193,13 @@ namespace SceneRenderer::Direct
 			for (const auto& view : hosted)
 				if (const auto* built = a_context.Build().ViewOf(view.get()); built && built->target && view->traits && DrawsOwnTarget(Direct::ViewTypeOfSet(view->traits->kind)))
 					cubes.push_back({ built->target, view->traits->faces });
-			return MakeSitePass(Site::Depth, {}, { main.nativeDepth },
+			// The families' ID targets. Interiors draw none of those families.
+			SitePass::Textures ids;
+			for (const auto& family : Extensions::DrawFamilies())
+				if (family.taken && family.contribution.main.target && !a_context.Interior())
+					if (auto target = family.contribution.main.target(*main.scene); target.Key())
+						ids.push_back(std::move(target));
+			return MakeSitePass(Site::Depth, std::move(ids), { main.nativeDepth },
 				[resources = a_context.Main(), hosted = std::move(hosted), cubes = std::move(cubes)](org::PassBuilder& a_builder) {
 					DeclareFrameReads(a_builder, *resources);
 					for (const auto& cube : cubes)

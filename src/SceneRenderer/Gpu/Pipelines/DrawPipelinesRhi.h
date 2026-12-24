@@ -157,6 +157,9 @@ namespace SceneRenderer
 	 */
 	rhi::PipelineHandle ForwardPipelineOf(const PipelineCatalog* a_catalog, const ForwardPipelineKey& a_key, const ForwardTargets& a_targets);
 
+	/** @brief The ID target of a draw family built VisibilityThenResolve. */
+	inline constexpr DXGI_FORMAT kFamilyIdFormat = DXGI_FORMAT_R32G32_UINT;
+
 	/** @brief A draw family's depth and colour pipelines and its draws' signature. */
 	struct FamilyPipelines
 	{
@@ -165,6 +168,8 @@ namespace SceneRenderer
 		rhi::CommandSignatureHandle drawSignature{};
 		// 4 for the instance word signatures past the word (Vulkan, and D3D12 with Shader Model 6.8), else 0.
 		std::uint64_t argumentsOffset = 0;
+		std::uint32_t frontCCW = 0;  // the depth pipeline's front faces, for a resolve (VisibilityThenResolve)
+		std::uint32_t pad = 0;
 		bool operator==(const FamilyPipelines&) const = default;
 	};
 	// The remake key hashes its bytes.

@@ -9,6 +9,11 @@
 #include "SceneRenderer/Render/Resources/Helpers.h"
 #include "SceneRenderer/Render/Revision/Shapes.h"
 #include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/Passes/DrawHelpers.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
+#include "GrassShared/GrassFrame.h"
+#include "RenderGraph/AnchorPasses.h"
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
@@ -21,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -202,7 +208,7 @@ namespace SceneRenderer::Draws
 
 	struct GrassIndicesBindings
 	{
-		org::DeclaredViewToken meshes, arena;
+		org::DeclaredViewToken meshes, arena, draws;
 	};
 
 	struct GrassIndicesPrepared
@@ -212,8 +218,8 @@ namespace SceneRenderer::Draws
 	};
 
 	/**
-	 * @brief Copies each mesh's indices from its leased index buffer to its range of the index arena. The copy is the same every frame
-	 * unless a mesh slot changed, so the pass needs no record of what changed.
+	 * @brief Writes each mesh's indices from its leased index buffer to its range of the index arena, each triangle with a leading vertex
+	 * of its own. The result is the same every frame unless a mesh slot changed, so the pass needs no record of what changed.
 	 */
 	class GrassIndicesPass final : public org::TypedRenderGraphPass<GrassIndicesPass, GrassIndicesPrepared, GrassIndicesBindings>
 	{
@@ -227,6 +233,7 @@ namespace SceneRenderer::Draws
 			GrassIndicesBindings bindings{};
 			bindings.meshes = a_builder.ShaderResource(*tables->meshes).View();
 			bindings.arena = a_builder.UnorderedAccess(tables->indexArena).View();
+			bindings.draws = a_builder.UnorderedAccess(tables->draws).View();
 			return bindings;
 		}
 
@@ -250,6 +257,7 @@ namespace SceneRenderer::Draws
 			auto constants = a_frame.constants;
 			constants.meshesIndex = a_recording.Index(a_bindings.meshes);
 			constants.arenaIndex = a_recording.Index(a_bindings.arena);
+			constants.drawsIndex = a_recording.Index(a_bindings.draws);
 			auto& commands = a_recording.Commands();
 			commands.BindLayout(a_frame.program->layout->GetHandle());
 			commands.BindPipeline(a_frame.program->Pipeline(a_recording));
@@ -259,6 +267,111 @@ namespace SceneRenderer::Draws
 
 	private:
 		std::shared_ptr<const DCLF::Features::Grass::GrassTables> tables;
+	};
+
+	struct GrassResolveBindings
+	{
+		std::array<org::DeclaredViewToken, kColorTargets> targets;
+		org::DeclaredViewToken ids, depth;
+		org::ResourceBindingToken draws;
+	};
+
+	struct GrassResolvePrepared
+	{
+		std::shared_ptr<const PassFrame> frame;
+		std::shared_ptr<const FamilyPipelines> pipelines;
+		RenderGraph::BufferRef row;
+		std::array<std::uint32_t, kFramePushWords> framePushWords{};
+		std::uint32_t targetCount = 0;
+	};
+
+	/**
+	 * @brief Shades the grass the Z-prepass left visible, once per pixel, into the main targets. Each program's fullscreen draw rebuilds a
+	 * pixel's triangle from its ID and leaves the pixels of the other program. It runs before the colour draws: a pixel whose ID is not
+	 * its depth's owner any more, but is as near as the ID test can tell, is then drawn over by the owner's EQUAL draw.
+	 */
+	class GrassResolvePass final : public org::TypedRenderGraphPass<GrassResolvePass, GrassResolvePrepared, GrassResolveBindings>
+	{
+	public:
+		GrassResolvePass(std::shared_ptr<Resources> a_resources, std::shared_ptr<const DCLF::Features::Grass::GrassTables> a_tables, RenderGraphRuntime::Segment a_segment) :
+			resources(std::move(a_resources)), tables(std::move(a_tables)), segment(a_segment) {}
+
+		GrassResolveBindings Declare(org::PassBuilder& a_builder)
+		{
+			a_builder.PreferQueue(org::QueueKind::Graphics);
+			const std::span<const org::SrvView> noViews{};  // Device-address reads need ordering, not a descriptor.
+			GrassResolveBindings bindings{};
+			for (std::uint32_t i = 0; i < resources->targetCount; ++i)
+				bindings.targets[i] = a_builder.RenderTarget(resources->native[i]).View();
+			bindings.ids = a_builder.ShaderResource(::RenderGraph::AnchorPasses::TextureOf(*tables->ids)).View();
+			bindings.depth = a_builder.ShaderResource(resources->nativeDepth).View();
+			a_builder.ShaderResource(tables->indexArena, noViews);
+			bindings.draws = a_builder.ShaderResource(tables->draws).Resource();
+			for (const auto& table : { tables->instances, tables->owners, tables->frame, tables->visible, tables->shapes, tables->buckets, tables->meshes })
+				a_builder.ShaderResource(*table, noViews);
+			a_builder.ShaderResource(tables->draw, noViews);
+			static constexpr std::string_view kCollisionIds[] = { GrassShared::kCollisionGraphId };
+			Extensions::DeclareGraphTextures(a_builder, kCollisionIds);
+			Extensions::DeclareGraphTextures(a_builder, Extensions::ShadowMaskGraphTextureIds());
+			DeclareFrameBuffers(a_builder, *resources, FrameRecordKind::Colour);
+			a_builder.ShaderResource(resources->frameConstants, noViews);  // the frame record's slots, by address
+			return bindings;
+		}
+
+		void Revision(std::vector<std::uint64_t>&) const {}
+
+		GrassResolvePrepared Prepare(const GrassResolveBindings&, const org::PassPrepareContext& a_preparation) const
+		{
+			GrassResolvePrepared prepared{};
+			auto frame = CurrentFrame(a_preparation, segment);
+			if (!frame || !frame->indirect.valid)
+				return prepared;
+			auto pipelines = std::static_pointer_cast<const FamilyPipelines>(std::shared_ptr<const void>(frame->families[static_cast<std::size_t>(Api::DrawFamily::Grass)]));
+			if (!pipelines)
+				return prepared;
+			prepared.pipelines = std::move(pipelines);
+			prepared.row = tables->drawRef;
+			prepared.framePushWords = MainFramePushWords(resources->frameConstantsAddress, resources->frameConstantsRef, resources->frameBlocks.get());
+			prepared.targetCount = resources->targetCount;
+			prepared.frame = std::move(frame);
+			return prepared;
+		}
+
+		static void Record(const GrassResolveBindings& a_bindings, const GrassResolvePrepared& a_prepared, org::PassRecordContext& a_recording)
+		{
+			if (!a_prepared.frame)
+				return;
+			const auto& frame = *a_prepared.frame;
+			auto& commands = a_recording.Commands();
+			commands.SetDescriptorHeaps(frame.resourceHeap, frame.samplerHeap);
+			auto colours = LoadedColours(a_recording, a_bindings.targets, a_prepared.targetCount);
+			rhi::PassBeginInfo begin{};
+			begin.width = frame.width;
+			begin.height = frame.height;
+			begin.colors = { colours.data(), a_prepared.targetCount };
+			begin.debugName = "DCLF grass resolve";
+			commands.BeginPass(begin);
+			commands.SetPrimitiveTopology(rhi::PrimitiveTopology::TriangleList);
+			commands.BindLayout(frame.indirect.zLayout);
+			commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, a_prepared.framePushWords.data());
+			const auto draws = RecordingBufferRef(a_recording, a_bindings.draws);
+			for (std::uint32_t program = 0; program < 2; ++program) {
+				commands.BindPipeline(program ? a_prepared.pipelines->colour2 : a_prepared.pipelines->colour);
+				// DCLFGrassPush in RunGrass.hlsl (b190).
+				const std::uint32_t words[kDrawPushWords]{ a_prepared.row.viewSlot, a_prepared.row.byteOffset, 0u, program, a_recording.Index(a_bindings.ids),
+					a_recording.Index(a_bindings.depth), draws.viewSlot, draws.byteOffset,
+					std::bit_cast<std::uint32_t>(1.0f / static_cast<float>(frame.width)), std::bit_cast<std::uint32_t>(1.0f / static_cast<float>(frame.height)),
+					std::bit_cast<std::uint32_t>(frame.minDepth), std::bit_cast<std::uint32_t>(frame.maxDepth), a_prepared.pipelines->frontCCW };
+				commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kDrawPushBinding, 0, kDrawPushWords, words);
+				commands.Draw(3, 1, 0, 0);
+			}
+			commands.EndPass();
+		}
+
+	private:
+		std::shared_ptr<Resources> resources;
+		std::shared_ptr<const DCLF::Features::Grass::GrassTables> tables;
+		RenderGraphRuntime::Segment segment;
 	};
 
 	namespace
@@ -272,6 +385,7 @@ namespace SceneRenderer::Draws
 			add(a_counts.outside, a_header.stats[DCLF::GrassInstances::kStatOutside]);
 			add(a_counts.thinned, a_header.stats[DCLF::GrassInstances::kStatThinned]);
 			add(a_counts.faded, a_header.stats[DCLF::GrassInstances::kStatFaded]);
+			add(a_counts.copies, a_header.stats[DCLF::GrassInstances::kStatCopies]);
 			add(a_counts.tested, a_header.tested);
 			add(a_counts.phaseOne, a_header.phaseOneInstances);
 			add(a_counts.retests, a_header.retests);
@@ -372,6 +486,13 @@ namespace DCLF::Features::Grass
 			return std::make_shared<Draws::GrassArgsPass>(a_context.State<GrassTables>(), kArgsColour);
 		}
 
+		std::shared_ptr<org::RenderPass> MakeResolve(const Api::PassContext& a_context)
+		{
+			if (a_context.Interior())
+				return nullptr;
+			return std::make_shared<Draws::GrassResolvePass>(a_context.Main(), a_context.State<GrassTables>(), a_context.segment);
+		}
+
 		std::shared_ptr<org::RenderPass> MakeCounts(const Api::PassContext& a_context)
 		{
 			if (a_context.Interior())
@@ -388,6 +509,7 @@ namespace DCLF::Features::Grass
 		a_context.RegisterPass({ .key = "grass.cull-phase2", .passName = "cs.dclf.grass-cull-phase2", .make = &MakeCullPhaseTwo, .setup = &TablesSetup });
 		a_context.RegisterPass({ .key = "grass.args-phase2", .passName = "cs.dclf.grass-args-phase2", .make = &MakeArgsPhaseTwo, .setup = &TablesSetup });
 		a_context.RegisterPass({ .key = "grass.args-colour", .passName = "cs.dclf.z.grass-args-colour", .make = &MakeArgsColour, .setup = &TablesSetup, .cpuPipeline = true });
+		a_context.RegisterPass({ .key = "grass.resolve", .passName = "cs.dclf.grass-resolve", .kind = Api::PassKind::Render, .make = &MakeResolve, .setup = &TablesSetup, .cpuPipeline = true });
 		a_context.RegisterPass({ .key = "grass.counts", .passName = "cs.dclf.z.grass-counts", .kind = Api::PassKind::Copy, .make = &MakeCounts, .setup = &CountsSetup });
 	}
 }
