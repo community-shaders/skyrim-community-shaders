@@ -352,6 +352,7 @@ namespace RenderGraph::AnchorPasses
 		struct DispatchBindings
 		{
 			DeclaredBindings declared;
+			std::optional<org::ResourceBindingToken> arguments;
 		};
 
 		class DispatchPass final : public org::TypedRenderGraphPass<DispatchPass, SpecFrame<Dispatch>, DispatchBindings>
@@ -365,7 +366,10 @@ namespace RenderGraph::AnchorPasses
 				a_builder.PreferQueue(org::QueueKind::Graphics);
 				if (spec->step.mayNotWrite)
 					a_builder.MayNotWrite();
-				return { DeclareBindings(a_builder, spec->step.bindings, spec->step.table) };
+				DispatchBindings bindings{ .declared = DeclareBindings(a_builder, spec->step.bindings, spec->step.table) };
+				if (spec->step.arguments)
+					bindings.arguments = a_builder.IndirectArguments(spec->step.arguments);
+				return bindings;
 			}
 
 			void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(spec.get())); }
@@ -390,7 +394,9 @@ namespace RenderGraph::AnchorPasses
 				const auto& dispatch = spec.step;
 				const auto* table = dispatch.table.empty() ? nullptr : &TableOf(dispatch.table, a_bindings.declared, *spec.table, dispatch.name, a_recording);
 				const auto words = FillWords(dispatch.bindings, a_bindings.declared, spec.latch.get(), a_recording, table);
-				if (dispatch.gate)
+				if (a_bindings.arguments)
+					dispatch.program->DispatchIndirect(a_recording, words.Span(), a_recording.Resolve(*a_bindings.arguments).GetHandle(), 0);
+				else if (dispatch.gate)
 					spec.gate->Dispatch(a_recording, *dispatch.program, words.Span(), *dispatch.gate);
 				else if (dispatch.latchArgs)
 					dispatch.program->DispatchIndirect(a_recording, words.Span(), *spec.latch, *dispatch.latchArgs);

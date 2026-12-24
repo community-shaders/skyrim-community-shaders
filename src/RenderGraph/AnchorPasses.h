@@ -161,6 +161,7 @@ namespace RenderGraph::AnchorPasses
 		std::array<std::uint32_t, 3> groups{ 1, 1, 1 };
 		std::optional<std::uint32_t> gate;       // the builder's run gate entry (its counts replace groups)
 		std::optional<std::uint32_t> latchArgs;  // three uints at this offset of the builder's latch (replace groups)
+		std::shared_ptr<org::Resource> arguments;  // a buffer whose first three uints an earlier pass wrote (replace groups); a gate then only opens the pass
 		bool mayNotWrite = false;                // as Draw::mayNotWrite
 		// The handle table, for a shader that reads more resources than the push block holds: one uint per entry, in the order
 		// of the shader's table struct. Srv, Uav and Published entries are declared as bindings are and hold their views'
