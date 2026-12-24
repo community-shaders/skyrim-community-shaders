@@ -73,6 +73,13 @@ namespace
 	using Impl = ORGTerrainBlending::Impl;
 	using RenderGraph::AnchorPasses::Bind;
 
+	/** @brief Whether objects fade into the terrain pages. A static, since other features' declarations depend on it whatever is set up first. */
+	RenderGraph::Frame::Observed<bool>& PagesDraw()
+	{
+		static RenderGraph::Frame::Observed<bool> s_pages{ "TerrainBlending.TerrainPages" };
+		return s_pages;
+	}
+
 	/** @brief Call before the depth table points its SRV at the blended depth. */
 	FrameAnchors::Texture MainDepth()
 	{
@@ -424,6 +431,22 @@ void ORGTerrainBlending::Observe()
 	if (!mainDepth || !terrainDepth)
 		Fatal("the main or the terrain depth is missing");
 	impl->observedTerrainDepth.Observe(reinterpret_cast<std::uintptr_t>(terrainDepth.Key()));
+}
+
+bool ORGTerrainBlending::AdoptPages(bool a_active)
+{
+	PagesDraw().Observe(a_active);
+	const bool* adopted = PagesDraw().Adopted();
+	return adopted && *adopted;
+}
+
+const CS::Setting<std::uint64_t>& ORGTerrainBlending::PagesVar() { return PagesDraw().Var(); }
+
+bool ORGTerrainBlending::BlendsDepthIn(const RenderGraph::Frame::Inputs& a_in)
+{
+	const auto& terrainBlending = globals::features::terrainBlending;
+	const bool* pages = PagesDraw().Get(a_in);
+	return terrainBlending.loaded && a_in.Get(terrainBlending.settings.Enabled) && !(pages && *pages);
 }
 
 bool ORGTerrainBlending::BeforeDepth()

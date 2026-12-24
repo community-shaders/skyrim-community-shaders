@@ -250,8 +250,7 @@ namespace ScreenSpaceShadowsDetail
 	DepthSource DepthFor(const RenderGraph::Frame::Inputs& a_in)
 	{
 		// Terrain Blending publishes its blended depth at setup, for the session.
-		const auto& terrainBlending = globals::features::terrainBlending;
-		if (terrainBlending.loaded && a_in.Get(terrainBlending.settings.Enabled))
+		if (ORGTerrainBlending::BlendsDepthIn(a_in))
 			return { nullptr, ORGTerrainBlending::kBlendedDepthId };
 		return { PrepassCopy(), {} };
 	}
@@ -307,7 +306,7 @@ void ORGScreenSpaceShadows::Setup(const D3D11_TEXTURE2D_DESC& a_desc)
 		const std::shared_ptr<const Fixed> shared = fixed;
 		auto* self = made.get();
 		made->client = DeclareClient<Shape>(
-			kClientId, DependsOn(bend.Enable, bend.SampleCount, Vars::RenderSize(), terrainEnabled),
+			kClientId, DependsOn(bend.Enable, bend.SampleCount, Vars::RenderSize(), terrainEnabled, ORGTerrainBlending::PagesVar()),
 			[self](const Inputs& a_in) -> std::optional<Shape> {
 				Shape shape;
 				if (a_in.Get(globals::features::screenSpaceShadows.bendSettings.Enable))

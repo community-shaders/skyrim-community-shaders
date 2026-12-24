@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RenderGraph/Port.h"
+#include "Utils/Setting.h"
 
 #include <d3d11.h>
 #include <cstdint>
@@ -11,6 +12,10 @@
 namespace FrameAnchors
 {
 	class Texture;
+}
+namespace RenderGraph::Frame
+{
+	class Inputs;
 }
 
 /**
@@ -61,6 +66,18 @@ public:
 
 	/** @brief At setup's build point (Frame::Revision::OnSetupBuildPoint): Observe, when both depths exist, so the setup build holds the blend. */
 	void ObserveAtSetup();
+
+	/**
+	* @brief Every depth pass: whether objects fade into the ground through the terrain pages, which leaves the depth blend idle.
+	* @return What the adopted revision has, so the blend and its readers switch in one frame.
+	*/
+	static bool AdoptPages(bool a_active);
+
+	/** @brief What a declaration that asks BlendsDepthIn depends on, besides Terrain Blending's Enabled. */
+	static const CS::Setting<std::uint64_t>& PagesVar();
+
+	/** @brief Whether a_in's revision writes the blended depth. A reader takes the engine's depth otherwise, since the blended one keeps an old frame. */
+	static bool BlendsDepthIn(const RenderGraph::Frame::Inputs& a_in);
 
 	/**
 	* @brief Call before the depth hook points the depth table at the blended depth, in frames that blend.
