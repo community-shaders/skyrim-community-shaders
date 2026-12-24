@@ -353,6 +353,28 @@ jobs:
                     fi
                   fi
 
+    # Separate job so a stale feature fails the run without blocking the other uploads.
+    check-stale-packages:
+        name: Check Stale Feature Packages
+        needs: prepare-nexus-matrix
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout release tag
+              uses: actions/checkout@v6
+              with:
+                  ref: ${{ needs.prepare-nexus-matrix.outputs.tag }}
+                  fetch-depth: 0
+
+            - name: Setup Python
+              uses: actions/setup-python@v6
+              with:
+                  python-version: "3.11"
+
+            - name: Compare features with earlier releases of the same version
+              run: |
+                  git show "${GITHUB_SHA}:tools/feature_version_audit.py" > tools/feature_version_audit.py
+                  python tools/feature_version_audit.py --check-published
+
     check-nexus-versions:
         name: Dry Run — Check Nexus Versions
         needs: prepare-nexus-matrix
@@ -625,7 +647,14 @@ jobs:
     upload-summary:
         name: Upload Summary
         runs-on: ubuntu-latest
-        needs: [prepare-nexus-matrix, prepare-artifacts, upload-to-nexus, check-nexus-versions]
+        needs:
+            [
+                prepare-nexus-matrix,
+                prepare-artifacts,
+                upload-to-nexus,
+                check-nexus-versions,
+                check-stale-packages,
+            ]
         if: always() && needs.prepare-nexus-matrix.result == 'success'
         steps:
             - name: Check upload status
@@ -635,6 +664,12 @@ jobs:
                   echo "**Workflow:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> $GITHUB_STEP_SUMMARY
                   echo "**Tag:** ${{ needs.prepare-nexus-matrix.outputs.tag }}" >> $GITHUB_STEP_SUMMARY
                   echo "**Dry run:** ${{ needs.prepare-nexus-matrix.outputs.dry_run }}" >> $GITHUB_STEP_SUMMARY
+                  echo "" >> $GITHUB_STEP_SUMMARY
+
+            - name: Report stale packages
+              if: needs.check-stale-packages.result != 'success'
+              run: |
+                  echo "❌ **The stale package check did not pass.** Nexus may keep old files for features listed below as uploaded; see the _Check Stale Feature Packages_ job." >> $GITHUB_STEP_SUMMARY
                   echo "" >> $GITHUB_STEP_SUMMARY
 
             - name: Report dry-run result

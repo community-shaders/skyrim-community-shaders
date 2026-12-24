@@ -91,6 +91,7 @@ Versioning (enforced by `tools/feature_version_audit.py`):
 - Pre-release features use `0.x`. Entering pre-release: Beta starts at `0-2-0`, Alpha at `0-1-0`.
 - `alpha -> beta` bumps the minor and resets the patch. Within a stage, normal semver inside `0.x`.
 - A breaking change (`feat!:` / `BREAKING CHANGE:`) on a pre-release feature promotes it to `1-0-0` and strips the Alpha/Beta flag (`--apply-bumps` does both). `Unreleased` is left alone; clear it by hand when the feature ships.
+- An auto-uploaded feature never reuses a version that any stable release, hotfix lines included, shipped with different files: Nexus skips versions it already has. The audit moves on to the next free patch, also from the fixed baselines above.
 - Stage transitions are exact-match enforced and may lower the version (e.g. release `1.x` -> beta `0-2-0`).
 
 ## Project conventions
