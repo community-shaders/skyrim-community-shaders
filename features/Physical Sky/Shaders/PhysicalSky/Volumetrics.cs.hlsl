@@ -1069,9 +1069,27 @@ struct VolumetricCloudResult
 #endif
 };
 
+#if defined(CS_ORG_BINDLESS)
+// Each handle's place in the cloud table, in words.
+#	define PHYSSKY_CLOUD_SLOT(N) kCloudSlot_##N,
+enum CloudTableSlot : uint
+{
+	PHYSSKY_CLOUD_TABLE(PHYSSKY_CLOUD_SLOT)
+};
+#	undef PHYSSKY_CLOUD_SLOT
+#endif
+
 float CirrusDensity(float2 position, out float profile)
 {
 	const VolumetricCloudData info = VolumetricCloudBuffer[0];
+#if defined(CS_ORG_BINDLESS)
+	// Works around a suspected NVIDIA D3D12 driver fault. With the handles loaded at the shader's start, projectCloudAmbient's cirrus
+	// sample read a wrong address and hung the GPU, though the table, descriptors and textures were right. Loading them here avoids it.
+	// The offset is always 0. The compiler can't know that, so it doesn't merge these loads with the ones at the start.
+	const uint offset = info.cirrusUvInvSize > 1e30 ? 4u : 0u;
+	Texture2D<float2> TexCirrusWeather = ResourceDescriptorHeap[OrgLatch_CloudTable.Load(OrgOffset_CloudTable + kCloudSlot_TexCirrusWeather * 4u + offset)];
+	Texture2D<float3> TexCirrusPatterns = ResourceDescriptorHeap[OrgLatch_CloudTable.Load(OrgOffset_CloudTable + kCloudSlot_TexCirrusPatterns * 4u + offset)];
+#endif
 	const float2 weather = saturate(TexCirrusWeather.SampleLevel(TileableSampler, position * (GAME_UNIT_TO_M / 16384.0 * info.cirrusUvInvSize) + 0.5, 0));
 	const float3 patterns = TexCirrusPatterns.SampleLevel(TileableSampler, (position - info.cirrusWindOffset) * (GAME_UNIT_TO_M * 0.0002331 * info.cirrusUvInvSize), 0);
 	const float3 squared = patterns * patterns;
