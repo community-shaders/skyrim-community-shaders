@@ -52,7 +52,7 @@ namespace CameraLatency::LateLook
 		kWhyNotWorldFrame = 1u << 0,      // not a world frame (loading, main menu)
 		kWhyPaused = 1u << 1,             // a menu pauses the game
 		kWhyNoView = 1u << 2,             // the snapshot has no main camera
-		kWhyMenuOwnsLook = 1u << 3,       // the last poll gave its mouse counts to a menu, not the camera (OnPollLookOwner)
+		kWhyMenuOwnsLook = 1u << 3,       // the last poll gave its look input to a menu, not the camera (OnPollLookOwner)
 		kWhyUiTakesInput = 1u << 4,       // CS's UI swallows the game's input
 		kWhyConsoleOrDialogue = 1u << 5,  // the console or dialogue menu is open
 		kWhyNotApplied = 1u << 6,         // the update's Apply left look input to the game (the camera followed only from the capture on)
@@ -131,15 +131,15 @@ namespace CameraLatency::LateLook
 	void OnPollDispatched(RE::InputEvent* const* a_events);
 
 	/**
-	* @brief The game's poll dispatched its events, or CS's UI took them (a_uiTook: the dispatch got none). Decides who owns the mouse:
-	* the camera while the game took the poll's mouse counts as look (PlayerControls set a look vector), a menu while it did not or CS's
-	* UI took them. A poll without mouse counts leaves the camera the owner only while the open menus and input contexts are the ones it
-	* last had the mouse under. Counts a menu owned are dropped from the input tap, so neither Apply nor a render turns by them. Game
+	* @brief The game's poll dispatched its events, or CS's UI took them (a_uiTook: the dispatch got none). Decides who owns
+	* look input: the camera when the game took the poll's mouse counts or right stick as look (PlayerControls set a look vector), a menu
+	* when it left mouse counts or CS's UI took them. A poll without either leaves the camera the owner only while the open menus and
+	* input contexts are the ones it last had look input under. Counts a menu owned are dropped from the input tap, so neither Apply nor a render turns by them. Game
 	* poll, before the "look" test command's counts.
 	*/
 	void OnPollLookOwner(bool a_uiTook);
 
-	/** @brief Whether a menu or CS's UI owns the mouse: the last poll's owner, or CS's UI taking input now. Any thread. */
+	/** @brief Whether a menu or CS's UI owns look input: the last poll's owner, or CS's UI taking input now. Any thread. */
 	bool MenuOwnsLook();
 
 	/**

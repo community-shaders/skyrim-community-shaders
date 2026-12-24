@@ -68,10 +68,10 @@ namespace CameraLatency::LateLook
 			return game;
 		}
 
-		// Whether the mouse belongs to a menu or CS's UI rather than the camera (OnPollLookOwner). Game poll writes, any thread reads.
+		// Whether look input belongs to a menu or CS's UI rather than the camera (OnPollLookOwner). Game poll writes, any thread reads.
 		std::atomic<bool> g_menuOwnsLook{ true };
 
-		/** @brief The menus open and the input contexts pushed: the state that decides who gets the mouse. */
+		/** @brief The menus open and the input contexts pushed: the state that decides who gets look input. */
 		struct InputOwners
 		{
 			std::uint32_t menus = 0, contexts = 0, topContext = 0;
@@ -90,7 +90,7 @@ namespace CameraLatency::LateLook
 			return { ui->menuStack.size(), stack.size(), stack.empty() ? 0u : static_cast<std::uint32_t>(stack.back()), true };
 		}
 
-		// The owners at the last poll whose mouse counts the game took as look. Game poll.
+		// The owners at the last poll whose mouse counts or stick the game took as look. Game poll.
 		InputOwners g_cameraOwners{};
 
 		/** @brief Whether CS's UI takes the game's input now: the poll hook gives the game no events then. Any thread. */
@@ -826,7 +826,7 @@ namespace CameraLatency::LateLook
 		const auto* controls = RE::PlayerControls::GetSingleton();
 		if (mouse || !stick || !controls) {
 			// No stick look this poll: the render side stops turning by the pad until a poll applies some.
-			InputTap::ConsumePad({});
+			InputTap::ConsumePad({}, PollDelta());
 			return;
 		}
 		// The stick's look vector is a rate the agent integrates over the update, like mouse x over the poll's delta: the counts that
@@ -836,7 +836,7 @@ namespace CameraLatency::LateLook
 		const auto& look = controls->data.lookInputVec;
 		const double x = look.x * PollDelta() / std::max(gains.sensitivity * gains.xScale * horse, 1e-6f);
 		const double y = -look.y * (gains.invertY ? -1.0 : 1.0) / std::max(gains.sensitivity * gains.yScale * horse, 1e-6f);
-		InputTap::ConsumePad({ x, y });
+		InputTap::ConsumePad({ x, y }, PollDelta());
 	}
 
 	void OnPollLookOwner(bool a_uiTook)
@@ -846,17 +846,16 @@ namespace CameraLatency::LateLook
 		bool menu = true;
 		if (!a_uiTook) {
 			const auto owners = ReadOwners();
-			if (InputTap::LastReadMoved()) {
-				// PlayerControls::ProcessEvent clears the look vector at every dispatch, and LookHandler sets it from a mouse move only
-				// when the game takes look input (PlayerControls::CanProcessInput: nothing pauses the game, and the input context maps
-				// the move to Look). So a poll with counts and no look vector gave them to a menu.
-				const auto* controls = RE::PlayerControls::GetSingleton();
-				menu = !controls || (controls->data.lookInputVec.x == 0.0f && controls->data.lookInputVec.y == 0.0f);
-				if (!menu)
-					g_cameraOwners = owners;
-			} else {
-				// No counts to judge by: the camera keeps the mouse while the menus and input contexts are the ones it last had it
-				// under. Any change gives it to a menu until a poll with counts shows the game taking them.
+			// PlayerControls::ProcessEvent clears the look vector at every dispatch, and LookHandler sets it from a mouse move or the right
+			// stick only when the game takes look input (PlayerControls::CanProcessInput: nothing pauses the game, and the input context
+			// maps the event to Look). So a look vector means the camera got this poll's input, whichever device it came from.
+			const auto* controls = RE::PlayerControls::GetSingleton();
+			if (controls && (controls->data.lookInputVec.x != 0.0f || controls->data.lookInputVec.y != 0.0f)) {
+				menu = false;
+				g_cameraOwners = owners;
+			} else if (!InputTap::LastReadMoved()) {
+				// No look and no counts to judge by: the camera keeps the input while the menus and input contexts are the ones it last
+				// had it under. Any change gives it to a menu until a poll shows the game taking look input.
 				menu = !owners.valid || owners != g_cameraOwners;
 			}
 		}

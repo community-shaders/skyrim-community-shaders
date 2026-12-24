@@ -54,6 +54,8 @@ namespace Input::Thread
 			std::atomic<bool> clipped{ false };
 			std::atomic<std::int64_t> injectX{ 0 }, injectY{ 0 };
 			std::atomic<double> rateX{ 0.0 }, rateY{ 0.0 };
+			std::atomic<bool> testPad{ false };  // the test stick stands in for a gamepad
+			std::atomic<double> testStickX{ 0.0 }, testStickY{ 0.0 };
 			HANDLE wake = nullptr;
 			std::atomic<std::uint64_t> reports{ 0 }, registrationLost{ 0 }, fallbackReads{ 0 }, padPolls{ 0 }, clips{ 0 }, clipReleases{ 0 };
 			std::atomic<bool> padConnected{ false };
@@ -201,6 +203,12 @@ namespace Input::Thread
 		void PollPad(Worker& a_worker, std::int64_t a_now)
 		{
 			auto& sample = a_worker.sample;
+			if (auto& state = Get(); state.testPad.load(std::memory_order_acquire)) {
+				sample.padConnected = true;
+				sample.stickX = state.testStickX.load(std::memory_order_relaxed);
+				sample.stickY = state.testStickY.load(std::memory_order_relaxed);
+				return;
+			}
 			if (!a_worker.getState)
 				return;
 			if (a_worker.pad < 0) {
@@ -605,6 +613,16 @@ namespace Input::Thread
 		auto& state = Get();
 		state.rateX.store(a_x, std::memory_order_release);
 		state.rateY.store(a_y, std::memory_order_release);
+		if (state.wake)
+			SetEvent(state.wake);
+	}
+
+	void SetTestStick(double a_x, double a_y)
+	{
+		auto& state = Get();
+		state.testStickX.store(a_x, std::memory_order_relaxed);
+		state.testStickY.store(a_y, std::memory_order_relaxed);
+		state.testPad.store(true, std::memory_order_release);
 		if (state.wake)
 			SetEvent(state.wake);
 	}

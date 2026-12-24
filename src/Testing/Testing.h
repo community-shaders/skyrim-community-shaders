@@ -71,6 +71,12 @@ namespace Testing
 	*/
 	void ApplyLook(LookCounts a_counts);
 
+	/**
+	* @brief The input poll's events with the "stick" command's right stick in front while it is held off centre, as the gamepad's poll
+	* queues it. a_head holds the new list's head. Main thread, before the dispatch.
+	*/
+	RE::InputEvent* const* WithStick(RE::InputEvent* const* a_events, RE::InputEvent*& a_head);
+
 	/** @brief The input dispatch's signature (Hooks.cpp's poll thunk passes the engine's own). */
 	using InputDispatch = void (*)(RE::BSTEventSource<RE::InputEvent*>*, RE::InputEvent* const*);
 

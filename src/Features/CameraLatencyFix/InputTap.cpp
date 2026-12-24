@@ -204,23 +204,30 @@ namespace CameraLatency::InputTap
 		tap.published.Store(tap.writer);
 	}
 
-	void ConsumePad(TapCounts a_counts)
+	void ConsumePad(TapCounts a_counts, double a_seconds)
 	{
 		auto& tap = Get();
 		auto& game = tap.writer;
-		game.virtualX += a_counts.x;
-		game.virtualY += a_counts.y;
 		const auto sample = Input::Thread::Read();
 		double x = 0.0, y = 0.0;
 		if (sample.padConnected)
 			Input::Thread::StickIntegralAt(sample, Now(), x, y);
-		// The gain is what this poll applied over the stick's integral since the previous poll. A stick inside the game's dead zone
-		// applies nothing, so its gain is 0 and the render side does not turn either.
-		constexpr double kMinIntegral = 1e-4;
-		const double dx = x - game.padIntegralX, dy = y - game.padIntegralY;
 		const bool valid = sample.padConnected && game.padValid;
-		game.padGainX = valid && std::abs(dx) > kMinIntegral ? a_counts.x / dx : 0.0;
-		game.padGainY = valid && std::abs(dy) > kMinIntegral ? a_counts.y / dy : 0.0;
+		// The render side already turned by the last gain times the stick's integral since the last poll, so exactly that is consumed:
+		// taking the game's own turn instead would step the drawn camera back when the stick is released or reversed. The first poll
+		// of a push has no gain yet and takes the game's turn.
+		const auto consume = [valid](double a_gain, double a_integral, double a_game) { return valid && a_gain != 0.0 ? a_gain * a_integral : a_game; };
+		game.virtualX += consume(game.padGainX, x - game.padIntegralX, a_counts.x);
+		game.virtualY += consume(game.padGainY, y - game.padIntegralY, a_counts.y);
+		// The gain is the poll's turn rate over the stick's position now, not over its integral since the last poll: a stick that just
+		// left the centre has almost no integral yet. Too near the centre, the stick has moved on since the game
+		// read it, and there is no gain until the next poll.
+		const auto gain = [&](double a_turn, double a_stick) {
+			constexpr double kMinStick = 0.1;
+			return sample.padConnected && a_turn != 0.0 && std::abs(a_stick) > kMinStick ? a_turn / (std::max(a_seconds, 1e-4) * a_stick) : 0.0;
+		};
+		game.padGainX = gain(a_counts.x, sample.stickX);
+		game.padGainY = gain(a_counts.y, sample.stickY);
 		game.padIntegralX = x;
 		game.padIntegralY = y;
 		game.padValid = sample.padConnected;

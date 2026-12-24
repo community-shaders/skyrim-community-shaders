@@ -2617,6 +2617,7 @@ namespace Testing
 	LookCounts TakeLookCounts() { return {}; }
 	std::int32_t TakeLookAngle() { return 0; }
 	void ApplyLook(LookCounts) {}
+	RE::InputEvent* const* WithStick(RE::InputEvent* const* a_events, RE::InputEvent*&) { return a_events; }
 	void DispatchHeldKeys(InputDispatch, RE::BSTEventSource<RE::InputEvent*>*) {}
 	void RegisterExitReport(std::function<void()>) {}
 	bool RunCommandLine(const std::string&, std::string& a_error)

@@ -1312,6 +1312,8 @@ struct BSInputDeviceManager_PollInputDevices
 			return;
 		}
 
+		RE::InputEvent* stickHead = nullptr;
+		a_events = Testing::WithStick(a_events, stickHead);
 		func(a_dispatcher, a_events);
 		CameraLatency::LateLook::OnPollLookOwner(false);
 		CameraLatency::LateLook::OnPollDispatched(a_events);

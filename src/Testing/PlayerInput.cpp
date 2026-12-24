@@ -179,6 +179,27 @@ namespace Testing
 			sweep.returning = true;
 		}
 
+		// The "stick" command's right stick. The poll hook reads it.
+		std::atomic<float> g_stickX{ 0.0f }, g_stickY{ 0.0f };
+
+		/** @brief "stick": <x>,<y> holds the right stick there, -1 to 1 (x right, y up), until the next call; 0,0 centres it. */
+		bool SetStick(const std::string& a_arg, std::string& a_error)
+		{
+			if (!Input::Thread::Running()) {
+				a_error = "the input thread is not running (native mode only)";
+				return false;
+			}
+			float x = 0.0f, y = 0.0f;
+			if (std::sscanf(a_arg.c_str(), "%f,%f", &x, &y) != 2 || std::abs(x) > 1.0f || std::abs(y) > 1.0f) {
+				a_error = fmt::format("'{}' is not <x>,<y> from -1 to 1", a_arg);
+				return false;
+			}
+			g_stickX.store(x, std::memory_order_relaxed);
+			g_stickY.store(y, std::memory_order_relaxed);
+			Input::Thread::SetTestStick(x, y);
+			return true;
+		}
+
 		/**
 		 * @brief "mouse": <x>[,<y>] adds mouse counts to the input thread's totals once, as the device would (x right, y down),
 		 * rate:<x>[,<y>] adds them continuously, in counts a second (0 stops), or sweep:<counts>:<frames>:<passes> sweeps back and forth
@@ -526,6 +547,7 @@ namespace Testing
 		RegisterCommand("turn", [](const std::string& a_arg, std::string& a_error) { return ParseMotion(a_arg, turning, a_error); });
 		RegisterCommand("look", StartLook);
 		RegisterCommand("mouse", StartMouse);
+		RegisterCommand("stick", SetStick);
 		RegisterCommand("route", StartRoute);
 		RegisterCommand("fly", StartFly);
 	}
@@ -841,6 +863,26 @@ namespace Testing
 	std::int32_t TakeLookAngle()
 	{
 		return g_lookAngle.exchange(0, std::memory_order_acq_rel);
+	}
+
+	RE::InputEvent* const* WithStick(RE::InputEvent* const* a_events, RE::InputEvent*& a_head)
+	{
+		const float x = g_stickX.load(std::memory_order_relaxed), y = g_stickY.load(std::memory_order_relaxed);
+		const auto* names = RE::UserEvents::GetSingleton();
+		if ((x == 0.0f && y == 0.0f) || !names)
+			return a_events;
+		// One event for the session, as the gamepad's poll reuses its own.
+		static auto* stick = [] {
+			auto* event = RE::malloc<RE::ThumbstickEvent>();
+			std::memset(static_cast<void*>(event), 0, sizeof(*event));
+			SKSE::stl::emplace_vtable<RE::ThumbstickEvent>(event);
+			event->eventType = RE::INPUT_EVENT_TYPE::kThumbstick;
+			return event;
+		}();
+		stick->Init(RE::ThumbstickEvent::InputType::kRightThumbstick, RE::INPUT_DEVICE::kGamepad, x, y, names->look);
+		stick->next = a_events ? *a_events : nullptr;
+		a_head = stick;
+		return &a_head;
 	}
 
 	void ApplyLook(LookCounts a_counts)

@@ -16,7 +16,8 @@
 * Totals are in mouse counts. "Consumed" is what the game's polls took. Counts a poll read but did not apply to look (a menu or CS's
 * UI took them) are dropped: they leave both totals, so the render side never turns by them. Test counts (the "look" command) and the gamepad's look,
 * turned into the counts that would give the same turn, are consumed at the poll that applies them. Between polls the render side
-* adds the gamepad's turn: the stick's time-integral since the last poll times the gain the game showed at that poll.
+* adds the gamepad's turn: the stick's time-integral since the last poll times the gain the game showed at that poll. The next poll
+* consumes that same turn, so the drawn camera never steps back.
 */
 namespace CameraLatency::InputTap
 {
@@ -56,10 +57,11 @@ namespace CameraLatency::InputTap
 	void ConsumeVirtual(TapCounts a_counts);
 
 	/**
-	* @brief The game's poll applied the gamepad's look as a_counts (zero when the stick gave none). Consumed like ConsumeVirtual; the
-	* counts over the stick's integral since the previous poll become the gain the render side turns by until the next poll. Game poll.
+	* @brief The game's poll applied the gamepad's look as a_counts over a_seconds (zero counts when the stick gave none). Consumes the
+	* turn the render side extrapolated since the previous poll, or a_counts when it had no gain; a_counts a second over the stick's
+	* position become the gain it turns by until the next poll. Game poll.
 	*/
-	void ConsumePad(TapCounts a_counts);
+	void ConsumePad(TapCounts a_counts, double a_seconds);
 
 	/** @brief Counters for the Debug section. */
 	struct TapStats

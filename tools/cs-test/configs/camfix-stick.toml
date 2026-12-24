@@ -1,0 +1,151 @@
+# A gamepad's look with no mouse input (Camera Latency Fix's late look): the "stick" command holds the right stick with no menu, under
+# the journal, and with no menu again. The camera turns with no menu, late look corrects it, and it never turns under the journal.
+# Needs the stall probe; read the drawn camera with tools/cs-test/menulook.py <run>. Compose it with a mode and Camera Latency Fix:
+# native-vulkan+camfix-stick+camfix.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[env]
+CS_STALL_PROBE = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "mark"
+arg = "free-look"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "stick"
+arg = "0.6,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "stick"
+arg = "0,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mark"
+arg = "free-look-end"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mark"
+arg = "journal"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "stick"
+arg = "0.6,0"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "stick"
+arg = "0,0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "journal-end"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mark"
+arg = "free-look-2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "stick"
+arg = "0.6,0.4"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "stick"
+arg = "0,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mark"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
