@@ -5468,6 +5468,7 @@
     "menu.presets.overlap_message": "{} sets {} features you have changed: {}.\n\nYour changes are kept and still win. Use the preset's values to drop them for the settings it sets.",
     "menu.presets.overlap_title": "Baseline Preset Over Your Changes",
     "menu.presets.overlap_use_preset": "Use Preset Values",
+    "menu.presets.preset_conflict": "New presets not applied because they conflict with an enabled Baseline preset: {packs}. Apply the one you want on the Presets page.",
     "menu.presets.refresh_tooltip": "Rescan unified packs and Effects 11 library presets.",
     "menu.presets.remove_baseline": "Remove Baseline",
     "menu.presets.remove_baseline_tooltip": "Stops applying this pack's baseline settings. Its features go back to what defaults and your other Baseline packs set; your own edits are kept.",
