@@ -22,7 +22,6 @@
 #include "RenderGraph/SharedConstants.h"
 #include "Snapshot/Holders.h"
 #include "TruePBR.h"
-#include "Utils/Switches.h"
 #include "Utils/Zones.h"
 
 #include <OpenRenderGraph/Runtime.h>
@@ -517,12 +516,6 @@ namespace
 			RenderGraph::Fatal(ORGTerrainVT::kName, std::format("{} could not be made", a_name));
 		return buffer;
 	}
-}
-
-bool ORGTerrainVT::Wanted()
-{
-	static const bool wanted = Switches::On("CS_EMAT_TERRAIN_VT");
-	return wanted;
 }
 
 void ORGTerrainVT::Setup()

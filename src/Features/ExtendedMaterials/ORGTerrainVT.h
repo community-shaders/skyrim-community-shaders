@@ -122,9 +122,6 @@ public:
 		std::vector<Bake> bakes;  // at most kMaxBakes, each with a scratch tile of its own
 	};
 
-	/** @brief Whether the terrain virtual texture runs, in every mode: only with CS_EMAT_TERRAIN_VT=1 */
-	static bool Wanted();
-
 	/**
 	 * @brief Render thread, after Setup. The rows of TerrainVT::kTilesX tiles of the pool this frame binds: more for a larger display,
 	 * TerrainVT::kTilesY at most. A new count comes with new pool textures, which hold no page.
@@ -133,7 +130,7 @@ public:
 	/** @brief Render thread, once TileRows changed: notes the new textures' bytes. */
 	void PoolChanged();
 
-	/** @brief At SetupResources in graph mode, when Wanted(): makes the resources, programs and clients. */
+	/** @brief At SetupResources in graph mode, while Extended Materials' EnableTerrainVT is on: makes the resources, programs and clients. */
 	void Setup();
 
 	/**

@@ -1,6 +1,6 @@
 # What Extended Materials' terrain virtual texture costs and gives: the autoloaded save's meadow held still, the land from above, then
 # a short flight over new land, each with a GPU timer window ("[GpuEvents] graph window") and a telemetry phase (render-thread zones
-# CS.TerrainVT.*). Run it with the texture on, and off with --set env.CS_EMAT_TERRAIN_VT=0. Compose it with a mode:
+# CS.TerrainVT.*). Run it with the texture on, and off with --set 'saved_settings."Extended Materials".EnableTerrainVT=0'. Compose it with a mode:
 # native-vulkan+terrain-vt-cost.
 extends = ["base"]
 
@@ -13,13 +13,13 @@ timeout_s = 420
 uncapped = true
 
 [env]
-CS_EMAT_TERRAIN_VT = "1"
 CS_GPU_EVENT_TIMERS = "1000000"
 
 [features]
 ExtendedMaterials = true
 
 [saved_settings."Extended Materials"]
+EnableTerrainVT = 1
 EnableTerrain = 1
 
 [expect]
