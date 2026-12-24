@@ -397,8 +397,7 @@ are **blocked** rather than clobbering it, and unknown fields on an entry are pr
       allocation those settings size, so blending them mid-frame is not something the feature can honor.
     - `ImageBasedLighting`'s `DisableInWorldMap` and `DisableInLoadingScreen`.
     - all of `GrassOptimizations`, `TerrainVariation` and `VolumetricLighting`.
-    - `RTGI`'s `ProbeSpacing`, which lights every probe again, `ScreenReflections`, which is a shader define,
-      and its debug settings.
+    - `RTGI`'s `ProbeSpacing`, which lights every probe again, and its debug settings.
     - upstream's `PostProcessing` entries, kept identical for on-disk compatibility: all of `Border` and
       `LUT` (`LUT::LoadSettings` rereads its texture from disk), DoF `HighlightShape`, Motion Blur
       `VelocityScale`, and the Color Grading tonemapper selection (`enableTonemap`, `useOpenDrt`,

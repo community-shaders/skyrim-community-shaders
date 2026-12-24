@@ -1,3 +1,4 @@
+#define PROBE_USE u1
 #include "RTGI/Screen.hlsli"
 
 RWStructuredBuffer<uint> BlockPixelsRW : register(u0);  // Two a block: the pixel, counted from 1, or 0 for none
@@ -29,7 +30,19 @@ namespace RTGI
 			return;
 		uint place = (index == 0 ? GroupNearest : GroupFarthest) & 63;
 		uint2 picked = block * BLOCK + uint2(place % BLOCK, place / BLOCK);
-		BlockPixelsRW[(block.y * BlocksX + block.x) * 2 + index] = GroupNearest != 0xFFFFFFFF ? picked.y * Dimensions.x + picked.x + 1 : 0;
+		bool any = GroupNearest != 0xFFFFFFFF;
+		BlockPixelsRW[(block.y * BlocksX + block.x) * 2 + index] = any ? picked.y * Dimensions.x + picked.x + 1 : 0;
+		// A sixteenth of the blocks a frame says which probes the screen needs
+		if (any && ((block.x & 3) | (block.y & 3) << 2) == (Frame & 15)) {
+			float3 position = ScreenPosition(picked, SceneDepthTexture[picked]);
+			// Its normal is not drawn yet: from the pixels beside it
+			uint2 beside = picked ^ 1;
+			float3 across = ScreenPosition(uint2(beside.x, picked.y), SceneDepthTexture[uint2(beside.x, picked.y)]) - position;
+			float3 down = ScreenPosition(uint2(picked.x, beside.y), SceneDepthTexture[uint2(picked.x, beside.y)]) - position;
+			float3 normal = cross(across, down);
+			normal *= (dot(normal, position) > 0.0 ? -1.0 : 1.0) / max(length(normal), 1e-12);
+			MarkProbes(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), true);
+		}
 	}
 }
 

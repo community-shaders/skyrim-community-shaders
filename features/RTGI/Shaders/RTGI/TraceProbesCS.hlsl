@@ -1,3 +1,4 @@
+#define PROBE_USE u2
 #include "RTGI/Shading.hlsli"
 
 StructuredBuffer<uint2> TraceList : register(t11);
@@ -8,11 +9,11 @@ namespace RTGI
 {
 	void TraceRay(uint index)
 	{
-		uint fullRays = FullCount * RAYS_PER_PROBE;
+		uint fullRays = FullCount * FIRST_RAYS;
 		uint sliceRay = index - fullRays;
 		bool full = index < fullRays;
-		uint entry = full ? index / RAYS_PER_PROBE : FullCount + sliceRay / SliceRays;
-		uint j = full ? index % RAYS_PER_PROBE : sliceRay % SliceRays;
+		uint entry = full ? index / FIRST_RAYS : FullCount + sliceRay / SliceRays;
+		uint j = full ? index % FIRST_RAYS : sliceRay % SliceRays;
 		if (entry >= FullCount + SliceCount)
 			return;
 		uint item = TraceList[entry].x, cycle = TraceList[entry].y;
@@ -37,16 +38,24 @@ namespace RTGI
 			range = min(hit.range, 0.98 * MAX_RAY_DISTANCE);  // The last hundredth means the sky
 			float3 normal = HitNormal(hit);
 			float3 albedo = HitAlbedo(hit, normal);
+			if (Seen(probe))
+				MarkProbes(origin + direction * range, hit.frontFace ? normal : -normal, -direction, false);
 			radiance = ShadeHit(origin + direction * range, hit.frontFace ? normal : -normal, albedo, -direction, seed);
 		}
 
 		uint slot = probe * RAYS_PER_PROBE + ray;
-		if (!full)
+		if (!full) {
 			PreviousRaysRW[sliceRay] = RaysRW[slot];
+		} else {
+			// The rays it goes without for now are not there to be replaced
+			for (uint k = 1; k < RAYS_PER_PROBE / FIRST_RAYS; k++)
+				RaysRW[slot + k] = 0;
+		}
 		RaysRW[slot] = PackRay(radiance, range);
 	}
 }
 
-[numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID) {
+[numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
+	RTGI::GroupThread = thread;
 	RTGI::TraceRay(index);
 }

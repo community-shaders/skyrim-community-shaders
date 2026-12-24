@@ -18,8 +18,16 @@ namespace RTGIScene
 		constexpr std::uint32_t kBakesPerFrame = 96;
 		constexpr double kTexturePatienceMs = 10000.0;
 		constexpr std::uint64_t kKeepUnusedFrames = 1800;
-		constexpr float kCellSize = 4096.0f;
 		constexpr std::uint32_t kUnbakedColor = 0xFF606060u;
+
+		// Broken physics can leave an object nowhere
+		bool Placed(const RE::NiTransform& a_world)
+		{
+			float sum = a_world.scale + a_world.translate.x + a_world.translate.y + a_world.translate.z;
+			for (const auto& row : a_world.rotate.entry)
+				sum += row[0] + row[1] + row[2];
+			return a_world.scale > 0.0f && std::isfinite(sum);
+		}
 
 		// What left is only named: its lights and effects must go when the engine lets them go
 		struct SceneEvent
@@ -332,7 +340,7 @@ namespace RTGIScene
 			Retire(instance);
 		}
 		for (const auto& visit : walkStack)
-			Retire(RE::NiPointer<RE::NiRefObject>(visit.object.get()));
+			Retire(RE::NiPointer<RE::NiRefObject>(visit.get()));
 		for (const auto& readback : readbacks)
 			Retire(RE::NiPointer<RE::NiRefObject>(readback.result->geometry.get()));
 		instances.clear();
@@ -353,6 +361,7 @@ namespace RTGIScene
 		pendingMeshes = 0;
 		readbacks.clear();
 		topLevelDirty = true;
+		stillDirty = true;
 		discontinuity = true;
 		settled = false;
 		urgentFrames = kUrgentFrames;
@@ -376,7 +385,6 @@ namespace RTGIScene
 			currentPlace = place;
 			Reset();
 		}
-		ReadLoadedArea();
 		DrainEvents();
 		Walk();
 		UpdateTransforms();
@@ -400,27 +408,6 @@ namespace RTGIScene
 		statistics.cpuPeakMs = std::max(statistics.cpuPeakMs * 0.995f, elapsed);
 	}
 
-	void SceneTracker::ReadLoadedArea()
-	{
-		const auto* tes = globals::game::tes;
-		Bounds loaded;
-		if (tes->gridCells && !tes->interiorCell) {
-			const auto length = static_cast<std::uint32_t>(tes->gridCells->length);
-			for (std::uint32_t x = 0; x < length; ++x) {
-				for (std::uint32_t y = 0; y < length; ++y) {
-					auto* cell = tes->gridCells->GetCell(x, y);
-					if (!cell || !cell->IsAttached())
-						continue;
-					if (const auto* place = cell->GetCoordinates()) {
-						loaded.Add(float3{ place->worldX, place->worldY, 0.0f });
-						loaded.Add(float3{ place->worldX + kCellSize, place->worldY + kCellSize, 0.0f });
-					}
-				}
-			}
-		}
-		loadedArea = loaded.Empty() ? float4{ 0, 0, 0, 0 } : float4{ loaded.min.x, loaded.min.y, loaded.max.x, loaded.max.y };
-	}
-
 	void SceneTracker::DrainEvents()
 	{
 		std::vector<SceneEvent> events;
@@ -430,7 +417,7 @@ namespace RTGIScene
 		}
 		const auto* tes = globals::game::tes;
 		const auto* root = g_root.load();
-		std::vector<Visit> stack;
+		std::vector<RE::NiPointer<RE::NiAVObject>> stack;
 		for (const auto& event : events) {
 			if (event.detached) {
 				// Some are only moved to another parent, or put back at once
@@ -441,7 +428,6 @@ namespace RTGIScene
 			Retire(RE::NiPointer<RE::NiRefObject>(event.attached.get()));
 			if (Reaches(event.attached.get(), root)) {
 				// What its parents say of it: a walk from the root would have learned it on the way
-				std::uint32_t flags = 0;
 				bool traced = false;
 				for (const auto* parent = event.attached->parent; parent; parent = parent->parent) {
 					if (parent->GetFlags().any(RE::NiAVObject::Flag::kHidden) || IsCharacter(parent)) {
@@ -450,19 +436,15 @@ namespace RTGIScene
 					}
 					if (parent == tes->objRoot)
 						traced = true;
-					if (parent == tes->lodLandRoot) {
-						traced = includeDistantTerrain;
-						flags |= kInstanceDistantTerrain;
-					}
 				}
 				if (!traced)
 					continue;
-				stack.push_back({ event.attached, flags });
+				stack.push_back(event.attached);
 				while (!stack.empty()) {
 					const auto visit = std::move(stack.back());
 					stack.pop_back();
 					VisitObject(visit, stack, true);
-					Retire(RE::NiPointer<RE::NiRefObject>(visit.object.get()));
+					Retire(RE::NiPointer<RE::NiRefObject>(visit.get()));
 				}
 			}
 		}
@@ -472,9 +454,7 @@ namespace RTGIScene
 	{
 		const auto* tes = globals::game::tes;
 		if (tes->objRoot)
-			walkStack.push_back({ RE::NiPointer<RE::NiAVObject>(tes->objRoot), 0 });
-		if (includeDistantTerrain && tes->lodLandRoot && !tes->interiorCell)
-			walkStack.push_back({ RE::NiPointer<RE::NiAVObject>(tes->lodLandRoot), kInstanceDistantTerrain });
+			walkStack.emplace_back(tes->objRoot);
 	}
 
 	void SceneTracker::Walk()
@@ -499,11 +479,10 @@ namespace RTGIScene
 			walkStack.pop_back();
 			++walked;
 			// A subtree that left since it was pushed is not the scene's any more
-			if (visit.object->parent)
+			if (visit->parent)
 				VisitObject(visit, walkStack, false);
-			Retire(RE::NiPointer<RE::NiRefObject>(visit.object.get()));
+			Retire(RE::NiPointer<RE::NiRefObject>(visit.get()));
 		}
-		statistics.walkedLastFrame = walked;
 		if (!walkStack.empty())
 			return;
 		statistics.walkFrames = walkFrame;
@@ -516,13 +495,13 @@ namespace RTGIScene
 			urgentFrames = 0;
 	}
 
-	void SceneTracker::VisitObject(const Visit& a_visit, std::vector<Visit>& a_stack, bool a_reported)
+	void SceneTracker::VisitObject(const RE::NiPointer<RE::NiAVObject>& a_visit, std::vector<RE::NiPointer<RE::NiAVObject>>& a_stack, bool a_reported)
 	{
-		auto* object = a_visit.object.get();
+		auto* object = a_visit.get();
 		if (object->GetFlags().any(RE::NiAVObject::Flag::kHidden))
 			return;
 		if (auto* geometry = object->AsGeometry()) {
-			VisitGeometry(*geometry, a_visit.flags, a_reported);
+			VisitGeometry(*geometry, a_reported);
 			return;
 		}
 		auto* node = object->AsNode();
@@ -532,12 +511,12 @@ namespace RTGIScene
 		if (auto* choice = object->AsSwitchNode()) {
 			const auto index = choice->GetSwitchRuntimeData().index;
 			if (index >= 0 && index < children.capacity() && children[static_cast<std::uint16_t>(index)])
-				a_stack.push_back({ children[static_cast<std::uint16_t>(index)], a_visit.flags });
+				a_stack.push_back(children[static_cast<std::uint16_t>(index)]);
 			return;
 		}
 		for (auto& child : children) {
 			if (child)
-				a_stack.push_back({ child, a_visit.flags });
+				a_stack.emplace_back(child);
 		}
 	}
 
@@ -627,9 +606,9 @@ namespace RTGIScene
 		return material;
 	}
 
-	void SceneTracker::VisitGeometry(RE::BSGeometry& a_geometry, std::uint32_t a_flags, bool a_reported)
+	void SceneTracker::VisitGeometry(RE::BSGeometry& a_geometry, bool a_reported)
 	{
-		auto flags = a_flags;
+		std::uint32_t flags = 0;
 		const auto it = instanceOf.find(&a_geometry);
 		if (!Accepts(a_geometry, flags)) {
 			if (it != instanceOf.end())
@@ -645,6 +624,7 @@ namespace RTGIScene
 				if (known.flags != flags) {
 					known.flags = flags;
 					topLevelDirty = true;
+					stillDirty = stillDirty || known.still;
 				}
 				return;
 			}
@@ -687,6 +667,7 @@ namespace RTGIScene
 	{
 		auto& instance = instances[a_index];
 		topLevelDirty = topLevelDirty || instance.colors;
+		stillDirty = stillDirty || instance.still;
 		ReleaseData(instance);
 		Retire(instance);
 		// The address may come to hold another mesh once nothing keeps this one
@@ -712,12 +693,18 @@ namespace RTGIScene
 			a_instance.world = world;
 			a_instance.movingUntil = frame + kMovingFrames;
 			topLevelDirty = topLevelDirty || a_instance.colors;
+			stillDirty = stillDirty || a_instance.still;
+			a_instance.still = false;
 		};
 		std::uint32_t moving = 0;
 		for (auto& instance : instances) {
 			if (instance.movingUntil > frame) {
 				++moving;
 				read(instance);
+			} else if (!instance.still) {
+				instance.still = true;
+				stillDirty = true;
+				topLevelDirty = true;
 			}
 		}
 		const auto count = instances.size();
@@ -805,8 +792,10 @@ namespace RTGIScene
 	void SceneTracker::PushBuild(const MeshSource& a_source, std::shared_ptr<MeshResult> a_result, std::shared_ptr<std::vector<std::uint8_t>> a_storage)
 	{
 		workers->Push([this, a_source, a_result, a_storage] {
+			const auto start = Now();
 			a_result->hash = a_source.ContentHash() | 1;
 			a_result->data = BuildMesh(a_source);
+			a_result->milliseconds = static_cast<float>(MillisecondsSince(start));
 			std::lock_guard lock(resultMutex);
 			meshResults.push_back(std::move(*a_result));
 		});
@@ -850,6 +839,7 @@ namespace RTGIScene
 				result = std::move(meshResults.front());
 				meshResults.pop_front();
 			}
+			statistics.meshMs += result.milliseconds;
 			Retire(RE::NiPointer<RE::NiRefObject>(result.geometry.get()));
 			const bool current = result.generation == generation;
 			if (current)
@@ -921,6 +911,7 @@ namespace RTGIScene
 			++entry->users;
 			instance.colors = entry.get();
 			topLevelDirty = true;
+			stillDirty = stillDirty || instance.still;
 			return true;
 		});
 	}
@@ -971,7 +962,7 @@ namespace RTGIScene
 			context->CSSetShader(instance.material.landscape ? a_shaders.landscape : a_shaders.colors, nullptr, 0);
 			bakeConstants->Update(BakeConstants{ instance.mesh->firstVertex, instance.colors->first, count, instance.material.textureCount,
 				instance.material.vertexColors, instance.material.vertexAlpha, instance.mesh->uvDensity, instance.material.alphaTested,
-				instance.mesh->firstTriangle, instance.colors->coverage, instance.material.alphaThreshold / 255.0f, 0 });
+				instance.mesh->firstTriangle, instance.colors->coverage, instance.material.alphaThreshold / 255.0f });
 			context->CSSetShaderResources(1, static_cast<UINT>(textures.size()), textures.data());
 			constexpr std::uint32_t kGroupSize = 64;
 			context->Dispatch((count + kGroupSize - 1) / kGroupSize, 1, 1);
@@ -1010,6 +1001,7 @@ namespace RTGIScene
 		UploadDynamic(topLevelInstances, topLevelInstanceCapacity, top->instances.data(), top->instances.size(), sizeof(BvhInstance), "RTGI::Instances");
 		statistics.placed = static_cast<std::uint32_t>(top->instances.size());
 		++statistics.topLevelBuilds;
+		statistics.topLevelMs = std::lerp(statistics.topLevelMs, top->milliseconds, 0.05f);
 		settled = settled || top->complete;
 	}
 
@@ -1027,52 +1019,72 @@ namespace RTGIScene
 			Bounds bounds;
 			std::uint32_t firstNode, firstTriangle, firstColor, flags;
 		};
-		auto placements = std::make_shared<std::vector<Placement>>();
-		placements->reserve(instances.size());
+		struct Placements
+		{
+			std::vector<Placement> still, moving;
+			bool stillChanged;
+		};
+		auto placements = std::make_shared<Placements>();
+		placements->stillChanged = std::exchange(stillDirty, false);
+		if (placements->stillChanged)
+			placements->still.reserve(instances.size());
 		for (const auto& instance : instances) {
-			if (instance.colors && instance.world.scale > 0.0f)
-				placements->push_back({ instance.world, instance.mesh->bounds, instance.mesh->firstNode, instance.mesh->firstTriangle, instance.colors->first, instance.flags });
+			if (instance.colors && Placed(instance.world) && (placements->stillChanged || !instance.still))
+				(instance.still ? placements->still : placements->moving).push_back({ instance.world, instance.mesh->bounds, instance.mesh->firstNode, instance.mesh->firstTriangle, instance.colors->first, instance.flags });
 		}
 		workers->Push([this, placements, complete, built = generation] {
-			std::vector<Bounds> bounds(placements->size());
-			std::vector<BvhInstance> placed(placements->size());
-			for (std::size_t i = 0; i < placements->size(); ++i) {
-				const auto& placement = (*placements)[i];
-				const auto& rotation = placement.world.rotate.entry;
-				const auto& translation = placement.world.translate;
-				const float scale = placement.world.scale;
-				const float3 center = (placement.bounds.min + placement.bounds.max) * 0.5f;
-				const float3 half = (placement.bounds.max - placement.bounds.min) * 0.5f;
-				const auto along = [&](int a_row, float a_offset, float& a_min, float& a_max) {
-					const auto* r = rotation[a_row];
-					const float middle = (r[0] * center.x + r[1] * center.y + r[2] * center.z) * scale + a_offset;
-					// A flat box would be missed through rounding: positions far from the origin are coarse
-					constexpr float kPad = 0.05f;
-					const float reach = (std::abs(r[0]) * half.x + std::abs(r[1]) * half.y + std::abs(r[2]) * half.z) * scale + kPad;
-					a_min = middle - reach;
-					a_max = middle + reach;
-				};
-				along(0, translation.x, bounds[i].min.x, bounds[i].max.x);
-				along(1, translation.y, bounds[i].min.y, bounds[i].max.y);
-				along(2, translation.z, bounds[i].min.z, bounds[i].max.z);
-				auto& instance = placed[i];
-				for (int row = 0; row < 3; ++row) {
-					const float x = rotation[0][row] / scale, y = rotation[1][row] / scale, z = rotation[2][row] / scale;
-					instance.worldToObject[row] = { x, y, z, -(x * translation.x + y * translation.y + z * translation.z) };
+			const auto start = Now();
+			const auto build = [](std::span<const Placement> a_placements) {
+				std::vector<Bounds> bounds(a_placements.size());
+				std::vector<BvhInstance> placed(a_placements.size());
+				for (std::size_t i = 0; i < a_placements.size(); ++i) {
+					const auto& placement = a_placements[i];
+					const auto& rotation = placement.world.rotate.entry;
+					const auto& translation = placement.world.translate;
+					const float scale = placement.world.scale;
+					const float3 center = (placement.bounds.min + placement.bounds.max) * 0.5f;
+					const float3 half = (placement.bounds.max - placement.bounds.min) * 0.5f;
+					const auto along = [&](int a_row, float a_offset, float& a_min, float& a_max) {
+						const auto* r = rotation[a_row];
+						const float middle = (r[0] * center.x + r[1] * center.y + r[2] * center.z) * scale + a_offset;
+						// A flat box would be missed through rounding: positions far from the origin are coarse
+						constexpr float kPad = 0.05f;
+						const float reach = (std::abs(r[0]) * half.x + std::abs(r[1]) * half.y + std::abs(r[2]) * half.z) * scale + kPad;
+						a_min = middle - reach;
+						a_max = middle + reach;
+					};
+					along(0, translation.x, bounds[i].min.x, bounds[i].max.x);
+					along(1, translation.y, bounds[i].min.y, bounds[i].max.y);
+					along(2, translation.z, bounds[i].min.z, bounds[i].max.z);
+					auto& instance = placed[i];
+					for (int row = 0; row < 3; ++row) {
+						const float x = rotation[0][row] / scale, y = rotation[1][row] / scale, z = rotation[2][row] / scale;
+						instance.worldToObject[row] = { x, y, z, -(x * translation.x + y * translation.y + z * translation.z) };
+					}
+					instance.firstNode = placement.firstNode;
+					instance.firstTriangle = placement.firstTriangle;
+					instance.firstColor = placement.firstColor;
+					instance.flags = placement.flags;
 				}
-				instance.firstNode = placement.firstNode;
-				instance.firstTriangle = placement.firstTriangle;
-				instance.firstColor = placement.firstColor;
-				instance.flags = placement.flags;
-			}
+				InstanceTree tree;
+				std::vector<std::uint32_t> order;
+				tree.nodes = BuildInstanceBvh(bounds, order);
+				tree.instances.reserve(placed.size());
+				for (const auto index : order)
+					tree.instances.push_back(placed[index]);
+				return tree;
+			};
+			if (placements->stillChanged)
+				stillTree = build(placements->still);
+			const auto moving = build(placements->moving);
 			auto top = std::make_unique<TopLevel>();
 			top->generation = built;
 			top->complete = complete;
-			std::vector<std::uint32_t> order;
-			top->nodes = BuildBvh(bounds, 1, order, [](std::uint32_t a_first, std::uint32_t) { return BvhNode::kLeaf | a_first; });
-			top->instances.reserve(placed.size());
-			for (const auto index : order)
-				top->instances.push_back(placed[index]);
+			top->nodes = JoinBvhs(stillTree.nodes, static_cast<std::uint32_t>(stillTree.instances.size()), moving.nodes);
+			top->instances.reserve(stillTree.instances.size() + moving.instances.size());
+			top->instances.insert(top->instances.end(), stillTree.instances.begin(), stillTree.instances.end());
+			top->instances.insert(top->instances.end(), moving.instances.begin(), moving.instances.end());
+			top->milliseconds = static_cast<float>(MillisecondsSince(start));
 			std::lock_guard lock(resultMutex);
 			topLevelResult = std::move(top);
 		});

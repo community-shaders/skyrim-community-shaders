@@ -4,10 +4,10 @@
 #include "Common/SharedData.hlsli"
 #include "RTGI/Gather.hlsli"
 
-// Reflections from the probes. A probe holds the light around it at the width of a lobe of roughness 0.3, and how far
-// away it comes from. A reflection starts beside the probe, not in it, so the point it hits is found first, by the
-// distances the probes hold, and each is asked for the light of that point. They hold the sky only as the share of it
-// in sight: its light comes from a filtered cube map, which is sharp and always up to date
+// Reflections from the probes. A probe holds the light around it at the width of a narrow lobe, and beside it
+// the share of the sky in sight: the sky's own light comes from a filtered cube map, which is sharp and always up to
+// date. What surrounds the probes counts as far away. They are too coarse to tell where a reflection hits: looking for
+// that point leaves seams wherever their distances jump
 namespace RTGI
 {
 #if defined(RTGI_FORWARD)
@@ -21,16 +21,20 @@ namespace RTGI
 #endif
 
 	static const float SKY_LAST_MIP = 5.0;
-	static const float NEAREST_HIT = 3.5;
 
+	// A cubic spline between a probe's texels, from four linear taps: straight lines between them would show
 	float4 ProbeRadiance(uint2 tile, float3 direction)
 	{
-		return RadianceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, DISTANCE_TILE, DISTANCE_TEXELS, direction), 0);
-	}
-
-	float ProbeReach(uint2 tile, float3 direction)
-	{
-		return REACH_SCALE / max(ProbeRadiance(tile, direction).w, REACH_SCALE / MAX_RAY_DISTANCE);
+		float2 size = float2(AtlasTiles() * RADIANCE_TILE);
+		float2 low = float2(tile * RADIANCE_TILE), high = low + float(RADIANCE_TILE - 1);
+		float2 place = AtlasUV(tile, RADIANCE_TILE, RADIANCE_TEXELS, direction) * size - 0.5;
+		float2 corner = floor(place), f = place - corner, g = 1.0 - f;
+		float2 w0 = g * g * g / 6.0, w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f), w3 = f * f * f / 6.0;
+		float2 near = w0 + w1, far = 1.0 - near;
+		float2 a = (clamp(corner - 1.0 + w1 / near, low, high) + 0.5) / size;
+		float2 b = (clamp(corner + 1.0 + w3 / far, low, high) + 0.5) / size;
+		return near.y * (near.x * RadianceAtlas.SampleLevel(LinearClampSampler, a, 0) + far.x * RadianceAtlas.SampleLevel(LinearClampSampler, float2(b.x, a.y), 0)) +
+		       far.y * (near.x * RadianceAtlas.SampleLevel(LinearClampSampler, float2(a.x, b.y), 0) + far.x * RadianceAtlas.SampleLevel(LinearClampSampler, b, 0));
 	}
 
 	// Light but for the sky's, and in w the share of the sky. wide: from a probe's narrow lobe (0) to its broad one (1)
@@ -44,7 +48,6 @@ namespace RTGI
 		float3 alpha = saturate(grid - float3(corner));
 
 		uint2 tiles[8];
-		float3 from[8];  // The surface as seen from the probe
 		float weights[8];
 		float weightSum = 0.0;
 		uint i;
@@ -55,7 +58,6 @@ namespace RTGI
 			uint probe = ProbeIndex(cascade, RingPlace(coord));
 			float3 probePosition = float3(coord) * spacing + ProbeData[probe].xyz;
 			tiles[i] = ProbeTile(probe);
-			from[i] = surface - probePosition;
 			weights[i] = 0.0;
 			if (Usable(ProbeInfo[probe]))
 				weights[i] = ProbeWeight(tiles[i], probePosition, surface, position, normal, spacing) * CornerWeight(alpha, offset);
@@ -65,52 +67,16 @@ namespace RTGI
 		if (weightSum <= 0.0)
 			return false;
 
-		// The point the reflection hits, on which all agree. Distances average as their inverses. From beyond the
-		// probes' reach what surrounds them counts as endlessly far away
-		float hit = MAX_RAY_DISTANCE;
-		bool within = all(abs(grid - float3(corner) - 0.5) < 1.5);
-		if (within) {
-			[loop] for (uint k = 0; k < 3; k++)
-			{
-				float inverseSum = 0.0;
-				[loop] for (i = 0; i < 8; i++)
-				{
-					if (weights[i] == 0.0)
-						continue;
-					float3 there = k == 0 ? direction : from[i] + direction * hit;
-					float reach = ProbeReach(tiles[i], there);
-					float range = k == 0 ? reach - dot(from[i], direction) : hit + reach - length(there);
-					inverseSum += weights[i] / clamp(range, NEAREST_HIT, MAX_RAY_DISTANCE);
-				}
-				hit = weightSum / inverseSum;
-			}
-		}
-
-		float sum = 0.0;
 		[loop] for (i = 0; i < 8; i++)
 		{
 			if (weights[i] == 0.0)
 				continue;
-			float3 toHit = within ? from[i] + direction * hit : direction;
-			float weight = weights[i];
-			float4 seen = 0.0;
-			if (wide < 1.0) {
-				float4 narrow = ProbeRadiance(tiles[i], toHit);
-				if (within) {
-					// A probe that sees something in front of the point, or past it, knows less of its light
-					float miss = length(toHit) * max(narrow.w / REACH_SCALE, 1.0 / MAX_RAY_DISTANCE) - 1.0;
-					weight *= max(exp(-8.0 * miss * miss), 0.01);
-				}
-				float open = DistanceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tiles[i], DISTANCE_TILE, DISTANCE_TEXELS, toHit), 0).z;
-				seen = (1.0 - wide) * float4(narrow.rgb, open);
-			}
-			if (wide > 0.0) {
-				seen += wide * BroadAtlas.SampleLevel(LinearClampSampler, AtlasUV(tiles[i], IRRADIANCE_TILE, IRRADIANCE_TEXELS, toHit), 0);
-			}
-			light += weight * seen;
-			sum += weight;
+			float weight = weights[i] / weightSum;
+			if (wide < 1.0)
+				light += weight * (1.0 - wide) * ProbeRadiance(tiles[i], direction);
+			if (wide > 0.0)
+				light += weight * wide * BroadAtlas.SampleLevel(LinearClampSampler, AtlasUV(tiles[i], IRRADIANCE_TILE, IRRADIANCE_TEXELS, direction), 0);
 		}
-		light /= max(sum, 1e-30);
 		return true;
 	}
 
@@ -152,8 +118,8 @@ namespace RTGI
 		float sharp = saturate(1.0 - a);
 		float3 direction = normalize(lerp(normal, reflect(-view, normal), saturate(sharp * (sqrt(sharp) + a))));
 
-		// Where the lobe's width lies between those of the two a probe holds: cosine powers of 50 and 1
-		static const float NARROW = 0.1400280, BROAD = 0.7071068;
+		// Where the lobe's width lies between those of the two a probe holds: cosine powers of RADIANCE_SHARPNESS and 1
+		static const float NARROW = rsqrt(RADIANCE_SHARPNESS + 1.0), BROAD = 0.7071068;
 		float power = max((2.0 / max(a * a, 1e-4) - 2.0) * 0.25, 1.0);
 		float wide = saturate((rsqrt(power + 1.0) - NARROW) / (BROAD - NARROW));
 

@@ -177,9 +177,9 @@ void CortaoFilterPass(uint2 threadCoords, CORTAOFilterPassParameters parameters)
 	}
 
 	float4 inverseWeight = float(1.0) / float4(weightSum);
-	[unroll] for (uint i = 0u; i < 4u; i++)
+	[unroll] for (uint pixel = 0u; pixel < 4u; pixel++)
 	{
-		ssaoSum[i] *= inverseWeight[i];
+		ssaoSum[pixel] *= inverseWeight[pixel];
 	}
 
 	uint4 coords = uint4(pixelCoords - 1u, pixelCoords);
@@ -188,12 +188,12 @@ void CortaoFilterPass(uint2 threadCoords, CORTAOFilterPassParameters parameters)
 	outputCoordArray[1] = coords.zw;
 	outputCoordArray[2] = coords.zy;
 	outputCoordArray[3] = coords.xy;
-	[unroll] for (uint i = 0u; i < 4u; i++)
+	[unroll] for (uint corner = 0u; corner < 4u; corner++)
 	{
-		uint2 outputCoords = outputCoordArray[i];
+		uint2 outputCoords = outputCoordArray[corner];
 
-		if (centerPackedData[i] != 0u && outputCoords.x < resolution.x && outputCoords.y < resolution.y) {
-			CortaoWriteFilterOutput(int2(outputCoords), ssaoSum[i]);
+		if (centerPackedData[corner] != 0u && outputCoords.x < resolution.x && outputCoords.y < resolution.y) {
+			CortaoWriteFilterOutput(int2(outputCoords), ssaoSum[corner]);
 		}
 	}
 }

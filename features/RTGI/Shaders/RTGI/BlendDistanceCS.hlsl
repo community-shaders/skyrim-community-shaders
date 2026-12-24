@@ -1,17 +1,13 @@
-#include "Common/SharedData.hlsli"
 #include "RTGI/Common.hlsli"
 
 StructuredBuffer<uint2> TraceList : register(t0);
 StructuredBuffer<uint2> Rays : register(t1);
 StructuredBuffer<uint2> PreviousRays : register(t2);
 StructuredBuffer<uint> ProbeInfo : register(t3);
-RWTexture2D<float4> DistanceRW : register(u0);  // Distance and its square in cells, the share of the sky in sight
+RWTexture2D<float2> DistanceRW : register(u0);  // Distance and its square in cells
 RWTexture2D<float4> DistanceSumRW : register(u1);
-RWTexture2D<float4> RadianceRW : register(u2);  // Light of what lies there, but for the sky, and one over its distance
-RWTexture2D<float4> RadianceSumRW : register(u3);
 
-groupshared float4 GroupDistance[RTGI::DISTANCE_TILE * RTGI::DISTANCE_TILE];
-groupshared float4 GroupRadiance[RTGI::DISTANCE_TILE * RTGI::DISTANCE_TILE];
+groupshared float2 GroupDistance[RTGI::DISTANCE_TILE * RTGI::DISTANCE_TILE];
 
 namespace RTGI
 {
@@ -23,13 +19,10 @@ namespace RTGI
 		return range < 0.0 ? -0.2 * range : range;
 	}
 
-	void Add(float4 ray, float weight, float spacing, inout float4 distances, inout float4 radiance)
+	void Add(float4 ray, float weight, float spacing, inout float4 distances)
 	{
-		bool sky = ray.w >= 0.99 * MAX_RAY_DISTANCE && !(SharedData::InInterior || SharedData::HideSky);
 		float range = min(Reach(ray.w) / spacing, FARTHEST);
-		distances += weight * float4(range, range * range, sky ? 1.0 : 0.0, 1.0);
-		if (!sky)
-			radiance += weight * float4(ray.w > 0.0 ? ray.rgb : 0.0, REACH_SCALE / max(abs(ray.w), 1.0));
+		distances += weight * float4(range, range * range, 0.0, 1.0);
 	}
 
 	void Blend(uint entry, uint2 local, uint index)
@@ -44,57 +37,44 @@ namespace RTGI
 
 		int2 inner = int2(local) - 1;
 		bool inside = all(inner >= 0) && all(inner < int(DISTANCE_TEXELS));
-		float4 distances = 0.0, radiance = 0.0;
+		float2 distances = 0.0;
 		if (inside) {
 			float3 texelDirection = OctDecode((float2(inner) + 0.5) / float(DISTANCE_TEXELS) * 2.0 - 1.0);
 			float4 rotation = CycleRotation(cycle), lastRotation = CycleRotation(cycle - 1);
-			float4 distanceSum = 0.0, radianceSum = 0.0, distanceLess = 0.0, radianceLess = 0.0;
-			if (!full) {
-				distanceSum = DistanceSumRW[texel];
-				radianceSum = RadianceSumRW[texel];
-			}
-			uint count = full ? RAYS_PER_PROBE : SliceRays;
+			float4 sum = 0.0, less = 0.0;
+			if (!full)
+				sum = DistanceSumRW[texel];
+			uint count = EntryRayCount(entry);
+			bool more = false;  // Rays a new probe did not have yet
 			[loop] for (uint j = 0; j < count; j++)
 			{
 				uint ray = EntryRay(entry, slice, j);
 				float weight = pow(max(dot(texelDirection, RayDirection(ray, rotation)), 0.0), DistanceSharpness);
-				Add(UnpackRay(Rays[probe * RAYS_PER_PROBE + ray]), weight, spacing, distanceSum, radianceSum);
+				Add(UnpackRay(Rays[probe * RAYS_PER_PROBE + ray]), weight, spacing, sum);
 				if (!full) {
 					float4 before = UnpackRay(PreviousRays[(entry - FullCount) * SliceRays + j]);
 					if (before.w != 0.0) {
 						weight = pow(max(dot(texelDirection, RayDirection(ray, lastRotation)), 0.0), DistanceSharpness);
-						Add(before, weight, spacing, distanceLess, radianceLess);
+						Add(before, weight, spacing, less);
+					} else {
+						more = true;
 					}
 				}
 			}
-			distanceSum = max(distanceSum - distanceLess, 0.0);
-			radianceSum = max(radianceSum - radianceLess, 0.0);
-			DistanceSumRW[texel] = distanceSum;
-			RadianceSumRW[texel] = radianceSum;
-			if (distanceSum.w > 1e-5) {
-				distances = float4(distanceSum.xyz / distanceSum.w, 0.0);
-				radiance = radianceSum / distanceSum.w;
-			} else {
-				distances = float4(FARTHEST, FARTHEST * FARTHEST, 0.0, 0.0);
-			}
-			if (!full) {
-				float hysteresis = ProbeHysteresis(ProbeInfo[probe]);
-				distances = lerp(distances, DistanceRW[texel], hysteresis);
-				radiance = lerp(radiance, RadianceRW[texel], hysteresis);
-			}
-			distances = StoreHalf(distances, texel, uint2(item, cycle));
-			radiance = StoreHalf(radiance, texel, uint2(item, cycle));
+			sum = max(sum - less, 0.0);
+			DistanceSumRW[texel] = sum;
+			distances = sum.w > 1e-5 ? sum.xy / sum.w : float2(FARTHEST, FARTHEST * FARTHEST);
+			if (!full && !more)
+				distances = lerp(distances, DistanceRW[texel], ProbeHysteresis(ProbeInfo[probe]));
+			distances = StoreHalf(float4(distances, 0.0, 0.0), texel, uint2(item, cycle)).xy;
 		}
 		GroupDistance[index] = distances;
-		GroupRadiance[index] = radiance;
 		GroupMemoryBarrierWithGroupSync();
 		if (!inside) {
 			uint2 source = BorderSource(int2(local), int(DISTANCE_TEXELS));
 			distances = GroupDistance[source.y * DISTANCE_TILE + source.x];
-			radiance = GroupRadiance[source.y * DISTANCE_TILE + source.x];
 		}
 		DistanceRW[texel] = distances;
-		RadianceRW[texel] = radiance;
 	}
 }
 

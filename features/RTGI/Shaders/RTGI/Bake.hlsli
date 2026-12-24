@@ -15,7 +15,6 @@ cbuffer BakeCB : register(b0)
 	uint FirstTriangle;
 	uint TriangleCount;
 	float AlphaThreshold;
-	uint pad0;
 };
 
 struct BakeVertex

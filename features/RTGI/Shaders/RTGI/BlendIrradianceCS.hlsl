@@ -55,7 +55,8 @@ namespace RTGI
 				sum = IrradianceSumRW[texel];
 				broadSum = BroadSumRW[texel];
 			}
-			uint count = full ? RAYS_PER_PROBE : SliceRays;
+			uint count = EntryRayCount(entry);
+			bool more = false;  // Rays a new probe did not have yet: it takes their light at once
 			[loop] for (uint j = 0; j < count; j++)
 			{
 				uint ray = EntryRay(entry, slice, j);
@@ -80,6 +81,8 @@ namespace RTGI
 							newLuminance += Color::RGBToLuminance(now.rgb);
 							oldLuminance += Color::RGBToLuminance(before.rgb);
 						}
+					} else {
+						more = true;
 					}
 				}
 			}
@@ -89,7 +92,7 @@ namespace RTGI
 			BroadSumRW[texel] = broadSum;
 			broad = broadSum / max(sum.w, 1e-4);
 			value = pow(sum.rgb / max(sum.w, 1e-4), 1.0 / IRRADIANCE_GAMMA);
-			if (!full) {
+			if (!full && !more) {
 				float3 previous = IrradianceRW[texel].rgb;
 				float3 delta = value - previous;
 				if (length(delta) > BrightnessThreshold)

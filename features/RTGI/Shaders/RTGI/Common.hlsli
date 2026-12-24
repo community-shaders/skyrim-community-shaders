@@ -11,17 +11,21 @@ namespace RTGI
 {
 	static const uint MAX_CASCADES = 6;
 	static const uint RAYS_PER_PROBE = 256;
+	static const uint FIRST_RAYS = 64;       // What a new probe starts with, all in one frame. Its slices bring the others
 	static const uint FIXED_RAY_STRIDE = 8;  // One ray in so many always looks the same way
 	static const uint FIXED_RAYS = RAYS_PER_PROBE / FIXED_RAY_STRIDE;
 	static const uint IRRADIANCE_TEXELS = 6;  // A probe's side, plus a texel of border all around
 	static const uint IRRADIANCE_TILE = 8;
 	static const uint DISTANCE_TEXELS = 14;
 	static const uint DISTANCE_TILE = 16;
-	static const uint BLOCK = 8;                // Upscaling block side in pixels
-	static const float IRRADIANCE_GAMMA = 5.0;  // Stored as E^(1/gamma): blended as the eye sees it
-	static const uint MAX_MOVES = 8;            // Relocations before a probe stays where it is
-	static const uint MAX_EVENTS = 4095;        // Probe events reported to the CPU a frame
-	static const uint EVENT_RETRACE = 1;        // Trace all its rays again
+	static const uint RADIANCE_TEXELS = 30;
+	static const uint RADIANCE_TILE = RADIANCE_TEXELS + 2;
+	static const float RADIANCE_SHARPNESS = 0.2551 * RADIANCE_TEXELS * RADIANCE_TEXELS;  // Cosine power of what a texel takes in: as wide as the texels are apart
+	static const uint BLOCK = 8;                                                         // Upscaling block side in pixels
+	static const float IRRADIANCE_GAMMA = 5.0;                                           // Stored as E^(1/gamma): blended as the eye sees it
+	static const uint MAX_MOVES = 8;                                                     // Relocations before a probe stays where it is
+	static const uint MAX_EVENTS = 2 * 6 * 16 * 16 * 8;                                  // Probe events reported to the CPU a frame: two a probe at most
+	static const uint EVENT_RETRACE = 1;                                                 // Trace all its rays again
 	static const uint EVENT_INACTIVE = 2;
 	static const uint EVENT_ACTIVE = 3;         // And trace all its rays again
 	static const uint PROBE_BACKFACES = 0x1FF;  // Rays that saw a back face
@@ -30,7 +34,6 @@ namespace RTGI
 	static const uint PROBE_AGE_SHIFT = 18;         // Above it: updates since its light last changed
 	static const uint PROBE_LONGEST_AGE = 16383;    // What those bits hold
 	static const float MAX_RAY_DISTANCE = 60000.0;  // What a stored distance can hold
-	static const float REACH_SCALE = 64.0;          // Inverse distances are stored times this, well inside a half float
 
 #if defined(RTGI_FORWARD)
 	// The game's shaders have no constant buffer to spare
@@ -44,7 +47,7 @@ namespace RTGI
 		float ViewOffset;
 		uint Ready;
 	};
-	StructuredBuffer<ForwardGrid> Grids : register(t54);
+	StructuredBuffer<ForwardGrid> Grids : register(t59);
 
 #	define CascadeOrigin Grids[0].Origins
 #	define CascadeBase Grids[0].Bases
@@ -60,13 +63,12 @@ namespace RTGI
 		float4 CascadeOrigin[MAX_CASCADES];  // xyz the point the cascades follow, w spacing
 		int4 CascadeBase[MAX_CASCADES];      // xyz world probe coordinate of the window's corner
 		int4 ProbeCounts;                    // xyz probes a cascade side, w probes a cascade
-		float4 LoadedArea;                   // Ground the loaded cells cover: min xy, max xy
 		uint CascadeCount;
-		uint FullCount;   // Entries tracing all their rays, first in the list
+		uint FullCount;   // Entries that start anew with their first rays, first in the list
 		uint SliceCount;  // Entries tracing one slice
 		uint SliceRays;
 		uint SliceStride;  // Slices a probe
-		uint ResetCount;
+		uint Frame;
 		uint LightCount;
 		uint BlocksX;
 		uint2 Dimensions;
@@ -80,11 +82,9 @@ namespace RTGI
 		float VariabilityScale;
 		float VariabilityRate;
 		float SkyScale;
-		float SkyMip;
 		uint MultiBounce;
 		uint DebugView;
 		uint DebugCascade;
-		uint MatchSky;
 	};
 
 	SamplerState LinearClampSampler : register(s0);
@@ -252,7 +252,12 @@ namespace RTGI
 	// Trace list entry: x probe index | slice << 24, y the probe's cycle
 	uint EntryRay(uint entry, uint slice, uint j)
 	{
-		return entry < FullCount ? j : j * SliceStride + slice;
+		return entry < FullCount ? j * (RAYS_PER_PROBE / FIRST_RAYS) : j * SliceStride + slice;
+	}
+
+	uint EntryRayCount(uint entry)
+	{
+		return entry < FullCount ? FIRST_RAYS : SliceRays;
 	}
 
 	// The share of the past a probe keeps. It grows for as long as the light stays the same, to average out what

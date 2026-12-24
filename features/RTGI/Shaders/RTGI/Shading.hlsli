@@ -7,6 +7,17 @@
 #include "RTGI/Bvh.hlsli"
 #include "RTGI/Gather.hlsli"
 
+#if defined(TERRAIN_SHADOWS)
+#	include "TerrainShadows/TerrainShadows.hlsli"
+#endif
+#if defined(CLOUD_SHADOWS)
+#	include "CloudShadows/CloudShadows.hlsli"
+#endif
+#if defined(PHYSICAL_SKY)
+#	define PHYSSKY_CACHED_DIRLIGHT_TR
+#	include "PhysicalSky/Common.hlsli"
+#endif
+
 namespace RTGI
 {
 	StructuredBuffer<LightLimitFix::Light> Lights : register(t9);
@@ -22,38 +33,31 @@ namespace RTGI
 		return max(0.0, ColorManagement::SceneToLinear(SkyTexture.SampleLevel(LinearClampSampler, direction, mip)));
 	}
 
-	// The game sets its ambient light by hand, far above what its sky gives from dusk to dawn. The sky that
-	// surfaces reflect is raised to the same level, and never lowered: a bright sunset stays as bright as it looks
-	float SkyMatch()
-	{
-		static const float MAX_MATCH = 32.0;
-		static const float MIP_OFFSET = 2.0;  // Eight samples stand for half the sky
-		float received = 0.0;
-		[unroll] for (uint i = 0; i < 8; i++)
-		{
-			// Rings that split the cosine-weighted hemisphere evenly
-			float height = i < 4 ? 0.866 : 0.5;
-			float2 turn;
-			sincos((i + (i < 4 ? 0.0 : 0.5)) * Math::HALF_PI, turn.x, turn.y);
-			received += Color::RGBToLuminance(SkyColor(float3(turn * sqrt(1.0 - height * height), height), SkyMip + MIP_OFFSET));
-		}
-		received /= 8.0;
-		float wanted = Color::RGBToLuminance(ColorManagement::SceneToLinear(Color::Ambient(max(0.0, SharedData::GetAmbient(float3(0.0, 0.0, 1.0))))));
-		return clamp(wanted / max(received, 1e-6), 1.0, MAX_MATCH);
-	}
-
-	// What the sky's light is multiplied by before surfaces reflect it
-	float SkyGain()
-	{
-		return SkyScale * (MatchSky ? SkyMatch() : 1.0);
-	}
-
 	float3 HitAlbedo(Hit hit, float3 normal)
 	{
 		float3 albedo = HitColor(hit.instance, hit.primitive, hit.barycentrics);
 		if (Instances[hit.instance].flags & INSTANCE_SNOW)
 			albedo = lerp(albedo, SNOW_ALBEDO, smoothstep(0.4, 0.7, normal.z));
 		return albedo;
+	}
+
+	// What the air, the clouds and the distant land leave of the sun, as where the game lights the same place
+	float3 SunLeft(float3 position)
+	{
+		float3 left = 1.0;
+		if (!HasSky())
+			return left;
+#if defined(TERRAIN_SHADOWS)
+		left *= TerrainShadows::GetTerrainShadow(position, LinearClampSampler);
+#endif
+#if defined(CLOUD_SHADOWS)
+		left *= CloudShadows::GetCloudShadowMult(position - FrameBuffer::CameraPosAdjust.xyz, LinearClampSampler);
+#endif
+#if defined(PHYSICAL_SKY)
+		if (SharedData::physSkyData.enabled)
+			left *= PhysSky::SampleDirLightTr(LinearClampSampler) * PhysSky::GetDirlightTransmittance(position, LinearClampSampler, true);
+#endif
+		return left;
 	}
 
 	// The light a surface sends back: the sun and the point lights, shadowed by the hierarchy, and what the
@@ -66,6 +70,8 @@ namespace RTGI
 
 		float3 sunDirection = normalize(SharedData::DirLightDirection.xyz);
 		float3 sun = Color::DirectionalLight(SharedData::DirLightColor.xyz) * saturate(dot(normal, sunDirection));
+		if (any(sun > 0.0))
+			sun *= SunLeft(position);
 		if (any(sun > 0.0)) {
 			bool shadowed = false;
 			if (SharedData::HasDirectionalShadows)

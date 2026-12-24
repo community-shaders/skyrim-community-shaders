@@ -8,12 +8,12 @@ namespace RTGI
 {
 #if defined(RTGI_FORWARD)
 	Texture2D<float4> IrradianceAtlas : register(t50);
-	Texture2D<float4> DistanceAtlas : register(t51);
+	Texture2D<float2> DistanceAtlas : register(t51);
 	StructuredBuffer<uint> ProbeInfo : register(t52);
 	StructuredBuffer<float4> ProbeData : register(t53);
 #else
 	Texture2D<float4> IrradianceAtlas : register(t5);
-	Texture2D<float4> DistanceAtlas : register(t6);
+	Texture2D<float2> DistanceAtlas : register(t6);
 	StructuredBuffer<uint> ProbeInfo : register(t7);
 	StructuredBuffer<float4> ProbeData : register(t8);  // xyz offset from its grid position, w its moves
 #endif
@@ -36,7 +36,7 @@ namespace RTGI
 		// probe out: where none sees the point, all share it
 		float3 toProbe = (probePosition - position) / spacing;
 		float range = max(length(toProbe), 1e-4);
-		float2 moments = DistanceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, DISTANCE_TILE, DISTANCE_TEXELS, -toProbe / range), 0).xy;
+		float2 moments = DistanceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, DISTANCE_TILE, DISTANCE_TEXELS, -toProbe / range), 0);
 		if (range > moments.x) {
 			float variance = abs(moments.y - moments.x * moments.x);
 			float beyond = range - moments.x;
@@ -125,5 +125,46 @@ namespace RTGI
 		return result;
 	}
 }
+
+#if defined(PROBE_USE)
+namespace RTGI
+{
+	// The frame a probe was last needed, counted from 1 and doubled. Odd: only by the rays of those on the screen
+	RWStructuredBuffer<uint> ProbeUseRW : register(PROBE_USE);
+
+	static const uint PROBE_SEEN_FRAMES = 64;  // A probe on the screen counts as such this long after it last was
+
+	bool Seen(uint probe)
+	{
+		uint use = ProbeUseRW[probe];
+		return use && !(use & 1) && Frame - (use >> 1) < PROBE_SEEN_FRAMES;
+	}
+
+	// Marks the probes GatherIrradiance goes to for a surface
+	void MarkProbes(float3 surface, float3 normal, float3 view, bool onScreen)
+	{
+		float3 position = surface + normal * NormalBias + view * ViewBias;
+		float remaining = 1.0;
+		[loop] for (uint cascade = 0; cascade < CascadeCount && remaining > 1e-3; cascade++)
+		{
+			float fade = CascadeFade(cascade, position);
+			if (fade <= 0.0)
+				continue;
+			int3 base = CascadeBase[cascade].xyz;
+			int3 corner = clamp(int3(floor(position / CascadeOrigin[cascade].w)) - base, 0, ProbeCounts.xyz - 2);
+			bool usable = false;
+			[loop] for (uint i = 0; i < 8; i++)
+			{
+				uint probe = ProbeIndex(cascade, RingPlace(base + corner + int3(i & 1, (i >> 1) & 1, i >> 2)));
+				usable = usable || Usable(ProbeInfo[probe]);
+				if (onScreen || !Seen(probe))
+					ProbeUseRW[probe] = Frame << 1 | (onScreen ? 0 : 1);
+			}
+			// Where none can answer, the next cascade does
+			remaining *= usable ? 1.0 - fade : 1.0;
+		}
+	}
+}
+#endif
 
 #endif  // __RTGI_GATHER_HLSLI__

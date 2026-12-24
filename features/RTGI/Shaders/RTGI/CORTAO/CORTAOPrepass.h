@@ -53,11 +53,11 @@ void CortaoPrepass(uint2 pixelCoords, CORTAOPrepassParameters params)
 
 	CortaoWritePackedData(int2(pixelCoords), 0, packedData);
 
-	[unroll] for (int mipLevel = 1; mipLevel < 8; mipLevel++)
+	[unroll] for (uint mipLevel = 1u; mipLevel < 8u; mipLevel++)
 	{
 		uint2 nextCoords = pixelCoords >> 1u;
 
-		uint2 dither = uint2(params.randomSeed, params.randomSeed) >> uint2(mipLevel * 2, mipLevel * 2 + 1);
+		uint2 dither = uint2(params.randomSeed, params.randomSeed) >> uint2(mipLevel * 2u, mipLevel * 2u + 1u);
 
 		bool wrongPixel = bool(((pixelCoords.x ^ nextCoords.y ^ dither.x) | (pixelCoords.y ^ nextCoords.x ^ dither.y)) & 0x1u);
 

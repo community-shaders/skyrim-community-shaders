@@ -45,6 +45,16 @@ namespace RTGI
 		return color;
 	}
 
+	bool RayBox(float3 origin, float3 inverseDirection, float3 boxMin, float3 boxMax, float limit, out float enter)
+	{
+		float3 t0 = (boxMin - origin) * inverseDirection;
+		float3 t1 = (boxMax - origin) * inverseDirection;
+		float3 near = min(t0, t1), far = max(t0, t1);
+		enter = max(max(near.x, near.y), max(near.z, 0.0));
+		// Rounding must not lose a flat box
+		return enter <= min(min(far.x, far.y), min(far.z, limit)) * 1.0000005;
+	}
+
 	// Walks a cascade's cells along the view ray. A cell holds its probe whole: it moves at most 0.45 of a cell
 	// and is drawn with a radius of 0.05
 	float3 DrawProbes(float3 eye, float3 direction, float limit, float3 background)
@@ -166,7 +176,8 @@ namespace RTGI
 	}
 }
 
-[numthreads(8, 8, 1)] void main(uint2 pixel : SV_DispatchThreadID) {
+[numthreads(8, 8, 1)] void main(uint2 pixel : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
+	RTGI::GroupThread = thread;
 	if (all(pixel < RTGI::Dimensions))
 		MainRW[pixel] = float4(PreExposure::Encode(ColorManagement::LinearToScene(RTGI::Draw(pixel))), 1.0);
 }

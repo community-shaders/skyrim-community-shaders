@@ -9,23 +9,25 @@
 
 namespace RTGIScene
 {
-	/** @brief A node holds the bounds of its two children. A child is a node index, or a leaf when kLeaf is set. */
+	/** @brief A node holds the bounds of up to eight children, in steps of a power of two from its own corner. A child
+	 *  has the place of the corner of the node it is towards, a bit an axis.
+	 *  Those that are nodes follow each other from firstNode, and what the leaves hold does from firstLeaf. */
 	struct BvhNode
 	{
-		static constexpr std::uint32_t kLeaf = 0x80000000u;
-		static constexpr std::uint32_t kCountShift = 28;  ///< Bottom level leaves: triangles less one, above the first one's index
-		static constexpr std::uint32_t kFirstMask = (1u << kCountShift) - 1;
+		static constexpr std::uint32_t kChildren = 8;
+		static constexpr std::uint32_t kLeafSize = 4;  ///< At most: a node's leaves reach 32 places
+		static constexpr std::uint32_t kInnerShift = 24;
+		static constexpr std::uint32_t kOffsetShift = 3;
 
-		float3 min0;
-		std::uint32_t child0;
-		float3 max0;
-		std::uint32_t child1;
-		float3 min1;
-		std::uint32_t pad0;
-		float3 max1;
-		std::uint32_t pad1;
+		float3 origin;
+		std::uint32_t scale;  ///< The steps' exponents, 8 bits each, and from kInnerShift on which children are nodes
+		std::uint32_t firstNode;
+		std::uint32_t firstLeaf;
+		std::uint8_t leaves[kChildren];  ///< How many primitives, and from kOffsetShift on how far after firstLeaf
+		std::uint8_t low[2][3][4];       ///< By four children, axis and child
+		std::uint8_t high[2][3][4];
 	};
-	static_assert(sizeof(BvhNode) == 64);
+	static_assert(sizeof(BvhNode) == 80);
 
 	/** @brief A triangle in mesh space, its front the side its vertex normals point to. */
 	struct BvhTriangle
@@ -61,8 +63,7 @@ namespace RTGIScene
 	enum InstanceFlags : std::uint32_t
 	{
 		kInstanceAlphaTested = 1u << 0,
-		kInstanceDistantTerrain = 1u << 1,  ///< Ignored where the loaded cells lie
-		kInstanceSnow = 1u << 2,            ///< Projected snow covers what faces up
+		kInstanceSnow = 1u << 1,  ///< Projected snow covers what faces up
 	};
 
 	struct Bounds
@@ -76,15 +77,15 @@ namespace RTGIScene
 		float HalfArea() const;
 	};
 
-	/**
-	 * @brief Builds a hierarchy by binned surface area heuristic.
-	 * @param a_bounds The primitives' bounds.
-	 * @param a_leafSize Most primitives in a leaf.
-	 * @param a_order Receives the primitives' order in the leaves.
-	 * @param a_encodeLeaf Makes a leaf's child reference from its first place in the order and its count.
-	 */
-	std::vector<BvhNode> BuildBvh(std::span<const Bounds> a_bounds, std::uint32_t a_leafSize, std::vector<std::uint32_t>& a_order,
-		std::uint32_t (*a_encodeLeaf)(std::uint32_t a_first, std::uint32_t a_count));
+	/** @brief A tree over instances by their bounds, with one in each leaf. a_order receives them in the leaves' order. */
+	std::vector<BvhNode> BuildInstanceBvh(std::span<const Bounds> a_bounds, std::vector<std::uint32_t>& a_order);
+
+	/** @brief A tree over triangles, three corners each. a_order receives them in the leaves' order: some more than once,
+	 *  where the parts of a long one lie in several leaves. */
+	std::vector<BvhNode> BuildTriangleBvh(std::span<const float4> a_corners, std::vector<std::uint32_t>& a_order);
+
+	/** @brief One tree over two. What the second one's leaves hold comes after the a_firstCount that the first one's do. */
+	std::vector<BvhNode> JoinBvhs(std::span<const BvhNode> a_first, std::uint32_t a_firstCount, std::span<const BvhNode> a_second);
 
 	/** @brief A mesh ready for upload. */
 	struct MeshData

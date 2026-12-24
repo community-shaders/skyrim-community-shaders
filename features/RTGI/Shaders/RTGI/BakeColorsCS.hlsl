@@ -21,11 +21,12 @@ float3 SampleDiffuse(Texture2D<float4> diffuse, float2 uv)
 		return 0.5;
 	float mip = clamp(log2(max(UVDensity * max(size.x, size.y), 1.0)) - 1.0, 0.0, mips - 1.0);
 	float2 texel = exp2(mip) / size;
+	float fine = max(mip - log2(TAPS), 0.0);
 	float3 sum = 0.0;
 	float weightSum = 0.0;
 	for (uint i = 0; i < TAPS * TAPS; i++) {
 		float2 offset = (float2(i % TAPS, i / TAPS) + 0.5) / TAPS - 0.5;
-		float4 color = diffuse.SampleLevel(LinearWrapSampler, uv + offset * texel, max(mip - log2(TAPS), 0.0));
+		float4 color = diffuse.SampleLevel(LinearWrapSampler, uv + offset * texel, fine);
 		float weight = AlphaTested ? max(color.a, 1e-3) : 1.0;
 		sum += weight * ColorManagement::SceneToLinear(Color::Albedo(ColorManagement::DiffuseToWorking(color.rgb)));
 		weightSum += weight;

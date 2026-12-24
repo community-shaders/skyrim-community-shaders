@@ -26,7 +26,6 @@ namespace RTGIScene
 			std::uint32_t triangles = 0;  ///< Of the unique meshes
 			std::uint32_t pendingMeshes = 0;
 			std::uint32_t pendingBakes = 0;
-			std::uint32_t walkedLastFrame = 0;
 			std::uint32_t walkFrames = 0;  ///< Frames the last whole walk took
 			std::uint32_t topLevelBuilds = 0;
 			std::uint32_t readBack = 0;    ///< Meshes copied from the GPU, for want of a CPU copy
@@ -35,6 +34,8 @@ namespace RTGIScene
 			std::uint64_t bytes = 0;
 			float cpuMs = 0.0f;
 			float cpuPeakMs = 0.0f;
+			float topLevelMs = 0.0f;  ///< In the background, for each top level
+			float meshMs = 0.0f;      ///< In the background, for all meshes so far
 		};
 
 		struct BakeShaders
@@ -70,10 +71,6 @@ namespace RTGIScene
 		/** @brief Top level nodes, instances, nodes, triangles, colours. */
 		std::array<ID3D11ShaderResourceView*, 5> Views() const;
 		const Statistics& GetStatistics() const { return statistics; }
-		/** @brief The ground the loaded cells cover (min x, min y, max x, max y), where distant terrain is ignored. */
-		float4 LoadedArea() const { return loadedArea; }
-
-		bool includeDistantTerrain = true;
 
 	private:
 		struct Mesh
@@ -124,12 +121,7 @@ namespace RTGIScene
 			std::uint64_t walk = 0;         ///< The walk that last saw it
 			std::uint64_t movingUntil = 0;  ///< Its transform is read every frame until then
 			bool usable = true;
-		};
-
-		struct Visit
-		{
-			RE::NiPointer<RE::NiAVObject> object;
-			std::uint32_t flags;
+			bool still = false;  ///< Kept in the tree of what stands still
 		};
 
 		struct MeshResult
@@ -139,10 +131,12 @@ namespace RTGIScene
 			std::unique_ptr<MeshData> data;
 			std::uint64_t hash = 0;
 			std::uint64_t generation = 0;
+			float milliseconds = 0.0f;
 		};
 
 		struct TopLevel
 		{
+			float milliseconds = 0.0f;
 			std::vector<BvhNode> nodes;
 			std::vector<BvhInstance> instances;
 			std::uint64_t generation = 0;
@@ -160,8 +154,8 @@ namespace RTGIScene
 
 		void DrainEvents();
 		void Walk();
-		void VisitObject(const Visit& a_visit, std::vector<Visit>& a_stack, bool a_reported);
-		void VisitGeometry(RE::BSGeometry& a_geometry, std::uint32_t a_flags, bool a_reported);
+		void VisitObject(const RE::NiPointer<RE::NiAVObject>& a_visit, std::vector<RE::NiPointer<RE::NiAVObject>>& a_stack, bool a_reported);
+		void VisitGeometry(RE::BSGeometry& a_geometry, bool a_reported);
 		static bool Accepts(RE::BSGeometry& a_geometry, std::uint32_t& a_flags);
 		static Material ReadMaterial(RE::BSGeometry& a_geometry);
 		void Remove(std::size_t a_index);
@@ -180,7 +174,6 @@ namespace RTGIScene
 		void RequestTopLevel();
 		void EvictUnused();
 		void PushRoots();
-		void ReadLoadedArea();
 
 		std::vector<Instance> instances;
 		std::unordered_map<const RE::BSGeometry*, std::size_t> instanceOf;
@@ -193,7 +186,7 @@ namespace RTGIScene
 
 		std::vector<RE::NiPointer<RE::NiRefObject>> retired;  ///< Kept until the frame ends
 		bool updated = false;                                 ///< This frame
-		std::vector<Visit> walkStack;
+		std::vector<RE::NiPointer<RE::NiAVObject>> walkStack;
 		std::uint64_t walkIndex = 1;
 		std::uint64_t resetWalk = 1;  ///< The walk under way when the scene was last forgotten
 		std::uint32_t walkFrame = 0;
@@ -204,8 +197,15 @@ namespace RTGIScene
 		bool discontinuity = true;
 		bool settled = false;
 		const void* currentPlace = nullptr;
-		float4 loadedArea{};
 
+		/** @brief A tree over instances, which are in the order of its leaves. */
+		struct InstanceTree
+		{
+			std::vector<BvhNode> nodes;
+			std::vector<BvhInstance> instances;
+		};
+		InstanceTree stillTree;  ///< Belongs to the job that builds the top level
+		bool stillDirty = true;
 		bool topLevelDirty = false;
 		bool topLevelBuilding = false;
 		std::mutex resultMutex;

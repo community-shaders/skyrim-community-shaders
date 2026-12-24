@@ -2,8 +2,6 @@
 
 RWTexture2DArray<float4> FilteredSkyRW : register(u0);  // One mip
 
-groupshared float GroupGain;
-
 namespace RTGI
 {
 	static const float LAST_MIP = 5.0;
@@ -42,14 +40,11 @@ namespace RTGI
 }
 
 // Filters the sky into a cube whose mips stand for evenly spaced roughnesses
-[numthreads(8, 8, 1)] void main(uint3 texel : SV_DispatchThreadID, uint index : SV_GroupIndex) {
+[numthreads(8, 8, 1)] void main(uint3 texel : SV_DispatchThreadID) {
 	float2 source, target;
 	float mips, faces;
 	RTGI::SkyTexture.GetDimensions(0, source.x, source.y, mips);
 	FilteredSkyRW.GetDimensions(target.x, target.y, faces);
-	if (index == 0)
-		GroupGain = RTGI::SkyGain();
-	GroupMemoryBarrierWithGroupSync();
 	if (any(float2(texel.xy) >= target))
 		return;
 	float3 direction = RTGI::CubeDirection(texel, target.x);
@@ -59,5 +54,5 @@ namespace RTGI
 		color = RTGI::SkyColor(direction, 0.0);
 	else
 		color = RTGI::SkyLobe(direction, pow(roughness, 4.0));
-	FilteredSkyRW[texel] = float4(color, GroupGain);
+	FilteredSkyRW[texel] = float4(color, RTGI::SkyScale);
 }

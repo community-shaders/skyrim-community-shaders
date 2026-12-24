@@ -66,17 +66,14 @@ public:
 	struct Settings
 	{
 		float ProbeSpacing = 1.0f;  ///< Of the finest cascade, in metres
-		uint RayBudget = 100000;    ///< Rays a frame
+		float UpdateTime = 1.0f;    ///< Seconds until every probe in view has traced all its rays anew
 		float Hysteresis = 0.97f;   ///< Share of its past a probe keeps a frame
 		float SkyIntensity = 1.0f;  ///< Times the sky's light in reflections
-		bool MatchSky = true;       ///< Raise it to the ambient light the game sets
 		bool MultiBounce = true;
-		bool AmbientOcclusion = true;   ///< Contact shadows finer than the probes, for every light
-		bool ScreenReflections = true;  ///< Water also reflects what is on screen
-		bool DistantTerrain = true;     ///< Trace the terrain beyond the loaded cells
-		float NormalBias = 0.1f;        ///< Metres
-		float ViewBias = 0.3f;          ///< Metres
-		float SurfaceDistance = 0.3f;   ///< Metres probes keep from surfaces
+		bool AmbientOcclusion = true;  ///< Contact shadows finer than the probes, for every light
+		float NormalBias = 0.1f;       ///< Metres
+		float ViewBias = 0.3f;         ///< Metres
+		float SurfaceDistance = 0.3f;  ///< Metres probes keep from surfaces
 		uint DebugView = 0;
 		uint DebugCascade = 6;  ///< Cascade whose probes are shown, or all from the cascade count on
 		bool LogStatistics = false;
@@ -89,26 +86,30 @@ private:
 	static constexpr uint kProbesPerCascade = kProbesXY * kProbesXY * kProbesZ;
 	static constexpr uint kProbes = kProbesPerCascade * kCascades;
 	static constexpr uint kRaysPerProbe = 256;
-	static constexpr uint kMinRays = 10000;
-	static constexpr uint kMaxRays = 400000;
-	static constexpr uint kMaxEvents = 4095;
+	static constexpr uint kFirstRays = 64;           ///< A new probe starts with, all in one frame
+	static constexpr uint kSliceRays = 8;            ///< It traces at a time from then on
+	static constexpr uint kFirstBudget = 100000;     ///< Rays a frame for new probes
+	static constexpr uint kMaxEvents = 2 * kProbes;  ///< A probe reports twice a frame at most
+	static constexpr float kLightingRate = 0.5f;     ///< Share of their updates probes take that only light what is on the screen
+	static constexpr float kOffscreenRate = 0.25f;   ///< And those that do not even that
+	static constexpr uint kSeenFrames = 64;          ///< How long a probe counts as on the screen after it last was
+	static constexpr uint kUnknownFrames = 24;       ///< Until the screen has said whether it sees a new one
 	static constexpr uint kReadbacks = 4;
 	static constexpr uint kCubeMips = 6;
 	static constexpr uint kSurroundingsSide = 32;
-	static constexpr uint kArrivalBudget = 4;  ///< Times the ray budget until a new place is lit
+	static constexpr uint kArrivalBudget = 4;  ///< Times that until a new place is lit
 
 	struct alignas(16) Constants
 	{
 		float4 cascadeOrigin[kCascades];
 		DirectX::XMINT4 cascadeBase[kCascades];
 		DirectX::XMINT4 probeCounts;
-		float4 loadedArea;
 		uint cascadeCount;
 		uint fullCount;
 		uint sliceCount;
 		uint sliceRays;
 		uint sliceStride;
-		uint resetCount;
+		uint frame;
 		uint lightCount;
 		uint blocksX;
 		DirectX::XMUINT2 dimensions;
@@ -122,11 +123,9 @@ private:
 		float variabilityScale;
 		float variabilityRate;
 		float skyScale;
-		float skyMip;
 		uint multiBounce;
 		uint debugView;
 		uint debugCascade;
-		uint matchSky;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -151,6 +150,7 @@ private:
 		kTrace,
 		kBlendIrradiance,
 		kBlendDistance,
+		kBlendRadiance,
 		kPlace,
 		kFilterSky,
 		kSurroundings,
@@ -174,10 +174,13 @@ private:
 	/** @brief What the CPU knows of a probe. */
 	struct ProbeState
 	{
-		uint traces = 0;            ///< Slices traced
-		std::uint64_t resetAt = 0;  ///< Schedule frame it last started again
-		bool lit = false;           ///< Traced since it was placed
-		bool pending = false;       ///< All its rays are due
+		uint traces = 0;             ///< Slices traced
+		std::uint64_t resetAt = 0;   ///< Schedule frame it last started again
+		std::uint64_t seenAt = 0;    ///< Schedule frame it was last on the screen
+		std::uint64_t lightsAt = 0;  ///< And last lit what those on the screen see
+		float due = 0.0f;            ///< Part of its next slice that has come due
+		bool lit = false;            ///< Traced since it was placed
+		bool pending = false;        ///< All its rays are due
 		bool inactive = false;
 	};
 
@@ -185,6 +188,7 @@ private:
 	void Schedule();
 	void Queue(uint a_probe);
 	void ReadEvents();
+	void ReadUse();
 	void MoveCascades();
 	void KeepCamera();
 	void BindForward();
@@ -194,7 +198,6 @@ private:
 	void UpdateConstants();
 	void UpdateProbes();
 	void UpdateCubes();
-	void RefreshWater();
 	void GatherScreen();
 	void DrawOcclusion();
 	void CreatePackedDepth(uint a_width, uint a_height);
@@ -211,16 +214,16 @@ private:
 	std::unique_ptr<ConstantBuffer> constantBuffer;
 	winrt::com_ptr<ID3D11Buffer> worldCamera;  ///< The game's frame constants as the world was lit
 	std::unique_ptr<StructuredBuffer> traceListBuffer, resetListBuffer, forwardGrid;
-	std::unique_ptr<StructuredBuffer> rays, previousRays, probeInfo, probeData, probeVariability, events;
+	std::unique_ptr<StructuredBuffer> rays, previousRays, probeUse, probeInfo, probeData, probeVariability, events;
 	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, debugCounts;
 	std::unique_ptr<Buffer> missedArguments;
-	std::unique_ptr<Texture2D> irradianceAtlas, irradianceSum, broadAtlas, broadSum, distanceAtlas, distanceSum, radianceAtlas, radianceSum, irradianceTexture;
+	std::unique_ptr<Texture2D> irradianceAtlas, irradianceSum, broadAtlas, broadSum, distanceAtlas, distanceSum, radianceAtlas, radianceSum, radianceWeights, irradianceTexture;
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, surroundingsTexture;
 	std::unique_ptr<Texture2D> packedDepth, rawOcclusionTexture, occlusionTexture;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 8> packedDepthMips;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kCubeMips> filteredSkyMips;
 	winrt::com_ptr<ID3D11ShaderResourceView> occluderTable;
-	std::array<winrt::com_ptr<ID3D11Buffer>, kReadbacks> eventReadbacks, countReadbacks;
+	std::array<winrt::com_ptr<ID3D11Buffer>, kReadbacks> eventReadbacks, useReadbacks, countReadbacks;
 	std::array<std::uint64_t, kReadbacks> eventFrames{};
 
 	std::vector<ProbeState> probes;
@@ -228,12 +231,11 @@ private:
 	std::vector<TraceEntry> traceList;
 	std::vector<uint> resetList;
 	std::array<DirectX::XMINT3, kCascades> cascadeBase{};
-	std::array<std::uint64_t, kCascades> cascadeMovedAt{};
+	std::array<double, kCascades> cascadeMovedAt{};
 	float3 cascadeCenter{};
 	bool cascadesPlaced = false;
 	bool sceneSettled = false;
 	bool arriving = true;
-	bool refreshWater = false;
 	bool skyHidden = false;
 	bool firstLight = true;  ///< Some probe of a new place has yet to be traced: the game's ambient light stays
 	uint unlitCount = kProbes;
@@ -241,11 +243,13 @@ private:
 	std::atomic_bool restartProbes = false;
 	uint logFrame = 0;
 	float spacingInUse = 0.0f;
-	uint fullCount = 0, sliceCount = 0, sliceRays = 1;
-	uint cursor = 0;
+	uint fullCount = 0, sliceCount = 0;
+	float frameTime = 1.0f / 60.0f;  ///< In seconds, smoothed
+	double slicesTraced = 0.0;       ///< By each probe since the start
 	uint eventCount = 0;
+	uint seenCount = 0;
+	uint litCount = 0;  ///< Not seen, but lighting what is
 	uint inactiveCount = 0;
-	float skyMip = 0.0f;
 	std::uint64_t scheduleFrame = 0;
 	std::array<uint, 4> matchCounts{};
 };

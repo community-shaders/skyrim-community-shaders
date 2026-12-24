@@ -73,10 +73,8 @@ namespace SceneSettingsPolicy
 		{ "PostProcessing", "Color Grading and Tone Mapping", "currentTonemapper" },
 		{ "PostProcessing", "Color Grading and Tone Mapping", "tonemapParams" },
 		{ "PostProcessing", "Motion Blur", "VelocityScale" },
-		// A new spacing lights every probe again and screen reflections are a shader define; the others are its
-		// debug section.
+		// A new spacing lights every probe again; the others are its debug section.
 		{ "RTGI", "ProbeSpacing" },
-		{ "RTGI", "ScreenReflections" },
 		{ "RTGI", "DebugView" },
 		{ "RTGI", "DebugCascade" },
 		{ "RTGI", "LogStatistics" },

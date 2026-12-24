@@ -3,7 +3,14 @@
 #include "Utils/D3D.h"
 
 #include <DirectXPackedVector.h>
-#include <numeric>
+
+#include "TriangleTreeAvx2.h"
+
+#pragma warning(push, 0)
+#define TINYBVH_IMPLEMENTATION
+#define NO_THREADED_BUILDS
+#include <tiny_bvh.h>
+#pragma warning(pop)
 
 namespace RTGIScene
 {
@@ -29,151 +36,262 @@ namespace RTGIScene
 
 	namespace
 	{
-		constexpr std::uint32_t kBins = 16;
-
 		struct Builder
 		{
-			std::span<const Bounds> bounds;
-			std::uint32_t leafSize;
 			std::vector<std::uint32_t>& order;
-			std::uint32_t (*encodeLeaf)(std::uint32_t, std::uint32_t);
-			std::vector<BvhNode> nodes;
 
-			Bounds RangeBounds(std::uint32_t a_first, std::uint32_t a_count) const
+			// A child is a node index, or how many primitives a leaf holds, less one, above its first place in the order
+			static constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+			static constexpr std::uint32_t kLeaf = 0x80000000u;
+			static constexpr std::uint32_t kCountShift = 28;
+			static constexpr std::uint32_t kFirstMask = (1u << kCountShift) - 1;
+			struct Node
 			{
-				Bounds result;
-				for (std::uint32_t i = a_first; i < a_first + a_count; ++i)
-					result.Add(bounds[order[i]]);
-				return result;
-			}
+				std::array<Bounds, 2> bounds;
+				std::array<std::uint32_t, 2> children{ kNone, kNone };
+			};
+			std::vector<Node> nodes;
 
 			static float Axis(const float3& a_value, int a_axis) { return (&a_value.x)[a_axis]; }
 
-			// Splits a range where the surface area heuristic is least, or in the middle when no split separates it
-			std::uint32_t Split(std::uint32_t a_first, std::uint32_t a_count)
+			void Take(std::span<const tinybvh::BVH::BVHNode> a_tree, std::span<const std::uint32_t> a_order)
 			{
-				Bounds centers;
-				for (std::uint32_t i = a_first; i < a_first + a_count; ++i) {
-					const auto& b = bounds[order[i]];
-					centers.Add((b.min + b.max) * 0.5f);
-				}
-				float bestCost = FLT_MAX;
-				int bestAxis = -1;
-				std::uint32_t bestBin = 0;
-				for (int axis = 0; axis < 3; ++axis) {
-					const float low = Axis(centers.min, axis);
-					const float extent = Axis(centers.max, axis) - low;
-					if (!(extent > 0.0f))
-						continue;
-					const float scale = kBins / extent;
-					std::array<Bounds, kBins> bins;
-					std::array<std::uint32_t, kBins> counts{};
-					for (std::uint32_t i = a_first; i < a_first + a_count; ++i) {
-						const auto& b = bounds[order[i]];
-						const auto bin = std::min(static_cast<std::uint32_t>((Axis(b.min + b.max, axis) * 0.5f - low) * scale), kBins - 1);
-						bins[bin].Add(b);
-						++counts[bin];
-					}
-					std::array<float, kBins> rightCost{};
-					Bounds right;
-					std::uint32_t rightCount = 0;
-					for (std::uint32_t bin = kBins - 1; bin > 0; --bin) {
-						right.Add(bins[bin]);
-						rightCount += counts[bin];
-						rightCost[bin] = right.HalfArea() * rightCount;
-					}
-					Bounds left;
-					std::uint32_t leftCount = 0;
-					for (std::uint32_t bin = 1; bin < kBins; ++bin) {
-						left.Add(bins[bin - 1]);
-						leftCount += counts[bin - 1];
-						const float cost = left.HalfArea() * leftCount + rightCost[bin];
-						if (leftCount && leftCount < a_count && cost < bestCost) {
-							bestCost = cost;
-							bestAxis = axis;
-							bestBin = bin;
-						}
+				order.assign(a_order.begin(), a_order.end());
+
+				const auto boundsOf = [](const tinybvh::BVH::BVHNode& a_node) {
+					return Bounds{ { a_node.aabbMin.x, a_node.aabbMin.y, a_node.aabbMin.z }, { a_node.aabbMax.x, a_node.aabbMax.y, a_node.aabbMax.z } };
+				};
+				const auto& root = a_tree[0];
+				nodes.reserve(a_tree.size() / 2 + 1);
+				nodes.emplace_back();
+				std::vector<std::pair<std::uint32_t, std::uint32_t>> stack;  // A node here, and the first of its children there
+				const auto refer = [&](const tinybvh::BVH::BVHNode& a_node) {
+					if (a_node.isLeaf())
+						return kLeaf | (a_node.triCount - 1) << kCountShift | a_node.leftFirst;
+					const auto place = static_cast<std::uint32_t>(nodes.size());
+					nodes.emplace_back();
+					stack.push_back({ place, a_node.leftFirst });
+					return place;
+				};
+				// The root has one child, so that a lone leaf needs no case of its own
+				const auto first = refer(root);
+				nodes[0].bounds[0] = boundsOf(root);
+				nodes[0].children[0] = first;
+				while (!stack.empty()) {
+					const auto [place, children] = stack.back();
+					stack.pop_back();
+					for (std::uint32_t side = 0; side < 2; ++side) {
+						const auto& child = a_tree[children + side];
+						const auto reference = refer(child);
+						nodes[place].bounds[side] = boundsOf(child);
+						nodes[place].children[side] = reference;
 					}
 				}
-				if (bestAxis >= 0) {
-					const float low = Axis(centers.min, bestAxis);
-					const float scale = kBins / (Axis(centers.max, bestAxis) - low);
-					const auto begin = order.begin() + a_first;
-					const auto middle = std::partition(begin, begin + a_count, [&](std::uint32_t a_index) {
-						const auto& b = bounds[a_index];
-						return std::min(static_cast<std::uint32_t>((Axis(b.min + b.max, bestAxis) * 0.5f - low) * scale), kBins - 1) < bestBin;
-					});
-					const auto count = static_cast<std::uint32_t>(middle - begin);
-					if (count && count < a_count)
-						return count;
-				}
-				return a_count / 2;
 			}
 
-			struct Pending
+			struct Child
 			{
-				std::uint32_t first, count, node;
-				bool second;
-				std::uint32_t depth;
+				Bounds bounds;
+				std::uint32_t reference;  ///< Of a node here, or a leaf
 			};
 
-			void Build()
+			static BvhNode Pack(std::span<const Child> a_children)
 			{
-				const auto count = static_cast<std::uint32_t>(bounds.size());
-				nodes.reserve(count);
-				const auto addNode = [&] {
-					BvhNode node{};
-					// A child not there is a point no ray comes to
-					constexpr float kNowhere = 1e30f;
-					node.min0 = node.min1 = node.max0 = node.max1 = { kNowhere, kNowhere, kNowhere };
-					node.child0 = node.child1 = BvhNode::kLeaf;
-					nodes.push_back(node);
-					return static_cast<std::uint32_t>(nodes.size() - 1);
-				};
-				const auto root = addNode();
-				if (!count)
-					return;
-				std::vector<Pending> stack;
-				const auto place = [&](const Pending& a_range) {
-					const auto rangeBounds = RangeBounds(a_range.first, a_range.count);
-					std::uint32_t child;
-					if (a_range.count <= leafSize) {
-						child = encodeLeaf(a_range.first, a_range.count);
-					} else {
-						child = addNode();
-						stack.push_back({ a_range.first, a_range.count, child, false, a_range.depth });
+				constexpr float kSteps = 254.0f;  // One less than there are, for the rounding outwards
+				BvhNode node{};
+				std::memset(node.low, 0xFF, sizeof(node.low));  // No ray enters a place without a child
+				Bounds all;
+				for (const auto& child : a_children)
+					all.Add(child.bounds);
+				if (all.Empty())
+					all.Add(float3{});
+				node.origin = all.min;
+				for (int axis = 0; axis < 3; ++axis) {
+					int exponent;
+					std::frexp(std::max(Axis(all.max, axis) - Axis(all.min, axis), 1e-3f) / kSteps, &exponent);
+					const float step = std::ldexp(1.0f, exponent);
+					constexpr int kExponentBias = 127;
+					node.scale |= static_cast<std::uint32_t>(exponent + kExponentBias) << (8 * axis);
+					for (std::size_t i = 0; i < a_children.size(); ++i) {
+						if (a_children[i].bounds.Empty())
+							continue;
+						const float low = std::clamp(std::floor((Axis(a_children[i].bounds.min, axis) - Axis(all.min, axis)) / step), 0.0f, kSteps);
+						const float high = std::clamp(std::ceil((Axis(a_children[i].bounds.max, axis) - Axis(all.min, axis)) / step), low + 1.0f, kSteps + 1.0f);
+						node.low[i / 4][axis][i % 4] = static_cast<std::uint8_t>(low);
+						node.high[i / 4][axis][i % 4] = static_cast<std::uint8_t>(high);
 					}
-					auto& node = nodes[a_range.node];
-					(a_range.second ? node.min1 : node.min0) = rangeBounds.min;
-					(a_range.second ? node.max1 : node.max0) = rangeBounds.max;
-					(a_range.second ? node.child1 : node.child0) = child;
-				};
-				if (count <= leafSize) {
-					place({ 0, count, root, false, 0 });
-					return;
 				}
-				stack.push_back({ 0, count, root, false, 0 });
+				return node;
+			}
+
+			// Each child in the place of the corner of the node it is most towards: the rays' order goes by those
+			static std::array<Child, BvhNode::kChildren> Place(std::span<const Child> a_children)
+			{
+				std::array<Child, BvhNode::kChildren> placed;
+				placed.fill({ {}, kNone });
+				Bounds all;
+				for (const auto& child : a_children)
+					all.Add(child.bounds);
+				std::uint32_t left = (1u << a_children.size()) - 1;
+				while (left) {
+					float best = -FLT_MAX;
+					std::size_t child = std::countr_zero(left), place = std::ranges::find(placed, kNone, &Child::reference) - placed.begin();
+					for (std::size_t i = 0; i < a_children.size(); ++i) {
+						if (!(left >> i & 1))
+							continue;
+						const float3 offset = a_children[i].bounds.min + a_children[i].bounds.max - all.min - all.max;
+						for (std::size_t p = 0; p < placed.size(); ++p) {
+							const float towards = (p & 1 ? offset.x : -offset.x) + (p & 2 ? offset.y : -offset.y) + (p & 4 ? offset.z : -offset.z);
+							if (placed[p].reference == kNone && towards > best) {
+								best = towards;
+								child = i;
+								place = p;
+							}
+						}
+					}
+					placed[place] = a_children[child];
+					left &= ~(1u << child);
+				}
+				return placed;
+			}
+
+			// Takes the place of its largest inner child with that one's children until a node has all it holds.
+			// What the leaves of a node hold comes to lie together in the order
+			std::vector<BvhNode> Widen()
+			{
+				std::vector<BvhNode> wide(1);
+				std::vector<std::uint32_t> sorted;
+				sorted.reserve(order.size());
+				std::vector<std::pair<std::uint32_t, std::uint32_t>> stack{ { 0, 0 } };
 				while (!stack.empty()) {
-					const auto range = stack.back();
+					const auto [from, to] = stack.back();
 					stack.pop_back();
-					// Halving from this depth on keeps the tree within the shader's stack
-					constexpr std::uint32_t kMaxHeuristicDepth = 24;
-					const auto left = range.depth < kMaxHeuristicDepth ? Split(range.first, range.count) : range.count / 2;
-					place({ range.first, left, range.node, false, range.depth + 1 });
-					place({ range.first + left, range.count - left, range.node, true, range.depth + 1 });
+					std::array<Child, BvhNode::kChildren> children;
+					std::size_t count = 0;
+					for (std::size_t side = 0; side < 2; ++side) {
+						if (nodes[from].children[side] != kNone)
+							children[count++] = { nodes[from].bounds[side], nodes[from].children[side] };
+					}
+					while (count < children.size()) {
+						auto largest = count;
+						for (std::size_t i = 0; i < count; ++i) {
+							if (!(children[i].reference & kLeaf) && (largest == count || children[i].bounds.HalfArea() > children[largest].bounds.HalfArea()))
+								largest = i;
+						}
+						if (largest == count)
+							break;
+						const auto& opened = nodes[children[largest].reference];
+						children[largest] = { opened.bounds[0], opened.children[0] };
+						children[count++] = { opened.bounds[1], opened.children[1] };
+					}
+					const auto placed = Place(std::span(children).first(count));
+					auto node = Pack(placed);
+					node.firstNode = static_cast<std::uint32_t>(wide.size());
+					node.firstLeaf = static_cast<std::uint32_t>(sorted.size());
+					for (std::size_t i = 0; i < placed.size(); ++i) {
+						const auto reference = placed[i].reference;
+						if (reference == kNone)
+							continue;
+						if (reference & kLeaf) {
+							const auto held = ((reference & ~kLeaf) >> kCountShift) + 1;
+							const auto first = order.begin() + (reference & kFirstMask);
+							node.leaves[i] = static_cast<std::uint8_t>(held | (sorted.size() - node.firstLeaf) << BvhNode::kOffsetShift);
+							sorted.insert(sorted.end(), first, first + held);
+						} else {
+							node.scale |= 1u << (BvhNode::kInnerShift + i);
+							stack.push_back({ reference, static_cast<std::uint32_t>(wide.size()) });
+							wide.emplace_back();
+						}
+					}
+					wide[to] = node;
 				}
+				order = std::move(sorted);
+				return wide;
 			}
 		};
 	}
 
-	std::vector<BvhNode> BuildBvh(std::span<const Bounds> a_bounds, std::uint32_t a_leafSize, std::vector<std::uint32_t>& a_order,
-		std::uint32_t (*a_encodeLeaf)(std::uint32_t, std::uint32_t))
+	std::vector<BvhNode> BuildInstanceBvh(std::span<const Bounds> a_bounds, std::vector<std::uint32_t>& a_order)
 	{
-		a_order.resize(a_bounds.size());
-		std::iota(a_order.begin(), a_order.end(), 0u);
-		Builder builder{ a_bounds, a_leafSize, a_order, a_encodeLeaf, {} };
-		builder.Build();
-		return std::move(builder.nodes);
+		Builder builder{ a_order, {} };
+		if (a_bounds.empty()) {
+			builder.nodes.emplace_back();
+			return builder.Widen();
+		}
+		tinybvh::BVH tree;
+		tree.c_int = 1000.0f;  // For it never to gather them in leaves, which would have to be split without regard to cost
+		tree.customUserdata = const_cast<Bounds*>(a_bounds.data());
+		tree.Build([](const std::uint32_t a_index, tinybvh::bvhvec3& a_min, tinybvh::bvhvec3& a_max, void* a_data) {
+			const auto& b = static_cast<const Bounds*>(a_data)[a_index];
+			a_min = { b.min.x, b.min.y, b.min.z };
+			a_max = { b.max.x, b.max.y, b.max.z };
+		},
+			static_cast<std::uint32_t>(a_bounds.size()));
+		tree.SplitLeafs(1);
+		builder.Take({ tree.bvhNode, tree.usedNodes }, { tree.primIdx, tree.idxCount });
+		return builder.Widen();
+	}
+
+	std::vector<BvhNode> BuildTriangleBvh(std::span<const float4> a_corners, std::vector<std::uint32_t>& a_order)
+	{
+		static_assert(sizeof(float4) == sizeof(tinybvh::bvhvec4));
+		constexpr std::uint32_t kOptimizations = 6;  // More find little
+		static const bool avx2 = IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE);
+		const auto count = static_cast<std::uint32_t>(a_corners.size() / 3);
+		Builder builder{ a_order, {} };
+		if (avx2) {
+			BuildTriangleTreeAvx2(&a_corners.data()->x, count, kOptimizations, BvhNode::kLeafSize, &builder, [](void* a_builder, const void* a_nodes, std::uint32_t a_nodeCount, const std::uint32_t* a_order, std::uint32_t a_orderCount) {
+				static_cast<Builder*>(a_builder)->Take({ static_cast<const tinybvh::BVH::BVHNode*>(a_nodes), a_nodeCount }, { a_order, a_orderCount });
+			});
+		} else {
+			tinybvh::BVH tree;
+			tree.BuildHQ(reinterpret_cast<const tinybvh::bvhvec4*>(a_corners.data()), count);
+			tree.Optimize(kOptimizations);
+			tree.SplitLeafs(BvhNode::kLeafSize);
+			builder.Take({ tree.bvhNode, tree.usedNodes }, { tree.primIdx, tree.idxCount });
+		}
+		return builder.Widen();
+	}
+
+	std::vector<BvhNode> JoinBvhs(std::span<const BvhNode> a_first, std::uint32_t a_firstCount, std::span<const BvhNode> a_second)
+	{
+		std::array<Builder::Child, 2> roots{};
+		std::array trees{ a_first, a_second };
+		for (std::size_t tree = 0; tree < trees.size(); ++tree) {
+			const auto& root = trees[tree].front();
+			if (!(root.scale >> BvhNode::kInnerShift) && std::ranges::none_of(root.leaves, [](std::uint8_t a_leaf) { return a_leaf != 0; }))
+				continue;  // Nothing in it
+			auto& bounds = roots[tree].bounds;
+			for (int axis = 0; axis < 3; ++axis) {
+				const float step = std::bit_cast<float>((root.scale >> (8 * axis) & 0xFFu) << 23);
+				std::uint8_t most = 0;
+				for (const auto& four : root.high)
+					most = std::max(most, *std::ranges::max_element(four[axis]));
+				(&bounds.min.x)[axis] = (&root.origin.x)[axis];
+				(&bounds.max.x)[axis] = (&root.origin.x)[axis] + step * most;
+			}
+		}
+		std::vector<BvhNode> joined;
+		joined.reserve(1 + a_first.size() + a_second.size());
+		joined.push_back(Builder::Pack(roots));
+		joined[0].firstNode = 1;
+		joined[0].scale |= 3u << BvhNode::kInnerShift;
+		// The roots lie together, and then what is below each
+		joined.push_back(a_first.front());
+		joined.push_back(a_second.front());
+		joined.insert(joined.end(), a_first.begin() + 1, a_first.end());
+		joined.insert(joined.end(), a_second.begin() + 1, a_second.end());
+		const auto move = [](BvhNode& a_node, std::size_t a_nodes, std::uint32_t a_leaves) {
+			a_node.firstNode += static_cast<std::uint32_t>(a_nodes);
+			a_node.firstLeaf += a_leaves;
+		};
+		move(joined[1], 2, 0);
+		move(joined[2], 1 + a_first.size(), a_firstCount);
+		for (std::size_t i = 3; i < joined.size(); ++i) {
+			const bool first = i < 2 + a_first.size();
+			move(joined[i], first ? 2 : 1 + a_first.size(), first ? 0 : a_firstCount);
+		}
+		return joined;
 	}
 
 	std::uint64_t MeshSource::ContentHash() const
@@ -238,9 +356,9 @@ namespace RTGIScene
 			std::array<std::uint32_t, 3> v;
 		};
 		std::vector<Face> faces;
-		std::vector<Bounds> faceBounds;
+		std::vector<float4> corners;
 		faces.reserve(a_source.triangleCount);
-		faceBounds.reserve(a_source.triangleCount);
+		corners.reserve(static_cast<std::size_t>(a_source.triangleCount) * 3);
 		float facing = 0.0f;
 		double uvLength = 0.0;
 		for (std::uint32_t t = 0; t < a_source.triangleCount; ++t) {
@@ -258,23 +376,18 @@ namespace RTGIScene
 			const float uvArea = std::abs(du.x * dv.y - du.y * dv.x);
 			if (std::isfinite(uvArea))
 				uvLength += std::sqrt(uvArea);
-			Bounds box;
-			box.Add(a);
-			box.Add(b);
-			box.Add(c);
 			faces.push_back(face);
-			faceBounds.push_back(box);
-			mesh->bounds.Add(box);
+			for (const auto& corner : { a, b, c }) {
+				corners.push_back({ corner.x, corner.y, corner.z, 0.0f });
+				mesh->bounds.Add(corner);
+			}
 		}
 		if (faces.empty())
 			return nullptr;
 		mesh->uvDensity = static_cast<float>(uvLength / static_cast<double>(faces.size()));
 
 		std::vector<std::uint32_t> order;
-		constexpr std::uint32_t kLeafTriangles = 4;
-		mesh->nodes = BuildBvh(faceBounds, kLeafTriangles, order, [](std::uint32_t a_first, std::uint32_t a_count) {
-			return BvhNode::kLeaf | (a_count - 1) << BvhNode::kCountShift | a_first;
-		});
+		mesh->nodes = BuildTriangleBvh(corners, order);
 		mesh->triangles.reserve(order.size());
 		for (const auto index : order) {
 			auto v = faces[index].v;
