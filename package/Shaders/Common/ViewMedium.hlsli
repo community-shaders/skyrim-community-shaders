@@ -17,14 +17,14 @@ namespace ViewMedium
 {
 	ViewAtmosphere::Medium SampleHeightMedium(float3 position, float2 screenUV, SamplerState samplerState)
 	{
+		ViewAtmosphere::Medium result = ViewAtmosphere::Identity();
 		if (ViewAtmosphere::Enabled()) {
 			const float4 clip = mul(FrameBuffer::CameraViewProjUnjittered, float4(position, 1));
 			const float2 volumeUv = clip.xy / max(clip.w, 1e-6) * float2(0.5, -0.5) + 0.5;
-			return ViewAtmosphere::Sample(volumeUv, length(position), samplerState);
+			result = ViewAtmosphere::Sample(volumeUv, length(position), samplerState);
 		}
-		ViewAtmosphere::Medium result = ViewAtmosphere::Identity();
 #ifdef EXP_HEIGHT_FOG
-		if (SharedData::exponentialHeightFogSettings.enabled && dot(position, position) > 1e-8) {
+		else if (SharedData::exponentialHeightFogSettings.enabled && dot(position, position) > 1e-8) {
 			const float4 fog = ExponentialHeightFog::GetExponentialHeightFog(position, FrameBuffer::CameraPosAdjust.xyz, 0.0.xxx);
 			result.luminance = ColorManagement::SceneToLinear(fog.rgb) * fog.a;
 			result.transmittance = 1.0 - fog.a;
