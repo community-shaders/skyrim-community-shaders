@@ -76,6 +76,12 @@ namespace RenderGraph::Engine::Scaleform
 	bool BookPagesDrawn();
 
 	/**
+	 * @brief A menu asks for its 3D scene (UI3DSceneManager::Render). False when it must not be drawn: this DrawInterface records the
+	 * interface alone, off the render owner. The next update draws the interface inline, with the scene. The thread DrawInterface runs on.
+	 */
+	bool BeginMenuScene();
+
+	/**
 	 * @brief Engine render work other than GFx inside DrawInterface (a menu scene, an ImageSpace effect, the local map). In a
 	 * record-only DrawInterface it would draw out of order with the displays: counted and logged once. Any thread.
 	 */

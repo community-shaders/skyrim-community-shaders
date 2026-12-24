@@ -1,0 +1,92 @@
+# Inventory Reforged with SkyUI starts a second 3D scene inside an item menu, and the engine then keeps the menu's own scene listed
+# after the menu closes. The render thread must take the frames over again all the same (MenuSceneUse in Scaleform/Renderer.cpp).
+# Compose it with a native mode: native-vulkan+compat-item-menus.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[game]
+mods_on = ["Compat - SkyUI", "Compat - Inventory Reforged"]
+
+[expect]
+reach = "world-ready"
+shots = ["magic", "inventory", "magic-again", "closed"]
+log = ["but no menu draws it: the interface is recorded alone again"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.additem 000F8318 1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "menu"
+arg = "MagicMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "magic"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "MagicMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 700
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "inventory"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 700
+do = "menu"
+arg = "MagicMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "magic-again"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "MagicMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1300
+do = "shot"
+arg = "closed"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"

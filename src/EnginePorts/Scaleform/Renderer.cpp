@@ -1183,6 +1183,26 @@ namespace RenderGraph::Engine::Scaleform
 		 */
 		bool RecordOnlyFrame(const Snapshot::FrameSnapshot& a_snapshot);
 
+		/**
+		 * @brief The menus' 3D scenes the engine lists (UI3DSceneManager's light schemes, the last one current) and the menus on the stack,
+		 * as one number. 0 without a current scheme, and for a loading screen's, which MenuSceneUp answers for itself.
+		 */
+		std::uint64_t MenuScenesKey();
+
+		/**
+		 * @brief Which listed menu scenes are really drawn. A plugin that starts a second scene inside a menu makes the engine forget the
+		 * menu's own when both end, and that scheme stays current with nothing left to draw it. Every menu with a scene calls
+		 * UI3DSceneManager::Render from each DrawInterface, so an inline DrawInterface without a call says the list is a leftover, until the
+		 * list or the menus change. Game updates only, on the game thread.
+		 */
+		struct MenuSceneUse
+		{
+			std::uint64_t leftover = 0;  // MenuScenesKey's value that drew no scene. 0: none
+			std::uint64_t drawn = 0;     // the last value that drew one. It is never a leftover, so a scene drawn now and then keeps its frames
+			bool asked = false;          // a scene was asked for in the DrawInterface that runs
+		};
+		MenuSceneUse g_menuSceneUse;
+
 		struct DrawInterface
 		{
 			/**
@@ -1265,7 +1285,13 @@ namespace RenderGraph::Engine::Scaleform
 						g_offscreenDraw(MapPreDisplay::due || (a_snapshot && a_snapshot->menus.map));
 					BookPreDisplay::RunDue(repeat != nullptr);
 					MapPreDisplay::RunDue(repeat != nullptr);
+					const bool update = Snapshot::InGameUpdate();
+					const std::uint64_t scenes = update ? MenuScenesKey() : 0;
+					if (update)
+						g_menuSceneUse.asked = false;
 					func(a_manager);
+					if (scenes && !g_menuSceneUse.asked && scenes != g_menuSceneUse.drawn && std::exchange(g_menuSceneUse.leftover, scenes) != scenes)
+						logger::info("[ORG] Scaleform: a menu's 3D scene is still listed, but no menu draws it: the interface is recorded alone again");
 				}
 				if (repeat) {
 					RunReplay(repeat);
@@ -1284,12 +1310,32 @@ namespace RenderGraph::Engine::Scaleform
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		std::uint64_t MenuScenesKey()
+		{
+			const auto* manager = CS_ENGINE_READ(UI, CapturePoint, RE::UI3DSceneManager::GetSingleton());
+			const auto* ui = CS_ENGINE_READ(UI, CapturePoint, RE::UI::GetSingleton());
+			if (!manager || !ui)
+				return 0;
+			const auto& schemes = manager->GetSchemeData();
+			if (schemes.currentlightScheme == RE::INTERFACE_LIGHT_SCHEME::kJournal || schemes.currentlightScheme == RE::INTERFACE_LIGHT_SCHEME::kLoading)
+				return 0;
+			std::uint64_t key = 0xcbf29ce484222325ull;
+			const auto add = [&key](std::uint64_t a_value) { key = (key ^ a_value) * 0x100000001b3ull; };
+			add(static_cast<std::uint64_t>(schemes.currentlightScheme));
+			add(schemes.lightSchemes.size());
+			for (const auto scheme : schemes.lightSchemes)
+				add(static_cast<std::uint64_t>(scheme));
+			for (const auto& menu : ui->menuStack)
+				add(reinterpret_cast<std::uintptr_t>(menu.get()));
+			return key ? key : 1;
+		}
+
 		/**
 		 * @brief Whether a menu's 3D scene can draw in this DrawInterface: UI3DSceneManager::Render draws only the current light scheme's
 		 * scene, and a menu makes its scheme current when it is made and takes it back when it is destroyed (0 is none). The loading
 		 * menu also pushes the Mist Menu's scheme and never takes it back, so after a load that scheme stays current without a scene, and
 		 * the Mist Menu itself answers for it. The pause count is no answer: a load door opens the Mist Menu, which doesn't pause, some
-		 * updates before its load starts.
+		 * updates before its load starts. A scheme that a plugin left behind is told by what the menus draw (MenuSceneUse).
 		 */
 		bool MenuSceneUp()
 		{
@@ -1299,7 +1345,7 @@ namespace RenderGraph::Engine::Scaleform
 			const auto scheme = manager->GetSchemeData().currentlightScheme;
 			if (scheme == RE::INTERFACE_LIGHT_SCHEME::kLoading)
 				return RE::MistMenu::GetSingleton() != nullptr;
-			return scheme != RE::INTERFACE_LIGHT_SCHEME::kJournal;
+			return scheme != RE::INTERFACE_LIGHT_SCHEME::kJournal && MenuScenesKey() != g_menuSceneUse.leftover;
 		}
 
 		bool RecordOnlyFrame(const Snapshot::FrameSnapshot& a_snapshot)
@@ -1598,6 +1644,17 @@ namespace RenderGraph::Engine::Scaleform
 	bool OwnsUiPoint()
 	{
 		return Native::Active() && DrawInterface::func.address() != 0;
+	}
+
+	bool BeginMenuScene()
+	{
+		if (t_uiMode != UiMode::None && Snapshot::InGameUpdate()) {
+			g_menuSceneUse.asked = true;
+			g_menuSceneUse.drawn = MenuScenesKey();
+			g_menuSceneUse.leftover = 0;
+		}
+		NoteOtherUiWork("a menu scene");
+		return t_uiMode != UiMode::RecordOnly;
 	}
 
 	void NoteOtherUiWork(const char* a_what)

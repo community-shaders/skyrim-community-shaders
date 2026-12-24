@@ -89,7 +89,7 @@ renders:
 | Frame | Producer thread | Render thread |
 |---|---|---|
 | Unpaused world update | game thread: CS's game frame; render half on the render thread | renders it, and repeats it |
-| World update under a menu that pauses, the map or a book; a load's last frames under its loading menu | game thread: CS's game frame, then the render half with the interface drawn inline | parked before the render half |
+| World update under a menu that pauses, the map, a book or a menu that draws a 3D scene; a load's last frames under its loading menu | game thread: CS's game frame, then the render half with the interface drawn inline | parked before the render half |
 | A menu that freezes its background | game thread, Main::DrawFrame (CS's native drivers inside it) | parked at DrawFrame's entry |
 | Main menu | game thread, Main::DrawFrame | parked (or not started yet) |
 | Loading screen | serving thread (`RunLoadingScreen`) | parked at the loop's start |

@@ -37,7 +37,8 @@ namespace DCLF::Features::MenuViews
 			static DWORD thunk(RE::UI3DSceneManager* a_manager, int a_scheme, RE::NiCamera* a_camera, bool a_arg4)
 			{
 				NativeHooks::Fired<Menu3DRender>();
-				RenderGraph::Engine::Scaleform::NoteOtherUiWork("a menu scene");
+				if (!RenderGraph::Engine::Scaleform::BeginMenuScene())
+					return 0;
 				return a_manager ? Scenes::Native::Render(a_manager, a_scheme, a_camera, a_arg4) : 0;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

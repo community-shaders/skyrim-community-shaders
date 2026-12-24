@@ -550,7 +550,7 @@ Tested on AE 1.6.1170 with `compat-inventory-reforged` in native Vulkan, native 
 
 | Mod | Result | What it does | How CS follows it |
 |---|---|---|---|
-| Inventory Reforged 1.7.0 (with SkyUI) | works, without its item pictures | puts a copy of the player in the inventory's 3D scene and renders the scene once before the movie and again after it | the UI stage has several places for menu scenes, and menu draws take an actor's character light, face and hair (`docs/development/engine/menus.md`) |
+| Inventory Reforged 1.7.0 (with SkyUI) | works, without its item pictures | puts a copy of the player in the inventory's 3D scene and renders the scene once before the movie and again after it, and leaves the menu's scene listed in the engine when the menu closes | the UI stage has several places for menu scenes, a listed scene that no menu draws does not keep the frames on the game thread, and menu draws take an actor's character light, face and hair (`docs/development/engine/menus.md`) |
 
 Its item pictures fail and its list shows SkyUI's icons instead. It draws an item into the bound target on a loading screen and reads
 the pixels back through D3D11 in the same frame. In graph mode the draw runs later in the frame, so there is nothing to read yet.
