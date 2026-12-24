@@ -719,6 +719,8 @@ void CloudFrameStager::StageAmbientTransport(bool ambient)
 			.iterations = ++f.cloudAmbientIterations[cascade]
 		};
 		Impl::Put(frame, kAmbientOffset, volume);
+		static std::once_flag first;
+		std::call_once(first, [&] { logger::info("[ORG] volumetric clouds: the first ambient transport step (cascade {}, width {})", cascade, width); });
 		state.Open(frame, kAmbientBoundary, 1, 5);
 		const std::uint32_t density = a_frame.voxelActive ? kAmbientDensityVoxel : (volcanic ? kAmbientDensityVolcanic : kAmbientDensity);
 		state.Open(frame, density, width / 4, width / 4, depth / 4);
