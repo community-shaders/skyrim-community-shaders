@@ -2733,8 +2733,8 @@ Advanced Skin's `SkinPerGeometry` (b7) is the owning actor's wetness, captured o
 Dynamic shapes are DCLF's in every view under any node: NPC face shapes (a `BSDynamicTriShape` under a `BSFaceGenNiNode`: head,
 mouth, hair, brows) and others, such as RaceMenu's face overlays, which hang on the skeleton's root. No draw reads their positions
 from the shape (Features/Faces).
--   **Snapshots.** A thunk on each head's morph call (`0x1404334f3`) copies the head's face shapes on the job's thread; each
-    head has a lock-free triple buffer, so every shape of a head is read from one job run. The first snapshot is the walk's, when it
+-   **Snapshots.** A detour around each head's morph job (`0x1404334e0`) copies the head's face shapes on the job's thread, after any
+    other plugin's hook in it; each head has a lock-free triple buffer, so every shape of a head is read from one job run. The first snapshot is the walk's, when it
     adds the head: it reads each shape's `dynamicData` under the shape's own lock as the engine's renderer does, since the morph stage
     does not run while a load's hold pauses the game, and afterwards only for some heads a frame. One writer fills a head's buffer at
     a time, and takes the snapshots another writer asks for meanwhile.

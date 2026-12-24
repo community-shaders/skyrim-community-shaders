@@ -1,0 +1,100 @@
+# A plugin that writes the positions of a talking head after the engine's own morph, as Better Facial Animations does (Nexus 193598):
+# a merchant is spoken to, and the burst holds the greeting. The mouth must move. Put the mod's folder on with game.mods_on, and
+# compare with a run without it. Compose it with a mode: d3d11, native-vulkan or native-d3d12 +compat-facial-animations.
+extends = ["base"]
+
+[run]
+timeout_s = 360
+
+[game]
+mods_off = ["ImprovedCameraSE", "SmoothCam"]
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# Nobody nearby to follow through the coc: nobody talks to a player in combat.
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "killall"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.paycrimegold 0 0 267ea"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "console"
+arg = "coc WhiterunBelethorsGeneralGoods"
+
+# The plugin loads its models after the save's load.
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 12
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "fov 35"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "talk"
+arg = "0"
+
+# The talk step moves the player beside the merchant, who then turns to the player. Once turned, put the player in front of the face.
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "face-npc"
+arg = "0,75"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "talking"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "greeting:240"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["talking"]
+
+# Every frame's picture, to follow the mouth. The limits are off: the face is meant to move.
+[expect.flicker]
+max_spike = 255
+max_tiles = 1296
+keep_pngs = true
