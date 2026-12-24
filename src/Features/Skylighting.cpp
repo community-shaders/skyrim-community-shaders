@@ -258,6 +258,44 @@ void Skylighting::CompileComputeShaders()
 	}
 }
 
+float3 Skylighting::GetProbeCellSize() const
+{
+	return {
+		occlusionDistance / probeArrayDims[0],
+		occlusionDistance / probeArrayDims[1],
+		occlusionDistance * .5f / probeArrayDims[2]
+	};
+}
+
+float3 Skylighting::GetProbeCellID(const float3& a_eyePos) const
+{
+	const auto cellID = a_eyePos / GetProbeCellSize();
+	return { round(cellID.x), round(cellID.y), round(cellID.z) };
+}
+
+Skylighting::SkylightingCB Skylighting::BuildBufferData(const float3& a_eyePos) const
+{
+	const auto cellID = GetProbeCellID(a_eyePos);
+
+	return {
+		.OcclusionViewProj = OcclusionTransform,
+		.ZenithViewProj = ZenithTransform,
+		.OcclusionSHBasis4Pi = OcclusionSHBasis4Pi,
+		.PosOffset = cellID * GetProbeCellSize() - a_eyePos,
+		.ArrayOrigin = {
+			((int)cellID.x - probeArrayDims[0] / 2) % probeArrayDims[0],
+			((int)cellID.y - probeArrayDims[1] / 2) % probeArrayDims[1],
+			((int)cellID.z - probeArrayDims[2] / 2) % probeArrayDims[2] },
+		// A pending capture was taken from this frame's eye
+		.ZenithOffset = zenithEyePending ? float3{} : a_eyePos - zenithEyePos,
+		// False once Skylighting is switched off live: its capture is no longer bound for the shaders that read it
+		.ZenithValid = loaded && (zenithValid || zenithEyePending),
+		.MinDiffuseVisibility = settings.MinDiffuseVisibility,
+		.MinSpecularVisibility = settings.MinSpecularVisibility,
+		.AccumulateOcclusion = !zenithFrame
+	};
+}
+
 Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 {
 	if (!a_inWorld)
@@ -277,35 +315,16 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 		zenithEyePending = false;
 	}
 
-	float3 cellSize = {
-		occlusionDistance / probeArrayDims[0],
-		occlusionDistance / probeArrayDims[1],
-		occlusionDistance * .5f / probeArrayDims[2]
-	};
-	auto cellID = eyePos / cellSize;
-	cellID = { round(cellID.x), round(cellID.y), round(cellID.z) };
-	auto cellOrigin = cellID * cellSize;
-	probeGridBottomZ = cellOrigin.z - cellSize.z * probeArrayDims[2] * .5f;
-	float3 cellIDDiff = prevCellID - cellID;
+	const auto cellID = GetProbeCellID(eyePos);
+	probeGridBottomZ = (cellID.z - probeArrayDims[2] * .5f) * GetProbeCellSize().z;
+	const float3 cellIDDiff = prevCellID - cellID;
 	prevCellID = cellID;
 
-	return {
-		.OcclusionViewProj = OcclusionTransform,
-		.ZenithViewProj = ZenithTransform,
-		.OcclusionSHBasis4Pi = OcclusionSHBasis4Pi,
-		.PosOffset = cellOrigin - eyePos,
-		.ArrayOrigin = {
-			((int)cellID.x - probeArrayDims[0] / 2) % probeArrayDims[0],
-			((int)cellID.y - probeArrayDims[1] / 2) % probeArrayDims[1],
-			((int)cellID.z - probeArrayDims[2] / 2) % probeArrayDims[2] },
-		.ValidMargin = { (int)cellIDDiff.x, (int)cellIDDiff.y, (int)cellIDDiff.z },
-		.ZenithOffset = eyePos - zenithEyePos,
-		// False once Skylighting is switched off live: its capture is no longer bound for the shaders that read it
-		.ZenithValid = loaded && zenithValid,
-		.MinDiffuseVisibility = settings.MinDiffuseVisibility,
-		.MinSpecularVisibility = settings.MinSpecularVisibility,
-		.AccumulateOcclusion = !zenithFrame
-	};
+	auto data = BuildBufferData(eyePos);
+	data.ValidMargin[0] = (int)cellIDDiff.x;
+	data.ValidMargin[1] = (int)cellIDDiff.y;
+	data.ValidMargin[2] = (int)cellIDDiff.z;
+	return data;
 }
 
 void Skylighting::Prepass()
