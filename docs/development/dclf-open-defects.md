@@ -142,6 +142,17 @@ Known gaps in the ORG ports of Community Shaders features.
     compiles about 75 ImageSpace programs one by one through `GetNow` at the graph's build ("Setup did not queue it").
     That took 40 s once, and a frame of the loading screen had a kMAIN clear with no place in the schedule. Warm stores do
     not show it. **Next:** queue the programs at Setup and compile them in parallel.
+-   **The first launch compiles for a long time before it can show the loading screen.** With an empty shader store, every
+    program the loading screen needs is compiled on the player's machine: the ImageSpace, interface and post-processing
+    programs, and the features' compute programs. None of these depend on the player's load order, only on the settings.
+    **Next:** compile them when the package is built and ship the compiled SPIR-V and DXIL, so a first launch compiles only
+    the variants that a load order or a changed setting really needs.
+    -   The store finds an artifact by the contents of its source files, not by machine or file time, so artifacts built with
+        the package's own shaders stay valid once installed. `Data/ShaderCacheORG/pack` already ships read-only manifests and
+        the store never writes there: it would need to look a program up in a shipped, read-only pack before it compiles.
+    -   Decide which settings the shipped set covers (the defaults, both backends, HDR on and off), and have the package
+        build fail when a program the loading screen uses is missing from it.
+    -   The driver still builds its own pipelines from the shipped code on a first launch. Measure what that leaves.
 -   **The loading screen's model is darker than in its reference pictures.** `menu-loading` in native Vulkan fails on it
     (mean lightness 79 to 81, reference 103), and guest draws the same darker model, just inside its limit. The references
     are from 2026-12-01 and show a bright, clipped model, so either the picture got darker by mistake or they are out of
