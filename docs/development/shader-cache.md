@@ -22,12 +22,13 @@ the read. A hot reload or a shader clear starts a new generation.
 ## The shipped store
 
 A package can carry shaders compiled when it was made, so a first launch compiles only what the player's load order and settings
-add. They are ordinary stores, one for each backend, in `Data/ShaderCacheORG/pack/shaders-vulkan` and `shaders-d3d12`. Between
-steps 2 and 3 above, a variant the player's store has no valid record of is looked up in the shipped one, by the same key and the
+add. They are ordinary stores, one in each subfolder of `Data/ShaderCacheORG/pack/shaders`, read in name order. Between
+steps 2 and 3 above, a variant the player's store has no valid record of is looked up in the shipped ones, by the same key and the
 same file check. A hit is read from there and not copied. An artifact found there by its text (step 3) is copied, so the player's
 record of it survives the next package. The game never writes to a shipped store.
 
-`tools/make-shipped-shaders.py` makes them from the cache a cold run left. It must be a run of the package's own build, with its own
+`tools/make-shipped-shaders.py` makes each from the cache a cold run left. A run that already reads the earlier ones leaves only
+what they lack: a cold Vulkan run makes `1-vulkan`, then a cold D3D12 run with it installed makes `2-d3d12`. It must be a run of the package's own build, with its own
 shaders and default settings: a store made with other shader files never hits.
 
 ## Reading the log

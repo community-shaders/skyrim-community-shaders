@@ -4,7 +4,6 @@
 
 #include "Globals.h"
 #include "RenderGraph/Async/Lanes.h"
-#include "RenderGraph/Backend.h"
 #include "ShaderCache.h"
 #include "State.h"
 
@@ -56,8 +55,7 @@ namespace Util
 			org::services::ShaderStoreOptions options;
 			options.sourceRoot = L"Data";
 			options.cacheDirectory = ShaderStoreFolder();
-			// One a backend: a store made by one run of each, so each has its own index.
-			options.shippedDirectory = ShippedCacheFolder() / (RenderGraph::Backend::IsD3D12() ? L"shaders-d3d12" : L"shaders-vulkan");
+			options.shippedDirectory = ShippedCacheFolder() / L"shaders";
 			options.persistent = SIE::ShaderCache::Instance().IsDiskCache();
 			options.maxBytes = static_cast<uint64_t>(globals::state->shaderStoreMaxMB.load(std::memory_order_relaxed)) << 20;
 			// The periodic index save writes a file: the blocking lane.
@@ -75,7 +73,7 @@ namespace Util
 					info.variants, info.artifactsAtStart, info.storedBytes >> 20, info.rawBytes >> 20, info.packsAtStart, info.packBytesAtStart >> 20,
 					info.recoveredAtStart, info.droppedAtStart, info.orphanVariantsAtStart, info.artifactsEvicted, info.packsCompacted, info.compactedBytes >> 20, info.reclaimedBytes >> 20,
 					info.indexLoadMicroseconds / 1000.0, info.packScanMicroseconds / 1000.0, info.compactMicroseconds / 1000.0);
-				logger::info("Shipped shader store: {} variants, {} artifacts", info.shippedVariants, info.shippedArtifacts);
+				logger::info("Shipped shader stores: {} variants, {} artifacts", info.shippedVariants, info.shippedArtifacts);
 				if (info.overCapBytes)
 					logger::warn("Shader store is {} MB over its size limit, because recent starts used all of it. Raise the limit in Advanced settings if you switch between builds or feature sets.", info.overCapBytes >> 20);
 				RemoveOldCacheFiles();
