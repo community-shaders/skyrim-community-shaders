@@ -6,11 +6,12 @@
 
 #include "Buffer.h"
 #include "EngineFixes/ShadowCascadeCacheFix.h"
+#include "EnginePorts/Engine.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "Menu/ThemeManager.h"
-#include "EnginePorts/Engine.h"
 #include "Profiler.h"
+#include "RenderGraph/Native/Native.h"
 #include "SceneRenderer/EngineAccess/EngineReleases.h"
 #include "Snapshot/Holders.h"
 #include "State.h"
@@ -21,7 +22,6 @@
 #include "Utils/Format.h"
 #include "Utils/Game.h"
 #include "Utils/NativeHooks.h"
-#include "Utils/Switches.h"
 
 #define I18N_KEY_PREFIX "feature.interior_sun."
 
@@ -851,8 +851,7 @@ namespace InteriorSunWindows
 {
 	bool Wanted()
 	{
-		static const bool wanted = Switches::On("CS_INTERIOR_SUN_WINDOWS");
-		return wanted;
+		return globals::features::interiorSun.loaded;
 	}
 
 	std::uint32_t RuleCode(const RE::BSShaderProperty& a_property)
@@ -941,10 +940,10 @@ void InteriorSun::PreShadowMaps()
 	}
 	// The graph modes' window maps are Drawcall Limit Fix's (DCLF::Integrations::InteriorSun::WindowEntries), so the scan and the
 	// window rasterization here run on D3D11 only, on the game's own thread. The render thread never reads the cell.
-	if (RenderGraph::Engine::GraphMode() || !InteriorSunWindows::Wanted())
+	if (RenderGraph::Engine::GraphMode())
 		return;
 	auto cell = globals::game::tes ? globals::game::tes->interiorCell : nullptr;
-	if ((windows.masks.empty() && !settings.DetectOpenings) || !IsInteriorWithSun(cell) || !globals::shaderCache->IsEnabled() ||
+	if (!settings.WindowShadows || (windows.masks.empty() && !settings.DetectOpenings) || !IsInteriorWithSun(cell) || !globals::shaderCache->IsEnabled() ||
 		!globals::state->ShaderEnabled(RE::BSShader::Type::Utility)) {
 		if (windows.cell)
 			OnSceneTransitionReset(true);
@@ -1134,6 +1133,10 @@ void InteriorSun::DrawDebugSection()
 			unsigned(inexact.size()));
 		for (const auto& rule : inexact)
 			ImGui::BulletText("%s", rule.c_str());
+	}
+	if (RenderGraph::Engine::Native::Requested()) {
+		ImGui::TextDisabled("%s", T(TKEY("shadow_map_d3d11"), "The shadow map preview needs the D3D11 renderer."));
+		return;
 	}
 	section.Hint(T(TKEY("shadow_map_legend"), "Gray shows shadow depth. Orange marks detected openings and open parts of mapped windows."));
 	if (windows.receiverBound) {

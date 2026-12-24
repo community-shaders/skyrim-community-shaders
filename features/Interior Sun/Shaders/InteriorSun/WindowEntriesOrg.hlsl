@@ -2,6 +2,7 @@
 // WindowShadow.hlsl and Utility.hlsl's INTERIOR_WINDOW_PANE. Each cascade's entry map is drawn with that cascade's own shadow
 // view: its VS_PerFrame copy in the view block gives the camera, so an entry lines up with 2x2 texels of the cascade.
 // - PaneVS/PanePS: one pane, its vertices pulled from the geometry's buffers, its transform from the frame's placements.
+//   With WINDOW_ENTRY_ERASE it writes no entry instead, where a pane covers detected openings (OpeningsOrg.hlsl).
 // - InitializeDepthPS: the cascade's depth before its casters, from the finished entry map: the far plane where a window is open,
 //   the near plane elsewhere, so only light through an opening reaches a receiver.
 #include "Common/OrgResources.hlsli"
@@ -107,12 +108,16 @@ PaneVertex PaneVS(uint a_vertexID: SV_VertexID)
 
 float PanePS(PaneVertex a_input) : SV_Target0
 {
+#	if defined(WINDOW_ENTRY_ERASE)
+	return 0;
+#	else
 	Texture2D<float4> mask = ResourceDescriptorHeap[Pane.Mask];
 	SamplerState maskSampler = SamplerDescriptorHeap[Pane.Sampler];
 	const float alpha = mask.Sample(maskSampler, a_input.DepthUV.zw).w;
 	// A slanted pane is deeper at one side of the texel than at its centre, and the casters behind it are cut texel by texel.
 	const float depth = a_input.DepthUV.x / a_input.DepthUV.y;
 	return WindowShadow::EncodePane(depth + 0.5 * fwidth(depth), alpha, Pane.AlphaReference, Pane.TransmitOnly != 0);
+#	endif
 }
 
 #endif

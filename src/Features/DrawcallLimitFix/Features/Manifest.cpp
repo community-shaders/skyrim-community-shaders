@@ -311,6 +311,7 @@ namespace DCLF::Features
 			Integrations::InteriorSun::kFeaturePane,
 			Integrations::InteriorSun::kFeaturePaneCaster,
 			Integrations::InteriorSun::kFeaturePaneGlow,
+			Integrations::InteriorSun::kFeatureShell,
 			RayScene::kFeatureFading,
 			RayScene::kFeatureObjectLod,
 			Integrations::TerrainVariation::kFeatureMeshVariation,

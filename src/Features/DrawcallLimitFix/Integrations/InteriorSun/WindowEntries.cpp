@@ -3,8 +3,9 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "Features/DrawcallLimitFix/Integrations/InteriorSun/WindowEntries.h"
 #include "Features/DrawcallLimitFix/Integrations/InteriorSun/InteriorSun.h"
+#include "Features/DrawcallLimitFix/Integrations/InteriorSun/Openings.h"
+#include "Features/DrawcallLimitFix/Integrations/InteriorSun/WindowEntries.h"
 
 #include "SceneRenderer/Extensions/Commits.h"
 #include "SceneRenderer/Extensions/FrameBindings.h"
@@ -36,6 +37,7 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/Testing/GraphFrames.h"
 #include "Snapshot/Holders.h"
+#include "Snapshot/Publication.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/PassBuilders.h>
@@ -108,6 +110,8 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 		struct RunData
 		{
 			std::vector<Pane> panes;
+			std::vector<Openings::Draw> openings;
+			bool detected = false;  // the cell detects openings, whether it has any
 			std::array<Cascade, kCascades> cascades{};
 			// The maps' size.
 			std::uint32_t width = 0;
@@ -121,6 +125,8 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 		{
 			std::array<RenderGraph::Frame::DeclaredTexture2D, kCascades> entries;
 			RenderGraph::Programs::Fixed<RasterProgram> pane;
+			RenderGraph::Programs::Fixed<RasterProgram> paneErase;
+			RenderGraph::Programs::Fixed<RasterProgram> opening;
 			RenderGraph::Programs::Fixed<RasterProgram> initD24;
 			RenderGraph::Programs::Fixed<RasterProgram> initD32;
 			org::RunSlots<RunData> runs;
@@ -142,7 +148,8 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 		bool Active()
 		{
 			const auto& sun = globals::features::interiorSun;
-			return sun.loaded && sun.IsActiveInteriorSun() && InteriorSunWindows::HasRules();
+			const auto* block = Snapshot::CurrentBlock<::InteriorSun::Block>();
+			return sun.loaded && sun.IsActiveInteriorSun() && block && block->windows;
 		}
 
 		/** @brief Render thread. The window variable, which makes the maps and passes exist; a change is a frame revision. */
@@ -152,8 +159,6 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 				return;
 			windowsSet = a_on;
 			Vars::Set(Vars::InteriorSunWindows(), a_on, kVarWriter);
-			// The sun cascades draw with window-clip pipelines while the cell has windows, from the next frame's views.
-			Extensions::SetSunWindowClip(a_on);
 			if (a_on) {
 				const auto shape = Vars::Adopted(Vars::ShadowCascades());
 				const auto size = shape.size;
@@ -255,20 +260,54 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 				a_skipped ? "; not all of it: " : "", a_skipped ? a_skipped : "");
 		}
 
+		/** @brief The way the sun's light goes, from its first cascade's view. False on a frame without one. */
+		bool SunDirection(const Api::CommitContext& a_commit, std::array<float, 3>& a_out)
+		{
+			if (!a_commit.shadowViews)
+				return false;
+			for (const auto& view : *a_commit.shadowViews) {
+				if (!view.sunView || view.casterClass || view.focus || !view.hasViewProj || view.targetIndex != 0)
+					continue;
+				// An orthographic view's depth grows along its light.
+				a_out = { view.viewProj[2], view.viewProj[6], view.viewProj[10] };
+				const float length = std::sqrt(a_out[0] * a_out[0] + a_out[1] * a_out[1] + a_out[2] * a_out[2]);
+				return length > 0.0f && std::isfinite(length);
+			}
+			return false;
+		}
+
 		void Commit(const Api::CommitContext& a_commit)
 		{
 			if (a_commit.kind != Api::CommitKind::Shadow || !resources)
 				return;
 			entriesThisFrame = false;
+			// The run may be a kept copy's, which finds what an earlier frame stored for it.
+			if (auto* host = RenderGraphRuntime::Get().Host()) {
+				const auto run = org::host::CurrentRun(*host);
+				resources->runs.DropRun(run);
+				Openings::DropRun(run);
+			}
 			const auto& tables = a_commit.tables;
 			std::uint32_t panes = 0;
-			if (Active())
+			const bool active = Active();
+			if (active && InteriorSunWindows::HasRules())
 				for (std::size_t o = 0; o < tables.featureBits.size(); ++o)
 					panes += (tables.featureBits[o] & kFeaturePane) ? 1u : 0u;
-			SetWindows(panes != 0);
+			std::array<float, 3> sunDirection{};
+			const bool hasSun = active && SunDirection(a_commit, sunDirection);
+			Openings::Frame openings;
+			if (active)
+				openings = Openings::Commit(a_commit, hasSun ? &sunDirection : nullptr);
+			else
+				Openings::Release();
+			SetWindows(panes != 0 || openings.wanted);
+			// The sun cascades draw with window-clip pipelines while the cell has panes, from the next frame's views. An opening has no
+			// glass to cut its casters at.
+			if (Extensions::SunWindowClip() != (panes != 0))
+				Extensions::SetSunWindowClip(panes != 0);
 			// Until the revision that makes the maps is adopted they are one texel, so nothing can draw and the sun is not shut in.
 			const bool made = Vars::Adopted(Vars::InteriorSunWindows());
-			Extensions::SetSunWindowMapsPending(panes != 0 && !made);
+			Extensions::SetSunWindowMapsPending((panes != 0 && !made) || (openings.wanted && !openings.ready));
 			// A test run's evidence that the window maps drew (expect.graph_frames).
 			static auto* const counts = RenderGraph::TestSupport::GraphFrames::CountsOf("cs.interior-sun.window-entries");
 			if (const auto drawn = resources->drawnFrame.load(std::memory_order_relaxed))
@@ -277,7 +316,7 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 				panesSeen = panes;
 				logger::info("[DCLF] interior sun: {} window panes in the scene", panes);
 			}
-			if (!panes || !made || !a_commit.shadowViews)
+			if ((!panes && !openings.ready) || !made || !a_commit.shadowViews)
 				return;
 			auto data = std::make_shared<RunData>();
 			const auto shape = Vars::Adopted(Vars::ShadowCascades());
@@ -297,6 +336,8 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 				NoteDrawn(0, panes, 0, "the frame has no sun cascade view");
 				return;
 			}
+			data->detected = openings.ready;
+			data->openings = std::move(openings.draws);
 			data->width = EntrySize(shape.size.width);
 			data->height = EntrySize(shape.size.height);
 			data->frame = a_commit.frame;
@@ -328,16 +369,17 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 					if (!skipped && IsCopyOf(view, c) && !SameFrame(view, c))
 						skipped = "a cascade's volumetric copy has another camera or shape, so its casters are not clipped";
 			NoteDrawn(static_cast<std::uint32_t>(data->panes.size()), panes, cascade, skipped);
-			if (data->panes.empty())
+			if (data->panes.empty() && !data->detected)
 				return;
 			// The panes' own casters would cover the openings they let the sun through.
-			Extensions::ExcludeSunCasters(kFeaturePaneCaster);
+			if (!data->panes.empty())
+				Extensions::ExcludeSunCasters(kFeaturePaneCaster);
 			auto* host = RenderGraphRuntime::Get().Host();
 			if (!host)
 				return;
 			// Each sun cascade's window-clip casters discard where they lie sunward of a pane in the cascade's own map.
 			for (std::uint32_t c = 0; c < kCascades; ++c)
-				if (std::uint32_t index = 0; data->cascades[c].valid && Extensions::PublishedIndex(kEntryIds[c], index)) {
+				if (std::uint32_t index = 0; !data->panes.empty() && data->cascades[c].valid && Extensions::PublishedIndex(kEntryIds[c], index)) {
 					constexpr float kEntriesPerTexel = 1.0f / static_cast<float>(kEntryStep);
 					Extensions::SetSunCasterClipTexture(data->cascades[c].slot, { index, kEntriesPerTexel });
 					for (const auto& view : *a_commit.shadowViews)
@@ -352,6 +394,8 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 		{
 			std::array<org::DeclaredViewToken, kCascades> targets{};
 			org::ResourceBindingToken viewBlocks;
+			org::DeclaredViewToken openings;
+			org::ResourceBindingToken openingArguments;
 		};
 
 		struct Frame
@@ -360,7 +404,11 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			std::array<FrameAnchors::Texture::Size, kCascades> maps{};  // EntriesPass: the size of each map the preparation binds
 		};
 
-		/** @brief Draws the panes into each sun cascade's entry map with that cascade's view block, MAX-blended. */
+		/**
+		 * @brief Draws the openings, then the panes, into each sun cascade's entry map with that cascade's view block. A texel keeps the
+		 * nearest opening, since the casters behind it still draw, and the furthest pane, whose casters are cut. A pane replaces the
+		 * openings it covers.
+		 */
 		class EntriesPass final : public org::TypedRenderGraphPass<EntriesPass, Frame, EntriesBindings>
 		{
 		public:
@@ -377,6 +425,9 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 					bindings.targets[c] = a_builder.RenderTarget(org::ResourceResolverAndRange(*resources->entries[c]->Versioned())).View();
 				const std::span<const org::SrvView> noViews{};
 				bindings.viewBlocks = a_builder.ShaderResource(*shadow->viewBlocks.buffer, noViews).Resource();
+				const auto& kept = Openings::Buffers();
+				bindings.openings = a_builder.ShaderResource(org::ResourceResolverAndRange(*kept.openings->BufferVersions())).View();
+				bindings.openingArguments = a_builder.IndirectArguments(org::ResourceResolverAndRange(*kept.arguments->BufferVersions()));
 				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements);
 				return bindings;
 			}
@@ -402,7 +453,8 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 				if (!run)
 					return;
 				const auto program = a_frame.resources->pane.Get();
-				if (!program)
+				const auto erase = a_frame.resources->paneErase.Get(), opening = a_frame.resources->opening.Get();
+				if (!program || !erase || !opening)
 					return;
 				const RenderGraph::BufferRef viewBlocks = SceneRenderer::Draws::RecordingBufferRef(a_recording, a_bindings.viewBlocks);
 				if (viewBlocks)
@@ -415,8 +467,11 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 					if (a_frame.maps[c].width != run->width || a_frame.maps[c].height != run->height)
 						continue;
 					// The whole map starts cleared: no pane anywhere, so every receiver of the cascade is shut in. The clear's render area is
-					// the map, since a cascade's viewport can be a part of its slice.
-					const RasterProgram::Colour clear{ .view = &a_bindings.targets[c], .load = rhi::LoadOp::Clear };
+					// the map, since a cascade's viewport can be a part of its slice. The openings are MIN-blended, so they start from the
+					// deepest entry, a closed one.
+					constexpr float kDeepestClosed = 65520.0f / 65535.0f;
+					const float start = run->openings.empty() ? 0.0f : kDeepestClosed;
+					const RasterProgram::Colour clear{ .view = &a_bindings.targets[c], .load = rhi::LoadOp::Clear, .clear = { start, start, start, start } };
 					program->Draw(passes, { .colours = std::span(&clear, 1),
 											 .viewport = { .width = run->width, .height = run->height },
 											 .vertexCount = 0,
@@ -427,16 +482,33 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 					const RenderGraph::BufferRef frame = viewBlocks + std::uint64_t(cascade.slot) * SceneRenderer::Draws::kShadowViewSlotBytes +
 					                                     SceneRenderer::Draws::kShadowPerFrameOffset;
 					const RasterProgram::Colour target{ .view = &a_bindings.targets[c], .load = rhi::LoadOp::Load };
-					for (const auto& pane : run->panes) {
-						PaneBlock block = pane.block;
+					for (const auto& draw : run->openings) {
+						Openings::DrawBlock block = draw.block;
 						block.viewFrame[0] = frame.viewSlot;
 						block.viewFrame[1] = frame.byteOffset;
-						program->Draw(passes, { .colours = std::span(&target, 1),
-												 .viewport = viewport,
-												 .constants = ShaderBindings::Data(block),
-												 .vertexCount = pane.indexCount,
-												 .debugName = "WindowEntries pane" });
+						block.openings = a_recording.Index(a_bindings.openings);
+						opening->Draw(passes, { .colours = std::span(&target, 1),
+												  .viewport = viewport,
+												  .constants = ShaderBindings::Data(block),
+												  .debugName = "WindowEntries openings",
+												  .indirectBuffer = a_recording.Resolve(a_bindings.openingArguments).GetHandle(),
+												  .indirectBufferOffset = draw.argumentsOffset });
 					}
+					const auto drawPanes = [&](const RasterProgram& a_program, const char* a_name) {
+						for (const auto& pane : run->panes) {
+							PaneBlock block = pane.block;
+							block.viewFrame[0] = frame.viewSlot;
+							block.viewFrame[1] = frame.byteOffset;
+							a_program.Draw(passes, { .colours = std::span(&target, 1),
+													   .viewport = viewport,
+													   .constants = ShaderBindings::Data(block),
+													   .vertexCount = pane.indexCount,
+													   .debugName = a_name });
+						}
+					};
+					if (!run->openings.empty())
+						drawPanes(*erase, "WindowEntries pane footprint");
+					drawPanes(*program, "WindowEntries pane");
 				}
 			}
 
@@ -553,7 +625,7 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 		namespace H = ::Snapshot::Holders;
 		// The entry maps exist while the cell is a windowed interior: leaving the world sets the variable off, and the next
 		// revision makes them one texel again.
-		[[maybe_unused]] const bool g_entryHolders = H::Register({ .name = "InteriorSun.WindowEntries", .bound = H::Bound::World, .side = H::Side::Render, .count = [] { return H::Count{ .items = windowsSet ? kCascades : 0u }; }, .holds = "the sun cascades' window entry maps (R16_UNORM, half the cascade's size each)", .end = [] { SetWindows(false); Extensions::SetSunWindowMapsPending(false); }, .endSide = H::Side::Render });
+		[[maybe_unused]] const bool g_entryHolders = H::Register({ .name = "InteriorSun.WindowEntries", .bound = H::Bound::World, .side = H::Side::Render, .count = [] { return H::Count{ .items = windowsSet ? kCascades : 0u }; }, .holds = "the sun cascades' window entry maps (R16_UNORM, half the cascade's size each)", .end = [] { SetWindows(false); Extensions::SetSunWindowClip(false); Extensions::SetSunWindowMapsPending(false); }, .endSide = H::Side::Render });
 	}
 
 	void Setup()
@@ -561,6 +633,7 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 		resources.reset();
 		if (!RenderGraph::Engine::GraphMode())
 			return;
+		Openings::Setup();
 		auto made = std::make_shared<Resources>();
 		using namespace RenderGraph::Frame;
 		const auto descOf = [](const Inputs& a_in, std::uint32_t a_map) {
@@ -585,14 +658,32 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			made->entries[c] = DeclareTexture2D(std::string(kEntryIds[c]), DependsOn(Vars::ShadowCascades()), [descOf, c](const Inputs& a_in) { return descOf(a_in, c); }, options, ExistsWhen(Vars::InteriorSunWindows()));
 			PublishedResources::Publish(*made->entries[c]);
 		}
-		made->pane = RenderGraph::Programs::Queue(kOwner, { .pixelSource = kShader,
-															  .pixelEntry = L"PanePS",
-															  .vertexSource = kShader,
-															  .vertexEntry = L"PaneVS",
-															  .constantWords = ShaderBindings::Words<PaneBlock>(),
-															  .targets = { { .format = rhi::Format::R16_UNorm,
-																  .blend = { .enable = true, .srcColor = rhi::BlendFactor::One, .dstColor = rhi::BlendFactor::One, .colorOp = rhi::BlendOp::Max, .srcAlpha = rhi::BlendFactor::One, .dstAlpha = rhi::BlendFactor::One, .alphaOp = rhi::BlendOp::Max } } },
-															  .raster = { .cull = rhi::CullMode::Back } });
+		const auto entryTarget = [](std::optional<rhi::BlendOp> a_blend) {
+			RasterProgram::Target target{ .format = rhi::Format::R16_UNorm };
+			if (a_blend)
+				target.blend = { .enable = true, .srcColor = rhi::BlendFactor::One, .dstColor = rhi::BlendFactor::One, .colorOp = *a_blend, .srcAlpha = rhi::BlendFactor::One, .dstAlpha = rhi::BlendFactor::One, .alphaOp = *a_blend };
+			return target;
+		};
+		const auto paneDesc = [&](std::optional<rhi::BlendOp> a_blend, std::vector<std::pair<std::wstring, std::wstring>> a_defines) {
+			return RasterProgram::Desc{ .pixelSource = kShader,
+				.pixelEntry = L"PanePS",
+				.vertexSource = kShader,
+				.vertexEntry = L"PaneVS",
+				.constantWords = ShaderBindings::Words<PaneBlock>(),
+				.defines = std::move(a_defines),
+				.targets = { entryTarget(a_blend) },
+				.raster = { .cull = rhi::CullMode::Back } };
+		};
+		made->pane = RenderGraph::Programs::Queue(kOwner, paneDesc(rhi::BlendOp::Max, {}));
+		made->paneErase = RenderGraph::Programs::Queue(kOwner, paneDesc({}, { { L"WINDOW_ENTRY_ERASE", L"1" } }));
+		constexpr const char* kOpeningShader = "InteriorSun/OpeningsOrg.hlsl";
+		made->opening = RenderGraph::Programs::Queue(kOwner, RasterProgram::Desc{ .pixelSource = kOpeningShader,
+																 .pixelEntry = L"OpeningPS",
+																 .vertexSource = kOpeningShader,
+																 .vertexEntry = L"OpeningVS",
+																 .constantWords = ShaderBindings::Words<Openings::DrawBlock>(),
+																 .defines = { { L"OPENING_DRAW", L"1" } },
+																 .targets = { entryTarget(rhi::BlendOp::Min) } });
 		made->initD24 = RenderGraph::Programs::Queue(kOwner, InitDesc(rhi::Format::D24_UNorm_S8_UInt));
 		made->initD32 = RenderGraph::Programs::Queue(kOwner, InitDesc(rhi::Format::D32_Float));
 		resources = std::move(made);
@@ -604,6 +695,7 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 
 	void RegisterPasses(Api::InstallContext& a_context)
 	{
+		Openings::RegisterPasses(a_context, &InteriorSunWindows::Wanted);
 		a_context.RegisterPass({ .key = "interior-sun.window-entries", .passName = "cs.dclf.shadow.window-entries", .kind = Api::PassKind::Render,
 			.make = &MakeEntries, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true, .present = &InteriorSunWindows::Wanted });
 		a_context.RegisterPass({ .key = "interior-sun.window-depth", .passName = "cs.dclf.shadow.window-depth", .kind = Api::PassKind::Render,

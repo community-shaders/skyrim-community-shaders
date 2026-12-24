@@ -194,6 +194,8 @@ namespace RenderGraph::Frame::Vars
 		Detail::Row<FrameGen::PresentationConfig>{ "PresentationConfig" },
 		Detail::Row<bool>{ "Interior" },
 		Detail::Row<bool>{ "InteriorSunWindows" },
+		Detail::Row<bool>{ "InteriorSunOpenings" },
+		Detail::Row<bool>{ "InteriorSunOpeningsWork" },
 		// Sizes nothing: a reload changes pipelines only.
 		Detail::Row<std::uint64_t>{ "ShaderGeneration", false },
 		// Every engine target's recorded shape, at the display size. The engine target set writes it at each set.
@@ -298,8 +300,12 @@ namespace RenderGraph::Frame::Vars
 	constexpr Var<FrameGen::PresentationConfig> PresentationConfig() { return Detail::TableVar<FrameGen::PresentationConfig>("PresentationConfig"); }
 	/** @brief Whether the player is in an interior cell. The frame driver's engine sampler writes it at each Begin. */
 	constexpr Var<bool> Interior() { return Detail::TableVar<bool>("Interior"); }
-	/** @brief Whether the cell is an interior with the sun and mapped window panes: Interior Sun's window entry maps exist only then. */
+	/** @brief Whether the cell is an interior where the sun enters only by mapped window panes and detected openings: Interior Sun's window entry maps exist only then. */
 	constexpr Var<bool> InteriorSunWindows() { return Detail::TableVar<bool>("InteriorSunWindows"); }
+	/** @brief Whether the cell detects openings: the openings Interior Sun found are kept only then. */
+	constexpr Var<bool> InteriorSunOpenings() { return Detail::TableVar<bool>("InteriorSunOpenings"); }
+	/** @brief Whether an opening detection is due: its work memory exists only then. */
+	constexpr Var<bool> InteriorSunOpeningsWork() { return Detail::TableVar<bool>("InteriorSunOpeningsWork"); }
 	/**
 	* @brief The pipeline registry generation of a shader reload's new versions. The revision that carries a new value is adopted
 	* once every graph is built with them, and each drawing fragment source's fragment is recorded on its rebuilt graphs

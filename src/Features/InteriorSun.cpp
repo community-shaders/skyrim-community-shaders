@@ -29,6 +29,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ForceDoubleSidedRendering,
 	InteriorShadowDistance,
 	WindowGlowMultiplier,
+	WindowShadows,
 	DetectOpenings,
 	TraceOpeningRims,
 	StabilizeShadows,
@@ -58,9 +59,17 @@ void InteriorSun::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("window_glow_multiplier"), "Window Glow Multiplier"), &settings.WindowGlowMultiplier, kWindowGlowMin, kWindowGlowMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextWrapped("%s", T(TKEY("window_glow_tooltip"), "Scales Emissive Multiple on interior shapes with External Emittance, Own Emit, and a matching window texture. A value of 1 preserves the mesh's glow."));
-	ImGui::Checkbox(T(TKEY("detect_openings"), "Detect Physical Openings"), &settings.DetectOpenings);
+	ImGui::Checkbox(T(TKEY("window_shadows"), "Sunlight Through Windows Only"), &settings.WindowShadows);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextWrapped("%s", T(TKEY("window_shadows_tooltip"), "Lets the sun into a room only through its windows and holes. Windows need a rule file (InteriorSunWindows.json) that names their textures. Holes need Detect Physical Openings. A room with neither keeps its usual sunlight."));
 	{
-		Util::DisableGuard disabled(!settings.DetectOpenings);
+		Util::DisableGuard disabled(!settings.WindowShadows);
+		ImGui::Checkbox(T(TKEY("detect_openings"), "Detect Physical Openings"), &settings.DetectOpenings);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("detect_openings_tooltip"), "Finds holes in a room's walls and roof and lets the sun in through them. In a room without any, the sun is shut out."));
+	}
+	{
+		Util::DisableGuard disabled(!settings.WindowShadows || !settings.DetectOpenings);
 		ImGui::Checkbox(T(TKEY("trace_opening_rims"), "Trace Opening Rims"), &settings.TraceOpeningRims);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::TextWrapped("%s", T(TKEY("trace_opening_rims_tooltip"), "Follow irregular rock edges in the shadow map. Min Depth Drop sets the clearance required behind the rim."));
@@ -168,8 +177,17 @@ void InteriorSun::Capture(Snapshot::Builder& a_builder)
 	if (const auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton()); tes && tes->interiorCell) {
 		block.interior = true;
 		block.cellHasSun = CellHasSun(tes->interiorCell);
+		block.cell = tes->interiorCell->GetFormID();
 	}
-	block.unculledCasters = globals::features::interiorSun.settings.ForceDoubleSidedRendering;
+	const auto& settings = globals::features::interiorSun.settings;
+	block.unculledCasters = settings.ForceDoubleSidedRendering;
+	block.windows = settings.WindowShadows;
+	block.detectOpenings = settings.DetectOpenings;
+	block.traceOpeningRims = settings.TraceOpeningRims;
+	block.minimumOpeningWidth = settings.MinimumOpeningWidth;
+	block.maximumOpeningWidth = settings.MaximumOpeningWidth;
+	block.minimumDepthDrop = std::clamp(settings.MinimumDepthDrop, 8.0f, 512.0f);
+	block.minimumRimCoverage = static_cast<std::uint32_t>(std::clamp(settings.MinimumRimCoverage, 1, 100));
 	a_builder.Set(block);
 	// The replacement job arrays belong to the shadow cull, on the game side; out of a sunlit interior they let go of its rooms here.
 	auto& singleton = globals::features::interiorSun;
@@ -231,7 +249,7 @@ void InteriorSun::DirShadowLightCulling::thunk(RE::BSShadowDirectionalLight* dir
 
 	// The cull's own cell decides, not isInteriorWithSun: in native the render side sets that from the snapshot it draws.
 	if (cell && IsInteriorWithSun(cell) && !jobArrays.empty()) {
-		if (singleton.settings.DetectOpenings && InteriorSunWindows::Wanted())
+		if (singleton.settings.WindowShadows && singleton.settings.DetectOpenings)
 			singleton.ExtendOpeningDepth(cell, *dirLight);
 		if (singleton.settings.StabilizeShadows && !singleton.sunFitHoldsCascades)
 			singleton.StabilizeCascades(*dirLight);

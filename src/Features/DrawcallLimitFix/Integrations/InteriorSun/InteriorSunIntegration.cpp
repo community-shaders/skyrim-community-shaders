@@ -21,15 +21,22 @@ namespace DCLF::Integrations::InteriorSun
 	{
 		static_assert(InteriorSunWindows::kRuleCodes - 1 == (kPaneRule >> kPaneRuleShift), "a rule code does not fit its property bits");
 
-		// The mesh class fact, set at install before any capture.
-		Api::ReferenceFactId meshClass;
+		// The mesh class in the low bits, then whether the base object is a static. Set at install before any capture.
+		constexpr std::uint32_t kStaticBase = 1u << InteriorSunWindows::kMeshClassBits;
+		Api::ReferenceFactId referenceFact;
 
 		std::uint16_t CaptureRule(const RE::BSShaderProperty& a_property)
 		{
 			return static_cast<std::uint16_t>(InteriorSunWindows::RuleCode(a_property) << kPaneRuleShift);
 		}
 
-		std::uint32_t MeshClass(const RE::TESObjectREFR& a_reference) { return InteriorSunWindows::MeshClassOf(a_reference); }
+		std::uint32_t ReferenceFactOf(const RE::TESObjectREFR& a_reference)
+		{
+			const auto* base = a_reference.GetBaseObject();
+			return InteriorSunWindows::MeshClassOf(a_reference) | (base && base->Is(RE::FormType::Static, RE::FormType::StaticCollection) ? kStaticBase : 0u);
+		}
+
+		std::uint32_t MeshClass(const Api::LightingJoinView& a_view) { return a_view.FactValue(referenceFact) & (kStaticBase - 1u); }
 
 		std::uint32_t RuleCodeOf(const Api::LightingJoinView& a_view) { return (a_view.contributorBits & kPaneRule) >> kPaneRuleShift; }
 
@@ -37,7 +44,7 @@ namespace DCLF::Integrations::InteriorSun
 		bool Pane(const Api::LightingJoinView& a_view)
 		{
 			const std::uint32_t code = RuleCodeOf(a_view);
-			return code != 0 && !a_view.Skinned() && InteriorSunWindows::Passes(code, a_view.FactValue(meshClass));
+			return code != 0 && !a_view.Skinned() && InteriorSunWindows::Passes(code, MeshClass(a_view));
 		}
 
 		bool PaneCaster(const Api::LightingJoinView& a_view) { return !InteriorSunWindows::TransmitOnly(RuleCodeOf(a_view)) && Pane(a_view); }
@@ -47,7 +54,15 @@ namespace DCLF::Integrations::InteriorSun
 		{
 			const std::uint32_t code = RuleCodeOf(a_view);
 			return code != 0 && (a_view.PropertyFlags() & static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kExternalEmittance)) != 0 &&
-			       InteriorSunWindows::Passes(code, a_view.FactValue(meshClass));
+			       InteriorSunWindows::Passes(code, MeshClass(a_view));
+		}
+
+		// As the D3D11 path's scan chooses its shell (InteriorSunWindows.cpp, CollectPanes).
+		bool InShell(const Api::LightingJoinView& a_view)
+		{
+			return (a_view.FactValue(referenceFact) & kStaticBase) != 0 && !a_view.Skinned() &&
+			       (a_view.PropertyFlags() & static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kCastShadows)) != 0 &&
+			       (!a_view.leaf.AlphaBlending() || a_view.leaf.AlphaTesting());
 		}
 
 		float WindowGlow(bool a_interior)
@@ -81,13 +96,14 @@ namespace DCLF::Integrations::InteriorSun
 			if (!InteriorSunWindows::Wanted())
 				return;
 			::DCLF::Features::Shadows::Native::SetSunCascadeHold(&HoldCascades);
-			a_context.RegisterPropertyBits({ .name = "window rule", .bits = kPaneRule, .capture = &CaptureRule });
+			a_context.RegisterPropertyBits({ .name = "window rule", .bits = kPaneRule, .capture = &CaptureRule, .ports = true });
 			// Class 0 for a node without a reference: what a mesh no list names passes, as Interior Sun's glow test reads it.
-			meshClass = a_context.RegisterReferenceFact(
-				{ .name = "window mesh class", .width = InteriorSunWindows::kMeshClassBits, .noneValue = 0, .value = &MeshClass });
-			a_context.RegisterFeatureObjectBit({ .bit = kFeaturePane, .applies = &Pane });
-			a_context.RegisterFeatureObjectBit({ .bit = kFeaturePaneCaster, .applies = &PaneCaster, .excludesSunCasters = true });
+			referenceFact = a_context.RegisterReferenceFact(
+				{ .name = "window mesh class and static base", .width = InteriorSunWindows::kMeshClassBits + 1, .noneValue = 0, .value = &ReferenceFactOf });
+			a_context.RegisterFeatureObjectBit({ .bit = kFeaturePane, .applies = &Pane, .ports = true });
+			a_context.RegisterFeatureObjectBit({ .bit = kFeaturePaneCaster, .applies = &PaneCaster, .excludesSunCasters = true, .ports = true });
 			a_context.RegisterFeatureObjectBit({ .bit = kFeaturePaneGlow, .applies = &PaneGlows, .emissiveScale = &WindowGlow });
+			a_context.RegisterFeatureObjectBit({ .bit = kFeatureShell, .applies = &InShell });
 			WindowEntries::Install(a_context);
 		}
 	}

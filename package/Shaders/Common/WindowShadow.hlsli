@@ -2,7 +2,7 @@
 #define WINDOW_SHADOW_HLSLI
 
 #if (defined(CS_ORG_BINDLESS) || defined(DCLF_BINDLESS)) && !defined(INTERIOR_SUN_WINDOWS)
-// The render graph's builds without window shadows (CS_INTERIOR_SUN_WINDOWS off): there are no window entry maps, and t75, t104, t107
+// The render graph's builds without window shadows (no Interior Sun): there are no window entry maps, and t75, t104, t107
 // and t108 are other resources there. Every cascade reads as an unwritten map does in D3D11: inactive, and fully visible.
 namespace WindowShadow
 {

@@ -18,8 +18,8 @@ namespace RE
 namespace InteriorSunWindows
 {
 	/**
-	 * @brief Any thread. Whether the sun shines through mapped windows and detected openings, in every mode: only with
-	 * CS_INTERIOR_SUN_WINDOWS=1. Without it nothing of either exists, and the shaders have no INTERIOR_SUN_WINDOWS.
+	 * @brief Any thread. Whether the window shadows' hooks, passes and shader code (INTERIOR_SUN_WINDOWS) are there: with the
+	 * feature. Settings::WindowShadows turns them on and off while the game runs, and off they draw and hold nothing.
 	 */
 	bool Wanted();
 

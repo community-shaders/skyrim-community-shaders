@@ -34,7 +34,7 @@ public:
 	virtual void PostPostLoad() override;
 	/** @brief Updates the interior sun state based on the current cell during the early prepass. */
 	virtual void EarlyPrepass() override;
-	/** @brief INTERIOR_SUN_WINDOWS, while the window shadows are on (InteriorSunWindows::Wanted). Utility takes it from the shader cache. */
+	/** @brief INTERIOR_SUN_WINDOWS (InteriorSunWindows::Wanted). Utility takes it from the shader cache. */
 	std::string_view GetShaderDefineName() override { return InteriorSunWindows::Wanted() ? "INTERIOR_SUN_WINDOWS" : ""; }
 	bool HasShaderDefine(RE::BSShader::Type a_type) override
 	{
@@ -71,6 +71,8 @@ public:
 		bool ForceDoubleSidedRendering = true;
 		float InteriorShadowDistance = 5000;
 		float WindowGlowMultiplier = 1.0f;
+		// The sun enters a room only by its mapped windows and, with DetectOpenings, by the holes in its shell.
+		bool WindowShadows = false;
 		bool DetectOpenings = false;
 		bool TraceOpeningRims = false;
 		bool StabilizeShadows = true;
@@ -182,6 +184,15 @@ public:
 		bool interior = false;    // the TES has an interior cell
 		bool cellHasSun = false;  // CellHasSun of that cell
 		bool unculledCasters = false;  // Settings::ForceDoubleSidedRendering
+		// The settings of the same names, for the window entry maps.
+		bool windows = false;  // Settings::WindowShadows
+		bool detectOpenings = false;
+		bool traceOpeningRims = false;
+		float minimumOpeningWidth = 0.0f;
+		float maximumOpeningWidth = 0.0f;
+		float minimumDepthDrop = 0.0f;
+		std::uint32_t minimumRimCoverage = 0;
+		std::uint32_t cell = 0;  // the interior cell's form
 		bool operator==(const Block&) const = default;
 	};
 
