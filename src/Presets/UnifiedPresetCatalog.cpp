@@ -1038,17 +1038,22 @@ std::optional<json> UnifiedPresetCatalog::ApplyDefaultPackIfNew()
 	if (!newPacks.empty() && !otherPresetInUse && (firstLaunch || !activePackId.empty())) {
 		if (std::ranges::any_of(enabledScenePackIds, [&](const std::string& id) { return id != activePackId; }))
 			StartConflictScan();
-		const auto applicable = std::ranges::find_if(newPacks, [&](const std::string& id) { return GetConflictingPacks(id).empty(); });
-		if (applicable != newPacks.end()) {
-			best = FindPack(*applicable);
-			bestIsNew = true;
-		} else {
-			std::string names;
-			for (const auto& id : newPacks)
-				AppendPackName(names, *FindPack(id));
-			AddStartupConflict(I18n::GetSingleton()->Format("menu.presets.preset_conflict", { { "packs", names } },
-				"New presets not applied because they conflict with an enabled Baseline preset: {packs}. Apply the one you want on the Presets page."));
+		const PackInfo* applicable = nullptr;
+		std::string conflicting;
+		for (const auto& id : newPacks) {
+			const auto* pack = FindPack(id);
+			if (!GetConflictingPacks(id).empty())
+				AppendPackName(conflicting, *pack);
+			else if (!applicable)
+				applicable = pack;
 		}
+		if (applicable) {
+			best = applicable;
+			bestIsNew = true;
+		}
+		if (!conflicting.empty())
+			AddStartupConflict(I18n::GetSingleton()->Format("menu.presets.preset_conflict", { { "packs", conflicting } },
+				"New presets not applied because they conflict with an enabled Baseline preset: {packs}. Apply the one you want on the Presets page."));
 	}
 	if (!bestIsNew || otherPresetInUse) {
 		if (anyNew)
