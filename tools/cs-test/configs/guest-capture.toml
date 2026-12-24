@@ -1,0 +1,25 @@
+# A diagnostic capture in DXVK guest mode, which has no client to read GPU buffers back through: the sections that need one say they
+# were skipped, and the capture finishes.
+extends = ["guest"]
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "capture"
+arg = "3"
+
+[[steps]]
+at = "previous"
+frames = 10
+wait = "capture-done"
+wait_s = 120
+do = "exit"
+
+[run]
+timeout_s = 300
+
+[expect]
+reach = "world-ready"
+
+[expect.capture_sections]
+"mesh/" = "skipped"

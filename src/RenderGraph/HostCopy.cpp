@@ -27,8 +27,15 @@ namespace RenderGraph
 			gpu->host->GetAPIResource().Unmap(0, 0);
 	}
 
+	const char* HostCopy::Unavailable()
+	{
+		return ExternalWork::Available() ? nullptr : "GPU buffers are read back only in native mode";
+	}
+
 	void HostCopy::Make(std::uint64_t a_bytes, bool a_upload)
 	{
+		if (const char* why = Unavailable())
+			throw std::runtime_error(why);
 		auto* host = RenderGraphRuntime::Get().Host();
 		if (!host)
 			throw std::runtime_error("the render graph is gone");

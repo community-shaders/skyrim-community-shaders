@@ -46,6 +46,9 @@ namespace RenderGraph::ExternalWork
 	bool SubmitInOrder(std::string_view a_label, std::span<const Access> a_accesses, const std::function<void(rhi::CommandList&)>& a_record,
 		std::shared_ptr<const void> a_keepAlive = {}, std::span<const rhi::TimelinePoint> a_signals = {}, std::span<const rhi::TimelinePoint> a_waits = {});
 
+	/** @brief Whether there is a client to submit through. Guest mode never has one: DXVK owns its device. Any thread. */
+	bool Available();
+
 	/** @brief Waits for the client's submissions and drops it, before the host goes. */
 	void Shutdown();
 }

@@ -164,6 +164,13 @@ namespace RenderGraph::ExternalWork
 		return org::services::host::SubmitInOrder(a_label, a_accesses, a_record, std::move(a_keepAlive), a_signals, a_waits, s_hooks);
 	}
 
+	bool Available()
+	{
+		auto& state = Get();
+		std::lock_guard guard(state.lock);
+		return state.client && !state.shutDown;
+	}
+
 	void Shutdown()
 	{
 		auto& state = Get();

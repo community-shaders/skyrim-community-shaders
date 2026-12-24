@@ -175,6 +175,10 @@ namespace DCLF::Features::Water::Shapes
 				out.note = "skipped: no render graph";
 				return out;
 			}
+			if (const char* why = ::RenderGraph::HostCopy::Unavailable()) {
+				out.note = fmt::format("skipped: {}", why);
+				return out;
+			}
 			try {
 				const auto buffer = ::SceneRenderer::Draws::Target(draws->resources->visibility);
 				if (!buffer) {

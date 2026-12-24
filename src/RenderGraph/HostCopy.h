@@ -27,9 +27,12 @@ namespace RenderGraph
 			std::uint64_t offset = 0, bytes = 0;
 		};
 
+		/** @brief Null when copies can be submitted, else why not. Guest mode cannot: the copies go through native mode's client. Any thread. */
+		static const char* Unavailable();
+
 		/**
 		 * @brief Render thread. Submits a copy of a_parts, in their order on the graphics queue after everything the frame submitted. a_keep
-		 * lives until the GPU is done, beside the buffers. Throws when a part runs past its buffer or a resource cannot be made.
+		 * lives until the GPU is done, beside the buffers. Throws when Unavailable, when a part runs past its buffer or a resource cannot be made.
 		 */
 		static std::shared_ptr<HostCopy> Submit(std::string_view a_label, std::vector<Part> a_parts, std::shared_ptr<const void> a_keep = {});
 
