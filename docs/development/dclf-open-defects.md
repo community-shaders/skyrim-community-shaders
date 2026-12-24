@@ -265,6 +265,12 @@ Known gaps in the ORG ports of Community Shaders features.
     of the blond hair through the shell, and native Vulkan draws all of it dark. Seen in the `membranes-fp` config's
     `third-flesh` shot. **Next:** compare the hair's membrane pass in both modes: its alpha test, its blend and the order
     against the hair's own blended draw.
+-   **Land loses some sheen toward the sun with the terrain virtual texture on.** Looking toward the sun, land drawn from the
+    pages is darker than land drawn without them, by about 8, 10 and 14 of 255 in red, green and blue. D3D11 and both native
+    modes lose the same, and so does upstream, whose look the pages match on purpose. The setting (Extended Materials) is off
+    by default. The cause is not known. **Next:** compare the specular power and gloss a page stores (`TerrainVTBakePS` in
+    `Lighting.hlsl`: block-compressed (BC3), with the power scaled down for the variation of the normals under a texel) with the values the
+    direct land draw uses for the same pixel.
 
 ## Crashes and hangs
 
