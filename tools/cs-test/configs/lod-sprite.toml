@@ -1,0 +1,91 @@
+# LOD over cells whose objects have glow sprites that Light Limit Fix draws as lights. Such a sprite is held out of the drawn set for good,
+# and the cell's LOD must hide all the same. data/lod-sprite gives Lux's hanging lanterns near Whiterun the LOD flag. The player moves
+# away from them and back without a load, since a loaded save opens its cells before their objects are queued. No loaded cell may keep its
+# LOD: "lodcoverage.py <run>" shows no "object LOD over a loaded cell" of seconds. Compose it with a native mode: native-vulkan+lod-sprite.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[game]
+data_files = ["lod-sprite"]
+
+[env]
+CS_LOD_COVERAGE = "1"
+CS_DCLF_STATS = "1"
+
+[expect]
+reach = "world-ready"
+shots = ["back"]
+log = ["sprites give a light"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setpos x 4000"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "console"
+arg = "player.setpos x 26000"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "shot"
+arg = "back"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"

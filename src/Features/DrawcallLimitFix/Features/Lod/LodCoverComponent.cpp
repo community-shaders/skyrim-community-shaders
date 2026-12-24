@@ -46,6 +46,9 @@ namespace DCLF::Features::Lod::Covers
 			const auto reason = static_cast<Ineligible>(entry.reason);
 			if (reason != Ineligible::None && !Eligibility::DeferredToAccumulate(reason))
 				return true;
+			// Held out on purpose, as a glow sprite that Light Limit Fix draws as a light. It may never join the set.
+			if (entry.veto == Api::kVetoHold)
+				return true;
 			return entry.resident && !entry.waitCause && !entry.veto;
 		}
 
