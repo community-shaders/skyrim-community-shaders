@@ -349,8 +349,8 @@ namespace DCLF::Features::Sky::Native
 			BatchInputs inputs;
 			State* state = nullptr;
 			RE::NiPoint3 posAdjust, previousPosAdjust, eye;
-			// The main view, the sun query and the glare: the snapshot camera's position, where the ticket took the sky root. The sky root follows
-			// the camera, so each object keeps its place relative to it and is drawn around the frame's eye, the drawn camera.
+			// The sky root follows the camera, and the ticket took it at snapshotEye, the snapshot camera's position. An anchored frame keeps
+			// each object's place relative to that and draws it around its own eye: the drawn camera, or a face's.
 			bool anchored = false;
 			RE::NiPoint3 snapshotEye;
 			std::array<float, 16> viewProj{};
@@ -411,6 +411,13 @@ namespace DCLF::Features::Sky::Native
 				// SetCameraData leaves a face's previous posAdjust zero.
 				posAdjust = eye = a_view.eye;
 				previousPosAdjust = {};
+				if (const auto& snapshot = Snapshot::Current()) {
+					// A face can wait for a later frame than the update that placed its eye, while the sky root is always the snapshot's.
+					// The dome is only a few hundred units wide, so without the re-anchoring a walking step turns the clouds by degrees.
+					const auto& camera = Snapshot::GameCameraAccess::Main(*snapshot);
+					anchored = camera.valid;
+					snapshotEye = camera.position;
+				}
 				viewProj = a_view.viewProj;
 				frustum = a_view.frustum;
 				face = &a_view;
