@@ -88,6 +88,7 @@ namespace SceneSettingsPolicy
 		{ "ExponentialHeightFog" },
 		{ "ExtendedHorizon" },
 		{ "ImageBasedLighting" },
+		{ "InteriorSun", "WindowShadows" },
 		{ "InteriorSun", "DetectOpenings" },
 		{ "InteriorSun", "TraceOpeningRims" },
 		{ "InteriorSun", "MinimumOpeningWidth" },
