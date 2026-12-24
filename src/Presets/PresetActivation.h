@@ -13,6 +13,8 @@
 namespace PresetActivation
 {
 	using Footprint = std::map<std::string, nlohmann::json>;
+	/// Pack id → the addresses that pack sets.
+	using PackFootprints = std::map<std::string, Footprint>;
 
 	/** @brief Whether both set a scene, record or control address to different values; Baseline values never conflict. */
 	inline bool Conflicts(const Footprint& first, const Footprint& second)
@@ -75,16 +77,19 @@ namespace PresetActivation
 			}
 	}
 
-	/** @brief A form key spelled the way scene discovery keys its context, so equivalent spellings share addresses. */
+	/// Stands in for a resolved key's plugin. No folder name can contain it, so an unresolved key never shares a resolved form's address.
+	constexpr auto kResolvedPlugin = "*";
+
+	/** @brief The full form ID a form key names, so spellings scene discovery resolves to one form share addresses. */
 	inline std::string CanonicalFormKey(const std::string& formKey)
 	{
 		const auto components = Util::ParseSpid(formKey);
 		if (components.localFormId == 0)
 			return formKey;
-		// Resolved without SpidToFormId, which logs every miss, and discovery describes every pack.
+		// Reads only the load order, never a form, since the conflict scan's worker can overlap a save load.
 		auto* handler = RE::TESDataHandler::GetSingleton();
-		if (const auto* form = handler && !components.pluginName.empty() ? handler->LookupForm(components.localFormId, components.pluginName) : nullptr)
-			return Util::FormIdToSpid(form->GetFormID());
+		if (const auto formId = handler && !components.pluginName.empty() ? handler->LookupFormID(components.localFormId, components.pluginName) : 0)
+			return Util::FormatSpid(formId, kResolvedPlugin);
 		return Util::FormatSpid(components.localFormId, components.pluginName);
 	}
 

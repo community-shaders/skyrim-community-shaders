@@ -98,6 +98,18 @@ public:
 	/** @brief Binds (or clears, when \p bind is false) the Physical Sky cloud shadow inputs of the generate pass. */
 	void SetGenerateResources(bool bind) const;
 	/**
+	 * @brief Records which generate shader fills the volume this frame and sizes its dispatch.
+	 *
+	 * Our shader walks a whole column per thread and accumulates it, so it needs a single layer of groups
+	 * and no raymarch pass. The game's shader, used until ours has compiled, needs both.
+	 *
+	 * @param isReplaced Whether our generate shader is about to run instead of the game's.
+	 * @param threadGroupCountZ Set to 1 for our shader, left alone otherwise.
+	 */
+	void OnGenerateDispatch(bool isReplaced, uint32_t& threadGroupCountZ);
+	/** @brief Whether the last generate dispatch already accumulated the volume along depth. */
+	bool IsVolumeAccumulated() const { return volumeAccumulated; }
+	/**
 	 * @brief Calculates the thread group counts for the horizontal blur dispatch.
 	 *
 	 * Both axes are sized from the dynamic resolution render area so the blur never
@@ -117,6 +129,20 @@ public:
 	 * @param threadGroupCountY Output parameter set to the required Y thread group count.
 	 */
 	void SetGroupCountsVCS(uint32_t& threadGroupCountX, uint32_t& threadGroupCountY) const;
+	/**
+	 * @brief Whether \p shader is a blur shader we dispatch, which is compiled with WINDOW set to BlurWindowDefine.
+	 *
+	 * Matches by file name, as a queued compile can outlive the wrapper it was queued for.
+	 */
+	bool IsBlurShader(const RE::BSShader& shader) const
+	{
+		const std::string_view fileName = shader.fxpFilename ? shader.fxpFilename : "";
+		return loaded && (fileName == BlurHCSFileName || fileName == BlurVCSFileName);
+	}
+
+	static constexpr int32_t BlurWindow = 14;
+	/// Passed as a define so the cache key ties the blur bytecode to the group counts it is dispatched with.
+	inline static const std::string BlurWindowDefine = std::to_string(BlurWindow);
 
 private:
 	struct VolumetricLightingDescriptor
@@ -153,6 +179,7 @@ private:
 	bool initialised = false;
 	bool inInterior = false;
 	bool inInteriorWithSun = false;
+	bool volumeAccumulated = false;
 
 	/**
 	 * @brief Bounds of the dynamic resolution render area, in pixels.
@@ -176,9 +203,10 @@ private:
 	int32_t fullScreenY = 0;
 	ConstantBuffer* vlDataCB = nullptr;
 
+	static constexpr std::string_view BlurHCSFileName = "ISVolumetricLightingBlurHCS";
+	static constexpr std::string_view BlurVCSFileName = "ISVolumetricLightingBlurVCS";
 	static constexpr int32_t BlurThreadGroupSizeX = 256;
 	static constexpr int32_t BlurThreadGroupSizeY = 256;
-	static constexpr int32_t BlurWindow = 12;
 
 	// Registers declared by FrameBuffer.hlsli and PhysicalSky/ShadowVolume.hlsli / Common.hlsli
 	static constexpr uint32_t PerFrameSlot = 12;

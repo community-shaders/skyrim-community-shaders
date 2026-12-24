@@ -2871,7 +2871,7 @@
     "feature.post_processing.color_grading.tonemapper.lottes_filmic.description": "Плёночная кривая Тимоти Лоттеса, описанная в его докладе на GDC «Advanced Techniques and Optimization of HDR Color Pipelines». Также известна как «кривая AMD».",
     "feature.post_processing.color_grading.tonemapper.melon.description": "Тонмаппер, созданный TripleMelon для устранения проблемы ACES, при которой интенсивные цвета сдвигаются.",
     "feature.post_processing.color_grading.tonemapper.neutwo.description": "Тонмаппер Neutwo от Карлоса Лопеса, из RenoDX.",
-    "feature.post_processing.color_grading.tonemapper.psychov.description": "Тонмаппер PsychoV 30 от Карлоса Лопеса, из RenoDX.",
+    "feature.post_processing.color_grading.tonemapper.psychov.description": "Тонмаппер PsychoV 35 от Карлоса Лопеса, из RenoDX.",
     "feature.post_processing.color_grading.tonemapper.reinhard.description": "Отображение, предложенное в «Photographic Tone Reproduction for Digital Images» Рейнхардом и др., 2002.",
     "feature.post_processing.color_grading.tonemapper.reinhard_extended.description": "Расширенное отображение, предложенное в «Photographic Tone Reproduction for Digital Images» Рейнхардом и др., 2002. Дополнительный пользовательский параметр задаёт наименьшую яркость, отображаемую в 1, что позволяет выжигать высокие яркости.",
     "feature.post_processing.color_grading.tonemapper.uchimura_filmic.description": "Плёночная кривая Хадзимэ Учимуры, описанная в его докладе на CEDEC «HDR Theory and Practice». Характеризуется средним линейным участком. Также известна как «кривая Gran Turismo».",

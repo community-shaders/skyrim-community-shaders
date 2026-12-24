@@ -668,8 +668,7 @@ void GrassOptimizations::UploadCullState(ID3D11DeviceContext* ctx, CullParamsCB&
 	ID3D11Buffer* nullCB = nullptr;
 	ctx->CSSetConstantBuffers(3, 1, &nullCB);
 	// Leave the cloud and terrain shadows at t25 and t60 bound for later compute passes.
-	ctx->CSSetShaderResources(50, 4, nullSRVs);
-	ctx->CSSetShaderResources(61, 1, nullSRVs);
+	ctx->CSSetShaderResources(50, 5, nullSRVs);
 	ctx->CSSetShaderResources(69, 1, nullSRVs);
 	ctx->CSSetShaderResources(112, 1, nullSRVs);
 	ctx->CSSetShader(nullptr, nullptr, 0);

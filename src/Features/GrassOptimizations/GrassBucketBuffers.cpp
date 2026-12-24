@@ -65,7 +65,8 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 	GrassPerGeometry geometry{};
 	std::memcpy(geometry.fogNearColor, fogNearColor, sizeof(geometry.fogNearColor));
 	const auto& grassWind = globals::features::grassCollision;
-	geometry.windVector[2] = std::min(*grassWindAmount, 60.0f) * *windGrassMultiplier * grassWind.GetWindSwayScale();
+	const float vanillaWindStrength = std::min(*grassWindAmount, 60.0f) * *windGrassMultiplier;
+	geometry.windVector[2] = vanillaWindStrength * grassWind.GetWindSwayScale();
 	geometry.scaleMask[2] = 1.0f;
 
 	if (auto* sunLight = GetSunLight()) {
@@ -91,9 +92,14 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		const auto& draw = bucket->drawResources.key.draw;
 
 		data.geometry = geometry;
-		const float2 windDirection = grassWind.GetWindDirection({ draw.windDirection[0], draw.windDirection[1] });
+		// Underwater grass keeps the model's own wave direction; the air wind's direction does not reach it.
+		const float2 windDirection = draw.windClass == GrassWindClass::kUnderwater ? float2{ draw.windDirection[0], draw.windDirection[1] } :
+		                                                                             grassWind.GetWindDirection({ draw.windDirection[0], draw.windDirection[1] });
 		data.geometry.windVector[0] = windDirection.x;
 		data.geometry.windVector[1] = windDirection.y;
+		// Nor does the storm sway boost.
+		if (draw.windClass == GrassWindClass::kUnderwater)
+			data.geometry.windVector[2] = vanillaWindStrength;
 		data.geometry.scaleMask[0] = data.geometry.scaleMask[1] = draw.uniformScale ? 1.0f : 0.0f;
 		data.material = bucket->drawResources.key.material.constants;
 
@@ -116,6 +122,15 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		const auto lodCanopyHeight = [bucket, canopyHeight](size_t tier) {
 			const auto* lod = bucket->lodMeshes[tier];
 			return lod ? lod->canopyHeight : canopyHeight;
+		};
+
+		const auto swayRcpHeight = [](bool pinBase, float height) {
+			return pinBase ? 1.0f / std::max(std::abs(height), 1.0f) : 0.0f;
+		};
+
+		const auto lodSwayRcpHeight = [bucket, &draw, &swayRcpHeight, &lodCanopyHeight](size_t tier) {
+			const auto* lod = bucket->lodMeshes[tier];
+			return swayRcpHeight(lod ? lod->pinBase : draw.pinBase, lodCanopyHeight(tier));
 		};
 
 		const CullBucketCB cull{
@@ -144,13 +159,14 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		};
 
 		data.full.cull = cull;
+		data.full.swayRcpHeights = { swayRcpHeight(draw.pinBase, canopyHeight), lodSwayRcpHeight(0), lodSwayRcpHeight(1) };
 		data.full.outputReversed = 0;
-		data.simple.cull = cull;
+		data.simple = data.full;
 		data.simple.cull.outputOffset = bucket->outputOffset + std::max(bucket->outputCount, 1u) - 1;
 		data.simple.outputReversed = 1;
 
 		const float2 stormTimers = grassWind.GetStormTimers(timeBase, prevTimeBase, draw.wavePeriod);
-		cullEntries.push_back({ .cull = cull, .stormTimer = stormTimers.x, .stormPrevTimer = stormTimers.y });
+		cullEntries.push_back({ .cull = cull, .stormTimer = stormTimers.x, .stormPrevTimer = stormTimers.y, .windClass = static_cast<uint32_t>(draw.windClass) });
 		++slot;
 	}
 

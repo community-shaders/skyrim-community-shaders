@@ -184,7 +184,8 @@ private:
 		float stormTimer = 0.0f;
 		float stormPrevTimer = 0.0f;
 		uint32_t dispatchStart = 0;
-		uint32_t pad1 = 0;
+		// GrassWindClass of the bucket's grass type.
+		uint32_t windClass = 0;
 	};
 	static_assert(sizeof(CullBucketEntry) == 112 && offsetof(CullBucketEntry, stormTimer) == 96 && offsetof(CullBucketEntry, dispatchStart) == 104);
 
@@ -214,10 +215,12 @@ private:
 	struct DrawBucketCB
 	{
 		CullBucketCB cull;
+		// Reciprocal sway cap height per LOD tier, or 0 for no cap.
+		std::array<float, kTierCount> swayRcpHeights;
 		uint32_t outputReversed;
-		std::array<std::byte, 256 - sizeof(CullBucketCB) - sizeof(uint32_t)> padding;
+		std::array<std::byte, 256 - sizeof(CullBucketCB) - 16> padding;
 	};
-	static_assert(sizeof(DrawBucketCB) == 256 && offsetof(DrawBucketCB, outputReversed) == 96);
+	static_assert(sizeof(DrawBucketCB) == 256 && offsetof(DrawBucketCB, swayRcpHeights) == 96 && offsetof(DrawBucketCB, outputReversed) == 108);
 
 	// The b2 window begins at material, placing geometry at the shader's c16.
 	struct CullBucketSlot

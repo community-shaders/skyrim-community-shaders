@@ -9,11 +9,13 @@ SamplerComparisonState ShadowSampler : register(s1);
 Texture3D<float4> MediumHistory : register(t0);
 Texture2DArray<float4> DirectionalShadowMap : register(t1);
 Texture2D<float4> MediumMsLut : register(t2);
+Texture2D<float> FarthestDepth : register(t4);
 RWTexture3D<float4> MediumSource : register(u0);
 cbuffer MediumDispatch : register(b0)
 {
 	uint MediumLevel;
-	uint3 MediumPadding;
+	uint FarthestDepthMips;  // 0 updates every cell each frame
+	float2 FarthestDepthSize;
 };
 struct DirectionalShadowLightData
 {
@@ -157,11 +159,64 @@ float3 AtmosphereLight(uint lightIndex, float3 position, float3 direction, float
 	return color * (directVisibility * fogTransmittance * tr * (rayleigh * PhysSky::DiskRayleigh(cosine, lightIndex) + mie * PhysSky::SampleDiskPhase(cosine, lightIndex).z) + diffuseVisibility * (rayleigh + mie) * ms);
 }
 
-[numthreads(8, 8, 4)] void main(uint3 coord : SV_DispatchThreadID) {
+/** @brief Whether the cell, grown by margin cells sideways and towards the camera, is behind the farthest opaque depth. */
+bool IsCellHidden(ViewAtmosphere::Grid grid, uint3 coord, uint margin)
+{
+	[branch] if (coord.z < margin) return false;
+	const float2 footprintMin = saturate((float2(coord.xy) - margin) / grid.size.xy) * FarthestDepthSize;
+	const float2 footprintMax = saturate((float2(coord.xy) + 1.0 + margin) / grid.size.xy) * FarthestDepthSize;
+	const float2 footprint = footprintMax - footprintMin;
+	// This mip covers the footprint with at most 2x2 texels.
+	const uint mip = uint(ceil(log2(max(max(footprint.x, footprint.y), 1.0))));
+	[branch] if (mip >= FarthestDepthMips) return false;
+	const int2 lastTexel = max(int2(ceil(FarthestDepthSize / float(1u << mip))) - 1, 0);
+	const int2 lo = min(int2(footprintMin) >> mip, lastTexel);
+	const int2 hi = min(int2(footprintMax) >> mip, lastTexel);
+	const float farthest = max(max(FarthestDepth.Load(int3(lo, mip)), FarthestDepth.Load(int3(hi.x, lo.y, mip))),
+		max(FarthestDepth.Load(int3(lo.x, hi.y, mip)), FarthestDepth.Load(int3(hi, mip))));
+	// Slices are radial, so the footprint corner farthest from the screen center has the least camera depth.
+	const float2 outerCorner = coord.xy * 2u + 1u > grid.size.xy ? 1.0 + margin : -float(margin);
+	const float3 nearest = ViewAtmosphere::Position(grid, uint3(coord.xy, coord.z - margin), float3(outerCorner, 0.0));
+	return farthest < 1.0 && abs(mul(FrameBuffer::CameraView, float4(nearest, 1)).z) > SharedData::GetScreenDepth(farthest);
+}
+
+/** @brief Frames between lighting updates: 1 where visible surfaces can sample the cell, 2 beside those cells, 4 deeper behind geometry. */
+uint GetUpdateInterval(ViewAtmosphere::Grid grid, uint3 coord)
+{
+	[branch] if (FarthestDepthMips == 0u || !IsCellHidden(grid, coord, 1u)) return 1u;
+	return IsCellHidden(grid, coord, 2u) ? 4u : 2u;
+}
+
+/** @brief Fetches last frame's source at the cell's world position; false when it has none. */
+bool SampleHistory(ViewAtmosphere::Parameters info, ViewAtmosphere::Grid grid, float3 center, out float4 old)
+{
+	old = 0.0;
+	const float3 previous = center + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz;
+	const float4 clip = mul(FrameBuffer::CameraPreviousViewProjUnjittered, float4(previous, 1));
+	const float2 uv = clip.xy / max(clip.w, 1e-6) * float2(0.5, -0.5) + 0.5;
+	const float previousDistance = length(previous);
+	if (!(info.history.x > 0.0 && SharedData::ResetHistory == 0u && clip.w > 0.0 && all(uv > 0.0) && all(uv < 1.0) && previousDistance >= grid.depth.x && previousDistance < grid.depth.y))
+		return false;
+	const float slice = ViewAtmosphere::SourceSlice(grid, previousDistance);
+	const float3 historyUv = ViewAtmosphere::AtlasUv(grid, uv, clamp(slice, 0.0, float(grid.size.z - 1u)));
+	old = MediumHistory.SampleLevel(LinearSampler, historyUv, 0);
+	return all(isfinite(old));
+}
+
+[numthreads(8, 8, 4)] void main(uint3 coord : SV_DispatchThreadID, uint3 group : SV_GroupID) {
 	const ViewAtmosphere::Parameters info = ViewAtmosphere::Data[0];
 	const ViewAtmosphere::Grid grid = info.grids[MediumLevel];
 	if (any(coord >= grid.size.xyz))
 		return;
+	float4 old;
+	const bool historyValid = SampleHistory(info, grid, ViewAtmosphere::Position(grid, coord, 0.5), old);
+	const uint updateInterval = historyValid ? GetUpdateInterval(grid, coord) : 1u;
+	// Staggered by thread group: a wave only saves time when all its cells wait.
+	[branch] if (((group.x + 2u * group.y + group.z + SharedData::FrameCountAlwaysActive) & (updateInterval - 1u)) != 0u)
+	{
+		MediumSource[coord + grid.offset.xyz] = old;
+		return;
+	}
 	const uint2 seed = Random::pcg2d(coord.xy + uint2(coord.z * 313u, MediumLevel * 997u));
 	const float jitter = lerp(0.5, Random::R2Modified(SharedData::FrameCountAlwaysActive, seed / 4294967295.0).x, info.history.y);
 	const float2 xyJitter = Random::R2Modified(SharedData::FrameCountAlwaysActive, seed.yx / 4294967295.0) - 0.5;
@@ -197,18 +252,11 @@ float3 AtmosphereLight(uint lightIndex, float3 position, float3 direction, float
 	}
 #endif
 	float4 source = float4(max(light, 0.0), max(fogExtinction, 0.0));
-	const float3 previous = center + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz;
-	const float4 clip = mul(FrameBuffer::CameraPreviousViewProjUnjittered, float4(previous, 1));
-	const float2 uv = clip.xy / max(clip.w, 1e-6) * float2(0.5, -0.5) + 0.5;
-	const float previousDistance = length(previous);
-	if (info.history.x > 0.0 && SharedData::ResetHistory == 0u && clip.w > 0.0 && all(uv > 0.0) && all(uv < 1.0) && previousDistance >= grid.depth.x && previousDistance < grid.depth.y) {
-		const float slice = ViewAtmosphere::SourceSlice(grid, previousDistance);
-		const float3 historyUv = ViewAtmosphere::AtlasUv(grid, uv, clamp(slice, 0.0, float(grid.size.z - 1u)));
-		const float4 old = MediumHistory.SampleLevel(LinearSampler, historyUv, 0);
+	if (historyValid) {
 		const float extinctionChange = abs(old.a - source.a) / max(max(old.a, source.a), 1e-6);
-		const float historyWeight = info.history.x * saturate(1.0 - extinctionChange * 4.0);
-		if (all(isfinite(old)))
-			source = lerp(source, old, historyWeight);
+		// The power keeps the response time in frames independent of the interval.
+		const float historyWeight = pow(info.history.x, updateInterval) * saturate(1.0 - extinctionChange * 4.0);
+		source = lerp(source, old, historyWeight);
 	}
 	MediumSource[coord + grid.offset.xyz] = min(source, 65504.0);
 }

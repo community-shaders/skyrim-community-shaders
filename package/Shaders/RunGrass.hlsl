@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT AND (LicenseRef-GPL-3.0-with-Modding-Exception WITH GPL-3.0-linking-source-exception)
 // Original code Copyright (c) 2022 Ilya Perapechka (MIT), modifications GPL-3.0 with Modding Exception (see EXCEPTIONS.md)
 
+#define PHYSSKY_CACHED_DIRLIGHT_TR
+
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
@@ -168,7 +170,9 @@ cbuffer GrassBucket : register(b13)
 	uint GrassOutputOffset : packoffset(c1.y);
 	float3 GrassCanopyHeights : packoffset(c4);
 	float GrassComplexThreshold : packoffset(c4.w);
-	uint GrassOutputReversed : packoffset(c6.x);
+	// Reciprocal sway cap height per LOD tier, or 0 for no cap.
+	float3 GrassSwayRcpHeights : packoffset(c6);
+	uint GrassOutputReversed : packoffset(c6.w);
 };
 #	endif
 
@@ -364,7 +368,11 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 	}
 #		endif
 
-	const float vertexTerm = WindVector.z * (0.5 * (input.Color.w * input.Color.w));
+	// Capping sway by height keeps the base planted on meshes with vertex alpha near the ground.
+	const uint lodTier = flags >> GrassInstance::FlagTierShift;
+	const float swayRcpHeight = GrassSwayRcpHeights[lodTier];
+	const float swayCap = swayRcpHeight > 0.0 ? saturate(input.Position.z * swayRcpHeight) : 1.0;
+	const float vertexTerm = WindVector.z * (0.5 * min(input.Color.w * input.Color.w, swayCap));
 	// The color pass tests for equal depth. An explicit mad rounds the same way in both passes.
 	eyeRel.xy = mad(WindVector.xy, wind.x * vertexTerm, eyeRel.xy);
 	vsout.HPosition = mul(FrameBuffer::CameraViewProj, float4(eyeRel, 1.0));
@@ -374,7 +382,6 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 #		else
 	previousEyeRel += float3(WindVector.xy, 0) * (wind.y * vertexTerm);
 	vsout.Color = float4(input.Color.xyz, fade);
-	const uint lodTier = flags >> GrassInstance::FlagTierShift;
 #			ifndef GRASS_LIGHTING
 	const float3 instanceNormal = GrassInstance::GetUpVector(rotation);
 	vsout.DirLightAngle = dot(DirLightDirection.xyz, instanceNormal);
@@ -825,7 +832,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				else if (light.lightFlags & LightLimitFix::LightFlags::Shadow)
 					lightShadow = shadowColor[light.shadowLightIndex];
 #					if defined(SCREEN_SPACE_SHADOWS)
-				if (!(light.lightFlags & LightLimitFix::LightFlags::ContactShadowExcluded))
+				if (light.lightFlags & LightLimitFix::LightFlags::ContactShadow)
 					lightShadow *= localContactVisibility;
 #					endif
 

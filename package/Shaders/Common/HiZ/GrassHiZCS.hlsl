@@ -1,12 +1,4 @@
-// Reduce 4x4 blocks to the farthest depth, or the nearest with NEAREST_DEPTH (0 near, 1 far).
-#if defined(NEAREST_DEPTH)
-#	define REDUCE min
-#	define REDUCE_IDENTITY 1.0
-#else
-#	define REDUCE max
-#	define REDUCE_IDENTITY 0.0
-#endif
-
+// Reduce 4x4 blocks to farthest depth (0 near, 1 far).
 Texture2D<unorm float> SrcDepth : register(t0);
 Texture2D<unorm float> TerrainDepth : register(t1);
 SamplerState PointClampSampler : register(s0);
@@ -48,7 +40,7 @@ float LoadMinDepth(int2 pixel)
 		return;
 
 	const int2 sourceOrigin = int2(tid.xy) * HIZ_DOWNSAMPLE_FACTOR;
-	float reduced = REDUCE_IDENTITY;
+	float maxDepth = 0.0;
 
 	[branch] if (all(sourceOrigin + (HIZ_DOWNSAMPLE_FACTOR - 1) < int2(SrcSize)))
 	{
@@ -58,8 +50,8 @@ float LoadMinDepth(int2 pixel)
 		const float4 q02 = GatherMinDepth((base + float2(1.0, 3.0)) * InvTexSize);
 		const float4 q22 = GatherMinDepth((base + float2(3.0, 3.0)) * InvTexSize);
 
-		const float4 q = REDUCE(REDUCE(q00, q20), REDUCE(q02, q22));
-		reduced = REDUCE(REDUCE(q.x, q.y), REDUCE(q.z, q.w));
+		const float4 q = max(max(q00, q20), max(q02, q22));
+		maxDepth = max(max(q.x, q.y), max(q.z, q.w));
 	}
 	else
 	{
@@ -69,10 +61,10 @@ float LoadMinDepth(int2 pixel)
 			[unroll] for (int x = 0; x < HIZ_DOWNSAMPLE_FACTOR; ++x)
 			{
 				const int2 sourcePixel = sourceOrigin + int2(x, y);
-				reduced = REDUCE(reduced, all(sourcePixel < int2(SrcSize)) ? LoadMinDepth(sourcePixel) : 1.0);
+				maxDepth = max(maxDepth, all(sourcePixel < int2(SrcSize)) ? LoadMinDepth(sourcePixel) : 1.0);
 			}
 		}
 	}
 
-	HiZ[tid.xy] = reduced;
+	HiZ[tid.xy] = maxDepth;
 }

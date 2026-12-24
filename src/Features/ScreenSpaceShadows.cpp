@@ -1,7 +1,6 @@
 #include "ScreenSpaceShadows.h"
 
 #include "Features/LightLimitFix.h"
-#include "Features/LightLimitFix/Common.h"
 #include "Features/TerrainBlending.h"
 #include "I18n/I18n.h"
 #include "State.h"
@@ -73,20 +72,18 @@ void ScreenSpaceShadows::ClearShaderCache()
 	localContactInvalidateRequested = true;
 }
 
-bool ScreenSpaceShadows::LocalContactShadersReady()
+bool ScreenSpaceShadows::LocalContactShaderReady()
 {
 	if (localContactInvalidateRequested.exchange(false)) {
 		pendingLocalContactShader.Cancel();
 		localContactShader = nullptr;
-		localContactFillShader = nullptr;
 		localContactBlurShader = nullptr;
-		nearestDepth.ClearShaderCache();
 		localContactFailureGeneration = UINT64_MAX;
 	}
 	pendingLocalContactShader.Publish();
 	if (pendingLocalContactShader.Pending())
 		return false;
-	if (localContactShader && localContactFillShader && localContactBlurShader)
+	if (localContactShader && localContactBlurShader)
 		return true;
 
 	// Nothing queued and a shader missing: first use, an invalidation, or a failed compile. Retry a failure only
@@ -98,93 +95,61 @@ bool ScreenSpaceShadows::LocalContactShadersReady()
 		// TERRAIN_BLENDING switches DepthTexture to R32_FLOAT, as in GetComputeRaymarch.
 		if (globals::features::terrainBlending.loaded)
 			defines.push_back({ "TERRAIN_BLENDING", "" });
-		static constexpr auto path = L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl";
-		pendingLocalContactShader.Add(localContactShader, path, defines);
-		pendingLocalContactShader.Add(localContactFillShader, path, defines, "Fill");
-		pendingLocalContactShader.Add(localContactBlurShader, path, std::move(defines), "Blur");
+		auto blurDefines = defines;
+		blurDefines.push_back({ "BLUR", "" });
+		pendingLocalContactShader.Add(localContactShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", std::move(defines));
+		pendingLocalContactShader.Add(localContactBlurShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", std::move(blurDefines));
 	}
 	return false;
 }
 
-/** @brief Bounding sphere of an object that is small next to a light's reach, unlike the room around it. */
-static const RE::NiBound* GetFixtureBound(RE::TESObjectREFR* a_ref, float a_lightRadius)
+void ScreenSpaceShadows::GatherContactLights(LocalContactCB& a_data)
 {
-	auto* root = a_ref ? a_ref->Get3D() : nullptr;
-	return root && root->worldBound.radius > 0.0f && root->worldBound.radius < 0.5f * a_lightRadius ? &root->worldBound : nullptr;
-}
+	static constexpr float kRange = 0.5f;  // Fraction of a light's radius its contact shadows reach.
 
-/** @brief Finds the largest object whose bounding box contains the light. Most lights are separate references, so nothing else links them. */
-static RE::ObjectRefHandle FindLightFixture(const RE::NiPoint3& a_position, float a_lightRadius)
-{
-	auto* tes = RE::TES::GetSingleton();
-	// shortcut: searches only the light's own cell, extend to its neighbours if fixtures on exterior cell borders matter
-	auto* cell = !tes ? nullptr : tes->interiorCell ? tes->interiorCell :
-	                                                  tes->GetCell(a_position);
-	if (!cell)
-		return {};
-
-	RE::NiPointer<RE::TESObjectREFR> fixture;
-	float fixtureRadius = 0.0f;
-	cell->ForEachReferenceInRange(a_position, a_lightRadius, [&](RE::TESObjectREFR* a_ref) {
-		const auto* bound = GetFixtureBound(a_ref, a_lightRadius);
-		if (!bound || bound->radius <= fixtureRadius || a_position.GetDistance(bound->center) > bound->radius)
-			return RE::BSContainer::ForEachResult::kContinue;
-		auto* base = a_ref->GetObjectReference();
-		const auto* model = base ? base->As<RE::TESModel>() : nullptr;
-		// Flames, glows and mist enclose lights too but cast no shadow.
-		if (!model || !model->GetModel() || _strnicmp(model->GetModel(), "effects\\", 8) == 0)
-			return RE::BSContainer::ForEachResult::kContinue;
-
-		const auto local = a_ref->Get3D()->world.Invert() * a_position;
-		const auto& [min, max] = base->boundData;
-		if (local.x >= min.x && local.x <= max.x && local.y >= min.y && local.y <= max.y && local.z >= min.z && local.z <= max.z) {
-			fixture.reset(a_ref);
-			fixtureRadius = bound->radius;
-		}
-		return RE::BSContainer::ForEachResult::kContinue;
-	});
-	return fixture ? fixture->GetHandle() : RE::ObjectRefHandle{};
-}
-
-void ScreenSpaceShadows::UpdateLightFixtures()
-{
-	static constexpr uint32_t kSearchInterval = 60;  // frames
 	const auto& llf = globals::features::lightLimitFix;
-	const uint32_t frame = globals::state->frameCount;
-	const size_t count = std::min<size_t>(llf.sceneLights.size(), LightLimitFix::MAX_LIGHTS);
+	const auto* camera = RE::Main::WorldRootCamera();
+	RE::NiFrustumPlanes frustum{};
+	if (camera)
+		Util::ComputeFrustumPlanes(frustum, camera->GetRuntimeData2().viewFrustum, camera->world);
 
-	static std::vector<float4> spheres;
-	spheres.assign(LightLimitFix::MAX_LIGHTS, float4{});
-	for (size_t i = 0; i < count; i++) {
-		auto* niLight = llf.sceneLights[i];
-		const auto& position = niLight->world.translate;
-		const float lightRadius = LLFCommon::RuntimeLightDataExt::Get(niLight)->radius;
-		auto& entry = lightFixtures[niLight];
-		entry.lastSeenFrame = frame;
+	struct Candidate
+	{
+		const LightLimitFix::ContactLight* light;
+		float distance;
+	};
+	static std::vector<Candidate> candidates;
+	candidates.clear();
+	for (const auto& light : llf.contactLights)
+		candidates.push_back({ &light, light.position.Length() });
 
-		// A known fixture stays while the light is within its sphere, so flicker cannot switch it.
-		const auto getBound = [&]() -> const RE::NiBound* {
-			const auto* bound = GetFixtureBound(entry.ref.get().get(), lightRadius);
-			return bound && position.GetDistance(bound->center) <= bound->radius ? bound : nullptr;
-		};
-		const auto* bound = getBound();
-		if (!bound && frame >= entry.nextSearchFrame) {
-			entry.ref = FindLightFixture(position, lightRadius);
-			entry.nextSearchFrame = frame + kSearchInterval + static_cast<uint32_t>(i % kSearchInterval);  // spread over frames
-			bound = getBound();
-		}
-		if (bound) {
-			const auto center = bound->center - llf.eyePositionCached;
-			spheres[i] = { center.x, center.y, center.z, bound->radius };
-		}
+	// With more lights than fit, fade the farthest ones out before they are dropped. Lights out of view count too, so
+	// that turning the camera does not change the fade.
+	float cutoff = FLT_MAX;
+	if (candidates.size() > MAX_CONTACT_LIGHTS) {
+		std::ranges::nth_element(candidates, candidates.begin() + MAX_CONTACT_LIGHTS, {}, &Candidate::distance);
+		cutoff = candidates[MAX_CONTACT_LIGHTS].distance;
+		candidates.resize(MAX_CONTACT_LIGHTS);
 	}
-	std::erase_if(lightFixtures, [&](const auto& a_item) { return a_item.second.lastSeenFrame != frame; });
-
-	auto* context = globals::d3d::context;
-	D3D11_MAPPED_SUBRESOURCE mapped;
-	DX::ThrowIfFailed(context->Map(lightFixtureSpheres->resource.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
-	memcpy(mapped.pData, spheres.data(), spheres.size() * sizeof(float4));
-	context->Unmap(lightFixtureSpheres->resource.get(), 0);
+	// Rays are dealt out in list order, and the engine reorders its lights. Their positions give an order that stays put.
+	std::ranges::sort(candidates, {}, [](const Candidate& candidate) {
+		const auto& position = candidate.light->position;
+		return std::tuple(position.x, position.y, position.z);
+	});
+	for (const auto& [light, distance] : candidates) {
+		const float range = kRange * light->radius;
+		const RE::NiPoint3 position = llf.eyePositionCached + RE::NiPoint3(light->position.x, light->position.y, light->position.z);
+		if (distance - range >= CONTACT_MAX_DISTANCE || (camera && !Util::IsSphereInFrustum(frustum, position, range)))
+			continue;
+		auto& entry = a_data.Lights[a_data.LightCount++];
+		entry.Position = light->position;
+		entry.InvRange = 1.0f / range;
+		entry.Intensity = light->intensity;
+		entry.Strength = std::clamp(4.0f * (1.0f - distance / cutoff), 0.0f, 1.0f);
+		// 24 units (a third of a metre) for a candle, 48 for a forge or larger. Longer rays cast furniture across the room, and
+		// those shadows vanish as soon as the object leaves the screen.
+		entry.Reach = std::clamp(light->radius * (24.0f / 256.0f), 24.0f, 48.0f);
+	}
 }
 
 bool ScreenSpaceShadows::DrawLocalContactShadows()
@@ -192,26 +157,29 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	ZoneScopedS(8);
 	TracyD3D11Zone(globals::state->tracyCtx, "SSS - Local Contact");
 
-	auto context = globals::d3d::context;
-	auto& llf = globals::features::lightLimitFix;
-	if (!LocalContactShadersReady() || !llf.loaded || !llf.lights || !llf.lightIndexList || !llf.lightGrid)
+	if (!LocalContactShaderReady() || !globals::features::lightLimitFix.loaded)
 		return false;
-	if (!nearestDepth.Build(globals::d3d::device, context) || nearestDepth.GetMipCount() < 2)
-		return false;
-
-	float2 renderSize = Util::ConvertToDynamic(float2{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight });
-	const uint32_t sizeX = std::min(((uint32_t)renderSize.x + 1u) / 2u, localContactBlurred->desc.Width);
-	const uint32_t sizeY = std::min(((uint32_t)renderSize.y + 1u) / 2u, localContactBlurred->desc.Height);
 
 	LocalContactCB data{};
-	data.FullSize[0] = (float)globals::game::graphicsState->screenWidth;
-	data.FullSize[1] = (float)globals::game::graphicsState->screenHeight;
+	GatherContactLights(data);
+	auto context = globals::d3d::context;
+	if (!data.LightCount) {
+		// Stays bound, so GetLocalContactFaceShadow does not switch off for the lights that are not traced.
+		static constexpr float kUnoccluded[4]{};
+		context->ClearUnorderedAccessViewFloat(localContactTexture->uav.get(), kUnoccluded);
+		return true;
+	}
+
+	const float2 screenSize{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight };
+	const float2 renderSize = Util::ConvertToDynamic(screenSize);
+	const uint32_t sizeX = std::min(((uint32_t)renderSize.x + 1u) / 2u, localContactTexture->desc.Width);
+	const uint32_t sizeY = std::min(((uint32_t)renderSize.y + 1u) / 2u, localContactTexture->desc.Height);
+	data.FullSize[0] = screenSize.x;
+	data.FullSize[1] = screenSize.y;
 	data.OutputSize[0] = (float)sizeX;
 	data.OutputSize[1] = (float)sizeY;
-	data.NearestDepthMips = nearestDepth.GetMipCount();
 	data.Strength = localContact.LocalContactStrength;
 	localContactCB->Update(data);
-	UpdateLightFixtures();
 
 	globals::profiler->BeginPass("ScreenSpaceShadows::LocalContact");
 	if (globals::state->frameAnnotations)
@@ -223,39 +191,22 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	context->CSSetConstantBuffers(5, 2, sharedBuffers);
 	auto* buffer = localContactCB->CB();
 	context->CSSetConstantBuffers(1, 1, &buffer);
-
-	const uint32_t groupsX = (sizeX + 7) / 8, groupsY = (sizeY + 7) / 8;
-	ID3D11ShaderResourceView* nullViews[3]{};
 	auto* depthSRV = Util::GetCurrentSceneDepthSRV(false);
 	context->CSSetShaderResources(0, 1, &depthSRV);
-	auto* nearestSRV = nearestDepth.GetSRV();
-	context->CSSetShaderResources(2, 1, &nearestSRV);
-	auto* fixtureSRV = lightFixtureSpheres->srv.get();
-	context->CSSetShaderResources(3, 1, &fixtureSRV);
-	ID3D11ShaderResourceView* lightViews[3]{ llf.lights->srv.get(), llf.lightIndexList->srv.get(), llf.lightGrid->srv.get() };
-	context->CSSetShaderResources(35, 3, lightViews);
-	// The sparse trace covers every other texel per axis, packed in the corner of the blurred texture until the blur
-	// overwrites it.
-	auto* blurredUAV = localContactBlurred->uav.get();
-	context->CSSetUnorderedAccessViews(0, 1, &blurredUAV, nullptr);
+	auto* uav = localContactTraceTexture->uav.get();
+	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 	context->CSSetShader(localContactShader.get(), nullptr, 0);
-	context->Dispatch((groupsX + 1) / 2, (groupsY + 1) / 2, 1);
+	context->Dispatch(((sizeX + 1) / 2 + 7) / 8, ((sizeY + 1) / 2 + 7) / 8, 1);  // quarter resolution
 
-	auto* filledUAV = localContactFilled->uav.get();
-	context->CSSetUnorderedAccessViews(0, 1, &filledUAV, nullptr);
-	auto* traceSRV = localContactBlurred->srv.get();
+	uav = localContactTexture->uav.get();
+	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+	auto* traceSRV = localContactTraceTexture->srv.get();
 	context->CSSetShaderResources(1, 1, &traceSRV);
-	context->CSSetShader(localContactFillShader.get(), nullptr, 0);
-	context->Dispatch(groupsX, groupsY, 1);
-	context->CSSetShaderResources(35, 3, nullViews);
-	context->CSSetShaderResources(1, 1, nullViews);
-
-	context->CSSetUnorderedAccessViews(0, 1, &blurredUAV, nullptr);
-	ID3D11ShaderResourceView* blurViews[2]{ nullptr, localContactFilled->srv.get() };
-	context->CSSetShaderResources(0, 2, blurViews);
 	context->CSSetShader(localContactBlurShader.get(), nullptr, 0);
-	context->Dispatch(groupsX, groupsY, 1);
-	context->CSSetShaderResources(1, 3, nullViews);
+	context->Dispatch((sizeX + 7) / 8, (sizeY + 7) / 8, 1);
+
+	ID3D11ShaderResourceView* nullViews[2]{};
+	context->CSSetShaderResources(0, 2, nullViews);
 	ID3D11UnorderedAccessView* nullUAV = nullptr;
 	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
 	context->CSSetShader(nullptr, nullptr, 0);
@@ -269,7 +220,7 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	return true;
 }
 
-void ScreenSpaceShadows::CreateLocalContactTextures()
+void ScreenSpaceShadows::CreateLocalContactTexture()
 {
 	// Occlusion and view depth (see LocalContactCS.hlsl).
 	D3D11_TEXTURE2D_DESC texDesc = screenSpaceShadowsTexture->desc;
@@ -279,15 +230,16 @@ void ScreenSpaceShadows::CreateLocalContactTextures()
 	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{ .Format = texDesc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D };
 	srvDesc.Texture2D.MipLevels = 1;
 	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{ .Format = texDesc.Format, .ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D };
-
-	auto create = [&](const char* name) {
-		auto texture = std::make_unique<Texture2D>(texDesc, name);
+	const auto create = [&](const char* a_name) {
+		auto texture = std::make_unique<Texture2D>(texDesc, a_name);
 		texture->CreateSRV(srvDesc);
 		texture->CreateUAV(uavDesc);
 		return texture;
 	};
-	localContactFilled = create("SSS::LocalContact Filled");
-	localContactBlurred = create("SSS::LocalContact Blurred");
+	localContactTexture = create("SSS::LocalContact");
+	texDesc.Width = (texDesc.Width + 1u) / 2u;
+	texDesc.Height = (texDesc.Height + 1u) / 2u;
+	localContactTraceTexture = create("SSS::LocalContactTrace");
 }
 
 uint ScreenSpaceShadows::GetScaledSampleCount()
@@ -496,7 +448,7 @@ void ScreenSpaceShadows::PostPrepass()
 
 	// Unbound while off: GetLocalContactShadow sees zero dimensions and skips its loads.
 	const bool localContactDrawn = localContact.LocalContactEnable && DrawLocalContactShadows();
-	ID3D11ShaderResourceView* localView = localContactDrawn ? localContactBlurred->srv.get() : nullptr;
+	ID3D11ShaderResourceView* localView = localContactDrawn ? localContactTexture->srv.get() : nullptr;
 	context->PSSetShaderResources(46, 1, &localView);
 }
 
@@ -528,25 +480,7 @@ bool ScreenSpaceShadows::HasShaderDefine(RE::BSShader::Type)
 void ScreenSpaceShadows::SetupResources()
 {
 	raymarchCB = new ConstantBuffer(ConstantBufferDesc<RaymarchCB>(), "SSS::RaymarchCB");
-	nearestDepth.SetupResources();
 	localContactCB = new ConstantBuffer(ConstantBufferDesc<LocalContactCB>(), "SSS::LocalContactCB");
-
-	{
-		D3D11_BUFFER_DESC desc{};
-		desc.Usage = D3D11_USAGE_DYNAMIC;
-		desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-		desc.StructureByteStride = sizeof(float4);
-		desc.ByteWidth = sizeof(float4) * LightLimitFix::MAX_LIGHTS;
-		lightFixtureSpheres = std::make_unique<Buffer>(desc, nullptr, "SSS::LightFixtureSpheres");
-
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-		srvDesc.Format = DXGI_FORMAT_UNKNOWN;
-		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-		srvDesc.Buffer.NumElements = LightLimitFix::MAX_LIGHTS;
-		lightFixtureSpheres->CreateSRV(srvDesc);
-	}
 
 	{
 		auto device = globals::d3d::device;
@@ -592,7 +526,7 @@ void ScreenSpaceShadows::SetupResources()
 		screenSpaceShadowsTexture = new Texture2D(texDesc, "SSS::ShadowTexture");
 		screenSpaceShadowsTexture->CreateSRV(srvDesc);
 		screenSpaceShadowsTexture->CreateUAV(uavDesc);
-		CreateLocalContactTextures();
+		CreateLocalContactTexture();
 	}
 }
 #undef I18N_KEY_PREFIX

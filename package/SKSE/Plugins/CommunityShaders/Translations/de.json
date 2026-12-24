@@ -2871,7 +2871,7 @@
     "feature.post_processing.color_grading.tonemapper.lottes_filmic.description": "Filmische Kurve von Timothy Lottes, beschrieben in seinem GDC-Vortrag „Advanced Techniques and Optimization of HDR Color Pipelines“. Auch als „AMD-Kurve“ bekannt.",
     "feature.post_processing.color_grading.tonemapper.melon.description": "Tonemapper von TripleMelon, der das ACES-Problem verschobener intensiver Farben behebt.",
     "feature.post_processing.color_grading.tonemapper.neutwo.description": "Neutwo-Tonemapper von Carlos Lopez, aus RenoDX.",
-    "feature.post_processing.color_grading.tonemapper.psychov.description": "PsychoV-30-Tonemapper von Carlos Lopez, aus RenoDX.",
+    "feature.post_processing.color_grading.tonemapper.psychov.description": "PsychoV-35-Tonemapper von Carlos Lopez, aus RenoDX.",
     "feature.post_processing.color_grading.tonemapper.reinhard.description": "Abbildung, vorgeschlagen in „Photographic Tone Reproduction for Digital Images“ von Reinhard et al. 2002.",
     "feature.post_processing.color_grading.tonemapper.reinhard_extended.description": "Erweiterte Abbildung, vorgeschlagen in „Photographic Tone Reproduction for Digital Images“ von Reinhard et al. 2002. Ein zusätzlicher Parameter legt die kleinste Leuchtdichte fest, die auf 1 abgebildet wird, wodurch hohe Leuchtdichten ausbrennen können.",
     "feature.post_processing.color_grading.tonemapper.uchimura_filmic.description": "Filmische Kurve von Hajime Uchimura, beschrieben in seinem CEDEC-Vortrag „HDR Theory and Practice“. Gekennzeichnet durch ihren linearen Mittelabschnitt. Auch als „Gran-Turismo-Kurve“ bekannt.",

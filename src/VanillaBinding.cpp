@@ -89,8 +89,8 @@ namespace VanillaBinding
 		bind(51, skylighting.texProbeCoverage);
 		bind(52, skylighting.texZenithOcclusion);
 		bind(53, skylighting.texShadowVisibility);
+		bind(54, physicalSky.texDirLightTr);
 		bind(60, terrainShadows.texShadowHeight);
-		bind(61, physicalSky.texTrLut);
 		bind(69, physicalSky.texCloudShadowMean);
 		bind(112, physicalSky.texShadowVolume);
 	}

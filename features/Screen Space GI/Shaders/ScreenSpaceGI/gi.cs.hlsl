@@ -109,7 +109,12 @@ void CalculateGI(
 
 	// Use screen-space position for noise indexing.
 	uint2 noiseCoord = uint2(normalizedScreenPos * OUT_FRAME_DIM);
+#ifdef TEMPORAL_DENOISER
+	// FrameCount stays 0 without TAA or upscaling, and the denoiser needs the noise to change every frame.
+	const float2 localNoise = SpatioTemporalNoise(noiseCoord, SharedData::FrameCountAlwaysActive);
+#else
 	const float2 localNoise = SpatioTemporalNoise(noiseCoord, SharedData::FrameCount);
+#endif
 	const float noiseSlice = localNoise.x;
 	const float noiseStep = localNoise.y;
 
@@ -124,6 +129,7 @@ void CalculateGI(
 	float2 radianceCoCg = 0;
 	// SH, YCoCg and the rotation are linear: sum hits raw, convert once.
 	float3 radianceSum = 0;
+	float radianceSumY = 0;
 	float3 radianceDirY = 0;
 	float3 radianceSpecular = 0;
 
@@ -245,7 +251,7 @@ void CalculateGI(
 #	endif
 
 				if (checkGI) {
-					// 4 * PI / 32 is folded out of the loop; this factor can be negative.
+					// PI / 32 is folded out of the loop; this factor can be negative.
 					float giBoost = 1 + GIDistanceCompensation * smoothstep(0, GICompensationMaxDist, s * EffectRadius);
 
 					// IL
@@ -257,14 +263,18 @@ void CalculateGI(
 					frontBackMult = frontBackMult < 0 ? 0.0 : frontBackMult;  // backface
 
 					if (frontBackMult > 0.f) {
-						float3 sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb * frontBackMult * giBoost;
+						float3 sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb * giBoost;
 						float3 diffuseRadiance = max(sampleRadiance * countbits(validBits), 0);
+						// The mask is already cosine-weighted: divide by what the composite's cosine lobe decodes for this direction.
+						float cosineDecode = 0.25 + 0.5 * saturate(dot(viewspaceNormal, sampleHorizonVec));
+						float diffuseY = Color::RGBToYCoCg(diffuseRadiance).r / cosineDecode;
 
 						radianceSum += diffuseRadiance;
-						radianceDirY += Color::RGBToYCoCg(diffuseRadiance).r * sampleHorizonVec;
+						radianceSumY += diffuseY;
+						radianceDirY += diffuseY * sampleHorizonVec;
 
 #	ifdef GI_SPECULAR
-						radianceSpecular += max(sampleRadiance * countbits(overlappedBitsSpecular), 0);
+						radianceSpecular += max(sampleRadiance * frontBackMult * countbits(overlappedBitsSpecular), 0);
 #	endif
 					}
 				}
@@ -293,15 +303,17 @@ void CalculateGI(
 	visibility = lerp(saturate(visibility), 0, depthFade);
 
 #ifdef GI
-	const float radianceScale = 4.0 * Math::PI * 0.03125 * rcpNumSlices;
+	const float radianceScale = 0.03125 * rcpNumSlices;
 
 	float3 radianceDirWS = ViewToWorldVector(radianceDirY, FrameBuffer::CameraViewInverse);
 	radianceY = SphericalHarmonics::Evaluate(radianceDirWS);
-	radianceY.x *= Color::RGBToYCoCg(radianceSum).r;  // band 0 does not depend on direction
-	radianceY *= radianceScale;
+	radianceY.x *= radianceSumY;  // band 0 does not depend on direction
+	radianceY *= Math::PI * radianceScale;
 	radianceY = lerp(radianceY, 0, depthFade);
 
+	// No cosine lobe decodes CoCg, so it is stored as irradiance / PI.
 	radianceCoCg = Color::RGBToYCoCg(radianceSum).gb * (radianceScale * GISaturation);
+	radianceCoCg = lerp(radianceCoCg, 0, depthFade);
 
 #	ifdef GI_SPECULAR
 	// Same estimator as visibilitySpecular; reflectance applies the BRDF.

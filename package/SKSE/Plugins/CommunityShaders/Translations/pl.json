@@ -2871,7 +2871,7 @@
     "feature.post_processing.color_grading.tonemapper.lottes_filmic.description": "Filmowa krzywa Timothy'ego Lottesa, opisana w jego wystąpieniu na GDC \"Advanced Techniques and Optimization of HDR Color Pipelines\". Znana także jako \"krzywa AMD\".",
     "feature.post_processing.color_grading.tonemapper.melon.description": "Mapper tonów zaprojektowany przez TripleMelon, aby naprawić problem ACES z przesuwaniem intensywnych kolorów.",
     "feature.post_processing.color_grading.tonemapper.neutwo.description": "Mapper tonów Neutwo autorstwa Carlosa Lopeza, z RenoDX.",
-    "feature.post_processing.color_grading.tonemapper.psychov.description": "Mapper tonów PsychoV 30 autorstwa Carlosa Lopeza, z RenoDX.",
+    "feature.post_processing.color_grading.tonemapper.psychov.description": "Mapper tonów PsychoV 35 autorstwa Carlosa Lopeza, z RenoDX.",
     "feature.post_processing.color_grading.tonemapper.reinhard.description": "Mapowanie zaproponowane w \"Photographic Tone Reproduction for Digital Images\" przez Reinharda i in., 2002.",
     "feature.post_processing.color_grading.tonemapper.reinhard_extended.description": "Rozszerzone mapowanie zaproponowane w \"Photographic Tone Reproduction for Digital Images\" przez Reinharda i in., 2002. Dodatkowy parametr użytkownika określa najmniejszą luminancję mapowaną na 1, co pozwala wypalać wysokie luminancje.",
     "feature.post_processing.color_grading.tonemapper.uchimura_filmic.description": "Filmowa krzywa Hajime Uchimury, opisana w jego wystąpieniu na CEDEC \"HDR Theory and Practice\". Charakteryzuje ją środkowa sekcja liniowa. Znana także jako \"krzywa Gran Turismo\".",

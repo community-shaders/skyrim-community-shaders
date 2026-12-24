@@ -53,6 +53,8 @@ Texture2D<float4> TexTrLut : register(t61);
 Texture2D<float4> TexSvLut : register(t62);
 Texture3D<float4> TexApLut : register(t63);
 Texture2D<unorm float> TexApShadow : register(t64);
+// Bound only for shaders that define PHYSSKY_CACHED_DIRLIGHT_TR.
+Texture2D<float4> TexDirLightTr : register(t54);
 Texture2D<float4> TexSkyTail : register(t66);
 #endif
 
@@ -443,7 +445,11 @@ Texture2D<float4> TexSkyTail : register(t66);
 	{
 		if (!SharedData::physSkyData.directionalLightEnabled)
 			return 1.0;
+#		if defined(PHYSSKY_CACHED_DIRLIGHT_TR) && !defined(PS_DEFERRED_RSRCS) && !defined(PS_PREPASS_RSRCS)
+		return TexDirLightTr.Load(int3(0, 0, 0)).rgb;
+#		else
 		return SampleTr(GetDirLightBodyDir(), samp, SharedData::physSkyData.diskAngularRadius.w);
+#		endif
 	}
 
 	float3 SampleViewCelestialTr(float3 direction, SamplerState samp)

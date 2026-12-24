@@ -1,4 +1,5 @@
 #define GRASS_INSTANCE_LIGHTING
+#define PHYSSKY_CACHED_DIRLIGHT_TR
 #include "Common/GrassInstance.hlsli"
 #include "Common/Random.hlsli"
 #ifdef GRASS_COLLISION
@@ -91,8 +92,12 @@ struct CullBucket
 
 	// Buckets are sorted by DispatchStart for lookup.
 	uint DispatchStart;
-	uint _entryPad1;
+	// GrassWindClass in GrassMeshLibrary.h.
+	uint WindClass;
 };
+
+static const uint WindClassNormal = 0;
+static const uint WindClassStill = 1;
 StructuredBuffer<CullBucket> Buckets : register(t4);
 
 cbuffer DispatchParams : register(b1)
@@ -386,13 +391,18 @@ uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, o
 
 	worldPos = world;
 
-	const float wavePeriod = bucket.WavePeriod;
-	wind = float2(
-		GrassInstance::WindScalar(localPos.xy, bucket.TimeBase * wavePeriod),
-		GrassInstance::WindScalar(localPos.xy, bucket.PrevTimeBase * wavePeriod));
+	// Still ground cover gets no wind. Underwater grass keeps the vanilla wave.
+	[branch] if (bucket.WindClass != WindClassStill)
+	{
+		const float wavePeriod = bucket.WavePeriod;
+		wind = float2(
+			GrassInstance::WindScalar(localPos.xy, bucket.TimeBase * wavePeriod),
+			GrassInstance::WindScalar(localPos.xy, bucket.PrevTimeBase * wavePeriod));
 #ifdef GRASS_COLLISION
-	wind = ApplyGrassWind(wind, localPos.xy, world.xy, dv.xy, float2(bucket.StormTimer, bucket.StormPrevTimer));
+		[branch] if (bucket.WindClass == WindClassNormal)
+			wind = ApplyGrassWind(wind, localPos.xy, world.xy, dv.xy, float2(bucket.StormTimer, bucket.StormPrevTimer));
 #endif
+	}
 
 	return drawGroup;
 }
