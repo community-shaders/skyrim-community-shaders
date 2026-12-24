@@ -14,22 +14,32 @@ namespace WaterEffects
 	 */
 	float4 WrapCausticsUV(float4 uv, float2 quadPixel)
 	{
+#if defined(CAUSTICS_POSITION_DDX)
+		return frac(uv);
+#else
 		return uv - Math::QuadReadTopLeft(floor(uv), quadPixel);
+#endif
 	}
 
-	float SampleCaustics(float2 uv)
+	// A stage without implicit derivatives defines CAUSTICS_POSITION_DDX and _DDY: the world position's xy derivatives, scaled by the mip
+	// bias. density is the UV's change per unit of position.
+	float SampleCaustics(float2 uv, float density)
 	{
+#if defined(CAUSTICS_POSITION_DDX)
+		return WaterCaustics.SampleGrad(SampColorSampler, uv, CAUSTICS_POSITION_DDX * density, CAUSTICS_POSITION_DDY * density).x;
+#else
 		return WaterCaustics.SampleBias(SampColorSampler, uv, SharedData::MipBias).x;
+#endif
 	}
 
 	// Approximate wavelength-dependent refraction by offsetting red/blue around green.
-	float3 SampleCausticsDispersion(float2 uv, float2 dispersionOffset)
+	float3 SampleCausticsDispersion(float2 uv, float2 dispersionOffset, float density)
 	{
-		float center = SampleCaustics(uv);
+		float center = SampleCaustics(uv, density);
 		float3 dispersed = float3(
-			SampleCaustics(uv - dispersionOffset * 0.75),
+			SampleCaustics(uv - dispersionOffset * 0.75, density),
 			center,
-			SampleCaustics(uv + dispersionOffset));
+			SampleCaustics(uv + dispersionOffset, density));
 		return lerp(center.xxx, dispersed, 0.5);
 	}
 
@@ -55,12 +65,12 @@ namespace WaterEffects
 			float2 dispersionOffset = float2(0.6, 0.8) * (0.025 * shoreFactorCaustics * saturate(causticsDistToWater / 256.0));
 
 			const float3 causticsHigh =
-				(causticsFade > 0.0) ? (min(SampleCausticsDispersion(causticsHighUV.xy, dispersionOffset), SampleCausticsDispersion(causticsHighUV.zw, dispersionOffset)) * 4.0) : 1.0.xxx;
+				(causticsFade > 0.0) ? (min(SampleCausticsDispersion(causticsHighUV.xy, dispersionOffset, 0.005), SampleCausticsDispersion(causticsHighUV.zw, dispersionOffset, 0.0025)) * 4.0) : 1.0.xxx;
 
 			dispersionOffset *= 0.5;
 
 			const float3 causticsLow =
-				(causticsFade < 1.0) ? (min(SampleCausticsDispersion(causticsLowUV.xy, dispersionOffset), SampleCausticsDispersion(causticsLowUV.zw, dispersionOffset)) * 4.0) : 1.0.xxx;
+				(causticsFade < 1.0) ? (min(SampleCausticsDispersion(causticsLowUV.xy, dispersionOffset, 0.0025), SampleCausticsDispersion(causticsLowUV.zw, dispersionOffset, 0.00125)) * 4.0) : 1.0.xxx;
 
 			const float3 caustics = lerp(causticsLow, causticsHigh, causticsFade);
 			result = lerp(1.0.xxx, caustics, shoreFactorCaustics);

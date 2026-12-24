@@ -328,6 +328,7 @@ namespace DCLF::Features::Grass
 				MeshSource source{ .key = lod,
 					.vertexDesc = lod->vertexDesc,
 					.indexCount = lod->indexCount,
+					.vertexCount = lod->vertexCount,
 					.canopyHeight = lod->canopyHeight,
 					.occlusionRadius = lod->occlusionRadius };
 				source.vertexBuffer.copy_from(lod->vertexBuffer);
@@ -520,10 +521,12 @@ namespace DCLF::Features::Grass
 			logger::warn("[DCLF] grass: mesh slot {} ({} indices, vertex desc {:#x}) is not drawn: {}", a_slot, a_mesh.source.indexCount, a_mesh.source.vertexDesc, a_why);
 			return true;
 		};
-		// Even, so each range starts on a word GrassIndicesCS writes whole.
-		const std::uint32_t even = (a_mesh.source.indexCount + 1) & ~1u;
-		if (even > GrassInstances::kIndexArenaIndices)
-			return fail("it has more indices than the whole index arena");
+		const std::uint32_t triangles = a_mesh.source.indexCount / 3;
+		if (!triangles || !a_mesh.source.vertexCount)
+			return fail("it has no triangles or no vertices");
+		if (triangles + a_mesh.source.vertexCount > GrassInstances::kMaxMeshLeads)
+			return fail("it has more vertices and triangles than R16 indices can tell apart");
+		const std::uint32_t size = GrassInstances::MeshArenaIndices(a_mesh.source.indexCount, a_mesh.source.vertexCount);
 		// The render thread's registry. The scene work uses its own on its own thread.
 		GpuResources::MeshLease lease;
 		const Util::Outcome outcome = GpuResources::Frame().LeaseMesh(a_mesh.source.vertexBuffer.get(), a_mesh.source.indexBuffer.get()).Take(lease);
@@ -533,16 +536,16 @@ namespace DCLF::Features::Grass
 		}
 		if (!outcome.Ready())
 			return fail(outcome.why);
-		const std::uint32_t first = org::buffers::AllocateRange(freeIndices, indexEnd, even, GrassInstances::kIndexArenaIndices);
+		const std::uint32_t first = org::buffers::AllocateRange(freeIndices, indexEnd, size, GrassInstances::kIndexArenaIndices);
 		if (first == org::buffers::kNoRange) {
 			if (std::ranges::find(arenaWaiting, a_slot) == arenaWaiting.end())
 				arenaWaiting.push_back(a_slot);
 			return false;
 		}
-		a_mesh.arenaIndices = even;
+		a_mesh.arenaIndices = size;
 		a_mesh.row = { .vertexRef = lease.vertex.buffer.ref, .indexRef = lease.index.buffer.ref, .vertexDesc = a_mesh.source.vertexDesc,
 			.indexCount = a_mesh.source.indexCount, .vertexStride = static_cast<std::uint32_t>(a_mesh.source.vertexDesc & 0xF) * 4,
-			.firstIndex = first };
+			.firstIndex = first, .vertexCount = a_mesh.source.vertexCount };
 		a_mesh.vertexOwner = std::move(lease.vertex.owner);
 		a_mesh.indexOwner = std::move(lease.index.owner);
 		a_mesh.resolved = true;

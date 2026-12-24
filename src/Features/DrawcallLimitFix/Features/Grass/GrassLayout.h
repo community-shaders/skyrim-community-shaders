@@ -43,11 +43,19 @@ namespace DCLF::GrassInstances
 	inline constexpr std::uint32_t kNoIndices = ~0u;
 	// The index arena's size in R16 indices. A mesh that finds no room in it is not drawn until another mesh leaves,
 	// and the grass report says so.
-	inline constexpr std::uint32_t kIndexArenaIndices = 1u << 18;
+	inline constexpr std::uint32_t kIndexArenaIndices = 1u << 20;
+	// An R16 index names a lead: one of the mesh's vertices, or past them a copy of one, of which there are at most one a triangle.
+	inline constexpr std::uint32_t kMaxMeshLeads = 1u << 16;
+
+	/** @brief A mesh's range of the index arena: its indices, padded to a whole word, then a 32-bit word per possible lead. */
+	constexpr std::uint32_t MeshArenaIndices(std::uint32_t a_indexCount, std::uint32_t a_vertexCount)
+	{
+		return ((a_indexCount + 1) & ~1u) + 2 * (a_vertexCount + a_indexCount / 3);
+	}
 
 	/**
-	 * @brief Indices are R16. The draws read them from the index arena, where GrassIndicesCS copies indexCount of them from indexRef
-	 * to firstIndex every frame.
+	 * @brief Indices are R16. The draws read them from the index arena, where GrassIndicesCS writes indexCount of them from indexRef's
+	 * to firstIndex every frame, and the leads that tell the mesh's triangles apart behind them.
 	 */
 	struct MeshRow
 	{
@@ -57,9 +65,10 @@ namespace DCLF::GrassInstances
 		std::uint32_t indexCount = 0;
 		std::uint32_t vertexStride = 0;
 		std::uint32_t firstIndex = kNoIndices;  // in the index arena, even
-		std::uint32_t pad[3]{};
+		std::uint32_t vertexCount = 0;
+		std::uint32_t pad[2]{};
 	};
-	static_assert(sizeof(MeshRow) == 48 && offsetof(MeshRow, indexCount) == 24 && offsetof(MeshRow, firstIndex) == 32);
+	static_assert(sizeof(MeshRow) == 48 && offsetof(MeshRow, indexCount) == 24 && offsetof(MeshRow, firstIndex) == 32 && offsetof(MeshRow, vertexCount) == 36);
 
 	// Tier 0 is the full mesh. Tiers 1 and 2 are Grass Optimizations' _LOD0 and _LOD1 meshes.
 	inline constexpr std::uint32_t kTiers = 3;
@@ -181,7 +190,7 @@ namespace DCLF::GrassInstances
 		std::array<std::byte, 64> collision{};  // GrassCollision::PerFrame
 		float eye[4]{};
 		RenderGraph::BufferRef feedback;  // TextureFeedback::Ref, or null
-		std::uint32_t reserved[2]{};
+		RenderGraph::BufferRef indexArena;
 		CullRow cull;
 		WindRow wind;
 	};
@@ -190,14 +199,17 @@ namespace DCLF::GrassInstances
 				  offsetof(DrawRow, windVector) == 64 && offsetof(DrawRow, timeBase) == 80 && offsetof(DrawRow, dirLightDirection) == 96 &&
 				  offsetof(DrawRow, dirLightColor) == 112 && offsetof(DrawRow, ambientColor) == 128 && offsetof(DrawRow, shadowMaskIndex) == 144 &&
 				  offsetof(DrawRow, collisionIndex) == 148 && offsetof(DrawRow, bucketSlots) == 152 && offsetof(DrawRow, flags) == 156 &&
-				  offsetof(DrawRow, collision) == 160 && offsetof(DrawRow, eye) == 224 && offsetof(DrawRow, feedback) == 240 && offsetof(DrawRow, cull) == 256 && offsetof(DrawRow, wind) == 384);
+				  offsetof(DrawRow, collision) == 160 && offsetof(DrawRow, eye) == 224 && offsetof(DrawRow, feedback) == 240 && offsetof(DrawRow, indexArena) == 248 && offsetof(DrawRow, cull) == 256 && offsetof(DrawRow, wind) == 384);
 
 	// The draws buffer is fixed size, not versioned. A draw slot is bucket * 3 + tier. After the header come two count arrays,
-	// then four DrawArgs arrays: phase 1 depth, phase 2 depth, and one per colour program.
+	// then a DrawArgs array per depth phase.
 	inline constexpr std::uint32_t kMaxBuckets = 1024;
 	inline constexpr std::uint32_t kMaxDrawSlots = kTiers * kMaxBuckets;
 
-	/** @brief The draw counts are read by ExecuteIndirect as its count. */
+	/**
+	 * @brief The phases' draw counts are read by ExecuteIndirect as its count. colourDraws are the draw slots with grass per colour
+	 * program, whose resolve draws nothing at 0.
+	 */
 	struct DrawsHeader
 	{
 		std::uint32_t phaseOneDraws = 0, phaseTwoDraws = 0, colourDraws[2]{};
@@ -208,7 +220,7 @@ namespace DCLF::GrassInstances
 	};
 	static_assert(sizeof(DrawsHeader) == 64 && offsetof(DrawsHeader, retests) == 16 && offsetof(DrawsHeader, phaseOneInstances) == 24 &&
 				  offsetof(DrawsHeader, stats) == 32);
-	inline constexpr std::uint32_t kStatLive = 0, kStatOutside = 1, kStatThinned = 2, kStatFaded = 3, kStatFar = 4;
+	inline constexpr std::uint32_t kStatLive = 0, kStatOutside = 1, kStatThinned = 2, kStatFaded = 3, kStatFar = 4, kStatCopies = 5;
 
 	/**
 	 * @brief The instance word, then DrawIndexedInstanced arguments. D3D12 below Shader Model 6.8 writes the word into a push constant.
@@ -231,10 +243,8 @@ namespace DCLF::GrassInstances
 	inline constexpr std::uint64_t kPhaseOneCountsOffset = kCountsOffset + kMaxDrawSlots * sizeof(std::uint32_t);
 	inline constexpr std::uint64_t kPhaseOneArgs = kPhaseOneCountsOffset + kMaxDrawSlots * sizeof(std::uint32_t);
 	inline constexpr std::uint64_t kPhaseTwoArgs = kPhaseOneArgs + kMaxDrawSlots * sizeof(DrawArgs);
-	inline constexpr std::uint64_t kColourArgs[2] = { kPhaseTwoArgs + kMaxDrawSlots * sizeof(DrawArgs), kPhaseTwoArgs + 2ull * kMaxDrawSlots * sizeof(DrawArgs) };
-	inline constexpr std::uint64_t kDrawsBytes = kColourArgs[1] + kMaxDrawSlots * sizeof(DrawArgs);
-	static_assert(kCountsOffset == 64 && kPhaseOneCountsOffset == 12352 && kPhaseOneArgs == 24640 && kPhaseTwoArgs == 98368 && kColourArgs[0] == 172096 &&
-				  kColourArgs[1] == 245824 && kDrawsBytes == 319552);
+	inline constexpr std::uint64_t kDrawsBytes = kPhaseTwoArgs + kMaxDrawSlots * sizeof(DrawArgs);
+	static_assert(kCountsOffset == 64 && kPhaseOneCountsOffset == 12352 && kPhaseOneArgs == 24640 && kPhaseTwoArgs == 98368 && kDrawsBytes == 172096);
 
 	// The visible list holds 12 bytes per instance slot. Visible entries fill the first 2 words per slot.
 	// The retest list of phase 1's occluded instances starts at kRetestOffsetPerUnit * units bytes.

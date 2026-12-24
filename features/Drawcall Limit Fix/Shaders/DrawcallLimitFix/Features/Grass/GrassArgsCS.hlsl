@@ -1,7 +1,7 @@
 // Drawcall Limit Fix. Grass draw arguments. One thread per draw slot, bucket * 3 + tier, packs the slot's DrawIndexedInstanced into
 // one of the draws buffer's arrays, counted for ExecuteIndirect. Empty slots, and meshes without a range of the index arena, pack
 // nothing. The vertex offset carries the draw slot above the 16 bits of a mesh's vertex (RunGrass.hlsl reads it back).
-// Mode 1 packs phase 1's depth draws, mode 2 phase 2's, and mode 3 the colour draws. The depth commit zeroes the counts.
+// Mode 1 packs phase 1's depth draws, mode 2 phase 2's, and mode 3 counts the slots each colour program has to resolve. The depth commit zeroes the counts.
 // A count is clamped to the bucket's range capacity, as GrassCullCS's Append stores nothing past it.
 // firstInstance is the start of the draw's visible range. D3D12's SV_InstanceID does not count from it, so each draw's arguments
 // follow a word with its first instance, which D3D12's signature writes into the push data.
@@ -37,7 +37,6 @@ static const uint kPhaseOneCountsOffset = kCountsOffset + kMaxDrawSlots * 4;
 static const uint kPhaseOneArgs = kPhaseOneCountsOffset + kMaxDrawSlots * 4;
 static const uint kDrawArgsBytes = 24;  // the first instance word, then the arguments
 static const uint kPhaseTwoArgs = kPhaseOneArgs + kMaxDrawSlots * kDrawArgsBytes;
-static const uint kColourArgs = kPhaseTwoArgs + kMaxDrawSlots * kDrawArgsBytes;  // the second colour program's follow, kMaxDrawSlots * 24 on
 
 // a_mesh: the mesh's index count and first index.
 void Pack(RWByteAddressBuffer a_draws, uint a_counter, uint a_array, uint2 a_mesh, uint a_slot, uint a_instances, uint a_first)
@@ -85,6 +84,7 @@ void Pack(RWByteAddressBuffer a_draws, uint a_counter, uint a_array, uint2 a_mes
 			Pack(draws, kPhaseTwoDraws, kPhaseTwoArgs, indices, a_id, count - phaseOne, tier == 2 ? first : first + phaseOne);
 	} else if (count) {
 		const uint program = (buckets.Load(bucketBase + 12) & kBucketTruePbr) != 0 ? 1u : 0u;
-		Pack(draws, kColourDraws + program * 4, kColourArgs + program * kMaxDrawSlots * kDrawArgsBytes, indices, a_id, count, first);
+		uint before;
+		draws.InterlockedAdd(kColourDraws + program * 4, 1u, before);
 	}
 }

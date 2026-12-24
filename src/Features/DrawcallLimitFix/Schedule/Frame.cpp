@@ -115,6 +115,7 @@ namespace DCLF::Schedule
 			"core.sort-scatter",
 			"core.forward-sort",
 			"diag.before-colour",
+			"grass.resolve",
 			"main-view.colour",
 			"diag.after-colour",
 			"core.direct",

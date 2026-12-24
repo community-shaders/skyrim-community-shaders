@@ -39,8 +39,8 @@ namespace DCLF::Features::Grass
 			const double drawsOne = per(a_counts.phaseOneDraws), drawsTwo = per(a_counts.phaseTwoDraws), colour = per(a_counts.colourDraws), pbr = per(a_counts.pbrDraws);
 			a_text += fmt::format("[DCLF] grass cull over {} frames: per frame {:.0f} live instances, {:.0f} beyond the distance, {:.0f} outside the frustum, {:.0f} thinned, {:.0f} faded, {:.0f} tested, "
 								  "{:.0f} drawn by phase 1, {:.0f} occluded by the last frame's HZB, {:.0f} of them brought back by phase 2; draws per frame "
-								  "{:.1f} phase 1, {:.1f} phase 2, {:.1f} colour ({:.1f} base, {:.1f} pbr)\n",
-				frames, live, beyond, outside, thinned, faded, tested, phaseOne, retests, phaseTwo, drawsOne, drawsTwo, colour + pbr, colour, pbr);
+								  "{:.1f} phase 1, {:.1f} phase 2, {:.1f} colour ({:.1f} base, {:.1f} pbr); {:.0f} triangles led by a copied vertex\n",
+				frames, live, beyond, outside, thinned, faded, tested, phaseOne, retests, phaseTwo, drawsOne, drawsTwo, colour + pbr, colour, pbr, per(a_counts.copies));
 		}
 
 		void DrawsText(std::string& a_text)

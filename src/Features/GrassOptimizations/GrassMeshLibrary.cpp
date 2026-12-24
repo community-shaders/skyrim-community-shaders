@@ -284,6 +284,7 @@ void GrassMeshLibrary::LoadLODMesh(LODMesh& entry, const std::string& stem, LODT
 				entry.vertexDesc = *reinterpret_cast<const uint64_t*>(&grd.vertexDesc) | 0x8000000000000080ull;
 				entry.vertexStride = VertexStrideFromDesc(entry.vertexDesc);
 				entry.indexCount = 3u * ts->GetTrishapeRuntimeData().triangleCount;
+				entry.vertexCount = ts->GetTrishapeRuntimeData().vertexCount;
 				const auto& bound = ts->GetModelData().modelBound;
 				entry.boundExtent = bound.center.Length() + bound.radius;
 				entry.canopyHeight = GrassLighting::GetCanopyHeight(bound.center.z, bound.radius);

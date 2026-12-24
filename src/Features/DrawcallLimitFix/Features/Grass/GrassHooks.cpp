@@ -61,6 +61,7 @@ namespace DCLF::Features::Grass
 			event.mesh.indexBuffer.copy_from(a_add.indexBuffer);
 			event.mesh.vertexDesc = a_add.vertexDesc;
 			event.mesh.indexCount = a_add.triangleCount * 3;
+			event.mesh.vertexCount = a_add.vertexCount;
 			Push(std::move(event));
 		}
 

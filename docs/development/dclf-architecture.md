@@ -2894,6 +2894,29 @@ keeps on the node. One hidden without a visible full tree leaves a hole.
 -   Measured: mirror parity 0 missing, stale or differing with up to 597 shapes and 10,139 instances; 6-25% of instances in view
     occluded.
 
+#### Grass: a visibility buffer
+
+Dense grass is bound by its vertices, so the main view runs them once (`Features/Grass/`, `package/Shaders/RunGrass.hlsl`).
+
+-   **The Z-prepass writes IDs.** Grass's depth draws write `cs.dclf.grass-ids` (R32G32_UINT, one texel in interiors) with their depth,
+    in a raster pass of their own after the bucket draws, which stay depth-only: x is the instance slot + 1, 0 where no grass is, and y
+    the triangle's lead. Phase one clears the target, phase two loads it.
+-   **The lead names the triangle.** A flat value comes from a triangle's first vertex, so `GrassIndicesCS` gives each triangle of a
+    mesh a first index that no other triangle of the mesh starts with: it rotates the triangle to a vertex that is still free, or else
+    starts it with a copy of its first vertex, an index past the mesh's vertices. The words behind the mesh's indices in the arena give
+    a lead's triangle and a copy's vertex. `SV_PrimitiveID` would name the triangle too, but it stops the hardware from sharing vertices
+    between triangles, which more than doubles the prepass. Vertices plus triangles must fit in 65536; a mesh past that is not drawn, and
+    the log says so.
+-   **The resolve shades each pixel once** (`GrassResolvePass`, `cs.dclf.grass-resolve`, before the main colour draws), with a
+    fullscreen draw per colour program. It runs the vertex stage's code for the triangle's three vertices, and takes the weights and the
+    screen derivatives of the texture coordinate and the position from their clip positions, since a pixel's neighbours can be other
+    triangles. So the shading has no `ddx` or `SampleBias`: it samples with `SampleGrad`, the mip bias scaled into the gradients.
+-   **A stale ID is caught by depth.** Draws after grass's own (phase two, terrain, first person) leave the IDs under them. The resolve
+    computes the triangle's depth at the pixel and leaves the pixel when it is not the depth buffer's, within the rasterizer's vertex
+    snapping. What is closer than that belongs to an object whose EQUAL colour draw comes after the resolve and covers it.
+-   A draw family takes this path with `DrawFamilyBuild::VisibilityThenResolve`, `main.target` (the ID texture) and a resolve pass of its
+    own. The CPU-driven pipeline draws the IDs after its depth pass and runs the same resolve.
+
 #### LOD gates: the scene side
 
 The engine's object and terrain LOD swaps (Upgrade, Downgrade, InitialLoad `Func2`s) are held until DCLF's claims cover the incoming
@@ -3421,7 +3444,7 @@ engine boundary are the GPU path's: the same objects are DCLF's; only how they a
     commands in DXVK's command buffer"). The graph runs on descriptor buffers alone, with BasicRHI's shaders lowered to them
     (BasicRHI README, "Two Vulkan binding models"), and DXVK switches to them at device creation (render-graph.md, "Descriptor
     buffers, negotiated").
--   **The draw families** (tree LOD, grass) are drawn in their own rendering after main depth and after main colour, from
+-   **The draw families** (tree LOD, grass) are drawn in their own rendering after main depth and, but for grass, whose colour is its resolve pass, after main colour, from
     their single-phase GPU cull in the depth site's pre-work; a family takes part through its contribution's `main.direct`
     (its draw row and arguments outside ORG), else it is the engine's in CPU mode.
 -   **Portal-strict point lights'** casters and local shadow volumes are gated on the CPU as on the GPU

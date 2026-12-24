@@ -45,6 +45,7 @@ namespace GrassShared
 		ID3D11Buffer* vertexBuffer = nullptr;
 		ID3D11Buffer* indexBuffer = nullptr;
 		uint32_t triangleCount = 0;
+		uint32_t vertexCount = 0;
 
 		RE::NiBound modelBound{};
 		float wavePeriod = 1.0f;

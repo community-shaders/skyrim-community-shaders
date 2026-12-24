@@ -610,6 +610,7 @@ namespace SceneRenderer
 		{
 			rhi::PipelinePtr depth;
 			std::array<rhi::PipelinePtr, 2> colours;  // the second is null with one colour program
+			bool frontCCW = false;
 		};
 		// Render thread. Each is asked of the lane only once.
 		std::array<std::atomic<bool>, kDrawFamilyLanes> familyAsked{};  // native's game half asks (the draw families' decision)
@@ -1573,7 +1574,7 @@ namespace SceneRenderer
 
 		/** @brief A draw family's depth pipeline and one colour pipeline per colour program. */
 		static org::services::PipelinePayload BuildDrawFamily(rhi::Device a_device, rhi::PipelineLayoutHandle a_zLayout, const ShaderPrograms::DrawProgram* a_program,
-			std::uint8_t a_colours, TargetFormats a_targets, rhi::BlendState a_blend, bool a_frontCCW, std::string_view a_label);
+			std::uint8_t a_colours, bool a_visibility, TargetFormats a_targets, rhi::BlendState a_blend, bool a_frontCCW, std::string_view a_label);
 
 		/**
 		 * @brief The refraction pipeline. FUN_1414b4860 binds kREFRACTION_NORMALS alone as RT0 with depth LESS_EQUAL and no writes.

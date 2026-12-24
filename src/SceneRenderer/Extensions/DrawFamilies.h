@@ -196,6 +196,8 @@ namespace SceneRenderer::Extensions
 	/** @brief Any thread, after InstallFeatures. */
 	const DrawFamilySet& DrawFamilies();
 	inline const DrawFamilyEntry& DrawFamilyOf(Api::DrawFamily a_family) { return DrawFamilies()[static_cast<std::size_t>(a_family)]; }
+	/** @brief Whether the family in slot a_family writes IDs in the Z-prepass, in a raster pass of its own, and its feature's resolve pass is its colour. */
+	inline bool Resolves(std::size_t a_family) { return DrawFamilies()[a_family].contribution.program.build == Api::DrawFamilyBuild::VisibilityThenResolve; }
 	/** @brief Any thread, after InstallFeatures. The family whose program uses a_shaderType, or Count. */
 	Api::DrawFamily DrawFamilyOfShader(std::uint8_t a_shaderType);
 	/** @brief Any thread, after InstallFeatures. Bytes of a trees view's face latch values, rounded to 256. */

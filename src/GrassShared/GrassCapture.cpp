@@ -162,6 +162,7 @@ namespace GrassShared
 			e.vertexBuffer = reinterpret_cast<ID3D11Buffer*>(rendererData->vertexBuffer);
 			e.indexBuffer = reinterpret_cast<ID3D11Buffer*>(rendererData->indexBuffer);
 			e.triangleCount = (uint32_t)shape->GetTrishapeRuntimeData().triangleCount;
+			e.vertexCount = (uint32_t)shape->GetTrishapeRuntimeData().vertexCount;
 			e.modelBound = shape->GetModelData().modelBound;
 			e.wavePeriod = prop->GetGrassRuntimeData().wavePeriod;
 			e.clampMode = (uint32_t)static_cast<RE::BSLightingShaderMaterialBase*>(material)->textureClampMode;

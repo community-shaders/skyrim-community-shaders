@@ -758,7 +758,7 @@ namespace SceneRenderer::Direct
 		CountDrawn(a_context, a_context.drawn - before);
 	}
 
-	void RecordFamilyDraws(RecordContext& a_context)
+	void RecordFamilyDraws(RecordContext& a_context, std::uint32_t a_families)
 	{
 		const auto& bindings = a_context.bindings;
 		const bool colour = a_context.pass == RecordPass::Colour;
@@ -770,7 +770,7 @@ namespace SceneRenderer::Direct
 		for (std::size_t f = 0; f < bindings.families.size() && f < Extensions::kDrawFamilies; ++f) {
 			const FamilyDraw& draw = bindings.families[f];
 			const auto& family = families[f];
-			if (!draw.pipelines || !draw.arguments.valid() || !family.taken || !family.contribution.main.record)
+			if (!((a_families >> f) & 1u) || !draw.pipelines || !draw.arguments.valid() || !family.taken || !family.contribution.main.record)
 				continue;
 			// A family's colour tests EQUAL against its depth draw.
 			if (colour) {
