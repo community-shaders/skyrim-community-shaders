@@ -1,13 +1,14 @@
+#include "RTGI/Resources.hlsli"
 #include "Common/SharedData.hlsli"
 #include "RTGI/Common.hlsli"
 
-StructuredBuffer<uint2> TraceList : register(t0);
-StructuredBuffer<uint2> Rays : register(t1);
-StructuredBuffer<uint2> PreviousRays : register(t2);
-StructuredBuffer<uint> ProbeInfo : register(t3);
-RWTexture2D<float4> RadianceRW : register(u0);  // Light of what lies there, but for the sky, and the share of the sky in sight
-RWTexture2D<float4> RadianceSumRW : register(u1);
-RWTexture2D<float> WeightSumRW : register(u2);  // The weights a texel gets add up to about 1 at most: no sum outgrows a half float
+ORG_HEADER_SRV(StructuredBuffer<uint2>, TraceList, 0)
+ORG_HEADER_SRV(StructuredBuffer<uint2>, Rays, 1)
+ORG_HEADER_SRV(StructuredBuffer<uint2>, PreviousRays, 2)
+ORG_HEADER_SRV(StructuredBuffer<uint>, ProbeInfo, 3)
+ORG_HEADER_UAV(RWTexture2D<float4>, RadianceRW, 0)  // Light of what lies there, but for the sky, and the share of the sky in sight
+ORG_HEADER_UAV(RWTexture2D<float4>, RadianceSumRW, 1)
+ORG_HEADER_UAV(RWTexture2D<float>, WeightSumRW, 2)  // The weights a texel gets add up to about 1 at most: no sum outgrows a half float
 
 groupshared float4 GroupRadiance[RTGI::RADIANCE_TILE * RTGI::RADIANCE_TILE];
 groupshared float4 GroupLight[RTGI::RAYS_PER_PROBE];

@@ -1,11 +1,12 @@
+#include "RTGI/Resources.hlsli"
 #include "RTGI/Common.hlsli"
 
-StructuredBuffer<uint2> TraceList : register(t0);
-StructuredBuffer<uint2> Rays : register(t1);
-StructuredBuffer<uint2> PreviousRays : register(t2);
-StructuredBuffer<uint> ProbeInfo : register(t3);
-RWTexture2D<float2> DistanceRW : register(u0);  // Distance and its square in cells
-RWTexture2D<float4> DistanceSumRW : register(u1);
+ORG_HEADER_SRV(StructuredBuffer<uint2>, TraceList, 0)
+ORG_HEADER_SRV(StructuredBuffer<uint2>, Rays, 1)
+ORG_HEADER_SRV(StructuredBuffer<uint2>, PreviousRays, 2)
+ORG_HEADER_SRV(StructuredBuffer<uint>, ProbeInfo, 3)
+ORG_HEADER_UAV(RWTexture2D<float2>, DistanceRW, 0)  // Distance and its square in cells
+ORG_HEADER_UAV(RWTexture2D<float4>, DistanceSumRW, 1)
 
 groupshared float2 GroupDistance[RTGI::DISTANCE_TILE * RTGI::DISTANCE_TILE];
 

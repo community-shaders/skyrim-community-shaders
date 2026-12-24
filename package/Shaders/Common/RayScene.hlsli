@@ -105,8 +105,20 @@ struct RaySceneObject
 					// Of a deformed object, where the frame's Parts have its partitions, plus one.
 	float Opacity;                // of the material. 1 for a surface that is not blended
 	uint Normal, NormalSampler;  // of the normal map, or 0: effects, water and shadow casters have none here
-	uint Padding;
+	uint Shading;                // kRaySceneShading*: how the surface's colour comes about. 0 for grass and tree LOD
+	uint2 MaterialRow;           // ref: DCLF's material row as this frame's draws read it, or null for shadow casters, grass and tree LOD
+	uint2 Emit;                  // four halves: the colour of the property's emittance and the property's alpha. Effects alone have it.
 };
+// In RaySceneObject::Shading. Must match kShading* in RayRegistry.h.
+static const uint kRaySceneShadingLandWeights = 0xFF;            // a landscape's layer weights in its vertices: two unorm4 from this byte on. 0: it is none.
+static const uint kRaySceneShadingVertexColour = 1u << 8;        // the texture's colour is multiplied by the vertices'
+static const uint kRaySceneShadingSnow = 1u << 9;                // projected snow covers what faces up
+static const uint kRaySceneShadingPaletteColour = 1u << 10;      // an effect's palette gives its colour
+static const uint kRaySceneShadingPaletteAlpha = 1u << 11;       // and its alpha
+static const uint kRaySceneShadingIgnoreTextureAlpha = 1u << 12;  // an effect's texture has colour alone
+static const uint kRaySceneShadingFalloff = 1u << 13;            // an effect fades with the angle it is seen from
+static const uint kRaySceneShadingGlows = 1u << 14;              // an effect that adds light of its own, and takes none of the scene's
+static const uint kRaySceneShadingTexture = 1u << 15;            // an effect has a texture
 static const uint kRaySceneLayoutDeformed = 1u << 24;
 
 // A partition of a deformed object. Must match PartRow in RayRegistry.h.
@@ -381,6 +393,41 @@ RaySceneSurface RayScene_SurfaceAt(RaySceneFrame a_scene, RayDesc a_ray, RayScen
 	surface.Normal = size > 1.0e-6f ? smooth / size * (a_hit.FrontFace ? 1.0f : -1.0f) : surface.TriangleNormal;
 	return surface;
 }
+
+// The colours of a triangle's vertices, 1 where the mesh has none.
+void RayScene_FetchColours(RaySceneFrame a_scene, RaySceneObject a_object, uint a_range, uint a_primitive, out float4 a_colours[3], out float4 a_weights[2][3])
+{
+	uint first = a_primitive * 3;
+	if (a_object.Layout & kRaySceneLayoutDeformed) {
+		StructuredBuffer<RayScenePart> parts = ResourceDescriptorHeap[a_scene.Parts];
+		const RayScenePart part = parts[a_object.Ranges - 1 + a_range];
+		a_object.Vertices = part.Vertices;
+		a_object.Indices = part.Indices;
+		a_object.Layout = part.Layout;
+	} else if (a_object.Ranges) {
+		StructuredBuffer<uint> ranges = ResourceDescriptorHeap[a_scene.Ranges];
+		first += ranges[a_object.Ranges - 1 + a_range];
+	}
+	const uint stride = a_object.Layout & 0xFF, colourAt = (a_object.Layout >> 16) & 0xFF, weightsAt = a_object.Shading & kRaySceneShadingLandWeights;
+	[unroll] for (uint i = 0; i < 3; ++i)
+	{
+		const uint at = a_object.Indices.y + (first + i) * 2;
+		const uint pair = DeviceLoad(uint, uint2(a_object.Indices.x, at & ~3u));
+		const DeviceRef vertex_ = DeviceRefAdd(a_object.Vertices, ((at & 2) ? pair >> 16 : pair & 0xFFFF) * stride);
+		a_colours[i] = 1.0f;
+		a_weights[0][i] = a_weights[1][i] = 0.0f;
+		if (colourAt != 0xFF) {
+			const uint packed = DeviceLoad(uint, DeviceRefAdd(vertex_, colourAt));
+			a_colours[i] = float4((packed >> uint4(0, 8, 16, 24)) & 0xFF) / 255.0f;
+		}
+		if (weightsAt != 0) {
+			const uint2 packed = DeviceLoad(uint2, DeviceRefAdd(vertex_, weightsAt));
+			a_weights[0][i] = float4((packed.x >> uint4(0, 8, 16, 24)) & 0xFF) / 255.0f;
+			a_weights[1][i] = float4((packed.y >> uint4(0, 8, 16, 24)) & 0xFF) / 255.0f;
+		}
+	}
+}
+float4 RayScene_Interpolate(float4 a_values[3], float2 a_bary) { return a_values[0] * (1.0f - a_bary.x - a_bary.y) + a_values[1] * a_bary.x + a_values[2] * a_bary.y; }
 
 #endif  // CS_ORG_BINDLESS
 

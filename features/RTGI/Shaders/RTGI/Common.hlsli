@@ -47,7 +47,7 @@ namespace RTGI
 		float ViewOffset;
 		uint Ready;
 	};
-	StructuredBuffer<ForwardGrid> Grids : register(t59);
+	ORG_HEADER_SRV(StructuredBuffer<ForwardGrid>, Grids, 59)
 
 #	define CascadeOrigin Grids[0].Origins
 #	define CascadeBase Grids[0].Bases
@@ -58,51 +58,47 @@ namespace RTGI
 // Never past a tile's border, so how it addresses does not matter
 #	define LinearClampSampler LinearSampler
 #else
-	cbuffer RTGICB : register(b0)
-	{
-		float4 CascadeOrigin[MAX_CASCADES];  // xyz the point the cascades follow, w spacing
-		int4 CascadeBase[MAX_CASCADES];      // xyz world probe coordinate of the window's corner
-		int4 ProbeCounts;                    // xyz probes a cascade side, w probes a cascade
-		uint CascadeCount;
-		uint FullCount;   // Entries that start anew with their first rays, first in the list
-		uint SliceCount;  // Entries tracing one slice
-		uint SliceRays;
-		uint SliceStride;  // Slices a probe
-		uint Frame;
-		uint LightCount;
-		uint BlocksX;
-		uint2 Dimensions;
-		float Hysteresis;
-		float DistanceSharpness;
-		float NormalBias;
-		float ViewBias;
-		float MinFrontfaceDistance;
-		float BrightnessThreshold;
-		float VariabilityThreshold;
-		float VariabilityScale;
-		float VariabilityRate;
-		float SkyScale;
-		uint MultiBounce;
-		uint DebugView;
-		uint DebugCascade;
-		uint GlowRoot;   // Where the tree of the effects that give light starts among the top nodes. 0 without any
-		uint FirstGlow;  // The first of them among the instances
-	};
+	// RTGIFrame's, in RTGI/Resources.hlsli
+#	define CascadeOrigin ORG_CB(ProbeFrame).CascadeOrigin
+#	define CascadeBase ORG_CB(ProbeFrame).CascadeBase
+	static int4 ProbeCounts = ORG_CB(ProbeFrame).ProbeCounts;
+	static uint CascadeCount = ORG_CB(ProbeFrame).CascadeCount;
+	static uint FullCount = ORG_CB(ProbeFrame).FullCount;
+	static uint SliceCount = ORG_CB(ProbeFrame).SliceCount;
+	static uint SliceRays = ORG_CB(ProbeFrame).SliceRays;
+	static uint SliceStride = ORG_CB(ProbeFrame).SliceStride;
+	static uint Frame = ORG_CB(ProbeFrame).Frame;
+	static uint LightCount = ORG_CB(ProbeFrame).LightCount;
+	static uint BlocksX = ORG_CB(ProbeFrame).BlocksX;
+	static uint2 Dimensions = ORG_CB(ProbeFrame).Dimensions;
+	static float Hysteresis = ORG_CB(ProbeFrame).Hysteresis;
+	static float DistanceSharpness = ORG_CB(ProbeFrame).DistanceSharpness;
+	static float NormalBias = ORG_CB(ProbeFrame).NormalBias;
+	static float ViewBias = ORG_CB(ProbeFrame).ViewBias;
+	static float MinFrontfaceDistance = ORG_CB(ProbeFrame).MinFrontfaceDistance;
+	static float BrightnessThreshold = ORG_CB(ProbeFrame).BrightnessThreshold;
+	static float VariabilityThreshold = ORG_CB(ProbeFrame).VariabilityThreshold;
+	static float VariabilityScale = ORG_CB(ProbeFrame).VariabilityScale;
+	static float VariabilityRate = ORG_CB(ProbeFrame).VariabilityRate;
+	static float SkyScale = ORG_CB(ProbeFrame).SkyScale;
+	static uint MultiBounce = ORG_CB(ProbeFrame).MultiBounce;
+	static uint DebugView = ORG_CB(ProbeFrame).DebugView;
+	static uint DebugCascade = ORG_CB(ProbeFrame).DebugCascade;
 
-	SamplerState LinearClampSampler : register(s0);
+	ORG_HEADER_SAMPLER(SamplerState, LinearClampSampler, 0)
 #endif
 
 	float2 OctEncode(float3 n)
 	{
 		n /= abs(n.x) + abs(n.y) + abs(n.z);
-		return n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * (n.xy >= 0.0 ? 1.0 : -1.0);
+		return n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * (step(0.0, n.xy) * 2.0 - 1.0);
 	}
 
 	float3 OctDecode(float2 e)
 	{
 		float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
 		float t = saturate(-n.z);
-		n.xy += n.xy >= 0.0 ? -t : t;
+		n.xy -= t * (step(0.0, n.xy) * 2.0 - 1.0);
 		return normalize(n);
 	}
 
@@ -240,9 +236,9 @@ namespace RTGI
 	{
 		int2 i = texel - 1;
 		int last = texels - 1;
-		bool2 outside = i < 0 || i > last;
+		bool2 outside = clamp(i, 0, last) != i;
 		if (outside.x && outside.y)
-			i = i < 0 ? last : 0;
+			i = last - clamp(i, 0, last);
 		else if (outside.y)
 			i = int2(last - i.x, clamp(i.y, 0, last));
 		else if (outside.x)
@@ -276,7 +272,7 @@ namespace RTGI
 	{
 		uint random = Hash(texel.x + texel.y * 8192 + Hash(entry.y * SliceStride + (entry.x >> 24)));
 		uint4 parts = uint4(random, random >> 8, random >> 16, random >> 19) & 0x1FFF;
-		return value > 0.0 ? asfloat((asuint(value) + parts) & ~0x1FFFu) : value;
+		return select(value > 0.0, asfloat((asuint(value) + parts) & ~0x1FFFu), value);
 	}
 #endif
 }

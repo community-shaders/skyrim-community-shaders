@@ -1,10 +1,11 @@
+#include "RTGI/Resources.hlsli"
 #include "RTGI/Common.hlsli"
 
-StructuredBuffer<uint> ResetList : register(t0);
-RWStructuredBuffer<uint2> RaysRW : register(u0);
-RWStructuredBuffer<uint> ProbeInfoRW : register(u1);
-RWStructuredBuffer<float4> ProbeDataRW : register(u2);
-RWStructuredBuffer<float> ProbeVariabilityRW : register(u3);
+ORG_HEADER_SRV(StructuredBuffer<uint>, ResetList, 0)
+ORG_HEADER_UAV(RWStructuredBuffer<uint2>, RaysRW, 0)
+ORG_HEADER_UAV(RWStructuredBuffer<uint>, ProbeInfoRW, 1)
+ORG_HEADER_UAV(RWStructuredBuffer<float4>, ProbeDataRW, 2)
+ORG_HEADER_UAV(RWStructuredBuffer<float>, ProbeVariabilityRW, 3)
 
 // Probes that came into a cascade forget their rays, and stay out of the gather until traced
 [numthreads(RTGI::RAYS_PER_PROBE, 1, 1)] void main(uint3 groupID : SV_GroupID, uint ray : SV_GroupIndex) {

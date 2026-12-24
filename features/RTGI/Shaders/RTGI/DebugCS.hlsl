@@ -1,14 +1,15 @@
+#include "RTGI/Resources.hlsli"
 #include "Common/ColorManagement.hlsli"
 #include "RTGI/Reflections.hlsli"
 #include "RTGI/Screen.hlsli"
 #include "RTGI/Shading.hlsli"
 
-Texture2D<float3> IrradianceTexture : register(t14);
-Texture2D<unorm float3> AlbedoTexture : register(t15);
-Texture2D<unorm float> Masks2Texture : register(t16);  // Vertex occlusion, inverted
-Texture2D<unorm float4> OcclusionTexture : register(t17);
-RWTexture2D<float4> MainRW : register(u0);
-RWStructuredBuffer<uint> CountsRW : register(u1);  // Pixels that match, are only on screen, only in the hierarchy, or sky in both
+ORG_HEADER_SRV(Texture2D<float3>, IrradianceTexture, 14)
+ORG_HEADER_SRV(Texture2D<unorm float3>, AlbedoTexture, 15)
+ORG_HEADER_SRV(Texture2D<unorm float>, Masks2Texture, 16)  // Vertex occlusion, inverted
+ORG_HEADER_SRV(Texture2D<unorm float4>, OcclusionTexture, 17)
+ORG_HEADER_UAV(RWTexture2D<float4>, MainRW, 0)
+ORG_HEADER_UAV(RWStructuredBuffer<uint>, CountsRW, 1)  // Pixels that match, are only on screen, only in the hierarchy, or sky in both
 
 namespace RTGI
 {
@@ -61,7 +62,7 @@ namespace RTGI
 	{
 		uint found = 0xFFFFFFFF;
 		float3 foundNormal = 0.0;
-		float3 inverse = InverseDirection(direction);
+		float3 inverse = 1.0 / select(abs(direction) < 1e-12, 1e-12, direction);
 		int3 n = ProbeCounts.xyz;
 		uint first = DebugCascade < CascadeCount ? DebugCascade : 0;
 		uint last = DebugCascade < CascadeCount ? DebugCascade : CascadeCount - 1;
@@ -115,9 +116,9 @@ namespace RTGI
 	{
 		uint seed = Hash(pixel.y * Dimensions.x + pixel.x);
 		Hit hit;
-		bool found = Trace(0, eye, direction, FAR, false, seed, hit);
+		bool found = Trace(eye, direction, FAR, hit);
 		if (DebugView == VIEW_COST)
-			return Color::TurboColormap(float(hit.steps) / 200.0);
+			return Color::TurboColormap(float(hit.steps) / float(MAX_BODIES));
 		float3 normal = found ? HitNormal(hit) : -direction;
 		float shade = 0.3 + 0.7 * abs(dot(normal, direction));
 		if (DebugView == VIEW_MATCH) {
@@ -129,19 +130,19 @@ namespace RTGI
 			static const float3 colors[4] = { float3(0.1, 0.6, 0.1), float3(0.9, 0.05, 0.05), float3(0.1, 0.2, 1.0), float3(0.1, 0.1, 0.1) };
 			return colors[kind] * shade;
 		}
-		float3 glow = DebugView == VIEW_LIGHTING ? GlowAlong(eye, direction, min(shown, hit.range), seed) : 0.0;
+		float3 glow = DebugView == VIEW_LIGHTING ? GlowAlong(eye, direction, min(shown, hit.range)) : 0.0;
 		if (!found)
 			return FarRadiance(direction) + glow;
 		if (DebugView == VIEW_INSTANCES) {
-			uint h = Hash(Instances[hit.instance].firstTriangle);
+			uint h = Hash(hit.object.Geometry);
 			return float3(h & 0xFF, (h >> 8) & 0xFF, (h >> 16) & 0xFF) / 255.0 * shade;
 		}
 		if (DebugView == VIEW_NORMALS)
-			return hit.frontFace ? normal * 0.5 + 0.5 : float3(1.0, 0.0, 1.0);
+			return hit.at.FrontFace ? normal * 0.5 + 0.5 : float3(1.0, 0.0, 1.0);
 		float3 albedo = HitAlbedo(hit, normal);
 		if (DebugView == VIEW_ALBEDO)
 			return ColorManagement::SceneToLinear(albedo);
-		return glow + ShadeHit(eye + direction * hit.range, hit.frontFace ? normal : -normal, albedo, -direction, seed);
+		return glow + ShadeHit(eye + direction * hit.range, hit.at.FrontFace ? normal : -normal, albedo, -direction, seed);
 	}
 
 	// The scene as if every surface were a polished mirror
@@ -177,8 +178,7 @@ namespace RTGI
 	}
 }
 
-[numthreads(8, 8, 1)] void main(uint2 pixel : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
-	RTGI::GroupThread = thread;
+[numthreads(8, 8, 1)] void main(uint2 pixel : SV_DispatchThreadID) {
 	if (all(pixel < RTGI::Dimensions))
 		MainRW[pixel] = float4(PreExposure::Encode(ColorManagement::LinearToScene(RTGI::Draw(pixel))), 1.0);
 }

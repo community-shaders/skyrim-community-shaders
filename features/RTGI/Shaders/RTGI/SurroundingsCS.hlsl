@@ -1,8 +1,9 @@
+#include "RTGI/Resources.hlsli"
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "RTGI/Reflections.hlsli"
 
-RWTexture2DArray<float4> SurroundingsRW : register(u0);
+ORG_HEADER_UAV(RWTexture2DArray<float4>, SurroundingsRW, 0)
 
 // What the probes around the camera see from where it stands
 [numthreads(8, 8, 1)] void main(uint3 texel : SV_DispatchThreadID) {

@@ -1,9 +1,10 @@
+#include "RTGI/Resources.hlsli"
 #include "RTGI/Screen.hlsli"
 
-StructuredBuffer<float4> BlockSamples : register(t0);
-RWTexture2D<float3> IrradianceRW : register(u0);
-RWBuffer<uint> MissedArgumentsRW : register(u1);  // The groups that gather the missed pixels, and their count
-RWStructuredBuffer<uint> MissedPixelsRW : register(u2);
+ORG_HEADER_SRV(StructuredBuffer<float4>, BlockSamples, 0)
+ORG_HEADER_UAV(RWTexture2D<float3>, IrradianceRW, 0)
+ORG_HEADER_UAV(RWStructuredBuffer<uint>, MissedArgumentsRW, 1)  // The groups that gather the missed pixels, and their count
+ORG_HEADER_UAV(RWStructuredBuffer<uint>, MissedPixelsRW, 2)
 
 // The samples of the block and of its neighbours, two each
 static const uint NEARBY = 18;

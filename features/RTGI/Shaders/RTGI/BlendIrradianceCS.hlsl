@@ -1,18 +1,19 @@
+#include "RTGI/Resources.hlsli"
 #include "Common/Color.hlsli"
 #include "Common/SharedData.hlsli"
 #include "RTGI/Common.hlsli"
 
-StructuredBuffer<uint2> TraceList : register(t0);
-StructuredBuffer<uint2> Rays : register(t1);
-StructuredBuffer<uint2> PreviousRays : register(t2);
-RWTexture2D<float4> IrradianceRW : register(u0);
-RWTexture2D<float4> IrradianceSumRW : register(u1);
-RWStructuredBuffer<uint> ProbeInfoRW : register(u2);
-RWStructuredBuffer<float4> ProbeDataRW : register(u3);
-RWStructuredBuffer<float> ProbeVariabilityRW : register(u4);
-RWStructuredBuffer<uint> EventsRW : register(u5);
-RWTexture2D<float4> BroadRW : register(u6);  // Light but for the sky's, and the share of the sky in sight
-RWTexture2D<float4> BroadSumRW : register(u7);
+ORG_HEADER_SRV(StructuredBuffer<uint2>, TraceList, 0)
+ORG_HEADER_SRV(StructuredBuffer<uint2>, Rays, 1)
+ORG_HEADER_SRV(StructuredBuffer<uint2>, PreviousRays, 2)
+ORG_HEADER_UAV(RWTexture2D<float4>, IrradianceRW, 0)
+ORG_HEADER_UAV(RWTexture2D<float4>, IrradianceSumRW, 1)
+ORG_HEADER_UAV(RWStructuredBuffer<uint>, ProbeInfoRW, 2)
+ORG_HEADER_UAV(RWStructuredBuffer<float4>, ProbeDataRW, 3)
+ORG_HEADER_UAV(RWStructuredBuffer<float>, ProbeVariabilityRW, 4)
+ORG_HEADER_UAV(RWStructuredBuffer<uint>, EventsRW, 5)
+ORG_HEADER_UAV(RWTexture2D<float4>, BroadRW, 6)  // Light but for the sky's, and the share of the sky in sight
+ORG_HEADER_UAV(RWTexture2D<float4>, BroadSumRW, 7)
 
 groupshared float3 GroupTexels[RTGI::IRRADIANCE_TILE * RTGI::IRRADIANCE_TILE];
 groupshared float4 GroupBroad[RTGI::IRRADIANCE_TILE * RTGI::IRRADIANCE_TILE];

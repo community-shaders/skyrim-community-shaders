@@ -6,17 +6,10 @@
 
 namespace RTGI
 {
-#if defined(RTGI_FORWARD)
-	Texture2D<float4> IrradianceAtlas : register(t50);
-	Texture2D<float2> DistanceAtlas : register(t51);
-	StructuredBuffer<uint> ProbeInfo : register(t52);
-	StructuredBuffer<float4> ProbeData : register(t53);
-#else
-	Texture2D<float4> IrradianceAtlas : register(t5);
-	Texture2D<float2> DistanceAtlas : register(t6);
-	StructuredBuffer<uint> ProbeInfo : register(t7);
-	StructuredBuffer<float4> ProbeData : register(t8);  // xyz offset from its grid position, w its moves
-#endif
+	ORG_HEADER_SRV(Texture2D<float4>, IrradianceAtlas, 50)
+	ORG_HEADER_SRV(Texture2D<float2>, DistanceAtlas, 51)
+	ORG_HEADER_SRV(StructuredBuffer<uint>, ProbeInfo, 52)
+	ORG_HEADER_SRV(StructuredBuffer<float4>, ProbeData, 53)  // xyz offset from its grid position, w its moves
 
 	// Whether a probe can answer: traced, not at rest, and not inside geometry
 	bool Usable(uint info)
@@ -130,7 +123,7 @@ namespace RTGI
 namespace RTGI
 {
 	// The frame a probe was last needed, counted from 1 and doubled. Odd: only by the rays of those on the screen
-	RWStructuredBuffer<uint> ProbeUseRW : register(PROBE_USE);
+	ORG_HEADER_UAV(RWStructuredBuffer<uint>, ProbeUseRW, 0)
 
 	static const uint PROBE_SEEN_FRAMES = 64;  // A probe on the screen counts as such this long after it last was
 

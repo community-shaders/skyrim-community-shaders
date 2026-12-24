@@ -1,8 +1,10 @@
+#include "RTGI/Resources.hlsli"
 #include "RTGI/Occlusion.hlsli"
 
 #include "RTGI/CORTAO/CORTAOPrepass.h"
 
-RWTexture2D<uint> PackedRW[8] : register(u0);  // A mip each
+// A mip each
+static const uint PackedMips[8] = { OrgHandle_PackedRW0, OrgHandle_PackedRW1, OrgHandle_PackedRW2, OrgHandle_PackedRW3, OrgHandle_PackedRW4, OrgHandle_PackedRW5, OrgHandle_PackedRW6, OrgHandle_PackedRW7 };
 
 float CortaoLoadDepth(int2 pixel)
 {
@@ -16,7 +18,8 @@ float3 CortaoLoadNormal(int2 pixel)
 
 void CortaoWritePackedData(int2 pixel, int mip, uint data)
 {
-	PackedRW[mip][pixel] = data;
+	RWTexture2D<float> target = ResourceDescriptorHeap[NonUniformResourceIndex(PackedMips[mip])];
+	target[pixel] = asfloat(data);
 }
 
 [numthreads(8, 8, 1)] void main(uint2 pixel : SV_DispatchThreadID) {

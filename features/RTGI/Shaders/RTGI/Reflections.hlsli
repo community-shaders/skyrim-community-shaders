@@ -10,15 +10,9 @@
 // that point leaves seams wherever their distances jump
 namespace RTGI
 {
-#if defined(RTGI_FORWARD)
-	Texture2D<float4> RadianceAtlas : register(t30);
-	TextureCube<float4> FilteredSky : register(t56);  // Its mips stand for evenly spaced roughnesses; w what its light is multiplied by
-	Texture2D<float4> BroadAtlas : register(t57);
-#else
-	Texture2D<float4> RadianceAtlas : register(t18);
-	TextureCube<float4> FilteredSky : register(t19);
-	Texture2D<float4> BroadAtlas : register(t22);  // As the radiance and the share of the sky, over a hemisphere
-#endif
+	ORG_HEADER_SRV(Texture2D<float4>, RadianceAtlas, 30)
+	ORG_HEADER_SRV(TextureCube<float4>, FilteredSky, 56)  // Its mips stand for evenly spaced roughnesses; w what its light is multiplied by
+	ORG_HEADER_SRV(Texture2D<float4>, BroadAtlas, 57)     // As the radiance and the share of the sky, over a hemisphere
 
 	static const float SKY_LAST_MIP = 5.0;
 

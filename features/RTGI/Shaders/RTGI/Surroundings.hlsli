@@ -6,7 +6,7 @@
 namespace RTGI
 {
 	// Light but for the sky's, in the scene's own encoding, and in w the share of the sky in sight
-	TextureCube<float4> SurroundingsTexture : register(t31);
+	ORG_HEADER_SRV(TextureCube<float4>, SurroundingsTexture, 31)
 
 	static const float SURROUNDINGS_LAST_MIP = 5.0;
 

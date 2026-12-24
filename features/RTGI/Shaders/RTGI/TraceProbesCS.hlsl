@@ -1,9 +1,10 @@
-#define PROBE_USE u2
+#include "RTGI/Resources.hlsli"
+#define PROBE_USE
 #include "RTGI/Shading.hlsli"
 
-StructuredBuffer<uint2> TraceList : register(t11);
-RWStructuredBuffer<uint2> RaysRW : register(u0);
-RWStructuredBuffer<uint2> PreviousRaysRW : register(u1);  // What the rays of this frame's slices held before
+ORG_HEADER_SRV(StructuredBuffer<uint2>, TraceList, 11)
+ORG_HEADER_UAV(RWStructuredBuffer<uint2>, RaysRW, 0)
+ORG_HEADER_UAV(RWStructuredBuffer<uint2>, PreviousRaysRW, 1)  // What the rays of this frame's slices held before
 
 namespace RTGI
 {
@@ -28,10 +29,10 @@ namespace RTGI
 		float3 radiance = 0.0;
 		float range;
 		Hit hit;
-		if (!Trace(0, origin, direction, FAR, false, seed, hit)) {
+		if (!Trace(origin, direction, FAR, hit)) {
 			range = MAX_RAY_DISTANCE;
 			radiance = FarRadiance(direction);
-		} else if (!hit.frontFace && !(Instances[hit.instance].flags & INSTANCE_ALPHA_TESTED)) {
+		} else if (!hit.at.FrontFace && !HasHoles(hit)) {
 			// The probe looks out of something solid. Leaves have no inside
 			range = -hit.range;
 		} else {
@@ -39,12 +40,12 @@ namespace RTGI
 			float3 normal = HitNormal(hit);
 			float3 albedo = HitAlbedo(hit, normal);
 			if (Seen(probe))
-				MarkProbes(origin + direction * range, hit.frontFace ? normal : -normal, -direction, false);
-			radiance = ShadeHit(origin + direction * range, hit.frontFace ? normal : -normal, albedo, -direction, seed);
+				MarkProbes(origin + direction * range, hit.at.FrontFace ? normal : -normal, -direction, false);
+			radiance = ShadeHit(origin + direction * range, hit.at.FrontFace ? normal : -normal, albedo, -direction, seed);
 		}
 
 		if (range > 0.0)
-			radiance += GlowAlong(origin, direction, hit.range, seed);
+			radiance += GlowAlong(origin, direction, hit.range);
 
 		uint slot = probe * RAYS_PER_PROBE + ray;
 		if (!full) {
@@ -58,7 +59,6 @@ namespace RTGI
 	}
 }
 
-[numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
-	RTGI::GroupThread = thread;
+[numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID) {
 	RTGI::TraceRay(index);
 }

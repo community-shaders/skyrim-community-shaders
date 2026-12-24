@@ -51,6 +51,7 @@ struct Row
 	uint FadeRoot;       // ~0: none
 	float FadeDistance;  // 0: none. Positive ones scale with the LOD factor, negative ones do not.
 	uint Swaying;        // the geometry's index plus one of a rigid tree's own mesh, or 0
+	uint Shading;        // RaySceneObject::Shading
 };
 
 // Must match FadeNodeState and FadeRootStatic in Records.h.
@@ -106,7 +107,8 @@ struct Mesh
 struct ShadingRow
 {
 	float4 MaterialData;  // the material's alpha in z
-	float4 Rest[7];
+	float4 EmitColor;
+	float4 Rest[6];
 };
 
 static const uint kGeometryMask = 0x000FFFFF;
@@ -248,7 +250,9 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 		object.Ranges = mesh.Ranges;
 		// A row a frame patch writes is read from the frame's copy, as the draws do (DCLFObjects.hlsli, DCLFSequenceRows).
 		object.Texcoord = float4(0.0f, 0.0f, 1.0f, 1.0f);
-		object.Texture = object.Sampler = object.Normal = object.NormalSampler = object.Padding = 0;
+		object.Texture = object.Sampler = object.Normal = object.NormalSampler = 0;
+		object.Shading = row.Shading;
+		object.MaterialRow = object.Emit = 0;
 		object.Opacity = 1.0f;
 		// A shadow caster has no material. The player's hidden body has.
 		if (kind != kRaySceneSurfaceShadowOnly) {
@@ -256,6 +260,7 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 			const uint animated = DeviceLoadUniform(uint, DeviceRefAdd(material, kMaterialRowHeader));
 			if (animated < AnimatedCount)
 				material = DeviceRefAdd(AnimatedRows, animated * kMaterialRowBytes);
+			object.MaterialRow = material;
 			object.Texture = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowTextures));
 			object.Sampler = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowSamplers));
 			// PerMaterial of Lighting.hlsl and of Effect.hlsl.
@@ -265,9 +270,15 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 				object.Normal = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowTextures + 4));
 				object.NormalSampler = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowSamplers + 4));
 			}
-			if (seeThrough) {
+			if (seeThrough || (row.Geometry & kEffect)) {
 				StructuredBuffer<ShadingRow> shading = ResourceDescriptorHeap[TlasOrShading];
-				object.Opacity = saturate(shading[a_slot].MaterialData.z);
+				const ShadingRow shaded = shading[a_slot];
+				if (seeThrough)
+					object.Opacity = saturate(shaded.MaterialData.z);
+				if (row.Geometry & kEffect) {
+					const uint4 halves = f32tof16(float4(shaded.EmitColor.xyz, shaded.MaterialData.z));
+					object.Emit = halves.xz | (halves.yw << 16);
+				}
 			}
 		}
 		bool moving = false;

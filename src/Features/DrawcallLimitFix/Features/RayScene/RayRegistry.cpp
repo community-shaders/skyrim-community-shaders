@@ -95,6 +95,47 @@ namespace DCLF::Features::RayScene
 			return material;
 		}
 
+		/** @brief How the colour of a_slot's surface comes about, for the shaders that light what a ray hits: SlotRow::shading. */
+		std::uint32_t ShadingOf(const SceneTables& a_tables, std::uint32_t a_slot)
+		{
+			using Technique = SIE::ShaderCache::LightingShaderTechniques;
+			using Flag = SIE::ShaderCache::LightingShaderFlags;
+			using namespace Effects;
+			const auto& object = a_tables.objects[a_slot];
+			if (object.flags & kObjectNoBindings)
+				return 0;
+			const auto& pipeline = a_tables.pipelines[object.pipelineIndex];
+			const std::uint32_t vertex = pipeline.vertexDescriptor, pixel = pipeline.pixelDescriptor;
+			std::uint32_t shading = 0;
+			const auto when = [&](bool a_condition, std::uint32_t a_flag) { shading |= a_condition ? a_flag : 0u; };
+			if (pipeline.rasterFlags & kRasterParticleShader)
+				return 0;
+			if (pipeline.rasterFlags & kRasterEffect) {
+				when(vertex & EffectFlag::Vc, kShadingVertexColour);
+				when(vertex & EffectFlag::Falloff, kShadingFalloff);
+				when(pixel & EffectFlag::GrayscaleToColor, kShadingPaletteColour);
+				when(pixel & EffectFlag::GrayscaleToAlpha, kShadingPaletteAlpha);
+				when(pixel & EffectFlag::IgnoreTexAlpha, kShadingIgnoreTextureAlpha);
+				constexpr std::uint32_t kNoGlow = EffectFlag::Lighting | EffectFlag::MultBlend | EffectFlag::MultBlendDecal | EffectFlag::Blood | EffectFlag::Membrane |
+				                                  EffectFlag::ProjectedUv | EffectFlag::SkyObject | EffectFlag::Skinned;
+				when(!((vertex | pixel) & kNoGlow), kShadingGlows);
+				when(vertex & EffectFlag::Texture, kShadingTexture);
+				return shading;
+			}
+			const auto technique = static_cast<Technique>((vertex >> 24) & 0x3F);
+			// A tree's vertex colours hold its occlusion whether or not its shader has the flag.
+			when((vertex & static_cast<std::uint32_t>(Flag::VC)) || technique == Technique::TreeAnim, kShadingVertexColour);
+			when((pixel & static_cast<std::uint32_t>(Flag::ProjectedUV)) && (pixel & static_cast<std::uint32_t>(Flag::Snow)), kShadingSnow);
+			if (technique == Technique::MTLand || technique == Technique::MTLandLODBlend) {
+				// BSGraphics::VertexDesc, as VertexLayoutOf reads it: the layers' weights are attribute 7.
+				const std::uint64_t desc = a_tables.geometries[object.geometryIndex].vertexDesc;
+				constexpr std::uint32_t kLandData = 7;
+				if ((desc >> (44 + kLandData)) & 1)
+					shading |= static_cast<std::uint32_t>((desc >> (4 * kLandData + 4)) & 0xF) * 4;
+			}
+			return shading;
+		}
+
 		/** @brief Places in RayScene::Ranges or RayScene::Parts. */
 		class RangeTable
 		{
@@ -315,6 +356,7 @@ namespace DCLF::Features::RayScene
 						if (object.flags & kObjectAlphaTest)
 							row.geometry |= kRowCutout;
 						row.material = MaterialOf(a_tables, a_slot);
+						row.shading = ShadingOf(a_tables, a_slot);
 						if (a_tables.featureBits[a_slot] & kFeatureFading)
 							row.geometry |= kRowFading;
 						if (IsObjectLod(a_tables, a_slot))

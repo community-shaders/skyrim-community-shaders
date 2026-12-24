@@ -70,9 +70,11 @@ namespace DCLF::Features::RayScene
 		std::uint32_t ranges = 0;  // MeshRow::ranges
 		float opacity = 0.0f;
 		std::uint32_t normal = 0, normalSampler = 0;
-		std::uint32_t pad = 0;
+		std::uint32_t shading = 0;  // SlotRow::shading
+		RenderGraph::BufferRef materialRow;
+		std::uint32_t emit[2] = {};  // four halves
 	};
-	static_assert(sizeof(ObjectRow) == 80);
+	static_assert(sizeof(ObjectRow) == 96);
 
 	inline constexpr std::uint32_t kRegions = 8;            // batches out at a time
 	inline constexpr std::uint32_t kMaxBuilds = 512;        // of one batch

@@ -1,3 +1,4 @@
+#include "RTGI/Resources.hlsli"
 #include "RTGI/Occlusion.hlsli"
 
 #define CORTAO_FILTER_BENT_NORMAL 1
@@ -5,9 +6,9 @@
 #define CORTAO_FILTER_SYMMETRY 1
 #include "RTGI/CORTAO/CORTAOFilterPass.h"
 
-Texture2D<float> PackedTexture : register(t0);
-Texture2D<unorm float4> RawOcclusionTexture : register(t1);
-RWTexture2D<unorm float4> OcclusionRW : register(u0);
+ORG_HEADER_SRV(Texture2D<float>, PackedTexture, 0)
+ORG_HEADER_SRV(Texture2D<unorm float4>, RawOcclusionTexture, 1)
+ORG_HEADER_UAV(RWTexture2D<unorm float4>, OcclusionRW, 0)
 
 uint4 CortaoGatherPackedData(float2 uv, int2 offset)
 {

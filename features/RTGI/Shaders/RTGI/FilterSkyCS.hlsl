@@ -1,6 +1,7 @@
+#include "RTGI/Resources.hlsli"
 #include "RTGI/Shading.hlsli"
 
-RWTexture2DArray<float4> FilteredSkyRW : register(u0);  // One mip
+ORG_HEADER_UAV(RWTexture2DArray<float4>, FilteredSkyRW, 0)  // One mip
 
 namespace RTGI
 {

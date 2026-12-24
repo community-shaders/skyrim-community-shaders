@@ -1,10 +1,11 @@
+#include "RTGI/Resources.hlsli"
 #include "RTGI/Common.hlsli"
 
-StructuredBuffer<uint2> TraceList : register(t0);
-StructuredBuffer<uint2> Rays : register(t1);
-RWStructuredBuffer<uint> ProbeInfoRW : register(u0);
-RWStructuredBuffer<float4> ProbeDataRW : register(u1);
-RWStructuredBuffer<uint> EventsRW : register(u2);
+ORG_HEADER_SRV(StructuredBuffer<uint2>, TraceList, 0)
+ORG_HEADER_SRV(StructuredBuffer<uint2>, Rays, 1)
+ORG_HEADER_UAV(RWStructuredBuffer<uint>, ProbeInfoRW, 0)
+ORG_HEADER_UAV(RWStructuredBuffer<float4>, ProbeDataRW, 1)
+ORG_HEADER_UAV(RWStructuredBuffer<uint>, EventsRW, 2)
 
 namespace RTGI
 {

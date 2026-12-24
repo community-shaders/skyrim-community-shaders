@@ -1,7 +1,8 @@
-#define PROBE_USE u1
+#include "RTGI/Resources.hlsli"
+#define PROBE_USE
 #include "RTGI/Screen.hlsli"
 
-RWStructuredBuffer<uint> BlockPixelsRW : register(u0);  // Two a block: the pixel, counted from 1, or 0 for none
+ORG_HEADER_UAV(RWStructuredBuffer<uint>, BlockPixelsRW, 0)  // Two a block: the pixel, counted from 1, or 0 for none
 
 groupshared uint GroupNearest;
 groupshared uint GroupFarthest;

@@ -6,7 +6,7 @@
 // How much of a light the ambient occlusion lets through, for lights with and without shadows of their own
 namespace RTGI
 {
-	Texture2D<unorm float4> OcclusionTexture : register(t58);  // The way light can come in, and how much of it does
+	ORG_HEADER_SRV(Texture2D<unorm float4>, OcclusionTexture, 58)  // The way light can come in, and how much of it does
 
 	// What blocks the light rises all around a surface up to a height, more on the side that the light leans away from
 	struct LightOcclusion

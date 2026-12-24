@@ -18,8 +18,8 @@ namespace RTGI
 	static const float OCCLUSION_DEPTH_SENSITIVITY = 512.0;
 	static const float OCCLUSION_NORMAL_SENSITIVITY = 16.0;
 
-	Texture2D<float> SceneDepthTexture : register(t12);
-	SamplerState PointBorderSampler : register(s1);
+	ORG_HEADER_SRV(Texture2D<float>, SceneDepthTexture, 12)
+	ORG_HEADER_SAMPLER(SamplerState, PointBorderSampler, 1)
 
 	uint OcclusionResolution()
 	{
@@ -49,7 +49,7 @@ namespace RTGI
 		float error0 = abs(2.0 * d0 - SceneDepthTexture[max(pixel - 2 * along, 0)] - depth);
 		float error1 = abs(2.0 * d1 - SceneDepthTexture[min(pixel + 2 * along, last)] - depth);
 		float3 position = OcclusionPosition(pixel, depth);
-		bool first = any(after == pixel) || (error0 < error1 && all(before != pixel || along == 0));
+		bool first = any(after == pixel) || (error0 < error1 && all(or(before != pixel, along == 0)));
 		return first ? position - OcclusionPosition(before, d0) : OcclusionPosition(after, d1) - position;
 	}
 

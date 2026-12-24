@@ -8,8 +8,8 @@
 
 namespace RTGI
 {
-	Texture2D<float> SceneDepthTexture : register(t12);
-	Texture2D<unorm float3> NormalRoughnessTexture : register(t13);
+	ORG_HEADER_SRV(Texture2D<float>, SceneDepthTexture, 12)
+	ORG_HEADER_SRV(Texture2D<unorm float3>, NormalRoughnessTexture, 13)
 
 	// From the camera
 	float3 ScreenPosition(uint2 pixel, float depth)

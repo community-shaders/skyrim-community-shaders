@@ -91,9 +91,10 @@ namespace DCLF::Features::RayScene
 		std::uint32_t fadeRoot = ~0u;  // the object's root in the fade rows, ~0u for none
 		float fadeDistance = 0.0f;     // where the object is gone (SceneTables::fadeDistance), 0 for nowhere
 		std::uint32_t swaying = 0;     // the geometry's index plus one of a rigid tree's own structure, for while it has one. Or 0.
+		std::uint32_t shading = 0;     // kShading*: how the surface's colour comes about
 		bool operator==(const SlotRow&) const = default;
 	};
-	static_assert(sizeof(SlotRow) == 20);
+	static_assert(sizeof(SlotRow) == 24);
 	inline constexpr std::uint32_t kRowGeometryMask = 0x000FFFFFu;
 	inline constexpr std::uint32_t kRowSurfaceShift = 20, kRowSurfaceMask = 7u << kRowSurfaceShift;  // Surface
 	inline constexpr std::uint32_t kRowEffect = 1u << 23;                                            // its material row is laid out as an effect's
@@ -108,6 +109,18 @@ namespace DCLF::Features::RayScene
 	inline constexpr std::uint32_t kMaterialSlotMask = 0x007FFFFFu;
 	inline constexpr std::uint32_t kMaterialThresholdShift = 24;
 	inline constexpr std::uint32_t kMaterialVertexAlpha = 1u << 23;  // the surface's alpha is its texture's times the vertices'
+
+	// SlotRow::shading and RaySceneObject::Shading (Common/RayScene.hlsli, kRaySceneShading*). The low byte is where a landscape's
+	// vertices have their layer weights, 0 for no landscape.
+	inline constexpr std::uint32_t kShadingLandWeightsMask = 0xFFu;
+	inline constexpr std::uint32_t kShadingVertexColour = 1u << 8;
+	inline constexpr std::uint32_t kShadingSnow = 1u << 9;
+	inline constexpr std::uint32_t kShadingPaletteColour = 1u << 10;
+	inline constexpr std::uint32_t kShadingPaletteAlpha = 1u << 11;
+	inline constexpr std::uint32_t kShadingIgnoreTextureAlpha = 1u << 12;
+	inline constexpr std::uint32_t kShadingFalloff = 1u << 13;
+	inline constexpr std::uint32_t kShadingGlows = 1u << 14;
+	inline constexpr std::uint32_t kShadingTexture = 1u << 15;
 
 	/** @brief Where a geometry's triangles are now, for shaders that read them. It changes when the pool moves the ranges. */
 	struct MeshRow

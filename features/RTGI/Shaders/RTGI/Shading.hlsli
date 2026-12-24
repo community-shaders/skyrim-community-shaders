@@ -4,8 +4,8 @@
 #include "Common/ColorManagement.hlsli"
 #include "Common/SharedData.hlsli"
 #include "LightLimitFix/Attenuation.hlsli"
-#include "RTGI/Bvh.hlsli"
 #include "RTGI/Gather.hlsli"
+#include "RTGI/Scene.hlsli"
 
 #if defined(TERRAIN_SHADOWS)
 #	include "TerrainShadows/TerrainShadows.hlsli"
@@ -14,54 +14,21 @@
 #	include "CloudShadows/CloudShadows.hlsli"
 #endif
 #if defined(PHYSICAL_SKY)
-#	define PHYSSKY_CACHED_DIRLIGHT_TR
 #	include "PhysicalSky/Common.hlsli"
 #endif
 
 namespace RTGI
 {
-	StructuredBuffer<LightLimitFix::Light> Lights : register(t9);
-	TextureCube<float3> SkyTexture : register(t10);
-	StructuredBuffer<float3> GlowColors : register(t23);
+	ORG_HEADER_SRV(StructuredBuffer<LightLimitFix::Light>, Lights, 9)
+	ORG_HEADER_SRV(TextureCube<float3>, SkyTexture, 10)
 
 	static const float SURFACE_OFFSET = 1.0;    // Where a ray leaves a surface, clear of rounding
 	static const float LIGHT_CLEARANCE = 40.0;  // A light's own lamp or flame does not shadow it
 	static const float FAR = 1e6;
-	static const float3 SNOW_ALBEDO = float3(0.75, 0.78, 0.82);
 
 	float3 SkyColor(float3 direction, float mip)
 	{
 		return max(0.0, ColorManagement::SceneToLinear(SkyTexture.SampleLevel(LinearClampSampler, direction, mip)));
-	}
-
-	float3 HitAlbedo(Hit hit, float3 normal)
-	{
-		float3 albedo = HitColor(hit.instance, hit.primitive, hit.barycentrics);
-		if (Instances[hit.instance].flags & INSTANCE_SNOW)
-			albedo = lerp(albedo, SNOW_ALBEDO, smoothstep(0.4, 0.7, normal.z));
-		return albedo;
-	}
-
-	// The light of the effects a ray passes through. They block nothing, so a few of them are gone through in turn
-	float3 GlowAlong(float3 origin, float3 direction, float limit, uint seed)
-	{
-		static const uint LAYERS = 4;
-		static const float STEP = 0.5;
-		float3 light = 0.0;
-		if (GlowRoot == 0)
-			return light;
-		float start = 0.0;
-		[loop] for (uint i = 0; i < LAYERS; i++)
-		{
-			Hit hit;
-			if (!Trace(GlowRoot, origin + direction * start, direction, limit - start, false, seed, hit))
-				break;
-			float3 color = HitColor(hit.instance, hit.primitive, hit.barycentrics) * GlowColors[hit.instance - FirstGlow];
-			light += ColorManagement::SceneToLinear(Color::AdditiveEffect(Color::EffectMult(color), false, true)) *
-			         Coverage(Instances[hit.instance].firstColor, hit.primitive - Instances[hit.instance].firstTriangle, hit.barycentrics);
-			start += hit.range + STEP;
-		}
-		return light;
 	}
 
 	// What the air, the clouds and the distant land leave of the sun, as where the game lights the same place
@@ -83,13 +50,12 @@ namespace RTGI
 		return left;
 	}
 
-	// The light a surface sends back: the sun and the point lights, shadowed by the hierarchy, and what the
+	// The light a surface sends back: the sun and the point lights, shadowed by the ray scene, and what the
 	// probes last gathered. One light, picked by its share, has the shadow ray that stands for them all
 	float3 ShadeHit(float3 position, float3 normal, float3 albedo, float3 view, uint seed)
 	{
 		float3 origin = position + normal * SURFACE_OFFSET;
 		float3 direct = 0.0;
-		Hit shadow;
 
 		float3 sunDirection = normalize(SharedData::DirLightDirection.xyz);
 		float3 sun = Color::DirectionalLight(SharedData::DirLightColor.xyz) * saturate(dot(normal, sunDirection));
@@ -98,7 +64,7 @@ namespace RTGI
 		if (any(sun > 0.0)) {
 			bool shadowed = false;
 			if (SharedData::HasDirectionalShadows)
-				shadowed = Trace(0, origin, sunDirection, FAR, true, seed, shadow);
+				shadowed = Blocked(origin, sunDirection, FAR);
 			if (!shadowed)
 				direct += sun;
 		}
@@ -136,7 +102,7 @@ namespace RTGI
 			float range = length(picked);
 			bool shadowed = false;
 			if (range > LIGHT_CLEARANCE)
-				shadowed = Trace(0, origin, picked / range, range - LIGHT_CLEARANCE, true, seed, shadow);
+				shadowed = Blocked(origin, picked / range, range - LIGHT_CLEARANCE);
 			if (!shadowed)
 				direct += total;
 		}
