@@ -515,6 +515,10 @@ bool IsFullShading(PS_INPUT input)
 
 #	define LinearSampler SampBaseSampler
 
+#	if defined(RAYTRACED_GI) && defined(WETNESS_EFFECTS)
+#		include "RTGI/Forward.hlsli"
+#	endif
+
 #	if defined(LIGHT_LIMIT_FIX)
 float GetGrassLocalShadow(LightLimitFix::Light light, float3 positionWS, float noise, bool fullShading)
 {
