@@ -115,11 +115,11 @@ class PublishedVersionTests(unittest.TestCase):
         config = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false")
         subprocess.run(["git", *config, *args], check=True, env=env)
 
-    def commit(self, message, version, shader, tag=None, auto_upload="true"):
+    def commit(self, message, version, shader, tag=None, auto_upload="true", flag=""):
         shaders = self.features / "Fog" / "Shaders"
         (shaders / "Features").mkdir(parents=True, exist_ok=True)
         (shaders / "Features" / "Fog.ini").write_text(
-            f"[Info]\nVersion = {version}\n[Nexus]\nautoupload = {auto_upload}\n", encoding="utf-8")
+            f"[Info]\nVersion = {version}\n{flag}\n[Nexus]\nautoupload = {auto_upload}\n", encoding="utf-8")
         (shaders / "Fog.hlsl").write_text(shader, encoding="utf-8")
         self.git("add", ".")
         self.git("commit", "-q", "-m", message)
@@ -158,3 +158,30 @@ class PublishedVersionTests(unittest.TestCase):
         self.commit("fix: dev", "1-0-1", "dev", auto_upload="false")
         self.assertFalse(self.analyze()["needs_bump"])
         self.assertEqual(audit.find_stale_packages(self.features), [])
+
+    def test_unrebased_pr_is_not_blamed_for_the_version_on_dev(self):
+        self.git("checkout", "-q", "-b", "pr")
+        (self.features / "Fog" / "Shaders" / "Tests").mkdir()
+        (self.features / "Fog" / "Shaders" / "Tests" / "Fog.hlsl").write_text("test", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "test: fog")
+        self.git("checkout", "-q", "dev")
+        self.commit("fix: hotfix", "1-0-1", "hotfix")
+        self.git("checkout", "-q", "pr")
+
+        def needs_bump():
+            return audit.analyze_features(self.features, {}, "dev", only_changed=True, release_ref="v1.0.0")[0][0]["needs_bump"]
+
+        self.assertFalse(needs_bump())
+        self.commit("fix: pr", "1-0-0", "pr")
+        self.assertTrue(needs_bump())
+
+    def test_promotion_skips_a_release_baseline_shipped_before_the_beta(self):
+        self.commit("feat: beta", "0-2-0", "beta", "v1.1.0", flag="Beta = true")
+        audit.get_stable_tags.cache_clear()
+        for version, needs_bump in (("1-0-0", True), ("1-0-2", False)):
+            with self.subTest(version=version):
+                self.commit("feat: promote", version, "promoted")
+                result = audit.analyze_features(self.features, {}, "v1.1.0")[0][0]
+                self.assertEqual(result["needs_bump"], needs_bump)
+                self.assertEqual(result["proposed_ver_str"], "1-0-2")

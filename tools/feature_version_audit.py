@@ -370,11 +370,11 @@ def get_stable_tags():
     output = subprocess.check_output(["git", "tag", "--list", "v*.*.*", "--sort=creatordate"]).decode("utf-8")
     return [tag for tag in output.split() if re.fullmatch(r"v\d+\.\d+\.\d+", tag)]
 
-def package_differs(feature_dir, ref):
-    """Whether the feature's packaged files, its version .ini aside, differ between ref and HEAD_REF."""
+def package_differs(feature_dir, revisions):
+    """Whether the feature's packaged files, its version .ini aside, differ across a git diff revision range."""
     rel_path = os.path.relpath(feature_dir, PROJECT_ROOT).replace("\\", "/")
     output = subprocess.check_output(
-        ["git", "diff", "--no-renames", "--name-only", "-z", ref, HEAD_REF, "--", rel_path]
+        ["git", "diff", "--no-renames", "--name-only", "-z", revisions, "--", rel_path]
     ).decode("utf-8")
     for file in filter(None, output.split("\0")):
         parts = file.removeprefix(rel_path + "/").split("/")
@@ -389,7 +389,7 @@ def get_version_conflict(feature_dir, ini_path, version):
     Nexus keeps that first archive, because the upload skips versions it already has.
     """
     first_tag = next((tag for tag in get_stable_tags() if get_prior_version(ini_path, tag) == version), None)
-    return first_tag if first_tag and package_differs(feature_dir, first_tag) else None
+    return first_tag if first_tag and package_differs(feature_dir, f"{first_tag}..{HEAD_REF}") else None
 
 def next_unpublished_version(ini_path, version):
     """The patch after the highest one any stable release shipped in this version's major.minor line."""
@@ -878,8 +878,11 @@ def analyze_features(FEATURES_DIR, feature_meta_map, base_ref, only_changed=Fals
         # the PR branch has not been rebased.
         effective_new_ver = max(new_ver, pr_prior_ver) if (new_ver and pr_prior_ver) else (new_ver or pr_prior_ver)
         conflict_tag = None
-        if ini_metadata.get('auto_upload') and effective_new_ver and not stage_transition:
-            target_ver = max(proposed_ver or effective_new_ver, effective_new_ver)
+        target_ver = proposed_ver if stage_transition else max(filter(None, (proposed_ver, effective_new_ver)), default=None)
+        # A PR behind base_ref lacks the files of a version taken from there, so only its own changes count.
+        behind_base = not stage_transition and effective_new_ver != new_ver
+        if ini_metadata.get('auto_upload') and target_ver and (
+                not behind_base or package_differs(feature_dir, f"{base_ref}...{HEAD_REF}")):
             conflict_tag = get_version_conflict(feature_dir, ini_path, target_ver)
             if conflict_tag:
                 conflict_ver_str = "-".join(map(str, target_ver))
