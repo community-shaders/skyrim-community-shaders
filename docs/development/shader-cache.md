@@ -19,18 +19,30 @@ Debug builds skip step 3's sharing. They embed source text, so any source change
 File times are never used. Each file is read and hashed once per generation, and a stat costs about as much as
 the read. A hot reload or a shader clear starts a new generation.
 
+## The shipped store
+
+A package can carry shaders compiled when it was made, so a first launch compiles only what the player's load order and settings
+add. They are ordinary stores, one for each backend, in `Data/ShaderCacheORG/pack/shaders-vulkan` and `shaders-d3d12`. Between
+steps 2 and 3 above, a variant the player's store has no valid record of is looked up in the shipped one, by the same key and the
+same file check. A hit is read from there and not copied. An artifact found there by its text (step 3) is copied, so the player's
+record of it survives the next package. The game never writes to a shipped store.
+
+`tools/make-shipped-shaders.py` makes them from the cache a cold run left. It must be a run of the package's own build, with its own
+shaders and default settings: a store made with other shader files never hits.
+
 ## Reading the log
 
 Each batch logs one line:
 
 ```
-Shader store after shader compilation: 4719 requests: 4549 hits, 170 absorbed, 0 compiled, 0 failed (0 remembered),
+Shader store after shader compilation: 4719 requests: 4549 hits (0 shipped), 170 absorbed, 0 compiled, 0 failed (0 remembered),
 0 not saved. 170 preprocessed, 190 source files read. Misses: 0 no record, 0 root changed, 170 dependency changed,
 0 artifact invalid. First changed file: shaders/watereffects/waterparallax.hlsli
 ```
 
 | Field | Meaning |
 |---|---|
+| `shipped` | Hits read from the store the package ships. |
 | `no record` | The variant is new: a new define set, flag or compiler, or the index was lost. |
 | `root changed` | A generated root's bytes differ, such as a DCLF rewrite. |
 | `dependency changed` | A file it read changed, or a path it tried now exists. The first such file is named. |

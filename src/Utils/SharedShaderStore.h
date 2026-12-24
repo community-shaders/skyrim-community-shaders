@@ -19,8 +19,8 @@ namespace Util
 	/// The store's folder, with the pipeline caches and manifests beside the packs. v3 is the pack-file layout.
 	inline std::filesystem::path ShaderStoreFolder() { return std::filesystem::path(kShaderCacheRoot) / L"v3"; }
 
-	/// The read-only lists the package ships (DCLF's pipeline and engine draw program manifests). The mod installs them, so
-	/// deleting the disk cache leaves them alone.
+	/// What the package ships, read-only: DCLF's pipeline and engine draw program manifests, and a store of compiled shaders for
+	/// each backend. The mod installs them, so deleting the disk cache leaves them alone.
 	inline std::filesystem::path ShippedCacheFolder() { return std::filesystem::path(kShaderCacheRoot) / L"pack"; }
 
 	/// The store, opened on first use. Settings must be loaded by then: the disk cache setting decides whether it saves anything.
