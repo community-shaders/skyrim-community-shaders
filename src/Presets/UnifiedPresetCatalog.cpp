@@ -253,6 +253,12 @@ namespace
 			pack.screenshotPaths.resize(kMaxScreenshots);
 	}
 
+	/** @brief Appends a pack's display name, or its id when unnamed, to a comma-separated list. */
+	void AppendPackName(std::string& names, const UnifiedPresetCatalog::PackInfo& pack)
+	{
+		names += (names.empty() ? "" : ", ") + (pack.name.empty() ? pack.id : pack.name);
+	}
+
 	/** @brief What the conflict scan needs of a pack, copied so the worker never touches the catalog. */
 	struct FootprintSource
 	{
@@ -1002,7 +1008,8 @@ std::optional<json> UnifiedPresetCatalog::ApplyDefaultPackIfNew()
 		return std::nullopt;
 
 	DiscoverUnifiedPacks();
-	const bool firstLaunch = defaultPacksSeen.empty();
+	// A saved pipeline means packs were used before the seen list existed.
+	const bool firstLaunch = defaultPacksSeen.empty() && !activePipeline;
 
 	const PackInfo* best = nullptr;
 	bool bestIsNew = false;
@@ -1029,8 +1036,19 @@ std::optional<json> UnifiedPresetCatalog::ApplyDefaultPackIfNew()
 	anyNew |= !newPacks.empty();
 	// With no pack active after the first launch the user turned presets off, so a new one waits to be applied by hand.
 	if (!newPacks.empty() && !otherPresetInUse && (firstLaunch || !activePackId.empty())) {
-		best = FindPack(newPacks.front());
-		bestIsNew = true;
+		if (std::ranges::any_of(enabledScenePackIds, [&](const std::string& id) { return id != activePackId; }))
+			StartConflictScan();
+		const auto applicable = std::ranges::find_if(newPacks, [&](const std::string& id) { return GetConflictingPacks(id).empty(); });
+		if (applicable != newPacks.end()) {
+			best = FindPack(*applicable);
+			bestIsNew = true;
+		} else {
+			std::string names;
+			for (const auto& id : newPacks)
+				AppendPackName(names, *FindPack(id));
+			AddStartupConflict(I18n::GetSingleton()->Format("menu.presets.preset_conflict", { { "packs", names } },
+				"New presets not applied because they conflict with an enabled Baseline preset: {packs}. Apply the one you want on the Presets page."));
+		}
 	}
 	if (!bestIsNew || otherPresetInUse) {
 		if (anyNew)
@@ -1084,7 +1102,7 @@ void UnifiedPresetCatalog::AutoEnableNewBaselines(const json& defaults, std::opt
 		if (!IsScenePackEnabled(id))
 			enabledScenePackIds.push_back(id);
 	}
-	if (addsScenePack)
+	if (addsScenePack && !conflictScan.valid())
 		StartConflictScan();
 
 	auto* baselines = BaselineManager::GetSingleton();
@@ -1127,7 +1145,7 @@ void UnifiedPresetCatalog::AutoEnableNewBaselines(const json& defaults, std::opt
 		if (std::ranges::contains(conflicting, id)) {
 			std::erase(baselinePackIds, id);
 			std::erase(enabledScenePackIds, id);
-			names += (names.empty() ? "" : ", ") + (pack->name.empty() ? id : pack->name);
+			AppendPackName(names, *pack);
 			continue;
 		}
 		logger::info("[Presets] Auto-enabled Baseline pack '{}'", id);
@@ -1140,19 +1158,23 @@ void UnifiedPresetCatalog::AutoEnableNewBaselines(const json& defaults, std::opt
 			bootToggles->emplace(featureName, disabled);
 		}
 	}
-	if (!names.empty()) {
-		baselineConflictMessage = I18n::GetSingleton()->Format("menu.presets.baseline_conflict", { { "packs", names } },
-			"Baseline presets not enabled because their settings conflict: {packs}. Enable the one you want on the Presets page.");
-		logger::warn("[Presets] {}", baselineConflictMessage);
-	}
+	if (!names.empty())
+		AddStartupConflict(I18n::GetSingleton()->Format("menu.presets.baseline_conflict", { { "packs", names } },
+			"Baseline presets not enabled because their settings conflict: {packs}. Enable the one you want on the Presets page."));
 	if (seenChanged)
 		SaveActiveState();
 }
 
-void UnifiedPresetCatalog::ShowBaselineConflicts() const
+void UnifiedPresetCatalog::AddStartupConflict(std::string message)
 {
-	if (!baselineConflictMessage.empty())
-		Util::Notifications::Show(baselineConflictMessage, Util::Colors::GetWarning(), ThemeManager::Constants::BASELINE_CONFLICT_TOAST_SECONDS);
+	logger::warn("[Presets] {}", message);
+	startupConflictMessages.push_back(std::move(message));
+}
+
+void UnifiedPresetCatalog::ShowStartupConflicts() const
+{
+	for (const auto& message : startupConflictMessages)
+		Util::Notifications::Show(message, Util::Colors::GetWarning(), ThemeManager::Constants::BASELINE_CONFLICT_TOAST_SECONDS);
 }
 
 bool UnifiedPresetCatalog::IsBaselineEnabled(const std::string& id) const
@@ -1422,6 +1444,11 @@ std::string UnifiedPresetCatalog::DuplicatePack(const std::string& id, const std
 	} catch (const std::exception& e) {
 		logger::error("[Presets] Failed to duplicate '{}' as '{}': {}", id, newId, e.what());
 		return {};
+	}
+	// Marked here because discovery leaves out a copy whose required features are missing.
+	if (!std::ranges::contains(defaultPacksSeen, newId)) {
+		defaultPacksSeen.push_back(newId);
+		SaveActiveState();
 	}
 	logger::info("[Presets] Duplicated '{}' as '{}'", id, newId);
 	return newId;

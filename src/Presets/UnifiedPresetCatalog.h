@@ -198,7 +198,8 @@ public:
 
 	/** @brief Makes the best shipped default pack active and enables its Baseline the first time it becomes available
 	 *  (every required feature installed) while no other preset is in use. A newly installed CS or
-	 *  Effects 11 pack takes its place, or replaces the default pack in use. Runs once per session, before features load.
+	 *  Effects 11 pack takes its place, or replaces the default pack in use, unless it conflicts
+	 *  with an enabled Baseline pack. Runs once per session, before features load.
 	 *  @return The applied pack's disableAtBoot object for the caller to merge, or nullopt when none was applied. */
 	std::optional<nlohmann::json> ApplyDefaultPackIfNew();
 
@@ -208,8 +209,8 @@ public:
 	 *  @param defaults Every feature's default settings, which the packs are compared over.
 	 *  @param bootToggles Gains the enabled packs' disableAtBoot entries. */
 	void AutoEnableNewBaselines(const nlohmann::json& defaults, std::optional<nlohmann::json>& bootToggles);
-	/** @brief Toasts the packs AutoEnableNewBaselines left off; call once ImGui is initialised. */
-	void ShowBaselineConflicts() const;
+	/** @brief Toasts the packs startup left off because they conflict; call once ImGui is initialised. */
+	void ShowStartupConflicts() const;
 
 	/** @brief Ids of packs whose Baseline overwrites are enabled, in layering order (a later pack wins conflicts). */
 	const std::vector<std::string>& GetBaselinePackIds() const { return baselinePackIds; }
@@ -290,6 +291,8 @@ private:
 	/** @brief Marks every usable CS and Effects 11 pack that is not a shipped default as seen; the caller persists.
 	 *  @return The ids not seen before, in discovery order. */
 	std::vector<std::string> MarkInstalledPacksSeen();
+	/** @brief Logs a startup conflict and queues it for ShowStartupConflicts. */
+	void AddStartupConflict(std::string message);
 	/** @brief Adds each folder under Presets as a pack, read from its manifest. */
 	void DiscoverUnifiedPacks();
 	/** @brief Adds the Effects 11 install at the game root or Data folder, when present, and the library presets
@@ -324,7 +327,7 @@ private:
 	std::vector<std::string> defaultPacksSeen;
 	std::optional<PostProcessingMode::Mode> activePipeline;
 	uint32_t pipelineRevision = 0;
-	std::string baselineConflictMessage;
+	std::vector<std::string> startupConflictMessages;
 	/// Pack id → the user's Effects 11 handoff choices for it, over the pack's own sceneControl.
 	nlohmann::json sceneControlOverrides = nlohmann::json::object();
 
