@@ -106,15 +106,14 @@ namespace
 	/**
 	 * @brief Decodes a layer for the palette: its diffuse, then its normal map (gloss in alpha; flat with no
 	 * gloss when the set has none), as DecodeTexture packs them.
+	 * @param textureSet The land texture's set after any seasonal swap.
 	 * @param specularExponent Receives the layer's specular power, as loaded terrain's IsSpecPower takes it.
 	 * @param pbr Receives a TruePBR set's RMAOS as loaded TruePBR land scales it, (roughness scale, 1, 1, specular
 	 * level) times its RMAOS map's smallest mip (white without one, as the landscape material defaults); 0 for a legacy set.
 	 * @return Empty when the diffuse fails.
 	 */
-	std::vector<uint8_t> DecodeLayer(RE::FormID landTextureID, uint8_t& specularExponent, float4& pbr)
+	std::vector<uint8_t> DecodeLayer(RE::FormID landTextureID, const RE::TESLandTexture* landTexture, RE::BGSTextureSet* textureSet, uint8_t& specularExponent, float4& pbr)
 	{
-		auto* landTexture = landTextureID == kDefaultLandTexture ? GetDefaultLandTexture() : RE::TESForm::LookupByID<RE::TESLandTexture>(landTextureID);
-		auto* textureSet = landTexture ? Util::GetSeasonalSwap(landTexture->textureSet) : nullptr;
 		const char* diffusePath = textureSet ? textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr;
 		if (!diffusePath || !*diffusePath) {
 			logger::warn("[Extended Materials] LOD terrain has no diffuse for land texture {:08X} (form {}, texture set {})", landTextureID, landTexture != nullptr, textureSet != nullptr);
@@ -139,7 +138,7 @@ namespace
 			const float4 mean = rmaos.size() >= 4 ? float4(rmaos[rmaos.size() - 4], rmaos[rmaos.size() - 3], rmaos[rmaos.size() - 2], rmaos[rmaos.size() - 1]) / 255.0f : float4(1.0f, 1.0f, 1.0f, 1.0f);
 			pbr = mean * float4(pbrData->roughnessScale, 1.0f, 1.0f, pbrData->specularLevel);
 		}
-		specularExponent = static_cast<uint8_t>(landTexture->specularExponent);
+		specularExponent = static_cast<uint8_t>(static_cast<int>(Util::ResolveSeasonalSpecularExponent(*landTexture)));
 
 		const char* normalPath = textureSet->GetTexturePath(RE::BSTextureSet::Texture::kNormal);
 		auto normal = normalPath && *normalPath ? DecodeTexture(normalPath) : std::vector<uint8_t>{};
@@ -574,16 +573,19 @@ bool LodTerrain::ReadLand(RE::TESWorldSpace* space, int32_t x, int32_t y, LandRe
 	return found;
 }
 
-uint8_t LodTerrain::AcquireLayer(RE::FormID landTexture, std::vector<uint8_t>& acquired)
+uint8_t LodTerrain::AcquireLayer(RE::FormID landTextureID, std::vector<uint8_t>& acquired)
 {
-	if (!landTexture)
+	if (!landTextureID)
 		return kNoSlice;
-	if (const auto found = paletteSlots.find(landTexture); found != paletteSlots.end()) {
+	const auto* landTexture = landTextureID == kDefaultLandTexture ? GetDefaultLandTexture() : RE::TESForm::LookupByID<RE::TESLandTexture>(landTextureID);
+	auto* textureSet = landTexture ? Util::ResolveSeasonalSwap(landTexture->textureSet) : nullptr;
+	const LayerKey key = (static_cast<LayerKey>(landTextureID) << 32) | (textureSet ? textureSet->GetFormID() : 0);
+	if (const auto found = paletteSlots.find(key); found != paletteSlots.end()) {
 		++paletteRefs[found->second];
 		acquired.push_back(found->second);
 		return found->second;
 	}
-	if (failedTextures.contains(landTexture))
+	if (failedTextures.contains(key))
 		return kNoSlice;
 
 	// A slice no loaded cell uses, an empty one first.
@@ -604,15 +606,15 @@ uint8_t LodTerrain::AcquireLayer(RE::FormID landTexture, std::vector<uint8_t>& a
 
 	uint8_t specularExponent = 0;
 	float4 pbr;
-	auto pixels = DecodeLayer(landTexture, specularExponent, pbr);
+	auto pixels = DecodeLayer(landTextureID, landTexture, textureSet, specularExponent, pbr);
 	if (pixels.empty()) {
-		failedTextures.insert(landTexture);
+		failedTextures.insert(key);
 		return kNoSlice;
 	}
 	if (paletteOwner[slice] != 0)
 		paletteSlots.erase(paletteOwner[slice]);
-	paletteOwner[slice] = landTexture;
-	paletteSlots[landTexture] = static_cast<uint8_t>(slice);
+	paletteOwner[slice] = key;
+	paletteSlots[key] = static_cast<uint8_t>(slice);
 	paletteRefs[slice] = 1;
 	acquired.push_back(static_cast<uint8_t>(slice));
 	std::lock_guard lock(mutex);

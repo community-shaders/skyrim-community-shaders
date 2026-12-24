@@ -121,6 +121,8 @@ private:
 		std::array<uint32_t, 32> quads{};
 	};
 	using Job = std::variant<PaletteJob, CellJob>;
+	/// Land texture form ID (high half) and its texture set's after any seasonal swap (low half), so a new season decodes anew.
+	using LayerKey = uint64_t;
 
 	/// Raw LAND layers of one cell.
 	struct LandRecord
@@ -159,7 +161,7 @@ private:
 
 	void WorkerLoop(std::stop_token stop);
 	bool ReadLand(RE::TESWorldSpace* worldSpace, int32_t x, int32_t y, LandRecord& out);
-	uint8_t AcquireLayer(RE::FormID landTexture, std::vector<uint8_t>& acquired);
+	uint8_t AcquireLayer(RE::FormID landTextureID, std::vector<uint8_t>& acquired);
 	void Release(uint64_t id);
 	CellJob BuildCell(const LoadRequest& request, const LandRecord& land, std::vector<uint8_t>& acquired);
 
@@ -195,9 +197,9 @@ private:
 	RE::TESWorldSpace* workerWorldSpace = nullptr;
 	std::unordered_map<RE::TESFile*, RE::TESFile*> duplicates;
 	std::array<uint32_t, kPaletteSize> paletteRefs{};
-	std::array<RE::FormID, kPaletteSize> paletteOwner{};
-	std::unordered_map<RE::FormID, uint8_t> paletteSlots;
-	std::unordered_set<RE::FormID> failedTextures;
+	std::array<LayerKey, kPaletteSize> paletteOwner{};
+	std::unordered_map<LayerKey, uint8_t> paletteSlots;
+	std::unordered_set<LayerKey> failedTextures;
 
 	std::unordered_map<uint64_t, std::vector<uint8_t>> cellRefs;
 

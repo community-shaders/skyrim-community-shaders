@@ -233,6 +233,15 @@ namespace Util
      */
 	[[nodiscard]] RE::BGSTextureSet* GetSeasonalSwap(RE::BGSTextureSet* textureSet);
 
+	/**
+	 * @brief GetSeasonalSwap for land that may never have loaded. Seasons of Skyrim writes pad12C only when the engine
+	 * sets up a loaded cell's land, so this makes it look the swap up for the current season and worldspace first.
+	 */
+	[[nodiscard]] RE::BGSTextureSet* ResolveSeasonalSwap(RE::BGSTextureSet* textureSet);
+
+	/** @brief The specular exponent of the land texture Seasons of Skyrim swaps `landTexture` to, or its own if unswapped. */
+	[[nodiscard]] float ResolveSeasonalSpecularExponent(const RE::TESLandTexture& landTexture);
+
 	// TESForm formatting helpers
 	std::string FormatTESForm(const RE::TESForm* form);
 	std::string FormatWeather(const RE::TESWeather* weather);

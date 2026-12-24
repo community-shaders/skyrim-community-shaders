@@ -44,6 +44,25 @@ namespace
 			MarkCelestialTransitionComplete();
 		}
 	}
+
+	/**
+	 * @brief The function called at `offset` in TESObjectLAND::SetupMaterial, where Seasons of Skyrim redirects the
+	 * engine's land texture lookups to its swaps. Null without Seasons of Skyrim.
+	 */
+	template <class Function>
+	Function* GetSeasonsLandLookup(std::ptrdiff_t offset)
+	{
+		constexpr std::uint8_t kCallOpcode = 0xE8;  // CALL rel32
+		constexpr std::size_t kCallSize = 5;
+		if (!GetModuleHandle(L"po3_SeasonsOfSkyrim.dll"))
+			return nullptr;
+		const auto site = REL::RelocationID(18368, 18791).address() + offset;
+		if (*reinterpret_cast<const std::uint8_t*>(site) != kCallOpcode) {
+			logger::warn("Seasons of Skyrim land hook not found at offset {:X}; LOD land ignores its swaps", offset);
+			return nullptr;
+		}
+		return reinterpret_cast<Function*>(site + kCallSize + *reinterpret_cast<const std::int32_t*>(site + 1));
+	}
 }
 
 namespace Util
@@ -447,6 +466,20 @@ namespace Util
 		}
 
 		return textureSet;
+	}
+
+	RE::BGSTextureSet* ResolveSeasonalSwap(RE::BGSTextureSet* textureSet)
+	{
+		static const auto lookUpSwap = GetSeasonsLandLookup<RE::BSTextureSet*(RE::BGSTextureSet*)>(REL::Relocate(0x172, 0x174));
+		if (textureSet && lookUpSwap)
+			lookUpSwap(textureSet);  // sets pad12C
+		return GetSeasonalSwap(textureSet);
+	}
+
+	float ResolveSeasonalSpecularExponent(const RE::TESLandTexture& landTexture)
+	{
+		static const auto lookUpExponent = GetSeasonsLandLookup<float(const RE::TESLandTexture*)>(REL::Relocate(0x160, 0x162));
+		return lookUpExponent ? lookUpExponent(&landTexture) : static_cast<float>(landTexture.specularExponent);
 	}
 
 	float GetSunVisibility(const RE::Sun* a_sun)
