@@ -420,7 +420,8 @@ GrassInstance::InstanceLighting GetInstanceLighting(float3 eyeRel, float3 up, bo
 	return lighting;
 }
 
-[numthreads(64, 1, 1)] void main(uint3 groupId : SV_GroupID, uint threadIdx : SV_GroupIndex) {
+// The versioned name must match GetCullCS, so a DLL with a different buffer layout cannot load this shader.
+[numthreads(64, 1, 1)] void CullGrassV2(uint3 groupId : SV_GroupID, uint threadIdx : SV_GroupIndex) {
 	if (threadIdx < DrawGroupCount)
 		LocalDrawGroupCount[threadIdx] = 0;
 

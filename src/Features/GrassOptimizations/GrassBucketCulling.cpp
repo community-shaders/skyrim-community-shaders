@@ -154,7 +154,8 @@ ID3D11ComputeShader* GrassOptimizations::GetCullCS()
 				defines.emplace_back(feature->GetShaderDefineName().data(), "");
 		}
 
-		cullCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\GrassOptimizations\\GrassCullingCS.hlsl", defines, "cs_5_0")));
+		// Bump the entry point's version with any binding or record layout change, so a mismatched DLL and shader fail to compile.
+		cullCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\GrassOptimizations\\GrassCullingCS.hlsl", defines, "cs_5_0", "CullGrassV2")));
 		if (!cullCS) {
 			cullCSFailed = true;
 			logger::error("[GRASS OPTIMIZATIONS] cull CS load failed; optimized drawing disabled");
@@ -595,7 +596,7 @@ void GrassOptimizations::UploadCullState(ID3D11DeviceContext* ctx, CullParamsCB&
 	if (!outputsReady) {
 		// Covered shapes draw nothing, so return grass to the engine.
 		logger::error("[GRASS OPTIMIZATIONS] cull output unavailable; optimized drawing disabled");
-		ownsGrass.store(false, std::memory_order_release);
+		releaseGrassAtPresent = true;
 	}
 
 	const bool prepared = outputsReady && UploadCullBucketConstants(ctx) && UploadSliceTable(ctx);

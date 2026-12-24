@@ -419,6 +419,8 @@ private:
 	bool cullCSFailed = false;
 	// Startup capability decision for replacing engine grass draws.
 	std::atomic<bool> ownsGrass{ false };
+	// Set on a mid-frame failure. Proxies already queued need their owner until Present.
+	bool releaseGrassAtPresent = false;
 
 	std::unique_ptr<ConstantBuffer> cullParamsCB;
 

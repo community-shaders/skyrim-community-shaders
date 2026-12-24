@@ -225,6 +225,8 @@ void GrassOptimizations::PostPostLoad()
 void GrassOptimizations::Reset()
 {
 	EndDrawPass();
+	if (std::exchange(releaseGrassAtPresent, false))
+		ownsGrass.store(false, std::memory_order_release);
 	bucketStore.EndFrame();
 	bucketStore.meshLibrary.CommitLoadedLODMeshes();
 }
@@ -251,7 +253,7 @@ void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam, const CullView& vi
 		return;
 
 	if (!GetCullCS()) {
-		ownsGrass.store(false, std::memory_order_release);
+		releaseGrassAtPresent = true;
 		DisableOptimizedDraws();
 		return;
 	}
