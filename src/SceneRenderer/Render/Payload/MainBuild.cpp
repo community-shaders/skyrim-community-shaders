@@ -5,6 +5,7 @@
 #include "RenderGraph/Fatal.h"
 #include "Utils/Hash.h"
 #include "Utils/Zones.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
 #include "SceneRenderer/Extensions/MaterialPorts.h"
 #include "SceneRenderer/Extensions/Materials.h"
 #include "SceneRenderer/Extensions/ProgramFamilies.h"
@@ -102,7 +103,7 @@ namespace SceneRenderer::Draws
 		/** @brief Which source gives each texture register: the pipeline row for t14, the material row, the payload, or the frame record. */
 		struct TextureClasses
 		{
-			std::array<std::uint64_t, 2> shadowMask{}, material{}, buffers{}, frame{}, characterLight{};
+			std::array<std::uint64_t, 2> shadowMask{}, material{}, buffers{}, frame{}, depthFrame{};  // depthFrame: the frame record's that a depth commit gives
 			std::array<std::uint32_t, Extensions::kFeatureTextureSlots> featureRegister{};
 		};
 		static_assert(kTextureRegisters == 128 && kPixelTextureSlots <= 32 && kSamplerRegisters <= 32 && kConstantBufferRegisters <= 32);
@@ -124,8 +125,8 @@ namespace SceneRenderer::Draws
 						c.buffers[w] |= bit;
 					else {
 						c.frame[w] |= bit;
-						if (t == kCharacterLightRegister)
-							c.characterLight[w] |= bit;
+						if (t == kCharacterLightRegister || Extensions::VertexFrameTexture(t))
+							c.depthFrame[w] |= bit;
 					}
 				}
 				return c;
@@ -651,7 +652,7 @@ namespace SceneRenderer::Draws
 			const bool depthOnly = j == kAsyncZPrepass;
 			std::array<std::uint64_t, 2> given{};
 			for (std::size_t w = 0; w < 2; ++w)
-				given[w] = classes.buffers[w] | (pipeline.shadowMask ? classes.shadowMask[w] : 0) | (depthOnly ? classes.characterLight[w] : classes.frame[w]);
+				given[w] = classes.buffers[w] | (pipeline.shadowMask ? classes.shadowMask[w] : 0) | (depthOnly ? classes.depthFrame[w] : classes.frame[w]);
 			given[0] |= std::uint64_t(material.textures) & classes.material[0];
 			for (std::uint32_t features = material.features; features;) {
 				const auto f = static_cast<std::uint32_t>(std::countr_zero(features));

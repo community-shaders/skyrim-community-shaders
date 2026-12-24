@@ -238,9 +238,9 @@ namespace DCLF::Integrations::ExtendedMaterials
 		void* NoView() { return nullptr; }
 
 		template <const std::string_view& Id>
-		void RegisterTexture(Api::InstallContext& a_context, std::string_view a_name, std::uint32_t a_register)
+		void RegisterTexture(Api::InstallContext& a_context, std::string_view a_name, std::uint32_t a_register, bool a_depth = false)
 		{
-			a_context.RegisterFrameTexture({ .name = a_name, .textureRegister = a_register, .view = &NoView, .graphResources = { Id }, .facesGraphResources = { Id }, .graphId = &VirtualTextureId<Id> });
+			a_context.RegisterFrameTexture({ .name = a_name, .textureRegister = a_register, .view = &NoView, .graphResources = { Id }, .facesGraphResources = { Id }, .graphId = &VirtualTextureId<Id>, .depth = a_depth });
 		}
 
 		// Copy group member. As TerrainBlending's hook tells the passes that draw over the ground without fading into it.
@@ -267,8 +267,9 @@ namespace DCLF::Integrations::ExtendedMaterials
 			a_context.RegisterViewWork({ .view = gView, .point = Api::ViewPoint::DepthSubmitted, .run = &Execute });
 			a_context.RegisterReportLines({ .name = "terrain bake", .point = Api::ReportPoint::AsyncWorkViews, .text = &Lines });
 
+			// LOD land's vertex stage takes the land's heights from the LOD terrain data, in the depth pass too.
 			RegisterTexture<::ORGTerrainVT::kPageTableId>(a_context, "terrain virtual texture page table", kPageTableRegister);
-			RegisterTexture<::ORGTerrainVT::kLodDataId>(a_context, "LOD terrain data", kLodDataRegister);
+			RegisterTexture<::ORGTerrainVT::kLodDataId>(a_context, "LOD terrain data", kLodDataRegister, true);
 			RegisterTexture<::ORGTerrainVT::kPoolId>(a_context, "terrain virtual texture pool", kPoolRegister);
 			RegisterTexture<::ORGTerrainVT::kAlbedoId>(a_context, "terrain virtual texture albedo", kAlbedoRegister);
 			RegisterTexture<::ORGTerrainVT::kHeightId>(a_context, "terrain virtual texture height", kHeightRegister);

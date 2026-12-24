@@ -98,6 +98,7 @@ namespace SceneRenderer::Extensions
 		decltype(Api::FrameTexture::graphResources) graphResources{};  // static strings. Empty ones are unused.
 		decltype(Api::FrameTexture::facesGraphResources) facesGraphResources{};  // the same, read by the reflection faces in place of the above
 		decltype(Api::FrameTexture::graphId) graphId = nullptr;  // the id of graphResources the producer reads this commit
+		bool depth = false;  // the depth commit fills it too
 		/** @brief Whether the faces read ids of their own here (per-epoch views). */
 		bool FacesOwnIds() const
 		{

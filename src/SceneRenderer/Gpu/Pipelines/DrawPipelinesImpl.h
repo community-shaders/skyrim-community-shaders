@@ -18,6 +18,7 @@
 #include "SceneRenderer/Gpu/Pipelines/FrameSource.h"
 #include "SceneRenderer/Gpu/Pipelines/PipelineKeySource.h"
 #include "SceneRenderer/Extensions/DrawFamilies.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
 #include "SceneRenderer/Extensions/MaterialPorts.h"
 #include "SceneRenderer/Extensions/Materials.h"
 #include "SceneRenderer/Extensions/ProgramFamilies.h"
@@ -185,8 +186,9 @@ namespace SceneRenderer
 					break;
 				case Kind::Texture:
 				case Kind::StorageBuffer:
-					// The pixel stage maps the whole t range, the vertex stage only the object-buffer run.
-					mapped = mapped && (a_pixel ? InRange(binding.binding, kBindingShiftT, kTextureRegisters) : InRange(binding.binding, kVertexTextureBinding, kVertexTextureCount));
+					// The pixel stage maps the whole t range, the vertex stage the object-buffer run and the frame textures registered for it.
+					mapped = mapped && (a_pixel ? InRange(binding.binding, kBindingShiftT, kTextureRegisters) :
+													 InRange(binding.binding, kVertexTextureBinding, kVertexTextureCount) || Extensions::VertexFrameTexture(binding.binding - kBindingShiftT));
 					break;
 				case Kind::Sampler:
 					mapped = mapped && a_pixel && InRange(binding.binding, kBindingShiftS, kSamplerRegisters);

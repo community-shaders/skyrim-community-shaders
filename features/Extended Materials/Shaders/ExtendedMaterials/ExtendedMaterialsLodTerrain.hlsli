@@ -122,17 +122,18 @@ bool LodTerrainElevation(float2 world, out float z, out float3 normal)
 /// and the LOD land in it bounced between its own heights and the LAND's.
 /// Skirts keep their depth: they cover the gaps between neighbouring blocks' simplified edges, and pulled up to the LAND
 /// they open those gaps as the camera comes near.
-float LodTerrainSnap(float3 world)
+/// @param eye xyz: what `world` is relative to, w: 1 to snap, 0 to leave the vertex.
+float LodTerrainSnap(float3 world, float4 eye)
 {
 	const float cells = max(abs(world.x), abs(world.y)) / EM_LOD_TERRAIN_CELL_UNITS;
-	const float weight = LodTerrainEye.w * saturate((EM_LOD_TERRAIN_SNAP_CELLS + EM_LOD_TERRAIN_SNAP_FADE_CELLS - cells) / EM_LOD_TERRAIN_SNAP_FADE_CELLS);
+	const float weight = eye.w * saturate((EM_LOD_TERRAIN_SNAP_CELLS + EM_LOD_TERRAIN_SNAP_FADE_CELLS - cells) / EM_LOD_TERRAIN_SNAP_FADE_CELLS);
 	float offset = 0.0;
 	[branch] if (weight > 0.0)
 	{
 		float landZ;
 		float3 unusedNormal;
-		if (LodTerrainElevation(world.xy + LodTerrainEye.xy, landZ, unusedNormal)) {
-			const float height = landZ - LodTerrainEye.z - world.z;
+		if (LodTerrainElevation(world.xy + eye.xy, landZ, unusedNormal)) {
+			const float height = landZ - eye.z - world.z;
 			offset = height < EM_LOD_TERRAIN_SKIRT_DEPTH ? height * weight : 0.0;
 		}
 	}

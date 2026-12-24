@@ -89,6 +89,7 @@ namespace SceneRenderer::Extensions
 	enum class GraphTextureReader : std::uint8_t
 	{
 		Colour,  // a colour commit's frame textures
+		Depth,   // a depth commit's frame textures
 		Faces,   // the reflection faces' frame textures
 		Grass,   // grass's collision texture
 		Count,
@@ -96,6 +97,10 @@ namespace SceneRenderer::Extensions
 
 	/** @brief Any thread, after InstallFeatures. Every frame texture's graph ids, once each, for the colour passes to declare. */
 	std::span<const std::string_view> ColourGraphTextureIds();
+	/** @brief Any thread, after InstallFeatures. The graph ids of the frame textures the Z-prepass reads (Api::FrameTexture::depth). */
+	std::span<const std::string_view> DepthGraphTextureIds();
+	/** @brief Any thread, after InstallFeatures. Whether the main layouts' vertex stages map a_register for a registered texture (Api::FrameTexture::depth). */
+	bool VertexFrameTexture(std::uint32_t a_register);
 	/**
 	 * @brief Any thread, after InstallFeatures. The reflection faces' graph ids: each frame texture's own faces ids when it has them
 	 * (per-epoch views), else its graph ids if it has a view. The faces read no others.

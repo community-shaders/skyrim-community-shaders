@@ -12,9 +12,9 @@ namespace
 	// TestMode::Broken: how far off the ground of every fourth page is, in world units.
 	constexpr float kBrokenShift = 1024.0f;
 
-	// A pass's largest upload: kCellUploadsPerFrame cells and kPaletteUploadsPerFrame palette slices, or every mip of the page table and
-	// the window's constants. A plan is staged each frame, and its regions come back once the GPU has finished with it.
-	constexpr std::uint64_t kContentStagingBytes = 1ull << 20, kTableStagingBytes = 256ull << 10;
+	// A pass's largest upload: kCellUploadsPerFrame cells and kPaletteUploadsPerFrame palette slices, the window's constants, or every
+	// mip of the page table. A plan is staged each frame, and its regions come back once the GPU has finished with it.
+	constexpr std::uint64_t kContentStagingBytes = 1ull << 20, kWindowStagingBytes = 4ull << 10, kTableStagingBytes = 256ull << 10;
 	constexpr std::uint32_t kContentStagingRegions = 10, kTableStagingRegions = 16;  // too few, and pages come late
 
 	std::atomic<std::uint32_t> g_scenes{ 0 };  // captures queued for the lane or read by it
@@ -37,17 +37,19 @@ void TerrainPages::Setup()
 		const std::vector<std::uint32_t> zeros(TerrainVT::kTableSize * TerrainVT::kTableSize, 0u);
 		for (std::uint32_t mip = 0; mip < TerrainVT::kMips; ++mip)
 			writes.WriteTexture(ORGTerrainVT::Target::PageTable, 0, mip, nullptr, zeros.data(), TerrainVT::kTableSize * 4);
+		emptyTable = writes.Stage();
 		const LodTerrain::WindowCB window{};
 		writes.WriteLodConstants(std::as_bytes(std::span(&window, 1)));
-		emptyTable = writes.Stage();
+		emptyWindow = writes.Stage();
 	}
 	contentWrites.Reserve(kContentStagingBytes, kContentStagingRegions);
+	windowWrites.Reserve(kWindowStagingBytes, kTableStagingRegions);
 	tableWrites.Reserve(kTableStagingBytes, kTableStagingRegions);
 	lane = &RenderGraph::Frame::MakeLane({ .name = "ExtendedMaterials.TerrainPages" }, [this] { Run(); });
 	tileRows = port.TileRows();
 	residency.SetupGraph(tableWrites, tileRows);
-	lod.SetupGraph(contentWrites, tableWrites, [this] { (void)lane->Notify(); });
-	port.SetWorkSource([] { return g_pages->TakeWork(); });
+	lod.SetupGraph(contentWrites, windowWrites, [this] { (void)lane->Notify(); });
+	port.SetSources([] { return g_pages->TakeGround(); }, [] { return g_pages->TakeWork(); });
 }
 
 void TerrainPages::BeginFrame(const std::vector<std::pair<std::int32_t, std::int32_t>>& a_landCells, std::uint64_t a_contentKey, bool a_land)
@@ -66,7 +68,7 @@ void TerrainPages::BeginFrame(const std::vector<std::pair<std::int32_t, std::int
 		worldSpace = view.worldSpace;
 		mode = wanted;
 		view.world = ++world;
-		tableStale = true;
+		tableStale = windowStale = true;
 		// Feedback still in flight names the previous world's pages.
 		port.DropFeedback();
 	}
@@ -101,6 +103,22 @@ const TerrainVT::Counters& TerrainPages::Shown()
 	return shown;
 }
 
+std::vector<std::shared_ptr<const ORGTerrainVT::Upload>> TerrainPages::TakeGround()
+{
+	std::vector<std::shared_ptr<const ORGTerrainVT::Upload>> uploads;
+	const bool current = plan && plan->world == world;
+	if (std::exchange(windowStale, false) && !current)
+		uploads.push_back(emptyWindow);
+	if (!plan)
+		return uploads;
+	// Taken out: the plan may stay for a later frame whose bakes run.
+	if (auto content = std::exchange(plan->content, nullptr))
+		uploads.push_back(std::move(content));
+	if (auto window = std::exchange(plan->window, nullptr); window && current)
+		uploads.push_back(std::move(window));
+	return uploads;
+}
+
 ORGTerrainVT::Work TerrainPages::TakeWork()
 {
 	ORGTerrainVT::Work work;
@@ -111,8 +129,6 @@ ORGTerrainVT::Work TerrainPages::TakeWork()
 	tableStale = false;
 	if (!plan)
 		return work;
-	if (plan->content)
-		work.uploads.push_back(plan->content);
 	Done done;
 	if (current) {
 		for (std::uint32_t i = 0; i < plan->pages.size(); ++i) {
@@ -184,7 +200,7 @@ void TerrainPages::Run()
 		laneWorld = state.view.world;
 		// The render thread has put the empty table and window in their place.
 		residency.ResetTable(state.tileRows);
-		tableWrites.ForgetConstants();
+		windowWrites.ForgetConstants();
 	}
 	Feedback feedback;
 	if (feedbacks.TakeInto(feedback) && feedback.world == laneWorld)
@@ -193,7 +209,7 @@ void TerrainPages::Run()
 	if (outstanding)
 		return;
 	// The next frame's pass plans instead.
-	if (!contentWrites.CanStage() || !tableWrites.CanStage()) {
+	if (!contentWrites.CanStage() || !windowWrites.CanStage() || !tableWrites.CanStage()) {
 		++residency.counters.stagingWaits;
 		return;
 	}
@@ -218,8 +234,9 @@ void TerrainPages::Run()
 		}
 	residency.FlushPageTable();
 	next->content = contentWrites.Stage();
+	next->window = windowWrites.Stage();
 	next->table = tableWrites.Stage();
-	if (!next->content && !next->table)
+	if (!next->content && !next->window && !next->table)
 		return;
 	planned = next->pages;
 	outstanding = true;

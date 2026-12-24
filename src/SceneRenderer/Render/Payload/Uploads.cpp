@@ -504,6 +504,12 @@ namespace SceneRenderer
 				NoteExportRead(t, view);
 			a_frameTextures[t] = HoldFrameTexture(held.view, held.binding, view, t, view ? 0u : textures.NullIndex(), a_commit.bindingOwners);
 		}
+		// A Z-prepass draw reads only the frame textures registered for it.
+		for (const auto& texture : frameTextures) {
+			std::uint32_t graphIndex = 0;
+			if (depthOnly && texture.depth && texture.graphId && Extensions::FrameTextureIndex(Extensions::GraphTextureReader::Depth, texture.textureRegister, texture, nullptr, graphIndex))
+				a_frameTextures[texture.textureRegister] = graphIndex;
+		}
 		ZoneNamedN(graphBuffersZone, "CS.DCLF.CMP.FT.GraphBuffers", true);
 		// The colour passes declared these graph buffers, so the reads are ordered. Only the indices come from this commit.
 		for (std::size_t b = 0; b < graphBuffers.size() && !depthOnly; ++b) {

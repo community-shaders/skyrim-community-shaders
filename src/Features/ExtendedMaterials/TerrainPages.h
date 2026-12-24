@@ -50,7 +50,8 @@ public:
 	{
 		std::uint64_t world = 0;
 		std::shared_ptr<const ORGTerrainVT::Upload> content;  // LOD data and layers: right in any worldspace
-		std::shared_ptr<const ORGTerrainVT::Upload> table;    // the page table and the window's constants
+		std::shared_ptr<const ORGTerrainVT::Upload> window;   // the window's constants
+		std::shared_ptr<const ORGTerrainVT::Upload> table;    // the page table
 		std::vector<PlannedPage> pages;
 	};
 
@@ -105,7 +106,8 @@ private:
 	};
 	using Event = std::variant<std::monostate, Done, LandQuads>;
 
-	/** @brief ORGTerrainVT's work source. */
+	/** @brief ORGTerrainVT's sources. A frame asks for the ground first. */
+	std::vector<std::shared_ptr<const ORGTerrainVT::Upload>> TakeGround();
 	ORGTerrainVT::Work TakeWork();
 
 	void Run();
@@ -130,17 +132,18 @@ private:
 
 	// Render thread.
 	std::unique_ptr<Plan> plan;
-	std::shared_ptr<const ORGTerrainVT::Upload> emptyTable;  // no page, and a window without data
+	std::shared_ptr<const ORGTerrainVT::Upload> emptyTable, emptyWindow;  // no page, and a window without data
 	std::uint64_t world = 0;
 	RE::TESWorldSpace* worldSpace = nullptr;
 	TestMode mode = TestMode::Pages;
 	std::uint32_t tileRows = 0;  // the pool's this frame
-	bool tableStale = false;  // the GPU's page table is another worldspace's or another pool's
+	bool tableStale = false;   // the GPU's page table is another worldspace's or another pool's
+	bool windowStale = false;  // and so are its window's constants
 	bool landDrawn = false;
 	TerrainVT::Counters shown;
 
 	// The lane's.
-	ORGTerrainVT::Writes contentWrites, tableWrites;
+	ORGTerrainVT::Writes contentWrites, windowWrites, tableWrites;
 	State state;
 	bool seen = false;         // a state came
 	bool outstanding = false;  // the last plan's report has not come

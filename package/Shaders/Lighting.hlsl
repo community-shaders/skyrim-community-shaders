@@ -500,8 +500,7 @@ bool DCLFTreeLodWindOf(uint a_object)
 #		endif
 #	endif
 
-// Drawcall Limit Fix's vertex stages bind no LOD terrain data, so its LOD land keeps the mesh's heights here and in Utility.hlsl.
-#	if defined(EXTENDED_MATERIALS) && defined(EM_TERRAIN_VT) && (defined(LODLANDSCAPE) || defined(LODLANDNOISE)) && !defined(WORLD_MAP) && !defined(DCLF_BINDLESS)
+#	if defined(EXTENDED_MATERIALS) && defined(EM_TERRAIN_VT) && (defined(LODLANDSCAPE) || defined(LODLANDNOISE)) && !defined(WORLD_MAP)
 #		define EM_LOD_TERRAIN_VS
 #		include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
 #	endif
@@ -523,10 +522,16 @@ VS_OUTPUT main(VS_INPUT input)
 		// LOD meshes carry simplified, rounded heights, so where they meet the loaded cells their edge steps away from
 		// the loaded land's. A vertex near the camera takes its height from the LAND data (LodTerrainSnap), so a
 		// boundary vertex on the 128-unit LAND grid lands on the loaded land's edge. The vanilla drop below still sinks
-		// the vertices inside the loaded cells. Utility.hlsl mirrors this for the depth prepass.
+		// the vertices inside the loaded cells. Utility.hlsl mirrors this for the depth prepass; Drawcall Limit Fix's prepass runs this.
 		// shortcut: between LOD edge vertices coarser than the grid the LOD edge stays a chord of the loaded land's;
 		// add a skirt if those slivers show.
-		inputPosition.z += LodTerrainSnap(mul(World, inputPosition).xyz) * rcp(World[2][2]);
+#		if defined(DCLF_BINDLESS)
+		// World is relative to the draw's eye. The world map's variant builds without this block, in the prepass too.
+		const float4 snapEye = float4(BonesPivot.xyz, 1.0);
+#		else
+		const float4 snapEye = LodTerrainEye;
+#		endif
+		inputPosition.z += LodTerrainSnap(mul(World, inputPosition).xyz, snapEye) * rcp(World[2][2]);
 	}
 #	endif
 #	if defined(LODLANDNOISE) || defined(LODLANDSCAPE)
