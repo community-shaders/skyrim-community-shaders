@@ -132,6 +132,17 @@ endforeach()
 if(NOT CS_DXC_RUNTIME_DLLS)
     message(WARNING "Render graph: VULKAN_SDK has no dxcompiler.dll; runtime SPIR-V compilation will be unavailable in game")
 endif()
+# The Windows SDK's redistributable FXC. Windows' own copy changes with its updates, and some game folders hold an old one. A shader's
+# cache key names its compiler, so the shaders a package ships are only found when every player compiles with the same one.
+find_file(CS_FXC_RUNTIME_DLL d3dcompiler_47.dll
+    PATHS "$ENV{WindowsSdkDir}/Redist/D3D/x64" "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/Redist/D3D/x64"
+    NO_DEFAULT_PATH)
+if(CS_FXC_RUNTIME_DLL)
+    file(TO_CMAKE_PATH "${CS_FXC_RUNTIME_DLL}" _fxc_dll)
+    list(APPEND CS_DXC_RUNTIME_DLLS "${_fxc_dll}")
+else()
+    message(WARNING "Render graph: the Windows SDK has no redistributable d3dcompiler_47.dll; shipped FXC shaders will not be found")
+endif()
 
 # The render-graph compute passes compile their HLSL at runtime through ORGModuleServices' programs
 # (ORGModuleServices/Programs/ComputeProgram.h), like Drawcall Limit Fix's Lighting builds; the sources ship with the other shaders.

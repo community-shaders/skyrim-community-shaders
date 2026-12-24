@@ -29,7 +29,8 @@ record of it survives the next package. The game never writes to a shipped store
 
 `tools/make-shipped-shaders.py` makes each from the cache a cold run left. A run that already reads the earlier ones leaves only
 what they lack: a cold Vulkan run makes `1-vulkan`, then a cold D3D12 run with it installed makes `2-d3d12`. It must be a run of the package's own build, with its own
-shaders and default settings: a store made with other shader files never hits.
+shaders and default settings: a store made with other shader files never hits. The package also ships both compilers
+(`dxcompiler.dll` and `d3dcompiler_47.dll`), because the key names the compiler: Windows and some game folders have other copies of FXC.
 
 ## Reading the log
 

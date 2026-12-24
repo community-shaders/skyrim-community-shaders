@@ -2,6 +2,7 @@
 #include "Utils/Switches.h"
 
 #include "Globals.h"
+#include "RenderGraph/Native/Native.h"
 #include "State.h"
 #include "Utils/Format.h"
 #include "Utils/SharedShaderStore.h"
@@ -18,14 +19,47 @@ namespace Util
 		// The format tag of a stored DXBC container. ORG's formats are DXIL 0 and SPIR-V 1.
 		constexpr uint8_t kFormatDxbc = 2;
 
+		struct FxcLibrary
+		{
+			HMODULE module = nullptr;
+			decltype(&::D3DPreprocess) preprocess = nullptr;
+			decltype(&::D3DCompile) compile = nullptr;
+			decltype(&::D3DStripShader) strip = nullptr;
+		};
+
 		/**
-		 * @brief The link time, image size and checksum of the loaded d3dcompiler, read from its PE header in memory.
+		 * @brief The FXC the package ships, loaded by its full path.
+		 * The copy the process finds by name is the game folder's or Windows' own, which differs between players, and the shaders a package
+		 * ships are keyed by the compiler that built them. Without the shipped file, the copy found by name builds the same shaders.
+		 */
+		const FxcLibrary& Fxc()
+		{
+			static const FxcLibrary library = [] {
+				const auto path = RenderGraph::Engine::Native::RuntimeDirectory() / L"d3dcompiler_47.dll";
+				FxcLibrary found;
+				found.module = LoadLibraryExW(std::filesystem::absolute(path).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+				if (found.module) {
+					found.preprocess = reinterpret_cast<decltype(found.preprocess)>(GetProcAddress(found.module, "D3DPreprocess"));
+					found.compile = reinterpret_cast<decltype(found.compile)>(GetProcAddress(found.module, "D3DCompile"));
+					found.strip = reinterpret_cast<decltype(found.strip)>(GetProcAddress(found.module, "D3DStripShader"));
+				}
+				if (!found.preprocess || !found.compile || !found.strip) {
+					logger::warn("The package's d3dcompiler_47.dll could not be loaded, so its shipped shaders may not match");
+					found = { GetModuleHandleW(L"d3dcompiler_47.dll"), &::D3DPreprocess, &::D3DCompile, &::D3DStripShader };
+				}
+				return found;
+			}();
+			return library;
+		}
+
+		/**
+		 * @brief The link time, image size and checksum of the d3dcompiler in use, read from its PE header in memory.
 		 * A compiler update must not reuse bytecode the old one built. Empty if the module cannot be identified.
 		 */
 		const std::string& CompilerIdentity()
 		{
 			static const std::string identity = []() -> std::string {
-				const HMODULE module = GetModuleHandleW(L"d3dcompiler_47.dll");
+				const HMODULE module = Fxc().module;
 				if (!module)
 					return {};
 				const auto* base = reinterpret_cast<const std::byte*>(module);
@@ -134,7 +168,7 @@ namespace Util
 				}
 				StoreInclude include(request.includeBase, a_includes);
 				winrt::com_ptr<ID3DBlob> preprocessed, errors;
-				const HRESULT result = D3DPreprocess(a_root->data(), a_root->size(), rootName.c_str(), request.defines, &include, preprocessed.put(), errors.put());
+				const HRESULT result = Fxc().preprocess(a_root->data(), a_root->size(), rootName.c_str(), request.defines, &include, preprocessed.put(), errors.put());
 				output.diagnostics = BlobText(errors.get());
 				if (FAILED(result) || !preprocessed) {
 					output.transientFailure = IsTransient(result, output.diagnostics);
@@ -150,7 +184,7 @@ namespace Util
 				org::services::ShaderCompileOutput output;
 				// The preprocessed text is exactly what the key was built from, so the output always matches its key.
 				winrt::com_ptr<ID3DBlob> compiled, errors;
-				const HRESULT result = D3DCompile(a_preprocessed.text.data(), a_preprocessed.text.size(), rootName.c_str(), nullptr, nullptr, request.entryPoint, request.profile,
+				const HRESULT result = Fxc().compile(a_preprocessed.text.data(), a_preprocessed.text.size(), rootName.c_str(), nullptr, nullptr, request.entryPoint, request.profile,
 					request.flags, 0, compiled.put(), errors.put());
 				output.diagnostics = BlobText(errors.get());
 				if (FAILED(result) || !compiled) {
@@ -159,7 +193,7 @@ namespace Util
 				}
 				if (request.stripFlags) {
 					winrt::com_ptr<ID3DBlob> stripped;
-					if (SUCCEEDED(D3DStripShader(compiled->GetBufferPointer(), compiled->GetBufferSize(), request.stripFlags, stripped.put())))
+					if (SUCCEEDED(Fxc().strip(compiled->GetBufferPointer(), compiled->GetBufferSize(), request.stripFlags, stripped.put())))
 						compiled = std::move(stripped);
 				}
 				const auto* first = static_cast<const std::byte*>(compiled->GetBufferPointer());
