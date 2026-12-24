@@ -243,6 +243,7 @@ namespace SceneRenderer
 		const void* material = nullptr;
 		std::uint64_t flags = 0;
 		std::uint8_t fadeState = 0;
+		bool vertexColors = false;  // the mesh's (LeafView::VertexColors)
 		std::uint32_t derivedPass = kNotDerived;
 
 		bool operator==(const MembershipDerived&) const = default;

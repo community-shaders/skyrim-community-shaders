@@ -432,7 +432,8 @@ namespace SceneRenderer
 				attributes = kPosition;
 				if (has(L"NORMAL_TEXCOORD") && (has(L"SPECULAR") || has(L"UNDERWATER") || has(L"STENCIL") || has(L"SIMPLE")))
 					attributes |= kTexcoord0;
-				if (has(L"VC"))
+				// Water.hlsl reads the colour's alpha as the depth, and nothing else of it.
+				if (has(L"VC") && has(L"VERTEX_ALPHA_DEPTH"))
 					attributes |= kColor;
 				return attributes;
 			}

@@ -15,6 +15,7 @@
 
 #include "SceneRenderer/Api/EntryRanges.h"
 #include "SceneRenderer/EngineAccess/Capture/NodeKinds.h"
+#include "SceneRenderer/Shading/VertexInput.h"
 
 struct ID3D11Buffer;
 
@@ -322,6 +323,18 @@ namespace SceneRenderer::SceneCapture
 		const NodeRecord* FadeNodeOf(const PropertyRecord* a_property) const { return a_property == property ? fadeNode : a_property == layer ? layerFadeNode : nullptr; }
 		std::uint8_t Type() const { return geometry ? geometry->type : 0; }
 		bool Skinned() const { return geometry && geometry->skin; }
+		/**
+		 * @brief Whether the drawn mesh has vertex colours. The property's kVertexColors alone does not say so: a plugin can set it with a
+		 * mesh swap nobody reported, and a pipeline that loads colours is refused for a mesh without them.
+		 */
+		bool VertexColors() const
+		{
+			if (!geometry)
+				return false;
+			const auto& g = *geometry;
+			constexpr std::uint32_t kColor = 1u << 5;  // BSGraphics::Vertex::VA_COLOR
+			return VertexLayoutAttributes(g.ownBuffers || g.partitions.empty() ? g.vertexDesc : g.partitions.front().vertexDesc) & kColor;
+		}
 		// NiAlphaProperty::GetAlphaBlending, GetAlphaTesting.
 		bool AlphaBlending() const { return alpha && (alpha->flags & 1u); }
 		bool AlphaTesting() const { return alpha && (alpha->flags & (1u << 9)); }

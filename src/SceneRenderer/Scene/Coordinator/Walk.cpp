@@ -314,7 +314,9 @@ namespace SceneRenderer::Scene
 		const bool lod = a_rootAdmitted || (shadowProperty && (shadowProperty->flags & kLodFlags));
 		const auto* occluderProperty = SceneCapture::LeafView::Lighting(leaf.property);
 		const bool occluderLeaf = occluderProperty && leaf.geometry;
-		const Api::OccluderLeaf occluder{ .flags = occluderLeaf ? occluderProperty->flags : 0u,
+		// The occluder rules take kVertexColors for a mesh that has them.
+		const std::uint64_t noColors = leaf.VertexColors() ? 0u : static_cast<std::uint64_t>(PropertyFlag::kVertexColors);
+		const Api::OccluderLeaf occluder{ .flags = occluderLeaf ? occluderProperty->flags & ~noColors : 0u,
 			.alphaTesting = leaf.AlphaTesting(),
 			.referenced = leaf.node && leaf.node->userData,
 			.scene = this,

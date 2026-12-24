@@ -97,7 +97,7 @@ namespace SceneRenderer
 			if (const auto* port = lighting ? nullptr : SceneCapture::LeafView::Port(a_leaf.property); port && Extensions::PortOn(port->port)) {
 				std::uint32_t derived = kNotDerived;
 				answer.ok = PortPass(a_leaf, *port, answer.pass, &derived);
-				answer.derived = { port->key, port->material, port->flags, 0, derived };
+				answer.derived = { port->key, port->material, port->flags, 0, false, derived };
 				if (answer.ok)
 					answer.pass.resident = true;
 				return answer;
@@ -105,10 +105,11 @@ namespace SceneRenderer
 			if (!lighting)
 				return answer;
 			const std::uint8_t fadeState = FadeStateOf(lighting);
-			if (a_cached.property != lighting->key || a_cached.material != lighting->material || a_cached.flags != lighting->flags || a_cached.fadeState != fadeState) {
+			if (a_cached.property != lighting->key || a_cached.material != lighting->material || a_cached.flags != lighting->flags || a_cached.fadeState != fadeState ||
+				a_cached.vertexColors != a_leaf.VertexColors()) {
 				LightingDescriptors descriptors;
 				const auto reason = DeriveLightingDescriptors(*lighting, a_leaf, nullptr, descriptors);
-				answer.derived = { lighting->key, lighting->material, lighting->flags, fadeState, reason == Ineligible::None ? descriptors.derivedPass : kNotDerived };
+				answer.derived = { lighting->key, lighting->material, lighting->flags, fadeState, a_leaf.VertexColors(), reason == Ineligible::None ? descriptors.derivedPass : kNotDerived };
 			}
 			answer.ok = LightingPass(a_leaf, answer.derived.derivedPass, a_settled, answer.pass);
 			if (answer.ok)
@@ -135,10 +136,11 @@ namespace SceneRenderer
 		if (!layer)
 			return answer;
 		const std::uint8_t fadeState = FadeStateOf(layer);
-		if (a_cached.property != layer->key || a_cached.material != layer->material || a_cached.flags != layer->flags || a_cached.fadeState != fadeState) {
+		if (a_cached.property != layer->key || a_cached.material != layer->material || a_cached.flags != layer->flags || a_cached.fadeState != fadeState ||
+				a_cached.vertexColors != a_leaf.VertexColors()) {
 			LightingDescriptors descriptors;
 			const auto reason = DeriveLightingDescriptors(*layer, a_leaf, nullptr, descriptors, true);
-			answer.derived = { layer->key, layer->material, layer->flags, fadeState, reason == Ineligible::None ? descriptors.derivedPass : kNotDerived };
+			answer.derived = { layer->key, layer->material, layer->flags, fadeState, a_leaf.VertexColors(), reason == Ineligible::None ? descriptors.derivedPass : kNotDerived };
 		}
 		answer.ok = LightingPass(a_leaf, answer.derived.derivedPass, false, answer.pass, layer);
 		if (answer.ok)

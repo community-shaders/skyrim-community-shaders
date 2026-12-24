@@ -396,7 +396,8 @@ namespace SceneRenderer
 			}
 
 			std::uint32_t d = technique << 24;
-			if (f & Bit(Flag::kVertexColors))
+			// Without colours in the mesh the shader takes white.
+			if ((f & Bit(Flag::kVertexColors)) && a_leaf.VertexColors())
 				d |= Bit(LightingFlag::VC);
 			// GetRenderPasses copies kSkinned into bit 1 even without a skin. Static fish and buckets carry it.
 			if (f & Bit(Flag::kSkinned))
