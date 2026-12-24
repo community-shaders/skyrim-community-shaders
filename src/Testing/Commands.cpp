@@ -915,10 +915,21 @@ namespace Testing
 				editor->UnlockWeather();
 				return true;
 			}
-			auto* weather = FindWeather(a_arg, a_error);
+			// "blend:<weather>": the lock is given up and the sky changes to the weather over its own transition time, as the editor's switch does.
+			constexpr std::string_view kBlend = "blend:";
+			const bool blend = a_arg.starts_with(kBlend);
+			auto* weather = FindWeather(blend ? a_arg.substr(kBlend.size()) : a_arg, a_error);
 			if (!weather)
 				return false;
 			logger::info("[TEST] weather {:08X} {}", weather->GetFormID(), weather->GetFormEditorID() ? weather->GetFormEditorID() : "?");
+			if (blend) {
+				editor->UnlockWeather();
+				GameThread::Write(GameWrite::kEditorLockWeather, [weather] {
+					if (auto* sky = RE::Sky::GetSingleton())
+						sky->SetWeather(weather, true, false);
+				});
+				return true;
+			}
 			// The CS editor's lock holds it against scripts and climate timers; the console's fw depends on frame timing.
 			editor->LockWeatherForUser(weather);
 			return true;

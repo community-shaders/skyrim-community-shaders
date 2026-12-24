@@ -1,0 +1,85 @@
+# The clouds during a weather change: SkyrimClear, held, then a natural change to SkyrimCloudy_A, which has cloud
+# layers the clear weather does not. Shots of the open sky over Whiterun during the change: each layer fades in with its own texture, and
+# no hard edge of a cloud mesh shows. Compose it: native-vulkan+quick+weather-fade.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[features]
+PhysicalSky = false
+
+[[steps]]
+at = "world-ready"
+frames = 100
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 11"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setangle x -30"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 180"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "shot"
+arg = "clear"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "weather"
+arg = "blend:SkyrimCloudy_A"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "early"
+
+[[steps]]
+at = "previous"
+frames = 500
+do = "shot"
+arg = "midway"
+
+[[steps]]
+at = "previous"
+frames = 1500
+do = "shot"
+arg = "late"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["clear", "early", "midway", "late"]

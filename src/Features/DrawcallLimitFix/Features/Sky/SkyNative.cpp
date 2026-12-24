@@ -103,7 +103,6 @@ namespace DCLF::Features::Sky::Native
 		constexpr std::size_t kBlendTexture = 0xA0;    // NiSourceTexture*
 		constexpr std::size_t kBlendValue = 0xB8;      // float fBlendValue
 		constexpr std::size_t kCloudLayer = 0xBC;      // std::uint16_t usCloudLayer
-		constexpr std::size_t kFadeSecond = 0xBE;      // bool bFadeSecondTexture
 		constexpr std::size_t kSkyObjectType = 0xC0;   // std::uint32_t
 		// BSGeometry: the world and previous world transforms (NiTransform, 13 floats).
 		constexpr std::size_t kWorld = 0x7C;
@@ -782,12 +781,14 @@ namespace DCLF::Features::Sky::Native
 		std::memcpy(out.blendColor.data(), static_cast<const std::byte*>(static_cast<const void*>(a_property)) + kBlendColor, sizeof(out.blendColor));
 		out.blendValue = Field<float>(a_property, kBlendValue);
 		out.cloudLayer = Field<std::uint16_t>(a_property, kCloudLayer);
-		out.fadeSecond = Field<bool>(a_property, kFadeSecond);
 		out.twoSided = (Field<std::uint64_t>(a_property, 0x38) & 0x1000000000ull) != 0;
 		const auto* alpha = Field<const std::byte*>(a_geometry, 0x120);
 		out.alphaTest = alpha && ((Field<std::uint16_t>(alpha, 0x30) >> 9) & 1u);
 		const void* base = Field<const void*>(a_property, kBaseTexture);
 		const void* blend = Field<const void*>(a_property, kBlendTexture);
+		// A layer only the new weather has holds the null texture as its base and fades in with its second one. The property's own flag for
+		// that (+0xBE) is set by GetRenderPasses, which does not run for a sky drawn natively.
+		out.fadeSecond = base == Global<const void*>(Address::kNullTexture);
 		out.hasBase = base != nullptr;
 		out.hasBlend = blend != nullptr;
 		out.baseView.copy_from(ViewOf(base));
