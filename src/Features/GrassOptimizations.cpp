@@ -775,7 +775,7 @@ void GrassOptimizations::Hooks::DrawInstanceTriShape::thunk(RE::BSRenderPass*, R
 					continue;
 
 				self.SetupOptimizedPass(*bucket, true, false);
-				
+
 				if (hasFull)
 					self.DrawBucketDrawGroup(*bucket, tier, tier);
 				if (hasSimple)

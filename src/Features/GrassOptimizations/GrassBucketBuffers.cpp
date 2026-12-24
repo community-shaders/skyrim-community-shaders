@@ -512,7 +512,7 @@ bool GrassBucketStore::PrepareCullOutputs(std::span<GrassBucket*> visible, uint3
 	const uint32_t preferredMask = shrink ? tierMask : (tierMask | cullOutput.tierMask);
 	const uint32_t needed = (uint32_t)std::max<uint64_t>(used, 1);
 	const uint32_t reserved = std::max(kMinCapacity, ReservedInstanceCapacity(needed));
-	
+
 	cullOutput = {};
 
 	for (const uint32_t mask : { preferredMask, tierMask }) {

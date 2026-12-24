@@ -24,7 +24,15 @@
                     "TERRAIN_SHADOWS"
                 ]
             },
-            { "defines": ["SKYLIGHTING", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "CLOUD_SHADOWS", "TERRAIN_SHADOWS"] }
+            {
+                "defines": [
+                    "SKYLIGHTING",
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "CLOUD_SHADOWS",
+                    "TERRAIN_SHADOWS"
+                ]
+            }
         ],
         "ScreenSpaceGI/prefilterDepths.cs.hlsl": [
             { "defines": ["LINEAR_FILTER"] },

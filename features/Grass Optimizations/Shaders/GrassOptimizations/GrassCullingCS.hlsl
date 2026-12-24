@@ -433,7 +433,7 @@ GrassInstance::InstanceLighting GetInstanceLighting(float3 eyeRel, float3 up, bo
 		if (activeGroup) {
 			uint first = 0;
 			uint last = BucketCount - 1;
-			
+
 			[loop] while (first < last)
 			{
 				const uint mid = (first + last + 1) >> 1;

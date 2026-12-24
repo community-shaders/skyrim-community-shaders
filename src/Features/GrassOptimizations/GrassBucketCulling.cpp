@@ -613,7 +613,7 @@ void GrassOptimizations::UploadCullState(ID3D11DeviceContext* ctx, CullParamsCB&
 	const bool useHiZ = settings.EnableOcclusionCulling && globals::hiZPyramid->Build(globals::d3d::device, ctx);
 	globals::profiler->BeginPass("GrassOptimizations::InstanceCull");
 	params.hiZEnabled = useHiZ ? 1.0f : 0.0f;
-	
+
 	const auto hiZUVScale = globals::hiZPyramid->GetUVScale();
 	params.hiZSizeX = hiZUVScale.x;
 	params.hiZSizeY = hiZUVScale.y;
@@ -696,7 +696,7 @@ void GrassBucketStore::PrepareBucket(GrassBucket& bucket)
 	if (bucket.preparedLODState != lodState) {
 		bucket.preparedLODState = lodState;
 		bucket.lodMeshes = {};
-		
+
 		const auto& draw = bucket.drawResources.key.draw;
 		const auto center = DirectX::XMVectorSet(draw.boundCenter[0], draw.boundCenter[1], draw.boundCenter[2], 0.0f);
 		bucket.boundExtent = DirectX::XMVectorGetX(DirectX::XMVector3Length(center)) + draw.modelRadius;
