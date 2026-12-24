@@ -1547,16 +1547,6 @@
 			"description": "1 or 0, over the menu's Intel GPU capture setting: the native Vulkan device is made with the Intel driver's performance counters, each pipeline's SIMD width and scratch memory go to the log, and a diagnostic capture gets every pass's counters in intel/ (Diagnostics/Sections/IntelPanel.h)"
 		},
 		{
-			"name": "CS_INTERIOR_SUN_WINDOWS",
-			"key": "",
-			"type": "bool",
-			"default": "",
-			"choices": [],
-			"kind": "feature",
-			"family": "cs",
-			"description": "1: Interior Sun's sun through mapped windows (InteriorSunWindows.json) and through detected openings (Detect Physical Openings). Off by default in every mode, and the interior sun ignores both"
-		},
-		{
 			"name": "CS_LOD_COVERAGE",
 			"key": "cs.lod_coverage",
 			"type": "bool",

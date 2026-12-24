@@ -1,7 +1,7 @@
-"""Writes the plugin of the isw-dragonsreach data folder (interior-sun-windows.toml).
+"""Writes the plugin of the isw-dragonsreach data folder (interior-sun-windows.toml, interior-sun-openings.toml).
 
-It overrides Dragonsreach's cell record with the sky lighting and sunlight shadow flags, which Interior Sun needs and no game cell
-carries. The rest of the record is the game's, without its name (a localized string's id, which only the game's own plugin can use).
+It overrides the cell records in CELLS with the sky lighting and sunlight shadow flags, which Interior Sun needs and no game cell
+carries. Dragonsreach has mapped windows; the other cells have holes in their roofs. The rest of each record is the game's, without its name (a localized string's id, which only the game's own plugin can use).
 Run: python tools/cs-test/data/make_isw_plugin.py "<game>/Data/Skyrim.esm"
 """
 
@@ -11,7 +11,7 @@ import zlib
 from pathlib import Path
 
 TARGET = Path(__file__).resolve().parent / "isw-dragonsreach" / "CSTestInteriorSun.esp"
-CELL = b"WhiterunDragonsreach"
+CELLS = (b"WhiterunDragonsreach", b"BleakFallsBarrow01", b"SkyHavenTemple")
 SHOW_SKY, SKY_LIGHTING, SUNLIGHT_SHADOWS = 0x80, 0x100, 0x8000
 COMPRESSED = 0x40000
 
@@ -24,15 +24,14 @@ def subrecords(body):
         at += 6 + size
 
 
-def find_cell(data, at, end):
-    """The form id, version words and subrecords of CELL among the interior cell groups in data[at:end]."""
+def find_cells(data, at, end, found):
+    """Adds the form id, version words and subrecords of each cell in CELLS among the interior cell groups in data[at:end], by name."""
     while at < end:
         kind, size = data[at:at + 4], struct.unpack_from("<I", data, at + 4)[0]
         if kind == b"GRUP":
             group = struct.unpack_from("<I", data, at + 12)[0]
             if (group == 0 and data[at + 8:at + 12] == b"CELL") or group in (2, 3):
-                if found := find_cell(data, at + 24, at + size):
-                    return found
+                find_cells(data, at + 24, at + size, found)
             at += size
             continue
         if kind == b"CELL":
@@ -41,10 +40,10 @@ def find_cell(data, at, end):
             if flags & COMPRESSED:
                 body = zlib.decompress(body[4:])
             fields = list(subrecords(body))
-            if (b"EDID", CELL + b"\0") in fields:
-                return form, data[at + 16:at + 24], fields
+            name = next((value[:-1] for kind, value in fields if kind == b"EDID"), b"")
+            if name in CELLS:
+                found[name] = (form, data[at + 16:at + 24], fields)
         at += 24 + size
-    return None
 
 
 def field(kind, value):
@@ -55,12 +54,7 @@ def group(label, kind, content):
     return b"GRUP" + struct.pack("<I", len(content) + 24) + label + struct.pack("<III", kind, 0, 0) + content
 
 
-def main():
-    data = Path(sys.argv[1]).read_bytes()
-    found = find_cell(data, 0, len(data))
-    if not found:
-        sys.exit(f"{sys.argv[1]} has no cell {CELL.decode()}")
-    form, versions, fields = found
+def cell_record(name, form, versions, fields):
     body = b""
     for kind, value in fields:
         if kind == b"FULL":
@@ -68,14 +62,31 @@ def main():
         if kind == b"DATA":
             flags = int.from_bytes(value, "little") | SHOW_SKY | SKY_LIGHTING | SUNLIGHT_SHADOWS
             value = struct.pack("<H", flags)
+            print(f"{name.decode()} {form:08X}, cell flags {flags:#x}")
         body += field(kind, value)
-    record = b"CELL" + struct.pack("<III", len(body), 0, form) + versions + body
+    return b"CELL" + struct.pack("<III", len(body), 0, form) + versions + body
+
+
+def main():
+    data = Path(sys.argv[1]).read_bytes()
+    found = {}
+    find_cells(data, 0, len(data), found)
+    if missing := [name.decode() for name in CELLS if name not in found]:
+        sys.exit(f"{sys.argv[1]} has no cell {', '.join(missing)}")
     # Interior cells are grouped by their form id's last two decimal digits.
-    sub_block = group(struct.pack("<I", form // 10 % 10), 3, record)
-    cells = group(b"CELL", 0, group(struct.pack("<I", form % 10), 2, sub_block))
-    header = field(b"HEDR", struct.pack("<fII", 1.7, 4, 0x800)) + field(b"MAST", b"Skyrim.esm\0") + field(b"DATA", bytes(8))
+    blocks = {}
+    for name, (form, versions, fields) in found.items():
+        blocks.setdefault(form % 10, {}).setdefault(form // 10 % 10, []).append(cell_record(name, form, versions, fields))
+    content = b""
+    for block, sub_blocks in sorted(blocks.items()):
+        subs = b"".join(group(struct.pack("<I", sub), 3, b"".join(records)) for sub, records in sorted(sub_blocks.items()))
+        content += group(struct.pack("<I", block), 2, subs)
+    cells = group(b"CELL", 0, content)
+    # The header counts records and groups.
+    count = len(found) + len(blocks) + sum(len(sub_blocks) for sub_blocks in blocks.values()) + 1
+    header = field(b"HEDR", struct.pack("<fII", 1.7, count, 0x800)) + field(b"MAST", b"Skyrim.esm\0") + field(b"DATA", bytes(8))
     TARGET.write_bytes(b"TES4" + struct.pack("<IIIIHH", len(header), 0, 0, 0, 44, 0) + header + cells)
-    print(f"{TARGET}: {CELL.decode()} {form:08X}, cell flags {flags:#x}")
+    print(TARGET)
 
 
 if __name__ == "__main__":

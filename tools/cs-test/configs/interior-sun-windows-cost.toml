@@ -1,7 +1,7 @@
 # Interior Sun's mapped windows in Dragonsreach (interior-sun-windows' cell and test rule): what they cost and whether they hold still. The wall the
 # sun lights, held still with a GPU timer window ("[GpuEvents] graph window") and a telemetry phase, then a slow and a fast pan
 # and a walk under FlickerScope, a memory dump inside and one outdoors, where the entry maps are gone, with a second timer window there. Compare with the feature off:
-# --set 'env.CS_INTERIOR_SUN_WINDOWS="0"', and with smaller cascades: --set 'prefs_ini.Display={"iSize W"=1920,"iSize H"=1080,iShadowMapResolution=2048}'.
+# --set 'saved_settings.Interior Sun={WindowShadows=false}', and with smaller cascades: --set 'prefs_ini.Display={"iSize W"=1920,"iSize H"=1080,iShadowMapResolution=2048}'.
 # Compose it: native-vulkan+interior-sun-windows-cost, native-d3d12+interior-sun-windows-cost.
 extends = ["base"]
 
@@ -14,8 +14,10 @@ timeout_s = 420
 uncapped = true
 data_files = ["isw-dragonsreach"]
 
+[saved_settings."Interior Sun"]
+WindowShadows = true
+
 [env]
-CS_INTERIOR_SUN_WINDOWS = "1"
 CS_GPU_EVENT_TIMERS = "1000000"
 
 [expect]

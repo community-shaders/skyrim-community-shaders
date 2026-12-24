@@ -1,0 +1,455 @@
+# Interior Sun's opening detection (off by default) in Sky Haven Temple and Bleak Falls Barrow, which data/isw-dragonsreach's plugin gives
+# the flags Interior Sun needs. Without it the sun also shines through rock without a back and lights walls no hole faces. Each detection
+# slider then changes what counts as an opening, and the master setting lets all of the sun back in. Dragonsreach has mapped windows too: both
+# let the sun in, and a window replaces the openings it covers. The coc out releases the memory. The run fails when no openings were
+# found (expect.graph_frames). Compose it with a mode, `native-vulkan+interior-sun-openings`, `native-d3d12+interior-sun-openings`,
+# `d3d11+interior-sun-openings` (the reference, which detects on D3D11 and skips the graph check).
+
+[game]
+data_files = ["isw-dragonsreach"]
+
+[saved_settings."Interior Sun"]
+WindowShadows = true
+
+[run]
+timeout_s = 420
+
+[expect]
+reach = "world-ready"
+shots = ["op-sky-off", "op-sky-off-mask", "op-sky-on", "op-sky-on-mask", "op-sky-rims", "op-sky-max", "op-sky-min", "op-sky-rim100", "op-sky-drop", "op-sky-master-off", "op-bleak-on", "op-bleak-on-mask", "op-bleak-off", "op-bleak-off-mask", "op-hall-windows", "op-hall-windows-mask", "op-hall-both", "op-hall-both-mask", "op-hall-back", "op-hall-back-mask", "op-hall-back-off", "op-hall-back-off-mask", "op-outside"]
+
+[expect.graph_frames]
+min = { "cs.interior-sun.openings" = 3 }
+
+# The rock around Sky Haven Temple's hole keeps the sun out only with the detection on.
+[expect.shot_pairs.sky]
+a = "op-sky-off-mask"
+b = "op-sky-on-mask"
+region = [0.0, 0.0, 1.0, 1.0]
+min_off = 0.05
+
+[expect.shot_pairs.bleak]
+a = "op-bleak-off-mask"
+b = "op-bleak-on-mask"
+region = [0.0, 0.0, 1.0, 1.0]
+min_off = 0.05
+
+[expect.shot_pairs.master]
+a = "op-sky-off-mask"
+b = "op-sky-master-off"
+region = [0.0, 0.0, 1.0, 1.0]
+max_off = 0.1  # the sun's edges still move a little between the shots
+
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "coc SkyHavenTemple"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "console"
+arg = "player.setpos x 4300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 3700"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 2900"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 8420"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 30"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.DetectOpenings=false"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "shot"
+arg = "op-sky-off"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "shot"
+arg = "op-sky-off-mask@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.DetectOpenings=true"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "op-sky-on"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "shot"
+arg = "op-sky-on-mask@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.TraceOpeningRims=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "op-sky-rims@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.TraceOpeningRims=false"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.MaximumOpeningWidth=64"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "op-sky-max@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.MaximumOpeningWidth=0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.MinimumOpeningWidth=128"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "op-sky-min@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.MinimumOpeningWidth=16"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.MinimumRimCoverage=100"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "op-sky-rim100@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.MinimumRimCoverage=60"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.MinimumDepthDrop=512"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "op-sky-drop@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.MinimumDepthDrop=64"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.WindowShadows=false"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "op-sky-master-off@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.WindowShadows=true"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "coc BleakFallsBarrow01"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "console"
+arg = "player.setpos x -5900"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x -5900"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 600"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 600"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 270"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "shot"
+arg = "op-bleak-on"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "shot"
+arg = "op-bleak-on-mask@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.DetectOpenings=false"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "op-bleak-off"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "shot"
+arg = "op-bleak-off-mask@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "console"
+arg = "player.setangle z 325"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -20"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "shot"
+arg = "op-hall-windows"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "shot"
+arg = "op-hall-windows-mask@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.DetectOpenings=true"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "op-hall-both"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "shot"
+arg = "op-hall-both-mask@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 180"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "op-hall-back"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "shot"
+arg = "op-hall-back-mask@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.WindowShadows=false"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "op-hall-back-off"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "shot"
+arg = "op-hall-back-off-mask@shadowmask"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.WindowShadows=true"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "shot"
+arg = "op-outside"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
