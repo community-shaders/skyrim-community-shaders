@@ -500,8 +500,7 @@ bool DCLFTreeLodWindOf(uint a_object)
 #		endif
 #	endif
 
-// Drawcall Limit Fix's vertex stages bind no LOD terrain data, so its LOD land keeps the mesh's heights here and in Utility.hlsl.
-#	if defined(EXTENDED_MATERIALS) && defined(EM_TERRAIN_VT) && (defined(LODLANDSCAPE) || defined(LODLANDNOISE)) && !defined(WORLD_MAP) && !defined(DCLF_BINDLESS)
+#	if defined(EXTENDED_MATERIALS) && defined(EM_TERRAIN_VT) && (defined(LODLANDSCAPE) || defined(LODLANDNOISE)) && !defined(WORLD_MAP)
 #		define EM_LOD_TERRAIN_VS
 #		include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
 #	endif
@@ -523,10 +522,16 @@ VS_OUTPUT main(VS_INPUT input)
 		// LOD meshes carry simplified, rounded heights, so where they meet the loaded cells their edge steps away from
 		// the loaded land's. A vertex near the camera takes its height from the LAND data (LodTerrainSnap), so a
 		// boundary vertex on the 128-unit LAND grid lands on the loaded land's edge. The vanilla drop below still sinks
-		// the vertices inside the loaded cells. Utility.hlsl mirrors this for the depth prepass.
+		// the vertices inside the loaded cells. Utility.hlsl mirrors this for the depth prepass; Drawcall Limit Fix's prepass runs this.
 		// shortcut: between LOD edge vertices coarser than the grid the LOD edge stays a chord of the loaded land's;
 		// add a skirt if those slivers show.
-		inputPosition.z += LodTerrainSnap(mul(World, inputPosition).xyz) * rcp(World[2][2]);
+#		if defined(DCLF_BINDLESS)
+		// World is relative to the draw's eye. The world map's variant builds without this block, in the prepass too.
+		const float4 snapEye = float4(BonesPivot.xyz, 1.0);
+#		else
+		const float4 snapEye = LodTerrainEye;
+#		endif
+		inputPosition.z += LodTerrainSnap(mul(World, inputPosition).xyz, snapEye) * rcp(World[2][2]);
 	}
 #	endif
 #	if defined(LODLANDNOISE) || defined(LODLANDSCAPE)
@@ -1782,7 +1787,8 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 
 // Terrain Blending through the terrain virtual texture: static objects fade into the ground material they stand on.
 // Actors walk over the ground, so skinned meshes keep their own. Skinned tangent-space meshes reach the pixel shader
-// without SKINNED; TerrainBlending flags those, and loose items, TerrainNoBlend per draw.
+// without SKINNED; TerrainBlending flags those, and loose items, TerrainNoBlend per draw,
+// and Drawcall Limit Fix in their object records.
 #	if defined(TERRAIN_BLENDING_OBJECTS) && defined(EM_TERRAIN_VT) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(LOD) && !defined(SKINNED)
 #		define EM_TERRAIN_VT_OBJECTS
 // World units above the ground over which an object fades into it.
@@ -3399,7 +3405,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	const float2 groundFold = -surfaceNormal.xy / (1.0 + saturate(surfaceNormal.z));
 	const float2 groundDX = ddx(input.WorldPosition.xy) + groundFold * ddx(input.WorldPosition.z);
 	const float2 groundDY = ddy(input.WorldPosition.xy) + groundFold * ddy(input.WorldPosition.z);
-	[branch] if (SharedData::terrainBlendingSettings.Enabled && (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::TerrainNoBlend) == 0)
+#		if defined(DCLF_BINDLESS)
+	const bool keepsOutOfGround = (DCLFObjects[DCLFObjectIndex].DCLFRecordFlags & 16u) != 0;  // Drawcall Limit Fix, kRecordNoGroundBlend
+#		else
+	const bool keepsOutOfGround = (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::TerrainNoBlend) != 0;
+#		endif
+	[branch] if (SharedData::terrainBlendingSettings.Enabled && !keepsOutOfGround)
 	{
 		const float3 absolutePosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
 		float groundZ;

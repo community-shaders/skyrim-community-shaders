@@ -11,6 +11,7 @@
 #include "Features/LinearLighting.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
+#include "Menu.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -29,7 +30,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EnableTerrain,
 	EnableHeightBlending,
 	EnableShadows,
-	EnableParallaxWarpingFix)
+	EnableParallaxWarpingFix,
+	EnableTerrainVT)
 
 namespace
 {
@@ -153,6 +155,17 @@ void ExtendedMaterials::DrawSettings()
 							  "Enables cheap soft shadows when using parallax. "
 							  "This applies to all directional and point lights. "));
 	}
+
+	ImGui::SeparatorText(T(TKEY("terrain_vt"), "Terrain Virtual Texture"));
+	ImGui::Checkbox(T(TKEY("enable_terrain_vt"), "Enable Terrain Virtual Texture"), (bool*)&settings.EnableTerrainVT);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("enable_terrain_vt_tooltip"),
+							  "Blends the ground's texture layers once and keeps the result, instead of blending them again for every pixel of every frame. "
+							  "Distant land then shows the same ground as nearby land, and with Terrain Blending objects blend into the ground they stand on. "
+							  "Uses extra video memory. Takes effect after a restart."));
+	}
+	if ((settings.EnableTerrainVT != 0) != terrainVTAtBoot)
+		ImGui::TextColored(globals::menu->GetTheme().StatusPalette.RestartNeeded, "%s", T(TKEY("terrain_vt_restart"), "Restart the game to apply this change."));
 }
 
 void ExtendedMaterials::DrawDebugSection()
@@ -247,7 +260,8 @@ void ExtendedMaterials::Capture(Snapshot::Builder& a_builder)
 void ExtendedMaterials::SetupResources()
 {
 	heightPyramids.SetupResources();
-	if (!ORGTerrainVT::Wanted())
+	terrainVTAtBoot = settings.EnableTerrainVT != 0;
+	if (!terrainVTAtBoot)
 		return;
 	if (RenderGraph::Engine::GraphMode()) {
 		ORGTerrainVT::Get().Setup();

@@ -14,13 +14,11 @@ extends = ["base"]
 [run]
 timeout_s = 420
 
-[env]
-CS_EMAT_TERRAIN_VT = "1"
-
 [features]
 ExtendedMaterials = true
 
 [saved_settings."Extended Materials"]
+EnableTerrainVT = 1
 EnableTerrain = 0
 EnableParallax = 0
 

@@ -48,6 +48,8 @@ namespace SceneRenderer::Api
 	 *   With it the commit reads that published id and does not match the view against the id's export, so the producer needs
 	 *   no D3D11 export for DCLF. Dynamic Cubemaps lists two ids at one register and picks one per commit. Without it, the
 	 *   commit matches the view as above.
+	 * - depth: the main layouts' vertex stages map it, and the Z-prepass draws read it too, by graphId, for vertices placed from it. The producer writes
+	 *   it before the depth pass and not again before the colour pass, or the two passes place the same vertex differently.
 	 */
 	struct FrameTexture
 	{
@@ -58,6 +60,7 @@ namespace SceneRenderer::Api
 		std::array<std::string_view, kFrameTextureGraphIds> graphResources{};
 		std::array<std::string_view, kFrameTextureGraphIds> facesGraphResources{};
 		std::string_view (*graphId)() = nullptr;
+		bool depth = false;
 	};
 
 	/**

@@ -93,7 +93,7 @@ namespace SceneRenderer::Draws
 		};
 
 		// By FrameRecordKind. A depth commit fills none of these groups (Uploads.cpp, ResolveFrameTextures), so a Z-prepass draw
-		// reads only the record's own buffers. Its shaders agree. Lighting's DCLF_DEPTH_ONLY build keeps only the alpha test.
+		// reads only the record's own buffers and the frame textures registered for it (Api::FrameTexture::depth). Its shaders agree. Lighting's DCLF_DEPTH_ONLY build keeps only the alpha test.
 		// Grass's RenderDepth reads its diffuse alpha and, from its draw row, the collision texture.
 		constexpr std::array<FrameRecordReads, 2> kFrameRecordReads{ {
 			{},
@@ -124,6 +124,8 @@ namespace SceneRenderer::Draws
 			// Wetness Effects' precipitation occlusion (t70), the engine's depth target once published.
 			Extensions::DeclareGraphTextures(a_builder, Extensions::PrecipitationOcclusionGraphTextureIds(), reads);
 		}
+		if (a_kind == FrameRecordKind::Depth)
+			Extensions::DeclareGraphTextures(a_builder, Extensions::DepthGraphTextureIds(), reads);
 		// Every caller draws with the frame record bound, whose shaders read t117 and t121-t123 and the payload's rows.
 		FrameValues::Get().DeclareReads(a_builder);
 		DeclarePayloadReads(a_builder);

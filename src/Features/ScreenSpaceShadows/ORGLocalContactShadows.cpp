@@ -8,6 +8,7 @@
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenSpaceShadows/PrepassDepth.h"
 #include "Features/TerrainBlending.h"
+#include "Features/TerrainBlending/ORGTerrainBlending.h"
 #include "Globals.h"
 #include "Utils/Game.h"
 
@@ -280,7 +281,7 @@ void ORGLocalContactShadows::Setup()
 	auto made = std::make_unique<Impl>();
 	made->fixed = fixed;
 	made->client = DeclareClient<Shape>(
-		kClientId, DependsOn(enable, Vars::RenderSize(), globals::features::terrainBlending.settings.Enabled),
+		kClientId, DependsOn(enable, Vars::RenderSize(), globals::features::terrainBlending.settings.Enabled, ORGTerrainBlending::PagesVar()),
 		[fixed](const Inputs& a_in) -> std::optional<Shape> {
 			if (!Traced(a_in))
 				return std::nullopt;

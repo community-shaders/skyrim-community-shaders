@@ -167,6 +167,9 @@ namespace SceneRenderer
 			mainRanges.push_back(FromFrameRecord(LayoutRange(kBindingShiftT + first, kTextureRegisters - first, pixelStage, index, offsetof(DrawBindings, textures) + 4 * std::size_t{ first })));
 			mainRanges.push_back(FromFrameRecord(LayoutRange(kVertexTextureBinding, kVertexTextureCount, rhi::ShaderStage::Vertex, index,
 				offsetof(DrawBindings, textures) + 4 * std::size_t{ kVertexTextureFirst })));
+			for (std::uint32_t t = 0; t < kVertexTextureFirst; ++t)
+				if (Extensions::VertexFrameTexture(t))
+					mainRanges.push_back(FromFrameRecord(LayoutRange(kBindingShiftT + t, 1, rhi::ShaderStage::Vertex, index, offsetof(DrawBindings, textures) + 4 * std::size_t{ t })));
 			return mainRanges;
 		}
 	}

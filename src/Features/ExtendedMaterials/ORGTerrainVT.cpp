@@ -22,7 +22,6 @@
 #include "RenderGraph/SharedConstants.h"
 #include "Snapshot/Holders.h"
 #include "TruePBR.h"
-#include "Utils/Switches.h"
 #include "Utils/Zones.h"
 
 #include <OpenRenderGraph/Runtime.h>
@@ -44,11 +43,13 @@
 
 namespace
 {
+	constexpr const char* kGroundClientId = "cs.emat.terrain-vt.ground";
 	constexpr const char* kBakeClientId = "cs.emat.terrain-vt";
 	constexpr const char* kFeedbackClientId = "cs.emat.terrain-vt.feedback";
 	constexpr const char* kBakeShader = "ExtendedMaterials/TerrainVTLodBake.ps.hlsl";
 	constexpr const char* kCompressShader = "ExtendedMaterials/TerrainVTCompress.cs.hlsl";
 	constexpr const char* kFeedbackShader = "ExtendedMaterials/TerrainVTFeedback.cs.hlsl";
+	constexpr std::int32_t kGroundOrder = 400;
 	constexpr std::int32_t kBakeOrder = 400;
 	constexpr std::int32_t kFeedbackOrder = 500;
 
@@ -148,13 +149,14 @@ struct ORGTerrainVT::Impl
 
 	std::shared_ptr<org::LatchBlock> bakeLatch, feedbackLatch;
 	std::shared_ptr<RenderGraph::RunGate> bakeGate, feedbackGate;
-	std::shared_ptr<const RenderGraph::RunSlots<UploadFrame>> uploadSlots;
+	std::shared_ptr<const RenderGraph::RunSlots<UploadFrame>> groundSlots, tableSlots;
 	std::shared_ptr<const RenderGraph::RunSlots<PoolFrame>> poolSlots;
 	std::shared_ptr<org::RunReadback> readback;
 
-	RenderGraph::Frame::DeclaredClient bakeClient, feedbackClient;
+	RenderGraph::Frame::DeclaredClient groundClient, bakeClient, feedbackClient;
 
 	// Render thread.
+	GroundSource ground = nullptr;
 	WorkSource source = nullptr;
 	bool feedbackOn = false;
 
@@ -201,19 +203,21 @@ namespace
 		std::shared_ptr<const RenderGraph::RunSlots<UploadFrame>> slots;
 	};
 
-	/** @brief Copies a run's staged writes into the page table, the LOD data, the palette and the constants. An empty slot copies nothing. */
+	/** @brief Copies a run's staged writes: into the LOD data, the palette and the constants, or into the page table. An empty slot copies nothing. */
 	class UploadPass final : public org::TypedRenderGraphPass<UploadPass, UploadPassFrame, UploadBindings>
 	{
 	public:
-		explicit UploadPass(const Impl& a_impl) :
-			pageTable(a_impl.pageTable->Graph()), lodData(a_impl.lodData->Graph()), palette(a_impl.palette->Graph()),
-			lodConstants(a_impl.lodConstants->Graph()), slots(a_impl.uploadSlots) {}
+		UploadPass(const Impl& a_impl, bool a_table) :
+			table(a_table), pageTable(a_impl.pageTable->Graph()), lodData(a_impl.lodData->Graph()), palette(a_impl.palette->Graph()),
+			lodConstants(a_impl.lodConstants->Graph()), slots(a_table ? a_impl.tableSlots : a_impl.groundSlots) {}
 
 		UploadBindings Declare(org::PassBuilder& a_builder)
 		{
 			a_builder.PreferQueue(org::QueueKind::Graphics);
-			return { a_builder.CopyDestination(pageTable), a_builder.CopyDestination(lodData), a_builder.CopyDestination(palette),
-				a_builder.CopyDestination(lodConstants) };
+			if (table)
+				return { .pageTable = a_builder.CopyDestination(pageTable) };
+			return { .lodData = a_builder.CopyDestination(lodData), .palette = a_builder.CopyDestination(palette),
+				.lodConstants = a_builder.CopyDestination(lodConstants) };
 		}
 
 		// The slot is read when the run records, so the recording depends on nothing else.
@@ -259,6 +263,7 @@ namespace
 				commands.CopyBufferRegion(a_recording.Resolve(a_bindings.lodConstants).GetHandle(), 0, buffer, base + a_upload.constantsOffset, a_upload.constantsBytes);
 		}
 
+		bool table;
 		std::shared_ptr<org::Resource> pageTable, lodData, palette, lodConstants;
 		std::shared_ptr<const RenderGraph::RunSlots<UploadFrame>> slots;
 	};
@@ -331,7 +336,7 @@ namespace
 		DCLF_ZONE("CS.TerrainVT.Commit");
 		const org::RunRef run = RenderGraph::RunGate::Current();
 		auto work = a_impl.source ? a_impl.source() : ORGTerrainVT::Work{};
-		a_impl.uploadSlots->Store(run, work.uploads.empty() ? nullptr : std::make_shared<UploadFrame>(std::move(work.uploads)));
+		a_impl.tableSlots->Store(run, work.uploads.empty() ? nullptr : std::make_shared<UploadFrame>(std::move(work.uploads)));
 		const auto count = static_cast<std::uint32_t>(work.bakes.size());
 		if (count > kMaxBakes)
 			RenderGraph::Fatal(ORGTerrainVT::kName, std::format("a run bakes {} pages", count));
@@ -362,13 +367,37 @@ namespace
 		a_impl.poolSlots->Store(run, std::make_shared<PoolFrame>(std::move(work.bakes)));
 	}
 
+	/**
+	 * @brief The LOD terrain's uploads. Before the depth pass, because LOD land's vertices take their heights from this data and the
+	 * depth and colour passes must place them alike.
+	 */
+	bool MakeGroundClient(Impl& a_impl, FrameAnchors::ClientDesc& a_client)
+	{
+		namespace AnchorPasses = RenderGraph::AnchorPasses;
+		AnchorPasses::Builder builder(FrameAnchors::Anchor::EarlyPrepass, kGroundClientId, kGroundOrder);
+		const Impl* impl = &a_impl;
+		builder.Add("upload", FrameAnchors::PassKind::Copy, [impl]() -> std::shared_ptr<org::RenderPass> { return std::make_shared<UploadPass>(*impl, false); }, true);
+		a_client.id = kGroundClientId;
+		a_client.passes = builder.TakeOrFatal(ORGTerrainVT::kName);
+		a_client.registerResources = [impl](org::RenderGraph& a_graph) {
+			impl->lodData->Register(a_graph);
+			impl->palette->Register(a_graph);
+			impl->lodConstants->Register(a_graph);
+		};
+		a_client.commit = [impl](const FrameAnchors::Point&) {
+			auto uploads = impl->ground ? impl->ground() : std::vector<std::shared_ptr<const ORGTerrainVT::Upload>>{};
+			impl->groundSlots->Store(RenderGraph::RunGate::Current(), uploads.empty() ? nullptr : std::make_shared<UploadFrame>(std::move(uploads)));
+		};
+		return true;
+	}
+
 	bool MakeBakeClient(Impl& a_impl, FrameAnchors::ClientDesc& a_client)
 	{
 		namespace AnchorPasses = RenderGraph::AnchorPasses;
 		using Bind = AnchorPasses::Bind;
 		AnchorPasses::Builder builder(FrameAnchors::Anchor::Prepass, kBakeClientId, kBakeOrder, a_impl.bakeLatch, a_impl.bakeGate);
 		const Impl* impl = &a_impl;
-		builder.Add("upload", FrameAnchors::PassKind::Copy, [impl]() -> std::shared_ptr<org::RenderPass> { return std::make_shared<UploadPass>(*impl); }, true);
+		builder.Add("upload", FrameAnchors::PassKind::Copy, [impl]() -> std::shared_ptr<org::RenderPass> { return std::make_shared<UploadPass>(*impl, true); }, true);
 		std::vector<FrameAnchors::Texture> extra;
 		for (std::uint32_t slice = 1; slice < kSlices; ++slice)
 			extra.push_back(AnchorPasses::TextureOf(*a_impl.scratch[slice]));
@@ -519,12 +548,6 @@ namespace
 	}
 }
 
-bool ORGTerrainVT::Wanted()
-{
-	static const bool wanted = Switches::On("CS_EMAT_TERRAIN_VT");
-	return wanted;
-}
-
 void ORGTerrainVT::Setup()
 {
 	if (!BeginSetup())
@@ -636,7 +659,8 @@ void ORGTerrainVT::Setup()
 	next->bakeGate = RenderGraph::RunGate::Create("ExtendedMaterials::TerrainVT::BakeGate", kBakeEntries);
 	next->feedbackLatch = RenderGraph::MakeLatch("ExtendedMaterials::TerrainVT::FeedbackLatch", static_cast<std::uint32_t>(sizeof(org::RunReadback::Stamp)));
 	next->feedbackGate = RenderGraph::RunGate::Create("ExtendedMaterials::TerrainVT::FeedbackGate", 2);
-	next->uploadSlots = std::make_shared<const RenderGraph::RunSlots<UploadFrame>>();
+	next->groundSlots = std::make_shared<const RenderGraph::RunSlots<UploadFrame>>();
+	next->tableSlots = std::make_shared<const RenderGraph::RunSlots<UploadFrame>>();
 	next->poolSlots = std::make_shared<const RenderGraph::RunSlots<PoolFrame>>();
 	next->readback = org::RunReadback::Create("ExtendedMaterials::TerrainVT::Feedback", { TerrainVT::kRequestUints * 4u }, RenderGraph::FatalHandler(kName));
 	if (!next->readback)
@@ -654,6 +678,12 @@ void ORGTerrainVT::Setup()
 	using namespace RenderGraph::Frame;
 	const std::weak_ptr<Impl> weak = next;
 	// The clients never change, so their keys are constant.
+	next->groundClient = DeclareClient<bool>(
+		kGroundClientId, {}, [](const Inputs&) -> std::optional<bool> { return true; },
+		[weak](const bool&, FrameAnchors::ClientDesc& a_client) {
+			const auto state = weak.lock();
+			return state && MakeGroundClient(*state, a_client);
+		});
 	next->bakeClient = DeclareClient<bool>(
 		kBakeClientId, {}, [](const Inputs&) -> std::optional<bool> { return true; },
 		[weak](const bool&, FrameAnchors::ClientDesc& a_client) {
@@ -793,10 +823,12 @@ std::shared_ptr<const ORGTerrainVT::Upload> ORGTerrainVT::Writes::Stage()
 	return upload;
 }
 
-void ORGTerrainVT::SetWorkSource(WorkSource a_source)
+void ORGTerrainVT::SetSources(GroundSource a_ground, WorkSource a_work)
 {
-	if (IsActive())
-		impl->source = a_source;
+	if (IsActive()) {
+		impl->ground = a_ground;
+		impl->source = a_work;
+	}
 }
 
 const GraphResources::Texture2D* ORGTerrainVT::LandTarget() const

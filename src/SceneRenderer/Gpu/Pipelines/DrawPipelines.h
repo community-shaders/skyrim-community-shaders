@@ -193,7 +193,7 @@ namespace SceneRenderer
 	inline constexpr std::uint32_t kPixelObjectsRegister = kTextureRegisters - 12;
 	/**
 	 * @brief t99, the lowest register a vertex stage reads: Tree Wind's object LOD wind buffer (Features/TreeWind/TreeLodWind.h).
-	 * The vertex stages map t99 to t127 from the frame record.
+	 * The vertex stages map t99 to t127 from the frame record, and the frame textures registered for them (Api::FrameTexture::depth).
 	 */
 	inline constexpr std::uint32_t kVertexTextureFirst = 99;
 

@@ -28,6 +28,7 @@ namespace SceneRenderer::MaterialPort
 		constexpr std::uint32_t kRimLighting = 1u << 11;
 		constexpr std::uint32_t kBackLighting = 1u << 12;
 		constexpr std::uint32_t kAmbientSpecular = 1u << 17;
+		constexpr std::uint32_t kWorldMap = 1u << 18;
 		constexpr std::uint32_t kSnow = 1u << 21;
 		constexpr std::uint32_t kCharacterLight = 1u << 22;
 
@@ -475,6 +476,14 @@ namespace SceneRenderer::MaterialPort
 				for (std::uint32_t i = 0; i < 4; ++i)
 					p.PSFloat(kPSCharacterLightParams, i, a_frame.fullBright ? a_frame.characterLight[i] : 0.0f);
 			}
+			// SetupGeometry binds the world map's normals (1414de0b1). It runs after SetupMaterial, so they replace a soft light texture in t12.
+			// The engine sets no filter mode there, so the slots keep the land's or the default, both anisotropic.
+			if (d & kWorldMap)
+				for (std::uint32_t i = 0; i < 2; ++i) {
+					p.SetTexture(12 + i, a_frame.worldMapOverlayViews[i]);
+					p.SetAddress(12 + i, 3);
+					p.SetFilter(12 + i, 3);
+				}
 		}
 	}
 
@@ -518,6 +527,8 @@ namespace SceneRenderer::MaterialPort
 		}
 
 		frame.envMaskDefaultView = ViewOf(*reinterpret_cast<const void* const*>(raw(kEnvMaskDefault)));
+		const auto& shaderState = RE::BSShaderManager::State::GetSingleton();
+		frame.worldMapOverlayViews = { ViewOf(shaderState.worldMapOverlayNormal.get()), ViewOf(shaderState.worldMapOverlayNormalSnow.get()) };
 		// SetupMaterial reads the render target SRV at 0x143289230 + 0x30 * index (1414dcdc9, 1414dcee8).
 		for (std::uint32_t i = 0, count = VanillaRenderTargets(); i < count; ++i)
 			frame.renderTargetViews[i] = *reinterpret_cast<ID3D11ShaderResourceView* const*>(raw(kRenderTargetViews + 0x30 * i));

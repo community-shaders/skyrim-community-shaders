@@ -21,7 +21,7 @@ namespace ScreenSpaceShadowsDetail
 
 	/**
 	* @brief Terrain Blending's published blended depth while its graph path blends in the revision, else the z-prepass copy,
-	* since a D3D11 import is not ordered after its writer. Terrain Blending's Enabled switches its blend and this in one revision.
+	* since a D3D11 import is not ordered after its writer. ORGTerrainBlending::BlendsDepthIn switches its blend and this in one revision.
 	*/
 	DepthSource DepthFor(const RenderGraph::Frame::Inputs& a_in);
 

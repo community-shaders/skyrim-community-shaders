@@ -36,7 +36,7 @@ cbuffer LodTerrain : register(b13)
 	int4 LodTerrainCell;             // xy: absolute cell of the window corner
 	float4 LodBakeRect;              // xy: world min of the tile (border included), zw: world size
 	float4 VTBakeRect;               // LodBakeRect with xy minus the camera, for the replayed passes' vertex shader
-	float4 LodTerrainEye;            // xyz: the draws' camera offset (FrameBuffer::CameraPosAdjust), for LOD land's vertex shader
+	float4 LodTerrainEye;            // xyz: the draws' camera offset (FrameBuffer::CameraPosAdjust), for LOD land's vertex shader; w: 1 to snap LOD land
 	float4 LodTerrainSpecPower[32];  // specular power of palette slice p in [p / 4][p % 4]
 	float4 LodTerrainPbr[128];       // TruePBR palette slice p: RMAOS as loaded TruePBR land scales it (map mean); 0 for a legacy set
 };
@@ -122,17 +122,18 @@ bool LodTerrainElevation(float2 world, out float z, out float3 normal)
 /// and the LOD land in it bounced between its own heights and the LAND's.
 /// Skirts keep their depth: they cover the gaps between neighbouring blocks' simplified edges, and pulled up to the LAND
 /// they open those gaps as the camera comes near.
-float LodTerrainSnap(float3 world)
+/// @param eye xyz: what `world` is relative to, w: 1 to snap, 0 to leave the vertex.
+float LodTerrainSnap(float3 world, float4 eye)
 {
 	const float cells = max(abs(world.x), abs(world.y)) / EM_LOD_TERRAIN_CELL_UNITS;
-	const float weight = saturate((EM_LOD_TERRAIN_SNAP_CELLS + EM_LOD_TERRAIN_SNAP_FADE_CELLS - cells) / EM_LOD_TERRAIN_SNAP_FADE_CELLS);
+	const float weight = eye.w * saturate((EM_LOD_TERRAIN_SNAP_CELLS + EM_LOD_TERRAIN_SNAP_FADE_CELLS - cells) / EM_LOD_TERRAIN_SNAP_FADE_CELLS);
 	float offset = 0.0;
 	[branch] if (weight > 0.0)
 	{
 		float landZ;
 		float3 unusedNormal;
-		if (LodTerrainElevation(world.xy + LodTerrainEye.xy, landZ, unusedNormal)) {
-			const float height = landZ - LodTerrainEye.z - world.z;
+		if (LodTerrainElevation(world.xy + eye.xy, landZ, unusedNormal)) {
+			const float height = landZ - eye.z - world.z;
 			offset = height < EM_LOD_TERRAIN_SKIRT_DEPTH ? height * weight : 0.0;
 		}
 	}

@@ -277,6 +277,8 @@ namespace SceneRenderer::Extensions
 			switch (a_reader) {
 			case GraphTextureReader::Colour:
 				return fmt::format("frame texture {} (t{})", a_name, a_register);
+			case GraphTextureReader::Depth:
+				return fmt::format("the depth pass's frame texture {} (t{})", a_name, a_register);
 			case GraphTextureReader::Faces:
 				return fmt::format("the faces' frame texture {} (t{})", a_name, a_register);
 			default:
@@ -288,6 +290,24 @@ namespace SceneRenderer::Extensions
 	std::span<const std::string_view> ColourGraphTextureIds()
 	{
 		static const auto s_ids = GraphIdsOf(false);
+		return s_ids;
+	}
+
+	bool VertexFrameTexture(std::uint32_t a_register)
+	{
+		return std::ranges::any_of(RegisteredFrameTextures(), [&](const auto& a_texture) { return a_texture.depth && a_texture.textureRegister == a_register; });
+	}
+
+	std::span<const std::string_view> DepthGraphTextureIds()
+	{
+		static const auto s_ids = [] {
+			std::vector<std::string_view> ids;
+			for (const auto& texture : RegisteredFrameTextures())
+				for (const auto id : texture.graphResources)
+					if (texture.depth && !id.empty() && std::ranges::find(ids, id) == ids.end())
+						ids.push_back(id);
+			return ids;
+		}();
 		return s_ids;
 	}
 

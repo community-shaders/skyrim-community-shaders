@@ -297,7 +297,8 @@ float2 SmoothSaturate(float2 value)
 #		include "TreeWind/TreeWind.hlsli"
 #	endif
 
-// ORG and Drawcall Limit Fix builds bind no terrain virtual texture, and their LOD land shades without it (Lighting.hlsl).
+// ORG and Drawcall Limit Fix builds bind no terrain virtual texture here. Drawcall Limit Fix's depth pass draws LOD land with
+// Lighting.hlsl, and its shadow views keep the mesh's heights, as RENDER_SHADOWMAP does.
 #	if defined(EM_TERRAIN_VT) && defined(LOD_LANDSCAPE) && !defined(RENDER_SHADOWMAP) && !defined(DCLF_BINDLESS) && !defined(CS_ORG_BINDLESS)
 #		define EM_LOD_TERRAIN_VS
 #		include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
@@ -353,7 +354,7 @@ VS_OUTPUT main(VS_INPUT input)
 #		if defined(EM_LOD_TERRAIN_VS)
 	// Mirrors Lighting.hlsl's LOD land snap, so the depth prepass matches the colour pass: a colour pass below the
 	// prepass depth fails its depth test and leaves holes.
-	positionMS.z += LodTerrainSnap(mul(World, positionMS).xyz) * rcp(World[2][2]);
+	positionMS.z += LodTerrainSnap(mul(World, positionMS).xyz, LodTerrainEye) * rcp(World[2][2]);
 #		endif
 #		if defined(LOD_LANDSCAPE)
 	positionMS = LodLandscape::AdjustLodLandscapeVertexPositionMS(positionMS, World, HighDetailRange);

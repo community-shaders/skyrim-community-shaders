@@ -476,6 +476,9 @@ void TerrainBlending::AroundDepthPass(void (*a_render)(bool, bool), bool a1, boo
 	singleton.eyePosition = Util::GetEyePosition();
 	auto& extendedMaterials = globals::features::extendedMaterials;
 	singleton.useTerrainVT = extendedMaterials.loaded && extendedMaterials.TerrainVTActive();
+	// In graph mode the blend stops in the revision whose readers take the engine's depth instead.
+	if (RenderGraph::Engine::GraphMode())
+		singleton.useTerrainVT = ORGTerrainBlending::AdoptPages(singleton.useTerrainVT);
 
 	if (shaderCache->IsEnabled() && singleton.BlendsDepth()) {
 		// Before the depth table names the blended depth: the ORG path imports the main depth through it.

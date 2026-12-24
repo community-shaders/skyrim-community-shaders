@@ -315,6 +315,7 @@ namespace DCLF::Features
 			RayScene::kFeatureFading,
 			RayScene::kFeatureObjectLod,
 			Integrations::TerrainVariation::kFeatureMeshVariation,
+			Integrations::ExtendedMaterials::kFeatureNoGroundBlend,
 		};
 
 		// Every property bits registration's bits of the Lighting property record. None another's.
@@ -484,6 +485,9 @@ namespace DCLF::Features
 	// DCLFRecordFlags bit 3, which Lighting.hlsl reads as Terrain Variation's mesh flag. A refraction draw's record has its falloff there.
 	static_assert(Integrations::TerrainVariation::kRecordMeshVariation == 1u << 3 && Integrations::TerrainVariation::kRecordMeshVariation == kRecordRefractionFalloff,
 		"Terrain Variation's record bit is not Lighting.hlsl's DCLFRecordFlags bit 3, which only a refraction draw's record shares");
+	// DCLFRecordFlags bit 4, which Lighting.hlsl reads as the opt-out of the fade into the ground.
+	static_assert(Integrations::ExtendedMaterials::kRecordNoGroundBlend == 1u << 4 && Integrations::ExtendedMaterials::kRecordNoGroundBlend == kRecordRefractionClamp,
+		"Extended Materials' record bit is not Lighting.hlsl's DCLFRecordFlags bit 4, which only a refraction draw's record shares");
 	static_assert(PerDrawRegistersValid(kPerDrawPSRegisters, std::size(kPerDrawPSRegisters), Extensions::kCorePerDrawPS),
 		"a per-draw buffer's register is past b13, Core's or another per-draw buffer's");
 	static_assert(Integrations::AdvancedSkin::kSkinPerGeometryRegister == 7, "a per-draw buffer's register is not its HLSL's");

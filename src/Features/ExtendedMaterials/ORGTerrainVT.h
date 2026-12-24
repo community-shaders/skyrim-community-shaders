@@ -118,12 +118,9 @@ public:
 	/** @brief What one run does, in this order: the copies, then the bakes. */
 	struct Work
 	{
-		std::vector<std::shared_ptr<const Upload>> uploads;
+		std::vector<std::shared_ptr<const Upload>> uploads;  // the page table's
 		std::vector<Bake> bakes;  // at most kMaxBakes, each with a scratch tile of its own
 	};
-
-	/** @brief Whether the terrain virtual texture runs, in every mode: only with CS_EMAT_TERRAIN_VT=1 */
-	static bool Wanted();
 
 	/**
 	 * @brief Render thread, after Setup. The rows of TerrainVT::kTilesX tiles of the pool this frame binds: more for a larger display,
@@ -133,7 +130,7 @@ public:
 	/** @brief Render thread, once TileRows changed: notes the new textures' bytes. */
 	void PoolChanged();
 
-	/** @brief At SetupResources in graph mode, when Wanted(): makes the resources, programs and clients. */
+	/** @brief At SetupResources in graph mode, while Extended Materials' EnableTerrainVT is on: makes the resources, programs and clients. */
 	void Setup();
 
 	/**
@@ -143,9 +140,13 @@ public:
 	const GraphResources::Texture2D* LandTarget() const;
 	static constexpr DXGI_FORMAT kLandFormat = DXGI_FORMAT_R32G32B32A32_UINT;
 
-	/** @brief Called by the bake's commit at the Prepass anchor, on the render thread, for the work of its run. Set at setup. */
+	/**
+	 * @brief Called on the render thread for the work of a run: the LOD terrain's uploads at the EarlyPrepass anchor, ahead of the
+	 * depth pass, and the page table's uploads with the bakes at Prepass. Set at setup.
+	 */
+	using GroundSource = std::vector<std::shared_ptr<const Upload>> (*)();
 	using WorkSource = Work (*)();
-	void SetWorkSource(WorkSource a_source);
+	void SetSources(GroundSource a_ground, WorkSource a_work);
 
 	/** @brief Whether this frame's feedback runs: false where there is no land to page. */
 	void SetFeedback(bool a_on);
