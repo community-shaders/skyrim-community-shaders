@@ -167,6 +167,8 @@ namespace ORGVolumetricCloudsDetail
 		ShadowVolume,
 		ShadowWeather,
 		ShadowColumns,
+		ShadowWeatherNoLocal,
+		ShadowColumnsNoLocal,
 		ShadowResample,
 		ShadowMean,
 		ShadowMeanWeather,
@@ -189,6 +191,9 @@ namespace ORGVolumetricCloudsDetail
 		kShadowVoxel,
 		kShadowColumns,
 		kShadowWeather,
+		// The same without the local weather code, while no local weather map is active.
+		kShadowColumnsNoLocal,
+		kShadowWeatherNoLocal,
 		kShadowVolcanic,
 		kShadowVolume,
 		kShadowHistoryCopy,

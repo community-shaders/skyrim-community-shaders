@@ -123,6 +123,8 @@ namespace
 			{ L"renderShadowVolume", {} },
 			{ L"renderShadowVolume", { L"NO_CLOUD_STORMS" } },
 			{ L"renderShadowColumns", { L"NO_CLOUD_STORMS" } },
+			{ L"renderShadowVolume", { L"NO_CLOUD_STORMS", L"NO_LOCAL_NDF" } },
+			{ L"renderShadowColumns", { L"NO_CLOUD_STORMS", L"NO_LOCAL_NDF" } },
 			{ L"resampleShadowVolume", {} },
 			{ L"buildCloudShadowMean", {} },
 			{ L"buildCloudShadowMean", { L"NO_CLOUD_STORMS" } },
@@ -606,8 +608,9 @@ void CloudFrameStager::StageShadowVolume()
 		const float largest = std::max({ std::abs(ray.x), std::abs(ray.y), std::abs(ray.z) });
 		const bool horizontal = std::abs(ray.x) == largest || std::abs(ray.y) == largest;
 		const bool serialColumns = !a_frame.voxelActive && c.stormCount == 0u && (!horizontal || c.middleLayer.z > 0.f);
+		const bool local = c.localNdfAltitude.z > 0.f;  // InLocalNdf's test
 		const std::uint32_t entry = a_frame.voxelActive ? kShadowVoxel :
-		                            c.stormCount == 0u  ? (serialColumns ? kShadowColumns : kShadowWeather) :
+		                            c.stormCount == 0u  ? (serialColumns ? (local ? kShadowColumns : kShadowColumnsNoLocal) : (local ? kShadowWeather : kShadowWeatherNoLocal)) :
 		                            volcanic            ? kShadowVolcanic :
 		                                                  kShadowVolume;
 		std::array<std::uint32_t, 3> groups{};

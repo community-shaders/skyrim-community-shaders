@@ -305,7 +305,8 @@ void CloudPassBuilder::DeclareShadowVolume(const CloudTable& base)
 	shadow.Set(Slot::TexStormHeight, srvArray(in.stormHeight));
 	shadow.Set(Slot::TexStormModeling, srvArray(in.stormModeling));
 	{
-		const std::array<std::pair<CloudProgram, std::uint32_t>, 5> variants{ { { CloudProgram::ShadowVoxel, kShadowVoxel },
+		const std::array<std::pair<CloudProgram, std::uint32_t>, 7> variants{ { { CloudProgram::ShadowVoxel, kShadowVoxel },
+			{ CloudProgram::ShadowColumnsNoLocal, kShadowColumnsNoLocal }, { CloudProgram::ShadowWeatherNoLocal, kShadowWeatherNoLocal },
 			{ CloudProgram::ShadowColumns, kShadowColumns }, { CloudProgram::ShadowWeather, kShadowWeather }, { CloudProgram::ShadowVolcanic, kShadowVolcanic },
 			{ CloudProgram::ShadowVolume, kShadowVolume } } };
 		for (const auto& [variant, entry] : variants)
