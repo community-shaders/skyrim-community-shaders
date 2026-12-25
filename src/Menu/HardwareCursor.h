@@ -10,9 +10,6 @@
  *
  * SetCursor and ShowCursor act on the calling thread's input queue, and the ImGui frame need not run on the window's thread. The
  * frame therefore only publishes the cursor it wants, and the game's window proc applies it.
- *
- * The game acquires its DirectInput mouse exclusively, and Windows shows no cursor then. While the menu wants one, the device is
- * shared instead, and the cursor is confined to the window as the exclusive mode does. The game still reads clicks and the wheel from it.
  */
 namespace HardwareCursor
 {
@@ -36,12 +33,6 @@ namespace HardwareCursor
 
 	/** @brief The menu wants no cursor: the game's own cursor state comes back. ImGui frame's thread. */
 	void Hide();
-
-	/** @brief Shares the game's mouse device while the menu wants a cursor, and gives the engine's exclusive mode back after. The game's input poll. */
-	void ServeMouse(RE::BSWin32MouseDevice* a_mouse);
-
-	/** @brief The engine has opened its mouse device again, in its own mode. */
-	void OnMouseOpened();
 
 	/** @brief The game's window proc, before the engine's. True when the message was the cursor's and is answered with TRUE. Window thread. */
 	bool HandleMessage(HWND a_window, UINT a_message, WPARAM a_wParam, LPARAM a_lParam);

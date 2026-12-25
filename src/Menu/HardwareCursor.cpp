@@ -2,6 +2,8 @@
 
 #include "Menu/HardwareCursor.h"
 
+#include "Input/InputThread.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -9,11 +11,6 @@
 #include <mutex>
 #include <optional>
 #include <utility>
-
-#ifndef DIRECTINPUT_VERSION
-#	define DIRECTINPUT_VERSION 0x0800
-#endif
-#include <dinput.h>
 
 namespace HardwareCursor
 {
@@ -26,9 +23,6 @@ namespace HardwareCursor
 		struct Shared
 		{
 			std::atomic<int> wanted{ kOff };
-			std::atomic<HWND> window{ nullptr };
-			std::atomic<bool> mouseShared{ false };      // CS made the game's mouse device non-exclusive
-			std::atomic<bool> backgroundMouse{ false };  // bBackgroundMouse: the player's own choice of a shared, unconfined mouse
 			std::mutex mutex;
 			std::optional<Handles> rebuilt;  // the theme's cursors, for the window thread to take
 		};
@@ -51,9 +45,6 @@ namespace HardwareCursor
 			bool showing = false;
 			HCURSOR gameCursor = nullptr;
 			int raised = 0;  // ShowCursor(TRUE) calls to undo
-			bool confined = false;
-			RECT clip{};        // as Windows took it
-			RECT clipBefore{};  // what to go back to
 		};
 
 		Shared& GetShared()
@@ -216,6 +207,7 @@ namespace HardwareCursor
 			const int before = GetShared().wanted.exchange(a_cursor, std::memory_order_acq_rel);
 			if (before == a_cursor)
 				return;
+			Input::Thread::SetMenuCursor(a_cursor != kOff);
 			// WM_SETCURSOR comes only when the mouse moves.
 			if (const auto window = GetFrame().window)
 				PostMessageW(window, ApplyMessage(), 0, 0);
@@ -228,32 +220,6 @@ namespace HardwareCursor
 			if (!GetCursorPos(&point) || WindowFromPoint(point) != a_window || !ScreenToClient(a_window, &point))
 				return false;
 			return GetClientRect(a_window, &client) && PtInRect(&client, point);
-		}
-
-		/** @brief Confines the cursor to the game's window while a_confine, and puts the previous confinement back after. Window thread. */
-		void Confine(Window& a_state, bool a_confine)
-		{
-			const HWND window = GetShared().window.load(std::memory_order_acquire);
-			RECT rect{};
-			if (a_confine && window && GetForegroundWindow() == window && !IsIconic(window) && GetClientRect(window, &rect)) {
-				MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&rect), 2);
-				RECT current{};
-				if (rect.right <= rect.left || rect.bottom <= rect.top || !GetClipCursor(&current))
-					return;
-				if (a_state.confined && EqualRect(&current, &a_state.clip) && EqualRect(&a_state.clip, &rect))
-					return;
-				if (!a_state.confined)
-					a_state.clipBefore = current;
-				if (ClipCursor(&rect))
-					a_state.confined = GetClipCursor(&a_state.clip);
-				return;
-			}
-			if (!std::exchange(a_state.confined, false))
-				return;
-			// Windows drops the clip on a focus change, and another program may have set its own since.
-			RECT current{};
-			if (GetClipCursor(&current) && EqualRect(&current, &a_state.clip))
-				ClipCursor(window && GetForegroundWindow() == window ? &a_state.clipBefore : nullptr);
 		}
 
 		/** @brief Brings the window thread's cursor to what the frame wants. a_overClient: the cursor is the game's to set. */
@@ -305,8 +271,6 @@ namespace HardwareCursor
 					SetCursor(window.gameCursor);
 			}
 
-			Confine(window, wanted != kOff && !shared.backgroundMouse.load(std::memory_order_acquire));
-
 			// After SetCursor: a cursor in use must not be destroyed.
 			if (rebuilt)
 				DestroyAll(*rebuilt);
@@ -327,7 +291,6 @@ namespace HardwareCursor
 		auto& frame = GetFrame();
 		auto& shared = GetShared();
 		frame.window = a_window;
-		shared.window.store(a_window, std::memory_order_release);
 
 		if (frame.dirty || frame.scale != a_scale) {
 			Handles handles{};
@@ -375,39 +338,6 @@ namespace HardwareCursor
 		Want(kOff);
 	}
 
-	void ServeMouse(RE::BSWin32MouseDevice* a_mouse)
-	{
-		auto& shared = GetShared();
-		const HWND window = shared.window.load(std::memory_order_acquire);
-		if (!a_mouse || !window)
-			return;
-		const bool background = a_mouse->BSMouseDevice::GetRuntimeData().backgroundMouse;
-		shared.backgroundMouse.store(background, std::memory_order_release);
-
-		const bool share = !background && shared.wanted.load(std::memory_order_acquire) != kOff;
-		if (share == shared.mouseShared.load(std::memory_order_acquire))
-			return;
-		auto* device = reinterpret_cast<IDirectInputDevice8A*>(a_mouse->GetRuntimeData().dInputDevice);
-		if (!device)
-			return;
-		// The level can only change while the device is not acquired.
-		device->Unacquire();
-		const HRESULT result = device->SetCooperativeLevel(window, DISCL_FOREGROUND | (share ? DISCL_NONEXCLUSIVE : DISCL_EXCLUSIVE));
-		// Fails while the window is unfocused; the engine's next read acquires it then.
-		device->Acquire();
-		// Recorded on failure too: the device keeps its mode, and asking again every poll would only drop input.
-		shared.mouseShared.store(share, std::memory_order_release);
-		if (FAILED(result)) {
-			static std::once_flag s_logged;
-			std::call_once(s_logged, [&] { logger::warn("[Menu] the game's mouse device could not be made {} (error 0x{:08X})", share ? "shared" : "exclusive", static_cast<std::uint32_t>(result)); });
-		}
-	}
-
-	void OnMouseOpened()
-	{
-		GetShared().mouseShared.store(false, std::memory_order_release);
-	}
-
 	bool HandleMessage(HWND a_window, UINT a_message, WPARAM a_wParam, LPARAM a_lParam)
 	{
 		if (a_message == ApplyMessage()) {
@@ -421,8 +351,8 @@ namespace HardwareCursor
 			Apply(true);
 			return true;
 		}
-		// The engine may change its cursor on a focus change; the posted message runs after its handler. The confinement follows the window.
-		if (a_message == WM_SETFOCUS || a_message == WM_KILLFOCUS || a_message == WM_ACTIVATEAPP || a_message == WM_WINDOWPOSCHANGED)
+		// The engine may change its cursor on a focus change; the posted message runs after its handler.
+		if (a_message == WM_SETFOCUS || a_message == WM_ACTIVATEAPP)
 			PostMessageW(a_window, ApplyMessage(), 0, 0);
 		return false;
 	}
