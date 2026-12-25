@@ -8,6 +8,7 @@
 #include "Features/TerrainShadows.h"
 #include "Profiler.h"
 #include "State.h"
+#include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "VanillaBinding.h"
 
 void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const CullView& view)
@@ -107,15 +108,7 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const CullView& v
 	}
 
 	std::erase_if(visibleBuckets, [&](GrassBucket* bucket) {
-		auto* texture = bucket->drawResources.diffuseTexture.get();
-		auto* textureView = REX::W32::AsReal(texture->rendererTexture->resourceView);
-
-		if (bucket->resolvedTextureView != textureView || !textureView) {
-			const bool pbr = bucket->drawResources.key.draw.pbrMaterial;
-			bucket->complexSRV = pbr ? nullptr : bucketStore.meshLibrary.GetTextureClassification(texture, ctx);
-			bucket->resolvedTextureView = pbr || bucket->complexSRV ? textureView : nullptr;
-		}
-
+		bucketStore.ResolveTierTextures(*bucket, ctx);
 		bucketStore.UploadCullGroups(*bucket, ctx);
 
 		if (bucket->residentGroups < bucket->cullGroups.size())
@@ -720,6 +713,33 @@ void GrassBucketStore::PrepareBucket(GrassBucket& bucket)
 	}
 
 	bucket.boundsPadding = bucket.boundExtent * bucket.maxScale + 128.0f;
+}
+
+void GrassBucketStore::ResolveTierTextures(GrassBucket& bucket, ID3D11DeviceContext* ctx)
+{
+	const auto& source = bucket.drawResources;
+	const auto* sourcePBR = source.key.draw.pbrMaterial ? static_cast<const BSLightingShaderMaterialPBR*>(source.material.get()) : nullptr;
+
+	for (uint32_t tier = 0; tier < kTierCount; ++tier) {
+		auto& textures = bucket.tierTextures[tier];
+		textures.diffuse = source.diffuseTexture.get();
+		textures.pbrMaterial = sourcePBR;
+
+		const auto* lod = tier ? bucket.lodMeshes[tier - 1] : nullptr;
+		if (const auto* material = lod ? lod->material : nullptr) {
+			auto* diffuse = material->diffuseTexture.get();
+			if (diffuse && diffuse != textures.diffuse && diffuse->rendererTexture && diffuse->rendererTexture->resourceView) {
+				textures.diffuse = diffuse;
+				textures.pbrMaterial = sourcePBR ? TruePBR::GetGrassLODMaterial(material, source.key.material.constants.flags) : nullptr;
+			}
+		}
+
+		auto* view = REX::W32::AsReal(textures.diffuse->rendererTexture->resourceView);
+		if (textures.resolvedView != view || !view) {
+			textures.complexSRV = sourcePBR ? nullptr : meshLibrary.GetTextureClassification(textures.diffuse, ctx);
+			textures.resolvedView = sourcePBR || textures.complexSRV ? view : nullptr;
+		}
+	}
 }
 
 void GrassBucketStore::MergeSlicesIntoRuns(GrassBucket& bucket)

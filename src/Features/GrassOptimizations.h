@@ -50,7 +50,7 @@ public:
 		bool EnableMidLOD = true;
 		float MidLODPixelSize = 8.0f;
 		bool EnableFarLOD = true;
-		float FarLODPixelSize = 4.0f;
+		float FarLODPixelSize = 14.0f;
 		float MeshLODBandPixels = 3.0f;
 	};
 
@@ -373,8 +373,8 @@ private:
 
 	bool IsBucketDrawable(const GrassBucket& b) const { return HasCurrentCull() && b.sliceTableCount; }
 
-	/** @brief Binds all geometry and material resources for a ready optimized bucket. */
-	void SetupOptimizedPass(const GrassBucket& b, bool isDepthPass, bool isSimplePass);
+	/** @brief Binds the geometry and material constants for a ready optimized bucket. */
+	void SetupOptimizedPass(const GrassBucket& b, bool isDepthPass);
 
 	/** @brief Binds the bucket's specialized pixel shader in color passes. */
 	void BindSpecializedPS(const GrassBucket& b, bool isSimplePass);
