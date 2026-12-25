@@ -608,6 +608,7 @@ namespace WetnessEffects
 	}
 
 	static const float SPLASH_OCCLUSION_CUTOFF = 0.5;
+	static const float SHORE_EDGE_FADE = 2048.0;
 
 	/** @brief Returns how much of an upward surface splashes cover. They hide the rain flow. */
 	float GetSplashCoverage(float3 vertexNormal, float wetnessOcclusion)
@@ -673,6 +674,10 @@ namespace WetnessEffects
 		float wetnessDistToWater = abs(worldPosition.z - waterHeight);
 		float shoreFactor = saturate(1.0 - (wetnessDistToWater / SharedData::wetnessEffectsSettings.ShoreRange));
 		float shoreFactorAlbedo = (worldPosition.z < waterHeight) ? 1.0 : shoreFactor;
+		// LOD land is never wet, so shores dry out over the last SHORE_EDGE_FADE units of the loaded cells.
+		float2 loadedOffset = abs(worldPosition.xy + FrameBuffer::CameraPosAdjust.xy - SharedData::wetnessEffectsSettings.LoadedArea.xy);
+		float loadedEdge = SharedData::wetnessEffectsSettings.LoadedArea.z - max(loadedOffset.x, loadedOffset.y);
+		float maxShoreWetness = SharedData::wetnessEffectsSettings.MaxShoreWetness * smoothstep(0.0, SHORE_EDGE_FADE, loadedEdge);
 
 		float minWetnessValue = SharedData::wetnessEffectsSettings.MinRainWetness;
 		float minWetnessAngle = saturate(max(minWetnessValue, vertexNormal.z));
@@ -684,10 +689,10 @@ namespace WetnessEffects
 		}
 		dryRainWetness += rainWetnessAdd;
 		float dryPuddleWetness = enablePuddleEffects ? SharedData::wetnessEffectsSettings.PuddleWetness * minWetnessAngle : 0.0;
-		[branch] if (SharedData::wetnessEffectsSettings.Raining <= 0.0 && SharedData::wetnessEffectsSettings.PuddleMinWetness >= 0.0 && max(shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness, dryRainWetness) == 0.0 && dryPuddleWetness == 0.0)
+		[branch] if (SharedData::wetnessEffectsSettings.Raining <= 0.0 && SharedData::wetnessEffectsSettings.PuddleMinWetness >= 0.0 && max(shoreFactor * maxShoreWetness, dryRainWetness) == 0.0 && dryPuddleWetness == 0.0)
 		{
 			state.normal = normalize(shadingNormal);
-			state.glossinessAlbedo = max(0.0, shoreFactorAlbedo * SharedData::wetnessEffectsSettings.MaxShoreWetness);
+			state.glossinessAlbedo = max(0.0, shoreFactorAlbedo * maxShoreWetness);
 			state.glossinessAlbedo *= state.glossinessAlbedo;
 		}
 		else
@@ -721,7 +726,7 @@ namespace WetnessEffects
 			}
 			rainWetness += rainWetnessAdd;
 
-			float shoreWetness = shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness;
+			float shoreWetness = shoreFactor * maxShoreWetness;
 			float wetness = max(shoreWetness, rainWetness);
 
 			float puddleWetness = enablePuddleEffects ? SharedData::wetnessEffectsSettings.PuddleWetness * minWetnessAngle : 0.0;
@@ -736,7 +741,7 @@ namespace WetnessEffects
 
 			puddle *= saturate(wetnessOcclusion * 2.0) * nearFactor;
 
-			state.glossinessAlbedo = max(puddle, shoreFactorAlbedo * SharedData::wetnessEffectsSettings.MaxShoreWetness);
+			state.glossinessAlbedo = max(puddle, shoreFactorAlbedo * maxShoreWetness);
 			state.glossinessAlbedo *= state.glossinessAlbedo;
 
 			state.glossinessSpecular = puddle;

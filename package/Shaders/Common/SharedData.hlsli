@@ -158,6 +158,8 @@ namespace SharedData
 		float WallRainDarkening;
 		bool EnableWallRain;
 		float WallRainTrailLength;
+
+		float4 LoadedArea;  // xy: world centre of the loaded cells, z: half their side
 	};
 
 	struct SkylightingSettings

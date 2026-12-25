@@ -104,6 +104,35 @@ namespace
 		return pixels;
 	}
 
+	/**
+	 * @brief Compresses mips packed as DecodeTexture packs them to BC3, packed the same way.
+	 * @return Empty on failure.
+	 */
+	std::vector<uint8_t> CompressMips(std::vector<uint8_t>& pixels, DirectX::TEX_COMPRESS_FLAGS flags)
+	{
+		std::array<DirectX::Image, LodTerrain::kPaletteMips> mips;
+		uint8_t* level = pixels.data();
+		for (size_t mip = 0; mip < mips.size(); ++mip) {
+			const size_t side = LodTerrain::kPaletteResolution >> mip;
+			mips[mip] = { side, side, DXGI_FORMAT_R8G8B8A8_UNORM, side * 4, side * side * 4, level };
+			level += side * side * 4;
+		}
+		DirectX::TexMetadata metadata{};
+		metadata.width = LodTerrain::kPaletteResolution;
+		metadata.height = LodTerrain::kPaletteResolution;
+		metadata.depth = 1;
+		metadata.arraySize = 1;
+		metadata.mipLevels = mips.size();
+		metadata.format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		metadata.dimension = DirectX::TEX_DIMENSION_TEXTURE2D;
+		DirectX::ScratchImage compressed;
+		if (FAILED(DirectX::Compress(mips.data(), mips.size(), metadata, DXGI_FORMAT_BC3_UNORM, flags, DirectX::TEX_THRESHOLD_DEFAULT, compressed))) {
+			logger::warn("[Extended Materials] LOD terrain cannot compress a layer; LOD land keeps its LOD diffuse there");
+			return {};
+		}
+		return { compressed.GetPixels(), compressed.GetPixels() + compressed.GetPixelsSize() };
+	}
+
 	/** @brief The specular exponent of `landTexture`, or of the land texture `textureSet` belongs to when a seasonal swap gave it. */
 	uint8_t GetSpecularExponent(const RE::TESLandTexture* landTexture, const RE::BGSTextureSet* textureSet)
 	{
@@ -118,12 +147,12 @@ namespace
 
 	/**
 	 * @brief Decodes a layer for the palette: its diffuse, then its normal map (gloss in alpha; flat with no
-	 * gloss when the set has none), as DecodeTexture packs them.
+	 * gloss when the set has none), as CompressMips packs them.
 	 * @param textureSet The land texture's set after any seasonal swap.
 	 * @param specularExponent Receives the layer's specular power, as loaded terrain's IsSpecPower takes it.
 	 * @param pbr Receives a TruePBR set's RMAOS as loaded TruePBR land scales it, (roughness scale, 1, 1, specular
 	 * level) times its RMAOS map's smallest mip (white without one, as the landscape material defaults); 0 for a legacy set.
-	 * @return Empty when the diffuse fails.
+	 * @return Empty when the diffuse or the compression fails.
 	 */
 	std::vector<uint8_t> DecodeLayer(RE::FormID landTextureID, const RE::TESLandTexture* landTexture, RE::BGSTextureSet* textureSet, uint8_t& specularExponent, float4& pbr)
 	{
@@ -164,8 +193,13 @@ namespace
 				normal[i + 3] = 0;
 			}
 		}
-		pixels.insert(pixels.end(), normal.begin(), normal.end());
-		return pixels;
+		auto packed = CompressMips(pixels, DirectX::TEX_COMPRESS_DEFAULT);
+		// A normal's channels weigh the same, unlike a colour's.
+		const auto packedNormal = CompressMips(normal, DirectX::TEX_COMPRESS_UNIFORM);
+		if (packed.empty() || packedNormal.empty())
+			return {};
+		packed.insert(packed.end(), packedNormal.begin(), packedNormal.end());
+		return packed;
 	}
 
 	/**
@@ -274,7 +308,7 @@ void LodTerrain::SetupResources()
 		paletteDesc.Height = kPaletteResolution;
 		paletteDesc.MipLevels = kPaletteMips;
 		paletteDesc.ArraySize = kPaletteSize * kPaletteLayers;
-		paletteDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		paletteDesc.Format = DXGI_FORMAT_BC3_UNORM;
 		palette = std::make_unique<Texture2D>(paletteDesc, "ExtendedMaterials::LodTerrainPalette");
 		D3D11_SHADER_RESOURCE_VIEW_DESC paletteSRV{};
 		paletteSRV.Format = paletteDesc.Format;
@@ -453,9 +487,9 @@ void LodTerrain::Upload(PaletteJob& job)
 	size_t offset = 0;
 	for (uint32_t layer = 0; layer < kPaletteLayers; ++layer) {
 		for (uint32_t mip = 0; mip < kPaletteMips; ++mip) {
-			const uint32_t side = kPaletteResolution >> mip;
-			context->UpdateSubresource(palette->resource.get(), D3D11CalcSubresource(mip, job.slice * kPaletteLayers + layer, kPaletteMips), nullptr, job.pixels.data() + offset, side * 4, 0);
-			offset += static_cast<size_t>(side) * side * 4;
+			const uint32_t blocks = std::max(kPaletteResolution >> mip >> 2, 1u);
+			context->UpdateSubresource(palette->resource.get(), D3D11CalcSubresource(mip, job.slice * kPaletteLayers + layer, kPaletteMips), nullptr, job.pixels.data() + offset, blocks * 16, 0);
+			offset += static_cast<size_t>(blocks) * blocks * 16;
 		}
 	}
 	(&cbData.SpecPower[job.slice / 4].x)[job.slice % 4] = job.specularExponent;
