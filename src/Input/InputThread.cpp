@@ -432,17 +432,18 @@ namespace Input::Thread
 		}
 	}
 
-	void Start()
+	bool Start()
 	{
 		auto& state = Get();
-		if (state.wake)
-			return;
 		state.wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-		if (const auto thread = CreateThread(nullptr, 0, &Run, nullptr, 0, nullptr))
-			CloseHandle(thread);
-		else
-			SKSE::stl::report_and_fail("Input thread: CreateThread failed");
+		const HANDLE thread = state.wake ? CreateThread(nullptr, 0, &Run, nullptr, 0, nullptr) : nullptr;
+		if (!thread) {
+			logger::warn("[Input] the input thread could not be started (error {})", GetLastError());
+			return false;
+		}
+		CloseHandle(thread);
 		std::atexit(&ReleaseClip);
+		return true;
 	}
 
 	bool Running()

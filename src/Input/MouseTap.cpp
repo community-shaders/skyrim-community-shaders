@@ -83,7 +83,8 @@ namespace Input::MouseTap
 			logger::warn("[Input] another mod replaced the mouse poll's device read, so the game keeps its own; the menu draws its cursor while Windows hides it");
 			return;
 		}
-		Thread::Start();
+		if (!Thread::Start())
+			return;
 		stl::write_thunk_call<MouseRead>(site);
 		logger::info("[Input] the mouse poll's device read is served by the input thread");
 	}

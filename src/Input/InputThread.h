@@ -46,8 +46,8 @@ namespace Input::Thread
 		Source source = Source::None;
 	};
 
-	/** @brief Starts the thread. At load, once. */
-	void Start();
+	/** @brief Starts the thread. At load, once. False when Windows can't create it; the game must then keep its own mouse read. */
+	bool Start();
 
 	/** @brief Whether the thread runs. Any thread. */
 	bool Running();
