@@ -7,7 +7,7 @@
 // World units per layer UV tile of loaded land (fLandTextureTilingMult = 3, its default).
 #define EM_LOD_TERRAIN_TILE_UNITS (512.0 / 3.0)
 // Palette texels per layer UV tile.
-#define EM_LOD_TERRAIN_PALETTE_TEXELS 256.0
+#define EM_LOD_TERRAIN_PALETTE_TEXELS 512.0
 #define EM_VT_BAKE_TILE 144.0
 
 #include "Common/ColorManagement.hlsli"
