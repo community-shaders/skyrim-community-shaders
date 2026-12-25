@@ -108,7 +108,7 @@ public:
 	void UploadCullGroups(GrassBucket& bucket, ID3D11DeviceContext* ctx);
 
 	/** @brief Allocates shared cull output and assigns each visible bucket a range. */
-	bool PrepareCullOutputs(std::span<GrassBucket*> visible);
+	bool PrepareCullOutputs(std::span<GrassBucket*> visible, uint32_t drawGroupMask);
 
 	/** @brief Shared indirect arguments for the current visible-bucket order. */
 	std::unique_ptr<Buffer> arguments;
@@ -205,7 +205,7 @@ private:
 	static std::unique_ptr<Buffer> CreateInstancePoolBuffer(uint32_t capacity);
 	static std::unique_ptr<Buffer> CreateGroupPoolBuffer(uint32_t capacity);
 
-	static bool CreateCullOutput(GrassCullBuffers& buffers, uint32_t capacity);
+	static bool CreateCullOutput(GrassCullBuffers& buffers, uint32_t capacity, uint32_t tierMask);
 
 	bool EnsureArgsCapacity(uint32_t count);
 

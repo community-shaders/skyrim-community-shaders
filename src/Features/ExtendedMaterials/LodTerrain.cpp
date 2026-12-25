@@ -4,6 +4,7 @@
 #include <bit>
 
 #include "Features/ExtendedMaterials.h"
+#include "State.h"
 #include "TruePBR.h"
 #include "Util.h"
 
@@ -487,10 +488,12 @@ void LodTerrain::Bind(ID3D11DeviceContext* context, bool vertex)
 
 void LodTerrain::BindForLodLand(ID3D11DeviceContext* context)
 {
-	// Rewritten only when the camera offset changes: once a frame, plus reflection cameras.
+	// Rewritten only when the camera offset or the snap changes: once a frame, plus reflection cameras.
 	const auto& eye = globals::game::frameBufferCached.GetCameraPosAdjust();
-	if (cb && (cbData.CameraPosAdjust.x != eye.x || cbData.CameraPosAdjust.y != eye.y || cbData.CameraPosAdjust.z != eye.z)) {
-		cbData.CameraPosAdjust = eye;
+	// The world map's Lighting variant never snaps, so its depth prepass must not either.
+	const float4 eyeAndSnap(eye.x, eye.y, eye.z, globals::state->isMapMenuOpen ? 0.0f : 1.0f);
+	if (cb && cbData.CameraPosAdjust != eyeAndSnap) {
+		cbData.CameraPosAdjust = eyeAndSnap;
 		cb->Update(cbData);
 	}
 	Bind(context);

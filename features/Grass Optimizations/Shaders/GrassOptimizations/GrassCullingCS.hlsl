@@ -1,6 +1,9 @@
+#define GRASS_INSTANCE_LIGHTING
+#define PHYSSKY_CACHED_DIRLIGHT_TR
+#define SKYLIGHTING_SETTINGS_REGISTER b7
 #include "Common/GrassInstance.hlsli"
 #include "Common/Random.hlsli"
-#ifdef GRASS_WIND
+#ifdef GRASS_COLLISION
 #	include "GrassCollision/GrassWind.hlsli"
 #endif
 
@@ -53,35 +56,41 @@ cbuffer CullParams : register(b0)
 	float3 _pad3;
 };
 
-// CullBucketCB fields followed by the dispatch range.
+// Matches CullBucketEntry in GrassOptimizations.h.
 struct CullBucket
 {
 	uint GroupCount;
+	uint GroupBase;
 	uint SliceTableOffset;
 	uint SliceCount;
-	uint GroupBase;
-	uint TierStride;
+
+	uint OutputCount;
 	uint OutputOffset;
 	uint ArgsOffset;
-	float OcclusionRadius;
+
 	float BoundExtent;
 	float ModelRadius;
+	float OcclusionRadius;
+
 	float DistScale;
 	float MinPixelScale;
+	float MidLODMeshCost;
+	float FarLODMeshCost;
 	float MidLODEnabled;
 	float FarLODEnabled;
+
+	float3 CanopyHeights;
 	float ComplexThreshold;
-	float MidLODMeshCost;
+	// Lowest alpha threshold among depth-writing draws.
+	float AlphaTestRef;
+
 	float WavePeriod;
 	float TimeBase;
 	float PrevTimeBase;
-	float FarLODMeshCost;
-	float3 CanopyHeights;
-	// Lowest alpha threshold among depth-writing draws.
-	float AlphaTestRef;
 	// Storm wave time now and last frame, wrapped on the CPU (kStormTimerWrap in GrassCollision.h).
 	float StormTimer;
 	float StormPrevTimer;
+
 	// Buckets are sorted by DispatchStart for lookup.
 	uint DispatchStart;
 	// GrassWindClass in GrassMeshLibrary.h.
@@ -100,8 +109,9 @@ cbuffer DispatchParams : register(b1)
 	uint _dispatchPad;
 };
 
-// All threads in a group share one bucket.
-static CullBucket Bucket;
+groupshared uint SharedActiveGroup;
+groupshared CullBucket SharedBucket;
+groupshared GrassInstance::CullGroup SharedGroup;
 
 ByteAddressBuffer Instances : register(t0);
 StructuredBuffer<GrassInstance::CullGroup> Groups : register(t1);
@@ -109,29 +119,64 @@ Texture2D<float> HiZ : register(t2);
 // x and y are the run's first source and dispatch group indices.
 StructuredBuffer<uint2> SliceTable : register(t3);
 
-// RunGrass resolves each output record against its source instance and group.
-RWByteAddressBuffer Compacted : register(u0);
-// Each tier's DrawIndexedInstanced arguments store the instance count at byte offset 4.
-RWByteAddressBuffer Args : register(u1);
+#ifdef GRASS_COLLISION
+cbuffer CollisionCullParams : register(b3)
+{
+	float2 CollisionPosOffset;
+	uint2 CollisionArrayOrigin;
+	int2 CollisionValidMargin;
+	float CollisionTimeDelta;
+	uint CollisionBoundingBoxCount;
+	float CollisionCameraHeightDelta;
+	float3 _collisionPad;
+};
+
+Texture2D<unorm float> CollisionTileMask : register(t5);
+
+// RECOVERED_GAP in CollisionUpdateCS is tuned for instances up to this size.
+static const float CollisionTileMaxReach = 256.0;
+
+bool HasActiveCollisionTile(float2 viewXY, float reach)
+{
+	if (reach > CollisionTileMaxReach)
+		return true;
+
+	const float2 cellF = ((viewXY - CollisionPosOffset) / 4096.0 + 0.5) * 512.0;
+	int2 cellLo = (int2)floor(cellF - 3.5);
+	int2 cellHi = (int2)floor(cellF + 3.5);
+	if (any(cellHi < 0) || any(cellLo >= 512))
+		return false;
+
+	cellLo = clamp(cellLo, 0, 511);
+	cellHi = clamp(cellHi, 0, 511);
+	const uint2 tileLo = ((uint2(cellLo) + CollisionArrayOrigin) & 511u) >> 3;
+	const uint2 tileHi = ((uint2(cellHi) + CollisionArrayOrigin) & 511u) >> 3;
+
+	if (all(tileLo == tileHi))
+		return CollisionTileMask.Load(int3(tileLo, 0)) > 0.0;
+
+	const float active = max(
+		max(CollisionTileMask.Load(int3(tileLo.x, tileLo.y, 0)), CollisionTileMask.Load(int3(tileHi.x, tileLo.y, 0))),
+		max(CollisionTileMask.Load(int3(tileLo.x, tileHi.y, 0)), CollisionTileMask.Load(int3(tileHi.x, tileHi.y, 0))));
+
+	return active > 0.0;
+}
+#endif
 
 static const uint TierCount = 3;
+static const uint DrawGroupCount = TierCount * 2;
 static const uint ArgsStride = 20;
-static const uint TierCulled = TierCount;
 
-// Reserve output once per occupied tier to reduce global atomics.
-groupshared uint GroupTierCount[TierCount];
-groupshared uint GroupTierBase[TierCount];
+// Each draw group's DrawIndexedInstanced arguments store the instance count at byte offset 4.
+RWByteAddressBuffer Args : register(u0);
+// Records and skylighting SH per LOD tier.
+RWByteAddressBuffer Compacted[TierCount] : register(u1);
+RWByteAddressBuffer CompactedLighting[TierCount] : register(u4);
+static const uint DrawGroupCulled = DrawGroupCount;
 
-float RandFloat(uint bits)
-{
-	const uint mantissaMask = 0x007FFFFFu;
-	const uint one = 0x3F800000u;
-
-	bits &= mantissaMask;
-	bits |= one;
-
-	return asfloat(bits) - 1.0;
-}
+// Reserve output once per occupied draw group to reduce global atomics.
+groupshared uint LocalDrawGroupCount[DrawGroupCount];
+groupshared uint LocalDrawGroupBase[DrawGroupCount];
 
 float4 ProjectDirection(float3 v)
 {
@@ -145,9 +190,8 @@ float HiZViewDepth(float ndcDepth)
 	return w > 0.0 ? w : 3.402823466e+38;
 }
 
-bool OccludedSphere(float3 centerDV, float radius)
+bool OccludedSphere(float4 clipC, float radius)
 {
-	const float4 clipC = ProjectDirection(centerDV) + float4(CameraViewProj[0].w, CameraViewProj[1].w, CameraViewProj[2].w, CameraViewProj[3].w);
 	const float minW = clipC.w - radius * ProjectionWLength;
 
 	// Keep camera-plane intersections visible. [branch] causes fxc X4000 here.
@@ -206,39 +250,44 @@ bool OccludedSphere(float3 centerDV, float radius)
 				return false;
 		}
 	}
+
 	return true;
 }
 
-uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out float fade, out uint flags)
+uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, out float3 worldPos, out float4 rotation, out float sizeVariance, out float2 wind, out float fade, out uint flags, out float3 up, out float3 canopyOffset)
 {
+	worldPos = 0.0;
+	rotation = float4(0.0, 0.0, 0.0, 1.0);
 	wind = 0.0;
 	fade = 0.0;
 	flags = 0;
+	up = float3(0.0, 0.0, 1.0);
+	canopyOffset = 0.0;
 
-	float4 data1, data2, data3, data4;
-	GrassInstance::Decode(Instances.Load4(idx * GrassInstance::Stride), data1, data2, data3, data4);
+	const uint4 packed = Instances.Load4(idx * GrassInstance::Stride);
+	float3 localPos;
+	GrassInstance::DecodePosScale(packed, localPos, sizeVariance);
 
-	const float3 world = data1.xyz + group.Origin;
+	const float3 world = localPos + group.Origin;
 
 	const float3 dv = world - CameraPos.xyz;
 	const float distSq = dot(dv, dv);
 	if (distSq > MaxDistSq)
-		return TierCulled;
+		return DrawGroupCulled;
 
 	// Frustum bounds include the mesh offset, scaling and deformation.
-	const float sizeVariance = data4.y;
-	const float boundsRadius = Bucket.BoundExtent * max(1.0, abs(1.0 + sizeVariance)) + 128.0;
+	const float boundsRadius = bucket.BoundExtent * max(1.0, abs(1.0 + sizeVariance)) + 128.0;
 
 	[unroll] for (uint p = 0; p < 6; ++p)
 	{
 		if (dot(FrustumPlanes[p].xyz, world) - FrustumPlanes[p].w < -boundsRadius)
-			return TierCulled;
+			return DrawGroupCulled;
 	}
 
 	const float dist = sqrt(distSq);
 
 	// Conservatively bound the vertex shader's size variation.
-	const float instanceRadius = Bucket.ModelRadius * (1.0 + max(sizeVariance, 0.0));
+	const float instanceRadius = bucket.ModelRadius * (1.0 + max(sizeVariance, 0.0));
 
 	// Use view depth to keep projected size consistent across the image.
 	const float clipW = dot(CameraViewProj[3].xyz, dv) + CameraViewProj[3].w;
@@ -247,25 +296,25 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 	// Seed from world position so compaction cannot change density or LOD choices.
 	const uint2 rand = Random::pcg2d(asuint(world.xy) ^ asuint(world.z));
 
-	const float h = RandFloat(rand.y);
+	const float h = Random::BitsToFloat(rand.y);
 	const float halfBand = MeshLODBandPx * 0.5;
 	const float bandRcp = 1.0 / max(MeshLODBandPx, 1e-4);
 
 	uint tier = 0;
-	if (Bucket.MidLODEnabled > 0.5 && h < saturate((MidLODPixelSize + halfBand - projPx) * bandRcp))
+	if (bucket.MidLODEnabled > 0.5 && h < saturate((MidLODPixelSize + halfBand - projPx) * bandRcp))
 		tier = 1;
-	if (Bucket.FarLODEnabled > 0.5 && h < saturate((FarLODPixelSize + halfBand - projPx) * bandRcp))
+	if (bucket.FarLODEnabled > 0.5 && h < saturate((FarLODPixelSize + halfBand - projPx) * bandRcp))
 		tier = 2;
 
-	const float meshCost = tier == 1 ? Bucket.MidLODMeshCost : (tier == 2 ? Bucket.FarLODMeshCost : Bucket.MinPixelScale);
+	const float meshCost = tier == 1 ? bucket.MidLODMeshCost : (tier == 2 ? bucket.FarLODMeshCost : bucket.MinPixelScale);
 	const float costRamp = saturate((dist - CostBiasStartDist) / max(CostBiasStartDist, 1e-4));
 
 	const float effCostBias = MeshCostBias * costRamp;
-	const float dScale = lerp(1.0, tier == 0 ? Bucket.DistScale : rcp(meshCost), effCostBias);
+	const float dScale = lerp(1.0, tier == 0 ? bucket.DistScale : rcp(meshCost), effCostBias);
 	const float effMaxDistSq = MaxDistSq * dScale * dScale;
 
 	if (distSq > effMaxDistSq)
-		return TierCulled;
+		return DrawGroupCulled;
 
 	const float pxScale = lerp(1.0, meshCost, effCostBias);
 	float lodFade = 1.0;
@@ -276,18 +325,22 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 	if (projPx < effFullPx) {
 		const float ratio = saturate((effFullPx - projPx) / max(effFullPx - minDensityPx, 1e-4));
 		const float keep = lerp(1.0, LODMinKeep, ratio);
-		const float densityRandom = RandFloat(rand.x);
+		const float densityRandom = Random::BitsToFloat(rand.x);
 
 		// Scale the fade band with density to avoid retaining too many fading instances.
 		const float cutoff = keep * (1.0 + LODFadeBand);
 		if (densityRandom > cutoff)
-			return TierCulled;
+			return DrawGroupCulled;
 
 		lodFade = saturate((cutoff - densityRandom) / max(keep * LODFadeBand, 1e-4));
 	}
 
-	const float4 clipOffset = float4(CameraViewProj[0].w, CameraViewProj[1].w, CameraViewProj[2].w, CameraViewProj[3].w);
-	const float4 clip = ProjectDirection(dv) + clipOffset;
+	const float4 clip = float4(
+		dot(CameraViewProj[0].xyz, dv) + CameraViewProj[0].w,
+		dot(CameraViewProj[1].xyz, dv) + CameraViewProj[1].w,
+		dot(CameraViewProj[2].xyz, dv) + CameraViewProj[2].w,
+		clipW);
+
 	float distFade = 1.0 - saturate((length(clip.xyz) - AlphaParam1) / AlphaParam2);
 	const float spawnFade = saturate((FadeNow - group.FadeStart) * FadeInTimeRcp);
 
@@ -302,119 +355,189 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 
 	fade = distFade * spawnFade * lodFade;
 	if (fade <= InvisibleFadeCull)
-		return TierCulled;
+		return DrawGroupCulled;
 
-	// Match the vertex shader's 9-bit fade and allow for interpolation rounding.
+	// Match the vertex shader's packed fade and allow for interpolation rounding.
 	const float storedFade = round(saturate(fade) * GrassInstance::RecordFadeMask) / GrassInstance::RecordFadeMask;
-	if (storedFade < Bucket.AlphaTestRef - 1e-3)
-		return TierCulled;
+	if (storedFade < bucket.AlphaTestRef - 1e-3)
+		return DrawGroupCulled;
+
+	const float3 canopyHeights = bucket.CanopyHeights;
+	const float canopyMid = 0.5 * abs(tier == 0 ? canopyHeights.x : (tier == 1 ? canopyHeights.y : canopyHeights.z));
+	rotation = GrassInstance::DecodeQuaternion(packed.z, packed.w);
+	up = GrassInstance::GetUpVector(rotation);
+	canopyOffset = canopyMid * (1.0 + sizeVariance) * up;
 
 	// Occlusion uses the canopy sphere without frustum deformation padding.
 	[branch] if (HiZEnabled > 0.5)
 	{
-		const float canopyMid = 0.5 * abs(tier == 0 ? Bucket.CanopyHeights.x : (tier == 1 ? Bucket.CanopyHeights.y : Bucket.CanopyHeights.z));
-		const float3 canopyOffset = canopyMid * (1.0 + sizeVariance) * float3(data2.z, data3.z, data3.w);
-
-		const float3 occCenter = dv + canopyOffset;
-		const float occRadius = Bucket.OcclusionRadius * max(1.0, abs(1.0 + sizeVariance));
-
-		if (OccludedSphere(occCenter, occRadius * OcclusionTightness))
-			return TierCulled;
+		const float occRadius = bucket.OcclusionRadius * max(1.0, abs(1.0 + sizeVariance));
+		if (OccludedSphere(clip + ProjectDirection(canopyOffset), occRadius * OcclusionTightness))
+			return DrawGroupCulled;
 	}
 
 	flags = tier << GrassInstance::FlagTierShift;
-	if (distSq < CollisionDistSq)
+	if (distSq < CollisionDistSq
+#ifdef GRASS_COLLISION
+	    && HasActiveCollisionTile(dv.xy, bucket.BoundExtent * max(1.0, abs(1.0 + sizeVariance)))
+#endif
+	)
 		flags |= GrassInstance::FlagCollision;
 
-	if (SimpleShadingPixelSize > 0.0 && projPx < SimpleShadingPixelSize)
+	uint drawGroup = tier;
+	if (SimpleShadingPixelSize > 0.0 && projPx < SimpleShadingPixelSize) {
 		flags |= GrassInstance::FlagSimpleShading;
+		drawGroup += TierCount;
+	}
 
-	wind = float2(GrassInstance::WindScalar(data1.xy, Bucket.TimeBase * Bucket.WavePeriod), GrassInstance::WindScalar(data1.xy, Bucket.PrevTimeBase * Bucket.WavePeriod));
-	// Only normal grass takes the grass wind. Still ground cover gets none, with or without it; underwater grass keeps the vanilla wave.
-	[branch] if (Bucket.WindClass == WindClassStill)
-		wind = 0.0;
-#ifdef GRASS_WIND
-	else if (Bucket.WindClass == WindClassNormal)
-		wind = ApplyGrassWind(wind, data1.xy, world.xy, dv.xy, float2(Bucket.StormTimer, Bucket.StormPrevTimer));
+	worldPos = world;
+
+	// Still ground cover gets no wind. Underwater grass keeps the vanilla wave.
+	[branch] if (bucket.WindClass != WindClassStill)
+	{
+		const float wavePeriod = bucket.WavePeriod;
+		wind = float2(
+			GrassInstance::WindScalar(localPos.xy, bucket.TimeBase * wavePeriod),
+			GrassInstance::WindScalar(localPos.xy, bucket.PrevTimeBase * wavePeriod));
+#ifdef GRASS_COLLISION
+		[branch] if (bucket.WindClass == WindClassNormal)
+			wind = ApplyGrassWind(wind, localPos.xy, world.xy, dv.xy, float2(bucket.StormTimer, bucket.StormPrevTimer));
 #endif
+	}
 
-	return tier;
+	return drawGroup;
 }
 
-[numthreads(64, 1, 1)] void main(uint3 groupId : SV_GroupID, uint threadIdx : SV_GroupIndex) {
-	if (threadIdx < TierCount)
-		GroupTierCount[threadIdx] = 0;
+/** @brief Lighting at mid canopy, shared by every vertex of the instance. */
+GrassInstance::InstanceLighting GetInstanceLighting(float3 eyeRel, float3 up, bool simpleShading)
+{
+	GrassInstance::InstanceLighting lighting;
+	lighting.sunAttenuation = GrassInstance::GetSunAttenuation(eyeRel, CameraPos.xyz, LinearSampler);
+	lighting.skylightingSH = 0.0;
+	lighting.skylightingShadowVisibility = 1.0;
+#if defined(SKYLIGHTING)
+	lighting.skylightingSH = GrassInstance::SampleSkylighting(eyeRel, up, lighting.skylightingShadowVisibility, simpleShading);
+#endif
+	return lighting;
+}
+
+// The versioned name must match GetCullCS, so a DLL with a different buffer layout cannot load this shader.
+[numthreads(64, 1, 1)] void CullGrassV3(uint3 groupId : SV_GroupID, uint threadIdx : SV_GroupIndex) {
+	if (threadIdx < DrawGroupCount)
+		LocalDrawGroupCount[threadIdx] = 0;
+
+	if (threadIdx == 0) {
+		const uint dispatchIdx = groupId.y * DispatchRowWidth + groupId.x;
+		bool activeGroup = dispatchIdx < DispatchGroupCount;
+		uint bucketIdx = 0;
+		uint groupIdx = 0;
+
+		if (activeGroup) {
+			uint first = 0;
+			uint last = BucketCount - 1;
+
+			[loop] while (first < last)
+			{
+				const uint mid = (first + last + 1) >> 1;
+				if (Buckets[mid].DispatchStart <= dispatchIdx)
+					first = mid;
+				else
+					last = mid - 1;
+			}
+
+			bucketIdx = first;
+			groupIdx = dispatchIdx - Buckets[first].DispatchStart;
+			activeGroup = groupIdx < Buckets[first].GroupCount;
+		}
+
+		GrassInstance::CullGroup group = (GrassInstance::CullGroup)0;
+		CullBucket bucket = (CullBucket)0;
+
+		if (activeGroup) {
+			bucket = Buckets[bucketIdx];
+			const uint tableOffset = bucket.SliceTableOffset;
+
+			uint lo = 0;
+			uint hi = bucket.SliceCount - 1;
+
+			[loop] while (lo < hi)
+			{
+				const uint mid = (lo + hi + 1) >> 1;
+				if (SliceTable[tableOffset + mid].y <= groupIdx)
+					lo = mid;
+				else
+					hi = mid - 1;
+			}
+
+			const uint2 run = SliceTable[tableOffset + lo];
+			const uint groupIndex = run.x + (groupIdx - run.y);
+			group = Groups[bucket.GroupBase + groupIndex];
+		}
+
+		SharedActiveGroup = activeGroup ? 1u : 0u;
+		SharedBucket = bucket;
+		SharedGroup = group;
+	}
 
 	GroupMemoryBarrierWithGroupSync();
 
-	uint tier = TierCulled;
-	uint groupIndex = 0;
+	const bool activeGroup = SharedActiveGroup != 0u;
+	const CullBucket bucket = SharedBucket;
+	const GrassInstance::CullGroup group = SharedGroup;
+
+	uint drawGroup = DrawGroupCulled;
+	float3 worldPos = 0.0;
+	float4 rotation = float4(0.0, 0.0, 0.0, 1.0);
+	float sizeVariance = 0.0;
 	float2 wind = 0.0;
 	float fade = 0.0;
 	uint flags = 0;
-
-	GrassInstance::CullGroup group = (GrassInstance::CullGroup)0;
-	const uint dispatchIdx = groupId.y * DispatchRowWidth + groupId.x;
-	bool activeGroup = dispatchIdx < DispatchGroupCount;
-	uint groupIdx = 0;
-
-	if (activeGroup) {
-		uint first = 0;
-		uint last = BucketCount - 1;
-		[loop] while (first < last)
-		{
-			const uint mid = (first + last + 1) >> 1;
-			if (Buckets[mid].DispatchStart <= dispatchIdx)
-				first = mid;
-			else
-				last = mid - 1;
-		}
-
-		Bucket = Buckets[first];
-		groupIdx = dispatchIdx - Bucket.DispatchStart;
-		activeGroup = groupIdx < Bucket.GroupCount;
-	}
-
-	if (activeGroup) {
-		uint lo = 0;
-		uint hi = Bucket.SliceCount - 1;
-		[loop] while (lo < hi)
-		{
-			const uint mid = (lo + hi + 1) >> 1;
-			if (SliceTable[Bucket.SliceTableOffset + mid].y <= groupIdx)
-				lo = mid;
-			else
-				hi = mid - 1;
-		}
-
-		const uint2 run = SliceTable[Bucket.SliceTableOffset + lo];
-		groupIndex = run.x + (groupIdx - run.y);
-		group = Groups[Bucket.GroupBase + groupIndex];
-	}
+	float3 up = float3(0.0, 0.0, 1.0);
+	float3 canopyOffset = 0.0;
 
 	if (activeGroup && threadIdx < group.Count)
-		tier = CullInstance(group.SourceStart + threadIdx, group, wind, fade, flags);
+		drawGroup = CullInstance(bucket, group.SourceStart + threadIdx, group, worldPos, rotation, sizeVariance, wind, fade, flags, up, canopyOffset);
 
 	uint localSlot = 0;
-	if (tier != TierCulled)
-		InterlockedAdd(GroupTierCount[tier], 1, localSlot);
+	if (drawGroup != DrawGroupCulled)
+		InterlockedAdd(LocalDrawGroupCount[drawGroup], 1, localSlot);
 
 	GroupMemoryBarrierWithGroupSync();
 
-	if (threadIdx < TierCount && GroupTierCount[threadIdx] != 0) {
+	if (threadIdx < DrawGroupCount && LocalDrawGroupCount[threadIdx] != 0) {
 		uint base;
-		Args.InterlockedAdd(Bucket.ArgsOffset + threadIdx * ArgsStride + 4, GroupTierCount[threadIdx], base);
-		GroupTierBase[threadIdx] = base;
+		Args.InterlockedAdd(bucket.ArgsOffset + threadIdx * ArgsStride + 4, LocalDrawGroupCount[threadIdx], base);
+		LocalDrawGroupBase[threadIdx] = base;
 	}
 
 	GroupMemoryBarrierWithGroupSync();
 
-	if (tier == TierCulled)
+	if (drawGroup == DrawGroupCulled)
 		return;
 
-	const uint slot = Bucket.OutputOffset + tier * Bucket.TierStride + GroupTierBase[tier] + localSlot;
-	// Instance indices are absolute, while group indices are relative to the bucket.
-	const uint sourceIndex = group.SourceStart + threadIdx;
-	const uint4 record = uint4(sourceIndex, GrassInstance::PackRecord(groupIndex, fade, flags), asuint(wind));
-	Compacted.Store4(slot * GrassInstance::RecordStride, record);
+	const uint tier = drawGroup % TierCount;
+	const uint drawGroupSlot = LocalDrawGroupBase[drawGroup] + localSlot;
+	if (drawGroupSlot >= bucket.OutputCount)
+		return;
+
+	// Simple-shading records fill the range from the back.
+	const uint slot = bucket.OutputOffset + (drawGroup < TierCount ? drawGroupSlot : bucket.OutputCount - 1 - drawGroupSlot);
+	const uint byteOffset = slot * GrassInstance::RecordStride;
+	const uint lightingOffset = slot * GrassInstance::LightingStride;
+	const uint3 lighting = GrassInstance::PackLighting(GetInstanceLighting(worldPos + canopyOffset - CameraPos.xyz, up, drawGroup >= TierCount));
+
+	const uint4 row0 = uint4(asuint(worldPos), GrassInstance::PackMeta(fade, flags, sizeVariance));
+	const uint4 row1 = uint4(GrassInstance::PackRotation(rotation), GrassInstance::PackRecordHalf2(wind), lighting.x);
+
+	// Shader Model 5.0 requires literal UAV array indices.
+	[unroll] for (uint outTier = 0; outTier < TierCount; ++outTier)
+	{
+		if (tier == outTier) {
+			Compacted[outTier].Store4(byteOffset, row0);
+			Compacted[outTier].Store4(byteOffset + 16, row1);
+#if defined(SKYLIGHTING)
+			CompactedLighting[outTier].Store2(lightingOffset, lighting.yz);
+#endif
+		}
+	}
 }

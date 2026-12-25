@@ -4,7 +4,7 @@
 #include "Common/Color.hlsli"
 #include "Common/PreExposure.hlsli"
 
-#if defined(PSHADER) || defined(CSHADER) || defined(COMPUTESHADER)
+#if defined(PSHADER) || defined(VSHADER) || defined(CSHADER) || defined(COMPUTESHADER)
 namespace Color
 {
 	// Legacy lighting lobes are calibrated against Lambert diffuse.
@@ -194,7 +194,7 @@ namespace ColorManagement
 #endif
 	}
 
-#if defined(PSHADER) || defined(CSHADER) || defined(COMPUTESHADER)
+#if defined(PSHADER) || defined(VSHADER) || defined(CSHADER) || defined(COMPUTESHADER)
 	float3 PBRVertexColorToLinear(float3 encodedVertexColor)
 	{
 		return Color::PBRMaterialIsGammaEncoded ? TransferFunctions::Gamma22ToLinear(encodedVertexColor) : TransferFunctions::SRGBToLinear(encodedVertexColor);

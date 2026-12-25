@@ -115,16 +115,17 @@ float CappedDistance(float3 position)
  */
 float CloudBaseHeight()
 {
+	float cloudBase = RainCurtains::FallbackCloudBase;
 #	if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled && SharedData::physSkyData.enableVolumetricClouds) {
 		const float3 up = float3(0.0, 0.0, 1.0);
 		const float opacity = 1.0 - PhysSky::TexVolCubeTr.SampleLevel(SampSourceTexture, up, 0);
 		const float measured = PhysSky::TexVolCubeDepth.SampleLevel(SampSourceTexture, up, 0).x * 1000.0;  // km to m
-		return lerp(RainCurtains::FallbackCloudBase, isfinite(measured) ? max(measured, 50.0) : RainCurtains::FallbackCloudBase,
+		cloudBase = lerp(RainCurtains::FallbackCloudBase, isfinite(measured) ? max(measured, 50.0) : RainCurtains::FallbackCloudBase,
 			smoothstep(0.0, RainCurtains::CloudOpacity, opacity));
 	}
 #	endif
-	return RainCurtains::FallbackCloudBase;
+	return cloudBase;
 }
 
 #	if defined(CURTAINS_TRACE)
@@ -224,6 +225,13 @@ float4 main(VS_OUTPUT input) : SV_Target0
 float3 CloudBaseLight(float3 direction, float horizontalDistance, float cloudBase, float3 fallback, out float opacity)
 {
 	opacity = 1.0;
+	float3 light = fallback;
+	// The vanilla cloud layers: one colour and cover for the whole sky
+	const float4 vanillaCloud = SharedData::realRainSettings.CloudColor;
+	if (SharedData::realRainSettings.SkyUpper.w > 0.0 && vanillaCloud.w > 0.0) {
+		opacity = vanillaCloud.w;
+		light = lerp(fallback, ColorManagement::SceneToLinear(max(vanillaCloud.rgb, 0.0)), smoothstep(0.0, RainCurtains::CloudOpacity, opacity));
+	}
 #		if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled && SharedData::physSkyData.enableVolumetricClouds) {
 		const float2 across = direction.xy / max(length(direction.xy), 1e-6) * horizontalDistance;
@@ -231,16 +239,10 @@ float3 CloudBaseLight(float3 direction, float horizontalDistance, float cloudBas
 		opacity = 1.0 - PhysSky::TexVolCubeTr.SampleLevel(SampSourceTexture, toBase, 0);
 		// Luminance is premultiplied by coverage; dividing leaves the cloud's own colour
 		const float3 cloud = PhysSky::TexVolCubeLum.SampleLevel(SampSourceTexture, toBase, 0).rgb / max(opacity, 1e-3);
-		return lerp(fallback, cloud, smoothstep(0.0, RainCurtains::CloudOpacity, opacity));
+		light = lerp(fallback, cloud, smoothstep(0.0, RainCurtains::CloudOpacity, opacity));
 	}
 #		endif
-	// The vanilla cloud layers: one colour and cover for the whole sky
-	const float4 vanillaCloud = SharedData::realRainSettings.CloudColor;
-	if (SharedData::realRainSettings.SkyUpper.w > 0.0 && vanillaCloud.w > 0.0) {
-		opacity = vanillaCloud.w;
-		return lerp(fallback, ColorManagement::SceneToLinear(max(vanillaCloud.rgb, 0.0)), smoothstep(0.0, RainCurtains::CloudOpacity, opacity));
-	}
-	return fallback;
+	return light;
 }
 
 struct PS_OUTPUT

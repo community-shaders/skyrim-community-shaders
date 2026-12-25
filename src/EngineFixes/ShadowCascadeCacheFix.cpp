@@ -130,7 +130,8 @@ void ShadowCascadeCacheFix::PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor&
 
 void ShadowCascadeCacheFix::RejectAllCasters(RE::BSShadowLight::ShadowmapDescriptor& desc, float sign)
 {
-	// Two opposed planes leave an empty volume, so the cull rejects the scene root and visits nothing.
+	// Two opposed planes leave an empty volume. Objects flagged kAlwaysDraw skip the plane test, so
+	// ShadowCasterFlagFix also withholds the passes of a reused cascade.
 	auto& planes = CullPlanes(desc);
 	using P = RE::NiFrustumPlanes::Planes;
 	const RE::NiPoint3 axis{ 0.0f, 0.0f, 1.0f };

@@ -84,7 +84,20 @@ public:
 	 */
 	SkylightingCB GetCommonBufferData(bool a_inWorld);
 
+	/**
+	 * @brief Builds the data for sampling the probes at any point in the frame, without advancing the probe grid.
+	 * @param a_eyePos World position that sampled positions are relative to.
+	 * @return Populated SkylightingCB structure with a zero ValidMargin.
+	 */
+	SkylightingCB BuildBufferData(const float3& a_eyePos) const;
+
+	/** @brief Returns the world size of one probe cell. */
+	float3 GetProbeCellSize() const;
+	/** @brief Returns the grid cell the probe volume is centred on for an eye position. */
+	float3 GetProbeCellID(const float3& a_eyePos) const;
+
 	winrt::com_ptr<ID3D11SamplerState> comparisonSampler = nullptr;
+	winrt::com_ptr<ID3D11SamplerState> linearWrapSampler = nullptr;
 
 	Texture2D* texOcclusion = nullptr;
 	Texture2D* texZenithOcclusion = nullptr;

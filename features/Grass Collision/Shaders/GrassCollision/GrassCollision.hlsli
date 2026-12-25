@@ -2,11 +2,7 @@ namespace GrassCollision
 {
 	Texture2D<float4> Collision : register(t100);
 
-#ifndef GRASS_COLLISION_CBUFFER_REGISTER
-#	define GRASS_COLLISION_CBUFFER_REGISTER b5
-#endif
-
-	cbuffer GrassCollisionPerFrame : register(GRASS_COLLISION_CBUFFER_REGISTER)
+	cbuffer GrassCollisionPerFrame : register(b11)
 	{
 		float2 PosOffset;   // cell origin in camera space
 		uint2 ArrayOrigin;  // xy: array origin (clipmap wrapping)
