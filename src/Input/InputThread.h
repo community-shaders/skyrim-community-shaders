@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+
+struct IDirectInputDevice8A;
 
 /**
  * @brief The input thread.
@@ -22,6 +25,9 @@
  */
 namespace Input::Thread
 {
+	/** @brief The buttons a Sample holds: left, right, middle and the two side buttons, in DirectInput's order. */
+	inline constexpr std::size_t kButtonCount = 5;
+
 	/** @brief Where the mouse counts come from. */
 	enum class Source : std::uint8_t
 	{
@@ -35,8 +41,7 @@ namespace Input::Thread
 	{
 		std::int64_t x = 0, y = 0;  // mouse counts, x right and y down
 		std::int64_t wheel = 0;     // wheel, in DirectInput's units (120 a notch), up positive
-		std::int64_t time = 0;      // QueryPerformanceCounter at the publication
-		std::uint8_t buttons = 0;   // mouse buttons down: bit 0 left, 1 right, 2 middle, 3 and 4 the side buttons
+		std::uint8_t buttons = 0;   // mouse buttons down, bit i for button i
 		bool foreground = false;    // a window of this process is in the foreground
 		Source source = Source::None;
 	};
@@ -51,26 +56,26 @@ namespace Input::Thread
 	Sample Read();
 
 	/**
-	* @brief The mouse source the user picked: Raw Input (true, the default) or DirectInput read by the thread. The game's poll, after
-	* ServeMouseDevice; the thread switches at its next wake.
-	*/
+	 * @brief The mouse source the user picked: Raw Input (true, the default) or DirectInput read by the thread. Game poll, after
+	 * ServeMouseDevice; the thread switches at its next wake.
+	 */
 	void SetRawInput(bool a_rawInput);
 
 	/**
-	* @brief The game's DirectInput mouse, for the fallback. The game's poll, each read. Acquires it for the thread while the thread
-	* reads with DirectInput.
-	*
-	* The poll makes every Acquire, Unacquire and Release, and the thread only reads: DirectInput hands the acquires of all devices to
-	* one hook thread and can lose the answer when two threads acquire at once, and the engine's keyboard is acquired from the poll.
-	* The thread has its own reference to the device, because the engine releases it and makes another each time the window is activated.
-	*/
-	void ServeMouseDevice(void* a_device);
+	 * @brief The game's DirectInput mouse, for the fallback. Game poll, each read. Acquires it for the thread while the thread
+	 * reads with DirectInput.
+	 *
+	 * The poll makes every Acquire, Unacquire and Release, and the thread only reads: DirectInput hands the acquires of all devices to
+	 * one hook thread and can lose the answer when two threads acquire at once, and the engine's keyboard is acquired from the poll.
+	 * The thread has its own reference to the device, because the engine releases it and makes another each time the window is activated.
+	 */
+	void ServeMouseDevice(IDirectInputDevice8A* a_device);
 
 	/**
-	* @brief What the game allows for the cursor, from its poll: a_window is the game's window, a_allowed is false while the game is
-	* paused or uses the OS cursor in the background (bBackgroundMouse). Game poll.
-	*/
-	void SetGameState(void* a_window, bool a_clipAllowed);
+	 * @brief What the game allows for the cursor, from its poll: a_window is the game's window, a_clipAllowed is false while the game is
+	 * paused or uses the OS cursor in the background (bBackgroundMouse). Game poll.
+	 */
+	void SetGameState(HWND a_window, bool a_clipAllowed);
 
 	/** @brief CS's menu shows the Windows cursor: it stays confined to the window as the game's hidden cursor is. Any thread. */
 	void SetMenuCursor(bool a_shown);

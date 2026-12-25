@@ -31,6 +31,9 @@ namespace Util::CursorLoader
 	/** @brief Returns the number of cursor image slots that have a loaded texture. */
 	int GetLoadedCount();
 
+	/** @brief The size of the theme's cursors relative to their images: the theme's cursor scale times ImGui's. */
+	float GetScale(const Menu::ThemeSettings& theme);
+
 	/** @brief Releases all loaded cursor textures and resets cursor state. */
 	void Shutdown();
 

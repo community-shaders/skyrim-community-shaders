@@ -11,11 +11,11 @@
 namespace Input
 {
 	/**
-	* @brief A value with one writer and any number of readers that never block.
-	*
-	* The writer bumps the sequence to odd, stores the words, and bumps it to even. A reader copies the words and retries when the
-	* sequence was odd or changed meanwhile. The words are atomics, so a torn copy is never undefined behaviour, only discarded.
-	*/
+	 * @brief A value with one writer and any number of readers that never block.
+	 *
+	 * The writer bumps the sequence to odd, stores the words, and bumps it to even. A reader copies the words and retries when the
+	 * sequence was odd or changed meanwhile. The words are atomics, so a torn copy is never undefined behaviour, only discarded.
+	 */
 	template <class T>
 	class Seqlock
 	{

@@ -5,9 +5,6 @@
 #include "Menu.h"
 #include "Utils/Logging.h"
 
-#include <fstream>
-#include <iterator>
-
 #include <stb_image.h>
 
 namespace Util::CursorLoader
@@ -80,9 +77,7 @@ namespace Util::CursorLoader
 		HardwareCursor::Image LoadImage(const std::filesystem::path& path, const ImVec2& hotspot)
 		{
 			HardwareCursor::Image image;
-			std::ifstream file(path, std::ios::binary);
-			const std::vector<char> bytes{ std::istreambuf_iterator<char>(file), {} };
-			auto* pixels = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(bytes.data()), static_cast<int>(bytes.size()), &image.width, &image.height, nullptr, 4);
+			auto* pixels = stbi_load(path.string().c_str(), &image.width, &image.height, nullptr, 4);
 			if (!pixels)
 				return {};
 			image.pixels.assign(pixels, pixels + static_cast<size_t>(image.width) * image.height * 4);
@@ -190,6 +185,11 @@ namespace Util::CursorLoader
 		return true;
 	}
 
+	float GetScale(const Menu::ThemeSettings& theme)
+	{
+		return (theme.Cursor.Scale > 0.0f ? theme.Cursor.Scale : 1.0f) * ImGui::GetStyle().MouseCursorScale;
+	}
+
 	void DrawCustomCursor(const Menu& menu)
 	{
 		const auto& theme = menu.GetSettings().Theme;
@@ -214,7 +214,7 @@ namespace Util::CursorLoader
 
 		ImGui::SetMouseCursor(ImGuiMouseCursor_None);
 
-		const float scale = (theme.Cursor.Scale > 0.0f ? theme.Cursor.Scale : 1.0f) * ImGui::GetStyle().MouseCursorScale;
+		const float scale = GetScale(theme);
 		const ImVec2 drawSize{ loaded.size.x * scale, loaded.size.y * scale };
 		const ImVec2 hotspot{ loaded.hotspot.x * scale, loaded.hotspot.y * scale };
 		const ImVec2 pos{ io.MousePos.x - hotspot.x, io.MousePos.y - hotspot.y };

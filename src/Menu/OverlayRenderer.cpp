@@ -582,21 +582,21 @@ void OverlayRenderer::HandleABTesting()
 
 void OverlayRenderer::FinalizeImGuiFrame()
 {
+	const auto& menu = *Menu::GetSingleton();
+	const auto& settings = menu.GetSettings();
+
 	// MouseDrawCursor says whether this frame shows a cursor. It stays set only when the cursor is drawn into the frame.
-	if (auto& io = ImGui::GetIO(); io.MouseDrawCursor && Menu::GetSingleton()->GetSettings().UseHardwareCursor) {
-		const auto* window = ImGui::GetMainViewport();
-		const float themeScale = Menu::GetSingleton()->GetSettings().Theme.Cursor.Scale;
-		const float scale = (themeScale > 0.0f ? themeScale : 1.0f) * ImGui::GetStyle().MouseCursorScale / Util::GetScreenScaleRatio().y;
-		if (HardwareCursor::Publish(static_cast<HWND>(window->PlatformHandleRaw), ImGui::GetMouseCursor(), scale))
+	if (auto& io = ImGui::GetIO(); io.MouseDrawCursor && settings.UseHardwareCursor) {
+		const auto window = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
+		const float windowScale = Util::CursorLoader::GetScale(settings.Theme) / Util::GetScreenScaleRatio().y;
+		if (HardwareCursor::Publish(window, ImGui::GetMouseCursor(), windowScale))
 			io.MouseDrawCursor = false;
 	} else {
 		HardwareCursor::Hide();
 	}
 
-	if (auto* menu = Menu::GetSingleton();
-		menu && menu->GetSettings().Theme.UseCustomCursor && Util::CursorLoader::GetLoadedCount() > 0) {
-		Util::CursorLoader::DrawCustomCursor(*menu);
-	}
+	if (settings.Theme.UseCustomCursor && Util::CursorLoader::GetLoadedCount() > 0)
+		Util::CursorLoader::DrawCustomCursor(menu);
 
 	ImGui::Render();
 

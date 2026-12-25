@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -75,14 +76,16 @@ namespace HardwareCursor
 		/** @brief a_image scaled, as BGRA with straight alpha. Colours are weighted by alpha, so clear pixels leave no fringe. */
 		std::vector<std::uint8_t> Scale(const Image& a_image, int a_width, int a_height)
 		{
-			constexpr int kSamples = 4;  // a side, in each pixel: shrinking then averages instead of skipping pixels
-			const bool same = a_width == a_image.width && a_height == a_image.height;
-			std::vector<std::uint8_t> out(static_cast<std::size_t>(a_width) * a_height * 4);
 			const auto texel = [&](int a_x, int a_y) {
 				a_x = std::clamp(a_x, 0, a_image.width - 1);
 				a_y = std::clamp(a_y, 0, a_image.height - 1);
 				return &a_image.pixels[(static_cast<std::size_t>(a_y) * a_image.width + a_x) * 4];
 			};
+			const auto toByte = [](float a_value) { return static_cast<std::uint8_t>(std::clamp(a_value + 0.5f, 0.0f, 255.0f)); };
+
+			constexpr int kSamples = 4;  // a side, in each pixel: shrinking then averages instead of skipping pixels
+			const bool same = a_width == a_image.width && a_height == a_image.height;
+			std::vector<std::uint8_t> out(static_cast<std::size_t>(a_width) * a_height * 4);
 			for (int y = 0; y < a_height; ++y) {
 				for (int x = 0; x < a_width; ++x) {
 					auto* pixel = &out[(static_cast<std::size_t>(y) * a_width + x) * 4];
@@ -110,10 +113,9 @@ namespace HardwareCursor
 						}
 					}
 					if (sum[3] > 0.0f) {
-						pixel[0] = static_cast<std::uint8_t>(std::clamp(sum[2] / sum[3] + 0.5f, 0.0f, 255.0f));
-						pixel[1] = static_cast<std::uint8_t>(std::clamp(sum[1] / sum[3] + 0.5f, 0.0f, 255.0f));
-						pixel[2] = static_cast<std::uint8_t>(std::clamp(sum[0] / sum[3] + 0.5f, 0.0f, 255.0f));
-						pixel[3] = static_cast<std::uint8_t>(std::clamp(sum[3] / (kSamples * kSamples) + 0.5f, 0.0f, 255.0f));
+						for (int channel = 0; channel < 3; ++channel)
+							pixel[channel] = toByte(sum[2 - channel] / sum[3]);
+						pixel[3] = toByte(sum[3] / (kSamples * kSamples));
 					}
 				}
 			}
@@ -128,6 +130,7 @@ namespace HardwareCursor
 			const float scale = std::min(a_scale, static_cast<float>(kMaxSize) / std::max(a_image.width, a_image.height));
 			const int width = std::max(1, static_cast<int>(std::lround(a_image.width * scale)));
 			const int height = std::max(1, static_cast<int>(std::lround(a_image.height * scale)));
+			const auto hotspot = [&](float a_position, int a_size) { return static_cast<DWORD>(std::clamp(static_cast<int>(std::lround(a_position * scale)), 0, a_size - 1)); };
 			const auto pixels = Scale(a_image, width, height);
 
 			BITMAPINFO info{};
@@ -147,8 +150,8 @@ namespace HardwareCursor
 				std::memcpy(bits, pixels.data(), pixels.size());
 				ICONINFO icon{};
 				icon.fIcon = FALSE;
-				icon.xHotspot = static_cast<DWORD>(std::clamp(static_cast<int>(std::lround(a_image.hotspot.x * scale)), 0, width - 1));
-				icon.yHotspot = static_cast<DWORD>(std::clamp(static_cast<int>(std::lround(a_image.hotspot.y * scale)), 0, height - 1));
+				icon.xHotspot = hotspot(a_image.hotspot.x, width);
+				icon.yHotspot = hotspot(a_image.hotspot.y, height);
 				icon.hbmMask = mask;
 				icon.hbmColor = color;
 				cursor = CreateIconIndirect(&icon);
@@ -162,44 +165,33 @@ namespace HardwareCursor
 			return cursor;
 		}
 
-		HCURSOR SystemCursor(int a_cursor)
+		/** @brief Windows' own cursor of an ImGui type; the arrow for a type it has none of. */
+		HCURSOR SystemCursor(ImGuiMouseCursor a_cursor)
 		{
-			LPCWSTR name = MAKEINTRESOURCEW(32512);  // IDC_ARROW
 			switch (a_cursor) {
 			case ImGuiMouseCursor_TextInput:
-				name = MAKEINTRESOURCEW(32513);  // IDC_IBEAM
-				break;
+				return LoadCursor(nullptr, IDC_IBEAM);
 			case ImGuiMouseCursor_ResizeAll:
-				name = MAKEINTRESOURCEW(32646);  // IDC_SIZEALL
-				break;
+				return LoadCursor(nullptr, IDC_SIZEALL);
 			case ImGuiMouseCursor_ResizeNS:
-				name = MAKEINTRESOURCEW(32645);  // IDC_SIZENS
-				break;
+				return LoadCursor(nullptr, IDC_SIZENS);
 			case ImGuiMouseCursor_ResizeEW:
-				name = MAKEINTRESOURCEW(32644);  // IDC_SIZEWE
-				break;
+				return LoadCursor(nullptr, IDC_SIZEWE);
 			case ImGuiMouseCursor_ResizeNESW:
-				name = MAKEINTRESOURCEW(32643);  // IDC_SIZENESW
-				break;
+				return LoadCursor(nullptr, IDC_SIZENESW);
 			case ImGuiMouseCursor_ResizeNWSE:
-				name = MAKEINTRESOURCEW(32642);  // IDC_SIZENWSE
-				break;
+				return LoadCursor(nullptr, IDC_SIZENWSE);
 			case ImGuiMouseCursor_Hand:
-				name = MAKEINTRESOURCEW(32649);  // IDC_HAND
-				break;
+				return LoadCursor(nullptr, IDC_HAND);
 			case ImGuiMouseCursor_Wait:
-				name = MAKEINTRESOURCEW(32514);  // IDC_WAIT
-				break;
+				return LoadCursor(nullptr, IDC_WAIT);
 			case ImGuiMouseCursor_Progress:
-				name = MAKEINTRESOURCEW(32650);  // IDC_APPSTARTING
-				break;
+				return LoadCursor(nullptr, IDC_APPSTARTING);
 			case ImGuiMouseCursor_NotAllowed:
-				name = MAKEINTRESOURCEW(32648);  // IDC_NO
-				break;
+				return LoadCursor(nullptr, IDC_NO);
 			default:
-				break;
+				return LoadCursor(nullptr, IDC_ARROW);
 			}
-			return LoadCursorW(nullptr, name);
 		}
 
 		void Want(int a_cursor)
@@ -222,11 +214,26 @@ namespace HardwareCursor
 			return GetClientRect(a_window, &client) && PtInRect(&client, point);
 		}
 
+		/** @brief Raises the display count until Windows shows the cursor, and records the raises in a_window for the undo. */
+		void RaiseDisplayCount(Window& a_window)
+		{
+			constexpr int kMaxRaises = 32;
+			while (a_window.raised < kMaxRaises) {
+				const int count = ShowCursor(TRUE);
+				if (count > 0) {  // it was already visible
+					ShowCursor(FALSE);
+					return;
+				}
+				++a_window.raised;
+				if (count == 0)
+					return;
+			}
+		}
+
 		/** @brief Brings the window thread's cursor to what the frame wants. a_overClient: the cursor is the game's to set. */
 		void Apply(bool a_overClient)
 		{
-			static Window s_window;
-			auto& window = s_window;
+			static Window window;
 			auto& shared = GetShared();
 			std::optional<Handles> rebuilt;
 			{
@@ -241,21 +248,13 @@ namespace HardwareCursor
 				if (!std::exchange(window.showing, true))
 					window.gameCursor = GetCursor();
 				// The game hides its cursor through the display count, and may lower it again (a focus change), so it is checked each time.
-				constexpr int kMaxRaises = 32;
-				while (window.raised < kMaxRaises) {
-					const int count = ShowCursor(TRUE);
-					if (count > 0) {  // it was already visible
-						ShowCursor(FALSE);
-						break;
-					}
-					++window.raised;
-					if (count == 0)
-						break;
-				}
+				RaiseDisplayCount(window);
 				if (a_overClient) {
-					HCURSOR cursor = nullptr;
-					if (wanted >= 0 && wanted < ImGuiMouseCursor_COUNT)
-						cursor = window.handles[static_cast<std::size_t>(wanted)] ? window.handles[static_cast<std::size_t>(wanted)] : SystemCursor(wanted);
+					HCURSOR cursor = nullptr;  // ImGuiMouseCursor_None
+					if (wanted >= 0) {
+						const auto image = window.handles[static_cast<std::size_t>(wanted)];
+						cursor = image ? image : SystemCursor(wanted);
+					}
 					SetCursor(cursor);
 				}
 				static std::once_flag s_logged;
