@@ -735,7 +735,9 @@ std::pair<ID3D11ShaderResourceView*, ID3D11Buffer*> ViewAtmosphere::PrepareLocal
 			continue;
 		const auto& descriptor = lightData.shadowmapDescriptors[0];
 		const uint32_t slice = descriptor.shadowmapIndex;
-		if (descriptor.renderTarget != RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS || slice >= sliceCount ||
+		// The game takes the target back to none once it has drawn the map
+		const bool inShadowMaps = descriptor.renderTarget == RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS || descriptor.renderTarget == RE::RENDER_TARGETS_DEPTHSTENCIL::kNONE;
+		if (!inShadowMaps || slice >= sliceCount ||
 			slice < firstSlice || slice - firstSlice >= viewDesc.Texture2DArray.ArraySize)
 			continue;
 		shadowLights[lightData.maskIndex] = light;
