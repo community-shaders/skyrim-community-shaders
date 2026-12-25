@@ -3,6 +3,7 @@
 #include <DirectXTex.h>
 #include <bit>
 
+#include "EngineFixes/LandscapeSeamsFix.h"
 #include "Features/ExtendedMaterials.h"
 #include "State.h"
 #include "TruePBR.h"
@@ -655,6 +656,8 @@ LodTerrain::CellJob LodTerrain::BuildCell(const LoadRequest& request, const Land
 {
 	CellJob job{ request.id, request.x, request.y, true };
 	job.vertices.assign(static_cast<size_t>(kSlotTexels) * kSlotTexels * 4, 0u);
+	std::array<LandscapeSeamsFix::BorderQuad, 4> borders;
+	const auto landTexture = [](RE::FormID id) { return id ? RE::TESForm::LookupByID<RE::TESLandTexture>(id) : GetDefaultLandTexture(); };
 
 	for (uint32_t q = 0; q < 4; ++q) {
 		const uint32_t qx = q & 1, qy = q >> 1;  // quadrant 0 south-west, 1 south-east, 2 north-west, 3 north-east
@@ -673,6 +676,9 @@ LodTerrain::CellJob LodTerrain::BuildCell(const LoadRequest& request, const Land
 		slices[0] = AcquireLayer(quad.base ? quad.base : kDefaultLandTexture, acquired);
 		for (size_t i = 0; i < layers.size(); ++i)
 			slices[i + 1] = AcquireLayer(layers[i]->texture ? layers[i]->texture : kDefaultLandTexture, acquired);
+		borders[q].slots[0] = landTexture(quad.base);
+		for (size_t i = 0; i < layers.size(); ++i)
+			borders[q].slots[i + 1] = landTexture(layers[i]->texture);
 
 		for (uint32_t row = 0; row < kQuadVertices; ++row) {
 			for (uint32_t column = 0; column < kQuadVertices; ++column) {
@@ -684,6 +690,10 @@ LodTerrain::CellJob LodTerrain::BuildCell(const LoadRequest& request, const Land
 					total += weights[i + 1];
 				}
 				weights[0] = total < 255 ? 255 - total : 0;
+				if (row % (kQuadVertices - 1) == 0 || column % (kQuadVertices - 1) == 0) {
+					for (uint32_t i = 0; i < kLayers; ++i)
+						borders[q].border[i][LandscapeSeamsFix::PerimeterIndex(column, row)] = static_cast<uint8_t>(weights[i]);
+				}
 
 				uint32_t rgb565 = 0xFFFF;
 				if (land.hasColors) {
@@ -703,5 +713,6 @@ LodTerrain::CellJob LodTerrain::BuildCell(const LoadRequest& request, const Land
 		job.quads[quadTexel + 1] = slices[4] | (slices[5] << 8) | 0xFFFF0000u;
 		job.quads[quadTexel + 4] = Key(request.x, request.y);
 	}
+	LandscapeSeamsFix::GetInstance().AddUnloadedCell(workerWorldSpace->GetFormID(), request.x, request.y, borders);
 	return job;
 }

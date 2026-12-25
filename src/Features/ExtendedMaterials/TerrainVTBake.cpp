@@ -5,6 +5,7 @@
 #include <cmath>
 #include <sstream>
 
+#include "EngineFixes/LandscapeSeamsFix.h"
 #include "Features/TerrainVariation.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -371,6 +372,9 @@ void TerrainVTBake::ShaderHacks()
 	context->RSSetState(rasterState.get());
 	// The tile the vertex shader draws into (VTBakeRect).
 	lod->Bind(context);
+	// The LOD terrain views (t27, t28) serve only the LOD background; the replayed draws read the borrowed layers' heights there.
+	static_assert(LandscapeSeamsFix::MaxExtraLayers == 2);
+	context->PSSetShaderResources(LodTerrain::kDataSlot, LandscapeSeamsFix::MaxExtraLayers, LandscapeSeamsFix::GetInstance().GetBoundDisplacements().data());
 	context->VSSetShader(static_cast<ID3D11VertexShader*>(vertexShader), nullptr, 0);
 	context->PSSetShader(static_cast<ID3D11PixelShader*>(pixelShader), nullptr, 0);
 }
