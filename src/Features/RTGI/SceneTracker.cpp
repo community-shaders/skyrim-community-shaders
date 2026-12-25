@@ -606,9 +606,22 @@ namespace RTGIScene
 
 	void SceneTracker::PushRoots()
 	{
-		const auto* tes = globals::game::tes;
+		auto* tes = globals::game::tes;
 		if (tes->objRoot)
 			walkStack.emplace_back(tes->objRoot);
+		// Where a cell is split into rooms, what reaches into several of them hangs from no parent: only its portal graph has it
+		tes->ForEachCell([&](RE::TESObjectCELL* a_cell) {
+			const auto* loaded = a_cell ? a_cell->GetRuntimeData().loadedData : nullptr;
+			const auto* graph = loaded ? loaded->portalGraph.get() : nullptr;
+			if (!graph)
+				return;
+			for (const auto& object : graph->alwaysRenderChildren) {
+				if (!object || object->parent)
+					continue;
+				VisitObject(object, walkStack, false);
+				Retire(RE::NiPointer<RE::NiRefObject>(object.get()));
+			}
+		});
 	}
 
 	void SceneTracker::Walk()
