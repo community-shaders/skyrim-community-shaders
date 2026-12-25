@@ -192,7 +192,18 @@ target_include_directories(
         "${CMAKE_SOURCE_DIR}/package/Shaders"
         "${CMAKE_SOURCE_DIR}/extern/sk_hdr_png/include"
         "${CMAKE_SOURCE_DIR}/extern/tinybvh/include"
+        "${CMAKE_SOURCE_DIR}/extern/meshoptimizer/src"
         ${DETOURS_INCLUDE_DIRS}
+)
+
+set(MESHOPTIMIZER_SOURCES
+    "${CMAKE_SOURCE_DIR}/extern/meshoptimizer/src/allocator.cpp"
+    "${CMAKE_SOURCE_DIR}/extern/meshoptimizer/src/simplifier.cpp"
+)
+target_sources(${PROJECT_NAME} PRIVATE ${MESHOPTIMIZER_SOURCES})
+set_source_files_properties(
+    ${MESHOPTIMIZER_SOURCES}
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "/W0"
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE SK_HDR_PNG_COMMUNITY_SHADERS)
