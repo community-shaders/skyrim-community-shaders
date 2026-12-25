@@ -449,6 +449,27 @@ namespace Util
 		return textureSet;
 	}
 
+	RE::BGSTextureSet* ResolveSeasonalSwap(RE::BGSTextureSet* textureSet)
+	{
+		using GetAsShaderTextureSet = RE::BSTextureSet*(RE::BGSTextureSet*);
+		// The call in TESObjectLAND::SetupMaterial that Seasons of Skyrim redirects to its swap lookup.
+		static const auto lookUpSwap = []() -> GetAsShaderTextureSet* {
+			constexpr std::uint8_t kCallOpcode = 0xE8;  // CALL rel32
+			constexpr std::size_t kCallSize = 5;
+			if (!IsSeasonsOfSkyrimLoaded())
+				return nullptr;
+			const auto site = REL::RelocationID(18368, 18791).address() + REL::Relocate(0x172, 0x174);
+			if (*reinterpret_cast<const std::uint8_t*>(site) != kCallOpcode) {
+				logger::warn("Seasons of Skyrim land texture hook not found; LOD land keeps its unswapped textures");
+				return nullptr;
+			}
+			return reinterpret_cast<GetAsShaderTextureSet*>(site + kCallSize + *reinterpret_cast<const std::int32_t*>(site + 1));
+		}();
+
+		auto* swapped = textureSet && lookUpSwap ? lookUpSwap(textureSet) : nullptr;
+		return swapped ? static_cast<RE::BGSTextureSet*>(swapped) : textureSet;
+	}
+
 	float GetSunVisibility(const RE::Sun* a_sun)
 	{
 		if (!a_sun || !a_sun->root || !a_sun->sunBaseNode || !a_sun->sunBase)
