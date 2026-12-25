@@ -177,7 +177,8 @@ PSOut TerrainVTLodBakePS(VSOut input)
 			w = first ? w / max(share, 1e-6) : 0.0;
 			if (heightBlend)
 				w = smoothstep(0, 1, w);
-			[branch] if (w > (heightBlend ? 1e-3 : 2e-3))
+			// Sharpening cubes a weight, then raises it by up to 3e11, so only one below 1e-5 cannot show.
+			[branch] if (w > (heightBlend ? 1e-5 : 2e-3))
 			{
 				// As loaded TruePBR land: a TruePBR set's RMAOS, two-channel normal; a legacy set beside one gets
 				// roughness 1 - gloss and no specular.

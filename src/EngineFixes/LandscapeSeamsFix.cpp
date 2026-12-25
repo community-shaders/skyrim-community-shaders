@@ -186,6 +186,7 @@ void LandscapeSeamsFix::Bind(RE::BSGeometry* a_geometry)
 		const auto* source = resources ? resources->displacements[extra].get() : nullptr;
 		boundDisplacements[extra] = source != nullptr && source->rendererTexture != nullptr ? REX::W32::AsReal(source->rendererTexture->resourceView) : nullptr;
 	}
+	boundResources = std::move(resources);
 }
 
 uint32_t LandscapeSeamsFix::FindSharers(const QuadKey& a_key, int a_x, int a_y, std::array<Sharer, 3>& a_out) const
@@ -242,7 +243,7 @@ void LandscapeSeamsFix::SelectExtras(const QuadKey& a_key, Quad& a_quad) const
 		if (a_candidate.max < MinLayerWeight || a_candidate.texture->textureSet == nullptr)
 			return true;
 		// The vanilla terrain shader would read a PBR base color as an sRGB diffuse.
-		return !a_quad.pbr && globals::features::truePBR.IsPBRTextureSet(Util::GetSeasonalSwap(a_candidate.texture->textureSet));
+		return !a_quad.pbr && globals::features::truePBR.IsPBRTextureSet(Util::ResolveSeasonalSwap(a_candidate.texture->textureSet));
 	});
 	std::ranges::sort(candidates, [](const Candidate& a_left, const Candidate& a_right) {
 		return a_left.sum != a_right.sum ? a_left.sum > a_right.sum : a_left.texture->GetFormID() < a_right.texture->GetFormID();
@@ -475,7 +476,8 @@ std::shared_ptr<LandscapeSeamsFix::Resources> LandscapeSeamsFix::CreateResources
 
 	for (uint32_t extra = 0; extra < a_healed.extraCount; ++extra) {
 		auto* landTexture = a_healed.extras[extra];
-		auto* textureSet = Util::GetSeasonalSwap(landTexture->textureSet);
+		// Resolved, as LodTerrain does: a neighbour's texture may never have been set up on loaded land.
+		auto* textureSet = Util::ResolveSeasonalSwap(landTexture->textureSet);
 		if (textureSet == nullptr)
 			continue;
 
@@ -723,7 +725,9 @@ void LandscapeSeamsFix::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* a_land)
 			quad.pbr = entry.quad.pbr;
 			// Healed from the previous data, so they must not be bound until Rebuild replaces them.
 			staleResources.push_back(std::move(quad.resources));
-			quad.blendHash = 0;
+			// Rebuild skips a quad that has no blend and gets none, so the end of this one is reported here.
+			if (std::exchange(quad.blendHash, 0) != 0)
+				changedQuads.insert(entry.key);
 
 			keys.push_back(entry.key);
 		}
@@ -743,7 +747,7 @@ void LandscapeSeamsFix::AddUnloadedCell(uint32_t a_worldSpace, int32_t a_cellX, 
 	// As TruePBR::IsPBRLand decides for the whole cell.
 	const bool pbr = std::ranges::any_of(a_quads, [](const BorderQuad& a_quad) {
 		return std::ranges::any_of(a_quad.slots, [](const RE::TESLandTexture* a_texture) {
-			return a_texture != nullptr && globals::features::truePBR.IsPBRTextureSet(Util::GetSeasonalSwap(a_texture->textureSet));
+			return a_texture != nullptr && globals::features::truePBR.IsPBRTextureSet(Util::ResolveSeasonalSwap(a_texture->textureSet));
 		});
 	});
 
@@ -753,11 +757,15 @@ void LandscapeSeamsFix::AddUnloadedCell(uint32_t a_worldSpace, int32_t a_cellX, 
 		for (int32_t quadIndex = 0; quadIndex < 4; ++quadIndex) {
 			const QuadKey key{ a_worldSpace, a_cellX * 2 + (quadIndex & 1), a_cellY * 2 + (quadIndex >> 1) };
 			const auto [it, added] = quads.try_emplace(key);
-			if (!added)
+			auto& quad = it->second;
+			if (added) {
+				quad.slots = a_quads[quadIndex].slots;
+				quad.border = a_quads[quadIndex].border;
+			} else if (quad.geometry != nullptr || quad.pbr == pbr) {
 				continue;
-			it->second.slots = a_quads[quadIndex].slots;
-			it->second.border = a_quads[quadIndex].border;
-			it->second.pbr = pbr;
+			}
+			// A new season's textures can change whether an unloaded cell is PBR.
+			quad.pbr = pbr;
 			keys.push_back(key);
 		}
 		keys = CollectRebuilds(keys);

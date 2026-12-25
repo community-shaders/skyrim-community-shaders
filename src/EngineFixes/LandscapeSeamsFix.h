@@ -120,7 +120,7 @@ struct LandscapeSeamsFix : EngineFix
 	void TESObjectLAND_SetupMaterial(RE::TESObjectLAND* a_land);
 	/**
 	 * @brief Lets loaded land blend toward a cell that is not loaded, as that cell's own land will once it loads.
-	 * @param a_quads Quadrants 0 south-west, 1 south-east, 2 north-west, 3 north-east. Quads already known keep their data.
+	 * @param a_quads Quadrants 0 south-west, 1 south-east, 2 north-west, 3 north-east. Quads already known keep their data, but unloaded ones take the current season's PBR state.
 	 * @note Any thread.
 	 */
 	void AddUnloadedCell(uint32_t a_worldSpace, int32_t a_cellX, int32_t a_cellY, const std::array<BorderQuad, 4>& a_quads);
@@ -163,5 +163,7 @@ private:
 	std::vector<RE::BSGeometry*> retiredGeometry;
 	std::unordered_set<QuadKey, QuadKeyHash> changedQuads;
 	std::array<ID3D11ShaderResourceView*, MaxExtraLayers> boundDisplacements{};
+	/// Keeps boundDisplacements alive until the next Bind: a rebuild on another thread may drop the quad's resources.
+	std::shared_ptr<Resources> boundResources;
 	uint32_t currentWorldSpace = 0;
 };
