@@ -242,7 +242,7 @@ namespace Util
 
 	/**
 	 * @brief GetSeasonalSwap for land that may never have loaded. Seasons of Skyrim writes pad12C only when the engine
-	 * sets up a loaded cell's land, so this makes it look the swap up for the current season and worldspace first.
+	 * sets up a loaded cell's land, so this asks it for the swap in the current season and worldspace instead.
 	 */
 	[[nodiscard]] RE::BGSTextureSet* ResolveSeasonalSwap(RE::BGSTextureSet* textureSet);
 

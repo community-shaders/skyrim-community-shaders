@@ -452,7 +452,7 @@ namespace Util
 	RE::BGSTextureSet* ResolveSeasonalSwap(RE::BGSTextureSet* textureSet)
 	{
 		using GetAsShaderTextureSet = RE::BSTextureSet*(RE::BGSTextureSet*);
-		// The call in TESObjectLAND::SetupMaterial that Seasons of Skyrim redirects to its swap lookup, which sets pad12C.
+		// The call in TESObjectLAND::SetupMaterial that Seasons of Skyrim redirects to its swap lookup.
 		static const auto lookUpSwap = []() -> GetAsShaderTextureSet* {
 			constexpr std::uint8_t kCallOpcode = 0xE8;  // CALL rel32
 			constexpr std::size_t kCallSize = 5;
@@ -466,9 +466,8 @@ namespace Util
 			return reinterpret_cast<GetAsShaderTextureSet*>(site + kCallSize + *reinterpret_cast<const std::int32_t*>(site + 1));
 		}();
 
-		if (textureSet && lookUpSwap)
-			lookUpSwap(textureSet);
-		return GetSeasonalSwap(textureSet);
+		auto* swapped = textureSet && lookUpSwap ? lookUpSwap(textureSet) : nullptr;
+		return swapped ? static_cast<RE::BGSTextureSet*>(swapped) : textureSet;
 	}
 
 	float GetSunVisibility(const RE::Sun* a_sun)
