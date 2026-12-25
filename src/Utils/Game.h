@@ -233,6 +233,13 @@ namespace Util
      */
 	[[nodiscard]] RE::BGSTextureSet* GetSeasonalSwap(RE::BGSTextureSet* textureSet);
 
+	/** @brief Whether Seasons of Skyrim (po3_SeasonsOfSkyrim.dll) is loaded. */
+	[[nodiscard]] inline bool IsSeasonsOfSkyrimLoaded()
+	{
+		static const bool loaded = GetModuleHandle(L"po3_SeasonsOfSkyrim.dll") != nullptr;
+		return loaded;
+	}
+
 	/**
 	 * @brief GetSeasonalSwap for land that may never have loaded. Seasons of Skyrim writes pad12C only when the engine
 	 * sets up a loaded cell's land, so this makes it look the swap up for the current season and worldspace first.

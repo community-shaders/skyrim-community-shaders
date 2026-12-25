@@ -199,6 +199,12 @@ void ExtendedMaterials::SetupResources()
 	terrainVTBake.SetupResources();
 }
 
+void ExtendedMaterials::GameLoaded()
+{
+	if (Util::IsSeasonsOfSkyrimLoaded())
+		lodTerrain.RequestReset();
+}
+
 void ExtendedMaterials::EarlyPrepass()
 {
 	lodTerrain.Update();

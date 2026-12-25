@@ -61,6 +61,9 @@ struct ExtendedMaterials : Feature
 	/** @brief Creates the height pyramid array, the height cache, the LOD terrain and the terrain virtual texture resources. */
 	virtual void SetupResources() override;
 
+	/** @brief Rereads the LOD terrain when Seasons of Skyrim is loaded: a save can hold another season in the same worldspace. */
+	virtual void GameLoaded() override;
+
 	/**
 	 * @brief Moves the LOD terrain window and uploads its finished work (LodTerrain::Update), reads back
 	 * the terrain virtual texture's feedback and evicts its pages over LOD cells that finished loading.

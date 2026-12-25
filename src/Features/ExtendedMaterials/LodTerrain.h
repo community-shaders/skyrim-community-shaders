@@ -48,6 +48,9 @@ public:
 	/** @brief Moves the window with the camera, queues the cells it gains, uploads finished work. Render thread, once a frame. */
 	void Update();
 
+	/** @brief Makes the next Update reread every cell, as when the worldspace changes. Any thread. */
+	void RequestReset() { resetRequested = true; }
+
 	/** @brief The worldspace whose LAND the player's exterior cell uses (parents that share land data), or null indoors. */
 	static RE::TESWorldSpace* CurrentLandWorldSpace();
 
@@ -186,6 +189,8 @@ private:
 	std::unordered_map<uint32_t, CellEntry> cells;
 	std::vector<std::pair<int32_t, int32_t>> uploadedCells;
 	WindowCB cbData{};
+
+	std::atomic_bool resetRequested = false;
 
 	// Shared with the worker.
 	std::mutex mutex;

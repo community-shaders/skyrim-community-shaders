@@ -353,7 +353,7 @@ void LodTerrain::Update()
 		return;
 
 	RE::TESWorldSpace* current = CurrentLandWorldSpace();
-	if (current != worldSpace) {
+	if (resetRequested.exchange(false) || current != worldSpace) {
 		worldSpace = current;
 		placed = false;
 		cells.clear();
@@ -361,7 +361,7 @@ void LodTerrain::Update()
 		// until replaced, and a cell with no LAND here never replaces its slot.
 		ClearData();
 		{
-			// Seasonal swaps resolve against the current world, so the previous world's queued cells must not run.
+			// Seasonal swaps resolve against the current world and season, so cells queued before must not run.
 			std::lock_guard lock(mutex);
 			requests.clear();
 		}

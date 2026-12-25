@@ -456,7 +456,7 @@ namespace Util
 		static const auto lookUpSwap = []() -> GetAsShaderTextureSet* {
 			constexpr std::uint8_t kCallOpcode = 0xE8;  // CALL rel32
 			constexpr std::size_t kCallSize = 5;
-			if (!GetModuleHandle(L"po3_SeasonsOfSkyrim.dll"))
+			if (!IsSeasonsOfSkyrimLoaded())
 				return nullptr;
 			const auto site = REL::RelocationID(18368, 18791).address() + REL::Relocate(0x172, 0x174);
 			if (*reinterpret_cast<const std::uint8_t*>(site) != kCallOpcode) {
