@@ -72,13 +72,15 @@ bool ReadQuad(int2 quad, float2 grid, float share, out uint slices[6], out float
 		Accumulate(LodTerrainData.Load(int3(base + int2(0, 1), 0)).xy, (1 - f.x) * f.y, weights, vertexColor);
 		Accumulate(LodTerrainData.Load(int3(base + int2(1, 1), 0)).xy, f.x * f.y, weights, vertexColor);
 		float total = 0;
-		[unroll] for (uint i = 0; i < 6; i++)
-			total += weights[i];
 		[unroll] for (uint layer = 0; layer < 6; layer++)
 		{
 			slices[layer] = ((layer < 4 ? packed.x : packed.y) >> ((layer & 3) * 8)) & 0xFF;
-			weights[layer] = slices[layer] != 0xFF ? weights[layer] * share / max(total, 1e-6) : 0.0;
+			// A layer without a palette slice leaves its weight to the quad's others.
+			weights[layer] = slices[layer] != 0xFF ? weights[layer] : 0.0;
+			total += weights[layer];
 		}
+		[unroll] for (uint i = 0; i < 6; i++)
+			weights[i] *= share / max(total, 1e-6);
 	}
 	return found;
 }
@@ -135,7 +137,10 @@ PSOut TerrainVTLodBakePS(VSOut input)
 	float3 vertexColor = 0;
 	bool loaded = false;
 	bool pbr = false;
-	float pbrFade = 1;
+	float legacyReach = 0;
+	float legacyShare = 0;
+	float pbrShare = 0;
+	float share = 0;
 	[unroll] for (uint n = 0; n < 4; n++)
 	{
 		uint quadSlices[6];
@@ -148,29 +153,27 @@ PSOut TerrainVTLodBakePS(VSOut input)
 			vertexColor = quadColor;
 			pbr = quadPbr;
 		}
-		// Legacy land cannot draw a TruePBR layer, so that layer fades out toward it (LandscapeSeamsFix::Heal).
-		// The quad's share is already out of the weights, so only the rest of the fade is left to apply.
-		if (found && !quadPbr)
-			pbrFade *= n == 0 ? 0 : (1 - reach[n]) / (1 - reach[n] * (n == 3 ? 0.25 : 0.5));
+		const bool legacy = found && !quadPbr;
+		legacyReach = max(legacyReach, legacy ? reach[n] : 0.0);
 		[unroll] for (uint i = 0; i < 6; i++)
 		{
 			slices[n * 6 + i] = quadSlices[i];
 			weights[n * 6 + i] = quadWeights[i];
+			share += quadWeights[i];
+			legacyShare += legacy ? quadWeights[i] : 0.0;
+			pbrShare += quadWeights[i] > 0.0 && any(LodTerrainPbr[quadSlices[i] & 127] != 0.0) ? quadWeights[i] : 0.0;
 		}
 	}
-	// The other layers take over what the TruePBR ones lose, so the total stays the same.
-	float pbrShare = 0;
-	float share = 0;
-	[unroll] for (uint s = 0; s < EM_LOD_TERRAIN_BLEND_LAYERS; s++)
+	// Legacy land cannot draw a TruePBR layer, so that layer fades out toward it and the others take over what it
+	// loses (LandscapeSeamsFix::Heal). The legacy quads' share has already diluted it by the denominator.
+	[branch] if (legacyReach > 0.0 && pbrShare > 0.0)
 	{
-		pbrShare += weights[s] > 0.0 && any(LodTerrainPbr[slices[s] & 127] != 0.0) ? weights[s] : 0.0;
-		share += weights[s];
-	}
-	[branch] if (pbrFade < 1.0 && pbrShare > 0.0 && share - pbrShare > 1e-6)
-	{
-		const float gain = (share - pbrShare * pbrFade) / (share - pbrShare);
-		[unroll] for (uint t = 0; t < EM_LOD_TERRAIN_BLEND_LAYERS; t++)
-			weights[t] *= weights[t] > 0.0 && any(LodTerrainPbr[slices[t] & 127] != 0.0) ? pbrFade : gain;
+		const float fade = saturate((1.0 - legacyReach) / max(1.0 - legacyShare / share, 1e-6));
+		const float others = share - pbrShare;
+		const float gain = others > 1e-6 ? (share - pbrShare * fade) / others : 1.0;
+		[unroll] for (uint s = 0; s < EM_LOD_TERRAIN_BLEND_LAYERS; s++)
+			weights[s] *= weights[s] > 0.0 && any(LodTerrainPbr[slices[s] & 127] != 0.0) ? fade : gain;
+		share = pbrShare * fade + others * gain;
 	}
 	[branch] if (loaded)
 	{
