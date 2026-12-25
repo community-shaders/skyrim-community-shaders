@@ -17,7 +17,7 @@
 /**
  * @brief LAND layers and heights of a toroidal window of cells around the camera, which the RVT bakes under LOD
  * land (TerrainVTLodBake.ps.hlsl) and objects blend into the ground by (ExtendedMaterialsLodTerrain.hlsli). A worker
- * reads LAND and decodes layers to 256^2; the render thread uploads.
+ * reads LAND and decodes layers to 512^2 BC3; the render thread uploads.
  */
 class LodTerrain
 {
@@ -27,8 +27,8 @@ public:
 	static constexpr uint32_t kSlotTexels = 2 * kQuadVertices;
 	static constexpr uint32_t kLayers = 6;
 	static constexpr uint32_t kPaletteSize = 128;
-	static constexpr uint32_t kPaletteResolution = 256;
-	static constexpr uint32_t kPaletteMips = 9;
+	static constexpr uint32_t kPaletteResolution = 512;  // EM_LOD_TERRAIN_PALETTE_TEXELS
+	static constexpr uint32_t kPaletteMips = 10;
 	/// Array slices per palette slice: the layer's diffuse, then its normal map.
 	static constexpr uint32_t kPaletteLayers = 2;
 	static constexpr uint32_t kDataSlot = 27;
@@ -106,7 +106,7 @@ private:
 	};
 	using Request = std::variant<LoadRequest, ReleaseRequest, ResetRequest>;
 
-	/// A palette slice to upload: per palette layer, kPaletteMips mips of RGBA8, largest first.
+	/// A palette slice to upload: per palette layer, kPaletteMips mips of BC3, largest first.
 	struct PaletteJob
 	{
 		uint32_t slice;

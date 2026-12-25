@@ -1,13 +1,13 @@
 // Terrain RVT bake of LOD land: blends the LAND layers (C++: LodTerrain) into a page's scratch tile, encoded
 // as loaded land bakes it (TerrainVT::EncodeAlbedo). Albedo alpha is coverage: 0 where no LAND data is loaded.
 // LodTerrainData: ExtendedMaterialsLodTerrain.hlsli. LodTerrainPalette (t28): slice 2p diffuse, 2p + 1 normal (gloss in alpha) of palette entry p.
-// Texel rows grow with world y. Targets as TerrainVTBakePS: a texel with a TruePBR layer (LodTerrainPbr) is encoded as
+// Texel rows grow with world y. Targets as TerrainVTBakePS: a texel of a cell with a TruePBR layer (ReadQuad) is encoded as
 // TruePBR land bakes, else as legacy land with RMAOS defaults.
 
 // World units per layer UV tile of loaded land (fLandTextureTilingMult = 3, its default).
 #define EM_LOD_TERRAIN_TILE_UNITS (512.0 / 3.0)
 // Palette texels per layer UV tile.
-#define EM_LOD_TERRAIN_PALETTE_TEXELS 256.0
+#define EM_LOD_TERRAIN_PALETTE_TEXELS 512.0
 #define EM_VT_BAKE_TILE 144.0
 
 #include "Common/ColorManagement.hlsli"
@@ -72,13 +72,15 @@ bool ReadQuad(int2 quad, float2 grid, float share, out uint slices[6], out float
 		Accumulate(LodTerrainData.Load(int3(base + int2(0, 1), 0)).xy, (1 - f.x) * f.y, weights, vertexColor);
 		Accumulate(LodTerrainData.Load(int3(base + int2(1, 1), 0)).xy, f.x * f.y, weights, vertexColor);
 		float total = 0;
-		[unroll] for (uint i = 0; i < 6; i++)
-			total += weights[i];
 		[unroll] for (uint layer = 0; layer < 6; layer++)
 		{
 			slices[layer] = ((layer < 4 ? packed.x : packed.y) >> ((layer & 3) * 8)) & 0xFF;
-			weights[layer] = slices[layer] != 0xFF ? weights[layer] * share / max(total, 1e-6) : 0.0;
+			// A layer without a palette slice leaves its weight to the quad's others.
+			weights[layer] = slices[layer] != 0xFF ? weights[layer] : 0.0;
+			total += weights[layer];
 		}
+		[unroll] for (uint i = 0; i < 6; i++)
+			weights[i] *= share / max(total, 1e-6);
 	}
 	return found;
 }
@@ -128,11 +130,16 @@ PSOut TerrainVTLodBakePS(VSOut input)
 	const int2 quads[4] = { quad, quad + int2(side.x, 0), quad + int2(0, side.y), quad + side };
 	const float2 grids[4] = { grid, float2(border.x, grid.y), float2(grid.x, border.y), border };
 	const float shares[4] = { (1 - across.x) * (1 - across.y), across.x * (1 - across.y), (1 - across.x) * across.y, across.x * across.y };
+	// How close the texel is to meeting each quad: 1 at the shared border or corner, and in its own quad.
+	const float reach[4] = { 1, 2 * across.x, 2 * across.y, 4 * across.x * across.y };
 	uint slices[EM_LOD_TERRAIN_BLEND_LAYERS];
 	float weights[EM_LOD_TERRAIN_BLEND_LAYERS];
 	float3 vertexColor = 0;
 	bool loaded = false;
 	bool pbr = false;
+	float legacyReach = 0;
+	float legacyShare = 0;
+	float pbrShare = 0;
 	float share = 0;
 	[unroll] for (uint n = 0; n < 4; n++)
 	{
@@ -146,12 +153,27 @@ PSOut TerrainVTLodBakePS(VSOut input)
 			vertexColor = quadColor;
 			pbr = quadPbr;
 		}
+		const bool legacy = found && !quadPbr;
+		legacyReach = max(legacyReach, legacy ? reach[n] : 0.0);
 		[unroll] for (uint i = 0; i < 6; i++)
 		{
 			slices[n * 6 + i] = quadSlices[i];
 			weights[n * 6 + i] = quadWeights[i];
 			share += quadWeights[i];
+			legacyShare += legacy ? quadWeights[i] : 0.0;
+			pbrShare += quadWeights[i] > 0.0 && any(LodTerrainPbr[quadSlices[i] & 127] != 0.0) ? quadWeights[i] : 0.0;
 		}
+	}
+	// Legacy land cannot draw a TruePBR layer, so that layer fades out toward it and the others take over what it
+	// loses (LandscapeSeamsFix::Heal). The legacy quads' share has already diluted it by the denominator.
+	[branch] if (legacyReach > 0.0 && pbrShare > 0.0)
+	{
+		const float fade = saturate((1.0 - legacyReach) / max(1.0 - legacyShare / share, 1e-6));
+		const float others = share - pbrShare;
+		const float gain = others > 1e-6 ? (share - pbrShare * fade) / others : 1.0;
+		[unroll] for (uint s = 0; s < EM_LOD_TERRAIN_BLEND_LAYERS; s++)
+			weights[s] *= weights[s] > 0.0 && any(LodTerrainPbr[slices[s] & 127] != 0.0) ? fade : gain;
+		share = pbrShare * fade + others * gain;
 	}
 	[branch] if (loaded)
 	{
@@ -201,8 +223,6 @@ PSOut TerrainVTLodBakePS(VSOut input)
 				if (layerPbr) {
 					const float2 xy = normal.xy * 2.0 - 1.0;
 					normal.z = sqrt(saturate(1.0 - dot(xy, xy))) * 0.5 + 0.5;
-					// Its alpha is no gloss, which a legacy cell blending toward a TruePBR one would read it as.
-					normal.w = pbr ? normal.w : 0.0;
 				} else {
 					layerRmaos = float4(1.0 - normal.w, 0.0, 1.0, 0.0);
 				}
