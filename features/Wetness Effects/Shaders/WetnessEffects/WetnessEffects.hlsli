@@ -358,42 +358,92 @@ namespace WetnessEffects
 		return float4(slope * normalFade, coverage, coverage * 0.5) * (eventLife * detailFade);
 	}
 
-	float4 GetWallRainLayer(WallRainProjection projection, float2 cellSize, float rainAmount, float layerScale, uint seed, bool streaks, bool stormLayer)
+	static const uint WALL_RAIN_LAYER_COUNT = 4u;
+
+	struct WallRainLayer
 	{
-		float detailLimit = streaks ? min(0.00168 * SharedData::wetnessEffectsSettings.WallRainDropSize * 12.0, min(cellSize.x, cellSize.y) * 0.16) : cellSize.x * 0.24;
-		if (max(projection.footprint.x, projection.footprint.y) >= detailLimit)
-			return 0.0;
-		float cellWidth = streaks ? min(cellSize.x, cellSize.y) : cellSize.x;
-		float detailFade = 1.0 - smoothstep(cellWidth * 0.08, cellWidth * (streaks ? 0.16 : 0.24), max(projection.footprint.x, projection.footprint.y));
-		float2 position = projection.position;
-		float columnPosition = position.x / cellSize.x;
+		bool storm;
+		bool streaks;
+		float2 cellSize;
+		float2 positionOffset;
+		float scale;
+		uint seed;
+		float eventDensity;
+		int sampleCount;  // Two per stream: the current and the previous cycle
+		float detailFade;
+	};
+
+	/** @brief Returns the settings of a rain layer: bit 0 of index selects the storm layers, bit 1 the streaks. */
+	WallRainLayer GetWallRainLayer(uint index, float2 streakCellSize, float rainAmount, float footprint)
+	{
+		WallRainLayer layer;
+		layer.storm = (index & 1u) != 0u;
+		layer.streaks = (index & 2u) != 0u;
+		bool stormDrops = layer.storm && !layer.streaks;
+		layer.scale = stormDrops ? 0.4 : 1.0;
+		layer.positionOffset = stormDrops ? float2(0.731, 1.173) : 0.0;
+		layer.seed = layer.streaks ? (layer.storm ? 59u : 37u) : (layer.storm ? 19u : 0u);
+		float2 dropCellSize = (layer.storm ? float2(0.024, 0.048) : float2(0.045, 0.09)) * max(SharedData::wetnessEffectsSettings.WallRainDropSize, 1.0);
+		layer.cellSize = layer.streaks ? streakCellSize * float2(layer.storm ? 0.8 : 1.0, 1.0) : dropCellSize;
+
+		float cellWidth = layer.streaks ? min(layer.cellSize.x, layer.cellSize.y) : layer.cellSize.x;
+		float fadeEnd = cellWidth * (layer.streaks ? 0.16 : 0.24);
+		float detailLimit = layer.streaks ? min(0.00168 * SharedData::wetnessEffectsSettings.WallRainDropSize * 12.0, fadeEnd) : fadeEnd;
+		layer.detailFade = 1.0 - smoothstep(cellWidth * 0.08, fadeEnd, footprint);
+
+		float rainCoverage = layer.storm ? smoothstep(0.15, 0.85, rainAmount) * rainAmount * rainAmount : sqrt(rainAmount);
+		float eventDensity = rainCoverage * SharedData::wetnessEffectsSettings.WallRainDensity * (layer.streaks ? 0.95 : (layer.storm ? 1.5 : 0.6));
+		if (layer.streaks)
+			eventDensity /= 1.0 + eventDensity;
+		layer.eventDensity = footprint < detailLimit ? eventDensity : 0.0;
+		layer.sampleCount = 2 * int(ceil(layer.eventDensity));
+		return layer;
+	}
+
+	struct WallRainSum
+	{
+		float4 flow;
+		float normalCoverage;
+	};
+
+	void AddWallRainSample(inout WallRainSum sum, float4 waterSample)
+	{
+		sum.flow.xy += waterSample.xy;
+		sum.flow.zw = 1.0 - (1.0 - sum.flow.zw) * (1.0 - waterSample.zw);
+		sum.normalCoverage += waterSample.z;
+	}
+
+	/** @brief Returns the sum's flow with slopes averaged over its water coverage. */
+	float4 ResolveWallRainSum(WallRainSum sum)
+	{
+		return float4(sum.flow.xy / max(sum.normalCoverage, 1.0), sum.flow.zw);
+	}
+
+	float4 GetWallRainLayerFlow(WallRainProjection projection, WallRainLayer layer, uint axisSeed)
+	{
+		float2 position = projection.position + layer.positionOffset;
+		float columnPosition = position.x / layer.cellSize.x;
 		int baseColumn = int(floor(columnPosition));
 		int columnStep = frac(columnPosition) < 0.5 ? -1 : 1;
-		float rainCoverage = stormLayer ? smoothstep(0.15, 0.85, rainAmount) * rainAmount * rainAmount : sqrt(rainAmount);
-		float eventDensity = rainCoverage * SharedData::wetnessEffectsSettings.WallRainDensity * (streaks ? 0.95 : (stormLayer ? 1.5 : 0.6));
-		if (streaks)
-			eventDensity /= 1.0 + eventDensity;
-		int sampleCount = 2 * int(ceil(eventDensity));
-		float activeFade = streaks ? 0.08 : 0.04;
-		float4 flow = 0.0;
-		float normalCoverage = 0.0;
+		float activeFade = layer.streaks ? 0.08 : 0.04;
+		WallRainSum sum = (WallRainSum)0;
 		[loop] for (int neighbour = 0; neighbour < 4; neighbour++)
 		{
 			int column = baseColumn + (neighbour >> 1) * columnStep;
 			float rowOffset = float(column & 1) * 0.5;
-			float rowPosition = position.y / cellSize.y + rowOffset;
+			float rowPosition = position.y / layer.cellSize.y + rowOffset;
 			int rowStep = frac(rowPosition) < 0.5 ? -1 : 1;
 			int2 cell = int2(column, int(floor(rowPosition)) + (neighbour & 1) * rowStep);
-			float2 localPosition = position - (float2(cell) + float2(0.5, 0.5 - rowOffset)) * cellSize;
-			uint cellSeed = HashWallRainBits(asuint(cell.x) * 1597334677u ^ asuint(cell.y) * 3812015801u ^ seed);
-			[loop] for (int sampleIndex = 0; sampleIndex < sampleCount; sampleIndex++)
+			float2 localPosition = position - (float2(cell) + float2(0.5, 0.5 - rowOffset)) * layer.cellSize;
+			uint cellSeed = HashWallRainBits(asuint(cell.x) * 1597334677u ^ asuint(cell.y) * 3812015801u ^ (axisSeed + layer.seed));
+			[loop] for (int sampleIndex = 0; sampleIndex < layer.sampleCount; sampleIndex++)
 			{
 				uint stream = uint(sampleIndex >> 1);
 				uint streamSeed = stream == 0u ? cellSeed : HashWallRainBits(cellSeed ^ (stream * 277803737u));
 				float4 timing = UnpackWallRainRandom(streamSeed);
-				float dropInterval = stormLayer ? lerp(0.8, 1.3, timing.z) : lerp(4.0, 6.0, timing.z);
-				float streamInterval = stormLayer ? lerp(4.0, 6.0, timing.z) : lerp(8.0, 12.0, timing.z);
-				float interval = streaks ? streamInterval : dropInterval;
+				float dropInterval = layer.storm ? lerp(0.8, 1.3, timing.z) : lerp(4.0, 6.0, timing.z);
+				float streamInterval = layer.storm ? lerp(4.0, 6.0, timing.z) : lerp(8.0, 12.0, timing.z);
+				float interval = layer.streaks ? streamInterval : dropInterval;
 				float clock = SharedData::wetnessEffectsSettings.Time / interval + timing.x;
 				int cycle = int(floor(clock));
 				float lifetime = interval * 1.85;
@@ -402,66 +452,24 @@ namespace WetnessEffects
 				if (age < lifetime) {
 					uint eventSeed = HashWallRainBits(streamSeed ^ (asuint(cycle - previous) * 747796405u + 0xA511E9B3u));
 					float4 random = UnpackWallRainRandom(eventSeed);
-					float activity = saturate(eventDensity - float(stream));
+					float activity = saturate(layer.eventDensity - float(stream));
 					float active = smoothstep(random.w * (1.0 - activeFade), random.w * (1.0 - activeFade) + activeFade, activity);
 					if (active > 0.0) {
 						float4 waterSample;
-						[branch] if (streaks)
+						[branch] if (layer.streaks)
 						{
-							waterSample = GetWallRainStreakEvent(localPosition, projection, cellSize, random, eventSeed, age, lifetime, stormLayer);
+							waterSample = GetWallRainStreakEvent(localPosition, projection, layer.cellSize, random, eventSeed, age, lifetime, layer.storm);
 						}
 						else
 						{
-							waterSample = GetWallRainDrop(localPosition, projection, cellSize, random, age, lifetime, layerScale);
+							waterSample = GetWallRainDrop(localPosition, projection, layer.cellSize, random, age, lifetime, layer.scale);
 						}
-						waterSample *= detailFade;
-						waterSample *= active;
-						flow.xy += waterSample.xy;
-						normalCoverage += waterSample.z;
-						flow.zw = 1.0 - (1.0 - flow.zw) * (1.0 - waterSample.zw);
+						AddWallRainSample(sum, waterSample * (layer.detailFade * active));
 					}
 				}
 			}
 		}
-		flow.xy /= max(normalCoverage, 1.0);
-		return flow;
-	}
-
-	float4 GetWallRainProjection(WallRainProjection projection, float2 streakCellSize, float rainAmount, uint seed)
-	{
-		float4 flow = 0.0;
-		float normalCoverage = 0.0;
-		float stormWeight = smoothstep(0.15, 0.85, rainAmount);
-		float streakWeight = SharedData::wetnessEffectsSettings.WallRainLayering * 0.5 * projection.slope;
-		[loop] for (int layer = 0; layer < 4; layer++)
-		{
-			bool stormLayer = (layer & 1) != 0;
-			bool streaks = layer >= 2;
-			float weight = streaks ? streakWeight : 1.0;
-			weight *= stormLayer ? stormWeight : 1.0;
-			if (weight <= 0.0)
-				continue;
-			WallRainProjection layerProjection = projection;
-			if (layer == 1)
-				layerProjection.position += float2(0.731, 1.173);
-			float scale = layer == 1 ? 0.4 : 1.0;
-			float2 cellSize = streaks ? streakCellSize : (stormLayer ? float2(0.024, 0.048) : float2(0.045, 0.09));
-			if (!streaks)
-				cellSize *= max(SharedData::wetnessEffectsSettings.WallRainDropSize, 1.0);
-			if (streaks && stormLayer)
-				cellSize.x *= 0.8;
-			uint layerSeed = seed + (layer == 0 ? 0u : (layer == 1 ? 19u : (layer == 2 ? 37u : 59u)));
-			float4 waterSample = GetWallRainLayer(layerProjection, cellSize, rainAmount, scale, layerSeed, streaks, stormLayer) * weight;
-			normalCoverage += waterSample.z;
-			if (layer == 0) {
-				flow = waterSample;
-			} else {
-				flow.xy += waterSample.xy;
-				flow.zw = 1.0 - (1.0 - flow.zw) * (1.0 - waterSample.zw);
-			}
-		}
-		flow.xy /= max(normalCoverage, 1.0);
-		return flow;
+		return ResolveWallRainSum(sum);
 	}
 
 	struct WallRainState
@@ -483,6 +491,48 @@ namespace WetnessEffects
 		projection.down = float2(dot(down, axisU), dot(down, axisV));
 		projection.slope = slope;
 		return projection;
+	}
+
+	/**
+	 * @brief Sums the rain flow over the projection axes and layers.
+	 *
+	 * Visits only the active pairs through a bitmask: with constant loop counts AMD drivers unroll the drop and streak code
+	 * into six copies.
+	 */
+	float4 GetWallRainFlow(float3 position, float3 across, float3 down, float2 footprint, float slope, float3 weights)
+	{
+		float rainAmount = max(SharedData::wetnessEffectsSettings.Raining, 0.0) * 1.5;
+		float stormWeight = smoothstep(0.15, 0.85, rainAmount);
+		float streakWeight = SharedData::wetnessEffectsSettings.WallRainLayering * 0.5 * slope;
+		uint layerMask = (stormWeight > 0.0 ? 3u : 1u) * (streakWeight > 0.0 ? 5u : 1u);
+		uint3 axisMasks = weights > 0.0 ? layerMask << (uint3(0, 1, 2) * WALL_RAIN_LAYER_COUNT) : 0u;
+		uint pending = axisMasks.x | axisMasks.y | axisMasks.z;
+
+		float4 flow = 0.0;
+		WallRainSum axisSum = (WallRainSum)0;
+		[loop] while (pending != 0u)
+		{
+			uint current = firstbitlow(pending);
+			uint axis = current / WALL_RAIN_LAYER_COUNT;
+			float3 axisU = axis == 0 ? float3(0, 1, 0) : float3(1, 0, 0);
+			float3 axisV = axis == 2 ? float3(0, 1, 0) : float3(0, 0, -1);
+			float3 axisN = axis == 0 ? float3(1, 0, 0) : (axis == 1 ? float3(0, 1, 0) : float3(0, 0, 1));
+			uint axisSeed = axis == 0 ? 3u : (axis == 1 ? 11u : 23u);
+			float2 streakCellSize = axis == 2 ? float2(0.16, 0.16) : float2(0.045, 0.42);
+			WallRainProjection projection = GetWallRainCoordinates(position, cross(across, down), across, down, footprint, slope, axisU, axisV, axisN);
+			WallRainLayer layer = GetWallRainLayer(current % WALL_RAIN_LAYER_COUNT, streakCellSize, rainAmount, max(footprint.x, footprint.y));
+
+			[branch] if (layer.sampleCount > 0)
+			{
+				AddWallRainSample(axisSum, GetWallRainLayerFlow(projection, layer, axisSeed) * (layer.streaks ? streakWeight : 1.0) * (layer.storm ? stormWeight : 1.0));
+			}
+			pending &= pending - 1u;
+			if (pending == 0u || firstbitlow(pending) / WALL_RAIN_LAYER_COUNT != axis) {
+				flow += ResolveWallRainSum(axisSum) * (axis == 0 ? weights.x : (axis == 1 ? weights.y : weights.z));
+				axisSum = (WallRainSum)0;
+			}
+		}
+		return flow;
 	}
 
 	WallRainState GetWallRainState(float3 rainPosition, float3 vertexNormal, float3 positionDx, float3 positionDy, float3 rainPositionDx, float3 rainPositionDy, bool attachToModel)
@@ -530,21 +580,7 @@ namespace WetnessEffects
 			float3 weights = smoothstep(0.35, 0.75, abs(rainNormal));
 			weights *= weights;
 			weights /= weights.x + weights.y + weights.z;
-			float rainAmount = max(SharedData::wetnessEffectsSettings.Raining, 0.0) * 1.5;
-			float4 flow = 0.0;
-			[loop] for (int axis = 0; axis < 3; axis++)
-			{
-				float weight = axis == 0 ? weights.x : (axis == 1 ? weights.y : weights.z);
-				if (weight > 0.0) {
-					float3 axisU = axis == 0 ? float3(0, 1, 0) : float3(1, 0, 0);
-					float3 axisV = axis == 2 ? float3(0, 1, 0) : float3(0, 0, -1);
-					float3 axisN = axis == 0 ? float3(1, 0, 0) : (axis == 1 ? float3(0, 1, 0) : float3(0, 0, 1));
-					uint seed = axis == 0 ? 3u : (axis == 1 ? 11u : 23u);
-					float2 streakCellSize = axis == 2 ? float2(0.16, 0.16) : float2(0.045, 0.42);
-					WallRainProjection projection = GetWallRainCoordinates(position, rainNormal, across, down, footprint, slope, axisU, axisV, axisN);
-					flow += GetWallRainProjection(projection, streakCellSize, rainAmount, seed) * weight;
-				}
-			}
+			float4 flow = GetWallRainFlow(position, across, down, footprint, slope, weights);
 
 			state.gradient = (worldAcross * flow.x + worldDown * flow.y) / length(weights);
 			state.gradient -= vertexNormal * dot(state.gradient, vertexNormal);
@@ -555,7 +591,8 @@ namespace WetnessEffects
 		return state;
 	}
 
-	float GetWallRainFlowBlend(float wetnessOcclusion, float nearFactor)
+	/** @brief Returns the rain flow strength before puddles and splashes cover it, 0 when the effect is off. */
+	float GetWallRainFlowBlend(float3 worldPosition, float3 vertexNormal, float wetnessOcclusion, float nearFactor)
 	{
 		if (!SharedData::wetnessEffectsSettings.EnableWetnessEffects ||
 			!SharedData::wetnessEffectsSettings.EnableRaindropFx ||
@@ -564,7 +601,21 @@ namespace WetnessEffects
 			return 0.0;
 
 		float rainAmount = smoothstep(0.0, 0.15, SharedData::wetnessEffectsSettings.Raining);
-		return rainAmount * saturate(wetnessOcclusion * 2.0) * nearFactor;
+		float flowRange = max(SharedData::wetnessEffectsSettings.RaindropFxRange, 1.0);
+		float distanceFade = 1.0 - smoothstep(flowRange * 0.7, flowRange, length(worldPosition));
+		float rainExposure = smoothstep(-0.35, 0.0, vertexNormal.z);
+		return rainAmount * saturate(wetnessOcclusion * 2.0) * nearFactor * distanceFade * rainExposure;
+	}
+
+	static const float SPLASH_OCCLUSION_CUTOFF = 0.5;
+	static const float SHORE_EDGE_FADE = 2048.0;
+
+	/** @brief Returns how much of an upward surface splashes cover. They hide the rain flow. */
+	float GetSplashCoverage(float3 vertexNormal, float wetnessOcclusion)
+	{
+		bool splashesVisible = SharedData::wetnessEffectsSettings.EnableSplashes && SharedData::wetnessEffectsSettings.SplashesStrength > 0.0 &&
+		                       SharedData::wetnessEffectsSettings.RaindropChance > 0.0;
+		return splashesVisible ? smoothstep(0.5, 0.9, vertexNormal.z) * smoothstep(SPLASH_OCCLUSION_CUTOFF * 0.5, SPLASH_OCCLUSION_CUTOFF, wetnessOcclusion) : 0.0;
 	}
 
 	struct SurfaceWetnessState
@@ -614,42 +665,19 @@ namespace WetnessEffects
 		float rainWetnessAdd,
 		bool enablePuddleEffects,
 		bool enableRainFlowEffects,
-		bool attachToModel = false,
-		float2 parallaxOffset = float2(0.0, 0.0),
+		WallRainState rainFlow = (WallRainState)0,
 		float2 surfaceHeight = float2(0.5, 0.0))
 	{
 		SurfaceWetnessState state = InitSurfaceWetnessState(shadingNormal, 1.0);
-		float3 positionDx = 0.0;
-		float3 positionDy = 0.0;
-		float3 rainPosition = puddlePosition;
-		float3 rainPositionDx = 0.0;
-		float3 rainPositionDy = 0.0;
 		float heightEdge = max(fwidth(surfaceHeight.x), 0.01);
-		float rainExposure = smoothstep(-0.35, 0.0, vertexNormal.z);
-		if (enableRainFlowEffects) {
-			[branch] if (attachToModel)
-			{
-				positionDx = ddx(worldPosition);
-				positionDy = ddy(worldPosition);
-				rainPosition = ripplePosition;
-				rainPositionDx = ddx(rainPosition);
-				rainPositionDy = ddy(rainPosition);
-			}
-			else
-			{
-				// Differentiate before adding the camera offset to preserve nearby detail far from the origin.
-				positionDx = ddx(worldPosition);
-				positionDy = ddy(worldPosition);
-				rainPositionDx = positionDx;
-				rainPositionDy = positionDy;
-			}
-		}
-
-		rainPosition += rainPositionDx * parallaxOffset.x + rainPositionDy * parallaxOffset.y;
 
 		float wetnessDistToWater = abs(worldPosition.z - waterHeight);
 		float shoreFactor = saturate(1.0 - (wetnessDistToWater / SharedData::wetnessEffectsSettings.ShoreRange));
 		float shoreFactorAlbedo = (worldPosition.z < waterHeight) ? 1.0 : shoreFactor;
+		// LOD land is never wet, so shores dry out over the last SHORE_EDGE_FADE units of the loaded cells.
+		float2 loadedOffset = abs(worldPosition.xy + FrameBuffer::CameraPosAdjust.xy - SharedData::wetnessEffectsSettings.LoadedArea.xy);
+		float loadedEdge = SharedData::wetnessEffectsSettings.LoadedArea.z - max(loadedOffset.x, loadedOffset.y);
+		float maxShoreWetness = SharedData::wetnessEffectsSettings.MaxShoreWetness * smoothstep(0.0, SHORE_EDGE_FADE, loadedEdge);
 
 		float minWetnessValue = SharedData::wetnessEffectsSettings.MinRainWetness;
 		float minWetnessAngle = saturate(max(minWetnessValue, vertexNormal.z));
@@ -661,10 +689,10 @@ namespace WetnessEffects
 		}
 		dryRainWetness += rainWetnessAdd;
 		float dryPuddleWetness = enablePuddleEffects ? SharedData::wetnessEffectsSettings.PuddleWetness * minWetnessAngle : 0.0;
-		[branch] if (SharedData::wetnessEffectsSettings.Raining <= 0.0 && SharedData::wetnessEffectsSettings.PuddleMinWetness >= 0.0 && max(shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness, dryRainWetness) == 0.0 && dryPuddleWetness == 0.0)
+		[branch] if (SharedData::wetnessEffectsSettings.Raining <= 0.0 && SharedData::wetnessEffectsSettings.PuddleMinWetness >= 0.0 && max(shoreFactor * maxShoreWetness, dryRainWetness) == 0.0 && dryPuddleWetness == 0.0)
 		{
 			state.normal = normalize(shadingNormal);
-			state.glossinessAlbedo = max(0.0, shoreFactorAlbedo * SharedData::wetnessEffectsSettings.MaxShoreWetness);
+			state.glossinessAlbedo = max(0.0, shoreFactorAlbedo * maxShoreWetness);
 			state.glossinessAlbedo *= state.glossinessAlbedo;
 		}
 		else
@@ -678,12 +706,11 @@ namespace WetnessEffects
 			                      SharedData::wetnessEffectsSettings.EnableWallRain &&
 			                      SharedData::wetnessEffectsSettings.WallRainDensity > 0.0;
 			float impactCoverage = wallRainActive ? smoothstep(0.5, 0.9, vertexNormal.z) : 1.0;
-			const float impactOcclusionCutoff = 0.5;
 			bool shouldCalculateRaindrops = (vertexNormal.z > 0.0) &&
 			                                (impactCoverage > 0.0) &&
 			                                (SharedData::wetnessEffectsSettings.Raining > 0.0) &&
 			                                (SharedData::wetnessEffectsSettings.EnableRaindropFx) &&
-			                                (wetnessOcclusion > impactOcclusionCutoff) && (calculateRipples || calculateSplashes);
+			                                (wetnessOcclusion > SPLASH_OCCLUSION_CUTOFF) && (calculateRipples || calculateSplashes);
 
 			[branch] if (shouldCalculateRaindrops)
 			{
@@ -699,7 +726,7 @@ namespace WetnessEffects
 			}
 			rainWetness += rainWetnessAdd;
 
-			float shoreWetness = shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness;
+			float shoreWetness = shoreFactor * maxShoreWetness;
 			float wetness = max(shoreWetness, rainWetness);
 
 			float puddleWetness = enablePuddleEffects ? SharedData::wetnessEffectsSettings.PuddleWetness * minWetnessAngle : 0.0;
@@ -714,7 +741,7 @@ namespace WetnessEffects
 
 			puddle *= saturate(wetnessOcclusion * 2.0) * nearFactor;
 
-			state.glossinessAlbedo = max(puddle, shoreFactorAlbedo * SharedData::wetnessEffectsSettings.MaxShoreWetness);
+			state.glossinessAlbedo = max(puddle, shoreFactorAlbedo * maxShoreWetness);
 			state.glossinessAlbedo *= state.glossinessAlbedo;
 
 			state.glossinessSpecular = puddle;
@@ -724,10 +751,7 @@ namespace WetnessEffects
 
 			// Rain-flow beads stay off the surface splashes cover, fading back in below the splash occlusion cutoff so
 			// they do not snap there. Ripples need no term: standing water in beadCoverage already removes the beads.
-			bool splashesVisible = calculateSplashes && SharedData::wetnessEffectsSettings.SplashesStrength > 0.0 &&
-			                       SharedData::wetnessEffectsSettings.RaindropChance > 0.0;
-			float splashOcclusionFade = smoothstep(impactOcclusionCutoff * 0.5, impactOcclusionCutoff, wetnessOcclusion);
-			float impactSurfaceCoverage = splashesVisible ? impactCoverage * splashOcclusionFade : 0.0;
+			float impactSurfaceCoverage = calculateSplashes ? GetSplashCoverage(vertexNormal, wetnessOcclusion) : 0.0;
 
 			flatnessAmount *= smoothstep(SharedData::wetnessEffectsSettings.PuddleMinWetness, 1.0, state.glossinessSpecular);
 
@@ -741,15 +765,12 @@ namespace WetnessEffects
 			state.normal = normalize(lerp(shadingNormal, rippleNormal, puddleCoverage));
 
 			if (enableRainFlowEffects) {
-				float flowRange = max(SharedData::wetnessEffectsSettings.RaindropFxRange, 1.0);
-				float flowDistanceFade = 1.0 - smoothstep(flowRange * 0.7, flowRange, length(worldPosition));
-				float rainFlowBlend = GetWallRainFlowBlend(wetnessOcclusion, nearFactor) * flowDistanceFade * beadCoverage * rainExposure;
+				float rainFlowBlend = GetWallRainFlowBlend(worldPosition, vertexNormal, wetnessOcclusion, nearFactor) * beadCoverage;
 				[branch] if (rainFlowBlend > 0.0 && worldPosition.z > waterHeight)
 				{
-					WallRainState flow = GetWallRainState(rainPosition, normalize(vertexNormal), positionDx, positionDy, rainPositionDx, rainPositionDy, attachToModel);
-					state.normal = normalize(state.normal - flow.gradient * rainFlowBlend);
-					float waterCoverage = saturate(flow.water * rainFlowBlend * SharedData::wetnessEffectsSettings.WallRainWetness);
-					float dampCoverage = saturate(flow.damp * rainFlowBlend * SharedData::wetnessEffectsSettings.WallRainDarkening);
+					state.normal = normalize(state.normal - rainFlow.gradient * rainFlowBlend);
+					float waterCoverage = saturate(rainFlow.water * rainFlowBlend * SharedData::wetnessEffectsSettings.WallRainWetness);
+					float dampCoverage = saturate(rainFlow.damp * rainFlowBlend * SharedData::wetnessEffectsSettings.WallRainDarkening);
 					state.glossinessSpecular = lerp(state.glossinessSpecular, max(state.glossinessSpecular, 0.9), waterCoverage);
 					state.glossinessAlbedo = lerp(state.glossinessAlbedo, max(state.glossinessAlbedo, 1.0), dampCoverage);
 				}

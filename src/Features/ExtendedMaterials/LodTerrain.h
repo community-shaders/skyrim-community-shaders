@@ -17,7 +17,7 @@
 /**
  * @brief LAND layers and heights of a toroidal window of cells around the camera, which the RVT bakes under LOD
  * land (TerrainVTLodBake.ps.hlsl) and objects blend into the ground by (ExtendedMaterialsLodTerrain.hlsli). A worker
- * reads LAND and decodes layers to 256^2; the render thread uploads.
+ * reads LAND and decodes layers to 512^2 BC3; the render thread uploads.
  */
 class LodTerrain
 {
@@ -27,8 +27,8 @@ public:
 	static constexpr uint32_t kSlotTexels = 2 * kQuadVertices;
 	static constexpr uint32_t kLayers = 6;
 	static constexpr uint32_t kPaletteSize = 128;
-	static constexpr uint32_t kPaletteResolution = 256;
-	static constexpr uint32_t kPaletteMips = 9;
+	static constexpr uint32_t kPaletteResolution = 512;  // EM_LOD_TERRAIN_PALETTE_TEXELS
+	static constexpr uint32_t kPaletteMips = 10;
 	/// Array slices per palette slice: the layer's diffuse, then its normal map.
 	static constexpr uint32_t kPaletteLayers = 2;
 	static constexpr uint32_t kDataSlot = 27;
@@ -47,6 +47,9 @@ public:
 
 	/** @brief Moves the window with the camera, queues the cells it gains, uploads finished work. Render thread, once a frame. */
 	void Update();
+
+	/** @brief Makes the next Update reread every cell, as when the worldspace changes. Render thread. */
+	void RequestReset() { resetRequested = true; }
 
 	/** @brief The worldspace whose LAND the player's exterior cell uses (parents that share land data), or null indoors. */
 	static RE::TESWorldSpace* CurrentLandWorldSpace();
@@ -103,7 +106,7 @@ private:
 	};
 	using Request = std::variant<LoadRequest, ReleaseRequest, ResetRequest>;
 
-	/// A palette slice to upload: per palette layer, kPaletteMips mips of RGBA8, largest first.
+	/// A palette slice to upload: per palette layer, kPaletteMips mips of BC3, largest first.
 	struct PaletteJob
 	{
 		uint32_t slice;
@@ -121,6 +124,8 @@ private:
 		std::array<uint32_t, 32> quads{};
 	};
 	using Job = std::variant<PaletteJob, CellJob>;
+	/// Land texture form ID (high half) and its texture set's after any seasonal swap (low half), so a new season decodes anew.
+	using LayerKey = uint64_t;
 
 	/// Raw LAND layers of one cell.
 	struct LandRecord
@@ -159,7 +164,7 @@ private:
 
 	void WorkerLoop(std::stop_token stop);
 	bool ReadLand(RE::TESWorldSpace* worldSpace, int32_t x, int32_t y, LandRecord& out);
-	uint8_t AcquireLayer(RE::FormID landTexture, std::vector<uint8_t>& acquired);
+	uint8_t AcquireLayer(RE::FormID landTextureID, std::vector<uint8_t>& acquired);
 	void Release(uint64_t id);
 	CellJob BuildCell(const LoadRequest& request, const LandRecord& land, std::vector<uint8_t>& acquired);
 
@@ -180,6 +185,7 @@ private:
 	RE::TESWorldSpace* worldSpace = nullptr;
 	int32_t corner[2]{};
 	bool placed = false;
+	bool resetRequested = false;
 	uint64_t nextId = 1;
 	std::unordered_map<uint32_t, CellEntry> cells;
 	std::vector<std::pair<int32_t, int32_t>> uploadedCells;
@@ -195,9 +201,9 @@ private:
 	RE::TESWorldSpace* workerWorldSpace = nullptr;
 	std::unordered_map<RE::TESFile*, RE::TESFile*> duplicates;
 	std::array<uint32_t, kPaletteSize> paletteRefs{};
-	std::array<RE::FormID, kPaletteSize> paletteOwner{};
-	std::unordered_map<RE::FormID, uint8_t> paletteSlots;
-	std::unordered_set<RE::FormID> failedTextures;
+	std::array<LayerKey, kPaletteSize> paletteOwner{};
+	std::unordered_map<LayerKey, uint8_t> paletteSlots;
+	std::unordered_set<LayerKey> failedTextures;
 
 	std::unordered_map<uint64_t, std::vector<uint8_t>> cellRefs;
 

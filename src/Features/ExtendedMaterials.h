@@ -61,6 +61,9 @@ struct ExtendedMaterials : Feature
 	/** @brief Creates the height pyramid array, the height cache, the LOD terrain and the terrain virtual texture resources. */
 	virtual void SetupResources() override;
 
+	/** @brief Rereads the LOD terrain and rebakes its pages when Seasons of Skyrim is loaded: a save can hold another season in the same worldspace. */
+	virtual void GameLoaded() override;
+
 	/**
 	 * @brief Moves the LOD terrain window and uploads its finished work (LodTerrain::Update), reads back
 	 * the terrain virtual texture's feedback and evicts its pages over LOD cells that finished loading.
@@ -102,6 +105,8 @@ struct ExtendedMaterials : Feature
 	void BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw);
 
 	LodTerrain lodTerrain;
+	/// Set by GameLoaded for the next EarlyPrepass, which runs on the render thread.
+	std::atomic_bool terrainResetPending = false;
 	/// TerrainVTActive() at the last EarlyPrepass; unset before the first.
 	std::optional<bool> terrainVTWasActive;
 

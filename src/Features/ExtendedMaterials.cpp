@@ -1,6 +1,7 @@
 #include "ExtendedMaterials.h"
 #include "../I18n/I18n.h"
 
+#include "EngineFixes/LandscapeSeamsFix.h"
 #include "Features/LODBlending.h"
 #include "Features/LinearLighting.h"
 #include "Features/TerrainBlending.h"
@@ -199,15 +200,32 @@ void ExtendedMaterials::SetupResources()
 	terrainVTBake.SetupResources();
 }
 
+void ExtendedMaterials::GameLoaded()
+{
+	if (Util::IsSeasonsOfSkyrimLoaded())
+		terrainResetPending = true;
+}
+
 void ExtendedMaterials::EarlyPrepass()
 {
+	if (terrainResetPending.exchange(false)) {
+		lodTerrain.RequestReset();
+		terrainVT.InvalidateAll();
+	}
 	lodTerrain.Update();
 	terrainVT.Update();
 	// A LOD cell that finished loading changes the LOD background of the pages over it.
 	for (const auto& [x, y] : lodTerrain.TakeUploadedCells()) {
 		constexpr float kCell = 4096.0f;
+		// The bake blends neighbouring quads into each other this far past the border (EM_LOD_TERRAIN_SEAM_VERTICES).
+		constexpr float kSeam = 3.0f * 128.0f;
 		++terrainVT.counters.lodUploads;
-		terrainVT.InvalidateWorldRect(x * kCell, y * kCell, (x + 1) * kCell, (y + 1) * kCell);
+		terrainVT.InvalidateWorldRect(x * kCell - kSeam, y * kCell - kSeam, (x + 1) * kCell + kSeam, (y + 1) * kCell + kSeam);
+	}
+	// A loading cell changes the blend of the quads beside it, whose pages may already be baked.
+	for (const auto& quad : LandscapeSeamsFix::GetInstance().TakeChangedQuads()) {
+		constexpr float kQuad = 2048.0f;
+		terrainVT.InvalidateWorldRect(quad.x * kQuad, quad.y * kQuad, (quad.x + 1) * kQuad, (quad.y + 1) * kQuad);
 	}
 	// The draw-time shader caches key on the descriptor alone, so a gate change must drop the variants compiled
 	// with the other EM_TERRAIN_VT state.
