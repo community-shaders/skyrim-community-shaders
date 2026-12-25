@@ -522,7 +522,10 @@ namespace WetnessEffects
 			WallRainProjection projection = GetWallRainCoordinates(position, cross(across, down), across, down, footprint, slope, axisU, axisV, axisN);
 			WallRainLayer layer = GetWallRainLayer(current % WALL_RAIN_LAYER_COUNT, streakCellSize, rainAmount, max(footprint.x, footprint.y));
 
-			AddWallRainSample(axisSum, GetWallRainLayerFlow(projection, layer, axisSeed) * (layer.streaks ? streakWeight : 1.0) * (layer.storm ? stormWeight : 1.0));
+			[branch] if (layer.sampleCount > 0)
+			{
+				AddWallRainSample(axisSum, GetWallRainLayerFlow(projection, layer, axisSeed) * (layer.streaks ? streakWeight : 1.0) * (layer.storm ? stormWeight : 1.0));
+			}
 			pending &= pending - 1u;
 			if (pending == 0u || firstbitlow(pending) / WALL_RAIN_LAYER_COUNT != axis) {
 				flow += ResolveWallRainSum(axisSum) * (axis == 0 ? weights.x : (axis == 1 ? weights.y : weights.z));

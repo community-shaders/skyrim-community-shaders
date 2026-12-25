@@ -1001,7 +1001,7 @@ bool IsWetnessAttachedToModel()
 #		endif
 }
 
-/** @brief Whether splashes certainly cover the rain flow, from a cheaper occlusion estimate than the lighting uses. */
+/** @brief Whether splashes likely cover the rain flow, from a cheaper occlusion estimate than the lighting uses. */
 bool IsWallRainHidden(float3 worldPosition, float3 vertexNormal)
 {
 #		if defined(SKIN) || defined(HAIR)
@@ -1028,20 +1028,16 @@ bool IsWallRainHidden(float3 worldPosition, float3 vertexNormal)
 WetnessEffects::WallRainState EvaluateWallRain(PS_INPUT input, float3 vertexNormal, bool inWorld, float nearFactor, float2 parallaxOffset)
 {
 	WetnessEffects::WallRainState rainFlow = (WetnessEffects::WallRainState)0;
+	const bool attachToModel = IsWetnessAttachedToModel();
+	// Derivatives are undefined next to pixels that skip the branch below, so take them before it.
+	// Differentiate before adding the camera offset to preserve nearby detail far from the origin.
+	float3 positionDx = ddx(input.WorldPosition.xyz);
+	float3 positionDy = ddy(input.WorldPosition.xyz);
+	float3 rainPositionDx = attachToModel ? ddx(input.ModelPosition.xyz) : positionDx;
+	float3 rainPositionDy = attachToModel ? ddy(input.ModelPosition.xyz) : positionDy;
 	[branch] if (WetnessEffects::GetWallRainFlowBlend(input.WorldPosition.xyz, vertexNormal, inWorld, nearFactor) > 0.0)
 	{
-		// Differentiate before adding the camera offset to preserve nearby detail far from the origin.
-		float3 positionDx = ddx(input.WorldPosition.xyz);
-		float3 positionDy = ddy(input.WorldPosition.xyz);
-		float3 rainPosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
-		float3 rainPositionDx = positionDx;
-		float3 rainPositionDy = positionDy;
-		const bool attachToModel = IsWetnessAttachedToModel();
-		if (attachToModel) {
-			rainPosition = input.ModelPosition.xyz;
-			rainPositionDx = ddx(rainPosition);
-			rainPositionDy = ddy(rainPosition);
-		}
+		float3 rainPosition = attachToModel ? input.ModelPosition.xyz : input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
 		rainPosition += rainPositionDx * parallaxOffset.x + rainPositionDy * parallaxOffset.y;
 		[branch] if (!IsWallRainHidden(input.WorldPosition.xyz, vertexNormal))
 		{
