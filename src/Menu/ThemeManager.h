@@ -43,7 +43,8 @@ using json = nlohmann::json;
  *       "Scale": 1.0,
  *       "Types": {
  *         "Arrow": { "File": "cursor.png", "HotspotX": 0, "HotspotY": 0 },
- *         "TextInput": { "File": "cursor_text.png", "HotspotX": 8, "HotspotY": 12 }
+ *         // SourceTheme (optional): theme folder to take the image from when this theme's own folder lacks it
+ *         "TextInput": { "File": "cursor_text.png", "HotspotX": 8, "HotspotY": 12, "SourceTheme": "DragonBlood" }
  *       }
  *     },
  *

@@ -284,6 +284,7 @@ public:
 			std::string File;
 			float HotspotX = 0.0f;
 			float HotspotY = 0.0f;
+			std::string SourceTheme;  // theme whose folder supplies the image when this theme's own folder lacks it; set by Save As New Theme
 		};
 		struct CursorSettings
 		{
