@@ -40,7 +40,7 @@ namespace
 			++mip;
 		const auto& measured = *source.GetImage(mip, 0, 0);
 		const HRESULT decodeResult = DirectX::IsCompressed(measured.format) ? DirectX::Decompress(measured, kDecodeFormat, decoded) :
-		                                                                 DirectX::Convert(measured, kDecodeFormat, DirectX::TEX_FILTER_DEFAULT, 0.f, decoded);
+		                                                                      DirectX::Convert(measured, kDecodeFormat, DirectX::TEX_FILTER_DEFAULT, 0.f, decoded);
 		if (FAILED(decodeResult))
 			return std::nullopt;
 
