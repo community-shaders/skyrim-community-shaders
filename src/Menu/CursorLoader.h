@@ -20,7 +20,7 @@ namespace Util::CursorLoader
 	 *
 	 * Releases any previously loaded cursors, then loads cursor images for each
 	 * ImGui cursor type from the active theme directory, the directory of the
-	 * theme it was saved from (Cursor.SourceTheme) or the shared cursors directory.
+	 * theme the image came from (SourceTheme) or the shared cursors directory.
 	 * Does nothing if custom cursors are disabled in the theme.
 	 *
 	 * @param menu Pointer to the Menu instance providing theme and path context.
@@ -30,12 +30,15 @@ namespace Util::CursorLoader
 	bool Reload(Menu* menu);
 
 	/**
-	 * @brief The theme whose folder supplies the active theme's cursor images, for a new theme saved from it.
+	 * @brief Records in each cursor type of theme which theme's folder supplies the active theme's image.
 	 *
-	 * That is the active theme if its folder has any cursor image, else the source theme it was itself saved from.
-	 * Empty when neither is known.
+	 * A new theme has no folder of its own, so it finds the images through these. A type whose image is in neither the active
+	 * theme's folder nor its source theme's keeps what it had.
+	 *
+	 * @param menu Menu instance providing the active theme.
+	 * @param theme Copy of the active theme's settings, to be saved as a new theme.
 	 */
-	std::string GetSourceTheme(const Menu& menu);
+	void RecordSourceThemes(const Menu& menu, Menu::ThemeSettings& theme);
 
 	/** @brief Returns the number of cursor image slots that have a loaded texture. */
 	int GetLoadedCount();

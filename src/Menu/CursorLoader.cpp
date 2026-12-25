@@ -54,29 +54,33 @@ namespace Util::CursorLoader
 			return !settings.File.empty() ? settings.File : defaultFile;
 		}
 
-		std::filesystem::path ResolvePath(const Menu& menu, const std::string& fileName)
+		bool IsUsableFile(const std::filesystem::path& path)
 		{
-			if (fileName.empty()) {
-				return {};
-			}
-			const auto& settings = menu.GetSettings();
-			for (const auto* themeName : { &settings.SelectedThemePreset, &settings.Theme.Cursor.SourceTheme }) {
-				if (themeName->empty()) {
-					continue;
-				}
-				auto themePath = Util::PathHelpers::GetThemesPath() / *themeName / fileName;
-				if (std::filesystem::exists(themePath)) {
-					return themePath;
-				}
-			}
-			auto sharedPath = Util::PathHelpers::GetCursorsPath() / fileName;
-			return std::filesystem::exists(sharedPath) ? sharedPath : std::filesystem::path{};
+			std::error_code ec;
+			return (Util::IsPathWithinDirectory(Util::PathHelpers::GetThemesPath(), path) ||
+					   Util::IsPathWithinDirectory(Util::PathHelpers::GetCursorsPath(), path)) &&
+			       std::filesystem::exists(path, ec);
 		}
 
-		bool IsPathAllowed(const std::filesystem::path& path)
+		/** @brief The theme whose folder has the image: the selected theme, else the slot's source theme. Empty when neither does. */
+		std::string FindSourceTheme(const Menu& menu, const Menu::ThemeSettings::CursorImageSettings& settings, const char* defaultFile)
 		{
-			return Util::IsPathWithinDirectory(Util::PathHelpers::GetThemesPath(), path) ||
-			       Util::IsPathWithinDirectory(Util::PathHelpers::GetCursorsPath(), path);
+			for (const auto& themeName : { menu.GetSettings().SelectedThemePreset, settings.SourceTheme }) {
+				if (!themeName.empty() && IsUsableFile(Util::PathHelpers::GetThemesPath() / themeName / EffectiveFile(settings, defaultFile))) {
+					return themeName;
+				}
+			}
+			return {};
+		}
+
+		std::filesystem::path ResolvePath(const Menu& menu, const Menu::ThemeSettings::CursorImageSettings& settings, const char* defaultFile)
+		{
+			const auto fileName = EffectiveFile(settings, defaultFile);
+			if (const auto themeName = FindSourceTheme(menu, settings, defaultFile); !themeName.empty()) {
+				return Util::PathHelpers::GetThemesPath() / themeName / fileName;
+			}
+			const auto sharedPath = Util::PathHelpers::GetCursorsPath() / fileName;
+			return IsUsableFile(sharedPath) ? sharedPath : std::filesystem::path{};
 		}
 	}
 
@@ -91,19 +95,13 @@ namespace Util::CursorLoader
 		}
 	}
 
-	std::string GetSourceTheme(const Menu& menu)
+	void RecordSourceThemes(const Menu& menu, Menu::ThemeSettings& theme)
 	{
-		const auto& settings = menu.GetSettings();
-		const auto& preset = settings.SelectedThemePreset;
-		bool hasImages = false;
-		if (!preset.empty()) {
-			const auto folder = Util::PathHelpers::GetThemesPath() / preset;
-			ForEachSlot(settings.Theme, [&](ImGuiMouseCursor, const char* defaultFile, const Menu::ThemeSettings::CursorImageSettings& image) {
-				std::error_code ec;
-				hasImages = hasImages || std::filesystem::exists(folder / EffectiveFile(image, defaultFile), ec);
-			});
-		}
-		return hasImages ? preset : settings.Theme.Cursor.SourceTheme;
+		ForEachSlot(theme, [&](ImGuiMouseCursor cursor, const char* defaultFile, const Menu::ThemeSettings::CursorImageSettings& settings) {
+			if (auto themeName = FindSourceTheme(menu, settings, defaultFile); !themeName.empty()) {
+				theme.Cursor.Types[static_cast<size_t>(cursor)].SourceTheme = std::move(themeName);
+			}
+		});
 	}
 
 	int GetLoadedCount()
@@ -151,9 +149,8 @@ namespace Util::CursorLoader
 		int loadedCount = 0;
 		int failedCount = 0;
 		ForEachSlot(theme, [&](ImGuiMouseCursor cursor, const char* defaultFile, const Menu::ThemeSettings::CursorImageSettings& settings) {
-			const auto fileName = EffectiveFile(settings, defaultFile);
-			const auto path = ResolvePath(*menu, fileName);
-			if (path.empty() || !IsPathAllowed(path)) {
+			const auto path = ResolvePath(*menu, settings, defaultFile);
+			if (path.empty()) {
 				return;
 			}
 

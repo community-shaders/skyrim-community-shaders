@@ -41,10 +41,10 @@ using json = nlohmann::json;
  *     "UseCustomCursor": false,
  *     "Cursor": {
  *       "Scale": 1.0,
- *       "SourceTheme": "DragonBlood",      // Optional: theme folder to take cursor images from when this theme has none
  *       "Types": {
  *         "Arrow": { "File": "cursor.png", "HotspotX": 0, "HotspotY": 0 },
- *         "TextInput": { "File": "cursor_text.png", "HotspotX": 8, "HotspotY": 12 }
+ *         // SourceTheme (optional): theme folder to take the image from when this theme's own folder lacks it
+ *         "TextInput": { "File": "cursor_text.png", "HotspotX": 8, "HotspotY": 12, "SourceTheme": "DragonBlood" }
  *       }
  *     },
  *
