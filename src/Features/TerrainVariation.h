@@ -78,9 +78,9 @@ public:
 	bool lastMeshTextureResult = false;
 
 	/**
-	 * @brief Resolves whether a diffuse texture is painted on the landscape surface, memoising the result.
+	 * @brief Resolves whether a diffuse texture is a landscape surface, cliff face or mountain slab, memoising the result.
 	 * @details Matches the exact diffuse path of a land texture record, or a texture under a landscape/
-	 * directory that shares its file name with one (a mesh copy kept in a subfolder).
+	 * directory that shares its file name with one (a mesh copy kept in a subfolder) or is a cliff face or mountain slab.
 	 * @param a_name The interned diffuse texture name from the shader property.
 	 * @return True if the texture qualifies for mesh stochastic variation.
 	 */
