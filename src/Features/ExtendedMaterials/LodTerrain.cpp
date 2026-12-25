@@ -103,6 +103,18 @@ namespace
 		return pixels;
 	}
 
+	/** @brief The specular exponent of `landTexture`, or of the land texture `textureSet` belongs to when a seasonal swap gave it. */
+	uint8_t GetSpecularExponent(const RE::TESLandTexture* landTexture, const RE::BGSTextureSet* textureSet)
+	{
+		if (textureSet != landTexture->textureSet) {
+			for (const auto* candidate : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::TESLandTexture>()) {
+				if (candidate && candidate->textureSet == textureSet)
+					return static_cast<uint8_t>(candidate->specularExponent);
+			}
+		}
+		return static_cast<uint8_t>(landTexture->specularExponent);
+	}
+
 	/**
 	 * @brief Decodes a layer for the palette: its diffuse, then its normal map (gloss in alpha; flat with no
 	 * gloss when the set has none), as DecodeTexture packs them.
@@ -138,7 +150,7 @@ namespace
 			const float4 mean = rmaos.size() >= 4 ? float4(rmaos[rmaos.size() - 4], rmaos[rmaos.size() - 3], rmaos[rmaos.size() - 2], rmaos[rmaos.size() - 1]) / 255.0f : float4(1.0f, 1.0f, 1.0f, 1.0f);
 			pbr = mean * float4(pbrData->roughnessScale, 1.0f, 1.0f, pbrData->specularLevel);
 		}
-		specularExponent = static_cast<uint8_t>(static_cast<int>(Util::ResolveSeasonalSpecularExponent(*landTexture)));
+		specularExponent = GetSpecularExponent(landTexture, textureSet);
 
 		const char* normalPath = textureSet->GetTexturePath(RE::BSTextureSet::Texture::kNormal);
 		auto normal = normalPath && *normalPath ? DecodeTexture(normalPath) : std::vector<uint8_t>{};
@@ -348,6 +360,11 @@ void LodTerrain::Update()
 		// Slots are keyed by cell coordinates only, so the previous world's cells would read as this world's
 		// until replaced, and a cell with no LAND here never replaces its slot.
 		ClearData();
+		{
+			// Seasonal swaps resolve against the current world, so the previous world's queued cells must not run.
+			std::lock_guard lock(mutex);
+			requests.clear();
+		}
 		Post(ResetRequest{ current });
 	}
 

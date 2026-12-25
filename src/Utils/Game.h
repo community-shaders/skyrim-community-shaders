@@ -239,9 +239,6 @@ namespace Util
 	 */
 	[[nodiscard]] RE::BGSTextureSet* ResolveSeasonalSwap(RE::BGSTextureSet* textureSet);
 
-	/** @brief The specular exponent of the land texture Seasons of Skyrim swaps `landTexture` to, or its own if unswapped. */
-	[[nodiscard]] float ResolveSeasonalSpecularExponent(const RE::TESLandTexture& landTexture);
-
 	// TESForm formatting helpers
 	std::string FormatTESForm(const RE::TESForm* form);
 	std::string FormatWeather(const RE::TESWeather* weather);
