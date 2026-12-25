@@ -1002,7 +1002,7 @@ bool HasBackLighting()
 
 #	define LinearSampler SampColorSampler
 
-#	if defined(RAYTRACED_GI) && (!defined(DEFERRED) || defined(WETNESS_EFFECTS))
+#	if defined(RAYTRACED_GI) && (!defined(DEFERRED) || defined(WETNESS_EFFECTS) || defined(TRUE_PBR))
 #		include "RTGI/Forward.hlsli"
 #	endif
 #	if defined(RAYTRACED_GI) && defined(DEFERRED)
@@ -1029,12 +1029,16 @@ bool HasBackLighting()
 #	if defined(WORLD_REFLECTIONS) && !defined(DEFERRED)
 float3 GetReflectedLight(float3 normal, float3 view, float roughness, float3 positionMS)
 {
+	float3 light;
 #		if defined(IBL)
 	const bool inScene = Permutation::ExtraShaderDescriptor & (Permutation::ExtraFlags::InWorld | Permutation::ExtraFlags::InReflection);
 	// StaticSpecularIBLTexture has 8 mips
-	[branch] if (SharedData::iblSettings.EnableIBL && SharedData::iblSettings.UseStaticIBL && !inScene) return ImageBasedLighting::StaticSpecularIBLTexture.SampleLevel(SampColorSampler, reflect(-view, normal).xzy, roughness * 7.0).xyz;
+	[branch] if (SharedData::iblSettings.EnableIBL && SharedData::iblSettings.UseStaticIBL && !inScene)
+		light = ImageBasedLighting::StaticSpecularIBLTexture.SampleLevel(SampColorSampler, reflect(-view, normal).xzy, roughness * 7.0).xyz;
+	else
 #		endif
-	return RTGI::ReflectedLight(positionMS, normal, view, roughness);
+		light = RTGI::ReflectedLight(positionMS, normal, view, roughness);
+	return light;
 }
 #	endif
 
@@ -3351,6 +3355,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 		directionalAmbientColor = GetAmbientLighting(ambientNormal, input.WorldPosition.xyz, inWorld, inReflection);
 
+#	if defined(RAYTRACED_GI) && defined(DEFERRED) && defined(TRUE_PBR)
+	// The probes' light is added later, by an albedo that holds what shines through too. The game's ambient light could
+	// not be told from that albedo, so it is left out here
+	if (RTGI::Grids[0].Ready)
+		directionalAmbientColor = 0.0;
+#	endif
+
 #	if defined(LANDSCAPE)
 	if (SharedData::lodBlendingSettings.DisableTerrainVertexColors)
 		input.Color.xyz = 1;
@@ -3479,6 +3490,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		{
 			float3 transmissionNormal = side == 0 ? ambientNormal : -ambientNormal;
 			float3 ambientColor = GetAmbientLighting(transmissionNormal, input.WorldPosition.xyz, inWorld, inReflection);
+#		if defined(RAYTRACED_GI) && defined(DEFERRED)
+			// The probes' light is added later, by the albedo
+			if (RTGI::Grids[0].Ready)
+				ambientColor = 0.0;
+#		endif
 			float3 transmittedAmbient = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal,
 				input.WorldPosition.xyz, vertexAO, isFoliage ? material.Thickness : 1.0f);
 			if (side == 0) {
@@ -3543,6 +3559,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		color.xyz += backAmbientColor;
 		transmittedAmbientColor += backAmbientColor;
 	}
+#		if defined(RAYTRACED_GI) && defined(DEFERRED)
+	// The probes' light shines through as well, and is added by the albedo
+	outputAlbedo += indirectLobeWeights.frontTransmission * Color::PBRLightingScale * vertexColor;
+	outputAlbedo += PBR::GetThinSurfaceBackAmbient(outputAlbedo, indirectLobeWeights.backTransmission * Color::PBRLightingScale * vertexColor);
+#		endif
 #	endif
 
 #	if !defined(DEFERRED)
@@ -3858,7 +3879,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.Reflectance = float4(indirectLobeWeights.specular, psout.Diffuse.w);
 	psout.NormalGlossiness = float4(GBuffer::EncodeNormal(screenSpaceNormal), saturate(1.0 - material.Roughness), psout.Diffuse.w);
 
-	// Ambient light that comes through the surface is not counted: it keeps the game's
+	// Ambient light that comes through the surface is not counted
 	float masksZ = Color::RGBToYCoCg(directionalAmbientColor).x;
 
 	float masks2AO = vertexAO;

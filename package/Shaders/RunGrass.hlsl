@@ -515,9 +515,24 @@ bool IsFullShading(PS_INPUT input)
 
 #	define LinearSampler SampBaseSampler
 
-#	if defined(RAYTRACED_GI) && defined(WETNESS_EFFECTS)
+#	if defined(RAYTRACED_GI)
 #		include "RTGI/Forward.hlsli"
 #	endif
+
+// The game's ambient light. Where the probes light the world their light is added later, by the albedo, and takes its place
+float3 GetGrassAmbient(float3 normal, float3 position)
+{
+	float3 ambient = Color::Ambient(max(0, SharedData::GetAmbient(normal)));
+#	if defined(IBL)
+	if (SharedData::iblSettings.EnableIBL)
+		ambient = ImageBasedLighting::GetDiffuseIBL(ambient, -normal, position);
+#	endif
+#	if defined(RAYTRACED_GI)
+	if (RTGI::Grids[0].Ready)
+		ambient = 0.0;
+#	endif
+	return ambient;
+}
 
 #	if defined(LIGHT_LIMIT_FIX)
 float GetGrassLocalShadow(LightLimitFix::Light light, float3 positionWS, float noise, bool fullShading)
@@ -838,15 +853,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #				endif
 
 	float3 directColor = totalLighting.diffuse + totalLighting.transmission;
-	float3 frontAmbientColor = Color::Ambient(max(0, SharedData::GetAmbient(normal)));
-#				if defined(IBL)
-	if (SharedData::iblSettings.EnableIBL)
-		frontAmbientColor = ImageBasedLighting::GetDiffuseIBL(frontAmbientColor, -normal, input.WorldPosition.xyz);
-#				endif
+	float3 frontAmbientColor = GetGrassAmbient(normal, input.WorldPosition.xyz);
 	directColor += indirectLobes.diffuse * frontAmbientColor;
 	float3 outputAlbedo = indirectLobes.diffuse;
 	float3 directionalAmbientColor = frontAmbientColor * outputAlbedo;
-	float3 passedAmbientColor = directionalAmbientColor;
 
 	[unroll] for (uint side = 0; side < 2; ++side)
 	{
@@ -854,23 +864,20 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		[branch] if (any(transmissionWeight > 0.0f))
 		{
 			float3 transmissionNormal = side == 0 ? normal : -normal;
-			float3 ambientColor = frontAmbientColor;
-			if (side == 1) {
-				ambientColor = Color::Ambient(max(0, SharedData::GetAmbient(transmissionNormal)));
-#				if defined(IBL)
-				if (SharedData::iblSettings.EnableIBL)
-					ambientColor = ImageBasedLighting::GetDiffuseIBL(ambientColor, -transmissionNormal, input.WorldPosition.xyz);
-#				endif
-			}
+			float3 ambientColor = side == 0 ? frontAmbientColor : GetGrassAmbient(transmissionNormal, input.WorldPosition.xyz);
 			float3 transmittedAmbientColor = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal,
 				input.WorldPosition.xyz, vertexAO, material.Thickness);
 			if (side == 1)
-				transmittedAmbientColor = PBR::GetThinSurfaceBackAmbient(passedAmbientColor, transmittedAmbientColor);
+				transmittedAmbientColor = PBR::GetThinSurfaceBackAmbient(directionalAmbientColor, transmittedAmbientColor);
 			directColor += transmittedAmbientColor;
-			passedAmbientColor += transmittedAmbientColor;
+			directionalAmbientColor += transmittedAmbientColor;
 		}
 	}
-	// Deferred diffuse and GI use reflection albedo without transmission.
+#				if defined(RAYTRACED_GI)
+	// The probes' light shines through as well, and is added by the albedo
+	outputAlbedo += indirectLobes.frontTransmission;
+	outputAlbedo += PBR::GetThinSurfaceBackAmbient(outputAlbedo, indirectLobes.backTransmission);
+#				endif
 
 	[branch] if ((PBRFlags & PBR::Flags::HasEmissive) != 0)
 	{
@@ -1174,11 +1181,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	diffuseColor += lightsDiffuseColor;
 
-	float3 frontAmbientColor = Color::Ambient(max(0, SharedData::GetAmbient(normal)));
-#				if defined(IBL)
-	if (SharedData::iblSettings.EnableIBL)
-		frontAmbientColor = ImageBasedLighting::GetDiffuseIBL(frontAmbientColor, -normal, input.WorldPosition.xyz);
-#				endif
+	float3 frontAmbientColor = GetGrassAmbient(normal, input.WorldPosition.xyz);
 
 	float3 reflectance = 0;
 	float3 diffuseLobeWeight = reflectionAlbedo;
@@ -1192,7 +1195,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float3 directionalAmbientColor = ColorManagement::SceneColor::ScaleByLinear(frontAmbientColor * diffuseLobeWeight, canopyVisibility);
 	diffuseColor += directionalAmbientColor;
-	float3 passedAmbientColor = directionalAmbientColor;
 
 	[unroll] for (uint side = 0; side < 2; ++side)
 	{
@@ -1200,22 +1202,20 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		[branch] if (any(transmissionAlbedo > 0.0))
 		{
 			float3 transmissionNormal = side == 0 ? normal : -normal;
-			float3 ambientColor = frontAmbientColor;
-			if (side == 1) {
-				ambientColor = Color::Ambient(max(0, SharedData::GetAmbient(transmissionNormal)));
-#				if defined(IBL)
-				if (SharedData::iblSettings.EnableIBL)
-					ambientColor = ImageBasedLighting::GetDiffuseIBL(ambientColor, -transmissionNormal, input.WorldPosition.xyz);
-#				endif
-			}
+			float3 ambientColor = side == 0 ? frontAmbientColor : GetGrassAmbient(transmissionNormal, input.WorldPosition.xyz);
 			float3 transmittedAmbientColor = GetThinSurfaceTransmissionLighting(ambientColor, transmissionAlbedo, transmissionNormal,
 				input.WorldPosition.xyz, vertexAO, complex ? grassOpacity : 1.0);
 			if (side == 1)
-				transmittedAmbientColor = PBR::GetThinSurfaceBackAmbient(passedAmbientColor, transmittedAmbientColor);
+				transmittedAmbientColor = PBR::GetThinSurfaceBackAmbient(directionalAmbientColor, transmittedAmbientColor);
 			diffuseColor += transmittedAmbientColor;
-			passedAmbientColor += transmittedAmbientColor;
+			directionalAmbientColor += transmittedAmbientColor;
 		}
 	}
+#				if defined(RAYTRACED_GI)
+	// The probes' light shines through as well, and is added by the albedo
+	diffuseLobeWeight = ColorManagement::SceneColor::ScaleByLinear(diffuseLobeWeight + frontTransmissionAlbedo, canopyVisibility);
+	diffuseLobeWeight += PBR::GetThinSurfaceBackAmbient(diffuseLobeWeight, ColorManagement::SceneColor::ScaleByLinear(backTransmissionAlbedo, canopyVisibility));
+#				endif
 
 	diffuseColor += transmissionRadiance;
 

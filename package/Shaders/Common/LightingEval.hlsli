@@ -299,8 +299,8 @@ float3 GetAmbientLighting(float3 normal, float3 position, bool inWorld, bool inR
 float3 GetThinSurfaceTransmissionLighting(float3 ambientColor, float3 transmissionWeight, float3 transmissionNormal,
 	float3 worldPosition, float vertexAO, float skyOccluderOpacity)
 {
-#	if defined(IBL) && !defined(GRASS_LIGHTING)
-	// What shines through is not replaced by the probes' light, so it takes its final ambient light here. Grass hands it over
+#	if defined(IBL) && !defined(GRASS_LIGHTING) && !defined(DEFERRED)
+	// Without a later pass the probes' light does not replace what shines through, so it takes its final ambient light here
 	if (SharedData::iblSettings.EnableIBL && ImageBasedLighting::LitByProbes())
 		ambientColor = ImageBasedLighting::GetDiffuseIBL(ImageBasedLighting::GetDiffuseIBLTerms(ambientColor, -transmissionNormal), worldPosition);
 #	endif

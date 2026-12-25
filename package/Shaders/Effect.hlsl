@@ -488,13 +488,20 @@ float GetAuthoredColorScale(float3 light)
 	return saturate(Color::RGBToLuminance(light));
 }
 
+/** @brief Ambient light around an effect: the probes' where they light the world, else the game's or that of image based lighting. */
+float3 GetSceneAmbient(float3 worldPosition)
+{
+	float3 ambient = ShadowSampling::GetAmbientLighting(worldPosition);
+#	if defined(RAYTRACED_GI)
+	ambient = RTGI::AmbientLight(ambient, worldPosition, float3(0, 0, 1));
+#	endif
+	return ambient;
+}
+
 #	if defined(LIGHTING)
 float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPosition, inout float shadowVariance)
 {
-	float3 sceneAmbientColor = ShadowSampling::GetAmbientLighting(worldPosition);
-#		if defined(RAYTRACED_GI)
-	sceneAmbientColor = RTGI::AmbientLight(sceneAmbientColor, worldPosition, float3(0, 0, 1));
-#		endif
+	float3 sceneAmbientColor = GetSceneAmbient(worldPosition);
 	bool suppressExternalEmittance = SharedData::InInterior && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SuppressExternalEmittance);
 
 	// Scene lighting, not the engine's DLightColor, so features that change the sun or ambient (IBL, Physical Sky) reach effects
@@ -814,7 +821,7 @@ PS_OUTPUT main(PS_INPUT input)
 			// The vertex tint only colours the fog here; brightness comes from the scene lighting
 			float3 volumetricFogTint = BaseColor.xyz;
 			volumetricFogTint /= max(max(max(volumetricFogTint.x, volumetricFogTint.y), volumetricFogTint.z), 1.0);
-			float3 volumetricFogLight = ShadowSampling::GetDirectionalLighting() * volumetricFogShadow + ShadowSampling::GetAmbientLighting(input.WorldPosition.xyz);
+			float3 volumetricFogLight = ShadowSampling::GetDirectionalLighting() * volumetricFogShadow + GetSceneAmbient(input.WorldPosition.xyz);
 			baseColor.xyz = pow(max(volumetricFogTint * baseTexColor.xyz, 0.0), SharedData::enbSettings.VolumetricFogCurve) * volumetricFogLight * volumetricFogScale * 0.5;
 			lightingInfluence = 0.0;
 		}
@@ -913,7 +920,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		endif
 	if (applyViewRayShadow) {
 		// One call site: each GetShadowedSceneLight inlines the whole view-ray shadow loop.
-		const float3 sceneLight = ShadowSampling::GetSceneLightingColor(input.WorldPosition.xyz);
+		const float3 sceneLight = GetSceneAmbient(input.WorldPosition.xyz) + ShadowSampling::GetDirectionalLighting();
 		const float3 shadowedLight = GetShadowedSceneLight(sceneLight, input.WorldPosition.xyz, input.Position.xy, depth, shadowVariance);
 #		if defined(PHYSICAL_SKY)
 		if (SharedData::physSkyData.enabled && SharedData::physSkyData.lightSkyStatics)

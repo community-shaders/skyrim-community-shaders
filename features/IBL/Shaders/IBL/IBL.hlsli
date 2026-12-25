@@ -175,8 +175,10 @@ namespace ImageBasedLighting
 	/// Ambient light of what the probes do not light. The rest keeps the game's, which their light then takes the place of.
 	float3 GetDiffuseIBL(float3 vanillaDALC, float3 rayDir, float3 positionMS = float3(0, 0, 0))
 	{
-		[branch] if (LitByProbes()) return vanillaDALC;
-		return GetDiffuseIBL(GetDiffuseIBLTerms(vanillaDALC, rayDir), positionMS);
+		float3 ambient = vanillaDALC;
+		[branch] if (!LitByProbes())
+			ambient = GetDiffuseIBL(GetDiffuseIBLTerms(vanillaDALC, rayDir), positionMS);
+		return ambient;
 	}
 
 	// Integrate radiance against the normalized HG phase, rather than a surface cosine lobe.
