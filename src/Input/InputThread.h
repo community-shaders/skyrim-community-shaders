@@ -31,7 +31,7 @@ namespace Input::Thread
 	/** @brief Where the mouse counts come from. */
 	enum class Source : std::uint8_t
 	{
-		None,         // the thread is not running
+		None,         // nothing is read yet: the thread is not running, or has not been told the setting
 		RawInput,     // Raw Input on the thread's window
 		DirectInput,  // the game's DirectInput mouse, read by the thread at 1 kHz: the fallback, or the setting
 	};
@@ -56,8 +56,8 @@ namespace Input::Thread
 	Sample Read();
 
 	/**
-	 * @brief The mouse source the user picked: Raw Input (true, the default) or DirectInput read by the thread. Game poll, after
-	 * ServeMouseDevice; the thread switches at its next wake.
+	 * @brief The mouse source the user picked: Raw Input (true) or DirectInput read by the thread. The thread reads nothing before the
+	 * first call, and switches at its next wake. Game poll, after ServeMouseDevice.
 	 */
 	void SetRawInput(bool a_rawInput);
 
