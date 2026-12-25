@@ -121,9 +121,10 @@ struct LandscapeSeamsFix : EngineFix
 	/**
 	 * @brief Lets loaded land blend toward a cell that is not loaded, as that cell's own land will once it loads.
 	 * @param a_quads Quadrants 0 south-west, 1 south-east, 2 north-west, 3 north-east. Quads already known keep their data, but unloaded ones take the current season's PBR state.
+	 * @return True when loaded land would draw the cell as TruePBR.
 	 * @note Any thread.
 	 */
-	void AddUnloadedCell(uint32_t a_worldSpace, int32_t a_cellX, int32_t a_cellY, const std::array<BorderQuad, 4>& a_quads);
+	bool AddUnloadedCell(uint32_t a_worldSpace, int32_t a_cellX, int32_t a_cellY, const std::array<BorderQuad, 4>& a_quads);
 	/** @brief Quads whose blend changed since the last call. */
 	std::unordered_set<QuadKey, QuadKeyHash> TakeChangedQuads();
 

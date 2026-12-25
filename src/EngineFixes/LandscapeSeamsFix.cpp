@@ -738,11 +738,11 @@ void LandscapeSeamsFix::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* a_land)
 	Rebuild(keys);
 }
 
-void LandscapeSeamsFix::AddUnloadedCell(uint32_t a_worldSpace, int32_t a_cellX, int32_t a_cellY, const std::array<BorderQuad, 4>& a_quads)
+bool LandscapeSeamsFix::AddUnloadedCell(uint32_t a_worldSpace, int32_t a_cellX, int32_t a_cellY, const std::array<BorderQuad, 4>& a_quads)
 {
 	// Install leaves the fix off without it.
 	if (!globals::features::truePBR.loaded)
-		return;
+		return false;
 
 	// As TruePBR::IsPBRLand decides for the whole cell.
 	const bool pbr = std::ranges::any_of(a_quads, [](const BorderQuad& a_quad) {
@@ -772,6 +772,7 @@ void LandscapeSeamsFix::AddUnloadedCell(uint32_t a_worldSpace, int32_t a_cellX, 
 	}
 
 	Rebuild(keys);
+	return pbr;
 }
 
 std::unordered_set<LandscapeSeamsFix::QuadKey, LandscapeSeamsFix::QuadKeyHash> LandscapeSeamsFix::TakeChangedQuads()

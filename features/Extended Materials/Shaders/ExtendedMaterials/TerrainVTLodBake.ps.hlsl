@@ -50,7 +50,8 @@ void Accumulate(uint2 texel, float f, inout float weights[6], inout float3 color
 #define EM_LOD_TERRAIN_BLEND_LAYERS 24
 
 /// Reads absolute quad `quad`'s layers at vertex position `grid` (0-16), weights summing to `share`; false when its cell is not loaded.
-bool ReadQuad(int2 quad, float2 grid, float share, out uint slices[6], out float weights[6], out float3 vertexColor)
+/// `pbr`: the cell has a TruePBR layer, so loaded land shades all of it as TruePBR (TruePBR::IsPBRLand).
+bool ReadQuad(int2 quad, float2 grid, float share, out uint slices[6], out float weights[6], out float3 vertexColor, out bool pbr)
 {
 	vertexColor = 0;
 	[unroll] for (uint n = 0; n < 6; n++)
@@ -63,6 +64,7 @@ bool ReadQuad(int2 quad, float2 grid, float share, out uint slices[6], out float
 	int2 base;
 	uint2 packed;
 	const bool found = LodTerrainQuad(quad, v0, base, packed);
+	pbr = (packed.y >> 16) != 0;
 	[branch] if (found && share > 0.0)
 	{
 		Accumulate(LodTerrainData.Load(int3(base, 0)).xy, (1 - f.x) * (1 - f.y), weights, vertexColor);
@@ -130,16 +132,19 @@ PSOut TerrainVTLodBakePS(VSOut input)
 	float weights[EM_LOD_TERRAIN_BLEND_LAYERS];
 	float3 vertexColor = 0;
 	bool loaded = false;
+	bool pbr = false;
 	float share = 0;
 	[unroll] for (uint n = 0; n < 4; n++)
 	{
 		uint quadSlices[6];
 		float quadWeights[6];
 		float3 quadColor;
-		const bool found = ReadQuad(quads[n], grids[n], shares[n], quadSlices, quadWeights, quadColor);
+		bool quadPbr;
+		const bool found = ReadQuad(quads[n], grids[n], shares[n], quadSlices, quadWeights, quadColor, quadPbr);
 		if (n == 0) {
 			loaded = found;
 			vertexColor = quadColor;
+			pbr = quadPbr;
 		}
 		[unroll] for (uint i = 0; i < 6; i++)
 		{
@@ -157,7 +162,6 @@ PSOut TerrainVTLodBakePS(VSOut input)
 		float4 normalGloss = 0;
 		float specPower = 0;
 		float4 rmaos = 0;
-		bool pbr = false;
 		float height = 0;
 		float total = 0;
 		[loop] for (uint k = 0; k < EM_LOD_TERRAIN_BLEND_LAYERS; k++)
@@ -178,7 +182,7 @@ PSOut TerrainVTLodBakePS(VSOut input)
 			if (heightBlend)
 				w = smoothstep(0, 1, w);
 			// Sharpened, any weight can lead once divided by the total, so a cutoff would show as a step.
-			[branch] if (w > (heightBlend ? 0.0 : 2e-3))
+			[branch] if (w > 0.0)
 			{
 				// As loaded TruePBR land: a TruePBR set's RMAOS, two-channel normal; a legacy set beside one gets
 				// roughness 1 - gloss and no specular.
@@ -197,6 +201,8 @@ PSOut TerrainVTLodBakePS(VSOut input)
 				if (layerPbr) {
 					const float2 xy = normal.xy * 2.0 - 1.0;
 					normal.z = sqrt(saturate(1.0 - dot(xy, xy))) * 0.5 + 0.5;
+					// Its alpha is no gloss, which a legacy cell blending toward a TruePBR one would read it as.
+					normal.w = pbr ? normal.w : 0.0;
 				} else {
 					layerRmaos = float4(1.0 - normal.w, 0.0, 1.0, 0.0);
 				}
@@ -207,7 +213,6 @@ PSOut TerrainVTLodBakePS(VSOut input)
 				normalGloss += normal * w;
 				specPower += LodTerrainSpecPower[slice >> 2][slice & 3] * w;
 				rmaos += layerRmaos * w;
-				pbr = pbr || layerPbr;
 				height += (diffuse.a - 0.5) * w;
 				total += w;
 			}

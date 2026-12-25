@@ -710,9 +710,13 @@ LodTerrain::CellJob LodTerrain::BuildCell(const LoadRequest& request, const Land
 
 		const size_t quadTexel = (qy * 4 + qx * 2) * 4;
 		job.quads[quadTexel] = slices[0] | (slices[1] << 8) | (slices[2] << 16) | (static_cast<uint32_t>(slices[3]) << 24);
-		job.quads[quadTexel + 1] = slices[4] | (slices[5] << 8) | 0xFFFF0000u;
+		job.quads[quadTexel + 1] = slices[4] | (slices[5] << 8);
 		job.quads[quadTexel + 4] = Key(request.x, request.y);
 	}
-	LandscapeSeamsFix::GetInstance().AddUnloadedCell(workerWorldSpace->GetFormID(), request.x, request.y, borders);
+	if (LandscapeSeamsFix::GetInstance().AddUnloadedCell(workerWorldSpace->GetFormID(), request.x, request.y, borders)) {
+		// Above the last two slices: ReadQuad's `pbr`.
+		for (size_t quadTexel = 0; quadTexel < job.quads.size(); quadTexel += 8)
+			job.quads[quadTexel + 1] |= 1u << 16;
+	}
 	return job;
 }
