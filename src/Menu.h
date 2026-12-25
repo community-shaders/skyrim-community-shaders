@@ -291,6 +291,7 @@ public:
 			std::string File;  // legacy arrow file (migrated into Types[Arrow] on load)
 			float HotspotX = 0.0f;
 			float HotspotY = 0.0f;
+			std::string SourceTheme;  // theme whose folder supplies the images this theme's own folder lacks; set by Save As New Theme
 			std::array<CursorImageSettings, ImGuiMouseCursor_COUNT> Types = {};
 		} Cursor;
 		// Scrollbar opacity settings

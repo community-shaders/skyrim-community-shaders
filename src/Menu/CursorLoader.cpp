@@ -59,9 +59,12 @@ namespace Util::CursorLoader
 			if (fileName.empty()) {
 				return {};
 			}
-			const auto& preset = menu.GetSettings().SelectedThemePreset;
-			if (!preset.empty()) {
-				auto themePath = Util::PathHelpers::GetThemesPath() / preset / fileName;
+			const auto& settings = menu.GetSettings();
+			for (const auto* themeName : { &settings.SelectedThemePreset, &settings.Theme.Cursor.SourceTheme }) {
+				if (themeName->empty()) {
+					continue;
+				}
+				auto themePath = Util::PathHelpers::GetThemesPath() / *themeName / fileName;
 				if (std::filesystem::exists(themePath)) {
 					return themePath;
 				}
@@ -86,6 +89,21 @@ namespace Util::CursorLoader
 			arrow.HotspotX = theme.Cursor.HotspotX;
 			arrow.HotspotY = theme.Cursor.HotspotY;
 		}
+	}
+
+	std::string GetSourceTheme(const Menu& menu)
+	{
+		const auto& settings = menu.GetSettings();
+		const auto& preset = settings.SelectedThemePreset;
+		bool hasImages = false;
+		if (!preset.empty()) {
+			const auto folder = Util::PathHelpers::GetThemesPath() / preset;
+			ForEachSlot(settings.Theme, [&](ImGuiMouseCursor, const char* defaultFile, const Menu::ThemeSettings::CursorImageSettings& image) {
+				std::error_code ec;
+				hasImages = hasImages || std::filesystem::exists(folder / EffectiveFile(image, defaultFile), ec);
+			});
+		}
+		return hasImages ? preset : settings.Theme.Cursor.SourceTheme;
 	}
 
 	int GetLoadedCount()

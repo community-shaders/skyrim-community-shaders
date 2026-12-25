@@ -161,7 +161,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Scale,
 	File,
 	HotspotX,
-	HotspotY)
+	HotspotY,
+	SourceTheme)
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Menu::ThemeSettings,
