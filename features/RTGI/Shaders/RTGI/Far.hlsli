@@ -12,8 +12,8 @@
 #	include "IBL/IBL.hlsli"
 #endif
 
-// The light from beyond the probes: what a ray brings that hits nothing, and what takes over where the last cascade
-// ends. For surfaces that is the ambient light of the place; their reflections take the sky from its cube map
+// The light from beyond the probes: what a ray brings that hits nothing, and what takes over where the probes
+// know nothing. For surfaces that is the ambient light of the place; their reflections take the sky from its cube map
 namespace RTGI
 {
 	bool HasSky()

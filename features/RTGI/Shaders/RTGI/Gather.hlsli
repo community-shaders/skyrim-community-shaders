@@ -24,17 +24,25 @@ namespace RTGI
 		return (info & PROBE_TRACED) && !(info & PROBE_INACTIVE) && (info & PROBE_BACKFACES) <= RAYS_PER_PROBE / 4;
 	}
 
+	// How far a probe is from being inside something, up to 1. One in a hollow, as under a ramp of planks, sees only some
+	// back faces and could still answer, but its darkness would show through what covers it
+	float Openness(uint info)
+	{
+		float open = 1.0 - float(info & PROBE_BACKFACES) * 4.0 / float(RAYS_PER_PROBE);
+		return max(open * open, 1e-3);
+	}
+
 	// How much a probe counts for a surface, but for its place in the cell
-	float ProbeWeight(uint2 tile, float3 probePosition, float3 surface, float3 position, float3 normal, float spacing)
+	float ProbeWeight(uint info, uint2 tile, float3 probePosition, float3 surface, float3 position, float3 normal)
 	{
 		// Facing the probe, from the surface itself rather than the biased point
 		float3 fromSurface = probePosition - surface;
 		float facing = (dot(fromSurface, normal) / max(length(fromSurface), 1e-2) + 1.0) * 0.5;
-		float weight = facing * facing + 0.2;
+		float weight = (facing * facing + 0.02) * Openness(info);
 
 		// Chebyshev's bound on what of the probe's surroundings lies beyond the point. It never quite rules a
 		// probe out: where none sees the point, all share it
-		float3 toProbe = (probePosition - position) / spacing;
+		float3 toProbe = (probePosition - position) / Spacing;
 		float range = max(length(toProbe), 1e-4);
 		float2 moments = DistanceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, DISTANCE_TILE, DISTANCE_TEXELS, -toProbe / range), 0);
 		if (range > moments.x) {
@@ -58,71 +66,80 @@ namespace RTGI
 		return trilinear.x * trilinear.y * trilinear.z;
 	}
 
-	// How much a cascade answers for a point before the next one does. The fade is measured from the point the
-	// cascades follow, not from the window, which moves a whole cell at a time
-	float CascadeFade(uint cascade, float3 position)
+	// How much the grid answers for a place: less towards the edge of its window
+	float GridFade(float3 position)
 	{
-		float3 edges = float3((ProbeCounts.xyz >> 1) - 1) - abs(position - CascadeOrigin[cascade].xyz) / CascadeOrigin[cascade].w;
-		return saturate(min(edges.x, min(edges.y, edges.z)));
+		static const float WIDTH = 4.0;  // Cells
+		float3 grid = position / Spacing - float3(GridBase);
+		float3 edges = min(grid, float3(GridCounts - 1) - grid);
+		return saturate(min(edges.x, min(edges.y, edges.z)) / WIDTH);
 	}
 
-	bool SampleCascade(uint cascade, float3 surface, float3 position, float3 normal, out float3 irradiance)
+	// How much of a cell its probes know. New ones fade in, and points whose probe is still to come know nothing.
+	// Points that rest and probes in something solid never answer, and leave their share to the others
+	struct Knowledge
 	{
-		float spacing = CascadeOrigin[cascade].w;
-		int3 n = ProbeCounts.xyz;
-		int3 base = CascadeBase[cascade].xyz;
-		float3 grid = position / spacing - float3(base);
-		int3 corner = clamp(int3(floor(grid)), 0, n - 2);
-		float3 alpha = saturate(grid - float3(corner));
+		float known, whole;
 
-		float3 sum = 0.0;
-		float weightSum = 0.0;
-		uint usable = 0;
-		[loop] for (uint i = 0; i < 8; i++)
+		// The weight of a probe that answers, or 0
+		float Add(uint probe, uint info, float corner)
 		{
-			int3 offset = int3(i & 1, (i >> 1) & 1, i >> 2);
-			int3 coord = base + corner + offset;
-			uint probe = ProbeIndex(cascade, RingPlace(coord));
-			if (!Usable(ProbeInfo[probe]))
-				continue;
-			usable++;
-			float3 probePosition = float3(coord) * spacing + ProbeData[probe].xyz;
-			uint2 tile = ProbeTile(probe);
-			float weight = ProbeWeight(tile, probePosition, surface, position, normal, spacing) * CornerWeight(alpha, offset);
-
-			// Probes blend by the square root of their light
-			float3 stored = IrradianceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, normal), 0).rgb;
-			sum += weight * pow(max(stored, 0.0), IRRADIANCE_GAMMA * 0.5);
-			weightSum += weight;
+			if (probe == RESTING_POINT || (info & PROBE_TRACED) && !Usable(info))
+				return 0.0;
+			float faded = float((info >> PROBE_FADE_SHIFT) & PROBE_FADE) / float(PROBE_FADE);
+			whole += corner;
+			known += corner * faded;
+			return corner * faded;
 		}
-		irradiance = sum / max(weightSum, 1e-30);
-		irradiance *= irradiance;
-		// A cell with probes answers for itself even when they hardly see the point: a coarser cascade would
-		// only bring light from further away, through the walls between
-		return usable > 0 && weightSum > 0.0;
+
+		float Share()
+		{
+			return known / max(whole, 1e-6);
+		}
+	};
+
+	// Mean radiance at a surface over the hemisphere around a direction, cosine weighted: from the probes around it, and
+	// from the light from beyond as far as those do not know
+	float3 GatherTowards(float3 surface, float3 normal, float3 view, float3 towards)
+	{
+		float3 position = surface + normal * NormalBias + view * ViewBias;
+		float share = GridFade(position);
+		float3 result = 0.0;
+		[branch] if (share > 0.0)
+		{
+			float3 alpha;
+			int3 corner = GridCorner(position, alpha);
+			float3 sum = 0.0;
+			float weightSum = 0.0;
+			Knowledge cell = (Knowledge)0;
+			[loop] for (uint i = 0; i < 8; i++)
+			{
+				int3 offset = CellCorner(i), coord = corner + offset;
+				uint probe = FindProbe(coord);
+				uint info = ProbeInfo[probe];
+				float weight = cell.Add(probe, info, CornerWeight(alpha, offset));
+				if (weight <= 0.0)
+					continue;
+				uint2 tile = ProbeTile(probe);
+				weight *= ProbeWeight(info, tile, float3(coord) * Spacing + ProbeData[probe].xyz, surface, position, normal);
+
+				// Probes blend by the square root of their light
+				float3 stored = IrradianceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, towards), 0).rgb;
+				sum += weight * pow(max(stored, 0.0), IRRADIANCE_GAMMA * 0.5);
+				weightSum += weight;
+			}
+			share *= weightSum > 0.0 ? cell.Share() : 0.0;
+			sum /= max(weightSum, 1e-30);
+			result = share * sum * sum;
+		}
+		if (share < 0.999)
+			result += (1.0 - share) * FarAmbient(towards, true);
+		return result;
 	}
 
-	// Mean radiance over a surface's hemisphere, cosine weighted: the finest cascade that holds it, faded into
-	// the next towards its edge, and the last into the light from beyond
 	float3 GatherIrradiance(float3 position, float3 normal, float3 view)
 	{
-		float3 result = 0.0;
-		float remaining = 1.0;
-		float3 biased = position + normal * NormalBias + view * ViewBias;
-		[loop] for (uint cascade = 0; cascade < CascadeCount; cascade++)
-		{
-			float fade = CascadeFade(cascade, biased);
-			float3 irradiance;
-			if (fade > 0.0 && SampleCascade(cascade, position, biased, normal, irradiance)) {
-				result += remaining * fade * irradiance;
-				remaining *= 1.0 - fade;
-			}
-			if (remaining < 1e-3)
-				break;
-		}
-		if (remaining >= 1e-3)
-			result += remaining * FarAmbient(normal, true);
-		return result;
+		return GatherTowards(position, normal, view, normal);
 	}
 }
 
@@ -132,36 +149,48 @@ namespace RTGI
 	// The frame a probe was last needed, counted from 1 and doubled. Odd: only by the rays of those on the screen
 	RWStructuredBuffer<uint> ProbeUseRW : register(PROBE_USE);
 
-	static const uint PROBE_SEEN_FRAMES = 64;  // A probe on the screen counts as such this long after it last was
-
+	// Whether the screen needed a probe this frame or, as the screen comes after the rays, the last one
 	bool Seen(uint probe)
 	{
 		uint use = ProbeUseRW[probe];
-		return use && !(use & 1) && Frame - (use >> 1) < PROBE_SEEN_FRAMES;
+		return use && !(use & 1) && Frame - (use >> 1) <= 1;
 	}
 
-	// Marks the probes GatherIrradiance goes to for a surface
+	// Points without a probe that something needs: how many the screen and the rays ask for, their places in the ring,
+	// and what was asked for lately, so that most are listed once
+	RWStructuredBuffer<uint> RequestsRW : register(PROBE_REQUESTS);
+
+	void Request(uint place, bool onScreen)
+	{
+		static const uint ASKED_BY_SCREEN = 0x80000000;
+		uint asked = place | (Frame & 0xFF) << 23, slot = FILTER_START + Hash(place) % FILTER;
+		uint before = RequestsRW[slot];
+		if (before == (asked | ASKED_BY_SCREEN) || (!onScreen && before == asked))
+			return;
+		RequestsRW[slot] = asked | (onScreen ? ASKED_BY_SCREEN : 0);
+		uint list = onScreen ? 0 : 1, listed;
+		InterlockedAdd(RequestsRW[list], 1, listed);
+		if (listed < MAX_REQUESTS)
+			RequestsRW[REQUESTS_START + list * MAX_REQUESTS + listed] = place;
+	}
+
+	// Marks the probes GatherIrradiance goes to for a surface, and asks for those that are missing
 	void MarkProbes(float3 surface, float3 normal, float3 view, bool onScreen)
 	{
-		float3 position = surface + normal * NormalBias + view * ViewBias;
-		float remaining = 1.0;
-		[loop] for (uint cascade = 0; cascade < CascadeCount && remaining > 1e-3; cascade++)
+		float3 position = surface + normal * NormalBias + view * ViewBias, alpha;
+		if (GridFade(position) <= 0.0)
+			return;
+		uint use = Frame << 1 | (onScreen ? 0 : 1);
+		int3 corner = GridCorner(position, alpha);
+		[loop] for (uint i = 0; i < 8; i++)
 		{
-			float fade = CascadeFade(cascade, position);
-			if (fade <= 0.0)
-				continue;
-			int3 base = CascadeBase[cascade].xyz;
-			int3 corner = clamp(int3(floor(position / CascadeOrigin[cascade].w)) - base, 0, ProbeCounts.xyz - 2);
-			bool usable = false;
-			[loop] for (uint i = 0; i < 8; i++)
-			{
-				uint probe = ProbeIndex(cascade, RingPlace(base + corner + int3(i & 1, (i >> 1) & 1, i >> 2)));
-				usable = usable || Usable(ProbeInfo[probe]);
-				if (onScreen || !Seen(probe))
-					ProbeUseRW[probe] = Frame << 1 | (onScreen ? 0 : 1);
-			}
-			// Where none can answer, the next cascade does
-			remaining *= usable ? 1.0 - fade : 1.0;
+			int3 coord = corner + CellCorner(i);
+			uint probe = FindProbe(coord);
+			// Most are marked many times a frame
+			if (probe == NO_PROBE)
+				Request(RingPlace(coord), onScreen);
+			else if (probe != RESTING_POINT && ProbeUseRW[probe] != use && (onScreen || !Seen(probe)))
+				ProbeUseRW[probe] = use;
 		}
 	}
 }

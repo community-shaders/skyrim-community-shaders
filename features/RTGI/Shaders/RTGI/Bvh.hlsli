@@ -6,8 +6,8 @@
 static const uint BVH_STACK = 32;
 static const uint MAX_STEPS = 4096;  // Never reached: no fault in the tree may hang the device
 
-// Each thread its part. Reached far faster than arrays of a thread's own
-groupshared uint2 GroupStacks[64 * BVH_STACK];
+// Each thread its part. Reached far faster than arrays of a thread's own. The less it takes, the more groups run at once
+groupshared uint GroupStacks[64 * BVH_STACK];
 
 namespace RTGI
 {
@@ -44,15 +44,19 @@ namespace RTGI
 		uint flags;
 	};
 
-	static const uint BVH_INSTANCES = 1u << 16;
 	static const uint INSTANCE_ALPHA_TESTED = 1;
 	static const uint INSTANCE_SNOW = 2;
+	static const uint INSTANCE_WATER = 4;        // From bit 16 on how many units of it hide what lies beneath, and from bits 6 and 11 on how it does so
+	static const uint INSTANCE_GLOWS = 8;        // From bit 16 on its place in GlowColors
+	static const uint INSTANCE_EFFECT = 32;      // It only adds light to what lies behind it, and does not end a ray
+	static const uint INSTANCE_GLOW_ALONE = 16;  // Its glow does not take on its color
 
 	StructuredBuffer<BvhNode> TopNodes : register(t0);
 	StructuredBuffer<BvhInstance> Instances : register(t1);
 	StructuredBuffer<BvhNode> Nodes : register(t2);
 	StructuredBuffer<BvhTriangle> Triangles : register(t3);
 	StructuredBuffer<uint> VertexColors : register(t4);
+	StructuredBuffer<float4> GlowColors : register(t23);  // As the game has them now. w: how far after a mesh's colors those of its glow map lie, 0 without one
 
 	struct Hit
 	{
@@ -62,7 +66,32 @@ namespace RTGI
 		float2 barycentrics;
 		bool frontFace;
 		uint steps;
+		float surface;  // Where the ray went into water, past range if it did not
+		uint water;     // The instance it went into
+		float effect;   // Where the ray went through an effect, past range if it did not. Of several it is the brightest
+		uint effectInstance;
+		float3 effectColor;
 	};
+
+	bool UnderWater(Hit hit)
+	{
+		return hit.surface <= hit.range;
+	}
+
+	// How far through the water the ray went, of the way at which nothing beneath is left to see (x), and how much of
+	// that the water hides by there (y), as where the game draws it
+	float2 WaterDepth(Hit hit)
+	{
+		if (!UnderWater(hit))
+			return 0.0;
+		if (hit.instance == hit.water)
+			return 1.0;
+		static const float RANGE_STEPS = 24.0, POWER_STEPS = 8.0;
+		uint flags = Instances[hit.water].flags;
+		float depth = saturate((hit.range - hit.surface) / max(float(flags >> 16), 1.0));
+		float clear = saturate((1.0 - depth) * RANGE_STEPS / max(float(flags >> 6 & 0x1F), 1.0));
+		return float2(depth, 1.0 - pow(clear, max(float(flags >> 11 & 0x1F), 1.0) / POWER_STEPS));
+	}
 
 	float4 Bytes(uint v)
 	{
@@ -112,19 +141,28 @@ namespace RTGI
 	}
 
 	// Stored as a square root
-	float3 HitColor(uint instance, uint primitive, float2 barycentrics)
+	float3 UnpackColor(uint packed)
 	{
-		uint first = Instances[instance].firstColor;
+		float3 v = float3(packed & 0xFF, (packed >> 8) & 0xFF, (packed >> 16) & 0xFF) / 255.0;
+		return v * v;
+	}
+
+	float3 VertexColor(uint first, uint primitive, float2 barycentrics)
+	{
 		uint vertices01 = Triangles[primitive].vertices01;
 		uint3 c = uint3(VertexColors[first + (vertices01 & 0xFFFF)], VertexColors[first + (vertices01 >> 16)], VertexColors[first + Triangles[primitive].vertex2]);
 		float3 w = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics);
 		float3 color = 0.0;
 		[unroll] for (uint i = 0; i < 3; i++)
 		{
-			float3 v = float3(c[i] & 0xFF, (c[i] >> 8) & 0xFF, (c[i] >> 16) & 0xFF) / 255.0;
-			color += w[i] * v * v;
+			color += w[i] * UnpackColor(c[i]);
 		}
 		return color;
+	}
+
+	float3 HitColor(uint instance, uint primitive, float2 barycentrics)
+	{
+		return VertexColor(Instances[instance].firstColor, primitive, barycentrics);
 	}
 
 	// The share an alpha test leaves of the part of a triangle around a point
@@ -139,26 +177,30 @@ namespace RTGI
 	{
 		float3 n = cross(Triangles[hit.primitive].e1, Triangles[hit.primitive].e2);
 		BvhInstance instance = Instances[hit.instance];
+		if (instance.flags & INSTANCE_WATER)
+			return float3(0.0, 0.0, 1.0);
 		return normalize(n.x * instance.worldToObject[0].xyz + n.y * instance.worldToObject[1].xyz + n.z * instance.worldToObject[2].xyz);
 	}
 
-	// Walks both levels with one stack, from a node of the top one. seed keeps the holes in alpha tested surfaces the
-	// same for a ray.
-	bool Trace(uint root, float3 origin, float3 direction, float limit, bool anyHit, uint seed, out Hit hit)
+	// Walks both levels with one stack. seed keeps the holes in alpha tested surfaces the same for a ray.
+	bool Trace(float3 origin, float3 direction, float limit, bool anyHit, uint seed, out Hit hit)
 	{
 		hit = (Hit)0;
 		hit.range = limit;
+		hit.surface = hit.effect = 3e38;
+		hit.effectColor = 0.0;
 		bool found = false;
 
-		// What is left to visit of a node: where its children lie, and in the low bits which of them the ray has yet
-		// to go to, in its order. Above those, for nodes, which of the children are such, or that they are instances
+		// What is left to visit of a node: in the low bits which of its children the ray has yet to go to, in its
+		// order, above those which of them lie there, and from bit 16 on where. A bit in instances for each that holds such
 		uint base = GroupThread * BVH_STACK;
-		uint depth = 0;
-		uint node = root;
+		uint depth = 0, instances = 0;
+		uint node = 0;
 
 		float3 o = origin, d = direction, inverse = InverseDirection(direction);
 		uint octant = Octant(inverse);
 		bool inside = false;  // In an instance, whose nodes lie above bottom on the stack
+		bool passes = false;  // Through all of it
 		uint bottom = 0;
 		uint instanceIndex = 0, firstNode = 0, firstTriangle = 0, firstColor = 0, flags = 0;
 
@@ -171,17 +213,21 @@ namespace RTGI
 			else
 				n = TopNodes[node];
 			uint inner = n.scale >> 24;
-			uint entered = EnterChildren(n, o, inverse, hit.range);
-			if ((entered & inner) && depth < BVH_STACK)
-				GroupStacks[base + depth++] = uint2(n.firstNode, inner << 8 | Flip(entered & inner, octant));
+			uint entered = passes ? 0 : EnterChildren(n, o, inverse, hit.range);
+			if ((entered & inner) && depth < BVH_STACK) {
+				instances &= ~(1u << depth);
+				GroupStacks[base + depth++] = n.firstNode << 16 | inner << 8 | Flip(entered & inner, octant);
+			}
 			uint leaves = entered & ~inner;
 			if (!inside) {
 				// A leaf holds one instance here
 				uint4 held = n.leaves.xxyy >> uint4(0, 16, 0, 16);
 				uint filled = dot((held & 0x7) != 0 ? uint4(1, 4, 16, 64) : 0, 1) | dot((held & 0x700) != 0 ? uint4(2, 8, 32, 128) : 0, 1);
 				leaves &= filled;
-				if (leaves && depth < BVH_STACK)
-					GroupStacks[base + depth++] = uint2(n.firstLeaf, BVH_INSTANCES | filled << 8 | Flip(leaves, octant));
+				if (leaves && depth < BVH_STACK) {
+					instances |= 1u << depth;
+					GroupStacks[base + depth++] = n.firstLeaf << 16 | filled << 8 | Flip(leaves, octant);
+				}
 			} else {
 				[loop] while (leaves)
 				{
@@ -208,6 +254,24 @@ namespace RTGI
 						// By its vertices, as several leaves may hold a triangle
 						if ((flags & INSTANCE_ALPHA_TESTED) && Coverage(firstColor, primitive - firstTriangle, float2(u, v)) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
 							continue;
+						// What lies beneath shows through
+						if (flags & INSTANCE_WATER) {
+							if (t < hit.surface) {
+								hit.surface = t;
+								hit.water = instanceIndex;
+							}
+							continue;
+						}
+						if (flags & INSTANCE_EFFECT) {
+							// Smoke and faint glows stand around a fire and must not hide it
+							float3 color = GlowColors[flags >> 16].rgb * VertexColor(firstColor, primitive, float2(u, v));
+							if (dot(color, 1.0) > dot(hit.effectColor, 1.0)) {
+								hit.effect = t;
+								hit.effectInstance = instanceIndex;
+								hit.effectColor = color;
+							}
+							continue;
+						}
 						found = true;
 						hit.range = t;
 						hit.instance = instanceIndex;
@@ -220,7 +284,7 @@ namespace RTGI
 					break;
 			}
 			if (inside && depth == bottom) {
-				inside = false;
+				inside = passes = false;
 				o = origin;
 				d = direction;
 				inverse = InverseDirection(direction);
@@ -228,21 +292,23 @@ namespace RTGI
 			}
 			if (depth == 0)
 				break;
-			uint2 group = GroupStacks[base + depth - 1];
-			uint child = firstbitlow(group.y) ^ octant;
-			uint before = countbits(group.y >> 8 & 0xFF & ((1u << child) - 1));
-			if (group.y & 0xFF & (group.y - 1))
-				GroupStacks[base + depth - 1].y = group.y & (group.y - 1);
+			uint top = depth - 1, group = GroupStacks[base + top];
+			uint child = firstbitlow(group) ^ octant;
+			uint before = countbits(group >> 8 & 0xFF & ((1u << child) - 1));
+			if (group & 0xFF & (group - 1))
+				GroupStacks[base + top] = group & (group - 1);
 			else
 				depth--;
-			node = group.x + before;
-			if (group.y & BVH_INSTANCES) {
+			node = (group >> 16) + before;
+			if (instances >> top & 1) {
 				instanceIndex = node;
 				BvhInstance instance = Instances[instanceIndex];
 				firstNode = instance.firstNode;
 				firstTriangle = instance.firstTriangle;
 				firstColor = instance.firstColor;
 				flags = instance.flags;
+				// Water matters only to the rays that look down on it, and neither it nor an effect takes light away
+				passes = ((flags & INSTANCE_WATER) && direction.z >= 0.0) || ((flags & (INSTANCE_WATER | INSTANCE_EFFECT)) && anyHit);
 				o = float3(dot(instance.worldToObject[0], float4(origin, 1.0)), dot(instance.worldToObject[1], float4(origin, 1.0)), dot(instance.worldToObject[2], float4(origin, 1.0)));
 				d = float3(dot(instance.worldToObject[0].xyz, direction), dot(instance.worldToObject[1].xyz, direction), dot(instance.worldToObject[2].xyz, direction));
 				inverse = InverseDirection(d);
@@ -250,6 +316,18 @@ namespace RTGI
 				inside = true;
 				bottom = depth;
 				node = 0;
+			}
+		}
+		// Deep water is all there is to see, except from inside of something solid
+		if (UnderWater(hit)) {
+			BvhInstance water = Instances[hit.water];
+			if (!found || (hit.frontFace && hit.range - hit.surface >= float(water.flags >> 16))) {
+				found = true;
+				hit.range = hit.surface;
+				hit.instance = hit.water;
+				hit.primitive = water.firstTriangle;
+				hit.barycentrics = 0.0;
+				hit.frontFace = true;
 			}
 		}
 		return found;

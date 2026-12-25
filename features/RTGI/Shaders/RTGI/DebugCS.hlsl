@@ -55,37 +55,30 @@ namespace RTGI
 		return enter <= min(min(far.x, far.y), min(far.z, limit)) * 1.0000005;
 	}
 
-	// Walks a cascade's cells along the view ray. A cell holds its probe whole: it moves at most 0.45 of a cell
+	// Walks the grid's cells along the view ray. A cell holds its probe whole: it moves at most 0.45 of a cell
 	// and is drawn with a radius of 0.05
 	float3 DrawProbes(float3 eye, float3 direction, float limit, float3 background)
 	{
-		uint found = 0xFFFFFFFF;
+		uint found = NO_PROBE;
 		float3 foundNormal = 0.0;
 		float3 inverse = InverseDirection(direction);
-		int3 n = ProbeCounts.xyz;
-		uint first = DebugCascade < CascadeCount ? DebugCascade : 0;
-		uint last = DebugCascade < CascadeCount ? DebugCascade : CascadeCount - 1;
-		[loop] for (uint cascade = first; cascade <= last; cascade++)
-		{
-			float spacing = CascadeOrigin[cascade].w;
-			float radius = 0.05 * spacing;
-			int3 base = CascadeBase[cascade].xyz;
-			float enter;
-			if (!RayBox(eye, inverse, (float3(base) - 0.5) * spacing, (float3(base + n) - 0.5) * spacing, limit, enter))
-				continue;
-			int3 cell = clamp(int3(floor((eye + direction * enter) / spacing + 0.5)), base, base + n - 1);
+		int3 n = GridCounts, base = GridBase;
+		float radius = 0.05 * Spacing;
+		float enter;
+		if (RayBox(eye, inverse, (float3(base) - 0.5) * Spacing, (float3(base + n) - 0.5) * Spacing, limit, enter)) {
+			int3 cell = clamp(int3(floor((eye + direction * enter) / Spacing + 0.5)), base, base + n - 1);
 			int3 stepCell = int3(sign(inverse));
-			float3 next = ((float3(cell) + 0.5 * float3(stepCell)) * spacing - eye) * inverse;
-			float3 delta = spacing * abs(inverse);
+			float3 next = ((float3(cell) + 0.5 * float3(stepCell)) * Spacing - eye) * inverse;
+			float3 delta = Spacing * abs(inverse);
 			[loop] for (int i = 0; i < n.x + n.y + n.z; i++)
 			{
-				uint probe = ProbeIndex(cascade, RingPlace(cell));
-				float3 center = float3(cell) * spacing + ProbeData[probe].xyz;
+				uint probe = FindProbe(cell);
+				float3 center = float3(cell) * Spacing + ProbeData[probe].xyz;
 				float3 toEye = eye - center;
 				float b = dot(toEye, direction);
 				float h = b * b - dot(toEye, toEye) + radius * radius;
 				float t = -b - sqrt(max(h, 0.0));
-				if (h > 0.0 && t > 0.0 && t < limit) {
+				if (probe < POOL && h > 0.0 && t > 0.0 && t < limit) {
 					limit = t;
 					found = probe;
 					foundNormal = (eye + direction * t - center) / radius;
@@ -102,7 +95,7 @@ namespace RTGI
 			}
 		}
 		float3 color = background;
-		if (found != 0xFFFFFFFF) {
+		if (found != NO_PROBE) {
 			if (DebugView == VIEW_PROBES)
 				color = ProbeLight(found, foundNormal);
 			else
@@ -111,11 +104,17 @@ namespace RTGI
 		return color;
 	}
 
+	float3 InstanceColor(uint instance)
+	{
+		uint h = Hash(Instances[instance].firstTriangle);
+		return float3(h & 0xFF, (h >> 8) & 0xFF, (h >> 16) & 0xFF) / 255.0;
+	}
+
 	float3 DrawScene(uint2 pixel, float3 eye, float3 direction, float shown)
 	{
 		uint seed = Hash(pixel.y * Dimensions.x + pixel.x);
 		Hit hit;
-		bool found = Trace(0, eye, direction, FAR, false, seed, hit);
+		bool found = Trace(eye, direction, FAR, false, seed, hit);
 		if (DebugView == VIEW_COST)
 			return Color::TurboColormap(float(hit.steps) / 200.0);
 		float3 normal = found ? HitNormal(hit) : -direction;
@@ -129,19 +128,19 @@ namespace RTGI
 			static const float3 colors[4] = { float3(0.1, 0.6, 0.1), float3(0.9, 0.05, 0.05), float3(0.1, 0.2, 1.0), float3(0.1, 0.1, 0.1) };
 			return colors[kind] * shade;
 		}
-		float3 glow = DebugView == VIEW_LIGHTING ? GlowAlong(eye, direction, min(shown, hit.range), seed) : 0.0;
-		if (!found)
-			return FarRadiance(direction) + glow;
 		if (DebugView == VIEW_INSTANCES) {
-			uint h = Hash(Instances[hit.instance].firstTriangle);
-			return float3(h & 0xFF, (h >> 8) & 0xFF, (h >> 16) & 0xFF) / 255.0 * shade;
+			float3 color = found ? InstanceColor(hit.instance) * shade : FarRadiance(direction);
+			// What only adds light shows whatever is behind it
+			return hit.effect < hit.range ? lerp(color, InstanceColor(hit.effectInstance), 0.5) : color;
 		}
+		if (!found)
+			return FarRadiance(direction) + EffectLight(hit);
 		if (DebugView == VIEW_NORMALS)
 			return hit.frontFace ? normal * 0.5 + 0.5 : float3(1.0, 0.0, 1.0);
 		float3 albedo = HitAlbedo(hit, normal);
 		if (DebugView == VIEW_ALBEDO)
 			return ColorManagement::SceneToLinear(albedo);
-		return glow + ShadeHit(eye + direction * hit.range, hit.frontFace ? normal : -normal, albedo, -direction, seed);
+		return HitRadiance(hit, eye + direction * hit.range, hit.frontFace ? normal : -normal, albedo, -direction, seed) + EffectLight(hit);
 	}
 
 	// The scene as if every surface were a polished mirror

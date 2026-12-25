@@ -5,6 +5,7 @@
 #include "LightLimitFix/LightAttach.h"
 #include "LinearLighting.h"
 #include "PhysicalSky.h"
+#include "RTGI.h"
 #include "Utils/ColorSpace.h"
 
 #include "I18n/I18n.h"
@@ -802,6 +803,14 @@ void LightLimitFix::UpdateLights()
 	size_t bytes = sizeof(LightData) * lightCount;
 	memcpy_s(mapped.pData, bytes, lightsData.data(), bytes);
 	context->Unmap(lights->resource.get(), 0);
+
+	if (auto& rtgi = globals::features::rtgi; rtgi.loaded) {
+		static std::vector<RTGIScene::LightGrid::Sphere> reaches;
+		reaches.clear();
+		for (const auto& light : std::span(lightsData.data(), lightCount))
+			reaches.push_back({ light.positionWS.data.x, light.positionWS.data.y, light.positionWS.data.z, light.radius });
+		rtgi.PlaceLights(reaches);
+	}
 
 	UpdateStructure();
 }

@@ -37,36 +37,37 @@ namespace RTGI
 		       far.y * (near.x * RadianceAtlas.SampleLevel(LinearClampSampler, float2(a.x, b.y), 0) + far.x * RadianceAtlas.SampleLevel(LinearClampSampler, b, 0));
 	}
 
-	// Light but for the sky's, and in w the share of the sky. wide: from a probe's narrow lobe (0) to its broad one (1)
-	bool ReflectCascade(uint cascade, float3 surface, float3 position, float3 normal, float3 direction, float wide, out float4 light)
+	// Light but for the sky's, and in w the share of the sky. wide: from a probe's narrow lobe (0) to its broad one (1).
+	// Leaves over the share that no probe answers for
+	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float wide, out float remaining)
 	{
-		float spacing = CascadeOrigin[cascade].w;
-		int3 n = ProbeCounts.xyz;
-		int3 base = CascadeBase[cascade].xyz;
-		float3 grid = position / spacing - float3(base);
-		int3 corner = clamp(int3(floor(grid)), 0, n - 2);
-		float3 alpha = saturate(grid - float3(corner));
-
+		float3 position = surface + normal * NormalBias + view * ViewBias;
+		float share = GridFade(position);
+		remaining = 1.0;
+		if (share <= 0.0)
+			return 0.0;
+		float3 alpha;
+		int3 corner = GridCorner(position, alpha);
 		uint2 tiles[8];
 		float weights[8];
 		float weightSum = 0.0;
+		Knowledge cell = (Knowledge)0;
 		uint i;
 		[loop] for (i = 0; i < 8; i++)
 		{
-			int3 offset = int3(i & 1, (i >> 1) & 1, i >> 2);
-			int3 coord = base + corner + offset;
-			uint probe = ProbeIndex(cascade, RingPlace(coord));
-			float3 probePosition = float3(coord) * spacing + ProbeData[probe].xyz;
+			int3 offset = CellCorner(i), coord = corner + offset;
+			uint probe = FindProbe(coord);
+			uint info = ProbeInfo[probe];
 			tiles[i] = ProbeTile(probe);
-			weights[i] = 0.0;
-			if (Usable(ProbeInfo[probe]))
-				weights[i] = ProbeWeight(tiles[i], probePosition, surface, position, normal, spacing) * CornerWeight(alpha, offset);
+			weights[i] = cell.Add(probe, info, CornerWeight(alpha, offset));
+			if (weights[i] > 0.0)
+				weights[i] *= ProbeWeight(info, tiles[i], float3(coord) * Spacing + ProbeData[probe].xyz, surface, position, normal);
 			weightSum += weights[i];
 		}
-		light = 0.0;
 		if (weightSum <= 0.0)
-			return false;
+			return 0.0;
 
+		float4 light = 0.0;
 		[loop] for (i = 0; i < 8; i++)
 		{
 			if (weights[i] == 0.0)
@@ -77,34 +78,16 @@ namespace RTGI
 			if (wide > 0.0)
 				light += weight * wide * BroadAtlas.SampleLevel(LinearClampSampler, AtlasUV(tiles[i], IRRADIANCE_TILE, IRRADIANCE_TEXELS, direction), 0);
 		}
-		return true;
+		share *= cell.Share();
+		remaining = 1.0 - share;
+		return share * light;
 	}
 
-	// Leaves over the share that no cascade answers for
-	float4 ReflectCascades(float3 position, float3 normal, float3 view, float3 direction, float wide, out float remaining)
-	{
-		float4 result = 0.0;
-		remaining = 1.0;
-		float3 biased = position + normal * NormalBias + view * ViewBias;
-		[loop] for (uint cascade = 0; cascade < CascadeCount; cascade++)
-		{
-			float fade = CascadeFade(cascade, biased);
-			float4 light;
-			if (fade > 0.0 && ReflectCascade(cascade, position, biased, normal, direction, wide, light)) {
-				result += remaining * fade * light;
-				remaining *= 1.0 - fade;
-			}
-			if (remaining < 1e-3)
-				break;
-		}
-		return result;
-	}
-
-	// Past the last cascade there is only the sky, or without one the ambient light
+	// Past the grid there is only the sky, or without one the ambient light
 	float4 ReflectProbes(float3 position, float3 normal, float3 view, float3 direction, float wide)
 	{
 		float remaining;
-		float4 result = ReflectCascades(position, normal, view, direction, wide, remaining);
+		float4 result = ReflectGrid(position, normal, view, direction, wide, remaining);
 		[branch] if (remaining >= 1e-3)
 			result += remaining * (HasSky() ? float4(0.0, 0.0, 0.0, 1.0) : float4(FarAmbient(direction, true), 0.0));
 		return result;

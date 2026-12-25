@@ -1,14 +1,15 @@
 #pragma once
 
 #include "Buffer.h"
+#include "RTGI/LightGrid.h"
 #include "RTGI/SceneTracker.h"
 
 /**
  * @brief Global illumination and reflections from world space probes, in place of the game's ambient light.
  *
- * Cascades of probes follow the camera. Their rays are traced in compute shaders against a hierarchy of
- * the loaded world (see RTGIScene::SceneTracker), a fixed number of them a frame, and the screen gathers the
- * probes around each pixel. Reflections take the light of nearby surfaces from the same probes, and that of the sky
+ * Probes stand on one grid over the loaded cells, wherever the screen or the rays need them. Their rays are traced in
+ * compute shaders against a hierarchy of the loaded world (see RTGIScene::SceneTracker), those far away less often, and
+ * the screen gathers the probes around each pixel. Reflections take the light of nearby surfaces from the same probes, and that of the sky
  * from a filtered cube map, by how much of it the probes have in sight.
  */
 struct RTGI : Feature
@@ -62,29 +63,41 @@ public:
 	ID3D11ShaderResourceView* GetSurroundings() const { return surroundingsTexture->srv.get(); }
 	/** @brief Gives compute shaders what the game's own shaders gather the probes with, or takes it away. */
 	void BindCompute(bool a_bind);
+	/** @brief Takes in where the lights are, relative to the camera, and how far they reach. */
+	void PlaceLights(std::span<const RTGIScene::LightGrid::Sphere> a_lights);
 
 	struct Settings
 	{
-		float ProbeSpacing = 1.0f;  ///< Of the finest cascade, in metres
-		float UpdateTime = 1.0f;    ///< Seconds until every probe in view has traced all its rays anew
+		float UpdateTime = 1.0f;    ///< Seconds until every probe near the camera and in view has traced all its rays anew
 		float Hysteresis = 0.97f;   ///< Share of its past a probe keeps a frame
 		float SkyIntensity = 1.0f;  ///< Times the sky's light in reflections
 		bool MultiBounce = true;
 		bool AmbientOcclusion = true;  ///< Contact shadows finer than the probes, for every light
+		uint OcclusionQuality = 1;     ///< Low, normal or high: the samples a pixel takes
 		float NormalBias = 0.1f;       ///< Metres
 		float ViewBias = 0.3f;         ///< Metres
 		float SurfaceDistance = 0.3f;  ///< Metres probes keep from surfaces
 		uint DebugView = 0;
-		uint DebugCascade = 6;  ///< Cascade whose probes are shown, or all from the cascade count on
 		bool LogStatistics = false;
 	} settings;
 
 private:
-	static constexpr uint kCascades = 6;
-	static constexpr int kProbesXY = 16;  // Powers of two: a window is stored in a ring
-	static constexpr int kProbesZ = 8;
-	static constexpr uint kProbesPerCascade = kProbesXY * kProbesXY * kProbesZ;
-	static constexpr uint kProbes = kProbesPerCascade * kCascades;
+	static constexpr int kLoadedCells = 5;                    ///< The grid covers a side, around the camera's own
+	static constexpr DirectX::XMINT3 kRing{ 256, 256, 128 };  ///< Points the table holds, powers of two: the window is stored in a ring
+	static constexpr uint kRingPlaces = kRing.x * kRing.y * kRing.z;
+	static constexpr uint kProbes = 12288;                  ///< In the pool
+	static constexpr uint kTilesAcross = 128;               ///< Of the pool in an atlas
+	static constexpr DirectX::XMINT3 kNearHalf{ 8, 8, 4 };  ///< Points around the camera that ask for a probe by themselves, for what the screen's depth does not show
+	static constexpr float kFullRateDistance = 16.0f;       ///< Metres. The time between a probe's updates doubles with every doubling of its distance beyond
+	static constexpr uint kMaxRequests = 8192;              ///< Points a frame may ask for: as many for the screen as for the rays
+	static constexpr uint kRequestFilter = 65536;
+	static constexpr uint kMostChanges = 4 * kProbes;  ///< Of the table that are uploaded at a time
+	static constexpr uint kFadedIn = 15;
+	static constexpr std::uint16_t kResting = 0xFFFF;  ///< In the table: a probe could not answer there
+	static constexpr double kRestTime = 10.0;          ///< Seconds until such a point is tried again, in case what is around it changed. Twice as long after each try in vain
+	static constexpr uint kRests = 5;                  ///< After this many the time grows no more
+	static constexpr uint kTrials = 16;                ///< Points tried again a frame
+	static constexpr uint kRoomForRays = 8;            ///< Frames between those that make room for what is not on the screen
 	static constexpr uint kRaysPerProbe = 256;
 	static constexpr uint kFirstRays = 64;           ///< A new probe starts with, all in one frame
 	static constexpr uint kSliceRays = 8;            ///< It traces at a time from then on
@@ -92,7 +105,6 @@ private:
 	static constexpr uint kMaxEvents = 2 * kProbes;  ///< A probe reports twice a frame at most
 	static constexpr float kLightingRate = 0.5f;     ///< Share of their updates probes take that only light what is on the screen
 	static constexpr float kOffscreenRate = 0.25f;   ///< And those that do not even that
-	static constexpr uint kSeenFrames = 64;          ///< How long a probe counts as on the screen after it last was
 	static constexpr uint kUnknownFrames = 24;       ///< Until the screen has said whether it sees a new one
 	static constexpr uint kReadbacks = 4;
 	static constexpr uint kCubeMips = 6;
@@ -101,18 +113,18 @@ private:
 
 	struct alignas(16) Constants
 	{
-		float4 cascadeOrigin[kCascades];
-		DirectX::XMINT4 cascadeBase[kCascades];
-		DirectX::XMINT4 probeCounts;
-		uint cascadeCount;
+		float3 gridEye;
+		float spacing;
+		DirectX::XMINT3 gridBase;
+		uint freshFade;
+		DirectX::XMINT3 gridCounts;
 		uint fullCount;
 		uint sliceCount;
 		uint sliceRays;
 		uint sliceStride;
 		uint frame;
-		uint lightCount;
-		uint blocksX;
 		DirectX::XMUINT2 dimensions;
+		uint blocksX;
 		float hysteresis;
 		float distanceSharpness;
 		float normalBias;
@@ -122,26 +134,25 @@ private:
 		float variabilityThreshold;
 		float variabilityScale;
 		float variabilityRate;
+		float3 rainSource;
 		float skyScale;
 		uint multiBounce;
 		uint debugView;
-		uint debugCascade;
-		uint glowRoot;
-		uint firstGlow;
-		float3 rainSource;
+		uint pad[2];
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
 	/** @brief What the game's own shaders need to gather the probes. */
 	struct ForwardGrid
 	{
-		float4 cascadeOrigin[kCascades];
-		DirectX::XMINT4 cascadeBase[kCascades];
-		DirectX::XMINT4 probeCounts;
-		uint cascadeCount;
+		float3 gridEye;
+		float spacing;
+		DirectX::XMINT3 gridBase;
+		uint ready;
+		DirectX::XMINT3 gridCounts;
 		float normalBias;
 		float viewBias;
-		uint ready;
+		uint pad[3];
 	};
 
 	enum Kernel : uint
@@ -149,6 +160,7 @@ private:
 		kBake,
 		kBakeLandscape,
 		kBakeCoverage,
+		kUpdateTable,
 		kReset,
 		kTrace,
 		kBlendIrradiance,
@@ -177,14 +189,18 @@ private:
 	/** @brief What the CPU knows of a probe. */
 	struct ProbeState
 	{
+		DirectX::XMINT3 coord{};     ///< Its grid point
 		uint traces = 0;             ///< Slices traced
 		std::uint64_t resetAt = 0;   ///< Schedule frame it last started again
 		std::uint64_t seenAt = 0;    ///< Schedule frame it was last on the screen
 		std::uint64_t lightsAt = 0;  ///< And last lit what those on the screen see
 		float due = 0.0f;            ///< Part of its next slice that has come due
+		bool held = false;           ///< Stands for a grid point
 		bool lit = false;            ///< Traced since it was placed
 		bool pending = false;        ///< All its rays are due
-		bool inactive = false;
+		bool inactive = false;       ///< Found that it cannot answer
+		std::uint8_t trial = 0;      ///< Which try this is of a point at rest, which the table says until it is found to answer
+		std::uint64_t tracedAt = 0;  ///< Schedule frame of its last full trace
 	};
 
 	ID3D11ComputeShader* GetShader(Kernel a_kernel);
@@ -192,7 +208,25 @@ private:
 	void Queue(uint a_probe);
 	void ReadEvents();
 	void ReadUse();
-	void MoveCascades();
+	void MoveGrid();
+	/** @brief Gives every point asked for a probe, from those that are free or have long not been needed. */
+	void PlaceRequested();
+	/** @brief Lets go of probes until so many are free, or none can be spared. */
+	void MakeRoom(std::size_t a_count, bool a_forScreen);
+	void Hold(const DirectX::XMINT3& a_coord, uint a_trial = 0);
+	std::size_t RestingCount() const;
+	void Release(uint a_probe);
+	/** @brief Whether the light changed at once since the last frame, as by waiting, sleeping or a weather that is set. */
+	bool LightLeapt();
+	/** @brief Takes the probes off the points where they cannot answer, and tries some of those again. */
+	void Rest();
+	void ReleaseAll();
+	/** @brief How often a probe updates against one near the camera, by its distance alone. */
+	float DistanceRate(const ProbeState& a_probe) const;
+	/** @brief Whether a probe lights what those on the screen see. */
+	bool LightsSeen(const ProbeState& a_probe) const;
+	bool InWindow(const DirectX::XMINT3& a_coord) const;
+	bool NearEye(const DirectX::XMINT3& a_coord) const;
 	void KeepCamera();
 	void BindForward();
 	void UnbindForward();
@@ -209,51 +243,65 @@ private:
 	void Run(Kernel a_kernel, const char* a_name, uint a_x, uint a_y = 1, uint a_z = 1);
 	void RunIndirect(Kernel a_kernel, const char* a_name, ID3D11Buffer* a_arguments);
 	void LogStatistics();
-	float CascadeSpacing(uint a_cascade) const;
 
 	std::array<winrt::com_ptr<ID3D11ComputeShader>, kKernelCount> shaders;
+	uint occlusionQuality = 0;  ///< The occlusion shader is compiled for
 	std::unique_ptr<RTGIScene::SceneTracker> tracker;
 	winrt::com_ptr<ID3D11SamplerState> clampSampler, wrapSampler, borderSampler;
 	std::unique_ptr<ConstantBuffer> constantBuffer;
 	winrt::com_ptr<ID3D11Buffer> worldCamera;  ///< The game's frame constants as the world was lit
-	std::unique_ptr<StructuredBuffer> traceListBuffer, resetListBuffer, forwardGrid;
-	std::unique_ptr<StructuredBuffer> rays, previousRays, probeUse, probeInfo, probeData, probeVariability, events;
+	std::unique_ptr<StructuredBuffer> traceListBuffer, resetListBuffer, forwardGrid, lightCells;
+	RTGIScene::LightGrid lightGrid;
+	std::unique_ptr<StructuredBuffer> rays, previousRays, probeUse, probeInfo, probeData, probeVariability, probeCell, requests, tableChanges, events;
 	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, debugCounts;
-	std::unique_ptr<Buffer> missedArguments;
+	std::unique_ptr<Buffer> missedArguments, probeTable;
 	std::unique_ptr<Texture2D> irradianceAtlas, irradianceSum, broadAtlas, broadSum, distanceAtlas, distanceSum, radianceAtlas, radianceSum, radianceWeights, irradianceTexture;
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, surroundingsTexture;
 	std::unique_ptr<Texture2D> packedDepth, rawOcclusionTexture, occlusionTexture;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 8> packedDepthMips;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kCubeMips> filteredSkyMips;
 	winrt::com_ptr<ID3D11ShaderResourceView> occluderTable;
-	std::array<winrt::com_ptr<ID3D11Buffer>, kReadbacks> eventReadbacks, useReadbacks, countReadbacks;
-	std::array<std::uint64_t, kReadbacks> eventFrames{};
+	std::array<winrt::com_ptr<ID3D11Buffer>, kReadbacks> eventReadbacks, useReadbacks, requestReadbacks, countReadbacks;
+	std::array<std::uint64_t, kReadbacks> eventFrames{}, requestFrames{};
 
 	std::vector<ProbeState> probes;
 	std::vector<uint> pending;
 	std::vector<TraceEntry> traceList;
-	std::vector<uint> resetList;
-	std::array<DirectX::XMINT3, kCascades> cascadeBase{};
-	std::array<double, kCascades> cascadeMovedAt{};
-	float3 cascadeCenter{};
+	std::vector<DirectX::XMUINT2> resetList, changeList;
+	std::vector<std::uint16_t> table;                                            ///< For each point of the ring its probe, counted from 1, or 0, or kResting
+	std::array<std::deque<std::pair<DirectX::XMINT3, double>>, kRests> resting;  ///< The points at rest, and since when, by how often they were tried
+	double clock = 0.0;                                                          ///< Seconds
+	std::vector<uint> freeProbes;
+	std::vector<uint> changedPlaces;
+	std::vector<DirectX::XMINT3> requested;
+	DirectX::XMINT3 gridBase{}, gridCounts{}, nearCorner{};
+	std::uint64_t gridMovedAt = 0;  ///< Schedule frame
+	float3 gridEye{};
 	bool forwardReady = false;  ///< Whether the probes have light for the shaders of what is drawn
-	bool cascadesPlaced = false;
+	bool gridPlaced = false;
+	bool nearStale = true;   ///< The points around the camera are to be asked for
+	bool tableStale = true;  ///< Holds nothing that counts
 	bool sceneSettled = false;
 	bool arriving = true;
 	bool skyHidden = false;
-	bool firstLight = true;  ///< Some probe of a new place has yet to be traced: the game's ambient light stays
-	uint unlitCount = kProbes;
+	std::uint64_t relightAt = 0;  ///< Schedule frame the last of those rounds began
+	uint relightRounds = 0;       ///< Times all probes are still to be traced anew at once, after a leap of the light
+	float lastHour = 0.0f;
+	const RE::TESWeather* lastWeather = nullptr;
+	bool firstLight = true;       ///< Some probe of a new place has yet to be traced: the game's ambient light stays
+	std::uint64_t arrivedAt = 0;  ///< Schedule frame
 	std::atomic_bool resetRequested = false;
 	std::atomic_bool restartProbes = false;
 	uint logFrame = 0;
-	float spacingInUse = 0.0f;
 	uint fullCount = 0, sliceCount = 0;
 	float frameTime = 1.0f / 60.0f;  ///< In seconds, smoothed
 	double slicesTraced = 0.0;       ///< By each probe since the start
 	uint eventCount = 0;
 	uint seenCount = 0;
 	uint litCount = 0;  ///< Not seen, but lighting what is
-	uint inactiveCount = 0;
+	uint heldCount = 0;
+	uint deniedCount = 0;  ///< Points the screen asked for while no probe could be spared
+	uint deniedRayCount = 0;
 	std::uint64_t scheduleFrame = 0;
 	std::array<uint, 4> matchCounts{};
 };

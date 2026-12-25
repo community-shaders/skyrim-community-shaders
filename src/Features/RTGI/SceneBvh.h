@@ -15,7 +15,8 @@ namespace RTGIScene
 	struct BvhNode
 	{
 		static constexpr std::uint32_t kChildren = 8;
-		static constexpr std::uint32_t kLeafSize = 4;  ///< At most: a node's leaves reach 32 places
+		static constexpr std::uint32_t kLeafSize = 4;           ///< At most: a node's leaves reach 32 places
+		static constexpr std::uint32_t kMostPlaces = 1u << 16;  ///< Nodes of a tree, or instances: rays keep where to go next in 16 bits
 		static constexpr std::uint32_t kInnerShift = 24;
 		static constexpr std::uint32_t kOffsetShift = 3;
 
@@ -63,8 +64,15 @@ namespace RTGIScene
 	enum InstanceFlags : std::uint32_t
 	{
 		kInstanceAlphaTested = 1u << 0,
-		kInstanceSnow = 1u << 1,  ///< Projected snow covers what faces up
+		kInstanceSnow = 1u << 1,       ///< Projected snow covers what faces up
+		kInstanceWater = 1u << 2,      ///< What lies beneath shows through. How much of it is in the bits from the shifts below on
+		kInstanceGlows = 1u << 3,      ///< From kGlowPlaceShift on: its place among the glow colours
+		kInstanceGlowAlone = 1u << 4,  ///< Its glow does not take on its colour
+		kInstanceEffect = 1u << 5,     ///< It only adds light, by its place among the glow colours
 	};
+
+	constexpr std::uint32_t kWaterRangeShift = 6, kWaterPowerShift = 11, kWaterDepthShift = 16;
+	constexpr std::uint32_t kGlowPlaceShift = 16;
 
 	struct Bounds
 	{
@@ -86,9 +94,6 @@ namespace RTGIScene
 
 	/** @brief One tree over two. What the second one's leaves hold comes after the a_firstCount that the first one's do. */
 	std::vector<BvhNode> JoinBvhs(std::span<const BvhNode> a_first, std::uint32_t a_firstCount, std::span<const BvhNode> a_second);
-
-	/** @brief Puts a tree after the nodes of another, for rays of its own. What its leaves hold comes after a_firstCount. */
-	std::uint32_t AppendBvh(std::vector<BvhNode>& a_nodes, std::uint32_t a_firstCount, std::span<const BvhNode> a_tree);
 
 	/** @brief A mesh ready for upload. */
 	struct MeshData

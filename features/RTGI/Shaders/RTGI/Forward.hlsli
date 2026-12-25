@@ -19,11 +19,11 @@ namespace RTGI
 		return Grids[0].Ready && (flags & Permutation::ExtraFlags::InWorld) && !(flags & Permutation::ExtraFlags::InReflection);
 	}
 
-	// Where the world is seen from, which the cascades follow. The frame's own constant is another place while the
+	// Where the world is seen from, which the grid follows. The frame's own constant is another place while the
 	// player's arms are drawn
 	float3 Eye()
 	{
-		return CascadeOrigin[0].xyz;
+		return GridEye;
 	}
 
 	// What lies around the camera, with the sky as bright as it looks. Linear
@@ -55,21 +55,21 @@ namespace RTGI
 		return light;
 	}
 
-	// What a mirror takes in from beyond the last cascade, where nothing better is known
+	// What a mirror takes in from beyond the grid, where nothing better is known
 	float3 FarMirroredLight(float3 direction)
 	{
 		return HasSky() ? FilteredSky.SampleLevel(LinearSampler, direction, 0.0).rgb : FarAmbient(direction, true);
 	}
 
 	// The light a mirror takes in, with the sky as bright as it looks. The direction is the reflected one, and the far
-	// light is what the last cascade fades into
+	// light is what the grid fades into
 	float3 MirroredLight(float3 position, float3 normal, float3 view, float3 direction, float3 farLight)
 	{
 		float3 light;
 		[branch] if (LightsForward())
 		{
 			float remaining;
-			float4 seen = ReflectCascades(position + Eye(), normal, view, direction, 0.0, remaining);
+			float4 seen = ReflectGrid(position + Eye(), normal, view, direction, 0.0, remaining);
 			light = seen.rgb + seen.w * FilteredSky.SampleLevel(LinearSampler, direction, 0.0).rgb + remaining * farLight;
 		}
 		else light = SurroundingLight(direction, 0.0);
@@ -86,39 +86,29 @@ namespace RTGI
 	float RainReaching(float3 position, float3 normal)
 	{
 		float3 surface = position + Eye();
-		float3 biased = surface + normal * NormalBias;
-		float result = 0.0, remaining = 1.0;
-		[loop] for (uint cascade = 0; cascade < CascadeCount && remaining > 1e-2; cascade++)
+		float3 biased = surface + normal * NormalBias, alpha;
+		float share = GridFade(biased);
+		if (share <= 0.0)
+			return 1.0;
+		int3 corner = GridCorner(biased, alpha);
+		float sum = 0.0, weightSum = 0.0;
+		Knowledge cell = (Knowledge)0;
+		[loop] for (uint i = 0; i < 8; i++)
 		{
-			float fade = CascadeFade(cascade, biased);
-			if (fade <= 0.0)
+			int3 offset = CellCorner(i), coord = corner + offset;
+			uint probe = FindProbe(coord), info = ProbeInfo[probe];
+			float weight = cell.Add(probe, info, CornerWeight(alpha, offset));
+			if (weight <= 0.0)
 				continue;
-			float spacing = CascadeOrigin[cascade].w;
-			int3 base = CascadeBase[cascade].xyz;
-			float3 grid = biased / spacing - float3(base);
-			int3 corner = clamp(int3(floor(grid)), 0, ProbeCounts.xyz - 2);
-			float3 alpha = saturate(grid - float3(corner));
-			float sum = 0.0, weightSum = 0.0;
-			[loop] for (uint i = 0; i < 8; i++)
-			{
-				int3 offset = int3(i & 1, (i >> 1) & 1, i >> 2);
-				int3 coord = base + corner + offset;
-				uint info = ProbeInfo[ProbeIndex(cascade, RingPlace(coord))];
-				if (!Usable(info))
-					continue;
-				// Those behind the surface are under the roof it may be
-				float3 toProbe = float3(coord) * spacing - surface;
-				float facing = saturate(dot(toProbe, normal) / max(length(toProbe), 1e-2)) + 0.01;
-				float weight = facing * CornerWeight(alpha, offset);
-				sum += weight * float((info >> PROBE_SHELTER_SHIFT) & PROBE_SHELTER) / float(PROBE_SHELTER);
-				weightSum += weight;
-			}
-			if (weightSum > 0.0) {
-				result += remaining * fade * sum / weightSum;
-				remaining *= 1.0 - fade;
-			}
+			// Those behind the surface are under the roof it may be
+			float3 toProbe = float3(coord) * Spacing - surface;
+			float facing = saturate(dot(toProbe, normal) / max(length(toProbe), 1e-2)) + 0.01;
+			weight *= facing * Openness(info);
+			sum += weight * float((info >> PROBE_SHELTER_SHIFT) & PROBE_SHELTER) / float(PROBE_SHELTER);
+			weightSum += weight;
 		}
-		return saturate(result + remaining);
+		share *= weightSum > 0.0 ? cell.Share() : 0.0;
+		return saturate(share * sum / max(weightSum, 1e-30) + 1.0 - share);
 	}
 
 	// The probes' light in place of the game's ambient light, in the same terms
@@ -141,10 +131,10 @@ namespace RTGI
 	}
 }
 
-#undef CascadeOrigin
-#undef CascadeBase
-#undef ProbeCounts
-#undef CascadeCount
+#undef GridEye
+#undef Spacing
+#undef GridBase
+#undef GridCounts
 #undef NormalBias
 #undef ViewBias
 #undef LinearClampSampler

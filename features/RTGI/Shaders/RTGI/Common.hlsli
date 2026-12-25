@@ -3,13 +3,21 @@
 
 #include "Common/Math.hlsli"
 
-// Camera centred cascades of world space probes. Each probe keeps the results of its last 256
-// rays. A frame traces a list of probes under a ray budget: new probes all their rays, the others one slice
+// A grid of world space probes over the loaded cells. Only the points that something needs hold a probe, from a pool
+// that a table leads to. Each probe keeps the results of its last 256 rays. A frame traces a list of probes under a ray budget: new probes all their rays, the others one slice
 // of them, and running sums a texel change by the traced rays alone. Lengths are in game units, positions
 // absolute unless a name says otherwise. Radiance is linear.
 namespace RTGI
 {
-	static const uint MAX_CASCADES = 6;
+	static const uint POOL = 12288;                     // Probes
+	static const uint POOL_ACROSS = 128;                // Of the pool in an atlas
+	static const int3 GRID_RING = int3(256, 256, 128);  // Points the table holds, powers of two: the window is stored in a ring
+	static const uint NO_PROBE = 0xFFFFFFFF;            // Reads of its state give 0: not traced
+	static const uint RESTING_POINT = 0xFFFE;           // Of a point where a probe could not answer: in something solid, or far from every surface
+	static const uint MAX_REQUESTS = 8192;              // Points a frame may ask for: as many for the screen as for the rays
+	static const uint REQUESTS_START = 2;               // After the two counts
+	static const uint FILTER_START = REQUESTS_START + 2 * MAX_REQUESTS;
+	static const uint FILTER = 65536;  // Places that remember what was asked for this frame
 	static const uint RAYS_PER_PROBE = 256;
 	static const uint FIRST_RAYS = 64;       // What a new probe starts with, all in one frame. Its slices bring the others
 	static const uint FIXED_RAY_STRIDE = 8;  // One ray in so many always looks the same way
@@ -24,7 +32,7 @@ namespace RTGI
 	static const uint BLOCK = 8;                                                         // Upscaling block side in pixels
 	static const float IRRADIANCE_GAMMA = 5.0;                                           // Stored as E^(1/gamma): blended as the eye sees it
 	static const uint MAX_MOVES = 8;                                                     // Relocations before a probe stays where it is
-	static const uint MAX_EVENTS = 2 * 6 * 16 * 16 * 8;                                  // Probe events reported to the CPU a frame: two a probe at most
+	static const uint MAX_EVENTS = 2 * POOL;                                             // Probe events reported to the CPU a frame: two a probe at most
 	static const uint EVENT_RETRACE = 1;                                                 // Trace all its rays again
 	static const uint EVENT_INACTIVE = 2;
 	static const uint EVENT_ACTIVE = 3;         // And trace all its rays again
@@ -33,28 +41,32 @@ namespace RTGI
 	static const uint PROBE_SHELTER = 0x7F;     // What those bits hold
 	static const uint PROBE_TRACED = 0x10000;
 	static const uint PROBE_INACTIVE = 0x20000;
-	static const uint PROBE_AGE_SHIFT = 18;         // Above it: updates since its light last changed
-	static const uint PROBE_LONGEST_AGE = 16383;    // What those bits hold
+	static const uint PROBE_FADE_SHIFT = 18;        // How far a new one has faded in
+	static const uint PROBE_FADE = 0xF;             // What those bits hold
+	static const uint PROBE_AGE_SHIFT = 22;         // Above it: updates since its light last changed
+	static const uint PROBE_LONGEST_AGE = 1023;     // What those bits hold
 	static const float MAX_RAY_DISTANCE = 60000.0;  // What a stored distance can hold
 
 #if defined(RTGI_FORWARD)
 	// The game's shaders have no constant buffer to spare
 	struct ForwardGrid
 	{
-		float4 Origins[MAX_CASCADES];
-		int4 Bases[MAX_CASCADES];
-		int4 Counts;
-		uint Cascades;
+		float3 Center;
+		float Step;
+		int3 Base;
+		uint Ready;
+		int3 Counts;
 		float NormalOffset;
 		float ViewOffset;
-		uint Ready;
+		uint3 Pad;
 	};
 	StructuredBuffer<ForwardGrid> Grids : register(t59);
+	Buffer<uint> ProbeTable : register(t32);
 
-#	define CascadeOrigin Grids[0].Origins
-#	define CascadeBase Grids[0].Bases
-#	define ProbeCounts Grids[0].Counts
-#	define CascadeCount Grids[0].Cascades
+#	define GridEye Grids[0].Center
+#	define Spacing Grids[0].Step
+#	define GridBase Grids[0].Base
+#	define GridCounts Grids[0].Counts
 #	define NormalBias Grids[0].NormalOffset
 #	define ViewBias Grids[0].ViewOffset
 // Never past a tile's border, so how it addresses does not matter
@@ -62,18 +74,18 @@ namespace RTGI
 #else
 	cbuffer RTGICB : register(b0)
 	{
-		float4 CascadeOrigin[MAX_CASCADES];  // xyz the point the cascades follow, w spacing
-		int4 CascadeBase[MAX_CASCADES];      // xyz world probe coordinate of the window's corner
-		int4 ProbeCounts;                    // xyz probes a cascade side, w probes a cascade
-		uint CascadeCount;
-		uint FullCount;   // Entries that start anew with their first rays, first in the list
+		float3 GridEye;  // Where the world is seen from
+		float Spacing;   // Between probes
+		int3 GridBase;   // World probe coordinate of the window's corner
+		uint FreshFade;  // How far a probe has faded in with its first rays
+		int3 GridCounts;
+		uint FullCount;   // Entries that trace all their first rays, first in the list
 		uint SliceCount;  // Entries tracing one slice
 		uint SliceRays;
 		uint SliceStride;  // Slices a probe
 		uint Frame;
-		uint LightCount;
-		uint BlocksX;
 		uint2 Dimensions;
+		uint BlocksX;
 		float Hysteresis;
 		float DistanceSharpness;
 		float NormalBias;
@@ -83,15 +95,15 @@ namespace RTGI
 		float VariabilityThreshold;
 		float VariabilityScale;
 		float VariabilityRate;
+		float3 RainSource;  // Towards where the rain comes from
 		float SkyScale;
 		uint MultiBounce;
 		uint DebugView;
-		uint DebugCascade;
-		uint GlowRoot;      // Where the tree of the effects that give light starts among the top nodes. 0 without any
-		uint FirstGlow;     // The first of them among the instances
-		float3 RainSource;  // Towards where the rain comes from
+		uint2 Pad;
 	};
 
+	Buffer<uint> ProbeTable : register(t30);           // For each point of the ring its probe, counted from 1, or 0, or that it rests
+	StructuredBuffer<uint> ProbeCell : register(t29);  // And for each probe its place in the ring
 	SamplerState LinearClampSampler : register(s0);
 #endif
 
@@ -191,45 +203,47 @@ namespace RTGI
 		return f16tof32(uint4(p.x & 0xFFFF, p.x >> 16, p.y & 0xFFFF, p.y >> 16));
 	}
 
-	// A window's sides are powers of two
-	int3 RingPlace(int3 coord)
+	uint RingPlace(int3 coord)
 	{
-		return coord & (ProbeCounts.xyz - 1);
+		uint3 place = uint3(coord & (GRID_RING - 1));
+		return place.x + GRID_RING.x * (place.y + GRID_RING.y * place.z);
 	}
 
-	uint ProbeIndex(uint cascade, int3 storage)
+	// The probe of a point in the window, or NO_PROBE or RESTING_POINT
+	uint FindProbe(int3 coord)
 	{
-		return cascade * uint(ProbeCounts.w) + uint(storage.x + ProbeCounts.x * (storage.y + storage.z * ProbeCounts.y));
+		return ProbeTable[RingPlace(coord)] - 1;
 	}
 
-	int3 ProbeStorage(uint probe, out uint cascade)
+	// The grid point of a place in the ring
+	int3 RingCoord(uint place)
 	{
-		uint3 n = uint3(ProbeCounts.xyz);
-		cascade = probe / uint(ProbeCounts.w);
-		uint s = probe % uint(ProbeCounts.w);
-		return int3(s % n.x, (s / n.x) % n.y, s / (n.x * n.y));
+		int3 stored = int3(place % GRID_RING.x, (place / GRID_RING.x) % GRID_RING.y, place / (GRID_RING.x * GRID_RING.y));
+		return GridBase + ((stored - GridBase) & (GRID_RING - 1));
 	}
 
-	// The grid position held at a place: a cascade's window of probes is stored in a ring
-	float3 ProbeGridPosition(uint probe, out float spacing)
+	// The corner of the cell around a place, and where in it that lies
+	int3 GridCorner(float3 position, out float3 alpha)
 	{
-		uint cascade;
-		int3 storage = ProbeStorage(probe, cascade);
-		int3 base = CascadeBase[cascade].xyz;
-		spacing = CascadeOrigin[cascade].w;
-		return float3(base + RingPlace(storage - base)) * spacing;
+		float3 grid = position / Spacing;
+		int3 corner = clamp(int3(floor(grid)), GridBase, GridBase + GridCounts - 2);
+		alpha = saturate(grid - float3(corner));
+		return corner;
+	}
+
+	int3 CellCorner(uint i)
+	{
+		return int3(i & 1, (i >> 1) & 1, i >> 2);
 	}
 
 	uint2 ProbeTile(uint probe)
 	{
-		uint cascade;
-		int3 s = ProbeStorage(probe, cascade);
-		return uint2(s.x + s.y * ProbeCounts.x, s.z + cascade * ProbeCounts.z);
+		return uint2(probe % POOL_ACROSS, probe / POOL_ACROSS);
 	}
 
 	uint2 AtlasTiles()
 	{
-		return uint2(ProbeCounts.x * ProbeCounts.y, ProbeCounts.z * CascadeCount);
+		return uint2(POOL_ACROSS, POOL / POOL_ACROSS);
 	}
 
 	float2 AtlasUV(uint2 tile, uint tileSize, uint texels, float3 direction)
@@ -251,6 +265,27 @@ namespace RTGI
 		else if (outside.x)
 			i = int2(clamp(i.x, 0, last), last - i.y);
 		return uint2(i + 1);
+	}
+
+	// Counts the border texels of a tile, around it a side less its last texel at a time
+	uint2 BorderTexel(uint index, uint tile)
+	{
+		uint last = tile - 1, side = index / last, along = index % last;
+		return side == 0 ? uint2(along, 0) : (side == 1 ? uint2(last, along) : (side == 2 ? uint2(last - along, last) : uint2(0, last - along)));
+	}
+
+	bool OnEdge(uint2 texel, uint texels)
+	{
+		return any(texel == 1) || any(texel == texels);
+	}
+
+	// The place of a texel on the inner edge, of which there are fewer than four times texels: the border repeats no others
+	uint EdgePlace(uint2 texel, uint texels)
+	{
+		uint2 i = texel - 1;
+		if (texel.y == 1 || texel.y == texels)
+			return i.x + (texel.y == 1 ? 0 : texels);
+		return i.y + (texel.x == 1 ? 2 : 3) * texels;
 	}
 
 #if !defined(RTGI_FORWARD)

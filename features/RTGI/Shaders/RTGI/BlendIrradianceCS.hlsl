@@ -16,6 +16,8 @@ RWTexture2D<float4> BroadSumRW : register(u7);
 
 groupshared float3 GroupTexels[RTGI::IRRADIANCE_TILE * RTGI::IRRADIANCE_TILE];
 groupshared float4 GroupBroad[RTGI::IRRADIANCE_TILE * RTGI::IRRADIANCE_TILE];
+groupshared float3 GroupTowards[RTGI::FIRST_RAYS];  // The new rays, then those they replace
+groupshared uint2 GroupRays[RTGI::FIRST_RAYS];
 
 namespace RTGI
 {
@@ -41,7 +43,14 @@ namespace RTGI
 		float unchanged = 1.0 - saturate((abs(variability) - CHANGE_NOISE) / VariabilityScale);
 		uint info = ProbeInfoRW[probe];
 		float hysteresis = ProbeHysteresis(info) * unchanged;
-		float4 rotation = CycleRotation(cycle), lastRotation = CycleRotation(cycle - 1);
+		uint count = EntryRayCount(entry);
+		if (index < (full ? count : 2 * count)) {
+			bool old = index >= count;
+			uint j = old ? index - count : index, ray = EntryRay(entry, slice, j);
+			GroupTowards[index] = RayDirection(ray, CycleRotation(old ? cycle - 1 : cycle));
+			GroupRays[index] = old ? PreviousRays[(entry - FullCount) * SliceRays + j] : Rays[probe * RAYS_PER_PROBE + ray];
+		}
+		GroupMemoryBarrierWithGroupSync();
 		int backfaces = 0;
 		float newLuminance = 0.0, oldLuminance = 0.0;
 
@@ -55,23 +64,21 @@ namespace RTGI
 				sum = IrradianceSumRW[texel];
 				broadSum = BroadSumRW[texel];
 			}
-			uint count = EntryRayCount(entry);
 			bool more = false;  // Rays a new probe did not have yet: it takes their light at once
 			[loop] for (uint j = 0; j < count; j++)
 			{
-				uint ray = EntryRay(entry, slice, j);
-				bool stays = FixedRay(ray);
-				float weight = max(dot(texelDirection, RayDirection(ray, rotation)), 0.0);
-				float4 now = UnpackRay(Rays[probe * RAYS_PER_PROBE + ray]);
+				bool stays = FixedRay(EntryRay(entry, slice, j));
+				float weight = max(dot(texelDirection, GroupTowards[j]), 0.0);
+				float4 now = UnpackRay(GroupRays[j]);
 				if (now.w > 0.0) {  // Back faces have no say
 					sum += weight * float4(now.rgb, 1.0);
 					broadSum += weight * BroadLight(now);
 				}
 				backfaces += stays && now.w < 0.0 ? 1 : 0;
 				if (!full) {
-					float4 before = UnpackRay(PreviousRays[(entry - FullCount) * SliceRays + j]);
+					float4 before = UnpackRay(GroupRays[count + j]);
 					if (before.w != 0.0) {
-						weight = max(dot(texelDirection, RayDirection(ray, lastRotation)), 0.0);
+						weight = max(dot(texelDirection, GroupTowards[count + j]), 0.0);
 						if (before.w > 0.0) {
 							sum -= weight * float4(before.rgb, 1.0);
 							broadSum -= weight * BroadLight(before);
@@ -118,8 +125,11 @@ namespace RTGI
 		if (index != IRRADIANCE_TILE + 1)
 			return;
 		backfaces = backfaces * int(FIXED_RAY_STRIDE) + (full ? 0 : int(info & PROBE_BACKFACES));
+		// Traced anew where it stands or after a step aside, it stays as far as it had come
+		uint faded = (info >> PROBE_FADE_SHIFT) & PROBE_FADE;
+		faded = info & PROBE_TRACED ? min(faded + (full ? 0 : 1), PROBE_FADE) : FreshFade;
 		uint age = full ? 0 : uint(min(float(info >> PROBE_AGE_SHIFT) * unchanged + 1.0, float(PROBE_LONGEST_AGE)));
-		ProbeInfoRW[probe] = uint(clamp(backfaces, 0, int(RAYS_PER_PROBE))) | PROBE_TRACED | (info & (PROBE_INACTIVE | (PROBE_SHELTER << PROBE_SHELTER_SHIFT))) | (age << PROBE_AGE_SHIFT);
+		ProbeInfoRW[probe] = uint(clamp(backfaces, 0, int(RAYS_PER_PROBE))) | PROBE_TRACED | (info & (PROBE_INACTIVE | (PROBE_SHELTER << PROBE_SHELTER_SHIFT))) | (faded << PROBE_FADE_SHIFT) | (age << PROBE_AGE_SHIFT);
 		if (!full && FixedRay(slice)) {
 			// Against what its rays see on average: a dim one among the few does not count for much
 			float seen = Color::RGBToLuminance(sum.rgb) / max(sum.w, 1e-4) * float(SliceRays);

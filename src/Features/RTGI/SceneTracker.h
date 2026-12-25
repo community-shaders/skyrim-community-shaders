@@ -20,9 +20,9 @@ namespace RTGIScene
 		struct Statistics
 		{
 			std::uint32_t instances = 0;
-			std::uint32_t glowing = 0;  ///< Effects that give light
-			std::uint32_t placed = 0;   ///< Instances in the current top level
+			std::uint32_t placed = 0;  ///< Instances in the current top level
 			std::uint32_t moving = 0;
+			std::uint32_t glowing = 0;
 			std::uint32_t meshes = 0;
 			std::uint32_t triangles = 0;  ///< Of the unique meshes
 			std::uint32_t pendingMeshes = 0;
@@ -53,7 +53,7 @@ namespace RTGIScene
 		~SceneTracker();
 
 		/** @brief Follows the scene for one frame, and uploads what became ready. Render thread. */
-		void Update(const BakeShaders& a_shaders, std::array<ID3D11SamplerState*, 2> a_samplers);
+		void Update(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler);
 		/**
 		 * @brief Lets go of the objects no longer followed. Call once a frame is presented: the draws of a frame refer
 		 * to objects without keeping them, so none may be destroyed under way.
@@ -69,10 +69,8 @@ namespace RTGIScene
 		bool Settled() const { return settled; }
 
 		bool Ready() const { return topLevelNodes && statistics.placed; }
-		/** @brief Top level nodes, instances, nodes, triangles, colours, the light of effects. */
+		/** @brief Top level nodes, instances, nodes, triangles, colours, glow colours. */
 		std::array<ID3D11ShaderResourceView*, 6> Views() const;
-		/** @brief The top level node the effects that give light start from, and the first of them. 0 without any. */
-		std::pair<std::uint32_t, std::uint32_t> Glow() const { return { glowRoot, firstGlow }; }
 		const Statistics& GetStatistics() const { return statistics; }
 
 	private:
@@ -93,30 +91,42 @@ namespace RTGIScene
 		{
 			std::uint32_t first = 0, count = 0;
 			std::uint32_t coverage = 0;  ///< Entries before the first
+			std::uint32_t glow = 0;      ///< Entries after the last, of the glow map
 			std::uint32_t users = 0;
 			std::int64_t missedSince = 0;  ///< When its textures were first not there
 			bool baked = false;
 		};
 
+		/** @brief What the planes that stand for a billboard take from its own mesh: points spread evenly over its surface. */
+		struct BillboardShape
+		{
+			static constexpr std::uint32_t kPoints = 16;
+			float area = 0.0f;                     ///< As seen from the side that shows most of it, in its own units
+			std::array<float4, kPoints> places{};  ///< In the texture. z: how much of it a point stands for, along one side
+			std::array<float4, kPoints> tints{};   ///< The vertex colour
+		};
+
 		/** @brief The textures an instance's colours are baked from. */
 		struct Material
 		{
+			std::shared_ptr<const BillboardShape> shape;  ///< Null where no mesh of its own can be read
 			std::array<RE::NiPointer<RE::NiSourceTexture>, 6> textures;
 			std::uint32_t textureCount = 0;
 			bool landscape = false;  ///< Vertex colours tint it, but do not darken it
 			bool vertexColors = false;
 			bool vertexAlpha = false;
 			bool alphaTested = false;
-			std::uint8_t alphaThreshold = 0;
-			bool glow = false;  ///< An effect. What follows is for those alone
+			bool glowMap = false;  ///< The last of the textures
+			bool effect = false;   ///< It only adds light. What follows is for those alone
 			bool textureAlpha = false;
-			bool paletteColor = false;
+			bool paletteColor = false;  ///< The last of the textures is the palette
 			bool paletteAlpha = false;
 			float paletteRow = 1.0f;
 			float paletteAlphaRow = 1.0f;
+			std::uint32_t color = 0xFF606060u;    ///< Until it is baked, and for good without textures
+			std::uint32_t shallow = 0xFF606060u;  ///< Of water, whose colour is that where it is deep
+			std::uint8_t alphaThreshold = 0;
 			std::uint64_t key = 0;
-
-			void AddTextures();  ///< To the key
 		};
 
 		struct Instance
@@ -127,8 +137,9 @@ namespace RTGIScene
 			Material material;
 			RE::NiTransform world;
 			std::uint32_t flags = 0;
-			float3 glow;                                 ///< Scales the light an effect gives
-			float4 particles{ 1.0f, 1.0f, 1.0f, 1.0f };  ///< So does what particles there are: their colour, and the share of their planes they fill
+			std::uint32_t glow = 0;                      ///< Its place among the glow colours, 0 if it has none
+			std::uint32_t planes = 0;                    ///< How many crossed planes stand for it, 0 if its own mesh does
+			float4 particles{ 1.0f, 1.0f, 1.0f, 1.0f };  ///< Scales the light of an effect: the colour of its particles, and the share of its planes they fill
 			Mesh* mesh = nullptr;
 			Colors* colors = nullptr;
 			std::uint64_t walk = 0;         ///< The walk that last saw it
@@ -152,8 +163,6 @@ namespace RTGIScene
 			float milliseconds = 0.0f;
 			std::vector<BvhNode> nodes;
 			std::vector<BvhInstance> instances;
-			std::vector<const RE::BSGeometry*> glows;  ///< What the last instances are of
-			std::uint32_t glowRoot = 0;
 			std::uint64_t generation = 0;
 			bool complete = false;  ///< Nothing seen was left to be built when it was asked for
 		};
@@ -172,10 +181,17 @@ namespace RTGIScene
 		void VisitObject(const RE::NiPointer<RE::NiAVObject>& a_visit, std::vector<RE::NiPointer<RE::NiAVObject>>& a_stack, bool a_reported);
 		void VisitGeometry(RE::BSGeometry& a_geometry, bool a_reported);
 		static bool Accepts(RE::BSGeometry& a_geometry, std::uint32_t& a_flags);
-		static bool Glows(RE::BSGeometry& a_geometry);
+		static bool AddsLight(const RE::BSGeometry& a_geometry);
+		static Material ReadEffect(const RE::BSGeometry& a_geometry);
+		static std::shared_ptr<const BillboardShape> ReadShape(RE::BSGeometry& a_geometry);
 		void ReadParticles(Instance& a_instance);
-		static Material ReadGlow(RE::BSGeometry& a_geometry, float3& a_glow);
+		void ReadBillboard(Instance& a_instance);
 		static Material ReadMaterial(RE::BSGeometry& a_geometry);
+		/** @brief The light a geometry gives of its own now. */
+		static float3 ReadGlow(const RE::BSGeometry& a_geometry);
+		/** @brief The flags of an instance with its place among the glow colours, which it gets here if it glows. */
+		std::uint32_t PlaceGlow(Instance& a_instance, std::uint32_t a_flags);
+		void UpdateGlows();
 		void Remove(std::size_t a_index);
 		void Retire(RE::NiPointer<RE::NiRefObject> a_object);
 		void Retire(Instance& a_instance);
@@ -187,9 +203,8 @@ namespace RTGIScene
 		bool AllBuilt() const;
 		void ReceiveMeshes();
 		void AssignData();
-		void Bake(const BakeShaders& a_shaders, std::array<ID3D11SamplerState*, 2> a_samplers);
+		void Bake(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler);
 		void ReceiveTopLevel();
-		void UpdateGlows();
 		void RequestTopLevel();
 		void EvictUnused();
 		void PushRoots();
@@ -233,12 +248,15 @@ namespace RTGIScene
 		std::uint32_t pendingMeshes = 0;
 		std::deque<Readback> readbacks;
 
+		std::vector<const RE::BSGeometry*> glowing{ nullptr };  ///< By place among the glow colours. The first belongs to none
+		std::vector<std::uint32_t> freeGlows;
+		std::vector<float4> glowColors;
+		std::unique_ptr<Buffer> glowBuffer;
+		std::uint32_t glowCapacity = 0;
+
 		std::unique_ptr<BufferPool> nodePool, trianglePool, vertexPool, colorPool;
-		std::unique_ptr<Buffer> topLevelNodes, topLevelInstances, glowColors;
-		std::uint32_t topLevelNodeCapacity = 0, topLevelInstanceCapacity = 0, glowCapacity = 0;
-		std::uint32_t glowRoot = 0, firstGlow = 0;
-		std::vector<const RE::BSGeometry*> glows;  ///< Only named: in the order of their instances
-		bool glowsDirty = false;
+		std::unique_ptr<Buffer> topLevelNodes, topLevelInstances;
+		std::uint32_t topLevelNodeCapacity = 0, topLevelInstanceCapacity = 0;
 		std::unique_ptr<ConstantBuffer> bakeConstants;
 		Statistics statistics;
 		std::unique_ptr<Workers> workers;  ///< Last: its threads end before what they write to goes

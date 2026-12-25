@@ -57,10 +57,6 @@ namespace RTGI
 		if (item.y < (state & 0xFFFFFF))
 			return;
 
-		uint cascade;
-		ProbeStorage(probe, cascade);
-		float spacing = CascadeOrigin[cascade].w;
-
 		// Only by the rays that never turn, or it would not settle
 		static const float4 UNUSED_ROTATION = float4(0.0, 0.0, 0.0, 1.0);
 		uint traced = 0, backfaces = 0;
@@ -88,7 +84,7 @@ namespace RTGI
 				}
 				// A surface within the cells around it
 				float3 along = abs(RayDirection(ray, UNUSED_ROTATION));
-				near = near || range * max(along.x, max(along.y, along.z)) <= spacing;
+				near = near || range * max(along.x, max(along.y, along.z)) <= Spacing;
 			}
 		}
 		if (traced == 0)
@@ -113,9 +109,9 @@ namespace RTGI
 				if (moved > 0.0)
 					target -= offset / moved * min(nearestFront - MinFrontfaceDistance, moved);
 			}
-			if (length(target) >= 0.45 * spacing)
+			if (length(target) >= 0.45 * Spacing)
 				target = offset;  // Too far: it stays
-			if (distance(target, offset) > 0.02 * spacing) {
+			if (distance(target, offset) > 0.02 * Spacing) {
 				ProbeDataRW[probe] = float4(target, asfloat((item.y + 1) | ((moves + 1) << 24)));
 				Report(probe, EVENT_RETRACE);
 				return;

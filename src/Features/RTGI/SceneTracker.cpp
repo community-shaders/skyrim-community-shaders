@@ -2,6 +2,7 @@
 
 #include "Features/LODBlending.h"
 #include "Features/LinearLighting.h"
+#include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBRLandscape.h"
 #include "Utils/D3D.h"
 
@@ -19,7 +20,6 @@ namespace RTGIScene
 		constexpr std::uint32_t kBakesPerFrame = 96;
 		constexpr double kTexturePatienceMs = 10000.0;
 		constexpr std::uint64_t kKeepUnusedFrames = 1800;
-		constexpr std::uint32_t kUnbakedColor = 0xFF606060u;
 
 		// Broken physics can leave an object nowhere
 		bool Placed(const RE::NiTransform& a_world)
@@ -188,18 +188,52 @@ namespace RTGIScene
 			return base && base->Is(RE::FormType::Tree);
 		}
 
+		// As TruePBR marks them
+		bool IsPhysical(const RE::BSShaderProperty& a_property)
+		{
+			return a_property.flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen);
+		}
+
+		bool IsWater(const RE::BSGeometry& a_geometry)
+		{
+			const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
+			return property && property->GetRTTI() == globals::rtti::BSWaterShaderPropertyRTTI.get();
+		}
+
 		bool IsParticles(const RE::BSGeometry& a_geometry)
 		{
 			return a_geometry.GetRTTI() == globals::rtti::NiParticleSystemRTTI.get();
 		}
 
-		// A particle system is traced as three crossed planes that hold its whole texture, whatever number of particles
-		// it has. They reach from -1 to 1
-		constexpr std::uint32_t kPlaneVertices = 12, kPlaneTriangles = 6;
-		// The area they show on average over all directions, which is half of what they have
-		constexpr float kPlanesSeen = 6.0f;
+		// What turns to whoever looks is traced as crossed planes that hold its whole texture and reach from -1 to 1. Two
+		// that stand upright are enough for what only turns about the vertical, else there is a third that lies flat
+		constexpr std::uint32_t kPlaneVertices = 4, kPlaneTriangles = 2;
+		constexpr float kQuadArea = 4.0f;
 
-		RE::BSGraphics::TriShape* ParticlePlanes()
+		std::uint32_t PlanesOf(const RE::BSGeometry& a_geometry)
+		{
+			using Mode = RE::NiBillboardNode::FaceMode;
+			if (IsParticles(a_geometry))
+				return 3;
+			static const REL::Relocation<const RE::NiRTTI*> billboard{ RE::NiBillboardNode::Ni_RTTI };
+			constexpr int kLevels = 3;
+			const auto* node = a_geometry.parent;
+			for (int i = 0; node && i < kLevels; ++i, node = node->parent) {
+				if (node->GetRTTI() != billboard.get())
+					continue;
+				const auto mode = static_cast<const RE::NiBillboardNode*>(node)->GetMode();
+				return mode == Mode::kRotateAboutUp || mode == Mode::kBSRotateAboutUp ? 2 : 3;
+			}
+			return 0;
+		}
+
+		// The area from which a ray meets any of them, on average over all directions
+		float PlanesSeen(std::uint32_t a_planes)
+		{
+			return a_planes == 2 ? 3.04f : 3.62f;
+		}
+
+		RE::BSGraphics::TriShape* PlaneShape(std::uint32_t a_planes)
 		{
 			struct Vertex
 			{
@@ -208,8 +242,8 @@ namespace RTGIScene
 			};
 			struct Planes
 			{
-				std::array<Vertex, kPlaneVertices> vertices{};
-				std::array<std::uint16_t, 3 * kPlaneTriangles> indices{};
+				std::array<Vertex, 3 * kPlaneVertices> vertices{};
+				std::array<std::uint16_t, 3 * 3 * kPlaneTriangles> indices{};
 				RE::BSGraphics::TriShape shape{};
 
 				Planes()
@@ -221,8 +255,9 @@ namespace RTGIScene
 							auto& vertex = vertices[plane * 4 + corner];
 							vertex.position[(plane + 1) % 3] = 2.0f * u - 1.0f;
 							vertex.position[(plane + 2) % 3] = 2.0f * v - 1.0f;
-							vertex.uv[0] = DirectX::PackedVector::XMConvertFloatToHalf(u);
-							vertex.uv[1] = DirectX::PackedVector::XMConvertFloatToHalf(v);
+							// The texture stands upright on those that do
+							vertex.uv[0] = DirectX::PackedVector::XMConvertFloatToHalf(plane == 1 ? v : u);
+							vertex.uv[1] = DirectX::PackedVector::XMConvertFloatToHalf(1.0f - (plane == 1 ? u : v));
 						}
 						for (std::uint16_t i = 0; i < kCorners.size(); ++i)
 							indices[plane * 6 + i] = static_cast<std::uint16_t>(plane * 4 + kCorners[i]);
@@ -237,14 +272,64 @@ namespace RTGIScene
 					shape.rawIndexData = indices.data();
 				}
 			};
-			static Planes planes;
-			return &planes.shape;
+			static std::array<Planes, 2> planes;
+			return &planes[a_planes - 2].shape;
+		}
+
+		float EffectOpacity(const RE::BSGeometry& a_geometry, const RE::BSShaderProperty& a_property, const RE::BSEffectShaderMaterial& a_material)
+		{
+			float opacity = a_property.alpha * a_material.baseColor.alpha;
+			// By the angle it is seen from, of which there are many, but for what always faces whoever looks
+			if (a_property.flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kFalloff))
+				opacity *= std::clamp(PlanesOf(a_geometry) ? a_material.falloffStartOpacity : (a_material.falloffStartOpacity + a_material.falloffStopOpacity) * 0.5f, 0.0f, 1.0f);
+			return opacity;
+		}
+
+		constexpr float kGameGamma = 1.6f;  // As GAME_GAMMA in TransferFunctions.hlsli
+
+		// As ColorManagement::SceneToLinear and LinearToScene
+		float3 ToLinear(const float3& a_color)
+		{
+			if (globals::features::linearLighting.IsLinearLightingActive())
+				return a_color;
+			const auto part = [](float a_value) { return std::pow(std::max(a_value, 0.0f), kGameGamma); };
+			return { part(a_color.x), part(a_color.y), part(a_color.z) };
+		}
+
+		float3 ToScene(const float3& a_light)
+		{
+			if (globals::features::linearLighting.IsLinearLightingActive())
+				return a_light;
+			const auto part = [](float a_value) { return std::pow(std::max(a_value, 0.0f), 1.0f / kGameGamma); };
+			return { part(a_light.x), part(a_light.y), part(a_light.z) };
+		}
+
+		// The light an effect gives, but for what its textures and vertices say
+		float3 EffectColor(const RE::BSGeometry& a_geometry)
+		{
+			using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+			const auto& runtime = a_geometry.GetGeometryRuntimeData();
+			const auto* property = static_cast<const RE::BSEffectShaderProperty*>(runtime.shaderProperty.get());
+			const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(property->material);
+			const auto* blend = runtime.alphaProperty.get();
+			const auto& linearLighting = globals::features::linearLighting;
+			const auto color = linearLighting.SRGBToWorking(RE::NiColor{ material->baseColor.red, material->baseColor.green, material->baseColor.blue });
+			auto light = material->greyscaleTexture && property->flags.any(Flag::kGrayscaleToPaletteColor) ? float3(1.0f, 1.0f, 1.0f) : float3(color.red, color.green, color.blue);
+			const bool byAlpha = blend && blend->GetAlphaBlending() && blend->GetSrcBlendMode() == RE::NiAlphaProperty::AlphaFunction::kSrcAlpha;
+			if (byAlpha && !(material->greyscaleTexture && property->flags.any(Flag::kGrayscaleToPaletteAlpha)))
+				light *= EffectOpacity(a_geometry, *property, *material);
+			light *= std::max(material->baseColorScale, 0.0f);
+			// Follows the time of day and the weather, or a light
+			if (property->emittanceColor) {
+				const auto tint = linearLighting.SRGBToWorking(*property->emittanceColor);
+				const float influence = material->unk81 / 255.0f;
+				light *= float3(std::lerp(1.0f, tint.red, influence), std::lerp(1.0f, tint.green, influence), std::lerp(1.0f, tint.blue, influence));
+			}
+			return light;
 		}
 
 		RE::BSGraphics::TriShape* RendererOf(RE::BSGeometry& a_geometry)
 		{
-			if (IsParticles(a_geometry))
-				return ParticlePlanes();
 			const auto& runtime = a_geometry.GetGeometryRuntimeData();
 			if (!runtime.skinInstance)
 				return runtime.rendererData;
@@ -280,13 +365,17 @@ namespace RTGIScene
 			std::uint32_t firstTriangle;
 			std::uint32_t triangleCount;
 			float alphaThreshold;
-			std::uint32_t glow;
+			std::uint32_t firstGlow;
+			std::uint32_t effect;
 			std::uint32_t textureAlpha;
 			std::uint32_t paletteColor;
 			std::uint32_t paletteAlpha;
 			float paletteRow;
 			float paletteAlphaRow;
-			std::uint32_t pad[3];
+			std::uint32_t pointCount;
+			std::uint32_t pad;
+			std::array<float4, 16> pointPlaces;
+			std::array<float4, 16> pointTints;
 		};
 
 		void UploadDynamic(std::unique_ptr<Buffer>& a_buffer, std::uint32_t& a_capacity, const void* a_data, std::size_t a_count, std::uint32_t a_stride, const char* a_name)
@@ -344,7 +433,7 @@ namespace RTGIScene
 
 	std::array<ID3D11ShaderResourceView*, 6> SceneTracker::Views() const
 	{
-		return { topLevelNodes->srv.get(), topLevelInstances->srv.get(), nodePool->SRV(), trianglePool->SRV(), colorPool->SRV(), glowColors ? glowColors->srv.get() : nullptr };
+		return { topLevelNodes->srv.get(), topLevelInstances->srv.get(), nodePool->SRV(), trianglePool->SRV(), colorPool->SRV(), glowBuffer ? glowBuffer->srv.get() : nullptr };
 	}
 
 	bool SceneTracker::AllBuilt() const
@@ -407,6 +496,8 @@ namespace RTGIScene
 			Retire(RE::NiPointer<RE::NiRefObject>(readback.result->geometry.get()));
 		instances.clear();
 		instanceOf.clear();
+		glowing.assign(1, nullptr);
+		freeGlows.clear();
 		meshOf.clear();
 		rendererUses.clear();
 		walkStack.clear();
@@ -430,7 +521,7 @@ namespace RTGIScene
 		statistics.placed = 0;
 	}
 
-	void SceneTracker::Update(const BakeShaders& a_shaders, std::array<ID3D11SamplerState*, 2> a_samplers)
+	void SceneTracker::Update(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler)
 	{
 		const auto start = Now();
 		++frame;
@@ -453,10 +544,10 @@ namespace RTGIScene
 		ReceiveReadbacks();
 		ReceiveMeshes();
 		AssignData();
-		Bake(a_shaders, a_samplers);
+		Bake(a_shaders, a_sampler);
 		ReceiveTopLevel();
-		UpdateGlows();
 		RequestTopLevel();
+		UpdateGlows();
 		constexpr std::uint64_t kEvictInterval = 64;
 		if (frame % kEvictInterval == 0)
 			EvictUnused();
@@ -601,8 +692,20 @@ namespace RTGIScene
 		const auto& runtime = a_geometry.GetGeometryRuntimeData();
 		if (!runtime.shaderProperty || !RendererOf(a_geometry) || (runtime.skinInstance && !IsTree(&a_geometry)))
 			return false;
-		// Only this shader has a lit, solid surface: water, grass, sky and effects have their own
 		const auto* property = runtime.shaderProperty.get();
+		if (IsWater(a_geometry)) {
+			if (!property->material || runtime.skinInstance)
+				return false;
+			// As the game's shader has it: what lies beneath is hidden at this distance, from a range before it on, by a power
+			const auto& water = *static_cast<const RE::BSWaterShaderMaterial*>(property->material);
+			const float depth = water.aboveWaterFogDistFar, range = water.unk15C, power = water.unk160;
+			const auto pack = [](float a_value, float a_most) { return a_value > 1.0f ? static_cast<std::uint32_t>(std::min(a_value, a_most)) : 1u; };
+			constexpr float kRangeSteps = 24.0f, kPowerSteps = 8.0f;
+			a_flags |= kInstanceWater | pack(depth, 65535.0f) << kWaterDepthShift | pack(range / std::max(depth, 1.0f) * kRangeSteps + 0.5f, 31.0f) << kWaterRangeShift |
+			           pack(power * kPowerSteps + 0.5f, 31.0f) << kWaterPowerShift;
+			return true;
+		}
+		// Of the others only this shader has a lit, solid surface: grass, sky and effects have their own
 		if (property->GetRTTI() != globals::rtti::BSLightingShaderPropertyRTTI.get())
 			return false;
 		if (property->flags.any(Flag::kDecal, Flag::kDynamicDecal, Flag::kRefraction, Flag::kTempRefraction, Flag::kBillboard))
@@ -621,37 +724,39 @@ namespace RTGIScene
 		return true;
 	}
 
-	// Effects that give light of their own. What the game lights instead, such as smoke, does not
-	bool SceneTracker::Glows(RE::BSGeometry& a_geometry)
+	// Effects that give light of their own, of any size: those that add to the picture, and flames. What the game or the
+	// weather lights, such as smoke and clouds, does not
+	bool SceneTracker::AddsLight(const RE::BSGeometry& a_geometry)
 	{
 		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 		using Blend = RE::NiAlphaProperty::AlphaFunction;
-		constexpr float kMinAlpha = 0.05f;
+		constexpr float kMinAlpha = 0.05f, kMinOpacity = 0.5f;
 		const auto& runtime = a_geometry.GetGeometryRuntimeData();
 		const auto* property = runtime.shaderProperty.get();
-		if (IsParticles(a_geometry) && !static_cast<RE::NiParticleSystem&>(a_geometry).GetParticlesRuntimeData().particleData)
+		if (IsParticles(a_geometry) && !static_cast<const RE::NiParticleSystem&>(a_geometry).GetParticlesRuntimeData().particleData)
 			return false;
-		if (!property || runtime.skinInstance || (!IsParticles(a_geometry) && (a_geometry.GetType().get() != RE::BSGeometry::Type::kTriShape || !RendererOf(a_geometry))))
+		if (!property || runtime.skinInstance || (!IsParticles(a_geometry) && (a_geometry.GetType().get() != RE::BSGeometry::Type::kTriShape || !runtime.rendererData)))
 			return false;
 		if (property->GetRTTI() != globals::rtti::BSEffectShaderPropertyRTTI.get() || !property->material || property->alpha < kMinAlpha)
 			return false;
-		if (property->flags.any(Flag::kDecal, Flag::kDynamicDecal, Flag::kRefraction, Flag::kTempRefraction, Flag::kBillboard, Flag::kEffectLighting))
+		if (property->flags.any(Flag::kDecal, Flag::kDynamicDecal, Flag::kRefraction, Flag::kTempRefraction, Flag::kEffectLighting))
 			return false;
 		const auto* alpha = runtime.alphaProperty.get();
 		if (!alpha || !alpha->GetAlphaBlending())
 			return true;
 		// Others only tint what is behind them
 		const auto source = alpha->GetSrcBlendMode(), behind = alpha->GetDestBlendMode();
+		// Those that hide what is behind them give light if they are brighter than their texture, as flames are and dust
+		// or spray is not, and do not take their color from the weather. The thin ones give next to nothing
+		if (behind == Blend::kInvSrcAlpha) {
+			const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(property->material);
+			if (property->flags.any(Flag::kExternalEmittance) || material->baseColorScale <= 1.0f || property->alpha * material->baseColor.alpha < kMinOpacity)
+				return false;
+		}
 		return (source == Blend::kOne || source == Blend::kSrcAlpha) && (behind == Blend::kOne || behind == Blend::kInvSrcAlpha);
 	}
 
-	void SceneTracker::Material::AddTextures()
-	{
-		for (std::uint32_t i = 0; i < textureCount; ++i)
-			key = std::rotl((key ^ reinterpret_cast<std::uintptr_t>(textures[i].get())) * 0x9E3779B97F4A7C15ull, 29);
-	}
-
-	SceneTracker::Material SceneTracker::ReadGlow(RE::BSGeometry& a_geometry, float3& a_glow)
+	SceneTracker::Material SceneTracker::ReadEffect(const RE::BSGeometry& a_geometry)
 	{
 		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 		using Blend = RE::NiAlphaProperty::AlphaFunction;
@@ -660,47 +765,120 @@ namespace RTGIScene
 		const auto* base = static_cast<const RE::BSEffectShaderMaterial*>(property->material);
 		const auto* blend = runtime.alphaProperty.get();
 		Material material;
-		material.glow = true;
+		material.effect = true;
+		material.color = 0;
 		material.vertexColors = property->flags.any(Flag::kVertexColors);
 		material.vertexAlpha = property->flags.any(Flag::kVertexAlpha);
 		material.textureAlpha = blend && blend->GetAlphaBlending() && blend->GetSrcBlendMode() == Blend::kSrcAlpha;
 		material.paletteColor = base->greyscaleTexture && property->flags.any(Flag::kGrayscaleToPaletteColor);
 		material.paletteAlpha = material.textureAlpha && base->greyscaleTexture && property->flags.any(Flag::kGrayscaleToPaletteAlpha);
 		// An animated one must not be baked every frame
-		constexpr float kPaletteRows = 16.0f;
+		constexpr float kPaletteRows = 32.0f;
 		const auto row = [](float a_place) { return std::round(std::clamp(a_place, 0.0f, 1.0f) * kPaletteRows) / kPaletteRows; };
 		material.textures[material.textureCount++] = base->sourceTexture;
 		if (material.paletteColor || material.paletteAlpha)
 			material.textures[material.textureCount++] = base->greyscaleTexture;
 
-		float opacity = 1.0f;
-		if (material.textureAlpha) {
-			opacity = property->alpha * base->baseColor.alpha;
-			// By the angle it is seen from, of which there are many
-			if (property->flags.any(Flag::kFalloff))
-				opacity *= std::clamp((base->falloffStartOpacity + base->falloffStopOpacity) * 0.5f, 0.0f, 1.0f);
-		}
 		if (material.paletteColor)
 			material.paletteRow = row(base->baseColor.red);
 		if (material.paletteAlpha)
-			material.paletteAlphaRow = row(std::exchange(opacity, 1.0f));
-		const auto& linearLighting = globals::features::linearLighting;
-		const auto color = linearLighting.SRGBToWorking(RE::NiColor{ base->baseColor.red, base->baseColor.green, base->baseColor.blue });
-		a_glow = material.paletteColor ? float3(1.0f, 1.0f, 1.0f) : float3(color.red, color.green, color.blue);
-		a_glow *= std::max(opacity * base->baseColorScale, 0.0f);
-		// Follows the time of day and the weather, or a light
-		if (const auto* emittance = static_cast<const RE::BSEffectShaderProperty*>(property)->emittanceColor) {
-			const auto tint = linearLighting.SRGBToWorking(*emittance);
-			const float influence = base->unk81 / 255.0f;
-			a_glow *= float3(std::lerp(1.0f, tint.red, influence), std::lerp(1.0f, tint.green, influence), std::lerp(1.0f, tint.blue, influence));
-		}
+			material.paletteAlphaRow = row(EffectOpacity(a_geometry, *property, *base));
 
-		material.key = 1ull << 12 | static_cast<std::uint64_t>(material.vertexColors) | static_cast<std::uint64_t>(material.vertexAlpha) << 1 |
+		material.key = 1ull << 14 | static_cast<std::uint64_t>(material.vertexColors) | static_cast<std::uint64_t>(material.vertexAlpha) << 1 |
 		               static_cast<std::uint64_t>(material.textureAlpha) << 2 | static_cast<std::uint64_t>(material.paletteColor) << 3 |
 		               static_cast<std::uint64_t>(material.paletteAlpha) << 4;
-		material.key |= static_cast<std::uint64_t>(material.paletteRow * kPaletteRows) << 13 | static_cast<std::uint64_t>(material.paletteAlphaRow * kPaletteRows) << 18;
-		material.AddTextures();
+		// The planes take its light from the billboard's own mesh
+		if (PlanesOf(a_geometry) && !IsParticles(a_geometry))
+			material.key ^= std::rotl(reinterpret_cast<std::uintptr_t>(runtime.rendererData) * 0x9E3779B97F4A7C15ull, 17) & ~0x1FFFFFFull;
+		material.key |= static_cast<std::uint64_t>(material.paletteRow * kPaletteRows) << 15 | static_cast<std::uint64_t>(material.paletteAlphaRow * kPaletteRows) << 21;
+		for (std::uint32_t i = 0; i < material.textureCount; ++i)
+			material.key = std::rotl((material.key ^ reinterpret_cast<std::uintptr_t>(material.textures[i].get())) * 0x9E3779B97F4A7C15ull, 29);
 		return material;
+	}
+
+	std::shared_ptr<const SceneTracker::BillboardShape> SceneTracker::ReadShape(RE::BSGeometry& a_geometry)
+	{
+		using Vertex = RE::BSGraphics::Vertex;
+		auto* triangles = a_geometry.AsTriShape();
+		const auto* renderer = a_geometry.GetGeometryRuntimeData().rendererData;
+		if (!triangles || !renderer || !renderer->rawVertexData || !renderer->rawIndexData || a_geometry.GetGeometryRuntimeData().skinInstance)
+			return nullptr;
+		std::uint64_t descriptor;
+		std::memcpy(&descriptor, &renderer->vertexDesc, sizeof(descriptor));
+		auto description = renderer->vertexDesc;
+		const auto stride = static_cast<std::uint32_t>(descriptor & 0xF) * 4;
+		const auto uvOffset = description.GetAttributeOffset(Vertex::VA_TEXCOORD0), colorOffset = description.GetAttributeOffset(Vertex::VA_COLOR);
+		const bool hasUv = description.HasFlag(Vertex::VF_UV) && uvOffset + 4 <= stride, hasColor = description.HasFlag(Vertex::VF_COLORS) && colorOffset + 4 <= stride;
+		const auto& counts = triangles->GetTrishapeRuntimeData();
+		if (stride < 12 || !hasUv)
+			return nullptr;
+
+		struct Corner
+		{
+			float3 position;
+			float2 uv;
+			float4 tint{ 1.0f, 1.0f, 1.0f, 1.0f };
+		};
+		const auto read = [&](std::uint16_t a_index) {
+			Corner corner;
+			const auto* vertex = renderer->rawVertexData + static_cast<std::size_t>(a_index) * stride;
+			std::memcpy(&corner.position, vertex, sizeof(float3));
+			std::array<std::uint16_t, 2> uv;
+			std::memcpy(uv.data(), vertex + uvOffset, sizeof(uv));
+			corner.uv = { DirectX::PackedVector::XMConvertHalfToFloat(uv[0]), DirectX::PackedVector::XMConvertHalfToFloat(uv[1]) };
+			if (hasColor) {
+				const auto* color = vertex + colorOffset;
+				corner.tint = float4(color[0], color[1], color[2], color[3]) / 255.0f;
+			}
+			return corner;
+		};
+		struct Face
+		{
+			std::array<Corner, 3> corners;
+			float until;  // The area of all up to and with this one
+		};
+		std::vector<Face> faces;
+		faces.reserve(counts.triangleCount);
+		float area = 0.0f, uvArea = 0.0f;
+		float3 seen;
+		for (std::uint32_t i = 0; i < counts.triangleCount; ++i) {
+			const auto* indices = renderer->rawIndexData + static_cast<std::size_t>(i) * 3;
+			if (std::max({ indices[0], indices[1], indices[2] }) >= counts.vertexCount)
+				continue;
+			Face face{ { read(indices[0]), read(indices[1]), read(indices[2]) }, 0.0f };
+			const auto& [a, b, c] = face.corners;
+			const float3 cross = (b.position - a.position).Cross(c.position - a.position) * 0.5f;
+			const float2 du = b.uv - a.uv, dv = c.uv - a.uv;
+			const float size = cross.Length(), uvSize = std::abs(du.x * dv.y - du.y * dv.x) * 0.5f;
+			if (!(size > 0.0f) || !std::isfinite(size + uvSize))
+				continue;
+			area += size;
+			uvArea += uvSize;
+			seen += float3(std::abs(cross.x), std::abs(cross.y), std::abs(cross.z));
+			face.until = area;
+			faces.push_back(face);
+		}
+		if (faces.empty())
+			return nullptr;
+
+		auto shape = std::make_shared<BillboardShape>();
+		shape->area = std::max({ seen.x, seen.y, seen.z });
+		const float side = std::min(std::sqrt(uvArea / BillboardShape::kPoints), 1.0f);
+		for (std::uint32_t i = 0; i < BillboardShape::kPoints; ++i) {
+			const float at = area * (i + 0.5f) / BillboardShape::kPoints;
+			const auto& face = *std::ranges::lower_bound(faces, at, {}, [](const Face& a_face) { return a_face.until; });
+			// Spread evenly over a triangle
+			float u = std::fmod(0.5f + i * 0.7548777f, 1.0f), v = std::fmod(0.5f + i * 0.5698403f, 1.0f);
+			if (u + v > 1.0f) {
+				u = 1.0f - u;
+				v = 1.0f - v;
+			}
+			const auto& [a, b, c] = face.corners;
+			const float2 uv = a.uv * (1.0f - u - v) + b.uv * u + c.uv * v;
+			shape->places[i] = { uv.x, uv.y, side, 0.0f };
+			shape->tints[i] = a.tint * (1.0f - u - v) + b.tint * u + c.tint * v;
+		}
+		return shape;
 	}
 
 	SceneTracker::Material SceneTracker::ReadMaterial(RE::BSGeometry& a_geometry)
@@ -708,8 +886,20 @@ namespace RTGIScene
 		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 		using Feature = RE::BSShaderMaterial::Feature;
 		const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
-		auto* base = static_cast<RE::BSLightingShaderMaterialBase*>(property->material);
 		Material material;
+		if (IsWater(a_geometry)) {
+			const auto* water = static_cast<const RE::BSWaterShaderMaterial*>(property->material);
+			const auto pack = [](const RE::NiColor& a_color) {
+				const auto color = globals::features::linearLighting.SRGBToWorking(a_color);
+				const auto part = [](float a_value) { return static_cast<std::uint32_t>(std::sqrt(std::clamp(a_value, 0.0f, 1.0f)) * 255.0f + 0.5f); };
+				return 0xFF000000u | part(color.blue) << 16 | part(color.green) << 8 | part(color.red);
+			};
+			material.color = pack({ water->deepWaterColor.red, water->deepWaterColor.green, water->deepWaterColor.blue });
+			material.shallow = pack(water->shallowWaterColor);
+			material.key = (1ull << 13 | static_cast<std::uint64_t>(material.color) << 32) ^ static_cast<std::uint64_t>(material.shallow) * 0x9E3779B97F4A7C15ull;
+			return material;
+		}
+		auto* base = static_cast<RE::BSLightingShaderMaterialBase*>(property->material);
 		// Animated trees are drawn with them whatever the flag says
 		material.vertexColors = property->flags.any(Flag::kVertexColors, Flag::kTreeAnim);
 		// On trees it says how far the wind moves them
@@ -742,36 +932,116 @@ namespace RTGIScene
 			}
 		} else {
 			add(base->diffuseTexture);
+			if (feature == Feature::kGlowMap) {
+				static const REL::Relocation<std::uintptr_t> vanilla{ RE::BSLightingShaderMaterialGlowmap::VTABLE[0] };
+				if (*reinterpret_cast<const std::uintptr_t*>(base) == vanilla.address()) {
+					add(static_cast<RE::BSLightingShaderMaterialGlowmap*>(base)->glowTexture);
+					material.glowMap = true;
+				}
+			} else if (IsPhysical(*property)) {
+				if (const auto* physical = dynamic_cast<BSLightingShaderMaterialPBR*>(base); physical && physical->emissiveTexture) {
+					add(physical->emissiveTexture);
+					material.glowMap = true;
+				}
+			}
 		}
 		material.key = static_cast<std::uint64_t>(material.vertexColors) | static_cast<std::uint64_t>(material.vertexAlpha) << 1 |
 		               static_cast<std::uint64_t>(material.alphaTested) << 2 | static_cast<std::uint64_t>(material.alphaThreshold) << 3 |
-		               static_cast<std::uint64_t>(material.landscape) << 11;
-		material.AddTextures();
+		               static_cast<std::uint64_t>(material.landscape) << 11 | static_cast<std::uint64_t>(material.glowMap) << 12;
+		for (std::uint32_t i = 0; i < material.textureCount; ++i)
+			material.key = std::rotl((material.key ^ reinterpret_cast<std::uintptr_t>(material.textures[i].get())) * 0x9E3779B97F4A7C15ull, 29);
 		return material;
+	}
+
+	float3 SceneTracker::ReadGlow(const RE::BSGeometry& a_geometry)
+	{
+		const auto* shader = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
+		if (!shader || !shader->material)
+			return {};
+		const auto valid = [](const float3& a_glow) { return std::isfinite(a_glow.x + a_glow.y + a_glow.z) ? float3::Max(a_glow, float3{}) : float3{}; };
+		if (shader->GetRTTI() == globals::rtti::BSEffectShaderPropertyRTTI.get())
+			return valid(EffectColor(a_geometry));
+		if (shader->GetRTTI() != globals::rtti::BSLightingShaderPropertyRTTI.get())
+			return {};
+		const auto* property = static_cast<const RE::BSLightingShaderProperty*>(shader);
+		if (!property->emissiveColor)
+			return {};
+		const auto& linearLighting = globals::features::linearLighting;
+		const auto color = linearLighting.SRGBToWorking(*property->emissiveColor);
+		const float scale = property->emissiveMult * (linearLighting.IsLinearLightingActive() ? linearLighting.settings.emitColorMult : 1.0f);
+		return valid({ color.red * scale, color.green * scale, color.blue * scale });
+	}
+
+	std::uint32_t SceneTracker::PlaceGlow(Instance& a_instance, std::uint32_t a_flags)
+	{
+		if (a_flags & kInstanceWater)
+			return a_flags;
+		const auto* property = a_instance.geometry->GetGeometryRuntimeData().shaderProperty.get();
+		const bool physical = !a_instance.material.effect && IsPhysical(*property);
+		if (!a_instance.glow) {
+			// What the weather lights may be dark now
+			const bool effect = a_instance.material.effect, outside = property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kExternalEmittance);
+			if (!effect && ((physical && !a_instance.material.glowMap) || (!outside && ReadGlow(*a_instance.geometry) == float3{})))
+				return a_flags;
+			constexpr std::size_t kMostGlows = 1u << (32 - kGlowPlaceShift);
+			if (!freeGlows.empty()) {
+				a_instance.glow = freeGlows.back();
+				freeGlows.pop_back();
+			} else if (glowing.size() < kMostGlows) {
+				a_instance.glow = static_cast<std::uint32_t>(glowing.size());
+				glowing.push_back(nullptr);
+			} else {
+				// The first place is dark
+				return effect ? a_flags | kInstanceEffect : a_flags;
+			}
+			glowing[a_instance.glow] = a_instance.geometry.get();
+		}
+		if (a_instance.material.effect)
+			return a_flags | kInstanceEffect | a_instance.glow << kGlowPlaceShift;
+		return a_flags | kInstanceGlows | (physical ? kInstanceGlowAlone : 0) | a_instance.glow << kGlowPlaceShift;
+	}
+
+	// The game changes them with the weather, the time of day and by animation. No tree holds them
+	void SceneTracker::UpdateGlows()
+	{
+		bool changed = !glowBuffer || glowColors.size() != glowing.size();
+		glowColors.resize(glowing.size());
+		for (std::size_t i = 0; i < glowing.size(); ++i) {
+			float4 now{};
+			if (const auto* geometry = glowing[i]) {
+				const auto glow = ReadGlow(*geometry);
+				const auto& instance = instances[instanceOf.at(geometry)];
+				const auto& particles = instance.particles;
+				// How much of the planes is filled scales light, not the colour that stands for it
+				const float filled = ToScene(float3(particles.w)).x;
+				now = { glow.x * particles.x * filled, glow.y * particles.y * filled, glow.z * particles.z * filled, instance.colors && instance.colors->glow ? static_cast<float>(instance.colors->count) : 0.0f };
+			}
+			changed = changed || now != glowColors[i];
+			glowColors[i] = now;
+		}
+		if (changed)
+			UploadDynamic(glowBuffer, glowCapacity, glowColors.data(), glowColors.size(), sizeof(float4), "RTGI::GlowColors");
+		statistics.glowing = static_cast<std::uint32_t>(glowing.size() - 1 - freeGlows.size());
 	}
 
 	void SceneTracker::VisitGeometry(RE::BSGeometry& a_geometry, bool a_reported)
 	{
 		std::uint32_t flags = 0;
 		const auto it = instanceOf.find(&a_geometry);
-		const bool glowing = Glows(a_geometry);
-		if (!glowing && !Accepts(a_geometry, flags)) {
+		const bool effect = AddsLight(a_geometry);
+		if (!effect && !Accepts(a_geometry, flags)) {
 			if (it != instanceOf.end())
 				Remove(it->second);
 			return;
 		}
-		auto* renderer = RendererOf(a_geometry);
-		float3 glow;
-		auto material = glowing ? ReadGlow(a_geometry, glow) : ReadMaterial(a_geometry);
+		const auto planes = effect ? PlanesOf(a_geometry) : 0;
+		auto* renderer = planes ? PlaneShape(planes) : RendererOf(a_geometry);
+		auto material = effect ? ReadEffect(a_geometry) : ReadMaterial(a_geometry);
 		if (it != instanceOf.end()) {
 			auto& known = instances[it->second];
 			known.walk = walkIndex;
 			if (known.renderer == renderer && known.material.key == material.key) {
-				// Kept apart from the tree, which does not change with it
-				if (known.glow != glow) {
-					known.glow = glow;
-					glowsDirty = true;
-				}
+				flags = PlaceGlow(known, flags);
 				if (known.flags != flags) {
 					known.flags = flags;
 					topLevelDirty = true;
@@ -789,12 +1059,17 @@ namespace RTGIScene
 		instance.renderer = renderer;
 		instance.material = std::move(material);
 		instance.skeleton.reset(SkeletonOf(a_geometry));
-		if (IsParticles(a_geometry))
-			ReadParticles(instance);
-		else
+		instance.planes = planes;
+		instance.world = {};
+		if (!planes)
 			instance.world = WorldOf(a_geometry, instance.skeleton.get());
-		instance.flags = flags;
-		instance.glow = glow;
+		else if (IsParticles(a_geometry))
+			ReadParticles(instance);
+		else {
+			instance.material.shape = ReadShape(a_geometry);
+			ReadBillboard(instance);
+		}
+		instance.flags = PlaceGlow(instance, flags);
 		instance.walk = walkIndex;
 		instance.movingUntil = frame + kMovingFrames;
 		instance.usable = (renderer->rawVertexData && renderer->rawIndexData) || (renderer->vertexBuffer && renderer->indexBuffer);
@@ -809,7 +1084,7 @@ namespace RTGIScene
 	void SceneTracker::ReleaseData(Instance& a_instance)
 	{
 		if (a_instance.colors && --a_instance.colors->users == 0) {
-			colorPool->Free(a_instance.colors->first - a_instance.colors->coverage, a_instance.colors->coverage + a_instance.colors->count);
+			colorPool->Free(a_instance.colors->first - a_instance.colors->coverage, a_instance.colors->coverage + a_instance.colors->count + a_instance.colors->glow);
 			colors.erase({ a_instance.mesh->hash, a_instance.material.key });
 		}
 		a_instance.colors = nullptr;
@@ -824,6 +1099,10 @@ namespace RTGIScene
 		topLevelDirty = topLevelDirty || instance.colors;
 		stillDirty = stillDirty || instance.still;
 		ReleaseData(instance);
+		if (instance.glow) {
+			glowing[instance.glow] = nullptr;
+			freeGlows.push_back(instance.glow);
+		}
 		Retire(instance);
 		// The address may come to hold another mesh once nothing keeps this one
 		if (const auto uses = rendererUses.find(instance.renderer); uses != rendererUses.end() && --uses->second == 0) {
@@ -842,8 +1121,11 @@ namespace RTGIScene
 	void SceneTracker::UpdateTransforms()
 	{
 		const auto read = [&](Instance& a_instance) {
-			if (IsParticles(*a_instance.geometry)) {
-				ReadParticles(a_instance);
+			if (a_instance.planes) {
+				if (IsParticles(*a_instance.geometry))
+					ReadParticles(a_instance);
+				else
+					ReadBillboard(a_instance);
 				return;
 			}
 			const auto world = WorldOf(*a_instance.geometry, a_instance.skeleton.get());
@@ -860,7 +1142,7 @@ namespace RTGIScene
 			if (instance.movingUntil > frame) {
 				++moving;
 				read(instance);
-			} else if (!instance.still && !instance.material.glow) {
+			} else if (!instance.still) {
 				instance.still = true;
 				stillDirty = true;
 				topLevelDirty = true;
@@ -892,8 +1174,10 @@ namespace RTGIScene
 		float3 center, color;
 		const auto each = [&](auto&& a_visit) {
 			for (std::uint32_t i = 0; i < count; ++i) {
-				const float half = arrays.radii[i] * arrays.sizes[i] * (local ? a_instance.geometry->world.scale : 1.0f);
-				const auto place = local ? a_instance.geometry->world * arrays.positions[i] : arrays.positions[i];
+				// Those that stay behind when the system moves are still kept in units of its scale
+				const float scale = a_instance.geometry->world.scale;
+				const float half = arrays.radii[i] * arrays.sizes[i] * scale;
+				const auto place = local ? a_instance.geometry->world * arrays.positions[i] : arrays.positions[i] * scale;
 				const float share = half * half;
 				if (share > 0.0f && std::isfinite(share + place.x + place.y + place.z))
 					a_visit(i, half, share, float3(place.x, place.y, place.z));
@@ -905,19 +1189,17 @@ namespace RTGIScene
 			center += a_place * a_share;
 			const auto tint = arrays.color ? arrays.color[a_particle] : RE::NiColorA(1.0f, 1.0f, 1.0f, 1.0f);
 			const auto working = linearLighting.SRGBToWorking(RE::NiColor{ tint.red, tint.green, tint.blue });
-			color += float3(working.red, working.green, working.blue) * (tint.alpha * a_share);
+			color += ToLinear(float3(working.red, working.green, working.blue) * tint.alpha) * a_share;
 		});
 		if (area <= 0.0f) {
 			// None now: where some may come is not known, so what there is stays, dark
-			if (a_instance.particles.w != 0.0f)
-				glowsDirty = true;
 			a_instance.particles.w = 0.0f;
 			if (a_instance.world.scale == 1.0f)
 				a_instance.world.translate = a_instance.geometry->worldBound.center;
 			return;
 		}
 		center /= area;
-		color /= area;
+		color = ToScene(color / area);
 		each([&](std::uint32_t, float, float a_share, const float3& a_place) { squares += a_share * float3::DistanceSquared(a_place, center); });
 		const float radius = size / area + std::sqrt(squares / area);
 
@@ -929,16 +1211,36 @@ namespace RTGIScene
 			world.translate = { center.x, center.y, center.z };
 			world.scale = radius;
 			topLevelDirty = topLevelDirty || a_instance.colors;
+			stillDirty = stillDirty || a_instance.still;
 		}
 		// The planes' light over all directions is that of the particles, which face whoever looks
-		constexpr float kQuadArea = 4.0f, kFollow = 0.25f;
-		float filled = kQuadArea * area / (kPlanesSeen * world.scale * world.scale);
+		constexpr float kFollow = 0.25f;
+		float filled = kQuadArea * area / (PlanesSeen(a_instance.planes) * world.scale * world.scale);
 		// Those that also hide what is behind them do not add up without end
 		if (const auto* alpha = system->GetGeometryRuntimeData().alphaProperty.get(); alpha && alpha->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kInvSrcAlpha)
 			filled = std::min(filled, 1.0f);
 		const float4 now(color.x, color.y, color.z, filled);
 		a_instance.particles = a_instance.particles.w > 0.0f ? float4::Lerp(a_instance.particles, now, kFollow) : now;
-		glowsDirty = true;
+	}
+
+	void SceneTracker::ReadBillboard(Instance& a_instance)
+	{
+		constexpr float kLeft = 0.35f, kShrunk = 0.6f, kGrown = 1.5f;
+		const auto& bound = a_instance.geometry->worldBound;
+		const float half = bound.radius * std::numbers::sqrt2_v<float> * 0.5f;
+		auto& world = a_instance.world;
+		if (world.translate.GetDistance(bound.center) > kLeft * world.scale || half < kShrunk * world.scale || half > kGrown * world.scale) {
+			world.rotate = {};
+			world.translate = bound.center;
+			world.scale = half;
+			topLevelDirty = topLevelDirty || a_instance.colors;
+			stillDirty = stillDirty || a_instance.still;
+		}
+		// The planes' light over all directions is that of the mesh, whose layers add up
+		constexpr float kMostLayers = 4.0f;
+		const float scale = a_instance.geometry->world.scale;
+		const float area = a_instance.material.shape ? a_instance.material.shape->area * scale * scale / (world.scale * world.scale) : kQuadArea;
+		a_instance.particles.w = std::min(area, kMostLayers * kQuadArea) / PlanesSeen(a_instance.planes);
 	}
 
 	void SceneTracker::RequestMesh(Instance& a_instance)
@@ -978,9 +1280,9 @@ namespace RTGIScene
 			return;
 		}
 
-		if (IsParticles(*a_instance.geometry)) {
-			source.vertexCount = kPlaneVertices;
-			source.triangleCount = kPlaneTriangles;
+		if (a_instance.planes) {
+			source.vertexCount = a_instance.planes * kPlaneVertices;
+			source.triangleCount = a_instance.planes * kPlaneTriangles;
 		} else {
 			const auto& shape = static_cast<RE::BSTriShape*>(a_instance.geometry.get())->GetTrishapeRuntimeData();
 			source.vertexCount = shape.vertexCount;
@@ -1132,8 +1434,12 @@ namespace RTGIScene
 			if (!entry) {
 				entry = std::make_unique<Colors>();
 				entry->count = instance.mesh->vertexCount;
-				entry->coverage = instance.material.alphaTested || instance.material.glow ? instance.mesh->triangleCount : 0;
-				const std::vector<std::uint32_t> unbaked(entry->coverage + entry->count, instance.material.glow ? 0 : kUnbakedColor);
+				entry->coverage = instance.material.alphaTested ? instance.mesh->triangleCount : 0;
+				entry->glow = instance.material.glowMap ? entry->count : 0;
+				std::vector<std::uint32_t> unbaked(entry->coverage + entry->count, instance.material.color);
+				unbaked.resize(unbaked.size() + entry->glow, 0);
+				if (instance.flags & kInstanceWater)
+					unbaked[1] = instance.material.shallow;
 				const auto place = colorPool->Allocate(static_cast<std::uint32_t>(unbaked.size()));
 				colorPool->Upload(place, unbaked.data(), static_cast<std::uint32_t>(unbaked.size()));
 				entry->first = place + entry->coverage;
@@ -1146,7 +1452,7 @@ namespace RTGIScene
 		});
 	}
 
-	void SceneTracker::Bake(const BakeShaders& a_shaders, std::array<ID3D11SamplerState*, 2> a_samplers)
+	void SceneTracker::Bake(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler)
 	{
 		if (!a_shaders.colors || !a_shaders.landscape || !a_shaders.coverage)
 			return;
@@ -1186,16 +1492,17 @@ namespace RTGIScene
 				context->CSSetShaderResources(0, 1, &vertices);
 				context->CSSetShaderResources(7, 1, &triangles);
 				context->CSSetConstantBuffers(0, 1, &constants);
-				context->CSSetSamplers(0, static_cast<UINT>(a_samplers.size()), a_samplers.data());
+				context->CSSetSamplers(0, 1, &a_sampler);
 			}
 			const auto count = instance.colors->count;
 			context->CSSetShader(instance.material.landscape ? a_shaders.landscape : a_shaders.colors, nullptr, 0);
 			bakeConstants->Update(BakeConstants{ instance.mesh->firstVertex, instance.colors->first, count, instance.material.textureCount,
 				instance.material.vertexColors, instance.material.vertexAlpha, instance.mesh->uvDensity, instance.material.alphaTested,
-				instance.mesh->firstTriangle, instance.colors->coverage, instance.material.alphaThreshold / 255.0f,
-				instance.material.glow, instance.material.textureAlpha, instance.material.paletteColor, instance.material.paletteAlpha, instance.material.paletteRow, instance.material.paletteAlphaRow });
+				instance.mesh->firstTriangle, instance.colors->coverage, instance.material.alphaThreshold / 255.0f, instance.colors->glow ? instance.colors->first + count : 0,
+				instance.material.effect, instance.material.textureAlpha, instance.material.paletteColor, instance.material.paletteAlpha, instance.material.paletteRow, instance.material.paletteAlphaRow,
+				instance.material.shape ? BillboardShape::kPoints : 0, 0,
+				instance.material.shape ? instance.material.shape->places : decltype(BillboardShape::places){}, instance.material.shape ? instance.material.shape->tints : decltype(BillboardShape::tints){} });
 			context->CSSetShaderResources(1, static_cast<UINT>(textures.size()), textures.data());
-			context->CSSetShaderResources(8, 1, &textures[1]);
 			constexpr std::uint32_t kGroupSize = 64;
 			context->Dispatch((count + kGroupSize - 1) / kGroupSize, 1, 1);
 			if (instance.colors->coverage) {
@@ -1208,7 +1515,7 @@ namespace RTGIScene
 		statistics.pendingBakes = pending;
 		if (baked) {
 			ID3D11UnorderedAccessView* output = nullptr;
-			std::array<ID3D11ShaderResourceView*, 9> views{};
+			std::array<ID3D11ShaderResourceView*, 8> views{};
 			ID3D11Buffer* constants = nullptr;
 			context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
 			context->CSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
@@ -1231,33 +1538,10 @@ namespace RTGIScene
 			return;
 		UploadDynamic(topLevelNodes, topLevelNodeCapacity, top->nodes.data(), top->nodes.size(), sizeof(BvhNode), "RTGI::TopLevelNodes");
 		UploadDynamic(topLevelInstances, topLevelInstanceCapacity, top->instances.data(), top->instances.size(), sizeof(BvhInstance), "RTGI::Instances");
-		glowRoot = top->glowRoot;
-		firstGlow = static_cast<std::uint32_t>(top->instances.size() - top->glows.size());
-		glows = std::move(top->glows);
-		glowsDirty = true;
 		statistics.placed = static_cast<std::uint32_t>(top->instances.size());
-		statistics.glowing = static_cast<std::uint32_t>(glows.size());
 		++statistics.topLevelBuilds;
 		statistics.topLevelMs = std::lerp(statistics.topLevelMs, top->milliseconds, 0.05f);
 		settled = settled || top->complete;
-	}
-
-	void SceneTracker::UpdateGlows()
-	{
-		if (!std::exchange(glowsDirty, false) || glows.empty())
-			return;
-		std::vector<float4> light;
-		light.reserve(glows.size());
-		for (const auto* geometry : glows) {
-			const auto it = instanceOf.find(geometry);
-			if (it == instanceOf.end()) {
-				light.emplace_back();
-				continue;
-			}
-			const auto& instance = instances[it->second];
-			light.push_back({ instance.glow.x * instance.particles.x, instance.glow.y * instance.particles.y, instance.glow.z * instance.particles.z, instance.particles.w });
-		}
-		UploadDynamic(glowColors, glowCapacity, light.data(), light.size(), sizeof(float4), "RTGI::GlowColors");
 	}
 
 	void SceneTracker::RequestTopLevel()
@@ -1276,8 +1560,7 @@ namespace RTGIScene
 		};
 		struct Placements
 		{
-			std::vector<Placement> still, moving, glowing;
-			std::vector<const RE::BSGeometry*> glows;
+			std::vector<Placement> still, moving;
 			bool stillChanged;
 		};
 		auto placements = std::make_shared<Placements>();
@@ -1285,20 +1568,14 @@ namespace RTGIScene
 		if (placements->stillChanged)
 			placements->still.reserve(instances.size());
 		for (const auto& instance : instances) {
-			if (!instance.colors || !Placed(instance.world) || (!placements->stillChanged && instance.still && !instance.material.glow))
-				continue;
-			const Placement placement{ instance.world, instance.mesh->bounds, instance.mesh->firstNode, instance.mesh->firstTriangle, instance.colors->first, instance.flags };
-			if (instance.material.glow) {
-				placements->glowing.push_back(placement);
-				placements->glows.push_back(instance.geometry.get());
-			} else {
-				(instance.still ? placements->still : placements->moving).push_back(placement);
-			}
+			if (instance.colors && Placed(instance.world) && (placements->stillChanged || !instance.still))
+				(instance.still ? placements->still : placements->moving).push_back({ instance.world, instance.mesh->bounds, instance.mesh->firstNode, instance.mesh->firstTriangle, instance.colors->first, instance.flags });
 		}
 		workers->Push([this, placements, complete, built = generation] {
 			const auto start = Now();
-			std::vector<std::uint32_t> order;
-			const auto build = [&order](std::span<const Placement> a_placements) {
+			const auto build = [](std::span<const Placement> a_placements) {
+				// Two trees share the places. A tree over instances has fewer nodes than those
+				a_placements = a_placements.first(std::min<std::size_t>(a_placements.size(), BvhNode::kMostPlaces / 2 - 1));
 				std::vector<Bounds> bounds(a_placements.size());
 				std::vector<BvhInstance> placed(a_placements.size());
 				for (std::size_t i = 0; i < a_placements.size(); ++i) {
@@ -1331,6 +1608,7 @@ namespace RTGIScene
 					instance.flags = placement.flags;
 				}
 				InstanceTree tree;
+				std::vector<std::uint32_t> order;
 				tree.nodes = BuildInstanceBvh(bounds, order);
 				tree.instances.reserve(placed.size());
 				for (const auto index : order)
@@ -1347,13 +1625,6 @@ namespace RTGIScene
 			top->instances.reserve(stillTree.instances.size() + moving.instances.size());
 			top->instances.insert(top->instances.end(), stillTree.instances.begin(), stillTree.instances.end());
 			top->instances.insert(top->instances.end(), moving.instances.begin(), moving.instances.end());
-			if (!placements->glowing.empty()) {
-				const auto glowing = build(placements->glowing);
-				top->glowRoot = AppendBvh(top->nodes, static_cast<std::uint32_t>(top->instances.size()), glowing.nodes);
-				top->instances.insert(top->instances.end(), glowing.instances.begin(), glowing.instances.end());
-				for (const auto index : order)
-					top->glows.push_back(placements->glows[index]);
-			}
 			top->milliseconds = static_cast<float>(MillisecondsSince(start));
 			std::lock_guard lock(resultMutex);
 			topLevelResult = std::move(top);

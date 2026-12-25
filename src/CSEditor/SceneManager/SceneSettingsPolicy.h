@@ -73,10 +73,8 @@ namespace SceneSettingsPolicy
 		{ "PostProcessing", "Color Grading and Tone Mapping", "currentTonemapper" },
 		{ "PostProcessing", "Color Grading and Tone Mapping", "tonemapParams" },
 		{ "PostProcessing", "Motion Blur", "VelocityScale" },
-		// A new spacing lights every probe again; the others are its debug section.
-		{ "RTGI", "ProbeSpacing" },
+		// Its debug section
 		{ "RTGI", "DebugView" },
-		{ "RTGI", "DebugCascade" },
 		{ "RTGI", "LogStatistics" },
 		// Debug section: backend log verbosity, read only at startup
 		{ "Upscaling", "streamlineLogLevel" },

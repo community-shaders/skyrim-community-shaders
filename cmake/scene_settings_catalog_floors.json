@@ -14,7 +14,7 @@
         "ImageBasedLighting": 12,
         "InteriorSun": 2,
         "LODBlending": 7,
-        "RTGI": 11,
+        "RTGI": 9,
         "LightLimitFix": 3,
         "LinearLighting": 16,
         "PerformanceOverlay": 11,

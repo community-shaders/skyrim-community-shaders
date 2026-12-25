@@ -36,7 +36,7 @@ public:
 	};
 	STATIC_ASSERT_ALIGNAS_16(DirectionalShadowLightData);
 	// Mirrored in ShadowSampling.hlsli, UpdateProbesCS.hlsl, VolumetricFogLightScatteringCS.hlsl,
-	// LightScattering.cs.hlsl and ApShadow.hlsli; a size change here must change all of them.
+	// LightScattering.cs.hlsl, ApShadow.hlsli and RTGI/Shading.hlsli; a size change here must change all of them.
 	static_assert(sizeof(DirectionalShadowLightData) == 5 * sizeof(float4x4) + 2 * sizeof(float4));
 
 	/** @brief Creates render targets, samplers, and the directional shadow structured buffer. */

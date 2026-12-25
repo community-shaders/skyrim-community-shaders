@@ -34,6 +34,26 @@
                 ]
             }
         ],
+        "RTGI/DebugCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
+            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY"] }
+        ],
+        "RTGI/FilterSkyCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
+            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY"] }
+        ],
+        "RTGI/OcclusionCS.hlsl": [
+            { "defines": ["CORTAO_SAMPLE_COUNT=8"] },
+            { "defines": ["CORTAO_SAMPLE_COUNT=12"] },
+            { "defines": ["CORTAO_SAMPLE_COUNT=16"] }
+        ],
+        "RTGI/TraceProbesCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
+            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY"] }
+        ],
         "ScreenSpaceShadows/LocalContactCS.hlsl": [
             { "defines": [] },
             { "defines": ["TERRAIN_BLENDING"] },

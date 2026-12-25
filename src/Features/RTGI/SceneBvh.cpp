@@ -3,6 +3,7 @@
 #include "Utils/D3D.h"
 
 #include <DirectXPackedVector.h>
+#include <meshoptimizer.h>
 
 #include "TriangleTreeAvx2.h"
 
@@ -294,18 +295,6 @@ namespace RTGIScene
 		return joined;
 	}
 
-	std::uint32_t AppendBvh(std::vector<BvhNode>& a_nodes, std::uint32_t a_firstCount, std::span<const BvhNode> a_tree)
-	{
-		const auto root = static_cast<std::uint32_t>(a_nodes.size());
-		a_nodes.reserve(a_nodes.size() + a_tree.size());
-		for (auto node : a_tree) {
-			node.firstNode += root;
-			node.firstLeaf += a_firstCount;
-			a_nodes.push_back(node);
-		}
-		return root;
-	}
-
 	std::uint64_t MeshSource::ContentHash() const
 	{
 		std::uint64_t hash = descriptor * 0x9E3779B97F4A7C15ull ^ (static_cast<std::uint64_t>(vertexCount) << 32 | triangleCount);
@@ -319,6 +308,44 @@ namespace RTGIScene
 		mix(vertices, static_cast<std::size_t>(Stride()) * vertexCount);
 		mix(reinterpret_cast<const std::uint8_t*>(indices), static_cast<std::size_t>(triangleCount) * 6);
 		return hash ^ (hash >> 32);
+	}
+
+	namespace
+	{
+		// Leaves out triangles a ray would hardly tell apart from fewer, larger ones. What is left uses the same vertices
+		void Simplify(std::vector<std::uint32_t>& a_indices, std::span<const float3> a_positions, std::span<const BakeVertex> a_vertices)
+		{
+			constexpr std::size_t kFewest = 32 * 3;  // Triangles worth the work
+			constexpr float kShare = 0.25f;          // Of the triangles, where the shape allows it
+			constexpr float kError = 3.0f;           // Units a surface may move by
+			constexpr float kRelativeError = 0.03f;  // Of the mesh's size: small things keep their shape
+			constexpr float kColorError = 0.01f;     // A vertex colour, or the share of a terrain texture, may be off by. Strips have little area to weigh theirs with, so this is strict
+			if (a_indices.size() < kFewest)
+				return;
+			const auto* positions = &a_positions.front().x;
+			const float scale = meshopt_simplifyScale(positions, a_positions.size(), sizeof(float3));
+			if (!(scale > 0.0f) || !std::isfinite(scale))
+				return;
+			const auto target = static_cast<std::size_t>(static_cast<float>(a_indices.size() / 3) * kShare) * 3;
+			const float error = std::min(kError / scale, kRelativeError);
+			// Three of the colour and six of the terrain's textures
+			using Looks = std::array<float, 9>;
+			std::vector<Looks> looks(a_vertices.size());
+			for (std::size_t i = 0; i < looks.size(); ++i) {
+				const auto part = [](std::uint32_t a_packed, std::size_t a_index) { return static_cast<float>(a_packed >> (8 * a_index) & 0xFF) / 255.0f; };
+				for (std::size_t j = 0; j < 3; ++j)
+					looks[i][j] = part(a_vertices[i].color, j);
+				for (std::size_t j = 0; j < 6; ++j)
+					looks[i][3 + j] = part(a_vertices[i].landWeights[j / 4], j % 4);
+			}
+			Looks weights;
+			weights.fill(error / kColorError);
+			std::vector<std::uint32_t> simplified(a_indices.size());
+			simplified.resize(meshopt_simplifyWithAttributes(simplified.data(), a_indices.data(), a_indices.size(), positions, a_positions.size(), sizeof(float3),
+				looks.front().data(), sizeof(Looks), weights.data(), weights.size(), nullptr, target, error, 0, nullptr));
+			if (!simplified.empty())
+				a_indices = std::move(simplified);
+		}
 	}
 
 	std::unique_ptr<MeshData> BuildMesh(const MeshSource& a_source)
@@ -369,14 +396,20 @@ namespace RTGIScene
 		};
 		std::vector<Face> faces;
 		std::vector<float4> corners;
-		faces.reserve(a_source.triangleCount);
-		corners.reserve(static_cast<std::size_t>(a_source.triangleCount) * 3);
+		std::vector<std::uint32_t> kept;
+		kept.reserve(static_cast<std::size_t>(a_source.triangleCount) * 3);
+		for (std::uint32_t t = 0; t < a_source.triangleCount; ++t) {
+			const auto corner = std::span(a_source.indices, static_cast<std::size_t>(a_source.triangleCount) * 3).subspan(static_cast<std::size_t>(t) * 3, 3);
+			if (std::ranges::all_of(corner, [&](std::uint16_t a_index) { return a_index < a_source.vertexCount && std::isfinite(positions[a_index].LengthSquared()); }))
+				kept.insert(kept.end(), corner.begin(), corner.end());
+		}
+		Simplify(kept, positions, mesh->vertices);
+		faces.reserve(kept.size() / 3);
+		corners.reserve(kept.size());
 		float facing = 0.0f;
 		double uvLength = 0.0;
-		for (std::uint32_t t = 0; t < a_source.triangleCount; ++t) {
-			const Face face{ { a_source.indices[t * 3], a_source.indices[t * 3 + 1], a_source.indices[t * 3 + 2] } };
-			if (std::ranges::any_of(face.v, [&](std::uint32_t a_index) { return a_index >= a_source.vertexCount; }))
-				continue;
+		for (std::size_t t = 0; t < kept.size(); t += 3) {
+			const Face face{ { kept[t], kept[t + 1], kept[t + 2] } };
 			const auto &a = positions[face.v[0]], &b = positions[face.v[1]], &c = positions[face.v[2]];
 			const float3 cross = (b - a).Cross(c - a);
 			const float area = cross.LengthSquared();
@@ -400,6 +433,8 @@ namespace RTGIScene
 
 		std::vector<std::uint32_t> order;
 		mesh->nodes = BuildTriangleBvh(corners, order);
+		if (mesh->nodes.size() > BvhNode::kMostPlaces)
+			return nullptr;
 		mesh->triangles.reserve(order.size());
 		for (const auto index : order) {
 			auto v = faces[index].v;
