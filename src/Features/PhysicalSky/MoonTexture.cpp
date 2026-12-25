@@ -8,6 +8,8 @@ namespace
 	constexpr float kLegacyTextureGamma = 1.8f;
 	constexpr std::string_view kDataPrefix = "data\\";
 	constexpr auto kDecodeFormat = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	/** @brief Largest side worth measuring: a mean needs no more, and a 2K top mip stalls the main thread for ~100 ms. */
+	constexpr size_t kMaxMeasuredSize = 256;
 
 	/** @brief Lowercase, backslashed path relative to Data, as BSResourceNiBinaryStream expects. */
 	std::string ResourcePath(std::string_view path)
@@ -19,7 +21,7 @@ namespace
 		return result;
 	}
 
-	/** @brief Decodes the texture's top mip and averages its colour weighted by alpha, as the disc is alpha blended. */
+	/** @brief Decodes the texture's largest mip within kMaxMeasuredSize (the smallest it has otherwise) and averages its colour weighted by alpha, as the disc is alpha blended. */
 	std::optional<float3> Measure(const std::string& resourcePath, bool linearLighting)
 	{
 		RE::BSResourceNiBinaryStream stream(resourcePath);
@@ -32,9 +34,13 @@ namespace
 		DirectX::ScratchImage source, decoded;
 		if (FAILED(DirectX::LoadFromDDSMemory(bytes.data(), bytes.size(), DirectX::DDS_FLAGS_NONE, nullptr, source)))
 			return std::nullopt;
-		const auto& top = *source.GetImage(0, 0, 0);
-		const HRESULT decodeResult = DirectX::IsCompressed(top.format) ? DirectX::Decompress(top, kDecodeFormat, decoded) :
-		                                                                 DirectX::Convert(top, kDecodeFormat, DirectX::TEX_FILTER_DEFAULT, 0.f, decoded);
+		const auto& metadata = source.GetMetadata();
+		size_t mip = 0;
+		while (mip + 1 < metadata.mipLevels && std::max(metadata.width >> mip, metadata.height >> mip) > kMaxMeasuredSize)
+			++mip;
+		const auto& measured = *source.GetImage(mip, 0, 0);
+		const HRESULT decodeResult = DirectX::IsCompressed(measured.format) ? DirectX::Decompress(measured, kDecodeFormat, decoded) :
+		                                                                 DirectX::Convert(measured, kDecodeFormat, DirectX::TEX_FILTER_DEFAULT, 0.f, decoded);
 		if (FAILED(decodeResult))
 			return std::nullopt;
 
