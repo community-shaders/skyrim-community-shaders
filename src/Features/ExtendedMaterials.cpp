@@ -199,8 +199,18 @@ void ExtendedMaterials::SetupResources()
 	terrainVTBake.SetupResources();
 }
 
+void ExtendedMaterials::GameLoaded()
+{
+	if (Util::IsSeasonsOfSkyrimLoaded())
+		terrainResetPending = true;
+}
+
 void ExtendedMaterials::EarlyPrepass()
 {
+	if (terrainResetPending.exchange(false)) {
+		lodTerrain.RequestReset();
+		terrainVT.InvalidateAll();
+	}
 	lodTerrain.Update();
 	terrainVT.Update();
 	// A LOD cell that finished loading changes the LOD background of the pages over it.
