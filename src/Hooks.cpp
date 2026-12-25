@@ -10,6 +10,7 @@
 #include "Globals.h"
 #include "Menu.h"
 #include "Menu/BackgroundBlur.h"
+#include "Menu/HardwareCursor.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "TruePBR.h"
@@ -818,6 +819,27 @@ static bool HasMouseWheelEvent(const RE::InputEvent* a_event)
 	return false;
 }
 
+// The engine opens its mouse device again when the window is activated, in its own cooperative mode.
+struct BSWin32MouseDevice_Initialize
+{
+	static void thunk(RE::BSWin32MouseDevice* a_mouse)
+	{
+		func(a_mouse);
+		HardwareCursor::OnMouseOpened();
+	}
+	static inline REL::Relocation<decltype(thunk)> func;
+};
+
+struct BSWin32MouseDevice_Reinitialize
+{
+	static void thunk(RE::BSWin32MouseDevice* a_mouse, bool a_backgroundMouse)
+	{
+		func(a_mouse, a_backgroundMouse);
+		HardwareCursor::OnMouseOpened();
+	}
+	static inline REL::Relocation<decltype(thunk)> func;
+};
+
 struct BSInputDeviceManager_PollInputDevices
 {
 	static void thunk(RE::BSTEventSource<RE::InputEvent*>* a_dispatcher, RE::InputEvent* const* a_events)
@@ -829,6 +851,9 @@ struct BSInputDeviceManager_PollInputDevices
 		bool blockedDevice = true;
 
 		auto menu = globals::menu;
+
+		if (auto* inputManager = RE::BSInputDeviceManager::GetSingleton())
+			HardwareCursor::ServeMouse(inputManager->GetMouse());
 
 		if (a_events) {
 			if (auto* inputManager = RE::BSInputDeviceManager::GetSingleton()) {
@@ -952,6 +977,8 @@ namespace Hooks
 	{
 		static LRESULT thunk(HWND a_hwnd, UINT a_msg, WPARAM a_wParam, LPARAM a_lParam)
 		{
+			if (HardwareCursor::HandleMessage(a_hwnd, a_msg, a_wParam, a_lParam))
+				return TRUE;
 			auto menu = globals::menu;
 			if ((a_msg == WM_KILLFOCUS || a_msg == WM_SETFOCUS) && menu->initialized) {
 				menu->focusChanged = true;
@@ -1370,6 +1397,8 @@ namespace Hooks
 		// This input hook also drives per-frame Reflex update (see BSInputDeviceManager_PollInputDevices::thunk).
 		logger::info("Hooking BSInputDeviceManager::PollInputDevices");
 		stl::write_thunk_call<BSInputDeviceManager_PollInputDevices>(REL::RelocationID(67315, 68617).address() + REL::Relocate(0x7B, 0x7B));
+		stl::write_vfunc<0x1, BSWin32MouseDevice_Initialize>(RE::VTABLE_BSWin32MouseDevice[0]);
+		stl::write_vfunc<0x9, BSWin32MouseDevice_Reinitialize>(RE::VTABLE_BSWin32MouseDevice[0]);
 
 		logger::info("Hooking BSShader::LoadShaders");
 		stl::detour_thunk<BSShader_LoadShaders>(REL::RelocationID(101339, 108326));
