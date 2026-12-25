@@ -353,7 +353,7 @@ void LodTerrain::Update()
 		return;
 
 	RE::TESWorldSpace* current = CurrentLandWorldSpace();
-	if (resetRequested.exchange(false) || current != worldSpace) {
+	if (std::exchange(resetRequested, false) || current != worldSpace) {
 		worldSpace = current;
 		placed = false;
 		cells.clear();
