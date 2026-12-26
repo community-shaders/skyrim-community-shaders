@@ -894,8 +894,9 @@ PS_OUTPUT main(PS_INPUT input)
 			float lightDist = length(lightDirection);
 
 			float intensityMultiplier = LightLimitFix::GetAttenuation(lightDist, light);
+			// A shadow edge across a flat fog or smoke card reveals the card, so take the light without its occlusion
 			[branch] if (intensityMultiplier > 1e-5 && localShadow)
-				intensityMultiplier *= LightLimitFix::GetLocalShadowWithLightFade(LinearSampler, light.localShadowIndex, input.WorldPosition.xyz, LightLimitFix::FirstPerson ? LightLimitFix::WorldEyePosition.xyz : FrameBuffer::CameraPosAdjust.xyz, lightDirection / max(lightDist, 1e-5), false, Random::InterleavedGradientNoise(input.Position.xy, SharedData::FrameCount));
+				intensityMultiplier *= LightLimitFix::GetUnshadowedLightFade(light.localShadowIndex, input.WorldPosition.xyz, LightLimitFix::FirstPerson ? LightLimitFix::WorldEyePosition.xyz : FrameBuffer::CameraPosAdjust.xyz);
 
 			float3 lightColor = Color::PointLight(light.color.xyz) * intensityMultiplier * 0.5 * light.fade * Color::EffectLightingScale;
 			propertyColor += lightColor * clusteredPointScale;
