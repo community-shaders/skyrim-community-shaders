@@ -906,7 +906,8 @@ void DoF::Draw(TextureInfo& inout_tex)
 	if (gameplayFocus) {
 		if (renderSettings.IgnorePlayer && IsFollowCamera()) {
 			playerCapsule = GetPlayerCapsule();
-			debugPlayerDistance = Util::Units::GameUnitsToMeters(playerCapsule.base.z);
+			if (playerCapsule.radius > 0.0f)
+				debugPlayerDistance = Util::Units::GameUnitsToMeters(playerCapsule.base.z);
 		}
 		if (transitionSpeed < 1.0f) {
 			const float frameSeconds = std::clamp(RE::GetSecondsSinceLastFrame(), 0.0f, kMaxFocusFrameSeconds);
