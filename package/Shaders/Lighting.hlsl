@@ -3856,41 +3856,134 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #		if defined(ANISOTROPIC_ALPHA)
 		// Uniform alpha material settings
-		uint AlphaMaterialModel = ExtendedTranslucency::GetMaterialModelFromDescriptor(Permutation::ExtraFeatureDescriptor);
-		float AlphaMaterialReduction = 0.f;
-		float AlphaMaterialSoftness = 0.f;
-		float AlphaMaterialStrength = 0.f;
-		[branch] if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::Default)
-		{
-			AlphaMaterialModel = SharedData::extendedTranslucencySettings.MaterialModel;
-			AlphaMaterialReduction = SharedData::extendedTranslucencySettings.Reduction;
-			AlphaMaterialSoftness = SharedData::extendedTranslucencySettings.Softness;
-			AlphaMaterialStrength = SharedData::extendedTranslucencySettings.Strength;
-		}
+		uint DescriptorMaterialModel = ExtendedTranslucency::GetMaterialModelFromDescriptor(Permutation::ExtraFeatureDescriptor);
+		bool UseDefaultAlphaSettings = (DescriptorMaterialModel == ExtendedTranslucency::MaterialModel::Default);
+		uint AlphaMaterialModel = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.MaterialModel : DescriptorMaterialModel;
+		float AlphaMaterialReduction = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.Reduction : 0.f;
+		float AlphaMaterialSoftness = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.Softness : 0.f;
+		float AlphaMaterialStrength = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.Strength : 0.f;
+		float AlphaMaterialThickness = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.ThreadThickness : 1.0f;
+		float AlphaMaterialStretchStrength = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.StretchStrength : 1.0f;
+		bool AlphaMaterialUseNormalMap = UseDefaultAlphaSettings ? (SharedData::extendedTranslucencySettings.UseNormalMap != 0) : false;
+		float AlphaMaterialGlassIOR = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.GlassIOR : 1.5f;
 
 		[branch] if (ExtendedTranslucency::IsValidMaterial(AlphaMaterialModel))
 		{
-			if (alpha >= 0.0156862754 && alpha < 1.0) {
-				float originalAlpha = alpha;
-				alpha = alpha * (1.0 - AlphaMaterialReduction);
-				[branch] if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::AnisotropicFabric)
-				{
+			[branch] if (ExtendedTranslucency::IsLegacyMaterial(AlphaMaterialModel))
+			{
+				// Legacy modes 1..3 preserved unchanged for compatibility and A/B comparison
+				if (alpha >= 0.0156862754 && alpha < 1.0) {
+					float originalAlpha = alpha;
+					alpha = alpha * (1.0 - AlphaMaterialReduction);
+					[branch] if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::AnisotropicFabric)
+					{
 #			if defined(SKINNED) || !defined(MODELSPACENORMALS)
-					alpha = ExtendedTranslucency::GetViewDependentAlphaFabric2D(alpha, viewDirection, tbnTr);
+						alpha = ExtendedTranslucency::GetViewDependentAlphaFabric2D(alpha, viewDirection, tbnTr);
 #			else
-					alpha = ExtendedTranslucency::GetViewDependentAlphaFabric1D(alpha, viewDirection, worldNormal.xyz);
+						alpha = ExtendedTranslucency::GetViewDependentAlphaFabric1D(alpha, viewDirection, worldNormal.xyz);
 #			endif
+					}
+					else if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFabric)
+					{
+						alpha = ExtendedTranslucency::GetViewDependentAlphaFabric1D(alpha, viewDirection, worldNormal.xyz);
+					}
+					else
+					{
+						alpha = ExtendedTranslucency::GetViewDependentAlphaNaive(alpha, viewDirection, worldNormal.xyz);
+					}
+					alpha = saturate(ExtendedTranslucency::SoftClamp(alpha, 2.0f - AlphaMaterialSoftness));
+					alpha = lerp(alpha, originalAlpha, AlphaMaterialStrength);
 				}
-				else if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFabric)
+			}
+			else
+			{
+				// Precompute UV/position gradients in uniform control flow before per-pixel alpha branching
+				float3 etWorldJu = 0.0;
+				float3 etWorldJv = 0.0;
+				bool etHasWorldJ = false;
+				float2 etStretch = 1.0.xx;
+
+				const bool etNeedsUVStretch = ExtendedTranslucency::IsUVStretchMaterial(AlphaMaterialModel);
+				const bool etNeedsDynStretch = ExtendedTranslucency::IsDynamicStretchMaterial(AlphaMaterialModel);
+#			if defined(MODELSPACENORMALS)
+				const bool etNeedsWorldJ = etNeedsUVStretch || etNeedsDynStretch || ExtendedTranslucency::IsRefinedFabric2DMaterial(AlphaMaterialModel);
+#			else
+				const bool etNeedsWorldJ = etNeedsUVStretch || etNeedsDynStretch;
+#			endif
+				[branch] if (etNeedsWorldJ)
 				{
-					alpha = ExtendedTranslucency::GetViewDependentAlphaFabric1D(alpha, viewDirection, worldNormal.xyz);
+					float3 dPdx = ddx_fine(input.WorldPosition.xyz);
+					float3 dPdy = ddy_fine(input.WorldPosition.xyz);
+					float2 dUVdx = ddx_fine(uvOriginal);
+					float2 dUVdy = ddy_fine(uvOriginal);
+					etHasWorldJ = ExtendedTranslucency::ComputeUVJacobianFromGradients(dPdx, dPdy, dUVdx, dUVdy, etWorldJu, etWorldJv);
+
+					const bool etHasCPUScale = all(Permutation::ExtendedTranslucencyInvUVScale > 0.0);
+					[branch] if (etNeedsUVStretch && etHasCPUScale)
+					{
+						if (etHasWorldJ) {
+							float2 rawLambda = float2(length(etWorldJu), length(etWorldJv)) * Permutation::ExtendedTranslucencyInvUVScale;
+							etStretch = ExtendedTranslucency::ShapeStretch(rawLambda, AlphaMaterialStretchStrength);
+						}
+					}
+					else if (etNeedsDynStretch || etNeedsUVStretch)
+					{
+						// Dynamic skinning stretch (or fallback when CPU mesh UV baseline was unavailable)
+						float3 dMdx = ddx_fine(input.ModelPosition.xyz);
+						float3 dMdy = ddy_fine(input.ModelPosition.xyz);
+						float3 etModelJu, etModelJv;
+						if (etHasWorldJ && ExtendedTranslucency::ComputeUVJacobianFromGradients(dMdx, dMdy, dUVdx, dUVdy, etModelJu, etModelJv)) {
+							float2 rawLambda = (float2(length(etWorldJu), length(etWorldJv)) * Permutation::ExtendedTranslucencyInvWorldScale) /
+							                   max(float2(length(etModelJu), length(etModelJv)), 1e-4.xx);
+							etStretch = ExtendedTranslucency::ShapeStretch(rawLambda, AlphaMaterialStretchStrength);
+						}
+					}
 				}
-				else
-				{
-					alpha = ExtendedTranslucency::GetViewDependentAlphaNaive(alpha, viewDirection, worldNormal.xyz);
+
+				if (alpha > 0.0 && alpha < 1.0) {
+					float originalAlpha = alpha;
+					alpha = ExtendedTranslucency::ReduceAlphaOptical(alpha, AlphaMaterialReduction);
+
+					[branch] if (ExtendedTranslucency::IsRefinedFabric2DMaterial(AlphaMaterialModel))
+					{
+#			if !defined(MODELSPACENORMALS)
+						float3 basisN = AlphaMaterialUseNormalMap ? worldNormal.xyz : tbnTr[2];
+						float3 basisT, basisB;
+						ExtendedTranslucency::BuildOrthonormalFabricBasis(tbnTr[0], tbnTr[1], basisN, basisT, basisB);
+						alpha = ExtendedTranslucency::GetViewDependentAlphaFabric2DRefined(
+							alpha, viewDirection, basisT, basisB, basisN, AlphaMaterialThickness, AlphaMaterialSoftness, etStretch);
+#			else
+						if (etHasWorldJ) {
+							float3 basisN = worldNormal.xyz;
+							float3 basisT, basisB;
+							ExtendedTranslucency::BuildOrthonormalFabricBasis(etWorldJu, etWorldJv, basisN, basisT, basisB);
+							alpha = ExtendedTranslucency::GetViewDependentAlphaFabric2DRefined(
+								alpha, viewDirection, basisT, basisB, basisN, AlphaMaterialThickness, AlphaMaterialSoftness, etStretch);
+						} else {
+							float areaStretch = sqrt(etStretch.x * etStretch.y);
+							alpha = ExtendedTranslucency::GetViewDependentAlphaIsotropicWeb(
+								alpha, viewDirection, worldNormal.xyz, AlphaMaterialThickness, AlphaMaterialSoftness, areaStretch);
+						}
+#			endif
+					}
+					else if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFiberWeb ||
+					         AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVStretch)
+					{
+						float areaStretch = sqrt(etStretch.x * etStretch.y);
+						alpha = ExtendedTranslucency::GetViewDependentAlphaIsotropicWeb(
+							alpha, viewDirection, worldNormal.xyz, AlphaMaterialThickness, AlphaMaterialSoftness, areaStretch);
+					}
+					else if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::BeerLambertSlab)
+					{
+						alpha = ExtendedTranslucency::GetViewDependentAlphaBeerLambert(alpha, viewDirection, worldNormal.xyz);
+					}
+					else
+					{
+						alpha = ExtendedTranslucency::GetViewDependentAlphaDielectricGlass(alpha, viewDirection, worldNormal.xyz, AlphaMaterialGlassIOR);
+					}
+
+					alpha = saturate(lerp(alpha, originalAlpha, AlphaMaterialStrength));
 				}
-				alpha = saturate(ExtendedTranslucency::SoftClamp(alpha, 2.0f - AlphaMaterialSoftness));
-				alpha = lerp(alpha, originalAlpha, AlphaMaterialStrength);
 			}
 		}
 #		endif  // ANISOTROPIC_ALPHA

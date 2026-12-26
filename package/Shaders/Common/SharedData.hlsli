@@ -248,10 +248,14 @@ namespace SharedData
 
 	struct ExtendedTranslucencySettings
 	{
-		uint MaterialModel;  // [0,1,2,3] The MaterialModel
-		float Reduction;     // [0, 1.0] The factor to reduce the transparency to matain the average transparency [0,1]
-		float Softness;      // [0, 2.0] The soft remap upper limit [0,2]
-		float Strength;      // [0, 1.0] The inverse blend weight of the effect
+		uint MaterialModel;     // [0..10] MaterialModel enum (1..3 legacy, 4..10 refined)
+		float Reduction;        // [0, 1.0] Transparency increase (linear in legacy, optical depth in refined)
+		float Softness;         // [0, 1.0] SoftClamp limit (legacy) / multi-ply softness (refined)
+		float Strength;         // [0, 1.0] Inverse blend weight (0 = full effect, 1 = original flat alpha)
+		float ThreadThickness;  // [0.1, 1.5] Elliptical yarn cross-section ratio h/w (refined fabric models)
+		float StretchStrength;  // [0.0, 2.0] Exponent scaling UV/dynamic stretch response
+		uint UseNormalMap;      // [0, 1] Align refined 2D fabric tangent basis to normal map
+		float GlassIOR;         // [1.1, 2.4] Index of refraction for Dielectric Glass model
 	};
 	
 	struct OrderIndependentTransparencySettings

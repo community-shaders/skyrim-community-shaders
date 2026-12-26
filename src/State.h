@@ -447,7 +447,6 @@ public:
 		THLand3HasDisplacement = 1 << 3,
 		THLand4HasDisplacement = 1 << 4,
 		THLand5HasDisplacement = 1 << 5,
-		ETMaterialModel = 0b111 << 6,
 		THLandHasDisplacement = 1 << 9,
 		TVMeshVariation = 1 << 10,
 		TerrainNoBlend = 1 << 11,
@@ -455,6 +454,7 @@ public:
 		OITMultiplicative = 1 << 13,
 		OITDepthWrite = 1 << 14,
 		OITDisabled = 1 << 15,
+		ETMaterialModel = 0b11111 << 16,
 	};
 
 	bool inWorld = false;
@@ -536,7 +536,11 @@ public:
 
 		// Interior Sun window glow scale for the current lighting draw; 1 leaves emittance unchanged.
 		float MaterialEmissiveMultiplier = 1.0f;
-		float PerShaderPadding[3]{};
+		// Extended Translucency per-draw inverse unstretched UV scale (1 / (L_u0 * worldScale), 1 / (L_v0 * worldScale))
+		// and inverse world scale (1 / worldScale) for UV and dynamic stretch modes.
+		float ExtendedTranslucencyInvUVScaleU = 0.0f;
+		float ExtendedTranslucencyInvUVScaleV = 0.0f;
+		float ExtendedTranslucencyInvWorldScale = 1.0f;
 
 		bool operator==(const PermutationCB& other) const
 		{
@@ -547,7 +551,10 @@ public:
 			       EffectRadius == other.EffectRadius && BaseTextureIsWorking == other.BaseTextureIsWorking && RenderToUI == other.RenderToUI &&
 			       GrassCanopyHeight == other.GrassCanopyHeight &&
 			       std::equal(std::begin(HeightPyramidSlices), std::end(HeightPyramidSlices), std::begin(other.HeightPyramidSlices)) &&
-			       MaterialEmissiveMultiplier == other.MaterialEmissiveMultiplier;
+			       MaterialEmissiveMultiplier == other.MaterialEmissiveMultiplier &&
+			       ExtendedTranslucencyInvUVScaleU == other.ExtendedTranslucencyInvUVScaleU &&
+			       ExtendedTranslucencyInvUVScaleV == other.ExtendedTranslucencyInvUVScaleV &&
+			       ExtendedTranslucencyInvWorldScale == other.ExtendedTranslucencyInvWorldScale;
 		}
 	};
 	STATIC_ASSERT_ALIGNAS_16(PermutationCB);

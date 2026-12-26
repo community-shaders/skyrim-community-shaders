@@ -40,29 +40,41 @@ struct ExtendedTranslucency final : Feature
 
 	struct Hooks;
 
-	// TODO: Support more material model like glasses or arcylic
 	enum MaterialModel : uint32_t
 	{
-		Disabled = 0,           // In user settings, 0 means 'Disabled'
-		RimLight = 1,           // Similar effect like rim light
-		IsotropicFabric = 2,    // 1D fabric model, respect normal map
-		AnisotropicFabric = 3,  // 2D fabric model alone tangent and binormal, ignores normal map
+		Disabled = 0,                         // In user settings, 0 means 'Disabled'
+		RimLight = 1,                         // Legacy naive rim edge (no physical model)
+		IsotropicFabric = 2,                  // Legacy 1D alpha / |v.n| model
+		AnisotropicFabric = 3,                // Legacy 2D fabric model (kept unchanged for compatibility/comparison)
+		AnisotropicFabricRefined = 4,         // Refined exact 2D elliptical multi-ply fabric (no stretch)
+		AnisotropicFabricUVStretch = 5,       // Refined 2D fabric + UV-to-world static/dynamic stretch
+		AnisotropicFabricDynamicStretch = 6,  // Refined 2D fabric + dynamic skinning stretch (ModelPosition vs WorldPosition)
+		IsotropicFiberWeb = 7,                // Refined isotropic planar fiber web (Ramanujan E(sin theta)/mu, no stretch)
+		IsotropicFiberWebUVStretch = 8,       // Refined isotropic planar fiber web + UV-to-world areal stretch
+		BeerLambertSlab = 9,                  // Homogeneous absorbing/scattering Beer-Lambert slab
+		DielectricGlass = 10,                 // Thin glass/acrylic pane (Snell refraction + double-interface Schlick Fresnel)
+		Count = 11,
 
 		DescriptorUseDefault = 0,  // In ExtraFeatureDescriptor, 0 means 'UseDefault' instead of 'Disabled'
-		DescriptorDisabled = 7,    // In ExtraFeatureDescriptor, value >= 5 means 'Disabled'
+		DescriptorDisabled = 31,   // In ExtraFeatureDescriptor, value >= Count means 'Disabled'
 	};
 
-	static constexpr uint32_t ExtraFeatureDescriptorShift = 6;
-	static constexpr uint32_t ExtraFeatureDescriptorMask = 7;
+	static constexpr uint32_t ExtraFeatureDescriptorShift = 16;
+	static constexpr uint32_t ExtraFeatureDescriptorMask = 0x1F;
 
-	// Settings in both CPU and GPU constant buffer
+	// Settings in both CPU and GPU constant buffer (mirrors SharedData::ExtendedTranslucencySettings)
 	struct alignas(16) PerFrame
 	{
 		uint32_t AlphaMode = MaterialModel::AnisotropicFabric;
 		float AlphaReduction = 0.15f;
 		float AlphaSoftness = 0.f;
 		float AlphaStrength = 0.f;
+		float ThreadThickness = 1.0f;
+		float StretchStrength = 1.0f;
+		uint32_t UseNormalMap = 0;
+		float GlassIOR = 1.5f;
 	};
+	static_assert(sizeof(PerFrame) == 32);
 
 	// Settings only in CPU
 	struct Settings : PerFrame
@@ -76,6 +88,7 @@ struct ExtendedTranslucency final : Feature
 	const PerFrame& GetCommonBufferData() { return settings; }
 
 	static const RE::BSFixedString NiExtraDataName_AnisotropicAlphaMaterial;
+	static const RE::BSFixedString NiExtraDataName_UVScale;
 
 	virtual bool IsCore() const override { return true; };
 };

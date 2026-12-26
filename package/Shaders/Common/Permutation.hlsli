@@ -121,8 +121,9 @@ namespace Permutation
 		// slices per component (ExtendedMaterials::HeightPyramidSlice).
 		uint4 HeightPyramidSlices;
 
-		float MaterialEmissiveMultiplier;  // Interior Sun window glow scale for this lighting draw, 1 otherwise
-		float3 PerShaderPadding;
+		float MaterialEmissiveMultiplier;         // Interior Sun window glow scale for this lighting draw, 1 otherwise
+		float2 ExtendedTranslucencyInvUVScale;    // 1 / (L_u0 * worldScale, L_v0 * worldScale); 0 when unavailable
+		float ExtendedTranslucencyInvWorldScale;  // 1 / worldScale for dynamic ModelPosition stretch
 	};
 
 }
