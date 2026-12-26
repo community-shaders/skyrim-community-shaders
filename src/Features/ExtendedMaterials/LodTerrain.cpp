@@ -16,6 +16,10 @@ namespace
 	/// Engine limit: the base texture and five additional layers per quad.
 	constexpr uint32_t kAdditionalLayers = LodTerrain::kLayers - 1;
 	constexpr uint8_t kNoSlice = 0xFF;
+	/// Palette height of a layer without relief (EM_TERRAIN_NEUTRAL_HEIGHT).
+	constexpr uint8_t kNeutralHeight = 128;
+	/// Alpha of a diffuse that stores no height.
+	constexpr uint8_t kOpaqueAlpha = 255;
 	/// Palette key of the engine's default land texture, which is not a form (its form ID is 0).
 	constexpr RE::FormID kDefaultLandTexture = 0xFFFFFFFF;
 
@@ -166,19 +170,23 @@ namespace
 			return {};
 		// The diffuse alpha is the layer's height for the bake's height blend. A PBR set's height is its displacement
 		// map (slot 3) scaled about 0.5 by displacementScale, and 0.5 (no relief) without one, as loaded terrain reads it.
+		// A legacy diffuse opaque down to its 1x1 mip holds no height either (TerrainColorHeight).
 		// shortcut: Terrain Helper displacement maps of legacy sets are not read; the diffuse alpha stands in.
 		pbr = {};
 		if (const auto* pbrData = globals::features::truePBR.GetPBRTextureSetData(textureSet)) {
 			const char* heightPath = textureSet->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(3));
 			const auto height = heightPath && *heightPath ? DecodeTexture(heightPath) : std::vector<uint8_t>{};
 			for (size_t i = 3; i < pixels.size(); i += 4)
-				pixels[i] = height.size() == pixels.size() ? static_cast<uint8_t>(std::clamp(128.0f + (height[i - 3] - 128.0f) * pbrData->displacementScale, 0.0f, 255.0f)) : 128;
+				pixels[i] = height.size() == pixels.size() ? static_cast<uint8_t>(std::clamp(128.0f + (height[i - 3] - 128.0f) * pbrData->displacementScale, 0.0f, 255.0f)) : kNeutralHeight;
 
 			const char* rmaosPath = textureSet->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(5));
 			const auto rmaos = rmaosPath && *rmaosPath ? DecodeTexture(rmaosPath) : std::vector<uint8_t>{};
 			// The last 4 bytes are the 1x1 mip: the map's box-filtered mean.
 			const float4 mean = rmaos.size() >= 4 ? float4(rmaos[rmaos.size() - 4], rmaos[rmaos.size() - 3], rmaos[rmaos.size() - 2], rmaos[rmaos.size() - 1]) / 255.0f : float4(1.0f, 1.0f, 1.0f, 1.0f);
 			pbr = mean * float4(pbrData->roughnessScale, 1.0f, 1.0f, pbrData->specularLevel);
+		} else if (pixels.back() == kOpaqueAlpha) {
+			for (size_t i = 3; i < pixels.size(); i += 4)
+				pixels[i] = kNeutralHeight;
 		}
 		specularExponent = GetSpecularExponent(landTexture, textureSet);
 
