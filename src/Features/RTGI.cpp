@@ -384,7 +384,7 @@ void RTGI::SetupResources()
 	probeCell = MakeBuffer<uint>(kProbes, "RTGI::ProbeCell");
 	requests = MakeBuffer<uint>((kRequestLists * (1 + kMaxRequests)) + kRequestFilter, "RTGI::Requests");
 	tableChanges = MakeBuffer<DirectX::XMUINT2>(kMostChanges, "RTGI::TableChanges", true);
-	probeTable = MakeTable(kRingPlaces, "RTGI::ProbeTable");
+	probeTable = MakeTable(kPlaces, "RTGI::ProbeTable");
 	debugCounts = MakeBuffer<uint>(static_cast<uint>(matchCounts.size()), "RTGI::DebugCounts");
 	for (uint i = 0; i < kReadbacks; ++i) {
 		useReadbacks[i] = MakeReadback(kProbes * sizeof(uint), "RTGI::UseReadback");
@@ -463,7 +463,7 @@ void RTGI::SetupResources()
 	}
 
 	probes.resize(kProbes);
-	table.resize(kRingPlaces);
+	table.resize(kPlaces);
 	ReleaseAll();
 	tracker = std::make_unique<RTGIScene::SceneTracker>();
 }
@@ -586,6 +586,7 @@ void RTGI::ReadUse()
 namespace
 {
 	constexpr float kSpacing = 2.0f * kUnitsPerMetre;  // Between probes
+	constexpr float kFineSpacing = 0.5f * kSpacing;    // Of the fine grid
 	constexpr float kCellSize = 4096.0f;
 
 	uint RingPlace(const DirectX::XMINT3& a_coord, const DirectX::XMINT3& a_ring)
@@ -594,28 +595,39 @@ namespace
 	}
 }
 
-bool RTGI::InWindow(const DirectX::XMINT3& a_coord) const
+uint RTGI::PlaceOf(const GridPoint& a_point)
 {
-	const auto inside = [](int a_at, int a_base, int a_count) { return a_at >= a_base && a_at < a_base + a_count; };
-	return inside(a_coord.x, gridBase.x, gridCounts.x) && inside(a_coord.y, gridBase.y, gridCounts.y) && inside(a_coord.z, gridBase.z, gridCounts.z);
+	return a_point.fine ? kRingPlaces + RingPlace(a_point.coord, { kFineSide, kFineSide, kFineSide }) : RingPlace(a_point.coord, kRing);
 }
 
-bool RTGI::NearEye(const DirectX::XMINT3& a_coord) const
+bool RTGI::InWindow(const GridPoint& a_point) const
+{
+	const auto inside = [](int a_at, int a_base, int a_count) { return a_at >= a_base && a_at < a_base + a_count; };
+	const auto& at = a_point.coord;
+	const auto& base = a_point.fine ? fineBase : gridBase;
+	const auto counts = a_point.fine ? DirectX::XMINT3{ kFineSide, kFineSide, kFineSide } : gridCounts;
+	return inside(at.x, base.x, counts.x) && inside(at.y, base.y, counts.y) && inside(at.z, base.z, counts.z);
+}
+
+bool RTGI::NearEye(const GridPoint& a_point) const
 {
 	const auto inside = [](int a_at, int a_base, int a_half) { return a_at >= a_base && a_at < a_base + 2 * a_half; };
-	return inside(a_coord.x, nearCorner.x, kNearHalf.x) && inside(a_coord.y, nearCorner.y, kNearHalf.y) && inside(a_coord.z, nearCorner.z, kNearHalf.z);
+	const auto& at = a_point.coord;
+	return !a_point.fine && inside(at.x, nearCorner.x, kNearHalf.x) && inside(at.y, nearCorner.y, kNearHalf.y) && inside(at.z, nearCorner.z, kNearHalf.z);
 }
 
 float RTGI::DistanceRate(const ProbeState& a_probe) const
 {
-	const float3 position{ a_probe.coord.x * kSpacing, a_probe.coord.y * kSpacing, a_probe.coord.z * kSpacing };
+	const float spacing = a_probe.point.fine ? kFineSpacing : kSpacing;
+	const auto& at = a_probe.point.coord;
+	const float3 position{ at.x * spacing, at.y * spacing, at.z * spacing };
 	return std::min(1.0f, kFullRateDistance * kUnitsPerMetre / std::max(float3::Distance(position, gridEye), 1.0f));
 }
 
 void RTGI::Release(uint a_probe)
 {
 	auto& probe = probes[a_probe];
-	const uint place = RingPlace(probe.coord, kRing);
+	const uint place = PlaceOf(probe.point);
 	table[place] = 0;
 	changedPlaces.push_back(place);
 	probe = {};
@@ -647,9 +659,9 @@ std::size_t RTGI::RestingCount() const
 	return count;
 }
 
-void RTGI::Hold(const DirectX::XMINT3& a_coord, uint a_trial)
+void RTGI::Hold(const GridPoint& a_point, uint a_trial)
 {
-	const uint place = RingPlace(a_coord, kRing);
+	const uint place = PlaceOf(a_point);
 	if (freeProbes.empty() || table[place] != (a_trial ? kResting : 0))
 		return;
 	const uint index = freeProbes.back();
@@ -662,12 +674,28 @@ void RTGI::Hold(const DirectX::XMINT3& a_coord, uint a_trial)
 	auto& probe = probes[index];
 	probe = {};
 	probe.held = true;
-	probe.coord = a_coord;
+	probe.point = a_point;
 	probe.trial = static_cast<std::uint8_t>(a_trial);
 	probe.resetAt = scheduleFrame;
 	// Spread out, so every frame has as many slices due
 	probe.due = std::fmod(static_cast<float>(index) * std::numbers::phi_v<float>, 1.0f);
 	Queue(index);
+}
+
+void RTGI::LeaveBehind(bool a_fine)
+{
+	for (uint i = 0; i < kProbes; ++i)
+		if (probes[i].held && probes[i].point.fine == a_fine && !InWindow(probes[i].point))
+			Release(i);
+	for (auto& points : resting)
+		std::erase_if(points, [&](const auto& a_rested) {
+			if (a_rested.first.fine != a_fine || InWindow(a_rested.first))
+				return false;
+			const uint place = PlaceOf(a_rested.first);
+			table[place] = 0;
+			changedPlaces.push_back(place);
+			return true;
+		});
 }
 
 void RTGI::MoveGrid()
@@ -691,19 +719,15 @@ void RTGI::MoveGrid()
 			ReleaseAll();
 			arrivedAt = scheduleFrame;
 		} else {
-			for (uint i = 0; i < kProbes; ++i)
-				if (probes[i].held && !InWindow(probes[i].coord))
-					Release(i);
-			for (auto& points : resting)
-				std::erase_if(points, [&](const auto& a_point) {
-					if (InWindow(a_point.first))
-						return false;
-					const uint place = RingPlace(a_point.first, kRing);
-					table[place] = 0;
-					changedPlaces.push_back(place);
-					return true;
-				});
+			LeaveBehind(false);
 		}
+	}
+	const auto fineStart = [](float a_eye) { return FloorDivide(a_eye, kFineSpacing) + 1 - kFineSide / 2; };
+	const DirectX::XMINT3 finer{ fineStart(eye.x), fineStart(eye.y), fineStart(eye.z) };
+	if (finer.x != fineBase.x || finer.y != fineBase.y || finer.z != fineBase.z) {
+		// What was asked for just before may then stand for a point at the other edge, which soon makes room again
+		fineBase = finer;
+		LeaveBehind(true);
 	}
 	const DirectX::XMINT3 corner{ at.x + 1 - kNearHalf.x, at.y + 1 - kNearHalf.y, at.z + 1 - kNearHalf.z };
 	if (std::exchange(nearStale, false) || !gridPlaced || corner.x != nearCorner.x || corner.y != nearCorner.y || corner.z != nearCorner.z) {
@@ -714,7 +738,7 @@ void RTGI::MoveGrid()
 					const DirectX::XMINT3 coord{ corner.x + x, corner.y + y, corner.z + z };
 					// Room is made for as many as are asked for
 					if (!table[RingPlace(coord, kRing)])
-						requested.push_back(coord);
+						requested.push_back({ coord });
 				}
 	}
 	gridPlaced = true;
@@ -727,9 +751,9 @@ void RTGI::Rest()
 		auto& probe = probes[i];
 		if (!probe.held)
 			continue;
-		const uint place = RingPlace(probe.coord, kRing);
+		const uint place = PlaceOf(probe.point);
 		if (probe.inactive) {
-			resting[std::min<uint>(probe.trial, kRests - 1)].push_back({ probe.coord, clock });
+			resting[std::min<uint>(probe.trial, kRests - 1)].push_back({ probe.point, clock });
 			Release(i);
 			table[place] = kResting;
 		} else if (probe.trial && probe.lit && !probe.pending && probe.tracedAt + kJudged < scheduleFrame) {
@@ -747,9 +771,9 @@ void RTGI::Rest()
 	for (uint tried = 0; tried < kRests; ++tried) {
 		auto& points = resting[tried];
 		for (; trials < kTrials && due(tried) && !freeProbes.empty(); ++trials) {
-			const auto coord = points.front().first;
+			const auto point = points.front().first;
 			points.pop_front();
-			Hold(coord, tried + 1);
+			Hold(point, tried + 1);
 		}
 	}
 }
@@ -766,12 +790,14 @@ void RTGI::MakeRoom(std::size_t a_count, bool a_forScreen)
 {
 	if (a_count <= freeProbes.size())
 		return;
-	constexpr std::uint64_t kNeeded = 2 * kUnknownFrames;
-	const auto recent = [&](std::uint64_t a_frame) { return a_frame + kNeeded >= scheduleFrame; };
+	// The rays leave alone what the screen may turn back to. The screen itself takes whatever it no longer sees, or a turn
+	// of the camera would wait for the probes behind it
+	const uint needed = a_forScreen ? 2 * kReadbacks : 2 * kUnknownFrames;
+	const auto recent = [&](std::uint64_t a_frame, std::uint64_t a_frames) { return a_frame + a_frames >= scheduleFrame; };
 	std::vector<std::pair<double, uint>> spare;  // The lowest go first
 	for (uint i = 0; i < kProbes; ++i) {
 		const auto& probe = probes[i];
-		if (!probe.held || probe.trial || recent(probe.seenAt) || recent(probe.resetAt) || NearEye(probe.coord))
+		if (!probe.held || probe.trial || recent(probe.seenAt, needed) || recent(probe.resetAt, 2 * kUnknownFrames) || NearEye(probe.point))
 			continue;
 		// The longest not needed, then for the screen also those that only light what is on it, the farthest first
 		if (!LightsSeen(probe))
@@ -802,12 +828,15 @@ void RTGI::PlaceRequested()
 			const uint count = std::min(data[list], kMaxRequests);
 			for (uint i = 0; i < count; ++i) {
 				const uint place = data[kRequestLists + list * kMaxRequests + i];
-				if (place >= kRingPlaces || table[place])
+				if (place >= kPlaces || table[place])
 					continue;
-				const int stored = static_cast<int>(place);
-				const DirectX::XMINT3 coord{ across(stored % kRing.x, gridBase.x, kRing.x), across(stored / kRing.x % kRing.y, gridBase.y, kRing.y), across(stored / (kRing.x * kRing.y), gridBase.z, kRing.z) };
-				if (InWindow(coord))
-					requested.push_back(coord);
+				const bool fine = place >= kRingPlaces;
+				const auto& base = fine ? fineBase : gridBase;
+				const auto ring = fine ? DirectX::XMINT3{ kFineSide, kFineSide, kFineSide } : kRing;
+				const int stored = static_cast<int>(fine ? place - kRingPlaces : place);
+				const GridPoint point{ { across(stored % ring.x, base.x, ring.x), across(stored / ring.x % ring.y, base.y, ring.y), across(stored / (ring.x * ring.y), base.z, ring.z) }, fine };
+				if (InWindow(point))
+					requested.push_back(point);
 			}
 		}
 		context->Unmap(requestReadbacks[slot].get(), 0);
@@ -820,8 +849,8 @@ void RTGI::PlaceRequested()
 	deniedCount = denied(forScreen);
 	deniedRayCount = denied(requested.size()) - deniedCount;
 	std::erase_if(pending, [&](uint a_probe) { return !probes[a_probe].pending; });
-	for (const auto& coord : requested)
-		Hold(coord);
+	for (const auto& point : requested)
+		Hold(point);
 	requested.clear();
 }
 
@@ -871,7 +900,7 @@ void RTGI::Schedule()
 				Queue(probe);
 		for (auto& points : resting) {
 			for (const auto& point : points) {
-				const uint place = RingPlace(point.first, kRing);
+				const uint place = PlaceOf(point.first);
 				table[place] = 0;
 				changedPlaces.push_back(place);
 			}
@@ -999,7 +1028,7 @@ void RTGI::UpdateConstants()
 	data.spacing = kSpacing;
 	data.gridBase = gridBase;
 	data.gridCounts = gridCounts;
-	data.freshFade = arriving || firstLight ? kFadedIn : 1;
+	data.fadeStep = arriving || firstLight ? kFadedIn : kFadeStep;
 	data.fullCount = fullCount;
 	data.sliceCount = sliceCount;
 	data.sliceRays = kSliceRays;
@@ -1016,6 +1045,7 @@ void RTGI::UpdateConstants()
 	data.variabilityScale = 0.5f;
 	data.variabilityRate = 0.5f;
 	data.skyScale = settings.SkyIntensity;
+	data.fineBase = fineBase;
 	data.multiBounce = settings.MultiBounce;
 	data.frame = static_cast<uint>(scheduleFrame);
 	data.debugView = settings.DebugView;
@@ -1354,6 +1384,7 @@ void RTGI::UpdateForward(const float3& a_eye)
 	grid.spacing = kSpacing;
 	grid.gridBase = gridBase;
 	grid.gridCounts = gridCounts;
+	grid.fineBase = fineBase;
 	grid.normalBias = settings.NormalBias * kUnitsPerMetre;
 	grid.viewBias = settings.ViewBias * kUnitsPerMetre;
 	// Far from where the camera last was, the probes know nothing of what is drawn

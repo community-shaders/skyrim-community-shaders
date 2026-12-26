@@ -7,10 +7,11 @@
 /**
  * @brief Global illumination and reflections from world space probes, in place of the game's ambient light.
  *
- * Probes stand on one grid over the loaded cells, wherever the screen or the rays need them. Their rays are traced in
- * compute shaders against a hierarchy of the loaded world (see RTGIScene::SceneTracker), those far away less often, and
- * the screen gathers the probes around each pixel. Reflections take the light of nearby surfaces from the same probes, and that of the sky
- * from a filtered cube map, by how much of it the probes have in sight.
+ * Probes stand on a grid over the loaded cells, wherever the screen or the rays need them, and on one twice as fine around
+ * the camera, for the screen alone. Their rays are traced in compute shaders against a hierarchy of the loaded world (see
+ * RTGIScene::SceneTracker), those far away less often, and the screen gathers the probes around each pixel. Reflections
+ * take the light of nearby surfaces from the same probes, and that of the sky from a filtered cube map, by how much of it
+ * the probes have in sight.
  */
 struct RTGI : Feature
 {
@@ -85,14 +86,17 @@ private:
 	static constexpr int kLoadedCells = 5;                    ///< The grid covers a side, around the camera's own
 	static constexpr DirectX::XMINT3 kRing{ 256, 256, 128 };  ///< Points the table holds, powers of two: the window is stored in a ring
 	static constexpr uint kRingPlaces = kRing.x * kRing.y * kRing.z;
-	static constexpr uint kProbes = 12288;                  ///< In the pool
-	static constexpr uint kTilesAcross = 128;               ///< Of the pool in an atlas
-	static constexpr DirectX::XMINT3 kNearHalf{ 8, 8, 4 };  ///< Points around the camera that ask for a probe by themselves, for what the screen's depth does not show
-	static constexpr float kFullRateDistance = 16.0f;       ///< Metres. The time between a probe's updates doubles with every doubling of its distance beyond
-	static constexpr uint kMaxRequests = 8192;              ///< Points a frame may ask for: as many for the screen as for the rays
+	static constexpr int kFineSide = 32;                                              ///< Points a side of the fine grid around the camera, a power of two. They are half as far apart
+	static constexpr uint kPlaces = kRingPlaces + kFineSide * kFineSide * kFineSide;  ///< Of both grids in the table
+	static constexpr uint kProbes = 12288;                                            ///< In the pool
+	static constexpr uint kTilesAcross = 128;                                         ///< Of the pool in an atlas
+	static constexpr DirectX::XMINT3 kNearHalf{ 8, 8, 4 };                            ///< Points around the camera that ask for a probe by themselves, for what the screen's depth does not show
+	static constexpr float kFullRateDistance = 16.0f;                                 ///< Metres. The time between a probe's updates doubles with every doubling of its distance beyond
+	static constexpr uint kMaxRequests = 8192;                                        ///< Points a frame may ask for: as many for the screen as for the rays
 	static constexpr uint kRequestFilter = 65536;
 	static constexpr uint kMostChanges = 4 * kProbes;  ///< Of the table that are uploaded at a time
 	static constexpr uint kFadedIn = 15;
+	static constexpr uint kFadeStep = 5;               ///< In a few updates: until then the light from beyond shows, which may be far brighter
 	static constexpr std::uint16_t kResting = 0xFFFF;  ///< In the table: a probe could not answer there
 	static constexpr double kRestTime = 10.0;          ///< Seconds until such a point is tried again, in case what is around it changed. Twice as long after each try in vain
 	static constexpr uint kRests = 5;                  ///< After this many the time grows no more
@@ -116,7 +120,7 @@ private:
 		float3 gridEye;
 		float spacing;
 		DirectX::XMINT3 gridBase;
-		uint freshFade;
+		uint fadeStep;
 		DirectX::XMINT3 gridCounts;
 		uint fullCount;
 		uint sliceCount;
@@ -136,9 +140,10 @@ private:
 		float variabilityRate;
 		float3 rainSource;
 		float skyScale;
+		DirectX::XMINT3 fineBase;
 		uint multiBounce;
 		uint debugView;
-		uint pad[2];
+		uint pad[3];
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -152,7 +157,7 @@ private:
 		DirectX::XMINT3 gridCounts;
 		float normalBias;
 		float viewBias;
-		uint pad[3];
+		DirectX::XMINT3 fineBase;
 	};
 
 	enum Kernel : uint
@@ -186,10 +191,17 @@ private:
 		uint cycle;
 	};
 
+	/** @brief A point of one of the two grids. */
+	struct GridPoint
+	{
+		DirectX::XMINT3 coord{};
+		bool fine = false;
+	};
+
 	/** @brief What the CPU knows of a probe. */
 	struct ProbeState
 	{
-		DirectX::XMINT3 coord{};     ///< Its grid point
+		GridPoint point;             ///< It stands for
 		uint traces = 0;             ///< Slices traced
 		std::uint64_t resetAt = 0;   ///< Schedule frame it last started again
 		std::uint64_t seenAt = 0;    ///< Schedule frame it was last on the screen
@@ -213,9 +225,11 @@ private:
 	void PlaceRequested();
 	/** @brief Lets go of probes until so many are free, or none can be spared. */
 	void MakeRoom(std::size_t a_count, bool a_forScreen);
-	void Hold(const DirectX::XMINT3& a_coord, uint a_trial = 0);
+	void Hold(const GridPoint& a_point, uint a_trial = 0);
 	std::size_t RestingCount() const;
 	void Release(uint a_probe);
+	/** @brief Where the table keeps a point. */
+	static uint PlaceOf(const GridPoint& a_point);
 	/** @brief Whether the light changed at once since the last frame, as by waiting, sleeping or a weather that is set. */
 	bool LightLeapt();
 	/** @brief Takes the probes off the points where they cannot answer, and tries some of those again. */
@@ -225,8 +239,10 @@ private:
 	float DistanceRate(const ProbeState& a_probe) const;
 	/** @brief Whether a probe lights what those on the screen see. */
 	bool LightsSeen(const ProbeState& a_probe) const;
-	bool InWindow(const DirectX::XMINT3& a_coord) const;
-	bool NearEye(const DirectX::XMINT3& a_coord) const;
+	/** @brief Lets go of what has left the window of a grid. */
+	void LeaveBehind(bool a_fine);
+	bool InWindow(const GridPoint& a_point) const;
+	bool NearEye(const GridPoint& a_point) const;
 	void KeepCamera();
 	void BindForward();
 	void UnbindForward();
@@ -268,13 +284,13 @@ private:
 	std::vector<uint> pending;
 	std::vector<TraceEntry> traceList;
 	std::vector<DirectX::XMUINT2> resetList, changeList;
-	std::vector<std::uint16_t> table;                                            ///< For each point of the ring its probe, counted from 1, or 0, or kResting
-	std::array<std::deque<std::pair<DirectX::XMINT3, double>>, kRests> resting;  ///< The points at rest, and since when, by how often they were tried
-	double clock = 0.0;                                                          ///< Seconds
+	std::vector<std::uint16_t> table;                                      ///< For each point of the ring its probe, counted from 1, or 0, or kResting
+	std::array<std::deque<std::pair<GridPoint, double>>, kRests> resting;  ///< The points at rest, and since when, by how often they were tried
+	double clock = 0.0;                                                    ///< Seconds
 	std::vector<uint> freeProbes;
 	std::vector<uint> changedPlaces;
-	std::vector<DirectX::XMINT3> requested;
-	DirectX::XMINT3 gridBase{}, gridCounts{}, nearCorner{};
+	std::vector<GridPoint> requested;
+	DirectX::XMINT3 gridBase{}, gridCounts{}, fineBase{}, nearCorner{};
 	std::uint64_t gridMovedAt = 0;  ///< Schedule frame
 	float3 gridEye{};
 	bool forwardReady = false;  ///< Whether the probes have light for the shaders of what is drawn

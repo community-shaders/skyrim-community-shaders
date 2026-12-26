@@ -281,7 +281,7 @@ namespace RTGI
 		}
 
 		if (MultiBounce)
-			radiance += min(ColorManagement::SceneToLinear(albedo), 0.9) * GatherIrradiance(position, normal, view);
+			radiance += min(ColorManagement::SceneToLinear(albedo), 0.9) * GatherIrradiance(position, normal, view, false);
 		return radiance;
 	}
 
@@ -298,7 +298,7 @@ namespace RTGI
 			static const float WATER_REFLECTANCE = 0.02;
 			// Towards the middle between the mirrored way and up: around the first alone, much of the hemisphere is water
 			float reflectance = lerp(WATER_REFLECTANCE, 1.0, pow(1.0 - saturate(view.z), 5.0));
-			radiance = lerp(radiance, GatherTowards(surface, up, view, normalize(reflect(-view, up) + up)), reflectance);
+			radiance = lerp(radiance, GatherTowards(surface, up, view, normalize(reflect(-view, up) + up), false), reflectance);
 		}
 		return radiance;
 	}

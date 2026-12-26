@@ -51,6 +51,7 @@ namespace RTGI
 		uint probe = item.x & 0xFFFFFF;
 		uint state = asuint(ProbeDataRW[probe].w);
 		uint moves = state >> 24;
+		float spacing = ProbeSpacing(probe);
 		if (entry >= FullCount && (item.x >> 24) + 1 != SliceStride)
 			return;
 		Shelter(entry, probe, item.y);
@@ -84,7 +85,7 @@ namespace RTGI
 				}
 				// A surface within the cells around it
 				float3 along = abs(RayDirection(ray, UNUSED_ROTATION));
-				near = near || range * max(along.x, max(along.y, along.z)) <= Spacing;
+				near = near || range * max(along.x, max(along.y, along.z)) <= spacing;
 			}
 		}
 		if (traced == 0)
@@ -109,9 +110,9 @@ namespace RTGI
 				if (moved > 0.0)
 					target -= offset / moved * min(nearestFront - MinFrontfaceDistance, moved);
 			}
-			if (length(target) >= 0.45 * Spacing)
+			if (length(target) >= 0.45 * spacing)
 				target = offset;  // Too far: it stays
-			if (distance(target, offset) > 0.02 * Spacing) {
+			if (distance(target, offset) > 0.02 * spacing) {
 				ProbeDataRW[probe] = float4(target, asfloat((item.y + 1) | ((moves + 1) << 24)));
 				Report(probe, EVENT_RETRACE);
 				return;

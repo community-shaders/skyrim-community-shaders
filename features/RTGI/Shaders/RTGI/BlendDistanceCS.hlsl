@@ -43,7 +43,7 @@ namespace RTGI
 			bool old = index >= count;
 			uint j = old ? index - count : index, ray = EntryRay(entry, slice, j);
 			float range = UnpackRay(old ? PreviousRays[(entry - FullCount) * SliceRays + j] : Rays[probe * RAYS_PER_PROBE + ray]).w;
-			GroupRays[index] = float4(RayDirection(ray, CycleRotation(old ? cycle - 1 : cycle)), min(Reach(range) / Spacing, FARTHEST));
+			GroupRays[index] = float4(RayDirection(ray, CycleRotation(old ? cycle - 1 : cycle)), min(Reach(range) / ProbeSpacing(probe), FARTHEST));
 			if (old && range == 0.0) {
 				GroupRays[index] = 0.0;  // Weighs nothing
 				InterlockedOr(GroupMore, 1);

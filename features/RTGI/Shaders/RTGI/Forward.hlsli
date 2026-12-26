@@ -79,7 +79,7 @@ namespace RTGI
 	// Mean radiance over the hemisphere of a point given from the camera, linear
 	float3 GatherForward(float3 position, float3 normal)
 	{
-		return GatherIrradiance(position + Eye(), normal, -normalize(position));
+		return GatherIrradiance(position + Eye(), normal, -normalize(position), true);
 	}
 
 	// How much of the rain reaches a surface, up to 1. Each probe keeps its own share, so this reads none of their maps
@@ -87,16 +87,16 @@ namespace RTGI
 	{
 		float3 surface = position + Eye();
 		float3 biased = surface + normal * NormalBias, alpha;
-		float share = GridFade(biased);
+		float share = GridFade(biased, false);
 		if (share <= 0.0)
 			return 1.0;
-		int3 corner = GridCorner(biased, alpha);
+		int3 corner = GridCorner(biased, false, alpha);
 		float sum = 0.0, weightSum = 0.0;
 		Knowledge cell = (Knowledge)0;
 		[loop] for (uint i = 0; i < 8; i++)
 		{
 			int3 offset = CellCorner(i), coord = corner + offset;
-			uint probe = FindProbe(coord), info = ProbeInfo[probe];
+			uint probe = FindProbe(coord, false), info = ProbeInfo[probe];
 			float weight = cell.Add(probe, info, CornerWeight(alpha, offset));
 			if (weight <= 0.0)
 				continue;
@@ -135,6 +135,7 @@ namespace RTGI
 #undef Spacing
 #undef GridBase
 #undef GridCounts
+#undef FineBase
 #undef NormalBias
 #undef ViewBias
 #undef LinearClampSampler

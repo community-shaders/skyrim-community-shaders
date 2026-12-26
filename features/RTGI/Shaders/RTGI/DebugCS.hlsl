@@ -55,25 +55,23 @@ namespace RTGI
 		return enter <= min(min(far.x, far.y), min(far.z, limit)) * 1.0000005;
 	}
 
-	// Walks the grid's cells along the view ray. A cell holds its probe whole: it moves at most 0.45 of a cell
+	// Walks a grid's cells along the view ray. A cell holds its probe whole: it moves at most 0.45 of a cell
 	// and is drawn with a radius of 0.05
-	float3 DrawProbes(float3 eye, float3 direction, float limit, float3 background)
+	void FindDrawn(float3 eye, float3 direction, bool fine, inout float limit, inout uint found, inout float3 foundNormal)
 	{
-		uint found = NO_PROBE;
-		float3 foundNormal = 0.0;
 		float3 inverse = InverseDirection(direction);
-		int3 n = GridCounts, base = GridBase;
-		float radius = 0.05 * Spacing;
+		int3 n = GridSize(fine), base = GridStart(fine);
+		float spacing = GridSpacing(fine), radius = 0.05 * spacing;
 		float enter;
-		if (RayBox(eye, inverse, (float3(base) - 0.5) * Spacing, (float3(base + n) - 0.5) * Spacing, limit, enter)) {
-			int3 cell = clamp(int3(floor((eye + direction * enter) / Spacing + 0.5)), base, base + n - 1);
+		if (RayBox(eye, inverse, (float3(base) - 0.5) * spacing, (float3(base + n) - 0.5) * spacing, limit, enter)) {
+			int3 cell = clamp(int3(floor((eye + direction * enter) / spacing + 0.5)), base, base + n - 1);
 			int3 stepCell = int3(sign(inverse));
-			float3 next = ((float3(cell) + 0.5 * float3(stepCell)) * Spacing - eye) * inverse;
-			float3 delta = Spacing * abs(inverse);
+			float3 next = ((float3(cell) + 0.5 * float3(stepCell)) * spacing - eye) * inverse;
+			float3 delta = spacing * abs(inverse);
 			[loop] for (int i = 0; i < n.x + n.y + n.z; i++)
 			{
-				uint probe = FindProbe(cell);
-				float3 center = float3(cell) * Spacing + ProbeData[probe].xyz;
+				uint probe = FindProbe(cell, fine);
+				float3 center = float3(cell) * spacing + ProbeData[probe].xyz;
 				float3 toEye = eye - center;
 				float b = dot(toEye, direction);
 				float h = b * b - dot(toEye, toEye) + radius * radius;
@@ -94,6 +92,14 @@ namespace RTGI
 					break;
 			}
 		}
+	}
+
+	float3 DrawProbes(float3 eye, float3 direction, float limit, float3 background)
+	{
+		uint found = NO_PROBE;
+		float3 foundNormal = 0.0;
+		FindDrawn(eye, direction, false, limit, found, foundNormal);
+		FindDrawn(eye, direction, true, limit, found, foundNormal);
 		float3 color = background;
 		if (found != NO_PROBE) {
 			if (DebugView == VIEW_PROBES)

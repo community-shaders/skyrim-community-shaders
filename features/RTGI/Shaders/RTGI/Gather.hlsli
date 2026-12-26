@@ -33,7 +33,7 @@ namespace RTGI
 	}
 
 	// How much a probe counts for a surface, but for its place in the cell
-	float ProbeWeight(uint info, uint2 tile, float3 probePosition, float3 surface, float3 position, float3 normal)
+	float ProbeWeight(uint info, uint2 tile, float3 probePosition, float3 surface, float3 position, float3 normal, bool fine)
 	{
 		// Facing the probe, from the surface itself rather than the biased point
 		float3 fromSurface = probePosition - surface;
@@ -42,7 +42,7 @@ namespace RTGI
 
 		// Chebyshev's bound on what of the probe's surroundings lies beyond the point. It never quite rules a
 		// probe out: where none sees the point, all share it
-		float3 toProbe = (probePosition - position) / Spacing;
+		float3 toProbe = (probePosition - position) / GridSpacing(fine);
 		float range = max(length(toProbe), 1e-4);
 		float2 moments = DistanceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, DISTANCE_TILE, DISTANCE_TEXELS, -toProbe / range), 0);
 		if (range > moments.x) {
@@ -66,12 +66,12 @@ namespace RTGI
 		return trilinear.x * trilinear.y * trilinear.z;
 	}
 
-	// How much the grid answers for a place: less towards the edge of its window
-	float GridFade(float3 position)
+	// How much a grid answers for a place: less towards the edge of its window
+	float GridFade(float3 position, bool fine)
 	{
 		static const float WIDTH = 4.0;  // Cells
-		float3 grid = position / Spacing - float3(GridBase);
-		float3 edges = min(grid, float3(GridCounts - 1) - grid);
+		float3 grid = position / GridSpacing(fine) - float3(GridStart(fine));
+		float3 edges = min(grid, float3(GridSize(fine) - 1) - grid);
 		return saturate(min(edges.x, min(edges.y, edges.z)) / WIDTH);
 	}
 
@@ -98,30 +98,29 @@ namespace RTGI
 		}
 	};
 
-	// Mean radiance at a surface over the hemisphere around a direction, cosine weighted: from the probes around it, and
-	// from the light from beyond as far as those do not know
-	float3 GatherTowards(float3 surface, float3 normal, float3 view, float3 towards)
+	// What a grid's probes around a surface know of its light, by how much of it they know, which is left in share
+	float3 GatherGrid(float3 surface, float3 normal, float3 view, float3 towards, bool fine, out float share)
 	{
 		float3 position = surface + normal * NormalBias + view * ViewBias;
-		float share = GridFade(position);
 		float3 result = 0.0;
+		share = GridFade(position, fine);
 		[branch] if (share > 0.0)
 		{
 			float3 alpha;
-			int3 corner = GridCorner(position, alpha);
+			int3 corner = GridCorner(position, fine, alpha);
 			float3 sum = 0.0;
 			float weightSum = 0.0;
 			Knowledge cell = (Knowledge)0;
 			[loop] for (uint i = 0; i < 8; i++)
 			{
 				int3 offset = CellCorner(i), coord = corner + offset;
-				uint probe = FindProbe(coord);
+				uint probe = FindProbe(coord, fine);
 				uint info = ProbeInfo[probe];
 				float weight = cell.Add(probe, info, CornerWeight(alpha, offset));
 				if (weight <= 0.0)
 					continue;
 				uint2 tile = ProbeTile(probe);
-				weight *= ProbeWeight(info, tile, float3(coord) * Spacing + ProbeData[probe].xyz, surface, position, normal);
+				weight *= ProbeWeight(info, tile, float3(coord) * GridSpacing(fine) + ProbeData[probe].xyz, surface, position, normal, fine);
 
 				// Probes blend by the square root of their light
 				float3 stored = IrradianceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, towards), 0).rgb;
@@ -132,14 +131,32 @@ namespace RTGI
 			sum /= max(weightSum, 1e-30);
 			result = share * sum * sum;
 		}
-		if (share < 0.999)
-			result += (1.0 - share) * FarAmbient(towards, true);
 		return result;
 	}
 
-	float3 GatherIrradiance(float3 position, float3 normal, float3 view)
+	// Mean radiance at a surface over the hemisphere around a direction, cosine weighted: from the fine grid where asked,
+	// from the other as far as that does not know, and the rest from the light from beyond
+	float3 GatherTowards(float3 surface, float3 normal, float3 view, float3 towards, bool fine)
 	{
-		return GatherTowards(position, normal, view, normal);
+		float remaining = 1.0, share;
+		float3 result = 0.0;
+		if (fine) {
+			result = GatherGrid(surface, normal, view, towards, true, share);
+			remaining -= share;
+		}
+		[branch] if (remaining > 0.001)
+		{
+			result += remaining * GatherGrid(surface, normal, view, towards, false, share);
+			remaining *= 1.0 - share;
+			if (remaining > 0.001)
+				result += remaining * FarAmbient(towards, true);
+		}
+		return result;
+	}
+
+	float3 GatherIrradiance(float3 position, float3 normal, float3 view, bool fine)
+	{
+		return GatherTowards(position, normal, view, normal, fine);
 	}
 }
 
@@ -163,7 +180,7 @@ namespace RTGI
 	void Request(uint place, bool onScreen)
 	{
 		static const uint ASKED_BY_SCREEN = 0x80000000;
-		uint asked = place | (Frame & 0xFF) << 23, slot = FILTER_START + Hash(place) % FILTER;
+		uint asked = place | (Frame & 0x7F) << 24, slot = FILTER_START + Hash(place) % FILTER;
 		uint before = RequestsRW[slot];
 		if (before == (asked | ASKED_BY_SCREEN) || (!onScreen && before == asked))
 			return;
@@ -174,24 +191,33 @@ namespace RTGI
 			RequestsRW[REQUESTS_START + list * MAX_REQUESTS + listed] = place;
 	}
 
-	// Marks the probes GatherIrradiance goes to for a surface, and asks for those that are missing
-	void MarkProbes(float3 surface, float3 normal, float3 view, bool onScreen)
+	// Marks a grid's probes around a surface, and asks for those that are missing
+	void MarkGrid(float3 surface, float3 normal, float3 view, bool onScreen, bool fine)
 	{
 		float3 position = surface + normal * NormalBias + view * ViewBias, alpha;
-		if (GridFade(position) <= 0.0)
+		if (GridFade(position, fine) <= 0.0)
 			return;
 		uint use = Frame << 1 | (onScreen ? 0 : 1);
-		int3 corner = GridCorner(position, alpha);
+		int3 corner = GridCorner(position, fine, alpha);
 		[loop] for (uint i = 0; i < 8; i++)
 		{
 			int3 coord = corner + CellCorner(i);
-			uint probe = FindProbe(coord);
+			uint probe = FindProbe(coord, fine);
 			// Most are marked many times a frame
 			if (probe == NO_PROBE)
-				Request(RingPlace(coord), onScreen);
+				Request(RingPlace(coord, fine), onScreen);
 			else if (probe != RESTING_POINT && ProbeUseRW[probe] != use && (onScreen || !Seen(probe)))
 				ProbeUseRW[probe] = use;
 		}
+	}
+
+	// The probes GatherIrradiance goes to for a surface. What the rays meet makes do with the coarse grid, which on the
+	// screen also stands in where the fine one is not there yet
+	void MarkProbes(float3 surface, float3 normal, float3 view, bool onScreen)
+	{
+		if (onScreen)
+			MarkGrid(surface, normal, view, true, true);
+		MarkGrid(surface, normal, view, onScreen, false);
 	}
 }
 #endif

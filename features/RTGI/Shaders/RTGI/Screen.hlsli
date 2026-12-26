@@ -30,7 +30,7 @@ namespace RTGI
 
 	float3 GatherSurface(float3 position, float3 normal)
 	{
-		return GatherIrradiance(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position));
+		return GatherIrradiance(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), true);
 	}
 }
 

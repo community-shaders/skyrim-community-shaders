@@ -37,17 +37,17 @@ namespace RTGI
 		       far.y * (near.x * RadianceAtlas.SampleLevel(LinearClampSampler, float2(a.x, b.y), 0) + far.x * RadianceAtlas.SampleLevel(LinearClampSampler, b, 0));
 	}
 
-	// Light but for the sky's, and in w the share of the sky. wide: from a probe's narrow lobe (0) to its broad one (1).
-	// Leaves over the share that no probe answers for
-	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float wide, out float remaining)
+	// Light but for the sky's, and in w the share of the sky, from one grid. wide: from a probe's narrow lobe (0) to its
+	// broad one (1). Leaves over the share that no probe answers for
+	float4 ReflectOne(float3 surface, float3 normal, float3 view, float3 direction, float wide, bool fine, out float remaining)
 	{
 		float3 position = surface + normal * NormalBias + view * ViewBias;
-		float share = GridFade(position);
+		float share = GridFade(position, fine);
 		remaining = 1.0;
 		if (share <= 0.0)
 			return 0.0;
 		float3 alpha;
-		int3 corner = GridCorner(position, alpha);
+		int3 corner = GridCorner(position, fine, alpha);
 		uint2 tiles[8];
 		float weights[8];
 		float weightSum = 0.0;
@@ -56,12 +56,12 @@ namespace RTGI
 		[loop] for (i = 0; i < 8; i++)
 		{
 			int3 offset = CellCorner(i), coord = corner + offset;
-			uint probe = FindProbe(coord);
+			uint probe = FindProbe(coord, fine);
 			uint info = ProbeInfo[probe];
 			tiles[i] = ProbeTile(probe);
 			weights[i] = cell.Add(probe, info, CornerWeight(alpha, offset));
 			if (weights[i] > 0.0)
-				weights[i] *= ProbeWeight(info, tiles[i], float3(coord) * Spacing + ProbeData[probe].xyz, surface, position, normal);
+				weights[i] *= ProbeWeight(info, tiles[i], float3(coord) * GridSpacing(fine) + ProbeData[probe].xyz, surface, position, normal, fine);
 			weightSum += weights[i];
 		}
 		if (weightSum <= 0.0)
@@ -81,6 +81,19 @@ namespace RTGI
 		share *= cell.Share();
 		remaining = 1.0 - share;
 		return share * light;
+	}
+
+	// The same from the fine grid, and from the other as far as that does not know
+	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float wide, out float remaining)
+	{
+		float4 light = ReflectOne(surface, normal, view, direction, wide, true, remaining);
+		[branch] if (remaining >= 1e-3)
+		{
+			float left;
+			light += remaining * ReflectOne(surface, normal, view, direction, wide, false, left);
+			remaining *= left;
+		}
+		return light;
 	}
 
 	// Past the grid there is only the sky, or without one the ambient light

@@ -25,7 +25,7 @@ namespace RTGI
 		uint probe = item & 0xFFFFFF;
 		uint ray = EntryRay(entry, item >> 24, j);
 
-		float3 origin = float3(RingCoord(ProbeCell[probe])) * Spacing + ProbeData[probe].xyz;
+		float3 origin = float3(RingCoord(ProbeCell[probe])) * ProbeSpacing(probe) + ProbeData[probe].xyz;
 		float3 direction = RayDirection(ray, CycleRotation(cycle));
 		uint seed = Hash(probe * RAYS_PER_PROBE + ray + (FixedRay(ray) ? 0 : Hash(cycle)));
 

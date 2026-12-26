@@ -12,6 +12,8 @@ namespace RTGI
 	static const uint POOL = 12288;                     // Probes
 	static const uint POOL_ACROSS = 128;                // Of the pool in an atlas
 	static const int3 GRID_RING = int3(256, 256, 128);  // Points the table holds, powers of two: the window is stored in a ring
+	static const uint GRID_PLACES = 256 * 256 * 128;    // After them come those of the fine grid around the camera
+	static const int FINE_SIDE = 32;                    // Its points a side, half as far apart, all in its window
 	static const uint NO_PROBE = 0xFFFFFFFF;            // Reads of its state give 0: not traced
 	static const uint RESTING_POINT = 0xFFFE;           // Of a point where a probe could not answer: in something solid, or far from every surface
 	static const uint MAX_REQUESTS = 8192;              // Points a frame may ask for: as many for the screen as for the rays
@@ -58,7 +60,7 @@ namespace RTGI
 		int3 Counts;
 		float NormalOffset;
 		float ViewOffset;
-		uint3 Pad;
+		int3 NearBase;
 	};
 	StructuredBuffer<ForwardGrid> Grids : register(t59);
 	Buffer<uint> ProbeTable : register(t32);
@@ -67,6 +69,7 @@ namespace RTGI
 #	define Spacing Grids[0].Step
 #	define GridBase Grids[0].Base
 #	define GridCounts Grids[0].Counts
+#	define FineBase Grids[0].NearBase
 #	define NormalBias Grids[0].NormalOffset
 #	define ViewBias Grids[0].ViewOffset
 // Never past a tile's border, so how it addresses does not matter
@@ -77,7 +80,7 @@ namespace RTGI
 		float3 GridEye;  // Where the world is seen from
 		float Spacing;   // Between probes
 		int3 GridBase;   // World probe coordinate of the window's corner
-		uint FreshFade;  // How far a probe has faded in with its first rays
+		uint FadeStep;   // How far a new probe fades in with each of its updates
 		int3 GridCounts;
 		uint FullCount;   // Entries that trace all their first rays, first in the list
 		uint SliceCount;  // Entries tracing one slice
@@ -97,9 +100,10 @@ namespace RTGI
 		float VariabilityRate;
 		float3 RainSource;  // Towards where the rain comes from
 		float SkyScale;
+		int3 FineBase;  // As GridBase, for the fine grid
 		uint MultiBounce;
 		uint DebugView;
-		uint2 Pad;
+		uint3 Pad;
 	};
 
 	Buffer<uint> ProbeTable : register(t30);           // For each point of the ring its probe, counted from 1, or 0, or that it rests
@@ -203,30 +207,55 @@ namespace RTGI
 		return f16tof32(uint4(p.x & 0xFFFF, p.x >> 16, p.y & 0xFFFF, p.y >> 16));
 	}
 
-	uint RingPlace(int3 coord)
+	// There are two grids: one over the whole place, and a fine one around the camera, for what it stands close to
+	float GridSpacing(bool fine)
 	{
-		uint3 place = uint3(coord & (GRID_RING - 1));
-		return place.x + GRID_RING.x * (place.y + GRID_RING.y * place.z);
+		return fine ? 0.5 * Spacing : Spacing;
+	}
+
+	int3 GridStart(bool fine)
+	{
+		return fine ? FineBase : GridBase;
+	}
+
+	int3 GridSize(bool fine)
+	{
+		return fine ? FINE_SIDE.xxx : GridCounts;
+	}
+
+	int3 GridRing(bool fine)
+	{
+		return fine ? FINE_SIDE.xxx : GRID_RING;
+	}
+
+	uint RingPlace(int3 coord, bool fine)
+	{
+		int3 ring = GridRing(fine);
+		uint3 place = uint3(coord & (ring - 1));
+		return (fine ? GRID_PLACES : 0) + place.x + ring.x * (place.y + ring.y * place.z);
 	}
 
 	// The probe of a point in the window, or NO_PROBE or RESTING_POINT
-	uint FindProbe(int3 coord)
+	uint FindProbe(int3 coord, bool fine)
 	{
-		return ProbeTable[RingPlace(coord)] - 1;
+		return ProbeTable[RingPlace(coord, fine)] - 1;
 	}
 
 	// The grid point of a place in the ring
 	int3 RingCoord(uint place)
 	{
-		int3 stored = int3(place % GRID_RING.x, (place / GRID_RING.x) % GRID_RING.y, place / (GRID_RING.x * GRID_RING.y));
-		return GridBase + ((stored - GridBase) & (GRID_RING - 1));
+		bool fine = place >= GRID_PLACES;
+		uint3 ring = uint3(GridRing(fine));
+		uint index = fine ? place - GRID_PLACES : place;
+		int3 stored = int3(index % ring.x, (index / ring.x) % ring.y, index / (ring.x * ring.y));
+		return GridStart(fine) + ((stored - GridStart(fine)) & (int3(ring) - 1));
 	}
 
 	// The corner of the cell around a place, and where in it that lies
-	int3 GridCorner(float3 position, out float3 alpha)
+	int3 GridCorner(float3 position, bool fine, out float3 alpha)
 	{
-		float3 grid = position / Spacing;
-		int3 corner = clamp(int3(floor(grid)), GridBase, GridBase + GridCounts - 2);
+		float3 grid = position / GridSpacing(fine);
+		int3 corner = clamp(int3(floor(grid)), GridStart(fine), GridStart(fine) + GridSize(fine) - 2);
 		alpha = saturate(grid - float3(corner));
 		return corner;
 	}
@@ -289,6 +318,12 @@ namespace RTGI
 	}
 
 #if !defined(RTGI_FORWARD)
+	// How far apart the points of a probe's own grid are
+	float ProbeSpacing(uint probe)
+	{
+		return GridSpacing(ProbeCell[probe] >= GRID_PLACES);
+	}
+
 	// Trace list entry: x probe index | slice << 24, y the probe's cycle
 	uint EntryRay(uint entry, uint slice, uint j)
 	{
