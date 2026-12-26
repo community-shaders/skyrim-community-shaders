@@ -25,6 +25,7 @@
 #include "Features/HDRDisplay.h"
 #include "Features/InteriorSun.h"
 #include "Features/LightLimitFix.h"
+#include "Features/OrderIndependentTransparency.h"
 #include "Features/PostProcessing.h"
 #include "Features/ProceduralAurora.h"
 #include "Features/RealRain.h"
@@ -704,6 +705,22 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChain(
 		logger::info("[HDR] Upgraded swap chain: R10G10B10A2_UNORM + FLIP_DISCARD");
 	}
 
+	if (globals::features::orderIndependentTransparency.TryCreateDeviceWithAGS(
+			pAdapter,
+			DriverType,
+			Software,
+			Flags,
+			&featureLevel,
+			1,
+			SDKVersion,
+			&modifiedDesc,
+			ppSwapChain,
+			ppDevice,
+			pFeatureLevel,
+			ppImmediateContext)) {
+		return S_OK;
+	}
+
 	auto ret = ptrD3D11CreateDeviceAndSwapChain(pAdapter,
 		DriverType,
 		Software,
@@ -722,6 +739,7 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChain(
 
 void Hooks::BSGraphics_SetDirtyStates::thunk(bool isCompute)
 {
+	globals::features::orderIndependentTransparency.PreSetStateDirty();
 	func(isCompute);
 	globals::state->Draw(isCompute);
 	if (!isCompute)
@@ -867,6 +885,7 @@ namespace Hooks
 		{
 			if (globals::shaderCache->IsEnabled() && Feature::ShouldSkipRenderPassForFeatures(pass))
 				return;
+			globals::features::orderIndependentTransparency.PreRenderPass(pass);
 			func(pass, technique, alphaTest, renderFlags);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

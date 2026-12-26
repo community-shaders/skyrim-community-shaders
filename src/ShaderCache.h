@@ -743,7 +743,7 @@ namespace SIE
 			return GetLightingTechnique(a_passEnum - LightingTechniqueStart);
 		}
 
-		enum class LightingShaderFlags
+		enum class LightingShaderFlags : uint32_t
 		{
 			VC = 1 << 0,
 			Skinned = 1 << 1,
@@ -754,6 +754,7 @@ namespace SIE
 			Deferred = 1 << 4,
 			LandscapeSeams = 1 << 5,  // Runtime pixel bit: stripped from lookups, read by Lighting.hlsl
 			PbrMato = 1 << 6,         // Pixel descriptor only; raw techniques carry a shadow light count here.
+			OIT = 1 << 7,             // Pixel descriptor only; masked before VanillaGetLightingShaderDefines.
 			// Community Shaders end
 			Specular = 1 << 9,
 			SoftLighting = 1 << 10,
@@ -885,7 +886,8 @@ namespace SIE
 			SkyObject = 1 << 24,
 			MsnSpuSkinned = 1 << 25,
 			MotionVectorsNormals = 1 << 26,
-			Deferred = 1 << 27
+			Deferred = 1 << 27,
+			OIT = 1 << 28,
 		};
 
 		enum class UtilityShaderFlags : uint64_t
@@ -925,6 +927,11 @@ namespace SIE
 
 		// Shader blocking data for developer mode
 		int blockedKeyIndex = -1;  // index in shaderMap; negative value indicates disabled
+		enum class ParticleShaderFlags : uint32_t
+		{
+			OIT = 1UL << 15,
+		};
+
 		std::string blockedKey = "";
 		std::vector<uint32_t> blockedIDs;  // more than one descriptor could be blocked based on shader hash
 

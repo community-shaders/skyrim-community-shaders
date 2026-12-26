@@ -2194,6 +2194,8 @@ namespace Util
 			return icons.materials.texture;
 		} else if (strcmp(categoryKey, "Post-Processing") == 0) {
 			return icons.postProcessing.texture;
+		} else if (strcmp(categoryKey, "Transparency") == 0) {
+			return icons.transparency.texture;
 		}
 		return nullptr;
 	}

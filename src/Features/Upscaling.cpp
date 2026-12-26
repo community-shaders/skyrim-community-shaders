@@ -4,6 +4,7 @@
 #include "Deferred.h"
 #include "HDRDisplay.h"
 #include "Hooks.h"
+#include "OrderIndependentTransparency.h"
 #include "RenderDoc.h"
 #include "ScreenshotFeature.h"
 #include "State.h"
@@ -118,17 +119,31 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChainUpscaling(
 		logger::info("[Frame Generation] Frame Generation enabled, using D3D12 proxy");
 
 		if (upscaling.HasFrameGenModule()) {
-			DX::ThrowIfFailed(D3D11CreateDevice(
-				pAdapter,
-				DriverType,
-				Software,
-				Flags,
-				&featureLevel,
-				1,
-				SDKVersion,
-				ppDevice,
-				pFeatureLevel,
-				ppImmediateContext));
+			if (!globals::features::orderIndependentTransparency.TryCreateDeviceWithAGS(
+					pAdapter,
+					DriverType,
+					Software,
+					Flags,
+					&featureLevel,
+					1,
+					SDKVersion,
+					nullptr,
+					nullptr,
+					ppDevice,
+					pFeatureLevel,
+					ppImmediateContext)) {
+				DX::ThrowIfFailed(D3D11CreateDevice(
+					pAdapter,
+					DriverType,
+					Software,
+					Flags,
+					&featureLevel,
+					1,
+					SDKVersion,
+					ppDevice,
+					pFeatureLevel,
+					ppImmediateContext));
+			}
 
 			upscaling.SetProxyD3D11Device(*ppDevice);
 			upscaling.SetProxyD3D11DeviceContext(*ppImmediateContext);

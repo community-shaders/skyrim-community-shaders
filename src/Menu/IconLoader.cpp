@@ -264,6 +264,7 @@ namespace Util::IconLoader
 		water.Release();
 		debug.Release();
 		materials.Release();
+		transparency.Release();
 		postProcessing.Release();
 	}
 
@@ -308,6 +309,7 @@ namespace Util::IconLoader
 				{ "Categories\\water.png", &icons.water.texture, &icons.water.size },
 				{ "Categories\\debug.png", &icons.debug.texture, &icons.debug.size },
 				{ "Categories\\materials.png", &icons.materials.texture, &icons.materials.size },
+				{ "Categories\\transparency.png", &icons.transparency.texture, &icons.transparency.size },
 				{ "Categories\\post-processing.png", &icons.postProcessing.texture, &icons.postProcessing.size }
 			};
 		}

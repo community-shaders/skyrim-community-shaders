@@ -450,7 +450,11 @@ public:
 		ETMaterialModel = 0b111 << 6,
 		THLandHasDisplacement = 1 << 9,
 		TVMeshVariation = 1 << 10,
-		TerrainNoBlend = 1 << 11
+		TerrainNoBlend = 1 << 11,
+		OITAdditive = 1 << 12,
+		OITMultiplicative = 1 << 13,
+		OITDepthWrite = 1 << 14,
+		OITDisabled = 1 << 15,
 	};
 
 	bool inWorld = false;

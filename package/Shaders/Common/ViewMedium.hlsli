@@ -61,8 +61,10 @@ namespace ViewMedium
 		if (!fullCloudRay)
 			visibility = cloudFadeShare > 0.0 ? saturate(0.5 + (distance - cloudDistance) / max(cloudFadeShare * cloudDistance, 1e-3)) :
 			                                    saturate((distance - cloudDistance) * GAME_UNIT_TO_M * 0.025);
+		[branch] if (visibility <= 0.0)
+			return medium;
 		const float4 cloud = PhysSky::TexVolLum.SampleLevel(samplerState, sampleUv, 0);
-		precise float cloudT = (1.0 - visibility) + visibility * PhysSky::TexVolTr.SampleLevel(samplerState, sampleUv, 0);
+		const float cloudT = 1.0 + visibility * (PhysSky::TexVolTr.SampleLevel(samplerState, sampleUv, 0) - 1.0);
 		if (cloudT >= 1.0)
 			return medium;
 		const float3 cloudL = cloud.rgb * visibility;

@@ -367,6 +367,11 @@ struct PS_OUTPUT
 	float4 Diffuse: SV_Target0;
 	float4 MotionVectors: SV_Target1;
 	float4 NormalGlossiness: SV_Target2;
+#	if defined(OIT) && OIT == 3
+	float4 OITFrontAccumalation: SV_Target3;
+	float4 OITAccumalation: SV_Target4;
+	float4 OITRevealage: SV_Target5;
+#	endif
 };
 #endif
 
@@ -1101,6 +1106,11 @@ WetnessEffects::WallRainState EvaluateWallRain(PS_INPUT input, float3 vertexNorm
 #		include "Common/ViewMedium.hlsli"
 #	endif
 
+#	if defined(OIT)
+#		define OIT_WRITE_DEPTH 1
+#		include "OIT/OITCapture.hlsli"
+#	endif
+
 #	include "Common/LightingEval.hlsli"
 
 #	if defined(TRUE_PBR) || defined(PBR_MATO)
@@ -1348,9 +1358,15 @@ VTBakeOutput TerrainVTBakePS(PS_INPUT input)
 }
 #	endif
 
+#	if defined(OIT)
+[earlydepthstencil]
+#	endif
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
-	PS_OUTPUT psout;
+	PS_OUTPUT psout = (PS_OUTPUT)0;
+#	if defined(OIT) && OIT == 3 && !defined(DEFERRED)
+	psout.OITRevealage = 1.0.xxxx;
+#	endif
 
 	float3 viewPosition = mul(FrameBuffer::CameraView, float4(input.WorldPosition.xyz, 1)).xyz;
 	float3 viewDirection = -normalize(input.WorldPosition.xyz);
@@ -1369,7 +1385,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition);
 	float screenNoise = Random::InterleavedGradientNoise(input.Position.xy, SharedData::FrameCount);
 
-#	if defined(DEFERRED)
+#if defined(DEFERRED)
 	const bool inWorld = true;
 #	else
 	const bool inWorld = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld);
@@ -2752,33 +2768,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3 positionMSSkylight = input.WorldPosition.xyz;
 #		if defined(SKYLIGHTING_SHADOW_VIS)
 	float skylightingShadowVisibility = 1.0;
-#		endif
-#		if defined(DEFERRED)
-#			if defined(SKYLIGHTING_SHADOW_VIS)
 	// One probe pass serves both lookups when the height clamp leaves the position unchanged.
 	const bool skylightingWantsShadowVis = inWorld && UseSkylightingShadowVisibility();
 	const float3 positionMSShadowVis = Skylighting::ClampToArrayHeight(positionMSSkylight);
 	const bool skylightingShadowVisShared = skylightingWantsShadowVis && positionMSShadowVis.z == positionMSSkylight.z;
-	sh2 skylightingSH = Skylighting::Sample(positionMSSkylight, worldNormal, skylightingShadowVisibility, skylightingShadowVisShared);
+	sh2 skylightingSH = inWorld ? Skylighting::Sample(positionMSSkylight, worldNormal, skylightingShadowVisibility, skylightingShadowVisShared) : Skylighting::UNIT_SH;
 	[branch] if (skylightingWantsShadowVis && !skylightingShadowVisShared)
 		Skylighting::Sample(positionMSShadowVis, worldNormal, skylightingShadowVisibility);
-#			else
-	sh2 skylightingSH = Skylighting::Sample(positionMSSkylight, worldNormal);
-#			endif
 #		else
-	sh2 skylightingSH = inWorld ? Skylighting::Sample(positionMSSkylight, worldNormal
-#			if defined(SKYLIGHTING_SHADOW_VIS)
-									  ,
-									  skylightingShadowVisibility,
-									  false
-#			endif
-									  ) :
-	                              Skylighting::UNIT_SH;
-#		endif
-#		if defined(SKYLIGHTING_SHADOW_VIS) && !defined(DEFERRED)
-	// Height clamped so shadow visibility stays valid above the volume, unlike the diffuse SH fade
-	[branch] if (inWorld && UseSkylightingShadowVisibility())
-		Skylighting::Sample(Skylighting::ClampToArrayHeight(positionMSSkylight), worldNormal, skylightingShadowVisibility);
+	sh2 skylightingSH = inWorld ? Skylighting::Sample(positionMSSkylight, worldNormal) : Skylighting::UNIT_SH;
 #		endif
 	sh2 skylightingSpecularSH = inWorld ? Skylighting::SampleSpecular(skylightingSH, positionMSSkylight) : skylightingSH;
 	float skylightingSpecularFadeOut = Skylighting::GetHorizontalFadeOutFactor(positionMSSkylight);
@@ -2895,30 +2893,35 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// Interior Sun mapped windows: the sun reaches a receiver only through an open pane
 	// rasterized into the window entry map of its cascade.
 	float windowVisibility = 1.0;
-	const bool hasWindowShadows = SharedData::InInterior && SharedData::HasDirectionalShadows && WindowShadow::AnyActive();
-	if (hasWindowShadows) {
-		DirectionalShadowLightData sun = DirectionalShadowLights[0];
-		float depth = SharedData::GetScreenDepth(FrameBuffer::GetShadowDepth(input.WorldPosition.xyz));
-		float4 positionAbsWS = float4(input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, 1);
-		windowVisibility = 0.0;
-		[branch] if (depth < sun.EndSplitDistances.y)
+	bool hasWindowShadows = false;
+	[branch] if (SharedData::InInterior && SharedData::HasDirectionalShadows)
+	{
+		hasWindowShadows = WindowShadow::AnyActive();
+		[branch] if (hasWindowShadows)
 		{
-			uint cascade = uint(depth >= sun.EndSplitDistances.x);
-			bool overlap = cascade == 0 && depth > sun.StartSplitDistances.y;
-			// In the overlap a cascade without window entries yields to the other one.
-			if (overlap && !WindowShadow::Active(0))
-				cascade = 1;
-			windowVisibility = WindowShadow::ActiveVisibility(cascade, mul(sun.ShadowProj[cascade], positionAbsWS).xyz);
-			// Blend over the cascade overlap so the lattice does not jump as the camera moves.
-			[branch] if (overlap && cascade == 0 && WindowShadow::Active(1))
+			DirectionalShadowLightData sun = DirectionalShadowLights[0];
+			float depth = SharedData::GetScreenDepth(FrameBuffer::GetShadowDepth(input.WorldPosition.xyz));
+			float4 positionAbsWS = float4(input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, 1);
+			windowVisibility = 0.0;
+			[branch] if (depth < sun.EndSplitDistances.y)
 			{
-				float farVisibility = WindowShadow::Visibility(1, mul(sun.ShadowProj[1], positionAbsWS).xyz);
-				float blend = smoothstep(sun.StartSplitDistances.y, sun.EndSplitDistances.x, depth);
-				windowVisibility = lerp(windowVisibility, farVisibility, blend);
+				uint cascade = uint(depth >= sun.EndSplitDistances.x);
+				bool overlap = cascade == 0 && depth > sun.StartSplitDistances.y;
+				// In the overlap a cascade without window entries yields to the other one.
+				if (overlap && !WindowShadow::Active(0))
+					cascade = 1;
+				windowVisibility = WindowShadow::ActiveVisibility(cascade, mul(sun.ShadowProj[cascade], positionAbsWS).xyz);
+				// Blend over the cascade overlap so the lattice does not jump as the camera moves.
+				[branch] if (overlap && cascade == 0 && WindowShadow::Active(1))
+				{
+					float farVisibility = WindowShadow::Visibility(1, mul(sun.ShadowProj[1], positionAbsWS).xyz);
+					float blend = smoothstep(sun.StartSplitDistances.y, sun.EndSplitDistances.x, depth);
+					windowVisibility = lerp(windowVisibility, farVisibility, blend);
+				}
 			}
+			else if (depth <= sun.DistantEndSplit)
+				windowVisibility = WindowShadow::ActiveVisibility(2, mul(sun.DistantShadowProj, positionAbsWS).xyz);
 		}
-		else if (depth <= sun.DistantEndSplit)
-			windowVisibility = WindowShadow::ActiveVisibility(2, mul(sun.DistantShadowProj, positionAbsWS).xyz);
 	}
 
 	// The window weights track which shadow terms still lack windowVisibility: the
@@ -4094,6 +4097,17 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (outputColorToAuxiliaryTarget)
 		psout.NormalGlossiness.rgb = PreExposure::EncodeScene(psout.NormalGlossiness.rgb);
 #	endif
+
+#if defined(OIT)
+#if OIT == 3 && !defined(DEFERRED)
+	WBOITResult oit = OIT_CaptureWBOIT(int2(input.Position.xy), psout.Diffuse, input.Position.z);
+	psout.OITFrontAccumalation = oit.accumFront;
+	psout.OITAccumalation = oit.accumAll;
+	psout.OITRevealage = oit.revealage;
+#else
+	psout.Diffuse = OIT_Capture(int2(input.Position.xy), psout.Diffuse, input.Position.z);
+#endif
+#endif
 	return psout;
 }
 #endif  // PSHADER
