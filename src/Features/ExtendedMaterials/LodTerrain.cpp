@@ -395,6 +395,9 @@ void LodTerrain::UpdateHiddenQuads()
 	std::memset(cbData.HiddenQuads, 0, sizeof(cbData.HiddenQuads));
 	Util::ForEachGridCell([this](RE::TESObjectCELL& cell, int32_t x, int32_t y) {
 		constexpr uint32_t kQuadMask = 0xF;
+		// The grid follows the player and the window the camera: a cell outside the window would wrap onto another's slot.
+		if (x < corner[0] || x >= corner[0] + kCells || y < corner[1] || y >= corner[1] + kCells)
+			return;
 		if (const auto* exterior = cell.GetCoordinates()) {
 			const uint32_t slotX = static_cast<uint32_t>(x & (kCells - 1));
 			cbData.HiddenQuads[y & (kCells - 1)][slotX / kHiddenCellsPerWord] |= (exterior->landHideFlags.underlying() & kQuadMask) << (slotX % kHiddenCellsPerWord * 4);

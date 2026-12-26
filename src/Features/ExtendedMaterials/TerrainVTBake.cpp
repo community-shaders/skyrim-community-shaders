@@ -149,13 +149,11 @@ ID3D11DeviceChild* TerrainVTBake::GetBakeShader(std::unordered_map<uint32_t, Sha
 
 void TerrainVTBake::TrackLoadedCells(TerrainVT& terrainVT)
 {
-	std::unordered_set<uint32_t> current;
-	std::vector<std::pair<int32_t, int32_t>> cells;
-
+	std::unordered_map<uint32_t, uint8_t> current;
 	Util::ForEachGridCell([&](RE::TESObjectCELL& cell, int32_t x, int32_t y) {
 		if (cell.IsAttached() && cell.GetRuntimeData().cellLand) {
-			current.insert(CellKey(x, y));
-			cells.emplace_back(x, y);
+			const auto* exterior = cell.GetCoordinates();
+			current.emplace(CellKey(x, y), exterior ? exterior->landHideFlags.underlying() : uint8_t{ 0 });
 		}
 	});
 
@@ -166,11 +164,13 @@ void TerrainVTBake::TrackLoadedCells(TerrainVT& terrainVT)
 		terrainVT.InvalidateWorldRect(static_cast<float>(x * kCellUnits), static_cast<float>(y * kCellUnits),
 			static_cast<float>((x + 1) * kCellUnits), static_cast<float>((y + 1) * kCellUnits));
 	};
-	for (const auto& [x, y] : cells) {
-		if (!loadedCells.contains(CellKey(x, y)))
-			evict(CellKey(x, y));
+	// Worldspaces sharing LAND, such as Tamriel and Whiterun, can hide different quads of the same cell.
+	for (const auto& [key, hiddenQuads] : current) {
+		const auto previous = loadedCells.find(key);
+		if (previous == loadedCells.end() || previous->second != hiddenQuads)
+			evict(key);
 	}
-	for (const auto key : loadedCells) {
+	for (const auto& [key, hiddenQuads] : loadedCells) {
 		if (!current.contains(key))
 			evict(key);
 	}
@@ -181,7 +181,7 @@ bool TerrainVTBake::PassesCoverPage(const TerrainVT::Page& page, const LodTerrai
 {
 	// The border too: filter taps at the page edge read it, and the bake draws into it.
 	const auto rect = page.RectWithBorder();
-	for (const uint32_t cell : loadedCells) {
+	for (const auto& [cell, hiddenQuads] : loadedCells) {
 		const int32_t cx = static_cast<int16_t>(cell & 0xFFFF);
 		const int32_t cy = static_cast<int16_t>(cell >> 16);
 		for (int32_t q = 0; q < 4; ++q) {
