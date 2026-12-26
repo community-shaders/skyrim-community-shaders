@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "CSEditor/EditorWindow.h"
+#include "EngineFixes/SkinPartitionMergeFix.h"
 #include "FeatureIssues.h"
 #include "Features/PerformanceOverlay/ABTesting/ABTesting.h"
 #include "Fonts.h"
@@ -38,6 +39,7 @@ namespace
 		// Developer
 		{ Ids::kDeveloper, "menu.advanced.enable_developer_mode", "Enable Developer Mode" },
 		{ Ids::kDeveloper, "menu.advanced.enable_file_watcher", "Enable File Watcher" },
+		{ Ids::kDeveloper, "menu.advanced.skin_partition_merge", "Skin Partition Merge" },
 		{ Ids::kDeveloper, "menu.advanced.dump_feature_defaults", "Dump All Feature Defaults to JSON" },
 		{ Ids::kDeveloper, "menu.advanced.statistics", "Statistics" },
 		{ Ids::kDeveloper, "menu.advanced.frame_annotations", "Frame Annotations" },
@@ -523,6 +525,14 @@ void AdvancedSettingsRenderer::RenderDeveloperSection()
 	Util::HoverTip(T("menu.advanced.enable_file_watcher_tooltip",
 		"Automatically recompile shaders on file change. "
 		"Intended for developing."));
+
+	bool mergeSkinPartitions = SkinPartitionMergeFix::IsEnabled();
+	if (ImGui::Checkbox(T("menu.advanced.skin_partition_merge", "Skin Partition Merge"), &mergeSkinPartitions)) {
+		SkinPartitionMergeFix::SetEnabled(mergeSkinPartitions);
+	}
+	Util::HoverTip(T("menu.advanced.skin_partition_merge_tooltip",
+		"Merges fragmented skinned mesh partitions that share a vertex buffer into fewer draw calls. "
+		"Takes effect immediately without restarting."));
 
 	if (Util::LabeledButton("##DumpDefaults", Icons::TI(ICON_TI_FILE_EXPORT), T("menu.advanced.dump_feature_defaults", "Dump All Feature Defaults to JSON"))) {
 		if (const auto path = state->DumpFeatureDefaults(); !path.empty())

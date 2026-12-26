@@ -12,6 +12,7 @@
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
 #include "Deferred.h"
 #include "EngineFixes/LandscapeSeamsFix.h"
+#include "EngineFixes/SkinPartitionMergeFix.h"
 #include "EngineFixes/SunShadowMaskFix.h"
 #include "FeatureIssues.h"
 #include "Features/CSEditor.h"
@@ -801,6 +802,7 @@ void State::SaveCoreToJson(json& settings)
 	advanced["Partial Precision"] = enablePartialPrecision.load(std::memory_order_relaxed);
 	advanced["Content Store"] = enableContentStore.load(std::memory_order_relaxed);
 	advanced["Content Store Max MB"] = contentStoreMaxMB.load(std::memory_order_relaxed);
+	advanced["Skin Partition Merge"] = SkinPartitionMergeFix::IsEnabled();
 	settings["Advanced"] = advanced;
 
 	json general;
@@ -960,6 +962,8 @@ void State::LoadFromJson(nlohmann::json& settings)
 			enableContentStore.store(advanced["Content Store"].get<bool>(), std::memory_order_relaxed);
 		if (advanced.contains("Content Store Max MB") && advanced["Content Store Max MB"].is_number_unsigned())
 			contentStoreMaxMB.store(static_cast<uint32_t>(std::clamp<uint64_t>(advanced["Content Store Max MB"].get<uint64_t>(), kContentStoreMinMB, kContentStoreMaxMB)), std::memory_order_relaxed);
+		if (advanced.contains("Skin Partition Merge") && advanced["Skin Partition Merge"].is_boolean())
+			SkinPartitionMergeFix::SetEnabled(advanced["Skin Partition Merge"].get<bool>());
 	}
 
 	if (settings.contains("General") && settings["General"].is_object()) {

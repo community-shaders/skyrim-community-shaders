@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstdint>
 #include <cstring>
@@ -100,6 +101,7 @@ namespace
 		std::vector<std::shared_ptr<MergedPlan>> plans;
 	};
 
+	std::atomic_bool g_enabled{ true };
 	std::shared_mutex g_cacheMutex;
 	std::unordered_map<const RE::NiSkinPartition*, SkinCacheEntry> g_cache;
 
@@ -369,6 +371,16 @@ namespace
 	}
 }
 
+bool SkinPartitionMergeFix::IsEnabled() noexcept
+{
+	return g_enabled.load(std::memory_order_relaxed);
+}
+
+void SkinPartitionMergeFix::SetEnabled(bool a_enabled) noexcept
+{
+	g_enabled.store(a_enabled, std::memory_order_relaxed);
+}
+
 void SkinPartitionMergeFix::Install()
 {
 	const auto skinPartVtbl = REL::Relocation<std::uintptr_t>{ RE::VTABLE_NiSkinPartition[0] }.address();
@@ -401,6 +413,10 @@ void* SkinPartitionMergeFix::NiSkinPartition_Dtor::thunk(RE::NiSkinPartition* a_
 
 bool SkinPartitionMergeFix::NiSkinPartition_DrawPartition::thunk(RE::NiSkinPartition* a_this, RE::NiSkinPartition::DrawContext* a_context, std::uint32_t a_index)
 {
+	if (!g_enabled.load(std::memory_order_relaxed)) {
+		return func(a_this, a_context, a_index);
+	}
+
 	if (!a_this || !a_context || !a_context->geometry ||
 		a_this->numPartitions <= 1 || a_this->numPartitions > kMaxSupportedPartitions ||
 		a_index >= a_this->numPartitions || !a_this->partitions.data()) {

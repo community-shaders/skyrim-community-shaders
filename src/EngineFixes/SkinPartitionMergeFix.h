@@ -27,6 +27,9 @@ struct SkinPartitionMergeFix : EngineFix
 
 	void Install() override;
 
+	[[nodiscard]] static bool IsEnabled() noexcept;
+	static void SetEnabled(bool a_enabled) noexcept;
+
 private:
 	struct NiSkinPartition_DrawPartition
 	{
