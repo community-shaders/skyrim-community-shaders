@@ -75,12 +75,14 @@ struct ATSPNode
 // OIT Collection phase UAV
 #define OIT_USE_ROV 1
 #if defined(OIT_USE_ROV)
-RasterizerOrderedTexture2D<uint>    gAOITSPClearMaskUAV : register(u3);
+RasterizerOrderedTexture2D<uint>                   gAOITSPClearMaskUAV : register(u3);
+RasterizerOrderedStructuredBuffer<AOITSPColorData> gAOITSPColorDataUAV : register(u4);
+RasterizerOrderedStructuredBuffer<AOITSPDepthData> gAOITSPDepthDataUAV : register(u5);
 #else
-RWTexture2D<uint>                   gAOITSPClearMaskUAV : register(u3);
+RWTexture2D<uint>                                  gAOITSPClearMaskUAV : register(u3);
+RWStructuredBuffer<AOITSPColorData>                gAOITSPColorDataUAV : register(u4);
+RWStructuredBuffer<AOITSPDepthData>                gAOITSPDepthDataUAV : register(u5);
 #endif
-RWStructuredBuffer<AOITSPColorData> gAOITSPColorDataUAV : register(u4);
-RWStructuredBuffer<AOITSPDepthData> gAOITSPDepthDataUAV : register(u5);
 
 // OIT Resolve phase SRV
 Texture2D<uint>                     gAOITSPClearMaskSRV : register(t1);
@@ -116,6 +118,9 @@ void AOITSPInsertFragment(in float fragmentDepth,
 		trans[i] = nodeArray[i].trans;
 		color[i] = nodeArray[i].color;
 	}
+	depth[OIT_NODE_COUNT] = OIT_EMPTY_NODE_DEPTH;
+	trans[OIT_NODE_COUNT] = 1.0f;
+	color[OIT_NODE_COUNT] = 0.0f.xxx;
 	
 	// Find insertion index 
 	int index = 0;
@@ -123,6 +128,7 @@ void AOITSPInsertFragment(in float fragmentDepth,
 	[unroll]
 	for (i = 0; i < OIT_NODE_COUNT; ++i)
 	{
+		[flatten]
 		if (depth[i] < fragmentDepth)
 		{
 			index++;
@@ -144,23 +150,26 @@ void AOITSPInsertFragment(in float fragmentDepth,
 		}
 	}
 	
-	// Insert new fragment
+	// Insert new fragment without dynamic array indexing to avoid dcl_indexableTemp scratch spills
 	const float newFragTrans = fragmentTrans * prevTrans;
-	depth[index] = fragmentDepth;
-	trans[index] = newFragTrans;
-	color[index] = fragmentColor;
-	//[unroll]for (i = 0; i <= OIT_NODE_COUNT; ++i) {
-	//	[flatten]if (index == i) {
-	//		depth[i] = fragmentDepth;
-	//		trans[i] = newFragTrans;
-	//		color[i] = newFragColor;
-	//	}
-	//} 
+	[unroll]
+	for (i = 0; i <= OIT_NODE_COUNT; ++i)
+	{
+		[flatten]
+		if (index == i)
+		{
+			depth[i] = fragmentDepth;
+			trans[i] = newFragTrans;
+			color[i] = fragmentColor;
+		}
+	}
 
 	[flatten]
 	if (depth[OIT_NODE_COUNT] != OIT_EMPTY_NODE_DEPTH)
 	{
-		color[OIT_NODE_COUNT - 1] += color[OIT_NODE_COUNT] * trans[OIT_NODE_COUNT - 1] * rcp(trans[OIT_NODE_COUNT - 2]);
+		float prevNodeTrans = trans[OIT_NODE_COUNT - 2];
+		float mergeWeight = prevNodeTrans > 1e-6f ? (trans[OIT_NODE_COUNT - 1] * rcp(prevNodeTrans)) : 0.0f;
+		color[OIT_NODE_COUNT - 1] += color[OIT_NODE_COUNT] * mergeWeight;
 		trans[OIT_NODE_COUNT - 1] = trans[OIT_NODE_COUNT];
 	}
 
@@ -359,7 +368,12 @@ void WriteNewPixelToAOIT(in uint2 pixelAddr, in float surfaceDepth, in float4 su
 
 bool OIT_CaptureImpl(in int2 screenAddress, in float4 color, in float depth, in uint flags)
 {
-	WriteNewPixelToAOIT(screenAddress, depth, color);
+	// Skip the ROV critical section and UAV traffic for fully transparent black fragments
+	[branch]
+	if (any(color > 0.0f))
+	{
+		WriteNewPixelToAOIT(screenAddress, depth, color);
+	}
 	return true;
 }
 

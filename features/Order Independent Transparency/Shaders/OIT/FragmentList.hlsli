@@ -96,13 +96,13 @@ uint FL_GetFirstNodeOffset(int2 screenAddress)
 
 bool FL_AllocNode(out uint newNodeAddress1D)
 {
-	// alloc a new node
-	newNodeAddress1D = gFragmentListNodesUAV.IncrementCounter();
+	// Reserve slots 0..3 (64-byte cache line) for the atomic node allocator at slot 0.
+	// Avoids D3D11_BUFFER_UAV_FLAG_COUNTER, which prevents AMD DX11 AGS UAV overlap on PS draws.
+	uint prevCount;
+	InterlockedAdd(gFragmentListNodesUAV[0].next, 1u, prevCount);
+	newNodeAddress1D = prevCount + 4u;
 
-	uint maxNodes, stride;
-	gFragmentListNodesUAV.GetDimensions(maxNodes, stride);
-
-	return newNodeAddress1D < maxNodes; //SharedData::orderIndependentTransparencySettings.MaxListNodes;
+	return prevCount < (SharedData::orderIndependentTransparencySettings.MaxListNodes - 4u);
 }
 
 // Insert a new node at the head of the list

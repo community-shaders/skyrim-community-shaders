@@ -660,6 +660,11 @@ float3 GetShadowedSceneLight(float3 sceneLight, float3 worldPosition, float2 scr
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout = (PS_OUTPUT)0;
+#	if defined(OIT) && OIT == 3
+	// WBOIT revealage uses multiplicative blending (DEST * SRC) and MIN depth;
+	// keep identity values so early returns (e.g. zero-alpha skip) are true no-ops.
+	psout.OITRevealage = 1.0.xxxx;
+#	endif
 
 	float4 fogMul = 1;
 #	if !defined(MULTBLEND)

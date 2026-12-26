@@ -190,6 +190,8 @@ void AOITInsertFragment(in float fragmentDepth,
 			trans[4 * i + j] = AOITData.trans[i][j];
 		}
 	}
+	depth[OIT_NODE_COUNT] = OIT_EMPTY_NODE_DEPTH;
+	trans[OIT_NODE_COUNT] = OIT_FIRST_NODE_TRANS;
 
 	// Find insertion index 
 	AOITFragment tempFragment = AOITFindFragment(AOITData, fragmentDepth);
@@ -211,9 +213,18 @@ void AOITInsertFragment(in float fragmentDepth,
 		}
 	}
 	
-	// Insert new fragment
-	depth[index] = fragmentDepth;
-	trans[index] = fragmentTrans * prevTrans;
+	// Insert new fragment without dynamic array indexing to avoid dcl_indexableTemp spills
+	const float newFragTrans = fragmentTrans * prevTrans;
+	[unroll]
+	for (i = 0; i <= OIT_NODE_COUNT; ++i)
+	{
+		[flatten]
+		if (index == i)
+		{
+			depth[i] = fragmentDepth;
+			trans[i] = newFragTrans;
+		}
+	}
 	
 	// That's total number of nodes that can be possibly removed
 	const int removalCandidateCount = (OIT_NODE_COUNT + 1) - 1;

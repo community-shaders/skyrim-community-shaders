@@ -5,7 +5,7 @@
 #include "Common/SharedData.hlsli"
 #include "OIT/WBOITWeight.hlsli"
 
-Texture2D<float> OITWaterDepthTexture : register(t120);
+Texture2D<float> OITWaterDepthTexture : register(t58);
 
 struct WBOITResult
 {
@@ -49,11 +49,12 @@ WBOITResult WBOITCapture(float4 color, int2 screenAddress, float depth, uint fla
 		color = float4(color.xyz * color.w, color.w);
 	}
 
-	color = saturate(color);
+	color.rgb = clamp(color.rgb, 0.0, 65504.0);
+	color.a = saturate(color.a);
 
 	// For additive blend, we use its RGB color to emulate a transparency
 	// We don't need to be accurate, just need a smooth curve to blend in the truely transparent part of the sprite
-	float a = color.w == 0.f ? SharedData::orderIndependentTransparencySettings.WBOITAdditiveAlphaScale * sqrt(sqrt(length(color.xyz / sqrt(3)))) : color.w;
+	float a = saturate(color.w == 0.f ? SharedData::orderIndependentTransparencySettings.WBOITAdditiveAlphaScale * sqrt(sqrt(length(color.xyz / sqrt(3)))) : color.w);
 	color.w = a;
 	// Get the weight for this fragment, it should have larger weight on fragments closer to the camera
 	float weight = WBOITComputeWeight(a, depth);

@@ -501,7 +501,10 @@ void AddPointLighting(float3 positionWS, ParticleSurface surface, inout float3 l
 #endif
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
-	PS_OUTPUT psout;
+	PS_OUTPUT psout = (PS_OUTPUT)0;
+#	if defined(OIT) && OIT == 3
+	psout.OITRevealage = 1.0.xxxx;
+#	endif
 
 #	if defined(ENVCUBE)
 	float2 precipitationOcclusionUV = (input.PrecipitationOcclusionTexCoord.xy * 0.5 + 0.5) * TextureSize.x;
@@ -618,6 +621,16 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		psout.Color.w = alpha;
 		psout.Normal = float4(0, 1, 0, alpha);
 		psout.Color.rgb = PreExposure::EncodeScene(psout.Color.rgb);
+#		if defined(OIT)
+#			if OIT == 3
+		WBOITResult oit = OIT_CaptureWBOIT(int2(input.Position.xy), psout.Color, input.Position.z);
+		psout.OITFrontAccumalation = oit.accumFront;
+		psout.OITAccumalation = oit.accumAll;
+		psout.OITRevealage = oit.revealage;
+#			else
+		psout.Color = OIT_Capture(int2(input.Position.xy), psout.Color, input.Position.z);
+#			endif
+#		endif
 		return psout;
 	}
 #	endif

@@ -370,8 +370,8 @@ Texture2D<float4> FlowMapNormalsTex : register(t9);
 Texture2D<float4> SSRReflectionTex : register(t10);
 Texture2D<float4> RawSSRReflectionTex : register(t11);
 
-Texture2D<float4> AlphaOnlyTex : register(t66);
-Texture2D<float> AlphaDepthTex : register(t67);
+Texture2D<float4> AlphaOnlyTex : register(t56);
+Texture2D<float> AlphaDepthTex : register(t57);
 
 cbuffer PerTechnique : register(b0)
 {
@@ -1119,11 +1119,17 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	// Clamped again: the in-front-of-water fallback above replaces refractionUvRaw
 	float2 clampedRefractionUvRaw = clamp(refractionUvRaw, refractionMinUV, refractionMaxUV);
 	float2 refractionUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(clampedRefractionUvRaw);
-	float2 refractionAlphaUV = FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(clampedRefractionUvRaw - cameraMotionVector);
 	float3 refractionColor = PreExposure::Decode(RefractionTex.Sample(RefractionSampler, refractionUV).xyz);
-	float4 refractionAlphaColor = AlphaOnlyTex.Sample(RefractionSampler, refractionAlphaUV);
-	float alphaDepthHistory = AlphaDepthTex.Sample(RefractionSampler, refractionAlphaUV);
-	float3 decodedAlphaColor = PreExposure::Decode(PreExposure::History(refractionAlphaColor.xyz));
+	const bool oitEnabled = (SharedData::orderIndependentTransparencySettings.Flags & 0x2u) != 0;
+	float4 refractionAlphaColor = 0.0;
+	float alphaDepthHistory = 0.0;
+	float3 decodedAlphaColor = 0.0;
+	[branch] if (oitEnabled) {
+		float2 refractionAlphaUV = FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(clampedRefractionUvRaw - cameraMotionVector);
+		refractionAlphaColor = AlphaOnlyTex.Sample(RefractionSampler, refractionAlphaUV);
+		alphaDepthHistory = AlphaDepthTex.Sample(RefractionSampler, refractionAlphaUV);
+		decodedAlphaColor = PreExposure::Decode(PreExposure::History(refractionAlphaColor.xyz));
+	}
 
 #				if defined(UNDERWATER)
 	float refractionMul = 0;
@@ -1158,29 +1164,31 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	output.alphaRefractionMul = 0;
 	output.alphaCoverage = 0;
 
-	if (refractionAlphaColor.w > 0.0 && alphaDepthHistory > 0.0) {
-		float alphaRefractionDepth = GetScreenDepthWater(1.0 - alphaDepthHistory);
-		float alphaRefractionDepthMul = length(float3((((VPOSOffset.zw + refractionUvRaw) * 2 - 1)) * alphaRefractionDepth / ProjData.xy, alphaRefractionDepth));
-		float3 alphaRefractionDepthAdjustedViewDirection = -viewDirection * alphaRefractionDepthMul;
-		float alphaRefractionViewSurfaceAngle = dot(alphaRefractionDepthAdjustedViewDirection, ReflectPlane[0].xyz);
-		float alphaRefractionPlaneMul = 1 - ReflectPlane[0].w / alphaRefractionViewSurfaceAngle;
-		float4 alphaDistanceMul = baseDistanceMul;
+	if (oitEnabled) {
+		if (refractionAlphaColor.w > 0.0 && alphaDepthHistory > 0.0) {
+			float alphaRefractionDepth = GetScreenDepthWater(1.0 - alphaDepthHistory);
+			float alphaRefractionDepthMul = length(float3((((VPOSOffset.zw + refractionUvRaw) * 2 - 1)) * alphaRefractionDepth / ProjData.xy, alphaRefractionDepth));
+			float3 alphaRefractionDepthAdjustedViewDirection = -viewDirection * alphaRefractionDepthMul;
+			float alphaRefractionViewSurfaceAngle = dot(alphaRefractionDepthAdjustedViewDirection, ReflectPlane[0].xyz);
+			float alphaRefractionPlaneMul = 1 - ReflectPlane[0].w / alphaRefractionViewSurfaceAngle;
+			float4 alphaDistanceMul = baseDistanceMul;
 
-		if (alphaRefractionPlaneMul >= 0.0) {
-			alphaDistanceMul = saturate(alphaRefractionPlaneMul * float4(length(alphaRefractionDepthAdjustedViewDirection).xx, abs(alphaRefractionViewSurfaceAngle).xx) / FogParam.z);
-		}
+			if (alphaRefractionPlaneMul >= 0.0) {
+				alphaDistanceMul = saturate(alphaRefractionPlaneMul * float4(length(alphaRefractionDepthAdjustedViewDirection).xx, abs(alphaRefractionViewSurfaceAngle).xx) / FogParam.z);
+			}
 
 #				if defined(EXTENDED_HORIZON)
-		if (ExtendedHorizon::Enabled() && 1.0 - alphaDepthHistory >= ExtendedHorizon::EmptyDepthThreshold)
-			alphaDistanceMul = 1.0.xxxx;
+			if (ExtendedHorizon::Enabled() && 1.0 - alphaDepthHistory >= ExtendedHorizon::EmptyDepthThreshold)
+				alphaDistanceMul = 1.0.xxxx;
 #				endif
 
-		output.alphaRefractionColor = decodedAlphaColor;
-		output.alphaDepth = alphaRefractionDepth;
-		output.alphaRefractionMul = 1 - pow(saturate((-alphaDistanceMul.x * FogParam.z + FogParam.z) / FogParam.w), FogNearColor.w);
-		output.alphaCoverage = refractionAlphaColor.w;
-	} else {
-		output.refractionColor = (1.0 - refractionAlphaColor.w) * refractionColor + decodedAlphaColor * refractionAlphaColor.w;
+			output.alphaRefractionColor = decodedAlphaColor;
+			output.alphaDepth = alphaRefractionDepth;
+			output.alphaRefractionMul = 1 - pow(saturate((-alphaDistanceMul.x * FogParam.z + FogParam.z) / FogParam.w), FogNearColor.w);
+			output.alphaCoverage = refractionAlphaColor.w;
+		} else {
+			output.refractionColor = (1.0 - refractionAlphaColor.w) * refractionColor + decodedAlphaColor * refractionAlphaColor.w;
+		}
 	}
 
 	// The refracted position can coincide with the surface (no valid sample, or a contact point); normalize would return NaN

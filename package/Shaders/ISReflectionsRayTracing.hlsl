@@ -173,15 +173,21 @@ float4 GetReflectionColor(
 				float2 reprojectedRaySample = finalSampleUV + cameraMotionVector;
 				float4 alpha = 0.0;
 
+				const bool oitEnabled = (SharedData::orderIndependentTransparencySettings.Flags & 0x2u) != 0;
+
 				// Check that the reprojected data is within the frame
 				if (!FrameBuffer::IsOutsideFrame(reprojectedRaySample.xy))
 				{
 					alpha = AlphaTex.SampleLevel(AlphaSampler, ConvertRaySamplePrevious(reprojectedRaySample.xy), 0);
-					alpha.w = saturate(alpha.w * SSRParams.z * SharedData::orderIndependentTransparencySettings.SSRAlphaScale);
+					if (oitEnabled)
+						alpha.w = saturate(alpha.w * SSRParams.z * SharedData::orderIndependentTransparencySettings.SSRAlphaScale);
+					else
+						alpha.w = 1.0;
 				}
 
-				// rgb channel in alpha texture is pre-multiplied
-				float3 reflectionColor = color * (1 - alpha.w) + PreExposure::History(alpha.xyz) * alpha.w;
+				float3 reflectionColor = oitEnabled ?
+				                             color * (1 - alpha.w) + PreExposure::History(alpha.xyz) * alpha.w :
+				                             color + SSRParams.z * PreExposure::History(alpha.xyz) * alpha.w;
 				return float4(reflectionColor, fadeFactor);
 			}
 
