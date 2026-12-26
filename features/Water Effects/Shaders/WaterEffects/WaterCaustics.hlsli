@@ -42,7 +42,7 @@ namespace WaterEffects
 
 		// Wrapped before the branch, since QuadReadTopLeft needs the whole quad active.
 		float2 quadPixel = Math::QuadPixel(pixelPos);
-		float2 causticsUV = (worldPosition.xy + FrameBuffer::CameraPosAdjust.xy) * 0.005;
+		float2 causticsUV = (worldPosition.xy + SharedData::GetWorldEyePosition().xy) * 0.005;
 		float4 causticsHighUV = WrapCausticsUV(float4(PanCausticsUV(causticsUV, 0.5 * 0.2, 1.0), PanCausticsUV(causticsUV, 1.0 * 0.2, -0.5)), quadPixel);
 		causticsUV *= 0.5;
 		float4 causticsLowUV = WrapCausticsUV(float4(PanCausticsUV(causticsUV, 0.5 * 0.1, 1.0), PanCausticsUV(causticsUV, 1.0 * 0.1, -0.5)), quadPixel);

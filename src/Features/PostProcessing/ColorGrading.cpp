@@ -1606,6 +1606,12 @@ const ColorGrading::CachedLutTexture* ColorGrading::EnsureLutLoaded(const std::s
 	const auto scenePackIds = catalog.GetEnabledScenePackIds();
 
 	auto& entry = lutCache[normalized];
+	// Called every frame: resolving and stat-ing the file each time costs ~0.75 ms under a virtual file system.
+	const auto now = std::chrono::steady_clock::now();
+	if (entry.attempted && now < entry.nextSourceCheck && entry.attemptedPackId == activePackId && entry.attemptedScenePackIds == scenePackIds)
+		return &entry;
+	entry.nextSourceCheck = now + std::chrono::seconds(1);
+
 	const auto resolved = ResolveLutFilePath(normalized);
 
 	std::error_code ec;

@@ -74,11 +74,11 @@ private:
 	/** @brief The LOD background shaders, or false while they compile; sets lodFailed when one failed. */
 	bool LodShadersReady();
 
-	/** @brief Evicts the pages over land cells that were loaded or unloaded since the last call. */
+	/** @brief Evicts the pages over land cells that were loaded or unloaded, or hide other quads, since the last call. */
 	void TrackLoadedCells(TerrainVT& terrainVT);
 
-	/** @brief False when a loaded quad over the page's interior has no pass this frame (`drawnQuads`, CellKey of quad indices). */
-	bool PassesCoverPage(const TerrainVT::Page& page, const std::unordered_set<uint32_t>& drawnQuads) const;
+	/** @brief False when a loaded quad the game does not hide lies under the page and has no pass this frame (`drawnQuads`, CellKey of quad indices). */
+	bool PassesCoverPage(const TerrainVT::Page& page, const LodTerrain& lodTerrain, const std::unordered_set<uint32_t>& drawnQuads) const;
 
 	/** @brief Saves the state the bake changes. */
 	void BeginBake();
@@ -102,8 +102,8 @@ private:
 	std::unordered_map<uint32_t, ShaderFuture> vertexShaders;
 	std::unordered_map<uint32_t, ShaderFuture> pixelShaders;
 
-	/// Absolute cells of the TES grid that are attached and have land.
-	std::unordered_set<uint32_t> loadedCells;
+	/// Absolute cells of the TES grid that are attached and have land, with the quads they hide (landHideFlags).
+	std::unordered_map<uint32_t, uint8_t> loadedCells;
 	uint64_t bakedContentKey = 0;
 
 	// Bake session state; ShaderHacks reads these.

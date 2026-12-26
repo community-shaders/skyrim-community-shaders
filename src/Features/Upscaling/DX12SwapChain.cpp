@@ -110,6 +110,41 @@ void DX12SwapChain::CreateInterop()
 	swapChainProxy = new DXGISwapChainProxy(swapChain);
 
 	RecreateWrappedResources(swapChainDesc);
+	CreateFrameEndSwapChain();
+}
+
+void DX12SwapChain::CreateFrameEndSwapChain()
+{
+	constexpr UINT NVIDIA_VENDOR_ID = 0x10DE;
+
+	winrt::com_ptr<IDXGIDevice> dxgiDevice;
+	winrt::com_ptr<IDXGIAdapter> adapter;
+	winrt::com_ptr<IDXGIFactory2> dxgiFactory;
+	DXGI_ADAPTER_DESC adapterDesc{};
+	if (FAILED(d3d11Device->QueryInterface(IID_PPV_ARGS(dxgiDevice.put()))) ||
+		FAILED(dxgiDevice->GetAdapter(adapter.put())) ||
+		FAILED(adapter->GetDesc(&adapterDesc)) ||
+		FAILED(adapter->GetParent(IID_PPV_ARGS(dxgiFactory.put())))) {
+		logger::warn("[DX12SwapChain] No frame end swap chain: cannot read the adapter of the D3D11 device");
+		return;
+	}
+	if (adapterDesc.VendorId != NVIDIA_VENDOR_ID)
+		return;
+
+	DXGI_SWAP_CHAIN_DESC1 desc{};
+	desc.Width = 16;
+	desc.Height = 16;
+	desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	desc.SampleDesc.Count = 1;
+	desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+	desc.BufferCount = 2;
+	desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+	desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+
+	if (const HRESULT hr = dxgiFactory->CreateSwapChainForComposition(d3d11Device.get(), &desc, nullptr, frameEndSwapChain.put()); FAILED(hr))
+		logger::warn("[DX12SwapChain] No frame end swap chain, fps may stay low after loading a save: 0x{:08X}", static_cast<uint32_t>(hr));
+	else
+		logger::info("[DX12SwapChain] Created the frame end swap chain");
 }
 
 void DX12SwapChain::RecreateWrappedResources(const DXGI_SWAP_CHAIN_DESC1& desc)
@@ -303,6 +338,15 @@ HRESULT DX12SwapChain::Present(UINT SyncInterval, UINT Flags)
 
 	float clearColor[4]{ 0, 0, 0, 0 };
 	d3d11Context->ClearRenderTargetView(uiBufferWrapped->rtv, clearColor);
+
+	// Ends the D3D11 frame, see CreateFrameEndSwapChain. A refused Present only means earlier ones are still queued.
+	if (presenting && frameEndSwapChain) {
+		const HRESULT hr = frameEndSwapChain->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
+		if (FAILED(hr) && hr != DXGI_ERROR_WAS_STILL_DRAWING) {
+			logger::warn("[DX12SwapChain] Frame end swap chain stopped, fps may stay low after loading a save: 0x{:08X}", static_cast<uint32_t>(hr));
+			frameEndSwapChain = nullptr;
+		}
+	}
 
 	// If VSync is disabled, use frame limiter to prevent tearing and optimise pacing
 	if (SyncInterval == 0)

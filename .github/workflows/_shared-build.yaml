@@ -251,6 +251,9 @@ jobs:
                     exit 1
                   fi
                   hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml --max-warnings 0 --suppress-warnings X1519
+                  # shader-validation.yaml carries no EM_TERRAIN_VT variant. This pass is for errors such as
+                  # register clashes, so X4000 is not baselined; /Od matches the game's Lighting pixel compiles.
+                  hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders --output-dir build/ShaderCache/TerrainVT --config .github/configs/shader-validation-terrain-vt.yaml --max-warnings 0 --suppress-warnings X1519,X4000 --skip-optimization Lighting.hlsl:PSHADER
                   # Runtime-compiled shaders (Util::CompileShader) are outside the hlslkit config. Report-only
                   # until the sweep has passed on dev; then drop the fallback so a failure fails the job.
                   python tools/validate-runtime-shaders.py --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders ||
@@ -264,5 +267,6 @@ jobs:
                   path: |
                       build/ShaderCache/new_issues.log
                       build/ShaderCache/*.log
+                      build/ShaderCache/TerrainVT/*.log
                   retention-days: 7
                   if-no-files-found: ignore
