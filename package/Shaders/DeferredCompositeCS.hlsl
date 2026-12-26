@@ -7,6 +7,13 @@
 #include "Common/Shading.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
+
+#include "Common/Game.hlsli"
+
+#if defined(WATER_EFFECTS)
+Texture2D<float4> ShoreCausticsResultTexture : register(t105);
+#endif
+
 Texture2D<float3> SpecularTexture : register(t0);
 Texture2D<unorm float3> AlbedoTexture : register(t1);
 Texture2D<unorm float3> NormalRoughnessTexture : register(t2);
@@ -311,6 +318,17 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 		color += reflectance * finalIrradiance;
 	}
 
+#endif
+
+#if defined(WATER_EFFECTS)
+	// Reflected light travels upward, so both reflected-caustics paths skip up-facing receivers.
+	if (depth < 1.0 && !(normalWS.z > 0.35)) {
+		const float3 caustics = ShoreCausticsResultTexture.Load(int3(dispatchID.xy, 0)).rgb;
+		if (any(caustics > 0.0)) {
+			const float3 linearAlbedo = ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
+			color += caustics * linearAlbedo;
+		}
+	}
 #endif
 
 	color = ColorManagement::LinearToScene(color);

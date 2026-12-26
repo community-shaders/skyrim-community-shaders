@@ -551,6 +551,42 @@ void UnifiedWater::SetFlowmapTex() const
 	logger::debug("[Unified Water] [Flowmap] Texture set");
 }
 
+bool UnifiedWater::TryGetFlowmapShaderData(ID3D11ShaderResourceView*& outSRV, float4& outParams) const
+{
+	outSRV = nullptr;
+	static const RE::TESWorldSpace* tamriel = RE::TESForm::LookupByEditorID<RE::TESWorldSpace>("Tamriel");
+	if (!flowmap || !IsExteriorWorldspaceActive() || flowmap->GetWidth() <= 0 || flowmap->GetHeight() <= 0 || activeWorldSpace.load(std::memory_order_acquire) != tamriel)
+		return false;
+
+	RE::NiPointer<RE::NiSourceTexture> tex;
+	if (!flowmap->TryGetFlowmap(tex))
+		return false;
+
+	const auto* renderer = tex->rendererTexture;
+	if (!renderer || !renderer->texture || !renderer->resourceView)
+		return false;
+
+	// The caustics shader assumes 64 texels per flowmap cell. Validate only this consumer so
+	// an unusual cache file does not enter Unified Water's delete-first regeneration path.
+	D3D11_TEXTURE2D_DESC desc{};
+	winrt::com_ptr<ID3D11Texture2D> texture2D;
+	if (FAILED(REX::W32::AsReal(renderer->texture)->QueryInterface(IID_PPV_ARGS(texture2D.put()))) || !texture2D)
+		return false;
+	texture2D->GetDesc(&desc);
+	if (desc.Width != static_cast<UINT>(flowmap->GetWidth()) * 64u ||
+		desc.Height != static_cast<UINT>(flowmap->GetHeight()) * 64u)
+		return false;
+
+	// NiTexture stores the engine's REX::W32 view type; the consumer wants the SDK one.
+	outSRV = REX::W32::AsReal(renderer->resourceView);
+	outParams = float4(
+		static_cast<float>(flowmap->GetWidth()),
+		static_cast<float>(flowmap->GetHeight()),
+		static_cast<float>(flowmap->GetOffsetX()),
+		static_cast<float>(flowmap->GetOffsetY()));
+	return true;
+}
+
 void UnifiedWater::PostPostLoad()
 {
 	stl::detour_thunk<TES_SetWorldSpace>(REL::RelocationID(13170, 13315));
@@ -652,6 +688,7 @@ void UnifiedWater::TES_SetWorldSpace::thunk(RE::TES* tes, RE::TESWorldSpace* wor
 
 	auto& singleton = globals::features::unifiedWater;
 	singleton.exteriorWorldspaceActive.store(worldSpace && isExterior, std::memory_order_release);
+	singleton.activeWorldSpace.store(worldSpace, std::memory_order_release);
 	if (singleton.IsWaterDataReady())
 		singleton.waterCache->SetCurrentWorldSpace(worldSpace);
 	singleton.UpdateWaterLODCull();
@@ -663,6 +700,7 @@ void UnifiedWater::TES_DestroySkyCell::thunk(RE::TES* tes)
 
 	auto& singleton = globals::features::unifiedWater;
 	singleton.exteriorWorldspaceActive.store(false, std::memory_order_release);
+	singleton.activeWorldSpace.store(nullptr, std::memory_order_release);
 	if (singleton.IsWaterDataReady())
 		singleton.waterCache->SetCurrentWorldSpace(nullptr);
 	singleton.UpdateWaterLODCull();

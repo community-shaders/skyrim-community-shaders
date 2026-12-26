@@ -117,6 +117,7 @@ public:
 
 	ID3D11SamplerState* linearSampler = nullptr;
 	ID3D11SamplerState* pointSampler = nullptr;
+	ID3D11SamplerState* shadowSampler = nullptr;
 
 private:
 	winrt::com_ptr<ID3D11ShaderResourceView> directionalShadowMap;

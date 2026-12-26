@@ -108,6 +108,9 @@ struct UnifiedWater : OverlayFeature
 		static bool Register();
 	};
 
+	/** @brief Returns the world flowmap and its layout for shaders that need per-water flow. */
+	bool TryGetFlowmapShaderData(ID3D11ShaderResourceView*& outSRV, float4& outParams) const;
+
 	virtual bool HasDebugSection() const override { return true; }
 
 	/** @brief Draws the Debug section (flowmap and water cache regeneration). */
@@ -148,6 +151,7 @@ private:
 	RE::NiPoint2* gDisplacementMeshFlowCellOffset = nullptr;
 
 	std::atomic_bool exteriorWorldspaceActive{ false };
+	std::atomic<RE::TESWorldSpace*> activeWorldSpace{ nullptr };
 	std::atomic_bool mapMenuOpen{ false };
 
 	void SetFlowmapTex() const;
