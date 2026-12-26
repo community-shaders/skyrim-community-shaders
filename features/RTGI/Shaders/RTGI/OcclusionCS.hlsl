@@ -48,7 +48,9 @@ void CortaoWriteResult(int2 pixel, float occlusion, float3 bentNormal, float3x3 
 	parameters.packedResolution = RTGI::OcclusionResolution();
 	parameters.randomSeed = RTGI::OcclusionSeed();
 	parameters.normalBias = inverseProjection.x / float(RTGI::Dimensions.x) * sqrt(2.0);
-	parameters.maxApparentCircleRadiusCoefficient = radius / sqrt(radius * radius + 1.0);
+	// By the distance of what is drawn
+	float distance = max(SharedData::GetScreenDepth(RTGI::SceneDepthTexture[pixel]), 1.0);
+	parameters.maxApparentCircleRadiusCoefficient = min(radius / sqrt(radius * radius + 1.0), RTGI::OCCLUSION_REACH / distance);
 	parameters.unprojectParams = float4(2.0, -2.0, -1.0, 1.0) * inverseProjection.xyxy;
 	parameters.projectionParams = float4(0.5 * projection.x, -0.5 * projection.y, -0.5, -0.5);
 	parameters.mipBias = log2(projection.y * float(RTGI::Dimensions.y) * 0.5) + RTGI::OCCLUSION_MIP_BIAS;

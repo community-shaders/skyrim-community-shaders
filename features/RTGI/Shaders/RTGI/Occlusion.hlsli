@@ -10,7 +10,8 @@
 // to go by, as it is needed before anything is lit. The files in CORTAO are Carbon Engine's, unchanged but for their include paths. Its view space looks down -z
 namespace RTGI
 {
-	static const float OCCLUSION_RADIUS = 0.2;  // Of the screen's height
+	static const float OCCLUSION_RADIUS = 0.2;  // Of the screen's height, and at most this far:
+	static const float OCCLUSION_REACH = 35.0;  // Half the spacing of the closest probes. They know of what lies beyond, which would count twice
 	static const float OCCLUSION_MIP_BIAS = -4.0;
 	static const float OCCLUSION_MAX_SLOPE = 4.0;
 	static const float OCCLUSION_BACKFACE_THRESHOLD = 0.5;
