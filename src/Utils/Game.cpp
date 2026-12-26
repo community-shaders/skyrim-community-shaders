@@ -515,6 +515,32 @@ namespace Util
 		return worldSpace;
 	}
 
+	void ForEachGridCell(const std::function<void(RE::TESObjectCELL& cell, int32_t x, int32_t y)>& visit)
+	{
+		const auto tes = globals::game::tes;
+		if (!tes || !tes->gridCells)
+			return;
+		const auto& gridCells = tes->gridCells;
+		const int32_t length = static_cast<int32_t>(gridCells->length);
+		const int32_t offsetX = tes->currentGridX - (length >> 1);
+		const int32_t offsetY = tes->currentGridY - (length >> 1);
+		for (int32_t y = 0; y < length; ++y) {
+			for (int32_t x = 0; x < length; ++x) {
+				RE::TESObjectCELL* cell = nullptr;
+				if (REL::Module::IsAE() && REL::Module::IsAtLeast(SKSE::RUNTIME_SSE_1_7_99)) {
+					// Skyrim 1.7 added a shared lock around the terrain-cell map lookup, as in UnifiedWater.
+					static REL::Relocation<RE::BSReadWriteLock*> terrainCellMapLock{ REL::ID(564236) };
+					const RE::BSReadLockGuard lock(*terrainCellMapLock);
+					cell = gridCells->GetCell(x, y);
+				} else {
+					cell = gridCells->GetCell(x, y);
+				}
+				if (cell)
+					visit(*cell, x + offsetX, y + offsetY);
+			}
+		}
+	}
+
 	void WorldToCell(const RE::NiPoint2& worldPos, int32_t& x, int32_t& y)
 	{
 		x = static_cast<int32_t>(floor(worldPos.x / 4096.0f));

@@ -149,33 +149,13 @@ ID3D11DeviceChild* TerrainVTBake::GetBakeShader(std::unordered_map<uint32_t, Sha
 
 void TerrainVTBake::TrackLoadedCells(TerrainVT& terrainVT)
 {
-	std::unordered_set<uint32_t> current;
-	std::vector<std::pair<int32_t, int32_t>> cells;
-
-	const auto tes = globals::game::tes;
-	if (tes && tes->gridCells) {
-		const auto& gridCells = tes->gridCells;
-		const int32_t length = static_cast<int32_t>(gridCells->length);
-		const int32_t offsetX = tes->currentGridX - (length >> 1);
-		const int32_t offsetY = tes->currentGridY - (length >> 1);
-		for (int32_t y = 0; y < length; ++y) {
-			for (int32_t x = 0; x < length; ++x) {
-				RE::TESObjectCELL* cell = nullptr;
-				if (REL::Module::IsAE() && REL::Module::IsAtLeast(SKSE::RUNTIME_SSE_1_7_99)) {
-					// Skyrim 1.7 added a shared lock around the terrain-cell map lookup, as in UnifiedWater.
-					static REL::Relocation<RE::BSReadWriteLock*> terrainCellMapLock{ REL::ID(564236) };
-					const RE::BSReadLockGuard lock(*terrainCellMapLock);
-					cell = gridCells->GetCell(x, y);
-				} else {
-					cell = gridCells->GetCell(x, y);
-				}
-				if (cell && cell->IsAttached() && cell->GetRuntimeData().cellLand) {
-					current.insert(CellKey(x + offsetX, y + offsetY));
-					cells.emplace_back(x + offsetX, y + offsetY);
-				}
-			}
+	std::unordered_map<uint32_t, uint8_t> current;
+	Util::ForEachGridCell([&](RE::TESObjectCELL& cell, int32_t x, int32_t y) {
+		if (cell.IsAttached() && cell.GetRuntimeData().cellLand) {
+			const auto* exterior = cell.GetCoordinates();
+			current.emplace(CellKey(x, y), exterior ? exterior->landHideFlags.underlying() : uint8_t{ 0 });
 		}
-	}
+	});
 
 	const auto evict = [&](uint32_t key) {
 		++terrainVT.counters.cellChanges;
@@ -184,28 +164,30 @@ void TerrainVTBake::TrackLoadedCells(TerrainVT& terrainVT)
 		terrainVT.InvalidateWorldRect(static_cast<float>(x * kCellUnits), static_cast<float>(y * kCellUnits),
 			static_cast<float>((x + 1) * kCellUnits), static_cast<float>((y + 1) * kCellUnits));
 	};
-	for (const auto& [x, y] : cells) {
-		if (!loadedCells.contains(CellKey(x, y)))
-			evict(CellKey(x, y));
+	// Worldspaces sharing LAND, such as Tamriel and Whiterun, can hide different quads of the same cell.
+	for (const auto& [key, hiddenQuads] : current) {
+		const auto previous = loadedCells.find(key);
+		if (previous == loadedCells.end() || previous->second != hiddenQuads)
+			evict(key);
 	}
-	for (const auto key : loadedCells) {
+	for (const auto& [key, hiddenQuads] : loadedCells) {
 		if (!current.contains(key))
 			evict(key);
 	}
 	loadedCells = std::move(current);
 }
 
-bool TerrainVTBake::PassesCoverPage(const TerrainVT::Page& page, const std::unordered_set<uint32_t>& drawnQuads) const
+bool TerrainVTBake::PassesCoverPage(const TerrainVT::Page& page, const LodTerrain& lodTerrain, const std::unordered_set<uint32_t>& drawnQuads) const
 {
 	// The border too: filter taps at the page edge read it, and the bake draws into it.
 	const auto rect = page.RectWithBorder();
-	for (const uint32_t cell : loadedCells) {
+	for (const auto& [cell, hiddenQuads] : loadedCells) {
 		const int32_t cx = static_cast<int16_t>(cell & 0xFFFF);
 		const int32_t cy = static_cast<int16_t>(cell >> 16);
 		for (int32_t q = 0; q < 4; ++q) {
 			const int32_t qx = cx * 2 + (q & 1), qy = cy * 2 + (q >> 1);
 			const double minX = qx * kQuadUnits, minY = qy * kQuadUnits;
-			if (minX < rect.maxX && minX + kQuadUnits > rect.minX && minY < rect.maxY && minY + kQuadUnits > rect.minY && !drawnQuads.contains(CellKey(qx, qy)))
+			if (minX < rect.maxX && minX + kQuadUnits > rect.minX && minY < rect.maxY && minY + kQuadUnits > rect.minY && !drawnQuads.contains(CellKey(qx, qy)) && !lodTerrain.QuadHidden(qx, qy))
 				return false;
 		}
 	}
@@ -318,7 +300,7 @@ void TerrainVTBake::Bake(TerrainVT& terrainVT, LodTerrain& lodTerrain, const std
 
 	// A page already showing gains nothing from a bake that still misses the same land.
 	const auto pages = terrainVT.TakeBakes([&](const TerrainVT::Page& page) {
-		return PassesCoverPage(page, drawnQuads) || (page.mip > kStrictMips && !terrainVT.Published(page));
+		return PassesCoverPage(page, lodTerrain, drawnQuads) || (page.mip > kStrictMips && !terrainVT.Published(page));
 	});
 	if (pages.empty())
 		return;
@@ -330,7 +312,7 @@ void TerrainVTBake::Bake(TerrainVT& terrainVT, LodTerrain& lodTerrain, const std
 	// threw is not finished, so it stays unpublished and bakes again later.
 	try {
 		for (const auto& page : pages) {
-			const bool covered = PassesCoverPage(page, drawnQuads);
+			const bool covered = PassesCoverPage(page, lodTerrain, drawnQuads);
 
 			currentPage = page;
 			const auto rect = terrainVT.BeginPage(page);

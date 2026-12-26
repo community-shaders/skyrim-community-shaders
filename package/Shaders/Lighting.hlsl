@@ -2383,7 +2383,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		const float3 absolutePosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
 		float groundZ;
 		float3 groundNormal;
-		[branch] if (LodTerrainElevation(absolutePosition.xy, groundZ, groundNormal))
+		[branch] if (!LodTerrainHidden(absolutePosition.xy) && LodTerrainElevation(absolutePosition.xy, groundZ, groundNormal))
 		{
 			// A face parallel to the ground meets it along its edges, not across its area: measured by height, a full
 			// band would cover a flat rock lying on the ground, so faces within ~8 degrees of the ground get a quarter of
