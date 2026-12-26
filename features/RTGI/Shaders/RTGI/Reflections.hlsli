@@ -124,7 +124,8 @@ namespace RTGI
 			float4 sky = FilteredSky.SampleLevel(LinearClampSampler, direction, roughness * SKY_LAST_MIP);
 			light.rgb += light.w * sky.rgb * sky.w;
 		}
-		return light.rgb;
+		// A mirror shows the dark as it is
+		return lerp(light.rgb, AtLeast(light.rgb, direction, MinLight), wide);
 	}
 }
 

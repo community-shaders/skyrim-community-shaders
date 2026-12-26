@@ -61,6 +61,7 @@ namespace RTGI
 		float NormalOffset;
 		float ViewOffset;
 		int3 NearBase;
+		float LeastLight;
 	};
 	StructuredBuffer<ForwardGrid> Grids : register(t59);
 	Buffer<uint> ProbeTable : register(t32);
@@ -72,6 +73,7 @@ namespace RTGI
 #	define FineBase Grids[0].NearBase
 #	define NormalBias Grids[0].NormalOffset
 #	define ViewBias Grids[0].ViewOffset
+#	define MinLight Grids[0].LeastLight
 // Never past a tile's border, so how it addresses does not matter
 #	define LinearClampSampler LinearSampler
 #else
@@ -103,7 +105,8 @@ namespace RTGI
 		int3 FineBase;  // As GridBase, for the fine grid
 		uint MultiBounce;
 		uint DebugView;
-		uint3 Pad;
+		float MinLight;  // What the screen shows at least, as a share of the light from beyond
+		uint2 Pad;
 	};
 
 	Buffer<uint> ProbeTable : register(t30);           // For each point of the ring its probe, counted from 1, or 0, or that it rests

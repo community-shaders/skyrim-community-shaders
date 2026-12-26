@@ -25,6 +25,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	UpdateTime,
 	Hysteresis,
 	SkyIntensity,
+	MinLightInterior,
+	MinLightExterior,
 	MultiBounce,
 	AmbientOcclusion,
 	OcclusionQuality,
@@ -219,6 +221,10 @@ void RTGI::DrawSettings()
 	};
 	ImGui::SliderFloat(T(TKEY("sky_intensity"), "Reflected Sky"), &settings.SkyIntensity, 0.0f, 4.0f, "%.2f");
 	tooltip(T(TKEY("sky_intensity_tooltip"), "Brightness of the sky in reflections."));
+	ImGui::SliderFloat(T(TKEY("min_light_interior"), "Minimum Light: Interiors"), &settings.MinLightInterior, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	tooltip(T(TKEY("min_light_interior_tooltip"), "Lifts what little light reaches to this share of the game's own ambient light, so that nothing goes black. 0 shows the traced light alone."));
+	ImGui::SliderFloat(T(TKEY("min_light_exterior"), "Minimum Light: Exteriors"), &settings.MinLightExterior, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	tooltip(T(TKEY("min_light_exterior_tooltip"), "The same outdoors, where it follows the weather and the time of day."));
 	ImGui::Checkbox(T(TKEY("multi_bounce"), "Multiple Bounces"), &settings.MultiBounce);
 	tooltip(T(TKEY("multi_bounce_tooltip"), "Light goes on bouncing between surfaces. Costs little."));
 	ImGui::Checkbox(T(TKEY("ambient_occlusion"), "Ambient Occlusion"), &settings.AmbientOcclusion);
@@ -295,6 +301,8 @@ void RTGI::LoadSettings(json& o_json)
 	settings = o_json;
 	settings.UpdateTime = std::clamp(settings.UpdateTime, 0.25f, 4.0f);
 	settings.Hysteresis = std::clamp(settings.Hysteresis, 0.0f, 0.99f);
+	settings.MinLightInterior = std::clamp(settings.MinLightInterior, 0.0f, 1.0f);
+	settings.MinLightExterior = std::clamp(settings.MinLightExterior, 0.0f, 1.0f);
 }
 
 void RTGI::SaveSettings(json& o_json)
@@ -1067,6 +1075,7 @@ void RTGI::UpdateConstants()
 	data.multiBounce = settings.MultiBounce;
 	data.frame = static_cast<uint>(scheduleFrame);
 	data.debugView = settings.DebugView;
+	data.minLight = MinLight();
 	const auto rain = RE::Precipitation::GetDirection();
 	data.rainSource = { -rain.x, -rain.y, -rain.z };
 	// None has fallen yet, or it is no direction that rain comes from
@@ -1395,6 +1404,11 @@ void RTGI::BindCompute(bool a_bind)
 	context->CSSetShaderResources(kForwardSkyView, static_cast<UINT>(farViews.size()), farViews.data());
 }
 
+float RTGI::MinLight() const
+{
+	return Util::IsInterior() ? settings.MinLightInterior : settings.MinLightExterior;
+}
+
 void RTGI::UpdateForward(const float3& a_eye)
 {
 	ForwardGrid grid{};
@@ -1405,6 +1419,7 @@ void RTGI::UpdateForward(const float3& a_eye)
 	grid.fineBase = fineBase;
 	grid.normalBias = settings.NormalBias * kUnitsPerMetre;
 	grid.viewBias = settings.ViewBias * kUnitsPerMetre;
+	grid.minLight = MinLight();
 	// Far from where the camera last was, the probes know nothing of what is drawn
 	constexpr float kSamePlace = 8.0f * kUnitsPerMetre;
 	grid.ready = forwardReady && float3::Distance(a_eye, gridEye) < kSamePlace;

@@ -69,9 +69,11 @@ public:
 
 	struct Settings
 	{
-		float UpdateTime = 1.0f;    ///< Seconds until every probe near the camera and in view has traced all its rays anew
-		float Hysteresis = 0.97f;   ///< Share of its past a probe keeps a frame
-		float SkyIntensity = 1.0f;  ///< Times the sky's light in reflections
+		float UpdateTime = 1.0f;        ///< Seconds until every probe near the camera and in view has traced all its rays anew
+		float Hysteresis = 0.97f;       ///< Share of its past a probe keeps a frame
+		float SkyIntensity = 1.0f;      ///< Times the sky's light in reflections
+		float MinLightInterior = 0.0f;  ///< What is seen gets at least this share of the game's ambient light
+		float MinLightExterior = 0.0f;
 		bool MultiBounce = true;
 		bool AmbientOcclusion = true;  ///< Contact shadows finer than the probes, for every light
 		uint OcclusionQuality = 1;     ///< Low, normal or high: the samples a pixel takes
@@ -145,7 +147,8 @@ private:
 		DirectX::XMINT3 fineBase;
 		uint multiBounce;
 		uint debugView;
-		uint pad[3];
+		float minLight;
+		uint pad[2];
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -160,6 +163,7 @@ private:
 		float normalBias;
 		float viewBias;
 		DirectX::XMINT3 fineBase;
+		float minLight;
 	};
 
 	enum Kernel : uint
@@ -249,6 +253,8 @@ private:
 	void KeepCamera();
 	void BindForward();
 	void UnbindForward();
+	/** @brief What the screen shows at least here, as a share of the game's ambient light. */
+	float MinLight() const;
 	void UpdateForward(const float3& a_eye);
 	void UpdateSky();
 	void UpdateConstants();

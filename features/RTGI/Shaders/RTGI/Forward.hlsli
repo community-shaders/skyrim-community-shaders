@@ -79,7 +79,7 @@ namespace RTGI
 	// Mean radiance over the hemisphere of a point given from the camera, linear
 	float3 GatherForward(float3 position, float3 normal)
 	{
-		return GatherIrradiance(position + Eye(), normal, -normalize(position), true);
+		return AtLeast(GatherIrradiance(position + Eye(), normal, -normalize(position), true), normal, MinLight);
 	}
 
 	// How much of the rain reaches a surface, up to 1. Each probe keeps its own share, so this reads none of their maps
@@ -138,6 +138,7 @@ namespace RTGI
 #undef FineBase
 #undef NormalBias
 #undef ViewBias
+#undef MinLight
 #undef LinearClampSampler
 
 #endif  // __RTGI_FORWARD_HLSLI__
