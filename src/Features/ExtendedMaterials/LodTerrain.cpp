@@ -390,6 +390,28 @@ void LodTerrain::ClearSlot(int32_t x, int32_t y)
 	context->UpdateSubresource(data->resource.get(), 0, &quadBox, texels.data(), 4 * 16, 0);
 }
 
+void LodTerrain::UpdateHiddenQuads()
+{
+	std::memset(cbData.HiddenQuads, 0, sizeof(cbData.HiddenQuads));
+	Util::ForEachGridCell([this](RE::TESObjectCELL& cell, int32_t x, int32_t y) {
+		constexpr uint32_t kQuadMask = 0xF;
+		// The grid follows the player and the window the camera: a cell outside the window would wrap onto another's slot.
+		if (x < corner[0] || x >= corner[0] + kCells || y < corner[1] || y >= corner[1] + kCells)
+			return;
+		if (const auto* exterior = cell.GetCoordinates()) {
+			const uint32_t slotX = static_cast<uint32_t>(x & (kCells - 1));
+			cbData.HiddenQuads[y & (kCells - 1)][slotX / kHiddenCellsPerWord] |= (exterior->landHideFlags.underlying() & kQuadMask) << (slotX % kHiddenCellsPerWord * 4);
+		}
+	});
+}
+
+bool LodTerrain::QuadHidden(int32_t quadX, int32_t quadY) const
+{
+	const uint32_t slotX = static_cast<uint32_t>((quadX >> 1) & (kCells - 1));
+	const uint32_t bit = slotX % kHiddenCellsPerWord * 4 + (quadY & 1) * 2 + (quadX & 1);
+	return (cbData.HiddenQuads[(quadY >> 1) & (kCells - 1)][slotX / kHiddenCellsPerWord] >> bit) & 1;
+}
+
 void LodTerrain::Update()
 {
 	if (!data)
@@ -462,6 +484,7 @@ void LodTerrain::Update()
 		cbData.Window = float4(static_cast<float>(corner[0] * kCellUnits), static_cast<float>(corner[1] * kCellUnits), 1.0f, 0.0f);
 		cbData.Cell[0] = corner[0];
 		cbData.Cell[1] = corner[1];
+		UpdateHiddenQuads();
 	} else {
 		cbData.Window.z = 0.0f;
 	}
