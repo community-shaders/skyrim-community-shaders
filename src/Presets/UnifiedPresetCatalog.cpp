@@ -528,11 +528,13 @@ void UnifiedPresetCatalog::LoadActiveState()
 				if (id.is_string() && !std::ranges::contains(loadOrder, id.get_ref<const std::string&>()))
 					loadOrder.push_back(id.get<std::string>());
 		} else {
-			// Older states list Baseline packs last-wins but scene packs first-wins.
+			// Older states list Baseline packs last-wins but scene packs first-wins, so a scene-only pack goes below every scene pack listed before it.
 			loadOrder = baselinePackIds;
-			for (const auto& id : enabledScenePackIds | std::views::reverse)
-				if (!std::ranges::contains(loadOrder, id))
-					loadOrder.push_back(id);
+			auto lowestScenePack = loadOrder.end();
+			for (const auto& id : enabledScenePackIds) {
+				const auto found = std::ranges::find(loadOrder, id);
+				lowestScenePack = found == loadOrder.end() ? loadOrder.insert(lowestScenePack, id) : std::min(lowestScenePack, found);
+			}
 		}
 		SyncLoadOrder();
 		if (const auto seen = state->find(kDefaultPacksSeenKey); seen != state->end() && seen->is_array()) {
@@ -557,7 +559,8 @@ json UnifiedPresetCatalog::SerializeActiveState() const
 	json state;
 	state["activePackId"] = activePackId;
 	state[kLoadOrderKey] = loadOrder;
-	state[kEnabledScenePackIdsKey] = enabledScenePackIds;
+	// Highest priority first, the order builds without a load order read it in.
+	state[kEnabledScenePackIdsKey] = enabledScenePackIds | std::views::reverse | std::ranges::to<std::vector>();
 	state[kBaselinePackIdsKey] = baselinePackIds;
 	if (!defaultPacksSeen.empty())
 		state[kDefaultPacksSeenKey] = defaultPacksSeen;
@@ -960,6 +963,7 @@ bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Cu
 
 	bool appliedAny = false;
 	bool effects11Applied = false;
+	bool saved = false;
 
 	if (pack->hasEffects11) {
 		auto& presetManager = PresetManager::GetSingleton();
@@ -997,15 +1001,13 @@ bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Cu
 		using PostProcessingMode::Mode;
 		if (ownsPipeline && !(pack->IsE11() && effects11Applied && UsePackPipeline(Mode::Effects11)))
 			UsePackPipeline(Mode::PostProcessing);
-		SaveActiveState();
+		saved = SaveActiveState();
 	}
 
-	if (pack->hasBaseline) {
-		EnableBaseline(*pack);
-		appliedAny = true;
-	}
+	if (pack->hasBaseline)
+		saved = EnableBaseline(*pack);
 
-	return appliedAny;
+	return saved;
 }
 
 void UnifiedPresetCatalog::DisablePack(const std::string& id)
@@ -1125,7 +1127,9 @@ void UnifiedPresetCatalog::AutoEnableNewBaselines(std::optional<json>& bootToggl
 		return pack && pack->OwnsPipeline();
 	};
 	std::erase_if(loadOrder, [&](const std::string& id) { return std::ranges::contains(added, id); });
-	loadOrder.insert(std::ranges::find_if(loadOrder, isPreset), added.begin(), added.end());
+	// Matched by id as well, since standalone Effects 11 presets are not discovered yet at startup.
+	const auto lowestPreset = std::ranges::find_if(loadOrder, [&](const std::string& id) { return id == activePackId || isPreset(id); });
+	loadOrder.insert(lowestPreset, added.begin(), added.end());
 	for (const auto& id : added) {
 		baselinePackIds.push_back(id);
 		if (FindPack(id)->HasReplaceablePayload() && !IsScenePackEnabled(id))
@@ -1167,12 +1171,12 @@ void UnifiedPresetCatalog::ReapplyIfInUse(const std::string& id)
 	}
 }
 
-void UnifiedPresetCatalog::EnableBaseline(const PackInfo& pack)
+bool UnifiedPresetCatalog::EnableBaseline(const PackInfo& pack)
 {
 	if (!IsBaselineEnabled(pack.id))
 		baselinePackIds.push_back(pack.id);
 	SyncLoadOrder();
-	SaveActiveState();
+	const bool saved = SaveActiveState();
 
 	BaselineManager::GetSingleton()->Refresh();
 	// The user's edits stay on top; features that are not loaded pick the pack up when they load.
@@ -1195,6 +1199,7 @@ void UnifiedPresetCatalog::EnableBaseline(const PackInfo& pack)
 		if (changed)
 			state->CheckCoreSettingsChanged();
 	}
+	return saved;
 }
 
 void UnifiedPresetCatalog::LoadSceneControl() const

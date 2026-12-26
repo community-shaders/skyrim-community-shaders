@@ -185,7 +185,8 @@ public:
 	/** @brief Applies Effects11, enables this pack's scene and form payload, and enables its Baseline overwrites.
 	 *  A CS or Effects 11 pack replaces the active pack and drops the Baseline of every other such pack. A
 	 *  pipeline-neutral pack stacks its scene layer beside the active pack without changing the pipeline, and a
-	 *  Baseline-only pack leaves the scene packs untouched. The pack goes to the top of the load order. */
+	 *  Baseline-only pack leaves the scene packs untouched. The pack goes to the top of the load order.
+	 *  @return False when nothing could be applied, or it could not be saved and will not last past this session. */
 	bool ApplyPack(const std::string& id, bool saveEffects11Current = true);
 
 	/** @brief Turns a scene pack off: removes its Baseline overwrites and reverts the boot toggles it set, switches an
@@ -275,8 +276,8 @@ private:
 
 	/** @brief Drops disabled packs from the load order, puts newly enabled ones on top and sorts both id lists by it. */
 	void SyncLoadOrder();
-	/** @brief Enables a pack's Baseline overwrites and reapplies them to the loaded features. */
-	void EnableBaseline(const PackInfo& pack);
+	/** @brief Enables a pack's Baseline overwrites and reapplies them to the loaded features. @return Whether that was saved. */
+	bool EnableBaseline(const PackInfo& pack);
 	/** @brief Removes the Baseline of every enabled pack that also ships CS or Effects 11 content, except keepId and
 	 *  pipeline-neutral packs, and reverts the boot toggles those packs set to each feature's default. */
 	void RemoveReplaceableBaselines(const std::string& keepId);
