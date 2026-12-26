@@ -84,11 +84,9 @@ namespace Triplanar
 				bitangent = float3(-1, 0, 0);
 		}
 
-		// Projecting each axis onto the surface keeps the plane's handedness; an axis along the normal drops out.
+		// Projected onto the surface but not normalized: the axes are then the surface gradients of U and V, which scale the slope.
 		tangent -= surfaceNormal * dot(surfaceNormal, tangent);
 		bitangent -= surfaceNormal * dot(surfaceNormal, bitangent);
-		tangent *= rsqrt(max(dot(tangent, tangent), EPSILON_DIVISION));
-		bitangent *= rsqrt(max(dot(bitangent, bitangent), EPSILON_DIVISION));
 		return normalize(planeNormal.x * tangent + planeNormal.y * bitangent + planeNormal.z * surfaceNormal);
 	}
 }
