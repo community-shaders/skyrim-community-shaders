@@ -1,8 +1,11 @@
 #include "PCH.h"
 
 #include "CursorLoader.h"
+#include "HardwareCursor.h"
 #include "Menu.h"
 #include "Utils/Logging.h"
+
+#include <stb_image.h>
 
 namespace Util::CursorLoader
 {
@@ -60,6 +63,19 @@ namespace Util::CursorLoader
 			return (Util::IsPathWithinDirectory(Util::PathHelpers::GetThemesPath(), path) ||
 					   Util::IsPathWithinDirectory(Util::PathHelpers::GetCursorsPath(), path)) &&
 			       std::filesystem::exists(path, ec);
+		}
+
+		/** @brief The cursor file's pixels, for the Windows cursor. Empty when it can't be read or decoded. */
+		HardwareCursor::Image LoadImage(const std::filesystem::path& path, const ImVec2& hotspot)
+		{
+			HardwareCursor::Image image;
+			auto* pixels = stbi_load(path.string().c_str(), &image.width, &image.height, nullptr, 4);
+			if (!pixels)
+				return {};
+			image.pixels.assign(pixels, pixels + static_cast<size_t>(image.width) * image.height * 4);
+			image.hotspot = hotspot;
+			stbi_image_free(pixels);
+			return image;
 		}
 
 		/** @brief The theme whose folder has the image: the selected theme, else the slot's source theme. Empty when neither does. */
@@ -120,6 +136,7 @@ namespace Util::CursorLoader
 		for (auto& cursor : g_cursors) {
 			cursor.Release();
 		}
+		HardwareCursor::SetImages({});
 	}
 
 	bool Reload(Menu* menu)
@@ -148,6 +165,7 @@ namespace Util::CursorLoader
 
 		int loadedCount = 0;
 		int failedCount = 0;
+		HardwareCursor::Images images;
 		ForEachSlot(theme, [&](ImGuiMouseCursor cursor, const char* defaultFile, const Menu::ThemeSettings::CursorImageSettings& settings) {
 			const auto path = ResolvePath(*menu, settings, defaultFile);
 			if (path.empty()) {
@@ -165,8 +183,10 @@ namespace Util::CursorLoader
 			loaded.texture = srv;
 			loaded.size = size;
 			loaded.hotspot = ImVec2(settings.HotspotX, settings.HotspotY);
+			images[static_cast<size_t>(cursor)] = LoadImage(path, loaded.hotspot);
 			++loadedCount;
 		});
+		HardwareCursor::SetImages(std::move(images));
 
 		if (loadedCount == 0) {
 			logger::warn("CursorLoader::Reload: No cursor images found under Themes/<preset>/ or Interface/CommunityShaders/Cursors/");
@@ -178,6 +198,11 @@ namespace Util::CursorLoader
 			}
 		}
 		return true;
+	}
+
+	float GetScale(const Menu::ThemeSettings& theme)
+	{
+		return (theme.Cursor.Scale > 0.0f ? theme.Cursor.Scale : 1.0f) * ImGui::GetStyle().MouseCursorScale;
 	}
 
 	void DrawCustomCursor(const Menu& menu)
@@ -204,7 +229,7 @@ namespace Util::CursorLoader
 
 		ImGui::SetMouseCursor(ImGuiMouseCursor_None);
 
-		const float scale = (theme.Cursor.Scale > 0.0f ? theme.Cursor.Scale : 1.0f) * ImGui::GetStyle().MouseCursorScale;
+		const float scale = GetScale(theme);
 		const ImVec2 drawSize{ loaded.size.x * scale, loaded.size.y * scale };
 		const ImVec2 hotspot{ loaded.hotspot.x * scale, loaded.hotspot.y * scale };
 		const ImVec2 pos{ io.MousePos.x - hotspot.x, io.MousePos.y - hotspot.y };
