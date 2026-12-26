@@ -68,8 +68,8 @@ struct LocalExposure : public PostProcessFeature
 	std::unique_ptr<ConstantBuffer> localExposureCB = nullptr;
 
 	// Textures
-	static constexpr uint s_MaxMips = 10;
 	static constexpr uint s_BlurMip = 5;
+	static constexpr uint s_MaxMips = s_BlurMip + 1;
 	static constexpr uint s_MaxBlurRadius = 64;
 	static constexpr uint s_GridDepth = 32;
 	static constexpr uint s_GridTileSize = 64;

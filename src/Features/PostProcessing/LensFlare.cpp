@@ -237,8 +237,8 @@ void LensFlare::DrawDebugSection()
 	BUFFER_VIEWER_NODE_TITLE(texThreshold, T("feature.post_processing.lens_flare.buffer_threshold", "Threshold (half-res)"), debugRescale);
 	BUFFER_VIEWER_NODE_TITLE(texGhostHalo, T("feature.post_processing.lens_flare.buffer_ghost_halo", "Ghost + Halo (half-res)"), debugRescale);
 	BUFFER_VIEWER_NODE_TITLE(texBlurTemp, T("feature.post_processing.lens_flare.buffer_blur_temp", "Blur Temp (quarter-res)"), debugRescale);
-	if (settings.GhostModeInt >= (int)GhostMode::Quality) {
-		BUFFER_VIEWER_NODE_TITLE(texFFTResult, T("feature.post_processing.lens_flare.buffer_fft_result", "FFT Convolution Result"), debugRescale);
+	if (fftPreviewReady) {
+		BUFFER_VIEWER_NODE_TITLE(texFFT[1], T("feature.post_processing.lens_flare.buffer_fft_result", "FFT Convolution Result"), debugRescale);
 	}
 }
 
@@ -359,7 +359,8 @@ bool LensFlare::EnsureTextures()
 void LensFlare::ReleaseTextures()
 {
 	outputReady = false;
-	for (auto* texture : { &texThreshold, &texGhostHalo, &texBlurTemp, &texFFT[0], &texFFT[1], &texSceneFFT, &texFFTResult })
+	fftPreviewReady = false;
+	for (auto* texture : { &texThreshold, &texGhostHalo, &texBlurTemp, &texFFT[0], &texFFT[1], &texSceneFFT })
 		texture->reset();
 	for (auto& cache : bokehFFTCache) {
 		cache.texture.reset();
@@ -419,25 +420,13 @@ void LensFlare::CreateFFTTextures(uint resolution)
 	texSceneFFT->CreateSRV(srvDesc);
 	texSceneFFT->CreateUAV(uavDesc);
 
-	// FFT result (RGBA16F at FFT resolution)
-	texDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-	srvDesc.Format = texDesc.Format;
-	uavDesc.Format = texDesc.Format;
-
-	texFFTResult = eastl::make_unique<Texture2D>(texDesc);
-	texFFTResult->CreateSRV(srvDesc);
-	texFFTResult->CreateUAV(uavDesc);
-
-	auto context = globals::d3d::context;
-	const FLOAT clearColor[4] = { 0.f, 0.f, 0.f, 0.f };
-	context->ClearUnorderedAccessViewFloat(texFFTResult->uav.get(), clearColor);
-
 	logger::debug("LensFlare: FFT textures created at {}x{}", resolution, resolution);
 }
 
 void LensFlare::ClearShaderCache()
 {
 	outputReady = false;
+	fftPreviewReady = false;
 	BumpShaderGeneration();
 	const auto shaderPtrs = std::array{
 		&thresholdCS, &ghostHaloCS, &blurDownCS, &blurUpCS,
@@ -652,8 +641,6 @@ void LensFlare::DrawQuality(TextureInfo& inout_tex, LensFlareCB& data)
 	auto context = globals::d3d::context;
 
 	const uint targetRes = NormaliseFFTResolution(settings.FFTResolution);
-	if (!FFTShadersReady(targetRes))
-		return;
 
 	uint N = currentFFTResolution;
 	uint halfW = texThreshold->desc.Width;
@@ -814,13 +801,21 @@ void LensFlare::DrawQuality(TextureInfo& inout_tex, LensFlareCB& data)
 		}
 	}
 
+	fftPreviewReady = true;
+
 	// Restore original halo strength for subsequent passes
 	data.HaloStrength = originalHaloStrength;
 }
 
 void LensFlare::Draw(TextureInfo& inout_tex)
 {
-	if (!AllShadersReady({ &thresholdCS, &ghostHaloCS, &blurDownCS, &blurUpCS }))
+	fftPreviewReady = false;
+	outputReady = false;
+	const auto mode = static_cast<GhostMode>(settings.GhostModeInt);
+	const bool useFFT = (mode == GhostMode::Quality || mode == GhostMode::Ultra) &&
+	                    FFTShadersReady(NormaliseFFTResolution(settings.FFTResolution));
+	if (!AllShadersReady({ &thresholdCS }) ||
+		(!debugsettings.disableGhosts && !useFFT && !AllShadersReady({ &ghostHaloCS })))
 		return;
 	idleFrames = 0;
 	if (!EnsureTextures())
@@ -878,7 +873,6 @@ void LensFlare::Draw(TextureInfo& inout_tex)
 	data.ApertureSize = 1.0f / std::max(fStop, 1.0f);
 
 	// Compute PadScale based on mode
-	GhostMode mode = static_cast<GhostMode>(settings.GhostModeInt);
 	float maxKernelScale = settings.KernelScale;  // Quality mode: use global directly
 	if (mode == GhostMode::Ultra) {
 		// Ultra: PadScale based on max effective scale across enabled ghosts
@@ -928,9 +922,15 @@ void LensFlare::Draw(TextureInfo& inout_tex)
 	if (debugsettings.disableGhosts) {
 		const FLOAT clearColor[4]{};
 		context->ClearUnorderedAccessViewFloat(texGhostHalo->uav.get(), clearColor);
-	} else if ((mode == GhostMode::Quality || mode == GhostMode::Ultra) &&
-			   FFTShadersReady(NormaliseFFTResolution(settings.FFTResolution))) {
-		DrawQuality(inout_tex, data);
+	} else if (useFFT) {
+		try {
+			DrawQuality(inout_tex, data);
+		} catch (const std::exception& e) {
+			logger::error("[PostProcessing] Lens Flare FFT pass skipped: {}", e.what());
+			resetViews();
+			ReleaseTextures();
+			textureFailFrame = state->frameCount;
+		}
 	} else {
 		DrawFast(inout_tex, data);
 	}
@@ -943,8 +943,10 @@ void LensFlare::Draw(TextureInfo& inout_tex)
 	context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
 	context->CSSetShader(nullptr, nullptr, 0);
 
-	inout_tex = { texGhostHalo->resource.get(), texGhostHalo->srv.get() };
 	state->EndPerfEvent();
 	globals::profiler->EndPass();
-	outputReady = true;
+	if (texGhostHalo) {
+		inout_tex = { texGhostHalo->resource.get(), texGhostHalo->srv.get() };
+		outputReady = true;
+	}
 }
