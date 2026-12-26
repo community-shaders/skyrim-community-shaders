@@ -90,4 +90,4 @@ shaders:
                   [D3DCOMPILE_DEBUG, D3DCOMPILE_SKIP_OPTIMIZATION, EM_TERRAIN_VT, TREE_WIND]
               entries:
                   - entry: Utility:Vertex:1
-                    defines: [VSHADER, SHADOWSPLITCOUNT=3, LODLANDSCAPE, RENDER_DEPTH]
+                    defines: [VSHADER, SHADOWSPLITCOUNT=3, LOD_LANDSCAPE, RENDER_DEPTH]
