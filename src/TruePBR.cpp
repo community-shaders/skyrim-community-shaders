@@ -1750,7 +1750,7 @@ const BSLightingShaderMaterialPBR* TruePBR::GetGrassLODMaterial(const RE::BSLigh
 	                      (unused(PBRShaderFlags::HasFeaturesTexture1) || HasGrassFeaturesTexture1(material)) &&
 	                      (unused(PBRShaderFlags::HasEmissive) || HasGrassEmissive(material)) &&
 	                      (unused(PBRShaderFlags::HasDisplacement) || HasDisplacementTexture(material));
-						  
+
 	return complete ? material : nullptr;
 }
 
