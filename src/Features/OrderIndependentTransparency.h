@@ -43,7 +43,7 @@ struct OrderIndependentTransparency final : Feature
 	struct Settings
 	{
 		static constexpr float InfDistanceThreshold = 200'000.f;
-		Method Method = OIT_BLENDED;                     // Method to use for OIT
+		Method Method = OIT_AT;                          // Method to use for OIT
 		uint BufferSize = 8;                             // Multiplier of the back buffer size for holding Fragment List Node
 		uint MaxLayers = 8;                              // Maximum layers in OIT resolution, layers exceeding this limit may introduce rendering artifacts
 		float AlphaThreshold = 0.f;                      // Alpha cutoff below which pixels are discarded
