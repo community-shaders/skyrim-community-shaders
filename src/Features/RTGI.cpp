@@ -578,8 +578,16 @@ void RTGI::ReadUse()
 	if (scheduleFrame <= kReadbacks || FAILED(context->Map(useReadbacks[slot].get(), 0, D3D11_MAP_READ, 0, &mapped)))
 		return;
 	const auto* use = static_cast<const uint*>(mapped.pData);
-	for (uint i = 0; i < kProbes; ++i)
-		(use[i] & 1 ? probes[i].lightsAt : probes[i].seenAt) = use[i] >> 1;
+	for (uint i = 0; i < kProbes; ++i) {
+		auto& probe = probes[i];
+		const std::uint64_t frame = use[i] >> 1;
+		if (use[i] & 1) {
+			probe.lightsAt = frame;
+		} else if (frame != probe.seenAt) {
+			probe.seenAt = frame;
+			probe.leftAt = clock;
+		}
+	}
 	context->Unmap(useReadbacks[slot].get(), 0);
 }
 
@@ -790,25 +798,31 @@ void RTGI::MakeRoom(std::size_t a_count, bool a_forScreen)
 {
 	if (a_count <= freeProbes.size())
 		return;
-	// The rays leave alone what the screen may turn back to. The screen itself takes whatever it no longer sees, or a turn
-	// of the camera would wait for the probes behind it
-	const uint needed = a_forScreen ? 2 * kReadbacks : 2 * kUnknownFrames;
+	// First goes what nothing needs and the screen has not shown for long, the longest first. Then what only lights what is on
+	// the screen, the farthest first, and last what the screen has just turned from: it may turn back, and new probes take
+	// seconds to settle. The rays get only the first of these
 	const auto recent = [&](std::uint64_t a_frame, std::uint64_t a_frames) { return a_frame + a_frames >= scheduleFrame; };
-	std::vector<std::pair<double, uint>> spare;  // The lowest go first
+	enum Turn
+	{
+		kUnneeded,
+		kLighting,
+		kLeft
+	};
+	std::vector<std::tuple<Turn, double, uint>> spare;
 	for (uint i = 0; i < kProbes; ++i) {
 		const auto& probe = probes[i];
-		if (!probe.held || probe.trial || recent(probe.seenAt, needed) || recent(probe.resetAt, 2 * kUnknownFrames) || NearEye(probe.point))
+		if (!probe.held || probe.trial || recent(probe.seenAt, 2 * kReadbacks) || recent(probe.resetAt, 2 * kUnknownFrames) || NearEye(probe.point))
 			continue;
-		// The longest not needed, then for the screen also those that only light what is on it, the farthest first
-		if (!LightsSeen(probe))
-			spare.push_back({ static_cast<double>(std::max({ probe.seenAt, probe.lightsAt, probe.resetAt })) - static_cast<double>(scheduleFrame), i });
+		const bool left = probe.seenAt && clock - probe.leftAt < kTurnBackTime, lights = LightsSeen(probe);
+		if (!left && !lights)
+			spare.push_back({ kUnneeded, static_cast<double>(std::max({ probe.seenAt, probe.lightsAt, probe.resetAt })), i });
 		else if (a_forScreen)
-			spare.push_back({ DistanceRate(probe), i });
+			spare.push_back({ left ? kLeft : kLighting, left ? probe.leftAt : DistanceRate(probe), i });
 	}
 	const auto wanted = std::min(a_count - freeProbes.size(), spare.size());
 	std::ranges::partial_sort(spare, spare.begin() + wanted);
 	for (std::size_t i = 0; i < wanted; ++i)
-		Release(spare[i].second);
+		Release(std::get<uint>(spare[i]));
 }
 
 void RTGI::PlaceRequested()
@@ -934,10 +948,14 @@ void RTGI::Schedule()
 	ReadUse();
 	const auto isSeen = [&](const ProbeState& a_probe) { return scheduleFrame <= a_probe.seenAt + kReadbacks || scheduleFrame < a_probe.resetAt + kUnknownFrames; };
 	// How often a probe updates: less with distance, and less again where it is not on the screen, and yet less where it does
-	// not even light what is. Something may yet need those
+	// not even light what is. Something may yet need those, but hardly the ones the screen has turned from
 	const auto rate = [&](const ProbeState& a_probe) {
-		return DistanceRate(a_probe) * (isSeen(a_probe) ? 1.0f : LightsSeen(a_probe) ? kLightingRate :
-																					   kOffscreenRate);
+		const float distance = DistanceRate(a_probe);
+		if (isSeen(a_probe))
+			return distance;
+		if (LightsSeen(a_probe))
+			return distance * kLightingRate;
+		return distance * (a_probe.seenAt && !NearEye(a_probe.point) ? kLeftRate : kOffscreenRate);
 	};
 
 	// Those that trace all their first rays, once their turn has come, the nearest first and as many as the budget takes. In a

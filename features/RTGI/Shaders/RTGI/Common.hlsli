@@ -9,7 +9,7 @@
 // absolute unless a name says otherwise. Radiance is linear.
 namespace RTGI
 {
-	static const uint POOL = 12288;                     // Probes
+	static const uint POOL = 16384;                     // Probes
 	static const uint POOL_ACROSS = 128;                // Of the pool in an atlas
 	static const int3 GRID_RING = int3(256, 256, 128);  // Points the table holds, powers of two: the window is stored in a ring
 	static const uint GRID_PLACES = 256 * 256 * 128;    // After them come those of the fine grid around the camera

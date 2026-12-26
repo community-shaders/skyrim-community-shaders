@@ -88,7 +88,7 @@ private:
 	static constexpr uint kRingPlaces = kRing.x * kRing.y * kRing.z;
 	static constexpr int kFineSide = 32;                                              ///< Points a side of the fine grid around the camera, a power of two. They are half as far apart
 	static constexpr uint kPlaces = kRingPlaces + kFineSide * kFineSide * kFineSide;  ///< Of both grids in the table
-	static constexpr uint kProbes = 12288;                                            ///< In the pool
+	static constexpr uint kProbes = 16384;                                            ///< In the pool
 	static constexpr uint kTilesAcross = 128;                                         ///< Of the pool in an atlas
 	static constexpr DirectX::XMINT3 kNearHalf{ 8, 8, 4 };                            ///< Points around the camera that ask for a probe by themselves, for what the screen's depth does not show
 	static constexpr float kFullRateDistance = 16.0f;                                 ///< Metres. The time between a probe's updates doubles with every doubling of its distance beyond
@@ -109,7 +109,9 @@ private:
 	static constexpr uint kMaxEvents = 2 * kProbes;  ///< A probe reports twice a frame at most
 	static constexpr float kLightingRate = 0.5f;     ///< Share of their updates probes take that only light what is on the screen
 	static constexpr float kOffscreenRate = 0.25f;   ///< And those that do not even that
+	static constexpr float kLeftRate = 0.0625f;      ///< And those the screen has turned from: what lights them may be gone, and their light would drift
 	static constexpr uint kUnknownFrames = 24;       ///< Until the screen has said whether it sees a new one
+	static constexpr double kTurnBackTime = 60.0;    ///< Seconds that what the screen has turned from is kept, where there is room
 	static constexpr uint kReadbacks = 4;
 	static constexpr uint kCubeMips = 6;
 	static constexpr uint kSurroundingsSide = 32;
@@ -205,6 +207,7 @@ private:
 		uint traces = 0;             ///< Slices traced
 		std::uint64_t resetAt = 0;   ///< Schedule frame it last started again
 		std::uint64_t seenAt = 0;    ///< Schedule frame it was last on the screen
+		double leftAt = 0.0;         ///< Seconds at that time
 		std::uint64_t lightsAt = 0;  ///< And last lit what those on the screen see
 		float due = 0.0f;            ///< Part of its next slice that has come due
 		bool held = false;           ///< Stands for a grid point
