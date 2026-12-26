@@ -18,6 +18,85 @@ namespace ExtendedTranslucency
 		static const uint Disabled = 11;  // Any value >= 11
 	}
 
+#if defined(VSHADER)
+	// Per-vertex smooth stretch data (64 bytes, mirrors ExtendedTranslucency::VertexStretchData on CPU)
+	struct VertexStretchData
+	{
+		float3 RestPos;
+		uint PackedBones;
+		float4 BoneWeights;
+		float2 StaticLambda;
+		float2 InvRestArc;
+		uint4 Neighbors;  // (uPlus, uMinus, vPlus, vMinus) within the same skin partition
+	};
+
+	StructuredBuffer<VertexStretchData> VertexStretchBuffer : register(t121);
+
+#	if defined(SKINNED)
+	float GetBoneLinearScale(float4 bones[240], int boneRow)
+	{
+		float3 r0 = bones[boneRow].xyz;
+		float3 r1 = bones[boneRow + 1].xyz;
+		float3 r2 = bones[boneRow + 2].xyz;
+		return sqrt((dot(r0, r0) + dot(r1, r1) + dot(r2, r2)) * (1.0 / 3.0));
+	}
+
+	float GetVertexBoneScale(float4 bones[240], int4 indices, float4 weights)
+	{
+		float scale = 0.0;
+		if (weights.x > 0.0) {
+			scale += weights.x * GetBoneLinearScale(bones, indices.x);
+		}
+		if (weights.y > 0.0) {
+			scale += weights.y * GetBoneLinearScale(bones, indices.y);
+		}
+		if (weights.z > 0.0) {
+			scale += weights.z * GetBoneLinearScale(bones, indices.z);
+		}
+		if (weights.w > 0.0) {
+			scale += weights.w * GetBoneLinearScale(bones, indices.w);
+		}
+		return max(scale, 1e-4);
+	}
+
+	float3 SkinNeighborPosition(VertexStretchData n, float4 bones[240], float3 pivot)
+	{
+		int4 indices = int4(
+			(n.PackedBones & 0xFFu) * 3u,
+			((n.PackedBones >> 8u) & 0xFFu) * 3u,
+			((n.PackedBones >> 16u) & 0xFFu) * 3u,
+			((n.PackedBones >> 24u) & 0xFFu) * 3u);
+		float3x4 mat = Skinned::GetBoneTransformMatrix(bones, indices, pivot, n.BoneWeights);
+		return mul(float4(n.RestPos, 1.0), transpose(mat));
+	}
+
+	// Piecewise 2-ring arc stretch at vertex:
+	//   arc = ||P(n+) - P(self)|| + ||P(self) - P(n-)||
+	// Normalized by the exact local bone linear scale (handles actor scale and RaceMenu/XPMSSE per-bone
+	// scales without LBS bend collapse). Using the piecewise arc through self preserves true surface
+	// stretch on convex bent joints without chord-shortening, while 2-ring span + Gouraud interpolation
+	// eliminates triangle faceting.
+	float2 ComputeDynamicVertexStretch(VertexStretchData self, float3 selfWorldPos, float4 bones[240], float3 pivot, int4 selfBoneIndices, float4 selfBoneWeights)
+	{
+		float invBoneScale = rcp(GetVertexBoneScale(bones, selfBoneIndices, selfBoneWeights));
+		float2 dyn = 1.0.xx;
+		if (self.InvRestArc.x > 0.0) {
+			float3 pPlus = SkinNeighborPosition(VertexStretchBuffer[self.Neighbors.x], bones, pivot);
+			float3 pMinus = SkinNeighborPosition(VertexStretchBuffer[self.Neighbors.y], bones, pivot);
+			float arcU = length(pPlus - selfWorldPos) + length(selfWorldPos - pMinus);
+			dyn.x = arcU * self.InvRestArc.x * invBoneScale;
+		}
+		if (self.InvRestArc.y > 0.0) {
+			float3 pPlus = SkinNeighborPosition(VertexStretchBuffer[self.Neighbors.z], bones, pivot);
+			float3 pMinus = SkinNeighborPosition(VertexStretchBuffer[self.Neighbors.w], bones, pivot);
+			float arcV = length(pPlus - selfWorldPos) + length(selfWorldPos - pMinus);
+			dyn.y = arcV * self.InvRestArc.y * invBoneScale;
+		}
+		return dyn;
+	}
+#	endif
+#endif
+
 	bool IsValidMaterial(uint Material)
 	{
 		return Material > 0 && Material < MaterialModel::Disabled;
@@ -107,10 +186,12 @@ namespace ExtendedTranslucency
 		return true;
 	}
 
-	// Clamp and exponent-shape raw stretch ratios (lambda_u, lambda_v) by StretchStrength.
+	// Clamp and exponent-shape stretch ratios (lambda_u, lambda_v) by StretchStrength.
+	// Lower bound 0.85 avoids dark blotches on pinched LBS creases (real cloth buckles out-of-plane
+	// under compression rather than packing threads arbitrarily denser in-plane).
 	float2 ShapeStretch(float2 rawLambda, float strength)
 	{
-		float2 clamped = clamp(rawLambda, 0.5, 3.0);
+		float2 clamped = clamp(rawLambda, 0.85, 3.0);
 		return pow(clamped, strength);
 	}
 

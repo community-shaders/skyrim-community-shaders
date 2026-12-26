@@ -455,6 +455,9 @@ public:
 		OITDepthWrite = 1 << 14,
 		OITDisabled = 1 << 15,
 		ETMaterialModel = 0b11111 << 16,
+		ETHasVertexStretch = 1 << 21,
+		ETUseDynamicVertexStretch = 1 << 22,
+		ETUseStaticVertexStretch = 1 << 23,
 	};
 
 	bool inWorld = false;

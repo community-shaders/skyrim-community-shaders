@@ -19,6 +19,7 @@
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExtendedMaterials.h"
+#include "Features/ExtendedTranslucency.h"
 #include "Features/HDRDisplay.h"
 #include "Features/HairSpecular.h"
 #include "Features/InteriorSun.h"
@@ -231,6 +232,11 @@ void State::Draw(bool a_isCompute)
 		if (globals::features::treeWind.loaded && !a_isCompute) {
 			ZoneScopedN("TreeWind::SetShaderResources");
 			globals::features::treeWind.SetShaderResources(context);
+		}
+
+		if (globals::features::extendedTranslucency.loaded && !a_isCompute) {
+			ZoneScopedN("ExtendedTranslucency::SetShaderResources");
+			globals::features::extendedTranslucency.SetShaderResources(context);
 		}
 
 		if (globals::features::extendedMaterials.loaded) {

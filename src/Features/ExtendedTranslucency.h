@@ -23,6 +23,12 @@ struct ExtendedTranslucency final : Feature
 	virtual bool HasShaderDefine(RE::BSShader::Type shaderType) override { return RE::BSShader::Type::Lighting == shaderType; };
 	/** @brief Installs the BSLightingShader geometry setup hooks after all plugins have loaded. */
 	virtual void PostPostLoad() override;
+	/** @brief Clears per-frame VS SRV binding tracking and evicts oversized stretch cache. */
+	virtual void Reset() override;
+	/** @brief Releases cached per-mesh vertex stretch GPU buffers. */
+	virtual void ClearShaderCache() override;
+	/** @brief Binds the current draw's per-vertex stretch SRV to VS slot t121 when needed. */
+	void SetShaderResources(ID3D11DeviceContext* a_context);
 	/** @brief Draws the ImGui settings UI for translucency material model and blend options. */
 	virtual void DrawSettings() override;
 	virtual void LoadSettings(json& o_json) override;
@@ -61,6 +67,7 @@ struct ExtendedTranslucency final : Feature
 
 	static constexpr uint32_t ExtraFeatureDescriptorShift = 16;
 	static constexpr uint32_t ExtraFeatureDescriptorMask = 0x1F;
+	static constexpr uint32_t VertexStretchSlot = 121;
 
 	// Settings in both CPU and GPU constant buffer (mirrors SharedData::ExtendedTranslucencySettings)
 	struct alignas(16) PerFrame
@@ -89,6 +96,9 @@ struct ExtendedTranslucency final : Feature
 
 	static const RE::BSFixedString NiExtraDataName_AnisotropicAlphaMaterial;
 	static const RE::BSFixedString NiExtraDataName_UVScale;
+
+	ID3D11ShaderResourceView* drawStretchSRV = nullptr;
+	ID3D11ShaderResourceView* boundStretchSRV = nullptr;
 
 	virtual bool IsCore() const override { return true; };
 };

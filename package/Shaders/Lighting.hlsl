@@ -38,6 +38,11 @@
 #	undef EM_TERRAIN_VT
 #endif
 
+#if defined(EXTENDED_TRANSLUCENCY) && !(defined(LOD) || defined(SKIN) || defined(HAIR) || defined(EYE) || defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS) || defined(DEPTH_WRITE_DECALS))
+#	include "ExtendedTranslucency/ExtendedTranslucency.hlsli"
+#	define ANISOTROPIC_ALPHA
+#endif
+
 #if defined(VSHADER)
 struct VS_INPUT
 {
@@ -99,6 +104,9 @@ struct VS_OUTPUT
 	float4 FogParam: COLOR1;
 
 	float3 ModelPosition: TEXCOORD12;
+#if defined(ANISOTROPIC_ALPHA)
+	float2 FabricStretch: TEXCOORD13;
+#endif
 };
 #ifdef VSHADER
 
@@ -165,7 +173,7 @@ float2 GetTreeShiftVector(float4 position, float4 color)
 #		include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
 #	endif
 
-#	if defined(TREE_WIND_VS)
+#	if defined(TREE_WIND_VS) || defined(ANISOTROPIC_ALPHA)
 VS_OUTPUT main(VS_INPUT input, uint vertexID : SV_VertexID)
 #	else
 VS_OUTPUT main(VS_INPUT input)
@@ -325,6 +333,25 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.FogParam.w = fogColorParam;
 
 	vsout.ModelPosition = input.Position.xyz;
+
+#	if defined(ANISOTROPIC_ALPHA)
+	float2 fabricStretch = 0.0.xx;
+	[branch] if ((Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::ETHasVertexStretch) != 0)
+	{
+		ExtendedTranslucency::VertexStretchData vsd = ExtendedTranslucency::VertexStretchBuffer[vertexID];
+		fabricStretch = 1.0.xx;
+		if ((Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::ETUseStaticVertexStretch) != 0) {
+			fabricStretch *= vsd.StaticLambda;
+		}
+#		if defined(SKINNED)
+		if ((Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::ETUseDynamicVertexStretch) != 0) {
+			fabricStretch *= ExtendedTranslucency::ComputeDynamicVertexStretch(
+				vsd, worldPosition.xyz, Bones, BonesPivot, actualIndices, input.BoneWeights);
+		}
+#		endif
+	}
+	vsout.FabricStretch = fabricStretch;
+#	endif
 
 #	if defined(EM_VT_BAKE)
 	// Extended Materials terrain virtual texture bake: the landscape seen from above, drawn into the
@@ -1016,11 +1043,6 @@ bool UseSkylightingShadowVisibility()
 #	endif
 #	if defined(EM_TERRAIN_VT_OBJECTS)
 #		include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
-#	endif
-
-#	if defined(EXTENDED_TRANSLUCENCY) && !(defined(LOD) || defined(SKIN) || defined(HAIR) || defined(EYE) || defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS) || defined(DEPTH_WRITE_DECALS))
-#		include "ExtendedTranslucency/ExtendedTranslucency.hlsli"
-#		define ANISOTROPIC_ALPHA
 #	endif
 
 #	if defined(CS_SKIN)
@@ -3897,7 +3919,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			}
 			else
 			{
-				// Precompute UV/position gradients in uniform control flow before per-pixel alpha branching
+				// Use smooth Gouraud-interpolated per-vertex stretch when VertexStretchBuffer is bound;
+				// fall back to screen-space UV Jacobian derivatives only when CPU vertex data was unavailable
+				// or when MODELSPACENORMALS needs a UV tangent basis.
 				float3 etWorldJu = 0.0;
 				float3 etWorldJv = 0.0;
 				bool etHasWorldJ = false;
@@ -3905,10 +3929,17 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 				const bool etNeedsUVStretch = ExtendedTranslucency::IsUVStretchMaterial(AlphaMaterialModel);
 				const bool etNeedsDynStretch = ExtendedTranslucency::IsDynamicStretchMaterial(AlphaMaterialModel);
+				const bool etHasVertexStretch = (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::ETHasVertexStretch) != 0;
+
+				[branch] if (etHasVertexStretch && (etNeedsUVStretch || etNeedsDynStretch))
+				{
+					etStretch = ExtendedTranslucency::ShapeStretch(input.FabricStretch, AlphaMaterialStretchStrength);
+				}
+
 #			if defined(MODELSPACENORMALS)
-				const bool etNeedsWorldJ = etNeedsUVStretch || etNeedsDynStretch || ExtendedTranslucency::IsRefinedFabric2DMaterial(AlphaMaterialModel);
+				const bool etNeedsWorldJ = ((!etHasVertexStretch) && (etNeedsUVStretch || etNeedsDynStretch)) || ExtendedTranslucency::IsRefinedFabric2DMaterial(AlphaMaterialModel);
 #			else
-				const bool etNeedsWorldJ = etNeedsUVStretch || etNeedsDynStretch;
+				const bool etNeedsWorldJ = (!etHasVertexStretch) && (etNeedsUVStretch || etNeedsDynStretch);
 #			endif
 				[branch] if (etNeedsWorldJ)
 				{
@@ -3918,24 +3949,27 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 					float2 dUVdy = ddy_fine(uvOriginal);
 					etHasWorldJ = ExtendedTranslucency::ComputeUVJacobianFromGradients(dPdx, dPdy, dUVdx, dUVdy, etWorldJu, etWorldJv);
 
-					const bool etHasCPUScale = all(Permutation::ExtendedTranslucencyInvUVScale > 0.0);
-					[branch] if (etNeedsUVStretch && etHasCPUScale)
+					[branch] if (!etHasVertexStretch)
 					{
-						if (etHasWorldJ) {
-							float2 rawLambda = float2(length(etWorldJu), length(etWorldJv)) * Permutation::ExtendedTranslucencyInvUVScale;
-							etStretch = ExtendedTranslucency::ShapeStretch(rawLambda, AlphaMaterialStretchStrength);
+						const bool etHasCPUScale = all(Permutation::ExtendedTranslucencyInvUVScale > 0.0);
+						[branch] if (etNeedsUVStretch && etHasCPUScale)
+						{
+							if (etHasWorldJ) {
+								float2 rawLambda = float2(length(etWorldJu), length(etWorldJv)) * Permutation::ExtendedTranslucencyInvUVScale;
+								etStretch = ExtendedTranslucency::ShapeStretch(rawLambda, AlphaMaterialStretchStrength);
+							}
 						}
-					}
-					else if (etNeedsDynStretch || etNeedsUVStretch)
-					{
-						// Dynamic skinning stretch (or fallback when CPU mesh UV baseline was unavailable)
-						float3 dMdx = ddx_fine(input.ModelPosition.xyz);
-						float3 dMdy = ddy_fine(input.ModelPosition.xyz);
-						float3 etModelJu, etModelJv;
-						if (etHasWorldJ && ExtendedTranslucency::ComputeUVJacobianFromGradients(dMdx, dMdy, dUVdx, dUVdy, etModelJu, etModelJv)) {
-							float2 rawLambda = (float2(length(etWorldJu), length(etWorldJv)) * Permutation::ExtendedTranslucencyInvWorldScale) /
-							                   max(float2(length(etModelJu), length(etModelJv)), 1e-4.xx);
-							etStretch = ExtendedTranslucency::ShapeStretch(rawLambda, AlphaMaterialStretchStrength);
+						else if (etNeedsDynStretch || etNeedsUVStretch)
+						{
+							// Fallback dynamic skinning stretch when CPU vertex data was unavailable
+							float3 dMdx = ddx_fine(input.ModelPosition.xyz);
+							float3 dMdy = ddy_fine(input.ModelPosition.xyz);
+							float3 etModelJu, etModelJv;
+							if (etHasWorldJ && ExtendedTranslucency::ComputeUVJacobianFromGradients(dMdx, dMdy, dUVdx, dUVdy, etModelJu, etModelJv)) {
+								float2 rawLambda = (float2(length(etWorldJu), length(etWorldJv)) * Permutation::ExtendedTranslucencyInvWorldScale) /
+								                   max(float2(length(etModelJu), length(etModelJv)), 1e-4.xx);
+								etStretch = ExtendedTranslucency::ShapeStretch(rawLambda, AlphaMaterialStretchStrength);
+							}
 						}
 					}
 				}
