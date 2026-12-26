@@ -56,6 +56,26 @@ inline float4 TerrainParallaxTexSample(Texture2D tex, float2 uv, float mipLevel,
 
 #include "ExtendedMaterials/ExtendedMaterialsTerrainBlend.hlsli"
 
+#if !defined(TRUE_PBR)
+// Alpha from which a texel is opaque: 255 in 8 bits.
+#	define EM_TERRAIN_OPAQUE_ALPHA (254.5 / 255.0)
+// Past the last mip of any texture, so sampling clamps to it.
+#	define EM_TERRAIN_LAST_MIP 15.0
+
+/// Height in a legacy layer's diffuse alpha. A diffuse opaque down to its last mip holds none; read as height 1 it
+/// would bury every layer it meets.
+float TerrainColorHeight(Texture2D tex, float2 uv, float mipLevel, StochasticOffsets sharedOffset, uint layerIndex)
+{
+	float height = TerrainParallaxTexSample(tex, uv, mipLevel, sharedOffset, layerIndex).w;
+	[branch] if (height >= EM_TERRAIN_OPAQUE_ALPHA)
+	{
+		if (tex.SampleLevel(SampTerrainParallaxSampler, uv, EM_TERRAIN_LAST_MIP).w >= EM_TERRAIN_OPAQUE_ALPHA)
+			height = EM_TERRAIN_NEUTRAL_HEIGHT;
+	}
+	return height;
+}
+#endif
+
 // Skip layers whose weight × HeightScale is below this fraction of the dominant layer.
 // Only used for linear height blends; vertex weights fade smoothly before the gate trips.
 static const float TERRAIN_LAYER_GATE_EPS = 0.02;
@@ -241,16 +261,16 @@ void ProcessTerrainHeightWeights(TerrainHeightBlend blend, float heights[EM_TERR
 
 #else
 
-#	define EM_TERRAIN_LAYER_SCALAR(N, THFLAG, THSAMPLER, COLSAMPLER, WGT)                                                                \
-		if ((WGT) > 0.01 && (WGT) * params[N].HeightScale >= layerGateThreshold) {                                                        \
-			[branch] if ((Permutation::ExtraFeatureDescriptor & (THFLAG)) != 0)                                                           \
-			{                                                                                                                             \
-				heights[N] = ScaleDisplacement(TerrainParallaxTexSample(THSAMPLER, coords, mipLevels[N], sharedOffset, N).x, params[N]);  \
-			}                                                                                                                             \
-			else                                                                                                                          \
-			{                                                                                                                             \
-				heights[N] = ScaleDisplacement(TerrainParallaxTexSample(COLSAMPLER, coords, mipLevels[N], sharedOffset, N).w, params[N]); \
-			}                                                                                                                             \
+#	define EM_TERRAIN_LAYER_SCALAR(N, THFLAG, THSAMPLER, COLSAMPLER, WGT)                                                               \
+		if ((WGT) > 0.01 && (WGT) * params[N].HeightScale >= layerGateThreshold) {                                                       \
+			[branch] if ((Permutation::ExtraFeatureDescriptor & (THFLAG)) != 0)                                                          \
+			{                                                                                                                            \
+				heights[N] = ScaleDisplacement(TerrainParallaxTexSample(THSAMPLER, coords, mipLevels[N], sharedOffset, N).x, params[N]); \
+			}                                                                                                                            \
+			else                                                                                                                         \
+			{                                                                                                                            \
+				heights[N] = ScaleDisplacement(TerrainColorHeight(COLSAMPLER, coords, mipLevels[N], sharedOffset, N), params[N]);        \
+			}                                                                                                                            \
 		}
 
 #	define EM_TERRAIN_FOREACH_LAYER(M)                                                                                 \
@@ -268,10 +288,10 @@ void ProcessTerrainHeightWeights(TerrainHeightBlend blend, float heights[EM_TERR
 #	if defined(TRUE_PBR)
 #		define EM_TERRAIN_BORROWED_COLOR_HEIGHT(N, INDEX)
 #	else
-#		define EM_TERRAIN_BORROWED_COLOR_HEIGHT(N, INDEX)                                                                                                  \
-			else                                                                                                                                            \
-			{                                                                                                                                               \
-				heights[N] = ScaleDisplacement(TerrainParallaxTexSample(LandscapeSeams::Color##INDEX, coords, mipLevels[N], sharedOffset, N).w, params[N]); \
+#		define EM_TERRAIN_BORROWED_COLOR_HEIGHT(N, INDEX)                                                                                          \
+			else                                                                                                                                    \
+			{                                                                                                                                       \
+				heights[N] = ScaleDisplacement(TerrainColorHeight(LandscapeSeams::Color##INDEX, coords, mipLevels[N], sharedOffset, N), params[N]); \
 			}
 #	endif
 #	define EM_TERRAIN_BORROWED_LAYER(N, INDEX, WGT)                                                                                                               \
