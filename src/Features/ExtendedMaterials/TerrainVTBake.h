@@ -77,8 +77,8 @@ private:
 	/** @brief Evicts the pages over land cells that were loaded or unloaded since the last call. */
 	void TrackLoadedCells(TerrainVT& terrainVT);
 
-	/** @brief False when a loaded quad over the page's interior has no pass this frame (`drawnQuads`, CellKey of quad indices). */
-	bool PassesCoverPage(const TerrainVT::Page& page, const std::unordered_set<uint32_t>& drawnQuads) const;
+	/** @brief False when a loaded quad the game does not hide lies under the page and has no pass this frame (`drawnQuads`, CellKey of quad indices). */
+	bool PassesCoverPage(const TerrainVT::Page& page, const LodTerrain& lodTerrain, const std::unordered_set<uint32_t>& drawnQuads) const;
 
 	/** @brief Saves the state the bake changes. */
 	void BeginBake();

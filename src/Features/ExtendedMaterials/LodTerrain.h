@@ -75,6 +75,9 @@ public:
 	/** @brief True when the resources could not be created; page bakes need the window constants. */
 	bool Failed() const { return !cb; }
 
+	/** @brief True when the game hides the loaded land of the quad at absolute quad indices (LodTerrainHidden). Render thread. */
+	bool QuadHidden(int32_t quadX, int32_t quadY) const;
+
 	/** @brief The absolute cells whose LAND data finished uploading since the last call. */
 	std::vector<std::pair<int32_t, int32_t>> TakeUploadedCells();
 
@@ -88,7 +91,10 @@ private:
 		float4 CameraPosAdjust;              // the draws' camera offset, for LOD land's vertex shader; w: 1 to snap LOD land
 		float4 SpecPower[kPaletteSize / 4];  // specular power of palette slice s in [s / 4][s % 4]
 		float4 Pbr[kPaletteSize];            // TruePBR palette slice s: its RMAOS map's mean times (roughness scale, 1, 1, specular level); 0 for a legacy set
+		uint32_t HiddenQuads[kCells][4];     // row: cell slot y; 4 bits per slot x, bit q set where the game hides quad q of a loaded cell
 	};
+	static constexpr uint32_t kHiddenCellsPerWord = 8;
+	static_assert(kCells == 4 * kHiddenCellsPerWord, "HiddenQuads packs a row of cells into one uint4");
 	STATIC_ASSERT_ALIGNAS_16(WindowCB);
 
 	struct LoadRequest
@@ -173,6 +179,11 @@ private:
 	void Upload(CellJob& job);
 	/** @brief Resets every data slot to unloaded: zero layer weights and the no-heights sentinel. */
 	void ClearData();
+	/**
+	 * @brief Collects the land quads the loaded cells hide into cbData. Not from the files: a child worldspace that
+	 * shares its parent's LAND still has its own flags.
+	 */
+	void UpdateHiddenQuads();
 	/** @brief Resets cell (x, y)'s data slot to unloaded. */
 	void ClearSlot(int32_t x, int32_t y);
 	static uint32_t Key(int32_t x, int32_t y) { return (static_cast<uint32_t>(x) & 0xFFFF) | (static_cast<uint32_t>(y) << 16); }
