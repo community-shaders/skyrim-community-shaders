@@ -36,6 +36,12 @@ static std::filesystem::path GetPresetFileName(const std::string& packId, const 
 	return Util::PathHelpers::FromUtf8(std::format("{}_{}.json", packId, featureShortName));
 }
 
+/** @brief Whether a Baseline export carries the entry. */
+static bool IsExportedUserEntry(const SceneSettingsManager::SettingEntry& entry)
+{
+	return entry.source == SceneSettingsManager::EntrySource::User && !entry.paused;
+}
+
 void SceneSettingsManager::DiscoverOverwrites(SceneType type)
 {
 	if (!IsEntryListSceneType(type))
@@ -163,20 +169,35 @@ std::vector<std::filesystem::path> SceneSettingsManager::FindUserEntryFiles(cons
 	const auto packRoot = Util::PathHelpers::GetUnifiedPackPath(packId);
 	std::set<std::filesystem::path> found;
 	const auto collect = [&](const std::vector<SettingEntry>& sourceEntries, const std::filesystem::path& sceneDir) {
-		for (const auto& entry : sourceEntries) {
-			if (entry.source != EntrySource::User || entry.paused)
+		std::map<std::pair<std::filesystem::path, std::string>, std::vector<const SettingEntry*>> groups;
+		for (const auto& entry : sourceEntries)
+			if (IsExportedUserEntry(entry))
+				groups[{ GetOverwriteDir(sceneDir, entry.period), entry.featureShortName }].push_back(&entry);
+		for (const auto& [key, groupEntries] : groups) {
+			const auto& [directory, featureShortName] = key;
+			if (std::error_code ec; !std::filesystem::is_directory(directory, ec))
 				continue;
-			auto path = GetOverwriteDir(sceneDir, entry.period) / GetPresetFileName(packId, entry.featureShortName);
-			if (std::error_code ec; std::filesystem::exists(path, ec))
-				found.insert(std::move(path));
+			const auto fileName = GetPresetFileName(packId, featureShortName);
+			for (const auto& path : GetSortedJsonFiles(directory, "preset files"))
+				if (path.filename() == fileName || OverwriteFileHasAnySetting(path, featureShortName, groupEntries))
+					found.insert(path);
 		}
+	};
+	const auto collectSets = [&](const PeriodicSceneConfig& config, const std::filesystem::path& sceneDir) {
+		collect(config.entries, sceneDir);
+		if (std::ranges::any_of(config.entries, IsExportedUserEntry))
+			ForEachOverwriteSetDir(sceneDir, [&](const std::filesystem::path& directory, TimeOfDayPeriod) {
+				for (const auto& path : GetSortedJsonFiles(directory, "preset files"))
+					if (HasOtherTimeOfDayMode(path, config.timeOfDayEnabled))
+						found.insert(path);
+			});
 	};
 	for (const auto type : { SceneType::InteriorOnly, SceneType::TimeOfDay })
 		collect(GetEntries(type), GetOverwritesPath(type, packRoot));
 	for (const auto& [weatherId, config] : weatherSceneConfigs)
-		collect(config.entries, GetWeatherOverwritesDir(packRoot) / Util::FormIdToSpid(weatherId));
+		collectSets(config, GetWeatherOverwritesDir(packRoot) / Util::FormIdToSpid(weatherId));
 	for (const auto& [configKey, config] : locationSceneConfigs)
-		collect(config.entries, GetLocationOverwritesDir(packRoot) / config.formKey);
+		collectSets(config, GetLocationOverwritesDir(packRoot) / config.formKey);
 	return { found.begin(), found.end() };
 }
 
@@ -396,6 +417,13 @@ try {
 				context.period = period;
 				bakeContext(context, config.entries, allowedRoot, sceneDir, sceneLabel, metadata);
 			}
+			// The first mode discovery reads picks the set for the whole scene, so the files a merge keeps must agree.
+			if (userLayersOnly && std::ranges::any_of(config.entries, IsExportedUserEntry))
+				ForEachOverwriteSetDir(sceneDir, [&](const std::filesystem::path& directory, TimeOfDayPeriod) {
+					for (const auto& path : GetSortedJsonFiles(directory, "preset files"))
+						if (!SetOverwriteFileTimeOfDayMode(path, config.timeOfDayEnabled))
+							throw std::runtime_error("Could not update " + Util::PathHelpers::ToUtf8(path));
+				});
 		};
 
 		const auto weatherRoot = GetWeatherOverwritesDir(packRoot);

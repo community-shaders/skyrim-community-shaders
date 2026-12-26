@@ -610,6 +610,7 @@
     "cs_editor.scene_export_compat_tooltip": "Records which Community Shaders build, features and plugins this pack expects. The Presets browser warns when they do not match.",
     "cs_editor.scene_export_confirm": "Export",
     "cs_editor.scene_export_conflicts_active": "'{name}' was exported but not applied: it changes values the active preset also sets. Your edits are kept.",
+    "cs_editor.scene_export_conflicts_enabled": "'{name}' was updated and is still enabled, but it now changes values the active preset also sets. Your scene edits are kept.",
     "cs_editor.scene_export_cover": "Cover (poster)",
     "cs_editor.scene_export_create_message": "Write your settings out as the preset '{}'?",
     "cs_editor.scene_export_cs_version": "CS version",

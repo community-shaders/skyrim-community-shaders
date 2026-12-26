@@ -237,7 +237,7 @@ public:
 	static std::vector<std::filesystem::path> FindPresetFiles(const std::string& packId);
 	/// same, under any pack root
 	static std::vector<std::filesystem::path> FindPresetFiles(const std::filesystem::path& packRoot, const std::string& packId);
-	/** @brief The pack's existing scene files that a Baseline export would merge the user's entries into. */
+	/** @brief The pack's existing scene files that a Baseline export of the user's entries would change or delete. */
 	std::vector<std::filesystem::path> FindUserEntryFiles(const std::string& packId) const;
 
 	using PresetType = UnifiedPresetCatalog::PresetType;

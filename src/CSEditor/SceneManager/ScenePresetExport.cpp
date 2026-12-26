@@ -1127,11 +1127,16 @@ void ScenePresetExport::Draw()
 				RequestApplyExportedPack(*manager, sanitizedName, info.type != PresetType::Baseline || info.includeUserScene);
 			} else {
 				catalog.ReapplyIfInUse(sanitizedName);
-				if (!baselineOnly)
-					EditorWindow::GetSingleton()->ShowNotification(
-						I18n::GetSingleton()->Format("cs_editor.scene_export_conflicts_active", { { "name", sanitizedName } },
-							"'{name}' was exported but not applied: it changes values the active preset also sets. Your edits are kept."),
-						Util::Colors::GetWarning(), EditorWindow::kLongNotificationDuration);
+				if (!baselineOnly) {
+					auto* i18n = I18n::GetSingleton();
+					// An enabled pack is already live, so its new values are in use whether or not they conflict.
+					const auto message = catalog.IsScenePackEnabled(sanitizedName) ?
+					                         i18n->Format("cs_editor.scene_export_conflicts_enabled", { { "name", sanitizedName } },
+												 "'{name}' was updated and is still enabled, but it now changes values the active preset also sets. Your scene edits are kept.") :
+					                         i18n->Format("cs_editor.scene_export_conflicts_active", { { "name", sanitizedName } },
+												 "'{name}' was exported but not applied: it changes values the active preset also sets. Your edits are kept.");
+					EditorWindow::GetSingleton()->ShowNotification(message, Util::Colors::GetWarning(), EditorWindow::kLongNotificationDuration);
+				}
 			}
 		}
 	}
