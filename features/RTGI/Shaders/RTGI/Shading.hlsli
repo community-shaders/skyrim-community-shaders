@@ -47,18 +47,34 @@ namespace RTGI
 	static const float LIGHT_CLEARANCE = 40.0;  // A light's own lamp or flame does not shadow it
 	static const float TRACED_ERROR = 4.0;      // The traced surface may lie this much below the drawn one
 	static const float FAR = 1e6;
-	static const float3 SNOW_ALBEDO = float3(0.75, 0.78, 0.82);
 
 	float3 SkyColor(float3 direction, float mip)
 	{
 		return max(0.0, ColorManagement::SceneToLinear(SkyTexture.SampleLevel(LinearClampSampler, direction, mip)));
 	}
 
+	// What snow reflects: the game's tint for the object over the mean of its texture
+	float3 SnowColor(uint flags)
+	{
+		// Where the glow takes up the bits, that of most mountains
+		if (flags & INSTANCE_GLOWS)
+			return Color::Albedo(ColorManagement::SRGBToWorking(float3(0.475, 0.518, 0.569)) * ColorManagement::DiffuseToWorking(float3(0.81, 0.81, 0.81)));
+		float3 v = float3(uint3(flags >> 16, flags >> 21, flags >> 27) & uint3(0x1F, 0x3F, 0x1F)) / float3(31.0, 63.0, 31.0);
+		return Color::Albedo(v * v);
+	}
+
 	float3 HitAlbedo(Hit hit, float3 normal)
 	{
 		float3 albedo = HitColor(hit.instance, hit.primitive, hit.barycentrics);
-		if (Instances[hit.instance].flags & INSTANCE_SNOW)
-			albedo = lerp(albedo, SNOW_ALBEDO, smoothstep(0.4, 0.7, normal.z));
+		uint flags = Instances[hit.instance].flags;
+		[branch] if (flags & INSTANCE_SNOW)
+		{
+			// The game's noise and the detail of its normals spread the edge about this far
+			static const float SPREAD = 0.2;
+			float steep = float(flags >> 6 & 0x1FF) / 511.0;
+			float upward = normal.z * (flags & INSTANCE_SNOW_WHOLE ? 1.0 : VertexAlpha(Instances[hit.instance].firstColor, hit.primitive, hit.barycentrics));
+			albedo = lerp(albedo, SnowColor(flags), smoothstep(steep - SPREAD, steep + SPREAD, upward));
+		}
 		// The more water lies above it, the more of the water's own color
 		if (UnderWater(hit)) {
 			// Its first two are its colors where it is deep and where it is shallow

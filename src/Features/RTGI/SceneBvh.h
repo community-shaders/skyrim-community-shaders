@@ -64,15 +64,17 @@ namespace RTGIScene
 	enum InstanceFlags : std::uint32_t
 	{
 		kInstanceAlphaTested = 1u << 0,
-		kInstanceSnow = 1u << 1,       ///< Projected snow covers what faces up
-		kInstanceWater = 1u << 2,      ///< What lies beneath shows through. How much of it is in the bits from the shifts below on
-		kInstanceGlows = 1u << 3,      ///< From kGlowPlaceShift on: its place among the glow colours
-		kInstanceGlowAlone = 1u << 4,  ///< Its glow does not take on its colour
-		kInstanceEffect = 1u << 5,     ///< It only adds light, by its place among the glow colours
+		kInstanceSnow = 1u << 1,        ///< Projected snow covers what faces up. How far up is in the bits from the shifts below on, and its colour
+		kInstanceWater = 1u << 2,       ///< What lies beneath shows through. How much of it is in the bits from the shifts below on
+		kInstanceGlows = 1u << 3,       ///< From kGlowPlaceShift on: its place among the glow colours
+		kInstanceGlowAlone = 1u << 4,   ///< Its glow does not take on its colour
+		kInstanceEffect = 1u << 5,      ///< It only adds light, by its place among the glow colours
+		kInstanceSnowWhole = 1u << 15,  ///< Of snow: the mesh does not say where it lies
 	};
 
 	constexpr std::uint32_t kWaterRangeShift = 6, kWaterPowerShift = 11, kWaterDepthShift = 16;
 	constexpr std::uint32_t kGlowPlaceShift = 16;
+	constexpr std::uint32_t kSnowSteepShift = 6, kSnowColorShift = 16;  ///< A glow takes the place of the colour
 
 	struct Bounds
 	{

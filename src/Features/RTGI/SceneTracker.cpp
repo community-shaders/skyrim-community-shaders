@@ -194,6 +194,24 @@ namespace RTGIScene
 			return a_property.flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen);
 		}
 
+		// Where and in what colour the game lays snow on an object, as its shader has it: over what faces up by more than this
+		// on average, in a tint of its own that its texture darkens
+		std::uint32_t SnowOf(const RE::BSLightingShaderProperty& a_property)
+		{
+			constexpr float kMeanNoise = 0.37f, kMeanTexture = 0.81f;  // Of the game's textures
+			const auto& linearLighting = globals::features::linearLighting;
+			const auto& given = a_property.projectedUVParams;  // How much the noise counts, a bias, its scale, and the least cosine
+			const float steep = std::clamp(given.alpha + (1.0f - given.alpha) * (given.green + given.red * kMeanNoise), 0.0f, 1.0f);
+			const auto& tint = a_property.projectedUVColor;
+			const auto color = linearLighting.SRGBToWorking({ tint.red, tint.green, tint.blue });
+			const float texture = linearLighting.IsLinearLightingActive() ? std::pow(kMeanTexture, 1.8f) : kMeanTexture;
+			const auto part = [&](float a_value, float a_most) { return static_cast<std::uint32_t>(std::sqrt(std::clamp(a_value * texture, 0.0f, 1.0f)) * a_most + 0.5f); };
+			// The vertices of a tree hold how far the wind moves them instead
+			const std::uint32_t whole = a_property.flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTreeAnim) ? kInstanceSnowWhole : 0u;
+			return kInstanceSnow | whole | static_cast<std::uint32_t>(steep * 511.0f + 0.5f) << kSnowSteepShift |
+			       (part(color.red, 31.0f) | part(color.green, 63.0f) << 5 | part(color.blue, 31.0f) << 11) << kSnowColorShift;
+		}
+
 		bool IsWater(const RE::BSGeometry& a_geometry)
 		{
 			const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
@@ -733,7 +751,7 @@ namespace RTGIScene
 				return false;
 		}
 		if (property->flags.all(Flag::kProjectedUV, Flag::kSnow))
-			a_flags |= kInstanceSnow;
+			a_flags |= SnowOf(static_cast<const RE::BSLightingShaderProperty&>(*property));
 		return true;
 	}
 
@@ -1011,6 +1029,8 @@ namespace RTGIScene
 		}
 		if (a_instance.material.effect)
 			return a_flags | kInstanceEffect | a_instance.glow << kGlowPlaceShift;
+		if (a_flags & kInstanceSnow)
+			a_flags &= (1u << kSnowColorShift) - 1;
 		return a_flags | kInstanceGlows | (physical ? kInstanceGlowAlone : 0) | a_instance.glow << kGlowPlaceShift;
 	}
 

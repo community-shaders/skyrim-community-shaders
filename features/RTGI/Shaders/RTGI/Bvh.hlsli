@@ -45,11 +45,12 @@ namespace RTGI
 	};
 
 	static const uint INSTANCE_ALPHA_TESTED = 1;
-	static const uint INSTANCE_SNOW = 2;
-	static const uint INSTANCE_WATER = 4;        // From bit 16 on how many units of it hide what lies beneath, and from bits 6 and 11 on how it does so
-	static const uint INSTANCE_GLOWS = 8;        // From bit 16 on its place in GlowColors
-	static const uint INSTANCE_EFFECT = 32;      // It only adds light to what lies behind it, and does not end a ray
-	static const uint INSTANCE_GLOW_ALONE = 16;  // Its glow does not take on its color
+	static const uint INSTANCE_SNOW = 2;             // From bit 6 on how far up a face must look for it, and from bit 16 on its color, unless it glows
+	static const uint INSTANCE_SNOW_WHOLE = 0x8000;  // The mesh does not say where it lies
+	static const uint INSTANCE_WATER = 4;            // From bit 16 on how many units of it hide what lies beneath, and from bits 6 and 11 on how it does so
+	static const uint INSTANCE_GLOWS = 8;            // From bit 16 on its place in GlowColors
+	static const uint INSTANCE_EFFECT = 32;          // It only adds light to what lies behind it, and does not end a ray
+	static const uint INSTANCE_GLOW_ALONE = 16;      // Its glow does not take on its color
 
 	StructuredBuffer<BvhNode> TopNodes : register(t0);
 	StructuredBuffer<BvhInstance> Instances : register(t1);
@@ -158,6 +159,14 @@ namespace RTGI
 			color += w[i] * UnpackColor(c[i]);
 		}
 		return color;
+	}
+
+	// How much of what the game projects on a mesh its vertices let through
+	float VertexAlpha(uint first, uint primitive, float2 barycentrics)
+	{
+		uint vertices01 = Triangles[primitive].vertices01;
+		uint3 c = uint3(VertexColors[first + (vertices01 & 0xFFFF)], VertexColors[first + (vertices01 >> 16)], VertexColors[first + Triangles[primitive].vertex2]);
+		return dot(float3(c >> 24) / 255.0, float3(1.0 - barycentrics.x - barycentrics.y, barycentrics));
 	}
 
 	float3 HitColor(uint instance, uint primitive, float2 barycentrics)

@@ -127,7 +127,7 @@ float3 MeanEffect(float2 uv, float4 vertexColor)
 
 	if (UseVertexColor && !Effect)
 		albedo *= ColorManagement::SRGBToWorking(vertexColor.rgb);
-	Colors[FirstColor + index] = PackColor(albedo);
+	Colors[FirstColor + index] = PackColor(albedo) | uint((UseVertexColor ? vertexColor.a : 1.0) * 255.0 + 0.5) << 24;
 #if !defined(LANDSCAPE)
 	if (FirstGlow)
 		Colors[FirstGlow + index] = PackColor(SampleMean(GlowMap, uv, true));
