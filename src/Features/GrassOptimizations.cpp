@@ -342,12 +342,12 @@ void GrassOptimizations::SetupOptimizedPass(const GrassBucket& b, bool isDepthPa
 	}
 }
 
-void GrassOptimizations::BindSpecializedPS(const GrassBucket& b, bool isSimplePass)
+bool GrassOptimizations::BindSpecializedPS(const GrassBucket& b, bool isSimplePass)
 {
 	auto* state = globals::state;
 	auto* shaderCache = globals::shaderCache;
 	if (!shaderCache->IsEnabled() || !state->currentShader || !state->customPixelShader)
-		return;
+		return false;
 
 	if (!basePassPS)
 		basePassPS = reinterpret_cast<ID3D11PixelShader*>(state->customPixelShader->shader);
@@ -375,9 +375,11 @@ void GrassOptimizations::BindSpecializedPS(const GrassBucket& b, bool isSimplePa
 		globals::d3d::context->PSSetShader(d3dPS, nullptr, 0);
 		boundOverridePS = d3dPS;
 	}
+
+	return isSimplePass && specialized;
 }
 
-void GrassOptimizations::DrawBucketDrawGroup(GrassBucket& b, uint32_t drawGroup, uint32_t tier)
+void GrassOptimizations::DrawBucketDrawGroup(GrassBucket& b, uint32_t drawGroup, uint32_t tier, bool simplePS)
 {
 	const auto& records = bucketStore.cullOutput.tiers[tier];
 	if (!((activeDrawGroupMask >> drawGroup) & 1u) || !records)
@@ -437,9 +439,9 @@ void GrassOptimizations::DrawBucketDrawGroup(GrassBucket& b, uint32_t drawGroup,
 	globals::game::shadowState->SetPSTexture(0, textures.diffuse->rendererTexture);
 
 	if (pbr && !IsGrassDepthTechnique()) {
-		if (textures.pbrMaterial)
-			TruePBR::SetGrassPBRTextures(textures.pbrMaterial, drawGroup >= kTierCount);
-		else
+		// The full shader stands in while the simple one compiles, so it needs the source grass's maps.
+		TruePBR::SetGrassPBRTextures(textures.pbrMaterial ? textures.pbrMaterial : b.tierTextures[0].pbrMaterial, simplePS);
+		if (!textures.pbrMaterial)
 			globals::game::shadowState->SetPSTexture(6, globals::game::graphicsState->GetRuntimeData().defaultTextureBlack->rendererTexture);
 	}
 
@@ -495,15 +497,15 @@ void GrassOptimizations::DrawBucket(GrassBucket& b, bool isSimplePass)
 {
 	const uint32_t baseDrawGroup = isSimplePass ? kTierCount : 0u;
 	bool simpleShading = isSimplePass;
-	BindSpecializedPS(b, simpleShading);
+	bool simplePS = BindSpecializedPS(b, simpleShading);
 
 	for (uint32_t tier = 0; tier < kTierCount; ++tier) {
 		// Simple shading samples no PBR maps except emissive.
 		const bool tierSimpleShading = isSimplePass || (b.drawResources.key.draw.pbrMaterial && !b.tierTextures[tier].pbrMaterial);
 		if (tierSimpleShading != simpleShading)
-			BindSpecializedPS(b, simpleShading = tierSimpleShading);
+			simplePS = BindSpecializedPS(b, simpleShading = tierSimpleShading);
 
-		DrawBucketDrawGroup(b, baseDrawGroup + tier, tier);
+		DrawBucketDrawGroup(b, baseDrawGroup + tier, tier, simplePS);
 	}
 }
 
