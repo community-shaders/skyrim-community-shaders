@@ -725,15 +725,16 @@ float GetLodLandNoiseMultiplier(float3 encodedColor, float2 uv)
 	return GetLodLandBlendMultiplier(GetLodLandBlendParameter(encodedColor), noise);
 }
 
-// Camera distances over which the noise fades in on terrain virtual texture pages. Loaded land has no noise, so it
-// starts past the 3 cells loaded land reaches at the default uGridsToLoad.
+// Distances from the camera, along the farther world axis, over which the noise fades in on terrain virtual texture
+// pages. Loaded land has no noise and is square, reaching up to 3 cells along an axis at the default uGridsToLoad.
 #		define LOD_LAND_PAGE_NOISE_START 12288.0
 #		define LOD_LAND_PAGE_NOISE_END 20480.0
 
 /// Noise multiplier of a terrain virtual texture page, for its display-encoded albedo: averages 1, so distant land
 /// keeps the brightness of loaded land. `encodedColor`: the LOD diffuse, which sets the strength.
-float GetLodLandPageNoiseMultiplier(float3 encodedColor, float2 uv, float cameraDistance)
+float GetLodLandPageNoiseMultiplier(float3 encodedColor, float2 uv, float2 cameraOffset)
 {
+	const float cameraDistance = max(abs(cameraOffset.x), abs(cameraOffset.y));
 	const float noise = GetLodLandNoiseMultiplier(encodedColor, uv) / GetLodLandBlendMultiplier(0.0, LOD_LAND_NOISE_MEAN);
 	return lerp(1.0, noise, smoothstep(LOD_LAND_PAGE_NOISE_START, LOD_LAND_PAGE_NOISE_END, cameraDistance));
 }
@@ -2044,7 +2045,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		const float coverage = lodTerrain.hit ? lodTerrain.albedo.a : 0.0;
 #		if defined(LODLANDNOISE)
 		// Far away the layers' own detail averages out, so the noise stands in for it.
-		const float pageNoise = SharedData::extendedMaterialSettings.EnableExtendedTerrainLodNoise ? GetLodLandPageNoiseMultiplier(sampledBaseColor.rgb, uv, length(input.WorldPosition.xy)) : 1.0;
+		const float pageNoise = SharedData::extendedMaterialSettings.EnableExtendedTerrainLodNoise ? GetLodLandPageNoiseMultiplier(sampledBaseColor.rgb, uv, input.WorldPosition.xy) : 1.0;
 #		else
 		const float pageNoise = 1.0;
 #		endif

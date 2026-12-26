@@ -214,8 +214,12 @@ inline float4 StochasticSampleLOD(float rnd, Texture2D tex, SamplerState samp, f
 	float2 jitter = float2(rnd - 0.5, frac(rnd * STOCHASTIC_LOD_PHI) - 0.5);
 	float2 j1 = (offset1 + jitter) * 0.01;
 	float2 j2 = (offset2 + float2(jitter.y, -jitter.x)) * 0.01;
-	float4 s1 = tex.SampleBias(samp, uv + j1, SharedData::MipBias);
-	float4 s2 = tex.SampleBias(samp, uv + j2, SharedData::MipBias);
+	// Gradients of the plain uv: the per-pixel jitter would otherwise pick a blurrier mip.
+	const float gradientScale = exp2(SharedData::MipBias);
+	const float2 uvDdx = ddx(uv) * gradientScale;
+	const float2 uvDdy = ddy(uv) * gradientScale;
+	float4 s1 = tex.SampleGrad(samp, uv + j1, uvDdx, uvDdy);
+	float4 s2 = tex.SampleGrad(samp, uv + j2, uvDdx, uvDdy);
 
 	sampledColor = lerp(s2, s1, STOCHASTIC_LOD_BLEND);
 	s1 = ColorManagement::DiffuseToWorking(s1);
