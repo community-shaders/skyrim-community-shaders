@@ -48,9 +48,9 @@ public:
 		float CollisionDistance = 2048.0f;
 		bool EnableMeshLOD = true;
 		bool EnableMidLOD = true;
-		float MidLODPixelSize = 8.0f;
+		float MidLODPixelSize = 25.0f;
 		bool EnableFarLOD = true;
-		float FarLODPixelSize = 4.0f;
+		float FarLODPixelSize = 14.0f;
 		float MeshLODBandPixels = 3.0f;
 	};
 
@@ -373,14 +373,14 @@ private:
 
 	bool IsBucketDrawable(const GrassBucket& b) const { return HasCurrentCull() && b.sliceTableCount; }
 
-	/** @brief Binds all geometry and material resources for a ready optimized bucket. */
-	void SetupOptimizedPass(const GrassBucket& b, bool isDepthPass, bool isSimplePass);
+	/** @brief Binds the geometry and material constants for a ready optimized bucket. */
+	void SetupOptimizedPass(const GrassBucket& b, bool isDepthPass);
 
-	/** @brief Binds the bucket's specialized pixel shader in color passes. */
-	void BindSpecializedPS(const GrassBucket& b, bool isSimplePass);
+	/** @brief Binds the bucket's specialized pixel shader in color passes. Returns true if it is the simple shader. */
+	bool BindSpecializedPS(const GrassBucket& b, bool isSimplePass);
 
-	/** @brief Issue a bucket's indirect draw for one active draw group. */
-	void DrawBucketDrawGroup(GrassBucket& b, uint32_t drawGroup, uint32_t tier);
+	/** @brief Issue a bucket's indirect draw for one active draw group. @param simplePS The bound pixel shader samples no PBR maps except emissive. */
+	void DrawBucketDrawGroup(GrassBucket& b, uint32_t drawGroup, uint32_t tier, bool simplePS = false);
 
 	/** @brief Issue a bucket's indirect draw for each active tier. */
 	void DrawBucket(GrassBucket& b, bool isSimplePass);
