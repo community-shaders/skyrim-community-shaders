@@ -69,7 +69,7 @@ namespace RTGI
 		uint2 corner = ProbeTile(probe) * RADIANCE_TILE;
 
 		// Rebuilds the sums from all stored rays instead of updating them
-		bool rebuild = full || Hash(probe ^ Hash(cycle * SliceStride + slice)) % RECOUNT == 0;
+		bool rebuild = full || Hash(probe ^ Hash(cycle * SLICE_STRIDE + slice)) % RECOUNT == 0;
 		uint count = rebuild && !full ? RAYS_PER_PROBE : EntryRayCount(entry), rays = rebuild ? count : 2 * count;
 		if (thread == 0) {
 			GroupMore = 0;
@@ -80,8 +80,8 @@ namespace RTGI
 		{
 			bool old = index >= count;
 			uint ray = rebuild && !full ? index : EntryRay(entry, slice, old ? index - count : index);
-			bool before = old || (!full && ray % SliceStride > slice);  // Traced in the previous cycle
-			float4 light = UnpackRay(old ? PreviousRays[(entry - FullCount) * SliceRays + index - count] : Rays[probe * RAYS_PER_PROBE + ray]);
+			bool before = old || (!full && ray % SLICE_STRIDE > slice);  // Traced in the previous cycle
+			float4 light = UnpackRay(old ? PreviousRays[(entry - FullCount) * SLICE_RAYS + index - count] : Rays[probe * RAYS_PER_PROBE + ray]);
 			GroupLight[index] = PackHalf(light.w > 0.0 ? SplitSky(light) : 0.0);
 			GroupTowards[index] = float4(RayDirection(ray, CycleRotation(before ? cycle - 1 : cycle)), light.w != 0.0 ? (old ? -1.0 : 1.0) : 0.0);
 			if (old && light.w == 0.0)

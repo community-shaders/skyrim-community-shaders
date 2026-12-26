@@ -1364,8 +1364,8 @@ void State::CheckTypedUAVLoadSupport()
 		{ DXGI_FORMAT_R32G32B32A32_FLOAT, "R32G32B32A32_FLOAT", "Grass Collision (collisionTexture), RTGI sums" },
 		{ DXGI_FORMAT_R16G16_UNORM, "R16G16_UNORM", "Terrain Shadows (RWTexShadowHeights)" },
 		{ DXGI_FORMAT_R8G8B8A8_UNORM, "R8G8B8A8_UNORM", "HDR Display UI brightness (uiTexture)" },
-		{ DXGI_FORMAT_R32G32_FLOAT, "R32G32_FLOAT", "RTGI distance atlas" },
-		{ DXGI_FORMAT_R16_FLOAT, "R16_FLOAT", "Vanilla volumetric lighting density (DensityRW)" },
+		{ DXGI_FORMAT_R16G16_FLOAT, "R16G16_FLOAT", "RTGI distance atlas" },
+		{ DXGI_FORMAT_R16_FLOAT, "R16_FLOAT", "Vanilla volumetric lighting density (DensityRW), RTGI radiance weights" },
 	};
 
 	bool anyUnsupported = false;

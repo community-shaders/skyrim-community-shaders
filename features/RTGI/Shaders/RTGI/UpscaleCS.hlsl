@@ -1,15 +1,14 @@
 #include "RTGI/Screen.hlsli"
 
-StructuredBuffer<float4> BlockSamples : register(t0);
+StructuredBuffer<RTGI::BlockSample> BlockSamples : register(t0);
 RWTexture2D<float3> IrradianceRW : register(u0);
 RWBuffer<uint> MissedArgumentsRW : register(u1);  // Dispatch arguments of GatherMissedCS, and the number of missed pixels in [3]
 RWStructuredBuffer<uint> MissedPixelsRW : register(u2);
 
 // Two samples from each of the 3x3 blocks
 static const uint NEARBY = 18;
-groupshared float4 GroupIrradiance[NEARBY];
-groupshared float3 GroupPosition[NEARBY];
-groupshared float3 GroupNormal[NEARBY];
+groupshared RTGI::BlockSample GroupSamples[NEARBY];
+groupshared float3 GroupNormal[NEARBY];  // 0 for no sample
 groupshared uint GroupMissed;
 groupshared uint GroupFirstMissed;
 
@@ -20,14 +19,13 @@ namespace RTGI
 		int2 last = int2(BlocksX, (Dimensions.y + BLOCK - 1) / BLOCK) - 1;
 		uint place = index / 2;
 		uint2 from = uint2(clamp(int2(block) + int2(place % 3, place / 3) - 1, 0, last));
-		uint first = ((from.y * BlocksX + from.x) * 2 + (index & 1)) * 2;
-		float4 geometry = BlockSamples[first + 1];
-		GroupIrradiance[index] = BlockSamples[first];
-		GroupPosition[index] = geometry.xyz;
-		GroupNormal[index] = UnpackDirection(asuint(geometry.w));
+		BlockSample near = BlockSamples[(from.y * BlocksX + from.x) * 2 + (index & 1)];
+		GroupSamples[index] = near;
+		GroupNormal[index] = any(near.position != 0.0) ? UnpackDirection(near.normal) : 0.0;
 	}
 
-	// Blends the samples of the four nearest blocks, weighted by plane distance and normal. False if none fits
+	// Blends the samples of the four nearest blocks, weighted by plane distance and normal, and evaluates the result for
+	// the pixel's own normal. False if none fits
 	bool Upscale(uint2 pixel, uint2 inBlock, out float3 irradiance)
 	{
 		irradiance = 0.0;
@@ -38,6 +36,7 @@ namespace RTGI
 		float2 f = frac((float2(inBlock) + 0.5) / float(BLOCK) + 0.5);
 		float planeScale = 1.0 / max(0.01 * length(position), 0.1);
 		float weightSum = 0.0;
+		float3 root = 0.0;
 		[unroll] for (uint i = 0; i < 4; i++)
 		{
 			uint2 offset = uint2(i & 1, i >> 1);
@@ -46,17 +45,16 @@ namespace RTGI
 			uint first = ((corner.y + offset.y) * 3 + corner.x + offset.x) * 2;
 			[unroll] for (uint layer = 0; layer < 2; layer++)
 			{
-				float4 light = GroupIrradiance[first + layer];
-				float plane = dot(normal, GroupPosition[first + layer] - position) * planeScale;
+				BlockSample near = GroupSamples[first + layer];
+				float plane = dot(normal, near.position - position) * planeScale;
 				float facing = saturate(dot(GroupNormal[first + layer], normal));
-				facing *= facing;
-				facing *= facing;
-				float weight = light.w * share * exp(-plane * plane) * facing * facing;
-				irradiance += weight * light.rgb;
+				float weight = share * exp(-plane * plane) * facing * facing;
+				root += weight * (near.root + normal.x * near.slope[0] + normal.y * near.slope[1] + normal.z * near.slope[2]);
 				weightSum += weight;
 			}
 		}
-		irradiance /= max(weightSum, 1e-3);
+		root = max(root, 0.0) / max(weightSum, 1e-3);
+		irradiance = root * root;
 		return weightSum >= 1e-3;
 	}
 }

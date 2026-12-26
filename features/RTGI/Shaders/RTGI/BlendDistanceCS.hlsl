@@ -13,8 +13,9 @@ groupshared uint GroupMore;                      // Set if a new probe's missing
 
 namespace RTGI
 {
-	static const uint THREADS = 128;    // Fewer than texels: groups mostly wait for memory, and small groups let more of them run at once
-	static const float FARTHEST = 2.6;  // Cells. Beyond the distance of any gather position
+	static const uint THREADS = 128;      // Fewer than texels: groups mostly wait for memory, and small groups let more of them run at once
+	static const float SHARPNESS = 50.0;  // Exponent of the cosine that weighs a ray for a texel
+	static const float FARTHEST = 2.6;    // Cells. Beyond the distance of any gather position
 
 	// Back faces are stored nearer than they are, so that the visibility test rejects what lies behind them
 	float Reach(float range)
@@ -24,7 +25,7 @@ namespace RTGI
 
 	float3 Weigh(float4 ray, float3 texelDirection)
 	{
-		return pow(max(dot(texelDirection, ray.xyz), 0.0), DistanceSharpness) * float3(ray.w, ray.w * ray.w, 1.0);
+		return pow(max(dot(texelDirection, ray.xyz), 0.0), SHARPNESS) * float3(ray.w, ray.w * ray.w, 1.0);
 	}
 
 	void Blend(uint entry, uint thread)
@@ -42,7 +43,7 @@ namespace RTGI
 		{
 			bool old = index >= count;
 			uint j = old ? index - count : index, ray = EntryRay(entry, slice, j);
-			float range = UnpackRay(old ? PreviousRays[(entry - FullCount) * SliceRays + j] : Rays[probe * RAYS_PER_PROBE + ray]).w;
+			float range = UnpackRay(old ? PreviousRays[(entry - FullCount) * SLICE_RAYS + j] : Rays[probe * RAYS_PER_PROBE + ray]).w;
 			GroupRays[index] = float4(RayDirection(ray, CycleRotation(old ? cycle - 1 : cycle)), min(Reach(range) / ProbeSpacing(probe), FARTHEST));
 			if (old && range == 0.0) {
 				GroupRays[index] = 0.0;  // Weight 0

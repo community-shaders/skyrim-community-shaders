@@ -7,8 +7,8 @@
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Permutation.hlsli"
 #define RTGI_FORWARD
+#include "RTGI/FarField.hlsli"
 #include "RTGI/Reflections.hlsli"
-#include "RTGI/Surroundings.hlsli"
 
 namespace RTGI
 {
@@ -17,6 +17,12 @@ namespace RTGI
 	{
 		uint flags = Permutation::ExtraShaderDescriptor;
 		return Grids[0].Ready && (flags & Permutation::ExtraFlags::InWorld) && !(flags & Permutation::ExtraFlags::InReflection);
+	}
+
+	// Whether surfaces get the directional light. In interiors it has no shadows, so it can be left to the probes
+	bool HasDirectionalLight()
+	{
+		return !(Grids[0].BouncedSun && LightsForward());
 	}
 
 	// The world camera's position. FrameBuffer::CameraPosAdjust differs while the first person arms are drawn
@@ -28,7 +34,7 @@ namespace RTGI
 	// Light around the camera with the sky, without the reflected sky setting. Linear
 	float3 SurroundingLight(float3 direction, float roughness)
 	{
-		float4 around = SampleSurroundings(LinearSampler, direction, roughness);
+		float4 around = SampleFarField(LinearSampler, direction, roughness);
 		return ColorManagement::SceneToLinear(around.rgb) + around.w * FilteredSky.SampleLevel(LinearSampler, direction, roughness * SKY_LAST_MIP).rgb;
 	}
 

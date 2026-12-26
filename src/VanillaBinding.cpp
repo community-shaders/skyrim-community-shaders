@@ -3,6 +3,7 @@
 #include "Deferred.h"
 #include "Features/CloudShadows.h"
 #include "Features/PhysicalSky.h"
+#include "Features/RTGI.h"
 #include "Features/TerrainShadows.h"
 #include "Globals.h"
 #include "ShaderCache.h"
@@ -102,6 +103,9 @@ namespace VanillaBinding
 			auto* reflections = REX::W32::AsReal(globals::game::renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV);
 			globals::d3d::context->PSSetShaderResources(4, 1, &reflections);
 			globals::game::shadowState->GetRuntimeData().PSResourceModifiedBits |= (1u << 4);
+			// The pass's inputs are bound now, and dynamic objects need them too
+			if (globals::features::rtgi.loaded)
+				globals::features::rtgi.ReflectInWater();
 		}
 	}
 }

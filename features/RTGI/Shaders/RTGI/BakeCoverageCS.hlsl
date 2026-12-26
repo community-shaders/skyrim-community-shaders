@@ -3,8 +3,8 @@
 
 StructuredBuffer<RTGI::BvhTriangle> MeshTriangles : register(t7);
 
-// Writes how much of an alpha tested triangle the test leaves, so that a ray needs no texture there: a byte for
-// the quarter at each corner and one for the middle. They lie before the mesh's colours, in reverse
+// Bakes the alpha test's coverage per triangle, so that traversal needs no texture reads: one byte for the quarter at each
+// corner and one for the centre. Stored in reverse order before the mesh's colours
 [numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID) {
 	static const uint TAPS = 8;
 	if (index >= TriangleCount)
@@ -20,7 +20,7 @@ StructuredBuffer<RTGI::BvhTriangle> MeshTriangles : register(t7);
 		vertexAlpha[k] = UseVertexAlpha ? (vertex.color >> 24) / 255.0 : 1.0;
 	}
 
-	// The mip whose texels are as far apart as the taps
+	// The mip whose texels match the distance of the taps
 	float2 size;
 	float mips;
 	Diffuse[0].GetDimensions(0, size.x, size.y, mips);

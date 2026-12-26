@@ -1,20 +1,59 @@
+#define GATHER_DIRECTIONS 4
 #include "RTGI/Screen.hlsli"
 
 StructuredBuffer<uint> BlockPixels : register(t0);
-RWStructuredBuffer<float4> BlockSamplesRW : register(u0);  // Two per sample: irradiance and validity, then position and normal
+RWStructuredBuffer<RTGI::BlockSample> BlockSamplesRW : register(u0);
+
+namespace RTGI
+{
+	// Gathers the light for the normal and for three directions tilted from it, and fits a linear function through the four
+	BlockSample GatherBlock(uint2 pixel)
+	{
+		static const float ALONG = 0.5, ASIDE = 0.8660254;  // Cosine and sine of the tilt
+		static const float2 around[3] = { float2(1.0, 0.0), float2(-0.5, 0.8660254), float2(-0.5, -0.8660254) };
+		float3 position, normal;
+		LoadSurface(pixel, position, normal);
+		float3 tangent = normalize(cross(normal, abs(normal.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+		float3 bitangent = cross(normal, tangent);
+
+		uint i;
+		float3 directions[GATHER_DIRECTIONS];
+		directions[0] = normal;
+		[unroll] for (i = 0; i < 3; i++)
+		{
+			directions[i + 1] = ALONG * normal + ASIDE * (around[i].x * tangent + around[i].y * bitangent);
+		}
+		Gathered gathered = GatherDirections(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), directions, true);
+
+		float3 straight = sqrt(AtLeast(gathered.light[0], normal, MinLight)), mean = 0.0, alongTangent = 0.0, alongBitangent = 0.0;
+		[unroll] for (i = 0; i < 3; i++)
+		{
+			float3 tilted = sqrt(AtLeast(gathered.light[i + 1], directions[i + 1], MinLight));
+			mean += tilted / 3.0;
+			alongTangent += tilted * (around[i].x * 2.0 / (3.0 * ASIDE));
+			alongBitangent += tilted * (around[i].y * 2.0 / (3.0 * ASIDE));
+		}
+		float3 alongNormal = (straight - mean) / (1.0 - ALONG);
+
+		BlockSample result;
+		result.root = straight - alongNormal;
+		result.normal = PackDirection(normal);
+		result.position = position;
+		[unroll] for (i = 0; i < 3; i++)
+		{
+			result.slope[i] = alongNormal * normal[i] + alongTangent * tangent[i] + alongBitangent * bitangent[i];
+		}
+		return result;
+	}
+}
 
 [numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID) {
 	uint2 dimensions = RTGI::Dimensions;
 	if (index >= RTGI::BlocksX * ((dimensions.y + RTGI::BLOCK - 1) / RTGI::BLOCK) * 2)
 		return;
 	uint picked = BlockPixels[index];
-	float4 irradiance = 0.0, geometry = 0.0;
-	if (picked != 0) {
-		float3 position, normal;
-		RTGI::LoadSurface(uint2((picked - 1) % dimensions.x, (picked - 1) / dimensions.x), position, normal);
-		irradiance = float4(RTGI::GatherSurface(position, normal), 1.0);
-		geometry = float4(position, asfloat(RTGI::PackDirection(normal)));
-	}
-	BlockSamplesRW[index * 2] = irradiance;
-	BlockSamplesRW[index * 2 + 1] = geometry;
+	RTGI::BlockSample result = (RTGI::BlockSample)0;
+	if (picked != 0)
+		result = RTGI::GatherBlock(uint2((picked - 1) % dimensions.x, (picked - 1) / dimensions.x));
+	BlockSamplesRW[index] = result;
 }

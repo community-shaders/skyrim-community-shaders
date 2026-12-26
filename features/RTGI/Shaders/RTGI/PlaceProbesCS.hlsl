@@ -52,7 +52,7 @@ namespace RTGI
 		uint state = asuint(ProbeDataRW[probe].w);
 		uint moves = state >> 24;
 		float spacing = ProbeSpacing(probe);
-		if (entry >= FullCount && (item.x >> 24) + 1 != SliceStride)
+		if (entry >= FullCount && (item.x >> 24) + 1 != SLICE_STRIDE)
 			return;
 		Shelter(entry, probe, item.y);
 		if (item.y < (state & 0xFFFFFF))

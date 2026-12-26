@@ -41,7 +41,7 @@ namespace RTGIScene
 		{
 			std::vector<std::uint32_t>& order;
 
-			// A child is a node index, or how many primitives a leaf holds, less one, above its first place in the order
+			// A child reference is a node index, or for a leaf kLeaf | (count - 1) << kCountShift | first index in the order
 			static constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 			static constexpr std::uint32_t kLeaf = 0x80000000u;
 			static constexpr std::uint32_t kCountShift = 28;
@@ -65,7 +65,7 @@ namespace RTGIScene
 				const auto& root = a_tree[0];
 				nodes.reserve(a_tree.size() / 2 + 1);
 				nodes.emplace_back();
-				std::vector<std::pair<std::uint32_t, std::uint32_t>> stack;  // A node here, and the first of its children there
+				std::vector<std::pair<std::uint32_t, std::uint32_t>> stack;  // Index in nodes, and index of the first child in a_tree
 				const auto refer = [&](const tinybvh::BVH::BVHNode& a_node) {
 					if (a_node.isLeaf())
 						return kLeaf | (a_node.triCount - 1) << kCountShift | a_node.leftFirst;
@@ -74,7 +74,7 @@ namespace RTGIScene
 					stack.push_back({ place, a_node.leftFirst });
 					return place;
 				};
-				// The root has one child, so that a lone leaf needs no case of its own
+				// An extra root with a single child, so that a tree of one leaf needs no special case
 				const auto first = refer(root);
 				nodes[0].bounds[0] = boundsOf(root);
 				nodes[0].children[0] = first;
@@ -93,14 +93,14 @@ namespace RTGIScene
 			struct Child
 			{
 				Bounds bounds;
-				std::uint32_t reference;  ///< Of a node here, or a leaf
+				std::uint32_t reference;  ///< See kLeaf
 			};
 
 			static BvhNode Pack(std::span<const Child> a_children)
 			{
-				constexpr float kSteps = 254.0f;  // One less than there are, for the rounding outwards
+				constexpr float kSteps = 254.0f;  // One step is reserved for rounding outwards
 				BvhNode node{};
-				std::memset(node.low, 0xFF, sizeof(node.low));  // No ray enters a place without a child
+				std::memset(node.low, 0xFF, sizeof(node.low));  // Inverted bounds, which no ray hits, for empty slots
 				Bounds all;
 				for (const auto& child : a_children)
 					all.Add(child.bounds);
@@ -125,7 +125,7 @@ namespace RTGIScene
 				return node;
 			}
 
-			// Each child in the place of the corner of the node it is most towards: the rays' order goes by those
+			// Assigns each child to the slot of the node corner it is closest to. Traversal orders the slots by ray octant
 			static std::array<Child, BvhNode::kChildren> Place(std::span<const Child> a_children)
 			{
 				std::array<Child, BvhNode::kChildren> placed;
@@ -156,8 +156,8 @@ namespace RTGIScene
 				return placed;
 			}
 
-			// Takes the place of its largest inner child with that one's children until a node has all it holds.
-			// What the leaves of a node hold comes to lie together in the order
+			// Collapses the binary tree into 8-wide nodes by repeatedly replacing the child with the largest area by its
+			// children. Sorts the order so that the primitives of a node's leaves are contiguous
 			std::vector<BvhNode> Widen()
 			{
 				std::vector<BvhNode> wide(1);
@@ -220,7 +220,7 @@ namespace RTGIScene
 			return builder.Widen();
 		}
 		tinybvh::BVH tree;
-		tree.c_int = 1000.0f;  // For it never to gather them in leaves, which would have to be split without regard to cost
+		tree.c_int = 1000.0f;  // Makes the builder split down to single instances by cost, instead of SplitLeafs doing it blindly
 		tree.customUserdata = const_cast<Bounds*>(a_bounds.data());
 		tree.Build([](const std::uint32_t a_index, tinybvh::bvhvec3& a_min, tinybvh::bvhvec3& a_max, void* a_data) {
 			const auto& b = static_cast<const Bounds*>(a_data)[a_index];
@@ -236,7 +236,7 @@ namespace RTGIScene
 	std::vector<BvhNode> BuildTriangleBvh(std::span<const float4> a_corners, std::vector<std::uint32_t>& a_order)
 	{
 		static_assert(sizeof(float4) == sizeof(tinybvh::bvhvec4));
-		constexpr std::uint32_t kOptimizations = 6;  // More find little
+		constexpr std::uint32_t kOptimizations = 6;  // More improve the tree only slightly
 		static const bool avx2 = IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE);
 		const auto count = static_cast<std::uint32_t>(a_corners.size() / 3);
 		Builder builder{ a_order, {} };
@@ -254,6 +254,69 @@ namespace RTGIScene
 		return builder.Widen();
 	}
 
+	std::vector<BvhNode> BuildSortedBvh(std::span<const Bounds> a_bounds, std::vector<std::uint32_t>& a_order)
+	{
+		constexpr std::uint32_t kWide = BvhNode::kChildren;
+		a_order.clear();
+		if (a_bounds.empty())
+			return { Builder::Pack({}) };
+		Bounds centers;
+		for (const auto& bounds : a_bounds)
+			centers.Add((bounds.min + bounds.max) * 0.5f);
+		const auto spread = [](float a_value) {
+			auto v = static_cast<std::uint32_t>(std::clamp(a_value, 0.0f, 1.0f) * 1023.0f);
+			v = (v | v << 16) & 0x030000FF;
+			v = (v | v << 8) & 0x0300F00F;
+			v = (v | v << 4) & 0x030C30C3;
+			return (v | v << 2) & 0x09249249;
+		};
+		std::vector<std::uint64_t> keys(a_bounds.size());  // Morton code, then the index
+		const float3 size = centers.max - centers.min;
+		const float extent = std::max({ size.x, size.y, size.z, 1.0f });
+		for (std::uint32_t i = 0; i < keys.size(); ++i) {
+			const float3 at = ((a_bounds[i].min + a_bounds[i].max) * 0.5f - centers.min) / extent;
+			keys[i] = static_cast<std::uint64_t>(spread(at.x) | spread(at.y) << 1 | spread(at.z) << 2) << 32 | i;
+		}
+		std::ranges::sort(keys);
+		std::vector<Builder::Child> children;
+		children.reserve(keys.size());
+		for (const auto key : keys) {
+			a_order.push_back(static_cast<std::uint32_t>(key));
+			children.push_back({ a_bounds[a_order.back()], Builder::kLeaf });
+		}
+		// Levels from the leaves to the root
+		std::vector<std::vector<BvhNode>> levels;
+		do {
+			const bool leaves = levels.empty();
+			auto& level = levels.emplace_back();
+			std::vector<Builder::Child> parents;
+			for (std::uint32_t first = 0; first < children.size(); first += kWide) {
+				const auto held = std::span(children).subspan(first, std::min<std::size_t>(kWide, children.size() - first));
+				auto& node = level.emplace_back(Builder::Pack(held));
+				auto& parent = parents.emplace_back();
+				for (std::uint32_t i = 0; i < held.size(); ++i) {
+					parent.bounds.Add(held[i].bounds);
+					if (leaves)
+						node.leaves[i] = static_cast<std::uint8_t>(1u | i << BvhNode::kOffsetShift);
+					else
+						node.scale |= 1u << (BvhNode::kInnerShift + i);
+				}
+				(leaves ? node.firstLeaf : node.firstNode) = first;
+			}
+			children = std::move(parents);
+		} while (children.size() > 1);
+		std::vector<BvhNode> nodes;
+		for (std::size_t level = levels.size(); level-- > 0;) {
+			const auto below = static_cast<std::uint32_t>(nodes.size() + levels[level].size());
+			for (auto& node : levels[level]) {
+				if (level)
+					node.firstNode += below;
+				nodes.push_back(node);
+			}
+		}
+		return nodes;
+	}
+
 	std::vector<BvhNode> JoinBvhs(std::span<const BvhNode> a_first, std::uint32_t a_firstCount, std::span<const BvhNode> a_second)
 	{
 		std::array<Builder::Child, 2> roots{};
@@ -261,7 +324,7 @@ namespace RTGIScene
 		for (std::size_t tree = 0; tree < trees.size(); ++tree) {
 			const auto& root = trees[tree].front();
 			if (!(root.scale >> BvhNode::kInnerShift) && std::ranges::none_of(root.leaves, [](std::uint8_t a_leaf) { return a_leaf != 0; }))
-				continue;  // Nothing in it
+				continue;  // Empty
 			auto& bounds = roots[tree].bounds;
 			for (int axis = 0; axis < 3; ++axis) {
 				const float step = std::bit_cast<float>((root.scale >> (8 * axis) & 0xFFu) << 23);
@@ -277,7 +340,7 @@ namespace RTGIScene
 		joined.push_back(Builder::Pack(roots));
 		joined[0].firstNode = 1;
 		joined[0].scale |= 3u << BvhNode::kInnerShift;
-		// The roots lie together, and then what is below each
+		// Children must be contiguous: both roots, then the rest of each tree
 		joined.push_back(a_first.front());
 		joined.push_back(a_second.front());
 		joined.insert(joined.end(), a_first.begin() + 1, a_first.end());
@@ -307,19 +370,44 @@ namespace RTGIScene
 		};
 		mix(vertices, static_cast<std::size_t>(Stride()) * vertexCount);
 		mix(reinterpret_cast<const std::uint8_t*>(indices), static_cast<std::size_t>(triangleCount) * 6);
+		if (positions)
+			mix(reinterpret_cast<const std::uint8_t*>(positions), sizeof(float4) * vertexCount);
+		if (skinned)
+			hash = ~hash;
 		return hash ^ (hash >> 32);
 	}
 
 	namespace
 	{
-		// Leaves out triangles a ray would hardly tell apart from fewer, larger ones. What is left uses the same vertices
-		void Simplify(std::vector<std::uint32_t>& a_indices, std::span<const float3> a_positions, std::span<const BakeVertex> a_vertices)
+		// Sorts the nodes so that each level of the tree is contiguous. Returns the first node of each level and the node count
+		std::vector<std::uint32_t> SortByLevel(std::vector<BvhNode>& a_nodes)
 		{
-			constexpr std::size_t kFewest = 32 * 3;  // Triangles worth the work
-			constexpr float kShare = 0.25f;          // Of the triangles, where the shape allows it
-			constexpr float kError = 3.0f;           // Units a surface may move by
-			constexpr float kRelativeError = 0.03f;  // Of the mesh's size: small things keep their shape
-			constexpr float kColorError = 0.01f;     // A vertex colour, or the share of a terrain texture, may be off by. Strips have little area to weigh theirs with, so this is strict
+			std::vector<BvhNode> sorted{ a_nodes.front() };
+			sorted.reserve(a_nodes.size());
+			std::vector<std::uint32_t> levels{ 0 };
+			while (levels.back() < sorted.size()) {
+				const auto end = static_cast<std::uint32_t>(sorted.size());
+				for (auto i = levels.back(); i < end; ++i) {
+					const auto from = sorted[i].firstNode;
+					sorted[i].firstNode = static_cast<std::uint32_t>(sorted.size());
+					for (int child = 0; child < std::popcount(sorted[i].scale >> BvhNode::kInnerShift); ++child)
+						sorted.push_back(a_nodes[from + child]);
+				}
+				levels.push_back(end);
+			}
+			a_nodes = std::move(sorted);
+			return levels;
+		}
+
+		// Reduces the triangle count where the error stays small. The remaining triangles use the original vertices
+		void Simplify(std::vector<std::uint32_t>& a_indices, std::span<const float3> a_positions, std::span<const BakeVertex> a_vertices, std::span<const SkinVertex> a_skin)
+		{
+			constexpr std::size_t kFewest = 32 * 3;  // Indices. Smaller meshes are left as they are
+			constexpr float kShare = 0.25f;          // Target share of triangles, if the errors allow it
+			constexpr float kError = 3.0f;           // Units
+			constexpr float kSkinnedError = 1.0f;    // Units. Reflections show characters directly, the probes only see the rest
+			constexpr float kRelativeError = 0.03f;  // Relative to the mesh size, to preserve small objects
+			constexpr float kColorError = 0.01f;     // Allowed change of vertex colours and terrain texture weights. Strict, as thin strips have little area to weight them by
 			if (a_indices.size() < kFewest)
 				return;
 			const auto* positions = &a_positions.front().x;
@@ -327,8 +415,8 @@ namespace RTGIScene
 			if (!(scale > 0.0f) || !std::isfinite(scale))
 				return;
 			const auto target = static_cast<std::size_t>(static_cast<float>(a_indices.size() / 3) * kShare) * 3;
-			const float error = std::min(kError / scale, kRelativeError);
-			// Three of the colour and six of the terrain's textures
+			const float error = std::min((a_skin.empty() ? kError : kSkinnedError) / scale, kRelativeError);
+			// Vertex colour (3) and terrain texture weights (6)
 			using Looks = std::array<float, 9>;
 			std::vector<Looks> looks(a_vertices.size());
 			for (std::size_t i = 0; i < looks.size(); ++i) {
@@ -340,9 +428,14 @@ namespace RTGIScene
 			}
 			Looks weights;
 			weights.fill(error / kColorError);
+			// Vertices that several bones share stay, as the rest pose does not show how they bend
+			constexpr float kSingleBone = 0.9f;  // Largest weight of a vertex that moves with one bone
+			std::vector<unsigned char> locked(a_skin.size());
+			for (std::size_t i = 0; i < locked.size(); ++i)
+				locked[i] = std::ranges::none_of(a_skin[i].weights, [](std::uint16_t a_weight) { return DirectX::PackedVector::XMConvertHalfToFloat(a_weight) > kSingleBone; });
 			std::vector<std::uint32_t> simplified(a_indices.size());
 			simplified.resize(meshopt_simplifyWithAttributes(simplified.data(), a_indices.data(), a_indices.size(), positions, a_positions.size(), sizeof(float3),
-				looks.front().data(), sizeof(Looks), weights.data(), weights.size(), nullptr, target, error, 0, nullptr));
+				looks.front().data(), sizeof(Looks), weights.data(), weights.size(), locked.empty() ? nullptr : locked.data(), target, error, 0, nullptr));
 			if (!simplified.empty())
 				a_indices = std::move(simplified);
 		}
@@ -363,16 +456,20 @@ namespace RTGIScene
 		const auto normalOffset = description.GetAttributeOffset(Vertex::VA_NORMAL);
 		const auto colorOffset = description.GetAttributeOffset(Vertex::VA_COLOR);
 		const auto landOffset = description.GetAttributeOffset(Vertex::VA_LANDDATA);
-		if (stride < 12)
+		const auto skinOffset = description.GetAttributeOffset(Vertex::VA_SKINNING);
+		if (stride < 12 && !a_source.positions)
+			return nullptr;
+		if (a_source.skinned && (!description.HasFlag(Vertex::VF_SKINNED) || skinOffset + sizeof(SkinVertex) > stride))
 			return nullptr;
 
 		auto mesh = std::make_unique<MeshData>();
 		std::vector<float3> positions(a_source.vertexCount), normals(a_source.vertexCount);
 		std::vector<float2> uvs(a_source.vertexCount);
+		std::vector<SkinVertex> skin(a_source.skinned ? a_source.vertexCount : 0);
 		mesh->vertices.resize(a_source.vertexCount);
 		for (std::uint32_t i = 0; i < a_source.vertexCount; ++i) {
 			const auto* vertex = a_source.vertices + static_cast<std::size_t>(i) * stride;
-			std::memcpy(&positions[i], vertex, sizeof(float3));
+			std::memcpy(&positions[i], a_source.positions ? reinterpret_cast<const std::uint8_t*>(a_source.positions + i) : vertex, sizeof(float3));
 			auto& bake = mesh->vertices[i];
 			bake = { 0, 0xFFFFFFFFu, { 0x000000FFu, 0 } };
 			if (hasUv && uvOffset + 4 <= stride) {
@@ -388,6 +485,8 @@ namespace RTGIScene
 				std::memcpy(&bake.color, vertex + colorOffset, 4);
 			if (hasLand && landOffset + 8 <= stride)
 				std::memcpy(bake.landWeights, vertex + landOffset, 8);
+			if (a_source.skinned)
+				std::memcpy(&skin[i], vertex + skinOffset, sizeof(SkinVertex));
 		}
 
 		struct Face
@@ -403,7 +502,7 @@ namespace RTGIScene
 			if (std::ranges::all_of(corner, [&](std::uint16_t a_index) { return a_index < a_source.vertexCount && std::isfinite(positions[a_index].LengthSquared()); }))
 				kept.insert(kept.end(), corner.begin(), corner.end());
 		}
-		Simplify(kept, positions, mesh->vertices);
+		Simplify(kept, positions, mesh->vertices, skin);
 		faces.reserve(kept.size() / 3);
 		corners.reserve(kept.size());
 		float facing = 0.0f;
@@ -433,6 +532,22 @@ namespace RTGIScene
 
 		std::vector<std::uint32_t> order;
 		mesh->nodes = BuildTriangleBvh(corners, order);
+		if (a_source.skinned) {
+			mesh->levels = SortByLevel(mesh->nodes);
+			std::map<std::uint32_t, Bounds> reach;
+			for (const auto& face : faces) {
+				for (const auto corner : face.v) {
+					const auto& vertex = skin[corner];
+					for (std::size_t i = 0; i < std::size(vertex.weights); ++i) {
+						if (vertex.weights[i])
+							reach[vertex.bones[i]].Add(positions[corner]);
+					}
+				}
+			}
+			for (const auto& [bone, bounds] : reach)
+				mesh->bones.push_back({ bone, bounds });
+			mesh->skin = std::move(skin);
+		}
 		if (mesh->nodes.size() > BvhNode::kMostPlaces)
 			return nullptr;
 		mesh->triangles.reserve(order.size());

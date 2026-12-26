@@ -1,17 +1,23 @@
 #include "Common/ColorManagement.hlsli"
 #include "RTGI/Bake.hlsli"
 
-// Writes a mesh's albedo to its vertices, so that a ray needs no texture where it hits
+// Bakes a mesh's albedo to its vertices, so that hits need no texture reads
 
 float4 UnpackUnorm4(uint v)
 {
 	return float4(v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, v >> 24) / 255.0;
 }
 
-// The mean light a texture reflects around the vertex, over the texel of the mip where one is as large as a
-// triangle, or the whole texture where it repeats. The mips hold means of encoded colours, which are darker:
-// this one is taken of linear ones. What an alpha test removes has no say
-float3 SampleMean(Texture2D<float4> image, float2 uv, bool glow)
+// Mirrors GetFacegenRGBTintBaseColor in Lighting.hlsl
+float3 TintSkin(float3 color)
+{
+	float3 tint = UnpackUnorm4(Tint).rgb * color * 2.0;
+	return saturate(color * color + tint - tint * color);
+}
+
+// Mean of a texture around a vertex, over an area about the size of a triangle. Averages finer mips in linear space, as
+// the mips themselves are averaged in gamma space and too dark. Transparent texels of alpha tested textures are ignored
+float3 SampleMean(Texture2D<float4> image, float2 uv, bool glow, bool skin = false)
 {
 	static const uint TAPS = 8;
 	float2 size;
@@ -27,6 +33,8 @@ float3 SampleMean(Texture2D<float4> image, float2 uv, bool glow)
 	for (uint i = 0; i < TAPS * TAPS; i++) {
 		float2 offset = (float2(i % TAPS, i / TAPS) + 0.5) / TAPS - 0.5;
 		float4 color = image.SampleLevel(LinearWrapSampler, uv + offset * texel, fine);
+		if (skin)
+			color.rgb = TintSkin(color.rgb);
 		float weight = AlphaTested && !glow ? max(color.a, 1e-3) : 1.0;
 		sum += weight * ColorManagement::SceneToLinear(glow ? ColorManagement::TextureToWorking(color.rgb) : Color::Albedo(ColorManagement::DiffuseToWorking(color.rgb)));
 		weightSum += weight;
@@ -36,7 +44,7 @@ float3 SampleMean(Texture2D<float4> image, float2 uv, bool glow)
 
 float3 SampleDiffuse(Texture2D<float4> diffuse, float2 uv)
 {
-	return SampleMean(diffuse, uv, false);
+	return SampleMean(diffuse, uv, false, Tint >> 24 == 2);
 }
 
 uint PackColor(float3 color)
@@ -53,9 +61,8 @@ float4 SamplePalette(float2 place)
 	return GlowMap.SampleLevel(LinearWrapSampler, clamp(place, 0.5 / size, 1.0 - 0.5 / size), 0);
 }
 
-// The light an effect adds around a place, over a square of the texture with the given side, summed as linear light.
-// A palette is looked up by the texture across and the vertex down, and is so steep that it must be looked up for
-// single texels: that of a mean is far darker than the mean of what it gives
+// Mean light of an effect over a square of the texture, averaged in linear space. Palettes are applied per tap: their
+// gradients are so steep that looking up the mean would be far too dark
 float3 SampleEffect(float2 uv, float side, uint taps, float4 vertexColor)
 {
 	float2 size;
@@ -125,7 +132,12 @@ float3 MeanEffect(float2 uv, float4 vertexColor)
 		albedo = SampleDiffuse(Diffuse[0], uv);
 #endif
 
-	if (UseVertexColor && !Effect)
+#if !defined(LANDSCAPE)
+	if (Tint >> 24 == 1)
+		albedo *= ColorManagement::SRGBToWorking(lerp(1.0, UnpackUnorm4(Tint).rgb, vertexColor.g));
+	else
+#endif
+		if (UseVertexColor && !Effect)
 		albedo *= ColorManagement::SRGBToWorking(vertexColor.rgb);
 	Colors[FirstColor + index] = PackColor(albedo) | uint((UseVertexColor ? vertexColor.a : 1.0) * 255.0 + 0.5) << 24;
 #if !defined(LANDSCAPE)

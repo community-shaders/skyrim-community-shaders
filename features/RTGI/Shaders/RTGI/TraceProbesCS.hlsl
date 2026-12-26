@@ -15,7 +15,7 @@ namespace RTGI
 	{
 		uint fullRays = (FullCount + GROUP - 1) / GROUP * GROUP * FIRST_RAYS;
 		bool full = index < fullRays;
-		uint place = full ? index : index - fullRays, rays = full ? FIRST_RAYS : SliceRays;
+		uint place = full ? index : index - fullRays, rays = full ? FIRST_RAYS : SLICE_RAYS;
 		uint listed = place / (GROUP * rays) * GROUP + place % GROUP, j = place / GROUP % rays;
 		if (listed >= (full ? FullCount : SliceCount))
 			return;
@@ -34,7 +34,7 @@ namespace RTGI
 		if (!Trace(origin, direction, FAR, false, seed, hit)) {
 			range = MAX_RAY_DISTANCE;
 			radiance = FarRadiance(direction) + EffectLight(hit);
-		} else if (!hit.frontFace && !(Instances[hit.instance].flags & INSTANCE_ALPHA_TESTED)) {
+		} else if (!hit.frontFace && !(LoadInstance(hit.instance).flags & INSTANCE_ALPHA_TESTED)) {
 			// The probe is inside solid geometry. Alpha tested meshes such as leaves have no inside
 			range = -hit.range;
 		} else {
@@ -47,12 +47,12 @@ namespace RTGI
 				if (UnderWater(hit) && hit.surface < hit.range)
 					MarkProbes(origin + direction * hit.surface, float3(0.0, 0.0, 1.0), -direction, false);
 			}
-			radiance = HitRadiance(hit, origin + direction * range, hit.frontFace ? normal : -normal, albedo, -direction, seed) + EffectLight(hit);
+			radiance = HitRadiance(hit, origin + direction * range, hit.frontFace ? normal : -normal, albedo, HitGlow(hit, albedo), -direction, seed) + EffectLight(hit);
 		}
 
 		uint slot = probe * RAYS_PER_PROBE + ray;
 		if (!full) {
-			PreviousRaysRW[listed * SliceRays + j] = RaysRW[slot];
+			PreviousRaysRW[listed * SLICE_RAYS + j] = RaysRW[slot];
 		} else {
 			// Marks the rays that are not traced yet, so that nothing is subtracted for them later
 			for (uint k = 1; k < RAYS_PER_PROBE / FIRST_RAYS; k++)

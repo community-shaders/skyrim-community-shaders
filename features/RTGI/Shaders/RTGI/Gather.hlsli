@@ -4,6 +4,11 @@
 #include "RTGI/Common.hlsli"
 #include "RTGI/Far.hlsli"
 
+// Directions that GatherDirections gathers at once
+#if !defined(GATHER_DIRECTIONS)
+#	define GATHER_DIRECTIONS 1
+#endif
+
 namespace RTGI
 {
 #if defined(RTGI_FORWARD)
@@ -98,17 +103,24 @@ namespace RTGI
 		}
 	};
 
-	// Irradiance / pi from one grid, multiplied by share: how much of the result this grid can provide
-	float3 GatherGrid(float3 surface, float3 normal, float3 view, float3 towards, bool fine, out float share)
+	struct Gathered
+	{
+		float3 light[GATHER_DIRECTIONS];
+	};
+
+	// Irradiance / pi from one grid, multiplied by share: how much of the result this grid can provide. The directions
+	// share the probes' weights, which cost more than the light
+	Gathered GatherGrid(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool fine, out float share)
 	{
 		float3 position = surface + normal * NormalBias + view * ViewBias;
-		float3 result = 0.0;
+		Gathered result = (Gathered)0;
+		uint d;
 		share = GridFade(position, fine);
 		[branch] if (share > 0.0)
 		{
 			float3 alpha;
 			int3 corner = GridCorner(position, fine, alpha);
-			float3 sum = 0.0;
+			Gathered sum = (Gathered)0;
 			float weightSum = 0.0;
 			Knowledge cell = (Knowledge)0;
 			[loop] for (uint i = 0; i < 8; i++)
@@ -123,35 +135,57 @@ namespace RTGI
 				weight *= ProbeWeight(info, tile, float3(coord) * GridSpacing(fine) + ProbeData[probe].xyz, surface, position, normal, fine);
 
 				// Blended as square roots
-				float3 stored = IrradianceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, towards), 0).rgb;
-				sum += weight * pow(max(stored, 0.0), IRRADIANCE_GAMMA * 0.5);
+				[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)
+				{
+					float3 stored = IrradianceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, towards[d]), 0).rgb;
+					sum.light[d] += weight * pow(max(stored, 0.0), IRRADIANCE_GAMMA * 0.5);
+				}
 				weightSum += weight;
 			}
 			share *= weightSum > 0.0 ? cell.Share() : 0.0;
-			sum /= max(weightSum, 1e-30);
-			result = share * sum * sum;
+			[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)
+			{
+				float3 mean = sum.light[d] / max(weightSum, 1e-30);
+				result.light[d] = share * mean * mean;
+			}
 		}
 		return result;
 	}
 
-	// Cosine weighted mean radiance over the hemisphere around a direction. Uses the fine grid if asked, then the coarse
-	// one for the remaining share, then the ambient light
-	float3 GatherTowards(float3 surface, float3 normal, float3 view, float3 towards, bool fine)
+	// Cosine weighted mean radiance over the hemisphere around each direction. Uses the fine grid if asked, then the coarse
+	// one for the remaining share, then the ambient light. Only ray hits leave out the fine grid. They also leave out the
+	// environment term of image based lighting: it comes from the probes, so light could grow with every round
+	Gathered GatherDirections(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool fine)
 	{
 		float remaining = 1.0, share;
-		float3 result = 0.0;
+		Gathered result = (Gathered)0;
 		if (fine) {
 			result = GatherGrid(surface, normal, view, towards, true, share);
 			remaining -= share;
 		}
 		[branch] if (remaining > 0.001)
 		{
-			result += remaining * GatherGrid(surface, normal, view, towards, false, share);
-			remaining *= 1.0 - share;
-			if (remaining > 0.001)
-				result += remaining * FarAmbient(towards, true);
+			Gathered coarse = GatherGrid(surface, normal, view, towards, false, share);
+			float beyond = remaining * (1.0 - share);
+			[unroll] for (uint d = 0; d < GATHER_DIRECTIONS; d++)
+			{
+				result.light[d] += remaining * coarse.light[d];
+				if (beyond > 0.001)
+					result.light[d] += beyond * FarAmbient(towards[d], fine);
+			}
 		}
 		return result;
+	}
+
+	// The same for one direction
+	float3 GatherTowards(float3 surface, float3 normal, float3 view, float3 towards, bool fine)
+	{
+		float3 directions[GATHER_DIRECTIONS];
+		[unroll] for (uint d = 0; d < GATHER_DIRECTIONS; d++)
+		{
+			directions[d] = towards;
+		}
+		return GatherDirections(surface, normal, view, directions, fine).light[0];
 	}
 
 	float3 GatherIrradiance(float3 position, float3 normal, float3 view, bool fine)

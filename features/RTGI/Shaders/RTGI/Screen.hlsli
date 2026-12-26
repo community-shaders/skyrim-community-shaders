@@ -28,6 +28,16 @@ namespace RTGI
 		return depth < 1.0;
 	}
 
+	// Light at one pixel of a block for any normal: the square root of the irradiance is root + the sum of normal[i] *
+	// slope[i]. Mirrors RTGI::SetupResources
+	struct BlockSample
+	{
+		float3 root;
+		uint normal;
+		float3 position;  // Relative to the camera. 0 for none
+		float3 slope[3];
+	};
+
 	float3 GatherSurface(float3 position, float3 normal)
 	{
 		return AtLeast(GatherIrradiance(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), true), normal, MinLight);

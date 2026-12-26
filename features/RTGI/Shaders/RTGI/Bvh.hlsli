@@ -1,6 +1,7 @@
 #ifndef __RTGI_BVH_HLSLI__
 #define __RTGI_BVH_HLSLI__
 
+#include "Common/SharedData.hlsli"
 #include "RTGI/Common.hlsli"
 
 static const uint BVH_STACK = 32;
@@ -50,6 +51,7 @@ namespace RTGI
 	static const uint INSTANCE_WATER = 4;            // Bits 16-31: depth in units at which it is opaque. Bits 6-10 and 11-15: range and power of the falloff
 	static const uint INSTANCE_GLOWS = 8;            // Bits 16-31: index into GlowColors
 	static const uint INSTANCE_EFFECT = 32;          // Additive: adds its light but does not end a ray
+	static const uint INSTANCE_ONE_SIDED = 64;       // Only in the dynamic BVH, whose instances have no snow
 	static const uint INSTANCE_GLOW_ALONE = 16;      // Its glow is not multiplied by its albedo
 
 	StructuredBuffer<BvhNode> TopNodes : register(t0);
@@ -57,7 +59,41 @@ namespace RTGI
 	StructuredBuffer<BvhNode> Nodes : register(t2);
 	StructuredBuffer<BvhTriangle> Triangles : register(t3);
 	StructuredBuffer<uint> VertexColors : register(t4);
+#if defined(BOTH_SCENES)
+	// The debug views also trace the dynamic BVH, while Dynamic is set
+	StructuredBuffer<BvhNode> DynamicTopNodes : register(t33);
+	StructuredBuffer<BvhInstance> DynamicInstances : register(t34);
+	static bool Dynamic = false;
+#endif
 	StructuredBuffer<float4> GlowColors : register(t23);  // Current emissive colours. w: offset of the glow map's vertex colours from the mesh's, 0 without one
+
+	BvhInstance LoadInstance(uint index)
+	{
+#if defined(BOTH_SCENES)
+		BvhInstance instance;
+		if (Dynamic)
+			instance = DynamicInstances[index];
+		else
+			instance = Instances[index];
+		return instance;
+#else
+		return Instances[index];
+#endif
+	}
+
+	BvhNode LoadTopNode(uint index)
+	{
+#if defined(BOTH_SCENES)
+		BvhNode node;
+		if (Dynamic)
+			node = DynamicTopNodes[index];
+		else
+			node = TopNodes[index];
+		return node;
+#else
+		return TopNodes[index];
+#endif
+	}
 
 	struct Hit
 	{
@@ -87,7 +123,7 @@ namespace RTGI
 		if (hit.instance == hit.water)
 			return 1.0;
 		static const float RANGE_STEPS = 24.0, POWER_STEPS = 8.0;
-		uint flags = Instances[hit.water].flags;
+		uint flags = LoadInstance(hit.water).flags;
 		float depth = saturate((hit.range - hit.surface) / max(float(flags >> 16), 1.0));
 		float clear = saturate((1.0 - depth) * RANGE_STEPS / max(float(flags >> 6 & 0x1F), 1.0));
 		return float2(depth, 1.0 - pow(clear, max(float(flags >> 11 & 0x1F), 1.0) / POWER_STEPS));
@@ -170,7 +206,7 @@ namespace RTGI
 
 	float3 HitColor(uint instance, uint primitive, float2 barycentrics)
 	{
-		return VertexColor(Instances[instance].firstColor, primitive, barycentrics);
+		return VertexColor(LoadInstance(instance).firstColor, primitive, barycentrics);
 	}
 
 	// Baked alpha test coverage of the quarter of a triangle that contains the point. See BakeCoverageCS.hlsl
@@ -184,11 +220,29 @@ namespace RTGI
 	float3 HitNormal(Hit hit)
 	{
 		float3 n = cross(Triangles[hit.primitive].e1, Triangles[hit.primitive].e2);
-		BvhInstance instance = Instances[hit.instance];
+		BvhInstance instance = LoadInstance(hit.instance);
 		if (instance.flags & INSTANCE_WATER)
 			return float3(0.0, 0.0, 1.0);
 		return normalize(n.x * instance.worldToObject[0].xyz + n.y * instance.worldToObject[1].xyz + n.z * instance.worldToObject[2].xyz);
 	}
+
+	// Emitted light
+	float3 HitGlow(Hit hit, float3 albedo)
+	{
+		BvhInstance instance = LoadInstance(hit.instance);
+		float4 glow = 0.0;
+		[branch] if (instance.flags & INSTANCE_GLOWS)
+		{
+			glow = GlowColors[instance.flags >> 16];
+			[branch] if (glow.w > 0.0)
+				glow.rgb *= VertexColor(instance.firstColor + uint(glow.w), hit.primitive, hit.barycentrics) * SharedData::linearLightingSettings.glowmapMult;
+		}
+		return instance.flags & INSTANCE_GLOW_ALONE ? glow.rgb : glow.rgb * albedo;
+	}
+
+	// Set for the dynamic BVH. Its rays pass through back faces that the game does not draw. The probes' rays hit
+	// them, to detect probes inside geometry
+	static bool CullBackFaces = false;
 
 	// Traverses both levels with one stack. Alpha tested triangles are hit with a probability of their coverage, derived
 	// from seed
@@ -220,7 +274,7 @@ namespace RTGI
 			if (inside)
 				n = Nodes[firstNode + node];
 			else
-				n = TopNodes[node];
+				n = LoadTopNode(node);
 			uint inner = n.scale >> 24;
 			uint entered = passes ? 0 : EnterChildren(n, o, inverse, hit.range);
 			if ((entered & inner) && depth < BVH_STACK) {
@@ -259,6 +313,8 @@ namespace RTGI
 						float v = dot(d, q) * scale;
 						float t = dot(e2, q) * scale;
 						if (determinant == 0.0 || !(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t < hit.range))
+							continue;
+						if (CullBackFaces && determinant < 0.0 && (flags & INSTANCE_ONE_SIDED))
 							continue;
 						// Hashes the vertices, not the index: spatial splits can duplicate a triangle
 						if ((flags & INSTANCE_ALPHA_TESTED) && Coverage(firstColor, primitive - firstTriangle, float2(u, v)) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
@@ -311,7 +367,7 @@ namespace RTGI
 			node = (group >> 16) + before;
 			if (instances >> top & 1) {
 				instanceIndex = node;
-				BvhInstance instance = Instances[instanceIndex];
+				BvhInstance instance = LoadInstance(instanceIndex);
 				firstNode = instance.firstNode;
 				firstTriangle = instance.firstTriangle;
 				firstColor = instance.firstColor;
@@ -329,7 +385,7 @@ namespace RTGI
 		}
 		// Water at its opaque depth, or without a ground, is the hit itself, except for rays from inside geometry
 		if (UnderWater(hit)) {
-			BvhInstance water = Instances[hit.water];
+			BvhInstance water = LoadInstance(hit.water);
 			if (!found || (hit.frontFace && hit.range - hit.surface >= float(water.flags >> 16))) {
 				found = true;
 				hit.range = hit.surface;

@@ -1,4 +1,7 @@
+#define BOTH_SCENES
+
 #include "Common/ColorManagement.hlsli"
+#include "RTGI/Dynamic.hlsli"
 #include "RTGI/Reflections.hlsli"
 #include "RTGI/Screen.hlsli"
 #include "RTGI/Shading.hlsli"
@@ -8,7 +11,7 @@ Texture2D<unorm float3> AlbedoTexture : register(t15);
 Texture2D<unorm float> Masks2Texture : register(t16);  // Vertex occlusion, inverted
 Texture2D<unorm float4> OcclusionTexture : register(t17);
 RWTexture2D<float4> MainRW : register(u0);
-RWStructuredBuffer<uint> CountsRW : register(u1);  // Pixels that match, are only on screen, only in the hierarchy, or sky in both
+RWStructuredBuffer<uint> CountsRW : register(u1);  // Pixels per kind: match, only on screen, only in the BVH, sky in both
 
 namespace RTGI
 {
@@ -24,6 +27,9 @@ namespace RTGI
 	static const uint VIEW_SCREEN_COLOR = 10;
 	static const uint VIEW_OCCLUSION = 11;
 	static const uint VIEW_REFLECTION = 12;
+	static const uint VIEW_DYNAMIC = 13;
+	static const uint NO_INSTANCE = 0xFFFFFFFF;
+	static const float DYNAMIC_TOLERANCE = 4.0;
 
 	float3 ProbeLight(uint probe, float3 normal)
 	{
@@ -55,8 +61,8 @@ namespace RTGI
 		return enter <= min(min(far.x, far.y), min(far.z, limit)) * 1.0000005;
 	}
 
-	// Walks a grid's cells along the view ray. A cell holds its probe whole: it moves at most 0.45 of a cell
-	// and is drawn with a radius of 0.05
+	// Finds the nearest probe sphere by stepping through the grid cells along the view ray. A probe's sphere never leaves
+	// its cell: it is offset by at most 0.45 cells and has a radius of 0.05
 	void FindDrawn(float3 eye, float3 direction, bool fine, inout float limit, inout uint found, inout float3 foundNormal)
 	{
 		float3 inverse = InverseDirection(direction);
@@ -112,50 +118,128 @@ namespace RTGI
 
 	float3 InstanceColor(uint instance)
 	{
-		uint h = Hash(Instances[instance].firstTriangle);
+		uint h = Hash(LoadInstance(instance).firstTriangle);
 		return float3(h & 0xFF, (h >> 8) & 0xFF, (h >> 16) & 0xFF) / 255.0;
 	}
 
-	float3 DrawScene(uint2 pixel, float3 eye, float3 direction, float shown)
+	// Nearest hit in either BVH
+	struct Seen
 	{
-		uint seed = Hash(pixel.y * Dimensions.x + pixel.x);
-		Hit hit;
-		bool found = Trace(eye, direction, FAR, false, seed, hit);
-		if (DebugView == VIEW_COST)
-			return Color::TurboColormap(float(hit.steps) / 200.0);
-		float3 normal = found ? HitNormal(hit) : -direction;
-		float shade = 0.3 + 0.7 * abs(dot(normal, direction));
-		if (DebugView == VIEW_MATCH) {
-			// Red is only on screen, blue only in the hierarchy
-			float traced = found ? hit.range : FAR;
-			float tolerance = 4.0 + 0.01 * shown;
-			uint kind = traced > shown + tolerance ? 1 : (traced < shown - tolerance ? 2 : (found ? 0 : 3));
-			InterlockedAdd(CountsRW[kind], 1);
-			static const float3 colors[4] = { float3(0.1, 0.6, 0.1), float3(0.9, 0.05, 0.05), float3(0.1, 0.2, 1.0), float3(0.1, 0.1, 0.1) };
-			return colors[kind] * shade;
+		bool found;
+		bool moving;    // A dynamic object
+		Hit hit;        // Its water and effects are those of the still scene
+		float3 normal;  // Facing the ray's origin
+		float3 albedo;
+		float3 glow;
+		float3 color;  // Of its instance
+	};
+
+	// What rays can hit: the still scene with the effects, and the dynamic objects, which only reflections trace. A loop,
+	// as every further copy of the traversal takes the compiler many seconds
+	Seen TraceScenes(float3 origin, float3 direction, float limit, bool still, uint seed)
+	{
+		Seen seen = (Seen)0;
+		seen.hit.range = limit;
+		seen.hit.surface = seen.hit.effect = 3e38;
+		[loop] for (uint scene = still ? 0 : 1; scene < 2; scene++)
+		{
+			Dynamic = CullBackFaces = scene == 1;
+			Hit hit;
+			bool found = Trace(origin, direction, seen.hit.range, false, seed, hit);
+			if (found) {
+				float3 normal = HitNormal(hit);
+				seen.found = true;
+				seen.moving = Dynamic;
+				seen.normal = dot(normal, direction) > 0.0 ? -normal : normal;
+				seen.albedo = HitAlbedo(hit, normal);
+				seen.glow = HitGlow(hit, seen.albedo);
+				seen.color = InstanceColor(hit.instance);
+			}
+			if (Dynamic) {
+				seen.hit.steps += hit.steps;
+				if (found) {
+					seen.hit.range = hit.range;
+					seen.hit.frontFace = true;
+					seen.hit.instance = NO_INSTANCE;
+				}
+			} else {
+				seen.hit = hit;
+			}
 		}
-		if (DebugView == VIEW_INSTANCES) {
-			float3 color = found ? InstanceColor(hit.instance) * shade : FarRadiance(direction);
-			// What only adds light shows whatever is behind it
-			return hit.effect < hit.range ? lerp(color, InstanceColor(hit.effectInstance), 0.5) : color;
-		}
-		if (!found)
-			return FarRadiance(direction) + EffectLight(hit);
-		if (DebugView == VIEW_NORMALS)
-			return hit.frontFace ? normal * 0.5 + 0.5 : float3(1.0, 0.0, 1.0);
-		float3 albedo = HitAlbedo(hit, normal);
-		if (DebugView == VIEW_ALBEDO)
-			return ColorManagement::SceneToLinear(albedo);
-		return HitRadiance(hit, eye + direction * hit.range, hit.frontFace ? normal : -normal, albedo, -direction, seed) + EffectLight(hit);
+		Dynamic = CullBackFaces = false;
+		return seen;
 	}
 
-	// The scene as if every surface were a polished mirror
-	float3 DrawReflection(uint2 pixel)
+	// Colour of a traced hit in the view, before the light of effects
+	float3 DrawHit(Seen seen, float3 eye, float3 direction, float shown, uint seed)
 	{
-		float3 position, normal;
-		float3 color = 0.0;
-		if (LoadSurface(pixel, position, normal))
-			color = GatherReflection(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), 0.1);
+		Hit hit = seen.hit;
+		float shade = 0.3 + 0.7 * abs(dot(seen.normal, direction));
+		float3 color;
+		if (DebugView == VIEW_INSTANCES)
+			color = seen.color * shade;
+		else if (DebugView == VIEW_NORMALS)
+			color = hit.frontFace ? seen.normal * 0.5 + 0.5 : float3(1.0, 0.0, 1.0);
+		else if (DebugView == VIEW_ALBEDO)
+			color = ColorManagement::SceneToLinear(seen.albedo);
+		else if (DebugView == VIEW_DYNAMIC)
+			// Red: well in front of the drawn surface
+			color = hit.range < shown - DYNAMIC_TOLERANCE ? float3(1.0, 0.0, 0.0) : ColorManagement::SceneToLinear(seen.albedo) * shade;
+		else
+			color = HitRadiance(hit, eye + direction * hit.range, seen.normal, seen.albedo, seen.glow, -direction, seed);
+		return color;
+	}
+
+	// Red: only on screen. Blue: only in the BVHs
+	float3 DrawMatch(Seen seen, float3 direction, float shown)
+	{
+		static const float3 colors[4] = { float3(0.1, 0.6, 0.1), float3(0.9, 0.05, 0.05), float3(0.1, 0.2, 1.0), float3(0.1, 0.1, 0.1) };
+		float traced = seen.found ? seen.hit.range : FAR;
+		float tolerance = 4.0 + 0.01 * shown;
+		uint kind = traced > shown + tolerance ? 1 : (traced < shown - tolerance ? 2 : (seen.found ? 0 : 3));
+		InterlockedAdd(CountsRW[kind], 1);
+		return colors[kind] * (seen.found ? 0.3 + 0.7 * abs(dot(seen.normal, direction)) : 1.0);
+	}
+
+	float3 DrawTraced(uint2 pixel, float3 eye, float3 direction, float shown, float3 screen)
+	{
+		uint seed = Hash(pixel.y * Dimensions.x + pixel.x);
+		bool traced = true;
+		float limit = FAR;
+		float3 missed = 0.0;
+		if (DebugView == VIEW_DYNAMIC) {
+			// Over the dimmed screen
+			limit = shown + DYNAMIC_TOLERANCE;
+			missed = 0.25 * screen;
+		} else if (DebugView == VIEW_REFLECTION) {
+			// The scene as if every surface were a polished mirror: the probes' light, and dynamic objects in front of it
+			float3 position, normal;
+			traced = LoadSurface(pixel, position, normal);
+			if (traced) {
+				missed = GatherReflection(position + eye, normal, -direction, 0.1);
+				eye += position + normal * RAY_START;
+				direction = reflect(direction, normal);
+			}
+			limit = DYNAMIC_REACH;
+		} else {
+			missed = FarRadiance(direction);
+		}
+		float3 color = missed;
+		if (traced) {
+			Seen seen = TraceScenes(eye, direction, limit, DebugView != VIEW_DYNAMIC, seed);
+			bool shows = DebugView == VIEW_REFLECTION ? seen.moving : seen.found;
+			if (DebugView == VIEW_COST)
+				color = Color::TurboColormap(float(seen.hit.steps) / 200.0);
+			else if (DebugView == VIEW_MATCH)
+				color = DrawMatch(seen, direction, shown);
+			else if (shows)
+				color = DrawHit(seen, eye, direction, shown, seed);
+			// Effects are blended over what is behind them, or add their light
+			if (DebugView == VIEW_INSTANCES && seen.hit.effect < seen.hit.range)
+				color = lerp(color, InstanceColor(seen.hit.effectInstance), 0.5);
+			else if (DebugView == VIEW_ALBEDO || DebugView == VIEW_LIGHTING)
+				color += EffectLight(seen.hit);
+		}
 		return color;
 	}
 
@@ -165,6 +249,7 @@ namespace RTGI
 		float shown = depth < 1.0 ? length(ScreenPosition(pixel, depth)) : FAR;
 		float3 direction = normalize(ScreenPosition(pixel, 0.5));
 		float3 eye = FrameBuffer::CameraPosAdjust.xyz;
+		float3 screen = ColorManagement::SceneToLinear(PreExposure::Decode(MainRW[pixel].rgb));
 		float3 color;
 		if (DebugView == VIEW_IRRADIANCE)
 			color = IrradianceTexture[pixel];
@@ -172,12 +257,10 @@ namespace RTGI
 			color = ColorManagement::SceneToLinear(AlbedoTexture[pixel]) * (1.0 - Masks2Texture[pixel]);
 		else if (DebugView == VIEW_OCCLUSION)
 			color = OcclusionTexture[pixel].w;
-		else if (DebugView == VIEW_REFLECTION)
-			color = DrawReflection(pixel);
-		else if (DebugView >= VIEW_PROBES)
-			color = DrawProbes(eye, direction, shown, ColorManagement::SceneToLinear(PreExposure::Decode(MainRW[pixel].rgb)));
+		else if (DebugView == VIEW_PROBES || DebugView == VIEW_PROBE_STATES)
+			color = DrawProbes(eye, direction, shown, screen);
 		else
-			color = DrawScene(pixel, eye, direction, shown);
+			color = DrawTraced(pixel, eye, direction, shown, screen);
 		return color;
 	}
 }

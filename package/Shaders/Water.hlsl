@@ -411,6 +411,7 @@ cbuffer PerGeometry : register(b2)
 
 #		if defined(RAYTRACED_GI)
 #			include "RTGI/Forward.hlsli"
+Texture2D<float4> RTGIDynamicTexture : register(t33);  // Dynamic objects reflected by flat water: premultiplied linear light, and their share
 #		endif
 
 static const float WATER_F0 = 0.02f;
@@ -966,6 +967,13 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 	float3 finalSsrReflectionColor = max(0, PreExposure::Decode(ssrReflectionColor.xyz));
 	float ssrFraction = saturate(ssrReflectionColor.w * distanceFactor * ssrAmount);
 	reflectionColor = lerp(reflectionColor, finalSsrReflectionColor, ssrFraction);
+#				if defined(RAYTRACED_GI)
+	[branch] if (RTGI::LightsForward())
+	{
+		float4 dynamic = RTGIDynamicTexture.SampleLevel(LinearSampler, ssrReflectionUvDR, 0);
+		reflectionColor = ColorManagement::SceneColor::ScaleAndAddLinear(reflectionColor, 1.0 - dynamic.w, dynamic.rgb);
+	}
+#				endif
 #			endif
 
 	return reflectionColor;

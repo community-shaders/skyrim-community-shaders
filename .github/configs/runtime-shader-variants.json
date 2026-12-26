@@ -73,6 +73,17 @@
             { "defines": ["CORTAO_SAMPLE_COUNT=12"] },
             { "defines": ["CORTAO_SAMPLE_COUNT=16"] }
         ],
+        "RTGI/PoseCS.hlsl": [{ "defines": [] }, { "defines": ["REFIT"] }],
+        "RTGI/ShadeDynamicCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
+            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY"] },
+            { "defines": ["WATER"] },
+            {
+                "defines": ["WATER", "IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY"]
+            }
+        ],
+        "RTGI/TraceDynamicCS.hlsl": [{ "defines": [] }, { "defines": ["WATER"] }],
         "RTGI/TraceProbesCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },

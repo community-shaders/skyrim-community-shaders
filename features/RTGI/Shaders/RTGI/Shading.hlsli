@@ -66,37 +66,23 @@ namespace RTGI
 	float3 HitAlbedo(Hit hit, float3 normal)
 	{
 		float3 albedo = HitColor(hit.instance, hit.primitive, hit.barycentrics);
-		uint flags = Instances[hit.instance].flags;
+		uint flags = LoadInstance(hit.instance).flags;
 		[branch] if (flags & INSTANCE_SNOW)
 		{
 			// Stands in for the game's noise texture and normal maps, which soften the snow's edge
 			static const float SPREAD = 0.2;
 			float steep = float(flags >> 6 & 0x1FF) / 511.0;
-			float upward = normal.z * (flags & INSTANCE_SNOW_WHOLE ? 1.0 : VertexAlpha(Instances[hit.instance].firstColor, hit.primitive, hit.barycentrics));
+			float upward = normal.z * (flags & INSTANCE_SNOW_WHOLE ? 1.0 : VertexAlpha(LoadInstance(hit.instance).firstColor, hit.primitive, hit.barycentrics));
 			albedo = lerp(albedo, SnowColor(flags), smoothstep(steep - SPREAD, steep + SPREAD, upward));
 		}
 		// Blends towards the water's colour with depth
 		if (UnderWater(hit)) {
 			// A water instance has two colours: deep, then shallow
-			uint first = Instances[hit.water].firstColor;
+			uint first = LoadInstance(hit.water).firstColor;
 			float2 depth = WaterDepth(hit);
 			albedo = lerp(albedo, lerp(UnpackColor(VertexColors[first + 1]), UnpackColor(VertexColors[first]), depth.x), depth.y);
 		}
 		return albedo;
-	}
-
-	// Emitted light
-	float3 HitGlow(Hit hit, float3 albedo)
-	{
-		BvhInstance instance = Instances[hit.instance];
-		float4 glow = 0.0;
-		[branch] if (instance.flags & INSTANCE_GLOWS)
-		{
-			glow = GlowColors[instance.flags >> 16];
-			[branch] if (glow.w > 0.0)
-				glow.rgb *= VertexColor(instance.firstColor + uint(glow.w), hit.primitive, hit.barycentrics) * SharedData::linearLightingSettings.glowmapMult;
-		}
-		return instance.flags & INSTANCE_GLOW_ALONE ? glow.rgb : glow.rgb * albedo;
 	}
 
 	// Light of an additive effect the ray passed through
@@ -262,7 +248,7 @@ namespace RTGI
 		float3 reflected = albedo * Color::BRDFScale, scene = glow;
 		scene += reflected * mapped;
 		float sunSeen = 1.0;
-		if (any(sun > 0.0) && (!SharedData::HasDirectionalShadows || MappedSun(position, normal, sunDirection, sunSeen))) {
+		if (any(sun > 0.0) && ((!SharedData::HasDirectionalShadows && !ShadowedSun) || MappedSun(position, normal, sunDirection, sunSeen))) {
 			scene += reflected * sun * sunSeen;
 			sun = 0.0;
 		}
@@ -301,13 +287,13 @@ namespace RTGI
 	}
 
 	// Radiance of a hit, seen through water if there is any. Water also reflects the probes' light
-	float3 HitRadiance(Hit hit, float3 position, float3 normal, float3 albedo, float3 view, uint seed)
+	float3 HitRadiance(Hit hit, float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint seed)
 	{
 		static const float3 up = float3(0.0, 0.0, 1.0);
 		float under = UnderWater(hit) ? hit.range - hit.surface : 0.0, depth = WaterDepth(hit).y;
 		float3 surface = position + view * under;
 		// The more the water hides the ground, the closer to its surface it is shaded
-		float3 radiance = ShadeHit(lerp(position, surface, depth), depth > 0.0 ? normalize(lerp(normal, up, depth)) : normal, albedo, HitGlow(hit, albedo) * (1.0 - depth), view, seed);
+		float3 radiance = ShadeHit(lerp(position, surface, depth), depth > 0.0 ? normalize(lerp(normal, up, depth)) : normal, albedo, glow * (1.0 - depth), view, seed);
 		[branch] if (MultiBounce && UnderWater(hit))
 		{
 			static const float WATER_REFLECTANCE = 0.02;

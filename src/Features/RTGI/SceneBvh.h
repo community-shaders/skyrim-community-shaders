@@ -9,28 +9,28 @@
 
 namespace RTGIScene
 {
-	/** @brief A node holds the bounds of up to eight children, in steps of a power of two from its own corner. A child
-	 *  has the place of the corner of the node it is towards, a bit an axis.
-	 *  Those that are nodes follow each other from firstNode, and what the leaves hold does from firstLeaf. */
+	/** @brief An 8-wide BVH node. Child bounds are quantized to 8 bits, relative to origin with a power of two step per axis.
+	 *  The slot of a child is the node corner it is closest to, one bit per axis, which gives the traversal order.
+	 *  Inner children are contiguous from firstNode, the primitives of leaf children from firstLeaf. */
 	struct BvhNode
 	{
 		static constexpr std::uint32_t kChildren = 8;
-		static constexpr std::uint32_t kLeafSize = 4;           ///< At most: a node's leaves reach 32 places
-		static constexpr std::uint32_t kMostPlaces = 1u << 16;  ///< Nodes of a tree, or instances: rays keep where to go next in 16 bits
+		static constexpr std::uint32_t kLeafSize = 4;           ///< Maximum primitives per leaf, as leaves store a 5 bit offset
+		static constexpr std::uint32_t kMostPlaces = 1u << 16;  ///< Maximum nodes of a tree, or instances, as the traversal stack uses 16 bit indices
 		static constexpr std::uint32_t kInnerShift = 24;
 		static constexpr std::uint32_t kOffsetShift = 3;
 
 		float3 origin;
-		std::uint32_t scale;  ///< The steps' exponents, 8 bits each, and from kInnerShift on which children are nodes
+		std::uint32_t scale;  ///< Three 8 bit float exponents of the steps, then the mask of inner children from kInnerShift
 		std::uint32_t firstNode;
 		std::uint32_t firstLeaf;
-		std::uint8_t leaves[kChildren];  ///< How many primitives, and from kOffsetShift on how far after firstLeaf
-		std::uint8_t low[2][3][4];       ///< By four children, axis and child
+		std::uint8_t leaves[kChildren];  ///< Primitive count | offset from firstLeaf << kOffsetShift
+		std::uint8_t low[2][3][4];       ///< [child / 4][axis][child % 4]
 		std::uint8_t high[2][3][4];
 	};
 	static_assert(sizeof(BvhNode) == 80);
 
-	/** @brief A triangle in mesh space, its front the side its vertex normals point to. */
+	/** @brief A triangle in mesh space, wound so that its geometric normal agrees with the vertex normals. */
 	struct BvhTriangle
 	{
 		float3 v0;
@@ -41,7 +41,7 @@ namespace RTGIScene
 	};
 	static_assert(sizeof(BvhTriangle) == 44);
 
-	/** @brief What the colour bake reads of a vertex. */
+	/** @brief Vertex attributes that the colour bake reads. */
 	struct BakeVertex
 	{
 		std::uint32_t uv;  ///< Two half floats, as the mesh stores them
@@ -50,7 +50,7 @@ namespace RTGIScene
 	};
 	static_assert(sizeof(BakeVertex) == 16);
 
-	/** @brief One placed mesh, as the top level refers to it. */
+	/** @brief A mesh instance in the top level. */
 	struct BvhInstance
 	{
 		float4 worldToObject[3];
@@ -64,17 +64,19 @@ namespace RTGIScene
 	enum InstanceFlags : std::uint32_t
 	{
 		kInstanceAlphaTested = 1u << 0,
-		kInstanceSnow = 1u << 1,        ///< Projected snow covers what faces up. How far up is in the bits from the shifts below on, and its colour
-		kInstanceWater = 1u << 2,       ///< What lies beneath shows through. How much of it is in the bits from the shifts below on
-		kInstanceGlows = 1u << 3,       ///< From kGlowPlaceShift on: its place among the glow colours
-		kInstanceGlowAlone = 1u << 4,   ///< Its glow does not take on its colour
-		kInstanceEffect = 1u << 5,      ///< It only adds light, by its place among the glow colours
-		kInstanceSnowWhole = 1u << 15,  ///< Of snow: the mesh does not say where it lies
+		kInstanceSnow = 1u << 1,        ///< Projected snow. Its cosine and colour are stored from kSnowSteepShift and kSnowColorShift
+		kInstanceWater = 1u << 2,       ///< Water. Its fog is stored from kWaterRangeShift, kWaterPowerShift and kWaterDepthShift
+		kInstanceGlows = 1u << 3,       ///< Emissive. Its index in the glow colours is stored from kGlowPlaceShift
+		kInstanceGlowAlone = 1u << 4,   ///< The emission is not multiplied by the albedo
+		kInstanceEffect = 1u << 5,      ///< Unlit effect that only emits. Its glow index is stored from kGlowPlaceShift
+		kInstanceOneSided = 1u << 6,    ///< The game does not draw its back faces. Only in the dynamic BVH, whose instances have no snow
+		kInstanceSnowWhole = 1u << 15,  ///< Snow is not masked by vertex alpha
 	};
 
 	constexpr std::uint32_t kWaterRangeShift = 6, kWaterPowerShift = 11, kWaterDepthShift = 16;
 	constexpr std::uint32_t kGlowPlaceShift = 16;
-	constexpr std::uint32_t kSnowSteepShift = 6, kSnowColorShift = 16;  ///< A glow takes the place of the colour
+	constexpr std::uint32_t kInstanceSnowBits = 0xFFC0 | kInstanceSnow;  ///< All but the colour
+	constexpr std::uint32_t kSnowSteepShift = 6, kSnowColorShift = 16;   ///< Emissive instances store their glow index in place of the snow colour
 
 	struct Bounds
 	{
@@ -87,25 +89,49 @@ namespace RTGIScene
 		float HalfArea() const;
 	};
 
-	/** @brief A tree over instances by their bounds, with one in each leaf. a_order receives them in the leaves' order. */
+	/** @brief Builds a BVH over instance bounds with one instance per leaf. a_order receives the instance indices in leaf order. */
 	std::vector<BvhNode> BuildInstanceBvh(std::span<const Bounds> a_bounds, std::vector<std::uint32_t>& a_order);
 
-	/** @brief A tree over triangles, three corners each. a_order receives them in the leaves' order: some more than once,
-	 *  where the parts of a long one lie in several leaves. */
+	/** @brief Builds a BVH over triangles of three corners each. a_order receives the triangle indices in leaf order. Spatial
+	 *  splits can put a triangle into several leaves, so indices may repeat. */
 	std::vector<BvhNode> BuildTriangleBvh(std::span<const float4> a_corners, std::vector<std::uint32_t>& a_order);
 
-	/** @brief One tree over two. What the second one's leaves hold comes after the a_firstCount that the first one's do. */
+	/** @brief Joins two BVHs under a new root. The primitives of the second follow the a_firstCount primitives of the first. */
 	std::vector<BvhNode> JoinBvhs(std::span<const BvhNode> a_first, std::uint32_t a_firstCount, std::span<const BvhNode> a_second);
+
+	/** @brief Builds a BVH of moderate quality very quickly, by sorting the instances along a Morton curve and grouping each
+	 *  eight neighbours. a_order receives the instance indices in leaf order. */
+	std::vector<BvhNode> BuildSortedBvh(std::span<const Bounds> a_bounds, std::vector<std::uint32_t>& a_order);
+
+	/** @brief Rest pose bounds of the vertices that a bone influences. A posed vertex lies between its positions under each of
+	 *  its bones, so the posed boxes of all bones together contain the posed mesh. */
+	struct BoneBounds
+	{
+		std::uint32_t bone = 0;
+		Bounds bounds;
+	};
+
+	/** @brief Bone weights and indices of a vertex, as the game stores them. */
+	struct SkinVertex
+	{
+		std::uint16_t weights[4];  ///< Half floats
+		std::uint8_t bones[4];
+	};
+	static_assert(sizeof(SkinVertex) == 12);
 
 	/** @brief A mesh ready for upload. */
 	struct MeshData
 	{
+		// Only for skinned meshes
+		std::vector<BoneBounds> bones;
+		std::vector<SkinVertex> skin;
+		std::vector<std::uint32_t> levels;  ///< First node of each tree level, then the node count
+
 		std::vector<BvhNode> nodes;
 		std::vector<BvhTriangle> triangles;
 		std::vector<BakeVertex> vertices;
 		Bounds bounds;
 		float uvDensity = 1.0f;  ///< Mean texture coordinate length across a triangle
-		std::uint64_t contentHash = 0;
 	};
 
 	/** @brief The engine's own copy of a mesh's vertices and indices. */
@@ -116,12 +142,14 @@ namespace RTGIScene
 		std::uint64_t descriptor = 0;
 		std::uint32_t vertexCount = 0;
 		std::uint32_t triangleCount = 0;
+		const float4* positions = nullptr;  ///< Separate positions, as of morphed faces. Null if they are in vertices
+		bool skinned = false;               ///< The mesh will be posed by its bones
 
 		std::uint32_t Stride() const { return static_cast<std::uint32_t>(descriptor & 0xF) * 4; }
 		std::uint64_t ContentHash() const;
 	};
 
-	/** @brief Decodes a mesh and builds its hierarchy. Returns null for one with no usable triangle. */
+	/** @brief Decodes and simplifies a mesh and builds its BVH. Returns null if it has no usable triangle. */
 	std::unique_ptr<MeshData> BuildMesh(const MeshSource& a_source);
 
 	/** @brief Runs jobs on a few low priority threads. */
@@ -141,7 +169,7 @@ namespace RTGIScene
 		std::vector<std::jthread> threads;
 	};
 
-	/** @brief A GPU buffer handed out in ranges of elements. It grows by copying itself into a larger one. */
+	/** @brief Allocates ranges of elements in a GPU buffer, which is replaced by a larger copy when full. */
 	class BufferPool
 	{
 	public:

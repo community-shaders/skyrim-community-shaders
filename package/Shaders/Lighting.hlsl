@@ -1002,7 +1002,7 @@ bool HasBackLighting()
 
 #	define LinearSampler SampColorSampler
 
-#	if defined(RAYTRACED_GI) && (!defined(DEFERRED) || defined(WETNESS_EFFECTS) || defined(TRUE_PBR))
+#	if defined(RAYTRACED_GI)
 #		include "RTGI/Forward.hlsli"
 #	endif
 #	if defined(RAYTRACED_GI) && defined(DEFERRED)
@@ -2743,6 +2743,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 	float3 dirLightColor = Color::DirectionalLight(DirLightColor.xyz);
+#	if defined(RAYTRACED_GI)
+	if (!RTGI::HasDirectionalLight())
+		dirLightColor = 0.0;
+#	endif
 
 #	if defined(EXP_HEIGHT_FOG)
 	if (SharedData::exponentialHeightFogSettings.enabled) {
@@ -3712,11 +3716,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(TESTCUBEMAP) && defined(ENVMAP) && defined(WORLD_REFLECTIONS)
+	// Turns surfaces with an environment map into perfect mirrors, to check reflections
 	baseColor.xyz = 0.0;
 	specularColor = 0.0;
 	diffuseColor = 0.0;
-	realReflection = true;
-	envColor = 1.0;
+	outputAlbedo = 0.0;
+	directionalAmbientColor = 0.0;
+	indirectLobeWeights.specular = 1.0;
 	material.Roughness = 0.0;
 	color.xyz = 0;
 #	endif

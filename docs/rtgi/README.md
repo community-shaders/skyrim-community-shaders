@@ -1,0 +1,113 @@
+# RTGI design
+
+RTGI replaces Skyrim's flat ambient light with light traced through the loaded world, and provides the reflections that
+the game's cube maps and the other ambient features would otherwise supply. It runs in compute shaders (`cs_5_0`) on the
+game's own D3D11 device and needs no ray tracing hardware.
+
+| Document                 | Contents                                                                |
+| ------------------------ | ----------------------------------------------------------------------- |
+| [scene.md](scene.md)     | How the scene graph becomes a BVH, how moving objects are kept apart    |
+| [probes.md](probes.md)   | Where probes are placed, what they store, when they update              |
+| [shading.md](shading.md) | How a ray hit is lit: shadow maps, light grid, light selection, bounces |
+| [screen.md](screen.md)   | How pixels read the probes: diffuse, reflections, occlusion, water      |
+
+## Goals
+
+- Light that matches the visible geometry, including what is off screen.
+- Playable on old hardware. The reference machine is a laptop with a Radeon Pro 5300M (4 GB) and an i7-9750H, rendering
+  at 1280x720.
+- A bounded cost per frame. Work that does not fit into the budget is delayed. The budget is higher for a moment when
+  everything on screen is new, see [Updates](probes.md#updates).
+- Correct results with the game's gamma space lighting and with Linear Lighting.
+
+## Overview
+
+Light is stored in probes, points in the world that each keep 256 rays. Pixels never trace diffuse rays: they
+interpolate the probes around them. This makes the cost of tracing independent of the resolution, and lets results
+accumulate over time without reprojection, so nothing is lost when the camera turns.
+
+```mermaid
+flowchart LR
+    A[Scene graph] -->|hooks, walk| B[BVH]
+    B --> C[Trace probe rays]
+    D[Shadow maps, light grid] --> C
+    C --> E[Update atlases]
+    E -->|bounced light| C
+    E --> F[Gather on screen]
+    F -->|probes used and missing| G[Schedule on the CPU]
+    G --> C
+```
+
+## Frame
+
+| When                       | Function              | Work                                                                                                                  |
+| -------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| After the depth prepass    | `Prepass`             | Ambient occlusion from the prepass depth. Binds the last frame's probes for forward shaders                           |
+| Before the deferred passes | `DrawIrradiance`      | Updates the BVH, schedules probes, traces, updates the atlases, prefilters the sky, gathers irradiance for the screen |
+| Deferred composite         | `DeferredCompositeCS` | Applies irradiance, occlusion and reflections                                                                         |
+| Forward passes             | `Forward.hlsli`       | Water, grass, particles and effects read the probes directly                                                          |
+| After the world            | `DrawDebugView`       | Optional debug views                                                                                                  |
+
+The CPU learns which probes the screen needs from buffers that are read back four frames later, so it does not wait for the
+GPU unless that is more than four frames behind.
+
+## Source
+
+| Path                                       | Contents                                                      |
+| ------------------------------------------ | ------------------------------------------------------------- |
+| `src/Features/RTGI.cpp`                    | Settings, probe scheduling, passes                            |
+| `src/Features/RTGI/SceneTracker.cpp`       | Follows the scene graph, manages meshes, materials, top level |
+| `src/Features/RTGI/SceneBvh.cpp`           | Mesh decoding, simplification, BVH building                   |
+| `features/RTGI/Shaders/RTGI/PoseCS.hlsl`   | Poses the characters of the dynamic BVH                       |
+| `src/Features/RTGI/LightGrid.cpp`          | Lists of the lights that reach each part of the world         |
+| `features/RTGI/Shaders/RTGI/Common.hlsli`  | Grid, atlas layout, ray directions                            |
+| `features/RTGI/Shaders/RTGI/Bvh.hlsli`     | Traversal                                                     |
+| `features/RTGI/Shaders/RTGI/Shading.hlsli` | Lighting of ray hits                                          |
+| `features/RTGI/Shaders/RTGI/Gather.hlsli`  | Interpolation of the probes                                   |
+| `features/RTGI/Shaders/RTGI/Forward.hlsli` | Entry points for the game's shaders                           |
+
+## Cost
+
+Whole frame on the reference machine at the same GPU clock, vanilla lighting. The baseline is the `dev` branch with
+Screen Space GI, Skylighting and Dynamic Cubemaps, which RTGI replaces.
+
+| Place        | RTGI    | `dev`   |
+| ------------ | ------- | ------- |
+| Riverwood    | 34.6 ms | 34.9 ms |
+| Whiterun     | 31.3 ms | 30.2 ms |
+| Dragonsreach | 23.0 ms | 23.0 ms |
+| Jorrvaskr    | 20.5 ms | 18.6 ms |
+
+The RTGI passes take 3.7 to 5.7 ms of these. The GPU clock of the reference machine varies by about 30 %, so timings are
+only comparable at equal clocks.
+
+**Memory.** Probes, rays and atlases take about 460 MB of video memory, and the textures that depend on the resolution
+about 30 MB more at 1280x720. The BVH and the baked colours add about 100 MB in a city. The feature's debug section shows
+the total.
+
+## Requirements
+
+RTGI needs Light Limit Fix, which provides the lights, and a graphics card that can read the texture formats of the probes
+in compute shaders. If one is missing or a shader fails to compile, RTGI switches itself off: the game's ambient light and
+ambient occlusion stay, and the feature's settings name the reason. The same applies while the shaders compile, which the
+shader cache's threads do in the background. Shaders that only serve one effect, such as reflections of dynamic objects,
+switch off only that.
+
+## Known limits
+
+- Distant land and trees beyond the loaded cells are not traced. Rays that leave the loaded cells see the sky.
+- Detail below the probe spacing comes from ambient occlusion, which only sees what is on screen.
+- With both minimum light settings at 0, interiors can be much darker than with the game's ambient light, which ignores
+  walls.
+- The faces of characters keep one expression in reflections.
+- With `Characters and Moving Objects in Reflections` off, loose objects are in no reflection, as the probes never contain
+  them.
+
+## Debugging
+
+The feature's debug section has views of the traced scene (meshes, colour, normals, lighting, ray cost), the probes
+(light, state) and the gathered light. The traced scene is drawn from both BVHs, so it also contains characters and moving
+objects, which the probes do not see. _Traced Dynamic Objects_ shows only those. _Gathered Reflections_ draws every
+surface as a mirror. The views share one shader, which is compiled when a view is first chosen. _Match With Screen_ compares the first hit of a camera ray with the depth buffer
+and counts the pixels that differ, which finds missing or misplaced objects. _Log Statistics_ writes object, mesh and
+probe counts to the log every 120 frames.

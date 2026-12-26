@@ -35,6 +35,7 @@ Texture2D<float3> ReflectanceTexture : register(t5);
 #if defined(RAYTRACED_GI)
 Texture2D<float3> RTGIIrradianceTexture : register(t10);       // Mean radiance, linear
 Texture2D<unorm float4> RTGIOcclusionTexture : register(t11);  // How much light comes in, in w
+Texture2D<float4> RTGIDynamicTexture : register(t12);          // Dynamic objects in reflections: premultiplied linear light, and their share
 
 SamplerState LinearSampler : register(s0);
 
@@ -127,7 +128,11 @@ SamplerState LinearSampler : register(s0);
 		float3 reflected;
 #if defined(RAYTRACED_GI)
 		[branch] if (RTGI::Grids[0].Ready)
+		{
+			float4 dynamic = RTGIDynamicTexture[dispatchID.xy];
 			reflected = RTGI::GatherReflection(positionWS.xyz + FrameBuffer::CameraPosAdjust.xyz, normalWS, view, roughness);
+			reflected = reflected * (1.0 - dynamic.w) + dynamic.rgb;
+		}
 		else reflected = RTGI::ReflectedAmbient(reflect(-view, normalWS), roughness);
 		reflected *= RTGIOcclusionTexture[dispatchID.xy].w;
 #else

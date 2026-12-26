@@ -1,7 +1,7 @@
 #ifndef __RTGI_BAKE_HLSLI__
 #define __RTGI_BAKE_HLSLI__
 
-// What the bakes know of a mesh and its material
+// Constants of a mesh and its material. Mirrors BakeConstants in SceneTracker.cpp
 cbuffer BakeCB : register(b0)
 {
 	uint FirstVertex;
@@ -10,21 +10,21 @@ cbuffer BakeCB : register(b0)
 	uint TextureCount;
 	uint UseVertexColor;
 	uint UseVertexAlpha;
-	float UVDensity;  // Texture coordinate length across a mean triangle
+	float UVDensity;  // Mean length of a triangle in texture coordinates
 	uint AlphaTested;
 	uint FirstTriangle;
 	uint TriangleCount;
 	float AlphaThreshold;
-	uint FirstGlow;  // Where the colors of its glow map go, 0 without one
-	uint Effect;     // It only adds light. What follows is for those alone
+	uint FirstGlow;  // First element of the glow map's colours, 0 without one
+	uint Effect;     // Additive effect. The Palette and Point constants are only for these
 	uint UseTextureAlpha;
 	uint UsePaletteColor;
 	uint UsePaletteAlpha;
-	float PaletteRow;       // What of its place in the palette's height is the material's: for the color
-	float PaletteAlphaRow;  // And for the alpha
-	uint PointCount;        // Of a billboard, whose planes all have the mean light of its own mesh. 0 for others
-	uint BakePad;
-	float4 PointPlaces[16];  // Over that mesh, in the texture. z: how much of it a point stands for, along one side
+	float PaletteRow;        // Material's factor for the palette row of the colour
+	float PaletteAlphaRow;   // And of the alpha
+	uint PointCount;         // For billboards: sample points on the original mesh, whose mean light all planes get. 0 for others
+	uint Tint;               // Colour, and in the top 8 bits 1 for hair and 2 for skin
+	float4 PointPlaces[16];  // Texture coordinates of the points. z: side of the square a point represents
 	float4 PointTints[16];
 };
 
@@ -40,7 +40,7 @@ StructuredBuffer<BakeVertex> Vertices : register(t0);
 Texture2D<float4> Diffuse[6] : register(t1);
 #else
 Texture2D<float4> Diffuse[1] : register(t1);
-Texture2D<float4> GlowMap : register(t2);  // Of an effect its palette
+Texture2D<float4> GlowMap : register(t2);  // The palette for effects
 #endif
 RWStructuredBuffer<uint> Colors : register(u0);
 SamplerState LinearWrapSampler : register(s0);

@@ -212,6 +212,7 @@ void IBL::Prepass()
 	auto context = globals::d3d::context;
 
 	auto& rtgi = globals::features::rtgi;
+	const bool probes = rtgi.loaded && rtgi.Works();
 
 	// Unset PS shader resource
 	{
@@ -219,7 +220,7 @@ void IBL::Prepass()
 		context->PSSetShaderResources(76, 2, views);
 	}
 
-	std::array<ID3D11ShaderResourceView*, 1> srvs = { rtgi.loaded ? rtgi.GetSurroundings() : nullptr };
+	std::array<ID3D11ShaderResourceView*, 1> srvs = { probes ? rtgi.GetFarField() : nullptr };
 	std::array<ID3D11UnorderedAccessView*, 1> uavs = { envIBLTexture->uav.get() };
 	std::array<ID3D11SamplerState*, 1> samplers = { Deferred::GetSingleton()->linearSampler };
 
@@ -230,7 +231,7 @@ void IBL::Prepass()
 		context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
 		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
 		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-		context->CSSetShader(rtgi.loaded ? GetDiffuseIBLCS() : GetAmbientIBLCS(), nullptr, 0);
+		context->CSSetShader(probes ? GetDiffuseIBLCS() : GetAmbientIBLCS(), nullptr, 0);
 		globals::profiler->BeginPass("ImageBasedLighting::EnvDiffuseIBL");
 		context->Dispatch(1, 1, 1);
 		globals::profiler->EndPass();

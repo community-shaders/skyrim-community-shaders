@@ -16,14 +16,16 @@ namespace RTGI
 	static const uint GRID_PLACES = 256 * 256 * 128;    // The fine grid's table entries follow these
 	static const int FINE_SIDE = 32;                    // Fine grid points per side, at half the spacing
 	static const uint NO_PROBE = 0xFFFFFFFF;            // Out of bounds, so its state reads as 0: not traced
-	static const uint RESTING_POINT = 0xFFFE;           // Table entry of a point whose probe was inside geometry or far from every surface
+	static const uint RESTING_POINT = 0xFFFE;           // Stands for a point whose probe was inside geometry or far from every surface
 	static const uint MAX_REQUESTS = 8192;              // Probe requests per frame, for the screen and for the rays each
 	static const uint REQUESTS_START = 2;               // Behind the two counters
 	static const uint FILTER_START = REQUESTS_START + 2 * MAX_REQUESTS;
 	static const uint FILTER = 65536;  // Hash slots that filter repeated requests
 	static const uint RAYS_PER_PROBE = 256;
-	static const uint FIRST_RAYS = 64;       // Traced by a new probe in its first frame. Its slices trace the rest
-	static const uint FIXED_RAY_STRIDE = 8;  // Every eighth ray keeps its direction in all cycles
+	static const uint FIRST_RAYS = 64;                             // Traced by a new probe in its first frame. Its slices trace the rest
+	static const uint SLICE_RAYS = 8;                              // Traced per update after that
+	static const uint SLICE_STRIDE = RAYS_PER_PROBE / SLICE_RAYS;  // Slices per probe
+	static const uint FIXED_RAY_STRIDE = 8;                        // Every eighth ray keeps its direction in all cycles
 	static const uint FIXED_RAYS = RAYS_PER_PROBE / FIXED_RAY_STRIDE;
 	static const uint IRRADIANCE_TEXELS = 6;  // Per side. Tiles add a border of one texel
 	static const uint IRRADIANCE_TILE = 8;
@@ -63,6 +65,7 @@ namespace RTGI
 		float ViewOffset;
 		int3 NearBase;
 		float LeastLight;
+		uint BouncedSun;  // Surfaces do not get the directional light, only the probes' rays do
 	};
 	StructuredBuffer<ForwardGrid> Grids : register(t59);
 	Buffer<uint> ProbeTable : register(t32);
@@ -87,27 +90,20 @@ namespace RTGI
 		int3 GridCounts;
 		uint FullCount;   // Entries that trace FIRST_RAYS. They come first in the list
 		uint SliceCount;  // Entries tracing one slice
-		uint SliceRays;
-		uint SliceStride;  // Slices per probe
 		uint Frame;
 		uint2 Dimensions;
 		uint BlocksX;
 		float Hysteresis;
-		float DistanceSharpness;
 		float NormalBias;
 		float ViewBias;
-		float MinFrontfaceDistance;
-		float BrightnessThreshold;
-		float VariabilityThreshold;
-		float VariabilityScale;
-		float VariabilityRate;
 		float3 RainSource;  // Direction towards the rain's origin
 		float SkyScale;
 		int3 FineBase;  // GridBase of the fine grid
 		uint MultiBounce;
 		uint DebugView;
 		float MinLight;  // Lower limit of the light on screen, as a share of the ambient light
-		uint2 Pad;
+		float MinFrontfaceDistance;
+		uint ShadowedSun;  // Rays trace the shadow of the directional light in interiors, where the game has none
 	};
 
 	Buffer<uint> ProbeTable : register(t30);           // Per grid point: probe index + 1, 0 for none, or RESTING_POINT + 1
@@ -337,12 +333,12 @@ namespace RTGI
 	// Trace list entry: x = probe index | slice << 24, y = the probe's cycle
 	uint EntryRay(uint entry, uint slice, uint j)
 	{
-		return entry < FullCount ? j * (RAYS_PER_PROBE / FIRST_RAYS) : j * SliceStride + slice;
+		return entry < FullCount ? j * (RAYS_PER_PROBE / FIRST_RAYS) : j * SLICE_STRIDE + slice;
 	}
 
 	uint EntryRayCount(uint entry)
 	{
-		return entry < FullCount ? FIRST_RAYS : SliceRays;
+		return entry < FullCount ? FIRST_RAYS : SLICE_RAYS;
 	}
 
 	// The share of its history a probe keeps in an update. It grows while the light is stable, to average out the noise
@@ -357,7 +353,7 @@ namespace RTGI
 	// than that error: without this, only the steps down would count and the light would slowly fade
 	float4 StoreHalf(float4 value, uint2 texel, uint2 entry)
 	{
-		uint random = Hash(texel.x + texel.y * 8192 + Hash(entry.y * SliceStride + (entry.x >> 24)));
+		uint random = Hash(texel.x + texel.y * 8192 + Hash(entry.y * SLICE_STRIDE + (entry.x >> 24)));
 		uint4 parts = uint4(random, random >> 8, random >> 16, random >> 19) & 0x1FFF;
 		return value > 0.0 ? asfloat((asuint(value) + parts) & ~0x1FFFu) : value;
 	}
