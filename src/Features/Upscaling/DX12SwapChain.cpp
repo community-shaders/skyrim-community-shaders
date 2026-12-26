@@ -110,6 +110,54 @@ void DX12SwapChain::CreateInterop()
 	swapChainProxy = new DXGISwapChainProxy(swapChain);
 
 	RecreateWrappedResources(swapChainDesc);
+	CreateFrameEndSwapChain();
+}
+
+void DX12SwapChain::CreateFrameEndSwapChain()
+{
+	constexpr UINT NVIDIA_VENDOR_ID = 0x10DE;
+
+	winrt::com_ptr<IDXGIDevice> dxgiDevice;
+	winrt::com_ptr<IDXGIAdapter> adapter;
+	DXGI_ADAPTER_DESC adapterDesc{};
+	if (FAILED(d3d11Device->QueryInterface(IID_PPV_ARGS(dxgiDevice.put()))) ||
+		FAILED(dxgiDevice->GetAdapter(adapter.put())) ||
+		FAILED(adapter->GetDesc(&adapterDesc))) {
+		logger::warn("[DX12SwapChain] No frame end swap chain: cannot read the adapter of the D3D11 device");
+		return;
+	}
+	if (adapterDesc.VendorId != NVIDIA_VENDOR_ID)
+		return;
+
+	// DXGI only takes a decoder texture with at least two slices here. Nothing is decoded or shown.
+	D3D11_TEXTURE2D_DESC textureDesc{};
+	textureDesc.Width = 64;
+	textureDesc.Height = 64;
+	textureDesc.MipLevels = 1;
+	textureDesc.ArraySize = 2;
+	textureDesc.Format = DXGI_FORMAT_NV12;
+	textureDesc.SampleDesc.Count = 1;
+	textureDesc.BindFlags = D3D11_BIND_DECODER;
+
+	winrt::com_ptr<IDXGIFactoryMedia> factory;
+	winrt::com_ptr<ID3D11Texture2D> texture;
+	winrt::com_ptr<IDXGIResource> resource;
+	HRESULT hr = adapter->GetParent(IID_PPV_ARGS(factory.put()));
+	if (SUCCEEDED(hr))
+		hr = d3d11Device->CreateTexture2D(&textureDesc, nullptr, texture.put());
+	if (SUCCEEDED(hr))
+		hr = texture->QueryInterface(IID_PPV_ARGS(resource.put()));
+	if (SUCCEEDED(hr)) {
+		Util::SetResourceName(texture.get(), "DX12SwapChain::FrameEnd");
+		// DXGI takes a null surface handle here. The SDK header marks it as optional, although its documentation says otherwise.
+		DXGI_DECODE_SWAP_CHAIN_DESC chainDesc{};
+		hr = factory->CreateDecodeSwapChainForCompositionSurfaceHandle(d3d11Device.get(), nullptr, &chainDesc,
+			resource.get(), nullptr, frameEndSwapChain.put());
+	}
+	if (FAILED(hr))
+		logger::warn("[DX12SwapChain] No frame end swap chain, fps may stay low after loading a save: 0x{:08X}", static_cast<uint32_t>(hr));
+	else
+		logger::info("[DX12SwapChain] Created the frame end swap chain (decode)");
 }
 
 void DX12SwapChain::RecreateWrappedResources(const DXGI_SWAP_CHAIN_DESC1& desc)
@@ -303,6 +351,15 @@ HRESULT DX12SwapChain::Present(UINT SyncInterval, UINT Flags)
 
 	float clearColor[4]{ 0, 0, 0, 0 };
 	d3d11Context->ClearRenderTargetView(uiBufferWrapped->rtv, clearColor);
+
+	// Ends the D3D11 frame, see CreateFrameEndSwapChain. A refused Present only means earlier ones are still queued.
+	if (presenting && frameEndSwapChain) {
+		const HRESULT hr = frameEndSwapChain->PresentBuffer(0, 0, DXGI_PRESENT_DO_NOT_WAIT);
+		if (FAILED(hr) && hr != DXGI_ERROR_WAS_STILL_DRAWING) {
+			logger::warn("[DX12SwapChain] Frame end swap chain stopped, fps may stay low after loading a save: 0x{:08X}", static_cast<uint32_t>(hr));
+			frameEndSwapChain = nullptr;
+		}
+	}
 
 	// If VSync is disabled, use frame limiter to prevent tearing and optimise pacing
 	if (SyncInterval == 0)
