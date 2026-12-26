@@ -1860,7 +1860,6 @@
     "feature.oit.wboit_final_weight_tooltip": "Bepaalt het uiteindelijke WBOIT-gewichtsbereik.\nEen breder bereik verbetert de nauwkeurigheid van nabije lagen en is gunstiger voor kleding.\nEen smaller bereik vermindert overbelichte lagen op afstand en is gunstiger voor mist.",
     "feature.oit.wboit_max_final_weight": "Maximaal eindgewicht",
     "feature.oit.wboit_min_final_weight": "Minimaal eindgewicht",
-    "feature.oit.wboit_min_pre_alpha_weight": "Minimaal gewicht vóór alfa",
     "feature.oit.wboit_min_projected_distance": "Minimale geprojecteerde afstand",
     "feature.oit.wboit_min_projected_distance_tooltip": "Verhoog dit wanneer regen- of sneeuwdeeltjes overbelicht lijken.",
     "feature.oit.wboit_parameters": "Afstemming",

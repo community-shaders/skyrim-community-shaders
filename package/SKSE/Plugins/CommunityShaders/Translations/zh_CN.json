@@ -1859,7 +1859,6 @@
     "feature.oit.wboit_final_weight_tooltip": "控制最终 WBOIT 权重范围。\n更宽的范围可提高近距离图层的准确性，更适合衣物。\n更窄的范围可减少远处图层过亮的问题，更适合雾。",
     "feature.oit.wboit_max_final_weight": "最大最终权重",
     "feature.oit.wboit_min_final_weight": "最小最终权重",
-    "feature.oit.wboit_min_pre_alpha_weight": "Alpha 前最小权重",
     "feature.oit.wboit_min_projected_distance": "最小投影距离",
     "feature.oit.wboit_min_projected_distance_tooltip": "如果雨或雪粒子显得过亮，请提高此值。",
     "feature.oit.wboit_parameters": "调优",

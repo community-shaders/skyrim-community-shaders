@@ -1860,7 +1860,6 @@
     "feature.oit.wboit_final_weight_tooltip": "Contrôle la plage finale des poids WBOIT.\nUne plage plus large améliore la précision des couches proches et favorise les vêtements.\nUne plage plus étroite réduit les couches lointaines surexposées et favorise le brouillard.",
     "feature.oit.wboit_max_final_weight": "Poids final maximal",
     "feature.oit.wboit_min_final_weight": "Poids final minimal",
-    "feature.oit.wboit_min_pre_alpha_weight": "Poids minimal avant alpha",
     "feature.oit.wboit_min_projected_distance": "Distance projetée minimale",
     "feature.oit.wboit_min_projected_distance_tooltip": "Augmentez cette valeur si les particules de pluie ou de neige paraissent surexposées.",
     "feature.oit.wboit_parameters": "Réglage",

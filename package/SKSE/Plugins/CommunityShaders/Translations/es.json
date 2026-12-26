@@ -1860,7 +1860,6 @@
     "feature.oit.wboit_final_weight_tooltip": "Controla el rango final de pesos de WBOIT.\nUn rango más amplio mejora la precisión de las capas cercanas y favorece la ropa.\nUn rango más estrecho reduce las capas lejanas sobreiluminadas y favorece la niebla.",
     "feature.oit.wboit_max_final_weight": "Peso final máximo",
     "feature.oit.wboit_min_final_weight": "Peso final mínimo",
-    "feature.oit.wboit_min_pre_alpha_weight": "Peso mínimo previo al alfa",
     "feature.oit.wboit_min_projected_distance": "Distancia proyectada mínima",
     "feature.oit.wboit_min_projected_distance_tooltip": "Aumenta este valor si las partículas de lluvia o nieve se ven sobreiluminadas.",
     "feature.oit.wboit_parameters": "Ajuste",

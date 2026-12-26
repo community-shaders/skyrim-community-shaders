@@ -1860,7 +1860,6 @@
     "feature.oit.wboit_final_weight_tooltip": "Steuert den finalen WBOIT-Gewichtsbereich.\nEin breiterer Bereich verbessert die Genauigkeit naher Ebenen und begünstigt Kleidung.\nEin engerer Bereich reduziert überhelle entfernte Ebenen und begünstigt Nebel.",
     "feature.oit.wboit_max_final_weight": "Maximales Endgewicht",
     "feature.oit.wboit_min_final_weight": "Minimales Endgewicht",
-    "feature.oit.wboit_min_pre_alpha_weight": "Minimales Gewicht vor Alpha",
     "feature.oit.wboit_min_projected_distance": "Minimaler projizierter Abstand",
     "feature.oit.wboit_min_projected_distance_tooltip": "Erhöhe diesen Wert, wenn Regen- oder Schneepartikel überhell erscheinen.",
     "feature.oit.wboit_parameters": "Abstimmung",

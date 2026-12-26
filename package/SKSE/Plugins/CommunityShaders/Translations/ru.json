@@ -1861,7 +1861,6 @@
     "feature.oit.wboit_final_weight_tooltip": "Управляет итоговым диапазоном весов WBOIT.\nБолее широкий диапазон повышает точность близких слоёв и лучше подходит для одежды.\nБолее узкий диапазон уменьшает пересвеченные дальние слои и лучше подходит для тумана.",
     "feature.oit.wboit_max_final_weight": "Максимальный итоговый вес",
     "feature.oit.wboit_min_final_weight": "Минимальный итоговый вес",
-    "feature.oit.wboit_min_pre_alpha_weight": "Минимальный вес до альфы",
     "feature.oit.wboit_min_projected_distance": "Минимальная проецируемая дистанция",
     "feature.oit.wboit_min_projected_distance_tooltip": "Увеличьте это значение, если частицы дождя или снега выглядят пересвеченными.",
     "feature.oit.wboit_parameters": "Настройка",

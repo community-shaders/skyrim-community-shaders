@@ -1860,7 +1860,6 @@
     "feature.oit.wboit_final_weight_tooltip": "Steruje końcowym zakresem wag WBOIT.\nSzerszy zakres poprawia dokładność bliskich warstw i sprzyja odzieży.\nWęższy zakres ogranicza prześwietlone odległe warstwy i sprzyja mgle.",
     "feature.oit.wboit_max_final_weight": "Maksymalna waga końcowa",
     "feature.oit.wboit_min_final_weight": "Minimalna waga końcowa",
-    "feature.oit.wboit_min_pre_alpha_weight": "Minimalna waga przed alfą",
     "feature.oit.wboit_min_projected_distance": "Minimalna odległość rzutowana",
     "feature.oit.wboit_min_projected_distance_tooltip": "Zwiększ tę wartość, jeśli cząsteczki deszczu lub śniegu wyglądają na prześwietlone.",
     "feature.oit.wboit_parameters": "Dostrajanie",

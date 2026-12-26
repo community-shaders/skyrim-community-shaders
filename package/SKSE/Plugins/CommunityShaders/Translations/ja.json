@@ -1858,7 +1858,6 @@
     "feature.oit.wboit_final_weight_tooltip": "最終 WBOIT ウェイトの範囲を制御します。\n範囲を広げると近いレイヤーの精度が向上し、衣服に適します。\n範囲を狭めると遠方の明るすぎるレイヤーが抑えられ、霧に適します。",
     "feature.oit.wboit_max_final_weight": "最終ウェイトの最大値",
     "feature.oit.wboit_min_final_weight": "最終ウェイトの最小値",
-    "feature.oit.wboit_min_pre_alpha_weight": "アルファ前の最小ウェイト",
     "feature.oit.wboit_min_projected_distance": "最小投影距離",
     "feature.oit.wboit_min_projected_distance_tooltip": "雨や雪のパーティクルが明るすぎる場合、この値を上げてください。",
     "feature.oit.wboit_parameters": "調整",
