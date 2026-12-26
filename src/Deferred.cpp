@@ -891,11 +891,14 @@ void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camer
 
 void Deferred::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)
 {
-	auto& permutationData = globals::state->permutationData;
+	auto* const state = globals::state;
+	auto& permutationData = state->permutationData;
 	permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 	// The pass rebases posAdjust near the origin, so shaders cannot find the ground under the view model.
 	permutationData.ExtraFeatureDescriptor |= static_cast<uint32_t>(State::ExtraFeatureDescriptors::TerrainNoBlend);
+	state->SetFirstPersonView(true);
 	func(a1, a2);
+	state->SetFirstPersonView(false);
 	permutationData.ExtraFeatureDescriptor &= ~static_cast<uint32_t>(State::ExtraFeatureDescriptors::TerrainNoBlend);
 	permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 }
