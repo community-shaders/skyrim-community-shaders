@@ -1,0 +1,93 @@
+# Lighting and Utility permutations compiled with EM_TERRAIN_VT (Extended Materials terrain virtual texture).
+# Hand-written: shader-validation.yaml is generated from game logs and carries no EM_TERRAIN_VT variant.
+# The terrain virtual texture headers declare their own registers next to those of the features below, so
+# every feature that shares Lighting is enabled here to surface register clashes. TRUE_PBR is set per
+# entry because LOD terrain never takes it (TruePBR.cpp).
+x-features: &features
+    - D3DCOMPILE_DEBUG
+    - D3DCOMPILE_SKIP_OPTIMIZATION
+    - EM_TERRAIN_VT
+    - CLOUD_SHADOWS
+    - CS_HAIR
+    - CS_SKIN
+    - DYNAMIC_CUBEMAPS
+    - ENABLESSR
+    - ENABLE_LL
+    - EXP_HEIGHT_FOG
+    - EXTENDED_MATERIALS
+    - EXTENDED_TRANSLUCENCY
+    - IBL
+    - LIGHT_LIMIT_FIX
+    - LOD_BLENDING
+    - PHYSICAL_SKY
+    - SCREEN_SPACE_SHADOWS
+    - SKYLIGHTING
+    - SSS
+    - TERRAIN_BLENDING
+    - TERRAIN_SHADOWS
+    - TERRAIN_VARIATION
+    - TREE_WIND
+    - UNIFIED_WATER
+    - VOLUMETRIC_SHADOWS
+    - WATER_EFFECTS
+    - WETNESS_EFFECTS
+shaders:
+    - file: Lighting.hlsl
+      configs:
+          PSHADER:
+              common_defines: *features
+              entries:
+                  # Static and skinned objects
+                  - entry: Lighting:Pixel:1
+                    defines: [PSHADER, VC, DEFERRED, TRUE_PBR]
+                  - entry: Lighting:Pixel:2
+                    defines: [PSHADER, VC, SKINNED, DEFERRED, DO_ALPHA_TEST, TRUE_PBR]
+                  - entry: Lighting:Pixel:3
+                    defines: [PSHADER, VC, SKINNED, TRUE_PBR]
+                  - entry: Lighting:Pixel:4
+                    defines: [PSHADER, VC, DEFERRED, PROJECTED_UV, ANISO_LIGHTING, GLINT, TRUE_PBR]
+                  # Near terrain
+                  - entry: Lighting:Pixel:5
+                    defines: [PSHADER, VC, DEFERRED, MULTI_TEXTURE, LANDSCAPE, TRUE_PBR]
+                  - entry: Lighting:Pixel:6
+                    defines:
+                        [PSHADER, VC, DEFERRED, MULTI_TEXTURE, LANDSCAPE, LOD_LAND_BLEND, TRUE_PBR]
+                  # LOD terrain and LOD objects
+                  - entry: Lighting:Pixel:7
+                    defines: [PSHADER, VC, DEFERRED, MODELSPACENORMALS, LODLANDSCAPE]
+                  - entry: Lighting:Pixel:8
+                    defines:
+                        [
+                            PSHADER,
+                            VC,
+                            DEFERRED,
+                            MODELSPACENORMALS,
+                            LODLANDSCAPE,
+                            LODLANDNOISE,
+                            WORLD_MAP,
+                        ]
+                  - entry: Lighting:Pixel:9
+                    defines: [PSHADER, VC, DEFERRED, LODOBJECTS, TRUE_PBR]
+                  - entry: Lighting:Pixel:A
+                    defines:
+                        [PSHADER, VC, DEFERRED, LODOBJECTSHD, DO_ALPHA_TEST, WORLD_MAP, TRUE_PBR]
+          VSHADER:
+              common_defines: *features
+              entries:
+                  - entry: Lighting:Vertex:1
+                    defines: [VSHADER, VC, TRUE_PBR]
+                  - entry: Lighting:Vertex:2
+                    defines: [VSHADER, VC, SKINNED, TRUE_PBR]
+                  - entry: Lighting:Vertex:3
+                    defines: [VSHADER, VC, MULTI_TEXTURE, LANDSCAPE, TRUE_PBR]
+                  - entry: Lighting:Vertex:4
+                    defines: [VSHADER, VC, MODELSPACENORMALS, LODLANDSCAPE]
+    # The game gives Utility only EM_TERRAIN_VT and TREE_WIND, and only LOD land takes the former.
+    - file: Utility.hlsl
+      configs:
+          VSHADER:
+              common_defines:
+                  [D3DCOMPILE_DEBUG, D3DCOMPILE_SKIP_OPTIMIZATION, EM_TERRAIN_VT, TREE_WIND]
+              entries:
+                  - entry: Utility:Vertex:1
+                    defines: [VSHADER, SHADOWSPLITCOUNT=3, LOD_LANDSCAPE, RENDER_DEPTH]
