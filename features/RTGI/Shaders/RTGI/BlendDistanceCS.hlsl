@@ -4,19 +4,19 @@ StructuredBuffer<uint2> TraceList : register(t0);
 StructuredBuffer<uint2> Rays : register(t1);
 StructuredBuffer<uint2> PreviousRays : register(t2);
 StructuredBuffer<uint> ProbeInfo : register(t3);
-RWTexture2D<float2> DistanceRW : register(u0);  // Distance and its square in cells
+RWTexture2D<float2> DistanceRW : register(u0);  // Mean distance and mean squared distance, in cells
 RWTexture2D<float4> DistanceSumRW : register(u1);
 
 groupshared float2 GroupEdge[4 * RTGI::DISTANCE_TEXELS];
-groupshared float4 GroupRays[RTGI::FIRST_RAYS];  // Directions, and how far they reach in cells. The new rays, then those they replace
-groupshared uint GroupMore;                      // Rays a new probe did not have yet
+groupshared float4 GroupRays[RTGI::FIRST_RAYS];  // Direction and distance in cells. New rays, then the ones they replace
+groupshared uint GroupMore;                      // Set if a new probe's missing rays are being filled in
 
 namespace RTGI
 {
-	static const uint THREADS = 128;    // Fewer than texels: small groups leave room for others while they wait for their memory
-	static const float FARTHEST = 2.6;  // Cells: farther than any point that asks
+	static const uint THREADS = 128;    // Fewer than texels: groups mostly wait for memory, and small groups let more of them run at once
+	static const float FARTHEST = 2.6;  // Cells. Beyond the distance of any gather position
 
-	// A back face counts as nearer than it is, so that the visibility test turns away what lies behind it
+	// Back faces are stored nearer than they are, so that the visibility test rejects what lies behind them
 	float Reach(float range)
 	{
 		return range < 0.0 ? -0.2 * range : range;
@@ -45,7 +45,7 @@ namespace RTGI
 			float range = UnpackRay(old ? PreviousRays[(entry - FullCount) * SliceRays + j] : Rays[probe * RAYS_PER_PROBE + ray]).w;
 			GroupRays[index] = float4(RayDirection(ray, CycleRotation(old ? cycle - 1 : cycle)), min(Reach(range) / ProbeSpacing(probe), FARTHEST));
 			if (old && range == 0.0) {
-				GroupRays[index] = 0.0;  // Weighs nothing
+				GroupRays[index] = 0.0;  // Weight 0
 				InterlockedOr(GroupMore, 1);
 			}
 		}

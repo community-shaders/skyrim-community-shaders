@@ -4,7 +4,7 @@
 
 RWTexture2DArray<float4> SurroundingsRW : register(u0);
 
-// What the probes around the camera see from where it stands
+// Renders the probes' light around the camera into a small cube map, see Surroundings.hlsli
 [numthreads(8, 8, 1)] void main(uint3 texel : SV_DispatchThreadID) {
 	float2 size;
 	float faces;

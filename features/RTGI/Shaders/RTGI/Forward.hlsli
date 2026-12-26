@@ -1,7 +1,7 @@
 #ifndef __RTGI_FORWARD_HLSLI__
 #define __RTGI_FORWARD_HLSLI__
 
-// The probes' light for what is lit where it is drawn. LinearSampler must be defined
+// The probes' light for the game's forward shaders. LinearSampler must be defined
 #include "Common/Color.hlsli"
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
@@ -12,29 +12,28 @@
 
 namespace RTGI
 {
-	// Only the world itself: menus, maps and reflections keep the game's ambient light
+	// Whether the probes light this draw. Menus, maps and the game's reflection passes keep the game's ambient light
 	bool LightsForward()
 	{
 		uint flags = Permutation::ExtraShaderDescriptor;
 		return Grids[0].Ready && (flags & Permutation::ExtraFlags::InWorld) && !(flags & Permutation::ExtraFlags::InReflection);
 	}
 
-	// Where the world is seen from, which the grid follows. The frame's own constant is another place while the
-	// player's arms are drawn
+	// The world camera's position. FrameBuffer::CameraPosAdjust differs while the first person arms are drawn
 	float3 Eye()
 	{
 		return GridEye;
 	}
 
-	// What lies around the camera, with the sky as bright as it looks. Linear
+	// Light around the camera with the sky, without the reflected sky setting. Linear
 	float3 SurroundingLight(float3 direction, float roughness)
 	{
 		float4 around = SampleSurroundings(LinearSampler, direction, roughness);
 		return ColorManagement::SceneToLinear(around.rgb) + around.w * FilteredSky.SampleLevel(LinearSampler, direction, roughness * SKY_LAST_MIP).rgb;
 	}
 
-	// What is drawn outside the world, in menus or the game's own reflections, takes the pattern of its reflection
-	// from around the camera, and its brightness from the ambient light it is given
+	// Reflection for draws that the probes do not light: the pattern comes from the light around the camera, the
+	// brightness from the draw's own ambient light
 	float3 ReflectedAmbient(float3 direction, float roughness)
 	{
 		float brightness = Color::RGBToLuminance(Color::Ambient(max(0.0, SharedData::GetAmbient(direction)))) * Color::ReflectionNormalisationScale;
@@ -45,7 +44,7 @@ namespace RTGI
 		return pattern * ColorManagement::SceneToLinear(brightness.xxx);
 	}
 
-	// The light a surface takes in for its reflection. The position is from the camera, view points towards it
+	// Specular radiance of a surface. position is relative to the camera, view points towards the camera
 	float3 ReflectedLight(float3 position, float3 normal, float3 view, float roughness)
 	{
 		float3 light;
@@ -55,14 +54,14 @@ namespace RTGI
 		return light;
 	}
 
-	// What a mirror takes in from beyond the grid, where nothing better is known
+	// Default for MirroredLight's farLight
 	float3 FarMirroredLight(float3 direction)
 	{
 		return HasSky() ? FilteredSky.SampleLevel(LinearSampler, direction, 0.0).rgb : FarAmbient(direction, true);
 	}
 
-	// The light a mirror takes in, with the sky as bright as it looks. The direction is the reflected one, and the far
-	// light is what the grid fades into
+	// Radiance of a mirror along the reflected direction, without the reflected sky setting. farLight replaces the probes
+	// outside the grid
 	float3 MirroredLight(float3 position, float3 normal, float3 view, float3 direction, float3 farLight)
 	{
 		float3 light;
@@ -76,13 +75,13 @@ namespace RTGI
 		return light;
 	}
 
-	// Mean radiance over the hemisphere of a point given from the camera, linear
+	// Mean radiance over the hemisphere, linear. position is relative to the camera
 	float3 GatherForward(float3 position, float3 normal)
 	{
 		return AtLeast(GatherIrradiance(position + Eye(), normal, -normalize(position), true), normal, MinLight);
 	}
 
-	// How much of the rain reaches a surface, up to 1. Each probe keeps its own share, so this reads none of their maps
+	// Share of the rain that reaches a surface, interpolated from the values stored per probe
 	float RainReaching(float3 position, float3 normal)
 	{
 		float3 surface = position + Eye();
@@ -100,7 +99,7 @@ namespace RTGI
 			float weight = cell.Add(probe, info, CornerWeight(alpha, offset));
 			if (weight <= 0.0)
 				continue;
-			// Those behind the surface are under the roof it may be
+			// Probes behind the surface may be under a roof that the surface is part of
 			float3 toProbe = float3(coord) * Spacing - surface;
 			float facing = saturate(dot(toProbe, normal) / max(length(toProbe), 1e-2)) + 0.01;
 			weight *= facing * Openness(info);
@@ -111,7 +110,7 @@ namespace RTGI
 		return saturate(share * sum / max(weightSum, 1e-30) + 1.0 - share);
 	}
 
-	// The probes' light in place of the game's ambient light, in the same terms
+	// Replaces the game's ambient light with the probes', in the same colour space
 	float3 AmbientLight(float3 ambient, float3 position, float3 normal)
 	{
 		[branch] if (LightsForward())
@@ -119,7 +118,7 @@ namespace RTGI
 		return ambient;
 	}
 
-	// Takes the ambient light a surface sends back out of its colour, and adds what it sends back of the probes' light
+	// Replaces the ambient part that is already in a surface's colour with the probes' light
 	void ReplaceAmbient(inout float3 color, inout float3 ambient, float3 albedo, float3 position, float3 normal)
 	{
 		[branch] if (LightsForward())

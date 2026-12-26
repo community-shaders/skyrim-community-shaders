@@ -4,7 +4,7 @@ StructuredBuffer<uint> MissedPixels : register(t0);
 Buffer<uint> MissedArguments : register(t1);
 RWTexture2D<float3> IrradianceRW : register(u0);
 
-// The pixels that no sample of the blocks around them fits
+// Gathers at full resolution for the pixels UpscaleCS found no sample for
 [numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID) {
 	if (index >= MissedArguments[3])
 		return;

@@ -1,6 +1,5 @@
 #include "Common/Color.hlsli"
-#include "Common/SharedData.hlsli"
-#include "RTGI/Common.hlsli"
+#include "RTGI/SplitSky.hlsli"
 
 StructuredBuffer<uint2> TraceList : register(t0);
 StructuredBuffer<uint2> Rays : register(t1);
@@ -11,23 +10,16 @@ RWStructuredBuffer<uint> ProbeInfoRW : register(u2);
 RWStructuredBuffer<float4> ProbeDataRW : register(u3);
 RWStructuredBuffer<float> ProbeVariabilityRW : register(u4);
 RWStructuredBuffer<uint> EventsRW : register(u5);
-RWTexture2D<float4> BroadRW : register(u6);  // Light but for the sky's, and the share of the sky in sight
+RWTexture2D<float4> BroadRW : register(u6);  // Radiance without the sky's, and in w the sky's visibility
 RWTexture2D<float4> BroadSumRW : register(u7);
 
 groupshared float3 GroupTexels[RTGI::IRRADIANCE_TILE * RTGI::IRRADIANCE_TILE];
 groupshared float4 GroupBroad[RTGI::IRRADIANCE_TILE * RTGI::IRRADIANCE_TILE];
-groupshared float3 GroupTowards[RTGI::FIRST_RAYS];  // The new rays, then those they replace
+groupshared float3 GroupTowards[RTGI::FIRST_RAYS];  // New rays, then the ones they replace
 groupshared uint2 GroupRays[RTGI::FIRST_RAYS];
 
 namespace RTGI
 {
-	// What a ray brings a rough reflection, which takes the sky's light from its cube map
-	float4 BroadLight(float4 ray)
-	{
-		bool sky = ray.w >= 0.99 * MAX_RAY_DISTANCE && !(SharedData::InInterior || SharedData::HideSky);
-		return sky ? float4(0.0, 0.0, 0.0, 1.0) : float4(ray.rgb, 0.0);
-	}
-
 	void Blend(uint entry, uint2 local, uint index)
 	{
 		uint item = TraceList[entry].x, cycle = TraceList[entry].y;
@@ -35,9 +27,8 @@ namespace RTGI
 		bool full = entry < FullCount;
 		uint2 texel = ProbeTile(probe) * IRRADIANCE_TILE + local;
 
-		// A probe whose light changes keeps less of its past. The rays that never turn tell: any difference between
-		// one's last value and its new one is a change of the light, but for the noise of the probes that light what
-		// it hits
+		// Probes with changing light keep less history. ProbeVariability compares the fixed rays with their last values,
+		// which only differ by real changes and the noise of the bounced light
 		static const float CHANGE_NOISE = 0.1;
 		float variability = full ? 0.0 : ProbeVariabilityRW[probe];
 		float unchanged = 1.0 - saturate((abs(variability) - CHANGE_NOISE) / VariabilityScale);
@@ -64,15 +55,15 @@ namespace RTGI
 				sum = IrradianceSumRW[texel];
 				broadSum = BroadSumRW[texel];
 			}
-			bool more = false;  // Rays a new probe did not have yet: it takes their light at once
+			bool more = false;  // A new probe's missing rays are filled in: take the result without blending
 			[loop] for (uint j = 0; j < count; j++)
 			{
 				bool stays = FixedRay(EntryRay(entry, slice, j));
 				float weight = max(dot(texelDirection, GroupTowards[j]), 0.0);
 				float4 now = UnpackRay(GroupRays[j]);
-				if (now.w > 0.0) {  // Back faces have no say
+				if (now.w > 0.0) {  // Not a back face
 					sum += weight * float4(now.rgb, 1.0);
-					broadSum += weight * BroadLight(now);
+					broadSum += weight * SplitSky(now);
 				}
 				backfaces += stays && now.w < 0.0 ? 1 : 0;
 				if (!full) {
@@ -81,7 +72,7 @@ namespace RTGI
 						weight = max(dot(texelDirection, GroupTowards[count + j]), 0.0);
 						if (before.w > 0.0) {
 							sum -= weight * float4(before.rgb, 1.0);
-							broadSum -= weight * BroadLight(before);
+							broadSum -= weight * SplitSky(before);
 						}
 						backfaces -= stays && before.w < 0.0 ? 1 : 0;
 						if (stays && now.w > 0.0 && before.w > 0.0) {
@@ -103,7 +94,7 @@ namespace RTGI
 				float3 previous = IrradianceRW[texel].rgb;
 				float3 delta = value - previous;
 				if (length(delta) > BrightnessThreshold)
-					delta *= 0.25;  // Not in a single jump
+					delta *= 0.25;  // Spreads large changes over several updates
 				value = previous + (1.0 - hysteresis) * delta;
 				broad = lerp(broad, BroadRW[texel], hysteresis);
 			}
@@ -121,19 +112,19 @@ namespace RTGI
 		IrradianceRW[texel] = float4(value, 1.0);
 		BroadRW[texel] = broad;
 
-		// One thread keeps the probe's own state
+		// One thread updates the probe's state
 		if (index != IRRADIANCE_TILE + 1)
 			return;
 		backfaces = backfaces * int(FIXED_RAY_STRIDE) + (full ? 0 : int(info & PROBE_BACKFACES));
-		// Traced anew where it stands or after a step aside, it stays as far as it had come
+		// A full trace after a relocation or a change keeps the fade-in progress
 		uint faded = (info >> PROBE_FADE_SHIFT) & PROBE_FADE;
-		// One of the fine grid takes its time: until then the other stands in, and has long seen more
+		// Fine probes fade in slowly: the coarse grid covers for them and has converged longer
 		uint fadeStep = FadeStep < PROBE_FADE && ProbeCell[probe] >= GRID_PLACES ? 1 : FadeStep;
 		faded = info & PROBE_TRACED ? min(faded + (full ? 0 : fadeStep), PROBE_FADE) : fadeStep;
 		uint age = full ? 0 : uint(min(float(info >> PROBE_AGE_SHIFT) * unchanged + 1.0, float(PROBE_LONGEST_AGE)));
 		ProbeInfoRW[probe] = uint(clamp(backfaces, 0, int(RAYS_PER_PROBE))) | PROBE_TRACED | (info & (PROBE_INACTIVE | (PROBE_SHELTER << PROBE_SHELTER_SHIFT))) | (faded << PROBE_FADE_SHIFT) | (age << PROBE_AGE_SHIFT);
 		if (!full && FixedRay(slice)) {
-			// Against what its rays see on average: a dim one among the few does not count for much
+			// Relative to at least half the mean radiance, so that dim rays do not trigger a change
 			float seen = Color::RGBToLuminance(sum.rgb) / max(sum.w, 1e-4) * float(SliceRays);
 			float brightest = max(max(newLuminance, oldLuminance), 0.5 * seen);
 			float change = brightest > 1e-6 ? (newLuminance - oldLuminance) / brightest : 0.0;
@@ -144,7 +135,7 @@ namespace RTGI
 				if (slot < MAX_EVENTS)
 					EventsRW[slot + 1] = probe | (EVENT_RETRACE << 24);
 				variability = 0.0;
-				// It may look for a better place again
+				// Resets the move counter, so that it may relocate again
 				float4 data = ProbeDataRW[probe];
 				ProbeDataRW[probe] = float4(data.xyz, asfloat(asuint(data.w) & 0xFFFFFF));
 			}

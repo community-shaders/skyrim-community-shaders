@@ -1,7 +1,7 @@
 #include "RTGI/Screen.hlsli"
 
 StructuredBuffer<uint> BlockPixels : register(t0);
-RWStructuredBuffer<float4> BlockSamplesRW : register(u0);  // Two each: irradiance and validity, position and normal
+RWStructuredBuffer<float4> BlockSamplesRW : register(u0);  // Two per sample: irradiance and validity, then position and normal
 
 [numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID) {
 	uint2 dimensions = RTGI::Dimensions;

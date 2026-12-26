@@ -11,18 +11,18 @@ RWTexture2D<unorm float4> OcclusionRW : register(u0);
 
 namespace RTGI
 {
-	static const uint THREADS = 8;       // A side. A thread filters two by two pixels
-	static const uint FILTER_REACH = 7;  // The farthest pixel the filter reads from one it filters, but for that one's own quad
+	static const uint THREADS = 8;       // Per side. Each thread filters 2x2 pixels
+	static const uint FILTER_REACH = 7;  // The filter's radius in pixels beyond the 2x2 quad
 	static const uint FILTER_SIDE = 2 * THREADS + 2 * FILTER_REACH - 2;
 }
 
-// Each pixel is read for all those around it: from here far faster than from the textures
+// Caches the inputs, as every pixel is read by all of its neighbours
 groupshared uint GroupPacked[RTGI::FILTER_SIDE * RTGI::FILTER_SIDE];
 groupshared uint GroupRaw[RTGI::FILTER_SIDE * RTGI::FILTER_SIDE];
 
-static int2 FirstPixel;  // Of those the group holds
+static int2 FirstPixel;  // Top left of the cached area
 
-// The places of the four pixels around a corner, in the order textures gather them
+// Indices of the four pixels around a corner, in the order of Texture2D.Gather
 uint4 GatherPlaces(float2 uv, int2 offset)
 {
 	uint2 last = uint2(int2(round(uv * float2(RTGI::Dimensions))) + offset - FirstPixel);
@@ -41,7 +41,7 @@ float4 UnpackRaw(uint packed)
 	return float4(packed >> uint4(0, 8, 16, 24) & 0xFF) / 255.0;
 }
 
-// A row for each of the four pixels
+// One row per pixel
 float4x4 CortaoGatherSSAO(float2 uv, int2 offset)
 {
 	uint4 places = GatherPlaces(uv, offset);

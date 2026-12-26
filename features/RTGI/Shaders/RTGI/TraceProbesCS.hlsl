@@ -4,14 +4,13 @@
 
 StructuredBuffer<uint2> TraceList : register(t11);
 RWStructuredBuffer<uint2> RaysRW : register(u0);
-RWStructuredBuffer<uint2> PreviousRaysRW : register(u1);  // What the rays of this frame's slices held before
+RWStructuredBuffer<uint2> PreviousRaysRW : register(u1);  // Last values of the rays this frame's slices replace
 
 namespace RTGI
 {
 	static const uint GROUP = 64;
 
-	// A group traces one ray of as many entries. Most of those look the same way, and find their way through the
-	// hierarchy together
+	// A group traces the same ray index of 64 probes. Those mostly share a direction, so the traversal is coherent
 	void TraceRay(uint index)
 	{
 		uint fullRays = (FullCount + GROUP - 1) / GROUP * GROUP * FIRST_RAYS;
@@ -36,15 +35,15 @@ namespace RTGI
 			range = MAX_RAY_DISTANCE;
 			radiance = FarRadiance(direction) + EffectLight(hit);
 		} else if (!hit.frontFace && !(Instances[hit.instance].flags & INSTANCE_ALPHA_TESTED)) {
-			// The probe looks out of something solid. Leaves have no inside
+			// The probe is inside solid geometry. Alpha tested meshes such as leaves have no inside
 			range = -hit.range;
 		} else {
-			range = min(hit.range, 0.98 * MAX_RAY_DISTANCE);  // The last hundredth means the sky
+			range = min(hit.range, 0.98 * MAX_RAY_DISTANCE);  // Longer means the sky, see Missed
 			float3 normal = HitNormal(hit);
 			float3 albedo = HitAlbedo(hit, normal);
 			if (Seen(probe)) {
 				MarkProbes(origin + direction * range, hit.frontFace ? normal : -normal, -direction, false);
-				// Water takes from those around its surface as well
+				// HitRadiance also gathers at the water's surface
 				if (UnderWater(hit) && hit.surface < hit.range)
 					MarkProbes(origin + direction * hit.surface, float3(0.0, 0.0, 1.0), -direction, false);
 			}
@@ -55,7 +54,7 @@ namespace RTGI
 		if (!full) {
 			PreviousRaysRW[listed * SliceRays + j] = RaysRW[slot];
 		} else {
-			// The rays it goes without for now are not there to be replaced
+			// Marks the rays that are not traced yet, so that nothing is subtracted for them later
 			for (uint k = 1; k < RAYS_PER_PROBE / FIRST_RAYS; k++)
 				RaysRW[slot + k] = 0;
 		}

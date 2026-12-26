@@ -10,7 +10,7 @@ namespace RTGIScene
 	namespace
 	{
 		constexpr float kLeastSide = 256.0f, kShareOfReach = 0.5f;
-		constexpr float kRounding = 1.0f;  // The shader's sums may put a point into the next cell
+		constexpr float kRounding = 1.0f;  // Units of padding, as rounding in the shader may select a neighbouring cell
 	}
 
 	bool LightGrid::Sort(std::span<const Sphere> a_lights, const std::array<float, 3>& a_corner, const std::array<std::uint32_t, 3>& a_counts, float a_side)
@@ -70,12 +70,12 @@ namespace RTGIScene
 		if (!reaching)
 			return words;
 
-		// Cells much smaller than what a light reaches only repeat it
+		// Cells much smaller than the lights would only repeat them in many lists
 		float side = std::max(kLeastSide, kShareOfReach * reach / static_cast<float>(reaching));
 		for (std::uint32_t axis = 0; axis < 3; ++axis)
 			side = std::max(side, (high[axis] - low[axis]) / static_cast<float>(kMostCells[axis]));
 		std::array<std::uint32_t, 3> counts{};
-		// Larger cells where the lights are too many for the lists. A single one always holds them all
+		// Doubles the cell size until the lists fit. A single cell always fits all lights
 		for (;; side *= 2.0f) {
 			for (std::uint32_t axis = 0; axis < 3; ++axis)
 				counts[axis] = std::clamp(static_cast<std::uint32_t>(std::ceil((high[axis] - low[axis]) / side)), 1u, kMostCells[axis]);
@@ -90,7 +90,7 @@ namespace RTGIScene
 			words[4 + axis] = counts[axis];
 		}
 		words[3] = std::bit_cast<std::uint32_t>(1.0f / side);
-		// How many lie in the cells before, then each into its place, by which the start of a list becomes that of the next
+		// Counting sort by cell. Inserting advances each offset to the start of the next list, so shift them back afterwards
 		auto* starts = words.data() + kHeader;
 		for (const auto& entry : entries)
 			++starts[entry.cell + 1];

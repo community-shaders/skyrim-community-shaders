@@ -3,17 +3,17 @@
 
 #include "Common/SharedData.hlsli"
 
-// How much of a light the ambient occlusion lets through, for lights with and without shadows of their own
+// Occlusion of direct lights, derived from the ambient occlusion
 namespace RTGI
 {
-	Texture2D<unorm float4> OcclusionTexture : register(t58);  // The way light can come in, and how much of it does
+	Texture2D<unorm float4> OcclusionTexture : register(t58);  // Bent normal and visibility
 
-	// What blocks the light rises all around a surface up to a height, more on the side that the light leans away from
+	// The occluders as a horizon around the surface, higher on the side opposite to the bent normal
 	struct LightOcclusion
 	{
 		float3 normal;
-		float3 lean;   // Along the surface, up to 1 where only one side is blocked
-		float height;  // The sine of the mean angle over the surface, none for no occlusion
+		float3 lean;   // Tangential part of the bent normal, up to 1 where only one side is blocked
+		float height;  // Sine of the mean horizon angle, 0 without occlusion
 	};
 
 	LightOcclusion NoLightOcclusion()
@@ -21,14 +21,14 @@ namespace RTGI
 		return (LightOcclusion)0;
 	}
 
-	// The occlusion knows the bare triangles alone, so its lean is from their normal and not from the smooth one. A
-	// surface the depth prepass has not drawn has no occlusion: the texture holds that of what lies behind it. The
-	// position is from the camera
+	// The occlusion pass uses face normals, so the lean is relative to the face normal, not the shading normal. Surfaces
+	// missing from the depth prepass get no occlusion, as the texture then holds that of the surface behind. position is
+	// relative to the camera
 	LightOcclusion LoadLightOcclusion(float3 screenPosition, float3 position, float3 normal)
 	{
-		static const float SAME_DISTANCE = 0.01;            // Of the distance
+		static const float SAME_DISTANCE = 0.01;            // Relative
 		static const float DEPTH_ROUNDING = 2.0 / 65535.0;  // The depth texture may have 16 bits only
-		// Before anything returns: a pixel whose neighbours have left the function has no derivatives
+		// Derivatives must come before any return
 		float3 face = normalize(cross(ddx(position), ddy(position)));
 		uint2 pixel = uint2(screenPosition.xy);
 		float4 occlusion = OcclusionTexture[pixel];
@@ -42,7 +42,7 @@ namespace RTGI
 			return NoLightOcclusion();
 		LightOcclusion result;
 		result.normal = normal;
-		// Blocked up to a sine of h (1 - k cos), the light leans by a tangent of 3/2 h^2 k
+		// For a horizon sine of h (1 - k cos), the bent normal's tangent is 3/2 h^2 k
 		float blocked = 1.0 - occlusion.w;
 		result.lean = (open / along - face) / (1.5 * blocked);
 		result.lean /= max(length(result.lean), 1.0);
@@ -50,8 +50,8 @@ namespace RTGI
 		return result;
 	}
 
-	// The occlusion's shape is rough, so a light fades as it sinks below the height. The open side keeps the mean height:
-	// corners look flat without
+	// The horizon is approximate, so a light fades out below it instead of being cut off. The open side keeps the mean
+	// height, as corners look flat otherwise
 	float LightVisibility(LightOcclusion occlusion, float3 lightDirection)
 	{
 		static const float FADE = 0.5;

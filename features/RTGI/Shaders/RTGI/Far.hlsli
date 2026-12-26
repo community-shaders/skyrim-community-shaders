@@ -12,8 +12,8 @@
 #	include "IBL/IBL.hlsli"
 #endif
 
-// The light from beyond the probes: what a ray brings that hits nothing, and what takes over where the probes
-// know nothing. For surfaces that is the ambient light of the place; their reflections take the sky from its cube map
+// Fallback light: for rays that miss, and where no probe has light. Surfaces use the game's ambient light, reflections
+// the sky's cube map
 namespace RTGI
 {
 	bool HasSky()
@@ -21,8 +21,8 @@ namespace RTGI
 		return !(SharedData::InInterior || SharedData::HideSky);
 	}
 
-	// What a surface facing this way receives with nothing in its way: the game's ambient light, or what image based
-	// lighting makes of it, with or without its light of the ground and all else around. Linear
+	// Unoccluded ambient light for a normal, linear: the game's, or the image based lighting's if enabled. surroundings
+	// adds its environment term to the sky's
 	float3 FarAmbient(float3 normal, bool surroundings)
 	{
 		float3 ambient = Color::Ambient(max(0.0, SharedData::GetAmbient(normal)));
@@ -35,8 +35,8 @@ namespace RTGI
 		return ColorManagement::SceneToLinear(max(0.0, ambient));
 	}
 
-	// Lifts light that is dimmer than a share of the ambient light to that. Only for what is seen: in what the
-	// rays bring it would build up from bounce to bounce
+	// Raises light to at least a share of the ambient light. For the screen only: on ray hits it would accumulate with
+	// every bounce
 	float3 AtLeast(float3 light, float3 normal, float share)
 	{
 		[branch] if (share > 0.0)
@@ -47,8 +47,8 @@ namespace RTGI
 		return light;
 	}
 
-	// What a ray brings that hits nothing: the probes trace the surroundings themselves. Light from all around a
-	// surface that adds up to what it receives varies more with direction, by three halves
+	// Radiance of a ray that misses. The ambient light is an irradiance; the first order radiance that integrates to it
+	// varies 3/2 times as much with direction
 	float3 FarRadiance(float3 direction)
 	{
 		float3 facing = FarAmbient(direction, false);

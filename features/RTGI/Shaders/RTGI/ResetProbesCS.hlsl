@@ -1,13 +1,13 @@
 #include "RTGI/Common.hlsli"
 
-StructuredBuffer<uint2> ResetList : register(t0);  // Probes and their new places in the ring
+StructuredBuffer<uint2> ResetList : register(t0);  // Probe and its new table index
 RWStructuredBuffer<uint2> RaysRW : register(u0);
 RWStructuredBuffer<uint> ProbeInfoRW : register(u1);
 RWStructuredBuffer<float4> ProbeDataRW : register(u2);
 RWStructuredBuffer<float> ProbeVariabilityRW : register(u3);
 RWStructuredBuffer<uint> ProbeCellRW : register(u4);
 
-// Probes that came to another point forget their rays, and stay out of the gather until traced
+// Clears probes that were assigned to another grid point. They are not gathered until traced
 [numthreads(RTGI::RAYS_PER_PROBE, 1, 1)] void main(uint3 groupID : SV_GroupID, uint ray : SV_GroupIndex) {
 	uint probe = ResetList[groupID.x].x;
 	RaysRW[probe * RTGI::RAYS_PER_PROBE + ray] = 0;

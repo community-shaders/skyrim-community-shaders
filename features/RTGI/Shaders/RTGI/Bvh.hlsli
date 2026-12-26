@@ -4,25 +4,25 @@
 #include "RTGI/Common.hlsli"
 
 static const uint BVH_STACK = 32;
-static const uint MAX_STEPS = 4096;  // Never reached: no fault in the tree may hang the device
+static const uint MAX_STEPS = 4096;  // Never reached by a valid tree. Keeps a broken one from hanging the GPU
 
-// Each thread its part. Reached far faster than arrays of a thread's own. The less it takes, the more groups run at once
+// Shared by the threads. Much faster than indexable per thread arrays, and its size limits how many groups run at once
 groupshared uint GroupStacks[64 * BVH_STACK];
 
 namespace RTGI
 {
-	static uint GroupThread;  // Which of at most 64 this one is: for the shader to set
+	static uint GroupThread;  // SV_GroupIndex, below 64. The shader must set it
 
-	// The bounds of up to eight children, in steps of a power of two from the node's own corner. Those that are
-	// nodes follow each other from firstNode, and what the others hold does from firstLeaf
+	// Eight children with bounds quantised to 8 bits, relative to the node's origin. Inner children are consecutive from
+	// firstNode, and the contents of leaves from firstLeaf. Mirrors RTGIScene::BvhNode
 	struct BvhNode
 	{
 		float3 origin;
-		uint scale;  // The exponents of the steps, 8 bits each, and above them which children are nodes
+		uint scale;  // Exponent of the quantisation step per axis, 8 bits each, then a mask of the inner children
 		uint firstNode;
 		uint firstLeaf;
-		uint2 leaves;  // 8 bits a child: how many triangles or instances it holds, and from bit 3 on how far after firstLeaf
-		uint3 low[2];  // 8 bits a child
+		uint2 leaves;  // 8 bits per child: number of primitives, and from bit 3 their offset from firstLeaf
+		uint3 low[2];  // 8 bits per child
 		uint3 high[2];
 	};
 
@@ -45,31 +45,31 @@ namespace RTGI
 	};
 
 	static const uint INSTANCE_ALPHA_TESTED = 1;
-	static const uint INSTANCE_SNOW = 2;             // From bit 6 on how far up a face must look for it, and from bit 16 on its color, unless it glows
-	static const uint INSTANCE_SNOW_WHOLE = 0x8000;  // The mesh does not say where it lies
-	static const uint INSTANCE_WATER = 4;            // From bit 16 on how many units of it hide what lies beneath, and from bits 6 and 11 on how it does so
-	static const uint INSTANCE_GLOWS = 8;            // From bit 16 on its place in GlowColors
-	static const uint INSTANCE_EFFECT = 32;          // It only adds light to what lies behind it, and does not end a ray
-	static const uint INSTANCE_GLOW_ALONE = 16;      // Its glow does not take on its color
+	static const uint INSTANCE_SNOW = 2;             // Bits 6-14: smallest normal.z with snow. Bits 16-31: snow colour, unless it glows
+	static const uint INSTANCE_SNOW_WHOLE = 0x8000;  // No vertex mask: snow on every upward face
+	static const uint INSTANCE_WATER = 4;            // Bits 16-31: depth in units at which it is opaque. Bits 6-10 and 11-15: range and power of the falloff
+	static const uint INSTANCE_GLOWS = 8;            // Bits 16-31: index into GlowColors
+	static const uint INSTANCE_EFFECT = 32;          // Additive: adds its light but does not end a ray
+	static const uint INSTANCE_GLOW_ALONE = 16;      // Its glow is not multiplied by its albedo
 
 	StructuredBuffer<BvhNode> TopNodes : register(t0);
 	StructuredBuffer<BvhInstance> Instances : register(t1);
 	StructuredBuffer<BvhNode> Nodes : register(t2);
 	StructuredBuffer<BvhTriangle> Triangles : register(t3);
 	StructuredBuffer<uint> VertexColors : register(t4);
-	StructuredBuffer<float4> GlowColors : register(t23);  // As the game has them now. w: how far after a mesh's colors those of its glow map lie, 0 without one
+	StructuredBuffer<float4> GlowColors : register(t23);  // Current emissive colours. w: offset of the glow map's vertex colours from the mesh's, 0 without one
 
 	struct Hit
 	{
 		float range;
 		uint instance;
-		uint primitive;  // Its triangle, counted over all meshes
+		uint primitive;  // Index into Triangles
 		float2 barycentrics;
 		bool frontFace;
 		uint steps;
-		float surface;  // Where the ray went into water, past range if it did not
-		uint water;     // The instance it went into
-		float effect;   // Where the ray went through an effect, past range if it did not. Of several it is the brightest
+		float surface;  // Distance at which the ray entered water, beyond range if it did not
+		uint water;     // Instance of that water
+		float effect;   // Distance of the brightest effect the ray passed through, beyond range without one
 		uint effectInstance;
 		float3 effectColor;
 	};
@@ -79,8 +79,7 @@ namespace RTGI
 		return hit.surface <= hit.range;
 	}
 
-	// How far through the water the ray went, of the way at which nothing beneath is left to see (x), and how much of
-	// that the water hides by there (y), as where the game draws it
+	// x: distance through the water relative to its opaque depth. y: opacity at that distance, by the game's falloff
 	float2 WaterDepth(Hit hit)
 	{
 		if (!UnderWater(hit))
@@ -99,7 +98,7 @@ namespace RTGI
 		return (v >> uint4(0, 8, 16, 24)) & 0xFF;
 	}
 
-	// Which of its children a ray enters before limit, a bit each
+	// Mask of the children a ray enters before limit
 	uint EnterChildren(BvhNode node, float3 origin, float3 inverse, float limit)
 	{
 		float3 corner = (node.origin - origin) * inverse;
@@ -117,8 +116,8 @@ namespace RTGI
 		return entered;
 	}
 
-	// The children lie in a node by the corner they are towards. With the axes flipped along which a ray goes
-	// backwards, it comes to them in the order of their bits
+	// Child slots are assigned by octant. Flipping the axes along which the ray's direction is negative turns the slot
+	// order into front to back order
 	uint Octant(float3 inverse)
 	{
 		return dot(inverse < 0.0 ? uint3(1, 2, 4) : 0, 1);
@@ -161,7 +160,7 @@ namespace RTGI
 		return color;
 	}
 
-	// How much of what the game projects on a mesh its vertices let through
+	// Vertex alpha: the mask of projected snow
 	float VertexAlpha(uint first, uint primitive, float2 barycentrics)
 	{
 		uint vertices01 = Triangles[primitive].vertices01;
@@ -174,14 +173,14 @@ namespace RTGI
 		return VertexColor(Instances[instance].firstColor, primitive, barycentrics);
 	}
 
-	// The share an alpha test leaves of the part of a triangle around a point
+	// Baked alpha test coverage of the quarter of a triangle that contains the point. See BakeCoverageCS.hlsl
 	float Coverage(uint firstColor, uint index, float2 barycentrics)
 	{
 		uint part = barycentrics.x > 0.5 ? 1 : (barycentrics.y > 0.5 ? 2 : (barycentrics.x + barycentrics.y < 0.5 ? 0 : 3));
 		return ((VertexColors[firstColor - 1 - index] >> (part * 8)) & 0xFF) / 255.0;
 	}
 
-	// The normal of the face, towards its front
+	// Normal of the front face in world space
 	float3 HitNormal(Hit hit)
 	{
 		float3 n = cross(Triangles[hit.primitive].e1, Triangles[hit.primitive].e2);
@@ -191,7 +190,8 @@ namespace RTGI
 		return normalize(n.x * instance.worldToObject[0].xyz + n.y * instance.worldToObject[1].xyz + n.z * instance.worldToObject[2].xyz);
 	}
 
-	// Walks both levels with one stack. seed keeps the holes in alpha tested surfaces the same for a ray.
+	// Traverses both levels with one stack. Alpha tested triangles are hit with a probability of their coverage, derived
+	// from seed
 	bool Trace(float3 origin, float3 direction, float limit, bool anyHit, uint seed, out Hit hit)
 	{
 		hit = (Hit)0;
@@ -200,16 +200,16 @@ namespace RTGI
 		hit.effectColor = 0.0;
 		bool found = false;
 
-		// What is left to visit of a node: in the low bits which of its children the ray has yet to go to, in its
-		// order, above those which of them lie there, and from bit 16 on where. A bit in instances for each that holds such
+		// Stack entry: bits 0-7 children still to visit in ray order, bits 8-15 all children of that kind, bits 16-31 the
+		// index of the first. A bit in instances marks the entries that refer to instances instead of nodes
 		uint base = GroupThread * BVH_STACK;
 		uint depth = 0, instances = 0;
 		uint node = 0;
 
 		float3 o = origin, d = direction, inverse = InverseDirection(direction);
 		uint octant = Octant(inverse);
-		bool inside = false;  // In an instance, whose nodes lie above bottom on the stack
-		bool passes = false;  // Through all of it
+		bool inside = false;  // Traversing an instance, whose stack entries start at bottom
+		bool passes = false;  // The ray ignores this instance
 		uint bottom = 0;
 		uint instanceIndex = 0, firstNode = 0, firstTriangle = 0, firstColor = 0, flags = 0;
 
@@ -229,7 +229,7 @@ namespace RTGI
 			}
 			uint leaves = entered & ~inner;
 			if (!inside) {
-				// A leaf holds one instance here
+				// Top level leaves hold one instance each
 				uint4 held = n.leaves.xxyy >> uint4(0, 16, 0, 16);
 				uint filled = dot((held & 0x7) != 0 ? uint4(1, 4, 16, 64) : 0, 1) | dot((held & 0x700) != 0 ? uint4(2, 8, 32, 128) : 0, 1);
 				leaves &= filled;
@@ -260,10 +260,10 @@ namespace RTGI
 						float t = dot(e2, q) * scale;
 						if (determinant == 0.0 || !(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t < hit.range))
 							continue;
-						// By its vertices, as several leaves may hold a triangle
+						// Hashes the vertices, not the index: spatial splits can duplicate a triangle
 						if ((flags & INSTANCE_ALPHA_TESTED) && Coverage(firstColor, primitive - firstTriangle, float2(u, v)) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
 							continue;
-						// What lies beneath shows through
+						// Only records the surface and continues to the ground
 						if (flags & INSTANCE_WATER) {
 							if (t < hit.surface) {
 								hit.surface = t;
@@ -272,7 +272,7 @@ namespace RTGI
 							continue;
 						}
 						if (flags & INSTANCE_EFFECT) {
-							// Smoke and faint glows stand around a fire and must not hide it
+							// Keeps the brightest, so that smoke and faint glows do not replace a fire
 							float3 color = GlowColors[flags >> 16].rgb * VertexColor(firstColor, primitive, float2(u, v));
 							if (dot(color, 1.0) > dot(hit.effectColor, 1.0)) {
 								hit.effect = t;
@@ -316,7 +316,7 @@ namespace RTGI
 				firstTriangle = instance.firstTriangle;
 				firstColor = instance.firstColor;
 				flags = instance.flags;
-				// Water matters only to the rays that look down on it, and neither it nor an effect takes light away
+				// Water is only hit from above, and neither water nor effects block shadow rays
 				passes = ((flags & INSTANCE_WATER) && direction.z >= 0.0) || ((flags & (INSTANCE_WATER | INSTANCE_EFFECT)) && anyHit);
 				o = float3(dot(instance.worldToObject[0], float4(origin, 1.0)), dot(instance.worldToObject[1], float4(origin, 1.0)), dot(instance.worldToObject[2], float4(origin, 1.0)));
 				d = float3(dot(instance.worldToObject[0].xyz, direction), dot(instance.worldToObject[1].xyz, direction), dot(instance.worldToObject[2].xyz, direction));
@@ -327,7 +327,7 @@ namespace RTGI
 				node = 0;
 			}
 		}
-		// Deep water is all there is to see, except from inside of something solid
+		// Water at its opaque depth, or without a ground, is the hit itself, except for rays from inside geometry
 		if (UnderWater(hit)) {
 			BvhInstance water = Instances[hit.water];
 			if (!found || (hit.frontFace && hit.range - hit.surface >= float(water.flags >> 16))) {

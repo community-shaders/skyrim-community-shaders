@@ -22,30 +22,30 @@ namespace RTGI
 {
 	StructuredBuffer<LightLimitFix::Light> Lights : register(t9);
 	TextureCube<float3> SkyTexture : register(t10);
-	StructuredBuffer<uint> LightCells : register(t24);  // The grid, then where the list of each cell starts, then the lists
+	StructuredBuffer<uint> LightCells : register(t24);  // Written by RTGIScene::LightGrid: header, list start per cell, lists
 
 	// Mirrors Deferred::DirectionalShadowLightData
 	struct SunMapPlaces
 	{
-		column_major float4x4 near[2];  // From the world to the place in a map, the finest first
+		column_major float4x4 near[2];  // World to shadow map, finest first
 		column_major float4x4 inverse[2];
 		float2 ends;
 		float2 starts;
-		float farEnd;  // 0 without a third
+		float farEnd;  // 0 without a third map
 		uint3 pad;
 		column_major float4x4 far;
 	};
-	Texture2DArray<float> SunMaps : register(t26);  // The game's shadow maps of the sun. Nothing is bound where they do not hold
+	Texture2DArray<float> SunMaps : register(t26);  // The game's directional shadow maps. Unbound where they are not valid
 	StructuredBuffer<SunMapPlaces> SunMapPlace : register(t27);
-	Texture2DArray<float> LightMaps : register(t28);  // Those of the lights the game shadows this frame
+	Texture2DArray<float> LightMaps : register(t28);  // The game's shadow maps of this frame's shadowed lights
 	cbuffer LightMapCB : register(b1)
 	{
 		LightLimitFix::LocalShadowData LightMapPlaces[4];  // Mirrors ViewAtmosphere::PrepareLocalShadows
 	};
 
-	static const float SURFACE_OFFSET = 1.0;    // Where a ray leaves a surface, clear of rounding
-	static const float LIGHT_CLEARANCE = 40.0;  // A light's own lamp or flame does not shadow it
-	static const float TRACED_ERROR = 4.0;      // The traced surface may lie this much below the drawn one
+	static const float SURFACE_OFFSET = 1.0;    // Offset of a shadow ray's origin against self intersection
+	static const float LIGHT_CLEARANCE = 40.0;  // Shadow rays stop this far before the light, so that its lamp does not block it
+	static const float TRACED_ERROR = 4.0;      // Largest distance of a traced surface behind the rasterised one
 	static const float FAR = 1e6;
 
 	float3 SkyColor(float3 direction, float mip)
@@ -53,10 +53,10 @@ namespace RTGI
 		return max(0.0, ColorManagement::SceneToLinear(SkyTexture.SampleLevel(LinearClampSampler, direction, mip)));
 	}
 
-	// What snow reflects: the game's tint for the object over the mean of its texture
+	// Snow albedo: the object's snow tint times the mean of the snow texture
 	float3 SnowColor(uint flags)
 	{
-		// Where the glow takes up the bits, that of most mountains
+		// Glowing instances have no bits left for the tint: uses that of most mountains
 		if (flags & INSTANCE_GLOWS)
 			return Color::Albedo(ColorManagement::SRGBToWorking(float3(0.475, 0.518, 0.569)) * ColorManagement::DiffuseToWorking(float3(0.81, 0.81, 0.81)));
 		float3 v = float3(uint3(flags >> 16, flags >> 21, flags >> 27) & uint3(0x1F, 0x3F, 0x1F)) / float3(31.0, 63.0, 31.0);
@@ -69,15 +69,15 @@ namespace RTGI
 		uint flags = Instances[hit.instance].flags;
 		[branch] if (flags & INSTANCE_SNOW)
 		{
-			// The game's noise and the detail of its normals spread the edge about this far
+			// Stands in for the game's noise texture and normal maps, which soften the snow's edge
 			static const float SPREAD = 0.2;
 			float steep = float(flags >> 6 & 0x1FF) / 511.0;
 			float upward = normal.z * (flags & INSTANCE_SNOW_WHOLE ? 1.0 : VertexAlpha(Instances[hit.instance].firstColor, hit.primitive, hit.barycentrics));
 			albedo = lerp(albedo, SnowColor(flags), smoothstep(steep - SPREAD, steep + SPREAD, upward));
 		}
-		// The more water lies above it, the more of the water's own color
+		// Blends towards the water's colour with depth
 		if (UnderWater(hit)) {
-			// Its first two are its colors where it is deep and where it is shallow
+			// A water instance has two colours: deep, then shallow
 			uint first = Instances[hit.water].firstColor;
 			float2 depth = WaterDepth(hit);
 			albedo = lerp(albedo, lerp(UnpackColor(VertexColors[first + 1]), UnpackColor(VertexColors[first]), depth.x), depth.y);
@@ -85,7 +85,7 @@ namespace RTGI
 		return albedo;
 	}
 
-	// The light a surface gives of its own, as the game adds it to a surface
+	// Emitted light
 	float3 HitGlow(Hit hit, float3 albedo)
 	{
 		BvhInstance instance = Instances[hit.instance];
@@ -99,13 +99,13 @@ namespace RTGI
 		return instance.flags & INSTANCE_GLOW_ALONE ? glow.rgb : glow.rgb * albedo;
 	}
 
-	// The light of the effect a ray went through
+	// Light of an additive effect the ray passed through
 	float3 EffectLight(Hit hit)
 	{
 		return hit.effect < hit.range ? ColorManagement::SceneToLinear(Color::AdditiveEffect(Color::EffectMult(hit.effectColor), false, true)) : 0.0;
 	}
 
-	// What the air, the clouds and the distant land leave of the sun, as where the game lights the same place
+	// Sun transmittance through terrain shadows, cloud shadows and the atmosphere, as in the raster shaders
 	float3 SunLeft(float3 position)
 	{
 		float3 left = 1.0;
@@ -124,12 +124,11 @@ namespace RTGI
 		return left;
 	}
 
-	// How much of the sun the game's shadow maps let through to a surface, from the finest map that holds the place.
-	// Each holds all that shadows its square, also what is out of view. False where none does.
-	// In interiors the panes of the windows decide too, and the maps know nothing of them
+	// Sun visibility from the finest of the game's shadow maps that covers the position. The maps also contain casters
+	// outside the view. False if no map covers it, and in interiors, where windows that the maps do not contain decide
 	bool MappedSun(float3 position, float3 normal, float3 sunDirection, out float seen)
 	{
-		static const float OFF_SURFACE = 1.5, TO_SUN = 1.0;  // Texels: past the steps of the map
+		static const float OFF_SURFACE = 1.5, TO_SUN = 1.0;  // Texels, against shadow acne
 		seen = 1.0;
 		uint size, height, maps;
 		SunMaps.GetDimensions(size, height, maps);
@@ -151,11 +150,11 @@ namespace RTGI
 		return false;
 	}
 
-	// How much of a light its shadow map lets through to a surface, relative to the camera: from those Light Limit Fix
-	// keeps, or else from the game's of this frame. A spot light's map also bounds its cone. False where none tells
+	// Light visibility from a shadow map: one kept by Light Limit Fix, or else the game's of this frame. A spot light's
+	// map also applies its cone. False without a map. surface is relative to the camera
 	bool MappedLight(LightLimitFix::Light light, float3 surface, float3 normal, float3 toLight, float range, out float seen)
 	{
-		static const float OFF_SURFACE = 4.0;  // Texels, about as wide as the light is far
+		static const float OFF_SURFACE = 4.0;  // Texels, which are about range / size wide
 		seen = 1.0;
 		bool kept = light.lightFlags & LightLimitFix::LightFlags::LocalShadow;
 		if (!kept && (!(light.lightFlags & LightLimitFix::LightFlags::Shadow) || light.shadowLightIndex >= 4))
@@ -176,7 +175,7 @@ namespace RTGI
 			return false;
 		float off = min(OFF_SURFACE * range / float(size) + TRACED_ERROR, 0.5 * range);
 		float3 position = surface + normal * off, eye = FrameBuffer::CameraPosAdjust.xyz, towards = toLight / range;
-		// The map of a light that shines one way knows nothing of what lies behind it, where the game leaves it unshadowed
+		// A hemisphere light's map does not cover what is behind the light, where the game leaves it unshadowed
 		if (uint(place.Params.x) == LightLimitFix::LOCAL_SHADOW_TYPE_HEMISPHERE && mul(place.ShadowProj, float4(position + eye - place.Origin.xyz, 1.0)).z < -1.0)
 			return false;
 		[branch] if (kept) seen = LightLimitFix::GetLocalShadow(LightLimitFix::LocalShadowMaps, LinearClampSampler, place, light.localShadowIndex, position, eye, towards, false, 0.0, 1.0 / float(size), 1, 0.0);
@@ -184,7 +183,8 @@ namespace RTGI
 		return true;
 	}
 
-	// The part of the lists with the lights that may reach a place, relative to the camera. Mirrors RTGIScene::LightGrid
+	// First and last + 1 index into LightCells of the lights near a position relative to the camera. Mirrors
+	// RTGIScene::LightGrid
 	uint2 LightsNear(float3 place)
 	{
 		static const uint HEADER = 8;
@@ -197,8 +197,8 @@ namespace RTGI
 		return HEADER + counts.x * counts.y * counts.z + 1 + uint2(LightCells[start], LightCells[start + 1]);
 	}
 
-	// What a light counts for among others. Where the game adds lights up before its curve, the brighter ones make up
-	// more of what comes out than of what went in
+	// Weight for picking a light. Without linear lighting the game sums lights in gamma space, where the linear result
+	// grows about with the square
 	float3 LightShare(float3 light)
 	{
 #if defined(ENABLE_LL)
@@ -208,12 +208,11 @@ namespace RTGI
 #endif
 	}
 
-	// The light a surface sends back: the sun and the point lights, shadowed by the hierarchy, and what the
-	// probes last gathered. Where the game's shadow maps hold the place, they shadow the sun and the
-	// lights that have one, and all of those count. Of the rest a shadow ray goes to the sun or to one of the lights, picked by what it adds before shadows,
-	// and brings that over the chance it had: on average the light of all that are not in shadow.
-	// Where the game adds lights up before its curve, the sun and the lights together give more than each alone. That
-	// part is picked as a third, and is there only if both are seen
+	// Radiance reflected by a hit: sun, point lights and the probes' light from earlier frames. Lights covered by one of
+	// the game's shadow maps are all evaluated. Of the others, one is picked with a probability proportional to its
+	// unshadowed light, gets the shadow ray and is divided by that probability, which is unbiased.
+	// Without linear lighting the sum is taken in gamma space, so sun and point lights together give more than the sum of
+	// both alone. That excess is a third candidate, which needs both to be visible
 	float3 ShadeHit(float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint seed)
 	{
 		float3 sunDirection = normalize(SharedData::DirLightDirection.xyz);
@@ -248,7 +247,7 @@ namespace RTGI
 			lights += contribution;
 			shares += share;
 			weightSum += weight;
-			// What is left of the number after each choice serves the next
+			// Reservoir sampling that reuses one random number
 			float chance = weight / weightSum;
 			if (pick < chance) {
 				picked = share;
@@ -279,7 +278,7 @@ namespace RTGI
 		if (total > 0.0) {
 			float part = HashFloat(seed ^ 0x85EBCA6B) * total;
 			bool sunOnly = part < weights.x, lightOnly = !sunOnly && part < weights.x + weights.y;
-			// Of the point lights' light, what the picked one stands for
+			// The picked light's share of all point lights, over its probability
 			float3 ofPicked = picked / max(shares, 1e-12) * (weightSum / weightPicked);
 			float3 brought = sunOnly ? fromSun / weights.x : lightOnly ? fromLights * ofPicked / weights.y :
 			                                                             fromBoth * ofPicked / max(weights.z, 1e-12);
@@ -301,18 +300,19 @@ namespace RTGI
 		return radiance;
 	}
 
-	// The light of what a ray meets. Water also mirrors what lies around it, as broadly as the probes hold it
+	// Radiance of a hit, seen through water if there is any. Water also reflects the probes' light
 	float3 HitRadiance(Hit hit, float3 position, float3 normal, float3 albedo, float3 view, uint seed)
 	{
 		static const float3 up = float3(0.0, 0.0, 1.0);
 		float under = UnderWater(hit) ? hit.range - hit.surface : 0.0, depth = WaterDepth(hit).y;
 		float3 surface = position + view * under;
-		// The more of the light comes from the water, the nearer to its surface
+		// The more the water hides the ground, the closer to its surface it is shaded
 		float3 radiance = ShadeHit(lerp(position, surface, depth), depth > 0.0 ? normalize(lerp(normal, up, depth)) : normal, albedo, HitGlow(hit, albedo) * (1.0 - depth), view, seed);
 		[branch] if (MultiBounce && UnderWater(hit))
 		{
 			static const float WATER_REFLECTANCE = 0.02;
-			// Towards the middle between the mirrored way and up: around the first alone, much of the hemisphere is water
+			// Gathers around the half vector of the mirror direction and up: around the mirror direction alone, much of
+			// the hemisphere would be water
 			float reflectance = lerp(WATER_REFLECTANCE, 1.0, pow(1.0 - saturate(view.z), 5.0));
 			radiance = lerp(radiance, GatherTowards(surface, up, view, normalize(reflect(-view, up) + up), false), reflectance);
 		}

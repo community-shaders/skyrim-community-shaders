@@ -1,16 +1,16 @@
 #ifndef __RTGI_SURROUNDINGS_HLSLI__
 #define __RTGI_SURROUNDINGS_HLSLI__
 
-// What lies around the camera as its probes see it, for what no probe is asked for: fog, raindrops, and what is
-// drawn outside the world
+// A cube map of the light around the camera, for draws that do not sample the probes: fog, raindrops, and anything outside
+// the world
 namespace RTGI
 {
-	// Light but for the sky's, in the scene's own encoding, and in w the share of the sky in sight
+	// Light without the sky's, in the scene's encoding, and in w the sky's visibility
 	TextureCube<float4> SurroundingsTexture : register(t31);
 
 	static const float SURROUNDINGS_LAST_MIP = 5.0;
 
-	// blur from 0 to 1, where all of it is one colour
+	// blur: 0 is sharp, 1 the mean of all directions
 	float4 SampleSurroundings(SamplerState linearSampler, float3 direction, float blur)
 	{
 		return SurroundingsTexture.SampleLevel(linearSampler, direction, saturate(blur) * SURROUNDINGS_LAST_MIP);

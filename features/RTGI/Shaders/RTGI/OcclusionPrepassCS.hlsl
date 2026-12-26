@@ -2,7 +2,7 @@
 
 #include "RTGI/CORTAO/CORTAOPrepass.h"
 
-RWTexture2D<uint> PackedRW[8] : register(u0);  // A mip each
+RWTexture2D<uint> PackedRW[8] : register(u0);  // One per mip
 
 float CortaoLoadDepth(int2 pixel)
 {

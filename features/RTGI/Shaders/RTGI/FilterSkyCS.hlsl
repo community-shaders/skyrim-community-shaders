@@ -6,7 +6,7 @@ namespace RTGI
 {
 	static const float LAST_MIP = 5.0;
 
-	// The sky over a reflection's lobe: directions spread by the lobe's shape, each over the part of the sky it stands for
+	// Prefilters the sky for a GGX lobe by importance sampling, with a mip per sample that matches its solid angle
 	float3 SkyLobe(float3 direction, float a2)
 	{
 		static const uint SAMPLES = 32;
@@ -39,7 +39,7 @@ namespace RTGI
 	}
 }
 
-// Filters the sky into a cube whose mips stand for evenly spaced roughnesses
+// Mips are evenly spaced in roughness
 [numthreads(8, 8, 1)] void main(uint3 texel : SV_DispatchThreadID) {
 	float2 source, target;
 	float mips, faces;

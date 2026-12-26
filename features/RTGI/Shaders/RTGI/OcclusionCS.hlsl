@@ -20,7 +20,7 @@ float3 CortaoLoadNormal(int2 pixel)
 
 uint CortaoSamplePackedData(float2 uv, float mip)
 {
-	// What lies outside the rendered part holds an older frame
+	// Outside the rendered area the texture holds older frames
 	float data = PackedTexture.SampleLevel(RTGI::PointBorderSampler, RTGI::OcclusionUV(uv), mip);
 	return all(uv == saturate(uv)) ? asuint(data) : 0;
 }
@@ -33,7 +33,7 @@ uint CortaoSampleOccluderLookupTable(float3 uvw)
 
 void CortaoWriteResult(int2 pixel, float occlusion, float3 bentNormal, float3x3 tangentSpace, uint rayBits)
 {
-	// Where nothing gets in, the surface's own direction is as good as any
+	// Fully occluded: the bent normal is undefined, so use the surface normal
 	float3 open = occlusion > 0.0 ? bentNormal : tangentSpace[2];
 	open = mul((float3x3)FrameBuffer::CameraViewInverse, open * float3(1.0, 1.0, -1.0));
 	OcclusionRW[pixel] = float4(open * 0.5 + 0.5, occlusion);
@@ -48,7 +48,7 @@ void CortaoWriteResult(int2 pixel, float occlusion, float3 bentNormal, float3x3 
 	parameters.packedResolution = RTGI::OcclusionResolution();
 	parameters.randomSeed = RTGI::OcclusionSeed();
 	parameters.normalBias = inverseProjection.x / float(RTGI::Dimensions.x) * sqrt(2.0);
-	// By the distance of what is drawn
+	// Limits the radius to OCCLUSION_REACH in world units
 	float distance = max(SharedData::GetScreenDepth(RTGI::SceneDepthTexture[pixel]), 1.0);
 	parameters.maxApparentCircleRadiusCoefficient = min(radius / sqrt(radius * radius + 1.0), RTGI::OCCLUSION_REACH / distance);
 	parameters.unprojectParams = float4(2.0, -2.0, -1.0, 1.0) * inverseProjection.xyxy;

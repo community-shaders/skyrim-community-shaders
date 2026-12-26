@@ -15,33 +15,33 @@ namespace RTGI
 	Texture2D<float4> IrradianceAtlas : register(t5);
 	Texture2D<float2> DistanceAtlas : register(t6);
 	StructuredBuffer<uint> ProbeInfo : register(t7);
-	StructuredBuffer<float4> ProbeData : register(t8);  // xyz offset from its grid position, w its moves
+	StructuredBuffer<float4> ProbeData : register(t8);  // xyz: offset from the grid point, w: relocation state
 #endif
 
-	// Whether a probe can answer: traced, not at rest, and not inside geometry
+	// Whether a probe has valid light: traced, active and not inside geometry
 	bool Usable(uint info)
 	{
 		return (info & PROBE_TRACED) && !(info & PROBE_INACTIVE) && (info & PROBE_BACKFACES) <= RAYS_PER_PROBE / 4;
 	}
 
-	// How far a probe is from being inside something, up to 1. One in a hollow, as under a ramp of planks, sees only some
-	// back faces and could still answer, but its darkness would show through what covers it
+	// 1 without back faces, falling to 0 at the limit of Usable. Probes in a hollow, as under a ramp of planks, see some
+	// back faces, and their darkness would leak through the surface above
 	float Openness(uint info)
 	{
 		float open = 1.0 - float(info & PROBE_BACKFACES) * 4.0 / float(RAYS_PER_PROBE);
 		return max(open * open, 1e-3);
 	}
 
-	// How much a probe counts for a surface, but for its place in the cell
+	// Weight of a probe for a surface, without the trilinear part
 	float ProbeWeight(uint info, uint2 tile, float3 probePosition, float3 surface, float3 position, float3 normal, bool fine)
 	{
-		// Facing the probe, from the surface itself rather than the biased point
+		// Probes behind the surface count less. Measured from the surface, not from the biased position
 		float3 fromSurface = probePosition - surface;
 		float facing = (dot(fromSurface, normal) / max(length(fromSurface), 1e-2) + 1.0) * 0.5;
 		float weight = (facing * facing + 0.02) * Openness(info);
 
-		// Chebyshev's bound on what of the probe's surroundings lies beyond the point. It never quite rules a
-		// probe out: where none sees the point, all share it
+		// Visibility by Chebyshev's inequality from the mean distance and its square. It never reaches 0, so that points no
+		// probe sees still get light
 		float3 toProbe = (probePosition - position) / GridSpacing(fine);
 		float range = max(length(toProbe), 1e-4);
 		float2 moments = DistanceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, DISTANCE_TILE, DISTANCE_TEXELS, -toProbe / range), 0);
@@ -52,21 +52,21 @@ namespace RTGI
 			weight *= max(bound * bound * bound, 0.05);
 		}
 
-		// Small weights fall off faster: fewer faint leaks
+		// Small weights fall off faster, which reduces faint leaks
 		static const float CRUSH = 0.2;
 		if (weight < CRUSH)
 			weight *= weight * weight / (CRUSH * CRUSH);
 		return weight;
 	}
 
-	// The probe's place in the cell. No corner is quite left out
+	// Trilinear weight, never quite 0
 	float CornerWeight(float3 alpha, int3 offset)
 	{
 		float3 trilinear = max(lerp(1.0 - alpha, alpha, float3(offset)), 0.001);
 		return trilinear.x * trilinear.y * trilinear.z;
 	}
 
-	// How much a grid answers for a place: less towards the edge of its window
+	// Weight of a grid at a position: fades out towards the edge of its window
 	float GridFade(float3 position, bool fine)
 	{
 		static const float WIDTH = 4.0;  // Cells
@@ -75,13 +75,13 @@ namespace RTGI
 		return saturate(min(edges.x, min(edges.y, edges.z)) / WIDTH);
 	}
 
-	// How much of a cell its probes know. New ones fade in, and points whose probe is still to come know nothing.
-	// Points that rest and probes in something solid never answer, and leave their share to the others
+	// Tracks how much of a cell's weight comes from probes with light. New probes fade in and missing ones count as
+	// unknown. Resting points and probes inside geometry are left out, and the others take over their share
 	struct Knowledge
 	{
 		float known, whole;
 
-		// The weight of a probe that answers, or 0
+		// Adds a corner and returns its weight, or 0 without usable light
 		float Add(uint probe, uint info, float corner)
 		{
 			if (probe == RESTING_POINT || (info & PROBE_TRACED) && !Usable(info))
@@ -98,7 +98,7 @@ namespace RTGI
 		}
 	};
 
-	// What a grid's probes around a surface know of its light, by how much of it they know, which is left in share
+	// Irradiance / pi from one grid, multiplied by share: how much of the result this grid can provide
 	float3 GatherGrid(float3 surface, float3 normal, float3 view, float3 towards, bool fine, out float share)
 	{
 		float3 position = surface + normal * NormalBias + view * ViewBias;
@@ -122,7 +122,7 @@ namespace RTGI
 				uint2 tile = ProbeTile(probe);
 				weight *= ProbeWeight(info, tile, float3(coord) * GridSpacing(fine) + ProbeData[probe].xyz, surface, position, normal, fine);
 
-				// Probes blend by the square root of their light
+				// Blended as square roots
 				float3 stored = IrradianceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, towards), 0).rgb;
 				sum += weight * pow(max(stored, 0.0), IRRADIANCE_GAMMA * 0.5);
 				weightSum += weight;
@@ -134,8 +134,8 @@ namespace RTGI
 		return result;
 	}
 
-	// Mean radiance at a surface over the hemisphere around a direction, cosine weighted: from the fine grid where asked,
-	// from the other as far as that does not know, and the rest from the light from beyond
+	// Cosine weighted mean radiance over the hemisphere around a direction. Uses the fine grid if asked, then the coarse
+	// one for the remaining share, then the ambient light
 	float3 GatherTowards(float3 surface, float3 normal, float3 view, float3 towards, bool fine)
 	{
 		float remaining = 1.0, share;
@@ -163,18 +163,18 @@ namespace RTGI
 #if defined(PROBE_USE)
 namespace RTGI
 {
-	// The frame a probe was last needed, counted from 1 and doubled. Odd: only by the rays of those on the screen
+	// Frame a probe was last used << 1, with bit 0 set if only rays of visible probes used it
 	RWStructuredBuffer<uint> ProbeUseRW : register(PROBE_USE);
 
-	// Whether the screen needed a probe this frame or, as the screen comes after the rays, the last one
+	// Whether the screen used a probe in this frame or the last. The rays run before the screen's pass
 	bool Seen(uint probe)
 	{
 		uint use = ProbeUseRW[probe];
 		return use && !(use & 1) && Frame - (use >> 1) <= 1;
 	}
 
-	// Points without a probe that something needs: how many the screen and the rays ask for, their places in the ring,
-	// and what was asked for lately, so that most are listed once
+	// Requests for missing probes: the counters of the screen and the rays, their two lists of table indices, and a hash
+	// table that filters most repeats
 	RWStructuredBuffer<uint> RequestsRW : register(PROBE_REQUESTS);
 
 	void Request(uint place, bool onScreen)
@@ -191,7 +191,7 @@ namespace RTGI
 			RequestsRW[REQUESTS_START + list * MAX_REQUESTS + listed] = place;
 	}
 
-	// Marks a grid's probes around a surface, and asks for those that are missing
+	// Marks a grid's probes around a surface as used, and requests the missing ones
 	void MarkGrid(float3 surface, float3 normal, float3 view, bool onScreen, bool fine)
 	{
 		float3 position = surface + normal * NormalBias + view * ViewBias, alpha;
@@ -203,7 +203,7 @@ namespace RTGI
 		{
 			int3 coord = corner + CellCorner(i);
 			uint probe = FindProbe(coord, fine);
-			// Most are marked many times a frame
+			// Skips the write if already marked, which is the common case
 			if (probe == NO_PROBE)
 				Request(RingPlace(coord, fine), onScreen);
 			else if (probe != RESTING_POINT && ProbeUseRW[probe] != use && (onScreen || !Seen(probe)))
@@ -211,8 +211,8 @@ namespace RTGI
 		}
 	}
 
-	// The probes GatherIrradiance goes to for a surface. What the rays meet makes do with the coarse grid, which on the
-	// screen also stands in where the fine one is not there yet
+	// Marks the probes GatherIrradiance reads for a surface. Ray hits only use the coarse grid; the screen uses both, as
+	// the coarse one fills in where the fine one has no light yet
 	void MarkProbes(float3 surface, float3 normal, float3 view, bool onScreen)
 	{
 		if (onScreen)

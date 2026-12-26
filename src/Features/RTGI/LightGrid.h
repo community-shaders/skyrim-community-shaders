@@ -8,15 +8,15 @@
 namespace RTGIScene
 {
 	/**
-	 * @brief Lists for each part of the world the lights that reach it, so that a hit need not ask them all.
+	 * @brief A world space grid with a list of the lights that reach each cell, for shading ray hits.
 	 *
-	 * The grid lies around all lights, relative to the camera as they are. What lies outside is reached by none.
-	 * A list keeps the order of the lights.
+	 * The grid encloses the spheres of all lights, so positions outside it are unlit. Positions are relative to the camera.
+	 * Lists keep the order of the lights.
 	 */
 	class LightGrid
 	{
 	public:
-		static constexpr std::uint32_t kHeader = 8;  ///< Words before the starts of the lists. Mirrors Shading.hlsli
+		static constexpr std::uint32_t kHeader = 8;  ///< Words before the list offsets. Mirrors Shading.hlsli
 		static constexpr std::array<std::uint32_t, 3> kMostCells{ 32, 32, 16 };
 		static constexpr std::uint32_t kMostListed = 1u << 15;
 		static constexpr std::uint32_t kMostWords = kHeader + kMostCells[0] * kMostCells[1] * kMostCells[2] + 1 + kMostListed;
@@ -26,8 +26,8 @@ namespace RTGIScene
 			float x, y, z, radius;
 		};
 
-		/** @brief Sorts the lights in. The result stays until the next call: the corner, one over the side of a cell and
-		 *  the counts of cells, then where the list of each cell starts, then the lists. */
+		/** @brief Builds the grid. Returns the buffer contents, valid until the next call: minimum corner, 1 / cell size, cell
+		 *  counts and padding, then the start offset of each cell's list, then the light indices. */
 		std::span<const std::uint32_t> Place(std::span<const Sphere> a_lights);
 
 	private:

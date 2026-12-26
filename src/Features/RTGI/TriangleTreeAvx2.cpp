@@ -1,7 +1,7 @@
 #include "TriangleTreeAvx2.h"
 
-// The compiler has the instructions without being told to use them everywhere: what this shares with other files
-// must still run on any processor. Its own name keeps this TinyBVH apart from the other one
+// Enables TinyBVH's AVX2 code through its macros instead of /arch:AVX2, which could leak AVX2 versions of shared inline
+// functions into other files. The renamed namespace keeps it separate from the copy in SceneBvh.cpp
 #pragma warning(push, 0)
 #if !defined(__AVX2__)
 #	define __AVX__

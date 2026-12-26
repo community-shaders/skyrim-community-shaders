@@ -2,10 +2,10 @@
 
 StructuredBuffer<float4> BlockSamples : register(t0);
 RWTexture2D<float3> IrradianceRW : register(u0);
-RWBuffer<uint> MissedArgumentsRW : register(u1);  // The groups that gather the missed pixels, and their count
+RWBuffer<uint> MissedArgumentsRW : register(u1);  // Dispatch arguments of GatherMissedCS, and the number of missed pixels in [3]
 RWStructuredBuffer<uint> MissedPixelsRW : register(u2);
 
-// The samples of the block and of its neighbours, two each
+// Two samples from each of the 3x3 blocks
 static const uint NEARBY = 18;
 groupshared float4 GroupIrradiance[NEARBY];
 groupshared float3 GroupPosition[NEARBY];
@@ -27,8 +27,7 @@ namespace RTGI
 		GroupNormal[index] = UnpackDirection(asuint(geometry.w));
 	}
 
-	// Blends the samples of the four blocks around a pixel by how near they lie to its plane and how alike their
-	// normals are. False if none fits
+	// Blends the samples of the four nearest blocks, weighted by plane distance and normal. False if none fits
 	bool Upscale(uint2 pixel, uint2 inBlock, out float3 irradiance)
 	{
 		irradiance = 0.0;
@@ -62,7 +61,7 @@ namespace RTGI
 	}
 }
 
-// Pixels that no sample fits are listed, to gather for themselves
+// Pixels that no sample fits are listed for GatherMissedCS
 [numthreads(RTGI::BLOCK, RTGI::BLOCK, 1)] void main(uint2 block : SV_GroupID, uint2 pixel : SV_DispatchThreadID, uint2 inBlock : SV_GroupThreadID, uint index : SV_GroupIndex) {
 	if (index < NEARBY)
 		RTGI::LoadSample(block, index);

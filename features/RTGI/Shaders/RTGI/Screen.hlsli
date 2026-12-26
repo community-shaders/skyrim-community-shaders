@@ -11,7 +11,7 @@ namespace RTGI
 	Texture2D<float> SceneDepthTexture : register(t12);
 	Texture2D<unorm float3> NormalRoughnessTexture : register(t13);
 
-	// From the camera
+	// Position relative to the camera
 	float3 ScreenPosition(uint2 pixel, float depth)
 	{
 		float2 uv = (float2(pixel) + 0.5) * SharedData::BufferDim.zw * FrameBuffer::DynamicResolutionParams2.xy;
@@ -19,7 +19,7 @@ namespace RTGI
 		return position.xyz / position.w;
 	}
 
-	// False for the sky
+	// Position relative to the camera and world normal. False for the sky
 	bool LoadSurface(uint2 pixel, out float3 position, out float3 normal)
 	{
 		float depth = SceneDepthTexture[pixel];

@@ -5,13 +5,13 @@
 #include "Common/SharedData.hlsli"
 #include "RTGI/Common.hlsli"
 
-// Circular occluder ray traced ambient occlusion, for the contact shadows that are finer than the probes'
-// spacing, and the way the light can come in, by which it shadows every light. It has only the depth of the prepass
-// to go by, as it is needed before anything is lit. The files in CORTAO are Carbon Engine's, unchanged but for their include paths. Its view space looks down -z
+// Ambient occlusion and bent normals (CORTAO, circular occluder ray traced ambient occlusion) for contact shadows below
+// the probe spacing. LightOcclusion.hlsli applies it to direct lights. It runs before lighting, so it only has the depth
+// prepass. The files in CORTAO are Carbon Engine's, unchanged apart from include paths. Its view space looks down -z
 namespace RTGI
 {
-	static const float OCCLUSION_RADIUS = 0.2;  // Of the screen's height, and at most this far:
-	static const float OCCLUSION_REACH = 35.0;  // Half the spacing of the closest probes. They know of what lies beyond, which would count twice
+	static const float OCCLUSION_RADIUS = 0.2;  // Relative to the screen's height
+	static const float OCCLUSION_REACH = 35.0;  // Units, half the fine probe spacing. The probes already contain occlusion beyond it
 	static const float OCCLUSION_MIP_BIAS = -4.0;
 	static const float OCCLUSION_MAX_SLOPE = 4.0;
 	static const float OCCLUSION_BACKFACE_THRESHOLD = 0.5;
@@ -27,21 +27,21 @@ namespace RTGI
 		return Dimensions.x | (Dimensions.y << 16);
 	}
 
-	// Stays the same without temporal anti-aliasing
+	// Constant without temporal anti-aliasing
 	uint OcclusionSeed()
 	{
 		return Hash(SharedData::FrameCount);
 	}
 
-	// A pixel's place in view space, which looks down -z
+	// View space position, looking down -z
 	float3 OcclusionPosition(int2 pixel, float depth)
 	{
 		float2 clip = (float2(pixel) + 0.5) / float2(Dimensions) * float2(2.0, -2.0) + float2(-1.0, 1.0);
 		return float3(clip / float2(FrameBuffer::CameraProj[0][0], FrameBuffer::CameraProj[1][1]), -1.0) * SharedData::GetScreenDepth(depth);
 	}
 
-	// The step along a surface from one pixel to the next, towards the side that continues it: there the depths of
-	// two pixels lie on a line with the middle one
+	// Derivative of the position along a screen axis, from the side whose two pixels best extrapolate to this pixel's
+	// depth, so that it does not cross depth edges
 	float3 OcclusionStep(int2 pixel, float depth, int2 along)
 	{
 		int2 last = int2(Dimensions) - 1;
@@ -62,7 +62,7 @@ namespace RTGI
 		return dot(normal, OcclusionPosition(pixel, depth)) > 0.0 ? -normal : normal;
 	}
 
-	// From the rendered part of the screen to the whole texture
+	// Dynamic resolution: from the rendered area to texture coordinates
 	float2 OcclusionUV(float2 uv)
 	{
 		return uv * float2(Dimensions) * SharedData::BufferDim.zw;

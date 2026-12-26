@@ -3,54 +3,55 @@
 
 #include "Common/Math.hlsli"
 
-// A grid of world space probes over the loaded cells. Only the points that something needs hold a probe, from a pool
-// that a table leads to. Each probe keeps the results of its last 256 rays. A frame traces a list of probes under a ray budget: new probes all their rays, the others one slice
-// of them, and running sums a texel change by the traced rays alone. Lengths are in game units, positions
-// absolute unless a name says otherwise. Radiance is linear.
+// World space probes on a grid over the loaded cells. Probes come from a fixed pool and are only assigned to grid points
+// that the screen or the rays need; ProbeTable maps grid points to probes. Each probe stores its last 256 rays. Per frame,
+// new probes trace FIRST_RAYS and the others one slice of their rays. Each atlas texel keeps a running weighted sum, so an
+// update only subtracts the replaced rays and adds the new ones.
+// Lengths are in game units, positions are absolute unless named otherwise, and radiance is linear.
 namespace RTGI
 {
 	static const uint POOL = 16384;                     // Probes
-	static const uint POOL_ACROSS = 128;                // Of the pool in an atlas
-	static const int3 GRID_RING = int3(256, 256, 128);  // Points the table holds, powers of two: the window is stored in a ring
-	static const uint GRID_PLACES = 256 * 256 * 128;    // After them come those of the fine grid around the camera
-	static const int FINE_SIDE = 32;                    // Its points a side, half as far apart, all in its window
-	static const uint NO_PROBE = 0xFFFFFFFF;            // Reads of its state give 0: not traced
-	static const uint RESTING_POINT = 0xFFFE;           // Of a point where a probe could not answer: in something solid, or far from every surface
-	static const uint MAX_REQUESTS = 8192;              // Points a frame may ask for: as many for the screen as for the rays
-	static const uint REQUESTS_START = 2;               // After the two counts
+	static const uint POOL_ACROSS = 128;                // Tiles per atlas row
+	static const int3 GRID_RING = int3(256, 256, 128);  // Table size in grid points, powers of two: the moving window wraps around in it
+	static const uint GRID_PLACES = 256 * 256 * 128;    // The fine grid's table entries follow these
+	static const int FINE_SIDE = 32;                    // Fine grid points per side, at half the spacing
+	static const uint NO_PROBE = 0xFFFFFFFF;            // Out of bounds, so its state reads as 0: not traced
+	static const uint RESTING_POINT = 0xFFFE;           // Table entry of a point whose probe was inside geometry or far from every surface
+	static const uint MAX_REQUESTS = 8192;              // Probe requests per frame, for the screen and for the rays each
+	static const uint REQUESTS_START = 2;               // Behind the two counters
 	static const uint FILTER_START = REQUESTS_START + 2 * MAX_REQUESTS;
-	static const uint FILTER = 65536;  // Places that remember what was asked for this frame
+	static const uint FILTER = 65536;  // Hash slots that filter repeated requests
 	static const uint RAYS_PER_PROBE = 256;
-	static const uint FIRST_RAYS = 64;       // What a new probe starts with, all in one frame. Its slices bring the others
-	static const uint FIXED_RAY_STRIDE = 8;  // One ray in so many always looks the same way
+	static const uint FIRST_RAYS = 64;       // Traced by a new probe in its first frame. Its slices trace the rest
+	static const uint FIXED_RAY_STRIDE = 8;  // Every eighth ray keeps its direction in all cycles
 	static const uint FIXED_RAYS = RAYS_PER_PROBE / FIXED_RAY_STRIDE;
-	static const uint IRRADIANCE_TEXELS = 6;  // A probe's side, plus a texel of border all around
+	static const uint IRRADIANCE_TEXELS = 6;  // Per side. Tiles add a border of one texel
 	static const uint IRRADIANCE_TILE = 8;
 	static const uint DISTANCE_TEXELS = 14;
 	static const uint DISTANCE_TILE = 16;
 	static const uint RADIANCE_TEXELS = 30;
 	static const uint RADIANCE_TILE = RADIANCE_TEXELS + 2;
-	static const float RADIANCE_SHARPNESS = 0.2551 * RADIANCE_TEXELS * RADIANCE_TEXELS;  // Cosine power of what a texel takes in: as wide as the texels are apart
+	static const float RADIANCE_SHARPNESS = 0.2551 * RADIANCE_TEXELS * RADIANCE_TEXELS;  // Cosine power of a texel's lobe, about as wide as the texel spacing
 	static const uint BLOCK = 8;                                                         // Upscaling block side in pixels
-	static const float IRRADIANCE_GAMMA = 5.0;                                           // Stored as E^(1/gamma): blended as the eye sees it
+	static const float IRRADIANCE_GAMMA = 5.0;                                           // Stored as E^(1/gamma), so that blending is perceptually even
 	static const uint MAX_MOVES = 8;                                                     // Relocations before a probe stays where it is
-	static const uint MAX_EVENTS = 2 * POOL;                                             // Probe events reported to the CPU a frame: two a probe at most
+	static const uint MAX_EVENTS = 2 * POOL;                                             // Probe events reported to the CPU per frame, at most two per probe
 	static const uint EVENT_RETRACE = 1;                                                 // Trace all its rays again
 	static const uint EVENT_INACTIVE = 2;
-	static const uint EVENT_ACTIVE = 3;         // And trace all its rays again
+	static const uint EVENT_ACTIVE = 3;         // Also traces all its rays again
 	static const uint PROBE_BACKFACES = 0x1FF;  // Rays that saw a back face
-	static const uint PROBE_SHELTER_SHIFT = 9;  // How much of the rain reaches it
-	static const uint PROBE_SHELTER = 0x7F;     // What those bits hold
+	static const uint PROBE_SHELTER_SHIFT = 9;  // Share of the rain that reaches the probe
+	static const uint PROBE_SHELTER = 0x7F;     // Its largest value
 	static const uint PROBE_TRACED = 0x10000;
 	static const uint PROBE_INACTIVE = 0x20000;
-	static const uint PROBE_FADE_SHIFT = 18;        // How far a new one has faded in
-	static const uint PROBE_FADE = 0xF;             // What those bits hold
-	static const uint PROBE_AGE_SHIFT = 22;         // Above it: updates since its light last changed
-	static const uint PROBE_LONGEST_AGE = 1023;     // What those bits hold
-	static const float MAX_RAY_DISTANCE = 60000.0;  // What a stored distance can hold
+	static const uint PROBE_FADE_SHIFT = 18;        // Fade-in progress of a new probe
+	static const uint PROBE_FADE = 0xF;             // Its largest value
+	static const uint PROBE_AGE_SHIFT = 22;         // Updates since its light last changed
+	static const uint PROBE_LONGEST_AGE = 1023;     // Its largest value
+	static const float MAX_RAY_DISTANCE = 60000.0;  // Fits a half float
 
 #if defined(RTGI_FORWARD)
-	// The game's shaders have no constant buffer to spare
+	// A structured buffer, as the game's shaders have no free constant buffer slot
 	struct ForwardGrid
 	{
 		float3 Center;
@@ -74,20 +75,20 @@ namespace RTGI
 #	define NormalBias Grids[0].NormalOffset
 #	define ViewBias Grids[0].ViewOffset
 #	define MinLight Grids[0].LeastLight
-// Never past a tile's border, so how it addresses does not matter
+// Samples stay inside a tile's border, so the address mode does not matter
 #	define LinearClampSampler LinearSampler
 #else
 	cbuffer RTGICB : register(b0)
 	{
-		float3 GridEye;  // Where the world is seen from
+		float3 GridEye;  // Camera position
 		float Spacing;   // Between probes
-		int3 GridBase;   // World probe coordinate of the window's corner
-		uint FadeStep;   // How far a new probe fades in with each of its updates
+		int3 GridBase;   // Grid coordinate of the window's corner
+		uint FadeStep;   // Fade-in progress per update
 		int3 GridCounts;
-		uint FullCount;   // Entries that trace all their first rays, first in the list
+		uint FullCount;   // Entries that trace FIRST_RAYS. They come first in the list
 		uint SliceCount;  // Entries tracing one slice
 		uint SliceRays;
-		uint SliceStride;  // Slices a probe
+		uint SliceStride;  // Slices per probe
 		uint Frame;
 		uint2 Dimensions;
 		uint BlocksX;
@@ -100,17 +101,17 @@ namespace RTGI
 		float VariabilityThreshold;
 		float VariabilityScale;
 		float VariabilityRate;
-		float3 RainSource;  // Towards where the rain comes from
+		float3 RainSource;  // Direction towards the rain's origin
 		float SkyScale;
-		int3 FineBase;  // As GridBase, for the fine grid
+		int3 FineBase;  // GridBase of the fine grid
 		uint MultiBounce;
 		uint DebugView;
-		float MinLight;  // What the screen shows at least, as a share of the light from beyond
+		float MinLight;  // Lower limit of the light on screen, as a share of the ambient light
 		uint2 Pad;
 	};
 
-	Buffer<uint> ProbeTable : register(t30);           // For each point of the ring its probe, counted from 1, or 0, or that it rests
-	StructuredBuffer<uint> ProbeCell : register(t29);  // And for each probe its place in the ring
+	Buffer<uint> ProbeTable : register(t30);           // Per grid point: probe index + 1, 0 for none, or RESTING_POINT + 1
+	StructuredBuffer<uint> ProbeCell : register(t29);  // Per probe: its table index
 	SamplerState LinearClampSampler : register(s0);
 #endif
 
@@ -154,8 +155,8 @@ namespace RTGI
 		return float(Hash(x) >> 8) * (1.0 / 16777216.0);
 	}
 
-	// The rotation a cycle's rays share, as a unit quaternion. Probes of the same cycle look the same ways, so the
-	// error of a finite set of rays varies smoothly between them
+	// Random rotation (unit quaternion) of all rays in a cycle. Probes in the same cycle share it, so that the sampling
+	// error varies smoothly from probe to probe
 	float4 CycleRotation(uint cycle)
 	{
 		uint seed = Hash(cycle * 0x27D4EB2F + 1);
@@ -171,8 +172,8 @@ namespace RTGI
 		return ray % FIXED_RAY_STRIDE == 0;
 	}
 
-	// Two sets of spherical Fibonacci points: a few that never turn, by which a probe tells where it is and whether
-	// its light changes, and the others, which look elsewhere every cycle so that what one set misses averages out
+	// Two sets of spherical Fibonacci points. The fixed rays never rotate: relocation and change detection need
+	// comparable rays. The others rotate every cycle, which averages out what a single set misses
 	float3 RayDirection(uint ray, float4 rotation)
 	{
 		static const float4 STILL = float4(0.3535534, 0.1913417, 0.4619398, 0.7905694);
@@ -196,7 +197,7 @@ namespace RTGI
 		return normalize(faces[texel.z]);
 	}
 
-	// A ray's result in four half floats. Its distance is never 0 once traced, and below 0 at a back face
+	// Radiance and distance as four half floats. Distance 0 means not traced, below 0 a back face
 	uint2 PackRay(float3 radiance, float range)
 	{
 		radiance = min(radiance, 60000.0);
@@ -210,7 +211,13 @@ namespace RTGI
 		return f16tof32(uint4(p.x & 0xFFFF, p.x >> 16, p.y & 0xFFFF, p.y >> 16));
 	}
 
-	// There are two grids: one over the whole place, and a fine one around the camera, for what it stands close to
+	// Whether a stored distance is that of a ray that hit nothing
+	bool Missed(float range)
+	{
+		return range >= 0.99 * MAX_RAY_DISTANCE;
+	}
+
+	// Two grids: a coarse one over the loaded cells and a fine one around the camera
 	float GridSpacing(bool fine)
 	{
 		return fine ? 0.5 * Spacing : Spacing;
@@ -238,13 +245,13 @@ namespace RTGI
 		return (fine ? GRID_PLACES : 0) + place.x + ring.x * (place.y + ring.y * place.z);
 	}
 
-	// The probe of a point in the window, or NO_PROBE or RESTING_POINT
+	// The probe at a grid point, or NO_PROBE or RESTING_POINT
 	uint FindProbe(int3 coord, bool fine)
 	{
 		return ProbeTable[RingPlace(coord, fine)] - 1;
 	}
 
-	// The grid point of a place in the ring
+	// The grid point of a table index
 	int3 RingCoord(uint place)
 	{
 		bool fine = place >= GRID_PLACES;
@@ -254,7 +261,7 @@ namespace RTGI
 		return GridStart(fine) + ((stored - GridStart(fine)) & (int3(ring) - 1));
 	}
 
-	// The corner of the cell around a place, and where in it that lies
+	// The lowest corner of the cell around a position, and the position within the cell from 0 to 1
 	int3 GridCorner(float3 position, bool fine, out float3 alpha)
 	{
 		float3 grid = position / GridSpacing(fine);
@@ -284,7 +291,7 @@ namespace RTGI
 		return texel / float2(AtlasTiles() * tileSize);
 	}
 
-	// The octahedral border: a border texel repeats the inner texel across the edge it lies on
+	// The inner texel that an octahedral border texel copies
 	uint2 BorderSource(int2 texel, int texels)
 	{
 		int2 i = texel - 1;
@@ -299,7 +306,7 @@ namespace RTGI
 		return uint2(i + 1);
 	}
 
-	// Counts the border texels of a tile, around it a side less its last texel at a time
+	// Enumerates the border texels of a tile: index runs around it, tile - 1 texels per side
 	uint2 BorderTexel(uint index, uint tile)
 	{
 		uint last = tile - 1, side = index / last, along = index % last;
@@ -311,7 +318,7 @@ namespace RTGI
 		return any(texel == 1) || any(texel == texels);
 	}
 
-	// The place of a texel on the inner edge, of which there are fewer than four times texels: the border repeats no others
+	// Index below 4 * texels of an inner edge texel. The border only copies these
 	uint EdgePlace(uint2 texel, uint texels)
 	{
 		uint2 i = texel - 1;
@@ -321,13 +328,13 @@ namespace RTGI
 	}
 
 #if !defined(RTGI_FORWARD)
-	// How far apart the points of a probe's own grid are
+	// Spacing of the grid a probe belongs to
 	float ProbeSpacing(uint probe)
 	{
 		return GridSpacing(ProbeCell[probe] >= GRID_PLACES);
 	}
 
-	// Trace list entry: x probe index | slice << 24, y the probe's cycle
+	// Trace list entry: x = probe index | slice << 24, y = the probe's cycle
 	uint EntryRay(uint entry, uint slice, uint j)
 	{
 		return entry < FullCount ? j * (RAYS_PER_PROBE / FIRST_RAYS) : j * SliceStride + slice;
@@ -338,16 +345,16 @@ namespace RTGI
 		return entry < FullCount ? FIRST_RAYS : SliceRays;
 	}
 
-	// The share of the past a probe keeps. It grows for as long as the light stays the same, to average out what
-	// each new set of rays brings
+	// The share of its history a probe keeps in an update. It grows while the light is stable, to average out the noise
+	// of the individual ray sets
 	float ProbeHysteresis(uint info)
 	{
 		static const float LONGEST_HISTORY = 300.0;
 		return 1.0 - 1.0 / min(1.0 / max(1.0 - Hysteresis, 1e-3) + float(info >> PROBE_AGE_SHIFT), LONGEST_HISTORY);
 	}
 
-	// Rounds up or down at random to what a half float holds. Storing one cuts off the rest, and with a long history
-	// a step is often smaller than what is cut: only the steps down would count, and the light would slowly fade
+	// Rounds stochastically to half float precision. Stores truncate, and with a long history a step up is often smaller
+	// than that error: without this, only the steps down would count and the light would slowly fade
 	float4 StoreHalf(float4 value, uint2 texel, uint2 entry)
 	{
 		uint random = Hash(texel.x + texel.y * 8192 + Hash(entry.y * SliceStride + (entry.x >> 24)));

@@ -2,7 +2,7 @@
 #define PROBE_REQUESTS u2
 #include "RTGI/Screen.hlsli"
 
-RWStructuredBuffer<uint> BlockPixelsRW : register(u0);  // Two a block: the pixel, counted from 1, or 0 for none
+RWStructuredBuffer<uint> BlockPixelsRW : register(u0);  // Two per block: pixel index + 1, or 0 for none
 
 groupshared uint GroupNearest;
 groupshared uint GroupFarthest;
@@ -10,7 +10,7 @@ groupshared uint GroupPicked[2];
 
 namespace RTGI
 {
-	// Marks the probes that light the surface of water before what is seen, which the depth does not hold
+	// Marks the probes for a water surface in front of the pixel, which is not in the depth buffer yet
 	void MarkWater(float3 position)
 	{
 		float3 direction = position / max(length(position), 1e-3);
@@ -19,8 +19,8 @@ namespace RTGI
 			MarkProbes(position * (height / position.z) + FrameBuffer::CameraPosAdjust.xyz, float3(0.0, 0.0, 1.0), -direction, true);
 	}
 
-	// A pixel of each of the two depth layers a block most often holds. The one nearest to the block's middle, where the
-	// upscaling takes it to be: at the layer's border, or by depth, the pick would jump about as the picture jitters
+	// Splits a block into a near and a far depth layer and picks the pixel of each that is closest to the block's centre,
+	// where the upscaling assumes the samples to be. Other choices would change from frame to frame with the TAA jitter
 	void Select(uint2 block, uint2 pixel, uint index)
 	{
 		if (index == 0) {
@@ -40,7 +40,7 @@ namespace RTGI
 		if (drawn) {
 			int2 aside = int2(pixel % BLOCK) * 2 - int(BLOCK - 1);
 			uint layer = range > sqrt(asfloat(GroupNearest) * asfloat(GroupFarthest)) ? 1 : 0;
-			// The pixel's place in the low six bits
+			// Pixel index in the low six bits
 			InterlockedMin(GroupPicked[layer], uint(dot(aside, aside)) << 6 | index);
 		}
 		GroupMemoryBarrierWithGroupSync();
@@ -50,10 +50,10 @@ namespace RTGI
 		uint2 picked = block * BLOCK + uint2(place % BLOCK, place / BLOCK);
 		bool any = GroupPicked[index] != 0xFFFFFFFF;
 		BlockPixelsRW[(block.y * BlocksX + block.x) * 2 + index] = any ? picked.y * Dimensions.x + picked.x + 1 : 0;
-		// Says which probes the screen needs
+		// Marks the probes that light the picked pixel
 		if (any) {
 			float3 position = ScreenPosition(picked, SceneDepthTexture[picked]);
-			// Its normal is not drawn yet: from the pixels beside it
+			// The normals are not drawn yet, so this uses the depth of the neighbouring pixels
 			uint2 beside = picked ^ 1;
 			float3 across = ScreenPosition(uint2(beside.x, picked.y), SceneDepthTexture[uint2(beside.x, picked.y)]) - position;
 			float3 down = ScreenPosition(uint2(picked.x, beside.y), SceneDepthTexture[uint2(picked.x, beside.y)]) - position;

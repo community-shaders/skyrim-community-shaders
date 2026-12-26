@@ -4,25 +4,24 @@
 #include "Common/SharedData.hlsli"
 #include "RTGI/Gather.hlsli"
 
-// Reflections from the probes. A probe holds the light around it at the width of a narrow lobe, and beside it
-// the share of the sky in sight: the sky's own light comes from a filtered cube map, which is sharp and always up to
-// date. What surrounds the probes counts as far away. They are too coarse to tell where a reflection hits: looking for
-// that point leaves seams wherever their distances jump
+// Reflections from the probes. The radiance atlas stores each probe's surroundings filtered by a narrow lobe, with the
+// sky's visibility in w. The sky's own light comes from a filtered cube map, which is sharper and always current.
+// There is no parallax correction: the probe distances are too coarse for it and give seams where they jump
 namespace RTGI
 {
 #if defined(RTGI_FORWARD)
 	Texture2D<float4> RadianceAtlas : register(t30);
-	TextureCube<float4> FilteredSky : register(t56);  // Its mips stand for evenly spaced roughnesses; w what its light is multiplied by
+	TextureCube<float4> FilteredSky : register(t56);  // Mips are evenly spaced in roughness. w: intensity setting
 	Texture2D<float4> BroadAtlas : register(t57);
 #else
 	Texture2D<float4> RadianceAtlas : register(t18);
 	TextureCube<float4> FilteredSky : register(t19);
-	Texture2D<float4> BroadAtlas : register(t22);  // As the radiance and the share of the sky, over a hemisphere
+	Texture2D<float4> BroadAtlas : register(t22);  // The same as RadianceAtlas, cosine weighted over the hemisphere
 #endif
 
 	static const float SKY_LAST_MIP = 5.0;
 
-	// A cubic spline between a probe's texels, from four linear taps: straight lines between them would show
+	// Bicubic B-spline sample from four bilinear taps. Bilinear filtering alone shows the texels
 	float4 ProbeRadiance(uint2 tile, float3 direction)
 	{
 		float2 size = float2(AtlasTiles() * RADIANCE_TILE);
@@ -37,8 +36,8 @@ namespace RTGI
 		       far.y * (near.x * RadianceAtlas.SampleLevel(LinearClampSampler, float2(a.x, b.y), 0) + far.x * RadianceAtlas.SampleLevel(LinearClampSampler, b, 0));
 	}
 
-	// Light but for the sky's, and in w the share of the sky, from one grid. wide: from a probe's narrow lobe (0) to its
-	// broad one (1). Leaves over the share that no probe answers for
+	// Radiance without the sky's and in w the sky's visibility, from one grid. wide blends from the narrow lobe (0) to the
+	// hemisphere (1). remaining receives the share this grid cannot provide
 	float4 ReflectOne(float3 surface, float3 normal, float3 view, float3 direction, float wide, bool fine, out float remaining)
 	{
 		float3 position = surface + normal * NormalBias + view * ViewBias;
@@ -83,7 +82,7 @@ namespace RTGI
 		return share * light;
 	}
 
-	// The same from the fine grid, and from the other as far as that does not know
+	// The same from the fine grid, with the coarse one for the remaining share
 	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float wide, out float remaining)
 	{
 		float4 light = ReflectOne(surface, normal, view, direction, wide, true, remaining);
@@ -96,7 +95,7 @@ namespace RTGI
 		return light;
 	}
 
-	// Past the grid there is only the sky, or without one the ambient light
+	// The same with the sky, or the ambient light without one, for what neither grid can provide
 	float4 ReflectProbes(float3 position, float3 normal, float3 view, float3 direction, float wide)
 	{
 		float remaining;
@@ -106,7 +105,7 @@ namespace RTGI
 		return result;
 	}
 
-	// The light a surface's lobe takes in from its surroundings, linear
+	// Radiance over a surface's specular lobe, linear
 	float3 GatherReflection(float3 position, float3 normal, float3 view, float roughness)
 	{
 		// A rough lobe leans from the mirror direction towards the normal
@@ -114,7 +113,7 @@ namespace RTGI
 		float sharp = saturate(1.0 - a);
 		float3 direction = normalize(lerp(normal, reflect(-view, normal), saturate(sharp * (sqrt(sharp) + a))));
 
-		// Where the lobe's width lies between those of the two a probe holds: cosine powers of RADIANCE_SHARPNESS and 1
+		// Blend between the two stored lobes, whose cosine powers are RADIANCE_SHARPNESS and 1, by the lobe's width
 		static const float NARROW = rsqrt(RADIANCE_SHARPNESS + 1.0), BROAD = 0.7071068;
 		float power = max((2.0 / max(a * a, 1e-4) - 2.0) * 0.25, 1.0);
 		float wide = saturate((rsqrt(power + 1.0) - NARROW) / (BROAD - NARROW));
@@ -124,7 +123,7 @@ namespace RTGI
 			float4 sky = FilteredSky.SampleLevel(LinearClampSampler, direction, roughness * SKY_LAST_MIP);
 			light.rgb += light.w * sky.rgb * sky.w;
 		}
-		// A mirror shows the dark as it is
+		// The minimum light fades out with the roughness, so that mirrors show dark areas unchanged
 		return lerp(light.rgb, AtLeast(light.rgb, direction, MinLight), wide);
 	}
 }
