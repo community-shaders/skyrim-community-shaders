@@ -39,6 +39,7 @@ public:
 	struct LODMesh
 	{
 		RE::NiPointer<RE::NiAVObject> modelRoot;
+		const RE::BSLightingShaderMaterialBase* material = nullptr;  // Null without a diffuse texture.
 		ID3D11Buffer* vertexBuffer = nullptr;
 		ID3D11Buffer* indexBuffer = nullptr;
 		uint32_t indexCount = 0;
@@ -90,11 +91,14 @@ public:
 	/** @brief Returns a ready tier, with the middle mesh serving an unavailable far tier. */
 	static const LODMesh* GetLODMesh(const RegisteredMesh& mesh, LODTier tier);
 	/** @brief Evicts ready LODs after the last bucket releases the mesh, retaining failed-load results. */
-	static void ReleaseMesh(RegisteredMesh& mesh);
+	void ReleaseMesh(RegisteredMesh& mesh);
 
 private:
 	static bool FindLODShape(RE::NiAVObject* object, RE::BSTriShape*& shape);
 	static std::string StemOf(const char* path);
+	/** @brief Returns an LOD shape's material, or nullptr when it has no diffuse texture. */
+	static const RE::BSLightingShaderMaterialBase* FindLODMaterial(RE::BSTriShape* shape);
+	void ReleaseTextureUser(RE::NiSourceTexture* texture);
 
 	/** @brief Loads one tier's .nif into an entry. Runs on the loader thread. */
 	static void LoadLODMesh(LODMesh& entry, const std::string& stem, LODTier tier);
@@ -114,7 +118,7 @@ private:
 	std::vector<LODLoadResult> results;
 	std::unique_ptr<BS::thread_pool<>> loader;
 
-	// Buckets own texture references, so cache entries remain valid until their last bucket is removed.
+	// Buckets and LOD meshes own texture references, so cache entries remain valid until their last user is removed.
 	struct TextureClassification
 	{
 		uint32_t activeUsers = 0;

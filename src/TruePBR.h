@@ -156,6 +156,9 @@ public:
 	/** @brief Set the renderer's textures and samplers for a PBR grass material. @param simpleOnly Binds only the emissive texture. */
 	static void SetGrassPBRTextures(const BSLightingShaderMaterialPBR* material, bool simpleOnly = false);
 
+	/** @brief Return an LOD mesh's PBR material, or nullptr when it lacks a texture that the source grass's flags use. */
+	static const BSLightingShaderMaterialPBR* GetGrassLODMaterial(const RE::BSLightingShaderMaterialBase* lodMaterial, uint32_t pbrFlags);
+
 	/** @brief Return a PBR grass material's PerMaterial constants. */
 	static GrassPBRConstants GetGrassPBRConstants(const BSLightingShaderMaterialPBR* material);
 
