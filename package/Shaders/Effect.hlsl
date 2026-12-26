@@ -538,14 +538,14 @@ float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPo
 
 #		if defined(EXP_HEIGHT_FOG)
 	if (SharedData::exponentialHeightFogSettings.enabled) {
-		dirColor *= ExponentialHeightFog::GetSunlightFogAttenuation(worldPosition.xyz, FrameBuffer::CameraPosAdjust.xyz);
+		dirColor *= ExponentialHeightFog::GetSunlightFogAttenuation(worldPosition.xyz, SharedData::GetWorldEyePosition());
 	}
 #		endif
 
 #		if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled) {
 		dirColor *= PhysSky::SampleDirLightTr(SampDepthSampler);
-		dirColor *= PhysSky::GetDirlightTransmittance(worldPosition + FrameBuffer::CameraPosAdjust.xyz, SampDepthSampler, true);
+		dirColor *= PhysSky::GetDirlightTransmittance(worldPosition + SharedData::GetWorldEyePosition(), SampDepthSampler, true);
 	}
 #		endif
 
@@ -606,10 +606,10 @@ float GetViewRayShadow(float3 worldPosition, float2 screenPosition, float depth)
 		for (uint i = 0; i < sampleCount; i++) {
 			float t = (float(i) + noise) * rcpSampleCount;
 			float3 samplePositionWS = lerp(startPosition, endPosition, t);
-			float sampleShadow = ShadowSampling::GetWorldShadow(samplePositionWS, FrameBuffer::CameraPosAdjust.xyz);
+			float sampleShadow = ShadowSampling::GetWorldShadow(samplePositionWS, SharedData::GetWorldEyePosition());
 #		if defined(PHYSICAL_SKY)
 			if (SharedData::physSkyData.enabled)
-				sampleShadow *= dot(PhysSky::GetDirlightTransmittance(samplePositionWS + FrameBuffer::CameraPosAdjust.xyz, SampDepthSampler, true), 1.0f.xxx / 3.0f);
+				sampleShadow *= dot(PhysSky::GetDirlightTransmittance(samplePositionWS + SharedData::GetWorldEyePosition(), SampDepthSampler, true), 1.0f.xxx / 3.0f);
 #		endif
 			shadow += sampleShadow;
 		}
@@ -628,7 +628,7 @@ float3 GetShadowedSceneLight(float3 sceneLight, float3 worldPosition, float2 scr
 
 #		if defined(EXP_HEIGHT_FOG)
 	if (SharedData::exponentialHeightFogSettings.enabled) {
-		shadow *= ExponentialHeightFog::GetSunlightFogAttenuation(worldPosition.xyz, FrameBuffer::CameraPosAdjust.xyz);
+		shadow *= ExponentialHeightFog::GetSunlightFogAttenuation(worldPosition.xyz, SharedData::GetWorldEyePosition());
 	}
 #		endif
 
@@ -1017,7 +1017,7 @@ PS_OUTPUT main(PS_INPUT input)
 			float3 vanillaFogColor = fogColor;
 			float expFogFactor = 0;
 			if (SharedData::exponentialHeightFogSettings.enabled) {
-				float4 exponentialHeightFog = ExponentialHeightFog::GetExponentialHeightFog(input.WorldPosition.xyz, FrameBuffer::CameraPosAdjust.xyz, fogColor, float4(input.Position.xy * FrameBuffer::DynamicResolutionParams2.xy, input.Position.z, 1));
+				float4 exponentialHeightFog = ExponentialHeightFog::GetExponentialHeightFog(input.WorldPosition.xyz, SharedData::GetWorldEyePosition(), fogColor, float4(input.Position.xy * FrameBuffer::DynamicResolutionParams2.xy, input.Position.z, 1));
 				expFogFactor = exponentialHeightFog.w;
 #			if defined(ADDBLEND) || defined(MULTBLEND) || defined(MULTBLEND_DECAL)
 				fogColor = exponentialHeightFog.xyz;

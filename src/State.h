@@ -135,6 +135,9 @@ public:
 	void SetPostProcessingFallback(bool fallback);
 	bool IsPostProcessingFallback() const { return postProcessingFallback; }
 
+	/** @brief Tells shaders the first-person pass is drawing, so they take absolute positions from the world eye. */
+	void SetFirstPersonView(bool firstPersonView);
+
 	/**
 	 * @brief Dispatches the HDR tonemap pass to the resolved owner.
 	 * @param a_input Render target holding the scene color to tonemap.
