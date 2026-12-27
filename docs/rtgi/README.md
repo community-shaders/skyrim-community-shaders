@@ -1,8 +1,8 @@
 # RTGI design
 
-RTGI replaces Skyrim's flat ambient light with light traced through the loaded world, and provides the reflections that
-the game's cube maps and the other ambient features would otherwise supply. It runs in compute shaders (`cs_5_0`) on the
-game's own D3D11 device and needs no ray tracing hardware.
+RTGI replaces Skyrim's flat ambient light with light traced through the loaded world. It also provides reflections, in
+place of the game's cube maps. It runs in compute shaders (`cs_5_0`) on the game's own D3D11 device and needs no ray
+tracing hardware.
 
 | Document                 | Contents                                                                |
 | ------------------------ | ----------------------------------------------------------------------- |
@@ -40,14 +40,14 @@ flowchart LR
 
 ## Frame
 
-| When                                     | Function              | Work                                                                                                                                                          |
-| ---------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| After the depth prepass                  | `Prepass`             | Ambient occlusion from the prepass depth. Binds the last frame's probes for forward shaders                                                                   |
-| After the G-buffer, before the composite | `DrawIrradiance`      | Updates the BVH, schedules probes, traces, updates the atlases, prefilters the sky, gathers irradiance for the screen, traces dynamic objects for reflections |
-| Deferred composite                       | `DeferredCompositeCS` | Applies irradiance, occlusion and reflections                                                                                                                 |
-| Before the game's water reflection pass  | `ReflectInWater`      | Traces dynamic objects that water reflects                                                                                                                    |
-| Forward passes                           | `Forward.hlsli`       | Water, particles, effects and transparent surfaces read the probes directly. Grass only reads the rain shelter                                                |
-| After the world                          | `DrawDebugView`       | Optional debug views                                                                                                                                          |
+| When                                     | Function              | Work                                                                                                                                                                                                                                                   |
+| ---------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| After the depth prepass                  | `Prepass`             | Ambient occlusion from the prepass depth. Binds the last frame's probes for forward shaders                                                                                                                                                            |
+| After the G-buffer, before the composite | `DrawIrradiance`      | Updates the BVH, schedules probes, traces, updates the atlases, prefilters the sky, renders the probes' light around the camera into a small cube map for fog and raindrops, gathers irradiance for the screen, traces dynamic objects for reflections |
+| Deferred composite                       | `DeferredCompositeCS` | Applies irradiance, occlusion and reflections                                                                                                                                                                                                          |
+| Before the game's water reflection pass  | `ReflectInWater`      | Traces dynamic objects that water reflects                                                                                                                                                                                                             |
+| Forward passes                           | `Forward.hlsli`       | Water, particles, effects and transparent surfaces read the probes directly. Grass only reads how much of the rain reaches it                                                                                                                          |
+| After the world                          | `DrawDebugView`       | Optional debug views                                                                                                                                                                                                                                   |
 
 The CPU learns which probes the screen needs from buffers that are read back four frames later, so it does not wait for the
 GPU unless that is more than four frames behind.
@@ -97,12 +97,13 @@ switch off only that.
 
 ## Known limits
 
-- Distant land and trees beyond the loaded cells are not traced. Rays that leave the loaded cells see the sky.
+- Distant land and trees beyond the loaded cells are not traced. Rays that leave the loaded cells bring the game's ambient
+  light of their direction, or the sky's light from image based lighting if that is on. Reflections show the sky there.
 - Detail below the probe spacing comes from ambient occlusion, which only sees what is on screen.
 - Without the game's ambient light, interiors can be much darker than in the game, as that light ignores walls.
 - The faces of characters keep one expression in reflections.
-- With `Characters and Loose Objects in Reflections` off, loose objects are in no reflection, as the probes never contain
-  them.
+- With _Characters and Loose Objects in Reflections_ off, both are missing from reflections, as the probes never contain
+  them. Only water still shows those on screen, through the game's screen space reflections.
 - Hits are not seen through fog, wet ground keeps its dry colour, and the coloured coat and the subsurface light of True
   PBR are missing.
 
@@ -117,9 +118,9 @@ the time of day or the weather, such as those of Effects 11 and Physical Sky, ar
 ## Debugging
 
 The feature's debug section has views of the traced scene (meshes, colour, normals, lighting, ray cost), the probes
-(light, state) and the gathered light. The traced scene is drawn from both BVHs, so it also contains characters and loose
-objects, which the probes do not see. _Traced Dynamic Objects_ shows only those. _Gathered Reflections_ draws every
-surface as a mirror. The views share one shader, which is compiled when a view is first chosen.
+(light, state) and the gathered light. The views of the traced scene also show characters and loose objects,
+which are in a separate BVH that the probes do not trace. _Traced Dynamic Objects_ shows only those. _Gathered
+Reflections_ draws every surface as a mirror. The views share one shader, which is compiled when a view is first chosen.
 
 _Match With Screen_ compares the first hit of a camera ray with the depth buffer, which finds missing or misplaced
 objects. _Log Statistics_ writes object, mesh and probe counts to the log every 120 frames, and with this view also the

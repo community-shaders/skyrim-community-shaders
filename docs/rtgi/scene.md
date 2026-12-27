@@ -5,9 +5,9 @@ placed instances. What an object is decides its tree:
 
 | Tree    | Contents                                                     | Built                                      | Traced by   |
 | ------- | ------------------------------------------------------------ | ------------------------------------------ | ----------- |
-| Still   | Everything that rests                                        | On a worker thread, when something changes | Probes      |
+| Still   | Scenery that does not move                                   | On a worker thread, when something changes | Probes      |
 | Moving  | Scenery that moves: doors, mill wheels, banners              | Every frame                                | Probes      |
-| Dynamic | Characters with what they carry, and all that Havok can push | Every frame, within 3500 units             | Reflections |
+| Dynamic | Characters with what they carry, and all that Havok can push | Every frame, within 3500 game units (50 m) | Reflections |
 
 The probes therefore see a mill wheel turn and a door open, but not the people in a room or the plates on a table. Probes
 collect light over about a second, so the light of moving scenery follows it with that delay.
@@ -29,17 +29,17 @@ without holding a reference.
 
 ## What is traced
 
-| Object                          | Treatment                                                                            |
-| ------------------------------- | ------------------------------------------------------------------------------------ |
-| Opaque lit meshes               | Traced                                                                               |
-| Alpha tested meshes             | Traced. Triangles are hit with the probability of their baked coverage               |
-| Landscape                       | Traced. Vertices are read back from the GPU, as there is no CPU copy                 |
-| Trees                           | Traced in their rest pose                                                            |
-| Water                           | Recorded but does not end the ray. The hit below is tinted by the game's fog falloff |
-| Fire and other emissive effects | Do not end the ray. The brightest one along the ray adds its light                   |
-| Smoke, decals, glass            | Left out, as they emit nothing and each transparent layer costs                      |
-| Grass                           | Left out of both BVHs, as its many small triangles would cost more than they add     |
-| Characters and loose objects    | Only in reflections, see [Trees](#trees)                                             |
+| Object                          | Treatment                                                                                                                                       |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Opaque lit meshes               | Traced                                                                                                                                          |
+| Alpha tested meshes             | Traced. Triangles are hit with the probability of their baked coverage                                                                          |
+| Landscape                       | Traced. Vertices are read back from the GPU, as there is no CPU copy                                                                            |
+| Trees                           | Traced in their rest pose                                                                                                                       |
+| Water                           | Ends the ray where it is opaque or nothing lies below. Otherwise it tints the hit below with its colour, by the falloff of the game's water fog |
+| Fire and other emissive effects | Do not end the ray. The brightest one along the ray adds its light. Effects that Light Limit Fix replaces with a light are left out             |
+| Smoke, decals, glass            | Left out, as they emit nothing and each transparent layer costs                                                                                 |
+| Grass                           | Left out of both BVHs, as its many small triangles would cost more than they add                                                                |
+| Characters and loose objects    | Only in reflections, see [Top level trees](#top-level-trees)                                                                                    |
 
 Billboards and particle systems face the camera and have no fixed shape. They are replaced by two or three crossed planes
 that are brightest in the middle and dark at the corners. Their light is scaled so that the total over all directions is
@@ -67,9 +67,10 @@ changes need no rebuild.
 
 Hits do not sample textures, as D3D11 has no bindless resources. `BakeCS` samples them once per mesh and material, and
 stores four samples per triangle: at its three corners and its centre. A hit blends the four, linearly within each of the
-three parts between two corners and the centre. Coverage and the light of effects are averaged with the same blend, so
-their average over a triangle is right. For colours and normals only the centre is, as corners must agree between
-neighbouring triangles.
+three parts between two corners and the centre. The samples of coverage and of effect light are means over
+the triangle with the weights of this blend, so the blended values have the right mean. For colours and normals only the
+centre sample is such a mean. Their corner samples average the texture around the vertex, so that neighbouring triangles
+agree there.
 
 | Value           | Contents                                                                                                  |
 | --------------- | --------------------------------------------------------------------------------------------------------- |
@@ -86,7 +87,7 @@ diffuse light.
 An alpha tested triangle is hit with the probability of its coverage at that point. On average this lets through as much
 light as the texture does.
 
-## Trees
+## Top level trees
 
 **Still tree.** It has thousands of instances but only changes when something is loaded, removed, starts to move or comes
 to rest. A worker thread builds it with the surface area heuristic, which takes a few milliseconds and no GPU time. The
