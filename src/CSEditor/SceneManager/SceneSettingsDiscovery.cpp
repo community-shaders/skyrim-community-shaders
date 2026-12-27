@@ -6,6 +6,7 @@
 #include "Features/Effects11.h"
 #include "Features/Effects11/PresetManager.h"
 #include "PresetExportTransaction.h"
+#include "Presets/PresetActivation.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "SceneSettingsInternal.h"
 #include "SceneSettingsLocationTargets.h"
@@ -36,7 +37,19 @@ static std::filesystem::path GetPresetFileName(const std::string& packId, const 
 /** @brief Whether a Baseline export carries the entry. */
 static bool IsExportedUserEntry(const SceneSettingsManager::SettingEntry& entry)
 {
-	return entry.source == SceneSettingsManager::EntrySource::User && !entry.paused;
+	return SceneSettingsManager::IsUserEntry(entry, SceneSettingsManager::UserEntryFilter::BaselineExport);
+}
+
+/** @brief The folder a pack keeps a weather's or location's scene files in: the one discovery resolves to the same form, else a new one. */
+static std::filesystem::path GetPackFormDir(const std::filesystem::path& contextRoot, const std::string& formKey)
+{
+	if (std::error_code ec; std::filesystem::is_directory(contextRoot, ec)) {
+		const auto canonicalKey = PresetActivation::CanonicalFormKey(formKey);
+		for (const auto& directory : GetSortedDirectoryPaths(contextRoot, true, "scene form directories"))
+			if (PresetActivation::CanonicalFormKey(Util::PathHelpers::ToUtf8(directory.filename())) == canonicalKey)
+				return directory;
+	}
+	return contextRoot / Util::PathHelpers::FromUtf8(formKey);
 }
 
 void SceneSettingsManager::DiscoverOverwrites(SceneType type)
@@ -192,9 +205,9 @@ std::vector<std::filesystem::path> SceneSettingsManager::FindUserEntryFiles(cons
 	for (const auto type : { SceneType::InteriorOnly, SceneType::TimeOfDay })
 		collect(GetEntries(type), GetOverwritesPath(type, packRoot));
 	for (const auto& [weatherId, config] : weatherSceneConfigs)
-		collectSets(config, GetWeatherOverwritesDir(packRoot) / Util::FormIdToSpid(weatherId));
+		collectSets(config, GetPackFormDir(GetWeatherOverwritesDir(packRoot), Util::FormIdToSpid(weatherId)));
 	for (const auto& [configKey, config] : locationSceneConfigs)
-		collectSets(config, GetLocationOverwritesDir(packRoot) / config.formKey);
+		collectSets(config, GetPackFormDir(GetLocationOverwritesDir(packRoot), config.formKey));
 	return { found.begin(), found.end() };
 }
 
@@ -387,7 +400,7 @@ try {
 				return packIds.size() == 1 && packIds.front() == safeModName;
 			};
 			for (const auto& [identity, entry] : BuildEffectiveContextEntries(sourceEntries, context, true)) {
-				if (userLayersOnly && entry->source != EntrySource::User)
+				if (userLayersOnly && !IsExportedUserEntry(*entry))
 					continue;
 				auto& file = files[{ directory, identity.featureShortName }];
 				file.allowedRoot = allowedRoot;
@@ -426,10 +439,13 @@ try {
 				});
 		};
 
+		const auto getFormDir = [&](const std::filesystem::path& contextRoot, const std::string& formKey) {
+			return userLayersOnly ? GetPackFormDir(contextRoot, formKey) : contextRoot / Util::PathHelpers::FromUtf8(formKey);
+		};
 		const auto weatherRoot = GetWeatherOverwritesDir(packRoot);
 		for (const auto& [weatherId, config] : weatherSceneConfigs)
 			bakeSceneSets({ .type = SceneContextType::Weather, .weatherId = weatherId }, config,
-				weatherRoot, weatherRoot / Util::FormIdToSpid(weatherId), "Weather");
+				weatherRoot, getFormDir(weatherRoot, Util::FormIdToSpid(weatherId)), "Weather");
 
 		const auto locationRoot = GetLocationOverwritesDir(packRoot);
 		for (const auto& [configKey, config] : locationSceneConfigs) {
@@ -437,7 +453,7 @@ try {
 			bakeSceneSets({ .type = SceneContextType::Location,
 							  .locationType = config.type,
 							  .locationFormKey = config.formKey },
-				config, locationRoot, locationRoot / config.formKey, targetDescription,
+				config, locationRoot, getFormDir(locationRoot, config.formKey), targetDescription,
 				json{ { "targetType", targetDescription },
 					{ "targetName", config.name },
 					{ "coc", config.cocCode } });
@@ -479,8 +495,10 @@ try {
 				// The first file in name order wins an address, so a hand-named sibling must not keep an old value.
 				auto superseded = file.entries;
 				superseded.insert(superseded.end(), file.removals.begin(), file.removals.end());
+				const auto fileKey = Util::FileSystemPathKey(path.filename());
 				for (const auto& existing : GetSortedJsonFiles(directory, "preset files"))
-					if (!RemoveOverwriteFileEntries(existing, featureShortName, existing.filename() == path.filename() ? file.removals : superseded)) {
+					if (!RemoveOverwriteFileEntries(existing, featureShortName,
+							Util::FileSystemPathKey(existing.filename()) == fileKey ? file.removals : superseded)) {
 						logger::error("[SceneSettings] Preset '{}' could not update '{}'", safeModName, Util::PathHelpers::ToUtf8(existing));
 						return false;
 					}

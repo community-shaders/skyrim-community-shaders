@@ -187,12 +187,23 @@ public:
 		bool retainSerializedTransition = false;
 	};
 
-	/** @brief Removes the user's entries, leaving the overwrites. @return How many were removed. */
-	static size_t EraseUserEntries(std::vector<SettingEntry>& entries, bool includePaused = true)
+	/// Which of the user's entries an operation covers.
+	enum class UserEntryFilter
 	{
-		return std::erase_if(entries, [&](const SettingEntry& entry) {
-			return entry.source == EntrySource::User && (includePaused || !entry.paused);
-		});
+		All,
+		/// Those a CS or E11 export carries: every unpaused one.
+		PresetExport,
+		/// Those a Baseline export carries: unpaused, without Post Processing, whose settings and LUTs belong to Post Processing presets.
+		BaselineExport
+	};
+
+	/** @brief Whether the entry is the user's and the filter covers it. */
+	static bool IsUserEntry(const SettingEntry& entry, UserEntryFilter filter);
+
+	/** @brief Removes the user's entries, leaving the overwrites. @return How many were removed. */
+	static size_t EraseUserEntries(std::vector<SettingEntry>& entries, UserEntryFilter filter = UserEntryFilter::All)
+	{
+		return std::erase_if(entries, [&](const SettingEntry& entry) { return IsUserEntry(entry, filter); });
 	}
 
 	/// One indexed value in an atomic scene-setting update.
@@ -843,12 +854,12 @@ public:
 	void ClearContextEntries(const SceneContextId& context);
 
 	/// Whether any user entry exists in any context, tombstones included.
-	bool HasAnyUserEntries(bool includePaused = true) const;
+	bool HasAnyUserEntries(UserEntryFilter filter = UserEntryFilter::All) const;
 
 	/** @brief Drops every user entry in every context, tombstones included.
 	 *  Suppressed mod values come back. Unresolved raw entries are left in the document.
-	 *  @param includePaused False after an export, which leaves paused entries out of the preset. */
-	void ClearAllUserEntries(bool includePaused = true);
+	 *  @param filter After an export, the entries it carried, so the ones left out of the preset stay. */
+	void ClearAllUserEntries(UserEntryFilter filter = UserEntryFilter::All);
 
 	/// Enables location discovery once Skyrim form data is guaranteed to be available.
 	void OnDataLoaded();

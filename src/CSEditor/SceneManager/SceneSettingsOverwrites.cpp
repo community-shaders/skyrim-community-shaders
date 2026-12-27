@@ -181,7 +181,7 @@ namespace SceneSettingsOverwrites
 			return true;
 		json data;
 		if (!ReadBoundedSceneJson(path, data))
-			return false;
+			return true;
 		if (PresetActivation::SceneFeatureName(path, data) != featureShortName)
 			return true;
 

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <format>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <vector>
@@ -44,6 +45,7 @@ namespace
 {
 	using PresetExportInfo = SceneSettingsManager::PresetExportInfo;
 	using PresetType = SceneSettingsManager::PresetType;
+	using UserEntryFilter = SceneSettingsManager::UserEntryFilter;
 
 	/// Fixed ID behind the translated title, so the popup survives a language switch.
 	constexpr const char* kExportPopupId = "###ScenePresetExport";
@@ -89,6 +91,10 @@ namespace
 	/// Merge the user's own scene settings or form edits into a Baseline pack.
 	bool includeUserScene = false;
 	bool includeUserForms = false;
+	/// Whether the target pack ticked the option rather than the user, so targeting another pack drops the tick.
+	bool postProcessingFromPack = false;
+	bool userSceneFromPack = false;
+	bool userFormsFromPack = false;
 	/// Opened from Base Settings: a Baseline export with the form cut down to what a Baseline needs.
 	bool simplified = false;
 	/// Features whose base settings go into the pack's Baseline folder, ticked by the user.
@@ -97,26 +103,27 @@ namespace
 	/// Asks before applying the export would disable the enabled packs it conflicts with.
 	Util::ConfirmationPopup applyConfirmation;
 	std::string pendingApplyPackId;
-	bool pendingApplyHasScene = false;
+	/// The user's entries the pack carries, or null when it was exported without a scene layer.
+	std::optional<UserEntryFilter> pendingApplyEntries;
 
-	/** @brief Applies the exported pack and, when it baked them in, drops the user's unpaused entries from SceneManager.json. */
-	void ApplyExportedPack(SceneSettingsManager& manager, const std::string& packId, bool bakedScene)
+	/** @brief Applies the exported pack and drops the user's entries it carries from SceneManager.json. */
+	void ApplyExportedPack(SceneSettingsManager& manager, const std::string& packId, std::optional<UserEntryFilter> exportedEntries)
 	{
-		if (UnifiedPresetCatalog::GetSingleton().ApplyPack(packId, true, true) && bakedScene)
-			manager.ClearAllUserEntries(false);
+		if (UnifiedPresetCatalog::GetSingleton().ApplyPack(packId, true, true) && exportedEntries)
+			manager.ClearAllUserEntries(*exportedEntries);
 	}
 
 	/** @brief Applies the exported pack, first asking when that would disable conflicting packs. */
-	void RequestApplyExportedPack(SceneSettingsManager& manager, const std::string& packId, bool bakedScene)
+	void RequestApplyExportedPack(SceneSettingsManager& manager, const std::string& packId, std::optional<UserEntryFilter> exportedEntries)
 	{
 		const auto& catalog = UnifiedPresetCatalog::GetSingleton();
 		const auto conflicts = catalog.GetConflictingPacks(packId);
 		if (conflicts.empty()) {
-			ApplyExportedPack(manager, packId, bakedScene);
+			ApplyExportedPack(manager, packId, exportedEntries);
 			return;
 		}
 		pendingApplyPackId = packId;
-		pendingApplyHasScene = bakedScene;
+		pendingApplyEntries = exportedEntries;
 		applyConfirmation.title = T(TKEY("scene_export_apply_title"), "Apply exported preset");
 		applyConfirmation.message = catalog.DescribeConflicts(conflicts) +
 		                            T(TKEY("scene_export_apply_message"),
@@ -361,6 +368,9 @@ namespace
 		includePostProcessing = false;
 		includeUserScene = false;
 		includeUserForms = false;
+		postProcessingFromPack = false;
+		userSceneFromPack = false;
+		userFormsFromPack = false;
 		simplified = false;
 		baselineFeatures.clear();
 		presetTags.clear();
@@ -405,23 +415,30 @@ namespace
 		form.screenshotSources.clear();
 	}
 
+	/** @brief Ticks an option the target pack already has content for, dropping a tick that came from an earlier target. */
+	void PrefillOption(bool& include, bool& fromPack, bool packHasContent)
+	{
+		if (fromPack)
+			include = false;
+		fromPack = packHasContent && !include;
+		include |= packHasContent;
+	}
+
 	/** @brief Prefills from the pack the typed name targets, when one exists on disk. */
 	void PrefillFromName()
 	{
 		const auto packId = GetTargetPackId();
+		const auto* pack = UnifiedPresetCatalog::GetSingleton().FindPack(packId);
 		// Re-exporting a pack keeps the base settings it already carries unless the user unticks them.
-		if (const auto* pack = UnifiedPresetCatalog::GetSingleton().FindPack(packId)) {
-			for (const auto& shortName : pack->baselineFeatures) {
-				if (shortName == PostProcessingPresets::kFeatureShortName)
-					includePostProcessing = true;
-				else if (IsBaselineCandidate(Feature::FindFeatureByShortName(shortName)))
+		if (pack)
+			for (const auto& shortName : pack->baselineFeatures)
+				if (IsBaselineCandidate(Feature::FindFeatureByShortName(shortName)))
 					SetBaselineSelected(shortName, true);
-			}
-			if (pack->AcceptsBaselineLayers()) {
-				includeUserScene |= pack->hasCSPresets;
-				includeUserForms |= pack->hasFormEdits;
-			}
-		}
+		const bool acceptsLayers = pack && pack->AcceptsBaselineLayers();
+		PrefillOption(includePostProcessing, postProcessingFromPack,
+			pack && std::ranges::contains(pack->baselineFeatures, PostProcessingPresets::kFeatureShortName));
+		PrefillOption(includeUserScene, userSceneFromPack, acceptsLayers && pack->hasCSPresets);
+		PrefillOption(includeUserForms, userFormsFromPack, acceptsLayers && pack->hasFormEdits);
 		if (const auto meta = SceneSettingsManager::ReadPresetMetadata(Util::PathHelpers::GetUnifiedPackPath(packId)))
 			PrefillFromExisting(*meta);
 	}
@@ -823,7 +840,7 @@ namespace
 	void DrawUserSceneSources(SceneSettingsManager* manager)
 	{
 		const auto* pack = FindTargetPack();
-		const bool hasEdits = manager->HasAnyUserEntries(false);
+		const bool hasEdits = manager->HasAnyUserEntries(UserEntryFilter::BaselineExport);
 		if (hasEdits)
 			ImGui::TextWrapped("%s", T(TKEY("scene_export_source_user"), "Included: your scene edits"));
 		else
@@ -861,8 +878,8 @@ namespace
 		};
 		if (drawOption(T(TKEY("scene_export_include_scene"), "Include my scene settings"), includeUserScene,
 				T(TKEY("scene_export_include_scene_tooltip"),
-					"Merges your own scene edits, from every context, into the preset. Paused entries and values from other "
-					"presets are left out.")))
+					"Merges your own scene edits, from every context, into the preset. Paused entries, Post Processing "
+					"settings and values from other presets are left out.")))
 			DrawUserSceneSources(manager);
 		if (drawOption(T(TKEY("scene_export_include_forms"), "Include my edited forms"), includeUserForms,
 				T(TKEY("scene_export_include_forms_tooltip"),
@@ -974,7 +991,7 @@ namespace
 		const auto* existingPack = UnifiedPresetCatalog::GetSingleton().FindPack(sanitizedName);
 		const bool typeMismatch = existingPack && !existingPack->AcceptsExport(form.type);
 		// A CS export with no scene settings, base settings or form edits would write an empty pack.
-		const bool hasUserLayers = CanIncludeUserLayers() && ((includeUserScene && manager->HasAnyUserEntries(false)) ||
+		const bool hasUserLayers = CanIncludeUserLayers() && ((includeUserScene && manager->HasAnyUserEntries(UserEntryFilter::BaselineExport)) ||
 																 (includeUserForms && !userFormEditKeys.empty()));
 		const bool nothingToExport = form.type == PresetType::Baseline ? !HasBaselinePayload() && !hasUserLayers :
 		                             form.type == PresetType::CS       ? !manager->HasAnyUserEntries() && !hasMods && !HasBaselinePayload() && formEditKeys.empty() :
@@ -1130,7 +1147,10 @@ void ScenePresetExport::Draw()
 			auto& catalog = UnifiedPresetCatalog::GetSingleton();
 			const bool baselineOnly = info.type == PresetType::Baseline && !info.includeUserScene && !info.includeUserForms;
 			if (!baselineOnly && !catalog.ConflictsWithActivePack(sanitizedName)) {
-				RequestApplyExportedPack(*manager, sanitizedName, info.type != PresetType::Baseline || info.includeUserScene);
+				const auto exportedEntries = info.type != PresetType::Baseline ? std::optional{ UserEntryFilter::PresetExport } :
+				                             info.includeUserScene             ? std::optional{ UserEntryFilter::BaselineExport } :
+				                                                                 std::nullopt;
+				RequestApplyExportedPack(*manager, sanitizedName, exportedEntries);
 			} else {
 				catalog.ReapplyIfInUse(sanitizedName);
 				if (!baselineOnly) {
@@ -1148,7 +1168,7 @@ void ScenePresetExport::Draw()
 	}
 
 	if (applyConfirmation.Draw())
-		ApplyExportedPack(*manager, pendingApplyPackId, pendingApplyHasScene);
+		ApplyExportedPack(*manager, pendingApplyPackId, pendingApplyEntries);
 }
 
 #undef I18N_KEY_PREFIX

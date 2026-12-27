@@ -52,8 +52,8 @@ namespace SceneSettingsOverwrites
 
 	/**
 	 * @brief Drops settings, with their deletion and transition metadata, from an overwrite file of the given feature.
-	 * A file for another feature is left alone, and one left without settings is deleted.
-	 * @return False when the file could not be read or updated.
+	 * A file for another feature, or that discovery cannot read, is left alone, and one left without settings is deleted.
+	 * @return False when the file could not be updated.
 	 */
 	bool RemoveOverwriteFileEntries(const std::filesystem::path& path, const std::string& featureShortName,
 		const std::vector<const SceneSettingsManager::SettingEntry*>& entries);

@@ -1,5 +1,6 @@
 #include "SceneSettingsManager.h"
 
+#include "Presets/PostProcessingPresets.h"
 #include "SceneSettingsContextRules.h"
 #include "SceneSettingsInternal.h"
 #include "SceneSettingsLocationTargets.h"
@@ -338,11 +339,17 @@ void SceneSettingsManager::ClearContextEntries(const SceneContextId& context)
 		CommitContextUserEntryMutation(context);
 }
 
-bool SceneSettingsManager::HasAnyUserEntries(bool includePaused) const
+bool SceneSettingsManager::IsUserEntry(const SettingEntry& entry, UserEntryFilter filter)
+{
+	return entry.source == EntrySource::User && (filter == UserEntryFilter::All || !entry.paused) &&
+	       (filter != UserEntryFilter::BaselineExport || entry.featureShortName != PostProcessingPresets::kFeatureShortName);
+}
+
+bool SceneSettingsManager::HasAnyUserEntries(UserEntryFilter filter) const
 {
 	const auto hasUser = [&](const std::vector<SettingEntry>& sourceEntries) {
 		return std::any_of(sourceEntries.begin(), sourceEntries.end(),
-			[&](const SettingEntry& entry) { return entry.source == EntrySource::User && (includePaused || !entry.paused); });
+			[&](const SettingEntry& entry) { return IsUserEntry(entry, filter); });
 	};
 	return std::any_of(entries.begin(), entries.end(),
 			   [&](const auto& item) { return hasUser(item.second); }) ||
@@ -352,22 +359,22 @@ bool SceneSettingsManager::HasAnyUserEntries(bool includePaused) const
 			   [&](const auto& item) { return hasUser(item.second.entries); });
 }
 
-void SceneSettingsManager::ClearAllUserEntries(bool includePaused)
+void SceneSettingsManager::ClearAllUserEntries(UserEntryFilter filter)
 {
 	// Unresolved raw entries stay in the document: they belong to features this session cannot judge.
 	bool changed = false;
 	for (auto& [type, sourceEntries] : entries)
-		if (IsEntryListSceneType(type) && EraseUserEntries(sourceEntries, includePaused) != 0) {
+		if (IsEntryListSceneType(type) && EraseUserEntries(sourceEntries, filter) != 0) {
 			MarkEntryListUserSettingsModified(type);
 			changed = true;
 		}
 	for (auto& [weatherId, config] : weatherSceneConfigs)
-		if (EraseUserEntries(config.entries, includePaused) != 0) {
+		if (EraseUserEntries(config.entries, filter) != 0) {
 			PrepareWeatherUserSettingsMutation(weatherId, false);
 			changed = true;
 		}
 	for (auto& [configKey, config] : locationSceneConfigs)
-		if (EraseUserEntries(config.entries, includePaused) != 0) {
+		if (EraseUserEntries(config.entries, filter) != 0) {
 			locationUserSettingsModified = true;
 			changed = true;
 		}

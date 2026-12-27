@@ -633,7 +633,7 @@
     "cs_editor.scene_export_include_pp": "Include Post Processing settings",
     "cs_editor.scene_export_include_pp_tooltip": "Saves your current Post Processing settings in the pack, so applying it on the Presets page sets them. This is how Post Processing presets are made.",
     "cs_editor.scene_export_include_scene": "Include my scene settings",
-    "cs_editor.scene_export_include_scene_tooltip": "Merges your own scene edits, from every context, into the preset. Paused entries and values from other presets are left out.",
+    "cs_editor.scene_export_include_scene_tooltip": "Merges your own scene edits, from every context, into the preset. Paused entries, Post Processing settings and values from other presets are left out.",
     "cs_editor.scene_export_invalid_version": "Use a MAJOR.MINOR.PATCH version, such as 1.0.0.",
     "cs_editor.scene_export_logo": "Logo",
     "cs_editor.scene_export_mod_list": "Mods supplying values, last one wins:",
