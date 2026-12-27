@@ -6,7 +6,7 @@ game's own D3D11 device and needs no ray tracing hardware.
 
 | Document                 | Contents                                                                |
 | ------------------------ | ----------------------------------------------------------------------- |
-| [scene.md](scene.md)     | How the scene graph becomes a BVH, how moving objects are kept apart    |
+| [scene.md](scene.md)     | How the scene graph becomes a BVH, how moving objects are followed      |
 | [probes.md](probes.md)   | Where probes are placed, what they store, when they update              |
 | [shading.md](shading.md) | How a ray hit is lit: shadow maps, light grid, light selection, bounces |
 | [screen.md](screen.md)   | How pixels read the probes: diffuse, reflections, occlusion, water      |
@@ -40,13 +40,14 @@ flowchart LR
 
 ## Frame
 
-| When                       | Function              | Work                                                                                                                  |
-| -------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| After the depth prepass    | `Prepass`             | Ambient occlusion from the prepass depth. Binds the last frame's probes for forward shaders                           |
-| Before the deferred passes | `DrawIrradiance`      | Updates the BVH, schedules probes, traces, updates the atlases, prefilters the sky, gathers irradiance for the screen |
-| Deferred composite         | `DeferredCompositeCS` | Applies irradiance, occlusion and reflections                                                                         |
-| Forward passes             | `Forward.hlsli`       | Water, grass, particles and effects read the probes directly                                                          |
-| After the world            | `DrawDebugView`       | Optional debug views                                                                                                  |
+| When                                     | Function              | Work                                                                                                                                                          |
+| ---------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| After the depth prepass                  | `Prepass`             | Ambient occlusion from the prepass depth. Binds the last frame's probes for forward shaders                                                                   |
+| After the G-buffer, before the composite | `DrawIrradiance`      | Updates the BVH, schedules probes, traces, updates the atlases, prefilters the sky, gathers irradiance for the screen, traces dynamic objects for reflections |
+| Deferred composite                       | `DeferredCompositeCS` | Applies irradiance, occlusion and reflections                                                                                                                 |
+| Before the game's water reflection pass  | `ReflectInWater`      | Traces dynamic objects that water reflects                                                                                                                    |
+| Forward passes                           | `Forward.hlsli`       | Water, particles, effects and transparent surfaces read the probes directly. Grass only reads the rain shelter                                                |
+| After the world                          | `DrawDebugView`       | Optional debug views                                                                                                                                          |
 
 The CPU learns which probes the screen needs from buffers that are read back four frames later, so it does not wait for the
 GPU unless that is more than four frames behind.
@@ -58,7 +59,8 @@ GPU unless that is more than four frames behind.
 | `src/Features/RTGI.cpp`                    | Settings, probe scheduling, passes                            |
 | `src/Features/RTGI/SceneTracker.cpp`       | Follows the scene graph, manages meshes, materials, top level |
 | `src/Features/RTGI/SceneBvh.cpp`           | Mesh decoding, simplification, BVH building                   |
-| `features/RTGI/Shaders/RTGI/PoseCS.hlsl`   | Poses the characters of the dynamic BVH                       |
+| `features/RTGI/Shaders/RTGI/BakeCS.hlsl`   | Bakes materials to samples per triangle                       |
+| `features/RTGI/Shaders/RTGI/PoseCS.hlsl`   | Poses characters and skinned scenery                          |
 | `src/Features/RTGI/LightGrid.cpp`          | Lists of the lights that reach each part of the world         |
 | `features/RTGI/Shaders/RTGI/Common.hlsli`  | Grid, atlas layout, ray directions                            |
 | `features/RTGI/Shaders/RTGI/Bvh.hlsli`     | Traversal                                                     |
@@ -81,9 +83,9 @@ Screen Space GI, Skylighting and Dynamic Cubemaps, which RTGI replaces.
 The RTGI passes take 3.7 to 5.7 ms of these. The GPU clock of the reference machine varies by about 30 %, so timings are
 only comparable at equal clocks.
 
-**Memory.** Probes, rays and atlases take about 460 MB of video memory, and the textures that depend on the resolution
-about 30 MB more at 1280x720. The BVH and the baked colours add about 100 MB in a city. The feature's debug section shows
-the total.
+**Memory.** Probes, rays and atlases take about 460 MB of video memory, and the textures and buffers that depend on the
+resolution about 35 MB more at 1280x720. The BVH and the baked samples take about 120 MB from the start, and more in
+places that fill their buffers. The feature's debug section shows the total.
 
 ## Requirements
 
@@ -97,17 +99,28 @@ switch off only that.
 
 - Distant land and trees beyond the loaded cells are not traced. Rays that leave the loaded cells see the sky.
 - Detail below the probe spacing comes from ambient occlusion, which only sees what is on screen.
-- With both minimum light settings at 0, interiors can be much darker than with the game's ambient light, which ignores
-  walls.
+- Without the game's ambient light, interiors can be much darker than in the game, as that light ignores walls.
 - The faces of characters keep one expression in reflections.
-- With `Characters and Moving Objects in Reflections` off, loose objects are in no reflection, as the probes never contain
+- With `Characters and Loose Objects in Reflections` off, loose objects are in no reflection, as the probes never contain
   them.
+- Hits are not seen through fog, wet ground keeps its dry colour, and the coloured coat and the subsurface light of True
+  PBR are missing.
+
+## Other features
+
+The baked colours follow the settings that change them. `RTGI::WatchColors` compares the diffuse curve of Linear Lighting,
+the vertex darkening of True PBR and the hair colour of Hair Specular every frame, and bakes the whole scene again 30
+frames after the last change. The skin colour of Advanced Skin and the terrain vertex colours of LOD Blending are part of
+a material's key, so the walk of the scene finds the change and bakes only those meshes again. Settings that change with
+the time of day or the weather, such as those of Effects 11 and Physical Sky, are applied where a hit is lit.
 
 ## Debugging
 
 The feature's debug section has views of the traced scene (meshes, colour, normals, lighting, ray cost), the probes
-(light, state) and the gathered light. The traced scene is drawn from both BVHs, so it also contains characters and moving
+(light, state) and the gathered light. The traced scene is drawn from both BVHs, so it also contains characters and loose
 objects, which the probes do not see. _Traced Dynamic Objects_ shows only those. _Gathered Reflections_ draws every
-surface as a mirror. The views share one shader, which is compiled when a view is first chosen. _Match With Screen_ compares the first hit of a camera ray with the depth buffer
-and counts the pixels that differ, which finds missing or misplaced objects. _Log Statistics_ writes object, mesh and
-probe counts to the log every 120 frames.
+surface as a mirror. The views share one shader, which is compiled when a view is first chosen.
+
+_Match With Screen_ compares the first hit of a camera ray with the depth buffer, which finds missing or misplaced
+objects. _Log Statistics_ writes object, mesh and probe counts to the log every 120 frames, and with this view also the
+number of pixels that match or differ.

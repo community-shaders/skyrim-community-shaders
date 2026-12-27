@@ -2,7 +2,13 @@
 
 `ShadeHit` in `Shading.hlsli` computes the light that leaves a hit towards the probe:
 
-> emission + albedo x (sun + point lights + probe light)
+> emission + albedo x (sun + point lights + probe light + ambient light)
+
+Only diffuse light is computed. A hit has no highlights and no reflections, except for the surface of water.
+
+_Diffuse Colour Boost_ raises the albedo to the power of 1 / boost, 1.5 by default. Dark colours gain the most, and no
+colour exceeds 1. The boost only applies to light on its way to a probe, so surfaces on screen and objects seen directly in
+a mirror keep their colour.
 
 ## Shadows
 
@@ -20,15 +26,16 @@ contain casters outside the view.
 Most interiors have a directional light that the game draws without shadows, so it lights every surface from one side, even
 in closed rooms. _Directional Light: Interiors_ sets where it applies:
 
-| Choice                     | Surfaces on screen | Ray hits            |
-| -------------------------- | ------------------ | ------------------- |
-| As in the Game             | Lit                | Lit, no shadow      |
-| Only Bounced               | Not lit            | Lit, no shadow      |
-| Only Bounced, With Shadows | Not lit            | Lit, shadow by ray  |
+| Choice                     | Surfaces on screen | Ray hits           |
+| -------------------------- | ------------------ | ------------------ |
+| As in the Game             | Lit                | Lit, no shadow     |
+| Only Bounced (default)     | Not lit            | Lit, no shadow     |
+| Only Bounced, With Shadows | Not lit            | Lit, shadow by ray |
 
 Interiors where the game does have shadows for the light, as with Interior Sun, are not affected.
 
-Terrain shadows, cloud shadows and the atmosphere also dim the sun, with the same functions as in the raster shaders.
+Terrain shadows, cloud shadows, height fog and the atmosphere also dim the sun, with the same functions as in the raster
+shaders. Windows through which Interior Sun lets the sun in do not block shadow rays.
 
 ## Many lights
 
@@ -50,6 +57,19 @@ rejected for the same reason: the probes are that cache.
 A hit reads the probes of the coarse grid like a pixel does. The probes contain the light of earlier frames, so every
 update adds a bounce. The albedo is limited to 0.9 so that the sum converges. Where no probe has light, a hit uses the
 ambient light without the environment term of image based lighting, which itself comes from the probes.
+
+### The game's ambient light
+
+The game lights every surface from all sides, no matter what surrounds it. Two settings, for interiors and exteriors, add
+a share of 0 to 1 of this light. _Game's Ambient Light_ sets where:
+
+| Choice                 | Surfaces on screen | Ray hits |
+| ---------------------- | ------------------ | -------- |
+| On All Surfaces        | Added              | Added    |
+| Only Bounced (default) | Not added          | Added    |
+
+With _Only Bounced_ it reaches the screen as light from the surrounding surfaces, so it has their colours and leaves
+corners dark. The defaults are 1 for interiors and 0 for exteriors, where rays that reach the sky already bring it.
 
 Hits on water are tinted by its colour with depth. The surface also reflects the probes' light with the Fresnel term of
 water.

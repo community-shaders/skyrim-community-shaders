@@ -1,7 +1,16 @@
 # Traced scene
 
-`RTGIScene::SceneTracker` keeps a two level BVH of everything that is loaded: one BVH per unique mesh, and a top level
-over the placed instances.
+`RTGIScene::SceneTracker` keeps a two level BVH of everything that is loaded: one BVH per unique mesh, and trees over the
+placed instances. What an object is decides its tree:
+
+| Tree    | Contents                                                     | Built                                      | Traced by   |
+| ------- | ------------------------------------------------------------ | ------------------------------------------ | ----------- |
+| Still   | Everything that rests                                        | On a worker thread, when something changes | Probes      |
+| Moving  | Scenery that moves: doors, mill wheels, banners              | Every frame                                | Probes      |
+| Dynamic | Characters with what they carry, and all that Havok can push | Every frame, within 3500 units             | Reflections |
+
+The probes therefore see a mill wheel turn and a door open, but not the people in a room or the plates on a table. Probes
+collect light over about a second, so the light of moving scenery follows it with that delay.
 
 ## Following the scene graph
 
@@ -30,10 +39,11 @@ without holding a reference.
 | Fire and other emissive effects | Do not end the ray. The brightest one along the ray adds its light                   |
 | Smoke, decals, glass            | Left out, as they emit nothing and each transparent layer costs                      |
 | Grass                           | Left out of both BVHs, as its many small triangles would cost more than they add     |
-| Characters and moving objects   | Only in reflections, see [Dynamic objects](#dynamic-objects)                         |
+| Characters and loose objects    | Only in reflections, see [Trees](#trees)                                             |
 
 Billboards and particle systems face the camera and have no fixed shape. They are replaced by two or three crossed planes
-whose light is scaled so that the total over all directions is the same.
+that are brightest in the middle and dark at the corners. Their light is scaled so that the total over all directions is
+the same.
 
 ## Meshes
 
@@ -42,53 +52,75 @@ share one BVH. A mesh stays loaded for 1800 frames after its last use.
 
 **Simplification.** meshoptimizer reduces meshes above 32 triangles towards a quarter of their triangles. The surface may
 move by 3 units or 3 % of the mesh size, whichever is smaller, and vertex colours by 1 %. Probes average over areas much
-larger than that. Characters are visible in reflections, so their surface may only move by 1 unit.
+larger than that. Characters are visible in reflections, and their clothes lie close to the body, so their surface may only
+move by a quarter of a unit.
 
 **Building.** TinyBVH builds a binary tree with spatial splits, which is collapsed into 8-wide nodes of 80 bytes. Child
 bounds are quantized to 8 bits. Wide nodes need fewer steps and memory fetches than binary ones, which matters most on
 GPUs without ray tracing hardware. Children are stored by octant, so a ray visits them roughly front to back without
 sorting.
 
-**Colours.** Hits do not sample textures, as D3D11 has no bindless resources. A compute shader averages the textures
-around each vertex once and stores a colour per vertex. Coverage of alpha tested triangles is baked for four parts of each
-triangle.
-
 **Emission** changes with weather, time and animation. It is kept in a separate buffer that is updated every frame, so
 changes need no rebuild.
 
-## Dynamic objects
+## Materials
 
-Probes collect light over about a second, so an object that moves would leave its light and shadow behind. Such objects
-are kept out of the scene the probes trace and have a BVH of their own, which only
-[reflections](screen.md#moving-objects-in-reflections) use:
+Hits do not sample textures, as D3D11 has no bindless resources. `BakeCS` samples them once per mesh and material, and
+stores four samples per triangle: at its three corners and its centre. A hit blends the four, linearly within each of the
+three parts between two corners and the centre. Coverage and the light of effects are averaged with the same blend, so
+their average over a triangle is right. For colours and normals only the centre is, as corners must agree between
+neighbouring triangles.
 
-| Object                                          | Dynamic                                             |
-| ----------------------------------------------- | --------------------------------------------------- |
-| Characters with what they carry, and banners    | Always                                              |
-| Anything Havok can push: clutter, dropped items | Always, also at rest                                |
-| Animated objects, such as doors and mill wheels | While they move, and until they rest for 240 frames |
-| Animated objects that glow, effects and water   | Never. Their light matters more than a delay        |
+| Value           | Contents                                                                                                  |
+| --------------- | --------------------------------------------------------------------------------------------------------- |
+| Colour          | Diffuse texture with vertex colour, hair and skin tint, and the tint and detail textures of a face        |
+| Normal          | Normal map and vertex normal, as the tilt relative to the triangle, so it follows the pose of a character |
+| Coverage        | Share of the texels around the sample that pass the alpha test                                            |
+| Snow            | The vertex mask of projected snow                                                                         |
+| Glow (optional) | Glow map                                                                                                  |
 
-Havok decides by the motion type of the rigid body, so a mug on a table is dynamic and a wall with a collision shape is
-not. The glow of a dynamic object is visible in reflections but does not light its surroundings through the probes.
+This takes 32 bytes per triangle, or 48 with a glow map. The samples of neighbouring triangles agree at a shared corner,
+as corners average an area whose size only depends on the mesh. Specular properties are not baked, as hits only have
+diffuse light.
 
-**Posing.** A posed mesh is stored once in its rest pose. Every nearby character that uses it has its own copy of the
-triangles and nodes, which two compute shaders fill each frame ([PoseCS.hlsl](../../features/RTGI/Shaders/RTGI/PoseCS.hlsl)):
+An alpha tested triangle is hit with the probability of its coverage at that point. On average this lets through as much
+light as the texture does.
+
+## Trees
+
+**Still tree.** It has thousands of instances but only changes when something is loaded, removed, starts to move or comes
+to rest. A worker thread builds it with the surface area heuristic, which takes a few milliseconds and no GPU time. The
+result is swapped in when it is finished.
+
+**Moving tree.** An object joins it when its transform changes, and returns to the still tree after it has rested for 240
+frames. It stays in the moving tree until the still tree that contains it has arrived, so it is never missing. Skinned
+scenery is always in it, and keeps its last pose when it is far away.
+
+Both trees are in one buffer under a common root, so the probes' rays traverse them as one BVH. Only the root and the
+moving part are uploaded every frame.
+
+**Dynamic BVH.** It is separate, and only [reflections](screen.md#characters-and-loose-objects-in-reflections) trace it.
+The motion type of the rigid body decides whether Havok can push an object, so a mug on a table is loose even at rest, and
+a wall with a collision shape is not. The glow of such an object is visible in reflections but does not light its
+surroundings.
+
+The moving tree and the dynamic BVH are built by sorting the instances along a Morton curve and grouping each eight
+neighbours into a node. The CPU does this every frame, as the trees are small and it takes a fraction of the time of a
+proper build.
+
+## Posing
+
+A skinned mesh is stored once in its rest pose. Every character or banner that uses it has its own copy of the triangles
+and nodes, which two compute shaders fill each frame ([PoseCS.hlsl](../../features/RTGI/Shaders/RTGI/PoseCS.hlsl)):
 
 1. Each triangle is skinned with the four bone weights per vertex that the game's vertex shaders use. The bone matrices
    are the game's own for this frame, so the pose is the one on the screen.
 2. The nodes are refitted to the triangles, one tree level per dispatch from the deepest up. The shape of the tree stays
    that of the rest pose. Rays then visit a few more nodes than in a new tree, but no tree has to be built.
 
+At most a million triangles are posed per frame, those of the nearest objects first. The bounds of a posed mesh are those
+of its bones' rest boxes under the current pose, which always contain it.
+
 Simplification keeps every vertex that several bones share, as the rest pose does not show how those places bend. Parts of
 the body that armour hides are left out. Heads keep the expression they had when they were loaded, and projected snow is
-missing on dynamic objects. At most a million triangles are posed per frame, those of the nearest characters first.
-
-**Top level.** The instances within 3500 units of the camera are sorted along a Morton curve, and each eight neighbours
-form a node. The CPU does this every frame, as it takes a fraction of the time of a proper build and the tree is small.
-The bounds of a character are those of its bones' rest boxes under the current pose, which always contain the posed mesh.
-
-## Top level
-
-Still and moving instances have separate trees that are joined under a new root. Only the tree of the moving instances is
-rebuilt when something moves. The build runs on a worker thread, and the result is swapped in when it is finished.
+missing on characters and loose objects.

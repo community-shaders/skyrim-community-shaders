@@ -2,7 +2,7 @@
 
 ## Placement
 
-Grid points are candidates; probes are only created where they are needed.
+Grid points are candidates; probes are only created where they are needed, and in a box around the camera.
 
 | Grid   | Spacing | Extent                                                | Used by          |
 | ------ | ------- | ----------------------------------------------------- | ---------------- |
@@ -17,8 +17,14 @@ assigns probes to them, those of the screen first. If the pool is full, probes a
 those that only light visible ones, and last from those that recently left the screen. The last group is kept for up to
 a minute, because the camera often turns back.
 
-**Relocation.** A probe closer to a surface than the _Probe Surface Distance_ moves away from it, up to 45 % of the
-spacing. A probe that sees back faces with more than a quarter of its fixed rays is inside geometry and moves out.
+**Near the camera.** The 16x16x8 coarse points around the camera always get probes, which are never released, so that
+light is ready when the camera turns. If nothing uses them they update at x 1/4, also after they were visible.
+
+**Relocation.** A probe closer to a surface than the _Probe Surface Distance_, or 30 % of the spacing if that is less, moves
+straight away from the nearest one. It goes no further than the middle of the gap, and no further than half way to any
+surface that another ray finds beside the path, so it cannot pass a thin wall in a corner. A probe that sees back faces
+with more than a quarter of its fixed rays is inside geometry and moves out through the nearest one. No probe moves further
+than 45 % of the spacing, so it stays in its cell.
 
 **Resting points.** If a probe remains inside geometry, or no surface lies within one cell, it is released and its grid
 point is marked. Such points are tested again after 10 seconds. The interval doubles with every failed test, up to 160
@@ -27,10 +33,22 @@ seconds.
 ### Why this layout
 
 - Nested grids around the camera change the spacing at visible borders, and lose probes whenever a grid moves.
-- One 2 m grid is stable, but close to walls its nearest visible probe can be 2 m away. The fine grid lowers the mean
-  error there from 20.6 % to 14.5 %. A 1 m grid everywhere costs much more and is no better outdoors.
+- One 2 m grid is stable, but too coarse for narrow dark places next to bright ones. The fine grid corrects them and
+  brings smaller gains in most rooms, for 0.5 ms on the reference machine. A 1 m grid everywhere costs much more and is no
+  better outdoors.
 - Probes that left the screen are kept because a half turn without them leaves the light 10 to 31 % off for seconds. With
   them the error is about 4 %, close to the noise.
+
+Mean difference between the gathered light and rays traced from each surface, out of 255:
+
+| Place               | 2 m only | 2 m and 1 m |
+| ------------------- | -------- | ----------- |
+| Whiterun, gatehouse | 21.5     | 5.7         |
+| Dragonsreach        | 6.9      | 6.3         |
+| Riverwood Trader    | 6.5      | 5.3         |
+| Bleak Falls Barrow  | 5.6      | 5.6         |
+| Breezehome          | 4.3      | 3.6         |
+| Embershard Mine     | 3.1      | 2.6         |
 
 ## Contents
 
