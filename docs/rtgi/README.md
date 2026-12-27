@@ -75,15 +75,15 @@ Screen Space GI, Skylighting and Dynamic Cubemaps, which RTGI replaces.
 
 | Place        | RTGI    | `dev`   |
 | ------------ | ------- | ------- |
-| Riverwood    | 34.6 ms | 34.9 ms |
-| Whiterun     | 31.3 ms | 30.2 ms |
-| Dragonsreach | 23.0 ms | 23.0 ms |
-| Jorrvaskr    | 20.5 ms | 18.6 ms |
+| Riverwood    | 34.1 ms | 32.0 ms |
+| Whiterun     | 31.6 ms | 29.4 ms |
+| Dragonsreach | 22.9 ms | 19.8 ms |
+| Jorrvaskr    | 21.5 ms | 19.1 ms |
 
-The RTGI passes take 3.7 to 5.7 ms of these. The GPU clock of the reference machine varies by about 30 %, so timings are
-only comparable at equal clocks.
+The RTGI passes take 4 to 6 ms of these. With Linear Lighting, RTGI is 2 to 4 ms slower than the baseline. The GPU clock of
+the reference machine varies by about 30 %, so timings are only comparable at equal clocks.
 
-**Memory.** Probes, rays and atlases take about 460 MB of video memory, and the textures and buffers that depend on the
+**Memory.** Probes, rays and atlases take about 300 MB of video memory, and the textures and buffers that depend on the
 resolution about 35 MB more at 1280x720. The BVH and the baked samples take about 120 MB from the start, and more in
 places that fill their buffers. The feature's debug section shows the total.
 
