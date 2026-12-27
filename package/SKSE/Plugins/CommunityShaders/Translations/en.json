@@ -1530,7 +1530,7 @@
     "feature.grass_optimizations.mesh_cost_bias_tooltip": "Higher values thin grass meshes with more triangles earlier and shorten their draw distance. At 0%, mesh cost has no effect.",
     "feature.grass_optimizations.mesh_lod": "Detail & LOD",
     "feature.grass_optimizations.mesh_lod_band": "Mesh LOD Transition Band",
-    "feature.grass_optimizations.mesh_lod_band_tooltip": "The range of on-screen sizes over which a random amount of meshes are swapped out before completely transitioning to the next LOD. Applies to both transitions. A wider range results in a smoother transition.",
+    "feature.grass_optimizations.mesh_lod_band_tooltip": "The range of on-screen sizes over which a random amount of meshes are swapped out before completely transitioning to the next LOD. Applies to both transitions. A wider range results in a smoother transition. Grass without a middle LOD mesh always uses a wide range for its far transition.",
     "feature.grass_optimizations.mid_lod_pixel_size": "Middle LOD Pixel Size",
     "feature.grass_optimizations.mid_lod_pixel_size_tooltip": "Instances whose on-screen radius is below this but above the Far LOD Pixel Size swap to the _LOD0.nif mesh.",
     "feature.grass_optimizations.min_density": "Minimum Density",
