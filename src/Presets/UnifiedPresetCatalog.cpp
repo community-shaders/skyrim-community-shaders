@@ -22,6 +22,7 @@
 #include "Utils/FileSystem.h"
 #include "Utils/Format.h"
 #include "Utils/Notifications.h"
+#include "Utils/PathKey.h"
 #include "Utils/UI.h"
 
 #include <algorithm>
@@ -608,6 +609,27 @@ const UnifiedPresetCatalog::PackInfo* UnifiedPresetCatalog::FindPack(const std::
 			return &pack;
 	}
 	return nullptr;
+}
+
+std::string UnifiedPresetCatalog::GetExportPackId(const std::string& name) const
+{
+	auto packId = Util::FileHelpers::SanitizeFileName(name);
+	const auto toKey = [](const std::string& id) { return Util::FileSystemPathKey(Util::PathHelpers::FromUtf8(id)); };
+	const auto pack = std::ranges::find(packs, toKey(packId), [&](const PackInfo& info) { return toKey(info.id); });
+	return pack != packs.end() ? pack->id : packId;
+}
+
+std::vector<std::string> UnifiedPresetCatalog::GetPacksSettingValue(const std::filesystem::path& relative, const json& document) const
+{
+	std::vector<std::string> result;
+	const auto addresses = PresetActivation::Describe(relative, document);
+	for (const auto& [id, footprint] : GetSceneFootprints())
+		if (std::ranges::any_of(addresses, [&](const auto& address) {
+				const auto found = footprint.find(address.first);
+				return address.first.starts_with("scene/") && found != footprint.end() && found->second.at("deleted") != json(true);
+			}))
+			result.push_back(id);
+	return result;
 }
 
 void UnifiedPresetCatalog::DiscoverUnifiedPacks()

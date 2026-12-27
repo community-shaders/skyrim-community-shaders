@@ -175,6 +175,13 @@ public:
 	/** @brief The pack with this id, or null. */
 	PackInfo* FindPack(const std::string& id);
 	const PackInfo* FindPack(const std::string& id) const;
+	/** @brief The id of the pack an export under this name writes to: the sanitized name, in the spelling of the
+	 *  installed pack it matches, since Windows folder names ignore case. */
+	std::string GetExportPackId(const std::string& name) const;
+	/** @brief Ids of the installed packs, enabled or not, that set a value rather than a deletion at an address of a
+	 *  scene document. Waits for a running conflict scan.
+	 *  @param relative The document's path inside a pack, which gives its scene context. */
+	std::vector<std::string> GetPacksSettingValue(const std::filesystem::path& relative, const nlohmann::json& document) const;
 
 	/** @brief Indices of packs of the given type (any when null) matching a case-insensitive name/author/description/tag search. */
 	std::vector<size_t> Query(std::optional<PresetType> typeFilter, const std::string& search) const;

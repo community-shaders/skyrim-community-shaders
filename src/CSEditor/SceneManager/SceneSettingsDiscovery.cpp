@@ -7,12 +7,10 @@
 #include "Features/Effects11/PresetManager.h"
 #include "PresetExportTransaction.h"
 #include "Presets/UnifiedPresetCatalog.h"
-#include "SceneSettingsContextRules.h"
 #include "SceneSettingsInternal.h"
 #include "SceneSettingsLocationTargets.h"
 #include "SceneSettingsOverwrites.h"
 #include "Utils/FileSystem.h"
-#include "Utils/Format.h"
 #include "Utils/PathKey.h"
 
 #include <algorithm>
@@ -25,7 +23,6 @@
 #include <ranges>
 #include <set>
 
-using namespace SceneSettingsContextRules;
 using namespace SceneSettingsInternal;
 using namespace SceneSettingsOverwrites;
 using namespace SceneSettingsLocationTargets;
@@ -234,7 +231,7 @@ try {
 		}
 	}
 
-	const auto safeModName = Util::FileHelpers::SanitizeFileName(info.name);
+	const auto safeModName = UnifiedPresetCatalog::GetSingleton().GetExportPackId(info.name);
 	if (safeModName.empty() || IsReservedPresetName(safeModName))
 		return false;
 	const bool addsBaselineLayers = userLayersOnly && (info.includeUserScene || info.includeUserForms);
@@ -370,7 +367,7 @@ try {
 			std::string typeDescription;
 			json extraMetadata = json::object();
 			std::vector<const SettingEntry*> entries;
-			/// Merges only: deletions of values the pack itself supplies, dropped from it instead of recorded.
+			/// Merges only: deletions of values no other installed pack sets, dropped from this pack instead of recorded.
 			std::vector<const SettingEntry*> removals;
 		};
 		std::map<std::pair<std::filesystem::path, std::string>, PresetFile> files;
@@ -379,12 +376,15 @@ try {
 									 const std::filesystem::path& allowedRoot, const std::filesystem::path& baseDir,
 									 std::string_view sceneLabel, const json& extraMetadata = json::object()) {
 			const auto directory = GetOverwriteDir(baseDir, context.period);
-			const auto suppressesOtherPack = [&](const SettingEntry& deletion) {
-				return std::ranges::any_of(sourceEntries, [&](const SettingEntry& entry) {
-					return entry.source == EntrySource::Overwrite && EntryBelongsToContext(entry, context) &&
-					       IsSameSetting(entry, deletion.featureShortName, deletion.settingPath, deletion.settingKey) &&
-					       !Util::IEquals(GetOverwritePackId(entry), safeModName);
-				});
+			// Asks the installed packs, since the loaded entries lack disabled packs and all but the first value of an address.
+			const auto onlyThisPackSets = [&](const SettingEntry& deletion) {
+				json document = json::object();
+				document[kFeatureKey] = deletion.featureShortName;
+				if (auto* node = GetOrCreateObjectAtPath(document, deletion.settingPath))
+					(*node)[deletion.settingKey] = deletion.value;
+				const auto fileName = GetPresetFileName(safeModName, deletion.featureShortName);
+				const auto packIds = UnifiedPresetCatalog::GetSingleton().GetPacksSettingValue(directory.lexically_relative(packRoot) / fileName, document);
+				return packIds.size() == 1 && packIds.front() == safeModName;
 			};
 			for (const auto& [identity, entry] : BuildEffectiveContextEntries(sourceEntries, context, true)) {
 				if (userLayersOnly && entry->source != EntrySource::User)
@@ -393,7 +393,7 @@ try {
 				file.allowedRoot = allowedRoot;
 				file.typeDescription = GetOverwriteTypeDescription(sceneLabel, context.period);
 				file.extraMetadata = extraMetadata;
-				const bool dropsOwnValue = userLayersOnly && entry->deleted && !suppressesOtherPack(*entry);
+				const bool dropsOwnValue = userLayersOnly && entry->deleted && onlyThisPackSets(*entry);
 				(dropsOwnValue ? file.removals : file.entries).push_back(entry);
 			}
 		};

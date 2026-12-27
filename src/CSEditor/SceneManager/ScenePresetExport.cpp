@@ -127,10 +127,16 @@ namespace
 		applyConfirmation.Request();
 	}
 
+	/** @brief The id of the pack the typed name exports to, whether or not it exists yet. */
+	std::string GetTargetPackId()
+	{
+		return UnifiedPresetCatalog::GetSingleton().GetExportPackId(form.name);
+	}
+
 	/** @brief The pack the typed name targets, or null for a new one. */
 	const UnifiedPresetCatalog::PackInfo* FindTargetPack()
 	{
-		return UnifiedPresetCatalog::GetSingleton().FindPack(Util::FileHelpers::SanitizeFileName(form.name));
+		return UnifiedPresetCatalog::GetSingleton().FindPack(GetTargetPackId());
 	}
 
 	/** @brief Whether the export is a Baseline that may carry scene settings and form edits into its target. */
@@ -402,7 +408,7 @@ namespace
 	/** @brief Prefills from the pack the typed name targets, when one exists on disk. */
 	void PrefillFromName()
 	{
-		const auto packId = Util::FileHelpers::SanitizeFileName(form.name);
+		const auto packId = GetTargetPackId();
 		// Re-exporting a pack keeps the base settings it already carries unless the user unticks them.
 		if (const auto* pack = UnifiedPresetCatalog::GetSingleton().FindPack(packId)) {
 			for (const auto& shortName : pack->baselineFeatures) {
@@ -471,7 +477,7 @@ namespace
 		Util::SearchField("##ScenePresetExportPickerSearch", pickerSearch, T("menu.presets.search", "Search presets..."), -1.0f, false);
 
 		auto& catalog = UnifiedPresetCatalog::GetSingleton();
-		const auto currentId = Util::FileHelpers::SanitizeFileName(form.name);
+		const auto currentId = GetTargetPackId();
 		const UnifiedPresetCatalog::PackInfo* picked = nullptr;
 		if (ImGui::BeginChild("##ScenePresetExportPickerList", ImVec2(0.0f, kPickerListHeight * scale), ImGuiChildFlags_None)) {
 			bool anyShown = false;
@@ -962,7 +968,7 @@ namespace
 	void DrawExportButton(SceneSettingsManager* manager, bool hasMods)
 	{
 		const ImGuiStyle& style = ImGui::GetStyle();
-		auto sanitizedName = Util::FileHelpers::SanitizeFileName(form.name);
+		auto sanitizedName = GetTargetPackId();
 		const bool reservedName = SceneSettingsManager::IsReservedPresetName(sanitizedName);
 		const bool validVersion = SceneSettingsManager::IsValidPresetVersion(form.version);
 		const auto* existingPack = UnifiedPresetCatalog::GetSingleton().FindPack(sanitizedName);
@@ -1112,7 +1118,7 @@ void ScenePresetExport::Draw()
 	}
 
 	if (exportConfirmation.Draw()) {
-		auto sanitizedName = Util::FileHelpers::SanitizeFileName(form.name);
+		auto sanitizedName = GetTargetPackId();
 		auto info = BuildExportInfo(sanitizedName);
 		UnifiedPresetCatalog::GetSingleton().WaitForConflictScan();
 		const bool exported = CaptureBaselines(info) && manager->ExportPreset(info);

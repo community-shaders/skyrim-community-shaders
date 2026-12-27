@@ -65,7 +65,7 @@ Presets/MyModpack/
 - Files left in `CommunityShaders/Overrides/` by older versions are no longer read; move them into a pack's `Baseline/` folder.
 - A newly installed Baseline pack is enabled at startup, above older Baseline packs and below CS and E11 packs. A pack declared `"type": "Baseline"` also gets its scene files and form edits enabled. If it sets a setting differently from another Baseline pack, or a scene setting differently from an enabled pack, it stays off and a toast asks the user to pick one. Each pack is auto-enabled at most once.
 - Author one from **Export Overwrite** (feature header or Scene Manager): tick _Save as Baseline preset pack_ and the selected settings are written to `Presets/<Mod Name>/Baseline/<Feature>.json` with a starter manifest.
-- **Export preset** with the type **Baseline** can also carry a scene layer: tick _Include my scene settings_ or _Include my edited forms_. Only your own edits are taken, not values from other presets. Exporting into an existing Baseline pack merges them over the scene files and forms it already has; deleting a value the pack supplied removes it from the pack. The transition controls are never written.
+- **Export preset** with the type **Baseline** can also carry a scene layer: tick _Include my scene settings_ or _Include my edited forms_. Only your own edits are taken, not values from other presets. Exporting into an existing Baseline pack merges them over the scene files and forms it already has; deleting a value the pack supplied removes it from the pack, or records the deletion when another installed preset also sets it. The transition controls are never written.
 
 ## Stacking scene packs
 
