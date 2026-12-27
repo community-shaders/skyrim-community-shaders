@@ -34,7 +34,6 @@ namespace RTGIScene
 			std::uint32_t pendingBakes = 0;
 			std::uint32_t walkFrames = 0;  ///< Frames that the last full walk took
 			std::uint32_t stillBuilds = 0;
-			std::uint32_t readBack = 0;    ///< Meshes read back from the GPU, as they have no CPU copy
 			std::uint32_t unreadable = 0;  ///< Objects without readable vertices
 			std::uint32_t corrected = 0;   ///< Instances found by the walk that no hook reported
 			std::uint64_t bytes = 0;
@@ -69,9 +68,12 @@ namespace RTGIScene
 		void Update(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler);
 		/**
 		 * @brief Releases objects that are no longer tracked. Call after present: draws refer to objects without holding a
-		 * reference, so releasing the last one during a frame would leave them dangling.
+		 * reference, so releasing the last one during a frame would leave them dangling. Does nothing on other threads than
+		 * the one of Update.
 		 */
-		void EndFrame(bool a_loading);
+		void EndFrame();
+		/** @brief Gives up the whole scene, so that a loading screen does not keep the old cell alive. Render thread. */
+		void Leave();
 		/** @brief Bakes all colours again. Call when the colour pipeline changes. */
 		void ForgetColors();
 		/** @brief Drops the whole scene. Call when a save loads. */
@@ -112,7 +114,8 @@ namespace RTGIScene
 			std::vector<std::uint32_t> levels;  ///< See MeshData
 			float uvDensity = 1.0f;
 			std::uint32_t users = 0;
-			std::uint64_t unusedSince = 0;
+			std::uint64_t unusedSince = 0;  ///< Frame in which it lost its last user
+			std::uint64_t until = 0;        ///< Index of the first still tree without it, once unused
 		};
 
 		/** @brief Baked samples of a mesh with one material: two elements per triangle, then one per triangle for a glow map. */
@@ -123,7 +126,8 @@ namespace RTGIScene
 			std::uint32_t users = 0;
 			std::chrono::steady_clock::time_point missedSince{};  ///< Time at which its textures were first found missing
 			bool baked = false;
-			bool partial = false;  ///< Baked without the textures that are still missing
+			bool partial = false;                         ///< Baked without the textures that are still missing
+			std::pair<std::uint64_t, std::uint64_t> key;  ///< In colors
 		};
 
 		/** @brief Samples and a glow slot of a removed object, which the traced still tree may refer to until it is replaced. */
@@ -195,17 +199,24 @@ namespace RTGIScene
 			float4 particles{ 1.0f, 1.0f, 1.0f, 1.0f };  ///< Light scale of an effect: average particle colour, and fill factor of the planes
 			Mesh* mesh = nullptr;
 			Colors* colors = nullptr;
+			Colors* nextColors = nullptr;   ///< Of a changed material. Replace colors once they are baked
+			std::uint8_t kind = 0;          ///< EffectKind of an effect
 			Placement pose{};               ///< Its own copy of the mesh in the last pose, if copied
 			std::uint64_t walk = 0;         ///< Index of the walk that last visited it
 			std::uint64_t movingUntil = 0;  ///< Frame until which its transform is read every frame
 			std::uint64_t restsIn = 0;      ///< Index of the first still tree that contains it again, or 0 while it moves
+			std::uint32_t moves = 0;        ///< Moves since it last rested
 			bool usable = true;
 			bool posed = false;    ///< Posed by its bones
 			bool copied = false;   ///< Has its own copy of the mesh to pose
 			bool dynamic = false;  ///< Belongs to a character or can be pushed by Havok, so it is only in the dynamic BVH
 			bool moving = false;   ///< In the moving tree
+			bool drifts = false;   ///< Small and moves by itself, such as a butterfly. Counts as dynamic
+			bool hidden = false;   ///< The game does not draw it at the moment
 			/** @brief Whether the next still tree contains it. */
-			bool Still() const { return !dynamic && (!moving || restsIn); }
+			bool Still() const { return !hidden && Rests(); }
+			/** @brief Whether it belongs into the still tree while it is not hidden. */
+			bool Rests() const { return !dynamic && (!moving || restsIn); }
 		};
 
 		struct MeshResult
@@ -236,20 +247,11 @@ namespace RTGIScene
 			bool complete = false;  ///< Nothing was pending when it was requested
 		};
 
-		/** @brief A pending GPU readback of a mesh. */
-		struct Readback
-		{
-			std::shared_ptr<MeshResult> result;
-			MeshSource source;
-			winrt::com_ptr<ID3D11Buffer> vertices, indices;
-			std::uint64_t readyAt = 0;
-		};
-
 		void DrainEvents();
 		void Walk();
 		void VisitObject(const RE::NiPointer<RE::NiAVObject>& a_visit, std::vector<RE::NiPointer<RE::NiAVObject>>& a_stack, bool a_reported);
 		void VisitGeometry(RE::BSGeometry& a_geometry, bool a_reported);
-		static bool Accepts(RE::BSGeometry& a_geometry, bool a_posed, std::uint32_t& a_flags);
+		static bool Accepts(RE::BSGeometry& a_geometry, bool a_posed, bool a_known, std::uint32_t& a_flags);
 		static bool AddsLight(RE::BSGeometry& a_geometry, bool a_known);
 		static Material ReadEffect(const RE::BSGeometry& a_geometry);
 		static std::shared_ptr<const BillboardShape> ReadShape(RE::BSGeometry& a_geometry);
@@ -273,7 +275,6 @@ namespace RTGIScene
 		void UpdateTransforms();
 		void RequestMesh(Instance& a_instance);
 		void PushBuild(const MeshSource& a_source, std::shared_ptr<MeshResult> a_result, std::shared_ptr<std::vector<std::uint8_t>> a_storage);
-		void ReceiveReadbacks();
 		bool AllBuilt() const;
 		void ReceiveMeshes();
 		void AssignData();
@@ -282,7 +283,14 @@ namespace RTGIScene
 		void RequestStill();
 		void Move(Instance& a_instance);
 		void UploadMoving();
-		void EvictUnused();
+		/** @brief Frees unused meshes, the longest unused first, until the buffers have room for a new one or none is left. */
+		void MakeRoom(const MeshData& a_data);
+		/** @brief The baked samples for a mesh with a material. Allocates them if it is their first user. */
+		Colors* UseColors(const Mesh& a_mesh, const Material& a_material, bool a_water);
+		void ReleaseColors(Colors& a_colors);
+		void ReadPortals();
+		/** @brief Whether an object is below the root of the scene, or below one that only the portal graph lists. */
+		bool InScene(const RE::NiAVObject* a_object) const;
 		void PushRoots();
 
 		std::vector<Instance> instances;
@@ -297,7 +305,8 @@ namespace RTGIScene
 		std::vector<RE::NiPointer<RE::NiRefObject>> retired;  ///< Released in EndFrame
 		bool updated = false;                                 ///< Update ran this frame
 		std::vector<RE::NiPointer<RE::NiAVObject>> walkStack;
-		std::vector<const RE::NiAVObject*> portalObjects;  ///< Objects of this walk that only the portal graph lists. For comparison only, not referenced
+		std::vector<const RE::NiAVObject*> portalObjects;  ///< Objects that only the portal graph lists. For comparison only, not referenced
+		std::uint32_t thread = 0;                          ///< The one that calls Update. Objects of the game are only released there
 		std::uint64_t walkIndex = 1;
 		std::uint64_t resetWalk = 1;  ///< Index of the first walk after the last Reset
 		std::uint32_t walkFrame = 0;
@@ -324,7 +333,6 @@ namespace RTGIScene
 		std::unordered_set<std::uint64_t> loadedMeshes;  ///< Hashes of all meshes
 		std::unique_ptr<StillTree> stillResult;
 		std::uint32_t pendingMeshes = 0;
-		std::deque<Readback> readbacks;
 
 		std::vector<RE::BSGeometry*> glowing{ nullptr };  ///< Geometry by glow index. Index 0 is unused
 		std::vector<std::uint32_t> freeGlows;

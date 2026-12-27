@@ -30,8 +30,8 @@ namespace RTGI
 			range = MAX_RAY_DISTANCE;
 			if (!still)
 				radiance = FarRadiance(direction) + EffectLight(hit);
-		} else if (!hit.frontFace && !(LoadInstance(hit.instance).flags & INSTANCE_ALPHA_TESTED)) {
-			// The probe is inside solid geometry. Alpha tested meshes such as leaves have no inside. A probe exactly on a
+		} else if (!hit.frontFace && !(LoadInstance(hit.instance).flags & INSTANCE_HOLLOW)) {
+			// The probe is inside solid geometry. Leaves, tents and other sheets have no inside. A probe exactly on a
 			// floor hits its back at distance 0, which must stay negative
 			range = -max(hit.range, 1e-3);
 		} else {

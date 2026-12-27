@@ -28,9 +28,11 @@ namespace RTGIScene
 		constexpr std::uint64_t kMovingFrames = 240;                                          // Frames without movement after which an object counts as still
 		constexpr std::uint32_t kUploadBytesPerFrame = 6 << 20;                               // Mesh data uploaded per frame
 		constexpr std::uint32_t kBakesPerFrame = 96;
+		// Half the side of an effect's planes. Larger effects are as bright in total, but their planes would reach through the
+		// wall behind them and light the next room
+		constexpr float kLargestPlane = 40.0f;
 		constexpr UINT kBakeTextures = 5;  // First texture register of BakeCS.hlsl
 		constexpr double kTexturePatienceMs = 10000.0;
-		constexpr std::uint64_t kKeepUnusedFrames = 1800;
 
 		// Broken physics can produce NaN transforms
 		bool IsFinite(const RE::NiTransform& a_world)
@@ -90,6 +92,22 @@ namespace RTGIScene
 				g_events.push_back({ RE::NiPointer<RE::NiAVObject>(a_child) });
 			else
 				ReportDetached(a_child);
+		}
+
+		// Whether the game draws an object: neither it nor an ancestor is hidden, or a part that a switch node has not chosen
+		bool IsShown(const RE::NiAVObject& a_object)
+		{
+			for (const auto* object = &a_object; object; object = object->parent) {
+				if (object->GetFlags().any(RE::NiAVObject::Flag::kHidden))
+					return false;
+				if (auto* choice = object->parent ? object->parent->AsSwitchNode() : nullptr) {
+					const auto index = choice->GetSwitchRuntimeData().index;
+					const auto& children = choice->GetChildren();
+					if (index < 0 || index >= children.capacity() || children[static_cast<std::uint16_t>(index)].get() != object)
+						return false;
+				}
+			}
+			return true;
 		}
 
 		RE::NiAVObject* ChildAt(RE::NiNode* a_node, std::uint32_t a_index)
@@ -462,6 +480,78 @@ namespace RTGIScene
 			return skin && skin->skinData && skin->rootParent && Reaches(&a_geometry, skin->rootParent) ? skin->rootParent : nullptr;
 		}
 
+		// The landscape data of the cell and the quarter of it that a geometry draws, or null if it draws something else
+		std::pair<const RE::TESObjectLAND::LoadedLandData*, std::uint32_t> LandOf(const RE::BSGeometry& a_geometry)
+		{
+			std::pair<const RE::TESObjectLAND::LoadedLandData*, std::uint32_t> found{};
+			globals::game::tes->ForEachCell([&](RE::TESObjectCELL* a_cell) {
+				const auto* land = a_cell ? a_cell->GetRuntimeData().cellLand : nullptr;
+				if (!land || !land->loadedData)
+					return;
+				for (std::uint32_t quarter = 0; quarter < std::size(land->loadedData->mesh); ++quarter) {
+					if (land->loadedData->mesh[quarter] && land->loadedData->mesh[quarter] == a_geometry.parent)
+						found = { land->loadedData, quarter };
+				}
+			});
+			return found;
+		}
+
+		// The game keeps no copy of the landscape's vertices, but the heights, normals, colours and texture weights they are
+		// made of. Builds the same mesh from these. Null if the geometry is not landscape
+		std::shared_ptr<std::vector<std::uint8_t>> ReadLand(const RE::BSGeometry& a_geometry, MeshSource& a_source)
+		{
+			constexpr std::uint32_t kSide = 17, kVertices = kSide * kSide, kSteps = kSide - 1, kTriangles = 2 * kSteps * kSteps;
+			constexpr float kStep = 128.0f, kHalfCell = kStep * kSteps, kUvStep = 0.75f;
+			const auto [land, quarter] = LandOf(a_geometry);
+			if (!land || a_source.vertexCount != kVertices)
+				return nullptr;
+			using Vertex = RE::BSGraphics::Vertex;
+			RE::BSGraphics::VertexDesc description;
+			std::memcpy(&description, &a_source.descriptor, sizeof(description));
+			const auto stride = a_source.Stride();
+			auto storage = std::make_shared<std::vector<std::uint8_t>>(stride * kVertices + kTriangles * 3 * sizeof(std::uint16_t));
+			// Positions are relative to the middle of the cell
+			const float left = quarter & 1 ? 0.0f : -kHalfCell, front = quarter & 2 ? 0.0f : -kHalfCell;
+			for (std::uint32_t i = 0; i < kVertices; ++i) {
+				auto* vertex = storage->data() + static_cast<std::size_t>(i) * stride;
+				const auto x = static_cast<float>(i % kSide), y = static_cast<float>(i / kSide);
+				const auto write = [&](std::uint32_t a_offset, const auto& a_value) {
+					if (a_offset + sizeof(a_value) <= stride)
+						std::memcpy(vertex + a_offset, &a_value, sizeof(a_value));
+				};
+				write(0, float3(left + x * kStep, front + y * kStep, land->heights[quarter][i]));
+				if (description.HasFlag(Vertex::VF_UV))
+					write(description.GetAttributeOffset(Vertex::VA_TEXCOORD0), std::array{ DirectX::PackedVector::XMConvertFloatToHalf(x * kUvStep), DirectX::PackedVector::XMConvertFloatToHalf(y * kUvStep) });
+				if (description.HasFlag(Vertex::VF_NORMAL)) {
+					const auto& normal = land->normals[quarter][i];
+					const auto pack = [](std::int8_t a_value) { return static_cast<std::uint8_t>(a_value + 128); };
+					write(description.GetAttributeOffset(Vertex::VA_NORMAL), std::array<std::uint8_t, 4>{ pack(normal.x), pack(normal.y), pack(normal.z), 0 });
+				}
+				if (description.HasFlag(Vertex::VF_COLORS)) {
+					const auto* color = reinterpret_cast<const std::uint8_t*>(land->colors[quarter][i]);
+					write(description.GetAttributeOffset(Vertex::VA_COLOR), std::array<std::uint8_t, 4>{ color[0], color[1], color[2], 255 });
+				}
+				if (description.HasFlag(Vertex::VF_LANDDATA)) {
+					// The first layer covers what the others leave
+					const auto* shares = reinterpret_cast<const std::uint8_t*>(land->percents[quarter][i]);
+					const int others = std::accumulate(shares, shares + std::size(land->percents[quarter][i]), 0);
+					write(description.GetAttributeOffset(Vertex::VA_LANDDATA), std::array<std::uint8_t, 8>{ static_cast<std::uint8_t>(std::max(255 - others, 0)), shares[0], shares[1], shares[2], shares[3], shares[4], 0, 0 });
+				}
+			}
+			auto* index = reinterpret_cast<std::uint16_t*>(storage->data() + static_cast<std::size_t>(stride) * kVertices);
+			for (std::uint32_t y = 0; y < kSteps; ++y)
+				for (std::uint32_t x = 0; x < kSteps; ++x) {
+					// The diagonal alternates like the colours of a chessboard
+					const auto a = static_cast<std::uint16_t>(y * kSide + x), b = static_cast<std::uint16_t>(a + 1), c = static_cast<std::uint16_t>(a + kSide), d = static_cast<std::uint16_t>(c + 1);
+					const auto corners = (x + y) % 2 ? std::array{ c, a, b, b, d, c } : std::array{ d, c, a, a, b, d };
+					index = std::ranges::copy(corners, index).out;
+				}
+			a_source.vertices = storage->data();
+			a_source.indices = reinterpret_cast<const std::uint16_t*>(storage->data() + static_cast<std::size_t>(stride) * kVertices);
+			a_source.triangleCount = kTriangles;
+			return storage;
+		}
+
 		// Whether Havok moves the object, as it does clutter, weapons and dropped items. Doors and mill wheels are animated,
 		// so they are scenery
 		bool IsPhysical(const RE::NiAVObject& a_object)
@@ -596,12 +686,21 @@ namespace RTGIScene
 			Retire(texture);
 	}
 
-	void SceneTracker::EndFrame(bool a_loading)
+	void SceneTracker::Leave()
 	{
+		if (thread != GetCurrentThreadId())
+			return;
+		Stop();
+		retired.clear();
+	}
+
+	void SceneTracker::EndFrame()
+	{
+		// Loading screens are presented by a thread of their own, while the main thread loads the cell. The last reference to
+		// an object of the game must not be released there
+		if (thread != GetCurrentThreadId())
+			return;
 		if (!std::exchange(updated, false)) {
-			// During loading, holding references would keep the old cell alive
-			if (a_loading && !instances.empty())
-				Reset();
 			{
 				std::lock_guard lock(resultMutex);
 				std::erase_if(meshResults, [&](const MeshResult& a_result) {
@@ -654,10 +753,6 @@ namespace RTGIScene
 		}
 		for (const auto& visit : walkStack)
 			Retire(visit);
-		for (const auto& readback : readbacks) {
-			Retire(readback.result->geometry);
-			Retire(readback.result->partition);
-		}
 		instances.clear();
 		instanceOf.clear();
 		stillReceived = stillRequests;
@@ -678,7 +773,6 @@ namespace RTGIScene
 		++generation;
 		resetWalk = ++walkIndex;
 		pendingMeshes = 0;
-		readbacks.clear();
 		stillDirty = true;
 		discontinuity = true;
 		settled = false;
@@ -694,6 +788,7 @@ namespace RTGIScene
 		const auto start = Clock::now();
 		++frame;
 		updated = true;
+		thread = GetCurrentThreadId();
 		const auto* tes = globals::game::tes;
 		const auto* root = RE::Main::WorldRootNode();
 		if (!tes || !root)
@@ -706,19 +801,16 @@ namespace RTGIScene
 			currentPlace = place;
 			Reset();
 		}
+		ReadPortals();
 		DrainEvents();
 		Walk();
 		UpdateTransforms();
-		ReceiveReadbacks();
 		ReceiveMeshes();
 		AssignData();
 		Bake(a_shaders, a_sampler);
 		ReceiveStill();
 		RequestStill();
 		UpdateGlows();
-		constexpr std::uint64_t kEvictInterval = 64;
-		if (frame % kEvictInterval == 0)
-			EvictUnused();
 
 		statistics.instances = static_cast<std::uint32_t>(instances.size());
 		statistics.meshes = static_cast<std::uint32_t>(meshes.size());
@@ -743,23 +835,14 @@ namespace RTGIScene
 		for (const auto& event : events) {
 			if (event.detached) {
 				// Objects may only have moved to another parent
-				if (const auto it = instanceOf.find(event.detached); it != instanceOf.end() && !Reaches(event.detached, root))
+				if (const auto it = instanceOf.find(event.detached); it != instanceOf.end() && !InScene(event.detached))
 					Remove(it->second);
 				continue;
 			}
 			Retire(event.attached);
 			if (Reaches(event.attached.get(), root)) {
-				// The walk skips hidden subtrees and starts at objRoot, so check the ancestors for both
-				bool traced = false;
-				for (const auto* parent = event.attached->parent; parent; parent = parent->parent) {
-					if (parent->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {
-						traced = false;
-						break;
-					}
-					if (parent == tes->objRoot)
-						traced = true;
-				}
-				if (!traced)
+				// The walk skips hidden subtrees and starts at objRoot
+				if (!IsShown(*event.attached) || !Reaches(event.attached.get(), tes->objRoot))
 					continue;
 				stack.push_back(event.attached);
 				while (!stack.empty()) {
@@ -772,25 +855,46 @@ namespace RTGIScene
 		}
 	}
 
+	namespace
+	{
+		// In cells with room bounds, objects that span several rooms have no parent and are only listed in the portal graph
+		template <class Visit>
+		void ForEachPortalObject(Visit&& a_visit)
+		{
+			globals::game::tes->ForEachCell([&](RE::TESObjectCELL* a_cell) {
+				const auto* loaded = a_cell ? a_cell->GetRuntimeData().loadedData : nullptr;
+				const auto* graph = loaded ? loaded->portalGraph.get() : nullptr;
+				if (!graph)
+					return;
+				for (const auto* list : { &graph->alwaysRenderChildren, &graph->pendingAlwaysRenderAdds })
+					for (const auto& object : *list) {
+						if (object && !object->parent)
+							a_visit(object);
+					}
+			});
+		}
+	}
+
+	void SceneTracker::ReadPortals()
+	{
+		portalObjects.clear();
+		ForEachPortalObject([&](const RE::NiPointer<RE::NiAVObject>& a_object) { portalObjects.push_back(a_object.get()); });
+	}
+
+	bool SceneTracker::InScene(const RE::NiAVObject* a_object) const
+	{
+		while (a_object->parent)
+			a_object = a_object->parent;
+		return a_object == g_root.load() || std::ranges::contains(portalObjects, a_object);
+	}
+
 	void SceneTracker::PushRoots()
 	{
-		auto* tes = globals::game::tes;
-		portalObjects.clear();
-		if (tes->objRoot)
-			walkStack.emplace_back(tes->objRoot);
-		// In cells with room bounds, objects that span several rooms have no parent and are only listed in the portal graph
-		tes->ForEachCell([&](RE::TESObjectCELL* a_cell) {
-			const auto* loaded = a_cell ? a_cell->GetRuntimeData().loadedData : nullptr;
-			const auto* graph = loaded ? loaded->portalGraph.get() : nullptr;
-			if (!graph)
-				return;
-			for (const auto& object : graph->alwaysRenderChildren) {
-				if (!object || object->parent)
-					continue;
-				portalObjects.push_back(object.get());
-				VisitObject(object, walkStack, false);
-				Retire(object);
-			}
+		if (auto* root = globals::game::tes->objRoot)
+			walkStack.emplace_back(root);
+		ForEachPortalObject([&](const RE::NiPointer<RE::NiAVObject>& a_object) {
+			VisitObject(a_object, walkStack, false);
+			Retire(a_object);
 		});
 	}
 
@@ -806,7 +910,6 @@ namespace RTGIScene
 			walkedObjects = 0;
 		}
 		++walkFrame;
-		const auto* root = g_root.load();
 		const auto share = std::max(kMinWalkObjects, lastWalked / kWalkFrames);
 		constexpr std::uint32_t kClockInterval = 32;
 		std::uint32_t walked = 0;
@@ -817,10 +920,7 @@ namespace RTGIScene
 			walkStack.pop_back();
 			++walked;
 			// Skips subtrees that were detached since they were pushed
-			const RE::NiAVObject* top = visit.get();
-			while (top != root && top->parent)
-				top = top->parent;
-			if (top == root || std::ranges::contains(portalObjects, top))
+			if (InScene(visit.get()))
 				VisitObject(visit, walkStack, false);
 			Retire(visit);
 		}
@@ -863,7 +963,7 @@ namespace RTGIScene
 		}
 	}
 
-	bool SceneTracker::Accepts(RE::BSGeometry& a_geometry, bool a_posed, std::uint32_t& a_flags)
+	bool SceneTracker::Accepts(RE::BSGeometry& a_geometry, bool a_posed, bool a_known, std::uint32_t& a_flags)
 	{
 		using Type = RE::BSGeometry::Type;
 		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
@@ -903,12 +1003,18 @@ namespace RTGIScene
 			return false;
 		if (property->flags.any(Flag::kDecal, Flag::kDynamicDecal, Flag::kRefraction, Flag::kTempRefraction, Flag::kBillboard))
 			return false;
-		constexpr float kMinAlpha = 0.5f;
-		if (!property->material || property->alpha < kMinAlpha)
+		// Scripts and mods hide parts through the opacity of the material. Lower for known objects, as an opacity that is
+		// animated around the limit would make them flicker
+		constexpr float kMinAlpha = 0.5f, kKeptAlpha = 0.3f;
+		const auto* base = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material);
+		if (!base || property->alpha * base->materialAlpha < (a_known ? kKeptAlpha : kMinAlpha))
 			return false;
+		// Neither has an inside that a probe could be in
+		if (property->flags.any(Flag::kTwoSided))
+			a_flags |= kInstanceHollow;
 		if (const auto* alpha = runtime.alphaProperty.get()) {
 			if (alpha->GetAlphaTesting())
-				a_flags |= kInstanceAlphaTested;
+				a_flags |= kInstanceHollow;
 			else if (alpha->GetAlphaBlending())
 				return false;
 		}
@@ -920,7 +1026,7 @@ namespace RTGIScene
 	}
 
 	// Whether an effect emits light: additive effects and flames do, lit ones such as smoke and clouds do not. Those already
-	// traced stay when their opacity is animated below the limits, as they would flicker otherwise
+	// traced stay when their opacity or brightness is animated below the limits, as they would flicker otherwise
 	bool SceneTracker::AddsLight(RE::BSGeometry& a_geometry, bool a_known)
 	{
 		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
@@ -945,7 +1051,7 @@ namespace RTGIScene
 		// they are not coloured by the weather. Faint ones are skipped, as they add almost no light
 		if (behind == Blend::kInvSrcAlpha) {
 			const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(property->material);
-			if (property->flags.any(Flag::kExternalEmittance) || material->baseColorScale <= 1.0f || (!a_known && property->alpha * material->baseColor.alpha < kMinOpacity))
+			if (property->flags.any(Flag::kExternalEmittance) || (!a_known && (material->baseColorScale <= 1.0f || property->alpha * material->baseColor.alpha < kMinOpacity)))
 				return false;
 		}
 		if ((source != Blend::kOne && source != Blend::kSrcAlpha) || (behind != Blend::kOne && behind != Blend::kInvSrcAlpha))
@@ -1247,7 +1353,7 @@ namespace RTGIScene
 				// map's samples, or 0
 				float more = 0.0f;
 				if (instance.material.effect)
-					more = static_cast<float>(KindOf(*geometry));
+					more = static_cast<float>(instance.kind);
 				else if (instance.colors)
 					more = static_cast<float>(instance.colors->glow);
 				now = { glow.x * particles.x * filled, glow.y * particles.y * filled, glow.z * particles.z * filled, more };
@@ -1266,12 +1372,13 @@ namespace RTGIScene
 		const auto it = instanceOf.find(&a_geometry);
 		const bool character = IsCharacter(&a_geometry);
 		const bool effect = !character && AddsLight(a_geometry, it != instanceOf.end()), posed = !effect && IsPosed(a_geometry);
-		if (!effect && !Accepts(a_geometry, posed, flags)) {
+		if (!effect && !Accepts(a_geometry, posed, it != instanceOf.end(), flags)) {
 			if (it != instanceOf.end())
 				Remove(it->second);
 			return;
 		}
-		const bool dynamic = !effect && !(flags & kInstanceWater) && (character || IsPhysical(a_geometry));
+		const bool dynamic = !effect && !(flags & kInstanceWater) && (character || IsPhysical(a_geometry) || (it != instanceOf.end() && instances[it->second].drifts));
+		const auto kind = effect ? static_cast<std::uint8_t>(KindOf(a_geometry)) : std::uint8_t{};
 		const auto planes = effect ? PlanesOf(a_geometry) : 0;
 		auto* renderer = planes ? PlaneShape(planes) : RendererOf(a_geometry);
 		const auto shape = ShapeOf(a_geometry, *renderer, posed);
@@ -1279,8 +1386,27 @@ namespace RTGIScene
 		if (it != instanceOf.end()) {
 			auto& known = instances[it->second];
 			known.walk = walkIndex;
-			if (known.shape == shape && known.posed == posed && known.dynamic == dynamic && known.material.key == material.key) {
-				if (known.material.paletteRow != material.paletteRow || known.material.paletteAlphaRow != material.paletteAlphaRow) {
+			known.kind = kind;
+			if (known.shape == shape && known.posed == posed) {
+				if (known.dynamic != dynamic) {
+					stillDirty = stillDirty || known.Rests();
+					known.dynamic = dynamic;
+					known.moving = posed && !dynamic;
+					known.restsIn = 0;
+					stillDirty = stillDirty || known.Rests();
+				}
+				if (known.material.key != material.key) {
+					// The old colours stay in use until the new ones are baked
+					if (known.colors) {
+						if (known.nextColors)
+							ReleaseColors(*known.nextColors);
+						known.nextColors = UseColors(*known.mesh, material, flags & kInstanceWater);
+					}
+					for (const auto& texture : known.material.textures)
+						Retire(texture);
+					material.shape = known.material.shape;
+					known.material = std::move(material);
+				} else if (known.material.paletteRow != material.paletteRow || known.material.paletteAlphaRow != material.paletteAlphaRow) {
 					known.material.paletteRow = material.paletteRow;
 					known.material.paletteAlphaRow = material.paletteAlphaRow;
 					// The old colours stay in use until the new ones replace them
@@ -1305,6 +1431,7 @@ namespace RTGIScene
 		instance.shape = shape;
 		instance.posed = posed;
 		instance.dynamic = dynamic;
+		instance.kind = kind;
 		instance.material = std::move(material);
 		instance.skeleton.reset(SkeletonOf(a_geometry));
 		if (const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get())
@@ -1312,9 +1439,10 @@ namespace RTGIScene
 		instance.planes = planes;
 		if (!planes)
 			instance.world = WorldOf(a_geometry, instance.skeleton.get());
-		else if (IsParticles(a_geometry))
+		else if (IsParticles(a_geometry)) {
+			instance.particles.w = 0.0f;
 			ReadParticles(instance);
-		else {
+		} else {
 			instance.material.shape = ReadShape(a_geometry);
 			ReadBillboard(instance);
 		}
@@ -1322,7 +1450,7 @@ namespace RTGIScene
 		instance.walk = walkIndex;
 		instance.moving = posed && !dynamic;
 		instance.movingUntil = frame + kMovingFrames;
-		instance.usable = (renderer->rawVertexData && renderer->rawIndexData) || (renderer->vertexBuffer && renderer->indexBuffer);
+		instance.usable = (renderer->rawVertexData && renderer->rawIndexData) || LandOf(a_geometry).first;
 		if (!instance.usable)
 			++statistics.unreadable;
 		++shapeUses[shape];
@@ -1363,16 +1491,26 @@ namespace RTGIScene
 		std::erase_if(released, [&](const Released& a_released) { return Free(a_released); });
 	}
 
+	void SceneTracker::ReleaseColors(Colors& a_colors)
+	{
+		if (--a_colors.users)
+			return;
+		Release({ .firstSample = a_colors.first, .sampleCount = a_colors.count });
+		const auto key = a_colors.key;  // Erasing destroys a_colors
+		colors.erase(key);
+	}
+
 	void SceneTracker::ReleaseData(Instance& a_instance)
 	{
 		ReleaseCopy(a_instance);
-		if (a_instance.colors && --a_instance.colors->users == 0) {
-			Release({ .firstSample = a_instance.colors->first, .sampleCount = a_instance.colors->count });
-			colors.erase({ a_instance.mesh->hash, a_instance.material.key });
+		for (auto** used : { &a_instance.colors, &a_instance.nextColors }) {
+			if (auto* entry = std::exchange(*used, nullptr))
+				ReleaseColors(*entry);
 		}
-		a_instance.colors = nullptr;
-		if (a_instance.mesh && --a_instance.mesh->users == 0)
+		if (a_instance.mesh && --a_instance.mesh->users == 0) {
 			a_instance.mesh->unusedSince = frame;
+			a_instance.mesh->until = stillRequests + (stillDirty ? 1 : 0);
+		}
 		a_instance.mesh = nullptr;
 	}
 
@@ -1406,6 +1544,14 @@ namespace RTGIScene
 		a_instance.movingUntil = frame + kMovingFrames;
 		stillDirty = stillDirty || (a_instance.colors && a_instance.Still());
 		a_instance.restsIn = 0;
+		// Butterflies, fish and arrows in flight are not scenery. Other small objects only move once, to their place
+		constexpr std::uint32_t kDriftingMoves = 30;
+		constexpr float kSmall = 32.0f;
+		if (++a_instance.moves > kDriftingMoves && !a_instance.planes && a_instance.geometry->worldBound.radius < kSmall) {
+			a_instance.drifts = a_instance.dynamic = true;
+			a_instance.moving = false;
+			return;
+		}
 		// If the moving tree was full in the last frame, the object stays in the still tree, which is rebuilt and follows it
 		// with a delay
 		a_instance.moving = a_instance.moving || statistics.moving < kMostMoving;
@@ -1435,12 +1581,18 @@ namespace RTGIScene
 			} else if (instance.moving && !instance.restsIn) {
 				// It stays in the moving tree until the still one contains it
 				instance.restsIn = stillRequests + 1;
+				instance.moves = 0;
 				stillDirty = true;
 			}
 		}
 		const auto count = instances.size();
 		for (std::size_t i = 0; i < (count + kTransformShare - 1) / kTransformShare; ++i) {
 			auto& instance = instances[transformCursor++ % count];
+			// Hidden objects stay known, so that they are back at once
+			if (const bool hidden = !IsShown(*instance.geometry); hidden != instance.hidden) {
+				instance.hidden = hidden;
+				stillDirty = stillDirty || (instance.colors && instance.Rests());
+			}
 			if (instance.movingUntil <= frame && !instance.posed && !instance.dynamic)
 				read(instance);
 		}
@@ -1470,6 +1622,7 @@ namespace RTGIScene
 		const bool local = !system->GetParticleSystemRuntimeData().isWorldspace;
 		const auto& linearLighting = globals::features::linearLighting;
 
+		constexpr float kFollow = 0.25f;  // Share of a new value per frame
 		float area = 0.0f, size = 0.0f, squares = 0.0f;
 		float3 center, color;
 		const auto each = [&](auto&& a_visit) {
@@ -1492,8 +1645,8 @@ namespace RTGIScene
 			color += ToLinear(float3(working.red, working.green, working.blue) * tint.alpha) * a_share;
 		});
 		if (area <= 0.0f) {
-			// No particles at the moment: keep the planes but make them black
-			a_instance.particles.w = 0.0f;
+			// No particles at the moment: the planes stay, and their light fades out
+			a_instance.particles.w *= 1.0f - kFollow;
 			if (a_instance.world.scale == 1.0f)
 				a_instance.world.translate = a_instance.geometry->worldBound.center;
 			return;
@@ -1501,31 +1654,32 @@ namespace RTGIScene
 		center /= area;
 		color = ToScene(color / area);
 		each([&](std::uint32_t, float, float a_share, const float3& a_place) { squares += a_share * float3::DistanceSquared(a_place, center); });
-		const float radius = size / area + std::sqrt(squares / area);
+		const float radius = std::min(size / area + std::sqrt(squares / area), kLargestPlane);
 
 		FitPlanes(a_instance, { center.x, center.y, center.z }, radius);
 		const auto& world = a_instance.world;
 		// Scales the light so that the planes emit as much in total as the camera facing particles
-		constexpr float kFollow = 0.25f;
 		float filled = kQuadArea * area / (PlanesSeen(a_instance.planes) * world.scale * world.scale);
 		// Alpha blended particles cover each other, so their light is limited
 		if (const auto* alpha = system->GetGeometryRuntimeData().alphaProperty.get(); alpha && alpha->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kInvSrcAlpha)
 			filled = std::min(filled, 1.0f);
 		const float4 now(color.x, color.y, color.z, kPlanePeak * filled);
-		a_instance.particles = a_instance.particles.w > 0.0f ? float4::Lerp(a_instance.particles, now, kFollow) : now;
+		if (!(a_instance.particles.w > 0.0f))
+			a_instance.particles = { now.x, now.y, now.z, 0.0f };
+		a_instance.particles = float4::Lerp(a_instance.particles, now, kFollow);
 	}
 
 	void SceneTracker::ReadBillboard(Instance& a_instance)
 	{
 		const auto& bound = a_instance.geometry->worldBound;
-		const float half = bound.radius * std::numbers::sqrt2_v<float> * 0.5f;
+		const float whole = bound.radius * std::numbers::sqrt2_v<float> * 0.5f, half = std::min(whole, kLargestPlane);
 		FitPlanes(a_instance, bound.center, half);
 		const auto& world = a_instance.world;
 		// Scales the light so that the planes emit as much in total as the mesh, including its overlapping layers
 		constexpr float kMostLayers = 4.0f;
 		const float scale = a_instance.geometry->world.scale;
-		const float area = a_instance.material.shape ? a_instance.material.shape->area * scale * scale / (world.scale * world.scale) : kQuadArea;
-		a_instance.particles.w = kPlanePeak * std::min(area, kMostLayers * kQuadArea) / PlanesSeen(a_instance.planes);
+		const float area = a_instance.material.shape ? a_instance.material.shape->area * scale * scale / (world.scale * world.scale) : kQuadArea * whole * whole / (half * half);
+		a_instance.particles.w = kPlanePeak * std::min(area, kMostLayers * kQuadArea * whole * whole / (half * half)) / PlanesSeen(a_instance.planes);
 	}
 
 	void SceneTracker::RequestMesh(Instance& a_instance)
@@ -1545,8 +1699,8 @@ namespace RTGIScene
 
 		if (auto* skin = a_instance.geometry->GetGeometryRuntimeData().skinInstance.get()) {
 			// Triangles are split into partitions with few bones each, which share one vertex buffer
-			const auto& partition = *skin->skinPartition;
-			result->partition = skin->skinPartition;
+			const auto& partition = *a_instance.partition;
+			result->partition = a_instance.partition;
 			auto triangles = std::make_shared<std::vector<std::uint8_t>>();
 			std::size_t positionBytes = 0;
 			if (auto* dynamic = a_instance.geometry->AsDynamicTriShape()) {
@@ -1599,32 +1753,12 @@ namespace RTGIScene
 			return;
 		}
 
-		// The landscape has no CPU copy, so read it back from the GPU
-		const auto copy = [](REX::W32::ID3D11Buffer* a_from, std::uint32_t a_bytes, const char* a_name) {
-			winrt::com_ptr<ID3D11Buffer> to;
-			auto* from = REX::W32::AsReal(a_from);
-			D3D11_BUFFER_DESC desc{};
-			from->GetDesc(&desc);
-			if (!a_bytes || desc.ByteWidth < a_bytes)
-				return to;
-			desc = { a_bytes, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0 };
-			DX::ThrowIfFailed(globals::d3d::device->CreateBuffer(&desc, nullptr, to.put()));
-			Util::SetResourceName(to.get(), "%s", a_name);
-			const D3D11_BOX box{ 0, 0, 0, a_bytes, 1, 1 };
-			globals::d3d::context->CopySubresourceRegion(to.get(), 0, 0, 0, 0, from, 0, &box);
-			return to;
-		};
-		constexpr std::uint32_t kTriangleBytes = 3 * sizeof(std::uint16_t);
-		constexpr std::uint64_t kReadbackFrames = 3;
-		Readback readback{ result, source, copy(a_instance.renderer->vertexBuffer, source.Stride() * source.vertexCount, "RTGI::VertexReadback"),
-			copy(a_instance.renderer->indexBuffer, source.triangleCount * kTriangleBytes, "RTGI::IndexReadback"), frame + kReadbackFrames };
-		if (readback.vertices && readback.indices) {
-			++statistics.readBack;
-			readbacks.push_back(std::move(readback));
-		} else {
-			++statistics.unreadable;
-			--pendingMeshes;
+		if (auto storage = ReadLand(*a_instance.geometry, source)) {
+			PushBuild(source, std::move(result), std::move(storage));
+			return;
 		}
+		++statistics.unreadable;
+		--pendingMeshes;
 	}
 
 	void SceneTracker::PushBuild(const MeshSource& a_source, std::shared_ptr<MeshResult> a_result, std::shared_ptr<std::vector<std::uint8_t>> a_storage)
@@ -1637,39 +1771,18 @@ namespace RTGIScene
 					std::lock_guard lock(resultMutex);
 					a_result->loaded = loadedMeshes.contains(a_result->hash);
 				}
-				if (!a_result->loaded)
-					a_result->data = BuildMesh(a_source);
+				if (!a_result->loaded) {
+					try {
+						a_result->data = BuildMesh(a_source);
+					} catch (const std::exception& error) {
+						logger::error("[RTGI] Cannot build a mesh of {} vertices and {} triangles: {}", a_source.vertexCount, a_source.triangleCount, error.what());
+					}
+				}
 				a_result->milliseconds = static_cast<float>(MillisecondsSince(start));
 			}
 			std::lock_guard lock(resultMutex);
 			meshResults.push_back(std::move(*a_result));
 		});
-	}
-
-	void SceneTracker::ReceiveReadbacks()
-	{
-		auto* context = globals::d3d::context;
-		while (!readbacks.empty() && readbacks.front().readyAt <= frame) {
-			auto& readback = readbacks.front();
-			D3D11_MAPPED_SUBRESOURCE vertices{}, indices{};
-			const auto status = context->Map(readback.vertices.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &vertices);
-			if (status == DXGI_ERROR_WAS_STILL_DRAWING)
-				return;
-			DX::ThrowIfFailed(status);
-			DX::ThrowIfFailed(context->Map(readback.indices.get(), 0, D3D11_MAP_READ, 0, &indices));
-			auto source = readback.source;
-			const auto vertexBytes = static_cast<std::size_t>(source.Stride()) * source.vertexCount;
-			const auto indexBytes = static_cast<std::size_t>(source.triangleCount) * 3 * sizeof(std::uint16_t);
-			auto storage = std::make_shared<std::vector<std::uint8_t>>(vertexBytes + indexBytes);
-			std::memcpy(storage->data(), vertices.pData, vertexBytes);
-			std::memcpy(storage->data() + vertexBytes, indices.pData, indexBytes);
-			context->Unmap(readback.vertices.get(), 0);
-			context->Unmap(readback.indices.get(), 0);
-			source.vertices = storage->data();
-			source.indices = reinterpret_cast<const std::uint16_t*>(storage->data() + vertexBytes);
-			PushBuild(source, std::move(readback.result), std::move(storage));
-			readbacks.pop_front();
-		}
 	}
 
 	void SceneTracker::ReceiveMeshes()
@@ -1694,6 +1807,7 @@ namespace RTGIScene
 				continue;
 			if (result.data && !meshes.contains(result.hash)) {
 				const auto& data = *result.data;
+				MakeRoom(data);
 				auto mesh = std::make_unique<Mesh>();
 				mesh->hash = result.hash;
 				mesh->nodeCount = static_cast<std::uint32_t>(data.nodes.size());
@@ -1752,28 +1866,35 @@ namespace RTGIScene
 			}
 			instance.mesh = found->second.get();
 			++instance.mesh->users;
-			auto& entry = colors[{ instance.mesh->hash, instance.material.key }];
-			if (!entry) {
-				entry = std::make_unique<Colors>();
-				const auto triangles = instance.mesh->triangleCount;
-				entry->glow = instance.material.glowMap ? 2 * triangles : 0;
-				entry->count = (instance.material.glowMap ? 3 : 2) * triangles;
-				using Element = std::array<std::uint32_t, 4>;
-				std::vector<Element> unbaked(entry->count);
-				for (std::uint32_t i = 0; i < triangles; ++i) {
-					unbaked[2 * i].fill(instance.material.color);
-					unbaked[2 * i + 1].fill(0xFF0000u);  // The triangle's own normal (no tilt), and a snow mask of 1
-				}
-				if (instance.flags & kInstanceWater)
-					unbaked[0][1] = instance.material.shallow;
-				entry->first = samplePool->Allocate(entry->count);
-				samplePool->Upload(entry->first, unbaked.data(), entry->count);
-			}
-			++entry->users;
-			instance.colors = entry.get();
+			instance.colors = UseColors(*instance.mesh, instance.material, instance.flags & kInstanceWater);
 			stillDirty = stillDirty || instance.Still();
 			return true;
 		});
+	}
+
+	SceneTracker::Colors* SceneTracker::UseColors(const Mesh& a_mesh, const Material& a_material, bool a_water)
+	{
+		const std::pair key{ a_mesh.hash, a_material.key };
+		auto& entry = colors[key];
+		if (!entry) {
+			entry = std::make_unique<Colors>();
+			entry->key = key;
+			const auto triangles = a_mesh.triangleCount;
+			entry->glow = a_material.glowMap ? 2 * triangles : 0;
+			entry->count = (a_material.glowMap ? 3 : 2) * triangles;
+			using Element = std::array<std::uint32_t, 4>;
+			std::vector<Element> unbaked(entry->count);
+			for (std::uint32_t i = 0; i < triangles; ++i) {
+				unbaked[2 * i].fill(a_material.color);
+				unbaked[2 * i + 1].fill(0xFF0000u);  // The triangle's own normal (no tilt), and a snow mask of 1
+			}
+			if (a_water)
+				unbaked[0][1] = a_material.shallow;
+			entry->first = samplePool->Allocate(entry->count);
+			samplePool->Upload(entry->first, unbaked.data(), entry->count);
+		}
+		++entry->users;
+		return entry.get();
 	}
 
 	void SceneTracker::Bake(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler)
@@ -1786,7 +1907,13 @@ namespace RTGIScene
 		auto* context = globals::d3d::context;
 		std::uint32_t baked = 0, pending = 0;
 		for (auto& instance : instances) {
-			if (!instance.colors || instance.colors->baked || !instance.material.textureCount)
+			if (instance.nextColors && (instance.nextColors->baked || !instance.material.textureCount)) {
+				ReleaseColors(*instance.colors);
+				instance.colors = std::exchange(instance.nextColors, nullptr);
+				stillDirty = stillDirty || instance.Still();
+			}
+			auto* target = instance.nextColors ? instance.nextColors : instance.colors;
+			if (!target || target->baked || !instance.material.textureCount)
 				continue;
 			// Textures may still be streaming in
 			std::array<ID3D11ShaderResourceView*, 2 * Material::kLayers> textures{};
@@ -1800,7 +1927,7 @@ namespace RTGIScene
 			if (!ready) {
 				// A texture that never loads must neither keep the scene from settling nor the others from being used. The
 				// layers of the landscape are blended, so it needs all of them
-				auto& entry = *instance.colors;
+				auto& entry = *target;
 				if (entry.missedSince == Clock::time_point{})
 					entry.missedSince = Clock::now();
 				const bool patient = MillisecondsSince(entry.missedSince) < kTexturePatienceMs;
@@ -1826,7 +1953,7 @@ namespace RTGIScene
 			}
 			const auto& mesh = *instance.mesh;
 			const auto& material = instance.material;
-			const auto& entry = *instance.colors;
+			const auto& entry = *target;
 			context->CSSetShader(material.landscape ? a_shaders.landscape : a_shaders.objects, nullptr, 0);
 			// Planes without a readable mesh show the mean of the whole texture
 			static const BillboardShape kWholeTexture{ 0.0f, { float4(0.5f, 0.5f, 1.0f, 0.0f) }, { float4(1.0f, 1.0f, 1.0f, 1.0f) } };
@@ -1840,8 +1967,8 @@ namespace RTGIScene
 			context->CSSetShaderResources(kBakeTextures, static_cast<UINT>(textures.size()), textures.data());
 			constexpr std::uint32_t kGroupSize = 64;
 			context->Dispatch((mesh.triangleCount + kGroupSize - 1) / kGroupSize, 1, 1);
-			instance.colors->baked = ready;
-			instance.colors->partial = !ready;
+			target->baked = ready;
+			target->partial = !ready;
 			++baked;
 		}
 		statistics.pendingBakes = pending;
@@ -1892,7 +2019,13 @@ namespace RTGIScene
 	SceneTracker::InstanceTree SceneTracker::BuildTree(std::span<const Placement> a_placements, bool a_fast)
 	{
 		// Leaves room for the moving tree in the index range. A tree has fewer nodes than instances
-		a_placements = a_placements.first(std::min<std::size_t>(a_placements.size(), BvhNode::kMostPlaces - kMostMoving));
+		constexpr std::size_t kMost = BvhNode::kMostPlaces - kMostMoving;
+		if (a_placements.size() > kMost) {
+			static std::atomic_bool logged = false;
+			if (!logged.exchange(true))
+				logger::warn("[RTGI] {} objects are more than the scene can hold. Some are missing", a_placements.size());
+			a_placements = a_placements.first(kMost);
+		}
 		std::vector<Bounds> bounds(a_placements.size());
 		std::vector<BvhInstance> placed(a_placements.size());
 		for (std::size_t i = 0; i < a_placements.size(); ++i) {
@@ -1950,9 +2083,14 @@ namespace RTGIScene
 		workers->Push([this, placements, complete, built = generation.load(), index = ++stillRequests] {
 			const auto start = Clock::now();
 			auto still = std::make_unique<StillTree>();
-			still->tree = BuildTree(*placements, false);
-			MoveBvh(still->tree.nodes, kStillNodes, kMostMoving);
-			still->generation = built;
+			try {
+				still->tree = BuildTree(*placements, false);
+				MoveBvh(still->tree.nodes, kStillNodes, kMostMoving);
+				still->generation = built;
+			} catch (const std::exception& error) {
+				// Generation 0 is dropped, and the last tree stays in use
+				logger::error("[RTGI] Cannot build the tree of {} objects: {}", placements->size(), error.what());
+			}
 			still->index = index;
 			still->complete = complete;
 			still->milliseconds = static_cast<float>(MillisecondsSince(start));
@@ -1996,7 +2134,7 @@ namespace RTGIScene
 		hasWater = false;
 		for (auto& instance : instances) {
 			hasWater = hasWater || (instance.flags & kInstanceWater);
-			if (!instance.colors || !(instance.dynamic || instance.moving))
+			if (!instance.colors || instance.hidden || !(instance.dynamic || instance.moving))
 				continue;
 			if (!instance.dynamic && !instance.posed) {
 				place(instance, whole(instance, instance.world));
@@ -2020,6 +2158,8 @@ namespace RTGIScene
 		std::ranges::sort(reached);
 		std::uint32_t triangles = 0;
 		for (const auto& [distance, instance] : reached) {
+			if (instance->dynamic && !IsShown(*instance->geometry))
+				continue;
 			if (!instance->posed) {
 				place(*instance, whole(*instance, WorldOf(*instance->geometry, instance->skeleton.get())));
 			} else if (poses && triangles + instance->mesh->triangleCount <= kMostTriangles && Pose(*instance)) {
@@ -2169,14 +2309,19 @@ namespace RTGIScene
 		return { dynamicNodes->SRV(), dynamicInstances->SRV() };
 	}
 
-	void SceneTracker::EvictUnused()
+	void SceneTracker::MakeRoom(const MeshData& a_data)
 	{
-		for (auto it = meshes.begin(); it != meshes.end();) {
-			const auto& mesh = *it->second;
-			if (mesh.users || frame - mesh.unusedSince < kKeepUnusedFrames) {
-				++it;
-				continue;
+		const auto fits = [&](const BufferPool& a_pool, const auto& a_elements) { return a_elements.empty() || a_pool.Fits(static_cast<std::uint32_t>(a_elements.size())); };
+		while (!fits(*nodePool, a_data.nodes) || !fits(*trianglePool, a_data.triangles) || !fits(*vertexPool, a_data.vertices) || !fits(*skinPool, a_data.skin)) {
+			auto it = meshes.end();
+			for (auto other = meshes.begin(); other != meshes.end(); ++other) {
+				// The traced still tree may still refer to a mesh that has just lost its last user
+				if (!other->second->users && other->second->until <= stillReceived && (it == meshes.end() || other->second->unusedSince < it->second->unusedSince))
+					it = other;
 			}
+			if (it == meshes.end())
+				return;
+			const auto& mesh = *it->second;
 			nodePool->Free(mesh.firstNode, mesh.nodeCount);
 			trianglePool->Free(mesh.firstTriangle, mesh.triangleCount);
 			vertexPool->Free(mesh.firstVertex, mesh.vertexCount);
@@ -2186,7 +2331,7 @@ namespace RTGIScene
 				std::lock_guard lock(resultMutex);
 				loadedMeshes.erase(mesh.hash);
 			}
-			it = meshes.erase(it);
+			meshes.erase(it);
 		}
 	}
 }

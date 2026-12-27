@@ -536,7 +536,7 @@ void RTGI::Reset()
 	if (tracker) {
 		if (!enabled)
 			tracker->Stop();
-		tracker->EndFrame(globals::state->isLoadingMenuOpen);
+		tracker->EndFrame();
 	}
 }
 
@@ -694,11 +694,35 @@ void RTGI::SetupResources()
 		fixedBytes += Util::ResourceBytes(ResourceOf((*buffer)->SRV()).get());
 	fixedBytes += Util::ResourceBytes(probeTable->resource.get()) + Util::ResourceBytes(packedDepth->resource.get());
 
-	tracker = std::make_unique<RTGIScene::SceneTracker>();
+	tracker = new RTGIScene::SceneTracker();
+}
+
+namespace
+{
+	// Gives up the old scene before the game loads the next one
+	class LoadingScreens final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+	{
+	public:
+		explicit LoadingScreens(RTGIScene::SceneTracker& a_tracker) :
+			tracker(a_tracker) {}
+		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+		{
+			if (a_event && a_event->opening && a_event->menuName == RE::LoadingMenu::MENU_NAME)
+				tracker.Leave();
+			return RE::BSEventNotifyControl::kContinue;
+		}
+
+	private:
+		RTGIScene::SceneTracker& tracker;
+	};
 }
 
 void RTGI::DataLoaded()
 {
+	if (auto* ui = globals::game::ui; ui && tracker) {
+		static LoadingScreens loadingScreens{ *tracker };
+		ui->AddEventSink<RE::MenuOpenCloseEvent>(&loadingScreens);
+	}
 	// Not in SetupResources: the shaders depend on the colour pipeline, which is only chosen after all features are set up
 	// The debug views request their own once one is chosen
 	for (uint kernel = 0; kernel < kDebug; ++kernel)
@@ -1505,8 +1529,8 @@ void RTGI::LogStatistics()
 	if (++logFrame % kInterval != 0)
 		return;
 	const auto& s = tracker->GetStatistics();
-	logger::info("[RTGI] objects {} placed {} moving {} glowing {} | meshes {} triangles {} | pending {} meshes {} bakes | walk {} frames | still tree builds {} | read back {} unreadable {} corrected {} | {} MB | cpu {:.3f} ms peak {:.3f} | dynamic: {} meshes, {} posed, in {:.3f} ms | background: still tree {:.2f} ms, meshes {:.0f} ms in all",
-		s.instances, s.placed, s.moving, s.glowing, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.walkFrames, s.stillBuilds, s.readBack, s.unreadable, s.corrected, (s.bytes + fixedBytes) >> 20, s.cpuMs, s.cpuPeakMs, s.dynamicMeshes, s.posedMeshes, s.dynamicMs, s.stillMs, s.meshMs);
+	logger::info("[RTGI] objects {} placed {} moving {} glowing {} | meshes {} triangles {} | pending {} meshes {} bakes | walk {} frames | still tree builds {} | unreadable {} corrected {} | {} MB | cpu {:.3f} ms peak {:.3f} | dynamic: {} meshes, {} posed, in {:.3f} ms | background: still tree {:.2f} ms, meshes {:.0f} ms in all",
+		s.instances, s.placed, s.moving, s.glowing, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.walkFrames, s.stillBuilds, s.unreadable, s.corrected, (s.bytes + fixedBytes) >> 20, s.cpuMs, s.cpuPeakMs, s.dynamicMeshes, s.posedMeshes, s.dynamicMs, s.stillMs, s.meshMs);
 	logger::info("[RTGI] probes: in use {} of {} visible {} without light {} | updates wanted {:.0f} per update time | settled {}", heldCount, kProbes, seenCount, waitingCount, rateSum, sceneSettled);
 	if (settings.DebugView == kDebugMatch)
 		logger::info("[RTGI] pixels: match {} screen only {} traced only {} sky {}", matchCounts[0], matchCounts[1], matchCounts[2], matchCounts[3]);

@@ -47,7 +47,7 @@ namespace RTGI
 	};
 
 	// Mirrors InstanceFlags in SceneBvh.h
-	static const uint INSTANCE_ALPHA_TESTED = 1;
+	static const uint INSTANCE_HOLLOW = 1;           // Alpha tested or two-sided: it has no inside, and its coverage is tested
 	static const uint INSTANCE_SNOW = 2;             // Bits 6-14: smallest normal.z with snow. Bits 16-31: snow colour, unless it glows
 	static const uint INSTANCE_SNOW_WHOLE = 0x8000;  // No vertex mask: snow on every upward face
 	static const uint INSTANCE_WATER = 4;            // Bits 16-31: depth in units at which it is opaque. Bits 6-10 and 11-15: range and power of the falloff
@@ -265,6 +265,10 @@ namespace RTGI
 	// them, to detect probes inside geometry
 	static bool CullBackFaces = false;
 
+	// Shadow rays pass front faces this close to their end, as a lamp's own mesh surrounds its light. A wall right behind a
+	// lamp still blocks rays from the next room, which meet the back of the shell around the light
+	static float LampClearance = 0.0;
+
 	// Traverses both levels with one stack. Alpha tested triangles are hit with a probability of their coverage, derived
 	// from seed
 	bool Trace(float3 origin, float3 direction, float limit, bool anyHit, uint seed, out Hit hit)
@@ -334,10 +338,12 @@ namespace RTGI
 						float t = dot(e2, q) * scale;
 						if (determinant == 0.0 || !(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t < hit.range))
 							continue;
+						if (anyHit && determinant > 0.0 && t > limit - LampClearance)
+							continue;
 						if (CullBackFaces && determinant < 0.0 && (flags & INSTANCE_ONE_SIDED))
 							continue;
 						// Hashes the vertices, not the index: spatial splits can duplicate a triangle
-						if ((flags & INSTANCE_ALPHA_TESTED) && dot(SampleByte(Samples[firstSample + 2 * (primitive - firstTriangle)], 3), SampleWeights(float2(u, v))) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
+						if ((flags & INSTANCE_HOLLOW) && dot(SampleByte(Samples[firstSample + 2 * (primitive - firstTriangle)], 3), SampleWeights(float2(u, v))) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
 							continue;
 						// Only records the surface and continues to the ground
 						if (flags & INSTANCE_WATER) {
@@ -350,7 +356,7 @@ namespace RTGI
 						if (flags & INSTANCE_EFFECT) {
 							// Keeps the brightest in front of the nearest hit so far, so that smoke and faint glows do not replace a fire
 							float3 color = GlowColors[flags >> 16].rgb * BlendColor(Samples[firstSample + 2 * (primitive - firstTriangle)], SampleWeights(float2(u, v)));
-							if (hit.effect >= hit.range || dot(color, 1.0) > dot(hit.effectColor, 1.0)) {
+							if (any(color > 0.0) && (hit.effect >= hit.range || dot(color, 1.0) > dot(hit.effectColor, 1.0))) {
 								hit.effect = t;
 								hit.effectInstance = instanceIndex;
 								hit.effectColor = color;

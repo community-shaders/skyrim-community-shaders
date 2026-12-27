@@ -66,7 +66,7 @@ namespace RTGIScene
 	/** @brief Mirrors INSTANCE_* in Bvh.hlsli */
 	enum InstanceFlags : std::uint32_t
 	{
-		kInstanceAlphaTested = 1u << 0,
+		kInstanceHollow = 1u << 0,      ///< Alpha tested or two-sided: it has no inside, and rays test its coverage
 		kInstanceSnow = 1u << 1,        ///< Projected snow. Its cosine and colour are stored from kSnowSteepShift and kSnowColorShift
 		kInstanceWater = 1u << 2,       ///< Water. Its fog is stored from kWaterRangeShift, kWaterPowerShift and kWaterDepthShift
 		kInstanceGlows = 1u << 3,       ///< Emissive. Its index in the glow colours is stored from kGlowPlaceShift
@@ -189,6 +189,11 @@ namespace RTGIScene
 		BufferPool(const char* a_name, std::uint32_t a_stride, std::uint32_t a_capacity, bool a_unordered);
 
 		std::uint32_t Allocate(std::uint32_t a_count);
+		/** @brief Whether Allocate can do without a larger buffer. */
+		bool Fits(std::uint32_t a_count) const
+		{
+			return std::ranges::any_of(freeRanges, [&](const auto& a_range) { return a_range.second >= a_count; });
+		}
 		void Free(std::uint32_t a_first, std::uint32_t a_count);
 		void Upload(std::uint32_t a_first, const void* a_data, std::uint32_t a_count);
 		ID3D11ShaderResourceView* SRV() const { return buffer->SRV(); }

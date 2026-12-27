@@ -46,7 +46,7 @@ namespace RTGI
 	};
 
 	static const float SURFACE_OFFSET = 1.0;    // Offset of a shadow ray's origin against self intersection
-	static const float LIGHT_CLEARANCE = 40.0;  // Shadow rays stop this far before the light, so that its lamp does not block it
+	static const float LIGHT_CLEARANCE = 40.0;  // Distance from a light within which its lamp does not block it
 	static const float TRACED_ERROR = 4.0;      // Largest distance of a traced surface behind the rasterised one
 	static const float FAR = 1e6;
 
@@ -227,7 +227,7 @@ namespace RTGI
 		static const uint SUN = 0xFFFFFFFF;
 		float3 relative = position - FrameBuffer::CameraPosAdjust.xyz;
 		float3 lights = sun, shares = LightShare(sun), picked = shares, toPicked = sunDirection;
-		float weightSum = dot(shares, 1.0), weightPicked = weightSum, rangePicked = FAR + LIGHT_CLEARANCE;
+		float weightSum = dot(shares, 1.0), weightPicked = weightSum, rangePicked = FAR;
 		uint pickedLight = SUN;
 		float pick = HashFloat(seed ^ 0x9E3779B9);
 		uint2 list = LightsNear(relative);
@@ -271,9 +271,12 @@ namespace RTGI
 			bool known;
 			[branch] if (pickedLight == SUN) known = (!SharedData::HasDirectionalShadows && sunMode != 2) || MappedSun(position, normal, sunDirection, seen);
 			else known = MappedLight(Lights[pickedLight], relative, normal, toPicked * rangePicked, rangePicked, seen);
+			// Walls that cast no shadow are missing from the maps. In interiors a ray confirms the light, which would leak into
+			// the next room otherwise
+			LampClearance = pickedLight == SUN ? 0.0 : LIGHT_CLEARANCE;
 			Hit shadow;
-			[branch] if (!known && rangePicked > LIGHT_CLEARANCE)
-				seen = Trace(position + normal * SURFACE_OFFSET, toPicked, rangePicked - LIGHT_CLEARANCE, true, seed, shadow) ? 0.0 : 1.0;
+			[branch] if (!known || (SharedData::InInterior && pickedLight != SUN && seen > 0.0))
+				seen *= Trace(position + normal * SURFACE_OFFSET, toPicked, rangePicked, true, seed, shadow) ? 0.0 : 1.0;
 			// The picked light's share of the whole, over its probability
 			float3 ofPicked = picked / max(shares, 1e-12) * (weightSum / weightPicked);
 			radiance += (ColorManagement::SceneToLinear(glow + reflected * lights) - radiance) * ofPicked * seen;

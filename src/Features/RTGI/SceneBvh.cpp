@@ -554,6 +554,8 @@ namespace RTGIScene
 
 	Workers::Workers(std::uint32_t a_threads)
 	{
+		// Without this, an error in TinyBVH would end the game
+		tinybvh::tinybvh_set_fatal_error_handler([](const char* a_message) { throw std::runtime_error(a_message); });
 		for (std::uint32_t i = 0; i < a_threads; ++i)
 			threads.emplace_back([this](std::stop_token a_stop) { Run(a_stop); });
 	}

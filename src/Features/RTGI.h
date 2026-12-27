@@ -278,8 +278,8 @@ private:
 
 	std::array<Shader, kKernelCount> shaders;
 	std::atomic_bool clearRequested = false;
-	std::mutex shaderMutex;  ///< Guards all of shaders but program
-	std::unique_ptr<RTGIScene::SceneTracker> tracker;
+	std::mutex shaderMutex;                      ///< Guards all of shaders but program
+	RTGIScene::SceneTracker* tracker = nullptr;  ///< Never destroyed: when the game exits, its objects can no longer be released
 	winrt::com_ptr<ID3D11SamplerState> clampSampler, wrapSampler, borderSampler;
 	std::unique_ptr<ConstantBuffer> constantBuffer;
 	winrt::com_ptr<ID3D11Buffer> worldCamera;  ///< Copy of the game's per frame constants while drawing the world
