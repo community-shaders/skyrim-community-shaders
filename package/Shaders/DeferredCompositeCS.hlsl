@@ -36,7 +36,6 @@ Texture2D<float3> ReflectanceTexture : register(t5);
 Texture2D<float3> RTGIIrradianceTexture : register(t10);       // Mean radiance, linear
 Texture2D<unorm float4> RTGIOcclusionTexture : register(t11);  // Bent normal, and ambient visibility in w
 Texture2D<float4> RTGIDynamicTexture : register(t12);          // Dynamic objects in reflections: premultiplied linear light, and their share
-Texture2D<float> RTGIOcclusionDepth : register(t13);           // View depth of the surfaces that the occlusion was computed for
 
 SamplerState LinearSampler : register(s0);
 
@@ -85,10 +84,9 @@ SamplerState LinearSampler : register(s0);
 	float3 normalWS = normalize(mul(FrameBuffer::CameraViewInverse, float4(normalVS, 0)).xyz);
 
 #if defined(RAYTRACED_GI)
-	// The occlusion is computed before alpha tested surfaces are drawn, and must not show what is behind them
-	static const float SAME_DISTANCE = 0.01;  // Relative. Mirrors RTGI::LoadLightOcclusion
-	float distance = SharedData::GetScreenDepth(depth);
-	float occlusion = abs(RTGIOcclusionDepth[dispatchID.xy] - distance) <= SAME_DISTANCE * distance ? RTGIOcclusionTexture[dispatchID.xy].w : 1.0;
+	// The first person model is drawn after the depth prepass, so there the texture holds the occlusion of what is behind it
+	static const float FIRST_PERSON_DEPTH = 18.0;  // Units. Just beyond the near plane, where hardly anything else is
+	float occlusion = SharedData::GetScreenDepth(depth) < FIRST_PERSON_DEPTH ? 1.0 : RTGIOcclusionTexture[dispatchID.xy].w;
 	[branch] if (RTGI::Grids[0].Diffuse)
 	{
 		// The game's ambient light was added with the direct light: it is taken out again, and the light the

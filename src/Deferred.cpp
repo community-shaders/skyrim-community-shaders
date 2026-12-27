@@ -342,9 +342,7 @@ void Deferred::DeferredPasses()
 	auto main = renderer->GetRuntimeData().renderTargets[forwardRenderTargets[0]];
 	auto normals = renderer->GetRuntimeData().renderTargets[forwardRenderTargets[2]];
 	auto depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
-	// Publish the finished opaque depth before any post-geometry pass reads it. The z-prepass
-	// depth omits alpha-tested geometry (rocks, cliffs, road edges), so RTGI, SSS and the
-	// composite would otherwise see the background where those objects stand. Water also
+	// Publish the finished opaque depth before any post-geometry pass reads it. Water also
 	// samples this copy for edge fade and refraction.
 	auto finalDepthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
 	context->CopyResource(REX::W32::AsReal(finalDepthCopy.texture), REX::W32::AsReal(depth.texture));
@@ -391,7 +389,7 @@ void Deferred::DeferredPasses()
 			rtgi.loaded ? rtgi.GetIrradiance() : nullptr,         // t10 RTGIIrradianceTexture
 			rtgi.loaded ? rtgi.GetOcclusion() : nullptr,          // t11 RTGIOcclusionTexture
 			rtgi.loaded ? rtgi.GetReflectedDynamic() : nullptr,   // t12 RTGIDynamicTexture
-			rtgi.loaded ? rtgi.GetOcclusionDepth() : nullptr,     // t13 RTGIOcclusionDepth
+			nullptr,                                              // t13
 			ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,  // t14 EnvIBLTexture
 			ibl.loaded ? ibl.skyIBLTexture->srv.get() : nullptr,  // t15 SkyIBLTexture
 			physSky.loaded ? physSky.texApLut->srv.get() : nullptr,

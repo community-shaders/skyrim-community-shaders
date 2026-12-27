@@ -26,7 +26,7 @@ namespace RTGI
 				sum += weight;
 				open += Missed(range) ? weight : 0.0;
 			}
-			reaches = open / sum;  // The fixed rays are always traced, so some are near the rain's direction
+			reaches = open / sum;  // Not a division by 0: the fixed rays are always traced and cover the sphere
 		}
 		uint info = ProbeInfoRW[probe];
 		// Smoothed, as the rotating rays give varying results near the edge of a roof

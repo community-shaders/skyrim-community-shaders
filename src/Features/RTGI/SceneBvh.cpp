@@ -1,7 +1,5 @@
 #include "SceneBvh.h"
 
-#include "Utils/D3D.h"
-
 #include <DirectXPackedVector.h>
 #include <meshoptimizer.h>
 
@@ -29,8 +27,6 @@ namespace RTGIScene
 
 	float Bounds::HalfArea() const
 	{
-		if (Empty())
-			return 0.0f;
 		const float3 size = max - min;
 		return size.x * size.y + size.y * size.z + size.z * size.x;
 	}
@@ -214,11 +210,10 @@ namespace RTGIScene
 
 	std::vector<BvhNode> BuildInstanceBvh(std::span<const Bounds> a_bounds, std::vector<std::uint32_t>& a_order)
 	{
+		a_order.clear();
+		if (a_bounds.empty())
+			return { Builder::Pack({}) };
 		Builder builder{ a_order, {} };
-		if (a_bounds.empty()) {
-			builder.nodes.emplace_back();
-			return builder.Widen();
-		}
 		tinybvh::BVH tree;
 		tree.c_int = 1000.0f;  // Makes the builder split down to single instances by cost, instead of SplitLeafs doing it blindly
 		tree.customUserdata = const_cast<Bounds*>(a_bounds.data());
@@ -282,7 +277,7 @@ namespace RTGIScene
 		children.reserve(keys.size());
 		for (const auto key : keys) {
 			a_order.push_back(static_cast<std::uint32_t>(key));
-			children.push_back({ a_bounds[a_order.back()], Builder::kLeaf });
+			children.push_back({ .bounds = a_bounds[a_order.back()] });
 		}
 		// Levels from the leaves to the root
 		std::vector<std::vector<BvhNode>> levels;
@@ -596,42 +591,34 @@ namespace RTGIScene
 		}
 	}
 
+	std::unique_ptr<StructuredBuffer> MakeStructuredBuffer(std::uint32_t a_stride, std::uint32_t a_count, const char* a_name, bool a_unordered, bool a_dynamic)
+	{
+		auto desc = StructuredBufferDesc<std::byte>(std::uint64_t{ a_stride } * a_count, a_unordered, a_dynamic);
+		desc.StructureByteStride = a_stride;
+		auto buffer = std::make_unique<StructuredBuffer>(desc, a_count, a_name);
+		buffer->CreateSRV();
+		if (a_unordered)
+			buffer->CreateUAV();
+		return buffer;
+	}
+
 	BufferPool::BufferPool(const char* a_name, std::uint32_t a_stride, std::uint32_t a_capacity, bool a_unordered) :
 		name(a_name), stride(a_stride), capacity(a_capacity), unordered(a_unordered)
 	{
-		buffer = Create(capacity);
+		buffer = MakeStructuredBuffer(stride, capacity, a_name, unordered, false);
 		freeRanges[0] = capacity;
-	}
-
-	std::unique_ptr<Buffer> BufferPool::Create(std::uint32_t a_capacity) const
-	{
-		D3D11_BUFFER_DESC desc{};
-		desc.Usage = D3D11_USAGE_DEFAULT;
-		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | (unordered ? D3D11_BIND_UNORDERED_ACCESS : 0u);
-		desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-		desc.StructureByteStride = stride;
-		desc.ByteWidth = stride * a_capacity;
-		auto result = std::make_unique<Buffer>(desc, nullptr, name.c_str());
-		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-		srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-		srv.Buffer.NumElements = a_capacity;
-		result->CreateSRV(srv);
-		if (unordered) {
-			D3D11_UNORDERED_ACCESS_VIEW_DESC uav{};
-			uav.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-			uav.Buffer.NumElements = a_capacity;
-			result->CreateUAV(uav);
-		}
-		return result;
 	}
 
 	void BufferPool::Grow(std::uint32_t a_needed)
 	{
 		const auto larger = std::max(capacity + capacity / 2, capacity + a_needed);
 		logger::info("[RTGI] {} grows from {} to {} elements", name, capacity, larger);
-		auto next = Create(larger);
+		auto next = MakeStructuredBuffer(stride, larger, name.c_str(), unordered, false);
+		winrt::com_ptr<ID3D11Resource> from, to;
+		buffer->SRV()->GetResource(from.put());
+		next->SRV()->GetResource(to.put());
 		const D3D11_BOX box{ 0, 0, 0, capacity * stride, 1, 1 };
-		globals::d3d::context->CopySubresourceRegion(next->resource.get(), 0, 0, 0, 0, buffer->resource.get(), 0, &box);
+		globals::d3d::context->CopySubresourceRegion(to.get(), 0, 0, 0, 0, from.get(), 0, &box);
 		buffer = std::move(next);
 		const auto first = capacity;
 		capacity = larger;
@@ -659,8 +646,6 @@ namespace RTGIScene
 
 	void BufferPool::Free(std::uint32_t a_first, std::uint32_t a_count)
 	{
-		if (!a_count)
-			return;
 		used -= a_count;
 		auto next = freeRanges.lower_bound(a_first);
 		if (next != freeRanges.end() && a_first + a_count == next->first) {
@@ -679,9 +664,6 @@ namespace RTGIScene
 
 	void BufferPool::Upload(std::uint32_t a_first, const void* a_data, std::uint32_t a_count)
 	{
-		if (!a_count)
-			return;
-		const D3D11_BOX box{ a_first * stride, 0, 0, (a_first + a_count) * stride, 1, 1 };
-		globals::d3d::context->UpdateSubresource(buffer->resource.get(), 0, &box, a_data, 0, 0);
+		buffer->UpdateRange(a_data, std::size_t{ a_first } * stride, std::size_t{ a_count } * stride);
 	}
 }

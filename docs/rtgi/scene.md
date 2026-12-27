@@ -37,7 +37,7 @@ without holding a reference.
 | Landscape                       | Traced. Vertices are read back from the GPU, as there is no CPU copy                                                                            |
 | Trees                           | Traced in their rest pose                                                                                                                       |
 | Water                           | Ends the ray where it is opaque or nothing lies below. Otherwise it tints the hit below with its colour, by the falloff of the game's water fog |
-| Fire and other emissive effects | Do not end the ray. The brightest one in front of the hit adds its light. Effects that Light Limit Fix replaces with a light are left out       |
+| Fire and other emissive effects | Do not end the ray. Normally the brightest in front of the hit adds its light. Effects that Light Limit Fix replaces with a light are left out  |
 | Smoke, decals, glass            | Left out, as they emit nothing and each transparent layer costs                                                                                 |
 | Grass                           | Left out of both BVHs, as its many small triangles would cost more than they add                                                                |
 | Characters and loose objects    | Only in reflections, see [Top level trees](#top-level-trees)                                                                                    |

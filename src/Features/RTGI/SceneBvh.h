@@ -10,7 +10,8 @@
 namespace RTGIScene
 {
 	/** @brief An 8-wide BVH node. Child bounds are quantized to 8 bits, relative to origin with a power of two step per axis.
-	 *  The slot of a child is the node corner it is closest to, one bit per axis, which gives the traversal order.
+	 *  BuildInstanceBvh and BuildTriangleBvh put a child into the slot of the node corner it is closest to, one bit per axis,
+	 *  so that rays visit the children roughly front to back. The other trees do not sort their slots.
 	 *  Inner children are contiguous from firstNode, the primitives of leaf children from firstLeaf. */
 	struct BvhNode
 	{
@@ -177,6 +178,10 @@ namespace RTGIScene
 		std::vector<std::jthread> threads;
 	};
 
+	/** @brief Creates a structured buffer with views of all its elements: an SRV, and with a_unordered a UAV. The CPU can only
+	 *  map it with a_dynamic, which excludes a_unordered. */
+	std::unique_ptr<StructuredBuffer> MakeStructuredBuffer(std::uint32_t a_stride, std::uint32_t a_count, const char* a_name, bool a_unordered, bool a_dynamic);
+
 	/** @brief Allocates ranges of elements in a GPU buffer, which is replaced by a larger copy when full. */
 	class BufferPool
 	{
@@ -186,13 +191,12 @@ namespace RTGIScene
 		std::uint32_t Allocate(std::uint32_t a_count);
 		void Free(std::uint32_t a_first, std::uint32_t a_count);
 		void Upload(std::uint32_t a_first, const void* a_data, std::uint32_t a_count);
-		ID3D11ShaderResourceView* SRV() const { return buffer->srv.get(); }
-		ID3D11UnorderedAccessView* UAV() const { return buffer->uav.get(); }
+		ID3D11ShaderResourceView* SRV() const { return buffer->SRV(); }
+		ID3D11UnorderedAccessView* UAV() const { return buffer->UAV(); }
 		std::uint32_t Used() const { return used; }
 		std::uint64_t Bytes() const { return static_cast<std::uint64_t>(capacity) * stride; }
 
 	private:
-		std::unique_ptr<Buffer> Create(std::uint32_t a_capacity) const;
 		void Grow(std::uint32_t a_needed);
 
 		std::string name;
@@ -201,6 +205,6 @@ namespace RTGIScene
 		bool unordered;
 		std::uint32_t used = 0;
 		std::map<std::uint32_t, std::uint32_t> freeRanges;  ///< First element to count
-		std::unique_ptr<Buffer> buffer;
+		std::unique_ptr<StructuredBuffer> buffer;
 	};
 }

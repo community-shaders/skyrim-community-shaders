@@ -2,6 +2,7 @@
 
 #include "SceneBvh.h"
 
+#include <chrono>
 #include <unordered_map>
 
 namespace RTGIScene
@@ -28,7 +29,7 @@ namespace RTGIScene
 			std::uint32_t moving = 0;  ///< Instances in the moving tree
 			std::uint32_t glowing = 0;
 			std::uint32_t meshes = 0;
-			std::uint32_t triangles = 0;  ///< Of unique meshes
+			std::uint32_t triangles = 0;  ///< In the triangle buffer: of unique meshes, and of the copy of each posed one
 			std::uint32_t pendingMeshes = 0;
 			std::uint32_t pendingBakes = 0;
 			std::uint32_t walkFrames = 0;  ///< Frames that the last full walk took
@@ -77,7 +78,7 @@ namespace RTGIScene
 		void Reset();
 		/** @brief Drops the scene and ignores its changes until the next Update. */
 		void Stop();
-		/** @brief Whether the scene was replaced since the last call, so that the probes must restart. */
+		/** @brief Whether the scene was replaced or its colours were forgotten since the last call, so that the probes must restart. */
 		bool TakeDiscontinuity() { return std::exchange(discontinuity, false); }
 		/** @brief Whether the still tree contains everything that was loaded after the last scene change. */
 		bool Settled() const { return settled; }
@@ -120,7 +121,7 @@ namespace RTGIScene
 			std::uint32_t first = 0, count = 0;
 			std::uint32_t glow = 0;  ///< Offset of the glow map's elements from first, 0 without one
 			std::uint32_t users = 0;
-			std::int64_t missedSince = 0;  ///< Time at which its textures were first found missing
+			std::chrono::steady_clock::time_point missedSince{};  ///< Time at which its textures were first found missing
 			bool baked = false;
 			bool partial = false;  ///< Baked without the textures that are still missing
 		};
@@ -254,6 +255,7 @@ namespace RTGIScene
 		static std::shared_ptr<const BillboardShape> ReadShape(RE::BSGeometry& a_geometry);
 		void ReadParticles(Instance& a_instance);
 		void ReadBillboard(Instance& a_instance);
+		void FitPlanes(Instance& a_instance, const RE::NiPoint3& a_center, float a_size);
 		static Material ReadMaterial(RE::BSGeometry& a_geometry, const Material* a_known);
 		/** @brief Current emissive colour of a geometry. */
 		static float3 ReadGlow(RE::BSGeometry& a_geometry);
@@ -297,7 +299,7 @@ namespace RTGIScene
 		std::vector<RE::NiPointer<RE::NiAVObject>> walkStack;
 		std::vector<const RE::NiAVObject*> portalObjects;  ///< Objects of this walk that only the portal graph lists. For comparison only, not referenced
 		std::uint64_t walkIndex = 1;
-		std::uint64_t resetWalk = 1;  ///< Index of the walk during the last Reset
+		std::uint64_t resetWalk = 1;  ///< Index of the first walk after the last Reset
 		std::uint32_t walkFrame = 0;
 		std::uint32_t walkedObjects = 0, lastWalked = 0;  ///< Objects visited in this walk and the one before
 		std::uint32_t urgentFrames = 0;
@@ -310,7 +312,7 @@ namespace RTGIScene
 		const void* currentPlace = nullptr;
 
 		/** @brief a_fast builds a tree of lower quality in a fraction of the time. */
-		static InstanceTree BuildTree(std::span<const Placement> a_placements, bool a_fast = false);
+		static InstanceTree BuildTree(std::span<const Placement> a_placements, bool a_fast);
 		bool stillDirty = true;
 		bool stillBuilding = false;
 		std::uint64_t stillRequests = 0;  ///< Index of the last requested still tree
@@ -328,15 +330,15 @@ namespace RTGIScene
 		std::vector<std::uint32_t> freeGlows;
 		std::vector<Released> released;
 		std::vector<float4> glowColors;
-		std::unique_ptr<Buffer> glowBuffer;
+		std::unique_ptr<StructuredBuffer> glowBuffer;
 		std::uint32_t glowCapacity = 0;
 
 		std::unique_ptr<BufferPool> nodePool, trianglePool, vertexPool, samplePool, skinPool;
-		std::unique_ptr<Buffer> sceneNodes, sceneInstances;  ///< Top level that the probes trace. See kMostMoving for the layout
+		std::unique_ptr<StructuredBuffer> sceneNodes, sceneInstances;  ///< Top level that the probes trace. See kMostMoving for the layout
 		std::uint32_t sceneNodeCapacity = 0, sceneInstanceCapacity = 0;
 		std::vector<Placement> movingPlacements;
 		bool joined = false;  ///< The root of the scene is up to date, and the moving tree is empty
-		std::unique_ptr<Buffer> dynamicNodes, dynamicInstances;
+		std::unique_ptr<StructuredBuffer> dynamicNodes, dynamicInstances;
 		std::uint32_t dynamicNodeCapacity = 0, dynamicInstanceCapacity = 0;
 		std::vector<Placement> dynamicPlacements;
 
@@ -356,7 +358,7 @@ namespace RTGIScene
 		std::vector<std::vector<PoseBatch>> poseBatches;  ///< The triangles, then the nodes of each tree level
 		std::vector<PosedMesh> posedMeshes;
 		std::vector<float4> poseBones;  ///< Three matrix rows per bone
-		std::unique_ptr<Buffer> poseBatchBuffer, posedMeshBuffer, poseBoneBuffer;
+		std::unique_ptr<StructuredBuffer> poseBatchBuffer, posedMeshBuffer, poseBoneBuffer;
 		std::uint32_t poseBatchCapacity = 0, posedMeshCapacity = 0, poseBoneCapacity = 0;
 		std::unique_ptr<ConstantBuffer> poseConstants;
 		std::unique_ptr<ConstantBuffer> bakeConstants;

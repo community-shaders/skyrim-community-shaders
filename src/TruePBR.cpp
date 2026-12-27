@@ -955,7 +955,7 @@ struct BSLightingShaderProperty_LoadBinary
 	static inline REL::Relocation<decltype(thunk)> func;
 };
 
-static bool IsPBRShaderProperty(const RE::BSShaderProperty* property)
+bool IsPBRShaderProperty(const RE::BSShaderProperty* property)
 {
 	// A plugin can swap a PBR property's material for a vanilla one with the same feature and leave the flag set.
 	const auto* material = property->material;

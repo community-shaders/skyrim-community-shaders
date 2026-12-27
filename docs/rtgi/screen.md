@@ -90,14 +90,13 @@ CORTAO, the screen space ambient occlusion of the Carbon Engine, adds contact sh
 radius is limited to 35 units, about half a metre, because the probes already contain everything beyond that. A larger
 radius would darken the ambient light twice, by 10 % on average.
 
-Alpha tested surfaces are missing from the depth it is computed from, so pixels whose depth differs from it by more than
-1 % count as unoccluded.
+It is computed from the depth prepass. The first person model is drawn later and therefore counts as unoccluded.
 
 It also returns the bent normal, the mean unoccluded direction. `LightOcclusion.hlsli` derives a horizon from both and
 softens direct lights with it, so that lights without a shadow map also get contact shadows.
 
-The number of samples is 8, 12 or 16. The spatial filter is always on, as temporal anti-aliasing alone does not remove the
-noise. The files in `CORTAO` are Carbon Engine's and must stay unchanged apart from include paths.
+It takes 8 samples per pixel. The spatial filter removes the noise that temporal anti-aliasing alone would leave. The
+files in `CORTAO` are Carbon Engine's and must stay unchanged apart from include paths.
 
 ## Forward shaders
 

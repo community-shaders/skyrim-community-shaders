@@ -65,8 +65,6 @@ public:
 	ID3D11ShaderResourceView* GetIrradiance() const { return irradianceTexture->srv.get(); }
 	/** @brief Bent normal, and ambient visibility in alpha. */
 	ID3D11ShaderResourceView* GetOcclusion() const { return occlusionTexture->srv.get(); }
-	/** @brief View depth of the surfaces that the occlusion was computed for. */
-	ID3D11ShaderResourceView* GetOcclusionDepth() const { return packedDepth->srv.get(); }
 
 	/** @brief Dynamic objects in reflections: linear light premultiplied by their share of the reflection, which is in alpha. */
 	ID3D11ShaderResourceView* GetReflectedDynamic() const { return reflectedDynamic->srv.get(); }
@@ -96,7 +94,6 @@ public:
 		bool MultiBounce = true;
 		bool ReflectDynamic = true;    ///< Trace characters and loose objects for water and shiny surfaces
 		bool AmbientOcclusion = true;  ///< Contact shadows below the probe spacing, also applied to direct lights
-		uint OcclusionQuality = 1;     ///< Index into kOcclusionSamples
 		float NormalBias = 0.1f;       ///< Metres
 		float ViewBias = 0.3f;         ///< Metres
 		float SurfaceDistance = 0.3f;  ///< Metres. Probes closer to a surface move away
@@ -357,8 +354,7 @@ private:
 
 	std::array<Shader, kKernelCount> shaders;
 	std::atomic_bool clearRequested = false;
-	std::mutex shaderMutex;     ///< Guards all of shaders but program
-	uint occlusionQuality = 0;  ///< Quality that the occlusion shader is compiled for
+	std::mutex shaderMutex;  ///< Guards all of shaders but program
 	std::unique_ptr<RTGIScene::SceneTracker> tracker;
 	winrt::com_ptr<ID3D11SamplerState> clampSampler, wrapSampler, borderSampler;
 	std::unique_ptr<ConstantBuffer> constantBuffer;

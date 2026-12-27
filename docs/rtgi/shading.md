@@ -21,7 +21,7 @@ contain casters outside the view.
 | Sun, elsewhere outdoors                            | Ray                                         |
 | Sun in interiors with sun shadows                  | Ray, as the maps do not contain the windows |
 | Lights with a map from Light Limit Fix or the game | Map                                         |
-| Other point lights                                 | Ray, for one light                          |
+| Other point lights                                 | Ray                                         |
 
 Most interiors have a directional light that the game draws without shadows, so it lights every surface from one side, even
 in closed rooms. _Directional Light: Interiors_ sets where it applies:
@@ -43,12 +43,12 @@ shaders. Windows through which Interior Sun lets the sun in do not block shadow 
 `LightGrid` divides the space around all lights into up to 32x32x16 cells and lists the lights that reach each one. A hit
 only evaluates the lights of its cell.
 
-Lights with a map are all added. Of the lights without one, a hit picks a single light with a probability proportional to
-its unshadowed contribution. If the sun needs a shadow ray too, the hit then picks between the sun and this light in the
-same way. Only the final pick gets a shadow ray, and its light is divided by its probability. This is unbiased: only the
-shadow is estimated, the contributions are exact. The noise averages out over the rays of a probe and its history. The 32
-fixed rays always pick the same light, because they detect changes by comparing equal rays. Their error stays, but they
-are only an eighth of all rays.
+A hit adds the light of the sun and of all these lights without shadows. Then it picks one of them, with a probability equal
+to its share of the sum, and only looks up the shadow of that one: in a map where one covers the hit, else with a ray. If
+the light is blocked, the hit gets none of the sum. On average this gives every light its own shadow, and a hit never
+needs more than one shadow, no matter how many lights there are. The noise averages out over the rays of a probe and its
+history. The 32 fixed rays always pick the same light, because they detect changes by comparing equal rays. Their error
+stays, but they are only an eighth of all rays.
 
 Reusing light samples between frames and probes (ReSTIR) would gain little: the choice is already proportional to the
 unshadowed contribution, and probes already average over time. A separate cache for the light of hits is not needed, as
@@ -91,11 +91,9 @@ The two lighting modes differ in how lights are added:
 
 - **Linear Lighting:** lights add up in linear space. Nothing needs converting.
 - **Vanilla:** the game adds lights in gamma space (1.6) and shows the sum. A hit does the same and converts the sum to
-  linear light, so that it is as bright as the same surface on screen.
-
-In gamma space, two lights together give more linear light than the sum of both alone. When both the sun and the picked
-light need a shadow ray, a hit picks one of three parts at random, in proportion to its light: the sun, the point light,
-or this excess. The excess needs both to be visible, so it is the only part that can trace two shadow rays.
+  linear light, so that it is as bright as the same surface on screen. Two lights together then give more linear light than
+  the sum of both alone. Where only one of them is shadowed, a hit divides this excess between them, which makes it
+  slightly too bright.
 
 `ColorManagement::SceneToLinear` and `LinearToScene` convert between the two and do nothing with Linear Lighting. Code that
 adds probe light to a colour of the game must use these, or `ColorManagement::SceneColor::ScaleAndAddLinear`.

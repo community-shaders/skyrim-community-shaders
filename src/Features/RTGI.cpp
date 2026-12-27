@@ -40,7 +40,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	MultiBounce,
 	ReflectDynamic,
 	AmbientOcclusion,
-	OcclusionQuality,
 	NormalBias,
 	ViewBias,
 	SurfaceDistance,
@@ -78,7 +77,6 @@ namespace
 	constexpr uint kDebugReflection = 12;
 	constexpr uint kDebugDynamic = 13;
 	constexpr uint kDebugViews = 14;
-	constexpr std::array<const char*, 3> kOcclusionSamples{ "8", "12", "16" };  // Per OcclusionQuality
 	constexpr uint kSceneViews = 31;
 	constexpr uint kFilteredSkyView = 19;
 	constexpr uint kListView = 11;
@@ -347,17 +345,6 @@ void RTGI::DrawSettings()
 
 	ImGui::SeparatorText(T(TKEY("quality"), "Quality"));
 	{
-		auto _ = Util::DisableGuard(!settings.AmbientOcclusion || !settings.DiffuseLight);
-		const char* const qualities[] = {
-			T(TKEY("occlusion_quality_low"), "Low"),
-			T(TKEY("occlusion_quality_normal"), "Normal"),
-			T(TKEY("occlusion_quality_high"), "High"),
-		};
-		static_assert(IM_ARRAYSIZE(qualities) == kOcclusionSamples.size());
-		ImGui::Combo(T(TKEY("occlusion_quality"), "Ambient Occlusion Quality"), (int*)&settings.OcclusionQuality, qualities, IM_ARRAYSIZE(qualities));
-	}
-	tooltip(T(TKEY("occlusion_quality_tooltip"), "Samples per pixel: 8, 12 or 16. More samples are less noisy but cost more."));
-	{
 		auto _ = Util::DisableGuard(!SwitchedOn());
 		ImGui::SliderFloat(T(TKEY("update_time"), "Update Time"), &settings.UpdateTime, 0.25f, 4.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
 		tooltip(T(TKEY("update_time_tooltip"), "Time in which nearby visible probes update completely, at least 32 frames. Distant and hidden probes take longer. Higher values cost less but react more slowly."));
@@ -437,7 +424,6 @@ void RTGI::LoadSettings(json& o_json)
 	settings.AmbientInterior = std::clamp(settings.AmbientInterior, 0.0f, 1.0f);
 	settings.AmbientExterior = std::clamp(settings.AmbientExterior, 0.0f, 1.0f);
 	settings.InteriorSun = std::min(settings.InteriorSun, kInteriorSuns - 1);
-	settings.OcclusionQuality = std::min(settings.OcclusionQuality, static_cast<uint>(kOcclusionSamples.size() - 1));
 	settings.DebugView = std::min(settings.DebugView, kDebugViews - 1);
 }
 
@@ -762,17 +748,12 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 	const std::lock_guard lock(shaderMutex);
 	if (shader.finished)
 		shader.program = std::exchange(shader.finished, nullptr);
-	const uint quality = settings.OcclusionQuality;
-	// The shader of the old quality stays in use until the new one is compiled
-	const bool stale = a_kernel == kOcclusion && std::exchange(occlusionQuality, quality) != quality;
-	if (shader.state == ShaderState::kNone || stale) {
+	if (shader.state == ShaderState::kNone) {
 		std::vector<std::pair<const char*, const char*>> defines;
 		if (a_kernel == kBakeLandscape)
 			defines.push_back({ "LANDSCAPE", "" });
 		if (a_kernel == kRefitNodes)
 			defines.push_back({ "REFIT", "" });
-		if (a_kernel == kOcclusion)
-			defines.push_back({ "CORTAO_SAMPLE_COUNT", kOcclusionSamples[quality] });
 		if (a_kernel == kTraceWaterDynamic || a_kernel == kShadeWaterDynamic)
 			defines.push_back({ "WATER", "" });
 		if (a_kernel == kBake && globals::features::hairSpecular.loaded)

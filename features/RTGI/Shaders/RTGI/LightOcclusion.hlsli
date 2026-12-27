@@ -21,24 +21,18 @@ namespace RTGI
 		return (LightOcclusion)0;
 	}
 
-	// The occlusion pass uses face normals, so the lean is relative to the face normal, not the shading normal. Surfaces
-	// missing from the depth prepass get no occlusion, as the texture then holds that of the surface behind. position is
-	// relative to the camera
+	// The occlusion pass uses face normals, so the lean is relative to the face normal, not the shading normal. The first
+	// person model gets no occlusion: it is drawn after the depth prepass, so the texture holds that of the surface behind.
+	// position is relative to the camera
 	LightOcclusion LoadLightOcclusion(float3 screenPosition, float3 position, float3 normal)
 	{
-		static const float SAME_DISTANCE = 0.01;            // Relative
-		static const float DEPTH_ROUNDING = 2.0 / 65535.0;  // The depth texture may have 16 bits only
 		// Derivatives must come before any return
 		float3 face = normalize(cross(ddx(position), ddy(position)));
-		uint2 pixel = uint2(screenPosition.xy);
-		float4 occlusion = OcclusionTexture[pixel];
-		float depth = SharedData::DepthTexture[pixel].x;
-		float distance = SharedData::GetScreenDepth(screenPosition.z);
-		bool same = abs(depth - screenPosition.z) <= DEPTH_ROUNDING || abs(SharedData::GetScreenDepth(depth) - distance) <= SAME_DISTANCE * distance;
+		float4 occlusion = OcclusionTexture[uint2(screenPosition.xy)];
 		float3 open = normalize(occlusion.xyz * 2.0 - 1.0);
 		face = dot(face, position) > 0.0 ? -face : face;
 		float along = dot(open, face);
-		if (occlusion.w >= 1.0 || !same || along <= 0.0)
+		if (occlusion.w >= 1.0 || SharedData::FirstPersonView || along <= 0.0)
 			return NoLightOcclusion();
 		LightOcclusion result;
 		result.normal = normal;

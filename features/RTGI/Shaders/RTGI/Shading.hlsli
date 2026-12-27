@@ -196,8 +196,8 @@ namespace RTGI
 		return HEADER + counts.x * counts.y * counts.z + 1 + uint2(LightCells[start], LightCells[start + 1]);
 	}
 
-	// Weight for picking a light. Without linear lighting the game sums lights in gamma space, where the linear result
-	// grows about with the square
+	// Share of a light in the linear sum. Without linear lighting the game adds lights in gamma space, where the linear
+	// result grows about with the square
 	float3 LightShare(float3 light)
 	{
 #if defined(ENABLE_LL)
@@ -207,12 +207,9 @@ namespace RTGI
 #endif
 	}
 
-	// Radiance reflected by a hit: sun, point lights and the probes' light from earlier frames. Point lights with a
-	// shadow map, from the game or Light Limit Fix, are all evaluated. Of the others, one is picked in proportion to
-	// its unshadowed light. If the sun has no shadow map there either, the shadow ray goes to one of the two, picked in
-	// the same way. Dividing by the probabilities is unbiased.
-	// Without linear lighting the sum is taken in gamma space, so sun and point lights together give more than the sum
-	// of both alone. That excess is a third candidate, which needs both to be visible
+	// Radiance reflected by a hit: sun, point lights and the probes' light from earlier frames. All lights are added
+	// without shadows. One of them, picked with a probability equal to its share, decides about the shadow: from a shadow
+	// map that covers the hit, else with a ray. The cost of shadows therefore does not grow with the number of lights
 	float3 ShadeHit(float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint seed)
 	{
 		if (!ShownDirectly)
@@ -227,9 +224,11 @@ namespace RTGI
 		if (any(sun > 0.0))
 			sun *= SunLeft(position);
 
+		static const uint SUN = 0xFFFFFFFF;
 		float3 relative = position - FrameBuffer::CameraPosAdjust.xyz;
-		float3 mapped = 0.0, lights = 0.0, shares = 0.0, picked = 0.0, toPicked = 0.0;
-		float weightSum = 0.0, weightPicked = 1.0;
+		float3 lights = sun, shares = LightShare(sun), picked = shares, toPicked = sunDirection;
+		float weightSum = dot(shares, 1.0), weightPicked = weightSum, rangePicked = FAR + LIGHT_CLEARANCE;
+		uint pickedLight = SUN;
 		float pick = HashFloat(seed ^ 0x9E3779B9);
 		uint2 list = LightsNear(relative);
 		[loop] for (uint i = list.x; i < list.y; i++)
@@ -242,13 +241,8 @@ namespace RTGI
 				continue;
 			float range = max(sqrt(range2), 1e-3);
 			float3 contribution = Color::PointLight(light.color) * light.fade * LightLimitFix::GetAttenuation(range, light) * (facing / range);
-			float mapSeen;
-			if (MappedLight(light, relative, normal, toLight, range, mapSeen)) {
-				mapped += contribution * mapSeen;
-				continue;
-			}
 			float3 share = LightShare(contribution);
-			float weight = share.x + share.y + share.z;
+			float weight = dot(share, 1.0);
 			if (!(weight > 0.0))
 				continue;
 			lights += contribution;
@@ -258,7 +252,9 @@ namespace RTGI
 			float chance = weight / weightSum;
 			if (pick < chance) {
 				picked = share;
-				toPicked = toLight;
+				pickedLight = LightCells[i];
+				toPicked = toLight / range;
+				rangePicked = range;
 				weightPicked = weight;
 				pick /= chance;
 			} else {
@@ -266,40 +262,21 @@ namespace RTGI
 			}
 		}
 
-		float3 reflected = albedo * Color::BRDFScale, scene = glow;
-		scene += reflected * mapped;
-		float sunSeen = 1.0;
-		if (any(sun > 0.0) && ((!SharedData::HasDirectionalShadows && sunMode != 2) || MappedSun(position, normal, sunDirection, sunSeen))) {
-			scene += reflected * sun * sunSeen;
-			sun = 0.0;
-		}
-		float3 radiance = ColorManagement::SceneToLinear(scene);
-		float3 fromSun = ColorManagement::SceneToLinear(scene + reflected * sun) - radiance;
-		float3 fromLights = ColorManagement::SceneToLinear(scene + reflected * lights) - radiance;
-		float3 fromBoth = max(ColorManagement::SceneToLinear(scene + reflected * (sun + lights)) - radiance - fromSun - fromLights, 0.0);
-#if defined(ENABLE_LL)
-		fromBoth = 0.0;
-#endif
-		float3 weights = float3(dot(fromSun, 1.0), dot(fromLights, 1.0), dot(fromBoth, 1.0));
-		float total = weights.x + weights.y + weights.z;
-		if (total > 0.0) {
-			float part = HashFloat(seed ^ 0x85EBCA6B) * total;
-			bool sunOnly = part < weights.x, lightOnly = !sunOnly && part < weights.x + weights.y;
-			// The picked light's share of all point lights, over its probability
+		float3 reflected = albedo * Color::BRDFScale;
+		float3 radiance = ColorManagement::SceneToLinear(glow);
+		[branch] if (weightSum > 0.0)
+		{
+			// Whether the light needs a shadow, and whether a map holds it
+			float seen = 1.0;
+			bool known;
+			[branch] if (pickedLight == SUN) known = (!SharedData::HasDirectionalShadows && sunMode != 2) || MappedSun(position, normal, sunDirection, seen);
+			else known = MappedLight(Lights[pickedLight], relative, normal, toPicked * rangePicked, rangePicked, seen);
+			Hit shadow;
+			[branch] if (!known && rangePicked > LIGHT_CLEARANCE)
+				seen = Trace(position + normal * SURFACE_OFFSET, toPicked, rangePicked - LIGHT_CLEARANCE, true, seed, shadow) ? 0.0 : 1.0;
+			// The picked light's share of the whole, over its probability
 			float3 ofPicked = picked / max(shares, 1e-12) * (weightSum / weightPicked);
-			float3 brought = sunOnly ? fromSun / weights.x : lightOnly ? fromLights * ofPicked / weights.y :
-			                                                             fromBoth * ofPicked / max(weights.z, 1e-12);
-			float3 origin = position + normal * SURFACE_OFFSET;
-			bool seen = true;
-			[loop] for (uint ray = lightOnly ? 1 : 0; ray < (sunOnly ? 1u : 2u) && seen; ray++)
-			{
-				float range = ray == 0 ? FAR + LIGHT_CLEARANCE : length(toPicked);
-				Hit shadow;
-				if (range > LIGHT_CLEARANCE)
-					seen = !Trace(origin, ray == 0 ? sunDirection : toPicked / range, range - LIGHT_CLEARANCE, true, seed, shadow);
-			}
-			if (seen)
-				radiance += brought * total;
+			radiance += (ColorManagement::SceneToLinear(glow + reflected * lights) - radiance) * ofPicked * seen;
 		}
 
 		float3 around = 0.0;

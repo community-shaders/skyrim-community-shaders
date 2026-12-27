@@ -172,21 +172,17 @@ namespace RTGIScene
 			stl::detour_thunk<T>(reinterpret_cast<const std::uintptr_t*>(table.address())[T::kSlot]);
 		}
 
-		std::int64_t Now()
+		using Clock = std::chrono::steady_clock;
+
+		double MillisecondsSince(Clock::time_point a_start)
 		{
-			LARGE_INTEGER counter;
-			QueryPerformanceCounter(&counter);
-			return counter.QuadPart;
+			return std::chrono::duration<double, std::milli>(Clock::now() - a_start).count();
 		}
 
-		double MillisecondsSince(std::int64_t a_start)
+		// Adds a value to the key of a material
+		std::uint64_t Mix(std::uint64_t a_key, std::uint64_t a_value)
 		{
-			static const double scale = [] {
-				LARGE_INTEGER frequency;
-				QueryPerformanceFrequency(&frequency);
-				return 1000.0 / static_cast<double>(frequency.QuadPart);
-			}();
-			return static_cast<double>(Now() - a_start) * scale;
+			return std::rotl((a_key ^ a_value) * 0x9E3779B97F4A7C15ull, 29);
 		}
 
 		bool IsCharacter(const RE::NiAVObject* a_object)
@@ -209,25 +205,24 @@ namespace RTGIScene
 			return a_geometry.GetGeometryRuntimeData().skinInstance && !IsTree(&a_geometry);
 		}
 
-		// Mirrors IsPBRShaderProperty in TruePBR.cpp
-		bool IsPBR(const RE::BSShaderProperty& a_property)
-		{
-			return a_property.flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting) &&
-			       (IsMaterialOfType<BSLightingShaderMaterialPBR>(a_property.material) || IsMaterialOfType<BSLightingShaderMaterialPBRLandscape>(a_property.material));
-		}
-
 		// Packs the projected snow of an object: the cosine above which faces are snowy, with the average of the shader's
 		// noise, and the snow colour, with the average of its texture
 		std::uint32_t SnowOf(const RE::BSGeometry& a_geometry, const RE::BSLightingShaderProperty& a_property)
 		{
 			constexpr float kMeanNoise = 0.37f, kMeanTexture = 0.81f;  // Averages of the game's textures
-			const auto& linearLighting = globals::features::linearLighting;
+			auto& linearLighting = globals::features::linearLighting;
 			const auto& given = a_property.projectedUVParams;  // red: noise amount, green: bias, blue: noise scale, alpha: minimum cosine
 			const float steep = std::clamp(given.alpha + (1.0f - given.alpha) * (given.green + given.red * kMeanNoise), 0.0f, 1.0f);
 			const auto& tint = a_property.projectedUVColor;
 			const bool linear = linearLighting.IsLinearLightingActive();
 			auto color = linearLighting.SRGBToWorking({ tint.red, tint.green, tint.blue });
-			float texture = linear ? std::pow(kMeanTexture, 1.8f) : kMeanTexture;
+			float texture = kMeanTexture;
+			if (linear) {
+				// Mirrors ColorManagement::DiffuseToWorking
+				const auto curve = linearLighting.GetCommonBufferData();
+				const float powered = std::pow(kMeanTexture, curve.diffuseGamma), scaled = curve.diffuseCurve * powered;
+				texture = curve.diffuseWhiteReflectance * scaled / (1.0f - powered + scaled);
+			}
 			// True PBR has its own rule: the tint is linear already and the material scales it. Mirrors Lighting.hlsl
 			const auto* scale = IsMaterialOfType<BSLightingShaderMaterialPBR>(a_property.material) ? &static_cast<const BSLightingShaderMaterialPBR*>(a_property.material)->GetProjectedMaterialBaseColorScale() : globals::features::truePBR.GetHybridMaterialScale(&a_geometry);
 			if (scale) {
@@ -451,9 +446,9 @@ namespace RTGIScene
 		std::uint64_t ShapeOf(RE::BSGeometry& a_geometry, const RE::BSGraphics::TriShape& a_renderer, bool a_posed)
 		{
 			auto shape = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&a_renderer));
-			auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
-			if (!a_posed || !skin)
+			if (!a_posed)
 				return shape;
+			auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 			if (auto* dynamic = a_geometry.AsDynamicTriShape())
 				shape = reinterpret_cast<std::uintptr_t>(dynamic->GetDynamicTrishapeRuntimeData().dynamicData);
 			const auto shown = ~ShownParts(*skin, skin->skinPartition->numPartitions);
@@ -525,58 +520,26 @@ namespace RTGIScene
 			std::array<float4, 16> pointTints;
 		};
 
-		void UploadDynamic(std::unique_ptr<Buffer>& a_buffer, std::uint32_t& a_capacity, const void* a_data, std::size_t a_count, std::uint32_t a_stride, const char* a_name)
+		template <class T>
+		void UploadDynamic(std::unique_ptr<StructuredBuffer>& a_buffer, std::uint32_t& a_capacity, const std::vector<T>& a_data, const char* a_name)
 		{
-			const auto count = static_cast<std::uint32_t>(a_count);
+			const auto count = static_cast<std::uint32_t>(a_data.size());
 			if (!a_buffer || a_capacity < count) {
 				constexpr std::uint32_t kMinCapacity = 4096;
 				a_capacity = std::max(count + count / 2, kMinCapacity);
-				D3D11_BUFFER_DESC desc{};
-				desc.Usage = D3D11_USAGE_DYNAMIC;
-				desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-				desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-				desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-				desc.StructureByteStride = a_stride;
-				desc.ByteWidth = a_stride * a_capacity;
-				a_buffer = std::make_unique<Buffer>(desc, nullptr, a_name);
-				D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-				srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-				srv.Buffer.NumElements = a_capacity;
-				a_buffer->CreateSRV(srv);
+				a_buffer = MakeStructuredBuffer(sizeof(T), a_capacity, a_name, false, true);
 			}
-			auto* context = globals::d3d::context;
-			D3D11_MAPPED_SUBRESOURCE mapped{};
-			DX::ThrowIfFailed(context->Map(a_buffer->resource.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
-			std::memcpy(mapped.pData, a_data, a_count * a_stride);
-			context->Unmap(a_buffer->resource.get(), 0);
+			a_buffer->UpdatePartial(a_data.data(), a_data.size() * sizeof(T));
 		}
 
 		// Replaces a buffer that is too small. The contents are lost
-		void Reserve(std::unique_ptr<Buffer>& a_buffer, std::uint32_t& a_capacity, std::uint32_t a_count, std::uint32_t a_stride, const char* a_name)
+		template <class T>
+		void Reserve(std::unique_ptr<StructuredBuffer>& a_buffer, std::uint32_t& a_capacity, std::uint32_t a_count, const char* a_name)
 		{
 			if (a_buffer && a_capacity >= a_count)
 				return;
 			a_capacity = a_count + a_count / 2;
-			D3D11_BUFFER_DESC desc{};
-			desc.Usage = D3D11_USAGE_DEFAULT;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-			desc.StructureByteStride = a_stride;
-			desc.ByteWidth = a_stride * a_capacity;
-			a_buffer = std::make_unique<Buffer>(desc, nullptr, a_name);
-			D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-			srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-			srv.Buffer.NumElements = a_capacity;
-			a_buffer->CreateSRV(srv);
-		}
-
-		template <class T>
-		void UploadRange(const Buffer& a_buffer, std::uint32_t a_first, std::span<const T> a_data)
-		{
-			if (a_data.empty())
-				return;
-			const D3D11_BOX box{ a_first * static_cast<UINT>(sizeof(T)), 0, 0, static_cast<UINT>((a_first + a_data.size()) * sizeof(T)), 1, 1 };
-			globals::d3d::context->UpdateSubresource(a_buffer.resource.get(), 0, &box, a_data.data(), 0, 0);
+			a_buffer = MakeStructuredBuffer(sizeof(T), a_capacity, a_name, false, false);
 		}
 	}
 
@@ -610,7 +573,7 @@ namespace RTGIScene
 
 	std::array<ID3D11ShaderResourceView*, 6> SceneTracker::Views() const
 	{
-		return { sceneNodes ? sceneNodes->srv.get() : nullptr, sceneInstances ? sceneInstances->srv.get() : nullptr, nodePool->SRV(), trianglePool->SRV(), samplePool->SRV(), glowBuffer ? glowBuffer->srv.get() : nullptr };
+		return { sceneNodes ? sceneNodes->SRV() : nullptr, sceneInstances ? sceneInstances->SRV() : nullptr, nodePool->SRV(), trianglePool->SRV(), samplePool->SRV(), glowBuffer ? glowBuffer->SRV() : nullptr };
 	}
 
 	bool SceneTracker::AllBuilt() const
@@ -626,11 +589,11 @@ namespace RTGIScene
 
 	void SceneTracker::Retire(Instance& a_instance)
 	{
-		Retire(RE::NiPointer<RE::NiRefObject>(a_instance.geometry.get()));
-		Retire(RE::NiPointer<RE::NiRefObject>(a_instance.skeleton.get()));
-		Retire(RE::NiPointer<RE::NiRefObject>(a_instance.partition.get()));
+		Retire(a_instance.geometry);
+		Retire(a_instance.skeleton);
+		Retire(a_instance.partition);
 		for (const auto& texture : a_instance.material.textures)
-			Retire(RE::NiPointer<RE::NiRefObject>(texture.get()));
+			Retire(texture);
 	}
 
 	void SceneTracker::EndFrame(bool a_loading)
@@ -644,8 +607,8 @@ namespace RTGIScene
 				std::erase_if(meshResults, [&](const MeshResult& a_result) {
 					if (a_result.generation == generation)
 						return false;
-					Retire(RE::NiPointer<RE::NiRefObject>(a_result.geometry.get()));
-					Retire(RE::NiPointer<RE::NiRefObject>(a_result.partition.get()));
+					Retire(a_result.geometry);
+					Retire(a_result.partition);
 					return true;
 				});
 			}
@@ -690,10 +653,10 @@ namespace RTGIScene
 			Retire(instance);
 		}
 		for (const auto& visit : walkStack)
-			Retire(RE::NiPointer<RE::NiRefObject>(visit.get()));
+			Retire(visit);
 		for (const auto& readback : readbacks) {
-			Retire(RE::NiPointer<RE::NiRefObject>(readback.result->geometry.get()));
-			Retire(RE::NiPointer<RE::NiRefObject>(readback.result->partition.get()));
+			Retire(readback.result->geometry);
+			Retire(readback.result->partition);
 		}
 		instances.clear();
 		instanceOf.clear();
@@ -709,7 +672,7 @@ namespace RTGIScene
 		{
 			std::lock_guard lock(g_eventMutex);
 			for (const auto& event : g_events)
-				Retire(RE::NiPointer<RE::NiRefObject>(event.attached.get()));
+				Retire(event.attached);
 			g_events.clear();
 		}
 		++generation;
@@ -721,13 +684,14 @@ namespace RTGIScene
 		settled = false;
 		urgentFrames = kUrgentFrames;
 		statistics.placed = 0;
+		statistics.moving = 0;
 		statistics.dynamicMeshes = 0;
 		statistics.posedMeshes = 0;
 	}
 
 	void SceneTracker::Update(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler)
 	{
-		const auto start = Now();
+		const auto start = Clock::now();
 		++frame;
 		updated = true;
 		const auto* tes = globals::game::tes;
@@ -783,7 +747,7 @@ namespace RTGIScene
 					Remove(it->second);
 				continue;
 			}
-			Retire(RE::NiPointer<RE::NiRefObject>(event.attached.get()));
+			Retire(event.attached);
 			if (Reaches(event.attached.get(), root)) {
 				// The walk skips hidden subtrees and starts at objRoot, so check the ancestors for both
 				bool traced = false;
@@ -802,7 +766,7 @@ namespace RTGIScene
 					const auto visit = std::move(stack.back());
 					stack.pop_back();
 					VisitObject(visit, stack, true);
-					Retire(RE::NiPointer<RE::NiRefObject>(visit.get()));
+					Retire(visit);
 				}
 			}
 		}
@@ -825,14 +789,14 @@ namespace RTGIScene
 					continue;
 				portalObjects.push_back(object.get());
 				VisitObject(object, walkStack, false);
-				Retire(RE::NiPointer<RE::NiRefObject>(object.get()));
+				Retire(object);
 			}
 		});
 	}
 
 	void SceneTracker::Walk()
 	{
-		const auto start = Now();
+		const auto start = Clock::now();
 		const bool urgent = urgentFrames != 0;
 		if (urgent)
 			--urgentFrames;
@@ -858,7 +822,7 @@ namespace RTGIScene
 				top = top->parent;
 			if (top == root || std::ranges::contains(portalObjects, top))
 				VisitObject(visit, walkStack, false);
-			Retire(RE::NiPointer<RE::NiRefObject>(visit.get()));
+			Retire(visit);
 		}
 		walkedObjects += walked;
 		if (!walkStack.empty())
@@ -919,7 +883,7 @@ namespace RTGIScene
 			return false;
 		}
 		const auto& runtime = a_geometry.GetGeometryRuntimeData();
-		if (!runtime.shaderProperty || !RendererOf(a_geometry) || (runtime.skinInstance && !a_posed && !IsTree(&a_geometry)))
+		if (!runtime.shaderProperty || !RendererOf(a_geometry))
 			return false;
 		const auto* property = runtime.shaderProperty.get();
 		if (IsWater(a_geometry)) {
@@ -1022,13 +986,13 @@ namespace RTGIScene
 		               static_cast<std::uint64_t>(material.paletteAlpha) << 4;
 		// The baked colours of the planes depend on the billboard's mesh
 		if (PlanesOf(a_geometry) && !IsParticles(a_geometry))
-			material.key ^= std::rotl(reinterpret_cast<std::uintptr_t>(runtime.rendererData) * 0x9E3779B97F4A7C15ull, 17) & ~0x1FFFFFFull;
+			material.key = Mix(material.key, reinterpret_cast<std::uintptr_t>(runtime.rendererData));
 		// Palettes are often animated, so each of these effects has its own baked colours. VisitGeometry requests a new
 		// bake when the palette row changes
 		if (material.paletteColor || material.paletteAlpha)
-			material.key ^= std::rotl(reinterpret_cast<std::uintptr_t>(&a_geometry) * 0x9E3779B97F4A7C15ull, 33) & ~0x1FFFFFFull;
+			material.key = Mix(material.key, reinterpret_cast<std::uintptr_t>(&a_geometry));
 		for (std::uint32_t i = 0; i < material.textureCount; ++i)
-			material.key = std::rotl((material.key ^ reinterpret_cast<std::uintptr_t>(material.textures[i].get())) * 0x9E3779B97F4A7C15ull, 29);
+			material.key = Mix(material.key, reinterpret_cast<std::uintptr_t>(material.textures[i].get()));
 		return material;
 	}
 
@@ -1037,7 +1001,7 @@ namespace RTGIScene
 		using Vertex = RE::BSGraphics::Vertex;
 		auto* triangles = a_geometry.AsTriShape();
 		const auto* renderer = a_geometry.GetGeometryRuntimeData().rendererData;
-		if (!triangles || !renderer || !renderer->rawVertexData || !renderer->rawIndexData || a_geometry.GetGeometryRuntimeData().skinInstance)
+		if (!renderer->rawVertexData || !renderer->rawIndexData)
 			return nullptr;
 		std::uint64_t descriptor;
 		std::memcpy(&descriptor, &renderer->vertexDesc, sizeof(descriptor));
@@ -1132,7 +1096,7 @@ namespace RTGIScene
 			};
 			material.color = pack({ water->deepWaterColor.red, water->deepWaterColor.green, water->deepWaterColor.blue });
 			material.shallow = pack(water->shallowWaterColor);
-			material.key = (1ull << 13 | static_cast<std::uint64_t>(material.color) << 32) ^ static_cast<std::uint64_t>(material.shallow) * 0x9E3779B97F4A7C15ull;
+			material.key = Mix(1ull << 13 | static_cast<std::uint64_t>(material.color) << 32, material.shallow);
 			return material;
 		}
 		auto* base = static_cast<RE::BSLightingShaderMaterialBase*>(property->material);
@@ -1151,7 +1115,7 @@ namespace RTGIScene
 			material.textures[material.textureCount++] = a_texture;
 		};
 		const auto feature = base->GetFeature();
-		material.physical = IsPBR(*property);
+		material.physical = IsPBRShaderProperty(property);
 		if (feature == Feature::kMultiTexLand || feature == Feature::kMultiTexLandLODBlend) {
 			material.landscape = true;
 			material.vertexColors = !globals::features::lodBlending.settings.DisableTerrainVertexColors;
@@ -1210,9 +1174,9 @@ namespace RTGIScene
 		material.key = static_cast<std::uint64_t>(material.tint) << 32 | static_cast<std::uint64_t>(material.vertexColors) | static_cast<std::uint64_t>(material.vertexAlpha) << 1 |
 		               static_cast<std::uint64_t>(material.alphaTested) << 2 | static_cast<std::uint64_t>(material.alphaThreshold) << 3 |
 		               static_cast<std::uint64_t>(material.landscape) << 11 | static_cast<std::uint64_t>(material.glowMap) << 12 | static_cast<std::uint64_t>(material.modelNormals) << 13 | static_cast<std::uint64_t>(material.linearTextures) << 14 | static_cast<std::uint64_t>(material.physical) << 20;
-		material.key ^= static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(material.colorScale)) * 0x9E3779B97F4A7C15ull;
+		material.key = Mix(material.key, std::bit_cast<std::uint32_t>(material.colorScale));
 		for (const auto& texture : material.textures)
-			material.key = std::rotl((material.key ^ reinterpret_cast<std::uintptr_t>(texture.get())) * 0x9E3779B97F4A7C15ull, 29);
+			material.key = Mix(material.key, reinterpret_cast<std::uintptr_t>(texture.get()));
 		return material;
 	}
 
@@ -1240,7 +1204,7 @@ namespace RTGIScene
 		if (a_flags & kInstanceWater)
 			return a_flags;
 		const auto* property = a_instance.geometry->GetGeometryRuntimeData().shaderProperty.get();
-		const bool physical = !a_instance.material.effect && IsPBR(*property);
+		const bool physical = a_instance.material.physical;
 		if (!a_instance.glow) {
 			// External emittance may be black now and lit later, so it always gets a slot
 			const bool effect = a_instance.material.effect, outside = property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kExternalEmittance);
@@ -1292,7 +1256,7 @@ namespace RTGIScene
 			glowColors[i] = now;
 		}
 		if (changed)
-			UploadDynamic(glowBuffer, glowCapacity, glowColors.data(), glowColors.size(), sizeof(float4), "RTGI::GlowColors");
+			UploadDynamic(glowBuffer, glowCapacity, glowColors, "RTGI::GlowColors");
 		statistics.glowing = static_cast<std::uint32_t>(glowing.size() - 1 - freeGlows.size());
 	}
 
@@ -1300,13 +1264,14 @@ namespace RTGIScene
 	{
 		std::uint32_t flags = 0;
 		const auto it = instanceOf.find(&a_geometry);
-		const bool effect = !IsCharacter(&a_geometry) && AddsLight(a_geometry, it != instanceOf.end()), posed = !effect && IsPosed(a_geometry);
+		const bool character = IsCharacter(&a_geometry);
+		const bool effect = !character && AddsLight(a_geometry, it != instanceOf.end()), posed = !effect && IsPosed(a_geometry);
 		if (!effect && !Accepts(a_geometry, posed, flags)) {
 			if (it != instanceOf.end())
 				Remove(it->second);
 			return;
 		}
-		const bool dynamic = !effect && !(flags & kInstanceWater) && (IsCharacter(&a_geometry) || IsPhysical(a_geometry));
+		const bool dynamic = !effect && !(flags & kInstanceWater) && (character || IsPhysical(a_geometry));
 		const auto planes = effect ? PlanesOf(a_geometry) : 0;
 		auto* renderer = planes ? PlaneShape(planes) : RendererOf(a_geometry);
 		const auto shape = ShapeOf(a_geometry, *renderer, posed);
@@ -1345,7 +1310,6 @@ namespace RTGIScene
 		if (const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get())
 			instance.partition = skin->skinPartition;
 		instance.planes = planes;
-		instance.world = {};
 		if (!planes)
 			instance.world = WorldOf(a_geometry, instance.skeleton.get());
 		else if (IsParticles(a_geometry))
@@ -1482,8 +1446,19 @@ namespace RTGIScene
 		}
 	}
 
-	// Fits the planes to a particle system and averages the light of its particles. The planes only move when the particles
-	// have clearly left them, as every move changes the trees
+	// Fits the crossed planes to an effect. They only move when it has clearly left them, as every move changes the trees
+	void SceneTracker::FitPlanes(Instance& a_instance, const RE::NiPoint3& a_center, float a_size)
+	{
+		constexpr float kLeft = 0.35f, kShrunk = 0.6f, kGrown = 1.5f;
+		auto& world = a_instance.world;
+		if (world.translate.GetDistance(a_center) > kLeft * world.scale || a_size < kShrunk * world.scale || a_size > kGrown * world.scale) {
+			world.translate = a_center;
+			world.scale = a_size;
+			Move(a_instance);
+		}
+	}
+
+	// Fits the planes to a particle system and averages the light of its particles
 	void SceneTracker::ReadParticles(Instance& a_instance)
 	{
 		const auto* system = static_cast<const RE::NiParticleSystem*>(a_instance.geometry.get());
@@ -1528,15 +1503,8 @@ namespace RTGIScene
 		each([&](std::uint32_t, float, float a_share, const float3& a_place) { squares += a_share * float3::DistanceSquared(a_place, center); });
 		const float radius = size / area + std::sqrt(squares / area);
 
-		constexpr float kLeft = 0.35f, kShrunk = 0.6f, kGrown = 1.5f;
-		auto& world = a_instance.world;
-		const float3 known(world.translate.x, world.translate.y, world.translate.z);
-		if (float3::Distance(known, center) > kLeft * world.scale || radius < kShrunk * world.scale || radius > kGrown * world.scale) {
-			world.rotate = {};
-			world.translate = { center.x, center.y, center.z };
-			world.scale = radius;
-			Move(a_instance);
-		}
+		FitPlanes(a_instance, { center.x, center.y, center.z }, radius);
+		const auto& world = a_instance.world;
 		// Scales the light so that the planes emit as much in total as the camera facing particles
 		constexpr float kFollow = 0.25f;
 		float filled = kQuadArea * area / (PlanesSeen(a_instance.planes) * world.scale * world.scale);
@@ -1549,16 +1517,10 @@ namespace RTGIScene
 
 	void SceneTracker::ReadBillboard(Instance& a_instance)
 	{
-		constexpr float kLeft = 0.35f, kShrunk = 0.6f, kGrown = 1.5f;
 		const auto& bound = a_instance.geometry->worldBound;
 		const float half = bound.radius * std::numbers::sqrt2_v<float> * 0.5f;
-		auto& world = a_instance.world;
-		if (world.translate.GetDistance(bound.center) > kLeft * world.scale || half < kShrunk * world.scale || half > kGrown * world.scale) {
-			world.rotate = {};
-			world.translate = bound.center;
-			world.scale = half;
-			Move(a_instance);
-		}
+		FitPlanes(a_instance, bound.center, half);
+		const auto& world = a_instance.world;
 		// Scales the light so that the planes emit as much in total as the mesh, including its overlapping layers
 		constexpr float kMostLayers = 4.0f;
 		const float scale = a_instance.geometry->world.scale;
@@ -1669,7 +1631,7 @@ namespace RTGIScene
 	{
 		workers->Push([this, a_source, a_result, a_storage] {
 			if (a_result->generation == generation) {
-				const auto start = Now();
+				const auto start = Clock::now();
 				a_result->hash = a_source.ContentHash() | 1;
 				{
 					std::lock_guard lock(resultMutex);
@@ -1723,8 +1685,8 @@ namespace RTGIScene
 				meshResults.pop_front();
 			}
 			statistics.meshMs += result.milliseconds;
-			Retire(RE::NiPointer<RE::NiRefObject>(result.geometry.get()));
-			Retire(RE::NiPointer<RE::NiRefObject>(result.partition.get()));
+			Retire(result.geometry);
+			Retire(result.partition);
 			if (result.generation != generation)
 				continue;
 			--pendingMeshes;
@@ -1839,8 +1801,8 @@ namespace RTGIScene
 				// A texture that never loads must neither keep the scene from settling nor the others from being used. The
 				// layers of the landscape are blended, so it needs all of them
 				auto& entry = *instance.colors;
-				if (!entry.missedSince)
-					entry.missedSince = Now();
+				if (entry.missedSince == Clock::time_point{})
+					entry.missedSince = Clock::now();
 				const bool patient = MillisecondsSince(entry.missedSince) < kTexturePatienceMs;
 				if (patient && !instance.dynamic)
 					++pending;
@@ -1907,11 +1869,11 @@ namespace RTGIScene
 		if (still->generation != generation)
 			return;
 		const auto& [nodes, placed] = still->tree;
-		Reserve(sceneNodes, sceneNodeCapacity, kStillNodes + static_cast<std::uint32_t>(nodes.size()), sizeof(BvhNode), "RTGI::SceneNodes");
-		Reserve(sceneInstances, sceneInstanceCapacity, kMostMoving + static_cast<std::uint32_t>(placed.size()), sizeof(BvhInstance), "RTGI::SceneInstances");
+		Reserve<BvhNode>(sceneNodes, sceneNodeCapacity, kStillNodes + static_cast<std::uint32_t>(nodes.size()), "RTGI::SceneNodes");
+		Reserve<BvhInstance>(sceneInstances, sceneInstanceCapacity, kMostMoving + static_cast<std::uint32_t>(placed.size()), "RTGI::SceneInstances");
 		stillRoot = nodes.front();
-		UploadRange(*sceneNodes, kStillNodes, std::span<const BvhNode>(nodes).subspan(1));
-		UploadRange<BvhInstance>(*sceneInstances, kMostMoving, placed);
+		sceneNodes->UpdateRange(nodes.data() + 1, kStillNodes * sizeof(BvhNode), (nodes.size() - 1) * sizeof(BvhNode));
+		sceneInstances->UpdateRange(placed.data(), kMostMoving * sizeof(BvhInstance), placed.size() * sizeof(BvhInstance));
 		joined = false;
 		for (auto& instance : instances) {
 			if (instance.restsIn && instance.restsIn <= still->index) {
@@ -1986,7 +1948,7 @@ namespace RTGIScene
 				placements->push_back({ instance.world, instance.mesh->bounds, instance.mesh->firstNode, instance.mesh->firstTriangle, instance.colors->first, instance.flags });
 		}
 		workers->Push([this, placements, complete, built = generation.load(), index = ++stillRequests] {
-			const auto start = Now();
+			const auto start = Clock::now();
 			auto still = std::make_unique<StillTree>();
 			still->tree = BuildTree(*placements, false);
 			MoveBvh(still->tree.nodes, kStillNodes, kMostMoving);
@@ -2006,7 +1968,7 @@ namespace RTGIScene
 		constexpr float kReach = 3500.0f;                   // Units. Mirrors Dynamic.hlsli
 		constexpr float kKeep = 1.25f * kReach;             // Distance up to which the copy of a mesh is kept
 		constexpr std::uint32_t kMostTriangles = 1u << 20;  // Posed per frame
-		const auto start = Now();
+		const auto start = Clock::now();
 		const bool poses = a_shaders.triangles && a_shaders.nodes;
 		movingPlacements.clear();
 		dynamicPlacements.clear();
@@ -2073,8 +2035,8 @@ namespace RTGIScene
 		UploadMoving();
 		if (!dynamicPlacements.empty()) {
 			const auto tree = BuildTree(dynamicPlacements, true);
-			UploadDynamic(dynamicNodes, dynamicNodeCapacity, tree.nodes.data(), tree.nodes.size(), sizeof(BvhNode), "RTGI::DynamicNodes");
-			UploadDynamic(dynamicInstances, dynamicInstanceCapacity, tree.instances.data(), tree.instances.size(), sizeof(BvhInstance), "RTGI::DynamicInstances");
+			UploadDynamic(dynamicNodes, dynamicNodeCapacity, tree.nodes, "RTGI::DynamicNodes");
+			UploadDynamic(dynamicInstances, dynamicInstanceCapacity, tree.instances, "RTGI::DynamicInstances");
 		}
 		RunPoses(a_shaders);
 		statistics.dynamicMs = std::lerp(statistics.dynamicMs, static_cast<float>(MillisecondsSince(start)), 0.05f);
@@ -2088,9 +2050,9 @@ namespace RTGIScene
 		auto [nodes, placed] = BuildTree(std::span(movingPlacements).first(std::min<std::size_t>(movingPlacements.size(), kMostMoving)), true);
 		MoveBvh(nodes, kMovingNodes, 0);
 		const std::array roots{ JoinBvhs(stillRoot, nodes.front()), stillRoot, nodes.front() };
-		UploadRange<BvhNode>(*sceneNodes, 0, roots);
-		UploadRange(*sceneNodes, kMovingNodes, std::span<const BvhNode>(nodes).subspan(1));
-		UploadRange<BvhInstance>(*sceneInstances, 0, placed);
+		sceneNodes->UpdateRange(roots.data(), 0, sizeof(roots));
+		sceneNodes->UpdateRange(nodes.data() + 1, kMovingNodes * sizeof(BvhNode), (nodes.size() - 1) * sizeof(BvhNode));
+		sceneInstances->UpdateRange(placed.data(), 0, placed.size() * sizeof(BvhInstance));
 		joined = movingPlacements.empty();
 	}
 
@@ -2164,12 +2126,12 @@ namespace RTGIScene
 			firsts.push_back(static_cast<std::uint32_t>(batches.size()));
 			batches.insert(batches.end(), list.begin(), list.end());
 		}
-		UploadDynamic(poseBatchBuffer, poseBatchCapacity, batches.data(), batches.size(), sizeof(PoseBatch), "RTGI::PoseBatches");
-		UploadDynamic(posedMeshBuffer, posedMeshCapacity, posedMeshes.data(), posedMeshes.size(), sizeof(PosedMesh), "RTGI::PosedMeshes");
-		UploadDynamic(poseBoneBuffer, poseBoneCapacity, poseBones.data(), poseBones.size(), sizeof(float4), "RTGI::PoseBones");
+		UploadDynamic(poseBatchBuffer, poseBatchCapacity, batches, "RTGI::PoseBatches");
+		UploadDynamic(posedMeshBuffer, posedMeshCapacity, posedMeshes, "RTGI::PosedMeshes");
+		UploadDynamic(poseBoneBuffer, poseBoneCapacity, poseBones, "RTGI::PoseBones");
 
 		auto* context = globals::d3d::context;
-		std::array<ID3D11ShaderResourceView*, 7> views{ poseBatchBuffer->srv.get(), posedMeshBuffer->srv.get(), nullptr, nullptr, nullptr, poseBoneBuffer->srv.get(), skinPool->SRV() };
+		std::array<ID3D11ShaderResourceView*, 7> views{ poseBatchBuffer->SRV(), posedMeshBuffer->SRV(), nullptr, nullptr, nullptr, poseBoneBuffer->SRV(), skinPool->SRV() };
 		std::array<ID3D11UnorderedAccessView*, 2> outputs{ nodePool->UAV(), trianglePool->UAV() };
 		context->CSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
 		context->CSSetUnorderedAccessViews(0, static_cast<UINT>(outputs.size()), outputs.data(), nullptr);
@@ -2204,7 +2166,7 @@ namespace RTGIScene
 	{
 		if (!statistics.dynamicMeshes)
 			return {};
-		return { dynamicNodes->srv.get(), dynamicInstances->srv.get() };
+		return { dynamicNodes->SRV(), dynamicInstances->SRV() };
 	}
 
 	void SceneTracker::EvictUnused()

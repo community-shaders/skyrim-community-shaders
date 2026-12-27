@@ -68,11 +68,6 @@
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
             { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] }
         ],
-        "RTGI/OcclusionCS.hlsl": [
-            { "defines": ["CORTAO_SAMPLE_COUNT=8"] },
-            { "defines": ["CORTAO_SAMPLE_COUNT=12"] },
-            { "defines": ["CORTAO_SAMPLE_COUNT=16"] }
-        ],
         "RTGI/PoseCS.hlsl": [{ "defines": [] }, { "defines": ["REFIT"] }],
         "RTGI/ShadeDynamicCS.hlsl": [
             { "defines": [] },

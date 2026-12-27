@@ -1,6 +1,6 @@
 #include "RTGI/Occlusion.hlsli"
 
-// CORTAO_SAMPLE_COUNT comes from kOcclusionSamples in RTGI.cpp
+#define CORTAO_SAMPLE_COUNT 8
 #define CORTAO_RAY_COUNT 16
 #define CORTAO_OCCLUDER_LOOKUP_TABLE 1
 #include "RTGI/CORTAO/CORTAOMainPass.h"

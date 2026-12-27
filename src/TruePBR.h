@@ -15,6 +15,9 @@ bool IsMaterialOfType(const RE::BSShaderMaterial* material)
 	return material != nullptr && *reinterpret_cast<const void* const*>(material) == vtable;
 }
 
+/** @brief True when a lighting property is flagged as True PBR and has one of its materials. */
+bool IsPBRShaderProperty(const RE::BSShaderProperty* property);
+
 /** @brief The engine's default land texture, used where a land quad names none. */
 RE::TESLandTexture* GetDefaultLandTexture();
 
