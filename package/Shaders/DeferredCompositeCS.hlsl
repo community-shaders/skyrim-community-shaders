@@ -36,6 +36,7 @@ Texture2D<float3> ReflectanceTexture : register(t5);
 Texture2D<float3> RTGIIrradianceTexture : register(t10);       // Mean radiance, linear
 Texture2D<unorm float4> RTGIOcclusionTexture : register(t11);  // How much light comes in, in w
 Texture2D<float4> RTGIDynamicTexture : register(t12);          // Dynamic objects in reflections: premultiplied linear light, and their share
+Texture2D<float> RTGIOcclusionDepth : register(t13);           // View depth of the surfaces that the occlusion is of
 
 SamplerState LinearSampler : register(s0);
 
@@ -84,7 +85,11 @@ SamplerState LinearSampler : register(s0);
 	float3 normalWS = normalize(mul(FrameBuffer::CameraViewInverse, float4(normalVS, 0)).xyz);
 
 #if defined(RAYTRACED_GI)
-	[branch] if (RTGI::Grids[0].Ready)
+	// The occlusion is computed before alpha tested surfaces are drawn, and must not show what is behind them
+	static const float SAME_DISTANCE = 0.01;  // Relative. Mirrors RTGI::LoadLightOcclusion
+	float distance = SharedData::GetScreenDepth(depth);
+	float occlusion = abs(RTGIOcclusionDepth[dispatchID.xy] - distance) <= SAME_DISTANCE * distance ? RTGIOcclusionTexture[dispatchID.xy].w : 1.0;
+	[branch] if (RTGI::Grids[0].Diffuse)
 	{
 		// The game's ambient light was added with the direct light: it is taken out again, and the light the
 		// probes gathered takes its place
@@ -113,7 +118,7 @@ SamplerState LinearSampler : register(s0);
 
 		// The albedo carries the vertex colour, its darkening included
 		float3 linAlbedo = ColorManagement::SceneToLinear(albedo);
-		linDiffuseColor = ColorManagement::SceneToLinear(diffuseColor) + RTGIIrradianceTexture[dispatchID.xy] * linAlbedo * RTGIOcclusionTexture[dispatchID.xy].w;
+		linDiffuseColor = ColorManagement::SceneToLinear(diffuseColor) + RTGIIrradianceTexture[dispatchID.xy] * linAlbedo * occlusion;
 	}
 #endif
 
@@ -127,14 +132,14 @@ SamplerState LinearSampler : register(s0);
 		float roughness = 1.0 - glossiness;
 		float3 reflected;
 #if defined(RAYTRACED_GI)
-		[branch] if (RTGI::Grids[0].Ready)
+		[branch] if (RTGI::Grids[0].Reflections)
 		{
 			float4 dynamic = RTGIDynamicTexture[dispatchID.xy];
 			reflected = RTGI::GatherReflection(positionWS.xyz + FrameBuffer::CameraPosAdjust.xyz, normalWS, view, roughness);
 			reflected = reflected * (1.0 - dynamic.w) + dynamic.rgb;
 		}
-		else reflected = RTGI::ReflectedAmbient(reflect(-view, normalWS), roughness);
-		reflected *= RTGIOcclusionTexture[dispatchID.xy].w;
+		else reflected = RTGI::FarAmbient(reflect(-view, normalWS), true);
+		reflected *= occlusion;
 #else
 		// No surroundings to look up: a reflection takes the ambient light of its direction
 		float3 direction = reflect(-view, normalWS);

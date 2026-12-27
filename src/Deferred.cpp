@@ -391,7 +391,7 @@ void Deferred::DeferredPasses()
 			rtgi.loaded ? rtgi.GetIrradiance() : nullptr,         // t10 RTGIIrradianceTexture
 			rtgi.loaded ? rtgi.GetOcclusion() : nullptr,          // t11 RTGIOcclusionTexture
 			rtgi.loaded ? rtgi.GetReflectedDynamic() : nullptr,   // t12 RTGIDynamicTexture
-			nullptr,                                              // t13
+			rtgi.loaded ? rtgi.GetOcclusionDepth() : nullptr,     // t13 RTGIOcclusionDepth
 			ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,  // t14 EnvIBLTexture
 			ibl.loaded ? ibl.skyIBLTexture->srv.get() : nullptr,  // t15 SkyIBLTexture
 			physSky.loaded ? physSky.texApLut->srv.get() : nullptr,

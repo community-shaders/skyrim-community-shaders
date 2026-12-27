@@ -1,11 +1,10 @@
+#include "RTGI/FarField.hlsli"
 #include "RTGI/Shading.hlsli"
 
 RWTexture2DArray<float4> FilteredSkyRW : register(u0);  // One mip
 
 namespace RTGI
 {
-	static const float LAST_MIP = 5.0;
-
 	// Prefilters the sky for a GGX lobe by importance sampling, with a mip per sample that matches its solid angle
 	float3 SkyLobe(float3 direction, float a2)
 	{
@@ -48,7 +47,7 @@ namespace RTGI
 	if (any(float2(texel.xy) >= target))
 		return;
 	float3 direction = RTGI::CubeDirection(texel, target.x);
-	float roughness = round(log2(source.x / target.x)) / RTGI::LAST_MIP;
+	float roughness = round(log2(source.x / target.x)) / RTGI::LAST_CUBE_MIP;
 	float3 color;
 	if (roughness == 0.0)
 		color = RTGI::SkyColor(direction, 0.0);

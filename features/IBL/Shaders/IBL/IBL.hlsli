@@ -164,9 +164,9 @@ namespace ImageBasedLighting
 	bool LitByProbes()
 	{
 #if defined(RAYTRACED_GI) && (defined(DEFERRED) || defined(IBL_DEFERRED))
-		return true;
+		return SharedData::iblSettings.ProbesLight;
 #elif defined(RAYTRACED_GI) && defined(PSHADER)
-		return (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection);
+		return SharedData::iblSettings.ProbesLight && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection);
 #else
 		return false;
 #endif

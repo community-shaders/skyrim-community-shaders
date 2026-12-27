@@ -35,15 +35,12 @@ namespace RTGI
 		return ColorManagement::SceneToLinear(max(0.0, ambient));
 	}
 
-	// Raises light to at least a share of the ambient light. For the screen only: on ray hits it would accumulate with
-	// every bounce
-	float3 AtLeast(float3 light, float3 normal, float share)
+	// Adds a share of the ambient light, which the game gives every surface no matter what surrounds it. Light on its way to
+	// a probe must leave out the surroundings, as they are made from the probes and the light would grow with every bounce
+	float3 AddAmbient(float3 light, float3 normal, float share, bool surroundings = true)
 	{
 		[branch] if (share > 0.0)
-		{
-			float3 least = share * FarAmbient(normal, true);
-			light += least * saturate(1.0 - Color::RGBToLuminance(light) / max(Color::RGBToLuminance(least), 1e-9));
-		}
+			light += share * FarAmbient(normal, surroundings);
 		return light;
 	}
 

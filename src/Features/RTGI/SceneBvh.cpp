@@ -317,12 +317,21 @@ namespace RTGIScene
 		return nodes;
 	}
 
-	std::vector<BvhNode> JoinBvhs(std::span<const BvhNode> a_first, std::uint32_t a_firstCount, std::span<const BvhNode> a_second)
+	void MoveBvh(std::span<BvhNode> a_nodes, std::uint32_t a_firstNode, std::uint32_t a_firstLeaf)
+	{
+		// Index 0 is the root, which is no child of another node
+		for (auto& node : a_nodes) {
+			node.firstNode += a_firstNode - 1;
+			node.firstLeaf += a_firstLeaf;
+		}
+	}
+
+	BvhNode JoinBvhs(const BvhNode& a_first, const BvhNode& a_second)
 	{
 		std::array<Builder::Child, 2> roots{};
-		std::array trees{ a_first, a_second };
+		const std::array trees{ &a_first, &a_second };
 		for (std::size_t tree = 0; tree < trees.size(); ++tree) {
-			const auto& root = trees[tree].front();
+			const auto& root = *trees[tree];
 			if (!(root.scale >> BvhNode::kInnerShift) && std::ranges::none_of(root.leaves, [](std::uint8_t a_leaf) { return a_leaf != 0; }))
 				continue;  // Empty
 			auto& bounds = roots[tree].bounds;
@@ -335,26 +344,9 @@ namespace RTGIScene
 				(&bounds.max.x)[axis] = (&root.origin.x)[axis] + step * most;
 			}
 		}
-		std::vector<BvhNode> joined;
-		joined.reserve(1 + a_first.size() + a_second.size());
-		joined.push_back(Builder::Pack(roots));
-		joined[0].firstNode = 1;
-		joined[0].scale |= 3u << BvhNode::kInnerShift;
-		// Children must be contiguous: both roots, then the rest of each tree
-		joined.push_back(a_first.front());
-		joined.push_back(a_second.front());
-		joined.insert(joined.end(), a_first.begin() + 1, a_first.end());
-		joined.insert(joined.end(), a_second.begin() + 1, a_second.end());
-		const auto move = [](BvhNode& a_node, std::size_t a_nodes, std::uint32_t a_leaves) {
-			a_node.firstNode += static_cast<std::uint32_t>(a_nodes);
-			a_node.firstLeaf += a_leaves;
-		};
-		move(joined[1], 2, 0);
-		move(joined[2], 1 + a_first.size(), a_firstCount);
-		for (std::size_t i = 3; i < joined.size(); ++i) {
-			const bool first = i < 2 + a_first.size();
-			move(joined[i], first ? 2 : 1 + a_first.size(), first ? 0 : a_firstCount);
-		}
+		auto joined = Builder::Pack(roots);
+		joined.firstNode = 1;
+		joined.scale |= 3u << BvhNode::kInnerShift;
 		return joined;
 	}
 
@@ -405,7 +397,7 @@ namespace RTGIScene
 			constexpr std::size_t kFewest = 32 * 3;  // Indices. Smaller meshes are left as they are
 			constexpr float kShare = 0.25f;          // Target share of triangles, if the errors allow it
 			constexpr float kError = 3.0f;           // Units
-			constexpr float kSkinnedError = 1.0f;    // Units. Reflections show characters directly, the probes only see the rest
+			constexpr float kSkinnedError = 0.25f;   // Units. Reflections show characters directly, and layers of clothing lie close together
 			constexpr float kRelativeError = 0.03f;  // Relative to the mesh size, to preserve small objects
 			constexpr float kColorError = 0.01f;     // Allowed change of vertex colours and terrain texture weights. Strict, as thin strips have little area to weight them by
 			if (a_indices.size() < kFewest)
@@ -471,7 +463,7 @@ namespace RTGIScene
 			const auto* vertex = a_source.vertices + static_cast<std::size_t>(i) * stride;
 			std::memcpy(&positions[i], a_source.positions ? reinterpret_cast<const std::uint8_t*>(a_source.positions + i) : vertex, sizeof(float3));
 			auto& bake = mesh->vertices[i];
-			bake = { 0, 0xFFFFFFFFu, { 0x000000FFu, 0 } };
+			bake = { 0, 0xFFFFFFFFu, { 0x000000FFu, 0 }, 0 };
 			if (hasUv && uvOffset + 4 <= stride) {
 				std::memcpy(&bake.uv, vertex + uvOffset, 4);
 				uvs[i] = { DirectX::PackedVector::XMConvertHalfToFloat(static_cast<std::uint16_t>(bake.uv)),
@@ -479,6 +471,7 @@ namespace RTGIScene
 			}
 			if (hasNormal && normalOffset + 4 <= stride) {
 				const auto* n = vertex + normalOffset;
+				std::memcpy(&bake.normal, n, 4);
 				normals[i] = { n[0] / 127.5f - 1.0f, n[1] / 127.5f - 1.0f, n[2] / 127.5f - 1.0f };
 			}
 			if (hasColor && colorOffset + 4 <= stride)
@@ -574,11 +567,11 @@ namespace RTGIScene
 		wake.notify_all();
 	}
 
-	void Workers::Push(std::function<void()> a_job)
+	void Workers::Push(std::function<void()> a_job, bool a_first)
 	{
 		{
 			std::lock_guard lock(mutex);
-			jobs.push_back(std::move(a_job));
+			jobs.insert(a_first ? jobs.begin() : jobs.end(), std::move(a_job));
 		}
 		wake.notify_one();
 	}

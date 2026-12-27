@@ -41,10 +41,11 @@ namespace RTGI
 		float4 worldToObject[3];
 		uint firstNode;
 		uint firstTriangle;
-		uint firstColor;
+		uint firstSample;
 		uint flags;
 	};
 
+	// Mirrors InstanceFlags in SceneBvh.h
 	static const uint INSTANCE_ALPHA_TESTED = 1;
 	static const uint INSTANCE_SNOW = 2;             // Bits 6-14: smallest normal.z with snow. Bits 16-31: snow colour, unless it glows
 	static const uint INSTANCE_SNOW_WHOLE = 0x8000;  // No vertex mask: snow on every upward face
@@ -52,20 +53,25 @@ namespace RTGI
 	static const uint INSTANCE_GLOWS = 8;            // Bits 16-31: index into GlowColors
 	static const uint INSTANCE_EFFECT = 32;          // Additive: adds its light but does not end a ray
 	static const uint INSTANCE_ONE_SIDED = 64;       // Only in the dynamic BVH, whose instances have no snow
+	static const uint INSTANCE_PANE = 128;           // Window that lets the sun in. Not on instances with snow
 	static const uint INSTANCE_GLOW_ALONE = 16;      // Its glow is not multiplied by its albedo
 
 	StructuredBuffer<BvhNode> TopNodes : register(t0);
 	StructuredBuffer<BvhInstance> Instances : register(t1);
 	StructuredBuffer<BvhNode> Nodes : register(t2);
 	StructuredBuffer<BvhTriangle> Triangles : register(t3);
-	StructuredBuffer<uint> VertexColors : register(t4);
+	// A material is baked to four samples per triangle: the three corners and the centre. Element 2 * i of an instance holds
+	// the colours of triangle i as square roots, with the alpha test's coverage in the top byte. Element 2 * i + 1 holds
+	// the sine of the normal's tilt along the triangle's first edge and across it, as signed bytes, then the mask of
+	// projected snow. A glow map's colours follow, with one element per triangle. Water only has a deep and a shallow colour
+	StructuredBuffer<uint4> Samples : register(t4);
 #if defined(BOTH_SCENES)
 	// The debug views also trace the dynamic BVH, while Dynamic is set
 	StructuredBuffer<BvhNode> DynamicTopNodes : register(t33);
 	StructuredBuffer<BvhInstance> DynamicInstances : register(t34);
 	static bool Dynamic = false;
 #endif
-	StructuredBuffer<float4> GlowColors : register(t23);  // Current emissive colours. w: offset of the glow map's vertex colours from the mesh's, 0 without one
+	StructuredBuffer<float4> GlowColors : register(t23);  // Current emissive colours. w: offset of the glow map's samples from the mesh's, 0 without one
 
 	BvhInstance LoadInstance(uint index)
 	{
@@ -122,7 +128,7 @@ namespace RTGI
 			return 0.0;
 		if (hit.instance == hit.water)
 			return 1.0;
-		static const float RANGE_STEPS = 24.0, POWER_STEPS = 8.0;
+		static const float RANGE_STEPS = 24.0, POWER_STEPS = 8.0;  // Mirrors kRangeSteps and kPowerSteps in SceneTracker.cpp
 		uint flags = LoadInstance(hit.water).flags;
 		float depth = saturate((hit.range - hit.surface) / max(float(flags >> 16), 1.0));
 		float clear = saturate((1.0 - depth) * RANGE_STEPS / max(float(flags >> 6 & 0x1F), 1.0));
@@ -183,46 +189,54 @@ namespace RTGI
 		return v * v;
 	}
 
-	float3 VertexColor(uint first, uint primitive, float2 barycentrics)
+	// Weights of a triangle's four samples. Linear within each of the three parts between two corners and the centre
+	float4 SampleWeights(float2 barycentrics)
 	{
-		uint vertices01 = Triangles[primitive].vertices01;
-		uint3 c = uint3(VertexColors[first + (vertices01 & 0xFFFF)], VertexColors[first + (vertices01 >> 16)], VertexColors[first + Triangles[primitive].vertex2]);
-		float3 w = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics);
-		float3 color = 0.0;
-		[unroll] for (uint i = 0; i < 3; i++)
-		{
-			color += w[i] * UnpackColor(c[i]);
-		}
-		return color;
+		float3 corners = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics);
+		float least = min(corners.x, min(corners.y, corners.z));
+		return float4(corners - least, 3.0 * least);
 	}
 
-	// Vertex alpha: the mask of projected snow
-	float VertexAlpha(uint first, uint primitive, float2 barycentrics)
+	// Byte of each of the four samples
+	float4 SampleByte(uint4 samples, uint place)
 	{
-		uint vertices01 = Triangles[primitive].vertices01;
-		uint3 c = uint3(VertexColors[first + (vertices01 & 0xFFFF)], VertexColors[first + (vertices01 >> 16)], VertexColors[first + Triangles[primitive].vertex2]);
-		return dot(float3(c >> 24) / 255.0, float3(1.0 - barycentrics.x - barycentrics.y, barycentrics));
+		return float4(samples >> (8 * place) & 0xFF) / 255.0;
 	}
 
-	float3 HitColor(uint instance, uint primitive, float2 barycentrics)
+	float3 BlendColor(uint4 samples, float4 weights)
 	{
-		return VertexColor(LoadInstance(instance).firstColor, primitive, barycentrics);
+		float4 red = SampleByte(samples, 0), green = SampleByte(samples, 1), blue = SampleByte(samples, 2);
+		return float3(dot(red * red, weights), dot(green * green, weights), dot(blue * blue, weights));
 	}
 
-	// Baked alpha test coverage of the quarter of a triangle that contains the point. See BakeCoverageCS.hlsl
-	float Coverage(uint firstColor, uint index, float2 barycentrics)
+	uint4 HitSamples(Hit hit, uint surface)
 	{
-		uint part = barycentrics.x > 0.5 ? 1 : (barycentrics.y > 0.5 ? 2 : (barycentrics.x + barycentrics.y < 0.5 ? 0 : 3));
-		return ((VertexColors[firstColor - 1 - index] >> (part * 8)) & 0xFF) / 255.0;
+		BvhInstance instance = LoadInstance(hit.instance);
+		return Samples[instance.firstSample + 2 * (hit.primitive - instance.firstTriangle) + surface];
 	}
 
-	// Normal of the front face in world space
+	float3 HitColor(Hit hit)
+	{
+		return BlendColor(HitSamples(hit, 0), SampleWeights(hit.barycentrics));
+	}
+
+	// Mask of projected snow
+	float HitSnow(Hit hit)
+	{
+		return dot(SampleByte(HitSamples(hit, 1), 2), SampleWeights(hit.barycentrics));
+	}
+
+	// Baked normal of the front face in world space
 	float3 HitNormal(Hit hit)
 	{
-		float3 n = cross(Triangles[hit.primitive].e1, Triangles[hit.primitive].e2);
 		BvhInstance instance = LoadInstance(hit.instance);
 		if (instance.flags & INSTANCE_WATER)
 			return float3(0.0, 0.0, 1.0);
+		float3 face = normalize(cross(Triangles[hit.primitive].e1, Triangles[hit.primitive].e2)), along = normalize(Triangles[hit.primitive].e1);
+		uint4 samples = HitSamples(hit, 1);
+		float4 weights = SampleWeights(hit.barycentrics);
+		float2 tilt = float2(dot(float4(int4(samples << 24) >> 24), weights), dot(float4(int4(samples << 16) >> 24), weights)) / 127.0;
+		float3 n = along * tilt.x + cross(face, along) * tilt.y + face * sqrt(saturate(1.0 - dot(tilt, tilt)));
 		return normalize(n.x * instance.worldToObject[0].xyz + n.y * instance.worldToObject[1].xyz + n.z * instance.worldToObject[2].xyz);
 	}
 
@@ -235,7 +249,7 @@ namespace RTGI
 		{
 			glow = GlowColors[instance.flags >> 16];
 			[branch] if (glow.w > 0.0)
-				glow.rgb *= VertexColor(instance.firstColor + uint(glow.w), hit.primitive, hit.barycentrics) * SharedData::linearLightingSettings.glowmapMult;
+				glow.rgb *= BlendColor(Samples[instance.firstSample + uint(glow.w) + hit.primitive - instance.firstTriangle], SampleWeights(hit.barycentrics)) * SharedData::linearLightingSettings.glowmapMult;
 		}
 		return instance.flags & INSTANCE_GLOW_ALONE ? glow.rgb : glow.rgb * albedo;
 	}
@@ -265,7 +279,7 @@ namespace RTGI
 		bool inside = false;  // Traversing an instance, whose stack entries start at bottom
 		bool passes = false;  // The ray ignores this instance
 		uint bottom = 0;
-		uint instanceIndex = 0, firstNode = 0, firstTriangle = 0, firstColor = 0, flags = 0;
+		uint instanceIndex = 0, firstNode = 0, firstTriangle = 0, firstSample = 0, flags = 0;
 
 		[loop] while (hit.steps < MAX_STEPS)
 		{
@@ -317,7 +331,7 @@ namespace RTGI
 						if (CullBackFaces && determinant < 0.0 && (flags & INSTANCE_ONE_SIDED))
 							continue;
 						// Hashes the vertices, not the index: spatial splits can duplicate a triangle
-						if ((flags & INSTANCE_ALPHA_TESTED) && Coverage(firstColor, primitive - firstTriangle, float2(u, v)) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
+						if ((flags & INSTANCE_ALPHA_TESTED) && dot(SampleByte(Samples[firstSample + 2 * (primitive - firstTriangle)], 3), SampleWeights(float2(u, v))) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
 							continue;
 						// Only records the surface and continues to the ground
 						if (flags & INSTANCE_WATER) {
@@ -329,7 +343,7 @@ namespace RTGI
 						}
 						if (flags & INSTANCE_EFFECT) {
 							// Keeps the brightest, so that smoke and faint glows do not replace a fire
-							float3 color = GlowColors[flags >> 16].rgb * VertexColor(firstColor, primitive, float2(u, v));
+							float3 color = GlowColors[flags >> 16].rgb * BlendColor(Samples[firstSample + 2 * (primitive - firstTriangle)], SampleWeights(float2(u, v)));
 							if (dot(color, 1.0) > dot(hit.effectColor, 1.0)) {
 								hit.effect = t;
 								hit.effectInstance = instanceIndex;
@@ -370,10 +384,10 @@ namespace RTGI
 				BvhInstance instance = LoadInstance(instanceIndex);
 				firstNode = instance.firstNode;
 				firstTriangle = instance.firstTriangle;
-				firstColor = instance.firstColor;
+				firstSample = instance.firstSample;
 				flags = instance.flags;
-				// Water is only hit from above, and neither water nor effects block shadow rays
-				passes = ((flags & INSTANCE_WATER) && direction.z >= 0.0) || ((flags & (INSTANCE_WATER | INSTANCE_EFFECT)) && anyHit);
+				// Water is only hit from above. Water, effects and window panes do not block shadow rays
+				passes = ((flags & INSTANCE_WATER) && direction.z >= 0.0) || (anyHit && ((flags & (INSTANCE_WATER | INSTANCE_EFFECT)) || (flags & (INSTANCE_PANE | INSTANCE_SNOW)) == INSTANCE_PANE));
 				o = float3(dot(instance.worldToObject[0], float4(origin, 1.0)), dot(instance.worldToObject[1], float4(origin, 1.0)), dot(instance.worldToObject[2], float4(origin, 1.0)));
 				d = float3(dot(instance.worldToObject[0].xyz, direction), dot(instance.worldToObject[1].xyz, direction), dot(instance.worldToObject[2].xyz, direction));
 				inverse = InverseDirection(d);

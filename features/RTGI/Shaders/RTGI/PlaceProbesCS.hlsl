@@ -9,6 +9,8 @@ RWStructuredBuffer<uint> EventsRW : register(u2);
 
 namespace RTGI
 {
+	static const float4 UNUSED_ROTATION = float4(0.0, 0.0, 0.0, 1.0);  // The fixed rays never turn
+
 	void Report(uint probe, uint event)
 	{
 		uint slot;
@@ -41,6 +43,27 @@ namespace RTGI
 		ProbeInfoRW[probe] = (info & ~(PROBE_SHELTER << PROBE_SHELTER_SHIFT)) | (stored << PROBE_SHELTER_SHIFT);
 	}
 
+	// How far a probe can move in a direction, away from a surface at a distance of nearest: to the middle of a gap, and
+	// half way to any surface beside its path. The direction itself is not traced, and close to a corner the ray next to it
+	// may miss a wall
+	float Room(uint probe, float3 direction, float nearest)
+	{
+		float closest = 0.0, ahead = 0.0, beside = 1e30;
+		[loop] for (uint ray = 0; ray < RAYS_PER_PROBE; ray += FIXED_RAY_STRIDE)
+		{
+			float along = dot(RayDirection(ray, UNUSED_ROTATION), direction);
+			if (along <= 0.0)
+				continue;
+			float range = abs(UnpackRay(Rays[probe * RAYS_PER_PROBE + ray]).w);
+			beside = min(beside, range / along);
+			if (along > closest) {
+				closest = along;
+				ahead = along * range;
+			}
+		}
+		return 0.5 * max(min(ahead - nearest, beside), 0.0);
+	}
+
 	// Moves probes out of geometry and away from surfaces, and deactivates those inside geometry or far from any surface.
 	// Runs once all stored rays were traced from the current position: after a full trace, or with the last slice of a
 	// cycle that began after the last move. MAX_MOVES stops probes between two surfaces from oscillating; a change of
@@ -59,10 +82,9 @@ namespace RTGI
 			return;
 
 		// Only uses the fixed rays, otherwise the probe would never settle
-		static const float4 UNUSED_ROTATION = float4(0.0, 0.0, 0.0, 1.0);
 		uint traced = 0, backfaces = 0;
-		float nearestBack = 1e30, nearestFront = 1e30, farthestFront = 0.0;
-		uint backRay = 0, frontRay = 0, farRay = 0;
+		float nearestBack = 1e30, nearestFront = 1e30;
+		uint backRay = 0, frontRay = 0;
 		bool near = false;
 		[loop] for (uint ray = 0; ray < RAYS_PER_PROBE; ray += FIXED_RAY_STRIDE)
 		{
@@ -79,10 +101,6 @@ namespace RTGI
 					nearestFront = range;
 					frontRay = ray;
 				}
-				if (range > farthestFront) {
-					farthestFront = range;
-					farRay = ray;
-				}
 				// Whether a surface lies within the neighbouring cells
 				float3 along = abs(RayDirection(ray, UNUSED_ROTATION));
 				near = near || range * max(along.x, max(along.y, along.z)) <= spacing;
@@ -92,26 +110,30 @@ namespace RTGI
 			return;
 
 		bool inside = backfaces * 4 > traced;
+		float wanted = min(MinFrontfaceDistance, 0.3 * spacing);  // More would not fit into a corner of the cell
 
 		if (moves < MAX_MOVES) {
 			float3 offset = ProbeDataRW[probe].xyz;
 			float3 target = offset;
+			float reach = 0.45 * spacing;  // Keeps the probe in its cell
 			if (inside) {
-				// Move out through the nearest back face
-				target += RayDirection(backRay, UNUSED_ROTATION) * (nearestBack + 0.5 * MinFrontfaceDistance);
-			} else if (nearestFront < MinFrontfaceDistance) {
-				// Too close to a surface: step along the longest ray, if that leads away from the surface
-				float3 open = RayDirection(farRay, UNUSED_ROTATION);
-				if (dot(RayDirection(frontRay, UNUSED_ROTATION), open) <= 0.0)
-					target += open * min(farthestFront, MinFrontfaceDistance / 0.3);
+				// Move out through the nearest back face, and a little further as distances are rounded
+				target += RayDirection(backRay, UNUSED_ROTATION) * (nearestBack + max(0.5 * wanted, 0.01 * spacing));
+				if (length(target) >= reach)
+					target = offset;
+			} else if (nearestFront < wanted) {
+				// Too close to a surface: move away from it, up to the edge of the cell. Sliding along that edge would bring the
+				// probe to the next surface, and from there back again
+				float3 away = -RayDirection(frontRay, UNUSED_ROTATION);
+				float along = dot(offset, away);
+				float edge = sqrt(max(along * along + reach * reach - dot(offset, offset), 0.0)) - along;
+				target += away * max(min(min(wanted - nearestFront, Room(probe, away, nearestFront)), edge), 0.0);
 			} else {
 				// Enough room: move back towards the grid point
 				float moved = length(offset);
 				if (moved > 0.0)
-					target -= offset / moved * min(nearestFront - MinFrontfaceDistance, moved);
+					target -= offset / moved * min(nearestFront - wanted, moved);
 			}
-			if (length(target) >= 0.45 * spacing)
-				target = offset;  // Would leave its cell
 			if (distance(target, offset) > 0.02 * spacing) {
 				ProbeDataRW[probe] = float4(target, asfloat((item.y + 1) | ((moves + 1) << 24)));
 				Report(probe, EVENT_RETRACE);

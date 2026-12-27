@@ -214,9 +214,9 @@ namespace SharedData
 		uint EnableReflectionFallback;
 		float ReflectionFallbackDistance;
 		uint ENBSkyFalloff;  // Effects 11 owns IBL: darken sky irradiance from below
+		uint ProbesLight;    // RTGI lights surfaces
 		float pad0;
 		float pad1;
-		float pad2;
 	};
 
 	struct ExtendedTranslucencySettings

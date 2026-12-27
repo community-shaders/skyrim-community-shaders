@@ -80,10 +80,10 @@ namespace RTGI
 	GroupMemoryBarrierWithGroupSync();
 
 	if (index == 0 && GroupMissed != 0) {
-		static const uint GATHER_GROUP = 64;
+		static const uint GATHER_GROUP = 64, MOST_GROUPS = 65535;  // The most that a dispatch may have
 		uint first, before;
 		InterlockedAdd(MissedArgumentsRW[3], GroupMissed, first);
-		InterlockedMax(MissedArgumentsRW[0], (first + GroupMissed + GATHER_GROUP - 1) / GATHER_GROUP, before);
+		InterlockedMax(MissedArgumentsRW[0], min((first + GroupMissed + GATHER_GROUP - 1) / GATHER_GROUP, MOST_GROUPS), before);
 		GroupFirstMissed = first;
 	}
 	GroupMemoryBarrierWithGroupSync();

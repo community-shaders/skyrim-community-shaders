@@ -528,7 +528,7 @@ float3 GetGrassAmbient(float3 normal, float3 position)
 		ambient = ImageBasedLighting::GetDiffuseIBL(ambient, -normal, position);
 #	endif
 #	if defined(RAYTRACED_GI)
-	if (RTGI::Grids[0].Ready)
+	if (RTGI::Grids[0].Diffuse)
 		ambient = 0.0;
 #	endif
 	return ambient;

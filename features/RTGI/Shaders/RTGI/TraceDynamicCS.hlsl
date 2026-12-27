@@ -23,12 +23,12 @@ namespace RTGI
 		if (!Trace(origin, direction, DYNAMIC_REACH, false, Hash(pixel.x + pixel.y * Dimensions.x + Hash(SharedData::FrameCount)), hit))
 			return;
 		float3 facing = HitNormal(hit);
-		float3 color = HitColor(hit.instance, hit.primitive, hit.barycentrics);
+		float3 color = Color::LambertAlbedo(HitColor(hit));
 		uint3 albedo = uint3(sqrt(saturate(color)) * 255.0 + 0.5), glow = f32tof16(min(HitGlow(hit, color), MAX_LIGHT));
 		DynamicHit found;
 		found.position = origin + direction * hit.range;
 		found.pixel = pixel.x | pixel.y << 16;
-		found.normal = PackDirection(dot(facing, direction) > 0.0 ? -facing : facing);
+		found.normal = PackDirection(hit.frontFace ? facing : -facing);
 		found.albedo = albedo.x | albedo.y << 8 | albedo.z << 16;
 		found.glow = uint2(glow.x | glow.y << 16, glow.z);
 		uint place, before, capacity, stride;

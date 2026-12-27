@@ -127,14 +127,14 @@ namespace RTGI
 	{
 		bool found;
 		bool moving;    // A dynamic object
-		Hit hit;        // Its water and effects are those of the still scene
+		Hit hit;        // Its water and effects are those of the probes' scene
 		float3 normal;  // Facing the ray's origin
 		float3 albedo;
 		float3 glow;
 		float3 color;  // Of its instance
 	};
 
-	// What rays can hit: the still scene with the effects, and the dynamic objects, which only reflections trace. A loop,
+	// What rays can hit: the probes' scene with the effects, and the dynamic objects, which only reflections trace. A loop,
 	// as every further copy of the traversal takes the compiler many seconds
 	Seen TraceScenes(float3 origin, float3 direction, float limit, bool still, uint seed)
 	{
@@ -150,7 +150,7 @@ namespace RTGI
 				float3 normal = HitNormal(hit);
 				seen.found = true;
 				seen.moving = Dynamic;
-				seen.normal = dot(normal, direction) > 0.0 ? -normal : normal;
+				seen.normal = hit.frontFace ? normal : -normal;
 				seen.albedo = HitAlbedo(hit, normal);
 				seen.glow = HitGlow(hit, seen.albedo);
 				seen.color = InstanceColor(hit.instance);

@@ -52,13 +52,8 @@ namespace RTGI
 		BlockPixelsRW[(block.y * BlocksX + block.x) * 2 + index] = any ? picked.y * Dimensions.x + picked.x + 1 : 0;
 		// Marks the probes that light the picked pixel
 		if (any) {
-			float3 position = ScreenPosition(picked, SceneDepthTexture[picked]);
-			// The normals are not drawn yet, so this uses the depth of the neighbouring pixels
-			uint2 beside = picked ^ 1;
-			float3 across = ScreenPosition(uint2(beside.x, picked.y), SceneDepthTexture[uint2(beside.x, picked.y)]) - position;
-			float3 down = ScreenPosition(uint2(picked.x, beside.y), SceneDepthTexture[uint2(picked.x, beside.y)]) - position;
-			float3 normal = cross(across, down);
-			normal *= (dot(normal, position) > 0.0 ? -1.0 : 1.0) / max(length(normal), 1e-12);
+			float3 position, normal;
+			LoadSurface(picked, position, normal);
 			MarkProbes(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), true);
 			MarkWater(position);
 		}

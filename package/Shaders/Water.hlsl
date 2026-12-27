@@ -937,10 +937,12 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 
 float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection, float distanceFactor)
 {
-#			if !defined(RAYTRACED_GI)
-	if (!(Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections))
-		return ReflectionColor.xyz * VarAmounts.y;
+	bool reflects = Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections;
+#			if defined(RAYTRACED_GI)
+	reflects = reflects || RTGI::Grids[0].Reflections;
 #			endif
+	if (!reflects)
+		return ReflectionColor.xyz * VarAmounts.y;
 
 	float3 R = reflect(viewDirection, WaterParams.y * normal + float3(0, 0, 1 - WaterParams.y));
 

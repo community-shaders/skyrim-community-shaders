@@ -150,7 +150,8 @@ IBL::PerFrame IBL::GetCommonBufferData() const
 		.DALCMode = source.DALCMode,
 		.EnableReflectionFallback = source.EnableReflectionFallback,
 		.ReflectionFallbackDistance = source.ReflectionFallbackDistance,
-		.ENBSkyFalloff = globals::features::effects11.OwnsFeature(E11Handoff::Feature::IBL)
+		.ENBSkyFalloff = globals::features::effects11.OwnsFeature(E11Handoff::Feature::IBL),
+		.ProbesLight = globals::features::rtgi.loaded && globals::features::rtgi.LightsSurfaces()
 	};
 
 	if (!sceneDisabled && managedByENB) {
@@ -212,7 +213,7 @@ void IBL::Prepass()
 	auto context = globals::d3d::context;
 
 	auto& rtgi = globals::features::rtgi;
-	const bool probes = rtgi.loaded && rtgi.Works();
+	const bool probes = rtgi.loaded && rtgi.IsLit();
 
 	// Unset PS shader resource
 	{

@@ -214,11 +214,15 @@ namespace RTGI
 	void Request(uint place, bool onScreen)
 	{
 		static const uint ASKED_BY_SCREEN = 0x80000000;
-		uint asked = place | (Frame & 0x7F) << 24, slot = FILTER_START + Hash(place) % FILTER;
-		uint before = RequestsRW[slot];
-		if (before == (asked | ASKED_BY_SCREEN) || (!onScreen && before == asked))
+		uint asked = place | (Frame & 0x7F) << 24 | ASKED_BY_SCREEN, slot = FILTER_START + Hash(place) % FILTER;
+		uint either = onScreen ? 0 : ASKED_BY_SCREEN;  // A ray also skips what the screen asked for
+		if ((RequestsRW[slot] | either) == asked)
 			return;
-		RequestsRW[slot] = asked | (onScreen ? ASKED_BY_SCREEN : 0);
+		// Threads that read the slot at the same time all get here, but only one of them finds it unchanged
+		uint before;
+		InterlockedExchange(RequestsRW[slot], onScreen ? asked : asked & ~ASKED_BY_SCREEN, before);
+		if ((before | either) == asked)
+			return;
 		uint list = onScreen ? 0 : 1, listed;
 		InterlockedAdd(RequestsRW[list], 1, listed);
 		if (listed < MAX_REQUESTS)

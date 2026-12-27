@@ -30,7 +30,7 @@ public:
 			{ T("feature.rtgi.key_feature_1", "Probes traced against the real geometry of the loaded world"),
 				T("feature.rtgi.key_feature_2", "Light that bounces more than once, with its colour"),
 				T("feature.rtgi.key_feature_3", "Runs on DirectX 11 without ray tracing hardware"),
-				T("feature.rtgi.key_feature_4", "Follows weather and time of day, and reflects characters and moving objects"),
+				T("feature.rtgi.key_feature_4", "Follows weather and time of day, and reflects characters and loose objects"),
 				T("feature.rtgi.key_feature_5", "Reflections on metal, wet ground and water that do not leak through walls") } };
 	}
 
@@ -55,11 +55,17 @@ public:
 	/** @brief Draws the selected debug view over the scene. Call after the whole world is drawn. */
 	void DrawDebugView();
 	/** @brief Whether RTGI lights the scene. Otherwise the game's ambient light does, as while the shaders compile. */
-	bool Works() const { return problem == Problem::kNone; }
+	bool Works() const { return problem == Problem::kNone && SwitchedOn(); }
+	/** @brief Whether the probes hold light. While a new area is traced they do not yet. */
+	bool IsLit() const { return forwardReady; }
+	/** @brief Whether surfaces get the probes' light in place of the game's ambient light. */
+	bool LightsSurfaces() const { return forwardReady && settings.DiffuseLight; }
 	/** @brief Each pixel's mean incoming radiance, linear. */
 	ID3D11ShaderResourceView* GetIrradiance() const { return irradianceTexture->srv.get(); }
 	/** @brief Bent normal, and ambient visibility in alpha. */
 	ID3D11ShaderResourceView* GetOcclusion() const { return occlusionTexture->srv.get(); }
+	/** @brief View depth of the surfaces that the occlusion was computed for. */
+	ID3D11ShaderResourceView* GetOcclusionDepth() const { return packedDepth->srv.get(); }
 
 	/** @brief Dynamic objects in reflections: linear light premultiplied by their share of the reflection, which is in alpha. */
 	ID3D11ShaderResourceView* GetReflectedDynamic() const { return reflectedDynamic->srv.get(); }
@@ -76,14 +82,18 @@ public:
 
 	struct Settings
 	{
-		float UpdateTime = 1.0f;        ///< Seconds in which nearby visible probes retrace all their rays
-		float Hysteresis = 0.97f;       ///< Share of its history a probe keeps per update
-		float SkyIntensity = 1.0f;      ///< Multiplier for the sky in reflections
-		float MinLightInterior = 0.0f;  ///< Lower limit of the light on screen, as a share of the game's ambient light
-		float MinLightExterior = 0.0f;
-		uint InteriorSun = 0;  ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
+		bool DiffuseLight = true;      ///< The probes' light takes the place of the game's ambient light and ambient occlusion
+		bool Reflections = true;       ///< Reflections come from the probes. With both off nothing is traced
+		float UpdateTime = 1.0f;       ///< Seconds in which nearby visible probes retrace all their rays
+		float Hysteresis = 0.97f;      ///< Share of its history a probe keeps per update
+		float SkyIntensity = 1.0f;     ///< Multiplier for the sky in reflections, except those of water
+		float DiffuseBoost = 1.5f;     ///< Colours that light bounces off are raised to the power of 1 / this
+		uint GameAmbient = 1;          ///< Where the game's ambient light is added. 0: on surfaces and ray hits, 1: only on ray hits
+		float AmbientInterior = 1.0f;  ///< Share of the game's ambient light that is added
+		float AmbientExterior = 0.0f;  ///< Outdoors, rays that reach the sky already bring it
+		uint InteriorSun = 1;          ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
 		bool MultiBounce = true;
-		bool ReflectDynamic = true;    ///< Trace characters and moving objects for water and shiny surfaces
+		bool ReflectDynamic = true;    ///< Trace characters and loose objects for water and shiny surfaces
 		bool AmbientOcclusion = true;  ///< Contact shadows below the probe spacing, also applied to direct lights
 		uint OcclusionQuality = 1;     ///< Index into kOcclusionSamples
 		float NormalBias = 0.1f;       ///< Metres
@@ -94,6 +104,7 @@ public:
 	} settings;
 
 private:
+	// Many of these are repeated by the shaders. Mirrors Common.hlsli
 	static constexpr int kLoadedCells = 5;                    ///< Cells per side that the grid covers
 	static constexpr DirectX::XMINT3 kRing{ 256, 256, 128 };  ///< Table size in grid points, powers of two: the moving window wraps around in it
 	static constexpr uint kRingPlaces = kRing.x * kRing.y * kRing.z;
@@ -124,10 +135,11 @@ private:
 	static constexpr uint kUnknownFrames = 24;       ///< New probes count as visible for this long, until the first readback
 	static constexpr double kTurnBackTime = 60.0;    ///< Seconds that probes stay reserved after leaving the screen, if the pool allows
 	static constexpr uint kReadbacks = 4;
-	static constexpr uint kCubeMips = 6;
+	static constexpr uint kCubeMips = 6;  ///< Mirrors LAST_CUBE_MIP in FarField.hlsli
 	static constexpr uint kFarFieldSide = 32;
 	static constexpr uint kArrivalBudget = 4;  ///< Multiplier for kFirstBudget after a cell change, a jump of the light, or while a quarter of all probes wait
 
+	/** @brief Mirrors RTGICB in Common.hlsli */
 	struct alignas(16) Constants
 	{
 		float3 gridEye;
@@ -148,9 +160,13 @@ private:
 		DirectX::XMINT3 fineBase;
 		uint multiBounce;
 		uint debugView;
-		float minLight;
+		float surfaceAmbient;
 		float minFrontfaceDistance;
-		uint shadowedSun;
+		uint sunMode;
+		float hitAmbient;
+		float bounceExponent;
+		uint gameLight;
+		uint pad;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -165,15 +181,16 @@ private:
 		float normalBias;
 		float viewBias;
 		DirectX::XMINT3 fineBase;
-		float minLight;
+		float surfaceAmbient;
 		uint bouncedSun;
+		uint diffuse;
+		uint reflections;
 	};
 
 	enum Kernel : uint
 	{
 		kBake,
 		kBakeLandscape,
-		kBakeCoverage,
 		kPoseTriangles,
 		kRefitNodes,
 		kUpdateTable,
@@ -237,6 +254,8 @@ private:
 	void ReadEvents();
 	void ReadUse();
 	void MoveGrid();
+	/** @brief Requests a probe for a grid point that has none. */
+	void Ask(const GridPoint& a_point);
 	/** @brief Assigns probes to the requested grid points, reusing ones that are no longer needed. */
 	void PlaceRequested();
 	/** @brief Releases dispensable probes until a_count are free, if possible. */
@@ -262,8 +281,12 @@ private:
 	void KeepCamera();
 	void BindForward();
 	void UnbindForward();
-	/** @brief The minimum light setting for the current cell. */
-	float MinLight() const;
+	/** @brief Share of the game's ambient light that ray hits get. */
+	float HitAmbient() const;
+	/** @brief Share of the game's ambient light that surfaces on screen get. */
+	float SurfaceAmbient() const;
+	/** @brief Bakes the colours of the scene again once a setting that they contain has changed and rests. */
+	void WatchColors();
 	/** @brief Settings::InteriorSun, or 0 where the game has shadows for the directional light. */
 	uint InteriorSun() const;
 	void UpdateForward(const float3& a_eye);
@@ -294,6 +317,10 @@ private:
 		kShaders
 	};
 	Problem FindProblem();
+	/** @brief Whether the settings leave anything for the probes to do. */
+	bool SwitchedOn() const { return settings.DiffuseLight || settings.Reflections; }
+	/** @brief Whether dynamic objects are traced for reflections. */
+	bool ReflectsDynamic() const { return settings.Reflections && settings.ReflectDynamic; }
 
 	Problem problem = Problem::kCompiling;
 	bool formatsSupported = false;
@@ -349,10 +376,13 @@ private:
 	std::vector<uint> freeProbes;
 	std::vector<uint> changedPlaces;
 	std::vector<GridPoint> requested;
+	std::vector<bool> isRequested;  ///< Per grid point
 	DirectX::XMINT3 gridBase{}, gridCounts{}, fineBase{}, nearCorner{};
 	std::uint64_t gridMovedAt = 0;  ///< Schedule frame
 	float3 gridEye{};
-	bool forwardReady = false;  ///< Whether forward shaders may use the probes
+	std::optional<std::array<float, 7>> bakedSettings;  ///< Settings of other features that the baked colours contain
+	uint bakedSettingsRest = 0;                         ///< Frames until a change of them is applied
+	bool forwardReady = false;                          ///< Whether forward shaders may use the probes
 	bool gridPlaced = false;
 	bool nearStale = true;   ///< The points around the camera must be requested again
 	bool tableStale = true;  ///< The GPU table must be cleared

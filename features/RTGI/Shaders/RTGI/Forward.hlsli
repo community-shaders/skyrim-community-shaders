@@ -12,11 +12,17 @@
 
 namespace RTGI
 {
-	// Whether the probes light this draw. Menus, maps and the game's reflection passes keep the game's ambient light
-	bool LightsForward()
+	// Whether this draw is part of the world. Menus, maps and the game's reflection passes are not
+	bool InWorld()
 	{
 		uint flags = Permutation::ExtraShaderDescriptor;
-		return Grids[0].Ready && (flags & Permutation::ExtraFlags::InWorld) && !(flags & Permutation::ExtraFlags::InReflection);
+		return (flags & Permutation::ExtraFlags::InWorld) && !(flags & Permutation::ExtraFlags::InReflection);
+	}
+
+	// Whether the probes know the surroundings of this draw
+	bool LightsForward()
+	{
+		return Grids[0].Ready && InWorld();
 	}
 
 	// Whether surfaces get the directional light. In interiors it has no shadows, so it can be left to the probes
@@ -35,7 +41,7 @@ namespace RTGI
 	float3 SurroundingLight(float3 direction, float roughness)
 	{
 		float4 around = SampleFarField(LinearSampler, direction, roughness);
-		return ColorManagement::SceneToLinear(around.rgb) + around.w * FilteredSky.SampleLevel(LinearSampler, direction, roughness * SKY_LAST_MIP).rgb;
+		return ColorManagement::SceneToLinear(around.rgb) + around.w * FilteredSky.SampleLevel(LinearSampler, direction, roughness * LAST_CUBE_MIP).rgb;
 	}
 
 	// Reflection for draws that the probes do not light: the pattern comes from the light around the camera, the
@@ -54,9 +60,9 @@ namespace RTGI
 	float3 ReflectedLight(float3 position, float3 normal, float3 view, float roughness)
 	{
 		float3 light;
-		[branch] if (LightsForward())
+		[branch] if (Grids[0].Reflections && LightsForward())
 			light = GatherReflection(position + Eye(), normal, view, roughness);
-		else light = ReflectedAmbient(reflect(-view, normal), roughness);
+		else light = InWorld() ? FarAmbient(reflect(-view, normal), true) : ReflectedAmbient(reflect(-view, normal), roughness);
 		return light;
 	}
 
@@ -66,25 +72,25 @@ namespace RTGI
 		return HasSky() ? FilteredSky.SampleLevel(LinearSampler, direction, 0.0).rgb : FarAmbient(direction, true);
 	}
 
-	// Radiance of a mirror along the reflected direction, without the reflected sky setting. farLight replaces the probes
-	// outside the grid
+	// Radiance of a mirror along the reflected direction, without the reflected sky setting. farLight takes the place of the
+	// probes outside the grid, and everywhere if they give no reflections
 	float3 MirroredLight(float3 position, float3 normal, float3 view, float3 direction, float3 farLight)
 	{
 		float3 light;
-		[branch] if (LightsForward())
+		[branch] if (Grids[0].Reflections && LightsForward())
 		{
 			float remaining;
 			float4 seen = ReflectGrid(position + Eye(), normal, view, direction, 0.0, remaining);
 			light = seen.rgb + seen.w * FilteredSky.SampleLevel(LinearSampler, direction, 0.0).rgb + remaining * farLight;
 		}
-		else light = SurroundingLight(direction, 0.0);
+		else light = Grids[0].Reflections ? SurroundingLight(direction, 0.0) : farLight;
 		return light;
 	}
 
 	// Mean radiance over the hemisphere, linear. position is relative to the camera
 	float3 GatherForward(float3 position, float3 normal)
 	{
-		return AtLeast(GatherIrradiance(position + Eye(), normal, -normalize(position), true), normal, MinLight);
+		return AddAmbient(GatherIrradiance(position + Eye(), normal, -normalize(position), true), normal, SurfaceAmbient);
 	}
 
 	// Share of the rain that reaches a surface, interpolated from the values stored per probe
@@ -119,7 +125,7 @@ namespace RTGI
 	// Replaces the game's ambient light with the probes', in the same colour space
 	float3 AmbientLight(float3 ambient, float3 position, float3 normal)
 	{
-		[branch] if (LightsForward())
+		[branch] if (Grids[0].Diffuse && LightsForward())
 			ambient = ColorManagement::LinearToScene(GatherForward(position, normal));
 		return ambient;
 	}
@@ -127,7 +133,7 @@ namespace RTGI
 	// Replaces the ambient part that is already in a surface's colour with the probes' light
 	void ReplaceAmbient(inout float3 color, inout float3 ambient, float3 albedo, float3 position, float3 normal)
 	{
-		[branch] if (LightsForward())
+		[branch] if (Grids[0].Diffuse && LightsForward())
 		{
 			float3 light = GatherForward(position, normal) * ColorManagement::SceneToLinear(albedo);
 			color = ColorManagement::SceneColor::ScaleAndAddLinear(max(0.0, color - ambient), 1.0, light);
@@ -143,7 +149,7 @@ namespace RTGI
 #undef FineBase
 #undef NormalBias
 #undef ViewBias
-#undef MinLight
+#undef SurfaceAmbient
 #undef LinearClampSampler
 
 #endif  // __RTGI_FORWARD_HLSLI__

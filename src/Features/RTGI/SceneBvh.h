@@ -41,14 +41,15 @@ namespace RTGIScene
 	};
 	static_assert(sizeof(BvhTriangle) == 44);
 
-	/** @brief Vertex attributes that the colour bake reads. */
+	/** @brief Vertex attributes that the bake reads. */
 	struct BakeVertex
 	{
 		std::uint32_t uv;  ///< Two half floats, as the mesh stores them
 		std::uint32_t color;
 		std::uint32_t landWeights[2];
+		std::uint32_t normal;  ///< Unsigned bytes, 0 without one
 	};
-	static_assert(sizeof(BakeVertex) == 16);
+	static_assert(sizeof(BakeVertex) == 20);
 
 	/** @brief A mesh instance in the top level. */
 	struct BvhInstance
@@ -56,11 +57,12 @@ namespace RTGIScene
 		float4 worldToObject[3];
 		std::uint32_t firstNode;
 		std::uint32_t firstTriangle;
-		std::uint32_t firstColor;
+		std::uint32_t firstSample;
 		std::uint32_t flags;
 	};
 	static_assert(sizeof(BvhInstance) == 64);
 
+	/** @brief Mirrors INSTANCE_* in Bvh.hlsli */
 	enum InstanceFlags : std::uint32_t
 	{
 		kInstanceAlphaTested = 1u << 0,
@@ -70,6 +72,7 @@ namespace RTGIScene
 		kInstanceGlowAlone = 1u << 4,   ///< The emission is not multiplied by the albedo
 		kInstanceEffect = 1u << 5,      ///< Unlit effect that only emits. Its glow index is stored from kGlowPlaceShift
 		kInstanceOneSided = 1u << 6,    ///< The game does not draw its back faces. Only in the dynamic BVH, whose instances have no snow
+		kInstancePane = 1u << 7,        ///< Window that lets the sun in: shadow rays pass it. Not on instances with snow
 		kInstanceSnowWhole = 1u << 15,  ///< Snow is not masked by vertex alpha
 	};
 
@@ -96,8 +99,12 @@ namespace RTGIScene
 	 *  splits can put a triangle into several leaves, so indices may repeat. */
 	std::vector<BvhNode> BuildTriangleBvh(std::span<const float4> a_corners, std::vector<std::uint32_t>& a_order);
 
-	/** @brief Joins two BVHs under a new root. The primitives of the second follow the a_firstCount primitives of the first. */
-	std::vector<BvhNode> JoinBvhs(std::span<const BvhNode> a_first, std::uint32_t a_firstCount, std::span<const BvhNode> a_second);
+	/** @brief Adapts the indices in a BVH to a buffer that holds its other nodes from a_firstNode, wherever its root is, and
+	 *  its primitives from a_firstLeaf. */
+	void MoveBvh(std::span<BvhNode> a_nodes, std::uint32_t a_firstNode, std::uint32_t a_firstLeaf);
+
+	/** @brief A root for two BVHs whose own roots follow it in the buffer. */
+	BvhNode JoinBvhs(const BvhNode& a_first, const BvhNode& a_second);
 
 	/** @brief Builds a BVH of moderate quality very quickly, by sorting the instances along a Morton curve and grouping each
 	 *  eight neighbours. a_order receives the instance indices in leaf order. */
@@ -158,7 +165,8 @@ namespace RTGIScene
 	public:
 		explicit Workers(std::uint32_t a_threads);
 		~Workers();
-		void Push(std::function<void()> a_job);
+		/** @brief Queues a job, ahead of all others if a_first. */
+		void Push(std::function<void()> a_job, bool a_first = false);
 
 	private:
 		void Run(std::stop_token a_stop);

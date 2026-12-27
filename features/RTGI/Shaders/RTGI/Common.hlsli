@@ -10,6 +10,7 @@
 // Lengths are in game units, positions are absolute unless named otherwise, and radiance is linear.
 namespace RTGI
 {
+	// Mirrors RTGI.h and RTGI.cpp
 	static const uint POOL = 16384;                     // Probes
 	static const uint POOL_ACROSS = 128;                // Tiles per atlas row
 	static const int3 GRID_RING = int3(256, 256, 128);  // Table size in grid points, powers of two: the moving window wraps around in it
@@ -64,8 +65,10 @@ namespace RTGI
 		float NormalOffset;
 		float ViewOffset;
 		int3 NearBase;
-		float LeastLight;
-		uint BouncedSun;  // Surfaces do not get the directional light, only the probes' rays do
+		float AmbientShare;
+		uint BouncedSun;   // Surfaces do not get the directional light, only the probes' rays do
+		uint Diffuse;      // The probes' light takes the place of the game's ambient light
+		uint Reflections;  // The probes give the reflections
 	};
 	StructuredBuffer<ForwardGrid> Grids : register(t59);
 	Buffer<uint> ProbeTable : register(t32);
@@ -77,10 +80,11 @@ namespace RTGI
 #	define FineBase Grids[0].NearBase
 #	define NormalBias Grids[0].NormalOffset
 #	define ViewBias Grids[0].ViewOffset
-#	define MinLight Grids[0].LeastLight
+#	define SurfaceAmbient Grids[0].AmbientShare
 // Samples stay inside a tile's border, so the address mode does not matter
 #	define LinearClampSampler LinearSampler
 #else
+	// Mirrors RTGI::Constants
 	cbuffer RTGICB : register(b0)
 	{
 		float3 GridEye;  // Camera position
@@ -101,9 +105,12 @@ namespace RTGI
 		int3 FineBase;  // GridBase of the fine grid
 		uint MultiBounce;
 		uint DebugView;
-		float MinLight;  // Lower limit of the light on screen, as a share of the ambient light
+		float SurfaceAmbient;  // Share of the game's ambient light that surfaces on screen get besides the probes' light
 		float MinFrontfaceDistance;
-		uint ShadowedSun;  // Rays trace the shadow of the directional light in interiors, where the game has none
+		uint SunMode;          // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
+		float HitAmbient;      // Share of the game's ambient light that ray hits get
+		float BounceExponent;  // Applied to the albedo of ray hits. Below 1, light bounces brighter
+		uint GameLight;        // The probes do not light surfaces: they have the game's ambient and directional light
 	};
 
 	Buffer<uint> ProbeTable : register(t30);           // Per grid point: probe index + 1, 0 for none, or RESTING_POINT + 1

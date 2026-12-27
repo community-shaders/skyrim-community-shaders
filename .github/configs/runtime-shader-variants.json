@@ -58,15 +58,20 @@
             { "profile": "ps_5_0", "defines": ["SHELL_FIELDS"] },
             { "profile": "ps_5_0", "defines": ["SHELL_FIELDS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG"] }
         ],
+        "RTGI/BakeCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["LANDSCAPE"] },
+            { "defines": ["CS_HAIR"] }
+        ],
         "RTGI/DebugCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY"] }
+            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] }
         ],
         "RTGI/FilterSkyCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY"] }
+            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] }
         ],
         "RTGI/OcclusionCS.hlsl": [
             { "defines": ["CORTAO_SAMPLE_COUNT=8"] },
@@ -77,17 +82,17 @@
         "RTGI/ShadeDynamicCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY"] },
+            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] },
             { "defines": ["WATER"] },
             {
-                "defines": ["WATER", "IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY"]
+                "defines": ["WATER", "IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"]
             }
         ],
         "RTGI/TraceDynamicCS.hlsl": [{ "defines": [] }, { "defines": ["WATER"] }],
         "RTGI/TraceProbesCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY"] }
+            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] }
         ],
         "ScreenSpaceShadows/LocalContactCS.hlsl": [
             { "defines": [] },

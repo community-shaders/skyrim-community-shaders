@@ -79,9 +79,9 @@ public:
 		uint EnableReflectionFallback;
 		float ReflectionFallbackDistance;
 		uint ENBSkyFalloff;
+		uint ProbesLight;
 		float pad0;
 		float pad1;
-		float pad2;
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
 

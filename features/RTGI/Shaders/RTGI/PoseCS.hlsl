@@ -1,6 +1,6 @@
 #include "RTGI/Bvh.hlsli"
 
-// Poses the characters of the dynamic BVH. Every posed mesh has its own copy of the triangles and nodes of its rest pose.
+// Poses characters and skinned scenery, such as banners. Every posed mesh has its own copy of the triangles and nodes of its rest pose.
 // The first variant skins the triangles like the game's vertex shaders do. REFIT then fits the nodes to them, one level per
 // dispatch from the deepest up. The shape of the tree stays that of the rest pose
 

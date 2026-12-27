@@ -13,6 +13,9 @@
 #if defined(CLOUD_SHADOWS)
 #	include "CloudShadows/CloudShadows.hlsli"
 #endif
+#if defined(EXP_HEIGHT_FOG)
+#	include "ExponentialHeightFog/VolumetricFogCommon.hlsli"
+#endif
 #if defined(PHYSICAL_SKY)
 #	define PHYSSKY_CACHED_DIRLIGHT_TR
 #	include "PhysicalSky/Common.hlsli"
@@ -48,6 +51,10 @@ namespace RTGI
 	static const float TRACED_ERROR = 4.0;      // Largest distance of a traced surface behind the rasterised one
 	static const float FAR = 1e6;
 
+	// Set for hits that a reflection shows directly. They get the light of surfaces on screen. All others only bounce light,
+	// to which the settings for bounced light apply
+	static bool ShownDirectly = false;
+
 	float3 SkyColor(float3 direction, float mip)
 	{
 		return max(0.0, ColorManagement::SceneToLinear(SkyTexture.SampleLevel(LinearClampSampler, direction, mip)));
@@ -56,52 +63,63 @@ namespace RTGI
 	// Snow albedo: the object's snow tint times the mean of the snow texture
 	float3 SnowColor(uint flags)
 	{
+		float3 v = float3(uint3(flags >> 16, flags >> 21, flags >> 27) & uint3(0x1F, 0x3F, 0x1F)) / float3(31.0, 63.0, 31.0), snow = v * v;
 		// Glowing instances have no bits left for the tint: uses that of most mountains
 		if (flags & INSTANCE_GLOWS)
-			return Color::Albedo(ColorManagement::SRGBToWorking(float3(0.475, 0.518, 0.569)) * ColorManagement::DiffuseToWorking(float3(0.81, 0.81, 0.81)));
-		float3 v = float3(uint3(flags >> 16, flags >> 21, flags >> 27) & uint3(0x1F, 0x3F, 0x1F)) / float3(31.0, 63.0, 31.0);
-		return Color::Albedo(v * v);
+			snow = ColorManagement::SRGBToWorking(float3(0.475, 0.518, 0.569)) * ColorManagement::DiffuseToWorking(float3(0.81, 0.81, 0.81));
+		return Color::Albedo(snow);
 	}
 
 	float3 HitAlbedo(Hit hit, float3 normal)
 	{
-		float3 albedo = HitColor(hit.instance, hit.primitive, hit.barycentrics);
+		float3 albedo = Color::LambertAlbedo(HitColor(hit));
 		uint flags = LoadInstance(hit.instance).flags;
 		[branch] if (flags & INSTANCE_SNOW)
 		{
 			// Stands in for the game's noise texture and normal maps, which soften the snow's edge
 			static const float SPREAD = 0.2;
 			float steep = float(flags >> 6 & 0x1FF) / 511.0;
-			float upward = normal.z * (flags & INSTANCE_SNOW_WHOLE ? 1.0 : VertexAlpha(LoadInstance(hit.instance).firstColor, hit.primitive, hit.barycentrics));
+			float upward = normal.z * (flags & INSTANCE_SNOW_WHOLE ? 1.0 : HitSnow(hit));
 			albedo = lerp(albedo, SnowColor(flags), smoothstep(steep - SPREAD, steep + SPREAD, upward));
 		}
-		// Blends towards the water's colour with depth
+		// Blends towards the water's colour with depth: deep in x, shallow in y
 		if (UnderWater(hit)) {
-			// A water instance has two colours: deep, then shallow
-			uint first = LoadInstance(hit.water).firstColor;
+			uint4 colors = Samples[LoadInstance(hit.water).firstSample];
 			float2 depth = WaterDepth(hit);
-			albedo = lerp(albedo, lerp(UnpackColor(VertexColors[first + 1]), UnpackColor(VertexColors[first]), depth.x), depth.y);
+			albedo = lerp(albedo, lerp(UnpackColor(colors.y), UnpackColor(colors.x), depth.x), depth.y);
 		}
 		return albedo;
 	}
 
-	// Light of an additive effect the ray passed through
+	// Light of an effect the ray passed through, scaled as in Effect.hlsl for its kind
 	float3 EffectLight(Hit hit)
 	{
-		return hit.effect < hit.range ? ColorManagement::SceneToLinear(Color::AdditiveEffect(Color::EffectMult(hit.effectColor), false, true)) : 0.0;
+		static const uint BLENDED = 0, SPRITE = 1, FIRE = 2;  // Mirrors EffectKind in SceneTracker.cpp
+		float3 light = 0.0;
+		[branch] if (hit.effect < hit.range)
+		{
+			uint kind = uint(GlowColors[LoadInstance(hit.effectInstance).flags >> 16].w);
+			light = kind == BLENDED ? Color::EffectMult(hit.effectColor) : Color::AdditiveEffect(hit.effectColor, kind == FIRE, kind == SPRITE);
+		}
+		return ColorManagement::SceneToLinear(light);
 	}
 
-	// Sun transmittance through terrain shadows, cloud shadows and the atmosphere, as in the raster shaders
+	// Sun transmittance through terrain shadows, cloud shadows, fog and the atmosphere, as in the raster shaders
 	float3 SunLeft(float3 position)
 	{
 		float3 left = 1.0;
-		if (!HasSky())
-			return left;
+		[branch] if (HasSky())
+		{
 #if defined(TERRAIN_SHADOWS)
-		left *= TerrainShadows::GetTerrainShadow(position, LinearClampSampler);
+			left *= TerrainShadows::GetTerrainShadow(position, LinearClampSampler);
 #endif
 #if defined(CLOUD_SHADOWS)
-		left *= CloudShadows::GetCloudShadowMult(position - FrameBuffer::CameraPosAdjust.xyz, LinearClampSampler);
+			left *= CloudShadows::GetCloudShadowMult(position - FrameBuffer::CameraPosAdjust.xyz, LinearClampSampler);
+#endif
+		}
+#if defined(EXP_HEIGHT_FOG)
+		if (SharedData::exponentialHeightFogSettings.enabled)
+			left *= ExponentialHeightFog::GetSunlightFogAttenuation(position, 0.0);
 #endif
 #if defined(PHYSICAL_SKY)
 		if (SharedData::physSkyData.enabled)
@@ -201,8 +219,15 @@ namespace RTGI
 	// both alone. That excess is a third candidate, which needs both to be visible
 	float3 ShadeHit(float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint seed)
 	{
+		if (!ShownDirectly)
+			albedo = pow(abs(albedo), BounceExponent);
 		float3 sunDirection = normalize(SharedData::DirLightDirection.xyz);
 		float3 sun = Color::DirectionalLight(SharedData::DirLightColor.xyz) * saturate(dot(normal, sunDirection));
+		// Without the probes' diffuse light, surfaces on screen keep the game's directional and ambient light
+		bool likeGame = ShownDirectly && GameLight;
+		uint sunMode = likeGame ? 0 : SunMode;
+		if (ShownDirectly && sunMode)
+			sun = 0.0;
 		if (any(sun > 0.0))
 			sun *= SunLeft(position);
 
@@ -248,7 +273,7 @@ namespace RTGI
 		float3 reflected = albedo * Color::BRDFScale, scene = glow;
 		scene += reflected * mapped;
 		float sunSeen = 1.0;
-		if (any(sun > 0.0) && ((!SharedData::HasDirectionalShadows && !ShadowedSun) || MappedSun(position, normal, sunDirection, sunSeen))) {
+		if (any(sun > 0.0) && ((!SharedData::HasDirectionalShadows && sunMode != 2) || MappedSun(position, normal, sunDirection, sunSeen))) {
 			scene += reflected * sun * sunSeen;
 			sun = 0.0;
 		}
@@ -281,9 +306,12 @@ namespace RTGI
 				radiance += brought * total;
 		}
 
-		if (MultiBounce)
-			radiance += min(ColorManagement::SceneToLinear(albedo), 0.9) * GatherIrradiance(position, normal, view, false);
-		return radiance;
+		float3 around = 0.0;
+		if (MultiBounce && !likeGame)
+			around = GatherIrradiance(position, normal, view, false);
+		float share = ShownDirectly ? SurfaceAmbient : HitAmbient;
+		around = AddAmbient(around, normal, likeGame ? 1.0 : share, ShownDirectly);
+		return radiance + min(ColorManagement::SceneToLinear(albedo), 0.9) * around;
 	}
 
 	// Radiance of a hit, seen through water if there is any. Water also reflects the probes' light

@@ -4,20 +4,20 @@
 #include "Common/Random.hlsli"
 #include "RTGI/Screen.hlsli"
 
-// Characters and moving objects in reflections. The probes do not contain them, so each reflective pixel traces one ray
+// Characters and loose objects in reflections. The probes do not contain them, so each reflective pixel traces one ray
 // against a BVH of only these objects. Hits are shaded like probe hits and replace the probes' light.
 // With WATER the pixels come from the game's water mask and are treated as flat mirrors. Water.hlsl distorts the result
 // with the waves
 namespace RTGI
 {
-	static const float DYNAMIC_REACH = 3500.0;  // Units. Mirrors SceneTracker::PlaceDynamic
+	static const float DYNAMIC_REACH = 3500.0;  // Units. Mirrors kReach in SceneTracker::Place
 	static const float RAY_ALPHA = 0.04;        // Rays follow the lobe up to this roughness squared
 	static const float PROBE_ALPHA = 0.1024;    // The rays' share reaches 0 here, and the probes give the whole reflection
 	static const float MIRROR_ALPHA = 1e-4;     // Treated as a perfect mirror below this
 	static const float MAX_LIGHT = 60000.0;     // Keeps the light within half floats
 
-	// Distance of the rays' origin from the surface, in units. Moving objects are drawn in full detail but traced as
-	// simplified meshes, which may lie this far outside
+	// Distance of the rays' origin from the surface, in units. Objects are drawn in full detail but traced as simplified
+	// meshes, which may lie this far outside
 #if defined(WATER)
 	static const float RAY_START = 0.5;
 #else
@@ -45,7 +45,7 @@ namespace RTGI
 		float3 position;
 		uint pixel;
 		uint normal;  // Octahedral, facing the ray's origin
-		uint albedo;  // Encoded like VertexColors
+		uint albedo;  // Encoded like the samples' colours
 		uint2 glow;   // Half floats
 	};
 

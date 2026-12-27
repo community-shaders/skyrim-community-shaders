@@ -3362,7 +3362,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(RAYTRACED_GI) && defined(DEFERRED) && defined(TRUE_PBR)
 	// The probes' light is added later, by an albedo that holds what shines through too. The game's ambient light could
 	// not be told from that albedo, so it is left out here
-	if (RTGI::Grids[0].Ready)
+	if (RTGI::Grids[0].Diffuse)
 		directionalAmbientColor = 0.0;
 #	endif
 
@@ -3496,7 +3496,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			float3 ambientColor = GetAmbientLighting(transmissionNormal, input.WorldPosition.xyz, inWorld, inReflection);
 #		if defined(RAYTRACED_GI) && defined(DEFERRED)
 			// The probes' light is added later, by the albedo
-			if (RTGI::Grids[0].Ready)
+			if (RTGI::Grids[0].Diffuse)
 				ambientColor = 0.0;
 #		endif
 			float3 transmittedAmbient = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal,
@@ -3629,6 +3629,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		material.Roughness = lerp(material.Roughness, projection.material.Roughness, projection.weight);
 #		else
 		// Forward can resolve each reflection with its own normal and roughness before mixing radiance.
+#			if defined(RAYTRACED_GI)
+		RTGI::ReplaceAmbient(projectedColor, projectedAmbient, projectedLobes.diffuse * Color::PBRLightingScale, input.WorldPosition.xyz, projection.normal);
+#			endif
 		projectedColor = ColorManagement::SceneToLinear(projectedColor) + projection.specular;
 
 #			if defined(WORLD_REFLECTIONS)

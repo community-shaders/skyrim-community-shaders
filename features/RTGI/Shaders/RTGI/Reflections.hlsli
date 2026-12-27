@@ -2,6 +2,7 @@
 #define __RTGI_REFLECTIONS_HLSLI__
 
 #include "Common/SharedData.hlsli"
+#include "RTGI/FarField.hlsli"
 #include "RTGI/Gather.hlsli"
 
 // Reflections from the probes. The radiance atlas stores each probe's surroundings filtered by a narrow lobe, with the
@@ -18,8 +19,6 @@ namespace RTGI
 	TextureCube<float4> FilteredSky : register(t19);
 	Texture2D<float4> BroadAtlas : register(t22);  // The same as RadianceAtlas, cosine weighted over the hemisphere
 #endif
-
-	static const float SKY_LAST_MIP = 5.0;
 
 	// Bicubic B-spline sample from four bilinear taps. Bilinear filtering alone shows the texels
 	float4 ProbeRadiance(uint2 tile, float3 direction)
@@ -120,11 +119,11 @@ namespace RTGI
 
 		float4 light = ReflectProbes(position, normal, view, direction, wide);
 		if (light.w > 0.0) {
-			float4 sky = FilteredSky.SampleLevel(LinearClampSampler, direction, roughness * SKY_LAST_MIP);
+			float4 sky = FilteredSky.SampleLevel(LinearClampSampler, direction, roughness * LAST_CUBE_MIP);
 			light.rgb += light.w * sky.rgb * sky.w;
 		}
-		// The minimum light fades out with the roughness, so that mirrors show dark areas unchanged
-		return lerp(light.rgb, AtLeast(light.rgb, direction, MinLight), wide);
+		// The added ambient light comes from no direction, so mirrors do not show it
+		return AddAmbient(light.rgb, direction, SurfaceAmbient * wide);
 	}
 }
 

@@ -30,6 +30,7 @@ bool OnScreen(float3 position, out float3 light)
 	if (index >= Arguments[3])
 		return;
 	RTGI::GroupThread = thread;
+	RTGI::ShownDirectly = true;
 	RTGI::DynamicHit found = Hits[index];
 	uint2 pixel = uint2(found.pixel & 0xFFFF, found.pixel >> 16);
 	float3 relative, normal;
