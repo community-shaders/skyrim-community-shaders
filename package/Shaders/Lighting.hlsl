@@ -3422,8 +3422,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		directionalAmbientColor = GetAmbientLighting(ambientNormal, input.WorldPosition.xyz, inWorld, inReflection);
 
 #	if defined(RAYTRACED_GI) && defined(DEFERRED) && defined(TRUE_PBR)
-	// The probes' light is added later, by an albedo that holds what shines through too. The game's ambient light could
-	// not be told from that albedo, so it is left out here
+	// The deferred composite multiplies the probes' light by an albedo that includes the transmitted share. Subtracting
+	// the game's ambient light with that albedo would give a wrong colour, so it is left out here
 	if (RTGI::Grids[0].Diffuse)
 		directionalAmbientColor = 0.0;
 #	endif
@@ -3563,7 +3563,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			float3 transmissionNormal = side == 0 ? ambientNormal : -ambientNormal;
 			float3 ambientColor = GetAmbientLighting(transmissionNormal, input.WorldPosition.xyz, inWorld, inReflection);
 #		if defined(RAYTRACED_GI) && defined(DEFERRED)
-			// The probes' light is added later, by the albedo
+			// The deferred composite adds the probes' light instead, multiplied by the albedo
 			if (RTGI::Grids[0].Diffuse)
 				ambientColor = 0.0;
 #		endif
@@ -3637,7 +3637,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		transmittedAmbientColor += backAmbientColor;
 	}
 #		if defined(RAYTRACED_GI) && defined(DEFERRED)
-	// The probes' light shines through as well, and is added by the albedo
+	// Adds the transmitted share to the albedo, by which the deferred composite multiplies the probes' light
 	outputAlbedo += indirectLobeWeights.frontTransmission * Color::PBRLightingScale * vertexColor;
 	outputAlbedo += PBR::GetThinSurfaceBackAmbient(outputAlbedo, indirectLobeWeights.backTransmission * Color::PBRLightingScale * vertexColor);
 #		endif

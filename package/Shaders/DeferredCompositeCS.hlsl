@@ -34,9 +34,9 @@ Texture2D<float3> ReflectanceTexture : register(t5);
 
 #if defined(RAYTRACED_GI)
 Texture2D<float3> RTGIIrradianceTexture : register(t10);       // Mean radiance, linear
-Texture2D<unorm float4> RTGIOcclusionTexture : register(t11);  // How much light comes in, in w
+Texture2D<unorm float4> RTGIOcclusionTexture : register(t11);  // Bent normal, and ambient visibility in w
 Texture2D<float4> RTGIDynamicTexture : register(t12);          // Dynamic objects in reflections: premultiplied linear light, and their share
-Texture2D<float> RTGIOcclusionDepth : register(t13);           // View depth of the surfaces that the occlusion is of
+Texture2D<float> RTGIOcclusionDepth : register(t13);           // View depth of the surfaces that the occlusion was computed for
 
 SamplerState LinearSampler : register(s0);
 
@@ -101,7 +101,8 @@ SamplerState LinearSampler : register(s0);
 		}
 #	endif
 
-		// Leaves and grass let less of it through than this, so it is brought to the brightness they wrote
+		// Scaled to the luminance of the ambient light that the surface's shader added, which is in the mask. That is 0
+		// if the shader left the light out, as lit grass does
 		directionalAmbientColor *= albedo;
 		directionalAmbientColor *= MasksTexture[dispatchID.xy].z / max(Color::RGBToYCoCg(directionalAmbientColor).x, EPSILON_DIVISION);
 

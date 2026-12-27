@@ -314,7 +314,7 @@ void RTGI::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("ambient_interior"), "Ambient Intensity: Interiors"), &settings.AmbientInterior, 0.0f, 1.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
 	tooltip(T(TKEY("ambient_interior_tooltip"), "How much of the game's ambient light is added. 0 uses only the traced light."));
 	ImGui::SliderFloat(T(TKEY("ambient_exterior"), "Ambient Intensity: Exteriors"), &settings.AmbientExterior, 0.0f, 1.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-	tooltip(T(TKEY("ambient_exterior_tooltip"), "The same for exteriors. Rays that reach the sky already bring the ambient light there, so this comes on top of it."));
+	tooltip(T(TKEY("ambient_exterior_tooltip"), "How much of the game's ambient light is added outdoors. Rays that reach the sky already bring this light, so this comes on top of it."));
 	const char* const suns[] = {
 		T(TKEY("interior_sun_game"), "As in the Game"),
 		T(TKEY("interior_sun_bounced"), "Only Bounced"),
@@ -405,7 +405,7 @@ void RTGI::DrawDebugSection()
 	line(T(TKEY("stat_cpu"), "Scene tracking (peak)"), std::format("{:.2f} ms ({:.2f} ms)", s.cpuMs, s.cpuPeakMs));
 	line(T(TKEY("stat_dynamic"), "Characters and loose objects (posed, CPU time per frame)"), std::format("{} ({}, {:.2f} ms)", s.dynamicMeshes, s.posedMeshes, s.dynamicMs));
 	line(T(TKEY("stat_probes_used"), "Probes in use"), std::format("{} / {}", heldCount, kProbes));
-	line(T(TKEY("stat_probes"), "Grid points without a usable probe"), std::format("{}", RestingCount()));
+	line(T(TKEY("stat_probes"), "Grid points skipped (inside or far from geometry)"), std::format("{}", RestingCount()));
 }
 
 #undef I18N_KEY_PREFIX
@@ -452,7 +452,8 @@ void RTGI::GameReset()
 	resetRequested = true;
 }
 
-// The probes already contain the game's ambient occlusion, which would otherwise apply twice
+// The probes and RTGI's own ambient occlusion already darken occluded places. The game's ambient occlusion would darken
+// them again
 void RTGI::UseGameOcclusion(bool a_use)
 {
 	// Frames are presented before the game has created it
@@ -1521,7 +1522,8 @@ void RTGI::FilterSky()
 		++skyFrame;
 		context->CSSetShader(shader, nullptr, 0);
 		globals::profiler->BeginPass("RTGI::FilterSky");
-		// The sky changes slowly, so only one mip is updated per frame, except after a cell change
+		// The sky changes slowly, so only one mip is updated per frame. After a cell change or a jump in time or
+		// weather, all are updated
 		for (uint mip = 0; mip < kCubeMips; ++mip) {
 			if (!whole && skyFrame % kCubeMips != mip)
 				continue;
@@ -1820,7 +1822,8 @@ void RTGI::DrawIrradiance()
 	} else {
 		const float black[4]{};
 		globals::d3d::context->ClearUnorderedAccessViewFloat(irradianceTexture->uav.get(), black);
-		// Fog and water read it too, and would keep the light of the last cell. Alpha is the sky's visibility
+		// Raindrops and draws outside the world, such as menus, still read the far field, which would keep the light of
+		// the last cell. Alpha is the sky's visibility
 		const bool sky = !Util::IsInterior();
 		const float open[4]{ 0.0f, 0.0f, 0.0f, sky ? 1.0f : 0.0f };
 		globals::d3d::context->ClearUnorderedAccessViewFloat(farFieldTexture->uav.get(), open);
@@ -1859,7 +1862,7 @@ void RTGI::DrawDebugView()
 	auto& main = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 	ID3D11UnorderedAccessView* outputs[]{ REX::W32::AsReal(main.UAV), debugCounts->UAV() };
 	context->CSSetUnorderedAccessViews(0, ARRAYSIZE(outputs), outputs, nullptr);
-	// Without them the views only show the scene of the probes
+	// The reflection view leaves out the dynamic objects while they are not traced for reflections
 	auto dynamic = settings.DebugView == kDebugReflection && !ReflectsDynamic() ? decltype(tracker->DynamicViews()){} : tracker->DynamicViews();
 	context->CSSetShaderResources(kDebugDynamicView, static_cast<UINT>(dynamic.size()), dynamic.data());
 	const auto size = Util::GetScreenDispatchCount(true);

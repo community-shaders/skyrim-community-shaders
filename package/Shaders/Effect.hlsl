@@ -488,7 +488,7 @@ float GetAuthoredColorScale(float3 light)
 	return saturate(Color::RGBToLuminance(light));
 }
 
-/** @brief The scene's directional light. None where RTGI leaves it to the light that bounces, as for surfaces. */
+/** @brief The scene's directional light, or 0 where RTGI applies it to ray hits only. Surfaces get none there either. */
 float3 GetSceneDirectional()
 {
 	float3 light = ShadowSampling::GetDirectionalLighting();

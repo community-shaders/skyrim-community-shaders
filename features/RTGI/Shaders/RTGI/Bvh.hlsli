@@ -7,7 +7,8 @@
 static const uint BVH_STACK = 32;
 static const uint MAX_STEPS = 4096;  // Never reached by a valid tree. Keeps a broken one from hanging the GPU
 
-// Shared by the threads. Much faster than indexable per thread arrays, and its size limits how many groups run at once
+// One stack per thread of the group. Groupshared memory is much faster here than an indexable array per thread, but its
+// size limits how many groups run at once
 groupshared uint GroupStacks[64 * BVH_STACK];
 
 namespace RTGI
@@ -71,7 +72,7 @@ namespace RTGI
 	StructuredBuffer<BvhInstance> DynamicInstances : register(t34);
 	static bool Dynamic = false;
 #endif
-	StructuredBuffer<float4> GlowColors : register(t23);  // Current emissive colours. w: offset of the glow map's samples from the mesh's, 0 without one
+	StructuredBuffer<float4> GlowColors : register(t23);  // Current emissive colours. w: for effects their EffectKind, else the offset of the glow map's samples from the mesh's, 0 without one
 
 	BvhInstance LoadInstance(uint index)
 	{
@@ -397,7 +398,8 @@ namespace RTGI
 				node = 0;
 			}
 		}
-		// Water at its opaque depth, or without a ground, is the hit itself, except for rays from inside geometry
+		// The water's surface becomes the hit if nothing is below it, or if the ground is beyond the water's opaque
+		// depth. Back faces stay the hit, as they show that a probe is inside geometry
 		if (UnderWater(hit)) {
 			BvhInstance water = LoadInstance(hit.water);
 			if (!found || (hit.frontFace && hit.range - hit.surface >= float(water.flags >> 16))) {

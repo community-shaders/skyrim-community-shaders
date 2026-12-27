@@ -99,8 +99,8 @@ namespace RTGIScene
 	 *  splits can put a triangle into several leaves, so indices may repeat. */
 	std::vector<BvhNode> BuildTriangleBvh(std::span<const float4> a_corners, std::vector<std::uint32_t>& a_order);
 
-	/** @brief Adapts the indices in a BVH to a buffer that holds its other nodes from a_firstNode, wherever its root is, and
-	 *  its primitives from a_firstLeaf. */
+	/** @brief Offsets the indices in a BVH for a buffer in which the nodes after the root start at a_firstNode and the
+	 *  primitives at a_firstLeaf. The root can be stored anywhere, as no other node of the BVH refers to it. */
 	void MoveBvh(std::span<BvhNode> a_nodes, std::uint32_t a_firstNode, std::uint32_t a_firstLeaf);
 
 	/** @brief A root for two BVHs whose own roots follow it in the buffer. */
@@ -141,7 +141,7 @@ namespace RTGIScene
 		float uvDensity = 1.0f;  ///< Mean texture coordinate length across a triangle
 	};
 
-	/** @brief The engine's own copy of a mesh's vertices and indices. */
+	/** @brief Vertices and indices of a mesh in CPU memory, in the game's formats. Input of BuildMesh. */
 	struct MeshSource
 	{
 		const std::uint8_t* vertices = nullptr;

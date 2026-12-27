@@ -3,10 +3,12 @@
 
 #include "Common/Math.hlsli"
 
-// World space probes on a grid over the loaded cells. Probes come from a fixed pool and are only assigned to grid points
-// that the screen or the rays need; ProbeTable maps grid points to probes. Each probe stores its last 256 rays. Per frame,
-// new probes trace FIRST_RAYS and the others one slice of their rays. Irradiance and distance texels keep a running weighted
-// sum, so an update only subtracts the replaced rays and adds the new ones. The narrow radiance lobes are summed again.
+// World space probes on two grids: a coarse one over the loaded cells and a fine one around the camera. Probes come
+// from a fixed pool and are only assigned to grid points near the camera and to those that the screen or the rays need;
+// ProbeTable maps grid points to probes. Each probe stores its last 256 rays. A new probe traces FIRST_RAYS at once, a
+// regular update one slice of the rays. Distant and unseen probes update less often. Irradiance and distance texels
+// keep a running weighted sum, so an update only subtracts the replaced rays and adds the new ones. Radiance texels are
+// summed again from the few stored rays that reach them.
 // Lengths are in game units, positions are absolute unless named otherwise, and radiance is linear.
 namespace RTGI
 {
@@ -159,8 +161,8 @@ namespace RTGI
 		return float(Hash(x) >> 8) * (1.0 / 16777216.0);
 	}
 
-	// Random rotation (unit quaternion) of all rays in a cycle. Probes in the same cycle share it, so that the sampling
-	// error varies smoothly from probe to probe
+	// Random rotation (unit quaternion) of a cycle's rays, except the fixed ones. Probes in the same cycle share it, so
+	// that the sampling error varies smoothly from probe to probe
 	float4 CycleRotation(uint cycle)
 	{
 		uint seed = Hash(cycle % ROTATIONS * 0x27D4EB2F + 1);

@@ -399,7 +399,7 @@ namespace RTGIScene
 			constexpr float kError = 3.0f;           // Units
 			constexpr float kSkinnedError = 0.25f;   // Units. Reflections show characters directly, and layers of clothing lie close together
 			constexpr float kRelativeError = 0.03f;  // Relative to the mesh size, to preserve small objects
-			constexpr float kColorError = 0.01f;     // Allowed change of vertex colours and terrain texture weights. Strict, as thin strips have little area to weight them by
+			constexpr float kColorError = 0.01f;     // Allowed change of vertex colours and terrain texture weights. Low, as the simplifier weights this error by triangle area, which is small for narrow strips of another colour
 			if (a_indices.size() < kFewest)
 				return;
 			const auto* positions = &a_positions.front().x;

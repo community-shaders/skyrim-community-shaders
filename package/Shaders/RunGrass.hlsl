@@ -519,7 +519,7 @@ bool IsFullShading(PS_INPUT input)
 #		include "RTGI/Forward.hlsli"
 #	endif
 
-// The game's ambient light. Where the probes light the world their light is added later, by the albedo, and takes its place
+// The game's ambient light, or 0 where the deferred composite adds the probes' light in its place
 float3 GetGrassAmbient(float3 normal, float3 position)
 {
 	float3 ambient = Color::Ambient(max(0, SharedData::GetAmbient(normal)));
@@ -874,7 +874,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 	}
 #				if defined(RAYTRACED_GI)
-	// The probes' light shines through as well, and is added by the albedo
+	// Adds the transmitted share to the albedo, by which the deferred composite multiplies the probes' light
 	outputAlbedo += indirectLobes.frontTransmission;
 	outputAlbedo += PBR::GetThinSurfaceBackAmbient(outputAlbedo, indirectLobes.backTransmission);
 #				endif
@@ -1212,7 +1212,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 	}
 #				if defined(RAYTRACED_GI)
-	// The probes' light shines through as well, and is added by the albedo
+	// Adds the transmitted share to the albedo, by which the deferred composite multiplies the probes' light
 	diffuseLobeWeight = ColorManagement::SceneColor::ScaleByLinear(diffuseLobeWeight + frontTransmissionAlbedo, canopyVisibility);
 	diffuseLobeWeight += PBR::GetThinSurfaceBackAmbient(diffuseLobeWeight, ColorManagement::SceneColor::ScaleByLinear(backTransmissionAlbedo, canopyVisibility));
 #				endif

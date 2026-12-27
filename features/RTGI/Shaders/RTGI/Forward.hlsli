@@ -1,7 +1,7 @@
 #ifndef __RTGI_FORWARD_HLSLI__
 #define __RTGI_FORWARD_HLSLI__
 
-// The probes' light for the game's forward shaders. LinearSampler must be defined
+// The probes' light for the game's shaders and the deferred composite. LinearSampler must be defined
 #include "Common/Color.hlsli"
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
@@ -25,7 +25,7 @@ namespace RTGI
 		return Grids[0].Ready && InWorld();
 	}
 
-	// Whether surfaces get the directional light. In interiors it has no shadows, so it can be left to the probes
+	// Whether surfaces get the directional light. In interiors where it has no shadows, it can be left to the probes
 	bool HasDirectionalLight()
 	{
 		return !(Grids[0].BouncedSun && LightsForward());

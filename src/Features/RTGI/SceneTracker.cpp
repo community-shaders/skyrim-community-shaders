@@ -967,7 +967,7 @@ namespace RTGIScene
 		const auto* alpha = runtime.alphaProperty.get();
 		if (!alpha || !alpha->GetAlphaBlending())
 			return true;
-		// Other blend modes only tint the background
+		// Only additive and alpha blending can add light. Other blend modes just tint the background
 		const auto source = alpha->GetSrcBlendMode(), behind = alpha->GetDestBlendMode();
 		// Alpha blended effects count as emissive if their colour scale is above 1, as for flames but not dust or spray, and
 		// they are not coloured by the weather. Faint ones are skipped, as they add almost no light
@@ -1015,7 +1015,8 @@ namespace RTGIScene
 		// The baked colours of the planes depend on the billboard's mesh
 		if (PlanesOf(a_geometry) && !IsParticles(a_geometry))
 			material.key ^= std::rotl(reinterpret_cast<std::uintptr_t>(runtime.rendererData) * 0x9E3779B97F4A7C15ull, 17) & ~0x1FFFFFFull;
-		// Palettes are often animated, so each of these effects has colours of its own, which VisitGeometry has baked again
+		// Palettes are often animated, so each of these effects has its own baked colours. VisitGeometry requests a new
+		// bake when the palette row changes
 		if (material.paletteColor || material.paletteAlpha)
 			material.key ^= std::rotl(reinterpret_cast<std::uintptr_t>(&a_geometry) * 0x9E3779B97F4A7C15ull, 33) & ~0x1FFFFFFull;
 		for (std::uint32_t i = 0; i < material.textureCount; ++i)
@@ -1270,7 +1271,8 @@ namespace RTGIScene
 				const auto& particles = instance.particles;
 				// The fill factor scales linear light, so convert it to scene colour
 				const float filled = ToScene(float3(particles.w)).x;
-				// Effects say how to scale them, others where the colours of their glow map are
+				// Stored in w. Effects: their EffectKind, which selects the brightness. Others: offset of the glow
+				// map's samples, or 0
 				float more = 0.0f;
 				if (instance.material.effect)
 					more = static_cast<float>(KindOf(*geometry));
@@ -1426,13 +1428,13 @@ namespace RTGIScene
 		waitingDirty = true;
 	}
 
-	// Takes an object that moved out of the still tree
+	// Called when an object has moved: transfers it from the still tree to the moving tree
 	void SceneTracker::Move(Instance& a_instance)
 	{
 		a_instance.movingUntil = frame + kMovingFrames;
 		stillDirty = stillDirty || (a_instance.colors && a_instance.Still());
 		a_instance.restsIn = 0;
-		// More than fit into the moving tree stay in the still one, which then follows with a delay
+		// If the moving tree is full, the object stays in the still tree, which is rebuilt and follows it with a delay
 		a_instance.moving = a_instance.moving || statistics.moving < kMostMoving;
 	}
 
@@ -1789,7 +1791,7 @@ namespace RTGIScene
 				std::vector<Element> unbaked(entry->count);
 				for (std::uint32_t i = 0; i < triangles; ++i) {
 					unbaked[2 * i].fill(instance.material.color);
-					unbaked[2 * i + 1].fill(0xFF0000u);  // An upright normal with snow
+					unbaked[2 * i + 1].fill(0xFF0000u);  // The triangle's own normal (no tilt), and a snow mask of 1
 				}
 				if (instance.flags & kInstanceWater)
 					unbaked[0][1] = instance.material.shallow;

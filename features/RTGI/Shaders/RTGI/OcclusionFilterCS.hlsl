@@ -12,7 +12,7 @@ RWTexture2D<unorm float4> OcclusionRW : register(u0);
 namespace RTGI
 {
 	static const uint THREADS = 8;       // Per side. Each thread filters 2x2 pixels
-	static const uint FILTER_REACH = 7;  // The filter's radius in pixels beyond the 2x2 quad
+	static const uint FILTER_REACH = 7;  // Pixels that the filter reads to each side of the 2x2 quad's centre
 	static const uint FILTER_SIDE = 2 * THREADS + 2 * FILTER_REACH - 2;
 }
 

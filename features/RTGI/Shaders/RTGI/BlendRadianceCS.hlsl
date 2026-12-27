@@ -34,7 +34,7 @@ namespace RTGI
 		return h.xz | h.yw << 16;
 	}
 
-	// Whether a ray of this slice is among a texel's
+	// Whether a ray of this slice reaches the texel
 	bool Reaches(TexelRays packed, uint slice)
 	{
 		uint3 low = packed & 0xFFFF, high = packed >> 16;
@@ -118,7 +118,7 @@ namespace RTGI
 				}
 			}
 			float4 radiance = seen ? sum / weights : wide / max(wideWeight, 1e-30);
-			// A slice only reaches a texel now and then, so the blend covers all updates since the last time
+			// Only some updates change a texel, so the hysteresis is raised to the average number of updates per change
 			if (!full && (GroupMore == 0 || !seen))
 				radiance = lerp(radiance, RadianceRW[texel], seen ? pow(saturate(ProbeHysteresis(ProbeInfo[probe])), 1.0 / (1.0 - exp(-REACH * float(2 * SLICE_RAYS)))) : 1.0);
 			radiance = StoreHalf(radiance, texel, uint2(item, cycle));

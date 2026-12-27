@@ -42,7 +42,8 @@ namespace RTGI
 			return NoLightOcclusion();
 		LightOcclusion result;
 		result.normal = normal;
-		// For a horizon sine of h (1 - k cos), the bent normal's tangent is 3/2 h^2 k
+		// For a horizon sine of h (1 - k cos a), with a the azimuth from the direction of the lean, the tangent of the
+		// bent normal's tilt is about 3/2 h^2 k
 		float blocked = 1.0 - occlusion.w;
 		result.lean = (open / along - face) / (1.5 * blocked);
 		result.lean /= max(length(result.lean), 1.0);

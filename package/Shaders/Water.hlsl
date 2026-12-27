@@ -1293,7 +1293,8 @@ PS_OUTPUT main(PS_INPUT input)
 	ShadowSampling::ExtractLighting(diffuseOutput.refractionDiffuseColor, input.WPosition.xyz, dirColor, ambientColor);
 
 #				if defined(RAYTRACED_GI)
-	// The water's colour has the game's ambient light in it: the probes' light changes how much
+	// The water's colour already contains the game's ambient light. Scales that part by the luminance of the probes'
+	// light relative to the game's
 	const float3 gameAmbient = ShadowSampling::GetAmbientLighting(input.WPosition.xyz);
 	const float3 probeAmbient = RTGI::AmbientLight(gameAmbient, input.WPosition.xyz, float3(0, 0, 1));
 	ambientColor *= min(Color::RGBToLuminance(probeAmbient) / max(Color::RGBToLuminance(gameAmbient), EPSILON_DIVISION), 4.0);

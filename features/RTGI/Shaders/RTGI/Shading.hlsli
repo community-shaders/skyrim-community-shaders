@@ -129,7 +129,8 @@ namespace RTGI
 	}
 
 	// Sun visibility from the finest of the game's shadow maps that covers the position. The maps also contain casters
-	// outside the view. False if no map covers it, and in interiors, where windows that the maps do not contain decide
+	// outside the view. False if a shadow ray is needed: where no map covers the position, and in interiors, as the
+	// maps do not contain the windows that let the sun in
 	bool MappedSun(float3 position, float3 normal, float3 sunDirection, out float seen)
 	{
 		static const float OFF_SURFACE = 1.5, TO_SUN = 1.0;  // Texels, against shadow acne
@@ -212,11 +213,12 @@ namespace RTGI
 #endif
 	}
 
-	// Radiance reflected by a hit: sun, point lights and the probes' light from earlier frames. Lights covered by one of
-	// the game's shadow maps are all evaluated. Of the others, one is picked with a probability proportional to its
-	// unshadowed light, gets the shadow ray and is divided by that probability, which is unbiased.
-	// Without linear lighting the sum is taken in gamma space, so sun and point lights together give more than the sum of
-	// both alone. That excess is a third candidate, which needs both to be visible
+	// Radiance reflected by a hit: sun, point lights and the probes' light from earlier frames. Point lights with a
+	// shadow map, from the game or Light Limit Fix, are all evaluated. Of the others, one is picked in proportion to
+	// its unshadowed light. If the sun has no shadow map there either, the shadow ray goes to one of the two, picked in
+	// the same way. Dividing by the probabilities is unbiased.
+	// Without linear lighting the sum is taken in gamma space, so sun and point lights together give more than the sum
+	// of both alone. That excess is a third candidate, which needs both to be visible
 	float3 ShadeHit(float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint seed)
 	{
 		if (!ShownDirectly)

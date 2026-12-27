@@ -147,7 +147,7 @@ namespace RTGIScene
 			static constexpr std::size_t kLayers = 6;
 			std::array<RE::NiPointer<RE::NiSourceTexture>, 2 * kLayers> textures;  ///< Colours, then from kLayers the normal maps
 			std::uint32_t textureCount = 0;
-			bool landscape = false;  ///< Vertex colours tint the terrain without darkening it
+			bool landscape = false;  ///< Terrain, whose texture layers are blended. Vertex colours tint it without darkening it, except for True PBR
 			bool vertexColors = false;
 			bool vertexAlpha = false;
 			bool alphaTested = false;
@@ -169,7 +169,7 @@ namespace RTGIScene
 			std::uint64_t key = 0;
 		};
 
-		/** @brief A mesh or mesh part with its world transform. */
+		/** @brief A mesh, or an instance's posed copy of it, with its world transform. Input of BuildTree. */
 		struct Placement
 		{
 			RE::NiTransform world;

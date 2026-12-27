@@ -1,7 +1,7 @@
 #include "RTGI/Dynamic.hlsli"
 #include "RTGI/Shading.hlsli"
 
-// Shades the hits of TraceDynamicCS that are not hidden by the static scene
+// Shades the hits of TraceDynamicCS, except those hidden by the scene of the probes
 StructuredBuffer<RTGI::DynamicHit> Hits : register(t11);
 Buffer<uint> Arguments : register(t14);
 RWTexture2D<float4> ReflectedRW : register(u0);  // Linear light multiplied by share, and share

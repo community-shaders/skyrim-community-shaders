@@ -9,8 +9,9 @@
  *
  * Probes are placed on demand on a 2 m grid over the loaded cells, and on a 1 m grid around the camera that only the screen
  * uses. Compute shaders trace their rays against a BVH of the loaded world (see RTGIScene::SceneTracker), distant probes
- * less often, and each pixel interpolates the probes around it. Reflections use the same probes for nearby surfaces and a
- * filtered cube map for the sky, weighted by the sky visibility stored in the probes.
+ * less often. Diffuse light for opaque surfaces is gathered from the probes at up to two pixels per 8x8 block, then
+ * upscaled. Reflections use the same probes for nearby surfaces and a filtered cube map for the sky, weighted by the sky
+ * visibility stored in the probes.
  */
 struct RTGI : Feature
 {
@@ -54,7 +55,7 @@ public:
 	void DrawIrradiance();
 	/** @brief Draws the selected debug view over the scene. Call after the whole world is drawn. */
 	void DrawDebugView();
-	/** @brief Whether RTGI lights the scene. Otherwise the game's ambient light does, as while the shaders compile. */
+	/** @brief Whether RTGI runs: its requirements are met, its shaders are compiled, and Diffuse Light or Reflections is on. */
 	bool Works() const { return problem == Problem::kNone && SwitchedOn(); }
 	/** @brief Whether the probes hold light. While a new area is traced they do not yet. */
 	bool IsLit() const { return forwardReady; }
@@ -90,7 +91,7 @@ public:
 		float DiffuseBoost = 1.5f;     ///< Colours that light bounces off are raised to the power of 1 / this
 		uint GameAmbient = 1;          ///< Where the game's ambient light is added. 0: on surfaces and ray hits, 1: only on ray hits
 		float AmbientInterior = 1.0f;  ///< Share of the game's ambient light that is added
-		float AmbientExterior = 0.0f;  ///< Outdoors, rays that reach the sky already bring it
+		float AmbientExterior = 0.0f;  ///< The same for exteriors, where rays that reach the sky already bring this light
 		uint InteriorSun = 1;          ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
 		bool MultiBounce = true;
 		bool ReflectDynamic = true;    ///< Trace characters and loose objects for water and shiny surfaces
@@ -118,7 +119,7 @@ private:
 	static constexpr uint kRequestFilter = 65536;
 	static constexpr uint kMostChanges = 4 * kProbes;  ///< Table changes per upload
 	static constexpr uint kFadedIn = 15;
-	static constexpr uint kFadeStep = 5;               ///< Per update. Short, as the ambient fallback may be much brighter than the probes
+	static constexpr uint kFadeStep = 5;               ///< Per update of a coarse probe, out of kFadedIn. Short, as the ambient light that fills in may be much brighter than the probes
 	static constexpr std::uint16_t kResting = 0xFFFF;  ///< Table entry of a point whose probe was inside geometry or far from every surface
 	static constexpr double kRestTime = 10.0;          ///< Seconds until a resting point is tested again. Doubles with every failed test, up to the last of kRests
 	static constexpr uint kRests = 5;                  ///< Number of different intervals
@@ -286,7 +287,7 @@ private:
 	float HitAmbient() const;
 	/** @brief Share of the game's ambient light that surfaces on screen get. */
 	float SurfaceAmbient() const;
-	/** @brief Bakes the colours of the scene again once a setting that they contain has changed and rests. */
+	/** @brief Bakes the colours of the scene again when a setting that affects them has changed and then stayed the same for some frames. */
 	void WatchColors();
 	/** @brief Settings::InteriorSun, or 0 where the game has shadows for the directional light. */
 	uint InteriorSun() const;

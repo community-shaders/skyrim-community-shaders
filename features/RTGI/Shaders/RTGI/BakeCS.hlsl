@@ -267,7 +267,8 @@ uint4 BakeTilts(RTGI::BvhTriangle triangle_, float3 vertexNormals[4], float3 map
 			normals[place] = NormalizeOr(u * mapped[place].x + v * mapped[place].y + up * mapped[place].z, up);
 		}
 	}
-	// A mesh without vertex normals may be wound either way. Hits negate the normal of back faces
+	// Without vertex normals the winding may be reversed, so that the baked normal points to the back of the triangle.
+	// Its tilt is then negated, as hits on back faces negate the whole normal
 	float outside = dot(normals[CENTRE], face) < 0.0 ? -1.0 : 1.0;
 	uint4 packed = 0;
 	[unroll] for (place = 0; place < 4; place++)
@@ -321,8 +322,8 @@ float3 EffectAt(float2 uv, float4 vertexColor, bool textured, float mip)
 	return ColorManagement::SceneToLinear(ColorManagement::TextureToWorking(color.rgb) * (UsePaletteColor ? 1.0 : ColorManagement::SRGBToWorking(tint.rgb)) * alpha);
 }
 
-// Light of a camera facing plane relative to its middle: dark at the corners. The mean over the plane is 1 / kPlanePeak of
-// SceneTracker.cpp
+// Light on one of the crossed planes that replace a billboard or particles, relative to its middle: dark at the
+// corners. The mean over the plane is 1 / kPlanePeak of SceneTracker.cpp
 float PlaneShape(uint place)
 {
 	if (place == CENTRE)
