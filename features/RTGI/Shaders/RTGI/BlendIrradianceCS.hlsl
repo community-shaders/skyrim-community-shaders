@@ -125,7 +125,7 @@ namespace RTGI
 		// Fine probes fade in slowly: the coarse grid covers for them and has converged longer
 		uint fadeStep = FadeStep < PROBE_FADE && ProbeCell[probe] >= GRID_PLACES ? 1 : FadeStep;
 		faded = info & PROBE_TRACED ? min(faded + (full ? 0 : fadeStep), PROBE_FADE) : fadeStep;
-		uint age = full ? 0 : uint(min(float(info >> PROBE_AGE_SHIFT) * unchanged + 1.0, float(PROBE_LONGEST_AGE)));
+		uint age = full ? 0 : uint(min(float(info >> PROBE_AGE_SHIFT) * unchanged + 1.0, min(LongestHistory, float(PROBE_LONGEST_AGE))));
 		ProbeInfoRW[probe] = uint(clamp(backfaces, 0, int(RAYS_PER_PROBE))) | PROBE_TRACED | (info & (PROBE_INACTIVE | (PROBE_SHELTER << PROBE_SHELTER_SHIFT))) | (faded << PROBE_FADE_SHIFT) | (age << PROBE_AGE_SHIFT);
 		if (!full && FixedRay(slice)) {
 			// Relative to at least half the mean radiance, so that dim rays do not trigger a change

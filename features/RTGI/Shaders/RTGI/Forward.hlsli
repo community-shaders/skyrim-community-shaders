@@ -90,7 +90,7 @@ namespace RTGI
 	// Mean radiance over the hemisphere, linear. position is relative to the camera
 	float3 GatherForward(float3 position, float3 normal)
 	{
-		return AddAmbient(GatherIrradiance(position + Eye(), normal, -normalize(position), true), normal, SurfaceAmbient);
+		return AddAmbient(GatherIrradiance(position + Eye(), normal, -normalize(position), true, SurfaceAmbient), normal, SurfaceAmbient);
 	}
 
 	// Share of the rain that reaches a surface, interpolated from the values stored per probe

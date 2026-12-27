@@ -3567,8 +3567,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			if (RTGI::Grids[0].Diffuse)
 				ambientColor = 0.0;
 #		endif
-			float3 transmittedAmbient = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal,
-				input.WorldPosition.xyz, vertexAO, isFoliage ? material.Thickness : 1.0f);
+			float3 transmittedAmbient;
+#		if defined(RAYTRACED_GI) && !defined(DEFERRED)
+			[branch] if (RTGI::Grids[0].Diffuse && RTGI::LightsForward())
+				transmittedAmbient = transmissionWeight * RTGI::AmbientLight(ambientColor, input.WorldPosition.xyz, transmissionNormal);
+			else
+#		endif
+				transmittedAmbient = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal,
+					input.WorldPosition.xyz, vertexAO, isFoliage ? material.Thickness : 1.0f);
 			if (side == 0) {
 				color.xyz += transmittedAmbient;
 				transmittedAmbientColor = transmittedAmbient;

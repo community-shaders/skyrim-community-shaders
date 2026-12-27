@@ -18,8 +18,8 @@ full, unused probes are reassigned. Points that the screen reads may also take p
 last those that recently left the screen. These are kept for up to a minute, because the camera often turns back.
 
 **Near the camera.** The 16x16x8 coarse points around the camera get probes without a request, except for resting points
-(see below). Other points cannot take these probes, so that light is ready when the camera turns. If nothing uses them they
-update at a quarter of the full rate, even after they were visible (see [Updates](#updates)).
+(see below). Other points cannot take these probes, so that light is ready when the camera turns. If nothing uses them
+anymore they update at a quarter of the full rate, even after they were visible (see [Updates](#updates)).
 
 **Relocation.** A probe closer to a surface than the _Probe Surface Distance_, or 30 % of the spacing if that is less, moves
 straight away from the nearest one. It goes no further than the middle of the gap, and no further than half way to any
@@ -29,7 +29,8 @@ nearest one. No probe moves further than 45 % of the spacing, so it stays in its
 
 **Resting points.** If a probe remains inside geometry, or no surface lies within one cell, it is released and its grid
 point is marked. Such points are tested again after 10 seconds. The interval doubles with every failed test, up to 160
-seconds.
+seconds. Coarse probes in mid-air are kept in places without a sky. They light tall characters, smoke and effects there,
+which would otherwise get the game's ambient light.
 
 ### Why this layout
 
@@ -90,9 +91,12 @@ slower:
 | Not visible, but lights visible probes | x 1/2           |
 | Not visible                            | x 1/4           |
 | Was visible before                     | x 1/16          |
+| Near the camera, but never read        | x 1/16          |
 
-The last rate is the lowest because the probes that light such a probe may already be gone. Updating it would replace good
-light with worse.
+Probes within two cells of the camera always have the full rate, as arms and held items read them without marking them.
+
+Probes that were visible before have a low rate because the probes that light them may already be gone. Updating them would
+replace good light with worse. Those near the camera that nothing ever read are mostly in mid-air.
 
 **New probes** trace 64 rays at once and fade in over the next updates. Until then, the coarse grid or the ambient light
 fills in. New probes share a budget of 100000 rays per frame. It is four times as high after a cell change or a jump of
@@ -100,7 +104,8 @@ the light, and while more than a quarter of all probes wait, as after a fast tur
 
 **Blending.** The stored value moves towards the sum by _1 - Hysteresis_ per update. While the light is stable, the
 history grows to up to 300 updates, which removes the remaining noise. When the fixed rays change by more than 40 %, the
-probe traces everything again.
+probe traces everything again. While the weather fades, the light changes too little per update to be noticed this way, so
+the history stays at its shortest.
 
 **Jumps.** Waiting, sleeping and forced weather change all light at once. All probes are then traced again in three
 rounds, one for each further bounce.

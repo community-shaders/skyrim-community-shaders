@@ -807,8 +807,9 @@ void LightLimitFix::UpdateLights()
 	if (auto& rtgi = globals::features::rtgi; rtgi.loaded) {
 		static std::vector<RTGIScene::LightGrid::Sphere> reaches;
 		reaches.clear();
+		// Probes keep light for a second, much longer than lightning lasts, so rays do not see it. A radius of 0 skips a light
 		for (const auto& light : std::span(lightsData.data(), lightCount))
-			reaches.push_back({ light.positionWS.data.x, light.positionWS.data.y, light.positionWS.data.z, light.radius });
+			reaches.push_back({ light.positionWS.data.x, light.positionWS.data.y, light.positionWS.data.z, light.lightFlags.any(LightFlags::Lightning) ? 0.0f : light.radius });
 		rtgi.PlaceLights(reaches);
 	}
 

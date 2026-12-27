@@ -19,7 +19,7 @@ namespace RTGI
 	static const uint GRID_PLACES = 256 * 256 * 128;    // The fine grid's table entries follow these
 	static const int FINE_SIDE = 32;                    // Fine grid points per side, at half the spacing
 	static const uint NO_PROBE = 0xFFFFFFFF;            // Out of bounds, so its state reads as 0: not traced
-	static const uint RESTING_POINT = 0xFFFE;           // Stands for a point whose probe was inside geometry or far from every surface
+	static const uint RESTING_POINT = 0xFFFE;           // Stands for a point whose probe was inside geometry or in mid-air
 	static const uint MAX_REQUESTS = 8192;              // Probe requests per frame, for the screen and for the rays each
 	static const uint REQUESTS_START = 2;               // Behind the two counters
 	static const uint FILTER_START = REQUESTS_START + 2 * MAX_REQUESTS;
@@ -114,6 +114,7 @@ namespace RTGI
 		float HitAmbient;      // Share of the game's ambient light that ray hits get
 		float BounceExponent;  // Applied to the albedo of ray hits. Below 1, light bounces brighter
 		uint GameLight;        // The probes do not light surfaces: they have the game's ambient and directional light
+		float LongestHistory;  // Limit for ProbeHysteresis, in updates
 	};
 
 	Buffer<uint> ProbeTable : register(t30);           // Per grid point: probe index + 1, 0 for none, or RESTING_POINT + 1
@@ -355,8 +356,8 @@ namespace RTGI
 	// of the individual ray sets
 	float ProbeHysteresis(uint info)
 	{
-		static const float LONGEST_HISTORY = 300.0;
-		return 1.0 - 1.0 / min(1.0 / max(1.0 - Hysteresis, 1e-3) + float(info >> PROBE_AGE_SHIFT), LONGEST_HISTORY);
+		float shortest = 1.0 / max(1.0 - Hysteresis, 1e-3);
+		return 1.0 - 1.0 / clamp(shortest + float(info >> PROBE_AGE_SHIFT), shortest, max(LongestHistory, shortest));
 	}
 
 	// Rounds stochastically to half float precision. Stores truncate, and with a long history a step up is often smaller

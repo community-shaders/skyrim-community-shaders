@@ -300,8 +300,7 @@ float3 GetThinSurfaceTransmissionLighting(float3 ambientColor, float3 transmissi
 	float3 worldPosition, float vertexAO, float skyOccluderOpacity)
 {
 #	if defined(IBL) && !defined(GRASS_LIGHTING) && !defined(DEFERRED)
-	// In forward draws the probes only replace the reflected ambient light, so the transmitted one gets its image based
-	// lighting here
+	// Forward draws without the probes' light get their image based lighting here
 	if (SharedData::iblSettings.EnableIBL && ImageBasedLighting::LitByProbes())
 		ambientColor = ImageBasedLighting::GetDiffuseIBL(ImageBasedLighting::GetDiffuseIBLTerms(ambientColor, -transmissionNormal), worldPosition);
 #	endif

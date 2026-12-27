@@ -120,7 +120,7 @@ private:
 	static constexpr uint kMostChanges = 4 * kProbes;  ///< Table changes per upload
 	static constexpr uint kFadedIn = 15;
 	static constexpr uint kFadeStep = 5;               ///< Per update of a coarse probe, out of kFadedIn. Short, as the ambient light that fills in may be much brighter than the probes
-	static constexpr std::uint16_t kResting = 0xFFFF;  ///< Table entry of a point whose probe was inside geometry or far from every surface
+	static constexpr std::uint16_t kResting = 0xFFFF;  ///< Table entry of a point whose probe was inside geometry or in mid-air
 	static constexpr double kRestTime = 10.0;          ///< Seconds until a resting point is tested again. Doubles with every failed test, up to the last of kRests
 	static constexpr uint kRests = 5;                  ///< Number of different intervals
 	static constexpr uint kTrials = 16;                ///< Resting points tested per frame
@@ -132,7 +132,7 @@ private:
 	static constexpr uint kMaxEvents = 2 * kProbes;  ///< At most two per probe and frame
 	static constexpr float kLightingRate = 0.5f;     ///< Update rate of probes that are not visible but light visible ones
 	static constexpr float kOffscreenRate = 0.25f;   ///< Update rate of all other probes
-	static constexpr float kLeftRate = 0.0625f;      ///< Update rate of probes that were visible before. The probes that light them may be gone, so faster updates would make them drift
+	static constexpr float kLeftRate = 0.0625f;      ///< Update rate of probes that were visible before, as the probes that light them may be gone and faster updates would make them drift. Also of those near the camera that nothing ever read
 	static constexpr uint kUnknownFrames = 24;       ///< New probes count as visible for this long, until the first readback
 	static constexpr double kTurnBackTime = 60.0;    ///< Seconds that probes stay reserved after leaving the screen, if the pool allows
 	static constexpr uint kReadbacks = 4;
@@ -167,7 +167,7 @@ private:
 		float hitAmbient;
 		float bounceExponent;
 		uint gameLight;
-		uint pad;
+		float longestHistory;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -272,6 +272,8 @@ private:
 	/** @brief Releases inactive probes and marks their points as resting, and tests some resting points again. */
 	void Rest();
 	void ReleaseAll();
+	/** @brief Distance from the camera to a probe's grid point, in game units. */
+	float EyeDistance(const ProbeState& a_probe) const;
 	/** @brief Update rate by distance, 1 near the camera. */
 	float DistanceRate(const ProbeState& a_probe) const;
 	/** @brief Whether rays of visible probes recently used this probe. */

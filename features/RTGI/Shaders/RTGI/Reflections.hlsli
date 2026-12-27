@@ -94,13 +94,14 @@ namespace RTGI
 		return light;
 	}
 
-	// The same with the sky, or the ambient light without one, for what neither grid can provide
+	// The same with the sky, or the ambient light without one, for what neither grid can provide. GatherReflection adds
+	// a share of the ambient light, which is not filled in a second time
 	float4 ReflectProbes(float3 position, float3 normal, float3 view, float3 direction, float wide)
 	{
 		float remaining;
 		float4 result = ReflectGrid(position, normal, view, direction, wide, remaining);
 		[branch] if (remaining >= 1e-3)
-			result += remaining * (HasSky() ? float4(0.0, 0.0, 0.0, 1.0) : float4(FarAmbient(direction, true), 0.0));
+			result += HasSky() ? float4(0.0, 0.0, 0.0, remaining) : float4(max(remaining - SurfaceAmbient * wide, 0.0) * FarAmbient(direction, true), 0.0);
 		return result;
 	}
 

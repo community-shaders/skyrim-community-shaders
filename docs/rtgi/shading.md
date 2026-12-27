@@ -74,6 +74,11 @@ a share of 0 to 1 of this light. _Game's Ambient Light_ sets where:
 With _Only Bounced_ it reaches the screen as light from the surrounding surfaces, so it has their colours and leaves
 corners dark. The defaults are 1 for interiors and 0 for exteriors, where rays that reach the sky already bring it.
 
+Hits add it again at every bounce. In a closed room of one reflectance r, the sum would be r / (1 - r) times the ambient
+light, which for bright walls is several times the game's. Hits therefore get it in full only until the probes' light is as
+bright as the ambient light, and less above that, down to none where it is twice as bright. Rooms with a reflectance up to
+0.5 are not affected. In brighter ones the sum becomes 2 r, so it still grows with the reflectance.
+
 ## Water
 
 The albedo of a hit below water blends towards the water's colour with depth. The surface of the water also reflects the

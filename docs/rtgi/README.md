@@ -105,6 +105,9 @@ background. Shaders that only serve one effect, such as reflections of dynamic o
 - The faces of characters keep one expression in reflections.
 - With _Characters and Loose Objects in Reflections_ off, both are missing from reflections, as the probes never contain
   them. Only water still shows those on screen, through the game's screen space reflections.
+- Characters and loose objects do not block the probes' rays, but the game's shadow maps contain them. Where a hit takes its
+  shadow from a map, their shadows darken the bounced light.
+- Lightning lights surfaces directly but does not bounce. A probe would keep the flash for up to a second.
 - Hits are not seen through fog, wet ground keeps its dry colour, and the coloured coat and the subsurface light of True
   PBR are missing.
 

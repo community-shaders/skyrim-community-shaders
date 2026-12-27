@@ -154,8 +154,9 @@ namespace RTGI
 
 	// Cosine weighted mean radiance over the hemisphere around each direction. Uses the fine grid if asked, then the coarse
 	// one for the remaining share, then the ambient light. Only ray hits leave out the fine grid. They also leave out the
-	// environment term of image based lighting: it comes from the probes, so light could grow with every round
-	Gathered GatherDirections(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool fine)
+	// environment term of image based lighting: it comes from the probes, so light could grow with every round. added: the
+	// share of the ambient light that the caller adds, which is not filled in a second time
+	Gathered GatherDirections(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool fine, float added)
 	{
 		float remaining = 1.0, share;
 		Gathered result = (Gathered)0;
@@ -166,7 +167,7 @@ namespace RTGI
 		[branch] if (remaining > 0.001)
 		{
 			Gathered coarse = GatherGrid(surface, normal, view, towards, false, share);
-			float beyond = remaining * (1.0 - share);
+			float beyond = remaining * (1.0 - share) - added;
 			[unroll] for (uint d = 0; d < GATHER_DIRECTIONS; d++)
 			{
 				result.light[d] += remaining * coarse.light[d];
@@ -178,19 +179,19 @@ namespace RTGI
 	}
 
 	// The same for one direction
-	float3 GatherTowards(float3 surface, float3 normal, float3 view, float3 towards, bool fine)
+	float3 GatherTowards(float3 surface, float3 normal, float3 view, float3 towards, bool fine, float added)
 	{
 		float3 directions[GATHER_DIRECTIONS];
 		[unroll] for (uint d = 0; d < GATHER_DIRECTIONS; d++)
 		{
 			directions[d] = towards;
 		}
-		return GatherDirections(surface, normal, view, directions, fine).light[0];
+		return GatherDirections(surface, normal, view, directions, fine, added).light[0];
 	}
 
-	float3 GatherIrradiance(float3 position, float3 normal, float3 view, bool fine)
+	float3 GatherIrradiance(float3 position, float3 normal, float3 view, bool fine, float added)
 	{
-		return GatherTowards(position, normal, view, normal, fine);
+		return GatherTowards(position, normal, view, normal, fine, added);
 	}
 }
 

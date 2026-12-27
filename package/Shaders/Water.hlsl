@@ -1293,11 +1293,18 @@ PS_OUTPUT main(PS_INPUT input)
 	ShadowSampling::ExtractLighting(diffuseOutput.refractionDiffuseColor, input.WPosition.xyz, dirColor, ambientColor);
 
 #				if defined(RAYTRACED_GI)
-	// The water's colour already contains the game's ambient light. Scales that part by the luminance of the probes'
-	// light relative to the game's
+	// Interiors whose directional light only the probes' rays get
+	const bool hasSun = RTGI::HasDirectionalLight();
+	if (!hasSun) {
+		ambientColor = diffuseOutput.refractionDiffuseColor;
+		dirColor = 0.0;
+	}
+	// The water's colour already contains the game's light. Scales the part that the probes replace by the luminance of
+	// their light relative to the game's
 	const float3 gameAmbient = ShadowSampling::GetAmbientLighting(input.WPosition.xyz);
 	const float3 probeAmbient = RTGI::AmbientLight(gameAmbient, input.WPosition.xyz, float3(0, 0, 1));
-	ambientColor *= min(Color::RGBToLuminance(probeAmbient) / max(Color::RGBToLuminance(gameAmbient), EPSILON_DIVISION), 4.0);
+	const float gameLuma = Color::RGBToLuminance(gameAmbient) + (hasSun ? 0.0 : Color::RGBToLuminance(ShadowSampling::GetDirectionalLighting()));
+	ambientColor *= min(Color::RGBToLuminance(probeAmbient) / max(gameLuma, EPSILON_DIVISION), 4.0);
 #				endif
 
 	dirColor *= dirShadow;
@@ -1310,6 +1317,9 @@ PS_OUTPUT main(PS_INPUT input)
 		const float normalScatter = LightDisk::WrappedCosine(dot(normal.xyz, SharedData::DirLightDirection.xyz), 1.0, 0.5, lightDisk);
 		const float viewScatter = LightDisk::WrappedCosine(dot(viewDirection.xyz, SharedData::DirLightDirection.xyz), 1.0, 0.5, lightDisk);
 		float3 dirScatter = normalScatter * viewScatter * ShadowSampling::GetDirectionalLighting();
+#					if defined(RAYTRACED_GI)
+		dirScatter *= hasSun;
+#					endif
 		diffuseOutput.refractionDiffuseColor += DeepColor.xyz * dirScatter * surfaceShadow * SharedData::enbSettings.WaterSunLightingMultiplier;
 	}
 #				endif

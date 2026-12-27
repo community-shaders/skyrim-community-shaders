@@ -142,7 +142,9 @@ namespace RTGI
 		}
 
 		uint info = ProbeInfoRW[probe];
-		bool inactive = inside || !near;
+		// Probes in mid-air light only tall characters, smoke and effects. Below the open sky, the game's ambient light fills
+		// in for them. Indoors that is too bright, so there the coarse grid keeps them
+		bool inactive = inside || (!near && (spacing < Spacing || !(SharedData::InInterior || SharedData::HideSky)));
 		if (inactive != ((info & PROBE_INACTIVE) != 0)) {
 			ProbeInfoRW[probe] = (info & ~PROBE_INACTIVE) | (inactive ? PROBE_INACTIVE : 0);
 			Report(probe, inactive ? EVENT_INACTIVE : EVENT_ACTIVE);

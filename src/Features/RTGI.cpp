@@ -891,12 +891,16 @@ bool RTGI::NearEye(const GridPoint& a_point) const
 	return !a_point.fine && inside(at.x, nearCorner.x, kNearHalf.x) && inside(at.y, nearCorner.y, kNearHalf.y) && inside(at.z, nearCorner.z, kNearHalf.z);
 }
 
-float RTGI::DistanceRate(const ProbeState& a_probe) const
+float RTGI::EyeDistance(const ProbeState& a_probe) const
 {
 	const float spacing = a_probe.point.fine ? kFineSpacing : kSpacing;
 	const auto& at = a_probe.point.coord;
-	const float3 position{ at.x * spacing, at.y * spacing, at.z * spacing };
-	return std::min(1.0f, kFullRateDistance * kUnitsPerMetre / std::max(float3::Distance(position, gridEye), 1.0f));
+	return float3::Distance({ at.x * spacing, at.y * spacing, at.z * spacing }, gridEye);
+}
+
+float RTGI::DistanceRate(const ProbeState& a_probe) const
+{
+	return std::min(1.0f, kFullRateDistance * kUnitsPerMetre / std::max(EyeDistance(a_probe), 1.0f));
 }
 
 void RTGI::Release(uint a_probe)
@@ -1062,8 +1066,10 @@ void RTGI::Rest()
 
 bool RTGI::LightsSeen(const ProbeState& a_probe) const
 {
-	// Rays only mark the probes they use when they are traced, once per update cycle, which is longer in the distance
-	const float round = settings.UpdateTime / std::max(frameTime, 1e-3f) / DistanceRate(a_probe);
+	// Rays only mark the probes they use when they are traced, once per update cycle, which is longer in the distance. A
+	// probe traces at most one slice per frame
+	constexpr float kSlices = static_cast<float>(kRaysPerProbe / kSliceRays);
+	const float round = std::max(settings.UpdateTime / std::max(frameTime, 1e-3f), kSlices) / DistanceRate(a_probe);
 	return a_probe.lightsAt && scheduleFrame < a_probe.lightsAt + kReadbacks + static_cast<std::uint64_t>(1.25f * round);
 }
 
@@ -1152,7 +1158,7 @@ bool RTGI::LightLeapt()
 		const float passed = std::abs(hour - std::exchange(lastHour, hour));
 		leapt = std::min(passed, kDay - passed) > kLeap;
 	}
-	// Natural weather changes fade in slowly, which the probes follow without help
+	// Natural weather changes fade in slowly. UpdateConstants shortens the history of the probes for them
 	if (const auto* sky = globals::game::sky) {
 		constexpr float kSet = 0.5f;
 		leapt |= std::exchange(lastWeather, sky->currentWeather) != sky->currentWeather && sky->currentWeatherPct > kSet;
@@ -1228,11 +1234,14 @@ void RTGI::Schedule()
 	// visible one. See kLightingRate, kOffscreenRate and kLeftRate
 	const auto rate = [&](const ProbeState& a_probe) {
 		const float distance = DistanceRate(a_probe);
-		if (isSeen(a_probe))
+		// Arms and held items read the probes around the camera but do not mark them
+		if (isSeen(a_probe) || EyeDistance(a_probe) < 2.0f * (a_probe.point.fine ? kFineSpacing : kSpacing))
 			return distance;
 		if (LightsSeen(a_probe))
 			return distance * kLightingRate;
-		return distance * (a_probe.seenAt && !NearEye(a_probe.point) ? kLeftRate : kOffscreenRate);
+		// What nothing ever read near the camera is mostly mid-air
+		const bool spare = NearEye(a_probe.point) ? !a_probe.seenAt && !a_probe.lightsAt : a_probe.seenAt != 0;
+		return distance * (spare ? kLeftRate : kOffscreenRate);
 	};
 
 	// Full traces: pending probes that are due, nearest first, within the budget. After a cell change all are due at once
@@ -1341,6 +1350,12 @@ void RTGI::UpdateConstants()
 	data.bounceExponent = 1.0f / settings.DiffuseBoost;
 	data.sunMode = InteriorSun();
 	data.gameLight = !settings.DiffuseLight;
+	// While the weather fades, the steps between two updates are too small to count as changes, and probes with a long
+	// history would trail behind
+	const auto* sky = globals::game::sky;
+	const bool fading = sky && sky->lastWeather && sky->currentWeatherPct < 1.0f;
+	constexpr float kLongestHistory = 300.0f;  // Updates
+	data.longestHistory = fading ? 0.0f : kLongestHistory;
 	const auto rain = RE::Precipitation::GetDirection();
 	data.rainSource = { -rain.x, -rain.y, -rain.z };
 	// Without a valid direction, rain falls straight down
