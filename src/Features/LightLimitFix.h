@@ -48,6 +48,8 @@ struct LightLimitFix : OverlayFeature
 	bool WantsRenderPassSkipHook() const override { return true; }
 	/** @brief Queue particle lights and skip only their culled source passes. */
 	bool ShouldSkipRenderPass(const RE::BSRenderPass* a_pass) override;
+	/** @brief Whether a billboard is not drawn because a particle light takes its place. */
+	bool IsReplacedByLight(RE::BSGeometry& a_geometry);
 
 public:
 	virtual inline std::string GetName() override { return "Light Limit Fix"; }
@@ -670,6 +672,6 @@ private:
 
 	// Keep vector register saves off the common non-particle path.
 	[[msvc::noinline]] bool ShouldCullParticleLight(const RE::BSRenderPass* a_pass);
-	VertexColorCacheEntry GetParticleLightConfig(const RE::BSRenderPass* a_pass);
+	VertexColorCacheEntry GetParticleLightConfig(RE::BSGeometry* a_geometry, RE::BSShaderProperty* a_property);
 	bool QueueParticleLight(const RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
 };

@@ -314,37 +314,6 @@ namespace ExponentialHeightFog
 		return GetExponentialHeightFogInternal(positionWS, cameraWS, fogColor, true, screenPosition, false);
 	}
 
-	float GetSunlightFogAttenuation(float3 positionWS, float3 cameraWS)
-	{
-		float fogHeightFalloff = SharedData::exponentialHeightFogSettings.fogHeightFalloff * 0.001f;
-		float fogDensity = SharedData::exponentialHeightFogSettings.fogDensity * 0.001f;
-		float fogHeightFalloff2 = SharedData::exponentialHeightFogSettings.fogHeightFalloff2 * 0.001f;
-		float fogDensity2 = SharedData::exponentialHeightFogSettings.fogDensity2 * 0.001f;
-		if (fogDensity <= 0.0f && fogDensity2 <= 0.0f) {
-			return 1.0f;
-		}
-
-		float exponent = fogHeightFalloff * max(positionWS.z + cameraWS.z - SharedData::exponentialHeightFogSettings.fogHeight, 0.0f);
-		float localDensity = fogDensity * exp2(-exponent);
-		float exponent2 = fogHeightFalloff2 * max(positionWS.z + cameraWS.z - SharedData::exponentialHeightFogSettings.fogHeight2, 0.0f);
-		float localDensity2 = fogDensity2 * exp2(-exponent2);
-
-		float3 lightDir = SharedData::DirLightDirection.xyz;
-		float lightDirZ = lightDir.z;
-
-		float sunlightFogAttenuation = 0.0f;
-
-		// Integral = Density * (1 - exp2(-slope * inf)) / slope
-		if (lightDirZ > 0.001f) {
-			float slope = max(fogHeightFalloff * lightDirZ, 1e-8f);
-			float slope2 = max(fogHeightFalloff2 * lightDirZ, 1e-8f);
-			float exponentialHeightLineIntegral = localDensity / slope + localDensity2 / slope2;
-			sunlightFogAttenuation = saturate(exp2(-exponentialHeightLineIntegral));
-		}
-
-		return lerp(1.0f, sunlightFogAttenuation, SharedData::exponentialHeightFogSettings.sunlightAttenuationAmount);
-	}
-
 	float GetSunFogAttenuation(float3 cameraWS)
 	{
 		float fogHeightFalloff = SharedData::exponentialHeightFogSettings.fogHeightFalloff * 0.001f;

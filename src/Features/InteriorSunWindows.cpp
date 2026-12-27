@@ -208,15 +208,15 @@ namespace
 		return AssetPath(model ? model->GetModel() : nullptr, "meshes/");
 	}
 
-	float WindowGlowMultiplier(const RE::BSRenderPass* pass)
+	float WindowGlowMultiplier(const RE::BSShaderProperty* property, RE::BSGeometry* geometry)
 	{
 		const auto& sun = globals::features::interiorSun;
 		if (!sun.loaded || sun.settings.WindowGlowMultiplier == 1.0f || !globals::game::tes || !globals::game::tes->interiorCell ||
-			!pass || !ExternalEmittance::UsesOwnEmit(*pass) || !pass->shaderProperty->material || windows.masks.empty())
+			!property || !geometry || !ExternalEmittance::UsesOwnEmit(*property, *geometry) || !property->material || windows.masks.empty())
 			return 1.0f;
 		RE::NiSourceTexture* diffuse{};
-		const auto* rule = FindWindowTexture(pass->shaderProperty->material, diffuse);
-		if (!rule || ((rule->whitelist || !rule->blacklist.empty()) && !rule->Matches(MeshPath(pass->geometry->GetUserData()))))
+		const auto* rule = FindWindowTexture(property->material, diffuse);
+		if (!rule || ((rule->whitelist || !rule->blacklist.empty()) && !rule->Matches(MeshPath(geometry->GetUserData()))))
 			return 1.0f;
 		return sun.settings.WindowGlowMultiplier;
 	}
@@ -235,7 +235,7 @@ namespace
 	{
 		static void thunk(RE::BSShader* shader, RE::BSRenderPass* pass, uint32_t renderFlags)
 		{
-			globals::state->permutationData.MaterialEmissiveMultiplier = WindowGlowMultiplier(pass);
+			globals::state->permutationData.MaterialEmissiveMultiplier = pass ? WindowGlowMultiplier(pass->shaderProperty, pass->geometry) : 1.0f;
 			func(shader, pass, renderFlags);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
@@ -798,6 +798,16 @@ void InteriorSun::OnDraw()
 	if (replacement != bound.get())
 		context->PSSetShader(replacement, nullptr, 0);
 	windows.overridePS = replacement;
+}
+
+float InteriorSun::GetWindowGlow(RE::BSGeometry& a_geometry) const
+{
+	return WindowGlowMultiplier(a_geometry.GetGeometryRuntimeData().shaderProperty.get(), &a_geometry);
+}
+
+bool InteriorSun::IsMappedPane(const RE::BSGeometry& a_geometry) const
+{
+	return loaded && !windows.failed && std::ranges::any_of(windows.panes, [&](const auto& pane) { return pane.geometry.get() == &a_geometry && !pane.transmitOnly; });
 }
 
 bool InteriorSun::ShouldSkipRenderPass(const RE::BSRenderPass* pass)

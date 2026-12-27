@@ -82,6 +82,11 @@ public:
 
 	std::atomic<bool> isInteriorWithSun = false;
 
+	/** @brief Brightness multiplier of a geometry that is a window with its own emittance, else 1. */
+	float GetWindowGlow(RE::BSGeometry& a_geometry) const;
+	/** @brief Whether a geometry is a window pane that lets the sun in, so that it casts no shadow. */
+	bool IsMappedPane(const RE::BSGeometry& a_geometry) const;
+
 	/** @brief Hook that intercepts world space queries to enable/disable interior sun based on cell flags. */
 	struct GetWorldSpace
 	{

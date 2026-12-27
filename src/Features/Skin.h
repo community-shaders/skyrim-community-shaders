@@ -47,6 +47,8 @@ struct Skin : Feature
 	void DrawEditorPageActions();
 	void SetShaderResources(ID3D11DeviceContext* a_context);
 	void BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass);
+	/** @brief Base colour multiplier that a face or body is drawn with. Empty until it has been drawn. */
+	std::optional<float> GetBaseColorMultiplier(RE::BSGeometry* a_geometry);
 	void RestoreSampler();
 
 	struct Settings
