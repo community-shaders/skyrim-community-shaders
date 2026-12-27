@@ -35,7 +35,7 @@ public:
 		float4x4 DistantShadowProj;
 	};
 	STATIC_ASSERT_ALIGNAS_16(DirectionalShadowLightData);
-	// Mirrored in ShadowSampling.hlsli, UpdateProbesCS.hlsl, VolumetricFogLightScatteringCS.hlsl,
+	// Mirrored in ShadowSampling.hlsli, VolumetricFogLightScatteringCS.hlsl,
 	// LightScattering.cs.hlsl, ApShadow.hlsli and RTGI/Shading.hlsli; a size change here must change all of them.
 	static_assert(sizeof(DirectionalShadowLightData) == 5 * sizeof(float4x4) + 2 * sizeof(float4));
 
@@ -77,7 +77,7 @@ public:
 
 	/**
 	 * @brief Gets or compiles the interior deferred composite compute shader.
-	 * @return Cached or freshly compiled compute shader with INTERIOR and feature-dependent defines.
+	 * @return Cached or freshly compiled compute shader, without Physical Sky.
 	 */
 	ID3D11ComputeShader* GetComputeMainCompositeInterior();
 

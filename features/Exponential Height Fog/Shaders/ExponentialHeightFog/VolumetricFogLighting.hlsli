@@ -92,7 +92,7 @@ float3 ComputeSkyLightScattering(float3 positionWS, float3 viewDirection)
 		SharedData::exponentialHeightFogSettings.fogInscatteringColor.rgb *
 		SharedData::exponentialHeightFogSettings.fogInscatteringColor.a;
 	[branch] if (VolumetricFogHasIBL)
-		skyLighting = ImageBasedLighting::GetPhaseIBLColorOccluded(viewDirection, phaseG, 1.0f, positionWS);
+		skyLighting = ImageBasedLighting::GetPhaseIBLColor(viewDirection, phaseG, positionWS);
 
 	return skyLighting *
 	       SharedData::exponentialHeightFogSettings.volumetricSkyLightingIntensity;

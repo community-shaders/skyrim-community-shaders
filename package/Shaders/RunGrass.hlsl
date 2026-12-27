@@ -134,7 +134,7 @@ float3 GetGrassSunColor()
 	return Color::DirectionalLight(sunColor);
 }
 
-void ComputeGrassVSLighting(float3 eyeRel, float3 probeNormal, inout VS_OUTPUT vsout)
+void ComputeGrassVSLighting(float3 eyeRel, inout VS_OUTPUT vsout)
 {
 	vsout.DirLight = GetGrassSunColor() * GrassInstance::GetSunAttenuation(eyeRel, FrameBuffer::CameraPosAdjust.xyz, LinearSampler);
 }
@@ -275,19 +275,17 @@ VS_OUTPUT VanillaVertex(VS_INPUT input)
 	vsout.PreviousWorldPosition = mul(PreviousWorld, previousMsPosition).xyz;
 
 #		ifdef GRASS_LIGHTING
-	const float3 vsProbeNormal = normalize(mul(world3x3, input.Normal.xyz * 2.0 - 1.0));
 	vsout.VertexNormal.xyz = mul(world3x3, input.Normal.xyz * 2.0 - 1.0);
 	vsout.VertexNormal.w = GetCanopyHeight(input, Permutation::GrassCanopyHeight);
 	vsout.ClumpNormal = mul(world3x3, GetClumpNormal(input, Permutation::GrassCanopyHeight));
 #		else
 	float3 instanceNormal = float3(input.InstanceData2.z, input.InstanceData3.zw);
-	const float3 vsProbeNormal = normalize(instanceNormal);
 	vsout.DirLightAngle = dot(DirLightDirection.xyz, instanceNormal);
 #			ifndef GRASS_OPTIMIZATIONS
 	vsout.ViewSpacePosition = mul(WorldView, msPosition).xyz;
 #			endif
 #		endif
-	ComputeGrassVSLighting(vsout.WorldPosition, vsProbeNormal, vsout);
+	ComputeGrassVSLighting(vsout.WorldPosition, vsout);
 #	endif
 
 #	ifdef GRASS_OPTIMIZATIONS
@@ -865,8 +863,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		{
 			float3 transmissionNormal = side == 0 ? normal : -normal;
 			float3 ambientColor = side == 0 ? frontAmbientColor : GetGrassAmbient(transmissionNormal, input.WorldPosition.xyz);
-			float3 transmittedAmbientColor = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal,
-				input.WorldPosition.xyz, vertexAO, material.Thickness);
+			float3 transmittedAmbientColor = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal, input.WorldPosition.xyz);
 			if (side == 1)
 				transmittedAmbientColor = PBR::GetThinSurfaceBackAmbient(directionalAmbientColor, transmittedAmbientColor);
 			directColor += transmittedAmbientColor;
@@ -1203,8 +1200,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		{
 			float3 transmissionNormal = side == 0 ? normal : -normal;
 			float3 ambientColor = side == 0 ? frontAmbientColor : GetGrassAmbient(transmissionNormal, input.WorldPosition.xyz);
-			float3 transmittedAmbientColor = GetThinSurfaceTransmissionLighting(ambientColor, transmissionAlbedo, transmissionNormal,
-				input.WorldPosition.xyz, vertexAO, complex ? grassOpacity : 1.0);
+			float3 transmittedAmbientColor = GetThinSurfaceTransmissionLighting(ambientColor, transmissionAlbedo, transmissionNormal, input.WorldPosition.xyz);
 			if (side == 1)
 				transmittedAmbientColor = PBR::GetThinSurfaceBackAmbient(directionalAmbientColor, transmittedAmbientColor);
 			diffuseColor += transmittedAmbientColor;

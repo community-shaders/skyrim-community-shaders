@@ -20,7 +20,7 @@ cbuffer BakeCB : register(b0)
 	float AlphaThreshold;
 	uint Tint;               // Colour, and in the top 8 bits one of the TINT_ kinds
 	uint ModelSpaceNormals;  // The normal map is relative to the mesh instead of the surface
-	uint Effect;             // Additive effect. The Palette and Point constants are only for these
+	uint Effect;             // Emissive effect. UseTextureAlpha and the Palette and Point constants are only for these
 	uint UseTextureAlpha;
 	uint UsePaletteColor;
 	uint UsePaletteAlpha;
@@ -234,12 +234,6 @@ float3 MeanNormal(Texture2D<float4> image, uint place)
 	return sum;
 }
 
-uint PackColor(float3 color)
-{
-	uint3 q = uint3(sqrt(saturate(color)) * 255.0 + 0.5);
-	return q.x | q.y << 8 | q.z << 16;
-}
-
 float3 NormalizeOr(float3 v, float3 other)
 {
 	float length2 = dot(v, v);
@@ -348,10 +342,9 @@ void BakeEffect(out float3 colors[4])
 			bool textured = PickMip(Diffuse, side * side, POINT_SIDE * POINT_SIDE, mip);
 			float2 offset = (float2(tap % POINT_SIDE, tap / POINT_SIDE) + 0.5) / POINT_SIDE - 0.5;
 			sum[0] += EffectAt(PointPlaces[at].xy + offset * side, PointTints[at], textured, max(mip - finer, 0.0));
-			weightSum.x += 1.0;
 		}
 		sum[1] = sum[2] = sum[3] = sum[0];
-		weightSum = weightSum.x;
+		weightSum = PointCount * POINT_SIDE * POINT_SIDE;
 		[unroll] for (uint k = 0; k < 4; k++)
 			sum[k] *= PlaneShape(k);
 	}
@@ -455,7 +448,7 @@ void BakeEffect(out float3 colors[4])
 			else if (UseVertexColor)
 				colors[place] *= VertexTint(VertexColor[place].rgb);
 			[branch] if (FirstGlow)
-				glow[place] = PackColor(MeanColor(GlowMap, place, LinearTextures & 1, true) * (Physical && UseVertexColor ? VertexTint(VertexColor[place].rgb) : 1.0));
+				glow[place] = RTGI::PackColor(MeanColor(GlowMap, place, LinearTextures & 1, true) * (Physical && UseVertexColor ? VertexTint(VertexColor[place].rgb) : 1.0));
 		}
 		if (FirstGlow)
 			SamplesRW[FirstGlow + index] = uint4(glow[0], glow[1], glow[2], glow[3]);
@@ -467,7 +460,7 @@ void BakeEffect(out float3 colors[4])
 	uint4 packed, surface = BakeTilts(triangle_, vertexNormals, mapped);
 	[unroll] for (place = 0; place < 4; place++)
 	{
-		packed[place] = PackColor(colors[place]) | uint(coverage[place] * 255.0 + 0.5) << 24;
+		packed[place] = RTGI::PackColor(colors[place]) | uint(coverage[place] * 255.0 + 0.5) << 24;
 		surface[place] |= uint((UseVertexColor ? VertexColor[place].a : 1.0) * 255.0 + 0.5) << 16;
 	}
 	SamplesRW[FirstSample + 2 * index] = packed;

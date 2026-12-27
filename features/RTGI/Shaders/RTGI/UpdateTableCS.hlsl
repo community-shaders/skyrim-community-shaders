@@ -1,4 +1,4 @@
-StructuredBuffer<uint2> Changes : register(t0);  // Table index and its new entry: probe index + 1
+StructuredBuffer<uint2> Changes : register(t0);  // Table index and its new entry, see ProbeTable in Common.hlsli
 RWBuffer<uint> ProbeTableRW : register(u0);
 
 [numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID) {

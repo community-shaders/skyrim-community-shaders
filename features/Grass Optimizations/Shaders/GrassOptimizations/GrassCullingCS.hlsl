@@ -252,14 +252,13 @@ bool OccludedSphere(float4 clipC, float radius)
 	return true;
 }
 
-uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, out float3 worldPos, out float4 rotation, out float sizeVariance, out float2 wind, out float fade, out uint flags, out float3 up, out float3 canopyOffset)
+uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, out float3 worldPos, out float4 rotation, out float sizeVariance, out float2 wind, out float fade, out uint flags, out float3 canopyOffset)
 {
 	worldPos = 0.0;
 	rotation = float4(0.0, 0.0, 0.0, 1.0);
 	wind = 0.0;
 	fade = 0.0;
 	flags = 0;
-	up = float3(0.0, 0.0, 1.0);
 	canopyOffset = 0.0;
 
 	const uint4 packed = Instances.Load4(idx * GrassInstance::Stride);
@@ -363,7 +362,7 @@ uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, o
 	const float3 canopyHeights = bucket.CanopyHeights;
 	const float canopyMid = 0.5 * abs(tier == 0 ? canopyHeights.x : (tier == 1 ? canopyHeights.y : canopyHeights.z));
 	rotation = GrassInstance::DecodeQuaternion(packed.z, packed.w);
-	up = GrassInstance::GetUpVector(rotation);
+	const float3 up = GrassInstance::GetUpVector(rotation);
 	canopyOffset = canopyMid * (1.0 + sizeVariance) * up;
 
 	// Occlusion uses the canopy sphere without frustum deformation padding.
@@ -477,11 +476,10 @@ uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, o
 	float2 wind = 0.0;
 	float fade = 0.0;
 	uint flags = 0;
-	float3 up = float3(0.0, 0.0, 1.0);
 	float3 canopyOffset = 0.0;
 
 	if (activeGroup && threadIdx < group.Count)
-		drawGroup = CullInstance(bucket, group.SourceStart + threadIdx, group, worldPos, rotation, sizeVariance, wind, fade, flags, up, canopyOffset);
+		drawGroup = CullInstance(bucket, group.SourceStart + threadIdx, group, worldPos, rotation, sizeVariance, wind, fade, flags, canopyOffset);
 
 	uint localSlot = 0;
 	if (drawGroup != DrawGroupCulled)

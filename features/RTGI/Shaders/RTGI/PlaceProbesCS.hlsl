@@ -1,4 +1,3 @@
-#include "Common/SharedData.hlsli"
 #include "RTGI/Common.hlsli"
 
 StructuredBuffer<uint2> TraceList : register(t0);
@@ -11,31 +10,25 @@ namespace RTGI
 {
 	static const float4 UNUSED_ROTATION = float4(0.0, 0.0, 0.0, 1.0);  // The fixed rays never turn
 
-	void Report(uint probe, uint event)
-	{
-		uint slot;
-		InterlockedAdd(EventsRW[0], 1, slot);
-		if (slot < MAX_EVENTS)
-			EventsRW[slot + 1] = probe | (event << 24);
-	}
-
 	// Stores the share of rain that reaches a probe: how many of its rays towards the rain's origin see the sky
 	void Shelter(uint entry, uint probe, uint cycle)
 	{
 		static const float CONE = 8.0;  // Cosine power
-		float4 rotation = CycleRotation(cycle);
-		float open = 0.0, sum = 0.0;
-		[loop] for (uint ray = 0; ray < RAYS_PER_PROBE; ray++)
+		float reaches = 0.0;
+		[branch] if (HasSky())
 		{
-			float range = UnpackRay(Rays[probe * RAYS_PER_PROBE + ray]).w;
-			float weight = range != 0.0 ? pow(saturate(dot(RayDirection(ray, rotation), RainSource)), CONE) : 0.0;
-			sum += weight;
-			open += Missed(range) ? weight : 0.0;
+			float4 rotation = CycleRotation(cycle);
+			float open = 0.0, sum = 0.0;
+			[loop] for (uint ray = 0; ray < RAYS_PER_PROBE; ray++)
+			{
+				float range = UnpackRay(Rays[probe * RAYS_PER_PROBE + ray]).w;
+				float weight = range != 0.0 ? pow(saturate(dot(RayDirection(ray, rotation), RainSource)), CONE) : 0.0;
+				sum += weight;
+				open += Missed(range) ? weight : 0.0;
+			}
+			reaches = open / sum;  // The fixed rays are always traced, so some are near the rain's direction
 		}
-		if (sum <= 0.0)
-			return;
 		uint info = ProbeInfoRW[probe];
-		float reaches = SharedData::InInterior || SharedData::HideSky ? 0.0 : open / sum;
 		// Smoothed, as the rotating rays give varying results near the edge of a roof
 		if (entry >= FullCount)
 			reaches = lerp(float((info >> PROBE_SHELTER_SHIFT) & PROBE_SHELTER) / float(PROBE_SHELTER), reaches, 0.35);
@@ -82,21 +75,20 @@ namespace RTGI
 			return;
 
 		// Only uses the fixed rays, otherwise the probe would never settle
-		uint traced = 0, backfaces = 0;
+		uint backfaces = 0;
 		float nearestBack = 1e30, nearestFront = 1e30;
 		uint backRay = 0, frontRay = 0;
 		bool near = false;
 		[loop] for (uint ray = 0; ray < RAYS_PER_PROBE; ray += FIXED_RAY_STRIDE)
 		{
 			float range = UnpackRay(Rays[probe * RAYS_PER_PROBE + ray]).w;
-			traced += range != 0.0 ? 1 : 0;
 			if (range < 0.0) {
 				backfaces++;
 				if (-range < nearestBack) {
 					nearestBack = -range;
 					backRay = ray;
 				}
-			} else if (range > 0.0) {
+			} else {
 				if (range < nearestFront) {
 					nearestFront = range;
 					frontRay = ray;
@@ -106,10 +98,8 @@ namespace RTGI
 				near = near || range * max(along.x, max(along.y, along.z)) <= spacing;
 			}
 		}
-		if (traced == 0)
-			return;
 
-		bool inside = backfaces * 4 > traced;
+		bool inside = backfaces * 4 > FIXED_RAYS;
 		float wanted = min(MinFrontfaceDistance, 0.3 * spacing);  // More would not fit into a corner of the cell
 
 		if (moves < MAX_MOVES) {
@@ -136,7 +126,7 @@ namespace RTGI
 			}
 			if (distance(target, offset) > 0.02 * spacing) {
 				ProbeDataRW[probe] = float4(target, asfloat((item.y + 1) | ((moves + 1) << 24)));
-				Report(probe, EVENT_RETRACE);
+				Report(EventsRW, probe, EVENT_RETRACE);
 				return;
 			}
 		}
@@ -144,10 +134,10 @@ namespace RTGI
 		uint info = ProbeInfoRW[probe];
 		// Probes in mid-air light only tall characters, smoke and effects. Below the open sky, the game's ambient light fills
 		// in for them. Indoors that is too bright, so there the coarse grid keeps them
-		bool inactive = inside || (!near && (spacing < Spacing || !(SharedData::InInterior || SharedData::HideSky)));
+		bool inactive = inside || (!near && (spacing < Spacing || HasSky()));
 		if (inactive != ((info & PROBE_INACTIVE) != 0)) {
 			ProbeInfoRW[probe] = (info & ~PROBE_INACTIVE) | (inactive ? PROBE_INACTIVE : 0);
-			Report(probe, inactive ? EVENT_INACTIVE : EVENT_ACTIVE);
+			Report(EventsRW, probe, inactive ? EVENT_INACTIVE : EVENT_ACTIVE);
 		}
 	}
 }

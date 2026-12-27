@@ -1,7 +1,6 @@
 #ifndef __RTGI_REFLECTIONS_HLSLI__
 #define __RTGI_REFLECTIONS_HLSLI__
 
-#include "Common/SharedData.hlsli"
 #include "RTGI/FarField.hlsli"
 #include "RTGI/Gather.hlsli"
 
@@ -46,39 +45,30 @@ namespace RTGI
 			return 0.0;
 		float3 alpha;
 		int3 corner = GridCorner(position, fine, alpha);
-		uint2 tiles[8];
-		float weights[8];
+		float4 light = 0.0;
 		float weightSum = 0.0;
 		Knowledge cell = (Knowledge)0;
-		uint i;
-		[loop] for (i = 0; i < 8; i++)
+		[loop] for (uint i = 0; i < 8; i++)
 		{
 			int3 offset = CellCorner(i), coord = corner + offset;
 			uint probe = FindProbe(coord, fine);
 			uint info = ProbeInfo[probe];
-			tiles[i] = ProbeTile(probe);
-			weights[i] = cell.Add(probe, info, CornerWeight(alpha, offset));
-			if (weights[i] > 0.0)
-				weights[i] *= ProbeWeight(info, tiles[i], float3(coord) * GridSpacing(fine) + ProbeData[probe].xyz, surface, position, normal, fine);
-			weightSum += weights[i];
+			float weight = cell.Add(probe, info, CornerWeight(alpha, offset));
+			if (weight <= 0.0)
+				continue;
+			uint2 tile = ProbeTile(probe);
+			weight *= ProbeWeight(info, tile, float3(coord) * GridSpacing(fine) + ProbeData[probe].xyz, surface, position, normal, fine);
+			if (wide < 1.0)
+				light += weight * (1.0 - wide) * ProbeRadiance(tile, direction);
+			if (wide > 0.0)
+				light += weight * wide * BroadAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, direction), 0);
+			weightSum += weight;
 		}
 		if (weightSum <= 0.0)
 			return 0.0;
-
-		float4 light = 0.0;
-		[loop] for (i = 0; i < 8; i++)
-		{
-			if (weights[i] == 0.0)
-				continue;
-			float weight = weights[i] / weightSum;
-			if (wide < 1.0)
-				light += weight * (1.0 - wide) * ProbeRadiance(tiles[i], direction);
-			if (wide > 0.0)
-				light += weight * wide * BroadAtlas.SampleLevel(LinearClampSampler, AtlasUV(tiles[i], IRRADIANCE_TILE, IRRADIANCE_TEXELS, direction), 0);
-		}
 		share *= cell.Share();
 		remaining = 1.0 - share;
-		return share * light;
+		return share * light / weightSum;
 	}
 
 	// The same from the fine grid, with the coarse one for the remaining share

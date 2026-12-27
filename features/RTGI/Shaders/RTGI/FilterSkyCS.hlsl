@@ -1,10 +1,18 @@
+#include "Common/ColorManagement.hlsli"
+#include "RTGI/Common.hlsli"
 #include "RTGI/FarField.hlsli"
-#include "RTGI/Shading.hlsli"
 
 RWTexture2DArray<float4> FilteredSkyRW : register(u0);  // One mip
 
 namespace RTGI
 {
+	TextureCube<float3> SkyTexture : register(t10);
+
+	float3 SkyColor(float3 direction, float mip)
+	{
+		return max(0.0, ColorManagement::SceneToLinear(SkyTexture.SampleLevel(LinearClampSampler, direction, mip)));
+	}
+
 	// Prefilters the sky for a GGX lobe by importance sampling, with a mip per sample that matches its solid angle
 	float3 SkyLobe(float3 direction, float a2)
 	{
@@ -12,8 +20,8 @@ namespace RTGI
 		float2 size;
 		float mips;
 		SkyTexture.GetDimensions(0, size.x, size.y, mips);
-		float3 up = abs(direction.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
-		float3 x = normalize(cross(up, direction)), y = cross(direction, x);
+		float3 x, y;
+		Basis(direction, x, y);
 		float3 sum = 0.0;
 		float weightSum = 0.0;
 		[loop] for (uint i = 0; i < SAMPLES; i++)

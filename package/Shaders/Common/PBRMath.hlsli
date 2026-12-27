@@ -267,17 +267,10 @@ namespace PBR
 		return AddRoughnessVariance(roughness, SpecularAntiAliasingVariance(normalDx, normalDy, 0.25f, 0.18f));
 	}
 
-	/// @brief Estimates linear sky visibility using the receiving leaf's opacity as a proxy for the canopy.
-	float GetFoliageSkyVisibility(float visibility, float opacity)
+	/// @brief Lets extra light through a thin canopy, using the leaf's opacity as a proxy.
+	float GetFoliageShadowVisibility(float shadow, float opacity)
 	{
-		return lerp(1.0f, saturate(visibility), saturate(opacity));
-	}
-
-	/// @brief Allows extra light through the canopy up to the probe sunlight visibility.
-	float GetFoliageShadowVisibility(float shadow, float opacity, float leakCap)
-	{
-		float canopyTransmission = 1.0f - saturate(opacity);
-		return min(lerp(canopyTransmission, 1.0f, saturate(shadow)), max(shadow, leakCap));
+		return lerp(1.0f - saturate(opacity), 1.0f, saturate(shadow));
 	}
 
 	/// @brief Returns the additive back-face ambient after combining the two sides in linear space.

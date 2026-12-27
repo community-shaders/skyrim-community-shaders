@@ -28,12 +28,6 @@ groupshared uint GroupMore;  // Set if a new probe's missing rays are being fill
 // reach it. The others are skipped, as reading and writing them would be most of the cost
 namespace RTGI
 {
-	uint2 PackHalf(float4 v)
-	{
-		uint4 h = f32tof16(v);
-		return h.xz | h.yw << 16;
-	}
-
 	// Whether a ray of this slice reaches the texel
 	bool Reaches(TexelRays packed, uint slice)
 	{

@@ -2,10 +2,10 @@
 
 The probes give surfaces diffuse light and reflections. Each has a setting that turns it off:
 
-| Setting       | Off                                                                                                                            |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Diffuse Light | The game's ambient light, ambient occlusion and directional light in interiors return. The probes still update for reflections |
-| Reflections   | Water uses the game's cube map, and shiny surfaces the ambient light. No dynamic object is traced                              |
+| Setting       | Off                                                                                                                                                  |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Diffuse Light | The game's ambient light, ambient occlusion and directional light in interiors return. The probes still update for reflections                       |
+| Reflections   | Water uses the game's cube map under the open sky and the ambient light elsewhere. Shiny surfaces use the ambient light. No dynamic object is traced |
 
 With both off the scene is dropped and nothing is traced. Switching one back on then loads the scene again, which takes a
 few seconds. Image based lighting gives way to the probes, so it returns with Diffuse Light off.
@@ -27,8 +27,8 @@ The function is fitted to the square root of the light, which varies less than t
 the probes and their weights, so they cost little more than one.
 
 Indoors the result differs from gathering in every pixel by about 1 of 255 on average, for half the time (0.8 instead of
-1.7 ms on the reference machine). Pixels that no sample fits are gathered directly, without trying smaller blocks first. This
-takes only 0.03 to 0.1 ms, so further passes would cost more than they save.
+1.7 ms on the reference machine). Trying smaller blocks for the pixels that no sample fits would cost more than it saves,
+as gathering them directly takes only 0.03 to 0.1 ms.
 
 ### Weight of a probe
 

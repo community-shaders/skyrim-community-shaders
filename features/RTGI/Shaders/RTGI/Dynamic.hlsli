@@ -63,12 +63,13 @@ namespace RTGI
 	{
 		float3 around = normal;
 		if (spread > MIRROR_ALPHA && SharedData::FrameCount) {
-			float2 seed = float2(Random::InterleavedGradientNoise(float2(pixel)), HashFloat(Hash(pixel.x + pixel.y * Dimensions.x)));
+			float2 seed = float2(Random::InterleavedGradientNoise(float2(pixel)), HashFloat(pixel.x + pixel.y * Dimensions.x));
 			float2 random = Random::R2Sequence(SharedData::FrameCount % 64, seed);
 			float slope = spread * sqrt(-log(1.0 - 0.98 * random.x)), sine, cosine;
 			sincos(Math::TAU * random.y, sine, cosine);
-			float3 across = normalize(abs(normal.z) < 0.9 ? cross(normal, float3(0.0, 0.0, 1.0)) : cross(normal, float3(1.0, 0.0, 0.0)));
-			around = normalize(normal + slope * (cosine * across + sine * cross(normal, across)));
+			float3 across, along;
+			Basis(normal, across, along);
+			around = normalize(normal + slope * (cosine * across + sine * along));
 		}
 		return reflect(-view, around);
 	}

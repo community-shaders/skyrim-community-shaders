@@ -68,11 +68,6 @@
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
             { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] }
         ],
-        "RTGI/FilterSkyCS.hlsl": [
-            { "defines": [] },
-            { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] }
-        ],
         "RTGI/OcclusionCS.hlsl": [
             { "defines": ["CORTAO_SAMPLE_COUNT=8"] },
             { "defines": ["CORTAO_SAMPLE_COUNT=12"] },
@@ -112,11 +107,7 @@
                 "defines": ["RAYTRACED_GI", "IBL", "PHYSICAL_SKY", "TERRAIN_BLENDING"]
             },
             {
-                "defines": ["RAYTRACED_GI", "IBL", "PHYSICAL_SKY", "TERRAIN_BLENDING"]
-            },
-            { "defines": ["INTERIOR"] },
-            {
-                "defines": ["INTERIOR", "RAYTRACED_GI", "IBL", "TERRAIN_BLENDING"]
+                "defines": ["RAYTRACED_GI", "IBL", "TERRAIN_BLENDING"]
             }
         ],
         "PostProcessing/ColorGrading/colorgrading.hlsl": [

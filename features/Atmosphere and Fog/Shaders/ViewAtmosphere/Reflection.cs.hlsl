@@ -207,7 +207,7 @@ float3 FogSource(float3 position, float3 direction, float visibility, float phas
 	float3 ambient = fog.fogInscatteringColor.rgb * fog.fogInscatteringColor.a;
 	if (ViewAtmosphere::Data[0].flags.z & 4u) {
 		if (volumetric)
-			ambient = ImageBasedLighting::GetPhaseIBLColorOccluded(direction, g, 1.0, position);
+			ambient = ImageBasedLighting::GetPhaseIBLColor(direction, g, position);
 		else if (fog.useSkyIBL) {
 			const sh2 phase = SphericalHarmonics::EvaluatePhaseHG(-direction, g);
 			float3 skyColor = max(0.0, float3(dot(ImageBasedLighting::SkyIBLTexture.Load(int3(0, 0, 0)), phase),

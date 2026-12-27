@@ -58,7 +58,8 @@ void CortaoWriteFilterOutput(int2 pixel, float4 occlusion)
 	[loop] for (uint i = thread; i < RTGI::FILTER_SIDE * RTGI::FILTER_SIDE; i += RTGI::THREADS * RTGI::THREADS)
 	{
 		int2 pixel = FirstPixel + int2(i % RTGI::FILTER_SIDE, i / RTGI::FILTER_SIDE);
-		GroupPacked[i] = asuint(PackedTexture[pixel]);
+		// Outside the rendered area the texture holds older frames
+		GroupPacked[i] = all(uint2(pixel) < RTGI::Dimensions) ? asuint(PackedTexture[pixel]) : 0;
 		uint4 raw = uint4(RawOcclusionTexture[pixel] * 255.0 + 0.5);
 		GroupRaw[i] = raw.x | raw.y << 8 | raw.z << 16 | raw.w << 24;
 	}

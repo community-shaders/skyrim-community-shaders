@@ -2,6 +2,7 @@
 #define __RTGI_COMMON_HLSLI__
 
 #include "Common/Math.hlsli"
+#include "Common/SharedData.hlsli"
 
 // World space probes on two grids: a coarse one over the loaded cells and a fine one around the camera. Probes come
 // from a fixed pool and are only assigned to grid points near the camera and to those that the screen or the rays need;
@@ -122,6 +123,12 @@ namespace RTGI
 	SamplerState LinearClampSampler : register(s0);
 #endif
 
+	// Whether rays that hit nothing see the sky
+	bool HasSky()
+	{
+		return !(SharedData::InInterior || SharedData::HideSky);
+	}
+
 	float2 OctEncode(float3 n)
 	{
 		n /= abs(n.x) + abs(n.y) + abs(n.z);
@@ -183,11 +190,11 @@ namespace RTGI
 	// comparable rays. The others rotate every cycle, which averages out what a single set misses
 	float3 RayDirection(uint ray, float4 rotation)
 	{
-		static const float4 STILL = float4(0.3535534, 0.1913417, 0.4619398, 0.7905694);
+		static const float4 STILL = float4(0.3535534, 0.1913417, 0.4619398, 0.7905694);  // Unit quaternion
 		bool stays = FixedRay(ray);
 		uint index = stays ? ray / FIXED_RAY_STRIDE : ray - ray / FIXED_RAY_STRIDE - 1;
 		uint count = stays ? FIXED_RAYS : RAYS_PER_PROBE - FIXED_RAYS;
-		float4 q = stays ? normalize(STILL) : rotation;
+		float4 q = stays ? STILL : rotation;
 		float z = 1.0 - (2.0 * float(index) + 1.0) / float(count);
 		float2 turn;
 		sincos(Math::TAU * frac(float(index) * 0.61803399), turn.y, turn.x);
@@ -204,13 +211,26 @@ namespace RTGI
 		return normalize(faces[texel.z]);
 	}
 
+	// Two unit vectors perpendicular to a direction and to each other
+	void Basis(float3 direction, out float3 across, out float3 along)
+	{
+		across = normalize(cross(direction, abs(direction.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+		along = cross(direction, across);
+	}
+
+	// Four half floats. UnpackRay reverses it
+	uint2 PackHalf(float4 v)
+	{
+		uint4 h = f32tof16(v);
+		return h.xz | h.yw << 16;
+	}
+
 	// Radiance and distance as four half floats. Distance 0 means not traced, below 0 a back face
 	uint2 PackRay(float3 radiance, float range)
 	{
 		radiance = min(radiance, 60000.0);
 		float stored = clamp(abs(range), 1e-3, MAX_RAY_DISTANCE);
-		uint4 h = f32tof16(float4(radiance, range < 0.0 ? -stored : stored));
-		return uint2(h.x | (h.y << 16), h.z | (h.w << 16));
+		return PackHalf(float4(radiance, range < 0.0 ? -stored : stored));
 	}
 
 	float4 UnpackRay(uint2 p)
@@ -357,7 +377,16 @@ namespace RTGI
 	float ProbeHysteresis(uint info)
 	{
 		float shortest = 1.0 / max(1.0 - Hysteresis, 1e-3);
-		return 1.0 - 1.0 / clamp(shortest + float(info >> PROBE_AGE_SHIFT), shortest, max(LongestHistory, shortest));
+		return 1.0 - 1.0 / min(shortest + float(info >> PROBE_AGE_SHIFT), max(LongestHistory, shortest));
+	}
+
+	// Appends an event for the CPU. The first element counts them
+	void Report(RWStructuredBuffer<uint> events, uint probe, uint event)
+	{
+		uint slot;
+		InterlockedAdd(events[0], 1, slot);
+		if (slot < MAX_EVENTS)
+			events[slot + 1] = probe | (event << 24);
 	}
 
 	// Rounds stochastically to half float precision. Stores truncate, and with a long history a step up is often smaller

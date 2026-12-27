@@ -12,10 +12,11 @@ Grid points are candidates; probes are only created where they are needed, and i
 A pool of 16384 probes serves both. `ProbeTable` maps grid points to probes. It wraps around, so a moving camera does not
 move any data.
 
-**Requests.** Pixels mark the probes they read, called _visible_ below, and list the missing ones. The rays of visible
-probes do the same where they hit. The CPU assigns probes to the listed points, those of the screen first. If the pool is
-full, unused probes are reassigned. Points that the screen reads may also take probes that only light visible ones, and
-last those that recently left the screen. These are kept for up to a minute, because the camera often turns back.
+**Requests.** Pixels mark the probes they read, called _visible_ below, and list the missing ones. With _Multiple Bounces_
+on, the rays of visible probes do the same where they hit. The CPU assigns probes to the listed points, those of the
+screen first. If the pool is full, unused probes are reassigned. Points that the screen reads may also take probes that
+only light visible ones, and last those that recently left the screen. These are kept for up to a minute, because the
+camera often turns back.
 
 **Near the camera.** The 16x16x8 coarse points around the camera get probes without a request, except for resting points
 (see below). Other points cannot take these probes, so that light is ready when the camera turns. If nothing uses them
@@ -55,14 +56,15 @@ Mean difference between the gathered light and rays traced from each surface, ou
 
 ## Contents
 
-| Data       | Size per probe | Format         | Use                                                      |
-| ---------- | -------------- | -------------- | -------------------------------------------------------- |
-| Rays       | 256            | 4 half floats  | Radiance and distance of the last trace of each ray      |
-| Irradiance | 6x6            | `R16G16B16A16` | Diffuse light                                            |
-| Broad      | 6x6            | `R16G16B16A16` | Rough reflections: light without the sky, sky visibility |
-| Distance   | 14x14          | `R16G16`       | Mean distance and mean squared distance, for visibility  |
-| Radiance   | 30x30          | `R16G16B16A16` | Sharp reflections: light without the sky, sky visibility |
-| State      | 32 bits        | `uint`         | Back faces, rain shelter, fade-in, age, flags            |
+| Data       | Size per probe  | Format         | Use                                                                     |
+| ---------- | --------------- | -------------- | ----------------------------------------------------------------------- |
+| Rays       | 256             | 4 half floats  | Radiance and distance of the last trace of each ray                     |
+| Irradiance | 6x6             | `R16G16B16A16` | Diffuse light                                                           |
+| Broad      | 6x6             | `R16G16B16A16` | Rough reflections: light without the sky, sky visibility                |
+| Distance   | 14x14           | `R16G16`       | Mean distance and mean squared distance, for visibility                 |
+| Radiance   | 30x30           | `R16G16B16A16` | Sharp reflections: light without the sky, sky visibility                |
+| Sums       | 6x6, 6x6, 14x14 | `R32G32B32A32` | Running sums of irradiance, broad and distance, see [Updates](#updates) |
+| State      | 32 bits         | `uint`         | Back faces, rain shelter, fade-in, age, flags                           |
 
 All maps are octahedral with a border of one texel.
 
@@ -85,13 +87,13 @@ the rays of a thread group mostly share a direction, which makes the traversal c
 **Rate.** A nearby visible probe completes a cycle within the _Update Time_, but at most one slice per frame. Others are
 slower:
 
-| Probe                                  | Rate            |
-| -------------------------------------- | --------------- |
-| Beyond 16 m                            | 16 m / distance |
-| Not visible, but lights visible probes | x 1/2           |
-| Not visible                            | x 1/4           |
-| Was visible before                     | x 1/16          |
-| Near the camera, but never read        | x 1/16          |
+| Probe                                   | Rate            |
+| --------------------------------------- | --------------- |
+| Beyond 16 m                             | 16 m / distance |
+| Not visible, but lights visible probes  | x 1/2           |
+| Not visible                             | x 1/4           |
+| Was visible before, not near the camera | x 1/16          |
+| Near the camera, but never read         | x 1/16          |
 
 Probes within two cells of the camera always have the full rate, as arms and held items read them without marking them.
 

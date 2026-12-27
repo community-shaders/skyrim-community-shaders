@@ -86,7 +86,7 @@ public:
 		bool DiffuseLight = true;      ///< The probes' light takes the place of the game's ambient light and ambient occlusion
 		bool Reflections = true;       ///< Reflections come from the probes. With both off nothing is traced
 		float UpdateTime = 1.0f;       ///< Seconds in which nearby visible probes retrace all their rays
-		float Hysteresis = 0.97f;      ///< Share of its history a probe keeps per update
+		float Hysteresis = 0.97f;      ///< Least share of its history a probe keeps per update. It grows while the light is stable
 		float SkyIntensity = 1.0f;     ///< Multiplier for the sky in reflections, except those of water
 		float DiffuseBoost = 1.5f;     ///< Colours that light bounces off are raised to the power of 1 / this
 		uint GameAmbient = 1;          ///< Where the game's ambient light is added. 0: on surfaces and ray hits, 1: only on ray hits
@@ -106,8 +106,8 @@ public:
 
 private:
 	// Many of these are repeated by the shaders. Mirrors Common.hlsli
-	static constexpr int kLoadedCells = 5;                    ///< Cells per side that the grid covers
 	static constexpr DirectX::XMINT3 kRing{ 256, 256, 128 };  ///< Table size in grid points, powers of two: the moving window wraps around in it
+	static const DirectX::XMINT3 kGridCounts;                 ///< Points of the moving window
 	static constexpr uint kRingPlaces = kRing.x * kRing.y * kRing.z;
 	static constexpr int kFineSide = 32;                                              ///< Fine grid points per side, a power of two, at half the spacing
 	static constexpr uint kPlaces = kRingPlaces + kFineSide * kFineSide * kFineSide;  ///< Table entries of both grids
@@ -132,11 +132,11 @@ private:
 	static constexpr uint kMaxEvents = 2 * kProbes;  ///< At most two per probe and frame
 	static constexpr float kLightingRate = 0.5f;     ///< Update rate of probes that are not visible but light visible ones
 	static constexpr float kOffscreenRate = 0.25f;   ///< Update rate of all other probes
-	static constexpr float kLeftRate = 0.0625f;      ///< Update rate of probes that were visible before, as the probes that light them may be gone and faster updates would make them drift. Also of those near the camera that nothing ever read
+	static constexpr float kLeftRate = 0.0625f;      ///< Update rate of probes away from the camera that were visible before, as the probes that light them may be gone and faster updates would make them drift. Also of those near the camera that nothing ever read
 	static constexpr uint kUnknownFrames = 24;       ///< New probes count as visible for this long, until the first readback
 	static constexpr double kTurnBackTime = 60.0;    ///< Seconds that probes stay reserved after leaving the screen, if the pool allows
 	static constexpr uint kReadbacks = 4;
-	static constexpr uint kCubeMips = 6;  ///< Mirrors LAST_CUBE_MIP in FarField.hlsli
+	static constexpr uint kCubeMips = 6;  ///< Mips of the filtered sky and the far field. LAST_CUBE_MIP in FarField.hlsli is one less
 	static constexpr uint kFarFieldSide = 32;
 	static constexpr uint kArrivalBudget = 4;  ///< Multiplier for kFirstBudget after a cell change, a jump of the light, or while a quarter of all probes wait
 
@@ -236,7 +236,7 @@ private:
 	struct ProbeState
 	{
 		GridPoint point;             ///< Grid point it is assigned to
-		uint traces = 0;             ///< Slices traced
+		uint traces = 0;             ///< Next slice to trace: cycle * slices per cycle + slice. New probes start in the current cycle
 		std::uint64_t resetAt = 0;   ///< Schedule frame of its last assignment
 		std::uint64_t seenAt = 0;    ///< Schedule frame in which the screen last used it
 		double leftAt = 0.0;         ///< Clock at that time
@@ -283,6 +283,9 @@ private:
 	bool InWindow(const GridPoint& a_point) const;
 	bool NearEye(const GridPoint& a_point) const;
 	void KeepCamera();
+	using SetViews = decltype(&ID3D11DeviceContext::PSSetShaderResources);
+	/** @brief Binds the probe views of Forward.hlsli to the shader stage of a_set, or unbinds them. */
+	void BindProbes(SetViews a_set, bool a_bind);
 	void BindForward();
 	void UnbindForward();
 	/** @brief Share of the game's ambient light that ray hits get. */
@@ -385,7 +388,7 @@ private:
 	std::vector<uint> changedPlaces;
 	std::vector<GridPoint> requested;
 	std::vector<bool> isRequested;  ///< Per grid point
-	DirectX::XMINT3 gridBase{}, gridCounts{}, fineBase{}, nearCorner{};
+	DirectX::XMINT3 gridBase{}, fineBase{}, nearCorner{};
 	std::uint64_t gridMovedAt = 0;  ///< Schedule frame
 	float3 gridEye{};
 	std::optional<std::array<float, 7>> bakedSettings;  ///< Settings of other features that the baked colours contain

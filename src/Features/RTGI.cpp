@@ -1,7 +1,5 @@
 #include "RTGI.h"
 
-#include <DirectXTex.h>
-
 #include <DDSTextureLoader.h>
 
 #include "CloudShadows.h"
@@ -57,6 +55,13 @@ namespace
 	bool MapIsOpen()
 	{
 		return globals::game::ui->IsMenuOpen(RE::MapMenu::MENU_NAME);
+	}
+
+	// Mirrors HasSky in Common.hlsli
+	bool HasSky()
+	{
+		const auto* sky = globals::game::sky;
+		return !Util::IsInterior() && !(sky && sky->flags.any(RE::Sky::Flags::kHideSky));
 	}
 
 	// The shaders repeat these. Mirrors Common.hlsli and DebugCS.hlsl
@@ -298,43 +303,47 @@ void RTGI::DrawSettings()
 	tooltip(T(TKEY("reflections_tooltip"), "Water and shiny surfaces reflect what surrounds them. With Diffuse Light off too, nothing is traced, which is the fastest."));
 
 	ImGui::SeparatorText(T(TKEY("light"), "Light"));
-	ImGui::BeginDisabled(!settings.Reflections);
-	ImGui::SliderFloat(T(TKEY("sky_intensity"), "Reflected Sky"), &settings.SkyIntensity, 0.0f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	tooltip(T(TKEY("sky_intensity_tooltip"), "Brightness of the sky in the reflections of shiny surfaces. Water is not affected."));
-	ImGui::EndDisabled();
-	ImGui::BeginDisabled(!SwitchedOn());
-	ImGui::SliderFloat(T(TKEY("diffuse_boost"), "Diffuse Colour Boost"), &settings.DiffuseBoost, 1.0f, kMostBoost, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-	tooltip(T(TKEY("diffuse_boost_tooltip"), "Brightens the colours that light bounces off, so that more of it reaches dark places. Surfaces themselves look the same. 1 is physically correct."));
-	const char* const ambients[] = {
-		T(TKEY("game_ambient_everywhere"), "On All Surfaces"),
-		T(TKEY("game_ambient_bounced"), "Only Bounced"),
-	};
-	static_assert(IM_ARRAYSIZE(ambients) == kGameAmbients);
-	ImGui::Combo(T(TKEY("game_ambient"), "Game's Ambient Light"), (int*)&settings.GameAmbient, ambients, IM_ARRAYSIZE(ambients));
-	tooltip(T(TKEY("game_ambient_tooltip"), "The game lights every surface evenly from all sides. This light can be added to all surfaces, or only to what the probes see, so that it arrives as soft bounced light."));
-	ImGui::SliderFloat(T(TKEY("ambient_interior"), "Ambient Intensity: Interiors"), &settings.AmbientInterior, 0.0f, 1.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-	tooltip(T(TKEY("ambient_interior_tooltip"), "How much of the game's ambient light is added. 0 uses only the traced light."));
-	ImGui::SliderFloat(T(TKEY("ambient_exterior"), "Ambient Intensity: Exteriors"), &settings.AmbientExterior, 0.0f, 1.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-	tooltip(T(TKEY("ambient_exterior_tooltip"), "How much of the game's ambient light is added outdoors. Rays that reach the sky already bring this light, so this comes on top of it."));
-	const char* const suns[] = {
-		T(TKEY("interior_sun_game"), "As in the Game"),
-		T(TKEY("interior_sun_bounced"), "Only Bounced"),
-		T(TKEY("interior_sun_shadowed"), "Only Bounced, With Shadows"),
-	};
-	static_assert(IM_ARRAYSIZE(suns) == kInteriorSuns);
-	ImGui::Combo(T(TKEY("interior_sun"), "Directional Light: Interiors"), (int*)&settings.InteriorSun, suns, IM_ARRAYSIZE(suns));
-	tooltip(T(TKEY("interior_sun_tooltip"), "Many interiors have a directional light without shadows, which lights every surface from one side. It can be left out there and only light what the probes see, so that it arrives as soft bounced light."));
-	ImGui::Checkbox(T(TKEY("multi_bounce"), "Multiple Bounces"), &settings.MultiBounce);
-	tooltip(T(TKEY("multi_bounce_tooltip"), "Light keeps bouncing between surfaces instead of only once. Costs little."));
-	ImGui::EndDisabled();
-	ImGui::BeginDisabled(!settings.Reflections);
-	ImGui::Checkbox(T(TKEY("reflect_dynamic"), "Characters and Loose Objects in Reflections"), &settings.ReflectDynamic);
-	tooltip(T(TKEY("reflect_dynamic_tooltip"), "Water and shiny surfaces reflect nearby people, creatures and loose objects. Costs one ray per reflective pixel while any are near."));
-	ImGui::EndDisabled();
-	ImGui::BeginDisabled(!settings.DiffuseLight);
-	ImGui::Checkbox(T(TKEY("ambient_occlusion"), "Ambient Occlusion"), &settings.AmbientOcclusion);
-	tooltip(T(TKEY("ambient_occlusion_tooltip"), "Contact shadows in corners and creases, for ambient light and for all lights."));
-	ImGui::EndDisabled();
+	{
+		auto _ = Util::DisableGuard(!settings.Reflections);
+		ImGui::SliderFloat(T(TKEY("sky_intensity"), "Reflected Sky"), &settings.SkyIntensity, 0.0f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		tooltip(T(TKEY("sky_intensity_tooltip"), "Brightness of the sky in the reflections of shiny surfaces. Water is not affected."));
+	}
+	{
+		auto _ = Util::DisableGuard(!SwitchedOn());
+		ImGui::SliderFloat(T(TKEY("diffuse_boost"), "Diffuse Colour Boost"), &settings.DiffuseBoost, 1.0f, kMostBoost, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		tooltip(T(TKEY("diffuse_boost_tooltip"), "Brightens the colours that light bounces off, so that more of it reaches dark places. Surfaces themselves look the same. 1 is physically correct."));
+		const char* const ambients[] = {
+			T(TKEY("game_ambient_everywhere"), "On All Surfaces"),
+			T(TKEY("game_ambient_bounced"), "Only Bounced"),
+		};
+		static_assert(IM_ARRAYSIZE(ambients) == kGameAmbients);
+		ImGui::Combo(T(TKEY("game_ambient"), "Game's Ambient Light"), (int*)&settings.GameAmbient, ambients, IM_ARRAYSIZE(ambients));
+		tooltip(T(TKEY("game_ambient_tooltip"), "The game lights every surface evenly from all sides. This light can be added to all surfaces, or only to what the probes see, so that it arrives as soft bounced light."));
+		ImGui::SliderFloat(T(TKEY("ambient_interior"), "Ambient Intensity: Interiors"), &settings.AmbientInterior, 0.0f, 1.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+		tooltip(T(TKEY("ambient_interior_tooltip"), "How much of the game's ambient light is added. 0 uses only the traced light."));
+		ImGui::SliderFloat(T(TKEY("ambient_exterior"), "Ambient Intensity: Exteriors"), &settings.AmbientExterior, 0.0f, 1.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+		tooltip(T(TKEY("ambient_exterior_tooltip"), "How much of the game's ambient light is added outdoors. Rays that reach the sky already bring this light, so this comes on top of it."));
+		const char* const suns[] = {
+			T(TKEY("interior_sun_game"), "As in the Game"),
+			T(TKEY("interior_sun_bounced"), "Only Bounced"),
+			T(TKEY("interior_sun_shadowed"), "Only Bounced, With Shadows"),
+		};
+		static_assert(IM_ARRAYSIZE(suns) == kInteriorSuns);
+		ImGui::Combo(T(TKEY("interior_sun"), "Directional Light: Interiors"), (int*)&settings.InteriorSun, suns, IM_ARRAYSIZE(suns));
+		tooltip(T(TKEY("interior_sun_tooltip"), "Many interiors have a directional light without shadows, which lights every surface from one side. It can be left out there and only light what the probes see, so that it arrives as soft bounced light. With shadows, walls block it, which leaves closed rooms darker and costs extra rays."));
+		ImGui::Checkbox(T(TKEY("multi_bounce"), "Multiple Bounces"), &settings.MultiBounce);
+		tooltip(T(TKEY("multi_bounce_tooltip"), "Light keeps bouncing between surfaces instead of only once. Costs little."));
+	}
+	{
+		auto _ = Util::DisableGuard(!settings.Reflections);
+		ImGui::Checkbox(T(TKEY("reflect_dynamic"), "Characters and Loose Objects in Reflections"), &settings.ReflectDynamic);
+		tooltip(T(TKEY("reflect_dynamic_tooltip"), "Water and shiny surfaces reflect nearby people, creatures and loose objects. Costs one ray per reflective pixel while any are near."));
+	}
+	{
+		auto _ = Util::DisableGuard(!settings.DiffuseLight);
+		ImGui::Checkbox(T(TKEY("ambient_occlusion"), "Ambient Occlusion"), &settings.AmbientOcclusion);
+		tooltip(T(TKEY("ambient_occlusion_tooltip"), "Contact shadows in corners and creases, for ambient light and for all lights."));
+	}
 
 	ImGui::SeparatorText(T(TKEY("quality"), "Quality"));
 	{
@@ -348,16 +357,19 @@ void RTGI::DrawSettings()
 		ImGui::Combo(T(TKEY("occlusion_quality"), "Ambient Occlusion Quality"), (int*)&settings.OcclusionQuality, qualities, IM_ARRAYSIZE(qualities));
 	}
 	tooltip(T(TKEY("occlusion_quality_tooltip"), "Samples per pixel: 8, 12 or 16. More samples are less noisy but cost more."));
-	ImGui::SliderFloat(T(TKEY("update_time"), "Update Time"), &settings.UpdateTime, 0.25f, 4.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
-	tooltip(T(TKEY("update_time_tooltip"), "Time in which nearby visible probes update completely, at least 32 frames. Distant and hidden probes take longer. Higher values cost less but react more slowly."));
-	ImGui::SliderFloat(T(TKEY("hysteresis"), "Hysteresis"), &settings.Hysteresis, 0.0f, 0.99f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-	tooltip(T(TKEY("hysteresis_tooltip"), "Share of its previous light a probe keeps in each update. Higher values are more stable but react more slowly."));
-	ImGui::SliderFloat(T(TKEY("normal_bias"), "Normal Bias"), &settings.NormalBias, 0.0f, 1.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-	tooltip(T(TKEY("normal_bias_tooltip"), "Offsets probe lookups away from the surface. Raise it if surfaces show dark patches."));
-	ImGui::SliderFloat(T(TKEY("view_bias"), "View Bias"), &settings.ViewBias, 0.0f, 2.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-	tooltip(T(TKEY("view_bias_tooltip"), "Offsets probe lookups towards the camera."));
-	ImGui::SliderFloat(T(TKEY("surface_distance"), "Probe Surface Distance"), &settings.SurfaceDistance, 0.0f, 0.5f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-	tooltip(T(TKEY("surface_distance_tooltip"), "Probes closer to a surface than this move away from it."));
+	{
+		auto _ = Util::DisableGuard(!SwitchedOn());
+		ImGui::SliderFloat(T(TKEY("update_time"), "Update Time"), &settings.UpdateTime, 0.25f, 4.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+		tooltip(T(TKEY("update_time_tooltip"), "Time in which nearby visible probes update completely, at least 32 frames. Distant and hidden probes take longer. Higher values cost less but react more slowly."));
+		ImGui::SliderFloat(T(TKEY("hysteresis"), "Hysteresis"), &settings.Hysteresis, 0.0f, 0.99f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+		tooltip(T(TKEY("hysteresis_tooltip"), "Least share of its previous light a probe keeps in each update. It rises on its own while the light is steady. Higher values are more stable but react more slowly."));
+		ImGui::SliderFloat(T(TKEY("normal_bias"), "Normal Bias"), &settings.NormalBias, 0.0f, 1.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+		tooltip(T(TKEY("normal_bias_tooltip"), "Offsets probe lookups away from the surface. Raise it if surfaces show dark patches."));
+		ImGui::SliderFloat(T(TKEY("view_bias"), "View Bias"), &settings.ViewBias, 0.0f, 2.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+		tooltip(T(TKEY("view_bias_tooltip"), "Offsets probe lookups towards the camera, so that surfaces do not shadow themselves. Raise it if dark patches remain with Normal Bias."));
+		ImGui::SliderFloat(T(TKEY("surface_distance"), "Probe Surface Distance"), &settings.SurfaceDistance, 0.0f, 0.5f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+		tooltip(T(TKEY("surface_distance_tooltip"), "Probes closer to a surface than this move away from it, as they would see little but that surface. Near the camera, values above 0.3 m have no further effect."));
+	}
 }
 
 void RTGI::DrawDebugSection()
@@ -382,7 +394,7 @@ void RTGI::DrawDebugSection()
 		T(TKEY("debug_view_reflection"), "Gathered Reflections"),
 		T(TKEY("debug_view_dynamic"), "Traced Dynamic Objects"),
 	};
-	int view = static_cast<int>(std::min(settings.DebugView, kDebugViews - 1));
+	int view = static_cast<int>(settings.DebugView);
 	if (ImGui::Combo(T(TKEY("debug_view"), "Debug View"), &view, views.data(), static_cast<int>(views.size())))
 		settings.DebugView = static_cast<uint>(view);
 	if (settings.DebugView) {
@@ -404,7 +416,7 @@ void RTGI::DrawDebugSection()
 	line(T(TKEY("stat_pending"), "Waiting to be built"), std::format("{}", s.pendingMeshes));
 	line(T(TKEY("stat_memory"), "Memory"), std::format("{} MB", (s.bytes + fixedBytes) >> 20));
 	line(T(TKEY("stat_cpu"), "Scene tracking (peak)"), std::format("{:.2f} ms ({:.2f} ms)", s.cpuMs, s.cpuPeakMs));
-	line(T(TKEY("stat_dynamic"), "Characters and loose objects (posed, CPU time per frame)"), std::format("{} ({}, {:.2f} ms)", s.dynamicMeshes, s.posedMeshes, s.dynamicMs));
+	line(T(TKEY("stat_dynamic"), "Characters and loose objects (all posed meshes, CPU time with moving scenery)"), std::format("{} ({}, {:.2f} ms)", s.dynamicMeshes, s.posedMeshes, s.dynamicMs));
 	line(T(TKEY("stat_probes_used"), "Probes in use"), std::format("{} / {}", heldCount, kProbes));
 	line(T(TKEY("stat_probes"), "Grid points skipped (inside or far from geometry)"), std::format("{}", RestingCount()));
 }
@@ -426,6 +438,7 @@ void RTGI::LoadSettings(json& o_json)
 	settings.AmbientExterior = std::clamp(settings.AmbientExterior, 0.0f, 1.0f);
 	settings.InteriorSun = std::min(settings.InteriorSun, kInteriorSuns - 1);
 	settings.OcclusionQuality = std::min(settings.OcclusionQuality, static_cast<uint>(kOcclusionSamples.size() - 1));
+	settings.DebugView = std::min(settings.DebugView, kDebugViews - 1);
 }
 
 void RTGI::SaveSettings(json& o_json)
@@ -548,7 +561,7 @@ void RTGI::SetupResources()
 {
 	auto* device = globals::d3d::device;
 	// The probe shaders read these formats from textures they write, which Direct3D 11 leaves optional
-	formatsSupported = std::ranges::all_of(std::array{ DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT }, [&](DXGI_FORMAT a_format) {
+	formatsSupported = std::ranges::all_of(std::array{ DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16_FLOAT }, [&](DXGI_FORMAT a_format) {
 		D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support{ .InFormat = a_format };
 		return SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) && (support.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD);
 	});
@@ -669,21 +682,13 @@ void RTGI::SetupResources()
 	}
 
 	for (const auto* texture : { &irradianceAtlas, &irradianceSum, &broadAtlas, &broadSum, &distanceAtlas, &distanceSum, &radianceAtlas, &irradianceTexture, &reflectedDynamic, &rawOcclusionTexture, &occlusionTexture }) {
-		const auto& desc = (*texture)->desc;
-		fixedBytes += static_cast<std::uint64_t>(desc.Width) * desc.Height * DirectX::BitsPerPixel(desc.Format) / CHAR_BIT;
+		fixedBytes += Util::ResourceBytes((*texture)->resource.get());
 		// Read and written every frame. Where video memory runs out, the game's textures give way first
 		(*texture)->resource->SetEvictionPriority(DXGI_RESOURCE_PRIORITY_HIGH);
 	}
-	for (const auto* buffer : { &rays, &previousRays, &requests, &tableChanges, &blockPixels, &blockSamples, &missedPixels, &dynamicHits }) {
-		D3D11_BUFFER_DESC desc{};
-		winrt::com_ptr<ID3D11Buffer> resource;
-		ResourceOf((*buffer)->SRV()).as(resource);
-		resource->GetDesc(&desc);
-		fixedBytes += desc.ByteWidth;
-	}
-	fixedBytes += kPlaces * sizeof(std::uint16_t);
-	for (uint mip = 0; mip < packedDepth->desc.MipLevels; ++mip)
-		fixedBytes += static_cast<std::uint64_t>(std::max(width >> mip, 1u)) * std::max(height >> mip, 1u) * sizeof(float);
+	for (const auto* buffer : { &rays, &previousRays, &requests, &tableChanges, &blockPixels, &blockSamples, &missedPixels, &dynamicHits })
+		fixedBytes += Util::ResourceBytes(ResourceOf((*buffer)->SRV()).get());
+	fixedBytes += Util::ResourceBytes(probeTable->resource.get()) + Util::ResourceBytes(packedDepth->resource.get());
 
 	probes.resize(kProbes);
 	table.resize(kPlaces);
@@ -757,7 +762,7 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 	const std::lock_guard lock(shaderMutex);
 	if (shader.finished)
 		shader.program = std::exchange(shader.finished, nullptr);
-	const uint quality = std::min(settings.OcclusionQuality, static_cast<uint>(kOcclusionSamples.size() - 1));
+	const uint quality = settings.OcclusionQuality;
 	// The shader of the old quality stays in use until the new one is compiled
 	const bool stale = a_kernel == kOcclusion && std::exchange(occlusionQuality, quality) != quality;
 	if (shader.state == ShaderState::kNone || stale) {
@@ -863,12 +868,16 @@ namespace
 	constexpr float kSpacing = 2.0f * kUnitsPerMetre;  // Between probes
 	constexpr float kFineSpacing = 0.5f * kSpacing;    // Fine grid
 	constexpr float kCellSize = 4096.0f;
+	constexpr int kLoadedCells = 5;                                                     // Cells per side that the grid covers
+	constexpr int kAcross = static_cast<int>(kLoadedCells * kCellSize / kSpacing) + 3;  // Grid points per side
 
 	uint RingPlace(const DirectX::XMINT3& a_coord, const DirectX::XMINT3& a_ring)
 	{
 		return static_cast<uint>((a_coord.x & (a_ring.x - 1)) + a_ring.x * ((a_coord.y & (a_ring.y - 1)) + a_ring.y * (a_coord.z & (a_ring.z - 1))));
 	}
 }
+
+const DirectX::XMINT3 RTGI::kGridCounts{ kAcross, kAcross, kRing.z };
 
 uint RTGI::PlaceOf(const GridPoint& a_point)
 {
@@ -880,7 +889,7 @@ bool RTGI::InWindow(const GridPoint& a_point) const
 	const auto inside = [](int a_at, int a_base, int a_count) { return a_at >= a_base && a_at < a_base + a_count; };
 	const auto& at = a_point.coord;
 	const auto& base = a_point.fine ? fineBase : gridBase;
-	const auto counts = a_point.fine ? DirectX::XMINT3{ kFineSide, kFineSide, kFineSide } : gridCounts;
+	const auto counts = a_point.fine ? DirectX::XMINT3{ kFineSide, kFineSide, kFineSide } : kGridCounts;
 	return inside(at.x, base.x, counts.x) && inside(at.y, base.y, counts.y) && inside(at.z, base.z, counts.z);
 }
 
@@ -995,14 +1004,12 @@ void RTGI::MoveGrid()
 	// Horizontally the grid covers whole cells, vertically it follows the camera in steps of kStep points
 	constexpr int kStep = 16;
 	const auto start = [](float a_eye) { return FloorDivide((FloorDivide(a_eye, kCellSize) - kLoadedCells / 2) * kCellSize, kSpacing); };
-	constexpr int kAcross = static_cast<int>(kLoadedCells * kCellSize / kSpacing) + 3;
 	static_assert(kAcross <= kRing.x);
 	DirectX::XMINT3 base{ start(eye.x), start(eye.y), gridBase.z };
 	if (!gridPlaced || std::abs(at.z - (base.z + kRing.z / 2)) > kStep)
 		base.z = at.z - kRing.z / 2;
 	if (!gridPlaced || base.x != gridBase.x || base.y != gridBase.y || base.z != gridBase.z) {
 		gridBase = base;
-		gridCounts = { kAcross, kAcross, kRing.z };
 		gridMovedAt = scheduleFrame;
 		if (!gridPlaced) {
 			ReleaseAll();
@@ -1316,8 +1323,6 @@ void RTGI::UpdateSky()
 
 void RTGI::PlaceLights(std::span<const RTGIScene::LightGrid::Sphere> a_lights)
 {
-	if (!lightCells)
-		return;
 	const auto words = lightGrid.Place(a_lights);
 	lightCells->UpdatePartial(words.data(), words.size_bytes());
 }
@@ -1330,7 +1335,7 @@ void RTGI::UpdateConstants()
 	data.gridEye = gridEye;
 	data.spacing = kSpacing;
 	data.gridBase = gridBase;
-	data.gridCounts = gridCounts;
+	data.gridCounts = kGridCounts;
 	data.fadeStep = arriving || firstLight ? kFadedIn : kFadeStep;
 	data.fullCount = fullCount;
 	data.sliceCount = sliceCount;
@@ -1373,8 +1378,8 @@ void RTGI::BindFrame()
 	BindSharedConstants();
 	ID3D11Buffer* camera = worldCamera.get();
 	context->CSSetConstantBuffers(12, 1, &camera);
-	ID3D11SamplerState* samplers[]{ clampSampler.get(), borderSampler.get() };
-	context->CSSetSamplers(0, ARRAYSIZE(samplers), samplers);
+	ID3D11SamplerState* sampler = clampSampler.get();
+	context->CSSetSamplers(0, 1, &sampler);
 
 	const auto scene = tracker->Views();
 	const auto& lights = globals::features::lightLimitFix;
@@ -1445,7 +1450,7 @@ void RTGI::Unbind()
 void RTGI::Run(Kernel a_kernel, const char* a_name, uint a_x, uint a_y, uint a_z)
 {
 	auto* shader = GetShader(a_kernel);
-	if (!shader || !a_x || !a_y)
+	if (!shader)
 		return;
 	auto* context = globals::d3d::context;
 	context->CSSetShader(shader, nullptr, 0);
@@ -1477,8 +1482,6 @@ void RTGI::UpdateProbes()
 	if (std::exchange(tableStale, false))
 		context->ClearUnorderedAccessViewUint(probeTable->uav.get(), zero);
 
-	ID3D11Buffer* constants = constantBuffer->CB();
-	context->CSSetConstantBuffers(0, 1, &constants);
 	if (!raysListed) {
 		constexpr uint kGroup = 64;
 		Bind({}, { rayTable->UAV() });
@@ -1493,7 +1496,6 @@ void RTGI::UpdateProbes()
 			for (const uint place : std::span(changedPlaces).subspan(first, std::min<std::size_t>(changedPlaces.size() - first, kMostChanges)))
 				changeList.push_back({ place, table[place] });
 			changeList.resize(DivideRoundUp(static_cast<uint>(changeList.size()), kGroup) * kGroup, changeList.back());
-			Bind({ nullptr }, {});
 			tableChanges->UpdatePartial(changeList.data(), changeList.size() * sizeof(changeList[0]));
 			Bind({ tableChanges->SRV() }, { probeTable->uav.get() });
 			Run(kUpdateTable, "RTGI::UpdateTable", static_cast<uint>(changeList.size()) / kGroup);
@@ -1502,7 +1504,7 @@ void RTGI::UpdateProbes()
 	}
 	if (!resetList.empty()) {
 		resetListBuffer->UpdatePartial(resetList.data(), resetList.size() * sizeof(resetList[0]));
-		Bind({ resetListBuffer->SRV() }, { rays->UAV(), probeInfo->UAV(), probeData->UAV(), probeVariability->UAV(), probeCell->UAV() });
+		Bind({ resetListBuffer->SRV() }, { probeInfo->UAV(), probeData->UAV(), probeCell->UAV() });
 		Run(kReset, "RTGI::ResetProbes", static_cast<uint>(resetList.size()));
 	}
 	if (const uint entries = fullCount + sliceCount) {
@@ -1574,8 +1576,8 @@ void RTGI::UpdateFarField()
 
 void RTGI::GatherScreen()
 {
+	// The caller has bound the frame's views, see DrawIrradiance
 	auto* context = globals::d3d::context;
-	BindFrame();
 	ID3D11ShaderResourceView* none = nullptr;
 	context->CSSetShaderResources(kIrradianceView, 1, &none);
 	const auto size = Util::GetScreenDispatchCount(true);
@@ -1590,7 +1592,7 @@ void RTGI::GatherScreen()
 		Run(kUpscale, "RTGI::Upscale", size.x, size.y);
 		Bind({ missedPixels->SRV(), missedArguments->srv.get() }, { irradianceTexture->uav.get(), probeUse->UAV(), requests->UAV() });
 		RunIndirect(kGatherMissed, "RTGI::GatherMissed", missedArguments->resource.get());
-	} else {
+	} else if (settings.DebugView) {  // Only the debug view reads it then
 		const float black[4]{};
 		context->ClearUnorderedAccessViewFloat(irradianceTexture->uav.get(), black);
 	}
@@ -1676,8 +1678,8 @@ void RTGI::DrawOcclusion()
 	BindSharedConstants();
 	ID3D11Buffer* camera = *globals::game::perFrame;
 	context->CSSetConstantBuffers(12, 1, &camera);
-	ID3D11SamplerState* samplers[]{ clampSampler.get(), borderSampler.get() };
-	context->CSSetSamplers(0, ARRAYSIZE(samplers), samplers);
+	ID3D11SamplerState* sampler = borderSampler.get();
+	context->CSSetSamplers(1, 1, &sampler);
 	auto* depth = Util::GetCurrentSceneDepthSRV(false);
 	context->CSSetShaderResources(kDepthView, 1, &depth);
 	ID3D11ShaderResourceView* none = nullptr;
@@ -1709,37 +1711,7 @@ void RTGI::KeepCamera()
 	globals::d3d::context->CopyResource(worldCamera.get(), source);
 }
 
-void RTGI::BindForward()
-{
-	const std::array<ID3D11ShaderResourceView*, kForwardViews> views{ irradianceAtlas->srv.get(), distanceAtlas->srv.get(), probeInfo->SRV(), probeData->SRV() };
-	const std::array<ID3D11ShaderResourceView*, 2> reflections{ radianceAtlas->srv.get(), farFieldTexture->srv.get() };
-	const std::array<ID3D11ShaderResourceView*, 2> farViews{ filteredSky->srv.get(), broadAtlas->srv.get() };
-	auto* context = globals::d3d::context;
-	context->PSSetShaderResources(kForwardView, kForwardViews, views.data());
-	context->PSSetShaderResources(kForwardRadianceView, static_cast<UINT>(reflections.size()), reflections.data());
-	context->PSSetShaderResources(kForwardSkyView, static_cast<UINT>(farViews.size()), farViews.data());
-	auto* occlusion = occlusionTexture->srv.get();
-	context->PSSetShaderResources(kForwardOcclusionView, 1, &occlusion);
-	auto* grid = forwardGrid->SRV();
-	context->PSSetShaderResources(kForwardGridView, 1, &grid);
-	auto* places = probeTable->srv.get();
-	context->PSSetShaderResources(kForwardTableView, 1, &places);
-}
-
-void RTGI::UnbindForward()
-{
-	const std::array<ID3D11ShaderResourceView*, kForwardViews> views{};
-	auto* context = globals::d3d::context;
-	context->PSSetShaderResources(kForwardView, kForwardViews, views.data());
-	context->PSSetShaderResources(kForwardRadianceView, 2, views.data());
-	context->PSSetShaderResources(kForwardSkyView, 2, views.data());
-	context->PSSetShaderResources(kForwardOcclusionView, 1, views.data());
-	context->PSSetShaderResources(kForwardGridView, 1, views.data());
-	context->PSSetShaderResources(kForwardTableView, 1, views.data());
-	context->PSSetShaderResources(kForwardDynamicView, 1, views.data());
-}
-
-void RTGI::BindCompute(bool a_bind)
+void RTGI::BindProbes(SetViews a_set, bool a_bind)
 {
 	std::array<ID3D11ShaderResourceView*, kForwardViews> views{};
 	std::array<ID3D11ShaderResourceView*, 2> reflections{};
@@ -1753,11 +1725,32 @@ void RTGI::BindCompute(bool a_bind)
 		farViews = { filteredSky->srv.get(), broadAtlas->srv.get() };
 	}
 	auto* context = globals::d3d::context;
-	context->CSSetShaderResources(kForwardView, kForwardViews, views.data());
-	context->CSSetShaderResources(kForwardGridView, 1, &grid);
-	context->CSSetShaderResources(kForwardTableView, 1, &places);
-	context->CSSetShaderResources(kForwardRadianceView, static_cast<UINT>(reflections.size()), reflections.data());
-	context->CSSetShaderResources(kForwardSkyView, static_cast<UINT>(farViews.size()), farViews.data());
+	(context->*a_set)(kForwardView, kForwardViews, views.data());
+	(context->*a_set)(kForwardGridView, 1, &grid);
+	(context->*a_set)(kForwardTableView, 1, &places);
+	(context->*a_set)(kForwardRadianceView, static_cast<UINT>(reflections.size()), reflections.data());
+	(context->*a_set)(kForwardSkyView, static_cast<UINT>(farViews.size()), farViews.data());
+}
+
+void RTGI::BindForward()
+{
+	BindProbes(&ID3D11DeviceContext::PSSetShaderResources, true);
+	auto* occlusion = occlusionTexture->srv.get();
+	globals::d3d::context->PSSetShaderResources(kForwardOcclusionView, 1, &occlusion);
+}
+
+void RTGI::UnbindForward()
+{
+	BindProbes(&ID3D11DeviceContext::PSSetShaderResources, false);
+	auto* context = globals::d3d::context;
+	ID3D11ShaderResourceView* none = nullptr;
+	context->PSSetShaderResources(kForwardOcclusionView, 1, &none);
+	context->PSSetShaderResources(kForwardDynamicView, 1, &none);
+}
+
+void RTGI::BindCompute(bool a_bind)
+{
+	BindProbes(&ID3D11DeviceContext::CSSetShaderResources, a_bind);
 }
 
 float RTGI::HitAmbient() const
@@ -1796,7 +1789,7 @@ void RTGI::UpdateForward(const float3& a_eye)
 	grid.gridEye = a_eye;
 	grid.spacing = kSpacing;
 	grid.gridBase = gridBase;
-	grid.gridCounts = gridCounts;
+	grid.gridCounts = kGridCounts;
 	grid.fineBase = fineBase;
 	grid.normalBias = settings.NormalBias * kUnitsPerMetre;
 	grid.viewBias = settings.ViewBias * kUnitsPerMetre;
@@ -1853,10 +1846,9 @@ void RTGI::DrawIrradiance()
 		Schedule();
 		UpdateConstants();
 		UpdateProbes();
-		// Mirrors HasSky in Far.hlsli
-		if (Util::IsInterior() || skyHidden) {
+		if (!HasSky()) {
 			skyFiltered = false;
-			// FilterSky binds the probes for UpdateFarField otherwise
+			// FilterSky binds the views for the passes below otherwise
 			BindFrame();
 		} else {
 			UpdateSky();
@@ -1872,11 +1864,9 @@ void RTGI::DrawIrradiance()
 		}
 		Unbind();
 	} else {
-		const float black[4]{};
-		globals::d3d::context->ClearUnorderedAccessViewFloat(irradianceTexture->uav.get(), black);
 		// Raindrops and draws outside the world, such as menus, still read the far field, which would keep the light of
 		// the last cell. Alpha is the sky's visibility
-		const bool sky = !Util::IsInterior();
+		const bool sky = HasSky();
 		const float open[4]{ 0.0f, 0.0f, 0.0f, sky ? 1.0f : 0.0f };
 		globals::d3d::context->ClearUnorderedAccessViewFloat(farFieldTexture->uav.get(), open);
 		globals::d3d::context->GenerateMips(farFieldTexture->srv.get());
@@ -1896,7 +1886,7 @@ void RTGI::DrawIrradiance()
 
 void RTGI::DrawDebugView()
 {
-	if (!settings.DebugView || settings.DebugView >= kDebugViews || !Works() || !tracker->Ready() || MapIsOpen())
+	if (!settings.DebugView || !Works() || !tracker->Ready() || MapIsOpen())
 		return;
 	auto* context = globals::d3d::context;
 	// The main render target may still be bound, which would block the UAV
@@ -1941,7 +1931,7 @@ void RTGI::LogStatistics()
 		return;
 	const auto& s = tracker->GetStatistics();
 	logger::info("[RTGI] objects {} placed {} moving {} glowing {} | meshes {} triangles {} | pending {} meshes {} bakes | walk {} frames | still tree builds {} | read back {} unreadable {} corrected {} | {} MB | cpu {:.3f} ms peak {:.3f} | dynamic: {} meshes, {} posed, in {:.3f} ms | background: still tree {:.2f} ms, meshes {:.0f} ms in all",
-		s.instances, s.placed, s.moving, s.glowing, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.walkFrames, s.stillBuilds, s.readBack, s.unreadable, s.corrected, s.bytes >> 20, s.cpuMs, s.cpuPeakMs, s.dynamicMeshes, s.posedMeshes, s.dynamicMs, s.stillMs, s.meshMs);
+		s.instances, s.placed, s.moving, s.glowing, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.walkFrames, s.stillBuilds, s.readBack, s.unreadable, s.corrected, (s.bytes + fixedBytes) >> 20, s.cpuMs, s.cpuPeakMs, s.dynamicMeshes, s.posedMeshes, s.dynamicMs, s.stillMs, s.meshMs);
 	logger::info("[RTGI] probes: pending {} full {} slices {} of {} rays | in use {} of {} denied screen {} rays {} | at rest {} seen {} lighting them {} | events {} | settled {}", pending.size(), fullCount, sliceCount, kSliceRays, heldCount, kProbes, deniedCount, deniedRayCount, RestingCount(), seenCount, litCount, eventCount, sceneSettled);
 	if (settings.DebugView == kDebugMatch)
 		logger::info("[RTGI] pixels: match {} screen only {} traced only {} sky {}", matchCounts[0], matchCounts[1], matchCounts[2], matchCounts[3]);

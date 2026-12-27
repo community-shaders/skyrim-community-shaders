@@ -24,7 +24,6 @@
 namespace RTGI
 {
 	StructuredBuffer<LightLimitFix::Light> Lights : register(t9);
-	TextureCube<float3> SkyTexture : register(t10);
 	StructuredBuffer<uint> LightCells : register(t24);  // Written by RTGIScene::LightGrid: header, list start per cell, lists
 
 	// Mirrors Deferred::DirectionalShadowLightData
@@ -54,11 +53,6 @@ namespace RTGI
 	// Set for hits that a reflection shows directly. They get the light of surfaces on screen. All others only bounce light,
 	// to which the settings for bounced light apply
 	static bool ShownDirectly = false;
-
-	float3 SkyColor(float3 direction, float mip)
-	{
-		return max(0.0, ColorManagement::SceneToLinear(SkyTexture.SampleLevel(LinearClampSampler, direction, mip)));
-	}
 
 	// Snow albedo: the object's snow tint times the mean of the snow texture
 	float3 SnowColor(uint flags)

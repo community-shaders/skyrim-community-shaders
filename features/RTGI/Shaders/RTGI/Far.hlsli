@@ -16,13 +16,9 @@
 // the sky's cube map
 namespace RTGI
 {
-	bool HasSky()
-	{
-		return !(SharedData::InInterior || SharedData::HideSky);
-	}
-
 	// Unoccluded ambient light for a normal, linear: the game's, or the image based lighting's if enabled. surroundings
-	// adds its environment term to the sky's
+	// adds its environment term to the sky's. Light on its way to a probe must leave it out, as it is made from the probes
+	// and the light would grow with every bounce
 	float3 FarAmbient(float3 normal, bool surroundings)
 	{
 		float3 ambient = Color::Ambient(max(0.0, SharedData::GetAmbient(normal)));
@@ -35,12 +31,11 @@ namespace RTGI
 		return ColorManagement::SceneToLinear(max(0.0, ambient));
 	}
 
-	// Adds a share of the ambient light, which the game gives every surface no matter what surrounds it. Light on its way to
-	// a probe must leave out the surroundings, as they are made from the probes and the light would grow with every bounce
-	float3 AddAmbient(float3 light, float3 normal, float share, bool surroundings = true)
+	// Adds a share of the ambient light, which the game gives every surface no matter what surrounds it
+	float3 AddAmbient(float3 light, float3 normal, float share)
 	{
 		[branch] if (share > 0.0)
-			light += share * FarAmbient(normal, surroundings);
+			light += share * FarAmbient(normal, true);
 		return light;
 	}
 

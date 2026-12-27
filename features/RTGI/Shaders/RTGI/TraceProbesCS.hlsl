@@ -42,10 +42,10 @@ namespace RTGI
 			range = min(hit.range, 0.98 * MAX_RAY_DISTANCE);  // Longer means the sky, see Missed
 			float3 normal = HitNormal(hit);
 			float3 albedo = HitAlbedo(hit, normal);
-			if (Seen(probe)) {
+			if (MultiBounce && Seen(probe)) {  // Without further bounces, hits read no probes
 				MarkProbes(origin + direction * range, hit.frontFace ? normal : -normal, -direction, false);
 				// HitRadiance also gathers at the water's surface
-				if (UnderWater(hit) && hit.surface < hit.range)
+				if (hit.surface < hit.range)
 					MarkProbes(origin + direction * hit.surface, float3(0.0, 0.0, 1.0), -direction, false);
 			}
 			radiance = HitRadiance(hit, origin + direction * range, hit.frontFace ? normal : -normal, albedo, HitGlow(hit, albedo), -direction, seed) + EffectLight(hit);

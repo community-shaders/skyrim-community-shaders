@@ -214,15 +214,14 @@ namespace RTGI
 
 	void Request(uint place, bool onScreen)
 	{
-		static const uint ASKED_BY_SCREEN = 0x80000000;
-		uint asked = place | (Frame & 0x7F) << 24 | ASKED_BY_SCREEN, slot = FILTER_START + Hash(place) % FILTER;
-		uint either = onScreen ? 0 : ASKED_BY_SCREEN;  // A ray also skips what the screen asked for
-		if ((RequestsRW[slot] | either) == asked)
+		static const uint ASKED_BY_SCREEN = 0x80000000;  // The screen has a list of its own, so it repeats what a ray asked for
+		uint asked = place | (Frame & 0x7F) << 24 | (onScreen ? ASKED_BY_SCREEN : 0), slot = FILTER_START + Hash(place) % FILTER;
+		if (RequestsRW[slot] == asked)
 			return;
 		// Threads that read the slot at the same time all get here, but only one of them finds it unchanged
 		uint before;
-		InterlockedExchange(RequestsRW[slot], onScreen ? asked : asked & ~ASKED_BY_SCREEN, before);
-		if ((before | either) == asked)
+		InterlockedExchange(RequestsRW[slot], asked, before);
+		if (before == asked)
 			return;
 		uint list = onScreen ? 0 : 1, listed;
 		InterlockedAdd(RequestsRW[list], 1, listed);
@@ -242,9 +241,9 @@ namespace RTGI
 		{
 			int3 coord = corner + CellCorner(i);
 			uint probe = FindProbe(coord, fine);
-			// Skips the write if already marked, which is the common case
 			if (probe == NO_PROBE)
 				Request(RingPlace(coord, fine), onScreen);
+			// Most probes are already marked, which saves the write
 			else if (probe != RESTING_POINT && ProbeUseRW[probe] != use && (onScreen || !Seen(probe)))
 				ProbeUseRW[probe] = use;
 		}

@@ -37,11 +37,6 @@ namespace RTGI
 		float3 position;  // Relative to the camera. 0 for none
 		float3 slope[3];
 	};
-
-	float3 GatherSurface(float3 position, float3 normal)
-	{
-		return AddAmbient(GatherIrradiance(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), true, SurfaceAmbient), normal, SurfaceAmbient);
-	}
 }
 
 #endif  // __RTGI_SCREEN_HLSLI__

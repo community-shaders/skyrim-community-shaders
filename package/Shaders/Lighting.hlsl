@@ -2871,7 +2871,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 
 	// The window weights track which shadow terms still lack windowVisibility: the
-	// engine shadowmask already includes it, the VSM and probe terms do not.
+	// engine shadowmask already includes it, the VSM terms do not.
 	float detailedWindowWeight = windowVisibility;
 	float softWindowWeight = windowVisibility;
 
@@ -2981,13 +2981,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(TRUE_PBR)
 	[branch] if (isFoliage && (PBRFlags & PBR::Flags::Subsurface) != 0)
 	{
-		// Probe sunlight visibility caps canopy transmission.
-		float foliageLeakCap = 1.0;
-		dirDetailedShadow = PBR::GetFoliageShadowVisibility(dirDetailedShadow, material.Thickness, foliageLeakCap);
-		shadowMapDetailedShadow = PBR::GetFoliageShadowVisibility(shadowMapDetailedShadow, material.Thickness, foliageLeakCap);
-		// Once the soft shadow carries the window weight, its leak cap must carry it too.
-		float softLeakCap = softWindowWeight < 1.0 ? foliageLeakCap : foliageLeakCap * windowVisibility;
-		dirSoftShadow = PBR::GetFoliageShadowVisibility(dirSoftShadow, material.Thickness, softLeakCap);
+		dirDetailedShadow = PBR::GetFoliageShadowVisibility(dirDetailedShadow, material.Thickness);
+		shadowMapDetailedShadow = PBR::GetFoliageShadowVisibility(shadowMapDetailedShadow, material.Thickness);
+		dirSoftShadow = PBR::GetFoliageShadowVisibility(dirSoftShadow, material.Thickness);
 	}
 	dirDetailedShadow *= dirFrontContactShadow;
 #	endif
@@ -3573,8 +3569,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				transmittedAmbient = transmissionWeight * RTGI::AmbientLight(ambientColor, input.WorldPosition.xyz, transmissionNormal);
 			else
 #		endif
-				transmittedAmbient = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal,
-					input.WorldPosition.xyz, vertexAO, isFoliage ? material.Thickness : 1.0f);
+				transmittedAmbient = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal, input.WorldPosition.xyz);
 			if (side == 0) {
 				color.xyz += transmittedAmbient;
 				transmittedAmbientColor = transmittedAmbient;
@@ -3635,12 +3630,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(TRUE_PBR)
 	// Add back-face transmission after the reflected ambient.
-	transmittedAmbientColor *= Color::PBRLightingScale * vertexColor;
 	[branch] if (any(backAmbientColor > 0.0f))
 	{
+		transmittedAmbientColor *= Color::PBRLightingScale * vertexColor;
 		backAmbientColor = PBR::GetThinSurfaceBackAmbient(directionalAmbientColor + transmittedAmbientColor, backAmbientColor * Color::PBRLightingScale * vertexColor);
 		color.xyz += backAmbientColor;
-		transmittedAmbientColor += backAmbientColor;
 	}
 #		if defined(RAYTRACED_GI) && defined(DEFERRED)
 	// Adds the transmitted share to the albedo, by which the deferred composite multiplies the probes' light

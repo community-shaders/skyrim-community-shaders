@@ -134,10 +134,7 @@ namespace RTGI
 			float change = brightest > 1e-6 ? (newLuminance - oldLuminance) / brightest : 0.0;
 			variability = lerp(variability, change, CHANGE_RATE);
 			if (abs(variability) > CHANGE_LIMIT) {
-				uint slot;
-				InterlockedAdd(EventsRW[0], 1, slot);
-				if (slot < MAX_EVENTS)
-					EventsRW[slot + 1] = probe | (EVENT_RETRACE << 24);
+				Report(EventsRW, probe, EVENT_RETRACE);
 				variability = 0.0;
 				// Resets the move counter, so that it may relocate again
 				float4 data = ProbeDataRW[probe];

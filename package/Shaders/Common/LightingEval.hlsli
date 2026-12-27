@@ -295,17 +295,14 @@ float3 GetAmbientLighting(float3 normal, float3 position, bool inWorld, bool inR
 
 // Only PBR materials and grass have thin surfaces.
 #if defined(TRUE_PBR) || defined(GRASS_LIGHTING)
-// Foliage uses its own opacity as a canopy proxy. An opacity of 1 treats occluders as opaque.
-float3 GetThinSurfaceTransmissionLighting(float3 ambientColor, float3 transmissionWeight, float3 transmissionNormal,
-	float3 worldPosition, float vertexAO, float skyOccluderOpacity)
+float3 GetThinSurfaceTransmissionLighting(float3 ambientColor, float3 transmissionWeight, float3 transmissionNormal, float3 worldPosition)
 {
 #	if defined(IBL) && !defined(GRASS_LIGHTING) && !defined(DEFERRED)
 	// Forward draws without the probes' light get their image based lighting here
 	if (SharedData::iblSettings.EnableIBL && ImageBasedLighting::LitByProbes())
 		ambientColor = ImageBasedLighting::GetDiffuseIBL(ImageBasedLighting::GetDiffuseIBLTerms(ambientColor, -transmissionNormal), worldPosition);
 #	endif
-	float3 transmittedAmbientColor = transmissionWeight * ambientColor;
-	return transmittedAmbientColor;
+	return transmissionWeight * ambientColor;
 }
 #endif
 

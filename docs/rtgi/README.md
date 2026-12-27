@@ -85,8 +85,9 @@ the reference machine varies by about 30 %, so timings are only comparable at eq
 
 **Memory.** Probes, rays and atlases take about 300 MB of video memory, and the textures and buffers that depend on the
 resolution about 35 MB more at 1280x720. The BVH and the baked samples take about 120 MB from the start, and more in
-places that fill their buffers. These buffers keep the size of the largest place visited until the game exits. Data of the
-last place is kept for 1800 frames, so a short trip loads nothing again. The feature's debug section shows the total.
+places that fill their buffers. These buffers keep the size of the largest place visited until the game exits. The meshes
+of the last place are kept for 1800 frames, so a short trip does not build their BVHs again. Their materials are baked
+again. The feature's debug section shows the total.
 
 ## Requirements
 
@@ -122,9 +123,10 @@ the time of day or the weather, such as those of Effects 11 and Physical Sky, ar
 ## Debugging
 
 The feature's debug section has views of the traced scene (meshes, colour, normals, lighting, ray cost), the probes
-(light, state) and the gathered light. The views of the traced scene also show characters and loose objects,
-which are in a separate BVH that the probes do not trace. _Traced Dynamic Objects_ shows only those. _Gathered
-Reflections_ draws every surface as a mirror. The views share one shader, which is compiled when a view is first chosen.
+(light, state), the gathered light, and the colour and ambient occlusion of the screen. The views of the traced scene also
+show characters and loose objects, which are in a separate BVH that the probes do not trace. _Traced Dynamic Objects_
+shows only those. _Gathered Reflections_ draws every surface as a mirror. The views share one shader, which is compiled
+when a view is first chosen.
 
 _Match With Screen_ compares the first hit of a camera ray with the depth buffer, which finds missing or misplaced
 objects. _Log Statistics_ writes object, mesh and probe counts to the log every 120 frames, and with this view also the

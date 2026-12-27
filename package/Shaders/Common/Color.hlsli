@@ -76,15 +76,6 @@ namespace Color
 		);
 	}
 
-	float3 YCoCgToRGB(float3 color)
-	{
-		float tmp = color.x - color.z;
-		return float3(
-			tmp + color.y,
-			color.x + color.z,
-			tmp - color.y);
-	}
-
 	float3 Saturation(float3 color, float saturation)
 	{
 		float grey = RGBToLuminance(color);

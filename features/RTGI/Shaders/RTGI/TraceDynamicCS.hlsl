@@ -24,12 +24,12 @@ namespace RTGI
 			return;
 		float3 facing = HitNormal(hit);
 		float3 color = Color::LambertAlbedo(HitColor(hit));
-		uint3 albedo = uint3(sqrt(saturate(color)) * 255.0 + 0.5), glow = f32tof16(min(HitGlow(hit, color), MAX_LIGHT));
+		uint3 glow = f32tof16(min(HitGlow(hit, color), MAX_LIGHT));
 		DynamicHit found;
 		found.position = origin + direction * hit.range;
 		found.pixel = pixel.x | pixel.y << 16;
 		found.normal = PackDirection(hit.frontFace ? facing : -facing);
-		found.albedo = albedo.x | albedo.y << 8 | albedo.z << 16;
+		found.albedo = PackColor(color);
 		found.glow = uint2(glow.x | glow.y << 16, glow.z);
 		uint place, before, capacity, stride;
 		HitsRW.GetDimensions(capacity, stride);

@@ -13,8 +13,8 @@ namespace RTGI
 		static const float2 around[3] = { float2(1.0, 0.0), float2(-0.5, 0.8660254), float2(-0.5, -0.8660254) };
 		float3 position, normal;
 		LoadSurface(pixel, position, normal);
-		float3 tangent = normalize(cross(normal, abs(normal.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
-		float3 bitangent = cross(normal, tangent);
+		float3 tangent, bitangent;
+		Basis(normal, tangent, bitangent);
 
 		uint i;
 		float3 directions[GATHER_DIRECTIONS];

@@ -159,15 +159,6 @@ namespace SphericalHarmonics
 	SH2Color DiffuseConvolution(SH2Color sh);
 
 	/**
-	 * @brief Construct an approximate specular lobe in SH space using the dominant GGX reflection direction.
-	 * @param N Surface normal.
-	 * @param V View direction.
-	 * @param roughness Surface roughness in [0, 1].
-	 * @return SH2 representing the specular lobe.
-	 */
-	SH2 FauxSpecularLobe(float3 N, float3 V, float roughness);
-
-	/**
 	 * @brief Estimate irradiance from SH2 by hallucinating a third-order zonal harmonic term.
 	 * @param sh The SH2 radiance coefficients.
 	 * @param direction The surface normal direction to evaluate irradiance for.

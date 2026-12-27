@@ -14,6 +14,7 @@ RWTexture2D<float3> IrradianceRW : register(u0);
 	uint2 pixel = uint2(MissedPixels[index] & 0xFFFF, MissedPixels[index] >> 16);
 	float3 position, normal;
 	RTGI::LoadSurface(pixel, position, normal);
-	RTGI::MarkProbes(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), true);
-	IrradianceRW[pixel] = RTGI::GatherSurface(position, normal);
+	float3 surface = position + FrameBuffer::CameraPosAdjust.xyz, view = -normalize(position);
+	RTGI::MarkProbes(surface, normal, view, true);
+	IrradianceRW[pixel] = RTGI::AddAmbient(RTGI::GatherIrradiance(surface, normal, view, true, RTGI::SurfaceAmbient), normal, RTGI::SurfaceAmbient);
 }

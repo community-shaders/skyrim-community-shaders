@@ -51,16 +51,6 @@ namespace RTGI
 		return color;
 	}
 
-	bool RayBox(float3 origin, float3 inverseDirection, float3 boxMin, float3 boxMax, float limit, out float enter)
-	{
-		float3 t0 = (boxMin - origin) * inverseDirection;
-		float3 t1 = (boxMax - origin) * inverseDirection;
-		float3 near = min(t0, t1), far = max(t0, t1);
-		enter = max(max(near.x, near.y), max(near.z, 0.0));
-		// Rounding must not lose a flat box
-		return enter <= min(min(far.x, far.y), min(far.z, limit)) * 1.0000005;
-	}
-
 	// Finds the nearest probe sphere by stepping through the grid cells along the view ray. A probe's sphere never leaves
 	// its cell: it is offset by at most 0.45 cells and has a radius of 0.05
 	void FindDrawn(float3 eye, float3 direction, bool fine, inout float limit, inout uint found, inout float3 foundNormal)
@@ -68,35 +58,32 @@ namespace RTGI
 		float3 inverse = InverseDirection(direction);
 		int3 n = GridSize(fine), base = GridStart(fine);
 		float spacing = GridSpacing(fine), radius = 0.05 * spacing;
-		float enter;
-		if (RayBox(eye, inverse, (float3(base) - 0.5) * spacing, (float3(base + n) - 0.5) * spacing, limit, enter)) {
-			int3 cell = clamp(int3(floor((eye + direction * enter) / spacing + 0.5)), base, base + n - 1);
-			int3 stepCell = int3(sign(inverse));
-			float3 next = ((float3(cell) + 0.5 * float3(stepCell)) * spacing - eye) * inverse;
-			float3 delta = spacing * abs(inverse);
-			[loop] for (int i = 0; i < n.x + n.y + n.z; i++)
-			{
-				uint probe = FindProbe(cell, fine);
-				float3 center = float3(cell) * spacing + ProbeData[probe].xyz;
-				float3 toEye = eye - center;
-				float b = dot(toEye, direction);
-				float h = b * b - dot(toEye, toEye) + radius * radius;
-				float t = -b - sqrt(max(h, 0.0));
-				if (probe < POOL && h > 0.0 && t > 0.0 && t < limit) {
-					limit = t;
-					found = probe;
-					foundNormal = (eye + direction * t - center) / radius;
-				}
-				float leave = min(next.x, min(next.y, next.z));
-				if (leave >= limit)
-					break;
-				int3 axis = next.x == leave ? int3(1, 0, 0) : next.y == leave ? int3(0, 1, 0) :
-				                                                                int3(0, 0, 1);
-				cell += axis * stepCell;
-				next += float3(axis) * delta;
-				if (any(cell < base) || any(cell >= base + n))
-					break;
+		int3 cell = int3(floor(eye / spacing + 0.5));  // Both windows contain the camera
+		int3 stepCell = int3(sign(inverse));
+		float3 next = ((float3(cell) + 0.5 * float3(stepCell)) * spacing - eye) * inverse;
+		float3 delta = spacing * abs(inverse);
+		[loop] for (int i = 0; i < n.x + n.y + n.z; i++)
+		{
+			uint probe = FindProbe(cell, fine);
+			float3 center = float3(cell) * spacing + ProbeData[probe].xyz;
+			float3 toEye = eye - center;
+			float b = dot(toEye, direction);
+			float h = b * b - dot(toEye, toEye) + radius * radius;
+			float t = -b - sqrt(max(h, 0.0));
+			if (probe < POOL && h > 0.0 && t > 0.0 && t < limit) {
+				limit = t;
+				found = probe;
+				foundNormal = (eye + direction * t - center) / radius;
 			}
+			float leave = min(next.x, min(next.y, next.z));
+			if (leave >= limit)
+				break;
+			int3 axis = next.x == leave ? int3(1, 0, 0) : next.y == leave ? int3(0, 1, 0) :
+			                                                                int3(0, 0, 1);
+			cell += axis * stepCell;
+			next += float3(axis) * delta;
+			if (any(cell < base) || any(cell >= base + n))
+				break;
 		}
 	}
 
@@ -119,7 +106,7 @@ namespace RTGI
 	float3 InstanceColor(uint instance)
 	{
 		uint h = Hash(LoadInstance(instance).firstTriangle);
-		return float3(h & 0xFF, (h >> 8) & 0xFF, (h >> 16) & 0xFF) / 255.0;
+		return Bytes(h).rgb / 255.0;
 	}
 
 	// Nearest hit in either BVH

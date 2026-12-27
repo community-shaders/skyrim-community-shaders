@@ -1,7 +1,6 @@
 #ifndef __RTGI_SPLIT_SKY_HLSLI__
 #define __RTGI_SPLIT_SKY_HLSLI__
 
-#include "Common/SharedData.hlsli"
 #include "RTGI/Common.hlsli"
 
 namespace RTGI
@@ -10,7 +9,7 @@ namespace RTGI
 	// Reflections take the sky's own light from its cube map
 	float4 SplitSky(float4 ray)
 	{
-		bool sky = Missed(ray.w) && !(SharedData::InInterior || SharedData::HideSky);
+		bool sky = Missed(ray.w) && HasSky();
 		return sky ? float4(0.0, 0.0, 0.0, 1.0) : float4(ray.rgb, 0.0);
 	}
 }

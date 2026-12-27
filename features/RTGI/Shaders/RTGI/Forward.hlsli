@@ -4,7 +4,6 @@
 // The probes' light for the game's shaders and the deferred composite. LinearSampler must be defined
 #include "Common/Color.hlsli"
 #include "Common/ColorManagement.hlsli"
-#include "Common/FrameBuffer.hlsli"
 #include "Common/Permutation.hlsli"
 #define RTGI_FORWARD
 #include "RTGI/FarField.hlsli"
@@ -40,8 +39,9 @@ namespace RTGI
 	// Light around the camera with the sky, without the reflected sky setting. Linear
 	float3 SurroundingLight(float3 direction, float roughness)
 	{
-		float4 around = SampleFarField(LinearSampler, direction, roughness);
-		return ColorManagement::SceneToLinear(around.rgb) + around.w * FilteredSky.SampleLevel(LinearSampler, direction, roughness * LAST_CUBE_MIP).rgb;
+		float mip = roughness * LAST_CUBE_MIP;
+		float4 around = FarFieldTexture.SampleLevel(LinearSampler, direction, mip);
+		return ColorManagement::SceneToLinear(around.rgb) + around.w * FilteredSky.SampleLevel(LinearSampler, direction, mip).rgb;
 	}
 
 	// Reflection for draws that the probes do not light: the pattern comes from the light around the camera, the

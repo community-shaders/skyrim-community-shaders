@@ -52,7 +52,7 @@ namespace RTGI
 	static const uint INSTANCE_SNOW_WHOLE = 0x8000;  // No vertex mask: snow on every upward face
 	static const uint INSTANCE_WATER = 4;            // Bits 16-31: depth in units at which it is opaque. Bits 6-10 and 11-15: range and power of the falloff
 	static const uint INSTANCE_GLOWS = 8;            // Bits 16-31: index into GlowColors
-	static const uint INSTANCE_EFFECT = 32;          // Additive: adds its light but does not end a ray
+	static const uint INSTANCE_EFFECT = 32;          // Adds its light but does not end a ray
 	static const uint INSTANCE_ONE_SIDED = 64;       // Only in the dynamic BVH, whose instances have no snow
 	static const uint INSTANCE_PANE = 128;           // Window that lets the sun in. Not on instances with snow
 	static const uint INSTANCE_GLOW_ALONE = 16;      // Its glow is not multiplied by its albedo
@@ -131,9 +131,9 @@ namespace RTGI
 			return 1.0;
 		static const float RANGE_STEPS = 24.0, POWER_STEPS = 8.0;  // Mirrors kRangeSteps and kPowerSteps in SceneTracker.cpp
 		uint flags = LoadInstance(hit.water).flags;
-		float depth = saturate((hit.range - hit.surface) / max(float(flags >> 16), 1.0));
-		float clear = saturate((1.0 - depth) * RANGE_STEPS / max(float(flags >> 6 & 0x1F), 1.0));
-		return float2(depth, 1.0 - pow(clear, max(float(flags >> 11 & 0x1F), 1.0) / POWER_STEPS));
+		float depth = saturate((hit.range - hit.surface) / float(flags >> 16));
+		float clear = saturate((1.0 - depth) * RANGE_STEPS / float(flags >> 6 & 0x1F));
+		return float2(depth, 1.0 - pow(clear, float(flags >> 11 & 0x1F) / POWER_STEPS));
 	}
 
 	float4 Bytes(uint v)
@@ -159,8 +159,8 @@ namespace RTGI
 		return entered;
 	}
 
-	// Child slots are assigned by octant. Flipping the axes along which the ray's direction is negative turns the slot
-	// order into front to back order
+	// Most trees assign the child slots by octant, see RTGIScene::BvhNode. Flipping the axes along which the ray's direction
+	// is negative turns the slot order into front to back order
 	uint Octant(float3 inverse)
 	{
 		return dot(inverse < 0.0 ? uint3(1, 2, 4) : 0, 1);
@@ -184,9 +184,15 @@ namespace RTGI
 	}
 
 	// Stored as a square root
+	uint PackColor(float3 color)
+	{
+		uint3 q = uint3(sqrt(saturate(color)) * 255.0 + 0.5);
+		return q.x | q.y << 8 | q.z << 16;
+	}
+
 	float3 UnpackColor(uint packed)
 	{
-		float3 v = float3(packed & 0xFF, (packed >> 8) & 0xFF, (packed >> 16) & 0xFF) / 255.0;
+		float3 v = Bytes(packed).rgb / 255.0;
 		return v * v;
 	}
 
@@ -266,7 +272,6 @@ namespace RTGI
 		hit = (Hit)0;
 		hit.range = limit;
 		hit.surface = hit.effect = 3e38;
-		hit.effectColor = 0.0;
 		bool found = false;
 
 		// Stack entry: bits 0-7 children still to visit in ray order, bits 8-15 all children of that kind, bits 16-31 the
@@ -343,9 +348,9 @@ namespace RTGI
 							continue;
 						}
 						if (flags & INSTANCE_EFFECT) {
-							// Keeps the brightest, so that smoke and faint glows do not replace a fire
+							// Keeps the brightest in front of the nearest hit so far, so that smoke and faint glows do not replace a fire
 							float3 color = GlowColors[flags >> 16].rgb * BlendColor(Samples[firstSample + 2 * (primitive - firstTriangle)], SampleWeights(float2(u, v)));
-							if (dot(color, 1.0) > dot(hit.effectColor, 1.0)) {
+							if (hit.effect >= hit.range || dot(color, 1.0) > dot(hit.effectColor, 1.0)) {
 								hit.effect = t;
 								hit.effectInstance = instanceIndex;
 								hit.effectColor = color;

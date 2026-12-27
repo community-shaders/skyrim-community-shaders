@@ -37,7 +37,7 @@ without holding a reference.
 | Landscape                       | Traced. Vertices are read back from the GPU, as there is no CPU copy                                                                            |
 | Trees                           | Traced in their rest pose                                                                                                                       |
 | Water                           | Ends the ray where it is opaque or nothing lies below. Otherwise it tints the hit below with its colour, by the falloff of the game's water fog |
-| Fire and other emissive effects | Do not end the ray. The brightest one along the ray adds its light. Effects that Light Limit Fix replaces with a light are left out             |
+| Fire and other emissive effects | Do not end the ray. The brightest one in front of the hit adds its light. Effects that Light Limit Fix replaces with a light are left out       |
 | Smoke, decals, glass            | Left out, as they emit nothing and each transparent layer costs                                                                                 |
 | Grass                           | Left out of both BVHs, as its many small triangles would cost more than they add                                                                |
 | Characters and loose objects    | Only in reflections, see [Top level trees](#top-level-trees)                                                                                    |
@@ -51,7 +51,7 @@ the same.
 Meshes are decoded and built on two to four low priority threads and identified by a hash of their contents, so copies
 share one BVH. A mesh stays loaded for 1800 frames after its last use.
 
-**Simplification.** meshoptimizer reduces meshes above 32 triangles towards a quarter of their triangles. The surface may
+**Simplification.** meshoptimizer reduces meshes of 32 triangles or more towards a quarter of their triangles. The surface may
 move by 3 units or 3 % of the mesh size, whichever is smaller, and vertex colours by 1 %. Probes average over areas much
 larger than that. Characters are visible in reflections, and their clothes lie close to the body, so their surface may only
 move by a quarter of a unit.
@@ -68,10 +68,10 @@ changes need no rebuild.
 
 Hits do not sample textures, as D3D11 has no bindless resources. `BakeCS` samples them once per mesh and material, and
 stores four samples per triangle: at its three corners and its centre. A hit blends the four, linearly within each of the
-three parts between two corners and the centre. The samples of coverage and of effect light are means over
-the triangle with the weights of this blend, so the blended values have the right mean. For colours and normals only the
-centre sample is such a mean. Their corner samples average the texture around the vertex, so that neighbouring triangles
-agree there.
+three parts between two corners and the centre. The samples of coverage and of effect light are means over the triangle
+with the weights of this blend, so the blended values have the right mean. For colours and normals only the centre sample
+is such a mean. Their corner samples average the texture around the vertex, over an area whose size only depends on the
+mesh, so that neighbouring triangles agree there.
 
 | Value           | Contents                                                                                                  |
 | --------------- | --------------------------------------------------------------------------------------------------------- |
@@ -81,9 +81,8 @@ agree there.
 | Snow            | The vertex mask of projected snow                                                                         |
 | Glow (optional) | Glow map                                                                                                  |
 
-This takes 32 bytes per triangle, or 48 with a glow map. The samples of neighbouring triangles agree at a shared corner,
-as corners average an area whose size only depends on the mesh. Specular properties are not baked, as hits only have
-diffuse light.
+This takes 32 bytes per triangle, or 48 with a glow map. Specular properties are not baked, as hits only have diffuse
+light.
 
 An alpha tested triangle is hit with the probability of its coverage at that point. On average this lets through as much
 light as the texture does.
@@ -106,7 +105,7 @@ The motion type of the rigid body decides whether Havok can push an object, so a
 a wall with a collision shape is not. This also holds for skinned objects such as bows. The glow of such an object is
 visible in reflections but does not light its surroundings.
 
-The moving tree and the dynamic BVH are built by sorting the instances along a Morton curve and grouping each eight
+The moving tree and the dynamic BVH are built by sorting the instances along a Morton curve and grouping every eight
 neighbours into a node. The CPU does this every frame, as the trees are small and it takes a fraction of the time of a
 proper build.
 

@@ -69,8 +69,7 @@ void IBL::DrawSettings()
 		const char* dalcModeNames[] = {
 			T(TKEY("dalc_mode_luminance_ratio"), "Luminance Ratio"),
 			T(TKEY("dalc_mode_color_ratio"), "Color Ratio"),
-			T(TKEY("dalc_mode_dalc_plus_sky"), "DALC + Sky"),
-			T(TKEY("dalc_mode_dalc_plus_sky_directional"), "DALC + Sky (Directional)")
+			T(TKEY("dalc_mode_dalc_plus_sky"), "DALC + Sky")
 		};
 		ImGui::Combo(T(TKEY("dalc_mode"), "DALC Mode"), (int*)&settings.DALCMode, dalcModeNames, IM_ARRAYSIZE(dalcModeNames));
 		if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -78,8 +77,7 @@ void IBL::DrawSettings()
 								  "How the DALC-to-IBL brightness ratio is computed:\n"
 								  "Luminance Ratio: Scalar ratio from overall luminance (loses DALC color tint).\n"
 								  "Color Ratio: Per-channel ratio (preserves DALC color tint).\n"
-								  "DALC + Sky: Uses vanilla ambient as base, sky IBL on top.\n"
-								  "DALC + Sky (Directional): Same, but occlusion also dims vanilla ambient."));
+								  "DALC + Sky: Uses vanilla ambient as base, sky IBL on top."));
 		}
 	}
 	ImGui::Checkbox(T(TKEY("use_static_ibl"), "Use Static IBL For Out-of-World Objects"), (bool*)&settings.UseStaticIBL);
@@ -88,7 +86,7 @@ void IBL::DrawSettings()
 	}
 	ImGui::Checkbox(T(TKEY("enable_reflection_fallback"), "Reflection Cubemap Distance Fallback"), (bool*)&settings.EnableReflectionFallback);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("enable_reflection_fallback_tooltip"), "Fades the dynamic environment IBL toward the ReflectionsCubemap-only IBL at distance, matching Water's reflection cubemap distance fallback."));
+		ImGui::Text("%s", T(TKEY("enable_reflection_fallback_tooltip"), "Fades the environment IBL to the sky IBL with distance."));
 	}
 	ImGui::SliderFloat(T(TKEY("reflection_fallback_distance"), "Reflection Fallback Distance"), &settings.ReflectionFallbackDistance, 0.0f, 100000.0f, "%.0f");
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -117,6 +115,8 @@ void IBL::DrawSettings()
 void IBL::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	// Saved settings may hold mode 3, which is the same as DALC + Sky
+	settings.DALCMode = std::min(settings.DALCMode, 2u);
 }
 
 void IBL::SaveSettings(json& o_json)
@@ -159,7 +159,7 @@ IBL::PerFrame IBL::GetCommonBufferData() const
 		data.DALCAmount = 1.0f;
 		data.EnvIBLSaturation = 1.0f;
 		data.SkyIBLSaturation = 1.0f;
-		data.DALCMode = 3;
+		data.DALCMode = 2;
 		data.FogAmount = 0.0f;
 	}
 

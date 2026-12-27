@@ -58,6 +58,10 @@
 
 void Feature::Load(json& o_json)
 {
+	// A feature that failed to load or switched itself off has no resources, so it stays off until the next start
+	if (!loaded && !failedLoadedMessage.empty())
+		return;
+
 	// Convert string to wstring
 	auto ini_filename = std::format("{}.ini", GetShortName());
 	std::wstring ini_filename_w;

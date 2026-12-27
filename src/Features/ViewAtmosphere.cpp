@@ -11,7 +11,6 @@
 #include "Features/IBL.h"
 #include "Features/LightLimitFix.h"
 #include "Features/PhysicalSky.h"
-#include "Features/RTGI.h"
 #include "Features/TerrainShadows.h"
 #include "HiZPyramid.h"
 #include "ShaderCache.h"
@@ -605,8 +604,6 @@ bool ViewAtmosphere::CompositeEnabled()
 			defines.emplace_back("EXP_HEIGHT_FOG", "");
 		if (globals::features::ibl.loaded)
 			defines.emplace_back("IBL", "");
-		if (globals::features::rtgi.loaded)
-			defines.emplace_back("RAYTRACED_GI", "");
 		// Far water past the far plane must not be composited as sky (Composite.cs.hlsl)
 		if (globals::features::extendedHorizon.loaded)
 			defines.emplace_back("EXTENDED_HORIZON", "");

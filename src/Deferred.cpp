@@ -737,10 +737,9 @@ ID3D11ComputeShader* Deferred::GetComputeMainComposite()
 ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 {
 	if (!mainCompositeInteriorCS) {
-		logger::debug("Compiling DeferredCompositeCS INTERIOR");
+		logger::debug("Compiling DeferredCompositeCS for interiors");
 
 		std::vector<std::pair<const char*, const char*>> defines;
-		defines.push_back({ "INTERIOR", nullptr });
 
 		if (globals::features::rtgi.loaded)
 			defines.push_back({ "RAYTRACED_GI", nullptr });
