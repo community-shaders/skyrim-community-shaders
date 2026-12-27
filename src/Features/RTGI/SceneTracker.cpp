@@ -486,12 +486,13 @@ namespace RTGIScene
 			return false;
 		}
 
-		// Skinned meshes are placed in their rest pose
+		// Skinned meshes are placed in their rest pose. A mod may have removed the skin since the last walk
 		RE::NiTransform WorldOf(RE::BSGeometry& a_geometry, const RE::NiAVObject* a_skeleton)
 		{
-			if (!a_skeleton)
+			const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
+			if (!a_skeleton || !skin || !skin->skinData)
 				return a_geometry.world;
-			return a_skeleton->world * a_geometry.GetGeometryRuntimeData().skinInstance->skinData->rootParentToSkin.Invert();
+			return a_skeleton->world * skin->skinData->rootParentToSkin.Invert();
 		}
 
 		struct alignas(16) BakeConstants
@@ -702,6 +703,7 @@ namespace RTGIScene
 		meshOf.clear();
 		shapeUses.clear();
 		walkStack.clear();
+		portalObjects.clear();
 		waiting.clear();
 		waitingDirty = false;
 		{
@@ -809,6 +811,7 @@ namespace RTGIScene
 	void SceneTracker::PushRoots()
 	{
 		auto* tes = globals::game::tes;
+		portalObjects.clear();
 		if (tes->objRoot)
 			walkStack.emplace_back(tes->objRoot);
 		// In cells with room bounds, objects that span several rooms have no parent and are only listed in the portal graph
@@ -820,6 +823,7 @@ namespace RTGIScene
 			for (const auto& object : graph->alwaysRenderChildren) {
 				if (!object || object->parent)
 					continue;
+				portalObjects.push_back(object.get());
 				VisitObject(object, walkStack, false);
 				Retire(RE::NiPointer<RE::NiRefObject>(object.get()));
 			}
@@ -838,6 +842,7 @@ namespace RTGIScene
 			walkedObjects = 0;
 		}
 		++walkFrame;
+		const auto* root = g_root.load();
 		const auto share = std::max(kMinWalkObjects, lastWalked / kWalkFrames);
 		constexpr std::uint32_t kClockInterval = 32;
 		std::uint32_t walked = 0;
@@ -848,7 +853,10 @@ namespace RTGIScene
 			walkStack.pop_back();
 			++walked;
 			// Skips subtrees that were detached since they were pushed
-			if (visit->parent)
+			const RE::NiAVObject* top = visit.get();
+			while (top != root && top->parent)
+				top = top->parent;
+			if (top == root || std::ranges::contains(portalObjects, top))
 				VisitObject(visit, walkStack, false);
 			Retire(RE::NiPointer<RE::NiRefObject>(visit.get()));
 		}
@@ -1298,7 +1306,7 @@ namespace RTGIScene
 				Remove(it->second);
 			return;
 		}
-		const bool dynamic = !effect && !(flags & kInstanceWater) && (IsCharacter(&a_geometry) || (!posed && IsPhysical(a_geometry)));
+		const bool dynamic = !effect && !(flags & kInstanceWater) && (IsCharacter(&a_geometry) || IsPhysical(a_geometry));
 		const auto planes = effect ? PlanesOf(a_geometry) : 0;
 		auto* renderer = planes ? PlaneShape(planes) : RendererOf(a_geometry);
 		const auto shape = ShapeOf(a_geometry, *renderer, posed);
@@ -1434,7 +1442,8 @@ namespace RTGIScene
 		a_instance.movingUntil = frame + kMovingFrames;
 		stillDirty = stillDirty || (a_instance.colors && a_instance.Still());
 		a_instance.restsIn = 0;
-		// If the moving tree is full, the object stays in the still tree, which is rebuilt and follows it with a delay
+		// If the moving tree was full in the last frame, the object stays in the still tree, which is rebuilt and follows it
+		// with a delay
 		a_instance.moving = a_instance.moving || statistics.moving < kMostMoving;
 	}
 
@@ -2120,9 +2129,10 @@ namespace RTGIScene
 			}
 			posed.Add(box);
 		}
-		if (!std::exchange(a_instance.copied, true)) {
+		if (!a_instance.copied) {
 			a_instance.pose.firstNode = nodePool->Allocate(mesh.nodeCount);
 			a_instance.pose.firstTriangle = trianglePool->Allocate(mesh.triangleCount);
+			a_instance.copied = true;
 		}
 		a_instance.pose.world = {};
 		a_instance.pose.world.translate = origin;
@@ -2208,7 +2218,6 @@ namespace RTGIScene
 			vertexPool->Free(mesh.firstVertex, mesh.vertexCount);
 			if (!mesh.levels.empty())
 				skinPool->Free(mesh.firstSkin, mesh.vertexCount);
-			std::erase_if(meshOf, [&](const auto& a_entry) { return a_entry.second == mesh.hash; });
 			{
 				std::lock_guard lock(resultMutex);
 				loadedMeshes.erase(mesh.hash);

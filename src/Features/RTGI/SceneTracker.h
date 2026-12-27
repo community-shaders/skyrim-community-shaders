@@ -293,6 +293,7 @@ namespace RTGIScene
 		std::vector<RE::NiPointer<RE::NiRefObject>> retired;  ///< Released in EndFrame
 		bool updated = false;                                 ///< Update ran this frame
 		std::vector<RE::NiPointer<RE::NiAVObject>> walkStack;
+		std::vector<const RE::NiAVObject*> portalObjects;  ///< Objects of this walk that only the portal graph lists. For comparison only, not referenced
 		std::uint64_t walkIndex = 1;
 		std::uint64_t resetWalk = 1;  ///< Index of the walk during the last Reset
 		std::uint32_t walkFrame = 0;

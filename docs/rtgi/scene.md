@@ -103,8 +103,8 @@ moving part are uploaded every frame.
 
 **Dynamic BVH.** It is separate, and only [reflections](screen.md#characters-and-loose-objects-in-reflections) trace it.
 The motion type of the rigid body decides whether Havok can push an object, so a mug on a table is loose even at rest, and
-a wall with a collision shape is not. The glow of such an object is visible in reflections but does not light its
-surroundings.
+a wall with a collision shape is not. This also holds for skinned objects such as bows. The glow of such an object is
+visible in reflections but does not light its surroundings.
 
 The moving tree and the dynamic BVH are built by sorting the instances along a Morton curve and grouping each eight
 neighbours into a node. The CPU does this every frame, as the trees are small and it takes a fraction of the time of a

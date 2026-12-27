@@ -539,6 +539,9 @@ namespace RTGIScene
 			}
 			for (const auto& [bone, bounds] : reach)
 				mesh->bones.push_back({ bone, bounds });
+			// Without weights the game draws the mesh as a point
+			if (mesh->bones.empty())
+				return nullptr;
 			mesh->skin = std::move(skin);
 		}
 		if (mesh->nodes.size() > BvhNode::kMostPlaces)
