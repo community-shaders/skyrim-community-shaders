@@ -130,14 +130,14 @@ std::vector<std::filesystem::path> SceneSettingsManager::FindPresetFiles(const s
 	std::vector<std::filesystem::path> found;
 	if (packId.empty())
 		return found;
-	const auto prefix = packId + "_";
+	const auto prefix = Util::FileSystemPathKey(Util::PathHelpers::FromUtf8(packId + "_"));
 
 	const auto sweepDir = [&](const std::filesystem::path& directory) {
 		std::error_code ec;
 		if (!std::filesystem::exists(directory, ec))
 			return;
 		for (const auto& path : GetSortedJsonFiles(directory, "preset files"))
-			if (Util::PathHelpers::ToUtf8(path.filename()).starts_with(prefix))
+			if (Util::FileSystemPathKey(path.filename()).starts_with(prefix))
 				found.push_back(path);
 	};
 	const auto childDirectories = [](const std::filesystem::path& root, std::string_view context) {
@@ -174,9 +174,9 @@ std::vector<std::filesystem::path> SceneSettingsManager::FindUserEntryFiles(cons
 			const auto& [directory, featureShortName] = key;
 			if (std::error_code ec; !std::filesystem::is_directory(directory, ec))
 				continue;
-			const auto fileName = GetPresetFileName(packId, featureShortName);
+			const auto fileKey = Util::FileSystemPathKey(GetPresetFileName(packId, featureShortName));
 			for (const auto& path : GetSortedJsonFiles(directory, "preset files"))
-				if (path.filename() == fileName || OverwriteFileHasAnySetting(path, featureShortName, groupEntries))
+				if (Util::FileSystemPathKey(path.filename()) == fileKey || OverwriteFileHasAnySetting(path, featureShortName, groupEntries))
 					found.insert(path);
 		}
 	};
