@@ -200,8 +200,10 @@ Texture2D<float4> TexSkyTail : register(t66);
 		// Keep planet visibility separate from the smooth, unoccluded LUT.
 		const float discWidth = max(sin(angularRadius) * sinHorizon, 1e-6);
 		const float visibility = smoothstep(-discWidth, discWidth, mu - cosHorizon);
-		[branch] if (visibility <= 0.0 || radius < SharedData::physSkyData.rPlanet) return 0.0;
-		return transmittance.SampleLevel(samp, TrLutUv(radius, mu), 0).rgb * visibility;
+		float3 lightTransmittance = 0.0;
+		[branch] if (visibility > 0.0 && radius >= SharedData::physSkyData.rPlanet)
+			lightTransmittance = transmittance.SampleLevel(samp, TrLutUv(radius, mu), 0).rgb * visibility;
+		return lightTransmittance;
 	}
 
 	float2 TrLutUvPlanet(float3 pos, float3 sunDir)
@@ -789,7 +791,7 @@ Texture2D<float4> TexSkyTail : register(t66);
 		TexShadowVolume.GetDimensions(dimensions.x, dimensions.y, dimensions.z);
 		if (any(dimensions == 0u))
 			return -1.0;
-		const float2 center = CloudShadowVolume::GridCenter(FrameBuffer::CameraPosAdjust.xy, data.shadowVolumeRange, dimensions.xy);
+		const float2 center = CloudShadowVolume::GridCenter(SharedData::GetWorldEyePosition().xy, data.shadowVolumeRange, dimensions.xy);
 		float3 boundsMin = float3(center - 0.5 * data.shadowVolumeRange, data.volCloudLowBottom);
 		float3 boundsMax = float3(center + 0.5 * data.shadowVolumeRange, data.volCloudLowBottom + data.volCloudLowThickness);
 

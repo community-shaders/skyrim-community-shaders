@@ -69,6 +69,14 @@ namespace
 		const auto separator = a_canonical.rfind('/');
 		return separator == std::string_view::npos ? a_canonical : a_canonical.substr(separator + 1);
 	}
+
+	// Cliff faces and mountain slabs tile like the ground, but no land texture record paints them.
+	// Cliff root cards do not tile.
+	bool IsCliffOrSlab(std::string_view a_fileName)
+	{
+		return a_fileName.starts_with("mountainslab") ||
+		       (a_fileName.find("cliff") != std::string_view::npos && a_fileName.find("root") == std::string_view::npos);
+	}
 }
 
 void TerrainVariation::DataLoaded()
@@ -133,12 +141,13 @@ bool TerrainVariation::IsLandscapeDiffuseTexture(const RE::BSFixedString& a_name
 	const std::unique_lock lock(meshTextureMutex);
 	auto [it, inserted] = meshTextureCache.try_emplace(key, false);
 	if (inserted) {
-		// Only textures painted on the landscape surface qualify, wherever they live, so branches and roots
-		// sharing a landscape/ subfolder with a ground texture are left alone. A mesh copy of a ground texture
-		// in another landscape/ subfolder (landscape/mountains/mountainslab01.dds) still matches by file name.
+		// Only cliff faces, mountain slabs and textures painted on the landscape surface qualify, so branches and
+		// roots sharing a landscape/ subfolder with a ground texture are left alone. A mesh copy of a ground
+		// texture in another landscape/ subfolder still matches by file name.
 		const auto canonical = CanonicaliseTexturePath(key);
+		const auto fileName = GetFileName(canonical);
 		it->second = landscapeDiffusePaths.contains(canonical) ||
-		             (IsInLandscapeDirectory(canonical) && landscapeDiffuseFileNames.contains(std::string(GetFileName(canonical))));
+		             (IsInLandscapeDirectory(canonical) && (IsCliffOrSlab(fileName) || landscapeDiffuseFileNames.contains(std::string(fileName))));
 		meshTextureKeepAlive.push_back(a_name);
 		if (it->second) {
 			logger::debug("TerrainVariation: Mesh variation enabled for texture {}", key);

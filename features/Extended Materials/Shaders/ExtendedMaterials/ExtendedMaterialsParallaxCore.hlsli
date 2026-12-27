@@ -120,10 +120,10 @@ float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, f
 #else  // LANDSCAPE
 
 /// Parallax-displaced UV of the landscape, and the height-blend weights at it.
-float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mipLevels[6], float3 viewDir, float3x3 tbn, float noise, DisplacementParams params[6],
+float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mipLevels[EM_TERRAIN_LAYERS], float3 viewDir, float3x3 tbn, float noise, DisplacementParams params[EM_TERRAIN_LAYERS],
 	StochasticOffsets sharedOffset,
 	out float2 surfaceHeight,
-	out float weights[6])
+	out float weights[EM_TERRAIN_LAYERS])
 {
 	surfaceHeight = float2(0.5, 0.0);
 	weights[0] = input.LandBlendWeights1.x;
@@ -132,6 +132,10 @@ float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mi
 	weights[3] = input.LandBlendWeights1.w;
 	weights[4] = input.LandBlendWeights2.x;
 	weights[5] = input.LandBlendWeights2.y;
+#	if defined(EM_VT_BAKE)
+	weights[6] = input.LandBlendWeights2.z;
+	weights[7] = input.LandBlendWeights2.w;
+#	endif
 
 	const float nearBlendToFar = smoothstep(1024.0 * 1024.0, 2048.0 * 2048.0, distance * distance);
 	// One return: fxc reports an early return under [branch] here as an uninitialized variable (X4000).
@@ -143,7 +147,7 @@ float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mi
 
 		const float blendFactor = SharedData::extendedMaterialSettings.EnableHeightBlending ? sqrt(saturate(1 - nearBlendToFar)) : 0;
 		const float4 w1 = lerp(input.LandBlendWeights1, smoothstep(0, 1, input.LandBlendWeights1), blendFactor);
-		const float2 w2 = lerp(input.LandBlendWeights2.xy, smoothstep(0, 1, input.LandBlendWeights2.xy), blendFactor);
+		const EM_TERRAIN_WEIGHTS2 w2 = lerp(input.LandBlendWeights2.EM_TERRAIN_WEIGHTS2_SWIZZLE, smoothstep(0, 1, input.LandBlendWeights2.EM_TERRAIN_WEIGHTS2_SWIZZLE), blendFactor);
 		const TerrainHeightBlend blend = PrepareTerrainHeightBlend(blendFactor, w1, w2, params);
 		const TerrainHeightUnits units = GetTerrainHeightUnits(w1, w2, params);
 

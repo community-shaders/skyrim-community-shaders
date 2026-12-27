@@ -1296,6 +1296,10 @@ void SettingsTabRenderer::RenderThemesSection()
 				// Use the existing SaveTheme method to serialize the theme settings
 				json currentThemeJson;
 				globals::menu->SaveTheme(currentThemeJson);
+				// The new theme has no folder of its own, so it keeps using the cursor images of the themes they came from
+				auto newTheme = globals::menu->GetSettings().Theme;
+				Util::CursorLoader::RecordSourceThemes(*globals::menu, newTheme);
+				currentThemeJson["Theme"] = Menu::ThemeToJson(newTheme);
 
 				std::string displayName = strlen(newThemeDisplayName) > 0 ? std::string(newThemeDisplayName) : std::string(newThemeName);
 				std::string description = strlen(newThemeDescription) > 0 ? std::string(newThemeDescription) : "";

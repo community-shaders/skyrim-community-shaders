@@ -46,12 +46,15 @@ namespace Raindrop
 	 */
 	float3 SkyRadiance(float3 direction, SamplerState samp)
 	{
+		float3 radiance = WeatherSkyRadiance(direction);
 #if defined(PHYSICAL_SKY)
 		if (SharedData::physSkyData.enabled)
-			return PhysicalSkyRadiance(direction, samp);
+			radiance = PhysicalSkyRadiance(direction, samp);
 #endif
-		return WeatherSkyRadiance(direction);
+		return radiance;
 	}
+
+	static const float3 ZenithDirection = float3(1e-4, 0.0, 1.0);  // Just off vertical, where the sky lookup's azimuth, atan2(0, 0), is undefined
 
 	static const float ViewRingSine = 0.5;  // sin(30 degrees): elevation of the ring averaged into a drop's view of the sky
 
@@ -77,7 +80,7 @@ namespace Raindrop
 
 	float3 BackgroundLight(float3 direction, SamplerState samp, float contrast = 1.0)
 	{
-		const float3 zenith = SkyRadiance(float3(0.0, 0.0, 1.0), samp);
+		const float3 zenith = SkyRadiance(ZenithDirection, samp);
 		if (all(zenith <= 0.0))
 			return SkyLight(direction);
 		// The ring spans the facing half for a level view and closes to a full circle looking straight up or down

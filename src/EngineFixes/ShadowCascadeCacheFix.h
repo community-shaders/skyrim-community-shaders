@@ -55,6 +55,12 @@ struct ShadowCascadeCacheFix : EngineFix
 	/** @brief Whether the sun cascade at this descriptor index keeps its earlier shadow map this frame. */
 	static bool IsReused(size_t index) { return index < kMaxCascades && cascades[index].reused; }
 
+	/** @brief Whether this accumulator fills a sun cascade that keeps its earlier shadow map this frame. */
+	static bool IsReused(const RE::BSShaderAccumulator* accumulator)
+	{
+		return accumulator && std::ranges::any_of(cascades, [&](const CascadeState& state) { return state.reused && state.accumulator == accumulator; });
+	}
+
 	/** @brief Times the sun cascade at this descriptor index was drawn; unchanged while its shadow map is kept. */
 	static uint32_t DrawCount(size_t index) { return index < kMaxCascades ? cascades[index].drawCount : 0; }
 
@@ -96,7 +102,7 @@ private:
 	static Fit FitSlice(const RE::NiCamera* viewCamera, const RE::NiCamera* lightCamera, float a_near, float a_far);
 	/** @brief Re-places a cascade camera on a texel-snapped square and culls to that square. */
 	static void PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor& desc, const Fit& fit, float halfExtent, CascadeState& state);
-	/** @brief Makes the cascade's culling volume empty so its cull visits nothing. */
+	/** @brief Makes the cascade's culling volume empty so its cull visits next to nothing. */
 	static void RejectAllCasters(RE::BSShadowLight::ShadowmapDescriptor& desc, float sign);
 	/** @brief Size of the sun shadow map array's slices in texels. */
 	static uint32_t GetShadowMapSize();

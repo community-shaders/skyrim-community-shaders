@@ -407,7 +407,7 @@ uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, o
 }
 
 // The versioned name must match GetCullCS, so a DLL with a different buffer layout cannot load this shader.
-[numthreads(64, 1, 1)] void CullGrassV3(uint3 groupId : SV_GroupID, uint threadIdx : SV_GroupIndex) {
+[numthreads(64, 1, 1)] void CullGrassV4(uint3 groupId : SV_GroupID, uint threadIdx : SV_GroupIndex) {
 	if (threadIdx < DrawGroupCount)
 		LocalDrawGroupCount[threadIdx] = 0;
 

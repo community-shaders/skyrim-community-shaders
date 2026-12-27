@@ -80,11 +80,12 @@ public:
 		float Wetness;
 		float PuddleWetness;
 		Settings settings;
+		float4 LoadedArea;  // xy: world centre of the loaded cells, z: half their side
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
 	static_assert(sizeof(Settings) == 144);
 	static_assert(offsetof(PerFrame, settings) == 80);
-	static_assert(sizeof(PerFrame) == 224);
+	static_assert(sizeof(PerFrame) == 240);
 
 	struct DebugSettings
 	{

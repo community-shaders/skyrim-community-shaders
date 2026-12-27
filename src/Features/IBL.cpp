@@ -72,10 +72,7 @@ void IBL::DrawSettings()
 			T(TKEY("dalc_mode_dalc_plus_sky"), "DALC + Sky"),
 			T(TKEY("dalc_mode_dalc_plus_sky_directional"), "DALC + Sky (Directional)")
 		};
-		int dalcMode = static_cast<int>(settings.DALCMode);
-		if (ImGui::Combo(T(TKEY("dalc_mode"), "DALC Mode"), &dalcMode, dalcModeNames, IM_ARRAYSIZE(dalcModeNames))) {
-			settings.DALCMode = static_cast<uint>(dalcMode);
-		}
+		ImGui::Combo(T(TKEY("dalc_mode"), "DALC Mode"), (int*)&settings.DALCMode, dalcModeNames, IM_ARRAYSIZE(dalcModeNames));
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("dalc_mode_tooltip"),
 								  "How the DALC-to-IBL brightness ratio is computed:\n"

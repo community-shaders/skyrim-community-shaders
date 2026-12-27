@@ -1006,6 +1006,15 @@ WetnessEffects::PerFrame WetnessEffects::GetCommonBufferData() const
 	data.settings.RaindropInterval = 1.0f / settings.RaindropInterval;
 	data.settings.RippleLifetime = settings.RaindropInterval / settings.RippleLifetime;
 
+	// Interiors have no LOD land to match, so nothing fades there.
+	data.LoadedArea = { 0.0f, 0.0f, 1e9f, 0.0f };
+	if (const auto* tes = globals::game::tes; tes && !tes->interiorCell && tes->gridCells) {
+		constexpr float kCell = 4096.0f;
+		const float length = static_cast<float>(tes->gridCells->length);
+		const float first = std::floor(length * 0.5f);
+		data.LoadedArea = { (tes->currentGridX - first + length * 0.5f) * kCell, (tes->currentGridY - first + length * 0.5f) * kCell, length * 0.5f * kCell, 0.0f };
+	}
+
 	return data;
 }
 

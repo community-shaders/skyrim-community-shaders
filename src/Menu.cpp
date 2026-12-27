@@ -154,7 +154,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Menu::ThemeSettings::CursorImageSettings,
 	File,
 	HotspotX,
-	HotspotY)
+	HotspotY,
+	SourceTheme)
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Menu::ThemeSettings::CursorSettings,
@@ -283,7 +284,7 @@ void Menu::CursorToJson(json& cursorJson, const ThemeSettings::CursorSettings& c
 	json types = json::object();
 	for (const auto& [key, type] : kCursorTypeKeys) {
 		const auto& settings = cursor.Types[static_cast<size_t>(type)];
-		if (!settings.File.empty() || settings.HotspotX != 0.0f || settings.HotspotY != 0.0f) {
+		if (!settings.File.empty() || settings.HotspotX != 0.0f || settings.HotspotY != 0.0f || !settings.SourceTheme.empty()) {
 			types[key] = settings;
 		}
 	}

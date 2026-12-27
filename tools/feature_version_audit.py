@@ -1,3 +1,4 @@
+import functools
 import os
 import subprocess
 import re
@@ -362,6 +363,49 @@ def get_changed_files(feature_path, base_ref, file_types=None):
         return changes
     except (OSError, subprocess.CalledProcessError, UnicodeError) as exc:
         sys.exit(f"Could not compare {base_ref}...{HEAD_REF} for {rel_path}: {exc}")
+
+@functools.lru_cache(maxsize=None)
+def get_stable_tags():
+    """Every stable release tag, oldest first. Hotfix lines count too: Nexus has one version list per feature."""
+    output = subprocess.check_output(["git", "tag", "--list", "v*.*.*", "--sort=creatordate"]).decode("utf-8")
+    return [tag for tag in output.split() if re.fullmatch(r"v\d+\.\d+\.\d+", tag)]
+
+def package_differs(feature_dir, revisions):
+    """Whether the feature's packaged files, its version .ini aside, differ across a git diff revision range."""
+    rel_path = os.path.relpath(feature_dir, PROJECT_ROOT).replace("\\", "/")
+    output = subprocess.check_output(
+        ["git", "diff", "--no-renames", "--name-only", "-z", revisions, "--", rel_path]
+    ).decode("utf-8")
+    for file in filter(None, output.split("\0")):
+        parts = file.removeprefix(rel_path + "/").split("/")
+        is_version_ini = parts[:2] == ["Shaders", "Features"] and file.endswith(".ini")
+        if not is_version_ini and "Tests" not in parts and parts != ["CORE"]:
+            return True
+    return False
+
+def get_version_conflict(feature_dir, ini_path, version):
+    """The release that first shipped this version, if its files differ from HEAD_REF; else None.
+
+    Nexus keeps that first archive, because the upload skips versions it already has.
+    """
+    first_tag = next((tag for tag in get_stable_tags() if get_prior_version(ini_path, tag) == version), None)
+    return first_tag if first_tag and package_differs(feature_dir, f"{first_tag}..{HEAD_REF}") else None
+
+def next_unpublished_version(ini_path, version):
+    """The patch after the highest one any stable release shipped in this version's major.minor line."""
+    published = [get_prior_version(ini_path, tag) for tag in get_stable_tags()]
+    return (*version[:2], max(v[2] for v in (*published, version) if v and v[:2] == version[:2]) + 1)
+
+def find_stale_packages(features_dir):
+    """List (feature, version, tag) for auto-uploaded features whose version already shipped with other files."""
+    stale = []
+    for feature_dir, ini_path in feature_configs(features_dir):
+        version = get_version_from_ini(ini_path) if ini_path else None
+        if version and get_feature_ini_metadata(ini_path).get('auto_upload'):
+            tag = get_version_conflict(feature_dir, ini_path, version)
+            if tag:
+                stale.append((feature_dir.name, "-".join(map(str, version)), tag))
+    return stale
 
 def get_commits_for_file(file_path, base_ref):
     try:
@@ -780,7 +824,8 @@ def analyze_features(FEATURES_DIR, feature_meta_map, base_ref, only_changed=Fals
         # auditing via `AuditVersion = false` in their .ini: all their code lives
         # in the core mod, so bumping the toggle .ini on every edit is meaningless
         # churn. Skip them entirely from bump suggestions and PR-check failures.
-        if ini_path and not get_feature_ini_metadata(ini_path, content).get('audit_version', True):
+        ini_metadata = get_feature_ini_metadata(ini_path, content) if ini_path else {}
+        if not ini_metadata.get('audit_version', True):
             continue
         # Use last release tag (version_ref) as the baseline for version proposals so that
         # multiple PRs between releases don't accumulate spurious bumps.
@@ -832,6 +877,16 @@ def analyze_features(FEATURES_DIR, feature_meta_map, base_ref, only_changed=Fals
         # bump already on base_ref (e.g. from a parallel PR) satisfies the check even when
         # the PR branch has not been rebased.
         effective_new_ver = max(new_ver, pr_prior_ver) if (new_ver and pr_prior_ver) else (new_ver or pr_prior_ver)
+        conflict_tag = None
+        target_ver = proposed_ver if stage_transition else max(filter(None, (proposed_ver, effective_new_ver)), default=None)
+        # A PR behind base_ref lacks the files of a version taken from there, so only its own changes count.
+        behind_base = not stage_transition and effective_new_ver != new_ver
+        if ini_metadata.get('auto_upload') and target_ver and (
+                not behind_base or package_differs(feature_dir, f"{base_ref}...{HEAD_REF}")):
+            conflict_tag = get_version_conflict(feature_dir, ini_path, target_ver)
+            if conflict_tag:
+                conflict_ver_str = "-".join(map(str, target_ver))
+                proposed_ver = next_unpublished_version(ini_path, target_ver)
         if stage_transition:
             # Transitions are exact-match enforced because they may legitimately lower the
             # version (e.g. release 1.x -> beta 0.2.0), which the lenient '>' check below
@@ -921,9 +976,10 @@ def analyze_features(FEATURES_DIR, feature_meta_map, base_ref, only_changed=Fals
             if note:
                 feat_act["actions"].append(note)
             if needs_bump:
-                feat_act["actions"].append(f"Needs version bump to {proposed_ver_str}")
+                reason = f" ({conflict_tag} already shipped {conflict_ver_str} with different files)" if conflict_tag else ""
+                feat_act["actions"].append(f"Needs version bump to {proposed_ver_str}{reason}")
             if needs_flag_removal:
-                feat_act["actions"].append("Breaking change: promote to release (set 1-0-0, remove Alpha/Beta flag)")
+                feat_act["actions"].append(f"Breaking change: promote to release (set {proposed_ver_str}, remove Alpha/Beta flag)")
 
     return feature_analysis, bump_suggestions, new_features, new_code_features, actionable, feature_actions
 
@@ -1291,6 +1347,7 @@ def main():
     parser.add_argument('--fail-on-actionable', action='store_true', help='Exit 1 if actionable items found (alias for --ci)')
     parser.add_argument('--pr-check', action='store_true', help='Only show actionable items for changes since base')
     parser.add_argument('--apply-bumps', action='store_true', help='Automatically apply suggested version bumps')
+    parser.add_argument('--check-published', action='store_true', help='Exit 1 if an auto-uploaded feature reuses a released version with different files')
     parser.add_argument('--export-nexus-matrix', action='store_true', help='Export a JSON Nexus upload matrix and exit')
     parser.add_argument('--matrix-output', type=str, default='nexus-matrix.json', help='Output filename for Nexus matrix JSON')
     parser.add_argument('--nexus-metadata-file', type=str, help='Optional Nexus metadata JSON file exported from nexus_mods_api')
@@ -1306,6 +1363,13 @@ def main():
         HEAD_REF = args.head
         if args.apply_bumps and HEAD_REF != "HEAD":
             parser.error("--apply-bumps writes the working tree and requires HEAD")
+
+    if args.check_published:
+        stale = find_stale_packages(FEATURES_DIR)
+        for name, version, tag in stale:
+            print(f"::error title=Stale Nexus package::{name} {version} already shipped in {tag} with different files, "
+                  "so Nexus keeps the old archive. Bump its .ini version and release again.")
+        sys.exit(1 if stale else 0)
 
     if args.base:
         base_ref = args.base

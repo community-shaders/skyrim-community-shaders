@@ -449,6 +449,27 @@ namespace Util
 		return textureSet;
 	}
 
+	RE::BGSTextureSet* ResolveSeasonalSwap(RE::BGSTextureSet* textureSet)
+	{
+		using GetAsShaderTextureSet = RE::BSTextureSet*(RE::BGSTextureSet*);
+		// The call in TESObjectLAND::SetupMaterial that Seasons of Skyrim redirects to its swap lookup.
+		static const auto lookUpSwap = []() -> GetAsShaderTextureSet* {
+			constexpr std::uint8_t kCallOpcode = 0xE8;  // CALL rel32
+			constexpr std::size_t kCallSize = 5;
+			if (!IsSeasonsOfSkyrimLoaded())
+				return nullptr;
+			const auto site = REL::RelocationID(18368, 18791).address() + REL::Relocate(0x172, 0x174);
+			if (*reinterpret_cast<const std::uint8_t*>(site) != kCallOpcode) {
+				logger::warn("Seasons of Skyrim land texture hook not found; LOD land keeps its unswapped textures");
+				return nullptr;
+			}
+			return reinterpret_cast<GetAsShaderTextureSet*>(site + kCallSize + *reinterpret_cast<const std::int32_t*>(site + 1));
+		}();
+
+		auto* swapped = textureSet && lookUpSwap ? lookUpSwap(textureSet) : nullptr;
+		return swapped ? static_cast<RE::BGSTextureSet*>(swapped) : textureSet;
+	}
+
 	float GetSunVisibility(const RE::Sun* a_sun)
 	{
 		if (!a_sun || !a_sun->root || !a_sun->sunBaseNode || !a_sun->sunBase)
@@ -492,6 +513,32 @@ namespace Util
 		while (worldSpace && worldSpace->parentWorld && worldSpace->parentUseFlags.any(RE::TESWorldSpace::ParentUseFlag::kUseLandData))
 			worldSpace = worldSpace->parentWorld;
 		return worldSpace;
+	}
+
+	void ForEachGridCell(const std::function<void(RE::TESObjectCELL& cell, int32_t x, int32_t y)>& visit)
+	{
+		const auto tes = globals::game::tes;
+		if (!tes || !tes->gridCells)
+			return;
+		const auto& gridCells = tes->gridCells;
+		const int32_t length = static_cast<int32_t>(gridCells->length);
+		const int32_t offsetX = tes->currentGridX - (length >> 1);
+		const int32_t offsetY = tes->currentGridY - (length >> 1);
+		for (int32_t y = 0; y < length; ++y) {
+			for (int32_t x = 0; x < length; ++x) {
+				RE::TESObjectCELL* cell = nullptr;
+				if (REL::Module::IsAE() && REL::Module::IsAtLeast(SKSE::RUNTIME_SSE_1_7_99)) {
+					// Skyrim 1.7 added a shared lock around the terrain-cell map lookup, as in UnifiedWater.
+					static REL::Relocation<RE::BSReadWriteLock*> terrainCellMapLock{ REL::ID(564236) };
+					const RE::BSReadLockGuard lock(*terrainCellMapLock);
+					cell = gridCells->GetCell(x, y);
+				} else {
+					cell = gridCells->GetCell(x, y);
+				}
+				if (cell)
+					visit(*cell, x + offsetX, y + offsetY);
+			}
+		}
 	}
 
 	void WorldToCell(const RE::NiPoint2& worldPos, int32_t& x, int32_t& y)

@@ -11,10 +11,10 @@
             { "profile": "ps_5_0", "entry": "TerrainVTLodBakePS", "defines": ["TERRAIN_VARIATION"] }
         ],
         "GrassOptimizations/GrassCullingCS.hlsl": [
-            { "entry": "CullGrassV3", "defines": [] },
-            { "entry": "CullGrassV3", "defines": ["GRASS_COLLISION"] },
+            { "entry": "CullGrassV4", "defines": [] },
+            { "entry": "CullGrassV4", "defines": ["GRASS_COLLISION"] },
             {
-                "entry": "CullGrassV3",
+                "entry": "CullGrassV4",
                 "defines": [
                     "GRASS_COLLISION",
                     "GRASS_LIGHTING",
@@ -25,7 +25,7 @@
                 ]
             },
             {
-                "entry": "CullGrassV3",
+                "entry": "CullGrassV4",
                 "defines": [
                     "PHYSICAL_SKY",
                     "EXP_HEIGHT_FOG",

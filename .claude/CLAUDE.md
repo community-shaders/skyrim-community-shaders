@@ -91,6 +91,7 @@ Versioning (enforced by `tools/feature_version_audit.py`):
 - Pre-release features use `0.x`. Entering pre-release: Beta starts at `0-2-0`, Alpha at `0-1-0`.
 - `alpha -> beta` bumps the minor and resets the patch. Within a stage, normal semver inside `0.x`.
 - A breaking change (`feat!:` / `BREAKING CHANGE:`) on a pre-release feature promotes it to `1-0-0` and strips the Alpha/Beta flag (`--apply-bumps` does both). `Unreleased` is left alone; clear it by hand when the feature ships.
+- An auto-uploaded feature never reuses a version that any stable release, hotfix lines included, shipped with different files: Nexus skips versions it already has. The audit moves on to the next free patch, also from the fixed baselines above.
 - Stage transitions are exact-match enforced and may lower the version (e.g. release `1.x` -> beta `0-2-0`).
 
 ## Project conventions
@@ -161,7 +162,7 @@ When editing non-English files: translate values only, never keys; keep placehol
 
 Conventional commits, `type(scope): description`, title ≤ 50 chars, body wrapped at 72. Types: `feat`, `fix`, `refactor`, `docs`, `style`, `test`, `chore`.
 
-These drive semantic-release: `feat:` → minor bump, `fix:` → patch, `feat!:` / `BREAKING CHANGE:` → major; the other types release nothing on their own, except `chore:` and `refactor:`, which cut a patch on `hotfix/X.Y.x`. Pick the type for its version impact: a refactor mislabeled `feat:` forces a minor bump.
+These drive semantic-release: `feat:` → minor bump, `fix:` → patch, `feat!:` / `BREAKING CHANGE:` → major; the other types release nothing on their own, except `chore:`, `refactor:` and `revert:`, which cut a patch on `hotfix/X.Y.x`. Pick the type for its version impact: a refactor mislabeled `feat:` forces a minor bump.
 
 **PRs target `dev`.** `main` is updated only by the release workflows.
 

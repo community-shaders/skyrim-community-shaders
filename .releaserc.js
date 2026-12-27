@@ -33,6 +33,8 @@ const commitAnalyzer = [
         { type: 'feat', release: 'patch' },
         { type: 'chore', release: 'patch' },
         { type: 'refactor', release: 'patch' },
+        // The built-in revert rule needs a "This reverts commit <sha>" body, which squash merges drop.
+        { type: 'revert', release: 'patch' },
       ],
     }),
   },
