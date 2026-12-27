@@ -315,10 +315,13 @@ private:
 		kNone,
 		kLights,
 		kCard,
+		kMemory,
 		kCompiling,
 		kShaders
 	};
 	Problem FindProblem();
+	/** @brief Runs work that grows the buffers of the scene. If one cannot be created, RTGI switches off for the session. */
+	bool GuardScene(const std::function<void()>& a_work);
 	/** @brief Whether the settings leave anything for the probes to do. */
 	bool SwitchedOn() const { return settings.DiffuseLight || settings.Reflections; }
 	/** @brief Whether dynamic objects are traced for reflections. */
@@ -326,6 +329,7 @@ private:
 
 	Problem problem = Problem::kCompiling;
 	bool formatsSupported = false;
+	bool outOfMemory = false;           ///< A buffer of the scene could not be created. Stays set, as the scene is incomplete from then on
 	std::optional<bool> gameOcclusion;  ///< The game's own setting while its ambient occlusion is switched off
 	std::uint64_t fixedBytes = 0;       ///< Video memory of the larger buffers and textures below
 	enum class ShaderState

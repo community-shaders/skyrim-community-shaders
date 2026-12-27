@@ -85,15 +85,16 @@ the reference machine varies by about 30 %, so timings are only comparable at eq
 
 **Memory.** Probes, rays and atlases take about 300 MB of video memory, and the textures and buffers that depend on the
 resolution about 35 MB more at 1280x720. The BVH and the baked samples take about 120 MB from the start, and more in
-places that fill their buffers. The feature's debug section shows the total.
+places that fill their buffers. These buffers keep the size of the largest place visited until the game exits. Data of the
+last place is kept for 1800 frames, so a short trip loads nothing again. The feature's debug section shows the total.
 
 ## Requirements
 
-RTGI needs Light Limit Fix, which provides the lights, and a graphics card that can read the texture formats of the probes
-in compute shaders. If one is missing or a shader fails to compile, RTGI switches itself off: the game's ambient light and
-ambient occlusion stay, and the feature's settings name the reason. The same applies while the shaders compile, which the
-shader cache's threads do in the background. Shaders that only serve one effect, such as reflections of dynamic objects,
-switch off only that.
+RTGI needs Light Limit Fix, which provides the lights, and does not load without it. It also needs a graphics card that can
+read the texture formats of the probes in compute shaders. If the card cannot, a shader fails to compile or a buffer of the
+scene cannot be created, RTGI switches itself off: the game's ambient light and ambient occlusion stay, and the feature's
+settings name the reason. The same applies while the shaders compile, which the shader cache's threads do in the
+background. Shaders that only serve one effect, such as reflections of dynamic objects, switch off only that.
 
 ## Known limits
 

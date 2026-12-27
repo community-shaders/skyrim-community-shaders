@@ -282,6 +282,7 @@ void RTGI::DrawSettings()
 		nullptr,
 		T(TKEY("problem_lights"), "Not running: needs Light Limit Fix."),
 		T(TKEY("problem_card"), "Not running: this graphics card lacks a feature it needs."),
+		T(TKEY("problem_memory"), "Not running: out of graphics memory. See the log."),
 		T(TKEY("problem_compiling"), "Starts when its shaders are compiled."),
 		T(TKEY("problem_shaders"), "Not running: a shader failed to compile. See the log."),
 	};
@@ -444,6 +445,13 @@ std::vector<std::pair<std::string_view, std::string_view>> RTGI::GetShaderDefine
 
 void RTGI::PostPostLoad()
 {
+	// Before the resources are created, which would only take memory
+	if (!globals::features::lightLimitFix.loaded) {
+		loaded = false;
+		failedLoadedMessage = T("feature.rtgi.problem_lights", "Not running: needs Light Limit Fix.");
+		logger::warn("[RTGI] {}", failedLoadedMessage);
+		return;
+	}
 	RTGIScene::SceneTracker::InstallHooks();
 }
 
@@ -479,6 +487,8 @@ RTGI::Problem RTGI::FindProblem()
 		return Problem::kLights;
 	if (!formatsSupported)
 		return Problem::kCard;
+	if (outOfMemory)
+		return Problem::kMemory;
 	// Without the others only their own effect is missing
 	constexpr std::array kNeeded{ kBake, kBakeLandscape, kUpdateTable, kReset, kListRays, kTrace, kBlendIrradiance, kBlendDistance, kBlendRadiance, kPlace, kFilterSky, kFarField, kSelectBlocks, kGatherBlocks, kUpscale, kGatherMissed };
 	Problem found = Problem::kNone;
@@ -597,9 +607,12 @@ void RTGI::SetupResources()
 	rawOcclusionTexture = MakeTexture(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "RTGI::RawOcclusion");
 	occlusionTexture = MakeTexture(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "RTGI::Occlusion");
 	CreatePackedDepth(width, height);
-	DX::ThrowIfFailed(DirectX::CreateDDSTextureFromFile(device, L"Data\\Shaders\\RTGI\\CORTAO\\OccluderLookup.dds", nullptr, occluderTable.put()));
-	Util::SetResourceName(occluderTable.get(), "RTGI::OccluderLookup SRV");
-	Util::SetResourceName(ResourceOf(occluderTable.get()).get(), "RTGI::OccluderLookup");
+	if (const auto result = DirectX::CreateDDSTextureFromFile(device, L"Data\\Shaders\\RTGI\\CORTAO\\OccluderLookup.dds", nullptr, occluderTable.put()); SUCCEEDED(result)) {
+		Util::SetResourceName(occluderTable.get(), "RTGI::OccluderLookup SRV");
+		Util::SetResourceName(ResourceOf(occluderTable.get()).get(), "RTGI::OccluderLookup");
+	} else {
+		logger::error("[RTGI] No ambient occlusion: cannot load Shaders/RTGI/CORTAO/OccluderLookup.dds ({:08X})", static_cast<std::uint32_t>(result));
+	}
 	const uint blocks = DivideRoundUp(width, kBlock) * DivideRoundUp(height, kBlock);
 	blockPixels = MakeBuffer<uint>(blocks * 2, "RTGI::BlockPixels");
 	struct BlockSample  // Mirrors Screen.hlsli
@@ -1637,7 +1650,7 @@ void RTGI::DrawOcclusion()
 	context->ClearUnorderedAccessViewFloat(occlusionTexture->uav.get(), open);
 	// All three are requested at once. A pass that is missing would leave the filter with an old or empty input
 	const std::array shadersNeeded{ GetShader(kOcclusionPrepass), GetShader(kOcclusion), GetShader(kOcclusionFilter) };
-	if (!settings.AmbientOcclusion || !settings.DiffuseLight || !Works() || std::ranges::contains(shadersNeeded, nullptr))
+	if (!occluderTable || !settings.AmbientOcclusion || !settings.DiffuseLight || !Works() || std::ranges::contains(shadersNeeded, nullptr))
 		return;
 	UpdateConstants();
 	ID3D11Buffer* constants = constantBuffer->CB();
@@ -1779,6 +1792,18 @@ void RTGI::UpdateForward(const float3& a_eye)
 	forwardGrid->Update(&grid, sizeof(grid));
 }
 
+bool RTGI::GuardScene(const std::function<void()>& a_work)
+{
+	try {
+		a_work();
+	} catch (const std::exception& error) {
+		logger::error("[RTGI] Switched off: {}", error.what());
+		outOfMemory = true;
+		problem = Problem::kMemory;
+	}
+	return !outOfMemory;
+}
+
 void RTGI::DrawIrradiance()
 {
 	ZoneScoped;
@@ -1797,14 +1822,16 @@ void RTGI::DrawIrradiance()
 		BindSharedConstants();
 		WatchColors();
 		globals::profiler->BeginPass("RTGI::Scene");
-		tracker->Update({ GetShader(kBake), GetShader(kBakeLandscape) }, wrapSampler.get());
+		GuardScene([&] { tracker->Update({ GetShader(kBake), GetShader(kBakeLandscape) }, wrapSampler.get()); });
 		globals::profiler->EndPass();
 	}
 	KeepCamera();
-	const bool works = Works() && tracker->Ready() && !map;
+	bool works = Works() && tracker->Ready() && !map;
 	if (works) {
 		const bool drawn = (settings.DebugView && settings.DebugView <= kDebugMatch) || settings.DebugView == kDebugDynamic;
-		tracker->Place(gridEye, { GetShader(kPoseTriangles), GetShader(kRefitNodes) }, ReflectsDynamic() || drawn);
+		works = GuardScene([&] { tracker->Place(gridEye, { GetShader(kPoseTriangles), GetShader(kRefitNodes) }, ReflectsDynamic() || drawn); });
+	}
+	if (works) {
 		Schedule();
 		UpdateSky();
 		UpdateConstants();
