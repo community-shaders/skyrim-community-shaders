@@ -21,7 +21,7 @@ namespace CloudShadowVolume
 		const float4 profile = MeanProfile.Load(int3(0, 0, 0));
 		if (profile.w == 0.0)
 			return 1.0;
-		const float3 origin = float3(pos.xy - FrameBuffer::CameraPosAdjust.xy, pos.z);
+		const float3 origin = float3(pos.xy - SharedData::GetWorldEyePosition().xy, pos.z);
 		const float2 shell = IntersectCloudBelow(origin, lightDir, profile.y, profile.z);
 		localWeight = 0.0;
 		if (shell.y <= max(shell.x, 0.0))
@@ -31,7 +31,7 @@ namespace CloudShadowVolume
 			// cloud top before leaving the box. Fade incomplete side exits to the
 			// mean as well, otherwise low-angle rays remain bright inside the box.
 			const float range = SharedData::physSkyData.shadowVolumeRange;
-			const float2 center = GridCenter(FrameBuffer::CameraPosAdjust.xy, range, max(dimensions, 1u));
+			const float2 center = GridCenter(SharedData::GetWorldEyePosition().xy, range, max(dimensions, 1u));
 			const float2 below = IntersectCloudBelow(origin, lightDir, profile.x, profile.z);
 			const float exitDistance = shell.y > max(max(shell.x, 0.0), below.y) ? shell.y : min(shell.y, max(below.x, 0.0));
 			const float3 exitPosition = pos + exitDistance * lightDir;
@@ -43,7 +43,7 @@ namespace CloudShadowVolume
 			return 1.0;  // Complete local ray: the mean has zero blending weight.
 		uint width, height;
 		MeanProfile.GetDimensions(width, height);
-		const float altitude = CloudProfileAltitude(pos, FrameBuffer::CameraPosAdjust.xy, profile.z);
+		const float altitude = CloudProfileAltitude(pos, SharedData::GetWorldEyePosition().xy, profile.z);
 		const float index = saturate((altitude - profile.x) / max(profile.y - profile.x, 1.0)) * (height - 2u);
 		const uint lo = (uint)index + 1u;
 		const float mean = lerp(MeanProfile.Load(int3(0, lo, 0)).x,

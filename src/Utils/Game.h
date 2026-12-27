@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 
 namespace Util
 {
@@ -263,6 +264,9 @@ namespace Util
 	 * @return The LAND owner, or nullptr for a null input.
 	 */
 	RE::TESWorldSpace* GetLandDataWorldspace(RE::TESWorldSpace* worldSpace);
+
+	/** @brief Calls `visit` with every cell of the loaded exterior grid and its absolute cell coordinates. */
+	void ForEachGridCell(const std::function<void(RE::TESObjectCELL& cell, int32_t x, int32_t y)>& visit);
 
 	/**
 	 * @brief Converts a 2D world position to cell coordinates.
