@@ -273,6 +273,9 @@ public:
 	 *  @return The manifest object, or an empty object when absent or invalid. */
 	static nlohmann::json ReadPackManifest(const std::filesystem::path& packRoot, std::string* outError = nullptr);
 
+	/** @brief PackInfo::IsPipelineNeutral read from the pack's own files, for callers that can run before Discover. */
+	static bool IsPipelineNeutralPack(const std::filesystem::path& packRoot);
+
 	/** @brief Folder holding a pack's enbseries.ini + enbseries/: the manifest's `effects11.path`, then `effects11/`,
 	 *  then the pack root. Empty when none validates or the manifest sets `backends.effects11` to false. */
 	static std::filesystem::path ResolveEffects11Root(const std::filesystem::path& packRoot, const nlohmann::json& manifest);

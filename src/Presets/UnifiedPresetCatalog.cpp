@@ -291,9 +291,14 @@ namespace
 		for (const auto& relative : files) {
 			if (stop.stop_requested())
 				return footprint;
-			if (const auto document = Util::FileHelpers::ReadJsonObject(pack.rootPath / relative, "preset contents"))
+			if (const auto document = Util::FileHelpers::ReadJsonObject(pack.rootPath / relative, "preset contents")) {
+				// Scene discovery skips these too.
+				if (pack.pipelineNeutral && PresetActivation::IsSceneFile(relative) &&
+					PresetActivation::SceneFeatureName(relative, *document) == PostProcessingPresets::kFeatureShortName)
+					continue;
 				for (const auto& [key, value] : PresetActivation::Describe(relative, *document))
 					footprint.try_emplace(key, value);
+			}
 		}
 		const auto manifest = UnifiedPresetCatalog::ReadPackManifest(pack.rootPath);
 		for (const auto& spec : SceneSettingsManager::kTransitionControlSpecs)
@@ -360,6 +365,13 @@ json UnifiedPresetCatalog::ReadPackManifest(const std::filesystem::path& packRoo
 		*outError = I18n::GetSingleton()->Format("menu.presets.invalid_manifest",
 			{ { "file", Util::PathHelpers::ToUtf8(manifestPath.filename()) }, { "error", error } }, "Invalid {file}: {error}");
 	return json::object();
+}
+
+bool UnifiedPresetCatalog::IsPipelineNeutralPack(const std::filesystem::path& packRoot)
+{
+	const auto manifest = ReadPackManifest(packRoot);
+	return ReadPresetType(manifest, Util::PathHelpers::ToUtf8(packRoot.filename())) == PresetType::Baseline &&
+	       ResolveEffects11Root(packRoot, manifest).empty();
 }
 
 std::filesystem::path UnifiedPresetCatalog::ResolveEffects11Root(const std::filesystem::path& packRoot, const json& manifest)

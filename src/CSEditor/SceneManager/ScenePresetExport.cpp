@@ -9,7 +9,9 @@
 #include <map>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <Windows.h>
@@ -99,6 +101,12 @@ namespace
 	bool simplified = false;
 	/// Features whose base settings go into the pack's Baseline folder, ticked by the user.
 	std::vector<std::string> baselineFeatures;
+	/// Those the target pack ticked rather than the user, dropped like the options above.
+	std::set<std::string> baselineFeaturesFromPack;
+	/// Features the export carries settings for, which start ticked as required.
+	std::vector<std::string> detectedFeatures;
+	/// The entries and target pack detectedFeatures was built for.
+	std::pair<std::optional<UserEntryFilter>, std::string> detectedFor;
 	Util::ConfirmationPopup exportConfirmation;
 	/// Asks before applying the export would disable the enabled packs it conflicts with.
 	Util::ConfirmationPopup applyConfirmation;
@@ -151,6 +159,14 @@ namespace
 	{
 		const auto* pack = FindTargetPack();
 		return form.type == PresetType::Baseline && !simplified && (!pack || pack->AcceptsBaselineLayers());
+	}
+
+	/** @brief The user's scene entries the form's export carries, or null when it has no scene layer. */
+	std::optional<UserEntryFilter> GetExportedEntries()
+	{
+		if (form.type != PresetType::Baseline)
+			return UserEntryFilter::PresetExport;
+		return includeUserScene && CanIncludeUserLayers() ? std::optional{ UserEntryFilter::BaselineExport } : std::nullopt;
 	}
 
 	/** @param merges Whether the export updates the files, as a Baseline does, rather than replacing them. */
@@ -306,13 +322,6 @@ namespace
 		return feature && feature->loaded && feature->IsInMenu() && !feature->IsCore();
 	}
 
-	/// Whether the export would carry settings for a feature, from the user or any mod layer.
-	bool HasExportedSettings(const std::string& shortName)
-	{
-		const auto* manager = SceneSettingsManager::GetSingleton();
-		return manager && manager->HasAnySceneEntriesForFeature(shortName);
-	}
-
 	/// Features whose base settings can go in a Baseline folder. Post Processing is its own option.
 	bool IsBaselineCandidate(Feature* feature)
 	{
@@ -340,18 +349,47 @@ namespace
 			baselineFeatures.erase(it);
 	}
 
-	/** @brief Every requirable feature the export carries settings for, which a fresh form starts with. */
+	/** @brief Every requirable feature the export carries settings for. */
 	std::vector<std::string> DetectRequiredFeatures()
 	{
+		const auto* manager = SceneSettingsManager::GetSingleton();
+		const auto exportedEntries = GetExportedEntries();
+		// A Baseline merges into its target, so what that pack already needs is still needed.
+		const auto* mergedPack = form.type == PresetType::Baseline ? FindTargetPack() : nullptr;
+		const auto hasSettings = [&](const std::string& shortName) {
+			if (mergedPack && std::ranges::contains(mergedPack->requiredFeatures, shortName))
+				return true;
+			if (!manager || !exportedEntries)
+				return false;
+			return *exportedEntries == UserEntryFilter::PresetExport ? manager->HasAnySceneEntriesForFeature(shortName) :
+			                                                           manager->HasAnyUserEntries(*exportedEntries, shortName);
+		};
 		std::vector<std::string> detected;
 		for (auto* feature : Feature::GetFeatureList()) {
 			if (!IsRequirableFeature(feature))
 				continue;
 			auto shortName = feature->GetShortName();
-			if (HasExportedSettings(shortName))
+			if (hasSettings(shortName))
 				detected.push_back(std::move(shortName));
 		}
 		return detected;
+	}
+
+	/** @brief Follows a change of preset type, scene option or target pack, keeping the user's other required ticks. */
+	void RefreshDetectedFeatures()
+	{
+		std::pair source{ GetExportedEntries(), form.type == PresetType::Baseline ? GetTargetPackId() : std::string{} };
+		if (source == detectedFor)
+			return;
+		detectedFor = std::move(source);
+		auto detected = DetectRequiredFeatures();
+		for (const auto& shortName : detectedFeatures)
+			if (!std::ranges::contains(detected, shortName))
+				SetFeatureRequired(shortName, false);
+		for (const auto& shortName : detected)
+			if (!std::ranges::contains(detectedFeatures, shortName))
+				SetFeatureRequired(shortName, true);
+		detectedFeatures = std::move(detected);
 	}
 
 	/** @brief Clears the form and everything loaded from an existing preset; the type follows the live pipeline. */
@@ -364,7 +402,6 @@ namespace
 		                PresetType::E11 :
 		                PresetType::CS;
 		form.csVersion = PresetCompatibility::CurrentCsVersionString();
-		form.requiredFeatures = DetectRequiredFeatures();
 		includePostProcessing = false;
 		includeUserScene = false;
 		includeUserForms = false;
@@ -373,6 +410,9 @@ namespace
 		userFormsFromPack = false;
 		simplified = false;
 		baselineFeatures.clear();
+		baselineFeaturesFromPack.clear();
+		detectedFeatures.clear();
+		detectedFor = {};
 		presetTags.clear();
 		requiredPlugins.clear();
 		collidingFiles.clear();
@@ -429,11 +469,15 @@ namespace
 	{
 		const auto packId = GetTargetPackId();
 		const auto* pack = UnifiedPresetCatalog::GetSingleton().FindPack(packId);
+		for (const auto& shortName : std::exchange(baselineFeaturesFromPack, {}))
+			SetBaselineSelected(shortName, false);
 		// Re-exporting a pack keeps the base settings it already carries unless the user unticks them.
 		if (pack)
 			for (const auto& shortName : pack->baselineFeatures)
-				if (IsBaselineCandidate(Feature::FindFeatureByShortName(shortName)))
+				if (IsBaselineCandidate(Feature::FindFeatureByShortName(shortName)) && !IsBaselineSelected(shortName)) {
 					SetBaselineSelected(shortName, true);
+					baselineFeaturesFromPack.insert(shortName);
+				}
 		const bool acceptsLayers = pack && pack->AcceptsBaselineLayers();
 		PrefillOption(includePostProcessing, postProcessingFromPack,
 			pack && std::ranges::contains(pack->baselineFeatures, PostProcessingPresets::kFeatureShortName));
@@ -551,7 +595,7 @@ namespace
 				ImGui::PushID(shortName.c_str());
 				if (ImGui::Checkbox(feature->GetDisplayName().c_str(), &required))
 					SetFeatureRequired(shortName, required);
-				if (HasExportedSettings(shortName)) {
+				if (std::ranges::contains(detectedFeatures, shortName)) {
 					ImGui::SameLine();
 					ImGui::TextDisabled("%s", usedLabel);
 				}
@@ -690,8 +734,10 @@ namespace
 		if (!CanIncludePostProcessing())
 			return;
 		bool include = includePostProcessing;
-		if (ImGui::Checkbox(T(TKEY("scene_export_include_pp"), "Include Post Processing settings"), &include))
+		if (ImGui::Checkbox(T(TKEY("scene_export_include_pp"), "Include Post Processing settings"), &include)) {
 			includePostProcessing = include;
+			postProcessingFromPack = false;
+		}
 		Util::AddTooltip(T(TKEY("scene_export_include_pp_tooltip"),
 			"Saves your current Post Processing settings in the pack, so applying it on the Presets page "
 			"sets them. This is how Post Processing presets are made."));
@@ -724,8 +770,10 @@ namespace
 				const auto shortName = feature->GetShortName();
 				bool selected = IsBaselineSelected(shortName);
 				ImGui::PushID(shortName.c_str());
-				if (ImGui::Checkbox(feature->GetDisplayName().c_str(), &selected))
+				if (ImGui::Checkbox(feature->GetDisplayName().c_str(), &selected)) {
 					SetBaselineSelected(shortName, selected);
+					baselineFeaturesFromPack.erase(shortName);
+				}
 				ImGui::PopID();
 			}
 			if (!any)
@@ -866,22 +914,24 @@ namespace
 		const char* unavailable = T(TKEY("scene_export_user_layers_unavailable"),
 			"This is a CS or E11 preset, which keeps its own scene settings and forms. Pick a Baseline or a new name.");
 		// A disabled option is shown unticked, since the export leaves it out.
-		const auto drawOption = [&](const char* label, bool& include, const char* tooltip) {
+		const auto drawOption = [&](const char* label, bool& include, bool& fromPack, const char* tooltip) {
 			bool shown = include && available;
 			{
 				Util::DisableGuard disable(!available);
-				if (ImGui::Checkbox(label, &shown))
+				if (ImGui::Checkbox(label, &shown)) {
 					include = shown;
+					fromPack = false;
+				}
 			}
 			Util::AddTooltip(available ? tooltip : unavailable, Util::kTooltipWhenDisabled);
 			return shown;
 		};
-		if (drawOption(T(TKEY("scene_export_include_scene"), "Include my scene settings"), includeUserScene,
+		if (drawOption(T(TKEY("scene_export_include_scene"), "Include my scene settings"), includeUserScene, userSceneFromPack,
 				T(TKEY("scene_export_include_scene_tooltip"),
 					"Merges your own scene edits, from every context, into the preset. Paused entries, Post Processing "
 					"settings and values from other presets are left out.")))
 			DrawUserSceneSources(manager);
-		if (drawOption(T(TKEY("scene_export_include_forms"), "Include my edited forms"), includeUserForms,
+		if (drawOption(T(TKEY("scene_export_include_forms"), "Include my edited forms"), includeUserForms, userFormsFromPack,
 				T(TKEY("scene_export_include_forms_tooltip"),
 					"Merges your own weather, lighting, ImageSpace and other form edits into the preset. Forms the preset "
 					"already has are kept.")))
@@ -1042,6 +1092,7 @@ namespace
 	/** @brief Everything inside the export popup. */
 	void DrawForm(SceneSettingsManager& manager)
 	{
+		RefreshDetectedFeatures();
 		const bool baselineOnly = form.type == PresetType::Baseline;
 		if (!simplified) {
 			DrawTypeSection();

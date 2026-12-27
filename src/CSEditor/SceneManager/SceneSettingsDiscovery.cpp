@@ -18,6 +18,8 @@
 #include <deque>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -50,6 +52,17 @@ static std::filesystem::path GetPackFormDir(const std::filesystem::path& context
 				return directory;
 	}
 	return contextRoot / Util::PathHelpers::FromUtf8(formKey);
+}
+
+/** @brief Whether both files exist and hold the same bytes. */
+static bool HaveSameContents(const std::filesystem::path& first, const std::filesystem::path& second)
+{
+	std::error_code firstError, secondError;
+	if (std::filesystem::file_size(first, firstError) != std::filesystem::file_size(second, secondError) || firstError || secondError)
+		return false;
+	std::ifstream firstFile(first, std::ios::binary), secondFile(second, std::ios::binary);
+	using Iterator = std::istreambuf_iterator<char>;
+	return firstFile && secondFile && std::equal(Iterator(firstFile), Iterator(), Iterator(secondFile), Iterator());
 }
 
 void SceneSettingsManager::DiscoverOverwrites(SceneType type)
@@ -118,7 +131,7 @@ std::vector<std::string> SceneSettingsManager::GetOverwritePackIds()
 		for (const auto& entry : sourceEntries) {
 			if (entry.source != EntrySource::Overwrite)
 				continue;
-			auto packId = GetOverwritePackId(entry);
+			auto packId = GetOverwritePackId(entry.sourcePath);
 			if (!packId.empty() && !std::ranges::contains(packIds, packId))
 				packIds.push_back(std::move(packId));
 		}
@@ -343,7 +356,8 @@ try {
 			auto [it, inserted] = packedFileBySource.try_emplace(*source);
 			if (inserted) {
 				auto dest = std::filesystem::path(kPackFileDir) / source->filename();
-				for (int suffix = 2; usedFileDests.contains(Util::FileSystemPathKey(dest)); ++suffix)
+				// An identical file is shared, so re-exporting the same edit does not add another copy.
+				for (int suffix = 2; usedFileDests.contains(Util::FileSystemPathKey(dest)) && !HaveSameContents(*source, packRoot / dest); ++suffix)
 					dest = std::filesystem::path(kPackFileDir) /
 					       Util::PathHelpers::FromUtf8(std::format("{}_{}{}", Util::PathHelpers::ToUtf8(source->stem()),
 							   suffix, Util::PathHelpers::ToUtf8(source->extension())));

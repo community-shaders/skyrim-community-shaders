@@ -1,7 +1,9 @@
 #include "SceneSettingsOverwrites.h"
 
 #include "Feature.h"
+#include "Presets/PostProcessingPresets.h"
 #include "Presets/PresetActivation.h"
+#include "Presets/UnifiedPresetCatalog.h"
 #include "Utils/FileSystem.h"
 #include "Utils/SettingsCatalog.h"
 
@@ -302,6 +304,13 @@ namespace SceneSettingsOverwrites
 		if (!SSM::IsFeatureAllowedForType(allowedType, featureShortName)) {
 			logger::warn("[SceneSettings] Overwrite '{}' feature '{}' is not allowed for {} - skipping",
 				Util::PathHelpers::ToUtf8(filePath), featureShortName, SSM::GetSceneTypeName(allowedType));
+			return false;
+		}
+
+		if (featureShortName == PostProcessingPresets::kFeatureShortName &&
+			UnifiedPresetCatalog::IsPipelineNeutralPack(Util::PathHelpers::GetUnifiedPackPath(SSM::GetOverwritePackId(filePath)))) {
+			logger::warn("[SceneSettings] Overwrite '{}' skipped: a Baseline preset cannot carry Post Processing scene settings",
+				Util::PathHelpers::ToUtf8(filePath));
 			return false;
 		}
 

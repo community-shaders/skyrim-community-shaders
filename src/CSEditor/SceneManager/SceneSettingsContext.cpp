@@ -104,9 +104,9 @@ SceneSettingsManager::EffectiveContextEntries SceneSettingsManager::BuildEffecti
 	return effectiveEntries;
 }
 
-std::string SceneSettingsManager::GetOverwritePackId(const SettingEntry& entry)
+std::string SceneSettingsManager::GetOverwritePackId(const std::filesystem::path& sourcePath)
 {
-	for (auto folder = entry.sourcePath.parent_path(); folder.has_relative_path(); folder = folder.parent_path())
+	for (auto folder = sourcePath.parent_path(); folder.has_relative_path(); folder = folder.parent_path())
 		if (folder.parent_path().filename() == Util::PathHelpers::kUnifiedPresetsSubdir)
 			return Util::PathHelpers::ToUtf8(folder.filename());
 	return {};
@@ -345,11 +345,13 @@ bool SceneSettingsManager::IsUserEntry(const SettingEntry& entry, UserEntryFilte
 	       (filter != UserEntryFilter::BaselineExport || entry.featureShortName != PostProcessingPresets::kFeatureShortName);
 }
 
-bool SceneSettingsManager::HasAnyUserEntries(UserEntryFilter filter) const
+bool SceneSettingsManager::HasAnyUserEntries(UserEntryFilter filter, std::string_view featureShortName) const
 {
 	const auto hasUser = [&](const std::vector<SettingEntry>& sourceEntries) {
 		return std::any_of(sourceEntries.begin(), sourceEntries.end(),
-			[&](const SettingEntry& entry) { return IsUserEntry(entry, filter); });
+			[&](const SettingEntry& entry) {
+				return IsUserEntry(entry, filter) && (featureShortName.empty() || entry.featureShortName == featureShortName);
+			});
 	};
 	return std::any_of(entries.begin(), entries.end(),
 			   [&](const auto& item) { return hasUser(item.second); }) ||

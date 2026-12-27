@@ -832,8 +832,8 @@ public:
 	/// Readback comparison, tolerant of a feature storing a double-valued setting in a float.
 	static bool AppliedValuesEqual(const json& lhs, const json& rhs);
 
-	/** @brief Id of the preset pack an overwrite entry was loaded from; empty for a user entry. */
-	static std::string GetOverwritePackId(const SettingEntry& entry);
+	/** @brief Id of the preset pack an overwrite file belongs to; empty for a user entry's empty path. */
+	static std::string GetOverwritePackId(const std::filesystem::path& sourcePath);
 
 	/// What a context's user entries amount to, for the page-wide actions that act on all of them.
 	struct ContextEntrySummary
@@ -853,8 +853,8 @@ public:
 	/// as are raw entries this session could not resolve to a loaded feature.
 	void ClearContextEntries(const SceneContextId& context);
 
-	/// Whether any user entry exists in any context, tombstones included.
-	bool HasAnyUserEntries(UserEntryFilter filter = UserEntryFilter::All) const;
+	/// Whether any user entry exists in any context, tombstones included. A feature name narrows it to that feature.
+	bool HasAnyUserEntries(UserEntryFilter filter = UserEntryFilter::All, std::string_view featureShortName = {}) const;
 
 	/** @brief Drops every user entry in every context, tombstones included.
 	 *  Suppressed mod values come back. Unresolved raw entries are left in the document.
