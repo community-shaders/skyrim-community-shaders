@@ -1437,7 +1437,7 @@
     "feature.grass_optimizations.mesh_cost_bias_tooltip": "Bij hogere waarden worden grasmeshes met meer driehoeken eerder uitgedund en over een kortere afstand weergegeven. Bij 0% hebben de meshkosten geen effect.",
     "feature.grass_optimizations.mesh_lod": "Detail en LOD",
     "feature.grass_optimizations.mesh_lod_band": "Overgangszone mesh-LOD",
-    "feature.grass_optimizations.mesh_lod_band_tooltip": "Het bereik van schermgroottes waarbinnen een willekeurig deel van de meshes wordt vervangen voordat het volledig naar het volgende LOD overgaat. Geldt voor beide overgangen. Een breder bereik geeft een vloeiendere overgang.",
+    "feature.grass_optimizations.mesh_lod_band_tooltip": "Het bereik van schermgroottes waarbinnen een willekeurig deel van de meshes wordt vervangen voordat het volledig naar het volgende LOD overgaat. Geldt voor beide overgangen. Een breder bereik geeft een vloeiendere overgang. Gras zonder mesh voor het middel LOD gebruikt altijd een breed bereik voor de overgang naar het ver LOD.",
     "feature.grass_optimizations.mid_lod_pixel_size": "Pixelgrootte middel LOD",
     "feature.grass_optimizations.mid_lod_pixel_size_tooltip": "Instanties waarvan de straal op het scherm lager is dan dit, maar hoger dan de Pixelgrootte ver LOD, wisselen naar het mesh _LOD0.nif.",
     "feature.grass_optimizations.min_density": "Minimale dichtheid",

@@ -1435,7 +1435,7 @@
     "feature.grass_optimizations.mesh_cost_bias_tooltip": "数值越高，三角形较多的草地网格就越早被疏化，渲染距离也越短。设为 0% 时，网格开销不参与调整。",
     "feature.grass_optimizations.mesh_lod": "细节与 LOD",
     "feature.grass_optimizations.mesh_lod_band": "网格 LOD 过渡范围",
-    "feature.grass_optimizations.mesh_lod_band_tooltip": "在完全切换到下一 LOD 前，部分网格随机切换的屏幕大小范围。适用于两次过渡。范围越宽，过渡越平滑。",
+    "feature.grass_optimizations.mesh_lod_band_tooltip": "在完全切换到下一 LOD 前，部分网格随机切换的屏幕大小范围。适用于两次过渡。范围越宽，过渡越平滑。没有中距离 LOD 网格的草在过渡到远距离 LOD 时始终使用较宽的范围。",
     "feature.grass_optimizations.mid_lod_pixel_size": "中距离 LOD 像素大小",
     "feature.grass_optimizations.mid_lod_pixel_size_tooltip": "屏幕上的半径低于此值、但高于远距离 LOD 像素大小的实例会切换为 _LOD0.nif 网格。",
     "feature.grass_optimizations.min_density": "最低密度",

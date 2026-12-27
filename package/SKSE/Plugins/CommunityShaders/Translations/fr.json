@@ -1437,7 +1437,7 @@
     "feature.grass_optimizations.mesh_cost_bias_tooltip": "Les valeurs élevées réduisent plus tôt la densité des maillages d’herbe qui comptent davantage de triangles et raccourcissent leur distance d’affichage. À 0 %, le coût des maillages est sans effet.",
     "feature.grass_optimizations.mesh_lod": "Détail et LOD",
     "feature.grass_optimizations.mesh_lod_band": "Bande de transition du LOD de maillage",
-    "feature.grass_optimizations.mesh_lod_band_tooltip": "Plage de tailles à l'écran sur laquelle une quantité aléatoire de maillages est remplacée avant la transition complète vers le LOD suivant. S'applique aux deux transitions. Une plage plus large donne une transition plus douce.",
+    "feature.grass_optimizations.mesh_lod_band_tooltip": "Plage de tailles à l'écran sur laquelle une quantité aléatoire de maillages est remplacée avant la transition complète vers le LOD suivant. S'applique aux deux transitions. Une plage plus large donne une transition plus douce. L'herbe sans maillage de LOD intermédiaire utilise toujours une plage large pour la transition vers le LOD lointain.",
     "feature.grass_optimizations.mid_lod_pixel_size": "Taille en pixels du LOD intermédiaire",
     "feature.grass_optimizations.mid_lod_pixel_size_tooltip": "Les instances dont le rayon à l'écran est inférieur à cette valeur mais supérieur à la Taille en pixels du LOD lointain passent au maillage _LOD0.nif.",
     "feature.grass_optimizations.min_density": "Densité minimale",

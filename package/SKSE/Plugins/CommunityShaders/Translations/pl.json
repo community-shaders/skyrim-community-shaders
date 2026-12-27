@@ -1437,7 +1437,7 @@
     "feature.grass_optimizations.mesh_cost_bias_tooltip": "Wyższe wartości wcześniej przerzedzają trawę o siatkach z większą liczbą trójkątów i skracają jej zasięg renderowania. Przy 0% koszt siatki nie ma wpływu.",
     "feature.grass_optimizations.mesh_lod": "Szczegółowość i LOD",
     "feature.grass_optimizations.mesh_lod_band": "Pas przejścia LOD siatki",
-    "feature.grass_optimizations.mesh_lod_band_tooltip": "Zakres rozmiarów na ekranie, w którym losowa część siatek jest zamieniana, zanim przejście do następnego LOD zostanie w pełni zakończone. Dotyczy obu przejść. Szerszy zakres daje płynniejsze przejście.",
+    "feature.grass_optimizations.mesh_lod_band_tooltip": "Zakres rozmiarów na ekranie, w którym losowa część siatek jest zamieniana, zanim przejście do następnego LOD zostanie w pełni zakończone. Dotyczy obu przejść. Szerszy zakres daje płynniejsze przejście. Trawa bez siatki średniego LOD zawsze używa szerokiego zakresu przy przejściu do dalekiego LOD.",
     "feature.grass_optimizations.mid_lod_pixel_size": "Rozmiar pikseli średniego LOD",
     "feature.grass_optimizations.mid_lod_pixel_size_tooltip": "Instancje, których promień na ekranie jest mniejszy niż to, ale większy od Rozmiaru pikseli dalekiego LOD, przełączają się na siatkę _LOD0.nif.",
     "feature.grass_optimizations.min_density": "Minimalna gęstość",

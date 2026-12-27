@@ -1437,7 +1437,7 @@
     "feature.grass_optimizations.mesh_cost_bias_tooltip": "Höhere Werte lichten Grasmeshes mit mehr Dreiecken früher aus und verkürzen ihre Renderdistanz. Bei 0 % haben die Mesh-Kosten keinen Einfluss.",
     "feature.grass_optimizations.mesh_lod": "Details und LOD",
     "feature.grass_optimizations.mesh_lod_band": "Übergangsband des Mesh-LOD",
-    "feature.grass_optimizations.mesh_lod_band_tooltip": "Der Bereich der Bildschirmgrößen, über den ein zufälliger Anteil der Meshes ausgetauscht wird, bevor vollständig zum nächsten LOD gewechselt wird. Gilt für beide Übergänge. Ein breiterer Bereich ergibt einen weicheren Übergang.",
+    "feature.grass_optimizations.mesh_lod_band_tooltip": "Der Bereich der Bildschirmgrößen, über den ein zufälliger Anteil der Meshes ausgetauscht wird, bevor vollständig zum nächsten LOD gewechselt wird. Gilt für beide Übergänge. Ein breiterer Bereich ergibt einen weicheren Übergang. Gras ohne mittleres LOD-Mesh verwendet für den Übergang zum fernen LOD immer einen breiten Bereich.",
     "feature.grass_optimizations.mid_lod_pixel_size": "Pixelgröße des mittleren LOD",
     "feature.grass_optimizations.mid_lod_pixel_size_tooltip": "Instanzen, deren Radius auf dem Bildschirm unter diesem Wert, aber über der Pixelgröße des fernen LOD liegt, wechseln zum Mesh _LOD0.nif.",
     "feature.grass_optimizations.min_density": "Mindestdichte",

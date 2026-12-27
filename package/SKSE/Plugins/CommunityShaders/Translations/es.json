@@ -1437,7 +1437,7 @@
     "feature.grass_optimizations.mesh_cost_bias_tooltip": "Los valores más altos reducen antes la densidad de las mallas de hierba con más triángulos y acortan su distancia de renderizado. Al 0 %, el coste de malla no influye.",
     "feature.grass_optimizations.mesh_lod": "Detalle y LOD",
     "feature.grass_optimizations.mesh_lod_band": "Banda de transición del LOD de malla",
-    "feature.grass_optimizations.mesh_lod_band_tooltip": "El rango de tamaños en pantalla dentro del cual se cambia una cantidad aleatoria de mallas antes de completar la transición al siguiente LOD. Se aplica a ambas transiciones. Un rango más amplio produce una transición más suave.",
+    "feature.grass_optimizations.mesh_lod_band_tooltip": "El rango de tamaños en pantalla dentro del cual se cambia una cantidad aleatoria de mallas antes de completar la transición al siguiente LOD. Se aplica a ambas transiciones. Un rango más amplio produce una transición más suave. La hierba sin malla de LOD medio siempre usa un rango amplio en la transición al LOD lejano.",
     "feature.grass_optimizations.mid_lod_pixel_size": "Tamaño de píxel del LOD medio",
     "feature.grass_optimizations.mid_lod_pixel_size_tooltip": "Las instancias cuyo radio en pantalla está por debajo de este valor pero por encima del Tamaño de píxel del LOD lejano cambian a la malla _LOD0.nif.",
     "feature.grass_optimizations.min_density": "Densidad mínima",
