@@ -5,8 +5,8 @@
 
 // World space probes on a grid over the loaded cells. Probes come from a fixed pool and are only assigned to grid points
 // that the screen or the rays need; ProbeTable maps grid points to probes. Each probe stores its last 256 rays. Per frame,
-// new probes trace FIRST_RAYS and the others one slice of their rays. Each atlas texel keeps a running weighted sum, so an
-// update only subtracts the replaced rays and adds the new ones.
+// new probes trace FIRST_RAYS and the others one slice of their rays. Irradiance and distance texels keep a running weighted
+// sum, so an update only subtracts the replaced rays and adds the new ones. The narrow radiance lobes are summed again.
 // Lengths are in game units, positions are absolute unless named otherwise, and radiance is linear.
 namespace RTGI
 {
@@ -28,6 +28,7 @@ namespace RTGI
 	static const uint SLICE_STRIDE = RAYS_PER_PROBE / SLICE_RAYS;  // Slices per probe
 	static const uint FIXED_RAY_STRIDE = 8;                        // Every eighth ray keeps its direction in all cycles
 	static const uint FIXED_RAYS = RAYS_PER_PROBE / FIXED_RAY_STRIDE;
+	static const uint ROTATIONS = 64;         // Cycles until the ray directions repeat
 	static const uint IRRADIANCE_TEXELS = 6;  // Per side. Tiles add a border of one texel
 	static const uint IRRADIANCE_TILE = 8;
 	static const uint DISTANCE_TEXELS = 14;
@@ -162,7 +163,7 @@ namespace RTGI
 	// error varies smoothly from probe to probe
 	float4 CycleRotation(uint cycle)
 	{
-		uint seed = Hash(cycle * 0x27D4EB2F + 1);
+		uint seed = Hash(cycle % ROTATIONS * 0x27D4EB2F + 1);
 		float share = HashFloat(seed);
 		float2 a, b;
 		sincos(Math::TAU * HashFloat(seed ^ 0x9E3779B9), a.x, a.y);

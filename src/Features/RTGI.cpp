@@ -63,6 +63,8 @@ namespace
 	constexpr uint kIrradianceTile = 8;
 	constexpr uint kDistanceTile = 16;
 	constexpr uint kRadianceTile = 32;
+	constexpr uint kRadianceMap = (kRadianceTile - 2) * (kRadianceTile - 2);  // Texels without the border
+	constexpr uint kRotations = 64;                                           // Mirrors ROTATIONS in Common.hlsli
 	constexpr uint kBlock = 8;
 	constexpr uint kEventRetrace = 1;
 	constexpr uint kEventInactive = 2;
@@ -477,7 +479,7 @@ RTGI::Problem RTGI::FindProblem()
 	if (!formatsSupported)
 		return Problem::kCard;
 	// Without the others only their own effect is missing
-	constexpr std::array kNeeded{ kBake, kBakeLandscape, kUpdateTable, kReset, kTrace, kBlendIrradiance, kBlendDistance, kBlendRadiance, kPlace, kFilterSky, kFarField, kSelectBlocks, kGatherBlocks, kUpscale, kGatherMissed };
+	constexpr std::array kNeeded{ kBake, kBakeLandscape, kUpdateTable, kReset, kListRays, kTrace, kBlendIrradiance, kBlendDistance, kBlendRadiance, kPlace, kFilterSky, kFarField, kSelectBlocks, kGatherBlocks, kUpscale, kGatherMissed };
 	Problem found = Problem::kNone;
 	for (const auto kernel : kNeeded) {
 		if (GetShader(kernel))
@@ -535,7 +537,7 @@ void RTGI::SetupResources()
 {
 	auto* device = globals::d3d::device;
 	// The probe shaders read these formats from textures they write, which Direct3D 11 leaves optional
-	formatsSupported = std::ranges::all_of(std::array{ DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R16_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT }, [&](DXGI_FORMAT a_format) {
+	formatsSupported = std::ranges::all_of(std::array{ DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT }, [&](DXGI_FORMAT a_format) {
 		D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support{ .InFormat = a_format };
 		return SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) && (support.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD);
 	});
@@ -561,6 +563,7 @@ void RTGI::SetupResources()
 	PlaceLights({});
 	rays = MakeBuffer<DirectX::XMUINT2>(kProbes * kRaysPerProbe, "RTGI::Rays");
 	previousRays = MakeBuffer<DirectX::XMUINT2>(kProbes * kSliceRays, "RTGI::PreviousRays");
+	rayTable = MakeBuffer<DirectX::XMUINT3>(kRotations * kRadianceMap, "RTGI::RayTable");
 	probeInfo = MakeBuffer<uint>(kProbes, "RTGI::ProbeInfo");
 	probeData = MakeBuffer<float4>(kProbes, "RTGI::ProbeData");
 	probeVariability = MakeBuffer<float>(kProbes, "RTGI::ProbeVariability");
@@ -586,8 +589,6 @@ void RTGI::SetupResources()
 	distanceAtlas = MakeTexture(tilesX * kDistanceTile, tilesY * kDistanceTile, DXGI_FORMAT_R16G16_FLOAT, "RTGI::DistanceAtlas");
 	distanceSum = MakeTexture(tilesX * kDistanceTile, tilesY * kDistanceTile, DXGI_FORMAT_R32G32B32A32_FLOAT, "RTGI::DistanceSum");
 	radianceAtlas = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::RadianceAtlas");
-	radianceSum = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::RadianceSum");
-	radianceWeights = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R16_FLOAT, "RTGI::RadianceWeights");
 
 	const uint width = globals::game::graphicsState->screenWidth, height = globals::game::graphicsState->screenHeight;
 	irradianceTexture = MakeTexture(width, height, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::Irradiance");
@@ -653,7 +654,7 @@ void RTGI::SetupResources()
 		Util::SetResourceName(filteredSkyMips[mip].get(), "RTGI::FilteredSky Mip%u UAV", mip);
 	}
 
-	for (const auto* texture : { &irradianceAtlas, &irradianceSum, &broadAtlas, &broadSum, &distanceAtlas, &distanceSum, &radianceAtlas, &radianceSum, &radianceWeights, &irradianceTexture, &reflectedDynamic, &rawOcclusionTexture, &occlusionTexture }) {
+	for (const auto* texture : { &irradianceAtlas, &irradianceSum, &broadAtlas, &broadSum, &distanceAtlas, &distanceSum, &radianceAtlas, &irradianceTexture, &reflectedDynamic, &rawOcclusionTexture, &occlusionTexture }) {
 		const auto& desc = (*texture)->desc;
 		fixedBytes += static_cast<std::uint64_t>(desc.Width) * desc.Height * DirectX::BitsPerPixel(desc.Format) / CHAR_BIT;
 		// Read and written every frame. Where video memory runs out, the game's textures give way first
@@ -705,6 +706,7 @@ void RTGI::ReleaseShaders()
 	if (tracker)
 		tracker->ForgetColors();
 	restartProbes = true;
+	raysListed = false;
 }
 
 ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
@@ -716,6 +718,7 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 		L"Data\\Shaders\\RTGI\\PoseCS.hlsl",
 		L"Data\\Shaders\\RTGI\\UpdateTableCS.hlsl",
 		L"Data\\Shaders\\RTGI\\ResetProbesCS.hlsl",
+		L"Data\\Shaders\\RTGI\\ListRaysCS.hlsl",
 		L"Data\\Shaders\\RTGI\\TraceProbesCS.hlsl",
 		L"Data\\Shaders\\RTGI\\BlendIrradianceCS.hlsl",
 		L"Data\\Shaders\\RTGI\\BlendDistanceCS.hlsl",
@@ -1447,6 +1450,12 @@ void RTGI::UpdateProbes()
 
 	ID3D11Buffer* constants = constantBuffer->CB();
 	context->CSSetConstantBuffers(0, 1, &constants);
+	if (!raysListed) {
+		constexpr uint kGroup = 64;
+		Bind({}, { rayTable->UAV() });
+		Run(kListRays, "RTGI::ListRays", kRotations * kRadianceMap / kGroup);
+		raysListed = true;
+	}
 	if (!changedPlaces.empty()) {
 		constexpr uint kGroup = 64;
 		// Uploads the final value of each entry, as threads write duplicates in any order
@@ -1486,8 +1495,8 @@ void RTGI::UpdateProbes()
 		Bind({ traceListBuffer->SRV(), rays->SRV(), previousRays->SRV(), probeInfo->SRV() },
 			{ distanceAtlas->uav.get(), distanceSum->uav.get() });
 		Run(kBlendDistance, "RTGI::BlendDistance", entries);
-		Bind({ traceListBuffer->SRV(), rays->SRV(), previousRays->SRV(), probeInfo->SRV() },
-			{ radianceAtlas->uav.get(), radianceSum->uav.get(), radianceWeights->uav.get() });
+		Bind({ traceListBuffer->SRV(), rays->SRV(), previousRays->SRV(), probeInfo->SRV(), rayTable->SRV() },
+			{ radianceAtlas->uav.get() });
 		Run(kBlendRadiance, "RTGI::BlendRadiance", entries);
 		Bind({ traceListBuffer->SRV(), rays->SRV(), nullptr, nullptr }, { probeInfo->UAV(), probeData->UAV(), events->UAV() });
 		Run(kPlace, "RTGI::PlaceProbes", DivideRoundUp(entries, kPlaceGroup));

@@ -195,6 +195,7 @@ private:
 		kRefitNodes,
 		kUpdateTable,
 		kReset,
+		kListRays,
 		kTrace,
 		kBlendIrradiance,
 		kBlendDistance,
@@ -354,10 +355,10 @@ private:
 	winrt::com_ptr<ID3D11Buffer> worldCamera;  ///< Copy of the game's per frame constants while drawing the world
 	std::unique_ptr<StructuredBuffer> traceListBuffer, resetListBuffer, forwardGrid, lightCells;
 	RTGIScene::LightGrid lightGrid;
-	std::unique_ptr<StructuredBuffer> rays, previousRays, probeUse, probeInfo, probeData, probeVariability, probeCell, requests, tableChanges, events;
+	std::unique_ptr<StructuredBuffer> rays, previousRays, rayTable, probeUse, probeInfo, probeData, probeVariability, probeCell, requests, tableChanges, events;
 	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, dynamicHits, debugCounts;
 	std::unique_ptr<Buffer> missedArguments, dynamicArguments, probeTable;
-	std::unique_ptr<Texture2D> irradianceAtlas, irradianceSum, broadAtlas, broadSum, distanceAtlas, distanceSum, radianceAtlas, radianceSum, radianceWeights, irradianceTexture, reflectedDynamic;
+	std::unique_ptr<Texture2D> irradianceAtlas, irradianceSum, broadAtlas, broadSum, distanceAtlas, distanceSum, radianceAtlas, irradianceTexture, reflectedDynamic;
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, farFieldTexture;
 	std::unique_ptr<Texture2D> packedDepth, rawOcclusionTexture, occlusionTexture;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 8> packedDepthMips;
@@ -384,8 +385,9 @@ private:
 	uint bakedSettingsRest = 0;                         ///< Frames until a change of them is applied
 	bool forwardReady = false;                          ///< Whether forward shaders may use the probes
 	bool gridPlaced = false;
-	bool nearStale = true;   ///< The points around the camera must be requested again
-	bool tableStale = true;  ///< The GPU table must be cleared
+	bool nearStale = true;    ///< The points around the camera must be requested again
+	bool tableStale = true;   ///< The GPU table must be cleared
+	bool raysListed = false;  ///< rayTable is written
 	bool sceneSettled = false;
 	bool arriving = true;
 	bool skyFiltered = false;  ///< All mips of the filtered sky have been written once

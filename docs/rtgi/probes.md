@@ -65,8 +65,14 @@ All maps are octahedral with a border of one texel.
 
 ## Updates
 
-An update traces 8 of the 256 rays, one _slice_. Every texel keeps a running weighted sum over all 256 rays: the old rays
-of the slice are subtracted and the new ones added. The result is the same as a full sum, at 1/32 of the cost.
+An update traces 8 of the 256 rays, one _slice_. The irradiance and distance maps keep a running weighted sum over all 256
+rays per texel: the old rays of the slice are subtracted and the new ones added. The result is the same as a full sum, at
+1/32 of the cost.
+
+The radiance map has 25 times as many texels as the irradiance map, so its sums would take 168 MB. But its lobes are
+narrow: at most 6 rays reach a texel. Probes in the same cycle share their ray directions, and the directions repeat after
+64 cycles, so one table of 0.7 MB (`ListRaysCS.hlsl`) lists these rays for all probes. A slice changes about a fifth of
+the texels, and those are summed again from the stored rays.
 
 32 rays never change their direction. Relocation and change detection compare them with their previous values, which would
 not be possible with random directions. The other 224 rotate with every cycle, which averages out the gaps between them.

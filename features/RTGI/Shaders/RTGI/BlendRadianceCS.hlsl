@@ -1,64 +1,52 @@
 #include "RTGI/SplitSky.hlsli"
+#include "RTGI/TexelRays.hlsli"
 
 StructuredBuffer<uint2> TraceList : register(t0);
 StructuredBuffer<uint2> Rays : register(t1);
 StructuredBuffer<uint2> PreviousRays : register(t2);
 StructuredBuffer<uint> ProbeInfo : register(t3);
+StructuredBuffer<RTGI::TexelRays> RayTable : register(t4);
 RWTexture2D<float4> RadianceRW : register(u0);  // Radiance without the sky's, and in w the sky's visibility
-RWTexture2D<float4> RadianceSumRW : register(u1);
-RWTexture2D<float> WeightSumRW : register(u2);  // Sums stay around 1, well within a half float
 
 namespace RTGI
 {
 	static const uint THREADS = 256;  // Fewer than texels: groups mostly wait for memory, and small groups let more of them run at once
-	static const uint TILE = 4;       // Side in texels
-	static const uint TILES_ACROSS = RADIANCE_TILE / TILE;
-	static const uint TILES = TILES_ACROSS * TILES_ACROSS;
-	static const uint RAY_WORDS = RAYS_PER_PROBE / 32;
+
+	static const float REACH = -log(LEAST_WEIGHT) / (2.0 * RADIANCE_SHARPNESS);  // Share of the texels a ray reaches
+
+	static const float WIDE_SHARPNESS = RADIANCE_SHARPNESS / 16.0;  // Cosine power of the wide lobe that fills a new probe's gaps
 }
 
-// Half floats hold these values exactly, and less groupshared memory lets more groups run at once
-groupshared uint2 GroupEdge[4 * RTGI::RADIANCE_TEXELS];
-groupshared uint2 GroupLight[RTGI::RAYS_PER_PROBE];
-groupshared float4 GroupTowards[RTGI::RAYS_PER_PROBE];                         // w: 1 for a new ray, -1 for one it replaces, 0 for none
-groupshared uint GroupNear[RTGI::RAY_WORDS * RTGI::TILES];                     // Per tile of texels, one bit per ray that may reach it
-groupshared uint GroupReached[RTGI::RADIANCE_TEXELS * RTGI::RADIANCE_TEXELS];  // Texels to update, x | y << 16
+groupshared uint2 GroupEdge[4 * RTGI::RADIANCE_TEXELS];  // Half floats hold these values exactly
+groupshared float4 GroupLight[RTGI::FIRST_RAYS];         // Only for new probes, like the next
+groupshared float3 GroupTowards[RTGI::FIRST_RAYS];
+groupshared uint GroupReached[RTGI::RADIANCE_MAP];
 groupshared uint GroupReachedCount;
 groupshared uint GroupMore;  // Set if a new probe's missing rays are being filled in
 
-// The lobes are narrow, so a ray only changes a few texels. The others are skipped, as reading and writing them would be
-// most of the cost
+// The lobes are narrow, so a slice only changes a few texels. Each of those is summed again from the stored rays that
+// reach it. The others are skipped, as reading and writing them would be most of the cost
 namespace RTGI
 {
-	static const float LEAST_WEIGHT = 1e-3;  // Rays below this are ignored
-	static const float LEAST_POWER = log(LEAST_WEIGHT);
-	static const float REACH = -LEAST_POWER / (2.0 * RADIANCE_SHARPNESS);  // Share of the texels a ray reaches
-
-	static const float NEAR_TILE = 0.786;  // Cosine of a ray's reach (14.1 degrees) plus a tile's radius (23.9 degrees)
-
-	static const float WIDE = 1.0 / 16.0;  // Sharpness of the wide lobe that fills a new probe's gaps, relative to RADIANCE_SHARPNESS
-
-	static const uint RECOUNT = 64;  // Mean updates between two full recounts of a probe's sums, which remove accumulated rounding errors
-
 	uint2 PackHalf(float4 v)
 	{
 		uint4 h = f32tof16(v);
 		return h.xz | h.yw << 16;
 	}
 
-	float3 TexelDirection(float2 inner)
+	// Whether a ray of this slice is among a texel's
+	bool Reaches(TexelRays packed, uint slice)
 	{
-		return OctDecode((inner + 0.5) / float(RADIANCE_TEXELS) * 2.0 - 1.0);
+		uint3 low = packed & 0xFFFF, high = packed >> 16;
+		return any(((low % SLICE_STRIDE == slice) && (low != 0)) || ((high % SLICE_STRIDE == slice) && (high != 0)));
 	}
 
-	float Power(float3 texelDirection, float3 rayDirection)
+	void AddRay(uint entry, uint probe, inout float4 sum, inout float weights)
 	{
-		return RADIANCE_SHARPNESS * (dot(texelDirection, rayDirection) - 1.0);
-	}
-
-	uint NearPlace(uint2 local, uint word)
-	{
-		return word * TILES + local.y / TILE * TILES_ACROSS + local.x / TILE;
+		float4 light = UnpackRay(Rays[probe * RAYS_PER_PROBE + (entry & 0xFF)]);
+		float weight = light.w != 0.0 ? TexelRayWeight(entry) : 0.0;  // 0: not traced yet
+		sum += weight * (light.w > 0.0 ? SplitSky(light) : 0.0);
+		weights += weight;
 	}
 
 	void Blend(uint entry, uint thread)
@@ -68,57 +56,33 @@ namespace RTGI
 		bool full = entry < FullCount;
 		uint2 corner = ProbeTile(probe) * RADIANCE_TILE;
 
-		// Rebuilds the sums from all stored rays instead of updating them
-		bool rebuild = full || Hash(probe ^ Hash(cycle * SLICE_STRIDE + slice)) % RECOUNT == 0;
-		uint count = rebuild && !full ? RAYS_PER_PROBE : EntryRayCount(entry), rays = rebuild ? count : 2 * count;
 		if (thread == 0) {
 			GroupMore = 0;
 			GroupReachedCount = 0;
 		}
 		GroupMemoryBarrierWithGroupSync();
-		[loop] for (uint index = thread; index < rays; index += THREADS)
+		[branch] if (full)
 		{
-			bool old = index >= count;
-			uint ray = rebuild && !full ? index : EntryRay(entry, slice, old ? index - count : index);
-			bool before = old || (!full && ray % SLICE_STRIDE > slice);  // Traced in the previous cycle
-			float4 light = UnpackRay(old ? PreviousRays[(entry - FullCount) * SLICE_RAYS + index - count] : Rays[probe * RAYS_PER_PROBE + ray]);
-			GroupLight[index] = PackHalf(light.w > 0.0 ? SplitSky(light) : 0.0);
-			GroupTowards[index] = float4(RayDirection(ray, CycleRotation(before ? cycle - 1 : cycle)), light.w != 0.0 ? (old ? -1.0 : 1.0) : 0.0);
-			if (old && light.w == 0.0)
-				InterlockedOr(GroupMore, 1);
+			if (thread < FIRST_RAYS) {
+				uint ray = EntryRay(entry, slice, thread);
+				float4 light = UnpackRay(Rays[probe * RAYS_PER_PROBE + ray]);
+				GroupLight[thread] = light.w > 0.0 ? SplitSky(light) : 0.0;
+				GroupTowards[thread] = RayDirection(ray, CycleRotation(cycle));
+			}
 		}
-		GroupMemoryBarrierWithGroupSync();
-
-		uint words = (rays + 31) / 32;
-		[loop] for (uint part = thread; part < words * TILES; part += THREADS)
+		else if (thread < SLICE_RAYS && UnpackRay(PreviousRays[(entry - FullCount) * SLICE_RAYS + thread]).w == 0.0)
 		{
-			uint tile = part % TILES, first = part / TILES * 32, near = 0;
-			float3 middle = TexelDirection(float2(tile % TILES_ACROSS, tile / TILES_ACROSS) * float(TILE) + 0.5 * float(TILE) - 1.5);
-			[loop] for (uint i = first; i < min(first + 32, rays); i++)
-				near |= dot(middle, GroupTowards[i].xyz) > NEAR_TILE ? 1u << (i - first) : 0;
-			GroupNear[part] = near;
+			InterlockedOr(GroupMore, 1);
 		}
-		GroupMemoryBarrierWithGroupSync();
 
 		// Collects the texels to update, to share them evenly among the threads
-		[loop] for (uint i = thread; i < RADIANCE_TEXELS * RADIANCE_TEXELS; i += THREADS)
+		[loop] for (uint i = thread; i < RADIANCE_MAP; i += THREADS)
 		{
-			uint2 inner = uint2(i % RADIANCE_TEXELS, i / RADIANCE_TEXELS), place = inner + 1;
-			bool reached = rebuild;
-			[branch] if (!rebuild)
-			{
-				float3 texelDirection = TexelDirection(float2(inner));
-				uint near = GroupNear[NearPlace(place, 0)];  // A slice has at most 32 rays, so one word
-				[loop] while (near && !reached)
-				{
-					reached = Power(texelDirection, GroupTowards[firstbitlow(near)].xyz) > LEAST_POWER;
-					near &= near - 1;
-				}
-			}
-			if (reached) {
+			uint2 place = uint2(i % RADIANCE_TEXELS, i / RADIANCE_TEXELS) + 1;
+			if (full || Reaches(RayTable[TexelRaysPlace(cycle, i)], slice) || Reaches(RayTable[TexelRaysPlace(cycle - 1, i)], slice)) {
 				uint slot;
 				InterlockedAdd(GroupReachedCount, 1, slot);
-				GroupReached[slot] = place.x | place.y << 16;
+				GroupReached[slot] = i;
 			} else if (OnEdge(place, RADIANCE_TEXELS)) {
 				GroupEdge[EdgePlace(place, RADIANCE_TEXELS)] = PackHalf(-1.0);  // Unchanged
 			}
@@ -127,51 +91,40 @@ namespace RTGI
 
 		[loop] for (uint listed = thread; listed < GroupReachedCount; listed += THREADS)
 		{
-			uint2 place = uint2(GroupReached[listed] & 0xFFFF, GroupReached[listed] >> 16), texel = corner + place;
-			float3 texelDirection = TexelDirection(float2(place) - 1.0);
-			float4 change = 0.0;
-			float weightChange = 0.0;
-			float4 wide = 0.0;
-			float wideWeight = 0.0;
-			[branch] if (full)
+			uint place = GroupReached[listed];
+			uint2 inner = uint2(place % RADIANCE_TEXELS, place / RADIANCE_TEXELS) + 1, texel = corner + inner;
+			float4 sum = 0.0, wide = 0.0;
+			float weights = 0.0, wideWeight = 0.0;
+			TexelRays current = RayTable[TexelRaysPlace(cycle, place)], before = RayTable[TexelRaysPlace(cycle - 1, place)];
+			[unroll] for (uint i = 0; i < TEXEL_RAYS; i++)
 			{
-				[loop] for (uint j = 0; j < rays; j++)
+				// The rays up to this slice were traced in this cycle, the others in the one before
+				uint now = TexelRay(current, i), then = TexelRay(before, i);
+				[branch] if (now && (full || now % SLICE_STRIDE <= slice))
+					AddRay(now, probe, sum, weights);
+				[branch] if (then && !full && then % SLICE_STRIDE > slice)
+					AddRay(then, probe, sum, weights);
+			}
+			// Texels without any ray keep their value. A new probe fills them from the wide lobe
+			bool seen = weights > 1e-4;
+			[branch] if (full && !seen)
+			{
+				float3 texelDirection = TexelDirection(place);
+				[loop] for (uint j = 0; j < FIRST_RAYS; j++)
 				{
-					float weight = GroupTowards[j].w * exp(WIDE * Power(texelDirection, GroupTowards[j].xyz));
-					wide += weight * UnpackRay(GroupLight[j]);
+					float weight = exp(WIDE_SHARPNESS * (dot(texelDirection, GroupTowards[j]) - 1.0));
+					wide += weight * GroupLight[j];
 					wideWeight += weight;
 				}
 			}
-			[loop] for (uint word = 0; word < words; word++)
-			{
-				uint near = GroupNear[NearPlace(place, word)];
-				[loop] while (near)
-				{
-					uint j = word * 32 + firstbitlow(near);
-					near &= near - 1;
-					float power = Power(texelDirection, GroupTowards[j].xyz);
-					[branch] if (power > LEAST_POWER)
-					{
-						float weight = GroupTowards[j].w * exp(power);
-						change += weight * UnpackRay(GroupLight[j]);
-						weightChange += weight;
-					}
-				}
-			}
-			float4 sum = max((rebuild ? 0.0 : RadianceSumRW[texel]) + change, 0.0);
-			float weights = max((rebuild ? 0.0 : WeightSumRW[texel]) + weightChange, 0.0);
-			RadianceSumRW[texel] = StoreHalf(sum, texel.yx, uint2(item, cycle));
-			WeightSumRW[texel] = StoreHalf(weights, texel.yx + 77, uint2(item, cycle)).x;
-			// Texels without any ray keep their value. A new probe fills them from the wide lobe
-			bool seen = weights > 1e-4;
 			float4 radiance = seen ? sum / weights : wide / max(wideWeight, 1e-30);
 			// A slice only reaches a texel now and then, so the blend covers all updates since the last time
 			if (!full && (GroupMore == 0 || !seen))
-				radiance = lerp(radiance, RadianceRW[texel], seen ? pow(saturate(ProbeHysteresis(ProbeInfo[probe])), rebuild ? 1.0 : 1.0 / (1.0 - exp(-REACH * float(rays)))) : 1.0);
+				radiance = lerp(radiance, RadianceRW[texel], seen ? pow(saturate(ProbeHysteresis(ProbeInfo[probe])), 1.0 / (1.0 - exp(-REACH * float(2 * SLICE_RAYS)))) : 1.0);
 			radiance = StoreHalf(radiance, texel, uint2(item, cycle));
 			RadianceRW[texel] = radiance;
-			if (OnEdge(place, RADIANCE_TEXELS))
-				GroupEdge[EdgePlace(place, RADIANCE_TEXELS)] = PackHalf(radiance);
+			if (OnEdge(inner, RADIANCE_TEXELS))
+				GroupEdge[EdgePlace(inner, RADIANCE_TEXELS)] = PackHalf(radiance);
 		}
 		GroupMemoryBarrierWithGroupSync();
 		[loop] for (uint k = thread; k < 4 * (RADIANCE_TILE - 1); k += THREADS)
