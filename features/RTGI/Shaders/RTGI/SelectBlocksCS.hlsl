@@ -1,5 +1,7 @@
 #define PROBE_USE u1
 #define PROBE_REQUESTS u2
+#define PROBE_REQUEST_COUNT u3
+#define PROBE_TABLE u4
 #include "RTGI/Screen.hlsli"
 
 RWStructuredBuffer<uint> BlockPixelsRW : register(u0);  // Two per block: pixel index + 1, or 0 for none

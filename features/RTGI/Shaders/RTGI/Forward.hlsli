@@ -98,17 +98,17 @@ namespace RTGI
 	{
 		float3 surface = position + Eye();
 		float3 biased = surface + normal * NormalBias, alpha;
-		float share = GridFade(biased, false);
+		float share = GridFade(biased);
 		if (share <= 0.0)
 			return 1.0;
-		int3 corner = GridCorner(biased, false, alpha);
+		int3 corner = GridCorner(biased, alpha);
 		float sum = 0.0, weightSum = 0.0;
 		Knowledge cell = (Knowledge)0;
 		[loop] for (uint i = 0; i < 8; i++)
 		{
 			int3 offset = CellCorner(i), coord = corner + offset;
-			uint probe = FindProbe(coord, false), info = ProbeInfo[probe];
-			float weight = cell.Add(probe, info, CornerWeight(alpha, offset));
+			uint probe = FindProbe(coord), info = ProbeInfo[probe];
+			float weight = cell.Add(info, CornerWeight(alpha, offset));
 			if (weight <= 0.0)
 				continue;
 			// Probes behind the surface may be under a roof that the surface is part of
@@ -145,8 +145,7 @@ namespace RTGI
 #undef GridEye
 #undef Spacing
 #undef GridBase
-#undef GridCounts
-#undef FineBase
+#undef GridWrap
 #undef NormalBias
 #undef ViewBias
 #undef SurfaceAmbient

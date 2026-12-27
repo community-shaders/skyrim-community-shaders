@@ -4,23 +4,23 @@
 #include "RTGI/FarField.hlsli"
 #include "RTGI/Gather.hlsli"
 
-// Reflections from the probes. The radiance atlas stores each probe's surroundings filtered by a narrow lobe, with the
-// sky's visibility in w. The sky's own light comes from a filtered cube map, which is sharper and always current.
-// There is no parallax correction: the probe distances are too coarse for it and give seams where they jump
+// Reflections from the probes. The radiance atlas stores each probe's surroundings filtered by a narrow lobe, and the reach
+// atlas how far away they are and how much of them is sky. The sky's own light comes from a filtered cube map, which is
+// sharper and always current. Rough surfaces use the irradiance map, whose lobe is the hemisphere
 namespace RTGI
 {
 #if defined(RTGI_FORWARD)
-	Texture2D<float4> RadianceAtlas : register(t30);
+	Texture2D<float3> RadianceAtlas : register(t30);
 	TextureCube<float4> FilteredSky : register(t56);  // Mips are evenly spaced in roughness. w: intensity setting
-	Texture2D<float4> BroadAtlas : register(t57);
+	Texture2D<unorm float2> ReachAtlas : register(t57);
 #else
-	Texture2D<float4> RadianceAtlas : register(t18);
+	Texture2D<float3> RadianceAtlas : register(t18);
 	TextureCube<float4> FilteredSky : register(t19);
-	Texture2D<float4> BroadAtlas : register(t22);  // The same as RadianceAtlas, cosine weighted over the hemisphere
+	Texture2D<unorm float2> ReachAtlas : register(t22);  // Visibility of the sky, and the distance, see EncodeReach
 #endif
 
 	// Bicubic B-spline sample from four bilinear taps. Bilinear filtering alone shows the texels
-	float4 ProbeRadiance(uint2 tile, float3 direction)
+	float3 ProbeRadiance(uint2 tile, float3 direction)
 	{
 		float2 size = float2(AtlasTiles() * RADIANCE_TILE);
 		float2 low = float2(tile * RADIANCE_TILE), high = low + float(RADIANCE_TILE - 1);
@@ -34,57 +34,97 @@ namespace RTGI
 		       far.y * (near.x * RadianceAtlas.SampleLevel(LinearClampSampler, float2(a.x, b.y), 0) + far.x * RadianceAtlas.SampleLevel(LinearClampSampler, b, 0));
 	}
 
-	// Radiance without the sky's and in w the sky's visibility, from one grid. wide blends from the narrow lobe (0) to the
-	// hemisphere (1). remaining receives the share this grid cannot provide
-	float4 ReflectOne(float3 surface, float3 normal, float3 view, float3 direction, float wide, bool fine, out float remaining)
+	// Visibility of the sky and distance of what a probe sees in a direction
+	float2 ProbeReach(uint2 tile, float3 direction)
+	{
+		float2 seen = ReachAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, RADIANCE_TILE, RADIANCE_TEXELS, direction), 0);
+		return float2(seen.x, DecodeReach(seen.y));
+	}
+
+	// Radiance in xyz, and in w the visibility of the sky, whose light is left out of the narrow lobe. wide blends from the
+	// narrow lobe (0) to the hemisphere (1). remaining receives the share that the probes do not know
+	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float wide, out float remaining)
 	{
 		float3 position = surface + normal * NormalBias + view * ViewBias;
-		float share = GridFade(position, fine);
+		float share = GridFade(position);
 		remaining = 1.0;
 		if (share <= 0.0)
 			return 0.0;
 		float3 alpha;
-		int3 corner = GridCorner(position, fine, alpha);
-		float4 light = 0.0;
+		int3 corner = GridCorner(position, alpha);
+		uint2 tiles[8];
+		float3 from[8];  // The surface as seen from the probe
+		float weights[8];
 		float weightSum = 0.0;
 		Knowledge cell = (Knowledge)0;
-		[loop] for (uint i = 0; i < 8; i++)
+		uint i;
+		[loop] for (i = 0; i < 8; i++)
 		{
 			int3 offset = CellCorner(i), coord = corner + offset;
-			uint probe = FindProbe(coord, fine);
-			uint info = ProbeInfo[probe];
-			float weight = cell.Add(probe, info, CornerWeight(alpha, offset));
-			if (weight <= 0.0)
-				continue;
-			uint2 tile = ProbeTile(probe);
-			weight *= ProbeWeight(info, tile, float3(coord) * GridSpacing(fine) + ProbeData[probe].xyz, surface, position, normal, fine);
-			if (wide < 1.0)
-				light += weight * (1.0 - wide) * ProbeRadiance(tile, direction);
-			if (wide > 0.0)
-				light += weight * wide * BroadAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, direction), 0);
-			weightSum += weight;
+			uint probe = FindProbe(coord), info = ProbeInfo[probe];
+			float3 probePosition = float3(coord) * Spacing + ProbeData[probe].xyz;
+			tiles[i] = ProbeTile(probe);
+			from[i] = surface - probePosition;
+			weights[i] = cell.Add(info, CornerWeight(alpha, offset));
+			if (weights[i] > 0.0)
+				weights[i] *= ProbeWeight(info, tiles[i], probePosition, surface, position, normal);
+			weightSum += weights[i];
 		}
 		if (weightSum <= 0.0)
 			return 0.0;
 		share *= cell.Share();
 		remaining = 1.0 - share;
-		return share * light / weightSum;
-	}
 
-	// The same from the fine grid, with the coarse one for the remaining share
-	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float wide, out float remaining)
-	{
-		float4 light = ReflectOne(surface, normal, view, direction, wide, true, remaining);
-		[branch] if (remaining >= 1e-3)
+		// Parallax: the reflected ray starts at the surface and not in the probe. Finds the point it hits, on which the probes
+		// agree, by following the distances they stored
+		float hit = MAX_RAY_DISTANCE;
+		[branch] if (wide < 1.0)
 		{
-			float left;
-			light += remaining * ReflectOne(surface, normal, view, direction, wide, false, left);
-			remaining *= left;
+			static const uint STEPS = 3;
+			static const float NEAREST_HIT = 3.5;
+			[loop] for (uint k = 0; k < STEPS; k++)
+			{
+				float inverseSum = 0.0;
+				[loop] for (i = 0; i < 8; i++)
+				{
+					[branch] if (weights[i] > 0.0)
+					{
+						float3 there = k == 0 ? direction : from[i] + direction * hit;
+						float reach = ProbeReach(tiles[i], there).y;
+						float range = k == 0 ? reach - dot(from[i], direction) : hit + reach - length(there);
+						inverseSum += weights[i] / clamp(range, NEAREST_HIT, MAX_RAY_DISTANCE);
+					}
+				}
+				hit = weightSum / inverseSum;
+			}
 		}
-		return light;
+
+		float4 narrow = 0.0;
+		float3 broad = 0.0;
+		float narrowSum = 0.0;
+		[loop] for (i = 0; i < 8; i++)
+		{
+			[branch] if (weights[i] > 0.0)
+			{
+				[branch] if (wide < 1.0)
+				{
+					// A probe that sees something in front of the point, or past it, knows less of its light
+					static const float LEAST = 0.01, STRICTNESS = 8.0;
+					float3 there = from[i] + direction * hit;
+					float2 seen = ProbeReach(tiles[i], there);
+					float miss = length(there) / seen.y - 1.0, weight = weights[i] * max(exp(-STRICTNESS * miss * miss), LEAST);
+					narrow += weight * float4(ProbeRadiance(tiles[i], there), seen.x);
+					narrowSum += weight;
+				}
+				if (wide > 0.0)
+					broad += weights[i] * IrradianceRoot(IrradianceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tiles[i], IRRADIANCE_TILE, IRRADIANCE_TEXELS, direction), 0).rgb);
+			}
+		}
+		broad /= weightSum;
+		return share * ((1.0 - wide) * narrow / max(narrowSum, 1e-30) + float4(wide * broad * broad, 0.0));
 	}
 
-	// The same with the sky, or the ambient light without one, for what neither grid can provide. GatherReflection adds
+	// The same with the sky, or the ambient light without one, for what the probes do not know. GatherReflection adds
 	// a share of the ambient light, which is not filled in a second time
 	float4 ReflectProbes(float3 position, float3 normal, float3 view, float3 direction, float wide)
 	{

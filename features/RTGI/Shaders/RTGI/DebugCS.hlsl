@@ -34,13 +34,14 @@ namespace RTGI
 	float3 ProbeLight(uint probe, float3 normal)
 	{
 		float2 uv = AtlasUV(ProbeTile(probe), IRRADIANCE_TILE, IRRADIANCE_TEXELS, normal);
-		return pow(max(IrradianceAtlas.SampleLevel(LinearClampSampler, uv, 0).rgb, 0.0), IRRADIANCE_GAMMA);
+		float3 root = IrradianceRoot(IrradianceAtlas.SampleLevel(LinearClampSampler, uv, 0).rgb);
+		return root * root;
 	}
 
 	float3 ProbeStateColor(uint probe)
 	{
 		uint info = ProbeInfo[probe];
-		bool inside = (info & PROBE_BACKFACES) > RAYS_PER_PROBE / 4;
+		bool inside = (info & PROBE_BACKFACES) > FIXED_RAYS / 4;
 		float3 color = any(ProbeData[probe].xyz != 0.0) ? float3(0.05, 0.25, 1.0) : float3(0.05, 1.0, 0.1);
 		if (inside)
 			color = float3(1.0, 0.0, 1.0);
@@ -53,18 +54,18 @@ namespace RTGI
 
 	// Finds the nearest probe sphere by stepping through the grid cells along the view ray. A probe's sphere never leaves
 	// its cell: it is offset by at most 0.45 cells and has a radius of 0.05
-	void FindDrawn(float3 eye, float3 direction, bool fine, inout float limit, inout uint found, inout float3 foundNormal)
+	void FindDrawn(float3 eye, float3 direction, inout float limit, inout uint found, inout float3 foundNormal)
 	{
 		float3 inverse = InverseDirection(direction);
-		int3 n = GridSize(fine), base = GridStart(fine);
-		float spacing = GridSpacing(fine), radius = 0.05 * spacing;
-		int3 cell = int3(floor(eye / spacing + 0.5));  // Both windows contain the camera
+		int3 n = GRID_COUNTS, base = GridBase;
+		float spacing = Spacing, radius = 0.05 * spacing;
+		int3 cell = int3(floor(eye / spacing + 0.5));  // The window contains the camera
 		int3 stepCell = int3(sign(inverse));
 		float3 next = ((float3(cell) + 0.5 * float3(stepCell)) * spacing - eye) * inverse;
 		float3 delta = spacing * abs(inverse);
 		[loop] for (int i = 0; i < n.x + n.y + n.z; i++)
 		{
-			uint probe = FindProbe(cell, fine);
+			uint probe = FindProbe(cell);
 			float3 center = float3(cell) * spacing + ProbeData[probe].xyz;
 			float3 toEye = eye - center;
 			float b = dot(toEye, direction);
@@ -89,12 +90,11 @@ namespace RTGI
 
 	float3 DrawProbes(float3 eye, float3 direction, float limit, float3 background)
 	{
-		uint found = NO_PROBE;
+		uint found = POOL;
 		float3 foundNormal = 0.0;
-		FindDrawn(eye, direction, false, limit, found, foundNormal);
-		FindDrawn(eye, direction, true, limit, found, foundNormal);
+		FindDrawn(eye, direction, limit, found, foundNormal);
 		float3 color = background;
-		if (found != NO_PROBE) {
+		if (found < POOL) {
 			if (DebugView == VIEW_PROBES)
 				color = ProbeLight(found, foundNormal);
 			else
