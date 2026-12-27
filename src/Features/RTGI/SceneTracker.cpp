@@ -2031,7 +2031,9 @@ namespace RTGIScene
 			return Placement{ a_world, a_instance.mesh->bounds, a_instance.mesh->firstNode, a_instance.mesh->firstTriangle, 0, 0 };
 		};
 		std::vector<std::pair<float, Instance*>> reached;
+		hasWater = false;
 		for (auto& instance : instances) {
+			hasWater = hasWater || (instance.flags & kInstanceWater);
 			if (!instance.colors || !(instance.dynamic || instance.moving))
 				continue;
 			if (!instance.dynamic && !instance.posed) {

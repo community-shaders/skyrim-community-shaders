@@ -89,6 +89,8 @@ namespace RTGIScene
 		void Place(const float3& a_eye, const PoseShaders& a_shaders, bool a_dynamic);
 		/** @brief Top level nodes and instances of the dynamic BVH, to bind in place of the first two Views. Null if empty. */
 		std::array<ID3D11ShaderResourceView*, 2> DynamicViews() const;
+		/** @brief Whether the scene contained water when Place was last called. */
+		bool HasWater() const { return hasWater; }
 
 		bool Ready() const { return sceneNodes && statistics.placed; }
 		/** @brief Top level nodes, instances, nodes, triangles, colours, glow colours. */
@@ -299,6 +301,7 @@ namespace RTGIScene
 		std::uint32_t walkFrame = 0;
 		std::uint32_t walkedObjects = 0, lastWalked = 0;  ///< Objects visited in this walk and the one before
 		std::uint32_t urgentFrames = 0;
+		bool hasWater = false;
 		std::size_t transformCursor = 0;
 		std::uint64_t frame = 0;
 		std::atomic<std::uint64_t> generation = 1;  ///< Results of earlier ones are dropped. Read by the workers

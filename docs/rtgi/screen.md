@@ -78,7 +78,7 @@ Lower objects, such as coins on a polished table, have no reflection. Water has 
 above it. The rays pass through back faces, unless the game draws them.
 
 Water is traced as a flat mirror when the game draws its reflections, and `Water.hlsl` distorts the result with the waves.
-What is also visible on screen takes its light from there.
+What is also visible on screen takes its light from there. Interiors without water skip this pass.
 
 ### Limits
 

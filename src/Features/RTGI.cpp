@@ -1632,6 +1632,9 @@ void RTGI::ReflectInWater()
 	ClearDynamic();
 	if (!ReflectsDynamic() || !forwardReady || !tracker->DynamicViews()[0])
 		return;
+	// The game runs its reflection pass without any water too. Outdoors, distant water may be missing from the scene
+	if (Util::IsInterior() && !tracker->HasWater())
+		return;
 	auto* context = globals::d3d::context;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 3> inputs;  // Water mask, colour and depth
 	for (UINT i = 0; i < inputs.size(); ++i)
@@ -1848,10 +1851,17 @@ void RTGI::DrawIrradiance()
 	}
 	if (works) {
 		Schedule();
-		UpdateSky();
 		UpdateConstants();
 		UpdateProbes();
-		FilterSky();
+		// Mirrors HasSky in Far.hlsli
+		if (Util::IsInterior() || skyHidden) {
+			skyFiltered = false;
+			// FilterSky binds the probes for UpdateFarField otherwise
+			BindFrame();
+		} else {
+			UpdateSky();
+			FilterSky();
+		}
 		UpdateFarField();
 		GatherScreen();
 		ClearDynamic();
