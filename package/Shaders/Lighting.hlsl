@@ -3800,7 +3800,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	directionalAmbientColor = 0.0;
 	indirectLobeWeights.specular = 1.0;
 	material.Roughness = 0.0;
+#		if defined(DEFERRED)
 	color.xyz = 0;
+#		else
+	color.xyz = ColorManagement::LinearToScene(GetReflectedLight(specularNormal, viewDirection, 0.0, input.WorldPosition.xyz));
+#		endif
 #	endif
 
 #	if defined(LANDSCAPE)
