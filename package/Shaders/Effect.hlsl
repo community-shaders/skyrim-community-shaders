@@ -574,9 +574,8 @@ float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPo
 #		else
 		float pointScale = 1.0;
 #		endif
-		color.x += dot(Color::PointLight(PLightColorR.xxx).x * lightFadeMul * Color::EffectLightingScale, 1.0.xxxx) * pointScale;
-		color.y += dot(Color::PointLight(PLightColorG.xxx).x * lightFadeMul * Color::EffectLightingScale, 1.0.xxxx) * pointScale;
-		color.z += dot(Color::PointLight(PLightColorB.xxx).x * lightFadeMul * Color::EffectLightingScale, 1.0.xxxx) * pointScale;
+		float3 lightColor = float3(dot(PLightColorR, lightFadeMul), dot(PLightColorG, lightFadeMul), dot(PLightColorB, lightFadeMul));
+		color += Color::PointLight(lightColor) * Color::EffectLightingScale * pointScale;
 	}
 
 	return color;
