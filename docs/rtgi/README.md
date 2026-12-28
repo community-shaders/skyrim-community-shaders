@@ -8,6 +8,7 @@ tracing hardware.
 | ------------------------ | ----------------------------------------------------------------------- |
 | [scene.md](scene.md)     | How the scene graph becomes a BVH, how moving objects are followed      |
 | [probes.md](probes.md)   | Where probes are placed, what they store, when they update              |
+| [comparison.md](comparison.md) | Every difference to stock DDGI, with its reason                   |
 | [shading.md](shading.md) | How a ray hit is lit: shadow maps, light grid, light selection, bounces |
 | [screen.md](screen.md)   | How pixels read the probes: diffuse, reflections, occlusion, water      |
 
@@ -22,7 +23,7 @@ tracing hardware.
 
 ## Overview
 
-Light is stored in probes, points in the world that each keep 256 rays. Pixels never trace diffuse rays: they
+Light is stored in probes, points in the world that each trace 256 rays per update. Pixels never trace diffuse rays: they
 interpolate the probes around them. This makes the cost of tracing independent of the resolution, and lets results
 accumulate over time without reprojection, so nothing is lost when the camera turns.
 
@@ -34,7 +35,7 @@ flowchart LR
     C --> E[Update atlases]
     E -->|bounced light| C
     E --> F[Gather on screen]
-    F -->|probes used and missing| G[Schedule on the CPU]
+    F -->|probes used and missing| G[GPU places and picks probes]
     G --> C
 ```
 
@@ -43,26 +44,29 @@ flowchart LR
 | When                                     | Function              | Work                                                                                                                                                                                                                                                   |
 | ---------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | After the depth prepass                  | `Prepass`             | Ambient occlusion from the prepass depth. Binds the last frame's probes for forward shaders                                                                                                                                                            |
-| After the G-buffer, before the composite | `DrawIrradiance`      | Updates the BVH, schedules probes, traces, updates the atlases, prefilters the sky, renders the probes' light around the camera into a small cube map for fog and raindrops, gathers irradiance for the screen, traces dynamic objects for reflections |
+| After the G-buffer, before the composite | `DrawIrradiance`      | Updates the BVH, schedules probes, traces, updates the atlases, prefilters the sky, renders the probes' light around the camera into a small cube map for fog and raindrops, gathers irradiance for the screen, effects and water, traces dynamic objects for reflections |
 | Deferred composite                       | `DeferredCompositeCS` | Applies irradiance, occlusion and reflections                                                                                                                                                                                                          |
 | Before the game's water reflection pass  | `ReflectInWater`      | Traces dynamic objects that water reflects                                                                                                                                                                                                             |
-| Forward passes                           | `Forward.hlsli`       | Water, particles, effects and transparent surfaces read the probes directly. Grass only reads how much of the rain reaches it                                                                                                                          |
+| Forward passes                           | `Forward.hlsli`       | Transparent surfaces and reflections in water read the probes directly. Particles, effects and the scattering in water read a small volume that `DrawIrradiance` fills. Grass only reads how much of the rain reaches it                                |
 | After the world                          | `DrawDebugView`       | Optional debug views                                                                                                                                                                                                                                   |
 
-The CPU learns which probes the screen needs from buffers that are read back four frames later, so it does not wait for the
-GPU unless that is more than four frames behind.
+The CPU never waits for the GPU. Probes are managed on the GPU alone, and the statistics of the debug section are read
+whenever they have arrived.
 
 ## Source
 
 | Path                                       | Contents                                                      |
 | ------------------------------------------ | ------------------------------------------------------------- |
-| `src/Features/RTGI.cpp`                    | Settings, probe scheduling, passes                            |
+| `src/Features/RTGI.cpp`                    | Settings, movement of the grid, passes                        |
 | `src/Features/RTGI/SceneTracker.cpp`       | Follows the scene graph, manages meshes, materials, top level |
 | `src/Features/RTGI/SceneBvh.cpp`           | Mesh decoding, simplification, BVH building                   |
 | `features/RTGI/Shaders/RTGI/BakeCS.hlsl`   | Bakes materials to samples per triangle                       |
 | `features/RTGI/Shaders/RTGI/PoseCS.hlsl`   | Poses characters and skinned scenery                          |
 | `src/Features/RTGI/LightGrid.cpp`          | Lists of the lights that reach each part of the world         |
 | `features/RTGI/Shaders/RTGI/Common.hlsli`  | Grid, atlas layout, ray directions                            |
+| `features/RTGI/Shaders/RTGI/PlaceProbesCS.hlsl` | Gives requested grid points a probe                      |
+| `features/RTGI/Shaders/RTGI/ScheduleProbesCS.hlsl` | Releases probes and picks those to update             |
+| `features/RTGI/Shaders/RTGI/MoveProbesCS.hlsl` | Moves probes out of geometry, switches off useless ones   |
 | `features/RTGI/Shaders/RTGI/Bvh.hlsli`     | Traversal                                                     |
 | `features/RTGI/Shaders/RTGI/Shading.hlsli` | Lighting of ray hits                                          |
 | `features/RTGI/Shaders/RTGI/Gather.hlsli`  | Interpolation of the probes                                   |
@@ -75,19 +79,21 @@ Screen Space GI, Skylighting and Dynamic Cubemaps, which RTGI replaces.
 
 | Place        | RTGI    | `dev`   |
 | ------------ | ------- | ------- |
-| Riverwood    | 34.1 ms | 32.0 ms |
-| Whiterun     | 31.6 ms | 29.4 ms |
-| Dragonsreach | 22.9 ms | 19.8 ms |
-| Jorrvaskr    | 21.5 ms | 19.1 ms |
+| Riverwood    | 28.6 ms | 28.4 ms |
+| Whiterun     | 25.6 ms | 26.0 ms |
+| Dragonsreach | 18.3 ms | 16.8 ms |
+| Jorrvaskr    | 17.1 ms | 17.2 ms |
 
-The RTGI passes take 4 to 6 ms of these. With Linear Lighting, RTGI is 2 to 4 ms slower than the baseline. The GPU clock of
-the reference machine varies by about 30 %, so timings are only comparable at equal clocks.
+In Jorrvaskr both reach the 60 frames per second at which the game stops, so the times there say little. The RTGI passes
+take 3 to 5 ms of these, about as much as the passes they replace. With Linear Lighting the differences are the same within
+the accuracy of the measurement. The GPU clock of the reference machine varies by about 30 %, so timings are only
+comparable at equal clocks.
 
-**Memory.** Probes, rays and atlases take about 300 MB of video memory, and the textures and buffers that depend on the
-resolution about 35 MB more at 1280x720. The BVH and the baked samples take about 120 MB from the start, and more in
-places that fill their buffers. These buffers keep the size of the largest place visited until the game exits. The meshes
-of the last place are kept for 1800 frames, so a short trip does not build their BVHs again. Their materials are baked
-again. The feature's debug section shows the total.
+**Memory.** The probes take about 165 MB of video memory, and the textures and buffers that depend on the resolution about
+35 MB more at 1280x720. The BVH and the baked samples take about 120 MB from the start, and more in places that fill their
+buffers. These buffers keep the size of the largest place visited until the game exits. Meshes of earlier places stay in
+them until the space is needed, so a short trip does not build their BVHs again. Their materials are baked again. The
+feature's debug section shows the total.
 
 ## Requirements
 
@@ -100,7 +106,9 @@ background. Shaders that only serve one effect, such as reflections of dynamic o
 ## Known limits
 
 - Distant land and trees beyond the loaded cells are not traced. Rays that leave the loaded cells bring the game's ambient
-  light of their direction, or the sky's light from image based lighting if that is on. Reflections show the sky there.
+  light of their direction, or that of image based lighting if that is on. Reflections show the sky there.
+- The scene holds 63488 still and 2048 moving instances. Further objects that start to move follow with a delay, and all
+  others beyond the limits are missing.
 - Detail below the probe spacing comes from ambient occlusion, which only sees what is on screen.
 - Without the game's ambient light, interiors can be much darker than in the game, as that light ignores walls.
 - The faces of characters keep one expression in reflections.
@@ -115,10 +123,11 @@ background. Shaders that only serve one effect, such as reflections of dynamic o
 ## Other features
 
 The baked colours follow the settings that change them. `RTGI::WatchColors` compares the diffuse curve of Linear Lighting,
-the vertex darkening of True PBR and the hair colour of Hair Specular every frame, and bakes the whole scene again 30
-frames after the last change. The skin colour of Advanced Skin and the terrain vertex colours of LOD Blending are part of
-a material's key, so the walk of the scene finds the change and bakes only those meshes again. Settings that change with
-the time of day or the weather, such as those of Effects 11 and Physical Sky, are applied where a hit is lit.
+the vertex darkening of True PBR and the hair colour of Hair Specular every frame, and bakes the whole scene again after a
+change, as soon as the last bake is complete. The skin colour of Advanced Skin and the terrain vertex colours of LOD
+Blending are part of a material's key, so the walk of the scene finds the change and bakes only those meshes again.
+Settings that change with the time of day or the weather, such as those of Effects 11 and Physical Sky, are applied where
+a hit is lit.
 
 ## Debugging
 
