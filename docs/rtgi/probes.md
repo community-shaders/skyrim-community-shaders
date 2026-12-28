@@ -16,7 +16,7 @@ are needed. `ProbeTable` maps grid points to probes. It wraps around, so a movin
 on, the rays of visible probes do the same where they hit. A request changes the table entry of the point with an atomic
 operation, so only the first one is listed. A request of the screen may follow one of a ray and replaces it.
 `PlaceProbesCS` assigns free probes to the listed points at the start of the next frame, and they are traced in that same
-frame as far as the budget allows, see [Updates](#updates).
+frame, see [Updates](#updates).
 
 **Near the camera.** The 16x16x8 points around the camera always have a probe, so that light is ready when the camera turns.
 
@@ -42,39 +42,56 @@ No probe moves further than 45 % of the spacing, so it stays in its cell. A prob
 frame, without the history of its old place. Between two surfaces a probe can move forever. After 15 moves in a row it
 therefore only moves in its regular updates, so that it does not cost rays in every frame.
 
-**Inactive probes** are inside geometry, or have no surface within one cell. They keep their grid point and trace only their
+**Inactive probes** are inside geometry, or have no surface within one cell. The surface of water counts, as clear water
+reflects their light far above the ground. They keep their grid point and trace only their
 fixed rays, so they wake up by themselves when a surface comes near. Places without a sky keep the probes in mid-air active:
 they light tall characters, smoke and effects there, which would otherwise get the game's ambient light.
 
 ## Contents
 
-| Data       | Size per probe | Format        | Use                                                                    |
-| ---------- | -------------- | ------------- | ---------------------------------------------------------------------- |
-| Irradiance | 6x6            | `R10G10B10A2` | Diffuse light, and reflections of rough surfaces                       |
-| Gradient   | 6x6            | `R10G10B10A2` | How the diffuse light changes with the position                        |
-| Distance   | 14x14          | `R16G16`      | Mean distance and mean squared distance, for visibility                |
-| Radiance   | 30x30, 14x14, 6x6 | `R11G11B10`   | Reflections, without the sky's light                                   |
-| Reach      | 30x30, 14x14, 6x6 | `R8G8`        | Visibility of the sky, and distance of what is seen, for reflections   |
-| State      | 48 bytes       | Buffers       | Grid point, offset from it, last use, time of the next update. Share of back faces, rain shelter, fade-in, updates since the placement or the last move, moves in a row |
+| Data       | Size per probe    | Format             | Use                                                                  |
+| ---------- | ----------------- | ------------------ | -------------------------------------------------------------------- |
+| Irradiance | 6x6               | `R10G10B10A2`      | Diffuse light, and reflections of rough surfaces                     |
+| Gradient   | 6x6               | `R10G10B10A2`      | How the diffuse light changes with the position                      |
+| Distance   | 14x14             | `R16G16`           | Mean distance and mean squared distance, for visibility              |
+| Radiance   | 30x30, 14x14, 6x6 | `R11G11B10`        | Reflections, without the sky's light                                 |
+| Reach      | 30x30, 14x14, 6x6 | `R8G8`             | Visibility of the sky, and distance of what is seen, for reflections |
+| State      | 36 bytes          | Buffers, see below | What the schedule and the lookups need to know about the probe       |
+
+The state is in buffers with one element per probe, as it is looked up by the number of the probe and never filtered. There
+are several, because different passes write different parts:
+
+| Buffer        | Bytes | Contents                                                                                                                   |
+| ------------- | ----- | -------------------------------------------------------------------------------------------------------------------------- |
+| `ProbeInfo`   | 4     | Packed: share of back faces, rain shelter, inactive, fade-in, updates since the placement or the last move, moves in a row |
+| `ProbeOffset` | 4     | Packed: offset from the grid point, 10 bits per axis                                                                       |
+| `ProbeCell`   | 8     | Packed: grid point, 16 bits per axis                                                                                       |
+| `ProbeUse`    | 4     | Packed: frame of the last use, and whether the screen used it                                                              |
+| `ProbeDue`    | 12    | Three floats: share of the next update that is due, time since the last one, updates since the last use                    |
+| `FreeProbes`  | 4     | Number of a free probe                                                                                                     |
+
+Pixels only read the first two.
 
 All maps are octahedral with a border of one texel. Irradiance is divided by 32 and stored as its fifth root, so 10 bits are
 enough for caves and for sunlight. Light, gradients and reflections are rounded up or down at random, so that small steps
 are not lost on average. The distances have enough bits without it.
 
-Radiance and reach have three levels, stored as mips. Each is filtered by a lobe about as wide as its texels: cosine powers
-of 230, 50 and 9. The irradiance map, with a power of 1, serves as the fourth. Surfaces blend the two levels closest to
-their roughness, see [Reflections](screen.md#reflections).
+Radiance and reach have three levels, stored as mips, which are filtered by lobes with cosine powers of 918, 50 and 9. The
+last two are about as wide as their texels. The first is half as wide, as it shows mirrors. The irradiance map, with a power
+of 1, serves as the fourth. Surfaces blend the two levels closest to their roughness, see
+[Reflections](screen.md#reflections).
 
-Only the first level is filtered from the rays and has a history. Each texel of the others takes 8 samples of the level
+Only the first level is filtered from the rays and has a history. Each texel of the others takes 16 samples of the level
 before in the same pass. That level is filtered already, so few samples are enough, as in "Fast Filtering of Reflection
 Probes" (Manson and Sloan 2016). Compared with the exact lobe of the material, in random surroundings:
 
-| Error of the reflection at a roughness of | 0.35  | 0.45   | 0.6   |
-| ----------------------------------------- | ----- | ------ | ----- |
-| Only the first level and the irradiance   | 9.4 % | 11.0 % | 8.5 % |
-| Levels halved without a lobe              | 7.3 % | 6.2 %  | 5.9 % |
-| **8 samples**                             | 5.4 % | 4.6 %  | 4.3 % |
-| Levels filtered exactly                   | 5.1 % | 3.8 %  | 3.5 % |
+| Error of the reflection at a roughness of | 0.35   | 0.45   | 0.6   |
+| ----------------------------------------- | ------ | ------ | ----- |
+| Only the first level and the irradiance   | 14.7 % | 13.9 % | 9.6 % |
+| Levels halved without a lobe              | 8.6 %  | 7.5 %  | 6.1 % |
+| 8 samples                                 | 7.1 %  | 5.4 %  | 5.3 % |
+| **16 samples**                            | 6.3 %  | 4.6 %  | 4.7 % |
+| Levels filtered exactly                   | 5.6 %  | 4.2 %  | 4.4 % |
 
 ## Updates
 
@@ -97,18 +114,32 @@ similar errors.
 
 Probes within two cells of the camera always count as visible here, as arms and held items read them without marking them.
 
-**Budget.** On average at most 2880 regular updates per second and 96 per frame. If all rates together ask for more, all are
-lowered by the same factor. A slow frame or a large scene therefore makes updates rarer instead of frames dearer. Probes
-that were just placed or moved, and all probes after a jump of the light, have a budget of their own: up to 5760 per second
-and 192 per frame. 2000 new probes have light after about a third of a second.
+**Cost.** There is no budget of rays. The time between updates is fixed, so regular updates take a fixed share of the GPU's
+time whatever the frame rate is: a slow frame traces more probes, a fast one fewer. The views measured ask for 2100 to 2270
+updates per second. Only if more are due in a frame than fit into the list, 320, do all of them wait longer. Probes that were
+just placed or moved, and all probes after a jump of the light, are traced on top: up to 5760 per second and 192 per frame.
+2000 new probes have light after about a third of a second.
 
-**Blending.** All light follows changes in real time, so the speed depends neither on the frame rate nor on how often a
+**Blending.** Diffuse light follows changes in real time, so its speed depends neither on the frame rate nor on how often a
 probe is updated. _Hysteresis_ is the share of the old value that is left after 1/60 s, 97 % by default. After a second that
-is 16 %. Two exceptions follow stock DDGI and only apply to the irradiance and its gradient. A texel that has become much darker drops its old
-value, or light would linger in a room whose lamp went out. One that has become much brighter follows at a quarter of the
-speed, as a few rays that happen to hit a fire would make it flicker otherwise. The reflections have no such exceptions, but
-their narrow lobes catch few rays, and a texel changes the less, the fewer rays of the update reached it. On average 28 %
-are left after a second.
+is 16 %. Two exceptions follow stock DDGI and only apply to the irradiance and its gradient. A texel that has become much
+darker drops its old value, or light would linger in a room whose lamp went out. One that has become much brighter follows at
+a quarter of the speed, as a few rays that happen to hit a fire would make it flicker otherwise.
+
+**Reflections** keep at least 80 % per update, as only a few rays reach the narrow lobe of a texel. A texel also changes the
+less, the fewer rays of the update reached it. If the light itself changes, they must not wait that long. Each ray is
+therefore compared with the stored light in its direction. If the brightness of all rays together differs, the 80 % shrink,
+and beyond a limit the reflections follow at the speed of the diffuse light. The square roots are compared, from 2 % to 8 %.
+With lower limits, still interiors became less steady. After all light in Dragonsreach is halved, half of the change is visible
+after 7 s and 90 % after 14 s. After a change by 15 %, that takes 7 s and 27 s.
+
+Without the 80 % the reflections of a still scene changed at every update. Measured with every surface as a mirror, as the mean
+change between two pictures 1.8 s apart:
+
+| Kept per update                  | Dragonsreach | Jorrvaskr |
+| -------------------------------- | ------------ | --------- |
+| Like the diffuse light           | 2.2 %        | 1.9 %     |
+| At least 80 % if nothing changes | 0.28 %       | 0.43 %    |
 
 The distances keep their values five times as long, and at least 80 % per update, because few rays reach each of their texels
 and geometry rarely changes. At the default _Update Time_ the limit decides.

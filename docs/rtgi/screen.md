@@ -2,10 +2,10 @@
 
 The probes give surfaces diffuse light and reflections. Each has a setting that turns it off:
 
-| Setting       | Off                                                                                                                                                  |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Diffuse Light | The game's ambient light, ambient occlusion and directional light in interiors return. The probes still update for reflections                       |
-| Reflections   | Water that the game draws with reflections uses its cube map under the open sky and the ambient light elsewhere, other water its fixed colour. Shiny surfaces use the ambient light. No dynamic object is traced |
+| Setting       | Off                                                                                                                                                                                                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Diffuse Light | The game's ambient light, ambient occlusion and directional light in interiors return. The probes still update for reflections                                                                                                                                           |
+| Reflections   | Water that the game draws with reflections uses its cube map under the open sky and the ambient light elsewhere, other water its fixed colour. The game's screen space reflections stay on the former. Shiny surfaces use the ambient light. No dynamic object is traced |
 
 With both off the scene is dropped and nothing is traced. Switching one back on then loads the scene again, which takes a
 few seconds. Image based lighting gives way to the probes, so it returns with Diffuse Light off.
@@ -21,8 +21,8 @@ Gathering means reading eight probes for every pixel, which is too much. It runs
    back, so there the four directions are those of a tetrahedron.
 3. `UpscaleCS` blends the samples of the nearest four blocks for each pixel, weighted by plane distance and normal, and
    evaluates the result for the pixel's own normal. This keeps the detail of normal maps, which one value per block loses.
-4. `GatherMissedCS` gathers directly for pixels that no sample fits, such as thin objects. It also marks and requests
-   their probes, as the first pass may never pick such a pixel.
+4. `GatherMissedCS` gathers directly for pixels that no sample fits, such as thin objects. It also marks and requests their
+   probes, as the first pass may never pick such a pixel.
 
 The function is fitted to the square root of the light, which varies less than the light itself. The four directions share
 the probes and their weights, so they cost little more than one.
@@ -44,8 +44,9 @@ as gathering them directly takes only 0.03 to 0.1 ms.
 The lookup position is offset along the normal and towards the camera, so that a surface does not shadow itself. The normal
 is that of the normal map. The flat normal of the drawn triangle, derived from the depth, gives the same or larger errors.
 
-Where a grid point has no probe yet, the game's ambient light fills in for its share. The share of inactive probes goes to
-the others of the cell, because a probe inside a wall says nothing about the light in the room.
+Where a grid point has no probe yet, the ambient light fills in for its share: that of image based lighting if it is on
+and there is a sky, else the game's. The share of inactive probes goes to the others of the cell, because a probe inside
+a wall says nothing about the light in the room.
 
 ### Distance from the probe
 
@@ -62,25 +63,31 @@ At the inside of the Whiterun gate, a dark door opposite a bright opening, this 
 
 ## Reflections
 
-Reflections of scenery come from the probes and need no rays of their own. The radiance atlas stores the surroundings of
-each probe filtered with three lobes, and the irradiance atlas with a cosine lobe. A surface blends the two that are closest
-to its roughness. The composite multiplies the result by the material's reflectance over the lobe (split sum approximation).
+Reflections of scenery come from the probes and need no rays through the BVH. The radiance atlas stores the surroundings
+of each probe filtered with three lobes, and the irradiance atlas with a cosine lobe. A surface blends the two that are
+closest to its roughness. The composite multiplies the result by the material's reflectance over the lobe (split sum
+approximation).
+
+The narrowest lobe, with the blur between its texels, is as wide as that of a roughness of about 0.18. Smoother surfaces
+therefore look as blurred as that. Against real rays over the material's lobe, the mean error of the square root of the light
+is 13 to 17 % at a roughness of 0.1, and 7 to 13 % from 0.25 to 0.5.
 
 The radiance atlas leaves out the light of the sky, and the reach atlas stores how much of the sky a probe sees. The colour
 of the sky comes from a prefiltered cube map. This keeps it sharp and lets it follow the weather within a few frames, while
-walls still block it. The irradiance atlas, used for the roughest surfaces, contains the sky's light and follows with the
-delay of the probes.
+walls still block it. The irradiance atlas, used for the roughest surfaces, contains the game's ambient light instead and
+follows with the delay of the probes. Rough reflections thereby match the diffuse light. The ambient light is often brighter
+than the visible sky, about twice as bright in Riverwood at noon, so rough surfaces reflect more of it than smooth ones.
 
 ### Characters and loose objects in reflections
 
 Characters and loose objects are missing from the probes, so reflective pixels trace one ray against the
 [dynamic BVH](scene.md#top-level-trees):
 
-1. `TraceDynamicCS` picks a direction from the pixel's reflection lobe and lists the hits. Most rays end at once, as the
-   tree holds little and no other geometry is traced.
-2. `ShadeDynamicCS` runs only for the hits. It traces the way to the hit through the scene of the probes, and drops the hit if
-   something is in front. Other hits are lit by the same code as those of probe rays, but like surfaces on screen: without the
-   _Diffuse Colour Boost_, and with the directional and ambient light that surfaces on screen get.
+1. `TraceDynamicCS` picks a direction from the pixel's reflection lobe and lists the hits. Most rays end at once, as the tree
+   holds little and no other geometry is traced.
+2. `ShadeDynamicCS` runs only for the hits. It traces the way to the hit through the scene of the probes, and drops the hit
+   if something is in front. Other hits are lit by the same code as those of probe rays, but like surfaces on screen: without
+   the _Diffuse Colour Boost_, and with the directional and ambient light that surfaces on screen get.
 
 A hit replaces the light of the probes. The rays' share falls with roughness and reaches 0 at a roughness of 0.32, where
 a reflection is too blurred to recognise a shape. No denoiser is needed: lobes are sampled up to a roughness of 0.2, and
@@ -89,18 +96,47 @@ surfaces reflect dynamic objects too sharply but without noise. The reflection f
 objects leave the tree.
 
 Rays start 3 units above a surface, as the simplified mesh of an object may lie that far outside the drawn one.
-Lower objects, such as coins on a polished table, have no reflection. Water has no such mesh, so its rays start half a unit
-above it. The rays pass through back faces, unless the game draws them.
+Lower objects, such as coins on a polished table, have no reflection. The rays pass through back faces, unless the game draws
+them.
 
-Water is traced as a mirror without waves when the game draws its reflections, and `Water.hlsl` distorts the result with them.
-What is also visible on screen takes its light from there. Without water in the loaded cells, this pass does not run.
+### Water
+
+Water needs a sharper image than the probes hold: its waves only turn the reflection by a few degrees, and a texel of the
+radiance atlas covers six. It therefore traces rays, in four passes before the game's own reflection pass:
+
+1. `WaterDepthCS` stores the nearest depth of ever larger squares of pixels, up to 16x16.
+2. `TraceWaterCS` sends one ray for every other block of 2x2 pixels, in a checkerboard that swaps each frame. A ray first
+   follows the screen, in large steps through squares where it stays in front of everything. What it meets there gives the
+   light. Fire and other effects are not drawn yet at that time, so the ray also traces them, and only them, up to that
+   point. A ray that leaves the screen, passes behind something or meets other water is traced against the dynamic BVH and
+   listed for the next pass.
+3. `ShadeWaterCS` traces the listed rays against the scene of the probes, without surfaces in the part that the screen has
+   shown to be empty. A hit that is visible on screen takes its light from there. Others are lit by the same code as the hits
+   of probe rays.
+4. `UpscaleWaterCS` fills in all pixels from the rays around them on the same plane of water.
+
+The rays treat water as flat, and `Water.hlsl` distorts the result with the waves. Rays that hit nothing show the game's cube
+map, which has the sky and distant land. `Water.hlsl` samples it itself, at full size and in the direction that the wave's
+normal gives. The game's own screen space reflections are skipped, as the first pass already contains them.
+
+Without _Traced Water Reflections_, and for distant water, the probes tell how much of the cube map is covered and the light of
+what covers it. The game's screen space reflections then lie over this light.
+
+Water can have any angle: streams follow stairs, and mods place tilted planes. `Water.hlsl` takes the normal of the surface
+from its position on screen, and tilts the finished waves with it, so all wave textures and flow maps stay as they are for
+level water. The water mask, which the game draws before its reflection pass, stores that normal next to the mask. The
+rays and the game's reflection pass read it there. Without water in the loaded cells, none of these passes run.
 
 ### Parallax
 
 A reflected ray starts at the surface and not in the probe. The reach atlas holds how far away the surroundings of a probe
-are, at the resolution of the reflections. From these distances the eight probes agree on the point that the ray hits, in
-three steps, and each is asked for the light of that point. A probe that sees something in front of the point, or past it,
-counts less. Where the distances jump, as at the edge of a pillar, seams can remain.
+are, at the resolution of the reflections and with the same three widths of the lobe. Each of the eight probes follows its own
+distances to the point that the ray hits, one step per width from the widest to the narrowest, and gives the light of that
+point. A probe whose last step still moved the point far counts less.
+
+The probes do not agree on a common point. Where one sees the edge of a pillar and the next one the wall behind it, the mean
+of their distances lies in empty space, and the picture bends around the edge. Against real rays with the lobe of the maps, the
+mean error of the square root of the light is 12 to 18 % with separate searches and 15 to 21 % with a common point.
 
 ## Ambient occlusion
 
