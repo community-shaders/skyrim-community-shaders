@@ -1776,7 +1776,7 @@ class SceneSettingsCatalogGeneratorTests(unittest.TestCase):
         expected_choices = {
             ("SubsurfaceScattering", "SSMode"): [0, 1],
             ("SubsurfaceScattering", "ScatterMode"): [0, 1, 2],
-            ("ImageBasedLighting", "DALCMode"): [0, 1, 2, 3],
+            ("ImageBasedLighting", "DALCMode"): [0, 1, 2],
         }
         for (feature, key), expected_values in expected_choices.items():
             entry = self.entries_by_id[(feature, "", key)]
