@@ -39,6 +39,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	AmbientExterior,
 	InteriorSun,
 	MultiBounce,
+	TraceWater,
 	ReflectDynamic,
 	AmbientOcclusion,
 	NormalBias,
@@ -69,6 +70,7 @@ namespace
 	constexpr uint kDistanceTile = 16;
 	constexpr uint kRadianceTile = 32;
 	constexpr uint kBlock = 8;
+	constexpr uint kWaterBlock = 2;
 	constexpr uint kDebugMatch = 6;  // Last view of the traced scene
 	constexpr uint kDebugReflection = 12;
 	constexpr uint kDebugDynamic = 13;
@@ -80,7 +82,7 @@ namespace
 	constexpr uint kColorView = 15;
 	constexpr uint kReflectorView = 16;
 	constexpr uint kForwardDynamicView = 33;
-	constexpr uint kDebugDynamicView = 33;  // Top level of the dynamic BVH, only for the debug views
+	constexpr uint kDynamicSceneView = 33;  // Top level of the dynamic BVH, for shaders that trace both scenes
 	constexpr uint kInteriorSuns = 3;
 	constexpr uint kGameAmbients = 2;
 	constexpr float kMostBoost = 4.0f;
@@ -399,6 +401,8 @@ void RTGI::DrawSettings()
 	}
 	{
 		auto _ = Util::DisableGuard(!settings.Reflections);
+		ImGui::Checkbox(T(TKEY("trace_water"), "Traced Water Reflections"), &settings.TraceWater);
+		tooltip(T(TKEY("trace_water_tooltip"), "Water traces rays for a sharp reflection of the whole scene, not only of what is on screen. Without it, water shows the blurred light of the probes and the game's screen space reflections, which is faster."));
 		ImGui::Checkbox(T(TKEY("reflect_dynamic"), "Characters and Loose Objects in Reflections"), &settings.ReflectDynamic);
 		tooltip(T(TKEY("reflect_dynamic_tooltip"), "Water and shiny surfaces reflect nearby people, creatures and loose objects. Costs one ray per reflective pixel while any are near."));
 	}
@@ -628,13 +632,13 @@ void RTGI::ReleaseResources()
 	for (auto* state : { &clampSampler, &wrapSampler, &borderSampler })
 		*state = nullptr;
 	constantBuffer.reset();
-	for (auto* buffer : { &forwardGrid, &lightCells, &rayDirections, &rays, &traceList, &probeUse, &probeInfo, &probeOffset, &probeCell, &probeDue, &freeProbes, &probeCounts, &requests, &blockPixels, &blockSamples, &missedPixels, &dynamicHits, &debugCounts })
+	for (auto* buffer : { &forwardGrid, &lightCells, &rayDirections, &rays, &traceList, &probeUse, &probeInfo, &probeOffset, &probeCell, &probeDue, &freeProbes, &probeCounts, &requests, &blockPixels, &blockSamples, &missedPixels, &dynamicHits, &waterRays, &debugCounts })
 		buffer->reset();
 	for (auto* buffer : { &traceArguments, &requestArguments, &missedArguments, &dynamicArguments, &probeTable })
 		buffer->reset();
 	for (auto* buffer : { &probeReadback, &matchReadback })
 		*buffer = nullptr;
-	for (auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &reflectedDynamic, &skyTexture, &filteredSky, &farFieldTexture, &packedDepth, &rawOcclusionTexture, &occlusionTexture })
+	for (auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &reflectedDynamic, &waterDepth, &waterSamples, &skyTexture, &filteredSky, &farFieldTexture, &packedDepth, &rawOcclusionTexture, &occlusionTexture })
 		texture->reset();
 	volumeLight.reset();
 	const auto releaseViews = [](auto& a_views) {
@@ -645,6 +649,7 @@ void RTGI::ReleaseResources()
 	releaseViews(filteredSkyMips);
 	releaseViews(radianceMips);
 	releaseViews(reachMips);
+	releaseViews(waterDepthMips);
 	occluderTable = nullptr;
 	fixedBytes = 0;
 }
@@ -710,6 +715,9 @@ void RTGI::CreateResources()
 	const uint width = globals::game::graphicsState->screenWidth, height = globals::game::graphicsState->screenHeight;
 	irradianceTexture = MakeTexture(width, height, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::Irradiance");
 	reflectedDynamic = MakeTexture(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::ReflectedDynamic");
+	waterDepth = MakeTexture(width, height, DXGI_FORMAT_R32_FLOAT, "RTGI::WaterDepth", kWaterDepthMips);
+	MakeMipViews(*waterDepth, waterDepthMips, "RTGI::WaterDepth");
+	waterSamples = MakeTexture(DivideRoundUp(width, kWaterBlock), DivideRoundUp(height, kWaterBlock), DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::WaterSamples");
 	rawOcclusionTexture = MakeTexture(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "RTGI::RawOcclusion");
 	occlusionTexture = MakeTexture(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "RTGI::Occlusion");
 	CreatePackedDepth(width, height);
@@ -744,6 +752,17 @@ void RTGI::CreateResources()
 	constexpr uint kShadeGroup = 64;  // Mirrors ShadeDynamicCS.hlsl
 	dynamicHits = MakeBuffer<DynamicHit>(std::min(DivideRoundUp(width * height / 4, kShadeGroup), static_cast<uint>(D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)) * kShadeGroup, "RTGI::DynamicHits");
 	dynamicArguments = MakeArguments(kArguments, "RTGI::DynamicArguments");
+	struct WaterRay  // Mirrors WaterRays.hlsli
+	{
+		float3 dynamicPosition;
+		uint pixel;
+		uint normal;
+		uint albedo;
+		uint glow[2];
+		float start;
+	};
+	// Every other block has a ray
+	waterRays = MakeBuffer<WaterRay>(std::min(DivideRoundUp(waterSamples->desc.Width * waterSamples->desc.Height, 2 * kShadeGroup) + 1, static_cast<uint>(D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)) * kShadeGroup, "RTGI::WaterRays");
 
 	// Copy of the game's sky cube map with a full mip chain, for prefiltering
 	auto& reflections = globals::game::renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
@@ -778,12 +797,12 @@ void RTGI::CreateResources()
 		globals::d3d::context->ClearUnorderedAccessViewFloat(filteredSkyMips[mip].get(), kBlack);
 	}
 
-	for (const auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &reflectedDynamic, &rawOcclusionTexture, &occlusionTexture }) {
+	for (const auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &reflectedDynamic, &waterDepth, &waterSamples, &rawOcclusionTexture, &occlusionTexture }) {
 		fixedBytes += Util::ResourceBytes((*texture)->resource.get());
 		// Read and written every frame. Where video memory runs out, the game's textures give way first
 		(*texture)->resource->SetEvictionPriority(DXGI_RESOURCE_PRIORITY_HIGH);
 	}
-	for (const auto* buffer : { &rays, &blockPixels, &blockSamples, &missedPixels, &dynamicHits })
+	for (const auto* buffer : { &rays, &blockPixels, &blockSamples, &missedPixels, &dynamicHits, &waterRays })
 		fixedBytes += Util::ResourceBytes(ResourceOf((*buffer)->SRV()).get());
 	fixedBytes += Util::ResourceBytes(probeTable->resource.get()) + Util::ResourceBytes(packedDepth->resource.get());
 
@@ -869,8 +888,10 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 		L"Data\\Shaders\\RTGI\\GatherVolumeCS.hlsl",
 		L"Data\\Shaders\\RTGI\\TraceDynamicCS.hlsl",
 		L"Data\\Shaders\\RTGI\\ShadeDynamicCS.hlsl",
-		L"Data\\Shaders\\RTGI\\TraceDynamicCS.hlsl",
-		L"Data\\Shaders\\RTGI\\ShadeDynamicCS.hlsl",
+		L"Data\\Shaders\\RTGI\\WaterDepthCS.hlsl",
+		L"Data\\Shaders\\RTGI\\TraceWaterCS.hlsl",
+		L"Data\\Shaders\\RTGI\\ShadeWaterCS.hlsl",
+		L"Data\\Shaders\\RTGI\\UpscaleWaterCS.hlsl",
 		L"Data\\Shaders\\RTGI\\OcclusionPrepassCS.hlsl",
 		L"Data\\Shaders\\RTGI\\OcclusionCS.hlsl",
 		L"Data\\Shaders\\RTGI\\OcclusionFilterCS.hlsl",
@@ -886,8 +907,6 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 			defines.push_back({ "LANDSCAPE", "" });
 		if (a_kernel == kRefitNodes)
 			defines.push_back({ "REFIT", "" });
-		if (a_kernel == kTraceWaterDynamic || a_kernel == kShadeWaterDynamic)
-			defines.push_back({ "WATER", "" });
 		if (a_kernel == kBake && globals::features::hairSpecular.loaded)
 			defines.push_back({ "CS_HAIR", "" });
 		if (globals::features::ibl.loaded)
@@ -1303,7 +1322,7 @@ void RTGI::ClearDynamic()
 	}
 }
 
-void RTGI::ReflectDynamic(bool a_water)
+void RTGI::ReflectDynamic()
 {
 	const auto dynamic = tracker->DynamicViews();
 	const auto scene = tracker->Views();
@@ -1311,23 +1330,25 @@ void RTGI::ReflectDynamic(bool a_water)
 	auto* context = globals::d3d::context;
 	ClearArguments(*dynamicArguments);
 	Bind({ dynamic[0], dynamic[1] }, { dynamicHits->UAV(), dynamicArguments->uav.get() });
-	Run(a_water ? kTraceWaterDynamic : kTraceDynamic, a_water ? "RTGI::TraceWaterDynamic" : "RTGI::TraceDynamic", size.x, size.y);
+	Run(kTraceDynamic, "RTGI::TraceDynamic", size.x, size.y);
 	Bind({ scene[0], scene[1] }, { reflectedDynamic->uav.get() });
 	auto *hits = dynamicHits->SRV(), *arguments = dynamicArguments->srv.get();
 	context->CSSetShaderResources(kListView, 1, &hits);
 	context->CSSetShaderResources(kIrradianceView, 1, &arguments);
-	RunIndirect(a_water ? kShadeWaterDynamic : kShadeDynamic, a_water ? "RTGI::ShadeWaterDynamic" : "RTGI::ShadeDynamic", dynamicArguments->resource.get());
+	RunIndirect(kShadeDynamic, "RTGI::ShadeDynamic", dynamicArguments->resource.get());
 	dynamicShown = true;
 }
 
 void RTGI::ReflectInWater()
 {
 	ClearDynamic();
-	if (!ReflectsDynamic() || !forwardReady || !tracker->DynamicViews()[0])
+	if (!settings.Reflections || !settings.TraceWater || !forwardReady)
 		return;
-	// The game runs its reflection pass without any water too. Distant water may be missing from the scene, but the rays it
-	// reflects lead away from the camera, and all dynamic objects are nearer
+	// The game runs its reflection pass without any water too
 	if (!tracker->HasWater())
+		return;
+	// A pass that is missing would leave the others with old input
+	if (std::ranges::contains(std::array{ GetShader(kWaterDepth), GetShader(kTraceWater), GetShader(kShadeWater), GetShader(kUpscaleWater) }, nullptr))
 		return;
 	auto* context = globals::d3d::context;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 3> inputs;  // Water mask, colour and depth
@@ -1338,8 +1359,35 @@ void RTGI::ReflectInWater()
 	context->CSSetShaderResources(kDepthView, 1, &depth);
 	context->CSSetShaderResources(kColorView, 1, &color);
 	context->CSSetShaderResources(kReflectorView, 1, &mask);
-	ReflectDynamic(true);
+	const auto size = Util::GetScreenDispatchCount(true);
+	constexpr uint kGroupsMerged = 2;  // The first two passes cover 16x16 pixels per group
+	const uint x = DivideRoundUp(size.x, kGroupsMerged), y = DivideRoundUp(size.y, kGroupsMerged);
+	const auto bindSource = [&](ID3D11ShaderResourceView* a_view) { context->CSSetShaderResources(kIrradianceView, 1, &a_view); };
+	bindSource(nullptr);
+	Bind({}, { waterDepth->uav.get(), waterDepthMips[0].get(), waterDepthMips[1].get(), waterDepthMips[2].get(), waterDepthMips[3].get() });
+	Run(kWaterDepth, "RTGI::WaterDepth", x, y);
+	const auto scene = tracker->Views();
+	auto dynamic = ReflectsDynamic() ? tracker->DynamicViews() : decltype(tracker->DynamicViews()){};
+	context->CSSetShaderResources(kDynamicSceneView, static_cast<UINT>(dynamic.size()), dynamic.data());
+	ClearArguments(*dynamicArguments);
+	Bind({ scene[0], scene[1] }, { waterRays->UAV(), dynamicArguments->uav.get(), waterSamples->uav.get() });
+	bindSource(waterDepth->srv.get());
+	Run(kTraceWater, "RTGI::TraceWater", x, y);
+	dynamic = {};
+	context->CSSetShaderResources(kDynamicSceneView, static_cast<UINT>(dynamic.size()), dynamic.data());
+	Bind({}, { waterSamples->uav.get(), probeUse->UAV(), requests->UAV(), requestArguments->uav.get(), probeTable->uav.get() });
+	auto* listed = waterRays->SRV();
+	context->CSSetShaderResources(kListView, 1, &listed);
+	bindSource(dynamicArguments->srv.get());
+	RunIndirect(kShadeWater, "RTGI::ShadeWater", dynamicArguments->resource.get());
+	bindSource(nullptr);
+	Bind({}, { reflectedDynamic->uav.get() });
+	bindSource(waterSamples->srv.get());
+	Run(kUpscaleWater, "RTGI::UpscaleWater", size.x, size.y);
 	Unbind();
+	// A pass has written the probe table, which takes it from the forward shaders
+	BindForward();
+	dynamicShown = true;
 	auto* reflected = reflectedDynamic->srv.get();
 	context->PSSetShaderResources(kForwardDynamicView, 1, &reflected);
 }
@@ -1568,7 +1616,7 @@ void RTGI::DrawIrradiance()
 		if (ReflectsDynamic() && tracker->DynamicViews()[0]) {
 			auto* reflectance = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[REFLECTANCE].SRV);
 			globals::d3d::context->CSSetShaderResources(kReflectorView, 1, &reflectance);
-			ReflectDynamic(false);
+			ReflectDynamic();
 		}
 		Unbind();
 	} else {
@@ -1615,13 +1663,13 @@ void RTGI::DrawDebugView()
 	context->CSSetUnorderedAccessViews(0, ARRAYSIZE(outputs), outputs, nullptr);
 	// The reflection view leaves out the dynamic objects while they are not traced for reflections
 	auto dynamic = settings.DebugView == kDebugReflection && !ReflectsDynamic() ? decltype(tracker->DynamicViews()){} : tracker->DynamicViews();
-	context->CSSetShaderResources(kDebugDynamicView, static_cast<UINT>(dynamic.size()), dynamic.data());
+	context->CSSetShaderResources(kDynamicSceneView, static_cast<UINT>(dynamic.size()), dynamic.data());
 	auto* masks = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[MASKS].SRV);
 	context->CSSetShaderResources(kMasksView, 1, &masks);
 	const auto size = Util::GetScreenDispatchCount(true);
 	Run(kDebug, "RTGI::DebugView", size.x, size.y);
 	dynamic = {};
-	context->CSSetShaderResources(kDebugDynamicView, static_cast<UINT>(dynamic.size()), dynamic.data());
+	context->CSSetShaderResources(kDynamicSceneView, static_cast<UINT>(dynamic.size()), dynamic.data());
 	Unbind();
 	context->OMSetRenderTargets(static_cast<UINT>(bound.size()), bound.data(), depth.get());
 	if (settings.DebugView != kDebugMatch)

@@ -412,7 +412,7 @@ cbuffer PerGeometry : register(b2)
 
 #		if defined(RAYTRACED_GI)
 #			include "RTGI/Forward.hlsli"
-Texture2D<float4> RTGIDynamicTexture : register(t33);  // Dynamic objects reflected by flat water: premultiplied linear light, and their share
+Texture2D<float4> RTGITracedTexture : register(t33);  // What water without waves reflects: linear light multiplied by its share, and 1 + that share. 0 if not traced
 #		endif
 
 static const float WATER_F0 = 0.02f;
@@ -937,6 +937,20 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 	return result;
 }
 
+#			if defined(RAYTRACED_GI) && !defined(LOD) && NUM_SPECULAR_LIGHTS == 0
+// What the water reflects at a pixel, moved by the waves like the game's screen space reflections. Close to the shore the
+// waves can point past the water, then they move it less
+float4 TracedReflection(float2 pixel, float2 wave)
+{
+	static const float STRENGTH = 0.05;
+	float2 offset = STRENGTH * wave * SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy;
+	float4 traced = 0.0;
+	[loop] for (uint i = 0; i < 3 && traced.w <= 0.0; i++)
+		traced = RTGITracedTexture[uint2(max(pixel + offset * (1.0 - 0.5 * i), 0.0))];
+	return traced;
+}
+#			endif
+
 // up is the normal of the surface without its waves, and wave the normal of the waves on level water
 float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 up, float3 wave, float3 viewDirection, float distanceFactor)
 {
@@ -950,18 +964,29 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 up, float3 wa
 	float3 R = reflect(viewDirection, WaterParams.y * normal + (1 - WaterParams.y) * up);
 
 #			if defined(RAYTRACED_GI)
-	// The game's own cube map is sharp enough to show the waves, and has distant land in it. The probes tell how much of it is
-	// covered by what is near, whose light is theirs
+	// The game's own cube map is sharp enough to show the waves, and has distant land in it. What is near covers it: as the rays
+	// show it, or else as the probes do
 	float3 farLight;
 	[branch] if (RTGI::HasSky() && (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections))
 		farLight = ColorManagement::SceneToLinear(CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz);
 	else farLight = RTGI::FarMirroredLight(R);
-	float3 reflectionColor = ColorManagement::LinearToScene(RTGI::MirroredLight(input.WPosition.xyz, normal, -viewDirection, R, farLight));
+	float4 traced = 0.0;
+#				if !defined(LOD) && NUM_SPECULAR_LIGHTS == 0
+	[branch] if (RTGI::LightsForward())
+		traced = TracedReflection(input.HPosition.xy, wave.xy);
+#				endif
+	float3 reflectionColor;
+	[branch] if (traced.w > 0.0)
+		reflectionColor = ColorManagement::LinearToScene(traced.rgb + (2.0 - traced.w) * farLight);
+	else reflectionColor = ColorManagement::LinearToScene(RTGI::MirroredLight(input.WPosition.xyz, normal, -viewDirection, R, farLight));
 #			else
 	float3 reflectionColor = CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz;
 #			endif
 
 #			if !defined(LOD) && NUM_SPECULAR_LIGHTS == 0
+#				if defined(RAYTRACED_GI)
+	[branch] if (traced.w > 0.0) return reflectionColor;
+#				endif
 	float pointingDirection = dot(viewDirection, R) * 0.5 + 0.5;
 	float pointingAlignment = dot(reflect(viewDirection, up), R) * 0.5 + 0.5;
 	float ssrAmount = sqrt(min(pointingAlignment, pointingDirection));
@@ -973,13 +998,6 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 up, float3 wa
 	float3 finalSsrReflectionColor = max(0, PreExposure::Decode(ssrReflectionColor.xyz));
 	float ssrFraction = saturate(ssrReflectionColor.w * distanceFactor * ssrAmount);
 	reflectionColor = lerp(reflectionColor, finalSsrReflectionColor, ssrFraction);
-#				if defined(RAYTRACED_GI)
-	[branch] if (RTGI::LightsForward())
-	{
-		float4 dynamic = RTGIDynamicTexture.SampleLevel(LinearSampler, ssrReflectionUvDR, 0);
-		reflectionColor = ColorManagement::SceneColor::ScaleAndAddLinear(reflectionColor, 1.0 - dynamic.w, dynamic.rgb);
-	}
-#				endif
 #			endif
 
 	return reflectionColor;

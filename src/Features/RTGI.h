@@ -93,6 +93,7 @@ public:
 		float AmbientExterior = 0.0f;    ///< The same for exteriors, where rays that reach the sky already bring this light
 		uint InteriorSun = 1;            ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
 		bool MultiBounce = true;
+		bool TraceWater = true;        ///< Trace the reflections of water instead of taking them from the probes and the game's screen space reflections
 		bool ReflectDynamic = true;    ///< Trace characters and loose objects for water and shiny surfaces
 		bool AmbientOcclusion = true;  ///< For ambient light and reflections, below the probe spacing
 		float NormalBias = 0.1f;       ///< Metres
@@ -108,6 +109,7 @@ private:
 	static constexpr uint kPlaces = kGridCounts.x * kGridCounts.y * kGridCounts.z;
 	static constexpr DirectX::XMINT3 kNearCounts{ 16, 16, 8 };  ///< Box of grid points around the camera that always has probes
 	static constexpr uint kProbes = 16384;                      ///< Pool size
+	static constexpr uint kWaterDepthMips = 5;                  ///< Mirrors WATER_DEPTH_MIPS in WaterRays.hlsli
 	static constexpr uint kTilesAcross = 128;                   ///< Probes per atlas row
 	static constexpr uint kMaxRequests = 8192;                  ///< Probe requests per frame
 	static constexpr uint kRaysPerProbe = 256;
@@ -194,8 +196,10 @@ private:
 		kGatherVolume,
 		kTraceDynamic,
 		kShadeDynamic,
-		kTraceWaterDynamic,
-		kShadeWaterDynamic,
+		kWaterDepth,
+		kTraceWater,
+		kShadeWater,
+		kUpscaleWater,
 		kOcclusionPrepass,
 		kOcclusion,
 		kOcclusionFilter,
@@ -230,8 +234,8 @@ private:
 	void FilterSky();
 	void UpdateFarField();
 	void GatherScreen();
-	/** @brief Traces and shades the dynamic objects for the reflective pixels bound at kReflectorView, or for water. */
-	void ReflectDynamic(bool a_water);
+	/** @brief Traces and shades the dynamic objects for the reflective pixels bound at kReflectorView. */
+	void ReflectDynamic();
 	void ClearDynamic();
 	/** @brief Whether RTGI's own ambient occlusion has all it needs, or may have once its shaders are compiled. */
 	bool HasOcclusion();
@@ -299,14 +303,15 @@ private:
 	std::unique_ptr<StructuredBuffer> forwardGrid, lightCells;
 	RTGIScene::LightGrid lightGrid;
 	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, probeUse, probeInfo, probeOffset, probeCell, probeDue, freeProbes, probeCounts, requests;
-	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, dynamicHits, debugCounts;
+	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, dynamicHits, waterRays, debugCounts;
 	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, dynamicArguments, probeTable;
-	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, reflectedDynamic;
+	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, reflectedDynamic, waterDepth, waterSamples;
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, farFieldTexture;
 	std::unique_ptr<Texture3D> volumeLight;  ///< Light for effects, particles and water
 	std::array<float4, 3> volumeClip{};      ///< See ForwardGrid. Zero if the last frame did not fill the volume
 	std::unique_ptr<Texture2D> packedDepth, rawOcclusionTexture, occlusionTexture;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 8> packedDepthMips;
+	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kWaterDepthMips - 1> waterDepthMips;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kCubeMips> filteredSkyMips;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kRadianceLevels - 1> radianceMips, reachMips;
 	winrt::com_ptr<ID3D11ShaderResourceView> occluderTable;

@@ -27,6 +27,9 @@ Texture2D<float4> ColorTex : register(t1);
 Texture2D<float4> DepthTex : register(t2);
 Texture2D<float4> AlphaTex : register(t3);
 TextureCube<float4> SkyReflectionTex : register(t4);
+#	if defined(RAYTRACED_GI)
+Texture2D<float4> RTGITracedTexture : register(t33);  // w > 0 where RTGI has traced what the water reflects
+#	endif
 
 cbuffer PerGeometry : register(b2)
 {
@@ -209,6 +212,13 @@ PS_OUTPUT main(PS_INPUT input)
 	{
 		return psout;
 	}
+#	if defined(RAYTRACED_GI)
+	RTGITracedTexture.GetDimensions(size.x, size.y);
+	[branch] if (RTGITracedTexture.Load(int3(screenPosition * size, 0)).w > 0)
+	{
+		return psout;
+	}
+#	endif
 
 	float3 viewNormal = FrameBuffer::WorldToView(GBuffer::DecodeNormal(water.xy), false);
 

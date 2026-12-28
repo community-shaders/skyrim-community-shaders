@@ -3958,6 +3958,8 @@
     "feature.rtgi.stat_triangles": "Triangles",
     "feature.rtgi.surface_distance": "Probe Surface Distance",
     "feature.rtgi.surface_distance_tooltip": "Probes closer to a surface than this move away from it, as they would see little but that surface. ",
+    "feature.rtgi.trace_water": "Traced Water Reflections",
+    "feature.rtgi.trace_water_tooltip": "Water traces rays for a sharp reflection of the whole scene, not only of what is on screen. Without it, water shows the blurred light of the probes and the game's screen space reflections, which is faster.",
     "feature.rtgi.update_time": "Update Time",
     "feature.rtgi.update_time_tooltip": "Time between two updates of nearby visible probes. Distant and hidden probes take longer, and so do all in large scenes, as the rays per frame are limited. Higher values cost less but react more slowly.",
     "feature.rtgi.view_bias": "View Bias",

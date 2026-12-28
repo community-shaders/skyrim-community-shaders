@@ -52,6 +52,7 @@ namespace RTGI
 	static const uint INSTANCE_HOLLOW = 1;           // Alpha tested or two-sided: it has no inside, and its coverage is tested
 	static const uint INSTANCE_SNOW = 2;             // Bits 6-14: smallest normal.z with snow. Bits 16-31: snow colour, unless it glows
 	static const uint INSTANCE_SNOW_WHOLE = 0x8000;  // No vertex mask: snow on every upward face
+	static const float DYNAMIC_REACH = 3500.0;       // Units around the camera within which the dynamic BVH has objects. Mirrors kReach in SceneTracker::Place
 	static const uint INSTANCE_WATER = 4;            // Bits 16-31: depth in units at which it is opaque. Bits 6-10 and 11-15: range and power of the falloff
 	static const uint INSTANCE_GLOWS = 8;            // Bits 16-31: index into GlowColors
 	static const uint INSTANCE_EFFECT = 32;          // Adds its light but does not end a ray
@@ -69,7 +70,7 @@ namespace RTGI
 	// projected snow. A glow map's colours follow, with one element per triangle. Water only has a deep and a shallow colour
 	StructuredBuffer<uint4> Samples : register(t4);
 #if defined(BOTH_SCENES)
-	// The debug views also trace the dynamic BVH, while Dynamic is set
+	// Shaders that trace both scenes use the dynamic BVH while Dynamic is set
 	StructuredBuffer<BvhNode> DynamicTopNodes : register(t33);
 	StructuredBuffer<BvhInstance> DynamicInstances : register(t34);
 	static bool Dynamic = false;
@@ -298,6 +299,9 @@ namespace RTGI
 	// them, to detect probes inside geometry
 	static bool CullBackFaces = false;
 
+	// Everything but effects is ignored up to this distance, as the ray is known to hit nothing before
+	static float EmptyUntil = 0.0;
+
 	// Shadow rays pass front faces this close to their end, as a lamp's own mesh surrounds its light. A wall right behind a
 	// lamp still blocks rays from the next room, which meet the back of the shell around the light
 	static float LampClearance = 0.0;
@@ -375,6 +379,8 @@ namespace RTGI
 							continue;
 						if (CullBackFaces && determinant < 0.0 && (flags & INSTANCE_ONE_SIDED))
 							continue;
+						if (t < EmptyUntil && !(flags & INSTANCE_EFFECT))
+							continue;
 						// Hashes the vertices, not the index: spatial splits can duplicate a triangle
 						if ((flags & INSTANCE_HOLLOW) && dot(SampleByte(Samples[firstSample + 2 * (primitive - firstTriangle)], 3), SampleWeights(float2(u, v))) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
 							continue;
@@ -434,6 +440,7 @@ namespace RTGI
 				flags = instance.flags;
 				// Water, effects and window panes do not block shadow rays
 				passes = anyHit && ((flags & (INSTANCE_WATER | INSTANCE_EFFECT)) || (flags & (INSTANCE_PANE | INSTANCE_SNOW)) == INSTANCE_PANE);
+				passes = passes || (EmptyUntil >= limit && !(flags & INSTANCE_EFFECT));
 				o = float3(dot(instance.worldToObject[0], float4(origin, 1.0)), dot(instance.worldToObject[1], float4(origin, 1.0)), dot(instance.worldToObject[2], float4(origin, 1.0)));
 				d = float3(dot(instance.worldToObject[0].xyz, direction), dot(instance.worldToObject[1].xyz, direction), dot(instance.worldToObject[2].xyz, direction));
 				inverse = InverseDirection(d);
