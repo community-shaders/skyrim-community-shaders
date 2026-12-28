@@ -184,52 +184,30 @@ namespace ExponentialHeightFog
 		return float4(combinedOpacity > 1e-4f ? combinedPremultiplied / combinedOpacity : float3(0.0f, 0.0f, 0.0f), combinedOpacity);
 	}
 
-	float4 GetExponentialHeightFogInternal(float3 positionWS, float3 cameraWS, float3 fogColor, bool useScreenPosition, float4 screenPosition, bool applyVolumetricFog)
+	// Colour and opacity of the height fog along a ray, without the volumetric fog. The first excludeDistance of the ray has no
+	// fog. inscatteringDirection is the direction whose sky light it scatters
+	float4 GetHeightFogAlongRay(float3 ray, float3 start, float3 inscatteringDirection, float excludeDistance, float3 fogColor)
 	{
-#if defined(PHYSICAL_SKY)
-		// Reflection AP already includes this fog, including its extinction.
-		if (ViewAtmosphere::ReflectionEnabled())
-			return 0.0;
-#endif
 		float fogHeightFalloff = SharedData::exponentialHeightFogSettings.fogHeightFalloff * 0.001f;
 		float fogDensity = SharedData::exponentialHeightFogSettings.fogDensity * 0.001f;
 		float fogHeightFalloff2 = SharedData::exponentialHeightFogSettings.fogHeightFalloff2 * 0.001f;
 		float fogDensity2 = SharedData::exponentialHeightFogSettings.fogDensity2 * 0.001f;
-		if (fogDensity <= 0.0f && fogDensity2 <= 0.0f) {
-			return 0.0f;
-		}
-		float3 viewToPos = positionWS;
-		float2 volumeUV;
-		float projectedDepth;
-		float sceneDepth = GetSceneDepthForFog(positionWS, volumeUV, projectedDepth);
-		[branch] if (projectedDepth > 1e-4f && sceneDepth > projectedDepth)
-		{
-			viewToPos *= sceneDepth / projectedDepth;
-		}
+		float fullLength = length(ray);
+		float rayLengthInv = rcp(max(fullLength, 1e-4f));
 
-		float viewToPosLength = length(viewToPos);
-		float viewToPosLengthInv = rcp(max(viewToPosLength, 1e-4f));
-
-		float rayStartHeight = cameraWS.z;
-		float rayLength = viewToPosLength;
-
-		float excludeDistance = SharedData::exponentialHeightFogSettings.startDistance;
-		if (applyVolumetricFog && ShouldApplyVolumetricFog()) {
-			float cosAngle = sceneDepth * viewToPosLengthInv;
-			float invCosAngle = cosAngle > 0.001f ? rcp(cosAngle) : 0.0f;
-			excludeDistance = max(excludeDistance, GetVolumetricEndDistance() * invCosAngle);
-		}
+		float rayStartHeight = start.z;
+		float rayLength = fullLength;
 
 		if (excludeDistance > 0) {
-			excludeDistance = min(excludeDistance, viewToPosLength);
-			float excludeIntersectionTime = excludeDistance * viewToPosLengthInv;
-			float cameraToExclusionIntersectionZ = excludeIntersectionTime * viewToPos.z;
-			float exclusionIntersectionZ = cameraWS.z + cameraToExclusionIntersectionZ;
-			rayLength = (1.0f - excludeIntersectionTime) * viewToPosLength;
+			excludeDistance = min(excludeDistance, fullLength);
+			float excludeIntersectionTime = excludeDistance * rayLengthInv;
+			float cameraToExclusionIntersectionZ = excludeIntersectionTime * ray.z;
+			float exclusionIntersectionZ = start.z + cameraToExclusionIntersectionZ;
+			rayLength = (1.0f - excludeIntersectionTime) * fullLength;
 			rayStartHeight = exclusionIntersectionZ;
 		}
 
-		const float rayEndHeight = cameraWS.z + viewToPos.z;
+		const float rayEndHeight = start.z + ray.z;
 		const float2 fogHeights = float2(SharedData::exponentialHeightFogSettings.fogHeight, SharedData::exponentialHeightFogSettings.fogHeight2);
 		const float2 layerIntegrals = HeightDensityIntegral(rayStartHeight - fogHeights, rayEndHeight - fogHeights, float2(fogHeightFalloff, fogHeightFalloff2));
 		float exponentialHeightLineIntegralCalc = fogDensity * layerIntegrals.x + fogDensity2 * layerIntegrals.y;
@@ -242,7 +220,7 @@ namespace ExponentialHeightFog
 		fogInscatteringColor += SharedData::exponentialHeightFogSettings.fogInscatteringColor.rgb * SharedData::exponentialHeightFogSettings.fogInscatteringColor.a;
 
 		float cubemapMipLevel = SharedData::exponentialHeightFogSettings.cubemapMipLevel;
-		float3 cubemapDirection = normalize(lerp(positionWS, float3(0, 0, 1), saturate((cubemapMipLevel + 1) / 9)));
+		float3 cubemapDirection = normalize(lerp(inscatteringDirection, float3(0, 0, 1), saturate((cubemapMipLevel + 1) / 9)));
 		float3 inscattering = 0.0;
 		[branch] if (SharedData::InInterior)
 		{
@@ -263,7 +241,7 @@ namespace ExponentialHeightFog
 
 		float3 directionalInscattering = 0;
 
-		float3 viewDirection = viewToPos * viewToPosLengthInv;
+		float3 viewDirection = ray * rayLengthInv;
 
 		// Calculate directional light inscattering using Henyey-Greenstein phase function
 		if (SharedData::exponentialHeightFogSettings.directionalInscatteringMultiplier > 0) {
@@ -283,7 +261,36 @@ namespace ExponentialHeightFog
 
 		fogColor += directionalInscattering;
 		const float opacity = 1.0f - expFogFactor;
-		float4 analyticalFog = float4(fogColor, opacity);
+		return float4(fogColor, opacity);
+	}
+
+	float4 GetExponentialHeightFogInternal(float3 positionWS, float3 cameraWS, float3 fogColor, bool useScreenPosition, float4 screenPosition, bool applyVolumetricFog)
+	{
+#if defined(PHYSICAL_SKY)
+		// Reflection AP already includes this fog, including its extinction.
+		if (ViewAtmosphere::ReflectionEnabled())
+			return 0.0;
+#endif
+		if (SharedData::exponentialHeightFogSettings.fogDensity <= 0.0f && SharedData::exponentialHeightFogSettings.fogDensity2 <= 0.0f) {
+			return 0.0f;
+		}
+		float3 viewToPos = positionWS;
+		float2 volumeUV;
+		float projectedDepth;
+		float sceneDepth = GetSceneDepthForFog(positionWS, volumeUV, projectedDepth);
+		[branch] if (projectedDepth > 1e-4f && sceneDepth > projectedDepth)
+		{
+			viewToPos *= sceneDepth / projectedDepth;
+		}
+
+		float excludeDistance = SharedData::exponentialHeightFogSettings.startDistance;
+		if (applyVolumetricFog && ShouldApplyVolumetricFog()) {
+			float cosAngle = sceneDepth * rcp(max(length(viewToPos), 1e-4f));
+			float invCosAngle = cosAngle > 0.001f ? rcp(cosAngle) : 0.0f;
+			excludeDistance = max(excludeDistance, GetVolumetricEndDistance() * invCosAngle);
+		}
+
+		float4 analyticalFog = GetHeightFogAlongRay(viewToPos, cameraWS, positionWS, excludeDistance, fogColor);
 		if (!applyVolumetricFog) {
 			return analyticalFog;
 		}

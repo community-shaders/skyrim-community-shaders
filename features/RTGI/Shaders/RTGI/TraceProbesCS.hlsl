@@ -49,6 +49,7 @@ namespace RTGI
 						MarkProbes(origin + direction * hit.surface, float3(0.0, 0.0, 1.0), -direction, false);
 				}
 				radiance = HitRadiance(hit, position, normal, albedo, HitGlow(hit, albedo), -direction, RoomOf(hit.instance), seed) + EffectLight(hit);
+				radiance = Fogged(radiance, origin, direction, range);
 			}
 		}
 		// The fixed rays carry no light. They tell MoveProbesCS about water instead, whose surface is not their hit if the ground

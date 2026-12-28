@@ -174,7 +174,7 @@ namespace RTGI
 			// Red: well in front of the drawn surface
 			color = hit.range < shown - DYNAMIC_TOLERANCE ? float3(1.0, 0.0, 0.0) : ColorManagement::SceneToLinear(seen.albedo) * shade;
 		else
-			color = HitRadiance(hit, eye + direction * hit.range, seen.normal, seen.albedo, seen.glow, -direction, seen.room, seed);
+			color = Fogged(HitRadiance(hit, eye + direction * hit.range, seen.normal, seen.albedo, seen.glow, -direction, seen.room, seed), eye, direction, hit.range);
 		return color;
 	}
 

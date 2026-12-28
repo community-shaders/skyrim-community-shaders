@@ -2,6 +2,7 @@
 #define __RTGI_SHADING_HLSLI__
 
 #include "Common/ColorManagement.hlsli"
+#include "Common/GameFog.hlsli"
 #include "Common/SharedData.hlsli"
 #include "LightLimitFix/LightLimitFix.hlsli"
 #include "RTGI/Bvh.hlsli"
@@ -13,12 +14,14 @@
 #if defined(CLOUD_SHADOWS)
 #	include "CloudShadows/CloudShadows.hlsli"
 #endif
-#if defined(EXP_HEIGHT_FOG)
-#	include "ExponentialHeightFog/VolumetricFogCommon.hlsli"
-#endif
 #if defined(PHYSICAL_SKY)
-#	define PHYSSKY_CACHED_DIRLIGHT_TR
+#	define PHYSSKY_CACHED_DIRLIGHT_TR  // Must come before the fog, which includes the sky too
 #	include "PhysicalSky/Common.hlsli"
+#endif
+#if defined(EXP_HEIGHT_FOG)
+#	define SampColorSampler RTGI::LinearClampSampler
+#	include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
+#	undef SampColorSampler
 #endif
 
 namespace RTGI
@@ -313,6 +316,37 @@ namespace RTGI
 			around += ambient * saturate(2.0 - reached);
 		}
 		return radiance + min(ColorManagement::SceneToLinear(albedo), 0.9) * around;
+	}
+
+	// Light from a point on a ray as it arrives at the ray's origin, through the fog that the view would have over the same
+	// distance. Mirrors ISSAOComposite.hlsl, or ViewMedium.hlsli where that replaces the game's fog. Fire and other effects count
+	// as part of the hit behind them
+	float3 Fogged(float3 light, float3 origin, float3 direction, float range)
+	{
+		float3 color = ColorManagement::LinearToScene(light);
+		float4 game = GameFog::Get(range);
+		float3 fog = game.rgb;
+		float amount = game.w;
+#if defined(IBL)
+		if (SharedData::iblSettings.EnableIBL)
+			fog = ImageBasedLighting::GetFogIBLColor(fog, direction * range);
+#endif
+		const bool replaced = SharedData::PostWaterComposite;
+		if (replaced)
+			fog = amount = 0.0;
+#if defined(EXP_HEIGHT_FOG)
+		const bool heightFog = SharedData::exponentialHeightFogSettings.enabled;
+		if (!heightFog || !ExponentialHeightFog::ShouldDisableVanillaFog())
+			color = lerp(color, fog, amount);
+		[branch] if (heightFog)
+		{
+			float4 layer = ExponentialHeightFog::GetHeightFogAlongRay(direction * range, origin, direction, SharedData::exponentialHeightFogSettings.startDistance, fog);
+			color = lerp(color, layer.rgb, layer.w);
+		}
+#else
+		color = lerp(color, fog, amount);
+#endif
+		return ColorManagement::SceneToLinear(color);
 	}
 
 	// Radiance of a hit, seen through water if there is any. Water also reflects the probes' light
