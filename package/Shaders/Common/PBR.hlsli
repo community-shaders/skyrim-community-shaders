@@ -335,14 +335,6 @@ namespace PBR
 		float NdotV = dot(N, V);
 		float VdotL = dot(V, L);
 
-		float satNdotL = clamp(NdotL, EPSILON_DOT_CLAMP, 1);
-		float satVdotL = saturate(VdotL);
-
-#if defined(TREE_ANIM)
-		float specularNdotL = saturate(NdotL);
-#else
-		float specularNdotL = satNdotL;
-#endif
 		float specularNdotV = GetDirectSpecularNdotV(NdotV);
 
 #if defined(TRUE_PBR) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
@@ -357,11 +349,7 @@ namespace PBR
 			const float3 specularH = normalize(V + specularLight);
 			const float diskNdotH = saturate(dot(N, specularH));
 			const float diskVdotH = saturate(dot(V, specularH));
-#if defined(TREE_ANIM)
-			specularNdotL = saturate(dot(N, specularLight));
-#else
-			specularNdotL = clamp(dot(N, specularLight), EPSILON_DOT_CLAMP, 1.0f);
-#endif
+			const float specularNdotL = saturate(dot(N, specularLight));
 			float3 F;  // Fresnel reflectance at current (V,H) angle
 #if defined(GLINT)
 			float3 Fr = SpecularMicrofacetWithGlint(material.Noise, material.Roughness, material.F0, max(specularNdotL, EPSILON_DOT_CLAMP), specularNdotV, diskNdotH, diskVdotH, mul(tbnTr, specularH),
@@ -399,7 +387,7 @@ namespace PBR
 #	endif
 				if ((PBRFlags & Flags::TwoLayer) != 0)
 			{
-				float coatNdotL = max(specularNdotL, EPSILON_DOT_CLAMP);
+				float coatNdotL = specularNdotL;
 				float coatNdotV = saturate(abs(NdotV) + EPSILON_DOT_CLAMP);
 				float coatDiffuseCosine = LightDisk::DiffuseCosine(NdotL, context.lightDisk);
 				float coatNdotH = diskNdotH;
@@ -409,14 +397,14 @@ namespace PBR
 					coatDiffuseCosine = LightDisk::DiffuseCosine(dot(coatN, coatL), context.lightDisk);
 					const float3 coatSpecularLight = LightDisk::SpecularDirection(coatN, coatV, coatL, context.lightDisk);
 					const float3 coatSpecularH = normalize(coatV + coatSpecularLight);
-					coatNdotL = clamp(dot(coatN, coatSpecularLight), EPSILON_DOT_CLAMP, 1);
+					coatNdotL = saturate(dot(coatN, coatSpecularLight));
 					coatNdotV = saturate(abs(dot(coatN, coatV)) + EPSILON_DOT_CLAMP);
 					coatNdotH = saturate(dot(coatN, coatSpecularH));
 					coatVdotH = saturate(dot(coatV, coatSpecularH));
 				}
 
 				float3 coatF;
-				float3 coatFr = SpecularMicrofacet(material.CoatRoughness, material.CoatF0, coatNdotL, coatNdotV, coatNdotH, coatVdotH, coatF);
+				float3 coatFr = SpecularMicrofacet(material.CoatRoughness, material.CoatF0, max(coatNdotL, EPSILON_DOT_CLAMP), coatNdotV, coatNdotH, coatVdotH, coatF);
 
 				coatFr *= LightDisk::GGXNormalization(material.CoatRoughness, context.lightDisk);
 

@@ -444,29 +444,6 @@ namespace PBR
 		return exp(-0.5 * Theta * Theta / (B_safe * B_safe)) / (sqrt(Math::TAU) * B_safe);
 	}
 
-	/// @brief Calculate wetness specular contribution for direct lighting
-	/// @param N Surface normal
-	/// @param V View direction
-	/// @param L Light direction
-	/// @param lightColor Light color/intensity
-	/// @param roughness Surface roughness
-	/// @return Wetness specular color contribution
-	float3 GetWetnessDirectLightSpecularInput(float3 N, float3 V, float3 L, float3 lightColor, float roughness)
-	{
-		const float wetnessF0 = 0.02;
-
-		float3 H = normalize(V + L);
-		float NdotL = clamp(dot(N, L), EPSILON_DOT_CLAMP, 1);
-		float NdotV = saturate(abs(dot(N, V)) + EPSILON_DOT_CLAMP);
-		float NdotH = saturate(dot(N, H));
-		float VdotH = saturate(dot(V, H));
-
-		float3 F;
-		float3 Fr = SpecularMicrofacet(roughness, wetnessF0, NdotL, NdotV, NdotH, VdotH, F);
-
-		return Fr * lightColor * NdotL;
-	}
-
 	/// @brief Calculate wetness specular lobe weight for indirect lighting
 	/// @param N Surface normal
 	/// @param V View direction
