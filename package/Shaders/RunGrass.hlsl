@@ -789,11 +789,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		if (lightCount) {
 			uint lightOffset = LightLimitFix::lightGrid[clusterIndex].offset;
 #					if defined(SCREEN_SPACE_SHADOWS)
-			const float localContactVisibility = ScreenSpaceShadows::GetLocalContactShadow(input.HPosition.xy, viewDepth);
+			const ScreenSpaceShadows::LocalContact localContact = ScreenSpaceShadows::LoadLocalContact(input.HPosition.xy, viewDepth);
 #					endif
 			[loop] for (uint i = 0; i < lightCount; ++i)
 			{
-				LightLimitFix::Light light = LightLimitFix::lights[LightLimitFix::lightList[lightOffset + i]];
+				uint clusteredLightIndex = LightLimitFix::lightList[lightOffset + i];
+				LightLimitFix::Light light = LightLimitFix::lights[clusteredLightIndex];
 				float3 lightVector = light.positionWS.xyz - input.WorldPosition.xyz;
 				float distSq = dot(lightVector, lightVector);
 				if (!(light.lightFlags & LightLimitFix::LightFlags::Lightning) && distSq >= light.radius * light.radius)
@@ -811,7 +812,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 					lightShadow = shadowColor[light.shadowLightIndex];
 #					if defined(SCREEN_SPACE_SHADOWS)
 				if (light.lightFlags & LightLimitFix::LightFlags::ContactShadow)
-					lightShadow *= localContactVisibility;
+					lightShadow *= ScreenSpaceShadows::GetLocalContactShadow(localContact, clusteredLightIndex);
 #					endif
 
 				float3 lightDirection = lightVector / max(lightDist, EPSILON_DIVISION);
@@ -1119,6 +1120,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		lightCount = LightLimitFix::lightGrid[clusterIndex].lightCount;
 		if (lightCount) {
 			uint lightOffset = LightLimitFix::lightGrid[clusterIndex].offset;
+#					if defined(SCREEN_SPACE_SHADOWS)
+			const ScreenSpaceShadows::LocalContact localContact = ScreenSpaceShadows::LoadLocalContact(input.HPosition.xy, viewDepth);
+#					endif
 
 			[loop] for (uint i = 0; i < lightCount; i++)
 			{
@@ -1149,6 +1153,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 					shadowComponent = shadowColor[light.shadowLightIndex];
 					lightShadow *= shadowComponent;
 				}
+#					if defined(SCREEN_SPACE_SHADOWS)
+				if (light.lightFlags & LightLimitFix::LightFlags::ContactShadow)
+					lightShadow *= ScreenSpaceShadows::GetLocalContactShadow(localContact, clusteredLightIndex);
+#					endif
 
 				float3 normalizedLightDirection = lightDirection / max(lightDist, EPSILON_DIVISION);
 
@@ -1333,6 +1341,9 @@ PS_OUTPUT main(PS_INPUT input)
 		lightCount = LightLimitFix::lightGrid[clusterIndex].lightCount;
 		if (lightCount) {
 			uint lightOffset = LightLimitFix::lightGrid[clusterIndex].offset;
+#				if defined(SCREEN_SPACE_SHADOWS)
+			const ScreenSpaceShadows::LocalContact localContact = ScreenSpaceShadows::LoadLocalContact(input.HPosition.xy, viewDepth);
+#				endif
 
 			[loop] for (uint i = 0; i < lightCount; i++)
 			{
@@ -1364,6 +1375,10 @@ PS_OUTPUT main(PS_INPUT input)
 					shadowComponent = shadowColor[light.shadowLightIndex];
 					lightShadow *= shadowComponent;
 				}
+#				if defined(SCREEN_SPACE_SHADOWS)
+				if (light.lightFlags & LightLimitFix::LightFlags::ContactShadow)
+					lightShadow *= ScreenSpaceShadows::GetLocalContactShadow(localContact, clusteredLightIndex);
+#				endif
 
 				lightColor *= lightShadow;
 

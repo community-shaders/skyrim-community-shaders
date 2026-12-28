@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <map>
 
@@ -40,56 +41,72 @@ public:
 
 	BendSettings bendSettings;
 
-	/** @brief Contact shadows for clustered local lights (the sun stays on Bend), kept short and traced without accumulation over frames. */
+	/** @brief Shadows of clustered local lights, traced through the depth buffer to the light without accumulation over frames. The sun stays on Bend. */
 	struct LocalContactSettings
 	{
 		bool LocalContactEnable = true;  ///< On by default.
 		float LocalContactStrength = 1.0f;
+		float LocalContactThickness = 3.3f;  ///< Assumed depth of objects, in units.
+		float LocalContactHardness = 4.2f;   ///< Light lost per unit of the way inside an object.
 	};
 
 	LocalContactSettings localContact;
 
-	static constexpr uint32_t MAX_CONTACT_LIGHTS = 64;      ///< Mirrored in LocalContactCS.hlsl; one thread per light in its 8x8 groups.
-	static constexpr float CONTACT_MAX_DISTANCE = 1024.0f;  ///< Mirrors MAX_DISTANCE in LocalContactCS.hlsl.
+	static constexpr float CONTACT_MAX_DISTANCE = 4096.0f;  ///< Mirrors MAX_DISTANCE in LocalContactCS.hlsl.
+	static constexpr uint32_t CONTACT_PARTS = 4;            ///< Parts of the way to a light, and mips of the depth pyramid. Mirrors LocalContactCS.hlsl.
 
 	struct alignas(16) LocalContactCB
 	{
 		float FullSize[2];
 		float OutputSize[2];
 		float Strength;
-		uint32_t LightCount;
-		uint32_t pad[2];
-		struct alignas(16) Light
-		{
-			float3 Position;
-			float InvRange;
-			float Intensity;
-			float Strength;
-			float Reach;
-			float pad;
-		} Lights[MAX_CONTACT_LIGHTS];
+		float Thickness;
+		float Hardness;
+		uint32_t Part;
 	};
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 
-	ConstantBuffer* localContactCB = nullptr;
-	std::unique_ptr<Texture2D> localContactTexture;       ///< Half-resolution result read by lighting at t46.
-	std::unique_ptr<Texture2D> localContactTraceTexture;  ///< Quarter-resolution trace result, input of the blur.
+	/** @brief A texture with a separate view of each mip. */
+	struct MipTexture
+	{
+		std::unique_ptr<Texture2D> texture;
+		std::vector<winrt::com_ptr<ID3D11ShaderResourceView>> srvs;
+		std::vector<winrt::com_ptr<ID3D11UnorderedAccessView>> uavs;
 
-	winrt::com_ptr<ID3D11ComputeShader> localContactShader;
-	winrt::com_ptr<ID3D11ComputeShader> localContactBlurShader;
+		/** @brief Creates the texture, a view of all its mips and the views of each. */
+		void Create(D3D11_TEXTURE2D_DESC a_desc, const char* a_name);
+	};
+
+	ConstantBuffer* localContactCB = nullptr;
+	std::unique_ptr<Buffer> localContactLights;      ///< LightLimitFix::contactLights.
+	MipTexture localContactDepth;                    ///< Depth and its square, from half resolution down.
+	MipTexture localContactParts;                    ///< Results of parts 1 to 3, from quarter resolution down.
+	std::unique_ptr<Texture2D> localContactTexture;  ///< Half-resolution result of part 0, read by lighting at t46.
+	std::array<uint32_t, 2> localContactSize{};      ///< Texels of it in use at the last render size.
+
+	enum LocalContactShader : uint32_t
+	{
+		kDownscaleDepth,
+		kDownscale,
+		kTraceFarthest,
+		kTrace,
+		kTraceFinest,
+		kLocalContactShaders
+	};
+	std::array<winrt::com_ptr<ID3D11ComputeShader>, kLocalContactShaders> localContactShaders;
 	Util::AsyncShaderSet pendingLocalContactShader;
 	std::atomic_bool localContactInvalidateRequested{ false };
 	std::uint64_t localContactFailureGeneration = UINT64_MAX;  ///< Compile failure generation of the last queued compile; UINT64_MAX queues one now.
 
-	/** @brief Fills the light list with the nearest lights in view. */
-	void GatherContactLights(LocalContactCB& a_data);
-	/** @brief Creates the local contact textures. */
-	void CreateLocalContactTexture();
-	/** @brief True once the trace and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
+	/** @brief Uploads the lights that cast contact shadows. @return False when none of them reaches a place in view. */
+	bool UploadContactLights();
+	/** @brief Creates the textures and the light buffer of the local contact passes. */
+	void CreateLocalContactResources();
+	/** @brief True once every shader is ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
 	bool LocalContactShaderReady();
 	/**
-	 * @brief Traces and blurs local-light contact shadows. Needs Light Limit Fix.
-	 * @return False when the pass could not run or no light is in view; the caller then leaves t46 unbound so lighting skips it.
+	 * @brief Traces the shadows of local lights. Needs Light Limit Fix.
+	 * @return False when the pass could not run; the caller then leaves t46 unbound so lighting skips it.
 	 */
 	bool DrawLocalContactShadows();
 

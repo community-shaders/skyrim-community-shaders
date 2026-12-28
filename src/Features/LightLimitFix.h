@@ -80,7 +80,7 @@ public:
 		LocalShadow = (1 << 4),   /**< Has a cached local shadow slice (localShadowIndex). */
 		Lightning = (1 << 5),     /**< Current-frame source; excluded from fog's light history. */
 		NoWater = (1 << 6),       /**< BSLight::affectWater is off, so water skips it. */
-		ContactShadow = (1 << 7), /**< Casts local contact shadows (Screen Space Shadows). */
+		ContactShadow = (1 << 7), /**< Shadowed by Screen Space Shadows' local contact pass; only lights without a shadow map, or whose map is still fading in. */
 
 		Initialised = (1 << 8),
 		Disabled = (1 << 9),
@@ -305,22 +305,30 @@ public:
 	eastl::unique_ptr<Buffer> lightGrid = nullptr;
 
 	std::uint32_t lightCount = 0;
+	std::uint32_t roomLightCount = 0;  ///< Lights that only reach the rooms they list, for statistics.
 	/// Larger lights fill a room rather than burn in one spot. Pillars and walls would cast their contact shadows, which
 	/// come and go as the caster crosses the edge of the screen. A forge has 512.
 	static constexpr float CONTACT_MAX_LIGHT_RADIUS = 768.0f;
+	/// Mirrors LocalContactCS.hlsl.
 	struct ContactLight
 	{
-		float3 position;  ///< Relative to eyePositionCached; the rest position of a flickering light
-		float radius;     ///< At rest, without flicker
-		float intensity;  ///< At rest, without flicker
+		float3 position;          ///< Relative to eyePositionCached; the rest position of a flickering light
+		float invRadius = 1.0f;   ///< At rest, without flicker
+		float intensity = 0.0f;   ///< At rest, without flicker; 0 for a light that is not flagged LightFlags::ContactShadow
+		float fadeZone = 1.0f;    ///< At rest, without flicker
+		float sizeBias = 0.0f;    ///< LightData::sizeBias
+		uint32_t lightFlags = 0;  ///< LightData::lightFlags
 	};
+	/// Index that stands for no light in the results of the contact shadows. The light with this index casts none.
+	static constexpr uint32_t NO_CONTACT_LIGHT = 1023;
+	static_assert(MAX_LIGHTS <= NO_CONTACT_LIGHT + 1);
 	struct AverageFade
 	{
 		float fade;
 		bool seen;  ///< This frame
 	};
 	eastl::hash_map<const RE::NiLight*, AverageFade> contactLightFades;
-	std::vector<ContactLight> contactLights;  ///< This frame's lights flagged LightFlags::ContactShadow.
+	std::vector<ContactLight> contactLights;  ///< One for each of this frame's lights, in the order of the lights buffer.
 	std::uint32_t particleLightCount = 0;
 	float lightsNear = 1;
 	float lightsFar = 16384;
@@ -534,7 +542,10 @@ public:
 	/** @brief Post-geometry setup: uploads the strict light constant buffer to the GPU if changed. */
 	void BSLightingShader_SetupGeometry_After(RE::BSRenderPass* a_pass);
 
-	eastl::hash_map<RE::NiNode*, uint8_t> roomNodes;
+	/** @brief The room or portal node above an object, or nullptr if it is in none. */
+	static RE::NiNode* GetParentRoomNode(RE::NiAVObject* object);
+
+	eastl::hash_map<RE::NiNode*, uint8_t> roomNodes;  ///< Bit in LightData::roomFlags of each room and portal that a light is limited to
 
 	/** @brief Contains vtable hooks for BSLightingShader, BSEffectShader, and BSWaterShader geometry setup. */
 	struct Hooks
