@@ -14,6 +14,7 @@
 #include "CSEditor/EditorWindow.h"
 #include "CSEditor/SceneManager/SceneLayerHeader.h"
 #include "CSEditor/SceneManager/SceneSettingsUI.h"
+#include "CompatibilityIssues.h"
 #include "Feature.h"
 #include "FeatureIssues.h"
 #include "Features/CSEditor.h"
@@ -411,22 +412,23 @@ namespace
 	}
 
 	/**
-	 * @brief Everything that needs a look: feature issues with their details and actions, integrity findings, the settings
+	 * @brief Everything that needs a look: feature issues with their details and actions, incompatible mods, integrity findings, the settings
 	 * other features constrain, and features waiting on a restart. A compact all-clear when there is none.
 	 */
 	void RenderAttentionCard()
 	{
 		const size_t issueCount = IssuesPageRenderer::GetFeatureIssueCount();
+		const size_t compatibilityCount = IssuesPageRenderer::GetCompatibilityIssueCount();
 		const size_t integrityCount = IssuesPageRenderer::GetIntegrityIssueCount();
 		const size_t constraintCount = IssuesPageRenderer::GetConstraintCount();
 		const auto restartPending = GetRestartPendingFeatures();
 		const bool unsaved = globals::state->HasUnsavedChanges();
-		const bool allClear = !unsaved && issueCount == 0 && integrityCount == 0 && constraintCount == 0 && restartPending.empty();
+		const bool allClear = !unsaved && issueCount == 0 && compatibilityCount == 0 && integrityCount == 0 && constraintCount == 0 && restartPending.empty();
 
 		const ImVec4 warning = Util::Colors::GetWarning();
 		const ImVec4 error = Util::Colors::GetError();
 		const ImVec4 unsavedColor = Util::Colors::GetUnsaved();
-		const ImVec4 border = issueCount + integrityCount > 0 ? error : (restartPending.empty() && constraintCount == 0 ? unsavedColor : warning);
+		const ImVec4 border = issueCount + compatibilityCount + integrityCount > 0 ? error : (restartPending.empty() && constraintCount == 0 ? unsavedColor : warning);
 		Card card("##HomeAttention", Icons::TI(MenuIcons::kIssues), T("menu.home.attention_title", "Needs Attention"),
 			allClear ? nullptr : &border);
 
@@ -443,6 +445,11 @@ namespace
 			if (!std::exchange(firstEntry, false))
 				ImGui::Spacing();
 		};
+		// Each kind of issue sits in a card of its own; pair with ImGui::EndChild
+		const auto beginSection = [&entryGap](const char* id) {
+			entryGap();
+			BrowserUI::BeginCard(id, ImVec2(0.0f, 0.0f), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened);
+		};
 
 		// Unsaved changes: the header and footer hold the save and restore actions
 		if (unsaved) {
@@ -451,34 +458,46 @@ namespace
 		}
 
 		if (integrityCount > 0) {
-			entryGap();
+			beginSection("##ModifiedShaders");
 			RenderModifiedShadersEntry(Integrity::GetReport()->modifiedShaders);
+			ImGui::EndChild();
 		}
 
 		// Feature issues: the rejected, obsolete or mismatched feature files and failed Baselines, with their actions
 		if (issueCount > 0) {
-			entryGap();
+			beginSection("##FeatureIssues");
 			IconLine(error, Icons::TI(MenuIcons::kIssues),
 				i18n->Format("menu.status.feature_issues", { { "count", std::to_string(issueCount) } }, "Feature issues: {count}").c_str());
 			BrowserUI::HelpMarkerRight(FeatureIssues::GetCleanupGuide().c_str());
 			FeatureIssues::DrawFeatureIssuesUI();
+			ImGui::EndChild();
+		}
+
+		if (compatibilityCount > 0) {
+			beginSection("##CompatibilityIssues");
+			IconLine(error, Icons::TI(MenuIcons::kIssues),
+				i18n->Format("menu.home.compatibility_issues", { { "count", std::to_string(compatibilityCount) } }, "Compatibility issues: {count}").c_str());
+			CompatibilityIssues::DrawIssues();
+			ImGui::EndChild();
 		}
 
 		// Restart pending
 		if (!restartPending.empty()) {
-			entryGap();
+			beginSection("##RestartPending");
 			ImGui::TextColored(globals::menu->GetTheme().StatusPalette.RestartNeeded, "%s",
 				i18n->Format("menu.home.restart_pending", { { "count", std::to_string(restartPending.size()) } }, "Restart needed for {count} features")
 					.c_str());
 			Util::AddTooltip(T("menu.home.restart_pending_tooltip",
 				"These features were installed, or had Load at boot changed, since the game started. The change applies at the next start."));
 			BrowserUI::MetaText(JoinNames(restartPending).c_str());
+			ImGui::EndChild();
 		}
 
 		// Setting constraints
 		if (constraintCount > 0) {
-			entryGap();
+			beginSection("##Constraints");
 			IssuesPageRenderer::RenderConstraintsSection();
+			ImGui::EndChild();
 		}
 
 		// Brief outline after a click on the header or footer issues indicator

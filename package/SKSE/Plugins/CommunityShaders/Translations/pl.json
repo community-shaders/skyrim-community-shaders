@@ -4930,7 +4930,6 @@
     "menu.footer.gpu": "Karta graficzna (GPU):",
     "menu.header.help_tooltip": "Skróty i pomoc ({shortcut})",
     "menu.header.home_tooltip": "Start",
-    "menu.header.issues_tooltip": "Problemy z funkcjami: {count} - kliknij, aby zobaczyć",
     "menu.header.save_tooltip": "Zapisz ustawienia ({shortcut})",
     "menu.header.save_unsaved_tooltip": "Zapisz niezapisane zmiany ({shortcut})",
     "menu.help.about": "O programie",

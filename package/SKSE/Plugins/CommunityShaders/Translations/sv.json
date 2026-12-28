@@ -4930,7 +4930,6 @@
     "menu.footer.gpu": "GPU: {name}",
     "menu.header.help_tooltip": "Kortkommandon och hjälp ({shortcut})",
     "menu.header.home_tooltip": "Startsida",
-    "menu.header.issues_tooltip": "{count} funktionsproblem – klicka för att visa",
     "menu.header.save_tooltip": "Spara inställningar ({shortcut})",
     "menu.header.save_unsaved_tooltip": "Spara osparade ändringar ({shortcut})",
     "menu.help.about": "Om",

@@ -89,12 +89,6 @@ namespace FeatureIssues
 	void ClearFeatureIssues();
 
 	/**
-	 * Check if there are any feature issues to display
-	 * @return true if there are any feature issues that need attention
-	 */
-	bool HasFeatureIssues();
-
-	/**
 	 * Check if any obsolete features that modified shader directory are present
 	 * This helps identify potential shader compilation issues
 	 * @return true if any obsolete shader-modifying features are detected

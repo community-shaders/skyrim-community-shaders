@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "CSEditor/Browser/BrowserWidgets.h"
+#include "CompatibilityIssues.h"
 #include "FeatureConstraints.h"
 #include "FeatureIssues.h"
 #include "Globals.h"
@@ -122,6 +123,16 @@ namespace IssuesPageRenderer
 		return FeatureIssues::GetFeatureIssues().size();
 	}
 
+	size_t GetCompatibilityIssueCount()
+	{
+		return CompatibilityIssues::GetIssueCount();
+	}
+
+	size_t GetIndicatorCount()
+	{
+		return GetFeatureIssueCount() + GetCompatibilityIssueCount();
+	}
+
 	size_t GetConstraintCount()
 	{
 		return GetActiveConstraints().size();
@@ -135,7 +146,7 @@ namespace IssuesPageRenderer
 
 	size_t GetIssueCount()
 	{
-		return GetFeatureIssueCount() + GetConstraintCount() + GetIntegrityIssueCount();
+		return GetIndicatorCount() + GetConstraintCount() + GetIntegrityIssueCount();
 	}
 
 	bool HasIssues()

@@ -4930,7 +4930,6 @@
     "menu.footer.gpu": "GPU: {name}",
     "menu.header.help_tooltip": "Sneltoetsen en hulp ({shortcut})",
     "menu.header.home_tooltip": "Start",
-    "menu.header.issues_tooltip": "{count} probleem/problemen met functies - klik om te bekijken",
     "menu.header.save_tooltip": "Instellingen opslaan ({shortcut})",
     "menu.header.save_unsaved_tooltip": "Niet-opgeslagen wijzigingen opslaan ({shortcut})",
     "menu.help.about": "Over",

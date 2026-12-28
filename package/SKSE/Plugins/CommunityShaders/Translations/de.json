@@ -4930,7 +4930,6 @@
     "menu.footer.gpu": "GPU: {name}",
     "menu.header.help_tooltip": "Tastenkürzel und Hilfe ({shortcut})",
     "menu.header.home_tooltip": "Startseite",
-    "menu.header.issues_tooltip": "{count} Feature-Problem(e), klicken zum Anzeigen",
     "menu.header.save_tooltip": "Einstellungen speichern ({shortcut})",
     "menu.header.save_unsaved_tooltip": "Nicht gespeicherte Änderungen speichern ({shortcut})",
     "menu.help.about": "Info",

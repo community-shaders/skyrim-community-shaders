@@ -4928,7 +4928,6 @@
     "menu.footer.gpu": "GPU: {name}",
     "menu.header.help_tooltip": "ショートカットとヘルプ ({shortcut})",
     "menu.header.home_tooltip": "ホーム",
-    "menu.header.issues_tooltip": "機能の問題 {count} 件 - クリックして表示",
     "menu.header.save_tooltip": "設定を保存 ({shortcut})",
     "menu.header.save_unsaved_tooltip": "未保存の変更を保存 ({shortcut})",
     "menu.help.about": "概要",

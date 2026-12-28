@@ -4930,7 +4930,6 @@
     "menu.footer.gpu": "GPU: {name}",
     "menu.header.help_tooltip": "Atajos y ayuda ({shortcut})",
     "menu.header.home_tooltip": "Inicio",
-    "menu.header.issues_tooltip": "{count} problema(s) de funciones: haga clic para ver",
     "menu.header.save_tooltip": "Guardar ajustes ({shortcut})",
     "menu.header.save_unsaved_tooltip": "Guardar cambios sin guardar ({shortcut})",
     "menu.help.about": "Acerca de",
