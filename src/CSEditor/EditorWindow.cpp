@@ -861,11 +861,13 @@ void EditorWindow::RenderUI()
 
 	// Global shortcuts yield to a focused text field so typing isn't hijacked.
 	if (!io.WantTextInput) {
-		// Ctrl+Z undoes; Ctrl+Y and Ctrl+Shift+Z redo.
-		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false))
-			io.KeyShift ? PerformRedo() : PerformUndo();
-		else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false))
-			PerformRedo();
+		// Ctrl+Z undoes; Ctrl+Y and Ctrl+Shift+Z redo. Both yield to a modal, which may act on the edits it opened over.
+		if (io.KeyCtrl && !ImGui::GetTopMostPopupModal()) {
+			if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
+				io.KeyShift ? PerformRedo() : PerformUndo();
+			else if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
+				PerformRedo();
+		}
 
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
 			if (io.KeyShift) {

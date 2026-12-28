@@ -21,6 +21,7 @@
 #include "Utils/D3D.h"
 #include "Utils/FileSystem.h"
 #include "Utils/Format.h"
+#include "Utils/PathKey.h"
 #include "Utils/UI.h"
 
 #include <algorithm>
@@ -295,6 +296,7 @@ namespace
 	{
 		std::string id;
 		std::filesystem::path rootPath;
+		bool pipelineNeutral = false;
 	};
 
 	/** @brief Reads every address a pack sets; partial once stop is requested. Runs on the conflict scan's worker. */
@@ -320,9 +322,14 @@ namespace
 		for (const auto& relative : files) {
 			if (stop.stop_requested())
 				return footprint;
-			if (const auto document = Util::FileHelpers::ReadJsonObject(pack.rootPath / relative, "preset contents"))
+			if (const auto document = Util::FileHelpers::ReadJsonObject(pack.rootPath / relative, "preset contents")) {
+				// Scene discovery skips these too.
+				if (pack.pipelineNeutral && PresetActivation::IsSceneFile(relative) &&
+					PresetActivation::SceneFeatureName(relative, *document) == PostProcessingPresets::kFeatureShortName)
+					continue;
 				for (const auto& [key, value] : PresetActivation::Describe(relative, *document))
 					footprint.try_emplace(key, value);
+			}
 		}
 		// The manifest's transition controls and sceneControl are left out: only the active pack's ever apply.
 		return footprint;
@@ -382,6 +389,13 @@ json UnifiedPresetCatalog::ReadPackManifest(const std::filesystem::path& packRoo
 		*outError = I18n::GetSingleton()->Format("menu.presets.invalid_manifest",
 			{ { "file", Util::PathHelpers::ToUtf8(manifestPath.filename()) }, { "error", error } }, "Invalid {file}: {error}");
 	return json::object();
+}
+
+bool UnifiedPresetCatalog::IsPipelineNeutralPack(const std::filesystem::path& packRoot)
+{
+	const auto manifest = ReadPackManifest(packRoot);
+	return ReadPresetType(manifest, Util::PathHelpers::ToUtf8(packRoot.filename())) == PresetType::Baseline &&
+	       ResolveEffects11Root(packRoot, manifest).empty();
 }
 
 std::filesystem::path UnifiedPresetCatalog::ResolveEffects11Root(const std::filesystem::path& packRoot, const json& manifest)
@@ -655,6 +669,27 @@ const UnifiedPresetCatalog::PackInfo* UnifiedPresetCatalog::FindPack(const std::
 	return nullptr;
 }
 
+std::string UnifiedPresetCatalog::GetExportPackId(const std::string& name) const
+{
+	auto packId = Util::FileHelpers::SanitizeFileName(name);
+	const auto toKey = [](const std::string& id) { return Util::FileSystemPathKey(Util::PathHelpers::FromUtf8(id)); };
+	const auto pack = std::ranges::find(packs, toKey(packId), [&](const PackInfo& info) { return toKey(info.id); });
+	return pack != packs.end() ? pack->id : packId;
+}
+
+std::vector<std::string> UnifiedPresetCatalog::GetPacksSettingValue(const std::filesystem::path& relative, const json& document) const
+{
+	std::vector<std::string> result;
+	const auto addresses = PresetActivation::Describe(relative, document);
+	for (const auto& [id, footprint] : GetSceneFootprints())
+		if (std::ranges::any_of(addresses, [&](const auto& address) {
+				const auto found = footprint.find(address.first);
+				return address.first.starts_with("scene/") && found != footprint.end() && found->second.at("deleted") != json(true);
+			}))
+			result.push_back(id);
+	return result;
+}
+
 void UnifiedPresetCatalog::DiscoverUnifiedPacks()
 {
 	for (const auto& packRoot : Util::PathHelpers::ListCommunityShaderEntries(Util::PathHelpers::kUnifiedPresetsSubdir, true)) {
@@ -765,7 +800,7 @@ void UnifiedPresetCatalog::StartConflictScan()
 	std::vector<FootprintSource> sources;
 	for (const auto& pack : packs)
 		if (pack.valid && pack.source == SourceKind::UnifiedPack && pack.HasReplaceablePayload())
-			sources.push_back({ pack.id, pack.rootPath });
+			sources.push_back({ pack.id, pack.rootPath, pack.IsPipelineNeutral() });
 	std::packaged_task<PresetActivation::PackFootprints(std::stop_token)> scan(
 		[sources = std::move(sources)](const std::stop_token& stop) { return ReadFootprints(sources, stop); });
 	conflictScan = scan.get_future().share();

@@ -120,6 +120,8 @@ public:
 			const auto otherType = exportType == PresetType::E11 ? PresetType::CS : PresetType::E11;
 			return IsType(exportType) || !IsType(otherType);
 		}
+		/** @brief Whether a Baseline export may merge scene settings or form edits into the pack; a CS or E11 pack keeps its own. */
+		bool AcceptsBaselineLayers() const { return IsPipelineNeutral() || (!type && !HasReplaceablePayload()); }
 	};
 
 	static UnifiedPresetCatalog& GetSingleton();
@@ -173,6 +175,13 @@ public:
 	/** @brief The pack with this id, or null. */
 	PackInfo* FindPack(const std::string& id);
 	const PackInfo* FindPack(const std::string& id) const;
+	/** @brief The id of the pack an export under this name writes to: the sanitized name, in the spelling of the
+	 *  installed pack it matches, since Windows folder names ignore case. */
+	std::string GetExportPackId(const std::string& name) const;
+	/** @brief Ids of the installed packs, enabled or not, that set a value rather than a deletion at an address of a
+	 *  scene document. Waits for a running conflict scan.
+	 *  @param relative The document's path inside a pack, which gives its scene context. */
+	std::vector<std::string> GetPacksSettingValue(const std::filesystem::path& relative, const nlohmann::json& document) const;
 
 	/** @brief Indices of packs of the given type (any when null) matching a case-insensitive name/author/description/tag search. */
 	std::vector<size_t> Query(std::optional<PresetType> typeFilter, const std::string& search) const;
@@ -260,6 +269,9 @@ public:
 	 *  @param outError Receives the parse error when the manifest exists but is invalid.
 	 *  @return The manifest object, or an empty object when absent or invalid. */
 	static nlohmann::json ReadPackManifest(const std::filesystem::path& packRoot, std::string* outError = nullptr);
+
+	/** @brief PackInfo::IsPipelineNeutral read from the pack's own files, for callers that can run before Discover. */
+	static bool IsPipelineNeutralPack(const std::filesystem::path& packRoot);
 
 	/** @brief Folder holding a pack's enbseries.ini + enbseries/: the manifest's `effects11.path`, then `effects11/`,
 	 *  then the pack root. Empty when none validates or the manifest sets `backends.effects11` to false. */
