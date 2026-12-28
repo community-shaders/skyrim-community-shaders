@@ -297,8 +297,9 @@ VS_OUTPUT main(VS_INPUT input)
 
 #	if defined(LANDSCAPE)
 	vsout.LandBlendWeights1 = input.LandBlendWeights1;
-	// w carried the vanilla LOD blend ring weight; MTLandLODBlend draws as MTLand (State.cpp), so nothing reads it.
-	vsout.LandBlendWeights2 = float4(input.LandBlendWeights2.xyz, 0.0);
+	// w: weight of the LOD blend ring, 1 where loaded land has fully faded to the LOD diffuse (LOD_LAND_BLEND).
+	const float2 gridOffset = LandBlendParams.zw - input.Position.xy;
+	vsout.LandBlendWeights2 = float4(input.LandBlendWeights2.xyz, 1 - saturate(0.000375600968 * (9625.59961 - length(gridOffset))));
 #	elif defined(PROJECTED_UV) && !defined(SKINNED)
 	float3x3 texProjWorld3x3 = float3x3(World[0].xyz, World[1].xyz, World[2].xyz);
 	vsout.TexProj = mul(texProjWorld3x3, TextureProj[2].xyz);
@@ -463,7 +464,10 @@ SamplerState SampWorldMapOverlaySnowSampler : register(s13);
 
 #	endif
 
-#	if defined(LODLANDNOISE)
+#	if defined(LOD_LAND_BLEND)
+SamplerState SampLandLodBlend1Sampler : register(s13);
+SamplerState SampLandLodBlend2Sampler : register(s15);
+#	elif defined(LODLANDNOISE)
 SamplerState SampLandLodNoiseSampler : register(s15);
 #	endif
 
@@ -564,7 +568,10 @@ Texture2D<float4> TexWorldMapOverlaySnowSampler : register(t13);
 
 #	endif
 
-#	if defined(LODLANDNOISE)
+#	if defined(LOD_LAND_BLEND)
+Texture2D<float4> TexLandLodBlend1Sampler : register(t13);
+Texture2D<float4> TexLandLodBlend2Sampler : register(t15);
+#	elif defined(LODLANDNOISE)
 Texture2D<float4> TexLandLodNoiseSampler : register(t15);
 #	endif
 
@@ -702,9 +709,12 @@ float GetLodLandBlendParameter(float3 color)
 	return result;
 }
 
+// Mean of the LOD land noise texture, which bright land fades toward.
+#	define LOD_LAND_NOISE_MEAN 0.37
+
 float GetLodLandBlendMultiplier(float parameter, float mask)
 {
-	return 0.8333333 * (parameter * (0.37 - mask) + mask) + 0.37;
+	return 0.8333333 * (parameter * (LOD_LAND_NOISE_MEAN - mask) + mask) + 0.37;
 }
 
 #	if defined(LODLANDNOISE)
@@ -713,6 +723,20 @@ float GetLodLandNoiseMultiplier(float3 encodedColor, float2 uv)
 {
 	const float noise = TexLandLodNoiseSampler.Sample(SampLandLodNoiseSampler, uv * 3.0.xx).x;
 	return GetLodLandBlendMultiplier(GetLodLandBlendParameter(encodedColor), noise);
+}
+
+// Distances from the camera, along the farther world axis, over which the noise fades in on terrain virtual texture
+// pages. Loaded land has no noise and is square, reaching up to 3 cells along an axis at the default uGridsToLoad.
+#		define LOD_LAND_PAGE_NOISE_START 12288.0
+#		define LOD_LAND_PAGE_NOISE_END 20480.0
+
+/// Noise multiplier of a terrain virtual texture page, for its display-encoded albedo: averages 1, so distant land
+/// keeps the brightness of loaded land. `encodedColor`: the LOD diffuse, which sets the strength.
+float GetLodLandPageNoiseMultiplier(float3 encodedColor, float2 uv, float2 cameraOffset)
+{
+	const float cameraDistance = max(abs(cameraOffset.x), abs(cameraOffset.y));
+	const float noise = GetLodLandNoiseMultiplier(encodedColor, uv) / GetLodLandBlendMultiplier(0.0, LOD_LAND_NOISE_MEAN);
+	return lerp(1.0, noise, smoothstep(LOD_LAND_PAGE_NOISE_START, LOD_LAND_PAGE_NOISE_END, cameraDistance));
 }
 #	endif
 
@@ -1065,7 +1089,7 @@ WetnessEffects::WallRainState EvaluateWallRain(PS_INPUT input, float3 vertexNorm
 #		define TERRAIN_VARIATION_MESH
 #	endif
 
-#	if defined(TERRAIN_VARIATION) && (defined(LANDSCAPE) || defined(TERRAIN_VARIATION_MESH))
+#	if defined(TERRAIN_VARIATION) && (defined(LANDSCAPE) || (defined(LOD_BLENDING) && defined(LODLANDSCAPE)) || defined(TERRAIN_VARIATION_MESH))
 #		include "TerrainVariation/TerrainVariation.hlsli"
 #	endif
 
@@ -1895,6 +1919,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	rawRMAOS = blendedRMAOS;
 #		endif
 #	else  // Non-landscape code
+#		if defined(LODLANDSCAPE)
+#			if defined(WORLD_MAP)
+	const bool drawsLodTextures = false;
+#			elif defined(EM_LOD_TERRAIN)
+	const bool drawsLodTextures = !SharedData::extendedMaterialSettings.ExtendTerrainIntoLod;
+#			else
+	const bool drawsLodTextures = true;
+#			endif
+#		endif
 	float4 sampledBaseColor;
 	MESH_TV_SAMPLE_BIAS(sampledBaseColor, TexColorSampler, SampColorSampler, diffuseUv);
 #		if defined(ENABLE_LL) && defined(FACEGEN)
@@ -1903,8 +1936,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	sampledBaseColor.rgb = GetFacegenRGBTintBaseColor(sampledBaseColor.rgb, uv);
 #		endif
 #		if defined(LODLANDNOISE) && defined(ENABLE_LL)
-	// Multiplied before the decode: on linear colour the same factor would darken far less.
-	baseColor = ColorManagement::DiffuseToWorking(float4(sampledBaseColor.rgb * GetLodLandNoiseMultiplier(sampledBaseColor.rgb, uv), sampledBaseColor.a));
+	// Multiplied before the decode: on linear colour the same factor would darken far less. The LOD textures drawn
+	// instead of extended terrain take it after the decode, as loaded land's fade to them does (LOD_LAND_BLEND).
+	const float preDecodeNoise = drawsLodTextures ? 1.0 : GetLodLandNoiseMultiplier(sampledBaseColor.rgb, uv);
+	baseColor = ColorManagement::DiffuseToWorking(float4(sampledBaseColor.rgb * preDecodeNoise, sampledBaseColor.a));
 #		else
 	baseColor = Permutation::BaseTextureIsWorking ? sampledBaseColor : ColorManagement::DiffuseToWorking(sampledBaseColor, PBRTextures);
 #		endif
@@ -1935,6 +1970,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		if defined(LODOBJECTS) || defined(LODOBJECTSHD)
 	baseColor.xyz = pow(abs(baseColor.xyz), SharedData::lodBlendingSettings.LODObjectGamma) * SharedData::lodBlendingSettings.LODObjectBrightness;
 #		elif defined(LODLANDSCAPE)
+#			if defined(TERRAIN_VARIATION) && !defined(WORLD_MAP)
+	if (drawsLodTextures) {
+		float4 sampledLodColor;
+		const float4 lodStochasticColor = StochasticSampleLOD(screenNoise, TexColorSampler, SampColorSampler, uv, sampledLodColor);
+		sampledBaseColor = sampledLodColor;
+		baseColor.xyz = Color::Albedo(lodStochasticColor.rgb);
+	}
+#			endif
 	baseColor.xyz = pow(abs(baseColor.xyz), SharedData::lodBlendingSettings.LODTerrainGamma) * SharedData::lodBlendingSettings.LODTerrainBrightness;
 #		endif
 #	endif  // LOD_BLENDING
@@ -1969,7 +2012,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(MODELSPACENORMALS)
 #		if defined(LODLANDNOISE)
 	normal.xyz = normal.xzy - 0.5.xxx;
-#			if !defined(ENABLE_LL)
+#			if defined(ENABLE_LL)
+	if (drawsLodTextures)
+		baseColor.xyz *= GetLodLandNoiseMultiplier(sampledBaseColor.xyz, uv);
+#			else
 	baseColor.xyz *= GetLodLandNoiseMultiplier(baseColor.xyz, uv);
 #			endif
 	normal.xyz *= 2;
@@ -1995,13 +2041,20 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float pagePbrWeight = 0;
 #	endif
 #	if defined(EM_LOD_TERRAIN)
+	[branch] if (SharedData::extendedMaterialSettings.ExtendTerrainIntoLod)
 	{
-		// Pages baked from the real landscape layers replace the LOD diffuse (and its noise) where resident.
+		// Pages baked from the real landscape layers replace the LOD diffuse where resident.
 		// The page albedo is premultiplied by its coverage, which is 0 where no layers were baked.
 		const TerrainVT::Result lodTerrain = TerrainVT::Sample(input.WorldPosition.xy + FrameBuffer::CameraPosAdjust.xy, ddx(input.WorldPosition.xy), ddy(input.WorldPosition.xy));
 		const float coverage = lodTerrain.hit ? lodTerrain.albedo.a : 0.0;
+#		if defined(LODLANDNOISE)
+		// Far away the layers' own detail averages out, so the noise stands in for it.
+		const float pageNoise = SharedData::extendedMaterialSettings.EnableExtendedTerrainLodNoise ? GetLodLandPageNoiseMultiplier(sampledBaseColor.rgb, uv, input.WorldPosition.xy) : 1.0;
+#		else
+		const float pageNoise = 1.0;
+#		endif
 		if (coverage > 0.0) {
-			baseColor.rgb = lerp(baseColor.rgb, Color::Albedo(TerrainVT::DecodeAlbedo(lodTerrain.albedo.rgb / coverage)), coverage);
+			baseColor.rgb = lerp(baseColor.rgb, Color::Albedo(TerrainVT::DecodeAlbedo(lodTerrain.albedo.rgb / coverage * pageNoise)), coverage);
 			// The page albedo carries the land's vertex tint; the LOD mesh's own vertex colour would darken it twice.
 			input.Color.rgb = lerp(input.Color.rgb, 1.0, coverage);
 			// The page normal is tangent space on loaded land's basis (tangent +x, bitangent +y), here
@@ -2077,6 +2130,34 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		sampledHairFlow = useHairFlowMap ? sampledHairFlow * 2.0f - 1.0f : float3(0.5f, 0.5f, 0.5f);
 	}
 #	endif
+
+#	if defined(LOD_LAND_BLEND)
+	// Loaded land fades to the LOD diffuse over the outer ring, shaded as LOD terrain shades it.
+	const float2 lodLandUV = input.TexCoord0.zw;
+	float4 sampledLodLandColor;
+#		if defined(TERRAIN_VARIATION)
+	float3 lodLandColor = StochasticSampleLOD(screenNoise, TexLandLodBlend1Sampler, SampLandLodBlend1Sampler, lodLandUV, sampledLodLandColor).rgb;
+#		else
+	sampledLodLandColor = TexLandLodBlend1Sampler.Sample(SampLandLodBlend1Sampler, lodLandUV);
+	float3 lodLandColor = ColorManagement::DiffuseToWorking(sampledLodLandColor).rgb;
+#		endif
+	lodLandColor = Color::LambertAlbedo(lodLandColor);
+#		if defined(LOD_BLENDING)
+	lodLandColor = pow(abs(lodLandColor), SharedData::lodBlendingSettings.LODTerrainGamma) * SharedData::lodBlendingSettings.LODTerrainBrightness;
+#		endif
+#		if defined(ENABLE_LL)
+	const float lodLandParameter = GetLodLandBlendParameter(sampledLodLandColor.rgb);
+#		else
+	const float lodLandParameter = GetLodLandBlendParameter(lodLandColor);
+#		endif
+	lodLandColor *= GetLodLandBlendMultiplier(lodLandParameter, TexLandLodBlend2Sampler.Sample(SampLandLodBlend2Sampler, lodLandUV * 3.0).x);
+	const float lodLandBlendFactor = LODTexParams.z * input.LandBlendWeights2.w;
+	normal.xyz = lerp(normal.xyz, float3(0, 0, 1), lodLandBlendFactor);
+#		if !defined(TRUE_PBR)
+	baseColor.xyz = lerp(baseColor.xyz, lodLandColor, lodLandBlendFactor);
+	glossiness = lerp(glossiness, 0, lodLandBlendFactor);
+#		endif
+#	endif  // LOD_LAND_BLEND
 
 #	if defined(DO_ALPHA_TEST) && !defined(SPARKLE) && !defined(LANDSCAPE)
 	float alpha = baseColor.w;
@@ -3672,6 +3753,17 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		specularColor *= Color::PBRLightingScale;
 		indirectLobeWeights.diffuse *= Color::PBRLightingScale;
 	}
+#		if defined(LOD_LAND_BLEND)
+	{
+		// LOD terrain is not PBR: fade to its diffuse-only sun and ambient lighting.
+		const float3 lodLandLight = dirLightColor / Math::PI * LightDisk::DiffuseCosine(dirLightAngle, dirLightContext.lightDisk) * dirDetailedShadow + directionalAmbientColor;
+		color.xyz = lerp(color.xyz, vertexColor * lodLandColor * lodLandLight, lodLandBlendFactor);
+		specularColor = lerp(specularColor, 0, lodLandBlendFactor);
+		indirectLobeWeights.diffuse = lerp(indirectLobeWeights.diffuse, lodLandColor, lodLandBlendFactor);
+		indirectLobeWeights.specular = lerp(indirectLobeWeights.specular, 0, lodLandBlendFactor);
+		material.Roughness = lerp(material.Roughness, 1, lodLandBlendFactor);
+	}
+#		endif
 #	elif defined(EM_PAGE_PBR)
 	// LOD land's PBR sun specular already carries the scale.
 	const float pagePbrScale = lerp(1.0, Color::PBRLightingScale, pagePbrWeight);

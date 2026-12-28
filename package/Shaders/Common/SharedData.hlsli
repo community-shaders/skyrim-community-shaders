@@ -74,7 +74,8 @@ namespace SharedData
 		bool EnableHeightBlending;
 		bool EnableShadows;
 		bool EnableParallaxWarpingFix;
-		uint2 pad0;
+		bool ExtendTerrainIntoLod;
+		bool EnableExtendedTerrainLodNoise;
 	};
 
 	struct CubemapCreatorSettings

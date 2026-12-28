@@ -40,8 +40,8 @@ struct ExtendedMaterials : Feature
 
 		uint EnableShadows = 1;
 		uint EnableParallaxWarpingFix = 1;
-
-		uint pad[2]{};
+		uint ExtendTerrainIntoLod = 1;
+		uint EnableExtendedTerrainLodNoise = 0;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Settings);
 
@@ -84,6 +84,9 @@ struct ExtendedMaterials : Feature
 	 * Terrain Blending, when loaded and enabled, only decides whether objects also fade into the ground through the RVT.
 	 */
 	bool TerrainVTActive() const;
+
+	/** @brief True while LOD terrain draws the landscape layers; otherwise it draws its LOD textures and loaded terrain fades to them. */
+	bool ExtendsTerrainIntoLod() const { return loaded && settings.ExtendTerrainIntoLod && TerrainVTActive(); }
 
 	/**
 	 * @brief Resolves the current Lighting draw's height textures to height pyramid slices,
