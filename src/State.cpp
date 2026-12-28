@@ -1101,10 +1101,13 @@ void State::ReapplySettingsLayers()
 	SceneSettingsManager::SceneLayerGuard sceneLayerGuard;
 	InvalidateEditsUnderBaselines();
 	for (auto* feature : Feature::GetFeatureList()) {
-		if (!feature->loaded || !feature->UsesMainSettings())
+		if (!feature->UsesMainSettings())
+			continue;
+		// Built for unloaded features too, as this reports the preset settings they skip.
+		json newBase = BuildFeatureBase(feature);
+		if (!feature->loaded)
 			continue;
 		auto& base = featureBases[feature->GetName()];
-		json newBase = BuildFeatureBase(feature);
 		if (newBase == base)
 			continue;
 

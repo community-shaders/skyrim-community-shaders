@@ -107,7 +107,7 @@ namespace FeatureIssues
 	/** @brief Number of preset notices; these are not part of GetFeatureIssues. */
 	size_t GetPresetNoticeCount();
 
-	/** @brief Removes every preset notice until one is reported again. */
+	/** @brief Removes every notice until it is reported again: by a preset refresh, or next session for keepOnRefresh ones. */
 	void DismissPresetNotices();
 
 	/** @brief Draws the preset notices, one wrapped line each with its details in a tooltip. */
