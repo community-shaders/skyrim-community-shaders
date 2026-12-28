@@ -192,8 +192,9 @@ namespace SceneSettingsLocationTargets
 		for (auto* location : dataHandler->GetFormArray<RE::BGSLocation>())
 			if (location)
 				targets.push_back(MakeLocationTarget(location, {}));
-		// Unnamed cells cannot be told apart in a list, so only cells with an editor ID or a name are offered.
-		for (auto* cell : dataHandler->GetFormArray<RE::TESObjectCELL>()) {
+		// The data handler holds cells outside the per-type form arrays, and only interiors are all resident;
+		// exterior cells stream in with their worldspace. Cells with no editor ID or name cannot be told apart.
+		for (auto* cell : dataHandler->interiorCells) {
 			if (!cell)
 				continue;
 			const char* fullName = cell->GetFullName();

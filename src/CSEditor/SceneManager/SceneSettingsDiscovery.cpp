@@ -233,7 +233,7 @@ try {
 
 	const bool exportEffects11 = info.type == PresetType::E11;
 	const bool hasScenePayload = HasAnyUserEntries() || !GetOverwritePackIds().empty();
-	// A stackable Baseline takes only the user's entries: other packs' values would conflict with most presets.
+	// A stackable Baseline takes only the user's entries: other packs' values stay in those packs, which stack beside it.
 	const bool userLayersOnly = info.type == PresetType::Baseline;
 	// CS exports always bake scene files; E11 exports bake them when any scene layer exists.
 	bool exportScene = info.type == PresetType::CS || (info.type == PresetType::E11 && hasScenePayload) ||

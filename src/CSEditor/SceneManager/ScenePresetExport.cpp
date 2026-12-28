@@ -108,38 +108,13 @@ namespace
 	/// The entries and target pack detectedFeatures was built for.
 	std::pair<std::optional<UserEntryFilter>, std::string> detectedFor;
 	Util::ConfirmationPopup exportConfirmation;
-	/// Asks before applying the export would disable the enabled packs it conflicts with.
-	Util::ConfirmationPopup applyConfirmation;
-	std::string pendingApplyPackId;
-	/// The user's entries the pack carries, or null when it was exported without a scene layer.
-	std::optional<UserEntryFilter> pendingApplyEntries;
 
-	/** @brief Applies the exported pack and drops the user's entries it carries from SceneManager.json. */
+	/** @brief Applies the exported pack and drops the user's entries it carries from SceneManager.json.
+	 *  @param exportedEntries Null when it was exported without a scene layer. */
 	void ApplyExportedPack(SceneSettingsManager& manager, const std::string& packId, std::optional<UserEntryFilter> exportedEntries)
 	{
-		if (UnifiedPresetCatalog::GetSingleton().ApplyPack(packId, true, true) && exportedEntries)
+		if (UnifiedPresetCatalog::GetSingleton().ApplyPack(packId) && exportedEntries)
 			manager.ClearAllUserEntries(*exportedEntries);
-	}
-
-	/** @brief Applies the exported pack, first asking when that would disable conflicting packs. */
-	void RequestApplyExportedPack(SceneSettingsManager& manager, const std::string& packId, std::optional<UserEntryFilter> exportedEntries)
-	{
-		const auto& catalog = UnifiedPresetCatalog::GetSingleton();
-		const auto conflicts = catalog.GetConflictingPacks(packId);
-		if (conflicts.empty()) {
-			ApplyExportedPack(manager, packId, exportedEntries);
-			return;
-		}
-		pendingApplyPackId = packId;
-		pendingApplyEntries = exportedEntries;
-		applyConfirmation.title = T(TKEY("scene_export_apply_title"), "Apply exported preset");
-		applyConfirmation.message = catalog.DescribeConflicts(conflicts) +
-		                            T(TKEY("scene_export_apply_message"),
-										"Apply it now? Either way the preset stays on disk, and your scene edits are kept until it is applied.");
-		applyConfirmation.confirmLabel = T("menu.presets.apply", "Apply Preset");
-		applyConfirmation.cancelLabel = T(TKEY("scene_export_apply_later"), "Not Now");
-		applyConfirmation.focus = Util::ConfirmationPopup::Focus::Cancel;
-		applyConfirmation.Request();
 	}
 
 	/** @brief The id of the pack the typed name exports to, whether or not it exists yet. */
@@ -1195,31 +1170,14 @@ void ScenePresetExport::Draw()
 			UnifiedPresetCatalog::GetSingleton().Discover();
 			BaselineManager::GetSingleton()->Refresh();
 			globals::state->ReapplySettingsLayers();
-			auto& catalog = UnifiedPresetCatalog::GetSingleton();
-			const bool baselineOnly = info.type == PresetType::Baseline && !info.includeUserScene && !info.includeUserForms;
-			if (!baselineOnly && !catalog.ConflictsWithActivePack(sanitizedName)) {
-				const auto exportedEntries = info.type != PresetType::Baseline ? std::optional{ UserEntryFilter::PresetExport } :
-				                             info.includeUserScene             ? std::optional{ UserEntryFilter::BaselineExport } :
-				                                                                 std::nullopt;
-				RequestApplyExportedPack(*manager, sanitizedName, exportedEntries);
-			} else {
-				catalog.ReapplyIfInUse(sanitizedName);
-				if (!baselineOnly) {
-					auto* i18n = I18n::GetSingleton();
-					// An enabled pack is already live, so its new values are in use whether or not they conflict.
-					const auto message = catalog.IsScenePackEnabled(sanitizedName) ?
-					                         i18n->Format("cs_editor.scene_export_conflicts_enabled", { { "name", sanitizedName } },
-												 "'{name}' was updated and is still enabled, but it now changes values the active preset also sets. Your scene edits are kept.") :
-					                         i18n->Format("cs_editor.scene_export_conflicts_active", { { "name", sanitizedName } },
-												 "'{name}' was exported but not applied: it changes values the active preset also sets. Your edits are kept.");
-					EditorWindow::GetSingleton()->ShowNotification(message, Util::Colors::GetWarning(), EditorWindow::kLongNotificationDuration);
-				}
-			}
+			if (info.type != PresetType::Baseline)
+				ApplyExportedPack(*manager, sanitizedName, UserEntryFilter::PresetExport);
+			else if (info.includeUserScene || info.includeUserForms)
+				ApplyExportedPack(*manager, sanitizedName, info.includeUserScene ? std::optional{ UserEntryFilter::BaselineExport } : std::nullopt);
+			else
+				UnifiedPresetCatalog::GetSingleton().ReapplyIfInUse(sanitizedName);
 		}
 	}
-
-	if (applyConfirmation.Draw())
-		ApplyExportedPack(*manager, pendingApplyPackId, pendingApplyEntries);
 }
 
 #undef I18N_KEY_PREFIX

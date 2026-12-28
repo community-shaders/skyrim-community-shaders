@@ -14,12 +14,18 @@ namespace Triplanar
 		return w / (dot(w, 1.0) + EPSILON_DIVISION);
 	}
 
+	/// Top-down plane UV, oriented as the game's own projection (TextureProj): U along +Y, V along -X.
+	float2 TopPlaneUV(float3 position)
+	{
+		return float2(position.y, -position.x);
+	}
+
 	/// Weighted triplanar sample blending all 3 planes — stable for alpha/fade values.
 	float4 Sample(Texture2D<float4> tex, SamplerState samp, float3 worldPos, float3 weights, float scale)
 	{
 		return tex.Sample(samp, worldPos.yz * scale) * weights.x +
 		       tex.Sample(samp, worldPos.xz * scale) * weights.y +
-		       tex.Sample(samp, worldPos.xy * scale) * weights.z;
+		       tex.Sample(samp, TopPlaneUV(worldPos) * scale) * weights.z;
 	}
 
 	/// Compute gradients for stochastic triplanar sampling, pre-computed before branching.
@@ -42,7 +48,7 @@ namespace Triplanar
 		else if (noise < weights.x + weights.y)
 			result = tex.SampleGrad(samp, worldPos.xz * scale, dPdx.xz, dPdy.xz);
 		else
-			result = tex.SampleGrad(samp, worldPos.xy * scale, dPdx.xy, dPdy.xy);
+			result = tex.SampleGrad(samp, TopPlaneUV(worldPos) * scale, TopPlaneUV(dPdx), TopPlaneUV(dPdy));
 		return result;
 	}
 
@@ -62,8 +68,26 @@ namespace Triplanar
 		else if (noise < weights.x + weights.y)
 			result = tex.SampleGrad(samp, worldPos.xz * scale, dPdx.xz, dPdy.xz);
 		else
-			result = tex.SampleGrad(samp, worldPos.xy * scale, dPdx.xy, dPdy.xy);
+			result = tex.SampleGrad(samp, TopPlaneUV(worldPos) * scale, TopPlaneUV(dPdx), TopPlaneUV(dPdy));
 		return result;
+	}
+
+	/// Rotates a normal read by SampleStochastic to world space, along the U and V axes of the plane the same weights and noise select.
+	float3 StochasticNormalToWorld(float3 planeNormal, float3 surfaceNormal, float3 weights, float noise)
+	{
+		float3 tangent = float3(0, 1, 0);
+		float3 bitangent = float3(0, 0, 1);
+		if (noise >= weights.x) {
+			if (noise < weights.x + weights.y)
+				tangent = float3(1, 0, 0);
+			else
+				bitangent = float3(-1, 0, 0);
+		}
+
+		// Projected onto the surface but not normalized: the axes are then the surface gradients of U and V, which scale the slope.
+		tangent -= surfaceNormal * dot(surfaceNormal, tangent);
+		bitangent -= surfaceNormal * dot(surfaceNormal, bitangent);
+		return normalize(planeNormal.x * tangent + planeNormal.y * bitangent + planeNormal.z * surfaceNormal);
 	}
 }
 
