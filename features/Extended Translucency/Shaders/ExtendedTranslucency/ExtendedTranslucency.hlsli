@@ -2,7 +2,7 @@ namespace ExtendedTranslucency
 {
 	namespace MaterialModel
 	{
-		static const uint Default = 0;  // Use ExtendedTranslucencySettings
+		static const uint Default = 0;  // Unused: the CPU always resolves an explicit model per draw
 		// Legacy modes (kept unchanged for compatibility and A/B comparison)
 		static const uint RimLight = 1;
 		static const uint IsotropicFabric = 2;
@@ -15,7 +15,8 @@ namespace ExtendedTranslucency
 		static const uint IsotropicFiberWebUVStretch = 8;
 		static const uint BeerLambertSlab = 9;
 		static const uint DielectricGlass = 10;
-		static const uint Disabled = 11;  // Any value >= 11
+		static const uint IsotropicFiberWebDynamicStretch = 11;
+		static const uint Disabled = 12;  // Any value >= 12
 	}
 
 #if defined(VSHADER)
@@ -115,7 +116,8 @@ namespace ExtendedTranslucency
 
 	bool IsDynamicStretchMaterial(uint Material)
 	{
-		return Material == MaterialModel::AnisotropicFabricDynamicStretch;
+		return Material == MaterialModel::AnisotropicFabricDynamicStretch ||
+		       Material == MaterialModel::IsotropicFiberWebDynamicStretch;
 	}
 
 	bool IsRefinedFabric2DMaterial(uint Material)

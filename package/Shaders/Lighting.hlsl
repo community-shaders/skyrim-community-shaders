@@ -3877,17 +3877,16 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 
 #		if defined(ANISOTROPIC_ALPHA)
-		// Uniform alpha material settings
-		uint DescriptorMaterialModel = ExtendedTranslucency::GetMaterialModelFromDescriptor(Permutation::ExtraFeatureDescriptor);
-		bool UseDefaultAlphaSettings = (DescriptorMaterialModel == ExtendedTranslucency::MaterialModel::Default);
-		uint AlphaMaterialModel = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.MaterialModel : DescriptorMaterialModel;
-		float AlphaMaterialReduction = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.Reduction : 0.f;
-		float AlphaMaterialSoftness = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.Softness : 0.f;
-		float AlphaMaterialStrength = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.Strength : 0.f;
-		float AlphaMaterialThickness = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.ThreadThickness : 1.0f;
-		float AlphaMaterialStretchStrength = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.StretchStrength : 1.0f;
-		bool AlphaMaterialUseNormalMap = UseDefaultAlphaSettings ? (SharedData::extendedTranslucencySettings.UseNormalMap != 0) : false;
-		float AlphaMaterialGlassIOR = UseDefaultAlphaSettings ? SharedData::extendedTranslucencySettings.GlassIOR : 1.5f;
+		// Per-draw alpha material: model from the descriptor, parameters from the permutation constants
+		// (resolved on the CPU from the default settings, a preset or a per-mesh override).
+		uint AlphaMaterialModel = ExtendedTranslucency::GetMaterialModelFromDescriptor(Permutation::ExtraFeatureDescriptor);
+		float AlphaMaterialReduction = Permutation::ExtendedTranslucencyReduction;
+		float AlphaMaterialSoftness = Permutation::ExtendedTranslucencySoftness;
+		float AlphaMaterialStrength = Permutation::ExtendedTranslucencyStrength;
+		float AlphaMaterialThickness = Permutation::ExtendedTranslucencyThreadThickness;
+		float AlphaMaterialStretchStrength = Permutation::ExtendedTranslucencyStretchStrength;
+		bool AlphaMaterialUseNormalMap = (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::ETUseNormalMap) != 0;
+		float AlphaMaterialGlassIOR = Permutation::ExtendedTranslucencyGlassIOR;
 
 		[branch] if (ExtendedTranslucency::IsValidMaterial(AlphaMaterialModel))
 		{
@@ -4001,7 +4000,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 					}
 					else if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFiberWeb ||
-					         AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVStretch)
+					         AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVStretch ||
+					         AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFiberWebDynamicStretch)
 					{
 						float areaStretch = sqrt(etStretch.x * etStretch.y);
 						alpha = ExtendedTranslucency::GetViewDependentAlphaIsotropicWeb(
@@ -4019,6 +4019,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 					alpha = saturate(lerp(alpha, originalAlpha, AlphaMaterialStrength));
 				}
 			}
+		}
+		// Scene browser selection: tint the mesh so it can be identified in the world
+		[branch] if ((Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::ETHighlight) != 0)
+		{
+			psout.Diffuse.rgb = lerp(psout.Diffuse.rgb, float3(2.0, 0.0, 2.0), 0.6);
+			alpha = max(alpha, 0.65);
 		}
 #		endif  // ANISOTROPIC_ALPHA
 

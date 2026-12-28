@@ -106,6 +106,8 @@ namespace Permutation
 		static const int ETHasVertexStretch = (1 << 21);
 		static const int ETUseDynamicVertexStretch = (1 << 22);
 		static const int ETUseStaticVertexStretch = (1 << 23);
+		static const int ETUseNormalMap = (1 << 24);
+		static const int ETHighlight = (1 << 25);  // Tint the mesh selected in the Extended Translucency scene browser
 	}
 
 	cbuffer PerShader : register(b4)
@@ -127,6 +129,15 @@ namespace Permutation
 		float MaterialEmissiveMultiplier;         // Interior Sun window glow scale for this lighting draw, 1 otherwise
 		float2 ExtendedTranslucencyInvUVScale;    // 1 / (L_u0 * worldScale, L_v0 * worldScale); 0 when unavailable
 		float ExtendedTranslucencyInvWorldScale;  // 1 / worldScale for dynamic ModelPosition stretch
+
+		// Extended Translucency per-draw material parameters: global default, preset or per-mesh override
+		float ExtendedTranslucencyReduction;       // [0, 1] Transparency increase
+		float ExtendedTranslucencySoftness;        // [0, 1] SoftClamp limit (legacy) / multi-ply softness (refined)
+		float ExtendedTranslucencyStrength;        // [0, 1] Blend back toward the original flat alpha
+		float ExtendedTranslucencyThreadThickness; // [0.1, 1.5] Yarn cross-section ratio h/w
+		float ExtendedTranslucencyStretchStrength; // [0, 2] Exponent scaling stretch response
+		float ExtendedTranslucencyGlassIOR;        // [1.1, 2.4] Dielectric Glass index of refraction
+		float2 ExtendedTranslucencyPadding;
 	};
 
 }

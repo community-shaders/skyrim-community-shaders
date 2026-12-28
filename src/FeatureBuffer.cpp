@@ -9,7 +9,6 @@
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExtendedHorizon.h"
 #include "Features/ExtendedMaterials.h"
-#include "Features/ExtendedTranslucency.h"
 #include "Features/GrassLighting.h"
 #include "Features/HairSpecular.h"
 #include "Features/IBL.h"
@@ -65,7 +64,6 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::hairSpecular.settings,
 		globals::features::terrainVariation.settings,
 		globals::features::ibl.GetCommonBufferData(),
-		globals::features::extendedTranslucency.GetCommonBufferData(),
 		globals::features::orderIndependentTransparency.GetCommonBufferData(),
 		globals::features::linearLighting.GetCommonBufferData(),
 		globals::features::effects11.GetCommonBufferData(),

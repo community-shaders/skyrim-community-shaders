@@ -458,6 +458,8 @@ public:
 		ETHasVertexStretch = 1 << 21,
 		ETUseDynamicVertexStretch = 1 << 22,
 		ETUseStaticVertexStretch = 1 << 23,
+		ETUseNormalMap = 1 << 24,
+		ETHighlight = 1 << 25,
 	};
 
 	bool inWorld = false;
@@ -544,6 +546,15 @@ public:
 		float ExtendedTranslucencyInvUVScaleU = 0.0f;
 		float ExtendedTranslucencyInvUVScaleV = 0.0f;
 		float ExtendedTranslucencyInvWorldScale = 1.0f;
+		// Extended Translucency per-draw material parameters (resolved from the default, a preset or a per-mesh override).
+		float ExtendedTranslucencyReduction = 0.0f;
+		float ExtendedTranslucencySoftness = 0.0f;
+		float ExtendedTranslucencyStrength = 0.0f;
+		float ExtendedTranslucencyThreadThickness = 1.0f;
+		float ExtendedTranslucencyStretchStrength = 1.0f;
+		float ExtendedTranslucencyGlassIOR = 1.5f;
+		float ExtendedTranslucencyPadding0 = 0.0f;
+		float ExtendedTranslucencyPadding1 = 0.0f;
 
 		bool operator==(const PermutationCB& other) const
 		{
@@ -557,7 +568,13 @@ public:
 			       MaterialEmissiveMultiplier == other.MaterialEmissiveMultiplier &&
 			       ExtendedTranslucencyInvUVScaleU == other.ExtendedTranslucencyInvUVScaleU &&
 			       ExtendedTranslucencyInvUVScaleV == other.ExtendedTranslucencyInvUVScaleV &&
-			       ExtendedTranslucencyInvWorldScale == other.ExtendedTranslucencyInvWorldScale;
+			       ExtendedTranslucencyInvWorldScale == other.ExtendedTranslucencyInvWorldScale &&
+			       ExtendedTranslucencyReduction == other.ExtendedTranslucencyReduction &&
+			       ExtendedTranslucencySoftness == other.ExtendedTranslucencySoftness &&
+			       ExtendedTranslucencyStrength == other.ExtendedTranslucencyStrength &&
+			       ExtendedTranslucencyThreadThickness == other.ExtendedTranslucencyThreadThickness &&
+			       ExtendedTranslucencyStretchStrength == other.ExtendedTranslucencyStretchStrength &&
+			       ExtendedTranslucencyGlassIOR == other.ExtendedTranslucencyGlassIOR;
 		}
 	};
 	STATIC_ASSERT_ALIGNAS_16(PermutationCB);

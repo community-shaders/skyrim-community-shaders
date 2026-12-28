@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../I18n/I18n.h"
+#include "ExtendedTranslucency/MeshConfig.h"
 #include "../ShaderCache.h"
 #include "../State.h"
 #include "../Util.h"
@@ -590,13 +591,15 @@ namespace
 
 	bool IsDynamicStretchMode(uint32_t a_mode)
 	{
-		return a_mode == ExtendedTranslucency::MaterialModel::AnisotropicFabricDynamicStretch;
+		return a_mode == ExtendedTranslucency::MaterialModel::AnisotropicFabricDynamicStretch ||
+		       a_mode == ExtendedTranslucency::MaterialModel::IsotropicFiberWebDynamicStretch;
 	}
 
 	bool IsRefinedFabricMode(uint32_t a_mode)
 	{
-		return a_mode >= ExtendedTranslucency::MaterialModel::AnisotropicFabricRefined &&
-		       a_mode <= ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVStretch;
+		return (a_mode >= ExtendedTranslucency::MaterialModel::AnisotropicFabricRefined &&
+		        a_mode <= ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVStretch) ||
+		       a_mode == ExtendedTranslucency::MaterialModel::IsotropicFiberWebDynamicStretch;
 	}
 
 	bool IsRefined2DMode(uint32_t a_mode)
@@ -608,6 +611,7 @@ namespace
 
 void ExtendedTranslucency::Reset()
 {
+	ETMeshConfig::OnFrame();
 	drawStretchSRV = nullptr;
 	boundStretchSRV = nullptr;
 
@@ -620,6 +624,7 @@ void ExtendedTranslucency::Reset()
 
 void ExtendedTranslucency::ClearShaderCache()
 {
+	ETMeshConfig::ClearCaches();
 	drawStretchSRV = nullptr;
 	boundStretchSRV = nullptr;
 	std::scoped_lock lock(g_stretchCacheMutex);
@@ -638,20 +643,30 @@ void ExtendedTranslucency::SetShaderResources(ID3D11DeviceContext* a_context)
 	}
 }
 
+bool ExtendedTranslucency::DefaultAppliesTo(bool a_skinned, bool a_additive)
+{
+	const auto& defaults = globals::features::extendedTranslucency.settings;
+	// Refined models are not meant for additive effects (fire, magic, glow); legacy modes keep their old behaviour.
+	const bool skipAdditive = a_additive && defaults.AlphaMode >= MaterialModel::AnisotropicFabricRefined;
+	return !skipAdditive && (!defaults.SkinnedOnly || a_skinned);
+}
+
 void ExtendedTranslucency::BSLightingShader_SetupGeometry(RE::BSRenderPass* pass)
 {
 	auto& permutation = globals::state->permutationData;
 	auto& feature = globals::features::extendedTranslucency;
 
-	static constexpr uint32_t etStretchFlagsMask =
+	static constexpr uint32_t etPerDrawFlagsMask =
 		static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETHasVertexStretch) |
 		static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETUseDynamicVertexStretch) |
-		static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETUseStaticVertexStretch);
+		static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETUseStaticVertexStretch) |
+		static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETUseNormalMap) |
+		static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETHighlight);
 
 	auto SetFeatureDescriptor = [&permutation](uint32_t material) {
 		static constexpr uint32_t mask = ExtraFeatureDescriptorMask << ExtraFeatureDescriptorShift;
 		static constexpr uint32_t shift = ExtraFeatureDescriptorShift;
-		permutation.ExtraFeatureDescriptor = (permutation.ExtraFeatureDescriptor & ~(mask | etStretchFlagsMask)) |
+		permutation.ExtraFeatureDescriptor = (permutation.ExtraFeatureDescriptor & ~(mask | etPerDrawFlagsMask)) |
 		                                     ((material & ExtraFeatureDescriptorMask) << shift);
 	};
 
@@ -680,44 +695,79 @@ void ExtendedTranslucency::BSLightingShader_SetupGeometry(RE::BSRenderPass* pass
 		return;
 	}
 
-	uint32_t descriptorMaterial = MaterialModel::DescriptorDisabled;
-	uint32_t effectiveMaterial = MaterialModel::Disabled;
+	const bool isAdditiveBlend = alphaProperty && alphaProperty->GetAlphaBlending() &&
+	                             alphaProperty->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kOne;
+	const bool isSkinned = geomData.skinInstance != nullptr;
 
-	const auto* data = pass->geometry->GetExtraData(NiExtraDataName_AnisotropicAlphaMaterial);
-	if (!data) {
-		// If there is no extra data for explicit settings, use the default material model from global user settings
-		// and respect the SkinnedOnly setting.
-		const bool isAdditiveBlend = alphaProperty && alphaProperty->GetAlphaBlending() &&
-		                             alphaProperty->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kOne;
-		const bool skipAdditive = isAdditiveBlend && feature.settings.AlphaMode >= MaterialModel::AnisotropicFabricRefined;
-
-		if (!skipAdditive && (!feature.settings.SkinnedOnly || geomData.skinInstance != nullptr)) {
-			descriptorMaterial = MaterialModel::DescriptorUseDefault;
-			effectiveMaterial = feature.settings.AlphaMode;
-		}
-	} else {
-		// Read explicit material model from extra data
+	// Explicit material model from NIF extra data (0 = none, DescriptorDisabled = invalid/disabled)
+	uint32_t nifModel = 0;
+	if (const auto* data = pass->geometry->GetExtraData(NiExtraDataName_AnisotropicAlphaMaterial)) {
+		nifModel = MaterialModel::DescriptorDisabled;
 		if (data->GetRTTI() == globals::rtti::NiIntegerExtraDataRTTI.get()) {
 			const int32_t rawValue = static_cast<const RE::NiIntegerExtraData*>(data)->value;
 			if (rawValue > 0 && static_cast<uint32_t>(rawValue) < MaterialModel::Count) {
-				descriptorMaterial = static_cast<uint32_t>(rawValue);
-				effectiveMaterial = descriptorMaterial;
-			} else {
-				descriptorMaterial = MaterialModel::DescriptorDisabled;
-				effectiveMaterial = MaterialModel::Disabled;
+				nifModel = static_cast<uint32_t>(rawValue);
 			}
-		} else {
-			// logging is too expensive here, treat type error as disable, should only happen for modders
 		}
+		// A wrong extra data type is treated as disabled: logging is too expensive here and it only happens for modders
 	}
 
-	SetFeatureDescriptor(descriptorMaterial);
+	ETMeshConfig::Record(pass->geometry, isAdditiveBlend, nifModel);
 
+	// Resolve the material: per-mesh override (JSON) > NIF extra data > global default
+	MaterialParams params;
+	bool apply = false;
+	const auto meshOverride = ETMeshConfig::Lookup(pass->geometry);
+	switch (meshOverride.kind) {
+	case ETMeshConfig::LookupKind::Disabled:
+		break;
+	case ETMeshConfig::LookupKind::UseDefault:
+		params = feature.settings;
+		apply = true;
+		break;
+	case ETMeshConfig::LookupKind::Params:
+		params = meshOverride.params;
+		apply = true;
+		break;
+	default:
+		if (nifModel != 0) {
+			// NIF extra data selects only the model; every other parameter keeps its neutral value
+			if (nifModel < MaterialModel::Count) {
+				params.AlphaMode = nifModel;
+				apply = true;
+			}
+		} else if (DefaultAppliesTo(isSkinned, isAdditiveBlend)) {
+			params = feature.settings;
+			apply = true;
+		}
+		break;
+	}
+	apply = apply && params.AlphaMode != MaterialModel::Disabled && params.AlphaMode < MaterialModel::Count;
+
+	if (meshOverride.highlight) {
+		permutation.ExtraFeatureDescriptor |= static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETHighlight);
+	}
+	if (!apply) {
+		return;
+	}
+
+	SetFeatureDescriptor(params.AlphaMode);
+	if (meshOverride.highlight) {
+		permutation.ExtraFeatureDescriptor |= static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETHighlight);
+	}
+	if (params.UseNormalMap) {
+		permutation.ExtraFeatureDescriptor |= static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETUseNormalMap);
+	}
+	permutation.ExtendedTranslucencyReduction = params.AlphaReduction;
+	permutation.ExtendedTranslucencySoftness = params.AlphaSoftness;
+	permutation.ExtendedTranslucencyStrength = params.AlphaStrength;
+	permutation.ExtendedTranslucencyThreadThickness = params.ThreadThickness;
+	permutation.ExtendedTranslucencyStretchStrength = params.StretchStrength;
+	permutation.ExtendedTranslucencyGlassIOR = params.GlassIOR;
 	// Upload per-draw stretch constants and smooth per-vertex stretch SRV only for stretch modes
 	// (skip static meshes for pure Dynamic Stretch since they have no skeletal deformation)
-	const bool isUVStretch = IsUVStretchMode(effectiveMaterial);
-	const bool isDynStretch = IsDynamicStretchMode(effectiveMaterial);
-	const bool isSkinned = geomData.skinInstance != nullptr;
+	const bool isUVStretch = IsUVStretchMode(params.AlphaMode);
+	const bool isDynStretch = IsDynamicStretchMode(params.AlphaMode);
 	if (isUVStretch || (isDynStretch && isSkinned)) {
 		float worldScale = (isSkinned && geomData.skinInstance->rootParent) ?
 		                       geomData.skinInstance->rootParent->world.scale :
@@ -782,72 +832,179 @@ void ExtendedTranslucency::PostPostLoad()
 	Hooks::Install();
 }
 
-void ExtendedTranslucency::DrawSettings()
+ExtendedTranslucency::ModelChoice ExtendedTranslucency::DecomposeModel(uint32_t a_model)
 {
-	const char* AlphaModeNames[] = {
-		T(TKEY("alpha_mode_disabled"), "0 - Disabled"),
-		T(TKEY("alpha_mode_rim_edge"), "1 - Rim Edge (Legacy)"),
-		T(TKEY("alpha_mode_isotropic_fabric"), "2 - Isotropic Fabric (Legacy)"),
-		T(TKEY("alpha_mode_anisotropic_fabric"), "3 - Anisotropic Fabric (Legacy)"),
-		T(TKEY("alpha_mode_anisotropic_fabric_refined"), "4 - Anisotropic Fabric (Refined)"),
-		T(TKEY("alpha_mode_anisotropic_fabric_uv_stretch"), "5 - Anisotropic Fabric (UV Stretch)"),
-		T(TKEY("alpha_mode_anisotropic_fabric_dynamic_stretch"), "6 - Anisotropic Fabric (Dynamic Stretch)"),
-		T(TKEY("alpha_mode_isotropic_fiber_web"), "7 - Isotropic Fiber Web"),
-		T(TKEY("alpha_mode_isotropic_fiber_web_uv_stretch"), "8 - Isotropic Fiber Web (UV Stretch)"),
-		T(TKEY("alpha_mode_beer_lambert_slab"), "9 - Beer-Lambert Slab"),
-		T(TKEY("alpha_mode_dielectric_glass"), "10 - Dielectric Glass"),
-	};
+	switch (a_model) {
+	case MaterialModel::RimLight:
+		return { BaseModel::RimLight, Formulation::Legacy, StretchOption::None };
+	case MaterialModel::IsotropicFabric:
+		return { BaseModel::Isotropic, Formulation::Legacy, StretchOption::None };
+	case MaterialModel::AnisotropicFabric:
+		return { BaseModel::Anisotropic, Formulation::Legacy, StretchOption::None };
+	case MaterialModel::AnisotropicFabricRefined:
+		return { BaseModel::Anisotropic, Formulation::Refined, StretchOption::None };
+	case MaterialModel::AnisotropicFabricUVStretch:
+		return { BaseModel::Anisotropic, Formulation::Refined, StretchOption::UVAndPose };
+	case MaterialModel::AnisotropicFabricDynamicStretch:
+		return { BaseModel::Anisotropic, Formulation::Refined, StretchOption::PoseOnly };
+	case MaterialModel::IsotropicFiberWeb:
+		return { BaseModel::Isotropic, Formulation::Refined, StretchOption::None };
+	case MaterialModel::IsotropicFiberWebUVStretch:
+		return { BaseModel::Isotropic, Formulation::Refined, StretchOption::UVAndPose };
+	case MaterialModel::IsotropicFiberWebDynamicStretch:
+		return { BaseModel::Isotropic, Formulation::Refined, StretchOption::PoseOnly };
+	case MaterialModel::BeerLambertSlab:
+		return { BaseModel::BeerLambertSlab, Formulation::Refined, StretchOption::None };
+	case MaterialModel::DielectricGlass:
+		return { BaseModel::DielectricGlass, Formulation::Refined, StretchOption::None };
+	default:
+		return { BaseModel::Disabled, Formulation::Refined, StretchOption::None };
+	}
+}
 
-	static constexpr int AlphaModeSize = static_cast<int>(std::size(AlphaModeNames));
-	static_assert(AlphaModeSize == static_cast<int>(MaterialModel::Count));
+uint32_t ExtendedTranslucency::ComposeModel(const ModelChoice& a_choice)
+{
+	const bool refined = a_choice.formulation == Formulation::Refined;
+	switch (a_choice.base) {
+	case BaseModel::RimLight:
+		return MaterialModel::RimLight;
+	case BaseModel::Isotropic:
+		if (!refined) {
+			return MaterialModel::IsotropicFabric;
+		}
+		return a_choice.stretch == StretchOption::UVAndPose ? MaterialModel::IsotropicFiberWebUVStretch :
+		       a_choice.stretch == StretchOption::PoseOnly  ? MaterialModel::IsotropicFiberWebDynamicStretch :
+		                                                      MaterialModel::IsotropicFiberWeb;
+	case BaseModel::Anisotropic:
+		if (!refined) {
+			return MaterialModel::AnisotropicFabric;
+		}
+		return a_choice.stretch == StretchOption::UVAndPose ? MaterialModel::AnisotropicFabricUVStretch :
+		       a_choice.stretch == StretchOption::PoseOnly  ? MaterialModel::AnisotropicFabricDynamicStretch :
+		                                                      MaterialModel::AnisotropicFabricRefined;
+	case BaseModel::BeerLambertSlab:
+		return MaterialModel::BeerLambertSlab;
+	case BaseModel::DielectricGlass:
+		return MaterialModel::DielectricGlass;
+	default:
+		return MaterialModel::Disabled;
+	}
+}
 
+void ExtendedTranslucency::SanitizeParams(MaterialParams& a_params, const MaterialParams& a_defaults)
+{
+	if (a_params.AlphaMode >= MaterialModel::Count) {
+		a_params.AlphaMode = a_defaults.AlphaMode;
+	}
+	a_params.AlphaReduction = Util::ClampFinite(a_params.AlphaReduction, a_defaults.AlphaReduction, 0.0f, 1.0f);
+	a_params.AlphaSoftness = Util::ClampFinite(a_params.AlphaSoftness, a_defaults.AlphaSoftness, 0.0f, 1.0f);
+	a_params.AlphaStrength = Util::ClampFinite(a_params.AlphaStrength, a_defaults.AlphaStrength, 0.0f, 1.0f);
+	a_params.ThreadThickness = Util::ClampFinite(a_params.ThreadThickness, a_defaults.ThreadThickness, 0.1f, 1.5f);
+	a_params.StretchStrength = Util::ClampFinite(a_params.StretchStrength, a_defaults.StretchStrength, 0.0f, 2.0f);
+	a_params.UseNormalMap = a_params.UseNormalMap ? 1u : 0u;
+	a_params.GlassIOR = Util::ClampFinite(a_params.GlassIOR, a_defaults.GlassIOR, 1.1f, 2.4f);
+}
+
+bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bool a_modelOnly)
+{
 	bool changed = false;
-	if (ImGui::Combo(T(TKEY("default_material_model"), "Default Material Model"), (int*)&settings.AlphaMode, AlphaModeNames, AlphaModeSize)) {
+	auto choice = DecomposeModel(a_params.AlphaMode);
+
+	const char* baseNames[] = {
+		T(TKEY("base_disabled"), "Disabled"),
+		T(TKEY("base_rim_light"), "Rim Light"),
+		T(TKEY("base_isotropic"), "Isotropic Fabric"),
+		T(TKEY("base_anisotropic"), "Anisotropic Fabric"),
+		T(TKEY("base_beer_lambert_slab"), "Beer-Lambert Slab"),
+		T(TKEY("base_dielectric_glass"), "Dielectric Glass"),
+	};
+	static_assert(std::size(baseNames) == static_cast<size_t>(BaseModel::Count));
+
+	int base = static_cast<int>(choice.base);
+	if (ImGui::Combo(T(TKEY("material_model"), "Material Model"), &base, baseNames, static_cast<int>(std::size(baseNames)))) {
+		choice.base = static_cast<BaseModel>(base);
 		changed = true;
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("default_material_model_tooltip"),
+		ImGui::Text("%s", T(TKEY("material_model_tooltip"),
 							  "Adjusts translucent surface opacity based on your viewing angle.\n"
-							  "  - 0 Disabled: Flat alpha, no view-angle adjustment.\n"
-							  "  - 1..3 Legacy modes: Original formulas kept unchanged for compatibility and comparison.\n"
-							  "  - 4 Anisotropic Fabric (Refined): Exact 2D elliptical multi-ply woven threads without stretching.\n"
-							  "  - 5 Anisotropic Fabric (UV Stretch): Refined 2D fabric with static + dynamic stretch deduced from UV-to-world scale.\n"
-							  "  - 6 Anisotropic Fabric (Dynamic Stretch): Refined 2D fabric with skeletal animation stretch (WorldPosition vs ModelPosition).\n"
-							  "  - 7 Isotropic Fiber Web: Azimuth-averaged planar cylindrical fibers (felt, gauze, non-woven cloth), respects normal map.\n"
-							  "  - 8 Isotropic Fiber Web (UV Stretch): Isotropic fiber web with UV-to-world areal stretch.\n"
-							  "  - 9 Beer-Lambert Slab: Homogeneous absorbing/scattering layer, smooth to grazing.\n"
-							  "  - 10 Dielectric Glass: Thin glass/acrylic pane using Snell refraction and double-interface Schlick Fresnel."));
-	}
-	if (ImGui::Checkbox(T(TKEY("skinned_mesh_only"), "Skinned Mesh Only"), &settings.SkinnedOnly)) {
-		changed = true;
-	}
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("skinned_mesh_only_tooltip"), "Control if this effect should only apply to skinned mesh. Check this option if you are seeing undesired effects on random objects."));
+							  "  - Disabled: Flat alpha, no view-angle adjustment.\n"
+							  "  - Rim Light: Simple edge falloff (legacy only).\n"
+							  "  - Isotropic Fabric: Threads in every direction (felt, gauze, non-woven cloth).\n"
+							  "  - Anisotropic Fabric: Woven threads with a warp and a weft direction (silk, nylon, lace).\n"
+							  "  - Beer-Lambert Slab: Homogeneous absorbing/scattering layer.\n"
+							  "  - Dielectric Glass: Thin glass/acrylic pane with refraction and Fresnel reflection."));
 	}
 
-	if (ImGui::SliderFloat(T(TKEY("transparency_increase"), "Transparency Increase"), &settings.AlphaReduction, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+	const bool hasFormulation = choice.base == BaseModel::Isotropic || choice.base == BaseModel::Anisotropic;
+	if (hasFormulation) {
+		const char* formulationNames[] = {
+			T(TKEY("formulation_legacy"), "Legacy"),
+			T(TKEY("formulation_refined"), "Refined"),
+		};
+		int formulation = static_cast<int>(choice.formulation);
+		if (ImGui::Combo(T(TKEY("formulation"), "Formulation"), &formulation, formulationNames, static_cast<int>(std::size(formulationNames)))) {
+			choice.formulation = static_cast<Formulation>(formulation);
+			changed = true;
+		}
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("formulation_tooltip"),
+								  "Legacy: the original formulas, kept unchanged for compatibility and comparison.\n"
+								  "Refined: physically based thread model with a seamless transparency increase, thread thickness and optional stretching."));
+		}
+	}
+
+	if (hasFormulation && choice.formulation == Formulation::Refined) {
+		const char* stretchNames[] = {
+			T(TKEY("stretch_none"), "None"),
+			T(TKEY("stretch_pose_only"), "Pose Only"),
+			T(TKEY("stretch_uv_and_pose"), "UV + Pose"),
+		};
+		int stretch = static_cast<int>(choice.stretch);
+		if (ImGui::Combo(T(TKEY("stretch_option"), "Fabric Stretch"), &stretch, stretchNames, static_cast<int>(std::size(stretchNames)))) {
+			choice.stretch = static_cast<StretchOption>(stretch);
+			changed = true;
+		}
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("stretch_option_tooltip"),
+								  "How stretching fabric opens the weave and increases sheerness.\n"
+								  "  - None: Fabric is never stretched.\n"
+								  "  - Pose Only: Stretch caused by the skeleton animation (bending a knee, raising an arm). The bind pose is the rest state.\n"
+								  "  - UV + Pose: Pose stretch plus the tension already sculpted into the mesh. The texture layout (UV) is assumed to be the unstretched fabric."));
+		}
+	}
+
+	if (changed) {
+		a_params.AlphaMode = ComposeModel(choice);
+	}
+
+	if (a_modelOnly || choice.base == BaseModel::Disabled) {
+		return changed;
+	}
+
+	if (ImGui::SliderFloat(T(TKEY("transparency_increase"), "Transparency Increase"), &a_params.AlphaReduction, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
 		changed = true;
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("transparency_increase_tooltip"), "Translucent material will make the material more opaque on average, which could be different from the intent. Reduce the alpha to counter this effect and increase the dynamic range of the output."));
 	}
 
-	if (ImGui::SliderFloat(T(TKEY("softness"), "Softness"), &settings.AlphaSoftness, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+	if (ImGui::SliderFloat(T(TKEY("softness"), "Softness"), &a_params.AlphaSoftness, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
 		changed = true;
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("softness_tooltip"), "Control the softness of the alpha increase. In refined fabric modes, smoothly transitions from crisp single-ply opaque threads (0) to soft multi-ply / Beer-Lambert yarns (1)."));
 	}
 
-	if (ImGui::SliderFloat(T(TKEY("blend_weight"), "Blend Weight"), &settings.AlphaStrength, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+	if (ImGui::SliderFloat(T(TKEY("blend_weight"), "Blend Weight"), &a_params.AlphaStrength, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
 		changed = true;
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("blend_weight_tooltip"), "Control the blend back toward the original flat alpha (0 = full effect, 1 = original flat alpha)."));
 	}
 
-	if (IsRefinedFabricMode(settings.AlphaMode)) {
-		if (ImGui::SliderFloat(T(TKEY("thread_thickness"), "Thread Thickness"), &settings.ThreadThickness, 0.1f, 1.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+	if (IsRefinedFabricMode(a_params.AlphaMode)) {
+		if (ImGui::SliderFloat(T(TKEY("thread_thickness"), "Thread Thickness"), &a_params.ThreadThickness, 0.1f, 1.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
 			changed = true;
 		}
 		if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -855,10 +1012,10 @@ void ExtendedTranslucency::DrawSettings()
 		}
 	}
 
-	if (IsRefined2DMode(settings.AlphaMode)) {
-		bool useNormalMap = settings.UseNormalMap != 0;
+	if (IsRefined2DMode(a_params.AlphaMode)) {
+		bool useNormalMap = a_params.UseNormalMap != 0;
 		if (ImGui::Checkbox(T(TKEY("use_normal_map"), "Use Normal Map"), &useNormalMap)) {
-			settings.UseNormalMap = useNormalMap ? 1u : 0u;
+			a_params.UseNormalMap = useNormalMap ? 1u : 0u;
 			changed = true;
 		}
 		if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -866,8 +1023,8 @@ void ExtendedTranslucency::DrawSettings()
 		}
 	}
 
-	if (IsUVStretchMode(settings.AlphaMode) || IsDynamicStretchMode(settings.AlphaMode)) {
-		if (ImGui::SliderFloat(T(TKEY("stretch_strength"), "Stretch Strength"), &settings.StretchStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+	if (IsUVStretchMode(a_params.AlphaMode) || IsDynamicStretchMode(a_params.AlphaMode)) {
+		if (ImGui::SliderFloat(T(TKEY("stretch_strength"), "Stretch Strength"), &a_params.StretchStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
 			changed = true;
 		}
 		if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -875,30 +1032,98 @@ void ExtendedTranslucency::DrawSettings()
 		}
 	}
 
-	if (settings.AlphaMode == MaterialModel::DielectricGlass) {
-		if (ImGui::SliderFloat(T(TKEY("glass_ior"), "Glass IOR"), &settings.GlassIOR, 1.1f, 2.4f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+	if (a_params.AlphaMode == MaterialModel::DielectricGlass) {
+		if (ImGui::SliderFloat(T(TKEY("glass_ior"), "Glass IOR"), &a_params.GlassIOR, 1.1f, 2.4f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
 			changed = true;
 		}
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("glass_ior_tooltip"), "Refractive index for Dielectric Glass mode (1.33 = water, 1.49 = acrylic, 1.52 = crown glass, 1.8+ = crystal)."));
 		}
 	}
+	return changed;
+}
+
+void ExtendedTranslucency::DrawSettings()
+{
+	if (ImGui::CollapsingHeader(T(TKEY("default_material_header"), "Default Material"), ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::PushID("ETDefaultMaterial");
+		// The default material's controls are bound to `settings` directly so scenes can override them.
+		DrawMaterialParamsEditor(settings, true);
+		if (settings.AlphaMode != MaterialModel::Disabled) {
+			if (ImGui::SliderFloat(T(TKEY("transparency_increase"), "Transparency Increase"), &settings.AlphaReduction, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+				// applied per draw
+			}
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("%s", T(TKEY("transparency_increase_tooltip"), "Translucent material will make the material more opaque on average, which could be different from the intent. Reduce the alpha to counter this effect and increase the dynamic range of the output."));
+			}
+
+			if (ImGui::SliderFloat(T(TKEY("softness"), "Softness"), &settings.AlphaSoftness, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+				// applied per draw
+			}
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("%s", T(TKEY("softness_tooltip"), "Control the softness of the alpha increase. In refined fabric modes, smoothly transitions from crisp single-ply opaque threads (0) to soft multi-ply / Beer-Lambert yarns (1)."));
+			}
+
+			if (ImGui::SliderFloat(T(TKEY("blend_weight"), "Blend Weight"), &settings.AlphaStrength, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+				// applied per draw
+			}
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("%s", T(TKEY("blend_weight_tooltip"), "Control the blend back toward the original flat alpha (0 = full effect, 1 = original flat alpha)."));
+			}
+
+			if (IsRefinedFabricMode(settings.AlphaMode)) {
+				if (ImGui::SliderFloat(T(TKEY("thread_thickness"), "Thread Thickness"), &settings.ThreadThickness, 0.1f, 1.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+					// applied per draw
+				}
+				if (auto _tt = Util::HoverTooltipWrapper()) {
+					ImGui::Text("%s", T(TKEY("thread_thickness_tooltip"), "Cross-sectional thickness-to-width ratio of woven threads (1.0 = circular yarn, <1.0 = flattened woven silk/nylon ribbons, >1.0 = thick knit)."));
+				}
+			}
+
+			if (IsRefined2DMode(settings.AlphaMode)) {
+				bool useNormalMap = settings.UseNormalMap != 0;
+				if (ImGui::Checkbox(T(TKEY("use_normal_map"), "Use Normal Map"), &useNormalMap)) {
+					settings.UseNormalMap = useNormalMap ? 1u : 0u;
+				}
+				if (auto _tt = Util::HoverTooltipWrapper()) {
+					ImGui::Text("%s", T(TKEY("use_normal_map_tooltip"), "Align the 2D fabric tangent basis to the normal-mapped surface normal so cloth folds and wrinkles increase local opacity."));
+				}
+			}
+
+			if (IsUVStretchMode(settings.AlphaMode) || IsDynamicStretchMode(settings.AlphaMode)) {
+				if (ImGui::SliderFloat(T(TKEY("stretch_strength"), "Stretch Strength"), &settings.StretchStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+					// applied per draw
+				}
+				if (auto _tt = Util::HoverTooltipWrapper()) {
+					ImGui::Text("%s", T(TKEY("stretch_strength_tooltip"), "Controls how strongly fabric stretching opens thread gaps and increases sheerness (1.0 = geometric pitch opening, >1.0 = adds yarn thinning)."));
+				}
+			}
+
+			if (settings.AlphaMode == MaterialModel::DielectricGlass) {
+				if (ImGui::SliderFloat(T(TKEY("glass_ior"), "Glass IOR"), &settings.GlassIOR, 1.1f, 2.4f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+					// applied per draw
+				}
+				if (auto _tt = Util::HoverTooltipWrapper()) {
+					ImGui::Text("%s", T(TKEY("glass_ior_tooltip"), "Refractive index for Dielectric Glass mode (1.33 = water, 1.49 = acrylic, 1.52 = crown glass, 1.8+ = crystal)."));
+				}
+			}
+		}
+		if (ImGui::Checkbox(T(TKEY("skinned_mesh_only"), "Skinned Mesh Only"), &settings.SkinnedOnly)) {
+			// no additional work: the default is resolved per draw
+		}
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("skinned_mesh_only_tooltip"), "Only meshes without a per-mesh override or NIF setting that are skinned use the default material. Meshes forced to \"Use Default\" in the scene browser ignore this filter."));
+		}
+		ImGui::PopID();
+	}
+	ETMeshConfig::DrawUI();
 }
 
 void ExtendedTranslucency::LoadSettings(json& o_json)
 {
 	settings = o_json;
-	const Settings defaults{};
-	if (settings.AlphaMode >= MaterialModel::Count) {
-		settings.AlphaMode = defaults.AlphaMode;
-	}
-	settings.AlphaReduction = Util::ClampFinite(settings.AlphaReduction, defaults.AlphaReduction, 0.0f, 1.0f);
-	settings.AlphaSoftness = Util::ClampFinite(settings.AlphaSoftness, defaults.AlphaSoftness, 0.0f, 1.0f);
-	settings.AlphaStrength = Util::ClampFinite(settings.AlphaStrength, defaults.AlphaStrength, 0.0f, 1.0f);
-	settings.ThreadThickness = Util::ClampFinite(settings.ThreadThickness, defaults.ThreadThickness, 0.1f, 1.5f);
-	settings.StretchStrength = Util::ClampFinite(settings.StretchStrength, defaults.StretchStrength, 0.0f, 2.0f);
-	settings.UseNormalMap = settings.UseNormalMap ? 1u : 0u;
-	settings.GlassIOR = Util::ClampFinite(settings.GlassIOR, defaults.GlassIOR, 1.1f, 2.4f);
+	SanitizeParams(settings, Settings{});
+	ETMeshConfig::Load();
 }
 
 void ExtendedTranslucency::SaveSettings(json& o_json)
