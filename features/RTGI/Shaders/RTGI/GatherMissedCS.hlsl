@@ -1,3 +1,4 @@
+#define GATHER_DIRECTIONS 2
 #define PROBE_USE u1
 #define PROBE_REQUESTS u2
 #define PROBE_REQUEST_COUNT u3
@@ -18,5 +19,7 @@ RWTexture2D<float3> IrradianceRW : register(u0);
 	RTGI::LoadSurface(pixel, position, normal);
 	float3 surface = position + FrameBuffer::CameraPosAdjust.xyz, view = -normalize(position);
 	RTGI::MarkProbes(surface, normal, view, true);
-	IrradianceRW[pixel] = RTGI::AddAmbient(RTGI::GatherIrradiance(surface, normal, view, true, RTGI::SurfaceAmbient), normal, RTGI::SurfaceAmbient);
+	float3 sides[GATHER_DIRECTIONS] = { normal, -normal };
+	RTGI::Gathered gathered = RTGI::GatherDirections(surface, normal, view, sides, true, RTGI::SurfaceAmbient);
+	IrradianceRW[pixel] = lerp(RTGI::AddAmbient(gathered.light[0], normal, RTGI::SurfaceAmbient), RTGI::AddAmbient(gathered.light[1], -normal, RTGI::SurfaceAmbient), RTGI::LightFromBehind(pixel));
 }

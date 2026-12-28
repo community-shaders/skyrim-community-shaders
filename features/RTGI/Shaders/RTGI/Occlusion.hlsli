@@ -5,13 +5,13 @@
 #include "Common/SharedData.hlsli"
 #include "RTGI/Common.hlsli"
 
-// Ambient occlusion and bent normals (CORTAO, circular occluder ray traced ambient occlusion) for contact shadows below
-// the probe spacing. LightOcclusion.hlsli applies it to direct lights. It runs before lighting, so it only has the depth
+// Ambient occlusion and bent normals (CORTAO, circular occluder ray traced ambient occlusion) below the probe spacing. The
+// deferred composite applies them to ambient light and reflections. It runs before lighting, so it only has the depth
 // prepass. The files in CORTAO are Carbon Engine's, unchanged apart from include paths. Its view space looks down -z
 namespace RTGI
 {
 	static const float OCCLUSION_RADIUS = 0.2;  // Relative to the screen's height
-	static const float OCCLUSION_REACH = 35.0;  // Units, half the fine probe spacing. The probes already contain occlusion beyond it
+	static const float OCCLUSION_REACH = 35.0;  // Units, half a metre. The probes already contain occlusion beyond it
 	static const float OCCLUSION_MIP_BIAS = -4.0;
 	static const float OCCLUSION_MAX_SLOPE = 4.0;
 	static const float OCCLUSION_BACKFACE_THRESHOLD = 0.5;

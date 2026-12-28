@@ -81,19 +81,20 @@ public:
 
 	struct Settings
 	{
-		bool DiffuseLight = true;      ///< The probes' light takes the place of the game's ambient light and ambient occlusion
-		bool Reflections = true;       ///< Reflections come from the probes. With both off nothing is traced
-		float UpdateTime = 1.0f;       ///< Seconds between two updates of nearby visible probes, if the budget per frame allows
-		float Smoothing = 0.5f;        ///< Share of its previous light a probe keeps per update
-		float SkyIntensity = 1.0f;     ///< Multiplier for the sky in reflections, except those of water
-		float DiffuseBoost = 1.5f;     ///< Colours that light bounces off are raised to the power of 1 / this
-		uint GameAmbient = 1;          ///< Where the game's ambient light is added. 0: on surfaces and ray hits, 1: only on ray hits
-		float AmbientInterior = 1.0f;  ///< Share of the game's ambient light that is added
-		float AmbientExterior = 0.0f;  ///< The same for exteriors, where rays that reach the sky already bring this light
-		uint InteriorSun = 1;          ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
+		bool DiffuseLight = true;        ///< The probes' light takes the place of the game's ambient light and ambient occlusion
+		bool Reflections = true;         ///< Reflections come from the probes. With both off nothing is traced
+		float UpdateTime = 1.0f;         ///< Seconds between two updates of nearby visible probes, if the budget per frame allows
+		float FullRateDistance = 16.0f;  ///< Metres. Twice as far away, the time between updates is twice as long
+		float Hysteresis = 0.97f;        ///< Share of its previous light a probe keeps per update at 60 per second. Converted to the real time between updates
+		float SkyIntensity = 1.0f;       ///< Multiplier for the sky in reflections, except those of water
+		float DiffuseBoost = 1.5f;       ///< Colours that light bounces off are raised to the power of 1 / this
+		uint GameAmbient = 1;            ///< Where the game's ambient light is added. 0: on surfaces and ray hits, 1: only on ray hits
+		float AmbientInterior = 1.0f;    ///< Share of the game's ambient light that is added
+		float AmbientExterior = 0.0f;    ///< The same for exteriors, where rays that reach the sky already bring this light
+		uint InteriorSun = 1;            ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
 		bool MultiBounce = true;
 		bool ReflectDynamic = true;    ///< Trace characters and loose objects for water and shiny surfaces
-		bool AmbientOcclusion = true;  ///< Contact shadows below the probe spacing, also applied to direct lights
+		bool AmbientOcclusion = true;  ///< For ambient light and reflections, below the probe spacing
 		float NormalBias = 0.1f;       ///< Metres
 		float ViewBias = 0.3f;         ///< Metres
 		float SurfaceDistance = 0.3f;  ///< Metres. Probes closer to a surface move away
@@ -111,9 +112,10 @@ private:
 	static constexpr uint kMaxRequests = 8192;                  ///< Probe requests per frame
 	static constexpr uint kRaysPerProbe = 256;
 	static constexpr uint kFixedRays = 32;
-	static constexpr uint kMostTraced = 288;  ///< Probe updates per frame
-	static constexpr uint kCounters = 32;     ///< Of one frame. Mirrors SET in ScheduleProbesCS.hlsl
-	static constexpr uint kCubeMips = 6;      ///< Mips of the filtered sky and the far field. LAST_CUBE_MIP in FarField.hlsli is one less
+	static constexpr uint kMostTraced = 288;    ///< Probe updates per frame
+	static constexpr uint kCounters = 32;       ///< Of one frame. Mirrors SET in ScheduleProbesCS.hlsl
+	static constexpr uint kRadianceLevels = 3;  ///< Mips of the reflection maps, one per lobe. Mirrors RADIANCE_LEVELS in Common.hlsli
+	static constexpr uint kCubeMips = 6;        ///< Mips of the filtered sky and the far field. LAST_CUBE_MIP in FarField.hlsli is one less
 	static constexpr uint kFarFieldSide = 32;
 
 	/** @brief Mirrors RTGICB in Common.hlsli */
@@ -127,7 +129,7 @@ private:
 		uint restart;
 		DirectX::XMUINT2 dimensions;
 		uint blocksX;
-		float smoothing;
+		float hysteresis;
 		float4 rayRotation;
 		float3 rainSource;
 		float updateShare;
@@ -144,6 +146,8 @@ private:
 		float hitAmbient;
 		float bounceExponent;
 		uint gameLight;
+		float frameTime;
+		float fullRateDistance;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -225,7 +229,12 @@ private:
 	/** @brief Traces and shades the dynamic objects for the reflective pixels bound at kReflectorView, or for water. */
 	void ReflectDynamic(bool a_water);
 	void ClearDynamic();
+	/** @brief Whether RTGI's own ambient occlusion has all it needs, or may have once its shaders are compiled. */
+	bool HasOcclusion();
 	void DrawOcclusion();
+	void CreateResources();
+	/** @brief Gives back what CreateResources has created before it failed. */
+	void ReleaseResources();
 	void CreatePackedDepth(uint a_width, uint a_height);
 	void BindFrame();
 	void Unbind();
@@ -293,6 +302,7 @@ private:
 	std::unique_ptr<Texture2D> packedDepth, rawOcclusionTexture, occlusionTexture;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 8> packedDepthMips;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kCubeMips> filteredSkyMips;
+	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kRadianceLevels - 1> radianceMips, reachMips;
 	winrt::com_ptr<ID3D11ShaderResourceView> occluderTable;
 	winrt::com_ptr<ID3D11Buffer> probeReadback, matchReadback;
 	bool probesPending = false, matchPending = false;  ///< The readback holds a copy that the CPU has not read yet
@@ -321,7 +331,7 @@ private:
 	uint logFrame = 0;
 	uint heldCount = 0;     ///< Probes in use. Statistics, like the next
 	uint seenCount = 0;     ///< Read by the screen
-	uint waitingCount = 0;  ///< Without light
+	uint waitingCount = 0;  ///< Traced as soon as possible: just placed, moved or woken, or after a restart
 	float rateSum = 0.0f;   ///< Updates that all probes together want per update time
 	std::array<uint, 4> matchCounts{};
 };

@@ -5,6 +5,7 @@ StructuredBuffer<uint2> Rays : register(t1);
 Buffer<uint> TraceArguments : register(t2);  // Entries in [3]
 RWStructuredBuffer<uint> ProbeInfoRW : register(u0);
 RWStructuredBuffer<float4> ProbeDataRW : register(u1);
+RWStructuredBuffer<float3> ProbeDueRW : register(u2);  // y: seconds since the last update
 
 namespace RTGI
 {
@@ -77,8 +78,8 @@ namespace RTGI
 		}
 
 		bool inside = backfaces * 4 > FIXED_RAYS;
-		float wanted = min(MinFrontfaceDistance, 0.3 * Spacing);  // More would not fit into a corner of the cell
-		float reach = 0.45 * Spacing;                             // Keeps the probe in its cell
+		float wanted = MinFrontfaceDistance;
+		float reach = 0.45 * Spacing;  // Keeps the probe in its cell
 		float3 offset = ProbeDataRW[probe].xyz, target = offset;
 		if (inside) {
 			// Through the nearest back face, and a little further as distances are rounded
@@ -99,29 +100,30 @@ namespace RTGI
 				target -= offset / moved * min(nearestFront - wanted, moved);
 		}
 
-		// Stops a probe that would move forever between two surfaces
-		uint moves = info >> PROBE_MOVES_SHIFT & PROBE_MOVES, updates = min((info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES) + 1, PROBE_UPDATES);
+		// A moved probe is traced again as soon as possible, without the history of the old place. One that keeps moving between
+		// two surfaces would cost rays in every frame, so after PROBE_MOVES moves in a row the trace that follows a move does not
+		// move it again, and it stays until its regular update
+		uint moves = info >> PROBE_MOVES_SHIFT & PROBE_MOVES, before = info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES, updates = min(before + 1, PROBE_UPDATES);
 		bool moving = distance(target, offset) > 0.02 * Spacing;
-		if (!moving) {
-			moves = 0;
-		} else if (moves < PROBE_MOVES) {
+		if (moving && (moves < PROBE_MOVES || before > 0)) {
 			ProbeDataRW[probe] = float4(target, 0.0);
-			moves++;
-			updates = 0;  // Traced again as soon as possible, without the history of the old place
+			updates = 0;
 		}
+		moves = moving ? min(moves + 1, PROBE_MOVES) : 0;
 
 		// Probes in mid-air only light tall characters, smoke and effects. Below the open sky the game's ambient light fills in
 		// for them. Indoors that is too bright, so there they stay active
 		bool inactive = inside || (!near && HasSky());
-		// The maps of a probe that wakes up are old
+		// The maps of a probe that wakes up are old, so it fades in like a new one
 		bool woken = !inactive && (info & PROBE_INACTIVE);
 		if (woken)
 			updates = 0;
 		float shelter = 0.0;
 		[branch] if (!inactive && HasSky())
 			shelter = Shelter(entry);
-		ProbeInfoRW[probe] = backfaces | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inactive ? PROBE_INACTIVE : 0) | info & (PROBE_FADE << PROBE_FADE_SHIFT) |
+		ProbeInfoRW[probe] = backfaces | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inactive ? PROBE_INACTIVE : 0) | (woken ? 0 : info & (PROBE_FADE << PROBE_FADE_SHIFT)) |
 		                     updates << PROBE_UPDATES_SHIFT | moves << PROBE_MOVES_SHIFT | (woken ? 0 : PROBE_TRACED);
+		ProbeDueRW[probe].y = 0.0;
 	}
 }
 

@@ -30,7 +30,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	DiffuseLight,
 	Reflections,
 	UpdateTime,
-	Smoothing,
+	FullRateDistance,
+	Hysteresis,
 	SkyIntensity,
 	DiffuseBoost,
 	GameAmbient,
@@ -74,6 +75,7 @@ namespace
 	constexpr uint kDebugViews = 14;
 	constexpr uint kSceneViews = 31;
 	constexpr uint kFilteredSkyView = 19;
+	constexpr uint kMasksView = 10;  // For the passes of GatherScreen and the debug views. FilterSkyCS has the sky there
 	constexpr uint kListView = 11;
 	constexpr uint kColorView = 15;
 	constexpr uint kReflectorView = 16;
@@ -83,7 +85,6 @@ namespace
 	constexpr uint kGameAmbients = 2;
 	constexpr float kMostBoost = 4.0f;
 	constexpr uint kDepthView = 12;
-	constexpr uint kForwardOcclusionView = 58;
 	constexpr uint kForwardTableView = 32;
 	constexpr uint kKeptShadowView = 102;  // Mirrors LightLimitFix.hlsli
 	constexpr uint kForwardGridView = 59;
@@ -122,12 +123,13 @@ namespace
 		return buffer;
 	}
 
-	std::unique_ptr<Texture2D> MakeTexture(uint a_width, uint a_height, DXGI_FORMAT a_format, const char* a_name)
+	// The view of the texture itself writes the first mip
+	std::unique_ptr<Texture2D> MakeTexture(uint a_width, uint a_height, DXGI_FORMAT a_format, const char* a_name, uint a_mips = 1)
 	{
 		D3D11_TEXTURE2D_DESC desc{};
 		desc.Width = a_width;
 		desc.Height = a_height;
-		desc.MipLevels = 1;
+		desc.MipLevels = a_mips;
 		desc.ArraySize = 1;
 		desc.Format = a_format;
 		desc.SampleDesc.Count = 1;
@@ -136,13 +138,29 @@ namespace
 		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
 		srv.Format = a_format;
 		srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-		srv.Texture2D.MipLevels = 1;
+		srv.Texture2D.MipLevels = a_mips;
 		texture->CreateSRV(srv);
 		D3D11_UNORDERED_ACCESS_VIEW_DESC uav{};
 		uav.Format = a_format;
 		uav.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
 		texture->CreateUAV(uav);
 		return texture;
+	}
+
+	// Views that write the mips after the first
+	template <std::size_t N>
+	void MakeMipViews(const Texture2D& a_texture, std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, N>& a_views, const char* a_name)
+	{
+		for (UINT mip = 1; mip <= N; ++mip) {
+			D3D11_UNORDERED_ACCESS_VIEW_DESC uav{};
+			uav.Format = a_texture.desc.Format;
+			uav.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+			uav.Texture2D.MipSlice = mip;
+			auto& view = a_views[mip - 1];
+			view = nullptr;
+			DX::ThrowIfFailed(globals::d3d::device->CreateUnorderedAccessView(a_texture.resource.get(), &uav, view.put()));
+			Util::SetResourceName(view.get(), "%s Mip%u UAV", a_name, mip);
+		}
 	}
 
 	// A cube map whose first mip is written and the others may be generated
@@ -363,7 +381,7 @@ void RTGI::DrawSettings()
 	{
 		auto _ = Util::DisableGuard(!settings.DiffuseLight);
 		ImGui::Checkbox(T(TKEY("ambient_occlusion"), "Ambient Occlusion"), &settings.AmbientOcclusion);
-		tooltip(T(TKEY("ambient_occlusion_tooltip"), "Contact shadows in corners and creases, for ambient light and for all lights."));
+		tooltip(T(TKEY("ambient_occlusion_tooltip"), "Darkens ambient light and reflections in corners and creases."));
 	}
 
 	ImGui::SeparatorText(T(TKEY("quality"), "Quality"));
@@ -371,8 +389,10 @@ void RTGI::DrawSettings()
 		auto _ = Util::DisableGuard(!SwitchedOn());
 		ImGui::SliderFloat(T(TKEY("update_time"), "Update Time"), &settings.UpdateTime, 0.25f, 4.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
 		tooltip(T(TKEY("update_time_tooltip"), "Time between two updates of nearby visible probes. Distant and hidden probes take longer, and so do all in large scenes, as the rays per frame are limited. Higher values cost less but react more slowly."));
-		ImGui::SliderFloat(T(TKEY("smoothing"), "Smoothing"), &settings.Smoothing, 0.0f, 0.95f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		tooltip(T(TKEY("smoothing_tooltip"), "Share of its previous light a probe keeps in each update. Higher values are more stable but react more slowly. Large changes are always taken over at once."));
+		ImGui::SliderFloat(T(TKEY("full_rate_distance"), "Full Rate Distance"), &settings.FullRateDistance, 4.0f, 64.0f, "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+		tooltip(T(TKEY("full_rate_distance_tooltip"), "Probes within this distance are updated once per Update Time. Every doubling of the distance beyond it doubles the time between updates. Higher values cost more."));
+		ImGui::SliderFloat(T(TKEY("hysteresis"), "Hysteresis"), &settings.Hysteresis, 0.90f, 0.99f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+		tooltip(T(TKEY("hysteresis_tooltip"), "Share of its previous light a probe keeps per 1/60 second. Higher values are more stable but react more slowly. Places that become much darker follow at once, and sudden brightness fades in."));
 		ImGui::SliderFloat(T(TKEY("normal_bias"), "Normal Bias"), &settings.NormalBias, 0.0f, 1.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
 		tooltip(T(TKEY("normal_bias_tooltip"), "Offsets probe lookups away from the surface. Raise it if surfaces show dark patches."));
 		ImGui::SliderFloat(T(TKEY("view_bias"), "View Bias"), &settings.ViewBias, 0.0f, 2.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
@@ -437,7 +457,8 @@ void RTGI::LoadSettings(json& o_json)
 {
 	settings = o_json;
 	settings.UpdateTime = std::clamp(settings.UpdateTime, 0.25f, 4.0f);
-	settings.Smoothing = std::clamp(settings.Smoothing, 0.0f, 0.95f);
+	settings.FullRateDistance = std::clamp(settings.FullRateDistance, 4.0f, 64.0f);
+	settings.Hysteresis = std::clamp(settings.Hysteresis, 0.90f, 0.99f);
 	settings.SkyIntensity = std::clamp(settings.SkyIntensity, 0.0f, 4.0f);
 	settings.NormalBias = std::clamp(settings.NormalBias, 0.0f, 1.0f);
 	settings.ViewBias = std::clamp(settings.ViewBias, 0.0f, 2.0f);
@@ -568,11 +589,51 @@ void RTGI::CreatePackedDepth(uint a_width, uint a_height)
 
 void RTGI::SetupResources()
 {
+	try {
+		CreateResources();
+	} catch (const std::exception& error) {
+		loaded = false;
+		failedLoadedMessage = T("feature.rtgi.problem_memory", "Not running: out of graphics memory. See the log.");
+		logger::error("[RTGI] {} {}", failedLoadedMessage, error.what());
+		ReleaseResources();
+	}
+}
+
+void RTGI::ReleaseResources()
+{
+	for (auto* state : { &clampSampler, &wrapSampler, &borderSampler })
+		*state = nullptr;
+	constantBuffer.reset();
+	for (auto* buffer : { &forwardGrid, &lightCells, &rayDirections, &rays, &traceList, &probeUse, &probeInfo, &probeData, &probeCell, &probeDue, &freeProbes, &probeCounts, &requests, &blockPixels, &blockSamples, &missedPixels, &dynamicHits, &debugCounts })
+		buffer->reset();
+	for (auto* buffer : { &traceArguments, &requestArguments, &missedArguments, &dynamicArguments, &probeTable })
+		buffer->reset();
+	for (auto* buffer : { &probeReadback, &matchReadback })
+		*buffer = nullptr;
+	for (auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &reflectedDynamic, &skyTexture, &filteredSky, &farFieldTexture, &packedDepth, &rawOcclusionTexture, &occlusionTexture })
+		texture->reset();
+	const auto releaseViews = [](auto& a_views) {
+		for (auto& view : a_views)
+			view = nullptr;
+	};
+	releaseViews(packedDepthMips);
+	releaseViews(filteredSkyMips);
+	releaseViews(radianceMips);
+	releaseViews(reachMips);
+	occluderTable = nullptr;
+	fixedBytes = 0;
+}
+
+void RTGI::CreateResources()
+{
 	auto* device = globals::d3d::device;
 	// The probe shaders read these formats from textures they write, which Direct3D 11 leaves optional
 	formatsSupported = std::ranges::all_of(std::array{ DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R8G8_UNORM }, [&](DXGI_FORMAT a_format) {
 		D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support{ .InFormat = a_format };
-		return SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) && (support.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD);
+		const bool supported = SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) && (support.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD);
+		if (!supported)
+			logger::error("[RTGI] The graphics card cannot read {} from textures that it writes", magic_enum::enum_name(a_format));
+		return supported;
 	});
 	D3D11_SAMPLER_DESC sampler{};
 	sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -605,7 +666,7 @@ void RTGI::SetupResources()
 	probeInfo = MakeBuffer<uint>(kProbes, "RTGI::ProbeInfo");
 	probeData = MakeBuffer<float4>(kProbes, "RTGI::ProbeData");
 	probeUse = MakeBuffer<uint>(kProbes, "RTGI::ProbeUse");
-	probeDue = MakeBuffer<float>(kProbes, "RTGI::ProbeDue");
+	probeDue = MakeBuffer<float3>(kProbes, "RTGI::ProbeDue");
 	freeProbes = MakeBuffer<uint>(1 + kProbes, "RTGI::FreeProbes");
 	probeCounts = MakeBuffer<uint>(2 * kCounters, "RTGI::ProbeCounts");
 	probeReadback = MakeReadback((1 + kCounters) * sizeof(uint), "RTGI::ProbeReadback");
@@ -613,10 +674,13 @@ void RTGI::SetupResources()
 	matchReadback = MakeReadback(static_cast<uint>(sizeof(matchCounts)), "RTGI::MatchReadback");
 
 	constexpr uint tilesX = kTilesAcross, tilesY = kProbes / kTilesAcross;
-	irradianceAtlas = MakeTexture(tilesX * kIrradianceTile, tilesY * kIrradianceTile, DXGI_FORMAT_R10G10B10A2_UNORM, "RTGI::IrradianceAtlas");
+	// Light on the left, its gradients on the right
+	irradianceAtlas = MakeTexture(2 * tilesX * kIrradianceTile, tilesY * kIrradianceTile, DXGI_FORMAT_R10G10B10A2_UNORM, "RTGI::IrradianceAtlas");
 	distanceAtlas = MakeTexture(tilesX * kDistanceTile, tilesY * kDistanceTile, DXGI_FORMAT_R16G16_FLOAT, "RTGI::DistanceAtlas");
-	radianceAtlas = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::RadianceAtlas");
-	reachAtlas = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R8G8_UNORM, "RTGI::ReachAtlas");
+	radianceAtlas = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::RadianceAtlas", kRadianceLevels);
+	reachAtlas = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R8G8_UNORM, "RTGI::ReachAtlas", kRadianceLevels);
+	MakeMipViews(*radianceAtlas, radianceMips, "RTGI::RadianceAtlas");
+	MakeMipViews(*reachAtlas, reachMips, "RTGI::ReachAtlas");
 
 	const uint width = globals::game::graphicsState->screenWidth, height = globals::game::graphicsState->screenHeight;
 	irradianceTexture = MakeTexture(width, height, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::Irradiance");
@@ -673,6 +737,7 @@ void RTGI::SetupResources()
 	skySrv.TextureCube.MipLevels = static_cast<UINT>(-1);
 	skyTexture->CreateSRV(skySrv);
 
+	constexpr float kBlack[4]{};
 	filteredSky = MakeCube(sky.Width, kCubeMips, "RTGI::FilteredSky");
 	farFieldTexture = MakeCube(kFarFieldSide, kCubeMips, "RTGI::FarField");
 	for (uint mip = 0; mip < kCubeMips; ++mip) {
@@ -683,6 +748,8 @@ void RTGI::SetupResources()
 		uav.Texture2DArray.ArraySize = kCubeFaces;
 		DX::ThrowIfFailed(device->CreateUnorderedAccessView(filteredSky->resource.get(), &uav, filteredSkyMips[mip].put()));
 		Util::SetResourceName(filteredSkyMips[mip].get(), "RTGI::FilteredSky Mip%u UAV", mip);
+		// A save that loads indoors has no sky to filter
+		globals::d3d::context->ClearUnorderedAccessViewFloat(filteredSkyMips[mip].get(), kBlack);
 	}
 
 	for (const auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &reflectedDynamic, &rawOcclusionTexture, &occlusionTexture }) {
@@ -835,7 +902,7 @@ void RTGI::MoveGrid()
 	const auto eye = Util::GetEyePosition();
 	gridEye = { eye.x, eye.y, eye.z };
 	const DirectX::XMINT3 at{ FloorDivide(eye.x, kSpacing), FloorDivide(eye.y, kSpacing), FloorDivide(eye.z, kSpacing) };
-	// Horizontally the grid covers whole cells, vertically it follows the camera in steps of kStep points
+	// Horizontally the grid covers whole cells. Vertically it is centred on the camera again once that is more than kStep points off
 	constexpr int kStep = 16;
 	static_assert(static_cast<int>(kLoadedCells * kCellSize / kSpacing) + 3 <= kGridCounts.x && kGridCounts.x == kGridCounts.y);
 	const auto start = [](float a_eye) { return FloorDivide((FloorDivide(a_eye, kCellSize) - kLoadedCells / 2) * kCellSize, kSpacing); };
@@ -907,7 +974,20 @@ void RTGI::UpdateSky()
 
 void RTGI::PlaceLights(std::span<const RTGIScene::LightGrid::Sphere> a_lights)
 {
-	const auto words = lightGrid.Place(a_lights);
+	// As on screen, a light that is limited to rooms and portals only reaches the objects in them. Element 0 stands for
+	// objects without a room
+	std::array<std::uint8_t, RTGIScene::LightGrid::kRooms> rooms;
+	rooms.fill(0xFF);
+	if (tracker) {
+		const auto& listed = globals::features::lightLimitFix.roomNodes;
+		std::size_t index = 0;
+		for (const auto* room : tracker->Rooms()) {
+			++index;
+			if (const auto it = listed.find(const_cast<RE::NiNode*>(room)); it != listed.end())
+				rooms[index] = it->second;
+		}
+	}
+	const auto words = lightGrid.Place(a_lights, rooms);
 	lightCells->UpdatePartial(words.data(), words.size_bytes());
 }
 
@@ -924,11 +1004,13 @@ void RTGI::UpdateConstants()
 	data.restart = restart;
 	data.dimensions = { static_cast<uint>(std::ceil(size.x)), static_cast<uint>(std::ceil(size.y)) };
 	data.blocksX = DivideRoundUp(data.dimensions.x, kBlock);
-	data.smoothing = settings.Smoothing;
+	data.hysteresis = settings.Hysteresis;
 	data.rayRotation = rayRotation;
 	// Long frames, as after loading, do not count in full
 	constexpr float kLongestFrame = 0.1f, kFadeTime = 0.5f, kFadedIn = 63.0f;  // Mirrors PROBE_FADE in Common.hlsli
 	const float passed = std::clamp(RE::BSTimer::GetSingleton()->realTimeDelta, 0.0f, kLongestFrame);
+	data.frameTime = passed;
+	data.fullRateDistance = settings.FullRateDistance * kUnitsPerMetre;
 	data.updateShare = std::min(passed / settings.UpdateTime, 1.0f);
 	data.fadeStep = static_cast<uint>(std::ceil(passed / kFadeTime * kFadedIn));
 	data.nearCorner = nearCorner;
@@ -1097,13 +1179,13 @@ void RTGI::UpdateProbes()
 	constexpr uint kPerProbe = 3 * sizeof(uint), kPerMove = 6 * sizeof(uint);  // Offsets into the arguments
 	Bind({}, {});
 	ReleaseViews();
-	Bind({ traceList->SRV(), rays->SRV(), probeInfo->SRV() }, { irradianceAtlas->uav.get() });
+	Bind({ traceList->SRV(), rays->SRV(), probeInfo->SRV(), probeDue->SRV() }, { irradianceAtlas->uav.get() });
 	RunIndirect(kBlendIrradiance, "RTGI::BlendIrradiance", traceArguments->resource.get(), kPerProbe);
 	Bind({}, { distanceAtlas->uav.get() });
 	RunIndirect(kBlendDistance, "RTGI::BlendDistance", traceArguments->resource.get(), kPerProbe);
-	Bind({}, { radianceAtlas->uav.get(), reachAtlas->uav.get() });
+	Bind({}, { radianceAtlas->uav.get(), reachAtlas->uav.get(), radianceMips[0].get(), reachMips[0].get(), radianceMips[1].get(), reachMips[1].get() });
 	RunIndirect(kBlendRadiance, "RTGI::BlendRadiance", traceArguments->resource.get(), kPerProbe);
-	Bind({ traceList->SRV(), rays->SRV(), traceArguments->srv.get() }, { probeInfo->UAV(), probeData->UAV() });
+	Bind({ traceList->SRV(), rays->SRV(), traceArguments->srv.get(), nullptr }, { probeInfo->UAV(), probeData->UAV(), probeDue->UAV() });
 	RunIndirect(kMove, "RTGI::MoveProbes", traceArguments->resource.get(), kPerMove);
 	Bind({ nullptr, nullptr, nullptr }, {});
 }
@@ -1149,6 +1231,8 @@ void RTGI::GatherScreen()
 	auto* context = globals::d3d::context;
 	ID3D11ShaderResourceView* none = nullptr;
 	context->CSSetShaderResources(kIrradianceView, 1, &none);
+	auto* masks = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[MASKS].SRV);
+	context->CSSetShaderResources(kMasksView, 1, &masks);
 	const auto size = Util::GetScreenDispatchCount(true);
 	constexpr uint kGatherGroup = 64;
 	// Passes that request probes write the table. The others read it
@@ -1205,8 +1289,9 @@ void RTGI::ReflectInWater()
 	ClearDynamic();
 	if (!ReflectsDynamic() || !forwardReady || !tracker->DynamicViews()[0])
 		return;
-	// The game runs its reflection pass without any water too. Outdoors, distant water may be missing from the scene
-	if (Util::IsInterior() && !tracker->HasWater())
+	// The game runs its reflection pass without any water too. Distant water may be missing from the scene, but the rays it
+	// reflects lead away from the camera, and all dynamic objects are nearer
+	if (!tracker->HasWater())
 		return;
 	auto* context = globals::d3d::context;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 3> inputs;  // Water mask, colour and depth
@@ -1229,8 +1314,16 @@ void RTGI::Prepass()
 	DrawOcclusion();
 	// The probes are from the last frame, but positions are relative to the current camera
 	const auto eye = Util::GetEyePosition();
+	// Surfaces leave out the game's ambient light only if DrawIrradiance will add the probes'
+	forwardReady = forwardReady && Works() && tracker->Ready() && !resetRequested && !MapIsOpen();
 	UpdateForward({ eye.x, eye.y, eye.z });
 	BindForward();
+}
+
+bool RTGI::HasOcclusion()
+{
+	const std::lock_guard lock(shaderMutex);
+	return occluderTable && std::ranges::none_of(std::array{ kOcclusionPrepass, kOcclusion, kOcclusionFilter }, [&](Kernel a_kernel) { return shaders[a_kernel].state == ShaderState::kFailed; });
 }
 
 void RTGI::DrawOcclusion()
@@ -1306,8 +1399,6 @@ void RTGI::BindProbes(SetViews a_set, bool a_bind)
 void RTGI::BindForward()
 {
 	BindProbes(&ID3D11DeviceContext::PSSetShaderResources, true);
-	auto* occlusion = occlusionTexture->srv.get();
-	globals::d3d::context->PSSetShaderResources(kForwardOcclusionView, 1, &occlusion);
 }
 
 void RTGI::UnbindForward()
@@ -1315,7 +1406,6 @@ void RTGI::UnbindForward()
 	BindProbes(&ID3D11DeviceContext::PSSetShaderResources, false);
 	auto* context = globals::d3d::context;
 	ID3D11ShaderResourceView* none = nullptr;
-	context->PSSetShaderResources(kForwardOcclusionView, 1, &none);
 	context->PSSetShaderResources(kForwardDynamicView, 1, &none);
 }
 
@@ -1381,6 +1471,8 @@ bool RTGI::GuardScene(const std::function<void()>& a_work)
 		a_work();
 	} catch (const std::exception& error) {
 		logger::error("[RTGI] Switched off: {}", error.what());
+		if (const HRESULT lost = globals::d3d::device->GetDeviceRemovedReason(); FAILED(lost))
+			logger::error("[RTGI] The graphics device is lost, reason {:#010x}", static_cast<uint32_t>(lost));
 		outOfMemory = true;
 		problem = Problem::kMemory;
 	}
@@ -1395,7 +1487,6 @@ void RTGI::DrawIrradiance()
 	// The world map has a camera of its own, far from the player, and may replace the worldspace. The scene and its probes
 	// stay as they are until it closes
 	const bool map = MapIsOpen();
-	UseGameOcclusion(!Works() || !settings.DiffuseLight || map);
 	if (resetRequested.exchange(false))
 		tracker->Reset();
 	// While the shaders compile, the scene is already loaded
@@ -1414,6 +1505,7 @@ void RTGI::DrawIrradiance()
 		const bool drawn = (settings.DebugView && settings.DebugView <= kDebugMatch) || settings.DebugView == kDebugDynamic;
 		works = GuardScene([&] { tracker->Place(gridEye, { GetShader(kPoseTriangles), GetShader(kRefitNodes) }, ReflectsDynamic() || drawn); });
 	}
+	UseGameOcclusion(!works || !settings.DiffuseLight || (settings.AmbientOcclusion && !HasOcclusion()));
 	if (works) {
 		Schedule();
 		UpdateConstants();
@@ -1480,6 +1572,8 @@ void RTGI::DrawDebugView()
 	// The reflection view leaves out the dynamic objects while they are not traced for reflections
 	auto dynamic = settings.DebugView == kDebugReflection && !ReflectsDynamic() ? decltype(tracker->DynamicViews()){} : tracker->DynamicViews();
 	context->CSSetShaderResources(kDebugDynamicView, static_cast<UINT>(dynamic.size()), dynamic.data());
+	auto* masks = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[MASKS].SRV);
+	context->CSSetShaderResources(kMasksView, 1, &masks);
 	const auto size = Util::GetScreenDispatchCount(true);
 	Run(kDebug, "RTGI::DebugView", size.x, size.y);
 	dynamic = {};
@@ -1531,7 +1625,9 @@ void RTGI::LogStatistics()
 	const auto& s = tracker->GetStatistics();
 	logger::info("[RTGI] objects {} placed {} moving {} glowing {} | meshes {} triangles {} | pending {} meshes {} bakes | walk {} frames | still tree builds {} | unreadable {} corrected {} | {} MB | cpu {:.3f} ms peak {:.3f} | dynamic: {} meshes, {} posed, in {:.3f} ms | background: still tree {:.2f} ms, meshes {:.0f} ms in all",
 		s.instances, s.placed, s.moving, s.glowing, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.walkFrames, s.stillBuilds, s.unreadable, s.corrected, (s.bytes + fixedBytes) >> 20, s.cpuMs, s.cpuPeakMs, s.dynamicMeshes, s.posedMeshes, s.dynamicMs, s.stillMs, s.meshMs);
-	logger::info("[RTGI] probes: in use {} of {} visible {} without light {} | updates wanted {:.0f} per update time | settled {}", heldCount, kProbes, seenCount, waitingCount, rateSum, sceneSettled);
+	logger::info("[RTGI] probes: in use {} of {} visible {} to trace at once {} | updates wanted {:.0f} per update time | settled {}", heldCount, kProbes, seenCount, waitingCount, rateSum, sceneSettled);
+	const auto& lights = globals::features::lightLimitFix;
+	logger::info("[RTGI] lights {} limited to rooms {} with traced shadows {}", lights.lightCount, lights.roomLightCount, std::ranges::count_if(lights.contactLights, [](const auto& a_light) { return a_light.intensity > 0.0f; }));
 	if (settings.DebugView == kDebugMatch)
 		logger::info("[RTGI] pixels: match {} screen only {} traced only {} sky {}", matchCounts[0], matchCounts[1], matchCounts[2], matchCounts[3]);
 }

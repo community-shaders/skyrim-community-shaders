@@ -8,6 +8,7 @@
 
 namespace RTGI
 {
+	Texture2D<float3> MasksTexture : register(t10);  // y is LightFromBehind, except where x is above 0, which is skin
 	Texture2D<float> SceneDepthTexture : register(t12);
 	Texture2D<unorm float3> NormalRoughnessTexture : register(t13);
 
@@ -28,8 +29,15 @@ namespace RTGI
 		return depth < 1.0;
 	}
 
+	// Share of the light that a leaf gets through its back. 0 for all else
+	float LightFromBehind(uint2 pixel)
+	{
+		float3 masks = MasksTexture[pixel];
+		return masks.x > 0.0 ? 0.0 : masks.y;
+	}
+
 	// Light at one pixel of a block for any normal: the square root of the irradiance is root + the sum of normal[i] *
-	// slope[i]. Mirrors RTGI::SetupResources
+	// slope[i]. Mirrors RTGI::CreateResources
 	struct BlockSample
 	{
 		float3 root;

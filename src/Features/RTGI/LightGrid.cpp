@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace RTGIScene
@@ -49,7 +50,7 @@ namespace RTGIScene
 		return true;
 	}
 
-	std::span<const std::uint32_t> LightGrid::Place(std::span<const Sphere> a_lights)
+	std::span<const std::uint32_t> LightGrid::Place(std::span<const Sphere> a_lights, std::span<const std::uint8_t, kRooms> a_rooms)
 	{
 		constexpr float kFar = std::numeric_limits<float>::max();
 		float reach = 0.0f;
@@ -90,6 +91,7 @@ namespace RTGIScene
 			words[4 + axis] = counts[axis];
 		}
 		words[3] = std::bit_cast<std::uint32_t>(1.0f / side);
+		std::memcpy(words.data() + kPlacement, a_rooms.data(), a_rooms.size_bytes());
 		// Counting sort by cell. Inserting advances each offset to the start of the next list, so shift them back afterwards
 		auto* starts = words.data() + kHeader;
 		for (const auto& entry : entries)

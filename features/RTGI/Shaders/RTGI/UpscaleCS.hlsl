@@ -36,7 +36,7 @@ namespace RTGI
 		float2 f = frac((float2(inBlock) + 0.5) / float(BLOCK) + 0.5);
 		float planeScale = 1.0 / max(0.01 * length(position), 0.1);
 		float weightSum = 0.0;
-		float3 root = 0.0;
+		float3 root = 0.0, turning = 0.0;
 		[unroll] for (uint i = 0; i < 4; i++)
 		{
 			uint2 offset = uint2(i & 1, i >> 1);
@@ -49,12 +49,13 @@ namespace RTGI
 				float plane = dot(normal, near.position - position) * planeScale;
 				float facing = saturate(dot(GroupNormal[first + layer], normal));
 				float weight = share * exp(-plane * plane) * facing * facing;
-				root += weight * (near.root + normal.x * near.slope[0] + normal.y * near.slope[1] + normal.z * near.slope[2]);
+				root += weight * near.root;
+				turning += weight * (normal.x * near.slope[0] + normal.y * near.slope[1] + normal.z * near.slope[2]);
 				weightSum += weight;
 			}
 		}
-		root = max(root, 0.0) / max(weightSum, 1e-3);
-		irradiance = root * root;
+		float3 front = max(root + turning, 0.0) / max(weightSum, 1e-3), back = max(root - turning, 0.0) / max(weightSum, 1e-3);
+		irradiance = lerp(front * front, back * back, LightFromBehind(pixel));
 		return weightSum >= 1e-3;
 	}
 }

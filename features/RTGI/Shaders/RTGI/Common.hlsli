@@ -31,24 +31,26 @@ namespace RTGI
 	static const uint DISTANCE_TILE = 16;
 	static const uint RADIANCE_TEXELS = 30;
 	static const uint RADIANCE_TILE = RADIANCE_TEXELS + 2;
-	static const float RADIANCE_SHARPNESS = 0.2551 * RADIANCE_TEXELS * RADIANCE_TEXELS;  // Cosine power of a texel's lobe, about as wide as the texel spacing
-	static const uint BLOCK = 8;                                                         // Upscaling block side in pixels
-	static const float IRRADIANCE_GAMMA = 5.0;                                           // Stored as (E / most)^(1 / gamma), so that blending is perceptually even
-	static const float MOST_IRRADIANCE = 32.0;                                           // Largest value the 10 bit irradiance map can hold
-	static const float NEAREST_REACH = 35.0;                                             // Shortest distance the reflection maps can hold
-	static const uint PROBE_BACKFACES = 0x3F;                                            // Fixed rays that saw a back face
-	static const uint PROBE_SHELTER_SHIFT = 6;                                           // Share of the rain that reaches the probe
-	static const uint PROBE_SHELTER = 0x7F;                                              // Its largest value
-	static const uint PROBE_INACTIVE = 0x2000;                                           // Inside geometry or far from every surface
-	static const uint PROBE_RELIT = 0x4000;                                              // All light has changed: the next update drops the stored light
-	static const uint PROBE_FADE_SHIFT = 15;                                             // Fade-in progress of a new probe
-	static const uint PROBE_FADE = 0x3F;                                                 // Its largest value
-	static const uint PROBE_UPDATES_SHIFT = 21;                                          // Updates since the probe was placed or moved
-	static const uint PROBE_UPDATES = 0x1F;                                              // Their largest value
-	static const uint PROBE_MOVES_SHIFT = 26;                                            // Relocations in a row
+	static const uint RADIANCE_LEVELS = 3;       // Mips of the reflection maps. Each halves the tiles, which have their own border
+	static const float LOBE_SHARPNESS = 0.2551;  // Cosine power of a texel's lobe over the square of the texels per side. About as wide as the texel spacing
+	static const uint BLOCK = 8;                 // Upscaling block side in pixels
+	static const float IRRADIANCE_GAMMA = 5.0;   // Stored as (E / most)^(1 / gamma), so that blending is perceptually even
+	static const float MOST_IRRADIANCE = 32.0;   // Largest value the 10 bit irradiance map can hold
+	static const float MOST_GRADIENT = 3.0;      // Largest change of the light over one spacing that the map can hold, as an exponent
+	static const float NEAREST_REACH = 35.0;     // Shortest distance the reflection maps can hold
+	static const uint PROBE_BACKFACES = 0x3F;    // Fixed rays that saw a back face
+	static const uint PROBE_SHELTER_SHIFT = 6;   // Share of the rain that reaches the probe
+	static const uint PROBE_SHELTER = 0x7F;      // Its largest value
+	static const uint PROBE_INACTIVE = 0x2000;   // Inside geometry or far from every surface
+	static const uint PROBE_RELIT = 0x4000;      // All light has changed: the next update drops the stored light
+	static const uint PROBE_FADE_SHIFT = 15;     // Fade-in progress of a new probe
+	static const uint PROBE_FADE = 0x3F;         // Its largest value
+	static const uint PROBE_UPDATES_SHIFT = 21;  // Updates since the probe was placed or moved
+	static const uint PROBE_UPDATES = 0x1F;      // Their largest value
+	static const uint PROBE_MOVES_SHIFT = 26;    // Moves in a row
 	static const uint PROBE_MOVES = 0xF;
-	static const uint PROBE_TRACED = 0x40000000;    // Has light
-	static const float MAX_RAY_DISTANCE = 60000.0;  // Fits a half float
+	static const uint PROBE_TRACED = 0x40000000;  // Has light
+	static const float MAX_RAY_DISTANCE = 60000.0;
 
 #if defined(RTGI_FORWARD)
 	// A structured buffer, as the game's shaders have no free constant buffer slot
@@ -90,7 +92,7 @@ namespace RTGI
 		uint Restart;   // 1: all probes start again, as the scene has changed. 2: all light has changed
 		uint2 Dimensions;
 		uint BlocksX;
-		float Smoothing;     // Share of its history a probe keeps per update
+		float Hysteresis;    // Share of its history a probe keeps per update, if there were 60 per second
 		float4 RayRotation;  // Unit quaternion of this frame
 		float3 RainSource;   // Direction towards the rain's origin
 		float UpdateShare;   // Share of an update that a probe at the full rate gets in this frame
@@ -102,11 +104,13 @@ namespace RTGI
 		uint FadeStep;    // Fade-in progress per frame
 		uint MultiBounce;
 		uint DebugView;
-		float SurfaceAmbient;  // Share of the game's ambient light that surfaces on screen get besides the probes' light
-		uint SunMode;          // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
-		float HitAmbient;      // Share of the game's ambient light that ray hits get
-		float BounceExponent;  // Applied to the albedo of ray hits. Below 1, light bounces brighter
-		uint GameLight;        // The probes do not light surfaces: they have the game's ambient and directional light
+		float SurfaceAmbient;    // Share of the game's ambient light that surfaces on screen get besides the probes' light
+		uint SunMode;            // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
+		float HitAmbient;        // Share of the game's ambient light that ray hits get
+		float BounceExponent;    // Applied to the albedo of ray hits. Below 1, light bounces brighter
+		uint GameLight;          // The probes do not light surfaces: they have the game's ambient and directional light
+		float FrameTime;         // Seconds, limited after long frames
+		float FullRateDistance;  // Beyond this, the time between updates grows in proportion to the distance
 	};
 
 #	if defined(PROBE_TABLE)
@@ -180,24 +184,32 @@ namespace RTGI
 		along = cross(direction, across);
 	}
 
-	// Four half floats. UnpackRay reverses it
-	uint2 PackHalf(float4 v)
+	// Light in the encoding of the irradiance map
+	float3 EncodeLight(float3 light)
 	{
-		uint4 h = f32tof16(v);
-		return h.xz | h.yw << 16;
+		return pow(saturate(light / MOST_IRRADIANCE), 1.0 / IRRADIANCE_GAMMA);
 	}
 
-	// Radiance and distance as four half floats. Distance 0 means not traced, below 0 a back face
-	uint2 PackRay(float3 radiance, float range)
+	// Radiance with 10 bits per channel and at most MOST_IRRADIANCE, the distance as a half float, and the plane that was hit.
+	// Distance 0 means not traced, below 0 a back face
+	uint2 PackRay(float3 radiance, float range, float3 plane)
 	{
-		radiance = min(radiance, 60000.0);
-		float stored = clamp(abs(range), 1e-3, MAX_RAY_DISTANCE);
-		return PackHalf(float4(radiance, range < 0.0 ? -stored : stored));
+		uint3 stored = uint3(EncodeLight(radiance) * 1023.0 + 0.5);
+		float distance = clamp(abs(range), 1e-3, MAX_RAY_DISTANCE);
+		int2 facing = int2(round(OctEncode(plane) * 127.0));
+		return uint2(stored.r | stored.g << 10 | stored.b << 20, f32tof16(range < 0.0 ? -distance : distance) | (facing.x & 0xFF) << 16 | (facing.y & 0xFF) << 24);
 	}
 
 	float4 UnpackRay(uint2 p)
 	{
-		return f16tof32(uint4(p.x & 0xFFFF, p.x >> 16, p.y & 0xFFFF, p.y >> 16));
+		float3 stored = float3(uint3(p.x, p.x >> 10, p.x >> 20) & 0x3FF) / 1023.0, square = stored * stored;
+		return float4(MOST_IRRADIANCE * square * square * stored, f16tof32(p.y));
+	}
+
+	// Normal of the plane that a ray hit, on the side of the ray
+	float3 UnpackPlane(uint2 p)
+	{
+		return OctDecode(float2(int2(p.y << 8, p.y) >> 24) / 127.0);
 	}
 
 	// Whether a stored distance is that of a ray that hit nothing
@@ -258,6 +270,13 @@ namespace RTGI
 		return texel / float2(AtlasTiles() * tileSize);
 	}
 
+	// The irradiance atlas holds the light in its left half and the gradients in its right half
+	float2 IrradianceUV(uint2 tile, float3 direction, bool gradient)
+	{
+		float2 uv = AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, direction);
+		return float2(0.5 * uv.x + (gradient ? 0.5 : 0.0), uv.y);
+	}
+
 	// The inner texel that an octahedral border texel copies
 	uint2 BorderSource(int2 texel, int texels)
 	{
@@ -294,12 +313,6 @@ namespace RTGI
 		return i.y + (texel.x == 1 ? 2 : 3) * texels;
 	}
 
-	// Light in the irradiance map's encoding, and back
-	float3 EncodeIrradiance(float3 light)
-	{
-		return pow(saturate(light / MOST_IRRADIANCE), 1.0 / IRRADIANCE_GAMMA);
-	}
-
 	// The square root of the stored light. Probes are blended as square roots
 	float3 IrradianceRoot(float3 stored)
 	{
@@ -315,6 +328,14 @@ namespace RTGI
 	float DecodeReach(float stored)
 	{
 		return NEAREST_REACH / max(stored * stored, NEAREST_REACH / MAX_RAY_DISTANCE);
+	}
+
+	// How much brighter the light of a probe is at a distance from it, from its stored gradient. As an exponential, which is
+	// never negative and does not grow without limit where the gradient no longer holds
+	float GradientScale(float3 stored, float3 away)
+	{
+		static const float LIMIT = 1.0;
+		return exp(clamp(dot((stored * 2.0 - 1.0) * MOST_GRADIENT, away) / Spacing, -LIMIT, LIMIT));
 	}
 
 #if !defined(RTGI_FORWARD)
@@ -344,11 +365,13 @@ namespace RTGI
 		return ray < FIXED_RAYS ? direction : Rotate(direction, RayRotation);
 	}
 
-	// The share of its history that a probe keeps in an update. The first updates after it was placed or moved are averaged
-	float History(uint info, float most)
+	// The share of its history that a probe keeps in an update: as much as if there had been 60 updates per second since the
+	// last one that each keep the given share. Updates that follow each other quickly after a placement or a move are averaged
+	float History(uint info, float keptPerUpdate, float seconds, float least = 0.0)
 	{
+		static const float REFERENCE_RATE = 60.0;
 		float updates = float(info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES);
-		return min(most, updates / (updates + 1.0));
+		return min(max(pow(abs(keptPerUpdate), REFERENCE_RATE * seconds), least), updates / (updates + 1.0));
 	}
 
 	// Rounds up or down at random to the precision of a map, so that small steps are not lost on average
@@ -361,6 +384,11 @@ namespace RTGI
 	float3 StoreUnorm10(float3 value, uint2 texel)
 	{
 		return floor(saturate(value) * 1023.0 + RandomRounding(texel).rgb) / 1023.0;
+	}
+
+	float2 StoreUnorm8(float2 value, uint2 texel)
+	{
+		return floor(saturate(value) * 255.0 + RandomRounding(texel).rg) / 255.0;
 	}
 
 	// For R11G11B10_FLOAT, which has 6, 6 and 5 bits of mantissa

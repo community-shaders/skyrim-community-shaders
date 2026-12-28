@@ -37,10 +37,12 @@ namespace RTGI
 		uint vertex2;
 	};
 
+	static const uint ROOM_SHIFT = 24;
+
 	struct BvhInstance
 	{
 		float4 worldToObject[3];
-		uint firstNode;
+		uint firstNode;  // And from ROOM_SHIFT the object's room, 0 without one
 		uint firstTriangle;
 		uint firstSample;
 		uint flags;
@@ -86,6 +88,11 @@ namespace RTGI
 #else
 		return Instances[index];
 #endif
+	}
+
+	uint RoomOf(uint index)
+	{
+		return LoadInstance(index).firstNode >> ROOM_SHIFT;
 	}
 
 	BvhNode LoadTopNode(uint index)
@@ -231,6 +238,15 @@ namespace RTGI
 	float HitSnow(Hit hit)
 	{
 		return dot(SampleByte(HitSamples(hit, 1), 2), SampleWeights(hit.barycentrics));
+	}
+
+	// Normal of the triangle that a ray hit, on the side of the ray
+	float3 HitPlane(Hit hit, float3 direction)
+	{
+		BvhInstance instance = LoadInstance(hit.instance);
+		float3 n = cross(Triangles[hit.primitive].e1, Triangles[hit.primitive].e2);
+		n = normalize(n.x * instance.worldToObject[0].xyz + n.y * instance.worldToObject[1].xyz + n.z * instance.worldToObject[2].xyz);
+		return dot(n, direction) > 0.0 ? -n : n;
 	}
 
 	// Baked normal of the front face in world space
@@ -394,7 +410,7 @@ namespace RTGI
 			if (instances >> top & 1) {
 				instanceIndex = node;
 				BvhInstance instance = LoadInstance(instanceIndex);
-				firstNode = instance.firstNode;
+				firstNode = instance.firstNode & ((1u << ROOM_SHIFT) - 1);
 				firstTriangle = instance.firstTriangle;
 				firstSample = instance.firstSample;
 				flags = instance.flags;

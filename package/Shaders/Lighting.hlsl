@@ -1005,9 +1005,6 @@ bool HasBackLighting()
 #	if defined(RAYTRACED_GI)
 #		include "RTGI/Forward.hlsli"
 #	endif
-#	if defined(RAYTRACED_GI) && defined(DEFERRED)
-#		include "RTGI/LightOcclusion.hlsli"
-#	endif
 
 #	if defined(WETNESS_EFFECTS)
 /** @brief Whether rain follows the model instead of the world, so it does not slide over animated meshes. */
@@ -2931,13 +2928,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float shadowMapDetailedShadow = dirDetailedShadow;
 
-#	if defined(RAYTRACED_GI) && defined(DEFERRED)
-	RTGI::LightOcclusion lightOcclusion = RTGI::NoLightOcclusion();
-	if (inWorld && !inReflection)
-		lightOcclusion = RTGI::LoadLightOcclusion(input.Position.xyz, input.WorldPosition.xyz, vertexNormal.xyz);
-	dirDetailedShadow *= RTGI::LightVisibility(lightOcclusion, DirLightDirection);
-#	endif
-
 #	if defined(EMAT) && defined(LANDSCAPE)
 	// The terrain parallax shadow base height (sh0) is read only by the directional shadow below and by
 	// point-light shadows (hasTerrainParallaxShadow), so it is sampled here, once the directional light's
@@ -3139,9 +3129,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 
 		float3 normalizedLightDirection = normalize(lightDirection);
-#			if defined(RAYTRACED_GI) && defined(DEFERRED)
-		lightShadow *= RTGI::LightVisibility(lightOcclusion, normalizedLightDirection);
-#			endif
 
 		DirectContext pointLightContext;
 		DirectLightingOutput pointLightOutput;
@@ -3307,9 +3294,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float pointLightShadow = lightShadow * parallaxShadow;
 		// Transmission and other soft light keep pointLightShadow: they are lit from behind.
 		float pointLightDetailedShadow = pointLightShadow;
-#			if defined(RAYTRACED_GI) && defined(DEFERRED)
-		pointLightDetailedShadow *= RTGI::LightVisibility(lightOcclusion, normalizedLightDirection);
-#			endif
 #			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
 		if (lightIndex >= LightLimitFix::NumStrictLights && (light.lightFlags & LightLimitFix::LightFlags::ContactShadow))
 			pointLightDetailedShadow *= ScreenSpaceShadows::GetLocalContactFaceShadow(contactFaceNormal, normalizedLightDirection);
@@ -3611,6 +3595,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 	float3 outputAlbedo = indirectLobeWeights.diffuse * vertexColor.xyz;
+	float lightFromBehind = 0.0;  // Share of the ambient light that a thin surface gets through its back. Read by RTGI's Screen.hlsli
 
 #	if defined(RAYTRACED_GI) && (defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX) || defined(EYE))
 	{
@@ -3950,6 +3935,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	psout.MotionVectors.zw = float2(0.0, psout.Diffuse.w);
 	psout.Specular = float4(specularColor, psout.Diffuse.w);
+#		if defined(RAYTRACED_GI) && defined(TREE_ANIM) && defined(DO_ALPHA_TEST) && !defined(TRUE_PBR)
+	// Leaves pass on some of the light on their other side, as if this much of the albedo were added for it
+	static const float LEAF_TRANSMISSION = 1.0 / Math::PI;
+	outputAlbedo = ColorManagement::LinearToScene(ColorManagement::SceneToLinear(outputAlbedo) * (1.0 + LEAF_TRANSMISSION));
+	lightFromBehind = LEAF_TRANSMISSION / (1.0 + LEAF_TRANSMISSION);
+#		endif
 	psout.Albedo = float4(outputAlbedo, psout.Diffuse.w);
 
 #		if defined(WETNESS_EFFECTS)
@@ -3983,9 +3974,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		psout.Albedo.xyz /= max(masks2AO, EPSILON_DIVISION);
 #			endif
 	}
-	psout.Masks = float4(skinSSSAmount, !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsBeastRace), masksZ, psout.Diffuse.w);
+	const bool human = !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsBeastRace);
+	psout.Masks = float4(skinSSSAmount, skinSSSAmount > 0.0 ? human : 0.0, masksZ, psout.Diffuse.w);
 #		else
-	psout.Masks = float4(0, 0, masksZ, psout.Diffuse.w);
+	psout.Masks = float4(0, lightFromBehind, masksZ, psout.Diffuse.w);
 #		endif
 
 	// Stored as 1 - AO so the cleared default (0) means no occlusion

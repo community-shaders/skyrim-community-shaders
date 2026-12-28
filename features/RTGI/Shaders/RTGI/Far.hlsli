@@ -17,8 +17,8 @@
 namespace RTGI
 {
 	// Unoccluded ambient light for a normal, linear: the game's, or the image based lighting's if enabled. surroundings
-	// adds its environment term to the sky's. Light on its way to a probe must leave it out, as it is made from the probes
-	// and the light would grow with every bounce
+	// adds its environment term to the sky's. Light on its way to a probe must leave it out if it is made from the probes, as
+	// the light would grow with every bounce. From DALC mode 2 on, that term is the game's ambient light
 	float3 FarAmbient(float3 normal, bool surroundings)
 	{
 		float3 ambient = Color::Ambient(max(0.0, SharedData::GetAmbient(normal)));

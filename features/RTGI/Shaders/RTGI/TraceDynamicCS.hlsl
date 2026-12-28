@@ -30,7 +30,7 @@ namespace RTGI
 		found.pixel = pixel.x | pixel.y << 16;
 		found.normal = PackDirection(hit.frontFace ? facing : -facing);
 		found.albedo = PackColor(color);
-		found.glow = uint2(glow.x | glow.y << 16, glow.z);
+		found.glow = uint2(glow.x | glow.y << 16, glow.z | RoomOf(hit.instance) << 16);
 		uint place, before, capacity, stride;
 		HitsRW.GetDimensions(capacity, stride);
 		InterlockedAdd(ArgumentsRW[3], 1, place);

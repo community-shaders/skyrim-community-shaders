@@ -4,34 +4,37 @@ StructuredBuffer<uint> ProbeUse : register(t0);
 RWBuffer<uint> ProbeTableRW : register(u0);
 RWStructuredBuffer<uint2> ProbeCellRW : register(u1);
 RWStructuredBuffer<uint> ProbeInfoRW : register(u2);
-RWStructuredBuffer<float> ProbeDueRW : register(u3);   // Accumulated share of an update. One is due at 1
+RWStructuredBuffer<float3> ProbeDueRW : register(u3);  // Accumulated share of an update, which is due at 1, the seconds since the last, and the share since the last use
 RWStructuredBuffer<uint> FreeProbesRW : register(u4);  // Their number, then their indices
 RWStructuredBuffer<uint> TraceListRW : register(u5);
 RWBuffer<uint> TraceArgumentsRW : register(u6);  // Dispatch arguments of the trace, of one group per probe, and of one group per PROBES_PER_GROUP
 RWStructuredBuffer<uint> CountsRW : register(u7);
 
-groupshared uint GroupOldest;  // Probes of older classes are released, and this share of the next younger one
+groupshared uint GroupMissing;  // Probes to release in this frame
+groupshared uint GroupOldest;   // They come from the classes older than this one, and this share of it
 groupshared float GroupReleased;
-groupshared float GroupShare;
+groupshared float GroupShare;  // Of an update that a probe with a rate of 1 is due in this frame
 
 namespace RTGI
 {
-	static const float FULL_RATE_DISTANCE = 1120.0;  // 16 m. Beyond this, the update interval grows in proportion to the distance
-	static const float LIGHTING_RATE = 0.5;          // Of probes that are not visible but light visible ones
-	static const float HIDDEN_RATE = 0.25;           // Of all others, and of inactive ones on top
-	static const float MOST_UPDATES = 96.0;          // Of probes that already have light, per frame
-	static const uint MOST_NEW = 192;                // Probes without light traced per frame
-	static const uint TRACE_GROUPS = 4;              // Per probe. Mirrors TraceProbesCS.hlsl
-	static const uint PROBES_PER_GROUP = 16;         // Mirrors MoveProbesCS.hlsl
+	static const float LIGHTING_RATE = 0.5;  // Of probes that are not visible but light visible ones
+	static const float HIDDEN_RATE = 0.25;   // Of all others, and of inactive ones on top
+	// The most probes traced per second and per frame. Slow frames do not get slower by tracing more
+	static const float UPDATES_PER_SECOND = 2880.0, MOST_UPDATES = 96.0;  // Regular updates, on average
+	static const float NEW_PER_SECOND = 5760.0, MOST_NEW = 192.0;         // Of probes just placed or moved, and after a jump of the light
+	static const float REPLACED_PER_SECOND = 480.0;                       // Probes released to make room for those that rays request
+	static const uint TRACE_GROUPS = 4;                                   // Per probe. Mirrors TraceProbesCS.hlsl
+	static const uint PROBES_PER_GROUP = 16;                              // Mirrors MoveProbesCS.hlsl
 
 	// CountsRW holds two sets, of this frame and of the last
-	static const uint RATES = 0;  // Sum of the update rates of all probes, times RATE_SCALE
-	static const uint NEW = 1;    // Probes that wait for their first light
-	static const uint SEEN = 2;   // For the statistics, like the next
-	static const uint AGES = 4;   // Probes by how dispensable they are, see AgeClass
-	static const uint AGE_CLASSES = 28;
+	static const uint RATES = 0;     // Sum of the update rates of all probes, times RATE_SCALE
+	static const uint NEW = 1;       // Probes to trace as soon as possible: just placed, moved or woken, and all after a restart
+	static const uint SEEN = 2;      // For the statistics
+	static const uint MISSING = 3;   // Probes to release
+	static const uint RELEASED = 4;  // Probes chosen for it
+	static const uint AGES = 5;      // Probes by the time since their last use, see AgeClass
+	static const uint AGE_CLASSES = 27;
 	static const uint VISIBLE_CLASS = 0;
-	static const uint LIGHTING_CLASS = 1;  // Not visible, but light visible ones
 	static const uint SET = 32;
 	static const float RATE_SCALE = 1024.0;
 
@@ -40,27 +43,34 @@ namespace RTGI
 		return ((Frame - ago) & 1) * SET + kind;
 	}
 
-	// Of a probe that nothing uses, two classes per doubling of the time since its last use
-	uint AgeClass(uint age)
+	// Of a probe that is not visible, two classes per doubling of the time since its last use. The time counts in updates, as
+	// distant probes are also used less often: the probes around them update more slowly
+	uint AgeClass(float updates)
 	{
-		return min(LIGHTING_CLASS + 1 + uint(2.0 * log2(float(age + 1))), AGE_CLASSES - 1);
+		return min(VISIBLE_CLASS + 1 + uint(2.0 * log2(8.0 * updates + 1.0)), AGE_CLASSES - 1);
 	}
 
-	// Decides which classes to release so that enough probes are free, by the numbers of the last frame
-	void ChooseReleased(out uint oldestKept, out float shareReleased)
+	// Decides how many probes to release and which classes they come from, by the numbers of the last frame. Below half of the
+	// reserve all that is missing is released at once, for the screen. The other half refills slowly, and rays may use its upper
+	// part, see PlaceProbesCS.hlsl. In wide views rays reach more grid points than the pool has probes, so with a faster refill
+	// probes would come and go before they have any light and use up the rays of all others
+	void ChooseReleased(out uint missing, out uint oldestKept, out float shareReleased)
 	{
-		uint free = FreeProbesRW[0], found = 0;
+		// Other groups may have released some already, so the first group decides, which sees the fewest
+		int free = FreeProbesRW[0];
+		uint wanted = free < int(RESERVE) ? uint(max(float(int(RESERVE / 2) - free), REPLACED_PER_SECOND * FrameTime + 0.5)) : 0;
+		InterlockedMax(CountsRW[Counter(MISSING, 0)], wanted, missing);
+		missing = max(missing, wanted);
+		float found = 0.0;
 		oldestKept = AGE_CLASSES;
 		shareReleased = 0.0;
 		[loop] for (uint candidate = AGE_CLASSES - 1; candidate > VISIBLE_CLASS; candidate--)
 		{
-			// Probes that light visible ones only give way to visible ones, which take the last half of the reserve
-			uint wanted = candidate == LIGHTING_CLASS ? RESERVE / 2 : RESERVE;
-			if (free + found >= wanted)
+			if (found >= float(missing))
 				return;
-			uint count = CountsRW[Counter(AGES + candidate, 1)];
+			float count = float(CountsRW[Counter(AGES + candidate, 1)]);
 			oldestKept = candidate;
-			shareReleased = min(float(wanted - free - found) / float(max(count, 1)), 1.0);
+			shareReleased = min((float(missing) - found) / max(count, 1.0), 1.0);
 			found += count;
 		}
 	}
@@ -82,16 +92,24 @@ namespace RTGI
 			return;
 		int3 coord = UnpackCell(cell);
 		uint use = ProbeUse[probe], age = Frame - (use >> 1);
-		float rate = min(FULL_RATE_DISTANCE / max(distance(float3(coord) * Spacing, GridEye), 1.0), 1.0);
+		float rate = min(FullRateDistance / max(distance(float3(coord) * Spacing, GridEye), 1.0), 1.0);
 		bool seen = !(use & 1) && age <= 1;
 		// Rays mark the probes that light them once per update of the probe that they belong to
-		bool lights = (use & 1) && float(age) * rate * GroupShare <= 1.5;
-		uint ageClass = seen ? VISIBLE_CLASS : lights ? LIGHTING_CLASS :
-		                                                AgeClass(age);
-		bool released = ageClass > GroupOldest || (ageClass == GroupOldest && HashFloat(probe + Hash(Frame)) < GroupReleased);
+		float3 due = ProbeDueRW[probe];
+		due.z = (age <= 1 ? 0.0 : due.z) + rate * GroupShare;
+		bool lights = (use & 1) && due.z <= 1.5;
+		uint ageClass = seen ? VISIBLE_CLASS : AgeClass(due.z);
 		bool inWindow = all(coord >= GridBase) && all(coord < GridBase + GRID_COUNTS), near = all(coord >= NearCorner) && all(coord < NearCorner + NEAR_COUNTS);
+		bool released = !near && (ageClass > GroupOldest || (ageClass == GroupOldest && HashFloat(probe + Hash(Frame)) < GroupReleased));
+		// Some have grown older than any that the last frame has counted, so there can be more than needed
+		[branch] if (released && inWindow)
+		{
+			uint order;
+			InterlockedAdd(CountsRW[Counter(RELEASED, 0)], 1, order);
+			released = order < GroupMissing;
+		}
 		// A point outside the window shares its table entry with one inside, whose probe may only be placed after this
-		if (!inWindow || (!near && released)) {
+		if (!inWindow || released) {
 			uint3 counts = uint3(GRID_COUNTS), place = uint3(coord + 256 * GRID_COUNTS) % counts;
 			Release(probe, place.x + counts.x * (place.y + counts.y * place.z));
 			return;
@@ -112,23 +130,26 @@ namespace RTGI
 			info |= PROBE_RELIT;
 		// Probes that were just placed or moved, and all after a sudden change of the light, are traced as soon as possible
 		bool wanted = !(info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES) || (info & PROBE_RELIT);
-		float due = min(ProbeDueRW[probe] + rate * GroupShare, 2.0);
+		due.x = min(due.x + (wanted ? 0.0 : rate * GroupShare), 2.0);
+		due.y += FrameTime;
 		uint slot = MOST_TRACED;
 		[branch] if (wanted)
 		{
 			uint order;
 			InterlockedAdd(CountsRW[Counter(NEW, 0)], 1, order);
-			if (order < MOST_NEW)
+			if (float(order) < min(NEW_PER_SECOND * FrameTime, MOST_NEW))
 				InterlockedAdd(TraceArgumentsRW[3], 1, slot);
 		}
-		else if (due >= 1.0) InterlockedAdd(TraceArgumentsRW[3], 1, slot);
+		else if (due.x >= 1.0) InterlockedAdd(TraceArgumentsRW[3], 1, slot);
 		// Those that do not fit into the list stay due
 		[branch] if (slot < MOST_TRACED)
 		{
 			TraceListRW[slot] = probe;
 			InterlockedAdd(TraceArgumentsRW[0], TRACE_GROUPS);
 			InterlockedMax(TraceArgumentsRW[6], slot / PROBES_PER_GROUP + 1);
-			due = max(due - 1.0, 0.0);
+			// Probes placed together start with different shares, which their first trace leaves as they are
+			if (!wanted)
+				due.x -= 1.0;
 		}
 		ProbeDueRW[probe] = due;
 		InterlockedAdd(CountsRW[Counter(RATES, 0)], uint(rate * RATE_SCALE));
@@ -146,8 +167,8 @@ namespace RTGI
 // limited by lowering the rates of all, so slow frames and large scenes take longer per update instead of costing more
 [numthreads(64, 1, 1)] void main(uint probe : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
 	if (thread == 0) {
-		RTGI::ChooseReleased(GroupOldest, GroupReleased);
-		GroupShare = min(RTGI::UpdateShare, RTGI::MOST_UPDATES * RTGI::RATE_SCALE / max(float(CountsRW[RTGI::Counter(RTGI::RATES, 1)]), 1.0));
+		RTGI::ChooseReleased(GroupMissing, GroupOldest, GroupReleased);
+		GroupShare = min(RTGI::UpdateShare, min(RTGI::UPDATES_PER_SECOND * RTGI::FrameTime, RTGI::MOST_UPDATES) * RTGI::RATE_SCALE / max(float(CountsRW[RTGI::Counter(RTGI::RATES, 1)]), 1.0));
 	}
 	GroupMemoryBarrierWithGroupSync();
 	RTGI::Schedule(probe);

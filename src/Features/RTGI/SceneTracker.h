@@ -99,6 +99,9 @@ namespace RTGIScene
 		/** @brief Top level nodes, instances, nodes, triangles, colours, glow colours. */
 		std::array<ID3D11ShaderResourceView*, 6> Views() const;
 		const Statistics& GetStatistics() const { return statistics; }
+		/** @brief The rooms and portals of the cell that contain objects. Element i is room i + 1 of an instance. For comparison
+		 *  only, not referenced. */
+		std::span<const RE::NiNode* const> Rooms() const { return rooms; }
 
 	private:
 		struct Mesh
@@ -182,6 +185,7 @@ namespace RTGIScene
 			RE::NiTransform world;
 			Bounds bounds;
 			std::uint32_t firstNode, firstTriangle, firstSample, flags;
+			std::uint8_t room = 0;
 		};
 
 		struct Instance
@@ -201,6 +205,7 @@ namespace RTGIScene
 			Colors* colors = nullptr;
 			Colors* nextColors = nullptr;   ///< Of a changed material. Replace colors once they are baked
 			std::uint8_t kind = 0;          ///< EffectKind of an effect
+			std::uint8_t room = 0;          ///< 1 + index in rooms, or 0 without one
 			Placement pose{};               ///< Its own copy of the mesh in the last pose, if copied
 			std::uint64_t walk = 0;         ///< Index of the walk that last visited it
 			std::uint64_t movingUntil = 0;  ///< Frame until which its transform is read every frame
@@ -209,7 +214,7 @@ namespace RTGIScene
 			bool usable = true;
 			bool posed = false;    ///< Posed by its bones
 			bool copied = false;   ///< Has its own copy of the mesh to pose
-			bool dynamic = false;  ///< Belongs to a character or can be pushed by Havok, so it is only in the dynamic BVH
+			bool dynamic = false;  ///< Belongs to a character, can be pushed by Havok, is a projectile in flight or drifts, so it is only in the dynamic BVH
 			bool moving = false;   ///< In the moving tree
 			bool drifts = false;   ///< Small and moves by itself, such as a butterfly. Counts as dynamic
 			bool hidden = false;   ///< The game does not draw it at the moment
@@ -283,12 +288,13 @@ namespace RTGIScene
 		void RequestStill();
 		void Move(Instance& a_instance);
 		void UploadMoving();
-		/** @brief Frees unused meshes, the longest unused first, until the buffers have room for a new one or none is left. */
-		void MakeRoom(const MeshData& a_data);
+		/** @brief Frees unused meshes, the longest unused first, until the buffers have room for these counts of elements or none is left. */
+		void MakeRoom(std::uint32_t a_nodes, std::uint32_t a_triangles, std::uint32_t a_vertices, std::uint32_t a_skin);
 		/** @brief The baked samples for a mesh with a material. Allocates them if it is their first user. */
 		Colors* UseColors(const Mesh& a_mesh, const Material& a_material, bool a_water);
 		void ReleaseColors(Colors& a_colors);
 		void ReadPortals();
+		std::uint8_t RoomOf(RE::BSGeometry& a_geometry);
 		/** @brief Whether an object is below the root of the scene, or below one that only the portal graph lists. */
 		bool InScene(const RE::NiAVObject* a_object) const;
 		void PushRoots();
@@ -306,6 +312,7 @@ namespace RTGIScene
 		bool updated = false;                                 ///< Update ran this frame
 		std::vector<RE::NiPointer<RE::NiAVObject>> walkStack;
 		std::vector<const RE::NiAVObject*> portalObjects;  ///< Objects that only the portal graph lists. For comparison only, not referenced
+		std::vector<const RE::NiNode*> rooms;              ///< See Rooms
 		std::uint32_t thread = 0;                          ///< The one that calls Update. Objects of the game are only released there
 		std::uint64_t walkIndex = 1;
 		std::uint64_t resetWalk = 1;  ///< Index of the first walk after the last Reset

@@ -46,7 +46,7 @@ namespace RTGI
 		uint pixel;
 		uint normal;  // Octahedral, facing the ray's origin
 		uint albedo;  // Encoded like the samples' colours
-		uint2 glow;   // Half floats
+		uint2 glow;   // Three half floats, then the room
 	};
 
 	// Share of the reflection that the rays provide for a lobe of this width, and the width they use. The probes provide the

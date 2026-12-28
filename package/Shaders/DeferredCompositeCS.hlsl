@@ -86,7 +86,12 @@ SamplerState LinearSampler : register(s0);
 #if defined(RAYTRACED_GI)
 	// The first person model is drawn after the depth prepass, so there the texture holds the occlusion of what is behind it
 	static const float FIRST_PERSON_DEPTH = 18.0;  // Units. Just beyond the near plane, where hardly anything else is
-	float occlusion = SharedData::GetScreenDepth(depth) < FIRST_PERSON_DEPTH ? 1.0 : RTGIOcclusionTexture[dispatchID.xy].w;
+	float4 occlusion = RTGIOcclusionTexture[dispatchID.xy];
+	occlusion = SharedData::GetScreenDepth(depth) < FIRST_PERSON_DEPTH ? float4(normalWS, 1.0) : float4(normalize(occlusion.xyz * 2.0 - 1.0), occlusion.w);
+	// Leaves are partly transparent, and their gaps are missing from the occluders
+	static const float LEAF_OCCLUSION = 0.7;
+	if (!subsurfaceSkin && MasksTexture[dispatchID.xy].y > 0.0)
+		occlusion.w = lerp(1.0, occlusion.w, LEAF_OCCLUSION);
 	[branch] if (RTGI::Grids[0].Diffuse)
 	{
 		// The game's ambient light was added with the direct light: it is taken out again, and the light the
@@ -117,7 +122,7 @@ SamplerState LinearSampler : register(s0);
 
 		// The albedo carries the vertex colour, its darkening included
 		float3 linAlbedo = ColorManagement::SceneToLinear(albedo);
-		linDiffuseColor = ColorManagement::SceneToLinear(diffuseColor) + RTGIIrradianceTexture[dispatchID.xy] * linAlbedo * occlusion;
+		linDiffuseColor = ColorManagement::SceneToLinear(diffuseColor) + RTGIIrradianceTexture[dispatchID.xy] * linAlbedo * MultiBounceAO(saturate(linAlbedo), occlusion.w);
 	}
 #endif
 
@@ -131,14 +136,15 @@ SamplerState LinearSampler : register(s0);
 		float roughness = 1.0 - glossiness;
 		float3 reflected;
 #if defined(RAYTRACED_GI)
+		float3 visible = MultiBounceAO(saturate(reflectance), RTGI::LobeVisibility(occlusion.xyz, occlusion.w, normalWS, RTGI::LobeDirection(normalWS, view, roughness), roughness));
 		[branch] if (RTGI::Grids[0].Reflections)
 		{
+			// Dynamic objects are traced from the surface, so that light is not occluded
 			float4 dynamic = RTGIDynamicTexture[dispatchID.xy];
 			reflected = RTGI::GatherReflection(positionWS.xyz + FrameBuffer::CameraPosAdjust.xyz, normalWS, view, roughness);
-			reflected = reflected * (1.0 - dynamic.w) + dynamic.rgb;
+			reflected = reflected * visible * (1.0 - dynamic.w) + dynamic.rgb;
 		}
-		else reflected = RTGI::FarAmbient(reflect(-view, normalWS), true);
-		reflected *= occlusion;
+		else reflected = RTGI::FarAmbient(reflect(-view, normalWS), true) * visible;
 #else
 		// No surroundings to look up: a reflection takes the ambient light of its direction
 		float3 direction = reflect(-view, normalWS);

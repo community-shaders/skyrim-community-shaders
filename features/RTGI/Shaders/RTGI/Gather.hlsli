@@ -43,7 +43,7 @@ namespace RTGI
 		// Probes behind the surface count less. Measured from the surface, not from the biased position
 		float3 fromSurface = probePosition - surface;
 		float facing = (dot(fromSurface, normal) / max(length(fromSurface), 1e-2) + 1.0) * 0.5;
-		float weight = (facing * facing + 0.02) * Openness(info);
+		float weight = (facing * facing + 0.2) * Openness(info);
 
 		// Visibility by Chebyshev's inequality from the mean distance and its square. It never reaches 0, so that points no
 		// probe sees still get light
@@ -103,6 +103,13 @@ namespace RTGI
 		}
 	};
 
+	// Square root of the light of a probe at a distance from it
+	float3 ProbeIrradiance(uint2 tile, float3 direction, float3 away)
+	{
+		float3 root = IrradianceRoot(IrradianceAtlas.SampleLevel(LinearClampSampler, IrradianceUV(tile, direction, false), 0).rgb);
+		return root * sqrt(GradientScale(IrradianceAtlas.SampleLevel(LinearClampSampler, IrradianceUV(tile, direction, true), 0).rgb, away));
+	}
+
 	struct Gathered
 	{
 		float3 light[GATHER_DIRECTIONS];
@@ -110,9 +117,9 @@ namespace RTGI
 
 	// Cosine weighted mean radiance over the hemisphere around each direction, from the eight probes around a surface and,
 	// for the share that they do not know, from the ambient light. The directions share the probes' weights, which cost more
-	// than the light. onScreen: false for ray hits, which leave out the environment term of image based lighting: it comes
-	// from the probes, so light could grow with every round. added: the share of the ambient light that the caller adds,
-	// which is not filled in a second time
+	// than the light. onScreen: false for ray hits, whose light comes back to the probes. They leave out what would grow with
+	// every round: an environment term of image based lighting that is made from the probes, and the gradients, whose errors
+	// add light on average. added: the share of the ambient light that the caller adds, which is not filled in a second time
 	Gathered GatherDirections(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool onScreen, float added)
 	{
 		float3 position = surface + normal * NormalBias + view * ViewBias;
@@ -133,10 +140,12 @@ namespace RTGI
 				if (weight <= 0.0)
 					continue;
 				uint2 tile = ProbeTile(probe);
-				weight *= ProbeWeight(info, tile, float3(coord) * Spacing + ProbeData[probe].xyz, surface, position, normal);
+				float3 probePosition = float3(coord) * Spacing + ProbeData[probe].xyz;
+				weight *= ProbeWeight(info, tile, probePosition, surface, position, normal);
+				float3 away = onScreen ? surface - probePosition : 0.0;
 				[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)
 				{
-					result.light[d] += weight * IrradianceRoot(IrradianceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, towards[d]), 0).rgb);
+					result.light[d] += weight * ProbeIrradiance(tile, towards[d], away);
 				}
 				weightSum += weight;
 			}
@@ -186,6 +195,9 @@ namespace RTGI
 	// the screen's request may follow one of a ray
 	void Request(uint place, bool byRay)
 	{
+		// Rays leave half of the list to the screen
+		if (byRay && RequestCountRW[3] >= MAX_REQUESTS / 2)
+			return;
 		uint kind = byRay ? REQUESTED_BY_RAY : REQUESTED, before, listed;
 		InterlockedMax(ProbeTable[place], kind, before);
 		if (before >= kind)
@@ -197,7 +209,7 @@ namespace RTGI
 			RequestsRW[listed] = place | (byRay ? RAY_REQUEST : 0);
 			InterlockedMax(RequestCountRW[0], listed / PLACE_GROUP + 1);
 		}
-		else ProbeTable[place] = 0;
+		else ProbeTable[place] = before;
 	}
 }
 #endif

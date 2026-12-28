@@ -7,7 +7,7 @@ RWStructuredBuffer<uint2> ProbeCellRW : register(u1);
 RWStructuredBuffer<uint> ProbeInfoRW : register(u2);
 RWStructuredBuffer<float4> ProbeDataRW : register(u3);
 RWStructuredBuffer<uint> ProbeUseRW : register(u4);
-RWStructuredBuffer<float> ProbeDueRW : register(u5);
+RWStructuredBuffer<float3> ProbeDueRW : register(u5);
 RWStructuredBuffer<uint> FreeProbesRW : register(u6);  // Their number, then their indices
 
 // Assigns free probes to the requested grid points
@@ -18,9 +18,10 @@ RWStructuredBuffer<uint> FreeProbesRW : register(u6);  // Their number, then the
 	bool byRay = Requests[index] & RTGI::RAY_REQUEST;
 	if (byRay && ProbeTableRW[place] != RTGI::REQUESTED_BY_RAY)
 		return;  // The screen has requested it too
-	// In wide views rays ask for more probes than the pool holds, so they only get spare ones. The limit is lower than the
-	// number that ScheduleProbesCS keeps free, else the two would release and place the same probes over and over
-	if (byRay && int(FreeProbesRW[0]) < int(RTGI::RESERVE * 3 / 4)) {
+	// In wide views rays ask for more probes than the pool holds, so they only get spare ones, by chance. The points that rays
+	// hit most often ask most often, so they are the first to get one
+	float spare = float(int(FreeProbesRW[0]) - int(RTGI::RESERVE * 3 / 4));
+	if (byRay && RTGI::HashFloat(place + RTGI::Hash(RTGI::Frame)) * float(RequestCount[3]) >= spare) {
 		ProbeTableRW[place] = 0;
 		return;
 	}
@@ -38,5 +39,5 @@ RWStructuredBuffer<uint> FreeProbesRW : register(u6);  // Their number, then the
 	ProbeDataRW[probe] = 0.0;
 	ProbeUseRW[probe] = RTGI::Frame << 1 | 1;
 	// Spreads the updates of probes that were placed together
-	ProbeDueRW[probe] = RTGI::HashFloat(probe);
+	ProbeDueRW[probe] = float3(RTGI::HashFloat(probe), 0.0, 0.0);
 }

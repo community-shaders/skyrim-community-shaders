@@ -186,7 +186,7 @@ namespace RTGI
 	// RTGIScene::LightGrid
 	uint2 LightsNear(float3 place)
 	{
-		static const uint HEADER = 8;
+		static const uint HEADER = 72;
 		float3 cell = (place - asfloat(uint3(LightCells[0], LightCells[1], LightCells[2]))) * asfloat(LightCells[3]);
 		uint3 counts = uint3(LightCells[4], LightCells[5], LightCells[6]);
 		if (any(cell < 0.0) || any(cell >= float3(counts)))
@@ -194,6 +194,23 @@ namespace RTGI
 		uint3 at = uint3(cell);
 		uint start = HEADER + at.x + counts.x * (at.y + counts.y * at.z);
 		return HEADER + counts.x * counts.y * counts.z + 1 + uint2(LightCells[start], LightCells[start + 1]);
+	}
+
+	// Bit of an instance's room in the lights' room flags. NO_ROOM if it is in none, or in one that no light is limited to
+	static const uint NO_ROOM = 0xFF;
+	uint RoomBit(uint room)
+	{
+		static const uint ROOMS = 8;
+		return LightCells[ROOMS + (room >> 2)] >> ((room & 3) * 8) & 0xFF;
+	}
+
+	// The game limits some lights to rooms. Objects with NO_ROOM receive all lights. Mirrors LightLimitFix::IsLightIgnored
+	bool LightsRoom(LightLimitFix::Light light, uint bit)
+	{
+		static const uint ROOM_FLAG_COUNT = 128;
+		if (bit >= ROOM_FLAG_COUNT || !(light.lightFlags & LightLimitFix::LightFlags::PortalStrict))
+			return true;
+		return light.roomFlags[bit >> 5] >> (bit & 31) & 1;
 	}
 
 	// Share of a light in the linear sum. Without linear lighting the game adds lights in gamma space, where the linear
@@ -207,10 +224,10 @@ namespace RTGI
 #endif
 	}
 
-	// Radiance reflected by a hit: sun, point lights and the probes' light from earlier frames. All lights are added
-	// without shadows. One of them, picked with a probability equal to its share, decides about the shadow: from a shadow
-	// map that covers the hit, else with a ray. The cost of shadows therefore does not grow with the number of lights
-	float3 ShadeHit(float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint seed)
+	// Radiance reflected by a hit: sun, point lights and the probes' light from earlier frames. Only the sun and the game's
+	// shadow lights cast shadows. One of these, picked with a probability equal to its share, is looked up in a shadow map
+	// that covers the hit, or else traced. The cost of shadows therefore does not grow with the number of lights
+	float3 ShadeHit(float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint room, uint seed)
 	{
 		if (!ShownDirectly)
 			albedo = pow(abs(albedo), BounceExponent);
@@ -226,18 +243,19 @@ namespace RTGI
 
 		static const uint SUN = 0xFFFFFFFF;
 		float3 relative = position - FrameBuffer::CameraPosAdjust.xyz;
-		float3 lights = sun, shares = LightShare(sun), picked = shares, toPicked = sunDirection;
+		float3 lights = sun, shares = LightShare(sun), unshadowed = 0.0, picked = shares, toPicked = sunDirection;
 		float weightSum = dot(shares, 1.0), weightPicked = weightSum, rangePicked = FAR;
 		uint pickedLight = SUN;
 		float pick = HashFloat(seed ^ 0x9E3779B9);
 		uint2 list = LightsNear(relative);
+		uint bit = RoomBit(room);
 		[loop] for (uint i = list.x; i < list.y; i++)
 		{
 			LightLimitFix::Light light = Lights[LightCells[i]];
 			float3 toLight = light.positionWS.xyz - relative;
 			float range2 = dot(toLight, toLight);
 			float facing = dot(toLight, normal);
-			if (facing <= 0.0 || range2 >= light.radius * light.radius)
+			if (facing <= 0.0 || range2 >= light.radius * light.radius || !LightsRoom(light, bit))
 				continue;
 			float range = max(sqrt(range2), 1e-3);
 			float3 contribution = Color::PointLight(light.color) * light.fade * LightLimitFix::GetAttenuation(range, light) * (facing / range);
@@ -247,6 +265,10 @@ namespace RTGI
 				continue;
 			lights += contribution;
 			shares += share;
+			if (!(light.lightFlags & LightLimitFix::LightFlags::ShadowCaster)) {
+				unshadowed += share;
+				continue;
+			}
 			weightSum += weight;
 			// Reservoir sampling that reuses one random number
 			float chance = weight / weightSum;
@@ -266,7 +288,7 @@ namespace RTGI
 		float3 radiance = ColorManagement::SceneToLinear(glow);
 		[branch] if (weightSum > 0.0)
 		{
-			// Whether the light needs a shadow, and whether a map holds it
+			// Whether the light's shadow is known without a ray
 			float seen = 1.0;
 			bool known;
 			[branch] if (pickedLight == SUN) known = (!SharedData::HasDirectionalShadows && sunMode != 2) || MappedSun(position, normal, sunDirection, seen);
@@ -277,10 +299,10 @@ namespace RTGI
 			Hit shadow;
 			[branch] if (!known || (SharedData::InInterior && pickedLight != SUN && seen > 0.0))
 				seen *= Trace(position + normal * SURFACE_OFFSET, toPicked, rangePicked, true, seed, shadow) ? 0.0 : 1.0;
-			// The picked light's share of the whole, over its probability
-			float3 ofPicked = picked / max(shares, 1e-12) * (weightSum / weightPicked);
-			radiance += (ColorManagement::SceneToLinear(glow + reflected * lights) - radiance) * ofPicked * seen;
+			// The picked light stands for all with shadows: its share over its probability
+			unshadowed += picked * (weightSum / weightPicked * seen);
 		}
+		radiance += (ColorManagement::SceneToLinear(glow + reflected * lights) - radiance) * unshadowed / max(shares, 1e-12);
 
 		float3 around = 0.0;
 		if (MultiBounce && !likeGame)
@@ -299,13 +321,13 @@ namespace RTGI
 	}
 
 	// Radiance of a hit, seen through water if there is any. Water also reflects the probes' light
-	float3 HitRadiance(Hit hit, float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint seed)
+	float3 HitRadiance(Hit hit, float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint room, uint seed)
 	{
 		static const float3 up = float3(0.0, 0.0, 1.0);
 		float under = UnderWater(hit) ? hit.range - hit.surface : 0.0, depth = WaterDepth(hit).y;
 		float3 surface = position + view * under;
 		// The more the water hides the ground, the closer to its surface it is shaded
-		float3 radiance = ShadeHit(lerp(position, surface, depth), depth > 0.0 ? normalize(lerp(normal, up, depth)) : normal, albedo, glow * (1.0 - depth), view, seed);
+		float3 radiance = ShadeHit(lerp(position, surface, depth), depth > 0.0 ? normalize(lerp(normal, up, depth)) : normal, albedo, glow * (1.0 - depth), view, room, seed);
 		[branch] if (MultiBounce && UnderWater(hit))
 		{
 			static const float WATER_REFLECTANCE = 0.02;

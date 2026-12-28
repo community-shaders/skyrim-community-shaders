@@ -55,8 +55,11 @@ namespace RTGIScene
 	/** @brief A mesh instance in the top level. */
 	struct BvhInstance
 	{
+		static constexpr std::uint32_t kRoomShift = 24;                   ///< No buffer holds 2^24 nodes, which are 1.3 GB
+		static constexpr std::uint32_t kRooms = 1u << (32 - kRoomShift);  ///< Including 0, which means none
+
 		float4 worldToObject[3];
-		std::uint32_t firstNode;
+		std::uint32_t firstNode;  ///< And from kRoomShift the room of the object, see SceneTracker::Rooms
 		std::uint32_t firstTriangle;
 		std::uint32_t firstSample;
 		std::uint32_t flags;

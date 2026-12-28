@@ -18,7 +18,7 @@ namespace RTGIScene
 	{
 		constexpr std::uint32_t kMinWalkObjects = 400;  // Minimum objects visited per frame
 		constexpr std::uint32_t kWalkFrames = 45;       // Frames in which the whole scene graph is visited
-		constexpr double kUrgentWalkMs = 2.0;           // Time budget per frame after a cell change, in place of the object count
+		constexpr double kUrgentWalkMs = 2.0;           // Time budget per frame while the whole scene is new, in place of the object count
 		constexpr std::uint32_t kUrgentFrames = 600;    // Maximum duration of that
 		constexpr std::uint32_t kTransformShare = 8;    // Interval in frames at which transforms of still objects are checked
 		// The nodes of the scene are the common root, the roots of the still and the moving tree, the other nodes of the moving
@@ -552,10 +552,12 @@ namespace RTGIScene
 			return storage;
 		}
 
-		// Whether Havok moves the object, as it does clutter, weapons and dropped items. Doors and mill wheels are animated,
-		// so they are scenery
+		// Whether Havok moves the object, as it does clutter, weapons and dropped items, or whether it is an arrow or a spell in
+		// flight. Doors and mill wheels are animated, so they are scenery
 		bool IsPhysical(const RE::NiAVObject& a_object)
 		{
+			if (const auto* reference = a_object.GetUserData(); reference && reference->GetFormType() >= RE::FormType::ProjectileMissile && reference->GetFormType() <= RE::FormType::ProjectileBarrier)
+				return true;
 			for (const auto* object = &a_object; object; object = object->parent) {
 				const auto* collision = object->collisionObject ? object->collisionObject->AsBhkNiCollisionObject() : nullptr;
 				if (!collision)
@@ -751,6 +753,8 @@ namespace RTGIScene
 			ReleaseData(instance);
 			Retire(instance);
 		}
+		for (auto& mesh : meshes | std::views::values)
+			mesh->until = 0;
 		for (const auto& visit : walkStack)
 			Retire(visit);
 		instances.clear();
@@ -762,6 +766,7 @@ namespace RTGIScene
 		shapeUses.clear();
 		walkStack.clear();
 		portalObjects.clear();
+		rooms.clear();
 		waiting.clear();
 		waitingDirty = false;
 		{
@@ -881,6 +886,21 @@ namespace RTGIScene
 		ForEachPortalObject([&](const RE::NiPointer<RE::NiAVObject>& a_object) { portalObjects.push_back(a_object.get()); });
 	}
 
+	std::uint8_t SceneTracker::RoomOf(RE::BSGeometry& a_geometry)
+	{
+		const auto* node = LightLimitFix::GetParentRoomNode(&a_geometry);
+		if (!node)
+			return 0;
+		const auto known = std::ranges::find(rooms, node);
+		// Objects of further rooms count as outside of any, where all lights reach them
+		if (known == rooms.end() && rooms.size() + 1 == BvhInstance::kRooms)
+			return 0;
+		const auto index = known - rooms.begin();
+		if (known == rooms.end())
+			rooms.push_back(node);
+		return static_cast<std::uint8_t>(index + 1);
+	}
+
 	bool SceneTracker::InScene(const RE::NiAVObject* a_object) const
 	{
 		while (a_object->parent)
@@ -929,8 +949,16 @@ namespace RTGIScene
 			return;
 		lastWalked = walkedObjects;
 		statistics.walkFrames = walkFrame;
+		// Hidden objects were not visited, but stay known
+		const auto below = [&, root = globals::game::tes->objRoot](const RE::NiAVObject* a_object) {
+			for (; a_object; a_object = a_object->parent) {
+				if (a_object == root || (!a_object->parent && std::ranges::contains(portalObjects, a_object)))
+					return true;
+			}
+			return false;
+		};
 		for (std::size_t i = instances.size(); i-- > 0;) {
-			if (instances[i].walk != walkIndex)
+			if (instances[i].walk != walkIndex && !below(instances[i].geometry.get()))
 				Remove(i);
 		}
 		++walkIndex;
@@ -1379,6 +1407,7 @@ namespace RTGIScene
 		}
 		const bool dynamic = !effect && !(flags & kInstanceWater) && (character || IsPhysical(a_geometry) || (it != instanceOf.end() && instances[it->second].drifts));
 		const auto kind = effect ? static_cast<std::uint8_t>(KindOf(a_geometry)) : std::uint8_t{};
+		const auto room = RoomOf(a_geometry);
 		const auto planes = effect ? PlanesOf(a_geometry) : 0;
 		auto* renderer = planes ? PlaneShape(planes) : RendererOf(a_geometry);
 		const auto shape = ShapeOf(a_geometry, *renderer, posed);
@@ -1391,6 +1420,8 @@ namespace RTGIScene
 				if (known.dynamic != dynamic) {
 					stillDirty = stillDirty || known.Rests();
 					known.dynamic = dynamic;
+					if (!known.planes)
+						known.world = WorldOf(a_geometry, known.skeleton.get());
 					known.moving = posed && !dynamic;
 					known.restsIn = 0;
 					stillDirty = stillDirty || known.Rests();
@@ -1414,8 +1445,9 @@ namespace RTGIScene
 						known.colors->baked = known.colors->partial = false;
 				}
 				flags = PlaceGlow(known, flags);
-				if (known.flags != flags) {
+				if (known.flags != flags || known.room != room) {
 					known.flags = flags;
+					known.room = room;
 					stillDirty = stillDirty || known.Still();
 				}
 				return;
@@ -1432,6 +1464,7 @@ namespace RTGIScene
 		instance.posed = posed;
 		instance.dynamic = dynamic;
 		instance.kind = kind;
+		instance.room = room;
 		instance.material = std::move(material);
 		instance.skeleton.reset(SkeletonOf(a_geometry));
 		if (const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get())
@@ -1544,8 +1577,8 @@ namespace RTGIScene
 		a_instance.movingUntil = frame + kMovingFrames;
 		stillDirty = stillDirty || (a_instance.colors && a_instance.Still());
 		a_instance.restsIn = 0;
-		// Butterflies, fish and arrows in flight are not scenery. Other small objects only move once, to their place
-		constexpr std::uint32_t kDriftingMoves = 30;
+		// Butterflies and fish are not scenery. Other small objects only move once, to their place
+		constexpr std::uint32_t kDriftingMoves = 4;
 		constexpr float kSmall = 32.0f;
 		if (++a_instance.moves > kDriftingMoves && !a_instance.planes && a_instance.geometry->worldBound.radius < kSmall) {
 			a_instance.drifts = a_instance.dynamic = true;
@@ -1807,7 +1840,8 @@ namespace RTGIScene
 				continue;
 			if (result.data && !meshes.contains(result.hash)) {
 				const auto& data = *result.data;
-				MakeRoom(data);
+				const auto count = [](const auto& a_elements) { return static_cast<std::uint32_t>(a_elements.size()); };
+				MakeRoom(count(data.nodes), count(data.triangles), count(data.vertices), count(data.skin));
 				auto mesh = std::make_unique<Mesh>();
 				mesh->hash = result.hash;
 				mesh->nodeCount = static_cast<std::uint32_t>(data.nodes.size());
@@ -1907,10 +1941,11 @@ namespace RTGIScene
 		auto* context = globals::d3d::context;
 		std::uint32_t baked = 0, pending = 0;
 		for (auto& instance : instances) {
-			if (instance.nextColors && (instance.nextColors->baked || !instance.material.textureCount)) {
+			if (instance.nextColors && (instance.nextColors->baked || instance.nextColors->partial || !instance.material.textureCount)) {
+				// First, as it keeps the old colours until the next still tree has arrived
+				stillDirty = stillDirty || instance.Still();
 				ReleaseColors(*instance.colors);
 				instance.colors = std::exchange(instance.nextColors, nullptr);
-				stillDirty = stillDirty || instance.Still();
 			}
 			auto* target = instance.nextColors ? instance.nextColors : instance.colors;
 			if (!target || target->baked || !instance.material.textureCount)
@@ -2052,7 +2087,7 @@ namespace RTGIScene
 				const float x = rotation[0][row] / scale, y = rotation[1][row] / scale, z = rotation[2][row] / scale;
 				instance.worldToObject[row] = { x, y, z, -(x * translation.x + y * translation.y + z * translation.z) };
 			}
-			instance.firstNode = placement.firstNode;
+			instance.firstNode = placement.firstNode | std::uint32_t{ placement.room } << BvhInstance::kRoomShift;
 			instance.firstTriangle = placement.firstTriangle;
 			instance.firstSample = placement.firstSample;
 			instance.flags = placement.flags;
@@ -2078,7 +2113,7 @@ namespace RTGIScene
 		placements->reserve(instances.size());
 		for (const auto& instance : instances) {
 			if (instance.colors && instance.Still() && Placed(instance.world))
-				placements->push_back({ instance.world, instance.mesh->bounds, instance.mesh->firstNode, instance.mesh->firstTriangle, instance.colors->first, instance.flags });
+				placements->push_back({ instance.world, instance.mesh->bounds, instance.mesh->firstNode, instance.mesh->firstTriangle, instance.colors->first, instance.flags, instance.room });
 		}
 		workers->Push([this, placements, complete, built = generation.load(), index = ++stillRequests] {
 			const auto start = Clock::now();
@@ -2119,6 +2154,7 @@ namespace RTGIScene
 				return;
 			a_placement.firstSample = a_instance.colors->first;
 			a_placement.flags = a_instance.flags;
+			a_placement.room = a_instance.room;
 			if (a_instance.dynamic) {
 				const auto* property = a_instance.geometry->GetGeometryRuntimeData().shaderProperty.get();
 				a_placement.flags &= ~kInstanceSnowBits;
@@ -2134,6 +2170,8 @@ namespace RTGIScene
 		hasWater = false;
 		for (auto& instance : instances) {
 			hasWater = hasWater || (instance.flags & kInstanceWater);
+			if (instance.hidden && instance.dynamic)
+				ReleaseCopy(instance);
 			if (!instance.colors || instance.hidden || !(instance.dynamic || instance.moving))
 				continue;
 			if (!instance.dynamic && !instance.posed) {
@@ -2234,6 +2272,7 @@ namespace RTGIScene
 			posed.Add(box);
 		}
 		if (!a_instance.copied) {
+			MakeRoom(mesh.nodeCount, mesh.triangleCount, 0, 0);
 			a_instance.pose.firstNode = nodePool->Allocate(mesh.nodeCount);
 			a_instance.pose.firstTriangle = trianglePool->Allocate(mesh.triangleCount);
 			a_instance.copied = true;
@@ -2309,10 +2348,10 @@ namespace RTGIScene
 		return { dynamicNodes->SRV(), dynamicInstances->SRV() };
 	}
 
-	void SceneTracker::MakeRoom(const MeshData& a_data)
+	void SceneTracker::MakeRoom(std::uint32_t a_nodes, std::uint32_t a_triangles, std::uint32_t a_vertices, std::uint32_t a_skin)
 	{
-		const auto fits = [&](const BufferPool& a_pool, const auto& a_elements) { return a_elements.empty() || a_pool.Fits(static_cast<std::uint32_t>(a_elements.size())); };
-		while (!fits(*nodePool, a_data.nodes) || !fits(*trianglePool, a_data.triangles) || !fits(*vertexPool, a_data.vertices) || !fits(*skinPool, a_data.skin)) {
+		const auto fits = [](const BufferPool& a_pool, std::uint32_t a_count) { return !a_count || a_pool.Fits(a_count); };
+		while (!fits(*nodePool, a_nodes) || !fits(*trianglePool, a_triangles) || !fits(*vertexPool, a_vertices) || !fits(*skinPool, a_skin)) {
 			auto it = meshes.end();
 			for (auto other = meshes.begin(); other != meshes.end(); ++other) {
 				// The traced still tree may still refer to a mesh that has just lost its last user

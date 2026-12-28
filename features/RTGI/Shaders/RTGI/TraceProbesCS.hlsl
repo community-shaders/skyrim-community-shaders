@@ -23,7 +23,7 @@ namespace RTGI
 		float3 direction = RayDirection(ray);
 		uint seed = Hash(probe * RAYS_PER_PROBE + ray + Hash(Frame));
 
-		float3 radiance = 0.0;
+		float3 radiance = 0.0, plane = -direction;
 		float range;
 		Hit hit;
 		if (!Trace(origin, direction, FAR, false, seed, hit)) {
@@ -38,6 +38,7 @@ namespace RTGI
 			range = min(hit.range, 0.98 * MAX_RAY_DISTANCE);  // Longer means the sky, see Missed
 			[branch] if (!still)
 			{
+				plane = HitPlane(hit, direction);
 				float3 normal = HitNormal(hit);
 				float3 albedo = HitAlbedo(hit, normal), position = origin + direction * range;
 				normal = hit.frontFace ? normal : -normal;
@@ -47,10 +48,10 @@ namespace RTGI
 					if (hit.surface < hit.range)
 						MarkProbes(origin + direction * hit.surface, float3(0.0, 0.0, 1.0), -direction, false);
 				}
-				radiance = HitRadiance(hit, position, normal, albedo, HitGlow(hit, albedo), -direction, seed) + EffectLight(hit);
+				radiance = HitRadiance(hit, position, normal, albedo, HitGlow(hit, albedo), -direction, RoomOf(hit.instance), seed) + EffectLight(hit);
 			}
 		}
-		RaysRW[entry * RAYS_PER_PROBE + ray] = PackRay(radiance, range);
+		RaysRW[entry * RAYS_PER_PROBE + ray] = PackRay(radiance, range, plane);
 	}
 }
 

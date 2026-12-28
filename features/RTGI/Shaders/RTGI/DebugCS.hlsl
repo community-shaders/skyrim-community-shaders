@@ -33,8 +33,7 @@ namespace RTGI
 
 	float3 ProbeLight(uint probe, float3 normal)
 	{
-		float2 uv = AtlasUV(ProbeTile(probe), IRRADIANCE_TILE, IRRADIANCE_TEXELS, normal);
-		float3 root = IrradianceRoot(IrradianceAtlas.SampleLevel(LinearClampSampler, uv, 0).rgb);
+		float3 root = ProbeIrradiance(ProbeTile(probe), normal, 0.0);
 		return root * root;
 	}
 
@@ -115,6 +114,7 @@ namespace RTGI
 		bool found;
 		bool moving;    // A dynamic object
 		Hit hit;        // Its water and effects are those of the probes' scene
+		uint room;      // Of the object
 		float3 normal;  // Facing the ray's origin
 		float3 albedo;
 		float3 glow;
@@ -141,6 +141,7 @@ namespace RTGI
 				seen.albedo = HitAlbedo(hit, normal);
 				seen.glow = HitGlow(hit, seen.albedo);
 				seen.color = InstanceColor(hit.instance);
+				seen.room = RoomOf(hit.instance);
 			}
 			if (Dynamic) {
 				seen.hit.steps += hit.steps;
@@ -173,7 +174,7 @@ namespace RTGI
 			// Red: well in front of the drawn surface
 			color = hit.range < shown - DYNAMIC_TOLERANCE ? float3(1.0, 0.0, 0.0) : ColorManagement::SceneToLinear(seen.albedo) * shade;
 		else
-			color = HitRadiance(hit, eye + direction * hit.range, seen.normal, seen.albedo, seen.glow, -direction, seed);
+			color = HitRadiance(hit, eye + direction * hit.range, seen.normal, seen.albedo, seen.glow, -direction, seen.room, seed);
 		return color;
 	}
 
@@ -241,7 +242,7 @@ namespace RTGI
 		if (DebugView == VIEW_IRRADIANCE)
 			color = IrradianceTexture[pixel];
 		else if (DebugView == VIEW_SCREEN_COLOR)
-			color = ColorManagement::SceneToLinear(AlbedoTexture[pixel]) * (1.0 - Masks2Texture[pixel]);
+			color = ColorManagement::SceneToLinear(AlbedoTexture[pixel]) * (1.0 - Masks2Texture[pixel]) * (1.0 - LightFromBehind(pixel));
 		else if (DebugView == VIEW_OCCLUSION)
 			color = OcclusionTexture[pixel].w;
 		else if (DebugView == VIEW_PROBES || DebugView == VIEW_PROBE_STATES)

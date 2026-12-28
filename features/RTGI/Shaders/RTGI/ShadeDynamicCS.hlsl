@@ -48,7 +48,7 @@ bool OnScreen(float3 position, out float3 light)
 #if defined(WATER)
 	if (!OnScreen(found.position, light))
 #endif
-		light = RTGI::ShadeHit(found.position, RTGI::UnpackDirection(found.normal), RTGI::UnpackColor(found.albedo), f16tof32(uint3(found.glow.x, found.glow.x >> 16, found.glow.y)), -way / range, seed);
+		light = RTGI::ShadeHit(found.position, RTGI::UnpackDirection(found.normal), RTGI::UnpackColor(found.albedo), f16tof32(uint3(found.glow.x, found.glow.x >> 16, found.glow.y)), -way / range, found.glow.y >> 16, seed);
 	// Fades out towards the distance where objects leave the dynamic BVH
 	share *= saturate((RTGI::DYNAMIC_REACH - distance(found.position, FrameBuffer::CameraPosAdjust.xyz)) / (0.15 * RTGI::DYNAMIC_REACH));
 	ReflectedRW[pixel] = float4(min(light, RTGI::MAX_LIGHT), 1.0) * share;

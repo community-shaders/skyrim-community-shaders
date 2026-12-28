@@ -3,15 +3,75 @@
 StructuredBuffer<uint> TraceList : register(t0);
 StructuredBuffer<uint2> Rays : register(t1);
 StructuredBuffer<uint> ProbeInfo : register(t2);
-RWTexture2D<float3> RadianceRW : register(u0);     // Radiance without the sky's
-RWTexture2D<unorm float2> ReachRW : register(u1);  // Visibility of the sky, and the distance of what is seen, see EncodeReach
+StructuredBuffer<float3> ProbeDue : register(t3);  // y: seconds since the last update
+// The three levels of the reflection maps: radiance without the sky's, then the visibility of the sky and the distance of
+// what is seen, see EncodeReach
+RWTexture2D<float3> RadianceRW : register(u0);
+RWTexture2D<unorm float2> ReachRW : register(u1);
+RWTexture2D<float3> Radiance1RW : register(u2);
+RWTexture2D<unorm float2> Reach1RW : register(u3);
+RWTexture2D<float3> Radiance2RW : register(u4);
+RWTexture2D<unorm float2> Reach2RW : register(u5);
+
+struct Texel
+{
+	float3 radiance;
+	uint reach;  // Two half floats
+};
 
 groupshared float3 GroupTowards[RTGI::RAYS_PER_PROBE];
-groupshared uint2 GroupRays[RTGI::RAYS_PER_PROBE];
+groupshared float4 GroupRays[RTGI::RAYS_PER_PROBE];
+groupshared Texel GroupTexels[RTGI::RADIANCE_TILE * RTGI::RADIANCE_TILE * 5 / 4];  // The tiles of level 0 and 1
 
 namespace RTGI
 {
 	static const uint THREADS = 256;
+	static const uint LEVEL1 = RADIANCE_TILE * RADIANCE_TILE;  // Its first texel in GroupTexels
+
+	Texel MakeTexel(float3 radiance, float2 reach)
+	{
+		Texel texel = { radiance, f32tof16(reach.x) | f32tof16(reach.y) << 16 };
+		return texel;
+	}
+
+	// Border texels copy an inner one, whose place without the border is inner
+	float3 TexelDirection(uint2 local, uint texels, out uint2 inner)
+	{
+		inner = BorderSource(int2(local), int(texels)) - 1;
+		return OctDecode((float2(inner) + 0.5) / float(texels) * 2.0 - 1.0);
+	}
+
+	// Filters a texel of a level with samples of the level before. As that is filtered already, a few in a narrow lobe are
+	// enough. The variances of the two lobes add up to that of the level's own lobe
+	void Coarsen(uint2 local, uint level, uint first, out float3 radiance, out float2 reach, out uint2 inner)
+	{
+		static const uint SAMPLES = 8;
+		static const float GOLDEN_ANGLE = 2.3999632;
+		uint tile = RADIANCE_TILE >> (level - 1);
+		float texels = float((RADIANCE_TILE >> level) - 2), before = float(tile - 2);
+		float sharpness = LOBE_SHARPNESS / (1.0 / (texels * texels) - 1.0 / (before * before));
+		float3 direction = TexelDirection(local, uint(texels), inner), across, along;
+		Basis(direction, across, along);
+		radiance = 0.0;
+		reach = 0.0;
+		[loop] for (uint i = 0; i < SAMPLES; i++)
+		{
+			float cosine = 1.0 + log(1.0 - (float(i) + 0.5) / float(SAMPLES)) / sharpness, sine = sqrt(saturate(1.0 - cosine * cosine));
+			float2 turn;
+			sincos(float(i) * GOLDEN_ANGLE, turn.y, turn.x);
+			float2 place = (OctEncode(direction * cosine + (across * turn.x + along * turn.y) * sine) * 0.5 + 0.5) * before + 0.5;
+			uint2 corner = uint2(place);
+			float2 f = place - float2(corner);
+			[unroll] for (uint j = 0; j < 4; j++)
+			{
+				uint2 offset = uint2(j & 1, j >> 1), at = corner + offset;
+				Texel texel = GroupTexels[first + at.x + at.y * tile];
+				float weight = (offset.x ? f.x : 1.0 - f.x) * (offset.y ? f.y : 1.0 - f.y) / float(SAMPLES);
+				radiance += weight * texel.radiance;
+				reach += weight * f16tof32(uint2(texel.reach, texel.reach >> 16));
+			}
+		}
+	}
 
 	void Blend(uint entry, uint thread)
 	{
@@ -19,7 +79,7 @@ namespace RTGI
 		uint2 corner = ProbeTile(probe) * RADIANCE_TILE;
 		if (thread >= FIXED_RAYS && thread < RAYS_PER_PROBE) {
 			GroupTowards[thread] = RayDirection(thread);
-			GroupRays[thread] = Rays[entry * RAYS_PER_PROBE + thread];
+			GroupRays[thread] = UnpackRay(Rays[entry * RAYS_PER_PROBE + thread]);
 		}
 		GroupMemoryBarrierWithGroupSync();
 		if (entry >= MOST_TRACED || (info & PROBE_INACTIVE))
@@ -28,41 +88,60 @@ namespace RTGI
 		bool sky = HasSky();
 		[loop] for (uint place = thread; place < RADIANCE_TILE * RADIANCE_TILE; place += THREADS)
 		{
-			uint2 local = uint2(place % RADIANCE_TILE, place / RADIANCE_TILE), texel = corner + local;
-			// Texels of the border calculate the same as the inner texel that they copy
-			int2 inner = int2(BorderSource(int2(local), int(RADIANCE_TEXELS))) - 1;
-			float3 texelDirection = OctDecode((float2(inner) + 0.5) / float(RADIANCE_TEXELS) * 2.0 - 1.0);
-			// The lobe of a texel is so narrow that some see no ray. A faint wide lobe fills these gaps in the first update
-			static const float WIDE = 1e-3, WIDE_SHARPNESS = RADIANCE_SHARPNESS / 16.0;
-			float narrow = 0.0, weights = 0.0;
+			uint2 local = uint2(place % RADIANCE_TILE, place / RADIANCE_TILE), texel = corner + local, inner;
+			float3 texelDirection = TexelDirection(local, RADIANCE_TEXELS, inner);
+			float history = History(info, Hysteresis, ProbeDue[probe].y), weights = 0.0;
 			float3 radiance = 0.0;
 			float2 reach = 0.0;
 			[loop] for (uint i = FIXED_RAYS; i < RAYS_PER_PROBE; i++)
 			{
-				float behind = dot(texelDirection, GroupTowards[i]) - 1.0;
-				[branch] if (behind > -10.0 / WIDE_SHARPNESS)
+				float exponent = (dot(texelDirection, GroupTowards[i]) - 1.0) * (LOBE_SHARPNESS * RADIANCE_TEXELS * RADIANCE_TEXELS);
+				[branch] if (exponent > -10.0)
 				{
-					float4 light = UnpackRay(GroupRays[i]);
-					float weight = exp(RADIANCE_SHARPNESS * behind);
-					narrow += weight;
-					weight += WIDE * exp(WIDE_SHARPNESS * behind);
+					float4 light = GroupRays[i];
+					float weight = exp(exponent);
 					bool open = sky && Missed(light.w);
 					radiance += light.w > 0.0 && !open ? weight * light.rgb : 0.0;
 					reach += weight * float2(open ? 1.0 : 0.0, EncodeReach(abs(light.w)));
 					weights += weight;
 				}
 			}
-			radiance /= weights;
-			reach /= weights;
+			radiance /= max(weights, 1e-6);
+			reach /= max(weights, 1e-6);
 			// The more rays an update has for a texel, the more it changes the texel
-			float history = History(info, Smoothing), kept = info & PROBE_RELIT ? 0.0 : history / max(history + narrow * (1.0 - history), 1e-6);
-			RadianceRW[texel] = StoreSmallFloat(lerp(radiance, RadianceRW[texel], kept), corner + inner);
-			ReachRW[texel] = lerp(reach, ReachRW[texel], history / max(history + narrow * (1.0 - history), 1e-6));
+			float kept = history / max(history + weights * (1.0 - history), 1e-6);
+			radiance = lerp(radiance, RadianceRW[texel], info & PROBE_RELIT ? 0.0 : kept);
+			reach = lerp(reach, ReachRW[texel], kept);
+			GroupTexels[place] = MakeTexel(radiance, reach);
+			RadianceRW[texel] = StoreSmallFloat(radiance, corner + inner);
+			ReachRW[texel] = StoreUnorm8(reach, corner + inner);
+		}
+
+		// The wider lobes. Level 1 has as many texels as there are threads
+		GroupMemoryBarrierWithGroupSync();
+		float3 radiance;
+		float2 reach;
+		uint2 inner;
+		{
+			static const uint TILE = RADIANCE_TILE / 2;
+			uint2 local = uint2(thread % TILE, thread / TILE), first = corner / 2;
+			Coarsen(local, 1, 0, radiance, reach, inner);
+			GroupTexels[LEVEL1 + thread] = MakeTexel(radiance, reach);
+			Radiance1RW[first + local] = StoreSmallFloat(radiance, first + inner);
+			Reach1RW[first + local] = StoreUnorm8(reach, first + inner);
+		}
+		GroupMemoryBarrierWithGroupSync();
+		static const uint TILE = RADIANCE_TILE / 4;
+		if (thread < TILE * TILE) {
+			uint2 local = uint2(thread % TILE, thread / TILE), first = corner / 4;
+			Coarsen(local, 2, LEVEL1, radiance, reach, inner);
+			Radiance2RW[first + local] = StoreSmallFloat(radiance, first + inner);
+			Reach2RW[first + local] = StoreUnorm8(reach, first + inner);
 		}
 	}
 }
 
-// Filters the light of a probe's rays with a narrow lobe, for sharp reflections
+// Filters the light of a probe's rays with three lobes for reflections: a narrow one from the rays, and wider ones from it
 [numthreads(RTGI::THREADS, 1, 1)] void main(uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex) {
 	RTGI::Blend(groupID.x, thread);
 }

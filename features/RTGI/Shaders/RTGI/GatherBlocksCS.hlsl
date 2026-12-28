@@ -6,10 +6,12 @@ RWStructuredBuffer<RTGI::BlockSample> BlockSamplesRW : register(u0);
 
 namespace RTGI
 {
-	// Gathers the light for the normal and for three directions tilted from it, and fits a linear function through the four
+	// Gathers the light for the normal and for three directions tilted from it, and fits a linear function through the four.
+	// Leaves need the light on both sides, so there the four directions are those of a tetrahedron
 	BlockSample GatherBlock(uint2 pixel)
 	{
-		static const float ALONG = 0.5, ASIDE = 0.8660254;  // Cosine and sine of the tilt
+		bool leaf = LightFromBehind(pixel) > 0.0;
+		float along = leaf ? -1.0 / 3.0 : 0.5, aside = leaf ? 0.9428090 : 0.8660254;  // Cosine and sine of the tilt
 		static const float2 around[3] = { float2(1.0, 0.0), float2(-0.5, 0.8660254), float2(-0.5, -0.8660254) };
 		float3 position, normal;
 		LoadSurface(pixel, position, normal);
@@ -21,7 +23,7 @@ namespace RTGI
 		directions[0] = normal;
 		[unroll] for (i = 0; i < 3; i++)
 		{
-			directions[i + 1] = ALONG * normal + ASIDE * (around[i].x * tangent + around[i].y * bitangent);
+			directions[i + 1] = along * normal + aside * (around[i].x * tangent + around[i].y * bitangent);
 		}
 		Gathered gathered = GatherDirections(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), directions, true, SurfaceAmbient);
 
@@ -30,10 +32,10 @@ namespace RTGI
 		{
 			float3 tilted = sqrt(AddAmbient(gathered.light[i + 1], directions[i + 1], SurfaceAmbient));
 			mean += tilted / 3.0;
-			alongTangent += tilted * (around[i].x * 2.0 / (3.0 * ASIDE));
-			alongBitangent += tilted * (around[i].y * 2.0 / (3.0 * ASIDE));
+			alongTangent += tilted * (around[i].x * 2.0 / (3.0 * aside));
+			alongBitangent += tilted * (around[i].y * 2.0 / (3.0 * aside));
 		}
-		float3 alongNormal = (straight - mean) / (1.0 - ALONG);
+		float3 alongNormal = (straight - mean) / (1.0 - along);
 
 		BlockSample result;
 		result.root = straight - alongNormal;
