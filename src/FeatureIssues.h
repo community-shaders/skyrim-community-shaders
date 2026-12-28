@@ -88,11 +88,25 @@ namespace FeatureIssues
 	 */
 	void ClearFeatureIssues();
 
-	/**
-	 * Check if there are any feature issues to display
-	 * @return true if there are any feature issues that need attention
-	 */
-	bool HasFeatureIssues();
+	/** @brief A harmless report about a preset: part of it was skipped, the rest works. */
+	struct PresetNotice
+	{
+		std::string id;       // File the notice is about; a new notice replaces the one with the same id
+		std::string message;  // Translated one-line summary
+		std::string details;  // Translated tooltip text
+	};
+
+	/** @brief Adds a preset notice, replacing an earlier one with the same id. */
+	void AddPresetNotice(PresetNotice notice);
+
+	/** @brief Number of preset notices; these are not part of GetFeatureIssues. */
+	size_t GetPresetNoticeCount();
+
+	/** @brief Removes every preset notice until one is reported again. */
+	void DismissPresetNotices();
+
+	/** @brief Draws the preset notices, one wrapped line each with its details in a tooltip. */
+	void DrawPresetNotices();
 
 	/**
 	 * Check if any obsolete features that modified shader directory are present

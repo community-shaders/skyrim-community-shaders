@@ -122,6 +122,21 @@ namespace IssuesPageRenderer
 		return FeatureIssues::GetFeatureIssues().size();
 	}
 
+	size_t GetPresetNoticeCount()
+	{
+		return FeatureIssues::GetPresetNoticeCount();
+	}
+
+	size_t GetIndicatorCount()
+	{
+		return GetFeatureIssueCount() + GetPresetNoticeCount();
+	}
+
+	ImVec4 GetIndicatorColor()
+	{
+		return GetFeatureIssueCount() > 0 ? Util::Colors::GetError() : Util::Colors::GetWarning();
+	}
+
 	size_t GetConstraintCount()
 	{
 		return GetActiveConstraints().size();
@@ -135,7 +150,7 @@ namespace IssuesPageRenderer
 
 	size_t GetIssueCount()
 	{
-		return GetFeatureIssueCount() + GetConstraintCount() + GetIntegrityIssueCount();
+		return GetIndicatorCount() + GetConstraintCount() + GetIntegrityIssueCount();
 	}
 
 	bool HasIssues()
