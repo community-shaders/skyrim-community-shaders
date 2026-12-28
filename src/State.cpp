@@ -1720,6 +1720,17 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		data.WaterSystemHeight = -RE::NI_INFINITY;
 		data.PostWaterComposite = a_inWorld && globals::features::viewAtmosphere.CompositeEnabled() ? 1u : 0u;
 
+		// The same constants as in the game's fog pass. The property only exists once the scene has been drawn
+		if (const auto* fog = shaderManager->shadowSceneNode[0] ? shaderManager->shadowSceneNode[0]->GetRuntimeData().fogProperty.get() : nullptr; fog && fog->farDistance > fog->nearDistance) {
+			constexpr float kLeastPower = 0.01f;  // pow(0, 0) is not a number in HLSL
+			data.FogScale = 1.0f / (fog->farDistance - fog->nearDistance);
+			data.FogStart = fog->nearDistance * data.FogScale;
+			data.FogPower = std::max(fog->power, kLeastPower);
+			data.FogMost = fog->clamp;
+			data.FogNearColor = { fog->nearColor.red, fog->nearColor.green, fog->nearColor.blue };
+			data.FogFarColor = { fog->farColor.red, fog->farColor.green, fog->farColor.blue };
+		}
+
 		data.InInterior = Util::IsInterior();
 		data.HasDirectionalShadows = HasDirectionalShadows();
 

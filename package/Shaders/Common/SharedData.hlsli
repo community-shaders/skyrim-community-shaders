@@ -46,6 +46,12 @@ namespace SharedData
 		float PreExposureHistoryRatio;
 		float3 WorldEyePosition;  // Eye of the main world view
 		bool FirstPersonView;     // The first-person pass is drawing
+		float3 FogNearColor;      // The game's fog, in the form that its shaders use. See GameFog.hlsli
+		float FogStart;
+		float3 FogFarColor;
+		float FogScale;
+		float FogPower;
+		float FogMost;
 	};
 
 	struct GrassLightingSettings

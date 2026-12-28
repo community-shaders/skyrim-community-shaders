@@ -37,6 +37,13 @@ struct alignas(16) SharedDataCB
 	float PreExposureHistoryRatio = 1.0f;
 	float3 WorldEyePosition;  // Eye of the main world view
 	uint FirstPersonView;     // The first-person pass is drawing
+	float3 FogNearColor;      // The game's fog, in the form that its shaders use. See GameFog.hlsli
+	float FogStart;
+	float3 FogFarColor;
+	float FogScale;
+	float FogPower = 1.0f;
+	float FogMost;
+	float2 pad0;
 };
 STATIC_ASSERT_ALIGNAS_16(SharedDataCB);
 
