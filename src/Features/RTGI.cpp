@@ -1280,7 +1280,7 @@ void RTGI::GatherScreen()
 		Bind({ missedPixels->SRV(), missedArguments->srv.get() }, { irradianceTexture->uav.get(), probeUse->UAV(), requests->UAV(), requestArguments->uav.get(), probeTable->uav.get() });
 		RunIndirect(kGatherMissed, "RTGI::GatherMissed", missedArguments->resource.get());
 		readTable();
-		// Effects, particles and water are drawn with the camera of this frame, see KeepCamera
+		// Most effects, particles and water are drawn after this with the camera of this frame, see KeepCamera
 		const auto& camera = globals::game::frameBufferCached.GetCameraViewProj();
 		constexpr std::array kRows{ 0, 1, 3 };
 		for (std::size_t i = 0; i < kRows.size(); ++i)
@@ -1500,7 +1500,11 @@ void RTGI::UpdateForward(const float3& a_eye)
 	grid.ready = forwardReady && float3::Distance(a_eye, gridEye) < kSamePlace;
 	grid.diffuse = grid.ready && settings.DiffuseLight;
 	grid.reflections = grid.ready && settings.Reflections;
+	// Effects in the G-buffer pass read the volume of the last frame, whose matrix expects positions relative to that camera
+	const float3 moved = a_eye - gridEye;
 	grid.volumeClip = volumeClip;
+	for (auto& row : grid.volumeClip)
+		row.w += row.x * moved.x + row.y * moved.y + row.z * moved.z;
 	forwardGrid->Update(&grid, sizeof(grid));
 }
 
@@ -1539,6 +1543,7 @@ void RTGI::DrawIrradiance()
 		globals::profiler->EndPass();
 	}
 	KeepCamera();
+	volumeClip = {};
 	bool works = Works() && tracker->Ready() && !map;
 	if (works) {
 		const bool drawn = (settings.DebugView && settings.DebugView <= kDebugMatch) || settings.DebugView == kDebugDynamic;

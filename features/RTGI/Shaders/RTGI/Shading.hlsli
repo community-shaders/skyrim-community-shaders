@@ -213,17 +213,6 @@ namespace RTGI
 		return light.roomFlags[bit >> 5] >> (bit & 31) & 1;
 	}
 
-	// Share of a light in the linear sum. Without linear lighting the game adds lights in gamma space, where the linear
-	// result grows about with the square
-	float3 LightShare(float3 light)
-	{
-#if defined(ENABLE_LL)
-		return light;
-#else
-		return light * light;
-#endif
-	}
-
 	// Radiance reflected by a hit: sun, point lights and the probes' light from earlier frames. Only the sun and the game's
 	// shadow lights cast shadows. One of these, picked with a probability equal to its share, is looked up in a shadow map
 	// that covers the hit, or else traced. The cost of shadows therefore does not grow with the number of lights
@@ -243,7 +232,10 @@ namespace RTGI
 
 		static const uint SUN = 0xFFFFFFFF;
 		float3 relative = position - FrameBuffer::CameraPosAdjust.xyz;
-		float3 lights = sun, shares = LightShare(sun), unshadowed = 0.0, picked = shares, toPicked = sunDirection;
+		bool sunCasts = SharedData::HasDirectionalShadows || sunMode == 2;
+		// Sums of the lights without and with shadows. Those with shadows share what they add by their own linear light
+		float3 open = sunCasts ? 0.0 : sun, casting = sunCasts ? sun : 0.0;
+		float3 shares = ColorManagement::SceneToLinear(casting), picked = shares, toPicked = sunDirection;
 		float weightSum = dot(shares, 1.0), weightPicked = weightSum, rangePicked = FAR;
 		uint pickedLight = SUN;
 		float pick = HashFloat(seed ^ 0x9E3779B9);
@@ -259,16 +251,18 @@ namespace RTGI
 				continue;
 			float range = max(sqrt(range2), 1e-3);
 			float3 contribution = Color::PointLight(light.color) * light.fade * LightLimitFix::GetAttenuation(range, light) * (facing / range);
-			float3 share = LightShare(contribution);
+			if (!(dot(contribution, 1.0) > 0.0))
+				continue;
+			if (!(light.lightFlags & LightLimitFix::LightFlags::ShadowCaster)) {
+				open += contribution;
+				continue;
+			}
+			float3 share = ColorManagement::SceneToLinear(contribution);
 			float weight = dot(share, 1.0);
 			if (!(weight > 0.0))
 				continue;
-			lights += contribution;
+			casting += contribution;
 			shares += share;
-			if (!(light.lightFlags & LightLimitFix::LightFlags::ShadowCaster)) {
-				unshadowed += share;
-				continue;
-			}
 			weightSum += weight;
 			// Reservoir sampling that reuses one random number
 			float chance = weight / weightSum;
@@ -285,13 +279,13 @@ namespace RTGI
 		}
 
 		float3 reflected = albedo * Color::BRDFScale;
-		float3 radiance = ColorManagement::SceneToLinear(glow);
+		float3 radiance = ColorManagement::SceneToLinear(glow + reflected * open);
 		[branch] if (weightSum > 0.0)
 		{
 			// Whether the light's shadow is known without a ray
 			float seen = 1.0;
 			bool known;
-			[branch] if (pickedLight == SUN) known = (!SharedData::HasDirectionalShadows && sunMode != 2) || MappedSun(position, normal, sunDirection, seen);
+			[branch] if (pickedLight == SUN) known = MappedSun(position, normal, sunDirection, seen);
 			else known = MappedLight(Lights[pickedLight], relative, normal, toPicked * rangePicked, rangePicked, seen);
 			// Walls that cast no shadow are missing from the maps. In interiors a ray confirms the light, which would leak into
 			// the next room otherwise
@@ -299,10 +293,11 @@ namespace RTGI
 			Hit shadow;
 			[branch] if (!known || (SharedData::InInterior && pickedLight != SUN && seen > 0.0))
 				seen *= Trace(position + normal * SURFACE_OFFSET, toPicked, rangePicked, true, seed, shadow) ? 0.0 : 1.0;
-			// The picked light stands for all with shadows: its share over its probability
-			unshadowed += picked * (weightSum / weightPicked * seen);
+			// The picked light stands for all with shadows: its share over its probability. It scales what they add to the
+			// other lights, which without linear lighting is more than their own light
+			float3 added = ColorManagement::SceneToLinear(glow + reflected * (open + casting)) - radiance;
+			radiance += added * picked / max(shares, 1e-12) * (weightSum / weightPicked * seen);
 		}
-		radiance += (ColorManagement::SceneToLinear(glow + reflected * lights) - radiance) * unshadowed / max(shares, 1e-12);
 
 		float3 around = 0.0;
 		if (MultiBounce && !likeGame)

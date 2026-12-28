@@ -304,7 +304,7 @@ private:
 	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, reflectedDynamic;
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, farFieldTexture;
 	std::unique_ptr<Texture3D> volumeLight;  ///< Light for effects, particles and water
-	std::array<float4, 3> volumeClip{};      ///< See ForwardGrid
+	std::array<float4, 3> volumeClip{};      ///< See ForwardGrid. Zero if the last frame did not fill the volume
 	std::unique_ptr<Texture2D> packedDepth, rawOcclusionTexture, occlusionTexture;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 8> packedDepthMips;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kCubeMips> filteredSkyMips;

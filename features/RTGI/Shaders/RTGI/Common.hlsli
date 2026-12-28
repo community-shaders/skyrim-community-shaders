@@ -70,7 +70,7 @@ namespace RTGI
 		uint BouncedSun;       // Surfaces do not get the directional light, only the probes' rays do
 		uint Diffuse;          // The probes' light takes the place of the game's ambient light
 		uint Reflections;      // The probes give the reflections
-		float4 VolumeClip[3];  // Rows x, y and w of the camera matrix that the light volume was made with
+		float4 VolumeClip[3];  // Rows x, y and w of the camera matrix that the light volume was made with. Zero without a volume
 	};
 	StructuredBuffer<ForwardGrid> Grids : register(t59);
 	Buffer<uint> ProbeTable : register(t32);

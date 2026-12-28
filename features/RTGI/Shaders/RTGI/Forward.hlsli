@@ -133,10 +133,10 @@ namespace RTGI
 	}
 
 	// The same for effects, particles and the scattering in water, which use the light on a surface that faces up. It takes a
-	// single sample of the light volume
+	// single sample of the light volume. When the light has just been switched on, the volume is only there after the G-buffer
 	float3 AmbientLightFromAbove(float3 ambient, float3 position)
 	{
-		[branch] if (Grids[0].Diffuse && LightsForward())
+		[branch] if (Grids[0].Diffuse && any(Grids[0].VolumeClip[2] != 0.0) && LightsForward())
 		{
 			float4 from = float4(position, 1.0);
 			float3 clip = float3(dot(Grids[0].VolumeClip[0], from), dot(Grids[0].VolumeClip[1], from), max(dot(Grids[0].VolumeClip[2], from), VOLUME_NEAR));
