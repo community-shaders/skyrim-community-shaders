@@ -126,7 +126,8 @@ namespace WaterEffects
 	{
 		FlowmapData flowData = GetFlowmapDataUV(input, uvShift);
 		float2 baseUV = offset + (flowData.flowVector - float2(multiplier * ((0.001 * ReflectionColor.w) * flowData.color.w), 0));
-		return FlowMapNormalsTex.SampleLevel(FlowMapNormalsSampler, baseUV, mipLevel).w;
+		// Flow strength shrinks the UV footprint, as in GetFlowmapNormal
+		return FlowMapNormalsTex.SampleLevel(FlowMapNormalsSampler, baseUV, mipLevel + log2(GetFlowStrength(flowData.color))).w;
 	}
 
 	float GetFlowmapBlendedHeight(PS_INPUT input, float2 normalMul, float2 uvShift, float mipLevel)
@@ -145,6 +146,9 @@ namespace WaterEffects
 
 	float GetFlowmapParallaxAmount(PS_INPUT input, float2 flowmapDims, float3 viewDirection)
 	{
+		// Taken before the early return, since it needs derivatives
+		float mipLevel = GetFlowmapMipLevel(64 * input.TexCoord3.xy) + SharedData::MipBias;
+
 		float viewDotUp = -viewDirection.z;
 
 		if (viewDotUp < 0.05)
@@ -167,7 +171,7 @@ namespace WaterEffects
 		PS_INPUT startInput = input;
 		startInput.TexCoord3.xy = input.TexCoord3.xy - meanHeight * parallaxDir;
 		float2 cellBlend0 = 0.5 + -(-0.5 + abs(frac(input.TexCoord2.zw * (64 * flowmapDims)) * 2 - 1));
-		float currHeight = 1.0 - GetFlowmapBlendedHeight(startInput, cellBlend0, uvShiftPx, 0);
+		float currHeight = 1.0 - GetFlowmapBlendedHeight(startInput, cellBlend0, uvShiftPx, mipLevel);
 		float prevHeight = currHeight;
 
 		[loop] for (int i = 0; i < numSteps && currHeight > currBound; i++)
@@ -179,7 +183,7 @@ namespace WaterEffects
 			offsetInput.TexCoord3.xy = input.TexCoord3.xy + (currBound - meanHeight) * parallaxDir;
 
 			float2 cellBlend = 0.5 + -(-0.5 + abs(frac(offsetInput.TexCoord2.zw * (64 * flowmapDims)) * 2 - 1));
-			currHeight = 1.0 - GetFlowmapBlendedHeight(offsetInput, cellBlend, uvShiftPx, 0);
+			currHeight = 1.0 - GetFlowmapBlendedHeight(offsetInput, cellBlend, uvShiftPx, mipLevel);
 		}
 
 		float prevBound = currBound - stepSize;
