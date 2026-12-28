@@ -41,11 +41,12 @@ public:
 
 	BendSettings bendSettings;
 
-	/** @brief Shadows of clustered local lights, traced through the depth buffer to the light without accumulation over frames. The sun stays on Bend. */
+	/** @brief Contact shadows of clustered local lights, traced through the depth buffer towards the light without accumulation over frames. The sun stays on Bend. */
 	struct LocalContactSettings
 	{
 		bool LocalContactEnable = true;  ///< On by default.
 		float LocalContactStrength = 1.0f;
+		float LocalContactDistance = 1.0f;   ///< How far from a surface objects shadow it, in metres.
 		float LocalContactThickness = 3.3f;  ///< Assumed depth of objects, in units.
 		float LocalContactHardness = 4.2f;   ///< Light lost per unit of the way inside an object.
 	};
@@ -53,7 +54,7 @@ public:
 	LocalContactSettings localContact;
 
 	static constexpr float CONTACT_MAX_DISTANCE = 4096.0f;  ///< Mirrors MAX_DISTANCE in LocalContactCS.hlsl.
-	static constexpr uint32_t CONTACT_PARTS = 4;            ///< Parts of the way to a light, and mips of the depth pyramid. Mirrors LocalContactCS.hlsl.
+	static constexpr uint32_t CONTACT_PARTS = 3;            ///< Parts of the way to a light, and mips of the depth pyramid. Mirrors LocalContactCS.hlsl.
 
 	struct alignas(16) LocalContactCB
 	{
@@ -63,6 +64,8 @@ public:
 		float Thickness;
 		float Hardness;
 		uint32_t Part;
+		float Distance;  ///< In units
+		float pad[3];
 	};
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 
@@ -80,7 +83,7 @@ public:
 	ConstantBuffer* localContactCB = nullptr;
 	std::unique_ptr<Buffer> localContactLights;      ///< LightLimitFix::contactLights.
 	MipTexture localContactDepth;                    ///< Depth and its square, from half resolution down.
-	MipTexture localContactParts;                    ///< Results of parts 1 to 3, from quarter resolution down.
+	MipTexture localContactParts;                    ///< Results of parts 1 and 2, from quarter resolution down.
 	std::unique_ptr<Texture2D> localContactTexture;  ///< Half-resolution result of part 0, read by lighting at t46.
 	std::array<uint32_t, 2> localContactSize{};      ///< Texels of it in use at the last render size.
 

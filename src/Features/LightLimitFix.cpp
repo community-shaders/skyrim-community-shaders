@@ -746,20 +746,18 @@ void LightLimitFix::UpdateLights()
 						// A light the player carries would shadow everything it lights with the player's body. A shadow map already
 						// shadows the lights that have one, once it has faded in.
 						const bool shadowed = light.lightFlags.any(LightFlags::Shadow, LightFlags::LocalShadow) && !shadowFadesIn;
-						if (light.lightFlags.none(LightFlags::Disabled) && !shadowed && !isPlayerAttached(niLight)) {
+						if (light.lightFlags.none(LightFlags::Disabled) && !shadowed && !isPlayerAttached(niLight) && lightsData.size() < NO_CONTACT_LIGHT) {
 							// Intensity and radius decide which lights are traced, so their flicker would show in the shadows.
 							const auto* runtimeData = LLFCommon::RuntimeLightDataExt::Get(niLight);
 							const float restScale = GetFlickerRestScale(niLight, runtimeData->fade);
 							float radius = light.radius;
 							if (bsLight->pointLight && light.lightFlags.any(LightFlags::InverseSquare))
 								radius = CalculateRadius(4.0f * runtimeData->fade * restScale, bsLight->IsShadowLight(), runtimeData->cutoffOverride, runtimeData->size);
-							if (radius < CONTACT_MAX_LIGHT_RADIUS && lightsData.size() < NO_CONTACT_LIGHT) {
-								light.lightFlags.set(LightFlags::ContactShadow);
-								// At a shallow angle the jitter of a flickering light would sweep its shadows across the surface.
-								const RE::NiPoint3 position = GetFlickerRestPosition(niLight, GetFlickerAmplitude(niLight)).value_or(niLight->world.translate) - eyePositionCached;
-								contactLights.resize(lightsData.size());
-								contactLights.push_back({ { position.x, position.y, position.z }, 1.0f / radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade * restScale, 1.0f / std::min(radius, FadeZoneBase), light.sizeBias, light.lightFlags.underlying() });
-							}
+							light.lightFlags.set(LightFlags::ContactShadow);
+							// At a shallow angle the jitter of a flickering light would sweep its shadows across the surface.
+							const RE::NiPoint3 position = GetFlickerRestPosition(niLight, GetFlickerAmplitude(niLight)).value_or(niLight->world.translate) - eyePositionCached;
+							contactLights.resize(lightsData.size());
+							contactLights.push_back({ { position.x, position.y, position.z }, 1.0f / radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade * restScale, 1.0f / std::min(radius, FadeZoneBase), light.sizeBias, light.lightFlags.underlying() });
 						}
 						lightsData.push_back(light);
 					}

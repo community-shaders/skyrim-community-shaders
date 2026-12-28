@@ -306,9 +306,6 @@ public:
 
 	std::uint32_t lightCount = 0;
 	std::uint32_t roomLightCount = 0;  ///< Lights that only reach the rooms they list, for statistics.
-	/// Larger lights fill a room rather than burn in one spot. Pillars and walls would cast their contact shadows, which
-	/// come and go as the caster crosses the edge of the screen. A forge has 512.
-	static constexpr float CONTACT_MAX_LIGHT_RADIUS = 768.0f;
 	/// Mirrors LocalContactCS.hlsl.
 	struct ContactLight
 	{

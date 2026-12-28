@@ -1,10 +1,11 @@
-// Shadows of local lights such as candles, campfires and forges, traced through the depth buffer all the way to the light.
-// There is no noise and no history, so the result is stable and only depends on the current frame's depth.
+// Contact shadows of local lights such as candles, campfires and forges, traced through the depth buffer from each surface
+// towards the light for a limited distance. There is no noise and no history, so the result is stable and only depends on
+// the current frame's depth.
 //
-// DOWNSCALE, the first pass, builds a pyramid of depth. The trace then runs once for each of four parts of the way to the
-// light. Parts farther from the surface are longer and are traced at a lower resolution with longer steps, so all parts
-// cost about the same: half resolution next to the surface, a sixteenth at the far end. They run from the far end to the
-// surface, and each multiplies its result with that of the next farther one.
+// DOWNSCALE, the first pass, builds a pyramid of depth. The trace then runs once for each of three parts of the way.
+// Parts farther from the surface are longer and are traced at a lower resolution with longer steps, so all parts cost
+// about the same: half resolution next to the surface, an eighth at the far end. They run from the far end to the surface,
+// and each multiplies its result with that of the next farther one.
 //
 // Every texel traces to the two lights that add most to its surface, found in the clusters of Light Limit Fix. The result
 // holds each light's index with its visibility, so that a shadow only darkens the light that is blocked. All other lights
@@ -35,6 +36,8 @@ cbuffer LocalContactCB : register(b1)
 	float Thickness;  // Assumed depth of objects, in units
 	float Hardness;   // Light lost per unit of the way inside an object
 	uint Part;        // Part of the way, 0 next to the surface. DOWNSCALE: mip to write
+	float Distance;   // How far from a surface objects shadow it, in units
+	float3 pad;
 };
 
 // Extent of a mip of the pyramid, and of a part's result, that is in use at the current render size.
@@ -104,9 +107,9 @@ StructuredBuffer<ContactLight> ContactLights : register(t3);  // Same order as L
 
 static const float MAX_DISTANCE = 4096.0;  // View depth beyond which the shadows are too small to see. Mirrors ScreenSpaceShadows::CONTACT_MAX_DISTANCE
 static const float FADE_START = 3072.0;
-static const uint LAST_PART = 3;
-static const float PART_ENDS[LAST_PART + 1] = { 0.01, 0.09, 0.73, 2.0 };  // In widths of the screen
-static const float FIRST_STEP = 1.28;                                     // Of part 0, in pixels. Doubles with each part, as the texels of the pyramid do
+static const uint LAST_PART = 2;
+static const float PART_ENDS[LAST_PART + 1] = { 0.01, 0.09, 0.73 };  // In widths of the screen. Only close to the camera is Distance longer
+static const float FIRST_STEP = 1.28;                                // Of part 0, in pixels. Doubles with each part, as the texels of the pyramid do
 
 static const uint NO_LIGHT = 1023;  // Mirrors LightLimitFix::NO_CONTACT_LIGHT
 
@@ -232,7 +235,7 @@ float Trace(float3 origin, ContactLight light)
 	float4 start = mul(FrameBuffer::CameraViewProj, float4(origin, 1.0));
 	float4 way = mul(FrameBuffer::CameraViewProj, float4(toLight, 0.0));
 	// To a light behind the camera, only the way up to the near plane is on the screen.
-	float whole = start.w + way.w > SharedData::CameraData.y ? 1.0 : saturate((SharedData::CameraData.y - start.w) / way.w);
+	float whole = min(start.w + way.w > SharedData::CameraData.y ? 1.0 : saturate((SharedData::CameraData.y - start.w) / way.w), Distance / max(range, 1e-2));
 	float4 end = start + way * whole;
 	range *= whole;
 	float beyond = length(toLight) - range;
@@ -280,6 +283,8 @@ float Trace(float3 origin, ContactLight light)
 		float2 border = saturate(1.0 - 5.0 * min(uv, 1.0 - uv));
 		float edge = max(border.x, border.y);
 		float open = saturate((range * (1.0 - travelled) + beyond) / fixture - 1.0);
+		// Objects count less in the second half of the distance, so that shadows have no edge where it ends.
+		open *= saturate(2.0 - 2.0 * range * travelled / Distance);
 		inside += covered * open * segment;
 		float next = exp(-Hardness * inside);
 		lost += (through - next) * (1.0 - edge * edge);

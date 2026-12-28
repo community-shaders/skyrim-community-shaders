@@ -3198,10 +3198,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
 	ScreenSpaceShadows::LocalContact localContact = (ScreenSpaceShadows::LocalContact)0;
-#				if !defined(DO_ALPHA_TEST)  // Leaves shade each other in slivers thinner than the trace can resolve, which shimmers.
 	if (numClusteredLights > 0)
 		localContact = ScreenSpaceShadows::LoadLocalContact(input.Position.xy, viewPosition.z);
-#				endif
 	const float3 contactFaceNormal = normalize(-cross(ddx(input.WorldPosition.xyz), ddy(input.WorldPosition.xyz)));
 #			endif
 

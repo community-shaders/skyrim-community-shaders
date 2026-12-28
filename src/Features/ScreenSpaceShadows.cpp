@@ -28,6 +28,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ScreenSpaceShadows::LocalContactSettings,
 	LocalContactEnable,
 	LocalContactStrength,
+	LocalContactDistance,
 	LocalContactThickness,
 	LocalContactHardness)
 
@@ -56,10 +57,13 @@ void ScreenSpaceShadows::DrawSettings()
 	ImGui::SeparatorText(T(TKEY("local_contact_header"), "Local Light Shadows"));
 	ImGui::Checkbox(T(TKEY("local_contact_enable"), "Enable Local Light Shadows"), &localContact.LocalContactEnable);
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", T(TKEY("local_contact_enable_tooltip"), "Traces the depth buffer from each surface to its two strongest lights, so that objects on the screen shadow lights that have no shadow map. Needs Light Limit Fix. Costs GPU time."));
+		ImGui::Text("%s", T(TKEY("local_contact_enable_tooltip"), "Traces the depth buffer from each surface towards its two strongest lights, so that nearby objects on the screen shadow lights that have no shadow map. Needs Light Limit Fix. Costs GPU time."));
 	{
 		Util::DisableGuard disable(!localContact.LocalContactEnable);
 		ImGui::SliderFloat(T(TKEY("local_contact_strength"), "Strength"), &localContact.LocalContactStrength, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SliderFloat(T(TKEY("local_contact_distance"), "Distance"), &localContact.LocalContactDistance, 0.1f, 3.0f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("local_contact_distance_tooltip"), "How far from a surface objects can shadow it. The shadows fade over the second half of the distance. Higher values cost more."));
 		ImGui::SliderFloat(T(TKEY("local_contact_thickness"), "Thickness"), &localContact.LocalContactThickness, 1.0f, 70.0f, "%.1f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("%s", T(TKEY("local_contact_thickness_tooltip"), "Assumed depth of objects in game units, as the depth buffer only shows their front. Higher values give wider shadows that can reach places the object does not block."));
@@ -181,7 +185,8 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 		.OutputSize = { (float)sizeX, (float)sizeY },
 		.Strength = localContact.LocalContactStrength,
 		.Thickness = localContact.LocalContactThickness,
-		.Hardness = localContact.LocalContactHardness
+		.Hardness = localContact.LocalContactHardness,
+		.Distance = localContact.LocalContactDistance / Util::Units::GAME_UNIT_TO_M
 	};
 
 	globals::profiler->BeginPass("ScreenSpaceShadows::LocalContact");
@@ -523,6 +528,7 @@ void ScreenSpaceShadows::LoadSettings(json& o_json)
 	localContact = o_json;
 	// Malformed or hand-edited values: keep every setting in its slider range.
 	localContact.LocalContactStrength = std::clamp(localContact.LocalContactStrength, 0.0f, 1.0f);
+	localContact.LocalContactDistance = std::clamp(localContact.LocalContactDistance, 0.1f, 3.0f);
 	localContact.LocalContactThickness = std::clamp(localContact.LocalContactThickness, 1.0f, 70.0f);
 	localContact.LocalContactHardness = std::clamp(localContact.LocalContactHardness, 0.1f, 10.0f);
 }
