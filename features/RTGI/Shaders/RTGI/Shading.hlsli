@@ -323,7 +323,7 @@ namespace RTGI
 	// Radiance of a hit, seen through water if there is any. Water also reflects the probes' light
 	float3 HitRadiance(Hit hit, float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint room, uint seed)
 	{
-		static const float3 up = float3(0.0, 0.0, 1.0);
+		float3 up = UnderWater(hit) ? WaterNormal(hit) : normal;
 		float under = UnderWater(hit) ? hit.range - hit.surface : 0.0, depth = WaterDepth(hit).y;
 		float3 surface = position + view * under;
 		// The more the water hides the ground, the closer to its surface it is shaded
@@ -333,7 +333,7 @@ namespace RTGI
 			static const float WATER_REFLECTANCE = 0.02;
 			// Gathers around the half vector of the mirror direction and up: around the mirror direction alone, much of
 			// the hemisphere would be water
-			float reflectance = lerp(WATER_REFLECTANCE, 1.0, pow(1.0 - saturate(view.z), 5.0));
+			float reflectance = lerp(WATER_REFLECTANCE, 1.0, pow(1.0 - saturate(dot(view, up)), 5.0));
 			radiance = lerp(radiance, GatherTowards(surface, up, view, normalize(reflect(-view, up) + up), false, 0.0), reflectance);
 		}
 		return radiance;

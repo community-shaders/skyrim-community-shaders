@@ -119,7 +119,8 @@ namespace RTGI
 		uint steps;
 		float surface;  // Distance at which the ray entered water, beyond range if it did not
 		uint water;     // Instance of that water
-		float effect;   // Distance of the brightest effect the ray passed through, beyond range without one
+		uint waterTriangle;
+		float effect;  // Distance of the brightest effect the ray passed through, beyond range without one
 		uint effectInstance;
 		float3 effectColor;
 	};
@@ -249,18 +250,34 @@ namespace RTGI
 		return dot(n, direction) > 0.0 ? -n : n;
 	}
 
+	// Normal of the water that a ray entered, on the side that faces up in the mesh's own space
+	float3 WaterNormal(Hit hit)
+	{
+		BvhInstance water = LoadInstance(hit.water);
+		float3 n = cross(Triangles[hit.waterTriangle].e1, Triangles[hit.waterTriangle].e2);
+		n *= n.z < 0.0 ? -1.0 : 1.0;
+		return normalize(n.x * water.worldToObject[0].xyz + n.y * water.worldToObject[1].xyz + n.z * water.worldToObject[2].xyz);
+	}
+
 	// Baked normal of the front face in world space
 	float3 HitNormal(Hit hit)
 	{
 		BvhInstance instance = LoadInstance(hit.instance);
-		if (instance.flags & INSTANCE_WATER)
-			return float3(0.0, 0.0, 1.0);
-		float3 face = normalize(cross(Triangles[hit.primitive].e1, Triangles[hit.primitive].e2)), along = normalize(Triangles[hit.primitive].e1);
-		uint4 samples = HitSamples(hit, 1);
-		float4 weights = SampleWeights(hit.barycentrics);
-		float2 tilt = float2(dot(float4(int4(samples << 24) >> 24), weights), dot(float4(int4(samples << 16) >> 24), weights)) / 127.0;
-		float3 n = along * tilt.x + cross(face, along) * tilt.y + face * sqrt(saturate(1.0 - dot(tilt, tilt)));
-		return normalize(n.x * instance.worldToObject[0].xyz + n.y * instance.worldToObject[1].xyz + n.z * instance.worldToObject[2].xyz);
+		float3 normal;
+		[branch] if (instance.flags & INSTANCE_WATER)
+		{
+			normal = WaterNormal(hit);
+		}
+		else
+		{
+			float3 face = normalize(cross(Triangles[hit.primitive].e1, Triangles[hit.primitive].e2)), along = normalize(Triangles[hit.primitive].e1);
+			uint4 samples = HitSamples(hit, 1);
+			float4 weights = SampleWeights(hit.barycentrics);
+			float2 tilt = float2(dot(float4(int4(samples << 24) >> 24), weights), dot(float4(int4(samples << 16) >> 24), weights)) / 127.0;
+			float3 n = along * tilt.x + cross(face, along) * tilt.y + face * sqrt(saturate(1.0 - dot(tilt, tilt)));
+			normal = normalize(n.x * instance.worldToObject[0].xyz + n.y * instance.worldToObject[1].xyz + n.z * instance.worldToObject[2].xyz);
+		}
+		return normal;
 	}
 
 	// Emitted light
@@ -361,11 +378,12 @@ namespace RTGI
 						// Hashes the vertices, not the index: spatial splits can duplicate a triangle
 						if ((flags & INSTANCE_HOLLOW) && dot(SampleByte(Samples[firstSample + 2 * (primitive - firstTriangle)], 3), SampleWeights(float2(u, v))) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
 							continue;
-						// Only records the surface and continues to the ground
+						// Only records the surface and continues to the ground. Water is only hit on the side that faces up
 						if (flags & INSTANCE_WATER) {
-							if (t < hit.surface) {
+							if (t < hit.surface && (e1.x * e2.y - e1.y * e2.x) * determinant > 0.0) {
 								hit.surface = t;
 								hit.water = instanceIndex;
+								hit.waterTriangle = primitive;
 							}
 							continue;
 						}
@@ -414,8 +432,8 @@ namespace RTGI
 				firstTriangle = instance.firstTriangle;
 				firstSample = instance.firstSample;
 				flags = instance.flags;
-				// Water is only hit from above. Water, effects and window panes do not block shadow rays
-				passes = ((flags & INSTANCE_WATER) && direction.z >= 0.0) || (anyHit && ((flags & (INSTANCE_WATER | INSTANCE_EFFECT)) || (flags & (INSTANCE_PANE | INSTANCE_SNOW)) == INSTANCE_PANE));
+				// Water, effects and window panes do not block shadow rays
+				passes = anyHit && ((flags & (INSTANCE_WATER | INSTANCE_EFFECT)) || (flags & (INSTANCE_PANE | INSTANCE_SNOW)) == INSTANCE_PANE);
 				o = float3(dot(instance.worldToObject[0], float4(origin, 1.0)), dot(instance.worldToObject[1], float4(origin, 1.0)), dot(instance.worldToObject[2], float4(origin, 1.0)));
 				d = float3(dot(instance.worldToObject[0].xyz, direction), dot(instance.worldToObject[1].xyz, direction), dot(instance.worldToObject[2].xyz, direction));
 				inverse = InverseDirection(d);

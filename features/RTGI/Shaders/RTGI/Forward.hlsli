@@ -74,8 +74,8 @@ namespace RTGI
 		return HasSky() ? FilteredSky.SampleLevel(LinearSampler, direction, 0.0).rgb : FarAmbient(direction, true);
 	}
 
-	// Radiance of a mirror along the reflected direction, without the reflected sky setting. farLight takes the place of the
-	// probes outside the grid, and everywhere if they give no reflections
+	// Radiance of a mirror along the reflected direction, without the reflected sky setting. farLight is what lies past the
+	// probes: the sky as far as they see it, all directions outside the grid, and everything if they give no reflections
 	float3 MirroredLight(float3 position, float3 normal, float3 view, float3 direction, float3 farLight)
 	{
 		float3 light;
@@ -83,7 +83,7 @@ namespace RTGI
 		{
 			float remaining;
 			float4 seen = ReflectGrid(position + Eye(), normal, view, direction, 0.0, remaining);
-			light = seen.rgb + seen.w * FilteredSky.SampleLevel(LinearSampler, direction, 0.0).rgb + remaining * farLight;
+			light = seen.rgb + (seen.w + remaining) * farLight;
 		}
 		else light = Grids[0].Reflections ? SurroundingLight(direction, 0.0) : farLight;
 		return light;

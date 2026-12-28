@@ -1,5 +1,6 @@
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
+#include "Common/GBuffer.hlsli"
 #include "Common/MotionBlur.hlsli"
 #include "Common/PreExposure.hlsli"
 #include "Common/SharedData.hlsli"
@@ -21,7 +22,7 @@ SamplerState ColorSampler : register(s1);
 SamplerState DepthSampler : register(s2);
 SamplerState AlphaSampler : register(s3);
 
-Texture2D<float4> NormalTex : register(t0);
+Texture2D<float4> NormalTex : register(t0);  // On water, z > 0 and xy is the surface's normal without waves. At full size, as the game's half size copy blends across edges
 Texture2D<float4> ColorTex : register(t1);
 Texture2D<float4> DepthTex : register(t2);
 Texture2D<float4> AlphaTex : register(t3);
@@ -201,12 +202,15 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 uv = input.TexCoord;
 	float2 screenPosition = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(uv);
 
-	[branch] if (NormalTex.Sample(NormalSampler, screenPosition).z <= 0)
+	float2 size;
+	NormalTex.GetDimensions(size.x, size.y);
+	float3 water = NormalTex.Load(int3(screenPosition * size, 0)).xyz;
+	[branch] if (water.z <= 0)
 	{
 		return psout;
 	}
 
-	float3 viewNormal = DefaultNormal;
+	float3 viewNormal = FrameBuffer::WorldToView(GBuffer::DecodeNormal(water.xy), false);
 
 	float depth = DepthTex.SampleLevel(DepthSampler, screenPosition, 0).x;
 	[branch] if (depth > maxOriginDepth)

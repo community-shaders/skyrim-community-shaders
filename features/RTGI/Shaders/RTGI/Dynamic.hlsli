@@ -6,8 +6,8 @@
 
 // Characters and loose objects in reflections. The probes do not contain them, so each reflective pixel traces one ray
 // against a BVH of only these objects. Hits are shaded like probe hits and replace the probes' light.
-// With WATER the pixels come from the game's water mask and are treated as flat mirrors. Water.hlsl distorts the result
-// with the waves
+// With WATER the pixels come from the game's water mask and are treated as mirrors without waves. Water.hlsl distorts the
+// result with them
 namespace RTGI
 {
 	static const float DYNAMIC_REACH = 3500.0;  // Units. Mirrors kReach in SceneTracker::Place
@@ -25,13 +25,13 @@ namespace RTGI
 #endif
 
 #if defined(WATER)
-	Texture2D<float4> WaterMask : register(t16);  // z > 0 for water. SceneDepthTexture then contains the water's depth
+	Texture2D<float4> WaterMask : register(t16);  // z > 0 for water, whose normal is in xy. SceneDepthTexture then contains its depth
 #else
 	Texture2D<float3> ReflectanceTexture : register(t16);
 #endif
 
 #if defined(WATER)
-	// The texel of an input that covers a pixel. The game keeps its water mask at half the screen's size
+	// The texel of an input that covers a pixel. The inputs may be smaller than the screen
 	uint2 InputTexel(Texture2D<float4> input, uint2 pixel)
 	{
 		uint2 size;
@@ -79,10 +79,12 @@ namespace RTGI
 	{
 #if defined(WATER)
 		relative = ScreenPosition(pixel, SceneDepthTexture[pixel]);
-		normal = float3(0.0, 0.0, 1.0);
+		float3 water = WaterMask[InputTexel(WaterMask, pixel)].xyz;
+		normal = GBuffer::DecodeNormal(water.xy);
 		spread = 0.0;
 		share = 1.0;
-		return WaterMask[InputTexel(WaterMask, pixel)].z > 0.0 && relative.z < 0.0;
+		// Not from below, where the normal points down. That of vertical water may be stored slightly downward
+		return water.z > 0.0 && normal.z > -0.01;
 #else
 		float roughness = 1.0 - NormalRoughnessTexture[pixel].z;
 		share = RayShare(roughness * roughness, spread);

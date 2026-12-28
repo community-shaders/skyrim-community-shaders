@@ -49,6 +49,7 @@ PS_OUTPUT main(PS_INPUT input)
 #else
 
 #	include "Common/FrameBuffer.hlsli"
+#	include "Common/GBuffer.hlsli"
 #	include "Common/MotionBlur.hlsli"
 #	include "Common/Permutation.hlsli"
 #	include "Common/Random.hlsli"
@@ -753,6 +754,7 @@ struct WaterNormalData
 	float4 rippleInfo;  // xyz = scaled ripple normal (normalized normal * intensity), w = splash effect intensity
 };
 
+// viewDirection is relative to the surface
 WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float normalsDepthFactor, float3 viewDirection, float depth, float wetnessOcclusion)
 {
 	WaterNormalData result;
@@ -766,7 +768,7 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 	}
 
 #			if defined(WATER_PARALLAX)
-	float2 parallaxOffset = WaterEffects::GetParallaxOffset(input, normalsAmplitude.xyz, normalScalesRcp);
+	float2 parallaxOffset = WaterEffects::GetParallaxOffset(input, viewDirection, normalsAmplitude.xyz, normalScalesRcp);
 #			endif
 
 #			if defined(FLOWMAP)
@@ -935,7 +937,8 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 	return result;
 }
 
-float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection, float distanceFactor)
+// up is the normal of the surface without its waves, and wave the normal of the waves on level water
+float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 up, float3 wave, float3 viewDirection, float distanceFactor)
 {
 	bool reflects = Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections;
 #			if defined(RAYTRACED_GI)
@@ -944,10 +947,11 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 	if (!reflects)
 		return ReflectionColor.xyz * VarAmounts.y;
 
-	float3 R = reflect(viewDirection, WaterParams.y * normal + float3(0, 0, 1 - WaterParams.y));
+	float3 R = reflect(viewDirection, WaterParams.y * normal + (1 - WaterParams.y) * up);
 
 #			if defined(RAYTRACED_GI)
-	// Past the probes the game's cube map takes over, which has distant land in it
+	// The game's own cube map is sharp enough to show the waves, and has distant land in it. The probes tell how much of it is
+	// covered by what is near, whose light is theirs
 	float3 farLight;
 	[branch] if (RTGI::HasSky() && (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections))
 		farLight = ColorManagement::SceneToLinear(CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz);
@@ -959,9 +963,9 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 
 #			if !defined(LOD) && NUM_SPECULAR_LIGHTS == 0
 	float pointingDirection = dot(viewDirection, R) * 0.5 + 0.5;
-	float pointingAlignment = dot(reflect(viewDirection, float3(0, 0, 1)), R) * 0.5 + 0.5;
+	float pointingAlignment = dot(reflect(viewDirection, up), R) * 0.5 + 0.5;
 	float ssrAmount = sqrt(min(pointingAlignment, pointingDirection));
-	float2 ssrReflectionUv = ((FrameBuffer::DynamicResolutionParams2.xy * input.HPosition.xy) * SSRParams.zw) + 0.05 * normal.xy;
+	float2 ssrReflectionUv = ((FrameBuffer::DynamicResolutionParams2.xy * input.HPosition.xy) * SSRParams.zw) + 0.05 * wave.xy;
 	float2 ssrReflectionUvDR = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(ssrReflectionUv);
 	float4 ssrReflectionColorBlurred = SSRReflectionTex.Sample(SSRReflectionSampler, ssrReflectionUvDR);
 	float4 ssrReflectionColorRaw = RawSSRReflectionTex.Sample(RawSSRReflectionSampler, ssrReflectionUvDR);
@@ -1034,10 +1038,10 @@ struct DiffuseOutput
 	float3 refractedViewDirection;
 };
 
-DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDirection, inout float4 distanceMul, float refractionsDepthFactor, float fresnel, float3 viewPosition, float depth)
+DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 wave, float3 viewDirection, inout float4 distanceMul, float refractionsDepthFactor, float fresnel, float3 viewPosition, float depth)
 {
 #			if defined(REFRACTIONS)
-	float4 refractionNormal = mul(transpose(TextureProj), float4((VarAmounts.w * refractionsDepthFactor * normal.xy) + input.MPosition.xy, input.MPosition.z, 1));
+	float4 refractionNormal = mul(transpose(TextureProj), float4((VarAmounts.w * refractionsDepthFactor * wave.xy) + input.MPosition.xy, input.MPosition.z, 1));
 
 	float2 refractionUvRaw = float2(refractionNormal.x, refractionNormal.w - refractionNormal.y) / refractionNormal.ww;
 	// Tested before the clamp below, which would turn a NaN coordinate into a bound and hide it.
@@ -1239,14 +1243,25 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition);
 	const bool inWorld = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld);
 
+	// Normal of the surface without its waves, on the camera's side
+	float3 up = normalize(cross(ddx_coarse(input.WPosition.xyz), ddy_coarse(input.WPosition.xyz)));
+	up *= dot(up, viewDirection) > 0.0 ? -1.0 : 1.0;
+#			if defined(UNDERWATER)
+	up = -up;
+#			endif
 	float rainReaching = inWorld;
 #			if defined(RAYTRACED_GI) && defined(WETNESS_EFFECTS)
 	[branch] if (SharedData::wetnessEffectsSettings.Raining > 0.0 && RTGI::LightsForward())
-		rainReaching = RTGI::RainReaching(input.WPosition.xyz, float3(0, 0, 1));
+		rainReaching = RTGI::RainReaching(input.WPosition.xyz, up);
 #			endif
-	WaterNormalData waterData = GetWaterNormal(input, distanceBlendFactor, depthControl.z, viewDirection, depth, rainReaching);
-
-	float3 normal = waterData.normal;
+	// The view as the waves' parallax needs it: xy is its step along the surface, in the world's xy that the wave textures are
+	// laid out by, and z its step along the normal
+	const float viewAlongUp = dot(viewDirection, up);
+	const float3 surfaceViewDirection = float3(viewDirection.xy - viewAlongUp * up.xy, viewAlongUp);
+	WaterNormalData waterData = GetWaterNormal(input, distanceBlendFactor, depthControl.z, surfaceViewDirection, depth, rainReaching);
+	// The wave textures are made for level water. Their result is tilted with the surface
+	const float3 wave = waterData.normal;
+	float3 normal = ReorientNormal(up, wave);
 
 	float fresnel = GetFresnelValue(normal, viewDirection);
 
@@ -1281,9 +1296,9 @@ PS_OUTPUT main(PS_INPUT input)
 	isSpecular = true;
 #			else
 
-	float3 specularColor = GetWaterSpecularColor(input, normal, viewDirection, distanceBlendFactor);
+	float3 specularColor = GetWaterSpecularColor(input, normal, up, wave, viewDirection, distanceBlendFactor);
 
-	DiffuseOutput diffuseOutput = GetWaterDiffuseColor(input, normal, viewDirection, distanceMul, depthControl.y, fresnel, viewPosition, depth);
+	DiffuseOutput diffuseOutput = GetWaterDiffuseColor(input, normal, wave, viewDirection, distanceMul, depthControl.y, fresnel, viewPosition, depth);
 
 	float surfaceShadow;
 	float dirShadow = ShadowSampling::Get3DFilteredShadow(input.WPosition.xyz, diffuseOutput.refractedViewDirection, input.HPosition.xy, surfaceShadow);
@@ -1569,7 +1584,8 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 normal =
 		normalize(cross(ddx_coarse(input.WorldPosition.xyz), ddy_coarse(input.WorldPosition.xyz)));
 	float VdotN = dot(viewDirection, normal);
-	psout.WaterMask = float4(0, 0, VdotN, 0);
+	// The reflection passes need the angle of the surface
+	psout.WaterMask = float4(GBuffer::EncodeNormal(-normal), VdotN, 0);
 
 	psout.MotionVector = MotionBlur::GetSSMotionVector(input.WorldPosition, input.PreviousWorldPosition);
 #		endif
