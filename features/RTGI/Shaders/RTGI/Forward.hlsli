@@ -11,6 +11,8 @@
 
 namespace RTGI
 {
+	Texture3D<float3> VolumeLight : register(t34);  // Made by GatherVolumeCS
+
 	// Whether this draw is part of the world. Menus, maps and the game's reflection passes are not
 	bool InWorld()
 	{
@@ -127,6 +129,22 @@ namespace RTGI
 	{
 		[branch] if (Grids[0].Diffuse && LightsForward())
 			ambient = ColorManagement::LinearToScene(GatherForward(position, normal));
+		return ambient;
+	}
+
+	// The same for effects, particles and the scattering in water, which use the light on a surface that faces up. It takes a
+	// single sample of the light volume
+	float3 AmbientLightFromAbove(float3 ambient, float3 position)
+	{
+		[branch] if (Grids[0].Diffuse && LightsForward())
+		{
+			float4 from = float4(position, 1.0);
+			float3 clip = float3(dot(Grids[0].VolumeClip[0], from), dot(Grids[0].VolumeClip[1], from), max(dot(Grids[0].VolumeClip[2], from), VOLUME_NEAR));
+			float3 place = float3(clip.xy / clip.z * float2(0.5, -0.5) + 0.5, log2(clip.z / VOLUME_NEAR) / log2(VOLUME_FAR / VOLUME_NEAR));
+			// The sampler may repeat the texture
+			const float3 edge = 0.5 / float3(VOLUME_COUNTS);
+			ambient = ColorManagement::LinearToScene(VolumeLight.SampleLevel(LinearSampler, clamp(place, edge, 1.0 - edge), 0.0));
+		}
 		return ambient;
 	}
 

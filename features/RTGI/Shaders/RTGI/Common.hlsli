@@ -51,6 +51,9 @@ namespace RTGI
 	static const uint PROBE_MOVES = 0xF;
 	static const uint PROBE_TRACED = 0x40000000;  // Has light
 	static const float MAX_RAY_DISTANCE = 60000.0;
+	static const uint3 VOLUME_COUNTS = uint3(32, 20, 32);  // Cells of the light volume for effects and water: across, down and along the view
+	static const float VOLUME_NEAR = 35.0;                 // Where its first slice begins: 0.5 m
+	static const float VOLUME_FAR = 11200.0;               // Where its last slice ends: 160 m, just outside the grid
 
 #if defined(RTGI_FORWARD)
 	// A structured buffer, as the game's shaders have no free constant buffer slot
@@ -64,9 +67,10 @@ namespace RTGI
 		float NormalOffset;
 		float ViewOffset;
 		float AmbientShare;
-		uint BouncedSun;   // Surfaces do not get the directional light, only the probes' rays do
-		uint Diffuse;      // The probes' light takes the place of the game's ambient light
-		uint Reflections;  // The probes give the reflections
+		uint BouncedSun;       // Surfaces do not get the directional light, only the probes' rays do
+		uint Diffuse;          // The probes' light takes the place of the game's ambient light
+		uint Reflections;      // The probes give the reflections
+		float4 VolumeClip[3];  // Rows x, y and w of the camera matrix that the light volume was made with
 	};
 	StructuredBuffer<ForwardGrid> Grids : register(t59);
 	Buffer<uint> ProbeTable : register(t32);
@@ -122,6 +126,12 @@ namespace RTGI
 	StructuredBuffer<float3> RayDirections : register(t43);  // FIXED_RAYS, then the others in groups of similar directions
 	SamplerState LinearClampSampler : register(s0);
 #endif
+
+	// Distance along the view to the middle of a slice of the light volume. Slices grow in proportion to it
+	float VolumeDepth(uint slice)
+	{
+		return VOLUME_NEAR * pow(VOLUME_FAR / VOLUME_NEAR, (float(slice) + 0.5) / float(VOLUME_COUNTS.z));
+	}
 
 	// Whether rays that hit nothing see the sky
 	bool HasSky()

@@ -86,6 +86,7 @@ namespace
 	constexpr float kMostBoost = 4.0f;
 	constexpr uint kDepthView = 12;
 	constexpr uint kForwardTableView = 32;
+	constexpr uint kForwardVolumeView = 34;
 	constexpr uint kKeptShadowView = 102;  // Mirrors LightLimitFix.hlsli
 	constexpr uint kForwardGridView = 59;
 	constexpr uint kForwardView = 50;  // First of kForwardViews
@@ -184,6 +185,29 @@ namespace
 		uav.Format = desc.Format;
 		uav.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
 		uav.Texture2DArray.ArraySize = kCubeFaces;
+		texture->CreateUAV(uav);
+		return texture;
+	}
+
+	std::unique_ptr<Texture3D> MakeVolume(DirectX::XMUINT3 a_size, DXGI_FORMAT a_format, const char* a_name)
+	{
+		D3D11_TEXTURE3D_DESC desc{};
+		desc.Width = a_size.x;
+		desc.Height = a_size.y;
+		desc.Depth = a_size.z;
+		desc.MipLevels = 1;
+		desc.Format = a_format;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+		auto texture = std::make_unique<Texture3D>(desc, a_name);
+		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+		srv.Format = a_format;
+		srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE3D;
+		srv.Texture3D.MipLevels = 1;
+		texture->CreateSRV(srv);
+		D3D11_UNORDERED_ACCESS_VIEW_DESC uav{};
+		uav.Format = a_format;
+		uav.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
+		uav.Texture3D.WSize = a_size.z;
 		texture->CreateUAV(uav);
 		return texture;
 	}
@@ -533,7 +557,7 @@ RTGI::Problem RTGI::FindProblem()
 	if (outOfMemory)
 		return Problem::kMemory;
 	// Without the others only their own effect is missing
-	constexpr std::array kNeeded{ kBake, kBakeLandscape, kReset, kRequestNear, kPlace, kSchedule, kTrace, kBlendIrradiance, kBlendDistance, kBlendRadiance, kMove, kFilterSky, kFarField, kSelectBlocks, kGatherBlocks, kUpscale, kGatherMissed };
+	constexpr std::array kNeeded{ kBake, kBakeLandscape, kReset, kRequestNear, kPlace, kSchedule, kTrace, kBlendIrradiance, kBlendDistance, kBlendRadiance, kMove, kFilterSky, kFarField, kSelectBlocks, kGatherBlocks, kUpscale, kGatherMissed, kGatherVolume };
 	Problem found = Problem::kNone;
 	for (const auto kernel : kNeeded) {
 		if (GetShader(kernel))
@@ -612,6 +636,7 @@ void RTGI::ReleaseResources()
 		*buffer = nullptr;
 	for (auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &reflectedDynamic, &skyTexture, &filteredSky, &farFieldTexture, &packedDepth, &rawOcclusionTexture, &occlusionTexture })
 		texture->reset();
+	volumeLight.reset();
 	const auto releaseViews = [](auto& a_views) {
 		for (auto& view : a_views)
 			view = nullptr;
@@ -740,6 +765,7 @@ void RTGI::CreateResources()
 	constexpr float kBlack[4]{};
 	filteredSky = MakeCube(sky.Width, kCubeMips, "RTGI::FilteredSky");
 	farFieldTexture = MakeCube(kFarFieldSide, kCubeMips, "RTGI::FarField");
+	volumeLight = MakeVolume(kVolume, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::VolumeLight");
 	for (uint mip = 0; mip < kCubeMips; ++mip) {
 		D3D11_UNORDERED_ACCESS_VIEW_DESC uav{};
 		uav.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -840,6 +866,7 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 		L"Data\\Shaders\\RTGI\\GatherBlocksCS.hlsl",
 		L"Data\\Shaders\\RTGI\\UpscaleCS.hlsl",
 		L"Data\\Shaders\\RTGI\\GatherMissedCS.hlsl",
+		L"Data\\Shaders\\RTGI\\GatherVolumeCS.hlsl",
 		L"Data\\Shaders\\RTGI\\TraceDynamicCS.hlsl",
 		L"Data\\Shaders\\RTGI\\ShadeDynamicCS.hlsl",
 		L"Data\\Shaders\\RTGI\\TraceDynamicCS.hlsl",
@@ -1253,6 +1280,15 @@ void RTGI::GatherScreen()
 		Bind({ missedPixels->SRV(), missedArguments->srv.get() }, { irradianceTexture->uav.get(), probeUse->UAV(), requests->UAV(), requestArguments->uav.get(), probeTable->uav.get() });
 		RunIndirect(kGatherMissed, "RTGI::GatherMissed", missedArguments->resource.get());
 		readTable();
+		// Effects, particles and water are drawn with the camera of this frame, see KeepCamera
+		const auto& camera = globals::game::frameBufferCached.GetCameraViewProj();
+		constexpr std::array kRows{ 0, 1, 3 };
+		for (std::size_t i = 0; i < kRows.size(); ++i)
+			volumeClip[i] = float4(camera.m[kRows[i]]);
+		constexpr uint kColumns = 2;
+		Bind({}, { volumeLight->uav.get() });
+		Run(kGatherVolume, "RTGI::GatherVolume", kVolume.x / kColumns, kVolume.y);
+		Bind({}, {});
 	} else if (settings.DebugView) {  // Only the debug view reads it then
 		const float black[4]{};
 		context->ClearUnorderedAccessViewFloat(irradianceTexture->uav.get(), black);
@@ -1380,10 +1416,11 @@ void RTGI::BindProbes(SetViews a_set, bool a_bind)
 	std::array<ID3D11ShaderResourceView*, kForwardViews> views{};
 	std::array<ID3D11ShaderResourceView*, 2> reflections{};
 	std::array<ID3D11ShaderResourceView*, 2> farViews{};
-	ID3D11ShaderResourceView *grid = nullptr, *places = nullptr;
+	ID3D11ShaderResourceView *grid = nullptr, *places = nullptr, *volume = nullptr;
 	if (a_bind) {
 		grid = forwardGrid->SRV();
 		places = probeTable->srv.get();
+		volume = volumeLight->srv.get();
 		views = { irradianceAtlas->srv.get(), distanceAtlas->srv.get(), probeInfo->SRV(), probeData->SRV() };
 		reflections = { radianceAtlas->srv.get(), farFieldTexture->srv.get() };
 		farViews = { filteredSky->srv.get(), reachAtlas->srv.get() };
@@ -1392,6 +1429,7 @@ void RTGI::BindProbes(SetViews a_set, bool a_bind)
 	(context->*a_set)(kForwardView, kForwardViews, views.data());
 	(context->*a_set)(kForwardGridView, 1, &grid);
 	(context->*a_set)(kForwardTableView, 1, &places);
+	(context->*a_set)(kForwardVolumeView, 1, &volume);
 	(context->*a_set)(kForwardRadianceView, static_cast<UINT>(reflections.size()), reflections.data());
 	(context->*a_set)(kForwardSkyView, static_cast<UINT>(farViews.size()), farViews.data());
 }
@@ -1462,6 +1500,7 @@ void RTGI::UpdateForward(const float3& a_eye)
 	grid.ready = forwardReady && float3::Distance(a_eye, gridEye) < kSamePlace;
 	grid.diffuse = grid.ready && settings.DiffuseLight;
 	grid.reflections = grid.ready && settings.Reflections;
+	grid.volumeClip = volumeClip;
 	forwardGrid->Update(&grid, sizeof(grid));
 }
 

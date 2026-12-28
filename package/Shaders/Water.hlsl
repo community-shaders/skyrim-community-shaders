@@ -1302,7 +1302,7 @@ PS_OUTPUT main(PS_INPUT input)
 	// The water's colour already contains the game's light. Scales the part that the probes replace by the luminance of
 	// their light relative to the game's
 	const float3 gameAmbient = ShadowSampling::GetAmbientLighting(input.WPosition.xyz);
-	const float3 probeAmbient = RTGI::AmbientLight(gameAmbient, input.WPosition.xyz, float3(0, 0, 1));
+	const float3 probeAmbient = RTGI::AmbientLightFromAbove(gameAmbient, input.WPosition.xyz);
 	const float gameLuma = Color::RGBToLuminance(gameAmbient) + (hasSun ? 0.0 : Color::RGBToLuminance(ShadowSampling::GetDirectionalLighting()));
 	ambientColor *= min(Color::RGBToLuminance(probeAmbient) / max(gameLuma, EPSILON_DIVISION), 4.0);
 #				endif

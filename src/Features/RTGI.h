@@ -117,6 +117,7 @@ private:
 	static constexpr uint kRadianceLevels = 3;  ///< Mips of the reflection maps, one per lobe. Mirrors RADIANCE_LEVELS in Common.hlsli
 	static constexpr uint kCubeMips = 6;        ///< Mips of the filtered sky and the far field. LAST_CUBE_MIP in FarField.hlsli is one less
 	static constexpr uint kFarFieldSide = 32;
+	static constexpr DirectX::XMUINT3 kVolume{ 32, 20, 32 };  ///< Cells of the light volume. Mirrors VOLUME_COUNTS in Common.hlsli
 
 	/** @brief Mirrors RTGICB in Common.hlsli */
 	struct alignas(16) Constants
@@ -165,6 +166,7 @@ private:
 		uint bouncedSun;
 		uint diffuse;
 		uint reflections;
+		std::array<float4, 3> volumeClip;
 	};
 
 	enum Kernel : uint
@@ -188,6 +190,7 @@ private:
 		kGatherBlocks,
 		kUpscale,
 		kGatherMissed,
+		kGatherVolume,
 		kTraceDynamic,
 		kShadeDynamic,
 		kTraceWaterDynamic,
@@ -299,6 +302,8 @@ private:
 	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, dynamicArguments, probeTable;
 	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, reflectedDynamic;
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, farFieldTexture;
+	std::unique_ptr<Texture3D> volumeLight;  ///< Light for effects, particles and water
+	std::array<float4, 3> volumeClip{};      ///< See ForwardGrid
 	std::unique_ptr<Texture2D> packedDepth, rawOcclusionTexture, occlusionTexture;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 8> packedDepthMips;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kCubeMips> filteredSkyMips;

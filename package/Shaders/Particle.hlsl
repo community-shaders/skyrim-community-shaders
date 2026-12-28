@@ -645,7 +645,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 
 #		if defined(RAYTRACED_GI)
-	ambientColor = RTGI::AmbientLight(ambientColor, positionWS.xyz, float3(0, 0, 1));
+	ambientColor = RTGI::AmbientLightFromAbove(ambientColor, positionWS.xyz);
 #		endif
 
 	const ParticleSurface unlit = (ParticleSurface)0;

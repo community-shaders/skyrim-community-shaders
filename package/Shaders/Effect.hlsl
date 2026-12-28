@@ -504,7 +504,7 @@ float3 GetSceneAmbient(float3 worldPosition)
 {
 	float3 ambient = ShadowSampling::GetAmbientLighting(worldPosition);
 #	if defined(RAYTRACED_GI)
-	ambient = RTGI::AmbientLight(ambient, worldPosition, float3(0, 0, 1));
+	ambient = RTGI::AmbientLightFromAbove(ambient, worldPosition);
 #	endif
 	return ambient;
 }
