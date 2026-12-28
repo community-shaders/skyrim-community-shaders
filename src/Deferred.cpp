@@ -388,7 +388,7 @@ void Deferred::DeferredPasses()
 			REX::W32::AsReal(masks2.SRV),                         // t9  Masks2Texture (vertexAO in .x)
 			rtgi.loaded ? rtgi.GetIrradiance() : nullptr,         // t10 RTGIIrradianceTexture
 			rtgi.loaded ? rtgi.GetOcclusion() : nullptr,          // t11 RTGIOcclusionTexture
-			rtgi.loaded ? rtgi.GetReflectedDynamic() : nullptr,   // t12 RTGIDynamicTexture
+			nullptr,                                              // t12
 			nullptr,                                              // t13
 			ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,  // t14 EnvIBLTexture
 			ibl.loaded ? ibl.skyIBLTexture->srv.get() : nullptr,  // t15 SkyIBLTexture
@@ -441,8 +441,10 @@ void Deferred::DeferredPasses()
 		context->CSSetShader(nullptr, nullptr, 0);
 	}
 
-	if (rtgi.loaded)
+	if (rtgi.loaded) {
 		rtgi.BindCompute(false);
+		rtgi.ReflectOnSurfaces();
+	}
 
 	if (globals::features::effects11.loaded) {
 		globals::features::effects11.DrawVolumetricRays();

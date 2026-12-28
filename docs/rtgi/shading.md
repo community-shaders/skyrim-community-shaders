@@ -2,15 +2,14 @@
 
 `ShadeHit` in `Shading.hlsli` computes the light that leaves a hit towards the probe:
 
-> emission + albedo x (sun + point lights + probe light + ambient light)
+> emission + albedo x (sun + point lights + probe light)
 
 Only diffuse light is computed. A hit has no highlights and no reflections, except for the surface of water.
 
 _Diffuse Colour Boost_, 1.5 by default, raises the albedo to the power of 1 / boost. Dark colours gain the most, and no
-colour exceeds 1. It only applies to the hits of probe rays, so surfaces on screen keep their colour. [Characters and
-loose objects in reflections](screen.md#characters-and-loose-objects-in-reflections) are lit by the same function, but
-keep their colour too and get the directional and ambient light of surfaces on screen. Scenery in reflections comes from
-the probes and is boosted.
+colour exceeds 1. It only applies to the hits of probe rays, so surfaces on screen keep their colour. The hits of
+[traced reflections](screen.md#traced-reflections) are lit by the same function, but keep their colour too and get the
+directional light of surfaces on screen. Reflections from the probes are boosted.
 
 ## Shadows
 
@@ -76,23 +75,16 @@ that the sum converges. Where no probe has light, a hit uses the ambient light. 
 term from the probes (_DALC Mode_ Luminance Ratio or Color Ratio), that term is left out, as the light would grow with every
 bounce.
 
-### The game's ambient light
+### Leaked skylight
 
-The game lights every surface from all sides, no matter what surrounds it. Two settings, for interiors and exteriors, add
-a share of 0 to 1 of this light. _Game's Ambient Light_ sets where:
+The game lights every surface from all sides, no matter what surrounds it. RTGI leaves this ambient light out, except where rays
+leave the loaded cells or no probe has light. Places without any light of their own would then be black. _Skylight Leaking_ adds
+a share of it, 0.1 by default, to every ray of a probe, as if walls let some through. In interiors it is the ambient light of
+the room, as there is no sky.
 
-| Choice                 | Surfaces on screen | Probe ray hits |
-| ---------------------- | ------------------ | -------------- |
-| On All Surfaces        | Added              | Added          |
-| Only Bounced (default) | Not added          | Added          |
-
-With _Only Bounced_ it reaches the screen as light from the surrounding surfaces, so it has their colours and leaves
-corners dark. The defaults are 1 for interiors and 0 for exteriors, where rays that reach the sky already bring it.
-
-Hits add it again at every bounce. In a closed room of one reflectance r, the sum would be r / (1 - r) times the ambient
-light, which for bright walls is several times the game's. Hits therefore get it in full only until the probes' light is as
-bright as the ambient light, and less above that, down to none where it is twice as bright. Rooms with a reflectance up to
-0.5 are not affected. In brighter ones the sum becomes 2 r, so it still grows with the reflectance.
+The idea and the formula are those of Lumen. The light is that of the ray's direction, multiplied by the share and by the length
+of the ray over 10 m, at most 1. A probe near a wall therefore gets less from that side, which keeps corners dark. The hit's own
+colour has no influence. Hits read the probes, so leaked light also bounces.
 
 ## Water
 

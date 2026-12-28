@@ -63,7 +63,7 @@ At the inside of the Whiterun gate, a dark door opposite a bright opening, this 
 
 ## Reflections
 
-Reflections of scenery come from the probes and need no rays through the BVH. The radiance atlas stores the surroundings
+Reflections come from the probes, except on water and the smoothest surfaces. The radiance atlas stores the surroundings
 of each probe filtered with three lobes, and the irradiance atlas with a cosine lobe. A surface blends the two that are
 closest to its roughness. The composite multiplies the result by the material's reflectance over the lobe (split sum
 approximation).
@@ -78,49 +78,49 @@ walls still block it. The irradiance atlas, used for the roughest surfaces, cont
 follows with the delay of the probes. Rough reflections thereby match the diffuse light. The ambient light is often brighter
 than the visible sky, about twice as bright in Riverwood at noon, so rough surfaces reflect more of it than smooth ones.
 
-### Characters and loose objects in reflections
+### Traced reflections
 
-Characters and loose objects are missing from the probes, so reflective pixels trace one ray against the
-[dynamic BVH](scene.md#top-level-trees):
+Below a roughness of about 0.18 the probes are too blurred, and water needs a sharper image still: its waves only turn the
+reflection by a few degrees, and a texel of the radiance atlas covers six. Both therefore trace rays from the surface. The
+share of the rays rises from 0 at a roughness of 0.2 to 1 at 0.15, and the probes give the rest. Nothing is traced above 0.2.
 
-1. `TraceDynamicCS` picks a direction from the pixel's reflection lobe and lists the hits. Most rays end at once, as the tree
-   holds little and no other geometry is traced.
-2. `ShadeDynamicCS` runs only for the hits. It traces the way to the hit through the scene of the probes, and drops the hit
-   if something is in front. Other hits are lit by the same code as those of probe rays, but like surfaces on screen: without
-   the _Diffuse Colour Boost_, and with the directional and ambient light that surfaces on screen get.
+The same four passes run twice, after the deferred composite for the surfaces in the G-buffer, and with `WATER` defined
+before the game's own reflection pass for water:
 
-A hit replaces the light of the probes. The rays' share falls with roughness and reaches 0 at a roughness of 0.32, where
-a reflection is too blurred to recognise a shape. No denoiser is needed: lobes are sampled up to a roughness of 0.2, and
-temporal anti-aliasing averages those. Without temporal anti-aliasing the ray follows the middle of the lobe, so rough
-surfaces reflect dynamic objects too sharply but without noise. The reflection fades out from 85 % of the distance at which
-objects leave the tree.
+1. `MirrorDepthCS` stores the nearest depth of ever larger squares of pixels, up to 16x16.
+2. `TraceMirrorsCS` sends one ray for every other block of 2x2 pixels, in a checkerboard that swaps each frame. A ray first
+   follows the screen, in large steps through squares where it stays in front of everything. What it meets there gives the
+   light, unless it meets the back of it, as the screen shows the other side. Water, fire and other effects are not drawn yet
+   at that time, so the ray also traces them, and only them, up to that point. A ray that leaves the screen, passes behind
+   something or enters water is traced against the [dynamic BVH](scene.md#top-level-trees) and listed for the next pass.
+3. `ShadeMirrorsCS` runs only for the listed rays. It traces them against the scene of the probes, without surfaces in the
+   part that the screen has shown to be empty, and for 200 m. A hit that is visible on screen takes its light from there. Others are lit by the
+   same code as the hits of probe rays, but like surfaces on screen: without the _Diffuse Colour Boost_, and with the directional
+   light that surfaces on screen get.
+4. `UpscaleMirrorsCS` fills in all pixels from the rays around them. For water, only rays from the same plane count. On other
+   surfaces, those from another plane or normal count very little, so they only matter where there are no better ones, such as
+   on leaves. The probes stand in where there are no rays at all.
 
-Rays start 3 units above a surface, as the simplified mesh of an object may lie that far outside the drawn one.
-Lower objects, such as coins on a polished table, have no reflection. The rays pass through back faces, unless the game draws
-them.
+Without _Traced Reflections_, the probes give all reflections. For water they tell how much of the game's cube map is covered
+and the light of what covers it, and the game's screen space reflections lie over this. Distant water always works this way.
+
+**Surfaces.** The deferred composite leaves out the share of the rays, and the last pass adds it. Rays are spread over the
+lobe of the surface. There is no denoiser, as lobes are narrow below a roughness of 0.2 and temporal anti-aliasing averages
+the noise. Without it, the ray follows the middle of the lobe. A normal map can turn a reflection into its own surface; such a
+ray leaves along the surface instead. Rays that leave the scene on screen show the filtered sky, or indoors the ambient light. The colour on
+screen lacks the reflections of other smooth surfaces while these are traced, so there the probes add them. With _Physical Sky_
+and without _View Atmosphere_, the haze between the camera and the surface does not dim what the rays add.
+
+**Characters and loose objects** are missing from the probes, so only traced reflections show them, up to 50 m from the
+camera. Rays from surfaces start 3 units away, as the simplified mesh of an object may lie that far outside the drawn one.
+Lower objects, such as coins on a polished table, have no reflection there. The rays pass through back faces, unless the game
+draws them.
 
 ### Water
 
-Water needs a sharper image than the probes hold: its waves only turn the reflection by a few degrees, and a texel of the
-radiance atlas covers six. It therefore traces rays, in four passes before the game's own reflection pass:
-
-1. `WaterDepthCS` stores the nearest depth of ever larger squares of pixels, up to 16x16.
-2. `TraceWaterCS` sends one ray for every other block of 2x2 pixels, in a checkerboard that swaps each frame. A ray first
-   follows the screen, in large steps through squares where it stays in front of everything. What it meets there gives the
-   light. Fire and other effects are not drawn yet at that time, so the ray also traces them, and only them, up to that
-   point. A ray that leaves the screen, passes behind something or meets other water is traced against the dynamic BVH and
-   listed for the next pass.
-3. `ShadeWaterCS` traces the listed rays against the scene of the probes, without surfaces in the part that the screen has
-   shown to be empty. A hit that is visible on screen takes its light from there. Others are lit by the same code as the hits
-   of probe rays.
-4. `UpscaleWaterCS` fills in all pixels from the rays around them on the same plane of water.
-
-The rays treat water as flat, and `Water.hlsl` distorts the result with the waves. Rays that hit nothing show the game's cube
+The rays treat water as flat, and `Water.hlsl` distorts the result with the waves. Rays that reach the sky show the game's cube
 map, which has the sky and distant land. `Water.hlsl` samples it itself, at full size and in the direction that the wave's
-normal gives. The game's own screen space reflections are skipped, as the first pass already contains them.
-
-Without _Traced Water Reflections_, and for distant water, the probes tell how much of the cube map is covered and the light of
-what covers it. The game's screen space reflections then lie over this light.
+normal gives. The game's own screen space reflections are skipped, as the traced ones already contain them.
 
 Water can have any angle: streams follow stairs, and mods place tilted planes. `Water.hlsl` takes the normal of the surface
 from its position on screen, and tilts the finished waves with it, so all wave textures and flow maps stay as they are for
@@ -149,7 +149,7 @@ It is computed from the depth prepass. The first person model is drawn later and
 The composite multiplies the diffuse light by a visibility that rises with the albedo, because light also bounces between
 the occluder and the surface. CORTAO also returns the bent normal, the mean unoccluded direction. For reflections, it and
 the visibility describe a cone of open directions, and the share of the specular lobe inside that cone darkens the light
-of the probes. Traced dynamic objects are not darkened, as their rays start at the surface.
+of the probes. Traced reflections are not darkened, as their rays start at the surface.
 
 Direct lights do not use it. In a test scene with known shadows, a bent normal gave larger errors than no shadow at all.
 Screen Space Shadows instead shadows the two lights without a shadow map that add most to a pixel, by tracing the depth

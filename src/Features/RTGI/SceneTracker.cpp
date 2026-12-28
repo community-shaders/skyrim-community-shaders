@@ -2138,7 +2138,7 @@ namespace RTGIScene
 
 	void SceneTracker::Place(const float3& a_eye, const PoseShaders& a_shaders, bool a_dynamic)
 	{
-		constexpr float kReach = 3500.0f;                   // Units. Mirrors Dynamic.hlsli
+		constexpr float kReach = 3500.0f;                   // Units. Mirrors DYNAMIC_REACH in Bvh.hlsli
 		constexpr float kKeep = 1.25f * kReach;             // Distance up to which the copy of a mesh is kept
 		constexpr std::uint32_t kMostTriangles = 1u << 20;  // Posed per frame
 		const auto start = Clock::now();

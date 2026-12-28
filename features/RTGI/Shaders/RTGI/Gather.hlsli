@@ -119,8 +119,8 @@ namespace RTGI
 	// for the share that they do not know, from the ambient light. The directions share the probes' weights, which cost more
 	// than the light. onScreen: false for ray hits, whose light comes back to the probes. They leave out what would grow with
 	// every round: an environment term of image based lighting that is made from the probes, and the gradients, whose errors
-	// add light on average. added: the share of the ambient light that the caller adds, which is not filled in a second time
-	Gathered GatherDirections(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool onScreen, float added)
+	// add light on average
+	Gathered GatherDirections(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool onScreen)
 	{
 		float3 position = surface + normal * NormalBias + view * ViewBias;
 		Gathered result = (Gathered)0;
@@ -156,7 +156,7 @@ namespace RTGI
 				result.light[d] = share * mean * mean;
 			}
 		}
-		float beyond = 1.0 - share - added;
+		float beyond = 1.0 - share;
 		[branch] if (beyond > 0.001)
 		{
 			[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)
@@ -168,19 +168,19 @@ namespace RTGI
 	}
 
 	// The same for one direction
-	float3 GatherTowards(float3 surface, float3 normal, float3 view, float3 towards, bool onScreen, float added)
+	float3 GatherTowards(float3 surface, float3 normal, float3 view, float3 towards, bool onScreen)
 	{
 		float3 directions[GATHER_DIRECTIONS];
 		[unroll] for (uint d = 0; d < GATHER_DIRECTIONS; d++)
 		{
 			directions[d] = towards;
 		}
-		return GatherDirections(surface, normal, view, directions, onScreen, added).light[0];
+		return GatherDirections(surface, normal, view, directions, onScreen).light[0];
 	}
 
-	float3 GatherIrradiance(float3 position, float3 normal, float3 view, bool onScreen, float added)
+	float3 GatherIrradiance(float3 position, float3 normal, float3 view, bool onScreen)
 	{
-		return GatherTowards(position, normal, view, normal, onScreen, added);
+		return GatherTowards(position, normal, view, normal, onScreen);
 	}
 }
 

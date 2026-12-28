@@ -66,10 +66,9 @@ public:
 	/** @brief Bent normal, and ambient visibility in alpha. */
 	ID3D11ShaderResourceView* GetOcclusion() const { return occlusionTexture->srv.get(); }
 
-	/** @brief Dynamic objects in reflections: linear light premultiplied by their share of the reflection, which is in alpha. */
-	ID3D11ShaderResourceView* GetReflectedDynamic() const { return reflectedDynamic->srv.get(); }
-
-	/** @brief Traces the dynamic objects reflected by water. Call right before the game draws its reflection pass, whose inputs it shares. */
+	/** @brief Traces what smooth surfaces in the G-buffer reflect, and adds it to the main target. Call after the deferred composite, whose light the rays see. */
+	void ReflectOnSurfaces();
+	/** @brief Traces what water reflects. Call right before the game draws its reflection pass, whose inputs it shares. */
 	void ReflectInWater();
 
 	/** @brief Cube map of the light around the camera without the sky's, and the sky's visibility in alpha. */
@@ -88,13 +87,11 @@ public:
 		float Hysteresis = 0.97f;        ///< Share of its previous light a probe keeps per update at 60 per second. Converted to the real time between updates
 		float SkyIntensity = 1.0f;       ///< Multiplier for the sky in reflections, except those of water
 		float DiffuseBoost = 1.5f;       ///< Colours that light bounces off are raised to the power of 1 / this
-		uint GameAmbient = 1;            ///< Where the game's ambient light is added. 0: on surfaces and ray hits, 1: only on ray hits
-		float AmbientInterior = 1.0f;    ///< Share of the game's ambient light that is added
-		float AmbientExterior = 0.0f;    ///< The same for exteriors, where rays that reach the sky already bring this light
+		float SkylightLeaking = 0.1f;    ///< Share of the ambient light that rays bring from surfaces far away, as if walls let it through
 		uint InteriorSun = 1;            ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
 		bool MultiBounce = true;
-		bool TraceWater = true;        ///< Trace the reflections of water instead of taking them from the probes and the game's screen space reflections
-		bool ReflectDynamic = true;    ///< Trace characters and loose objects for water and shiny surfaces
+		bool TraceReflections = true;  ///< Trace the reflections of water and smooth surfaces instead of taking them from the probes and the game's screen space reflections
+		bool ReflectDynamic = true;    ///< Characters and loose objects in traced reflections
 		bool AmbientOcclusion = true;  ///< For ambient light and reflections, below the probe spacing
 		float NormalBias = 0.1f;       ///< Metres
 		float ViewBias = 0.3f;         ///< Metres
@@ -109,7 +106,7 @@ private:
 	static constexpr uint kPlaces = kGridCounts.x * kGridCounts.y * kGridCounts.z;
 	static constexpr DirectX::XMINT3 kNearCounts{ 16, 16, 8 };  ///< Box of grid points around the camera that always has probes
 	static constexpr uint kProbes = 16384;                      ///< Pool size
-	static constexpr uint kWaterDepthMips = 5;                  ///< Mirrors WATER_DEPTH_MIPS in WaterRays.hlsli
+	static constexpr uint kMirrorDepthMips = 5;                 ///< Mirrors MIRROR_DEPTH_MIPS in MirrorRays.hlsli
 	static constexpr uint kTilesAcross = 128;                   ///< Probes per atlas row
 	static constexpr uint kMaxRequests = 8192;                  ///< Probe requests per frame
 	static constexpr uint kRaysPerProbe = 256;
@@ -144,14 +141,13 @@ private:
 		uint fadeStep;
 		uint multiBounce;
 		uint debugView;
-		float surfaceAmbient;
 		uint sunMode;
-		float hitAmbient;
+		float skylightLeaking;
 		float bounceExponent;
 		uint gameLight;
 		float frameTime;
 		float fullRateDistance;
-		float pad[3];
+		float pad[4];
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -165,7 +161,6 @@ private:
 		DirectX::XMINT3 gridWrap;
 		float normalBias;
 		float viewBias;
-		float surfaceAmbient;
 		uint bouncedSun;
 		uint diffuse;
 		uint reflections;
@@ -194,9 +189,10 @@ private:
 		kUpscale,
 		kGatherMissed,
 		kGatherVolume,
-		kTraceDynamic,
-		kShadeDynamic,
-		kWaterDepth,
+		kMirrorDepth,
+		kTraceMirrors,
+		kShadeMirrors,
+		kUpscaleMirrors,
 		kTraceWater,
 		kShadeWater,
 		kUpscaleWater,
@@ -219,10 +215,6 @@ private:
 	void BindProbes(SetViews a_set, bool a_bind);
 	void BindForward();
 	void UnbindForward();
-	/** @brief Share of the game's ambient light that ray hits get. */
-	float HitAmbient() const;
-	/** @brief Share of the game's ambient light that surfaces on screen get. */
-	float SurfaceAmbient() const;
 	/** @brief Bakes the colours of the scene again when a setting that affects them has changed. */
 	void WatchColors();
 	/** @brief Settings::InteriorSun, or 0 where the game has shadows for the directional light. */
@@ -234,9 +226,10 @@ private:
 	void FilterSky();
 	void UpdateFarField();
 	void GatherScreen();
-	/** @brief Traces and shades the dynamic objects for the reflective pixels bound at kReflectorView. */
-	void ReflectDynamic();
-	void ClearDynamic();
+	/** @brief Whether reflections are traced, and all shaders for those of water or of surfaces are ready. */
+	bool CanTraceReflections(bool a_water);
+	/** @brief Traces reflections from the views bound at kDepthView, kColorView and kReflectorView. Adds them to a_output, or for water writes them there. */
+	void TraceReflections(bool a_water, ID3D11UnorderedAccessView* a_output);
 	/** @brief Whether RTGI's own ambient occlusion has all it needs, or may have once its shaders are compiled. */
 	bool HasOcclusion();
 	void DrawOcclusion();
@@ -267,8 +260,8 @@ private:
 	bool GuardScene(const std::function<void()>& a_work);
 	/** @brief Whether the settings leave anything for the probes to do. */
 	bool SwitchedOn() const { return settings.DiffuseLight || settings.Reflections; }
-	/** @brief Whether dynamic objects are traced for reflections. */
-	bool ReflectsDynamic() const { return settings.Reflections && settings.ReflectDynamic; }
+	/** @brief Whether traced reflections show dynamic objects. */
+	bool ReflectsDynamic() const { return settings.Reflections && settings.TraceReflections && settings.ReflectDynamic; }
 
 	Problem problem = Problem::kCompiling;
 	bool formatsSupported = false;
@@ -303,15 +296,15 @@ private:
 	std::unique_ptr<StructuredBuffer> forwardGrid, lightCells;
 	RTGIScene::LightGrid lightGrid;
 	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, probeUse, probeInfo, probeOffset, probeCell, probeDue, freeProbes, probeCounts, requests;
-	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, dynamicHits, waterRays, debugCounts;
-	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, dynamicArguments, probeTable;
-	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, reflectedDynamic, waterDepth, waterSamples;
+	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, mirrorRays, debugCounts;
+	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, mirrorArguments, probeTable;
+	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, mirrorDepth, mirrorSamples, waterReflection;
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, farFieldTexture;
 	std::unique_ptr<Texture3D> volumeLight;  ///< Light for effects, particles and water
 	std::array<float4, 3> volumeClip{};      ///< See ForwardGrid. Zero if the last frame did not fill the volume
 	std::unique_ptr<Texture2D> packedDepth, rawOcclusionTexture, occlusionTexture;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 8> packedDepthMips;
-	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kWaterDepthMips - 1> waterDepthMips;
+	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kMirrorDepthMips - 1> mirrorDepthMips;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kCubeMips> filteredSkyMips;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kRadianceLevels - 1> radianceMips, reachMips;
 	winrt::com_ptr<ID3D11ShaderResourceView> occluderTable;
@@ -333,8 +326,9 @@ private:
 	bool skyFiltered = false;  ///< All mips of the filtered sky have been written once
 	uint skyFrame = 0;         ///< Selects the mip to update. probeFrame stands still while RTGI does not work
 	bool hadSky = true;
-	uint interiorSun = 0;      ///< InteriorSun() that the stored rays were traced with
-	bool dynamicShown = true;  ///< reflectedDynamic must be cleared before use
+	uint interiorSun = 0;         ///< InteriorSun() that the stored rays were traced with
+	bool waterTraced = true;      ///< waterReflection must be cleared before use
+	bool surfacesTraced = false;  ///< The deferred composite leaves out what rays add to smooth surfaces
 	float lastHour = 0.0f;
 	const RE::TESWeather* lastWeather = nullptr;
 	std::atomic_bool resetRequested = false;

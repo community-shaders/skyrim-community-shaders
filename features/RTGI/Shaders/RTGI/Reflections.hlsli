@@ -43,8 +43,8 @@ namespace RTGI
 	// Parallax: a reflected ray starts at the surface and not in the probe. Returns the point it hits, relative to the probe,
 	// by following the distances that the probe stored, from the widest lobe to the narrowest. from is the surface relative to
 	// the probe. Every probe searches alone: where one sees an edge and the next one what is behind it, the mean of their
-	// distances lies in empty space, and would bend the picture around the edge
-	float3 ProbeHit(uint2 tile, float3 from, float3 direction)
+	// distances lies in empty space, and would bend the picture around the edge. The ray is known to hit nothing before empty
+	float3 ProbeHit(uint2 tile, float3 from, float3 direction, float empty)
 	{
 		static const float NEAREST_HIT = 3.5;
 		float3 there = direction;
@@ -52,7 +52,7 @@ namespace RTGI
 		[unroll] for (int level = RADIANCE_LEVELS - 1; level >= 0; level--)
 		{
 			hit += DecodeReach(ReachAtlas.SampleLevel(LinearClampSampler, ReflectionUV(tile, there, level), level).y);
-			hit = clamp(hit, NEAREST_HIT, MAX_RAY_DISTANCE);
+			hit = clamp(hit, max(NEAREST_HIT, empty), MAX_RAY_DISTANCE);
 			there = from + direction * hit;
 			hit -= length(there);
 		}
@@ -69,7 +69,7 @@ namespace RTGI
 
 	// Radiance in xyz, and in w the visibility of the sky, whose light is left out. level selects the width of the lobe, from
 	// the narrowest (0) to IRRADIANCE_LEVEL. remaining receives the share that the probes do not know
-	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float level, out float remaining)
+	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float level, float empty, out float remaining)
 	{
 		// The reflection maps are used up to their last level, and beyond it the irradiance map fades in
 		float wide = saturate(level - float(RADIANCE_LEVELS - 1));
@@ -127,7 +127,7 @@ namespace RTGI
 				{
 					// A probe whose search did not settle knows less of the light
 					static const float LEAST = 0.01, STRICTNESS = 8.0;
-					float3 there = ProbeHit(tiles[i], from[i], direction);
+					float3 there = ProbeHit(tiles[i], from[i], direction, empty);
 					float2 seen = ProbeReach(tiles[i], there);
 					float miss = length(there) / seen.y - 1.0, weight = weights[i] * max(exp(-STRICTNESS * miss * miss), LEAST);
 					[branch] if (blend < 1.0)
@@ -144,15 +144,22 @@ namespace RTGI
 		return share * ((1.0 - wide) * narrow / max(narrowSum, 1e-30) + float4(wide * broad * broad, 0.0));
 	}
 
-	// The same with the sky, or the ambient light without one, for what the probes do not know. GatherReflection adds
-	// a share of the ambient light, which is not filled in a second time
-	float4 ReflectProbes(float3 position, float3 normal, float3 view, float3 direction, float level)
+	// The same with the sky, or the ambient light without one, for what the probes do not know.  empty: length of a ray that has hit nothing yet
+	float4 ReflectProbes(float3 position, float3 normal, float3 view, float3 direction, float level, float empty = 0.0)
 	{
-		float remaining, wide = level / IRRADIANCE_LEVEL;
-		float4 result = ReflectGrid(position, normal, view, direction, level, remaining);
+		float remaining;
+		float4 result = ReflectGrid(position, normal, view, direction, level, empty, remaining);
 		[branch] if (remaining >= 1e-3)
-			result += HasSky() ? float4(0.0, 0.0, 0.0, remaining) : float4(max(remaining - SurfaceAmbient * wide, 0.0) * FarAmbient(direction, true), 0.0);
+			result += HasSky() ? float4(0.0, 0.0, 0.0, remaining) : float4(remaining * FarAmbient(direction, true), 0.0);
 		return result;
+	}
+
+	// Share of a reflection that is traced from the surface instead of taken from the probes, see MirrorRays.hlsli. Rays are for
+	// surfaces smoother than the probes' sharpest lobe can show, which is as wide as that of roughness 0.18
+	float RayShare(float roughness)
+	{
+		static const float ROUGHEST = 0.2, FADE = 0.05;
+		return saturate((ROUGHEST - roughness) / FADE);
 	}
 
 	// The middle of a specular lobe. If rough, it leans from the mirror direction towards the normal
@@ -199,8 +206,7 @@ namespace RTGI
 			float4 sky = FilteredSky.SampleLevel(LinearClampSampler, direction, roughness * LAST_CUBE_MIP);
 			light.rgb += light.w * sky.rgb * sky.w;
 		}
-		// The added ambient light comes from no direction, so mirrors do not show it
-		return AddAmbient(light.rgb, direction, SurfaceAmbient * level / IRRADIANCE_LEVEL);
+		return light.rgb;
 	}
 }
 

@@ -35,7 +35,6 @@ Texture2D<float3> ReflectanceTexture : register(t5);
 #if defined(RAYTRACED_GI)
 Texture2D<float3> RTGIIrradianceTexture : register(t10);       // Mean radiance, linear
 Texture2D<unorm float4> RTGIOcclusionTexture : register(t11);  // Bent normal, and ambient visibility in w
-Texture2D<float4> RTGIDynamicTexture : register(t12);          // Dynamic objects in reflections: premultiplied linear light, and their share
 
 SamplerState LinearSampler : register(s0);
 
@@ -139,10 +138,11 @@ SamplerState LinearSampler : register(s0);
 		float3 visible = MultiBounceAO(saturate(reflectance), RTGI::LobeVisibility(occlusion.xyz, occlusion.w, normalWS, RTGI::LobeDirection(normalWS, view, roughness), roughness));
 		[branch] if (RTGI::Grids[0].Reflections)
 		{
-			// Dynamic objects are traced from the surface, so that light is not occluded
-			float4 dynamic = RTGIDynamicTexture[dispatchID.xy];
-			reflected = RTGI::GatherReflection(positionWS.xyz + FrameBuffer::CameraPosAdjust.xyz, normalWS, view, roughness);
-			reflected = reflected * visible * (1.0 - dynamic.w) + dynamic.rgb;
+			// UpscaleMirrorsCS adds what is traced
+			float share = RTGI::Grids[0].Reflections == 2 ? 1.0 - RTGI::RayShare(roughness) : 1.0;
+			reflected = 0.0;
+			[branch] if (share > 0.0)
+				reflected = RTGI::GatherReflection(positionWS.xyz + FrameBuffer::CameraPosAdjust.xyz, normalWS, view, roughness) * visible * share;
 		}
 		else reflected = RTGI::FarAmbient(reflect(-view, normalWS), true) * visible;
 #else

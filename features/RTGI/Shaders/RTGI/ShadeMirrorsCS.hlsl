@@ -2,19 +2,19 @@
 #define PROBE_REQUESTS u2
 #define PROBE_REQUEST_COUNT u3
 #define PROBE_TABLE u4
+#include "RTGI/MirrorRays.hlsli"
 #include "RTGI/Shading.hlsli"
-#include "RTGI/WaterRays.hlsli"
 
-// Second part of the rays of water: traces what TraceWaterCS listed against the scene of the probes and lights what they hit
-Texture2D<float4> ColorTexture : register(t15);  // The scene without water
-StructuredBuffer<RTGI::WaterRay> WaterRays : register(t11);
+// Second part of the rays of water and smooth surfaces: traces what TraceMirrorsCS listed against the scene of the probes and
+// lights what they hit
+StructuredBuffer<RTGI::MirrorRay> MirrorRays : register(t11);
 Buffer<uint> Arguments : register(t14);
 RWTexture2D<float4> SamplesRW : register(u0);
 
 namespace RTGI
 {
 	// Reads a position's light from the screen. False if it is not visible there
-	bool OnScreen(float3 position, out float3 light)
+	bool OnScreen(float3 position, float3 direction, out float3 light)
 	{
 		static const float TOLERANCE = 4.0;  // Units, slightly more than the error of simplified meshes
 		light = 0.0;
@@ -24,22 +24,23 @@ namespace RTGI
 			return false;
 		uint2 pixel = uint2((clip.xy / clip.w * float2(0.5, -0.5) + 0.5) * float2(Dimensions));
 		// At water the colour is that of the ground below
-		if (IsWater(pixel) || distance(ScreenPosition(pixel, SceneDepthTexture[pixel]), relative) > TOLERANCE)
+		if (IsWater(pixel) || distance(ScreenPosition(pixel, SceneDepthTexture[pixel]), relative) > TOLERANCE || !MeetsShownSide(pixel, direction))
 			return false;
-		light = ColorManagement::SceneToLinear(PreExposure::Decode(ColorTexture[InputTexel(ColorTexture, pixel)].rgb));
+		light = ScreenLight(pixel);
 		return true;
 	}
 
-	void ShadeWater(WaterRay ray)
+	void ShadeMirror(MirrorRay ray)
 	{
 		uint2 pixel = uint2(ray.pixel & 0xFFFF, ray.pixel >> 16);
-		float3 position, normal, origin, direction;
-		LoadWater(pixel, position, normal);
-		WaterReflection(position, normal, origin, direction);
+		Mirror mirror;
+		float3 origin, direction;
+		LoadMirror(pixel, mirror);
+		MirrorReflection(pixel, mirror, origin, direction);
 		origin += FrameBuffer::CameraPosAdjust.xyz;
 		uint seed = Hash(ray.pixel + Hash(SharedData::FrameCount));
 		bool dynamic = ray.normal != NOTHING;
-		float range = dynamic ? distance(ray.dynamicPosition, origin) : FAR;
+		float range = dynamic ? distance(ray.dynamicPosition, origin) : RAY_LENGTH;
 		float3 light = 0.0;
 		Hit hit;
 		ShownDirectly = true;
@@ -50,7 +51,11 @@ namespace RTGI
 		{
 			range = hit.range;
 			float3 place = origin + direction * range;
-			[branch] if (!OnScreen(place, light))
+			// Water is not drawn yet, so the screen shows the dry ground below it
+			bool shown = false;
+			[branch] if (!UnderWater(hit))
+				shown = OnScreen(place, direction, light);
+			[branch] if (!shown)
 			{
 				float3 facing = HitNormal(hit), albedo = HitAlbedo(hit, facing);
 				facing = hit.frontFace ? facing : -facing;
@@ -59,21 +64,23 @@ namespace RTGI
 				light = HitRadiance(hit, place, facing, albedo, HitGlow(hit, albedo), -direction, RoomOf(hit.instance), seed);
 			}
 		}
-		else if (dynamic && !OnScreen(ray.dynamicPosition, light))
+		else if (dynamic && !OnScreen(ray.dynamicPosition, direction, light))
 			light = ShadeHit(ray.dynamicPosition, UnpackDirection(ray.normal), UnpackColor(ray.albedo), f16tof32(uint3(ray.glow.x, ray.glow.x >> 16, ray.glow.y)), -direction, ray.glow.y >> 16, seed);
 		// The screen's colour has no effects yet either
 		light += EffectLight(hit);
-		bool hits = still || dynamic;
-		if (hits)
-			light = Fogged(light, origin, direction, range);
-		SamplesRW[pixel / WATER_BLOCK] = float4(min(light, MAX_WATER_LIGHT), hits ? 1.0 : 0.0);
+		float4 result;
+		if (still || dynamic)
+			result = float4(Fogged(light, origin, direction, range), 1.0);
+		else
+			result = BeyondReach(mirror, direction, range) + float4(light, 0.0);
+		SamplesRW[pixel / MIRROR_BLOCK] = float4(LimitLight(result.rgb), result.a);
 	}
 }
 
 [numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
 	RTGI::GroupThread = thread;
 	uint capacity, stride;
-	WaterRays.GetDimensions(capacity, stride);
+	MirrorRays.GetDimensions(capacity, stride);
 	if (index < min(Arguments[3], capacity))
-		RTGI::ShadeWater(WaterRays[index]);
+		RTGI::ShadeMirror(MirrorRays[index]);
 }

@@ -12,6 +12,18 @@ namespace RTGI
 	static const uint GROUP = 64;
 	static const uint GROUPS_PER_PROBE = RAYS_PER_PROBE / GROUP;  // Mirrors TRACE_GROUPS in ScheduleProbesCS.hlsl
 
+	// Light that a ray brings through what it hits, so that places without any light do not turn black. In full from a
+	// distance of 10 m on and less before, which keeps corners dark. Rays that miss bring it on top of the sky's light
+	float3 LeakedLight(float3 direction, float range)
+	{
+		static const float FULL_RANGE = 700.0;
+		float share = SkylightLeaking * saturate(range / FULL_RANGE);
+		float3 light = 0.0;
+		[branch] if (share > 0.0)
+			light = share * FarRadiance(direction);
+		return light;
+	}
+
 	void TraceRay(uint entry, uint ray)
 	{
 		uint probe = TraceList[entry];
@@ -26,10 +38,10 @@ namespace RTGI
 		float3 radiance = 0.0, plane = -direction;
 		float range;
 		Hit hit;
-		if (!Trace(origin, direction, FAR, false, seed, hit)) {
+		if (!Trace(origin, direction, RAY_LENGTH, false, seed, hit)) {
 			range = MAX_RAY_DISTANCE;
 			if (!still)
-				radiance = FarRadiance(direction) + EffectLight(hit);
+				radiance = FarRadiance(direction) + EffectLight(hit) + LeakedLight(direction, RAY_LENGTH);
 		} else if (!hit.frontFace && !(LoadInstance(hit.instance).flags & INSTANCE_HOLLOW)) {
 			// The probe is inside solid geometry. Leaves, tents and other sheets have no inside. A probe exactly on a
 			// floor hits its back at distance 0, which must stay negative
@@ -49,7 +61,7 @@ namespace RTGI
 						MarkProbes(origin + direction * hit.surface, float3(0.0, 0.0, 1.0), -direction, false);
 				}
 				radiance = HitRadiance(hit, position, normal, albedo, HitGlow(hit, albedo), -direction, RoomOf(hit.instance), seed) + EffectLight(hit);
-				radiance = Fogged(radiance, origin, direction, range);
+				radiance = Fogged(radiance, origin, direction, range) + LeakedLight(direction, range);
 			}
 		}
 		// The fixed rays carry no light. They tell MoveProbesCS about water instead, whose surface is not their hit if the ground

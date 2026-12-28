@@ -1,7 +1,7 @@
 #define BOTH_SCENES
 
 #include "Common/ColorManagement.hlsli"
-#include "RTGI/Dynamic.hlsli"
+#include "RTGI/MirrorRays.hlsli"
 #include "RTGI/Reflections.hlsli"
 #include "RTGI/Screen.hlsli"
 #include "RTGI/Shading.hlsli"
@@ -205,7 +205,7 @@ namespace RTGI
 			traced = LoadSurface(pixel, position, normal);
 			if (traced) {
 				missed = GatherReflection(position + eye, normal, -direction, 0.1);
-				eye += position + normal * RAY_START;
+				eye += position + normal * MIRROR_RAY_START;
 				direction = reflect(direction, normal);
 			}
 			limit = DYNAMIC_REACH;

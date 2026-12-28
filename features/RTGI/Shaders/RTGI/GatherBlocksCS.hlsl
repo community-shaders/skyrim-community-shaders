@@ -25,12 +25,12 @@ namespace RTGI
 		{
 			directions[i + 1] = along * normal + aside * (around[i].x * tangent + around[i].y * bitangent);
 		}
-		Gathered gathered = GatherDirections(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), directions, true, SurfaceAmbient);
+		Gathered gathered = GatherDirections(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), directions, true);
 
-		float3 straight = sqrt(AddAmbient(gathered.light[0], normal, SurfaceAmbient)), mean = 0.0, alongTangent = 0.0, alongBitangent = 0.0;
+		float3 straight = sqrt(gathered.light[0]), mean = 0.0, alongTangent = 0.0, alongBitangent = 0.0;
 		[unroll] for (i = 0; i < 3; i++)
 		{
-			float3 tilted = sqrt(AddAmbient(gathered.light[i + 1], directions[i + 1], SurfaceAmbient));
+			float3 tilted = sqrt(gathered.light[i + 1]);
 			mean += tilted / 3.0;
 			alongTangent += tilted * (around[i].x * 2.0 / (3.0 * aside));
 			alongBitangent += tilted * (around[i].y * 2.0 / (3.0 * aside));

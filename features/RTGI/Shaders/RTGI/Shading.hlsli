@@ -304,17 +304,9 @@ namespace RTGI
 
 		float3 around = 0.0;
 		if (MultiBounce && !likeGame)
-			around = GatherIrradiance(position, normal, view, false, ShownDirectly ? SurfaceAmbient : 0.0);
-		[branch] if (ShownDirectly)
-			around = AddAmbient(around, normal, likeGame ? 1.0 : SurfaceAmbient);
-		else if (HitAmbient > 0.0)
-		{
-			// Every bounce adds the ambient light again, which between bright walls would grow to several times the game's. It
-			// is added in full until the probes' light is as bright, and fades out until that is twice as bright
-			float3 ambient = HitAmbient * FarAmbient(normal, false);
-			float reached = Color::RGBToLuminance(around) / max(Color::RGBToLuminance(ambient), 1e-6);
-			around += ambient * saturate(2.0 - reached);
-		}
+			around = GatherIrradiance(position, normal, view, false);
+		else if (likeGame)
+			around = FarAmbient(normal, true);
 		return radiance + min(ColorManagement::SceneToLinear(albedo), 0.9) * around;
 	}
 
@@ -363,7 +355,7 @@ namespace RTGI
 			// Gathers around the half vector of the mirror direction and up: around the mirror direction alone, much of
 			// the hemisphere would be water
 			float reflectance = lerp(WATER_REFLECTANCE, 1.0, pow(1.0 - saturate(dot(view, up)), 5.0));
-			radiance = lerp(radiance, GatherTowards(surface, up, view, normalize(reflect(-view, up) + up), false, 0.0), reflectance);
+			radiance = lerp(radiance, GatherTowards(surface, up, view, normalize(reflect(-view, up) + up), false), reflectance);
 		}
 		return radiance;
 	}

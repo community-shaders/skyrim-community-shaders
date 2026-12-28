@@ -31,14 +31,6 @@ namespace RTGI
 		return ColorManagement::SceneToLinear(max(0.0, ambient));
 	}
 
-	// Adds a share of the ambient light, which the game gives every surface no matter what surrounds it
-	float3 AddAmbient(float3 light, float3 normal, float share)
-	{
-		[branch] if (share > 0.0)
-			light += share * FarAmbient(normal, true);
-		return light;
-	}
-
 	// Radiance of a ray that misses. The ambient light is an irradiance; the first order radiance that integrates to it
 	// varies 3/2 times as much with direction
 	float3 FarRadiance(float3 direction)

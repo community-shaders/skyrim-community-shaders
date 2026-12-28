@@ -1,13 +1,12 @@
 #define BOTH_SCENES
+#include "RTGI/MirrorRays.hlsli"
 #include "RTGI/Shading.hlsli"
-#include "RTGI/WaterRays.hlsli"
 
-// First part of the rays of water. What a ray hits on screen has its light there, except for fire and other effects, which
-// are traced. All other rays are traced against the dynamic BVH and listed for ShadeWaterCS
-Texture2D<float4> ColorTexture : register(t15);  // The scene without water
-Texture2D<float> NearestDepth : register(t14);   // Made by WaterDepthCS
-RWStructuredBuffer<RTGI::WaterRay> RaysRW : register(u0);
-RWBuffer<uint> ArgumentsRW : register(u1);     // Dispatch arguments of ShadeWaterCS, and the number of rays in [3]
+// First part of the rays of water and smooth surfaces. What a ray hits on screen has its light there, except for water, fire
+// and other effects, which are traced. All other rays are traced against the dynamic BVH and listed for ShadeMirrorsCS
+Texture2D<float> NearestDepth : register(t14);  // Made by MirrorDepthCS
+RWStructuredBuffer<RTGI::MirrorRay> RaysRW : register(u0);
+RWBuffer<uint> ArgumentsRW : register(u1);     // Dispatch arguments of ShadeMirrorsCS, and the number of rays in [3]
 RWTexture2D<float4> SamplesRW : register(u2);  // One texel per block: linear light multiplied by its share, and that share
 
 namespace RTGI
@@ -53,7 +52,7 @@ namespace RTGI
 		float edge = min(edges.x, edges.y), last = min(edge, 1.0);
 		float nudge = 0.01 / max(abs(way.x), abs(way.y));
 
-		// The first pixel is the water itself
+		// The first pixel is the reflecting surface itself
 		float s = 1.0 / max(abs(way.x), abs(way.y));
 		uint level = 0;
 		[loop] for (uint i = 0; i < MOST_STEPS && s < last; i++)
@@ -65,7 +64,7 @@ namespace RTGI
 			float nearest = NearestDepth.mips[level][uint2(cell)];
 			if (ray.from.z + ray.way.z * exit < nearest) {
 				s = max(exit, s + nudge);
-				level = min(level + 1, WATER_DEPTH_MIPS - 1);
+				level = min(level + 1, MIRROR_DEPTH_MIPS - 1);
 			} else if (level > 0)
 				level--;
 			else {
@@ -74,7 +73,7 @@ namespace RTGI
 				start = max(ray.Range(s) - THICKNESS, 0.0);
 				seen = uint2(cell);
 				hits = before < surface + THICKNESS + THICKNESS_SHARE * surface;
-				hits = hits && !IsWater(seen);
+				hits = hits && !IsWater(seen) && MeetsShownSide(seen, direction);
 				return hits;
 			}
 		}
@@ -82,39 +81,45 @@ namespace RTGI
 		return edge >= 1.0 && s >= last;
 	}
 
-	void TraceWater(uint2 block)
+	void TraceMirror(uint2 block)
 	{
 		static const uint SHADE_GROUP = 64;
 		uint2 pixel = RayPixel(block);
-		float3 position, normal, origin, direction;
-		SamplesRW[block] = float4(0.0, 0.0, 0.0, NO_WATER);
-		if (!LoadWater(pixel, position, normal))
+		Mirror mirror;
+		float3 origin, direction;
+		SamplesRW[block] = float4(0.0, 0.0, 0.0, NO_MIRROR);
+		if (!LoadMirror(pixel, mirror))
 			return;
-		WaterReflection(position, normal, origin, direction);
+		MirrorReflection(pixel, mirror, origin, direction);
 		float3 eye = FrameBuffer::CameraPosAdjust.xyz;
 		uint seed = Hash(pixel.x + pixel.y * Dimensions.x + Hash(SharedData::FrameCount));
 		uint2 seen;
 		bool hits;
 		float start;
-		[branch] if (FollowOnScreen(origin, direction, seen, hits, start))
+		bool shown = FollowOnScreen(origin, direction, seen, hits, start);
+		Hit fire = (Hit)0;
+		[branch] if (shown)
 		{
-			float4 light = 0.0;
-			Hit fire;
 			EmptyUntil = FAR;
-			Trace(origin + eye, direction, hits ? start : FAR, false, seed, fire);
+			Trace(origin + eye, direction, hits ? start : RAY_LENGTH, false, seed, fire);
 			EmptyUntil = 0.0;
+			// The screen shows the ground below water that is not drawn yet
+			shown = !UnderWater(fire);
+		}
+		[branch] if (shown)
+		{
+			float4 light;
 			float3 effect = EffectLight(fire);
-			if (hits) {
-				float3 color = ColorManagement::SceneToLinear(PreExposure::Decode(ColorTexture[InputTexel(ColorTexture, seen)].rgb));
-				light = float4(min(Fogged(color + effect, origin + eye, direction, start), MAX_WATER_LIGHT), 1.0);
-			} else
-				light.rgb = min(effect, MAX_WATER_LIGHT);
-			SamplesRW[block] = light;
+			if (hits)
+				light = float4(Fogged(ScreenLight(seen) + effect, origin + eye, direction, start), 1.0);
+			else
+				light = BeyondMirror(mirror, direction) + float4(effect, 0.0);
+			SamplesRW[block] = float4(LimitLight(light.rgb), light.a);
 			return;
 		}
 		SamplesRW[block] = 0.0;
 
-		WaterRay found;
+		MirrorRay found;
 		found.dynamicPosition = 0.0;
 		found.pixel = pixel.x | pixel.y << 16;
 		found.normal = NOTHING;
@@ -130,7 +135,7 @@ namespace RTGI
 			if (Trace(origin + eye + direction * start, direction, DYNAMIC_REACH - start, false, seed, hit)) {
 				float3 facing = HitNormal(hit);
 				float3 color = Color::LambertAlbedo(HitColor(hit));
-				uint3 glow = f32tof16(min(HitGlow(hit, color), MAX_WATER_LIGHT));
+				uint3 glow = f32tof16(min(HitGlow(hit, color), MAX_MIRROR_LIGHT));
 				found.dynamicPosition = origin + eye + direction * (start + hit.range);
 				found.normal = PackDirection(hit.frontFace ? facing : -facing);
 				found.albedo = PackColor(color);
@@ -151,6 +156,6 @@ namespace RTGI
 [numthreads(4, 8, 1)] void main(uint2 id : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
 	RTGI::GroupThread = thread;
 	uint2 block = uint2(id.x * 2 + ((id.y + SharedData::FrameCount) & 1), id.y);
-	if (all(block * RTGI::WATER_BLOCK < RTGI::Dimensions))
-		RTGI::TraceWater(block);
+	if (all(block * RTGI::MIRROR_BLOCK < RTGI::Dimensions))
+		RTGI::TraceMirror(block);
 }

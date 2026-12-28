@@ -112,7 +112,7 @@ of spells in flight. The particles and billboards of a spell are effects, which 
 Both trees are in one buffer under a common root, so the probes' rays traverse them as one BVH. Only the root and the
 moving part are uploaded every frame.
 
-**Dynamic BVH.** It is separate, and only [reflections](screen.md#characters-and-loose-objects-in-reflections) trace it.
+**Dynamic BVH.** It is separate, and only [reflections](screen.md#traced-reflections) trace it.
 The motion type of the rigid body decides whether Havok can push an object, so a mug on a table is loose even at rest, and
 a wall with a collision shape is not. This also holds for skinned objects such as bows. The glow map of such an object is
 visible in reflections but does not light its surroundings. Its flames are effects, which the probes trace like those of

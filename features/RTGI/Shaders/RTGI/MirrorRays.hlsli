@@ -1,0 +1,202 @@
+#ifndef __RTGI_MIRROR_RAYS_HLSLI__
+#define __RTGI_MIRROR_RAYS_HLSLI__
+
+#include "Common/ColorManagement.hlsli"
+#include "Common/PreExposure.hlsli"
+#include "Common/Random.hlsli"
+#include "RTGI/Reflections.hlsli"
+#include "RTGI/Screen.hlsli"
+
+// Reflections that are sharper than the probes can show: those of water, with WATER defined, and else those of smooth surfaces
+// in the G-buffer. Rays treat water as flat, and Water.hlsl distorts the result with the waves. One pixel of every other block
+// of 2x2 has a ray per frame. MirrorDepthCS prepares the depth, TraceMirrorsCS follows the rays over the screen, ShadeMirrorsCS
+// traces those that leave it or pass behind something, and UpscaleMirrorsCS fills in all pixels
+namespace RTGI
+{
+	static const uint MIRROR_BLOCK = 2;
+	static const uint MIRROR_DEPTH_MIPS = 5;        // Up to 16x16 pixels. Mirrors kMirrorDepthMips
+	static const float NO_MIRROR = -1.0;            // In the samples, whose alpha is else the share of light from what the ray hit
+	static const float MAX_MIRROR_LIGHT = 60000.0;
+
+	Texture2D<float4> ColorTexture : register(t15);  // The scene without water
+#if defined(WATER)
+	static const float MIRROR_RAY_START = 0.5;    // Distance of the rays' origin from the surface, in units
+	Texture2D<float4> WaterMask : register(t16);  // z > 0 for water, whose normal is in xy. SceneDepthTexture then contains its depth
+#else
+	// Objects are drawn in full detail but traced as simplified meshes, which may lie this far outside
+	static const float MIRROR_RAY_START = 3.0;
+	Texture2D<float3> ReflectanceTexture : register(t16);
+#endif
+
+	struct MirrorRay
+	{
+		float3 dynamicPosition;  // Hit on a dynamic object
+		uint pixel;
+		uint normal;  // Octahedral, facing the ray's origin. NOTHING without a hit on a dynamic object
+		uint albedo;  // Encoded like the samples' colours
+		uint2 glow;   // Three half floats, then the room
+		float start;  // The ray is known to hit nothing before
+	};
+	static const uint NOTHING = 0xFFFFFFFF;
+
+	// A pixel that rays reflect. position is relative to the camera
+	struct Mirror
+	{
+		float3 position, normal;
+		float roughness;
+		float share;  // Of the reflection that the rays provide. The probes provide the rest
+	};
+
+	// The texel of an input that covers a pixel. The inputs may be smaller than the screen
+	uint2 InputTexel(Texture2D<float4> input, uint2 pixel)
+	{
+		uint2 size;
+		input.GetDimensions(size.x, size.y);
+		return uint2((float2(pixel) + 0.5) * float2(size) * SharedData::BufferDim.zw);
+	}
+
+	bool IsWater(uint2 pixel)
+	{
+#if defined(WATER)
+		return WaterMask[InputTexel(WaterMask, pixel)].z > 0.0;
+#else
+		return false;  // Not drawn yet
+#endif
+	}
+
+	// Blocks with a ray in this frame form a checkerboard. Without temporal antialiasing it stays the same
+	bool HasRay(uint2 block)
+	{
+		return ((block.x + block.y + SharedData::FrameCount) & 1) == 0;
+	}
+
+	// The pixel of a block whose ray stands for it. All four take turns
+	uint2 RayPixel(uint2 block)
+	{
+		return min(block * MIRROR_BLOCK + uint2(SharedData::FrameCount >> 1 & 1, SharedData::FrameCount >> 2 & 1), Dimensions - 1);
+	}
+
+	// False without anything that rays reflect. From below, water has none: its normal then points down. That of vertical water
+	// may be stored slightly downward
+	bool LoadMirror(uint2 pixel, out Mirror mirror)
+	{
+#if defined(WATER)
+		float3 water = WaterMask[InputTexel(WaterMask, pixel)].xyz;
+		mirror.position = ScreenPosition(pixel, SceneDepthTexture[pixel]);
+		mirror.normal = GBuffer::DecodeNormal(water.xy);
+		mirror.roughness = 0.0;
+		mirror.share = water.z > 0.0 && mirror.normal.z > -0.01 ? 1.0 : 0.0;
+#else
+		mirror.roughness = 1.0 - NormalRoughnessTexture[pixel].z;
+		mirror.share = any(ReflectanceTexture[pixel] > 0.0) ? RayShare(mirror.roughness) : 0.0;
+		if (!LoadSurface(pixel, mirror.position, mirror.normal))
+			mirror.share = 0.0;
+#endif
+		return mirror.share > 0.0;
+	}
+
+	// Reflects about a normal sampled from the lobe. Uses Gaussian slopes, as GGX's long tail would only add noise. Without
+	// temporal antialiasing the noise would stay, so the reflection is then a sharp one
+	float3 PickReflection(uint2 pixel, float3 normal, float3 view, float roughness)
+	{
+		static const float MIRROR_ALPHA = 1e-4;  // Treated as a perfect mirror below this
+		float3 around = normal;
+		float spread = roughness * roughness;
+		if (spread > MIRROR_ALPHA && SharedData::FrameCount) {
+			float2 seed = float2(Random::InterleavedGradientNoise(float2(pixel)), HashFloat(pixel.x + pixel.y * Dimensions.x));
+			float2 random = Random::R2Sequence(SharedData::FrameCount % 64, seed);
+			float slope = spread * sqrt(-log(1.0 - 0.98 * random.x)), sine, cosine;
+			sincos(Math::TAU * random.y, sine, cosine);
+			float3 across, along;
+			Basis(normal, across, along);
+			around = normalize(normal + slope * (cosine * across + sine * along));
+		}
+		return reflect(-view, around);
+	}
+
+	// Normal of the geometry at a pixel, without the normal map, from the depth of its neighbours. On each axis the nearer one
+	// is more likely to belong to the same surface
+	float3 FaceNormal(uint2 pixel, float3 position)
+	{
+		float3 right = ScreenPosition(pixel + uint2(1, 0), SceneDepthTexture[pixel + uint2(1, 0)]) - position;
+		float3 left = position - ScreenPosition(pixel - uint2(1, 0), SceneDepthTexture[pixel - uint2(1, 0)]);
+		float3 down = ScreenPosition(pixel + uint2(0, 1), SceneDepthTexture[pixel + uint2(0, 1)]) - position;
+		float3 up = position - ScreenPosition(pixel - uint2(0, 1), SceneDepthTexture[pixel - uint2(0, 1)]);
+		float3 normal = normalize(cross(dot(right, right) < dot(left, left) ? right : left, dot(down, down) < dot(up, up) ? down : up));
+		return dot(normal, position) > 0.0 ? -normal : normal;
+	}
+
+	// Ray of a pixel. origin is relative to the camera
+	void MirrorReflection(uint2 pixel, Mirror mirror, out float3 origin, out float3 direction)
+	{
+#if defined(WATER)
+		float3 face = mirror.normal;
+		direction = reflect(normalize(mirror.position), face);
+#else
+		// A normal map can point the reflection into its own surface. The ray then leaves along the surface
+		static const float LOWEST = 0.02;
+		// Just beyond the near plane is only the first person model. The game squeezes its depth, which leaves it flat
+		static const float FIRST_PERSON_DEPTH = 18.0;  // Units. Mirrors DeferredCompositeCS.hlsl
+		float3 face = SharedData::GetScreenDepth(SceneDepthTexture[pixel]) < FIRST_PERSON_DEPTH ? mirror.normal : FaceNormal(pixel, mirror.position);
+		direction = PickReflection(pixel, mirror.normal, -normalize(mirror.position), mirror.roughness);
+		direction = normalize(direction + max(LOWEST - dot(direction, face), 0.0) * face);
+#endif
+		origin = mirror.position + face * MIRROR_RAY_START;
+	}
+
+	// Light of a ray that hits nothing, and in w its share. Water.hlsl adds that of the sky itself, from the game's cube map
+	float4 BeyondMirror(Mirror mirror, float3 direction)
+	{
+#if defined(WATER)
+		return 0.0;
+#else
+		float3 light;
+		[branch] if (HasSky())
+		{
+			float4 sky = FilteredSky.SampleLevel(LinearClampSampler, direction, mirror.roughness * LAST_CUBE_MIP);
+			light = sky.rgb * sky.w;
+		}
+		else light = FarAmbient(direction, true);
+		return float4(light, 1.0);
+#endif
+	}
+
+	// Light of a ray that has hit nothing within its length, and in w its share, from the probes
+	float4 BeyondReach(Mirror mirror, float3 direction, float reach)
+	{
+		float4 light = ReflectProbes(mirror.position + FrameBuffer::CameraPosAdjust.xyz, mirror.normal, -normalize(mirror.position), direction, 0.0, reach);
+		float4 sky = light.w > 0.0 ? BeyondMirror(mirror, direction) : 0.0;
+		return float4(light.rgb + light.w * sky.rgb, 1.0 - light.w + light.w * sky.w);
+	}
+
+	// Keeps the light within half floats. Invalid light becomes black, or the pixels around it would take it over
+	float3 LimitLight(float3 light)
+	{
+		return min(max(light, 0.0), MAX_MIRROR_LIGHT);
+	}
+
+	// Whether a ray meets the side of a surface that the screen shows. Normal maps make this uncertain at shallow angles, so
+	// slightly turned away still counts
+	bool MeetsShownSide(uint2 pixel, float3 direction)
+	{
+		static const float MOST = 0.2;
+		float3 position, normal;
+		LoadSurface(pixel, position, normal);
+		return dot(normal, direction) < MOST;
+	}
+
+	// Linear light that a pixel shows. The reflections of smooth surfaces are not on screen yet while their own rays are
+	// traced, so the probes stand in for them
+	float3 ScreenLight(uint2 pixel)
+	{
+		float3 light = ColorManagement::SceneToLinear(PreExposure::Decode(ColorTexture[InputTexel(ColorTexture, pixel)].rgb));
+#if !defined(WATER)
+		Mirror mirror;
+		[branch] if (LoadMirror(pixel, mirror))
+			light += ReflectanceTexture[pixel] * mirror.share * GatherReflection(mirror.position + FrameBuffer::CameraPosAdjust.xyz, mirror.normal, -normalize(mirror.position), mirror.roughness);
+#endif
+		return light;
+	}
+}
+
+#endif  // __RTGI_MIRROR_RAYS_HLSLI__

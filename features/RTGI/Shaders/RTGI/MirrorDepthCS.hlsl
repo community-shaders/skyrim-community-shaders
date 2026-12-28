@@ -1,6 +1,6 @@
-#include "RTGI/WaterRays.hlsli"
+#include "RTGI/MirrorRays.hlsli"
 
-// The nearest depth of ever larger squares of pixels, by which TraceWaterCS skips empty space
+// The nearest depth of ever larger squares of pixels, by which TraceMirrorsCS skips empty space
 RWTexture2D<float> Mip0RW : register(u0);
 RWTexture2D<float> Mip1RW : register(u1);
 RWTexture2D<float> Mip2RW : register(u2);
@@ -22,7 +22,7 @@ float Nearest(uint2 at, uint step)
 	Mip0RW[pixel] = depth;
 	GroupDepth[at.y * SIDE + at.x] = depth;
 	GroupMemoryBarrierWithGroupSync();
-	[unroll] for (uint mip = 1; mip < RTGI::WATER_DEPTH_MIPS; mip++)
+	[unroll] for (uint mip = 1; mip < RTGI::MIRROR_DEPTH_MIPS; mip++)
 	{
 		uint step = 1u << (mip - 1), whole = step * 2;
 		if (all(at % whole == 0)) {

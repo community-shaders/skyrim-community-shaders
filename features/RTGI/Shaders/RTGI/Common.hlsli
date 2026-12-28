@@ -51,7 +51,8 @@ namespace RTGI
 	static const uint PROBE_MOVES_SHIFT = 26;                   // Moves in a row
 	static const uint PROBE_MOVES = 0xF;
 	static const uint PROBE_TRACED = 0x40000000;  // Has light
-	static const float MAX_RAY_DISTANCE = 60000.0;
+	static const float MAX_RAY_DISTANCE = 60000.0;         // Stored for rays that hit nothing
+	static const float RAY_LENGTH = 14000.0;               // Of probe rays and reflections: 200 m
 	static const uint3 VOLUME_COUNTS = uint3(32, 20, 32);  // Cells of the light volume for effects and water: across, down and along the view
 	static const float VOLUME_NEAR = 35.0;                 // Where its first slice begins: 0.5 m
 	static const float VOLUME_FAR = 11200.0;               // Where its last slice ends: 160 m, just outside the grid
@@ -67,10 +68,9 @@ namespace RTGI
 		int3 Wrap;
 		float NormalOffset;
 		float ViewOffset;
-		float AmbientShare;
 		uint BouncedSun;       // Surfaces do not get the directional light, only the probes' rays do
 		uint Diffuse;          // The probes' light takes the place of the game's ambient light
-		uint Reflections;      // The probes give the reflections
+		uint Reflections;      // The probes give the reflections, or with 2 rays give those of smooth surfaces in the G-buffer
 		float4 VolumeClip[3];  // Rows x, y and w of the camera matrix that the light volume was made with. Zero without a volume
 	};
 	StructuredBuffer<ForwardGrid> Grids : register(t59);
@@ -82,7 +82,6 @@ namespace RTGI
 #	define GridWrap Grids[0].Wrap
 #	define NormalBias Grids[0].NormalOffset
 #	define ViewBias Grids[0].ViewOffset
-#	define SurfaceAmbient Grids[0].AmbientShare
 // Samples stay inside a tile's border, so the address mode does not matter
 #	define LinearClampSampler LinearSampler
 #else
@@ -109,9 +108,8 @@ namespace RTGI
 		uint FadeStep;    // Fade-in progress per frame
 		uint MultiBounce;
 		uint DebugView;
-		float SurfaceAmbient;    // Share of the game's ambient light that surfaces on screen get besides the probes' light
 		uint SunMode;            // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
-		float HitAmbient;        // Share of the game's ambient light that ray hits get
+		float SkylightLeaking;   // Share of the ambient light that rays bring from hits far away
 		float BounceExponent;    // Applied to the albedo of ray hits. Below 1, light bounces brighter
 		uint GameLight;          // The probes do not light surfaces: they have the game's ambient and directional light
 		float FrameTime;         // Seconds, limited after long frames

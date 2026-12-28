@@ -30,6 +30,5 @@ groupshared uint Farthest[COLUMNS];
 	position *= depth / mul(FrameBuffer::CameraViewProj, float4(position, 1.0)).w;
 
 	const float3 up = float3(0.0, 0.0, 1.0);
-	float3 light = RTGI::GatherIrradiance(position + FrameBuffer::CameraPosAdjust.xyz, up, -normalize(position), true, RTGI::SurfaceAmbient);
-	VolumeLightRW[cell] = RTGI::AddAmbient(light, up, RTGI::SurfaceAmbient);
+	VolumeLightRW[cell] = RTGI::GatherIrradiance(position + FrameBuffer::CameraPosAdjust.xyz, up, -normalize(position), true);
 }

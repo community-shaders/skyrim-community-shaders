@@ -82,7 +82,7 @@ namespace RTGI
 		[branch] if (Grids[0].Reflections && LightsForward())
 		{
 			float remaining;
-			float4 seen = ReflectGrid(position + Eye(), normal, view, direction, 0.0, remaining);
+			float4 seen = ReflectGrid(position + Eye(), normal, view, direction, 0.0, 0.0, remaining);
 			light = seen.rgb + (seen.w + remaining) * farLight;
 		}
 		else light = Grids[0].Reflections ? SurroundingLight(direction, 0.0) : farLight;
@@ -92,7 +92,7 @@ namespace RTGI
 	// Mean radiance over the hemisphere, linear. position is relative to the camera
 	float3 GatherForward(float3 position, float3 normal)
 	{
-		return AddAmbient(GatherIrradiance(position + Eye(), normal, -normalize(position), true, SurfaceAmbient), normal, SurfaceAmbient);
+		return GatherIrradiance(position + Eye(), normal, -normalize(position), true);
 	}
 
 	// Share of the rain that reaches a surface, interpolated from the values stored per probe
@@ -167,7 +167,6 @@ namespace RTGI
 #undef GridWrap
 #undef NormalBias
 #undef ViewBias
-#undef SurfaceAmbient
 #undef LinearClampSampler
 
 #endif  // __RTGI_FORWARD_HLSLI__

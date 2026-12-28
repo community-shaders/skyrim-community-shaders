@@ -299,7 +299,7 @@ namespace RTGI
 	// them, to detect probes inside geometry
 	static bool CullBackFaces = false;
 
-	// Everything but effects is ignored up to this distance, as the ray is known to hit nothing before
+	// Everything but effects and water is ignored up to this distance, as the ray is known to hit nothing before
 	static float EmptyUntil = 0.0;
 
 	// Shadow rays pass front faces this close to their end, as a lamp's own mesh surrounds its light. A wall right behind a
@@ -379,7 +379,7 @@ namespace RTGI
 							continue;
 						if (CullBackFaces && determinant < 0.0 && (flags & INSTANCE_ONE_SIDED))
 							continue;
-						if (t < EmptyUntil && !(flags & INSTANCE_EFFECT))
+						if (t < EmptyUntil && !(flags & (INSTANCE_EFFECT | INSTANCE_WATER)))
 							continue;
 						// Hashes the vertices, not the index: spatial splits can duplicate a triangle
 						if ((flags & INSTANCE_HOLLOW) && dot(SampleByte(Samples[firstSample + 2 * (primitive - firstTriangle)], 3), SampleWeights(float2(u, v))) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
@@ -440,7 +440,7 @@ namespace RTGI
 				flags = instance.flags;
 				// Water, effects and window panes do not block shadow rays
 				passes = anyHit && ((flags & (INSTANCE_WATER | INSTANCE_EFFECT)) || (flags & (INSTANCE_PANE | INSTANCE_SNOW)) == INSTANCE_PANE);
-				passes = passes || (EmptyUntil >= limit && !(flags & INSTANCE_EFFECT));
+				passes = passes || (EmptyUntil >= limit && !(flags & (INSTANCE_EFFECT | INSTANCE_WATER)));
 				o = float3(dot(instance.worldToObject[0], float4(origin, 1.0)), dot(instance.worldToObject[1], float4(origin, 1.0)), dot(instance.worldToObject[2], float4(origin, 1.0)));
 				d = float3(dot(instance.worldToObject[0].xyz, direction), dot(instance.worldToObject[1].xyz, direction), dot(instance.worldToObject[2].xyz, direction));
 				inverse = InverseDirection(d);
