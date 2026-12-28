@@ -49,14 +49,18 @@ namespace
 			return;
 
 		logger::warn("{} old-format override file(s) are no longer read:\n{}", count, paths);
-		const char* guidance = T("menu.issues.notice_old_overrides_tooltip",
-			"These files are in the CommunityShaders/Overrides folder. Delete them to stop seeing this.\n\n"
-			"To keep using a feature's file, move it to Presets/<Name>/Baseline/ and turn that preset on. "
-			"Files ending in _Global.json can't be moved, so set those values again in the menu.");
-		FeatureIssues::AddPresetNotice({ .id = "Overrides",
-			.message = I18n::GetSingleton()->Format("menu.issues.notice_old_overrides", { { "count", std::to_string(count) } },
-				"Old override files that are no longer used: {count}"),
-			.details = std::format("{}\n{}", paths, guidance) });
+		const auto message = [count] {
+			return I18n::GetSingleton()->Format("menu.issues.notice_old_overrides", { { "count", std::to_string(count) } },
+				"Old override files that are no longer used: {count}");
+		};
+		const auto details = [paths] {
+			const char* guidance = T("menu.issues.notice_old_overrides_tooltip",
+				"These files are in the CommunityShaders/Overrides folder. Delete them to stop seeing this.\n\n"
+				"To keep using a feature's file, move it to Presets/<Name>/Baseline/ and turn that preset on. "
+				"Files ending in _Global.json can't be moved, so set those values again in the menu.");
+			return std::format("{}\n{}", paths, guidance);
+		};
+		FeatureIssues::AddPresetNotice({ .message = message, .details = details, .keepOnRefresh = true });
 	}
 
 	/** @brief Tooltip line naming the file a preset notice is about. */
@@ -81,6 +85,7 @@ namespace
 size_t BaselineManager::DiscoverFiles()
 {
 	ReportLegacyOverrides();
+	FeatureIssues::ClearPresetFileNotices();
 	files.clear();
 	featureFileMap.clear();
 	++revision;
@@ -163,10 +168,11 @@ size_t BaselineManager::DiscoverDirectory(const std::filesystem::path& directory
 			if (!Feature::IsFeatureKnown(featureName)) {
 				const auto path = Util::PathHelpers::ToUtf8(entry.path());
 				logger::warn("Baseline file {} targets '{}', which is not a feature in this build; skipping", path, featureName);
-				FeatureIssues::AddPresetNotice({ .id = path,
-					.message = I18n::GetSingleton()->Format("menu.issues.notice_missing_feature", { { "preset", packId }, { "feature", featureName } },
-						"{preset}: skipped {feature}, which this version doesn't have."),
-					.details = NoticeFileLine(path) });
+				const auto message = [packId, featureName] {
+					return I18n::GetSingleton()->Format("menu.issues.notice_missing_feature", { { "preset", packId }, { "feature", featureName } },
+						"{preset}: skipped {feature}, which this version doesn't have.");
+				};
+				FeatureIssues::AddPresetNotice({ .message = message, .details = [path] { return NoticeFileLine(path); } });
 				continue;
 			}
 
@@ -185,7 +191,7 @@ size_t BaselineManager::DiscoverDirectory(const std::filesystem::path& directory
 					filesLoaded++;
 					logger::info("Loaded Baseline file: {} for {}", file.packId, file.featureName);
 				} else {
-					ReportFailure(packId, featureName, T("menu.issues.baseline_unreadable", "The file is damaged or not a valid preset file."), entry.path());
+					ReportFailure(packId, featureName, "The file is damaged or not a valid preset file.", entry.path());
 				}
 			} catch (const std::exception& e) {
 				logger::info("Error loading Baseline file {}: {}", Util::PathHelpers::ToUtf8(entry.path()), e.what());
@@ -547,13 +553,16 @@ void BaselineManager::PruneUnknownKeys(BaselineFile& file, const json& featureJs
 	for (const auto& key : pruned)
 		keys += (keys.empty() ? "" : ", ") + key;
 	logger::warn("Ignored unrecognized keys in Baseline file from {} to {}: {}", file.packId, file.featureName, keys);
-	auto* i18n = I18n::GetSingleton();
-	FeatureIssues::AddPresetNotice({ .id = file.filePath,
-		.message = i18n->Format("menu.issues.notice_skipped_settings",
-			{ { "preset", file.packId }, { "feature", feature ? feature->GetDisplayName() : file.featureName } },
-			"{preset}: skipped some outdated {feature} settings."),
-		.details = std::format("{}\n{}", NoticeFileLine(file.filePath),
-			i18n->Format("menu.issues.notice_skipped_list", { { "settings", keys } }, "Skipped: {settings}")) });
+	const auto message = [feature, packId = file.packId, featureName = file.featureName] {
+		return I18n::GetSingleton()->Format("menu.issues.notice_skipped_settings",
+			{ { "preset", packId }, { "feature", feature ? feature->GetDisplayName() : featureName } },
+			"{preset}: skipped some outdated {feature} settings.");
+	};
+	const auto details = [keys, path = file.filePath] {
+		return std::format("{}\n{}", NoticeFileLine(path),
+			I18n::GetSingleton()->Format("menu.issues.notice_skipped_list", { { "settings", keys } }, "Skipped: {settings}"));
+	};
+	FeatureIssues::AddPresetNotice({ .message = message, .details = details });
 	file.unknownKeys.insert(file.unknownKeys.end(), pruned.begin(), pruned.end());
 }
 

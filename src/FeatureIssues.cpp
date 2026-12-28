@@ -121,8 +121,12 @@ namespace FeatureIssues
 
 	void AddPresetNotice(PresetNotice notice)
 	{
-		std::erase_if(s_presetNotices, [&](const PresetNotice& existing) { return existing.id == notice.id; });
 		s_presetNotices.push_back(std::move(notice));
+	}
+
+	void ClearPresetFileNotices()
+	{
+		std::erase_if(s_presetNotices, [](const PresetNotice& notice) { return !notice.keepOnRefresh; });
 	}
 
 	size_t GetPresetNoticeCount()
@@ -141,9 +145,9 @@ namespace FeatureIssues
 		for (const auto& notice : s_presetNotices) {
 			ImGui::Bullet();
 			ImGui::SameLine();
-			ImGui::TextWrapped("%s", notice.message.c_str());
+			ImGui::TextWrapped("%s", notice.message().c_str());
 			if (auto _tt = Util::HoverTooltipWrapper())
-				ImGui::TextWrapped("%s", notice.details.c_str());
+				ImGui::TextWrapped("%s", notice.details().c_str());
 		}
 	}
 
@@ -443,8 +447,10 @@ namespace FeatureIssues
 			const std::vector<const FeatureIssueInfo*>& issues;
 		};
 		const IssueSection sections[] = {
-			{ T("menu.issues.compilation_breaking_header", "Mods That Break Shaders"),
-				T("menu.issues.compilation_breaking_desc", "These old mods changed core shader files. Uninstall them in your mod manager."),
+			{ T("menu.issues.compilation_breaking_header", "Compilation Breaking Features"),
+				T("menu.issues.compilation_breaking_desc",
+					"The following features modified core shader files and must be completely uninstalled via your mod manager. "
+					"Deleting just the INI file will not fix compilation errors if core shaders were modified."),
 				theme.StatusPalette.Error, shaderBreakingIssues },
 			{ T("menu.issues.unknown_features_header", "Unknown Features"),
 				T("menu.issues.unknown_features_desc", "This version doesn't recognize these features. Remove them, as they can stop shaders from compiling."),
@@ -554,10 +560,10 @@ namespace FeatureIssues
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			// Show compilation failure warning at the top in red if applicable
 			if ((issue.IsObsolete() && issue.ModifiedShaderDirectory()) || issue.IsUnknown()) {
-				ImGui::TextColored(color, "%s", T("menu.issues.potential_compilation_failure", "May stop shaders from compiling"));
+				ImGui::TextColored(color, "%s", T("menu.issues.potential_compilation_failure", "POTENTIAL COMPILATION FAILURE"));
 				if (issue.IsUnknown()) {
 					ImGui::TextWrapped("%s", T("menu.issues.unknown_compilation_warning",
-												 "This feature may have changed core shader files. Remove it if shaders fail to compile."));
+												 "This unknown feature may have modified core shader files and could be causing compilation failures. Unknown features should be removed if failures continue."));
 				} else {
 					ImGui::TextWrapped("%s", T("menu.issues.obsolete_compilation_failure",
 												 "This old feature changed core shader files. Uninstall it in your mod manager."));
@@ -791,7 +797,7 @@ namespace FeatureIssues
 				if (issue.IsUnknown()) {
 					ImGui::TextColored(theme.StatusPalette.Error, "%s", T("menu.issues.warning_label", "WARNING:"));
 					ImGui::TextWrapped("%s", T("menu.issues.unknown_delete_warning",
-												 "This feature may have changed files outside its own folder. Deleting it here won't undo that."));
+												 "This is an UNKNOWN feature. If it modified core shader files (outside of its own folder), deleting these files alone will NOT fix shader compilation issues."));
 					ImGui::Spacing();
 					ImGui::TextColored(theme.StatusPalette.Warning, "%s", T("menu.issues.compilation_persist_warning", "If compilation issues persist after deletion:"));
 					ImGui::BulletText("%s", T("menu.issues.uninstall_via_mod_manager", "Completely uninstall the feature via your mod manager"));

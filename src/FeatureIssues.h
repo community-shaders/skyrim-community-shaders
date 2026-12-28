@@ -2,6 +2,7 @@
 
 #include "Globals.h"
 #include <filesystem>
+#include <functional>
 
 /**
  * Centralized system for tracking and managing feature issues
@@ -91,13 +92,17 @@ namespace FeatureIssues
 	/** @brief A harmless report about a preset: part of it was skipped, the rest works. */
 	struct PresetNotice
 	{
-		std::string id;       // File the notice is about; a new notice replaces the one with the same id
-		std::string message;  // Translated one-line summary
-		std::string details;  // Translated tooltip text
+		// Built when drawn: notices are reported before the saved language loads.
+		std::function<std::string()> message;  // One-line summary
+		std::function<std::string()> details;  // Tooltip text
+		bool keepOnRefresh = false;            // Not about a preset file, so rediscovery would not report it again
 	};
 
-	/** @brief Adds a preset notice, replacing an earlier one with the same id. */
+	/** @brief Adds a preset notice. */
 	void AddPresetNotice(PresetNotice notice);
+
+	/** @brief Removes the notices about preset files, before those files are discovered again. */
+	void ClearPresetFileNotices();
 
 	/** @brief Number of preset notices; these are not part of GetFeatureIssues. */
 	size_t GetPresetNoticeCount();

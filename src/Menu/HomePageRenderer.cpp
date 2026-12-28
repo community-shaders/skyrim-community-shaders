@@ -478,9 +478,10 @@ namespace
 				i18n->Format("menu.home.preset_notices", { { "count", std::to_string(noticeCount) } }, "Preset notices: {count}").c_str());
 			const char* dismiss = T("menu.home.preset_notices_dismiss", "Dismiss");
 			BrowserUI::RightAlign(ImGui::CalcTextSize(dismiss).x);
-			if (BrowserUI::Link("##DismissPresetNotices", dismiss))
-				FeatureIssues::DismissPresetNotices();
+			const bool dismissed = BrowserUI::Link("##DismissPresetNotices", dismiss);
 			FeatureIssues::DrawPresetNotices();
+			if (dismissed)
+				FeatureIssues::DismissPresetNotices();
 			ImGui::EndChild();
 		}
 
