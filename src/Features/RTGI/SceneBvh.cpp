@@ -105,7 +105,7 @@ namespace RTGIScene
 				node.origin = all.min;
 				for (int axis = 0; axis < 3; ++axis) {
 					int exponent;
-					std::frexp(std::max(Axis(all.max, axis) - Axis(all.min, axis), 1e-3f) / kSteps, &exponent);
+					(void)std::frexp(std::max(Axis(all.max, axis) - Axis(all.min, axis), 1e-3f) / kSteps, &exponent);
 					const float step = std::ldexp(1.0f, exponent);
 					constexpr int kExponentBias = 127;
 					node.scale |= static_cast<std::uint32_t>(exponent + kExponentBias) << (8 * axis);
