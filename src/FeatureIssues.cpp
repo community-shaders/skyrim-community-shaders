@@ -118,11 +118,6 @@ namespace FeatureIssues
 		s_featureIssues.clear();
 	}
 
-	bool HasFeatureIssues()
-	{
-		return !s_featureIssues.empty();
-	}
-
 	bool HasObsoleteShaderModifyingFeatures()
 	{
 		return std::any_of(s_featureIssues.begin(), s_featureIssues.end(),

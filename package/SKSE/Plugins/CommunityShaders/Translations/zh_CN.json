@@ -4928,7 +4928,6 @@
     "menu.footer.gpu": "GPU：{name}",
     "menu.header.help_tooltip": "快捷键与帮助（{shortcut}）",
     "menu.header.home_tooltip": "主页",
-    "menu.header.issues_tooltip": "{count} 个功能问题 - 点击查看",
     "menu.header.save_tooltip": "保存设置（{shortcut}）",
     "menu.header.save_unsaved_tooltip": "保存未保存的更改（{shortcut}）",
     "menu.help.about": "关于",

@@ -1,3 +1,4 @@
+#include "CompatibilityIssues.h"
 #include "Deferred.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
@@ -14,6 +15,7 @@
 #include "Utils/EditorIDCache.h"
 
 std::list<std::string> errors;
+static const SKSE::LoadInterface* loadInterface = nullptr;
 
 bool Load();
 
@@ -51,6 +53,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	while (!REX::W32::IsDebuggerPresent()) {};
 #endif
 	InitializeLog();
+	loadInterface = a_skse;
 	SKSE::Init(a_skse);
 	logger::info("Community Shaders {} | branch: {} | describe: {} | hash: {}{}",
 		Util::GetFormattedVersion(Plugin::VERSION),
@@ -93,6 +96,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 	case SKSE::MessagingInterface::kPostPostLoad:
 		{
 			if (errors.empty()) {
+				CompatibilityIssues::ScanLoadedMods(*loadInterface);
 				Deferred::Hooks::Install();
 				Hooks::Install();
 				Util::EditorIDCache::Install();
@@ -121,7 +125,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 		{
 			for (auto it = errors.begin(); it != errors.end(); ++it) {
 				auto& errorMessage = *it;
-				RE::DebugMessageBox(std::format("Community Shaders\n{}, will disable all hooks and features", errorMessage).c_str());
+				RE::DebugMessageBox(errorMessage.c_str());
 			}
 
 			if (errors.empty()) {
@@ -165,11 +169,6 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 bool Load()
 {
-	auto privateProfileRedirectorVersion = Util::GetDllVersion(L"Data/SKSE/Plugins/PrivateProfileRedirector.dll");
-	if (privateProfileRedirectorVersion.has_value() && privateProfileRedirectorVersion.value().compare(REL::Version(0, 6, 2)) == std::strong_ordering::less) {
-		stl::report_and_fail("Old version of PrivateProfileRedirector detected, 0.6.2+ required if using it."sv);
-	}
-
 	auto messaging = SKSE::GetMessagingInterface();
 	messaging->RegisterListener("SKSE", MessageHandler);
 
@@ -180,6 +179,11 @@ bool Load()
 
 	// Initialize i18n system (loads English fallback and discovers available locales)
 	I18n::GetSingleton()->Init();
+
+	// Before the settings load: an old PrivateProfileRedirector can hang the game or empty them when they are saved.
+	CompatibilityIssues::ScanAtStartup(errors);
+	if (!errors.empty())
+		return true;
 
 	state->Load();
 	state->LoadTheme();  // Load the active theme preset
@@ -194,81 +198,9 @@ bool Load()
 
 	Integrity::Start();
 
-	const std::array incompatibleDLLs = {
-		L"Data/SKSE/Plugins/ShaderTools.dll",
-		L"Data/SKSE/Plugins/SSEShaderTools.dll",
-		L"Data/SKSE/Plugins/SkyrimUpscaler.dll",
-		L"Data/SKSE/Plugins/EVLaS.dll",
-		L"Data/SKSE/Plugins/AELAS.dll",
-		L"Data/SKSE/Plugins/SSEReShadeHelper.dll",
-		L"Data/SKSE/Plugins/TAASharpen.dll",
-		L"Data/SKSE/Plugins/NVIDIA_Reflex.dll",
-		L"Data/SKSE/Plugins/MARA.dll",
-		L"Data/SKSE/Plugins/NativeWaterLightStabilizer.dll",
-		L"Data/SKSE/Plugins/HorizonFix.dll",
-		L"Data/SKSE/Plugins/DynamicWetness.dll",
-		L"Data/SKSE/Plugins/NMN_DeformableTerrain.dll",
-		L"Data/SKSE/Plugins/NativeMeshLightFlickerFix.dll",
-		L"Data/SKSE/Plugins/DripSim.dll",
-		L"Data/SKSE/Plugins/DripSimRain.dll"
-	};
-
-	for (const auto dll : incompatibleDLLs) {
-		if (std::filesystem::exists(dll)) {
-			auto errorMessage = std::format("Incompatible DLL {} detected", stl::utf16_to_utf8(dll).value_or("<unicode conversion error>"s));
-			logger::error("{}", errorMessage);
-			errors.push_back(errorMessage);
-		}
-	}
-
-	const auto path = std::filesystem::path("Data/SKSE/Plugins/SexLabUtil.dll");
-
-	DWORD dummy;
-	const auto size = GetFileVersionInfoSizeW(path.c_str(), &dummy);
-
-	if (size) {
-		std::vector<std::byte> data(size);
-
-		if (GetFileVersionInfoW(path.c_str(), 0, size, data.data())) {
-			VS_FIXEDFILEINFO* info = nullptr;
-			UINT infoSize = 0;
-
-			if (VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&info), &infoSize) && info) {
-				const auto major = HIWORD(info->dwFileVersionMS);
-
-				if (major < 2) {
-					auto errorMessage = std::format("Incompatible version of SexLabUtil.dll detected. Use SexLab P+ instead");
-					logger::error("{}", errorMessage);
-					errors.push_back(errorMessage);
-				}
-			}
-		}
-	}
-
-	auto pushMissingDllError = [&](std::string_view dllName) {
-		auto errorMessage = std::format("Required DLL {} was missing", dllName);
-		logger::error("{}", errorMessage);
-		errors.push_back(errorMessage);
-	};
-
-	if (!LoadLibrary(L"Data/SKSE/Plugins/EngineFixes.dll")) {
-		pushMissingDllError(stl::utf16_to_utf8(L"Data/SKSE/Plugins/EngineFixes.dll").value_or("<unicode conversion error>"s));
-	}
-
-	// Empty RequiredDLLs array, if necessary we can add a dll here in the future without needing to modify the plugin loading logic.
-	const std::array<LPCWSTR, 0> requiredDLLs{};
-
-	for (const auto dll : requiredDLLs) {
-		if (!LoadLibrary(dll)) {
-			pushMissingDllError(stl::utf16_to_utf8(dll).value_or("<unicode conversion error>"s));
-		}
-	}
-
-	if (errors.empty()) {
-		Hooks::InstallEarlyHooks();
-		logger::info("Calling feature Load methods");
-		Feature::ForEachLoadedFeature("Load", [](Feature* feature) { feature->Load(); });
-	}
+	Hooks::InstallEarlyHooks();
+	logger::info("Calling feature Load methods");
+	Feature::ForEachLoadedFeature("Load", [](Feature* feature) { feature->Load(); });
 
 	return true;
 }

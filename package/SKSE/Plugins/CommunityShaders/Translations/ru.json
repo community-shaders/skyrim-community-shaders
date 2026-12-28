@@ -4930,7 +4930,6 @@
     "menu.footer.gpu": "GPU: {name}",
     "menu.header.help_tooltip": "Горячие клавиши и справка ({shortcut})",
     "menu.header.home_tooltip": "Главная",
-    "menu.header.issues_tooltip": "Проблем функций: {count} - нажмите, чтобы посмотреть",
     "menu.header.save_tooltip": "Сохранить настройки ({shortcut})",
     "menu.header.save_unsaved_tooltip": "Сохранить несохранённые изменения ({shortcut})",
     "menu.help.about": "О программе",

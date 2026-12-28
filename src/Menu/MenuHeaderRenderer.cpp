@@ -152,10 +152,9 @@ float MenuHeaderRenderer::RenderNavButtons(bool docked, ImVec2 min, float size, 
 		[]() { globals::menu->SelectFeatureMenu(std::string(MenuPageIds::kHome)); });
 	x += size + gap;
 
-	if (const auto issues = IssuesPageRenderer::GetFeatureIssueCount()) {
+	if (const auto issues = IssuesPageRenderer::GetIndicatorCount()) {
 		const ImVec4 error = Util::Colors::GetError();
-		const auto tooltip = I18n::GetSingleton()->Format("menu.header.issues_tooltip", { { "count", std::to_string(issues) } },
-			"{count} feature issue(s) - click to view");
+		const auto tooltip = I18n::GetSingleton()->Format("menu.status.issues", { { "count", std::to_string(issues) } }, "Issues: {count}");
 		RenderNavButton(docked, ImVec2(x, min.y), size, "##HeaderIssues", Icons::TI(MenuIcons::kIssues), tooltip.c_str(), false, &error,
 			[]() { HomePageRenderer::FocusNeedsAttention(); });
 		x += size + gap;
