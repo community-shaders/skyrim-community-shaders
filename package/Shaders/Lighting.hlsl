@@ -895,6 +895,11 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 #		define EM_TERRAIN_OBJECT_BLEND 12.0
 #	endif
 
+// Legacy shaders taking terrain pages match TruePBR land's lighting where the page was baked from it.
+#	if (defined(EM_LOD_TERRAIN) || defined(EM_TERRAIN_VT_OBJECTS)) && !defined(TRUE_PBR)
+#		define EM_PAGE_PBR
+#	endif
+
 #	if defined(EMAT) && (defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX) || defined(EYE))
 #		define EMAT_ENVMAP
 #	endif
@@ -2030,11 +2035,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	glossiness = normal.w;
 #	endif  // MODELSPACENORMALS
 
-#	if defined(EM_LOD_TERRAIN) && !defined(TRUE_PBR)
-	// LOD land never runs the TruePBR permutation; where its page was baked from TruePBR land, it shades its
-	// specular as PBR from the page's RMAOS (weight: that page's coverage) so it matches the loaded land.
-	float4 lodPbrRmaos = 0;
-	float lodPbrWeight = 0;
+#	if defined(EM_PAGE_PBR)
+	// RMAOS of a page baked from TruePBR land, and its share of this pixel. LOD land also shades its specular as PBR from it.
+	float4 pagePbrRmaos = 0;
+	float pagePbrWeight = 0;
 #	endif
 #	if defined(EM_LOD_TERRAIN)
 	[branch] if (SharedData::extendedMaterialSettings.ExtendTerrainIntoLod)
@@ -2068,8 +2072,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			shininess = lerp(shininess, pageShininess, coverage);
 			glossiness = lerp(glossiness, pageGloss, coverage);
 			// A legacy page stores its specular power in normalGloss.z; a TruePBR page leaves it 0 (TerrainVT::PbrShare).
-			lodPbrRmaos = lodTerrain.rmaos;
-			lodPbrWeight = TerrainVT::PbrShare(lodTerrain.normalGloss.z) * coverage;
+			pagePbrRmaos = lodTerrain.rmaos;
+			pagePbrWeight = TerrainVT::PbrShare(lodTerrain.normalGloss.z) * coverage;
 #		endif
 		}
 	}
@@ -2365,11 +2369,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		elif !defined(FACEGEN) && !defined(PARALLAX) && (!defined(MULTI_LAYER_PARALLAX) || defined(PROJECTED_MLP))
 	if (ProjectedUVParams3.w > 0.5) {
 		float diffuseNormalScale = ProjectedUVParams3.x * ProjectedUVParams.z;
-		float3 projNormal = TransformNormal(Triplanar::SampleStochastic(TexProjNormalSampler, SampProjNormalSampler, projWorldPos, triWeights, diffuseNormalScale, screenNoise).xyz);
-		float detailNormalScale = ProjectedUVParams3.y * ProjectedUVParams.z;
-		float3 projDetailNormal = Triplanar::SampleStochastic(TexProjDetail, SampProjDetailSampler, projWorldPos, triWeights, detailNormalScale, screenNoise).xyz;
-		float3 finalProjNormal = normalize(TransformNormal(projDetailNormal) * float3(1, 1, projNormal.z) + float3(projNormal.xy, 0));
-
 		float3 projBaseColor = Triplanar::SampleStochastic(TexProjDiffuseSampler, SampProjDiffuseSampler, projWorldPos, triWeights, diffuseNormalScale, screenNoise).xyz;
 #			if defined(ENABLE_LL)
 		bool projectedTextureIsSRGB = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::ProjectedTextureIsSRGB) != 0;
@@ -2409,8 +2408,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		projBaseColor.xyz = pow(abs(projBaseColor.xyz), SharedData::lodBlendingSettings.LODObjectSnowGamma) * SharedData::lodBlendingSettings.LODObjectSnowBrightness;
 #			endif  // LOD_BLENDING
 
-		float3 projectedWorldNormal = normalize(mul(transpose(tbnTr), finalProjNormal));
+#			if defined(TRUE_PBR) || defined(PBR_MATO)
+		// Vanilla materials are lit with the mesh normal, as in the original shader.
+		float3 projNormal = TransformNormal(Triplanar::SampleStochastic(TexProjNormalSampler, SampProjNormalSampler, projWorldPos, triWeights, diffuseNormalScale, screenNoise).xyz);
+		float detailNormalScale = ProjectedUVParams3.y * ProjectedUVParams.z;
+		float3 projDetailNormal = Triplanar::SampleStochastic(TexProjDetail, SampProjDetailSampler, projWorldPos, triWeights, detailNormalScale, screenNoise).xyz;
+		float3 finalProjNormal = normalize(TransformNormal(projDetailNormal) * float3(1, 1, projNormal.z) + float3(projNormal.xy, 0));
+		float3 projectedWorldNormal = Triplanar::StochasticNormalToWorld(finalProjNormal, tbnTr[2], triWeights, screenNoise);
 		worldNormal = normalize(lerp(worldNormal, projectedWorldNormal, projectedMaterialWeight));
+#			endif
 
 #			if defined(PBR_MATO)
 		projection.normal = projectedWorldNormal;
@@ -2508,6 +2514,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 					TerrainVT::LegacySpecular(ground, groundShininess, groundGloss);
 					shininess = lerp(shininess, groundShininess, baseBlend);
 					glossiness = lerp(glossiness, groundGloss, baseBlend);
+					pagePbrRmaos = ground.rmaos;
+					pagePbrWeight = TerrainVT::PbrShare(ground.normalGloss.z) * baseBlend;
 #		endif
 				}
 			}
@@ -2688,11 +2696,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	material.SpecularColor = 1.0;
 	// PBR pages: GetIndirectLobeWeights runs EnvBRDF where F0 > 0, and the G-buffer gloss is 1 - roughness, so
 	// image-based and deferred reflections follow the page like TruePBR land (min roughness: PBR::Constants).
-	material.F0 = lerp(lodPbrRmaos.w, baseColor.xyz, lodPbrRmaos.y) * lodPbrWeight;
-	material.Roughness = lerp(1.0, clamp(lodPbrRmaos.x, 0.04, 1.0), lodPbrWeight);
-	material.AO = lerp(1.0, lodPbrRmaos.z, lodPbrWeight);
+	material.F0 = lerp(pagePbrRmaos.w, baseColor.xyz, pagePbrRmaos.y) * pagePbrWeight;
+	material.Roughness = lerp(1.0, clamp(pagePbrRmaos.x, 0.04, 1.0), pagePbrWeight);
 #		else
 	material.SpecularColor = hasSpecular ? SpecularColor.xyz : 0;
+#		endif
+#		if defined(EM_PAGE_PBR)
+	material.AO = lerp(1.0, pagePbrRmaos.z, pagePbrWeight);
 #		endif
 	material.rimSoftLightColor = ColorManagement::TextureToWorking(rimSoftLightColor.xyz);
 	material.backLightColor = ColorManagement::TextureToWorking(backLightColor.xyz);
@@ -3223,7 +3233,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		// Vanilla Blinn-Phong has no N.L: on LOD land's broad normals a low sun lights wide areas of half-vector-aligned
 		// texels it barely reaches, a fresnel-like glare that grows as the view steepens toward the sun.
 		dirLightOutput.specular *= saturate(dot(N, dirLightContext.lightDir));
-		[branch] if (lodPbrWeight > 0.0)
+		[branch] if (pagePbrWeight > 0.0)
 		{
 			// TruePBR land's sun lighting (PBR::GetDirectLightInput without glints, fuzz or thin surfaces).
 			const float roughness = material.Roughness;
@@ -3233,12 +3243,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			const float NdotV = clamp(dot(N, V), EPSILON_DOT_CLAMP, 1.0);
 			const float D = BRDF::D_GGX(roughness, saturate(dot(N, H))) * LightDisk::GGXNormalization(roughness, dirLightContext.lightDisk);
 			const float visibility = BRDF::Vis_SmithJoint(roughness, NdotV, max(NdotL, EPSILON_DOT_CLAMP));
-			const float3 F = BRDF::F_Schlick(material.F0 / lodPbrWeight, saturate(dot(V, H)));
+			const float3 F = BRDF::F_Schlick(material.F0 / pagePbrWeight, saturate(dot(V, H)));
 			// Legacy light units, scaled as EvaluateWetnessLighting scales its PBR lobe in legacy shaders.
 			const float3 pbrSpecular = D * visibility * F * dirLightContext.lightColor * dirLightContext.detailedShadow * NdotL * Color::PBRLightingCompensation * Color::PBRLightingScale;
 			const float microShadow = SharedData::truePBRSettings.EnableMicroShadows != 0 ? lerp(1.0, ApproximateDirectOcculusion(material.AO, dot(N, dirLightContext.lightDir)), SharedData::truePBRSettings.MicroShadowStrength) : 1.0;
-			dirLightOutput.specular = lerp(dirLightOutput.specular, pbrSpecular * microShadow, lodPbrWeight);
-			dirLightOutput.diffuse *= lerp(1.0, (1.0 - F) * microShadow, lodPbrWeight);
+			dirLightOutput.specular = lerp(dirLightOutput.specular, pbrSpecular * microShadow, pagePbrWeight);
+			dirLightOutput.diffuse *= lerp(1.0, (1.0 - F) * microShadow, pagePbrWeight);
 		}
 #	endif
 		dirLightOutput.transmission *= dirTransmissionContactShadow;
@@ -3641,10 +3651,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		GetIndirectLobeWeights(indirectLobeWeights, indirectContext, material,
 			uvOriginal);
 
-#	if defined(EM_LOD_TERRAIN) && !defined(TRUE_PBR)
-	// Ambient occlusion as PBR::GetIndirectLobeWeights applies it; a legacy page's AO is 1, which changes nothing.
-	indirectLobeWeights.diffuse *= MultiBounceAO(material.BaseColor, material.AO);
-	indirectLobeWeights.specular *= SpecularOcclusion(saturate(dot(indirectContext.worldNormal, indirectContext.viewDir)), material.Roughness * material.Roughness, material.AO);
+#	if defined(EM_PAGE_PBR)
+	// The page's ambient occlusion as PBR::GetIndirectLobeWeights applies it. Skin's material.AO is applied elsewhere.
+	[branch] if (pagePbrWeight > 0.0)
+	{
+		indirectLobeWeights.diffuse *= MultiBounceAO(material.BaseColor, material.AO);
+		indirectLobeWeights.specular *= SpecularOcclusion(saturate(dot(indirectContext.worldNormal, indirectContext.viewDir)), material.Roughness * material.Roughness, material.AO);
+	}
 #	endif
 
 #	if defined(CS_SKIN_SHADING) && defined(SSS) && defined(DEFERRED)
@@ -3751,11 +3764,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		material.Roughness = lerp(material.Roughness, 1, lodLandBlendFactor);
 	}
 #		endif
-#	elif defined(EM_LOD_TERRAIN)
-	// The PBR sun specular above already carries the scale.
-	const float lodPbrScale = lerp(1.0, Color::PBRLightingScale, lodPbrWeight);
-	color.xyz *= lodPbrScale;
-	indirectLobeWeights.diffuse *= lodPbrScale;
+#	elif defined(EM_PAGE_PBR)
+	// LOD land's PBR sun specular already carries the scale.
+	const float pagePbrScale = lerp(1.0, Color::PBRLightingScale, pagePbrWeight);
+	color.xyz *= pagePbrScale;
+	indirectLobeWeights.diffuse *= pagePbrScale;
 #	endif
 
 	float3 outputAlbedo = indirectLobeWeights.diffuse * vertexColor.xyz;
@@ -3766,8 +3779,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3 skylightingAlbedo = outputAlbedo;
 #		if defined(TRUE_PBR)
 	skylightingAlbedo /= Color::PBRLightingScale;
-#		elif defined(EM_LOD_TERRAIN)
-	skylightingAlbedo /= lodPbrScale;
+#		elif defined(EM_PAGE_PBR)
+	skylightingAlbedo /= pagePbrScale;
 #		endif
 	Skylighting::ApplySkylighting(color.xyz, directionalAmbientColor, skylightingAlbedo, skylightingDiffuse);
 #	endif

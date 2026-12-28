@@ -88,35 +88,12 @@ namespace
 	/// Features whose base settings go into the pack's Baseline folder, ticked by the user.
 	std::vector<std::string> baselineFeatures;
 	Util::ConfirmationPopup exportConfirmation;
-	/// Asks before applying the export would disable the enabled packs it conflicts with.
-	Util::ConfirmationPopup applyConfirmation;
-	std::string pendingApplyPackId;
 
 	/** @brief Applies the exported pack and drops the user entries it baked in from SceneManager.json. */
 	void ApplyExportedPack(SceneSettingsManager& manager, const std::string& packId)
 	{
-		if (UnifiedPresetCatalog::GetSingleton().ApplyPack(packId, true, true))
+		if (UnifiedPresetCatalog::GetSingleton().ApplyPack(packId))
 			manager.ClearAllUserEntries();
-	}
-
-	/** @brief Applies the exported pack, first asking when that would disable conflicting packs. */
-	void RequestApplyExportedPack(SceneSettingsManager& manager, const std::string& packId)
-	{
-		const auto& catalog = UnifiedPresetCatalog::GetSingleton();
-		const auto conflicts = catalog.GetConflictingPacks(packId);
-		if (conflicts.empty()) {
-			ApplyExportedPack(manager, packId);
-			return;
-		}
-		pendingApplyPackId = packId;
-		applyConfirmation.title = T(TKEY("scene_export_apply_title"), "Apply exported preset");
-		applyConfirmation.message = catalog.DescribeConflicts(conflicts) +
-		                            T(TKEY("scene_export_apply_message"),
-										"Apply it now? Either way the preset stays on disk, and your scene edits are kept until it is applied.");
-		applyConfirmation.confirmLabel = T("menu.presets.apply", "Apply Preset");
-		applyConfirmation.cancelLabel = T(TKEY("scene_export_apply_later"), "Not Now");
-		applyConfirmation.focus = Util::ConfirmationPopup::Focus::Cancel;
-		applyConfirmation.Request();
 	}
 
 	std::string DescribeCollision(std::string name, const std::vector<std::filesystem::path>& files)
@@ -1000,14 +977,11 @@ void ScenePresetExport::Draw()
 			BaselineManager::GetSingleton()->Refresh();
 			globals::state->ReapplySettingsLayers();
 			if (info.type != PresetType::Baseline)
-				RequestApplyExportedPack(*manager, sanitizedName);
+				ApplyExportedPack(*manager, sanitizedName);
 			else
 				UnifiedPresetCatalog::GetSingleton().ReapplyIfInUse(sanitizedName);
 		}
 	}
-
-	if (applyConfirmation.Draw())
-		ApplyExportedPack(*manager, pendingApplyPackId);
 }
 
 #undef I18N_KEY_PREFIX

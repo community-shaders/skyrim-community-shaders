@@ -12,7 +12,8 @@ public:
 	/** @brief Draws the page, discovering packs and picking an initial selection on first use. */
 	static void Render();
 
-	/** @brief Scans the packs and picks the page's initial selection, once per session; later calls do nothing. */
+	/** @brief Scans the packs and picks the page's initial selection, once per session, and again if the first scan
+	 *  ran before the game had loaded its plugins. */
 	static void EnsureDiscovered();
 
 	/** @brief Closes the screenshot lightbox if open. @return True if it consumed the request. */
@@ -46,8 +47,8 @@ public:
 private:
 	/** @brief Search box and backend filter chips. */
 	static void RenderToolbar();
-	/** @brief The enabled Baseline packs, highest priority first, with arrows to reorder them. Hidden below two packs. */
-	static void RenderBaselineOrder();
+	/** @brief The enabled packs, highest priority first, with arrows to reorder them. Hidden below two packs. */
+	static void RenderLoadOrder();
 	/** @brief The filtered pack list. */
 	static void RenderList(float width);
 	/** @brief The selected pack's artwork, metadata and actions. */

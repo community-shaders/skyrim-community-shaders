@@ -1,9 +1,11 @@
 #include "PresetCompatibility.h"
 
 #include "Feature.h"
+#include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "Plugin.h"
+#include "ShaderCache.h"
 #include "Utils/Format.h"
 
 #include <cctype>
@@ -111,11 +113,16 @@ namespace PresetCompatibility
 		return missing;
 	}
 
+	bool IsLoadOrderKnown()
+	{
+		return globals::shaderCache && globals::shaderCache->menuLoaded;
+	}
+
 	std::vector<std::string> MissingRequiredPlugins(const std::vector<std::string>& requiredPlugins)
 	{
 		std::vector<std::string> missing;
 		auto* dataHandler = RE::TESDataHandler::GetSingleton();
-		if (!dataHandler)
+		if (!dataHandler || !IsLoadOrderKnown())
 			return missing;
 		for (const auto& plugin : requiredPlugins) {
 			if (!plugin.empty() && !dataHandler->LookupLoadedModByName(plugin) && !dataHandler->LookupLoadedLightModByName(plugin))
