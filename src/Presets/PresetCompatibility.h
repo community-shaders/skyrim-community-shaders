@@ -37,7 +37,10 @@ namespace PresetCompatibility
 	/// Feature short names from the pack that are not loaded in this session.
 	std::vector<std::string> MissingRequiredFeatures(const std::vector<std::string>& requiredFeatures);
 
-	/// Plugin file names (.esp/.esm/.esl) from the pack that are not in the active load order.
+	/** @brief Whether the game has loaded its plugins. Until then no load order lookup can be trusted. */
+	bool IsLoadOrderKnown();
+
+	/// Plugin file names (.esp/.esm/.esl) from the pack that are not in the active load order; empty until it is known.
 	std::vector<std::string> MissingRequiredPlugins(const std::vector<std::string>& requiredPlugins);
 
 	/// Running Community Shaders version as MAJOR.MINOR.PATCH (no build suffix).

@@ -5100,8 +5100,6 @@
     "menu.presets.baseline_feature_unavailable": "(no disponible)",
     "menu.presets.baseline_features": "Ajustes de funciones de referencia",
     "menu.presets.baseline_layer_note": "Los ajustes de referencia son valores por defecto de las funciones aplicados por debajo del Gestor de escenas, independientemente del pack activo. Prevalecen sobre los ajustes guardados hasta que usted cambie un valor.",
-    "menu.presets.baseline_order": "Orden de carga de referencias",
-    "menu.presets.baseline_order_tooltip": "Packs de referencia activados, del de mayor prioridad al de menor. Un pack prevalece sobre cualquier ajuste que comparta con los packs de debajo; sus propias ediciones siguen prevaleciendo sobre todos ellos.",
     "menu.presets.compat_apply_anyway": "¿Aplicar de todos modos?",
     "menu.presets.compat_apply_title": "Aviso de compatibilidad",
     "menu.presets.compat_cs_major": "Creado para Community Shaders {required}. Esta versión ({current}) va una versión mayor por detrás y puede no funcionar correctamente.",

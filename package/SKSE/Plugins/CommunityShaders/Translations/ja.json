@@ -5098,8 +5098,6 @@
     "menu.presets.baseline_feature_unavailable": "(利用できません)",
     "menu.presets.baseline_features": "ベースラインの機能の設定",
     "menu.presets.baseline_layer_note": "ベースラインの設定は、シーンマネージャーの下に適用される機能の既定値で、有効なパックとは独立しています。ご自身で値を変更するまで、保存された設定より優先されます。",
-    "menu.presets.baseline_order": "ベースラインの読み込み順",
-    "menu.presets.baseline_order_tooltip": "有効なベースラインのパックを、優先度の高い順に表示します。パックは、下のパックと共有する設定を優先します。ご自身の編集は、それらすべてより優先されます。",
     "menu.presets.compat_apply_anyway": "それでも適用しますか?",
     "menu.presets.compat_apply_title": "互換性の警告",
     "menu.presets.compat_cs_major": "Community Shaders {required} 向けに作られています。このビルド ({current}) はメジャーバージョンが古く、正しく動作しない可能性があります。",

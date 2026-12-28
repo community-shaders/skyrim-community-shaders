@@ -5098,8 +5098,6 @@
     "menu.presets.baseline_feature_unavailable": "（不可用）",
     "menu.presets.baseline_features": "基础预设功能设置",
     "menu.presets.baseline_layer_note": "基础设置是应用在场景管理器下方的功能默认值，与活动预设包无关。在你自行更改数值前，它们会优先于已保存的设置。",
-    "menu.presets.baseline_order": "基础预设加载顺序",
-    "menu.presets.baseline_order_tooltip": "已启用的基础预设包，按优先级从高到低排列。预设包会覆盖其下方预设包中与自己重复的设置；你的编辑仍会覆盖所有预设包。",
     "menu.presets.compat_apply_anyway": "仍要应用吗？",
     "menu.presets.compat_apply_title": "兼容性警告",
     "menu.presets.compat_cs_major": "为 Community Shaders {required} 制作。当前构建版本（{current}）落后一个主版本，可能无法正常工作。",

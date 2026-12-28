@@ -23,9 +23,9 @@ namespace SceneSettingsOverwrites
 	bool AddOverwriteEntryIfUnique(std::vector<SceneSettingsManager::SettingEntry>& entries,
 		SceneSettingsManager::SettingEntry&& entry, std::string_view context)
 	{
-		// Files are scanned lexicographically. The first overwrite for an address and period wins.
+		// Packs are scanned highest priority first, each one's files lexicographically: the first value for an address and period wins.
 		if (HasOverwriteEntryForPeriod(entries, entry)) {
-			logger::warn("[SceneSettings] Duplicate {} overwrite for {}.{} ({}) skipped",
+			logger::debug("[SceneSettings] Duplicate {} overwrite for {}.{} ({}) skipped",
 				context, entry.featureShortName, entry.settingKey, entry.sourceFilename);
 			return false;
 		}

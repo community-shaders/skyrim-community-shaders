@@ -5100,8 +5100,6 @@
     "menu.presets.baseline_feature_unavailable": "(indisponible)",
     "menu.presets.baseline_features": "Paramètres de fonctionnalités de référence",
     "menu.presets.baseline_layer_note": "Les paramètres de référence sont des valeurs par défaut de fonctionnalités appliquées sous le Gestionnaire de scènes, indépendamment du pack actif. Ils l'emportent sur les paramètres sauvegardés jusqu'à ce que vous changiez une valeur vous-même.",
-    "menu.presets.baseline_order": "Ordre de chargement des références",
-    "menu.presets.baseline_order_tooltip": "Packs de référence activés, du plus prioritaire au moins prioritaire. Un pack l'emporte sur tout paramètre qu'il partage avec les packs situés en dessous ; vos propres modifications l'emportent sur tous.",
     "menu.presets.compat_apply_anyway": "Appliquer quand même ?",
     "menu.presets.compat_apply_title": "Avertissement de compatibilité",
     "menu.presets.compat_cs_major": "Conçu pour Community Shaders {required}. Cette version ({current}) est en retard d'une version majeure et peut ne pas fonctionner correctement.",

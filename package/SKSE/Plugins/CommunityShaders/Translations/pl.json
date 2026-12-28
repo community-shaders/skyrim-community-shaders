@@ -5100,8 +5100,6 @@
     "menu.presets.baseline_feature_unavailable": "(niedostępne)",
     "menu.presets.baseline_features": "Ustawienia podstawowe funkcji",
     "menu.presets.baseline_layer_note": "Ustawienia Baseline to wartości domyślne funkcji stosowane pod Menedżerem scen, niezależnie od aktywnego pakietu. Mają pierwszeństwo przed zapisanymi ustawieniami, dopóki sam nie zmienisz wartości.",
-    "menu.presets.baseline_order": "Kolejność wczytywania Baseline",
-    "menu.presets.baseline_order_tooltip": "Włączone pakiety Baseline, od najwyższego priorytetu. Pakiet wygrywa każde ustawienie, które ma wspólne z pakietami poniżej; twoje własne zmiany nadal wygrywają ze wszystkimi.",
     "menu.presets.compat_apply_anyway": "Zastosować mimo to?",
     "menu.presets.compat_apply_title": "Ostrzeżenie o zgodności",
     "menu.presets.compat_cs_major": "Stworzono dla Community Shaders {required}. Ta wersja ({current}) jest o jedną wersję główną starsza i może nie działać poprawnie.",

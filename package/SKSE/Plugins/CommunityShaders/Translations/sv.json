@@ -5100,8 +5100,6 @@
     "menu.presets.baseline_feature_unavailable": "(inte tillgänglig)",
     "menu.presets.baseline_features": "Baseline-funktionsinställningar",
     "menu.presets.baseline_layer_note": "Baseline-inställningar är standardinställningar för funktioner som tillämpas under scenhanteraren, oberoende av aktivt paket. De har företräde framför sparade inställningar tills du själv ändrar ett värde.",
-    "menu.presets.baseline_order": "Baseline-inläsningsordning",
-    "menu.presets.baseline_order_tooltip": "Aktiverade Baseline-paket med högst prioritet först. Ett paket har företräde för varje inställning som det delar med paketen under det; dina egna ändringar har fortfarande företräde över dem alla.",
     "menu.presets.compat_apply_anyway": "Tillämpa ändå?",
     "menu.presets.compat_apply_title": "Kompatibilitetsvarning",
     "menu.presets.compat_cs_major": "Skapat för Community Shaders {required}. Den här versionen ({current}) ligger en huvudversion efter och fungerar kanske inte korrekt.",

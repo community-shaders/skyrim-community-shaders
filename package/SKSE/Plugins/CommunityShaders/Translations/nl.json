@@ -5100,8 +5100,6 @@
     "menu.presets.baseline_feature_unavailable": "(niet beschikbaar)",
     "menu.presets.baseline_features": "Basisinstellingen van functies",
     "menu.presets.baseline_layer_note": "Baseline-instellingen zijn standaardwaarden van functies die onder Scene Manager worden toegepast, los van het actieve pakket. Ze gaan voor op opgeslagen instellingen totdat je zelf een waarde wijzigt.",
-    "menu.presets.baseline_order": "Laadvolgorde Baseline",
-    "menu.presets.baseline_order_tooltip": "Ingeschakelde Baseline-pakketten, met de hoogste prioriteit eerst. Een pakket wint van elke instelling die het deelt met de pakketten eronder; je eigen wijzigingen winnen nog steeds van alle pakketten.",
     "menu.presets.compat_apply_anyway": "Toch toepassen?",
     "menu.presets.compat_apply_title": "Compatibiliteitswaarschuwing",
     "menu.presets.compat_cs_major": "Gemaakt voor Community Shaders {required}. Deze build ({current}) loopt een hoofdversie achter en werkt mogelijk niet correct.",
