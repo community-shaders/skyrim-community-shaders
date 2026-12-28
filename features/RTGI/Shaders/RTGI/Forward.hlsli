@@ -106,7 +106,8 @@ namespace RTGI
 		int3 corner = GridCorner(biased, alpha);
 		float sum = 0.0, weightSum = 0.0;
 		Knowledge cell = (Knowledge)0;
-		[loop] for (uint i = 0; i < 8; i++)
+		// Lighting.hlsl compiles five times faster with this than with a loop
+		[unroll] for (uint i = 0; i < 8; i++)
 		{
 			int3 offset = CellCorner(i), coord = corner + offset;
 			uint probe = FindProbe(coord), info = ProbeInfo[probe];
