@@ -24,30 +24,31 @@ namespace RTGI
 	static const uint RESERVE = 1024;            // Probes kept free for the screen
 	static const uint RAYS_PER_PROBE = 256;
 	static const uint FIXED_RAYS = 32;        // The first rays keep their direction and carry no light. They decide where a probe is placed
-	static const uint MOST_TRACED = 288;      // Probe updates per frame
+	static const uint MOST_TRACED = 512;      // Probe updates per frame
 	static const uint IRRADIANCE_TEXELS = 6;  // Per side. Tiles add a border of one texel
 	static const uint IRRADIANCE_TILE = 8;
 	static const uint DISTANCE_TEXELS = 14;
 	static const uint DISTANCE_TILE = 16;
 	static const uint RADIANCE_TEXELS = 30;
 	static const uint RADIANCE_TILE = RADIANCE_TEXELS + 2;
-	static const uint RADIANCE_LEVELS = 3;       // Mips of the reflection maps. Each halves the tiles, which have their own border
-	static const float LOBE_SHARPNESS = 0.2551;  // Cosine power of a texel's lobe over the square of the texels per side. About as wide as the texel spacing
-	static const uint BLOCK = 8;                 // Upscaling block side in pixels
-	static const float IRRADIANCE_GAMMA = 5.0;   // Stored as (E / most)^(1 / gamma), so that blending is perceptually even
-	static const float MOST_IRRADIANCE = 32.0;   // Largest value the 10 bit irradiance map can hold
-	static const float MOST_GRADIENT = 3.0;      // Largest change of the light over one spacing that the map can hold, as an exponent
-	static const float NEAREST_REACH = 35.0;     // Shortest distance the reflection maps can hold
-	static const uint PROBE_BACKFACES = 0x3F;    // Fixed rays that saw a back face
-	static const uint PROBE_SHELTER_SHIFT = 6;   // Share of the rain that reaches the probe
-	static const uint PROBE_SHELTER = 0x7F;      // Its largest value
-	static const uint PROBE_INACTIVE = 0x2000;   // Inside geometry or far from every surface
-	static const uint PROBE_RELIT = 0x4000;      // All light has changed: the next update drops the stored light
-	static const uint PROBE_FADE_SHIFT = 15;     // Fade-in progress of a new probe
-	static const uint PROBE_FADE = 0x3F;         // Its largest value
-	static const uint PROBE_UPDATES_SHIFT = 21;  // Updates since the probe was placed or moved
-	static const uint PROBE_UPDATES = 0x1F;      // Their largest value
-	static const uint PROBE_MOVES_SHIFT = 26;    // Moves in a row
+	static const uint RADIANCE_LEVELS = 3;                      // Mips of the reflection maps. Each halves the tiles, which have their own border
+	static const float LOBE_SHARPNESS = 0.2551;                 // Cosine power of a texel's lobe over the square of the texels per side. About as wide as the texel spacing
+	static const float FIRST_SHARPNESS = 4.0 * LOBE_SHARPNESS;  // The same for level 0, which shows mirrors: half as wide
+	static const uint BLOCK = 8;                                // Upscaling block side in pixels
+	static const float IRRADIANCE_GAMMA = 5.0;                  // Stored as (E / most)^(1 / gamma), so that blending is perceptually even
+	static const float MOST_IRRADIANCE = 32.0;                  // Largest value the 10 bit irradiance map can hold
+	static const float MOST_GRADIENT = 3.0;                     // Largest change of the light over one spacing that the map can hold, as an exponent
+	static const float NEAREST_REACH = 35.0;                    // Shortest distance the reflection maps can hold
+	static const uint PROBE_BACKFACES = 0x3F;                   // Fixed rays that saw a back face
+	static const uint PROBE_SHELTER_SHIFT = 6;                  // Share of the rain that reaches the probe
+	static const uint PROBE_SHELTER = 0x7F;                     // Its largest value
+	static const uint PROBE_INACTIVE = 0x2000;                  // Inside geometry or far from every surface
+	static const uint PROBE_RELIT = 0x4000;                     // All light has changed: the next update drops the stored light
+	static const uint PROBE_FADE_SHIFT = 15;                    // Fade-in progress of a new probe
+	static const uint PROBE_FADE = 0x3F;                        // Its largest value
+	static const uint PROBE_UPDATES_SHIFT = 21;                 // Updates since the probe was placed or moved
+	static const uint PROBE_UPDATES = 0x1F;                     // Their largest value
+	static const uint PROBE_MOVES_SHIFT = 26;                   // Moves in a row
 	static const uint PROBE_MOVES = 0xF;
 	static const uint PROBE_TRACED = 0x40000000;  // Has light
 	static const float MAX_RAY_DISTANCE = 60000.0;
@@ -222,6 +223,13 @@ namespace RTGI
 		return OctDecode(float2(int2(p.y << 8, p.y) >> 24) / 127.0);
 	}
 
+	// Whether a surface at a distance along a ray lies within the neighbouring cells
+	bool InNextCell(float range, float3 direction)
+	{
+		float3 along = abs(direction);
+		return range * max(along.x, max(along.y, along.z)) <= Spacing;
+	}
+
 	// Whether a stored distance is that of a ray that hit nothing
 	bool Missed(float range)
 	{
@@ -346,6 +354,18 @@ namespace RTGI
 	{
 		static const float LIMIT = 1.0;
 		return exp(clamp(dot((stored * 2.0 - 1.0) * MOST_GRADIENT, away) / Spacing, -LIMIT, LIMIT));
+	}
+
+	// The offset of a probe from its grid point, which is less than half the spacing, with 10 bits per axis. No offset is exact
+	uint PackOffset(float3 offset)
+	{
+		uint3 steps = uint3(clamp(offset / Spacing, -0.5, 0.5) * 1022.0 + 511.5);
+		return steps.x | steps.y << 10 | steps.z << 20;
+	}
+
+	float3 UnpackOffset(uint packed)
+	{
+		return (float3(packed & 0x3FF, packed >> 10 & 0x3FF, packed >> 20) - 511.0) * (Spacing / 1022.0);
 	}
 
 #if !defined(RTGI_FORWARD)

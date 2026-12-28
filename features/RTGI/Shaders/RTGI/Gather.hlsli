@@ -15,12 +15,12 @@ namespace RTGI
 	Texture2D<float4> IrradianceAtlas : register(t50);
 	Texture2D<float2> DistanceAtlas : register(t51);
 	StructuredBuffer<uint> ProbeInfo : register(t52);
-	StructuredBuffer<float4> ProbeData : register(t53);
+	StructuredBuffer<uint> ProbeOffset : register(t53);
 #else
 	Texture2D<float4> IrradianceAtlas : register(t5);
 	Texture2D<float2> DistanceAtlas : register(t6);
 	StructuredBuffer<uint> ProbeInfo : register(t7);
-	StructuredBuffer<float4> ProbeData : register(t8);  // xyz: offset from the grid point, w: relocation state
+	StructuredBuffer<uint> ProbeOffset : register(t8);  // From the grid point, see PackOffset
 #endif
 
 	// Whether a probe has valid light: traced, active and not inside geometry
@@ -140,7 +140,7 @@ namespace RTGI
 				if (weight <= 0.0)
 					continue;
 				uint2 tile = ProbeTile(probe);
-				float3 probePosition = float3(coord) * Spacing + ProbeData[probe].xyz;
+				float3 probePosition = float3(coord) * Spacing + UnpackOffset(ProbeOffset[probe]);
 				weight *= ProbeWeight(info, tile, probePosition, surface, position, normal);
 				float3 away = onScreen ? surface - probePosition : 0.0;
 				[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)

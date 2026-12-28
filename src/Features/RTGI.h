@@ -83,7 +83,7 @@ public:
 	{
 		bool DiffuseLight = true;        ///< The probes' light takes the place of the game's ambient light and ambient occlusion
 		bool Reflections = true;         ///< Reflections come from the probes. With both off nothing is traced
-		float UpdateTime = 1.0f;         ///< Seconds between two updates of nearby visible probes, if the budget per frame allows
+		float UpdateTime = 1.0f;         ///< Seconds between two updates of nearby visible probes
 		float FullRateDistance = 16.0f;  ///< Metres. Twice as far away, the time between updates is twice as long
 		float Hysteresis = 0.97f;        ///< Share of its previous light a probe keeps per update at 60 per second. Converted to the real time between updates
 		float SkyIntensity = 1.0f;       ///< Multiplier for the sky in reflections, except those of water
@@ -112,7 +112,7 @@ private:
 	static constexpr uint kMaxRequests = 8192;                  ///< Probe requests per frame
 	static constexpr uint kRaysPerProbe = 256;
 	static constexpr uint kFixedRays = 32;
-	static constexpr uint kMostTraced = 288;    ///< Probe updates per frame
+	static constexpr uint kMostTraced = 512;    ///< Probe updates per frame
 	static constexpr uint kCounters = 32;       ///< Of one frame. Mirrors SET in ScheduleProbesCS.hlsl
 	static constexpr uint kRadianceLevels = 3;  ///< Mips of the reflection maps, one per lobe. Mirrors RADIANCE_LEVELS in Common.hlsli
 	static constexpr uint kCubeMips = 6;        ///< Mips of the filtered sky and the far field. LAST_CUBE_MIP in FarField.hlsli is one less
@@ -298,7 +298,7 @@ private:
 	winrt::com_ptr<ID3D11Buffer> worldCamera;  ///< Copy of the game's per frame constants while drawing the world
 	std::unique_ptr<StructuredBuffer> forwardGrid, lightCells;
 	RTGIScene::LightGrid lightGrid;
-	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, probeUse, probeInfo, probeData, probeCell, probeDue, freeProbes, probeCounts, requests;
+	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, probeUse, probeInfo, probeOffset, probeCell, probeDue, freeProbes, probeCounts, requests;
 	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, dynamicHits, debugCounts;
 	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, dynamicArguments, probeTable;
 	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, reflectedDynamic;

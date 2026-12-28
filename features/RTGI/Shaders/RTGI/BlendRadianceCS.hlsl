@@ -1,3 +1,4 @@
+#include "Common/Color.hlsli"
 #include "RTGI/Common.hlsli"
 
 StructuredBuffer<uint> TraceList : register(t0);
@@ -21,6 +22,7 @@ struct Texel
 
 groupshared float3 GroupTowards[RTGI::RAYS_PER_PROBE];
 groupshared float4 GroupRays[RTGI::RAYS_PER_PROBE];
+groupshared float2 GroupBrightness[RTGI::RAYS_PER_PROBE];                          // Of a ray, and of the stored light in its direction
 groupshared Texel GroupTexels[RTGI::RADIANCE_TILE * RTGI::RADIANCE_TILE * 5 / 4];  // The tiles of level 0 and 1
 
 namespace RTGI
@@ -41,15 +43,34 @@ namespace RTGI
 		return OctDecode((float2(inner) + 0.5) / float(texels) * 2.0 - 1.0);
 	}
 
+	// What a ray adds to the maps: neither back faces nor the sky, whose light is not part of them
+	float3 StoredLight(float4 light)
+	{
+		return light.w > 0.0 && !(HasSky() && Missed(light.w)) ? light.rgb : 0.0;
+	}
+
+	// The least share of its history that a texel keeps in an update. Only a few rays reach its narrow lobe, so with less the
+	// reflections would change visibly at every update. If all rays together are much brighter or darker than the stored light
+	// in their directions, the light has changed, and the texels follow at the speed of the diffuse light. The limits are
+	// relative differences of the square root. Lower ones make the reflections of still interiors less steady
+	float LeastKept()
+	{
+		static const float LEAST_KEPT = 0.8, UNCHANGED = 0.02, CHANGED = 0.08;
+		float2 sum = 0.0;
+		[loop] for (uint i = FIXED_RAYS; i < RAYS_PER_PROBE; i++)
+			sum += GroupBrightness[i];
+		return LEAST_KEPT * (1.0 - smoothstep(UNCHANGED, CHANGED, abs(sum.x - sum.y) / max(sum.x, 1e-6)));
+	}
+
 	// Filters a texel of a level with samples of the level before. As that is filtered already, a few in a narrow lobe are
 	// enough. The variances of the two lobes add up to that of the level's own lobe
 	void Coarsen(uint2 local, uint level, uint first, out float3 radiance, out float2 reach, out uint2 inner)
 	{
-		static const uint SAMPLES = 8;
+		static const uint SAMPLES = 16;
 		static const float GOLDEN_ANGLE = 2.3999632;
 		uint tile = RADIANCE_TILE >> (level - 1);
 		float texels = float((RADIANCE_TILE >> level) - 2), before = float(tile - 2);
-		float sharpness = LOBE_SHARPNESS / (1.0 / (texels * texels) - 1.0 / (before * before));
+		float sharpness = 1.0 / (1.0 / (LOBE_SHARPNESS * texels * texels) - 1.0 / ((level == 1 ? FIRST_SHARPNESS : LOBE_SHARPNESS) * before * before));
 		float3 direction = TexelDirection(local, uint(texels), inner), across, along;
 		Basis(direction, across, along);
 		radiance = 0.0;
@@ -79,35 +100,41 @@ namespace RTGI
 		uint2 corner = ProbeTile(probe) * RADIANCE_TILE;
 		if (thread >= FIXED_RAYS && thread < RAYS_PER_PROBE) {
 			GroupTowards[thread] = RayDirection(thread);
-			GroupRays[thread] = UnpackRay(Rays[entry * RAYS_PER_PROBE + thread]);
+			float4 light = UnpackRay(Rays[entry * RAYS_PER_PROBE + thread]);
+			GroupRays[thread] = light;
+			uint2 nearest = uint2((OctEncode(GroupTowards[thread]) * 0.5 + 0.5) * float(RADIANCE_TEXELS)) + 1;
+			GroupBrightness[thread] = sqrt(float2(Color::RGBToLuminance(StoredLight(light)), Color::RGBToLuminance(RadianceRW[corner + nearest])));
 		}
 		GroupMemoryBarrierWithGroupSync();
 		if (entry >= MOST_TRACED || (info & PROBE_INACTIVE))
 			return;
 
 		bool sky = HasSky();
+		float history = History(info, Hysteresis, ProbeDue[probe].y, LeastKept());
 		[loop] for (uint place = thread; place < RADIANCE_TILE * RADIANCE_TILE; place += THREADS)
 		{
 			uint2 local = uint2(place % RADIANCE_TILE, place / RADIANCE_TILE), texel = corner + local, inner;
 			float3 texelDirection = TexelDirection(local, RADIANCE_TEXELS, inner);
-			float history = History(info, Hysteresis, ProbeDue[probe].y), weights = 0.0;
+			float weights = 0.0;
 			float3 radiance = 0.0;
 			float2 reach = 0.0;
 			[loop] for (uint i = FIXED_RAYS; i < RAYS_PER_PROBE; i++)
 			{
-				float exponent = (dot(texelDirection, GroupTowards[i]) - 1.0) * (LOBE_SHARPNESS * RADIANCE_TEXELS * RADIANCE_TEXELS);
-				[branch] if (exponent > -10.0)
+				// Many texels have no ray inside their lobe in a single update. A wide limit lets the nearest ray fill those of new
+				// probes. It hardly changes texels with a history, as its weight is tiny
+				static const float LEAST_EXPONENT = -40.0;
+				float exponent = (dot(texelDirection, GroupTowards[i]) - 1.0) * (FIRST_SHARPNESS * RADIANCE_TEXELS * RADIANCE_TEXELS);
+				[branch] if (exponent > LEAST_EXPONENT)
 				{
 					float4 light = GroupRays[i];
 					float weight = exp(exponent);
-					bool open = sky && Missed(light.w);
-					radiance += light.w > 0.0 && !open ? weight * light.rgb : 0.0;
-					reach += weight * float2(open ? 1.0 : 0.0, EncodeReach(abs(light.w)));
+					radiance += weight * StoredLight(light);
+					reach += weight * float2(sky && Missed(light.w) ? 1.0 : 0.0, EncodeReach(abs(light.w)));
 					weights += weight;
 				}
 			}
-			radiance /= max(weights, 1e-6);
-			reach /= max(weights, 1e-6);
+			radiance /= max(weights, 1e-30);
+			reach /= max(weights, 1e-30);
 			// The more rays an update has for a texel, the more it changes the texel
 			float kept = history / max(history + weights * (1.0 - history), 1e-6);
 			radiance = lerp(radiance, RadianceRW[texel], info & PROBE_RELIT ? 0.0 : kept);

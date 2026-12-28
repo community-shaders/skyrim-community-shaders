@@ -628,7 +628,7 @@ void RTGI::ReleaseResources()
 	for (auto* state : { &clampSampler, &wrapSampler, &borderSampler })
 		*state = nullptr;
 	constantBuffer.reset();
-	for (auto* buffer : { &forwardGrid, &lightCells, &rayDirections, &rays, &traceList, &probeUse, &probeInfo, &probeData, &probeCell, &probeDue, &freeProbes, &probeCounts, &requests, &blockPixels, &blockSamples, &missedPixels, &dynamicHits, &debugCounts })
+	for (auto* buffer : { &forwardGrid, &lightCells, &rayDirections, &rays, &traceList, &probeUse, &probeInfo, &probeOffset, &probeCell, &probeDue, &freeProbes, &probeCounts, &requests, &blockPixels, &blockSamples, &missedPixels, &dynamicHits, &debugCounts })
 		buffer->reset();
 	for (auto* buffer : { &traceArguments, &requestArguments, &missedArguments, &dynamicArguments, &probeTable })
 		buffer->reset();
@@ -689,7 +689,7 @@ void RTGI::CreateResources()
 	probeTable = MakeTable(kPlaces, "RTGI::ProbeTable");
 	probeCell = MakeBuffer<DirectX::XMUINT2>(kProbes, "RTGI::ProbeCell");
 	probeInfo = MakeBuffer<uint>(kProbes, "RTGI::ProbeInfo");
-	probeData = MakeBuffer<float4>(kProbes, "RTGI::ProbeData");
+	probeOffset = MakeBuffer<uint>(kProbes, "RTGI::ProbeOffset");
 	probeUse = MakeBuffer<uint>(kProbes, "RTGI::ProbeUse");
 	probeDue = MakeBuffer<float3>(kProbes, "RTGI::ProbeDue");
 	freeProbes = MakeBuffer<uint>(1 + kProbes, "RTGI::FreeProbes");
@@ -1080,7 +1080,7 @@ void RTGI::BindFrame()
 	context->CSSetConstantBuffers(1, 1, &lightMapPlaces);
 	const std::array<ID3D11ShaderResourceView*, kSceneViews> views{
 		scene[0], scene[1], scene[2], scene[3], scene[4],
-		irradianceAtlas->srv.get(), distanceAtlas->srv.get(), probeInfo->SRV(), probeData->SRV(),
+		irradianceAtlas->srv.get(), distanceAtlas->srv.get(), probeInfo->SRV(), probeOffset->SRV(),
 		lights.loaded && lights.lights ? lights.lights->srv.get() : nullptr,
 		skyTexture->srv.get(),
 		traceList->SRV(),
@@ -1183,7 +1183,7 @@ void RTGI::UpdateProbes()
 	// Assigns probes to the points requested in the last frame and around the camera
 	Bind({}, { probeTable->uav.get(), requests->UAV(), requestArguments->uav.get() });
 	Run(kRequestNear, "RTGI::RequestNear", kNearCounts.x * kNearCounts.y * kNearCounts.z / kGroup);
-	Bind({ requests->SRV(), requestArguments->srv.get() }, { probeTable->uav.get(), probeCell->UAV(), probeInfo->UAV(), probeData->UAV(), probeUse->UAV(), probeDue->UAV(), freeProbes->UAV() });
+	Bind({ requests->SRV(), requestArguments->srv.get() }, { probeTable->uav.get(), probeCell->UAV(), probeInfo->UAV(), probeOffset->UAV(), probeUse->UAV(), probeDue->UAV(), freeProbes->UAV() });
 	RunIndirect(kPlace, "RTGI::PlaceProbes", requestArguments->resource.get());
 	ClearArguments(*requestArguments);
 
@@ -1212,7 +1212,7 @@ void RTGI::UpdateProbes()
 	RunIndirect(kBlendDistance, "RTGI::BlendDistance", traceArguments->resource.get(), kPerProbe);
 	Bind({}, { radianceAtlas->uav.get(), reachAtlas->uav.get(), radianceMips[0].get(), reachMips[0].get(), radianceMips[1].get(), reachMips[1].get() });
 	RunIndirect(kBlendRadiance, "RTGI::BlendRadiance", traceArguments->resource.get(), kPerProbe);
-	Bind({ traceList->SRV(), rays->SRV(), traceArguments->srv.get(), nullptr }, { probeInfo->UAV(), probeData->UAV(), probeDue->UAV() });
+	Bind({ traceList->SRV(), rays->SRV(), traceArguments->srv.get(), nullptr }, { probeInfo->UAV(), probeOffset->UAV(), probeDue->UAV() });
 	RunIndirect(kMove, "RTGI::MoveProbes", traceArguments->resource.get(), kPerMove);
 	Bind({ nullptr, nullptr, nullptr }, {});
 }
@@ -1421,7 +1421,7 @@ void RTGI::BindProbes(SetViews a_set, bool a_bind)
 		grid = forwardGrid->SRV();
 		places = probeTable->srv.get();
 		volume = volumeLight->srv.get();
-		views = { irradianceAtlas->srv.get(), distanceAtlas->srv.get(), probeInfo->SRV(), probeData->SRV() };
+		views = { irradianceAtlas->srv.get(), distanceAtlas->srv.get(), probeInfo->SRV(), probeOffset->SRV() };
 		reflections = { radianceAtlas->srv.get(), farFieldTexture->srv.get() };
 		farViews = { filteredSky->srv.get(), reachAtlas->srv.get() };
 	}

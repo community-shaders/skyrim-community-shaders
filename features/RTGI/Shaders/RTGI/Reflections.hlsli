@@ -28,20 +28,9 @@ namespace RTGI
 		return AtlasUV(tile, side, side - 2, direction);
 	}
 
-	// Bicubic B-spline sample from four bilinear taps. Bilinear filtering alone shows the texels
 	float3 ProbeRadiance(uint2 tile, float3 direction, uint level)
 	{
-		uint side = RADIANCE_TILE >> level;
-		float2 size = float2(AtlasTiles() * side);
-		float2 low = float2(tile * side), high = low + float(side - 1);
-		float2 place = ReflectionUV(tile, direction, level) * size - 0.5;
-		float2 corner = floor(place), f = place - corner, g = 1.0 - f;
-		float2 w0 = g * g * g / 6.0, w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f), w3 = f * f * f / 6.0;
-		float2 near = w0 + w1, far = 1.0 - near;
-		float2 a = (clamp(corner - 1.0 + w1 / near, low, high) + 0.5) / size;
-		float2 b = (clamp(corner + 1.0 + w3 / far, low, high) + 0.5) / size;
-		return near.y * (near.x * RadianceAtlas.SampleLevel(LinearClampSampler, a, level) + far.x * RadianceAtlas.SampleLevel(LinearClampSampler, float2(b.x, a.y), level)) +
-		       far.y * (near.x * RadianceAtlas.SampleLevel(LinearClampSampler, float2(a.x, b.y), level) + far.x * RadianceAtlas.SampleLevel(LinearClampSampler, b, level));
+		return RadianceAtlas.SampleLevel(LinearClampSampler, ReflectionUV(tile, direction, level), level);
 	}
 
 	// Visibility of the sky and distance of what a probe sees in a direction
@@ -49,6 +38,25 @@ namespace RTGI
 	{
 		float2 seen = ReachAtlas.SampleLevel(LinearClampSampler, ReflectionUV(tile, direction, 0), 0);
 		return float2(seen.x, DecodeReach(seen.y));
+	}
+
+	// Parallax: a reflected ray starts at the surface and not in the probe. Returns the point it hits, relative to the probe,
+	// by following the distances that the probe stored, from the widest lobe to the narrowest. from is the surface relative to
+	// the probe. Every probe searches alone: where one sees an edge and the next one what is behind it, the mean of their
+	// distances lies in empty space, and would bend the picture around the edge
+	float3 ProbeHit(uint2 tile, float3 from, float3 direction)
+	{
+		static const float NEAREST_HIT = 3.5;
+		float3 there = direction;
+		float hit = -dot(from, direction);
+		[unroll] for (int level = RADIANCE_LEVELS - 1; level >= 0; level--)
+		{
+			hit += DecodeReach(ReachAtlas.SampleLevel(LinearClampSampler, ReflectionUV(tile, there, level), level).y);
+			hit = clamp(hit, NEAREST_HIT, MAX_RAY_DISTANCE);
+			there = from + direction * hit;
+			hit -= length(there);
+		}
+		return there;
 	}
 
 	// Radiance in xyz, and in w the visibility of the sky, whose light the reflection maps leave out. sky is that of level 0
@@ -84,7 +92,7 @@ namespace RTGI
 		{
 			int3 offset = CellCorner(i), coord = corner + offset;
 			uint probe = FindProbe(coord), info = ProbeInfo[probe];
-			float3 probePosition = float3(coord) * Spacing + ProbeData[probe].xyz;
+			float3 probePosition = float3(coord) * Spacing + UnpackOffset(ProbeOffset[probe]);
 			tiles[i] = ProbeTile(probe);
 			from[i] = surface - probePosition;
 			weights[i] = cell.Add(info, CornerWeight(alpha, offset));
@@ -97,7 +105,7 @@ namespace RTGI
 		share *= cell.Share();
 		remaining = 1.0 - share;
 
-		// Each probe costs up to 14 texture samples below. Leaves out those that hardly count, which are most behind walls and
+		// Each probe costs up to 8 texture samples below. Leaves out those that hardly count, which are most behind walls and
 		// near the faces of a cell. All lose the same weight, so that none drops out with a visible step
 		static const float LEAST_SHARE = 0.01;
 		float least = weightSum * LEAST_SHARE;
@@ -106,30 +114,6 @@ namespace RTGI
 		{
 			weights[i] = max(weights[i] - least, 0.0);
 			weightSum += weights[i];
-		}
-
-		// Parallax: the reflected ray starts at the surface and not in the probe. Finds the point it hits, on which the probes
-		// agree, by following the distances they stored
-		float hit = MAX_RAY_DISTANCE;
-		[branch] if (wide < 1.0)
-		{
-			static const uint STEPS = 3;
-			static const float NEAREST_HIT = 3.5;
-			[loop] for (uint k = 0; k < STEPS; k++)
-			{
-				float inverseSum = 0.0;
-				[loop] for (i = 0; i < 8; i++)
-				{
-					[branch] if (weights[i] > 0.0)
-					{
-						float3 there = k == 0 ? direction : from[i] + direction * hit;
-						float reach = ProbeReach(tiles[i], there).y;
-						float range = k == 0 ? reach - dot(from[i], direction) : hit + reach - length(there);
-						inverseSum += weights[i] / clamp(range, NEAREST_HIT, MAX_RAY_DISTANCE);
-					}
-				}
-				hit = weightSum / inverseSum;
-			}
 		}
 
 		float4 narrow = 0.0;
@@ -141,9 +125,9 @@ namespace RTGI
 			{
 				[branch] if (wide < 1.0)
 				{
-					// A probe that sees something in front of the point, or past it, knows less of its light
+					// A probe whose search did not settle knows less of the light
 					static const float LEAST = 0.01, STRICTNESS = 8.0;
-					float3 there = from[i] + direction * hit;
+					float3 there = ProbeHit(tiles[i], from[i], direction);
 					float2 seen = ProbeReach(tiles[i], there);
 					float miss = length(there) / seen.y - 1.0, weight = weights[i] * max(exp(-STRICTNESS * miss * miss), LEAST);
 					[branch] if (blend < 1.0)
@@ -204,9 +188,9 @@ namespace RTGI
 	{
 		float3 direction = LobeDirection(normal, view, roughness);
 
-		// The blend of two neighbouring levels that comes closest to the GGX lobe, fitted to random surroundings. Below
-		// SHARPEST the lobe is narrower than that of level 0
-		static const float SHARPEST = 0.2, BEND = 0.75;
+		// The blend of two neighbouring levels that comes closest to the GGX lobe, fitted to random surroundings. It counts the
+		// blur between texels too. Level 0 is as wide as the lobe of the roughness SHARPEST, and stands in for all below it
+		static const float SHARPEST = 0.18, BEND = 1.25;
 		float x = saturate((roughness - SHARPEST) / (1.0 - SHARPEST));
 		float level = IRRADIANCE_LEVEL * x * (1.0 + BEND) / (1.0 + BEND * x);
 

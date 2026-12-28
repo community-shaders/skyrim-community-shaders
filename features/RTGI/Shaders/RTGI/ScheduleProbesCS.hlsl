@@ -19,12 +19,12 @@ namespace RTGI
 {
 	static const float LIGHTING_RATE = 0.5;  // Of probes that are not visible but light visible ones
 	static const float HIDDEN_RATE = 0.25;   // Of all others, and of inactive ones on top
-	// The most probes traced per second and per frame. Slow frames do not get slower by tracing more
-	static const float UPDATES_PER_SECOND = 2880.0, MOST_UPDATES = 96.0;  // Regular updates, on average
-	static const float NEW_PER_SECOND = 5760.0, MOST_NEW = 192.0;         // Of probes just placed or moved, and after a jump of the light
-	static const float REPLACED_PER_SECOND = 480.0;                       // Probes released to make room for those that rays request
-	static const uint TRACE_GROUPS = 4;                                   // Per probe. Mirrors TraceProbesCS.hlsl
-	static const uint PROBES_PER_GROUP = 16;                              // Mirrors MoveProbesCS.hlsl
+	// The most probes traced per second and per frame that were just placed or moved, or whose light has jumped. Regular updates
+	// have the rest of the list
+	static const float NEW_PER_SECOND = 5760.0, MOST_NEW = 192.0, MOST_REGULAR = float(MOST_TRACED) - MOST_NEW;
+	static const float REPLACED_PER_SECOND = 480.0;  // Probes released to make room for those that rays request
+	static const uint TRACE_GROUPS = 4;              // Per probe. Mirrors TraceProbesCS.hlsl
+	static const uint PROBES_PER_GROUP = 16;         // Mirrors MoveProbesCS.hlsl
 
 	// CountsRW holds two sets, of this frame and of the last
 	static const uint RATES = 0;     // Sum of the update rates of all probes, times RATE_SCALE
@@ -163,12 +163,12 @@ namespace RTGI
 	}
 }
 
-// Releases probes that left the window or are not needed anymore, and selects the ones to trace. Their number per frame is
-// limited by lowering the rates of all, so slow frames and large scenes take longer per update instead of costing more
+// Releases probes that left the window or are not needed anymore, and selects the ones to trace. Only if more are due than the
+// list holds, all of them wait longer
 [numthreads(64, 1, 1)] void main(uint probe : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
 	if (thread == 0) {
 		RTGI::ChooseReleased(GroupMissing, GroupOldest, GroupReleased);
-		GroupShare = min(RTGI::UpdateShare, min(RTGI::UPDATES_PER_SECOND * RTGI::FrameTime, RTGI::MOST_UPDATES) * RTGI::RATE_SCALE / max(float(CountsRW[RTGI::Counter(RTGI::RATES, 1)]), 1.0));
+		GroupShare = min(RTGI::UpdateShare, RTGI::MOST_REGULAR * RTGI::RATE_SCALE / max(float(CountsRW[RTGI::Counter(RTGI::RATES, 1)]), 1.0));
 	}
 	GroupMemoryBarrierWithGroupSync();
 	RTGI::Schedule(probe);

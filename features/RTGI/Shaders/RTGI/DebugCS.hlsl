@@ -41,7 +41,7 @@ namespace RTGI
 	{
 		uint info = ProbeInfo[probe];
 		bool inside = (info & PROBE_BACKFACES) > FIXED_RAYS / 4;
-		float3 color = any(ProbeData[probe].xyz != 0.0) ? float3(0.05, 0.25, 1.0) : float3(0.05, 1.0, 0.1);
+		float3 color = any(UnpackOffset(ProbeOffset[probe]) != 0.0) ? float3(0.05, 0.25, 1.0) : float3(0.05, 1.0, 0.1);
 		if (inside)
 			color = float3(1.0, 0.0, 1.0);
 		if (info & PROBE_INACTIVE)
@@ -65,7 +65,7 @@ namespace RTGI
 		[loop] for (int i = 0; i < n.x + n.y + n.z; i++)
 		{
 			uint probe = FindProbe(cell);
-			float3 center = float3(cell) * spacing + ProbeData[probe].xyz;
+			float3 center = float3(cell) * spacing + UnpackOffset(ProbeOffset[probe]);
 			float3 toEye = eye - center;
 			float b = dot(toEye, direction);
 			float h = b * b - dot(toEye, toEye) + radius * radius;

@@ -19,7 +19,7 @@ namespace RTGI
 		// Without light rays, an inactive probe still notices when a surface comes near
 		if (!still && (ProbeInfo[probe] & PROBE_INACTIVE))
 			return;
-		float3 origin = float3(UnpackCell(ProbeCell[probe])) * Spacing + ProbeData[probe].xyz;
+		float3 origin = float3(UnpackCell(ProbeCell[probe])) * Spacing + UnpackOffset(ProbeOffset[probe]);
 		float3 direction = RayDirection(ray);
 		uint seed = Hash(probe * RAYS_PER_PROBE + ray + Hash(Frame));
 
@@ -51,6 +51,10 @@ namespace RTGI
 				radiance = HitRadiance(hit, position, normal, albedo, HitGlow(hit, albedo), -direction, RoomOf(hit.instance), seed) + EffectLight(hit);
 			}
 		}
+		// The fixed rays carry no light. They tell MoveProbesCS about water instead, whose surface is not their hit if the ground
+		// below is visible
+		if (still)
+			radiance = InNextCell(hit.surface, direction) ? 1.0 : 0.0;
 		RaysRW[entry * RAYS_PER_PROBE + ray] = PackRay(radiance, range, plane);
 	}
 }
