@@ -149,6 +149,7 @@ private:
 		uint gameLight;
 		float frameTime;
 		float fullRateDistance;
+		float pad[3];
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
