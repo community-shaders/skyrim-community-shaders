@@ -14,6 +14,7 @@
 #include "Globals.h"
 #include "IBL.h"
 #include "InteriorSun.h"
+#include "LinearLighting.h"
 #include "PostProcessing.h"
 #include "PostProcessingMode.h"
 #include "Presets/UnifiedPresetCatalog.h"
@@ -688,43 +689,42 @@ namespace
 	}
 }
 
+RE::NiColor Effects11::GradeSunlight(const RE::NiColor& a_color) const
+{
+	// Interior Sun cells keep the incoming sunlight colour and intensity
+	if (!enableEffect || InInteriorSunCell())
+		return a_color;
+
+	auto& settingManager = SettingManager::GetSingleton();
+
+	// A near-zero scale would blow up the divide below, so treat it as unset
+	static constexpr float minSunlightScale = 1e-3f;
+	const float rawSunlightScale = LinearLighting::GetSunlightScale();
+	const float sunlightScale = rawSunlightScale > minSunlightScale ? rawSunlightScale : 1.0f;
+
+	// Sky Sync lights from the night sunlight colour once the sun sets, so grade it as night too
+	const float nightWeight = globals::features::skySync.GetLightNightWeight();
+	auto lightingValue = [&](std::string_view key) { return GetNightWeightedValue(settingManager, key, "ENVIRONMENT", nightWeight); };
+
+	float3 color = NiToF3(a_color) * sunlightScale;
+	color = Curve(color, lightingValue("DirectLightingCurve"));
+	color = Desaturation(color, lightingValue("DirectLightingDesaturation"));
+	color = ColorFilter(color, GetNightWeightedColor(settingManager, "DirectLightingColorFilter", "ENVIRONMENT", nightWeight), lightingValue("DirectLightingColorFilterAmount"));
+	color = Intensity(color, lightingValue("DirectLightingIntensity"));
+	return F3ToNi(color / sunlightScale);
+}
+
 float3 Effects11::GradeSkyColors(std::span<RE::NiColor, RE::TESWeather::ColorTypes::kTotal> a_colors) const
 {
 	auto& settingManager = SettingManager::GetSingleton();
 
 	float rawSunMean = 0.0f;
 	float sunGradingRatio = 1.0f;
-	// Interior Sun cells keep the incoming sunlight colour and intensity
 	if (!InInteriorSunCell()) {
 		auto& dirLightColor = a_colors[(uint)RE::TESWeather::ColorTypes::kSunlight];
-
-		auto dirLightColorF3 = NiToF3(dirLightColor);
-		rawSunMean = ColorMean(dirLightColorF3);
-
-		// A near-zero scale would blow up the divide below, so treat it as unset
-		static constexpr float minSunlightScale = 1e-3f;
-		float sunlightScale = 1.0f;
-		auto imageSpaceManager = globals::game::imageSpaceManager;
-		if (imageSpaceManager) {
-			const float rawSunlightScale = imageSpaceManager->GetRuntimeData().data.baseData.hdr.sunlightScale;
-			sunlightScale = rawSunlightScale > minSunlightScale ? rawSunlightScale : 1.0f;
-		}
-		dirLightColorF3 *= sunlightScale;
-
-		// Sky Sync lights from the night sunlight colour once the sun sets, so grade it as night too
-		const float nightWeight = globals::features::skySync.GetLightNightWeight();
-		auto lightingValue = [&](std::string_view key) { return GetNightWeightedValue(settingManager, key, "ENVIRONMENT", nightWeight); };
-
-		dirLightColorF3 = Curve(dirLightColorF3, lightingValue("DirectLightingCurve"));
-		dirLightColorF3 = Desaturation(dirLightColorF3, lightingValue("DirectLightingDesaturation"));
-		dirLightColorF3 = ColorFilter(dirLightColorF3, GetNightWeightedColor(settingManager, "DirectLightingColorFilter", "ENVIRONMENT", nightWeight), lightingValue("DirectLightingColorFilterAmount"));
-		dirLightColorF3 = Intensity(dirLightColorF3, lightingValue("DirectLightingIntensity"));
-
-		dirLightColorF3 /= sunlightScale;
-
-		sunGradingRatio = rawSunMean > minColorMean ? ColorMean(dirLightColorF3) / rawSunMean : 1.0f;
-
-		dirLightColor = F3ToNi(dirLightColorF3);
+		rawSunMean = ColorMean(NiToF3(dirLightColor));
+		dirLightColor = GradeSunlight(dirLightColor);
+		sunGradingRatio = rawSunMean > minColorMean ? ColorMean(NiToF3(dirLightColor)) / rawSunMean : 1.0f;
 	}
 
 	{

@@ -110,6 +110,8 @@ struct LinearLighting : Feature
 	/** @brief Whether any light currently carries a working-space sunlight override. */
 	bool HasSunlightOverride() const { return workingSunlight != nullptr; }
 	float GetSunlightScale(const RE::NiLight* light) const;
+	/** @brief The HDR image space's sunlight scale. */
+	static float GetSunlightScale();
 	void SetSunlightColor(RE::NiLight* light, RE::NiColor color);
 	void ClearSunlightColor(const RE::NiLight* light);
 
