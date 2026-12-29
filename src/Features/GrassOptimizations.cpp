@@ -26,6 +26,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	SimpleShadingPixelSize,
 	CollisionDistance,
 	EnableMeshLOD,
+	GenerateMissingLODs,
 	EnableMidLOD,
 	MidLODPixelSize,
 	EnableFarLOD,
@@ -101,7 +102,7 @@ void GrassOptimizations::DrawSettings()
 	ImGui::Checkbox(T(TKEY("enable_mesh_lod"), "Enable Mesh LOD"), &settings.EnableMeshLOD);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("enable_mesh_lod_tooltip"),
-							  "Improves performance by swapping distant grass instances for a simpler LOD mesh, in two bands. Requires an LOD .nif per grass type at meshes\\LOD\\Grass\\<source-mesh-name>_LOD0.nif, plus an optional _LOD1.nif for the far band. Grass with no LOD mesh keeps its full mesh."));
+							  "Improves performance by swapping distant grass instances for a simpler LOD mesh, in two bands. A mod can ship an LOD .nif per grass type at meshes\\LOD\\Grass\\<source-mesh-name>_LOD0.nif, plus an optional _LOD1.nif for the far band. Grass without either uses a mesh generated from its own, if Generate Missing LODs is on."));
 	}
 
 	ImGui::Spacing();
@@ -165,28 +166,34 @@ void GrassOptimizations::DrawSettings()
 
 		ImGui::BeginDisabled(!settings.EnableMeshLOD);
 
+		ImGui::Checkbox(T(TKEY("generate_missing_lods"), "Generate Missing LODs"), &settings.GenerateMissingLODs);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("generate_missing_lods_tooltip"),
+								  "Builds a simpler mesh for grass that ships no LOD .nif, from a few of its own blades made wider. It uses the same textures as the full grass. A shipped LOD .nif always wins."));
+		}
+
 		ImGui::Checkbox(T(TKEY("enable_mid_lod"), "Enable Middle LOD"), &settings.EnableMidLOD);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("enable_mid_lod_tooltip"),
-								  "Swaps mid-distance grass to the _LOD0.nif mesh. With this off, grass stays on its full mesh until the far band takes over."));
+								  "Swaps mid-distance grass to its middle LOD mesh. With this off, grass stays on its full mesh until the far band takes over."));
 		}
 
 		ImGui::SliderFloat(T(TKEY("mid_lod_pixel_size"), "Middle LOD Pixel Size"), &settings.MidLODPixelSize, 1.0f, 64.0f, "%.1f px");
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("mid_lod_pixel_size_tooltip"),
-								  "Instances whose on-screen radius is below this but above the Far LOD Pixel Size swap to the _LOD0.nif mesh."));
+								  "Instances whose on-screen radius is below this but above the Far LOD Pixel Size swap to their middle LOD mesh."));
 		}
 
 		ImGui::Checkbox(T(TKEY("enable_far_lod"), "Enable Far LOD"), &settings.EnableFarLOD);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("enable_far_lod_tooltip"),
-								  "Swaps the most distant grass to the _LOD1.nif mesh. Grass types without that file reuse their _LOD0.nif, so the far band still gets its own brightness."));
+								  "Swaps the most distant grass to the _LOD1.nif mesh. Grass types without that file reuse their middle LOD mesh, so the far band still gets its own brightness."));
 		}
 
 		ImGui::SliderFloat(T(TKEY("far_lod_pixel_size"), "Far LOD Pixel Size"), &settings.FarLODPixelSize, 1.0f, 64.0f, "%.1f px");
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("far_lod_pixel_size_tooltip"),
-								  "Instances whose on-screen radius is below this swap to the _LOD1.nif mesh. Values above the Middle LOD Pixel Size are clamped to it, since the far band is always the more distant of the two."));
+								  "Instances whose on-screen radius is below this swap to their far LOD mesh. Values above the Middle LOD Pixel Size are clamped to it, since the far band is always the more distant of the two."));
 		}
 
 		ImGui::SliderFloat(T(TKEY("mesh_lod_band"), "Mesh LOD Transition Band"), &settings.MeshLODBandPixels, 0.0f, 16.0f, "%.1f px");
@@ -285,7 +292,7 @@ void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam, const CullView& vi
 	maxDistSq = maxGrassDistance * maxGrassDistance;
 
 	// Start fading one frame early to avoid gaps when grass is replaced.
-	bucketStore.BeginFrame({ settings.EnableMeshLOD, settings.EnableMidLOD, settings.EnableFarLOD, timeAccum - globals::game::smState->timerValues[1] });
+	bucketStore.BeginFrame({ settings.EnableMeshLOD, settings.EnableMidLOD, settings.EnableFarLOD, settings.GenerateMissingLODs, timeAccum - globals::game::smState->timerValues[1] });
 
 	globals::profiler->BeginPass("GrassOptimizations::UploadPending");
 	bucketStore.UploadPending(ctx);
@@ -403,8 +410,8 @@ void GrassOptimizations::DrawBucketDrawGroup(GrassBucket& b, uint32_t drawGroup,
 		if (!lod)
 			return;
 
-		vertexBuffer = lod->vertexBuffer;
-		indexBuffer = lod->indexBuffer;
+		vertexBuffer = lod->vertexBuffer.get();
+		indexBuffer = lod->indexBuffer.get();
 		stride = lod->vertexStride;
 		activeVertexDesc = lod->vertexDesc;
 	}
