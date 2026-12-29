@@ -76,7 +76,8 @@ void ShadowCascadeStabilityFix::PlaceCascade(RE::BSShadowLight::ShadowmapDescrip
 	auto* camera = desc.camera.get();
 	const auto right = RightAxis(camera), up = UpAxis(camera), view = ViewAxis(camera);
 
-	const float halfExtent = fit.radius;
+	// One texel of border per side: half for the centre snap below, half for bilinear filtering at the edge.
+	const float halfExtent = fit.radius * float(shadowMapSize) / float(shadowMapSize - 2);
 	// Snapping the centre to whole texels keeps every texel on the same world footprint from frame to frame.
 	const float texel = 2.0f * halfExtent / float(shadowMapSize);
 	const float u = std::floor(fit.u / texel + 0.5f) * texel;
