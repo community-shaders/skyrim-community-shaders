@@ -1686,10 +1686,15 @@ void HDRDisplay::ScaleUIBrightnessForFG()
 
 	auto computeShader = GetUIBrightnessCS();
 	if (computeShader) {
+		// With FG active, ApplyHDR has already written the scene without UI.
+		auto* scene = hdrOutputCS && outputTexture ? outputTexture->srv.get() : nullptr;
+		context->CSSetShaderResources(0, 1, &scene);
 		context->CSSetShader(computeShader, nullptr, 0);
 		globals::profiler->BeginPass("HDRDisplay::UIBrightness");
 		context->Dispatch(dispatchCount.x, dispatchCount.y, 1);
 		globals::profiler->EndPass();
+		scene = nullptr;
+		context->CSSetShaderResources(0, 1, &scene);
 	}
 
 	uavs[0] = nullptr;

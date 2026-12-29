@@ -4,6 +4,7 @@
 
 #include "Common/Color.hlsli"
 
+Texture2D<float4> ScenePQ : register(t0);
 RWTexture2D<float4> UITex : register(u0);
 
 cbuffer PerFrame : register(b0)
@@ -33,9 +34,11 @@ cbuffer PerFrame : register(b0)
 		// FidelityFX FG blends in PQ space, so UI must be PQ/BT.2020.
 		const float uiReferenceNits = max(paperWhite, 1.0);
 
-		if (ui.a > 0.001) {
+		// Additive light can have RGB above alpha. Give it enough coverage before
+		// unpremultiplying so FidelityFX never adds an unweighted PQ value.
+		float aIn = max(ui.a, max(ui.r, max(ui.g, ui.b)));
+		if (aIn > 0.0) {
 			// Pause menu only: raise coverage in the soft AA band to avoid washout.
-			float aIn = ui.a;
 			float aOut = aIn;
 			if (fgTweenMenuMidAlphaBoost > 0.5) {
 				float midBand = smoothstep(0.3, 0.35, aIn) * (1.0 - smoothstep(0.55, 0.6, aIn));
@@ -47,14 +50,15 @@ cbuffer PerFrame : register(b0)
 			float3 uiLinear = TransferFunctions::Gamma22ToLinear(max(0, uiStraight));
 			float3 uiBT2020 = Color::BT709ToBT2020(uiLinear);
 			float3 uiNits = uiBT2020 * uiReferenceNits * uiBrightness;
+			if (aIn > ui.a) {
+				// Raising coverage hides part of the background. Include just that
+				// fraction in the glow, in the same gamma space as HDROutputCS.
+				float3 sceneNits = Color::pq::Decode(ScenePQ.Load(int3(dispatchID.xy, 0)).rgb, 1.0);
+				float3 background = TransferFunctions::LinearToGamma22(sceneNits) * ((aIn - ui.a) / aIn);
+				uiNits = TransferFunctions::Gamma22ToLinear(TransferFunctions::LinearToGamma22(uiNits) + background);
+			}
 			ui.rgb = Color::pq::Encode(uiNits / 10000.0, 10000.0) * aOut;
 			ui.a = aOut;
-		} else {
-			// Broken-alpha path: transform premultiplied color and keep alpha at 0.
-			float3 uiLinear = TransferFunctions::Gamma22ToLinear(max(0, ui.rgb));
-			float3 uiBT2020 = Color::BT709ToBT2020(uiLinear);
-			float3 uiNits = uiBT2020 * uiReferenceNits * uiBrightness;
-			ui.rgb = Color::pq::Encode(uiNits / 10000.0, 10000.0);
 		}
 	} else {
 		// SDR path: keep premultiplied gamma UI, clamp negatives only.
