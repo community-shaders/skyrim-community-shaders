@@ -109,13 +109,20 @@ void State::UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass)
 {
 	constexpr auto additiveLighting = static_cast<uint32_t>(ExtraShaderDescriptors::AdditiveLighting);
 	constexpr auto hairNormalFlow = static_cast<uint32_t>(ExtraShaderDescriptors::HairNormalFlow);
-	permutationData.ExtraShaderDescriptor &= ~(additiveLighting | hairNormalFlow);
+	constexpr auto leafCards = static_cast<uint32_t>(ExtraShaderDescriptors::LeafCards);
+	permutationData.ExtraShaderDescriptor &= ~(additiveLighting | hairNormalFlow | leafCards);
 
 	if (!a_pass || !a_pass->geometry)
 		return;
 
 	if (HairSpecular::HasNormalFlow(a_pass->shaderProperty))
 		permutationData.ExtraShaderDescriptor |= hairNormalFlow;
+
+	using enum RE::BSShaderProperty::EShaderPropertyFlag;
+	// Decals lie on another surface, so a two-sided one is not a free-standing card.
+	const auto* property = a_pass->shaderProperty;
+	if (property && (property->flags.any(kTreeAnim) || (property->flags.any(kTwoSided) && property->flags.none(kDecal, kDynamicDecal))))
+		permutationData.ExtraShaderDescriptor |= leafCards;
 
 	auto* alphaProperty = a_pass->geometry->GetGeometryRuntimeData().alphaProperty.get();
 	if (alphaProperty && alphaProperty->GetAlphaBlending() &&

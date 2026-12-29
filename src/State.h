@@ -439,6 +439,7 @@ public:
 		IsSecunda = 1 << 14,
 		WaterFlowmapAtlas = 1 << 15,  ///< Water draw whose ObjectUV and CellTexCoordOffset hold Unified Water flowmap atlas values
 		HairNormalFlow = 1 << 16,     ///< Hair normal map holds the normal xy in RG and the flow xy in BA (HairSpecular)
+		LeafCards = 1 << 17,          ///< Tree-animated or free-standing two-sided shape: leaf cards when it is also alpha-tested
 	};
 
 	/** @brief Bitflags describing extra feature-specific properties related to terrain displacement and material models. */
