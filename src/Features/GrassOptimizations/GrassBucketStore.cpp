@@ -35,14 +35,13 @@ GrassBucketStore::~GrassBucketStore()
 	activeShapes.clear();
 }
 
-GrassWindClass GrassBucketStore::ClassifyWind(const RE::GrassParam* param, const RE::BSMultiStreamInstanceTriShape* shape)
+GrassWindClass GrassBucketStore::ClassifyWind(const RE::GrassParam* param, RE::BSMultiStreamInstanceTriShape* shape)
 {
 	if (!param || !shape)
 		return GrassWindClass::kNormal;
 
-	// Canopy height from the model bounds, as Grass Lighting estimates it (negative = no reliable estimate).
-	const auto& bound = shape->GetModelData().modelBound;
-	const float canopyHeight = std::abs(GrassLighting::GetCanopyHeight(bound.center.z, bound.radius));
+	// Negative marks ground cover, whose magnitude comes from the bounds.
+	const float canopyHeight = std::abs(GrassLighting::GetCanopyHeight(shape));
 
 	if (const auto* grass = RE::TESForm::LookupByID<RE::TESGrass>(param->grassFormID)) {
 		using State = RE::TESGrass::GRASS_WATER_STATE;
@@ -256,6 +255,7 @@ std::optional<PendingCapture> GrassBucketStore::CaptureMetadata(RE::BSMultiStrea
 	drawResources.key.triCount = shape->GetTrishapeRuntimeData().triangleCount;
 	draw.boundCenter = { bound.center.x, bound.center.y, bound.center.z };
 	draw.modelRadius = bound.radius;
+	draw.canopyHeight = GrassLighting::GetCanopyHeight(shape);
 	draw.wavePeriod = grassProperty->GetGrassRuntimeData().wavePeriod;
 
 	capture.slice.origin = shape->world.translate;

@@ -70,8 +70,8 @@ public:
 	/** @brief Registers a model and queues captures of its existing instance groups. */
 	void RegisterModel(RE::BSMultiStreamInstanceTriShape* shape, const char* modelPath, GrassWindClass windClass = GrassWindClass::kNormal);
 
-	/** @brief Chooses a grass type's wind class from its GRAS record and model bounds. */
-	static GrassWindClass ClassifyWind(const RE::GrassParam* param, const RE::BSMultiStreamInstanceTriShape* shape);
+	/** @brief Picks a wind class from the GRAS record and canopy height. */
+	static GrassWindClass ClassifyWind(const RE::GrassParam* param, RE::BSMultiStreamInstanceTriShape* shape);
 
 	/** @brief Copies an engine group's instance data for background packing. */
 	void CaptureEngineGroup(RE::BSMultiStreamInstanceTriShape* shape, uint32_t engineGroup);

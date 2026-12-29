@@ -2,6 +2,7 @@
 
 #include "GrassOptimizations.h"
 #include "I18n/I18n.h"
+#include "Utils/VertexView.h"
 
 #define I18N_KEY_PREFIX "feature.grass_lighting."
 
@@ -95,6 +96,31 @@ void GrassLighting::DrawSettings()
 }
 
 #undef I18N_KEY_PREFIX
+
+float GrassLighting::GetCanopyHeight(RE::BSTriShape* shape)
+{
+	// Flat ground cover sits around z = 0 and has no canopy.
+	const auto& bound = shape->GetModelData().modelBound;
+	if (bound.center.z <= 1.0f)
+		return -std::max(bound.center.z + bound.radius, 1.0f);
+
+	Util::VertexView vertices;
+	if (!Util::GetVertices(shape, vertices))
+		return 2.0f * bound.center.z;
+
+	// Native grass asks on every draw, so the vertex buffer keeps the result.
+	static constexpr GUID kCanopyHeightGuid = { 0x3e0f5a92, 0x1c7d, 0x4b36, { 0x8a, 0x54, 0xd9, 0x27, 0x6e, 0xb1, 0x0c, 0x48 } };
+	auto* vertexBuffer = reinterpret_cast<ID3D11Buffer*>(shape->GetGeometryRuntimeData().rendererData->vertexBuffer);
+	float height = 1.0f;
+	UINT size = sizeof(height);
+	if (SUCCEEDED(vertexBuffer->GetPrivateData(kCanopyHeightGuid, &size, &height)))
+		return height;
+
+	for (uint32_t i = 0; i < vertices.count; ++i)
+		height = std::max(height, vertices(i).z);
+	vertexBuffer->SetPrivateData(kCanopyHeightGuid, sizeof(height), &height);
+	return height;
+}
 
 void GrassLighting::LoadSettings(json& o_json)
 {
