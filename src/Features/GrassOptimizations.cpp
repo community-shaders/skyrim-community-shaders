@@ -169,7 +169,7 @@ void GrassOptimizations::DrawSettings()
 		ImGui::Checkbox(T(TKEY("generate_missing_lods"), "Generate Missing LODs"), &settings.GenerateMissingLODs);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("generate_missing_lods_tooltip"),
-								  "Builds a simpler mesh for grass that ships no LOD .nif, from a few of its own blades made wider. It uses the same textures as the full grass. A shipped LOD .nif always wins."));
+								  "Builds a simpler mesh for grass that ships no LOD .nif, from a few of its own blades made wider. It uses the same textures as the full grass. A shipped LOD .nif always wins. Grass that would look too different keeps its full mesh."));
 		}
 
 		ImGui::Checkbox(T(TKEY("enable_mid_lod"), "Enable Middle LOD"), &settings.EnableMidLOD);

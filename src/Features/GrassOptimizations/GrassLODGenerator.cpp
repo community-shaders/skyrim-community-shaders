@@ -58,7 +58,8 @@ namespace
 		GrassClump::Texture texture{
 			.width = static_cast<uint32_t>(image->width),
 			.height = static_cast<uint32_t>(complex ? std::max<size_t>(image->height / 2, 1) : image->height),
-			.alphaRef = source.alphaRef
+			.alphaRef = source.alphaRef,
+			.wrap = false  // The grass draw clamps its base texture.
 		};
 		for (uint32_t y = 0; y < texture.height; ++y) {
 			const auto* row = image->pixels + y * image->rowPitch;

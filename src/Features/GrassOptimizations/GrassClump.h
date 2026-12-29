@@ -28,6 +28,7 @@ namespace GrassClump
 		uint32_t height = 0;
 		std::vector<uint8_t> texels;
 		float alphaRef = 0.0f;  // Texels below this alpha are cut out.
+		bool wrap = true;       // Repeats past its edge, or clamps to it.
 	};
 
 	/** @brief Keeps and widens the few cards that best match; empty when none do. */

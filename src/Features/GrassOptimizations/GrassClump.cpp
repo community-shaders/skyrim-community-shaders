@@ -89,10 +89,12 @@ namespace GrassClump
 		// The linear color, or false where the texel is cut out.
 		bool Sample(const Texture& texture, float u, float v, std::array<float, 3>& color) noexcept
 		{
-			const auto wrap = [](float value, uint32_t size) {
-				return std::min(static_cast<uint32_t>((value - std::floor(value)) * static_cast<float>(size)), size - 1);
+			const auto index = [&](float value, uint32_t size) {
+				const float inside = texture.wrap ? value - std::floor(value) : std::clamp(value, 0.0f, 1.0f);
+				return std::min(static_cast<uint32_t>(inside * static_cast<float>(size)), size - 1);
 			};
-			const auto* texel = &texture.texels[(static_cast<size_t>(wrap(v, texture.height)) * texture.width + wrap(u, texture.width)) * 4];
+			const size_t row = index(v, texture.height);
+			const auto* texel = &texture.texels[(row * texture.width + index(u, texture.width)) * 4];
 			if (static_cast<float>(texel[3]) / 255.0f < texture.alphaRef)
 				return false;
 			for (size_t c = 0; c < 3; ++c)

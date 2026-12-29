@@ -1531,7 +1531,7 @@
     "feature.grass_optimizations.full_detail_pixel_size": "Thin Grass Below",
     "feature.grass_optimizations.full_detail_pixel_size_tooltip": "Grass that is visually smaller than this on screen is gradually thinned out, down to Minimum Density. Raise it to thin grass closer to you and improve performance. Lower it to keep distant grass thicker.",
     "feature.grass_optimizations.generate_missing_lods": "Generate Missing LODs",
-    "feature.grass_optimizations.generate_missing_lods_tooltip": "Builds a simpler mesh for grass that ships no LOD .nif, from a few of its own blades made wider. It uses the same textures as the full grass. A shipped LOD .nif always wins.",
+    "feature.grass_optimizations.generate_missing_lods_tooltip": "Builds a simpler mesh for grass that ships no LOD .nif, from a few of its own blades made wider. It uses the same textures as the full grass. A shipped LOD .nif always wins. Grass that would look too different keeps its full mesh.",
     "feature.grass_optimizations.invisible_fade_cull": "Invisible Fade Cull",
     "feature.grass_optimizations.invisible_fade_cull_tooltip": "Skip drawing grass whose transparency is below this threshold. Grass with a fade value of zero is completely invisible and thus is removed early for performance reasons.",
     "feature.grass_optimizations.key_feature_1": "Consolidates per-shape grass draws into one instanced indirect draw per grass type",
