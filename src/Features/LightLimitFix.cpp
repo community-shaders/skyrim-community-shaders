@@ -505,7 +505,7 @@ void LightLimitFix::PostPostLoad()
 
 	stl::detour_thunk<CreatePointLight>(REL::RelocationID(17208, 17610));
 	stl::detour_thunk<BSLight_GetLuminance>(REL::RelocationID(101303, 108292));
-	stl::detour_thunk<EnableLight>(REL::RelocationID(99708, 106342));
+	PatchMinimumFade();
 }
 
 RE::NiPointLight* LightLimitFix::CreatePointLight::thunk(RE::TESObjectLIGH* ligh, RE::TESObjectREFR* refr, RE::NiAVObject* root, bool forceDynamic, bool useLightRadius, bool affectRequesterOnly)
@@ -611,21 +611,45 @@ float LightLimitFix::BSLight_GetLuminance::thunk(RE::BSLight* bsLight, RE::NiPoi
 	return luminance;
 }
 
-void LightLimitFix::EnableLight::thunk(RE::ShadowSceneNode* shadowSceneNode, RE::BSLight* bsLight)
+void LightLimitFix::PatchMinimumFade()
 {
-	auto* niLight = bsLight->light.get();
-	auto* runtimeData = niLight ? LLFCommon::RuntimeLightDataExt::Get(niLight) : nullptr;
-	const float fade = runtimeData ? runtimeData->fade : 0.0f;
+	// In ShadowSceneNode::EnableLight, identical on SE, AE 1.6 and AE 1.7: movss xmm0, [0.05]; comiss xmm0, [rax + fade]; ja detach.
+	// rax = NiLight, rbx = BSLight. A detached light gets no rooms, so a portal-strict one lights nothing.
+	constexpr auto fadeCheck = REL::make_pattern<"F3 0F 10 05 ?? ?? ?? ?? 0F 2F 80 34 01 00 00 0F 87">();
+	constexpr std::uintptr_t fadeCheckOffset = 0x44;
+	constexpr std::uintptr_t loadSize = 8;
+	constexpr std::uint32_t runtimeDataOffset = 0x134 - offsetof(LLFCommon::RuntimeLightDataExt, fade);
 
-	if (fade >= EngineMinFade || fade * InverseSquareFadeScale < EngineMinFade || !bsLight->pointLight || runtimeData->flags.none(LightFlags::InverseSquare)) {
-		func(shadowSceneNode, bsLight);
+	const auto address = REL::RelocationID(99708, 106342).address() + fadeCheckOffset;
+	if (!REL::verify_code(address, fadeCheck)) {
+		logger::warn("[LLF] Dim inverse square lights not fixed: unexpected code at the engine's minimum fade check (another mod or an unverified runtime)");
 		return;
 	}
 
-	// A detached light gets no rooms, so a portal-strict one would light nothing. Only the engine's cutoff reads the raised fade.
-	runtimeData->fade = EngineMinFade;
-	func(shadowSceneNode, bsLight);
-	runtimeData->fade = fade;
+	std::int32_t displacement{};
+	std::memcpy(&displacement, reinterpret_cast<const void*>(address + loadSize - sizeof(displacement)), sizeof(displacement));
+	const float minimumFade = *reinterpret_cast<const float*>(address + loadSize + displacement);
+
+	struct LoadMinimumFade : Xbyak::CodeGenerator
+	{
+		LoadMinimumFade(float a_minimumFade, std::uintptr_t a_return)
+		{
+			Xbyak::Label load, returnAddress;
+			mov(ecx, std::bit_cast<std::uint32_t>(a_minimumFade));
+			test(dword[rax + runtimeDataOffset + offsetof(LLFCommon::RuntimeLightDataExt, flags)], static_cast<std::uint32_t>(LightFlags::InverseSquare));
+			jz(load);
+			cmp(byte[rbx + offsetof(RE::BSLight, pointLight)], 0);
+			jz(load);
+			mov(ecx, std::bit_cast<std::uint32_t>(a_minimumFade / InverseSquareFadeScale));
+			L(load);
+			movd(xmm0, ecx);
+			jmp(ptr[rip + returnAddress]);
+			L(returnAddress);
+			dq(a_return);
+		}
+	};
+	static LoadMinimumFade code(minimumFade, address + loadSize);
+	SKSE::GetTrampoline().write_branch<5>(address, code.getCode());
 }
 
 void LightLimitFix::DataLoaded()
