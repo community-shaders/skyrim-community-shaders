@@ -82,20 +82,27 @@ whenever they have arrived.
 
 ## Cost
 
-Whole frame on the reference machine at the same GPU clock, vanilla lighting. The baseline is the `dev` branch with
-Screen Space GI, Skylighting and Dynamic Cubemaps, which RTGI replaces.
+GPU time per frame on the reference machine, a laptop with a Radeon Pro 5300M (4 GB) that renders 1280x720 pixels, with
+the game's Low preset, its screen space reflections switched on and Linear Lighting. The baseline is the `dev` branch
+with Screen Space GI, Skylighting and Dynamic Cubemaps, which RTGI replaces. Its times are scaled to the GPU clock of
+the runs with RTGI.
 
-| Place        | RTGI    | `dev`   |
-| ------------ | ------- | ------- |
-| Riverwood    | 28.6 ms | 28.4 ms |
-| Whiterun     | 25.6 ms | 26.0 ms |
-| Dragonsreach | 18.3 ms | 16.8 ms |
-| Jorrvaskr    | 17.1 ms | 17.2 ms |
+| Place        | RTGI    | `dev`   | Passes of RTGI |
+| ------------ | ------- | ------- | -------------- |
+| Riverwood    | 31.4 ms | 29.9 ms | 7.1 ms         |
+| Whiterun     | 29.4 ms | 29.3 ms | 5.3 ms         |
+| Dragonsreach | 22.5 ms | 20.5 ms | 4.6 ms         |
+| Jorrvaskr    | 22.6 ms | 21.0 ms | 4.7 ms         |
 
-In Jorrvaskr both reach the 60 frames per second at which the game stops, so the times there say little. The RTGI passes
-take 3 to 5 ms of these, about as much as the passes they replace. With Linear Lighting the differences are the same within
-the accuracy of the measurement. The GPU clock of the reference machine varies by about 30 %, so timings are only
-comparable at equal clocks.
+RTGI is about as fast as `dev` in Whiterun and 1.5 to 2 ms slower in the other places. Its own passes take 1 to 2.5 ms
+more than those they replace, while `Lighting.hlsl` is as fast or faster. The largest are the trace of the probes' rays,
+the ambient occlusion, the lighting of the radiance cache and, in Riverwood, the reflections in the river. The timers of
+single passes are accurate to about 0.05 ms, but whole frames differ by 1 ms or more between runs, as the GPU clock
+varies by up to 30 %.
+
+Timings only compare while everything fits into video memory. At higher presets of the game RTGI needs more than the 4
+GB of the reference machine, and what spills into system memory costs several milliseconds. In the two interiors above
+about 350 MB did so with RTGI and less than 150 MB with `dev`, so the difference there may be too large.
 
 **Memory.** The probes take about 157 MB of video memory, the radiance cache 66 MB, and the textures and buffers that
 depend on the resolution about 38 MB more at 1280x720. The BVH and the baked samples take about 120 MB from the start,

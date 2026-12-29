@@ -105,7 +105,7 @@ Four facts explain most of the differences:
 
 Epic names Switch 2 and slower PCs at 60 frames per second as the target of Medium, but no time in milliseconds. For the
 next level, _High_, it names 4 ms on consoles at 1080p, and that each level costs about half of the one above it. On the
-reference machine for RTGI, a laptop with a Radeon Pro 5300M at 1280x720, its passes take 3 to 5 ms. Neither the
+reference machine for RTGI, a laptop with a Radeon Pro 5300M at 1280x720, its passes take 4.6 to 7.1 ms. Neither the
 hardware nor the scenes are the same, so these numbers do not show which one is faster.
 
 ## Sources
