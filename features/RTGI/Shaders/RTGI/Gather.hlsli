@@ -211,27 +211,25 @@ namespace RTGI
 {
 	RWStructuredBuffer<uint> ProbeUseRW : register(PROBE_USE);  // Frame in which the screen last used a probe
 
-	// Marks the probes that GatherIrradiance reads for a surface as used, and requests the missing ones. Where it changes
-	// between two grids, those of both
-	void MarkProbes(float3 surface, float3 normal, float3 view)
+	static const uint MARKS = 16;
+
+	// Marks one of up to MARKS probes that GatherIrradiance reads for a surface as used, or requests it if it is missing. Where
+	// it changes between two grids, these are the probes of both
+	void MarkProbe(float3 surface, float3 normal, float3 view, uint i)
 	{
 		float left;
 		uint grid = FinestGrid(surface, left);
-		uint count = grid < GRIDS - 1 && left < 1.0 ? 16 : 8;
-		GridCell at = CellAround(surface, normal, view, grid);
+		if (i >= 8 && (grid == GRIDS - 1 || left >= 1.0))
+			return;
+		GridCell at = CellAround(surface, normal, view, grid + i / 8);
 		if (at.share <= 0.0)
 			return;
-		[loop] for (uint i = 0; i < count; i++)
-		{
-			if (i == 8)
-				at = CellAround(surface, normal, view, grid + 1);
-			uint place = TablePlace(at.corner + CellCorner(i & 7), at.grid), entry = ProbeTable[place], probe = entry - TABLE_PROBES;
-			if (entry < REQUESTED)
-				Request(place);
-			// Most probes are already marked, which saves the write
-			else if (probe < POOL && ProbeUseRW[probe] != Frame)
-				ProbeUseRW[probe] = Frame;
-		}
+		uint place = TablePlace(at.corner + CellCorner(i & 7), at.grid), entry = ProbeTable[place], probe = entry - TABLE_PROBES;
+		if (entry < REQUESTED)
+			Request(place);
+		// Most probes are already marked, which saves the write
+		else if (probe < POOL && ProbeUseRW[probe] != Frame)
+			ProbeUseRW[probe] = Frame;
 	}
 }
 #endif

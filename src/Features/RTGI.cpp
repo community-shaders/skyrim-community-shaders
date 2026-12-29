@@ -101,7 +101,7 @@ namespace
 	constexpr uint kMaxOutputs = 8;
 	constexpr uint kCubeFaces = 6;
 	constexpr uint kArguments = 4;       // Three group counts, then the number of entries
-	constexpr uint kTraceArguments = 9;  // For the trace, for one group per probe, and for the moves
+	constexpr uint kTraceArguments = 6;  // For the trace, and for one group per probe
 	constexpr uint kRestartScene = 1;    // Mirrors Restart in Common.hlsli
 	constexpr uint kRestartLight = 2;
 
@@ -1239,7 +1239,7 @@ void RTGI::UpdateProbes()
 	RunIndirect(kPlace, "RTGI::PlaceProbes", requestArguments->resource.get());
 
 	// Selects the probes to trace
-	constexpr std::array<uint, kTraceArguments> kNone{ 0, 1, 1, 0, 1, 1, 0, 1, 1 };
+	constexpr std::array<uint, kTraceArguments> kNone{ 0, 1, 1, 0, 1, 1 };
 	context->UpdateSubresource(traceArguments->resource.get(), 0, nullptr, kNone.data(), 0, 0);
 	Bind({ nullptr, nullptr }, {});
 	Bind({ probeUse->SRV() }, { probeTable->uav.get(), probeCell->UAV(), probeInfo->UAV(), probeAge->UAV(), freeProbes->UAV(), traceList->UAV(), traceArguments->uav.get(), probeCounts->UAV() });
@@ -1257,7 +1257,7 @@ void RTGI::UpdateProbes()
 	RunIndirect(kTrace, "RTGI::TraceProbes", traceArguments->resource.get());
 	LightCache();
 
-	constexpr uint kPerProbe = 3 * sizeof(uint), kPerMove = 6 * sizeof(uint);  // Offsets into the arguments
+	constexpr uint kPerProbe = 3 * sizeof(uint);  // Offset into the arguments
 	Bind({}, {});
 	ReleaseViews();
 	Bind({ traceList->SRV(), rays->SRV(), probeInfo->SRV(), probeAge->SRV() }, { irradianceAtlas->uav.get() });
@@ -1266,9 +1266,9 @@ void RTGI::UpdateProbes()
 	RunIndirect(kBlendDistance, "RTGI::BlendDistance", traceArguments->resource.get(), kPerProbe);
 	Bind({}, { radianceAtlas->uav.get(), reachAtlas->uav.get(), radianceMips[0].get(), reachMips[0].get(), radianceMips[1].get(), reachMips[1].get() });
 	RunIndirect(kBlendRadiance, "RTGI::BlendRadiance", traceArguments->resource.get(), kPerProbe);
-	Bind({ traceList->SRV(), rays->SRV(), traceArguments->srv.get(), nullptr }, { probeInfo->UAV(), probeOffset->UAV(), probeAge->UAV() });
-	RunIndirect(kMove, "RTGI::MoveProbes", traceArguments->resource.get(), kPerMove);
-	Bind({ nullptr, nullptr, nullptr }, {});
+	Bind({ traceList->SRV(), rays->SRV(), nullptr, nullptr }, { probeInfo->UAV(), probeOffset->UAV(), probeAge->UAV() });
+	RunIndirect(kMove, "RTGI::MoveProbes", traceArguments->resource.get(), kPerProbe);
+	Bind({ nullptr, nullptr }, {});
 }
 
 void RTGI::LightCache()

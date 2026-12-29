@@ -7,7 +7,7 @@ RWStructuredBuffer<uint> ProbeInfoRW : register(u2);
 RWStructuredBuffer<float> ProbeAgeRW : register(u3);   // Seconds since the last update
 RWStructuredBuffer<uint> FreeProbesRW : register(u4);  // Their number, then their indices
 RWStructuredBuffer<uint> TraceListRW : register(u5);
-RWBuffer<uint> TraceArgumentsRW : register(u6);  // Dispatch arguments of the trace, of one group per probe, and of one group per PROBES_PER_GROUP
+RWBuffer<uint> TraceArgumentsRW : register(u6);  // Dispatch arguments of the trace, and of one group per probe
 RWStructuredBuffer<uint> CountsRW : register(u7);
 
 groupshared uint GroupClass;  // Probes that have waited longer than this class are updated, and this share of it
@@ -15,10 +15,9 @@ groupshared float GroupShare;
 
 namespace RTGI
 {
-	static const float HIDDEN_RATE = 0.25;    // Of probes that the screen does not use, and of inactive ones on top
-	static const uint FEW_ABOVE = 128;        // With more new probes than this in a frame, each gets fewer rays and all others wait
-	static const uint GROUP = 64;             // Rays per group. Mirrors TraceProbesCS.hlsl
-	static const uint PROBES_PER_GROUP = 16;  // Mirrors MoveProbesCS.hlsl
+	static const float HIDDEN_RATE = 0.25;  // Of probes that the screen does not use, and of inactive ones on top
+	static const uint FEW_ABOVE = 128;      // With more new probes than this in a frame, each gets fewer rays and all others wait
+	static const uint GROUP = 64;           // Rays per group. Mirrors TraceProbesCS.hlsl
 
 	// CountsRW holds two sets, of this frame and of the last. Mirrors RTGI::ReadStatistics
 	static const uint TRACED = 0;
@@ -141,7 +140,6 @@ namespace RTGI
 		{
 			TraceListRW[slot] = probe | (few ? LISTED_FEW : 0);
 			InterlockedAdd(TraceArgumentsRW[0], (few ? FEW_RAYS : RAYS_PER_PROBE) / GROUP);
-			InterlockedMax(TraceArgumentsRW[6], slot / PROBES_PER_GROUP + 1);
 			InterlockedAdd(CountsRW[Counter(TRACED, 0)], 1);
 			// A few rays only give a first impression, which the next update replaces
 			if (few)

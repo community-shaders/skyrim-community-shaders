@@ -12,13 +12,13 @@ groupshared uint GroupPicked[2];
 
 namespace RTGI
 {
-	// Marks the probes for a water surface in front of the pixel, which is not in the depth buffer yet
-	void MarkWater(float3 position)
+	// Marks a probe for a water surface in front of the pixel, which is not in the depth buffer yet
+	void MarkWater(float3 position, uint i)
 	{
 		float3 direction = position / max(length(position), 1e-3);
 		float height = SharedData::GetWaterData(position).w - FrameBuffer::CameraPosAdjust.z;
 		if (height < 0.0 && position.z < height)
-			MarkProbes(position * (height / position.z) + FrameBuffer::CameraPosAdjust.xyz, float3(0.0, 0.0, 1.0), -direction);
+			MarkProbe(position * (height / position.z) + FrameBuffer::CameraPosAdjust.xyz, float3(0.0, 0.0, 1.0), -direction, i);
 	}
 
 	// Splits a block into a near and a far depth layer and picks the pixel of each that is closest to the block's centre,
@@ -46,18 +46,20 @@ namespace RTGI
 			InterlockedMin(GroupPicked[layer], uint(dot(aside, aside)) << 6 | index);
 		}
 		GroupMemoryBarrierWithGroupSync();
-		if (index >= 2)
-			return;
-		uint place = GroupPicked[index] & 63;
+		// Half of the threads take care of each picked pixel: one stores it, and each marks one of the probes that light it, or
+		// one of those for the water in front of it
+		uint chosen = index & 1, mark = index >> 1, place = GroupPicked[chosen] & 63;
 		uint2 picked = block * BLOCK + uint2(place % BLOCK, place / BLOCK);
-		bool any = GroupPicked[index] != 0xFFFFFFFF;
-		BlockPixelsRW[(block.y * BlocksX + block.x) * 2 + index] = any ? picked.y * Dimensions.x + picked.x + 1 : 0;
-		// Marks the probes that light the picked pixel
-		if (any) {
+		bool found = GroupPicked[chosen] != 0xFFFFFFFF;
+		if (mark == 0)
+			BlockPixelsRW[(block.y * BlocksX + block.x) * 2 + chosen] = found ? picked.y * Dimensions.x + picked.x + 1 : 0;
+		[branch] if (found)
+		{
 			float3 position, normal;
 			LoadSurface(picked, position, normal);
-			MarkProbes(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position));
-			MarkWater(position);
+			[branch] if (mark < MARKS)
+				MarkProbe(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), mark);
+			else MarkWater(position, mark - MARKS);
 		}
 	}
 }

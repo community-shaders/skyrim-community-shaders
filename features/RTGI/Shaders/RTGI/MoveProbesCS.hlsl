@@ -1,42 +1,33 @@
 #include "RTGI/Common.hlsli"
 
+namespace RTGI
+{
+	static const uint THREADS = 32;
+}
+
 StructuredBuffer<uint> TraceList : register(t0);
 StructuredBuffer<uint2> Rays : register(t1);
-Buffer<uint> TraceArguments : register(t2);  // Entries in [3]
 RWStructuredBuffer<uint> ProbeInfoRW : register(u0);
 RWStructuredBuffer<uint> ProbeOffsetRW : register(u1);
 RWStructuredBuffer<float> ProbeAgeRW : register(u2);  // Seconds since the last update
 
+// The rays that place the probe of a group. All threads load them at once, and one evaluates them
+groupshared float GroupRanges[RTGI::FEW_RAYS];
+groupshared float3 GroupTowards[RTGI::FEW_RAYS];
+groupshared uint GroupWater;                  // Whether one of them met the surface of water nearby
+groupshared float2 GroupRain[RTGI::THREADS];  // Weight of a thread's rays towards the rain's origin that see the sky, and of all
+
 namespace RTGI
 {
-	float LoadRange(uint first, uint ray)
-	{
-		return UnpackRay(Rays[first + ray]).w;
-	}
-
-	// The share of rain that reaches a probe: how many of its rays towards the rain's origin see the sky
-	float Shelter(uint first, uint count)
-	{
-		static const float CONE = 8.0;  // Cosine power
-		float open = 0.0, sum = 0.0;
-		[loop] for (uint ray = 0; ray < count; ray++)
-		{
-			float weight = pow(saturate(dot(RayDirection(ray, count), RainSource)), CONE);
-			sum += weight;
-			open += Missed(LoadRange(first, ray)) ? weight : 0.0;
-		}
-		return open / max(sum, 1e-6);
-	}
-
 	// How far a probe can move in a direction, away from a surface at a distance of nearest: to the middle of a gap, and
 	// half way to any surface beside its path. The direction itself is not traced, and close to a corner the ray next to it
 	// may miss a wall
-	float Room(uint first, uint count, float3 direction, float nearest)
+	float Room(uint count, float3 direction, float nearest)
 	{
 		float closest = 0.0, ahead = 0.0, beside = 1e30;
 		[loop] for (uint ray = 0; ray < PlacingRays(count); ray++)
 		{
-			float along = dot(RayDirection(ray, count), direction), range = abs(LoadRange(first, ray));
+			float along = dot(GroupTowards[ray], direction), range = abs(GroupRanges[ray]);
 			if (along <= 0.0 || range <= 0.0)
 				continue;
 			beside = min(beside, range / along);
@@ -50,21 +41,19 @@ namespace RTGI
 
 	// Moves a probe out of geometry and away from surfaces, and deactivates it inside geometry or far from any surface. It
 	// only uses rays that never change their directions, as a probe would not settle otherwise
-	void Move(uint entry)
+	void Move(uint probe, uint count)
 	{
-		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[entry]), first = entry * count, info = ProbeInfoRW[probe];
+		uint info = ProbeInfoRW[probe];
 		float spacing = GridSpacing(ProbeGrid(info));
 		uint backfaces = 0, traced = 0, backRay = 0, frontRay = 0;
 		float nearestBack = 1e30, nearestFront = 1e30;
-		bool near = false;
+		bool near = GroupWater != 0;
 		[loop] for (uint ray = 0; ray < PlacingRays(count); ray++)
 		{
-			uint2 stored = Rays[first + ray];
-			float range = UnpackRay(stored).w;
+			float range = GroupRanges[ray];
 			if (range == 0.0)
 				continue;
 			traced++;
-			near = near || (stored.x & RAY_WATER);
 			if (range < 0.0) {
 				backfaces++;
 				if (-range < nearestBack) {
@@ -76,7 +65,7 @@ namespace RTGI
 					nearestFront = range;
 					frontRay = ray;
 				}
-				near = near || InNextCell(range, RayDirection(ray, count), spacing);
+				near = near || InNextCell(range, GroupTowards[ray], spacing);
 			}
 		}
 
@@ -86,16 +75,16 @@ namespace RTGI
 		float3 offset = UnpackOffset(ProbeOffsetRW[probe], spacing), target = offset;
 		if (inside) {
 			// Through the nearest back face, and a little further as distances are rounded
-			target += RayDirection(backRay, count) * (nearestBack + max(0.5 * wanted, 0.01 * spacing));
+			target += GroupTowards[backRay] * (nearestBack + max(0.5 * wanted, 0.01 * spacing));
 			if (length(target) >= reach)
 				target = offset;
 		} else if (nearestFront < wanted) {
 			// Away from a surface that is too close, up to the edge of the cell. Sliding along that edge would bring the probe
 			// to the next surface, and from there back again
-			float3 away = -RayDirection(frontRay, count);
+			float3 away = -GroupTowards[frontRay];
 			float along = dot(offset, away);
 			float edge = sqrt(max(along * along + reach * reach - dot(offset, offset), 0.0)) - along;
-			target += away * max(min(min(wanted - nearestFront, Room(first, count, away, nearestFront)), edge), 0.0);
+			target += away * max(min(min(wanted - nearestFront, Room(count, away, nearestFront)), edge), 0.0);
 		} else {
 			// Back towards the grid point if there is enough room
 			float moved = length(offset);
@@ -121,16 +110,43 @@ namespace RTGI
 		bool woken = !inactive && (info & PROBE_INACTIVE);
 		if (woken)
 			updates = 0;
-		float shelter = 0.0;
-		[branch] if (!inactive && HasSky())
-			shelter = Shelter(first, count);
+		// The share of rain that reaches the probe
+		float2 rain = 0.0;
+		[loop] for (uint i = 0; i < THREADS; i++)
+			rain += GroupRain[i];
+		float shelter = inactive || !HasSky() ? 0.0 : rain.x / max(rain.y, 1e-6);
 		ProbeInfoRW[probe] = uint(float(backfaces * PROBE_BACKFACES) / float(max(traced, 1)) + 0.5) | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inactive ? PROBE_INACTIVE : 0) | (info & PROBE_ROUGH ? PROBE_RELIT : 0) | (info & PROBE_GRID << PROBE_GRID_SHIFT) |
 		                     updates << PROBE_UPDATES_SHIFT | moves << PROBE_MOVES_SHIFT | (woken ? 0 : PROBE_TRACED);
 		ProbeAgeRW[probe] = 0.0;
 	}
 }
 
-[numthreads(16, 1, 1)] void main(uint entry : SV_DispatchThreadID) {
-	if (entry < min(RTGI::MOST_RAYS / RTGI::RayCount(TraceList[0]), TraceArguments[3]))
-		RTGI::Move(entry);
+[numthreads(RTGI::THREADS, 1, 1)] void main(uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex) {
+	uint entry = groupID.x, count = RTGI::RayCount(TraceList[0]), ray;
+	if (thread == 0)
+		GroupWater = 0;
+	GroupMemoryBarrierWithGroupSync();
+	[loop] for (ray = thread; ray < RTGI::PlacingRays(count); ray += RTGI::THREADS)
+	{
+		uint2 stored = Rays[entry * count + ray];
+		float range = RTGI::UnpackRay(stored).w;
+		GroupRanges[ray] = range;
+		GroupTowards[ray] = RTGI::RayDirection(ray, count);
+		if (range != 0.0 && (stored.x & RTGI::RAY_WATER))
+			InterlockedOr(GroupWater, 1);
+	}
+	static const float RAIN_CONE = 8.0;  // Cosine power
+	float2 rain = 0.0;
+	[branch] if (RTGI::HasSky())
+	{
+		[loop] for (ray = thread; ray < count; ray += RTGI::THREADS)
+		{
+			float weight = pow(saturate(dot(RTGI::RayDirection(ray, count), RTGI::RainSource)), RAIN_CONE);
+			rain += float2(RTGI::Missed(RTGI::UnpackRay(Rays[entry * count + ray]).w) ? weight : 0.0, weight);
+		}
+	}
+	GroupRain[thread] = rain;
+	GroupMemoryBarrierWithGroupSync();
+	if (thread == 0 && entry < RTGI::MOST_RAYS / count)
+		RTGI::Move(RTGI::ListedProbe(TraceList[entry]), count);
 }

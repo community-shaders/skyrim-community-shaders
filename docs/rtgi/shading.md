@@ -125,10 +125,10 @@ Compared with paths of five bounces, traced from every pixel without a cache, in
 | View         | Light of the probes over that of the paths |
 | ------------ | ------------------------------------------ |
 | Jorrvaskr    | 99.1 %                                     |
-| Dragonsreach | 101.2 %                                    |
-| Inn          | 102.6 %                                    |
-| Whiterun     | 98.5 %                                     |
-| Riverwood    | 97.6 %                                     |
+| Dragonsreach | 101.4 %                                    |
+| Inn          | 101.3 %                                    |
+| Whiterun     | 98.6 %                                     |
+| Riverwood    | 98.0 %                                     |
 
 A hit in a [reflection](screen.md#traced-reflections) reads the probes around it. They follow the screen, so there may
 be none. The cache then gives the bounced light, or the ambient light if no probe ray has been there either.

@@ -59,11 +59,10 @@ namespace RTGI
 	float4 light = 0.0;
 #if defined(WATER)
 	// Narrow strips of water may have no ray nearby. Water.hlsl then uses the probes
-	if (reflects && RTGI::Upscale(pixel, mirror, light))
-		light.a += 1.0;
-	else
-		light = 0.0;
-	ReflectedRW[pixel] = light;
+	bool found = false;
+	[branch] if (reflects)
+		found = RTGI::Upscale(pixel, mirror, light);
+	ReflectedRW[pixel] = found ? float4(light.rgb, 1.0 + light.a) : 0.0;
 #else
 	[branch] if (reflects)
 	{
