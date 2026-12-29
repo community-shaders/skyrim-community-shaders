@@ -29,8 +29,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	LocalContactEnable,
 	LocalContactStrength,
 	LocalContactDistance,
-	LocalContactThickness,
-	LocalContactHardness)
+	LocalContactThickness)
 
 void ScreenSpaceShadows::DrawSettings()
 {
@@ -57,19 +56,16 @@ void ScreenSpaceShadows::DrawSettings()
 	ImGui::SeparatorText(T(TKEY("local_contact_header"), "Local Light Shadows"));
 	ImGui::Checkbox(T(TKEY("local_contact_enable"), "Enable Local Light Shadows"), &localContact.LocalContactEnable);
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", T(TKEY("local_contact_enable_tooltip"), "Traces the depth buffer from each surface towards its two strongest lights, so that nearby objects on the screen shadow lights that have no shadow map. Needs Light Limit Fix. Costs GPU time."));
+		ImGui::Text("%s", T(TKEY("local_contact_enable_tooltip"), "Lets nearby objects on the screen shadow the two strongest lights of each surface, if those have no shadow map. Needs Light Limit Fix. Costs GPU time."));
 	{
 		Util::DisableGuard disable(!localContact.LocalContactEnable);
 		ImGui::SliderFloat(T(TKEY("local_contact_strength"), "Strength"), &localContact.LocalContactStrength, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		ImGui::SliderFloat(T(TKEY("local_contact_distance"), "Distance"), &localContact.LocalContactDistance, 0.1f, 3.0f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("%s", T(TKEY("local_contact_distance_tooltip"), "How far from a surface objects can shadow it. The shadows fade over the second half of the distance. Higher values cost more."));
+			ImGui::Text("%s", T(TKEY("local_contact_distance_tooltip"), "How far from a surface objects can shadow it. The shadows fade over the second half of the distance. Higher values miss more small objects."));
 		ImGui::SliderFloat(T(TKEY("local_contact_thickness"), "Thickness"), &localContact.LocalContactThickness, 1.0f, 70.0f, "%.1f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("%s", T(TKEY("local_contact_thickness_tooltip"), "Assumed depth of objects in game units, as the depth buffer only shows their front. Higher values give wider shadows that can reach places the object does not block."));
-		ImGui::SliderFloat(T(TKEY("local_contact_hardness"), "Hardness"), &localContact.LocalContactHardness, 0.1f, 10.0f, "%.1f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("%s", T(TKEY("local_contact_hardness_tooltip"), "How quickly light is lost inside an object. Lower values give softer and lighter shadows."));
 	}
 }
 
@@ -113,11 +109,9 @@ bool ScreenSpaceShadows::LocalContactShaderReady()
 				variant.push_back({ name, "" });
 			pendingLocalContactShader.Add(localContactShaders[a_shader], L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", std::move(variant));
 		};
-		add(kDownscaleDepth, { "DOWNSCALE", "FROM_DEPTH" });
-		add(kDownscale, { "DOWNSCALE" });
-		add(kTraceFarthest, { "FARTHEST" });
+		add(kSurfaces, { "SURFACES" });
 		add(kTrace, {});
-		add(kTraceFinest, { "FINEST" });
+		add(kBlur, { "BLUR" });
 	}
 	return false;
 }
@@ -185,7 +179,6 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 		.OutputSize = { (float)sizeX, (float)sizeY },
 		.Strength = localContact.LocalContactStrength,
 		.Thickness = localContact.LocalContactThickness,
-		.Hardness = localContact.LocalContactHardness,
 		.Distance = localContact.LocalContactDistance / Util::Units::GAME_UNIT_TO_M
 	};
 
@@ -199,47 +192,36 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	context->CSSetConstantBuffers(5, 2, sharedBuffers);
 	auto* buffer = localContactCB->CB();
 	context->CSSetConstantBuffers(1, 1, &buffer);
-	context->CSSetSamplers(0, 1, &globals::deferred->linearSampler);
-	auto* depthSRV = Util::GetCurrentSceneDepthSRV(false);
-	context->CSSetShaderResources(0, 1, &depthSRV);
+	localContactCB->Update(data);
+	ID3D11ShaderResourceView* views[4]{ Util::GetCurrentSceneDepthSRV(false), nullptr, nullptr, localContactLights->srv.get() };
+	context->CSSetShaderResources(0, 4, views);
 	ID3D11ShaderResourceView* clusterViews[2]{ llf.lightIndexList->srv.get(), llf.lightGrid->srv.get() };
 	context->CSSetShaderResources(36, 2, clusterViews);
 
-	const auto dispatch = [&](LocalContactShader a_shader, uint32_t a_part, ID3D11UnorderedAccessView* a_output) {
-		data.Part = a_part;
-		localContactCB->Update(data);
-		context->CSSetUnorderedAccessViews(0, 1, &a_output, nullptr);
+	const auto dispatch = [&](LocalContactShader a_shader, Texture2D& a_output) {
+		auto* output = a_output.uav.get();
+		context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
 		context->CSSetShader(localContactShaders[a_shader].get(), nullptr, 0);
-		const uint32_t texels = 8u << a_part;  // Of the half-resolution output, per group
-		context->Dispatch((sizeX + texels - 1) / texels, (sizeY + texels - 1) / texels, 1);
+		context->Dispatch((sizeX + 7) / 8, (sizeY + 7) / 8, 1);
 	};
-
-	for (uint32_t mip = 0; mip < CONTACT_PARTS; mip++) {
-		// The mip that was written last is still bound as the output.
-		ID3D11UnorderedAccessView* nullUAV = nullptr;
-		context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
-		ID3D11ShaderResourceView* source = mip ? localContactDepth.srvs[mip - 1].get() : nullptr;
-		context->CSSetShaderResources(1, 1, &source);
-		dispatch(mip ? kDownscale : kDownscaleDepth, mip, localContactDepth.uavs[mip].get());
-	}
-	for (uint32_t part = CONTACT_PARTS; part-- > 0;) {
-		ID3D11UnorderedAccessView* nullUAV = nullptr;
-		context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
-		const bool farthest = part == CONTACT_PARTS - 1;
-		ID3D11ShaderResourceView* views[3]{ localContactDepth.texture->srv.get(), farthest ? nullptr : localContactParts.srvs[part].get(), localContactLights->srv.get() };
-		context->CSSetShaderResources(1, 3, views);
-		dispatch(farthest ? kTraceFarthest : part ? kTrace :
-													kTraceFinest,
-			part, part ? localContactParts.uavs[part - 1].get() : localContactTexture->uav.get());
-	}
+	// Each pass reads the output of the one before, which must not be bound as an output any more
+	const auto read = [&](uint a_slot, Texture2D& a_texture) {
+		ID3D11UnorderedAccessView* none = nullptr;
+		context->CSSetUnorderedAccessViews(0, 1, &none, nullptr);
+		auto* view = a_texture.srv.get();
+		context->CSSetShaderResources(a_slot, 1, &view);
+	};
+	dispatch(kSurfaces, *localContactSurfaces);
+	read(1, *localContactSurfaces);
+	dispatch(kTrace, *localContactTraced);
+	read(2, *localContactTraced);
+	dispatch(kBlur, *localContactTexture);
 
 	ID3D11ShaderResourceView* nullViews[4]{};
 	context->CSSetShaderResources(0, 4, nullViews);
 	context->CSSetShaderResources(36, 2, nullViews);
 	ID3D11UnorderedAccessView* nullUAV = nullptr;
 	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
-	ID3D11SamplerState* nullSampler = nullptr;
-	context->CSSetSamplers(0, 1, &nullSampler);
 	context->CSSetShader(nullptr, nullptr, 0);
 	ID3D11Buffer* nullBuffer = nullptr;
 	context->CSSetConstantBuffers(1, 1, &nullBuffer);
@@ -251,52 +233,24 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	return true;
 }
 
-void ScreenSpaceShadows::MipTexture::Create(D3D11_TEXTURE2D_DESC a_desc, const char* a_name)
-{
-	auto* device = globals::d3d::device;
-	texture = std::make_unique<Texture2D>(a_desc, a_name);
-	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{ .Format = a_desc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D };
-	srvDesc.Texture2D.MipLevels = a_desc.MipLevels;
-	texture->CreateSRV(srvDesc);
-	srvDesc.Texture2D.MipLevels = 1;
-	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{ .Format = a_desc.Format, .ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D };
-	srvs.resize(a_desc.MipLevels);
-	uavs.resize(a_desc.MipLevels);
-	for (uint32_t mip = 0; mip < a_desc.MipLevels; mip++) {
-		srvDesc.Texture2D.MostDetailedMip = mip;
-		uavDesc.Texture2D.MipSlice = mip;
-		DX::ThrowIfFailed(device->CreateShaderResourceView(texture->resource.get(), &srvDesc, srvs[mip].put()));
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(texture->resource.get(), &uavDesc, uavs[mip].put()));
-		Util::SetResourceName(srvs[mip].get(), "%s SRV mip %u", a_name, mip);
-		Util::SetResourceName(uavs[mip].get(), "%s UAV mip %u", a_name, mip);
-	}
-}
-
 void ScreenSpaceShadows::CreateLocalContactResources()
 {
-	// Two lights with their visibility, and the view depth (see LocalContactCS.hlsl).
+	// LocalContactCS.hlsl describes the contents
 	D3D11_TEXTURE2D_DESC texDesc = screenSpaceShadowsTexture->desc;
 	texDesc.Width = (texDesc.Width + 1u) / 2u;
 	texDesc.Height = (texDesc.Height + 1u) / 2u;
-	texDesc.Format = DXGI_FORMAT_R32G32_UINT;
-	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{ .Format = texDesc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D };
-	srvDesc.Texture2D.MipLevels = 1;
-	localContactTexture = std::make_unique<Texture2D>(texDesc, "SSS::LocalContact");
-	localContactTexture->CreateSRV(srvDesc);
-	localContactTexture->CreateUAV({ .Format = texDesc.Format, .ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D });
-
-	// Padded, so that the texels of every mip stay aligned with the pixels.
-	static constexpr uint32_t kAlign = 1u << (CONTACT_PARTS - 1);
-	texDesc.Width = (texDesc.Width + kAlign - 1) / kAlign * kAlign;
-	texDesc.Height = (texDesc.Height + kAlign - 1) / kAlign * kAlign;
-	texDesc.MipLevels = CONTACT_PARTS;
-	texDesc.Format = DXGI_FORMAT_R32G32_FLOAT;
-	localContactDepth.Create(texDesc, "SSS::LocalContactDepth");
-	texDesc.Width /= 2;
-	texDesc.Height /= 2;
-	texDesc.MipLevels = CONTACT_PARTS - 1;
-	texDesc.Format = DXGI_FORMAT_R32_UINT;
-	localContactParts.Create(texDesc, "SSS::LocalContactParts");
+	const auto create = [&](DXGI_FORMAT a_format, const char* a_name) {
+		texDesc.Format = a_format;
+		auto texture = std::make_unique<Texture2D>(texDesc, a_name);
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{ .Format = a_format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D };
+		srvDesc.Texture2D.MipLevels = 1;
+		texture->CreateSRV(srvDesc);
+		texture->CreateUAV({ .Format = a_format, .ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D });
+		return texture;
+	};
+	localContactSurfaces = create(DXGI_FORMAT_R32G32_UINT, "SSS::LocalContactSurfaces");
+	localContactTraced = create(DXGI_FORMAT_R32_UINT, "SSS::LocalContactTraced");
+	localContactTexture = create(DXGI_FORMAT_R32G32_UINT, "SSS::LocalContact");
 
 	D3D11_BUFFER_DESC bufferDesc{
 		.ByteWidth = sizeof(LightLimitFix::ContactLight) * LightLimitFix::MAX_LIGHTS,
@@ -531,7 +485,6 @@ void ScreenSpaceShadows::LoadSettings(json& o_json)
 	localContact.LocalContactStrength = std::clamp(localContact.LocalContactStrength, 0.0f, 1.0f);
 	localContact.LocalContactDistance = std::clamp(localContact.LocalContactDistance, 0.1f, 3.0f);
 	localContact.LocalContactThickness = std::clamp(localContact.LocalContactThickness, 1.0f, 70.0f);
-	localContact.LocalContactHardness = std::clamp(localContact.LocalContactHardness, 0.1f, 10.0f);
 }
 
 void ScreenSpaceShadows::SaveSettings(json& o_json)

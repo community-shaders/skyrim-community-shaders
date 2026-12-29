@@ -41,20 +41,18 @@ public:
 
 	BendSettings bendSettings;
 
-	/** @brief Contact shadows of clustered local lights, traced through the depth buffer towards the light without accumulation over frames. The sun stays on Bend. */
+	/** @brief Short shadows of clustered local lights. The surfaces in the depth buffer block a light as discs, without accumulation over frames. The sun stays on Bend. */
 	struct LocalContactSettings
 	{
 		bool LocalContactEnable = true;  ///< On by default.
 		float LocalContactStrength = 1.0f;
 		float LocalContactDistance = 1.0f;   ///< How far from a surface objects shadow it, in metres.
-		float LocalContactThickness = 3.3f;  ///< Assumed depth of objects, in units.
-		float LocalContactHardness = 4.2f;   ///< Light lost per unit of the way inside an object.
+		float LocalContactThickness = 4.6f;  ///< Assumed depth of objects, in units.
 	};
 
 	LocalContactSettings localContact;
 
 	static constexpr float CONTACT_MAX_DISTANCE = 4096.0f;  ///< Mirrors MAX_DISTANCE in LocalContactCS.hlsl.
-	static constexpr uint32_t CONTACT_PARTS = 3;            ///< Parts of the way to a light, and mips of the depth pyramid. Mirrors LocalContactCS.hlsl.
 
 	struct alignas(16) LocalContactCB
 	{
@@ -62,38 +60,23 @@ public:
 		float OutputSize[2];
 		float Strength;
 		float Thickness;
-		float Hardness;
-		uint32_t Part;
 		float Distance;  ///< In units
-		float pad[3];
+		float pad;
 	};
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 
-	/** @brief A texture with a separate view of each mip. */
-	struct MipTexture
-	{
-		std::unique_ptr<Texture2D> texture;
-		std::vector<winrt::com_ptr<ID3D11ShaderResourceView>> srvs;
-		std::vector<winrt::com_ptr<ID3D11UnorderedAccessView>> uavs;
-
-		/** @brief Creates the texture, a view of all its mips and the views of each. */
-		void Create(D3D11_TEXTURE2D_DESC a_desc, const char* a_name);
-	};
-
 	ConstantBuffer* localContactCB = nullptr;
-	std::unique_ptr<Buffer> localContactLights;      ///< LightLimitFix::contactLights.
-	MipTexture localContactDepth;                    ///< Depth and its square, from half resolution down.
-	MipTexture localContactParts;                    ///< Results of parts 1 and 2, from quarter resolution down.
-	std::unique_ptr<Texture2D> localContactTexture;  ///< Half-resolution result of part 0, read by lighting at t46.
-	std::array<uint32_t, 2> localContactSize{};      ///< Texels of it in use at the last render size.
+	std::unique_ptr<Buffer> localContactLights;       ///< LightLimitFix::contactLights.
+	std::unique_ptr<Texture2D> localContactSurfaces;  ///< Depth and normal at half resolution.
+	std::unique_ptr<Texture2D> localContactTraced;    ///< Two lights per texel with their visibility, before the blur.
+	std::unique_ptr<Texture2D> localContactTexture;   ///< Half-resolution result, read by lighting at t46.
+	std::array<uint32_t, 2> localContactSize{};       ///< Texels of it in use at the last render size.
 
 	enum LocalContactShader : uint32_t
 	{
-		kDownscaleDepth,
-		kDownscale,
-		kTraceFarthest,
+		kSurfaces,
 		kTrace,
-		kTraceFinest,
+		kBlur,
 		kLocalContactShaders
 	};
 	std::array<winrt::com_ptr<ID3D11ComputeShader>, kLocalContactShaders> localContactShaders;
