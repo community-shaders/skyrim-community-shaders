@@ -152,11 +152,10 @@ float MenuHeaderRenderer::RenderNavButtons(bool docked, ImVec2 min, float size, 
 		[]() { globals::menu->SelectFeatureMenu(std::string(MenuPageIds::kHome)); });
 	x += size + gap;
 
-	if (const auto issues = IssuesPageRenderer::GetFeatureIssueCount()) {
-		const ImVec4 error = Util::Colors::GetError();
-		const auto tooltip = I18n::GetSingleton()->Format("menu.header.issues_tooltip", { { "count", std::to_string(issues) } },
-			"{count} feature issue(s) - click to view");
-		RenderNavButton(docked, ImVec2(x, min.y), size, "##HeaderIssues", Icons::TI(MenuIcons::kIssues), tooltip.c_str(), false, &error,
+	if (const auto issues = IssuesPageRenderer::GetIndicatorCount()) {
+		const ImVec4 color = IssuesPageRenderer::GetIndicatorColor();
+		const auto tooltip = I18n::GetSingleton()->Format("menu.status.issues", { { "count", std::to_string(issues) } }, "Issues: {count}");
+		RenderNavButton(docked, ImVec2(x, min.y), size, "##HeaderIssues", Icons::TI(MenuIcons::kIssues), tooltip.c_str(), false, &color,
 			[]() { HomePageRenderer::FocusNeedsAttention(); });
 		x += size + gap;
 	}
@@ -236,7 +235,7 @@ void MenuHeaderRenderer::RenderHeader(bool isDocked, bool showLogo, float uiScal
 		const float titleBarHeight = ImGui::GetFrameHeight();
 		const float homeSize = GetHeaderIconSize(true, uiScale);
 		const float gap = ThemeManager::Constants::DOCKED_ICON_SPACING * uiScale;
-		const int navCount = IssuesPageRenderer::GetFeatureIssueCount() ? 3 : 2;  // Home, issues, search
+		const int navCount = IssuesPageRenderer::GetIndicatorCount() ? 3 : 2;  // Home, issues, search
 		const float navWidth = (homeSize + gap) * static_cast<float>(navCount);
 
 		// Home and search follow the node's last tab; a trailing spacer keeps the tabs short of the header buttons
@@ -278,7 +277,7 @@ void MenuHeaderRenderer::RenderHeader(bool isDocked, bool showLogo, float uiScal
 			// Home button at the column's left edge, centred on the title row; the title makes room for it
 			const float homeSize = GetHeaderIconSize(false, uiScale);
 			const float navGap = ImGui::GetStyle().ItemSpacing.x;
-			const size_t navCount = IssuesPageRenderer::GetFeatureIssueCount() > 0 ? 2 : 1;
+			const size_t navCount = IssuesPageRenderer::GetIndicatorCount() > 0 ? 2 : 1;
 			const float homeReserve = static_cast<float>(navCount) * (homeSize + navGap);
 			const ImVec2 columnStart = ImGui::GetCursorScreenPos();
 			const float estimatedRowHeight = std::max(logoSize, ImGui::GetFontSize() * textScaleFactor);

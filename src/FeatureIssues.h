@@ -2,6 +2,7 @@
 
 #include "Globals.h"
 #include <filesystem>
+#include <functional>
 
 /**
  * Centralized system for tracking and managing feature issues
@@ -88,11 +89,29 @@ namespace FeatureIssues
 	 */
 	void ClearFeatureIssues();
 
-	/**
-	 * Check if there are any feature issues to display
-	 * @return true if there are any feature issues that need attention
-	 */
-	bool HasFeatureIssues();
+	/** @brief A harmless report about a preset: part of it was skipped, the rest works. */
+	struct PresetNotice
+	{
+		// Built when drawn: notices are reported before the saved language loads.
+		std::function<std::string()> message;  // One-line summary
+		std::function<std::string()> details;  // Tooltip text
+		bool keepOnRefresh = false;            // Not about a preset file, so rediscovery would not report it again
+	};
+
+	/** @brief Adds a preset notice. */
+	void AddPresetNotice(PresetNotice notice);
+
+	/** @brief Removes the notices about preset files, before those files are discovered again. */
+	void ClearPresetFileNotices();
+
+	/** @brief Number of preset notices; these are not part of GetFeatureIssues. */
+	size_t GetPresetNoticeCount();
+
+	/** @brief Removes every notice until it is reported again: by a preset refresh, or next session for keepOnRefresh ones. */
+	void DismissPresetNotices();
+
+	/** @brief Draws the preset notices, one wrapped line each with its details in a tooltip. */
+	void DrawPresetNotices();
 
 	/**
 	 * Check if any obsolete features that modified shader directory are present
