@@ -633,6 +633,7 @@ void RTGI::ReleaseResources()
 	};
 	releaseViews(packedDepthMips);
 	releaseViews(filteredSkyMips);
+	releaseViews(skyFaces);
 	releaseViews(radianceMips);
 	releaseViews(reachMips);
 	releaseViews(mirrorDepthMips);
@@ -778,6 +779,12 @@ void RTGI::CreateResources()
 	skySrv.TextureCube.MostDetailedMip = 0;
 	skySrv.TextureCube.MipLevels = static_cast<UINT>(-1);
 	skyTexture->CreateSRV(skySrv);
+	skySrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+	for (uint face = 0; face < kCubeFaces; ++face) {
+		skySrv.Texture2DArray = { 0, static_cast<UINT>(-1), face, 1 };
+		DX::ThrowIfFailed(device->CreateShaderResourceView(skyTexture->resource.get(), &skySrv, skyFaces[face].put()));
+		Util::SetResourceName(skyFaces[face].get(), "RTGI::Sky Face%u SRV", face);
+	}
 
 	constexpr float kBlack[4]{};
 	filteredSky = MakeCube(sky.Width, kCubeMips, "RTGI::FilteredSky");
@@ -1012,15 +1019,22 @@ void RTGI::Schedule()
 
 void RTGI::UpdateSky()
 {
+	// The sky changes slowly, so each frame takes over one face, once all have been written. The work is the same in every
+	// frame that way
 	auto* context = globals::d3d::context;
 	auto& reflections = globals::game::renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
 	auto* source = REX::W32::AsReal(reflections.texture);
 	D3D11_TEXTURE2D_DESC from{}, to{};
 	source->GetDesc(&from);
 	skyTexture->resource->GetDesc(&to);
-	for (UINT face = 0; face < kCubeFaces; ++face)
+	globals::profiler->BeginPass("RTGI::CopySky");
+	for (uint face = 0; face < kCubeFaces; ++face) {
+		if (skyFiltered && face != skyFace)
+			continue;
 		context->CopySubresourceRegion(skyTexture->resource.get(), D3D11CalcSubresource(0, face, to.MipLevels), 0, 0, 0, source, D3D11CalcSubresource(0, face, from.MipLevels), nullptr);
-	context->GenerateMips(skyTexture->srv.get());
+		context->GenerateMips(skyFaces[face].get());
+	}
+	globals::profiler->EndPass();
 }
 
 void RTGI::PlaceLights(std::span<const RTGIScene::LightGrid::Sphere> a_lights)
@@ -1078,6 +1092,7 @@ void RTGI::UpdateConstants()
 	data.oldestCacheUse = secondFrames[second % kCacheSeconds];
 	data.oldestProbeUse = secondFrames[(second + kCacheSeconds - kProbeSeconds) % kCacheSeconds];
 	data.rayRotation = rayRotation;
+	data.skyFace = skyFiltered ? skyFace : 0;
 	data.updateBudget = passed * static_cast<float>(settings.UpdatesPerSecond);
 	data.nearCorner = nearCorner;
 	data.normalBias = settings.NormalBias * kUnitsPerMetre;
@@ -1310,17 +1325,15 @@ void RTGI::FilterSky()
 	D3D11_TEXTURE2D_DESC sky{};
 	filteredSky->resource->GetDesc(&sky);
 	if (auto* shader = GetShader(kFilterSky)) {
-		const bool whole = !std::exchange(skyFiltered, true);
-		++skyFrame;
+		// The face that UpdateSky has copied, see SkyFace
+		const uint faces = std::exchange(skyFiltered, true) ? 1 : kCubeFaces;
+		skyFace = (skyFace + 1) % kCubeFaces;
 		context->CSSetShader(shader, nullptr, 0);
 		globals::profiler->BeginPass("RTGI::FilterSky");
-		// The sky changes slowly, so only one mip is updated per frame, once all have been written
 		for (uint mip = 0; mip < kCubeMips; ++mip) {
-			if (!whole && skyFrame % kCubeMips != mip)
-				continue;
 			const uint groups = DivideRoundUp(std::max(sky.Width >> mip, 1u), kGroup);
 			Bind({}, { filteredSkyMips[mip].get() });
-			context->Dispatch(groups, groups, kCubeFaces);
+			context->Dispatch(groups, groups, faces);
 		}
 		globals::profiler->EndPass();
 	}

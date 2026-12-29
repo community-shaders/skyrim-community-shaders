@@ -159,6 +159,8 @@ private:
 		uint oldestProbeUse;
 		uint cacheTime;
 		float4 rayRotation;
+		uint skyFace;
+		float pad[3];
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -327,6 +329,7 @@ private:
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 8> packedDepthMips;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kMirrorDepthMips - 1> mirrorDepthMips;
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kCubeMips> filteredSkyMips;
+	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 6> skyFaces;  ///< Each face of skyTexture with all its mips
 	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kRadianceLevels - 1> radianceMips, reachMips;
 	winrt::com_ptr<ID3D11ShaderResourceView> occluderTable;
 	winrt::com_ptr<ID3D11Buffer> probeReadback, matchReadback;
@@ -349,8 +352,8 @@ private:
 	bool probesStale = true;                            ///< All probes must be released
 	uint restart = 0;                                   ///< Mirrors Restart in Common.hlsli
 	bool sceneSettled = false;
-	bool skyFiltered = false;  ///< All mips of the filtered sky have been written once
-	uint skyFrame = 0;         ///< Selects the mip to update. probeFrame stands still while RTGI does not work
+	bool skyFiltered = false;  ///< All faces of the filtered sky have been written once
+	uint skyFace = 0;          ///< The face of the sky to update in this frame
 	bool hadSky = true;
 	uint interiorSun = 0;         ///< InteriorSun() that the stored rays were traced with
 	bool waterTraced = true;      ///< waterReflection must be cleared before use

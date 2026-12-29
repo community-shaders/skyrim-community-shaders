@@ -116,6 +116,8 @@ namespace RTGI
 		uint OldestProbeUse;     // Probes that the screen has not used since this frame are released
 		uint CacheTime;          // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
 		float4 RayRotation;      // Unit quaternion of this frame
+		uint SkyFace;            // First face of the sky that is prefiltered in this frame
+		float3 RTGIPad;
 	};
 
 #	if defined(PROBE_TABLE)

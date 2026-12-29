@@ -48,6 +48,7 @@ namespace RTGI
 
 // Mips are evenly spaced in roughness
 [numthreads(8, 8, 1)] void main(uint3 texel : SV_DispatchThreadID) {
+	texel.z += RTGI::SkyFace;
 	float2 source, target;
 	float mips, faces;
 	RTGI::SkyTexture.GetDimensions(0, source.x, source.y, mips);
