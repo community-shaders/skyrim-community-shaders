@@ -1,3 +1,6 @@
+#ifndef GRASS_LIGHTING_HLSLI
+#define GRASS_LIGHTING_HLSLI
+
 #include "Common/PBRMath.hlsli"
 
 namespace GrassLighting
@@ -65,3 +68,5 @@ namespace GrassLighting
 		return float3x3(T * invmax, B * invmax, N);
 	}
 }
+
+#endif
