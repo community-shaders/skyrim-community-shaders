@@ -3061,7 +3061,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(RAYTRACED_GI) && defined(DEFERRED)
 	RTGI::LightOcclusion lightOcclusion = RTGI::NoLightOcclusion();
-	if (inWorld && !inReflection)
+	bool useLightOcclusion = inWorld && !inReflection;
+#		if defined(CS_HAIR_SHADING)
+	// Marschner hair is also lit from behind, by the same term that the occlusion would darken
+	useLightOcclusion = useLightOcclusion && !(SharedData::hairSpecularSettings.Enabled && SharedData::hairSpecularSettings.HairMode == 1);
+#		endif
+	if (useLightOcclusion)
 		lightOcclusion = RTGI::LoadLightOcclusion(input.Position.xyz, input.WorldPosition.xyz, vertexNormal.xyz);
 	dirDetailedShadow *= RTGI::LightVisibility(lightOcclusion, DirLightDirection);
 #	endif
