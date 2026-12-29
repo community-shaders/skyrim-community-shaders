@@ -39,9 +39,6 @@ public:
 		std::vector<std::string> unknownKeys;
 	};
 
-	static constexpr std::string_view kFailedToLoad = "failed to load";
-	static constexpr std::string_view kLoadedWithIgnoredKeys = "loaded with some settings ignored";
-
 	/** @brief Gets the singleton instance */
 	static BaselineManager* GetSingleton()
 	{
@@ -105,10 +102,9 @@ public:
 	 * @param featureName Feature the file targets
 	 * @param errorMessage Description of the failure
 	 * @param filePath The file, for the issue's file details; may be empty
-	 * @param outcome What became of the file, worded into the issue message
 	 */
 	void ReportFailure(const std::string& packId, const std::string& featureName, const std::string& errorMessage,
-		const std::filesystem::path& filePath = {}, std::string_view outcome = kFailedToLoad);
+		const std::filesystem::path& filePath = {});
 
 	/**
 	 * @brief The Baseline file ExportSettings writes: `Presets/<packName>/Baseline/<Feature>.json`
