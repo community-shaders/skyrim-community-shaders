@@ -91,7 +91,7 @@ public:
 		bool MultiBounce = true;
 		bool TraceReflections = true;  ///< Trace the reflections of water and smooth surfaces instead of taking them from the probes and the game's screen space reflections
 		bool ReflectDynamic = true;    ///< Characters and loose objects in traced reflections
-		bool AmbientOcclusion = true;  ///< For ambient light and reflections, below the probe spacing
+		bool AmbientOcclusion = true;  ///< For ambient light, reflections and all lights, below the probe spacing
 		float NormalBias = 0.1f;       ///< Metres in the finest grid. Doubles with the spacing, like the next
 		float ViewBias = 0.3f;         ///< Metres
 		float SurfaceDistance = 0.3f;  ///< Metres. Probes closer to a surface move away

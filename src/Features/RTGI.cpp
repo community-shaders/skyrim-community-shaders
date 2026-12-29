@@ -85,6 +85,7 @@ namespace
 	constexpr uint kInteriorSuns = 3;
 	constexpr float kMostBoost = 4.0f;
 	constexpr uint kDepthView = 12;
+	constexpr uint kForwardOcclusionView = 58;  // Mirrors LightOcclusion.hlsli
 	constexpr uint kForwardTableView = 32;
 	constexpr uint kForwardVolumeView = 34;
 	constexpr uint kKeptShadowView = 102;  // Mirrors LightLimitFix.hlsli
@@ -395,7 +396,7 @@ void RTGI::DrawSettings()
 	{
 		auto _ = Util::DisableGuard(!settings.DiffuseLight);
 		ImGui::Checkbox(T(TKEY("ambient_occlusion"), "Ambient Occlusion"), &settings.AmbientOcclusion);
-		tooltip(T(TKEY("ambient_occlusion_tooltip"), "Darkens ambient light and reflections in corners and creases."));
+		tooltip(T(TKEY("ambient_occlusion_tooltip"), "Darkens ambient light, reflections and all lights in corners and creases."));
 	}
 
 	ImGui::SeparatorText(T(TKEY("quality"), "Quality"));
@@ -1577,6 +1578,8 @@ void RTGI::BindProbes(SetViews a_set, bool a_bind)
 void RTGI::BindForward()
 {
 	BindProbes(&ID3D11DeviceContext::PSSetShaderResources, true);
+	auto* occlusion = occlusionTexture->srv.get();
+	globals::d3d::context->PSSetShaderResources(kForwardOcclusionView, 1, &occlusion);
 }
 
 void RTGI::UnbindForward()
@@ -1585,6 +1588,7 @@ void RTGI::UnbindForward()
 	auto* context = globals::d3d::context;
 	ID3D11ShaderResourceView* none = nullptr;
 	context->PSSetShaderResources(kForwardWaterView, 1, &none);
+	context->PSSetShaderResources(kForwardOcclusionView, 1, &none);
 }
 
 void RTGI::BindCompute(bool a_bind)
@@ -1799,7 +1803,7 @@ void RTGI::LogStatistics()
 		s.instances, s.placed, s.moving, s.glowing, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.walkFrames, s.stillBuilds, s.unreadable, s.corrected, (s.bytes + fixedBytes) >> 20, s.cpuMs, s.cpuPeakMs, s.dynamicMeshes, s.posedMeshes, s.dynamicMs, s.stillMs, s.meshMs);
 	logger::info("[RTGI] probes: in use {} of {} visible {} traced {} first in turn {} | full rate for {:.0f} | cache tiles {} of {} | settled {}", heldCount, kProbes, seenCount, tracedCount, waitingCount, rateSum, tileCount, kCacheTiles, sceneSettled);
 	const auto& lights = globals::features::lightLimitFix;
-	logger::info("[RTGI] lights {} limited to rooms {} with traced shadows {}", lights.lightCount, lights.roomLightCount, std::ranges::count_if(lights.contactLights, [](const auto& a_light) { return a_light.intensity > 0.0f; }));
+	logger::info("[RTGI] lights {} limited to rooms {}", lights.lightCount, lights.roomLightCount);
 	if (settings.DebugView == kDebugMatch)
 		logger::info("[RTGI] pixels: match {} screen only {} traced only {} sky {}", matchCounts[0], matchCounts[1], matchCounts[2], matchCounts[3]);
 }

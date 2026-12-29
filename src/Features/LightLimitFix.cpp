@@ -716,7 +716,6 @@ void LightLimitFix::UpdateLights()
 						light.lightFlags.set(LightFlags::PortalStrict);
 					}
 
-					bool shadowFadesIn = false;
 					if (bsLight->IsShadowLight()) {
 						auto* shadowLight = static_cast<RE::BSShadowLight*>(bsLight);
 						light.lightFlags.set(LightFlags::ShadowCaster);
@@ -726,11 +725,8 @@ void LightLimitFix::UpdateLights()
 							light.localShadowIndex = static_cast<uint32_t>(caster->slice);
 							light.lightFlags.set(LightFlags::LocalShadow);
 							// Shadowless spots were dropped, so they fade in whole; other casters fade in their shadow instead.
-							const float fadeIn = GetLocalShadowFadeIn(*caster, localShadowFrame);
 							if (shadowLight->GetIsFrustumLight())
-								light.fade *= fadeIn;
-							else
-								shadowFadesIn = fadeIn < 1.0f;
+								light.fade *= GetLocalShadowFadeIn(*caster, localShadowFrame);
 						} else if (IsShadowMapRendered(shadowSceneNode, shadowLight)) {
 							// Lights without a cached slice (cache full or not yet copied) fall back to the engine shadow mask.
 							TryAssignShadowMask(light, shadowLight);
@@ -743,21 +739,20 @@ void LightLimitFix::UpdateLights()
 					SetLightPosition(light, niLight->world.translate);
 
 					if ((light.color.x + light.color.y + light.color.z) * light.fade > 1e-4 && light.radius > 1e-4) {
-						// A light the player carries would shadow everything it lights with the player's body. A shadow map already
-						// shadows the lights that have one, once it has faded in.
-						const bool shadowed = light.lightFlags.any(LightFlags::Shadow, LightFlags::LocalShadow) && !shadowFadesIn;
-						if (light.lightFlags.none(LightFlags::Disabled) && !shadowed && !isPlayerAttached(niLight) && lightsData.size() < NO_CONTACT_LIGHT) {
-							// Intensity and radius decide which lights are traced, so their flicker would show in the shadows.
+						// A light the player carries would shadow everything it lights with the player's body.
+						if (light.lightFlags.none(LightFlags::Disabled) && !isPlayerAttached(niLight)) {
+							// Intensity and radius decide which light a ray is traced to, so their flicker would shuffle the rays.
 							const auto* runtimeData = LLFCommon::RuntimeLightDataExt::Get(niLight);
 							const float restScale = GetFlickerRestScale(niLight, runtimeData->fade);
 							float radius = light.radius;
 							if (bsLight->pointLight && light.lightFlags.any(LightFlags::InverseSquare))
 								radius = CalculateRadius(4.0f * runtimeData->fade * restScale, bsLight->IsShadowLight(), runtimeData->cutoffOverride, runtimeData->size);
-							light.lightFlags.set(LightFlags::ContactShadow);
-							// At a shallow angle the jitter of a flickering light would sweep its shadows across the surface.
-							const RE::NiPoint3 position = GetFlickerRestPosition(niLight, GetFlickerAmplitude(niLight)).value_or(niLight->world.translate) - eyePositionCached;
-							contactLights.resize(lightsData.size());
-							contactLights.push_back({ { position.x, position.y, position.z }, 1.0f / radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade * restScale, 1.0f / std::min(radius, FadeZoneBase), light.sizeBias, light.lightFlags.underlying() });
+							if (radius < CONTACT_MAX_LIGHT_RADIUS && lightsData.size() < MAX_LIGHTS) {
+								light.lightFlags.set(LightFlags::ContactShadow);
+								// At a shallow angle the jitter of a flickering light would sweep its shadows across the surface.
+								const RE::NiPoint3 position = GetFlickerRestPosition(niLight, GetFlickerAmplitude(niLight)).value_or(niLight->world.translate) - eyePositionCached;
+								contactLights.push_back({ { position.x, position.y, position.z }, radius, light.color.Dot({ 0.2126f, 0.7152f, 0.0722f }) * light.fade * restScale });
+							}
 						}
 						lightsData.push_back(light);
 					}
@@ -802,7 +797,6 @@ void LightLimitFix::UpdateLights()
 	auto context = globals::d3d::context;
 
 	lightCount = std::min((uint)lightsData.size(), MAX_LIGHTS);
-	contactLights.resize(lightCount);
 	roomLightCount = static_cast<std::uint32_t>(std::ranges::count_if(lightsData, [](const auto& light) { return light.lightFlags.any(LightFlags::PortalStrict) && light.roomFlags != uint32_t(0); }));
 
 	D3D11_MAPPED_SUBRESOURCE mapped;

@@ -1034,6 +1034,9 @@ bool HasBackLighting()
 #	if defined(RAYTRACED_GI)
 #		include "RTGI/Forward.hlsli"
 #	endif
+#	if defined(RAYTRACED_GI) && defined(DEFERRED)
+#		include "RTGI/LightOcclusion.hlsli"
+#	endif
 
 #	if defined(WETNESS_EFFECTS)
 /** @brief Whether rain follows the model instead of the world, so it does not slide over animated meshes. */
@@ -3056,6 +3059,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float shadowMapDetailedShadow = dirDetailedShadow;
 
+#	if defined(RAYTRACED_GI) && defined(DEFERRED)
+	RTGI::LightOcclusion lightOcclusion = RTGI::NoLightOcclusion();
+	if (inWorld && !inReflection)
+		lightOcclusion = RTGI::LoadLightOcclusion(input.Position.xyz, input.WorldPosition.xyz, vertexNormal.xyz);
+	dirDetailedShadow *= RTGI::LightVisibility(lightOcclusion, DirLightDirection);
+#	endif
+
 #	if defined(EMAT) && defined(LANDSCAPE)
 	// The terrain parallax shadow base height (sh0) is read only by the directional shadow below and by
 	// point-light shadows (hasTerrainParallaxShadow), so it is sampled here, once the directional light's
@@ -3325,9 +3335,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 
 #			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
-	ScreenSpaceShadows::LocalContact localContact = (ScreenSpaceShadows::LocalContact)0;
-	if (numClusteredLights > 0)
-		localContact = ScreenSpaceShadows::LoadLocalContact(input.Position.xy, viewPosition.z);
+#				if defined(DO_ALPHA_TEST)
+	// Leaves shade each other in slivers thinner than the trace can resolve, which shimmers.
+	const float localContactVisibility = 1.0;
+#				else
+	const float localContactVisibility = numClusteredLights > 0 ? ScreenSpaceShadows::GetLocalContactShadow(input.Position.xy, viewPosition.z) : 1.0;
+#				endif
 	const float3 contactFaceNormal = normalize(-cross(ddx(input.WorldPosition.xyz), ddy(input.WorldPosition.xyz)));
 #			endif
 
@@ -3345,7 +3358,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				continue;
 #			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
 			if (light.lightFlags & LightLimitFix::LightFlags::ContactShadow)
-				localContactShadow = ScreenSpaceShadows::GetLocalContactShadow(localContact, clusteredLightIndex);
+				localContactShadow = localContactVisibility;
 #			endif
 		}
 
@@ -3420,6 +3433,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float pointLightShadow = lightShadow * parallaxShadow;
 		// Transmission and other soft light keep pointLightShadow: they are lit from behind.
 		float pointLightDetailedShadow = pointLightShadow;
+#			if defined(RAYTRACED_GI) && defined(DEFERRED)
+		pointLightDetailedShadow *= RTGI::LightVisibility(lightOcclusion, normalizedLightDirection);
+#			endif
 #			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
 		if (lightIndex >= LightLimitFix::NumStrictLights && (light.lightFlags & LightLimitFix::LightFlags::ContactShadow))
 			pointLightDetailedShadow *= ScreenSpaceShadows::GetLocalContactFaceShadow(contactFaceNormal, normalizedLightDirection);

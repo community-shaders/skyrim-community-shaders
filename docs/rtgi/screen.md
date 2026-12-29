@@ -161,10 +161,11 @@ the occluder and the surface. CORTAO also returns the bent normal, the mean unoc
 the visibility describe a cone of open directions, and the share of the specular lobe inside that cone darkens the light
 of the probes. Traced reflections are not darkened, as their rays start at the surface.
 
-Direct lights do not use it. In a test scene with known shadows, a bent normal gave larger errors than no shadow at all.
-Screen Space Shadows instead shadows the two lights without a shadow map that add most to a pixel, by tracing the depth
-buffer towards them. The setting _Distance_, 1 m by default, limits how far, and what is in the farther half of it counts
-less. The shadows fade out between 44 and 59 m from the camera. Particle lights and those the player carries have none.
+`LightOcclusion.hlsli` darkens the sun and all local lights with it as well, whether or not they have a shadow map. From the
+bent normal and the visibility it derives a horizon around the surface, which is higher on the side away from the bent
+normal, and a light fades out below it. This costs no extra pass. It is only a rough guess of where the occluders are: in a
+test scene with known shadows, the mean error was 8 to 9 %, against 7 to 8 % without any shadow. Grass and the first person
+model are left out. Screen Space Shadows works as without RTGI, and both multiply.
 
 CORTAO takes 8 samples per pixel. The spatial filter removes the noise that temporal anti-aliasing alone would leave. The
 files in `CORTAO` are Carbon Engine's and must stay unchanged apart from include paths.

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <atomic>
 #include <map>
 
@@ -41,58 +40,56 @@ public:
 
 	BendSettings bendSettings;
 
-	/** @brief Short shadows of clustered local lights. The surfaces in the depth buffer block a light as discs, without accumulation over frames. The sun stays on Bend. */
+	/** @brief Contact shadows for clustered local lights (the sun stays on Bend), kept short and traced without accumulation over frames. */
 	struct LocalContactSettings
 	{
 		bool LocalContactEnable = true;  ///< On by default.
 		float LocalContactStrength = 1.0f;
-		float LocalContactDistance = 1.0f;   ///< How far from a surface objects shadow it, in metres.
-		float LocalContactThickness = 4.6f;  ///< Assumed depth of objects, in units.
 	};
 
 	LocalContactSettings localContact;
 
-	static constexpr float CONTACT_MAX_DISTANCE = 4096.0f;  ///< Mirrors MAX_DISTANCE in LocalContactCS.hlsl.
+	static constexpr uint32_t MAX_CONTACT_LIGHTS = 64;      ///< Mirrored in LocalContactCS.hlsl; one thread per light in its 8x8 groups.
+	static constexpr float CONTACT_MAX_DISTANCE = 1024.0f;  ///< Mirrors MAX_DISTANCE in LocalContactCS.hlsl.
 
 	struct alignas(16) LocalContactCB
 	{
 		float FullSize[2];
 		float OutputSize[2];
 		float Strength;
-		float Thickness;
-		float Distance;  ///< In units
-		float pad;
+		uint32_t LightCount;
+		uint32_t pad[2];
+		struct alignas(16) Light
+		{
+			float3 Position;
+			float InvRange;
+			float Intensity;
+			float Strength;
+			float Reach;
+			float pad;
+		} Lights[MAX_CONTACT_LIGHTS];
 	};
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 
 	ConstantBuffer* localContactCB = nullptr;
-	std::unique_ptr<Buffer> localContactLights;       ///< LightLimitFix::contactLights.
-	std::unique_ptr<Texture2D> localContactSurfaces;  ///< Depth and normal at half resolution.
-	std::unique_ptr<Texture2D> localContactTraced;    ///< Two lights per texel with their visibility, before the blur.
-	std::unique_ptr<Texture2D> localContactTexture;   ///< Half-resolution result, read by lighting at t46.
-	std::array<uint32_t, 2> localContactSize{};       ///< Texels of it in use at the last render size.
+	std::unique_ptr<Texture2D> localContactTexture;       ///< Half-resolution result read by lighting at t46.
+	std::unique_ptr<Texture2D> localContactTraceTexture;  ///< Quarter-resolution trace result, input of the blur.
 
-	enum LocalContactShader : uint32_t
-	{
-		kSurfaces,
-		kTrace,
-		kBlur,
-		kLocalContactShaders
-	};
-	std::array<winrt::com_ptr<ID3D11ComputeShader>, kLocalContactShaders> localContactShaders;
+	winrt::com_ptr<ID3D11ComputeShader> localContactShader;
+	winrt::com_ptr<ID3D11ComputeShader> localContactBlurShader;
 	Util::AsyncShaderSet pendingLocalContactShader;
 	std::atomic_bool localContactInvalidateRequested{ false };
 	std::uint64_t localContactFailureGeneration = UINT64_MAX;  ///< Compile failure generation of the last queued compile; UINT64_MAX queues one now.
 
-	/** @brief Uploads the lights that cast contact shadows. @return False when none of them reaches a place in view. */
-	bool UploadContactLights();
-	/** @brief Creates the textures and the light buffer of the local contact passes. */
-	void CreateLocalContactResources();
-	/** @brief True once every shader is ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
+	/** @brief Fills the light list with the nearest lights in view. */
+	void GatherContactLights(LocalContactCB& a_data);
+	/** @brief Creates the local contact textures. */
+	void CreateLocalContactTexture();
+	/** @brief True once the trace and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
 	bool LocalContactShaderReady();
 	/**
-	 * @brief Traces the shadows of local lights. Needs Light Limit Fix.
-	 * @return False when the pass could not run; the caller then leaves t46 unbound so lighting skips it.
+	 * @brief Traces and blurs local-light contact shadows. Needs Light Limit Fix.
+	 * @return False when the pass could not run or no light is in view; the caller then leaves t46 unbound so lighting skips it.
 	 */
 	bool DrawLocalContactShadows();
 
