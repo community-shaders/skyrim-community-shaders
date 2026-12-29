@@ -1,4 +1,4 @@
-#include "RTGI/Common.hlsli"
+#include "RTGI/Placement.hlsli"
 
 namespace RTGI
 {
@@ -11,92 +11,32 @@ RWStructuredBuffer<uint> ProbeInfoRW : register(u0);
 RWStructuredBuffer<uint> ProbeOffsetRW : register(u1);
 RWStructuredBuffer<float> ProbeAgeRW : register(u2);  // Seconds since the last update
 
-// The rays that place the probe of a group. All threads load them at once, and one evaluates them
-groupshared float GroupRanges[RTGI::FEW_RAYS];
-groupshared float3 GroupTowards[RTGI::FEW_RAYS];
-groupshared uint GroupWater;                  // Whether one of them met the surface of water nearby
+groupshared uint GroupWater;                  // Whether one of the rays that place the probe met the surface of water nearby
 groupshared float2 GroupRain[RTGI::THREADS];  // Weight of a thread's rays towards the rain's origin that see the sky, and of all
 
 namespace RTGI
 {
-	// How far a probe can move in a direction, away from a surface at a distance of nearest: to the middle of a gap, and
-	// half way to any surface beside its path. The direction itself is not traced, and close to a corner the ray next to it
-	// may miss a wall
-	float Room(uint count, float3 direction, float nearest)
-	{
-		float closest = 0.0, ahead = 0.0, beside = 1e30;
-		[loop] for (uint ray = 0; ray < PlacingRays(count); ray++)
-		{
-			float along = dot(GroupTowards[ray], direction), range = abs(GroupRanges[ray]);
-			if (along <= 0.0 || range <= 0.0)
-				continue;
-			beside = min(beside, range / along);
-			if (along > closest) {
-				closest = along;
-				ahead = along * range;
-			}
-		}
-		return 0.5 * max(min(ahead - nearest, beside), 0.0);
-	}
-
 	// Moves a probe out of geometry and away from surfaces, and deactivates it inside geometry or far from any surface. It
 	// only uses rays that never change their directions, as a probe would not settle otherwise
 	void Move(uint probe, uint count)
 	{
 		uint info = ProbeInfoRW[probe];
 		float spacing = GridSpacing(ProbeGrid(info));
-		uint backfaces = 0, traced = 0, backRay = 0, frontRay = 0;
-		float nearestBack = 1e30, nearestFront = 1e30;
 		bool near = GroupWater != 0;
 		[loop] for (uint ray = 0; ray < PlacingRays(count); ray++)
-		{
-			float range = GroupRanges[ray];
-			if (range == 0.0)
-				continue;
-			traced++;
-			if (range < 0.0) {
-				backfaces++;
-				if (-range < nearestBack) {
-					nearestBack = -range;
-					backRay = ray;
-				}
-			} else {
-				if (range < nearestFront) {
-					nearestFront = range;
-					frontRay = ray;
-				}
-				near = near || InNextCell(range, GroupTowards[ray], spacing);
-			}
-		}
-
+			near = near || (GroupRanges[ray] > 0.0 && InNextCell(GroupRanges[ray], GroupTowards[ray], spacing));
+		uint backfaces, traced;
+		float3 offset = UnpackOffset(ProbeOffsetRW[probe], spacing), target = WantedOffset(PlacingRays(count), offset, spacing, backfaces, traced);
 		bool inside = backfaces * 4 > traced;
-		float wanted = MinFrontfaceDistance;
-		float reach = 0.45 * spacing;  // Keeps the probe in its cell
-		float3 offset = UnpackOffset(ProbeOffsetRW[probe], spacing), target = offset;
-		if (inside) {
-			// Through the nearest back face, and a little further as distances are rounded
-			target += GroupTowards[backRay] * (nearestBack + max(0.5 * wanted, 0.01 * spacing));
-			if (length(target) >= reach)
-				target = offset;
-		} else if (nearestFront < wanted) {
-			// Away from a surface that is too close, up to the edge of the cell. Sliding along that edge would bring the probe
-			// to the next surface, and from there back again
-			float3 away = -GroupTowards[frontRay];
-			float along = dot(offset, away);
-			float edge = sqrt(max(along * along + reach * reach - dot(offset, offset), 0.0)) - along;
-			target += away * max(min(min(wanted - nearestFront, Room(count, away, nearestFront)), edge), 0.0);
-		} else {
-			// Back towards the grid point if there is enough room
-			float moved = length(offset);
-			if (moved > 0.0)
-				target -= offset / moved * min(nearestFront - wanted, moved);
-		}
 
 		// A moved probe is traced again as soon as possible, without the history of the old place. One that keeps moving between
 		// two surfaces would cost rays in every frame, so after PROBE_MOVES moves in a row the trace that follows a move does not
 		// move it again, and it stays until its regular update
-		uint moves = info >> PROBE_MOVES_SHIFT & PROBE_MOVES, before = info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES, updates = min(before + 1, PROBE_UPDATES);
-		bool moving = distance(target, offset) > 0.02 * spacing;
+		uint moves = info >> PROBE_MOVES_SHIFT & PROBE_MOVES, before = info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES;
+		// An update that drops the stored light is the first one again
+		uint updates = info & PROBE_RELIT ? 1 : min(before + 1, PROBE_UPDATES);
+		// SettleProbesCS.hlsl has placed new probes with the fixed rays. Those of an update with few rays differ, and would undo it
+		bool moving = count == RAYS_PER_PROBE && Moves(offset, target, spacing);
 		if (moving && (moves < PROBE_MOVES || before > 0)) {
 			ProbeOffsetRW[probe] = PackOffset(target, spacing);
 			updates = 0;

@@ -114,8 +114,8 @@ private:
 	static constexpr uint kFewRays = 64;       ///< Per probe in a frame with many new ones
 	static constexpr uint kMostRays = 524288;  ///< Of all probes per frame
 	// Of the radiance cache. Mirrors RadianceCache.hlsli
-	static constexpr uint kCacheBuckets = 4096;
-	static constexpr uint kCacheTiles = 65536;
+	static constexpr uint kCacheBuckets = 8192;
+	static constexpr uint kCacheTiles = 131072;
 	static constexpr uint kCacheCells = 64;            ///< Of a tile, at the finest level
 	static constexpr uint kCacheTile = 85;             ///< Of all levels
 	static constexpr uint kMostCacheUpdates = 131072;  ///< Cells per frame that get new light
@@ -187,6 +187,7 @@ private:
 		kRequestNear,
 		kPlace,
 		kSchedule,
+		kSettle,
 		kTrace,
 		kLightCache,
 		kUpdateCache,

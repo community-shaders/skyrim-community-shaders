@@ -216,12 +216,6 @@ namespace RTGI
 		return light.roomFlags[bit >> 5] >> (bit & 31) & 1;
 	}
 
-	// Whether a ray started within an object. Leaves, tents and other sheets have no inside
-	bool IsInside(Hit hit)
-	{
-		return !hit.frontFace && !(LoadInstance(hit.instance).flags & INSTANCE_HOLLOW);
-	}
-
 	struct LitHit
 	{
 		float3 light;      // Radiance towards the ray, without what the light around the hit adds

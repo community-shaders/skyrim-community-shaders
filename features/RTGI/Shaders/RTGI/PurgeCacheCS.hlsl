@@ -6,7 +6,7 @@ RWStructuredBuffer<uint> CacheStateRW : register(u1);
 RWStructuredBuffer<uint> CountsRW : register(u2);
 
 // Releases the tiles that no ray has hit for a while, and all if the scene or its light has changed. If all tiles of a bucket
-// are in use, the one that has waited longest for a ray makes room for new ones
+// are in use, the one that has waited longest for a ray makes room for new ones, unless rays still hit all of them
 [numthreads(64, 1, 1)] void main(uint bucket : SV_DispatchThreadID) {
 	static const uint SET = 64, TILES = 4;  // Mirrors ScheduleProbesCS.hlsl
 	uint first = bucket * RTGI::CACHE_BUCKET, tile, kept = 0, oldest = first;
@@ -19,7 +19,7 @@ RWStructuredBuffer<uint> CountsRW : register(u2);
 		if (CacheUse[tile] < CacheUse[oldest])
 			oldest = tile;
 	}
-	if (kept == RTGI::CACHE_BUCKET) {
+	if (kept == RTGI::CACHE_BUCKET && CacheUse[oldest] < RTGI::OldestProbeUse) {
 		release[oldest - first] = true;
 		kept--;
 	}

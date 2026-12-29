@@ -77,27 +77,32 @@ Many rays hit the same surfaces: neighbouring probes see the same walls, and see
 that arrives at these surfaces is therefore kept, and all rays read it. The cache is a port of the one in GI-1, from
 AMD's Capsaicin, with its idea of a hash table instead of a grid: only places that rays hit take memory.
 
-**Cells.** The hash of a position, a rough normal and a cell size gives one of 4096 buckets with 16 tiles each. A tile
+**Cells.** The hash of a position, a rough normal and a cell size gives one of 8192 buckets with 16 tiles each. A tile
 covers 8x8 cells on the surface. Tiles wider than 1.8 m are only 1.8 m or two cells deep, so that a floor and the roof
 above it have their own. A cell is as wide as 4 % of its distance from the camera, rounded down to a power of two, and
 at least 6 cm. Three coarser levels with 4x4, 2x2 and one cell hold means of the finer ones. Rays that are shorter than
 a tile have tiles of their own, or light from the other side of a thin wall would share the cell. A tile that no ray has
 hit for seven to eight seconds is released. If all tiles of a bucket are in use, the one that has waited longest for a
-ray is released too, so that every bucket has room for a new place in every frame. Hits that still find none only get
-[leaked skylight](#leaked-skylight) in that frame. Riverwood, the largest view measured, uses about 50,000 of the 65,536
-tiles.
+ray is released too, unless rays have hit all of them within the last one to two seconds. Hits that find no tile only get
+[leaked skylight](#leaked-skylight). Riverwood, the largest view measured, uses about 60,000 of the 131,072 tiles, and at
+that number, by estimate, only about one bucket in 250 is full.
+
+**Moving.** When the camera moves, the cells of a place change their size. A new cell therefore starts with the light of
+the cell that is one size larger or smaller at the same place, if there is one. That light may be old, so it counts as
+two samples at most.
 
 **Update.** Four passes run between the tracing of the probes' rays and the blending:
 
-1. `TraceProbesCS` finds the cell of each hit. If the cell is new or its last update was at least half a second ago, it
-   is listed once.
+1. `TraceProbesCS` finds the cell of each hit. If the cell has fewer than four samples or its last update was at least
+   half a second ago, it is listed once.
 2. `LightCacheCS` lights the listed cells. It adds the sun and the lamps with one shadow, as described above, and sends
    one ray in a random direction for the bounced light.
 3. `UpdateCacheCS` averages the bounced light for the coarser levels.
 4. `ResolveRaysCS` multiplies the light of the cell by the colour of each hit and adds it to the ray.
 
-A cell is lit again when a ray hits it and its last update was at least half a second ago. This limits the cost per cell
-and second, whatever the frame rate is and however many rays hit it. Cells that rays hit less often are lit less often.
+A settled cell is lit again when a ray hits it and its last update was at least half a second ago. This limits the cost
+per cell and second, whatever the frame rate is and however many rays hit it. Cells that rays hit less often are lit
+less often.
 
 **Blending.** One update is noisy, as it follows one ray and looks up one shadow. The light of lamps and sun keeps 37 %
 after a quarter of a second, bounced light 37 % after two seconds. For bounced light that is as steady as the mean of
@@ -106,8 +111,9 @@ therefore half as sharp as the light of lamps and sun.
 
 **What differs from GI-1.** GI-1 lights each hit in every frame with one lamp and averages up to 16 of these samples. It
 has a denoiser behind it, and hardware that traces rays. Here all lamps count, and a cell is lit at most every half
-second. GI-1 stores the light that a surface sends out, by the direction of the ray, for shiny materials. The hits here
-are matte, so a cell stores the light that arrives, and all rays share it.
+second once it has settled. GI-1 stores the light that a surface sends out, by the direction of the ray, for shiny
+materials. The hits here are matte, so a cell stores the light that arrives, and all rays share it.
+[comparison-cache.md](comparison-cache.md) compares the cache with those of Unreal Engine 5.
 
 Light at hits is less sharp than on screen: the edge of a shadow in the cache is as wide as a cell. Probes average much
 larger areas. Reflections compute the lamps for every hit, so their shadows stay sharp.

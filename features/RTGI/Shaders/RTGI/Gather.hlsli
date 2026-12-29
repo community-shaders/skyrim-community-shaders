@@ -91,6 +91,13 @@ namespace RTGI
 		{
 			return known / max(whole, 1e-6);
 		}
+
+		// The same on screen, where probes are only missing for a frame, or if there are too many. Then a quarter of a cell is
+		// enough for the whole, as its light is mostly closer to that of the others than the ambient light
+		float ShareOnScreen()
+		{
+			return saturate(4.0 * Share());
+		}
 	};
 
 	// Square root of the light of a probe at a distance from it
@@ -106,18 +113,25 @@ namespace RTGI
 		float known;  // Share of the light that the probes know
 	};
 
-	// Cosine weighted mean radiance over the hemisphere around each direction, from the eight probes around a surface, times
-	// the share that they know. The directions share the probes' weights, which cost more than the light. onScreen: false for
+	// Cosine weighted mean radiance over the hemisphere around each direction, from the eight probes around a surface, or those
+	// of two grids where they meet, times the share that they know. The directions share the probes' weights, which cost more than the light. onScreen: false for
 	// ray hits, whose light may come back to the probes. They leave out what would grow with every round: an environment term
 	// of image based lighting that is made from the probes, and the gradients, whose errors add light on average
 	Gathered GatherKnown(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool onScreen)
 	{
-		GridCell at = FindCell(surface, normal, view);
+		GridPair grids = FindGrids(surface);
 		Gathered result = (Gathered)0;
 		uint d;
-		float share = at.share;
-		[branch] if (share > 0.0)
+		[loop] for (uint g = 0; g < grids.count; g++)
 		{
+			GridCell at = CellOf(grids, g, surface, normal, view);
+			if (at.share <= 0.0)
+				continue;
+			float3 light[GATHER_DIRECTIONS];
+			[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)
+			{
+				light[d] = 0.0;
+			}
 			float weightSum = 0.0;
 			Knowledge cell = (Knowledge)0;
 			[loop] for (uint i = 0; i < 8; i++)
@@ -133,18 +147,18 @@ namespace RTGI
 				float3 away = onScreen ? surface - probePosition : 0.0;
 				[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)
 				{
-					result.light[d] += weight * ProbeIrradiance(tile, towards[d], away, at.spacing);
+					light[d] += weight * ProbeIrradiance(tile, towards[d], away, at.spacing);
 				}
 				weightSum += weight;
 			}
-			share *= weightSum > 0.0 ? cell.Share() : 0.0;
+			float share = weightSum > 0.0 ? at.share * (onScreen ? cell.ShareOnScreen() : cell.Share()) : 0.0;
 			[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)
 			{
-				float3 mean = result.light[d] / max(weightSum, 1e-30);
-				result.light[d] = share * mean * mean;
+				float3 mean = light[d] / max(weightSum, 1e-30);
+				result.light[d] += share * mean * mean;
 			}
+			result.known += share;
 		}
-		result.known = share;
 		return result;
 	}
 
@@ -217,11 +231,10 @@ namespace RTGI
 	// it changes between two grids, these are the probes of both
 	void MarkProbe(float3 surface, float3 normal, float3 view, uint i)
 	{
-		float left;
-		uint grid = FinestGrid(surface, left);
-		if (i >= 8 && (grid == GRIDS - 1 || left >= 1.0))
+		GridPair grids = FindGrids(surface);
+		if (i / 8 >= grids.count)
 			return;
-		GridCell at = CellAround(surface, normal, view, grid + i / 8);
+		GridCell at = CellAround(surface, normal, view, grids.first + i / 8);
 		if (at.share <= 0.0)
 			return;
 		uint place = TablePlace(at.corner + CellCorner(i & 7), at.grid), entry = ProbeTable[place], probe = entry - TABLE_PROBES;

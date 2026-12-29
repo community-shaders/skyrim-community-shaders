@@ -10,6 +10,7 @@ runs in compute shaders (`cs_5_0`) on the game's own D3D11 device and needs no r
 | [probes.md](probes.md)                     | Where probes are placed, what they store, when they update                              |
 | [comparison.md](comparison.md)             | Every difference to stock DDGI, with its reason                                         |
 | [comparison-lumen.md](comparison-lumen.md) | The same for Lumen at Medium, which also lights the scene with world probes             |
+| [comparison-cache.md](comparison-cache.md) | How Unreal Engine 5 keeps the light of surfaces that rays hit, next to our cache        |
 | [shading.md](shading.md)                   | How a ray hit is lit: shadow maps, light grid, light selection, radiance cache, bounces |
 | [screen.md](screen.md)                     | How pixels read the probes: diffuse, reflections, occlusion, water                      |
 
@@ -18,8 +19,8 @@ runs in compute shaders (`cs_5_0`) on the game's own D3D11 device and needs no r
 - Light that matches the visible geometry, including what is off screen.
 - Playable on old hardware. The reference machine is a laptop with a Radeon Pro 5300M (4 GB) and an i7-9750H, rendering
   at 1280x720.
-- A bounded cost. A fixed number of probes is updated per second, whatever the frame rate is. Only new probes can exceed
-  it, see [Updates](probes.md#updates).
+- A bounded cost. A fixed number of probes is updated per second, whatever the frame rate is. New probes can exceed it, and it doubles
+  while many probes wait after a jump of all light, see [Updates](probes.md#updates).
 - Correct results with the game's gamma space lighting and with Linear Lighting.
 
 ## Overview
@@ -47,7 +48,7 @@ flowchart LR
 
 | When                                     | Function              | Work                                                                                                                                                                                                                                                                                                          |
 | ---------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| After the depth prepass                  | `Prepass`             | Ambient occlusion from the prepass depth. Binds the last frame's probes for the G-buffer pass, where surfaces only read how much of the rain reaches them                                                                                                                                                     |
+| After the depth prepass                  | `Prepass`             | Ambient occlusion from the prepass depth. Binds the last frame's probes for the G-buffer pass, where surfaces read how much of the rain reaches them, and the occlusion for the sun and local lights                                                                                                          |
 | After the G-buffer, before the composite | `DrawIrradiance`      | Updates the BVH, schedules probes, traces, lights the radiance cache, updates the atlases, prefilters the sky, renders the probes' light around the camera into a small cube map for fog and raindrops, gathers irradiance for the screen, effects and water, binds the updated probes for the forward passes |
 | Deferred composite                       | `DeferredCompositeCS` | Applies irradiance, occlusion and reflections                                                                                                                                                                                                                                                                 |
 | After the composite                      | `ReflectOnSurfaces`   | Traces what smooth surfaces reflect, on screen first and then through the scene, and adds it to their colour                                                                                                                                                                                                  |
@@ -71,6 +72,7 @@ whenever they have arrived.
 | `features/RTGI/Shaders/RTGI/Common.hlsli`          | Grids, atlas layout, ray directions                           |
 | `features/RTGI/Shaders/RTGI/PlaceProbesCS.hlsl`    | Gives requested grid points a probe                           |
 | `features/RTGI/Shaders/RTGI/ScheduleProbesCS.hlsl` | Releases probes and picks those to update                     |
+| `features/RTGI/Shaders/RTGI/SettleProbesCS.hlsl`   | Moves new probes out of geometry before their first light     |
 | `features/RTGI/Shaders/RTGI/MoveProbesCS.hlsl`     | Moves probes out of geometry, switches off useless ones       |
 | `features/RTGI/Shaders/RTGI/Bvh.hlsli`             | Traversal                                                     |
 | `features/RTGI/Shaders/RTGI/Shading.hlsli`         | Lighting of ray hits                                          |
@@ -104,7 +106,7 @@ Timings only compare while everything fits into video memory. At higher presets 
 GB of the reference machine, and what spills into system memory costs several milliseconds. In the two interiors above
 about 350 MB did so with RTGI and less than 150 MB with `dev`, so the difference there may be too large.
 
-**Memory.** The probes take about 157 MB of video memory, the radiance cache 66 MB, and the textures and buffers that
+**Memory.** The probes take about 157 MB of video memory, the radiance cache 127 MB, and the textures and buffers that
 depend on the resolution about 38 MB more at 1280x720. The BVH and the baked samples take about 120 MB from the start,
 and more in places that fill their buffers. These buffers keep the size of the largest place visited until the game
 exits. Meshes of earlier places stay in them until the space is needed, so a short trip does not build their BVHs again.

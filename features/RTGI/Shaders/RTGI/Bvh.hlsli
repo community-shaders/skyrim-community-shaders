@@ -465,6 +465,12 @@ namespace RTGI
 		}
 		return found;
 	}
+
+	// Whether a ray started within an object. Leaves, tents and other sheets have no inside
+	bool IsInside(Hit hit)
+	{
+		return !hit.frontFace && !(LoadInstance(hit.instance).flags & INSTANCE_HOLLOW);
+	}
 }
 
 #endif  // __RTGI_BVH_HLSLI__

@@ -67,18 +67,15 @@ namespace RTGI
 		return float4(ProbeRadiance(tile, direction, level), sky);
 	}
 
-	// Radiance in xyz, and in w the visibility of the sky, whose light is left out. level selects the width of the lobe, from
-	// the narrowest (0) to IRRADIANCE_LEVEL. remaining receives the share that the probes do not know
-	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float level, float empty, out float remaining)
+	// What the probes of a cell contribute, see ReflectGrid. known receives their share
+	float4 ReflectCell(GridCell at, float3 surface, float3 normal, float3 direction, float level, float empty, out float known)
 	{
 		// The reflection maps are used up to their last level, and beyond it the irradiance map fades in
 		float wide = saturate(level - float(RADIANCE_LEVELS - 1));
 		uint sharper = min(uint(level), RADIANCE_LEVELS - 2);
 		float blend = min(level - float(sharper), 1.0);
-		GridCell at = FindCell(surface, normal, view);
-		float share = at.share;
-		remaining = 1.0;
-		if (share <= 0.0)
+		known = 0.0;
+		if (at.share <= 0.0)
 			return 0.0;
 		uint2 tiles[8];
 		float3 from[8];  // The surface as seen from the probe
@@ -100,8 +97,7 @@ namespace RTGI
 		}
 		if (weightSum <= 0.0)
 			return 0.0;
-		share *= cell.Share();
-		remaining = 1.0 - share;
+		known = at.share * cell.ShareOnScreen();
 
 		// Each probe costs up to 8 texture samples below. Leaves out those that hardly count, which are most behind walls and
 		// near the faces of a cell. All lose the same weight, so that none drops out with a visible step
@@ -139,7 +135,24 @@ namespace RTGI
 			}
 		}
 		broad /= weightSum;
-		return share * ((1.0 - wide) * narrow / max(narrowSum, 1e-30) + float4(wide * broad * broad, 0.0));
+		return known * ((1.0 - wide) * narrow / max(narrowSum, 1e-30) + float4(wide * broad * broad, 0.0));
+	}
+
+	// Radiance in xyz, and in w the visibility of the sky, whose light is left out. level selects the width of the lobe, from
+	// the narrowest (0) to IRRADIANCE_LEVEL. remaining receives the share that the probes do not know
+	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float level, float empty, out float remaining)
+	{
+		GridPair grids = FindGrids(surface);
+		float4 result = 0.0;
+		remaining = 1.0;
+		[loop] for (uint g = 0; g < grids.count; g++)
+		{
+			float known;
+			result += ReflectCell(CellOf(grids, g, surface, normal, view), surface, normal, direction, level, empty, known);
+			remaining -= known;
+		}
+		remaining = max(remaining, 0.0);
+		return result;
 	}
 
 	// The same with the sky, or the ambient light without one, for what the probes do not know.  empty: length of a ray that has hit nothing yet

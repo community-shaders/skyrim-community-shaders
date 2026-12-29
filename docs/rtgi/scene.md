@@ -10,8 +10,8 @@ placed instances. What an object is decides its tree:
 | Dynamic | Characters with what they carry, and all that Havok can push | Every frame, within 3500 game units (50 m) | Reflections                                       |
 
 The probes therefore see a mill wheel turn and a door open, but not the people in a room or the plates on a table. Only
-the shadows of those reach the probes, through the [shadow maps](shading.md#shadows). Probes collect light over about a
-second, and longer far away, so the light of moving scenery follows it with that delay.
+the shadows of those reach the probes, through the [shadow maps](shading.md#shadows). Probes collect light over a few
+seconds, and longer far away, so the light of moving scenery follows it with that delay.
 
 ## Following the scene graph
 

@@ -73,6 +73,7 @@ namespace
 	constexpr uint kDebugDynamic = 13;
 	constexpr uint kDebugViews = 14;
 	constexpr uint kSceneViews = 31;
+	constexpr uint kProbeInfoView = 7;  // The offsets of the probes follow
 	constexpr uint kFilteredSkyView = 19;
 	constexpr uint kMasksView = 10;  // For the passes of GatherScreen and the debug views. FilterSkyCS has the sky there
 	constexpr uint kListView = 11;
@@ -544,7 +545,7 @@ RTGI::Problem RTGI::FindProblem()
 	if (outOfMemory)
 		return Problem::kMemory;
 	// Without the others only their own effect is missing
-	constexpr std::array kNeeded{ kBake, kBakeLandscape, kReset, kPurgeCache, kRequestNear, kPlace, kSchedule, kTrace, kLightCache, kUpdateCache, kResolveRays, kBlendIrradiance, kBlendDistance, kBlendRadiance, kMove, kFilterSky, kFarField, kSelectBlocks, kGatherBlocks, kUpscale, kGatherMissed, kGatherVolume };
+	constexpr std::array kNeeded{ kBake, kBakeLandscape, kReset, kPurgeCache, kRequestNear, kPlace, kSchedule, kSettle, kTrace, kLightCache, kUpdateCache, kResolveRays, kBlendIrradiance, kBlendDistance, kBlendRadiance, kMove, kFilterSky, kFarField, kSelectBlocks, kGatherBlocks, kUpscale, kGatherMissed, kGatherVolume };
 	Problem found = Problem::kNone;
 	for (const auto kernel : kNeeded) {
 		if (GetShader(kernel))
@@ -877,6 +878,7 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 		L"Data\\Shaders\\RTGI\\RequestNearCS.hlsl",
 		L"Data\\Shaders\\RTGI\\PlaceProbesCS.hlsl",
 		L"Data\\Shaders\\RTGI\\ScheduleProbesCS.hlsl",
+		L"Data\\Shaders\\RTGI\\SettleProbesCS.hlsl",
 		L"Data\\Shaders\\RTGI\\TraceProbesCS.hlsl",
 		L"Data\\Shaders\\RTGI\\LightCacheCS.hlsl",
 		L"Data\\Shaders\\RTGI\\UpdateCacheCS.hlsl",
@@ -1262,14 +1264,19 @@ void RTGI::UpdateProbes()
 	Bind({ cacheUse->SRV() }, { cacheKeys->UAV(), cacheState->UAV(), probeCounts->UAV() });
 	Run(kPurgeCache, "RTGI::PurgeCache", kCacheBuckets / kGroup);
 
+	constexpr uint kPerProbe = 3 * sizeof(uint);  // Offset into the arguments
 	BindFrame();
+	Bind({}, { probeOffset->UAV(), probeInfo->UAV() });
+	RunIndirect(kSettle, "RTGI::SettleProbes", traceArguments->resource.get(), kPerProbe);
+	Bind({}, {});
+	const std::array placed{ probeInfo->SRV(), probeOffset->SRV() };
+	context->CSSetShaderResources(kProbeInfoView, static_cast<UINT>(placed.size()), placed.data());
 	constexpr std::array<uint, 2 * kArguments> kNoUpdates{ 0, 1, 1, 0, 0, 1, 1, 0 };
 	context->UpdateSubresource(cacheArguments->resource.get(), 0, nullptr, kNoUpdates.data(), 0, 0);
 	Bind({}, { rays->UAV(), rayCells->UAV(), cacheKeys->UAV(), cacheUse->UAV(), cacheTiles->UAV(), cacheUpdates->UAV(), cacheArguments->uav.get(), cacheState->UAV() });
 	RunIndirect(kTrace, "RTGI::TraceProbes", traceArguments->resource.get());
 	LightCache();
 
-	constexpr uint kPerProbe = 3 * sizeof(uint);  // Offset into the arguments
 	Bind({}, {});
 	ReleaseViews();
 	Bind({ traceList->SRV(), rays->SRV(), probeInfo->SRV(), probeAge->SRV() }, { irradianceAtlas->uav.get() });

@@ -35,7 +35,7 @@
 namespace RTGI
 {
 	// Mirrors RTGI.h
-	static const uint CACHE_BUCKETS = 4096;
+	static const uint CACHE_BUCKETS = 8192;
 	static const uint CACHE_BUCKET = 16;  // Tiles in each
 	static const uint CACHE_TILES = CACHE_BUCKETS * CACHE_BUCKET;
 	static const uint CACHE_SIDE = 8;                         // Cells of a tile per side
@@ -43,6 +43,7 @@ namespace RTGI
 	static const uint CACHE_LEVELS = 4;                       // Each halves the side. A cell of the next one is the mean of four
 	static const uint CACHE_TILE = 85;                        // Cells of all levels
 	static const uint MOST_CACHE_UPDATES = 131072;            // Cells per frame
+	static const uint MOST_CACHE_TILES = 65535;               // Per frame for UpdateCacheCS.hlsl: the most groups of a dispatch
 
 	static const float CELL_SHARE = 0.04;     // Size of a cell over its distance from the camera
 	static const float LEAST_SIZE = 2.0;      // Exponent of the smallest cells: 4 units, 6 cm
@@ -58,7 +59,7 @@ namespace RTGI
 		float3 position;
 		uint normal;
 		uint cell;
-		uint room;  // In the lower half. Above it, the time since the last update
+		uint room;  // In the lower half. Above it, whether the ray is short for the next larger and for the next smaller size of cells, and the time since the last update
 	};
 
 	struct CachePlace
@@ -68,20 +69,30 @@ namespace RTGI
 		uint2 local;  // Cell within the tile
 	};
 
-	CachePlace PlaceInCache(float3 position, float3 normal, float range)
+	// Exponent of the size of the cells at a place. The sizes are powers of two, so that cells keep their place while the camera moves
+	float CellLevel(float3 position)
 	{
-		// The sizes are powers of two, so that cells keep their place while the camera moves
-		float level = max(floor(log2(distance(GridEye, position) * CELL_SHARE)), LEAST_SIZE), size = exp2(level);
-		int3 cell = int3(floor(position / size)), tile = cell >> 3, local = cell & 7;
+		return max(floor(log2(distance(GridEye, position) * CELL_SHARE)), LEAST_SIZE);
+	}
+
+	// Rays shorter than a tile have their own, as light on the other side of a wall may share the cell
+	bool ShortRay(float range, float level)
+	{
+		return range < exp2(level) * float(CACHE_SIDE);
+	}
+
+	CachePlace PlaceInCache(float3 position, float3 normal, float level, bool shortRay)
+	{
+		int3 cell = int3(floor(position / exp2(level))), tile = cell >> 3, local = cell & 7;
 		// Large tiles are less deep than wide along the normal, or they would often hold a floor and the roof above it
 		float3 along = abs(normal);
 		uint axis = along.x >= max(along.y, along.z) ? 0 : (along.y >= along.z ? 1 : 2);
 		static const float DEEP = 7.0;  // Exponent of the depth: 128 units, 1.8 m
 		uint shift = uint(clamp(DEEP - level, 1.0, 3.0));
 		tile = int3(axis == 0 ? cell.x >> shift : tile.x, axis == 1 ? cell.y >> shift : tile.y, axis == 2 ? cell.z >> shift : tile.z);
-		uint3 facing = uint3(floor(0.5 + (0.5 * normal + 0.5) * 4.0));
-		// Rays shorter than a tile have their own, as light on the other side of a wall may share the cell
-		uint kind = uint(level) | facing.x << 8 | facing.y << 12 | facing.z << 16 | (range < size * float(CACHE_SIDE) ? 1 << 20 : 0) | axis << 21;
+		// Three steps per axis. With finer ones, the leaves and rocks of a village fill the table
+		uint3 facing = uint3(floor(0.5 + (0.5 * normal + 0.5) * 2.0));
+		uint kind = uint(level) | facing.x << 8 | facing.y << 12 | facing.z << 16 | (shortRay ? 1 << 20 : 0) | axis << 21;
 		CachePlace place;
 		place.bucket = Hash(kind + Hash(uint(tile.x) + Hash(uint(tile.y) + Hash(uint(tile.z))))) % CACHE_BUCKETS;
 		place.key = max(Hash(uint(tile.z) ^ Hash(uint(tile.x) ^ Hash(uint(tile.y) ^ Hash(kind ^ 0x9E3779B9)))), 1);
@@ -154,10 +165,10 @@ namespace RTGI
 #	if defined(CACHE_KEYS_READ)
 	StructuredBuffer<uint> CacheKeys : register(CACHE_KEYS_READ);
 
-	// The cell of a surface that a ray of this length has hit. NO_CELL if there is none
-	uint FindCacheCell(float3 position, float3 normal, float range)
+	// The cell of a surface, for one size of the cells. NO_CELL if there is none
+	uint FindCellOfLevel(float3 position, float3 normal, float level, bool shortRay)
 	{
-		CachePlace place = PlaceInCache(position, normal, range);
+		CachePlace place = PlaceInCache(position, normal, level, shortRay);
 		uint first = place.bucket * CACHE_BUCKET;
 		[loop] for (uint i = first; i < first + CACHE_BUCKET; i++)
 		{
@@ -165,6 +176,13 @@ namespace RTGI
 				return CacheCell(i, place.local, 0);
 		}
 		return NO_CELL;
+	}
+
+	// The cell of a surface that a ray of this length has hit
+	uint FindCacheCell(float3 position, float3 normal, float range)
+	{
+		float level = CellLevel(position);
+		return FindCellOfLevel(position, normal, level, ShortRay(range, level));
 	}
 #	endif
 #endif

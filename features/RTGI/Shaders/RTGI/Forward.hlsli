@@ -99,29 +99,32 @@ namespace RTGI
 	float RainReaching(float3 position, float3 normal)
 	{
 		float3 surface = position + Eye();
-		GridCell at = FindCell(surface, normal, -normalize(position));  // As the probes were requested
-		float share = at.share;
-		if (share <= 0.0)
-			return 1.0;
-		float sum = 0.0, weightSum = 0.0;
-		Knowledge cell = (Knowledge)0;
-		// Lighting.hlsl compiles five times faster with this than with a loop
-		[unroll] for (uint i = 0; i < 8; i++)
+		GridPair grids = FindGrids(surface);
+		float reaching = 1.0;
+		[loop] for (uint g = 0; g < grids.count; g++)
 		{
-			int3 offset = CellCorner(i), coord = at.corner + offset;
-			uint probe = FindProbe(coord, at.grid), info = ProbeInfo[probe];
-			float weight = cell.Add(info, CornerWeight(at.alpha, offset));
-			if (weight <= 0.0)
-				continue;
-			// Probes behind the surface may be under a roof that the surface is part of
-			float3 toProbe = float3(coord) * at.spacing - surface;
-			float facing = saturate(dot(toProbe, normal) / max(length(toProbe), 1e-2)) + 0.01;
-			weight *= facing * Openness(info);
-			sum += weight * float((info >> PROBE_SHELTER_SHIFT) & PROBE_SHELTER) / float(PROBE_SHELTER);
-			weightSum += weight;
+			GridCell at = CellOf(grids, g, surface, normal, -normalize(position));  // As the probes were requested
+			float sum = 0.0, weightSum = 0.0;
+			Knowledge cell = (Knowledge)0;
+			// Lighting.hlsl compiles five times faster with this than with a loop
+			[unroll] for (uint i = 0; i < 8; i++)
+			{
+				int3 offset = CellCorner(i), coord = at.corner + offset;
+				uint probe = FindProbe(coord, at.grid), info = ProbeInfo[probe];
+				float weight = cell.Add(info, CornerWeight(at.alpha, offset));
+				if (weight <= 0.0)
+					continue;
+				// Probes behind the surface may be under a roof that the surface is part of
+				float3 toProbe = float3(coord) * at.spacing - surface;
+				float facing = saturate(dot(toProbe, normal) / max(length(toProbe), 1e-2)) + 0.01;
+				weight *= facing * Openness(info);
+				sum += weight * float((info >> PROBE_SHELTER_SHIFT) & PROBE_SHELTER) / float(PROBE_SHELTER);
+				weightSum += weight;
+			}
+			float share = weightSum > 0.0 ? at.share * cell.ShareOnScreen() : 0.0;
+			reaching += share * (sum / max(weightSum, 1e-30) - 1.0);
 		}
-		share *= weightSum > 0.0 ? cell.Share() : 0.0;
-		return saturate(share * sum / max(weightSum, 1e-30) + 1.0 - share);
+		return saturate(reaching);
 	}
 
 	// Replaces the game's ambient light with the probes', in the same colour space

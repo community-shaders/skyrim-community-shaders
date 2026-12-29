@@ -24,27 +24,27 @@ Most grid points are in mid-air or below the ground, so probes come from a pool 
 are needed. `ProbeTable` maps grid points to probes. It wraps around, so a moving camera does not move any data.
 
 **Change between grids.** A surface is lit by the finest grid that reaches it, with the eight probes of one cell. Over
-the last cell before a grid ends, a growing share of the lookups already uses the next one. A hash of the position
-decides which, so no lookup reads more than eight probes, and the change has no visible line. The last grid fades out
-over four cells.
+the last cell before a grid ends, its light fades into that of the next one, so there a lookup reads sixteen probes.
+Lumen picks one of the two at random instead, and later passes average the result over several frames. Nothing does so
+here, and the random choice would flicker. The last grid fades out over four cells.
 
 **Requests.** Pixels mark the probes they read, called _visible_ below, and request the missing ones. In the last cell
 of a grid they do this for both grids. A request changes the table entry of the point with an atomic operation, so only
 the first one is listed. `SelectBlocksCS` does this before the probes are traced, also for the surface of water in front
 of a pixel. `PlaceProbesCS` then assigns free probes to the listed points, and they are traced in the same frame, see
-[Updates](#updates). Only the pixels that `GatherMissedCS` finds later wait for the next frame, and get ambient light
-until then. The rays of probes request none, as their hits take light from the [radiance
+[Updates](#updates). Only the pixels that `GatherMissedCS` finds later wait for the next frame. Until then they take the
+light of the probes that their cell has, or ambient light if those hold less than a quarter of its weight. The rays of probes request none, as their hits take light from the [radiance
 cache](shading.md#radiance-cache). Only water that they pass reflects the light of probes, of those that exist.
 
 **Near the camera.** The 16x16x8 points of the finest grid around the camera always have a probe, so that light is ready
 when the camera turns.
 
-**Release.** A probe that no pixel has used for one to two seconds is released. Lumen releases after two frames. Here
-that would replace about 275 probes per frame in Riverwood while the camera stands still, because the pixel of a block
+**Release.** A probe that no pixel has used for one to two seconds is released. Lumen releases after a few frames. With two,
+about 275 probes per frame would be replaced in Riverwood while the camera stands still, because the pixel of a block
 that marks its probes changes, and a thin object may not be picked for a while. Probes that a grid has left behind are
 released at once.
 
-**Relocation.** `MoveProbesCS` uses the 32 _fixed_ rays of a probe (see [Updates](#updates)). There are three cases:
+**Relocation.** The 32 _fixed_ rays of a probe (see [Updates](#updates)) decide where it belongs. There are three cases:
 
 1. More than a quarter of them see back faces: the probe is inside geometry and moves out through the nearest one.
 2. A surface is closer than the _Probe Surface Distance_: the probe moves straight away from it. It goes no further than
@@ -52,7 +52,12 @@ released at once.
    cannot pass a thin wall in a corner.
 3. Otherwise it moves back towards its grid point as far as there is room.
 
-No probe moves further than 45 % of the spacing, so it stays in its cell. A probe that has moved is among the first to
+No probe moves further than 45 % of the spacing, so it stays in its cell.
+
+`SettleProbesCS` does this for new probes in up to four steps, before they gather any light. Its rays only reach two
+cells, as nothing further away matters. If a probe were first lit at its grid point and then moved, the light of a wrong
+place, such as below a floor, would be on screen until its next update. While the camera turns, these spots would be the
+strongest flicker. For all other probes `MoveProbesCS` checks the place with every update. A probe that has moved is among the first to
 be traced again, without the history of its old place. Between two surfaces a probe can move forever. After 15 moves in
 a row it therefore only moves in its regular updates, so that it does not take the turns of others.
 
@@ -123,8 +128,10 @@ have similar errors.
 1. New probes, all in the frame in which they are placed. If there are more than 128, each only gets 64 rays, and all
    others wait. These rays give a first impression, which the next update replaces.
 2. Probes that have moved, that only had 64 rays so far, or whose light has jumped.
-3. The others, by how long they have waited. The wait counts in full in the finest grid, half in the second and a third
-   in the coarsest. It counts a quarter for probes that no pixel uses, and a quarter for inactive ones.
+3. The others, by how long they have waited. Probes on screen with fewer than four updates count as if they had waited
+   for about four seconds, so that their light settles soon after they have come into view. The wait counts in full in
+   the finest grid, half in the second and a third in the coarsest. It counts a quarter for probes that no pixel uses,
+   and a quarter for inactive ones.
 
 **Budget.** _Probe Updates per Second_, 3000 by default, limits the second and the third group. The time that a frame
 took decides how many of them it traces, so light changes at the same speed at any frame rate. New probes are always
@@ -144,16 +151,17 @@ changes does not depend on the frame rate. An update keeps at least 75 %, like i
 probes that wait for more than about 0.16 s. Without it, a probe that has waited for a second would replace most of its
 light with the result of a single update, and its noise would be visible as flicker. Two exceptions follow stock DDGI
 and only apply to the irradiance and its gradient. A texel that has become much darker drops its old value, without the
-limit, or light would linger in a room whose lamp went out. One that has become much brighter follows at a quarter of
-the speed, as a few rays that happen to hit a fire would make it flicker otherwise.
+limit, or light would linger in a room whose lamp went out. One that has become much brighter
+follows at a quarter of the speed, as a few rays that happen to hit a fire would make it flicker otherwise. This only slows
+probes that wait for less than 0.64 s, as the others keep 75 % in any case.
 
 **Reflections** keep at least 75 % per update, as only a few rays reach the narrow lobe of a texel. A texel also changes
 the less, the fewer rays of the update reached it. If the light itself changes, they must not wait that long. Each ray
 is therefore compared with the stored light in its direction. If the brightness of all rays together differs, the 75 %
-shrink, and beyond a limit the reflections follow at the speed of the diffuse light. The square roots are compared, from
+shrink, and beyond a limit only the 97 % per 1/60 s apply. The square roots are compared, from
 2 % to 8 %. With lower limits, still interiors are less steady. After all light in Dragonsreach is halved, half of the
-change is visible in reflections after 8 s and 90 % after 17 s. Diffuse light takes 3 s and 7 s. Both start with the
-delay of the radiance cache, whose bounced light follows over some seconds. The last part of the change is smaller than
+change is visible in diffuse light after about 5 s and 90 % after 9 s. Reflections took 8 s and 17 s when they were last
+measured, with other limits. Both start with the delay of the radiance cache, whose bounced light follows over some seconds. The last part of the change is smaller than
 the limits, so there the 75 % slow reflections down again.
 
 Without the limit the reflections of a still scene would change at every update. Measured with a limit of 80 % and with
@@ -161,14 +169,15 @@ every surface as a mirror, as the mean change between two pictures 1.8 s apart:
 
 | Kept per update                  | Dragonsreach | Jorrvaskr |
 | -------------------------------- | ------------ | --------- |
-| Like the diffuse light           | 2.2 %        | 1.9 %     |
+| Without a lower limit            | 2.2 %        | 1.9 %     |
 | At least 80 % if nothing changes | 0.28 %       | 0.43 %    |
 
 The distances keep their values five times as long, and at least 80 % per update, because few rays reach each of their
 texels and geometry rarely changes.
 
 A probe that was just placed, has moved, or wakes up starts without a history: its next update replaces the old values,
-which belong to another place or time. When the following updates come quickly, they are averaged with equal weights.
+which belong to another place or time. The three updates after
+that are averaged with equal weights. The same applies to an update that drops the light after a jump of all light.
 New probes count in full at once, as they have light from their first frame on. If the pool is full, the ambient light
 fills in for those that are missing.
 

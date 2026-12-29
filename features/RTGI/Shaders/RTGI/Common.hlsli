@@ -112,7 +112,7 @@ namespace RTGI
 		float BounceExponent;   // Applied to the albedo of ray hits. Below 1, light bounces brighter
 		uint GameLight;         // The probes do not light surfaces: they have the game's ambient and directional light
 		float FrameTime;        // Seconds, limited after long frames
-		uint OldestProbeUse;    // Probes that the screen has not used since this frame are released
+		uint OldestProbeUse;    // Probes that the screen has not used since this frame are released, and tiles of full buckets that no ray has hit
 		uint CacheTime;         // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
 		uint SkyFace;           // First face of the sky that is prefiltered in this frame
 		float4 RayRotation;     // Unit quaternion of this frame
@@ -288,7 +288,7 @@ namespace RTGI
 		float3 position;  // Of the lookup: away from the surface, which hides probes less that way
 		int3 corner;      // Lowest grid point
 		float3 alpha;     // Place of the lookup within the cell, from 0 to 1
-		float share;      // Fades out towards the end of the last grid
+		float share;      // Fades out towards the end of a grid
 	};
 
 	// Distance from the camera to a grid's end, in cells. It leaves room for the camera's cell and the lookup's offset
@@ -320,17 +320,31 @@ namespace RTGI
 		return cell;
 	}
 
-	// The cell to light a surface with. In the last cells before a grid ends, some lookups already use the next one, so that
-	// each reads eight probes. The choice depends on the position, which changes with the jitter of TAA
-	GridCell FindCell(float3 surface, float3 normal, float3 view)
+	// The grids to light a surface with. In the last cell before a grid ends it fades into the next one, so that the light does
+	// not change in a step when the camera moves
+	struct GridPair
 	{
+		uint first;
+		uint count;   // 1 or 2
+		float share;  // Of the second
+	};
+
+	GridPair FindGrids(float3 surface)
+	{
+		GridPair grids;
 		float left;
-		uint grid = FinestGrid(surface, left);
-		if (grid < GRIDS - 1 && left < 1.0) {
-			uint3 bits = asuint(surface);
-			grid += HashFloat(bits.x ^ Hash(bits.y ^ Hash(bits.z))) >= left ? 1 : 0;
-		}
-		return CellAround(surface, normal, view, grid);
+		grids.first = FinestGrid(surface, left);
+		grids.share = grids.first < GRIDS - 1 ? saturate(1.0 - left) : 0.0;
+		grids.count = grids.share > 0.0 ? 2 : 1;
+		return grids;
+	}
+
+	// The cell of one of them. Its share is what it contributes
+	GridCell CellOf(GridPair grids, uint i, float3 surface, float3 normal, float3 view)
+	{
+		GridCell cell = CellAround(surface, normal, view, grids.first + i);
+		cell.share *= i ? grids.share : 1.0 - grids.share;
+		return cell;
 	}
 
 	int3 CellCorner(uint i)

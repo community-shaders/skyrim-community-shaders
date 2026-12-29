@@ -27,8 +27,9 @@ namespace RTGI
 	static const uint TILES = 4;   // Of the radiance cache, see PurgeCacheCS.hlsl
 	static const uint PLACED = 5;  // New probes, counted by PlaceProbesCS.hlsl
 	static const uint DUE = 6;     // Probes that wanted an update in their turn
-	static const uint WAITS = 8;   // Probes by how long they have waited, see WaitClass
+	static const uint WAITS = 8;   // Probes by their turn, see TurnClass
 	static const uint WAIT_CLASSES = 56;
+	static const uint FIRST_UPDATES = 4;  // Of a new probe, which are averaged. See History
 	static const uint SET = 64;
 	static const float RATE_SCALE = 1024.0;
 
@@ -42,6 +43,19 @@ namespace RTGI
 	{
 		static const float SHORTEST = 0.0625;
 		return uint(clamp(8.0 * log2(max(seconds, SHORTEST) / SHORTEST), 0.0, float(WAIT_CLASSES - 2)));
+	}
+
+	// The class of a probe, of which the highest comes first. Probes with fewer than FIRST_UPDATES updates count as if they had
+	// waited for long: the light of a single one is noisy, and if the others took their regular turns, about a second apart, a
+	// probe would visibly change for some seconds after it has come into view. Others that have waited even longer still get
+	// their turn while the camera moves
+	uint TurnClass(uint updates, bool first, float seconds)
+	{
+		static const float LONG = 4.0;
+		uint waited = WaitClass(seconds);
+		if (first && updates < FIRST_UPDATES)
+			waited = max(waited, WaitClass(LONG) + FIRST_UPDATES - updates);
+		return updates == 0 ? WAIT_CLASSES - 1 : waited;
 	}
 
 	bool FewRays()
@@ -120,12 +134,15 @@ namespace RTGI
 		ProbeAgeRW[probe] = seconds + FrameTime;
 
 		// New probes are traced at once. Those that were moved or whose light has jumped have light already and go first among
-		// the others, which take turns: the one that has waited longest comes next, with half the wait in the second grid and a third in the third
+		// the others. All others take turns: the one that has waited longest comes next, with half the wait in the second grid and a
+		// third in the third. The first updates of probes on screen count as long waits, see TurnClass
 		bool placed = !(info & PROBE_TRACED), few = FewRays();
-		bool wanted = !(info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES) || (info & PROBE_RELIT);
+		// A probe that keeps moving between two surfaces starts again with every move, and would always come first
+		bool first = seen && !(info & PROBE_INACTIVE) && (info >> PROBE_MOVES_SHIFT & PROBE_MOVES) < PROBE_MOVES;
+		uint updates = info & PROBE_RELIT ? 0 : info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES;
 		// The wait up to the last frame, as ChooseClass has counted it. With the time of this frame, a long one would make too many
 		// due, and be followed by another long one
-		uint waited = wanted ? WAIT_CLASSES - 1 : WaitClass(seconds * rate), slot = MOST_RAYS, order;
+		uint waited = TurnClass(updates, first, seconds * rate), slot = MOST_RAYS, order;
 		seconds += FrameTime;
 		bool due = placed || (!few && (waited > GroupClass || (waited == GroupClass && HashFloat(probe + Hash(Frame)) < GroupShare)));
 		// When the camera turns, many have suddenly waited long for their new rate. The rest stays due
@@ -147,11 +164,11 @@ namespace RTGI
 			if (few)
 				info |= PROBE_ROUGH;
 			seconds = 0.0;
-			wanted = few;
+			updates = few ? 0 : updates + 1;
 		}
-		InterlockedAdd(CountsRW[Counter(WAITS + (wanted ? WAIT_CLASSES - 1 : WaitClass(seconds * rate)), 0)], 1);
+		InterlockedAdd(CountsRW[Counter(WAITS + TurnClass(updates, first, seconds * rate), 0)], 1);
 		ProbeInfoRW[probe] = info;
-		InterlockedAdd(CountsRW[Counter(WAITING, 0)], wanted ? 1 : 0);
+		InterlockedAdd(CountsRW[Counter(WAITING, 0)], updates == 0 ? 1 : 0);
 		InterlockedAdd(CountsRW[Counter(SEEN, 0)], seen ? 1 : 0);
 		InterlockedAdd(CountsRW[Counter(RATES, 0)], uint(rate * RATE_SCALE));
 	}

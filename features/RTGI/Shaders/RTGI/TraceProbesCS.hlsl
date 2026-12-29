@@ -15,8 +15,8 @@ namespace RTGI
 {
 	static const uint GROUP = 64;  // Mirrors ScheduleProbesCS.hlsl
 
-	// The tile of a place, which is claimed if there is none yet. CACHE_TILES if its bucket is full. PurgeCacheCS.hlsl then
-	// frees a tile of it for the next frame
+	// The tile of a place, which is claimed if there is none yet. CACHE_TILES if its bucket is full, which
+	// is rare. PurgeCacheCS.hlsl then frees a tile of it for the next frame, unless rays still hit all of them
 	uint ClaimTile(CachePlace place)
 	{
 		uint first = place.bucket * CACHE_BUCKET, i, before;
@@ -35,12 +35,15 @@ namespace RTGI
 		return CACHE_TILES;
 	}
 
-	// The cell of the cache with the light at a hit. Lists it for an update if it is new or has waited long enough
+	// The cell of the cache with the light at a hit. Lists it for an update if it has waited long enough. Cells with few samples
+	// do not wait, so that the light of a new place settles within its probes' first updates
 	uint FindLight(LitHit lit, float range, uint room)
 	{
 		static const float UPDATE_SECONDS = 0.5;
+		static const uint FEW_SAMPLES = 4;
 		static const uint UPDATE_GROUP = 64;  // Mirrors LightCacheCS.hlsl
-		CachePlace place = PlaceInCache(lit.position, lit.normal, range);
+		float level = CellLevel(lit.position);
+		CachePlace place = PlaceInCache(lit.position, lit.normal, level, ShortRay(range, level));
 		uint tile = ClaimTile(place);
 		if (tile >= CACHE_TILES)
 			return NO_CELL;
@@ -49,11 +52,14 @@ namespace RTGI
 		[branch] if (last != Frame)
 		{
 			InterlockedAdd(CacheArgumentsRW[7], 1, order);
-			InterlockedAdd(CacheArgumentsRW[4], 1);
-			CacheTilesRW[order] = tile;
+			[branch] if (order < MOST_CACHE_TILES)
+			{
+				InterlockedAdd(CacheArgumentsRW[4], 1);
+				CacheTilesRW[order] = tile;
+			}
 		}
 		uint state = CacheStateRW[cell], age = CellAge(state);
-		[branch] if (age && (!(state & CACHE_COUNT) || float(age) >= UPDATE_SECONDS * CACHE_CLOCK))
+		[branch] if (age && ((state & CACHE_COUNT) < FEW_SAMPLES * uint(COUNT_STEPS) || float(age) >= UPDATE_SECONDS * CACHE_CLOCK))
 		{
 			// Only one of the rays that hit the cell in this frame lists it
 			uint before;
@@ -67,7 +73,7 @@ namespace RTGI
 					update.position = lit.position;
 					update.normal = PackDirection(lit.normal);
 					update.cell = cell;
-					update.room = (room & 0xFFFF) | min(age, 0xFFFF) << 16;
+					update.room = (room & 0xFFFF) | (ShortRay(range, level + 1.0) ? 1 << 16 : 0) | (ShortRay(range, level - 1.0) ? 1 << 17 : 0) | min(age, 0x3FFF) << 18;
 					CacheUpdatesRW[order] = update;
 					InterlockedMax(CacheArgumentsRW[0], order / UPDATE_GROUP + 1);
 				}
