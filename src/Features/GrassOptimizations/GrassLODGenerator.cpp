@@ -2,26 +2,15 @@
 
 #include "Features/GrassLighting.h"
 #include "GrassClump.h"
+#include "Utils/DDS.h"
 #include "Utils/VertexView.h"
 
 #include <DirectXPackedVector.h>
-#include <DirectXTex.h>
 
 namespace
 {
 	// Large enough to tell a blade from the gap beside it.
 	constexpr size_t kMaxTextureSize = 256;
-	constexpr std::string_view kDataPrefix = "data\\";
-
-	/** @brief Lowercase, backslashed path relative to Data, as BSResourceNiBinaryStream expects. */
-	std::string ResourcePath(std::string_view path)
-	{
-		std::string result(path);
-		std::ranges::transform(result, result.begin(), [](unsigned char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(c)); });
-		if (result.starts_with(kDataPrefix))
-			result.erase(0, kDataPrefix.size());
-		return result;
-	}
 
 	/** @brief Decodes to R8G8B8A8, keeping the texels as stored. */
 	bool Decode(DirectX::Image image, DirectX::ScratchImage& decoded)
@@ -60,25 +49,8 @@ namespace
 	/** @brief Reads a small mip of the diffuse texture, without the normals of a complex grass atlas. */
 	std::optional<GrassClump::Texture> ReadDiffuse(const GrassLODGenerator::Source& source)
 	{
-		RE::BSResourceNiBinaryStream stream(source.diffusePath);
-		if (!stream.good())
-			return std::nullopt;
-
-		std::vector<uint8_t> bytes(stream.stream->totalSize);
-		if (bytes.empty() || !stream.read(bytes.data(), static_cast<uint32_t>(bytes.size())))
-			return std::nullopt;
-
-		DirectX::ScratchImage file;
-		if (FAILED(DirectX::LoadFromDDSMemory(bytes.data(), bytes.size(), DirectX::DDS_FLAGS_NONE, nullptr, file)))
-			return std::nullopt;
-
-		const auto& metadata = file.GetMetadata();
-		size_t mip = 0;
-		while (mip + 1 < metadata.mipLevels && std::max(metadata.width, metadata.height) >> mip > kMaxTextureSize)
-			++mip;
-
-		DirectX::ScratchImage decoded;
-		if (!Decode(*file.GetImage(mip, 0, 0), decoded))
+		DirectX::ScratchImage file, decoded;
+		if (!Util::LoadDDS(source.diffusePath, file) || !Decode(Util::FindMip(file, kMaxTextureSize), decoded))
 			return std::nullopt;
 
 		const auto* image = decoded.GetImage(0, 0, 0);
@@ -133,7 +105,7 @@ std::optional<GrassLODGenerator::Source> GrassLODGenerator::Capture(const GrassD
 		return std::nullopt;
 
 	source.uvOffset = desc.GetAttributeOffset(Vertex::VA_TEXCOORD0);
-	source.diffusePath = ResourcePath(resources.diffuseTexture->name);
+	source.diffusePath = Util::ResourcePath(resources.diffuseTexture->name);
 	source.alphaRef = alpha && alpha->GetAlphaTesting() ? alpha->alphaThreshold / 255.0f : 0.0f;
 	source.mayBeComplex = !draw.pbrMaterial;
 	source.complexThreshold = globals::features::grassLighting.settings.ComplexGrassThreshold;

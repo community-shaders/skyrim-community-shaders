@@ -8,6 +8,7 @@
 #include "State.h"
 #include "TruePBR.h"
 #include "Util.h"
+#include "Utils/DDS.h"
 
 namespace
 {
@@ -37,10 +38,7 @@ namespace
 	/** @brief Lowercase, backslashed path under Data, as BSResourceNiBinaryStream expects, for a texture set path. */
 	std::string TexturePath(std::string_view path)
 	{
-		std::string result(path);
-		std::ranges::transform(result, result.begin(), [](unsigned char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(c)); });
-		if (result.starts_with("data\\"))
-			result.erase(0, 5);
+		std::string result = Util::ResourcePath(path);
 		if (!result.starts_with("textures\\"))
 			result.insert(0, "textures\\");
 		return result;
@@ -58,21 +56,11 @@ namespace
 			logger::warn("[Extended Materials] LOD terrain cannot {} {}; LOD land keeps its LOD diffuse there", stage, path);
 			return std::vector<uint8_t>{};
 		};
-		RE::BSResourceNiBinaryStream stream(path);
-		if (!stream.good())
-			return fail("open");
-		std::vector<uint8_t> bytes(stream.stream->totalSize);
-		if (bytes.empty() || !stream.read(bytes.data(), static_cast<uint32_t>(bytes.size())))
-			return fail("read");
 
 		DirectX::ScratchImage source;
-		if (FAILED(DirectX::LoadFromDDSMemory(bytes.data(), bytes.size(), DirectX::DDS_FLAGS_NONE, nullptr, source)))
+		if (!Util::LoadDDS(path, source))
 			return fail("load");
-		const auto& metadata = source.GetMetadata();
-		size_t mip = 0;
-		while (mip + 1 < metadata.mipLevels && std::max(metadata.width >> mip, metadata.height >> mip) > LodTerrain::kPaletteResolution)
-			++mip;
-		const auto& image = *source.GetImage(mip, 0, 0);
+		const auto& image = Util::FindMip(source, LodTerrain::kPaletteResolution);
 		const DXGI_FORMAT format = DirectX::IsSRGB(image.format) ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
 
 		// Never WIC: it needs COM, which this worker thread does not initialise.
