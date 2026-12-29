@@ -113,9 +113,10 @@ An update traces all 256 rays of a probe and blends the result into its maps. Th
 until its end.
 
 The first 32 rays are fixed: they always have the same directions and carry no light. They decide about relocation and
-activity, as a probe would not settle if the directions changed. In an update with only 64 rays, all of them are fixed
-and do both jobs. The other 224 are turned by a random rotation that changes every frame, which averages out the gaps
-between them. The probes of a frame share it, so that neighbours have similar errors.
+activity, as a probe would not settle if the directions changed. For the same reason they always hit the same leaves.
+In an update with only 64 rays, all of them are fixed and do both jobs. The other 224 are turned by a random rotation
+that changes every frame, which averages out the gaps between them. The probes of a frame share it, so that neighbours
+have similar errors.
 
 **Order.** `ScheduleProbesCS` picks the probes of a frame in an order that follows that of Lumen:
 

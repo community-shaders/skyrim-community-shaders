@@ -90,11 +90,14 @@ namespace RTGI
 		float3 origin = float3(UnpackCell(ProbeCell[probe])) * spacing + UnpackOffset(ProbeOffset[probe], spacing);
 		float3 direction = RayDirection(ray, count);
 		uint seed = Hash(probe * RAYS_PER_PROBE + ray + Hash(Frame));
+		// The rays that place a probe hit the same leaves every time, whatever the frame, the ray and the probe. Otherwise a
+		// probe among leaves would find another surface with each update, and move or fall asleep and wake up again
+		uint coverage = ray < PlacingRays(count) ? 0 : seed;
 
 		float3 radiance = 0.0, plane = -direction;
 		float range;
 		Hit hit;
-		if (!Trace(origin, direction, RAY_LENGTH, false, seed, hit)) {
+		if (!Trace(origin, direction, RAY_LENGTH, false, coverage, hit)) {
 			range = MAX_RAY_DISTANCE;
 			if (!dark)
 				radiance = FarRadiance(direction) + EffectLight(hit) + LeakedLight(direction, RAY_LENGTH);

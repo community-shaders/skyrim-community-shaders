@@ -94,8 +94,9 @@ mesh, so that neighbouring triangles agree there.
 This takes 32 bytes per triangle, or 48 with a glow map. Specular properties are not baked, as hits only have diffuse
 light.
 
-An alpha tested triangle is hit with the probability of its coverage at that point. On average this lets through as much
-light as the texture does.
+An alpha tested triangle is hit with the probability of its coverage at that point. On average this lets through as
+much light as the texture does. Rays that place a probe use one fixed threshold per triangle instead of a random
+number, so that leaves are a fixed shape to them.
 
 ## Top level trees
 
