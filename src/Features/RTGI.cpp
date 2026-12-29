@@ -1015,12 +1015,13 @@ void RTGI::Schedule()
 		sceneSettled = true;
 		restart = kRestartScene;
 	}
+	if (restart || probesStale)
+		wholeSky = kWholeSkyFrames;
 }
 
 void RTGI::UpdateSky()
 {
-	// The sky changes slowly, so each frame takes over one face, once all have been written. The work is the same in every
-	// frame that way
+	// The sky changes slowly, so each frame takes over one face. The work is the same in every frame that way
 	auto* context = globals::d3d::context;
 	auto& reflections = globals::game::renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
 	auto* source = REX::W32::AsReal(reflections.texture);
@@ -1029,7 +1030,7 @@ void RTGI::UpdateSky()
 	skyTexture->resource->GetDesc(&to);
 	globals::profiler->BeginPass("RTGI::CopySky");
 	for (uint face = 0; face < kCubeFaces; ++face) {
-		if (skyFiltered && face != skyFace)
+		if (!wholeSky && face != skyFace)
 			continue;
 		context->CopySubresourceRegion(skyTexture->resource.get(), D3D11CalcSubresource(0, face, to.MipLevels), 0, 0, 0, source, D3D11CalcSubresource(0, face, from.MipLevels), nullptr);
 		context->GenerateMips(skyFaces[face].get());
@@ -1092,7 +1093,7 @@ void RTGI::UpdateConstants()
 	data.oldestCacheUse = secondFrames[second % kCacheSeconds];
 	data.oldestProbeUse = secondFrames[(second + kCacheSeconds - kProbeSeconds) % kCacheSeconds];
 	data.rayRotation = rayRotation;
-	data.skyFace = skyFiltered ? skyFace : 0;
+	data.skyFace = wholeSky ? 0 : skyFace;
 	data.updateBudget = passed * static_cast<float>(settings.UpdatesPerSecond);
 	data.nearCorner = nearCorner;
 	data.normalBias = settings.NormalBias * kUnitsPerMetre;
@@ -1326,7 +1327,8 @@ void RTGI::FilterSky()
 	filteredSky->resource->GetDesc(&sky);
 	if (auto* shader = GetShader(kFilterSky)) {
 		// The face that UpdateSky has copied, see SkyFace
-		const uint faces = std::exchange(skyFiltered, true) ? 1 : kCubeFaces;
+		const uint faces = wholeSky ? kCubeFaces : 1;
+		wholeSky -= wholeSky ? 1 : 0;
 		skyFace = (skyFace + 1) % kCubeFaces;
 		context->CSSetShader(shader, nullptr, 0);
 		globals::profiler->BeginPass("RTGI::FilterSky");
@@ -1443,6 +1445,24 @@ void RTGI::ReflectOnSurfaces()
 	context->CSSetShaderResources(kColorView, 1, &color);
 	context->CSSetShaderResources(kReflectorView, 1, &reflectance);
 	TraceReflections(false, REX::W32::AsReal(targets[RE::RENDER_TARGETS::kMAIN].UAV));
+}
+
+void RTGI::KeepReflectionPass(bool a_needed)
+{
+	// The game copies bScreenSpaceReflectionEnabled into this object at startup. Mirrors VR_REFLECTIONS_RAY_TRACING_HELPER
+	struct ReflectionPass
+	{
+		RE::ImageSpaceEffect* effects[2];
+		bool enabled;
+	};
+	auto* manager = globals::game::imageSpaceManager;
+	auto* pass = manager ? reinterpret_cast<ReflectionPass*>(manager->GetRuntimeData().BSImagespaceShaderReflectionsRayTracing.get()) : nullptr;
+	if (!pass)
+		return;
+	if (a_needed && !pass->enabled)
+		pass->enabled = reflectionPassKept = true;
+	else if (!a_needed && std::exchange(reflectionPassKept, false))
+		pass->enabled = false;
 }
 
 void RTGI::ReflectInWater()
@@ -1669,7 +1689,7 @@ void RTGI::DrawIrradiance()
 		UpdateConstants();
 		UpdateProbes();
 		if (!HasSky()) {
-			skyFiltered = false;
+			wholeSky = kWholeSkyFrames;
 			// FilterSky binds the views for the passes below otherwise
 			BindFrame();
 		} else {
@@ -1691,9 +1711,12 @@ void RTGI::DrawIrradiance()
 			UpdateConstants();
 			FilterSky();
 			Unbind();
+		} else {
+			wholeSky = kWholeSkyFrames;
 		}
 	}
 	forwardReady = works;
+	KeepReflectionPass(works && tracker->HasWater() && CanTraceReflections(true));
 	UpdateForward(gridEye);
 	BindForward();
 	ReadStatistics();

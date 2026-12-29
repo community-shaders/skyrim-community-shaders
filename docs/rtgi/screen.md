@@ -107,6 +107,9 @@ Without _Traced Reflections_, the probes give all reflections. For water they te
 covered and the light of what covers it, and the game's screen space reflections lie over this. Distant water always
 works this way.
 
+The rays of water are traced in the game's own reflection pass, which its low preset turns off. RTGI turns the pass on
+while there is water to trace. The game's reflections then also appear on water that the rays do not cover.
+
 **Surfaces.** The deferred composite leaves out the share of the rays, and the last pass adds it. Rays are spread over
 the lobe of the surface. There is no denoiser, as lobes are narrow below a roughness of 0.2 and temporal anti-aliasing
 averages the noise. Without it, the ray follows the middle of the lobe. A normal map can turn a reflection into its own

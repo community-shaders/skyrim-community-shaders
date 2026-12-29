@@ -250,6 +250,8 @@ private:
 	void GatherScreen();
 	/** @brief Whether reflections are traced, and all shaders for those of water or of surfaces are ready. */
 	bool CanTraceReflections(bool a_water);
+	/// Runs the game's screen space reflection pass while the rays of water need it, even if the player has turned it off
+	void KeepReflectionPass(bool a_needed);
 	/** @brief Traces reflections from the views bound at kDepthView, kColorView and kReflectorView. Adds them to a_output, or for water writes them there. */
 	void TraceReflections(bool a_water, ID3D11UnorderedAccessView* a_output);
 	/** @brief Whether RTGI's own ambient occlusion has all it needs, or may have once its shaders are compiled. */
@@ -352,8 +354,11 @@ private:
 	bool probesStale = true;                            ///< All probes must be released
 	uint restart = 0;                                   ///< Mirrors Restart in Common.hlsli
 	bool sceneSettled = false;
-	bool skyFiltered = false;  ///< All faces of the filtered sky have been written once
-	uint skyFace = 0;          ///< The face of the sky to update in this frame
+	/// Frames in which the whole sky is renewed after a jump, as the game redraws its cube map over several frames
+	static constexpr uint kWholeSkyFrames = 12;
+	uint wholeSky = kWholeSkyFrames;  ///< Such frames left
+	bool reflectionPassKept = false;  ///< RTGI has turned the game's reflection pass on
+	uint skyFace = 0;                 ///< The face of the sky to update in this frame
 	bool hadSky = true;
 	uint interiorSun = 0;         ///< InteriorSun() that the stored rays were traced with
 	bool waterTraced = true;      ///< waterReflection must be cleared before use
