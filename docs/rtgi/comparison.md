@@ -157,4 +157,4 @@ The following details are the same or only differ in how values are stored:
 | Offset, state, schedule                 | 8 or 16 B        | 28 B            | 0.5 MB                 |
 | Variability                             | 72 B             | none            | none                   |
 | Table of grid points                    | none             | none            | 3 MB                   |
-| Radiance cache | none | none | 16 MB |
+| Radiance cache                          | none             | none            | 16 MB                  |
