@@ -58,8 +58,7 @@ multiplies the light of each probe by the exponential of the gradient times the 
 of e. Hits in reflections read the probes without it, as its errors add light on average.
 
 At the inside of the Whiterun gate, a dark door opposite a bright opening, this lowers the mean error of the light from
-about 20 to 5 of 255 levels compared with a ray traced reference. In the street behind it, the error falls from 18 to
-16.
+about 20 to 5 of 255 levels compared with a ray traced reference. In the street behind it, the error falls from 18 to 16.
 
 ## Reflections
 

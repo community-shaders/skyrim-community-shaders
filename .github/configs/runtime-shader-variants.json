@@ -26,21 +26,22 @@
             },
             {
                 "entry": "CullGrassV4",
-                "defines": [
-                    "PHYSICAL_SKY",
-                    "EXP_HEIGHT_FOG",
-                    "CLOUD_SHADOWS",
-                    "TERRAIN_SHADOWS"
-                ]
+                "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG", "CLOUD_SHADOWS", "TERRAIN_SHADOWS"]
             }
         ],
         "RealRain/Curtains.hlsl": [
             { "profile": "vs_5_0", "defines": [] },
             { "profile": "vs_5_0", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG"] },
             { "profile": "ps_5_0", "defines": ["CURTAINS_TRACE"] },
-            { "profile": "ps_5_0", "defines": ["CURTAINS_TRACE", "PHYSICAL_SKY", "EXP_HEIGHT_FOG"] },
+            {
+                "profile": "ps_5_0",
+                "defines": ["CURTAINS_TRACE", "PHYSICAL_SKY", "EXP_HEIGHT_FOG"]
+            },
             { "profile": "ps_5_0", "defines": ["CURTAINS_COMPOSITE"] },
-            { "profile": "ps_5_0", "defines": ["CURTAINS_COMPOSITE", "PHYSICAL_SKY", "EXP_HEIGHT_FOG"] }
+            {
+                "profile": "ps_5_0",
+                "defines": ["CURTAINS_COMPOSITE", "PHYSICAL_SKY", "EXP_HEIGHT_FOG"]
+            }
         ],
         "RealRain/DropSkyLight.hlsl": [
             { "profile": "vs_5_0", "defines": [] },
@@ -66,33 +67,98 @@
         "RTGI/DebugCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] }
+            {
+                "defines": [
+                    "IBL",
+                    "TERRAIN_SHADOWS",
+                    "CLOUD_SHADOWS",
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "EFFECTS11"
+                ]
+            }
         ],
         "RTGI/LightCacheCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] }
+            {
+                "defines": [
+                    "IBL",
+                    "TERRAIN_SHADOWS",
+                    "CLOUD_SHADOWS",
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "EFFECTS11"
+                ]
+            }
         ],
         "RTGI/PoseCS.hlsl": [{ "defines": [] }, { "defines": ["REFIT"] }],
         "RTGI/ResolveRaysCS.hlsl": [{ "defines": [] }, { "defines": ["IBL"] }],
         "RTGI/ShadeMirrorsCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] },
+            {
+                "defines": [
+                    "IBL",
+                    "TERRAIN_SHADOWS",
+                    "CLOUD_SHADOWS",
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "EFFECTS11"
+                ]
+            },
             { "defines": ["WATER"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11", "WATER"] }
+            {
+                "defines": [
+                    "IBL",
+                    "TERRAIN_SHADOWS",
+                    "CLOUD_SHADOWS",
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "EFFECTS11",
+                    "WATER"
+                ]
+            }
         ],
         "RTGI/TraceMirrorsCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] },
+            {
+                "defines": [
+                    "IBL",
+                    "TERRAIN_SHADOWS",
+                    "CLOUD_SHADOWS",
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "EFFECTS11"
+                ]
+            },
             { "defines": ["WATER"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11", "WATER"] }
+            {
+                "defines": [
+                    "IBL",
+                    "TERRAIN_SHADOWS",
+                    "CLOUD_SHADOWS",
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "EFFECTS11",
+                    "WATER"
+                ]
+            }
         ],
         "RTGI/TraceProbesCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
-            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] }
+            {
+                "defines": [
+                    "IBL",
+                    "TERRAIN_SHADOWS",
+                    "CLOUD_SHADOWS",
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "EFFECTS11"
+                ]
+            }
         ],
         "RTGI/UpscaleMirrorsCS.hlsl": [
             { "defines": [] },

@@ -382,7 +382,7 @@ uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, o
 	flags = tier << GrassInstance::FlagTierShift;
 	if (distSq < CollisionDistSq
 #ifdef GRASS_COLLISION
-		&& HasActiveCollisionTile(dv.xy, bucket.BoundExtent * max(1.0, abs(1.0 + sizeVariance)))
+	    && HasActiveCollisionTile(dv.xy, bucket.BoundExtent * max(1.0, abs(1.0 + sizeVariance)))
 #endif
 	)
 		flags |= GrassInstance::FlagCollision;
