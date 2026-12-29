@@ -886,24 +886,19 @@ bool HDRDisplay::ShouldUseD3D12UIBuffer()
 	return GetD3D12UIBufferMode().useUIBuffer;
 }
 
-void HDRDisplay::BeginPreview(ID3D11RenderTargetView* target, ID3D11UnorderedAccessView* uav)
+void HDRDisplay::BeginPreview(ID3D11RenderTargetView* target)
 {
 	auto* ui = RE::UI::GetSingleton();
-	if (!ui || !ui->IsItemMenuOpen())
-		return;
-
-	const bool magic = ui->IsMenuOpen(RE::MagicMenu::MENU_NAME);
-	const bool inventory = ui->IsMenuOpen(RE::InventoryMenu::MENU_NAME) || ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME) ||
-	                       ui->IsMenuOpen(RE::BarterMenu::MENU_NAME) || ui->IsMenuOpen(RE::GiftMenu::MENU_NAME) || ui->IsMenuOpen(RE::CraftingMenu::MENU_NAME);
-	if (magic || inventory)
-		preview.target = target;
-	if (magic && !inventory)
-		preview.magicUAV = uav;
+	if (ui && ui->IsItemMenuOpen() &&
+		(ui->IsMenuOpen(RE::MagicMenu::MENU_NAME) || ui->IsMenuOpen(RE::InventoryMenu::MENU_NAME) ||
+			ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME) || ui->IsMenuOpen(RE::BarterMenu::MENU_NAME) ||
+			ui->IsMenuOpen(RE::GiftMenu::MENU_NAME) || ui->IsMenuOpen(RE::CraftingMenu::MENU_NAME)))
+		previewTarget = target;
 }
 
 void HDRDisplay::SetUIBuffer()
 {
-	preview = {};
+	previewTarget = nullptr;
 	auto& fb = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kFRAMEBUFFER];
 
 	// D3D12 swap chain path: route UI to uiBufferWrapped only when a compositor
@@ -928,7 +923,7 @@ void HDRDisplay::SetUIBuffer()
 		                                                                   upscaling.dx12SwapChain.swapChainBufferWrapped->rtv;
 
 		if (uiBufferMode.useUIBuffer) {
-			BeginPreview(targetRTV, upscaling.dx12SwapChain.uiBufferWrapped->uav);
+			BeginPreview(targetRTV);
 			float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			globals::profiler->BeginPass("HDRDisplay::ClearUI");
 			globals::d3d::context->ClearRenderTargetView(targetRTV, clearColor);
@@ -951,7 +946,7 @@ void HDRDisplay::SetUIBuffer()
 	if (!uiTexture || !uiTexture->rtv || !hdrDataCB || !outputTexture)
 		return;
 
-	BeginPreview(uiTexture->rtv.get(), uiTexture->uav.get());
+	BeginPreview(uiTexture->rtv.get());
 	if (!savedFramebufferRTV) {
 		savedFramebufferRTV = REX::W32::AsReal(fb.RTV);
 	}
@@ -1026,7 +1021,7 @@ namespace
 	{
 		static void WINAPI thunk(ID3D11DeviceContext* This, ID3D11BlendState* pBlendState, const FLOAT BlendFactor[4], UINT SampleMask)
 		{
-			if (This == globals::d3d::context) {
+			if (This == globals::d3d::context && pBlendState) {
 				auto& hdr = globals::features::hdrDisplay;
 				const bool d3d11HdrCapture = hdr.loaded && hdr.settings.enableHDR && hdr.uiTexture;
 				const bool fgCapture = globals::features::upscaling.d3d12SwapChainActive;
@@ -1047,18 +1042,12 @@ void HDRDisplay::InstallSwapChainPresentHooks(IDXGISwapChain* swapChain, std::ui
 
 ID3D11BlendState* HDRDisplay::GetPatchedAlphaBlendState(ID3D11BlendState* original, bool hdrCapture, bool framebufferIsUI)
 {
-	if (!original) {
-		preview.before = nullptr;
-		return nullptr;
-	}
-
 	auto [it, inserted] = patchedBlendStateCache.try_emplace(original);
 	auto& entry = it->second;
 	if (inserted)
 		CacheBlendState(original, entry);
 
-	const bool checkPreview = (preview.target && entry.additive) ||
-	                          (preview.magicUAV && (entry.magicBase || preview.before));
+	const bool checkPreview = previewTarget && entry.additive;
 	if (!entry.patched && !checkPreview)
 		return original;
 
@@ -1074,14 +1063,8 @@ ID3D11BlendState* HDRDisplay::GetPatchedAlphaBlendState(ID3D11BlendState* origin
 				single = false;
 			}
 		}
-		if (single && bound.get() == preview.target) {
-			if (preview.magicUAV)
-				TrackMagicPreview(entry);
-			if (entry.additive)
-				return entry.additive.get();
-		} else {
-			preview.before = nullptr;
-		}
+		if (single && bound.get() == previewTarget)
+			return entry.additive.get();
 	}
 
 	if (!bound || !entry.patched)
@@ -1116,15 +1099,6 @@ void HDRDisplay::CacheBlendState(ID3D11BlendState* original, PatchedBlendState& 
 			Util::SetResourceName(entry.additive.get(), "HDR::AdditivePreview");
 	}
 
-	// The spell's translucent base uses SrcAlpha for both channels. Ordinary
-	// Scaleform draws use One for alpha. Inspect the original factors here.
-	entry.opaque = !first.BlendEnable;
-	entry.magicBase = !desc.AlphaToCoverageEnable && first.BlendEnable &&
-	                  first.RenderTargetWriteMask == D3D11_COLOR_WRITE_ENABLE_ALL &&
-	                  first.SrcBlend == D3D11_BLEND_SRC_ALPHA && first.DestBlend == D3D11_BLEND_INV_SRC_ALPHA &&
-	                  first.SrcBlendAlpha == first.SrcBlend && first.DestBlendAlpha == first.DestBlend &&
-	                  first.BlendOp == D3D11_BLEND_OP_ADD && first.BlendOpAlpha == D3D11_BLEND_OP_ADD;
-
 	const int slotCount = desc.IndependentBlendEnable ? 8 : 1;
 	bool needsPatch = false;
 	for (int i = 0; i < slotCount; i++) {
@@ -1156,122 +1130,6 @@ void HDRDisplay::CacheBlendState(ID3D11BlendState* original, PatchedBlendState& 
 
 	if (SUCCEEDED(globals::d3d::device->CreateBlendState(&desc, entry.patched.put())))
 		Util::SetResourceName(entry.patched.get(), "HDR::UICoverage");
-}
-
-void HDRDisplay::TrackMagicPreview(const PatchedBlendState& entry)
-{
-	if (entry.magicBase) {
-		winrt::com_ptr<ID3D11DepthStencilState> depth;
-		globals::d3d::context->OMGetDepthStencilState(depth.put(), nullptr);
-		D3D11_DEPTH_STENCIL_DESC desc{};
-		if (depth)
-			depth->GetDesc(&desc);
-		if (desc.DepthEnable && desc.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ZERO && desc.DepthFunc == D3D11_COMPARISON_LESS_EQUAL) {
-			if (!preview.before) {
-				preview.before = SavePreviewBackground();
-				preview.hasLight = false;
-			}
-			return;
-		}
-	}
-
-	if (!preview.before)
-		return;
-	if (entry.additive) {
-		preview.hasLight = true;
-		return;
-	}
-	// The opaque state ends the 3D preview, before the menu is drawn over it.
-	if (entry.opaque && preview.hasLight)
-		ResolveMagicPreview();
-	preview.before = nullptr;
-}
-
-ID3D11ShaderResourceView* HDRDisplay::SavePreviewBackground()
-{
-	auto* device = globals::d3d::device;
-	if (!triedMagicPreviewCS) {
-		triedMagicPreviewCS = true;
-		D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support{ DXGI_FORMAT_R8G8B8A8_UNORM, 0 };
-		if (SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) &&
-			(support.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD))
-			magicPreviewCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\Menu\\MagicPreviewCS.hlsl", {}, "cs_5_0")));
-	}
-	if (!magicPreviewCS)
-		return nullptr;
-
-	winrt::com_ptr<ID3D11Resource> source;
-	preview.target->GetResource(source.put());
-	D3D11_TEXTURE2D_DESC desc{};
-	source.as<ID3D11Texture2D>()->GetDesc(&desc);
-	if (desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM || desc.ArraySize != 1 || desc.MipLevels != 1 || desc.SampleDesc.Count != 1)
-		return nullptr;
-
-	// Under frame generation the wrapped texture receives the UI, leaving
-	// the native HDR UI texture available for the pre-preview snapshot.
-	ID3D11Texture2D* copy = nullptr;
-	ID3D11ShaderResourceView* srv = nullptr;
-	if (uiTexture && uiTexture->resource.get() != source.get() && uiTexture->srv &&
-		uiTexture->desc.Width == desc.Width && uiTexture->desc.Height == desc.Height) {
-		copy = uiTexture->resource.get();
-		srv = uiTexture->srv.get();
-	} else {
-		D3D11_TEXTURE2D_DESC cached{};
-		if (previewCopy)
-			previewCopy->GetDesc(&cached);
-		if (!previewCopySRV || desc.Width != cached.Width || desc.Height != cached.Height) {
-			previewCopySRV = nullptr;
-			previewCopy = nullptr;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			desc.MiscFlags = 0;
-			if (FAILED(device->CreateTexture2D(&desc, nullptr, previewCopy.put())) ||
-				FAILED(device->CreateShaderResourceView(previewCopy.get(), nullptr, previewCopySRV.put())))
-				return nullptr;
-			Util::SetResourceName(previewCopy.get(), "HDR::PreviewBackground");
-			Util::SetResourceName(previewCopySRV.get(), "HDR::PreviewBackground SRV");
-		}
-		copy = previewCopy.get();
-		srv = previewCopySRV.get();
-	}
-	preview.width = desc.Width;
-	preview.height = desc.Height;
-	globals::profiler->BeginPass("HDRDisplay::SavePreview");
-	globals::d3d::context->CopyResource(copy, source.get());
-	globals::profiler->EndPass();
-	return srv;
-}
-
-void HDRDisplay::ResolveMagicPreview()
-{
-	auto* context = globals::d3d::context;
-	winrt::com_ptr<ID3D11DepthStencilView> depth;
-	winrt::com_ptr<ID3D11ComputeShader> shader;
-	winrt::com_ptr<ID3D11ShaderResourceView> srv;
-	winrt::com_ptr<ID3D11UnorderedAccessView> uav;
-	ID3D11ClassInstance* instances[D3D11_SHADER_MAX_INTERFACES]{};
-	UINT count = ARRAYSIZE(instances);
-	context->OMGetRenderTargets(0, nullptr, depth.put());
-	context->CSGetShader(shader.put(), instances, &count);
-	context->CSGetShaderResources(0, 1, srv.put());
-	context->CSGetUnorderedAccessViews(0, 1, uav.put());
-
-	context->OMSetRenderTargets(0, nullptr, nullptr);
-	context->CSSetShader(magicPreviewCS.get(), nullptr, 0);
-	context->CSSetShaderResources(0, 1, &preview.before);
-	context->CSSetUnorderedAccessViews(0, 1, &preview.magicUAV, nullptr);
-	globals::profiler->BeginPass("HDRDisplay::MagicPreview");
-	context->Dispatch((preview.width + 7) / 8, (preview.height + 7) / 8, 1);
-	globals::profiler->EndPass();
-
-	auto* savedUAV = uav.get();
-	auto* savedSRV = srv.get();
-	context->CSSetUnorderedAccessViews(0, 1, &savedUAV, nullptr);
-	context->CSSetShaderResources(0, 1, &savedSRV);
-	context->CSSetShader(shader.get(), instances, count);
-	for (UINT i = 0; i < count; ++i)
-		if (instances[i])
-			instances[i]->Release();
-	context->OMSetRenderTargets(1, &preview.target, depth.get());
 }
 
 HRESULT HDRDisplay::PresentToSwapChain(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags)
@@ -1360,7 +1218,7 @@ HRESULT HDRDisplay::HandleSwapChainPresent(
 	UINT flags,
 	const std::function<HRESULT(IDXGISwapChain*, UINT, UINT)>& presentChain)
 {
-	preview = {};
+	previewTarget = nullptr;
 	const bool frameGenActive = globals::features::upscaling.d3d12SwapChainActive;
 	const bool hdrReady = loaded && hdrDataCB && outputTexture && settings.enableHDR;
 
@@ -1602,9 +1460,7 @@ ID3D11Texture2D* HDRDisplay::ComposeCleanCapture(ID3D11ShaderResourceView* scene
 
 void HDRDisplay::DestroyResources()
 {
-	preview = {};
-	previewCopySRV = nullptr;
-	previewCopy = nullptr;
+	previewTarget = nullptr;
 	if (hdrTexture) {
 		hdrTexture->srv = nullptr;
 		hdrTexture->uav = nullptr;
@@ -1761,9 +1617,7 @@ void HDRDisplay::RestoreLDRRenderTargets()
 
 void HDRDisplay::ClearShaderCache()
 {
-	preview = {};
-	magicPreviewCS = nullptr;
-	triedMagicPreviewCS = false;
+	previewTarget = nullptr;
 	patchedBlendStateCache.clear();
 	if (hdrOutputCS) {
 		hdrOutputCS->Release();
