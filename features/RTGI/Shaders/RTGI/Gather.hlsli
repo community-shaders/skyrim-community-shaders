@@ -26,14 +26,14 @@ namespace RTGI
 	// Whether a probe has valid light: traced, active and not inside geometry
 	bool Usable(uint info)
 	{
-		return (info & PROBE_TRACED) && !(info & PROBE_INACTIVE) && (info & PROBE_BACKFACES) <= FIXED_RAYS / 4;
+		return (info & PROBE_TRACED) && !(info & PROBE_INACTIVE) && (info & PROBE_BACKFACES) <= PROBE_BACKFACES / 4;
 	}
 
 	// 1 without back faces, falling to 0 at the limit of Usable. Probes in a hollow, as under a ramp of planks, see some
 	// back faces, and their darkness would leak through the surface above
 	float Openness(uint info)
 	{
-		float open = 1.0 - float(info & PROBE_BACKFACES) * 4.0 / float(FIXED_RAYS);
+		float open = 1.0 - float(info & PROBE_BACKFACES) * 4.0 / float(PROBE_BACKFACES);
 		return max(open * open, 1e-3);
 	}
 
@@ -80,8 +80,7 @@ namespace RTGI
 		return saturate(min(edges.x, min(edges.y, edges.z)) / WIDTH);
 	}
 
-	// Tracks how much of a cell's weight comes from probes with light. New probes fade in and missing ones count as
-	// unknown. Probes inside geometry or in mid-air are left out, and the others take over their share
+	// Tracks how much of a cell's weight comes from probes with light. Missing ones count as unknown. Probes inside geometry or in mid-air are left out, and the others take over their share
 	struct Knowledge
 	{
 		float known, whole;
@@ -91,10 +90,10 @@ namespace RTGI
 		{
 			if ((info & PROBE_TRACED) && !Usable(info))
 				return 0.0;
-			float faded = float(info >> PROBE_FADE_SHIFT & PROBE_FADE) / float(PROBE_FADE);
+			float usable = info & PROBE_TRACED ? corner : 0.0;
 			whole += corner;
-			known += corner * faded;
-			return corner * faded;
+			known += usable;
+			return usable;
 		}
 
 		float Share()
@@ -191,22 +190,18 @@ namespace RTGI
 	RWStructuredBuffer<uint> RequestsRW : register(PROBE_REQUESTS);  // Table indices of points without a probe
 	RWBuffer<uint> RequestCountRW : register(PROBE_REQUEST_COUNT);   // Dispatch arguments of PlaceProbesCS, and the number of requests in [3]
 
-	// Requests a probe for a grid point. The table entry changes with the first request, which leaves out all others. Only
-	// the screen's request may follow one of a ray
-	void Request(uint place, bool byRay)
+	// Requests a probe for a grid point. The table entry changes with the first request, which leaves out all others
+	void Request(uint place)
 	{
-		// Rays leave half of the list to the screen
-		if (byRay && RequestCountRW[3] >= MAX_REQUESTS / 2)
-			return;
-		uint kind = byRay ? REQUESTED_BY_RAY : REQUESTED, before, listed;
-		InterlockedMax(ProbeTable[place], kind, before);
-		if (before >= kind)
+		uint before, listed;
+		InterlockedMax(ProbeTable[place], REQUESTED, before);
+		if (before >= REQUESTED)
 			return;
 		InterlockedAdd(RequestCountRW[3], 1, listed);
 		[branch] if (listed < MAX_REQUESTS)
 		{
 			static const uint PLACE_GROUP = 64;  // Mirrors PlaceProbesCS.hlsl
-			RequestsRW[listed] = place | (byRay ? RAY_REQUEST : 0);
+			RequestsRW[listed] = place;
 			InterlockedMax(RequestCountRW[0], listed / PLACE_GROUP + 1);
 		}
 		else ProbeTable[place] = before;
@@ -217,32 +212,23 @@ namespace RTGI
 #if defined(PROBE_USE)
 namespace RTGI
 {
-	// Frame a probe was last used << 1, with bit 0 set if only rays of visible probes used it
-	RWStructuredBuffer<uint> ProbeUseRW : register(PROBE_USE);
-
-	// Whether the screen used a probe in this frame or the last. The rays run before the screen's pass
-	bool Seen(uint probe)
-	{
-		uint use = ProbeUseRW[probe];
-		return use && !(use & 1) && Frame - (use >> 1) <= 1;
-	}
+	RWStructuredBuffer<uint> ProbeUseRW : register(PROBE_USE);  // Frame in which the screen last used a probe
 
 	// Marks the probes that GatherIrradiance reads for a surface as used, and requests the missing ones
-	void MarkProbes(float3 surface, float3 normal, float3 view, bool onScreen)
+	void MarkProbes(float3 surface, float3 normal, float3 view)
 	{
 		float3 position = surface + normal * NormalBias + view * ViewBias, alpha;
 		if (GridFade(position) <= 0.0)
 			return;
-		uint use = Frame << 1 | (onScreen ? 0 : 1);
 		int3 corner = GridCorner(position, alpha);
 		[loop] for (uint i = 0; i < 8; i++)
 		{
 			uint place = TablePlace(corner + CellCorner(i)), entry = ProbeTable[place], probe = entry - TABLE_PROBES;
-			if (entry < (onScreen ? REQUESTED : REQUESTED_BY_RAY))
-				Request(place, !onScreen);
+			if (entry < REQUESTED)
+				Request(place);
 			// Most probes are already marked, which saves the write
-			else if (probe < POOL && ProbeUseRW[probe] != use && (onScreen || !Seen(probe)))
-				ProbeUseRW[probe] = use;
+			else if (probe < POOL && ProbeUseRW[probe] != Frame)
+				ProbeUseRW[probe] = Frame;
 		}
 	}
 }

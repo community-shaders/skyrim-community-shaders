@@ -1,7 +1,3 @@
-#define PROBE_USE u1
-#define PROBE_REQUESTS u2
-#define PROBE_REQUEST_COUNT u3
-#define PROBE_TABLE u4
 #include "RTGI/MirrorRays.hlsli"
 #include "RTGI/Shading.hlsli"
 
@@ -45,6 +41,7 @@ namespace RTGI
 		Hit hit;
 		ShownDirectly = true;
 		EmptyUntil = ray.start;
+		LitHit lit = (LitHit)0;
 		bool still = Trace(origin, direction, range, false, seed, hit);
 		EmptyUntil = 0.0;
 		[branch] if (still)
@@ -59,15 +56,13 @@ namespace RTGI
 			{
 				float3 facing = HitNormal(hit), albedo = HitAlbedo(hit, facing);
 				facing = hit.frontFace ? facing : -facing;
-				if (MultiBounce)
-					MarkProbes(place, facing, -direction, false);
-				light = HitRadiance(hit, place, facing, albedo, HitGlow(hit, albedo), -direction, RoomOf(hit.instance), seed);
+				lit = LightHit(hit, place, facing, albedo, HitGlow(hit, albedo), -direction, RoomOf(hit.instance), seed);
 			}
 		}
 		else if (dynamic && !OnScreen(ray.dynamicPosition, direction, light))
-			light = ShadeHit(ray.dynamicPosition, UnpackDirection(ray.normal), UnpackColor(ray.albedo), f16tof32(uint3(ray.glow.x, ray.glow.x >> 16, ray.glow.y)), -direction, ray.glow.y >> 16, seed);
+			lit = ShadeHit(ray.dynamicPosition, UnpackDirection(ray.normal), UnpackColor(ray.albedo), f16tof32(uint3(ray.glow.x, ray.glow.x >> 16, ray.glow.y)), ray.glow.y >> 16, seed);
 		// The screen's colour has no effects yet either
-		light += EffectLight(hit);
+		light += lit.light + lit.reflected * AroundHit(lit, -direction) + EffectLight(hit);
 		float4 result;
 		if (still || dynamic)
 			result = float4(Fogged(light, origin, direction, range), 1.0);

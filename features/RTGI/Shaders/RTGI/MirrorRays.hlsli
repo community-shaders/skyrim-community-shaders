@@ -14,8 +14,8 @@
 namespace RTGI
 {
 	static const uint MIRROR_BLOCK = 2;
-	static const uint MIRROR_DEPTH_MIPS = 5;        // Up to 16x16 pixels. Mirrors kMirrorDepthMips
-	static const float NO_MIRROR = -1.0;            // In the samples, whose alpha is else the share of light from what the ray hit
+	static const uint MIRROR_DEPTH_MIPS = 5;  // Up to 16x16 pixels. Mirrors kMirrorDepthMips
+	static const float NO_MIRROR = -1.0;      // In the samples, whose alpha is else the share of light from what the ray hit
 	static const float MAX_MIRROR_LIGHT = 60000.0;
 
 	Texture2D<float4> ColorTexture : register(t15);  // The scene without water

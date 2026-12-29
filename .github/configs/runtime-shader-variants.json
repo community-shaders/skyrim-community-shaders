@@ -68,7 +68,13 @@
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
             { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] }
         ],
+        "RTGI/LightCacheCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
+            { "defines": ["IBL", "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG", "EFFECTS11"] }
+        ],
         "RTGI/PoseCS.hlsl": [{ "defines": [] }, { "defines": ["REFIT"] }],
+        "RTGI/ResolveRaysCS.hlsl": [{ "defines": [] }, { "defines": ["IBL"] }],
         "RTGI/ShadeMirrorsCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },

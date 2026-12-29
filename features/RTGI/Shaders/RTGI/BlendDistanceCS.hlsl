@@ -3,8 +3,8 @@
 StructuredBuffer<uint> TraceList : register(t0);
 StructuredBuffer<uint2> Rays : register(t1);
 StructuredBuffer<uint> ProbeInfo : register(t2);
-StructuredBuffer<float3> ProbeDue : register(t3);  // y: seconds since the last update
-RWTexture2D<float2> DistanceRW : register(u0);     // Mean distance and mean squared distance, in cells
+StructuredBuffer<float> ProbeAge : register(t3);  // Seconds since the last update
+RWTexture2D<float2> DistanceRW : register(u0);    // Mean distance and mean squared distance, in cells
 
 groupshared float2 GroupTexels[RTGI::DISTANCE_TILE * RTGI::DISTANCE_TILE];
 groupshared float4 GroupRays[RTGI::RAYS_PER_PROBE];  // Direction and distance in cells
@@ -23,10 +23,10 @@ namespace RTGI
 
 	void Blend(uint entry, uint2 local, uint index)
 	{
-		uint probe = TraceList[entry], info = ProbeInfo[probe];
+		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[entry]), info = ProbeInfo[probe];
 		uint2 texel = ProbeTile(probe) * DISTANCE_TILE + local;
-		if (index >= FIXED_RAYS && index < RAYS_PER_PROBE)
-			GroupRays[index] = float4(RayDirection(index), min(Reach(UnpackRay(Rays[entry * RAYS_PER_PROBE + index]).w) / Spacing, FARTHEST));
+		if (index >= FirstLight(count) && index < count)
+			GroupRays[index] = float4(RayDirection(index, count), min(Reach(UnpackRay(Rays[entry * count + index]).w) / Spacing, FARTHEST));
 		GroupMemoryBarrierWithGroupSync();
 
 		int2 inner = int2(local) - 1;
@@ -36,7 +36,7 @@ namespace RTGI
 		{
 			float3 texelDirection = OctDecode((float2(inner) + 0.5) / float(DISTANCE_TEXELS) * 2.0 - 1.0);
 			float3 sum = 0.0;
-			[loop] for (uint i = FIXED_RAYS; i < RAYS_PER_PROBE; i++)
+			[loop] for (uint i = FirstLight(count); i < count; i++)
 			{
 				float4 ray = GroupRays[i];
 				sum += pow(max(dot(texelDirection, ray.xyz), 0.0), SHARPNESS) * float3(ray.w, ray.w * ray.w, 1.0);
@@ -46,7 +46,7 @@ namespace RTGI
 			// that of the light and has a lower limit for probes with long pauses, or their visibility would change at every
 			// update
 			static const float LONGER = 5.0, LEAST_KEPT = 0.8;
-			value = lerp(value, DistanceRW[texel], History(info, Hysteresis, ProbeDue[probe].y / LONGER, LEAST_KEPT));
+			value = lerp(value, DistanceRW[texel], History(info, Hysteresis, ProbeAge[probe] / LONGER, LEAST_KEPT));
 		}
 		GroupTexels[index] = value;
 		GroupMemoryBarrierWithGroupSync();
@@ -54,7 +54,7 @@ namespace RTGI
 			uint2 source = BorderSource(int2(local), int(DISTANCE_TEXELS));
 			value = GroupTexels[source.y * DISTANCE_TILE + source.x];
 		}
-		if (entry < MOST_TRACED && !(info & PROBE_INACTIVE))
+		if (entry < MOST_RAYS / count && !(info & PROBE_INACTIVE))
 			DistanceRW[texel] = value;
 	}
 }

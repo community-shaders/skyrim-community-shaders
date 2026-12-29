@@ -40,7 +40,7 @@ namespace RTGI
 	float3 ProbeStateColor(uint probe)
 	{
 		uint info = ProbeInfo[probe];
-		bool inside = (info & PROBE_BACKFACES) > FIXED_RAYS / 4;
+		bool inside = (info & PROBE_BACKFACES) > PROBE_BACKFACES / 4;
 		float3 color = any(UnpackOffset(ProbeOffset[probe]) != 0.0) ? float3(0.05, 0.25, 1.0) : float3(0.05, 1.0, 0.1);
 		if (inside)
 			color = float3(1.0, 0.0, 1.0);
@@ -173,8 +173,10 @@ namespace RTGI
 		else if (DebugView == VIEW_DYNAMIC)
 			// Red: well in front of the drawn surface
 			color = hit.range < shown - DYNAMIC_TOLERANCE ? float3(1.0, 0.0, 0.0) : ColorManagement::SceneToLinear(seen.albedo) * shade;
-		else
-			color = Fogged(HitRadiance(hit, eye + direction * hit.range, seen.normal, seen.albedo, seen.glow, -direction, seen.room, seed), eye, direction, hit.range);
+		else {
+			LitHit lit = LightHit(hit, eye + direction * hit.range, seen.normal, seen.albedo, seen.glow, -direction, seen.room, seed);
+			color = Fogged(lit.light + lit.reflected * AroundHit(lit, -direction), eye, direction, hit.range);
+		}
 		return color;
 	}
 

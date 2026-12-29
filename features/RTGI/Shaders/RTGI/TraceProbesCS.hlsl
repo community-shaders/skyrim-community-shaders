@@ -1,38 +1,72 @@
-#define PROBE_USE u1
-#define PROBE_REQUESTS u2
-#define PROBE_REQUEST_COUNT u3
-#define PROBE_TABLE u4
+#define CACHE_KEYS u2
+#include "RTGI/RadianceCache.hlsli"
 #include "RTGI/Shading.hlsli"
 
 StructuredBuffer<uint> TraceList : register(t11);
-RWStructuredBuffer<uint2> RaysRW : register(u0);  // RAYS_PER_PROBE for each entry of the list
+RWStructuredBuffer<uint2> RaysRW : register(u0);       // RayCount for each entry of the list
+RWStructuredBuffer<uint2> RayCellsRW : register(u1);   // For each of them: the cell of the light at its hit, and the share of it that reaches the probe
+RWStructuredBuffer<uint> CacheUseRW : register(u3);    // Per tile: the frame in which a ray last hit it
+RWStructuredBuffer<uint> CacheTilesRW : register(u4);  // Tiles that were hit in this frame
+RWStructuredBuffer<RTGI::CacheUpdate> CacheUpdatesRW : register(u5);
+RWBuffer<uint> CacheArgumentsRW : register(u6);        // Dispatch arguments of LightCacheCS and the number of updates, then the same for UpdateCacheCS and the tiles
+RWStructuredBuffer<uint> CacheStateRW : register(u7);  // See CACHE_COUNT
 
 namespace RTGI
 {
-	static const uint GROUP = 64;
-	static const uint GROUPS_PER_PROBE = RAYS_PER_PROBE / GROUP;  // Mirrors TRACE_GROUPS in ScheduleProbesCS.hlsl
+	static const uint GROUP = 64;  // Mirrors ScheduleProbesCS.hlsl
 
-	// Light that a ray brings through what it hits, so that places without any light do not turn black. In full from a
-	// distance of 10 m on and less before, which keeps corners dark. Rays that miss bring it on top of the sky's light
-	float3 LeakedLight(float3 direction, float range)
+	// The cell of the cache with the light at a hit. Lists it for an update if it is new or has waited long enough
+	uint FindLight(LitHit lit, float range, uint room)
 	{
-		static const float FULL_RANGE = 700.0;
-		float share = SkylightLeaking * saturate(range / FULL_RANGE);
-		float3 light = 0.0;
-		[branch] if (share > 0.0)
-			light = share * FarRadiance(direction);
-		return light;
+		static const float UPDATE_SECONDS = 0.5;
+		static const uint UPDATE_GROUP = 64;  // Mirrors LightCacheCS.hlsl
+		CachePlace place = PlaceInCache(lit.position, lit.normal, range);
+		uint tile = ClaimTile(place);
+		if (tile >= CACHE_TILES)
+			return NO_CELL;
+		uint cell = CacheCell(tile, place.local, 0), last, order;
+		InterlockedExchange(CacheUseRW[tile], Frame, last);
+		[branch] if (last != Frame)
+		{
+			InterlockedAdd(CacheArgumentsRW[7], 1, order);
+			InterlockedAdd(CacheArgumentsRW[4], 1);
+			CacheTilesRW[order] = tile;
+		}
+		uint state = CacheStateRW[cell], age = CellAge(state);
+		[branch] if (age && (!(state & CACHE_COUNT) || float(age) * FrameTime >= UPDATE_SECONDS))
+		{
+			// Only one of the rays that hit the cell in this frame lists it
+			uint before;
+			InterlockedCompareExchange(CacheStateRW[cell], state, Frame << 8 | (state & CACHE_COUNT), before);
+			[branch] if (before == state)
+			{
+				InterlockedAdd(CacheArgumentsRW[3], 1, order);
+				[branch] if (order < MOST_CACHE_UPDATES)
+				{
+					CacheUpdate update;
+					update.position = lit.position;
+					update.normal = PackDirection(lit.normal);
+					update.cell = cell;
+					update.room = (room & 0xFFFF) | min(age, 0xFFFF) << 16;
+					CacheUpdatesRW[order] = update;
+					InterlockedMax(CacheArgumentsRW[0], order / UPDATE_GROUP + 1);
+				}
+			}
+		}
+		return cell;
 	}
 
-	void TraceRay(uint entry, uint ray)
+	void TraceRay(uint entry, uint ray, uint count)
 	{
-		uint probe = TraceList[entry];
-		bool still = ray < FIXED_RAYS;
-		// Without light rays, an inactive probe still notices when a surface comes near
-		if (!still && (ProbeInfo[probe] & PROBE_INACTIVE))
+		uint probe = ListedProbe(TraceList[entry]), index = entry * count + ray;
+		// Rays without light only tell where a probe is placed. An inactive one still notices when a surface comes near
+		bool inactive = ProbeInfo[probe] & PROBE_INACTIVE, dark = inactive || ray < FirstLight(count);
+		RayCellsRW[index] = uint2(NO_CELL, 0);
+		RaysRW[index] = 0;
+		if (inactive && ray >= PlacingRays(count))
 			return;
 		float3 origin = float3(UnpackCell(ProbeCell[probe])) * Spacing + UnpackOffset(ProbeOffset[probe]);
-		float3 direction = RayDirection(ray);
+		float3 direction = RayDirection(ray, count);
 		uint seed = Hash(probe * RAYS_PER_PROBE + ray + Hash(Frame));
 
 		float3 radiance = 0.0, plane = -direction;
@@ -40,40 +74,39 @@ namespace RTGI
 		Hit hit;
 		if (!Trace(origin, direction, RAY_LENGTH, false, seed, hit)) {
 			range = MAX_RAY_DISTANCE;
-			if (!still)
+			if (!dark)
 				radiance = FarRadiance(direction) + EffectLight(hit) + LeakedLight(direction, RAY_LENGTH);
-		} else if (!hit.frontFace && !(LoadInstance(hit.instance).flags & INSTANCE_HOLLOW)) {
-			// The probe is inside solid geometry. Leaves, tents and other sheets have no inside. A probe exactly on a
-			// floor hits its back at distance 0, which must stay negative
+		} else if (IsInside(hit)) {
+			// A probe exactly on a floor hits its back at distance 0, which must stay negative
 			range = -max(hit.range, 1e-3);
 		} else {
 			range = min(hit.range, 0.98 * MAX_RAY_DISTANCE);  // Longer means the sky, see Missed
-			[branch] if (!still)
+			[branch] if (!dark)
 			{
 				plane = HitPlane(hit, direction);
 				float3 normal = HitNormal(hit);
-				float3 albedo = HitAlbedo(hit, normal), position = origin + direction * range;
-				normal = hit.frontFace ? normal : -normal;
-				if (MultiBounce && Seen(probe)) {  // Without further bounces, hits read no probes
-					MarkProbes(position, normal, -direction, false);
-					// HitRadiance also gathers at the water's surface
-					if (hit.surface < hit.range)
-						MarkProbes(origin + direction * hit.surface, float3(0.0, 0.0, 1.0), -direction, false);
+				float3 albedo = HitAlbedo(hit, normal);
+				uint room = RoomOf(hit.instance);
+				LitHit lit = LightHit(hit, origin + direction * range, hit.frontFace ? normal : -normal, albedo, HitGlow(hit, albedo), -direction, room, seed, false);
+				float3 light = lit.light + EffectLight(hit);
+				radiance = Fogged(light, origin, direction, range);
+				[branch] if (any(lit.reflected > 0.0))
+				{
+					// Fog also covers what the hit reflects
+					float3 share = Fogged(light + lit.reflected, origin, direction, range) - radiance;
+					RayCellsRW[index] = uint2(FindLight(lit, range, room), PackShare(share));
 				}
-				radiance = HitRadiance(hit, position, normal, albedo, HitGlow(hit, albedo), -direction, RoomOf(hit.instance), seed) + EffectLight(hit);
-				radiance = Fogged(radiance, origin, direction, range) + LeakedLight(direction, range);
+				radiance += LeakedLight(direction, range);
 			}
 		}
-		// The fixed rays carry no light. They tell MoveProbesCS about water instead, whose surface is not their hit if the ground
-		// below is visible
-		if (still)
-			radiance = InNextCell(hit.surface, direction) ? 1.0 : 0.0;
-		RaysRW[entry * RAYS_PER_PROBE + ray] = PackRay(radiance, range, plane);
+		// MoveProbesCS also needs to know about water, whose surface is not the hit if the ground below is visible
+		RaysRW[index] = PackRay(radiance, range, plane) | uint2(InNextCell(hit.surface, direction) ? RAY_WATER : 0, 0);
 	}
 }
 
 // Each group traces rays of one probe with similar directions, so that the traversal is coherent
 [numthreads(RTGI::GROUP, 1, 1)] void main(uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex) {
 	RTGI::GroupThread = thread;
-	RTGI::TraceRay(groupID.x / RTGI::GROUPS_PER_PROBE, groupID.x % RTGI::GROUPS_PER_PROBE * RTGI::GROUP + thread);
+	uint count = RTGI::RayCount(TraceList[0]), groups = count / RTGI::GROUP;
+	RTGI::TraceRay(groupID.x / groups, groupID.x % groups * RTGI::GROUP + thread, count);
 }

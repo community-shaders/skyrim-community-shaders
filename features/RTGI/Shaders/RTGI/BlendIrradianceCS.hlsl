@@ -4,7 +4,7 @@
 StructuredBuffer<uint> TraceList : register(t0);
 StructuredBuffer<uint2> Rays : register(t1);
 StructuredBuffer<uint> ProbeInfo : register(t2);
-StructuredBuffer<float3> ProbeDue : register(t3);       // y: seconds since the last update
+StructuredBuffer<float> ProbeAge : register(t3);        // Seconds since the last update
 RWTexture2D<unorm float4> IrradianceRW : register(u0);  // Light, and in the right half its gradients
 
 groupshared float3 GroupTexels[RTGI::IRRADIANCE_TILE * RTGI::IRRADIANCE_TILE];
@@ -33,12 +33,12 @@ namespace RTGI
 
 	void Blend(uint entry, uint2 local, uint index)
 	{
-		uint probe = TraceList[entry], info = ProbeInfo[probe];
+		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[entry]), info = ProbeInfo[probe];
 		uint2 texel = ProbeTile(probe) * IRRADIANCE_TILE + local;
-		[loop] for (uint ray = FIXED_RAYS + index; ray < RAYS_PER_PROBE; ray += THREADS)
+		[loop] for (uint ray = FirstLight(count) + index; ray < count; ray += THREADS)
 		{
-			GroupTowards[ray] = RayDirection(ray);
-			uint2 stored = Rays[entry * RAYS_PER_PROBE + ray];
+			GroupTowards[ray] = RayDirection(ray, count);
+			uint2 stored = Rays[entry * count + ray];
 			GroupRays[ray] = UnpackRay(stored);
 			GroupPlanes[ray] = UnpackPlane(stored);
 		}
@@ -54,7 +54,7 @@ namespace RTGI
 			float4 sum = 0.0;
 			float2 beyond = 0.0;  // Brightness and weight of the rays that hit nothing
 			uint i;
-			[loop] for (i = FIXED_RAYS; i < RAYS_PER_PROBE; i++)
+			[loop] for (i = FirstLight(count); i < count; i++)
 			{
 				float4 light = GroupRays[i];
 				float weight = max(dot(texelDirection, GroupTowards[i]), 0.0);
@@ -73,7 +73,7 @@ namespace RTGI
 			float brightness = max(Color::RGBToLuminance(mean), 1e-6);
 			float covered = beyond.y > 0.0 ? beyond.x / beyond.y : brightness;
 			float3 slope = 0.0;
-			[loop] for (i = FIXED_RAYS; i < RAYS_PER_PROBE; i++)
+			[loop] for (i = FirstLight(count); i < count; i++)
 			{
 				float4 light = GroupRays[i];
 				float facing = dot(texelDirection, GroupTowards[i]);
@@ -86,7 +86,7 @@ namespace RTGI
 			gradient = saturate(slope / (max(sum.w, 1e-4) * brightness * MOST_GRADIENT) * 0.5 + 0.5);
 
 			float3 previous = IrradianceRW[texel].rgb;
-			float history = info & PROBE_RELIT ? 0.0 : TexelHistory(info, value, previous, ProbeDue[probe].y);
+			float history = TexelHistory(info, value, previous, ProbeAge[probe]);
 			value = StoreUnorm10(lerp(value, previous, history), texel);
 			gradient = StoreUnorm10(lerp(gradient, IrradianceRW[gradientTexel].rgb, history), gradientTexel);
 		}
@@ -98,7 +98,7 @@ namespace RTGI
 			value = GroupTexels[source.y * IRRADIANCE_TILE + source.x];
 			gradient = GroupGradients[source.y * IRRADIANCE_TILE + source.x];
 		}
-		if (entry < MOST_TRACED && !(info & PROBE_INACTIVE)) {
+		if (entry < MOST_RAYS / count && !(info & PROBE_INACTIVE)) {
 			IrradianceRW[texel] = float4(value, 1.0);
 			IrradianceRW[gradientTexel] = float4(gradient, 1.0);
 		}

@@ -5,9 +5,10 @@
 #include "Common/SharedData.hlsli"
 
 // World space probes on one grid over the loaded cells. Probes come from a fixed pool and are only assigned to grid points
-// near the camera and to those that the screen or the rays need; ProbeTable maps grid points to probes. Everything about
-// them is decided on the GPU: RequestNearCS, PlaceProbesCS and ScheduleProbesCS assign, release and select them.
-// An update traces all rays of a probe and blends the result into its maps. Distant and unseen probes update less often.
+// near the camera and to those that the screen needs; ProbeTable maps grid points to probes. Everything about them is
+// decided on the GPU: SelectBlocksCS and RequestNearCS request them, PlaceProbesCS and ScheduleProbesCS assign, release and
+// select them. An update traces all rays of a probe and blends the result into its maps. New probes are traced in the frame
+// that needs them, the others take turns, distant ones less often.
 // Lengths are in game units, positions are absolute unless named otherwise, and radiance is linear.
 namespace RTGI
 {
@@ -16,16 +17,15 @@ namespace RTGI
 	static const uint POOL_ACROSS = 128;                  // Tiles per atlas row
 	static const int3 GRID_COUNTS = int3(150, 150, 128);  // Grid points of the moving window
 	static const int3 NEAR_COUNTS = int3(16, 16, 8);      // Box around the camera that always has probes
-	static const uint REQUESTED_BY_RAY = 1;               // Table entries of points that wait for a probe. Larger ones are the probe index + TABLE_PROBES
-	static const uint REQUESTED = 2;                      // By the screen, or as the point is close to the camera
-	static const uint TABLE_PROBES = 3;
-	static const uint MAX_REQUESTS = 8192;       // Probe requests per frame
-	static const uint RAY_REQUEST = 0x80000000;  // Marks requests by rays in the list
-	static const uint RESERVE = 1024;            // Probes kept free for the screen
+	static const uint REQUESTED = 1;                      // Table entry of a point that waits for a probe. Larger ones are the probe index + TABLE_PROBES
+	static const uint TABLE_PROBES = 2;
+	static const uint MAX_REQUESTS = 8192;  // Probe requests per frame
 	static const uint RAYS_PER_PROBE = 256;
-	static const uint FIXED_RAYS = 32;        // The first rays keep their direction and carry no light. They decide where a probe is placed
-	static const uint MOST_TRACED = 512;      // Probe updates per frame
-	static const uint IRRADIANCE_TEXELS = 6;  // Per side. Tiles add a border of one texel
+	static const uint FIXED_RAYS = 32;          // The first of them keep their direction and carry no light. They decide where a probe is placed
+	static const uint FEW_RAYS = 64;            // Per probe in a frame with many new ones
+	static const uint MOST_RAYS = 524288;       // Per frame
+	static const uint LISTED_FEW = 0x80000000;  // Set in all entries of the trace list of such a frame
+	static const uint IRRADIANCE_TEXELS = 6;    // Per side. Tiles add a border of one texel
 	static const uint IRRADIANCE_TILE = 8;
 	static const uint DISTANCE_TEXELS = 14;
 	static const uint DISTANCE_TILE = 16;
@@ -39,18 +39,17 @@ namespace RTGI
 	static const float MOST_IRRADIANCE = 32.0;                  // Largest value the 10 bit irradiance map can hold
 	static const float MOST_GRADIENT = 3.0;                     // Largest change of the light over one spacing that the map can hold, as an exponent
 	static const float NEAREST_REACH = 35.0;                    // Shortest distance the reflection maps can hold
-	static const uint PROBE_BACKFACES = 0x3F;                   // Fixed rays that saw a back face
+	static const uint PROBE_BACKFACES = 0x3F;                   // Share of the rays that saw a back face
 	static const uint PROBE_SHELTER_SHIFT = 6;                  // Share of the rain that reaches the probe
 	static const uint PROBE_SHELTER = 0x7F;                     // Its largest value
 	static const uint PROBE_INACTIVE = 0x2000;                  // Inside geometry or far from every surface
 	static const uint PROBE_RELIT = 0x4000;                     // All light has changed: the next update drops the stored light
-	static const uint PROBE_FADE_SHIFT = 15;                    // Fade-in progress of a new probe
-	static const uint PROBE_FADE = 0x3F;                        // Its largest value
+	static const uint PROBE_ROUGH = 0x8000;                     // This update has only few rays
 	static const uint PROBE_UPDATES_SHIFT = 21;                 // Updates since the probe was placed or moved
 	static const uint PROBE_UPDATES = 0x1F;                     // Their largest value
 	static const uint PROBE_MOVES_SHIFT = 26;                   // Moves in a row
 	static const uint PROBE_MOVES = 0xF;
-	static const uint PROBE_TRACED = 0x40000000;  // Has light
+	static const uint PROBE_TRACED = 0x40000000;           // Has light
 	static const float MAX_RAY_DISTANCE = 60000.0;         // Stored for rays that hit nothing
 	static const float RAY_LENGTH = 14000.0;               // Of probe rays and reflections: 200 m
 	static const uint3 VOLUME_COUNTS = uint3(32, 20, 32);  // Cells of the light volume for effects and water: across, down and along the view
@@ -97,15 +96,14 @@ namespace RTGI
 		uint2 Dimensions;
 		uint BlocksX;
 		float Hysteresis;    // Share of its history a probe keeps per update, if there were 60 per second
-		float4 RayRotation;  // Unit quaternion of this frame
 		float3 RainSource;   // Direction towards the rain's origin
-		float UpdateShare;   // Share of an update that a probe at the full rate gets in this frame
+		float UpdateBudget;  // Probe updates in this frame, without new probes
 		float NormalBias;
 		float ViewBias;
 		float MinFrontfaceDistance;
 		float SkyScale;
-		int3 NearCorner;  // Lowest grid point of the box around the camera that always has probes
-		uint FadeStep;    // Fade-in progress per frame
+		int3 NearCorner;      // Lowest grid point of the box around the camera that always has probes
+		uint OldestCacheUse;  // Tiles of the radiance cache that no ray has hit since this frame are released
 		uint MultiBounce;
 		uint DebugView;
 		uint SunMode;            // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
@@ -114,6 +112,8 @@ namespace RTGI
 		uint GameLight;          // The probes do not light surfaces: they have the game's ambient and directional light
 		float FrameTime;         // Seconds, limited after long frames
 		float FullRateDistance;  // Beyond this, the time between updates grows in proportion to the distance
+		float4 RayRotation;      // Unit quaternion of this frame
+		uint OldestProbeUse;     // Probes that the screen has not used since this frame are released
 	};
 
 #	if defined(PROBE_TABLE)
@@ -122,7 +122,7 @@ namespace RTGI
 	Buffer<uint> ProbeTable : register(t30);  // Per grid point: 0 for no probe, or see above
 #	endif
 	StructuredBuffer<uint2> ProbeCell : register(t29);       // Per probe: its grid point, see PackCell
-	StructuredBuffer<float3> RayDirections : register(t43);  // FIXED_RAYS, then the others in groups of similar directions
+	StructuredBuffer<float3> RayDirections : register(t43);  // FIXED_RAYS, the others up to RAYS_PER_PROBE, then FEW_RAYS. The last two in groups of similar directions
 	SamplerState LinearClampSampler : register(s0);
 #endif
 
@@ -199,20 +199,32 @@ namespace RTGI
 		return pow(saturate(light / MOST_IRRADIANCE), 1.0 / IRRADIANCE_GAMMA);
 	}
 
-	// Radiance with 10 bits per channel and at most MOST_IRRADIANCE, the distance as a half float, and the plane that was hit.
-	// Distance 0 means not traced, below 0 a back face
+	// With 10 bits per channel and at most MOST_IRRADIANCE
+	uint PackRadiance(float3 radiance, float rounding = 0.5)
+	{
+		uint3 stored = uint3(min(EncodeLight(radiance) * 1023.0 + rounding, 1023.0));
+		return stored.r | stored.g << 10 | stored.b << 20;
+	}
+
+	float3 UnpackRadiance(uint p)
+	{
+		float3 stored = float3(uint3(p, p >> 10, p >> 20) & 0x3FF) / 1023.0, square = stored * stored;
+		return MOST_IRRADIANCE * square * square * stored;
+	}
+
+	// Radiance, the distance as a half float, and the plane that was hit. Distance 0 means not traced, below 0 a back face
+	static const uint RAY_WATER = 0x40000000;  // Set in x if there is water in the next cell
+
 	uint2 PackRay(float3 radiance, float range, float3 plane)
 	{
-		uint3 stored = uint3(EncodeLight(radiance) * 1023.0 + 0.5);
 		float distance = clamp(abs(range), 1e-3, MAX_RAY_DISTANCE);
 		int2 facing = int2(round(OctEncode(plane) * 127.0));
-		return uint2(stored.r | stored.g << 10 | stored.b << 20, f32tof16(range < 0.0 ? -distance : distance) | (facing.x & 0xFF) << 16 | (facing.y & 0xFF) << 24);
+		return uint2(PackRadiance(radiance), f32tof16(range < 0.0 ? -distance : distance) | (facing.x & 0xFF) << 16 | (facing.y & 0xFF) << 24);
 	}
 
 	float4 UnpackRay(uint2 p)
 	{
-		float3 stored = float3(uint3(p.x, p.x >> 10, p.x >> 20) & 0x3FF) / 1023.0, square = stored * stored;
-		return float4(MOST_IRRADIANCE * square * square * stored, f16tof32(p.y));
+		return float4(UnpackRadiance(p.x), f16tof32(p.y));
 	}
 
 	// Normal of the plane that a ray hit, on the side of the ray
@@ -379,6 +391,29 @@ namespace RTGI
 		return int3(cell.x << 16, cell.x, cell.y << 16) >> 16;
 	}
 
+	// Rays of each probe that an entry of the trace list belongs to. The same for all entries of a frame
+	uint RayCount(uint listed)
+	{
+		return listed & LISTED_FEW ? FEW_RAYS : RAYS_PER_PROBE;
+	}
+
+	uint ListedProbe(uint listed)
+	{
+		return listed & ~LISTED_FEW;
+	}
+
+	// The rays that decide where a probe is placed. A few rays do both
+	uint PlacingRays(uint count)
+	{
+		return count == FEW_RAYS ? FEW_RAYS : FIXED_RAYS;
+	}
+
+	// The first ray that carries light
+	uint FirstLight(uint count)
+	{
+		return count == FEW_RAYS ? 0 : FIXED_RAYS;
+	}
+
 	float3 Rotate(float3 v, float4 q)
 	{
 		float3 t = 2.0 * cross(q.xyz, v);
@@ -387,10 +422,10 @@ namespace RTGI
 
 	// Spherical Fibonacci points. All but the fixed rays are turned by another random rotation every frame, which averages
 	// out what a single set misses. The probes of a frame share it, so that neighbours have similar errors
-	float3 RayDirection(uint ray)
+	float3 RayDirection(uint ray, uint count)
 	{
-		float3 direction = RayDirections[ray];
-		return ray < FIXED_RAYS ? direction : Rotate(direction, RayRotation);
+		float3 direction = RayDirections[count == FEW_RAYS ? RAYS_PER_PROBE + ray : ray];
+		return ray < FIXED_RAYS || count == FEW_RAYS ? direction : Rotate(direction, RayRotation);
 	}
 
 	// The share of its history that a probe keeps in an update: as much as if there had been 60 updates per second since the
@@ -399,7 +434,7 @@ namespace RTGI
 	{
 		static const float REFERENCE_RATE = 60.0;
 		float updates = float(info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES);
-		return min(max(pow(abs(keptPerUpdate), REFERENCE_RATE * seconds), least), updates / (updates + 1.0));
+		return info & PROBE_RELIT ? 0.0 : min(max(pow(abs(keptPerUpdate), REFERENCE_RATE * seconds), least), updates / (updates + 1.0));
 	}
 
 	// Rounds up or down at random to the precision of a map, so that small steps are not lost on average

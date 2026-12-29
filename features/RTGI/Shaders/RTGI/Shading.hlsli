@@ -216,13 +216,31 @@ namespace RTGI
 		return light.roomFlags[bit >> 5] >> (bit & 31) & 1;
 	}
 
-	// Radiance reflected by a hit: sun, point lights and the probes' light from earlier frames. Only the sun and the game's
-	// shadow lights cast shadows. One of these, picked with a probability equal to its share, is looked up in a shadow map
-	// that covers the hit, or else traced. The cost of shadows therefore does not grow with the number of lights
-	float3 ShadeHit(float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint room, uint seed)
+	// Whether a ray started within an object. Leaves, tents and other sheets have no inside
+	bool IsInside(Hit hit)
 	{
-		if (!ShownDirectly)
-			albedo = pow(abs(albedo), BounceExponent);
+		return !hit.frontFace && !(LoadInstance(hit.instance).flags & INSTANCE_HOLLOW);
+	}
+
+	struct LitHit
+	{
+		float3 light;      // Radiance towards the ray, without what the light around the hit adds
+		float3 reflected;  // Share of the light around the hit that it reflects. The caller knows that light
+		float3 position;   // Where that light arrives
+		float3 normal;
+	};
+
+	// The colour that light bounces off
+	float3 BounceAlbedo(float3 albedo)
+	{
+		return ShownDirectly ? albedo : pow(abs(albedo), BounceExponent);
+	}
+
+	// Radiance that a surface sends out: what it reflects of the sun and of point lights, and its own glow. Only the sun and the
+	// game's shadow lights cast shadows. One of these, picked with a probability equal to its share, is looked up in a shadow map
+	// that covers the surface, or else traced. The cost of shadows therefore does not grow with the number of lights
+	float3 DirectLight(float3 position, float3 normal, float3 albedo, float3 glow, uint room, uint seed)
+	{
 		float3 sunDirection = normalize(SharedData::DirLightDirection.xyz);
 		float3 sun = Color::DirectionalLight(SharedData::DirLightColor.xyz) * saturate(dot(normal, sunDirection));
 		// Without the probes' diffuse light, surfaces on screen keep the game's directional and ambient light
@@ -301,13 +319,49 @@ namespace RTGI
 			float3 added = ColorManagement::SceneToLinear(glow + reflected * (open + casting)) - radiance;
 			radiance += added * picked / max(shares, 1e-12) * (weightSum / weightPicked * seen);
 		}
+		return radiance;
+	}
 
+	// A hit without the light that it reflects
+	LitHit GlowingHit(float3 position, float3 normal, float3 albedo, float3 glow)
+	{
+		LitHit lit;
+		lit.light = ColorManagement::SceneToLinear(glow);
+		lit.reflected = min(ColorManagement::SceneToLinear(BounceAlbedo(albedo)), 0.9);
+		lit.position = position;
+		lit.normal = normal;
+		return lit;
+	}
+
+	LitHit ShadeHit(float3 position, float3 normal, float3 albedo, float3 glow, uint room, uint seed)
+	{
+		LitHit lit = GlowingHit(position, normal, albedo, glow);
+		const bool likeGame = ShownDirectly && GameLight;
+		lit.light = DirectLight(position, normal, BounceAlbedo(albedo), glow, room, seed) + (likeGame ? lit.reflected * FarAmbient(normal, true) : 0.0);
+		if (likeGame || !MultiBounce)
+			lit.reflected = 0.0;
+		return lit;
+	}
+
+	// Light that arrives around a hit seen in a reflection, from the probes nearby
+	float3 AroundHit(LitHit lit, float3 view)
+	{
 		float3 around = 0.0;
-		if (MultiBounce && !likeGame)
-			around = GatherIrradiance(position, normal, view, false);
-		else if (likeGame)
-			around = FarAmbient(normal, true);
-		return radiance + min(ColorManagement::SceneToLinear(albedo), 0.9) * around;
+		[branch] if (any(lit.reflected > 0.0))
+			around = GatherIrradiance(lit.position, lit.normal, view, false);
+		return around;
+	}
+
+	// Light that a ray brings through what it hits, so that places without any light do not turn black. In full from a
+	// distance of 10 m on and less before, which keeps corners dark. Rays that miss bring it on top of the sky's light
+	float3 LeakedLight(float3 direction, float range)
+	{
+		static const float FULL_RANGE = 700.0;
+		float share = SkylightLeaking * saturate(range / FULL_RANGE);
+		float3 light = 0.0;
+		[branch] if (share > 0.0)
+			light = share * FarRadiance(direction);
+		return light;
 	}
 
 	// Light from a point on a ray as it arrives at the ray's origin, through the fog that the view would have over the same
@@ -341,23 +395,29 @@ namespace RTGI
 		return ColorManagement::SceneToLinear(color);
 	}
 
-	// Radiance of a hit, seen through water if there is any. Water also reflects the probes' light
-	float3 HitRadiance(Hit hit, float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint room, uint seed)
+	// Lights a hit, seen through water if there is any. Water also reflects the probes' light. Without lamps, reflected is also
+	// the share of their light, which the caller finds elsewhere
+	LitHit LightHit(Hit hit, float3 position, float3 normal, float3 albedo, float3 glow, float3 view, uint room, uint seed, bool lamps = true)
 	{
 		float3 up = UnderWater(hit) ? WaterNormal(hit) : normal;
 		float under = UnderWater(hit) ? hit.range - hit.surface : 0.0, depth = WaterDepth(hit).y;
 		float3 surface = position + view * under;
 		// The more the water hides the ground, the closer to its surface it is shaded
-		float3 radiance = ShadeHit(lerp(position, surface, depth), depth > 0.0 ? normalize(lerp(normal, up, depth)) : normal, albedo, glow * (1.0 - depth), view, room, seed);
+		float3 shaded = lerp(position, surface, depth), facing = depth > 0.0 ? normalize(lerp(normal, up, depth)) : normal;
+		glow *= 1.0 - depth;
+		LitHit lit;
+		[branch] if (lamps) lit = ShadeHit(shaded, facing, albedo, glow, room, seed);
+		else lit = GlowingHit(shaded, facing, albedo, glow);
 		[branch] if (MultiBounce && UnderWater(hit))
 		{
 			static const float WATER_REFLECTANCE = 0.02;
 			// Gathers around the half vector of the mirror direction and up: around the mirror direction alone, much of
 			// the hemisphere would be water
 			float reflectance = lerp(WATER_REFLECTANCE, 1.0, pow(1.0 - saturate(dot(view, up)), 5.0));
-			radiance = lerp(radiance, GatherTowards(surface, up, view, normalize(reflect(-view, up) + up), false), reflectance);
+			lit.light = lerp(lit.light, GatherTowards(surface, up, view, normalize(reflect(-view, up) + up), false), reflectance);
+			lit.reflected *= 1.0 - reflectance;
 		}
-		return radiance;
+		return lit;
 	}
 }
 

@@ -82,8 +82,8 @@ public:
 	{
 		bool DiffuseLight = true;        ///< The probes' light takes the place of the game's ambient light and ambient occlusion
 		bool Reflections = true;         ///< Reflections come from the probes. With both off nothing is traced
-		float UpdateTime = 1.0f;         ///< Seconds between two updates of nearby visible probes
-		float FullRateDistance = 16.0f;  ///< Metres. Twice as far away, the time between updates is twice as long
+		uint UpdatesPerSecond = 3000;    ///< Of all probes together. New ones come on top
+		float FullRateDistance = 16.0f;  ///< Metres. Twice as far away, a probe waits twice as long for its turn
 		float Hysteresis = 0.97f;        ///< Share of its previous light a probe keeps per update at 60 per second. Converted to the real time between updates
 		float SkyIntensity = 1.0f;       ///< Multiplier for the sky in reflections, except those of water
 		float DiffuseBoost = 1.5f;       ///< Colours that light bounces off are raised to the power of 1 / this
@@ -111,10 +111,18 @@ private:
 	static constexpr uint kMaxRequests = 8192;                  ///< Probe requests per frame
 	static constexpr uint kRaysPerProbe = 256;
 	static constexpr uint kFixedRays = 32;
-	static constexpr uint kMostTraced = 512;    ///< Probe updates per frame
-	static constexpr uint kCounters = 32;       ///< Of one frame. Mirrors SET in ScheduleProbesCS.hlsl
-	static constexpr uint kRadianceLevels = 3;  ///< Mips of the reflection maps, one per lobe. Mirrors RADIANCE_LEVELS in Common.hlsli
-	static constexpr uint kCubeMips = 6;        ///< Mips of the filtered sky and the far field. LAST_CUBE_MIP in FarField.hlsli is one less
+	static constexpr uint kFewRays = 64;       ///< Per probe in a frame with many new ones
+	static constexpr uint kMostRays = 524288;  ///< Of all probes per frame
+	// Of the radiance cache. Mirrors RadianceCache.hlsli
+	static constexpr uint kCacheTiles = 65536;
+	static constexpr uint kCacheCells = 64;            ///< Of a tile, at the finest level
+	static constexpr uint kCacheTile = 85;             ///< Of all levels
+	static constexpr uint kMostCacheUpdates = 131072;  ///< Cells per frame that get new light
+	static constexpr uint kProbeSeconds = 2;           ///< After which an unused probe is released, up to one less
+	static constexpr uint kCacheSeconds = 16;          ///< That a tile stays without any ray. Longer than most probes wait for an update
+	static constexpr uint kCounters = 64;              ///< Of one frame. Mirrors SET in ScheduleProbesCS.hlsl
+	static constexpr uint kRadianceLevels = 3;         ///< Mips of the reflection maps, one per lobe. Mirrors RADIANCE_LEVELS in Common.hlsli
+	static constexpr uint kCubeMips = 6;               ///< Mips of the filtered sky and the far field. LAST_CUBE_MIP in FarField.hlsli is one less
 	static constexpr uint kFarFieldSide = 32;
 	static constexpr DirectX::XMUINT3 kVolume{ 32, 20, 32 };  ///< Cells of the light volume. Mirrors VOLUME_COUNTS in Common.hlsli
 
@@ -130,15 +138,14 @@ private:
 		DirectX::XMUINT2 dimensions;
 		uint blocksX;
 		float hysteresis;
-		float4 rayRotation;
 		float3 rainSource;
-		float updateShare;
+		float updateBudget;
 		float normalBias;
 		float viewBias;
 		float minFrontfaceDistance;
 		float skyScale;
 		DirectX::XMINT3 nearCorner;
-		uint fadeStep;
+		uint oldestCacheUse;
 		uint multiBounce;
 		uint debugView;
 		uint sunMode;
@@ -147,7 +154,9 @@ private:
 		uint gameLight;
 		float frameTime;
 		float fullRateDistance;
-		float pad[4];
+		float4 rayRotation;
+		uint oldestProbeUse;
+		float pad[3];
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -174,10 +183,14 @@ private:
 		kPoseTriangles,
 		kRefitNodes,
 		kReset,
+		kPurgeCache,
 		kRequestNear,
 		kPlace,
 		kSchedule,
 		kTrace,
+		kLightCache,
+		kUpdateCache,
+		kResolveRays,
 		kBlendIrradiance,
 		kBlendDistance,
 		kBlendRadiance,
@@ -223,6 +236,10 @@ private:
 	void UpdateSky();
 	void UpdateConstants();
 	void UpdateProbes();
+	/** @brief Finds the light around what the probes' rays have hit, and adds it to them. */
+	void LightCache();
+	/** @brief Notes in which frame a second begins. */
+	void CountSeconds(float a_passed);
 	void FilterSky();
 	void UpdateFarField();
 	void GatherScreen();
@@ -295,9 +312,10 @@ private:
 	winrt::com_ptr<ID3D11Buffer> worldCamera;  ///< Copy of the game's per frame constants while drawing the world
 	std::unique_ptr<StructuredBuffer> forwardGrid, lightCells;
 	RTGIScene::LightGrid lightGrid;
-	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, probeUse, probeInfo, probeOffset, probeCell, probeDue, freeProbes, probeCounts, requests;
+	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, probeUse, probeInfo, probeOffset, probeCell, probeAge, freeProbes, probeCounts, requests;
 	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, mirrorRays, debugCounts;
-	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, mirrorArguments, probeTable;
+	std::unique_ptr<StructuredBuffer> cacheKeys, cacheUse, cacheDirect, cacheIndirect, cacheState, cacheUpdates, cacheTiles, rayCells;
+	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, mirrorArguments, cacheArguments, probeTable;
 	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, mirrorDepth, mirrorSamples, waterReflection;
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, farFieldTexture;
 	std::unique_ptr<Texture3D> volumeLight;  ///< Light for effects, particles and water
@@ -312,9 +330,12 @@ private:
 	bool probesPending = false, matchPending = false;  ///< The readback holds a copy that the CPU has not read yet
 	bool statisticsWanted = false;                     ///< The debug section is open
 
-	std::uint64_t probeFrame = 0;  ///< Counts the frames in which the probes are updated
-	std::mt19937 rotationSource;   ///< For rayRotation
-	float4 rayRotation{};          ///< Turns the rays of this frame
+	std::array<uint, kCacheSeconds> secondFrames{};  ///< The frame in which each of the last seconds began
+	uint second = 0;                                 ///< Seconds in secondFrames so far
+	float secondTime = 0.0f;                         ///< Since the last of them began
+	std::mt19937 rotationSource;                     ///< For rayRotation
+	float4 rayRotation{};                            ///< Turns the rays of this frame
+	std::uint64_t probeFrame = 0;                    ///< Counts the frames in which the probes are updated
 	DirectX::XMINT3 gridBase{}, gridWrap{}, nearCorner{};
 	float3 gridEye{};
 	std::optional<std::array<float, 7>> bakedSettings;  ///< Settings of other features that the baked colours contain
@@ -336,7 +357,9 @@ private:
 	uint logFrame = 0;
 	uint heldCount = 0;     ///< Probes in use. Statistics, like the next
 	uint seenCount = 0;     ///< Read by the screen
-	uint waitingCount = 0;  ///< Traced as soon as possible: just placed, moved or woken, or after a restart
-	float rateSum = 0.0f;   ///< Updates that all probes together want per update time
+	uint waitingCount = 0;  ///< First in turn: just moved, or their light has jumped
+	uint tracedCount = 0;   ///< In one frame
+	uint tileCount = 0;     ///< Of the radiance cache, in use
+	float rateSum = 0.0f;   ///< Of the shares of the full rate that the probes update at
 	std::array<uint, 4> matchCounts{};
 };

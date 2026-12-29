@@ -18,7 +18,7 @@ namespace RTGI
 		float3 direction = position / max(length(position), 1e-3);
 		float height = SharedData::GetWaterData(position).w - FrameBuffer::CameraPosAdjust.z;
 		if (height < 0.0 && position.z < height)
-			MarkProbes(position * (height / position.z) + FrameBuffer::CameraPosAdjust.xyz, float3(0.0, 0.0, 1.0), -direction, true);
+			MarkProbes(position * (height / position.z) + FrameBuffer::CameraPosAdjust.xyz, float3(0.0, 0.0, 1.0), -direction);
 	}
 
 	// Splits a block into a near and a far depth layer and picks the pixel of each that is closest to the block's centre,
@@ -56,7 +56,7 @@ namespace RTGI
 		if (any) {
 			float3 position, normal;
 			LoadSurface(picked, position, normal);
-			MarkProbes(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position), true);
+			MarkProbes(position + FrameBuffer::CameraPosAdjust.xyz, normal, -normalize(position));
 			MarkWater(position);
 		}
 	}
