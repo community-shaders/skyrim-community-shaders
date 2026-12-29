@@ -1686,8 +1686,8 @@ void HDRDisplay::ScaleUIBrightnessForFG()
 
 	auto computeShader = GetUIBrightnessCS();
 	if (computeShader) {
-		// With FG active, ApplyHDR has already written the scene without UI.
-		auto* scene = hdrOutputCS && outputTexture ? outputTexture->srv.get() : nullptr;
+		// Read the same scene FidelityFX will use, including the fallback copy when HDROutputCS is missing.
+		auto* scene = upscaling.dx12SwapChain.swapChainBufferWrapped->srv;
 		context->CSSetShaderResources(0, 1, &scene);
 		context->CSSetShader(computeShader, nullptr, 0);
 		globals::profiler->BeginPass("HDRDisplay::UIBrightness");
