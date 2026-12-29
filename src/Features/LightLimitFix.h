@@ -654,7 +654,16 @@ public:
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+	/** @brief Hook that keeps dim inverse-square lights attached; the engine detaches a light by its unscaled fade. */
+	struct EnableLight
+	{
+		static void thunk(RE::ShadowSceneNode* shadowSceneNode, RE::BSLight* bsLight);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
 private:
+	static constexpr float InverseSquareFadeScale = 4.0f;  // Rendered intensity of an inverse-square light per unit of fade
+	static constexpr float EngineMinFade = 0.05f;          // ShadowSceneNode::EnableLight detaches lights below this fade
 	static constexpr float DefaultCutoff = 0.05f;
 	static constexpr float DefaultShadowCasterCutoff = 0.022f;
 

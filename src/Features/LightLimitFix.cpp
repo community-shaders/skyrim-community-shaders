@@ -505,6 +505,7 @@ void LightLimitFix::PostPostLoad()
 
 	stl::detour_thunk<CreatePointLight>(REL::RelocationID(17208, 17610));
 	stl::detour_thunk<BSLight_GetLuminance>(REL::RelocationID(101303, 108292));
+	stl::detour_thunk<EnableLight>(REL::RelocationID(99708, 106342));
 }
 
 RE::NiPointLight* LightLimitFix::CreatePointLight::thunk(RE::TESObjectLIGH* ligh, RE::TESObjectREFR* refr, RE::NiAVObject* root, bool forceDynamic, bool useLightRadius, bool affectRequesterOnly)
@@ -556,7 +557,7 @@ LightLimitFix::LightData LightLimitFix::ProcessLight(RE::BSLight* bsLight, RE::N
 		light.lightFlags.set(LightFlags::Disabled);
 
 	if (bsLight->pointLight && isInvSq) {
-		light.fade *= 4;
+		light.fade *= InverseSquareFadeScale;
 		light.radius = CalculateRadius(light.fade, bsLight->IsShadowLight(), runtimeData->cutoffOverride, runtimeData->size);
 		runtimeData->radius = light.radius;
 		light.fadeZone = 1.f / (light.radius * std::clamp(FadeZoneBase / light.radius, 0.f, 1.f));
@@ -604,10 +605,27 @@ float LightLimitFix::BSLight_GetLuminance::thunk(RE::BSLight* bsLight, RE::NiPoi
 
 	const float dist = niLight->world.translate.GetDistance(*targetPosition);
 	const float attenuation = GetAttenuation(dist, runtimeData->radius, runtimeData->size);
-	const float luminance = (runtimeData->diffuse.red + runtimeData->diffuse.green + runtimeData->diffuse.blue) * runtimeData->fade * 4 * attenuation * (1.0f / 3.0f);
+	const float luminance = (runtimeData->diffuse.red + runtimeData->diffuse.green + runtimeData->diffuse.blue) * runtimeData->fade * InverseSquareFadeScale * attenuation * (1.0f / 3.0f);
 	bsLight->luminance = luminance;
 
 	return luminance;
+}
+
+void LightLimitFix::EnableLight::thunk(RE::ShadowSceneNode* shadowSceneNode, RE::BSLight* bsLight)
+{
+	auto* niLight = bsLight->light.get();
+	auto* runtimeData = niLight ? LLFCommon::RuntimeLightDataExt::Get(niLight) : nullptr;
+	const float fade = runtimeData ? runtimeData->fade : 0.0f;
+
+	if (fade >= EngineMinFade || fade * InverseSquareFadeScale < EngineMinFade || !bsLight->pointLight || runtimeData->flags.none(LightFlags::InverseSquare)) {
+		func(shadowSceneNode, bsLight);
+		return;
+	}
+
+	// A detached light gets no rooms, so a portal-strict one would light nothing. Only the engine's cutoff reads the raised fade.
+	runtimeData->fade = EngineMinFade;
+	func(shadowSceneNode, bsLight);
+	runtimeData->fade = fade;
 }
 
 void LightLimitFix::DataLoaded()
@@ -745,7 +763,7 @@ void LightLimitFix::UpdateLights()
 							const float restScale = GetFlickerRestScale(niLight, runtimeData->fade);
 							float radius = light.radius;
 							if (bsLight->pointLight && light.lightFlags.any(LightFlags::InverseSquare))
-								radius = CalculateRadius(4.0f * runtimeData->fade * restScale, bsLight->IsShadowLight(), runtimeData->cutoffOverride, runtimeData->size);
+								radius = CalculateRadius(InverseSquareFadeScale * runtimeData->fade * restScale, bsLight->IsShadowLight(), runtimeData->cutoffOverride, runtimeData->size);
 							if (radius < CONTACT_MAX_LIGHT_RADIUS && lightsData.size() < MAX_LIGHTS) {
 								light.lightFlags.set(LightFlags::ContactShadow);
 								// At a shallow angle the jitter of a flickering light would sweep its shadows across the surface.
