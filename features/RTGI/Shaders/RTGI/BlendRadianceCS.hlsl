@@ -49,17 +49,18 @@ namespace RTGI
 		return light.w > 0.0 && !(HasSky() && Missed(light.w)) ? light.rgb : 0.0;
 	}
 
-	// The least share of its history that a texel keeps in an update. Only a few rays reach its narrow lobe, so with less the
-	// reflections would change visibly at every update. If all rays together are much brighter or darker than the stored light
-	// in their directions, the light has changed, and the texels follow at the speed of the diffuse light. The limits are
+	// The least share of its history that the map keeps in an update. Only a few rays reach the narrow lobe of a texel, so with
+	// less the reflections would change visibly at every update. For the same reason a texel only changes by a few percent
+	// of what the share allows. If all rays together are much brighter or darker than the stored light in their directions,
+	// the light has changed, and without a limit the texels then follow about as fast as the diffuse light. The limits are
 	// relative differences of the square root. Lower ones make the reflections of still interiors less steady
 	float LeastKept(uint count)
 	{
-		static const float LEAST_KEPT = 0.8, UNCHANGED = 0.02, CHANGED = 0.08;
+		static const float UNCHANGED = 0.02, CHANGED = 0.08;
 		float2 sum = 0.0;
 		[loop] for (uint i = FirstLight(count); i < count; i++)
 			sum += GroupBrightness[i];
-		return LEAST_KEPT * (1.0 - smoothstep(UNCHANGED, CHANGED, abs(sum.x - sum.y) / max(sum.x, 1e-6)));
+		return LIGHT_KEPT * (1.0 - smoothstep(UNCHANGED, CHANGED, abs(sum.x - sum.y) / max(sum.x, 1e-6)));
 	}
 
 	// Filters a texel of a level with samples of the level before. As that is filtered already, a few in a narrow lobe are

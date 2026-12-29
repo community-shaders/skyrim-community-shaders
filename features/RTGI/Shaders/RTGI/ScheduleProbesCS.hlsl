@@ -54,10 +54,12 @@ namespace RTGI
 	void ChooseClass(out uint chosen, out float share)
 	{
 		static const uint LAST = WAIT_CLASSES - 1;
-		// New probes come on top, but half of the budget remains for the others
-		float budget = max(UpdateBudget - float(CountsRW[Counter(PLACED, 0)]), 0.5 * UpdateBudget), found = 0.0, count = 0.0;
+		// New probes are traced in any case and leave less for the others, which may have to wait. Only those of the last class
+		// keep up to half of the budget, as they have no light of their own that is right
+		float urgent = float(CountsRW[Counter(WAITS + LAST, 1)]);
+		float budget = max(UpdateBudget - float(CountsRW[Counter(PLACED, 0)]), min(urgent, 0.5 * UpdateBudget)), found = 0.0, count = 0.0;
 		// A sudden change of all light may take more
-		if (Restart || CountsRW[Counter(WAITS + LAST, 1)] > uint(UpdateBudget))
+		if (Restart || urgent > UpdateBudget)
 			budget *= 2.0;
 		// From the longest wait down to the class that exceeds the budget. AMD's driver loses the class if it is picked by a
 		// condition in a loop over all of them
@@ -109,7 +111,7 @@ namespace RTGI
 		if (Restart)
 			info |= PROBE_RELIT;
 		// Arms and held items read the probes around the camera but do not mark them
-		float rate = min(FullRateDistance / max(length(away), 1.0), 1.0);
+		float rate = 1.0 / float(grid + 1);
 		if (!seen && any(away > 2.0 * Spacing))
 			rate *= HIDDEN_RATE;
 		if (info & PROBE_INACTIVE)
@@ -118,7 +120,7 @@ namespace RTGI
 		ProbeAgeRW[probe] = seconds + FrameTime;
 
 		// New probes are traced at once. Those that were moved or whose light has jumped have light already and go first among
-		// the others, which take turns: the one that has waited longest for its distance comes next
+		// the others, which take turns: the one that has waited longest comes next, with half the wait in the second grid and a third in the third
 		bool placed = !(info & PROBE_TRACED), few = FewRays();
 		bool wanted = !(info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES) || (info & PROBE_RELIT);
 		// The wait up to the last frame, as ChooseClass has counted it. With the time of this frame, a long one would make too many

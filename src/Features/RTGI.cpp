@@ -30,7 +30,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	DiffuseLight,
 	Reflections,
 	UpdatesPerSecond,
-	FullRateDistance,
 	Hysteresis,
 	SkyIntensity,
 	DiffuseBoost,
@@ -405,10 +404,8 @@ void RTGI::DrawSettings()
 		constexpr uint kFewest = 500, kMost = 12000;
 		ImGui::SliderScalar(T(TKEY("updates_per_second"), "Probe Updates per Second"), ImGuiDataType_U32, &settings.UpdatesPerSecond, &kFewest, &kMost, "%u", ImGuiSliderFlags_AlwaysClamp);
 		tooltip(T(TKEY("updates_per_second_tooltip"), "The probes take turns: the one that has waited longest is next. In large scenes each therefore waits longer. New probes are always updated at once. Higher values react faster but cost more."));
-		ImGui::SliderFloat(T(TKEY("full_rate_distance"), "Full Rate Distance"), &settings.FullRateDistance, 4.0f, 64.0f, "%.0f m", ImGuiSliderFlags_AlwaysClamp);
-		tooltip(T(TKEY("full_rate_distance_tooltip"), "Probes within this distance are updated equally often. Every doubling of the distance beyond it doubles the time between updates. Higher values take updates from nearby probes."));
 		ImGui::SliderFloat(T(TKEY("hysteresis"), "Hysteresis"), &settings.Hysteresis, 0.90f, 0.99f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-		tooltip(T(TKEY("hysteresis_tooltip"), "Share of its previous light a probe keeps per 1/60 second. Higher values are more stable but react more slowly. Places that become much darker follow at once, and sudden brightness fades in."));
+		tooltip(T(TKEY("hysteresis_tooltip"), "Share of its previous light a probe keeps per 1/60 second, and at least 75 % per update. Higher values are more stable but react more slowly. Places that become much darker follow at once, and sudden brightness fades in."));
 		ImGui::SliderFloat(T(TKEY("normal_bias"), "Normal Bias"), &settings.NormalBias, 0.0f, 1.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
 		tooltip(T(TKEY("normal_bias_tooltip"), "Offsets probe lookups away from the surface. Raise it if surfaces show dark patches."));
 		ImGui::SliderFloat(T(TKEY("view_bias"), "View Bias"), &settings.ViewBias, 0.0f, 2.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
@@ -473,7 +470,6 @@ void RTGI::LoadSettings(json& o_json)
 {
 	settings = o_json;
 	settings.UpdatesPerSecond = std::clamp(settings.UpdatesPerSecond, 500u, 12000u);
-	settings.FullRateDistance = std::clamp(settings.FullRateDistance, 4.0f, 64.0f);
 	settings.Hysteresis = std::clamp(settings.Hysteresis, 0.90f, 0.99f);
 	settings.SkyIntensity = std::clamp(settings.SkyIntensity, 0.0f, 4.0f);
 	settings.NormalBias = std::clamp(settings.NormalBias, 0.0f, 1.0f);
@@ -1088,7 +1084,6 @@ void RTGI::UpdateConstants()
 	data.hysteresis = settings.Hysteresis;
 	const float passed = FrameTime();
 	data.frameTime = passed;
-	data.fullRateDistance = settings.FullRateDistance * kUnitsPerMetre;
 	data.cacheTime = cacheTime;
 	data.oldestCacheUse = secondFrames[second % kCacheSeconds];
 	data.oldestProbeUse = secondFrames[(second + kCacheSeconds - kProbeSeconds) % kCacheSeconds];

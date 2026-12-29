@@ -24,12 +24,14 @@ namespace RTGI
 	{
 		static const float DARKENING = 0.25, FASTER = 0.75, BRIGHTENING = 0.10, SLOWER = 0.25;
 		float3 change = (value - previous) * pow(0.5 * MOST_IRRADIANCE, 1.0 / IRRADIANCE_GAMMA);
-		float kept = any(previous) ? Hysteresis : 0.0;
-		if (min(change.r, min(change.g, change.b)) < -DARKENING)
+		float kept = any(previous) ? Hysteresis : 0.0, least = any(previous) ? LIGHT_KEPT : 0.0;
+		if (min(change.r, min(change.g, change.b)) < -DARKENING) {
 			kept = max(kept - FASTER, 0.0);
+			least = 0.0;
+		}
 		if (Color::RGBToLuminance(change) > BRIGHTENING)
 			kept = 1.0 - SLOWER * (1.0 - kept);
-		return History(info, kept, seconds);
+		return History(info, kept, seconds, least);
 	}
 
 	void Blend(uint entry, uint2 local, uint index)

@@ -80,15 +80,14 @@ public:
 
 	struct Settings
 	{
-		bool DiffuseLight = true;        ///< The probes' light takes the place of the game's ambient light and ambient occlusion
-		bool Reflections = true;         ///< Reflections come from the probes. With both off nothing is traced
-		uint UpdatesPerSecond = 3000;    ///< Of all probes together. New ones come on top
-		float FullRateDistance = 16.0f;  ///< Metres. Twice as far away, a probe waits twice as long for its turn
-		float Hysteresis = 0.97f;        ///< Share of its previous light a probe keeps per update at 60 per second. Converted to the real time between updates
-		float SkyIntensity = 1.0f;       ///< Multiplier for the sky in reflections, except those of water
-		float DiffuseBoost = 1.5f;       ///< Colours that light bounces off are raised to the power of 1 / this
-		float SkylightLeaking = 0.1f;    ///< Share of the ambient light that rays bring from surfaces far away, as if walls let it through
-		uint InteriorSun = 1;            ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
+		bool DiffuseLight = true;      ///< The probes' light takes the place of the game's ambient light and ambient occlusion
+		bool Reflections = true;       ///< Reflections come from the probes. With both off nothing is traced
+		uint UpdatesPerSecond = 3000;  ///< Of all probes together. New ones count towards it but never wait
+		float Hysteresis = 0.97f;      ///< Share of its previous light a probe keeps per update at 60 per second. Converted to the real time between updates
+		float SkyIntensity = 1.0f;     ///< Multiplier for the sky in reflections, except those of water
+		float DiffuseBoost = 1.5f;     ///< Colours that light bounces off are raised to the power of 1 / this
+		float SkylightLeaking = 0.1f;  ///< Share of the ambient light that rays bring from surfaces far away, as if walls let it through
+		uint InteriorSun = 1;          ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
 		bool MultiBounce = true;
 		bool TraceReflections = true;  ///< Trace the reflections of water and smooth surfaces instead of taking them from the probes and the game's screen space reflections
 		bool ReflectDynamic = true;    ///< Characters and loose objects in traced reflections
@@ -155,12 +154,10 @@ private:
 		float bounceExponent;
 		uint gameLight;
 		float frameTime;
-		float fullRateDistance;
 		uint oldestProbeUse;
 		uint cacheTime;
-		float4 rayRotation;
 		uint skyFace;
-		float pad[3];
+		float4 rayRotation;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 

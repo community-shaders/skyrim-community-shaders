@@ -93,7 +93,7 @@ namespace RTGI
 		float Spacing;          // Between the probes of the finest grid
 		int4 GridBases[GRIDS];  // Grid coordinates of the lowest corners
 		float3 RainSource;      // Direction towards the rain's origin
-		float UpdateBudget;     // Probe updates in this frame, without new probes
+		float UpdateBudget;     // Probe updates in this frame. New probes are traced in any case and count towards it
 		int3 NearCorner;        // Lowest point of the box around the camera that always has probes
 		uint OldestCacheUse;    // Tiles of the radiance cache that no ray has hit since this frame are released
 		uint Frame;
@@ -107,17 +107,15 @@ namespace RTGI
 		float SkyScale;
 		uint MultiBounce;
 		uint DebugView;
-		uint SunMode;            // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
-		float SkylightLeaking;   // Share of the ambient light that rays bring from hits far away
-		float BounceExponent;    // Applied to the albedo of ray hits. Below 1, light bounces brighter
-		uint GameLight;          // The probes do not light surfaces: they have the game's ambient and directional light
-		float FrameTime;         // Seconds, limited after long frames
-		float FullRateDistance;  // Beyond this, the time between updates grows in proportion to the distance
-		uint OldestProbeUse;     // Probes that the screen has not used since this frame are released
-		uint CacheTime;          // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
-		float4 RayRotation;      // Unit quaternion of this frame
-		uint SkyFace;            // First face of the sky that is prefiltered in this frame
-		float3 RTGIPad;
+		uint SunMode;           // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
+		float SkylightLeaking;  // Share of the ambient light that rays bring from hits far away
+		float BounceExponent;   // Applied to the albedo of ray hits. Below 1, light bounces brighter
+		uint GameLight;         // The probes do not light surfaces: they have the game's ambient and directional light
+		float FrameTime;        // Seconds, limited after long frames
+		uint OldestProbeUse;    // Probes that the screen has not used since this frame are released
+		uint CacheTime;         // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
+		uint SkyFace;           // First face of the sky that is prefiltered in this frame
+		float4 RayRotation;     // Unit quaternion of this frame
 	};
 
 #	if defined(PROBE_TABLE)
@@ -486,9 +484,12 @@ namespace RTGI
 		return ray < FIXED_RAYS || count == FEW_RAYS ? direction : Rotate(direction, RayRotation);
 	}
 
+	static const float LIGHT_KEPT = 0.75;  // Smallest share of its light that a probe keeps in an update
+
 	// The share of its history that a probe keeps in an update: as much as if there had been 60 updates per second since the
-	// last one that each keep the given share. Updates that follow each other quickly after a placement or a move are averaged
-	float History(uint info, float keptPerUpdate, float seconds, float least = 0.0)
+	// last one that each keep the given share, but not less than a limit. Otherwise the noise of a single update would replace
+	// the light of a probe that has waited for a second or more. The first updates after a placement or a move are averaged
+	float History(uint info, float keptPerUpdate, float seconds, float least)
 	{
 		static const float REFERENCE_RATE = 60.0;
 		float updates = float(info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES);

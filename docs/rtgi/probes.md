@@ -123,16 +123,15 @@ have similar errors.
 1. New probes, all in the frame in which they are placed. If there are more than 128, each only gets 64 rays, and all
    others wait. These rays give a first impression, which the next update replaces.
 2. Probes that have moved, that only had 64 rays so far, or whose light has jumped.
-3. The others, by how long they have waited. The wait counts in full within the _Full Rate Distance_, 16 m, and in
-   inverse proportion to the distance beyond it. It counts a quarter for probes that no pixel uses, and a quarter for
-   inactive ones.
+3. The others, by how long they have waited. The wait counts in full in the finest grid, half in the second and a third
+   in the coarsest. It counts a quarter for probes that no pixel uses, and a quarter for inactive ones.
 
 **Budget.** _Probe Updates per Second_, 3000 by default, limits the second and the third group. The time that a frame
 took decides how many of them it traces, so light changes at the same speed at any frame rate. New probes are always
-traced. Their number is taken off the budget of the others, of which at least half remains, unless more than 128 are
-new. In a small scene probes are updated more often than once a second, in a wide view distant ones wait for several
-seconds. While more probes wait in the second group than one frame may trace, as after a jump of all light, the budget
-doubles.
+traced. Their number is taken off the budget of the others, so while many appear, the third group waits. The second
+keeps up to half of the budget, unless more than 128 are new. In a small scene probes are updated more often than once a
+second, in a wide view distant ones wait for several seconds. While more probes wait in the second group than one frame
+may trace, as after a jump of all light, the budget doubles.
 
 The GPU cannot sort 16384 probes cheaply. The pass therefore counts them by their wait, in classes of an eighth of a
 doubling, and the counts of one frame give the class from which on the probes of the next one are due. A random share of
@@ -140,24 +139,25 @@ that class fills the rest of the budget. When the camera turns, many probes sudd
 budget is traced then, and the rest stays due. A quick half turn in Riverwood costs 3 to 4 ms more per frame for about a
 second, new probes included.
 
-**Blending.** Diffuse light follows changes in real time, so its speed depends neither on the frame rate nor on how
-often a probe is updated. _Hysteresis_ is the share of the old value that is left after 1/60 s, 97 % by default. After a
-second that is 16 %. Two exceptions follow stock DDGI and only apply to the irradiance and its gradient. A texel that
-has become much darker drops its old value, or light would linger in a room whose lamp went out. One that has become
-much brighter follows at a quarter of the speed, as a few rays that happen to hit a fire would make it flicker
-otherwise.
+**Blending.** _Hysteresis_ is the share of the old value that is left after 1/60 s, 97 % by default, so the speed of
+changes does not depend on the frame rate. An update keeps at least 75 %, like in Lumen. This limit applies to all
+probes that wait for more than about 0.16 s. Without it, a probe that has waited for a second would replace most of its
+light with the result of a single update, and its noise would be visible as flicker. Two exceptions follow stock DDGI
+and only apply to the irradiance and its gradient. A texel that has become much darker drops its old value, without the
+limit, or light would linger in a room whose lamp went out. One that has become much brighter follows at a quarter of
+the speed, as a few rays that happen to hit a fire would make it flicker otherwise.
 
-**Reflections** keep at least 80 % per update, as only a few rays reach the narrow lobe of a texel. A texel also changes
+**Reflections** keep at least 75 % per update, as only a few rays reach the narrow lobe of a texel. A texel also changes
 the less, the fewer rays of the update reached it. If the light itself changes, they must not wait that long. Each ray
-is therefore compared with the stored light in its direction. If the brightness of all rays together differs, the 80 %
+is therefore compared with the stored light in its direction. If the brightness of all rays together differs, the 75 %
 shrink, and beyond a limit the reflections follow at the speed of the diffuse light. The square roots are compared, from
 2 % to 8 %. With lower limits, still interiors are less steady. After all light in Dragonsreach is halved, half of the
 change is visible in reflections after 8 s and 90 % after 17 s. Diffuse light takes 3 s and 7 s. Both start with the
 delay of the radiance cache, whose bounced light follows over some seconds. The last part of the change is smaller than
-the limits, so there the 80 % slow reflections down again.
+the limits, so there the 75 % slow reflections down again.
 
-Without the 80 % the reflections of a still scene would change at every update. Measured with every surface as a mirror,
-as the mean change between two pictures 1.8 s apart:
+Without the limit the reflections of a still scene would change at every update. Measured with a limit of 80 % and with
+every surface as a mirror, as the mean change between two pictures 1.8 s apart:
 
 | Kept per update                  | Dragonsreach | Jorrvaskr |
 | -------------------------------- | ------------ | --------- |
