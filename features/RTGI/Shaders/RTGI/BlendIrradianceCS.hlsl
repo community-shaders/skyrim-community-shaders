@@ -18,11 +18,12 @@ namespace RTGI
 	static const uint THREADS = IRRADIANCE_TILE * IRRADIANCE_TILE;
 
 	// The share of its history that a texel keeps. It follows a large darkening at once, and a sudden brightening slowly, as
-	// that may come from a few bright rays. The limits are those of the DDGI SDK, whose encoding does not divide by the most
+	// that may come from a few bright rays. The limits are those of the DDGI SDK, whose map holds the fifth root of half the
+	// mean light
 	float TexelHistory(uint info, float3 value, float3 previous, float seconds)
 	{
 		static const float DARKENING = 0.25, FASTER = 0.75, BRIGHTENING = 0.10, SLOWER = 0.25;
-		float3 change = (value - previous) * pow(MOST_IRRADIANCE, 1.0 / IRRADIANCE_GAMMA);
+		float3 change = (value - previous) * pow(0.5 * MOST_IRRADIANCE, 1.0 / IRRADIANCE_GAMMA);
 		float kept = any(previous) ? Hysteresis : 0.0;
 		if (min(change.r, min(change.g, change.b)) < -DARKENING)
 			kept = max(kept - FASTER, 0.0);
