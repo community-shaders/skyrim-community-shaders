@@ -114,10 +114,11 @@ private:
 	static constexpr uint kFewRays = 64;       ///< Per probe in a frame with many new ones
 	static constexpr uint kMostRays = 524288;  ///< Of all probes per frame
 	// Of the radiance cache. Mirrors RadianceCache.hlsli
-	static constexpr uint kCacheBuckets = 8192;
-	static constexpr uint kCacheTiles = 131072;
-	static constexpr uint kCacheCells = 64;            ///< Of a tile, at the finest level
-	static constexpr uint kCacheTile = 85;             ///< Of all levels
+	static constexpr uint kCacheBuckets = 16384;
+	static constexpr uint kCacheSlots = 262144;        ///< Of the hash table
+	static constexpr uint kCacheTiles = 131072;        ///< With the light of the slots in use
+	static constexpr uint kCacheCells = 4;             ///< Of a tile, at the finest level
+	static constexpr uint kCacheTile = 5;              ///< Of all levels
 	static constexpr uint kMostCacheUpdates = 131072;  ///< Cells per frame that get new light
 	static constexpr uint kProbeSeconds = 2;           ///< After which an unused probe is released, up to one less
 	static constexpr float kCacheClock = 1024.0f;      ///< Steps per second. Mirrors CACHE_CLOCK in RadianceCache.hlsli
@@ -239,6 +240,8 @@ private:
 	void UpdateProbes();
 	/** @brief Finds the light around what the probes' rays have hit, and adds it to them. */
 	void LightCache();
+	/** @brief Empties the radiance cache. */
+	void ClearCache();
 	/** @brief Notes in which frame a second begins. */
 	/// Seconds since the last frame. Long frames, as after loading, do not count in full
 	static float FrameTime();
@@ -319,7 +322,7 @@ private:
 	RTGIScene::LightGrid lightGrid;
 	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, probeUse, probeInfo, probeOffset, probeCell, probeAge, freeProbes, probeCounts, requests;
 	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, mirrorRays, debugCounts;
-	std::unique_ptr<StructuredBuffer> cacheKeys, cacheUse, cacheDirect, cacheIndirect, cacheState, cacheUpdates, cacheTiles, rayCells;
+	std::unique_ptr<StructuredBuffer> cacheSlots, cacheFree, cacheDirect, cacheIndirect, cacheState, cacheUpdates, cacheLit, rayCells;
 	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, mirrorArguments, cacheArguments, probeTable;
 	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, mirrorDepth, mirrorSamples, waterReflection;
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, farFieldTexture;

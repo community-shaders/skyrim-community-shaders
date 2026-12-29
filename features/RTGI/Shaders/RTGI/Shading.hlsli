@@ -355,7 +355,7 @@ namespace RTGI
 			[branch] if (gathered.known < 0.999)
 			{
 				float3 beyond = FarAmbient(lit.normal, false);
-#if defined(CACHE_KEYS_READ)
+#if defined(CACHE_SLOTS_READ)
 				uint cell = FindCacheCell(lit.position, lit.normal, range);
 				float3 direct, bounced;
 				[branch] if (cell != NO_CELL)

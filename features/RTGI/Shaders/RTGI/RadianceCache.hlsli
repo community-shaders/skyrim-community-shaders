@@ -26,39 +26,49 @@
 #include "RTGI/Common.hlsli"
 #include "RTGI/Far.hlsli"
 
-// Light that arrives at the surfaces that rays hit. A hash table maps places to tiles of 8x8 cells, whose size grows with the
-// distance from the camera. Rays that hit a surface claim its tile and read the light of its cell. LightCacheCS.hlsl renews the
-// light of the cells that rays hit at a fixed rate: from the lamps and the sun, and from one more ray, which reads the cache
-// too. Light therefore bounces on from update to update. Tiles that no ray hits anymore are released.
+// Light that arrives at the surfaces that rays hit. A hash table maps places to tiles of 2x2 cells, whose size grows with the
+// distance from the camera. Rays that hit a surface claim a slot of the table and a tile for it, and read the light of its cell.
+// LightCacheCS.hlsl renews the light of the cells that rays hit at a fixed rate: from the lamps and the sun, and from one more
+// ray, which reads the cache too. Light therefore bounces on from update to update. Tiles that no ray hits anymore are released.
+// The table has to stay sparse for few collisions, so it only holds small slots. The light is in a pool of half as many tiles.
 // GI-1 stores the light that surfaces send towards the ray, for shiny materials too. The hits here are matte, so the cells
 // hold the light that arrives, by the normal instead of the ray's direction, and all rays that hit a surface share them
 namespace RTGI
 {
 	// Mirrors RTGI.h
-	static const uint CACHE_BUCKETS = 8192;
-	static const uint CACHE_BUCKET = 16;  // Tiles in each
-	static const uint CACHE_TILES = CACHE_BUCKETS * CACHE_BUCKET;
-	static const uint CACHE_SIDE = 8;                         // Cells of a tile per side
+	static const uint CACHE_BUCKETS = 16384;
+	static const uint CACHE_BUCKET = 16;  // Slots in each
+	static const uint CACHE_SLOTS = CACHE_BUCKETS * CACHE_BUCKET;
+	static const uint CACHE_TILES = 131072;
+	static const uint CACHE_SIDE = 2;                         // Cells of a tile per side
 	static const uint CACHE_CELLS = CACHE_SIDE * CACHE_SIDE;  // Of the finest level
-	static const uint CACHE_LEVELS = 4;                       // Each halves the side. A cell of the next one is the mean of four
-	static const uint CACHE_TILE = 85;                        // Cells of all levels
+	static const uint CACHE_LEVELS = 2;                       // Each halves the side. A cell of the next one is the mean of four
+	static const uint CACHE_TILE = 5;                         // Cells of all levels
 	static const uint MOST_CACHE_UPDATES = 131072;            // Cells per frame
-	static const uint MOST_CACHE_TILES = 65535;               // Per frame for UpdateCacheCS.hlsl: the most groups of a dispatch
 
-	static const float CELL_SHARE = 0.04;     // Size of a cell over its distance from the camera
-	static const float LEAST_SIZE = 2.0;      // Exponent of the smallest cells: 4 units, 6 cm
+	static const float CELL_SHARE = 0.05;     // Size of a cell over its distance from the camera, at most. Down to half of it
+	static const float LEAST_SIZE = 8.96;     // Of a cell: 12.8 cm. These sizes are those of the World Cache in Unreal Engine 5
 	static const float CACHE_SAMPLES = 16.0;  // Rays behind bounced light. A cell comes to 7 and leaves it to a coarser level, whose cells add theirs up
 	static const float CACHE_CLOCK = 1024.0;  // Mirrors RTGI.h
 	static const uint CACHE_COUNT = 0xFF;     // Bits of a cell's state for the number of rays behind its bounced light, in steps of 1 / COUNT_STEPS. 0 until it has been lit. The others hold the time of the last update
 	static const float COUNT_STEPS = 8.0;
 	static const uint NO_CELL = 0xFFFFFFFF;
 
+	// An entry of the hash table
+	struct CacheSlot
+	{
+		uint key;     // See CachePlace. 0 if the slot is free
+		uint use;     // The frame in which a ray last hit its tile
+		uint tile;    // 1 more than the number of the tile with its light. 0 if there was none left
+		uint listed;  // A bit for each cell that is lit in this frame
+	};
+
 	// A cell to light, at the place that a ray has hit
 	struct CacheUpdate
 	{
 		float3 position;
 		uint normal;
-		uint cell;
+		uint cell;  // See SlotCell
 		uint room;  // In the lower half. Above it, whether the ray is short for the next larger and for the next smaller size of cells, and the time since the last update
 	};
 
@@ -69,40 +79,47 @@ namespace RTGI
 		uint2 local;  // Cell within the tile
 	};
 
-	// Exponent of the size of the cells at a place. The sizes are powers of two, so that cells keep their place while the camera moves
+	// Doublings of the size of the cells at a place. As it only doubles, cells keep their place while the camera moves
 	float CellLevel(float3 position)
 	{
-		return max(floor(log2(distance(GridEye, position) * CELL_SHARE)), LEAST_SIZE);
+		return max(floor(log2(distance(GridEye, position) * CELL_SHARE / LEAST_SIZE)), 0.0);
+	}
+
+	float CellSize(float level)
+	{
+		return LEAST_SIZE * exp2(level);
 	}
 
 	// Rays shorter than a tile have their own, as light on the other side of a wall may share the cell
 	bool ShortRay(float range, float level)
 	{
-		return range < exp2(level) * float(CACHE_SIDE);
+		return range < CellSize(level) * float(CACHE_SIDE);
 	}
 
 	CachePlace PlaceInCache(float3 position, float3 normal, float level, bool shortRay)
 	{
-		int3 cell = int3(floor(position / exp2(level))), tile = cell >> 3, local = cell & 7;
-		// Large tiles are less deep than wide along the normal, or they would often hold a floor and the roof above it
+		int3 cell = int3(floor(position / CellSize(level))), tile = cell >> 1;
+		uint3 local = uint3(cell & 1);
+		// The side that the surface faces most, one of six
 		float3 along = abs(normal);
 		uint axis = along.x >= max(along.y, along.z) ? 0 : (along.y >= along.z ? 1 : 2);
-		static const float DEEP = 7.0;  // Exponent of the depth: 128 units, 1.8 m
-		uint shift = uint(clamp(DEEP - level, 1.0, 3.0));
-		tile = int3(axis == 0 ? cell.x >> shift : tile.x, axis == 1 ? cell.y >> shift : tile.y, axis == 2 ? cell.z >> shift : tile.z);
-		// Three steps per axis. With finer ones, the leaves and rocks of a village fill the table
-		uint3 facing = uint3(floor(0.5 + (0.5 * normal + 0.5) * 2.0));
-		uint kind = uint(level) | facing.x << 8 | facing.y << 12 | facing.z << 16 | (shortRay ? 1 << 20 : 0) | axis << 21;
+		uint kind = uint(level) | axis << 8 | (normal[axis] < 0.0 ? 1 << 10 : 0) | (shortRay ? 1 << 11 : 0);
 		CachePlace place;
 		place.bucket = Hash(kind + Hash(uint(tile.x) + Hash(uint(tile.y) + Hash(uint(tile.z))))) % CACHE_BUCKETS;
 		place.key = max(Hash(uint(tile.z) ^ Hash(uint(tile.x) ^ Hash(uint(tile.y) ^ Hash(kind ^ 0x9E3779B9)))), 1);
-		place.local = uint2(axis == 0 ? local.yz : (axis == 1 ? local.xz : local.xy));
+		place.local = axis == 0 ? local.yz : (axis == 1 ? local.xz : local.xy);
 		return place;
+	}
+
+	// A cell of the finest level by its slot. Rays that have just claimed the slot do not know its tile yet
+	uint SlotCell(uint slot, uint2 local)
+	{
+		return slot * CACHE_CELLS + local.x + local.y * CACHE_SIDE;
 	}
 
 	uint CacheCell(uint tile, uint2 local, uint level)
 	{
-		static const uint FIRST[CACHE_LEVELS] = { 0, 64, 80, 84 };
+		static const uint FIRST[CACHE_LEVELS] = { 0, 4 };
 		local >>= level;
 		return tile * CACHE_TILE + FIRST[level] + local.x + local.y * (CACHE_SIDE >> level);
 	}
@@ -131,6 +148,37 @@ namespace RTGI
 	{
 		return (CacheTime - (state >> 8)) & 0xFFFFFF;
 	}
+
+#if defined(CACHE_SLOTS_READ)
+	StructuredBuffer<CacheSlot> CacheSlots : register(CACHE_SLOTS_READ);
+
+	// Where the light of a cell is stored. NO_CELL if it has no tile
+	uint StoredCell(uint slotCell)
+	{
+		uint slot = slotCell / CACHE_CELLS, local = slotCell % CACHE_CELLS, tile = slotCell == NO_CELL ? 0 : CacheSlots[slot].tile;
+		return tile ? CacheCell(tile - 1, uint2(local % CACHE_SIDE, local / CACHE_SIDE), 0) : NO_CELL;
+	}
+
+	// The cell of a surface, for one size of the cells. NO_CELL if there is none
+	uint FindCellOfLevel(float3 position, float3 normal, float level, bool shortRay)
+	{
+		CachePlace place = PlaceInCache(position, normal, level, shortRay);
+		uint first = place.bucket * CACHE_BUCKET;
+		[loop] for (uint i = first; i < first + CACHE_BUCKET; i++)
+		{
+			if (CacheSlots[i].key == place.key)
+				return StoredCell(SlotCell(i, place.local));
+		}
+		return NO_CELL;
+	}
+
+	// The cell of a surface that a ray of this length has hit
+	uint FindCacheCell(float3 position, float3 normal, float range)
+	{
+		float level = CellLevel(position);
+		return FindCellOfLevel(position, normal, level, ShortRay(range, level));
+	}
+#endif
 
 #if defined(CACHE_DIRECT)
 #	if !defined(CACHE_BUFFER)
@@ -161,30 +209,6 @@ namespace RTGI
 		}
 		return true;
 	}
-
-#	if defined(CACHE_KEYS_READ)
-	StructuredBuffer<uint> CacheKeys : register(CACHE_KEYS_READ);
-
-	// The cell of a surface, for one size of the cells. NO_CELL if there is none
-	uint FindCellOfLevel(float3 position, float3 normal, float level, bool shortRay)
-	{
-		CachePlace place = PlaceInCache(position, normal, level, shortRay);
-		uint first = place.bucket * CACHE_BUCKET;
-		[loop] for (uint i = first; i < first + CACHE_BUCKET; i++)
-		{
-			if (CacheKeys[i] == place.key)
-				return CacheCell(i, place.local, 0);
-		}
-		return NO_CELL;
-	}
-
-	// The cell of a surface that a ray of this length has hit
-	uint FindCacheCell(float3 position, float3 normal, float range)
-	{
-		float level = CellLevel(position);
-		return FindCellOfLevel(position, normal, level, ShortRay(range, level));
-	}
-#	endif
 #endif
 }
 

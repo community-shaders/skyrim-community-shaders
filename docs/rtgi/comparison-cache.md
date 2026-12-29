@@ -16,17 +16,17 @@ code from it. Its names are easy to confuse:
 
 ## Contents and size
 
-| Aspect         | Surface cache                                 | World Cache                                   | RTGI                                                                    | Reason for the difference                                                                                            |
-| -------------- | --------------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Holds          | Light and material of cards                   | Light that a place sends out                  | Light that arrives at a place, before its colour                        | The colour of each hit stays sharp, as it is applied afterwards. The hits are matte, so all rays can share the light |
-| Direct light   | Apart from bounced light                      | Together, or apart for hit lighting           | Apart from bounced light                                                | Direct light can react faster and be sharper                                                                         |
-| Place          | Texel of a card                               | Hash of cell, size and one of 6 directions    | Hash of tile, size, 3 steps of the normal per axis, and short rays      | Skyrim's meshes have no cards. Short rays have their own tiles, or light would pass thin walls                       |
-| Size of a cell | By the resolution of the card                 | 2.5 to 5 % of the distance, at least 13 cm    | 2 to 4 % of the distance, at least 6 cm                                 | Similar                                                                                                              |
-| Coarser cells  | None                                          | None                                          | Three levels within a tile, for bounced light of cells with few samples | A new cell has one ray. The mean of its neighbours is steadier                                                       |
-| Capacity       | 2048x2048 texels at Medium, 4096x4096 at Epic | About 1 million slots, light for half of them | 131,072 tiles with 64 cells each                                        | Tiles keep neighbouring cells together, which the coarser levels need. Many cells of a tile stay empty               |
-| Memory         | About 70 MB at Medium, 270 MB at Epic         | About 25 MB                                   | 127 MB                                                                  | The price of tiles                                                                                                   |
+| Aspect         | Surface cache                                 | World Cache                                    | RTGI                                                                                  | Reason for the difference                                                                                            |
+| -------------- | --------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Holds          | Light and material of cards                   | Light that a place sends out                   | Light that arrives at a place, before its colour                                      | The colour of each hit stays sharp, as it is applied afterwards. The hits are matte, so all rays can share the light |
+| Direct light   | Apart from bounced light                      | Together, or apart for hit lighting            | Apart from bounced light                                                              | Direct light can react faster and be sharper                                                                         |
+| Place          | Texel of a card                               | Hash of cell, size and one of 6 directions     | Hash of tile, size, one of 6 directions, and short rays                               | Skyrim's meshes have no cards. Short rays have their own tiles, or light would pass thin walls                       |
+| Size of a cell | By the resolution of the card                 | 2.5 to 5 % of the distance, at least 13 cm     | 2.5 to 5 % of the distance, at least 13 cm                                            | Same                                                                                                                 |
+| Coarser cells  | None                                          | None                                           | The mean of a tile, for bounced light of cells with few samples                       | A new cell has one ray. The mean of its neighbours is steadier                                                       |
+| Capacity       | 2048x2048 texels at Medium, 4096x4096 at Epic | About 1 million slots, light for half of them  | 262,144 slots for tiles of 2x2 cells, light for half of them, which are 524,288 cells | As many cells. Tiles keep neighbouring cells together, which the coarser level needs                                 |
+| Memory         | About 70 MB at Medium, 270 MB at Epic         | About 26 MB, or 34 MB with bounced light apart | 16 MB                                                                                 | Fewer slots, and no separate sums for the mean                                                                       |
 
-The sizes of the Unreal caches are estimates from their formats.
+The sizes of the Unreal caches follow from the formats and lengths of their buffers.
 
 ## Updates
 
@@ -57,7 +57,6 @@ The sizes of the Unreal caches are estimates from their formats.
   turn meets new probes and new places at once.
 - **More samples per place.** A cell of the World Cache averages up to 16 frames. Ours has about eight samples for bounced
   light and little more than one for direct light.
-- **Less memory** in the World Cache.
 
 Unreal's developers also tried to fill the World Cache from hits of rays with one light and one ray per place, which is close
 to our design, and went back to paths from pixels a few days later. Their notes name moving objects and noise as problems of

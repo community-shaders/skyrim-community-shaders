@@ -2,37 +2,50 @@
 #include "RTGI/Shading.hlsli"
 
 StructuredBuffer<uint> TraceList : register(t11);
-RWStructuredBuffer<uint2> RaysRW : register(u0);       // RayCount for each entry of the list
-RWStructuredBuffer<uint2> RayCellsRW : register(u1);   // For each of them: the cell of the light at its hit, and the share of it that reaches the probe
-RWStructuredBuffer<uint> CacheKeysRW : register(u2);   // Per tile: see CachePlace. 0 if it is free
-RWStructuredBuffer<uint> CacheUseRW : register(u3);    // Per tile: the frame in which a ray last hit it
-RWStructuredBuffer<uint> CacheTilesRW : register(u4);  // Tiles that were hit in this frame
+StructuredBuffer<uint> CacheState : register(t38);    // See CACHE_COUNT
+RWStructuredBuffer<uint2> RaysRW : register(u0);      // RayCount for each entry of the list
+RWStructuredBuffer<uint2> RayCellsRW : register(u1);  // For each of them: the cell of the light at its hit, and the share of it that reaches the probe
+RWStructuredBuffer<RTGI::CacheSlot> CacheSlotsRW : register(u2);
+RWStructuredBuffer<uint> CacheFreeRW : register(u3);  // Number of free tiles, then the tiles
+RWStructuredBuffer<uint> CacheLitRW : register(u4);   // Slots of the tiles with cells to light in this frame
 RWStructuredBuffer<RTGI::CacheUpdate> CacheUpdatesRW : register(u5);
-RWBuffer<uint> CacheArgumentsRW : register(u6);        // Dispatch arguments of LightCacheCS and the number of updates, then the same for UpdateCacheCS and the tiles
-RWStructuredBuffer<uint> CacheStateRW : register(u7);  // See CACHE_COUNT
+RWBuffer<uint> CacheArgumentsRW : register(u6);  // Dispatch arguments of LightCacheCS and the number of updates, then the same for UpdateCacheCS and the tiles
 
 namespace RTGI
 {
 	static const uint GROUP = 64;  // Mirrors ScheduleProbesCS.hlsl
 
-	// The tile of a place, which is claimed if there is none yet. CACHE_TILES if its bucket is full, which
-	// is rare. PurgeCacheCS.hlsl then frees a tile of it for the next frame, unless rays still hit all of them
-	uint ClaimTile(CachePlace place)
+	// Takes a tile from the pool for a slot, if any is left. PurgeCacheCS.hlsl releases slots without one
+	void TakeTile(uint slot)
+	{
+		uint before, now;
+		InterlockedAdd(CacheFreeRW[0], uint(-1), before);
+		if (int(before) > 0)
+			CacheSlotsRW[slot].tile = CacheFreeRW[before] + 1;
+		else
+			InterlockedAdd(CacheFreeRW[0], 1, now);
+	}
+
+	// The slot of a place, which is claimed if there is none yet. CACHE_SLOTS if its bucket is full, which
+	// is rare. PurgeCacheCS.hlsl then frees a slot of it for the next frame, unless rays still hit all of them
+	uint ClaimSlot(CachePlace place)
 	{
 		uint first = place.bucket * CACHE_BUCKET, i, before;
-		// Released tiles leave gaps, so all are searched before a free one is taken
+		// Released slots leave gaps, so all are searched before a free one is taken
 		[loop] for (i = first; i < first + CACHE_BUCKET; i++)
 		{
-			if (CacheKeysRW[i] == place.key)
+			if (CacheSlotsRW[i].key == place.key)
 				return i;
 		}
 		[loop] for (i = first; i < first + CACHE_BUCKET; i++)
 		{
-			InterlockedCompareExchange(CacheKeysRW[i], 0, place.key, before);
+			InterlockedCompareExchange(CacheSlotsRW[i].key, 0, place.key, before);
+			if (before == 0)
+				TakeTile(i);
 			if (before == 0 || before == place.key)
 				return i;
 		}
-		return CACHE_TILES;
+		return CACHE_SLOTS;
 	}
 
 	// The cell of the cache with the light at a hit. Lists it for an update if it has waited long enough. Cells with few samples
@@ -42,30 +55,32 @@ namespace RTGI
 		static const float UPDATE_SECONDS = 0.5;
 		static const uint FEW_SAMPLES = 4;
 		static const uint UPDATE_GROUP = 64;  // Mirrors LightCacheCS.hlsl
+		static const uint TILE_GROUP = 16;    // Mirrors UpdateCacheCS.hlsl
 		float level = CellLevel(lit.position);
 		CachePlace place = PlaceInCache(lit.position, lit.normal, level, ShortRay(range, level));
-		uint tile = ClaimTile(place);
-		if (tile >= CACHE_TILES)
+		uint slot = ClaimSlot(place);
+		if (slot >= CACHE_SLOTS)
 			return NO_CELL;
-		uint cell = CacheCell(tile, place.local, 0), last, order;
-		InterlockedExchange(CacheUseRW[tile], Frame, last);
-		[branch] if (last != Frame)
-		{
-			InterlockedAdd(CacheArgumentsRW[7], 1, order);
-			[branch] if (order < MOST_CACHE_TILES)
-			{
-				InterlockedAdd(CacheArgumentsRW[4], 1);
-				CacheTilesRW[order] = tile;
-			}
-		}
-		uint state = CacheStateRW[cell], age = CellAge(state);
+		CacheSlotsRW[slot].use = Frame;
+		// If another ray claims the slot at the same time, its tile may still be missing here. All cells of a new tile are due
+		uint cell = SlotCell(slot, place.local), tile = CacheSlotsRW[slot].tile, order;
+		uint state = tile ? CacheState[CacheCell(tile - 1, place.local, 0)] : 0, age = tile ? CellAge(state) : 1;
 		[branch] if (age && ((state & CACHE_COUNT) < FEW_SAMPLES * uint(COUNT_STEPS) || float(age) >= UPDATE_SECONDS * CACHE_CLOCK))
 		{
 			// Only one of the rays that hit the cell in this frame lists it
-			uint before;
-			InterlockedCompareExchange(CacheStateRW[cell], state, CacheTime << 8 | (state & CACHE_COUNT), before);
-			[branch] if (before == state)
+			uint before, bit = 1u << (cell % CACHE_CELLS);
+			InterlockedOr(CacheSlotsRW[slot].listed, bit, before);
+			[branch] if (!(before & bit))
 			{
+				[branch] if (!before)
+				{
+					InterlockedAdd(CacheArgumentsRW[7], 1, order);
+					[branch] if (order < CACHE_SLOTS)
+					{
+						InterlockedMax(CacheArgumentsRW[4], order / TILE_GROUP + 1);
+						CacheLitRW[order] = slot;
+					}
+				}
 				InterlockedAdd(CacheArgumentsRW[3], 1, order);
 				[branch] if (order < MOST_CACHE_UPDATES)
 				{
@@ -77,7 +92,6 @@ namespace RTGI
 					CacheUpdatesRW[order] = update;
 					InterlockedMax(CacheArgumentsRW[0], order / UPDATE_GROUP + 1);
 				}
-				else CacheStateRW[cell] = state;  // The list is full, so it stays due
 			}
 		}
 		return cell;

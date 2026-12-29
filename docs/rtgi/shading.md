@@ -77,15 +77,18 @@ Many rays hit the same surfaces: neighbouring probes see the same walls, and see
 that arrives at these surfaces is therefore kept, and all rays read it. The cache is a port of the one in GI-1, from
 AMD's Capsaicin, with its idea of a hash table instead of a grid: only places that rays hit take memory.
 
-**Cells.** The hash of a position, a rough normal and a cell size gives one of 8192 buckets with 16 tiles each. A tile
-covers 8x8 cells on the surface. Tiles wider than 1.8 m are only 1.8 m or two cells deep, so that a floor and the roof
-above it have their own. A cell is as wide as 4 % of its distance from the camera, rounded down to a power of two, and
-at least 6 cm. Three coarser levels with 4x4, 2x2 and one cell hold means of the finer ones. Rays that are shorter than
-a tile have tiles of their own, or light from the other side of a thin wall would share the cell. A tile that no ray has
-hit for seven to eight seconds is released. If all tiles of a bucket are in use, the one that has waited longest for a
-ray is released too, unless rays have hit all of them within the last one to two seconds. Hits that find no tile only get
-[leaked skylight](#leaked-skylight). Riverwood, the largest view measured, uses about 60,000 of the 131,072 tiles, and at
-that number, by estimate, only about one bucket in 250 is full.
+**Cells.** The hash of a position, a cell size and the side that the surface faces most, one of six, gives one of 16,384
+buckets with 16 slots each. A slot stands for a tile of 2x2 cells. The table has to stay sparse, or its buckets fill up,
+so it holds only 16 bytes per slot. The light itself is in a pool of 131,072 tiles, which are 524,288 cells. A slot
+takes a tile from the pool when a ray first hits its place. Number and size of the cells are those of the World Cache in
+Unreal Engine 5: 12.8 cm up to 5 m from the camera, and 2.5 to 5 % of the distance beyond, always doubling. A coarser
+level holds the mean of the four cells of a tile. Rays that are shorter than a tile have tiles of their own, or light
+from the other side of a thin wall would share the cell.
+
+**Release.** A tile that no ray has hit for seven to eight seconds is released. When less than a sixteenth of the pool
+is left, one to two seconds are enough. If all slots of a bucket are in use, the one that has waited longest for a ray
+is released too, unless rays have hit all of them within the last one to two seconds. Hits that find no tile only get
+[leaked skylight](#leaked-skylight). Riverwood, the largest view measured, uses about 52,000 tiles.
 
 **Moving.** When the camera moves, the cells of a place change their size. A new cell therefore starts with the light of
 the cell that is one size larger or smaller at the same place, if there is one. That light may be old, so it counts as
@@ -97,7 +100,7 @@ two samples at most.
    half a second ago, it is listed once.
 2. `LightCacheCS` lights the listed cells. It adds the sun and the lamps with one shadow, as described above, and sends
    one ray in a random direction for the bounced light.
-3. `UpdateCacheCS` averages the bounced light for the coarser levels.
+3. `UpdateCacheCS` averages the bounced light for the coarser level.
 4. `ResolveRaysCS` multiplies the light of the cell by the colour of each hit and adds it to the ray.
 
 A settled cell is lit again when a ray hits it and its last update was at least half a second ago. This limits the cost

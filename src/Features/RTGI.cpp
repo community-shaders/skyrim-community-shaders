@@ -77,8 +77,7 @@ namespace
 	constexpr uint kFilteredSkyView = 19;
 	constexpr uint kMasksView = 10;  // For the passes of GatherScreen and the debug views. FilterSkyCS has the sky there
 	constexpr uint kListView = 11;
-	constexpr uint kCacheKeysView = 38;   // For LightCacheCS.hlsl. The light follows for ShadeMirrorsCS.hlsl
-	constexpr uint kCacheLightView = 38;  // For ResolveRaysCS.hlsl
+	constexpr uint kCacheView = 38;  // The slots, then the light. Only the state for TraceProbesCS.hlsl
 	constexpr uint kColorView = 15;
 	constexpr uint kReflectorView = 16;
 	constexpr uint kForwardWaterView = 33;
@@ -616,7 +615,7 @@ void RTGI::ReleaseResources()
 	for (auto* state : { &clampSampler, &wrapSampler, &borderSampler })
 		*state = nullptr;
 	constantBuffer.reset();
-	for (auto* buffer : { &forwardGrid, &lightCells, &rayDirections, &rays, &traceList, &probeUse, &probeInfo, &probeOffset, &probeCell, &probeAge, &freeProbes, &probeCounts, &requests, &blockPixels, &blockSamples, &missedPixels, &mirrorRays, &debugCounts, &cacheKeys, &cacheUse, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheTiles, &rayCells })
+	for (auto* buffer : { &forwardGrid, &lightCells, &rayDirections, &rays, &traceList, &probeUse, &probeInfo, &probeOffset, &probeCell, &probeAge, &freeProbes, &probeCounts, &requests, &blockPixels, &blockSamples, &missedPixels, &mirrorRays, &debugCounts, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &rayCells })
 		buffer->reset();
 	for (auto* buffer : { &traceArguments, &requestArguments, &missedArguments, &mirrorArguments, &cacheArguments, &probeTable })
 		buffer->reset();
@@ -683,18 +682,22 @@ void RTGI::CreateResources()
 		uint room;
 	};
 	rayCells = MakeBuffer<DirectX::XMUINT2>(kMostRays, "RTGI::RayCells");
-	cacheKeys = MakeBuffer<uint>(kCacheTiles, "RTGI::CacheKeys");
-	cacheUse = MakeBuffer<uint>(kCacheTiles, "RTGI::CacheUse");
+	struct CacheSlot  // Mirrors RadianceCache.hlsli
+	{
+		uint key;
+		uint use;
+		uint tile;
+		uint listed;
+	};
+	cacheSlots = MakeBuffer<CacheSlot>(kCacheSlots, "RTGI::CacheSlots");
+	cacheFree = MakeBuffer<uint>(kCacheTiles + 1, "RTGI::CacheFree");
 	cacheDirect = MakeBuffer<uint>(kCacheTiles * kCacheCells, "RTGI::CacheDirect");
 	cacheIndirect = MakeBuffer<uint>(kCacheTiles * kCacheTile, "RTGI::CacheIndirect");
 	cacheState = MakeBuffer<uint>(kCacheTiles * kCacheTile, "RTGI::CacheState");
 	cacheUpdates = MakeBuffer<CacheUpdate>(kMostCacheUpdates, "RTGI::CacheUpdates");
-	cacheTiles = MakeBuffer<uint>(kCacheTiles, "RTGI::CacheTiles");
+	cacheLit = MakeBuffer<uint>(kCacheSlots, "RTGI::CacheLit");
 	cacheArguments = MakeArguments(2 * kArguments, "RTGI::CacheArguments");
-	// They may hold what an earlier device left there
-	constexpr uint kNothing[4]{};
-	for (const auto* buffer : { &cacheKeys, &cacheUse, &cacheState })
-		globals::d3d::context->ClearUnorderedAccessViewUint((*buffer)->UAV(), kNothing);
+	ClearCache();  // The buffers may hold what an earlier device left there
 	traceArguments = MakeArguments(kTraceArguments, "RTGI::TraceArguments");
 	requests = MakeBuffer<uint>(kMaxRequests, "RTGI::Requests");
 	requestArguments = MakeArguments(kArguments, "RTGI::RequestArguments");
@@ -805,7 +808,7 @@ void RTGI::CreateResources()
 		// Read and written every frame. Where video memory runs out, the game's textures give way first
 		(*texture)->resource->SetEvictionPriority(DXGI_RESOURCE_PRIORITY_HIGH);
 	}
-	for (const auto* buffer : { &rays, &rayCells, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &blockPixels, &blockSamples, &missedPixels, &mirrorRays })
+	for (const auto* buffer : { &rays, &rayCells, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &blockPixels, &blockSamples, &missedPixels, &mirrorRays })
 		fixedBytes += Util::ResourceBytes(ResourceOf((*buffer)->SRV()).get());
 	fixedBytes += Util::ResourceBytes(probeTable->resource.get()) + Util::ResourceBytes(packedDepth->resource.get());
 
@@ -1229,8 +1232,7 @@ void RTGI::UpdateProbes()
 		context->ClearUnorderedAccessViewUint(probeTable->uav.get(), zero);
 		context->ClearUnorderedAccessViewUint(probeCounts->UAV(), zero);
 		// The next place may have the same coordinates, as interiors do
-		context->ClearUnorderedAccessViewUint(cacheKeys->UAV(), zero);
-		context->ClearUnorderedAccessViewUint(cacheState->UAV(), zero);
+		ClearCache();
 		ClearArguments(*requestArguments);
 		Bind({}, { probeCell->UAV(), probeInfo->UAV(), freeProbes->UAV() });
 		Run(kReset, "RTGI::ResetProbes", kProbes / kGroup);
@@ -1261,7 +1263,7 @@ void RTGI::UpdateProbes()
 	Bind({ nullptr, nullptr }, {});
 	ClearArguments(*requestArguments);
 
-	Bind({ cacheUse->SRV() }, { cacheKeys->UAV(), cacheState->UAV(), probeCounts->UAV() });
+	Bind({}, { cacheSlots->UAV(), cacheState->UAV(), probeCounts->UAV(), cacheFree->UAV() });
 	Run(kPurgeCache, "RTGI::PurgeCache", kCacheBuckets / kGroup);
 
 	constexpr uint kPerProbe = 3 * sizeof(uint);  // Offset into the arguments
@@ -1273,8 +1275,12 @@ void RTGI::UpdateProbes()
 	context->CSSetShaderResources(kProbeInfoView, static_cast<UINT>(placed.size()), placed.data());
 	constexpr std::array<uint, 2 * kArguments> kNoUpdates{ 0, 1, 1, 0, 0, 1, 1, 0 };
 	context->UpdateSubresource(cacheArguments->resource.get(), 0, nullptr, kNoUpdates.data(), 0, 0);
-	Bind({}, { rays->UAV(), rayCells->UAV(), cacheKeys->UAV(), cacheUse->UAV(), cacheTiles->UAV(), cacheUpdates->UAV(), cacheArguments->uav.get(), cacheState->UAV() });
+	Bind({}, { rays->UAV(), rayCells->UAV(), cacheSlots->UAV(), cacheFree->UAV(), cacheLit->UAV(), cacheUpdates->UAV(), cacheArguments->uav.get() });
+	ID3D11ShaderResourceView* state = cacheState->SRV();
+	context->CSSetShaderResources(kCacheView, 1, &state);
 	RunIndirect(kTrace, "RTGI::TraceProbes", traceArguments->resource.get());
+	state = nullptr;
+	context->CSSetShaderResources(kCacheView, 1, &state);
 	LightCache();
 
 	Bind({}, {});
@@ -1290,6 +1296,18 @@ void RTGI::UpdateProbes()
 	Bind({ nullptr, nullptr }, {});
 }
 
+void RTGI::ClearCache()
+{
+	auto* context = globals::d3d::context;
+	constexpr uint kNothing[4]{};
+	context->ClearUnorderedAccessViewUint(cacheSlots->UAV(), kNothing);
+	context->ClearUnorderedAccessViewUint(cacheState->UAV(), kNothing);
+	std::vector<uint> free(kCacheTiles + 1);
+	free[0] = kCacheTiles;
+	std::iota(free.begin() + 1, free.end(), 0u);
+	context->UpdateSubresource(ResourceOf(cacheFree->UAV()).get(), 0, nullptr, free.data(), 0, 0);
+}
+
 void RTGI::LightCache()
 {
 	// The probes' rays have listed the cells to light. BindFrame has bound the scene
@@ -1298,24 +1316,23 @@ void RTGI::LightCache()
 	Bind({}, { cacheDirect->UAV(), cacheIndirect->UAV(), cacheState->UAV() });
 	bind(kListView, cacheUpdates->SRV());
 	bind(kIrradianceView, cacheArguments->srv.get());
-	bind(kCacheKeysView, cacheKeys->SRV());
+	bind(kCacheView, cacheSlots->SRV());
 	RunIndirect(kLightCache, "RTGI::LightCache", cacheArguments->resource.get());
 
 	auto* scene = tracker->Views()[0];
 	auto* instances = tracker->Views()[1];
 	bind(kIrradianceView, nullptr);
-	bind(kCacheKeysView, nullptr);
-	Bind({ cacheTiles->SRV(), cacheArguments->srv.get() }, { cacheIndirect->UAV(), cacheState->UAV() });
+	Bind({ cacheLit->SRV(), cacheArguments->srv.get() }, { cacheIndirect->UAV(), cacheState->UAV() });
 	RunIndirect(kUpdateCache, "RTGI::UpdateCache", cacheArguments->resource.get(), kArguments * sizeof(uint));
 
 	Bind({ scene, instances }, { rays->UAV() });
 	bind(kListView, rayCells->SRV());
-	const std::array light{ cacheDirect->SRV(), cacheIndirect->SRV(), cacheState->SRV() };
-	context->CSSetShaderResources(kCacheLightView, static_cast<UINT>(light.size()), light.data());
+	const std::array light{ cacheSlots->SRV(), cacheDirect->SRV(), cacheIndirect->SRV(), cacheState->SRV() };
+	context->CSSetShaderResources(kCacheView, static_cast<UINT>(light.size()), light.data());
 	RunIndirect(kResolveRays, "RTGI::ResolveRays", traceArguments->resource.get());
 	bind(kListView, traceList->SRV());
 	const std::array<ID3D11ShaderResourceView*, light.size()> none{};
-	context->CSSetShaderResources(kCacheLightView, static_cast<UINT>(none.size()), none.data());
+	context->CSSetShaderResources(kCacheView, static_cast<UINT>(none.size()), none.data());
 	Bind({}, {});
 }
 
@@ -1423,11 +1440,11 @@ void RTGI::TraceReflections(bool a_water, ID3D11UnorderedAccessView* a_output)
 	Bind({}, { mirrorSamples->uav.get() });
 	bind(kListView, mirrorRays->SRV());
 	bind(kIrradianceView, mirrorArguments->srv.get());
-	const std::array cache{ cacheKeys->SRV(), cacheDirect->SRV(), cacheIndirect->SRV(), cacheState->SRV() };
-	context->CSSetShaderResources(kCacheKeysView, static_cast<UINT>(cache.size()), cache.data());
+	const std::array cache{ cacheSlots->SRV(), cacheDirect->SRV(), cacheIndirect->SRV(), cacheState->SRV() };
+	context->CSSetShaderResources(kCacheView, static_cast<UINT>(cache.size()), cache.data());
 	RunIndirect(a_water ? kShadeWater : kShadeMirrors, a_water ? "RTGI::ShadeWater" : "RTGI::ShadeMirrors", mirrorArguments->resource.get());
 	const std::array<ID3D11ShaderResourceView*, cache.size()> none{};
-	context->CSSetShaderResources(kCacheKeysView, static_cast<UINT>(none.size()), none.data());
+	context->CSSetShaderResources(kCacheView, static_cast<UINT>(none.size()), none.data());
 
 	bind(kIrradianceView, nullptr);
 	bind(kColorView, nullptr);  // The output of surfaces

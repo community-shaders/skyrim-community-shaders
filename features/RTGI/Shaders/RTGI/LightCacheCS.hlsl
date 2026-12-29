@@ -2,7 +2,7 @@
 #define CACHE_DIRECT u0
 #define CACHE_INDIRECT u1
 #define CACHE_STATE u2
-#define CACHE_KEYS_READ t38
+#define CACHE_SLOTS_READ t38
 #include "RTGI/RadianceCache.hlsli"
 #include "RTGI/Shading.hlsli"
 
@@ -55,7 +55,7 @@ namespace RTGI
 		float level = CellLevel(update.position);
 		[loop] for (int i = 1; i >= -1; i -= 2)
 		{
-			uint cell = level + float(i) < LEAST_SIZE ? NO_CELL : FindCellOfLevel(update.position, normal, level + float(i), update.room >> (i > 0 ? 16 : 17) & 1);
+			uint cell = level + float(i) < 0.0 ? NO_CELL : FindCellOfLevel(update.position, normal, level + float(i), update.room >> (i > 0 ? 16 : 17) & 1);
 			if (cell == NO_CELL)
 				continue;
 			float3 heldDirect, heldBounced;
@@ -75,10 +75,13 @@ namespace RTGI
 	void LightCell(CacheUpdate update, uint seed)
 	{
 		static const float DIRECT_SECONDS = 0.25, BOUNCED_SECONDS = 2.0;  // After which 37 % remain
-		uint tile = update.cell / CACHE_TILE, place = tile * CACHE_CELLS + update.cell % CACHE_TILE;
+		uint cell = StoredCell(update.cell);
+		if (cell == NO_CELL)
+			return;
+		uint place = cell / CACHE_TILE * CACHE_CELLS + cell % CACHE_TILE;
 		float3 normal = UnpackDirection(update.normal);
-		float before = float(CacheState[update.cell] & CACHE_COUNT) / COUNT_STEPS, seconds = float(update.room >> 18) / CACHE_CLOCK;
-		float3 heldDirect = UnpackRadiance(CacheDirect[place]), heldBounced = UnpackRadiance(CacheIndirect[update.cell]);
+		float before = float(CacheState[cell] & CACHE_COUNT) / COUNT_STEPS, seconds = float(update.room >> 18) / CACHE_CLOCK;
+		float3 heldDirect = UnpackRadiance(CacheDirect[place]), heldBounced = UnpackRadiance(CacheIndirect[cell]);
 		[branch] if (before == 0.0)
 			TakeOver(update, normal, heldDirect, heldBounced, before, seconds);
 		float2 added = max(1.0 - exp(-seconds / float2(DIRECT_SECONDS, BOUNCED_SECONDS)), 1.0 / (before + 1.0));
@@ -92,8 +95,8 @@ namespace RTGI
 		float count = 1.0 / ((before > 0.0 ? pow(1.0 - added.y, 2.0) / before : 0.0) + added.y * added.y);
 		// Random rounding, as small changes would be lost otherwise
 		CacheDirect[place] = PackRadiance(direct, HashFloat(seed + 3));
-		CacheIndirect[update.cell] = PackRadiance(bounced, HashFloat(seed + 4));
-		CacheState[update.cell] = (CacheTime << 8) | uint(clamp(COUNT_STEPS * count, 1.0, float(CACHE_COUNT)));
+		CacheIndirect[cell] = PackRadiance(bounced, HashFloat(seed + 4));
+		CacheState[cell] = (CacheTime << 8) | uint(clamp(COUNT_STEPS * count, 1.0, float(CACHE_COUNT)));
 	}
 }
 

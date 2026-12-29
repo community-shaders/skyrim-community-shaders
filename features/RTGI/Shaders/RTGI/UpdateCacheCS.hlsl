@@ -1,16 +1,18 @@
+#define CACHE_SLOTS_READ t38
 #include "RTGI/RadianceCache.hlsli"
 
-StructuredBuffer<uint> CacheTiles : register(t0);  // Tiles that rays have hit in this frame
-Buffer<uint> CacheArguments : register(t1);        // Their number in [7]
+StructuredBuffer<uint> CacheLit : register(t0);  // Slots of the tiles with cells that were lit in this frame
+Buffer<uint> CacheArguments : register(t1);      // Their number in [7]
 RWStructuredBuffer<uint> CacheIndirectRW : register(u0);
 RWStructuredBuffer<uint> CacheStateRW : register(u1);
 
-groupshared float4 GroupLight[RTGI::CACHE_CELLS];
+static const uint TILES = 16;  // In a group. Mirrors TraceProbesCS.hlsl
+groupshared float4 GroupLight[RTGI::CACHE_CELLS * TILES];
 
 // Averages the bounced light of a tile's cells for the coarser levels, by the number of rays behind it
-[numthreads(RTGI::CACHE_SIDE, RTGI::CACHE_SIDE, 1)] void main(uint3 groupID : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
-	bool valid = groupID.x < CacheArguments[7];
-	uint tile = valid ? CacheTiles[groupID.x] : 0;
+[numthreads(RTGI::CACHE_SIDE, RTGI::CACHE_SIDE, TILES)] void main(uint3 groupID : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
+	uint entry = groupID.x * TILES + local.z, tile = entry < CacheArguments[7] ? RTGI::CacheSlots[CacheLit[entry]].tile : 0;
+	bool valid = tile--;
 	float4 light = 0.0;
 	[branch] if (valid)
 	{

@@ -1,4 +1,4 @@
-#define CACHE_KEYS_READ t38
+#define CACHE_SLOTS_READ t38
 #define CACHE_DIRECT t39
 #define CACHE_INDIRECT t40
 #define CACHE_STATE t41
