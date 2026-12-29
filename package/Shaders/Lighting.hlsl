@@ -3881,6 +3881,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		// (resolved on the CPU from the default settings, a preset or a per-mesh override).
 		uint AlphaMaterialModel = ExtendedTranslucency::GetMaterialModelFromDescriptor(Permutation::ExtraFeatureDescriptor);
 		float AlphaMaterialReduction = Permutation::ExtendedTranslucencyReduction;
+		float AlphaMaterialIncrease = Permutation::ExtendedTranslucencyAlphaIncrease;
 		float AlphaMaterialSoftness = Permutation::ExtendedTranslucencySoftness;
 		float AlphaMaterialStrength = Permutation::ExtendedTranslucencyStrength;
 		float AlphaMaterialThickness = Permutation::ExtendedTranslucencyThreadThickness;
@@ -3895,7 +3896,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				// Legacy modes 1..3 preserved unchanged for compatibility and A/B comparison
 				if (alpha >= 0.0156862754 && alpha < 1.0) {
 					float originalAlpha = alpha;
-					alpha = alpha * (1.0 - AlphaMaterialReduction);
+					alpha = saturate(alpha * (1.0 - AlphaMaterialReduction) + AlphaMaterialIncrease);
 					[branch] if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::AnisotropicFabric)
 					{
 #			if defined(SKINNED) || !defined(MODELSPACENORMALS)
@@ -3975,7 +3976,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 				if (alpha > 0.0 && alpha < 1.0) {
 					float originalAlpha = alpha;
-					alpha = ExtendedTranslucency::ReduceAlphaOptical(alpha, AlphaMaterialReduction);
+					alpha = saturate(ExtendedTranslucency::ReduceAlphaOptical(alpha, AlphaMaterialReduction) + AlphaMaterialIncrease);
 
 					[branch] if (ExtendedTranslucency::IsRefinedFabric2DMaterial(AlphaMaterialModel))
 					{

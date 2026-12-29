@@ -553,8 +553,8 @@ public:
 		float ExtendedTranslucencyThreadThickness = 1.0f;
 		float ExtendedTranslucencyStretchStrength = 1.0f;
 		float ExtendedTranslucencyGlassIOR = 1.5f;
-		float ExtendedTranslucencyPadding0 = 0.0f;
-		float ExtendedTranslucencyPadding1 = 0.0f;
+		float ExtendedTranslucencyAlphaIncrease = 0.0f;
+		float ExtendedTranslucencyPadding = 0.0f;
 
 		bool operator==(const PermutationCB& other) const
 		{
@@ -574,7 +574,8 @@ public:
 			       ExtendedTranslucencyStrength == other.ExtendedTranslucencyStrength &&
 			       ExtendedTranslucencyThreadThickness == other.ExtendedTranslucencyThreadThickness &&
 			       ExtendedTranslucencyStretchStrength == other.ExtendedTranslucencyStretchStrength &&
-			       ExtendedTranslucencyGlassIOR == other.ExtendedTranslucencyGlassIOR;
+			       ExtendedTranslucencyGlassIOR == other.ExtendedTranslucencyGlassIOR &&
+			       ExtendedTranslucencyAlphaIncrease == other.ExtendedTranslucencyAlphaIncrease;
 		}
 	};
 	STATIC_ASSERT_ALIGNAS_16(PermutationCB);

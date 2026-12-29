@@ -11,11 +11,13 @@
 #include <vector>
 
 #include "../I18n/I18n.h"
+#include "../Menu/MenuIcons.h"
 #include "ExtendedTranslucency/MeshConfig.h"
 #include "../ShaderCache.h"
 #include "../State.h"
 #include "../Util.h"
 #include "../Utils/D3D.h"
+#include "../Utils/UI.h"
 
 #define I18N_KEY_PREFIX "feature.extended_translucency."
 
@@ -23,6 +25,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ExtendedTranslucency::Settings,
 	AlphaMode,
 	AlphaReduction,
+	AlphaIncrease,
 	AlphaSoftness,
 	AlphaStrength,
 	ThreadThickness,
@@ -759,6 +762,7 @@ void ExtendedTranslucency::BSLightingShader_SetupGeometry(RE::BSRenderPass* pass
 		permutation.ExtraFeatureDescriptor |= static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETUseNormalMap);
 	}
 	permutation.ExtendedTranslucencyReduction = params.AlphaReduction;
+	permutation.ExtendedTranslucencyAlphaIncrease = params.AlphaIncrease;
 	permutation.ExtendedTranslucencySoftness = params.AlphaSoftness;
 	permutation.ExtendedTranslucencyStrength = params.AlphaStrength;
 	permutation.ExtendedTranslucencyThreadThickness = params.ThreadThickness;
@@ -897,6 +901,7 @@ void ExtendedTranslucency::SanitizeParams(MaterialParams& a_params, const Materi
 		a_params.AlphaMode = a_defaults.AlphaMode;
 	}
 	a_params.AlphaReduction = Util::ClampFinite(a_params.AlphaReduction, a_defaults.AlphaReduction, 0.0f, 1.0f);
+	a_params.AlphaIncrease = Util::ClampFinite(a_params.AlphaIncrease, a_defaults.AlphaIncrease, 0.0f, 1.0f);
 	a_params.AlphaSoftness = Util::ClampFinite(a_params.AlphaSoftness, a_defaults.AlphaSoftness, 0.0f, 1.0f);
 	a_params.AlphaStrength = Util::ClampFinite(a_params.AlphaStrength, a_defaults.AlphaStrength, 0.0f, 1.0f);
 	a_params.ThreadThickness = Util::ClampFinite(a_params.ThreadThickness, a_defaults.ThreadThickness, 0.1f, 1.5f);
@@ -905,8 +910,26 @@ void ExtendedTranslucency::SanitizeParams(MaterialParams& a_params, const Materi
 	a_params.GlassIOR = Util::ClampFinite(a_params.GlassIOR, a_defaults.GlassIOR, 1.1f, 2.4f);
 }
 
+namespace
+{
+	template <typename TValue>
+	bool DrawRevertButton(const char* a_id, TValue& a_value, const TValue& a_default)
+	{
+		if (a_value == a_default) {
+			return false;
+		}
+		ImGui::SameLine();
+		if (Util::IconButton(a_id, Icons::TI(ICON_TI_RESTORE), T(TKEY("revert_to_default"), "Revert to default"))) {
+			a_value = a_default;
+			return true;
+		}
+		return false;
+	}
+}
+
 bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bool a_modelOnly)
 {
+	constexpr MaterialParams kDefaults{};
 	bool changed = false;
 	auto choice = DecomposeModel(a_params.AlphaMode);
 
@@ -935,42 +958,49 @@ bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bo
 							  "  - Beer-Lambert Slab: Homogeneous absorbing/scattering layer.\n"
 							  "  - Dielectric Glass: Thin glass/acrylic pane with refraction and Fresnel reflection."));
 	}
+	if (DrawRevertButton("##revert_model", a_params.AlphaMode, kDefaults.AlphaMode)) {
+		choice = DecomposeModel(a_params.AlphaMode);
+		changed = true;
+	}
 
 	const bool hasFormulation = choice.base == BaseModel::Isotropic || choice.base == BaseModel::Anisotropic;
 	if (hasFormulation) {
-		const char* formulationNames[] = {
-			T(TKEY("formulation_legacy"), "Legacy"),
-			T(TKEY("formulation_refined"), "Refined"),
-		};
-		int formulation = static_cast<int>(choice.formulation);
-		if (ImGui::Combo(T(TKEY("formulation"), "Formulation"), &formulation, formulationNames, static_cast<int>(std::size(formulationNames)))) {
-			choice.formulation = static_cast<Formulation>(formulation);
+		bool legacyMode = choice.formulation == Formulation::Legacy;
+		if (ImGui::Checkbox(T(TKEY("legacy_mode"), "Legacy Mode"), &legacyMode)) {
+			choice.formulation = legacyMode ? Formulation::Legacy : Formulation::Refined;
 			changed = true;
 		}
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("formulation_tooltip"),
-								  "Legacy: the original formulas, kept unchanged for compatibility and comparison.\n"
-								  "Refined: physically based thread model with a seamless transparency increase, thread thickness and optional stretching."));
+			ImGui::Text("%s", T(TKEY("legacy_mode_tooltip"),
+								  "Off (default): physically based refined thread model with seamless transparency increase, thread thickness and optional stretching.\n"
+								  "On: original legacy formulas, kept unchanged for compatibility and comparison."));
 		}
 	}
 
 	if (hasFormulation && choice.formulation == Formulation::Refined) {
-		const char* stretchNames[] = {
-			T(TKEY("stretch_none"), "None"),
-			T(TKEY("stretch_pose_only"), "Pose Only"),
-			T(TKEY("stretch_uv_and_pose"), "UV + Pose"),
-		};
-		int stretch = static_cast<int>(choice.stretch);
-		if (ImGui::Combo(T(TKEY("stretch_option"), "Fabric Stretch"), &stretch, stretchNames, static_cast<int>(std::size(stretchNames)))) {
-			choice.stretch = static_cast<StretchOption>(stretch);
-			changed = true;
-		}
+		ImGui::TextUnformatted(T(TKEY("stretch_option"), "Fabric Stretch"));
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("stretch_option_tooltip"),
 								  "How stretching fabric opens the weave and increases sheerness.\n"
 								  "  - None: Fabric is never stretched.\n"
 								  "  - Pose Only: Stretch caused by the skeleton animation (bending a knee, raising an arm). The bind pose is the rest state.\n"
 								  "  - UV + Pose: Pose stretch plus the tension already sculpted into the mesh. The texture layout (UV) is assumed to be the unstretched fabric."));
+		}
+		int stretch = static_cast<int>(choice.stretch);
+		ImGui::SameLine();
+		if (ImGui::RadioButton(T(TKEY("stretch_none"), "None"), &stretch, static_cast<int>(StretchOption::None))) {
+			choice.stretch = StretchOption::None;
+			changed = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::RadioButton(T(TKEY("stretch_pose_only"), "Pose Only"), &stretch, static_cast<int>(StretchOption::PoseOnly))) {
+			choice.stretch = StretchOption::PoseOnly;
+			changed = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::RadioButton(T(TKEY("stretch_uv_and_pose"), "UV + Pose"), &stretch, static_cast<int>(StretchOption::UVAndPose))) {
+			choice.stretch = StretchOption::UVAndPose;
+			changed = true;
 		}
 	}
 
@@ -988,6 +1018,15 @@ bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bo
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("transparency_increase_tooltip"), "Translucent material will make the material more opaque on average, which could be different from the intent. Reduce the alpha to counter this effect and increase the dynamic range of the output."));
 	}
+	changed |= DrawRevertButton("##revert_reduction", a_params.AlphaReduction, kDefaults.AlphaReduction);
+
+	if (ImGui::SliderFloat(T(TKEY("alpha_increase"), "Alpha Increase"), &a_params.AlphaIncrease, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+		changed = true;
+	}
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("alpha_increase_tooltip"), "Additively increases the surface alpha before view-angle translucency is applied (clamped to [0, 1])."));
+	}
+	changed |= DrawRevertButton("##revert_alpha_increase", a_params.AlphaIncrease, kDefaults.AlphaIncrease);
 
 	if (ImGui::SliderFloat(T(TKEY("softness"), "Softness"), &a_params.AlphaSoftness, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
 		changed = true;
@@ -995,6 +1034,7 @@ bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bo
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("softness_tooltip"), "Control the softness of the alpha increase. In refined fabric modes, smoothly transitions from crisp single-ply opaque threads (0) to soft multi-ply / Beer-Lambert yarns (1)."));
 	}
+	changed |= DrawRevertButton("##revert_softness", a_params.AlphaSoftness, kDefaults.AlphaSoftness);
 
 	if (ImGui::SliderFloat(T(TKEY("blend_weight"), "Blend Weight"), &a_params.AlphaStrength, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
 		changed = true;
@@ -1002,6 +1042,7 @@ bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bo
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("blend_weight_tooltip"), "Control the blend back toward the original flat alpha (0 = full effect, 1 = original flat alpha)."));
 	}
+	changed |= DrawRevertButton("##revert_strength", a_params.AlphaStrength, kDefaults.AlphaStrength);
 
 	if (IsRefinedFabricMode(a_params.AlphaMode)) {
 		if (ImGui::SliderFloat(T(TKEY("thread_thickness"), "Thread Thickness"), &a_params.ThreadThickness, 0.1f, 1.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
@@ -1010,6 +1051,7 @@ bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bo
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("thread_thickness_tooltip"), "Cross-sectional thickness-to-width ratio of woven threads (1.0 = circular yarn, <1.0 = flattened woven silk/nylon ribbons, >1.0 = thick knit)."));
 		}
+		changed |= DrawRevertButton("##revert_thickness", a_params.ThreadThickness, kDefaults.ThreadThickness);
 	}
 
 	if (IsRefined2DMode(a_params.AlphaMode)) {
@@ -1021,6 +1063,7 @@ bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bo
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("use_normal_map_tooltip"), "Align the 2D fabric tangent basis to the normal-mapped surface normal so cloth folds and wrinkles increase local opacity."));
 		}
+		changed |= DrawRevertButton("##revert_normal_map", a_params.UseNormalMap, kDefaults.UseNormalMap);
 	}
 
 	if (IsUVStretchMode(a_params.AlphaMode) || IsDynamicStretchMode(a_params.AlphaMode)) {
@@ -1030,6 +1073,7 @@ bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bo
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("stretch_strength_tooltip"), "Controls how strongly fabric stretching opens thread gaps and increases sheerness (1.0 = geometric pitch opening, >1.0 = adds yarn thinning)."));
 		}
+		changed |= DrawRevertButton("##revert_stretch", a_params.StretchStrength, kDefaults.StretchStrength);
 	}
 
 	if (a_params.AlphaMode == MaterialModel::DielectricGlass) {
@@ -1039,12 +1083,14 @@ bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bo
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("glass_ior_tooltip"), "Refractive index for Dielectric Glass mode (1.33 = water, 1.49 = acrylic, 1.52 = crown glass, 1.8+ = crystal)."));
 		}
+		changed |= DrawRevertButton("##revert_glass_ior", a_params.GlassIOR, kDefaults.GlassIOR);
 	}
 	return changed;
 }
 
 void ExtendedTranslucency::DrawSettings()
 {
+	constexpr Settings kDefaults{};
 	if (ImGui::CollapsingHeader(T(TKEY("default_material_header"), "Default Material"), ImGuiTreeNodeFlags_DefaultOpen)) {
 		ImGui::PushID("ETDefaultMaterial");
 		// The default material's controls are bound to `settings` directly so scenes can override them.
@@ -1056,6 +1102,15 @@ void ExtendedTranslucency::DrawSettings()
 			if (auto _tt = Util::HoverTooltipWrapper()) {
 				ImGui::Text("%s", T(TKEY("transparency_increase_tooltip"), "Translucent material will make the material more opaque on average, which could be different from the intent. Reduce the alpha to counter this effect and increase the dynamic range of the output."));
 			}
+			DrawRevertButton("##revert_reduction", settings.AlphaReduction, kDefaults.AlphaReduction);
+
+			if (ImGui::SliderFloat(T(TKEY("alpha_increase"), "Alpha Increase"), &settings.AlphaIncrease, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+				// applied per draw
+			}
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("%s", T(TKEY("alpha_increase_tooltip"), "Additively increases the surface alpha before view-angle translucency is applied (clamped to [0, 1])."));
+			}
+			DrawRevertButton("##revert_alpha_increase", settings.AlphaIncrease, kDefaults.AlphaIncrease);
 
 			if (ImGui::SliderFloat(T(TKEY("softness"), "Softness"), &settings.AlphaSoftness, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
 				// applied per draw
@@ -1063,6 +1118,7 @@ void ExtendedTranslucency::DrawSettings()
 			if (auto _tt = Util::HoverTooltipWrapper()) {
 				ImGui::Text("%s", T(TKEY("softness_tooltip"), "Control the softness of the alpha increase. In refined fabric modes, smoothly transitions from crisp single-ply opaque threads (0) to soft multi-ply / Beer-Lambert yarns (1)."));
 			}
+			DrawRevertButton("##revert_softness", settings.AlphaSoftness, kDefaults.AlphaSoftness);
 
 			if (ImGui::SliderFloat(T(TKEY("blend_weight"), "Blend Weight"), &settings.AlphaStrength, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
 				// applied per draw
@@ -1070,6 +1126,7 @@ void ExtendedTranslucency::DrawSettings()
 			if (auto _tt = Util::HoverTooltipWrapper()) {
 				ImGui::Text("%s", T(TKEY("blend_weight_tooltip"), "Control the blend back toward the original flat alpha (0 = full effect, 1 = original flat alpha)."));
 			}
+			DrawRevertButton("##revert_strength", settings.AlphaStrength, kDefaults.AlphaStrength);
 
 			if (IsRefinedFabricMode(settings.AlphaMode)) {
 				if (ImGui::SliderFloat(T(TKEY("thread_thickness"), "Thread Thickness"), &settings.ThreadThickness, 0.1f, 1.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
@@ -1078,6 +1135,7 @@ void ExtendedTranslucency::DrawSettings()
 				if (auto _tt = Util::HoverTooltipWrapper()) {
 					ImGui::Text("%s", T(TKEY("thread_thickness_tooltip"), "Cross-sectional thickness-to-width ratio of woven threads (1.0 = circular yarn, <1.0 = flattened woven silk/nylon ribbons, >1.0 = thick knit)."));
 				}
+				DrawRevertButton("##revert_thickness", settings.ThreadThickness, kDefaults.ThreadThickness);
 			}
 
 			if (IsRefined2DMode(settings.AlphaMode)) {
@@ -1088,6 +1146,7 @@ void ExtendedTranslucency::DrawSettings()
 				if (auto _tt = Util::HoverTooltipWrapper()) {
 					ImGui::Text("%s", T(TKEY("use_normal_map_tooltip"), "Align the 2D fabric tangent basis to the normal-mapped surface normal so cloth folds and wrinkles increase local opacity."));
 				}
+				DrawRevertButton("##revert_normal_map", settings.UseNormalMap, kDefaults.UseNormalMap);
 			}
 
 			if (IsUVStretchMode(settings.AlphaMode) || IsDynamicStretchMode(settings.AlphaMode)) {
@@ -1097,6 +1156,7 @@ void ExtendedTranslucency::DrawSettings()
 				if (auto _tt = Util::HoverTooltipWrapper()) {
 					ImGui::Text("%s", T(TKEY("stretch_strength_tooltip"), "Controls how strongly fabric stretching opens thread gaps and increases sheerness (1.0 = geometric pitch opening, >1.0 = adds yarn thinning)."));
 				}
+				DrawRevertButton("##revert_stretch", settings.StretchStrength, kDefaults.StretchStrength);
 			}
 
 			if (settings.AlphaMode == MaterialModel::DielectricGlass) {
@@ -1106,6 +1166,7 @@ void ExtendedTranslucency::DrawSettings()
 				if (auto _tt = Util::HoverTooltipWrapper()) {
 					ImGui::Text("%s", T(TKEY("glass_ior_tooltip"), "Refractive index for Dielectric Glass mode (1.33 = water, 1.49 = acrylic, 1.52 = crown glass, 1.8+ = crystal)."));
 				}
+				DrawRevertButton("##revert_glass_ior", settings.GlassIOR, kDefaults.GlassIOR);
 			}
 		}
 		if (ImGui::Checkbox(T(TKEY("skinned_mesh_only"), "Skinned Mesh Only"), &settings.SkinnedOnly)) {
@@ -1114,6 +1175,7 @@ void ExtendedTranslucency::DrawSettings()
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("skinned_mesh_only_tooltip"), "Only meshes without a per-mesh override or NIF setting that are skinned use the default material. Meshes forced to \"Use Default\" in the scene browser ignore this filter."));
 		}
+		DrawRevertButton("##revert_skinned_only", settings.SkinnedOnly, kDefaults.SkinnedOnly);
 		ImGui::PopID();
 	}
 	ETMeshConfig::DrawUI();

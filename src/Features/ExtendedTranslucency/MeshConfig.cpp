@@ -15,7 +15,9 @@
 #include <vector>
 
 #include "../../I18n/I18n.h"
+#include "../../Menu/MenuIcons.h"
 #include "../../Util.h"
+#include "../../Utils/UI.h"
 
 #define I18N_KEY_PREFIX "feature.extended_translucency."
 
@@ -23,6 +25,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ExtendedTranslucency::MaterialParams,
 	AlphaMode,
 	AlphaReduction,
+	AlphaIncrease,
 	AlphaSoftness,
 	AlphaStrength,
 	ThreadThickness,
@@ -63,6 +66,9 @@ namespace ETMeshConfig
 		std::atomic<int> g_captureFrames{ 0 };
 		std::atomic<size_t> g_highlightHash{ 0 };
 		std::atomic<bool> g_hasOverrides{ false };  // lets Lookup skip all work when nothing is configured
+		std::atomic<bool> g_autoSave{ true };
+		std::atomic<int> g_autoSaveFrames{ 0 };
+		constexpr int kAutoSaveDelayFrames = 20;
 
 		// --- Mesh identity -------------------------------------------------------------------------
 
@@ -198,6 +204,9 @@ namespace ETMeshConfig
 			g_dirty = true;
 			g_hasOverrides = !g_overrides.empty();
 			++g_generation;
+			if (g_autoSave.load(std::memory_order_relaxed)) {
+				g_autoSaveFrames.store(kAutoSaveDelayFrames, std::memory_order_relaxed);
+			}
 		}
 
 		void SetOverride(const std::string& a_key, MeshOverride a_override)
@@ -295,6 +304,16 @@ namespace ETMeshConfig
 			return g_records;
 		}
 
+		void TriggerCapture()
+		{
+			{
+				std::scoped_lock lock(g_captureMutex);
+				g_records.clear();
+				g_recordedKeys.clear();
+			}
+			g_captureFrames = kCaptureFrames;
+		}
+
 		const char* CategoryLabel(Category a_category)
 		{
 			switch (a_category) {
@@ -312,22 +331,6 @@ namespace ETMeshConfig
 				return T(TKEY("category_effect"), "Effects (Additive)");
 			default:
 				return T(TKEY("category_unknown"), "Unknown");
-			}
-		}
-
-		const char* ModeLabel(Mode a_mode)
-		{
-			switch (a_mode) {
-			case Mode::Default:
-				return T(TKEY("mode_default"), "Use Default");
-			case Mode::Disabled:
-				return T(TKEY("mode_disabled"), "Disable");
-			case Mode::Preset:
-				return T(TKEY("mode_preset"), "Preset");
-			case Mode::Custom:
-				return T(TKEY("mode_custom"), "Custom");
-			default:
-				return T(TKEY("mode_automatic"), "Automatic");
 			}
 		}
 
@@ -349,6 +352,7 @@ namespace ETMeshConfig
 			}
 			switch (lookup.kind) {
 			case LookupKind::Disabled:
+				eff.affected = true;
 				eff.label = T(TKEY("state_disabled"), "Disabled (override)");
 				return eff;
 			case LookupKind::UseDefault:
@@ -356,15 +360,17 @@ namespace ETMeshConfig
 				eff.label = T(TKEY("state_default_override"), "Default (override)");
 				return eff;
 			case LookupKind::Params:
-				eff.affected = lookup.params.AlphaMode != ExtendedTranslucency::MaterialModel::Disabled;
+				eff.affected = true;
 				eff.label = T(TKEY("state_params_override"), "Override");
 				return eff;
 			default:
 				break;
 			}
 			if (a_info.nifModel != 0) {
-				eff.affected = a_info.nifModel < ExtendedTranslucency::MaterialModel::Count;
-				eff.label = T(TKEY("state_nif"), "NIF extra data");
+				eff.affected = true;
+				eff.label = a_info.nifModel < ExtendedTranslucency::MaterialModel::Count ?
+				                T(TKEY("state_nif"), "NIF extra data") :
+				                T(TKEY("state_nif_disabled"), "Disabled (NIF)");
 				return eff;
 			}
 			if (!ExtendedTranslucency::DefaultAppliesTo(a_info.skinned, a_info.additive)) {
@@ -376,124 +382,229 @@ namespace ETMeshConfig
 			return eff;
 		}
 
-		bool PresetCombo(const char* a_label, std::string& a_selected)
+		enum class PopupTarget : int
 		{
-			bool changed = false;
-			std::vector<std::string> names;
-			{
-				std::shared_lock lock(g_mutex);
-				for (const auto& [name, params] : g_presets) {
-					names.push_back(name);
-				}
+			None,
+			Preset,
+			MeshCustom
+		};
+
+		struct ParamsEditorPopupState
+		{
+			PopupTarget target = PopupTarget::None;
+			std::string key;
+			std::string title;
+			bool shouldOpen = false;
+		};
+
+		ParamsEditorPopupState g_popup;
+
+		void OpenParamsPopup(PopupTarget a_target, const std::string& a_key, const std::string& a_title)
+		{
+			g_popup.target = a_target;
+			g_popup.key = a_key;
+			g_popup.title = a_title;
+			g_popup.shouldOpen = true;
+		}
+
+		void DrawParamsEditorPopup()
+		{
+			if (g_popup.target == PopupTarget::None) {
+				g_popup.shouldOpen = false;
+				return;
 			}
-			const char* preview = a_selected.empty() ? T(TKEY("preset_none"), "(none)") : a_selected.c_str();
-			if (ImGui::BeginCombo(a_label, preview)) {
-				for (const auto& name : names) {
-					if (ImGui::Selectable(name.c_str(), name == a_selected)) {
-						a_selected = name;
-						changed = true;
+
+			const std::string windowTitle = std::string(T(TKEY("popup_title"), "Edit Parameters")) + "###ETParamsEditorPopup";
+			if (g_popup.shouldOpen) {
+				ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+				ImGui::SetNextWindowFocus();
+				g_popup.shouldOpen = false;
+			}
+
+			ImGui::SetNextWindowSizeConstraints(ImVec2(ImGui::GetFontSize() * 26.0f, 0.0f), ImVec2(ImGui::GetFontSize() * 44.0f, FLT_MAX));
+			bool open = true;
+			if (Util::BeginWithRoundedClose(windowTitle.c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
+				const char* kindLabel = g_popup.target == PopupTarget::Preset ?
+				                            T(TKEY("popup_target_preset"), "Preset") :
+				                            T(TKEY("popup_target_mesh"), "Mesh Override");
+				ImGui::TextDisabled("%s: %s", kindLabel, g_popup.title.c_str());
+				ImGui::Separator();
+
+				if (g_popup.target == PopupTarget::Preset) {
+					Params params;
+					bool exists = false;
+					{
+						std::shared_lock lock(g_mutex);
+						if (const auto it = g_presets.find(g_popup.key); it != g_presets.end()) {
+							params = it->second;
+							exists = true;
+						}
+					}
+					if (!exists) {
+						open = false;
+					} else {
+						static std::string nameFor;
+						static std::string nameBuffer;
+						if (nameFor != g_popup.key) {
+							nameFor = g_popup.key;
+							nameBuffer = g_popup.key;
+						}
+						char buffer[128];
+						std::snprintf(buffer, sizeof(buffer), "%s", nameBuffer.c_str());
+						ImGui::PushID("ETPopupPreset");
+						if (ImGui::InputText(T(TKEY("preset_name"), "Name"), buffer, sizeof(buffer))) {
+							nameBuffer = buffer;
+						}
+						if (ImGui::IsItemDeactivatedAfterEdit()) {
+							const auto renamed = RenamePreset(g_popup.key, nameBuffer);
+							g_popup.key = renamed;
+							g_popup.title = renamed;
+							nameFor = renamed;
+							nameBuffer = renamed;
+						}
+						if (ExtendedTranslucency::DrawMaterialParamsEditor(params)) {
+							SetPresetParams(g_popup.key, params);
+						}
+						ImGui::PopID();
+					}
+				} else if (g_popup.target == PopupTarget::MeshCustom) {
+					auto current = GetOverride(g_popup.key);
+					if (current.mode != Mode::Custom) {
+						open = false;
+					} else {
+						ImGui::PushID("ETPopupMesh");
+						if (ExtendedTranslucency::DrawMaterialParamsEditor(current.custom)) {
+							SetOverride(g_popup.key, current);
+						}
+						ImGui::PopID();
 					}
 				}
-				ImGui::EndCombo();
+
+				ImGui::Separator();
+				if (Util::Button(T(TKEY("popup_close"), "Close")) ||
+					(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+					open = false;
+				}
 			}
-			return changed;
+			ImGui::End();
+			if (!open) {
+				g_popup.target = PopupTarget::None;
+			}
+		}
+
+		const char* BaseModelLabel(ExtendedTranslucency::BaseModel a_base)
+		{
+			switch (a_base) {
+			case ExtendedTranslucency::BaseModel::RimLight:
+				return T(TKEY("base_rim_light"), "Rim Light");
+			case ExtendedTranslucency::BaseModel::Isotropic:
+				return T(TKEY("base_isotropic"), "Isotropic Fabric");
+			case ExtendedTranslucency::BaseModel::Anisotropic:
+				return T(TKEY("base_anisotropic"), "Anisotropic Fabric");
+			case ExtendedTranslucency::BaseModel::BeerLambertSlab:
+				return T(TKEY("base_beer_lambert_slab"), "Beer-Lambert Slab");
+			case ExtendedTranslucency::BaseModel::DielectricGlass:
+				return T(TKEY("base_dielectric_glass"), "Dielectric Glass");
+			default:
+				return T(TKEY("base_disabled"), "Disabled");
+			}
 		}
 
 		void DrawPresetsUI()
 		{
-			static std::string selected;
-			std::vector<std::string> names;
-			{
-				std::shared_lock lock(g_mutex);
-				for (const auto& [name, params] : g_presets) {
-					names.push_back(name);
-				}
-			}
-			if (!selected.empty() && std::ranges::find(names, selected) == names.end()) {
-				selected.clear();
-			}
-			if (selected.empty() && !names.empty()) {
-				selected = names.front();
-			}
-
-			if (PresetCombo(T(TKEY("preset_select"), "Preset"), selected)) {
-				// selection changed
-			}
-			ImGui::SameLine();
-			if (ImGui::Button(T(TKEY("preset_new"), "New"))) {
+			if (Util::Button(T(TKEY("preset_new"), "New Preset"))) {
 				const auto& defaults = globals::features::extendedTranslucency.settings;
-				selected = AddPreset(T(TKEY("preset_default_name"), "New Preset"), static_cast<const Params&>(defaults));
+				const auto created = AddPreset(T(TKEY("preset_default_name"), "New Preset"), static_cast<const Params&>(defaults));
+				OpenParamsPopup(PopupTarget::Preset, created, created);
 			}
 			if (auto _tt = Util::HoverTooltipWrapper()) {
 				ImGui::Text("%s", T(TKEY("preset_new_tooltip"), "Create a preset from the current default settings."));
 			}
-			if (selected.empty()) {
+
+			struct PresetRow
+			{
+				std::string name;
+				uint32_t alphaMode = 0;
+				size_t uses = 0;
+			};
+			std::vector<PresetRow> presetRows;
+			{
+				std::shared_lock lock(g_mutex);
+				presetRows.reserve(g_presets.size());
+				for (const auto& [name, params] : g_presets) {
+					presetRows.push_back({ name, params.AlphaMode, PresetUseCountLocked(name) });
+				}
+			}
+
+			if (presetRows.empty()) {
 				ImGui::TextDisabled("%s", T(TKEY("preset_empty"), "No presets yet. Presets are shared parameter sets: editing one changes every mesh that uses it."));
 				return;
 			}
 
-			ImGui::SameLine();
-			if (ImGui::Button(T(TKEY("preset_duplicate"), "Duplicate"))) {
-				Params copy;
-				{
-					std::shared_lock lock(g_mutex);
-					copy = g_presets[selected];
+			std::string pendingDelete;
+
+			const float actionsWidth = Util::IconButtonSize() * 3.0f + ImGui::GetStyle().ItemSpacing.x * 2.0f + ImGui::GetStyle().CellPadding.x * 2.0f;
+			if (ImGui::BeginTable("##etpresets", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)) {
+				ImGui::TableSetupColumn(T(TKEY("preset_col_name"), "Name"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+				ImGui::TableSetupColumn(T(TKEY("preset_col_model"), "Model"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 11.0f);
+				ImGui::TableSetupColumn(T(TKEY("preset_col_meshes"), "Meshes"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.5f);
+				ImGui::TableSetupColumn(T(TKEY("preset_col_actions"), "Actions"), ImGuiTableColumnFlags_WidthFixed, actionsWidth);
+				ImGui::TableHeadersRow();
+
+				for (const auto& row : presetRows) {
+					ImGui::TableNextRow();
+					ImGui::PushID(row.name.c_str());
+
+					ImGui::TableSetColumnIndex(0);
+					ImGui::TextUnformatted(row.name.c_str());
+
+					ImGui::TableSetColumnIndex(1);
+					ImGui::TextUnformatted(BaseModelLabel(ExtendedTranslucency::DecomposeModel(row.alphaMode).base));
+
+					ImGui::TableSetColumnIndex(2);
+					ImGui::Text("%zu", row.uses);
+
+					ImGui::TableSetColumnIndex(3);
+					if (Util::IconButton("##edit", Icons::TI(ICON_TI_PENCIL), T(TKEY("preset_edit"), "Edit"))) {
+						OpenParamsPopup(PopupTarget::Preset, row.name, row.name);
+					}
+					ImGui::SameLine();
+					if (Util::IconButton("##duplicate", Icons::TI(ICON_TI_COPY), T(TKEY("preset_duplicate"), "Duplicate"))) {
+						Params copy;
+						{
+							std::shared_lock lock(g_mutex);
+							if (const auto it = g_presets.find(row.name); it != g_presets.end()) {
+								copy = it->second;
+							}
+						}
+						AddPreset(row.name + " " + T(TKEY("preset_copy_suffix"), "Copy"), copy);
+					}
+					ImGui::SameLine();
+					if (Util::IconButton("##delete", Icons::TI(ICON_TI_TRASH), T(TKEY("preset_delete_tooltip"), "Delete this preset. Meshes using it return to Automatic."), false, Util::DestructiveIconColor())) {
+						pendingDelete = row.name;
+					}
+
+					ImGui::PopID();
 				}
-				selected = AddPreset(selected + " " + T(TKEY("preset_copy_suffix"), "Copy"), copy);
-			}
-			ImGui::SameLine();
-			if (ImGui::Button(T(TKEY("preset_delete"), "Delete"))) {
-				DeletePreset(selected);
-				selected.clear();
-				return;
-			}
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text("%s", T(TKEY("preset_delete_tooltip"), "Delete this preset. Meshes using it return to Automatic."));
+				ImGui::EndTable();
 			}
 
-			static std::string nameBuffer;
-			static std::string nameFor;
-			if (nameFor != selected) {
-				nameBuffer = selected;
-				nameFor = selected;
+			if (!pendingDelete.empty()) {
+				if (g_popup.target == PopupTarget::Preset && g_popup.key == pendingDelete) {
+					g_popup.target = PopupTarget::None;
+				}
+				DeletePreset(pendingDelete);
 			}
-			char buffer[128];
-			std::snprintf(buffer, sizeof(buffer), "%s", nameBuffer.c_str());
-			if (ImGui::InputText(T(TKEY("preset_name"), "Name"), buffer, sizeof(buffer))) {
-				nameBuffer = buffer;
-			}
-			if (ImGui::IsItemDeactivatedAfterEdit()) {
-				selected = RenamePreset(selected, nameBuffer);
-				nameFor = selected;
-				nameBuffer = selected;
-			}
-
-			size_t uses = 0;
-			Params params;
-			{
-				std::shared_lock lock(g_mutex);
-				uses = PresetUseCountLocked(selected);
-				params = g_presets[selected];
-			}
-			ImGui::TextDisabled(T(TKEY("preset_used_by"), "Used by %zu mesh(es)"), uses);
-
-			ImGui::PushID("PresetParams");
-			if (ExtendedTranslucency::DrawMaterialParamsEditor(params)) {
-				SetPresetParams(selected, params);
-			}
-			ImGui::PopID();
 		}
 
 		struct BrowserState
 		{
 			std::array<bool, static_cast<size_t>(Category::Count)> categoryShown{};
 			char search[128]{};
-			bool onlyAffected = false;
 			bool initialised = false;
 			std::string selectedKey;
+			std::unordered_set<std::string> selectedKeys;
 			bool highlight = true;
-			int bulkMode = static_cast<int>(Mode::Default);
-			std::string bulkPreset;
 		};
 
 		void ApplyModeToKey(const std::string& a_key, Mode a_mode, const std::string& a_preset)
@@ -512,68 +623,6 @@ namespace ETMeshConfig
 			SetOverride(a_key, std::move(ov));
 		}
 
-		void DrawSelectedMeshEditor(const MeshInfo& a_info)
-		{
-			ImGui::Separator();
-			ImGui::TextWrapped("%s: %s", T(TKEY("mesh_selected"), "Selected"), a_info.key.c_str());
-			ImGui::PushID(a_info.key.c_str());
-
-			auto current = GetOverride(a_info.key);
-			int mode = static_cast<int>(current.mode);
-			bool modeChanged = false;
-			constexpr std::array modes{ Mode::Automatic, Mode::Default, Mode::Disabled, Mode::Preset, Mode::Custom };
-			for (size_t i = 0; i < modes.size(); ++i) {
-				if (i > 0) {
-					ImGui::SameLine();
-				}
-				if (ImGui::RadioButton(ModeLabel(modes[i]), &mode, static_cast<int>(modes[i]))) {
-					modeChanged = true;
-				}
-			}
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text("%s", T(TKEY("mode_tooltip"),
-									  "Automatic: NIF extra data, otherwise the default material (with its filters).\n"
-									  "Use Default: always apply the current default settings.\n"
-									  "Disable: never apply the effect.\n"
-									  "Preset: use a shared preset.\n"
-									  "Custom: parameters stored for this mesh only."));
-			}
-			if (modeChanged) {
-				std::string preset = current.preset;
-				if (static_cast<Mode>(mode) == Mode::Preset && preset.empty()) {
-					std::shared_lock lock(g_mutex);
-					if (!g_presets.empty()) {
-						preset = g_presets.begin()->first;
-					}
-				}
-				ApplyModeToKey(a_info.key, static_cast<Mode>(mode), preset);
-				current = GetOverride(a_info.key);
-			}
-
-			if (current.mode == Mode::Preset) {
-				std::string preset = current.preset;
-				if (PresetCombo(T(TKEY("preset_select"), "Preset"), preset)) {
-					current.preset = preset;
-					SetOverride(a_info.key, current);
-				}
-			} else if (current.mode == Mode::Custom) {
-				if (ExtendedTranslucency::DrawMaterialParamsEditor(current.custom)) {
-					SetOverride(a_info.key, current);
-				}
-				if (ImGui::Button(T(TKEY("mesh_save_as_preset"), "Save as Preset"))) {
-					const auto name = AddPreset(a_info.shapeName, current.custom);
-					MeshOverride ov;
-					ov.mode = Mode::Preset;
-					ov.preset = name;
-					SetOverride(a_info.key, ov);
-				}
-				if (auto _tt = Util::HoverTooltipWrapper()) {
-					ImGui::Text("%s", T(TKEY("mesh_save_as_preset_tooltip"), "Turn these parameters into a named preset that other meshes can share."));
-				}
-			}
-			ImGui::PopID();
-		}
-
 		void DrawBrowserUI()
 		{
 			static BrowserState state;
@@ -583,13 +632,8 @@ namespace ETMeshConfig
 			}
 
 			const bool capturing = g_captureFrames.load() > 0;
-			if (ImGui::Button(capturing ? T(TKEY("capture_running"), "Capturing...") : T(TKEY("capture_scene"), "Capture Scene"))) {
-				{
-					std::scoped_lock lock(g_captureMutex);
-					g_records.clear();
-					g_recordedKeys.clear();
-				}
-				g_captureFrames = kCaptureFrames;
+			if (Util::LabeledButton("##RefreshMeshes", Icons::TI(ICON_TI_REFRESH), capturing ? T(TKEY("refreshing_list"), "Refreshing...") : T(TKEY("refresh_list"), "Refresh List"))) {
+				TriggerCapture();
 			}
 			if (auto _tt = Util::HoverTooltipWrapper()) {
 				ImGui::Text("%s", T(TKEY("capture_scene_tooltip"), "Collect every translucent mesh drawn over the next moments. Meshes without alpha blending are not affected by this feature and are not listed. Move the camera first so everything you want is on screen."));
@@ -608,6 +652,19 @@ namespace ETMeshConfig
 			if (auto _tt = Util::HoverTooltipWrapper()) {
 				ImGui::Text("%s", T(TKEY("reload_json_tooltip"), "Discard unsaved changes and reload the file from disk."));
 			}
+			ImGui::SameLine();
+			bool autoSave = g_autoSave.load(std::memory_order_relaxed);
+			if (ImGui::Checkbox(T(TKEY("auto_save"), "Auto-save"), &autoSave)) {
+				g_autoSave.store(autoSave, std::memory_order_relaxed);
+				if (autoSave && IsDirty()) {
+					Save();
+				} else if (!autoSave) {
+					g_autoSaveFrames.store(0, std::memory_order_relaxed);
+				}
+			}
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("%s", T(TKEY("auto_save_tooltip"), "Automatically save preset and per-mesh configuration edits to MeshOverrides.json."));
+			}
 			if (IsDirty()) {
 				ImGui::SameLine();
 				ImGui::TextDisabled("%s", T(TKEY("unsaved_changes"), "(unsaved changes)"));
@@ -615,25 +672,6 @@ namespace ETMeshConfig
 
 			auto records = SnapshotRecords();
 			ImGui::TextDisabled(T(TKEY("capture_count"), "%zu mesh(es) captured"), records.size());
-
-			ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.4f);
-			ImGui::InputTextWithHint("##etsearch", T(TKEY("search_hint"), "Search path / shape / owner"), state.search, sizeof(state.search));
-			ImGui::SameLine();
-			ImGui::Checkbox(T(TKEY("only_affected"), "Only affected"), &state.onlyAffected);
-			ImGui::SameLine();
-			ImGui::Checkbox(T(TKEY("highlight_selected"), "Highlight selected"), &state.highlight);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text("%s", T(TKEY("highlight_selected_tooltip"), "Tint the selected mesh magenta in the scene to identify it."));
-			}
-
-			for (size_t i = 0; i < state.categoryShown.size(); ++i) {
-				if (i > 0) {
-					ImGui::SameLine();
-				}
-				ImGui::PushID(static_cast<int>(i));
-				ImGui::Checkbox(CategoryLabel(static_cast<Category>(i)), &state.categoryShown[i]);
-				ImGui::PopID();
-			}
 
 			std::string needle = state.search;
 			std::ranges::transform(needle, needle.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -656,80 +694,197 @@ namespace ETMeshConfig
 					}
 				}
 				auto effective = EvaluateEffective(info);
-				if (state.onlyAffected && !effective.affected) {
+				if (!effective.affected) {
 					continue;
 				}
 				rows.push_back({ &info, std::move(effective) });
 			}
 
+			const bool allSelected = !rows.empty() && std::ranges::all_of(rows, [&](const Row& r) { return state.selectedKeys.contains(r.info->key); });
+
+			ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.4f);
+			ImGui::InputTextWithHint("##etsearch", T(TKEY("search_hint"), "Search path / shape"), state.search, sizeof(state.search));
+			ImGui::SameLine();
+			{
+				Util::DisableGuard disable(rows.empty());
+				if (Util::Button(allSelected ? T(TKEY("unselect_all"), "Unselect All") : T(TKEY("select_all"), "Select All"))) {
+					if (allSelected) {
+						for (const auto& row : rows) {
+							state.selectedKeys.erase(row.info->key);
+						}
+						if (!state.selectedKeys.contains(state.selectedKey)) {
+							state.selectedKey = state.selectedKeys.empty() ? std::string{} : *state.selectedKeys.begin();
+						}
+					} else {
+						for (const auto& row : rows) {
+							state.selectedKeys.insert(row.info->key);
+						}
+						if (state.selectedKey.empty()) {
+							state.selectedKey = rows.front().info->key;
+						}
+					}
+				}
+			}
+			ImGui::SameLine();
+			ImGui::Checkbox(T(TKEY("highlight_selected"), "Highlight selected"), &state.highlight);
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("%s", T(TKEY("highlight_selected_tooltip"), "Tint the selected mesh magenta in the scene to identify it."));
+			}
+
+			for (size_t i = 0; i < state.categoryShown.size(); ++i) {
+				if (i > 0) {
+					ImGui::SameLine();
+				}
+				ImGui::PushID(static_cast<int>(i));
+				ImGui::Checkbox(CategoryLabel(static_cast<Category>(i)), &state.categoryShown[i]);
+				ImGui::PopID();
+			}
+
+			std::vector<std::string> presetNames;
+			{
+				std::shared_lock lock(g_mutex);
+				presetNames.reserve(g_presets.size());
+				for (const auto& [name, params] : g_presets) {
+					presetNames.push_back(name);
+				}
+			}
+
 			const float tableHeight = ImGui::GetTextLineHeightWithSpacing() * 12.0f;
-			if (ImGui::BeginTable("##etmeshes", 5, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable, ImVec2(0.0f, tableHeight))) {
+			if (ImGui::BeginTable("##etmeshes", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable, ImVec2(0.0f, tableHeight))) {
 				ImGui::TableSetupScrollFreeze(0, 1);
+				ImGui::TableSetupColumn("##etselcol", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize, ImGui::GetFrameHeight() + 4.0f);
 				ImGui::TableSetupColumn(T(TKEY("col_shape"), "Shape"));
 				ImGui::TableSetupColumn(T(TKEY("col_nif"), "NIF"));
-				ImGui::TableSetupColumn(T(TKEY("col_owner"), "Owner / Item"));
-				ImGui::TableSetupColumn(T(TKEY("col_category"), "Category"));
-				ImGui::TableSetupColumn(T(TKEY("col_state"), "State"));
+				ImGui::TableSetupColumn(T(TKEY("col_preset"), "Preset"));
 				ImGui::TableHeadersRow();
+				const bool ctrlDown = ImGui::GetIO().KeyCtrl;
 				for (const auto& row : rows) {
 					ImGui::TableNextRow();
+					ImGui::PushID(row.info->key.c_str());
+
 					ImGui::TableSetColumnIndex(0);
-					const bool isSelected = row.info->key == state.selectedKey;
-					if (ImGui::Selectable((row.info->shapeName + "##" + row.info->key).c_str(), isSelected, ImGuiSelectableFlags_SpanAllColumns)) {
-						state.selectedKey = row.info->key;
+					bool checked = state.selectedKeys.contains(row.info->key);
+					if (ImGui::Checkbox("##sel", &checked)) {
+						if (checked) {
+							state.selectedKeys.insert(row.info->key);
+							state.selectedKey = row.info->key;
+						} else {
+							state.selectedKeys.erase(row.info->key);
+							if (state.selectedKey == row.info->key) {
+								state.selectedKey = state.selectedKeys.empty() ? std::string{} : *state.selectedKeys.begin();
+							}
+						}
 					}
+
 					ImGui::TableSetColumnIndex(1);
-					ImGui::TextUnformatted(row.info->nifPath.c_str());
+					const bool isSelected = state.selectedKeys.contains(row.info->key);
+					if (ImGui::Selectable((row.info->shapeName + "##row").c_str(), isSelected, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
+						if (ctrlDown) {
+							if (isSelected) {
+								state.selectedKeys.erase(row.info->key);
+								if (state.selectedKey == row.info->key) {
+									state.selectedKey = state.selectedKeys.empty() ? std::string{} : *state.selectedKeys.begin();
+								}
+							} else {
+								state.selectedKeys.insert(row.info->key);
+								state.selectedKey = row.info->key;
+							}
+						} else {
+							state.selectedKeys.clear();
+							state.selectedKeys.insert(row.info->key);
+							state.selectedKey = row.info->key;
+						}
+					}
 					ImGui::TableSetColumnIndex(2);
-					const std::string ownerText = row.info->item.empty() ? row.info->owner : (row.info->owner.empty() ? row.info->item : row.info->owner + " / " + row.info->item);
-					ImGui::TextUnformatted(ownerText.c_str());
+					ImGui::TextUnformatted(row.info->nifPath.c_str());
+
 					ImGui::TableSetColumnIndex(3);
-					ImGui::TextUnformatted(CategoryLabel(row.info->category));
-					ImGui::TableSetColumnIndex(4);
-					ImGui::TextUnformatted(row.effective.label.c_str());
+					auto ov = GetOverride(row.info->key);
+					std::string preview;
+					switch (ov.mode) {
+					case Mode::Automatic:
+						if (row.info->nifModel != 0) {
+							preview = row.info->nifModel < ExtendedTranslucency::MaterialModel::Count ?
+							              std::string(T(TKEY("auto_rule_nif"), "NIF")) :
+							              std::string(T(TKEY("auto_rule_nif_disabled"), "Disabled (NIF)"));
+						} else {
+							preview = T(TKEY("mode_automatic"), "Automatic");
+						}
+						break;
+					case Mode::Default:
+						preview = T(TKEY("mode_default"), "Use Default");
+						break;
+					case Mode::Disabled:
+						preview = T(TKEY("mode_disabled"), "Disable");
+						break;
+					case Mode::Preset:
+						preview = ov.preset;
+						break;
+					case Mode::Custom:
+						preview = T(TKEY("mode_custom"), "Custom");
+						break;
+					}
+					ImGui::SetNextItemWidth(-FLT_MIN);
+					if (ImGui::BeginCombo("##presetcombo", preview.c_str())) {
+						auto applyToTargets = [&](Mode a_mode, const std::string& a_preset) {
+							const bool multiEdit = isSelected && state.selectedKeys.size() > 1;
+							if (multiEdit) {
+								for (const auto& target : rows) {
+									if (state.selectedKeys.contains(target.info->key)) {
+										if (a_mode == Mode::Custom && GetOverride(target.info->key).mode == Mode::Custom) {
+											continue;
+										}
+										ApplyModeToKey(target.info->key, a_mode, a_preset);
+									}
+								}
+							} else {
+								if (a_mode == Mode::Custom && ov.mode == Mode::Custom) {
+									return;
+								}
+								ApplyModeToKey(row.info->key, a_mode, a_preset);
+							}
+						};
+
+						if (ImGui::Selectable(T(TKEY("mode_automatic"), "Automatic"), ov.mode == Mode::Automatic)) {
+							applyToTargets(Mode::Automatic, {});
+						}
+						if (ImGui::Selectable(T(TKEY("mode_default"), "Use Default"), ov.mode == Mode::Default)) {
+							applyToTargets(Mode::Default, {});
+						}
+						if (ImGui::Selectable(T(TKEY("mode_disabled"), "Disable"), ov.mode == Mode::Disabled)) {
+							applyToTargets(Mode::Disabled, {});
+						}
+						if (!presetNames.empty()) {
+							ImGui::Separator();
+							for (const auto& name : presetNames) {
+								if (ImGui::Selectable(name.c_str(), ov.mode == Mode::Preset && ov.preset == name)) {
+									applyToTargets(Mode::Preset, name);
+								}
+							}
+						}
+						ImGui::Separator();
+						if (ImGui::Selectable(T(TKEY("combo_new_preset"), "New Preset..."), false)) {
+							const auto& defaults = globals::features::extendedTranslucency.settings;
+							const std::string baseName = row.info->shapeName.empty() ? T(TKEY("preset_default_name"), "New Preset") : row.info->shapeName;
+							const auto created = AddPreset(baseName, static_cast<const Params&>(defaults));
+							applyToTargets(Mode::Preset, created);
+							OpenParamsPopup(PopupTarget::Preset, created, created);
+						}
+						if (ImGui::Selectable(T(TKEY("mode_custom"), "Custom"), ov.mode == Mode::Custom)) {
+							applyToTargets(Mode::Custom, {});
+							OpenParamsPopup(PopupTarget::MeshCustom, row.info->key, row.info->shapeName.empty() ? row.info->key : row.info->shapeName);
+						}
+						ImGui::EndCombo();
+					}
+
+					ImGui::PopID();
 				}
 				ImGui::EndTable();
 			}
 
-			// Bulk actions on the filtered list
-			if (!rows.empty()) {
-				ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
-				constexpr std::array bulkModes{ Mode::Automatic, Mode::Default, Mode::Disabled, Mode::Preset };
-				const auto bulkIndex = static_cast<size_t>(std::clamp(state.bulkMode, 0, 3));
-				if (ImGui::BeginCombo("##etbulk", ModeLabel(bulkModes[bulkIndex]))) {
-					for (size_t i = 0; i < bulkModes.size(); ++i) {
-						if (ImGui::Selectable(ModeLabel(bulkModes[i]), i == bulkIndex)) {
-							state.bulkMode = static_cast<int>(i);
-						}
-					}
-					ImGui::EndCombo();
-				}
-				if (bulkModes[bulkIndex] == Mode::Preset) {
-					ImGui::SameLine();
-					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
-					PresetCombo("##etbulkpreset", state.bulkPreset);
-				}
-				ImGui::SameLine();
-				char bulkLabel[96];
-				std::snprintf(bulkLabel, sizeof(bulkLabel), T(TKEY("bulk_apply"), "Apply to %zu listed"), rows.size());
-				if (ImGui::Button(bulkLabel)) {
-					for (const auto& row : rows) {
-						ApplyModeToKey(row.info->key, bulkModes[bulkIndex], state.bulkPreset);
-					}
-				}
-			}
-
-			// Selected mesh editor + scene highlight
-			const MeshInfo* selected = nullptr;
-			for (const auto& info : records) {
-				if (info.key == state.selectedKey) {
-					selected = &info;
-					break;
-				}
-			}
-			if (selected) {
-				DrawSelectedMeshEditor(*selected);
-				g_highlightHash = state.highlight ? HashKey(selected->key) : 0;
+			// Scene highlight for the active selected row
+			if (!state.selectedKey.empty() && state.highlight) {
+				g_highlightHash = HashKey(state.selectedKey);
 			} else {
 				g_highlightHash = 0;
 			}
@@ -907,6 +1062,16 @@ namespace ETMeshConfig
 		if (const auto frames = g_captureFrames.load(); frames > 0) {
 			g_captureFrames = frames - 1;
 		}
+		if (const auto saveFrames = g_autoSaveFrames.load(std::memory_order_relaxed); saveFrames > 0) {
+			if (saveFrames == 1) {
+				g_autoSaveFrames.store(0, std::memory_order_relaxed);
+				if (g_autoSave.load(std::memory_order_relaxed) && IsDirty()) {
+					Save();
+				}
+			} else {
+				g_autoSaveFrames.store(saveFrames - 1, std::memory_order_relaxed);
+			}
+		}
 	}
 
 	void ClearCaches()
@@ -931,10 +1096,12 @@ namespace ETMeshConfig
 	{
 		std::map<std::string, Params> presets;
 		std::map<std::string, MeshOverride> overrides;
+		bool autoSave = true;
 		try {
 			std::ifstream input(kFilePath, std::ios::binary);
 			if (input) {
 				const auto root = json::parse(input, nullptr, true, true);
+				autoSave = root.value("AutoSave", true);
 				if (const auto it = root.find("Presets"); it != root.end() && it->is_object()) {
 					for (const auto& [name, value] : it->items()) {
 						if (!name.empty() && value.is_object()) {
@@ -967,6 +1134,8 @@ namespace ETMeshConfig
 		std::unique_lock lock(g_mutex);
 		g_presets = std::move(presets);
 		g_overrides = std::move(overrides);
+		g_autoSave.store(autoSave, std::memory_order_relaxed);
+		g_autoSaveFrames.store(0, std::memory_order_relaxed);
 		g_dirty = false;
 		g_hasOverrides = !g_overrides.empty();
 		++g_generation;
@@ -976,6 +1145,7 @@ namespace ETMeshConfig
 	{
 		json root;
 		root["Version"] = kFormatVersion;
+		root["AutoSave"] = g_autoSave.load(std::memory_order_relaxed);
 		{
 			std::shared_lock lock(g_mutex);
 			auto& presets = root["Presets"] = json::object();
@@ -1022,13 +1192,20 @@ namespace ETMeshConfig
 			DrawPresetsUI();
 			ImGui::PopID();
 		}
-		if (ImGui::CollapsingHeader(T(TKEY("mesh_browser_header"), "Scene Meshes"), ImGuiTreeNodeFlags_DefaultOpen)) {
+		static bool wasBrowserOpen = false;
+		const bool browserOpen = ImGui::CollapsingHeader(T(TKEY("mesh_browser_header"), "Scene Meshes"), ImGuiTreeNodeFlags_DefaultOpen);
+		if (browserOpen && !wasBrowserOpen) {
+			TriggerCapture();
+		}
+		wasBrowserOpen = browserOpen;
+		if (browserOpen) {
 			ImGui::PushID("ETBrowser");
 			DrawBrowserUI();
 			ImGui::PopID();
 		} else {
 			g_highlightHash = 0;
 		}
+		DrawParamsEditorPopup();
 	}
 }
 

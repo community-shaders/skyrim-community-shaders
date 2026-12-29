@@ -106,6 +106,7 @@ struct ExtendedTranslucency final : Feature
 	{
 		uint32_t AlphaMode = MaterialModel::AnisotropicFabricRefined;
 		float AlphaReduction = 0.f;
+		float AlphaIncrease = 0.f;
 		float AlphaSoftness = 0.f;
 		float AlphaStrength = 0.f;
 		float ThreadThickness = 1.0f;

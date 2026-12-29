@@ -137,7 +137,8 @@ namespace Permutation
 		float ExtendedTranslucencyThreadThickness; // [0.1, 1.5] Yarn cross-section ratio h/w
 		float ExtendedTranslucencyStretchStrength; // [0, 2] Exponent scaling stretch response
 		float ExtendedTranslucencyGlassIOR;        // [1.1, 2.4] Dielectric Glass index of refraction
-		float2 ExtendedTranslucencyPadding;
+		float ExtendedTranslucencyAlphaIncrease;   // [0, 1] Additive alpha increase
+		float ExtendedTranslucencyPadding;
 	};
 
 }
