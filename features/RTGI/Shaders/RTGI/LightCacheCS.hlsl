@@ -32,14 +32,14 @@ namespace RTGI
 			LitHit lit = LightHit(hit, origin + direction * hit.range, hit.frontFace ? facing : -facing, albedo, HitGlow(hit, albedo), -direction, room, seed, false);
 			// Only hits of the probes' rays keep cells up to date, so the lamps are looked up again if there was none for a while
 			static const float STALE_SECONDS = 1.0;
-			uint cell = FindCell(lit.position, lit.normal, hit.range);
+			uint cell = FindCacheCell(lit.position, lit.normal, hit.range);
 			float3 direct = 0.0, bounced = 0.0;
 			bool known = false;
 			if (cell != NO_CELL)
 				known = ReadCell(cell, direct, bounced);
 			if (!known)
 				bounced = UnknownLight(lit.normal);
-			[branch] if (!known || float(CellAge(CacheState[cell])) * FrameTime > STALE_SECONDS)
+			[branch] if (!known || float(CellAge(CacheState[cell])) > STALE_SECONDS * CACHE_CLOCK)
 				direct = DirectLight(lit.position, lit.normal, 1.0, 0.0, room, seed);
 			light = Fogged(lit.light + lit.reflected * (direct + bounced) + EffectLight(hit), origin, direction, hit.range) + LeakedLight(direction, hit.range);
 		}
@@ -53,7 +53,7 @@ namespace RTGI
 		static const float DIRECT_SECONDS = 0.25, BOUNCED_SECONDS = 2.0;  // After which 37 % remain
 		uint tile = update.cell / CACHE_TILE, place = tile * CACHE_CELLS + update.cell % CACHE_TILE;
 		float3 normal = UnpackDirection(update.normal);
-		float before = float(CacheState[update.cell] & CACHE_COUNT) / COUNT_STEPS, seconds = float(update.room >> 16) * FrameTime;
+		float before = float(CacheState[update.cell] & CACHE_COUNT) / COUNT_STEPS, seconds = float(update.room >> 16) / CACHE_CLOCK;
 		float2 added = max(1.0 - exp(-seconds / float2(DIRECT_SECONDS, BOUNCED_SECONDS)), 1.0 / (before + 1.0));
 
 		float3 direct = DirectLight(update.position, normal, 1.0, 0.0, update.room & 0xFFFF, seed);
@@ -61,10 +61,12 @@ namespace RTGI
 		float3 bounced = 0.0;
 		[branch] if (MultiBounce)
 			bounced = lerp(UnpackRadiance(CacheIndirect[update.cell]), min(TraceBounce(update.position, normal, seed), MOST_IRRADIANCE), added.y);
+		// As many equally weighted rays would be as steady as the mean
+		float count = 1.0 / ((before > 0.0 ? pow(1.0 - added.y, 2.0) / before : 0.0) + added.y * added.y);
 		// Random rounding, as small changes would be lost otherwise
 		CacheDirect[place] = PackRadiance(direct, HashFloat(seed + 3));
 		CacheIndirect[update.cell] = PackRadiance(bounced, HashFloat(seed + 4));
-		CacheState[update.cell] = (Frame << 8) | uint(clamp(COUNT_STEPS / added.y, 1.0, float(CACHE_COUNT)));
+		CacheState[update.cell] = (CacheTime << 8) | uint(clamp(COUNT_STEPS * count, 1.0, float(CACHE_COUNT)));
 	}
 }
 

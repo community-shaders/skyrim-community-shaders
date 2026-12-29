@@ -33,7 +33,7 @@ namespace RTGI
 
 	void Blend(uint entry, uint2 local, uint index)
 	{
-		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[entry]), info = ProbeInfo[probe];
+		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[0]), info = ProbeInfo[probe];
 		uint2 texel = ProbeTile(probe) * IRRADIANCE_TILE + local;
 		[loop] for (uint ray = FirstLight(count) + index; ray < count; ray += THREADS)
 		{
@@ -71,6 +71,7 @@ namespace RTGI
 			// close to the probe are faded out as a whole, as a limit for each term would leave a remainder
 			static const float NEAREST = 0.25;  // Spacings
 			float brightness = max(Color::RGBToLuminance(mean), 1e-6);
+			float spacing = GridSpacing(ProbeGrid(info));
 			float covered = beyond.y > 0.0 ? beyond.x / beyond.y : brightness;
 			float3 slope = 0.0;
 			[loop] for (i = FirstLight(count); i < count; i++)
@@ -78,7 +79,7 @@ namespace RTGI
 				float4 light = GroupRays[i];
 				float facing = dot(texelDirection, GroupTowards[i]);
 				if (light.w > 0.0 && facing > 0.0 && !Missed(light.w)) {
-					float range = light.w / Spacing, height = -dot(GroupPlanes[i], GroupTowards[i]) * range;
+					float range = light.w / spacing, height = -dot(GroupPlanes[i], GroupTowards[i]) * range;
 					slope += (Color::RGBToLuminance(light.rgb) - covered) * saturate(height / NEAREST) *
 					         ((4.0 * facing * GroupTowards[i] - texelDirection) / range + facing * GroupPlanes[i] / max(height, 1e-4));
 				}

@@ -9,12 +9,15 @@ RWStructuredBuffer<uint> ProbeOffsetRW : register(u3);
 RWStructuredBuffer<uint> ProbeUseRW : register(u4);
 RWStructuredBuffer<float> ProbeAgeRW : register(u5);
 RWStructuredBuffer<uint> FreeProbesRW : register(u6);  // Their number, then their indices
+RWStructuredBuffer<uint> CountsRW : register(u7);
 
 // Assigns free probes to the requested grid points
 [numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID) {
 	if (index >= min(RequestCount[3], RTGI::MAX_REQUESTS))
 		return;
-	uint place = Requests[index], before;
+	static const uint SET = 64, PLACED = 5;  // Mirrors ScheduleProbesCS.hlsl
+	uint place = Requests[index], before, grid;
+	int3 coord = RTGI::TableCoord(place, grid);
 	InterlockedAdd(FreeProbesRW[0], -1, before);
 	if (int(before) <= 0) {
 		// The point may be requested again
@@ -24,9 +27,10 @@ RWStructuredBuffer<uint> FreeProbesRW : register(u6);  // Their number, then the
 	}
 	uint probe = FreeProbesRW[before];
 	ProbeTableRW[place] = probe + RTGI::TABLE_PROBES;
-	ProbeCellRW[probe] = RTGI::PackCell(RTGI::TableCoord(place));
-	ProbeInfoRW[probe] = 0;
-	ProbeOffsetRW[probe] = RTGI::PackOffset(0.0);
+	ProbeCellRW[probe] = RTGI::PackCell(coord);
+	ProbeInfoRW[probe] = grid << RTGI::PROBE_GRID_SHIFT;
+	ProbeOffsetRW[probe] = RTGI::PackOffset(0.0, 1.0);
 	ProbeUseRW[probe] = RTGI::Frame;
 	ProbeAgeRW[probe] = 0.0;
+	InterlockedAdd(CountsRW[(RTGI::Frame & 1) * SET + PLACED], 1);
 }

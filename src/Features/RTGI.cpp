@@ -77,7 +77,7 @@ namespace
 	constexpr uint kFilteredSkyView = 19;
 	constexpr uint kMasksView = 10;  // For the passes of GatherScreen and the debug views. FilterSkyCS has the sky there
 	constexpr uint kListView = 11;
-	constexpr uint kCacheKeysView = 38;   // For LightCacheCS.hlsl
+	constexpr uint kCacheKeysView = 38;   // For LightCacheCS.hlsl. The light follows for ShadeMirrorsCS.hlsl
 	constexpr uint kCacheLightView = 38;  // For ResolveRaysCS.hlsl
 	constexpr uint kColorView = 15;
 	constexpr uint kReflectorView = 16;
@@ -383,7 +383,7 @@ void RTGI::DrawSettings()
 		ImGui::Combo(T(TKEY("interior_sun"), "Directional Light: Interiors"), (int*)&settings.InteriorSun, suns, IM_ARRAYSIZE(suns));
 		tooltip(T(TKEY("interior_sun_tooltip"), "Many interiors have a directional light without shadows, which lights every surface from one side. It can be left out there and only light what the probes see, so that it arrives as soft bounced light. With shadows, walls block it, which leaves closed rooms darker and costs extra rays."));
 		ImGui::Checkbox(T(TKEY("multi_bounce"), "Multiple Bounces"), &settings.MultiBounce);
-		tooltip(T(TKEY("multi_bounce_tooltip"), "Light keeps bouncing between surfaces instead of only once. Costs little."));
+		tooltip(T(TKEY("multi_bounce_tooltip"), "Light keeps bouncing between surfaces instead of only once. Costs one more ray for each place that is lit."));
 	}
 	{
 		auto _ = Util::DisableGuard(!settings.Reflections);
@@ -943,27 +943,26 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 
 namespace
 {
-	constexpr float kSpacing = 2.0f * kUnitsPerMetre;  // Between probes
+	constexpr float kSpacing = 1.5625f * kUnitsPerMetre;  // Between the probes of the finest grid
 	constexpr float kCellSize = 4096.0f;
-	constexpr int kLoadedCells = 5;  // Cells per side that the grid covers
+	constexpr int kLoadedCells = 5;  // Cells per side that the last grid covers
 }
 
-void RTGI::MoveGrid()
+void RTGI::MoveGrids()
 {
+	// From anywhere in the middle cell, the last grid reaches the end of the loaded ones. Mirrors GRID_REACH in Common.hlsli
+	constexpr int kReach = kGridSide / 2 - 2;
+	static_assert((kLoadedCells / 2 + 1) * kCellSize <= kReach * kSpacing * (1u << (kGrids - 1)));
 	const auto eye = Util::GetEyePosition();
 	gridEye = { eye.x, eye.y, eye.z };
-	const DirectX::XMINT3 at{ FloorDivide(eye.x, kSpacing), FloorDivide(eye.y, kSpacing), FloorDivide(eye.z, kSpacing) };
-	// Horizontally the grid covers whole cells. Vertically it is centred on the camera again once that is more than kStep points off
-	constexpr int kStep = 16;
-	static_assert(static_cast<int>(kLoadedCells * kCellSize / kSpacing) + 3 <= kGridCounts.x && kGridCounts.x == kGridCounts.y);
-	const auto start = [](float a_eye) { return FloorDivide((FloorDivide(a_eye, kCellSize) - kLoadedCells / 2) * kCellSize, kSpacing); };
-	gridBase.x = start(eye.x);
-	gridBase.y = start(eye.y);
-	if (probesStale || std::abs(at.z - (gridBase.z + kGridCounts.z / 2)) > kStep)
-		gridBase.z = at.z - kGridCounts.z / 2;
-	const auto wrap = [](int a_value, int a_count) { return (a_value % a_count + a_count) % a_count; };
-	gridWrap = { wrap(gridBase.x, kGridCounts.x), wrap(gridBase.y, kGridCounts.y), wrap(gridBase.z, kGridCounts.z) };
-	nearCorner = { at.x + 1 - kNearCounts.x / 2, at.y + 1 - kNearCounts.y / 2, at.z + 1 - kNearCounts.z / 2 };
+	const auto at = [&](float a_spacing) { return DirectX::XMINT3(FloorDivide(eye.x, a_spacing), FloorDivide(eye.y, a_spacing), FloorDivide(eye.z, a_spacing)); };
+	for (uint grid = 0; grid < kGrids; ++grid) {
+		constexpr int kBefore = kGridSide / 2 - 1;
+		const auto cell = at(kSpacing * static_cast<float>(1u << grid));
+		gridBases[grid] = { cell.x - kBefore, cell.y - kBefore, cell.z - kBefore, 0 };
+	}
+	const auto cell = at(kSpacing);
+	nearCorner = { cell.x + 1 - kNearCounts.x / 2, cell.y + 1 - kNearCounts.y / 2, cell.z + 1 - kNearCounts.z / 2 };
 }
 
 bool RTGI::LightLeapt()
@@ -986,6 +985,7 @@ bool RTGI::LightLeapt()
 void RTGI::Schedule()
 {
 	++probeFrame;
+	CountSeconds(FrameTime());
 	restart = 0;
 	// Uniformly distributed unit quaternion
 	std::uniform_real_distribution<float> random(0.0f, 1.0f);
@@ -1002,7 +1002,7 @@ void RTGI::Schedule()
 		probesStale = true;
 		sceneSettled = false;
 	}
-	MoveGrid();
+	MoveGrids();
 	// Traces everything again once the scene is complete, as earlier rays missed geometry that was still loading
 	if (!sceneSettled && tracker->Settled()) {
 		sceneSettled = true;
@@ -1042,11 +1042,18 @@ void RTGI::PlaceLights(std::span<const RTGIScene::LightGrid::Sphere> a_lights)
 	lightCells->UpdatePartial(words.data(), words.size_bytes());
 }
 
+float RTGI::FrameTime()
+{
+	constexpr float kLongest = 0.1f;
+	return std::clamp(RE::BSTimer::GetSingleton()->realTimeDelta, 0.0f, kLongest);
+}
+
 void RTGI::CountSeconds(float a_passed)
 {
+	cacheTime += static_cast<uint>(std::lround(a_passed * kCacheClock));
 	secondTime += a_passed;
 	if (secondTime >= 1.0f) {
-		secondTime = 0.0f;
+		secondTime -= 1.0f;
 		secondFrames[second++ % kCacheSeconds] = static_cast<uint>(probeFrame);
 	}
 }
@@ -1058,19 +1065,16 @@ void RTGI::UpdateConstants()
 	Constants data{};
 	data.gridEye = gridEye;
 	data.spacing = kSpacing;
-	data.gridBase = gridBase;
+	data.gridBases = gridBases;
 	data.frame = static_cast<uint>(probeFrame);
-	data.gridWrap = gridWrap;
 	data.restart = restart;
 	data.dimensions = { static_cast<uint>(std::ceil(size.x)), static_cast<uint>(std::ceil(size.y)) };
 	data.blocksX = DivideRoundUp(data.dimensions.x, kBlock);
 	data.hysteresis = settings.Hysteresis;
-	// Long frames, as after loading, do not count in full
-	constexpr float kLongestFrame = 0.1f;
-	const float passed = std::clamp(RE::BSTimer::GetSingleton()->realTimeDelta, 0.0f, kLongestFrame);
+	const float passed = FrameTime();
 	data.frameTime = passed;
 	data.fullRateDistance = settings.FullRateDistance * kUnitsPerMetre;
-	CountSeconds(passed);
+	data.cacheTime = cacheTime;
 	data.oldestCacheUse = secondFrames[second % kCacheSeconds];
 	data.oldestProbeUse = secondFrames[(second + kCacheSeconds - kProbeSeconds) % kCacheSeconds];
 	data.rayRotation = rayRotation;
@@ -1210,10 +1214,17 @@ void RTGI::UpdateProbes()
 	if (std::exchange(probesStale, false)) {
 		context->ClearUnorderedAccessViewUint(probeTable->uav.get(), zero);
 		context->ClearUnorderedAccessViewUint(probeCounts->UAV(), zero);
+		// The next place may have the same coordinates, as interiors do
+		context->ClearUnorderedAccessViewUint(cacheKeys->UAV(), zero);
+		context->ClearUnorderedAccessViewUint(cacheState->UAV(), zero);
 		ClearArguments(*requestArguments);
 		Bind({}, { probeCell->UAV(), probeInfo->UAV(), freeProbes->UAV() });
 		Run(kReset, "RTGI::ResetProbes", kProbes / kGroup);
 	}
+	const uint set = static_cast<uint>(probeFrame) % 2 * kCounters * sizeof(uint);
+	const D3D11_BOX counters{ set, 0, 0, set + kCounters * static_cast<uint>(sizeof(uint)), 1, 1 };
+	constexpr std::array<uint, kCounters> kNoCounts{};
+	context->UpdateSubresource(ResourceOf(probeCounts->UAV()).get(), 0, &counters, kNoCounts.data(), 0, 0);
 	// Assigns probes to the points that the screen and the box around the camera request
 	BindFrame();
 	auto* masks = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[MASKS].SRV);
@@ -1224,24 +1235,20 @@ void RTGI::UpdateProbes()
 	ReleaseViews();
 	Bind({}, { probeTable->uav.get(), requests->UAV(), requestArguments->uav.get() });
 	Run(kRequestNear, "RTGI::RequestNear", kNearCounts.x * kNearCounts.y * kNearCounts.z / kGroup);
-	Bind({ requests->SRV(), requestArguments->srv.get() }, { probeTable->uav.get(), probeCell->UAV(), probeInfo->UAV(), probeOffset->UAV(), probeUse->UAV(), probeAge->UAV(), freeProbes->UAV() });
+	Bind({ requests->SRV(), requestArguments->srv.get() }, { probeTable->uav.get(), probeCell->UAV(), probeInfo->UAV(), probeOffset->UAV(), probeUse->UAV(), probeAge->UAV(), freeProbes->UAV(), probeCounts->UAV() });
 	RunIndirect(kPlace, "RTGI::PlaceProbes", requestArguments->resource.get());
 
 	// Selects the probes to trace
 	constexpr std::array<uint, kTraceArguments> kNone{ 0, 1, 1, 0, 1, 1, 0, 1, 1 };
 	context->UpdateSubresource(traceArguments->resource.get(), 0, nullptr, kNone.data(), 0, 0);
-	const uint set = static_cast<uint>(probeFrame) % 2 * kCounters * sizeof(uint);
-	const D3D11_BOX counters{ set, 0, 0, set + kCounters * static_cast<uint>(sizeof(uint)), 1, 1 };
-	constexpr std::array<uint, kCounters> kNoCounts{};
 	Bind({ nullptr, nullptr }, {});
-	context->UpdateSubresource(ResourceOf(probeCounts->UAV()).get(), 0, &counters, kNoCounts.data(), 0, 0);
-	Bind({ probeUse->SRV(), requestArguments->srv.get() }, { probeTable->uav.get(), probeCell->UAV(), probeInfo->UAV(), probeAge->UAV(), freeProbes->UAV(), traceList->UAV(), traceArguments->uav.get(), probeCounts->UAV() });
+	Bind({ probeUse->SRV() }, { probeTable->uav.get(), probeCell->UAV(), probeInfo->UAV(), probeAge->UAV(), freeProbes->UAV(), traceList->UAV(), traceArguments->uav.get(), probeCounts->UAV() });
 	Run(kSchedule, "RTGI::ScheduleProbes", kProbes / kGroup);
 	Bind({ nullptr, nullptr }, {});
 	ClearArguments(*requestArguments);
 
 	Bind({ cacheUse->SRV() }, { cacheKeys->UAV(), cacheState->UAV(), probeCounts->UAV() });
-	Run(kPurgeCache, "RTGI::PurgeCache", kCacheTiles / kGroup);
+	Run(kPurgeCache, "RTGI::PurgeCache", kCacheBuckets / kGroup);
 
 	BindFrame();
 	constexpr std::array<uint, 2 * kArguments> kNoUpdates{ 0, 1, 1, 0, 0, 1, 1, 0 };
@@ -1398,7 +1405,11 @@ void RTGI::TraceReflections(bool a_water, ID3D11UnorderedAccessView* a_output)
 	Bind({}, { mirrorSamples->uav.get() });
 	bind(kListView, mirrorRays->SRV());
 	bind(kIrradianceView, mirrorArguments->srv.get());
+	const std::array cache{ cacheKeys->SRV(), cacheDirect->SRV(), cacheIndirect->SRV(), cacheState->SRV() };
+	context->CSSetShaderResources(kCacheKeysView, static_cast<UINT>(cache.size()), cache.data());
 	RunIndirect(a_water ? kShadeWater : kShadeMirrors, a_water ? "RTGI::ShadeWater" : "RTGI::ShadeMirrors", mirrorArguments->resource.get());
+	const std::array<ID3D11ShaderResourceView*, cache.size()> none{};
+	context->CSSetShaderResources(kCacheKeysView, static_cast<UINT>(none.size()), none.data());
 
 	bind(kIrradianceView, nullptr);
 	bind(kColorView, nullptr);  // The output of surfaces
@@ -1580,8 +1591,7 @@ void RTGI::UpdateForward(const float3& a_eye)
 	ForwardGrid grid{};
 	grid.gridEye = a_eye;
 	grid.spacing = kSpacing;
-	grid.gridBase = gridBase;
-	grid.gridWrap = gridWrap;
+	grid.gridBases = gridBases;
 	grid.normalBias = settings.NormalBias * kUnitsPerMetre;
 	grid.viewBias = settings.ViewBias * kUnitsPerMetre;
 	grid.bouncedSun = settings.DiffuseLight && InteriorSun() != 0;

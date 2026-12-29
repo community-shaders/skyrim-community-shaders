@@ -1,10 +1,10 @@
-#define CACHE_KEYS u2
 #include "RTGI/RadianceCache.hlsli"
 #include "RTGI/Shading.hlsli"
 
 StructuredBuffer<uint> TraceList : register(t11);
 RWStructuredBuffer<uint2> RaysRW : register(u0);       // RayCount for each entry of the list
 RWStructuredBuffer<uint2> RayCellsRW : register(u1);   // For each of them: the cell of the light at its hit, and the share of it that reaches the probe
+RWStructuredBuffer<uint> CacheKeysRW : register(u2);   // Per tile: see CachePlace. 0 if it is free
 RWStructuredBuffer<uint> CacheUseRW : register(u3);    // Per tile: the frame in which a ray last hit it
 RWStructuredBuffer<uint> CacheTilesRW : register(u4);  // Tiles that were hit in this frame
 RWStructuredBuffer<RTGI::CacheUpdate> CacheUpdatesRW : register(u5);
@@ -14,6 +14,26 @@ RWStructuredBuffer<uint> CacheStateRW : register(u7);  // See CACHE_COUNT
 namespace RTGI
 {
 	static const uint GROUP = 64;  // Mirrors ScheduleProbesCS.hlsl
+
+	// The tile of a place, which is claimed if there is none yet. CACHE_TILES if its bucket is full. PurgeCacheCS.hlsl then
+	// frees a tile of it for the next frame
+	uint ClaimTile(CachePlace place)
+	{
+		uint first = place.bucket * CACHE_BUCKET, i, before;
+		// Released tiles leave gaps, so all are searched before a free one is taken
+		[loop] for (i = first; i < first + CACHE_BUCKET; i++)
+		{
+			if (CacheKeysRW[i] == place.key)
+				return i;
+		}
+		[loop] for (i = first; i < first + CACHE_BUCKET; i++)
+		{
+			InterlockedCompareExchange(CacheKeysRW[i], 0, place.key, before);
+			if (before == 0 || before == place.key)
+				return i;
+		}
+		return CACHE_TILES;
+	}
 
 	// The cell of the cache with the light at a hit. Lists it for an update if it is new or has waited long enough
 	uint FindLight(LitHit lit, float range, uint room)
@@ -33,11 +53,11 @@ namespace RTGI
 			CacheTilesRW[order] = tile;
 		}
 		uint state = CacheStateRW[cell], age = CellAge(state);
-		[branch] if (age && (!(state & CACHE_COUNT) || float(age) * FrameTime >= UPDATE_SECONDS))
+		[branch] if (age && (!(state & CACHE_COUNT) || float(age) >= UPDATE_SECONDS * CACHE_CLOCK))
 		{
 			// Only one of the rays that hit the cell in this frame lists it
 			uint before;
-			InterlockedCompareExchange(CacheStateRW[cell], state, Frame << 8 | (state & CACHE_COUNT), before);
+			InterlockedCompareExchange(CacheStateRW[cell], state, CacheTime << 8 | (state & CACHE_COUNT), before);
 			[branch] if (before == state)
 			{
 				InterlockedAdd(CacheArgumentsRW[3], 1, order);
@@ -51,6 +71,7 @@ namespace RTGI
 					CacheUpdatesRW[order] = update;
 					InterlockedMax(CacheArgumentsRW[0], order / UPDATE_GROUP + 1);
 				}
+				else CacheStateRW[cell] = state;  // The list is full, so it stays due
 			}
 		}
 		return cell;
@@ -61,11 +82,12 @@ namespace RTGI
 		uint probe = ListedProbe(TraceList[entry]), index = entry * count + ray;
 		// Rays without light only tell where a probe is placed. An inactive one still notices when a surface comes near
 		bool inactive = ProbeInfo[probe] & PROBE_INACTIVE, dark = inactive || ray < FirstLight(count);
+		float spacing = GridSpacing(ProbeGrid(ProbeInfo[probe]));
 		RayCellsRW[index] = uint2(NO_CELL, 0);
 		RaysRW[index] = 0;
 		if (inactive && ray >= PlacingRays(count))
 			return;
-		float3 origin = float3(UnpackCell(ProbeCell[probe])) * Spacing + UnpackOffset(ProbeOffset[probe]);
+		float3 origin = float3(UnpackCell(ProbeCell[probe])) * spacing + UnpackOffset(ProbeOffset[probe], spacing);
 		float3 direction = RayDirection(ray, count);
 		uint seed = Hash(probe * RAYS_PER_PROBE + ray + Hash(Frame));
 
@@ -100,7 +122,7 @@ namespace RTGI
 			}
 		}
 		// MoveProbesCS also needs to know about water, whose surface is not the hit if the ground below is visible
-		RaysRW[index] = PackRay(radiance, range, plane) | uint2(InNextCell(hit.surface, direction) ? RAY_WATER : 0, 0);
+		RaysRW[index] = PackRay(radiance, range, plane) | uint2(InNextCell(hit.surface, direction, spacing) ? RAY_WATER : 0, 0);
 	}
 }
 

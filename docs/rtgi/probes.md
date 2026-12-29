@@ -8,39 +8,53 @@ CPU only provides the constants of the frame.
 
 ## Placement
 
-Probes lie on one grid with a spacing of 2 m. It covers the 5x5 loaded cells and 128 points in height, which are 2.9 million
-points. Most of them are in mid-air or below the ground, so probes come from a pool of 16384 and are only placed where they
+Probes lie on three nested grids around the camera. Each has 64x64x64 points, and each has twice the spacing of the one
+before:
+
+| Grid | Spacing | Reach from the camera |
+| ---- | ------- | --------------------- |
+| 0    | 1.56 m  | 47 m                  |
+| 1    | 3.13 m  | 94 m                  |
+| 2    | 6.25 m  | 187 m                 |
+
+These are the spacings of Lumen. It has a fourth grid, which would find nothing to light here: the game loads 5x5 cells,
+which end 117 to 175 m from the camera.
+
+Most grid points are in mid-air or below the ground, so probes come from a pool of 16384 and are only placed where they
 are needed. `ProbeTable` maps grid points to probes. It wraps around, so a moving camera does not move any data.
 
-**Requests.** Pixels mark the probes they read, called _visible_ below, and request the missing ones. With _Multiple Bounces_
-on, the rays of visible probes do the same where they hit. A request changes the table entry of the point with an atomic
-operation, so only the first one is listed. A request of the screen may follow one of a ray and replaces it.
-`PlaceProbesCS` assigns free probes to the listed points at the start of the next frame, and they are traced in that same
-frame, see [Updates](#updates).
+**Change between grids.** A surface is lit by the finest grid that reaches it, with the eight probes of one cell. Over
+the last cell before a grid ends, a growing share of the lookups already uses the next one. A hash of the position
+decides which, so no lookup reads more than eight probes, and the change has no visible line. The last grid fades out
+over four cells.
 
-**Near the camera.** The 16x16x8 points around the camera always have a probe, so that light is ready when the camera turns.
+**Requests.** Pixels mark the probes they read, called _visible_ below, and request the missing ones. In the last cell
+of a grid they do this for both grids. A request changes the table entry of the point with an atomic operation, so only
+the first one is listed. `SelectBlocksCS` does this before the probes are traced, also for the surface of water in front
+of a pixel. `PlaceProbesCS` then assigns free probes to the listed points, and they are traced in the same frame, see
+[Updates](#updates). Only the pixels that `GatherMissedCS` finds later wait for the next frame, and get ambient light
+until then. The rays of probes request none, as their hits take light from the [radiance
+cache](shading.md#radiance-cache). Only water that they pass reflects the light of probes, of those that exist.
 
-**Release.** Up to 1024 probes are kept free. `ScheduleProbesCS` releases those that have not been used for the longest time.
-The time counts in updates, because distant probes are read less often. Below 512 free probes it releases as many as are
-missing, so that the screen always finds some. Above that it only releases 480 per second. Probes that the grid has left
-behind are released at once.
+**Near the camera.** The 16x16x8 points of the finest grid around the camera always have a probe, so that light is ready
+when the camera turns.
 
-Rays only get a probe while more than 768 are free. In wide views they reach several times more grid points than the pool has
-probes. If each point got one, most would be replaced again before they have light, and tracing them would take more than
-half of all rays. A chance decides which points get one, so those that rays hit most often are the first. At the others the
-rays read the ambient light: that of image based lighting if it is on and there is a sky, else the game's.
+**Release.** A probe that no pixel has used for one to two seconds is released. Lumen releases after two frames. Here
+that would replace about 275 probes per frame in Riverwood while the camera stands still, because the pixel of a block
+that marks its probes changes, and a thin object may not be picked for a while. Probes that a grid has left behind are
+released at once.
 
 **Relocation.** `MoveProbesCS` uses the 32 _fixed_ rays of a probe (see [Updates](#updates)). There are three cases:
 
 1. More than a quarter of them see back faces: the probe is inside geometry and moves out through the nearest one.
-2. A surface is closer than the _Probe Surface Distance_: the probe moves straight away from it. It goes no further than the
-   middle of the gap, and no further than half way to any surface that another ray finds beside the path, so it cannot pass a
-   thin wall in a corner.
+2. A surface is closer than the _Probe Surface Distance_: the probe moves straight away from it. It goes no further than
+   the middle of the gap, and no further than half way to any surface that another ray finds beside the path, so it
+   cannot pass a thin wall in a corner.
 3. Otherwise it moves back towards its grid point as far as there is room.
 
-No probe moves further than 45 % of the spacing, so it stays in its cell. A probe that has moved is traced again in the next
-frame, without the history of its old place. Between two surfaces a probe can move forever. After 15 moves in a row it
-therefore only moves in its regular updates, so that it does not cost rays in every frame.
+No probe moves further than 45 % of the spacing, so it stays in its cell. A probe that has moved is among the first to
+be traced again, without the history of its old place. Between two surfaces a probe can move forever. After 15 moves in
+a row it therefore only moves in its regular updates, so that it does not take the turns of others.
 
 **Inactive probes** are inside geometry, or have no surface within one cell. The surface of water counts, as clear water
 reflects their light far above the ground. They keep their grid point and trace only their
@@ -56,19 +70,19 @@ they light tall characters, smoke and effects there, which would otherwise get t
 | Distance   | 14x14             | `R16G16`           | Mean distance and mean squared distance, for visibility              |
 | Radiance   | 30x30, 14x14, 6x6 | `R11G11B10`        | Reflections, without the sky's light                                 |
 | Reach      | 30x30, 14x14, 6x6 | `R8G8`             | Visibility of the sky, and distance of what is seen, for reflections |
-| State      | 36 bytes          | Buffers, see below | What the schedule and the lookups need to know about the probe       |
+| State      | 28 bytes          | Buffers, see below | What the schedule and the lookups need to know about the probe       |
 
 The state is in buffers with one element per probe, as it is looked up by the number of the probe and never filtered. There
 are several, because different passes write different parts:
 
-| Buffer        | Bytes | Contents                                                                                                                   |
-| ------------- | ----- | -------------------------------------------------------------------------------------------------------------------------- |
-| `ProbeInfo`   | 4     | Packed: share of back faces, rain shelter, inactive, fade-in, updates since the placement or the last move, moves in a row |
-| `ProbeOffset` | 4     | Packed: offset from the grid point, 10 bits per axis                                                                       |
-| `ProbeCell`   | 8     | Packed: grid point, 16 bits per axis                                                                                       |
-| `ProbeUse`    | 4     | Packed: frame of the last use, and whether the screen used it                                                              |
-| `ProbeDue`    | 12    | Three floats: share of the next update that is due, time since the last one, updates since the last use                    |
-| `FreeProbes`  | 4     | Number of a free probe                                                                                                     |
+| Buffer        | Bytes | Contents                                                                                                                                                                                  |
+| ------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ProbeInfo`   | 4     | Packed: share of back faces, rain shelter, inactive, grid, updates since the placement or the last move, moves in a row, whether it has light, had only few rays, or its light has jumped |
+| `ProbeOffset` | 4     | Packed: offset from the grid point, 10 bits per axis                                                                                                                                      |
+| `ProbeCell`   | 8     | Packed: grid point, 16 bits per axis                                                                                                                                                      |
+| `ProbeUse`    | 4     | Frame in which the screen last used it                                                                                                                                                    |
+| `ProbeAge`    | 4     | Seconds since the last update                                                                                                                                                             |
+| `FreeProbes`  | 4     | Number of a free probe                                                                                                                                                                    |
 
 Pixels only read the first two.
 
@@ -95,64 +109,70 @@ Probes" (Manson and Sloan 2016). Compared with the exact lobe of the material, i
 
 ## Updates
 
-An update traces all 256 rays of a probe and blends the result into its maps. The rays of a frame only have to be stored until
-its end.
+An update traces all 256 rays of a probe and blends the result into its maps. The rays of a frame only have to be stored
+until its end.
 
 The first 32 rays are fixed: they always have the same directions and carry no light. They decide about relocation and
-activity, as a probe would not settle if the directions changed. The other 224 are turned by a random rotation that
-changes every frame, which averages out the gaps between them. The probes of a frame share it, so that neighbours have
-similar errors.
+activity, as a probe would not settle if the directions changed. In an update with only 64 rays, all of them are fixed
+and do both jobs. The other 224 are turned by a random rotation that changes every frame, which averages out the gaps
+between them. The probes of a frame share it, so that neighbours have similar errors.
 
-**Rate.** A nearby visible probe is updated once per _Update Time_, 1 second by default. Others are slower:
+**Order.** `ScheduleProbesCS` picks the probes of a frame in an order that follows that of Lumen:
 
-| Probe                                  | Rate            |
-| -------------------------------------- | --------------- |
-| Beyond the _Full Rate Distance_, 16 m  | 16 m / distance |
-| Not visible, but lights visible probes | x 1/2           |
-| Neither                                | x 1/4           |
-| Inactive                               | x 1/4 on top    |
+1. New probes, all in the frame in which they are placed. If there are more than 128, each only gets 64 rays, and all
+   others wait. These rays give a first impression, which the next update replaces.
+2. Probes that have moved, that only had 64 rays so far, or whose light has jumped.
+3. The others, by how long they have waited. The wait counts in full within the _Full Rate Distance_, 16 m, and in
+   inverse proportion to the distance beyond it. It counts a quarter for probes that no pixel uses, and a quarter for
+   inactive ones.
 
-Probes within two cells of the camera always count as visible here, as arms and held items read them without marking them.
+**Budget.** _Probe Updates per Second_, 3000 by default, limits the second and the third group. The time that a frame
+took decides how many of them it traces, so light changes at the same speed at any frame rate. New probes are always
+traced. Their number is taken off the budget of the others, of which at least half remains, unless more than 128 are
+new. In a small scene probes are updated more often than once a second, in a wide view distant ones wait for several
+seconds. While more probes wait in the second group than one frame may trace, as after a jump of all light, the budget
+doubles.
 
-**Cost.** There is no budget of rays. The time between updates is fixed, so regular updates take a fixed share of the GPU's
-time whatever the frame rate is: a slow frame traces more probes, a fast one fewer. The views measured ask for 2100 to 2270
-updates per second. Only if more are due in a frame than fit into the list, 320, do all of them wait longer. Probes that were
-just placed or moved, and all probes after a jump of the light, are traced on top: up to 5760 per second and 192 per frame.
-2000 new probes have light after about a third of a second.
+The GPU cannot sort 16384 probes cheaply. The pass therefore counts them by their wait, in classes of an eighth of a
+doubling, and the counts of one frame give the class from which on the probes of the next one are due. When the camera
+turns, many probes suddenly count as seen. At most twice the budget is traced then, and the rest stays due. A random
+share of that class fills the rest of the budget.
 
-**Blending.** Diffuse light follows changes in real time, so its speed depends neither on the frame rate nor on how often a
-probe is updated. _Hysteresis_ is the share of the old value that is left after 1/60 s, 97 % by default. After a second that
-is 16 %. Two exceptions follow stock DDGI and only apply to the irradiance and its gradient. A texel that has become much
-darker drops its old value, or light would linger in a room whose lamp went out. One that has become much brighter follows at
-a quarter of the speed, as a few rays that happen to hit a fire would make it flicker otherwise.
+**Blending.** Diffuse light follows changes in real time, so its speed depends neither on the frame rate nor on how
+often a probe is updated. _Hysteresis_ is the share of the old value that is left after 1/60 s, 97 % by default. After a
+second that is 16 %. Two exceptions follow stock DDGI and only apply to the irradiance and its gradient. A texel that
+has become much darker drops its old value, or light would linger in a room whose lamp went out. One that has become
+much brighter follows at a quarter of the speed, as a few rays that happen to hit a fire would make it flicker
+otherwise.
 
 **Reflections** keep at least 80 % per update, as only a few rays reach the narrow lobe of a texel. A texel also changes the
 less, the fewer rays of the update reached it. If the light itself changes, they must not wait that long. Each ray is
 therefore compared with the stored light in its direction. If the brightness of all rays together differs, the 80 % shrink,
 and beyond a limit the reflections follow at the speed of the diffuse light. The square roots are compared, from 2 % to 8 %.
-With lower limits, still interiors became less steady. After all light in Dragonsreach is halved, half of the change is visible
+With lower limits, still interiors are less steady. After all light in Dragonsreach is halved, half of the change is visible
 after 7 s and 90 % after 14 s. After a change by 15 %, that takes 7 s and 27 s.
 
-Without the 80 % the reflections of a still scene changed at every update. Measured with every surface as a mirror, as the mean
-change between two pictures 1.8 s apart:
+Without the 80 % the reflections of a still scene would change at every update. Measured with every surface as a mirror,
+as the mean change between two pictures 1.8 s apart:
 
 | Kept per update                  | Dragonsreach | Jorrvaskr |
 | -------------------------------- | ------------ | --------- |
 | Like the diffuse light           | 2.2 %        | 1.9 %     |
 | At least 80 % if nothing changes | 0.28 %       | 0.43 %    |
 
-The distances keep their values five times as long, and at least 80 % per update, because few rays reach each of their texels
-and geometry rarely changes. At the default _Update Time_ the limit decides.
+The distances keep their values five times as long, and at least 80 % per update, because few rays reach each of their
+texels and geometry rarely changes.
 
-A probe that was just placed, has moved, or wakes up starts without a history: its next update replaces the old values, which
-belong to another place or time. When the following updates come quickly, they are averaged with equal weights.
+A probe that was just placed, has moved, or wakes up starts without a history: its next update replaces the old values,
+which belong to another place or time. When the following updates come quickly, they are averaged with equal weights.
+New probes count in full at once, as they have light from their first frame on. If the pool is full, the ambient light
+fills in for those that are missing.
 
-**New probes** fade in within half a second. Until then the ambient light fills in for them.
-
-**Jumps.** Waiting, sleeping and forced weather change all light at once. All probes are then traced as soon as possible and
-drop the stored light. After a loading screen or a change of the worldspace they start again completely once the scene is
-complete, as earlier rays missed geometry. Cells that load while the player walks only reach the probes with their regular
-updates.
+**Jumps.** Waiting, sleeping and forced weather change all light at once. All probes are then traced as soon as the
+budget allows and drop the stored light, and the radiance cache starts empty. The same happens when the interior sun
+setting changes. After a loading screen or a change of the worldspace, all probes and the cache are dropped at once.
+They start again when the scene is complete, as earlier rays missed geometry. Cells that load while the player walks
+only reach the probes with their regular updates.
 
 ### Why whole updates
 

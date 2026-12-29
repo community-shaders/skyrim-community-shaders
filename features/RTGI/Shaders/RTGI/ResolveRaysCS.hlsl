@@ -14,6 +14,6 @@ RWStructuredBuffer<uint2> RaysRW : register(u0);
 	uint2 ray = RaysRW[index];
 	float3 direct = 0.0, bounced = 0.0;
 	if (cell.x == RTGI::NO_CELL || !RTGI::ReadCell(cell.x, direct, bounced))
-		bounced = RTGI::UnknownLight(RTGI::UnpackPlane(ray));
+		bounced = RTGI::MultiBounce ? RTGI::UnknownLight(RTGI::UnpackPlane(ray)) : 0.0;
 	RaysRW[index] = uint2((ray.x & RTGI::RAY_WATER) | RTGI::PackRadiance(RTGI::UnpackRay(ray).rgb + RTGI::UnpackShare(cell.y) * (direct + bounced)), ray.y);
 }

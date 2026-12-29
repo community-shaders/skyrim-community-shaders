@@ -4,7 +4,8 @@
 #include "Common/Math.hlsli"
 #include "Common/SharedData.hlsli"
 
-// World space probes on one grid over the loaded cells. Probes come from a fixed pool and are only assigned to grid points
+// World space probes on nested grids around the camera, each with twice the spacing of the one before. The last one covers
+// the loaded cells. Probes come from a fixed pool and are only assigned to grid points
 // near the camera and to those that the screen needs; ProbeTable maps grid points to probes. Everything about them is
 // decided on the GPU: SelectBlocksCS and RequestNearCS request them, PlaceProbesCS and ScheduleProbesCS assign, release and
 // select them. An update traces all rays of a probe and blends the result into its maps. New probes are traced in the frame
@@ -13,11 +14,12 @@
 namespace RTGI
 {
 	// Mirrors RTGI.h and RTGI.cpp
-	static const uint POOL = 16384;                       // Probes
-	static const uint POOL_ACROSS = 128;                  // Tiles per atlas row
-	static const int3 GRID_COUNTS = int3(150, 150, 128);  // Grid points of the moving window
-	static const int3 NEAR_COUNTS = int3(16, 16, 8);      // Box around the camera that always has probes
-	static const uint REQUESTED = 1;                      // Table entry of a point that waits for a probe. Larger ones are the probe index + TABLE_PROBES
+	static const uint POOL = 16384;       // Probes
+	static const uint POOL_ACROSS = 128;  // Tiles per atlas row
+	static const uint GRIDS = 3;
+	static const int GRID_SIDE = 64;                  // Points of a grid per axis. A power of two, see TablePlace
+	static const int3 NEAR_COUNTS = int3(16, 16, 8);  // Box around the camera in the finest grid that always has probes
+	static const uint REQUESTED = 1;                  // Table entry of a point that waits for a probe. Larger ones are the probe index + TABLE_PROBES
 	static const uint TABLE_PROBES = 2;
 	static const uint MAX_REQUESTS = 8192;  // Probe requests per frame
 	static const uint RAYS_PER_PROBE = 256;
@@ -45,16 +47,18 @@ namespace RTGI
 	static const uint PROBE_INACTIVE = 0x2000;                  // Inside geometry or far from every surface
 	static const uint PROBE_RELIT = 0x4000;                     // All light has changed: the next update drops the stored light
 	static const uint PROBE_ROUGH = 0x8000;                     // This update has only few rays
-	static const uint PROBE_UPDATES_SHIFT = 21;                 // Updates since the probe was placed or moved
-	static const uint PROBE_UPDATES = 0x1F;                     // Their largest value
-	static const uint PROBE_MOVES_SHIFT = 26;                   // Moves in a row
+	static const uint PROBE_GRID_SHIFT = 16;                    // Grid that the probe belongs to
+	static const uint PROBE_GRID = 0x3;
+	static const uint PROBE_UPDATES_SHIFT = 21;  // Updates since the probe was placed or moved
+	static const uint PROBE_UPDATES = 0x1F;      // Their largest value
+	static const uint PROBE_MOVES_SHIFT = 26;    // Moves in a row
 	static const uint PROBE_MOVES = 0xF;
 	static const uint PROBE_TRACED = 0x40000000;           // Has light
 	static const float MAX_RAY_DISTANCE = 60000.0;         // Stored for rays that hit nothing
 	static const float RAY_LENGTH = 14000.0;               // Of probe rays and reflections: 200 m
 	static const uint3 VOLUME_COUNTS = uint3(32, 20, 32);  // Cells of the light volume for effects and water: across, down and along the view
 	static const float VOLUME_NEAR = 35.0;                 // Where its first slice begins: 0.5 m
-	static const float VOLUME_FAR = 11200.0;               // Where its last slice ends: 160 m, just outside the grid
+	static const float VOLUME_FAR = 11200.0;               // Where its last slice ends: 160 m, inside the last grid
 
 #if defined(RTGI_FORWARD)
 	// A structured buffer, as the game's shaders have no free constant buffer slot
@@ -62,9 +66,8 @@ namespace RTGI
 	{
 		float3 Center;
 		float Step;
-		int3 Base;
+		int4 Bases[GRIDS];
 		uint Ready;
-		int3 Wrap;
 		float NormalOffset;
 		float ViewOffset;
 		uint BouncedSun;       // Surfaces do not get the directional light, only the probes' rays do
@@ -77,8 +80,7 @@ namespace RTGI
 
 #	define GridEye Grids[0].Center
 #	define Spacing Grids[0].Step
-#	define GridBase Grids[0].Base
-#	define GridWrap Grids[0].Wrap
+#	define GridBases Grids[0].Bases
 #	define NormalBias Grids[0].NormalOffset
 #	define ViewBias Grids[0].ViewOffset
 // Samples stay inside a tile's border, so the address mode does not matter
@@ -87,23 +89,22 @@ namespace RTGI
 	// Mirrors RTGI::Constants
 	cbuffer RTGICB : register(b0)
 	{
-		float3 GridEye;  // Camera position
-		float Spacing;   // Between probes
-		int3 GridBase;   // Grid coordinate of the window's corner
+		float3 GridEye;         // Camera position
+		float Spacing;          // Between the probes of the finest grid
+		int4 GridBases[GRIDS];  // Grid coordinates of the lowest corners
+		float3 RainSource;      // Direction towards the rain's origin
+		float UpdateBudget;     // Probe updates in this frame, without new probes
+		int3 NearCorner;        // Lowest point of the box around the camera that always has probes
+		uint OldestCacheUse;    // Tiles of the radiance cache that no ray has hit since this frame are released
 		uint Frame;
-		int3 GridWrap;  // GridBase modulo GRID_COUNTS
-		uint Restart;   // 1: all probes start again, as the scene has changed. 2: all light has changed
+		uint Restart;  // 1: all probes start again, as the scene has changed. 2: all light has changed
 		uint2 Dimensions;
 		uint BlocksX;
-		float Hysteresis;    // Share of its history a probe keeps per update, if there were 60 per second
-		float3 RainSource;   // Direction towards the rain's origin
-		float UpdateBudget;  // Probe updates in this frame, without new probes
-		float NormalBias;
+		float Hysteresis;  // Share of its history a probe keeps per update, if there were 60 per second
+		float NormalBias;  // In the finest grid, like the next
 		float ViewBias;
 		float MinFrontfaceDistance;
 		float SkyScale;
-		int3 NearCorner;      // Lowest grid point of the box around the camera that always has probes
-		uint OldestCacheUse;  // Tiles of the radiance cache that no ray has hit since this frame are released
 		uint MultiBounce;
 		uint DebugView;
 		uint SunMode;            // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
@@ -112,8 +113,9 @@ namespace RTGI
 		uint GameLight;          // The probes do not light surfaces: they have the game's ambient and directional light
 		float FrameTime;         // Seconds, limited after long frames
 		float FullRateDistance;  // Beyond this, the time between updates grows in proportion to the distance
-		float4 RayRotation;      // Unit quaternion of this frame
 		uint OldestProbeUse;     // Probes that the screen has not used since this frame are released
+		uint CacheTime;          // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
+		float4 RayRotation;      // Unit quaternion of this frame
 	};
 
 #	if defined(PROBE_TABLE)
@@ -234,10 +236,10 @@ namespace RTGI
 	}
 
 	// Whether a surface at a distance along a ray lies within the neighbouring cells
-	bool InNextCell(float range, float3 direction)
+	bool InNextCell(float range, float3 direction, float spacing)
 	{
 		float3 along = abs(direction);
-		return range * max(along.x, max(along.y, along.z)) <= Spacing;
+		return range * max(along.x, max(along.y, along.z)) <= spacing;
 	}
 
 	// Whether a stored distance is that of a ray that hit nothing
@@ -246,35 +248,89 @@ namespace RTGI
 		return range >= 0.99 * MAX_RAY_DISTANCE;
 	}
 
-	// Table index of a grid point inside the window. The window wraps around in the table, so moving it moves no entries
-	uint TablePlace(int3 coord)
+	float GridSpacing(uint grid)
 	{
-		int3 place = coord - GridBase + GridWrap;
-		place -= place >= GRID_COUNTS ? GRID_COUNTS : 0;
-		return uint(place.x + GRID_COUNTS.x * (place.y + GRID_COUNTS.y * place.z));
+		return Spacing * float(1u << grid);
 	}
 
-	// The grid point of a table index
-	int3 TableCoord(uint index)
+	uint ProbeGrid(uint info)
 	{
-		int3 place = int3(index % uint(GRID_COUNTS.x), index / uint(GRID_COUNTS.x) % uint(GRID_COUNTS.y), index / uint(GRID_COUNTS.x * GRID_COUNTS.y));
-		int3 local = place - GridWrap;
-		return GridBase + local + (local < 0 ? GRID_COUNTS : 0);
+		return info >> PROBE_GRID_SHIFT & PROBE_GRID;
+	}
+
+	// Table index of a grid point. The grids wrap around in the table, so moving them moves no entries
+	uint TablePlace(int3 coord, uint grid)
+	{
+		uint3 place = uint3(coord & (GRID_SIDE - 1));
+		return place.x + GRID_SIDE * (place.y + GRID_SIDE * (place.z + GRID_SIDE * grid));
+	}
+
+	// The grid and its point of a table index
+	int3 TableCoord(uint index, out uint grid)
+	{
+		static const uint SIDE = GRID_SIDE;
+		grid = index / (SIDE * SIDE * SIDE);
+		int3 place = int3(index % SIDE, index / SIDE % SIDE, index / (SIDE * SIDE) % SIDE), base = GridBases[grid].xyz;
+		return base + ((place - base) & (GRID_SIDE - 1));
 	}
 
 	// The probe at a grid point. POOL or larger if there is none, for which its state reads as 0: not traced
-	uint FindProbe(int3 coord)
+	uint FindProbe(int3 coord, uint grid)
 	{
-		return ProbeTable[TablePlace(coord)] - TABLE_PROBES;
+		return ProbeTable[TablePlace(coord, grid)] - TABLE_PROBES;
 	}
 
-	// The lowest corner of the cell around a position, and the position within the cell from 0 to 1
-	int3 GridCorner(float3 position, out float3 alpha)
+	// The cell of eight probes that lights a surface
+	struct GridCell
 	{
-		float3 grid = position / Spacing;
-		int3 corner = clamp(int3(floor(grid)), GridBase, GridBase + GRID_COUNTS - 2);
-		alpha = saturate(grid - float3(corner));
-		return corner;
+		uint grid;
+		float spacing;
+		float3 position;  // Of the lookup: away from the surface, which hides probes less that way
+		int3 corner;      // Lowest grid point
+		float3 alpha;     // Place of the lookup within the cell, from 0 to 1
+		float share;      // Fades out towards the end of the last grid
+	};
+
+	// Distance from the camera to a grid's end, in cells. It leaves room for the camera's cell and the lookup's offset
+	static const float GRID_REACH = GRID_SIDE / 2 - 2;
+
+	// The finest grid that reaches a surface, and how many cells are left to its end
+	uint FinestGrid(float3 surface, out float left)
+	{
+		float3 away = abs(surface - GridEye);
+		float most = max(away.x, max(away.y, away.z)) / Spacing;
+		uint grid = most < GRID_REACH ? 0 : (most < 2.0 * GRID_REACH ? 1 : 2);
+		left = GRID_REACH - most / float(1u << grid);
+		return grid;
+	}
+
+	GridCell CellAround(float3 surface, float3 normal, float3 view, uint grid)
+	{
+		static const float WIDTH = 4.0;  // Cells that the last grid fades out over
+		GridCell cell;
+		cell.grid = grid;
+		cell.spacing = GridSpacing(grid);
+		cell.position = surface + (normal * NormalBias + view * ViewBias) * float(1u << grid);
+		float3 place = cell.position / cell.spacing;
+		int3 base = GridBases[grid].xyz;
+		cell.corner = clamp(int3(floor(place)), base, base + GRID_SIDE - 2);
+		cell.alpha = saturate(place - float3(cell.corner));
+		float3 away = abs(surface - GridEye);
+		cell.share = grid < GRIDS - 1 ? 1.0 : saturate((GRID_REACH - max(away.x, max(away.y, away.z)) / cell.spacing) / WIDTH);
+		return cell;
+	}
+
+	// The cell to light a surface with. In the last cells before a grid ends, some lookups already use the next one, so that
+	// each reads eight probes. The choice depends on the position, which changes with the jitter of TAA
+	GridCell FindCell(float3 surface, float3 normal, float3 view)
+	{
+		float left;
+		uint grid = FinestGrid(surface, left);
+		if (grid < GRIDS - 1 && left < 1.0) {
+			uint3 bits = asuint(surface);
+			grid += HashFloat(bits.x ^ Hash(bits.y ^ Hash(bits.z))) >= left ? 1 : 0;
+		}
+		return CellAround(surface, normal, view, grid);
 	}
 
 	int3 CellCorner(uint i)
@@ -360,22 +416,22 @@ namespace RTGI
 
 	// How much brighter the light of a probe is at a distance from it, from its stored gradient. As an exponential, which is
 	// never negative and does not grow without limit where the gradient no longer holds
-	float GradientScale(float3 stored, float3 away)
+	float GradientScale(float3 stored, float3 away, float spacing)
 	{
 		static const float LIMIT = 1.0;
-		return exp(clamp(dot((stored * 2.0 - 1.0) * MOST_GRADIENT, away) / Spacing, -LIMIT, LIMIT));
+		return exp(clamp(dot((stored * 2.0 - 1.0) * MOST_GRADIENT, away) / spacing, -LIMIT, LIMIT));
 	}
 
 	// The offset of a probe from its grid point, which is less than half the spacing, with 10 bits per axis. No offset is exact
-	uint PackOffset(float3 offset)
+	uint PackOffset(float3 offset, float spacing)
 	{
-		uint3 steps = uint3(clamp(offset / Spacing, -0.5, 0.5) * 1022.0 + 511.5);
+		uint3 steps = uint3(clamp(offset / spacing, -0.5, 0.5) * 1022.0 + 511.5);
 		return steps.x | steps.y << 10 | steps.z << 20;
 	}
 
-	float3 UnpackOffset(uint packed)
+	float3 UnpackOffset(uint packed, float spacing)
 	{
-		return (float3(packed & 0x3FF, packed >> 10 & 0x3FF, packed >> 20) - 511.0) * (Spacing / 1022.0);
+		return (float3(packed & 0x3FF, packed >> 10 & 0x3FF, packed >> 20) - 511.0) * (spacing / 1022.0);
 	}
 
 #if !defined(RTGI_FORWARD)

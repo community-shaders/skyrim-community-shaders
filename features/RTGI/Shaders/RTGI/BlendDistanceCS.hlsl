@@ -23,10 +23,10 @@ namespace RTGI
 
 	void Blend(uint entry, uint2 local, uint index)
 	{
-		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[entry]), info = ProbeInfo[probe];
+		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[0]), info = ProbeInfo[probe];
 		uint2 texel = ProbeTile(probe) * DISTANCE_TILE + local;
 		if (index >= FirstLight(count) && index < count)
-			GroupRays[index] = float4(RayDirection(index, count), min(Reach(UnpackRay(Rays[entry * count + index]).w) / Spacing, FARTHEST));
+			GroupRays[index] = float4(RayDirection(index, count), min(Reach(UnpackRay(Rays[entry * count + index]).w) / GridSpacing(ProbeGrid(info)), FARTHEST));
 		GroupMemoryBarrierWithGroupSync();
 
 		int2 inner = int2(local) - 1;

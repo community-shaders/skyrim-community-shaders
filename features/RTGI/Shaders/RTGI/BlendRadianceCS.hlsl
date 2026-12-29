@@ -96,7 +96,7 @@ namespace RTGI
 
 	void Blend(uint entry, uint thread)
 	{
-		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[entry]), info = ProbeInfo[probe];
+		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[0]), info = ProbeInfo[probe];
 		uint2 corner = ProbeTile(probe) * RADIANCE_TILE;
 		if (thread >= FirstLight(count) && thread < count) {
 			GroupTowards[thread] = RayDirection(thread, count);

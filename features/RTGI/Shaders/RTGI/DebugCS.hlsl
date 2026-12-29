@@ -33,7 +33,7 @@ namespace RTGI
 
 	float3 ProbeLight(uint probe, float3 normal)
 	{
-		float3 root = ProbeIrradiance(ProbeTile(probe), normal, 0.0);
+		float3 root = ProbeIrradiance(ProbeTile(probe), normal, 0.0, 1.0);
 		return root * root;
 	}
 
@@ -41,7 +41,7 @@ namespace RTGI
 	{
 		uint info = ProbeInfo[probe];
 		bool inside = (info & PROBE_BACKFACES) > PROBE_BACKFACES / 4;
-		float3 color = any(UnpackOffset(ProbeOffset[probe]) != 0.0) ? float3(0.05, 0.25, 1.0) : float3(0.05, 1.0, 0.1);
+		float3 color = any(UnpackOffset(ProbeOffset[probe], 1.0) != 0.0) ? float3(0.05, 0.25, 1.0) : float3(0.05, 1.0, 0.1);
 		if (inside)
 			color = float3(1.0, 0.0, 1.0);
 		if (info & PROBE_INACTIVE)
@@ -51,21 +51,21 @@ namespace RTGI
 		return color;
 	}
 
-	// Finds the nearest probe sphere by stepping through the grid cells along the view ray. A probe's sphere never leaves
+	// Finds the nearest probe sphere of a grid by stepping through its cells along the view ray. A probe's sphere never leaves
 	// its cell: it is offset by at most 0.45 cells and has a radius of 0.05
-	void FindDrawn(float3 eye, float3 direction, inout float limit, inout uint found, inout float3 foundNormal)
+	void FindDrawn(uint grid, float3 eye, float3 direction, inout float limit, inout uint found, inout float3 foundNormal)
 	{
 		float3 inverse = InverseDirection(direction);
-		int3 n = GRID_COUNTS, base = GridBase;
-		float spacing = Spacing, radius = 0.05 * spacing;
-		int3 cell = int3(floor(eye / spacing + 0.5));  // The window contains the camera
+		int3 base = GridBases[grid].xyz;
+		float spacing = GridSpacing(grid), radius = 0.05 * spacing;
+		int3 cell = int3(floor(eye / spacing + 0.5));  // The grid contains the camera
 		int3 stepCell = int3(sign(inverse));
 		float3 next = ((float3(cell) + 0.5 * float3(stepCell)) * spacing - eye) * inverse;
 		float3 delta = spacing * abs(inverse);
-		[loop] for (int i = 0; i < n.x + n.y + n.z; i++)
+		[loop] for (int i = 0; i < 3 * GRID_SIDE; i++)
 		{
-			uint probe = FindProbe(cell);
-			float3 center = float3(cell) * spacing + UnpackOffset(ProbeOffset[probe]);
+			uint probe = FindProbe(cell, grid);
+			float3 center = float3(cell) * spacing + UnpackOffset(ProbeOffset[probe], spacing);
 			float3 toEye = eye - center;
 			float b = dot(toEye, direction);
 			float h = b * b - dot(toEye, toEye) + radius * radius;
@@ -82,7 +82,7 @@ namespace RTGI
 			                                                                int3(0, 0, 1);
 			cell += axis * stepCell;
 			next += float3(axis) * delta;
-			if (any(cell < base) || any(cell >= base + n))
+			if (any(cell < base) || any(cell >= base + GRID_SIDE))
 				break;
 		}
 	}
@@ -91,7 +91,10 @@ namespace RTGI
 	{
 		uint found = POOL;
 		float3 foundNormal = 0.0;
-		FindDrawn(eye, direction, limit, found, foundNormal);
+		[loop] for (uint grid = 0; grid < GRIDS; grid++)
+		{
+			FindDrawn(grid, eye, direction, limit, found, foundNormal);
+		}
 		float3 color = background;
 		if (found < POOL) {
 			if (DebugView == VIEW_PROBES)
@@ -175,7 +178,7 @@ namespace RTGI
 			color = hit.range < shown - DYNAMIC_TOLERANCE ? float3(1.0, 0.0, 0.0) : ColorManagement::SceneToLinear(seen.albedo) * shade;
 		else {
 			LitHit lit = LightHit(hit, eye + direction * hit.range, seen.normal, seen.albedo, seen.glow, -direction, seen.room, seed);
-			color = Fogged(lit.light + lit.reflected * AroundHit(lit, -direction), eye, direction, hit.range);
+			color = Fogged(lit.light + lit.reflected * AroundHit(lit, -direction, hit.range), eye, direction, hit.range);
 		}
 		return color;
 	}

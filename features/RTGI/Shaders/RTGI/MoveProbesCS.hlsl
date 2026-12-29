@@ -53,6 +53,7 @@ namespace RTGI
 	void Move(uint entry)
 	{
 		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[entry]), first = entry * count, info = ProbeInfoRW[probe];
+		float spacing = GridSpacing(ProbeGrid(info));
 		uint backfaces = 0, traced = 0, backRay = 0, frontRay = 0;
 		float nearestBack = 1e30, nearestFront = 1e30;
 		bool near = false;
@@ -75,17 +76,17 @@ namespace RTGI
 					nearestFront = range;
 					frontRay = ray;
 				}
-				near = near || InNextCell(range, RayDirection(ray, count));
+				near = near || InNextCell(range, RayDirection(ray, count), spacing);
 			}
 		}
 
 		bool inside = backfaces * 4 > traced;
 		float wanted = MinFrontfaceDistance;
-		float reach = 0.45 * Spacing;  // Keeps the probe in its cell
-		float3 offset = UnpackOffset(ProbeOffsetRW[probe]), target = offset;
+		float reach = 0.45 * spacing;  // Keeps the probe in its cell
+		float3 offset = UnpackOffset(ProbeOffsetRW[probe], spacing), target = offset;
 		if (inside) {
 			// Through the nearest back face, and a little further as distances are rounded
-			target += RayDirection(backRay, count) * (nearestBack + max(0.5 * wanted, 0.01 * Spacing));
+			target += RayDirection(backRay, count) * (nearestBack + max(0.5 * wanted, 0.01 * spacing));
 			if (length(target) >= reach)
 				target = offset;
 		} else if (nearestFront < wanted) {
@@ -106,9 +107,9 @@ namespace RTGI
 		// two surfaces would cost rays in every frame, so after PROBE_MOVES moves in a row the trace that follows a move does not
 		// move it again, and it stays until its regular update
 		uint moves = info >> PROBE_MOVES_SHIFT & PROBE_MOVES, before = info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES, updates = min(before + 1, PROBE_UPDATES);
-		bool moving = distance(target, offset) > 0.02 * Spacing;
+		bool moving = distance(target, offset) > 0.02 * spacing;
 		if (moving && (moves < PROBE_MOVES || before > 0)) {
-			ProbeOffsetRW[probe] = PackOffset(target);
+			ProbeOffsetRW[probe] = PackOffset(target, spacing);
 			updates = 0;
 		}
 		moves = moving ? min(moves + 1, PROBE_MOVES) : 0;
@@ -123,7 +124,7 @@ namespace RTGI
 		float shelter = 0.0;
 		[branch] if (!inactive && HasSky())
 			shelter = Shelter(first, count);
-		ProbeInfoRW[probe] = uint(float(backfaces * PROBE_BACKFACES) / float(max(traced, 1)) + 0.5) | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inactive ? PROBE_INACTIVE : 0) | (info & PROBE_ROUGH ? PROBE_RELIT : 0) |
+		ProbeInfoRW[probe] = uint(float(backfaces * PROBE_BACKFACES) / float(max(traced, 1)) + 0.5) | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inactive ? PROBE_INACTIVE : 0) | (info & PROBE_ROUGH ? PROBE_RELIT : 0) | (info & PROBE_GRID << PROBE_GRID_SHIFT) |
 		                     updates << PROBE_UPDATES_SHIFT | moves << PROBE_MOVES_SHIFT | (woken ? 0 : PROBE_TRACED);
 		ProbeAgeRW[probe] = 0.0;
 	}

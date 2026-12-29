@@ -38,7 +38,7 @@ namespace RTGI
 	}
 
 	// Weight of a probe for a surface, without the trilinear part
-	float ProbeWeight(uint info, uint2 tile, float3 probePosition, float3 surface, float3 position, float3 normal)
+	float ProbeWeight(uint info, uint2 tile, float3 probePosition, float3 surface, float3 position, float3 normal, float spacing)
 	{
 		// Probes behind the surface count less. Measured from the surface, not from the biased position
 		float3 fromSurface = probePosition - surface;
@@ -47,7 +47,7 @@ namespace RTGI
 
 		// Visibility by Chebyshev's inequality from the mean distance and its square. It never reaches 0, so that points no
 		// probe sees still get light
-		float3 toProbe = (probePosition - position) / Spacing;
+		float3 toProbe = (probePosition - position) / spacing;
 		float range = max(length(toProbe), 1e-4);
 		float2 moments = DistanceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, DISTANCE_TILE, DISTANCE_TEXELS, -toProbe / range), 0);
 		if (range > moments.x) {
@@ -69,15 +69,6 @@ namespace RTGI
 	{
 		float3 trilinear = max(lerp(1.0 - alpha, alpha, float3(offset)), 0.001);
 		return trilinear.x * trilinear.y * trilinear.z;
-	}
-
-	// Weight of the grid at a position: fades out towards the edge of its window
-	float GridFade(float3 position)
-	{
-		static const float WIDTH = 4.0;  // Cells
-		float3 grid = position / Spacing - float3(GridBase);
-		float3 edges = min(grid, float3(GRID_COUNTS - 1) - grid);
-		return saturate(min(edges.x, min(edges.y, edges.z)) / WIDTH);
 	}
 
 	// Tracks how much of a cell's weight comes from probes with light. Missing ones count as unknown. Probes inside geometry or in mid-air are left out, and the others take over their share
@@ -103,48 +94,46 @@ namespace RTGI
 	};
 
 	// Square root of the light of a probe at a distance from it
-	float3 ProbeIrradiance(uint2 tile, float3 direction, float3 away)
+	float3 ProbeIrradiance(uint2 tile, float3 direction, float3 away, float spacing)
 	{
 		float3 root = IrradianceRoot(IrradianceAtlas.SampleLevel(LinearClampSampler, IrradianceUV(tile, direction, false), 0).rgb);
-		return root * sqrt(GradientScale(IrradianceAtlas.SampleLevel(LinearClampSampler, IrradianceUV(tile, direction, true), 0).rgb, away));
+		return root * sqrt(GradientScale(IrradianceAtlas.SampleLevel(LinearClampSampler, IrradianceUV(tile, direction, true), 0).rgb, away, spacing));
 	}
 
 	struct Gathered
 	{
 		float3 light[GATHER_DIRECTIONS];
+		float known;  // Share of the light that the probes know
 	};
 
-	// Cosine weighted mean radiance over the hemisphere around each direction, from the eight probes around a surface and,
-	// for the share that they do not know, from the ambient light. The directions share the probes' weights, which cost more
-	// than the light. onScreen: false for ray hits, whose light comes back to the probes. They leave out what would grow with
-	// every round: an environment term of image based lighting that is made from the probes, and the gradients, whose errors
-	// add light on average
-	Gathered GatherDirections(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool onScreen)
+	// Cosine weighted mean radiance over the hemisphere around each direction, from the eight probes around a surface, times
+	// the share that they know. The directions share the probes' weights, which cost more than the light. onScreen: false for
+	// ray hits, whose light may come back to the probes. They leave out what would grow with every round: an environment term
+	// of image based lighting that is made from the probes, and the gradients, whose errors add light on average
+	Gathered GatherKnown(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool onScreen)
 	{
-		float3 position = surface + normal * NormalBias + view * ViewBias;
+		GridCell at = FindCell(surface, normal, view);
 		Gathered result = (Gathered)0;
 		uint d;
-		float share = GridFade(position);
+		float share = at.share;
 		[branch] if (share > 0.0)
 		{
-			float3 alpha;
-			int3 corner = GridCorner(position, alpha);
 			float weightSum = 0.0;
 			Knowledge cell = (Knowledge)0;
 			[loop] for (uint i = 0; i < 8; i++)
 			{
-				int3 offset = CellCorner(i), coord = corner + offset;
-				uint probe = FindProbe(coord), info = ProbeInfo[probe];
-				float weight = cell.Add(info, CornerWeight(alpha, offset));
+				int3 offset = CellCorner(i), coord = at.corner + offset;
+				uint probe = FindProbe(coord, at.grid), info = ProbeInfo[probe];
+				float weight = cell.Add(info, CornerWeight(at.alpha, offset));
 				if (weight <= 0.0)
 					continue;
 				uint2 tile = ProbeTile(probe);
-				float3 probePosition = float3(coord) * Spacing + UnpackOffset(ProbeOffset[probe]);
-				weight *= ProbeWeight(info, tile, probePosition, surface, position, normal);
+				float3 probePosition = float3(coord) * at.spacing + UnpackOffset(ProbeOffset[probe], at.spacing);
+				weight *= ProbeWeight(info, tile, probePosition, surface, at.position, normal, at.spacing);
 				float3 away = onScreen ? surface - probePosition : 0.0;
 				[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)
 				{
-					result.light[d] += weight * ProbeIrradiance(tile, towards[d], away);
+					result.light[d] += weight * ProbeIrradiance(tile, towards[d], away, at.spacing);
 				}
 				weightSum += weight;
 			}
@@ -155,10 +144,18 @@ namespace RTGI
 				result.light[d] = share * mean * mean;
 			}
 		}
-		float beyond = 1.0 - share;
+		result.known = share;
+		return result;
+	}
+
+	// The same with the ambient light for what the probes do not know
+	Gathered GatherDirections(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool onScreen)
+	{
+		Gathered result = GatherKnown(surface, normal, view, towards, onScreen);
+		float beyond = 1.0 - result.known;
 		[branch] if (beyond > 0.001)
 		{
-			[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)
+			[unroll] for (uint d = 0; d < GATHER_DIRECTIONS; d++)
 			{
 				result.light[d] += beyond * FarAmbient(towards[d], onScreen);
 			}
@@ -214,16 +211,21 @@ namespace RTGI
 {
 	RWStructuredBuffer<uint> ProbeUseRW : register(PROBE_USE);  // Frame in which the screen last used a probe
 
-	// Marks the probes that GatherIrradiance reads for a surface as used, and requests the missing ones
+	// Marks the probes that GatherIrradiance reads for a surface as used, and requests the missing ones. Where it changes
+	// between two grids, those of both
 	void MarkProbes(float3 surface, float3 normal, float3 view)
 	{
-		float3 position = surface + normal * NormalBias + view * ViewBias, alpha;
-		if (GridFade(position) <= 0.0)
+		float left;
+		uint grid = FinestGrid(surface, left);
+		uint count = grid < GRIDS - 1 && left < 1.0 ? 16 : 8;
+		GridCell at = CellAround(surface, normal, view, grid);
+		if (at.share <= 0.0)
 			return;
-		int3 corner = GridCorner(position, alpha);
-		[loop] for (uint i = 0; i < 8; i++)
+		[loop] for (uint i = 0; i < count; i++)
 		{
-			uint place = TablePlace(corner + CellCorner(i)), entry = ProbeTable[place], probe = entry - TABLE_PROBES;
+			if (i == 8)
+				at = CellAround(surface, normal, view, grid + 1);
+			uint place = TablePlace(at.corner + CellCorner(i & 7), at.grid), entry = ProbeTable[place], probe = entry - TABLE_PROBES;
 			if (entry < REQUESTED)
 				Request(place);
 			// Most probes are already marked, which saves the write

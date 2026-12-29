@@ -3924,7 +3924,7 @@
     "feature.rtgi.light": "Light",
     "feature.rtgi.log_statistics": "Log Statistics",
     "feature.rtgi.multi_bounce": "Multiple Bounces",
-    "feature.rtgi.multi_bounce_tooltip": "Light keeps bouncing between surfaces instead of only once. Costs little.",
+    "feature.rtgi.multi_bounce_tooltip": "Light keeps bouncing between surfaces instead of only once. Costs one more ray for each place that is lit.",
     "feature.rtgi.name": "Raytraced Global Illumination",
     "feature.rtgi.normal_bias": "Normal Bias",
     "feature.rtgi.normal_bias_tooltip": "Offsets probe lookups away from the surface. Raise it if surfaces show dark patches.",

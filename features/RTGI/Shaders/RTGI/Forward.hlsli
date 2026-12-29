@@ -99,23 +99,22 @@ namespace RTGI
 	float RainReaching(float3 position, float3 normal)
 	{
 		float3 surface = position + Eye();
-		float3 biased = surface + normal * NormalBias, alpha;
-		float share = GridFade(biased);
+		GridCell at = FindCell(surface, normal, -normalize(position));  // As the probes were requested
+		float share = at.share;
 		if (share <= 0.0)
 			return 1.0;
-		int3 corner = GridCorner(biased, alpha);
 		float sum = 0.0, weightSum = 0.0;
 		Knowledge cell = (Knowledge)0;
 		// Lighting.hlsl compiles five times faster with this than with a loop
 		[unroll] for (uint i = 0; i < 8; i++)
 		{
-			int3 offset = CellCorner(i), coord = corner + offset;
-			uint probe = FindProbe(coord), info = ProbeInfo[probe];
-			float weight = cell.Add(info, CornerWeight(alpha, offset));
+			int3 offset = CellCorner(i), coord = at.corner + offset;
+			uint probe = FindProbe(coord, at.grid), info = ProbeInfo[probe];
+			float weight = cell.Add(info, CornerWeight(at.alpha, offset));
 			if (weight <= 0.0)
 				continue;
 			// Probes behind the surface may be under a roof that the surface is part of
-			float3 toProbe = float3(coord) * Spacing - surface;
+			float3 toProbe = float3(coord) * at.spacing - surface;
 			float facing = saturate(dot(toProbe, normal) / max(length(toProbe), 1e-2)) + 0.01;
 			weight *= facing * Openness(info);
 			sum += weight * float((info >> PROBE_SHELTER_SHIFT) & PROBE_SHELTER) / float(PROBE_SHELTER);
@@ -163,8 +162,7 @@ namespace RTGI
 
 #undef GridEye
 #undef Spacing
-#undef GridBase
-#undef GridWrap
+#undef GridBases
 #undef NormalBias
 #undef ViewBias
 #undef LinearClampSampler

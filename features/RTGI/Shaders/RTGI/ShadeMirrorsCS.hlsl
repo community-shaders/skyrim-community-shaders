@@ -1,4 +1,9 @@
+#define CACHE_KEYS_READ t38
+#define CACHE_DIRECT t39
+#define CACHE_INDIRECT t40
+#define CACHE_STATE t41
 #include "RTGI/MirrorRays.hlsli"
+#include "RTGI/RadianceCache.hlsli"
 #include "RTGI/Shading.hlsli"
 
 // Second part of the rays of water and smooth surfaces: traces what TraceMirrorsCS listed against the scene of the probes and
@@ -62,7 +67,7 @@ namespace RTGI
 		else if (dynamic && !OnScreen(ray.dynamicPosition, direction, light))
 			lit = ShadeHit(ray.dynamicPosition, UnpackDirection(ray.normal), UnpackColor(ray.albedo), f16tof32(uint3(ray.glow.x, ray.glow.x >> 16, ray.glow.y)), ray.glow.y >> 16, seed);
 		// The screen's colour has no effects yet either
-		light += lit.light + lit.reflected * AroundHit(lit, -direction) + EffectLight(hit);
+		light += lit.light + lit.reflected * AroundHit(lit, -direction, range) + EffectLight(hit);
 		float4 result;
 		if (still || dynamic)
 			result = float4(Fogged(light, origin, direction, range), 1.0);

@@ -343,12 +343,36 @@ namespace RTGI
 		return lit;
 	}
 
-	// Light that arrives around a hit seen in a reflection, from the probes nearby
-	float3 AroundHit(LitHit lit, float3 view)
+	// Light that arrives around a hit seen in a reflection, from the probes nearby. Away from the screen there are none. The
+	// probes' rays often hit the same surfaces, so shaders with the radiance cache find it there, and only then use the
+	// ambient light. range: length of the ray
+	float3 AroundHit(LitHit lit, float3 view, float range)
 	{
 		float3 around = 0.0;
 		[branch] if (any(lit.reflected > 0.0))
-			around = GatherIrradiance(lit.position, lit.normal, view, false);
+		{
+			float3 directions[GATHER_DIRECTIONS];
+			[unroll] for (uint d = 0; d < GATHER_DIRECTIONS; d++)
+			{
+				directions[d] = lit.normal;
+			}
+			Gathered gathered = GatherKnown(lit.position, lit.normal, view, directions, false);
+			around = gathered.light[0];
+			[branch] if (gathered.known < 0.999)
+			{
+				float3 beyond = FarAmbient(lit.normal, false);
+#if defined(CACHE_KEYS_READ)
+				uint cell = FindCacheCell(lit.position, lit.normal, range);
+				float3 direct, bounced;
+				[branch] if (cell != NO_CELL)
+				{
+					if (ReadCell(cell, direct, bounced))
+						beyond = bounced;
+				}
+#endif
+				around += (1.0 - gathered.known) * beyond;
+			}
+		}
 		return around;
 	}
 

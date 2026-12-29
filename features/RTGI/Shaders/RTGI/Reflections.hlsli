@@ -75,13 +75,11 @@ namespace RTGI
 		float wide = saturate(level - float(RADIANCE_LEVELS - 1));
 		uint sharper = min(uint(level), RADIANCE_LEVELS - 2);
 		float blend = min(level - float(sharper), 1.0);
-		float3 position = surface + normal * NormalBias + view * ViewBias;
-		float share = GridFade(position);
+		GridCell at = FindCell(surface, normal, view);
+		float share = at.share;
 		remaining = 1.0;
 		if (share <= 0.0)
 			return 0.0;
-		float3 alpha;
-		int3 corner = GridCorner(position, alpha);
 		uint2 tiles[8];
 		float3 from[8];  // The surface as seen from the probe
 		float weights[8];
@@ -90,14 +88,14 @@ namespace RTGI
 		uint i;
 		[loop] for (i = 0; i < 8; i++)
 		{
-			int3 offset = CellCorner(i), coord = corner + offset;
-			uint probe = FindProbe(coord), info = ProbeInfo[probe];
-			float3 probePosition = float3(coord) * Spacing + UnpackOffset(ProbeOffset[probe]);
+			int3 offset = CellCorner(i), coord = at.corner + offset;
+			uint probe = FindProbe(coord, at.grid), info = ProbeInfo[probe];
+			float3 probePosition = float3(coord) * at.spacing + UnpackOffset(ProbeOffset[probe], at.spacing);
 			tiles[i] = ProbeTile(probe);
 			from[i] = surface - probePosition;
-			weights[i] = cell.Add(info, CornerWeight(alpha, offset));
+			weights[i] = cell.Add(info, CornerWeight(at.alpha, offset));
 			if (weights[i] > 0.0)
-				weights[i] *= ProbeWeight(info, tiles[i], probePosition, surface, position, normal);
+				weights[i] *= ProbeWeight(info, tiles[i], probePosition, surface, at.position, normal, at.spacing);
 			weightSum += weights[i];
 		}
 		if (weightSum <= 0.0)
@@ -137,7 +135,7 @@ namespace RTGI
 					narrowSum += weight;
 				}
 				if (wide > 0.0)
-					broad += weights[i] * ProbeIrradiance(tiles[i], direction, from[i]);
+					broad += weights[i] * ProbeIrradiance(tiles[i], direction, from[i], at.spacing);
 			}
 		}
 		broad /= weightSum;

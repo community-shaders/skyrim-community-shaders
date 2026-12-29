@@ -7,7 +7,7 @@
 /**
  * @brief Global illumination and reflections from world space probes. Replaces the game's ambient light.
  *
- * Probes are placed on demand on a 2 m grid over the loaded cells. The GPU assigns and schedules them without the CPU.
+ * Probes are placed on demand on three nested grids around the camera. The GPU assigns and schedules them without the CPU.
  * Compute shaders trace their rays against a BVH of the loaded world (see RTGIScene::SceneTracker), distant probes less
  * often. Diffuse light for opaque surfaces is gathered from the probes at up to two pixels per 8x8 block, then upscaled.
  * Reflections use the same probes for nearby surfaces and a filtered cube map for the sky, weighted by the sky visibility
@@ -93,7 +93,7 @@ public:
 		bool TraceReflections = true;  ///< Trace the reflections of water and smooth surfaces instead of taking them from the probes and the game's screen space reflections
 		bool ReflectDynamic = true;    ///< Characters and loose objects in traced reflections
 		bool AmbientOcclusion = true;  ///< For ambient light and reflections, below the probe spacing
-		float NormalBias = 0.1f;       ///< Metres
+		float NormalBias = 0.1f;       ///< Metres in the finest grid. Doubles with the spacing, like the next
 		float ViewBias = 0.3f;         ///< Metres
 		float SurfaceDistance = 0.3f;  ///< Metres. Probes closer to a surface move away
 		uint DebugView = 0;
@@ -102,9 +102,10 @@ public:
 
 private:
 	// Many of these are repeated by the shaders. Mirrors Common.hlsli
-	static constexpr DirectX::XMINT3 kGridCounts{ 150, 150, 128 };  ///< Grid points of the moving window
-	static constexpr uint kPlaces = kGridCounts.x * kGridCounts.y * kGridCounts.z;
-	static constexpr DirectX::XMINT3 kNearCounts{ 16, 16, 8 };  ///< Box of grid points around the camera that always has probes
+	static constexpr uint kGrids = 3;
+	static constexpr int kGridSide = 64;  ///< Points of a grid per axis
+	static constexpr uint kPlaces = kGrids * kGridSide * kGridSide * kGridSide;
+	static constexpr DirectX::XMINT3 kNearCounts{ 16, 16, 8 };  ///< Box around the camera in the finest grid that always has probes
 	static constexpr uint kProbes = 16384;                      ///< Pool size
 	static constexpr uint kMirrorDepthMips = 5;                 ///< Mirrors MIRROR_DEPTH_MIPS in MirrorRays.hlsli
 	static constexpr uint kTilesAcross = 128;                   ///< Probes per atlas row
@@ -114,12 +115,14 @@ private:
 	static constexpr uint kFewRays = 64;       ///< Per probe in a frame with many new ones
 	static constexpr uint kMostRays = 524288;  ///< Of all probes per frame
 	// Of the radiance cache. Mirrors RadianceCache.hlsli
+	static constexpr uint kCacheBuckets = 4096;
 	static constexpr uint kCacheTiles = 65536;
 	static constexpr uint kCacheCells = 64;            ///< Of a tile, at the finest level
 	static constexpr uint kCacheTile = 85;             ///< Of all levels
 	static constexpr uint kMostCacheUpdates = 131072;  ///< Cells per frame that get new light
 	static constexpr uint kProbeSeconds = 2;           ///< After which an unused probe is released, up to one less
-	static constexpr uint kCacheSeconds = 16;          ///< That a tile stays without any ray. Longer than most probes wait for an update
+	static constexpr float kCacheClock = 1024.0f;      ///< Steps per second. Mirrors CACHE_CLOCK in RadianceCache.hlsli
+	static constexpr uint kCacheSeconds = 8;           ///< After which a tile is released that no ray hits, up to one less
 	static constexpr uint kCounters = 64;              ///< Of one frame. Mirrors SET in ScheduleProbesCS.hlsl
 	static constexpr uint kRadianceLevels = 3;         ///< Mips of the reflection maps, one per lobe. Mirrors RADIANCE_LEVELS in Common.hlsli
 	static constexpr uint kCubeMips = 6;               ///< Mips of the filtered sky and the far field. LAST_CUBE_MIP in FarField.hlsli is one less
@@ -131,21 +134,20 @@ private:
 	{
 		float3 gridEye;
 		float spacing;
-		DirectX::XMINT3 gridBase;
+		std::array<DirectX::XMINT4, kGrids> gridBases;
+		float3 rainSource;
+		float updateBudget;
+		DirectX::XMINT3 nearCorner;
+		uint oldestCacheUse;
 		uint frame;
-		DirectX::XMINT3 gridWrap;
 		uint restart;
 		DirectX::XMUINT2 dimensions;
 		uint blocksX;
 		float hysteresis;
-		float3 rainSource;
-		float updateBudget;
 		float normalBias;
 		float viewBias;
 		float minFrontfaceDistance;
 		float skyScale;
-		DirectX::XMINT3 nearCorner;
-		uint oldestCacheUse;
 		uint multiBounce;
 		uint debugView;
 		uint sunMode;
@@ -154,9 +156,9 @@ private:
 		uint gameLight;
 		float frameTime;
 		float fullRateDistance;
-		float4 rayRotation;
 		uint oldestProbeUse;
-		float pad[3];
+		uint cacheTime;
+		float4 rayRotation;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -165,9 +167,8 @@ private:
 	{
 		float3 gridEye;
 		float spacing;
-		DirectX::XMINT3 gridBase;
+		std::array<DirectX::XMINT4, kGrids> gridBases;
 		uint ready;
-		DirectX::XMINT3 gridWrap;
 		float normalBias;
 		float viewBias;
 		uint bouncedSun;
@@ -219,7 +220,7 @@ private:
 	ID3D11ComputeShader* GetShader(Kernel a_kernel);
 	/** @brief Follows the camera with the grid, and decides whether all probes must start again. */
 	void Schedule();
-	void MoveGrid();
+	void MoveGrids();
 	/** @brief Whether time or weather jumped since the last frame, as by waiting or sleeping. */
 	bool LightLeapt();
 	void KeepCamera();
@@ -239,6 +240,8 @@ private:
 	/** @brief Finds the light around what the probes' rays have hit, and adds it to them. */
 	void LightCache();
 	/** @brief Notes in which frame a second begins. */
+	/// Seconds since the last frame. Long frames, as after loading, do not count in full
+	static float FrameTime();
 	void CountSeconds(float a_passed);
 	void FilterSky();
 	void UpdateFarField();
@@ -330,13 +333,15 @@ private:
 	bool probesPending = false, matchPending = false;  ///< The readback holds a copy that the CPU has not read yet
 	bool statisticsWanted = false;                     ///< The debug section is open
 
-	std::array<uint, kCacheSeconds> secondFrames{};  ///< The frame in which each of the last seconds began
-	uint second = 0;                                 ///< Seconds in secondFrames so far
-	float secondTime = 0.0f;                         ///< Since the last of them began
-	std::mt19937 rotationSource;                     ///< For rayRotation
-	float4 rayRotation{};                            ///< Turns the rays of this frame
-	std::uint64_t probeFrame = 0;                    ///< Counts the frames in which the probes are updated
-	DirectX::XMINT3 gridBase{}, gridWrap{}, nearCorner{};
+	uint cacheTime = 0;                               ///< Clock of the radiance cache, in steps of 1 / kCacheClock seconds
+	std::array<uint, kCacheSeconds> secondFrames{};   ///< The frame in which each of the last seconds began
+	uint second = 0;                                  ///< Seconds in secondFrames so far
+	float secondTime = 0.0f;                          ///< Since the last of them began
+	std::mt19937 rotationSource;                      ///< For rayRotation
+	float4 rayRotation{};                             ///< Turns the rays of this frame
+	std::uint64_t probeFrame = 0;                     ///< Counts the frames in which the probes are updated
+	std::array<DirectX::XMINT4, kGrids> gridBases{};  ///< Lowest points of the grids
+	DirectX::XMINT3 nearCorner{};
 	float3 gridEye{};
 	std::optional<std::array<float, 7>> bakedSettings;  ///< Settings of other features that the baked colours contain
 	bool colorsStale = false;                           ///< They have changed since the last bake
