@@ -131,16 +131,11 @@ public:
 	/**
 	 * @brief Returns a patched blend state with corrected alpha blending for HDR UI compositing.
 	 * @param original The original blend state to potentially patch.
+	 * @param hdrCapture Whether the HDR UI texture is active.
+	 * @param framebufferIsUI Whether to check the game framebuffer for frame generation.
 	 * @return The patched blend state, or the original if no patch is needed.
 	 */
-	ID3D11BlendState* GetPatchedAlphaBlendState(ID3D11BlendState* original);
-
-	/**
-	 * @brief Whether render target 0 is the surface the UI coverage alpha is accumulated in.
-	 * @param hdrCapture True while the UI is drawn into the separate UI texture (HDR output).
-	 * @param framebufferIsUI True when the game framebuffer carries the UI (frame generation).
-	 */
-	bool IsUICoverageTargetBound(bool hdrCapture, bool framebufferIsUI) const;
+	ID3D11BlendState* GetPatchedAlphaBlendState(ID3D11BlendState* original, bool hdrCapture, bool framebufferIsUI);
 
 	/**
 	 * @brief Installs swap chain Present vtable hooks and OMSetBlendState detour for HDR pipeline.
@@ -260,8 +255,14 @@ private:
 	{
 		winrt::com_ptr<ID3D11BlendState> original;
 		winrt::com_ptr<ID3D11BlendState> patched;
+		winrt::com_ptr<ID3D11BlendState> additive;
 	};
 	std::unordered_map<ID3D11BlendState*, PatchedBlendState> patchedBlendStateCache;
+	void CacheBlendState(ID3D11BlendState* original, PatchedBlendState& entry);
+
+	// Borrowed only between the UI redirect and Present.
+	ID3D11RenderTargetView* previewTarget = nullptr;
+	void BeginPreview(ID3D11RenderTargetView* target);
 
 	HRESULT PresentToSwapChain(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags);
 	void DrawImGuiForPresent(bool frameGenActive, bool hdrReady);
