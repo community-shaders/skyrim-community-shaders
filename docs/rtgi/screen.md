@@ -124,8 +124,9 @@ unless the game draws them.
 ### Water
 
 The rays treat water as flat, and `Water.hlsl` distorts the result with the waves. Rays that reach the sky show the
-game's cube map, which has the sky and distant land. `Water.hlsl` samples it itself, at full size and in the direction
-that the wave's normal gives. The game's own screen space reflections are skipped, as the traced ones already contain
+game's cube map, which has the sky and distant land. `Water.hlsl` samples it itself, unfiltered and in the direction
+that the wave's normal gives. The map has 256 pixels per side, as a hook limits it: the game's own size costs about 0.5
+ms more per frame outdoors. The game's own screen space reflections are skipped, as the traced ones already contain
 them.
 
 Water can have any angle: streams follow stairs, and mods place tilted planes. `Water.hlsl` takes the normal of the surface
