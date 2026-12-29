@@ -357,8 +357,7 @@ namespace GrassExtensions
 			state->SetGrassFlags(shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting),
 				shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen));
 
-			const auto& bound = pass->geometry->GetModelData().modelBound;
-			state->permutationData.GrassCanopyHeight = GrassLighting::GetCanopyHeight(bound.center.z, bound.radius);
+			state->permutationData.GrassCanopyHeight = GrassLighting::GetCanopyHeight(pass->geometry->AsTriShape());
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -420,6 +419,7 @@ namespace WeatherExtensions
 			func(sky, a_delta);
 			// Moonlight colours feed Effects11's grading; the dim must follow it, as its colour filter lifts zero
 			globals::features::skySync.ApplyMoonlightColors(sky);
+			globals::features::skySync.AddFlashAmbient(sky);
 			if (globals::features::effects11.loaded)
 				globals::features::effects11.OnSkyUpdateColors(sky);
 			globals::features::skySync.OnSkyUpdateColors(sky);

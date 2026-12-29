@@ -411,22 +411,23 @@ namespace
 	}
 
 	/**
-	 * @brief Everything that needs a look: feature issues with their details and actions, integrity findings, the settings
+	 * @brief Everything that needs a look: feature issues with their details and actions, preset notices, integrity findings, the settings
 	 * other features constrain, and features waiting on a restart. A compact all-clear when there is none.
 	 */
 	void RenderAttentionCard()
 	{
 		const size_t issueCount = IssuesPageRenderer::GetFeatureIssueCount();
+		const size_t noticeCount = IssuesPageRenderer::GetPresetNoticeCount();
 		const size_t integrityCount = IssuesPageRenderer::GetIntegrityIssueCount();
 		const size_t constraintCount = IssuesPageRenderer::GetConstraintCount();
 		const auto restartPending = GetRestartPendingFeatures();
 		const bool unsaved = globals::state->HasUnsavedChanges();
-		const bool allClear = !unsaved && issueCount == 0 && integrityCount == 0 && constraintCount == 0 && restartPending.empty();
+		const bool allClear = !unsaved && issueCount == 0 && noticeCount == 0 && integrityCount == 0 && constraintCount == 0 && restartPending.empty();
 
 		const ImVec4 warning = Util::Colors::GetWarning();
 		const ImVec4 error = Util::Colors::GetError();
 		const ImVec4 unsavedColor = Util::Colors::GetUnsaved();
-		const ImVec4 border = issueCount + integrityCount > 0 ? error : (restartPending.empty() && constraintCount == 0 ? unsavedColor : warning);
+		const ImVec4 border = issueCount + integrityCount > 0 ? error : (restartPending.empty() && noticeCount == 0 && constraintCount == 0 ? unsavedColor : warning);
 		Card card("##HomeAttention", Icons::TI(MenuIcons::kIssues), T("menu.home.attention_title", "Needs Attention"),
 			allClear ? nullptr : &border);
 
@@ -443,6 +444,11 @@ namespace
 			if (!std::exchange(firstEntry, false))
 				ImGui::Spacing();
 		};
+		// Feature issues and preset notices each sit in a card of their own; pair with ImGui::EndChild
+		const auto beginSection = [&entryGap](const char* id) {
+			entryGap();
+			BrowserUI::BeginCard(id, ImVec2(0.0f, 0.0f), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened);
+		};
 
 		// Unsaved changes: the header and footer hold the save and restore actions
 		if (unsaved) {
@@ -457,11 +463,26 @@ namespace
 
 		// Feature issues: the rejected, obsolete or mismatched feature files and failed Baselines, with their actions
 		if (issueCount > 0) {
-			entryGap();
+			beginSection("##FeatureIssues");
 			IconLine(error, Icons::TI(MenuIcons::kIssues),
 				i18n->Format("menu.status.feature_issues", { { "count", std::to_string(issueCount) } }, "Feature issues: {count}").c_str());
 			BrowserUI::HelpMarkerRight(FeatureIssues::GetCleanupGuide().c_str());
 			FeatureIssues::DrawFeatureIssuesUI();
+			ImGui::EndChild();
+		}
+
+		// Presets that work but had something skipped
+		if (noticeCount > 0) {
+			beginSection("##PresetNotices");
+			IconLine(warning, Icons::TI(MenuIcons::kIssues),
+				i18n->Format("menu.home.preset_notices", { { "count", std::to_string(noticeCount) } }, "Preset notices: {count}").c_str());
+			const char* dismiss = T("menu.home.preset_notices_dismiss", "Dismiss");
+			BrowserUI::RightAlign(ImGui::CalcTextSize(dismiss).x);
+			const bool dismissed = BrowserUI::Link("##DismissPresetNotices", dismiss);
+			FeatureIssues::DrawPresetNotices();
+			if (dismissed)
+				FeatureIssues::DismissPresetNotices();
+			ImGui::EndChild();
 		}
 
 		// Restart pending

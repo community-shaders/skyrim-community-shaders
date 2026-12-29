@@ -134,9 +134,35 @@ struct DispatchParameters
 //	(int)	inGroupThreadId:	Compute shader group thread id register (SV_GroupThreadID)
 void WriteScreenSpaceShadow(struct DispatchParameters inParameters, int3 inGroupID, int inGroupThreadID);
 
+// The diagonal ray ends its edge, so it also owns texels up to the diagonal
+// xy is the ray's start relative to the light texel, with abs(xy.x) == abs(xy.y)
+static bool FindDiagonalTexel(int2 xy, half2 light_xy_fraction, half thread_step, out int2 outOffset)
+{
+	half major_start = abs(xy.y) + (xy.y > 0 ? -light_xy_fraction.y : light_xy_fraction.y);
+	int row = xy.y - sign(xy.y) * (int)thread_step;
+	half convergence = thread_step / (major_start - thread_step);
+	int nearest = xy.x + (int)floor((light_xy_fraction.x - xy.x) * thread_step / major_start + 0.5);
+
+	outOffset = 0;
+	bool owns = false;
+	[unroll] for (int candidate = -1; candidate <= 1; candidate++)
+	{
+		int minor = nearest + candidate;
+		int owner = minor + (int)floor((minor - light_xy_fraction.x) * convergence + 0.5);
+		owner = xy.x > 0 ? min(owner, xy.x) : max(owner, xy.x);
+		if (owner == xy.x && abs(minor) <= abs(row)) {
+			outOffset = int2(minor, row);
+			owns = true;
+		}
+	}
+	return owns;
+}
+
 // Gets the start pixel coordinates for the pixels in the wavefront
 // Also returns the delta to get to the next pixel after WAVE_COUNT pixels along the ray
-static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGroupID, uint inGroupThreadID, out half2 outDeltaXY, out half2 outPixelXY, out half outPixelDistance, out bool outMajorAxisX, out int2 outOwnedTexel, out bool outOwnsTexel)
+// Each group reads depth along a line midway between two neighbouring texel rays, and shades the texels both of them own.
+// Dispatch half of WaveCount[0] groups on X.
+static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGroupID, uint inGroupThreadID, out half2 outDeltaXY, out half2 outPixelXY, out half outPixelDistance, out bool outMajorAxisX, out int2 outOwnedTexel[2], out bool2 outOwnsTexel, out half outRaySide)
 {
 	int2 xy = inGroupID.yz * WAVE_SIZE + inParameters.WaveOffset.xy;
 
@@ -153,8 +179,8 @@ static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGrou
 	axis.y = horizontal ? (0) : (-sign_xy.x);
 
 	// Apply wave offset
-	xy = axis * (int)inGroupID.x + xy;
-	half2 xy_f = (half2)xy;
+	xy = axis * (int)inGroupID.x * 2 + xy;
+	half2 xy_f = (half2)xy + 0.5 * axis;
 
 	// For interpolation to the light center, we only really care about the larger of the two axis
 	bool x_axis_major = abs(xy_f.x) > abs(xy_f.y);
@@ -181,35 +207,32 @@ static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGrou
 	half2 pixel_xy = lerp(start_xy, end_xy, thread_step / (half)WAVE_SIZE);
 	half pixel_distance = major_axis_start - thread_step + ma_light_frac;
 
-	// Each texel's nearest ray owns it; overlapping group writes are unordered
-	int ray_minor = x_axis_major ? xy.y : xy.x;
-	int ray_major = x_axis_major ? xy.x : xy.y;
-	int row = ray_major - sign(ray_major) * (int)thread_step;
+	// Each texel's nearest texel ray owns it; overlapping group writes are unordered
+	// Texel rays are at most a texel apart, so only the texel nearest to a ray can belong to it
+	int row = (int)major_axis - sign(major_axis) * (int)thread_step;
 	half minor_light_frac = x_axis_major ? light_xy_fraction.y : light_xy_fraction.x;
-	half convergence = thread_step / pixel_distance;
-	int nearest = ray_minor + (int)floor((minor_light_frac - ray_minor) * thread_step / (major_axis_start + ma_light_frac) + 0.5);
+	half2 ray_minor = x_axis_major ? half2(xy.y, xy.y + axis.y) : half2(xy.x, xy.x + axis.x);
+	half2 nearest = ray_minor + floor((minor_light_frac - ray_minor) * (thread_step / (major_axis_start + ma_light_frac)) + 0.5);
+	half2 owner = nearest + floor((nearest - minor_light_frac) * (thread_step / pixel_distance) + 0.5);
+	// Texels past the diagonal belong to the other axis, as in x_axis_major
+	half diagonal = abs((half)row);
+	outOwnsTexel = owner == ray_minor && (x_axis_major ? abs(nearest) < diagonal : abs(nearest) <= diagonal);
 
-	outOwnedTexel = 0;
-	outOwnsTexel = false;
-	[unroll] for (int candidate = -1; candidate <= 1; candidate++)
-	{
-		int minor = nearest + candidate;
-		int owner = minor + (int)floor((minor - minor_light_frac) * convergence + 0.5);
-		// The diagonal ray ends its edge, so it also owns texels up to the diagonal
-		if (abs(xy.x) == abs(xy.y))
-			owner = ray_minor > 0 ? min(owner, ray_minor) : max(owner, ray_minor);
-		// Texels past the diagonal belong to the other axis, as in x_axis_major
-		int2 offset = x_axis_major ? int2(row, minor) : int2(minor, row);
-		if (owner == ray_minor && (abs(offset.x) > abs(offset.y)) == x_axis_major) {
-			outOwnedTexel = (int2)floor(inParameters.LightCoordinate.xy) + offset;
-			outOwnsTexel = true;
-		}
-	}
+	int2 offset[2];
+	offset[0] = x_axis_major ? int2(row, nearest.x) : int2(nearest.x, row);
+	offset[1] = x_axis_major ? int2(row, nearest.y) : int2(nearest.y, row);
+	// Only a group's first ray can start on the diagonal
+	[branch] if (abs(xy.x) == abs(xy.y))
+		outOwnsTexel.x = FindDiagonalTexel(xy, light_xy_fraction, thread_step, offset[0]);
+
+	outOwnedTexel[0] = (int2)floor(inParameters.LightCoordinate.xy) + offset[0];
+	outOwnedTexel[1] = (int2)floor(inParameters.LightCoordinate.xy) + offset[1];
 
 	outPixelXY = pixel_xy;
 	outPixelDistance = pixel_distance;
 	outDeltaXY = xy_delta;
 	outMajorAxisX = x_axis_major;
+	outRaySide = x_axis_major ? axis.y : axis.x;
 }
 
 // Reads past the DRS render area are off-screen, like reads past the texture
@@ -223,10 +246,11 @@ static half SampleDepth(DispatchParameters inParameters, half2 inTexelXY)
 }
 
 // Number of bilinear sample reads performed per-thread
-#define READ_COUNT (SAMPLE_COUNT / WAVE_SIZE + 2)
+// A thread reaches at most SAMPLE_COUNT past the end of its wavefront
+#define READ_COUNT ((SAMPLE_COUNT + WAVE_SIZE - 1) / WAVE_SIZE + 1)
 
-// Common shared data
-groupshared half DepthData[READ_COUNT * WAVE_SIZE];
+// Common shared data: a depth for each of the two texel rays. With one depth for both, thin casters flicker as the light moves.
+groupshared half2 DepthData[READ_COUNT * WAVE_SIZE];
 
 // Generate the shadow
 //	Call this function from a compute shader with thread dimensions: numthreads[WAVE_SIZE, 1, 1]
@@ -239,13 +263,14 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	half2 pixel_xy;
 	half pixel_distance;
 	bool x_axis_major;  // major axis is x axis? abs(xy_delta.x) > abs(xy_delta.y).
-	int2 owned_texel;
-	bool owns_texel;
+	int2 owned_texel[2];
+	bool2 owns_texel;
+	half ray_side;  // direction from the first texel ray to the second on the minor axis
 
-	ComputeWavefrontExtents(inParameters, (int3)inGroupID, inGroupThreadID.x, xy_delta, pixel_xy, pixel_distance, x_axis_major, owned_texel, owns_texel);
+	ComputeWavefrontExtents(inParameters, (int3)inGroupID, inGroupThreadID.x, xy_delta, pixel_xy, pixel_distance, x_axis_major, owned_texel, owns_texel, ray_side);
 
 	// Read in the depth values
-	half shadowing_depth[READ_COUNT];
+	half2 shadowing_depth[READ_COUNT];
 	half sample_distance[READ_COUNT];
 
 	const half direction = -inParameters.LightCoordinate.w;
@@ -253,6 +278,9 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 
 	int i;
 	bool is_edge = false;
+	half2 first_depths = 0;
+	int2 first_texel = 0;
+	int2 first_neighbour = 0;
 	bool skip_pixel = false;
 
 	static const half kDepthThicknessFloor = 1e-4h;  // Prevents division by zero in depth_scale when depth is at the far clip plane
@@ -281,19 +309,25 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 		depths.y = SampleDepth(inParameters, read_xy + offset_xy);
 
 		// Depth thresholds (bilinear/shadow thickness) are based on a fractional ratio of the difference between sampled depth and the far clip depth
-		half depth_thickness_scale = max(abs(inParameters.FarDepthValue - depths.x), kDepthThicknessFloor);
+		// Each texel ray gets the texel on its side, with the other one as its bilinear neighbour
+		half2 ray_depths = bias * ray_side > 0 ? depths.xy : depths.yx;
+		half2 depth_thickness_scale = max(abs(inParameters.FarDepthValue - ray_depths), kDepthThicknessFloor);
 
 		// If depth variance is more than a specific threshold, then just use point filtering
-		bool use_point_filter = abs(depths.x - depths.y) > depth_thickness_scale * inParameters.BilinearThreshold;
+		bool2 use_point_filter = abs(depths.x - depths.y) > depth_thickness_scale * inParameters.BilinearThreshold;
 
 		// Store for debug output when inParameters.DebugOutputEdgeMask is true
-		if (i == 0)
-			is_edge = use_point_filter;
+		if (i == 0) {
+			is_edge = any(use_point_filter);
+			first_depths = depths;
+			first_texel = (int2)read_xy;
+			first_neighbour = (int2)(read_xy + offset_xy);
+		}
 
-		half edge_depth = inParameters.IgnoreEdgePixels ? edge_skip : depths.x;
+		half2 edge_depth = inParameters.IgnoreEdgePixels ? edge_skip : ray_depths;
 		// Any sample in this wavefront is possibly interpolated towards the bilinear sample
 		// So use should use a shadowing depth that is further away, based on the difference between the two samples
-		half shadow_depth = depths.x + abs(depths.x - depths.y) * z_sign;
+		half2 shadow_depth = ray_depths + abs(depths.x - depths.y) * z_sign;
 
 		// Shadows cast from this depth
 		shadowing_depth[i] = use_point_filter ? edge_depth : shadow_depth;
@@ -309,7 +343,7 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	[unroll] for (i = 0; i < READ_COUNT; i++)
 	{
 		// Perspective correct the shadowing depth, in this space, all light rays are parallel
-		half stored_depth = (shadowing_depth[i] - inParameters.LightCoordinate.z) / sample_distance[i];
+		half2 stored_depth = (shadowing_depth[i] - inParameters.LightCoordinate.z) / sample_distance[i];
 
 		if (i != 0) {
 			// For pixels within sampling distance of the light, it is possible that sampling will
@@ -326,15 +360,25 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	GroupMemoryBarrierWithGroupSync();
 
 	// Duplicate rays own no texel; the owner shades its texel from that texel's depth
-	if (!owns_texel)
+	if (!any(owns_texel))
 		return;
 
-	half start_depth = SampleDepth(inParameters, owned_texel);
+	// Nearly always the two texels already read
+	half2 start_depth;
+	int ray;
+	[unroll] for (ray = 0; ray < 2; ray++)
+	{
+		bool is_first = all(owned_texel[ray] == first_texel);
+		start_depth[ray] = is_first ? first_depths.x : first_depths.y;
+		[branch] if (owns_texel[ray] && !is_first && any(owned_texel[ray] != first_neighbour))
+			start_depth[ray] = SampleDepth(inParameters, owned_texel[ray]);
+	}
 
-	if (start_depth == 0.0 || start_depth == 1.0)
+	owns_texel = owns_texel && start_depth != 0.0 && start_depth != 1.0;
+	if (!any(owns_texel))
 		return;
 
-	half depth_thickness_scale = max(abs(inParameters.FarDepthValue - start_depth), kDepthThicknessFloor);
+	half2 depth_thickness_scale = max(abs(inParameters.FarDepthValue - start_depth), kDepthThicknessFloor);
 
 	// lerp away from far depth by a tiny fraction?
 	if (inParameters.UsePrecisionOffset)
@@ -346,61 +390,53 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	// Start by reading the next value
 	int sample_index = inGroupThreadID.x + 1;
 
-	half4 front_shadow_value = 1;
-	half4 back_shadow_value = 1;
-
 	// This is the inverse of how large the shadowing window is for the projected sample data.
 	// All values in the LDS sample list are scaled by 1.0 / sample_distance, such that all light directions become parallel.
 	// The multiply by sample_distance[0] here is to compensate for the projection divide in the data.
 	// The 1.0 / inParameters.SurfaceThickness is to adjust user selected thickness. So a 0.5% thickness will scale depth values from [0,1] to [0,200]. The shadow window is always 1 wide.
 	// 1.0 / depth_thickness_scale is because SurfaceThickness is percentage of remaining depth between the sample and the far clip - not a percentage of the full depth range.
 	// The min() function is to make sure the window is a minimum width when very close to the light. The +direction term will bias the result so the pixel at the very center of the light is either fully lit or shadowed
-	half depth_scale = min(sample_distance[0] + direction, 1.0 / inParameters.SurfaceThickness) * sample_distance[0] / depth_thickness_scale;
+	half2 depth_scale = min(sample_distance[0] + direction, 1.0 / inParameters.SurfaceThickness) * sample_distance[0] / depth_thickness_scale;
 
+	// March in stored units and scale once afterwards: one subtract and one min per comparison
 	// The regular offset moves the receiver toward the light-facing side of its
 	// depth window. Reversing it gives back-facing/transmissive receivers a ray
 	// origin on the other side of that window, preventing their own continuous
 	// surface from shadowing the whole back side.
-	half scaled_start_depth = start_depth * depth_scale;
-	half front_start_depth = scaled_start_depth - z_sign;
-	half back_start_depth = scaled_start_depth + z_sign;
+	half2 window = z_sign / depth_scale;
+	half2 front_start_depth = start_depth - window;
+	half2 back_start_depth = start_depth + window;
+	half4 front_x = 1e30, front_y = 1e30, back_x = 1e30, back_y = 1e30;
 
+	// By using 4 values, the average shadow can be taken, which can help soften single-pixel shadows.
+	// Always a loop: unrolled, this march is around twice as slow and fxc takes seconds at high sample counts
 #if (SAMPLE_COUNT / 4) * 4 != SAMPLE_COUNT
 #	error SAMPLE_COUNT must be a multiple of 4
 #endif
-#if SAMPLE_COUNT > 128
-#	define SSS_MARCH_ATTRIBUTE [loop]
-#else
-#	define SSS_MARCH_ATTRIBUTE [unroll]
-#endif
-	SSS_MARCH_ATTRIBUTE for (i = 0; i < SAMPLE_COUNT; i += 4)
+	[loop] for (i = 0; i < SAMPLE_COUNT; i += 4)
 	{
 		[unroll] for (int j = 0; j < 4; j++)
 		{
-			half shadow_depth = DepthData[sample_index + i + j] * depth_scale;
-			half front_depth_delta = abs(front_start_depth - shadow_depth);
-			half back_depth_delta = abs(back_start_depth - shadow_depth);
-
-			// By using 4 values, the average shadow can be taken, which can help soften single-pixel shadows.
-			front_shadow_value[j] = min(front_shadow_value[j], front_depth_delta);
-			back_shadow_value[j] = min(back_shadow_value[j], back_depth_delta);
+			half2 shadow_depth = DepthData[sample_index + i + j];
+			front_x[j] = min(front_x[j], abs(shadow_depth.x - front_start_depth.x));
+			front_y[j] = min(front_y[j], abs(shadow_depth.y - front_start_depth.y));
+			back_x[j] = min(back_x[j], abs(shadow_depth.x - back_start_depth.x));
+			back_y[j] = min(back_y[j], abs(shadow_depth.y - back_start_depth.y));
 		}
 	}
-#undef SSS_MARCH_ATTRIBUTE
+
+	half4 front_shadow_value[2] = { min(front_x * abs(depth_scale.x), 1), min(front_y * abs(depth_scale.y), 1) };
+	half4 back_shadow_value[2] = { min(back_x * abs(depth_scale.x), 1), min(back_y * abs(depth_scale.y), 1) };
 
 	// Apply the contrast value.
 	// A value of 0 indicates a sample was exactly matched to the reference depth (and the result is fully shadowed)
 	// We want some boost to this range, so samples don't have to exactly match to produce a full shadow.
-	front_shadow_value = saturate(front_shadow_value * inParameters.ShadowContrast + (1 - inParameters.ShadowContrast));
-	back_shadow_value = saturate(back_shadow_value * inParameters.ShadowContrast + (1 - inParameters.ShadowContrast));
-
-	half2 result = 0;
-
-	// Take the average of 4 samples, this is useful to reduces aliasing noise in the source depth, especially with long shadows.
-	result.x = dot(front_shadow_value, 0.25);
-	result.y = dot(back_shadow_value, 0.25);
-
-	// Asking the GPU to write scattered two-channel pixels isn't great,
-	// But thankfully the latency is hidden by all the work we're doing...
-	inParameters.OutputTexture[owned_texel] = result;
+	[unroll] for (ray = 0; ray < 2; ray++)
+	{
+		half4 front = saturate(front_shadow_value[ray] * inParameters.ShadowContrast + (1 - inParameters.ShadowContrast));
+		half4 back = saturate(back_shadow_value[ray] * inParameters.ShadowContrast + (1 - inParameters.ShadowContrast));
+		// Take the average of 4 samples, this is useful to reduces aliasing noise in the source depth, especially with long shadows.
+		if (owns_texel[ray])
+			inParameters.OutputTexture[owned_texel[ray]] = half2(dot(front, 0.25), dot(back, 0.25));
+	}
 }

@@ -1,8 +1,7 @@
-#include "ShadowCascadeCacheFix.h"
+#include "ShadowCascadeStabilityFix.h"
 
 #include "Features/TerrainShadows.h"
 #include "Globals.h"
-#include "State.h"
 
 namespace
 {
@@ -37,7 +36,7 @@ namespace
 	}
 }
 
-uint32_t ShadowCascadeCacheFix::GetShadowMapSize()
+uint32_t ShadowCascadeStabilityFix::GetShadowMapSize()
 {
 	if (!shadowMapSize) {
 		auto& depth = globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM];
@@ -50,7 +49,7 @@ uint32_t ShadowCascadeCacheFix::GetShadowMapSize()
 	return shadowMapSize;
 }
 
-ShadowCascadeCacheFix::Fit ShadowCascadeCacheFix::FitSlice(const RE::NiCamera* viewCamera, const RE::NiCamera* lightCamera, float a_near, float a_far)
+ShadowCascadeStabilityFix::Fit ShadowCascadeStabilityFix::FitSlice(const RE::NiCamera* viewCamera, const RE::NiCamera* lightCamera, float a_near, float a_far)
 {
 	// Perspective frustum sides are stored at unit distance. The sphere through the slice's near and far
 	// corners sits at z = (n + f)(1 + k) / 2 along the view axis, clamped to the far plane.
@@ -72,11 +71,13 @@ ShadowCascadeCacheFix::Fit ShadowCascadeCacheFix::FitSlice(const RE::NiCamera* v
 	return { centre.Dot(RightAxis(lightCamera)), centre.Dot(UpAxis(lightCamera)), centre.Dot(ViewAxis(lightCamera)), radius };
 }
 
-void ShadowCascadeCacheFix::PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor& desc, const Fit& fit, float halfExtent, CascadeState& state)
+void ShadowCascadeStabilityFix::PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor& desc, const Fit& fit)
 {
 	auto* camera = desc.camera.get();
 	const auto right = RightAxis(camera), up = UpAxis(camera), view = ViewAxis(camera);
 
+	// One texel of border per side: half for the centre snap below, half for bilinear filtering at the edge.
+	const float halfExtent = fit.radius * float(shadowMapSize) / float(shadowMapSize - 2);
 	// Snapping the centre to whole texels keeps every texel on the same world footprint from frame to frame.
 	const float texel = 2.0f * halfExtent / float(shadowMapSize);
 	const float u = std::floor(fit.u / texel + 0.5f) * texel;
@@ -99,7 +100,7 @@ void ShadowCascadeCacheFix::PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor&
 	RE::NiUpdateData updateData;
 	camera->Update(updateData);
 
-	// Cull to the drawn square, not the view slice, so the margin holds every caster it will show.
+	// Cull to the drawn square, not the view slice, so it holds every caster it will show.
 	// The engine's own near plane is kept as it is: casters between it and the sun (tree canopies
 	// above a low camera) are still drawn, flattened onto the near plane, and must not be culled.
 	auto& planes = CullPlanes(desc);
@@ -119,148 +120,44 @@ void ShadowCascadeCacheFix::PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor&
 	planes.cullingPlanes[P::kBottom] = InsidePlane(up, v - halfExtent, sign);
 	planes.activePlanes.set(A::kFar, A::kLeft, A::kRight, A::kTop, A::kBottom);
 	desc.cullingProcess->doCustomCullPlanes = true;
-
-	state.u = u;
-	state.v = v;
-	state.halfExtent = halfExtent;
-	state.w = fit.w;
-	state.texelSize = texel;
-	state.sign = sign;
 }
 
-void ShadowCascadeCacheFix::RejectAllCasters(RE::BSShadowLight::ShadowmapDescriptor& desc, float sign)
-{
-	// Two opposed planes leave an empty volume. Objects flagged kAlwaysDraw skip the plane test, so
-	// ShadowCasterFlagFix also withholds the passes of a reused cascade.
-	auto& planes = CullPlanes(desc);
-	using P = RE::NiFrustumPlanes::Planes;
-	const RE::NiPoint3 axis{ 0.0f, 0.0f, 1.0f };
-	planes.cullingPlanes[P::kNear] = InsidePlane(axis, 1e30f, sign);
-	planes.cullingPlanes[P::kFar] = InsidePlane(axis * -1.0f, 1e30f, sign);
-	planes.activePlanes.set(RE::NiFrustumPlanes::ActivePlane::kNear, RE::NiFrustumPlanes::ActivePlane::kFar);
-	desc.cullingProcess->doCustomCullPlanes = true;
-}
-
-void ShadowCascadeCacheFix::OnCamerasUpdated(RE::BSShadowDirectionalLight* light, const RE::NiCamera* viewCamera)
+void ShadowCascadeStabilityFix::OnCamerasUpdated(RE::BSShadowDirectionalLight* light, const RE::NiCamera* viewCamera)
 {
 	const auto* shadowSceneNode = globals::game::smState->shadowSceneNode[0];
 	if (!viewCamera || !shadowSceneNode || shadowSceneNode->GetRuntimeData().sunShadowDirLight != light || !GetShadowMapSize())
 		return;
-	// A load screen swaps the loaded cells under the cached slices, so draw everything fresh after one.
-	if (sunLight != light || globals::state->IsMainOrLoadingMenuOpen()) {
-		sunLight = light;
-		for (auto& state : cascades)
-			state.valid = false;
-	}
 
 	auto& descriptors = light->GetRuntimeData().shadowmapDescriptors;
 	const auto& sun = light->GetShadowDirectionalLightRuntimeData();
 	const uint32_t count = std::min<uint32_t>(descriptors.size(), kMaxCascades);
-	cascadeCount = count;
-
-	for (uint32_t i = 0; i < kMaxCascades; ++i) {
-		auto& state = cascades[i];
-		state.reused = false;
-		if (i >= count)
-			state.valid = false;
-	}
-
-	std::array<Fit, kMaxCascades> fits{};
-	std::array<bool, kMaxCascades> placeable{};
-	std::array<bool, kMaxCascades> reusable{};
-	// Set when a cached cascade is redrawn this frame, so a cascade whose reuse just ran out waits one frame.
-	bool cachedRedraw = false;
+	farAccumulator = count >= 2 ? descriptors[count - 1].shaderAccumulator.get() : nullptr;
 
 	for (uint32_t i = 0; i < count; ++i) {
 		auto& desc = descriptors[i];
-		auto& state = cascades[i];
-		state.accumulator = desc.shaderAccumulator.get();
 		auto* camera = desc.camera.get();
-		if (!camera || !desc.cullingProcess || camera->parent) {
-			state.valid = false;
+		if (!camera || !desc.cullingProcess || camera->parent)
 			continue;
-		}
-		placeable[i] = true;
-
-		const Fit& fit = fits[i] = FitSlice(viewCamera, camera, sun.startSplitDistances[i], sun.endSplitDistances[i]);
-
-		// The margin is the slack: the slice may drift that far, along the sun too, before it must be redrawn.
-		const float slack = state.halfExtent - fit.radius;
-		const bool covered = state.valid && std::abs(fit.u - state.u) <= slack && std::abs(fit.v - state.v) <= slack && std::abs(fit.w - state.w) <= slack;
-		// The engine nudges the sun vector every frame; redraw once it has turned about a texel at the slice's edge.
-		const float maxTurn = state.texelSize / fit.radius;
-		const bool sunSame = state.valid && 1.0f - state.sunVector.Dot(sun.sunVector) <= 0.5f * maxTurn * maxTurn;
-		reusable[i] = kMaxReuseFrames[i] && covered && sunSame;
-		if (kMaxReuseFrames[i] && !reusable[i])
-			cachedRedraw = true;
-	}
-
-	for (uint32_t i = 0; i < count; ++i) {
-		if (!placeable[i])
-			continue;
-		auto& desc = descriptors[i];
-		auto& state = cascades[i];
-		const uint32_t maxReuse = kMaxReuseFrames[i];
-
-		// Staggers timed redraws so two cached cascades never redraw on the same frame; a cascade that no
-		// longer covers its slice is always redrawn at once, and a deferred one waits at most a frame.
-		const bool defer = cachedRedraw && state.framesReused == maxReuse;
-		if (reusable[i] && (state.framesReused < maxReuse || defer)) {
-			state.reused = true;
-			++state.framesReused;
-			RejectAllCasters(desc, state.sign);
-			continue;
-		}
-		if (maxReuse)
-			cachedRedraw = true;
-
-		const Fit& fit = fits[i];
-		const float halfExtent = fit.radius * (1.0f + (maxReuse ? kReuseMargin : 0.0f));
-		PlaceCascade(desc, fit, halfExtent, state);
-		state.sunVector = sun.sunVector;
-		state.framesReused = 0;
-		state.valid = true;
+		PlaceCascade(desc, FitSlice(viewCamera, camera, sun.startSplitDistances[i], sun.endSplitDistances[i]));
 	}
 }
 
-bool ShadowCascadeCacheFix::TrySkipCascade(const RE::BSShadowDirectionalLight* light, RE::BSShadowLight::ShadowmapDescriptor& desc, uint32_t& renderedCount)
+bool ShadowCascadeStabilityFix::SkipsTerrain(const RE::BSShaderAccumulator* accumulator)
 {
-	if (light != sunLight || desc.shadowmapIndex >= kMaxCascades)
-		return false;
-	const auto& state = cascades[desc.shadowmapIndex];
-	if (!state.reused)
-		return false;
-	// The slice keeps its depth, so it keeps the transform it was drawn with as well.
-	desc.lightTransform = state.lightTransform;
-	++renderedCount;
-	return true;
-}
-
-void ShadowCascadeCacheFix::CascadeDrawn(const RE::BSShadowDirectionalLight* light, const RE::BSShadowLight::ShadowmapDescriptor& desc)
-{
-	if (light != sunLight || desc.shadowmapIndex >= kMaxCascades)
-		return;
-	auto& state = cascades[desc.shadowmapIndex];
-	state.lightTransform = desc.lightTransform;
-	++state.drawCount;
-}
-
-bool ShadowCascadeCacheFix::SkipsTerrain(const RE::BSShaderAccumulator* accumulator)
-{
-	if (!accumulator || cascadeCount < 2 || cascades[cascadeCount - 1].accumulator != accumulator)
+	if (!accumulator || accumulator != farAccumulator)
 		return false;
 	auto& terrainShadows = globals::features::terrainShadows;
 	return terrainShadows.settings.ReplaceFarCascadeTerrain && terrainShadows.IsShadowMapReady();
 }
 
-bool ShadowCascadeCacheFix::BSShadowDirectionalLight_UpdateCamera::thunk(RE::BSShadowDirectionalLight* light, const RE::NiCamera* viewCamera)
+bool ShadowCascadeStabilityFix::BSShadowDirectionalLight_UpdateCamera::thunk(RE::BSShadowDirectionalLight* light, const RE::NiCamera* viewCamera)
 {
 	const bool result = func(light, viewCamera);
 	OnCamerasUpdated(light, viewCamera);
 	return result;
 }
 
-void ShadowCascadeCacheFix::Install()
+void ShadowCascadeStabilityFix::Install()
 {
 	stl::write_vfunc<0x10, BSShadowDirectionalLight_UpdateCamera>(RE::VTABLE_BSShadowDirectionalLight[0]);
 }

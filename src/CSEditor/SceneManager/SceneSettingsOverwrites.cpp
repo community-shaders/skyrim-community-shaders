@@ -1,7 +1,11 @@
 #include "SceneSettingsOverwrites.h"
 
 #include "Feature.h"
+#include "Presets/PostProcessingPresets.h"
+#include "Presets/PresetActivation.h"
+#include "Presets/UnifiedPresetCatalog.h"
 #include "Utils/FileSystem.h"
+#include "Utils/SettingsCatalog.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -23,9 +27,9 @@ namespace SceneSettingsOverwrites
 	bool AddOverwriteEntryIfUnique(std::vector<SceneSettingsManager::SettingEntry>& entries,
 		SceneSettingsManager::SettingEntry&& entry, std::string_view context)
 	{
-		// Files are scanned lexicographically. The first overwrite for an address and period wins.
+		// Packs are scanned highest priority first, each one's files lexicographically: the first value for an address and period wins.
 		if (HasOverwriteEntryForPeriod(entries, entry)) {
-			logger::warn("[SceneSettings] Duplicate {} overwrite for {}.{} ({}) skipped",
+			logger::debug("[SceneSettings] Duplicate {} overwrite for {}.{} ({}) skipped",
 				context, entry.featureShortName, entry.settingKey, entry.sourceFilename);
 			return false;
 		}
@@ -60,6 +64,27 @@ namespace SceneSettingsOverwrites
 		return period != SceneSettingsManager::TimeOfDayPeriod::Count ?
 		           std::format("{} - {}", sceneLabel, SceneSettingsManager::GetPeriodName(period)) :
 		           std::string(sceneLabel);
+	}
+
+	/** @brief Writes an overwrite file, refusing one past the size discovery reads. */
+	static bool WriteOverwriteJson(const std::filesystem::path& path, const json& data)
+	{
+		if (data.dump(kOverwriteJsonIndent).size() > kMaxSceneOverwriteFileSize) {
+			logger::error("[SceneSettings] Refusing to write overwrite file '{}' larger than {} bytes",
+				Util::PathHelpers::ToUtf8(path), kMaxSceneOverwriteFileSize);
+			return false;
+		}
+		return Util::FileHelpers::WriteJsonAtomically(path, data, kOverwriteJsonIndent, "overwrite file");
+	}
+
+	/** @brief The time-of-day mode an overwrite document records, or null without one. */
+	static json* FindTimeOfDayMode(json& data)
+	{
+		const auto metadata = data.find(kMetadataKey);
+		if (metadata == data.end() || !metadata->is_object())
+			return nullptr;
+		const auto mode = metadata->find(kTimeOfDayEnabledKey);
+		return mode != metadata->end() ? &*mode : nullptr;
 	}
 
 	bool WriteGroupedOverwriteFile(const std::filesystem::path& allowedRoot, const std::filesystem::path& path,
@@ -148,7 +173,71 @@ namespace SceneSettingsOverwrites
 		if (entryDeletions.empty())
 			metadata.erase(kMetadataEntryDeletionsKey);
 
-		return Util::FileHelpers::WriteJsonAtomically(path, data, kOverwriteJsonIndent, "overwrite file");
+		return WriteOverwriteJson(path, data);
+	}
+
+	bool RemoveOverwriteFileEntries(const std::filesystem::path& path, const std::string& featureShortName,
+		const std::vector<const SceneSettingsManager::SettingEntry*>& entries)
+	{
+		if (entries.empty())
+			return true;
+		json data;
+		if (!ReadBoundedSceneJson(path, data))
+			return true;
+		if (PresetActivation::SceneFeatureName(path, data) != featureShortName)
+			return true;
+
+		bool changed = false;
+		for (const auto* entry : entries) {
+			changed |= RemoveObjectValueAtPath(data, entry->settingPath, 0, entry->settingKey);
+			if (const auto metadata = data.find(kMetadataKey); metadata != data.end() && metadata->is_object())
+				for (const auto* key : { kMetadataEntryDeletionsKey, kMetadataEntryTransitionsKey })
+					if (const auto states = metadata->find(key); states != metadata->end())
+						RemoveObjectValueAtPath(*states, entry->settingPath, 0, entry->settingKey);
+		}
+		if (!changed)
+			return true;
+
+		auto settings = data;
+		Util::Settings::EraseMetadataKeys(settings);
+		if (settings.empty()) {
+			std::error_code ec;
+			std::filesystem::remove(path, ec);
+			return !ec;
+		}
+		return WriteOverwriteJson(path, data);
+	}
+
+	bool OverwriteFileHasAnySetting(const std::filesystem::path& path, const std::string& featureShortName,
+		const std::vector<const SceneSettingsManager::SettingEntry*>& entries)
+	{
+		json data;
+		return ReadBoundedSceneJson(path, data) && PresetActivation::SceneFeatureName(path, data) == featureShortName &&
+		       std::ranges::any_of(entries, [&](const auto* entry) {
+				   const auto* node = GetObjectAtPath(data, entry->settingPath);
+				   return node && node->contains(entry->settingKey);
+			   });
+	}
+
+	bool HasOtherTimeOfDayMode(const std::filesystem::path& path, bool timeOfDayEnabled)
+	{
+		json data;
+		if (!ReadBoundedSceneJson(path, data))
+			return false;
+		const auto* mode = FindTimeOfDayMode(data);
+		return mode && *mode != json(timeOfDayEnabled);
+	}
+
+	bool SetOverwriteFileTimeOfDayMode(const std::filesystem::path& path, bool timeOfDayEnabled)
+	{
+		json data;
+		if (!ReadBoundedSceneJson(path, data))
+			return true;
+		auto* mode = FindTimeOfDayMode(data);
+		if (!mode || *mode == json(timeOfDayEnabled))
+			return true;
+		*mode = timeOfDayEnabled;
+		return WriteOverwriteJson(path, data);
 	}
 
 	bool ParseOverwriteFileEntries(const std::filesystem::path& filePath,
@@ -215,6 +304,13 @@ namespace SceneSettingsOverwrites
 		if (!SSM::IsFeatureAllowedForType(allowedType, featureShortName)) {
 			logger::warn("[SceneSettings] Overwrite '{}' feature '{}' is not allowed for {} - skipping",
 				Util::PathHelpers::ToUtf8(filePath), featureShortName, SSM::GetSceneTypeName(allowedType));
+			return false;
+		}
+
+		if (featureShortName == PostProcessingPresets::kFeatureShortName &&
+			UnifiedPresetCatalog::IsPipelineNeutralPack(Util::PathHelpers::GetUnifiedPackPath(SSM::GetOverwritePackId(filePath)))) {
+			logger::warn("[SceneSettings] Overwrite '{}' skipped: a Baseline preset cannot carry Post Processing scene settings",
+				Util::PathHelpers::ToUtf8(filePath));
 			return false;
 		}
 

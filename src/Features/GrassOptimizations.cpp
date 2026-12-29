@@ -151,10 +151,10 @@ void GrassOptimizations::DrawSettings()
 		ImGui::Spacing();
 		ImGui::SeparatorText(T(TKEY("mesh_lod"), "Detail & LOD"));
 
-		ImGui::SliderFloat(T(TKEY("full_detail_pixel_size"), "Full-Detail Pixel Size"), &settings.FullDetailPixelSize, 4.0f, 128.0f, "%.1f px");
+		ImGui::SliderFloat(T(TKEY("full_detail_pixel_size"), "Thin Grass Below"), &settings.FullDetailPixelSize, 4.0f, 128.0f, "%.1f px");
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("full_detail_pixel_size_tooltip"),
-								  "Instances whose on-screen radius is at or above this render at full density. Below it, density decreases toward Minimum Density as instances get smaller on screen. Increasing this setting starts thinning closer grass."));
+								  "Grass that is visually smaller than this on screen is gradually thinned out, down to Minimum Density. Raise it to thin grass closer to you and improve performance. Lower it to keep distant grass thicker."));
 		}
 
 		ImGui::SliderFloat(T(TKEY("simple_shading_px"), "Simple Shading Below"), &settings.SimpleShadingPixelSize, 0.0f, 32.0f, "%.1f px");
@@ -192,7 +192,7 @@ void GrassOptimizations::DrawSettings()
 		ImGui::SliderFloat(T(TKEY("mesh_lod_band"), "Mesh LOD Transition Band"), &settings.MeshLODBandPixels, 0.0f, 16.0f, "%.1f px");
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("mesh_lod_band_tooltip"),
-								  "The range of on-screen sizes over which a random amount of meshes are swapped out before completely transitioning to the next LOD. Applies to both transitions. A wider range results in a smoother transition."));
+								  "The range of on-screen sizes over which a random amount of meshes are swapped out before completely transitioning to the next LOD. Applies to both transitions. A wider range results in a smoother transition. Grass without a middle LOD mesh always uses a wide range for its far transition."));
 		}
 
 		ImGui::EndDisabled();

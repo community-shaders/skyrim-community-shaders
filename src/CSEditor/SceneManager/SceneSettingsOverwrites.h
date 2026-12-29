@@ -50,6 +50,27 @@ namespace SceneSettingsOverwrites
 		const std::vector<const SceneSettingsManager::SettingEntry*>& entries,
 		const json& extraMetadata = json::object());
 
+	/**
+	 * @brief Drops settings, with their deletion and transition metadata, from an overwrite file of the given feature.
+	 * A file for another feature, or that discovery cannot read, is left alone, and one left without settings is deleted.
+	 * @return False when the file could not be updated.
+	 */
+	bool RemoveOverwriteFileEntries(const std::filesystem::path& path, const std::string& featureShortName,
+		const std::vector<const SceneSettingsManager::SettingEntry*>& entries);
+
+	/** @brief Whether an overwrite file of the given feature holds any of the settings, so RemoveOverwriteFileEntries would change it. */
+	bool OverwriteFileHasAnySetting(const std::filesystem::path& path, const std::string& featureShortName,
+		const std::vector<const SceneSettingsManager::SettingEntry*>& entries);
+
+	/** @brief Whether an overwrite file records a time-of-day mode other than the given one. */
+	bool HasOtherTimeOfDayMode(const std::filesystem::path& path, bool timeOfDayEnabled);
+
+	/**
+	 * @brief Sets the time-of-day mode of a file that records one. Files without a mode, or that discovery cannot read, are left alone.
+	 * @return False when the file could not be written.
+	 */
+	bool SetOverwriteFileTimeOfDayMode(const std::filesystem::path& path, bool timeOfDayEnabled);
+
 	/** @param timeOfDayEnabled Receives the file's `timeOfDayEnabled` metadata, if it has any. */
 	bool ParseOverwriteFileEntries(const std::filesystem::path& filePath,
 		SceneSettingsManager::SceneType allowedType, bool requireNumeric,

@@ -255,6 +255,8 @@ public:
 	void DrawSunRays();
 
 	void OnSkyUpdateColors(RE::Sky* a_sky);
+	/** @brief Applies the preset's direct lighting grade to a sunlight colour; unchanged while the effect is off. */
+	RE::NiColor GradeSunlight(const RE::NiColor& a_color) const;
 	void OverrideWeather(RE::Sky* a_sky);
 	void CheckCommonData();
 	void OverridePointLightColor(float3& a_color);

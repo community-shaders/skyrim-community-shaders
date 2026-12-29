@@ -93,7 +93,7 @@ private:
 	/** @brief Edge of every header icon button: the action icons, Home, issues and Go to all share it. */
 	static float GetHeaderIconSize(bool docked, float uiScale);
 	/**
-	 * @brief Draws the Home button and, while feature issues exist, the red issues button after it.
+	 * @brief Draws the Home button and, while feature issues or preset notices exist, the issues button after it.
 	 * @return The total width taken, including the gaps after each button.
 	 */
 	static float RenderNavButtons(bool docked, ImVec2 min, float size, float gap);

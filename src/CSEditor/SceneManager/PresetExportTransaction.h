@@ -34,8 +34,6 @@ public:
 		std::error_code ec;
 		if (!preserveBackup)
 			std::filesystem::remove_all(workspace, ec);
-		else
-			std::ofstream(workspace / kRetainedMarker).put('\n');
 	}
 
 	bool Prepare()
@@ -79,7 +77,7 @@ public:
 	const std::filesystem::path& Root() const { return staged; }
 
 	/** @brief Marks the target as changed by writes made outside the staging folder, so a rollback restores it. */
-	void TrackExternalWrites() { targetTouched = true; }
+	void TrackExternalWrites() { MarkTargetTouched(); }
 
 	bool Commit()
 	{
@@ -92,7 +90,7 @@ public:
 				const auto contents = exists ? Read(staged / relative) : std::string{};
 				if (existed && exists && Read(backup / relative) == contents)
 					continue;
-				targetTouched = true;
+				MarkTargetTouched();
 				if (exists) {
 					std::filesystem::create_directories((target / relative).parent_path());
 					if (!Util::FileHelpers::WriteFileAtomically(target / relative, contents, "preset export"))
@@ -112,6 +110,19 @@ public:
 	}
 
 private:
+	/** @brief Marks the backup as needed before the first write to the target, so it outlives a process that stops midway. */
+	void MarkTargetTouched()
+	{
+		if (targetTouched)
+			return;
+		std::ofstream marker(workspace / kRetainedMarker, std::ios::binary);
+		marker << Util::PathHelpers::ToUtf8(target) << '\n';
+		marker.close();
+		if (!marker)
+			throw std::runtime_error("Could not mark the backup of " + Util::PathHelpers::ToUtf8(target));
+		targetTouched = true;
+	}
+
 	void Rollback()
 	{
 		targetTouched = false;
@@ -174,8 +185,11 @@ private:
 			std::error_code ec;
 			for (const auto& entry : std::filesystem::directory_iterator(tempRoot)) {
 				const auto name = Util::PathHelpers::ToUtf8(entry.path().filename());
-				if (name.starts_with(kWorkspacePrefix) && !name.starts_with(ownPrefix) &&
-					!std::filesystem::exists(entry.path() / kRetainedMarker, ec))
+				if (!name.starts_with(kWorkspacePrefix) || name.starts_with(ownPrefix))
+					continue;
+				if (std::filesystem::exists(entry.path() / kRetainedMarker, ec))
+					logger::warn("[SceneSettings] An earlier preset export did not finish. Its backup is kept at '{}'", Util::PathHelpers::ToUtf8(entry.path()));
+				else
 					std::filesystem::remove_all(entry.path(), ec);
 			}
 		} catch (const std::exception& e) {
@@ -207,7 +221,7 @@ private:
 	}
 
 	static constexpr std::string_view kWorkspacePrefix = "cspex_";
-	/// Marks a workspace whose backup a failed rollback still needs, so later exports leave it alone.
+	/// Names the target of a workspace whose backup may be its last complete copy, so later exports leave it alone.
 	static constexpr const char* kRetainedMarker = "backup-retained";
 
 	std::filesystem::path target;

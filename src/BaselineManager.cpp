@@ -2,6 +2,7 @@
 
 #include "Feature.h"
 #include "FeatureIssues.h"
+#include "I18n/I18n.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "Util.h"
 #include "Utils/FileSystem.h"
@@ -32,27 +33,40 @@ namespace
 		if (std::exchange(reported, true))
 			return;
 		size_t count = 0;
+		std::string paths;
 		try {
 			std::error_code ec;
-			for (const auto& entry : std::filesystem::directory_iterator(Util::PathHelpers::GetCommunityShaderPath() / "Overrides", ec))
-				count += entry.path().extension() == ".json" ? 1 : 0;
+			for (const auto& entry : std::filesystem::directory_iterator(Util::PathHelpers::GetCommunityShaderPath() / "Overrides", ec)) {
+				if (entry.path().extension() != ".json")
+					continue;
+				++count;
+				paths += Util::PathHelpers::ToUtf8(entry.path()) + "\n";
+			}
 		} catch (const std::filesystem::filesystem_error& e) {
 			logger::warn("Could not scan the legacy Overrides folder: {}", e.what());
 		}
 		if (count == 0)
 			return;
 
-		const auto message = std::format(
-			"{} old-format override file(s) in CommunityShaders/Overrides are not compatible anymore and are no longer read. "
-			"Update them to the new Baseline format: move feature files into the Baseline folder of a preset pack "
-			"(Presets/<Name>/Baseline/) and enable that pack on the Presets page. "
-			"Global files (*_Global.json) cannot be moved, as Baseline packs only hold feature settings; "
-			"set those values again in the menu.",
-			count);
-		logger::warn("{}", message);
-		FeatureIssues::FeatureFileInfo fileInfo;
-		fileInfo.featureName = "Overrides";
-		FeatureIssues::AddFeatureIssue("Overrides", "unknown", message, FeatureIssues::FeatureIssueInfo::IssueType::BASELINE_FAILED, fileInfo);
+		logger::warn("{} old-format override file(s) are no longer read:\n{}", count, paths);
+		const auto message = [count] {
+			return I18n::GetSingleton()->Format("menu.issues.notice_old_overrides", { { "count", std::to_string(count) } },
+				"Old override files that are no longer used: {count}");
+		};
+		const auto details = [paths] {
+			const char* guidance = T("menu.issues.notice_old_overrides_tooltip",
+				"These files are in the CommunityShaders/Overrides folder. Delete them to stop seeing this.\n\n"
+				"To keep using a feature's file, move it to Presets/<Name>/Baseline/ and turn that preset on. "
+				"Files ending in _Global.json can't be moved, so set those values again in the menu.");
+			return std::format("{}\n{}", paths, guidance);
+		};
+		FeatureIssues::AddPresetNotice({ .message = message, .details = details, .keepOnRefresh = true });
+	}
+
+	/** @brief Tooltip line naming the file a preset notice is about. */
+	std::string NoticeFileLine(const std::string& filePath)
+	{
+		return I18n::GetSingleton()->Format("menu.issues.notice_file", { { "path", filePath } }, "File: {path}");
 	}
 
 	/** @brief Erases one setting leaf, then any groups it leaves empty. */
@@ -71,6 +85,7 @@ namespace
 size_t BaselineManager::DiscoverFiles()
 {
 	ReportLegacyOverrides();
+	FeatureIssues::ClearPresetFileNotices();
 	files.clear();
 	featureFileMap.clear();
 	++revision;
@@ -151,8 +166,13 @@ size_t BaselineManager::DiscoverDirectory(const std::filesystem::path& directory
 			// Checked against the build rather than load state: discovery runs before features load at boot.
 			const auto featureName = ParseBaselineFeatureName(entry.path());
 			if (!Feature::IsFeatureKnown(featureName)) {
-				logger::warn("Baseline file {} targets '{}', which is not a feature in this build; skipping", Util::PathHelpers::ToUtf8(entry.path()), featureName);
-				ReportFailure(packId, featureName, "Feature is not part of this Community Shaders build", entry.path());
+				const auto path = Util::PathHelpers::ToUtf8(entry.path());
+				logger::warn("Baseline file {} targets '{}', which is not a feature in this build; skipping", path, featureName);
+				const auto message = [packId, featureName] {
+					return I18n::GetSingleton()->Format("menu.issues.notice_missing_feature", { { "preset", packId }, { "feature", featureName } },
+						"{preset}: skipped {feature}, which this version doesn't have.");
+				};
+				FeatureIssues::AddPresetNotice({ .message = message, .details = [path] { return NoticeFileLine(path); } });
 				continue;
 			}
 
@@ -171,7 +191,7 @@ size_t BaselineManager::DiscoverDirectory(const std::filesystem::path& directory
 					filesLoaded++;
 					logger::info("Loaded Baseline file: {} for {}", file.packId, file.featureName);
 				} else {
-					ReportFailure(packId, featureName, "File could not be loaded or parsed", entry.path());
+					ReportFailure(packId, featureName, "The file is damaged or not a valid preset file.", entry.path());
 				}
 			} catch (const std::exception& e) {
 				logger::info("Error loading Baseline file {}: {}", Util::PathHelpers::ToUtf8(entry.path()), e.what());
@@ -215,7 +235,7 @@ size_t BaselineManager::ApplyBaselines(const std::string& featureName, json& fea
 				appliedCount++;
 			} catch (const std::exception& e) {
 				logger::info("Failed to apply Baseline file from {} to {}: {}", file.packId, featureName, e.what());
-				ReportFailure(file.packId, featureName, "Failed to apply: " + std::string(e.what()), Util::PathHelpers::FromUtf8(file.filePath));
+				ReportFailure(file.packId, featureName, e.what(), Util::PathHelpers::FromUtf8(file.filePath));
 			}
 		}
 	}
@@ -525,7 +545,7 @@ void BaselineManager::PruneUnknownKeys(BaselineFile& file, const json& featureJs
 		return;
 	std::vector<std::string> pruned;
 	// Baselines apply before features load.
-	const auto* feature = Feature::FindAnyFeatureByShortName(file.featureName);
+	auto* feature = Feature::FindAnyFeatureByShortName(file.featureName);
 	Util::Settings::PruneUnknownSettingKeys(file.values, featureJson, "", pruned, feature ? feature->GetSettingMapEntrySchemas() : nullptr);
 	if (pruned.empty())
 		return;
@@ -533,12 +553,21 @@ void BaselineManager::PruneUnknownKeys(BaselineFile& file, const json& featureJs
 	for (const auto& key : pruned)
 		keys += (keys.empty() ? "" : ", ") + key;
 	logger::warn("Ignored unrecognized keys in Baseline file from {} to {}: {}", file.packId, file.featureName, keys);
-	ReportFailure(file.packId, file.featureName, "Unrecognized settings keys: " + keys, Util::PathHelpers::FromUtf8(file.filePath), kLoadedWithIgnoredKeys);
+	const auto message = [feature, packId = file.packId, featureName = file.featureName] {
+		return I18n::GetSingleton()->Format("menu.issues.notice_skipped_settings",
+			{ { "preset", packId }, { "feature", feature ? feature->GetDisplayName() : featureName } },
+			"{preset}: skipped some outdated {feature} settings.");
+	};
+	const auto details = [keys, path = file.filePath] {
+		return std::format("{}\n{}", NoticeFileLine(path),
+			I18n::GetSingleton()->Format("menu.issues.notice_skipped_list", { { "settings", keys } }, "Skipped: {settings}"));
+	};
+	FeatureIssues::AddPresetNotice({ .message = message, .details = details });
 	file.unknownKeys.insert(file.unknownKeys.end(), pruned.begin(), pruned.end());
 }
 
 void BaselineManager::ReportFailure(const std::string& packId, const std::string& featureName, const std::string& errorMessage,
-	const std::filesystem::path& filePath, std::string_view outcome)
+	const std::filesystem::path& filePath)
 {
 	FeatureIssues::FeatureFileInfo fileInfo;
 	fileInfo.featureName = featureName;
@@ -553,12 +582,10 @@ void BaselineManager::ReportFailure(const std::string& packId, const std::string
 		fileInfo.timestampDisplay = ec ? "Unknown" : FeatureIssues::FormatFileTimestamp(fileInfo.latestTimestamp);
 	}
 
-	const auto fullErrorMessage = std::format("Baseline file for feature '{}' from preset pack '{}' {}: {}", featureName, packId, outcome, errorMessage);
-
 	FeatureIssues::AddFeatureIssue(
 		packId + "_" + featureName,  // Combined name as shortName
 		"unknown",                   // version
-		fullErrorMessage,
+		errorMessage,
 		FeatureIssues::FeatureIssueInfo::IssueType::BASELINE_FAILED,
 		fileInfo);
 }

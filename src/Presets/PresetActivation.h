@@ -7,22 +7,23 @@
 #include <algorithm>
 #include <filesystem>
 #include <map>
+#include <ranges>
 #include <string>
 
-// Mirrors Open Shaders' PresetActivation.h and PresetContent::Describe: pipeline-neutral packs stack unless they set the same address differently.
+// Mirrors Open Shaders' PresetActivation.h and PresetContent::Describe: pipeline-neutral packs stack, and an address two packs set differently is a conflict the load order settles.
 namespace PresetActivation
 {
 	using Footprint = std::map<std::string, nlohmann::json>;
 	/// Pack id → the addresses that pack sets.
 	using PackFootprints = std::map<std::string, Footprint>;
 
-	/** @brief Whether both set a scene, record or control address to different values; Baseline values never conflict. */
-	inline bool Conflicts(const Footprint& first, const Footprint& second)
+	/** @brief The scene and record addresses both set to different values; Baseline values are left out. */
+	inline auto ConflictingAddresses(const Footprint& first, const Footprint& second)
 	{
-		for (const auto& [key, value] : first)
-			if (const auto other = second.find(key); !key.starts_with("base/") && other != second.end() && value != other->second)
-				return true;
-		return false;
+		return first | std::views::filter([&second](const auto& entry) {
+			const auto other = second.find(entry.first);
+			return !entry.first.starts_with("base/") && other != second.end() && entry.second != other->second;
+		}) | std::views::keys;
 	}
 
 	/** @brief Normalizes payload addresses without narrowing Unicode filenames. */

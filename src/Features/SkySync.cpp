@@ -2,6 +2,7 @@
 #include "../I18n/I18n.h"
 #include "RE/B/BSVolumetricLightingRenderData.h"
 
+#include "Effects11.h"
 #include "LinearLighting.h"
 #include "Utils/Climate.h"
 #include "Utils/Game.h"
@@ -216,17 +217,11 @@ void SkySync::DisableOnConflict(std::string_view conflictName)
 
 void SkySync::OnSkyUpdateColors(RE::Sky* sky)
 {
-	if (!settings.Enabled || !active || !sky) {
-		directionalFlashActive = false;
+	if (!settings.Enabled || !active || !sky)
 		return;
-	}
 
 	auto& dirLight = sky->skyColor[static_cast<uint>(RE::TESWeather::ColorTypes::kSunlight)];
-	// Lightning strikes from overhead rather than the caster, so only the light under the flash is dimmed
-	const float flash = GetDirectionalFlash(sky);
-	const RE::NiColor flashLight{ std::min(flash, dirLight.red), std::min(flash, dirLight.green), std::min(flash, dirLight.blue) };
-	dirLight = (dirLight - flashLight) * GetLightFactor(settings.DimSunlightUnderHorizon) + flashLight;
-	directionalFlashActive = flashLight.red > 0.0f || flashLight.green > 0.0f || flashLight.blue > 0.0f;
+	dirLight *= GetLightFactor(settings.DimSunlightUnderHorizon);
 
 	// Only dim VL when fade toggle is enabled.
 	if (gVolumetricLighting && settings.DimVolumetricLighting)
@@ -237,9 +232,7 @@ void SkySync::ApplyMoonlightColors(RE::Sky* sky)
 {
 	moonNightWeight = 0.0f;
 	lightNightWeight = 0.0f;
-	// Only where vanilla lights from weather colours; lighting templates and rooms are left alone
-	if (!settings.Enabled || !active || !sky || !sunBelowHorizon || !sky->currentWeather || sky->mode.get() != RE::Sky::Mode::kFull ||
-		sky->extLightingOverride || sky->currentRoom || sky->previousRoom)
+	if (!settings.Enabled || !active || !sky || !sunBelowHorizon || !LightsFromWeather(sky))
 		return;
 
 	// Vanilla blends sunset into night on the climate's colour timings, which outlast the sun, so drop the time blend
@@ -256,7 +249,7 @@ void SkySync::ApplyMoonlightColors(RE::Sky* sky)
 	// Full night at once, since the light is dimmed out at the handover; undimmed, vanilla's blend avoids a pop
 	if (settings.DimSunlightUnderHorizon) {
 		auto sunlightBlend = nightBlend(RE::TESWeather::ColorTypes::kSunlight);
-		sky->SetColor(sky->skyColor[RE::TESWeather::ColorTypes::kSunlight], &sunlightBlend, GetDirectionalFlash(sky));
+		sky->SetColor(sky->skyColor[RE::TESWeather::ColorTypes::kSunlight], &sunlightBlend, 0.0f);
 		lightNightWeight = 1.0f;
 	}
 
@@ -272,12 +265,32 @@ void SkySync::ApplyMoonlightColors(RE::Sky* sky)
 		*gVolumetricLighting = BlendNightVolumetricLighting(sky, currentWeight, lastWeight);
 }
 
-float SkySync::GetDirectionalFlash(const RE::Sky* sky)
+bool SkySync::LightsFromWeather(const RE::Sky* sky)
 {
-	if (globals::features::physicalSky.lightning.OwnsWeather())
-		return 0.f;
-	// Sky::SetColor caps the added flash at 1
-	return !sky->lastWeather && gWeatherFlashDirectional ? std::min(gWeatherFlashDirectional->GetFloat() * sky->flash, 1.0f) : 0.0f;
+	return sky->currentWeather && sky->mode.get() == RE::Sky::Mode::kFull && !sky->extLightingOverride && !sky->currentRoom && !sky->previousRoom;
+}
+
+void SkySync::AddFlashAmbient(const RE::Sky* sky) const
+{
+	// As vanilla: none mid-transition, capped at 1 and the lightning colour
+	const float flash = std::min(heldFlashScale * sky->flash, 1.0f);
+	if (flash <= 0.0f || sky->lastWeather || !LightsFromWeather(sky) || !sky->sun || !sky->sun->light)
+		return;
+
+	const RE::NiColor base = sky->skyColor[RE::TESWeather::ColorTypes::kSunlight] * GetLightFactor(settings.DimSunlightUnderHorizon);
+	const auto flashed = [flash](float channel, uint8_t cap) { return std::max(channel, std::min(channel + flash, cap / 255.0f)); };
+	const auto& cap = sky->currentWeather->data.lightningColor;
+	const RE::NiColor total{ flashed(base.red, cap.red), flashed(base.green, cap.green), flashed(base.blue, cap.blue) };
+
+	auto working = [](const RE::NiColor& color) { return globals::features::linearLighting.SRGBToWorking(globals::features::effects11.GradeSunlight(color)); };
+	const RE::NiColor added = (working(total) - working(base)) * (sky->sun->light->GetLightRuntimeData().fade * LinearLighting::GetSunlightScale());
+
+	// Half on +Z, half on the mean: walls get half, undersides none
+	auto& ambient = globals::game::smState->directionalAmbientTransform;
+	const RE::NiPoint3 share{ added.red * 0.5f, added.green * 0.5f, added.blue * 0.5f };
+	for (size_t channel = 0; channel < 3; ++channel)
+		ambient.rotate.entry[channel][2] += share[channel];
+	ambient.translate += share;
 }
 
 RE::BSVolumetricLightingRenderData SkySync::GetDefaultVolumetricLighting()
@@ -332,9 +345,15 @@ void SkySync::Sky_Update::thunk(RE::Sky* sky, float deltaTime)
 {
 	auto& lightning = globals::features::physicalSky.lightning;
 	lightning.SuppressVanilla(sky);
-	func(sky, deltaTime);
-	lightning.SuppressVanilla(sky);
 	auto& skySync = globals::features::skySync;
+	// Keep the flash out of the caster's colour; AddFlashAmbient places it
+	const bool holdFlash = skySync.settings.Enabled && skySync.active && gWeatherFlashDirectional;
+	if (holdFlash)
+		skySync.heldFlashScale = std::exchange(gWeatherFlashDirectional->data.f, 0.0f);
+	func(sky, deltaTime);
+	if (holdFlash)
+		gWeatherFlashDirectional->data.f = std::exchange(skySync.heldFlashScale, 0.0f);
+	lightning.SuppressVanilla(sky);
 	if (sky && sky->sun)
 		globals::features::linearLighting.ClearSunlightColor(sky->sun->light.get());
 	skySync.PreparePendingTransitions();
@@ -910,11 +929,7 @@ void SkySync::ShadowFader::Update(const RE::Sky* sky, RE::NiPoint3 dirs[], float
 
 void SkySync::ShadowFader::SetLighting(const RE::Sky* sky, RE::NiPoint3 dir)
 {
-	// Lightning strikes from overhead: hold the light there for the whole visible flash, not just while it outshines the caster
-	if (globals::features::skySync.directionalFlashActive)
-		dir = ZenithDirection;
-	else
-		ClampDirection(dir);
+	ClampDirection(dir);
 
 	RE::NiMatrix3& m = sky->sun->light->local.rotate;
 	m.entry[0][0] = -dir.x;

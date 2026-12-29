@@ -50,7 +50,7 @@ public:
 		bool EnableMidLOD = true;
 		float MidLODPixelSize = 25.0f;
 		bool EnableFarLOD = true;
-		float FarLODPixelSize = 14.0f;
+		float FarLODPixelSize = 12.0f;
 		float MeshLODBandPixels = 3.0f;
 	};
 
