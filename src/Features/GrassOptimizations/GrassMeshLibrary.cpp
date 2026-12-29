@@ -1,6 +1,7 @@
 #include "GrassMeshLibrary.h"
 #include "Features/GrassLighting.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
+#include "Utils/VertexView.h"
 
 GrassMeshLibrary::~GrassMeshLibrary()
 {
@@ -97,8 +98,7 @@ bool GrassMeshLibrary::NeedsBasePin(RE::BSTriShape* shape)
 {
 	// Unreadable meshes keep the pin, which only ever holds a base down.
 	const auto* data = shape->GetGeometryRuntimeData().rendererData;
-	const uint32_t vertexCount = shape->GetTrishapeRuntimeData().vertexCount;
-	if (!data || !data->rawVertexData || !vertexCount)
+	if (!data)
 		return true;
 
 	using Vertex = RE::BSGraphics::Vertex;
@@ -106,22 +106,14 @@ bool GrassMeshLibrary::NeedsBasePin(RE::BSTriShape* shape)
 	if (!desc.HasFlag(Vertex::VF_COLORS))
 		return false;  // No vertex alpha: vanilla wind does not move the mesh, and the cap would change nothing.
 
-	// Grass meshes store float4 positions without setting VF_FULLPREC, so check the layout instead of the flag.
-	constexpr uint32_t kPositionSize = 4 * sizeof(float);
-	const uint32_t stride = desc.GetSize();
+	Util::VertexView vertices;
 	const uint32_t colorOffset = desc.GetAttributeOffset(Vertex::VA_COLOR);
-	if (desc.GetAttributeOffset(Vertex::VA_TEXCOORD0) != kPositionSize || colorOffset + sizeof(uint32_t) > stride)
+	if (!Util::GetVertices(shape, vertices) || colorOffset + sizeof(uint32_t) > vertices.stride)
 		return true;
 
-	const auto heightOf = [&](uint32_t vertexIndex) {
-		float height;
-		std::memcpy(&height, data->rawVertexData + static_cast<size_t>(stride) * vertexIndex + 2 * sizeof(float), sizeof(height));
-		return height;
-	};
-
 	float lowest = FLT_MAX, highest = -FLT_MAX;
-	for (uint32_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex) {
-		const float height = heightOf(vertexIndex);
+	for (uint32_t vertexIndex = 0; vertexIndex < vertices.count; ++vertexIndex) {
+		const float height = vertices(vertexIndex).z;
 		lowest = std::min(lowest, height);
 		highest = std::max(highest, height);
 	}
@@ -132,9 +124,9 @@ bool GrassMeshLibrary::NeedsBasePin(RE::BSTriShape* shape)
 	constexpr uint8_t kBaseAlpha = 26;  // About 0.1.
 	const float base = std::max(lowest, 0.0f);
 	const float baseTop = base + std::max(highest - base, 0.0f) * kBaseBand;
-	for (uint32_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex) {
-		const uint8_t alpha = data->rawVertexData[static_cast<size_t>(stride) * vertexIndex + colorOffset + 3];
-		if (alpha > kBaseAlpha && heightOf(vertexIndex) <= baseTop)
+	for (uint32_t vertexIndex = 0; vertexIndex < vertices.count; ++vertexIndex) {
+		const uint8_t alpha = vertices.raw[static_cast<size_t>(vertices.stride) * vertexIndex + colorOffset + 3];
+		if (alpha > kBaseAlpha && vertices(vertexIndex).z <= baseTop)
 			return true;
 	}
 	return false;
@@ -359,7 +351,7 @@ void GrassMeshLibrary::LoadLODMesh(LODMesh& entry, const std::string& stem, LODT
 				entry.indexCount = 3u * ts->GetTrishapeRuntimeData().triangleCount;
 				const auto& bound = ts->GetModelData().modelBound;
 				entry.boundExtent = bound.center.Length() + bound.radius;
-				entry.canopyHeight = GrassLighting::GetCanopyHeight(bound.center.z, bound.radius);
+				entry.canopyHeight = GrassLighting::GetCanopyHeight(ts);
 				entry.occlusionRadius = bound.radius + std::hypot(bound.center.x, bound.center.y, bound.center.z - 0.5f * std::abs(entry.canopyHeight));
 				entry.pinBase = NeedsBasePin(ts);
 				entry.material = FindLODMaterial(ts);

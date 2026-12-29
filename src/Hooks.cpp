@@ -357,8 +357,7 @@ namespace GrassExtensions
 			state->SetGrassFlags(shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting),
 				shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen));
 
-			const auto& bound = pass->geometry->GetModelData().modelBound;
-			state->permutationData.GrassCanopyHeight = GrassLighting::GetCanopyHeight(bound.center.z, bound.radius);
+			state->permutationData.GrassCanopyHeight = GrassLighting::GetCanopyHeight(pass->geometry->AsTriShape());
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};

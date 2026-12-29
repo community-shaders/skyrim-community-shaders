@@ -10,13 +10,13 @@
 #include <string_view>
 
 #include "CSEditor/Browser/BrowserWidgets.h"
-#include "FeatureIssues.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "IconsTabler.h"
 #include "Menu.h"
 #include "Menu/FeatureListRenderer.h"
 #include "Menu/HomePageRenderer.h"
+#include "Menu/IssuesPageRenderer.h"
 #include "Menu/MenuHeaderRenderer.h"
 #include "Menu/MenuIcons.h"
 #include "Menu/SettingsSections.h"
@@ -199,12 +199,11 @@ namespace StatusBarRenderer
 			first = false;
 		};
 
-		// Feature issues come first, in the error colour; clicking opens Needs Attention on Home
-		if (FeatureIssues::HasFeatureIssues()) {
+		// Feature issues and preset notices come first; clicking opens Needs Attention on Home
+		if (const auto issues = IssuesPageRenderer::GetIndicatorCount()) {
 			nextSegment();
-			const auto label = i18n->Format("menu.status.feature_issues",
-				{ { "count", std::to_string(FeatureIssues::GetFeatureIssues().size()) } }, "Feature issues: {count}");
-			if (Segment(row, "##StatusIssues", Icons::TI(MenuIcons::kIssues), label.c_str(), Util::Colors::GetError(),
+			const auto label = i18n->Format("menu.status.issues", { { "count", std::to_string(issues) } }, "Issues: {count}");
+			if (Segment(row, "##StatusIssues", Icons::TI(MenuIcons::kIssues), label.c_str(), IssuesPageRenderer::GetIndicatorColor(),
 					T("menu.status.issues_tooltip", "Show the issues on Home")))
 				HomePageRenderer::FocusNeedsAttention();
 		}
