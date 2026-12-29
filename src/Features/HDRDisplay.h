@@ -256,13 +256,31 @@ private:
 		winrt::com_ptr<ID3D11BlendState> original;
 		winrt::com_ptr<ID3D11BlendState> patched;
 		winrt::com_ptr<ID3D11BlendState> additive;
+		bool magicBase = false;
+		bool opaque = false;
 	};
 	std::unordered_map<ID3D11BlendState*, PatchedBlendState> patchedBlendStateCache;
 	void CacheBlendState(ID3D11BlendState* original, PatchedBlendState& entry);
 
 	// Borrowed only between the UI redirect and Present.
-	ID3D11RenderTargetView* previewTarget = nullptr;
-	void BeginPreview(ID3D11RenderTargetView* target);
+	struct Preview
+	{
+		ID3D11RenderTargetView* target = nullptr;
+		ID3D11UnorderedAccessView* magicUAV = nullptr;
+		ID3D11ShaderResourceView* before = nullptr;
+		UINT width = 0;
+		UINT height = 0;
+		bool hasLight = false;
+	} preview;
+
+	winrt::com_ptr<ID3D11ComputeShader> magicPreviewCS;
+	bool triedMagicPreviewCS = false;
+	winrt::com_ptr<ID3D11Texture2D> previewCopy;
+	winrt::com_ptr<ID3D11ShaderResourceView> previewCopySRV;
+	void BeginPreview(ID3D11RenderTargetView* target, ID3D11UnorderedAccessView* uav);
+	void TrackMagicPreview(const PatchedBlendState& entry);
+	ID3D11ShaderResourceView* SavePreviewBackground();
+	void ResolveMagicPreview();
 
 	HRESULT PresentToSwapChain(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags);
 	void DrawImGuiForPresent(bool frameGenActive, bool hdrReady);
