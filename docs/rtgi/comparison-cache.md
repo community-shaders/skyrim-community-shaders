@@ -56,7 +56,9 @@ The sizes of the Unreal caches follow from the formats and lengths of their buff
   places that rays of probes have hit. Probes always surround the camera, but only within 12 m to the sides. Beyond that, a
   turn meets new probes and new places at once.
 - **More samples per place.** A cell of the World Cache averages up to 16 frames. Ours has about eight samples for bounced
-  light and little more than one for direct light.
+  light and little more than one for direct light. Keeping direct light for two or four seconds and passing on 16 samples
+  to new cells was tried. In Riverwood the light at rest was no steadier, and after a turn it was brighter than the settled
+  light by 2 to 3 % instead of 0 to 2 %.
 
 Unreal's developers also tried to fill the World Cache from hits of rays with one light and one ray per place, which is close
 to our design, and went back to paths from pixels a few days later. Their notes name moving objects and noise as problems of

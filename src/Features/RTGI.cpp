@@ -1264,7 +1264,7 @@ void RTGI::UpdateProbes()
 	ClearArguments(*requestArguments);
 
 	Bind({}, { cacheSlots->UAV(), cacheState->UAV(), probeCounts->UAV(), cacheFree->UAV() });
-	Run(kPurgeCache, "RTGI::PurgeCache", kCacheBuckets / kGroup);
+	Run(kPurgeCache, "RTGI::PurgeCache", kCacheBuckets / kGroup / (restart ? 1 : kPurgeFrames));
 
 	constexpr uint kPerProbe = 3 * sizeof(uint);  // Offset into the arguments
 	BindFrame();
@@ -1322,7 +1322,8 @@ void RTGI::LightCache()
 	auto* scene = tracker->Views()[0];
 	auto* instances = tracker->Views()[1];
 	bind(kIrradianceView, nullptr);
-	Bind({ cacheLit->SRV(), cacheArguments->srv.get() }, { cacheIndirect->UAV(), cacheState->UAV() });
+	bind(kCacheView, nullptr);
+	Bind({ cacheLit->SRV(), cacheArguments->srv.get() }, { cacheIndirect->UAV(), cacheState->UAV(), cacheSlots->UAV() });
 	RunIndirect(kUpdateCache, "RTGI::UpdateCache", cacheArguments->resource.get(), kArguments * sizeof(uint));
 
 	Bind({ scene, instances }, { rays->UAV() });

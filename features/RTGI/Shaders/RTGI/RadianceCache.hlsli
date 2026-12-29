@@ -39,6 +39,7 @@ namespace RTGI
 	static const uint CACHE_BUCKETS = 16384;
 	static const uint CACHE_BUCKET = 16;  // Slots in each
 	static const uint CACHE_SLOTS = CACHE_BUCKETS * CACHE_BUCKET;
+	static const uint PURGE_FRAMES = 8;  // In which all buckets are searched for old tiles
 	static const uint CACHE_TILES = 131072;
 	static const uint CACHE_SIDE = 2;                         // Cells of a tile per side
 	static const uint CACHE_CELLS = CACHE_SIDE * CACHE_SIDE;  // Of the finest level
@@ -60,7 +61,7 @@ namespace RTGI
 		uint key;     // See CachePlace. 0 if the slot is free
 		uint use;     // The frame in which a ray last hit its tile
 		uint tile;    // 1 more than the number of the tile with its light. 0 if there was none left
-		uint listed;  // A bit for each cell that is lit in this frame
+		uint listed;  // A bit for each cell that is lit in this frame. UpdateCacheCS.hlsl clears them
 	};
 
 	// A cell to light, at the place that a ray has hit

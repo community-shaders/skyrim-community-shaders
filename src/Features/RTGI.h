@@ -115,6 +115,7 @@ private:
 	static constexpr uint kMostRays = 524288;  ///< Of all probes per frame
 	// Of the radiance cache. Mirrors RadianceCache.hlsli
 	static constexpr uint kCacheBuckets = 16384;
+	static constexpr uint kPurgeFrames = 8;            ///< In which all buckets are searched for old tiles
 	static constexpr uint kCacheSlots = 262144;        ///< Of the hash table
 	static constexpr uint kCacheTiles = 131072;        ///< With the light of the slots in use
 	static constexpr uint kCacheCells = 4;             ///< Of a tile, at the finest level

@@ -87,8 +87,9 @@ from the other side of a thin wall would share the cell.
 
 **Release.** A tile that no ray has hit for seven to eight seconds is released. When less than a sixteenth of the pool
 is left, one to two seconds are enough. If all slots of a bucket are in use, the one that has waited longest for a ray
-is released too, unless rays have hit all of them within the last one to two seconds. Hits that find no tile only get
-[leaked skylight](#leaked-skylight). Riverwood, the largest view measured, uses about 52,000 tiles.
+is released too, unless rays have hit all of them within the last one to two seconds. Each frame searches an eighth of
+the buckets. Hits that find no tile only get [leaked skylight](#leaked-skylight). Riverwood, the largest view measured,
+uses about 52,000 tiles, and up to 83,000 after running and turning for 20 seconds.
 
 **Moving.** When the camera moves, the cells of a place change their size. A new cell therefore starts with the light of
 the cell that is one size larger or smaller at the same place, if there is one. That light may be old, so it counts as
