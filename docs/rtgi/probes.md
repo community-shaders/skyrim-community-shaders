@@ -134,9 +134,10 @@ seconds. While more probes wait in the second group than one frame may trace, as
 doubles.
 
 The GPU cannot sort 16384 probes cheaply. The pass therefore counts them by their wait, in classes of an eighth of a
-doubling, and the counts of one frame give the class from which on the probes of the next one are due. When the camera
-turns, many probes suddenly count as seen. At most twice the budget is traced then, and the rest stays due. A random
-share of that class fills the rest of the budget.
+doubling, and the counts of one frame give the class from which on the probes of the next one are due. A random share of
+that class fills the rest of the budget. When the camera turns, many probes suddenly count as seen. At most twice the
+budget is traced then, and the rest stays due. A quick half turn in Riverwood costs 3 to 4 ms more per frame for about a
+second, new probes included.
 
 **Blending.** Diffuse light follows changes in real time, so its speed depends neither on the frame rate nor on how
 often a probe is updated. _Hysteresis_ is the share of the old value that is left after 1/60 s, 97 % by default. After a
@@ -145,12 +146,14 @@ has become much darker drops its old value, or light would linger in a room whos
 much brighter follows at a quarter of the speed, as a few rays that happen to hit a fire would make it flicker
 otherwise.
 
-**Reflections** keep at least 80 % per update, as only a few rays reach the narrow lobe of a texel. A texel also changes the
-less, the fewer rays of the update reached it. If the light itself changes, they must not wait that long. Each ray is
-therefore compared with the stored light in its direction. If the brightness of all rays together differs, the 80 % shrink,
-and beyond a limit the reflections follow at the speed of the diffuse light. The square roots are compared, from 2 % to 8 %.
-With lower limits, still interiors are less steady. After all light in Dragonsreach is halved, half of the change is visible
-after 7 s and 90 % after 14 s. After a change by 15 %, that takes 7 s and 27 s.
+**Reflections** keep at least 80 % per update, as only a few rays reach the narrow lobe of a texel. A texel also changes
+the less, the fewer rays of the update reached it. If the light itself changes, they must not wait that long. Each ray
+is therefore compared with the stored light in its direction. If the brightness of all rays together differs, the 80 %
+shrink, and beyond a limit the reflections follow at the speed of the diffuse light. The square roots are compared, from
+2 % to 8 %. With lower limits, still interiors are less steady. After all light in Dragonsreach is halved, half of the
+change is visible in reflections after 8 s and 90 % after 17 s. Diffuse light takes 3 s and 7 s. Both start with the
+delay of the radiance cache, whose bounced light follows over some seconds. The last part of the change is smaller than
+the limits, so there the 80 % slow reflections down again.
 
 Without the 80 % the reflections of a still scene would change at every update. Measured with every surface as a mirror,
 as the mean change between two pictures 1.8 s apart:

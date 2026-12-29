@@ -56,26 +56,25 @@ namespace RTGI
 	{
 		static const uint LAST = WAIT_CLASSES - 1;
 		// New probes come on top, but half of the budget remains for the others
-		float budget = max(UpdateBudget - float(CountsRW[Counter(PLACED, 0)]), 0.5 * UpdateBudget), found = 0.0;
+		float budget = max(UpdateBudget - float(CountsRW[Counter(PLACED, 0)]), 0.5 * UpdateBudget), found = 0.0, count = 0.0;
 		// A sudden change of all light may take more
 		if (Restart || CountsRW[Counter(WAITS + LAST, 1)] > uint(UpdateBudget))
 			budget *= 2.0;
-		chosen = 0;
-		share = 1.0;
-		[loop] for (uint i = 0; i < WAIT_CLASSES; i++)
+		// From the longest wait down to the class that exceeds the budget. AMD's driver loses the class if it is picked by a
+		// condition in a loop over all of them
+		chosen = WAIT_CLASSES;
+		[loop] do
 		{
-			uint candidate = LAST - i;
-			float count = float(CountsRW[Counter(WAITS + candidate, 1)]);
-			if (found < budget && found + count >= budget) {
-				chosen = candidate;
-				share = (budget - found) / count;
-			}
+			chosen--;
 			found += count;
+			count = float(CountsRW[Counter(WAITS + chosen, 1)]);
 		}
+		while (chosen > 0 && found + count < budget);
+		share = saturate((budget - found) / max(count, 1.0));
 		// In the frame of such a change, all probes move to the last class, which the counts do not show yet
 		if (Restart) {
 			chosen = LAST;
-			share = budget / max(found, 1.0);
+			share = saturate(budget / float(max(POOL - FreeProbesRW[0], 1)));
 		}
 	}
 
