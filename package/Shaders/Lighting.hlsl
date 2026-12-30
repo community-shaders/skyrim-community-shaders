@@ -1200,7 +1200,7 @@ LandscapeBlend BlendLandscapeLayers(PS_INPUT input, float2 uv, bool landscapeSea
 #			endif
 
 #			if defined(EM_VT_BAKE)
-	const float mipBias = SharedData::MipBias + TerrainVT::BakeMipBias;
+	const float mipBias = TerrainVT::BakeMipBias;
 #			else
 	const float mipBias = SharedData::MipBias;
 #			endif

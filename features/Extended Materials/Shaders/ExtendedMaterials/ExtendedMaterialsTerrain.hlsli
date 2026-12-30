@@ -401,8 +401,7 @@ void InitTerrainParallax(PS_INPUT input, float2 uv0, float heightScale)
 	view.level = TerrainVT::MipLevel(dwx, dwy);
 	// The trace walks along the major axis, so the height mip follows the footprint area (sqrt of the axes) rather than
 	// the colour's anisotropic minor axis: at grazing views that halves or quarters the samples for the same shape.
-	const float footprint = sqrt(length(dwx) * length(dwy));
-	view.heightMip = (uint)clamp(round(log2(max(footprint, 1e-6) / EM_VT_TEXEL0)), 0.0, EM_VT_MIPS - 1.0);
+	view.heightMip = (uint)round(TerrainVT::FootprintMip(sqrt(length(dwx) * length(dwy))));
 	view.valid = invertible;
 #endif
 	terrainParallax = view;
