@@ -26,6 +26,9 @@ SamplerState TerrainVTSampler : register(s7);
 
 namespace TerrainVT
 {
+	/// Source mip bias of a page bake: makes up for the detail lost when shading filters the page's texels again.
+	static const float BakeMipBias = -0.5;
+
 	/// Gamma that maps display-encoded stored albedo to the linear working spaces.
 #define EM_VT_ALBEDO_GAMMA 2.2
 
@@ -49,11 +52,11 @@ namespace TerrainVT
 #endif
 	}
 
-	/// Smallest stored legacy specular power: two 5-bit steps of the BC3 blue channel, so block compression never
-	/// rounds a legacy texel to 0, the TruePBR marker.
+	/// Smallest stored legacy specular power: far enough above 0, the TruePBR marker, that block compression never
+	/// brings a legacy texel near it.
 #define EM_VT_LEGACY_POWER_MIN (2.0 / 31.0)
 
-	/// Stored specular power of a legacy texel: sqrt(power / 255) keeps the 5-bit channel's steps fine at the
+	/// Stored specular power of a legacy texel: sqrt(power / 255) keeps the channel's steps fine at the
 	/// broad low powers Toksvig gives coarse pages. TruePBR texels store 0.
 	float EncodeSpecPower(float power)
 	{

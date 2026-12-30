@@ -15,7 +15,7 @@
 
 /**
  * @brief Landscape runtime virtual texture (sampling: ExtendedMaterialsTerrainVT.hlsli): a toroidal page table
- * over a BC3 tile pool, filled from depth feedback under an LRU. Any failure disables it with nulls bound.
+ * over a BC7 tile pool, filled from depth feedback under an LRU. Any failure disables it with nulls bound.
  */
 class TerrainVT
 {
@@ -25,7 +25,7 @@ public:
 	static constexpr uint32_t kBorder = 8;                              // EM_VT_BORDER: absorbs an 8x anisotropic footprint (EM_VT_MAX_ANISO)
 	static constexpr uint32_t kTileTexels = kPageTexels + 2 * kBorder;  // 144
 	static_assert(kTileTexels == TerrainVTCompress::kTileTexels);
-	// 4096 tiles: a 1440p view of open terrain requests about 3000 pages (9216^2 BC3 x 4 slices, 340 MB).
+	// 4096 tiles: a 1440p view of open terrain requests about 3000 pages (9216^2 BC7 x 4 slices, 340 MB).
 	static constexpr uint32_t kTilesX = 64;  // EM_VT_TILES
 	static constexpr uint32_t kTilesY = 64;  // EM_VT_TILES
 	static constexpr uint32_t kTableSize = 64;
@@ -124,7 +124,7 @@ public:
 	WorldRect BeginPage(const Page& page);
 
 	/**
-	 * @brief Compresses the scratch tile into the BC3 pool and publishes the page-table entry.
+	 * @brief Compresses the scratch tile into the BC7 pool and publishes the page-table entry.
 	 * @param complete False when loaded land over the page was missing from the bake: the page shows, and
 	 * bakes again while it is requested.
 	 */

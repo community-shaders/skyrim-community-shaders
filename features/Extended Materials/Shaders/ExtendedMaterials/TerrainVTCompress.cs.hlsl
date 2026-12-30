@@ -1,21 +1,50 @@
-// BC3 encoder for the terrain RVT bake, one thread per 4x4 block, z = slice. Bounding-box fit (van Waveren,
-// "Real-Time DXT Compression"): endpoints are the inset min/max on the block's diagonal; alpha uses the 8-value mode.
-// Output: one block per uint4, alpha in xy, colour in zw.
+// BC7 encoder for the terrain RVT bake, one thread per 4x4 block, z = slice. Mode 6 only: one RGBA line per block,
+// 7-bit endpoints with a parity bit each and 16 steps between them. Endpoints start at the corners of the block's
+// bounding box and are refitted once by least squares.
+// Output: one block per uint4, least significant bit first.
 
 Texture2DArray<float4> Scratch : register(t0);
 RWTexture2DArray<uint4> Blocks : register(u0);
 
-static const uint kBlocks = 36;  // (144 / 4) blocks per side
+static const uint kBlocks = 36;    // (144 / 4) blocks per side
+static const float kSteps = 15.0;  // highest index of a texel
 
-float3 Decode565(uint c)
+static const uint kAlbedoSlice = 0;
+static const uint kNormalSlice = 1;
+
+struct Endpoint
 {
-	return float3(float((c >> 11) & 31) / 31.0, float((c >> 5) & 63) / 63.0, float(c & 31) / 31.0) * 255.0;
+	uint4 bits;  // 7 bits per channel
+	uint parity;
+	float4 value;
+};
+
+/// Quantises an endpoint of a block spanning lo to hi in `slice`.
+Endpoint Quantise(float4 target, float4 lo, float4 hi, uint slice)
+{
+	const uint4 even = uint4(clamp(round(target * 0.5), 0.0, 127.0));
+	const uint4 odd = uint4(clamp(round((target - 1.0) * 0.5), 0.0, 127.0));
+	const float4 evenError = float4(even * 2) - target;
+	const float4 oddError = float4(odd * 2 + 1) - target;
+	bool useOdd = dot(oddError, oddError) < dot(evenError, evenError);
+	// 0 and 255 need opposite parities. Keep the exact 0 of the TruePBR marker (normal slice blue) and of missing
+	// coverage (albedo alpha), then the exact 255 of full coverage.
+	if ((slice == kAlbedoSlice && hi.a == 0.0) || (slice == kNormalSlice && hi.b == 0.0))
+		useOdd = false;
+	else if (lo.a == 255.0)
+		useOdd = true;
+
+	Endpoint endpoint;
+	endpoint.parity = useOdd ? 1 : 0;
+	endpoint.bits = useOdd ? odd : even;
+	endpoint.value = float4(endpoint.bits * 2 + endpoint.parity);
+	return endpoint;
 }
 
-uint Quantise565(float3 c)
+/// Step of `texel` along the line from `start` by `axis`, 0 to kSteps.
+float Step(float4 texel, float4 start, float4 axis)
 {
-	uint3 q = uint3(round(c * float3(31.0, 63.0, 31.0) / 255.0));
-	return (q.x << 11) | (q.y << 5) | q.z;
+	return round(saturate(dot(texel - start, axis) / max(dot(axis, axis), 1e-6)) * kSteps);
 }
 
 [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) {
@@ -32,63 +61,65 @@ uint Quantise565(float3 c)
 		hi = max(hi, texel[i]);
 	}
 
-	// Colour: run the line along the block's diagonal: red and blue flip against green where they fall as it
-	// rises (a normal's x against y), else every texel lands far off the line.
-	float3 c0rgb = hi.rgb;
-	float3 c1rgb = lo.rgb;
-	const float3 mid = (hi.rgb + lo.rgb) * 0.5;
-	float2 covariance = 0.0;
+	// The box diagonal the texels follow: a channel that falls as the widest one rises runs the other way.
+	const float4 range = hi - lo;
+	const float widest = max(max(range.r, range.g), max(range.b, range.a));
+	const float4 reference = range.r == widest ? float4(1, 0, 0, 0) : (range.g == widest ? float4(0, 1, 0, 0) : (range.b == widest ? float4(0, 0, 1, 0) : float4(0, 0, 0, 1)));
+	const float4 mid = (hi + lo) * 0.5;
+	float4 covariance = 0.0;
 	[unroll] for (uint n = 0; n < 16; ++n)
 	{
-		const float3 d = texel[n].rgb - mid;
-		covariance += d.xz * d.y;
+		const float4 d = texel[n] - mid;
+		covariance += d * dot(d, reference);
 	}
-	if (covariance.x < 0.0) {
-		c0rgb.r = lo.r;
-		c1rgb.r = hi.r;
-	}
-	if (covariance.y < 0.0) {
-		c0rgb.b = lo.b;
-		c1rgb.b = hi.b;
-	}
+	const bool4 falls = covariance < 0.0;
+	float4 start = falls ? hi : lo;
+	float4 end = falls ? lo : hi;
 
-	// Inset the box, quantise, order so colour0 > colour1 (BC3 colour is always 4-colour).
-	float3 inset = (c0rgb - c1rgb) / 16.0;
-	uint c0 = Quantise565(c0rgb - inset);
-	uint c1 = Quantise565(c1rgb + inset);
-	if (c0 < c1) {
-		uint t = c0;
-		c0 = c1;
-		c1 = t;
-	}
-	float3 p0 = Decode565(c0);
-	float3 p1 = Decode565(c1);
-	float3 axis = p0 - p1;
-	float axisLen2 = dot(axis, axis);
-	uint colourBits = 0;
-	// Position along c1 -> c0 in thirds: 0 -> index 1, 1 -> 3, 2 -> 2, 3 -> 0.
+	// Least-squares endpoints for the steps the box gives.
+	float startStart = 0.0, startEnd = 0.0, endEnd = 0.0;
+	float4 startSum = 0.0, endSum = 0.0;
 	[unroll] for (uint j = 0; j < 16; ++j)
 	{
-		float t = axisLen2 > 0.0 ? saturate(dot(texel[j].rgb - p1, axis) / axisLen2) : 0.0;
-		uint s = uint(round(t * 3.0));
-		colourBits |= ((0x2Du >> (s * 2)) & 3u) << (j * 2);
+		const float t = Step(texel[j], start, end - start) / kSteps;
+		startStart += (1.0 - t) * (1.0 - t);
+		startEnd += (1.0 - t) * t;
+		endEnd += t * t;
+		startSum += (1.0 - t) * texel[j];
+		endSum += t * texel[j];
+	}
+	const float determinant = startStart * endEnd - startEnd * startEnd;
+	if (determinant > 1e-3) {
+		start = clamp((startSum * endEnd - endSum * startEnd) / determinant, 0.0, 255.0);
+		end = clamp((endSum * startStart - startSum * startEnd) / determinant, 0.0, 255.0);
 	}
 
-	// Alpha: a0 = max, a1 = min gives the 8-value mode (a0 > a1); equal endpoints leave every index 0.
-	uint a0 = uint(hi.a);
-	uint a1 = uint(lo.a);
-	float alphaRange = float(a0) - float(a1);
-	uint2 alphaBits = 0;  // x: pixels 0-7, y: pixels 8-15, 24 bits each
+	// The refit can overshoot the block: a legacy marker below its minimum would read as TruePBR.
+	if (id.z == kNormalSlice) {
+		start.b = clamp(start.b, lo.b, hi.b);
+		end.b = clamp(end.b, lo.b, hi.b);
+	}
+
+	Endpoint e0 = Quantise(start, lo, hi, id.z);
+	Endpoint e1 = Quantise(end, lo, hi, id.z);
+	// The first texel's index drops its top bit, which must be 0.
+	if (Step(texel[0], e0.value, e1.value - e0.value) > 7.0) {
+		const Endpoint swapped = e0;
+		e0 = e1;
+		e1 = swapped;
+	}
+
+	uint2 indices = 0;  // 4 bits per texel, 0-7 in x and 8-15 in y
 	[unroll] for (uint k = 0; k < 16; ++k)
-	{
-		float t = alphaRange > 0.0 ? saturate((texel[k].a - float(a1)) / alphaRange) : 0.0;
-		uint s = uint(round(t * 7.0));
-		uint idx = s == 0 ? 1u : (s == 7 ? 0u : 8u - s);
-		alphaBits[k >> 3] |= idx << ((k & 7) * 3);
-	}
+		indices[k >> 3] |= uint(Step(texel[k], e0.value, e1.value - e0.value)) << ((k & 7) * 4);
+	// A tie can round to 8 from either end.
+	if ((indices.x & 8) != 0)
+		indices.x = (indices.x & ~15u) | 7;
 
-	uint2 alphaBlock;
-	alphaBlock.x = a0 | (a1 << 8) | ((alphaBits.x & 0xFFFFu) << 16);
-	alphaBlock.y = (alphaBits.x >> 16) | (alphaBits.y << 8);
-	Blocks[uint3(id.xy, id.z)] = uint4(alphaBlock, c0 | (c1 << 16), colourBits);
+	uint4 block;
+	block.x = (1u << 6) | (e0.bits.r << 7) | (e1.bits.r << 14) | (e0.bits.g << 21) | (e1.bits.g << 28);
+	block.y = (e1.bits.g >> 4) | (e0.bits.b << 3) | (e1.bits.b << 10) | (e0.bits.a << 17) | (e1.bits.a << 24) | (e0.parity << 31);
+	block.z = e1.parity | ((indices.x & 7) << 1) | (indices.x & ~15u);
+	block.w = indices.y;
+	Blocks[id] = block;
 }
