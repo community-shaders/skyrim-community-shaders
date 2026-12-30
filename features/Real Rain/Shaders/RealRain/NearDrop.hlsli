@@ -143,10 +143,10 @@ namespace Raindrop
 		drop.alpha = saturate(texel.w * raindropData.z * (1.0 - SharedData::realRainSettings.MotionTransparency));
 		texel.y = 1.0 - texel.y;
 
-		// Build worldspace TBN from screen-space derivatives. The billboard is camera-aligned,
-		// so dPdx/dPdy lie in the billboard plane along screen X/Y.
-		float3 T = normalize(ddx(positionWS));
-		float3 N = normalize(cross(T, -ddy(positionWS)));
+		// A drop is round: face the viewer, as the quad leans with its streak
+		float3 N = normalize(-positionWS);
+		float3 acrossScreen = ddx(positionWS);
+		float3 T = normalize(acrossScreen - dot(acrossScreen, N) * N);
 		float3 B = cross(N, T);
 		float3x3 TBN = float3x3(T, B, N);
 
@@ -167,7 +167,7 @@ namespace Raindrop
 			normalWS = -normalWS;
 
 		drop.normal = normalWS;
-		drop.view = normalize(-positionWS);
+		drop.view = N;
 		float NdotV = saturate(dot(normalWS, drop.view));
 		drop.fresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
 
