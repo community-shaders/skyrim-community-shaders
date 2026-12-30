@@ -164,9 +164,6 @@ float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mi
 		}
 
 		const float fade = nearBlendToFar * nearBlendToFar;
-		// The crossing is the surface height at the returned UV, so the shadows start from it.
-		terrainParallax.viewHit = hit && fade <= 0.0;
-		terrainParallax.viewHitRaw = (0.5 - s) * rcp(units.heightNorm);
 		surfaceHeight = float2(saturate(1.0 - s), hit ? (1.0 - fade) * smoothstep(0.0, 0.01, units.scale) : 0.0);
 		result = lerp(start + delta * s, coords, fade);
 #	if !defined(EM_TERRAIN_VT_LAND)

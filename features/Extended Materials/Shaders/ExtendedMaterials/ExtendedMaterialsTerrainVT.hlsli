@@ -102,6 +102,12 @@ namespace TerrainVT
 		return saturate((frac(level) - 0.5) * 4.0 + 0.5);
 	}
 
+	/// One of the two mips Sample blends at `level`, picked by noise in [0, 1) in proportion to their weights.
+	uint DitheredMip(float level, float noise)
+	{
+		return (uint)level + (CoarserWeight(level) > noise ? 1 : 0);
+	}
+
 	/// Finest resident page over `worldXY` from mip `mip` up: its tile and mip; false when none.
 	bool Lookup(float2 worldXY, uint mip, out uint2 tile, out uint foundMip)
 	{
