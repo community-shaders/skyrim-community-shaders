@@ -54,7 +54,7 @@ of each probe filtered with three lobes, and the irradiance atlas with a cosine 
 closest to its roughness. The composite multiplies the result by the material's reflectance over the lobe (split sum
 approximation).
 
-The narrowest lobe, with the blur between its texels, is as wide as that of a roughness of about 0.18. Smoother surfaces
+The narrowest lobe, with the blur between its texels, is as wide as that of a roughness of about 0.2. Smoother surfaces
 therefore look as blurred as that. Against real rays over the material's lobe, the mean error of the square root of the
 light is 13 to 17 % at a roughness of 0.1, and 7 to 13 % from 0.25 to 0.5.
 
@@ -66,29 +66,33 @@ than the visible sky, about twice as bright in Riverwood at noon, so rough surfa
 
 ### Traced reflections
 
-Below a roughness of about 0.18 the probes are too blurred, and water needs a sharper image still: its waves only turn
-the reflection by a few degrees, and a texel of the radiance atlas covers six. Both therefore trace rays from the
-surface. The share of the rays rises from 0 at a roughness of 0.2 to 1 at 0.15, and the probes give the rest. Nothing is
-traced above 0.2.
+Below a roughness of about 0.2 the probes are too blurred, and they never show characters. Water needs a sharper image
+still: its waves only turn the reflection by a few degrees, and a texel of the radiance atlas covers eight. Both therefore
+trace rays from the surface. The share of the rays rises from 0 at a roughness of 0.4 to 1 at 0.3, as in Lumen, and the
+probes give the rest. Nothing is traced above 0.4.
 
-The same four passes run twice, after the deferred composite for the surfaces in the G-buffer, and with `WATER` defined
-before the game's own reflection pass for water:
+The same passes run twice, after the deferred composite for the surfaces in the G-buffer, and with `WATER` defined before
+the game's own reflection pass for water:
 
-1. `MirrorDepthCS` stores the nearest depth of ever larger squares of pixels, up to 16x16.
-2. `TraceMirrorsCS` sends one ray for every other block of 2x2 pixels, in a checkerboard that swaps each frame. A ray
-   first follows the screen, in large steps through squares where it stays in front of everything. What it meets there
-   gives the light, unless it meets the back of it, as the screen shows the other side. Water, fire and other effects
-   are not drawn yet at that time, so the ray also traces them, and only them, up to that point. A ray that leaves the
-   screen, passes behind something or enters water is traced against the [dynamic BVH](scene.md#top-level-trees) and
-   listed for the next pass.
-3. `ShadeMirrorsCS` runs only for the listed rays. It traces them against the scene of the probes, without surfaces in
+1. `SelectMirrorsCS` lists the areas of 8x8 pixels with such surfaces. Without any, the passes below do nothing.
+   Otherwise the next one prepares the whole screen, and the others only run in these areas.
+2. `MirrorDepthCS` stores the nearest depth of ever larger squares of pixels, up to 16x16.
+3. `TraceMirrorsCS` sends one ray per area on surfaces above a roughness of 0.1. Smoother ones and water have a ray for
+   every other block of 2x2 pixels, in a checkerboard that swaps each frame. A ray first follows the screen, in large steps
+   through squares where it stays in front of everything. What it meets there gives the light, unless it meets the back
+   of it, as the screen shows the other side. Water, fire and other effects are not drawn yet at that time, so the ray
+   also traces them, and only them, up to that point. A ray that leaves the screen, passes behind something or enters
+   water is traced against the [dynamic BVH](scene.md#top-level-trees) and listed for the next pass.
+4. `ShadeMirrorsCS` runs only for the listed rays. It traces them against the scene of the probes, without surfaces in
    the part that the screen has shown to be empty, and for 200 m. A hit that is visible on screen takes its light from
    there. For others, the sun and the lamps are computed at the hit, and the bounced light comes from the probes around
    it, see [Bounces](shading.md#bounces). They are lit like surfaces on screen: without the _Diffuse Colour Boost_, and
    with the directional light that surfaces on screen get.
-4. `UpscaleMirrorsCS` fills in all pixels from the rays around them. For water, only rays from the same plane count. On
-   other surfaces, those from another plane or normal count very little, so they only matter where there are no better
-   ones, such as on leaves. The probes stand in where there are no rays at all.
+5. `BlurMirrorsCS` spreads the rays of surfaces above a roughness of 0.1 over the part of the screen that their lobe
+   covers, along the rows and then along the columns. Not for water.
+6. `UpscaleMirrorsCS` fills in all pixels from the rays around them. For water, only rays from the same plane count. On
+   the smoothest surfaces, those from another plane or normal count very little, so they only matter where there are no
+   better ones, such as on leaves. The probes stand in where there are no rays at all.
 
 Without _Traced Reflections_, the probes give all reflections. For water they tell how much of the game's cube map is
 covered and the light of what covers it, and the game's screen space reflections lie over this. Distant water always
@@ -97,12 +101,33 @@ works this way.
 The rays of water are traced in the game's own reflection pass, which its low preset turns off. RTGI turns the pass on
 while there is water to trace. The game's reflections then also appear on water that the rays do not cover.
 
-**Surfaces.** The deferred composite leaves out the share of the rays, and the last pass adds it. Rays are spread over
-the lobe of the surface. There is no denoiser, as lobes are narrow below a roughness of 0.2 and temporal anti-aliasing
-averages the noise. Without it, the ray follows the middle of the lobe. A normal map can turn a reflection into its own
-surface; such a ray leaves along the surface instead. Rays that leave the scene on screen show the filtered sky, or
-indoors the ambient light. The colour on screen lacks the reflections of other smooth surfaces while these are traced,
-so there the probes add them. With _Physical Sky_ and without _View Atmosphere_, the haze between the camera and the
+**Surfaces.** The deferred composite leaves out the share of the rays, and the last pass adds it.
+
+Rays in random directions within the lobe would need a denoiser above a roughness of 0.1. The one ray per area there
+instead ignores the normal map and points to the middle of the lobe, so that all rays together show a clean image of the
+surroundings, as in a flat mirror. The blur makes it as rough as the material. Its width follows from the roughness and the
+distance of what the ray hit, so reflections are sharp where an object touches the floor. Each pixel then turns its
+reflection by its own normal map and takes the light from the place in the image where that direction leads. This keeps
+the bumps at full resolution, and is how water works too. For places off screen, the edge of the image stands in.
+
+On a polished floor in Dragonsreach with the normal map, compared with the mean of many random rays, as the mean error in
+levels of 255:
+
+| At a roughness of 0.15                 | Error     | Change between frames | Time of all passes |
+| -------------------------------------- | --------- | --------------------- | ------------------ |
+| Probes only                            | 18.5      | 0.7                   | not measured alone |
+| Random rays for one of 8 pixels        | reference | 11.2                  | 5.6 ms             |
+| One ray per area with the blur         | 8.8       | 5.5                   | not measured alone |
+| **The same, turned by the normal map** | 9.9       | 1.2                   | 2.5 ms             |
+
+Without the last step the error is lower, as a blurred picture is close to the mean everywhere, but the bumps are missing.
+
+Rays of smoother surfaces are spread over the lobe, which is so narrow that temporal anti-aliasing averages the noise.
+Without it, they follow the middle of the lobe. A normal map can turn a reflection into its own surface; such a ray leaves
+along the surface instead.
+
+Rays that leave the scene on screen show the filtered sky, or indoors the ambient light. The colour on screen lacks the
+reflections of other smooth surfaces while these are traced, so there the probes add them. With _Physical Sky_ and without _View Atmosphere_, the haze between the camera and the
 surface does not dim what the rays add.
 
 **Characters and loose objects** are missing from the probes, so only traced reflections show them, up to 50 m from the

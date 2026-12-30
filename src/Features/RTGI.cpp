@@ -68,6 +68,9 @@ namespace
 	constexpr uint kRadianceTile = 24;
 	constexpr uint kBlock = 8;
 	constexpr uint kMirrorBlock = 2;
+	constexpr uint kMirrorArea = 8;
+	// The arguments for the areas with reflections: per area, per ray, for the blur, and for the whole screen. Mirrors MirrorRays.hlsli
+	constexpr uint kAreaPasses = 4;
 	constexpr uint kDebugMatch = 6;  // Last view of the traced scene
 	constexpr uint kDebugReflection = 12;
 	constexpr uint kDebugDynamic = 13;
@@ -95,6 +98,7 @@ namespace
 	constexpr uint kForwardRadianceView = 30;  // The far field follows
 	constexpr uint kForwardSkyView = 56;       // The reach atlas follows
 	constexpr uint kIrradianceView = 14;
+	constexpr uint kMirrorAreasView = 44;    // Their arguments follow
 	constexpr uint kTerrainView = 60;        // Mirrors TerrainShadows.hlsli
 	constexpr uint kTableView = 30;          // Mirrors ProbeTable in Common.hlsli
 	constexpr uint kRayDirectionsView = 43;  // Mirrors RayDirections in Common.hlsli
@@ -615,14 +619,16 @@ void RTGI::ReleaseResources()
 	for (auto* state : { &clampSampler, &wrapSampler, &borderSampler })
 		*state = nullptr;
 	constantBuffer.reset();
-	for (auto* buffer : { &forwardGrid, &lightCells, &rayDirections, &rays, &traceList, &probeUse, &probeInfo, &probeOffset, &probeCell, &probeAge, &freeProbes, &probeCounts, &requests, &blockPixels, &blockSamples, &missedPixels, &mirrorRays, &debugCounts, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &rayCells })
+	for (auto* buffer : { &forwardGrid, &lightCells, &rayDirections, &rays, &traceList, &probeUse, &probeInfo, &probeOffset, &probeCell, &probeAge, &freeProbes, &probeCounts, &requests, &blockPixels, &blockSamples, &missedPixels, &mirrorRays, &mirrorAreas, &debugCounts, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &rayCells })
 		buffer->reset();
-	for (auto* buffer : { &traceArguments, &requestArguments, &missedArguments, &mirrorArguments, &cacheArguments, &probeTable })
+	for (auto* buffer : { &traceArguments, &requestArguments, &missedArguments, &mirrorArguments, &areaArguments, &cacheArguments, &probeTable })
 		buffer->reset();
 	for (auto* buffer : { &probeReadback, &matchReadback })
 		*buffer = nullptr;
 	for (auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &mirrorDepth, &mirrorSamples, &waterReflection, &skyTexture, &filteredSky, &farFieldTexture, &packedDepth, &rawOcclusionTexture, &occlusionTexture })
 		texture->reset();
+	for (auto& texture : blurredMirrors)
+		texture.reset();
 	volumeLight.reset();
 	const auto releaseViews = [](auto& a_views) {
 		for (auto& view : a_views)
@@ -726,6 +732,8 @@ void RTGI::CreateResources()
 	mirrorDepth = MakeTexture(width, height, DXGI_FORMAT_R32_FLOAT, "RTGI::MirrorDepth", kMirrorDepthMips);
 	MakeMipViews(*mirrorDepth, mirrorDepthMips, "RTGI::MirrorDepth");
 	mirrorSamples = MakeTexture(DivideRoundUp(width, kMirrorBlock), DivideRoundUp(height, kMirrorBlock), DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::MirrorSamples");
+	for (auto& texture : blurredMirrors)
+		texture = MakeTexture(DivideRoundUp(width, kMirrorArea), DivideRoundUp(height, kMirrorArea), DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::BlurredMirrors");
 	waterReflection = MakeTexture(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::WaterReflection");
 	rawOcclusionTexture = MakeTexture(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "RTGI::RawOcclusion");
 	occlusionTexture = MakeTexture(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "RTGI::Occlusion");
@@ -750,6 +758,8 @@ void RTGI::CreateResources()
 
 	missedArguments = MakeArguments(kArguments, "RTGI::MissedArguments");
 	mirrorArguments = MakeArguments(kArguments, "RTGI::MirrorArguments");
+	areaArguments = MakeArguments(kAreaPasses * kArguments, "RTGI::AreaArguments");
+	mirrorAreas = MakeBuffer<uint>(blurredMirrors[0]->desc.Width * blurredMirrors[0]->desc.Height, "RTGI::MirrorAreas");
 	struct MirrorRay  // Mirrors MirrorRays.hlsli
 	{
 		float3 dynamicPosition;
@@ -807,8 +817,10 @@ void RTGI::CreateResources()
 		// Read and written every frame. Where video memory runs out, the game's textures give way first
 		(*texture)->resource->SetEvictionPriority(DXGI_RESOURCE_PRIORITY_HIGH);
 	}
-	for (const auto* buffer : { &rays, &rayCells, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &blockPixels, &blockSamples, &missedPixels, &mirrorRays })
+	for (const auto* buffer : { &rays, &rayCells, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &blockPixels, &blockSamples, &missedPixels, &mirrorRays, &mirrorAreas })
 		fixedBytes += Util::ResourceBytes(ResourceOf((*buffer)->SRV()).get());
+	for (const auto& texture : blurredMirrors)
+		fixedBytes += Util::ResourceBytes(texture->resource.get());
 	fixedBytes += Util::ResourceBytes(probeTable->resource.get()) + Util::ResourceBytes(packedDepth->resource.get());
 
 	tracker = new RTGIScene::SceneTracker();
@@ -896,9 +908,13 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 		L"Data\\Shaders\\RTGI\\UpscaleCS.hlsl",
 		L"Data\\Shaders\\RTGI\\GatherMissedCS.hlsl",
 		L"Data\\Shaders\\RTGI\\GatherVolumeCS.hlsl",
+		L"Data\\Shaders\\RTGI\\SelectMirrorsCS.hlsl",
+		L"Data\\Shaders\\RTGI\\SelectMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\MirrorDepthCS.hlsl",
 		L"Data\\Shaders\\RTGI\\TraceMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\ShadeMirrorsCS.hlsl",
+		L"Data\\Shaders\\RTGI\\BlurMirrorsCS.hlsl",
+		L"Data\\Shaders\\RTGI\\BlurMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\UpscaleMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\TraceMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\ShadeMirrorsCS.hlsl",
@@ -918,8 +934,10 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 			defines.push_back({ "LANDSCAPE", "" });
 		if (a_kernel == kRefitNodes)
 			defines.push_back({ "REFIT", "" });
-		if (a_kernel == kTraceWater || a_kernel == kShadeWater || a_kernel == kUpscaleWater)
+		if (a_kernel == kSelectWater || a_kernel == kTraceWater || a_kernel == kShadeWater || a_kernel == kUpscaleWater)
 			defines.push_back({ "WATER", "" });
+		if (a_kernel == kBlurMirrorsDown)
+			defines.push_back({ "DOWN", "" });
 		if (a_kernel == kBake && globals::features::hairSpecular.loaded)
 			defines.push_back({ "CS_HAIR", "" });
 		if (globals::features::ibl.loaded)
@@ -1407,8 +1425,9 @@ bool RTGI::CanTraceReflections(bool a_water)
 	if (!settings.Reflections || !settings.TraceReflections)
 		return false;
 	// All are requested at once. A pass that is missing would leave the others with old input
-	const std::array needed{ GetShader(kMirrorDepth), GetShader(a_water ? kTraceWater : kTraceMirrors), GetShader(a_water ? kShadeWater : kShadeMirrors), GetShader(a_water ? kUpscaleWater : kUpscaleMirrors) };
-	return !std::ranges::contains(needed, nullptr);
+	const std::array needed{ GetShader(a_water ? kSelectWater : kSelectMirrors), GetShader(kMirrorDepth), GetShader(a_water ? kTraceWater : kTraceMirrors), GetShader(a_water ? kShadeWater : kShadeMirrors), GetShader(a_water ? kUpscaleWater : kUpscaleMirrors) };
+	const bool blurs = a_water || (GetShader(kBlurMirrors) && GetShader(kBlurMirrorsDown));
+	return blurs && !std::ranges::contains(needed, nullptr);
 }
 
 void RTGI::TraceReflections(bool a_water, ID3D11UnorderedAccessView* a_output)
@@ -1419,8 +1438,31 @@ void RTGI::TraceReflections(bool a_water, ID3D11UnorderedAccessView* a_output)
 	const uint x = DivideRoundUp(size.x, kGroupsMerged), y = DivideRoundUp(size.y, kGroupsMerged);
 	const auto bind = [&](uint a_slot, ID3D11ShaderResourceView* a_view) { context->CSSetShaderResources(a_slot, 1, &a_view); };
 	bind(kIrradianceView, nullptr);
+
+	const std::array<ID3D11ShaderResourceView*, 2> noAreas{}, areas{ mirrorAreas->SRV(), areaArguments->srv.get() };
+	const auto bindAreas = [&](const auto& a_views) { context->CSSetShaderResources(kMirrorAreasView, static_cast<UINT>(a_views.size()), a_views.data()); };
+	bindAreas(noAreas);
+	// No groups yet. The last value is what the first becomes for the whole screen
+	const std::array<uint, kAreaPasses * kArguments> start{ 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, y, 1, x };
+	context->UpdateSubresource(areaArguments->resource.get(), 0, nullptr, start.data(), 0, 0);
+	Bind({}, { mirrorAreas->UAV(), areaArguments->uav.get() });
+	Run(a_water ? kSelectWater : kSelectMirrors, a_water ? "RTGI::SelectWater" : "RTGI::SelectMirrors", size.x, size.y);
+	const auto runAreas = [&](Kernel a_kernel, const char* a_name, uint a_pass) { RunIndirect(a_kernel, a_name, areaArguments->resource.get(), a_pass * kArguments * sizeof(uint)); };
+	enum : uint
+	{
+		kPerArea,
+		kPerRay,
+		kPerBlur,
+		kPerScreen
+	};
+	// What the areas without reflections contain, for those beside them
+	constexpr float noMirror[4]{ 0.0f, 0.0f, 0.0f, -1.0f };  // Mirrors NO_MIRROR in MirrorRays.hlsli
+	context->ClearUnorderedAccessViewFloat(mirrorSamples->uav.get(), noMirror);
+	context->ClearUnorderedAccessViewFloat(blurredMirrors[1]->uav.get(), noMirror);
+
 	Bind({}, { mirrorDepth->uav.get(), mirrorDepthMips[0].get(), mirrorDepthMips[1].get(), mirrorDepthMips[2].get(), mirrorDepthMips[3].get() });
-	Run(kMirrorDepth, a_water ? "RTGI::WaterDepth" : "RTGI::MirrorDepth", x, y);
+	bindAreas(areas);
+	runAreas(kMirrorDepth, a_water ? "RTGI::WaterDepth" : "RTGI::MirrorDepth", kPerScreen);
 
 	const auto scene = tracker->Views();
 	auto dynamic = ReflectsDynamic() ? tracker->DynamicViews() : decltype(tracker->DynamicViews()){};
@@ -1428,7 +1470,7 @@ void RTGI::TraceReflections(bool a_water, ID3D11UnorderedAccessView* a_output)
 	ClearArguments(*mirrorArguments);
 	Bind({ scene[0], scene[1] }, { mirrorRays->UAV(), mirrorArguments->uav.get(), mirrorSamples->uav.get() });
 	bind(kIrradianceView, mirrorDepth->srv.get());
-	Run(a_water ? kTraceWater : kTraceMirrors, a_water ? "RTGI::TraceWater" : "RTGI::TraceMirrors", x, y);
+	runAreas(a_water ? kTraceWater : kTraceMirrors, a_water ? "RTGI::TraceWater" : "RTGI::TraceMirrors", kPerRay);
 	dynamic = {};
 	context->CSSetShaderResources(kDynamicSceneView, static_cast<UINT>(dynamic.size()), dynamic.data());
 
@@ -1442,10 +1484,22 @@ void RTGI::TraceReflections(bool a_water, ID3D11UnorderedAccessView* a_output)
 	context->CSSetShaderResources(kCacheView, static_cast<UINT>(none.size()), none.data());
 
 	bind(kIrradianceView, nullptr);
+	if (!a_water) {
+		bind(kListView, nullptr);
+		Bind({}, { blurredMirrors[0]->uav.get() });
+		bind(kIrradianceView, mirrorSamples->srv.get());
+		runAreas(kBlurMirrors, "RTGI::BlurMirrors", kPerBlur);
+		Bind({}, { blurredMirrors[1]->uav.get() });
+		bind(kIrradianceView, blurredMirrors[0]->srv.get());
+		runAreas(kBlurMirrorsDown, "RTGI::BlurMirrorsDown", kPerBlur);
+	}
 	bind(kColorView, nullptr);  // The output of surfaces
 	Bind({}, { a_output });
 	bind(kIrradianceView, mirrorSamples->srv.get());
-	Run(a_water ? kUpscaleWater : kUpscaleMirrors, a_water ? "RTGI::UpscaleWater" : "RTGI::UpscaleMirrors", size.x, size.y);
+	if (!a_water)
+		bind(kListView, blurredMirrors[1]->srv.get());
+	runAreas(a_water ? kUpscaleWater : kUpscaleMirrors, a_water ? "RTGI::UpscaleWater" : "RTGI::UpscaleMirrors", kPerArea);
+	bindAreas(noAreas);
 	Unbind();
 }
 

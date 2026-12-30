@@ -92,8 +92,10 @@
                 ]
             }
         ],
+        "RTGI/BlurMirrorsCS.hlsl": [{ "defines": [] }, { "defines": ["DOWN"] }],
         "RTGI/PoseCS.hlsl": [{ "defines": [] }, { "defines": ["REFIT"] }],
         "RTGI/ResolveRaysCS.hlsl": [{ "defines": [] }, { "defines": ["IBL"] }],
+        "RTGI/SelectMirrorsCS.hlsl": [{ "defines": [] }, { "defines": ["WATER"] }],
         "RTGI/ShadeMirrorsCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },

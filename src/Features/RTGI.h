@@ -204,9 +204,13 @@ private:
 		kUpscale,
 		kGatherMissed,
 		kGatherVolume,
+		kSelectMirrors,
+		kSelectWater,
 		kMirrorDepth,
 		kTraceMirrors,
 		kShadeMirrors,
+		kBlurMirrors,
+		kBlurMirrorsDown,
 		kUpscaleMirrors,
 		kTraceWater,
 		kShadeWater,
@@ -321,10 +325,11 @@ private:
 	std::unique_ptr<StructuredBuffer> forwardGrid, lightCells;
 	RTGIScene::LightGrid lightGrid;
 	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, probeUse, probeInfo, probeOffset, probeCell, probeAge, freeProbes, probeCounts, requests;
-	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, mirrorRays, debugCounts;
+	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, mirrorRays, mirrorAreas, debugCounts;
 	std::unique_ptr<StructuredBuffer> cacheSlots, cacheFree, cacheDirect, cacheIndirect, cacheState, cacheUpdates, cacheLit, rayCells;
-	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, mirrorArguments, cacheArguments, probeTable;
+	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, mirrorArguments, areaArguments, cacheArguments, probeTable;
 	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, mirrorDepth, mirrorSamples, waterReflection;
+	std::array<std::unique_ptr<Texture2D>, 2> blurredMirrors;
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, farFieldTexture;
 	std::unique_ptr<Texture3D> volumeLight;  ///< Light for effects, particles and water
 	std::array<float4, 3> volumeClip{};      ///< See ForwardGrid. Zero if the last frame did not fill the volume

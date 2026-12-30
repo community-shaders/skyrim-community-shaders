@@ -169,7 +169,7 @@ namespace RTGI
 	// probes' sharpest lobe is about as wide as that of roughness 0.2, and they do not show people
 	float RayShare(float roughness)
 	{
-		static const float ROUGHEST = 0.2, FADE = 0.05;
+		static const float ROUGHEST = 0.4, FADE = 0.1;
 		return saturate((ROUGHEST - roughness) / FADE);
 	}
 

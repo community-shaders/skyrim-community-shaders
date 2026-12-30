@@ -7,7 +7,7 @@
 Texture2D<float> NearestDepth : register(t14);  // Made by MirrorDepthCS
 RWStructuredBuffer<RTGI::MirrorRay> RaysRW : register(u0);
 RWBuffer<uint> ArgumentsRW : register(u1);     // Dispatch arguments of ShadeMirrorsCS, and the number of rays in [3]
-RWTexture2D<float4> SamplesRW : register(u2);  // One texel per block: linear light multiplied by its share, and that share
+RWTexture2D<float4> SamplesRW : register(u2);  // One texel per block: linear light multiplied by its share, and SampleAlpha()
 
 namespace RTGI
 {
@@ -87,7 +87,8 @@ namespace RTGI
 		uint2 pixel = RayPixel(block);
 		Mirror mirror;
 		float3 origin, direction;
-		SamplesRW[block] = float4(0.0, 0.0, 0.0, NO_MIRROR);
+		if (IsCoarse(RoughnessAt(pixel)) && any(block != AreaBlock(pixel / MIRROR_AREA)))
+			return;
 		if (!LoadMirror(pixel, mirror))
 			return;
 		MirrorReflection(pixel, mirror, origin, direction);
@@ -114,7 +115,7 @@ namespace RTGI
 				light = float4(Fogged(ScreenLight(seen) + effect, origin + eye, direction, start), 1.0);
 			else
 				light = BeyondMirror(mirror, direction) + float4(effect, 0.0);
-			SamplesRW[block] = float4(LimitLight(light.rgb), light.a);
+			SamplesRW[block] = float4(LimitLight(light.rgb), SampleAlpha(light.a, hits ? start : RAY_LENGTH));
 			return;
 		}
 		SamplesRW[block] = 0.0;
@@ -152,10 +153,15 @@ namespace RTGI
 	}
 }
 
-// Every other block of a row
-[numthreads(4, 8, 1)] void main(uint2 id : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
+// Every other block of the listed areas
+[numthreads(32, 1, 1)] void main(uint index : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
+	static const uint PER_ROW = RTGI::MIRROR_AREA / RTGI::MIRROR_BLOCK / 2, RAYS = RTGI::MIRROR_AREA / RTGI::MIRROR_BLOCK * PER_ROW;
 	RTGI::GroupThread = thread;
-	uint2 block = uint2(id.x * 2 + ((id.y + SharedData::FrameCount) & 1), id.y);
+	uint2 area;
+	if (!RTGI::ListedArea(index / RAYS, area))
+		return;
+	uint2 at = uint2(index % PER_ROW, index % RAYS / PER_ROW);
+	uint2 block = area * (RTGI::MIRROR_AREA / RTGI::MIRROR_BLOCK) + uint2(at.x * 2 + ((at.y + SharedData::FrameCount) & 1), at.y);
 	if (all(block * RTGI::MIRROR_BLOCK < RTGI::Dimensions))
 		RTGI::TraceMirror(block);
 }

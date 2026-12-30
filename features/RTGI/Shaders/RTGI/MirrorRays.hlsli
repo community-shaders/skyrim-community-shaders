@@ -9,13 +9,16 @@
 
 // Reflections that are sharper than the probes can show: those of water, with WATER defined, and else those of smooth surfaces
 // in the G-buffer. Rays treat water as flat, and Water.hlsl distorts the result with the waves. One pixel of every other block
-// of 2x2 has a ray per frame. MirrorDepthCS prepares the depth, TraceMirrorsCS follows the rays over the screen, ShadeMirrorsCS
-// traces those that leave it or pass behind something, and UpscaleMirrorsCS fills in all pixels
+// of 2x2 has a ray per frame, or on rougher surfaces one pixel of every area of 8x8. SelectMirrorsCS lists the areas with such
+// surfaces, and nothing runs elsewhere. MirrorDepthCS prepares the depth, TraceMirrorsCS follows the rays over the screen,
+// ShadeMirrorsCS traces those that leave it or pass behind something, BlurMirrorsCS spreads those of rougher surfaces over
+// their lobe, and UpscaleMirrorsCS fills in all pixels
 namespace RTGI
 {
 	static const uint MIRROR_BLOCK = 2;
+	static const uint MIRROR_AREA = 8;        // Mirrors kMirrorArea
 	static const uint MIRROR_DEPTH_MIPS = 5;  // Up to 16x16 pixels. Mirrors kMirrorDepthMips
-	static const float NO_MIRROR = -1.0;      // In the samples, whose alpha is else the share of light from what the ray hit
+	static const float NO_MIRROR = -1.0;      // In the samples, whose alpha is else what SampleAlpha() returns
 	static const float MAX_MIRROR_LIGHT = 60000.0;
 
 	Texture2D<float4> ColorTexture : register(t15);  // The scene without water
@@ -38,6 +41,21 @@ namespace RTGI
 		float start;  // The ray is known to hit nothing before
 	};
 	static const uint NOTHING = 0xFFFFFFFF;
+
+	StructuredBuffer<uint> MirrorAreas : register(t44);  // Made by SelectMirrorsCS: x, and y in the upper half
+	Buffer<uint> AreaArguments : register(t45);
+	// The dispatch arguments in there, four values each. The last of the first four is the number of areas. Mirrors RTGI.cpp
+	static const uint PER_AREA = 0, PER_RAY = 4, PER_BLUR = 8, PER_SCREEN = 12;
+	// At 4K there can be more areas than Direct3D 11 allows groups in a row, so those per area form a rectangle
+	static const uint AREA_GROUPS_X = 256;
+
+	// False past the end of the list
+	bool ListedArea(uint index, out uint2 area)
+	{
+		uint packed = MirrorAreas[index];
+		area = uint2(packed & 0xFFFF, packed >> 16);
+		return index < AreaArguments[PER_AREA + 3];
+	}
 
 	// A pixel that rays reflect. position is relative to the camera
 	struct Mirror
@@ -76,6 +94,46 @@ namespace RTGI
 		return min(block * MIRROR_BLOCK + uint2(SharedData::FrameCount >> 1 & 1, SharedData::FrameCount >> 2 & 1), Dimensions - 1);
 	}
 
+	float RoughnessAt(uint2 pixel)
+	{
+#if defined(WATER)
+		return 0.0;
+#else
+		return 1.0 - NormalRoughnessTexture[pixel].z;
+#endif
+	}
+
+	// Whether a surface has one ray per area. These rays ignore the normal map and point to the middle of the lobe, so that
+	// together they show a clean image. The blur then replaces rays in random directions, and UpscaleMirrorsCS distorts the
+	// image by the normal map
+	bool IsCoarse(float roughness)
+	{
+#if defined(WATER)
+		return false;
+#else
+		static const float SMOOTHEST = 0.1;
+		return roughness >= SMOOTHEST;
+#endif
+	}
+
+	// The block of an area that has its ray in this frame. All eight that have one at all take turns
+	uint2 AreaBlock(uint2 area)
+	{
+		static const uint BLOCKS = MIRROR_AREA / MIRROR_BLOCK;
+		uint turn = (SharedData::FrameCount * 5 + Hash(area.x + area.y * Dimensions.x)) & 7, y = turn & 3;
+		return area * BLOCKS + uint2((turn >> 2) * 2 + ((y + SharedData::FrameCount) & 1), y);
+	}
+
+	// Alpha of a sample: for water the share of light from what the ray hit, for surfaces the distance of that
+	float SampleAlpha(float share, float range)
+	{
+#if defined(WATER)
+		return share;
+#else
+		return range;
+#endif
+	}
+
 	// False without anything that rays reflect. From below, water has none: its normal then points down. That of vertical water
 	// may be stored slightly downward
 	bool LoadMirror(uint2 pixel, out Mirror mirror)
@@ -84,10 +142,10 @@ namespace RTGI
 		float3 water = WaterMask[InputTexel(WaterMask, pixel)].xyz;
 		mirror.position = ScreenPosition(pixel, SceneDepthTexture[pixel]);
 		mirror.normal = GBuffer::DecodeNormal(water.xy);
-		mirror.roughness = 0.0;
+		mirror.roughness = RoughnessAt(pixel);
 		mirror.share = water.z > 0.0 && mirror.normal.z > -0.01 ? 1.0 : 0.0;
 #else
-		mirror.roughness = 1.0 - NormalRoughnessTexture[pixel].z;
+		mirror.roughness = RoughnessAt(pixel);
 		mirror.share = any(ReflectanceTexture[pixel] > 0.0) ? RayShare(mirror.roughness) : 0.0;
 		if (!LoadSurface(pixel, mirror.position, mirror.normal))
 			mirror.share = 0.0;
@@ -126,20 +184,33 @@ namespace RTGI
 		return dot(normal, position) > 0.0 ? -normal : normal;
 	}
 
+	// Normal of the side of a surface from which its rays start
+	float3 MirrorFace(uint2 pixel, Mirror mirror)
+	{
+#if defined(WATER)
+		return mirror.normal;
+#else
+		// Just beyond the near plane is only the first person model. The game squeezes its depth, which leaves it flat
+		static const float FIRST_PERSON_DEPTH = 18.0;  // Units. Mirrors DeferredCompositeCS.hlsl
+		return SharedData::GetScreenDepth(SceneDepthTexture[pixel]) < FIRST_PERSON_DEPTH ? mirror.normal : FaceNormal(pixel, mirror.position);
+#endif
+	}
+
+	// A normal map can point the reflection into its own surface. The ray then leaves along the surface
+	float3 LeaveFace(float3 direction, float3 face)
+	{
+		static const float LOWEST = 0.02;
+		return normalize(direction + max(LOWEST - dot(direction, face), 0.0) * face);
+	}
+
 	// Ray of a pixel. origin is relative to the camera
 	void MirrorReflection(uint2 pixel, Mirror mirror, out float3 origin, out float3 direction)
 	{
+		float3 face = MirrorFace(pixel, mirror), view = -normalize(mirror.position);
 #if defined(WATER)
-		float3 face = mirror.normal;
-		direction = reflect(normalize(mirror.position), face);
+		direction = reflect(-view, face);
 #else
-		// A normal map can point the reflection into its own surface. The ray then leaves along the surface
-		static const float LOWEST = 0.02;
-		// Just beyond the near plane is only the first person model. The game squeezes its depth, which leaves it flat
-		static const float FIRST_PERSON_DEPTH = 18.0;  // Units. Mirrors DeferredCompositeCS.hlsl
-		float3 face = SharedData::GetScreenDepth(SceneDepthTexture[pixel]) < FIRST_PERSON_DEPTH ? mirror.normal : FaceNormal(pixel, mirror.position);
-		direction = PickReflection(pixel, mirror.normal, -normalize(mirror.position), mirror.roughness);
-		direction = normalize(direction + max(LOWEST - dot(direction, face), 0.0) * face);
+		direction = LeaveFace(IsCoarse(mirror.roughness) ? LobeDirection(face, view, mirror.roughness) : PickReflection(pixel, mirror.normal, view, mirror.roughness), face);
 #endif
 		origin = mirror.position + face * MIRROR_RAY_START;
 	}

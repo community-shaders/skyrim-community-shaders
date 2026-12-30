@@ -73,7 +73,7 @@ namespace RTGI
 			result = float4(Fogged(light, origin, direction, range), 1.0);
 		else
 			result = BeyondReach(mirror, direction, range) + float4(light, 0.0);
-		SamplesRW[pixel / MIRROR_BLOCK] = float4(LimitLight(result.rgb), result.a);
+		SamplesRW[pixel / MIRROR_BLOCK] = float4(LimitLight(result.rgb), SampleAlpha(result.a, range));
 	}
 }
 

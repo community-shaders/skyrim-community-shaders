@@ -5,11 +5,61 @@ Texture2D<float4> Samples : register(t14);
 #if defined(WATER)
 RWTexture2D<float4> ReflectedRW : register(u0);  // Linear light multiplied by its share, and 1 + that share. 0 without water
 #else
+Texture2D<float4> BlurredSamples : register(t11);  // Made by BlurMirrorsCS, one texel per area
 RWTexture2D<float4> MainRW : register(u0);
 #endif
 
 namespace RTGI
 {
+#if !defined(WATER)
+	// Mean of the blurred samples around a place on screen, in pixels. They stand for the middles of their areas. weightSum is
+	// 0 without any that belongs to the plane of the mirror
+	float3 SampleAreas(float2 at, Mirror mirror, float3 face, out float weightSum)
+	{
+		static const float TOLERANCE = 4.0, TOLERANCE_SHARE = 0.01, LEAST = 1e-3;
+		float tolerance = TOLERANCE + TOLERANCE_SHARE * length(mirror.position);
+		float2 place = at / float(MIRROR_AREA) - 0.5, share = frac(place);
+		int2 first = int2(floor(place)), last = int2((Dimensions + MIRROR_AREA - 1) / MIRROR_AREA) - 1;
+		float3 light = 0.0;
+		weightSum = 0.0;
+		[unroll] for (uint i = 0; i < 4; i++)
+		{
+			int2 corner = int2(i & 1, i >> 1), area = clamp(first + corner, 0, last);
+			float4 found = BlurredSamples[area];
+			uint2 from = RayPixel(AreaBlock(area));
+			if (found.a < 0.0 || abs(dot(ScreenPosition(from, SceneDepthTexture[from]) - mirror.position, face)) > tolerance)
+				continue;
+			float2 near = corner ? share : 1.0 - share;
+			float weight = near.x * near.y + LEAST;
+			light += weight * found.rgb;
+			weightSum += weight;
+		}
+		return light / max(weightSum, LEAST);
+	}
+
+	// Light from the blurred samples, which show a flat mirror. The normal map turns the reflection of a pixel towards another
+	// place, and that place is somewhere else in the image, or at its edge if it is off screen. False without any sample
+	bool UpscaleAreas(uint2 pixel, Mirror mirror, out float3 light)
+	{
+		float2 middle = float2(pixel) + 0.5;
+		float3 face = MirrorFace(pixel, mirror);
+		float3 direction = LeaveFace(LobeDirection(mirror.normal, -normalize(mirror.position), mirror.roughness), face);
+		float range = BlurredSamples[pixel / MIRROR_AREA].a, weightSum = 0.0;
+		light = 0.0;
+		[branch] if (range > 0.0)
+		{
+			// A mirror shows a place where it would be behind the surface
+			float3 image = mirror.position + range * reflect(direction, face);
+			float4 clip = mul(FrameBuffer::CameraViewProj, float4(image, 1.0));
+			float2 at = (clip.xy / max(clip.w, 1e-3) * float2(0.5, -0.5) + 0.5) * float2(Dimensions);
+			light = SampleAreas(clamp(at, 0.0, float2(Dimensions)), mirror, face, weightSum);
+		}
+		[branch] if (weightSum <= 0.0)
+			light = SampleAreas(middle, mirror, face, weightSum);
+		return weightSum > 0.0;
+	}
+#endif
+
 	// Mean of the samples near a pixel. For water only those on the same plane count. On other surfaces, samples of a different
 	// plane or normal hardly count, but are used where there are no better ones, such as on leaves. False without any sample
 	bool Upscale(uint2 pixel, Mirror mirror, out float4 light)
@@ -51,7 +101,11 @@ namespace RTGI
 	}
 }
 
-[numthreads(8, 8, 1)] void main(uint2 pixel : SV_DispatchThreadID) {
+[numthreads(8, 8, 1)] void main(uint2 group : SV_GroupID, uint2 at : SV_GroupThreadID) {
+	uint2 area;
+	if (!RTGI::ListedArea(group.y * RTGI::AREA_GROUPS_X + group.x, area))
+		return;
+	uint2 pixel = area * RTGI::MIRROR_AREA + at;
 	if (any(pixel >= RTGI::Dimensions))
 		return;
 	RTGI::Mirror mirror;
@@ -67,7 +121,11 @@ namespace RTGI
 	[branch] if (reflects)
 	{
 		// DeferredCompositeCS has left out the share of the rays
-		[branch] if (!RTGI::Upscale(pixel, mirror, light))
+		bool found;
+		[branch] if (RTGI::IsCoarse(mirror.roughness))
+			found = RTGI::UpscaleAreas(pixel, mirror, light.rgb);
+		else found = RTGI::Upscale(pixel, mirror, light);
+		[branch] if (!found)
 			light.rgb = RTGI::GatherReflection(mirror.position + FrameBuffer::CameraPosAdjust.xyz, mirror.normal, -normalize(mirror.position), mirror.roughness);
 		float4 main = MainRW[pixel];
 		float3 color = ColorManagement::SceneToLinear(PreExposure::Decode(main.rgb)) + RTGI::ReflectanceTexture[pixel] * mirror.share * light.rgb;
