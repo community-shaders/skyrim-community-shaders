@@ -61,6 +61,16 @@ It is read through the game's resource system, so it works as a loose file or in
         "controls": "textures/myskin/femalebody_rfaos.dds",
         "detail": "textures/myskin/pores_n.dds"
     },
+    "overlays": [
+        {
+            "source": "textures/myskin/paint.dds",
+            "enabled": true,
+            "color": [1.0, 0.8, 0.5],
+            "opacity": 0.75,
+            "roughness": 0.35,
+            "metallic": 0.5
+        }
+    ],
     "authoredFor": { "size": 22369748, "hash": "9c1f0b6a2d3e4f50" }
 }
 ```
@@ -104,7 +114,7 @@ Factory values are the defaults of the common settings, not values baked into a 
 
 ## Texture contract
 
-All extension channels are sampled as linear data, including files tagged sRGB.
+The three extension inputs below are sampled as linear data, including files tagged sRGB.
 
 | Input      | Purpose              | Channels                                                        |
 | ---------- | -------------------- | --------------------------------------------------------------- |
@@ -120,7 +130,25 @@ Extension textures use an independent 2D DDS loader. RGBA8 and BC1/2/3/7 are sup
 
 Detail RGB samples the transformed main UV multiplied by detail tiling, with a wrap sampler. Alpha samples the transformed main UV separately, so mask regions do not move when tiling changes. Tangent-space detail is composed using RNM; model-space base normals use a surface basis derived from world position and main UV. An empty detail input uses the global detail texture. Body tiling applies outside the head.
 
-Post-process SSS continues to receive the scalar `baseColor.a * SSSAmount` through the existing render target and keeps the existing SSS feature and profile. Transmission is a separate direct-light term.
+Post-process SSS uses the existing profile and the scalar `baseColor.a * SSSAmount`, attenuated by metallic overlay coverage where present. Transmission is a separate direct-light term.
+
+## Skin Overlays
+
+The optional `overlays` array paints the main UVs from bottom to top. Each entry requires a `source` DDS path. The defaults are `enabled: true`, white `color` (three sRGB values), `opacity: 1.0`, `roughness: 0.5` and `metallic: 0.0`. All color components and material values range from 0 to 1. Opacity, roughness and metallic round to hundredths. Disabled and zero-opacity layers remain editable and do not determine the output size or activate a material key by themselves.
+
+Use straight-alpha RGBA8, BGRA8, BC1, BC2, BC3 or BC7 color textures up to 8192 × 8192. RGB is interpreted as sRGB even on untagged textures. Alpha times opacity gives coverage. The largest participating source by pixel count determines the final dimensions, favoring the wider image in a tie. Both dimensions must be multiples of four for block compression. A missing or unsupported source is reported and skipped.
+
+In a character file, put `overlays` under the corresponding `materials` key. Omission inherits the shared stack. An array replaces it, and `[]` hides shared paint. Other values and texture inputs keep their usual inheritance. The whole-character `all` section accepts only scalars. Editors from before overlay support can drop the field when saving.
+
+Only `player.json` accepts the optional top-level `playerLayers` object. The editor keys overrides by the existing RaceMenu node name or by `Tint/<type>/<index>` for FaceTint masks of the same type, counting inactive slots from zero. Each value uses the overlay fields and preserves the original opacity at full precision until edited. Both the slot and the source path must match. Missing or hidden layers stay hidden. RaceMenu overrides affect the original draw. FaceTint uses the difference between the edited and original mask composites, skipping both color targets for material-only edits. The temporary FaceTint targets are limited to 4096 pixels on the longest side. These overrides do not change the custom DDS stack or write back into RaceMenu.
+
+The GPU composites premultiplied linear color and coverage-weighted roughness and metallic, generates the mip chain and encodes BC7 and BC5 blocks. During a slider drag, two temporary full-resolution render targets show the latest values. Releasing the slider starts compression. If the top mips of the distinct source images exceed 512 MiB in total, the editor skips the live targets and uses the regular bake, which uploads one source at a time at full resolution. Small differences can occur from rounding and block compression.
+
+The worker writes the compressed DDS pair to disk and the game loads it through its texture manager. Lighting samples both maps once per shaded pixel with an active stack, after the native tint and skin inputs. Both specular lobes approach the painted roughness, with the existing 0.02 floor. Metallic paint shifts energy into colored specular reflection and reduces skin fuzz and scattering. Overlapping layers form one effective surface.
+
+The editor lists loose DDS files under `textures/actors/character/overlays/` and `textures/CommunityShaders/SkinOverlays/Sources/`. In the latter, put a pack under `Head/`, `Body/`, `Hands/`, `Feet/` or `Other/` to assign its filter explicitly. For example, `textures/CommunityShaders/SkinOverlays/Sources/Hands/MyPack/ink.dds` appears under **Hands**. For other layouts the editor guesses from the filename and enclosing folders. Unrecognized names appear under **Other**. These filters only help find files. Check the UV layout yourself, especially when multiple parts use one material. Any valid texture path can still be entered directly, including a path inside a BSA.
+
+Only distribute the configuration and its source DDS files. The generated pairs and hash files directly in `textures/CommunityShaders/SkinOverlays/` can be regenerated. Keep the `Sources/` subfolder when clearing these files. Source bytes, layer order and parameters determine cache identity. Use **Reload skin resources** after editing an external file. The game can select a lower mip according to texture quality.
 
 ## Character files
 
@@ -215,5 +243,9 @@ This implementation builds, but has not been run in the game. Before release, ve
 8. A material file inside a BSA, and mod-manager priority between two mods shipping the same file.
 9. Invalid files, missing extension textures, and **Reload skin resources**.
 10. VR.
+11. Give two actors the same painted material. Hide the shared stack on just one actor, save and reload, then use **Clear** to restore it. Check that hiding a stack on the normal map leaves a diffuse material active when the normal has no other inputs.
+12. Override a player's war paint. Sweep roughness and metallic separately, then set opacity to zero. Check bare skin outside the mask and overlapping tints. Untick **Override** and compare with the original face.
+13. Change the source in an existing RaceMenu slot. Check that its previous override no longer applies. Test an empty slot and compare first- and third-person hands.
+14. Mix 1K and 4K layers and disable the 4K layer. Check the 1K result after restarting the game, then replace the source DDS and reload skin resources.
 
 Items 5, 7 and 8 rest on assumptions about engine behaviour that could not be checked statically: that the bound diffuse texture's name is its resource path, and that the resource system serves a `.json` file under `textures` from an archive.

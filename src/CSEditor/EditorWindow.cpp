@@ -1380,6 +1380,7 @@ void EditorWindow::RenderUI()
 		const Util::FadeScope fadeScope(widgetsFade);
 		DrawEditorWindows(scale, actionBarBottom);
 	}
+	globals::features::skin.FinishOverlayFrame();
 
 	ScenePresetExport::Draw();
 
@@ -1497,6 +1498,7 @@ void EditorWindow::UpdateOpenState()
 		globals::menu->Close();
 
 	} else if (!open && wasOpen) {
+		globals::features::skin.FinishOverlayFrame(true);
 		if (IsInPreviewMode())
 			ExitPreviewMode();
 		lightEditor.ResetOverrides();

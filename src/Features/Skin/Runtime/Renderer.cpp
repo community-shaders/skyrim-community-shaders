@@ -14,8 +14,15 @@ void Skin::Invalidate(bool a_resources)
 	if (a_resources) {
 		textures.clear();
 		library.clear();
-		for (auto& [geometry, entry] : geometries)
+		overlayQueue.Reset();
+		pendingOverlays = {};
+		faceTints = {};
+		playerLayers.clear();
+		for (auto& [geometry, entry] : geometries) {
 			entry.textures = {};
+			entry.overlays.reset();
+			entry.previousPaint = {};
+		}
 	}
 }
 
@@ -49,6 +56,7 @@ void Skin::ReloadResources()
 	SkinCharacters::Reload();
 	Invalidate(true);
 	editor.thumbnailKey.clear();
+	editor.overlayBrowser.indexed = false;
 	// Files may have been edited outside the game. Drafts without unsaved changes follow the files.
 	if (!editor.draftKey.empty() && !MaterialDirty())
 		LoadMaterialDraft(editor.draftKey, false);
@@ -69,7 +77,12 @@ void Skin::GameReset()
 	geometries.clear();
 	actorWetnessMap.clear();
 	pendingViews = {};
+	pendingOverlays = {};
+	faceTints = {};
+	playerLayers.clear();
+	editor.playerLayers.clear();
 	editor.surfaces.clear();
+	editor.dragging.clear();
 	editor.actor = {};
 	Invalidate();
 }
@@ -108,24 +121,23 @@ SkinMaterials::Material Skin::BaseMaterial(const std::string& a_key)
 	return entry->definition.status == Status::Valid ? entry->definition.material : SkinMaterials::Material{};
 }
 
-bool Skin::HasMaterialOverride(const std::string& a_key)
+bool Skin::HasOverride(const std::string& a_key, const SkinCharacters::Customization* a_customization)
 {
 	if (a_key.empty())
 		return false;
+	// A hidden shared overlay on the normal map must not mask the diffuse material.
+	bool inheritOverlays = true;
+	if (a_customization) {
+		if (const auto found = a_customization->materials.find(a_key); found != a_customization->materials.end()) {
+			if (found->second.SelectsKey())
+				return true;
+			inheritOverlays = !found->second.overlays;
+		}
+	}
 	if (editor.open && a_key == editor.draftKey)
-		return !editor.material.Empty();
+		return editor.material.SelectsKey(inheritOverlays);
 	const auto entry = FindMaterial(a_key);
-	return entry->definition.status == Status::Valid && !entry->definition.material.Empty();
-}
-
-bool Skin::HasOverride(const std::string& a_key, const SkinCharacters::Customization* a_customization)
-{
-	if (HasMaterialOverride(a_key))
-		return true;
-	if (!a_customization || a_key.empty())
-		return false;
-	const auto found = a_customization->materials.find(a_key);
-	return found != a_customization->materials.end() && !found->second.Empty();
+	return entry->definition.status == Status::Valid && entry->definition.material.SelectsKey(inheritOverlays);
 }
 
 std::string Skin::ResolveActiveKey(const std::string& a_diffuseKey, const std::string& a_normalKey, const SkinCharacters::Customization* a_customization)
@@ -187,6 +199,8 @@ Skin::GeometryEntry& Skin::Observe(RE::BSGeometry* a_geometry, RE::BSShaderPrope
 		entry.diffuseKey = keys.diffuse;
 		entry.normalKey = keys.normal;
 		entry.activeKey.clear();
+		entry.overlays.reset();
+		entry.previousPaint = {};
 		entry.head = SkinSurfaces::IsHead(a_geometry);
 		entry.thickness = SkinSurfaces::HasThickness(a_property);
 		entry.ready = false;
@@ -200,7 +214,9 @@ void Skin::Prepare(GeometryEntry& a_entry, const SkinCharacters::State& a_state)
 	a_entry.textures = {};
 	try {
 		const auto* customization = FindCustomization(a_entry.target, a_state);
-		a_entry.activeKey = ResolveActiveKey(a_entry.diffuseKey, a_entry.normalKey, customization);
+		const auto activeKey = ResolveActiveKey(a_entry.diffuseKey, a_entry.normalKey, customization);
+		const bool sameKey = a_entry.activeKey == activeKey;
+		a_entry.activeKey = activeKey;
 		for (const auto& candidate : { a_entry.normalKey, a_entry.diffuseKey }) {
 			if (candidate.empty())
 				continue;
@@ -223,7 +239,18 @@ void Skin::Prepare(GeometryEntry& a_entry, const SkinCharacters::State& a_state)
 				a_entry.diagnostic += T("feature.skin.bc5_unorm_is_only_supported_for_detail_normals_without_a", "BC5 UNORM is only supported for detail normals without a mask.");
 		if (a_entry.effective.textures[2].empty())
 			a_entry.textures[2] = RequestTexture(settings.DetailTexture);
+		const bool editing = !a_entry.effective.overlays.empty() && editor.open && activeKey == editor.key && (MaterialDirty() || (!a_entry.target.empty() && a_entry.target == editor.draftTarget.key && CharacterDirty()));
+		auto next = settings.EnableSkin ? overlayQueue.Request(a_entry.effective.overlays, editing) : nullptr;
+		// Keep the last result while adjusting sliders on this surface, never across a layer or owner change.
+		if (!editing || !sameKey || !next || !a_entry.overlays ||
+			!std::ranges::equal(next->layers, a_entry.overlays->layers, {}, &Overlay::source, &Overlay::source))
+			a_entry.previousPaint = {};
+		else if (a_entry.overlays != next && a_entry.overlays->textures[0])
+			a_entry.previousPaint = a_entry.overlays->textures;
+		a_entry.overlays = std::move(next);
 	} catch (const std::exception& e) {
+		a_entry.overlays.reset();
+		a_entry.previousPaint = {};
 		a_entry.effective = Resolve({}, settings.DefaultProfile);
 		a_entry.diagnostic = e.what();
 	}
@@ -241,17 +268,41 @@ void Skin::Prepass()
 	if (editor.open != open) {
 		// Drafts preview only while the editor is open.
 		editor.open = open;
+		editor.editSharedOverlays = false;
 		if (!open)
 			editor.previewWetness = -1;
 		Invalidate();
 	}
+	const auto frame = globals::state->frameCount;
+	const auto* player = settings.EnableSkin ? FindCustomization("player", *characters) : nullptr;
+	if (player && !player->playerLayers.empty() && !(globals::game::ui && globals::game::ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME))) {
+		// Slot bindings and the player's native masks may change without a CS material edit.
+		if (playerLayers != player->playerLayers || frame - lastTintRefresh >= 30) {
+			playerLayers = player->playerLayers;
+			lastTintRefresh = frame;
+			auto* actor = RE::PlayerCharacter::GetSingleton();
+			if (actor && actor->Get3D(false) && std::ranges::any_of(playerLayers, [](const auto& item) { return item.first.starts_with("Tint/"); }))
+				faceTints.Update(*actor, playerLayers);
+			else
+				faceTints = {};
+		}
+	} else if (!playerLayers.empty()) {
+		playerLayers.clear();
+		faceTints = {};
+	}
+	if (!open)
+		faceTints.gpu.reset();
 	characterRevision = characters->revision;
 	for (auto& [geometry, entry] : geometries) {
 		if (entry.actor && !SkinSurfaces::Belongs(geometry, entry.actor.get().get())) {
+			entry.overlays.reset();
+			entry.previousPaint = {};
 			entry.ready = false;
 			continue;
 		}
 		if (!SkinMaterials::IsCompatible(entry.property.get())) {
+			entry.overlays.reset();
+			entry.previousPaint = {};
 			entry.ready = false;
 			continue;
 		}
@@ -264,7 +315,7 @@ void Skin::Prepass()
 			entry->prepared = true;
 		}
 	}
-	const auto frame = globals::state->frameCount;
+	overlayQueue.Update(editor.dragging);
 	if (frame - lastPrune >= 120) {
 		lastPrune = frame;
 		std::erase_if(geometries, [frame, this](const auto& item) {
@@ -318,13 +369,30 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 	std::lock_guard lock(mutex);
 	RestoreSampler();
 	pendingViews = {};
+	pendingOverlays = {};
 	texturesDirty = true;
 	if (!PerGeometryCB)
 		return;
 	PerGeometryData data{};
 	data.profile = MakeData(Resolve({}, settings.DefaultProfile), false);
 	data.profile.skinParams.w = 0;
-	if (a_pass && a_pass->geometry && !SkinSurfaces::IsRaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty)) {
+	if (a_pass && SkinSurfaces::IsRaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty)) {
+		// Modify the existing draw only. Never send the overlay geometry through the skin paint stack.
+		if (!playerLayers.empty() && SkinSurfaces::Belongs(a_pass->geometry, RE::PlayerCharacter::GetSingleton())) {
+			const auto found = playerLayers.find(a_pass->geometry->name.c_str());
+			const auto alpha = static_cast<RE::BSLightingShaderMaterialBase*>(a_pass->shaderProperty->material)->materialAlpha;
+			if (found != playerLayers.end() && std::isfinite(alpha) && alpha > 0 && found->second.source == SkinSurfaces::DiffuseKey(a_pass->shaderProperty)) {
+				const auto& layer = found->second;
+				data.profile.skinParams.w = 1;
+				data.profile.skinParams2.w = 1;
+				data.profile.skinDetailParams.w = 0;
+				data.playerLayer = 1;
+				data.layerSurface[0] = layer.roughness;
+				data.layerSurface[1] = layer.metallic;
+				data.layerTint = { layer.color[0], layer.color[1], layer.color[2], layer.opacity };
+			}
+		}
+	} else if (a_pass && a_pass->geometry && a_pass->shaderProperty) {
 		// GetWetness walks the parent chain to find the actor; skip statics, which are never skinned.
 		if (a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned))
 			data.skinPerGeometry = GetWetness(a_pass->geometry);
@@ -334,6 +402,24 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 			data.profile.skinDetailParams.w = 0;
 			if (entry.ready && entry.revision == revision && entry.characterRevision == characterRevision) {
 				data.profile = MakeData(entry.effective, entry.head);
+				if (entry.head && entry.target == "player" && faceTints.views[2] &&
+					entry.materialPointer->GetFeature() == RE::BSShaderMaterial::Feature::kFaceGen)
+					data.playerLayer = faceTints.recolored ? 3 : 2;
+				if (entry.overlays) {
+					const auto& result = *entry.overlays;
+					if (result.textures[0] || !result.diagnostic.empty())
+						entry.previousPaint = {};
+					const auto& pair = result.textures[0] ? result.textures : entry.previousPaint;
+					if (result.live[0])
+						pendingOverlays = result.live;
+					else
+						for (size_t i = 0; i < pair.size(); ++i)
+							if (pair[i] && pair[i]->rendererTexture)
+								pendingOverlays[i].copy_from(REX::W32::AsReal(pair[i]->rendererTexture->resourceView));
+					data.hasOverlays = pendingOverlays[0] && pendingOverlays[1];
+					if (!data.hasOverlays)
+						pendingOverlays = {};
+				}
 				for (size_t i = 0; i < entry.textures.size(); ++i) {
 					if (entry.textures[i] && (i == 2 || !entry.textures[i]->resource.reconstructNormal))
 						pendingViews[i] = entry.textures[i]->resource.view;
@@ -367,6 +453,21 @@ void Skin::SetShaderResources(ID3D11DeviceContext* a_context)
 	for (size_t i = 0; i < slots.size(); ++i) {
 		auto* view = pendingViews[i].get();
 		a_context->PSSetShaderResources(slots[i], 1, &view);
+	}
+	if (pendingOverlays[0] || overlaysBound) {
+		ID3D11ShaderResourceView* pair[] = { pendingOverlays[0].get(), pendingOverlays[1].get() };
+		a_context->PSSetShaderResources(38, 2, pair);
+		overlaysBound = pair[0] != nullptr;
+		pendingOverlays = {};
+	}
+	const bool bindTints = uploadedPerGeometryData.playerLayer >= 2;
+	if (bindTints || tintsBound) {
+		ID3D11ShaderResourceView* views[3]{};
+		if (bindTints)
+			for (size_t i = 0; i < faceTints.views.size(); ++i)
+				views[i] = faceTints.views[i].get();
+		a_context->PSSetShaderResources(42, 3, views);
+		tintsBound = bindTints;
 	}
 	if (pendingViews[2] && detailSampler) {
 		a_context->PSGetSamplers(15, 1, savedSampler.put());

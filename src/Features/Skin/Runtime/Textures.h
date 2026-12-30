@@ -1,7 +1,15 @@
 #pragma once
 
+namespace DirectX
+{
+	struct TexMetadata;
+	struct DDSMetaData;
+}
+
 namespace SkinTextures
 {
+	DirectX::TexMetadata Metadata(std::span<const uint8_t> a_bytes, DirectX::DDSMetaData* a_format = nullptr);
+	DirectX::TexMetadata OverlayMetadata(std::span<const uint8_t> a_bytes, size_t& a_topMipBytes);
 	struct Resource
 	{
 		winrt::com_ptr<ID3D11ShaderResourceView> view;

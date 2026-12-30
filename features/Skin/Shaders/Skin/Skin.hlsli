@@ -3,6 +3,7 @@
 
 #include "Common/BRDF.hlsli"
 #include "Common/Color.hlsli"
+#include "Common/ColorManagement.hlsli"
 #include "Common/LightDisk.hlsli"
 #include "Common/LightingCommon.hlsli"
 #include "Common/Math.hlsli"
@@ -24,6 +25,10 @@ namespace Skin
 		float4 skinPerGeometry;
 		float4 skinMaterialFlags;
 		SharedData::SkinData skinPerGeometryProfile;
+		uint hasOverlays;
+		uint playerLayer;
+		float2 layerSurface;
+		float4 layerTint;
 	};
 
 	SharedData::SkinData GetSkinData()
@@ -37,6 +42,75 @@ namespace Skin
 	}
 #endif
 #if defined(CS_SKIN_SHADING)
+#	if defined(PSHADER)
+	static const uint RaceMenuOverlay = 1;
+	static const uint FaceTintMaterial = 2;
+	static const uint FaceTintColor = 3;
+
+	Texture2D<float4> OverlayColor : register(t38);
+	Texture2D<float2> OverlaySurface : register(t39);
+#		if defined(FACEGEN)
+	Texture2D<float4> EditedTint : register(t42);
+	Texture2D<float4> OriginalTint : register(t43);
+	Texture2D<float4> TintSurface : register(t44);
+
+	// Apply only the difference in the native tint's encoded space, before FaceGen lighting.
+	float3 EditFaceTint(float3 tint, float2 uv, SamplerState tintSampler)
+	{
+		float3 delta = EditedTint.Sample(tintSampler, uv).rgb - OriginalTint.Sample(tintSampler, uv).rgb;
+		return saturate(tint + delta);
+	}
+#		endif
+
+	void ApplyRoughness(inout MaterialProperties material, float coverage, float weightedRoughness)
+	{
+		material.Roughness = clamp((1.0 - coverage) * material.Roughness + weightedRoughness, 0.02, 1.0);
+		material.RoughnessSecondary = clamp((1.0 - coverage) * material.RoughnessSecondary + weightedRoughness, 0.02, 1.0);
+	}
+
+	// Native paint already contributes to BaseColor. Only change its surface response here.
+	float ApplyOverlays(inout MaterialProperties material, float2 uv, SamplerState colorSampler)
+	{
+		float metalCoverage = 0;
+		float3 metalColor = 0;
+		// The overlay draw is alpha blended by the engine, so its material has full coverage.
+		float3 nativeSurface = playerLayer == RaceMenuOverlay ? float3(layerSurface, 1) : 0;
+#		if defined(FACEGEN)
+		[branch] if (playerLayer >= FaceTintMaterial)
+			nativeSurface = TintSurface.Sample(SampTintSampler, uv).rgb;
+#		endif
+		if (nativeSurface.z > 0.0) {
+			ApplyRoughness(material, nativeSurface.z, nativeSurface.x);
+			metalCoverage = min(nativeSurface.y, nativeSurface.z);
+			if (metalCoverage > 0.0) {
+				float3 color = ColorManagement::SceneToLinear(material.BaseColor);
+				metalColor = color * metalCoverage;
+				material.BaseColor = ColorManagement::LinearToScene(color * (1.0 - metalCoverage));
+			}
+		}
+
+		// The custom stack is above FaceTint. Both maps contain coverage-weighted linear values.
+		[branch] if (hasOverlays)
+		{
+			float4 paint = OverlayColor.SampleBias(colorSampler, uv, SharedData::MipBias);
+			float2 surface = min(OverlaySurface.SampleBias(colorSampler, uv, SharedData::MipBias), paint.aa);
+			if (paint.a > 0.0) {
+				float3 color = Color::LinearSRGBToWorking(min(paint.rgb, paint.aaa));
+				float metallic = surface.y / max(paint.a, EPSILON_DIVISION);
+				float uncovered = 1.0 - paint.a;
+				float3 diffuse = uncovered * ColorManagement::SceneToLinear(material.BaseColor) + (1.0 - metallic) * color;
+				material.BaseColor = ColorManagement::LinearToScene(diffuse);
+				metalCoverage = uncovered * metalCoverage + surface.y;
+				metalColor = uncovered * metalColor + metallic * color;
+				ApplyRoughness(material, paint.a, surface.x);
+			}
+		}
+		material.F0 = (1.0 - metalCoverage) * material.F0 + metalColor;
+		material.FuzzWeight *= 1.0 - metalCoverage;
+		return metalCoverage;
+	}
+#	endif
+
 	Texture2D<float4> TexSkinDetailNormal : register(t72);
 	SamplerState DetailSampler : register(s15);
 

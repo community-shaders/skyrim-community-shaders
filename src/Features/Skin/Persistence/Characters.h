@@ -18,6 +18,8 @@ namespace SkinCharacters
 		SkinMaterials::Changes all;
 		/// Applies only while the character shows this skin texture (material key). Textures are allowed here.
 		std::map<std::string, SkinMaterials::Changes> materials;
+		/// Player-only overrides keyed by the original overlay or FaceTint slot. A changed DDS invalidates the match.
+		std::map<std::string, SkinMaterials::Overlay> playerLayers;
 		bool operator==(const Customization&) const = default;
 		bool Empty() const;
 	};

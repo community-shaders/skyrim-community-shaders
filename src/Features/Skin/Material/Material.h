@@ -5,6 +5,7 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <vector>
 
 // Advanced Skin material model.
 //
@@ -64,18 +65,37 @@ namespace SkinMaterials
 		bool operator==(const Parameters&) const = default;
 	};
 
-	/// A sparse material: only `specified` parameters and non-empty textures override the layer below.
+	struct Overlay
+	{
+		std::string source;
+		std::array<float, 3> color{ 1, 1, 1 };
+		float opacity = 1.0f;
+		float roughness = 0.5f;
+		float metallic = 0.0f;
+		bool enabled = true;
+		bool Active() const { return enabled && opacity > 0.0f && !source.empty(); }
+		bool operator==(const Overlay&) const = default;
+	};
+	using Overlays = std::vector<Overlay>;  ///< Bottom to top, in the skin texture's UV layout.
+
+	/// A sparse material: unspecified values keep the common skin defaults.
 	struct Material
 	{
 		Parameters parameters;
 		std::array<bool, ParameterCount> specified{};
 		std::array<std::string, TextureCount> textures;
+		Overlays overlays;
 		bool enabled = false;
 		bool operator==(const Material&) const = default;
-		bool Empty() const
+		bool HasInputs() const
 		{
-			return !enabled || (std::none_of(specified.begin(), specified.end(), [](bool v) { return v; }) &&
-								   std::all_of(textures.begin(), textures.end(), [](const auto& path) { return path.empty(); }));
+			return std::ranges::any_of(specified, [](bool v) { return v; }) ||
+			       std::ranges::any_of(textures, [](const auto& path) { return !path.empty(); });
+		}
+		bool Empty() const { return !enabled || (!HasInputs() && overlays.empty()); }
+		bool SelectsKey(bool a_includeOverlays = true) const
+		{
+			return enabled && (HasInputs() || (a_includeOverlays && std::ranges::any_of(overlays, &Overlay::Active)));
 		}
 	};
 
@@ -118,8 +138,16 @@ namespace SkinMaterials
 	{
 		std::array<std::optional<float>, ParameterCount> parameters;
 		std::array<TextureEdit, TextureCount> textures;
+		/// Missing inherits the shared stack. An explicit empty list hides it for this character.
+		std::optional<Overlays> overlays;
 		bool operator==(const Changes&) const = default;
 		bool Empty() const { return *this == Changes{}; }
+		bool SelectsKey(bool a_includeOverlays = true) const
+		{
+			return std::ranges::any_of(parameters, [](const auto& v) { return v.has_value(); }) ||
+			       std::ranges::any_of(textures, [](const auto& t) { return t.mode != TextureMode::Inherit; }) ||
+			       (a_includeOverlays && overlays && std::ranges::any_of(*overlays, &Overlay::Active));
+		}
 	};
 
 	bool IsCompatible(const RE::BSShaderProperty* a_property);
@@ -140,11 +168,13 @@ namespace SkinMaterials
 	Changes ScalarsOnly(Changes a_changes);
 
 	// Files are written for people to read and edit, so members keep a meaningful order.
+	nlohmann::ordered_json Encode(const Overlay& a_layer);
+	Overlay DecodeOverlay(const json& a_value);
 	nlohmann::ordered_json Encode(const Material& a_material, const std::optional<Fingerprint>& a_authoredFor);
 	/// Never throws. A file that fails any check is reported as `Status::Invalid` and not applied.
 	Definition Parse(std::span<const uint8_t> a_bytes);
 
-	/// `{ "parameters": {...}, "textures": {...} }`. An empty texture path means "explicitly none".
+	/// Optional "overlays" replaces the inherited stack. An empty texture path means "explicitly none".
 	nlohmann::ordered_json Encode(const Changes& a_changes);
 	/// Strict: throws on an unknown name, a value outside its range or an unusable texture path.
 	Changes DecodeChanges(const json& a_value);

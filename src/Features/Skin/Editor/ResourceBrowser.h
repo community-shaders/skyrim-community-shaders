@@ -4,6 +4,8 @@
 
 namespace SkinEditor
 {
+	struct OverlayBrowser;
+
 	/// Browses the Data folder as the game sees it (including a mod manager's virtual files), so that a
 	/// choice is a resource path such as `textures/myskin/body_rfaos.dds`, never a path on disk.
 	struct ResourceBrowser
@@ -21,5 +23,6 @@ namespace SkinEditor
 	/// The same browser for a caller that draws its own button: open it, then draw the popup every frame in
 	/// the same ID scope.
 	void OpenResourceBrowser(ResourceBrowser& a_state, const std::string& a_start);
-	std::optional<std::string> ResourceBrowserPopup(ResourceBrowser& a_state, std::string_view a_suffix);
+	/// Overlay inputs can also browse the source folders by body part in the same popup.
+	std::optional<std::string> ResourceBrowserPopup(ResourceBrowser& a_state, std::string_view a_suffix, OverlayBrowser* a_overlays = nullptr);
 }

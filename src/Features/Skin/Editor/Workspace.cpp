@@ -19,6 +19,8 @@ namespace
 		Changes result;
 		if (!a_material.enabled)
 			return result;
+		if (!a_material.overlays.empty())
+			result.overlays = a_material.overlays;
 		for (size_t i = 0; i < ParameterCount; ++i)
 			if (a_material.specified[i])
 				result.parameters[i] = a_material.parameters.values[i];
@@ -55,6 +57,8 @@ bool Skin::LayerDirty(Layer a_layer) const
 		{
 			if (!CharacterDirty())
 				return false;
+			if (editor.character.playerLayers != editor.characterBaseline.playerLayers)
+				return true;
 			const auto current = editor.character.materials.find(editor.key);
 			const auto saved = editor.characterBaseline.materials.find(editor.key);
 			const auto empty = Changes{};
@@ -108,6 +112,9 @@ void Skin::SelectActor(RE::Actor* a_actor, Editor::Source a_source)
 		if (!actor)
 			throw std::runtime_error(T("feature.skin.select_loaded_character", "Select a character with loaded 3D."));
 		editor.source = a_source;
+		editor.editSharedOverlays = false;
+		if (editor.section == 6)
+			editor.layer = Layer::CharacterMaterial;
 		editor.actor = handle;
 		editor.actorName = actor->GetName() ? actor->GetName() : "";
 		const auto target = SkinCharacters::TargetOf(actor.get());
@@ -147,12 +154,14 @@ void Skin::SelectActor(RE::Actor* a_actor, Editor::Source a_source)
 void Skin::RefreshSurfaces()
 {
 	editor.lastRefresh = globals::state->frameCount;
+	editor.playerLayers.clear();
 	const auto actor = editor.actor.get();
 	if (!actor) {
 		editor.surfaces.clear();
 		return;
 	}
 	std::vector<Editor::Surface> surfaces;
+	auto* player = RE::PlayerCharacter::GetSingleton();
 	std::set<RE::NiAVObject*> roots;
 	for (bool first : { false, true }) {
 		if (first && actor.get() != RE::PlayerCharacter::GetSingleton())
@@ -162,13 +171,18 @@ void Skin::RefreshSurfaces()
 			continue;
 		RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* geometry) {
 			auto* property = geometry->GetGeometryRuntimeData().shaderProperty.get();
-			if (IsCompatible(property) && !SkinSurfaces::IsRaceMenuOverlay(geometry, property)) {
+			if (SkinSurfaces::IsRaceMenuOverlay(geometry, property)) {
+				if (actor.get() == player)
+					ReadOverlay(geometry, property, editor.playerLayers);
+			} else if (IsCompatible(property)) {
 				const auto& entry = Observe(geometry, property);
 				surfaces.push_back({ RE::NiPointer(geometry), entry.diffuseKey, entry.normalKey, SkinSurfaces::Describe(geometry, actor.get()) });
 			}
 			return RE::BSVisit::BSVisitControl::kContinue;
 		});
 	}
+	if (actor.get() == player)
+		ReadFaceTints(*player, editor.playerLayers);
 	std::stable_sort(surfaces.begin(), surfaces.end(), [](const auto& a, const auto& b) {
 		return std::tie(a.description.firstPerson, a.description.part) < std::tie(b.description.firstPerson, b.description.part);
 	});
@@ -191,6 +205,10 @@ void Skin::LoadMaterialDraft(const std::string& a_key, bool a_clearHistory)
 {
 	const auto entry = FindMaterial(a_key);
 	editor.draftKey = a_key;
+	editor.overlay = 0;
+	editor.editSharedOverlays = false;
+	if (editor.section == 6 && editor.draftTarget)
+		editor.layer = Layer::CharacterMaterial;
 	editor.material = editor.materialBaseline = entry->definition.status == Status::Valid ? ToChanges(entry->definition.material) : Changes{};
 	editor.recordFingerprint = entry->definition.status != Status::Valid || entry->definition.authoredFor.has_value();
 	editor.fingerprintWarning.clear();
@@ -238,6 +256,8 @@ void Skin::SaveMaterial(const std::filesystem::path& a_root)
 		}
 	}
 	const auto text = Encode(material, fingerprint).dump(2) + "\n";
+	if (text.size() > 1024 * 1024)
+		throw std::runtime_error(T("feature.skin.material_file_too_large", "The material file exceeds 1 MiB."));
 	const Bytes bytes(text.begin(), text.end());
 	const auto relative = SidecarPath(editor.draftKey);
 	const auto destination = a_root / std::filesystem::u8path(relative);
@@ -283,10 +303,13 @@ void Skin::RevertLayer()
 		editor.material = editor.materialBaseline;
 	else if (editor.layer == Layer::CharacterAll)
 		editor.character.all = editor.characterBaseline.all;
-	else if (const auto saved = editor.characterBaseline.materials.find(editor.key); saved != editor.characterBaseline.materials.end())
-		editor.character.materials[editor.key] = saved->second;
-	else
-		editor.character.materials.erase(editor.key);
+	else {
+		if (const auto saved = editor.characterBaseline.materials.find(editor.key); saved != editor.characterBaseline.materials.end())
+			editor.character.materials[editor.key] = saved->second;
+		else
+			editor.character.materials.erase(editor.key);
+		editor.character.playerLayers = editor.characterBaseline.playerLayers;
+	}
 	Invalidate();
 }
 

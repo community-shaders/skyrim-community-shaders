@@ -1,6 +1,9 @@
 #include "ResourceBrowser.h"
 
+#include "CSEditor/EditorWindow.h"
 #include "Files.h"
+#include "OverlayBrowser.h"
+#include "Utils/UI.h"
 
 #include <cctype>
 #include <imgui_stdlib.h>
@@ -84,13 +87,9 @@ namespace SkinEditor
 		return ResourceBrowserPopup(a_state, a_suffix);
 	}
 
-	std::optional<std::string> ResourceBrowserPopup(ResourceBrowser& a_state, std::string_view a_suffix)
+	static std::optional<std::string> BrowseFolder(ResourceBrowser& a_state, std::string_view a_suffix)
 	{
 		std::optional<std::string> chosen;
-		if (!ImGui::BeginPopup("##skin_resource_browser"))
-			return chosen;
-		if (!a_state.listed)
-			List(a_state, a_suffix);
 		ImGui::TextUnformatted(T("feature.skin.browser_title", "Game Data folder, as the game sees it"));
 		ImGui::TextDisabled("%s/", a_state.directory.c_str());
 		ImGui::BeginDisabled(a_state.directory == Root);
@@ -103,6 +102,10 @@ namespace SkinEditor
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
 		ImGui::InputTextWithHint("##filter", T("feature.skin.browser_filter", "Filter this folder"), &a_state.filter);
+		if (!a_state.listed) {
+			List(a_state, a_suffix);
+			ImGui::SetNextWindowScroll({ 0, 0 });
+		}
 		if (!a_state.error.empty())
 			ImGui::TextWrapped("%s", a_state.error.c_str());
 		std::string enter;
@@ -119,10 +122,40 @@ namespace SkinEditor
 				ImGui::TextDisabled("%s", T("feature.skin.browser_empty", "No matching loose files here."));
 		}
 		ImGui::EndChild();
-		ImGui::TextDisabled("%s", T("feature.skin.browser_archive_hint", "Files packed in a BSA are not listed; enter their resource path as text instead."));
 		if (!enter.empty())
 			Enter(a_state, std::move(enter));
-		if (chosen || ImGui::Button(T("feature.skin.cancel", "Cancel")))
+		return chosen;
+	}
+
+	std::optional<std::string> ResourceBrowserPopup(ResourceBrowser& a_state, std::string_view a_suffix, OverlayBrowser* a_overlays)
+	{
+		if (a_overlays && ImGui::IsPopupOpen("##skin_resource_browser")) {
+			// Keep the game viewport visible while browsing.
+			const auto pos = ImGui::GetWindowPos();
+			const float pad = ImGui::GetStyle().WindowPadding.x;
+			const float right = pos.x + ImGui::GetWindowSize().x;
+			ImGui::SetNextWindowPos({ std::max(pad, right - ImGui::GetFontSize() * 37 - 2 * pad), pos.y }, ImGuiCond_Appearing);
+		}
+		if (!ImGui::BeginPopup("##skin_resource_browser"))
+			return std::nullopt;
+		if (a_overlays && EditorWindow::ClosePopupOnEscape()) {
+			ImGui::EndPopup();
+			return std::nullopt;
+		}
+		if (a_overlays)
+			a_overlays->lastDraw = ImGui::GetFrameCount();
+		std::optional<std::string> chosen;
+		if (a_overlays && !a_overlays->browseFolders) {
+			chosen = a_overlays->Draw(a_state.directory);
+		} else {
+			if (a_overlays && Util::Button(T("feature.skin.overlay_back", "Back to overlays")))
+				a_overlays->browseFolders = false;
+			chosen = BrowseFolder(a_state, a_suffix);
+		}
+		if (a_overlays && (chosen || a_overlays->browseFolders))
+			a_overlays->lastDirectory[static_cast<size_t>(a_overlays->target)] = chosen ? Parent(*chosen) : Lower(a_state.directory);
+		ImGui::TextDisabled("%s", T("feature.skin.browser_archive_hint", "Files packed in a BSA are not listed; enter their resource path as text instead."));
+		if (chosen || Util::Button(T("feature.skin.cancel", "Cancel")))
 			ImGui::CloseCurrentPopup();
 		ImGui::EndPopup();
 		return chosen;

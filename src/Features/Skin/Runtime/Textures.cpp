@@ -7,29 +7,39 @@
 
 namespace SkinTextures
 {
-	namespace
+	DirectX::TexMetadata Metadata(std::span<const uint8_t> a_bytes, DirectX::DDSMetaData* a_format)
 	{
-		DirectX::TexMetadata Metadata(std::span<const uint8_t> a_bytes)
-		{
-			DirectX::TexMetadata metadata{};
-			if (FAILED(DirectX::GetMetadataFromDDSMemory(a_bytes.data(), a_bytes.size(), DirectX::DDS_FLAGS_NONE, metadata)) ||
-				metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || metadata.arraySize != 1 || metadata.IsCubemap() ||
-				metadata.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || metadata.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
-				throw std::runtime_error(T("feature.skin.expected_a_single_2d_dds_texture", "Expected a single 2D DDS texture."));
-			switch (DirectX::MakeLinear(metadata.format)) {
-			case DXGI_FORMAT_R8G8B8A8_UNORM:
-			case DXGI_FORMAT_B8G8R8A8_UNORM:
-			case DXGI_FORMAT_BC1_UNORM:
-			case DXGI_FORMAT_BC2_UNORM:
-			case DXGI_FORMAT_BC3_UNORM:
-			case DXGI_FORMAT_BC5_UNORM:
-			case DXGI_FORMAT_BC7_UNORM:
-				break;
-			default:
-				throw std::runtime_error(T("feature.skin.dds_format", "Use RGBA8, BC1/2/3/7, or BC5 UNORM for detail normals without a mask."));
-			}
-			return metadata;
+		DirectX::TexMetadata metadata{};
+		if (FAILED(DirectX::GetMetadataFromDDSMemoryEx(a_bytes.data(), a_bytes.size(), DirectX::DDS_FLAGS_NONE, metadata, a_format)) ||
+			metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || metadata.arraySize != 1 || metadata.IsCubemap() ||
+			metadata.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || metadata.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+			throw std::runtime_error(T("feature.skin.expected_a_single_2d_dds_texture", "Expected a single 2D DDS texture."));
+		switch (DirectX::MakeLinear(metadata.format)) {
+		case DXGI_FORMAT_R8G8B8A8_UNORM:
+		case DXGI_FORMAT_B8G8R8A8_UNORM:
+		case DXGI_FORMAT_BC1_UNORM:
+		case DXGI_FORMAT_BC2_UNORM:
+		case DXGI_FORMAT_BC3_UNORM:
+		case DXGI_FORMAT_BC5_UNORM:
+		case DXGI_FORMAT_BC7_UNORM:
+			break;
+		default:
+			throw std::runtime_error(T("feature.skin.dds_format", "Use RGBA8, BC1/2/3/7, or BC5 UNORM for detail normals without a mask."));
 		}
+		return metadata;
+	}
+
+	DirectX::TexMetadata OverlayMetadata(std::span<const uint8_t> a_bytes, size_t& a_topMipBytes)
+	{
+		DirectX::DDSMetaData format{};
+		const auto meta = Metadata(a_bytes, &format);
+		if (meta.format == DXGI_FORMAT_BC5_UNORM || meta.IsPMAlpha() || meta.width > 8192 || meta.height > 8192)
+			throw std::runtime_error(T("feature.skin.overlay_dds_format", "Use a straight-alpha color DDS up to 8192 by 8192."));
+		size_t pitch;
+		if (FAILED(DirectX::ComputePitch(meta.format, meta.width, meta.height, pitch, a_topMipBytes)) ||
+			a_bytes.size() < (format.IsDX10() ? 148 : 128) + a_topMipBytes)
+			throw std::runtime_error(T("feature.skin.dds_decoding_failed", "DDS decoding failed."));
+		return meta;
 	}
 
 	DXGI_FORMAT Validate(const std::string& a_path)

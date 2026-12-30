@@ -48,16 +48,19 @@ void Skin::DrawMaterialControls()
 	const Editor::Draft before{ editor.material, editor.character };
 	if (!LayerAvailable(editor.layer))
 		editor.layer = Layer::Material;
+	const char* sections[] = { T("feature.skin.section_textures", "Textures"), T("feature.skin.section_specular", "Dual specular lobes"), T("feature.skin.section_fuzz", "Fuzz and edges"), T("feature.skin.section_transmission", "Transmission and SSS"), T("feature.skin.section_detail", "Detail normals"), T("feature.skin.section_wetness", "Wet response"), T("feature.skin.section_overlays", "Skin Overlays") };
+	if (Util::SegmentedControl("##skin_sections", sections, std::size(sections), editor.section)) {
+		editor.editSharedOverlays = false;
+		if (editor.section == 6 && LayerAvailable(Layer::CharacterMaterial))
+			editor.layer = Layer::CharacterMaterial;
+	}
+	ImGui::Spacing();
 	const auto layer = editor.layer;
 	if (!LayerAvailable(layer))
 		return;
 	const auto inherited = InheritedMaterial(layer);
 	const auto* current = LayerChanges(layer);
 	auto changes = current ? *current : Changes{};
-
-	const char* sections[] = { T("feature.skin.section_textures", "Textures"), T("feature.skin.section_specular", "Dual specular lobes"), T("feature.skin.section_fuzz", "Fuzz and edges"), T("feature.skin.section_transmission", "Transmission and SSS"), T("feature.skin.section_detail", "Detail normals"), T("feature.skin.section_wetness", "Wet response") };
-	Util::SegmentedControl("##skin_sections", sections, 6, editor.section);
-	ImGui::Spacing();
 	const auto effective = Apply(inherited, changes);
 	switch (editor.section) {
 	case 1:
@@ -77,6 +80,8 @@ void Skin::DrawMaterialControls()
 	}
 	if (editor.section == 0)
 		DrawTextureInputs(changes, inherited);
+	else if (editor.section == 6)
+		DrawOverlays(changes, inherited);
 	else
 		DrawParameters(changes, inherited);
 

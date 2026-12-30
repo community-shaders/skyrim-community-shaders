@@ -65,7 +65,7 @@ namespace SkinCharacters
 			return RecordTarget(id & (file->IsLight() ? 0xFFFu : 0xFFFFFFu), file->GetFilename());
 		}
 
-		Customization DecodeCustomization(const json& a_value)
+		Customization DecodeCustomization(const json& a_value, bool a_player = true)
 		{
 			if (!a_value.is_object() || !a_value.contains("format") || a_value.at("format") != Format)
 				throw std::runtime_error(T("feature.skin.character_file_wrong_format", "Not a Skin character file: \"format\" must be \"CommunityShaders.SkinCharacter\"."));
@@ -74,6 +74,18 @@ namespace SkinCharacters
 			Customization result;
 			if (a_value.contains("name") && a_value.at("name").is_string())
 				result.name = a_value.at("name").get<std::string>();
+			if (a_player && a_value.contains("playerLayers")) {
+				const auto& layers = a_value.at("playerLayers");
+				if (!layers.is_object())
+					throw std::runtime_error(T("feature.skin.player_layers_object", "\"playerLayers\" must be an object keyed by slot."));
+				for (const auto& [slot, value] : layers.items()) {
+					if (slot.empty())
+						throw std::runtime_error(T("feature.skin.player_layer_slot", "A player layer needs a slot name."));
+					auto layer = SkinMaterials::DecodeOverlay(value);
+					if (layer.enabled)
+						result.playerLayers.emplace(slot, std::move(layer));
+				}
+			}
 			if (a_value.contains("all")) {
 				result.all = SkinMaterials::DecodeChanges(a_value.at("all"));
 				if (result.all != SkinMaterials::ScalarsOnly(result.all))
@@ -108,6 +120,9 @@ namespace SkinCharacters
 			nlohmann::ordered_json result{ { "format", Format }, { "version", Version }, { "target", a_target.text }, { "name", a_value.name } };
 			result["all"] = { { "parameters", SkinMaterials::Encode(SkinMaterials::ScalarsOnly(a_value.all)).at("parameters") } };
 			result["materials"] = std::move(materials);
+			if (a_target.key == "player")
+				for (const auto& [slot, layer] : a_value.playerLayers)
+					result["playerLayers"][slot] = SkinMaterials::Encode(layer);
 			// Names come from game strings, which are not guaranteed to be valid UTF-8.
 			const auto text = result.dump(2, ' ', false, nlohmann::ordered_json::error_handler_t::replace) + "\n";
 			if (text.size() > MaxBytes)
@@ -129,8 +144,13 @@ namespace SkinCharacters
 			return json::parse(text.begin(), text.end(), nullptr, true, true);
 		}
 
-		void Normalize(Customization& a_customization)
+		void Normalize(Customization& a_customization, const Target& a_target)
 		{
+			if (a_target && a_target.key != "player")
+				a_customization.playerLayers.clear();
+			std::erase_if(a_customization.playerLayers, [](const auto& item) { return !item.second.enabled; });
+			if (a_customization.playerLayers.contains(""))
+				throw std::runtime_error(T("feature.skin.player_layer_slot", "A player layer needs a slot name."));
 			a_customization.all = SkinMaterials::ScalarsOnly(a_customization.all);
 			SkinMaterials::Validate(a_customization.all);
 			std::erase_if(a_customization.materials, [](const auto& item) { return item.second.Empty(); });
@@ -157,7 +177,7 @@ namespace SkinCharacters
 
 	bool Customization::Empty() const
 	{
-		return all.Empty() && std::all_of(materials.begin(), materials.end(), [](const auto& item) { return item.second.Empty(); });
+		return all.Empty() && playerLayers.empty() && std::all_of(materials.begin(), materials.end(), [](const auto& item) { return item.second.Empty(); });
 	}
 
 	Target TargetOf(RE::Actor* a_actor)
@@ -201,8 +221,8 @@ namespace SkinCharacters
 			try {
 				const auto value = ReadFile(file);
 				Character character;
-				character.customization = DecodeCustomization(value);
 				character.target = ParseTarget(value.contains("target") ? value.at("target") : json());
+				character.customization = DecodeCustomization(value, character.target.key == "player");
 				character.file = file;
 				if (const auto previous = next.characters.find(character.target.key); previous != next.characters.end())
 					next.problems.push_back({ previous->second.file, T("feature.skin.character_file_overridden", "Not used: a later file targets the same character: ") + SkinEditor::UTF8(file.filename()) });
@@ -234,7 +254,7 @@ namespace SkinCharacters
 	{
 		if (!a_target)
 			throw std::runtime_error(T("feature.skin.character_no_identity", "This character was generated at runtime and has no record to save adjustments for."));
-		Normalize(a_customization);
+		Normalize(a_customization, a_target);
 		std::lock_guard lock(mutex);
 		State next = *state;
 		const auto existing = next.characters.find(a_target.key);
@@ -256,7 +276,7 @@ namespace SkinCharacters
 	void Export(const std::filesystem::path& a_path, const Target& a_target, const Customization& a_customization)
 	{
 		auto customization = a_customization;
-		Normalize(customization);
+		Normalize(customization, a_target);
 		const auto text = Encode(a_target ? a_target : PlayerTarget(), customization);
 		const SkinEditor::Output output{ a_path, { text.begin(), text.end() } };
 		SkinEditor::Publish(std::span(&output, 1), false);

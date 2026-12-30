@@ -222,8 +222,10 @@ void Skin::DrawLayerStack()
 			Util::AddTooltip(tooltip.c_str());
 		} else if (LayerAvailable(layer)) {
 			ImGui::AlignTextToFramePadding();
-			if (BrowserUI::Link("##layer", LayerLabel(layer)))
+			if (BrowserUI::Link("##layer", LayerLabel(layer))) {
 				editor.layer = layer;
+				editor.editSharedOverlays = false;
+			}
 			Util::AddTooltip((tooltip + "\n\n" + T("feature.skin.layer_click", "Click to edit this layer.")).c_str());
 		} else {
 			ImGui::AlignTextToFramePadding();
@@ -272,7 +274,10 @@ void Skin::DrawLayerToolbar()
 		if (Util::IconButton("##save", SceneActionIcons::kSave, saveTooltip.c_str(), dirty, dirty ? ImGui::GetColorU32(Util::Colors::GetWarning()) : 0))
 			SaveLayer();
 		ImGui::SameLine();
-		if (Util::IconButton("##revert", Icons::TI(ICON_TI_RESTORE), Action(T("feature.skin.revert_layer", "Revert"), T("feature.skin.revert_layer_tooltip", "Return this layer to its saved values.")).c_str()))
+		const bool revertPlayer = editor.layer == Layer::CharacterMaterial && editor.character.playerLayers != editor.characterBaseline.playerLayers;
+		const auto* revertHelp = revertPlayer ? T("feature.skin.revert_player_layers", "Revert this texture and all player layer overrides to their saved values.") :
+		                                        T("feature.skin.revert_layer_tooltip", "Return this layer to its saved values.");
+		if (Util::IconButton("##revert", Icons::TI(ICON_TI_RESTORE), Action(T("feature.skin.revert_layer", "Revert"), revertHelp).c_str()))
 			RevertLayer();
 	}
 
@@ -285,7 +290,10 @@ void Skin::DrawLayerToolbar()
 	const bool empty = !changes || changes->Empty();
 	{
 		Util::DisableGuard disabled(empty);
-		if (Util::IconButton("##clear", SceneActionIcons::kDelete, Action(T("feature.skin.clear_layer", "Clear layer"), T("feature.skin.clear_layer_tooltip", "Remove every value this layer sets. Save to make it permanent.")).c_str(),
+		const auto* clearHelp = editor.layer == Layer::CharacterMaterial && editor.draftTarget.key == "player" ?
+		                            T("feature.skin.clear_player_texture_tooltip", "Remove changes to this texture. Keep player layer overrides. Save to make it permanent.") :
+		                            T("feature.skin.clear_layer_tooltip", "Remove every value this layer sets. Save to make it permanent.");
+		if (Util::IconButton("##clear", SceneActionIcons::kDelete, Action(T("feature.skin.clear_layer", "Clear layer"), clearHelp).c_str(),
 				false, Util::DestructiveIconColor()))
 			editor.clearRequested = true;
 	}
@@ -333,6 +341,8 @@ void Skin::DrawLayerToolbar()
 				std::filesystem::create_directories(SkinCharacters::Directory(), ignored);
 				if (const auto path = ChooseFile(false, CharacterFilter, L"json", std::filesystem::absolute(SkinCharacters::Directory()) / "")) {
 					auto imported = SkinCharacters::Import(*path);
+					if (editor.draftTarget.key != "player")
+						imported.playerLayers.clear();
 					PushUndo({ editor.material, editor.character });
 					imported.name = editor.character.name.empty() ? editor.actorName : editor.character.name;
 					editor.character = std::move(imported);

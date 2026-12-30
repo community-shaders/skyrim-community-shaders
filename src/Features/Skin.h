@@ -2,10 +2,13 @@
 
 #include "I18n/I18n.h"
 #include "Skin/Editor/Files.h"
+#include "Skin/Editor/OverlayBrowser.h"
+#include "Skin/Editor/PlayerLayers.h"
 #include "Skin/Editor/ResourceBrowser.h"
 #include "Skin/Editor/TextureTools.h"
 #include "Skin/Material/Library.h"
 #include "Skin/Persistence/Characters.h"
+#include "Skin/Runtime/Overlays.h"
 #include "Skin/Runtime/Surfaces.h"
 #include "Skin/Runtime/Textures.h"
 
@@ -45,6 +48,8 @@ struct Skin : Feature
 	/// Page header subtitle and right-aligned page actions, drawn by the CS Editor beside the page title.
 	std::string GetEditorSubtitle();
 	void DrawEditorPageActions();
+	/// Release temporary paint and end any live gesture when its editor stops drawing.
+	void FinishOverlayFrame(bool a_closing = false);
 	void SetShaderResources(ID3D11DeviceContext* a_context);
 	void BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass);
 	void RestoreSampler();
@@ -78,9 +83,15 @@ struct Skin : Feature
 		float4 skinPerGeometry;
 		float4 materialFlags;
 		SkinData profile;
+		uint32_t hasOverlays = 0;
+		uint32_t playerLayer = 0;  ///< 1: overlay geometry, 2: face material, 3: face material and tint.
+		float layerSurface[2]{};
+		float4 layerTint{};
 	};
 	static_assert(sizeof(SkinData) == 112);
-	static_assert(sizeof(PerGeometryData) == 144);
+	static_assert(offsetof(PerGeometryData, hasOverlays) == 144);
+	static_assert(offsetof(PerGeometryData, layerTint) == 160);
+	static_assert(sizeof(PerGeometryData) == 176);
 	SkinData GetCommonBufferData();
 
 	enum class Layer
@@ -119,6 +130,8 @@ private:
 		std::string activeKey;
 		SkinMaterials::Material effective;
 		std::array<std::shared_ptr<TextureEntry>, SkinMaterials::TextureCount> textures;
+		std::shared_ptr<SkinOverlays::Entry> overlays;
+		SkinOverlays::Textures previousPaint;
 		std::string diagnostic;
 		uint32_t frame = 0;
 		uint64_t revision = 0;
@@ -155,10 +168,13 @@ private:
 		};
 		Layer layer = Layer::Material;
 		int section = 0;
+		size_t overlay = 0;
+		bool editSharedOverlays = false;
 		Source source = Source::None;
 		RE::ActorHandle actor;
 		std::string actorName;
 		std::vector<Surface> surfaces;
+		SkinEditor::PlayerLayers playerLayers;
 		uint32_t lastRefresh = 0;
 		std::string filter;
 		std::string key;  ///< Selected skin texture; the material draft always belongs to it.
@@ -171,6 +187,9 @@ private:
 		std::vector<Draft> undo, redo;
 		SkinEditor::TextureTools tools;
 		SkinEditor::ResourceBrowser browser;
+		SkinEditor::OverlayBrowser overlayBrowser;
+		SkinMaterials::Overlays dragging;
+		int dragFrame = -1;
 		std::string toolsOutput;  ///< Resource path the texture tools write to.
 		bool toolsWindow = false;
 		SkinTextures::Resource thumbnail;
@@ -189,11 +208,18 @@ private:
 		int textureRoleFilter = 0;
 	};
 	std::recursive_mutex mutex;
+	SkinOverlays::Queue overlayQueue;
+	SkinOverlays::FaceTints faceTints;
+	std::map<std::string, SkinMaterials::Overlay> playerLayers;
+	uint32_t lastTintRefresh = 0;
+	bool tintsBound = false;
 	std::unordered_map<RE::BSGeometry*, GeometryEntry> geometries;
 	std::unordered_map<std::string, std::shared_ptr<TextureEntry>> textures;
 	std::unordered_map<std::string, SkinLibrary::Pointer> library;
 	std::unordered_map<uint32_t, ActorWetnessCacheEntry> actorWetnessMap;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, SkinMaterials::TextureCount> pendingViews;
+	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 2> pendingOverlays;
+	bool overlaysBound = false;
 	winrt::com_ptr<ID3D11SamplerState> detailSampler;
 	winrt::com_ptr<ID3D11SamplerState> savedSampler;
 	bool samplerBound = false;
@@ -210,7 +236,6 @@ private:
 	std::shared_ptr<TextureEntry> RequestTexture(const std::string& a_path);
 	SkinLibrary::Pointer FindMaterial(const std::string& a_key);
 	SkinMaterials::Material BaseMaterial(const std::string& a_key);
-	bool HasMaterialOverride(const std::string& a_key);
 	bool HasOverride(const std::string& a_key, const SkinCharacters::Customization* a_customization);
 	std::string ResolveActiveKey(const std::string& a_diffuseKey, const std::string& a_normalKey, const SkinCharacters::Customization* a_customization);
 	const SkinCharacters::Customization* EditorCustomization() const;
@@ -256,6 +281,7 @@ private:
 	void DrawLayerToolbar();
 	void DrawLayerNote();
 	void DrawMaterialControls();
+	void DrawOverlays(SkinMaterials::Changes& a_changes, const SkinMaterials::Material& a_inherited);
 	void DrawParameters(SkinMaterials::Changes& a_changes, const SkinMaterials::Material& a_inherited);
 	void DrawTextureInputs(SkinMaterials::Changes& a_changes, const SkinMaterials::Material& a_inherited);
 	void DrawTextureChannels(const SkinMaterials::Material& a_material);

@@ -42,6 +42,22 @@ Each texture input row has a folder button that browses the Data folder as the g
 
 A skin set usually has several textures: head, body, hands and often feet, and separate ones for each sex and for beast races. Each needs its own material file. To give them the same numeric values, save one, select the next texture, and use **Copy and share → Copy values from another material file...**. Painted maps are not copied, because they only fit the texture they were painted for.
 
+## Paint a skin overlay
+
+Select the active texture of the part you want to paint and open **Skin Overlays**. When possible the editor starts on **Character on this texture**. To change everyone using the material, choose **Texture material** and then **Edit shared material**.
+
+To edit existing makeup, select **Player**, choose **Character on this texture** and expand **Player layers**. The list shows active RaceMenu overlays and FaceTint masks across the player. Tick **Override** to start with the current color and opacity, then adjust any of the four controls. Leave the DDS out of the custom stack to avoid painting it twice. Untick **Override** to restore the original. **Save** stores the overrides in the player file, which applies across saves. RaceMenu shows the original appearance while open.
+
+1. Select the texture you want to paint in the left column. For face paint, choose the head texture. The tabs inside the picker filter the gallery. They keep your edit on the selected texture.
+2. Choose **Add layer**. Expand a folder or search by folder or filename. **DDS** shows thumbnails on a checkerboard, and **List** shows filenames. Try **All** if a name was classified incorrectly, or **Browse folders** for another location. You can also enter a DDS resource path and press Enter.
+3. Click a thumbnail or filename once to apply the image and close the picker. **Cancel** or Esc closes it without making a selection. Use **Undo** to reverse a selection. Check the result under the scene lighting. Paint on the same UV layout as the skin and use straight alpha for coverage, with white RGB for a clean tint mask.
+4. Select a layer to edit its source, color, opacity, roughness and metallic value. The top row paints last. Use the arrows to reorder layers, or duplicate, disable or remove the selection.
+5. Watch the character in the scene as you drag a slider. The first update can take a moment while the source textures load. Very large stacks may update only after you release the slider. The GPU compresses the result automatically. Save as usual. On a character, removing the last layer hides shared paint. **Clear** restores the shared stack without clearing other adjustments.
+
+Use the folder button beside **Source** to replace an image. The picker opens on **All** the first time. During this game session it reopens on the last tab and view, even after **Cancel**. Each tab remembers its expanded folders and scroll position in each view. Reopening clears the search. **Refresh** updates the loose file list.
+
+For a hand-written example, searchable folders and supported DDS sizes see [Skin Overlays](advanced-skin-materials.md#skin-overlays). Ship the source images with your material or character file. Leave the generated cache out of your mod.
+
 ## Write a material by hand
 
 The file is plain JSON. Include only what differs from the common settings.

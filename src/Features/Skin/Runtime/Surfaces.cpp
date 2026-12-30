@@ -33,33 +33,39 @@ namespace SkinSurfaces
 			T("feature.skin.feet", "Feet"), T("feature.skin.other_part", "Other") };
 	}
 
+	static std::string BoundKey(RE::BSLightingShaderMaterialBase* a_material, const RE::NiSourceTexture* a_texture, RE::BSTextureSet::Texture a_slot)
+	{
+		// The bound texture is what is rendered; the texture set is only what was last requested.
+		if (a_texture) {
+			const auto* name = a_texture->name.c_str();
+			if (auto key = SkinMaterials::TextureKey(name ? name : ""); !key.empty())
+				return key;
+		}
+		if (a_material->textureSet) {
+			const auto* path = a_material->textureSet->GetTexturePath(a_slot);
+			return SkinMaterials::TextureKey(path ? path : "");
+		}
+		return std::string{};
+	}
+
 	Keys TextureKeys(RE::BSShaderProperty* a_property)
 	{
 		if (!SkinMaterials::IsCompatible(a_property))
 			return {};
 		auto* material = static_cast<RE::BSLightingShaderMaterialBase*>(a_property->material);
-		auto resolve = [&](const RE::NiSourceTexture* a_texture, RE::BSTextureSet::Texture a_slot) {
-			// The bound texture is what is rendered; the texture set is only what was last requested.
-			if (a_texture) {
-				const auto* name = a_texture->name.c_str();
-				if (auto key = SkinMaterials::TextureKey(name ? name : ""); !key.empty())
-					return key;
-			}
-			if (material->textureSet) {
-				const auto* path = material->textureSet->GetTexturePath(a_slot);
-				return SkinMaterials::TextureKey(path ? path : "");
-			}
-			return std::string{};
-		};
 		return {
-			resolve(material->diffuseTexture.get(), RE::BSTextureSet::Texture::kDiffuse),
-			resolve(material->normalTexture.get(), RE::BSTextureSet::Texture::kNormal)
+			BoundKey(material, material->diffuseTexture.get(), RE::BSTextureSet::Texture::kDiffuse),
+			BoundKey(material, material->normalTexture.get(), RE::BSTextureSet::Texture::kNormal)
 		};
 	}
 
 	std::string DiffuseKey(RE::BSShaderProperty* a_property)
 	{
-		return TextureKeys(a_property).diffuse;
+		// A recognized RaceMenu overlay may carry decal flags that exclude it from base skin materials.
+		if (!a_property || !a_property->material || a_property->material->GetType() != RE::BSShaderMaterial::Type::kLighting)
+			return {};
+		auto* material = static_cast<RE::BSLightingShaderMaterialBase*>(a_property->material);
+		return BoundKey(material, material->diffuseTexture.get(), RE::BSTextureSet::Texture::kDiffuse);
 	}
 
 	std::string NormalKey(RE::BSShaderProperty* a_property)

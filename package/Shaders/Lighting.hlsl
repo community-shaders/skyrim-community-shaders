@@ -741,11 +741,10 @@ float GetLodLandPageNoiseMultiplier(float3 encodedColor, float2 uv, float2 camer
 #	endif
 
 #	if defined(FACEGEN)
-float3 GetFacegenBaseColor(float3 rawBaseColor, float2 uv)
+float3 GetFacegenBaseColor(float3 rawBaseColor, float2 uv, float3 tintColor)
 {
 	float3 detailColor = TexDetailSampler.Sample(SampDetailSampler, uv).xyz;
 	detailColor = float3(3.984375, 3.984375, 3.984375) * (float3(0.00392156886, 0, 0.00392156886) + detailColor);
-	float3 tintColor = TexTintSampler.Sample(SampTintSampler, uv).xyz;
 	tintColor = tintColor * rawBaseColor * 2.0.xxx;
 	tintColor = tintColor - tintColor * rawBaseColor;
 	return (rawBaseColor * rawBaseColor + tintColor) * detailColor;
@@ -753,9 +752,9 @@ float3 GetFacegenBaseColor(float3 rawBaseColor, float2 uv)
 #	endif
 
 #	if defined(FACEGEN_RGB_TINT)
-float3 GetFacegenRGBTintBaseColor(float3 rawBaseColor, float2 uv)
+float3 GetFacegenRGBTintBaseColor(float3 rawBaseColor, float3 tint)
 {
-	float3 tintColor = TintColor.xyz * rawBaseColor * 2.0.xxx;
+	float3 tintColor = tint * rawBaseColor * 2.0.xxx;
 	tintColor = tintColor - tintColor * rawBaseColor;
 	return float3(1.01171875, 0.99609375, 1.01171875) * (rawBaseColor * rawBaseColor + tintColor);
 }
@@ -1882,10 +1881,28 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	const bool hairNormalFlow = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::HairNormalFlow) != 0;
 	float2 packedHairFlow = 0;
 #	endif
+	float materialAlpha = MaterialData.z;
+#	if defined(FACEGEN)
+	float3 faceTint = TexTintSampler.Sample(SampTintSampler, uv).xyz;
+#	elif defined(FACEGEN_RGB_TINT)
+	float3 faceTint = TintColor.xyz;
+#	endif
 #	if defined(CS_SKIN)
 	SharedData::SkinData skinData = Skin::GetSkinData();
 #		if defined(CS_SKIN_SHADING)
 	const bool skinEnabled = skinData.skinParams.w > 0.0f;
+	if (skinEnabled && Skin::playerLayer == Skin::RaceMenuOverlay) {
+#			if defined(FACEGEN)
+		faceTint *= Skin::layerTint.rgb;
+#			else
+		faceTint = Skin::layerTint.rgb;
+#			endif
+		materialAlpha = Skin::layerTint.a;
+	}
+#			if defined(FACEGEN)
+	[branch] if (skinEnabled && Skin::playerLayer == Skin::FaceTintColor)
+		faceTint = Skin::EditFaceTint(faceTint, uv, SampTintSampler);
+#			endif
 #		else
 	const bool skinEnabled = SharedData::skinData.skinParams.w > 0.0f;
 #		endif
@@ -1963,9 +1980,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float4 sampledBaseColor;
 	MESH_TV_SAMPLE_BIAS(sampledBaseColor, TexColorSampler, SampColorSampler, diffuseUv);
 #		if defined(ENABLE_LL) && defined(FACEGEN)
-	sampledBaseColor.rgb = GetFacegenBaseColor(sampledBaseColor.rgb, uv);
+	sampledBaseColor.rgb = GetFacegenBaseColor(sampledBaseColor.rgb, uv, faceTint);
 #		elif defined(ENABLE_LL) && defined(FACEGEN_RGB_TINT)
-	sampledBaseColor.rgb = GetFacegenRGBTintBaseColor(sampledBaseColor.rgb, uv);
+	sampledBaseColor.rgb = GetFacegenRGBTintBaseColor(sampledBaseColor.rgb, faceTint);
 #		endif
 #		if defined(LODLANDNOISE) && defined(ENABLE_LL)
 	// Multiplied before the decode: on linear colour the same factor would darken far less. The LOD textures drawn
@@ -2125,9 +2142,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif  // defined (EMAT) && defined(ENVMAP)
 
 #	if defined(FACEGEN) && !defined(ENABLE_LL)
-	baseColor.xyz = GetFacegenBaseColor(baseColor.xyz, uv);
+	baseColor.xyz = GetFacegenBaseColor(baseColor.xyz, uv, faceTint);
 #	elif defined(FACEGEN_RGB_TINT) && !defined(ENABLE_LL)
-	baseColor.xyz = GetFacegenRGBTintBaseColor(baseColor.xyz, uv);
+	baseColor.xyz = GetFacegenRGBTintBaseColor(baseColor.xyz, faceTint);
 #	endif  // FACEGEN
 
 #	if defined(CS_SKIN_SHADING)
@@ -2229,14 +2246,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		};
 
 		float testTmp = 0;
-		if (MaterialData.z - maskValues[alphaMask.x] < 0) {
+		if (materialAlpha - maskValues[alphaMask.x] < 0) {
 			discard;
 		}
 	}
 	else
 #		endif  // defined(DO_ALPHA_TEST)
 	{
-		alpha *= MaterialData.z;
+		alpha *= materialAlpha;
 	}
 #		if !(defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS))
 	alpha *= input.Color.w;
@@ -2746,6 +2763,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif  // TRUE_PBR
 
 #	if defined(CS_SKIN_SHADING)
+	float overlayMetalCoverage = 0.0;
 	if (skinEnabled) {
 		const float extraRoughness = BRDF::F_Schlick(0.04f, saturate(dot(worldNormal.xyz, viewDirection))) * skinData.fuzzParams.w;
 		material.Roughness = saturate(skinData.skinParams.x - skinData.skinParams.z * material.Glossiness);
@@ -2764,6 +2782,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		material.FuzzWeight = skinData.fuzzParams.x * skinFuzzMask;
 		material.FuzzRoughness = skinData.fuzzParams.y;
 		material.FuzzColor = skinData.fuzzParams.zzz;
+		[branch] if (Skin::hasOverlays || Skin::playerLayer)
+			overlayMetalCoverage = Skin::ApplyOverlays(material, uv, SampColorSampler);
 	}
 #	endif  // CS_SKIN
 
@@ -4053,14 +4073,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			};
 
 			float testTmp = 0;
-			if (MaterialData.z - maskValues[alphaMask.x] < 0) {
+			if (materialAlpha - maskValues[alphaMask.x] < 0) {
 				discard;
 			}
 		}
 		else
 #			endif  // defined(DO_ALPHA_TEST)
 		{
-			alpha *= MaterialData.z;
+			alpha *= materialAlpha;
 		}
 #			if !(defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS))
 		alpha *= input.Color.w;
@@ -4180,7 +4200,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float skinSSSAmount = baseColor.a;
 #			if defined(CS_SKIN_SHADING)
 	if (skinEnabled)
-		skinSSSAmount *= skinData.sssParams.z;
+		skinSSSAmount *= skinData.sssParams.z * (1.0 - overlayMetalCoverage);
 #			endif
 	// Smallest normal R11G11B10_FLOAT value.
 	skinSSSAmount = skinSSSAmount < 6.103515625e-5 ? 0.0 : saturate(skinSSSAmount);

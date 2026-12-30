@@ -215,6 +215,52 @@ namespace SkinMaterials
 		return a_key.size() > 4 ? a_key.substr(0, a_key.size() - 4) + SidecarExtension : std::string();
 	}
 
+	namespace
+	{
+		void CheckOverlay(const Overlay& layer)
+		{
+			const auto valid = [](float n) { return n >= 0.0f && n <= 1.0f; };
+			if (NormalizeTexturePath(layer.source).empty() || !std::ranges::all_of(layer.color, valid) ||
+				!valid(layer.opacity) || !valid(layer.roughness) || !valid(layer.metallic))
+				throw std::runtime_error(T("feature.skin.invalid_overlay", "Each overlay needs a DDS source, an RGB color and values from 0 to 1."));
+		}
+	}
+
+	// Player overrides preserve the original alpha exactly. Only authored stacks snap to hundredths.
+	Overlay DecodeOverlay(const json& a_value)
+	{
+		const auto unit = [](const json& v) {
+			if (!v.is_number() || v.get<double>() < 0.0 || v.get<double>() > 1.0)
+				throw std::runtime_error(T("feature.skin.overlay_value", "Overlay values must be numbers between 0 and 1."));
+			return v.get<float>();
+		};
+		Overlay layer;
+		layer.source = NormalizeTexturePath(a_value.at("source").get<std::string>());
+		layer.enabled = a_value.value("enabled", true);
+		if (a_value.contains("color")) {
+			const auto& color = a_value.at("color");
+			if (!color.is_array() || color.size() != 3)
+				throw std::runtime_error(T("feature.skin.overlay_rgb", "Overlay color must be an array of three numbers."));
+			for (size_t i = 0; i < 3; ++i)
+				layer.color[i] = unit(color.at(i));
+		}
+		if (a_value.contains("opacity"))
+			layer.opacity = unit(a_value.at("opacity"));
+		if (a_value.contains("roughness"))
+			layer.roughness = unit(a_value.at("roughness"));
+		if (a_value.contains("metallic"))
+			layer.metallic = unit(a_value.at("metallic"));
+		CheckOverlay(layer);
+		return layer;
+	}
+
+	nlohmann::ordered_json Encode(const Overlay& a_layer)
+	{
+		CheckOverlay(a_layer);
+		return { { "source", a_layer.source }, { "enabled", a_layer.enabled }, { "color", a_layer.color },
+			{ "opacity", a_layer.opacity }, { "roughness", a_layer.roughness }, { "metallic", a_layer.metallic } };
+	}
+
 	void Validate(const Material& a_material)
 	{
 		const auto fields = ParameterTable();
@@ -227,6 +273,8 @@ namespace SkinMaterials
 		}
 		for (const auto& path : a_material.textures)
 			NormalizeTexturePath(path);
+		for (const auto& layer : a_material.overlays)
+			CheckOverlay(layer);
 	}
 
 	void Validate(const Changes& a_changes)
@@ -242,6 +290,8 @@ namespace SkinMaterials
 				throw std::runtime_error(T("feature.skin.invalid_texture_selection", "Invalid texture selection."));
 			material.textures[i] = texture.path;
 		}
+		if (a_changes.overlays)
+			material.overlays = *a_changes.overlays;
 		Validate(material);
 	}
 
@@ -257,6 +307,8 @@ namespace SkinMaterials
 			if (texture.mode != TextureMode::Inherit)
 				a_base.textures[i] = texture.mode == TextureMode::Resource ? texture.path : "";
 		}
+		if (a_changes.overlays)
+			a_base.overlays = *a_changes.overlays;
 		a_base.enabled = true;
 		return a_base;
 	}
@@ -266,8 +318,10 @@ namespace SkinMaterials
 		for (size_t i = 0; i < ParameterCount; ++i)
 			if (!a_material.enabled || !a_material.specified[i])
 				a_material.parameters.values[i] = a_defaults.values[i];
-		if (!a_material.enabled)
+		if (!a_material.enabled) {
 			a_material.textures = {};
+			a_material.overlays.clear();
+		}
 		a_material.specified.fill(true);
 		a_material.enabled = true;
 		return a_material;
@@ -276,6 +330,7 @@ namespace SkinMaterials
 	Changes ScalarsOnly(Changes a_changes)
 	{
 		a_changes.textures = {};
+		a_changes.overlays.reset();
 		return a_changes;
 	}
 
@@ -302,7 +357,17 @@ namespace SkinMaterials
 		for (size_t i = 0; i < TextureNames.size(); ++i)
 			if (a_changes.textures[i].mode != TextureMode::Inherit)
 				textures[TextureNames[i]] = a_changes.textures[i].path;
-		return { { "parameters", parameters }, { "textures", textures } };
+		nlohmann::ordered_json result{ { "parameters", parameters }, { "textures", textures } };
+		if (a_changes.overlays) {
+			auto& layers = result["overlays"] = nlohmann::ordered_json::array();
+			for (const auto& layer : *a_changes.overlays) {
+				auto value = Encode(layer);
+				for (auto key : { "opacity", "roughness", "metallic" })
+					value[key] = std::round(value[key].get<double>() * 100.0) / 100.0;
+				layers.push_back(std::move(value));
+			}
+		}
+		return result;
 	}
 
 	nlohmann::ordered_json Encode(const Material& a_material, const std::optional<Fingerprint>& a_authoredFor)
@@ -314,10 +379,14 @@ namespace SkinMaterials
 		for (size_t i = 0; i < TextureCount; ++i)
 			if (!a_material.textures[i].empty())
 				changes.textures[i] = { TextureMode::Resource, a_material.textures[i] };
+		if (!a_material.overlays.empty())
+			changes.overlays = a_material.overlays;
 		const auto body = Encode(changes);
 		nlohmann::ordered_json result{ { "format", Format }, { "version", Version } };
 		result["parameters"] = body.at("parameters");
 		result["textures"] = body.at("textures");
+		if (body.contains("overlays"))
+			result["overlays"] = body.at("overlays");
 		if (a_authoredFor)
 			result["authoredFor"] = { { "size", a_authoredFor->size }, { "hash", Hex(a_authoredFor->hash) } };
 		return result;
@@ -354,6 +423,18 @@ namespace SkinMaterials
 				if (!number || *number < fields[index].minimum || *number > fields[index].maximum)
 					throw std::runtime_error(I18n::GetSingleton()->Format("feature.skin.material_file_parameter_range", { { "name", name }, { "range", Range(fields[index]) } }, "{name} must be within {range}."));
 				result.parameters[index] = *number;
+			}
+		}
+		if (a_value.contains("overlays")) {
+			const auto& layers = a_value.at("overlays");
+			if (!layers.is_array())
+				throw std::runtime_error(T("feature.skin.overlays_array", "Overlays must be an array, ordered from bottom to top."));
+			result.overlays.emplace();
+			for (const auto& value : layers) {
+				auto layer = DecodeOverlay(value);
+				for (auto* n : { &layer.opacity, &layer.roughness, &layer.metallic })
+					*n = std::round(*n * 100.0f) / 100.0f;
+				result.overlays->push_back(std::move(layer));
 			}
 		}
 		if (a_value.contains("textures")) {
