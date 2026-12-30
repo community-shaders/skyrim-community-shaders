@@ -26,7 +26,7 @@ namespace RainLayers
 	static const float Edges[ShellCount + 1] = { 7.0, 16.0, 40.0 };
 	// Drop size classes, mm. Each falls at its own speed, so each has its own slant
 	static const uint ClassCount = 3;
-	static const float ClassEdges[ClassCount + 1] = { 0.5, 1.0, 2.0, 5.0 };  // Mirrors kShellClassEdges in RealRain.cpp
+	static const float ClassEdges[ClassCount + 1] = { 0.5, 1.0, 2.0, 5.0 };  // Mirrors kClassEdges in RainModel.cpp
 	// The far shell draws its smallest class only as haze. Streak coverage is sized by eye acuity, not by pixels: at its
 	// ~25 m a 0.5-1 mm drop covers about 0.35% of a pixel at the default motion stretch, at any resolution, and at most
 	// about 1% (4K, short streaks)
@@ -64,8 +64,8 @@ namespace RainLayers
 	// Most the ring may shift at eye height, in shell radii. Running into the wind can shift it further than its radius,
 	// which leaves the camera outside the shell with rays that miss it
 	static const float MaxAnchorShift = 0.4;
-	static const float SlopeWindow = 0.25;    // Half-width in real seconds of the window the drift rate is averaged over. Mirrors RealRain::kSlopeWindow
-	static const uint DriftTableSize = 2080;  // Mirrors RealRain::kDriftTableSize
+	static const float SlopeWindow = 0.25;    // Half-width in real seconds of the window the drift rate is averaged over. Mirrors RainModel::MotionHistory::kSlopeWindow
+	static const uint DriftTableSize = 2080;  // Mirrors RainModel::MotionHistory::kTableSize
 	static const uint DriftNewestEntry = 16;  // Entry at the newest history sample, a window after entry 1
 
 	float DrawnEdge(uint shell)
@@ -161,7 +161,7 @@ SamplerState SampUnderwaterMask : register(s3);
 Texture2D<float4> TexPrecipitationOcclusionTexture : register(t2);
 Texture2D<float4> TexUnderwaterMask : register(t3);
 Texture2D<float> TexSceneDepth : register(t4);       // Depth including water
-StructuredBuffer<float4> DriftTable : register(t6);  // RealRain::UpdateDriftTable; read through DriftAt
+StructuredBuffer<float4> DriftTable : register(t6);  // RainModel::MotionHistory::FillDriftTable; read through DriftAt
 Texture2D<float4> TexDropSkyLight : register(t7);    // Raindrop::DropSkyLight's table
 // Skylighting's top-down capture: the topmost occluder's depth over a much wider area than the precipitation occlusion
 // map. Valid while SharedData::skylightingSettings.ZenithValid; RealRain binds it for the shells
