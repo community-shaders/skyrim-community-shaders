@@ -168,7 +168,7 @@ namespace Raindrop
 
 	// The rain's light list: the brightest scene lights at the camera, picked each frame by
 	// RealRain::SelectRainLights from the engine's lights, so the drops are lit without Light Limit Fix
-	static const uint MaxLights = 8;  // Mirrors RealRain::kMaxRainLights
+	static const uint MaxLights = 8;  // Mirrors RainModel::LightList::kMaxLights
 	// Smallest falloff softening, game units^2 (~10 cm): keeps lights with no size from blowing up in drops passing
 	// through them. Mirrors RealRain::kMinLightSoftening
 	static const float MinLightDistanceSq = 49.0;

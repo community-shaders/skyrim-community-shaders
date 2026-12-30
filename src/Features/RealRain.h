@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RealRain/RainModel.h"
 #include "RealRain/TextureFootprint.h"
 #include "Utils/AsyncShaderSet.h"
 
@@ -35,8 +36,6 @@ struct RealRain : Feature
 	// Drops
 	static constexpr float kMinMotionStretch = 0.01f;
 	static constexpr float kMaxMotionStretch = 3.0f;
-	/** @brief Drop fall speeds are multiples of 1 / kFallSpeedSteps of the reference drop's. Mirrors Raindrop::SpeedSteps in Raindrop.hlsli. */
-	static constexpr int kFallSpeedSteps = 8;
 	static constexpr float kMinVisibility = 1.0f;
 	/** @brief High because daylight needs much more gain than night for drops to show against a bright backdrop. */
 	static constexpr float kMaxRainVisibility = 256.0f;
@@ -49,8 +48,6 @@ struct RealRain : Feature
 	static constexpr int kMaxDropDensity = 16;
 	static constexpr float kMinRainRate = 0.5f;
 	static constexpr float kMaxRainRate = 100.0f;
-	/** @brief Rain rate in mm/h (heavy rain) at which exactly DropDensity copies are drawn. */
-	static constexpr float kReferenceRainRate = 25.0f;
 	/** @brief Clamp for a weather's precipitation density; vanilla uses 1 for rain and 2 for storms. */
 	static constexpr float kMaxWeatherDensity = 10.0f;
 
@@ -78,33 +75,12 @@ struct RealRain : Feature
 	static constexpr float kGustyWind = 0.23f;
 
 	// Lights
-	static constexpr uint kMaxRainLights = 8;           ///< Brightest lights at the camera that light the drops. Mirrors MaxLights in DropLight.hlsli
+	static constexpr uint kMaxRainLights = RainModel::LightList::kMaxLights;
 	static constexpr float kMinLightSoftening = 49.0f;  ///< Game units^2 (~10 cm). Mirrors MinLightDistanceSq in DropLight.hlsli
-	static constexpr float kLightFadeTime = 0.3f;       ///< Real s a light takes to fade into or out of the list
-	static constexpr float kLightHysteresis = 1.25f;    ///< How many times a held light's rank another must beat to take its place
 
 	// Wind and motion
 	/** @brief m/s per unit of weather wind (0-1): vanilla rain is ~6 m/s, storms ~12. */
 	static constexpr float kWindSpeedScale = 60.0f;
-	/** @brief Max storm wind swing from the weather's direction, radians (50 degrees). */
-	static constexpr float kStormVeer = 0.87f;
-	/** @brief Sideways push in m/s from a full-strength gust at a fresh sheet's middle: ~20 degree lean on heavy drops. */
-	static constexpr float kGustPushSpeed = 4.0f;
-	/** @brief Seconds for drops to pick up or lose a gust's push, so they ease in rather than snapping at the sheet's edge. */
-	static constexpr float kGustPushResponse = 1.5f;
-	/** @brief Seconds over which the camera velocity is eased. Used for streak shape and for predicting drops above the anchor height. */
-	static constexpr float kCameraVelocityResponse = 1.0f;
-	/** @brief m/s: a faster camera step is a teleport (fast travel, coc, a cut) and isn't counted as motion. */
-	static constexpr float kMaxCameraSpeed = 50.0f;
-	/** @brief Motion history samples per real second. */
-	static constexpr float kMotionHistoryRate = 30.0f;
-	/** @brief Motion history length in samples (~34 s), enough for the slowest drop to fall through the shells. */
-	static constexpr UINT kMotionHistorySize = 1024;
-	/**
-	 * @brief Share of the wind speed the rain drifts at; wind near the ground is slower than the weather's. Drops get
-	 * pushed by whatever the engine's own drift lacks.
-	 */
-	static constexpr float kWindDriftShare = 0.6f;
 
 	/**
 	 * @brief User settings. Enable, MotionStretch and MotionTransparency mirror Effects 11's [RAIN] keys, which replace
@@ -122,7 +98,7 @@ struct RealRain : Feature
 		float RainVisibility = 48.0f;       ///< Opacity gain on near drops; 1 is physical. Scene Manager sets it per time of day
 		float RainVisibilityFactor = 1.0f;  ///< Multiplies Rain Visibility at every time of day
 		float RainContrast = 1.5f;          ///< Contrast between the ground and sky a drop shows; 1 is physical
-		int DropDensity = 8;                ///< Rain volume copies at kReferenceRainRate, including the engine's own
+		int DropDensity = 8;                ///< Rain volume copies at RainModel::kReferenceRainRate, including the engine's own
 		float ShellVisibility = 2.0f;       ///< Opacity gain on shell streaks; 1 is physical. Scene Manager sets it per time of day
 		float ShellDensity = 0.25f;         ///< Share of real rain's drop count the shells draw
 		int ShellQuality = 2;               ///< 0 low, 1 medium, 2 high: how many streaks a shell pixel tests per drop size
@@ -131,21 +107,6 @@ struct RealRain : Feature
 		float CurtainAmount = 1.0f;         ///< Number of curtains relative to the default
 		float CurtainStrength = 10.0f;      ///< Times the weather's rain a curtain's core holds
 	} settings;
-
-	/** @brief The wind the rain moves with. GetWind() is the only place it's read, so a wind feature can replace its body. */
-	struct Wind
-	{
-		float2 direction{ 1.0f, 0.0f };  ///< Unit vector the wind blows towards, in world xy
-		float speed = 0.0f;              ///< m/s
-		float2 mean{ 1.0f, 0.0f };       ///< Unit mean direction the storm swings about
-		float veer = 0.0f;               ///< Swing amplitude, radians: direction = mean turned by veer * StormSwing(gust time)
-	};
-
-	/** @brief Storm wind swing at a gust time, -1 to 1; two incommensurate 10-25 s periods. Mirrors Raindrop::StormSwing. */
-	static float StormSwing(float a_time)
-	{
-		return 0.6f * std::sin(a_time * 0.27f) + 0.4f * std::sin(a_time * 0.63f + 1.3f);
-	}
 
 	/** @brief What a weather gives the rain. */
 	struct WeatherRain
@@ -161,7 +122,7 @@ struct RealRain : Feature
 		uint Enable;
 		float MotionStretch;
 		float MotionTransparency;
-		float FallPhase;                     ///< Reference drop's total fall, wrapped over kFallSpeedSteps rain volumes
+		float FallPhase;                     ///< Reference drop's total fall, wrapped over RainModel::kFallSpeedSteps rain volumes
 		float4 TextureBounds{ 0, 0, 1, 1 };  ///< UV rectangle of the raindrop texture's alpha coverage
 		float2 TextureRadiusScale{ 1, 1 };   ///< Billboard half-extents per unit drop radius
 		float RainVisibility;
@@ -231,11 +192,6 @@ struct RealRain : Feature
 	 * and occlusion are bound.
 	 */
 	void DrawRainLayers();
-	/**
-	 * @brief Fills driftTableUpload from the motion history and a_data's drop and camera velocities. The shells read
-	 * each drop's path and lean from it at the drop's fall time, one interpolated lookup instead of three history walks.
-	 */
-	void UpdateDriftTable(const PerFrame& a_data);
 	/** @brief Creates the drift table if needed and uploads this frame's. False on a D3D failure, which skips the shells. */
 	bool PrepareDriftTable();
 	/** @brief After the engine's rain draw: restores the pixel slots ModifyParticle bound for it. */
@@ -248,24 +204,23 @@ private:
 	/** @brief The current weather's rain, blended with the previous weather's while it transitions. */
 	WeatherRain GetWeatherRain() const;
 	/**
-	 * @brief The weather's wind direction and speed, swinging back and forth in storms.
+	 * @brief The weather's wind direction and speed, swinging back and forth in storms. The only place the wind is read,
+	 * so a wind feature can replace its body.
 	 * @param a_gustiness Gust strength, 0 to WindGusts; scales the storm swing.
 	 */
-	Wind GetWind(float a_gustiness) const;
+	RainModel::Wind GetWind(float a_gustiness) const;
 	/**
 	 * @brief Advances the air drift and gust clock one frame, and reads the gust at the camera: its rain multiplier and
 	 * its sideways push on the drops.
 	 * @param a_gustiness Gust strength, 0 to WindGusts.
 	 */
-	void UpdateGusts(const Wind& a_wind, float a_gustiness);
+	void UpdateGusts(const RainModel::Wind& a_wind, float a_gustiness);
 	/** @brief Measures the engine's rain drift since last frame, per real second, from the emitter's wind offset. */
 	void MeasureDropVelocity(RE::BSRenderPass* a_pass);
-	/** @brief Eases cameraVelocity towards the camera's horizontal motion since last frame, skipping teleports. */
+	/** @brief Measures the camera's horizontal motion since last frame, skipping teleports. */
 	void MeasureCameraVelocity();
 	/**
-	 * @brief Fills the buffer's light list with the scene lights that light the drops most at the camera. Once a frame:
-	 * lights fade in and out of the list over kLightFadeTime instead of popping, and a light in the list keeps its place
-	 * until another outranks it by kLightHysteresis, so near-equal lights don't trade places every frame.
+	 * @brief Fills the buffer's light list with the scene lights that light the drops most at the camera. Once a frame.
 	 * @param a_eye World camera to rank them from. Positions are stored in world space: the shaders subtract the camera
 	 * they draw with, as the camera cached when this runs may be another one (reflections, the first-person arms).
 	 */
@@ -310,21 +265,7 @@ private:
 	static constexpr UINT kLayerSceneDepthSlot = 4;  ///< Mirrors TexSceneDepth in Layers.hlsl
 	static constexpr UINT kLayerHistorySlot = 6;     ///< Mirrors DriftTable in Layers.hlsl
 	static constexpr UINT kZenithDepthSlot = 8;      ///< Mirrors TexZenithDepth in Layers.hlsl
-	/// Element 0 is 0 (now), element k the drops' relative travel since sample k - 1; past the filled samples it repeats the oldest
-	std::array<float2, kMotionHistorySize + 1> motionHistoryUpload{};
-	/// Real s half-width of the window the drift rate is averaged over. Mirrors RainLayers::SlopeWindow in Layers.hlsl
-	static constexpr float kSlopeWindow = 0.25f;
-	/// The averaged rate bends where either end of its window crosses a history sample, half a sample off the samples
-	/// themselves when the window spans a whole number and a half of samples: the table steps half a sample so it holds
-	/// every bend
-	static constexpr UINT kDriftStepsPerWindow = 15;
-	static_assert(kSlopeWindow * 2.0f * kMotionHistoryRate == static_cast<float>(kDriftStepsPerWindow));
-	/// Entries in the drift table, reaching a window past the oldest sample. Mirrors RainLayers::DriftTableSize in Layers.hlsl
-	static constexpr UINT kDriftTableSize = 2 * kMotionHistorySize + 2 * kDriftStepsPerWindow + 2;
-	/// The drops' travel relative to the camera since each table time (xy) and its rate averaged over kSlopeWindow
-	/// (zw). Entry 0 is kSlopeWindow ahead of now; from entry 1, a window before the newest sample, entries are half a
-	/// sample apart
-	std::array<float4, kDriftTableSize> driftTableUpload{};
+	std::array<DirectX::XMFLOAT4, RainModel::MotionHistory::kTableSize> driftTableUpload{};
 	std::unique_ptr<StructuredBuffer> driftTableBuffer;
 	bool driftTableFailed = false;  ///< The last upload failed; its warning is logged once
 	winrt::com_ptr<ID3D11VertexShader> layersVS;
@@ -398,40 +339,18 @@ private:
 	// Rain motion, measured from the emitter and used by the next frame's buffer
 	RE::NiPoint3 lastDriftOffset{};
 	float4 dropVelocity{};
-	double fallPhase = 0.0;
+	double fall = 0.0;  ///< Reference drop's total fall, m
 	bool hasLastDriftOffset = false;
 	uint32_t lastDriftFrame = 0;  ///< Frame lastDriftOffset was read, so velocity is only measured between consecutive draws
-	double gustDrift[2]{};        ///< Air drift with the wind, m; carries the gusts
-	double gustTime = 0.0;        ///< Gust clock, game s; also drives the storm swing
-	float cameraGust = 1.0f;      ///< Gust at the camera, 1 = mean
-	float2 gustPushVelocity{};    ///< Sideways push on the drops, game units/s
-	float pushedSheets = 0.0f;    ///< Sheet over the camera, eased over kGustPushResponse
-	double gustPush[2]{};         ///< Push so far, wrapped over the rain volume, game units
+	RainModel::Gusts gusts;       ///< Gust sheets, and their push on the drops
 	float rainCubeSize = 0.0f;    ///< Rain volume size, game units; 0 until measured
 	Util::FrameChecker dropVelocityChecker;
-	float4 lastCameraPosition{};  ///< Camera position the shaders saw last frame
-	float2 cameraVelocity{};      ///< Horizontal camera velocity eased over kCameraVelocityResponse, game units per real second
-	bool hasLastCameraPosition = false;
-	bool lastCameraFromRain = false;  ///< lastCameraPosition came from the rain draw rather than the cached frame buffer
+	RainModel::CameraMotion cameraMotion;
+	bool lastCameraFromRain = false;  ///< The camera motion was last measured from the rain draw rather than the cached frame buffer
 	float4 rainCameraPosition{};      ///< World camera position recorded during the rain draw
 	uint32_t rainCameraFrame = 0;     ///< Frame rainCameraPosition was recorded
 
-	/// A light in the rain's list, kept across frames so it can fade in and out
-	struct RainLightSlot
-	{
-		const RE::NiLight* key = nullptr;  ///< Identifies the light; compared only, never dereferenced, as it may be gone
-		float weight = 0.0f;               ///< How far it has faded in, 0-1
-		float4 position{};                 ///< Last seen, so a light that disappears fades out where it was
-		float4 color{};                    ///< Last seen
-	};
-	std::array<RainLightSlot, kMaxRainLights> rainLights{};
-	uint rainLightCount = 0;
-	float2 cameraStep{};  ///< Camera displacement this frame, game units; 0 on a teleport
-	bool motionHistoryReset = true;
-	double motionTravel[2]{};                                               ///< Drops' horizontal travel relative to the camera so far, game units
-	std::array<std::array<double, 2>, kMotionHistorySize> motionHistory{};  ///< motionTravel at each sample, ring
-	UINT motionHistoryHead = 0;
-	UINT motionHistoryCount = 0;
-	float motionHistoryAge = 0.0f;  ///< Real s since the newest sample
+	RainModel::LightList rainLights;
+	RainModel::MotionHistory motionHistory;  ///< The drops' horizontal travel relative to the camera, game units
 	bool hasRainCameraPosition = false;
 };
