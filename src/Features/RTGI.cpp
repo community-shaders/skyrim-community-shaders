@@ -759,7 +759,8 @@ void RTGI::CreateResources()
 	missedArguments = MakeArguments(kArguments, "RTGI::MissedArguments");
 	mirrorArguments = MakeArguments(kArguments, "RTGI::MirrorArguments");
 	areaArguments = MakeArguments(kAreaPasses * kArguments, "RTGI::AreaArguments");
-	mirrorAreas = MakeBuffer<uint>(blurredMirrors[0]->desc.Width * blurredMirrors[0]->desc.Height, "RTGI::MirrorAreas");
+	constexpr uint kMostAreaRays = 8;  // Mirrors MirrorRays.hlsli. The areas come first, then the rays
+	mirrorAreas = MakeBuffer<uint>((1 + kMostAreaRays) * blurredMirrors[0]->desc.Width * blurredMirrors[0]->desc.Height, "RTGI::MirrorAreas");
 	struct MirrorRay  // Mirrors MirrorRays.hlsli
 	{
 		float3 dynamicPosition;

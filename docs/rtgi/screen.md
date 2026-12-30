@@ -74,11 +74,12 @@ probes give the rest. Nothing is traced above 0.4.
 The same passes run twice, after the deferred composite for the surfaces in the G-buffer, and with `WATER` defined before
 the game's own reflection pass for water:
 
-1. `SelectMirrorsCS` lists the areas of 8x8 pixels with such surfaces. Without any, the passes below do nothing.
-   Otherwise the next one prepares the whole screen, and the others only run in these areas.
+1. `SelectMirrorsCS` lists the areas of 8x8 pixels with such surfaces, and the pixels in them that send a ray. Without any,
+   the passes below do nothing. Otherwise the next one prepares the whole screen, and the others only run for what is listed.
 2. `MirrorDepthCS` stores the nearest depth of ever larger squares of pixels, up to 16x16.
-3. `TraceMirrorsCS` sends one ray per area on surfaces above a roughness of 0.1. Smoother ones and water have a ray for
-   every other block of 2x2 pixels, in a checkerboard that swaps each frame. A ray first follows the screen, in large steps
+3. `TraceMirrorsCS` sends one ray per area on surfaces above a roughness of 0.1. Smoother ones have a ray for every other
+   block of 2x2 pixels, in a checkerboard that swaps each frame, and water one per block of 4x4 pixels, whose pixels take
+   turns. A ray first follows the screen, in large steps
    through squares where it stays in front of everything. What it meets there gives the light, unless it meets the back
    of it, as the screen shows the other side. Water, fire and other effects are not drawn yet at that time, so the ray
    also traces them, and only them, up to that point. A ray that leaves the screen, passes behind something or enters
@@ -120,7 +121,7 @@ levels of 255:
 | Probes only                            | 18.5      | 0.7                   | not measured alone |
 | Random rays for one of 8 pixels        | reference | 11.2                  | 5.6 ms             |
 | One ray per area with the blur         | 8.8       | 5.5                   | not measured alone |
-| **The same, turned by the normal map** | 9.9       | 1.2                   | 2.5 ms             |
+| **The same, turned by the normal map** | 9.9       | 1.3                   | 2.1 ms             |
 
 Without the last step the error is lower, as a blurred picture is close to the mean everywhere, but the bumps are missing.
 
@@ -139,7 +140,9 @@ unless the game draws them.
 
 ### Water
 
-The rays treat water as flat, and `Water.hlsl` distorts the result with the waves. Rays that reach the sky show the
+The rays treat water as flat, and `Water.hlsl` distorts the result with the waves. The image of a flat mirror is smooth
+enough for one ray per 16 pixels. Compared with one per 8, all passes for water take 1.3 to 2.0 ms instead of 2.0 to 3.0
+in views full of water, and the picture changes up to a quarter more between frames. Rays that reach the sky show the
 game's cube map, which has the sky and distant land. `Water.hlsl` samples it itself, unfiltered and in the direction
 that the wave's normal gives. The map has 256 pixels per side, as a hook limits it: the game's own size costs about 0.5
 ms more per frame outdoors. The game's own screen space reflections are skipped, as the traced ones already contain

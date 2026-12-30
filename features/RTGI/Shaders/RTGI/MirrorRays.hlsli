@@ -15,7 +15,11 @@
 // their lobe, and UpscaleMirrorsCS fills in all pixels
 namespace RTGI
 {
+#if defined(WATER)
+	static const uint MIRROR_BLOCK = 4;
+#else
 	static const uint MIRROR_BLOCK = 2;
+#endif
 	static const uint MIRROR_AREA = 8;        // Mirrors kMirrorArea
 	static const uint MIRROR_DEPTH_MIPS = 5;  // Up to 16x16 pixels. Mirrors kMirrorDepthMips
 	static const float NO_MIRROR = -1.0;      // In the samples, whose alpha is else what SampleAlpha() returns
@@ -42,9 +46,12 @@ namespace RTGI
 	};
 	static const uint NOTHING = 0xFFFFFFFF;
 
-	StructuredBuffer<uint> MirrorAreas : register(t44);  // Made by SelectMirrorsCS: x, and y in the upper half
+	// Made by SelectMirrorsCS: the areas, and after room for all of the screen the pixels with a ray. x, and y in the upper half
+	StructuredBuffer<uint> MirrorAreas : register(t44);
+	static const uint MOST_AREA_RAYS = 8;  // Mirrors RTGI.cpp
 	Buffer<uint> AreaArguments : register(t45);
-	// The dispatch arguments in there, four values each. The last of the first four is the number of areas. Mirrors RTGI.cpp
+	// The dispatch arguments in there, four values each. The last of the four is the number of
+	// areas for PER_AREA, and that of rays for PER_RAY. Mirrors RTGI.cpp
 	static const uint PER_AREA = 0, PER_RAY = 4, PER_BLUR = 8, PER_SCREEN = 12;
 	// At 4K there can be more areas than Direct3D 11 allows groups in a row, so those per area form a rectangle
 	static const uint AREA_GROUPS_X = 256;
@@ -55,6 +62,22 @@ namespace RTGI
 		uint packed = MirrorAreas[index];
 		area = uint2(packed & 0xFFFF, packed >> 16);
 		return index < AreaArguments[PER_AREA + 3];
+	}
+
+	// Where the rays start in the list, by its length
+	uint RayList(uint length)
+	{
+		return length / (1 + MOST_AREA_RAYS);
+	}
+
+	// The same for the pixels with a ray
+	bool ListedRay(uint index, out uint2 pixel)
+	{
+		uint length, stride;
+		MirrorAreas.GetDimensions(length, stride);
+		uint packed = MirrorAreas[RayList(length) + index];
+		pixel = uint2(packed & 0xFFFF, packed >> 16);
+		return index < AreaArguments[PER_RAY + 3];
 	}
 
 	// A pixel that rays reflect. position is relative to the camera
@@ -82,16 +105,28 @@ namespace RTGI
 #endif
 	}
 
-	// Blocks with a ray in this frame form a checkerboard. Without temporal antialiasing it stays the same
+	// Blocks with a ray in this frame form a checkerboard, or are all of them on water. Without temporal antialiasing it stays
+	// the same
 	bool HasRay(uint2 block)
 	{
+#if defined(WATER)
+		return true;
+#else
 		return ((block.x + block.y + SharedData::FrameCount) & 1) == 0;
+#endif
 	}
 
-	// The pixel of a block whose ray stands for it. All four take turns
+	// The pixel of a block whose ray stands for it. All take turns
 	uint2 RayPixel(uint2 block)
 	{
-		return min(block * MIRROR_BLOCK + uint2(SharedData::FrameCount >> 1 & 1, SharedData::FrameCount >> 2 & 1), Dimensions - 1);
+		uint turn = SharedData::FrameCount;
+#if defined(WATER)
+		// Each quarter of a block once in four frames, diagonal ones after each other
+		uint2 at = uint2((turn & 1) << 1 | (turn >> 2 & 1), ((turn ^ turn >> 1) & 1) << 1 | ((turn >> 2 ^ turn >> 3) & 1));
+#else
+		uint2 at = uint2(turn >> 1 & 1, turn >> 2 & 1);
+#endif
+		return min(block * MIRROR_BLOCK + at, Dimensions - 1);
 	}
 
 	float RoughnessAt(uint2 pixel)

@@ -81,14 +81,12 @@ namespace RTGI
 		return edge >= 1.0 && s >= last;
 	}
 
-	void TraceMirror(uint2 block)
+	void TraceMirror(uint2 pixel)
 	{
 		static const uint SHADE_GROUP = 64;
-		uint2 pixel = RayPixel(block);
+		uint2 block = pixel / MIRROR_BLOCK;
 		Mirror mirror;
 		float3 origin, direction;
-		if (IsCoarse(RoughnessAt(pixel)) && any(block != AreaBlock(pixel / MIRROR_AREA)))
-			return;
 		if (!LoadMirror(pixel, mirror))
 			return;
 		MirrorReflection(pixel, mirror, origin, direction);
@@ -153,15 +151,9 @@ namespace RTGI
 	}
 }
 
-// Every other block of the listed areas
 [numthreads(32, 1, 1)] void main(uint index : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
-	static const uint PER_ROW = RTGI::MIRROR_AREA / RTGI::MIRROR_BLOCK / 2, RAYS = RTGI::MIRROR_AREA / RTGI::MIRROR_BLOCK * PER_ROW;
 	RTGI::GroupThread = thread;
-	uint2 area;
-	if (!RTGI::ListedArea(index / RAYS, area))
-		return;
-	uint2 at = uint2(index % PER_ROW, index % RAYS / PER_ROW);
-	uint2 block = area * (RTGI::MIRROR_AREA / RTGI::MIRROR_BLOCK) + uint2(at.x * 2 + ((at.y + SharedData::FrameCount) & 1), at.y);
-	if (all(block * RTGI::MIRROR_BLOCK < RTGI::Dimensions))
-		RTGI::TraceMirror(block);
+	uint2 pixel;
+	if (RTGI::ListedRay(index, pixel))
+		RTGI::TraceMirror(pixel);
 }

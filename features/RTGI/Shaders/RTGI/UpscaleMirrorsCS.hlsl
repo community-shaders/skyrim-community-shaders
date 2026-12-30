@@ -65,7 +65,12 @@ namespace RTGI
 	bool Upscale(uint2 pixel, Mirror mirror, out float4 light)
 	{
 		static const int REACH = 1;
-		static const float WIDTH = 1.5, TOLERANCE = 4.0, TOLERANCE_SHARE = 0.01;  // Blocks, units, share of the distance
+#if defined(WATER)
+		static const float WIDTH = 1.0;  // Blocks. Between four rays
+#else
+		static const float WIDTH = 1.5;
+#endif
+		static const float TOLERANCE = 4.0, TOLERANCE_SHARE = 0.01;  // Units, share of the distance
 		static const float LEAST = 1e-6, NORMAL_POWER = 64.0, UNLIKE = 1e-3;
 		float tolerance = TOLERANCE + TOLERANCE_SHARE * length(mirror.position);
 		int2 center = int2(pixel / MIRROR_BLOCK), blocks = int2((Dimensions + MIRROR_BLOCK - 1) / MIRROR_BLOCK);
