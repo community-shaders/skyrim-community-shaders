@@ -106,7 +106,7 @@ Timings only compare while everything fits into video memory. At higher presets 
 GB of the reference machine, and what spills into system memory costs several milliseconds. In the two interiors above
 about 350 MB did so with RTGI and less than 150 MB with `dev`, so the difference there may be too large.
 
-**Memory.** The probes take about 153 MB of video memory, the radiance cache 16 MB, and the textures and buffers that
+**Memory.** The probes take about 98 MB of video memory, the radiance cache 16 MB, and the textures and buffers that
 depend on the resolution about 38 MB more at 1280x720. The BVH and the baked samples take about 120 MB from the start,
 and more in places that fill their buffers. These buffers keep the size of the largest place visited until the game
 exits. Meshes of earlier places stay in them until the space is needed, so a short trip does not build their BVHs again.

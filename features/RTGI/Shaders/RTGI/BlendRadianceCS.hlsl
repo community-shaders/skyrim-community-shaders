@@ -71,7 +71,7 @@ namespace RTGI
 		static const float GOLDEN_ANGLE = 2.3999632;
 		uint tile = RADIANCE_TILE >> (level - 1);
 		float texels = float((RADIANCE_TILE >> level) - 2), before = float(tile - 2);
-		float sharpness = 1.0 / (1.0 / (LOBE_SHARPNESS * texels * texels) - 1.0 / ((level == 1 ? FIRST_SHARPNESS : LOBE_SHARPNESS) * before * before));
+		float sharpness = 1.0 / (1.0 / ((level == 1 ? LOBE_SHARPNESS : LAST_SHARPNESS) * texels * texels) - 1.0 / ((level == 1 ? FIRST_SHARPNESS : LOBE_SHARPNESS) * before * before));
 		float3 direction = TexelDirection(local, uint(texels), inner), across, along;
 		Basis(direction, across, along);
 		radiance = 0.0;
@@ -145,14 +145,14 @@ namespace RTGI
 			ReachRW[texel] = StoreUnorm8(reach, corner + inner);
 		}
 
-		// The wider lobes. Level 1 has as many texels as there are threads
+		// The wider lobes. Both levels have fewer texels than there are threads
 		GroupMemoryBarrierWithGroupSync();
 		float3 radiance;
 		float2 reach;
 		uint2 inner;
-		{
-			static const uint TILE = RADIANCE_TILE / 2;
-			uint2 local = uint2(thread % TILE, thread / TILE), first = corner / 2;
+		static const uint TILE1 = RADIANCE_TILE / 2;
+		if (thread < TILE1 * TILE1) {
+			uint2 local = uint2(thread % TILE1, thread / TILE1), first = corner / 2;
 			Coarsen(local, 1, 0, radiance, reach, inner);
 			GroupTexels[LEVEL1 + thread] = MakeTexel(radiance, reach);
 			Radiance1RW[first + local] = StoreSmallFloat(radiance, first + inner);

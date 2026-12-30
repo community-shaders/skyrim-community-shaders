@@ -165,8 +165,8 @@ namespace RTGI
 		return result;
 	}
 
-	// Share of a reflection that is traced from the surface instead of taken from the probes, see MirrorRays.hlsli. Rays are for
-	// surfaces smoother than the probes' sharpest lobe can show, which is as wide as that of roughness 0.18
+	// Share of a reflection that is traced from the surface instead of taken from the probes, see MirrorRays.hlsli. The
+	// probes' sharpest lobe is about as wide as that of roughness 0.2, and they do not show people
 	float RayShare(float roughness)
 	{
 		static const float ROUGHEST = 0.2, FADE = 0.05;
@@ -208,7 +208,7 @@ namespace RTGI
 
 		// The blend of two neighbouring levels that comes closest to the GGX lobe, fitted to random surroundings. It counts the
 		// blur between texels too. Level 0 is as wide as the lobe of the roughness SHARPEST, and stands in for all below it
-		static const float SHARPEST = 0.18, BEND = 1.25;
+		static const float SHARPEST = 0.215, BEND = 0.9;
 		float x = saturate((roughness - SHARPEST) / (1.0 - SHARPEST));
 		float level = IRRADIANCE_LEVEL * x * (1.0 + BEND) / (1.0 + BEND * x);
 

@@ -65,7 +65,7 @@ namespace
 	// The shaders repeat these. Mirrors Common.hlsli and DebugCS.hlsl
 	constexpr uint kIrradianceTile = 8;
 	constexpr uint kDistanceTile = 16;
-	constexpr uint kRadianceTile = 32;
+	constexpr uint kRadianceTile = 24;
 	constexpr uint kBlock = 8;
 	constexpr uint kMirrorBlock = 2;
 	constexpr uint kDebugMatch = 6;  // Last view of the traced scene

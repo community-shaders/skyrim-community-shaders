@@ -31,11 +31,12 @@ namespace RTGI
 	static const uint IRRADIANCE_TILE = 8;
 	static const uint DISTANCE_TEXELS = 14;
 	static const uint DISTANCE_TILE = 16;
-	static const uint RADIANCE_TEXELS = 30;
+	static const uint RADIANCE_TEXELS = 22;
 	static const uint RADIANCE_TILE = RADIANCE_TEXELS + 2;
 	static const uint RADIANCE_LEVELS = 3;                      // Mips of the reflection maps. Each halves the tiles, which have their own border
 	static const float LOBE_SHARPNESS = 0.2551;                 // Cosine power of a texel's lobe over the square of the texels per side. About as wide as the texel spacing
-	static const float FIRST_SHARPNESS = 4.0 * LOBE_SHARPNESS;  // The same for level 0, which shows mirrors: half as wide
+	static const float FIRST_SHARPNESS = 4.0 * LOBE_SHARPNESS;  // The same for level 0, which has the smoothest surfaces: half as wide
+	static const float LAST_SHARPNESS = 3.0 * LOBE_SHARPNESS;   // For the last level. A lobe as wide as its few texels would be too close to that of the irradiance
 	static const uint BLOCK = 8;                                // Upscaling block side in pixels
 	static const float IRRADIANCE_GAMMA = 5.0;                  // Stored as (E / most)^(1 / gamma), so that blending is perceptually even
 	static const float MOST_IRRADIANCE = 32.0;                  // Largest value the 10 bit irradiance map can hold

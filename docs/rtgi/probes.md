@@ -72,8 +72,8 @@ they light tall characters, smoke and effects there, which would otherwise get t
 | ---------- | ----------------- | ------------------ | -------------------------------------------------------------------- |
 | Irradiance | 6x6               | `R10G10B10A2`      | Diffuse light, and reflections of rough surfaces                     |
 | Distance   | 14x14             | `R16G16`           | Mean distance and mean squared distance, for visibility              |
-| Radiance   | 30x30, 14x14, 6x6 | `R11G11B10`        | Reflections, without the sky's light                                 |
-| Reach      | 30x30, 14x14, 6x6 | `R8G8`             | Visibility of the sky, and distance of what is seen, for reflections |
+| Radiance   | 22x22, 10x10, 4x4 | `R11G11B10`        | Reflections, without the sky's light                                 |
+| Reach      | 22x22, 10x10, 4x4 | `R8G8`             | Visibility of the sky, and distance of what is seen, for reflections |
 | State      | 28 bytes          | Buffers, see below | What the schedule and the lookups need to know about the probe       |
 
 The state is in buffers with one element per probe, as it is looked up by the number of the probe and never filtered. There
@@ -94,14 +94,16 @@ All maps are octahedral with a border of one texel. Irradiance is divided by 32 
 enough for caves and for sunlight. Light and reflections are rounded up or down at random, so that small steps
 are not lost on average. The distances have enough bits without it.
 
-Radiance and reach have three levels, stored as mips, which are filtered by lobes with cosine powers of 918, 50 and 9. The
-last two are about as wide as their texels. The first is half as wide, as it shows mirrors. The irradiance map, with a power
+Radiance and reach have three levels, stored as mips, which are filtered by lobes with cosine powers of 494, 26 and 12. The
+second is about as wide as its texels. The first is half as wide, as it has the smoothest surfaces, and so is the last, which
+would otherwise be too close to the irradiance for surfaces between them. The irradiance map, with a power
 of 1, serves as the fourth. Surfaces blend the two levels closest to their roughness, see
 [Reflections](screen.md#reflections).
 
 Only the first level is filtered from the rays and has a history. Each texel of the others takes 16 samples of the level
 before in the same pass. That level is filtered already, so few samples are enough, as in "Fast Filtering of Reflection
-Probes" (Manson and Sloan 2016). Compared with the exact lobe of the material, in random surroundings:
+Probes" (Manson and Sloan 2016). Compared with the exact lobe of the material, in random surroundings and with a first level
+of 30x30 texels:
 
 | Error of the reflection at a roughness of | 0.35   | 0.45   | 0.6   |
 | ----------------------------------------- | ------ | ------ | ----- |
