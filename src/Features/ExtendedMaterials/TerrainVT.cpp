@@ -58,7 +58,7 @@ void TerrainVT::SetupResources()
 		poolDesc.Height = kTilesY * kTileTexels;
 		poolDesc.MipLevels = 1;
 		poolDesc.ArraySize = kSlices;
-		poolDesc.Format = DXGI_FORMAT_BC3_UNORM;
+		poolDesc.Format = DXGI_FORMAT_BC7_UNORM;
 		poolDesc.SampleDesc.Count = 1;
 		poolDesc.Usage = D3D11_USAGE_DEFAULT;
 		poolDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
