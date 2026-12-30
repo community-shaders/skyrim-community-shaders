@@ -32,6 +32,12 @@ namespace RTGI
 		return !(Grids[0].BouncedSun && LightsForward());
 	}
 
+	// Whether this water leaves its reflection to UpscaleMirrorsCS
+	bool DefersWaterReflection()
+	{
+		return Grids[0].WaterReflections && LightsForward();
+	}
+
 	// The world camera's position. FrameBuffer::CameraPosAdjust differs while the first person arms are drawn
 	float3 Eye()
 	{

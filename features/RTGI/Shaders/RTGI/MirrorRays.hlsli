@@ -8,11 +8,11 @@
 #include "RTGI/Screen.hlsli"
 
 // Reflections that are sharper than the probes can show: those of water, with WATER defined, and else those of smooth surfaces
-// in the G-buffer. Rays treat water as flat, and Water.hlsl distorts the result with the waves. One pixel of every other block
-// of 2x2 has a ray per frame, or on rougher surfaces one pixel of every area of 8x8. SelectMirrorsCS lists the areas with such
-// surfaces, and nothing runs elsewhere. MirrorDepthCS prepares the depth, TraceMirrorsCS follows the rays over the screen,
-// ShadeMirrorsCS traces those that leave it or pass behind something, BlurMirrorsCS spreads those of rougher surfaces over
-// their lobe, and UpscaleMirrorsCS fills in all pixels
+// in the G-buffer. Rays treat water as flat, and UpscaleMirrorsCS moves the result with the waves. One pixel of every other
+// block of 2x2 has a ray per frame, on water one of every block of 4x4, or on rougher surfaces one of every area of 8x8.
+// SelectMirrorsCS lists the areas with such surfaces, and nothing runs elsewhere. MirrorDepthCS prepares the depth,
+// TraceMirrorsCS follows the rays over the screen, ShadeMirrorsCS traces those that leave it or pass behind something,
+// BlurMirrorsCS spreads those of rougher surfaces over their lobe, and UpscaleMirrorsCS fills in all pixels
 namespace RTGI
 {
 #if defined(WATER)
@@ -250,7 +250,7 @@ namespace RTGI
 		origin = mirror.position + face * MIRROR_RAY_START;
 	}
 
-	// Light of a ray that hits nothing, and in w its share. Water.hlsl adds that of the sky itself, from the game's cube map
+	// Light of a ray that hits nothing, and in w its share. For water UpscaleMirrorsCS adds that of the sky, from the game's cube map
 	float4 BeyondMirror(Mirror mirror, float3 direction)
 	{
 #if defined(WATER)
@@ -291,8 +291,8 @@ namespace RTGI
 		return dot(normal, direction) < MOST;
 	}
 
-	// Linear light that a pixel shows, with something added to its encoded colour. The reflections of smooth surfaces are not on screen yet while their own rays are
-	// traced, so the probes stand in for them
+	// Linear light that a pixel shows, with something added to its encoded colour. The reflections of smooth surfaces are not on
+	// screen yet while their own rays are traced, so the probes stand in for them
 	float3 ScreenLight(uint2 pixel, float3 added = 0.0)
 	{
 		float3 light = ColorManagement::SceneToLinear(PreExposure::Decode(ColorTexture[InputTexel(ColorTexture, pixel)].rgb + added));

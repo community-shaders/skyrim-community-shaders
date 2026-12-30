@@ -11,6 +11,9 @@
 StructuredBuffer<RTGI::MirrorRay> MirrorRays : register(t11);
 Buffer<uint> Arguments : register(t14);
 RWTexture2D<float4> SamplesRW : register(u0);
+#if defined(WATER)
+RWTexture2D<float> RangesRW : register(u1);
+#endif
 
 namespace RTGI
 {
@@ -74,6 +77,9 @@ namespace RTGI
 		else
 			result = BeyondReach(mirror, direction, range) + float4(light, 0.0);
 		SamplesRW[pixel / MIRROR_BLOCK] = float4(LimitLight(result.rgb), SampleAlpha(result.a, range));
+#if defined(WATER)
+		RangesRW[pixel / MIRROR_BLOCK] = range;
+#endif
 	}
 }
 

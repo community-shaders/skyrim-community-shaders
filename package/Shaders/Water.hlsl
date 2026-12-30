@@ -328,10 +328,20 @@ VS_OUTPUT main(VS_INPUT input)
 
 typedef VS_OUTPUT PS_INPUT;
 
+#	if defined(RAYTRACED_GI) && !defined(LOD) && !defined(STENCIL) && NUM_SPECULAR_LIGHTS == 0
+#		define DEFERRED_REFLECTION
+#	endif
+
 struct PS_OUTPUT
 {
 #	if defined(UNDERWATER) || defined(SIMPLE) || defined(LOD) || defined(SPECULAR)
 	float4 Lighting: SV_Target0;
+#	endif
+
+#	if defined(DEFERRED_REFLECTION)
+	// For the composite in RTGI/UpscaleMirrorsCS.hlsl: the normal in xy, the share of the reflection in the final colour, and
+	// 1 + the reflection magnitude, which is negative without a reflected sky
+	float4 Reflection: SV_Target1;
 #	endif
 
 #	if defined(STENCIL)
@@ -412,7 +422,6 @@ cbuffer PerGeometry : register(b2)
 
 #		if defined(RAYTRACED_GI)
 #			include "RTGI/Forward.hlsli"
-Texture2D<float4> RTGITracedTexture : register(t33);  // What water without waves reflects: linear light multiplied by its share, and 1 + that share. 0 if not traced
 #		endif
 
 static const float WATER_F0 = 0.02f;
@@ -942,20 +951,6 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 	return result;
 }
 
-#			if defined(RAYTRACED_GI) && !defined(LOD) && NUM_SPECULAR_LIGHTS == 0
-// What the water reflects at a pixel, moved by the waves like the game's screen space reflections. Close to the shore the
-// waves can point past the water, then they move it less
-float4 TracedReflection(float2 pixel, float2 wave)
-{
-	static const float STRENGTH = 0.05;
-	float2 offset = STRENGTH * wave * SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy;
-	float4 traced = 0.0;
-	[loop] for (uint i = 0; i < 3 && traced.w <= 0.0; i++)
-		traced = RTGITracedTexture[uint2(max(pixel + offset * (1.0 - 0.5 * i), 0.0))];
-	return traced;
-}
-#			endif
-
 // up is the normal of the surface without its waves, and wave the normal of the waves on level water
 float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 up, float3 wave, float3 viewDirection, float distanceFactor)
 {
@@ -969,29 +964,18 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 up, float3 wa
 	float3 R = reflect(viewDirection, WaterParams.y * normal + (1 - WaterParams.y) * up);
 
 #			if defined(RAYTRACED_GI)
-	// The game's own cube map is sharp enough to show the waves, and has distant land in it. What is near covers it: as the rays
-	// show it, or else as the probes do
+	// The game's own cube map is sharp enough to show the waves, and has distant land in it. What is near covers it as the
+	// probes show it
 	float3 farLight;
 	[branch] if (RTGI::HasSky() && (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections))
 		farLight = ColorManagement::SceneToLinear(CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz);
 	else farLight = RTGI::FarMirroredLight(R);
-	float4 traced = 0.0;
-#				if !defined(LOD) && NUM_SPECULAR_LIGHTS == 0
-	[branch] if (RTGI::LightsForward())
-		traced = TracedReflection(input.HPosition.xy, wave.xy);
-#				endif
-	float3 reflectionColor;
-	[branch] if (traced.w > 0.0)
-		reflectionColor = ColorManagement::LinearToScene(traced.rgb + (2.0 - traced.w) * farLight);
-	else reflectionColor = ColorManagement::LinearToScene(RTGI::MirroredLight(input.WPosition.xyz, normal, -viewDirection, R, farLight));
+	float3 reflectionColor = ColorManagement::LinearToScene(RTGI::MirroredLight(input.WPosition.xyz, normal, -viewDirection, R, farLight));
 #			else
 	float3 reflectionColor = CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz;
 #			endif
 
 #			if !defined(LOD) && NUM_SPECULAR_LIGHTS == 0
-#				if defined(RAYTRACED_GI)
-	[branch] if (traced.w > 0.0) return reflectionColor;
-#				endif
 	float pointingDirection = dot(viewDirection, R) * 0.5 + 0.5;
 	float pointingAlignment = dot(reflect(viewDirection, up), R) * 0.5 + 0.5;
 	float ssrAmount = sqrt(min(pointingAlignment, pointingDirection));
@@ -1319,7 +1303,15 @@ PS_OUTPUT main(PS_INPUT input)
 	isSpecular = true;
 #			else
 
-	float3 specularColor = GetWaterSpecularColor(input, normal, up, wave, viewDirection, distanceBlendFactor);
+	float3 specularColor = 0.0;
+#				if defined(DEFERRED_REFLECTION)
+	// The composite adds the reflection to the finished water, whose colour is linear in it. In gamma space that is only close
+	// to true behind clouds and beyond the far plane
+	const bool deferReflection = RTGI::DefersWaterReflection();
+	[branch] if (!deferReflection)
+#				endif
+		specularColor = GetWaterSpecularColor(input, normal, up, wave, viewDirection, distanceBlendFactor);
+	float3 reflectedShare = 1.0;
 
 	DiffuseOutput diffuseOutput = GetWaterDiffuseColor(input, normal, wave, viewDirection, distanceMul, depthControl.y, fresnel, viewPosition, depth);
 
@@ -1411,12 +1403,14 @@ PS_OUTPUT main(PS_INPUT input)
 #				if defined(UNDERWATER)
 	float3 finalSpecularColor = lerp(ShallowColor.xyz, specularColor, 0.5);
 	float3 finalColor = saturate(1 - length(input.WPosition.xyz) * 0.002) * ((1 - fresnel) * (diffuseColor - finalSpecularColor)) + finalSpecularColor;
+	reflectedShare = 0.5 * (1.0 - saturate(1 - length(input.WPosition.xyz) * 0.002) * (1 - fresnel));
 	// Add ripple and splash color effects for underwater
 #					if defined(WETNESS_EFFECTS) && defined(DEBUG_WETNESS_EFFECTS)
 	// DEBUG MODE: Override water color with debug visualization (darker for underwater)
 	float3 debugColor = WetnessEffects::GetDebugWetnessColorUnderwater(waterData.rippleInfo, 1.5, 2.0);
 	if (any(debugColor)) {
 		finalColor = debugColor;
+		reflectedShare = 0.0;
 	}
 #					endif
 #				else
@@ -1442,6 +1436,7 @@ PS_OUTPUT main(PS_INPUT input)
 #					if defined(VC)
 	float specularFraction = lerp(1, fresnel * surfaceMul, distanceBlendFactor);
 	float3 finalColorPreFog = lerp(diffuseColor, specularColor, specularFraction) + sunColor * sunMul;
+	reflectedShare = specularFraction;
 
 #						if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled) {
@@ -1449,8 +1444,11 @@ PS_OUTPUT main(PS_INPUT input)
 		const float waterDist = length(input.WPosition.xyz);
 		const float4 apSample = PhysSky::SampleAp(waterViewDir, input.HPosition.xy, waterDist, ApSampler);
 		finalColorPreFog = finalColorPreFog * apSample.w + apSample.xyz;
-		if (!SharedData::PostWaterComposite)
+		reflectedShare *= apSample.w;
+		if (!SharedData::PostWaterComposite) {
 			finalColorPreFog = PhysSky::CompositeVolumetricClouds(finalColorPreFog, input.HPosition.xy);
+			reflectedShare = PhysSky::CompositeVolumetricClouds(reflectedShare, input.HPosition.xy) - PhysSky::CompositeVolumetricClouds(0.0, input.HPosition.xy);
+		}
 	}
 #						endif
 
@@ -1474,19 +1472,23 @@ PS_OUTPUT main(PS_INPUT input)
 				fogColor = exponentialHeightFog.xyz;
 				fogColor *= GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, fogColor, exponentialHeightFog.w);
+				reflectedShare *= 1.0 - exponentialHeightFog.w;
 			} else {
 				fogColor *= GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, fogColor, fogDistanceFactor);
 				float3 expFogColor = exponentialHeightFog.xyz * GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, expFogColor, exponentialHeightFog.w);
+				reflectedShare *= (1.0 - fogDistanceFactor) * (1.0 - exponentialHeightFog.w);
 			}
 		} else {
 			fogColor *= GetWaterFogFade();
 			finalColorPreFog = lerp(finalColorPreFog, fogColor, fogDistanceFactor);
+			reflectedShare *= 1.0 - fogDistanceFactor;
 		}
 #						else
 		fogColor *= GetWaterFogFade();
 		finalColorPreFog = lerp(finalColorPreFog, fogColor, fogDistanceFactor);
+		reflectedShare *= 1.0 - fogDistanceFactor;
 #						endif
 	}
 
@@ -1497,6 +1499,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 debugColor = WetnessEffects::GetDebugWetnessColorStandard(waterData.rippleInfo, 2.0, 3.0);
 	if (any(debugColor)) {
 		finalColor = debugColor;
+		reflectedShare = 0.0;
 	}
 #						endif
 
@@ -1512,8 +1515,10 @@ PS_OUTPUT main(PS_INPUT input)
 		float reflectionWeight = specularFraction * surfaceMul;
 		waterOpacity = max(lerp(diffuseOutput.refractionMul, 1.0, reflectionWeight), 1e-3);
 		finalColorPreFog = (diffuseOutput.refractionDiffuseColor * (diffuseOutput.refractionMul * (1.0 - reflectionWeight)) + specularColor * reflectionWeight + sunColor * (sunMul * surfaceMul)) / waterOpacity;
+		reflectedShare = reflectionWeight / waterOpacity;
 	} else {
 		finalColorPreFog = lerp(diffuseOutput.refractionDiffuseColor, specularColor, specularFraction) + sunColor * depthControl.w;
+		reflectedShare = specularFraction;
 	}
 
 #						if defined(PHYSICAL_SKY)
@@ -1522,8 +1527,11 @@ PS_OUTPUT main(PS_INPUT input)
 		const float waterDist = length(input.WPosition.xyz);
 		const float4 apSample = PhysSky::SampleAp(waterViewDir, input.HPosition.xy, waterDist, ApSampler);
 		finalColorPreFog = finalColorPreFog * apSample.w + apSample.xyz;
-		if (!SharedData::PostWaterComposite)
+		reflectedShare *= apSample.w;
+		if (!SharedData::PostWaterComposite) {
 			finalColorPreFog = PhysSky::CompositeVolumetricClouds(finalColorPreFog, input.HPosition.xy);
+			reflectedShare = PhysSky::CompositeVolumetricClouds(reflectedShare, input.HPosition.xy) - PhysSky::CompositeVolumetricClouds(0.0, input.HPosition.xy);
+		}
 	}
 #						endif
 
@@ -1547,20 +1555,24 @@ PS_OUTPUT main(PS_INPUT input)
 				preFogColor = exponentialHeightFog.xyz;
 				preFogColor *= GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, preFogColor, exponentialHeightFog.w);
+				reflectedShare *= 1.0 - exponentialHeightFog.w;
 			} else {
 				preFogColor *= GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, preFogColor, fogDistanceFactor);
 				float3 expFogColor = exponentialHeightFog.xyz * GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, expFogColor, exponentialHeightFog.w);
+				reflectedShare *= (1.0 - fogDistanceFactor) * (1.0 - exponentialHeightFog.w);
 			}
 		} else {
 			preFogColor *= GetWaterFogFade();
 			finalColorPreFog = lerp(finalColorPreFog, preFogColor, fogDistanceFactor);
+			reflectedShare *= 1.0 - fogDistanceFactor;
 		}
 #						else
 		preFogColor *= GetWaterFogFade();
 
 		finalColorPreFog = lerp(finalColorPreFog, preFogColor, fogDistanceFactor);
+		reflectedShare *= 1.0 - fogDistanceFactor;
 #						endif
 	}
 
@@ -1583,23 +1595,31 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 
 	float3 finalColor = lerp(refractionColor, finalColorPreFog, waterOpacity);
+	reflectedShare *= waterOpacity;
 #						if defined(WETNESS_EFFECTS) && defined(DEBUG_WETNESS_EFFECTS)
 	// DEBUG MODE: Override water color with debug visualization
 	float3 debugColor = WetnessEffects::GetDebugWetnessColorStandard(waterData.rippleInfo, 2.0, 3.0);
 	if (any(debugColor)) {
 		finalColor = debugColor;
+		reflectedShare = 0.0;
 	}
 #						endif
 #					endif
 
 #					if defined(EXTENDED_HORIZON) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG))
-	if (ExtendedHorizon::Enabled() && SharedData::PostWaterComposite && inWorld && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection))
+	if (ExtendedHorizon::Enabled() && SharedData::PostWaterComposite && inWorld && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection)) {
 		finalColor = ApplyFarWaterMedium(finalColor, input.WPosition.xyz, input.HPosition.z, screenUV);
+		reflectedShare = ApplyFarWaterMedium(reflectedShare, input.WPosition.xyz, input.HPosition.z, screenUV) - ApplyFarWaterMedium(0.0, input.WPosition.xyz, input.HPosition.z, screenUV);
+	}
 #					endif
 
 #				endif
 #			endif
 	psout.Lighting = float4(PreExposure::EncodeScene(finalColor), isSpecular);
+#			if defined(DEFERRED_REFLECTION)
+	const bool reflectsSky = RTGI::HasSky() && (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections);
+	psout.Reflection = float4(GBuffer::EncodeNormal(-normal), deferReflection ? dot(reflectedShare, 1.0 / 3.0) : 0.0, (1.0 + max(WaterParams.y, 0.0)) * (reflectsSky ? 1.0 : -1.0));
+#			endif
 #		endif
 
 #		if defined(STENCIL)

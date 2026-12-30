@@ -70,10 +70,11 @@ namespace RTGI
 		uint Ready;
 		float NormalOffset;
 		float ViewOffset;
-		uint BouncedSun;       // Surfaces do not get the directional light, only the probes' rays do
-		uint Diffuse;          // The probes' light takes the place of the game's ambient light
-		uint Reflections;      // The probes give the reflections, or with 2 rays give those of smooth surfaces in the G-buffer
-		float4 VolumeClip[3];  // Rows x, y and w of the camera matrix that the light volume was made with. Zero without a volume
+		uint BouncedSun;        // Surfaces do not get the directional light, only the probes' rays do
+		uint Diffuse;           // The probes' light takes the place of the game's ambient light
+		uint Reflections;       // The probes give the reflections, or with 2 rays give those of smooth surfaces in the G-buffer
+		uint WaterReflections;  // UpscaleMirrorsCS adds the reflections of water in the world
+		float4 VolumeClip[3];   // Rows x, y and w of the camera matrix that the light volume was made with. Zero without a volume
 	};
 	StructuredBuffer<ForwardGrid> Grids : register(t59);
 	Buffer<uint> ProbeTable : register(t32);

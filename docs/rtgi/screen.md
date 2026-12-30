@@ -91,9 +91,10 @@ the game's own reflection pass for water:
    with the directional light that surfaces on screen get.
 5. `BlurMirrorsCS` spreads the rays of surfaces above a roughness of 0.1 over the part of the screen that their lobe
    covers, along the rows and then along the columns. Not for water.
-6. `UpscaleMirrorsCS` fills in all pixels from the rays around them. For water, only rays from the same plane count. On
-   the smoothest surfaces, those from another plane or normal count very little, so they only matter where there are no
-   better ones, such as on leaves. The probes stand in where there are no rays at all.
+6. `UpscaleMirrorsCS` fills in all pixels from the rays around them and adds the result to the picture. For water it
+   runs later and as part of a [deferred composite](#water), and only rays from the same plane count. On the smoothest
+   surfaces, those from another plane or normal count very little, so they only matter where there are no better ones,
+   such as on leaves. The probes stand in where there are no rays at all.
 
 **Without _Traced Reflections_**, `TraceMirrorsCS` is compiled with `SCREEN_ONLY`, and `ShadeMirrorsCS` does not run. A ray
 follows the screen as before, but one that passes behind something goes on, as what it meets further on is the best guess
@@ -103,7 +104,7 @@ last frame's effects that the game keeps for its own reflections, moved with the
 `fAlphaWeight`. The other passes are the same, so water and smooth surfaces keep their blur, waves and normal maps.
 Characters are only reflected where the screen shows them, and smooth surfaces show the ground below water instead of it.
 
-At the harbour of Dawnstar, the passes for water take 0.56 ms this way and 1.27 ms with rays. The mean difference from the
+At the harbour of Dawnstar, the passes for water take 0.8 ms this way and 1.5 ms with rays. The mean difference from the
 picture with rays is 3.2 levels of 255, against 4.8 with the game's screen space reflections over the light of the probes,
 and 1.3 from the movement of the waves alone.
 
@@ -151,13 +152,27 @@ unless the game draws them.
 
 ### Water
 
-The rays treat water as flat, and `Water.hlsl` distorts the result with the waves. The image of a flat mirror is smooth
-enough for one ray per 16 pixels. Compared with one per 8, all passes for water take 1.3 to 2.0 ms instead of 2.0 to 3.0
-in views full of water, and the picture changes up to a quarter more between frames. Rays that reach the sky show the
-game's cube map, which has the sky and distant land. `Water.hlsl` samples it itself, unfiltered and in the direction
-that the wave's normal gives. The map has 256 pixels per side, as a hook limits it: the game's own size costs about 0.5
-ms more per frame outdoors. The game's own screen space reflections are skipped, as these already contain what is
-on screen.
+Water has a deferred composite of its own. The game draws it after the opaque scene, into a picture without anything
+else, which it then blends into the scene with the history of its water antialiasing. `Water.hlsl` leaves the reflection
+out of that picture and writes three things to a second target instead: the normal of the waves, the share that the
+reflection has in the finished colour, and how strongly the water material lets the waves turn it. The finished colour
+is linear in the reflection through every step after it, from the refraction to the fog, so the share is the product of
+these steps. In gamma space this is only close to true behind clouds and beyond the far plane. Just before the game
+blends the picture into the scene, `UpscaleMirrorsCS` adds the reflection of all water at once: from the rays, or else
+the probes, and the sky. Without temporal antialiasing the game draws water straight into the scene, and the same pass
+runs after it. Other views, such as the game's cube map and menus, and water drawn as distant land keep their reflection
+in `Water.hlsl`.
+
+The rays treat water as flat, as the waves are only known once the water is drawn. The composite therefore looks up the
+ray that flat water would have in the place that the wave points at. It finds that place from the direction of the wave
+and the length of the ray at the pixel. If that is past the edge of the water, waves move the reflection less. The image
+of a flat mirror is smooth enough for one ray per 16 pixels. Compared with one per 8, that saves about a third of the
+time of all passes for water, and the picture changes up to a quarter more between frames. The composite makes a frame
+0.1 to 0.3 ms longer than reflections in `Water.hlsl` that ignore where the waves point, measured in two views at
+1280x720. Rays that reach the sky show the game's cube map, which has the sky and distant land. The composite samples it
+for each pixel, unfiltered and in the direction that the wave's normal gives, so the sky stays sharp. The map has 256
+pixels per side, as a hook limits it: the game's own size costs about 0.5 ms more per frame outdoors. The game's own
+screen space reflections are skipped, as these already contain what is on screen.
 
 Water can have any angle: streams follow stairs, and mods place tilted planes. `Water.hlsl` takes the normal of the surface
 from its position on screen, and tilts the finished waves with it, so all wave textures and flow maps stay as they are for

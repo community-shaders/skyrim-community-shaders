@@ -70,6 +70,12 @@ public:
 	void ReflectOnSurfaces();
 	/** @brief Traces what water reflects. Call right before the game draws its reflection pass, whose inputs it shares. */
 	void ReflectInWater();
+	/** @brief Whether a water draw with this pixel descriptor leaves its reflection to CompositeWater */
+	bool DefersReflection(uint a_pixelDescriptor) const;
+	/** @brief Adds the output for the waves to the render targets of a water draw */
+	void BindWaterWaves();
+	/** @brief Adds the reflections to the water that was drawn since the last call. a_target holds that water */
+	void CompositeWater(RE::RENDER_TARGET a_target);
 
 	/** @brief Cube map of the light around the camera without the sky's, and the sky's visibility in alpha. */
 	ID3D11ShaderResourceView* GetFarField() const { return farFieldTexture->srv.get(); }
@@ -176,6 +182,7 @@ private:
 		uint bouncedSun;
 		uint diffuse;
 		uint reflections;
+		uint waterReflections;
 		std::array<float4, 3> volumeClip;
 	};
 
@@ -216,7 +223,7 @@ private:
 		kUpscaleMirrors,
 		kTraceWater,
 		kShadeWater,
-		kUpscaleWater,
+		kCompositeWater,
 		kFollowMirrors,
 		kFollowWater,
 		kOcclusionPrepass,
@@ -262,9 +269,9 @@ private:
 	bool CanReflect(bool a_water);
 	/// Runs the game's screen space reflection pass while the rays of water need it, even if the player has turned it off
 	void KeepReflectionPass(bool a_needed);
-	/** @brief Traces reflections from the views bound at kDepthView, kColorView and kReflectorView. Adds them to a_output, or for water writes them there. */
+	/** @brief Traces reflections from the views bound at kDepthView, kColorView and kReflectorView. Adds those of surfaces to the scene, and leaves those of water to CompositeWater. */
 	/** @brief Follows reflections over the screen, and traces the rest if Settings::TraceReflections is on. */
-	void Reflect(bool a_water, ID3D11UnorderedAccessView* a_output);
+	void Reflect(bool a_water);
 	/** @brief Whether RTGI's own ambient occlusion has all it needs, or may have once its shaders are compiled. */
 	bool HasOcclusion();
 	void DrawOcclusion();
@@ -334,7 +341,7 @@ private:
 	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, mirrorRays, mirrorAreas, debugCounts;
 	std::unique_ptr<StructuredBuffer> cacheSlots, cacheFree, cacheDirect, cacheIndirect, cacheState, cacheUpdates, cacheLit, rayCells;
 	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, mirrorArguments, areaArguments, cacheArguments, probeTable;
-	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, mirrorDepth, mirrorSamples, waterReflection;
+	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, mirrorDepth, mirrorSamples, waterWaves, waterRanges;
 	std::array<std::unique_ptr<Texture2D>, 2> blurredMirrors;
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, farFieldTexture;
 	std::unique_ptr<Texture3D> volumeLight;  ///< Light for effects, particles and water
@@ -370,8 +377,11 @@ private:
 	bool reflectionPassKept = false;  ///< RTGI has turned the game's reflection pass on
 	uint skyFace = 0;                 ///< The face of the sky to update in this frame
 	bool hadSky = true;
-	uint interiorSun = 0;         ///< InteriorSun() that the stored rays were traced with
-	bool waterTraced = true;      ///< waterReflection must be cleared before use
+	uint interiorSun = 0;  ///< InteriorSun() that the stored rays were traced with
+	winrt::com_ptr<ID3D11RenderTargetView> waterWavesTarget;
+	bool defersWater = false;     ///< Water leaves its reflection to CompositeWater
+	bool waterDrawn = false;      ///< waterWaves waits for CompositeWater
+	bool waterTraced = false;     ///< mirrorSamples holds the rays of water
 	bool surfacesTraced = false;  ///< The deferred composite leaves out what rays add to smooth surfaces
 	float lastHour = 0.0f;
 	const RE::TESWeather* lastWeather = nullptr;

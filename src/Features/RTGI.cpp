@@ -68,6 +68,7 @@ namespace
 	constexpr uint kRadianceTile = 24;
 	constexpr uint kBlock = 8;
 	constexpr uint kMirrorBlock = 2;
+	constexpr uint kWaterBlock = 4;
 	constexpr uint kMirrorArea = 8;
 	// The arguments for the areas with reflections: per area, per ray, for the blur, and for the whole screen. Mirrors MirrorRays.hlsli
 	constexpr uint kAreaPasses = 4;
@@ -83,7 +84,7 @@ namespace
 	constexpr uint kCacheView = 38;  // The slots, then the light. Only the state for TraceProbesCS.hlsl
 	constexpr uint kColorView = 15;
 	constexpr uint kReflectorView = 16;
-	constexpr uint kForwardWaterView = 33;
+	constexpr uint kCubeMapView = 13;
 	constexpr uint kDynamicSceneView = 33;  // Top level of the dynamic BVH, for shaders that trace both scenes
 	constexpr uint kInteriorSuns = 3;
 	constexpr float kMostBoost = 4.0f;
@@ -130,7 +131,7 @@ namespace
 	}
 
 	// The view of the texture itself writes the first mip
-	std::unique_ptr<Texture2D> MakeTexture(uint a_width, uint a_height, DXGI_FORMAT a_format, const char* a_name, uint a_mips = 1)
+	std::unique_ptr<Texture2D> MakeTexture(uint a_width, uint a_height, DXGI_FORMAT a_format, const char* a_name, uint a_mips = 1, uint a_binds = 0)
 	{
 		D3D11_TEXTURE2D_DESC desc{};
 		desc.Width = a_width;
@@ -139,7 +140,7 @@ namespace
 		desc.ArraySize = 1;
 		desc.Format = a_format;
 		desc.SampleDesc.Count = 1;
-		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | a_binds;
 		auto texture = std::make_unique<Texture2D>(desc, a_name);
 		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
 		srv.Format = a_format;
@@ -569,6 +570,7 @@ void RTGI::Reset()
 		UseGameOcclusion(true);
 	if (clearRequested.exchange(false))
 		ReleaseShaders();
+	waterDrawn = waterTraced = false;
 	if (tracker) {
 		if (!enabled)
 			tracker->Stop();
@@ -625,7 +627,7 @@ void RTGI::ReleaseResources()
 		buffer->reset();
 	for (auto* buffer : { &probeReadback, &matchReadback })
 		*buffer = nullptr;
-	for (auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &mirrorDepth, &mirrorSamples, &waterReflection, &skyTexture, &filteredSky, &farFieldTexture, &packedDepth, &rawOcclusionTexture, &occlusionTexture })
+	for (auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &mirrorDepth, &mirrorSamples, &waterWaves, &waterRanges, &skyTexture, &filteredSky, &farFieldTexture, &packedDepth, &rawOcclusionTexture, &occlusionTexture })
 		texture->reset();
 	for (auto& texture : blurredMirrors)
 		texture.reset();
@@ -641,6 +643,7 @@ void RTGI::ReleaseResources()
 	releaseViews(reachMips);
 	releaseViews(mirrorDepthMips);
 	occluderTable = nullptr;
+	waterWavesTarget = nullptr;
 	fixedBytes = 0;
 }
 
@@ -734,7 +737,10 @@ void RTGI::CreateResources()
 	mirrorSamples = MakeTexture(DivideRoundUp(width, kMirrorBlock), DivideRoundUp(height, kMirrorBlock), DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::MirrorSamples");
 	for (auto& texture : blurredMirrors)
 		texture = MakeTexture(DivideRoundUp(width, kMirrorArea), DivideRoundUp(height, kMirrorArea), DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::BlurredMirrors");
-	waterReflection = MakeTexture(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::WaterReflection");
+	waterRanges = MakeTexture(DivideRoundUp(width, kWaterBlock), DivideRoundUp(height, kWaterBlock), DXGI_FORMAT_R16_FLOAT, "RTGI::WaterRanges");
+	waterWaves = MakeTexture(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::WaterWaves", 1, D3D11_BIND_RENDER_TARGET);
+	DX::ThrowIfFailed(device->CreateRenderTargetView(waterWaves->resource.get(), nullptr, waterWavesTarget.put()));
+	Util::SetResourceName(waterWavesTarget.get(), "RTGI::WaterWaves RTV");
 	rawOcclusionTexture = MakeTexture(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "RTGI::RawOcclusion");
 	occlusionTexture = MakeTexture(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "RTGI::Occlusion");
 	CreatePackedDepth(width, height);
@@ -813,7 +819,7 @@ void RTGI::CreateResources()
 		globals::d3d::context->ClearUnorderedAccessViewFloat(filteredSkyMips[mip].get(), kBlack);
 	}
 
-	for (const auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &mirrorDepth, &mirrorSamples, &waterReflection, &rawOcclusionTexture, &occlusionTexture }) {
+	for (const auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &mirrorDepth, &mirrorSamples, &waterWaves, &waterRanges, &rawOcclusionTexture, &occlusionTexture }) {
 		fixedBytes += Util::ResourceBytes((*texture)->resource.get());
 		// Read and written every frame. Where video memory runs out, the game's textures give way first
 		(*texture)->resource->SetEvictionPriority(DXGI_RESOURCE_PRIORITY_HIGH);
@@ -937,7 +943,7 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 			defines.push_back({ "LANDSCAPE", "" });
 		if (a_kernel == kRefitNodes)
 			defines.push_back({ "REFIT", "" });
-		if (a_kernel == kSelectWater || a_kernel == kTraceWater || a_kernel == kShadeWater || a_kernel == kUpscaleWater || a_kernel == kFollowWater)
+		if (a_kernel == kSelectWater || a_kernel == kTraceWater || a_kernel == kShadeWater || a_kernel == kCompositeWater || a_kernel == kFollowWater)
 			defines.push_back({ "WATER", "" });
 		if (a_kernel == kFollowMirrors || a_kernel == kFollowWater)
 			defines.push_back({ "SCREEN_ONLY", "" });
@@ -1432,13 +1438,13 @@ bool RTGI::CanReflect(bool a_water)
 	if (!settings.Reflections)
 		return false;
 	// All are requested at once. A pass that is missing would leave the others with old input
-	const std::array needed{ GetShader(a_water ? kSelectWater : kSelectMirrors), GetShader(kMirrorDepth), GetShader(a_water ? kUpscaleWater : kUpscaleMirrors) };
+	const std::array needed{ GetShader(a_water ? kSelectWater : kSelectMirrors), GetShader(kMirrorDepth), GetShader(a_water ? kCompositeWater : kUpscaleMirrors) };
 	const bool follows = settings.TraceReflections ? GetShader(a_water ? kTraceWater : kTraceMirrors) && GetShader(a_water ? kShadeWater : kShadeMirrors) : GetShader(a_water ? kFollowWater : kFollowMirrors) != nullptr;
 	const bool blurs = a_water || (GetShader(kBlurMirrors) && GetShader(kBlurMirrorsDown));
 	return follows && blurs && !std::ranges::contains(needed, nullptr);
 }
 
-void RTGI::Reflect(bool a_water, ID3D11UnorderedAccessView* a_output)
+void RTGI::Reflect(bool a_water)
 {
 	auto* context = globals::d3d::context;
 	const auto size = Util::GetScreenDispatchCount(true);
@@ -1466,7 +1472,13 @@ void RTGI::Reflect(bool a_water, ID3D11UnorderedAccessView* a_output)
 	// What the areas without reflections contain, for those beside them
 	constexpr float noMirror[4]{ 0.0f, 0.0f, 0.0f, -1.0f };  // Mirrors NO_MIRROR in MirrorRays.hlsli
 	context->ClearUnorderedAccessViewFloat(mirrorSamples->uav.get(), noMirror);
-	context->ClearUnorderedAccessViewFloat(blurredMirrors[1]->uav.get(), noMirror);
+	if (a_water) {
+		constexpr float noRange[4]{};
+		context->ClearUnorderedAccessViewFloat(waterRanges->uav.get(), noRange);
+	} else {
+		waterTraced = false;
+		context->ClearUnorderedAccessViewFloat(blurredMirrors[1]->uav.get(), noMirror);
+	}
 
 	Bind({}, { mirrorDepth->uav.get(), mirrorDepthMips[0].get(), mirrorDepthMips[1].get(), mirrorDepthMips[2].get(), mirrorDepthMips[3].get() });
 	bindAreas(areas);
@@ -1477,13 +1489,13 @@ void RTGI::Reflect(bool a_water, ID3D11UnorderedAccessView* a_output)
 		auto dynamic = ReflectsDynamic() ? tracker->DynamicViews() : decltype(tracker->DynamicViews()){};
 		context->CSSetShaderResources(kDynamicSceneView, static_cast<UINT>(dynamic.size()), dynamic.data());
 		ClearArguments(*mirrorArguments);
-		Bind({ scene[0], scene[1] }, { mirrorRays->UAV(), mirrorArguments->uav.get(), mirrorSamples->uav.get() });
+		Bind({ scene[0], scene[1] }, { mirrorRays->UAV(), mirrorArguments->uav.get(), mirrorSamples->uav.get(), waterRanges->uav.get() });
 		bind(kIrradianceView, mirrorDepth->srv.get());
 		runAreas(a_water ? kTraceWater : kTraceMirrors, a_water ? "RTGI::TraceWater" : "RTGI::TraceMirrors", kPerRay);
 		dynamic = {};
 		context->CSSetShaderResources(kDynamicSceneView, static_cast<UINT>(dynamic.size()), dynamic.data());
 
-		Bind({}, { mirrorSamples->uav.get() });
+		Bind({}, { mirrorSamples->uav.get(), waterRanges->uav.get() });
 		bind(kListView, mirrorRays->SRV());
 		bind(kIrradianceView, mirrorArguments->srv.get());
 		const std::array cache{ cacheSlots->SRV(), cacheDirect->SRV(), cacheIndirect->SRV(), cacheState->SRV() };
@@ -1493,7 +1505,7 @@ void RTGI::Reflect(bool a_water, ID3D11UnorderedAccessView* a_output)
 		context->CSSetShaderResources(kCacheView, static_cast<UINT>(none.size()), none.data());
 
 	} else {
-		Bind({ scene[0], scene[1] }, { nullptr, nullptr, mirrorSamples->uav.get() });
+		Bind({ scene[0], scene[1] }, { nullptr, nullptr, mirrorSamples->uav.get(), waterRanges->uav.get() });
 		bind(kIrradianceView, mirrorDepth->srv.get());
 		bind(kListView, REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_ONLY_ALPHA].SRV));
 		runAreas(a_water ? kFollowWater : kFollowMirrors, a_water ? "RTGI::FollowWater" : "RTGI::FollowMirrors", kPerRay);
@@ -1510,13 +1522,13 @@ void RTGI::Reflect(bool a_water, ID3D11UnorderedAccessView* a_output)
 		Bind({}, { blurredMirrors[1]->uav.get() });
 		bind(kIrradianceView, blurredMirrors[0]->srv.get());
 		runAreas(kBlurMirrorsDown, "RTGI::BlurMirrorsDown", kPerBlur);
-	}
-	bind(kColorView, nullptr);  // The output of surfaces
-	Bind({}, { a_output });
-	bind(kIrradianceView, mirrorSamples->srv.get());
-	if (!a_water)
+
+		bind(kColorView, nullptr);
+		Bind({}, { REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].UAV) });
+		bind(kIrradianceView, mirrorSamples->srv.get());
 		bind(kListView, blurredMirrors[1]->srv.get());
-	runAreas(a_water ? kUpscaleWater : kUpscaleMirrors, a_water ? "RTGI::UpscaleWater" : "RTGI::UpscaleMirrors", kPerArea);
+		runAreas(kUpscaleMirrors, "RTGI::UpscaleMirrors", kPerArea);
+	}
 	bindAreas(noAreas);
 	Unbind();
 }
@@ -1531,7 +1543,7 @@ void RTGI::ReflectOnSurfaces()
 	auto *color = REX::W32::AsReal(targets[RE::RENDER_TARGETS::kMAIN].SRV), *reflectance = REX::W32::AsReal(targets[REFLECTANCE].SRV);
 	context->CSSetShaderResources(kColorView, 1, &color);
 	context->CSSetShaderResources(kReflectorView, 1, &reflectance);
-	Reflect(false, REX::W32::AsReal(targets[RE::RENDER_TARGETS::kMAIN].UAV));
+	Reflect(false);
 }
 
 void RTGI::KeepReflectionPass(bool a_needed)
@@ -1554,12 +1566,8 @@ void RTGI::KeepReflectionPass(bool a_needed)
 
 void RTGI::ReflectInWater()
 {
-	if (std::exchange(waterTraced, false)) {
-		const float none[4]{};
-		globals::d3d::context->ClearUnorderedAccessViewFloat(waterReflection->uav.get(), none);
-	}
 	// The game runs its reflection pass without any water too
-	if (!forwardReady || !tracker->HasWater() || !CanReflect(true))
+	if (!defersWater)
 		return;
 	auto* context = globals::d3d::context;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 3> inputs;  // Water mask, colour and depth
@@ -1570,10 +1578,89 @@ void RTGI::ReflectInWater()
 	context->CSSetShaderResources(kDepthView, 1, &depth);
 	context->CSSetShaderResources(kColorView, 1, &color);
 	context->CSSetShaderResources(kReflectorView, 1, &mask);
-	Reflect(true, waterReflection->uav.get());
+	Reflect(true);
 	waterTraced = true;
-	auto* reflected = waterReflection->srv.get();
-	context->PSSetShaderResources(kForwardWaterView, 1, &reflected);
+	// The game's pass then finds no water and adds nothing
+	ID3D11ShaderResourceView* none = nullptr;
+	context->PSSetShaderResources(0, 1, &none);
+}
+
+bool RTGI::DefersReflection(uint a_pixelDescriptor) const
+{
+	const auto extra = globals::state->permutationData.ExtraShaderDescriptor;
+	const bool inWorld = (extra & static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld)) && !(extra & static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections));
+	using Technique = SIE::ShaderCache::WaterShaderTechniques;
+	const uint technique = a_pixelDescriptor >> 11 & 0xF;  // Or the number of lights that the draw adds
+	return defersWater && inWorld && (technique == 0 || technique == static_cast<uint>(Technique::Underwater) || technique == static_cast<uint>(Technique::Simple));
+}
+
+void RTGI::BindWaterWaves()
+{
+	auto* context = globals::d3d::context;
+	if (!std::exchange(waterDrawn, true)) {
+		constexpr float none[4]{};
+		context->ClearRenderTargetView(waterWavesTarget.get(), none);
+	}
+	std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets{};
+	winrt::com_ptr<ID3D11DepthStencilView> depth;
+	context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), depth.put());
+	if (targets[0] && targets[1] != waterWavesTarget.get()) {
+		auto changed = targets;
+		changed[1] = waterWavesTarget.get();
+		context->OMSetRenderTargets(static_cast<UINT>(changed.size()), changed.data(), depth.get());
+		// Makes the game set its own again for the next draw
+		globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
+	}
+	for (auto* target : targets)
+		if (target)
+			target->Release();
+}
+
+void RTGI::CompositeWater(RE::RENDER_TARGET a_target)
+{
+	if (!std::exchange(waterDrawn, false))
+		return;
+	auto* context = globals::d3d::context;
+	const auto& data = *globals::game::renderer;
+	const auto& targets = data.GetRuntimeData().renderTargets;
+	// The next draw may have its inputs and targets bound already
+	std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> bound{};
+	winrt::com_ptr<ID3D11DepthStencilView> depth;
+	context->OMGetRenderTargets(static_cast<UINT>(bound.size()), bound.data(), depth.put());
+	context->OMSetRenderTargets(0, nullptr, nullptr);
+	winrt::com_ptr<ID3D11ShaderResourceView> input;
+	context->PSGetShaderResources(0, 1, input.put());
+	ID3D11ShaderResourceView* none = nullptr;
+	context->PSSetShaderResources(0, 1, &none);
+
+	if (!std::exchange(waterTraced, false)) {
+		constexpr float noMirror[4]{ 0.0f, 0.0f, 0.0f, -1.0f };  // Mirrors NO_MIRROR in MirrorRays.hlsli
+		context->ClearUnorderedAccessViewFloat(mirrorSamples->uav.get(), noMirror);
+	}
+	BindFrame();
+	const auto bind = [&](uint a_slot, ID3D11ShaderResourceView* a_view) { context->CSSetShaderResources(a_slot, 1, &a_view); };
+	bind(kListView, waterWaves->srv.get());
+	bind(kDepthView, REX::W32::AsReal(data.GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV));
+	bind(kCubeMapView, REX::W32::AsReal(data.GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV));
+	bind(kIrradianceView, mirrorSamples->srv.get());
+	bind(kReflectorView, REX::W32::AsReal(targets[globals::deferred->forwardRenderTargets[2]].SRV));
+	bind(kCacheView, waterRanges->srv.get());
+	Bind({}, { REX::W32::AsReal(targets[a_target].UAV) });
+	const auto size = Util::GetScreenDispatchCount(true);
+	Run(kCompositeWater, "RTGI::CompositeWater", size.x, size.y);
+	bind(kCacheView, nullptr);
+	Unbind();
+
+	auto* before = input.get();
+	context->PSSetShaderResources(0, 1, &before);
+	auto restored = bound;
+	if (restored[1] == waterWavesTarget.get())
+		restored[1] = nullptr;
+	context->OMSetRenderTargets(static_cast<UINT>(restored.size()), restored.data(), depth.get());
+	globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
+	for (auto* target : bound)
+		if (target)
+			target->Release();
 }
 
 void RTGI::Prepass()
@@ -1678,7 +1765,6 @@ void RTGI::UnbindForward()
 	BindProbes(&ID3D11DeviceContext::PSSetShaderResources, false);
 	auto* context = globals::d3d::context;
 	ID3D11ShaderResourceView* none = nullptr;
-	context->PSSetShaderResources(kForwardWaterView, 1, &none);
 	context->PSSetShaderResources(kForwardOcclusionView, 1, &none);
 }
 
@@ -1724,6 +1810,9 @@ void RTGI::UpdateForward(const float3& a_eye)
 	grid.diffuse = grid.ready && settings.DiffuseLight;
 	surfacesTraced = grid.ready && CanReflect(false);
 	grid.reflections = grid.ready && settings.Reflections ? (surfacesTraced ? 2 : 1) : 0;
+	// Without temporal antialiasing the game draws water straight into the scene, and only the hook after it can add the rest
+	defersWater = grid.ready && tracker->HasWater() && CanReflect(true) && (Util::GetTemporal() || globals::deferred->postWaterHookInstalled);
+	grid.waterReflections = defersWater;
 	// Effects in the G-buffer pass read the volume of the last frame, whose matrix expects positions relative to that camera
 	const float3 moved = a_eye - gridEye;
 	grid.volumeClip = volumeClip;

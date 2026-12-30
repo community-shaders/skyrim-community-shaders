@@ -155,6 +155,8 @@ void Deferred::SetupResources()
 		// Masks2 (vertexAO; fp16 to allow blending)
 		SetupRenderTarget(MASKS2, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R16_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Masks2");
 
+		// Water before temporal antialiasing. RTGI adds the reflections to it in a compute shader
+		SetupRenderTarget(RE::RENDER_TARGETS::kRAW_WATER, texDesc, srvDesc, rtvDesc, uavDesc, texDesc.Format, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS, "Deferred::RawWater");
 		// TAA water history buffers need RGBA16: alpha stores premultiplied coverage for ISWaterBlend
 		SetupRenderTarget(RE::RENDER_TARGETS::kWATER_1, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Water1");
 		SetupRenderTarget(RE::RENDER_TARGETS::kWATER_2, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Water2");
@@ -667,6 +669,8 @@ void Deferred::ClearShaderCache()
 void Deferred::Hooks::PostWater_SetCamera::thunk(void* graphicsState, RE::NiCamera* camera, uint32_t flags)
 {
 	func(graphicsState, camera, flags);
+	if (globals::features::rtgi.loaded && globals::state->inWorld)
+		globals::features::rtgi.CompositeWater(RE::RENDER_TARGETS::kMAIN);
 	globals::features::viewAtmosphere.CompositeAfterWater();
 }
 

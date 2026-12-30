@@ -16,6 +16,9 @@ RWStructuredBuffer<RTGI::MirrorRay> RaysRW : register(u0);
 RWBuffer<uint> ArgumentsRW : register(u1);  // Dispatch arguments of ShadeMirrorsCS, and the number of rays in [3]
 #endif
 RWTexture2D<float4> SamplesRW : register(u2);  // One texel per block: linear light multiplied by its share, and SampleAlpha()
+#if defined(WATER)
+RWTexture2D<float> RangesRW : register(u3);  // For the same texels the distance of what the ray hit, in units
+#endif
 
 namespace RTGI
 {
@@ -127,6 +130,14 @@ namespace RTGI
 	}
 #endif
 
+	void StoreSample(uint2 block, float4 light, float range)
+	{
+		SamplesRW[block] = float4(LimitLight(light.rgb), SampleAlpha(light.a, range));
+#if defined(WATER)
+		RangesRW[block] = range;
+#endif
+	}
+
 	void TraceMirror(uint2 pixel)
 	{
 		static const uint SHADE_GROUP = 64;
@@ -151,7 +162,7 @@ namespace RTGI
 		float share = shown ? (hits ? ShareOnScreen(seen) : 1.0) : 0.0;
 		[branch] if (share < 1.0)
 			light = lerp(BeyondReach(mirror, direction, hits ? 0.0 : start), light, share);
-		SamplesRW[block] = float4(LimitLight(light.rgb), SampleAlpha(light.a, shown && !hits ? RAY_LENGTH : max(start, 1.0)));
+		StoreSample(block, light, shown && !hits ? RAY_LENGTH : max(start, 1.0));
 #else
 		Hit fire = (Hit)0;
 		[branch] if (shown)
@@ -170,7 +181,7 @@ namespace RTGI
 				light = float4(Fogged(ScreenLight(seen) + effect, origin + eye, direction, start), 1.0);
 			else
 				light = BeyondMirror(mirror, direction) + float4(effect, 0.0);
-			SamplesRW[block] = float4(LimitLight(light.rgb), SampleAlpha(light.a, hits ? start : RAY_LENGTH));
+			StoreSample(block, light, hits ? start : RAY_LENGTH);
 			return;
 		}
 		SamplesRW[block] = 0.0;
