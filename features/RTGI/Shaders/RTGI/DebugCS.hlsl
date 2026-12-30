@@ -33,7 +33,7 @@ namespace RTGI
 
 	float3 ProbeLight(uint probe, float3 normal)
 	{
-		float3 root = ProbeIrradiance(ProbeTile(probe), normal, 0.0, 1.0);
+		float3 root = ProbeIrradiance(ProbeTile(probe), normal);
 		return root * root;
 	}
 

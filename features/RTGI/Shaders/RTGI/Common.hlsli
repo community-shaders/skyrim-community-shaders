@@ -39,7 +39,6 @@ namespace RTGI
 	static const uint BLOCK = 8;                                // Upscaling block side in pixels
 	static const float IRRADIANCE_GAMMA = 5.0;                  // Stored as (E / most)^(1 / gamma), so that blending is perceptually even
 	static const float MOST_IRRADIANCE = 32.0;                  // Largest value the 10 bit irradiance map can hold
-	static const float MOST_GRADIENT = 3.0;                     // Largest change of the light over one spacing that the map can hold, as an exponent
 	static const float NEAREST_REACH = 35.0;                    // Shortest distance the reflection maps can hold
 	static const uint PROBE_BACKFACES = 0x3F;                   // Share of the rays that saw a back face
 	static const uint PROBE_SHELTER_SHIFT = 6;                  // Share of the rain that reaches the probe
@@ -368,13 +367,6 @@ namespace RTGI
 		return texel / float2(AtlasTiles() * tileSize);
 	}
 
-	// The irradiance atlas holds the light in its left half and the gradients in its right half
-	float2 IrradianceUV(uint2 tile, float3 direction, bool gradient)
-	{
-		float2 uv = AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, direction);
-		return float2(0.5 * uv.x + (gradient ? 0.5 : 0.0), uv.y);
-	}
-
 	// The inner texel that an octahedral border texel copies
 	uint2 BorderSource(int2 texel, int texels)
 	{
@@ -426,14 +418,6 @@ namespace RTGI
 	float DecodeReach(float stored)
 	{
 		return NEAREST_REACH / max(stored * stored, NEAREST_REACH / MAX_RAY_DISTANCE);
-	}
-
-	// How much brighter the light of a probe is at a distance from it, from its stored gradient. As an exponential, which is
-	// never negative and does not grow without limit where the gradient no longer holds
-	float GradientScale(float3 stored, float3 away, float spacing)
-	{
-		static const float LIMIT = 1.0;
-		return exp(clamp(dot((stored * 2.0 - 1.0) * MOST_GRADIENT, away) / spacing, -LIMIT, LIMIT));
 	}
 
 	// The offset of a probe from its grid point, which is less than half the spacing, with 10 bits per axis. No offset is exact

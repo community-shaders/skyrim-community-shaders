@@ -100,11 +100,10 @@ namespace RTGI
 		}
 	};
 
-	// Square root of the light of a probe at a distance from it
-	float3 ProbeIrradiance(uint2 tile, float3 direction, float3 away, float spacing)
+	// Square root of the light of a probe
+	float3 ProbeIrradiance(uint2 tile, float3 direction)
 	{
-		float3 root = IrradianceRoot(IrradianceAtlas.SampleLevel(LinearClampSampler, IrradianceUV(tile, direction, false), 0).rgb);
-		return root * sqrt(GradientScale(IrradianceAtlas.SampleLevel(LinearClampSampler, IrradianceUV(tile, direction, true), 0).rgb, away, spacing));
+		return IrradianceRoot(IrradianceAtlas.SampleLevel(LinearClampSampler, AtlasUV(tile, IRRADIANCE_TILE, IRRADIANCE_TEXELS, direction), 0).rgb);
 	}
 
 	struct Gathered
@@ -114,9 +113,9 @@ namespace RTGI
 	};
 
 	// Cosine weighted mean radiance over the hemisphere around each direction, from the eight probes around a surface, or those
-	// of two grids where they meet, times the share that they know. The directions share the probes' weights, which cost more than the light. onScreen: false for
-	// ray hits, whose light may come back to the probes. They leave out what would grow with every round: an environment term
-	// of image based lighting that is made from the probes, and the gradients, whose errors add light on average
+	// of two grids where they meet, times the share that they know. The directions share the probes' weights, which cost more
+	// than the light. onScreen: false for ray hits, whose light may come back to the probes. They leave out what would grow
+	// with every round: an environment term of image based lighting that is made from the probes
 	Gathered GatherKnown(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool onScreen)
 	{
 		GridPair grids = FindGrids(surface);
@@ -144,10 +143,9 @@ namespace RTGI
 				uint2 tile = ProbeTile(probe);
 				float3 probePosition = float3(coord) * at.spacing + UnpackOffset(ProbeOffset[probe], at.spacing);
 				weight *= ProbeWeight(info, tile, probePosition, surface, at.position, normal, at.spacing);
-				float3 away = onScreen ? surface - probePosition : 0.0;
 				[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)
 				{
-					light[d] += weight * ProbeIrradiance(tile, towards[d], away, at.spacing);
+					light[d] += weight * ProbeIrradiance(tile, towards[d]);
 				}
 				weightSum += weight;
 			}

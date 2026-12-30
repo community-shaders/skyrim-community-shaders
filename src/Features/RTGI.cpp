@@ -714,8 +714,7 @@ void RTGI::CreateResources()
 	matchReadback = MakeReadback(static_cast<uint>(sizeof(matchCounts)), "RTGI::MatchReadback");
 
 	constexpr uint tilesX = kTilesAcross, tilesY = kProbes / kTilesAcross;
-	// Light on the left, its gradients on the right
-	irradianceAtlas = MakeTexture(2 * tilesX * kIrradianceTile, tilesY * kIrradianceTile, DXGI_FORMAT_R10G10B10A2_UNORM, "RTGI::IrradianceAtlas");
+	irradianceAtlas = MakeTexture(tilesX * kIrradianceTile, tilesY * kIrradianceTile, DXGI_FORMAT_R10G10B10A2_UNORM, "RTGI::IrradianceAtlas");
 	distanceAtlas = MakeTexture(tilesX * kDistanceTile, tilesY * kDistanceTile, DXGI_FORMAT_R16G16_FLOAT, "RTGI::DistanceAtlas");
 	radianceAtlas = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::RadianceAtlas", kRadianceLevels);
 	reachAtlas = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R8G8_UNORM, "RTGI::ReachAtlas", kRadianceLevels);

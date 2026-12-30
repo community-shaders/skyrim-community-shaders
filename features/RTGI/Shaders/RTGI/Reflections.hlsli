@@ -131,7 +131,7 @@ namespace RTGI
 					narrowSum += weight;
 				}
 				if (wide > 0.0)
-					broad += weights[i] * ProbeIrradiance(tiles[i], direction, from[i], at.spacing);
+					broad += weights[i] * ProbeIrradiance(tiles[i], direction);
 			}
 		}
 		broad /= weightSum;

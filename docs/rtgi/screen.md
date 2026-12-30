@@ -47,19 +47,6 @@ Where a grid point has no probe, as when the pool is full, the ambient light fil
 lighting if it is on and there is a sky, else the game's. The share of inactive probes goes to the others of the cell,
 because a probe inside a wall says nothing about the light in the room.
 
-### Distance from the probe
-
-The light of a probe is right for its own place. A surface can be more than a metre away from it, where a bright opening
-nearby appears smaller or at another angle. Each texel of the irradiance map therefore has a second one that holds the
-gradient: how the light changes with the position. It is summed from the same rays, with the distance and the normal of
-what they hit, so it needs no further rays. From closer by, a surface covers more of what is behind it. A hit therefore
-counts by how much its light differs from that of the sky, or in closed places from the mean light. The gather pass
-multiplies the light of each probe by the exponential of the gradient times the way to the surface, limited to a factor
-of e. Hits in reflections read the probes without it, as its errors add light on average.
-
-At the inside of the Whiterun gate, a dark door opposite a bright opening, this lowers the mean error of the light from
-about 20 to 5 of 255 levels compared with a ray traced reference. In the street behind it, the error falls from 18 to 16.
-
 ## Reflections
 
 Reflections come from the probes, except on water and the smoothest surfaces. The radiance atlas stores the surroundings

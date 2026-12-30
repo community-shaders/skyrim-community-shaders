@@ -71,7 +71,6 @@ they light tall characters, smoke and effects there, which would otherwise get t
 | Data       | Size per probe    | Format             | Use                                                                  |
 | ---------- | ----------------- | ------------------ | -------------------------------------------------------------------- |
 | Irradiance | 6x6               | `R10G10B10A2`      | Diffuse light, and reflections of rough surfaces                     |
-| Gradient   | 6x6               | `R10G10B10A2`      | How the diffuse light changes with the position                      |
 | Distance   | 14x14             | `R16G16`           | Mean distance and mean squared distance, for visibility              |
 | Radiance   | 30x30, 14x14, 6x6 | `R11G11B10`        | Reflections, without the sky's light                                 |
 | Reach      | 30x30, 14x14, 6x6 | `R8G8`             | Visibility of the sky, and distance of what is seen, for reflections |
@@ -92,7 +91,7 @@ are several, because different passes write different parts:
 Pixels only read the first two.
 
 All maps are octahedral with a border of one texel. Irradiance is divided by 32 and stored as its fifth root, so 10 bits are
-enough for caves and for sunlight. Light, gradients and reflections are rounded up or down at random, so that small steps
+enough for caves and for sunlight. Light and reflections are rounded up or down at random, so that small steps
 are not lost on average. The distances have enough bits without it.
 
 Radiance and reach have three levels, stored as mips, which are filtered by lobes with cosine powers of 918, 50 and 9. The
@@ -150,7 +149,7 @@ second, new probes included.
 changes does not depend on the frame rate. An update keeps at least 75 %, like in Lumen. This limit applies to all
 probes that wait for more than about 0.16 s. Without it, a probe that has waited for a second would replace most of its
 light with the result of a single update, and its noise would be visible as flicker. Two exceptions follow stock DDGI
-and only apply to the irradiance and its gradient. A texel that has become much darker drops its old value, without the
+and only apply to the irradiance. A texel that has become much darker drops its old value, without the
 limit, or light would linger in a room whose lamp went out. One that has become much brighter
 follows at a quarter of the speed, as a few rays that happen to hit a fire would make it flicker otherwise. This only slows
 probes that wait for less than 0.64 s, as the others keep 75 % in any case.
