@@ -3,7 +3,7 @@
 // Fills in all pixels of water or smooth surfaces from the blocks that had a ray in this frame
 Texture2D<float4> Samples : register(t14);
 #if defined(WATER)
-RWTexture2D<float4> ReflectedRW : register(u0);  // Linear light multiplied by its share, and 1 + that share. 0 without water
+RWTexture2D<float4> ReflectedRW : register(u0);  // Linear light multiplied by its share, and 1 + that share. 0 without water, -1 for water without rays
 #else
 Texture2D<float4> BlurredSamples : register(t11);  // Made by BlurMirrorsCS, one texel per area
 RWTexture2D<float4> MainRW : register(u0);
@@ -121,7 +121,7 @@ namespace RTGI
 	bool found = false;
 	[branch] if (reflects)
 		found = RTGI::Upscale(pixel, mirror, light);
-	ReflectedRW[pixel] = found ? float4(light.rgb, 1.0 + light.a) : 0.0;
+	ReflectedRW[pixel] = found ? float4(light.rgb, 1.0 + light.a) : float4(0.0, 0.0, 0.0, reflects ? -1.0 : 0.0);
 #else
 	[branch] if (reflects)
 	{

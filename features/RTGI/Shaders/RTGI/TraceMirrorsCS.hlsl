@@ -1,12 +1,20 @@
-#define BOTH_SCENES
+#if !defined(SCREEN_ONLY)
+#	define BOTH_SCENES
+#endif
+#include "Common/MotionBlur.hlsli"
 #include "RTGI/MirrorRays.hlsli"
 #include "RTGI/Shading.hlsli"
 
 // First part of the rays of water and smooth surfaces. What a ray hits on screen has its light there, except for water, fire
-// and other effects, which are traced. All other rays are traced against the dynamic BVH and listed for ShadeMirrorsCS
+// and other effects, which are traced. All other rays are traced against the dynamic BVH and listed for ShadeMirrorsCS. With
+// SCREEN_ONLY nothing is traced: the probes give the light of those rays, and the effects are those of the last frame
 Texture2D<float> NearestDepth : register(t14);  // Made by MirrorDepthCS
+#if defined(SCREEN_ONLY)
+Texture2D<float4> EffectsTexture : register(t11);  // The last frame's effects alone, encoded like the scene
+#else
 RWStructuredBuffer<RTGI::MirrorRay> RaysRW : register(u0);
-RWBuffer<uint> ArgumentsRW : register(u1);     // Dispatch arguments of ShadeMirrorsCS, and the number of rays in [3]
+RWBuffer<uint> ArgumentsRW : register(u1);  // Dispatch arguments of ShadeMirrorsCS, and the number of rays in [3]
+#endif
 RWTexture2D<float4> SamplesRW : register(u2);  // One texel per block: linear light multiplied by its share, and SampleAlpha()
 
 namespace RTGI
@@ -35,6 +43,9 @@ namespace RTGI
 		seen = 0;
 		hits = false;
 		start = 0.0;
+#if defined(SCREEN_ONLY)
+		float behind = -1.0;  // Where the ray has first passed behind something
+#endif
 		float4 a = mul(FrameBuffer::CameraViewProj, float4(origin, 1.0)), slope = mul(FrameBuffer::CameraViewProj, float4(direction, 0.0));
 		// Rays towards the camera soon leave the screen
 		if (a.w < NEAR || slope.w < 0.0)
@@ -74,12 +85,47 @@ namespace RTGI
 				seen = uint2(cell);
 				hits = before < surface + THICKNESS + THICKNESS_SHARE * surface;
 				hits = hits && !IsWater(seen) && MeetsShownSide(seen, direction);
+#if defined(SCREEN_ONLY)
+				// Nothing else knows what is there, so what the ray meets further on is the best guess
+				if (!hits) {
+					if (behind < 0.0)
+						behind = start;
+					s = max(exit, s + nudge);
+					continue;
+				}
+#endif
 				return hits;
 			}
 		}
 		start = ray.Range(min(s, last));
+#if defined(SCREEN_ONLY)
+		if (behind >= 0.0) {
+			start = behind;
+			return false;
+		}
+#endif
 		return edge >= 1.0 && s >= last;
 	}
+
+#if defined(SCREEN_ONLY)
+	// Falls from 1 to 0 towards the edges of the screen, where the reflection turns into that of the probes
+	float ShareOnScreen(uint2 pixel)
+	{
+		static const float FADE = 0.1;  // Of the screen
+		float2 inside = 1.0 - abs((float2(pixel) + 0.5) / float2(Dimensions) * 2.0 - 1.0);
+		return smoothstep(0.0, 1.0, saturate(min(inside.x, inside.y) / FADE));
+	}
+
+	// Colour that the effects of the last frame added at a pixel. Mirrors ISReflectionsRayTracing.hlsl
+	float3 LastEffects(uint2 pixel)
+	{
+		float4 position = float4(ScreenPosition(pixel, SceneDepthTexture[pixel]), 1.0);
+		float2 before = (float2(pixel) + 0.5) / float2(Dimensions) + MotionBlur::GetSSMotionVector(position, position);
+		if (FrameBuffer::IsOutsideFrame(before))
+			return 0.0;
+		return EffectsWeight * PreExposure::History(EffectsTexture.SampleLevel(LinearClampSampler, FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(before), 0).rgb);
+	}
+#endif
 
 	void TraceMirror(uint2 pixel)
 	{
@@ -96,6 +142,17 @@ namespace RTGI
 		bool hits;
 		float start;
 		bool shown = FollowOnScreen(origin, direction, seen, hits, start);
+#if defined(SCREEN_ONLY)
+		float4 light = 0.0;
+		[branch] if (shown && hits)
+			light = float4(Fogged(ScreenLight(seen, LastEffects(seen)), origin + eye, direction, start), 1.0);
+		else if (shown)
+			light = BeyondMirror(mirror, direction);
+		float share = shown ? (hits ? ShareOnScreen(seen) : 1.0) : 0.0;
+		[branch] if (share < 1.0)
+			light = lerp(BeyondReach(mirror, direction, hits ? 0.0 : start), light, share);
+		SamplesRW[block] = float4(LimitLight(light.rgb), SampleAlpha(light.a, shown && !hits ? RAY_LENGTH : max(start, 1.0)));
+#else
 		Hit fire = (Hit)0;
 		[branch] if (shown)
 		{
@@ -148,6 +205,7 @@ namespace RTGI
 			return;
 		InterlockedMax(ArgumentsRW[0], place / SHADE_GROUP + 1, before);
 		RaysRW[place] = found;
+#endif
 	}
 }
 

@@ -135,6 +135,8 @@
                     "EFFECTS11"
                 ]
             },
+            { "defines": ["SCREEN_ONLY"] },
+            { "defines": ["SCREEN_ONLY", "WATER", "EXP_HEIGHT_FOG", "PHYSICAL_SKY", "EFFECTS11"] },
             { "defines": ["WATER"] },
             {
                 "defines": [

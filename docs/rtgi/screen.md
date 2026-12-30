@@ -95,12 +95,23 @@ the game's own reflection pass for water:
    the smoothest surfaces, those from another plane or normal count very little, so they only matter where there are no
    better ones, such as on leaves. The probes stand in where there are no rays at all.
 
-Without _Traced Reflections_, the probes give all reflections. For water they tell how much of the game's cube map is
-covered and the light of what covers it, and the game's screen space reflections lie over this. Distant water always
-works this way.
+**Without _Traced Reflections_**, `TraceMirrorsCS` is compiled with `SCREEN_ONLY`, and `ShadeMirrorsCS` does not run. A ray
+follows the screen as before, but one that passes behind something goes on, as what it meets further on is the best guess
+left. Towards the edges of the screen, what it meets fades into the light of the probes. A ray that meets nothing on screen
+takes that light too, looked up from the point where the ray was last known to be free. Effects come from the picture of the
+last frame's effects that the game keeps for its own reflections, moved with the camera and scaled by the game's
+`fAlphaWeight`. The other passes are the same, so water and smooth surfaces keep their blur, waves and normal maps.
+Characters are only reflected where the screen shows them, and smooth surfaces show the ground below water instead of it.
+
+At the harbour of Dawnstar, the passes for water take 0.56 ms this way and 1.27 ms with rays. The mean difference from the
+picture with rays is 3.2 levels of 255, against 4.8 with the game's screen space reflections over the light of the probes,
+and 1.3 from the movement of the waves alone.
+
+Water without a ray nearby, such as narrow strips, and distant water always use the probes. They tell how much of the
+game's cube map is covered, and the light of what covers it.
 
 The rays of water are traced in the game's own reflection pass, which its low preset turns off. RTGI turns the pass on
-while there is water to trace. The game's reflections then also appear on water that the rays do not cover.
+while there is water to trace. The game's own reflections are skipped on all water that these passes cover.
 
 **Surfaces.** The deferred composite leaves out the share of the rays, and the last pass adds it.
 
@@ -133,7 +144,7 @@ Rays that leave the scene on screen show the filtered sky, or indoors the ambien
 reflections of other smooth surfaces while these are traced, so there the probes add them. With _Physical Sky_ and without _View Atmosphere_, the haze between the camera and the
 surface does not dim what the rays add.
 
-**Characters and loose objects** are missing from the probes, so only traced reflections show them, up to 50 m from the
+**Characters and loose objects** are missing from the probes, so only the rays show them, up to 50 m from the
 camera. Rays from surfaces start 3 units away, as the simplified mesh of an object may lie that far outside the drawn
 one. Lower objects, such as coins on a polished table, have no reflection there. The rays pass through back faces,
 unless the game draws them.
@@ -145,8 +156,8 @@ enough for one ray per 16 pixels. Compared with one per 8, all passes for water 
 in views full of water, and the picture changes up to a quarter more between frames. Rays that reach the sky show the
 game's cube map, which has the sky and distant land. `Water.hlsl` samples it itself, unfiltered and in the direction
 that the wave's normal gives. The map has 256 pixels per side, as a hook limits it: the game's own size costs about 0.5
-ms more per frame outdoors. The game's own screen space reflections are skipped, as the traced ones already contain
-them.
+ms more per frame outdoors. The game's own screen space reflections are skipped, as these already contain what is
+on screen.
 
 Water can have any angle: streams follow stairs, and mods place tilted planes. `Water.hlsl` takes the normal of the surface
 from its position on screen, and tilts the finished waves with it, so all wave textures and flow maps stay as they are for

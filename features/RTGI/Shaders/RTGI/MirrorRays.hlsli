@@ -291,11 +291,11 @@ namespace RTGI
 		return dot(normal, direction) < MOST;
 	}
 
-	// Linear light that a pixel shows. The reflections of smooth surfaces are not on screen yet while their own rays are
+	// Linear light that a pixel shows, with something added to its encoded colour. The reflections of smooth surfaces are not on screen yet while their own rays are
 	// traced, so the probes stand in for them
-	float3 ScreenLight(uint2 pixel)
+	float3 ScreenLight(uint2 pixel, float3 added = 0.0)
 	{
-		float3 light = ColorManagement::SceneToLinear(PreExposure::Decode(ColorTexture[InputTexel(ColorTexture, pixel)].rgb));
+		float3 light = ColorManagement::SceneToLinear(PreExposure::Decode(ColorTexture[InputTexel(ColorTexture, pixel)].rgb + added));
 #if !defined(WATER)
 		Mirror mirror;
 		[branch] if (LoadMirror(pixel, mirror))

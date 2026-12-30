@@ -115,6 +115,8 @@ namespace RTGI
 		uint OldestProbeUse;    // Probes that the screen has not used since this frame are released, and tiles of full buckets that no ray has hit
 		uint CacheTime;         // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
 		uint SkyFace;           // First face of the sky that is prefiltered in this frame
+		float EffectsWeight;    // Of the last frame's effects in reflections, from the game's settings
+		float3 padding;
 	};
 
 #	if defined(PROBE_TABLE)

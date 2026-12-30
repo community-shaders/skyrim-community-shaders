@@ -3963,7 +3963,7 @@
     "feature.rtgi.surface_distance": "Probe Surface Distance",
     "feature.rtgi.surface_distance_tooltip": "Probes closer to a surface than this move away from it, as they would see little but that surface. ",
     "feature.rtgi.trace_reflections": "Traced Reflections",
-    "feature.rtgi.trace_reflections_tooltip": "Water and smooth surfaces trace rays for a sharp reflection of the whole scene, not only of what is on screen. Without it, they show the blurred light of the probes, which is faster. Water then also uses the game's screen space reflections.",
+    "feature.rtgi.trace_reflections_tooltip": "Water and smooth surfaces trace rays for a sharp reflection of the whole scene, not only of what is on screen. Without it, they only reflect what is on screen, and the blurred light of the probes elsewhere, which is faster.",
     "feature.rtgi.updates_per_second": "Probe Updates per Second",
     "feature.rtgi.updates_per_second_tooltip": "The probes take turns: the one that has waited longest is next. In large scenes each therefore waits longer. New probes are always updated at once. Higher values react faster but cost more.",
     "feature.rtgi.view_bias": "View Bias",

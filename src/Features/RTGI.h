@@ -89,7 +89,7 @@ public:
 		float SkylightLeaking = 0.1f;  ///< Share of the ambient light that rays bring from surfaces far away, as if walls let it through
 		uint InteriorSun = 1;          ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
 		bool MultiBounce = true;
-		bool TraceReflections = true;  ///< Trace the reflections of water and smooth surfaces instead of taking them from the probes and the game's screen space reflections
+		bool TraceReflections = true;  ///< Trace the reflections of water and smooth surfaces where the screen does not show them, instead of taking them from the probes
 		bool ReflectDynamic = true;    ///< Characters and loose objects in traced reflections
 		bool AmbientOcclusion = true;  ///< For ambient light, reflections and all lights, below the probe spacing
 		float NormalBias = 0.1f;       ///< Metres in the finest grid. Doubles with the spacing, like the next
@@ -159,6 +159,8 @@ private:
 		uint oldestProbeUse;
 		uint cacheTime;
 		uint skyFace;
+		float effectsWeight;
+		float pad[3];
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -215,6 +217,8 @@ private:
 		kTraceWater,
 		kShadeWater,
 		kUpscaleWater,
+		kFollowMirrors,
+		kFollowWater,
 		kOcclusionPrepass,
 		kOcclusion,
 		kOcclusionFilter,
@@ -254,11 +258,13 @@ private:
 	void UpdateFarField();
 	void GatherScreen();
 	/** @brief Whether reflections are traced, and all shaders for those of water or of surfaces are ready. */
-	bool CanTraceReflections(bool a_water);
+	/** @brief Whether the shaders for the reflections of water or of smooth surfaces are ready. */
+	bool CanReflect(bool a_water);
 	/// Runs the game's screen space reflection pass while the rays of water need it, even if the player has turned it off
 	void KeepReflectionPass(bool a_needed);
 	/** @brief Traces reflections from the views bound at kDepthView, kColorView and kReflectorView. Adds them to a_output, or for water writes them there. */
-	void TraceReflections(bool a_water, ID3D11UnorderedAccessView* a_output);
+	/** @brief Follows reflections over the screen, and traces the rest if Settings::TraceReflections is on. */
+	void Reflect(bool a_water, ID3D11UnorderedAccessView* a_output);
 	/** @brief Whether RTGI's own ambient occlusion has all it needs, or may have once its shaders are compiled. */
 	bool HasOcclusion();
 	void DrawOcclusion();
