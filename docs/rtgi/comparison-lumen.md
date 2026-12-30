@@ -101,6 +101,7 @@ Four facts explain most of the differences:
 - It filters each probe with its neighbours, so its diffuse light has less noise after few updates. The same filter made the
   light here less accurate: after a quick turn in Riverwood, the error rose from 4.7 % to about 5.5 %.
 - It updates distant probes more often, with 64 rays each. RTGI saves there by waiting longer, so their light reacts later.
+  For the same time on the GPU, 64 rays would allow about 17 % more updates here, see [Updates](#updates).
 - On hardware with asynchronous compute, its updates can run beside other work.
 
 ## Cost

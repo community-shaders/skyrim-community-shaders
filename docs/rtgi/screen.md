@@ -108,7 +108,9 @@ instead ignores the normal map and points to the middle of the lobe, so that all
 surroundings, as in a flat mirror. The blur makes it as rough as the material. Its width follows from the roughness and the
 distance of what the ray hit, so reflections are sharp where an object touches the floor. Each pixel then turns its
 reflection by its own normal map and takes the light from the place in the image where that direction leads. This keeps
-the bumps at full resolution, and is how water works too. For places off screen, the edge of the image stands in.
+the bumps at full resolution, and is how water works too. For places off screen, the edge of the image stands in,
+so bumps close to the camera miss what only a ray in their own direction would find. The probes give a larger error there and
+cost 1.4 ms more on a whole floor.
 
 On a polished floor in Dragonsreach with the normal map, compared with the mean of many random rays, as the mean error in
 levels of 255:
