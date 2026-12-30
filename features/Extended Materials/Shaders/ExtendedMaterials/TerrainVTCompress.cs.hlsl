@@ -9,6 +9,9 @@ RWTexture2DArray<uint4> Blocks : register(u0);
 static const uint kBlocks = 36;    // (144 / 4) blocks per side
 static const float kSteps = 15.0;  // highest index of a texel
 
+static const uint kAlbedoSlice = 0;
+static const uint kNormalSlice = 1;
+
 struct Endpoint
 {
 	uint4 bits;  // 7 bits per channel
@@ -16,8 +19,8 @@ struct Endpoint
 	float4 value;
 };
 
-/// Quantises an endpoint of a block spanning lo to hi.
-Endpoint Quantise(float4 target, float4 lo, float4 hi)
+/// Quantises an endpoint of a block spanning lo to hi in `slice`.
+Endpoint Quantise(float4 target, float4 lo, float4 hi, uint slice)
 {
 	const uint4 even = uint4(clamp(round(target * 0.5), 0.0, 127.0));
 	const uint4 odd = uint4(clamp(round((target - 1.0) * 0.5), 0.0, 127.0));
@@ -26,7 +29,7 @@ Endpoint Quantise(float4 target, float4 lo, float4 hi)
 	bool useOdd = dot(oddError, oddError) < dot(evenError, evenError);
 	// 0 and 255 need opposite parities. Keep the exact 0 of the TruePBR marker (normal slice blue) and of missing
 	// coverage (albedo alpha), then the exact 255 of full coverage.
-	if (any(hi.ba == 0.0))
+	if ((slice == kAlbedoSlice && hi.a == 0.0) || (slice == kNormalSlice && hi.b == 0.0))
 		useOdd = false;
 	else if (lo.a == 255.0)
 		useOdd = true;
@@ -91,8 +94,14 @@ float Step(float4 texel, float4 start, float4 axis)
 		end = clamp((endSum * startStart - startSum * startEnd) / determinant, 0.0, 255.0);
 	}
 
-	Endpoint e0 = Quantise(start, lo, hi);
-	Endpoint e1 = Quantise(end, lo, hi);
+	// The refit can overshoot the block: a legacy marker below its minimum would read as TruePBR.
+	if (id.z == kNormalSlice) {
+		start.b = clamp(start.b, lo.b, hi.b);
+		end.b = clamp(end.b, lo.b, hi.b);
+	}
+
+	Endpoint e0 = Quantise(start, lo, hi, id.z);
+	Endpoint e1 = Quantise(end, lo, hi, id.z);
 	// The first texel's index drops its top bit, which must be 0.
 	if (Step(texel[0], e0.value, e1.value - e0.value) > 7.0) {
 		const Endpoint swapped = e0;
