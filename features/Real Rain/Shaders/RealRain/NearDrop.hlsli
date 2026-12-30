@@ -34,12 +34,15 @@ namespace Raindrop
 
 	/**
 	 * @brief Offset of the rain volume's contents for a drop: the engine's sideways offset with the wind drift beyond the
-	 * engine's and the gust push, and the drop's fall at its own terminal velocity in place of the engine's vertical offset.
-	 * @param engineOffset The engine's offset, game units.
+	 * engine's and the gust push, and the drop's fall at its own terminal velocity in place of the engine's. The volume
+	 * wraps around its center, so the camera's position and the center are taken out to keep drops still in the world.
+	 * @param engineOffset The engine's offset, which already has both taken out, game units.
+	 * @param volumeCenter Center of the volume relative to the camera, game units.
 	 */
-	float3 GetVolumeOffset(Variant variant, float3 engineOffset)
+	float3 GetVolumeOffset(Variant variant, float3 engineOffset, float3 volumeCenter)
 	{
-		return float3(engineOffset.xy + SharedData::realRainSettings.GustPush.xy, variant.speedScale * SharedData::realRainSettings.FallPhase);
+		const float fall = variant.speedScale * SharedData::realRainSettings.FallPhase;
+		return float3(engineOffset.xy + SharedData::realRainSettings.GustPush.xy, fall - FrameBuffer::CameraPosAdjust.z - volumeCenter.z);
 	}
 
 	/**

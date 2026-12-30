@@ -112,7 +112,7 @@ VS_OUTPUT main(VS_INPUT input)
 		copyOffset = ((Random::pcg3d(uint3(input.InstanceID + 1, 0x5241u, 0x494Eu)) >> 8) / 16777216.0) * fVars2.x;
 	const Raindrop::Variant variant = Raindrop::GetVariant(input.Position.xyz + copyOffset);
 	if (SharedData::realRainSettings.Enable)
-		volumeOffset = Raindrop::GetVolumeOffset(variant, fVars0.xyz) + copyOffset;
+		volumeOffset = Raindrop::GetVolumeOffset(variant, fVars0.xyz, fVars1.xyz) + copyOffset;
 #		endif
 	float3 normalizedPosition = (volumeOffset + input.Position.xyz) / fVars2.xxx;
 	bool plainWrap = false;
