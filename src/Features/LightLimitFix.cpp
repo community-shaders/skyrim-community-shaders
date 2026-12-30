@@ -505,6 +505,7 @@ void LightLimitFix::PostPostLoad()
 
 	stl::detour_thunk<CreatePointLight>(REL::RelocationID(17208, 17610));
 	stl::detour_thunk<BSLight_GetLuminance>(REL::RelocationID(101303, 108292));
+	PatchMinimumFade();
 }
 
 RE::NiPointLight* LightLimitFix::CreatePointLight::thunk(RE::TESObjectLIGH* ligh, RE::TESObjectREFR* refr, RE::NiAVObject* root, bool forceDynamic, bool useLightRadius, bool affectRequesterOnly)
@@ -556,7 +557,7 @@ LightLimitFix::LightData LightLimitFix::ProcessLight(RE::BSLight* bsLight, RE::N
 		light.lightFlags.set(LightFlags::Disabled);
 
 	if (bsLight->pointLight && isInvSq) {
-		light.fade *= 4;
+		light.fade *= InverseSquareFadeScale;
 		light.radius = CalculateRadius(light.fade, bsLight->IsShadowLight(), runtimeData->cutoffOverride, runtimeData->size);
 		runtimeData->radius = light.radius;
 		light.fadeZone = 1.f / (light.radius * std::clamp(FadeZoneBase / light.radius, 0.f, 1.f));
@@ -604,10 +605,51 @@ float LightLimitFix::BSLight_GetLuminance::thunk(RE::BSLight* bsLight, RE::NiPoi
 
 	const float dist = niLight->world.translate.GetDistance(*targetPosition);
 	const float attenuation = GetAttenuation(dist, runtimeData->radius, runtimeData->size);
-	const float luminance = (runtimeData->diffuse.red + runtimeData->diffuse.green + runtimeData->diffuse.blue) * runtimeData->fade * 4 * attenuation * (1.0f / 3.0f);
+	const float luminance = (runtimeData->diffuse.red + runtimeData->diffuse.green + runtimeData->diffuse.blue) * runtimeData->fade * InverseSquareFadeScale * attenuation * (1.0f / 3.0f);
 	bsLight->luminance = luminance;
 
 	return luminance;
+}
+
+void LightLimitFix::PatchMinimumFade()
+{
+	// In ShadowSceneNode::EnableLight, identical on SE, AE 1.6 and AE 1.7: movss xmm0, [0.05]; comiss xmm0, [rax + fade]; ja detach.
+	// rax = NiLight, rbx = BSLight. A detached light gets no rooms, so a portal-strict one lights nothing.
+	constexpr auto fadeCheck = REL::make_pattern<"F3 0F 10 05 ?? ?? ?? ?? 0F 2F 80 34 01 00 00 0F 87">();
+	constexpr std::uintptr_t fadeCheckOffset = 0x44;
+	constexpr std::uintptr_t loadSize = 8;
+	constexpr std::uint32_t runtimeDataOffset = 0x134 - offsetof(LLFCommon::RuntimeLightDataExt, fade);
+
+	const auto address = REL::RelocationID(99708, 106342).address() + fadeCheckOffset;
+	if (!REL::verify_code(address, fadeCheck)) {
+		logger::warn("[LLF] Dim inverse square lights not fixed: unexpected code at the engine's minimum fade check (another mod or an unverified runtime)");
+		return;
+	}
+
+	std::int32_t displacement{};
+	std::memcpy(&displacement, reinterpret_cast<const void*>(address + loadSize - sizeof(displacement)), sizeof(displacement));
+	const float minimumFade = *reinterpret_cast<const float*>(address + loadSize + displacement);
+
+	struct LoadMinimumFade : Xbyak::CodeGenerator
+	{
+		LoadMinimumFade(float a_minimumFade, std::uintptr_t a_return)
+		{
+			Xbyak::Label load, returnAddress;
+			mov(ecx, std::bit_cast<std::uint32_t>(a_minimumFade));
+			test(dword[rax + runtimeDataOffset + offsetof(LLFCommon::RuntimeLightDataExt, flags)], static_cast<std::uint32_t>(LightFlags::InverseSquare));
+			jz(load);
+			cmp(byte[rbx + offsetof(RE::BSLight, pointLight)], 0);
+			jz(load);
+			mov(ecx, std::bit_cast<std::uint32_t>(a_minimumFade / InverseSquareFadeScale));
+			L(load);
+			movd(xmm0, ecx);
+			jmp(ptr[rip + returnAddress]);
+			L(returnAddress);
+			dq(a_return);
+		}
+	};
+	static LoadMinimumFade code(minimumFade, address + loadSize);
+	SKSE::GetTrampoline().write_branch<5>(address, code.getCode());
 }
 
 void LightLimitFix::DataLoaded()
@@ -745,7 +787,7 @@ void LightLimitFix::UpdateLights()
 							const float restScale = GetFlickerRestScale(niLight, runtimeData->fade);
 							float radius = light.radius;
 							if (bsLight->pointLight && light.lightFlags.any(LightFlags::InverseSquare))
-								radius = CalculateRadius(4.0f * runtimeData->fade * restScale, bsLight->IsShadowLight(), runtimeData->cutoffOverride, runtimeData->size);
+								radius = CalculateRadius(InverseSquareFadeScale * runtimeData->fade * restScale, bsLight->IsShadowLight(), runtimeData->cutoffOverride, runtimeData->size);
 							if (radius < CONTACT_MAX_LIGHT_RADIUS && lightsData.size() < MAX_LIGHTS) {
 								light.lightFlags.set(LightFlags::ContactShadow);
 								// At a shallow angle the jitter of a flickering light would sweep its shadows across the surface.
