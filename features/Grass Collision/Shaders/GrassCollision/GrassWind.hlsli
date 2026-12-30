@@ -6,8 +6,12 @@
 #include "Common/Math.hlsli"
 #include "Common/Random.hlsli"
 
+#ifndef GRASS_WIND_REGISTER
+#	define GRASS_WIND_REGISTER b2
+#endif
+
 // Matches GrassCollision::GrassWindCB.
-cbuffer GrassWindParams : register(b2)
+cbuffer GrassWindParams : register(GRASS_WIND_REGISTER)
 {
 	// Gust strength 0-2, flutter gain 0-2, shake phase now and last frame (radians).
 	float Gust;
@@ -56,10 +60,8 @@ float SampleGustTable(float t)
 	return lerp(GustTable[t0 >> 2][t0 & 3], GustTable[t1 >> 2][t1 & 3], frac(tablePos));
 }
 
-// Takes the vanilla wave (x = now, y = last frame) and returns it with the grass wind applied. localXY is the instance position the wave
-// is based on; worldXY is its world position;
-// viewXY is its position relative to the camera.
-float2 ApplyGrassWind(float2 wind, float2 localXY, float2 worldXY, float2 viewXY, float2 stormTimers)
+// Takes the vanilla wave (x = now, y = last frame) and blends the storm waves in. localXY is the instance position the wave is based on.
+float2 ApplyStormWaves(float2 wind, float2 localXY, float2 stormTimers)
 {
 	[branch] if (StormWave > 0.001)
 	{
@@ -67,7 +69,12 @@ float2 ApplyGrassWind(float2 wind, float2 localXY, float2 worldXY, float2 viewXY
 		const float2 stormWind = float2(StormWindScalar(localXY, stormTimers.x, StormVariation), StormWindScalar(localXY, stormTimers.y, StormVariation));
 		wind = lerp(wind, stormWind, StormWave);
 	}
+	return wind;
+}
 
+// Adds the gusts and flutter to a wave. worldXY is the instance's world position; viewXY is its position relative to the camera.
+float2 ApplyGrassGusts(float2 wind, float2 worldXY, float2 viewXY)
+{
 	[branch] if (Gust > 0.001)
 	{
 		// Gust at this instance: the gust table shifted by how far downwind of the camera it is, so a gust sweeps across the land.
@@ -97,6 +104,12 @@ float2 ApplyGrassWind(float2 wind, float2 localXY, float2 worldXY, float2 viewXY
 	wind = clamp(wind, -2.0, 2.0);
 
 	return wind;
+}
+
+// Takes the vanilla wave and returns it with all of the grass wind applied.
+float2 ApplyGrassWind(float2 wind, float2 localXY, float2 worldXY, float2 viewXY, float2 stormTimers)
+{
+	return ApplyGrassGusts(ApplyStormWaves(wind, localXY, stormTimers), worldXY, viewXY);
 }
 
 #endif
