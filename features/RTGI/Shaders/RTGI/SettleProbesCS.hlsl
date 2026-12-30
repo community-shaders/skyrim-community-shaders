@@ -3,7 +3,7 @@
 
 namespace RTGI
 {
-	static const uint THREADS = 32;  // One per fixed ray
+	static const uint THREADS = 32;  // One per ray that places a probe
 	static const uint STEPS = 4;     // Most moves
 }
 

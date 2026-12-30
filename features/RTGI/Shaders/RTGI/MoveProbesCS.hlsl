@@ -35,7 +35,7 @@ namespace RTGI
 		uint moves = info >> PROBE_MOVES_SHIFT & PROBE_MOVES, before = info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES;
 		// An update that drops the stored light is the first one again
 		uint updates = info & PROBE_RELIT ? 1 : min(before + 1, PROBE_UPDATES);
-		// SettleProbesCS.hlsl has placed new probes with the fixed rays. Those of an update with few rays differ, and would undo it
+		// SettleProbesCS.hlsl has placed new probes with the rays of a whole update. Those of one with few rays differ, and would undo it
 		bool moving = count == RAYS_PER_PROBE && Moves(offset, target, spacing);
 		if (moving && (moves < PROBE_MOVES || before > 0)) {
 			ProbeOffsetRW[probe] = PackOffset(target, spacing);

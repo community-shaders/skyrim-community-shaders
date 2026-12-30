@@ -44,7 +44,7 @@ about 275 probes per frame would be replaced in Riverwood while the camera stand
 that marks its probes changes, and a thin object may not be picked for a while. Probes that a grid has left behind are
 released at once.
 
-**Relocation.** The 32 _fixed_ rays of a probe (see [Updates](#updates)) decide where it belongs. There are three cases:
+**Relocation.** The first 32 rays of a probe (see [Updates](#updates)) decide where it belongs. There are three cases:
 
 1. More than a quarter of them see back faces: the probe is inside geometry and moves out through the nearest one.
 2. A surface is closer than the _Probe Surface Distance_: the probe moves straight away from it. It goes no further than
@@ -62,8 +62,8 @@ be traced again, without the history of its old place. Between two surfaces a pr
 a row it therefore only moves in its regular updates, so that it does not take the turns of others.
 
 **Inactive probes** are inside geometry, or have no surface within one cell. The surface of water counts, as clear water
-reflects their light far above the ground. They keep their grid point and trace only their
-fixed rays, so they wake up by themselves when a surface comes near. Places without a sky keep the probes in mid-air active:
+reflects their light far above the ground. They keep their grid point, and only their first
+32 rays count, so they wake up by themselves when a surface comes near. Places without a sky keep the probes in mid-air active:
 they light tall characters, smoke and effects there, which would otherwise get the game's ambient light.
 
 ## Contents
@@ -116,11 +116,12 @@ Probes" (Manson and Sloan 2016). Compared with the exact lobe of the material, i
 An update traces all 256 rays of a probe and blends the result into its maps. The rays of a frame only have to be stored
 until its end.
 
-The first 32 rays are fixed: they always have the same directions and carry no light. They decide about relocation and
-activity, as a probe would not settle if the directions changed. For the same reason they always hit the same leaves.
-In an update with only 64 rays, all of them are fixed and do both jobs. The other 224 are turned by a random rotation
-that changes every frame, which averages out the gaps between them. The probes of a frame share it, so that neighbours
-have similar errors.
+The rays have the same directions in every update, and always hit the same leaves. In a still scene an update then finds
+what the one before has found, and the light does not flicker. Neighbours share the directions, so that they have similar
+errors. The price is that the gaps between the rays never close: a small light that lies in one is missed.
+
+The first 32 rays carry no light. They decide about relocation and activity. In an update with only 64 rays, all of them
+do both jobs.
 
 **Order.** `ScheduleProbesCS` picks the probes of a frame in an order that follows that of Lumen:
 

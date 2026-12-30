@@ -110,7 +110,7 @@ private:
 	static constexpr uint kTilesAcross = 128;                   ///< Probes per atlas row
 	static constexpr uint kMaxRequests = 8192;                  ///< Probe requests per frame
 	static constexpr uint kRaysPerProbe = 256;
-	static constexpr uint kFixedRays = 32;
+	static constexpr uint kPlacingRays = 32;
 	static constexpr uint kFewRays = 64;       ///< Per probe in a frame with many new ones
 	static constexpr uint kMostRays = 524288;  ///< Of all probes per frame
 	// Of the radiance cache. Mirrors RadianceCache.hlsli
@@ -159,7 +159,6 @@ private:
 		uint oldestProbeUse;
 		uint cacheTime;
 		uint skyFace;
-		float4 rayRotation;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -344,8 +343,6 @@ private:
 	std::array<uint, kCacheSeconds> secondFrames{};   ///< The frame in which each of the last seconds began
 	uint second = 0;                                  ///< Seconds in secondFrames so far
 	float secondTime = 0.0f;                          ///< Since the last of them began
-	std::mt19937 rotationSource;                      ///< For rayRotation
-	float4 rayRotation{};                             ///< Turns the rays of this frame
 	std::uint64_t probeFrame = 0;                     ///< Counts the frames in which the probes are updated
 	std::array<DirectX::XMINT4, kGrids> gridBases{};  ///< Lowest points of the grids
 	DirectX::XMINT3 nearCorner{};

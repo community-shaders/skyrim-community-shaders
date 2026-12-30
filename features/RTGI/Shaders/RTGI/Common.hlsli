@@ -23,7 +23,7 @@ namespace RTGI
 	static const uint TABLE_PROBES = 2;
 	static const uint MAX_REQUESTS = 8192;  // Probe requests per frame
 	static const uint RAYS_PER_PROBE = 256;
-	static const uint FIXED_RAYS = 32;          // The first of them keep their direction and carry no light. They decide where a probe is placed
+	static const uint PLACING_RAYS = 32;        // The first of them carry no light. They decide where a probe is placed
 	static const uint FEW_RAYS = 64;            // Per probe in a frame with many new ones
 	static const uint MOST_RAYS = 524288;       // Per frame
 	static const uint LISTED_FEW = 0x80000000;  // Set in all entries of the trace list of such a frame
@@ -114,7 +114,6 @@ namespace RTGI
 		uint OldestProbeUse;    // Probes that the screen has not used since this frame are released, and tiles of full buckets that no ray has hit
 		uint CacheTime;         // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
 		uint SkyFace;           // First face of the sky that is prefiltered in this frame
-		float4 RayRotation;     // Unit quaternion of this frame
 	};
 
 #	if defined(PROBE_TABLE)
@@ -123,7 +122,7 @@ namespace RTGI
 	Buffer<uint> ProbeTable : register(t30);  // Per grid point: 0 for no probe, or see above
 #	endif
 	StructuredBuffer<uint2> ProbeCell : register(t29);       // Per probe: its grid point, see PackCell
-	StructuredBuffer<float3> RayDirections : register(t43);  // FIXED_RAYS, the others up to RAYS_PER_PROBE, then FEW_RAYS. The last two in groups of similar directions
+	StructuredBuffer<float3> RayDirections : register(t43);  // PLACING_RAYS, the others up to RAYS_PER_PROBE, then FEW_RAYS. The last two in groups of similar directions
 	SamplerState LinearClampSampler : register(s0);
 #endif
 
@@ -459,27 +458,20 @@ namespace RTGI
 	// The rays that decide where a probe is placed. A few rays do both
 	uint PlacingRays(uint count)
 	{
-		return count == FEW_RAYS ? FEW_RAYS : FIXED_RAYS;
+		return count == FEW_RAYS ? FEW_RAYS : PLACING_RAYS;
 	}
 
 	// The first ray that carries light
 	uint FirstLight(uint count)
 	{
-		return count == FEW_RAYS ? 0 : FIXED_RAYS;
+		return count == FEW_RAYS ? 0 : PLACING_RAYS;
 	}
 
-	float3 Rotate(float3 v, float4 q)
-	{
-		float3 t = 2.0 * cross(q.xyz, v);
-		return v + q.w * t + cross(q.xyz, t);
-	}
-
-	// Spherical Fibonacci points. All but the fixed rays are turned by another random rotation every frame, which averages
-	// out what a single set misses. The probes of a frame share it, so that neighbours have similar errors
+	// Spherical Fibonacci points, the same in every update, so that little changes in a still scene. Neighbours have similar
+	// errors
 	float3 RayDirection(uint ray, uint count)
 	{
-		float3 direction = RayDirections[count == FEW_RAYS ? RAYS_PER_PROBE + ray : ray];
-		return ray < FIXED_RAYS || count == FEW_RAYS ? direction : Rotate(direction, RayRotation);
+		return RayDirections[count == FEW_RAYS ? RAYS_PER_PROBE + ray : ray];
 	}
 
 	static const float LIGHT_KEPT = 0.75;  // Smallest share of its light that a probe keeps in an update

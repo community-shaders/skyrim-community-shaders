@@ -667,8 +667,8 @@ void RTGI::CreateResources()
 	forwardGrid = MakeBuffer<ForwardGrid>(1, "RTGI::ForwardGrid", true);
 	lightCells = MakeBuffer<uint>(RTGIScene::LightGrid::kMostWords, "RTGI::LightCells", true);
 	PlaceLights({});
-	auto directions = RayDirections(kFixedRays);
-	directions.append_range(RayDirections(kRaysPerProbe - kFixedRays));
+	auto directions = RayDirections(kPlacingRays);
+	directions.append_range(RayDirections(kRaysPerProbe - kPlacingRays));
 	directions.append_range(RayDirections(kFewRays));
 	rayDirections = MakeBuffer<float3>(kRaysPerProbe + kFewRays, "RTGI::RayDirections", true);
 	rayDirections->UpdatePartial(directions.data(), directions.size() * sizeof(directions[0]));
@@ -995,10 +995,6 @@ void RTGI::Schedule()
 	++probeFrame;
 	CountSeconds(FrameTime());
 	restart = 0;
-	// Uniformly distributed unit quaternion
-	std::uniform_real_distribution<float> random(0.0f, 1.0f);
-	const float share = random(rotationSource), first = random(rotationSource) * DirectX::XM_2PI, other = random(rotationSource) * DirectX::XM_2PI;
-	rayRotation = { std::sqrt(1.0f - share) * std::sin(first), std::sqrt(1.0f - share) * std::cos(first), std::sqrt(share) * std::sin(other), std::sqrt(share) * std::cos(other) };
 	// The light of the directional lamp of interiors is part of the probes' light
 	const uint sun = InteriorSun();
 	const bool relit = std::exchange(interiorSun, sun) != sun;
@@ -1092,7 +1088,6 @@ void RTGI::UpdateConstants()
 	data.cacheTime = cacheTime;
 	data.oldestCacheUse = secondFrames[second % kCacheSeconds];
 	data.oldestProbeUse = secondFrames[(second + kCacheSeconds - kProbeSeconds) % kCacheSeconds];
-	data.rayRotation = rayRotation;
 	data.skyFace = wholeSky ? 0 : skyFace;
 	data.updateBudget = passed * static_cast<float>(settings.UpdatesPerSecond);
 	data.nearCorner = nearCorner;
