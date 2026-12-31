@@ -786,18 +786,24 @@ void Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 {
 	static auto previousUpscaleMode = UpscaleMethod::kTAA;
 	static bool previousFrameGenMode = false;
+	static UINT previousWidth = 0, previousHeight = 0;
+
+	// The game creates its render targets again when the window changes size.
+	D3D11_TEXTURE2D_DESC mainDesc{};
+	REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&mainDesc);
+	const bool sizeChanged = mainDesc.Width != previousWidth || mainDesc.Height != previousHeight;
 
 	bool frameGenModeCurrent = (settings.frameGenerationMode && d3d12SwapChainActive);
 	bool frameGenModeChanged = frameGenModeCurrent != previousFrameGenMode;
 	bool upscaleModeChanged = (previousUpscaleMode != a_upscalemethod);
 
-	if (upscaleModeChanged || frameGenModeChanged) {
+	if (upscaleModeChanged || frameGenModeChanged || sizeChanged) {
 		logger::debug("[Upscaling] Resource change detected - Upscale: {} ({}) -> {} ({}), FrameGen: {} -> {} (d3d12Active={})",
 			static_cast<int>(previousUpscaleMode), magic_enum::enum_name(previousUpscaleMode), static_cast<int>(a_upscalemethod), magic_enum::enum_name(a_upscalemethod), previousFrameGenMode, frameGenModeCurrent, d3d12SwapChainActive);
 
 		// Destroy previous upscaling method resources (only if they were actually active)
-		if (upscaleModeChanged) {
-			DestroyUpscalingTextureResources(a_upscalemethod);
+		if (upscaleModeChanged || sizeChanged) {
+			DestroyUpscalingTextureResources(sizeChanged ? UpscaleMethod::kNONE : a_upscalemethod);
 
 			// Only destroy SDK resources if the previous method was actually performing upscaling
 			if (previousUpscalingWasActive) {
@@ -811,12 +817,14 @@ void Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 		}
 
 		// Create new upscaling method resources
-		if (upscaleModeChanged) {
+		if (upscaleModeChanged || sizeChanged) {
 			CreateUpscalingTextureResources(a_upscalemethod);
 		}
 
 		// Update tracking for next call
 		previousUpscaleMode = a_upscalemethod;
+		previousWidth = mainDesc.Width;
+		previousHeight = mainDesc.Height;
 		previousFrameGenMode = (settings.frameGenerationMode && d3d12SwapChainActive);
 		previousUpscalingWasActive = a_upscalemethod == UpscaleMethod::kDLSS || a_upscalemethod == UpscaleMethod::kFSR;
 	}
