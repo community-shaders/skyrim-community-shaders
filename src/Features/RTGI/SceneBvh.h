@@ -167,17 +167,15 @@ namespace RTGIScene
 	{
 	public:
 		explicit Workers(std::uint32_t a_threads);
-		~Workers();
 		/** @brief Queues a job, ahead of all others if a_first. */
 		void Push(std::function<void()> a_job, bool a_first = false);
 
 	private:
-		void Run(std::stop_token a_stop);
+		void Run();
 
 		std::mutex mutex;
-		std::condition_variable_any wake;
+		std::condition_variable wake;
 		std::deque<std::function<void()>> jobs;
-		std::vector<std::jthread> threads;
 	};
 
 	/** @brief Creates a structured buffer with views of all its elements: an SRV, and with a_unordered a UAV. The CPU can only

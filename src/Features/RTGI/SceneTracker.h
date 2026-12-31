@@ -25,27 +25,18 @@ namespace RTGIScene
 	public:
 		struct Statistics
 		{
-			std::uint32_t instances = 0;
 			std::uint32_t placed = 0;  ///< Instances in the still tree
 			std::uint32_t moving = 0;  ///< Instances in the moving tree
 			std::uint32_t loose = 0;   ///< Instances in the loose tree
-			std::uint32_t glowing = 0;
 			std::uint32_t meshes = 0;
 			std::uint32_t triangles = 0;  ///< In the triangle buffer: of unique meshes, and of the copy of each posed one
 			std::uint32_t pendingMeshes = 0;
 			std::uint32_t pendingBakes = 0;
-			std::uint32_t bakes = 0;       ///< Since the game started
-			std::uint32_t walkFrames = 0;  ///< Frames that the last full walk took
-			std::uint32_t stillBuilds = 0;
-			std::uint32_t unreadable = 0;  ///< Objects without readable vertices
-			std::uint32_t corrected = 0;   ///< Instances found by the walk that no hook reported
-			std::uint64_t bytes = 0;       ///< Of the pools for meshes
+			std::uint64_t bytes = 0;  ///< Of the pools for meshes
 			float cpuMs = 0.0f;
 			float cpuPeakMs = 0.0f;
 			std::uint32_t posedMeshes = 0;  ///< In the last frames that posed them
 			float movingMs = 0.0f;          ///< Time per frame to build the moving and the loose tree
-			float stillMs = 0.0f;           ///< Worker time per build of the still tree
-			float meshMs = 0.0f;            ///< Total worker time for meshes
 		};
 
 		struct BakeShaders
@@ -64,7 +55,6 @@ namespace RTGIScene
 		static void InstallHooks();
 
 		SceneTracker();
-		~SceneTracker();
 
 		/** @brief Updates the scene and uploads finished meshes. Without a_loose, characters and loose objects are given up. Render thread, once per frame. */
 		void Update(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler, bool a_loose);
@@ -94,7 +84,7 @@ namespace RTGIScene
 		void Place(const float3& a_eye, const PoseShaders& a_shaders, bool a_scenery, bool a_loose);
 
 		/** @brief Whether Place has to run for the scenery before anything is traced: the still tree has changed, or something that moved is gone, with the data that the moving tree refers to. */
-		bool PlaceDue() const { return placeDue || (looseFilled && !followsLoose); }
+		bool PlaceDue() const { return placeDue; }
 		/** @brief The passes of Place, for the profiler. */
 		static constexpr std::array kPosePasses{ "RTGI::PoseTriangles", "RTGI::RefitNodes" };
 		/** @brief Whether the scene contained water when Place was last called. */
@@ -229,13 +219,12 @@ namespace RTGIScene
 			std::uint64_t shownIn = 0;      ///< Index of the first still tree with its present colours
 			std::uint32_t shownGlow = 0;    ///< Offset of the glow in the colours that are traced until then
 			std::uint32_t moves = 0;        ///< Moves since it last rested
-			bool usable = true;
-			bool posed = false;   ///< Posed by its bones
-			bool copied = false;  ///< Has its own copy of the mesh to pose
-			bool moving = false;  ///< In the moving tree
-			bool loose = false;   ///< Belongs to a character, can be pushed by Havok, or is a projectile in flight
-			bool drifts = false;  ///< Small and keeps moving, such as a butterfly
-			bool hidden = false;  ///< The game does not draw it at the moment
+			bool posed = false;             ///< Posed by its bones
+			bool copied = false;            ///< Has its own copy of the mesh to pose
+			bool moving = false;            ///< In the moving tree
+			bool loose = false;             ///< Belongs to a character, can be pushed by Havok, or is a projectile in flight
+			bool drifts = false;            ///< Small and keeps moving, such as a butterfly
+			bool hidden = false;            ///< The game does not draw it at the moment
 			/** @brief Whether it is only in the loose tree. */
 			bool Loose() const { return loose || drifts; }
 			/** @brief Whether the next still tree contains it. */
@@ -252,7 +241,6 @@ namespace RTGIScene
 			std::unique_ptr<MeshData> data;
 			std::uint64_t hash = 0;
 			std::uint64_t generation = 0;
-			float milliseconds = 0.0f;
 			bool loaded = false;  ///< Not built, as a mesh with this hash exists
 		};
 
@@ -266,7 +254,6 @@ namespace RTGIScene
 		struct StillTree
 		{
 			InstanceTree tree;
-			float milliseconds = 0.0f;
 			std::uint64_t generation = 0;
 			std::uint64_t index = 0;
 			bool complete = false;  ///< Nothing was pending when it was requested
@@ -274,8 +261,8 @@ namespace RTGIScene
 
 		void DrainEvents();
 		void Walk();
-		void VisitObject(const RE::NiPointer<RE::NiAVObject>& a_visit, std::vector<RE::NiPointer<RE::NiAVObject>>& a_stack, bool a_reported);
-		void VisitGeometry(RE::BSGeometry& a_geometry, bool a_reported);
+		void VisitObject(const RE::NiPointer<RE::NiAVObject>& a_visit, std::vector<RE::NiPointer<RE::NiAVObject>>& a_stack);
+		void VisitGeometry(RE::BSGeometry& a_geometry);
 		static bool Accepts(RE::BSGeometry& a_geometry, bool a_posed, bool a_known, std::uint32_t& a_flags);
 		static bool AddsLight(RE::BSGeometry& a_geometry, bool a_known);
 		static Material ReadEffect(const RE::BSGeometry& a_geometry);
@@ -338,8 +325,7 @@ namespace RTGIScene
 		std::vector<const RE::NiNode*> rooms;              ///< See Rooms
 		std::uint32_t thread = 0;                          ///< The one that calls Update. Objects of the game are only released there
 		std::uint64_t walkIndex = 1;
-		std::uint64_t resetWalk = 1;  ///< Index of the first walk after the last Reset
-		std::uint32_t walkFrame = 0;
+		std::uint64_t resetWalk = 1;                      ///< Index of the first walk after the last Reset
 		std::uint32_t walkedObjects = 0, lastWalked = 0;  ///< Objects visited in this walk and the one before
 		std::uint32_t urgentFrames = 0;
 		bool hasWater = false;
@@ -376,14 +362,11 @@ namespace RTGIScene
 		std::unique_ptr<StructuredBuffer> sceneNodes, sceneInstances;  ///< The top level. See kMostMoving for the layout
 		std::uint32_t sceneNodeCapacity = 0, sceneInstanceCapacity = 0;
 		std::vector<Placement> movingPlacements, loosePlacements;
-		BvhNode movingRoot{}, looseRoot{};
+		BvhNode movingRoot{};
 		std::uint32_t placings = 0;                      ///< Counts the calls of Place for scenery
-		std::uint32_t loosePlacings = 0;                 ///< And for loose objects
 		std::uint32_t posedScenery = 0, posedLoose = 0;  ///< Meshes that the last turns posed
 		bool followsLoose = false;                       ///< See Update
-		bool looseFilled = false;                        ///< The loose tree on the GPU is not empty
 		bool placeDue = false;
-		bool joined = false;  ///< The root of the scene is up to date, and the moving tree is empty
 
 		/** @brief Up to 64 triangles or nodes that one thread group of PoseCS processes. Mirrors PoseCS.hlsl. */
 		struct PoseBatch
@@ -406,6 +389,6 @@ namespace RTGIScene
 		std::unique_ptr<ConstantBuffer> poseConstants;
 		std::unique_ptr<ConstantBuffer> bakeConstants;
 		Statistics statistics;
-		std::unique_ptr<Workers> workers;  ///< Declared last, so that its threads stop before other members are destroyed
+		std::unique_ptr<Workers> workers;
 	};
 }

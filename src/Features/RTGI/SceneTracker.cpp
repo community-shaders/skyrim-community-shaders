@@ -683,11 +683,6 @@ namespace RTGIScene
 		workers = std::make_unique<Workers>(std::clamp(std::thread::hardware_concurrency() / 4, 2u, 4u));
 	}
 
-	SceneTracker::~SceneTracker()
-	{
-		g_root = nullptr;
-	}
-
 	std::array<ID3D11ShaderResourceView*, 6> SceneTracker::Views() const
 	{
 		return { sceneNodes ? sceneNodes->SRV() : nullptr, sceneInstances ? sceneInstances->SRV() : nullptr, nodePool->SRV(), trianglePool->SRV(), samplePool->SRV(), glowBuffer ? glowBuffer->SRV() : nullptr };
@@ -843,7 +838,6 @@ namespace RTGIScene
 		RequestStill();
 		UpdateGlows();
 
-		statistics.instances = static_cast<std::uint32_t>(instances.size());
 		statistics.meshes = static_cast<std::uint32_t>(meshes.size());
 		statistics.triangles = trianglePool->Used();
 		statistics.pendingMeshes = pendingMeshes;
@@ -879,7 +873,7 @@ namespace RTGIScene
 				while (!stack.empty()) {
 					const auto visit = std::move(stack.back());
 					stack.pop_back();
-					VisitObject(visit, stack, true);
+					VisitObject(visit, stack);
 					Retire(visit);
 				}
 			}
@@ -939,7 +933,7 @@ namespace RTGIScene
 		if (auto* root = globals::game::tes->objRoot)
 			walkStack.emplace_back(root);
 		ForEachPortalObject([&](const RE::NiPointer<RE::NiAVObject>& a_object) {
-			VisitObject(a_object, walkStack, false);
+			VisitObject(a_object, walkStack);
 			Retire(a_object);
 		});
 	}
@@ -952,10 +946,8 @@ namespace RTGIScene
 			--urgentFrames;
 		if (walkStack.empty()) {
 			PushRoots();
-			walkFrame = 0;
 			walkedObjects = 0;
 		}
-		++walkFrame;
 		const auto share = std::max(kMinWalkObjects, lastWalked / kWalkFrames);
 		constexpr std::uint32_t kClockInterval = 32;
 		std::uint32_t walked = 0;
@@ -967,14 +959,13 @@ namespace RTGIScene
 			++walked;
 			// Skips subtrees that were detached since they were pushed
 			if (InScene(visit.get()))
-				VisitObject(visit, walkStack, false);
+				VisitObject(visit, walkStack);
 			Retire(visit);
 		}
 		walkedObjects += walked;
 		if (!walkStack.empty())
 			return;
 		lastWalked = walkedObjects;
-		statistics.walkFrames = walkFrame;
 		// Hidden objects were not visited, but stay known
 		const auto below = [&, root = globals::game::tes->objRoot](const RE::NiAVObject* a_object) {
 			for (; a_object; a_object = a_object->parent) {
@@ -992,13 +983,13 @@ namespace RTGIScene
 			urgentFrames = 0;
 	}
 
-	void SceneTracker::VisitObject(const RE::NiPointer<RE::NiAVObject>& a_visit, std::vector<RE::NiPointer<RE::NiAVObject>>& a_stack, bool a_reported)
+	void SceneTracker::VisitObject(const RE::NiPointer<RE::NiAVObject>& a_visit, std::vector<RE::NiPointer<RE::NiAVObject>>& a_stack)
 	{
 		auto* object = a_visit.get();
 		if (object->GetFlags().any(RE::NiAVObject::Flag::kHidden))
 			return;
 		if (auto* geometry = object->AsGeometry()) {
-			VisitGeometry(*geometry, a_reported);
+			VisitGeometry(*geometry);
 			return;
 		}
 		auto* node = object->AsNode();
@@ -1445,10 +1436,9 @@ namespace RTGIScene
 		}
 		if (changed)
 			UploadDynamic(glowBuffer, glowCapacity, glowColors, "RTGI::GlowColors");
-		statistics.glowing = static_cast<std::uint32_t>(glowing.size() - 1 - freeGlows.size());
 	}
 
-	void SceneTracker::VisitGeometry(RE::BSGeometry& a_geometry, bool a_reported)
+	void SceneTracker::VisitGeometry(RE::BSGeometry& a_geometry)
 	{
 		std::uint32_t flags = 0;
 		const auto it = instanceOf.find(&a_geometry);
@@ -1520,8 +1510,6 @@ namespace RTGIScene
 				return;
 			}
 			Remove(it->second);
-		} else if (!a_reported && walkIndex > resetWalk + 1) {
-			++statistics.corrected;
 		}
 
 		Instance instance;
@@ -1552,9 +1540,6 @@ namespace RTGIScene
 		instance.loose = loose;
 		instance.moving = posed && !loose;
 		instance.movingUntil = frame + kMovingFrames;
-		instance.usable = (renderer->rawVertexData && renderer->rawIndexData) || LandOf(a_geometry).first;
-		if (!instance.usable)
-			++statistics.unreadable;
 		++shapeUses[shape];
 		instanceOf[&a_geometry] = instances.size();
 		waiting.push_back(instances.size());
@@ -1815,7 +1800,6 @@ namespace RTGIScene
 	void SceneTracker::RequestMesh(Instance& a_instance)
 	{
 		meshOf[a_instance.shape] = 0;
-		++pendingMeshes;
 		MeshSource source;
 		std::memcpy(&source.descriptor, &a_instance.renderer->vertexDesc, sizeof(source.descriptor));
 		source.vertices = a_instance.renderer->rawVertexData;
@@ -1838,11 +1822,8 @@ namespace RTGIScene
 				auto& kept = dynamic->GetDynamicTrishapeRuntimeData();
 				RE::BSSpinLockGuard guard(kept.lock);
 				positionBytes = partition.vertexCount * sizeof(float4);
-				if (!kept.dynamicData || kept.dataSize < positionBytes) {
-					++statistics.unreadable;
-					--pendingMeshes;
+				if (!kept.dynamicData || kept.dataSize < positionBytes)
 					return;
-				}
 				const auto* first = static_cast<const std::uint8_t*>(kept.dynamicData);
 				triangles->assign(first, first + positionBytes);
 			}
@@ -1861,12 +1842,8 @@ namespace RTGIScene
 			source.indices = reinterpret_cast<const std::uint16_t*>(triangles->data() + positionBytes);
 			source.positions = positionBytes ? reinterpret_cast<const float4*>(triangles->data()) : nullptr;
 			source.skinned = a_instance.posed;
-			if (source.vertices && source.triangleCount) {
+			if (source.vertices && source.triangleCount)
 				PushBuild(source, std::move(result), std::move(triangles));
-			} else {
-				++statistics.unreadable;
-				--pendingMeshes;
-			}
 			return;
 		}
 
@@ -1878,24 +1855,16 @@ namespace RTGIScene
 			source.vertexCount = shape.vertexCount;
 			source.triangleCount = shape.triangleCount;
 		}
-		if (source.vertices && source.indices) {
-			PushBuild(source, std::move(result), nullptr);
-			return;
-		}
-
-		if (auto storage = ReadLand(*a_instance.geometry, source)) {
+		auto storage = source.vertices && source.indices ? nullptr : ReadLand(*a_instance.geometry, source);
+		if (source.vertices && source.indices)
 			PushBuild(source, std::move(result), std::move(storage));
-			return;
-		}
-		++statistics.unreadable;
-		--pendingMeshes;
 	}
 
 	void SceneTracker::PushBuild(const MeshSource& a_source, std::shared_ptr<MeshResult> a_result, std::shared_ptr<std::vector<std::uint8_t>> a_storage)
 	{
+		++pendingMeshes;
 		workers->Push([this, a_source, a_result, a_storage] {
 			if (a_result->generation == generation) {
-				const auto start = Clock::now();
 				a_result->hash = a_source.ContentHash() | 1;
 				{
 					std::lock_guard lock(resultMutex);
@@ -1908,7 +1877,6 @@ namespace RTGIScene
 						logger::error("[RTGI] Cannot build a mesh of {} vertices and {} triangles: {}", a_source.vertexCount, a_source.triangleCount, error.what());
 					}
 				}
-				a_result->milliseconds = static_cast<float>(MillisecondsSince(start));
 			}
 			std::lock_guard lock(resultMutex);
 			meshResults.push_back(std::move(*a_result));
@@ -1927,7 +1895,6 @@ namespace RTGIScene
 				result = std::move(meshResults.front());
 				meshResults.pop_front();
 			}
-			statistics.meshMs += result.milliseconds;
 			Retire(result.geometry);
 			Retire(result.partition);
 			if (result.generation != generation)
@@ -1975,13 +1942,13 @@ namespace RTGIScene
 			waitingDirty = false;
 			waiting.clear();
 			for (std::size_t i = 0; i < instances.size(); ++i) {
-				if (instances[i].usable && !instances[i].colors)
+				if (!instances[i].colors)
 					waiting.push_back(i);
 			}
 		}
 		std::erase_if(waiting, [&](std::size_t a_index) {
 			auto& instance = instances[a_index];
-			if (!instance.usable || instance.colors)
+			if (instance.colors)
 				return true;
 			const auto known = meshOf.find(instance.shape);
 			if (known == meshOf.end()) {
@@ -2116,7 +2083,6 @@ namespace RTGIScene
 			target->baked = ready;
 			target->partial = !ready;
 			++baked;
-			++statistics.bakes;
 			triangles += cost;
 		}
 		statistics.pendingBakes = pending;
@@ -2149,7 +2115,6 @@ namespace RTGIScene
 		stillRoot = nodes.front();
 		sceneNodes->UpdateRange(nodes.data() + 1, kStillNodes * sizeof(BvhNode), (nodes.size() - 1) * sizeof(BvhNode));
 		sceneInstances->UpdateRange(placed.data(), kFirstStill * sizeof(BvhInstance), placed.size() * sizeof(BvhInstance));
-		joined = false;
 		placeDue = true;
 		for (auto& instance : instances) {
 			if (instance.restsIn && instance.restsIn <= still->index) {
@@ -2160,8 +2125,6 @@ namespace RTGIScene
 		stillReceived = still->index;
 		FreeReleased();
 		statistics.placed = static_cast<std::uint32_t>(placed.size());
-		++statistics.stillBuilds;
-		statistics.stillMs = std::lerp(statistics.stillMs, still->milliseconds, 0.05f);
 		settled = settled || (still->complete && still->index > lastUnbaked);
 	}
 
@@ -2230,7 +2193,6 @@ namespace RTGIScene
 				placements->push_back({ instance.world, instance.mesh->bounds, instance.mesh->firstNode, instance.mesh->firstTriangle, instance.colors->first, instance.flags, instance.room });
 		}
 		workers->Push([this, placements, complete, built = generation.load(), index = ++stillRequests] {
-			const auto start = Clock::now();
 			auto still = std::make_unique<StillTree>();
 			try {
 				still->tree = BuildTree(*placements, false);
@@ -2242,7 +2204,6 @@ namespace RTGIScene
 			}
 			still->index = index;
 			still->complete = complete;
-			still->milliseconds = static_cast<float>(MillisecondsSince(start));
 			std::lock_guard lock(resultMutex);
 			stillResult = std::move(still);
 		},
@@ -2256,8 +2217,8 @@ namespace RTGIScene
 		constexpr float kKeep = 1.25f * kReach;             // Up to which a loose object keeps its copy of a mesh
 		constexpr std::uint32_t kMostTriangles = 1u << 20;  // Posed per frame
 		const auto start = Clock::now();
-		constexpr std::uint32_t kPoseTurns = 2;  // The probes do not need every pose of a banner, and the blur of reflections hides the turns of characters
-		const bool shaders = a_shaders.triangles && a_shaders.nodes, poses = a_scenery && placings++ % kPoseTurns == 0, posesLoose = a_loose && loosePlacings++ % kPoseTurns == 0;
+		constexpr std::uint32_t kPoseTurns = 2;  // The probes do not need every pose of a banner
+		const bool shaders = a_shaders.triangles && a_shaders.nodes, poses = a_scenery && placings++ % kPoseTurns == 0;
 		if (a_scenery) {
 			placeDue = false;
 			movingPlacements.clear();
@@ -2323,7 +2284,7 @@ namespace RTGIScene
 			// Without a copy it would be in its rest pose
 			if (!instance->posed) {
 				place(*instance, unposed());
-			} else if (shaders && ((loose ? posesLoose : poses) || !instance->copied) && triangles + instance->mesh->triangleCount <= kMostTriangles && Pose(*instance)) {
+			} else if (shaders && (loose || poses || !instance->copied) && triangles + instance->mesh->triangleCount <= kMostTriangles && Pose(*instance)) {
 				triangles += instance->mesh->triangleCount;
 				posed += loose;
 				place(*instance, instance->pose);
@@ -2337,27 +2298,17 @@ namespace RTGIScene
 			statistics.moving = static_cast<std::uint32_t>(movingPlacements.size());
 		if (poses)
 			posedScenery = static_cast<std::uint32_t>(posedMeshes.size()) - posed;
-		if (posesLoose || !a_loose)
-			posedLoose = posed;
+		posedLoose = posed;
 		statistics.loose = static_cast<std::uint32_t>(loosePlacements.size());
 		statistics.posedMeshes = posedScenery + posedLoose;
 
-		const bool moved = a_scenery && !(joined && movingPlacements.empty()), loosened = a_loose || looseFilled;
-		if (moved) {
+		if (a_scenery)
 			movingRoot = UploadTree(std::span(movingPlacements).first(std::min<std::size_t>(movingPlacements.size(), kMostMoving)), kMovingNodes, 0);
-			joined = movingPlacements.empty();
-		}
-		if (loosened) {
-			looseRoot = UploadTree(loosePlacements, kLooseNodes, kMostMoving);
-			looseFilled = !loosePlacements.empty();
-		}
-		if (moved || loosened) {
-			std::array roots{ BvhNode{}, stillRoot, movingRoot, looseRoot, BvhNode{} };
-			static_assert(roots.size() == kMovingNodes);
-			roots.front() = JoinBvhs(std::span(roots).subspan(1, 2));
-			roots.back() = JoinBvhs(std::span(roots).subspan(1, 3));
-			sceneNodes->UpdateRange(roots.data(), 0, sizeof(roots));
-		}
+		std::array roots{ BvhNode{}, stillRoot, movingRoot, UploadTree(loosePlacements, kLooseNodes, kMostMoving), BvhNode{} };
+		static_assert(roots.size() == kMovingNodes);
+		roots.front() = JoinBvhs(std::span(roots).subspan(1, 2));
+		roots.back() = JoinBvhs(std::span(roots).subspan(1, 3));
+		sceneNodes->UpdateRange(roots.data(), 0, sizeof(roots));
 		RunPoses(a_shaders);
 		statistics.movingMs = std::lerp(statistics.movingMs, static_cast<float>(MillisecondsSince(start)), 0.05f);
 	}

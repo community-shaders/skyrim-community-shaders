@@ -556,14 +556,7 @@ namespace RTGIScene
 		// Without this, an error in TinyBVH would end the game
 		tinybvh::tinybvh_set_fatal_error_handler([](const char* a_message) { throw std::runtime_error(a_message); });
 		for (std::uint32_t i = 0; i < a_threads; ++i)
-			threads.emplace_back([this](std::stop_token a_stop) { Run(a_stop); });
-	}
-
-	Workers::~Workers()
-	{
-		for (auto& thread : threads)
-			thread.request_stop();
-		wake.notify_all();
+			std::thread([this] { Run(); }).detach();
 	}
 
 	void Workers::Push(std::function<void()> a_job, bool a_first)
@@ -575,7 +568,7 @@ namespace RTGIScene
 		wake.notify_one();
 	}
 
-	void Workers::Run(std::stop_token a_stop)
+	void Workers::Run()
 	{
 		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 		SetThreadDescription(GetCurrentThread(), L"RTGI Scene");
@@ -583,8 +576,7 @@ namespace RTGIScene
 			std::function<void()> job;
 			{
 				std::unique_lock lock(mutex);
-				if (!wake.wait(lock, a_stop, [this] { return !jobs.empty(); }))
-					return;
+				wake.wait(lock, [this] { return !jobs.empty(); });
 				job = std::move(jobs.front());
 				jobs.pop_front();
 			}
