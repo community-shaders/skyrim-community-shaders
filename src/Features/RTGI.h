@@ -11,7 +11,8 @@
  * Compute shaders trace their rays against a BVH of the loaded world (see RTGIScene::SceneTracker), distant probes less
  * often. Diffuse light for opaque surfaces is gathered from the probes at up to two pixels per 8x8 block, then upscaled.
  * Reflections of rough surfaces use the same probes for nearby surfaces and a filtered cube map for the sky, weighted by the
- * sky visibility stored in the probes. Those of smooth surfaces and of water follow rays over the screen, and then through the BVH.
+ * sky visibility stored in the probes. Those of smooth surfaces and of water follow rays over the screen, and then through the BVH,
+ * where only they meet characters and loose objects.
  */
 struct RTGI : Feature
 {
@@ -31,7 +32,7 @@ public:
 			{ T("feature.rtgi.key_feature_1", "Probes traced against the real geometry of the loaded world"),
 				T("feature.rtgi.key_feature_2", "Light that bounces more than once, with its colour"),
 				T("feature.rtgi.key_feature_3", "Runs on DirectX 11 without ray tracing hardware"),
-				T("feature.rtgi.key_feature_4", "Follows weather and time of day. Characters and loose objects are reflected where they are on screen"),
+				T("feature.rtgi.key_feature_4", "Follows weather and time of day, and reflects characters and loose objects"),
 				T("feature.rtgi.key_feature_5", "Reflections on metal, wet ground and water that do not leak through walls") } };
 	}
 
@@ -92,6 +93,7 @@ public:
 	{
 		bool DiffuseLight = true;      ///< The probes' light takes the place of the game's ambient light and ambient occlusion
 		bool Reflections = true;       ///< Reflections come from the probes, and on smooth surfaces from rays. With both off nothing is traced
+		bool ReflectLoose = true;      ///< The rays of reflections also meet characters and loose objects
 		uint UpdatesPerSecond = 3000;  ///< Of all probes together. New ones count towards it but never wait
 		float Hysteresis = 0.97f;      ///< Share of its previous light a probe keeps per update at 60 per second. Converted to the real time between updates
 		float SkyIntensity = 1.0f;     ///< Multiplier for the sky in reflections, except those of water
@@ -288,6 +290,8 @@ private:
 	void GatherScreen();
 	/** @brief Whether the shaders for the reflections of water or of smooth surfaces are ready. */
 	bool CanReflect(bool a_water);
+	/** @brief Whether characters and loose objects are followed: for reflections, or for the debug view of them. */
+	bool FollowsLoose() const;
 	/// Runs the game's screen space reflection pass while the reflections of water need it, even if the player has turned it off
 	void KeepReflectionPass(bool a_needed);
 	/** @brief Finds reflections on the screen shown by the views at kDepthView, kColorView and kReflectorView, and else with rays into the scene. Adds those of surfaces to the scene, and leaves those of water to CompositeWater. */
@@ -391,7 +395,7 @@ private:
 	std::array<DirectX::XMINT4, kGrids> gridBases{};  ///< Lowest points of the grids
 	DirectX::XMINT3 nearCorner{};
 	float3 gridEye{};
-	std::optional<std::array<float, 4>> bakedSettings;  ///< Settings of other features that the baked colours contain
+	std::optional<std::array<float, 7>> bakedSettings;  ///< Settings of other features that the baked colours contain
 	bool colorsStale = false;                           ///< They have changed since the last bake
 	bool forwardReady = false;                          ///< Whether forward shaders may use the probes
 	bool probesStale = true;                            ///< All probes must be released

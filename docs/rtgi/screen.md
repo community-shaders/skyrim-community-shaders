@@ -56,10 +56,10 @@ others of the cell, because a probe inside a wall says nothing about the light i
 
 A reflection comes from one of these:
 
-1. **The screen**, for water and for surfaces up to a roughness of 0.6. It has every detail, and it is the only one that
-   shows characters and loose objects.
-2. **A ray into the scene of the probes**, for the same surfaces, where the screen does not show what is reflected. The
-   radiance cache gives the light of what it hits.
+1. **The screen**, for water and for surfaces up to a roughness of 0.6. It has every detail.
+2. **A ray into the scene of the probes**, for the same surfaces, where the screen does not show what is reflected. Only
+   these rays also meet [characters and loose objects](scene.md#top-level-trees). The radiance cache gives the light of
+   what it hits, except for those: they are lit directly and by the probes around them.
 3. **The [harmonics](probes.md#harmonics)** of the probes, for all rougher surfaces.
 
 The first two are blurred over the screen by the roughness of the surface. Up to a roughness of 0.5 they give the whole
@@ -138,11 +138,12 @@ what it has found, which the blur needs.
 ### Rays into the scene
 
 The four areas of a tile share one ray, for each of its two layers. Of the areas that need it, another one sends it in
-every frame. It starts where the ray over the screen has last been certain, and meets the same scene as the rays of the
-probes. What it hits is lit like their hits: the light comes from the cell of the [radiance
-cache](shading.md#radiance-cache) there, at a random place within the size of the cell, which hides the borders of the
-cells after the blur. A hit without a cell is lit directly, and the probes give its bounced light. A ray that stays in
-its pixel on screen is not known to be free anywhere, so it starts at the surface.
+every frame. It starts where the ray over the screen has last been certain, and meets the scene of the probes together
+with characters and loose objects. Scenery is lit like the hits of the probes: the light comes from the cell of the
+[radiance cache](shading.md#radiance-cache) there, at a random place within the size of the cell, which hides the
+borders of the cells after the blur. Characters, loose objects and hits without a cell are lit directly, and the probes
+give their bounced light. A ray that stays in its pixel on screen is not known to be free anywhere, so it starts at the
+surface.
 
 An area blends the rays of the four nearest tiles that hit from the same plane, by their distance. What the screen has
 found counts by how certain it is, and the ray fills the rest.

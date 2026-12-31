@@ -126,7 +126,7 @@ namespace RTGI
 		[loop] for (uint tries = 0; tries < 2; tries++)
 		{
 			found = Trace(origin, direction, RAY_LENGTH, false, COVERAGE_SEED, hit);
-			if (!found || hit.instance >= MOST_MOVING || !(dark || IsInside(hit)))
+			if (!found || hit.instance >= FIRST_STILL || !(dark || IsInside(hit)))
 				break;
 			near = InNextCell(hit.range, direction, spacing);
 			SceneRoot = STILL_ROOT;

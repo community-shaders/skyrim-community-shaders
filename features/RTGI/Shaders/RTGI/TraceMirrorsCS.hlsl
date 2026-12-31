@@ -7,7 +7,8 @@
 #include "RTGI/Shading.hlsli"
 
 // Follows into the scene of the probes what the rays over the screen have not found there, one ray for the areas of a tile that need it. They
-// take turns. The light of what it hits is that of the radiance cache. FillMirrorsCS hands it to the areas
+// take turns. Characters and loose objects are only in these rays. The light of what it hits is that of the radiance cache.
+// FillMirrorsCS hands it to the areas
 StructuredBuffer<uint> TracedTiles : register(t11);
 Buffer<uint> Arguments : register(t14);
 Texture2D<uint2> Rest : register(t15);
@@ -39,7 +40,11 @@ namespace RTGI
 		Hit hit = (Hit)0;
 		bool met = false;
 		[branch] if (start < RAY_LENGTH)
+		{
+			SceneRoot = WHOLE_ROOT;
 			met = Trace(origin + direction * start, direction, RAY_LENGTH - start, false, 0, hit);
+			SceneRoot = SCENE_ROOT;
+		}
 		[branch] if (met)
 		{
 			range = start + hit.range;
@@ -52,10 +57,14 @@ namespace RTGI
 			float size = CellSize(CellLevel(lit.position));
 			float3 place = lit.position + size * ((HashFloat(seed + 1) - 0.5) * across + (HashFloat(seed + 2) - 0.5) * along);
 			float3 direct = 0.0, bounced = 0.0;
-			uint cell = FindCacheCell(place, lit.normal, range);
 			bool known = false;
-			if (cell != NO_CELL)
-				known = ReadCell(cell, direct, bounced);
+			// The cache has the light of the scenery behind a character
+			[branch] if (!IsLoose(hit.instance))
+			{
+				uint cell = FindCacheCell(place, lit.normal, range);
+				if (cell != NO_CELL)
+					known = ReadCell(cell, direct, bounced);
+			}
 			[branch] if (!known)
 			{
 				direct = DirectLight(lit.position, lit.normal, 1.0, 0.0, room, seed);

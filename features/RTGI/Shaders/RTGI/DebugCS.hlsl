@@ -25,6 +25,7 @@ namespace RTGI
 	static const uint VIEW_SCREEN_COLOR = 10;
 	static const uint VIEW_OCCLUSION = 11;
 	static const uint VIEW_REFLECTION = 12;
+	static const uint VIEW_LOOSE = 13;  // As VIEW_LIGHTING, with characters and loose objects
 
 	float3 ProbeLight(uint probe, float3 normal)
 	{
@@ -118,7 +119,9 @@ namespace RTGI
 	Seen TraceScene(float3 origin, float3 direction, uint seed)
 	{
 		Seen seen = (Seen)0;
+		SceneRoot = DebugView == VIEW_LOOSE ? WHOLE_ROOT : SCENE_ROOT;
 		seen.found = Trace(origin, direction, FAR, false, seed, seen.hit);
+		SceneRoot = SCENE_ROOT;
 		[branch] if (seen.found)
 		{
 			float3 normal = HitNormal(seen.hit);
@@ -193,7 +196,7 @@ namespace RTGI
 		// Effects are blended over what is behind them, or add their light
 		if (DebugView == VIEW_INSTANCES && seen.hit.effect < seen.hit.range)
 			color = lerp(color, InstanceColor(seen.hit.effectInstance), 0.5);
-		else if (DebugView == VIEW_ALBEDO || DebugView == VIEW_LIGHTING)
+		else if (DebugView == VIEW_ALBEDO || DebugView == VIEW_LIGHTING || DebugView == VIEW_LOOSE)
 			color += EffectLight(seen.hit);
 		return color;
 	}

@@ -28,11 +28,15 @@ cbuffer BakeCB : register(b0)
 	uint LinearTextures;    // One bit per layer: it stores linear colours, as the textures of True PBR do
 	uint PointCount;        // For billboards and particles: sample points on the original mesh, whose mean light each plane gets. 0 for others
 	uint Physical;          // A True PBR material
-	uint3 pad;
+	uint Tint;              // Colour, and in the top 8 bits one of the TINT_ kinds
+	float ColorScale;       // Base colour multiplier of Advanced Skin
+	uint pad;
 	float4 UVTransform;      // The material's scale in xy and offset in zw. UVDensity and PointPlaces contain it
 	float4 PointPlaces[16];  // Texture coordinates of the points. z: side of the square a point represents
 	float4 PointTints[16];
 };
+
+static const uint TINT_HAIR = 1, TINT_SKIN = 2, TINT_FACE = 3;
 
 struct BakeVertex
 {
@@ -48,7 +52,8 @@ Texture2D<float4> Diffuse[6] : register(t5);
 Texture2D<float4> NormalMap[6] : register(t11);
 #else
 Texture2D<float4> Diffuse : register(t5);
-Texture2D<float4> GlowMap : register(t6);  // The palette for effects
+Texture2D<float4> GlowMap : register(t6);  // The palette for effects, the tint for faces
+Texture2D<float4> FaceDetail : register(t7);
 Texture2D<float4> NormalMap : register(t11);
 #endif
 RWStructuredBuffer<uint3> SamplesRW : register(u0);
@@ -168,6 +173,41 @@ float3 TexelColor(float3 color, bool linearInput, bool glow)
 	return linearInput ? Color::LinearToPBRMaterial(color) * Color::PBRLightingScale : color;
 }
 
+#if !defined(LANDSCAPE)
+// Mirrors GetFacegenBaseColor and GetFacegenRGBTintBaseColor in Lighting.hlsl
+float3 TintSkin(float3 color, float2 uv, float area, uint taps)
+{
+	uint kind = Tint >> 24;
+	float3 tint = UnpackUnorm4(Tint).rgb, detail = float3(1.01171875, 0.99609375, 1.01171875);
+	[branch] if (kind == TINT_FACE)
+	{
+		float mip;
+		tint = PickMip(GlowMap, area, taps, mip) ? GlowMap.SampleLevel(LinearWrapSampler, uv, mip).rgb : 0.5;
+		if (PickMip(FaceDetail, area, taps, mip))
+			detail = 3.984375 * (float3(0.00392156886, 0.0, 0.00392156886) + FaceDetail.SampleLevel(LinearWrapSampler, uv, mip).rgb);
+	}
+	tint *= color * 2.0;
+	return kind == TINT_SKIN || kind == TINT_FACE ? saturate((color * color + tint - tint * color) * detail) : color;
+}
+
+// Mirrors the hair colour of Lighting.hlsl, with and without Hair Specular
+float3 TintHair(float3 color, float3 vertexColor)
+{
+	float3 tint = UnpackUnorm4(Tint).rgb;
+#	if defined(CS_HAIR)
+	static const float USUAL_MULT = 1.5;  // Default of BaseColorMult, which makes up for the darker lobes of Hair Specular
+	// Black marks accessories, which take neither colour
+	float tinted = step(4.5 / 255.0, max(vertexColor.r, max(vertexColor.g, vertexColor.b)));
+	color *= ColorManagement::SRGBToWorking(lerp(1.0, tint, tinted)) * ColorManagement::SRGBToWorking(lerp(1.0, vertexColor, tinted));
+	if (SharedData::hairSpecularSettings.Enabled)
+		color = Color::Saturation(color, SharedData::hairSpecularSettings.HairSaturation) * SharedData::hairSpecularSettings.BaseColorMult / USUAL_MULT;
+	return color;
+#	else
+	return color * ColorManagement::SRGBToWorking(lerp(1.0, tint, vertexColor.g));
+#	endif
+}
+#endif
+
 // Mean colour of a corner, averaged in linear space. Transparent texels of alpha tested textures are ignored
 float3 MeanColor(Texture2D<float4> image, uint place, bool linearInput)
 {
@@ -179,7 +219,11 @@ float3 MeanColor(Texture2D<float4> image, uint place, bool linearInput)
 	float weightSum = 0.0;
 	[loop] for (uint i = 0; i < taps; i++)
 	{
-		float4 color = image.SampleLevel(LinearWrapSampler, ColorTap(place, i), mip);
+		float2 uv = ColorTap(place, i);
+		float4 color = image.SampleLevel(LinearWrapSampler, uv, mip);
+#if !defined(LANDSCAPE)
+		color.rgb = TintSkin(color.rgb, uv, area, taps);
+#endif
 		float weight = AlphaTested ? max(color.a, 1e-3) : 1.0;
 		sum += weight * ColorManagement::SceneToLinear(TexelColor(color.rgb, linearInput, false));
 		weightSum += weight;
@@ -441,9 +485,11 @@ void BakeEffect(out float3 colors[3])
 	{
 		[loop] for (place = 0; place < 3; place++)
 		{
-			colors[place] = MeanColor(Diffuse, place, LinearTextures & 1);
+			colors[place] = MeanColor(Diffuse, place, LinearTextures & 1) * ColorScale;
 			mapped[place] = MeanNormal(NormalMap, place);
-			if (UseVertexColor)
+			if (Tint >> 24 == TINT_HAIR)
+				colors[place] = TintHair(colors[place], UseVertexColor ? VertexColor[place].rgb : 1.0);
+			else if (UseVertexColor)
 				colors[place] *= VertexTint(VertexColor[place].rgb);
 		}
 		[branch] if (FirstGlow)

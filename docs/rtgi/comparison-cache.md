@@ -62,7 +62,7 @@ The sizes of the Unreal caches follow from the formats and lengths of their buff
 
 Unreal's developers also tried to fill the World Cache from hits of rays with one light and one ray per place, which is
 close to our design, and went back to paths from pixels a few days later. Their notes name moving objects and noise as
-problems of the first version. Here, characters are not in the traced scene, and probes average the noise.
+problems of the first version. Here, the rays of the probes do not meet characters, and probes average the noise.
 
 ## Sources
 

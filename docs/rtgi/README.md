@@ -82,7 +82,7 @@ whenever they have arrived.
 | `src/Features/RTGI/SceneTracker.cpp`               | Follows the scene graph, manages meshes, materials, top level               |
 | `src/Features/RTGI/SceneBvh.cpp`                   | Mesh decoding, simplification, BVH building                                 |
 | `features/RTGI/Shaders/RTGI/BakeCS.hlsl`           | Bakes materials to the corners of the triangles                             |
-| `features/RTGI/Shaders/RTGI/PoseCS.hlsl`           | Poses skinned scenery                                                       |
+| `features/RTGI/Shaders/RTGI/PoseCS.hlsl`           | Poses characters and skinned scenery                                        |
 | `src/Features/RTGI/LightGrid.cpp`                  | Lists of the lights that reach each part of the world                       |
 | `features/RTGI/Shaders/RTGI/Common.hlsli`          | Grids, layout of the maps, ray directions                                   |
 | `features/RTGI/Shaders/RTGI/SelectBlocksCS.hlsl`   | Picks the pixels that gather diffuse light, marks and requests their probes |
@@ -178,13 +178,13 @@ harmonics give what is missing.
 - Distant land and trees beyond the loaded cells are not traced. Rays that leave the loaded cells bring the game's
   ambient light of their direction, or that of image based lighting if that is on. Reflections show the game's
   reflection cube map there, with the sky and distant land.
-- The scene holds 63488 still and 2048 moving instances. Further objects that start to move follow with a delay, and all
-  others beyond the limits are missing.
+- The scene holds 62464 still, 2048 moving and 1024 loose instances. Further objects that start to move follow with a
+  delay, and all others beyond the limits are missing.
 - Detail below the probe spacing comes from ambient occlusion, which only sees what is on screen.
 - Interiors can be much darker than in the game, whose ambient light ignores walls. _Skylight Leaking_ brings part of it
   back.
-- Characters and loose objects are in no probe. Reflections only show them where they are on screen: a mirror has no
-  image of the player in first person, or of somebody behind the camera.
+- Characters and loose objects are in no probe, so rough surfaces do not reflect them. In first person a mirror has no
+  image of the player, whose body the game hides. In reflections of what is off screen, faces keep one expression.
 - Characters and loose objects do not block the probes' rays, but the game's shadow maps contain them. Where a hit takes
   its shadow from a map, their shadows darken the bounced light.
 - What a reflection shows from off screen comes from one ray per 8x8 pixels. Polished surfaces look softer there, and the
@@ -207,12 +207,12 @@ harmonics give what is missing.
 ## Other features
 
 The baked colours follow the settings that change them. `RTGI::WatchColors` compares the diffuse curve of Linear
-Lighting and the vertex darkening of True PBR every frame, and bakes the whole scene again after a change, as soon as
-the last bake is complete. The scale and offset of its texture coordinates and the terrain vertex colours of LOD
-Blending are part of a material's key, so the walk of the scene finds the change and bakes only those meshes again.
-Settings that change with the time of day or the weather, such as those of Effects 11 and Physical Sky, are applied
-where a hit is lit. A recompile of the shaders bakes everything again and restarts the probes, as the colour pipeline
-may have changed.
+Lighting, the vertex darkening of True PBR and the hair colours of Hair Specular every frame, and bakes the whole scene
+again after a change, as soon as the last bake is complete. The scale and offset of its texture coordinates and the
+terrain vertex colours of LOD Blending are part of a material's key, so the walk of the scene finds the change and bakes
+only those meshes again. Settings that change with the time of day or the weather, such as those of Effects 11 and
+Physical Sky, are applied where a hit is lit. A recompile of the shaders bakes everything again and restarts the probes,
+as the colour pipeline may have changed.
 
 _Image Based Lighting_ takes the light of the surroundings from the [far field](probes.md#far-field), unless its mode
 leaves that part out. The light of the sky is still its own.
@@ -221,9 +221,10 @@ leaves that part out. The light of the sky is still its own.
 
 The feature's debug section has views of the traced scene (meshes, colour, normals, lighting, ray cost), the probes
 (light, state), the gathered light and reflections, and the colour and ambient occlusion of the screen. The views of the
-traced scene have no characters or loose objects, as no ray meets them. _Gathered Reflections_ gives every surface the
-reflection of the harmonics at their sharpest, or the ambient light that takes their place while _Reflections_ is off.
-The views share one shader, which is compiled when a view is first chosen.
+traced scene show what the probes see, without characters and loose objects. _With Characters_ shows what reflections
+see. _Gathered Reflections_ gives every surface the reflection of the harmonics at their sharpest, or the ambient light
+that takes their place while _Reflections_ is off. The views share one shader, which is compiled when a view is first
+chosen.
 
 _Match With Screen_ compares the first hit of a camera ray with the depth buffer, which finds missing or misplaced
 objects. _Log Statistics_ writes to the log every 120 frames: the counts of objects, meshes and probes, and with _Match

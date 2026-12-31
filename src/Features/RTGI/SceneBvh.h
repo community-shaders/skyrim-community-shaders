@@ -75,6 +75,7 @@ namespace RTGIScene
 		kInstanceGlows = 1u << 3,       ///< Emissive. Its index in the glow colours is stored from kGlowPlaceShift
 		kInstanceGlowAlone = 1u << 4,   ///< The emission is not multiplied by the albedo
 		kInstanceEffect = 1u << 5,      ///< Unlit effect that only emits. Its glow index is stored from kGlowPlaceShift
+		kInstanceOneSided = 1u << 6,    ///< The game does not draw its back faces. Only for loose objects, and not with snow or water
 		kInstancePane = 1u << 7,        ///< Window that lets the sun in: shadow rays pass it. Not on instances with snow
 		kInstanceSnowWhole = 1u << 15,  ///< Snow is not masked by vertex alpha
 	};
@@ -105,8 +106,8 @@ namespace RTGIScene
 	 *  primitives at a_firstLeaf. The root can be stored anywhere, as no other node of the BVH refers to it. */
 	void MoveBvh(std::span<BvhNode> a_nodes, std::uint32_t a_firstNode, std::uint32_t a_firstLeaf);
 
-	/** @brief A root for two BVHs whose own roots follow it in the buffer. */
-	BvhNode JoinBvhs(const BvhNode& a_first, const BvhNode& a_second);
+	/** @brief A root for BVHs whose own roots are in the buffer from node 1. */
+	BvhNode JoinBvhs(std::span<const BvhNode> a_roots);
 
 	/** @brief Builds a BVH of moderate quality very quickly, by sorting the instances along a Morton curve and grouping each
 	 *  eight neighbours. a_order receives the instance indices in leaf order. */

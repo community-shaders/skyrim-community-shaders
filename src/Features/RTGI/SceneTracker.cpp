@@ -5,6 +5,7 @@
 #include "Features/LODBlending.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
+#include "Features/Skin.h"
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBRLandscape.h"
@@ -20,12 +21,13 @@ namespace RTGIScene
 		constexpr double kUrgentWalkMs = 2.0;           // Time budget per frame while the whole scene is new, in place of the object count
 		constexpr std::uint32_t kUrgentFrames = 600;    // Maximum duration of that
 		constexpr std::uint32_t kTransformShare = 8;    // Interval in frames at which transforms of still objects are checked
-		// The nodes of the scene are the common root, the roots of the still and the moving tree, the other nodes of the moving
-		// tree and those of the still tree. The instances of the moving tree are also before the others
-		constexpr std::uint32_t kMostMoving = 2048;                                           // Instances in the moving tree
-		constexpr std::uint32_t kMovingNodes = 3, kStillNodes = kMovingNodes + 256 + 32 + 4;  // First ones. A tree of n leaves has n / 8 + n / 64 + ... nodes
-		constexpr std::uint64_t kMovingFrames = 240;                                          // Frames without movement after which an object counts as still
-		constexpr std::uint32_t kUploadBytesPerFrame = 6 << 20;                               // Mesh data uploaded per frame
+		// The top level has the instances of the moving tree, then those of the loose and the still one. Its first nodes are five
+		// roots: of what the probes trace, the still tree, the moving tree, the loose tree, and of all three. The other nodes of
+		// the trees follow in the order of the instances. A tree of n leaves has n / 8 + n / 64 + ... nodes. Mirrors Bvh.hlsli
+		constexpr std::uint32_t kMostMoving = 2048, kMostLoose = 1024, kFirstStill = kMostMoving + kMostLoose;
+		constexpr std::uint32_t kMovingNodes = 5, kLooseNodes = kMovingNodes + 256 + 32 + 4, kStillNodes = kLooseNodes + 128 + 16 + 2;
+		constexpr std::uint64_t kMovingFrames = 240;             // Frames without movement after which an object counts as still
+		constexpr std::uint32_t kUploadBytesPerFrame = 6 << 20;  // Mesh data uploaded per frame
 		constexpr std::uint32_t kBakesPerFrame = 96;
 		constexpr std::uint32_t kBakedTrianglesPerFrame = 1 << 14;  // At least one object, however large it is
 		constexpr std::uint32_t kLoadingBakes = 4;                  // Times these limits until the scene is complete, as surfaces have only rough colours before
@@ -219,7 +221,7 @@ namespace RTGIScene
 			return base && base->Is(RE::FormType::Tree);
 		}
 
-		// Meshes posed by their bones, such as banners. Characters are left out before
+		// Meshes posed by their bones: bodies and armour of characters, and objects such as banners
 		bool IsPosed(const RE::BSGeometry& a_geometry)
 		{
 			return a_geometry.GetGeometryRuntimeData().skinInstance && !IsTree(&a_geometry);
@@ -627,7 +629,9 @@ namespace RTGIScene
 			std::uint32_t linearTextures;
 			std::uint32_t pointCount;
 			std::uint32_t physical;
-			std::array<std::uint32_t, 3> pad;
+			std::uint32_t tint;
+			float colorScale;
+			std::uint32_t pad;
 			float4 uvTransform;
 			std::array<float4, 16> pointPlaces;
 			std::array<float4, 16> pointTints;
@@ -805,14 +809,16 @@ namespace RTGIScene
 		urgentFrames = kUrgentFrames;
 		statistics.placed = 0;
 		statistics.moving = 0;
+		statistics.loose = 0;
 		statistics.posedMeshes = 0;
 	}
 
-	void SceneTracker::Update(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler)
+	void SceneTracker::Update(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler, bool a_loose)
 	{
 		const auto start = Clock::now();
 		++frame;
 		updated = true;
+		followsLoose = a_loose;
 		thread = GetCurrentThreadId();
 		const auto* tes = globals::game::tes;
 		const auto* root = RE::Main::WorldRootNode();
@@ -978,7 +984,7 @@ namespace RTGIScene
 			return false;
 		};
 		for (std::size_t i = instances.size(); i-- > 0;) {
-			if (instances[i].walk != walkIndex && !below(instances[i].geometry.get()))
+			if ((instances[i].walk != walkIndex && !below(instances[i].geometry.get())) || (instances[i].loose && !followsLoose))
 				Remove(i);
 		}
 		++walkIndex;
@@ -1236,7 +1242,7 @@ namespace RTGIScene
 		return shape;
 	}
 
-	SceneTracker::Material SceneTracker::ReadMaterial(RE::BSGeometry& a_geometry)
+	SceneTracker::Material SceneTracker::ReadMaterial(RE::BSGeometry& a_geometry, const Material* a_known)
 	{
 		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 		using Feature = RE::BSShaderMaterial::Feature;
@@ -1308,9 +1314,29 @@ namespace RTGIScene
 				}
 			}
 		}
-		material.key = static_cast<std::uint64_t>(material.vertexColors) | static_cast<std::uint64_t>(material.vertexAlpha) << 1 |
+		constexpr std::uint32_t kHair = 1, kSkin = 2, kFace = 3;  // Mirrors BakeCS.hlsl
+		const auto tint = [&](const RE::NiColor& a_color, std::uint32_t a_kind) {
+			const auto part = [](float a_value) { return static_cast<std::uint32_t>(std::clamp(a_value, 0.0f, 1.0f) * 255.0f + 0.5f); };
+			material.tint = a_kind << 24 | part(a_color.blue) << 16 | part(a_color.green) << 8 | part(a_color.red);
+		};
+		if (feature == Feature::kHairTint)
+			tint(static_cast<const RE::BSLightingShaderMaterialHairTint*>(base)->tintColor, kHair);
+		else if (feature == Feature::kFaceGenRGBTint)
+			tint(static_cast<const RE::BSLightingShaderMaterialFacegenTint*>(base)->tintColor, kSkin);
+		// It is only known once the face or body has been drawn
+		if (feature == Feature::kFaceGen || feature == Feature::kFaceGenRGBTint)
+			material.colorScale = globals::features::skin.GetBaseColorMultiplier(&a_geometry).value_or(a_known ? a_known->colorScale : 1.0f);
+		static const REL::Relocation<std::uintptr_t> face{ RE::BSLightingShaderMaterialFacegen::VTABLE[0] };
+		if (feature == Feature::kFaceGen && *reinterpret_cast<const std::uintptr_t*>(base) == face.address()) {
+			const auto* facegen = static_cast<const RE::BSLightingShaderMaterialFacegen*>(base);
+			add(facegen->tintTexture, nullptr);
+			add(facegen->detailTexture, nullptr);
+			material.tint = kFace << 24;
+		}
+		material.key = static_cast<std::uint64_t>(material.tint) << 32 | static_cast<std::uint64_t>(material.vertexColors) | static_cast<std::uint64_t>(material.vertexAlpha) << 1 |
 		               static_cast<std::uint64_t>(material.alphaTested) << 2 | static_cast<std::uint64_t>(material.alphaThreshold) << 3 |
 		               static_cast<std::uint64_t>(material.landscape) << 11 | static_cast<std::uint64_t>(material.glowMap) << 12 | static_cast<std::uint64_t>(material.modelNormals) << 13 | static_cast<std::uint64_t>(material.linearTextures) << 14 | static_cast<std::uint64_t>(material.physical) << 20;
+		material.key = Mix(material.key, std::bit_cast<std::uint32_t>(material.colorScale));
 		for (const auto& texture : material.textures)
 			material.key = Mix(material.key, reinterpret_cast<std::uintptr_t>(texture.get()));
 		material.uvTransform = TransformOf(*property);
@@ -1428,18 +1454,21 @@ namespace RTGIScene
 		const auto it = instanceOf.find(&a_geometry);
 		const bool character = IsCharacter(&a_geometry);
 		const bool effect = !character && AddsLight(a_geometry, it != instanceOf.end()), posed = !effect && IsPosed(a_geometry);
-		const auto isScenery = [&] { return Accepts(a_geometry, posed, it != instanceOf.end(), flags) && ((flags & kInstanceWater) || !IsPhysical(a_geometry)); };
-		if (character || (!effect && !isScenery())) {
+		const bool accepted = effect || Accepts(a_geometry, posed, it != instanceOf.end(), flags);
+		const bool loose = accepted && !effect && !(flags & kInstanceWater) && (character || IsPhysical(a_geometry));
+		if (!accepted || (loose && !followsLoose)) {
 			if (it != instanceOf.end())
 				Remove(it->second);
 			return;
 		}
+		if (loose && !(flags & kInstanceSnow) && a_geometry.GetGeometryRuntimeData().shaderProperty->flags.none(RE::BSShaderProperty::EShaderPropertyFlag::kTwoSided))
+			flags |= kInstanceOneSided;
 		const auto kind = effect ? static_cast<std::uint8_t>(KindOf(a_geometry)) : std::uint8_t{};
 		const auto room = RoomOf(a_geometry);
 		const auto planes = effect ? PlanesOf(a_geometry) : 0;
 		auto* renderer = planes ? PlaneShape(planes) : RendererOf(a_geometry);
 		const auto shape = ShapeOf(a_geometry, *renderer, posed);
-		auto material = effect ? ReadEffect(a_geometry) : ReadMaterial(a_geometry);
+		auto material = effect ? ReadEffect(a_geometry) : ReadMaterial(a_geometry, it != instanceOf.end() ? &instances[it->second].material : nullptr);
 		TextureMotion motion;
 		Steady(material, a_geometry, it != instanceOf.end() ? instances[it->second].motion : motion);
 		if (it != instanceOf.end()) {
@@ -1447,6 +1476,17 @@ namespace RTGIScene
 			known.walk = walkIndex;
 			known.kind = kind;
 			if (known.shape == shape && known.posed == posed) {
+				if (known.loose != loose) {
+					stillDirty = stillDirty || known.Still();
+					placeDue = placeDue || known.moving;
+					known.loose = loose;
+					known.drifts = false;
+					known.world = WorldOf(a_geometry, known.skeleton.get());
+					known.moving = posed && !loose;
+					known.restsIn = 0;
+					if (!loose && !posed)
+						Settle(known);
+				}
 				if (known.material.key != material.key) {
 					// The old colours stay in use until the new ones are baked
 					if (known.colors) {
@@ -1509,7 +1549,8 @@ namespace RTGIScene
 		}
 		instance.flags = PlaceGlow(instance, flags);
 		instance.walk = walkIndex;
-		instance.moving = posed;
+		instance.loose = loose;
+		instance.moving = posed && !loose;
 		instance.movingUntil = frame + kMovingFrames;
 		instance.usable = (renderer->rawVertexData && renderer->rawIndexData) || LandOf(a_geometry).first;
 		if (!instance.usable)
@@ -1608,10 +1649,11 @@ namespace RTGIScene
 		a_instance.movingUntil = frame + kMovingFrames;
 		stillDirty = stillDirty || (a_instance.colors && a_instance.Still());
 		a_instance.restsIn = 0;
-		// Butterflies and fish are not scenery. Other small objects only move once, to their place
+		// Butterflies and fish count as loose. Other small objects only move once, to their place
 		constexpr std::uint32_t kDriftingMoves = 4;
 		constexpr float kSmall = 32.0f;
 		if (++a_instance.moves > kDriftingMoves && !a_instance.planes && a_instance.geometry->worldBound.radius < kSmall) {
+			placeDue = placeDue || a_instance.moving;
 			a_instance.drifts = true;
 			a_instance.moving = false;
 			return;
@@ -1621,6 +1663,17 @@ namespace RTGIScene
 			a_instance.moving = true;
 			++movers;
 		}
+	}
+
+	// Called when a loose object has become scenery at rest. It is in the moving tree until the still one contains it
+	void SceneTracker::Settle(Instance& a_instance)
+	{
+		a_instance.moves = 0;
+		a_instance.moving = movers < kMostMoving;
+		a_instance.restsIn = a_instance.moving ? stillRequests + 1 : 0;
+		movers += a_instance.moving;
+		placeDue = placeDue || a_instance.moving;
+		stillDirty = true;
 	}
 
 	void SceneTracker::UpdateTransforms()
@@ -1640,7 +1693,7 @@ namespace RTGIScene
 			Move(a_instance);
 		};
 		for (auto& instance : instances) {
-			if (instance.posed || instance.drifts)
+			if (instance.posed || instance.Loose())
 				continue;
 			if (instance.movingUntil > frame) {
 				read(instance);
@@ -1667,10 +1720,9 @@ namespace RTGIScene
 					instance.movingUntil = frame + kMovingFrames;
 				} else if (instance.movingUntil <= frame) {
 					instance.drifts = false;
-					instance.moves = 0;
-					stillDirty = stillDirty || (instance.colors && instance.Still());
+					Settle(instance);
 				}
-			} else if (instance.movingUntil <= frame && !instance.posed) {
+			} else if (instance.movingUntil <= frame && !instance.posed && !instance.loose) {
 				read(instance);
 			}
 		}
@@ -1991,7 +2043,7 @@ namespace RTGIScene
 				// First, as it keeps the old colours until the next still tree has arrived
 				stillDirty = stillDirty || instance.Still();
 				placeDue = placeDue || instance.moving;
-				if (!instance.moving) {
+				if (!instance.moving && !instance.Loose()) {
 					instance.shownGlow = instance.shownIn > stillReceived ? instance.shownGlow : instance.colors->glow;
 					instance.shownIn = stillRequests + 1;
 				}
@@ -2017,7 +2069,7 @@ namespace RTGIScene
 				if (entry.missedSince == Clock::time_point{})
 					entry.missedSince = Clock::now();
 				const bool patient = MillisecondsSince(entry.missedSince) < kTexturePatienceMs;
-				if (patient)
+				if (patient && !instance.loose)
 					++pending;
 				if (patient || entry.partial || instance.material.landscape || !textures[0])
 					continue;
@@ -2056,7 +2108,7 @@ namespace RTGIScene
 			                                                                     1;
 			bakeConstants->Update(BakeConstants{ mesh.firstVertex, mesh.firstTriangle, mesh.triangleCount, entry.first, entry.glow ? entry.first + entry.glow : 0, material.textureCount,
 				material.vertexColors, material.vertexAlpha, mesh.uvDensity * lengthen(uv), material.alphaTested, material.alphaThreshold / 255.0f, material.modelNormals,
-				material.effect, material.textureAlpha, material.paletteColor, material.paletteAlpha, material.paletteRow, material.paletteAlphaRow, material.linearTextures, points, material.physical, {}, uv,
+				material.effect, material.textureAlpha, material.paletteColor, material.paletteAlpha, material.paletteRow, material.paletteAlphaRow, material.linearTextures, points, material.physical, material.tint, material.colorScale, 0, uv,
 				shape.places, shape.tints });
 			context->CSSetShaderResources(kBakeTextures, static_cast<UINT>(textures.size()), textures.data());
 			constexpr std::uint32_t kGroupSize = 64;
@@ -2093,10 +2145,10 @@ namespace RTGIScene
 			return;
 		const auto& [nodes, placed] = still->tree;
 		Reserve<BvhNode>(sceneNodes, sceneNodeCapacity, kStillNodes + static_cast<std::uint32_t>(nodes.size()), "RTGI::SceneNodes");
-		Reserve<BvhInstance>(sceneInstances, sceneInstanceCapacity, kMostMoving + static_cast<std::uint32_t>(placed.size()), "RTGI::SceneInstances");
+		Reserve<BvhInstance>(sceneInstances, sceneInstanceCapacity, kFirstStill + static_cast<std::uint32_t>(placed.size()), "RTGI::SceneInstances");
 		stillRoot = nodes.front();
 		sceneNodes->UpdateRange(nodes.data() + 1, kStillNodes * sizeof(BvhNode), (nodes.size() - 1) * sizeof(BvhNode));
-		sceneInstances->UpdateRange(placed.data(), kMostMoving * sizeof(BvhInstance), placed.size() * sizeof(BvhInstance));
+		sceneInstances->UpdateRange(placed.data(), kFirstStill * sizeof(BvhInstance), placed.size() * sizeof(BvhInstance));
 		joined = false;
 		placeDue = true;
 		for (auto& instance : instances) {
@@ -2115,8 +2167,8 @@ namespace RTGIScene
 
 	SceneTracker::InstanceTree SceneTracker::BuildTree(std::span<const Placement> a_placements, bool a_fast)
 	{
-		// Leaves room for the moving tree in the index range. A tree has fewer nodes than instances
-		constexpr std::size_t kMost = BvhNode::kMostPlaces - kMostMoving;
+		// Leaves room for the other trees in the index range. A tree has fewer nodes than instances
+		constexpr std::size_t kMost = BvhNode::kMostPlaces - kFirstStill;
 		if (a_placements.size() > kMost) {
 			static std::atomic_bool logged = false;
 			if (!logged.exchange(true))
@@ -2182,7 +2234,7 @@ namespace RTGIScene
 			auto still = std::make_unique<StillTree>();
 			try {
 				still->tree = BuildTree(*placements, false);
-				MoveBvh(still->tree.nodes, kStillNodes, kMostMoving);
+				MoveBvh(still->tree.nodes, kStillNodes, kFirstStill);
 				still->generation = built;
 			} catch (const std::exception& error) {
 				// Generation 0 is dropped, and the last tree stays in use
@@ -2198,15 +2250,21 @@ namespace RTGIScene
 			settled);
 	}
 
-	void SceneTracker::Place(const float3& a_eye, const PoseShaders& a_shaders)
+	void SceneTracker::Place(const float3& a_eye, const PoseShaders& a_shaders, bool a_scenery, bool a_loose)
 	{
-		constexpr float kReach = 3500.0f;                   // Distance up to which meshes are posed, in units
+		constexpr float kReach = 3500.0f;                   // Distance up to which meshes are posed and loose objects are placed, in units
+		constexpr float kKeep = 1.25f * kReach;             // Up to which a loose object keeps its copy of a mesh
 		constexpr std::uint32_t kMostTriangles = 1u << 20;  // Posed per frame
 		const auto start = Clock::now();
-		constexpr std::uint32_t kPoseTurns = 2;  // The probes do not need every pose of a banner
-		const bool shaders = a_shaders.triangles && a_shaders.nodes, poses = placings++ % kPoseTurns == 0;
-		placeDue = false;
-		movingPlacements.clear();
+		constexpr std::uint32_t kPoseTurns = 2;  // The probes do not need every pose of a banner, and the blur of reflections hides the turns of characters
+		const bool shaders = a_shaders.triangles && a_shaders.nodes, poses = a_scenery && placings++ % kPoseTurns == 0, posesLoose = a_loose && loosePlacings++ % kPoseTurns == 0;
+		if (a_scenery) {
+			placeDue = false;
+			movingPlacements.clear();
+			hasWater = false;
+			movers = 0;
+		}
+		loosePlacements.clear();
 		posedMeshes.clear();
 		poseBones.clear();
 		for (auto& batches : poseBatches)
@@ -2217,15 +2275,27 @@ namespace RTGIScene
 			a_placement.firstSample = a_instance.colors->first;
 			a_placement.flags = a_instance.flags;
 			a_placement.room = a_instance.room;
-			movingPlacements.push_back(a_placement);
+			(a_instance.Loose() ? loosePlacements : movingPlacements).push_back(a_placement);
 		};
 		const auto whole = [](const Instance& a_instance, const RE::NiTransform& a_world) {
 			return Placement{ a_world, a_instance.mesh->bounds, a_instance.mesh->firstNode, a_instance.mesh->firstTriangle, 0, 0 };
 		};
+		const auto distanceTo = [&](const Instance& a_instance) {
+			const auto& bound = a_instance.geometry->worldBound;
+			return float3::Distance({ bound.center.x, bound.center.y, bound.center.z }, a_eye) - bound.radius;
+		};
 		std::vector<std::pair<float, Instance*>> reached;
-		hasWater = false;
-		movers = 0;
 		for (auto& instance : instances) {
+			if (instance.Loose()) {
+				const float distance = distanceTo(instance);
+				if (a_loose && instance.colors && !instance.hidden && distance < kReach)
+					reached.emplace_back(distance, &instance);
+				else if (!a_loose || instance.hidden || !(distance < kKeep))
+					ReleaseCopy(instance);
+				continue;
+			}
+			if (!a_scenery)
+				continue;
 			hasWater = hasWater || (instance.flags & kInstanceWater);
 			movers += instance.moving;
 			if (!instance.colors || instance.hidden || !instance.moving)
@@ -2234,8 +2304,7 @@ namespace RTGIScene
 				place(instance, whole(instance, instance.world));
 				continue;
 			}
-			const auto& bound = instance.geometry->worldBound;
-			const float distance = float3::Distance({ bound.center.x, bound.center.y, bound.center.z }, a_eye) - bound.radius;
+			const float distance = distanceTo(instance);
 			if (distance < kReach || (!instance.copied && std::isfinite(distance))) {
 				reached.emplace_back(distance, &instance);
 			} else if (instance.copied) {
@@ -2245,36 +2314,61 @@ namespace RTGIScene
 		}
 		// The nearest first, as only so many triangles are posed
 		std::ranges::sort(reached);
-		std::uint32_t triangles = 0;
+		std::uint32_t triangles = 0, posed = 0;
 		for (const auto& [distance, instance] : reached) {
+			const bool loose = instance->Loose();
+			if (loose && (loosePlacements.size() >= kMostLoose || !IsShown(*instance->geometry)))
+				continue;
+			const auto unposed = [&] { return whole(*instance, WorldOf(*instance->geometry, instance->skeleton.get())); };
 			// Without a copy it would be in its rest pose
-			if (shaders && (poses || !instance->copied) && triangles + instance->mesh->triangleCount <= kMostTriangles && Pose(*instance)) {
+			if (!instance->posed) {
+				place(*instance, unposed());
+			} else if (shaders && ((loose ? posesLoose : poses) || !instance->copied) && triangles + instance->mesh->triangleCount <= kMostTriangles && Pose(*instance)) {
 				triangles += instance->mesh->triangleCount;
+				posed += loose;
 				place(*instance, instance->pose);
-			} else {
-				place(*instance, instance->copied ? instance->pose : whole(*instance, WorldOf(*instance->geometry, instance->skeleton.get())));
+			} else if (instance->copied) {
+				place(*instance, instance->pose);
+			} else if (!loose) {
+				place(*instance, unposed());
 			}
 		}
-		statistics.moving = static_cast<std::uint32_t>(movingPlacements.size());
+		if (a_scenery)
+			statistics.moving = static_cast<std::uint32_t>(movingPlacements.size());
 		if (poses)
-			statistics.posedMeshes = static_cast<std::uint32_t>(posedMeshes.size());
-		UploadMoving();
+			posedScenery = static_cast<std::uint32_t>(posedMeshes.size()) - posed;
+		if (posesLoose || !a_loose)
+			posedLoose = posed;
+		statistics.loose = static_cast<std::uint32_t>(loosePlacements.size());
+		statistics.posedMeshes = posedScenery + posedLoose;
+
+		const bool moved = a_scenery && !(joined && movingPlacements.empty()), loosened = a_loose || looseFilled;
+		if (moved) {
+			movingRoot = UploadTree(std::span(movingPlacements).first(std::min<std::size_t>(movingPlacements.size(), kMostMoving)), kMovingNodes, 0);
+			joined = movingPlacements.empty();
+		}
+		if (loosened) {
+			looseRoot = UploadTree(loosePlacements, kLooseNodes, kMostMoving);
+			looseFilled = !loosePlacements.empty();
+		}
+		if (moved || loosened) {
+			std::array roots{ BvhNode{}, stillRoot, movingRoot, looseRoot, BvhNode{} };
+			static_assert(roots.size() == kMovingNodes);
+			roots.front() = JoinBvhs(std::span(roots).subspan(1, 2));
+			roots.back() = JoinBvhs(std::span(roots).subspan(1, 3));
+			sceneNodes->UpdateRange(roots.data(), 0, sizeof(roots));
+		}
 		RunPoses(a_shaders);
 		statistics.movingMs = std::lerp(statistics.movingMs, static_cast<float>(MillisecondsSince(start)), 0.05f);
 	}
 
-	// Builds the moving tree and joins it with the still one
-	void SceneTracker::UploadMoving()
+	BvhNode SceneTracker::UploadTree(std::span<const Placement> a_placements, std::uint32_t a_firstNode, std::uint32_t a_firstInstance)
 	{
-		if (joined && movingPlacements.empty())
-			return;
-		auto [nodes, placed] = BuildTree(std::span(movingPlacements).first(std::min<std::size_t>(movingPlacements.size(), kMostMoving)), true);
-		MoveBvh(nodes, kMovingNodes, 0);
-		const std::array roots{ JoinBvhs(stillRoot, nodes.front()), stillRoot, nodes.front() };
-		sceneNodes->UpdateRange(roots.data(), 0, sizeof(roots));
-		sceneNodes->UpdateRange(nodes.data() + 1, kMovingNodes * sizeof(BvhNode), (nodes.size() - 1) * sizeof(BvhNode));
-		sceneInstances->UpdateRange(placed.data(), 0, placed.size() * sizeof(BvhInstance));
-		joined = movingPlacements.empty();
+		auto [nodes, placed] = BuildTree(a_placements, true);
+		MoveBvh(nodes, a_firstNode, a_firstInstance);
+		sceneNodes->UpdateRange(nodes.data() + 1, a_firstNode * sizeof(BvhNode), (nodes.size() - 1) * sizeof(BvhNode));
+		sceneInstances->UpdateRange(placed.data(), a_firstInstance * sizeof(BvhInstance), placed.size() * sizeof(BvhInstance));
+		return nodes.front();
 	}
 
 	// Reads the pose of a mesh and queues its triangles and nodes. False if it has no valid pose

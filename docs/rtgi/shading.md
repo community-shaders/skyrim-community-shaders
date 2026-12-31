@@ -5,8 +5,9 @@ The light that leaves a hit towards the probe is
 > emission + albedo x (sun + point lights + bounced light)
 
 All rays of the probes take what is in the brackets from the [radiance cache](#radiance-cache), and `DirectLight` in
-`Shading.hlsli` computes the sun and the lamps for it. Besides the cache, only rays of reflections that hit a place
-without a cell and the debug view _Traced Scene: Lighting_ compute them.
+`Shading.hlsli` computes the sun and the lamps for it. Besides the cache, only these compute them: rays of reflections
+that hit a character, a loose object or a place without a cell, and the debug views _Traced Scene: Lighting_ and _Traced
+Scene: With Characters_.
 
 Only diffuse light is computed. A hit has no highlights and no reflections, except for the surface of water.
 

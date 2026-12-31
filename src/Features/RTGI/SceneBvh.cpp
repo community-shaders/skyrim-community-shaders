@@ -321,15 +321,14 @@ namespace RTGIScene
 		}
 	}
 
-	BvhNode JoinBvhs(const BvhNode& a_first, const BvhNode& a_second)
+	BvhNode JoinBvhs(std::span<const BvhNode> a_roots)
 	{
-		std::array<Builder::Child, 2> roots{};
-		const std::array trees{ &a_first, &a_second };
-		for (std::size_t tree = 0; tree < trees.size(); ++tree) {
-			const auto& root = *trees[tree];
+		std::vector<Builder::Child> children(a_roots.size());
+		for (std::size_t tree = 0; tree < a_roots.size(); ++tree) {
+			const auto& root = a_roots[tree];
 			if (!(root.scale >> BvhNode::kInnerShift) && std::ranges::none_of(root.leaves, [](std::uint8_t a_leaf) { return a_leaf != 0; }))
 				continue;  // Empty
-			auto& bounds = roots[tree].bounds;
+			auto& bounds = children[tree].bounds;
 			for (int axis = 0; axis < 3; ++axis) {
 				const float step = std::bit_cast<float>((root.scale >> (8 * axis) & 0xFFu) << 23);
 				std::uint8_t most = 0;
@@ -339,9 +338,9 @@ namespace RTGIScene
 				(&bounds.max.x)[axis] = (&root.origin.x)[axis] + step * most;
 			}
 		}
-		auto joined = Builder::Pack(roots);
+		auto joined = Builder::Pack(children);
 		joined.firstNode = 1;
-		joined.scale |= 3u << BvhNode::kInnerShift;
+		joined.scale |= ((1u << a_roots.size()) - 1) << BvhNode::kInnerShift;
 		return joined;
 	}
 
@@ -392,7 +391,7 @@ namespace RTGIScene
 			constexpr std::size_t kFewest = 32 * 3;  // Indices. Smaller meshes are left as they are
 			constexpr float kShare = 0.25f;          // Target share of triangles, if the errors allow it
 			constexpr float kError = 3.0f;           // Units
-			constexpr float kSkinnedError = 0.25f;   // Units. Layers of cloth lie close together
+			constexpr float kSkinnedError = 0.25f;   // Units. Reflections show characters directly, and layers of cloth lie close together
 			constexpr float kRelativeError = 0.03f;  // Relative to the mesh size, to preserve small objects
 			constexpr float kColorError = 0.01f;     // Allowed change of vertex colours and terrain texture weights. Low, as the simplifier weights this error by triangle area, which is small for narrow strips of another colour
 			if (a_indices.size() < kFewest)

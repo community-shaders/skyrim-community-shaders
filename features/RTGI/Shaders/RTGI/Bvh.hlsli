@@ -55,6 +55,7 @@ namespace RTGI
 	static const uint INSTANCE_WATER = 4;            // Bits 16-31: depth in units at which it is opaque. Bits 6-10 and 11-15: range and power of the falloff
 	static const uint INSTANCE_GLOWS = 8;            // Bits 16-31: index into GlowColors
 	static const uint INSTANCE_EFFECT = 32;          // Adds its light but does not end a ray
+	static const uint INSTANCE_ONE_SIDED = 64;       // Rays pass its back faces, as the game does not draw them. Only for loose objects, and not with INSTANCE_SNOW or INSTANCE_WATER
 	static const uint INSTANCE_PANE = 128;           // Window that lets the sun in. Not on those with INSTANCE_SNOW
 	static const uint INSTANCE_GLOW_ALONE = 16;      // Its glow is not multiplied by its albedo
 
@@ -261,10 +262,17 @@ namespace RTGI
 	// lamp still blocks rays from the next room, which meet the back of the shell around the light
 	static float LampClearance = 0.0;
 
-	// The scene is a tree of what is still and one of what moves. Both mirror SceneTracker.cpp
-	static const uint STILL_ROOT = 1;      // Node to start from to only meet what is still
-	static const uint MOST_MOVING = 2048;  // Instances of the moving tree come first
-	static uint SceneRoot = 0;             // The node that Trace starts from
+	// The scene is a tree of what is still and one of what moves. Characters and loose objects are in a third. All mirror SceneTracker.cpp
+	static const uint SCENE_ROOT = 0;
+	static const uint STILL_ROOT = 1;                          // Node to start from to only meet what is still
+	static const uint WHOLE_ROOT = 4;                          // And to also meet what is loose
+	static const uint FIRST_LOOSE = 2048, FIRST_STILL = 3072;  // Instances of the moving tree come first
+	static uint SceneRoot = SCENE_ROOT;                        // The node that Trace starts from
+
+	bool IsLoose(uint instance)
+	{
+		return instance >= FIRST_LOOSE && instance < FIRST_STILL;
+	}
 
 	// Traverses both levels with one stack. Alpha tested triangles are hit with a probability of their coverage, derived
 	// from seed
@@ -336,6 +344,8 @@ namespace RTGI
 						if (determinant == 0.0 || !(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t < hit.range))
 							continue;
 						if (anyHit && determinant > 0.0 && t > limit - LampClearance)
+							continue;
+						if (determinant < 0.0 && (flags & (INSTANCE_ONE_SIDED | INSTANCE_SNOW | INSTANCE_WATER)) == INSTANCE_ONE_SIDED)
 							continue;
 						// Hashes the vertices, not the index: spatial splits can duplicate a triangle
 						if ((flags & INSTANCE_HOLLOW) && dot(SampleByte(Samples[firstSample + 2 * (primitive - firstTriangle)], 3), CornerWeights(float2(u, v))) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))

@@ -7,6 +7,7 @@
 #include "Effects11.h"
 #include "ExponentialHeightFog.h"
 #include "Globals.h"
+#include "HairSpecular.h"
 #include "I18n/I18n.h"
 #include "IBL.h"
 #include "LightLimitFix.h"
@@ -28,6 +29,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	RTGI::Settings,
 	DiffuseLight,
 	Reflections,
+	ReflectLoose,
 	UpdatesPerSecond,
 	Hysteresis,
 	SkyIntensity,
@@ -70,7 +72,8 @@ namespace
 	// The arguments for the passes of reflections: per tile, per ray, per area, and for the whole screen. Mirrors MirrorRays.hlsli
 	constexpr uint kAreaPasses = 4;
 	constexpr uint kDebugMatch = 6;
-	constexpr uint kDebugViews = 13;
+	constexpr uint kDebugLoose = 13;
+	constexpr uint kDebugViews = 14;
 	constexpr uint kSceneViews = 32;    // The last one is the far field, which GatherScreen and Reflect bind
 	constexpr uint kProbeInfoView = 7;  // The offsets of the probes follow
 	constexpr uint kFilteredSkyView = 19;
@@ -483,6 +486,11 @@ void RTGI::DrawSettings()
 	tooltip(T(TKEY("diffuse_light_tooltip"), "Lights surfaces by the light that bounces around them. Without it the game's ambient light and ambient occlusion are used."));
 	ImGui::Checkbox(T(TKEY("reflections"), "Reflections"), &settings.Reflections);
 	tooltip(T(TKEY("reflections_tooltip"), "Water and shiny surfaces reflect what surrounds them. With Diffuse Light off too, nothing is traced, which is the fastest."));
+	{
+		auto _ = Util::DisableGuard(!settings.Reflections);
+		ImGui::Checkbox(T(TKEY("reflect_loose"), "Characters and Loose Objects in Reflections"), &settings.ReflectLoose);
+		tooltip(T(TKEY("reflect_loose_tooltip"), "Smooth surfaces and water also reflect people, creatures and loose objects that are not on screen. The light of the probes never contains them."));
+	}
 
 	ImGui::SeparatorText(T(TKEY("light"), "Light"));
 	{
@@ -550,6 +558,7 @@ void RTGI::DrawDebugSection()
 		T(TKEY("debug_view_screen_colour"), "Screen: Colour"),
 		T(TKEY("debug_view_occlusion"), "Screen: Ambient Occlusion"),
 		T(TKEY("debug_view_reflection"), "Gathered Reflections"),
+		T(TKEY("debug_view_loose"), "Traced Scene: With Characters"),
 	};
 	int view = static_cast<int>(settings.DebugView);
 	if (ImGui::Combo(T(TKEY("debug_view"), "Debug View"), &view, views.data(), static_cast<int>(views.size())))
@@ -573,7 +582,8 @@ void RTGI::DrawDebugSection()
 	line(T(TKEY("stat_pending"), "Waiting to be built"), std::format("{}", s.pendingMeshes));
 	line(T(TKEY("stat_memory"), "Memory"), std::format("{} MB", (s.bytes + fixedBytes) >> 20));
 	line(T(TKEY("stat_cpu"), "Scene tracking (peak)"), std::format("{:.2f} ms ({:.2f} ms)", s.cpuMs, s.cpuPeakMs));
-	line(T(TKEY("stat_posed"), "Posed meshes (CPU time of moving scenery)"), std::format("{} ({:.2f} ms)", s.posedMeshes, s.movingMs));
+	line(T(TKEY("stat_loose"), "Characters and loose objects"), std::format("{}", s.loose));
+	line(T(TKEY("stat_posed"), "Posed meshes (CPU time of all that moves)"), std::format("{} ({:.2f} ms)", s.posedMeshes, s.movingMs));
 	statisticsWanted = true;
 	line(T(TKEY("stat_probes_used"), "Probes in use (visible)"), std::format("{} / {} ({})", heldCount, kProbes, seenCount));
 }
@@ -1098,6 +1108,8 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 			defines.push_back({ "PHYSICAL_SKY", "" });
 		if (globals::features::exponentialHeightFog.loaded)
 			defines.push_back({ "EXP_HEIGHT_FOG", "" });
+		if (a_kernel == kBake && globals::features::hairSpecular.loaded)
+			defines.push_back({ "CS_HAIR", "" });
 		// Its colour settings change with the time of day, so hits apply them and the bake does not
 		if (globals::features::effects11.IsActive() && a_kernel != kBake && a_kernel != kBakeLandscape)
 			defines.push_back({ "EFFECTS11", "" });
@@ -1696,6 +1708,11 @@ void RTGI::GatherScreen()
 	}
 }
 
+bool RTGI::FollowsLoose() const
+{
+	return (settings.Reflections && settings.ReflectLoose) || settings.DebugView == kDebugLoose;
+}
+
 bool RTGI::CanReflect(bool a_water)
 {
 	if (!settings.Reflections)
@@ -2084,8 +2101,9 @@ void RTGI::WatchColors()
 	auto& linearLighting = globals::features::linearLighting;
 	const auto colors = linearLighting.GetCommonBufferData();
 	const bool linear = linearLighting.IsLinearLightingActive();
-	const std::array<float, 4> now{ linear ? colors.diffuseGamma : 0.0f, linear ? colors.diffuseCurve : 0.0f, linear ? colors.diffuseWhiteReflectance : 0.0f,
-		globals::features::truePBR.settings.VertexAOStrength };
+	const auto& hair = globals::features::hairSpecular.settings;
+	const std::array<float, 7> now{ linear ? colors.diffuseGamma : 0.0f, linear ? colors.diffuseCurve : 0.0f, linear ? colors.diffuseWhiteReflectance : 0.0f,
+		globals::features::truePBR.settings.VertexAOStrength, static_cast<float>(hair.Enabled), hair.HairSaturation, hair.BaseColorMult };
 	if (const auto before = std::exchange(bakedSettings, now); before && before != now)
 		colorsStale = true;
 	// Waits for the last bake, as a slider that is dragged changes its value every frame
@@ -2157,7 +2175,7 @@ void RTGI::DrawIrradiance()
 		BindSharedConstants();
 		WatchColors();
 		globals::profiler->BeginPass("RTGI::Scene");
-		GuardScene([&] { tracker->Update({ GetShader(kBake), GetShader(kBakeLandscape) }, wrapSampler.get()); });
+		GuardScene([&] { tracker->Update({ GetShader(kBake), GetShader(kBakeLandscape) }, wrapSampler.get(), FollowsLoose()); });
 		globals::profiler->EndPass();
 	}
 	KeepCamera();
@@ -2165,9 +2183,10 @@ void RTGI::DrawIrradiance()
 	bool works = Works() && tracker->Ready() && !map;
 	if (works) {
 		Schedule();
-		// Only rays meet what moves, and the next ones start two frames later
-		if (Does(kLighting) || tracker->PlaceDue()) {
-			works = GuardScene([&] { tracker->Place(gridEye, { GetShader(kPoseTriangles), GetShader(kRefitNodes) }); });
+		// Only rays meet what moves. The next ones of the probes start two frames later, but those of reflections in every frame
+		const bool scenery = Does(kLighting) || tracker->PlaceDue(), loose = FollowsLoose();
+		if (scenery || loose) {
+			works = GuardScene([&] { tracker->Place(gridEye, { GetShader(kPoseTriangles), GetShader(kRefitNodes) }, scenery, loose); });
 		} else {
 			for (const char* pass : RTGIScene::SceneTracker::kPosePasses)
 				globals::profiler->MarkPassSkipped(pass);
@@ -2285,8 +2304,8 @@ void RTGI::LogStatistics()
 	if (++logFrame % kInterval != 0)
 		return;
 	const auto& s = tracker->GetStatistics();
-	logger::info("[RTGI] objects {} placed {} moving {} glowing {} | meshes {} triangles {} | pending {} meshes {} bakes | baked {} | walk {} frames | still tree builds {} | unreadable {} corrected {} | {} MB | cpu {:.3f} ms peak {:.3f} | posed {} moving scenery {:.3f} ms | background: still tree {:.2f} ms, meshes {:.0f} ms in all",
-		s.instances, s.placed, s.moving, s.glowing, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.bakes, s.walkFrames, s.stillBuilds, s.unreadable, s.corrected, (s.bytes + fixedBytes) >> 20, s.cpuMs, s.cpuPeakMs, s.posedMeshes, s.movingMs, s.stillMs, s.meshMs);
+	logger::info("[RTGI] objects {} placed {} moving {} glowing {} | meshes {} triangles {} | pending {} meshes {} bakes | baked {} | walk {} frames | still tree builds {} | unreadable {} corrected {} | {} MB | cpu {:.3f} ms peak {:.3f} | loose {} posed {} in {:.3f} ms | background: still tree {:.2f} ms, meshes {:.0f} ms in all",
+		s.instances, s.placed, s.moving, s.glowing, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.bakes, s.walkFrames, s.stillBuilds, s.unreadable, s.corrected, (s.bytes + fixedBytes) >> 20, s.cpuMs, s.cpuPeakMs, s.loose, s.posedMeshes, s.movingMs, s.stillMs, s.meshMs);
 	logger::info("[RTGI] probes: in use {} of {} visible {} traced {} first in turn {} | full rate for {:.0f} | cache tiles {} of {} | settled {}", heldCount, kProbes, seenCount, tracedCount, waitingCount, rateSum, tileCount, kCacheTiles, sceneSettled);
 	const auto& lights = globals::features::lightLimitFix;
 	logger::info("[RTGI] lights {} limited to rooms {}", lights.lightCount, lights.roomLightCount);

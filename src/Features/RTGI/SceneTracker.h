@@ -14,10 +14,11 @@ namespace RTGIScene
 	 * incremental walk of the whole graph finds changes without a hook, such as visibility flags and swapped materials.
 	 * Transforms of moving objects are read every frame, those of still objects every few frames.
 	 *
-	 * The instances are in two trees. Worker threads build the meshes and the tree of what is still, which is swapped in
+	 * The instances are in three trees. Worker threads build the meshes and the tree of what is still, which is swapped in
 	 * when finished. Scenery that moves, such as doors, mill wheels and banners, has a small tree that is built again
-	 * whenever something is traced. Both are joined under one root and make up the scene that the probes trace. Characters
-	 * and loose objects are not in it: they move faster than the probes' light follows.
+	 * whenever the probes trace something. Both are joined under one root and make up the scene of the probes. Characters
+	 * and loose objects are not in it: they move faster than the probes' light follows. They have a tree of their own, built
+	 * every frame, and a second root joins all three for the rays of reflections.
 	 */
 	class SceneTracker
 	{
@@ -27,6 +28,7 @@ namespace RTGIScene
 			std::uint32_t instances = 0;
 			std::uint32_t placed = 0;  ///< Instances in the still tree
 			std::uint32_t moving = 0;  ///< Instances in the moving tree
+			std::uint32_t loose = 0;   ///< Instances in the loose tree
 			std::uint32_t glowing = 0;
 			std::uint32_t meshes = 0;
 			std::uint32_t triangles = 0;  ///< In the triangle buffer: of unique meshes, and of the copy of each posed one
@@ -40,8 +42,8 @@ namespace RTGIScene
 			std::uint64_t bytes = 0;       ///< Of the pools for meshes
 			float cpuMs = 0.0f;
 			float cpuPeakMs = 0.0f;
-			std::uint32_t posedMeshes = 0;  ///< In the last frame that posed them
-			float movingMs = 0.0f;          ///< Time per frame to build the moving tree
+			std::uint32_t posedMeshes = 0;  ///< In the last frames that posed them
+			float movingMs = 0.0f;          ///< Time per frame to build the moving and the loose tree
 			float stillMs = 0.0f;           ///< Worker time per build of the still tree
 			float meshMs = 0.0f;            ///< Total worker time for meshes
 		};
@@ -64,8 +66,8 @@ namespace RTGIScene
 		SceneTracker();
 		~SceneTracker();
 
-		/** @brief Updates the scene and uploads finished meshes. Render thread, once per frame. */
-		void Update(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler);
+		/** @brief Updates the scene and uploads finished meshes. Without a_loose, characters and loose objects are given up. Render thread, once per frame. */
+		void Update(const BakeShaders& a_shaders, ID3D11SamplerState* a_sampler, bool a_loose);
 		/**
 		 * @brief Releases objects that are no longer tracked. Call after present: draws refer to objects without holding a
 		 * reference, so releasing the last one during a frame would leave them dangling. Does nothing on other threads than
@@ -86,13 +88,13 @@ namespace RTGIScene
 		bool Settled() const { return settled; }
 
 		/**
-		 * @brief Builds the tree of moving scenery in the pose of this frame. Compute shaders pose the skinned meshes. Render
-		 * thread, after Update.
+		 * @brief Builds the trees of moving scenery and of loose objects in the pose of this frame. Compute shaders pose the
+		 * skinned meshes. Render thread, after Update.
 		 */
-		void Place(const float3& a_eye, const PoseShaders& a_shaders);
+		void Place(const float3& a_eye, const PoseShaders& a_shaders, bool a_scenery, bool a_loose);
 
-		/** @brief Whether Place has to run before anything is traced: the still tree has changed, or something that moved is gone, with the data that the moving tree refers to. */
-		bool PlaceDue() const { return placeDue; }
+		/** @brief Whether Place has to run for the scenery before anything is traced: the still tree has changed, or something that moved is gone, with the data that the moving tree refers to. */
+		bool PlaceDue() const { return placeDue || (looseFilled && !followsLoose); }
 		/** @brief The passes of Place, for the profiler. */
 		static constexpr std::array kPosePasses{ "RTGI::PoseTriangles", "RTGI::RefitNodes" };
 		/** @brief Whether the scene contained water when Place was last called. */
@@ -172,6 +174,8 @@ namespace RTGIScene
 			float4 uvTransform{ 1.0f, 1.0f, 0.0f, 0.0f };  ///< Scale and offset of the texture coordinates
 			std::uint32_t color = 0xFF606060u;             ///< Used until the bake, or permanently without textures. Deep colour for water
 			std::uint32_t shallow = 0xFF606060u;           ///< Shallow colour of water
+			std::uint32_t tint = 0;                        ///< Of hair, skin or a face, with the kind in the top 8 bits
+			float colorScale = 1.0f;                       ///< Base colour multiplier of Advanced Skin
 			std::uint8_t alphaThreshold = 0;
 			std::uint64_t key = 0;
 		};
@@ -229,12 +233,15 @@ namespace RTGIScene
 			bool posed = false;   ///< Posed by its bones
 			bool copied = false;  ///< Has its own copy of the mesh to pose
 			bool moving = false;  ///< In the moving tree
-			bool drifts = false;  ///< Small and keeps moving, such as a butterfly. It is in no tree
+			bool loose = false;   ///< Belongs to a character, can be pushed by Havok, or is a projectile in flight
+			bool drifts = false;  ///< Small and keeps moving, such as a butterfly
 			bool hidden = false;  ///< The game does not draw it at the moment
+			/** @brief Whether it is only in the loose tree. */
+			bool Loose() const { return loose || drifts; }
 			/** @brief Whether the next still tree contains it. */
 			bool Still() const { return !hidden && Rests(); }
 			/** @brief Whether it belongs into the still tree while it is not hidden. */
-			bool Rests() const { return !drifts && (!moving || restsIn); }
+			bool Rests() const { return !Loose() && (!moving || restsIn); }
 		};
 
 		struct MeshResult
@@ -276,7 +283,7 @@ namespace RTGIScene
 		void ReadParticles(Instance& a_instance);
 		void ReadBillboard(Instance& a_instance);
 		void FitPlanes(Instance& a_instance, const RE::NiPoint3& a_center, float a_size);
-		static Material ReadMaterial(RE::BSGeometry& a_geometry);
+		static Material ReadMaterial(RE::BSGeometry& a_geometry, const Material* a_known);
 		static void Steady(Material& a_material, const RE::BSGeometry& a_geometry, TextureMotion& a_motion);
 		/** @brief Current emissive colour of a geometry. */
 		static float3 ReadGlow(RE::BSGeometry& a_geometry);
@@ -301,7 +308,9 @@ namespace RTGIScene
 		void ReceiveStill();
 		void RequestStill();
 		void Move(Instance& a_instance);
-		void UploadMoving();
+		void Settle(Instance& a_instance);
+		/** @brief Builds a small tree and uploads it, apart from its root. */
+		BvhNode UploadTree(std::span<const Placement> a_placements, std::uint32_t a_firstNode, std::uint32_t a_firstInstance);
 		/** @brief Frees unused meshes, the longest unused first, until the buffers have room for these counts of elements or none is left. */
 		void MakeRoom(std::uint32_t a_nodes, std::uint32_t a_triangles, std::uint32_t a_vertices, std::uint32_t a_skin);
 		/** @brief The baked samples for a mesh with a material. Allocates them if it is their first user. */
@@ -364,10 +373,15 @@ namespace RTGIScene
 		std::uint32_t glowCapacity = 0;
 
 		std::unique_ptr<BufferPool> nodePool, trianglePool, vertexPool, samplePool, skinPool;
-		std::unique_ptr<StructuredBuffer> sceneNodes, sceneInstances;  ///< Top level that the probes trace. See kMostMoving for the layout
+		std::unique_ptr<StructuredBuffer> sceneNodes, sceneInstances;  ///< The top level. See kMostMoving for the layout
 		std::uint32_t sceneNodeCapacity = 0, sceneInstanceCapacity = 0;
-		std::vector<Placement> movingPlacements;
-		std::uint32_t placings = 0;  ///< Counts the calls of Place
+		std::vector<Placement> movingPlacements, loosePlacements;
+		BvhNode movingRoot{}, looseRoot{};
+		std::uint32_t placings = 0;                      ///< Counts the calls of Place for scenery
+		std::uint32_t loosePlacings = 0;                 ///< And for loose objects
+		std::uint32_t posedScenery = 0, posedLoose = 0;  ///< Meshes that the last turns posed
+		bool followsLoose = false;                       ///< See Update
+		bool looseFilled = false;                        ///< The loose tree on the GPU is not empty
 		bool placeDue = false;
 		bool joined = false;  ///< The root of the scene is up to date, and the moving tree is empty
 
