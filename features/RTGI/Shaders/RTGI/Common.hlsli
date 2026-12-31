@@ -115,7 +115,6 @@ namespace RTGI
 		uint Turn;               // Counts how often probes were chosen for an update. Tracing, lighting and storing them take a frame each, see RTGI::Phase
 		uint Reflections;        // The settings. 1: on, 2: with characters and loose objects that are not on screen
 		float LightFade;         // How much faster than usual old light is forgotten, per second, as the time of day runs fast
-		float4 RayTurn;          // Rotation of the rays that carry light, a quaternion
 		float3 SunLight;         // For ray hits. SharedData::DirLightColor, but without flashes of lightning
 	};
 
@@ -459,12 +458,11 @@ namespace RTGI
 		return count == FEW_RAYS ? 0 : PLACING_RAYS;
 	}
 
-	// Spherical Fibonacci points. Those that carry light turn in every update, so that a small light does not stay between two of
-	// them. Those that place a probe never do, as it would not settle
+	// Spherical Fibonacci points, the same in every update, so that little changes in a still scene. Neighbours have similar
+	// errors
 	float3 RayDirection(uint ray, uint count)
 	{
-		float3 direction = RayDirections[count == FEW_RAYS ? RAYS_PER_PROBE + ray : ray];
-		return ray < FirstLight(count) ? direction : direction + 2.0 * cross(RayTurn.xyz, cross(RayTurn.xyz, direction) + RayTurn.w * direction);
+		return RayDirections[count == FEW_RAYS ? RAYS_PER_PROBE + ray : ray];
 	}
 
 	// The least share of its light that a probe keeps in an update. The light counts as changed if all RAY_PARTS of the rays find it brighter, or
@@ -472,7 +470,7 @@ namespace RTGI
 	// is a quarter of the light itself, and 0.15 a half
 	float LeastKept(float changed)
 	{
-		static const float KEPT = 0.875, UNCHANGED = 0.05, CHANGED = 0.15;
+		static const float KEPT = 0.75, UNCHANGED = 0.05, CHANGED = 0.15;
 		return KEPT * (1.0 - smoothstep(UNCHANGED, CHANGED, changed));
 	}
 

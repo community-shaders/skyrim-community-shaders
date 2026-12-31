@@ -205,6 +205,7 @@ the background.
 - Off screen, a flame is reflected as an evenly bright shape. Only the average of its texture is known per triangle.
 - Small bright lights spread too far over surfaces with a roughness from 0.5 to 0.7. The few coefficients cannot describe
   them more sharply.
+- A small light can lie in a gap between the fixed rays of a probe and be missing from the diffuse light around it.
 - Lightning lights surfaces directly but does not bounce, and reflections of what is off screen do not show it. During a
   flash, ray hits and the probes' sky keep the light from before it, as the probes would hold on to it for a second or
   longer. Water does show clouds that light up. _Sky Sync_ moves the game's lightning from the sun to the ambient light,

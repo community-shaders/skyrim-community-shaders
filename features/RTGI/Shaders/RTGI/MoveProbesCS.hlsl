@@ -56,11 +56,8 @@ namespace RTGI
 		[loop] for (uint i = 0; i < THREADS; i++)
 			rain += GroupRain[i];
 		float shelter = inactive || !HasSky() ? 0.0 : rain.x / max(rain.y, 1e-6);
-		// Smoothed like the light, as other rays find it in every update. Rounded at random, or small steps would be lost
-		float kept = inactive || info & PROBE_INACTIVE ? 0.0 : History(info, Hysteresis, ProbeAgeRW[probe], LeastKept(0.0));
-		shelter = lerp(shelter * float(PROBE_SHELTER), float(info >> PROBE_SHELTER_SHIFT & PROBE_SHELTER), kept) + HashFloat(probe + Hash(Frame));
 		// Rounded down, so that a share at the limit above is within it for those who read it too
-		ProbeInfoRW[probe] = backfaces * PROBE_BACKFACES / max(traced, 1) | min(uint(shelter), PROBE_SHELTER) << PROBE_SHELTER_SHIFT | (inactive ? PROBE_INACTIVE : 0) | (info & PROBE_ROUGH ? PROBE_RELIT : 0) | (info & PROBE_GRID << PROBE_GRID_SHIFT) |
+		ProbeInfoRW[probe] = backfaces * PROBE_BACKFACES / max(traced, 1) | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inactive ? PROBE_INACTIVE : 0) | (info & PROBE_ROUGH ? PROBE_RELIT : 0) | (info & PROBE_GRID << PROBE_GRID_SHIFT) |
 		                     updates << PROBE_UPDATES_SHIFT | moves << PROBE_MOVES_SHIFT | (woken ? 0 : PROBE_TRACED);
 		ProbeAgeRW[probe] = 0.0;
 	}

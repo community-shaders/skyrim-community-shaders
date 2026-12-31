@@ -422,16 +422,6 @@ namespace
 		context->CSSetShaderResources(112, 1, &a_clouds);
 	}
 
-	// The rotations of a sequence that soon covers all of them evenly: Shoemake's uniform quaternions from the additive
-	// recurrence with the powers of the root of x^4 = x + 1
-	float4 EvenRotation(uint a_index)
-	{
-		const auto share = [&](double a_step) { return static_cast<float>(std::fmod(a_index * a_step, 1.0)); };
-		const float part = share(0.8191725134), first = DirectX::XM_2PI * share(0.6710436067), second = DirectX::XM_2PI * share(0.5497004779);
-		const float a = std::sqrt(1.0f - part), b = std::sqrt(part);
-		return { a * std::sin(first), a * std::cos(first), b * std::sin(second), b * std::cos(second) };
-	}
-
 	// Spherical Fibonacci points, sorted so that the rays of a thread group have similar directions
 	std::vector<float3> RayDirections(uint a_count)
 	{
@@ -1267,7 +1257,6 @@ void RTGI::UpdateConstants()
 	data.updateBudget = turnTime * static_cast<float>(settings.UpdatesPerSecond) * (1.0f + std::clamp(lightFade - kSlowFade, 0.0f, 1.0f));
 	data.turnTime = turnTime;
 	data.turn = turn;
-	data.rayTurn = EvenRotation(turn);
 	data.reflections = settings.Reflections ? 1 + settings.ReflectLoose : 0;
 	data.lightFade = lightFade;
 	if (const auto& light = State::GetSharedData().DirLightColor; !Flashes() || sunLight == float3{})

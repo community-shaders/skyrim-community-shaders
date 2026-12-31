@@ -201,7 +201,6 @@ private:
 		uint turn;
 		uint reflections;
 		float lightFade;
-		float4 rayTurn;
 		float3 sunLight;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);

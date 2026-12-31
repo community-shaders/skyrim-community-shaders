@@ -160,17 +160,16 @@ first releases the probes of the old place, and the second adds those of the new
 
 The rays of a turn are stored until its end. There are at most 524288, in 12 MB.
 
-**Directions.** The rays that carry light turn together in every update, by a sequence of rotations that covers all of
-them evenly. With fixed directions the gaps between the rays never close: a probe misses a small light that lies in one,
-its neighbour finds it, and the floor between them shows dark patches. Against a long average, the light on screen was
-typically off by 3.1 % in Dragonsreach and 3.8 % in the Bannered Mare with fixed rays, and by 1.1 % and 0.9 % with
-turning ones. In turn every update finds something else, which the history below has to hide. From one picture to the
-next, 0.7 seconds later, the light changed by 0.8 % and 1.1 % before, and by 1.2 % and 1.4 % now. About 0.8 % of each
-does not come from the probes.
+**Directions.** The rays have the same directions in every update, and always hit the same leaves. In a still scene an
+update then finds what the one before has found, and the light does not change. Neighbours share the directions, so that
+they have similar errors. The price is that the gaps between the rays never close: a small light that lies in one is
+missed, and the floor below can show dark patches. Against a long average over many directions, the light on screen is
+typically off by 3.1 % in Dragonsreach and 3.8 % in the Bannered Mare. Rays that turn in every update bring this down to
+1.1 % and 0.9 %, but then the light changes slowly and shows as moving blotches when the camera stands still.
 
-The first 32 rays carry no light and never turn, or a probe would not settle. They decide about relocation and activity.
-In an update with only 64 rays, all of them carry light and tell whether the probe is active, but do not move it:
-`SettleProbesCS` has just placed it with the rays of a whole update, whose directions differ.
+The first 32 rays carry no light. They decide about relocation and activity. In an update with only 64 rays, all of them
+carry light and tell whether the probe is active, but do not move it: `SettleProbesCS` has just placed it with the rays
+of a whole update, whose directions differ.
 
 **Order.** `ScheduleProbesCS` picks the probes of a turn in an order that follows that of Lumen:
 
@@ -196,9 +195,9 @@ that class fills the rest of the budget. When the camera turns, many probes sudd
 budget is traced then, and the rest stays due.
 
 **Blending.** _Hysteresis_ is the share of the old value that is left after 1/60 s, 97 % by default, so the speed of
-changes does not depend on the frame rate. An update keeps at least 87.5 %, as its rays differ from those of the last
-one. This limit applies to all probes that wait for more than about 0.07 s. Without it, a probe that has waited for a
-second would replace most of its light with the result of a single update, and its noise would be visible as flicker.
+changes does not depend on the frame rate. An update keeps at least 75 %, like in Lumen. This limit applies to all
+probes that wait for more than about 0.16 s. Without it, a probe that has waited for a second would replace most of its
+light with the result of a single update, and its noise would be visible as flicker.
 
 If the light itself changes, the limit must not hold it back. For the irradiance, the rays of an update are split into
 four parts that each cover the whole sphere. Only if all four find a texel darker, or all four brighter, has its light
@@ -214,7 +213,7 @@ clock of the game runs: 20 times the hours that pass in a second are added to th
 usual timescale of 20 this is a ninth per second. From a timescale of about 45 on the budget grows, and from 225 on
 twice as many probes are updated.
 
-The map for the harmonics also keeps at least 87.5 % per update, as only a few rays reach the narrow lobe of a texel. A
+The map for the harmonics also keeps at least 75 % per update, as only a few rays reach the narrow lobe of a texel. A
 texel changes the less, the fewer rays of the update reached it. If the light itself changes, they must not wait that
 long. The same four parts of the rays decide about that, with the same limits: the summed light of the rays of a part is
 compared with that of the map in their directions. It is the sum of the light itself, not of a root of it. The map is
