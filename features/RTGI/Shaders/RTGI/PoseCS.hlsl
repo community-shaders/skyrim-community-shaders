@@ -1,14 +1,14 @@
 #include "RTGI/Bvh.hlsli"
 
 // Poses characters and skinned scenery, such as banners. Every posed mesh has its own copy of the triangles and nodes of its rest pose.
-// The first variant skins the triangles like the game's vertex shaders do. REFIT then fits the nodes to them, one level per
-// dispatch from the deepest up. The shape of the tree stays that of the rest pose
+// The first variant skins the triangles like the game's vertex shaders do. REFIT then fits the nodes to them, with one group
+// per mesh that goes through the levels of its tree from the deepest up. The shape of the tree stays that of the rest pose
 
 struct Batch
 {
 	uint from;   // First triangle or node of the rest pose
 	uint to;     // First one of the copy
-	uint count;  // At most 64
+	uint count;  // Up to 64 triangles, or all nodes of a level
 	uint mesh;   // Index into PosedMeshes
 };
 
@@ -18,11 +18,14 @@ struct PosedMesh
 	uint firstSkin;
 	uint firstNode;  // Of the copy
 	uint firstTriangle;
+	uint firstLevel;  // After FirstLevel
+	uint levels;
 };
 
 cbuffer PoseCB : register(b0)
 {
-	uint FirstBatch;
+	uint FirstLevel;  // Where the batches of nodes start, after those of the triangles
+	uint MostLevels;  // Of any mesh
 };
 
 StructuredBuffer<Batch> Batches : register(t0);
@@ -47,9 +50,8 @@ float3 Pose(float3 position, PosedMesh mesh, uint vertex)
 	return posed;
 }
 
-void Process(Batch batch, uint index)
+void PoseTriangle(Batch batch, PosedMesh mesh, uint index)
 {
-	PosedMesh mesh = PosedMeshes[batch.mesh];
 	RTGI::BvhTriangle t = TrianglesRW[batch.from + index];
 	float3 v0 = Pose(t.v0, mesh, t.vertices01 & 0xFFFF);
 	float3 v1 = Pose(t.v0 + t.e1, mesh, t.vertices01 >> 16);
@@ -59,11 +61,16 @@ void Process(Batch batch, uint index)
 	t.e2 = v2 - v0;
 	TrianglesRW[batch.to + index] = t;
 }
+
+[numthreads(64, 1, 1)] void main(uint group : SV_GroupID, uint index : SV_GroupIndex) {
+	Batch batch = Batches[group];
+	if (index < batch.count)
+		PoseTriangle(batch, PosedMeshes[batch.mesh], index);
+}
 #else
-void Process(Batch batch, uint index)
+void FitNode(Batch batch, PosedMesh mesh, uint index)
 {
 	static const float STEPS = 254.0;  // Mirrors Builder::Pack, which this repeats for the posed bounds
-	PosedMesh mesh = PosedMeshes[batch.mesh];
 	RTGI::BvhNode node = NodesRW[batch.from + index];
 	uint inner = node.scale >> 24;
 	float3 low[8], high[8];
@@ -121,10 +128,18 @@ void Process(Batch batch, uint index)
 	}
 	NodesRW[batch.to + index] = node;
 }
-#endif
 
-[numthreads(64, 1, 1)] void main(uint group : SV_GroupID, uint index : SV_GroupIndex) {
-	Batch batch = Batches[FirstBatch + group];
-	if (index < batch.count)
-		Process(batch, index);
+[numthreads(64, 1, 1)] void main(uint group : SV_GroupID, uint thread : SV_GroupIndex) {
+	PosedMesh mesh = PosedMeshes[group];
+	[loop] for (uint level = 0; level < MostLevels; level++)
+	{
+		if (level < mesh.levels) {
+			Batch batch = Batches[FirstLevel + mesh.firstLevel + level];
+			[loop] for (uint i = thread; i < batch.count; i += 64)
+				FitNode(batch, mesh, i);
+		}
+		// The next level reads these nodes
+		DeviceMemoryBarrierWithGroupSync();
+	}
 }
+#endif

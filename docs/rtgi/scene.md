@@ -166,14 +166,19 @@ object that uses it has its own copy of the triangles and nodes, which two compu
 
 1. Each triangle is skinned with the four bone weights per vertex that the game's vertex shaders use. The bone matrices
    are the game's own, so the pose is the one on the screen.
-2. The nodes are refitted to the triangles, one tree level per dispatch from the deepest up. The shape of the tree stays
+2. The nodes are refitted to the triangles, level by level from the deepest up. The shape of the tree stays
    that of the rest pose. Rays then visit a few more nodes than in a new tree, but no tree has to be built.
 
-Characters are posed in every frame, as rays start on the surface that the screen shows and would hit an older pose of
-it. Scenery is with every second build of the moving tree, as the probes do not need every pose of a banner, or at once
-if it is new. At most a million triangles are posed at once, those of the nearest objects first. Beyond 3500 units (50
-m) scenery keeps its last pose, and characters are left out. The bounds of a posed mesh are those of its bones' rest
-boxes under the current pose, which always contain it.
+Rays start on the surface that the screen shows, and would hit an older pose of it. A character is therefore posed in
+every frame within 350 units (5 m), and less often further away, in proportion to its distance, but at least in every
+eighth frame. An old pose is then never more than a few pixels off. In between it moves and turns with its skeleton.
+Banners and other skinned scenery are posed in every sixth frame at most, as the probes do not need every pose of them.
+All meshes of a skeleton are posed together.
+
+To spread the cost evenly, what is most overdue is first, and some are posed ahead of their time until a frame has as
+many triangles as all frames have on average. At most 131,072 triangles are posed per frame. Beyond 3500 units (50 m)
+scenery keeps its last pose, and characters are left out. The bounds of a posed mesh are those of its bones' rest boxes
+under the current pose, which always contain it.
 
 Simplification keeps the vertices that do not clearly follow a single bone, as the rest pose does not show how those
 places bend. Parts of the body that armour hides are left out. Faces keep the expression they had when they were loaded.

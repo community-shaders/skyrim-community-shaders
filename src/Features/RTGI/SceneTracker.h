@@ -35,7 +35,7 @@ namespace RTGIScene
 			std::uint64_t bytes = 0;  ///< Of the pools for meshes
 			float cpuMs = 0.0f;
 			float cpuPeakMs = 0.0f;
-			std::uint32_t posedMeshes = 0;  ///< In the last frames that posed them
+			std::uint32_t posedMeshes = 0;  ///< In the last frame
 			float movingMs = 0.0f;          ///< Time per frame to build the moving and the loose tree
 		};
 
@@ -213,6 +213,8 @@ namespace RTGIScene
 			std::uint8_t kind = 0;          ///< EffectKind of an effect
 			std::uint8_t room = 0;          ///< 1 + index in rooms, or 0 without one
 			Placement pose{};               ///< Its own copy of the mesh in the last pose, if copied
+			RE::NiTransform posedAt;        ///< World transform of the skeleton in that pose
+			std::uint64_t posedIn = 0;      ///< Frame of that pose
 			std::uint64_t walk = 0;         ///< Index of the walk that last visited it
 			std::uint64_t movingUntil = 0;  ///< Frame until which its transform is read every frame
 			std::uint64_t restsIn = 0;      ///< Index of the first still tree that contains it again, or 0 while it moves
@@ -221,6 +223,7 @@ namespace RTGIScene
 			std::uint32_t moves = 0;        ///< Moves since it last rested
 			bool posed = false;             ///< Posed by its bones
 			bool copied = false;            ///< Has its own copy of the mesh to pose
+			bool poseDue = false;           ///< Gets a new pose in this frame
 			bool moving = false;            ///< In the moving tree
 			bool loose = false;             ///< Belongs to a character, can be pushed by Havok, or is a projectile in flight
 			bool drifts = false;            ///< Small and keeps moving, such as a butterfly
@@ -363,12 +366,10 @@ namespace RTGIScene
 		std::uint32_t sceneNodeCapacity = 0, sceneInstanceCapacity = 0;
 		std::vector<Placement> movingPlacements, loosePlacements;
 		BvhNode movingRoot{};
-		std::uint32_t placings = 0;                      ///< Counts the calls of Place for scenery
-		std::uint32_t posedScenery = 0, posedLoose = 0;  ///< Meshes that the last turns posed
-		bool followsLoose = false;                       ///< See Update
+		bool followsLoose = false;  ///< See Update
 		bool placeDue = false;
 
-		/** @brief Up to 64 triangles or nodes that one thread group of PoseCS processes. Mirrors PoseCS.hlsl. */
+		/** @brief Up to 64 triangles or all nodes of a tree level. Mirrors PoseCS.hlsl. */
 		struct PoseBatch
 		{
 			std::uint32_t from, to, count, mesh;
@@ -376,12 +377,14 @@ namespace RTGIScene
 		/** @brief A posed mesh. Mirrors PoseCS.hlsl. */
 		struct PosedMesh
 		{
-			std::uint32_t firstBone, firstSkin, firstNode, firstTriangle;
+			std::uint32_t firstBone, firstSkin, firstNode, firstTriangle, firstLevel, levels;
 		};
+		/** @brief Sets poseDue of the meshes that are posed in this frame. a_nearest is sorted by distance. */
+		void ChoosePoses(std::span<const std::pair<float, Instance*>> a_nearest);
 		bool Pose(Instance& a_instance);
 		void ReleaseCopy(Instance& a_instance);
 		void RunPoses(const PoseShaders& a_shaders);
-		std::vector<std::vector<PoseBatch>> poseBatches;  ///< The triangles, then the nodes of each tree level
+		std::vector<PoseBatch> poseTriangles, poseLevels;  ///< The latter from the deepest level of each mesh up
 		std::vector<PosedMesh> posedMeshes;
 		std::vector<float4> poseBones;  ///< Three matrix rows per bone
 		std::unique_ptr<StructuredBuffer> poseBatchBuffer, posedMeshBuffer, poseBoneBuffer;

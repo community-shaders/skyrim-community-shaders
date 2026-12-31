@@ -2213,12 +2213,9 @@ namespace RTGIScene
 
 	void SceneTracker::Place(const float3& a_eye, const PoseShaders& a_shaders, bool a_scenery, bool a_loose)
 	{
-		constexpr float kReach = 3500.0f;                   // Distance up to which meshes are posed and loose objects are placed, in units
-		constexpr float kKeep = 1.25f * kReach;             // Up to which a loose object keeps its copy of a mesh
-		constexpr std::uint32_t kMostTriangles = 1u << 20;  // Posed per frame
+		constexpr float kReach = 3500.0f;        // Distance up to which meshes are posed and loose objects are placed, in units
+		constexpr float kKeep = 1.25f * kReach;  // Up to which a loose object keeps its copy of a mesh
 		const auto start = Clock::now();
-		constexpr std::uint32_t kPoseTurns = 2;  // The probes do not need every pose of a banner
-		const bool shaders = a_shaders.triangles && a_shaders.nodes, poses = a_scenery && placings++ % kPoseTurns == 0;
 		if (a_scenery) {
 			placeDue = false;
 			movingPlacements.clear();
@@ -2228,8 +2225,8 @@ namespace RTGIScene
 		loosePlacements.clear();
 		posedMeshes.clear();
 		poseBones.clear();
-		for (auto& batches : poseBatches)
-			batches.clear();
+		poseTriangles.clear();
+		poseLevels.clear();
 		const auto place = [&](const Instance& a_instance, Placement a_placement) {
 			if (!Placed(a_placement.world))
 				return;
@@ -2240,6 +2237,13 @@ namespace RTGIScene
 		};
 		const auto whole = [](const Instance& a_instance, const RE::NiTransform& a_world) {
 			return Placement{ a_world, a_instance.mesh->bounds, a_instance.mesh->firstNode, a_instance.mesh->firstTriangle, 0, 0 };
+		};
+		// The last pose, moved with the skeleton since then
+		const auto lastPose = [this](const Instance& a_instance) {
+			auto placement = a_instance.pose;
+			if (a_instance.skeleton && a_instance.posedIn != frame)
+				placement.world = a_instance.skeleton->world * (a_instance.posedAt.Invert() * placement.world);
+			return placement;
 		};
 		const auto distanceTo = [&](const Instance& a_instance) {
 			const auto& bound = a_instance.geometry->worldBound;
@@ -2270,12 +2274,12 @@ namespace RTGIScene
 				reached.emplace_back(distance, &instance);
 			} else if (instance.copied) {
 				// Distant scenery keeps its last pose
-				place(instance, instance.pose);
+				place(instance, lastPose(instance));
 			}
 		}
-		// The nearest first, as only so many triangles are posed
 		std::ranges::sort(reached);
-		std::uint32_t triangles = 0, posed = 0;
+		if (a_shaders.triangles && a_shaders.nodes)
+			ChoosePoses(reached);
 		for (const auto& [distance, instance] : reached) {
 			const bool loose = instance->Loose();
 			if (loose && (loosePlacements.size() >= kMostLoose || !IsShown(*instance->geometry)))
@@ -2284,23 +2288,16 @@ namespace RTGIScene
 			// Without a copy it would be in its rest pose
 			if (!instance->posed) {
 				place(*instance, unposed());
-			} else if (shaders && (loose || poses || !instance->copied) && triangles + instance->mesh->triangleCount <= kMostTriangles && Pose(*instance)) {
-				triangles += instance->mesh->triangleCount;
-				posed += loose;
-				place(*instance, instance->pose);
-			} else if (instance->copied) {
-				place(*instance, instance->pose);
+			} else if ((instance->poseDue && Pose(*instance)) || instance->copied) {
+				place(*instance, lastPose(*instance));
 			} else if (!loose) {
 				place(*instance, unposed());
 			}
 		}
 		if (a_scenery)
 			statistics.moving = static_cast<std::uint32_t>(movingPlacements.size());
-		if (poses)
-			posedScenery = static_cast<std::uint32_t>(posedMeshes.size()) - posed;
-		posedLoose = posed;
 		statistics.loose = static_cast<std::uint32_t>(loosePlacements.size());
-		statistics.posedMeshes = posedScenery + posedLoose;
+		statistics.posedMeshes = static_cast<std::uint32_t>(posedMeshes.size());
 
 		if (a_scenery)
 			movingRoot = UploadTree(std::span(movingPlacements).first(std::min<std::size_t>(movingPlacements.size(), kMostMoving)), kMovingNodes, 0);
@@ -2320,6 +2317,49 @@ namespace RTGIScene
 		sceneNodes->UpdateRange(nodes.data() + 1, a_firstNode * sizeof(BvhNode), (nodes.size() - 1) * sizeof(BvhNode));
 		sceneInstances->UpdateRange(placed.data(), a_firstInstance * sizeof(BvhInstance), placed.size() * sizeof(BvhInstance));
 		return nodes.front();
+	}
+
+	// Decides which meshes get a new pose in this frame. Each character has an interval that grows with its distance. Those
+	// whose interval is over are posed, and further ones ahead of time while the frame has less to do than the average one, which
+	// spreads the work evenly. The meshes of a character share a pose, or its armour would come apart from its body
+	void SceneTracker::ChoosePoses(std::span<const std::pair<float, Instance*>> a_nearest)
+	{
+		constexpr float kEveryFrame = 350.0f;               // Distance up to which characters are posed in every frame, in units
+		constexpr float kLongest = 8.0f;                    // Longest interval, in frames
+		constexpr float kScenery = 6.0f;                    // Shortest one of scenery. The probes do not need every pose of a banner
+		constexpr std::uint32_t kMostTriangles = 1u << 17;  // Posed per frame
+		struct Skeleton
+		{
+			float overdue = 0.0f;  // Frames since the last pose, relative to the interval
+			std::uint32_t triangles = 0;
+			std::vector<Instance*> parts;
+		};
+		std::vector<Skeleton> skeletons;
+		std::unordered_map<const RE::NiAVObject*, std::size_t> indices;
+		float average = 0.0f;
+		for (const auto& [distance, instance] : a_nearest) {
+			instance->poseDue = false;
+			if (!instance->posed || (instance->Loose() && !IsShown(*instance->geometry)))
+				continue;
+			const auto [it, added] = indices.try_emplace(instance->skeleton.get(), skeletons.size());
+			if (added)
+				skeletons.emplace_back();
+			auto& skeleton = skeletons[it->second];
+			const float interval = std::clamp(distance / kEveryFrame, instance->Loose() ? 1.0f : kScenery, kLongest);
+			skeleton.overdue = std::max(skeleton.overdue, instance->copied ? static_cast<float>(frame - instance->posedIn) / interval : FLT_MAX);
+			skeleton.triangles += instance->mesh->triangleCount;
+			skeleton.parts.push_back(instance);
+			average += static_cast<float>(instance->mesh->triangleCount) / interval;
+		}
+		std::ranges::stable_sort(skeletons, std::greater{}, &Skeleton::overdue);
+		std::uint32_t triangles = 0;
+		for (const auto& skeleton : skeletons) {
+			if (triangles && static_cast<float>(triangles + skeleton.triangles) > (skeleton.overdue >= 1.0f ? static_cast<float>(kMostTriangles) : average))
+				continue;
+			triangles += skeleton.triangles;
+			for (auto* part : skeleton.parts)
+				part->poseDue = true;
+		}
 	}
 
 	// Reads the pose of a mesh and queues its triangles and nodes. False if it has no valid pose
@@ -2368,18 +2408,17 @@ namespace RTGIScene
 		a_instance.pose.world = {};
 		a_instance.pose.world.translate = origin;
 		a_instance.pose.bounds = posed;
+		a_instance.posedAt = a_instance.skeleton ? a_instance.skeleton->world : RE::NiTransform{};
+		a_instance.posedIn = frame;
 
 		const auto index = static_cast<std::uint32_t>(posedMeshes.size());
-		posedMeshes.push_back({ firstBone, mesh.firstSkin, a_instance.pose.firstNode, a_instance.pose.firstTriangle });
-		const auto queue = [&](std::size_t a_list, std::uint32_t a_from, std::uint32_t a_to, std::uint32_t a_begin, std::uint32_t a_end) {
-			if (poseBatches.size() <= a_list)
-				poseBatches.resize(a_list + 1);
-			for (auto first = a_begin; first < a_end; first += kGroup)
-				poseBatches[a_list].push_back({ a_from + first, a_to + first, std::min(kGroup, a_end - first), index });
-		};
-		queue(0, mesh.firstTriangle, a_instance.pose.firstTriangle, 0, mesh.triangleCount);
-		for (std::size_t level = 0; level + 1 < mesh.levels.size(); ++level)
-			queue(level + 1, mesh.firstNode, a_instance.pose.firstNode, mesh.levels[level], mesh.levels[level + 1]);
+		const auto levels = static_cast<std::uint32_t>(mesh.levels.size()) - 1;
+		posedMeshes.push_back({ firstBone, mesh.firstSkin, a_instance.pose.firstNode, a_instance.pose.firstTriangle, static_cast<std::uint32_t>(poseLevels.size()), levels });
+		for (std::uint32_t first = 0; first < mesh.triangleCount; first += kGroup)
+			poseTriangles.push_back({ mesh.firstTriangle + first, a_instance.pose.firstTriangle + first, std::min(kGroup, mesh.triangleCount - first), index });
+		// A node's bounds come from its children
+		for (auto level = levels; level-- > 0;)
+			poseLevels.push_back({ mesh.firstNode + mesh.levels[level], a_instance.pose.firstNode + mesh.levels[level], mesh.levels[level + 1] - mesh.levels[level], index });
 		return true;
 	}
 
@@ -2390,13 +2429,9 @@ namespace RTGIScene
 				globals::profiler->MarkPassSkipped(pass);
 			return;
 		}
-		std::vector<PoseBatch> batches;
-		std::vector<std::uint32_t> firsts;
-		for (const auto& list : poseBatches) {
-			firsts.push_back(static_cast<std::uint32_t>(batches.size()));
-			batches.insert(batches.end(), list.begin(), list.end());
-		}
-		UploadDynamic(poseBatchBuffer, poseBatchCapacity, batches, "RTGI::PoseBatches");
+		const auto groups = static_cast<UINT>(poseTriangles.size());
+		poseTriangles.insert(poseTriangles.end(), poseLevels.begin(), poseLevels.end());
+		UploadDynamic(poseBatchBuffer, poseBatchCapacity, poseTriangles, "RTGI::PoseBatches");
 		UploadDynamic(posedMeshBuffer, posedMeshCapacity, posedMeshes, "RTGI::PosedMeshes");
 		UploadDynamic(poseBoneBuffer, poseBoneCapacity, poseBones, "RTGI::PoseBones");
 
@@ -2405,23 +2440,16 @@ namespace RTGIScene
 		std::array<ID3D11UnorderedAccessView*, 2> outputs{ nodePool->UAV(), trianglePool->UAV() };
 		context->CSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
 		context->CSSetUnorderedAccessViews(0, static_cast<UINT>(outputs.size()), outputs.data(), nullptr);
-		const auto run = [&](std::size_t a_list) {
-			if (poseBatches[a_list].empty())
-				return;
-			poseConstants->Update(DirectX::XMUINT4{ firsts[a_list], 0, 0, 0 });
-			ID3D11Buffer* constants = poseConstants->CB();
-			context->CSSetConstantBuffers(0, 1, &constants);
-			context->Dispatch(static_cast<UINT>(poseBatches[a_list].size()), 1, 1);
-		};
+		poseConstants->Update(DirectX::XMUINT4{ groups, std::ranges::max(posedMeshes, {}, &PosedMesh::levels).levels, 0, 0 });
+		ID3D11Buffer* constants = poseConstants->CB();
+		context->CSSetConstantBuffers(0, 1, &constants);
 		globals::profiler->BeginPass(kPosePasses[0]);
 		context->CSSetShader(a_shaders.triangles, nullptr, 0);
-		run(0);
+		context->Dispatch(groups, 1, 1);
 		globals::profiler->EndPass();
-		// A node's bounds come from its children, so the deepest level is first
 		globals::profiler->BeginPass(kPosePasses[1]);
 		context->CSSetShader(a_shaders.nodes, nullptr, 0);
-		for (auto list = poseBatches.size(); list-- > 1;)
-			run(list);
+		context->Dispatch(static_cast<UINT>(posedMeshes.size()), 1, 1);
 		globals::profiler->EndPass();
 		views = {};
 		outputs = {};
