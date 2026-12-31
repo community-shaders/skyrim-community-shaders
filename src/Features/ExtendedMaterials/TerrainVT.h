@@ -40,13 +40,12 @@ public:
 	/// Readbacks a tile must go unrequested before it can be evicted. The 1/8-res feedback flickers
 	/// between neighbouring pages, so a shorter age evicts pages still on screen.
 	static constexpr uint32_t kEvictAge = 16;
-	/// Requested pages above which the upscaler's mip bias eases off, and below which it returns. The gap keeps the
-	/// bias still in a steady view, and the tiles above it hold pages that left the view within kEvictAge.
-	static constexpr uint32_t kRequestsHigh = kTilesX * kTilesY * 15 / 16;
-	static constexpr uint32_t kRequestsLow = kTilesX * kTilesY * 7 / 8;
-	/// Mips per readback: easing is quick, so allocations stop failing; the return is slow, so a turn does not pump it.
-	static constexpr float kBiasEaseStep = 1.0f / 64.0f;
-	static constexpr float kBiasReturnStep = 1.0f / 256.0f;
+	/// Tiles in demand (TileDemand) above which the upscaler's mip bias eases off, and below which it returns. The gap
+	/// keeps the bias still in a steady view.
+	static constexpr uint32_t kDemandHigh = kTilesX * kTilesY;
+	static constexpr uint32_t kDemandLow = kDemandHigh * 15 / 16;
+	/// Mips per readback. Demand stays high for kEvictAge readbacks after a turn, which moves the bias by only 1/16.
+	static constexpr float kBiasEaseStep = 1.0f / 256.0f;
 	/// Covers the strongest bias, about -2.6 with DLSS Ultra Performance.
 	static constexpr float kMaxBiasEase = 3.0f;
 	static constexpr uint32_t kPageTableSlot = 23;  // EM_VT_PAGE_TABLE_SLOT
@@ -156,7 +155,7 @@ public:
 	void InvalidateAll();
 
 	/**
-	 * @brief The upscaler's mip bias, eased towards 0 while the requested pages nearly fill the pool.
+	 * @brief The upscaler's mip bias, eased towards 0 while more tiles are in demand than the pool holds.
 	 * @param mipBias SharedDataCB::MipBias, 0 or negative.
 	 */
 	float LimitMipBias(float mipBias) const { return std::min(mipBias + biasEase, 0.0f); }
@@ -196,6 +195,15 @@ private:
 
 	/** @brief Decodes the newest readable staging buffer into the request set. */
 	void ReadbackFeedback();
+
+	/** @brief True once a tile's page has gone unrequested for kEvictAge readbacks. */
+	bool Evictable(const Tile& tile) const { return tile.lastRequested + kEvictAge <= readbackSerial; }
+
+	/**
+	 * @brief Tiles needed to show every requested page: those no other page can take yet, and one per page without a tile.
+	 * @param pagesWithoutTile Requested pages that have no tile.
+	 */
+	uint32_t TileDemand(uint32_t pagesWithoutTile) const;
 
 	/** @brief Frees a tile: clears its page-table entry when it still points there. */
 	void Evict(uint32_t tileIndex);
