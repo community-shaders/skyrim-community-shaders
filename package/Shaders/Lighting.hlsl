@@ -2752,18 +2752,19 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(CS_SKIN_SHADING)
 	if (skinEnabled) {
-		const float extraRoughness = BRDF::F_Schlick(0.04f, saturate(dot(worldNormal.xyz, viewDirection))) * skinData.fuzzParams.w;
-		material.Roughness = saturate(skinData.skinParams.x - skinData.skinParams.z * material.Glossiness);
-		material.RoughnessSecondary = skinData.skinParams.y;
+		Skin::Lobes lobes = (Skin::Lobes)0;
+		lobes.Roughness = Skin::TextureRoughness(skinData.skinParams.x, skinData.skinParams.z, material.Glossiness);
+		lobes.RoughnessSecondary = skinData.skinParams.y;
 		if (hasSkinExtra) {
-			material.Roughness = skinRoughness * skinData.physicalParams.x;
-			material.RoughnessSecondary = skinRoughness * skinData.physicalParams.y;
+			lobes.Roughness = skinRoughness * skinData.physicalParams.x;
+			lobes.RoughnessSecondary = skinRoughness * skinData.physicalParams.y;
 		}
-		material.Roughness = clamp(material.Roughness + extraRoughness, 0.02f, 1.0f);
-		material.RoughnessSecondary = clamp(material.RoughnessSecondary + extraRoughness, 0.02f, 1.0f);
+		Skin::AddEdgeRoughness(lobes, saturate(dot(worldNormal.xyz, viewDirection)), skinData.fuzzParams.w);
+		material.Roughness = lobes.Roughness;
+		material.RoughnessSecondary = lobes.RoughnessSecondary;
 		material.SecondarySpecIntensity = skinData.skinParams2.x;
 		material.Thickness = 1.0f - saturate(skinsk.x);
-		material.F0 = hasSkinExtra ? 0.08f * skinSpecular * skinData.physicalParams.z : skinData.skinParams2.zzz;
+		material.F0 = Skin::SpecularF0(hasSkinExtra, skinSpecular, skinData.physicalParams.z, skinData.skinParams2.z);
 		material.AO = saturate(skinAO);
 		material.Curvature = Skin::CalculateCurvature(worldNormal.xyz);
 		material.FuzzWeight = skinData.fuzzParams.x * skinFuzzMask;
@@ -3220,9 +3221,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		if defined(CS_SKIN_SHADING)
 	if (skinEnabled) {
 		float NdotV = saturate(abs(dot(dirLightContext.worldNormal, dirLightContext.viewDir)) + EPSILON_DOT_CLAMP);
-		// Approximate the mixed GGX lobe with the roughness used by its visibility term.
-		float averageRoughness = lerp(material.Roughness, material.RoughnessSecondary, material.SecondarySpecIntensity);
-		material.DirectSpecularEnergyCompensation = BRDF::GGXEnergyCompensation(averageRoughness, NdotV, material.F0);
+		material.DirectSpecularEnergyCompensation = Skin::SpecularEnergyCompensation(Skin::GetLobes(material), NdotV);
 	}
 #		endif
 #		if defined(CS_HAIR_SHADING)
@@ -3710,7 +3709,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(CS_SKIN_SHADING) && defined(SSS) && defined(DEFERRED)
-	const float skinDiffuseAO = skinEnabled ? saturate(Skin::DiffuseAO(material)) : 1.0f;
+	const float skinDiffuseAO = skinEnabled ? saturate(Skin::DiffuseAO(material.BaseColor, material.AO)) : 1.0f;
 #	endif
 
 #	if defined(WETNESS_EFFECTS)

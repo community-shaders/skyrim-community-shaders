@@ -475,7 +475,11 @@ void TerrainVT::FinishPage(const Page& page, bool complete)
 	tile.ready = complete;
 	++(complete ? counters.finished : counters.incomplete);
 	tile.lastRequested = readbackSerial;
-	*TableEntry(page) = Entry(page);
+	auto* entry = TableEntry(page);
+	// The page 64 pages away would stay ready but never show again.
+	if (*entry && *entry != Entry(page))
+		Evict(((*entry >> 8) & 0xFFu) * kTilesX + (*entry & 0xFFu));
+	*entry = Entry(page);
 	dirtyMips |= 1u << page.mip;
 }
 
