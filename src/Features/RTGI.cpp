@@ -79,13 +79,11 @@ namespace
 	constexpr uint kCacheView = 38;  // The slots, then the light. Only the state for TraceProbesCS.hlsl
 	constexpr uint kColorView = 15;
 	constexpr uint kReflectorView = 16;
-	constexpr uint kCubeMapView = 13;
 	constexpr uint kInteriorSuns = 3;
 	constexpr float kMostBoost = 4.0f;
 	constexpr uint kDepthView = 12;
 	constexpr uint kRadianceView = 18;
 	constexpr uint kSkyShareView = 22;
-	constexpr uint kGlowView = 23;              // Mirrors Bvh.hlsli
 	constexpr uint kForwardOcclusionView = 58;  // Mirrors LightOcclusion.hlsli
 	constexpr uint kForwardTableView = 32;
 	constexpr uint kForwardVolumeView = 34;
@@ -248,7 +246,7 @@ namespace
 	}
 
 	// The view of the texture itself writes the first mip
-	std::unique_ptr<Texture2D> MakeTexture(uint a_width, uint a_height, DXGI_FORMAT a_format, const char* a_name, uint a_mips = 1, uint a_binds = 0)
+	std::unique_ptr<Texture2D> MakeTexture(uint a_width, uint a_height, DXGI_FORMAT a_format, const char* a_name, uint a_mips = 1)
 	{
 		D3D11_TEXTURE2D_DESC desc{};
 		desc.Width = a_width;
@@ -257,7 +255,7 @@ namespace
 		desc.ArraySize = 1;
 		desc.Format = a_format;
 		desc.SampleDesc.Count = 1;
-		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | a_binds;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 		auto texture = std::make_unique<Texture2D>(desc, a_name);
 		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
 		srv.Format = a_format;
@@ -694,6 +692,8 @@ void RTGI::CreatePackedDepth(uint a_width, uint a_height)
 // The game repeats this whenever the size of the screen changes
 void RTGI::SetupResources()
 {
+	// What is still bound would not be freed
+	UnbindForward();
 	ReleaseResources();
 	try {
 		CreateResources();
@@ -706,6 +706,7 @@ void RTGI::SetupResources()
 			tracker->Stop();
 		UseGameOcclusion(true);
 		KeepReflectionPass(false);
+		globals::deferred->ClearShaderCache();  // They were compiled for RTGI
 	}
 }
 
@@ -1602,6 +1603,9 @@ void RTGI::GatherScreen()
 		Bind({}, { volumeLight->uav.get() });
 		Run(kGatherVolume, "RTGI::GatherVolume", kVolume.x / kColumns, kVolume.y);
 		Bind({}, {});
+	} else if (settings.DebugView) {
+		constexpr float black[4]{};
+		context->ClearUnorderedAccessViewFloat(irradianceTexture->uav.get(), black);
 	}
 }
 

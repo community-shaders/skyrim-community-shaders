@@ -8,12 +8,14 @@
 #include "RTGI/Reflections.hlsli"
 #include "RTGI/Screen.hlsli"
 
-// Reflections that are sharper than the probes can show: those of water, with WATER defined, and else those of smooth surfaces
-// in the G-buffer. All rays are those of a perfect mirror without waves, or with the normal map only as far as it turns whole areas, one per area
-// of 4x4 pixels, so that together they show a clean image. For surfaces, BlurReflectionsCS then spreads it by the roughness and keeps a history, and UpscaleReflectionsCS
-// moves the result with the normal map or the waves. SelectReflectionsCS lists the areas with such surfaces, and nothing runs
-// elsewhere. ReflectionDepthCS prepares the depth, and FollowReflectionsCS follows the rays over the screen. Where they leave it or pass
-// behind something, TraceReflectionsCS follows one ray per tile of 8x8 pixels into the scene of the probes, and FillReflectionsCS hands its light to the areas
+// Reflections that are sharper than the probes can show: those of water, with WATER defined, and else those of smooth
+// surfaces in the G-buffer. All rays are those of a perfect mirror without waves, and with the normal map only as far as it
+// turns whole areas. There is one per area of 4x4 pixels, or two where these show two surfaces, so that together they show a
+// clean image. For surfaces, BlurReflectionsCS then spreads it by the roughness and keeps a history, and
+// UpscaleReflectionsCS moves the result with the normal map or the waves. SelectReflectionsCS lists the areas with such
+// surfaces, and nothing runs elsewhere. ReflectionDepthCS prepares the depth, and FollowReflectionsCS follows the rays over
+// the screen. Where they leave it or pass behind something, TraceReflectionsCS follows one ray per tile of 8x8 pixels into
+// the scene of the probes, and FillReflectionsCS hands its light to the areas
 namespace RTGI
 {
 	static const uint REFLECTION_TILE = 8;        // Pixels per side of what the passes per pixel cover with a group

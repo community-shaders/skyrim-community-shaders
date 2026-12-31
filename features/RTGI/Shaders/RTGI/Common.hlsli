@@ -105,7 +105,7 @@ namespace RTGI
 		float BounceExponent;    // Applied to the albedo of ray hits. Below 1, light bounces brighter
 		uint GameLight;          // The probes do not light surfaces: they have the game's ambient and directional light
 		float FrameTime;         // Seconds, limited after long frames
-		uint OldestUseWhenFull;  // The same while hardly any tiles are left, and for full buckets
+		uint OldestUseWhenFull;  // OldestCacheUse while hardly any tiles are left, and for full buckets
 		uint CacheTime;          // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
 		uint SkyFace;            // First face of the sky that is prefiltered in this frame
 		float EffectsWeight;     // Of the last frame's effects in reflections, from the game's settings

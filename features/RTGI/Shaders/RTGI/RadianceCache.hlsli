@@ -30,8 +30,8 @@
 #include "RTGI/Far.hlsli"
 
 // Light that arrives at the surfaces that rays hit. A hash table maps places to tiles of 2x2 cells, whose size grows with the
-// distance from the camera. Rays of probes that hit a
-// surface claim a slot of the table and a tile for it, and read the light of its cell.
+// distance from the camera. Rays of probes that hit a surface claim a slot of the table and a tile for it, and read the
+// light of its cell.
 // LightCacheCS.hlsl renews the light of the cells that rays hit at a fixed rate: from the lamps and the sun, and from one more
 // ray, which reads the cache too. Light therefore bounces on from update to update. Tiles that no ray hits anymore are released.
 // The table has to stay sparse for few collisions, so it only holds small slots. The light is in a pool of half as many tiles.
