@@ -714,8 +714,10 @@ void RTGI::CreatePackedDepth(uint a_width, uint a_height)
 	}
 }
 
+// The game repeats this whenever the size of the screen changes
 void RTGI::SetupResources()
 {
+	ReleaseResources();
 	try {
 		CreateResources();
 	} catch (const std::exception& error) {
@@ -723,6 +725,10 @@ void RTGI::SetupResources()
 		failedLoadedMessage = T("feature.rtgi.problem_memory", "Not running: out of graphics memory. See the log.");
 		logger::error("[RTGI] {} {}", failedLoadedMessage, error.what());
 		ReleaseResources();
+		if (tracker)
+			tracker->Stop();
+		UseGameOcclusion(true);
+		KeepReflectionPass(false);
 	}
 }
 
@@ -756,6 +762,11 @@ void RTGI::ReleaseResources()
 	occluderTable = nullptr;
 	waterWavesTarget = nullptr;
 	fixedBytes = 0;
+	// The next resources start empty. The scene stays, as it does not depend on the screen
+	restartProbes = wholeFarField = true;
+	forwardReady = cellsListed = probesPending = matchPending = false;
+	volumeClip = {};
+	mirrorFrame = 0;
 }
 
 void RTGI::CreateResources()
@@ -958,7 +969,8 @@ void RTGI::CreateResources()
 			fixedBytes += Util::ResourceBytes(texture->resource.get());
 	fixedBytes += Util::ResourceBytes(probeTable->resource.get()) + Util::ResourceBytes(packedDepth->resource.get());
 
-	tracker = new RTGIScene::SceneTracker();
+	if (!tracker)
+		tracker = new RTGIScene::SceneTracker();
 }
 
 namespace
