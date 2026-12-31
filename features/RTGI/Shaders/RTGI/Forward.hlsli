@@ -31,12 +31,6 @@ namespace RTGI
 		return !(Grids[0].BouncedSun && LightsForward());
 	}
 
-	// Whether this water leaves its reflection to UpscaleMirrorsCS
-	bool DefersWaterReflection()
-	{
-		return Grids[0].WaterReflections && LightsForward();
-	}
-
 	// The world camera's position. FrameBuffer::CameraPosAdjust differs while the first person arms are drawn
 	float3 Eye()
 	{
@@ -65,15 +59,15 @@ namespace RTGI
 		return light;
 	}
 
-	// Default for MirroredLight's farLight
-	float3 FarMirroredLight(float3 direction)
+	// Default for SharpReflectedLight's farLight
+	float3 FarReflectedLight(float3 direction)
 	{
-		return HasSky() ? FilteredSky.SampleLevel(LinearSampler, direction, 0.0).rgb : FarAmbient(direction, true);
+		return HasSky() ? FilteredSky.SampleLevel(LinearSampler, direction, 0.0) : FarAmbient(direction, true);
 	}
 
-	// Radiance of a mirror along the reflected direction, without the reflected sky setting. farLight is what lies past the
+	// Radiance of a mirror along the reflected direction. farLight is what lies past the
 	// probes: the sky as far as they see it, all directions outside the grid, and everything if they give no reflections
-	float3 MirroredLight(float3 position, float3 normal, float3 view, float3 direction, float3 farLight)
+	float3 SharpReflectedLight(float3 position, float3 normal, float3 view, float3 direction, float3 farLight)
 	{
 		float3 light;
 		[branch] if (Grids[0].Reflections && LightsForward())

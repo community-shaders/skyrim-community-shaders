@@ -993,42 +993,6 @@ bool HasBackLighting()
 #	endif
 }
 
-#	if defined(CS_HAIR_SHADING)
-#		include "Hair/Hair.hlsli"
-#	endif
-
-#	if defined(LANDSCAPE)
-#		include "Common/LightingLandscape.hlsli"
-#	endif
-
-#	if defined(TERRAIN_VARIATION) && !(defined(LOD) || defined(SKIN) || defined(HAIR) || defined(EYE) || defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS) || defined(DEPTH_WRITE_DECALS))
-#		define TERRAIN_VARIATION_MESH
-#	endif
-
-#	if defined(TERRAIN_VARIATION) && (defined(LANDSCAPE) || (defined(LOD_BLENDING) && defined(LODLANDSCAPE)) || defined(TERRAIN_VARIATION_MESH))
-#		include "TerrainVariation/TerrainVariation.hlsli"
-#	endif
-
-#	if defined(EM_TERRAIN_VT_LAND) || defined(EM_LOD_TERRAIN) || defined(EM_TERRAIN_VT_OBJECTS) || (defined(EM_VT_BAKE) && defined(LANDSCAPE))
-#		include "ExtendedMaterials/ExtendedMaterialsTerrainVT.hlsli"
-#	endif
-#	if defined(EM_TERRAIN_VT_OBJECTS)
-#		include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
-#	endif
-
-#	if defined(EXTENDED_TRANSLUCENCY) && !(defined(LOD) || defined(SKIN) || defined(HAIR) || defined(EYE) || defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS) || defined(DEPTH_WRITE_DECALS))
-#		include "ExtendedTranslucency/ExtendedTranslucency.hlsli"
-#		define ANISOTROPIC_ALPHA
-#	endif
-
-#	if defined(CS_SKIN)
-#		include "Skin/Skin.hlsli"
-#	endif
-
-#	if defined(PHYSICAL_SKY)
-#		include "PhysicalSky/Common.hlsli"
-#	endif
-
 #	define LinearSampler SampColorSampler
 
 #	if defined(RAYTRACED_GI)
@@ -1091,6 +1055,42 @@ WetnessEffects::WallRainState EvaluateWallRain(PS_INPUT input, float3 vertexNorm
 	}
 	return rainFlow;
 }
+#	endif
+
+#	if defined(CS_HAIR_SHADING)
+#		include "Hair/Hair.hlsli"
+#	endif
+
+#	if defined(LANDSCAPE)
+#		include "Common/LightingLandscape.hlsli"
+#	endif
+
+#	if defined(TERRAIN_VARIATION) && !(defined(LOD) || defined(SKIN) || defined(HAIR) || defined(EYE) || defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS) || defined(DEPTH_WRITE_DECALS))
+#		define TERRAIN_VARIATION_MESH
+#	endif
+
+#	if defined(TERRAIN_VARIATION) && (defined(LANDSCAPE) || (defined(LOD_BLENDING) && defined(LODLANDSCAPE)) || defined(TERRAIN_VARIATION_MESH))
+#		include "TerrainVariation/TerrainVariation.hlsli"
+#	endif
+
+#	if defined(EM_TERRAIN_VT_LAND) || defined(EM_LOD_TERRAIN) || defined(EM_TERRAIN_VT_OBJECTS) || (defined(EM_VT_BAKE) && defined(LANDSCAPE))
+#		include "ExtendedMaterials/ExtendedMaterialsTerrainVT.hlsli"
+#	endif
+#	if defined(EM_TERRAIN_VT_OBJECTS)
+#		include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
+#	endif
+
+#	if defined(EXTENDED_TRANSLUCENCY) && !(defined(LOD) || defined(SKIN) || defined(HAIR) || defined(EYE) || defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS) || defined(DEPTH_WRITE_DECALS))
+#		include "ExtendedTranslucency/ExtendedTranslucency.hlsli"
+#		define ANISOTROPIC_ALPHA
+#	endif
+
+#	if defined(CS_SKIN)
+#		include "Skin/Skin.hlsli"
+#	endif
+
+#	if defined(PHYSICAL_SKY)
+#		include "PhysicalSky/Common.hlsli"
 #	endif
 
 #	include "Common/ShadowSampling.hlsli"
@@ -1606,7 +1606,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	if (SharedData::extendedMaterialSettings.EnableParallaxWarpingFix
 #			if defined(LANDSCAPE)
-	    && LANDSCAPE_PARALLAX_ENABLED
+		&& LANDSCAPE_PARALLAX_ENABLED
 #			endif
 	) {
 		float3 ndx = ddx(vertexNormal);
@@ -3835,7 +3835,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	if (any(indirectLobeWeights.specular > 0)
 #		if defined(WETNESS_EFFECTS) && !defined(PBR_MATO)
-	    || any(wetnessReflectance > 0)
+		|| any(wetnessReflectance > 0)
 #		endif
 	)
 #		if defined(WORLD_REFLECTIONS)

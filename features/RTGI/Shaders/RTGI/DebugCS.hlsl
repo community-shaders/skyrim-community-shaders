@@ -1,5 +1,5 @@
 #include "Common/ColorManagement.hlsli"
-#include "RTGI/MirrorRays.hlsli"
+#include "RTGI/ReflectionRays.hlsli"
 #include "RTGI/Reflections.hlsli"
 #include "RTGI/Screen.hlsli"
 #include "RTGI/Shading.hlsli"
@@ -7,9 +7,7 @@
 Texture2D<float3> IrradianceTexture : register(t14);
 Texture2D<unorm float3> AlbedoTexture : register(t15);
 Texture2D<unorm float> Masks2Texture : register(t16);  // Vertex occlusion, inverted
-Texture2D<unorm float4> OcclusionTexture : register(t17);
 RWTexture2D<float4> MainRW : register(u0);
-RWStructuredBuffer<uint> CountsRW : register(u1);  // Pixels per kind: match, only on screen, only in the BVH, sky in both
 
 namespace RTGI
 {
@@ -22,15 +20,26 @@ namespace RTGI
 	static const uint VIEW_IRRADIANCE = 7;
 	static const uint VIEW_PROBES = 8;
 	static const uint VIEW_PROBE_STATES = 9;
-	static const uint VIEW_SCREEN_COLOR = 10;
-	static const uint VIEW_OCCLUSION = 11;
-	static const uint VIEW_REFLECTION = 12;
-	static const uint VIEW_LOOSE = 13;  // As VIEW_LIGHTING, with characters and loose objects
+	static const uint VIEW_PROBE_REFLECTIONS = 10;
+	static const uint VIEW_PROBE_MIRRORS = 11;  // As VIEW_PROBE_REFLECTIONS would be if the probes held all that rays see from them
+	static const uint VIEW_SCREEN_COLOR = 12;
+	static const uint VIEW_OCCLUSION = 13;
+	static const uint VIEW_REFLECTION = 14;
+	static const uint VIEW_LOOSE = 15;  // As VIEW_LIGHTING, with characters and loose objects
 
 	float3 ProbeLight(uint probe, float3 normal)
 	{
 		float3 root = ProbeIrradiance(ProbeTile(probe), normal);
 		return root * root;
+	}
+
+	// What the probe alone gives a surface at the sharpest roughness it can show
+	float3 ProbeReflectionColor(uint probe, float3 normal, float3 direction)
+	{
+		float3 reflected = reflect(direction, normal);
+		float terms[HARMONICS];
+		HarmonicTerms(reflected, normal, HARMONIC_ROUGHNESS, terms);
+		return AddSky(ProbeReflection(probe, terms), normal, -direction, HARMONIC_ROUGHNESS);
 	}
 
 	float3 ProbeStateColor(uint probe)
@@ -83,22 +92,15 @@ namespace RTGI
 		}
 	}
 
-	float3 DrawProbes(float3 eye, float3 direction, float limit, float3 background)
+	bool FindDrawnProbe(float3 eye, float3 direction, inout float limit, out uint probe, out float3 normal)
 	{
-		uint found = POOL;
-		float3 foundNormal = 0.0;
+		probe = POOL;
+		normal = 0.0;
 		[loop] for (uint grid = 0; grid < GRIDS; grid++)
 		{
-			FindDrawn(grid, eye, direction, limit, found, foundNormal);
+			FindDrawn(grid, eye, direction, limit, probe, normal);
 		}
-		float3 color = background;
-		if (found < POOL) {
-			if (DebugView == VIEW_PROBES)
-				color = ProbeLight(found, foundNormal);
-			else
-				color = ProbeStateColor(found) * (0.4 + 0.6 * saturate(dot(foundNormal, -direction)));
-		}
-		return color;
+		return probe < POOL;
 	}
 
 	float3 InstanceColor(uint instance)
@@ -167,7 +169,6 @@ namespace RTGI
 		float traced = seen.found ? seen.hit.range : FAR;
 		float tolerance = 4.0 + 0.01 * shown;
 		uint kind = traced > shown + tolerance ? 1 : (traced < shown - tolerance ? 2 : (seen.found ? 0 : 3));
-		InterlockedAdd(CountsRW[kind], 1);
 		return colors[kind] * (seen.found ? 0.3 + 0.7 * abs(dot(seen.normal, direction)) : 1.0);
 	}
 
@@ -196,7 +197,7 @@ namespace RTGI
 		// Effects are blended over what is behind them, or add their light
 		if (DebugView == VIEW_INSTANCES && seen.hit.effect < seen.hit.range)
 			color = lerp(color, InstanceColor(seen.hit.effectInstance), 0.5);
-		else if (DebugView == VIEW_ALBEDO || DebugView == VIEW_LIGHTING || DebugView == VIEW_LOOSE)
+		else if (DebugView == VIEW_ALBEDO || DebugView == VIEW_LIGHTING || DebugView == VIEW_LOOSE || DebugView == VIEW_PROBE_MIRRORS)
 			color += EffectLight(seen.hit);
 		return color;
 	}
@@ -208,7 +209,8 @@ namespace RTGI
 		float3 direction = normalize(ScreenPosition(pixel, 0.5));
 		float3 eye = FrameBuffer::CameraPosAdjust.xyz;
 		float3 screen = ColorManagement::SceneToLinear(PreExposure::Decode(MainRW[pixel].rgb));
-		float3 color;
+		float3 color = screen;
+		bool traced = false;
 		if (DebugView == VIEW_IRRADIANCE)
 			color = IrradianceTexture[pixel];
 		else if (DebugView == VIEW_SCREEN_COLOR)
@@ -216,11 +218,28 @@ namespace RTGI
 			color = ColorManagement::SceneToLinear(AlbedoTexture[pixel] * (MasksTexture[pixel].x > 0.0 ? 1.0 - Masks2Texture[pixel] : 1.0)) * (1.0 - LightFromBehind(pixel));
 		else if (DebugView == VIEW_OCCLUSION)
 			color = OcclusionTexture[pixel].w;
-		else if (DebugView == VIEW_PROBES || DebugView == VIEW_PROBE_STATES)
-			color = DrawProbes(eye, direction, shown, screen);
-		else if (DebugView == VIEW_REFLECTION)
+		else if (DebugView == VIEW_PROBES || DebugView == VIEW_PROBE_STATES || DebugView == VIEW_PROBE_REFLECTIONS || DebugView == VIEW_PROBE_MIRRORS) {
+			uint probe;
+			float3 normal;
+			[branch] if (FindDrawnProbe(eye, direction, shown, probe, normal))
+			{
+				if (DebugView == VIEW_PROBES)
+					color = ProbeLight(probe, normal);
+				else if (DebugView == VIEW_PROBE_STATES)
+					color = ProbeStateColor(probe) * (0.4 + 0.6 * saturate(dot(normal, -direction)));
+				else if (DebugView == VIEW_PROBE_REFLECTIONS)
+					color = ProbeReflectionColor(probe, normal, direction);
+				else {
+					eye += direction * shown;
+					direction = reflect(direction, normal);
+					traced = true;
+				}
+			}
+		} else if (DebugView == VIEW_REFLECTION)
 			color = DrawReflection(pixel, eye);
 		else
+			traced = true;
+		[branch] if (traced)
 			color = DrawTraced(pixel, eye, direction, shown);
 		return color;
 	}

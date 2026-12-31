@@ -83,10 +83,8 @@ SamplerState LinearSampler : register(s0);
 	float3 normalWS = normalize(mul(FrameBuffer::CameraViewInverse, float4(normalVS, 0)).xyz);
 
 #if defined(RAYTRACED_GI)
-	// The first person model is drawn after the depth prepass, so there the texture holds the occlusion of what is behind it
-	static const float FIRST_PERSON_DEPTH = 18.0;  // Units. Just beyond the near plane, where hardly anything else is
 	float4 occlusion = RTGIOcclusionTexture[dispatchID.xy];
-	occlusion = SharedData::GetScreenDepth(depth) < FIRST_PERSON_DEPTH ? float4(normalWS, 1.0) : float4(normalize(occlusion.xyz * 2.0 - 1.0), occlusion.w);
+	occlusion.xyz = normalize(occlusion.xyz * 2.0 - 1.0);
 	if (!subsurfaceSkin && MasksTexture[dispatchID.xy].y > 0.0)
 		occlusion.w = lerp(1.0, occlusion.w, RTGI::LEAF_OCCLUSION);
 	[branch] if (RTGI::Grids[0].Diffuse)
@@ -139,8 +137,8 @@ SamplerState LinearSampler : register(s0);
 		float3 visible = MultiBounceAO(saturate(reflectance), RTGI::LobeVisibility(occlusion.xyz, occlusion.w, normalWS, RTGI::LobeDirection(normalWS, view, roughness), roughness));
 		[branch] if (RTGI::Grids[0].Reflections)
 		{
-			// UpscaleMirrorsCS adds the rest
-			float share = RTGI::Grids[0].Reflections == 2 ? 1.0 - RTGI::RayShare(roughness) : 1.0;
+			// UpscaleReflectionsCS adds the rest
+			float share = 1.0 - RTGI::RayShare(roughness);
 			reflected = 0.0;
 			[branch] if (share > 0.0)
 				reflected = RTGI::GatherReflection(positionWS.xyz + FrameBuffer::CameraPosAdjust.xyz, normalWS, view, roughness) * visible * share;

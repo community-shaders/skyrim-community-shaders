@@ -839,7 +839,6 @@ void LightLimitFix::UpdateLights()
 	auto context = globals::d3d::context;
 
 	lightCount = std::min((uint)lightsData.size(), MAX_LIGHTS);
-	roomLightCount = static_cast<std::uint32_t>(std::ranges::count_if(lightsData, [](const auto& light) { return light.lightFlags.any(LightFlags::PortalStrict) && light.roomFlags != uint32_t(0); }));
 
 	D3D11_MAPPED_SUBRESOURCE mapped;
 	DX::ThrowIfFailed(context->Map(lights->resource.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));

@@ -11,6 +11,9 @@ namespace RTGI
 	Texture2D<float3> MasksTexture : register(t10);  // y is LightFromBehind, except where x is above 0, which is skin
 	Texture2D<float> SceneDepthTexture : register(t12);
 	Texture2D<unorm float3> NormalRoughnessTexture : register(t13);
+	Texture2D<unorm float4> OcclusionTexture : register(t17);  // Bent normal, and ambient visibility in w
+
+	static const float FAR_AWAY = 1e9;
 
 	// Position relative to the camera
 	float3 ScreenPosition(uint2 pixel, float depth)
@@ -34,6 +37,47 @@ namespace RTGI
 	{
 		float3 masks = MasksTexture[pixel];
 		return masks.x > 0.0 ? 0.0 : masks.y;
+	}
+
+	// Normal of the geometry at a pixel, without the normal map, from the depth of its neighbours. On each axis the nearer one
+	// is more likely to belong to the same surface. Past the edge of the screen there is none. flat: both do, so that the result is certain
+	float3 FaceNormal(uint2 pixel, float3 position, out bool flat)
+	{
+		static const float TOLERANCE = 1.0, TOLERANCE_SHARE = 0.002;  // Units, share of the distance
+		uint2 before = max(pixel, 1) - 1, after = min(pixel + 1, Dimensions - 1);
+		float3 right = after.x == pixel.x ? FAR_AWAY : ScreenPosition(uint2(after.x, pixel.y), SceneDepthTexture[uint2(after.x, pixel.y)]) - position;
+		float3 left = before.x == pixel.x ? FAR_AWAY : position - ScreenPosition(uint2(before.x, pixel.y), SceneDepthTexture[uint2(before.x, pixel.y)]);
+		float3 down = after.y == pixel.y ? FAR_AWAY : ScreenPosition(uint2(pixel.x, after.y), SceneDepthTexture[uint2(pixel.x, after.y)]) - position;
+		float3 up = before.y == pixel.y ? FAR_AWAY : position - ScreenPosition(uint2(pixel.x, before.y), SceneDepthTexture[uint2(pixel.x, before.y)]);
+		float3 normal = normalize(cross(dot(right, right) < dot(left, left) ? right : left, dot(down, down) < dot(up, up) ? down : up));
+		flat = max(abs(dot(right - left, normal)), abs(dot(down - up, normal))) < TOLERANCE + TOLERANCE_SHARE * length(position);
+		return dot(normal, position) > 0.0 ? -normal : normal;
+	}
+
+	// Just beyond the near plane is only the first person model. The game squeezes its depth, so that its shape is lost
+	bool IsFirstPerson(uint2 pixel)
+	{
+		static const float FIRST_PERSON_DEPTH = 18.0;  // Units
+		return SharedData::GetScreenDepth(SceneDepthTexture[pixel]) < FIRST_PERSON_DEPTH;
+	}
+
+	// The normal for ambient light, turned to what nearby occluders leave open: a cone around the bent normal [Jimenez et al. 2016]. Light that
+	// changes linearly with the direction has the same mean over that cone as over the hemisphere around a longer normal, as a cone is more one-sided.
+	// The result is applied to the square root of the light, so it is longer by the root. The occlusion pass uses face normals, so the turn is relative
+	// to the face
+	float3 OpenNormal(uint2 pixel, float3 position, float3 normal)
+	{
+		static const float LEAST = 0.2;  // Occlusion with the full effect. Below it the bent normal mostly shows the smoothed faces of the mesh
+		float4 occlusion = OcclusionTexture[pixel];
+		[branch] if (occlusion.w < 1.0 && LightFromBehind(pixel) == 0.0)
+		{
+			bool flat;
+			float3 open = normalize(occlusion.xyz * 2.0 - 1.0), face = FaceNormal(pixel, position, flat);
+			float edge = sqrt(1.0 - occlusion.w);  // Cosine of the angle between the axis and the edge of the cone
+			float longer = sqrt((1.0 + edge + edge * edge) / (1.0 + edge));
+			normal += dot(open, face) > 0.0 ? (longer * open - face) * saturate((1.0 - occlusion.w) / LEAST) : 0.0;
+		}
+		return normal;
 	}
 
 	// Light at one pixel of a block for any normal: the square root of the irradiance is root + the sum of normal[i] *

@@ -1089,9 +1089,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3 wetnessDirectSpecularColor = 0;
 #				endif
 
-	// Receiver opacity cannot determine whether the object blocking sunlight transmits it.
-	dirTransmissionShadow = min(dirTransmissionShadow, dirShadow);
-
 	float canopyVisibility = GrassLighting::GetCanopyVisibility(input.VertexNormal.w);
 	float dirClumpVisibility = canopyVisibility * (useClumpOcclusion ? GrassLighting::GetClumpLightVisibility(clumpNormal, SharedData::DirLightDirection.xyz) : 1.0);
 	float dirDetailedShadow = ColorManagement::SceneColor::ScaleByLinear(dirShadow * dirFrontContactShadow, dirClumpVisibility);

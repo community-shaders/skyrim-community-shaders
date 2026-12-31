@@ -48,18 +48,6 @@ namespace RTGI
 		return last.x & HARMONICS_FITTED ? min(exp(sum), 1.0) : 1.0;
 	}
 
-	// How much the probe at a corner of a cell counts for a surface
-	float WeighProbe(GridCell at, uint corner, float3 surface, float3 normal, inout Knowledge cell, out uint probe)
-	{
-		int3 offset = CellCorner(corner), coord = at.corner + offset;
-		probe = FindProbe(coord, at.grid);
-		uint info = ProbeInfo[probe];
-		float weight = cell.Add(info, CornerWeight(at.alpha, offset));
-		if (weight > 0.0)
-			weight *= ProbeWeight(info, ProbeTile(probe), float3(coord) * at.spacing + UnpackOffset(ProbeOffset[probe], at.spacing), surface, at.position, normal, at.spacing);
-		return weight;
-	}
-
 	// The probes of a cell with their weights, whose sum is 1. Returns the share of the light that they know, 0 for none. missing receives
 	// that of probes without light yet
 	float WeighProbes(GridCell at, float3 surface, float3 normal, out uint probes[8], out float weights[8], out float missing)
@@ -152,7 +140,7 @@ namespace RTGI
 		return result;
 	}
 
-	// Share of a reflection that rays give, see MirrorRays.hlsli. The rest comes from the probes
+	// Share of a reflection that rays give, see ReflectionRays.hlsli. The rest comes from the probes
 	float RayShare(float roughness)
 	{
 		static const float ROUGHEST = 0.6, FADE = 0.1;
@@ -196,15 +184,18 @@ namespace RTGI
 		return ReflectProbes(position, normal, view, reflect(-view, normal), roughness);
 	}
 
+	// Adds the light of the sky, where light has its visibility in w
+	float3 AddSky(float4 light, float3 normal, float3 view, float roughness)
+	{
+		if (light.w > 0.0)
+			light.rgb += light.w * FilteredSky.SampleLevel(LinearClampSampler, LobeDirection(normal, view, roughness), roughness * LAST_CUBE_MIP).rgb;
+		return light.rgb;
+	}
+
 	// Radiance over a surface's specular lobe, linear
 	float3 GatherReflection(float3 position, float3 normal, float3 view, float roughness)
 	{
-		float4 light = ReflectLobe(position, normal, view, roughness);
-		if (light.w > 0.0) {
-			float4 sky = FilteredSky.SampleLevel(LinearClampSampler, LobeDirection(normal, view, roughness), roughness * LAST_CUBE_MIP);
-			light.rgb += light.w * sky.rgb * sky.w;
-		}
-		return light.rgb;
+		return AddSky(ReflectLobe(position, normal, view, roughness), normal, view, roughness);
 	}
 }
 

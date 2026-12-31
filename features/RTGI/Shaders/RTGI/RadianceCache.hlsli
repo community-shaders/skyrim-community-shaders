@@ -30,7 +30,8 @@
 #include "RTGI/Far.hlsli"
 
 // Light that arrives at the surfaces that rays hit. A hash table maps places to tiles of 2x2 cells, whose size grows with the
-// distance from the camera. Rays of probes that hit a surface claim a slot of the table and a tile for it, and read the light of its cell.
+// distance from the camera. Rays of probes that hit a
+// surface claim a slot of the table and a tile for it, and read the light of its cell.
 // LightCacheCS.hlsl renews the light of the cells that rays hit at a fixed rate: from the lamps and the sun, and from one more
 // ray, which reads the cache too. Light therefore bounces on from update to update. Tiles that no ray hits anymore are released.
 // The table has to stay sparse for few collisions, so it only holds small slots. The light is in a pool of half as many tiles.
@@ -44,15 +45,14 @@ namespace RTGI
 	static const uint CACHE_SLOTS = CACHE_BUCKETS * CACHE_BUCKET;
 	static const uint PURGE_TURNS = 8;  // In which all buckets are searched for old tiles
 	static const uint CACHE_TILES = 131072;
-	static const uint CACHE_SIDE = 2;                         // Cells of a tile per side
-	static const uint CACHE_CELLS = CACHE_SIDE * CACHE_SIDE;  // Of the finest level
-	static const uint CACHE_LEVELS = 2;                       // Each halves the side. A cell of the next one is the mean of four
-	static const uint CACHE_TILE = 5;                         // Cells of all levels
-	static const uint MOST_CACHE_UPDATES = 131072;            // Cells per turn
+	static const uint CACHE_SIDE = 2;  // Cells of a tile per side
+	static const uint CACHE_CELLS = CACHE_SIDE * CACHE_SIDE;
+	static const uint CACHE_TILE = CACHE_CELLS + 1;  // With their mean
+	static const uint MOST_CACHE_UPDATES = 131072;   // Cells per turn
 
 	static const float CELL_SHARE = 0.05;     // Size of a cell over its distance from the camera, at most. Down to half of it
 	static const float LEAST_SIZE = 8.96;     // Of a cell: 12.8 cm. These sizes are those of the World Cache in Unreal Engine 5
-	static const float CACHE_SAMPLES = 16.0;  // Rays behind bounced light. A cell comes to 7 and leaves it to a coarser level, whose cells add theirs up
+	static const float CACHE_SAMPLES = 16.0;  // Rays behind bounced light. A cell comes to 7, so most show the mean of their tile, which adds theirs up
 	static const float CACHE_CLOCK = 1024.0;  // Mirrors RTGI.h
 	static const uint CACHE_COUNT = 0xFF;     // Bits of a cell's state for the number of rays behind its bounced light, in steps of 1 / COUNT_STEPS. 0 until it has been lit. The others hold the time of the last update
 	static const float COUNT_STEPS = 8.0;
@@ -115,17 +115,16 @@ namespace RTGI
 		return place;
 	}
 
-	// A cell of the finest level by its slot. Rays that have just claimed the slot do not know its tile yet
+	// A cell by its slot. Rays that have just claimed the slot do not know its tile yet
 	uint SlotCell(uint slot, uint2 local)
 	{
 		return slot * CACHE_CELLS + local.x + local.y * CACHE_SIDE;
 	}
 
-	uint CacheCell(uint tile, uint2 local, uint level)
+	// Where the mean of a tile's cells is stored. They come right before it
+	uint TileCell(uint tile)
 	{
-		static const uint FIRST[CACHE_LEVELS] = { 0, 4 };
-		local >>= level;
-		return tile * CACHE_TILE + FIRST[level] + local.x + local.y * (CACHE_SIDE >> level);
+		return tile * CACHE_TILE + CACHE_CELLS;
 	}
 
 	// Share of a cell's light that a ray brings to its probe, with 10 bits per channel
@@ -171,8 +170,8 @@ namespace RTGI
 	// Where the light of a cell is stored. NO_CELL if it has no tile
 	uint StoredCell(uint slotCell)
 	{
-		uint slot = slotCell / CACHE_CELLS, local = slotCell % CACHE_CELLS, tile = slotCell == NO_CELL ? 0 : CacheSlots[slot].tile;
-		return tile ? CacheCell(tile - 1, uint2(local % CACHE_SIDE, local / CACHE_SIDE), 0) : NO_CELL;
+		uint tile = slotCell == NO_CELL ? 0 : CacheSlots[slotCell / CACHE_CELLS].tile;
+		return tile ? (tile - 1) * CACHE_TILE + slotCell % CACHE_CELLS : NO_CELL;
 	}
 
 	// The cell of a surface, for one size of the cells. NO_CELL if there is none
@@ -200,8 +199,8 @@ namespace RTGI
 #	if !defined(CACHE_BUFFER)
 #		define CACHE_BUFFER StructuredBuffer
 #	endif
-	CACHE_BUFFER<uint> CacheDirect : register(CACHE_DIRECT);      // Light of the lamps and the sun, for the cells of the finest level. See PackRadiance
-	CACHE_BUFFER<uint> CacheIndirect : register(CACHE_INDIRECT);  // Bounced light, for all levels
+	CACHE_BUFFER<uint> CacheDirect : register(CACHE_DIRECT);      // Light of the lamps and the sun, for all cells but the means. See PackRadiance
+	CACHE_BUFFER<uint> CacheIndirect : register(CACHE_INDIRECT);  // Bounced light
 	CACHE_BUFFER<uint> CacheState : register(CACHE_STATE);        // See CACHE_COUNT
 
 	// Light that arrives in a cell from the lamps and the sun, and bounced light. False if it has not been lit yet
@@ -214,14 +213,10 @@ namespace RTGI
 		direct = UnpackRadiance(CacheDirect[tile * CACHE_CELLS + place]);
 		[branch] if (MultiBounce)
 		{
-			uint2 local = uint2(place % CACHE_SIDE, place / CACHE_SIDE);
-			uint level = 0, from = cell;
-			[loop] while (level < CACHE_LEVELS - 1 && float(CacheState[from] & CACHE_COUNT) < CACHE_SAMPLES * COUNT_STEPS)
-				from = CacheCell(tile, local, ++level);
-			// The coarser levels of a new tile follow after its first update
-			if (!(CacheState[from] & CACHE_COUNT))
-				from = cell;
-			bounced = UnpackRadiance(CacheIndirect[from]);
+			// The mean of a new tile follows after its first update
+			uint mean = TileCell(tile), count = CacheState[cell] & CACHE_COUNT;
+			bool enough = float(count) >= CACHE_SAMPLES * COUNT_STEPS || !(CacheState[mean] & CACHE_COUNT);
+			bounced = UnpackRadiance(CacheIndirect[enough ? cell : mean]);
 		}
 		return true;
 	}

@@ -10,7 +10,6 @@ x-features: &features
     - CLOUD_SHADOWS
     - CS_HAIR
     - CS_SKIN
-    - ENABLESSR
     - ENABLE_LL
     - EXP_HEIGHT_FOG
     - EXTENDED_MATERIALS

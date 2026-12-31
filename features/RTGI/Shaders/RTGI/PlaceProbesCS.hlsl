@@ -15,7 +15,6 @@ RWStructuredBuffer<uint> CountsRW : register(u7);
 [numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID) {
 	if (index >= min(RequestCount[3], RTGI::MAX_REQUESTS))
 		return;
-	static const uint SET = 64, PLACED = 5;  // Mirrors ScheduleProbesCS.hlsl
 	uint place = Requests[index], before, grid;
 	int3 coord = RTGI::TableCoord(place, grid);
 	InterlockedAdd(FreeProbesRW[0], -1, before);
@@ -32,5 +31,5 @@ RWStructuredBuffer<uint> CountsRW : register(u7);
 	ProbeOffsetRW[probe] = RTGI::PackOffset(0.0, 1.0);
 	ProbeUseRW[probe] = RTGI::Frame;
 	ProbeAgeRW[probe] = 0.0;
-	InterlockedAdd(CountsRW[(RTGI::Turn & 1) * SET + PLACED], 1);
+	InterlockedAdd(CountsRW[RTGI::Counter(RTGI::COUNT_PLACED, 0)], 1);
 }

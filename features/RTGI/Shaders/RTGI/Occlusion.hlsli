@@ -11,12 +11,11 @@
 // paths. Its view space looks down -z
 namespace RTGI
 {
-	static const float OCCLUSION_RADIUS = 0.2;  // Relative to the screen's height
-	static const float OCCLUSION_REACH = 35.0;  // Units, half a metre. The probes already contain occlusion beyond it
+	static const float OCCLUSION_RADIUS = 1.0;  // Relative to the screen's height. Limits the reach where the camera is close
 	static const float OCCLUSION_MIP_BIAS = -4.0;
 	static const float OCCLUSION_MAX_SLOPE = 4.0;
 	static const float OCCLUSION_BACKFACE_THRESHOLD = 0.5;
-	static const float OCCLUSION_BACKFACE_BOOST = 0.5;
+	static const float OCCLUSION_BACKFACE_BOOST = 3.0;
 	static const float OCCLUSION_DEPTH_SENSITIVITY = 512.0;
 	static const float OCCLUSION_NORMAL_SENSITIVITY = 16.0;
 
@@ -53,6 +52,14 @@ namespace RTGI
 		float3 position = OcclusionPosition(pixel, depth);
 		bool first = all(after == pixel) || (error0 < error1 && all(before != pixel || along == 0));
 		return first ? position - OcclusionPosition(before, d0) : OcclusionPosition(after, d1) - position;
+	}
+
+	// Distance up to which occluders count, in units: the spacing of the probes around the surface, between which smaller things are lost
+	float OcclusionReach(int2 pixel, float depth)
+	{
+		float3 position = mul((float3x3)FrameBuffer::CameraViewInverse, OcclusionPosition(pixel, depth) * float3(1.0, 1.0, -1.0));
+		GridPair grids = FindGrids(position + FrameBuffer::CameraPosAdjust.xyz);
+		return GridSpacing(grids.first) * (1.0 + grids.share);  // The next grid has twice the spacing
 	}
 
 	float3 OcclusionNormal(int2 pixel)

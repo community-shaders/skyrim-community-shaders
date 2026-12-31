@@ -21,9 +21,8 @@ namespace RTGI
 		return (LightOcclusion)0;
 	}
 
-	// The occlusion pass uses face normals, so the lean is relative to the face normal, not the shading normal. The first
-	// person model gets no occlusion: it is drawn after the depth prepass, so the texture holds that of the surface behind.
-	// position is relative to the camera
+	// The occlusion pass uses face normals, so the lean is relative to the face normal, not the shading normal. position is
+	// relative to the camera
 	LightOcclusion LoadLightOcclusion(float3 screenPosition, float3 position, float3 normal)
 	{
 		// Derivatives must come before any return
@@ -32,7 +31,7 @@ namespace RTGI
 		float3 open = normalize(occlusion.xyz * 2.0 - 1.0);
 		face = dot(face, position) > 0.0 ? -face : face;
 		float along = dot(open, face);
-		if (occlusion.w >= 1.0 || SharedData::FirstPersonView || along <= 0.0)
+		if (occlusion.w >= 1.0 || along <= 0.0)
 			return NoLightOcclusion();
 		LightOcclusion result;
 		result.normal = normal;

@@ -91,8 +91,8 @@
                 ]
             }
         ],
-        "RTGI/BlurMirrorsCS.hlsl": [{ "defines": [] }, { "defines": ["DOWN"] }],
-        "RTGI/FillMirrorsCS.hlsl": [
+        "RTGI/BlurReflectionsCS.hlsl": [{ "defines": [] }, { "defines": ["DOWN"] }],
+        "RTGI/FillReflectionsCS.hlsl": [
             { "defines": [] },
             {
                 "defines": [
@@ -117,7 +117,7 @@
                 ]
             }
         ],
-        "RTGI/FollowMirrorsCS.hlsl": [
+        "RTGI/FollowReflectionsCS.hlsl": [
             { "defines": [] },
             {
                 "defines": [
@@ -144,7 +144,7 @@
         ],
         "RTGI/PoseCS.hlsl": [{ "defines": [] }, { "defines": ["REFIT"] }],
         "RTGI/ResolveRaysCS.hlsl": [{ "defines": [] }, { "defines": ["IBL"] }],
-        "RTGI/SelectMirrorsCS.hlsl": [
+        "RTGI/SelectReflectionsCS.hlsl": [
             { "defines": [] },
             {
                 "defines": [
@@ -169,7 +169,7 @@
                 ]
             }
         ],
-        "RTGI/TraceMirrorsCS.hlsl": [
+        "RTGI/TraceReflectionsCS.hlsl": [
             { "defines": [] },
             {
                 "defines": [
@@ -208,7 +208,7 @@
                 ]
             }
         ],
-        "RTGI/UpscaleMirrorsCS.hlsl": [
+        "RTGI/UpscaleReflectionsCS.hlsl": [
             { "defines": [] },
             {
                 "defines": [
@@ -218,18 +218,6 @@
                     "PHYSICAL_SKY",
                     "EXP_HEIGHT_FOG",
                     "EFFECTS11"
-                ]
-            },
-            { "defines": ["WATER"] },
-            {
-                "defines": [
-                    "IBL",
-                    "TERRAIN_SHADOWS",
-                    "CLOUD_SHADOWS",
-                    "PHYSICAL_SKY",
-                    "EXP_HEIGHT_FOG",
-                    "EFFECTS11",
-                    "WATER"
                 ]
             }
         ],
@@ -244,6 +232,21 @@
             { "defines": ["SAMPLE_COUNT=64", "TERRAIN_BLENDING"] },
             { "defines": ["SAMPLE_COUNT=184"] },
             { "defines": ["SAMPLE_COUNT=184", "TERRAIN_BLENDING"] }
+        ],
+        "WaterCompositeCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["RAYTRACED_GI"] },
+            {
+                "defines": [
+                    "RAYTRACED_GI",
+                    "IBL",
+                    "TERRAIN_SHADOWS",
+                    "CLOUD_SHADOWS",
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "EFFECTS11"
+                ]
+            }
         ],
         "DeferredCompositeCS.hlsl": [
             { "defines": [] },

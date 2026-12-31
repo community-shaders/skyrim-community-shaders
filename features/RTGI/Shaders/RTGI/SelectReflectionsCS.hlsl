@@ -1,11 +1,11 @@
-#include "RTGI/MirrorRays.hlsli"
+#include "RTGI/ReflectionRays.hlsli"
 
 // Lists the tiles of 8x8 pixels and the areas of 4x4 with a surface that rays reflect and the pixels in them that have a ray, and sets how
-// many groups the passes for them need. A list of rays keeps all threads of FollowMirrorsCS busy
+// many groups the passes for them need. A list of rays keeps all threads of FollowReflectionsCS busy
 RWStructuredBuffer<uint> AreasRW : register(u0);
 RWBuffer<uint> AreaArgumentsRW : register(u1);
 #if !defined(WATER)
-RWTexture2D<uint> MirrorPixelsRW : register(u2);  // Per area and layer, see PackPick. 0 without a ray
+RWTexture2D<uint> ReflectionPixelsRW : register(u2);  // Per area and layer, see PackPick. 0 without a ray
 #endif
 
 static const uint NO_PIXEL = 0xFFFFFFFF;
@@ -80,11 +80,11 @@ namespace RTGI
 groupshared uint GroupTurns[AREAS];  // The turns of the pixels with water, one bit each
 
 // Every area with any water has a ray in every frame, or the shore would flicker
-[numthreads(RTGI::MIRROR_TILE, RTGI::MIRROR_TILE, 1)] void main(uint2 pixel : SV_DispatchThreadID, uint2 tile : SV_GroupID, uint thread : SV_GroupIndex) {
+[numthreads(RTGI::REFLECTION_TILE, RTGI::REFLECTION_TILE, 1)] void main(uint2 pixel : SV_DispatchThreadID, uint2 tile : SV_GroupID, uint thread : SV_GroupIndex) {
 	[branch] if (thread < AREAS)
 		GroupTurns[thread] = 0;
 	GroupMemoryBarrierWithGroupSync();
-	uint2 side = pixel / RTGI::MIRROR_AREA % 2;
+	uint2 side = pixel / RTGI::REFLECTION_AREA % 2;
 	if (all(pixel < RTGI::Dimensions) && RTGI::IsWater(pixel))
 		InterlockedOr(GroupTurns[side.y * 2 + side.x], 1u << RTGI::TurnOf(pixel));
 	GroupMemoryBarrierWithGroupSync();
@@ -100,20 +100,20 @@ groupshared uint GroupTurns[AREAS];  // The turns of the pixels with water, one 
 	[unroll] for (i = 0; i < AREAS; i++)
 	{
 		[branch] if (GroupTurns[i] != 0)
-			AreasRW[place++] = RTGI::PackRay((tile * 2 + uint2(i & 1, i >> 1)) * RTGI::MIRROR_AREA + RTGI::PickPixel(GroupTurns[i]), 0);
+			AreasRW[place++] = RTGI::PackRay((tile * 2 + uint2(i & 1, i >> 1)) * RTGI::REFLECTION_AREA + RTGI::PickPixel(GroupTurns[i]), 0);
 	}
 }
 #else
-static const uint LISTS = AREAS * RTGI::MIRROR_LAYERS;  // Each layer of each area
-groupshared uint GroupNearest[LISTS];                   // The distance, and in the low bits the index of the pixel in its area
-groupshared float3 GroupPlane[LISTS];                   // Of the surface there: how much its depth changes per pixel, and the depth
-groupshared uint GroupTurns[LISTS];                     // The turns of the pixels, one bit each: those that are flat, then those at edges
-groupshared uint3 GroupPicks[LISTS];                    // The pixel with the ray, or NO_PIXEL in x, and what MirrorPixelsRW gets in z
-groupshared float3 GroupNormals[RTGI::MIRROR_TILE * RTGI::MIRROR_TILE];
+static const uint LISTS = AREAS * RTGI::REFLECTION_LAYERS;  // Each layer of each area
+groupshared uint GroupNearest[LISTS];                       // The distance, and in the low bits the index of the pixel in its area
+groupshared float3 GroupPlane[LISTS];                       // Of the surface there: how much its depth changes per pixel, and the depth
+groupshared uint GroupTurns[LISTS];                         // The turns of the pixels, one bit each: those that are flat, then those at edges
+groupshared uint3 GroupPicks[LISTS];                        // The pixel with the ray, or NO_PIXEL in x, and what ReflectionPixelsRW gets in z
+groupshared float3 GroupNormals[RTGI::REFLECTION_TILE * RTGI::REFLECTION_TILE];
 
 namespace RTGI
 {
-	static const uint INDICES = MIRROR_AREA * MIRROR_AREA;
+	static const uint INDICES = REFLECTION_AREA * REFLECTION_AREA;
 
 	// How a surface goes on around a pixel. The depth of a plane is linear on screen. On each axis the nearer neighbour is more
 	// likely to belong to the same surface. flat: both do, so that FaceNormal() is right
@@ -131,20 +131,20 @@ namespace RTGI
 	bool OnPlane(uint list, uint2 pixel, float range)
 	{
 		static const float TOLERANCE = 0.1, TOLERANCE_SHARE = 0.001;
-		float2 away = float2(pixel % MIRROR_AREA) - float2(PixelOf(GroupNearest[list] % INDICES));
+		float2 away = float2(pixel % REFLECTION_AREA) - float2(PixelOf(GroupNearest[list] % INDICES));
 		return abs(SharedData::GetScreenDepth(clamp(GroupPlane[list].z + dot(GroupPlane[list].xy, away), 0.0, 0.999999)) - range) < TOLERANCE + TOLERANCE_SHARE * range;
 	}
 
 	// The mean normal of the surface of a list
 	float3 MeanNormal(uint list)
 	{
-		uint2 corner = uint2(list / MIRROR_LAYERS % 2, list / MIRROR_LAYERS / 2) * MIRROR_AREA;
+		uint2 corner = uint2(list / REFLECTION_LAYERS % 2, list / REFLECTION_LAYERS / 2) * REFLECTION_AREA;
 		uint bits = GroupTurns[list] | GroupTurns[list] >> 16;
 		float3 sum = 0.0;
 		[loop] for (uint i = 0; i < INDICES; i++)
 		{
 			uint2 at = corner + PixelOf(i);
-			sum += bits >> TurnOf(PixelOf(i)) & 1 ? GroupNormals[at.y * MIRROR_TILE + at.x] : 0.0;
+			sum += bits >> TurnOf(PixelOf(i)) & 1 ? GroupNormals[at.y * REFLECTION_TILE + at.x] : 0.0;
 		}
 		return sum / max(length(sum), 1e-6);
 	}
@@ -153,7 +153,7 @@ namespace RTGI
 // Finds the two nearest surfaces of each area and picks a pixel of each. The normal is the mean of all their pixels, as that of the triangle
 // there would show the borders between triangles. So both have a ray in every frame, or edges would flicker. Further
 // ones have none: a ray that jumps between several surfaces would make all of them flicker. They take what the areas around them have
-[numthreads(RTGI::MIRROR_TILE, RTGI::MIRROR_TILE, 1)] void main(uint2 pixel : SV_DispatchThreadID, uint2 tile : SV_GroupID, uint thread : SV_GroupIndex) {
+[numthreads(RTGI::REFLECTION_TILE, RTGI::REFLECTION_TILE, 1)] void main(uint2 pixel : SV_DispatchThreadID, uint2 tile : SV_GroupID, uint thread : SV_GroupIndex) {
 	static const uint AT_EDGE = 0x80000000;
 	[branch] if (thread < LISTS)
 	{
@@ -162,27 +162,27 @@ namespace RTGI
 		GroupPicks[thread] = NO_PIXEL;
 	}
 	GroupMemoryBarrierWithGroupSync();
-	RTGI::Mirror mirror;
-	bool reflects = all(pixel < RTGI::Dimensions) && RTGI::LoadMirror(pixel, mirror), flat = false;
+	RTGI::Reflector reflector;
+	bool reflects = all(pixel < RTGI::Dimensions) && RTGI::LoadReflector(pixel, reflector), flat = false;
 	float range = 0.0;
 	if (reflects) {
 		range = SharedData::GetScreenDepth(RTGI::SceneDepthTexture[pixel]);
 		RTGI::PlaneOnScreen(pixel, range, flat);
-		GroupNormals[thread] = mirror.normal;
+		GroupNormals[thread] = reflector.normal;
 	}
-	uint2 at = pixel % RTGI::MIRROR_AREA, side = pixel / RTGI::MIRROR_AREA % 2;
-	uint index = at.y * RTGI::MIRROR_AREA + at.x, own = (side.y * 2 + side.x) * RTGI::MIRROR_LAYERS;
+	uint2 at = pixel % RTGI::REFLECTION_AREA, side = pixel / RTGI::REFLECTION_AREA % 2;
+	uint index = at.y * RTGI::REFLECTION_AREA + at.x, own = (side.y * 2 + side.x) * RTGI::REFLECTION_LAYERS;
 	// Of the list with the number of this thread
-	uint2 area = tile * 2 + uint2(thread / RTGI::MIRROR_LAYERS % 2, thread / RTGI::MIRROR_LAYERS / 2);
-	[unroll] for (uint layer = 0; layer < RTGI::MIRROR_LAYERS; layer++)
+	uint2 area = tile * 2 + uint2(thread / RTGI::REFLECTION_LAYERS % 2, thread / RTGI::REFLECTION_LAYERS / 2);
+	[unroll] for (uint layer = 0; layer < RTGI::REFLECTION_LAYERS; layer++)
 	{
 		if (reflects)
 			InterlockedMin(GroupNearest[own + layer], asuint(range) & ~(RTGI::INDICES - 1) | index | (flat ? 0 : AT_EDGE));
 		GroupMemoryBarrierWithGroupSync();
-		[branch] if (thread < LISTS && thread % RTGI::MIRROR_LAYERS == layer && GroupNearest[thread] != NO_PIXEL)
+		[branch] if (thread < LISTS && thread % RTGI::REFLECTION_LAYERS == layer && GroupNearest[thread] != NO_PIXEL)
 		{
 			bool ignored;
-			GroupPlane[thread] = RTGI::PlaneOnScreen(area * RTGI::MIRROR_AREA + RTGI::PixelOf(GroupNearest[thread] % RTGI::INDICES), 0.0, ignored);
+			GroupPlane[thread] = RTGI::PlaneOnScreen(area * RTGI::REFLECTION_AREA + RTGI::PixelOf(GroupNearest[thread] % RTGI::INDICES), 0.0, ignored);
 		}
 		GroupMemoryBarrierWithGroupSync();
 		if (reflects && RTGI::OnPlane(own + layer, pixel, range)) {
@@ -198,13 +198,13 @@ namespace RTGI
 		uint packed = 0;
 		[branch] if (pick.x != NO_PIXEL)
 		{
-			uint2 from = area * RTGI::MIRROR_AREA + pick;
-			packed = RTGI::PackPick(pick.y * RTGI::MIRROR_AREA + pick.x, RTGI::MeanNormal(thread));
+			uint2 from = area * RTGI::REFLECTION_AREA + pick;
+			packed = RTGI::PackPick(pick.y * RTGI::REFLECTION_AREA + pick.x, RTGI::MeanNormal(thread));
 			GroupPicks[thread] = uint3(from, packed);
 		}
 		// Past the edge of the screen, the texel would be one of the other layer
-		if (all(area * RTGI::MIRROR_AREA < RTGI::Dimensions))
-			MirrorPixelsRW[RTGI::LayerTexel(area, thread % RTGI::MIRROR_LAYERS)] = packed;
+		if (all(area * RTGI::REFLECTION_AREA < RTGI::Dimensions))
+			ReflectionPixelsRW[RTGI::LayerTexel(area, thread % RTGI::REFLECTION_LAYERS)] = packed;
 	}
 	GroupMemoryBarrierWithGroupSync();
 	if (thread > 0)
@@ -214,7 +214,7 @@ namespace RTGI
 	{
 		bool picked = GroupPicks[i].x != NO_PIXEL;
 		rays += picked;
-		areas += i % RTGI::MIRROR_LAYERS == 0 && picked;  // The first layer has the nearest surface, so there is none without it
+		areas += i % RTGI::REFLECTION_LAYERS == 0 && picked;  // The first layer has the nearest surface, so there is none without it
 	}
 	if (rays == 0)
 		return;
@@ -225,10 +225,10 @@ namespace RTGI
 		uint3 pick = GroupPicks[i];
 		[branch] if (pick.x != NO_PIXEL)
 		{
-			uint2 place = pick.xy / RTGI::MIRROR_AREA;
-			if (i % RTGI::MIRROR_LAYERS == 0)
+			uint2 place = pick.xy / RTGI::REFLECTION_AREA;
+			if (i % RTGI::REFLECTION_LAYERS == 0)
 				AreasRW[placeOfArea++] = place.x | place.y << 16;
-			AreasRW[placeOfRay++] = RTGI::PackRay(pick.xy, i % RTGI::MIRROR_LAYERS);
+			AreasRW[placeOfRay++] = RTGI::PackRay(pick.xy, i % RTGI::REFLECTION_LAYERS);
 		}
 	}
 }

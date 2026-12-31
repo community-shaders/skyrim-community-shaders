@@ -2,7 +2,7 @@
 #include "RTGI/Common.hlsli"
 #include "RTGI/FarField.hlsli"
 
-RWTexture2DArray<float4> FilteredSkyRW : register(u0);  // One mip
+RWTexture2DArray<float3> FilteredSkyRW : register(u0);  // One mip
 
 namespace RTGI
 {
@@ -62,5 +62,5 @@ namespace RTGI
 		color = RTGI::SkyColor(direction, 0.0);
 	else
 		color = RTGI::SkyLobe(direction, pow(roughness, 4.0));
-	FilteredSkyRW[texel] = float4(color, RTGI::SkyScale);
+	FilteredSkyRW[texel] = color;
 }

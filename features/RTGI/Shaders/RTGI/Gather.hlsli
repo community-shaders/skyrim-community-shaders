@@ -107,6 +107,18 @@ namespace RTGI
 		}
 	};
 
+	// How much the probe at a corner of a cell counts for a surface
+	float WeighProbe(GridCell at, uint corner, float3 surface, float3 normal, inout Knowledge cell, out uint probe)
+	{
+		int3 offset = CellCorner(corner), coord = at.corner + offset;
+		probe = FindProbe(coord, at.grid);
+		uint info = ProbeInfo[probe];
+		float weight = cell.Add(info, CornerWeight(at.alpha, offset));
+		if (weight > 0.0)
+			weight *= ProbeWeight(info, ProbeTile(probe), float3(coord) * at.spacing + UnpackOffset(ProbeOffset[probe], at.spacing), surface, at.position, normal, at.spacing);
+		return weight;
+	}
+
 	// Square root of the light of a probe
 	float3 ProbeIrradiance(uint2 tile, float3 direction)
 	{
@@ -143,17 +155,13 @@ namespace RTGI
 			Knowledge cell = (Knowledge)0;
 			[loop] for (uint i = 0; i < 8; i++)
 			{
-				int3 offset = CellCorner(i), coord = at.corner + offset;
-				uint probe = FindProbe(coord, at.grid), info = ProbeInfo[probe];
-				float weight = cell.Add(info, CornerWeight(at.alpha, offset));
+				uint probe;
+				float weight = WeighProbe(at, i, surface, normal, cell, probe);
 				if (weight <= 0.0)
 					continue;
-				uint2 tile = ProbeTile(probe);
-				float3 probePosition = float3(coord) * at.spacing + UnpackOffset(ProbeOffset[probe], at.spacing);
-				weight *= ProbeWeight(info, tile, probePosition, surface, at.position, normal, at.spacing);
 				[unroll] for (d = 0; d < GATHER_DIRECTIONS; d++)
 				{
-					light[d] += weight * ProbeIrradiance(tile, towards[d]);
+					light[d] += weight * ProbeIrradiance(ProbeTile(probe), towards[d]);
 				}
 				weightSum += weight;
 			}

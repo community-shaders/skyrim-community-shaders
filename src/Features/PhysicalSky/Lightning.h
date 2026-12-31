@@ -40,8 +40,6 @@ public:
 	void SuppressVanilla(RE::Sky* sky) const;
 	ID3D11ShaderResourceView* Segments() const { return segments ? segments->SRV() : nullptr; }
 	bool HasSource() const { return phase == Phase::Preparing || phase == Phase::Flashing; }
-	/** @brief Whether the sky flashed in this frame or one of the a_frames before it. */
-	bool FlashedWithin(uint32_t a_frames) const;
 
 private:
 	enum class Phase
@@ -82,7 +80,6 @@ private:
 	float2 distanceRange = {};
 	LightningPulse::Parameters pulseParameters;
 	float lastPulse = 0;
-	uint32_t flashFrame = 0;  // The last one with light
 	bool replay = false, grounded = false, cloudBase = false;
 	std::vector<Segment> channel;
 	std::vector<Thunder> thunder;

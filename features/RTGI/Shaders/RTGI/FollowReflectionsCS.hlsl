@@ -1,22 +1,22 @@
 #include "Common/MotionBlur.hlsli"
-#include "RTGI/MirrorRays.hlsli"
+#include "RTGI/ReflectionRays.hlsli"
 #include "RTGI/Shading.hlsli"
 
 // Follows the reflections of water and smooth surfaces over the screen. What they meet there has its light on screen, with the
-// effects of the last frame. As far as the screen does not show it, TraceMirrorsCS follows them into the scene
-Texture2D<float> NearestDepth : register(t14);     // Made by MirrorDepthCS
+// effects of the last frame. As far as the screen does not show it, TraceReflectionsCS follows them into the scene
+Texture2D<float> NearestDepth : register(t14);     // Made by ReflectionDepthCS
 Texture2D<float4> EffectsTexture : register(t11);  // The last frame's effects alone, encoded like the scene
 RWTexture2D<float4> SamplesRW : register(u0);      // One texel per ray, see SampleTexel(): linear light multiplied by its share, and SampleAlpha()
 RWTexture2D<uint2> RestRW : register(u1);          // For the same texels, see PackRest
 RWTexture2D<uint> TracedRW : register(u2);         // Per tile and layer, one bit for each area that the screen leaves something open for
 RWStructuredBuffer<uint> TilesRW : register(u3);   // Those with any bit, see PackRay
-RWBuffer<uint> ArgumentsRW : register(u4);         // Groups for TraceMirrorsCS, and in the last value the number of tiles
+RWBuffer<uint> ArgumentsRW : register(u4);         // Groups for TraceReflectionsCS, and in the last value the number of tiles
 #if defined(WATER)
 RWTexture2D<float> RangesRW : register(u5);  // Per ray the distance of what it hit, in units
 #else
-Texture2D<float4> LastBlurred : register(t38);  // Of the last frame, made by BlurMirrorsCS
+Texture2D<float4> LastBlurred : register(t38);  // Of the last frame, made by BlurReflectionsCS
 Texture2D<float2> LastReach : register(t39);
-RWTexture2D<uint> SmoothPixelsRW : register(u5);  // MirrorPixels with smooth normals, for all passes after this
+RWTexture2D<uint> SmoothPixelsRW : register(u5);  // ReflectionPixels with smooth normals, for all passes after this
 #endif
 
 namespace RTGI
@@ -80,10 +80,13 @@ namespace RTGI
 			float whole = float(1u << level);
 			float2 cell = floor(place / whole), borders = ((cell + ahead) * whole - ray.from.xy) / way;
 			float exit = min(min(borders.x, borders.y) + nudge, last);
-			float nearest = NearestDepth.mips[level][uint2(cell)];
+			float nearest;
+			[branch] if (level > 0)
+				nearest = NearestDepth.mips[level - 1][uint2(cell)];
+			else nearest = SceneDepthTexture[uint2(cell)];
 			if (ray.from.z + ray.way.z * exit < nearest) {
 				s = max(exit, s + nudge);
-				level = min(level + 1, MIRROR_DEPTH_MIPS - 1);
+				level = min(level + 1, REFLECTION_DEPTH_MIPS);
 			} else if (level > 0)
 				level--;
 			else {
@@ -119,20 +122,20 @@ namespace RTGI
 
 #if !defined(WATER)
 	// The normal of an area, blended with those of the areas around it that are nearly alike. The rays beside each other then turn smoothly, on
-	// round things and where a normal map is coarse. What is finer, UpscaleMirrorsCS adds to each pixel
+	// round things and where a normal map is coarse. What is finer, UpscaleReflectionsCS adds to each pixel
 	float3 SmoothNormal(int2 area, uint layer)
 	{
 		static const float2 ALIKE = float2(0.8, 0.95);  // Cosines
 		static const int STEP = 2;
 		static const float FALLOFF = 0.5;
-		int2 areas = int2((Dimensions + MIRROR_AREA - 1) / MIRROR_AREA);
-		float3 own = PickNormal(MirrorPixels[LayerTexel(area, layer)]), sum = own;
-		[loop] for (uint i = 0; i < 9 * MIRROR_LAYERS; i++)
+		int2 areas = int2((Dimensions + REFLECTION_AREA - 1) / REFLECTION_AREA);
+		float3 own = PickNormal(ReflectionPixels[LayerTexel(area, layer)]), sum = own;
+		[loop] for (uint i = 0; i < 9 * REFLECTION_LAYERS; i++)
 		{
 			int2 offset = int2(i % 3, i / 3 % 3) - 1, from = area + offset * STEP;
 			[branch] if (any(offset != 0) && all(from >= 0) && all(from < areas))
 			{
-				uint packed = MirrorPixels[LayerTexel(from, i / 9)];
+				uint packed = ReflectionPixels[LayerTexel(from, i / 9)];
 				float3 other = PickNormal(packed);
 				sum += packed != 0 ? exp(-FALLOFF * float(dot(offset, offset))) * smoothstep(ALIKE.x, ALIKE.y, dot(own, other)) * other : 0.0;
 			}
@@ -140,16 +143,16 @@ namespace RTGI
 		return normalize(sum);
 	}
 
-	// What a mirror reflected in the last frame, where before is its place on that frame. It is not on screen yet while its own rays are
+	// What a reflector showed in the last frame, where before is its place on that frame. It is not on screen yet while its own rays are
 	// followed. The probes stand in for it if it was not visible
-	float3 LastReflection(Mirror mirror, float2 before)
+	float3 LastReflection(Reflector reflector, float2 before)
 	{
 		static const float TOLERANCE = 4.0, TOLERANCE_SHARE = 0.03;
-		float reach = length(mirror.position), tolerance = TOLERANCE + TOLERANCE_SHARE * reach;
-		float4 found = NO_MIRROR;
-		[loop] for (uint layer = 0; layer < MIRROR_LAYERS && !FrameBuffer::IsOutsideFrame(before); layer++)
+		float reach = length(reflector.position), tolerance = TOLERANCE + TOLERANCE_SHARE * reach;
+		float4 found = NO_REFLECTION;
+		[loop] for (uint layer = 0; layer < REFLECTION_LAYERS && !FrameBuffer::IsOutsideFrame(before); layer++)
 		{
-			uint2 from = LayerTexel(uint2(before * float2(Dimensions)) / MIRROR_AREA, layer);
+			uint2 from = LayerTexel(uint2(before * float2(Dimensions)) / REFLECTION_AREA, layer);
 			float4 last = LastBlurred[from];
 			float away = abs(LastReach[from].x - reach);
 			if (last.a >= 0.0 && away <= tolerance) {
@@ -158,10 +161,15 @@ namespace RTGI
 			}
 		}
 		[branch] if (found.a < 0.0)
-			found.rgb = GatherReflection(mirror.position + FrameBuffer::CameraPosAdjust.xyz, mirror.normal, -normalize(mirror.position), mirror.roughness);
+			found.rgb = GatherReflection(reflector.position + FrameBuffer::CameraPosAdjust.xyz, reflector.normal, -normalize(reflector.position), reflector.roughness);
 		return found.rgb;
 	}
 #endif
+
+	float3 SceneLight(uint2 pixel, float3 effects)
+	{
+		return ColorManagement::SceneToLinear(PreExposure::Decode(ColorTexture[InputTexel(ColorTexture, pixel)].rgb + effects));
+	}
 
 	// Linear light that a pixel shows, with the colour that the effects of the last frame added there. Mirrors ISReflectionsRayTracing.hlsl
 	float3 ScreenLight(uint2 pixel)
@@ -173,11 +181,11 @@ namespace RTGI
 		float3 effects = 0.0;
 		if (!FrameBuffer::IsOutsideFrame(before))
 			effects = EffectsWeight * PreExposure::History(EffectsTexture.SampleLevel(LinearClampSampler, FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(before), 0).rgb);
-		float3 light = ColorManagement::SceneToLinear(PreExposure::Decode(ColorTexture[InputTexel(ColorTexture, pixel)].rgb + effects));
+		float3 light = SceneLight(pixel, effects);
 #if !defined(WATER)
-		Mirror mirror;
-		[branch] if (LoadMirror(pixel, mirror))
-			light += ReflectanceTexture[pixel] * mirror.share * LastReflection(mirror, before);
+		Reflector reflector;
+		[branch] if (LoadReflector(pixel, reflector))
+			light += ReflectanceTexture[pixel] * reflector.share * LastReflection(reflector, before);
 #endif
 		return light;
 	}
@@ -190,21 +198,22 @@ namespace RTGI
 #endif
 	}
 
-	void FollowMirror(uint2 pixel, uint layer)
+	void FollowReflection(uint2 pixel, uint layer)
 	{
-		static const uint TRACE_GROUP = 64;  // Threads. Mirrors TraceMirrorsCS.hlsl
+		static const uint TRACE_GROUP = 64;  // Threads. Mirrors TraceReflectionsCS.hlsl
 		uint2 texel = SampleTexel(pixel, layer);
-		Mirror mirror;
+		Reflector reflector;
 		float3 origin, direction;
-		if (!LoadMirror(pixel, mirror))
+		if (!LoadReflector(pixel, reflector))
 			return;
-		float3 normal = mirror.normal;
+		float3 normal = reflector.normal;
 #if !defined(WATER)
-		uint2 inside = pixel % MIRROR_AREA;
-		normal = SmoothNormal(pixel / MIRROR_AREA, layer);
-		SmoothPixelsRW[texel] = PackPick(inside.y * MIRROR_AREA + inside.x, normal);
+		uint2 inside = pixel % REFLECTION_AREA;
+		normal = SmoothNormal(pixel / REFLECTION_AREA, layer);
+		SmoothPixelsRW[texel] = PackPick(inside.y * REFLECTION_AREA + inside.x, normal);
 #endif
-		MirrorReflection(pixel, mirror, normal, origin, direction);
+		float3 face = ReflectorFace(pixel, reflector, normal);
+		ReflectionRay(reflector, normal, face, origin, direction);
 		uint2 seen;
 		bool hits;
 		float start, clear;
@@ -213,12 +222,22 @@ namespace RTGI
 		[branch] if (share > 0.0 && hits)
 			light = float4(Fogged(ScreenLight(seen), origin + FrameBuffer::CameraPosAdjust.xyz, direction, start), 1.0);
 		else if (share > 0.0)
-			light = BeyondMirror(direction);
-		StoreSample(texel, light, hits ? start : RAY_LENGTH);
+			light = MissedReflection(direction);
+		float range = hits ? start : RAY_LENGTH;
+#if !defined(WATER)
+		float itself = ShowsItself(reflector, normal, face, 0.1, 0.3), known = lerp(share, 1.0, itself);
+		[branch] if (itself > 0.0)
+		{
+			light = float4(lerp(light.rgb, SceneLight(pixel, 0.0), itself / known), 1.0);
+			range = lerp(range, 0.0, itself / known);
+			share = known;
+		}
+#endif
+		StoreSample(texel, light, range);
 		RestRW[texel] = PackRest(pixel, share, clear);
 		[branch] if (share < 1.0)
 		{
-			uint2 area = pixel / MIRROR_AREA;
+			uint2 area = pixel / REFLECTION_AREA;
 			uint before, place, ignored;
 			InterlockedOr(TracedRW[TracedTexel(area / 2, layer)], 1u << ((area.y & 1) * 2 + (area.x & 1)), before);
 			[branch] if (before == 0)
@@ -235,5 +254,5 @@ namespace RTGI
 	uint2 pixel;
 	uint layer;
 	if (RTGI::ListedRay(index, pixel, layer))
-		RTGI::FollowMirror(pixel, layer);
+		RTGI::FollowReflection(pixel, layer);
 }

@@ -1,7 +1,7 @@
 #if defined(DOWN)
 #	include "Common/MotionBlur.hlsli"
 #endif
-#include "RTGI/MirrorRays.hlsli"
+#include "RTGI/ReflectionRays.hlsli"
 
 // Spreads the mirror image of the rays, one per area of 4x4 pixels, by the roughness of the surface. Runs along the rows first.
 // The run along the columns, with DOWN defined, then blends the result with that of the last frames. A ray counts by how far the
@@ -35,21 +35,21 @@ namespace RTGI
 		float4 light;
 	};
 
-	// The sample of an area that lies nearest to the plane of a mirror, whose face is that of the geometry, and faces about the same way as
+	// The sample of an area that lies nearest to the plane of a reflector, whose face is that of the geometry, and faces about the same way as
 	// its normal. False if all belong to something else
 	bool LoadTap(int2 area, float3 on, float3 face, float3 normal, float tolerance, out Tap tap)
 	{
 		static const float LEAST_ALIKE = 0.9;  // Cosine. The floor beside a wall reflects something else than the wall
 		tap = (Tap)0;
-		if (any(area < 0) || any(area >= int2((Dimensions + MIRROR_AREA - 1) / MIRROR_AREA)))
+		if (any(area < 0) || any(area >= int2((Dimensions + REFLECTION_AREA - 1) / REFLECTION_AREA)))
 			return false;
 		bool found = false;
 		float3 about = normal;
-		[loop] for (uint layer = 0; layer < MIRROR_LAYERS; layer++)
+		[loop] for (uint layer = 0; layer < REFLECTION_LAYERS; layer++)
 		{
 			uint2 pixel;
 			float3 facing;
-			[branch] if (!UnpackPick(MirrorPixels[LayerTexel(area, layer)], area, pixel, facing) || dot(facing, normal) < LEAST_ALIKE) continue;
+			[branch] if (!UnpackPick(ReflectionPixels[LayerTexel(area, layer)], area, pixel, facing) || dot(facing, normal) < LEAST_ALIKE) continue;
 			float3 surface = ScreenPosition(pixel, SceneDepthTexture[pixel]);
 			float4 light = Samples[LayerTexel(area, layer)];
 			float away = abs(dot(surface - on, face));
@@ -69,7 +69,8 @@ namespace RTGI
 		tap.place = AreaMiddle(area);
 		tap.surface = toward * PlaneDistance(toward, on, face);
 #endif
-		tap.hit = tap.surface + tap.light.a * reflect(normalize(tap.surface), about);
+		// What touches the surface has a distance of 0, and no direction
+		tap.hit = tap.surface + max(tap.light.a, REFLECTION_RAY_START) * reflect(normalize(tap.surface), about);
 		return found;
 	}
 
@@ -80,7 +81,7 @@ namespace RTGI
 	{
 		static const float SLOPES_TO_ANGLE = 1.41421356;  // Slopes deviate by roughness^2 / sqrt(2) per axis, and a mirror turns twice as far
 		float reach = length(surface), focal = 0.5 * float(Dimensions.y) * FrameBuffer::CameraProj[1][1];
-		float along = SLOPES_TO_ANGLE * range / max(range + reach, 1e-3) * focal / float(MIRROR_AREA);
+		float along = SLOPES_TO_ANGLE * range / max(range + reach, 1e-3) * focal / float(REFLECTION_AREA);
 		float across = along * saturate(-dot(normal, surface) / max(reach, 1e-3));
 		float2 plane = mul((float3x3)FrameBuffer::CameraView, normal).xy;
 #if defined(DOWN)
@@ -114,7 +115,7 @@ namespace RTGI
 		static const float TOLERANCE = 4.0, TOLERANCE_SHARE = 0.03;
 		static const uint NO_TEXEL = 0xFFFFFFFF;
 		float2 place = PlaceInAreas(at * float2(Dimensions)), f = frac(place);
-		int2 first = int2(floor(place)) - 1, areas = int2((Dimensions + MIRROR_AREA - 1) / MIRROR_AREA);
+		int2 first = int2(floor(place)) - 1, areas = int2((Dimensions + REFLECTION_AREA - 1) / REFLECTION_AREA);
 		float4 across = SharpSpline(f.x), down = SharpSpline(f.y), sharp = 0.0;
 		uint known = 0;
 		float4 around = 0.0;
@@ -132,7 +133,7 @@ namespace RTGI
 			// The layer that is nearest to this distance
 			float tolerance = TOLERANCE + TOLERANCE_SHARE * surface + (2.0 + float(any(near == 0.0))) * slope;
 			uint2 texel = NO_TEXEL;
-			[loop] for (uint layer = 0; layer < MIRROR_LAYERS; layer++)
+			[loop] for (uint layer = 0; layer < REFLECTION_LAYERS; layer++)
 			{
 				uint2 from = LayerTexel(area, layer);
 				float off = abs(LastReach[from].x - surface);
@@ -238,11 +239,11 @@ namespace RTGI
 		static const int2 STEP = int2(1, 0);
 #endif
 		uint2 pixel;
-		Mirror mirror;
+		Reflector reflector;
 		float3 normal;
-		// Without a sample there was no ray in this frame, and MirrorPixels still has that of an earlier one
-		[branch] if (Samples[LayerTexel(area, layer)].a < 0.0 || !UnpackPick(MirrorPixels[LayerTexel(area, layer)], area, pixel, normal) || !LoadMirror(pixel, mirror)) return float4(0.0, 0.0, 0.0, NO_MIRROR);
-		float3 face = MirrorFace(pixel, mirror, normal), toward = AreaDirection(area), on = mirror.position;
+		// Without a sample there was no ray in this frame, and ReflectionPixels still has that of an earlier one
+		[branch] if (Samples[LayerTexel(area, layer)].a < 0.0 || !UnpackPick(ReflectionPixels[LayerTexel(area, layer)], area, pixel, normal) || !LoadReflector(pixel, reflector)) return float4(0.0, 0.0, 0.0, NO_REFLECTION);
+		float3 face = ReflectorFace(pixel, reflector, normal), toward = AreaDirection(area), on = reflector.position;
 		float reach = PlaneDistance(toward, on, face), tolerance = TOLERANCE + TOLERANCE_SHARE * reach;
 		float3 surface = toward * reach;
 
@@ -260,18 +261,24 @@ namespace RTGI
 			}
 		}
 		if (sum <= 0.0)
-			return float4(0.0, 0.0, 0.0, NO_MIRROR);
+			return float4(0.0, 0.0, 0.0, NO_REFLECTION);
 		// A lobe narrower than the grid of the areas is widened to it
-		float widest = max(WidestSpread(surface, normal, sum / near), 1e-3), raw = mirror.roughness * mirror.roughness * widest;
+		float widest = max(WidestSpread(surface, normal, sum / near), 1e-3), raw = reflector.roughness * reflector.roughness * widest;
 		float spread = sqrt(raw * raw + NARROWEST * NARROWEST), slopes = max(Square(spread / widest), 1e-8), rough = Square(raw / spread);
 		float power = lerp(POWERS.x, POWERS.y, rough), wide = lerp(DEVIATIONS.x, DEVIATIONS.y, rough) * spread;
 
-		// A wide blur leaves areas out, the more the further away, and others in each frame. Every sample counts for the areas that it stands
+		// A wide blur leaves areas out, the more the further away, and others in each frame of temporal anti-aliasing. Every sample counts for the areas that it stands
 		// for. If that of the area itself counted for more, an image that is only blurred along one axis would remain, which shows as lines.
 		// It is always there, as on something narrow all others can belong to other surfaces
 		int most = min(int(ceil(wide)), EACH_SIDE);
-		static const uint GOLDEN = 2654435769u;  // Golden ratio, as a share of 2^32
-		float widen = max(wide / float(EACH_SIDE) - 1.0, 0.0), shift = float(SharedData::FrameCount * GOLDEN) / 4294967296.0 - 0.5;
+		// The two runs turn differently, or diagonal lines would remain. Shares of 2^32: the golden ratio, and the inverse of the plastic ratio
+#if defined(DOWN)
+		static const uint TURN = 3242174889u;
+#else
+		static const uint TURN = 2654435769u;
+#endif
+		// 0 without temporal anti-aliasing, whose FrameCount is 0
+		float widen = max(wide / float(EACH_SIDE) - 1.0, 0.0), shift = float(SharedData::FrameCount * TURN + 0x80000000u) / 4294967296.0 - 0.5;
 		float4 light = 0.0;
 		float weightSum = 0.0;
 		float2 brightest = 0.0;  // Luminance with its weight, and the weight
@@ -285,7 +292,7 @@ namespace RTGI
 				float3 middle = normalize(normalize(tap.hit - surface) - toward);
 				float cosine = saturate(dot(middle, normal)), tangent = (1.0 - cosine * cosine) / max(cosine * cosine, 1e-4);
 				float lobe = pow(1.0 + tangent / slopes, -power);
-				float away = dot(tap.place - AreaMiddle(area), float2(STEP)) / (wide * float(MIRROR_AREA));
+				float away = dot(tap.place - AreaMiddle(area), float2(STEP)) / (wide * float(REFLECTION_AREA));
 				float window = Square(saturate(1.0 - away * away));
 				float weight = window * lobe * (1.0 + 3.0 * widen * outward);
 				light += weight * tap.light;
@@ -295,7 +302,7 @@ namespace RTGI
 			}
 		}
 		if (weightSum <= 0.0)
-			return float4(0.0, 0.0, 0.0, NO_MIRROR);
+			return float4(0.0, 0.0, 0.0, NO_REFLECTION);
 #if defined(DOWN)
 		float others = weightSum - brightest.y, steady = others > 1e-3 * weightSum ? 1.5 * max(Color::RGBToLuminance(light.rgb) - brightest.x, 0.0) / others : 1e9;
 		light /= weightSum;
@@ -308,7 +315,7 @@ namespace RTGI
 }
 
 // A thread per layer, as few areas have a second one, which the others in its group would else wait for
-[numthreads(64, RTGI::MIRROR_LAYERS, 1)] void main(uint2 index : SV_DispatchThreadID) {
+[numthreads(64, RTGI::REFLECTION_LAYERS, 1)] void main(uint2 index : SV_DispatchThreadID) {
 	uint2 area;
 	if (RTGI::ListedArea(index.x, area))
 		BlurredRW[RTGI::LayerTexel(area, index.y)] = RTGI::Blur(area, index.y);

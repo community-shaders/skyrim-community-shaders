@@ -15,9 +15,9 @@ namespace RTGI
 	static const float LAST_CUBE_MIP = 5.0;
 
 #if defined(RTGI_FORWARD)
-	TextureCube<float4> FilteredSky : register(t56);  // Mips are evenly spaced in roughness. w: intensity setting
+	TextureCube<float3> FilteredSky : register(t56);  // Mips are evenly spaced in roughness
 #else
-	TextureCube<float4> FilteredSky : register(t19);
+	TextureCube<float3> FilteredSky : register(t19);
 #endif
 
 	// Linear light around the camera without the sky's, and in w the visibility of the sky
@@ -27,11 +27,11 @@ namespace RTGI
 		return float4(ColorManagement::SceneToLinear(around.rgb), around.w);
 	}
 
-	// The same with the sky, without the reflected sky setting
+	// The same with the sky
 	float3 SurroundingLight(float3 direction, float roughness)
 	{
 		float4 around = LightAround(direction, roughness);
-		return around.rgb + around.w * FilteredSky.SampleLevel(LinearClampSampler, direction, roughness * LAST_CUBE_MIP).rgb;
+		return around.rgb + around.w * FilteredSky.SampleLevel(LinearClampSampler, direction, roughness * LAST_CUBE_MIP);
 	}
 }
 

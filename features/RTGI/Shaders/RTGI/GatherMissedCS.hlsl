@@ -20,7 +20,8 @@ RWTexture2D<float3> IrradianceRW : register(u0);
 	float3 surface = position + FrameBuffer::CameraPosAdjust.xyz, view = -normalize(position);
 	[loop] for (uint i = 0; i < RTGI::MARKS; i++)
 		RTGI::MarkProbe(surface, normal, view, i);
-	float3 sides[GATHER_DIRECTIONS] = { normal, -normal };
+	float3 open = normalize(RTGI::OpenNormal(pixel, position, normal));
+	float3 sides[GATHER_DIRECTIONS] = { open, -open };
 	RTGI::Gathered gathered = RTGI::GatherDirections(surface, normal, view, sides, true);
 	IrradianceRW[pixel] = lerp(gathered.light[0], gathered.light[1], RTGI::LightFromBehind(pixel));
 }

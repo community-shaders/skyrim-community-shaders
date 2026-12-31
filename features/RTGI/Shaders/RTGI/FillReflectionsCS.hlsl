@@ -1,6 +1,6 @@
-#include "RTGI/MirrorRays.hlsli"
+#include "RTGI/ReflectionRays.hlsli"
 
-// Completes the samples of the areas by what TraceMirrorsCS has found for their tile and those around it
+// Completes the samples of the areas by what TraceReflectionsCS has found for their tile and those around it
 Texture2D<float4> Traced : register(t11);      // Alpha is below 0 without a ray
 Texture2D<uint> TracedPixels : register(t14);  // Which pixel of the tile the ray is from
 Texture2D<uint2> Rest : register(t15);
@@ -11,26 +11,26 @@ RWTexture2D<float> RangesRW : register(u1);
 
 namespace RTGI
 {
-	void FillMirror(uint2 pixel, uint layer)
+	void FillReflection(uint2 pixel, uint layer)
 	{
 		static const float TOLERANCE = 4.0, TOLERANCE_SHARE = 0.01, LEAST = 0.02;
 		uint2 texel = SampleTexel(pixel, layer);
-		Mirror mirror;
-		// Water seen from below has no mirror. FollowMirrorsCS has not written its texel then
-		if (!LoadMirror(pixel, mirror))
+		Reflector reflector;
+		// Water seen from below has no reflector. FollowReflectionsCS has not written its texel then
+		if (!LoadReflector(pixel, reflector))
 			return;
 		float share = RestShare(Rest[texel]);
 		if (share >= 1.0)
 			return;
-		float3 face = MirrorFace(pixel, mirror, MirrorNormal(pixel, layer, mirror));
-		float tolerance = TOLERANCE + TOLERANCE_SHARE * length(mirror.position), weightSum = 0.0;
+		float3 face = ReflectorFace(pixel, reflector, ReflectorNormal(pixel, layer, reflector));
+		float tolerance = TOLERANCE + TOLERANCE_SHARE * length(reflector.position), weightSum = 0.0;
 		float4 light = 0.0;
-		int2 first = (int2(pixel) + MIRROR_TILE / 2) / MIRROR_TILE - 1, tiles = int2((Dimensions + MIRROR_TILE - 1) / MIRROR_TILE);
+		int2 first = (int2(pixel) + REFLECTION_TILE / 2) / REFLECTION_TILE - 1, tiles = int2((Dimensions + REFLECTION_TILE - 1) / REFLECTION_TILE);
 #if defined(WATER)
 		static const uint LAYERS = 1;
 		float hits = 0.0;  // Share of the rays that hit anything
 #else
-		static const uint LAYERS = MIRROR_LAYERS;
+		static const uint LAYERS = REFLECTION_LAYERS;
 #endif
 		[loop] for (uint i = 0; i < 4 * LAYERS; i++)
 		{
@@ -42,10 +42,10 @@ namespace RTGI
 			if (found.a < 0.0)
 				continue;
 			uint inside = TracedPixels[from];
-			uint2 at = tile * MIRROR_TILE + uint2(inside % MIRROR_TILE, inside / MIRROR_TILE);
-			if (abs(dot(ScreenPosition(at, SceneDepthTexture[at]) - mirror.position, face)) > tolerance)
+			uint2 at = tile * REFLECTION_TILE + uint2(inside % REFLECTION_TILE, inside / REFLECTION_TILE);
+			if (abs(dot(ScreenPosition(at, SceneDepthTexture[at]) - reflector.position, face)) > tolerance)
 				continue;
-			float2 near = max(1.0 - abs(float2(at) - float2(pixel)) / float(MIRROR_TILE), 0.0);
+			float2 near = max(1.0 - abs(float2(at) - float2(pixel)) / float(REFLECTION_TILE), 0.0);
 			float weight = near.x * near.y + LEAST;
 			light += weight * found;
 			weightSum += weight;
@@ -54,7 +54,7 @@ namespace RTGI
 #endif
 		}
 		// The ray of the own tile is there, if from another surface
-		float4 own = Traced[TracedTexel(pixel / MIRROR_TILE, layer)];
+		float4 own = Traced[TracedTexel(pixel / REFLECTION_TILE, layer)];
 		light = weightSum > 0.0 ? light / max(weightSum, 1e-6) : own;
 #if defined(WATER)
 		// Alpha is the share of light, see SampleAlpha
@@ -69,5 +69,5 @@ namespace RTGI
 	uint2 pixel;
 	uint layer;
 	[branch] if (RTGI::ListedRay(index, pixel, layer))
-		RTGI::FillMirror(pixel, layer);
+		RTGI::FillReflection(pixel, layer);
 }

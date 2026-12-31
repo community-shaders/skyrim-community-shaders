@@ -2,13 +2,13 @@
 #define CACHE_DIRECT t39
 #define CACHE_INDIRECT t40
 #define CACHE_STATE t41
-#include "RTGI/MirrorRays.hlsli"
 #include "RTGI/RadianceCache.hlsli"
+#include "RTGI/ReflectionRays.hlsli"
 #include "RTGI/Shading.hlsli"
 
 // Follows into the scene of the probes what the rays over the screen have not found there, one ray for the areas of a tile that need it. They
 // take turns. Characters and loose objects are only in these rays. The light of what it hits is that of the radiance cache.
-// FillMirrorsCS hands it to the areas
+// FillReflectionsCS hands it to the areas
 StructuredBuffer<uint> TracedTiles : register(t11);
 Buffer<uint> Arguments : register(t14);
 Texture2D<uint2> Rest : register(t15);
@@ -24,15 +24,16 @@ namespace RTGI
 		[loop] for (uint i = 0; i < skipped; i++)
 			bits &= bits - 1;
 		uint index = firstbitlow(bits);
-		uint2 area = tile * 2 + uint2(index & 1, index >> 1), rest = Rest[SampleTexel(area * MIRROR_AREA, layer)];
+		uint2 area = tile * 2 + uint2(index & 1, index >> 1), rest = Rest[SampleTexel(area * REFLECTION_AREA, layer)];
 		uint inside = rest.x & 0xFFFF;
-		uint2 pixel = area * MIRROR_AREA + uint2(inside % MIRROR_AREA, inside / MIRROR_AREA), at = pixel % MIRROR_TILE;
-		TracedPixelsRW[texel] = at.y * MIRROR_TILE + at.x;
+		uint2 pixel = area * REFLECTION_AREA + uint2(inside % REFLECTION_AREA, inside / REFLECTION_AREA), at = pixel % REFLECTION_TILE;
+		TracedPixelsRW[texel] = at.y * REFLECTION_TILE + at.x;
 		float start = asfloat(rest.y);
-		Mirror mirror;
+		Reflector reflector;
 		float3 origin, direction;
-		LoadMirror(pixel, mirror);
-		MirrorReflection(pixel, mirror, MirrorNormal(pixel, layer, mirror), origin, direction);
+		LoadReflector(pixel, reflector);
+		float3 normal = ReflectorNormal(pixel, layer, reflector);
+		ReflectionRay(reflector, normal, ReflectorFace(pixel, reflector, normal), origin, direction);
 		origin += FrameBuffer::CameraPosAdjust.xyz;
 		uint seed = Hash(PackRay(pixel, layer) + Hash(TurnOfFrame(0xFFFFFFFF)));
 		float range = RAY_LENGTH;
@@ -41,7 +42,7 @@ namespace RTGI
 		bool met = false;
 		[branch] if (start < RAY_LENGTH)
 		{
-			SceneRoot = WHOLE_ROOT;
+			SceneRoot = Reflections > 1 ? WHOLE_ROOT : SCENE_ROOT;
 			met = Trace(origin + direction * start, direction, RAY_LENGTH - start, false, 0, hit);
 			SceneRoot = SCENE_ROOT;
 		}
@@ -76,7 +77,7 @@ namespace RTGI
 				direct = AddBouncedSun(direct, lit.normal);
 			light = Fogged(lit.light + lit.reflected * WithoutBoost(albedo) * (direct + bounced) + EffectLight(hit), origin, direction, range);
 		}
-		else light = BeyondMirror(direction).rgb + EffectLight(hit);
+		else light = MissedReflection(direction).rgb + EffectLight(hit);
 		TracedRW[texel] = float4(LimitLight(light), range);
 	}
 }

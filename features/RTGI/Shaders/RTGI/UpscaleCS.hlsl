@@ -25,13 +25,14 @@ namespace RTGI
 	}
 
 	// Blends the samples of the four nearest blocks, weighted by plane distance and normal, and evaluates the result for
-	// the pixel's own normal. False if none fits
+	// the pixel's own normal, see OpenNormal. False if none fits
 	bool Upscale(uint2 pixel, uint2 inBlock, out float3 irradiance)
 	{
 		irradiance = 0.0;
 		float3 position, normal;
 		if (!LoadSurface(pixel, position, normal))
 			return true;
+		float3 open = OpenNormal(pixel, position, normal);
 		uint2 corner = inBlock / (BLOCK / 2);
 		float2 f = frac((float2(inBlock) + 0.5) / float(BLOCK) + 0.5);
 		float planeScale = 1.0 / max(0.01 * length(position), 0.1);
@@ -50,7 +51,7 @@ namespace RTGI
 				float facing = saturate(dot(GroupNormal[first + layer], normal));
 				float weight = share * exp(-plane * plane) * facing * facing;
 				root += weight * near.root;
-				turning += weight * (normal.x * near.slope[0] + normal.y * near.slope[1] + normal.z * near.slope[2]);
+				turning += weight * (open.x * near.slope[0] + open.y * near.slope[1] + open.z * near.slope[2]);
 				weightSum += weight;
 			}
 		}

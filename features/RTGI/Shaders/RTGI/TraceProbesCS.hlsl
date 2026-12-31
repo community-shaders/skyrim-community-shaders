@@ -55,8 +55,7 @@ namespace RTGI
 	{
 		static const float UPDATE_SECONDS = 0.5;
 		static const uint FEW_SAMPLES = 4;
-		static const uint UPDATE_GROUP = 64;  // Mirrors LightCacheCS.hlsl
-		static const uint TILE_GROUP = 16;    // Mirrors UpdateCacheCS.hlsl
+		static const uint UPDATE_GROUP = 64;  // Mirrors LightCacheCS.hlsl and UpdateCacheCS.hlsl
 		float level = CellLevel(lit.position);
 		CachePlace place = PlaceInCache(lit.position, lit.normal, level, ShortRay(range, level));
 		uint slot = ClaimSlot(place);
@@ -65,7 +64,7 @@ namespace RTGI
 		CacheSlotsRW[slot].use = Frame;
 		// If another ray claims the slot at the same time, its tile may still be missing here. All cells of a new tile are due
 		uint cell = SlotCell(slot, place.local), tile = CacheSlotsRW[slot].tile, order;
-		uint state = tile ? CacheState[CacheCell(tile - 1, place.local, 0)] : 0, age = tile ? CellAge(state) : 1;
+		uint state = tile ? CacheState[(tile - 1) * CACHE_TILE + cell % CACHE_CELLS] : 0, age = tile ? CellAge(state) : 1;
 		[branch] if (age && ((state & CACHE_COUNT) < FEW_SAMPLES * uint(COUNT_STEPS) || float(age) >= UPDATE_SECONDS * CACHE_CLOCK))
 		{
 			// Only one of the rays that hit the cell in this frame lists it
@@ -78,7 +77,7 @@ namespace RTGI
 					InterlockedAdd(CacheArgumentsRW[7], 1, order);
 					[branch] if (order < CACHE_SLOTS)
 					{
-						InterlockedMax(CacheArgumentsRW[4], order / TILE_GROUP + 1);
+						InterlockedMax(CacheArgumentsRW[4], order / UPDATE_GROUP + 1);
 						CacheLitRW[order] = slot;
 					}
 				}

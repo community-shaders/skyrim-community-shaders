@@ -16,7 +16,7 @@ namespace RTGI
 	// Mirrors RTGI.h and RTGI.cpp
 	static const uint POOL = 16384;       // Probes
 	static const uint POOL_ACROSS = 128;  // Tiles per atlas row
-	static const uint GRIDS = 3;
+	static const uint GRIDS = 4;
 	static const int GRID_SIDE = 64;                  // Points of a grid per axis. A power of two, see TablePlace
 	static const int3 NEAR_COUNTS = int3(16, 16, 8);  // Box around the camera in the finest grid that always has probes
 	static const uint REQUESTED = 1;                  // Table entry of a point that waits for a probe. Larger ones are the probe index + TABLE_PROBES
@@ -66,11 +66,10 @@ namespace RTGI
 		uint Ready;
 		float NormalOffset;
 		float ViewOffset;
-		uint BouncedSun;        // Surfaces do not get the directional light, only the probes' rays do
-		uint Diffuse;           // The probes' light takes the place of the game's ambient light
-		uint Reflections;       // The probes give the reflections, or with 2 UpscaleMirrorsCS adds those of smooth surfaces in the G-buffer
-		uint WaterReflections;  // UpscaleMirrorsCS adds the reflections of water in the world
-		float4 VolumeClip[3];   // Rows x, y and w of the camera matrix that the light volume was made with. Zero without a volume
+		uint BouncedSun;       // Surfaces do not get the directional light, only the probes' rays do
+		uint Diffuse;          // The probes' light takes the place of the game's ambient light
+		uint Reflections;      // The probes and rays give the reflections
+		float4 VolumeClip[3];  // Rows x, y and w of the camera matrix that the light volume was made with. Zero without a volume
 	};
 	StructuredBuffer<ForwardGrid> Grids : register(t59);
 	Buffer<uint> ProbeTable : register(t32);
@@ -101,23 +100,23 @@ namespace RTGI
 		float NormalBias;  // In the finest grid, like the next
 		float ViewBias;
 		float MinFrontfaceDistance;
-		float SkyScale;
 		uint MultiBounce;
 		uint DebugView;
-		uint SunMode;           // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
-		float SkylightLeaking;  // Share of the ambient light that rays bring from hits far away
-		float BounceExponent;   // Applied to the albedo of ray hits. Below 1, light bounces brighter
-		uint GameLight;         // The probes do not light surfaces: they have the game's ambient and directional light
-		float FrameTime;        // Seconds, limited after long frames
-		uint OldestProbeUse;    // Probes that the screen has not used since this frame are released, and tiles of full buckets that no ray has hit
-		uint CacheTime;         // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
-		uint SkyFace;           // First face of the sky that is prefiltered in this frame
-		float EffectsWeight;    // Of the last frame's effects in reflections, from the game's settings
-		float TurnTime;         // Seconds between this turn and the last
-		uint Turn;              // Counts how often probes were chosen for an update. Tracing, lighting and storing them take a frame each, see RTGI::Phase
-		uint Reflections;       // The setting, for the debug view
-		float LightFade;        // How much faster than usual old light is forgotten, per second, as the time of day runs fast
-		float3 SunLight;        // For ray hits. SharedData::DirLightColor, but without flashes of lightning
+		uint SunMode;            // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
+		float SkylightLeaking;   // Share of the ambient light that rays bring from hits far away
+		float BounceExponent;    // Applied to the albedo of ray hits. Below 1, light bounces brighter
+		uint GameLight;          // The probes do not light surfaces: they have the game's ambient and directional light
+		float FrameTime;         // Seconds, limited after long frames
+		uint OldestUseWhenFull;  // The same while hardly any tiles are left, and for full buckets
+		uint CacheTime;          // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
+		uint SkyFace;            // First face of the sky that is prefiltered in this frame
+		float EffectsWeight;     // Of the last frame's effects in reflections, from the game's settings
+		float TurnTime;          // Seconds between this turn and the last
+		uint Turn;               // Counts how often probes were chosen for an update. Tracing, lighting and storing them take a frame each, see RTGI::Phase
+		uint Reflections;        // The settings. 1: on, 2: with characters and loose objects that are not on screen
+		float LightFade;         // How much faster than usual old light is forgotten, per second, as the time of day runs fast
+		float4 RayTurn;          // Rotation of the rays that carry light, a quaternion
+		float3 SunLight;         // For ray hits. SharedData::DirLightColor, but without flashes of lightning
 	};
 
 #	if defined(PROBE_TABLE)
@@ -309,7 +308,7 @@ namespace RTGI
 	{
 		float3 away = abs(surface - GridEye);
 		float most = max(away.x, max(away.y, away.z)) / Spacing;
-		uint grid = most < GRID_REACH ? 0 : (most < 2.0 * GRID_REACH ? 1 : 2);
+		uint grid = uint(clamp(ceil(log2(most / GRID_REACH)), 0.0, float(GRIDS - 1)));
 		left = GRID_REACH - most / float(1u << grid);
 		return grid;
 	}
@@ -424,6 +423,18 @@ namespace RTGI
 		return int3(cell.x << 16, cell.x, cell.y << 16) >> 16;
 	}
 
+	// Counters of a turn. A buffer holds two sets, of this turn and of the last. Mirrors RTGI::ReadStatistics
+	static const uint COUNT_SEEN = 0;
+	static const uint COUNT_PLACED = 1;  // New probes
+	static const uint COUNT_DUE = 2;     // Probes that wanted an update in their turn
+	static const uint COUNT_WAITS = 8;   // Probes by their turn, see TurnClass in ScheduleProbesCS.hlsl
+	static const uint WAIT_CLASSES = 56;
+
+	uint Counter(uint kind, uint ago)
+	{
+		return ((Turn - ago) & 1) * (COUNT_WAITS + WAIT_CLASSES) + kind;
+	}
+
 	// Rays of each probe that an entry of the trace list belongs to. The same for all entries of a frame
 	uint RayCount(uint listed)
 	{
@@ -448,11 +459,12 @@ namespace RTGI
 		return count == FEW_RAYS ? 0 : PLACING_RAYS;
 	}
 
-	// Spherical Fibonacci points, the same in every update, so that little changes in a still scene. Neighbours have similar
-	// errors
+	// Spherical Fibonacci points. Those that carry light turn in every update, so that a small light does not stay between two of
+	// them. Those that place a probe never do, as it would not settle
 	float3 RayDirection(uint ray, uint count)
 	{
-		return RayDirections[count == FEW_RAYS ? RAYS_PER_PROBE + ray : ray];
+		float3 direction = RayDirections[count == FEW_RAYS ? RAYS_PER_PROBE + ray : ray];
+		return ray < FirstLight(count) ? direction : direction + 2.0 * cross(RayTurn.xyz, cross(RayTurn.xyz, direction) + RayTurn.w * direction);
 	}
 
 	// The least share of its light that a probe keeps in an update. The light counts as changed if all RAY_PARTS of the rays find it brighter, or
@@ -460,7 +472,7 @@ namespace RTGI
 	// is a quarter of the light itself, and 0.15 a half
 	float LeastKept(float changed)
 	{
-		static const float KEPT = 0.75, UNCHANGED = 0.05, CHANGED = 0.15;
+		static const float KEPT = 0.875, UNCHANGED = 0.05, CHANGED = 0.15;
 		return KEPT * (1.0 - smoothstep(UNCHANGED, CHANGED, changed));
 	}
 
