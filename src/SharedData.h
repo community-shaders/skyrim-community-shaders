@@ -37,6 +37,8 @@ struct alignas(16) SharedDataCB
 	float PreExposureHistoryRatio = 1.0f;
 	float3 WorldEyePosition;  // Eye of the main world view
 	uint FirstPersonView;     // The first-person pass is drawing
+	float TerrainMipBias;     // MipBias as limited by TerrainVT::LimitMipBias
+	float3 pad0;
 };
 STATIC_ASSERT_ALIGNAS_16(SharedDataCB);
 

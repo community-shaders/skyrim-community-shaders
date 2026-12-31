@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 
 #include "State.h"
 #include "Util.h"
@@ -342,6 +343,12 @@ void TerrainVT::ReadbackFeedback()
 		}
 	}
 	counters.requested = static_cast<uint32_t>(pending.size());
+
+	const uint32_t requestedPages = std::accumulate(counters.requestedPerMip.begin(), counters.requestedPerMip.end(), 0u);
+	if (requestedPages > kRequestsHigh)
+		biasEase = std::min(biasEase + kBiasEaseStep, kMaxBiasEase);
+	else if (requestedPages < kRequestsLow)
+		biasEase = std::max(biasEase - kBiasReturnStep, 0.0f);
 }
 
 void TerrainVT::Evict(uint32_t tileIndex)

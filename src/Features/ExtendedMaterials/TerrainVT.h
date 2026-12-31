@@ -25,7 +25,8 @@ public:
 	static constexpr uint32_t kBorder = 8;                              // EM_VT_BORDER: absorbs an 8x anisotropic footprint (EM_VT_MAX_ANISO)
 	static constexpr uint32_t kTileTexels = kPageTexels + 2 * kBorder;  // 144
 	static_assert(kTileTexels == TerrainVTCompress::kTileTexels);
-	// 4096 tiles: a 1440p view of open terrain requests about 3000 pages (9216^2 BC7 x 4 slices, 340 MB).
+	// 4096 tiles (9216^2 BC7 x 4 slices, 340 MB): a 1440p view over the Whiterun farms requests about 2600 pages, and
+	// about 3740 with DLAA's mip bias of -1.
 	static constexpr uint32_t kTilesX = 64;  // EM_VT_TILES
 	static constexpr uint32_t kTilesY = 64;  // EM_VT_TILES
 	static constexpr uint32_t kTableSize = 64;
@@ -39,6 +40,15 @@ public:
 	/// Readbacks a tile must go unrequested before it can be evicted. The 1/8-res feedback flickers
 	/// between neighbouring pages, so a shorter age evicts pages still on screen.
 	static constexpr uint32_t kEvictAge = 16;
+	/// Requested pages above which the upscaler's mip bias eases off, and below which it returns. The gap keeps the
+	/// bias still in a steady view, and the tiles above it hold pages that left the view within kEvictAge.
+	static constexpr uint32_t kRequestsHigh = kTilesX * kTilesY * 15 / 16;
+	static constexpr uint32_t kRequestsLow = kTilesX * kTilesY * 7 / 8;
+	/// Mips per readback: easing is quick, so allocations stop failing; the return is slow, so a turn does not pump it.
+	static constexpr float kBiasEaseStep = 1.0f / 64.0f;
+	static constexpr float kBiasReturnStep = 1.0f / 256.0f;
+	/// Covers the strongest bias, about -2.6 with DLSS Ultra Performance.
+	static constexpr float kMaxBiasEase = 3.0f;
 	static constexpr uint32_t kPageTableSlot = 23;  // EM_VT_PAGE_TABLE_SLOT
 	static constexpr uint32_t kPoolSlot = 105;      // EM_VT_POOL_SLOT
 	static constexpr uint32_t kSamplerSlot = 7;
@@ -145,6 +155,15 @@ public:
 	/** @brief Evicts every resident page and drops the bake queue. */
 	void InvalidateAll();
 
+	/**
+	 * @brief The upscaler's mip bias, eased towards 0 while the requested pages nearly fill the pool.
+	 * @param mipBias SharedDataCB::MipBias, 0 or negative.
+	 */
+	float LimitMipBias(float mipBias) const { return std::min(mipBias + biasEase, 0.0f); }
+
+	/** @brief Mips currently taken off the upscaler's bias. */
+	float BiasEase() const { return biasEase; }
+
 	/** @brief Binds the page table, pool and sampler to the pixel shader; nulls when disabled. */
 	void Bind(ID3D11DeviceContext* context);
 
@@ -208,6 +227,7 @@ private:
 	std::unordered_map<uint64_t, uint32_t> resident;  // page key -> tile index
 	std::vector<Page> pending;                        // requested, not baked, from the latest readback
 	uint32_t readbackSerial = 0;
+	float biasEase = 0.0f;
 
 	struct ReadbackSlot
 	{

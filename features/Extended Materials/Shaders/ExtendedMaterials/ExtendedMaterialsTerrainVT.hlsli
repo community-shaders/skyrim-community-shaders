@@ -29,7 +29,7 @@ SamplerState TerrainVTSampler : register(s7);
 namespace TerrainVT
 {
 	/// Source mip bias of a page bake: makes up for the detail lost when shading filters the page's texels again.
-	/// Pages leave out SharedData::MipBias: MipLevel applies it when they are picked, so they suit any upscaler.
+	/// Pages leave out the upscaler's mip bias: MipLevel applies it when they are picked, so they suit any upscaler.
 	static const float BakeMipBias = -0.5;
 
 	/// Gamma that maps display-encoded stored albedo to the linear working spaces.
@@ -91,10 +91,11 @@ namespace TerrainVT
 		float4 rmaos;        // r roughness, g metallic, b AO, a specular level
 	};
 
-	/// Continuous mip whose texel matches `footprint` world units, sharpened by the upscaler's mip bias.
+	/// Continuous mip whose texel matches `footprint` world units, sharpened by the upscaler's mip bias as far as the pool
+	/// has room (TerrainVT::LimitMipBias).
 	float FootprintMip(float footprint)
 	{
-		return clamp(log2(max(footprint, 1e-6) / EM_VT_TEXEL0) + SharedData::MipBias, 0.0, EM_VT_MIPS - 1.0);
+		return clamp(log2(max(footprint, 1e-6) / EM_VT_TEXEL0) + SharedData::TerrainMipBias, 0.0, EM_VT_MIPS - 1.0);
 	}
 
 	/// Continuous mip matching the footprint of world gradients dx, dy (major axis / EM_VT_MAX_ANISO, the rest
