@@ -43,7 +43,8 @@ struct alignas(16) SharedDataCB
 	float FogScale;
 	float FogPower = 1.0f;
 	float FogMost;
-	float2 pad0;
+	float TerrainMipBias;     // MipBias as limited by TerrainVT::LimitMipBias
+	float pad0;
 };
 STATIC_ASSERT_ALIGNAS_16(SharedDataCB);
 

@@ -39,6 +39,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 
 namespace
 {
+	// RainModel works in metres
+	constexpr float kToMetres = Util::Units::GAME_UNIT_TO_M;
+	constexpr float kToUnits = 1.0f / kToMetres;
+
 	constexpr auto kDefaultRaindropsPath = L"Data\\Shaders\\RealRain\\Raindrops.png";
 
 	/** @brief Loads a raindrop normal map (RGB normal, A coverage) as a mipmapped BC7 texture named a_name. */
@@ -391,217 +395,25 @@ RealRain::WeatherRain RealRain::GetWeatherRain() const
 	return { std::lerp(previous.density, current.density, share), std::lerp(previous.storm, current.storm, share), std::lerp(previous.wind, current.wind, share) };
 }
 
-RealRain::Wind RealRain::GetWind(float a_gustiness) const
+RainModel::Wind RealRain::GetWind(float a_gustiness) const
 {
 	const auto sky = globals::game::sky;
 	if (!sky)
 		return {};
 	// Sky::windAngle: counter-clockwise from +X, the direction the engine moves precipitation. Sky::windSpeed: the
 	// weather's 0-1 wind, blended through transitions. Storms swing the direction (StormSwing)
-	const float veer = kStormVeer * std::min(a_gustiness, 1.0f);
-	const float angle = sky->windAngle + veer * StormSwing(static_cast<float>(gustTime));
-	const float speed = std::isfinite(sky->windSpeed) ? std::max(sky->windSpeed, 0.0f) * kWindSpeedScale : 0.0f;
-	if (!std::isfinite(angle) || !std::isfinite(sky->windAngle))
-		return { .speed = speed };
-	return { .direction = { std::cos(angle), std::sin(angle) }, .speed = speed, .mean = { std::cos(sky->windAngle), std::sin(sky->windAngle) }, .veer = veer };
+	return RainModel::MakeWind(sky->windAngle, sky->windSpeed * kWindSpeedScale, a_gustiness, static_cast<float>(gusts.time));
 }
 
-namespace
+void RealRain::UpdateGusts(const RainModel::Wind& a_wind, float a_gustiness)
 {
-	// CPU copy of Raindrop.hlsli's gust field, read at the camera. Mirrors its Gust* constants, GustRandom, GustNoise and
-	// GustSheets
-	namespace GustField
-	{
-		constexpr float kCell = 300.0f;
-		constexpr float kChance = 0.65f;
-		constexpr float kLifetime = 60.0f;
-		constexpr float kMinLength = 120.0f;
-		constexpr float kMaxLength = 280.0f;
-		constexpr float kThickness = 25.0f;
-		constexpr float kSpread = 2.0f;
-		constexpr float kBow = 0.08f;
-		constexpr float kTipDepth = 0.3f;
-		constexpr float kWake = 0.15f;
-		constexpr float kWakeOffset = 2.0f;
-		constexpr float kWakeLength = 3.0f;
-		constexpr float kGathering = 3.5f;
-		constexpr float kBendScale = 600.0f;
-		constexpr float kBend = 80.0f;
-
-		/** @brief Random::pcg3d. */
-		std::array<std::uint32_t, 3> Pcg3d(std::uint32_t a_x, std::uint32_t a_y, std::uint32_t a_z)
-		{
-			std::uint32_t x = a_x * 1664525u + 1013904223u, y = a_y * 1664525u + 1013904223u, z = a_z * 1664525u + 1013904223u;
-			x += y * z;
-			y += z * x;
-			z += x * y;
-			x ^= x >> 16u;
-			y ^= y >> 16u;
-			z ^= z >> 16u;
-			x += y * z;
-			y += z * x;
-			z += x * y;
-			return { x, y, z };
-		}
-
-		std::array<float, 3> Random(std::uint32_t a_x, std::uint32_t a_y, std::uint32_t a_z)
-		{
-			const auto h = Pcg3d(a_x, a_y, a_z);
-			return { (h[0] >> 8) / 16777216.0f, (h[1] >> 8) / 16777216.0f, (h[2] >> 8) / 16777216.0f };
-		}
-
-		/** @brief Two independent smooth noises in [-1, 1] from one hash per corner. Mirrors Raindrop::GustNoise2. */
-		std::array<float, 2> Noise2(float a_x, float a_y, float a_z, std::uint32_t a_seed)
-		{
-			const float lx = std::floor(a_x), ly = std::floor(a_y), lz = std::floor(a_z);
-			const auto fade = [](float f) { return f * f * (3.0f - 2.0f * f); };
-			const float ux = fade(a_x - lx), uy = fade(a_y - ly), uz = fade(a_z - lz);
-			std::array<float, 8> cornersX{}, cornersY{};
-			for (std::uint32_t k = 0; k < 8; ++k) {
-				const auto cx = static_cast<std::uint32_t>(static_cast<int>(lx) + static_cast<int>(k & 1));
-				const auto cy = static_cast<std::uint32_t>(static_cast<int>(ly) + static_cast<int>((k >> 1) & 1));
-				const auto cz = static_cast<std::uint32_t>(static_cast<int>(lz) + static_cast<int>((k >> 2) & 1));
-				const auto h = Pcg3d(cx ^ a_seed, cy ^ a_seed, cz ^ a_seed);
-				cornersX[k] = (h[0] >> 8) / 8388608.0f - 1.0f;
-				cornersY[k] = (h[1] >> 8) / 8388608.0f - 1.0f;
-			}
-			const auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
-			const auto trilinear = [&](const std::array<float, 8>& c) {
-				return mix(mix(mix(c[0], c[1], ux), mix(c[2], c[3], ux), uy), mix(mix(c[4], c[5], ux), mix(c[6], c[7], ux), uy), uz);
-			};
-			return { trilinear(cornersX), trilinear(cornersY) };
-		}
-
-		/** @brief Rain gathered by the sheets and removed by their wakes. Mirrors Raindrop::GustSheets. */
-		std::array<float, 2> Sheets(float a_airX, float a_airY, const RealRain::Wind& a_wind, float a_time)
-		{
-			const int homeX = static_cast<int>(std::floor(a_airX / kCell)), homeY = static_cast<int>(std::floor(a_airY / kCell));
-			std::array<float, 2> sheets{};
-			for (int y = -1; y <= 1; ++y) {
-				for (int x = -1; x <= 1; ++x) {
-					const int squareX = homeX + x, squareY = homeY + y;
-					const auto seedX = static_cast<std::uint32_t>(squareX), seedY = static_cast<std::uint32_t>(squareY);
-					const float phase = Random(seedX, seedY, 0x51ED27u)[0];
-					const float cycle = a_time / kLifetime + phase;
-					const float life = cycle - std::floor(cycle);
-					const auto cycleSeed = static_cast<std::uint32_t>(static_cast<int>(std::floor(cycle)));
-					const auto draw = Random(seedX, seedY, cycleSeed);
-					if (draw[2] >= kChance)
-						continue;
-					const auto shape = Random(seedX, seedY, cycleSeed ^ 0x68E31DA4u);
-					const float turn = a_wind.veer * RealRain::StormSwing((std::floor(cycle) - phase) * kLifetime);
-					const float alongX = a_wind.mean.x * std::cos(turn) - a_wind.mean.y * std::sin(turn);
-					const float alongY = a_wind.mean.x * std::sin(turn) + a_wind.mean.y * std::cos(turn);
-					const float acrossX = -alongY, acrossY = alongX;
-					const float offsetX = a_airX - (static_cast<float>(squareX) + draw[0]) * kCell;
-					const float offsetY = a_airY - (static_cast<float>(squareY) + draw[1]) * kCell;
-					const float halfLength = kMinLength + (kMaxLength - kMinLength) * shape[0];
-					const float side = (offsetX * acrossX + offsetY * acrossY) / halfLength;
-					if (std::abs(side) >= 1.0f)
-						continue;
-					const float arc = std::clamp(1.0f - side * side, 0.0f, 1.0f);
-					const float depth = offsetX * alongX + offsetY * alongY - kBow * halfLength * arc;
-					const float sheetDepth = kThickness * (1.0f + kSpread * life) * (kTipDepth + (1.0f - kTipDepth) * arc);
-					const float thickness = sheetDepth * (depth > 0.0f ? 0.6f : 1.6f);
-					// Sheet and wake fade out before the edge of the 3x3 search
-					const float reach = std::clamp((std::abs(depth) / kCell - 0.6f) / 0.4f, 0.0f, 1.0f);
-					const float searchFade = 1.0f - reach * reach * (3.0f - 2.0f * reach);
-					const float profile = std::exp(-depth * depth / (thickness * thickness)) * searchFade;
-					const float wakeDistance = (depth + kWakeOffset * sheetDepth) / (kWakeLength * sheetDepth);
-					const float wake = std::exp(-wakeDistance * wakeDistance) * searchFade;
-					const float t = std::clamp((std::abs(side) - 0.5f) / 0.5f, 0.0f, 1.0f);
-					const float ends = 1.0f - t * t * (3.0f - 2.0f * t);
-					const float rise = std::clamp(life / 0.12f, 0.0f, 1.0f);
-					const float fall = std::clamp((life - 0.3f) / 0.7f, 0.0f, 1.0f);
-					const float envelope = rise * rise * (3.0f - 2.0f * rise) * (1.0f - fall * fall * (3.0f - 2.0f * fall)) / (1.0f + kSpread * life);
-					const float weight = (0.5f + 0.5f * shape[1]) * envelope * ends;
-					sheets[0] += weight * profile;
-					sheets[1] += weight * wake;
-				}
-			}
-			return sheets;
-		}
-	}
-}
-
-void RealRain::UpdateGusts(const Wind& a_wind, float a_gustiness)
-{
-	const float seconds = RE::BSTimer::GetSingleton()->delta;
-	if (!std::isfinite(seconds) || seconds <= 0.0f)
-		return;
-	// Integrate the wind velocity, so existing sheets keep drifting with the air when the wind turns instead of swinging
-	// about the world origin. Reset now and then to keep precision; that only moves where gusts form
-	gustDrift[0] += a_wind.direction.x * a_wind.speed * seconds;
-	gustDrift[1] += a_wind.direction.y * a_wind.speed * seconds;
-	gustTime += seconds;
-	if (std::abs(gustDrift[0]) > 1e5 || std::abs(gustDrift[1]) > 1e5 || gustTime > 1e5) {
-		gustDrift[0] = gustDrift[1] = 0.0;
-		gustTime = 0.0;
-	}
-
-	// The sheet over the camera, read as the shaders read it
 	const float4& eye = GetRainCameraPosition();
-	float airX = eye.x * Util::Units::GAME_UNIT_TO_M - static_cast<float>(gustDrift[0]);
-	float airY = eye.y * Util::Units::GAME_UNIT_TO_M - static_cast<float>(gustDrift[1]);
-	const float time = static_cast<float>(gustTime);
-	const float bendZ = time / GustField::kLifetime * 0.5f;
-	const auto [bendX, bendY] = GustField::Noise2(airX / GustField::kBendScale, airY / GustField::kBendScale, bendZ, 0x2C9277B5u);
-	airX += GustField::kBend * bendX;
-	airY += GustField::kBend * bendY;
-	const auto [sheets, wake] = a_gustiness > 0.0f ? GustField::Sheets(airX, airY, a_wind, time) : std::array<float, 2>{};
-	cameraGust = std::max(1.0f + a_gustiness * (sheets * GustField::kGathering - wake * GustField::kWake), 0.0f);
-	if (!std::isfinite(cameraGust))
-		cameraGust = 1.0f;
-
-	// Push = what the engine's drift lacks of kWindDriftShare of the wind, plus the gust over the camera, both scaled by
-	// Wind Sensitivity. Wraps over the rain volume, which the shaders' wrap hides
-	const float engineDrift = dropVelocity.w > 0.0f ? std::sqrt(dropVelocity.x * dropVelocity.x + dropVelocity.y * dropVelocity.y) * Util::Units::GAME_UNIT_TO_M : 0.0f;
-	const float steadyDrift = std::max(settings.WindSensitivity * kWindDriftShare * a_wind.speed - engineDrift, 0.0f);
-	if (std::isfinite(sheets))
-		pushedSheets += (std::min(sheets, 1.0f) - pushedSheets) * (1.0f - std::exp(-seconds / kGustPushResponse));
-	const float sheetDrift = settings.WindSensitivity * kGustPushSpeed * a_gustiness * pushedSheets;
-	const float push = std::isfinite(steadyDrift + sheetDrift) ? (steadyDrift + sheetDrift) / Util::Units::GAME_UNIT_TO_M : 0.0f;
-	gustPushVelocity = { a_wind.direction.x * push, a_wind.direction.y * push };
-	if (rainCubeSize > 0.0f) {
-		gustPush[0] = std::fmod(gustPush[0] + gustPushVelocity.x * seconds, static_cast<double>(rainCubeSize));
-		gustPush[1] = std::fmod(gustPush[1] + gustPushVelocity.y * seconds, static_cast<double>(rainCubeSize));
-	}
-}
-
-namespace
-{
-	/**
-	 * @brief Fills the rain shells' drop size class statistics, which depend only on the rain rate and storminess.
-	 * Mirrors Raindrop.hlsli's DiameterRate, InterceptDensity, MeanDiameter, SpeedScale, NumberDensity and CrossSection.
-	 */
-	void SetShellClasses(RealRain::PerFrame& a_data)
-	{
-		constexpr float kSteadySlope = 4.1f, kStormSlope = 3.0f, kSteadyIntercept = 8000.0f;
-		constexpr float kMinimumDiameter = 0.5f, kMaximumDiameter = 5.0f, kReferenceDiameter = 0.92f;
-		constexpr std::array<float, 4> kShellClassEdges{ 0.5f, 1.0f, 2.0f, 5.0f };  // Mirrors RainLayers::ClassEdges
-		const float rainRate = std::max(a_data.RainRate, 0.1f);
-		const float steady = kSteadySlope * std::pow(rainRate, -0.21f);
-		const float l = std::lerp(kSteadySlope, kStormSlope, std::clamp(a_data.Storminess, 0.0f, 1.0f)) * std::pow(rainRate, -0.21f);
-		const float count = kSteadyIntercept / steady * (std::exp(-steady * kMinimumDiameter) - std::exp(-steady * kMaximumDiameter));
-		const float intercept = count * l / std::max(std::exp(-l * kMinimumDiameter) - std::exp(-l * kMaximumDiameter), 1e-6f);
-		const auto terminalVelocity = [](float a_diameter) { return 9.65f - 10.3f * std::exp(-0.6f * a_diameter); };
-		// Integral of D^2 exp(-l D) from a_diameter up, without its constant factor
-		const auto areaAbove = [l](float a_diameter) { return std::exp(-l * a_diameter) * (a_diameter * a_diameter / l + 2.0f * a_diameter / (l * l) + 2.0f / (l * l * l)); };
-		float total = 0.0f;
-		for (size_t k = 0; k < std::size(a_data.ShellClasses); ++k) {
-			const float minimum = kShellClassEdges[k], maximum = kShellClassEdges[k + 1];
-			const float range = maximum - minimum;
-			const float tail = std::exp(-l * range);
-			const float meanDiameter = minimum + 1.0f / l - range * tail / (1.0f - tail);
-			// Shaders round half to even
-			const float speedScale = std::max(1.0f, std::nearbyint(terminalVelocity(meanDiameter) / terminalVelocity(kReferenceDiameter) * RealRain::kFallSpeedSteps)) / RealRain::kFallSpeedSteps;
-			const float crossSection = intercept * 0.25f * std::numbers::pi_v<float> * (areaAbove(minimum) - areaAbove(maximum)) * 1e-6f;
-			const float numberDensity = intercept / l * (std::exp(-l * minimum) - std::exp(-l * maximum));
-			a_data.ShellClasses[k] = float4{ speedScale, crossSection, numberDensity, 1.0f - tail };
-			total += crossSection;
-		}
-		a_data.ShellRain = float4{ l, total, 0.0f, 0.0f };
-	}
+	gusts.Update(a_wind, { .gustiness = a_gustiness,
+							 .seconds = RE::BSTimer::GetSingleton()->delta,
+							 .eye = { eye.x * kToMetres, eye.y * kToMetres },
+							 .engineDrift = dropVelocity.w > 0.0f ? std::sqrt(dropVelocity.x * dropVelocity.x + dropVelocity.y * dropVelocity.y) * kToMetres : 0.0f,
+							 .windSensitivity = settings.WindSensitivity,
+							 .volumeSize = rainCubeSize * kToMetres });
 }
 
 RealRain::PerFrame RealRain::GetCommonBufferData()
@@ -619,7 +431,7 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	const WeatherRain weather = GetWeatherRain();
 	// Gusts scale with the weather's wind. Without Gusts the rain still drifts with the steady wind, at no cost
 	const float gustiness = !settings.Gusts ? 0.0f : settings.WindGusts * std::clamp((weather.wind - kCalmWind) / (kGustyWind - kCalmWind), 0.0f, 1.0f);
-	const Wind wind = GetWind(gustiness);
+	const RainModel::Wind wind = GetWind(gustiness);
 	UpdateGusts(wind, gustiness);
 	MeasureCameraVelocity();
 	// Effects 11 replaces the enable flag while it's active
@@ -630,7 +442,7 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	if (enabled)
 		UpdateMotionHistory();
 	else
-		motionHistoryReset = true;
+		motionHistory.Reset();
 	PerFrame data{
 		.Enable = settings.Enable,
 		.MotionStretch = settings.MotionStretch,
@@ -641,12 +453,12 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 		.ShellDensity = settings.ShellDensity,
 		.Storminess = weather.storm,
 		.CurtainChance = kCurtainChance * settings.CurtainAmount,
-		.Gust = float4{ static_cast<float>(gustDrift[0]), static_cast<float>(gustDrift[1]), static_cast<float>(gustTime), gustiness },
-		.Wind = float4{ wind.direction.x, wind.direction.y, wind.speed, cameraGust },
-		.GustPush = float4{ static_cast<float>(gustPush[0]), static_cast<float>(gustPush[1]), gustPushVelocity.x, gustPushVelocity.y },
+		.Gust = float4{ static_cast<float>(gusts.drift[0]), static_cast<float>(gusts.drift[1]), static_cast<float>(gusts.time), gustiness },
+		.Wind = float4{ wind.direction.x, wind.direction.y, wind.speed, gusts.atCamera },
+		.GustPush = float4{ static_cast<float>(gusts.push[0]) * kToUnits, static_cast<float>(gusts.push[1]) * kToUnits, gusts.pushVelocity.x * kToUnits, gusts.pushVelocity.y * kToUnits },
 		.WindSwing = float4{ wind.mean.x, wind.mean.y, wind.veer, 0.0f },
-		.CameraVelocity = float4{ cameraVelocity.x, cameraVelocity.y, 0.0f, 0.0f },
-		.MotionHistory = float4{ motionHistoryAge, kMotionHistoryRate, static_cast<float>(motionHistoryCount), 0.0f },
+		.CameraVelocity = float4{ cameraMotion.velocity.x * kToUnits, cameraMotion.velocity.y * kToUnits, 0.0f, 0.0f },
+		.MotionHistory = float4{ motionHistory.Age(), RainModel::MotionHistory::kRate, static_cast<float>(motionHistory.Count()), 0.0f },
 		.ShellOverlap = static_cast<float>(settings.ShellQuality + 1),
 		.RainContrast = settings.RainContrast
 	};
@@ -661,16 +473,17 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	data.TextureBounds = float4{ footprint.uvBounds[0], footprint.uvBounds[1], footprint.uvBounds[2], footprint.uvBounds[3] };
 	data.TextureRadiusScale = float2{ footprint.radiusScale[0], footprint.radiusScale[1] };
 	data.DropVelocity = dropVelocity;
-	data.FallPhase = static_cast<float>(fallPhase);
+	data.FallPhase = static_cast<float>(fall) * kToUnits;
 	// Curtains hang only from a thunderstorm's downpour; the weather blend fades them through transitions
 	data.CurtainStrength = settings.CurtainStrength * weather.storm;
-	SetShellClasses(data);
+	const auto sizes = RainModel::GetSizeClasses(data.RainRate, data.Storminess);
+	std::ranges::copy(sizes.classes, data.ShellClasses);
+	data.ShellRain = float4{ sizes.slope, sizes.crossSection, 0.0f, 0.0f };
 	SetSkyColors(data);
 	if (enabled) {
 		SelectRainLights(data, GetRainCameraPosition());
 	} else {
-		rainLights = {};
-		rainLightCount = 0;
+		rainLights.Clear();
 	}
 
 	perFrameCache = data;
@@ -731,15 +544,7 @@ void RealRain::SetSkyColors(PerFrame& a_data)
 
 void RealRain::SelectRainLights(PerFrame& a_data, const float4& a_eye)
 {
-	struct Candidate
-	{
-		const RE::NiLight* key;
-		float rank;
-		float4 position;
-		float4 color;
-		uint slot;  ///< Its slot in rainLights, or kMaxRainLights when it holds none
-	};
-	std::vector<Candidate> candidates;
+	std::vector<RainModel::LightList::Candidate> candidates;
 
 	const auto* smState = globals::game::smState;
 	if (auto* shadowSceneNode = smState ? smState->shadowSceneNode[0] : nullptr) {
@@ -779,7 +584,7 @@ void RealRain::SelectRainLights(PerFrame& a_data, const float4& a_eye)
 			// Inverse-square irradiance at the camera: the drops it lights most are the ones nearest the eye
 			const float rank = (color.x + color.y + color.z) * fade / (offset.x * offset.x + offset.y * offset.y + offset.z * offset.z + softening);
 			if (rank > 1e-7f)
-				candidates.push_back({ niLight, rank, float4{ world.x, world.y, world.z, softening }, float4{ color.x, color.y, color.z, fade }, kMaxRainLights });
+				candidates.push_back({ niLight, rank, float4{ world.x, world.y, world.z, softening }, float4{ color.x, color.y, color.z, fade } });
 		};
 		const auto& runtimeData = shadowSceneNode->GetRuntimeData();
 		for (const auto& entry : runtimeData.activeLights)
@@ -788,59 +593,11 @@ void RealRain::SelectRainLights(PerFrame& a_data, const float4& a_eye)
 			consider(entry);
 	}
 
-	// Lights in the list rank higher, so they keep their place against near-equal ones
-	for (auto& candidate : candidates) {
-		for (uint i = 0; i < rainLightCount; ++i) {
-			if (rainLights[i].key == candidate.key) {
-				candidate.slot = i;
-				candidate.rank *= kLightHysteresis;
-				break;
-			}
-		}
-	}
-	const size_t wanted = std::min<size_t>(candidates.size(), kMaxRainLights);
-	std::partial_sort(candidates.begin(), candidates.begin() + wanted, candidates.end(),
-		[](const Candidate& a_left, const Candidate& a_right) { return a_left.rank > a_right.rank; });
-
-	// Lights in the list follow the light while it's still lit, and fade in while wanted, out otherwise. One that
-	// disappears fades out where it was last seen
-	std::array<bool, kMaxRainLights> keep{};
-	for (size_t i = 0; i < candidates.size(); ++i) {
-		const auto& candidate = candidates[i];
-		if (candidate.slot == kMaxRainLights)
-			continue;
-		rainLights[candidate.slot].position = candidate.position;
-		rainLights[candidate.slot].color = candidate.color;
-		keep[candidate.slot] = keep[candidate.slot] || i < wanted;
-	}
-	const float seconds = RE::BSTimer::GetSingleton()->realTimeDelta;
-	const float step = std::isfinite(seconds) && seconds > 0.0f ? seconds / kLightFadeTime : 0.0f;
-	uint held = 0;
-	for (uint i = 0; i < rainLightCount; ++i) {
-		RainLightSlot slot = rainLights[i];
-		slot.weight = keep[i] ? std::min(slot.weight + step, 1.0f) : std::max(slot.weight - step, 0.0f);
-		// A light that has faded out frees its slot
-		if (keep[i] || slot.weight > 0.0f)
-			rainLights[held++] = slot;
-	}
-	rainLightCount = held;
-	// Wanted lights not in the list take the free slots, fading in from zero; with none free they wait for one
-	for (size_t i = 0; i < wanted && rainLightCount < kMaxRainLights; ++i) {
-		const auto& candidate = candidates[i];
-		if (candidate.slot == kMaxRainLights)
-			rainLights[rainLightCount++] = { candidate.key, std::min(step, 1.0f), candidate.position, candidate.color };
-	}
-
-	a_data.LightCount = 0;
-	for (uint i = 0; i < rainLightCount; ++i) {
-		const auto& slot = rainLights[i];
-		const float weight = slot.weight * slot.weight * (3.0f - 2.0f * slot.weight);
-		if (weight <= 0.0f)
-			continue;
-		a_data.LightPosition[a_data.LightCount] = slot.position;
-		a_data.LightColor[a_data.LightCount] = float4{ slot.color.x, slot.color.y, slot.color.z, slot.color.w * weight };
-		++a_data.LightCount;
-	}
+	rainLights.Update(candidates, RE::BSTimer::GetSingleton()->realTimeDelta);
+	std::array<DirectX::XMFLOAT4, kMaxRainLights> positions{}, colors{};
+	a_data.LightCount = rainLights.Write(positions, colors);
+	std::ranges::copy(positions, a_data.LightPosition);
+	std::ranges::copy(colors, a_data.LightColor);
 }
 
 bool RealRain::IsRefractiveRainPass()
@@ -867,34 +624,20 @@ void RealRain::MeasureCameraVelocity()
 {
 	// Once per frame. The shells are camera-centred, so they need the drops' motion relative to the camera
 	const float4& position = GetRainCameraPosition();
-	const float seconds = RE::BSTimer::GetSingleton()->realTimeDelta;
-	cameraStep = {};
 	// The two sources can hold different cameras, so a switch between them starts the measurement afresh
 	const bool fromRain = HasRecentRainCamera();
 	if (fromRain != lastCameraFromRain)
-		hasLastCameraPosition = false;
+		cameraMotion.Reset();
 	lastCameraFromRain = fromRain;
-	if (hasLastCameraPosition && seconds > 0.0f) {
-		const float2 step{ (position.x - lastCameraPosition.x) / seconds, (position.y - lastCameraPosition.y) / seconds };
-		const float speed = std::sqrt(step.x * step.x + step.y * step.y) * Util::Units::GAME_UNIT_TO_M;
-		if (std::isfinite(speed) && speed <= kMaxCameraSpeed) {
-			const float blend = 1.0f - std::exp(-seconds / kCameraVelocityResponse);
-			cameraVelocity = { std::lerp(cameraVelocity.x, step.x, blend), std::lerp(cameraVelocity.y, step.y, blend) };
-			cameraStep = { position.x - lastCameraPosition.x, position.y - lastCameraPosition.y };
-		} else {
-			// A teleport: the history from before it belongs to another place
-			cameraVelocity = {};
-			motionHistoryReset = true;
-		}
-	}
-	lastCameraPosition = position;
-	hasLastCameraPosition = std::isfinite(position.x) && std::isfinite(position.y);
+	// The history from before a teleport belongs to another place
+	if (!cameraMotion.Update({ position.x * kToMetres, position.y * kToMetres }, RE::BSTimer::GetSingleton()->realTimeDelta))
+		motionHistory.Reset();
 }
 
 void RealRain::UpdateMotionHistory()
 {
 	// The shells take each drop's path relative to the camera from this history: how far the drops moved against the
-	// camera since each sample (UpdateDriftTable)
+	// camera since each sample (RainModel::MotionHistory)
 	const auto* timer = RE::BSTimer::GetSingleton();
 	const float realSeconds = timer->realTimeDelta;
 	const float gameSeconds = timer->delta;
@@ -902,39 +645,8 @@ void RealRain::UpdateMotionHistory()
 		return;
 	// Engine drift per real second, gust push per game second, camera step per frame: all displacements this frame
 	const float2 wind = dropVelocity.w > 0.0f ? float2{ dropVelocity.x * realSeconds, dropVelocity.y * realSeconds } : float2{};
-	const float2 travel{ wind.x + gustPushVelocity.x * gameSeconds - cameraStep.x, wind.y + gustPushVelocity.y * gameSeconds - cameraStep.y };
-	const double frameStart[2]{ motionTravel[0], motionTravel[1] };
-	if (std::isfinite(travel.x) && std::isfinite(travel.y)) {
-		motionTravel[0] += travel.x;
-		motionTravel[1] += travel.y;
-	}
-	if (motionHistoryReset) {
-		motionHistoryCount = 0;
-		motionHistoryAge = 0.0f;
-		motionHistoryReset = false;
-	}
-	motionHistoryAge += realSeconds;
-	const float period = 1.0f / kMotionHistoryRate;
-	for (UINT pushed = 0; motionHistoryAge >= period && pushed < kMotionHistorySize; ++pushed) {
-		motionHistoryAge -= period;
-		motionHistoryHead = (motionHistoryHead + 1) % kMotionHistorySize;
-		// A long frame holds several samples: each takes the travel at its own time, motionHistoryAge before the frame's
-		// end, with the travel taken as steady over the frame
-		const double through = std::clamp(1.0 - static_cast<double>(motionHistoryAge) / realSeconds, 0.0, 1.0);
-		motionHistory[motionHistoryHead] = { std::lerp(frameStart[0], motionTravel[0], through), std::lerp(frameStart[1], motionTravel[1], through) };
-		motionHistoryCount = std::min(motionHistoryCount + 1, kMotionHistorySize);
-	}
-	motionHistoryAge = std::min(motionHistoryAge, period);
-
-	motionHistoryUpload[0] = {};
-	float2 oldest{};
-	for (UINT k = 1; k <= kMotionHistorySize; ++k) {
-		if (k <= motionHistoryCount) {
-			const auto& sample = motionHistory[(motionHistoryHead + kMotionHistorySize - (k - 1)) % kMotionHistorySize];
-			oldest = { static_cast<float>(motionTravel[0] - sample[0]), static_cast<float>(motionTravel[1] - sample[1]) };
-		}
-		motionHistoryUpload[k] = oldest;
-	}
+	const float2 travel{ wind.x + gusts.pushVelocity.x * kToUnits * gameSeconds - cameraMotion.step.x * kToUnits, wind.y + gusts.pushVelocity.y * kToUnits * gameSeconds - cameraMotion.step.y * kToUnits };
+	motionHistory.Advance(travel, realSeconds);
 }
 
 void RealRain::MeasureDropVelocity(RE::BSRenderPass* a_pass)
@@ -968,10 +680,9 @@ void RealRain::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 	rainCubeSize = cubeSize;
 	// Fall at terminal velocity, ignoring the weather's rain speed, over the game-time step, so rain slows with Slow
 	// Time and kill cams. Sideways drift comes from the engine. Velocities are per real second, for a real shutter
-	static const float referenceFallSpeed = (9.65f - 10.3f * std::exp(-0.6f * 0.92f)) / Util::Units::GAME_UNIT_TO_M;  // Mirrors Raindrop::TerminalVelocity(ReferenceDiameter)
+	static const float referenceFallSpeed = RainModel::ReferenceFallSpeed() * kToUnits;
 	const auto* timer = RE::BSTimer::GetSingleton();
 	const float seconds = timer->realTimeDelta;
-	const float fall = -referenceFallSpeed * timer->delta;
 	if (hasLastDriftOffset) {
 		// The offset wraps over the cube: take the shortest step
 		const auto step = [cubeSize](float a_now, float a_last) {
@@ -982,11 +693,8 @@ void RealRain::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 				return d + cubeSize;
 			return d;
 		};
-		const float3 travelled{ step(offset.x, lastDriftOffset.x), step(offset.y, lastDriftOffset.y), fall };
-		// Wrapped over kFallSpeedSteps cubes, so every speed step's fall is a whole number of cubes at the wrap, which
-		// the shader's cube wrap hides
-		if (std::isfinite(travelled.z))
-			fallPhase = std::fmod(fallPhase + travelled.z, static_cast<double>(kFallSpeedSteps) * cubeSize);
+		const float3 travelled{ step(offset.x, lastDriftOffset.x), step(offset.y, lastDriftOffset.y), -referenceFallSpeed * timer->delta };
+		fall = RainModel::AdvanceFall(fall, timer->delta, cubeSize * kToMetres);
 		const float3 measured{ travelled.x / seconds, travelled.y / seconds, travelled.z / seconds };
 		if (seconds > 0.0f && std::isfinite(measured.x) && std::isfinite(measured.y) && std::isfinite(measured.z)) {
 			// Smoothed, so a hitch doesn't flash every streak to a new length
@@ -1021,24 +729,13 @@ void RealRain::ModifyParticle(RE::BSRenderPass* a_pass)
 	}
 }
 
-namespace
-{
-	/** @brief Drops per m^3 between 0.5 and 5 mm at a rain rate in mm/h, over N0. Mirrors Raindrop::NumberDensity. */
-	float VisibleDropDensity(float a_rainRate)
-	{
-		const float rate = 4.1f * std::pow(a_rainRate, -0.21f);
-		return (std::exp(-0.5f * rate) - std::exp(-5.0f * rate)) / rate;
-	}
-}
-
 void RealRain::DrawDropCopies()
 {
 	// The engine draws the rain volume once per frame; its buffers, shaders and states are still bound
 	if (!dropCopyBuffer || !IsRefractiveRainPass() || !dropCopiesChecker.IsNewFrame())
 		return;
-	// DropDensity copies at kReferenceRainRate, scaled by rain rate, never fewer than the engine's own
-	static const float referenceDensity = VisibleDropDensity(kReferenceRainRate);
-	const float copies = static_cast<float>(settings.DropDensity) * VisibleDropDensity(perFrameCache.RainRate) / referenceDensity;
+	// DropDensity copies at RainModel::kReferenceRainRate, scaled by rain rate, never fewer than the engine's own
+	const float copies = RainModel::VolumeCopies(static_cast<float>(settings.DropDensity), perFrameCache.RainRate);
 	const UINT copyCount = static_cast<UINT>(std::clamp(std::lround(copies), 1l, static_cast<long>(kMaxDropDensity)));
 	if (copyCount <= 1)
 		return;

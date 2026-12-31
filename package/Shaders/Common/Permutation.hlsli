@@ -90,6 +90,7 @@ namespace Permutation
 		static const uint GrassPBR = (1 << 13);
 		static const uint WaterFlowmapAtlas = (1 << 15);
 		static const uint HairNormalFlow = (1 << 16);
+		static const uint LeafCards = (1 << 17);
 	}
 
 	namespace ExtraFeatureFlags

@@ -1400,6 +1400,7 @@
     "feature.extended_materials.parallax": "Parallax",
     "feature.extended_materials.terrain_vt": "Terrain Virtual Texture",
     "feature.extended_materials.vt_bakes": "Bakes: %u taken, %u finished, %u incomplete, %u skipped, %u allocation failures",
+    "feature.extended_materials.vt_bias_ease": "Mip bias eased by: %.2f",
     "feature.extended_materials.vt_cells": "Loaded-cell changes: %u, LOD cell uploads: %u",
     "feature.extended_materials.vt_evictions": "Evictions: %u LRU, %u stale by rectangle, %u by reset, %u live entries cleared",
     "feature.extended_materials.vt_per_mip": "Requests per mip: %s",

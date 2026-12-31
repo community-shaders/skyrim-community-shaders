@@ -52,6 +52,8 @@ namespace SharedData
 		float FogScale;
 		float FogPower;
 		float FogMost;
+		float TerrainMipBias;     // MipBias for terrain virtual texture pages, eased towards 0 while their pool is too small
+		float pad0;
 	};
 
 	struct GrassLightingSettings

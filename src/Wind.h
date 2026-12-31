@@ -36,6 +36,25 @@ namespace Wind
 		float turn = 0.0f;                  // 0-1 envelope of the gust turn now (readout)
 	};
 
+	/** @brief One weather as the wind reads it. */
+	struct Weather
+	{
+		float windSpeed = 0.0f;  // 0-1
+		bool rainy = false;
+		bool snowy = false;
+		bool cloudy = false;
+	};
+
+	/** @brief The game state one update reads. The host fills it. */
+	struct SkyState
+	{
+		float windAngle = 0.0f;  // radians
+		float windSpeed = 0.0f;  // 0-1
+		std::optional<Weather> weather;
+		std::optional<Weather> lastWeather;  // set during a weather change
+		float weatherPct = 1.0f;             // 0-1: progress of that change
+	};
+
 	/** @brief How the weather maps to storminess. The defaults match Tree Wind's; Tree Wind passes its own settings for now. */
 	struct StormTuning
 	{
@@ -88,10 +107,12 @@ namespace Wind
 	/** @brief Reads the sky and refreshes the state. Cheap; called by State::UpdateSharedData every frame and by any consumer that needs it first. */
 	void Update();
 
+	/** @brief Refreshes the state from a_sky at pause-aware a_seconds. */
+	void Update(const SkyState& a_sky, double a_seconds);
+
 	/** @brief The state of the current frame. Zero wind (direction +X) before the first update or without a sky. */
 	[[nodiscard]] const Ambient& Get();
 
 	/** @brief How stormy a weather is, 0 calm to 1 storm: the larger of its type and its own wind speed. */
-	[[nodiscard]] float GetStorminess(const RE::TESWeather* a_weather);
-
+	[[nodiscard]] float GetStorminess(const Weather& a_weather);
 }

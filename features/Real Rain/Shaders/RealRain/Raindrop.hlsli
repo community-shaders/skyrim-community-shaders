@@ -54,7 +54,7 @@ namespace Raindrop
 		return count * l / max(exp(-l * MinimumDiameter) - exp(-l * MaximumDiameter), 1e-6);
 	}
 	static const float ReferenceDiameter = 0.92;  // mm: the drop the engine's fall speed stands for (mean speed in heavy rain)
-	static const float SpeedSteps = 8.0;          // Mirrors RealRain::kFallSpeedSteps
+	static const float SpeedSteps = 8.0;          // Mirrors RainModel::kFallSpeedSteps
 
 	// Sphere-averaged Schlick terms for water: light a sub-pixel drop transmits (two interfaces) and reflects
 	static const float MeanTransmittance = 0.883;
@@ -138,7 +138,7 @@ namespace Raindrop
 
 	// Gusts gather rain into sheets that drift with the wind. Each sheet forms quickly as a sharp band across the wind, then
 	// spreads and fades. From afar a sheet shows as a shape; near the camera it's felt as the rain thickening and being
-	// pushed sideways, so close rain takes the gust at the camera instead. Mirrored on the CPU by GustField in RealRain.cpp.
+	// pushed sideways, so close rain takes the gust at the camera instead. Mirrored on the CPU by GustField in RainModel.cpp.
 	static const float GustCell = 300.0;         // m: grid square size; at most one sheet per square per lifetime
 	static const float GustChance = 0.65;        // Share of squares that form a sheet each lifetime
 	static const float GustLifetime = 60.0;      // s
@@ -191,7 +191,7 @@ namespace Raindrop
 
 	/**
 	 * @brief Storm wind swing at a gust time, -1 to 1. Two incommensurate 10-25 s periods so it never repeats.
-	 * Mirrors RealRain::StormSwing.
+	 * Mirrors RainModel::StormSwing.
 	 */
 	float StormSwing(float time)
 	{
@@ -238,7 +238,7 @@ namespace Raindrop
 
 	/**
 	 * @brief Two independent smooth value noises in [-1, 1] over a unit lattice, from one hash per corner. x is
-	 * GustNoise(position, seed). Mirrors GustField::Noise2 in RealRain.cpp.
+	 * GustNoise(position, seed). Mirrors GustField::Noise2 in RainModel.cpp.
 	 */
 	float2 GustNoise2(float3 position, uint seed)
 	{
