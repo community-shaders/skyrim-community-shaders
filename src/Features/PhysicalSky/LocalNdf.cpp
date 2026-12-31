@@ -83,6 +83,7 @@ void LocalNdfManager::SetupResources()
 	weights->CreateSRV();
 	layerWeights.assign(1, float4{});
 	weights->Update(layerWeights.data(), sizeof(float4));
+	key.clear();
 	targets.clear();
 	previews.clear();
 	activeAssets.clear();
