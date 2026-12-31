@@ -250,6 +250,7 @@ void Deferred::EarlyPrepasses()
 	if (!shaderCache->IsEnabled())
 		return;
 
+	CompileWaterComposite();
 	globals::state->UpdateSharedData(false, true);
 
 	auto context = globals::d3d::context;
@@ -677,11 +678,12 @@ void Deferred::ClearShaderCache()
 		waterCompositeCS->Release();
 		waterCompositeCS = nullptr;
 	}
+	waterCompositeCompiled = false;
 }
 
 bool Deferred::CanCompositeWater() const
 {
-	return Util::GetTemporal() || postWaterHookInstalled;
+	return waterCompositeCS && (Util::GetTemporal() || postWaterHookInstalled);
 }
 
 bool Deferred::DefersWaterReflection(uint32_t a_pixelDescriptor) const
@@ -700,6 +702,9 @@ void Deferred::BindWaterReflection()
 		constexpr float none[4]{};
 		context->ClearRenderTargetView(waterReflectionTarget.get(), none);
 	}
+	// Some water has a cube map of its own, and in interiors it has none
+	if (!waterCubeMap && (globals::state->currentPixelDescriptor & static_cast<uint32_t>(SIE::ShaderCache::WaterShaderFlags::Reflections)))
+		context->PSGetShaderResources(3, 1, waterCubeMap.put());
 	std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets{};
 	winrt::com_ptr<ID3D11DepthStencilView> depth;
 	context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), depth.put());
@@ -735,13 +740,13 @@ void Deferred::CompositeWater(RE::RENDER_TARGET a_target)
 	auto* shader = rtgi.loaded ? rtgi.BindWaterComposite() : nullptr;
 	const bool surroundings = shader;
 	if (!surroundings) {
-		shader = GetComputeWaterComposite();
+		shader = waterCompositeCS;
 		VanillaBinding::BindSharedConstantBuffers(VanillaBinding::SharedBuffers::DataOnly);
 		context->CSSetSamplers(0, 1, &linearSampler);
 	}
 	const auto bind = [&](UINT a_slot, ID3D11ShaderResourceView* a_view) { context->CSSetShaderResources(a_slot, 1, &a_view); };
 	bind(11, waterReflection->srv.get());
-	bind(13, REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV));
+	bind(13, waterCubeMap.get());
 	auto* water = REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[a_target].UAV);
 	context->CSSetUnorderedAccessViews(0, 1, &water, nullptr);
 	context->CSSetShader(shader, nullptr, 0);
@@ -752,6 +757,7 @@ void Deferred::CompositeWater(RE::RENDER_TARGET a_target)
 
 	bind(11, nullptr);
 	bind(13, nullptr);
+	waterCubeMap = nullptr;
 	ID3D11UnorderedAccessView* noOutput = nullptr;
 	context->CSSetUnorderedAccessViews(0, 1, &noOutput, nullptr);
 	ID3D11SamplerState* noSampler = nullptr;
@@ -967,11 +973,10 @@ void Deferred::Hooks::Renderer_ResetState::thunk(void* This)
 	VanillaBinding::BindSharedConstantBuffers();
 }
 
-ID3D11ComputeShader* Deferred::GetComputeWaterComposite()
+void Deferred::CompileWaterComposite()
 {
-	if (!waterCompositeCS) {
-		logger::debug("Compiling WaterCompositeCS");
-		waterCompositeCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\WaterCompositeCS.hlsl", {}, "cs_5_0"));
-	}
-	return waterCompositeCS;
+	if (std::exchange(waterCompositeCompiled, true))
+		return;
+	logger::debug("Compiling WaterCompositeCS");
+	waterCompositeCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\WaterCompositeCS.hlsl", {}, "cs_5_0"));
 }

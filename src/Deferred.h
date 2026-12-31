@@ -96,8 +96,8 @@ public:
 	 */
 	ID3D11ComputeShader* GetComputeMainCompositeInterior();
 
-	/** @brief Gets or compiles the composite of water without RTGI, which only reflects the game's cube map. */
-	ID3D11ComputeShader* GetComputeWaterComposite();
+	/** @brief Compiles the composite of water without RTGI, which only reflects the game's cube map. Until then, Water.hlsl adds the reflections itself. */
+	void CompileWaterComposite();
 
 	/**
 	 * @brief Uploads directional shadow parameters from BSShadowDirectionalLight to the t98 structured buffer.
@@ -138,7 +138,9 @@ public:
 private:
 	std::unique_ptr<Texture2D> waterReflection;  ///< Second output of Water.hlsl, for WaterCompositeCS.hlsl
 	winrt::com_ptr<ID3D11RenderTargetView> waterReflectionTarget;
-	bool waterDrawn = false;  ///< waterReflection waits for CompositeWater
+	winrt::com_ptr<ID3D11ShaderResourceView> waterCubeMap;  ///< Of the water drawn since the last CompositeWater
+	bool waterDrawn = false;                                ///< waterReflection waits for CompositeWater
+	bool waterCompositeCompiled = false;                    ///< Or failed to compile
 
 	winrt::com_ptr<ID3D11ShaderResourceView> directionalShadowMap;
 	uint32_t directionalShadowMapFrame = UINT32_MAX;

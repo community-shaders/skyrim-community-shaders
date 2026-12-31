@@ -957,7 +957,7 @@ bool DefersReflection()
 {
 	bool reflects = Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections;
 #				if defined(RAYTRACED_GI)
-	reflects = reflects || RTGI::Grids[0].Reflections;
+	reflects = RTGI::Grids[0].Reflections || (reflects && RTGI::HasSky());
 #				endif
 	uint flags = Permutation::ExtraShaderDescriptor;
 	return SharedData::DefersWaterReflection && reflects && (flags & Permutation::ExtraFlags::InWorld) && !(flags & Permutation::ExtraFlags::InReflection);
@@ -1643,7 +1643,7 @@ PS_OUTPUT main(PS_INPUT input)
 #			if defined(DEFERRED_REFLECTION)
 	bool hasCubeMap = true;
 #				if defined(RAYTRACED_GI)
-	hasCubeMap = !RTGI::Grids[0].Reflections || (RTGI::HasSky() && (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections));
+	hasCubeMap = RTGI::HasSky() && (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections);
 #				endif
 	psout.Reflection = float4(GBuffer::EncodeNormal(reflectedDirection), dot(reflectedShare, 1.0 / 3.0) * remainingReflection, hasCubeMap ? 1.0 : -1.0);
 #			endif

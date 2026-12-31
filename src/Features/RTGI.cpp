@@ -1787,7 +1787,8 @@ void RTGI::ReflectInWater()
 
 ID3D11ComputeShader* RTGI::BindWaterComposite()
 {
-	if (!reflects)
+	auto* shader = reflects ? GetShader(kCompositeWater) : nullptr;
+	if (!shader)
 		return nullptr;
 	auto* context = globals::d3d::context;
 	const auto& data = *globals::game::renderer;
@@ -1802,7 +1803,7 @@ ID3D11ComputeShader* RTGI::BindWaterComposite()
 	bind(kReflectorView, REX::W32::AsReal(data.GetRuntimeData().renderTargets[globals::deferred->forwardRenderTargets[2]].SRV));
 	bind(kCacheView, waterRanges->srv.get());
 	bind(kCacheView + 1, reflectionRest->srv.get());
-	return GetShader(kCompositeWater);
+	return shader;
 }
 
 void RTGI::UnbindWaterComposite()
