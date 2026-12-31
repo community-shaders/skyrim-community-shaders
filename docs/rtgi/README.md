@@ -25,16 +25,15 @@ runs in compute shaders (`cs_5_0`) on the game's own D3D11 device and needs no r
 
 ## Overview
 
-Light is stored in probes, points in the world that each trace 256 rays per update. Pixels never trace rays through the
-scene: they interpolate the probes around them, and follow their reflections over the screen. This makes the cost of
-tracing independent of the resolution, and lets the light accumulate in the world, so nothing is lost when the camera
-turns.
+Light is stored in probes, points in the world that each trace 256 rays per update. Pixels interpolate the probes around
+them. This makes the cost of diffuse light and of rough reflections independent of the resolution, and lets the light
+accumulate in the world, so nothing is lost when the camera turns. Only smooth surfaces and water trace rays of their
+own: over the screen first, and where that fails one per 8x8 pixels through the scene.
 
 What rays hit takes its light from the radiance cache, a hash table of the surfaces around the camera. A surface that
 many rays hit is lit only once, and the cache also carries the light from bounce to bounce.
 
-For reflections, probes store their surroundings in two more ways: as spherical harmonics, which show rough surfaces
-what is around them, and as sharp maps, for the few probes that smooth surfaces and water read.
+For the reflections of rough surfaces, probes also store their surroundings as spherical harmonics.
 
 ```mermaid
 flowchart LR
@@ -49,23 +48,24 @@ flowchart LR
     H --> E[Update the maps of the probes]
     E -->|irradiance| F[Diffuse light on screen]
     P --> F
-    E -->|harmonics, sharp maps| R[Reflections on screen]
+    E -->|harmonics| R[Reflections on screen]
+    B -->|rays of smooth surfaces and water| R
+    H --> R
     F --> R
-    R -->|probes read| G
 ```
 
 ## Frame
 
-| When                                     | Function              | Work                                                                                                                                                                                                                                                                                                                                                                       |
-| ---------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| After the depth prepass                  | `Prepass`             | Ambient occlusion from the prepass depth. Binds the last frame's probes for the G-buffer pass, where surfaces read how much of the rain reaches them, and the occlusion for the sun and local lights                                                                                                                                                                       |
-| After the G-buffer, before the composite | `DrawIrradiance`      | Follows the scene graph and updates the BVH. Finds the probes that the screen needs. Does a third of the work for a set of probes, see below. Prefilters a face of the sky, renders the probes' light around the camera into a small cube map for fog and raindrops, gathers irradiance for the screen, effects and water, binds the updated probes for the forward passes |
-| Deferred composite                       | `DeferredCompositeCS` | Applies irradiance, occlusion and the reflections of rough surfaces                                                                                                                                                                                                                                                                                                        |
-| After the composite                      | `ReflectOnSurfaces`   | Finds what smooth surfaces reflect, on screen first and then in the sharp maps, blurs it and adds it to their colour                                                                                                                                                                                                                                                       |
-| Before the game's water reflection pass  | `ReflectInWater`      | Finds what water reflects in the same way                                                                                                                                                                                                                                                                                                                                  |
-| Before the game blends water in          | `CompositeWater`      | Adds the reflections to the water that the game has drawn                                                                                                                                                                                                                                                                                                                  |
-| Forward passes                           | `Forward.hlsli`       | Transparent surfaces read the probes directly, and so do reflections in water outside of the main view. Particles, effects and the scattering in water read a small volume that `DrawIrradiance` fills                                                                                                                                                                     |
-| After the world                          | `DrawDebugView`       | Optional debug views                                                                                                                                                                                                                                                                                                                                                       |
+| When                                     | Function              | Work                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| After the depth prepass                  | `Prepass`             | Ambient occlusion from the prepass depth. Binds the last frame's probes for the G-buffer pass, where surfaces read how much of the rain reaches them, and the occlusion for the sun and local lights                                                                                                                                                                                       |
+| After the G-buffer, before the composite | `DrawIrradiance`      | Follows the scene graph and updates the BVH. Finds the probes that the screen needs. Does a third of the work for a set of probes, see below. Prefilters a face of the sky, renders the probes' light around the camera into a small cube map, the [far field](probes.md#far-field), gathers irradiance for the screen, effects and water, binds the updated probes for the forward passes |
+| Deferred composite                       | `DeferredCompositeCS` | Applies irradiance, occlusion and the reflections of rough surfaces                                                                                                                                                                                                                                                                                                                        |
+| After the composite                      | `ReflectOnSurfaces`   | Finds what smooth surfaces reflect, on screen first and then in the scene, blurs it and adds it to their colour                                                                                                                                                                                                                                                                            |
+| Before the game's water reflection pass  | `ReflectInWater`      | Finds what water reflects in the same way                                                                                                                                                                                                                                                                                                                                                  |
+| Before the game blends water in          | `CompositeWater`      | Adds the reflections to the water that the game has drawn                                                                                                                                                                                                                                                                                                                                  |
+| Forward passes                           | `Forward.hlsli`       | Transparent surfaces read the probes directly, and so do the reflections of distant water. Particles, effects, the scattering in water and volumetric fog read a small volume that `DrawIrradiance` fills                                                                                                                                                                                  |
+| After the world                          | `DrawDebugView`       | Optional debug views                                                                                                                                                                                                                                                                                                                                                                       |
 
 The probes of an update take three frames, a _turn_: one traces their rays, one lights what they have hit, and one
 stores the result. Most of the time of these passes is the wait for the slowest ray, however many there are, so one
@@ -76,35 +76,46 @@ whenever they have arrived.
 
 ## Source
 
-| Path                                               | Contents                                                      |
-| -------------------------------------------------- | ------------------------------------------------------------- |
-| `src/Features/RTGI.cpp`                            | Settings, movement of the grids, turns, passes                |
-| `src/Features/RTGI/SceneTracker.cpp`               | Follows the scene graph, manages meshes, materials, top level |
-| `src/Features/RTGI/SceneBvh.cpp`                   | Mesh decoding, simplification, BVH building                   |
-| `features/RTGI/Shaders/RTGI/BakeCS.hlsl`           | Bakes materials to samples per triangle                       |
-| `features/RTGI/Shaders/RTGI/PoseCS.hlsl`           | Poses skinned scenery                                         |
-| `src/Features/RTGI/LightGrid.cpp`                  | Lists of the lights that reach each part of the world         |
-| `features/RTGI/Shaders/RTGI/Common.hlsli`          | Grids, layout of the maps, ray directions                     |
-| `features/RTGI/Shaders/RTGI/PlaceProbesCS.hlsl`    | Gives requested grid points a probe                           |
-| `features/RTGI/Shaders/RTGI/ScheduleProbesCS.hlsl` | Releases probes and picks those to update                     |
-| `features/RTGI/Shaders/RTGI/SettleProbesCS.hlsl`   | Moves new probes out of geometry before their first light     |
-| `features/RTGI/Shaders/RTGI/MoveProbesCS.hlsl`     | Moves probes out of geometry, switches off useless ones       |
-| `features/RTGI/Shaders/RTGI/TraceProbesCS.hlsl`    | Traces the rays of the probes                                 |
-| `features/RTGI/Shaders/RTGI/Bvh.hlsli`             | Traversal                                                     |
-| `features/RTGI/Shaders/RTGI/Shading.hlsli`         | Lighting of ray hits                                          |
-| `features/RTGI/Shaders/RTGI/RadianceCache.hlsli`   | Hash table with the light of surfaces that rays hit           |
-| `features/RTGI/Shaders/RTGI/LightCacheCS.hlsl`     | Lights the cells of the cache                                 |
-| `features/RTGI/Shaders/RTGI/Gather.hlsli`          | Interpolation of the probes, for diffuse light                |
-| `features/RTGI/Shaders/RTGI/Reflections.hlsli`     | The same for reflections                                      |
-| `features/RTGI/Shaders/RTGI/Harmonics.hlsli`       | Spherical harmonics with the blurred surroundings of a probe  |
-| `features/RTGI/Shaders/RTGI/FitRadianceCS.hlsl`    | Computes them                                                 |
-| `features/RTGI/Shaders/RTGI/Fine.hlsli`            | Sharp maps of the surroundings of a probe                     |
-| `features/RTGI/Shaders/RTGI/AssignFineCS.hlsl`     | Hands out the sharp maps and picks those to update            |
-| `features/RTGI/Shaders/RTGI/Forward.hlsli`         | Entry points for the game's shaders                           |
-| `features/RTGI/Shaders/RTGI/MirrorRays.hlsli`      | Shared code of the passes for reflections on screen           |
-| `features/RTGI/Shaders/RTGI/FollowMirrorsCS.hlsl`  | Follows reflections over the screen, then reads the probes    |
-| `features/RTGI/Shaders/RTGI/BlurMirrorsCS.hlsl`    | Blurs them by the roughness and keeps their history           |
-| `features/RTGI/Shaders/RTGI/UpscaleMirrorsCS.hlsl` | Gives each pixel its reflection, with its normal map or waves |
+| Path                                               | Contents                                                                    |
+| -------------------------------------------------- | --------------------------------------------------------------------------- |
+| `src/Features/RTGI.cpp`                            | Settings, movement of the grids, turns, passes                              |
+| `src/Features/RTGI/SceneTracker.cpp`               | Follows the scene graph, manages meshes, materials, top level               |
+| `src/Features/RTGI/SceneBvh.cpp`                   | Mesh decoding, simplification, BVH building                                 |
+| `features/RTGI/Shaders/RTGI/BakeCS.hlsl`           | Bakes materials to the corners of the triangles                             |
+| `features/RTGI/Shaders/RTGI/PoseCS.hlsl`           | Poses skinned scenery                                                       |
+| `src/Features/RTGI/LightGrid.cpp`                  | Lists of the lights that reach each part of the world                       |
+| `features/RTGI/Shaders/RTGI/Common.hlsli`          | Grids, layout of the maps, ray directions                                   |
+| `features/RTGI/Shaders/RTGI/SelectBlocksCS.hlsl`   | Picks the pixels that gather diffuse light, marks and requests their probes |
+| `features/RTGI/Shaders/RTGI/RequestNearCS.hlsl`    | Requests the probes around the camera                                       |
+| `features/RTGI/Shaders/RTGI/PlaceProbesCS.hlsl`    | Gives requested grid points a probe                                         |
+| `features/RTGI/Shaders/RTGI/ResetProbesCS.hlsl`    | Releases all probes                                                         |
+| `features/RTGI/Shaders/RTGI/ScheduleProbesCS.hlsl` | Releases probes and picks those to update                                   |
+| `features/RTGI/Shaders/RTGI/SettleProbesCS.hlsl`   | Moves new probes out of geometry before their first light                   |
+| `features/RTGI/Shaders/RTGI/MoveProbesCS.hlsl`     | Moves probes out of geometry, switches off useless ones                     |
+| `features/RTGI/Shaders/RTGI/Placement.hlsli`       | The rays that decide about the place of a probe, for the two above          |
+| `features/RTGI/Shaders/RTGI/TraceProbesCS.hlsl`    | Traces the rays of the probes                                               |
+| `features/RTGI/Shaders/RTGI/Bvh.hlsli`             | Traversal                                                                   |
+| `features/RTGI/Shaders/RTGI/Shading.hlsli`         | Lighting of ray hits                                                        |
+| `features/RTGI/Shaders/RTGI/RadianceCache.hlsli`   | Hash table with the light of surfaces that rays hit                         |
+| `features/RTGI/Shaders/RTGI/LightCacheCS.hlsl`     | Lights the cells of the cache                                               |
+| `features/RTGI/Shaders/RTGI/Gather.hlsli`          | Interpolation of the probes, for diffuse light                              |
+| `features/RTGI/Shaders/RTGI/Reflections.hlsli`     | The same for reflections                                                    |
+| `features/RTGI/Shaders/RTGI/Harmonics.hlsli`       | Spherical harmonics with the surroundings of a probe for rough surfaces     |
+| `features/RTGI/Shaders/RTGI/FitRadianceCS.hlsl`    | Computes them                                                               |
+| `features/RTGI/Shaders/RTGI/FarFieldCS.hlsl`       | Renders the light of the probes around the camera into a small cube map     |
+| `features/RTGI/Shaders/RTGI/FilterSkyCS.hlsl`      | Blurs the sky of the game's cube map for rough surfaces                     |
+| `features/RTGI/Shaders/RTGI/Occlusion*CS.hlsl`     | Ambient occlusion: depth in coarser steps, CORTAO, spatial filter           |
+| `features/RTGI/Shaders/RTGI/Forward.hlsli`         | Entry points for the game's shaders                                         |
+| `features/RTGI/Shaders/RTGI/GatherVolumeCS.hlsl`   | Fills the volume of light for effects, particles, water and fog             |
+| `features/RTGI/Shaders/RTGI/LightVolume.hlsli`     | Reads that volume                                                           |
+| `features/RTGI/Shaders/RTGI/MirrorRays.hlsli`      | Shared code of the passes for reflections on screen                         |
+| `features/RTGI/Shaders/RTGI/SelectMirrorsCS.hlsl`  | Picks the areas of 4x4 pixels and the pixel of each that sends the ray      |
+| `features/RTGI/Shaders/RTGI/MirrorDepthCS.hlsl`    | Depth in coarser steps, for the rays over the screen                        |
+| `features/RTGI/Shaders/RTGI/FollowMirrorsCS.hlsl`  | Follows reflections over the screen                                         |
+| `features/RTGI/Shaders/RTGI/TraceMirrorsCS.hlsl`   | Follows into the scene those that the screen does not show                  |
+| `features/RTGI/Shaders/RTGI/FillMirrorsCS.hlsl`    | Gives what they have found to the areas of 4x4 pixels                       |
+| `features/RTGI/Shaders/RTGI/BlurMirrorsCS.hlsl`    | Blurs them by the roughness and keeps their history                         |
+| `features/RTGI/Shaders/RTGI/UpscaleMirrorsCS.hlsl` | Gives each pixel its reflection, with its normal map or waves               |
 
 ## Cost
 
@@ -114,43 +125,44 @@ game renders 1280x720 pixels, upscaled to 1920x1080.
 | Place                                                             | Time       |
 | ----------------------------------------------------------------- | ---------- |
 | Dragonsreach, floor polished to a roughness of 0.25               | 1.0        |
-| Dragonsreach, every surface made of metal with a roughness of 0.3 | 1.6        |
-| The Bannered Mare                                                 | 0.5        |
-| Whiterun, outside of its walls                                    | 0.7        |
+| Dragonsreach, every surface made of metal with a roughness of 0.3 | 1.4        |
+| The Bannered Mare                                                 | 0.5 to 0.6 |
+| Whiterun, outside of its walls                                    | 0.8        |
 | Riverwood                                                         | 1.2        |
 | Dawnstar                                                          | 1.1        |
-| Markarth, with its streams                                        | 1.6        |
+| Dawnstar's harbour, half of the picture water                     | 1.4        |
+| Markarth, with its streams                                        | 1.0        |
 | Six dungeons                                                      | 0.5 to 0.8 |
 
-Reflections on surfaces, with all their passes and the updates of the sharp maps, are 0.48 ms of this on the polished
-floor and 0.94 ms with every surface made of metal. The largest passes on the polished floor:
+Reflections on surfaces, with all their passes, are 0.56 ms of this on the polished floor and 0.89 ms with every surface
+made of metal, which is the worst case. The largest passes:
 
-| Pass              | Time | Work                                                      |
-| ----------------- | ---- | --------------------------------------------------------- |
-| `TraceProbes`     | 0.12 | Rays of the probes                                        |
-| `SelectMirrors`   | 0.10 | Picks the pixels that send a reflected ray                |
-| `BlurMirrorsDown` | 0.10 | Second half of the blur of reflections, and their history |
-| `FollowMirrors`   | 0.08 | Follows reflections over the screen, reads the sharp maps |
-| `LightCache`      | 0.07 | Lights what the rays of the probes have hit               |
-| `UpscaleMirrors`  | 0.07 | Reflection of each pixel                                  |
-| `Occlusion`       | 0.07 | Ambient occlusion                                         |
-| `BlurMirrors`     | 0.06 | First half of the blur                                    |
-| `Upscale`         | 0.05 | Diffuse light of each pixel                               |
+| Pass              | Floor | Metal | Work                                                             |
+| ----------------- | ----- | ----- | ---------------------------------------------------------------- |
+| `TraceMirrors`    | 0.17  | 0.23  | Reflected rays into the scene, for what the screen does not show |
+| `BlurMirrorsDown` | 0.10  | 0.13  | Second half of the blur of reflections, and their history        |
+| `TraceProbes`     | 0.09  | 0.07  | Rays of the probes                                               |
+| `SelectMirrors`   | 0.09  | 0.13  | Picks the pixels that send a reflected ray                       |
+| `Occlusion`       | 0.07  | 0.07  | Ambient occlusion                                                |
+| `BlurMirrors`     | 0.07  | 0.11  | First half of the blur                                           |
+| `LightCache`      | 0.07  | 0.07  | Lights what the rays of the probes have hit                      |
+| `UpscaleMirrors`  | 0.05  | 0.14  | Reflection of each pixel                                         |
+| `Upscale`         | 0.04  | 0.05  | Diffuse light of each pixel                                      |
+| `FollowMirrors`   | 0.04  | 0.10  | Follows reflections over the screen                              |
 
 The passes of the probes only run in one of three frames, and their time is spread over all. It hardly depends on _Probe
-Updates per Second_: between 750 and 6000 it differs by about 0.1 ms. [Why no rays into the
-scene](screen.md#why-no-rays-into-the-scene) compares the reflections with traced ones.
+Updates per Second_: between 750 and 6000 it differs by about 0.1 ms.
 
 The laptop has not been measured with this design. There, timings only compare while everything fits into its 4 GB of
 video memory. At higher presets of the game RTGI needs more, and what spills into system memory costs several
 milliseconds.
 
-**Memory.** The probes take about 90 MB of video memory. 32 MB of that are the sharp maps, and 12 MB the rays of a turn.
-The radiance cache takes 16 MB, and the textures and buffers that depend on the resolution about 40 MB more at 1280x720.
-The BVH and the baked samples take about 120 MB from the start, and more in places that fill their buffers. These
-buffers keep the size of the largest place visited until the game exits. Meshes of earlier places stay in them until the
-space is needed, so a short trip does not build their BVHs again. Their materials are baked again. The feature's debug
-section shows the total.
+**Memory.** The probes take about 48 MB of video memory, 12 MB of that for the rays of a turn. The radiance cache takes
+16 MB, and the textures and buffers that depend on the resolution about 40 MB more at a screen of 1280x720, and 94 MB at
+1920x1080. They have the size of the output, also with an upscaler. With the BVH and the baked samples the total is
+about 280 MB at 1280x720, and more in places that fill their buffers. These buffers keep the size of the largest place
+visited until the game exits. Meshes of earlier places stay in them until the space is needed, so a short trip does not
+build their BVHs again. Their materials are baked again. The feature's debug section shows the total.
 
 ## Requirements
 
@@ -158,8 +170,8 @@ RTGI needs Light Limit Fix, which provides the lights, and does not load without
 can read the texture formats of the probes in compute shaders. If the card cannot, a shader fails to compile or a buffer
 of the scene cannot be created, RTGI switches itself off: the game's ambient light and ambient occlusion stay, and the
 feature's settings name the reason. The same applies while the shaders compile, which the shader cache's threads do in
-the background. Shaders that only serve one effect switch off only that. Without those for the sharp maps or for
-reflections on screen, the harmonics give what is missing.
+the background. Shaders that only serve one effect switch off only that. Without those for reflections on screen, the
+harmonics give what is missing.
 
 ## Known limits
 
@@ -175,31 +187,44 @@ reflections on screen, the harmonics give what is missing.
   image of the player in first person, or of somebody behind the camera.
 - Characters and loose objects do not block the probes' rays, but the game's shadow maps contain them. Where a hit takes
   its shadow from a map, their shadows darken the bounced light.
-- What a reflection shows from off screen has the detail of a sharp map, whose texels are about three degrees wide near
-  the camera and more further away. Polished surfaces look softer there.
+- What a reflection shows from off screen comes from one ray per 8x8 pixels. Polished surfaces look softer there, and the
+  relief of their normal maps is weaker than on screen.
+- Off screen, a flame is reflected as an evenly bright shape. Only the average of its texture is known per triangle.
+- Small bright lights spread too far over surfaces with a roughness from 0.5 to 0.7. The few coefficients cannot describe
+  them more sharply.
 - A small light can lie in a gap between the fixed rays of a probe and be missing from the diffuse light around it.
-- Lightning lights surfaces directly but does not bounce. A probe would keep the flash for a second or longer.
-- Wet ground keeps its dry colour in ray hits, and the coloured coat and the subsurface light of True PBR are missing.
-- Rays see the game's fog and the analytic part of Exponential Height Fog, but no volumetric fog or lighting and not the
-  haze of Physical Sky.
+- Lightning lights surfaces directly but does not bounce, and reflections of what is off screen do not show it. During a
+  flash, ray hits and the probes' sky keep the light from before it, as the probes would hold on to it for a second or
+  longer. Water does show clouds that light up. _Sky Sync_ moves the game's lightning from the sun to the ambient light,
+  so it casts no shadows but lights a surface only as far as that sees the sky. The lightning of _Physical Sky_ has no
+  shadow map either: what keeps the rain from a surface keeps its light out too.
+- Wet ground keeps its dry colour in ray hits. The coloured coat and the subsurface light of True PBR are missing there,
+  and so are the soft, rim and back light of the game's materials and the caustics below water. Metals count as matte,
+  with their own colour.
+- Rays see fog and haze from the camera's place, see [Fog](shading.md#fog). They see no local volumetric light, such as
+  that of lamps in fog.
 
 ## Other features
 
 The baked colours follow the settings that change them. `RTGI::WatchColors` compares the diffuse curve of Linear
 Lighting and the vertex darkening of True PBR every frame, and bakes the whole scene again after a change, as soon as
-the last bake is complete. The terrain vertex colours of LOD Blending are part of a material's key, so the walk of the
-scene finds the change and bakes only those meshes again. Settings that change with the time of day or the weather, such
-as those of Effects 11 and Physical Sky, are applied where a hit is lit.
+the last bake is complete. The scale and offset of its texture coordinates and the terrain vertex colours of LOD
+Blending are part of a material's key, so the walk of the scene finds the change and bakes only those meshes again.
+Settings that change with the time of day or the weather, such as those of Effects 11 and Physical Sky, are applied
+where a hit is lit. A recompile of the shaders bakes everything again and restarts the probes, as the colour pipeline
+may have changed.
+
+_Image Based Lighting_ takes the light of the surroundings from the [far field](probes.md#far-field), unless its mode
+leaves that part out. The light of the sky is still its own.
 
 ## Debugging
 
 The feature's debug section has views of the traced scene (meshes, colour, normals, lighting, ray cost), the probes
 (light, state), the gathered light and reflections, and the colour and ambient occlusion of the screen. The views of the
 traced scene have no characters or loose objects, as no ray meets them. _Gathered Reflections_ gives every surface the
-reflection of the harmonics at their sharpest. The views share one shader, which is compiled when a view is first
-chosen.
+reflection of the harmonics at their sharpest, or the ambient light that takes their place while _Reflections_ is off.
+The views share one shader, which is compiled when a view is first chosen.
 
 _Match With Screen_ compares the first hit of a camera ray with the depth buffer, which finds missing or misplaced
-objects. _Parallax for Probe Reflections_ turns the [correction](screen.md#parallax) of reflections off. _Log
-Statistics_ writes to the log every 120 frames: the counts of objects, meshes and probes, how many sharp maps are
-wanted, read, updated and without room, and with _Match With Screen_ the number of pixels that match or differ.
+objects. _Log Statistics_ writes to the log every 120 frames: the counts of objects, meshes and probes, and with _Match
+With Screen_ the number of pixels that match or differ.

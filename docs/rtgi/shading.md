@@ -5,8 +5,8 @@ The light that leaves a hit towards the probe is
 > emission + albedo x (sun + point lights + bounced light)
 
 All rays of the probes take what is in the brackets from the [radiance cache](#radiance-cache), and `DirectLight` in
-`Shading.hlsli` computes the sun and the lamps for it. Only the debug view _Traced Scene: Lighting_ computes them for
-each of its rays.
+`Shading.hlsli` computes the sun and the lamps for it. Besides the cache, only rays of reflections that hit a place
+without a cell and the debug view _Traced Scene: Lighting_ compute them.
 
 Only diffuse light is computed. A hit has no highlights and no reflections, except for the surface of water.
 
@@ -93,12 +93,12 @@ Unreal Engine 5: 12.8 cm up to 5 m from the camera, and 2.5 to 5 % of the distan
 level holds the mean of the four cells of a tile. Rays that are shorter than a tile have tiles of their own, or light
 from the other side of a thin wall would share the cell.
 
-**Release.** A tile that no ray has hit for seven to eight seconds is released. When less than a sixteenth of the pool
-is left, one to two seconds are enough. If all slots of a bucket are in use, the one that has waited longest for a ray
-is released too, unless rays have hit all of them within the last one to two seconds. Each [turn](probes.md#updates) of
-the probes searches an eighth of the buckets. Hits that find no tile only get [leaked skylight](#leaked-skylight). With
-only the rays for diffuse light, Riverwood, the largest view measured, used about 52,000 tiles, and up to 83,000 after
-running and turning for 20 seconds. The rays for the sharp maps of the reflections add some.
+**Release.** A tile that no ray of a probe has hit for seven to eight seconds is released. When less than a sixteenth of
+the pool is left, one to two seconds are enough. If all slots of a bucket are in use, the one that has waited longest
+for a ray is released too, unless rays have hit all of them within the last one to two seconds. Each
+[turn](probes.md#updates) of the probes searches an eighth of the buckets. Hits of probe rays that find no tile only get
+[leaked skylight](#leaked-skylight). Only the rays of the probes take tiles, those of reflections and of the cache just
+read them. The largest still view measured used about 52,000 tiles, and a camera that circled in Riverwood up to 92,000.
 
 **Moving.** When the camera moves, the cells of a place change their size. A new cell therefore starts with the light of
 the cell that is one size larger or smaller at the same place, if there is one. That light may be old, so it counts as
@@ -110,8 +110,8 @@ passes work on the cache:
 
 1. `TraceProbesCS`, in the first frame, finds the cell of each hit. If the cell has fewer than four samples or its last
    update was at least half a second ago, it is listed once.
-2. `LightCacheCS`, in the second frame, lights the listed cells. It adds the sun and the lamps with one shadow, as described
-   above, and sends one ray in a random direction for the bounced light.
+2. `LightCacheCS`, in the second frame, lights the listed cells. It adds the sun and the lamps with one shadow, as
+   described above, and sends one ray in a random direction for the bounced light.
 3. `UpdateCacheCS` averages the bounced light for the coarser level.
 4. `ResolveRaysCS` multiplies the light of the cell by the colour of each hit and adds it to the ray.
 
@@ -122,7 +122,8 @@ less often.
 **Blending.** One update is noisy, as it follows one ray and looks up one shadow. The light of lamps and sun keeps 37 %
 after a quarter of a second, bounced light 37 % after two seconds. For bounced light that is as steady as the mean of 7
 to 8 rays. 16 are wanted, so a cell reads the coarser level that has them behind it, usually the next one. It is
-therefore half as sharp as the light of lamps and sun.
+therefore half as sharp as the light of lamps and sun. Both fade faster while the time of day runs fast, see
+[probes.md](probes.md#updates).
 
 **What differs from GI-1.** GI-1 lights each hit in every frame with one lamp and averages up to 16 of these samples. It
 has a denoiser behind it, and hardware that traces rays. Here all lamps count, and a cell is lit at most every half
@@ -131,9 +132,9 @@ materials. The hits here are matte, so a cell stores the light that arrives, and
 [comparison-cache.md](comparison-cache.md) compares the cache with those of Unreal Engine 5.
 
 **Sharpness.** The edge of a shadow in the cache is as wide as a cell, which is 1.4 to 2.9 degrees seen from a camera
-more than 2.5 m away. The diffuse light of a probe averages much larger areas. The sharp maps for reflections come
-closer to this size, as their finest texels are about 3 degrees wide seen from the probe. Where the screen shows what is
-reflected, its light comes from there, with shadows as sharp as on screen.
+more than 2.5 m away. The diffuse light of a probe averages much larger areas. Reflections that a ray finds would show
+the cells, but each ray reads the cache at a random place within the size of a cell, and the blur smooths that. Where
+the screen shows what is reflected, its light comes from there, with shadows as sharp as on screen.
 
 ## Bounces
 
@@ -143,15 +144,19 @@ Bounces_ switches this off. The albedo is limited to 0.9 so that the sum converg
 for more than a second, because only rays of other cells hit it and none of a probe does, the ray looks up the lamps
 itself. If there is no cell at all, [leaked skylight](#leaked-skylight) stands in for its bounced light.
 
-Compared with paths of five bounces, traced from every pixel without a cache, in linear light:
+The light in linear units, compared with paths of five bounces that use neither the cache nor the probes:
 
-| View         | Light of the probes over that of the paths |
-| ------------ | ------------------------------------------ |
-| Jorrvaskr    | 99.1 %                                     |
-| Dragonsreach | 101.4 %                                    |
-| Inn          | 101.3 %                                    |
-| Whiterun     | 98.6 %                                     |
-| Riverwood    | 98.0 %                                     |
+| View         | A probe over paths from the probe | Light on screen over paths from the surface |
+| ------------ | --------------------------------- | ------------------------------------------- |
+| Jorrvaskr    | 97 %                              | 92 to 98 %                                  |
+| Dragonsreach | 98 %                              | 107 %                                       |
+| Inn          | 98 %                              | 109 %                                       |
+| Whiterun     | 99 %                              | 99 to 106 %                                 |
+| Riverwood    | 96 %                              | 99 %                                        |
+
+The first column tests the cache and what the probes store, the second also the interpolation between them. It is above
+100 % where many small things are close to the surfaces. The probes do not show these but leave them to [ambient
+occlusion](screen.md#ambient-occlusion), with which it is 98 % in Dragonsreach and 100 % in the inn.
 
 ### Leaked skylight
 
@@ -173,11 +178,23 @@ Bounces_ on, the surface of the water also reflects the probes' light, weighted 
 
 ## Fog
 
-`Fogged` dims the light of a hit and adds the colour of the fog between the hit and the probe. It uses the formula and
-the constants of the game's fog pass, with the length of the ray in place of the depth, so a surface looks the same to a
-probe as to a camera in its place. Image Based Lighting's fog colour and Exponential Height Fog apply as they do on
-screen. The volumetric fog of the latter only exists inside the view, so rays use its analytic part over their whole
-length. Rays that reach the sky get no fog, as in the game.
+`Fogged` dims the light of a hit and adds the light of the air between the hit and the probe, so that a surface looks
+the same to a ray as on screen. Where the air comes from depends on what the screen uses:
+
+- **With Physical Sky**, the fog and the haze come from the small volume of _Atmosphere and Fog_ that is made for the
+  game's cube map in every frame. It reaches in all directions, has the light of the sky, and clouds and terrain cast
+  their shadows into it. Without these shadows, the fog of the rays would glow in the sun on a dull day. The volume
+  starts at the camera, so a ray from elsewhere gets the air that the camera would see in its direction over the same
+  distance. If it starts much higher or lower than the camera, its height fog is off.
+- **Without it**, rays use the formulas and the constants of the game's fog pass and of Exponential Height Fog, with the
+  length of the ray in place of the depth, and the colour of Image Based Lighting. The volumetric fog only exists inside
+  the view, so rays use the analytic part over their whole length. The shadow of clouds and terrain in the middle of the
+  ray dims the sunlight in it.
+
+Roofs do not keep the light of the sky out of this air, unlike the fog on screen, see [Light in the
+air](screen.md#light-in-the-air).
+
+Rays that reach the sky get no fog, as in the game.
 
 Reflections that find something on screen give it the fog between it and the reflecting surface in the same way.
 

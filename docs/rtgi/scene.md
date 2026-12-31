@@ -8,8 +8,8 @@ the placed instances. Whether an object moves decides its tree:
 | Still  | Scenery that does not move                      | On a worker thread, when something changes |
 | Moving | Scenery that moves: doors, mill wheels, banners | Every third frame                          |
 
-Two kinds of rays trace them: those of the probes, and those of the [radiance cache](shading.md#radiance-cache) for
-bounced light and shadows.
+Three kinds of rays trace them: those of the probes, those of the [radiance cache](shading.md#radiance-cache) for
+bounced light and shadows, and those of [reflections](screen.md#rays-into-the-scene).
 
 Characters, what they carry, and everything that Havok can push are in neither tree. The probes therefore see a mill
 wheel turn and a door open, but not the people in a room or the plates on a table. Probes collect light over a few
@@ -67,9 +67,8 @@ share one BVH. Unused meshes stay loaded until their buffers need the space, and
 
 **Simplification.** meshoptimizer reduces meshes of 32 triangles or more towards a quarter of their triangles. The
 surface may move by 3 units (4 cm) or 3 % of the mesh size, whichever is smaller, and vertex colours by 1 %. Probes
-average over larger areas than that: even a texel of their sharpest maps for reflections is about 9 cm wide at the
-distance of the next probe. The surface of posed meshes may only move by a quarter of a unit, as layers of cloth can lie
-close together.
+average over larger areas than that, and reflections trace one ray per 8x8 pixels. The surface of posed meshes may only
+move by a quarter of a unit, as layers of cloth can lie close together.
 
 **Building.** TinyBVH builds a binary tree with spatial splits, which is collapsed into 8-wide nodes of 80 bytes. Child
 bounds are quantized to 8 bits. Wide nodes need fewer steps and memory fetches than binary ones, which matters most on
@@ -82,22 +81,32 @@ every frame, so changes need no rebuild.
 ## Materials
 
 Hits do not sample textures, as D3D11 has no bindless resources. `BakeCS` samples them once per mesh and material, and
-stores four samples per triangle: at its three corners and its centre. A hit blends the four, linearly within each of
-the three parts between two corners and the centre. The samples of coverage and of effect light are means over the
-triangle with the weights of this blend, so the blended values have the right mean. For colours and normals only the
-centre sample is such a mean. Their corner samples average the texture around the vertex, over an area whose size only
-depends on the mesh, so that neighbouring triangles agree there.
+stores a value for each corner of a triangle. A hit blends the three linearly, like vertex colours.
+
+- **Colours and normals** are averages of the texture in a square around the vertex, so that the triangles around it
+  agree. A mesh has about two triangles per vertex, and the square is as large as two of its mean ones. So the squares
+  of all vertices cover the texture once, and no part of it is missing from the light.
+- **Coverage, glow and the light of effects** are averages over the triangle, with the weights of the blend. A blend of
+  them has the right mean, so the triangle lets through or gives off the right amount of light.
 
 | Value           | Contents                                                                                               |
 | --------------- | ------------------------------------------------------------------------------------------------------ |
 | Colour          | Diffuse texture with vertex colour                                                                     |
 | Normal          | Normal map and vertex normal, as the tilt relative to the triangle, so it follows the pose of a banner |
-| Coverage        | Share of the triangle that passes the alpha test, weighted towards the sample                          |
-| Snow            | The vertex mask of projected snow                                                                      |
+| Coverage        | Share of the triangle that passes the alpha test, weighted towards the corner                          |
+| Cover           | The vertex mask of what the game projects from above: snow, moss, ash and dust                         |
 | Glow (optional) | Glow map. Unless the material is True PBR, texels count by the colour of the surface there             |
 
-This takes 32 bytes per triangle, or 48 with a glow map. Specular properties are not baked, as hits only have diffuse
+This takes 24 bytes per triangle, or 36 with a glow map. Specular properties are not baked, as hits only have diffuse
 light.
+
+The scale and offset that a material gives its texture coordinates are part of the bake. If they are animated, the bake
+ignores them. Controllers do not tell what they animate, so the bake only follows values that have stayed the same since
+the last visit.
+
+Snow, moss, ash and dust that the game projects onto objects from above are one texture with a tint per object. An
+instance stores the tint, multiplied by the mean of the texture, and the angle up to which it covers a face, with the
+mean of the noise that the shader adds.
 
 Colours are averaged in linear light. The game's mips are averaged in sRGB, which darkens textures with strong
 contrasts, so the bake reads finer mips and takes up to 256 samples of a texture on large triangles. The landscape does
@@ -106,12 +115,15 @@ the table makes that product right where only parts glow, like the panes of a wi
 maps get up to 1024 samples.
 
 One frame bakes at most 96 meshes or 16384 triangles, of which those with a glow map count eightfold. While a place
-loads, both limits are four times as high, as a mesh only has a rough colour until it is baked. The palettes of flames
-are animated all the time. The bake follows their mean and runs again once it has moved by 5 %.
+loads, both limits are four times as high, as a mesh only has a rough colour until it is baked. A texture that is still
+loading holds the bake of its mesh and the completion of the scene up for at most 10 seconds. The mesh is then baked
+without it, unless it is landscape or has no texture for its colour, which keep the rough one. New meshes are uploaded
+at about 6 MB per frame. The palettes of flames are animated all the time. The bake follows their mean and runs again
+once it has moved by 5 %.
 
 An alpha tested triangle is hit with the probability of its coverage at that point. On average this lets through as much
-light as the texture does. That holds for the rays of the cache. The rays of probes use one fixed threshold per triangle
-instead of a random number, so that leaves are a fixed shape to them.
+light as the texture does. That holds for the rays of the cache. The rays of probes and of reflections use one fixed
+threshold per triangle instead of a random number, so that leaves are a fixed shape to them.
 
 ## Top level trees
 
@@ -134,9 +146,9 @@ are uploaded with each build.
 **What is in no tree.** The motion type of the rigid body decides whether Havok can push an object, so a mug on a table
 is loose even at rest, and a wall with a collision shape is not. This also holds for skinned objects such as bows.
 Arrows and the lit meshes of spells in flight count as loose. Objects with a radius below 32 units that keep moving by
-themselves, such as butterflies and fish, are left out as well. The glow map of a loose object therefore does not light
-its surroundings. The flames, particles and billboards of a candle or of a spell in flight are effects, which the probes
-trace like those of scenery.
+themselves, such as butterflies and fish, are left out as well, until they have rested for 240 frames. The glow map of a
+loose object therefore does not light its surroundings. The flames, particles and billboards of a candle or of a spell
+in flight are effects, which the probes trace like those of scenery.
 
 ## Posing
 

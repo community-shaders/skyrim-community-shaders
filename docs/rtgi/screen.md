@@ -1,14 +1,16 @@
 # From probes to pixels
 
-The probes give surfaces diffuse light and reflections. Each has a setting that turns it off:
+The probes give surfaces diffuse light and reflections. Each has a setting that turns it off, and so has the occlusion:
 
-| Setting       | Off                                                                                                                                                                                                                                                                                 |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Diffuse Light | The game's ambient light, ambient occlusion and directional light in interiors return. The probes still update for reflections                                                                                                                                                      |
-| Reflections   | Water that the game draws with reflections uses its cube map under the open sky and the ambient light elsewhere, other water its fixed colour. The game's screen space reflections stay on the former. Shiny surfaces use the ambient light. The sharp maps of probes do not update |
+| Setting           | Off                                                                                                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Diffuse Light     | The game's ambient light, ambient occlusion and directional light in interiors return. The probes still update for reflections                                                                                                              |
+| Ambient Occlusion | There is none, not even that of the game                                                                                                                                                                                                    |
+| Reflections       | Water that the game draws with reflections uses its cube map under the open sky and the ambient light elsewhere, other water its fixed colour. The game's screen space reflections stay on the former. Shiny surfaces use the ambient light |
 
-With both off the scene is dropped and nothing is traced. Switching one back on then loads the scene again, which takes
-a few seconds. Image based lighting gives way to the probes, so it returns with Diffuse Light off.
+With _Diffuse Light_ and _Reflections_ off the scene is dropped and nothing is traced. Switching one back on then loads
+the scene again, which takes a few seconds. Image based lighting gives way to the probes, so it returns with Diffuse
+Light off.
 
 ## Diffuse light
 
@@ -39,9 +41,10 @@ pass, so trying smaller blocks for them first would cost more than it saves.
 | Visibility | Chebyshev's inequality with the stored distances keeps light from leaking through walls |
 | Openness   | Probes that see back faces count less                                                   |
 
-Reflections weigh the probes in the same way. The lookup position is offset along the normal and towards the camera, so
-that a surface does not shadow itself. The normal is that of the normal map. The flat normal of the drawn triangle,
-derived from the depth, gives the same or larger errors.
+Reflections weigh the probes in the same way. The lookup position is offset along the normal and towards the camera, by
+_Normal Bias_ and _View Bias_, so that a surface does not shadow itself. In the second grid the offsets are twice as
+long, in the third four times. The normal is that of the normal map. The flat normal of the drawn triangle, derived from
+the depth, gives the same or larger errors.
 
 Probes that have come into view have no light for a few frames, or longer if the pool is full. If they make up more than
 three quarters of a cell, the light around the camera fills in for the rest, from the [far field](probes.md#far-field).
@@ -51,20 +54,21 @@ others of the cell, because a probe inside a wall says nothing about the light i
 
 ## Reflections
 
-No pixel traces a ray through the scene. A reflection comes from the first of these that knows it:
+A reflection comes from one of these:
 
 1. **The screen**, for water and for surfaces up to a roughness of 0.6. It has every detail, and it is the only one that
    shows characters and loose objects.
-2. **The [sharp maps](probes.md#sharp-maps)** of the probes around the surface, where the screen does not show what is
-   reflected.
-3. **The [harmonics](probes.md#harmonics)** of the probes. They are blurred like a surface with a roughness of 0.35, or
-   as the surface is if it is rougher. They give the reflections of all rougher surfaces, and stand in for missing sharp
-   maps.
+2. **A ray into the scene of the probes**, for the same surfaces, where the screen does not show what is reflected. The
+   radiance cache gives the light of what it hits.
+3. **The [harmonics](probes.md#harmonics)** of the probes, for all rougher surfaces.
 
 The first two are blurred over the screen by the roughness of the surface. Up to a roughness of 0.5 they give the whole
 reflection, and at 0.6 none. In between both parts mix. The deferred composite adds the part of the harmonics, and
 leaves the rest to the passes below. All parts are multiplied by the material's reflectance over the lobe (split sum
 approximation).
+
+The harmonics are read in the direction of the reflection, as if everything were far away. Correcting that by the
+distances that the probes store bent the picture around edges, as neighbouring probes disagree about them.
 
 The probes leave out the light of the sky and only know how much of it is visible. Its colour comes from a cube map,
 whose mips are filtered for different roughnesses. One face is renewed per frame. This keeps the sky sharp and lets it
@@ -78,19 +82,28 @@ These passes run after the deferred composite for the surfaces in the G-buffer, 
 1. `SelectMirrorsCS` lists the tiles of 8x8 pixels with such surfaces, their areas of 4x4 pixels, and the pixels that
    send a ray. Without any, the passes below do nothing.
 2. `MirrorDepthCS` stores the nearest depth of ever larger squares of pixels, up to 16x16.
-3. `FollowMirrorsCS` follows the rays over the screen, and adds the light of the probes as far as that is not certain.
-4. `BlurMirrorsCS` spreads the light over the part of the screen that the lobe covers, along the rows and then along the
+3. `FollowMirrorsCS` follows the rays over the screen, one per area, and lists the tiles where that is not certain.
+4. `TraceMirrorsCS` follows one ray per listed tile into the scene.
+5. `FillMirrorsCS` gives its light to the areas, as far as the screen had none.
+6. `BlurMirrorsCS` spreads the light over the part of the screen that the lobe covers, along the rows and then along the
    columns, and blends it with the last frames.
-5. `UpscaleMirrorsCS` gives each pixel its light, with its own normal map, and adds it to the picture.
+7. `UpscaleMirrorsCS` gives each pixel its light and adds it to the picture.
 
 **One image of a mirror.** Rays in random directions within the lobe would need a denoiser. Here each ray is that of a
-flat mirror without the normal map, so that all rays together show a clean image of the surroundings. The blur makes it
-as rough as the material. This needs only one ray per area.
+perfect mirror, so that all rays together show a clean image of the surroundings. The blur makes it as rough as the
+material. This needs only one ray per area.
+
+**Normal of the mirror.** It is the mean of the normals on screen over the pixels of the surface in the area, blended
+with those of the areas around it that face nearly the same way. The rays then turn smoothly over round things and
+coarse normal maps. The depth gives a flat normal for each triangle, which showed their borders in every reflection. At
+edges it is wrong, as the pixel beside belongs to something else, and drew bright outlines of sky around objects. It
+only tells on which side of the surface a ray starts, and only if it agrees with the normals on screen.
 
 **Two layers.** An area can contain several surfaces, such as the leg of a table and the floor behind it. The two
 nearest each have a ray in every frame. Further ones have none and take what the areas around them have: a ray that
-jumps between several surfaces makes all of them flicker. The pixels of a surface take turns, those with a flat
-surrounding first. Without temporal antialiasing it is always the same pixel.
+jumps between several surfaces makes all of them flicker. Most areas have one surface only, and the blur skips the layer
+without a ray: the textures still hold what an earlier frame has left there. The pixels of a surface take turns, but
+only those with a flat surrounding if it has any in the area. Without temporal antialiasing it is always the same pixel.
 
 ### Following a ray
 
@@ -109,6 +122,7 @@ light of the probes is never quite the same and a hard limit would be visible as
 | It is near the edge of the screen                                     | Over the last 30 % of half the screen                   |
 | It has nearly used all its steps                                      | Over the last 30 % of them                              |
 | It hardly leads away from the camera                                  | To 0 if it runs across the view                         |
+| It runs along the view and stays in the pixel that it starts from     | To 0 from 4 pixels to 1                                 |
 
 A ray that passes behind something goes on, as what it meets further on is the best guess on screen.
 
@@ -118,19 +132,23 @@ picture that the game keeps for its own reflections. It is moved with the camera
 its own reflection, and two mirrors show each other. If that surface was not on screen, the harmonics stand in. Water is
 not drawn yet, so smooth surfaces show the ground below it.
 
-As far as the screen is not certain, the sharp maps give the light, with the sky where they see it. They are looked up
-from the surface and in the direction of the mirror. Where a probe has no sharp map, its harmonics are used. The probes
-do not know what stands close to the surface, so [ambient occlusion](#ambient-occlusion) dims their share. A ray that
-leaves the scene on screen shows the sky, or indoors the ambient light.
+A ray that leaves the scene on screen shows the sky, or indoors the ambient light. The ray also stores the distance of
+what it has found, which the blur needs.
 
-The ray also stores the distance of what it has found, on screen or in the sharp maps. The blur needs it. Each of the
-eight probes has its own estimate, and the result is their geometric mean. A probe that sees something before the
-surface does not count. In a harmonic mean, a single wrong estimate close to 0 decided the result, and left a sharp
-patch in a blurred reflection.
+### Rays into the scene
 
-**Cost.** Following the rays over the screen, with the depth it needs, takes 0.05 ms on the polished floor and 0.12 ms
-with every surface made of metal, of 0.43 and 0.88 ms for all these passes. For that, reflections meet the objects that
-touch a surface, and show characters.
+The four areas of a tile share one ray, for each of its two layers. Of the areas that need it, another one sends it in
+every frame. It starts where the ray over the screen has last been certain, and meets the same scene as the rays of the
+probes. What it hits is lit like their hits: the light comes from the cell of the [radiance
+cache](shading.md#radiance-cache) there, at a random place within the size of the cell, which hides the borders of the
+cells after the blur. A hit without a cell is lit directly, and the probes give its bounced light. A ray that stays in
+its pixel on screen is not known to be free anywhere, so it starts at the surface.
+
+An area blends the rays of the four nearest tiles that hit from the same plane, by their distance. What the screen has
+found counts by how certain it is, and the ray fills the rest.
+
+The pass waits for its slowest ray, so fewer rays help little, and shorter ones, a limit on their steps, or no light for
+hits without a cell each save at most 0.04 ms.
 
 ### Blur
 
@@ -153,31 +171,33 @@ as well, the light rises within a few frames.
 
 ### Normal maps
 
-The blurred image is that of a flat surface, with one value per area. The normal map turns the reflection of each pixel
-elsewhere. `UpscaleMirrorsCS` blends the four areas around the pixel that are on its plane. If the normal map bends the
-reflection, it then asks the sharp maps of the probes around the area for the light in two directions: where the pixel
-reflects to, and where the flat surface would. If the first is darker, the image is multiplied by their ratio. If it is
-brighter, the difference is added. The image so keeps what only the screen knows, and the bumps get the light from where
-they point, even if that is behind the camera.
+The blurred image has one value per area, without the detail of the normal map within it. `UpscaleMirrorsCS` blends the
+four areas around the pixel that are on its plane, their light and the normals of their mirrors. If the pixel faces
+elsewhere, it looks the image up at the place where that mirror shows what the pixel reflects. It reads nine areas there
+and blends them smoothly, as linear weights of four would show their grid. If that is not on the same surface, the bump
+shows the light of its own place. The same happens over the last 32 pixels past the edge of the screen: what the edge
+shows would else be smeared over all bumps that look further out. A pixel without any area on its plane gets the light
+of the harmonics.
 
-The maps are filtered for the roughness of the pixel here, with their mips, as no blur follows. The pixels of an area
-share the weights of its probes.
+Some normals point the reflection into the surface itself. That of a puddle does so on a wall, as wetness makes it point
+up. There is no ray for that, and one along the wall finds the sky, which drew bright patches and bands on wet walls and
+roofs. The deeper the reflection points into the surface, the more it shows the light of the surface itself, from 0.3 to
+1 as the sine of the angle.
 
-The game squeezes the depth of the first person model, so its flat normal cannot be derived from it. The mean of the
-normals around the pixel stands in.
+The game squeezes the depth of the first person model, so the depth does not tell its shape. The normals on screen stand
+in for that everywhere.
 
-Where the sharp maps are missing, the image is looked up at the place where a flat mirror shows what the pixel reflects.
-A pixel without any area on its plane gets the light of the harmonics.
-
-With _Physical Sky_ and without _View Atmosphere_, the haze between the camera and the surface does not dim what these
-passes add.
+With _Physical Sky_ and without _Atmosphere and Fog_, the deferred composite has already laid haze and clouds over the
+picture. `UpscaleMirrorsCS` therefore dims what it adds by the same share.
 
 ### Water
 
-The passes for water are the same up to `FollowMirrorsCS`, but there is no blur, as water is smooth. They run before the
+The passes for water are the same up to `FillMirrorsCS`, but there is no blur, as water is smooth. They run before the
 game's own reflection pass, which its low preset turns off. RTGI turns the pass on while there is water that reflects.
 The game's own reflections are skipped on all water that these passes cover. The rays start 0.5 units above the water,
-one pixel of each area sends one, and all 16 take turns. What the screen shows below other water does not count.
+and one pixel of each area with water sends one. It is the same pixel in every frame, and rays into the scene always
+come from the same area of a tile: water has neither the blur nor the history that average turns, so it would flicker.
+What the screen shows below other water does not count.
 
 Water has a deferred composite of its own. The game draws it after the opaque scene, into a picture without anything
 else, which it then blends into the scene with the history of its water antialiasing. `Water.hlsl` leaves the reflection
@@ -187,18 +207,19 @@ is linear in the reflection through every step after it, from the refraction to 
 these steps. In gamma space this is only close to true behind clouds and beyond the far plane. Just before the game
 blends the picture into the scene, `UpscaleMirrorsCS` adds the reflection of all water at once: from the rays, or else
 the harmonics, and the sky. Without temporal antialiasing the game draws water straight into the scene, and the same
-pass runs after it. Other views, such as the game's cube map and menus, and water drawn as distant land keep their
-reflection in `Water.hlsl`, which reads the harmonics.
+pass runs after it. Water drawn as distant land keeps its reflection in `Water.hlsl`, which reads the harmonics. So does
+water in other views, such as the game's cube map and the map, with the [far field](probes.md#far-field) instead.
 
 The rays treat water as flat, as the waves are only known once the water is drawn. The composite therefore looks up the
 ray that flat water would have in the place that the wave points at. It finds that place from the direction of the wave
-and the length of the ray at the pixel. If that is past the edge of the water, waves move the reflection less. Water
-without a ray nearby, such as narrow strips, uses the harmonics.
+and the length of the rays around the pixel. As far as that is past the edge of the water or of the screen, the light at
+the pixel itself stands in, without a visible step. Water without a ray nearby uses the harmonics.
 
 The rays and the probes tell how much of the sky is covered, and the light of what covers it. The rest is the game's
 cube map, which has the sky and distant land. The composite samples it for each pixel, unfiltered and in the direction
 that the wave's normal gives, so the sky stays sharp. The map has 256 pixels per side, as a hook limits it: the game
-would draw a larger one, which only costs more.
+would draw a larger one, which only costs more. Water that the game draws without its cube map gets the filtered map of
+the sky instead, or the ambient light where there is no sky.
 
 Water can have any angle: streams follow stairs, and mods place tilted planes. `Water.hlsl` takes the normal of the
 surface from its position on screen, and tilts the finished waves with it, so all wave textures and flow maps stay as
@@ -206,61 +227,21 @@ they are for level water. The water mask, which the game draws before its reflec
 the mask. The rays and the game's reflection pass read it there. Without water in the loaded cells, none of these passes
 run.
 
-### Parallax
-
-A reflected ray starts at the surface and not in the probe. Each of the eight probes follows its own distances to the
-point that the ray hits, and gives the light in the direction of that point:
-
-- The sharp maps store the distance per texel. The search takes three steps, each with the distance in the direction that
-  the last one has found.
-- The harmonics store the mean distance over the lobe. One step is enough, and the correction is as smooth as the light.
-
-The probes do not agree on a common point. Where one sees the edge of a pillar and the next one the wall behind it, the
-mean of their distances lies in empty space, and the picture would bend around the edge.
-
-_Parallax for Probe Reflections_ in the debug section turns this off, for comparison. The probes are then read as if
-everything were far away.
-
-### Why no rays into the scene
-
-Rays through the BVH, lit by the radiance cache, were built and measured in place of the sharp maps, with the same rays
-over the screen, the same blur and the same optimisations. The four areas of a tile of 8x8 pixels shared one. All
-reflections on surfaces with the upkeep of the maps, in ms per frame, measured as in [Cost](README.md#cost):
-
-| View                                      | Sharp maps | Rays |
-| ----------------------------------------- | ---------- | ---- |
-| Dragonsreach, polished floor              | 0.47       | 0.57 |
-| Dragonsreach, every surface made of metal | 0.91       | 1.01 |
-
-The pass with the rays waits for its slowest one, so fewer rays help little: on the floor it takes 0.18 ms, and 0.21
-with four times as many, one per area. Shorter rays, a limit on their steps, and no light for hits without a cell each
-save at most 0.04 ms.
-
-| Quality                            | Sharp maps                          | Rays                                                                         |
-| ---------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------- |
-| Floor with a roughness of 0.1      | Soft, texels of about three degrees | Much sharper                                                                 |
-| Floor with a roughness of 0.35     | The same                            | The same                                                                     |
-| Bumps of normal maps               | Full relief                         | Almost none, as they point elsewhere. That would need the sharp maps as well |
-| Flicker of the floor, 0.1 and 0.35 | 0.44, 0.25                          | 0.69, 0.24                                                                   |
-| Flicker with everything metal      | 0.57                                | 0.59                                                                         |
-
-The flicker is the mean standard deviation of a pixel in a still view, in levels of 255. The rays do without the 32 MB
-of the maps. But most surfaces of the game have normal maps, and few are smoother than 0.3, so the relief counts more
-than the sharpness.
-
 ## Ambient occlusion
 
 CORTAO, the screen space ambient occlusion of the Carbon Engine, adds the occlusion below the probe spacing. Its radius
 is limited to 35 units, about half a metre, because the probes already contain everything beyond that. A larger radius
 would darken the ambient light twice, by 10 % on average.
 
-It is computed from the depth prepass. The first person model is drawn later and therefore counts as unoccluded.
+It is computed from the depth prepass. The first person model is drawn later and therefore counts as unoccluded. Leaves
+get 70 % of the occlusion: they are partly transparent, and their gaps are missing from the occluders. The vertex
+colours of many meshes already contain occlusion, so there only what the screen shows beyond that is added.
 
 The composite multiplies the diffuse light by a visibility that rises with the albedo, because light also bounces
 between the occluder and the surface. CORTAO also returns the bent normal, the mean unoccluded direction. For
 reflections, it and the visibility describe a cone of open directions, and the share of the specular lobe inside that
-cone darkens the light of the probes, from harmonics and sharp maps alike. What the rays over the screen find is not
-darkened: they start at the surface and meet the occluders themselves.
+cone darkens the light of the harmonics. What rays find is not darkened: they start at the surface and meet the
+occluders themselves.
 
 `LightOcclusion.hlsli` darkens the sun and all local lights with it as well, whether or not they have a shadow map. From
 the bent normal and the visibility it derives a horizon around the surface, which is higher on the side away from the
@@ -273,8 +254,9 @@ The files in `CORTAO` are Carbon Engine's and must stay unchanged apart from inc
 
 ## Forward shaders
 
-Water, grass, particles, effects and the lighting shader include `Forward.hlsli`. `LightsForward()` tells whether there
-are probes for a draw. Menus, the map and the game's own reflection passes keep the ambient light.
+Water, grass, particles, effects and the lighting shader include `Forward.hlsli`. The probes only light the world, and
+only if the camera is within 8 m of the one that the grids follow, which those of menus may not be. `LightsForward()`
+tells whether there are probes for a draw. Menus, the map and the game's own reflection passes keep the ambient light.
 
 Effects, particles and the scattering in water use the light on a surface that faces up. Effects overlap each other, so
 eight probes for every pixel of every layer would add up. `GatherVolumeCS` therefore looks up the light once per frame
@@ -287,3 +269,15 @@ directly, for reflections the harmonics.
 
 Forward shaders also read the rain shelter: the share of the probe's rays towards the rain that reach the sky. Surfaces
 below a roof stay dry.
+
+### Light in the air
+
+The volume also holds the share of the sky that each cell sees, from the harmonics. The volumetric fog of _Atmosphere
+and Fog_ and of _Exponential Height Fog_ multiplies the light of the sky and of lightning with it, so that the air in a
+house or below a roof does not glow. The fog is calculated before the volume of the frame, so it reads that of the last
+one. `LightVolume.hlsli` has the lookup for both. Air without probes around it, such as that over a valley, counts as
+below the open sky.
+
+The harmonics also tell how open the sky is around the direction of the sun. Leaves of True PBR let light through where
+the shadow map has a shadow, as a canopy would, but not more than this share (`SkyAround` in `Forward.hlsli`). Otherwise
+plants in the shade of a house or a mountain would glow.
