@@ -888,7 +888,7 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 
 // Terrain Blending through the terrain virtual texture: static objects fade into the ground material they stand on.
 // Actors walk over the ground, so skinned meshes keep their own. Skinned tangent-space meshes reach the pixel shader
-// without SKINNED; TerrainBlending flags those, and loose items, TerrainNoBlend per draw.
+// without SKINNED; TerrainBlending flags those, runtime decals and objects resting on the ground TerrainNoBlend per draw.
 #	if defined(TERRAIN_BLENDING_OBJECTS) && defined(EM_TERRAIN_VT) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(LOD) && !defined(SKINNED)
 #		define EM_TERRAIN_VT_OBJECTS
 // World units above the ground over which an object fades into it.
@@ -1199,12 +1199,17 @@ LandscapeBlend BlendLandscapeLayers(PS_INPUT input, float2 uv, bool landscapeSea
 	float4 blendedRMAOS = 0;
 #			endif
 
-#			if defined(TERRAIN_VARIATION)
-#				define SampleTerrain(TEX, SAMP, UV, OFFSET) StochasticEffectBias(TEX, SAMP, UV, OFFSET, SharedData::MipBias)
-#				define SampleTerrainColor(TEX, SAMP, UV, OFFSET, PBR) StochasticEffectBias(TEX, SAMP, UV, OFFSET, SharedData::MipBias, true, PBR)
+#			if defined(EM_VT_BAKE)
+	const float mipBias = TerrainVT::BakeMipBias;
 #			else
-#				define SampleTerrain(TEX, SAMP, UV, OFFSET) TEX.SampleBias(SAMP, UV, SharedData::MipBias)
-#				define SampleTerrainColor(TEX, SAMP, UV, OFFSET, PBR) ColorManagement::DiffuseToWorking(TEX.SampleBias(SAMP, UV, SharedData::MipBias), PBR)
+	const float mipBias = SharedData::MipBias;
+#			endif
+#			if defined(TERRAIN_VARIATION)
+#				define SampleTerrain(TEX, SAMP, UV, OFFSET) StochasticEffectBias(TEX, SAMP, UV, OFFSET, mipBias)
+#				define SampleTerrainColor(TEX, SAMP, UV, OFFSET, PBR) StochasticEffectBias(TEX, SAMP, UV, OFFSET, mipBias, true, PBR)
+#			else
+#				define SampleTerrain(TEX, SAMP, UV, OFFSET) TEX.SampleBias(SAMP, UV, mipBias)
+#				define SampleTerrainColor(TEX, SAMP, UV, OFFSET, PBR) ColorManagement::DiffuseToWorking(TEX.SampleBias(SAMP, UV, mipBias), PBR)
 #			endif
 #			if defined(TRUE_PBR)
 	LIGHTING_LANDSCAPE_BLEND_ONE_LAYER_PBR(0, TexColorSampler, SampColorSampler, TexNormalSampler, SampNormalSampler, TexRMAOSSampler, SampRMAOSSampler, PBRParams1, LandscapeTexture1GlintParameters, input.LandBlendWeights1.x)
@@ -2747,18 +2752,19 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(CS_SKIN_SHADING)
 	if (skinEnabled) {
-		const float extraRoughness = BRDF::F_Schlick(0.04f, saturate(dot(worldNormal.xyz, viewDirection))) * skinData.fuzzParams.w;
-		material.Roughness = saturate(skinData.skinParams.x - skinData.skinParams.z * material.Glossiness);
-		material.RoughnessSecondary = skinData.skinParams.y;
+		Skin::Lobes lobes = (Skin::Lobes)0;
+		lobes.Roughness = Skin::TextureRoughness(skinData.skinParams.x, skinData.skinParams.z, material.Glossiness);
+		lobes.RoughnessSecondary = skinData.skinParams.y;
 		if (hasSkinExtra) {
-			material.Roughness = skinRoughness * skinData.physicalParams.x;
-			material.RoughnessSecondary = skinRoughness * skinData.physicalParams.y;
+			lobes.Roughness = skinRoughness * skinData.physicalParams.x;
+			lobes.RoughnessSecondary = skinRoughness * skinData.physicalParams.y;
 		}
-		material.Roughness = clamp(material.Roughness + extraRoughness, 0.02f, 1.0f);
-		material.RoughnessSecondary = clamp(material.RoughnessSecondary + extraRoughness, 0.02f, 1.0f);
+		Skin::AddEdgeRoughness(lobes, saturate(dot(worldNormal.xyz, viewDirection)), skinData.fuzzParams.w);
+		material.Roughness = lobes.Roughness;
+		material.RoughnessSecondary = lobes.RoughnessSecondary;
 		material.SecondarySpecIntensity = skinData.skinParams2.x;
 		material.Thickness = 1.0f - saturate(skinsk.x);
-		material.F0 = hasSkinExtra ? 0.08f * skinSpecular * skinData.physicalParams.z : skinData.skinParams2.zzz;
+		material.F0 = Skin::SpecularF0(hasSkinExtra, skinSpecular, skinData.physicalParams.z, skinData.skinParams2.z);
 		material.AO = saturate(skinAO);
 		material.Curvature = Skin::CalculateCurvature(worldNormal.xyz);
 		material.FuzzWeight = skinData.fuzzParams.x * skinFuzzMask;
@@ -3215,9 +3221,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		if defined(CS_SKIN_SHADING)
 	if (skinEnabled) {
 		float NdotV = saturate(abs(dot(dirLightContext.worldNormal, dirLightContext.viewDir)) + EPSILON_DOT_CLAMP);
-		// Approximate the mixed GGX lobe with the roughness used by its visibility term.
-		float averageRoughness = lerp(material.Roughness, material.RoughnessSecondary, material.SecondarySpecIntensity);
-		material.DirectSpecularEnergyCompensation = BRDF::GGXEnergyCompensation(averageRoughness, NdotV, material.F0);
+		material.DirectSpecularEnergyCompensation = Skin::SpecularEnergyCompensation(Skin::GetLobes(material), NdotV);
 	}
 #		endif
 #		if defined(CS_HAIR_SHADING)
@@ -3705,7 +3709,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(CS_SKIN_SHADING) && defined(SSS) && defined(DEFERRED)
-	const float skinDiffuseAO = skinEnabled ? saturate(Skin::DiffuseAO(material)) : 1.0f;
+	const float skinDiffuseAO = skinEnabled ? saturate(Skin::DiffuseAO(material.BaseColor, material.AO)) : 1.0f;
 #	endif
 
 #	if defined(WETNESS_EFFECTS)

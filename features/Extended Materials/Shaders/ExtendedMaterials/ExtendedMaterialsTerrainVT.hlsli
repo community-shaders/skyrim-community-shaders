@@ -9,6 +9,8 @@
 #ifndef EM_TERRAIN_VT_HLSLI
 #define EM_TERRAIN_VT_HLSLI
 
+#include "Common/SharedData.hlsli"
+
 #define EM_VT_MIPS 12
 #define EM_VT_PAGE_TEXELS 128
 #define EM_VT_BORDER 8
@@ -26,6 +28,10 @@ SamplerState TerrainVTSampler : register(s7);
 
 namespace TerrainVT
 {
+	/// Source mip bias of a page bake: makes up for the detail lost when shading filters the page's texels again.
+	/// Pages leave out the upscaler's mip bias: MipLevel applies it when they are picked, so they suit any upscaler.
+	static const float BakeMipBias = -0.5;
+
 	/// Gamma that maps display-encoded stored albedo to the linear working spaces.
 #define EM_VT_ALBEDO_GAMMA 2.2
 
@@ -49,11 +55,11 @@ namespace TerrainVT
 #endif
 	}
 
-	/// Smallest stored legacy specular power: two 5-bit steps of the BC3 blue channel, so block compression never
-	/// rounds a legacy texel to 0, the TruePBR marker.
+	/// Smallest stored legacy specular power: far enough above 0, the TruePBR marker, that block compression never
+	/// brings a legacy texel near it.
 #define EM_VT_LEGACY_POWER_MIN (2.0 / 31.0)
 
-	/// Stored specular power of a legacy texel: sqrt(power / 255) keeps the 5-bit channel's steps fine at the
+	/// Stored specular power of a legacy texel: sqrt(power / 255) keeps the channel's steps fine at the
 	/// broad low powers Toksvig gives coarse pages. TruePBR texels store 0.
 	float EncodeSpecPower(float power)
 	{
@@ -85,18 +91,24 @@ namespace TerrainVT
 		float4 rmaos;        // r roughness, g metallic, b AO, a specular level
 	};
 
+	/// Continuous mip whose texel matches `footprint` world units, sharpened by the upscaler's mip bias as far as the pool
+	/// has room (TerrainVT::LimitMipBias).
+	float FootprintMip(float footprint)
+	{
+		return clamp(log2(max(footprint, 1e-6) / EM_VT_TEXEL0) + SharedData::TerrainMipBias, 0.0, EM_VT_MIPS - 1.0);
+	}
+
 	/// Continuous mip matching the footprint of world gradients dx, dy (major axis / EM_VT_MAX_ANISO, the rest
 	/// is anisotropic filtering).
 	float MipLevel(float2 dx, float2 dy)
 	{
 		const float lx = length(dx);
 		const float ly = length(dy);
-		const float footprint = max(max(lx, ly) / EM_VT_MAX_ANISO, min(lx, ly));
-		return clamp(log2(max(footprint, 1e-6) / EM_VT_TEXEL0), 0.0, EM_VT_MIPS - 1.0);
+		return FootprintMip(max(max(lx, ly) / EM_VT_MAX_ANISO, min(lx, ly)));
 	}
 
 	/// Weight of mip floor(level) + 1 against floor(level): a fade around the half level, so the texel stays
-	/// within 0.77-1.3x the footprint (the pool has no mip chain) and a mip change shows no line.
+	/// within 0.77-1.3x the biased footprint (the pool has no mip chain) and a mip change shows no line.
 	float CoarserWeight(float level)
 	{
 		return saturate((frac(level) - 0.5) * 4.0 + 0.5);
