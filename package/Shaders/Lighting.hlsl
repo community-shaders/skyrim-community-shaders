@@ -3074,7 +3074,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 	if (useLightOcclusion)
 		lightOcclusion = RTGI::LoadLightOcclusion(input.Position.xyz, input.WorldPosition.xyz, vertexNormal.xyz);
-	dirDetailedShadow *= RTGI::LightVisibility(lightOcclusion, DirLightDirection);
 #	endif
 
 #	if defined(EMAT) && defined(LANDSCAPE)
@@ -3120,11 +3119,22 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(TRUE_PBR)
 	[branch] if (isFoliage && (PBRFlags & PBR::Flags::Subsurface) != 0)
 	{
-		dirDetailedShadow = PBR::GetFoliageShadowVisibility(dirDetailedShadow, material.Thickness);
-		shadowMapDetailedShadow = PBR::GetFoliageShadowVisibility(shadowMapDetailedShadow, material.Thickness);
-		dirSoftShadow = PBR::GetFoliageShadowVisibility(dirSoftShadow, material.Thickness);
+		// A canopy lets light through, a house or a mountain in front of it does not
+		float foliageLeakCap = 1.0;
+#		if defined(RAYTRACED_GI)
+		[branch] if (RTGI::LightsForward())
+			foliageLeakCap = RTGI::SkyAround(input.WorldPosition.xyz, worldNormal.xyz, DirLightDirection);
+#		endif
+		dirDetailedShadow = PBR::GetFoliageShadowVisibility(dirDetailedShadow, material.Thickness, foliageLeakCap);
+		shadowMapDetailedShadow = PBR::GetFoliageShadowVisibility(shadowMapDetailedShadow, material.Thickness, foliageLeakCap);
+		dirSoftShadow = PBR::GetFoliageShadowVisibility(dirSoftShadow, material.Thickness, foliageLeakCap);
 	}
 	dirDetailedShadow *= dirFrontContactShadow;
+#	endif
+
+#	if defined(RAYTRACED_GI) && defined(DEFERRED)
+	// After the foliage above, whose leaves would let light through what occludes them too
+	dirDetailedShadow *= RTGI::LightVisibility(lightOcclusion, DirLightDirection);
 #	endif
 
 	dirDetailedShadow = min(dirDetailedShadow * detailedWindowWeight, windowVisibility);
@@ -3389,6 +3399,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float lightShadow = localContactShadow;
 		float3 normalizedLightDirection = normalize(lightDirection);
 
+#			if defined(RAYTRACED_GI)
+		// Lightning has no shadow map, so what keeps the rain out keeps its light out too
+		[branch] if ((light.lightFlags & LightLimitFix::LightFlags::Lightning) && RTGI::LightsForward())
+			lightColor *= RTGI::RainReaching(input.WorldPosition.xyz, worldNormal.xyz);
+#			endif
+
 		float shadowComponent = 1.0;
 		[branch] if (light.lightFlags & LightLimitFix::LightFlags::LocalShadow)
 		{
@@ -3558,9 +3574,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 		directionalAmbientColor = GetAmbientLighting(ambientNormal, input.WorldPosition.xyz, inWorld, inReflection);
 
-#	if defined(RAYTRACED_GI) && defined(DEFERRED) && defined(TRUE_PBR)
+#	if defined(RAYTRACED_GI) && defined(DEFERRED) && (defined(TRUE_PBR) || defined(SKIN))
 	// The deferred composite multiplies the probes' light by an albedo that includes the transmitted share. Subtracting
-	// the game's ambient light with that albedo would give a wrong colour, so it is left out here
+	// the game's ambient light with that albedo would give a wrong colour, so it is left out here. On skin, Subsurface Scattering has
+	// blurred it by then
 	if (RTGI::Grids[0].Diffuse)
 		directionalAmbientColor = 0.0;
 #	endif
@@ -3798,7 +3815,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		if defined(RAYTRACED_GI) && defined(DEFERRED)
 	// Adds the transmitted share to the albedo, by which the deferred composite multiplies the probes' light
 	outputAlbedo += indirectLobeWeights.frontTransmission * Color::PBRLightingScale * vertexColor;
-	outputAlbedo += PBR::GetThinSurfaceBackAmbient(outputAlbedo, indirectLobeWeights.backTransmission * Color::PBRLightingScale * vertexColor);
+	[branch] if (any(indirectLobeWeights.backTransmission > 0.0))
+	{
+		float3 frontAlbedo = outputAlbedo;
+		outputAlbedo += PBR::GetThinSurfaceBackAmbient(frontAlbedo, indirectLobeWeights.backTransmission * Color::PBRLightingScale * vertexColor);
+		lightFromBehind = PBR::GetThinSurfaceBackShare(frontAlbedo, outputAlbedo);
+	}
 #		endif
 #	endif
 
@@ -3857,6 +3879,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		specularColor = lerp(specularColor, projection.specular, projection.weight);
 		directionalAmbientColor = lerp(directionalAmbientColor, projectedAmbient, projection.weight);
 		outputAlbedo = lerp(outputAlbedo, projectedLobes.diffuse * Color::PBRLightingScale, projection.weight);
+		lightFromBehind *= 1.0 - projection.weight;
 		indirectLobeWeights.specular = lerp(indirectLobeWeights.specular, projectedLobes.specular, projection.weight);
 		material.Roughness = lerp(material.Roughness, projection.material.Roughness, projection.weight);
 #		else

@@ -437,8 +437,10 @@ file(
     CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/package/Shaders/*.hlsl"
     "${CMAKE_SOURCE_DIR}/package/Shaders/*.hlsli"
+    "${CMAKE_SOURCE_DIR}/package/Shaders/*.h"
     "${CMAKE_SOURCE_DIR}/features/*.hlsl"
     "${CMAKE_SOURCE_DIR}/features/*.hlsli"
+    "${CMAKE_SOURCE_DIR}/features/*.h"
 )
 set(CS_SHADER_MANIFEST "${CMAKE_CURRENT_BINARY_DIR}/cmake/ShaderManifest.cpp")
 add_custom_command(

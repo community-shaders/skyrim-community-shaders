@@ -15,9 +15,9 @@ namespace RTGIScene
 	 * Transforms of moving objects are read every frame, those of still objects every few frames.
 	 *
 	 * The instances are in two trees. Worker threads build the meshes and the tree of what is still, which is swapped in
-	 * when finished. Scenery that moves, such as doors, mill wheels and banners, has a small tree that is built every frame.
-	 * Both are joined under one root and make up the scene that the probes trace. Characters and loose objects are not in it:
-	 * they move faster than the probes' light follows.
+	 * when finished. Scenery that moves, such as doors, mill wheels and banners, has a small tree that is built again
+	 * whenever something is traced. Both are joined under one root and make up the scene that the probes trace. Characters
+	 * and loose objects are not in it: they move faster than the probes' light follows.
 	 */
 	class SceneTracker
 	{
@@ -37,7 +37,7 @@ namespace RTGIScene
 			std::uint32_t stillBuilds = 0;
 			std::uint32_t unreadable = 0;  ///< Objects without readable vertices
 			std::uint32_t corrected = 0;   ///< Instances found by the walk that no hook reported
-			std::uint64_t bytes = 0;
+			std::uint64_t bytes = 0;       ///< Of the pools for meshes
 			float cpuMs = 0.0f;
 			float cpuPeakMs = 0.0f;
 			std::uint32_t posedMeshes = 0;  ///< In the last frame that posed them
@@ -124,16 +124,11 @@ namespace RTGIScene
 			std::uint64_t until = 0;        ///< Index of the first still tree without it, once unused
 		};
 
-		/** @brief Baked samples of a mesh with one material: two elements per triangle, then one per triangle for a glow map. */
-		struct Colors
+		/** @brief What controllers have changed about a material's texture coordinates so far. */
+		struct TextureMotion
 		{
-			std::uint32_t first = 0, count = 0;
-			std::uint32_t glow = 0;  ///< Offset of the glow map's elements from first, 0 without one
-			std::uint32_t users = 0;
-			std::chrono::steady_clock::time_point missedSince{};  ///< Time at which its textures were first found missing
-			bool baked = false;
-			bool partial = false;                         ///< Baked without the textures that are still missing
-			std::pair<std::uint64_t, std::uint64_t> key;  ///< In colors
+			std::optional<float4> seen;  ///< Scale and offset at the last visit
+			bool scales = false, shifts = false;
 		};
 
 		/** @brief Samples and a glow slot of a removed object, which the traced still tree may refer to until it is replaced. */
@@ -174,10 +169,24 @@ namespace RTGIScene
 			bool paletteAlpha = false;
 			float paletteRow = 1.0f;
 			float paletteAlphaRow = 1.0f;
-			std::uint32_t color = 0xFF606060u;    ///< Used until the bake, or permanently without textures. Deep colour for water
-			std::uint32_t shallow = 0xFF606060u;  ///< Shallow colour of water
+			float4 uvTransform{ 1.0f, 1.0f, 0.0f, 0.0f };  ///< Scale and offset of the texture coordinates
+			std::uint32_t color = 0xFF606060u;             ///< Used until the bake, or permanently without textures. Deep colour for water
+			std::uint32_t shallow = 0xFF606060u;           ///< Shallow colour of water
 			std::uint8_t alphaThreshold = 0;
 			std::uint64_t key = 0;
+		};
+
+		/** @brief Baked samples of a mesh with one material: two elements per triangle, then one per triangle for a glow map. */
+		struct Colors
+		{
+			std::uint32_t first = 0, count = 0;
+			std::uint32_t glow = 0;  ///< Offset of the glow map's elements from first, 0 without one
+			std::uint32_t users = 0;
+			std::chrono::steady_clock::time_point missedSince{};  ///< Time at which its textures were first found missing
+			bool baked = false;
+			bool partial = false;                         ///< Baked without the textures that are still missing
+			std::pair<std::uint64_t, std::uint64_t> key;  ///< In colors
+			decltype(Material::textures) textures;        ///< Part of the key by their addresses, which no others may get
 		};
 
 		/** @brief A mesh, or an instance's posed copy of it, with its world transform. Input of BuildTree. */
@@ -197,6 +206,7 @@ namespace RTGIScene
 			RE::BSGraphics::TriShape* renderer = nullptr;
 			std::uint64_t shape = 0;  ///< Key in meshOf, see ShapeOf
 			Material material;
+			TextureMotion motion;
 			float2 palette;  ///< Mean of the palette rows of an effect
 			RE::NiTransform world;
 			std::uint32_t flags = 0;
@@ -212,12 +222,14 @@ namespace RTGIScene
 			std::uint64_t walk = 0;         ///< Index of the walk that last visited it
 			std::uint64_t movingUntil = 0;  ///< Frame until which its transform is read every frame
 			std::uint64_t restsIn = 0;      ///< Index of the first still tree that contains it again, or 0 while it moves
+			std::uint64_t shownIn = 0;      ///< Index of the first still tree with its present colours
+			std::uint32_t shownGlow = 0;    ///< Offset of the glow in the colours that are traced until then
 			std::uint32_t moves = 0;        ///< Moves since it last rested
 			bool usable = true;
 			bool posed = false;   ///< Posed by its bones
 			bool copied = false;  ///< Has its own copy of the mesh to pose
 			bool moving = false;  ///< In the moving tree
-			bool drifts = false;  ///< Small and moves by itself, such as a butterfly. It is in no tree
+			bool drifts = false;  ///< Small and keeps moving, such as a butterfly. It is in no tree
 			bool hidden = false;  ///< The game does not draw it at the moment
 			/** @brief Whether the next still tree contains it. */
 			bool Still() const { return !hidden && Rests(); }
@@ -265,6 +277,7 @@ namespace RTGIScene
 		void ReadBillboard(Instance& a_instance);
 		void FitPlanes(Instance& a_instance, const RE::NiPoint3& a_center, float a_size);
 		static Material ReadMaterial(RE::BSGeometry& a_geometry);
+		static void Steady(Material& a_material, const RE::BSGeometry& a_geometry, TextureMotion& a_motion);
 		/** @brief Current emissive colour of a geometry. */
 		static float3 ReadGlow(RE::BSGeometry& a_geometry);
 		/** @brief Returns the flags with the instance's glow index, and allocates one if it is emissive. */
@@ -321,6 +334,7 @@ namespace RTGIScene
 		std::uint32_t walkedObjects = 0, lastWalked = 0;  ///< Objects visited in this walk and the one before
 		std::uint32_t urgentFrames = 0;
 		bool hasWater = false;
+		std::uint32_t movers = 0;  ///< Instances that the moving tree has to hold
 		std::size_t transformCursor = 0;
 		std::uint64_t frame = 0;
 		std::atomic<std::uint64_t> generation = 1;  ///< Results of earlier ones are dropped. Read by the workers

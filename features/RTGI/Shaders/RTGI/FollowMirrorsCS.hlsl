@@ -1,19 +1,22 @@
-#define FINE_MAPS
-#define FINE_USE u0
 #include "Common/MotionBlur.hlsli"
 #include "RTGI/MirrorRays.hlsli"
 #include "RTGI/Shading.hlsli"
 
 // Follows the reflections of water and smooth surfaces over the screen. What they meet there has its light on screen, with the
-// effects of the last frame. As far as the screen does not show it, the probes give the light, from their sharp maps
+// effects of the last frame. As far as the screen does not show it, TraceMirrorsCS follows them into the scene
 Texture2D<float> NearestDepth : register(t14);     // Made by MirrorDepthCS
 Texture2D<float4> EffectsTexture : register(t11);  // The last frame's effects alone, encoded like the scene
-RWTexture2D<float4> SamplesRW : register(u1);      // One texel per ray, see SampleTexel(): linear light multiplied by its share, and SampleAlpha()
+RWTexture2D<float4> SamplesRW : register(u0);      // One texel per ray, see SampleTexel(): linear light multiplied by its share, and SampleAlpha()
+RWTexture2D<uint2> RestRW : register(u1);          // For the same texels, see PackRest
+RWTexture2D<uint> TracedRW : register(u2);         // Per tile and layer, one bit for each area that the screen leaves something open for
+RWStructuredBuffer<uint> TilesRW : register(u3);   // Those with any bit, see PackRay
+RWBuffer<uint> ArgumentsRW : register(u4);         // Groups for TraceMirrorsCS, and in the last value the number of tiles
 #if defined(WATER)
-RWTexture2D<float> RangesRW : register(u2);  // For the same texels the distance of what the ray hit, in units
+RWTexture2D<float> RangesRW : register(u5);  // Per ray the distance of what it hit, in units
 #else
 Texture2D<float4> LastBlurred : register(t38);  // Of the last frame, made by BlurMirrorsCS
 Texture2D<float2> LastReach : register(t39);
+RWTexture2D<uint> SmoothPixelsRW : register(u5);  // MirrorPixels with smooth normals, for all passes after this
 #endif
 
 namespace RTGI
@@ -33,21 +36,23 @@ namespace RTGI
 	};
 
 	// Follows a ray over the screen, through squares of pixels in which it stays in front of everything. Returns how surely the
-	// screen shows what it hits, or that it hits nothing. start is the distance up to which it hits nothing. Water does not
-	// count as shown, as the colour is that of the ground below
-	float FollowOnScreen(float3 origin, float3 direction, out uint2 seen, out bool hits, out float start)
+	// screen shows what it hits, or that it hits nothing. start is the distance up to which it meets nothing on screen, and clear that up
+	// to which nothing can be in its way: past that it may be behind something. Water does not count as shown, as the colour is that of
+	// the ground below
+	float FollowOnScreen(float3 origin, float3 direction, out uint2 seen, out bool hits, out float start, out float clear)
 	{
 		static const uint MOST_STEPS = 48;
 		static const float NEAR = 16.0, THICKNESS = 4.0, THICKNESS_SHARE = 0.01;
 		seen = 0;
 		hits = false;
-		start = 0.0;
+		start = clear = 0.0;
 		float4 a = mul(FrameBuffer::CameraViewProj, float4(origin, 1.0)), slope = mul(FrameBuffer::CameraViewProj, float4(direction, 0.0));
 		// Rays towards the camera soon leave the screen
 		if (a.w < NEAR || slope.w <= 0.0)
 			return 0.0;
 		// All limits are soft, as nothing else gives the same light on their other side
 		static const float TURNED = 0.2, GUESS = 105.0, LATE = 0.7;  // GUESS: units behind something, after which a hit is no longer likely
+		static const float2 ALONG = float2(1.0, 4.0);                // Pixels
 		float behind = -1.0;                                         // Where the ray has first passed behind something
 		float sure = smoothstep(0.0, TURNED, slope.w);
 		float4 b = a + slope * FARTHEST;
@@ -56,6 +61,9 @@ namespace RTGI
 		float2 size = float2(Dimensions);
 		ray.from = float3((from.xy * float2(0.5, -0.5) + 0.5) * size, from.z);
 		ray.way = float3((to.xy * float2(0.5, -0.5) + 0.5) * size, to.z) - ray.from;
+		// A ray along the view stays in the pixel it starts from. That is skipped below, so nothing tells whether the ray is behind it
+		float pixels = length(ray.way.xy);
+		sure *= smoothstep(ALONG.x, ALONG.y, pixels);
 		ray.wFrom = a.w;
 		ray.wTo = b.w;
 		float2 way = abs(ray.way.xy) < 1e-3 ? 1e-3 : ray.way.xy, ahead = way > 0.0 ? 1.0 : 0.0;
@@ -93,21 +101,45 @@ namespace RTGI
 					continue;
 				}
 				hits = true;
-				if (behind >= 0.0)
+				clear = start;
+				if (behind >= 0.0) {
 					here *= exp((behind - start) / GUESS);
+					clear = behind;
+				}
 				return sure * here * ShareOnScreen(seen) * (1.0 - smoothstep(LATE, 1.0, float(i) / float(MOST_STEPS)));
 			}
 		}
-		start = ray.Range(min(s, last));
-		if (behind >= 0.0) {
-			start = behind;
+		start = behind >= 0.0 ? behind : (pixels < ALONG.y ? 0.0 : ray.Range(min(s, last)));
+		clear = start;
+		if (behind >= 0.0)
 			return 0.0;
-		}
 		sure *= ShareOnScreen(uint2(clamp(ray.from.xy + way * last, 0.0, size - 1.0)));
 		return edge >= 1.0 && s >= last ? sure : 0.0;
 	}
 
 #if !defined(WATER)
+	// The normal of an area, blended with those of the areas around it that are nearly alike. The rays beside each other then turn smoothly, on
+	// round things and where a normal map is coarse. What is finer, UpscaleMirrorsCS adds to each pixel
+	float3 SmoothNormal(int2 area, uint layer)
+	{
+		static const float2 ALIKE = float2(0.8, 0.95);  // Cosines
+		static const int STEP = 2;
+		static const float FALLOFF = 0.5;
+		int2 areas = int2((Dimensions + MIRROR_AREA - 1) / MIRROR_AREA);
+		float3 own = PickNormal(MirrorPixels[LayerTexel(area, layer)]), sum = own;
+		[loop] for (uint i = 0; i < 9 * MIRROR_LAYERS; i++)
+		{
+			int2 offset = int2(i % 3, i / 3 % 3) - 1, from = area + offset * STEP;
+			[branch] if (any(offset != 0) && all(from >= 0) && all(from < areas))
+			{
+				uint packed = MirrorPixels[LayerTexel(from, i / 9)];
+				float3 other = PickNormal(packed);
+				sum += packed != 0 ? exp(-FALLOFF * float(dot(offset, offset))) * smoothstep(ALIKE.x, ALIKE.y, dot(own, other)) * other : 0.0;
+			}
+		}
+		return normalize(sum);
+	}
+
 	// What a mirror reflected in the last frame, where before is its place on that frame. It is not on screen yet while its own rays are
 	// followed. The probes stand in for it if it was not visible
 	float3 LastReflection(Mirror mirror, float2 before)
@@ -160,39 +192,42 @@ namespace RTGI
 
 	void FollowMirror(uint2 pixel, uint layer)
 	{
+		static const uint TRACE_GROUP = 64;  // Threads. Mirrors TraceMirrorsCS.hlsl
 		uint2 texel = SampleTexel(pixel, layer);
 		Mirror mirror;
 		float3 origin, direction;
 		if (!LoadMirror(pixel, mirror))
 			return;
-		MirrorReflection(pixel, mirror, origin, direction);
-		float3 eye = FrameBuffer::CameraPosAdjust.xyz;
+		float3 normal = mirror.normal;
+#if !defined(WATER)
+		uint2 inside = pixel % MIRROR_AREA;
+		normal = SmoothNormal(pixel / MIRROR_AREA, layer);
+		SmoothPixelsRW[texel] = PackPick(inside.y * MIRROR_AREA + inside.x, normal);
+#endif
+		MirrorReflection(pixel, mirror, normal, origin, direction);
 		uint2 seen;
 		bool hits;
-		float start;
-		float share = FollowOnScreen(origin, direction, seen, hits, start);
+		float start, clear;
+		float share = FollowOnScreen(origin, direction, seen, hits, start, clear);
 		float4 light = 0.0;
 		[branch] if (share > 0.0 && hits)
-			light = float4(Fogged(ScreenLight(seen), origin + eye, direction, start), 1.0);
+			light = float4(Fogged(ScreenLight(seen), origin + FrameBuffer::CameraPosAdjust.xyz, direction, start), 1.0);
 		else if (share > 0.0)
-			light = BeyondMirror(direction, 0.0);
-		// The light of the probes is blurred already. It still has a distance, so that the blur softens its border
-		static const float LEAST_RANGE = 350.0;
-		float range = hits ? start : RAY_LENGTH;
+			light = BeyondMirror(direction);
+		StoreSample(texel, light, hits ? start : RAY_LENGTH);
+		RestRW[texel] = PackRest(pixel, share, clear);
 		[branch] if (share < 1.0)
 		{
-			float4 around = BeyondReach(mirror, direction);
-#if !defined(WATER)
-			around.rgb *= OpenShare(pixel, mirror, normalize(direction - normalize(mirror.position)));
-#endif
-			light = lerp(around, light, share);
-			float beyond = max(start, LEAST_RANGE);
-			// The sharp maps know the distance
-			if (FineRanged > 0.0)
-				beyond = lerp(beyond, exp2(FineRange / FineRanged), min(FineRanged, 1.0));
-			range = lerp(beyond, range, share);
+			uint2 area = pixel / MIRROR_AREA;
+			uint before, place, ignored;
+			InterlockedOr(TracedRW[TracedTexel(area / 2, layer)], 1u << ((area.y & 1) * 2 + (area.x & 1)), before);
+			[branch] if (before == 0)
+			{
+				InterlockedAdd(ArgumentsRW[3], 1, place);
+				InterlockedMax(ArgumentsRW[0], place / TRACE_GROUP + 1, ignored);
+				TilesRW[place] = PackRay(area / 2, layer);
+			}
 		}
-		StoreSample(texel, light, range);
 	}
 }
 

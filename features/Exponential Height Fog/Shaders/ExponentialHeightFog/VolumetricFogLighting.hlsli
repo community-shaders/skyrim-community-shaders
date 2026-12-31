@@ -88,11 +88,16 @@ float SampleDirectionalWorldShadow(float3 positionWS)
 float3 ComputeSkyLightScattering(float3 positionWS, float3 viewDirection)
 {
 	float phaseG = SharedData::exponentialHeightFogSettings.volumetricFogScatteringDistribution;
+	float skyVisibility = 1.0f;
+#if defined(RAYTRACED_GI)
+	skyVisibility = RTGI::SkyReaching(positionWS);
+#endif
 	float3 skyLighting =
 		SharedData::exponentialHeightFogSettings.fogInscatteringColor.rgb *
-		SharedData::exponentialHeightFogSettings.fogInscatteringColor.a;
+		SharedData::exponentialHeightFogSettings.fogInscatteringColor.a *
+		skyVisibility;
 	[branch] if (VolumetricFogHasIBL)
-		skyLighting = ImageBasedLighting::GetPhaseIBLColor(viewDirection, phaseG, positionWS);
+		skyLighting = ImageBasedLighting::GetPhaseIBLColor(viewDirection, phaseG, positionWS, skyVisibility);
 
 	return skyLighting *
 	       SharedData::exponentialHeightFogSettings.volumetricSkyLightingIntensity;

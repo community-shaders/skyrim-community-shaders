@@ -1,5 +1,6 @@
 #include "Features/PhysicalSky.h"
 
+#include "State.h"
 #include "Util.h"
 
 #include <numbers>
@@ -436,4 +437,11 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 		data.lightningChannelEmitter = channelEmitter;
 	}
 	data.lightningColorIntensity = { color.x, color.y, color.z, pulse };
+	if (pulse > 0.f)
+		flashFrame = globals::state->frameCount;
+}
+
+bool SkyLightning::FlashedWithin(uint32_t a_frames) const
+{
+	return flashFrame && globals::state->frameCount - flashFrame <= a_frames;
 }

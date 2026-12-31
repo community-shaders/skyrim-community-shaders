@@ -1,62 +1,74 @@
 #include "Common/Color.hlsli"
-#include "RTGI/Fine.hlsli"
+#include "RTGI/Common.hlsli"
 
 StructuredBuffer<uint> TraceList : register(t0);
 StructuredBuffer<uint2> Rays : register(t1);
 StructuredBuffer<uint> ProbeInfo : register(t2);
 StructuredBuffer<float> ProbeAge : register(t3);   // Seconds since the last update
 StructuredBuffer<uint2> ShownRays : register(t4);  // x: light of the rays for reflections, see ResolveRaysCS.hlsl
-// Radiance without the sky's, and the visibility of the sky and the distance of what is seen, see EncodeReach. Only
-// FitRadianceCS reads them, and BlendFineCS for maps that begin
+// Radiance without the sky's, and the visibility of the sky. Only FitRadianceCS reads them
 RWTexture2D<float3> RadianceRW : register(u0);
-RWTexture2D<unorm float2> ReachRW : register(u1);
+RWTexture2D<unorm float> SkyRW : register(u1);
 
 groupshared float3 GroupTowards[RTGI::RAYS_PER_PROBE];
 groupshared float4 GroupRays[RTGI::RAYS_PER_PROBE];
-groupshared float2 GroupBrightness[RTGI::RAYS_PER_PROBE];  // Of a ray, and of the stored light in its direction
+groupshared float2 GroupBrightness[RTGI::RAYS_PER_PROBE];  // Luminance of a ray, and of the stored light in its direction
 
 namespace RTGI
 {
 	static const uint THREADS = 256;
 
+	// What a ray adds to the radiance maps. The back of a surface is black, and the sky has its own light
+	float3 StoredLight(float4 light)
+	{
+		return light.w > 0.0 && !(HasSky() && Missed(light.w)) ? light.rgb : 0.0;
+	}
+
 	// The least share of its history that the map keeps in an update. Only a few rays reach the narrow lobe of a texel, so with
 	// less the reflections would change visibly at every update. For the same reason a texel only changes by a few percent
-	// of what the share allows. If all rays together are much brighter or darker than the stored light in their directions,
-	// the light has changed, and without a limit the texels then follow about as fast as the diffuse light. The limits are
-	// relative differences of the square root. Lower ones make the reflections of still interiors less steady
-	float LeastKept(uint count)
+	// of what the share allows. Whether the light has changed is decided as for the diffuse light: by the sum of the rays of each part, and
+	// that of the stored light in their directions. Sums of anything but the light itself would differ in a still scene too, as the map is
+	// smoother than the rays
+	float LeastKeptOfMap(uint count)
 	{
-		static const float UNCHANGED = 0.02, CHANGED = 0.08;
-		float2 sum = 0.0;
-		[loop] for (uint i = FirstLight(count); i < count; i++)
-			sum += GroupBrightness[i];
-		return LIGHT_KEPT * (1.0 - smoothstep(UNCHANGED, CHANGED, abs(sum.x - sum.y) / max(sum.x, 1e-6)));
+		float brighter = 1.0, darker = 1.0;
+		[loop] for (uint part = 0; part < RAY_PARTS; part++)
+		{
+			float2 sum = 0.0;
+			[loop] for (uint i = FirstLight(count) + part; i < count; i += RAY_PARTS)
+				sum += GroupBrightness[i];
+			sum = pow(abs(sum), 1.0 / IRRADIANCE_GAMMA);
+			float change = (sum.x - sum.y) / max(max(sum.x, sum.y), 1e-6);
+			brighter = min(brighter, change);
+			darker = min(darker, -change);
+		}
+		return LeastKept(max(brighter, darker));
 	}
 
 	void Blend(uint entry, uint thread)
 	{
 		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[0]), info = ProbeInfo[probe];
-		uint2 corner = ProbeTile(probe) * RADIANCE_TILE;
+		uint2 corner = ProbeTile(probe) * RADIANCE_TEXELS;
 		if (thread >= FirstLight(count) && thread < count) {
 			GroupTowards[thread] = RayDirection(thread, count);
 			float4 light = float4(UnpackRadiance(ShownRays[entry * count + thread].x), UnpackRay(Rays[entry * count + thread]).w);
 			GroupRays[thread] = light;
-			uint2 nearest = uint2((OctEncode(GroupTowards[thread]) * 0.5 + 0.5) * float(RADIANCE_TEXELS)) + 1;
-			GroupBrightness[thread] = sqrt(float2(Color::RGBToLuminance(StoredLight(light)), Color::RGBToLuminance(RadianceRW[corner + nearest])));
+			uint2 nearest = min(uint2((OctEncode(GroupTowards[thread]) * 0.5 + 0.5) * float(RADIANCE_TEXELS)), RADIANCE_TEXELS - 1);
+			GroupBrightness[thread] = float2(Color::RGBToLuminance(StoredLight(light)), Color::RGBToLuminance(RadianceRW[corner + nearest]));
 		}
 		GroupMemoryBarrierWithGroupSync();
-		if (entry >= MOST_RAYS / count || (info & PROBE_INACTIVE) || (TraceList[entry] & LISTED_FINE))
+		if (entry >= MOST_RAYS / count || (info & PROBE_INACTIVE))
 			return;
 
 		bool sky = HasSky();
-		float history = History(info, Hysteresis, ProbeAge[probe], LeastKept(count));
-		[loop] for (uint place = thread; place < RADIANCE_TILE * RADIANCE_TILE; place += THREADS)
+		float history = History(info, Hysteresis, ProbeAge[probe], LeastKeptOfMap(count)) * StillRight(LightFade, ProbeAge[probe]);
+		[branch] if (thread < RADIANCE_TEXELS * RADIANCE_TEXELS)
 		{
-			uint2 local = uint2(place % RADIANCE_TILE, place / RADIANCE_TILE), texel = corner + local, inner;
-			float3 texelDirection = TexelDirection(local, RADIANCE_TEXELS, inner);
+			uint2 local = uint2(thread % RADIANCE_TEXELS, thread / RADIANCE_TEXELS), texel = corner + local;
+			float3 texelDirection = OctDecode((float2(local) + 0.5) / float(RADIANCE_TEXELS) * 2.0 - 1.0);
 			float weights = 0.0;
 			float3 radiance = 0.0;
-			float2 reach = 0.0;
+			float open = 0.0;
 			[loop] for (uint i = FirstLight(count); i < count; i++)
 			{
 				// Many texels have no ray inside their lobe in a single update. A wide limit lets the nearest ray fill those of new
@@ -68,18 +80,18 @@ namespace RTGI
 					float4 light = GroupRays[i];
 					float weight = exp(exponent);
 					radiance += weight * StoredLight(light);
-					reach += weight * float2(sky && Missed(light.w) ? 1.0 : 0.0, EncodeReach(abs(light.w)));
+					open += sky && Missed(light.w) ? weight : 0.0;
 					weights += weight;
 				}
 			}
 			radiance /= max(weights, 1e-30);
-			reach /= max(weights, 1e-30);
+			open /= max(weights, 1e-30);
 			// The more rays an update has for a texel, the more it changes the texel
 			float kept = history / max(history + weights * (1.0 - history), 1e-6);
 			radiance = lerp(radiance, RadianceRW[texel], kept);
-			reach = lerp(reach, ReachRW[texel], kept);
-			RadianceRW[texel] = StoreSmallFloat(radiance, corner + inner);
-			ReachRW[texel] = StoreUnorm8(reach, corner + inner);
+			open = lerp(open, SkyRW[texel], kept);
+			RadianceRW[texel] = StoreSmallFloat(radiance, texel);
+			SkyRW[texel] = StoreUnorm8(open, texel);
 		}
 	}
 }

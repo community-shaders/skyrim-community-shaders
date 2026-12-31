@@ -54,7 +54,7 @@ namespace RTGI
 			uint2 source = BorderSource(int2(local), int(DISTANCE_TEXELS));
 			value = GroupTexels[source.y * DISTANCE_TILE + source.x];
 		}
-		if (entry < MOST_RAYS / count && !(info & PROBE_INACTIVE) && !(TraceList[entry] & LISTED_FINE))
+		if (entry < MOST_RAYS / count && !(info & PROBE_INACTIVE))
 			DistanceRW[texel] = value;
 	}
 }

@@ -270,8 +270,9 @@ bool SkySync::LightsFromWeather(const RE::Sky* sky)
 	return sky->currentWeather && sky->mode.get() == RE::Sky::Mode::kFull && !sky->extLightingOverride && !sky->currentRoom && !sky->previousRoom;
 }
 
-void SkySync::AddFlashAmbient(const RE::Sky* sky) const
+void SkySync::AddFlashAmbient(const RE::Sky* sky)
 {
+	flashAmbient = {};
 	// As vanilla: none mid-transition, capped at 1 and the lightning colour
 	const float flash = std::min(heldFlashScale * sky->flash, 1.0f);
 	if (flash <= 0.0f || sky->lastWeather || !LightsFromWeather(sky) || !sky->sun || !sky->sun->light)
@@ -291,6 +292,7 @@ void SkySync::AddFlashAmbient(const RE::Sky* sky) const
 	for (size_t channel = 0; channel < 3; ++channel)
 		ambient.rotate.entry[channel][2] += share[channel];
 	ambient.translate += share;
+	flashAmbient = { share.x, share.y, share.z };
 }
 
 RE::BSVolumetricLightingRenderData SkySync::GetDefaultVolumetricLighting()

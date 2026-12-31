@@ -29,5 +29,5 @@ RWStructuredBuffer<uint2> ShownRaysRW : register(u1);  // See TraceProbesCS.hlsl
 	// Surfaces on screen only show the directional light that just bounces if they also get the game's
 	float3 sunlit = RTGI::AddBouncedSun(direct, RTGI::UnpackPlane(ray));
 	ShownRaysRW[index] = RTGI::PackRadiance(RTGI::UnpackRadiance(shown.y) + RTGI::UnpackShare(shown.x) * ((RTGI::GameLight ? sunlit : direct) + bounced));
-	RaysRW[index] = uint2((ray.x & RTGI::RAY_WATER) | RTGI::PackRadiance(RTGI::UnpackRay(ray).rgb + RTGI::UnpackShare(cell.y) * (sunlit + bounced)), ray.y);
+	RaysRW[index] = uint2((ray.x & RTGI::RAY_NEAR) | RTGI::PackRadiance(RTGI::UnpackRay(ray).rgb + RTGI::UnpackShare(cell.y) * (sunlit + bounced)), ray.y);
 }

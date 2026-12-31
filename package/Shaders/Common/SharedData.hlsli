@@ -52,8 +52,10 @@ namespace SharedData
 		float FogScale;
 		float FogPower;
 		float FogMost;
-		float TerrainMipBias;     // MipBias for terrain virtual texture pages, eased towards 0 while their pool is too small
+		float TerrainMipBias;  // MipBias for terrain virtual texture pages, eased towards 0 while their pool is too small
 		float pad0;
+		float3 FlashAmbient;  // The part of the ambient light that is lightning. See GetFlash
+		float pad1;
 	};
 
 	struct GrassLightingSettings
@@ -747,6 +749,12 @@ namespace SharedData
 	float3 GetAmbient(float3 normal)
 	{
 		return SphericalHarmonics::Unproject(AmbientSHR, AmbientSHG, AmbientSHB, normal);
+	}
+
+	// What a flash of the game's lightning adds to GetAmbient. It comes from above, see SkySync::AddFlashAmbient
+	float3 GetFlash(float3 normal)
+	{
+		return FlashAmbient * (1.0 + normal.z);
 	}
 }
 #endif  // __SHARED_DATA_DEPENDENCY_HLSL__

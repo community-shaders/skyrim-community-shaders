@@ -15,6 +15,11 @@
 #	include "PhysicalSky/Common.hlsli"
 #endif
 
+// RTGI sets its own, without flashes of lightning
+#if !defined(FOG_SUNLIGHT)
+#	define FOG_SUNLIGHT SharedData::DirLightColor.xyz
+#endif
+
 Texture3D<float4> ExponentialHeightFogIntegratedLightScattering : register(t19);
 Texture3D<float4> ExponentialHeightFogIntegratedLightScatteringFar : register(t22);
 
@@ -185,8 +190,8 @@ namespace ExponentialHeightFog
 	}
 
 	// Colour and opacity of the height fog along a ray, without the volumetric fog. The first excludeDistance of the ray has no
-	// fog. inscatteringDirection is the direction whose sky light it scatters
-	float4 GetHeightFogAlongRay(float3 ray, float3 start, float3 inscatteringDirection, float excludeDistance, float3 fogColor)
+	// fog. inscatteringDirection is the direction whose sky light it scatters. sunLeft is the share of the directional light that reaches it
+	float4 GetHeightFogAlongRay(float3 ray, float3 start, float3 inscatteringDirection, float excludeDistance, float3 fogColor, float3 sunLeft = 1.0)
 	{
 		float fogHeightFalloff = SharedData::exponentialHeightFogSettings.fogHeightFalloff * 0.001f;
 		float fogDensity = SharedData::exponentialHeightFogSettings.fogDensity * 0.001f;
@@ -245,7 +250,7 @@ namespace ExponentialHeightFog
 
 		// Calculate directional light inscattering using Henyey-Greenstein phase function
 		if (SharedData::exponentialHeightFogSettings.directionalInscatteringMultiplier > 0) {
-			float3 dirLightColor = Color::DirectionalLight(SharedData::DirLightColor.xyz);
+			float3 dirLightColor = Color::DirectionalLight(FOG_SUNLIGHT);
 #if defined(PHYSICAL_SKY) && defined(COMMON_HLSLI)
 			if (SharedData::physSkyData.enabled) {
 				float3 physSkyTransmittance = PhysSky::SampleDirLightTr(SampColorSampler);
@@ -256,7 +261,7 @@ namespace ExponentialHeightFog
 			float cosTheta = dot(lightDirection, viewDirection);
 			float phase = HenyeyGreenstein(cosTheta, SharedData::exponentialHeightFogSettings.directionalInscatteringAnisotropy);
 			float3 directionalLightInscattering = dirLightColor * phase;
-			directionalInscattering = directionalLightInscattering * SharedData::exponentialHeightFogSettings.directionalInscatteringMultiplier;
+			directionalInscattering = directionalLightInscattering * SharedData::exponentialHeightFogSettings.directionalInscatteringMultiplier * sunLeft;
 		}
 
 		fogColor += directionalInscattering;

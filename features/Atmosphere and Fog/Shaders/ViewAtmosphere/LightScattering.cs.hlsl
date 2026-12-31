@@ -72,6 +72,9 @@ float MediumVisibility(float3 position, out float atmosphereVisibility, out floa
 #	define VIEW_ATMOSPHERE_INJECTION
 #	include "ExponentialHeightFog/VolumetricFogCommon.hlsli"
 #	include "IBL/IBL.hlsli"
+#	if defined(RAYTRACED_GI)
+#		include "RTGI/LightVolume.hlsli"
+#	endif
 #	ifdef LIGHT_LIMIT_FIX
 #		include "LightLimitFix/LightLimitFix.hlsli"
 Texture2DArray<float> EngineLocalShadowMaps : register(t5);

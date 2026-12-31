@@ -267,10 +267,10 @@ namespace PBR
 		return AddRoughnessVariance(roughness, SpecularAntiAliasingVariance(normalDx, normalDy, 0.25f, 0.18f));
 	}
 
-	/// @brief Lets extra light through a thin canopy, using the leaf's opacity as a proxy.
-	float GetFoliageShadowVisibility(float shadow, float opacity)
+	/// @brief Lets extra light through a thin canopy, using the leaf's opacity as a proxy, up to the share of the sunlight that reaches the surroundings.
+	float GetFoliageShadowVisibility(float shadow, float opacity, float leakCap)
 	{
-		return lerp(1.0f - saturate(opacity), 1.0f, saturate(shadow));
+		return min(lerp(1.0f - saturate(opacity), 1.0f, saturate(shadow)), max(shadow, leakCap));
 	}
 
 	/// @brief Returns the additive back-face ambient after combining the two sides in linear space.
@@ -279,6 +279,13 @@ namespace PBR
 		return max(0.0f, ColorManagement::LinearToScene(
 							 ColorManagement::SceneToLinear(frontAmbient) + ColorManagement::SceneToLinear(backAmbient)) -
 							 frontAmbient);
+	}
+
+	/// @brief Returns the share of a thin surface's albedo that reflects light from its back. total is the albedo with that share.
+	float GetThinSurfaceBackShare(float3 frontAlbedo, float3 totalAlbedo)
+	{
+		return saturate(1.0f - Color::RGBToLuminance(ColorManagement::SceneToLinear(frontAlbedo)) /
+								   max(Color::RGBToLuminance(ColorManagement::SceneToLinear(totalAlbedo)), EPSILON_DIVISION));
 	}
 
 	/**

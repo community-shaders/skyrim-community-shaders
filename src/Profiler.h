@@ -19,11 +19,11 @@
 class Profiler
 {
 public:
-	static constexpr uint32_t kMaxTimers = 128;
+	static constexpr uint32_t kMaxTimers = 256;
 	static constexpr uint32_t kFrameLatency = 6;
 	static constexpr uint32_t kHistorySize = 300;
 	// Must exceed the longest legitimate gap between samples of a still-running pass;
-	// RTGI filters one mip of the sky a frame, over 6 frames.
+	// RTGI filters one face of the sky per frame, over 6 frames.
 	static constexpr uint64_t kTimerRetireFrames = 60;
 
 	using PerfEventCallback = std::function<void(std::string_view)>;

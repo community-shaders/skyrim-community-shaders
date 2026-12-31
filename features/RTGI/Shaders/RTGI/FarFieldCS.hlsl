@@ -1,4 +1,4 @@
-#define RENDERS_FAR_FIELD
+#define WITHOUT_FAR_FIELD
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "RTGI/Reflections.hlsli"

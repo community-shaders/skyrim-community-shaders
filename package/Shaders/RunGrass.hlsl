@@ -873,7 +873,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #				if defined(RAYTRACED_GI)
 	// Adds the transmitted share to the albedo, by which the deferred composite multiplies the probes' light
 	outputAlbedo += indirectLobes.frontTransmission;
-	outputAlbedo += PBR::GetThinSurfaceBackAmbient(outputAlbedo, indirectLobes.backTransmission);
+	float lightFromBehind = 0.0;  // Share of the ambient light that the grass gets through its back. Read by RTGI's Screen.hlsli
+	[branch] if (any(indirectLobes.backTransmission > 0.0))
+	{
+		float3 frontAlbedo = outputAlbedo;
+		outputAlbedo += PBR::GetThinSurfaceBackAmbient(frontAlbedo, indirectLobes.backTransmission);
+		lightFromBehind = PBR::GetThinSurfaceBackShare(frontAlbedo, outputAlbedo);
+	}
+#				else
+	static const float lightFromBehind = 0.0;
 #				endif
 
 	[branch] if ((PBRFlags & PBR::Flags::HasEmissive) != 0)
@@ -913,7 +921,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.Albedo = float4(outputAlbedo, 1);
 	psout.Specular = float4(totalLighting.specular + wetnessDirectSpecularColor * Color::PBRLightingScale, 1);
 	psout.Reflectance = float4(indirectLobes.specular + wetnessReflectance, 1);
-	psout.Masks = float4(0, 0, Color::RGBToYCoCg(directionalAmbientColor).x, 0);
+	psout.Masks = float4(0, lightFromBehind, Color::RGBToYCoCg(directionalAmbientColor).x, 0);
 	psout.Masks2 = float4(1.0 - vertexAO, 0, 0, 1);
 	psout.Diffuse.rgb = PreExposure::EncodeScene(psout.Diffuse.rgb);
 	psout.Specular.rgb = PreExposure::EncodeScene(psout.Specular.rgb);
@@ -1210,7 +1218,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #				if defined(RAYTRACED_GI)
 	// Adds the transmitted share to the albedo, by which the deferred composite multiplies the probes' light
 	diffuseLobeWeight = ColorManagement::SceneColor::ScaleByLinear(diffuseLobeWeight + frontTransmissionAlbedo, canopyVisibility);
-	diffuseLobeWeight += PBR::GetThinSurfaceBackAmbient(diffuseLobeWeight, ColorManagement::SceneColor::ScaleByLinear(backTransmissionAlbedo, canopyVisibility));
+	float lightFromBehind = 0.0;  // Share of the ambient light that the grass gets through its back. Read by RTGI's Screen.hlsli
+	[branch] if (any(backTransmissionAlbedo > 0.0))
+	{
+		float3 frontAlbedo = diffuseLobeWeight;
+		diffuseLobeWeight += PBR::GetThinSurfaceBackAmbient(frontAlbedo, ColorManagement::SceneColor::ScaleByLinear(backTransmissionAlbedo, canopyVisibility));
+		lightFromBehind = PBR::GetThinSurfaceBackShare(frontAlbedo, diffuseLobeWeight);
+	}
+#				else
+	static const float lightFromBehind = 0.0;
 #				endif
 
 	diffuseColor += transmissionRadiance;
@@ -1253,7 +1269,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.NormalGlossiness = float4(GBuffer::EncodeNormal(normalVS), 1.0 - outputRoughness, 1);
 
 	psout.Specular = float4(specularColor, 1);
-	psout.Masks = float4(0, 0, Color::RGBToYCoCg(directionalAmbientColor).x, 0);
+	psout.Masks = float4(0, lightFromBehind, Color::RGBToYCoCg(directionalAmbientColor).x, 0);
 	psout.Masks2 = float4(1.0 - vertexAO, 0, 0, 0);
 #			endif
 #			if !defined(RENDER_DEPTH)

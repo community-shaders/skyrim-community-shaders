@@ -85,7 +85,7 @@ namespace RTGI
 		float3 heldDirect = UnpackRadiance(CacheDirect[place]), heldBounced = UnpackRadiance(CacheIndirect[cell]);
 		[branch] if (before == 0.0)
 			TakeOver(update, normal, heldDirect, heldBounced, before, seconds);
-		float2 added = max(1.0 - exp(-seconds / float2(DIRECT_SECONDS, BOUNCED_SECONDS)), 1.0 / (before + 1.0));
+		float2 added = max(1.0 - exp(-seconds / float2(DIRECT_SECONDS, BOUNCED_SECONDS)) * StillRight(LightFade, seconds), 1.0 / (before + 1.0));
 
 		float3 direct = DirectLight(update.position, normal, 1.0, 0.0, update.room & 0xFFFF, seed);
 		direct = lerp(heldDirect, direct, added.x);

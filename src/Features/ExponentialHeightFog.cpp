@@ -9,6 +9,7 @@
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
 #include "Features/PhysicalSky.h"
+#include "Features/RTGI.h"
 #include "Features/TerrainShadows.h"
 #include "Features/ViewAtmosphere.h"
 #include "Globals.h"
@@ -520,6 +521,9 @@ ID3D11ComputeShader* ExponentialHeightFog::GetLightScatteringCS()
 		if (globals::features::physicalSky.loaded) {
 			defines.emplace_back("PHYSICAL_SKY", "");
 		}
+		if (globals::features::rtgi.loaded) {
+			defines.emplace_back("RAYTRACED_GI", "");
+		}
 		lightScatteringCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ExponentialHeightFog\\VolumetricFogLightScatteringCS.hlsl", defines, "cs_5_0"));
 	}
 	return lightScatteringCS;
@@ -541,6 +545,9 @@ ID3D11ComputeShader* ExponentialHeightFog::GetFarLightScatteringCS()
 		}
 		if (globals::features::physicalSky.loaded) {
 			defines.emplace_back("PHYSICAL_SKY", "");
+		}
+		if (globals::features::rtgi.loaded) {
+			defines.emplace_back("RAYTRACED_GI", "");
 		}
 		farLightScatteringCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ExponentialHeightFog\\VolumetricFogLightScatteringCS.hlsl", defines, "cs_5_0"));
 	}
@@ -769,6 +776,9 @@ void ExponentialHeightFog::Prepass()
 	};
 	context->CSSetShaderResources(5, 1, &engineLocalShadowMap);
 	context->CSSetShaderResources(102, 2, localShadowSrvs);
+	auto& rtgi = globals::features::rtgi;
+	if (rtgi.loaded)
+		rtgi.BindVolume(true);
 
 	struct VolumetricPassDesc
 	{
@@ -912,6 +922,8 @@ void ExponentialHeightFog::Prepass()
 	context->CSSetShaderResources(102, 2, nullSrvs);
 	context->CSSetShaderResources(112, 1, nullSrvs);
 	context->CSSetShaderResources(69, 1, nullSrvs);
+	if (rtgi.loaded)
+		rtgi.BindVolume(false);
 	context->CSSetUnorderedAccessViews(0, 1, nullUav, nullptr);
 	context->CSSetSamplers(0, 2, nullSamplers);
 	context->CSSetConstantBuffers(0, 1, nullCb);

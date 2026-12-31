@@ -2,54 +2,50 @@
 #define __RTGI_REFLECTIONS_HLSLI__
 
 #include "RTGI/FarField.hlsli"
-#include "RTGI/Fine.hlsli"
 #include "RTGI/Gather.hlsli"
 #include "RTGI/Harmonics.hlsli"
 
 // Reflections from the probes. The coefficients of Harmonics.hlsli give the light of a probe's surroundings, filtered by the lobe of the
 // surface, and how much of them is sky. The sky's own light comes from a filtered cube map, which is sharper and always
-// current. A probe is read in the direction from it to what the surface reflects. Without ReflectionParallax, in that of the reflection, as
-// if everything were far away
+// current. All probes are read in the direction of the reflection, as if everything were far away
 namespace RTGI
 {
+	StructuredBuffer<uint4> ProbeHarmonics : register(t68);
+
 	// Radiance in xyz, and in w the visibility of the sky, whose light is left out, from the terms of a lobe. Black before the
 	// first fit
 	float4 ProbeReflection(uint probe, float terms[HARMONICS])
 	{
-		float4 sum = 0.0, offset = 0.0;
-		[unroll] for (uint i = 0; i < LIGHT_WORDS; i++)
+		uint first = probe * HARMONIC_WORDS;
+		uint4 last = ProbeHarmonics[first + HARMONIC_WORDS - 1];
+		float4 sum = terms[HARMONICS - 1] * f16tof32(last);
+		[unroll] for (uint i = 0; i < HARMONIC_GROUPS; i++)
 		{
-			uint4 word = ProbeHarmonics[probe * HARMONIC_WORDS + i];
-			sum += terms[2 * i] * UnpackHarmonic(word.xy);
-			[flatten] if (i + 1 < LIGHT_WORDS)
-				sum += terms[min(2 * i + 1, HARMONICS - 1)] * UnpackHarmonic(word.zw);
-			else offset = UnpackHarmonic(word.zw);
+			float4 even = float4(terms[8 * i], terms[8 * i + 2], terms[8 * i + 4], terms[8 * i + 6]);
+			float4 odd = float4(terms[8 * i + 1], terms[8 * i + 3], terms[8 * i + 5], terms[8 * i + 7]);
+			[unroll] for (uint channel = 0; channel < 4; channel++)
+			{
+				uint4 word = ProbeHarmonics[first + 4 * i + channel];
+				sum[channel] += dot(even, f16tof32(word)) + dot(odd, f16tof32(word >> 16));
+			}
 		}
-		float4 light = offset.x > 0.0 ? max(exp(sum) - offset, 0.0) : 0.0;
+		float4 light = last.x & HARMONICS_FITTED ? exp(sum) : 0.0;
 		return float4(light.rgb, min(light.w, 1.0));
 	}
 
-	// Direction from a probe to what a surface reflects in a direction. away is the surface seen from the probe, middle that of
-	// the lobe. The probe knows the mean distance over the lobe, so the correction is as smooth as the light
-	float3 FromProbe(uint probe, float3 away, float3 direction, float3 middle, float terms[HARMONICS])
+	// The visibility of the sky alone, for a third of the reads. Open before the first fit
+	float ProbeOpenness(uint probe, float terms[HARMONICS])
 	{
-		static const float LEAST = 1.0;  // Units
-		float stored = 0.0;
-		[unroll] for (uint i = 0; i < REACH_WORDS; i++)
+		uint first = probe * HARMONIC_WORDS;
+		uint4 last = ProbeHarmonics[first + HARMONIC_WORDS - 1];
+		float sum = terms[HARMONICS - 1] * f16tof32(last.w);
+		[unroll] for (uint i = 0; i < HARMONIC_GROUPS; i++)
 		{
-			uint4 word = ProbeHarmonics[probe * HARMONIC_WORDS + LIGHT_WORDS + i];
-			float4 low = f16tof32(word), high = f16tof32(word >> 16);
-			[unroll] for (uint j = 0; j < 4; j++)
-			{
-				uint at = 8 * i + 2 * j;
-				stored += at < HARMONICS ? terms[min(at, HARMONICS - 1)] * low[j] : 0.0;
-				stored += at + 1 < HARMONICS ? terms[min(at + 1, HARMONICS - 1)] * high[j] : 0.0;
-			}
+			uint4 word = ProbeHarmonics[first + 4 * i + 3];
+			sum += dot(float4(terms[8 * i], terms[8 * i + 2], terms[8 * i + 4], terms[8 * i + 6]), f16tof32(word));
+			sum += dot(float4(terms[8 * i + 1], terms[8 * i + 3], terms[8 * i + 5], terms[8 * i + 7]), f16tof32(word >> 16));
 		}
-		// Where the reflected ray leaves the sphere with that radius around the probe
-		float range = DecodeReach(saturate(stored)), along = dot(away, middle);
-		float hit = max(sqrt(max(along * along - dot(away, away) + range * range, 0.0)) - along, LEAST);
-		return normalize(away + hit * direction);
+		return last.x & HARMONICS_FITTED ? min(exp(sum), 1.0) : 1.0;
 	}
 
 	// How much the probe at a corner of a cell counts for a surface
@@ -113,44 +109,18 @@ namespace RTGI
 	}
 
 	// What the probes of a cell contribute, see ReflectGrid. known receives their share, and missing that of probes without light yet
-	float4 ReflectCell(GridCell at, float3 surface, float3 normal, float3 direction, float roughness, float terms[HARMONICS], out float known, out float missing)
+	float4 ReflectCell(GridCell at, float3 surface, float3 normal, float terms[HARMONICS], out float known, out float missing)
 	{
 		uint probes[8];
 		float weights[8];
 		known = WeighProbes(at, surface, normal, probes, weights, missing);
 		if (known <= 0.0)
 			return 0.0;
-		float3 middle = LobeDirection(normal, reflect(-direction, normal), roughness);
 		float4 light = 0.0;
 		[loop] for (uint i = 0; i < 8; i++)
 		{
 			[branch] if (weights[i] > 0.0)
-			{
-#if defined(FINE_MAPS)
-				[branch] if (ReadsFine)
-				{
-					MarkFine(probes[i]);
-					float4 found;
-					float range, share = FineLight(probes[i], surface - (float3(at.corner + CellCorner(i)) * at.spacing + UnpackOffset(ProbeOffset[probes[i]], at.spacing)), direction, found, range);
-					light += weights[i] * share * found;
-					FineKnown += known * weights[i] * share;
-					// All estimate the same distance. This mean keeps a single wrong one from deciding it, which would leave a sharp patch in a blurred reflection
-					FineRanged += range > 0.0 ? known * weights[i] * share : 0.0;
-					FineRange += range > 0.0 ? known * weights[i] * share * log2(range) : 0.0;
-					weights[i] *= 1.0 - share;
-					if (weights[i] <= 0.0)
-						continue;
-				}
-#endif
-				[branch] if (ReflectionParallax)
-				{
-					float own[HARMONICS];
-					float3 place = float3(at.corner + CellCorner(i)) * at.spacing + UnpackOffset(ProbeOffset[probes[i]], at.spacing);
-					HarmonicTerms(FromProbe(probes[i], surface - place, direction, middle, terms), normal, roughness, own);
-					light += weights[i] * ProbeReflection(probes[i], own);
-				}
-				else light += weights[i] * ProbeReflection(probes[i], terms);
-			}
+				light += weights[i] * ProbeReflection(probes[i], terms);
 		}
 		return known * light;
 	}
@@ -168,8 +138,8 @@ namespace RTGI
 		[loop] for (uint g = 0; g < grids.count; g++)
 		{
 			float known, missing;
-			result += ReflectCell(CellOf(grids, g, surface, normal, view), surface, normal, direction, roughness, terms, known, missing);
-#if !defined(RENDERS_FAR_FIELD)
+			result += ReflectCell(CellOf(grids, g, surface, normal, view), surface, normal, terms, known, missing);
+#if !defined(WITHOUT_FAR_FIELD)
 			[branch] if (missing > 0.001)
 			{
 				result += missing * LightAround(direction, roughness);
@@ -182,8 +152,7 @@ namespace RTGI
 		return result;
 	}
 
-	// Share of a reflection that rays over the screen and the sharp maps of the probes give, see MirrorRays.hlsli. The rest comes from their
-	// harmonics
+	// Share of a reflection that rays give, see MirrorRays.hlsli. The rest comes from the probes
 	float RayShare(float roughness)
 	{
 		static const float ROUGHEST = 0.6, FADE = 0.1;

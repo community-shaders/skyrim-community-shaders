@@ -29,6 +29,7 @@ groupshared uint GroupSettled;
 		GroupSettled = entry >= RTGI::MOST_RAYS / count || (info & RTGI::PROBE_TRACED) ? 1 : 0;
 	}
 	GroupTowards[thread] = direction;
+	RTGI::SceneRoot = RTGI::STILL_ROOT;
 	GroupMemoryBarrierWithGroupSync();
 	[loop] for (uint i = 0; i < RTGI::STEPS; i++)
 	{
@@ -58,7 +59,7 @@ groupshared uint GroupSettled;
 		}
 		GroupMemoryBarrierWithGroupSync();
 	}
-	// A probe that moves between two surfaces stays until its regular update, see MoveProbesCS.hlsl
+	// A probe that moves between two surfaces stays where it is, see MoveProbesCS.hlsl
 	if (thread == 0 && !GroupSettled)
 		ProbeInfoRW[probe] = info | RTGI::PROBE_MOVES << RTGI::PROBE_MOVES_SHIFT;
 }

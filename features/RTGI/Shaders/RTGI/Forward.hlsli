@@ -7,12 +7,11 @@
 #include "Common/Permutation.hlsli"
 #define RTGI_FORWARD
 #include "RTGI/FarField.hlsli"
+#include "RTGI/LightVolume.hlsli"
 #include "RTGI/Reflections.hlsli"
 
 namespace RTGI
 {
-	Texture3D<float3> VolumeLight : register(t34);  // Made by GatherVolumeCS
-
 	// Whether this draw is part of the world. Menus, maps and the game's reflection passes are not
 	bool InWorld()
 	{
@@ -87,10 +86,19 @@ namespace RTGI
 		return light;
 	}
 
+	// Light of a flash of the game's lightning on a surface, as far as it sees the sky. Linear, 0 at most times
+	float3 FlashReaching(float3 position, float3 normal)
+	{
+		float3 light = 0.0;
+		[branch] if (any(SharedData::FlashAmbient > 0.0))
+			light = FlashLight(normal) * SkyReaching(position);
+		return light;
+	}
+
 	// Mean radiance over the hemisphere, linear. position is relative to the camera
 	float3 GatherForward(float3 position, float3 normal)
 	{
-		return GatherIrradiance(position + Eye(), normal, -normalize(position), true);
+		return GatherIrradiance(position + Eye(), normal, -normalize(position), true) + FlashReaching(position, normal);
 	}
 
 	// Share of the rain that reaches a surface, interpolated from the values stored per probe
@@ -125,6 +133,35 @@ namespace RTGI
 		return saturate(reaching);
 	}
 
+	// Share of the sky around a direction that a surface's surroundings see. Places without probes count as open
+	float SkyAround(float3 position, float3 normal, float3 direction)
+	{
+		float open = 1.0;
+		[branch] if (HasSky())
+		{
+			float3 surface = position + Eye();
+			float terms[HARMONICS];
+			HarmonicTerms(direction, direction, HARMONIC_ROUGHNESS, terms);
+			GridPair grids = FindGrids(surface);
+			[loop] for (uint g = 0; g < grids.count; g++)
+			{
+				uint probes[8];
+				float weights[8], missing, seen = 0.0;
+				float known = WeighProbes(CellOf(grids, g, surface, normal, -normalize(position)), surface, normal, probes, weights, missing);
+				[branch] if (known > 0.0)
+				{
+					[loop] for (uint i = 0; i < 8; i++)
+					{
+						[branch] if (weights[i] > 0.0)
+							seen += weights[i] * ProbeOpenness(probes[i], terms);
+					}
+					open -= known * (1.0 - seen);
+				}
+			}
+		}
+		return saturate(open);
+	}
+
 	// Replaces the game's ambient light with the probes', in the same colour space
 	float3 AmbientLight(float3 ambient, float3 position, float3 normal)
 	{
@@ -134,18 +171,11 @@ namespace RTGI
 	}
 
 	// The same for effects, particles and the scattering in water, which use the light on a surface that faces up. It takes a
-	// single sample of the light volume. When the light has just been switched on, the volume is only there after the G-buffer
+	// single sample of the light volume
 	float3 AmbientLightFromAbove(float3 ambient, float3 position)
 	{
-		[branch] if (Grids[0].Diffuse && any(Grids[0].VolumeClip[2] != 0.0) && LightsForward())
-		{
-			float4 from = float4(position, 1.0);
-			float3 clip = float3(dot(Grids[0].VolumeClip[0], from), dot(Grids[0].VolumeClip[1], from), max(dot(Grids[0].VolumeClip[2], from), VOLUME_NEAR));
-			float3 place = float3(clip.xy / clip.z * float2(0.5, -0.5) + 0.5, log2(clip.z / VOLUME_NEAR) / log2(VOLUME_FAR / VOLUME_NEAR));
-			// The sampler may repeat the texture
-			const float3 edge = 0.5 / float3(VOLUME_COUNTS);
-			ambient = ColorManagement::LinearToScene(VolumeLight.SampleLevel(LinearSampler, clamp(place, edge, 1.0 - edge), 0.0));
-		}
+		[branch] if (HasVolume() && LightsForward())
+			ambient = ColorManagement::LinearToScene(SampleVolume(position).rgb + FlashReaching(position, float3(0.0, 0.0, 1.0)));
 		return ambient;
 	}
 
@@ -166,7 +196,6 @@ namespace RTGI
 #undef GridBases
 #undef NormalBias
 #undef ViewBias
-#undef ReflectionParallax
 #undef LinearClampSampler
 
 #endif  // __RTGI_FORWARD_HLSLI__

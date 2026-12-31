@@ -11,6 +11,7 @@
 #include "Features/IBL.h"
 #include "Features/LightLimitFix.h"
 #include "Features/PhysicalSky.h"
+#include "Features/RTGI.h"
 #include "Features/TerrainShadows.h"
 #include "HiZPyramid.h"
 #include "ShaderCache.h"
@@ -187,10 +188,15 @@ bool ViewAtmosphere::Prepare()
 			defines.emplace_back("TERRAIN_SHADOWS", "");
 		if (globals::features::cloudShadows.loaded)
 			defines.emplace_back("CLOUD_SHADOWS", "");
+		std::vector<std::pair<const char*, const char*>> integrateDefines{ { "PHYSICAL_SKY", "" } };
+		if (globals::features::rtgi.loaded) {
+			defines.emplace_back("RAYTRACED_GI", "");
+			integrateDefines.emplace_back("RAYTRACED_GI", "");
+		}
 		if (!injectCS)
 			injectCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\LightScattering.cs.hlsl", defines, "cs_5_0")));
 		if (!integrateCS)
-			integrateCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\Integrate.cs.hlsl", { { "PHYSICAL_SKY", "" } }, "cs_5_0")));
+			integrateCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\Integrate.cs.hlsl", integrateDefines, "cs_5_0")));
 		if (!injectCS || !integrateCS)
 			return false;
 	}
@@ -358,6 +364,9 @@ void ViewAtmosphere::Render()
 	bind(112, sky.texShadowVolume ? sky.texShadowVolume->srv.get() : nullptr);
 	bind(69, sky.texCloudShadowMean ? sky.texCloudShadowMean->srv.get() : nullptr);
 	bind(70, CloudDiffuseTransport());
+	auto& rtgi = globals::features::rtgi;
+	if (rtgi.loaded)
+		rtgi.BindVolume(true);
 	ID3D11UnorderedAccessView* nullUavs[2]{};
 	globals::profiler->BeginPass("ViewAtmosphere::LightScattering");
 	for (uint32_t level = 0; level < 3; ++level) {
@@ -382,8 +391,10 @@ void ViewAtmosphere::Render()
 		context->CSSetUnorderedAccessViews(0, 2, nullUavs, nullptr);
 	}
 	globals::profiler->EndPass();
-	for (UINT slot : { 0u, 1u, 2u, 4u, 5u, 25u, 31u, 35u, 36u, 37u, 50u, 60u, 61u, 67u, 68u, 69u, 70u, 76u, 77u, 98u, 102u, 103u, 112u, 127u })
+	for (UINT slot : { 0u, 1u, 2u, 4u, 5u, 25u, 35u, 36u, 37u, 60u, 61u, 67u, 69u, 70u, 76u, 77u, 98u, 102u, 103u, 112u, 127u })
 		bind(slot, nullptr);
+	if (rtgi.loaded)
+		rtgi.BindVolume(false);
 	ID3D11Buffer* nullBuffers[2]{};
 	ID3D11SamplerState* nullSamplers[2]{};
 	context->CSSetConstantBuffers(0, 2, nullBuffers);
@@ -552,7 +563,7 @@ void ViewAtmosphere::RenderReflection()
 	context->Dispatch(16, 32, 1);
 	context->CSSetUnorderedAccessViews(0, 2, nullOutputs, nullptr);
 	globals::profiler->EndPass();
-	for (UINT slot : { 2u, 25u, 50u, 60u, 61u, 62u, 63u, 67u, 69u, 70u, 76u, 77u, 112u, 114u, 115u, 125u, 126u, 127u })
+	for (UINT slot : { 2u, 25u, 60u, 61u, 62u, 63u, 67u, 69u, 70u, 76u, 77u, 112u, 114u, 115u, 125u, 126u, 127u })
 		bind(slot, nullptr);
 	sampler = nullptr;
 	context->CSSetSamplers(0, 1, &sampler);
@@ -562,6 +573,14 @@ void ViewAtmosphere::RenderReflection()
 	reflectionIndex = previous;
 	auto* tail = sky.texSkyTail->srv.get();
 	context->PSSetShaderResources(66, 1, &tail);
+}
+
+std::array<ID3D11ShaderResourceView*, 3> ViewAtmosphere::ReflectionMedium() const
+{
+	if (reflectionFrame == UINT32_MAX || globals::state->frameCount - reflectionFrame > 1u)
+		return {};
+	const uint32_t newest = reflectionIndex ^ 1u;
+	return { reflectionLum[newest]->srv.get(), reflectionTr[newest]->srv.get(), reflectionParameters->SRV() };
 }
 
 void ViewAtmosphere::Unbind()
@@ -643,8 +662,8 @@ void ViewAtmosphere::CompositeAfterWater()
 	if (sky.loaded && sky.cbData.enabled && sky.cbData.enableVolumetricClouds)
 		sky.RenderVolumetricClouds(PhysicalSky::VolumetricCloudPass::kMainViewAndCubemap);
 
-	const std::array<uint32_t, 7> inheritedSlots = { 19, 22, 31, 76, 77, 78, 79 };
-	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 7> inherited;
+	const std::array<uint32_t, 6> inheritedSlots = { 19, 22, 76, 77, 78, 79 };
+	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 6> inherited;
 	for (size_t i = 0; i < inheritedSlots.size(); ++i) {
 		context->PSGetShaderResources(inheritedSlots[i], 1, inherited[i].put());
 		auto* srv = inherited[i].get();

@@ -175,7 +175,8 @@ namespace ImageBasedLighting
 
 	// Integrate radiance against the normalized HG phase, rather than a surface cosine lobe.
 	// DiffuseIBLCS projects Sample(-rayDir), so its SH direction is opposite the cubemap direction.
-	float3 GetPhaseIBLColor(float3 viewDirection, float phaseG, float3 positionMS)
+	// skyVisibility is the share of the sky's light that reaches the position.
+	float3 GetPhaseIBLColor(float3 viewDirection, float phaseG, float3 positionMS, float skyVisibility = 1.0)
 	{
 		const sh2 phase = SphericalHarmonics::EvaluatePhaseHG(-viewDirection, phaseG);
 		float3 envColor = max(0.0, float3(
@@ -189,7 +190,7 @@ namespace ImageBasedLighting
 									dot(SkyIBLTexture.Load(int3(0, 0, 0)), phase),
 									dot(SkyIBLTexture.Load(int3(1, 0, 0)), phase),
 									dot(SkyIBLTexture.Load(int3(2, 0, 0)), phase)));
-			skyColor = Color::Saturation(skyColor, SharedData::iblSettings.SkyIBLSaturation) * SharedData::iblSettings.SkyIBLScale;
+			skyColor = Color::Saturation(skyColor, SharedData::iblSettings.SkyIBLSaturation) * SharedData::iblSettings.SkyIBLScale * skyVisibility;
 		}
 		return ApplyIBLReflectionFallback(envColor + skyColor, skyColor, positionMS);
 	}

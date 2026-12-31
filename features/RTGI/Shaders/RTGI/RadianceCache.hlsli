@@ -30,7 +30,7 @@
 #include "RTGI/Far.hlsli"
 
 // Light that arrives at the surfaces that rays hit. A hash table maps places to tiles of 2x2 cells, whose size grows with the
-// distance from the camera. Rays that hit a surface claim a slot of the table and a tile for it, and read the light of its cell.
+// distance from the camera. Rays of probes that hit a surface claim a slot of the table and a tile for it, and read the light of its cell.
 // LightCacheCS.hlsl renews the light of the cells that rays hit at a fixed rate: from the lamps and the sun, and from one more
 // ray, which reads the cache too. Light therefore bounces on from update to update. Tiles that no ray hits anymore are released.
 // The table has to stay sparse for few collisions, so it only holds small slots. The light is in a pool of half as many tiles.
@@ -48,7 +48,7 @@ namespace RTGI
 	static const uint CACHE_CELLS = CACHE_SIDE * CACHE_SIDE;  // Of the finest level
 	static const uint CACHE_LEVELS = 2;                       // Each halves the side. A cell of the next one is the mean of four
 	static const uint CACHE_TILE = 5;                         // Cells of all levels
-	static const uint MOST_CACHE_UPDATES = 131072;            // Cells per frame
+	static const uint MOST_CACHE_UPDATES = 131072;            // Cells per turn
 
 	static const float CELL_SHARE = 0.05;     // Size of a cell over its distance from the camera, at most. Down to half of it
 	static const float LEAST_SIZE = 8.96;     // Of a cell: 12.8 cm. These sizes are those of the World Cache in Unreal Engine 5
@@ -153,7 +153,7 @@ namespace RTGI
 	{
 		[branch] if (SunMode == 1)
 		{
-			float3 sun = Color::BRDFScale * Color::DirectionalLight(SharedData::DirLightColor.xyz) * saturate(dot(normal, normalize(SharedData::DirLightDirection.xyz)));
+			float3 sun = Color::BRDFScale * Color::DirectionalLight(SunLight) * saturate(dot(normal, normalize(SharedData::DirLightDirection.xyz)));
 			direct = ColorManagement::SceneToLinear(ColorManagement::LinearToScene(direct) + sun);
 		}
 		return direct;

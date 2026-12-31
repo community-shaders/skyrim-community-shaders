@@ -4,6 +4,7 @@
 #include "Common/ColorManagement.hlsli"
 #include "Common/GameFog.hlsli"
 #include "Common/SharedData.hlsli"
+#include "Common/ViewAtmosphere.hlsli"
 #include "LightLimitFix/LightLimitFix.hlsli"
 #include "RTGI/Bvh.hlsli"
 #include "RTGI/Gather.hlsli"
@@ -20,8 +21,10 @@
 #endif
 #if defined(EXP_HEIGHT_FOG)
 #	define SampColorSampler RTGI::LinearClampSampler
+#	define FOG_SUNLIGHT RTGI::SunLight
 #	include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
 #	undef SampColorSampler
+#	undef FOG_SUNLIGHT
 #endif
 
 namespace RTGI
@@ -53,11 +56,11 @@ namespace RTGI
 	static const float TRACED_ERROR = 4.0;      // Largest distance of a traced surface behind the rasterised one
 	static const float FAR = 1e6;
 
-	// Snow albedo: the object's snow tint times the mean of the snow texture
+	// Albedo of what is projected onto an object from above: its tint times the mean of the texture, which is the same for snow, moss, ash and dust
 	float3 SnowColor(uint flags)
 	{
 		float3 v = float3(uint3(flags >> 16, flags >> 21, flags >> 27) & uint3(0x1F, 0x3F, 0x1F)) / float3(31.0, 63.0, 31.0), snow = v * v;
-		// Glowing instances have no bits left for the tint: uses that of most mountains
+		// Glowing instances only have snow, and no bits left for the tint: uses that of most mountains
 		if (flags & INSTANCE_GLOWS)
 			snow = ColorManagement::SRGBToWorking(float3(0.475, 0.518, 0.569)) * ColorManagement::DiffuseToWorking(float3(0.81, 0.81, 0.81));
 		return Color::Albedo(snow);
@@ -69,7 +72,7 @@ namespace RTGI
 		uint flags = Instances[hit.instance].flags;
 		[branch] if (flags & INSTANCE_SNOW)
 		{
-			// Stands in for the game's noise texture and normal maps, which soften the snow's edge
+			// Stands in for the game's noise texture and normal maps, which soften the edge
 			static const float SPREAD = 0.2;
 			float steep = float(flags >> 6 & 0x1FF) / 511.0;
 			float upward = normal.z * (flags & INSTANCE_SNOW_WHOLE ? 1.0 : HitSnow(hit));
@@ -77,7 +80,7 @@ namespace RTGI
 		}
 		// Blends towards the water's colour with depth: deep in x, shallow in y
 		if (UnderWater(hit)) {
-			uint4 colors = Samples[Instances[hit.water].firstSample];
+			uint3 colors = Samples[Instances[hit.water].firstSample];
 			float2 depth = WaterDepth(hit);
 			albedo = lerp(albedo, lerp(UnpackColor(colors.y), UnpackColor(colors.x), depth.x), depth.y);
 		}
@@ -97,8 +100,8 @@ namespace RTGI
 		return ColorManagement::SceneToLinear(light);
 	}
 
-	// Sun transmittance through terrain shadows, cloud shadows, fog and the atmosphere, as in the raster shaders
-	float3 SunLeft(float3 position)
+	// Sun transmittance through terrain shadows, cloud shadows and the clouds of Physical Sky, as in the raster shaders
+	float3 SunShade(float3 position)
 	{
 		float3 left = 1.0;
 		[branch] if (HasSky())
@@ -110,13 +113,24 @@ namespace RTGI
 			left *= CloudShadows::GetCloudShadowMult(position - FrameBuffer::CameraPosAdjust.xyz, LinearClampSampler);
 #endif
 		}
+#if defined(PHYSICAL_SKY)
+		if (SharedData::physSkyData.enabled)
+			left *= PhysSky::GetDirlightTransmittance(position, LinearClampSampler, true);
+#endif
+		return left;
+	}
+
+	// The same with the fog and the atmosphere
+	float3 SunLeft(float3 position)
+	{
+		float3 left = SunShade(position);
 #if defined(EXP_HEIGHT_FOG)
 		if (SharedData::exponentialHeightFogSettings.enabled)
 			left *= ExponentialHeightFog::GetSunlightFogAttenuation(position, 0.0);
 #endif
 #if defined(PHYSICAL_SKY)
 		if (SharedData::physSkyData.enabled)
-			left *= PhysSky::SampleDirLightTr(LinearClampSampler) * PhysSky::GetDirlightTransmittance(position, LinearClampSampler, true);
+			left *= PhysSky::SampleDirLightTr(LinearClampSampler);
 #endif
 		return left;
 	}
@@ -226,13 +240,19 @@ namespace RTGI
 		return pow(abs(albedo), BounceExponent);
 	}
 
+	// Takes the Diffuse Colour Boost out of LitHit::reflected, for reflections
+	float3 WithoutBoost(float3 albedo)
+	{
+		return min(ColorManagement::SceneToLinear(albedo) / max(ColorManagement::SceneToLinear(BounceAlbedo(albedo)), 1e-4), 1.0);
+	}
+
 	// Radiance that a surface sends out: what it reflects of the sun and of point lights, and its own glow. Only the sun and the
 	// game's shadow lights cast shadows. One of these, picked with a probability equal to its share, is looked up in a shadow map
 	// that covers the surface, or else traced. The cost of shadows therefore does not grow with the number of lights
 	float3 DirectLight(float3 position, float3 normal, float3 albedo, float3 glow, uint room, uint seed)
 	{
 		float3 sunDirection = normalize(SharedData::DirLightDirection.xyz);
-		float3 sun = Color::DirectionalLight(SharedData::DirLightColor.xyz) * saturate(dot(normal, sunDirection));
+		float3 sun = Color::DirectionalLight(SunLight) * saturate(dot(normal, sunDirection));
 		// Rays add the one without shadows by themselves, see AddBouncedSun
 		if (SunMode == 1)
 			sun = 0.0;
@@ -342,12 +362,32 @@ namespace RTGI
 		return light;
 	}
 
-	// Light from a point on a ray as it arrives at the ray's origin, through the fog that the view would have over the same
-	// distance. Mirrors ISSAOComposite.hlsl, or ViewMedium.hlsli where that replaces the game's fog. Fire and other effects count
-	// as part of the hit behind them
-	float3 Fogged(float3 light, float3 origin, float3 direction, float range)
+	// What the air along a ray adds to the light from its end, and what it leaves of that
+	struct Air
 	{
-		float3 color = ColorManagement::LinearToScene(light);
+		float3 added, left;  // Linear
+		float4 game, layer;  // Colour and share of the game's fog and of the height fog, which are blended in the scene's encoding
+	};
+
+	// The air that the view would have over the same distance. Mirrors ViewMedium.hlsli where that replaces the game's fog, or else
+	// ISSAOComposite.hlsl. Under Physical Sky, both the fog and the atmosphere come from the volume that is made for the game's cube map in
+	// each frame. It has the shadows of clouds and terrain, as the volume of the view does. It starts at the camera, so other rays only
+	// have about the right air
+	Air AirAlong(float3 origin, float3 direction, float range)
+	{
+		Air air;
+		air.added = 0.0;
+		air.left = 1.0;
+		air.game = air.layer = 0.0;
+#if defined(PHYSICAL_SKY)
+		[branch] if (ViewAtmosphere::ReflectionEnabled())
+		{
+			ViewAtmosphere::Medium medium = ViewAtmosphere::SampleReflection(PhysSky::SkyViewLutUv(direction, 32u), range, LinearClampSampler);
+			air.added = medium.luminance;
+			air.left = medium.transmittance;
+			return air;
+		}
+#endif
 		float4 game = GameFog::Get(range);
 		float3 fog = game.rgb;
 		float amount = game.w;
@@ -361,16 +401,39 @@ namespace RTGI
 #if defined(EXP_HEIGHT_FOG)
 		const bool heightFog = SharedData::exponentialHeightFogSettings.enabled;
 		if (!heightFog || !ExponentialHeightFog::ShouldDisableVanillaFog())
-			color = lerp(color, fog, amount);
+			air.game = float4(fog, amount);
 		[branch] if (heightFog)
 		{
-			float4 layer = ExponentialHeightFog::GetHeightFogAlongRay(direction * range, origin, direction, SharedData::exponentialHeightFogSettings.startDistance, fog);
-			color = lerp(color, layer.rgb, layer.w);
+			// The light of the sun in the middle of the ray stands for all of it
+			float3 sun = HasSky() ? SunShade(origin + 0.5 * range * direction) : 1.0;
+			float4 layer = ExponentialHeightFog::GetHeightFogAlongRay(direction * range, origin, direction, SharedData::exponentialHeightFogSettings.startDistance, fog, sun);
+			[branch] if (replaced)
+			{
+				air.added = ColorManagement::SceneToLinear(layer.rgb) * layer.w;
+				air.left = 1.0 - layer.w;
+			}
+			else air.layer = layer;
 		}
 #else
-		color = lerp(color, fog, amount);
+		air.game = float4(fog, amount);
 #endif
-		return ColorManagement::SceneToLinear(color);
+		return air;
+	}
+
+	// Light from the end of a ray as it arrives at its start. Fire and other effects count as part of the hit behind them
+	float3 Through(Air air, float3 light)
+	{
+		[branch] if (air.game.w > 0.0 || air.layer.w > 0.0)
+		{
+			float3 color = lerp(ColorManagement::LinearToScene(light), air.game.rgb, air.game.w);
+			light = ColorManagement::SceneToLinear(lerp(color, air.layer.rgb, air.layer.w));
+		}
+		return light * air.left + air.added;
+	}
+
+	float3 Fogged(float3 light, float3 origin, float3 direction, float range)
+	{
+		return Through(AirAlong(origin, direction, range), light);
 	}
 
 	// Lights a hit, seen through water if there is any. Water also reflects the probes' light. Without lamps, reflected is also

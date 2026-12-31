@@ -6,7 +6,6 @@
 // Spreads the mirror image of the rays, one per area of 4x4 pixels, by the roughness of the surface. Runs along the rows first.
 // The run along the columns, with DOWN defined, then blends the result with that of the last frames. A ray counts by how far the
 // point that it hit is from the middle of the lobe, so that the reflection is sharp where something touches the surface
-Texture2D<uint> MirrorPixels : register(t11);  // Made by SelectMirrorsCS
 Texture2D<float4> Samples : register(t14);     // Of the rays, or with DOWN of the first run
 RWTexture2D<float4> BlurredRW : register(u0);  // One texel per area and layer, for the middle of the area: linear light, and the distance of what the rays hit
 #if defined(DOWN)
@@ -31,24 +30,26 @@ namespace RTGI
 	struct Tap
 	{
 		float3 surface;  // Relative to the camera
-		float3 image;    // Of what its ray hit: where a mirror shows it, behind the surface
+		float3 hit;      // What its ray hit
 		float2 place;    // Pixels
 		float4 light;
 	};
 
-	// The sample of an area that lies nearest to the plane of a mirror and faces the same way. False if all belong to something else
-	bool LoadTap(int2 area, float3 on, float3 face, float tolerance, out Tap tap)
+	// The sample of an area that lies nearest to the plane of a mirror, whose face is that of the geometry, and faces about the same way as
+	// its normal. False if all belong to something else
+	bool LoadTap(int2 area, float3 on, float3 face, float3 normal, float tolerance, out Tap tap)
 	{
 		static const float LEAST_ALIKE = 0.9;  // Cosine. The floor beside a wall reflects something else than the wall
 		tap = (Tap)0;
 		if (any(area < 0) || any(area >= int2((Dimensions + MIRROR_AREA - 1) / MIRROR_AREA)))
 			return false;
 		bool found = false;
+		float3 about = normal;
 		[loop] for (uint layer = 0; layer < MIRROR_LAYERS; layer++)
 		{
 			uint2 pixel;
 			float3 facing;
-			[branch] if (!UnpackPick(MirrorPixels[LayerTexel(area, layer)], area, pixel, facing) || dot(facing, face) < LEAST_ALIKE) continue;
+			[branch] if (!UnpackPick(MirrorPixels[LayerTexel(area, layer)], area, pixel, facing) || dot(facing, normal) < LEAST_ALIKE) continue;
 			float3 surface = ScreenPosition(pixel, SceneDepthTexture[pixel]);
 			float4 light = Samples[LayerTexel(area, layer)];
 			float away = abs(dot(surface - on, face));
@@ -59,6 +60,7 @@ namespace RTGI
 				tap.light = light;
 				tap.place = float2(pixel) + 0.5;
 				tap.surface = surface;
+				about = facing;
 			}
 		}
 #if defined(DOWN)
@@ -67,20 +69,20 @@ namespace RTGI
 		tap.place = AreaMiddle(area);
 		tap.surface = toward * PlaneDistance(toward, on, face);
 #endif
-		tap.image = tap.surface * (1.0 + tap.light.a / max(length(tap.surface), 1e-3));
+		tap.hit = tap.surface + tap.light.a * reflect(normalize(tap.surface), about);
 		return found;
 	}
 
 	// Standard deviation of the lobe on screen along this run's axis, in areas and for a roughness of 1. That of others is this times
 	// the square of their roughness. What is reflected appears behind the surface, at the sum of both distances. Seen at an angle, a
 	// lobe is longer in the plane of the reflection than across it
-	float WidestSpread(float3 surface, float3 face, float range)
+	float WidestSpread(float3 surface, float3 normal, float range)
 	{
 		static const float SLOPES_TO_ANGLE = 1.41421356;  // Slopes deviate by roughness^2 / sqrt(2) per axis, and a mirror turns twice as far
 		float reach = length(surface), focal = 0.5 * float(Dimensions.y) * FrameBuffer::CameraProj[1][1];
 		float along = SLOPES_TO_ANGLE * range / max(range + reach, 1e-3) * focal / float(MIRROR_AREA);
-		float across = along * saturate(-dot(face, surface) / max(reach, 1e-3));
-		float2 plane = mul((float3x3)FrameBuffer::CameraView, face).xy;
+		float across = along * saturate(-dot(normal, surface) / max(reach, 1e-3));
+		float2 plane = mul((float3x3)FrameBuffer::CameraView, normal).xy;
 #if defined(DOWN)
 		float share = plane.y * plane.y / max(dot(plane, plane), 1e-6);
 #else
@@ -237,10 +239,10 @@ namespace RTGI
 #endif
 		uint2 pixel;
 		Mirror mirror;
-		float3 facing;
-		if (!UnpackPick(MirrorPixels[LayerTexel(area, layer)], area, pixel, facing) || !LoadMirror(pixel, mirror))
-			return float4(0.0, 0.0, 0.0, NO_MIRROR);
-		float3 face = MirrorFace(pixel, mirror), toward = AreaDirection(area), on = mirror.position;
+		float3 normal;
+		// Without a sample there was no ray in this frame, and MirrorPixels still has that of an earlier one
+		[branch] if (Samples[LayerTexel(area, layer)].a < 0.0 || !UnpackPick(MirrorPixels[LayerTexel(area, layer)], area, pixel, normal) || !LoadMirror(pixel, mirror)) return float4(0.0, 0.0, 0.0, NO_MIRROR);
+		float3 face = MirrorFace(pixel, mirror, normal), toward = AreaDirection(area), on = mirror.position;
 		float reach = PlaneDistance(toward, on, face), tolerance = TOLERANCE + TOLERANCE_SHARE * reach;
 		float3 surface = toward * reach;
 
@@ -250,7 +252,7 @@ namespace RTGI
 		[loop] for (int j = 0; j < 9; j++)
 		{
 			int2 offset = int2(j % 3, j / 3) - 1;
-			[branch] if (LoadTap(area + offset, on, face, tolerance, tap))
+			[branch] if (LoadTap(area + offset, on, face, normal, tolerance, tap))
 			{
 				float weight = all(offset == 0) ? 4.0 : 1.0;
 				near += weight / max(tap.light.a, 1.0);
@@ -260,23 +262,26 @@ namespace RTGI
 		if (sum <= 0.0)
 			return float4(0.0, 0.0, 0.0, NO_MIRROR);
 		// A lobe narrower than the grid of the areas is widened to it
-		float widest = max(WidestSpread(surface, face, sum / near), 1e-3), raw = mirror.roughness * mirror.roughness * widest;
+		float widest = max(WidestSpread(surface, normal, sum / near), 1e-3), raw = mirror.roughness * mirror.roughness * widest;
 		float spread = sqrt(raw * raw + NARROWEST * NARROWEST), slopes = max(Square(spread / widest), 1e-8), rough = Square(raw / spread);
 		float power = lerp(POWERS.x, POWERS.y, rough), wide = lerp(DEVIATIONS.x, DEVIATIONS.y, rough) * spread;
 
 		int stride = max(int(ceil(wide / float(EACH_SIDE))), 1), most = min(int(ceil(wide / float(stride))), EACH_SIDE);
-		// Where samples are left out, others are in each frame
-		int shift = int(SharedData::FrameCount * 7 % uint(stride)) - stride / 2;
+		// Where samples are left out, others are in each frame, except that of the area itself: on something narrow, all others can belong
+		// to other surfaces. TURN has no factor in common with any stride
+		static const uint TURN = 7919;
+		int shift = int(SharedData::FrameCount * TURN % uint(stride)) - stride / 2;
 		float4 light = 0.0;
 		float weightSum = 0.0;
 		float2 brightest = 0.0;  // Luminance with its weight, and the weight
 		[loop] for (int i = -most; i <= most; i++)
 		{
-			[branch] if (LoadTap(area + (i * stride + shift) * STEP, on, face, tolerance, tap))
+			int offset = i ? i * stride + shift : 0;
+			[branch] if (LoadTap(area + offset * STEP, on, face, normal, tolerance, tap))
 			{
 				// The slope that the surface would need to reflect that point to the camera
-				float3 middle = normalize(reflect(normalize(tap.image - surface), face) - toward);
-				float cosine = saturate(dot(middle, face)), tangent = (1.0 - cosine * cosine) / max(cosine * cosine, 1e-4);
+				float3 middle = normalize(normalize(tap.hit - surface) - toward);
+				float cosine = saturate(dot(middle, normal)), tangent = (1.0 - cosine * cosine) / max(cosine * cosine, 1e-4);
 				float lobe = pow(1.0 + tangent / slopes, -power);
 				float away = dot(tap.place - AreaMiddle(area), float2(STEP)) / (wide * float(MIRROR_AREA));
 				float window = Square(saturate(1.0 - away * away));

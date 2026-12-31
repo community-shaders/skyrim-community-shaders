@@ -239,7 +239,7 @@ void IBL::Prepass()
 	}
 
 	// IBL with sky (use game's native reflections cubemap directly)
-	{
+	if (!probes || !rtgi.KeepsSky()) {
 		auto renderer = globals::game::renderer;
 		auto& reflections = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
 		srvs.at(0) = REX::W32::AsReal(reflections.SRV);
@@ -275,6 +275,7 @@ void IBL::Prepass()
 void IBL::SetupResources()
 {
 	GetDiffuseIBLCS();
+	GetAmbientIBLCS();
 
 	{
 		D3D11_TEXTURE2D_DESC texDesc{

@@ -50,23 +50,23 @@ namespace RTGI
 
 	// Mirrors InstanceFlags in SceneBvh.h
 	static const uint INSTANCE_HOLLOW = 1;           // Alpha tested or two-sided: it has no inside, and its coverage is tested
-	static const uint INSTANCE_SNOW = 2;             // Bits 6-14: smallest normal.z with snow. Bits 16-31: snow colour, unless it glows
-	static const uint INSTANCE_SNOW_WHOLE = 0x8000;  // No vertex mask: snow on every upward face
+	static const uint INSTANCE_SNOW = 2;             // Snow, moss, ash or dust from above. Bits 6-14: smallest normal.z with it. Bits 16-31: its colour, unless the object glows
+	static const uint INSTANCE_SNOW_WHOLE = 0x8000;  // No vertex mask: it covers every upward face
 	static const uint INSTANCE_WATER = 4;            // Bits 16-31: depth in units at which it is opaque. Bits 6-10 and 11-15: range and power of the falloff
 	static const uint INSTANCE_GLOWS = 8;            // Bits 16-31: index into GlowColors
 	static const uint INSTANCE_EFFECT = 32;          // Adds its light but does not end a ray
-	static const uint INSTANCE_PANE = 128;           // Window that lets the sun in. Not on instances with snow
+	static const uint INSTANCE_PANE = 128;           // Window that lets the sun in. Not on those with INSTANCE_SNOW
 	static const uint INSTANCE_GLOW_ALONE = 16;      // Its glow is not multiplied by its albedo
 
 	StructuredBuffer<BvhNode> TopNodes : register(t0);
 	StructuredBuffer<BvhInstance> Instances : register(t1);
 	StructuredBuffer<BvhNode> Nodes : register(t2);
 	StructuredBuffer<BvhTriangle> Triangles : register(t3);
-	// A material is baked to four samples per triangle: the three corners and the centre. Element 2 * i of an instance holds
+	// A material is baked to the three corners of each triangle, like vertex colours. Element 2 * i of an instance holds
 	// the colours of triangle i as square roots, with the alpha test's coverage in the top byte. Element 2 * i + 1 holds
 	// the sine of the normal's tilt along the triangle's first edge and across it, as signed bytes, then the mask of
 	// projected snow. A glow map's colours follow, with one element per triangle. Water only has a deep and a shallow colour
-	StructuredBuffer<uint4> Samples : register(t4);
+	StructuredBuffer<uint3> Samples : register(t4);
 	StructuredBuffer<float4> GlowColors : register(t23);  // Current emissive colours. w: for effects their EffectKind, else the offset of the glow map's samples from the mesh's, 0 without one
 
 	uint RoomOf(uint index)
@@ -169,27 +169,25 @@ namespace RTGI
 		return v * v;
 	}
 
-	// Weights of a triangle's four samples. Linear within each of the three parts between two corners and the centre
-	float4 SampleWeights(float2 barycentrics)
+	// Weights of a triangle's corners
+	float3 CornerWeights(float2 barycentrics)
 	{
-		float3 corners = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics);
-		float least = min(corners.x, min(corners.y, corners.z));
-		return float4(corners - least, 3.0 * least);
+		return float3(1.0 - barycentrics.x - barycentrics.y, barycentrics);
 	}
 
-	// Byte of each of the four samples
-	float4 SampleByte(uint4 samples, uint place)
+	// Byte of each of the three corners
+	float3 SampleByte(uint3 samples, uint place)
 	{
-		return float4(samples >> (8 * place) & 0xFF) / 255.0;
+		return float3(samples >> (8 * place) & 0xFF) / 255.0;
 	}
 
-	float3 BlendColor(uint4 samples, float4 weights)
+	float3 BlendColor(uint3 samples, float3 weights)
 	{
-		float4 red = SampleByte(samples, 0), green = SampleByte(samples, 1), blue = SampleByte(samples, 2);
+		float3 red = SampleByte(samples, 0), green = SampleByte(samples, 1), blue = SampleByte(samples, 2);
 		return float3(dot(red * red, weights), dot(green * green, weights), dot(blue * blue, weights));
 	}
 
-	uint4 HitSamples(Hit hit, uint surface)
+	uint3 HitSamples(Hit hit, uint surface)
 	{
 		BvhInstance instance = Instances[hit.instance];
 		return Samples[instance.firstSample + 2 * (hit.primitive - instance.firstTriangle) + surface];
@@ -197,13 +195,13 @@ namespace RTGI
 
 	float3 HitColor(Hit hit)
 	{
-		return BlendColor(HitSamples(hit, 0), SampleWeights(hit.barycentrics));
+		return BlendColor(HitSamples(hit, 0), CornerWeights(hit.barycentrics));
 	}
 
 	// Mask of projected snow
 	float HitSnow(Hit hit)
 	{
-		return dot(SampleByte(HitSamples(hit, 1), 2), SampleWeights(hit.barycentrics));
+		return dot(SampleByte(HitSamples(hit, 1), 2), CornerWeights(hit.barycentrics));
 	}
 
 	// Normal of the triangle that a ray hit, on the side of the ray
@@ -236,9 +234,9 @@ namespace RTGI
 		else
 		{
 			float3 face = normalize(cross(Triangles[hit.primitive].e1, Triangles[hit.primitive].e2)), along = normalize(Triangles[hit.primitive].e1);
-			uint4 samples = HitSamples(hit, 1);
-			float4 weights = SampleWeights(hit.barycentrics);
-			float2 tilt = float2(dot(float4(int4(samples << 24) >> 24), weights), dot(float4(int4(samples << 16) >> 24), weights)) / 127.0;
+			uint3 samples = HitSamples(hit, 1);
+			float3 weights = CornerWeights(hit.barycentrics);
+			float2 tilt = float2(dot(float3(int3(samples << 24) >> 24), weights), dot(float3(int3(samples << 16) >> 24), weights)) / 127.0;
 			float3 n = along * tilt.x + cross(face, along) * tilt.y + face * sqrt(saturate(1.0 - dot(tilt, tilt)));
 			normal = normalize(n.x * instance.worldToObject[0].xyz + n.y * instance.worldToObject[1].xyz + n.z * instance.worldToObject[2].xyz);
 		}
@@ -254,7 +252,7 @@ namespace RTGI
 		{
 			glow = GlowColors[instance.flags >> 16];
 			[branch] if (glow.w > 0.0)
-				glow.rgb *= BlendColor(Samples[instance.firstSample + uint(glow.w) + hit.primitive - instance.firstTriangle], SampleWeights(hit.barycentrics)) * SharedData::linearLightingSettings.glowmapMult;
+				glow.rgb *= BlendColor(Samples[instance.firstSample + uint(glow.w) + hit.primitive - instance.firstTriangle], CornerWeights(hit.barycentrics)) * SharedData::linearLightingSettings.glowmapMult;
 		}
 		return instance.flags & INSTANCE_GLOW_ALONE ? glow.rgb : glow.rgb * albedo;
 	}
@@ -262,6 +260,11 @@ namespace RTGI
 	// Shadow rays pass front faces this close to their end, as a lamp's own mesh surrounds its light. A wall right behind a
 	// lamp still blocks rays from the next room, which meet the back of the shell around the light
 	static float LampClearance = 0.0;
+
+	// The scene is a tree of what is still and one of what moves. Both mirror SceneTracker.cpp
+	static const uint STILL_ROOT = 1;      // Node to start from to only meet what is still
+	static const uint MOST_MOVING = 2048;  // Instances of the moving tree come first
+	static uint SceneRoot = 0;             // The node that Trace starts from
 
 	// Traverses both levels with one stack. Alpha tested triangles are hit with a probability of their coverage, derived
 	// from seed
@@ -276,7 +279,7 @@ namespace RTGI
 		// index of the first. A bit in instances marks the entries that refer to instances instead of nodes
 		uint base = GroupThread * BVH_STACK;
 		uint depth = 0, instances = 0;
-		uint node = 0;
+		uint node = SceneRoot;
 
 		float3 o = origin, d = direction, inverse = InverseDirection(direction);
 		uint octant = Octant(inverse);
@@ -335,7 +338,7 @@ namespace RTGI
 						if (anyHit && determinant > 0.0 && t > limit - LampClearance)
 							continue;
 						// Hashes the vertices, not the index: spatial splits can duplicate a triangle
-						if ((flags & INSTANCE_HOLLOW) && dot(SampleByte(Samples[firstSample + 2 * (primitive - firstTriangle)], 3), SampleWeights(float2(u, v))) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
+						if ((flags & INSTANCE_HOLLOW) && dot(SampleByte(Samples[firstSample + 2 * (primitive - firstTriangle)], 3), CornerWeights(float2(u, v))) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
 							continue;
 						// Only records the surface and continues to the ground. Water is only hit on the side that faces up
 						if (flags & INSTANCE_WATER) {
@@ -348,7 +351,7 @@ namespace RTGI
 						}
 						if (flags & INSTANCE_EFFECT) {
 							// Keeps the brightest in front of the nearest hit so far, so that smoke and faint glows do not replace a fire
-							float3 color = GlowColors[flags >> 16].rgb * BlendColor(Samples[firstSample + 2 * (primitive - firstTriangle)], SampleWeights(float2(u, v)));
+							float3 color = GlowColors[flags >> 16].rgb * BlendColor(Samples[firstSample + 2 * (primitive - firstTriangle)], CornerWeights(float2(u, v)));
 							if (any(color > 0.0) && (hit.effect >= hit.range || dot(color, 1.0) > dot(hit.effectColor, 1.0))) {
 								hit.effect = t;
 								hit.effectInstance = instanceIndex;

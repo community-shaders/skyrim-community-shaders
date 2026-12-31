@@ -87,7 +87,8 @@ groupshared sh2 sharedB[TOTAL_SAMPLES];
 		IBLTexture[int2(2, 0)] = sharedB[0];
 
 		// Texel 3 caches the DALC-to-IBL ratio for later lighting passes.
-		float3 dalcReference = Color::Ambient(SharedData::GetAmbient(0.0f));
+		// RTGI adds lightning to what its probes light, see FlashReaching
+		float3 dalcReference = Color::Ambient(max(0.0f, SharedData::GetAmbient(0.0f) - (SharedData::iblSettings.ProbesLight ? SharedData::GetFlash(0.0f) : 0.0f)));
 		float3 iblReference = float3(
 								  SphericalHarmonics::SHHallucinateZH3Irradiance(sharedR[0], 0.0f),
 								  SphericalHarmonics::SHHallucinateZH3Irradiance(sharedG[0], 0.0f),

@@ -173,7 +173,7 @@ namespace RTGI
 	{
 		float3 position, normal, color = 0.0;
 		[branch] if (LoadSurface(pixel, position, normal))
-			color = GatherReflection(position + eye, normal, -normalize(position), HARMONIC_ROUGHNESS);
+			color = Reflections ? GatherReflection(position + eye, normal, -normalize(position), HARMONIC_ROUGHNESS) : FarAmbient(reflect(normalize(position), normal), true);
 		return color;
 	}
 
@@ -209,7 +209,8 @@ namespace RTGI
 		if (DebugView == VIEW_IRRADIANCE)
 			color = IrradianceTexture[pixel];
 		else if (DebugView == VIEW_SCREEN_COLOR)
-			color = ColorManagement::SceneToLinear(AlbedoTexture[pixel]) * (1.0 - Masks2Texture[pixel]) * (1.0 - LightFromBehind(pixel));
+			// Only that of skin lacks the vertex occlusion, see DeferredCompositeCS.hlsl
+			color = ColorManagement::SceneToLinear(AlbedoTexture[pixel] * (MasksTexture[pixel].x > 0.0 ? 1.0 - Masks2Texture[pixel] : 1.0)) * (1.0 - LightFromBehind(pixel));
 		else if (DebugView == VIEW_OCCLUSION)
 			color = OcclusionTexture[pixel].w;
 		else if (DebugView == VIEW_PROBES || DebugView == VIEW_PROBE_STATES)

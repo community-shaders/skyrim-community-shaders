@@ -501,6 +501,8 @@ public:
 	 * @param a_prepass Whether this is a prepass rendering phase.
 	 */
 	void UpdateSharedData(bool a_inWorld, bool a_prepass);
+	/// What the shaders' SharedData has at the moment.
+	static const ::SharedDataCB& GetSharedData() { return sharedData; }
 	/**
 	 * @brief Updates sky shader permutation based on the current render pass.
 	 * @param a_pass The render pass to inspect.

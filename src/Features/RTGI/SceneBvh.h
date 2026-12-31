@@ -70,7 +70,7 @@ namespace RTGIScene
 	enum InstanceFlags : std::uint32_t
 	{
 		kInstanceHollow = 1u << 0,      ///< Alpha tested or two-sided: it has no inside, and rays test its coverage
-		kInstanceSnow = 1u << 1,        ///< Projected snow. Its cosine and colour are stored from kSnowSteepShift and kSnowColorShift
+		kInstanceSnow = 1u << 1,        ///< Projected snow, moss, ash or dust. Its cosine and colour are stored from kSnowSteepShift and kSnowColorShift
 		kInstanceWater = 1u << 2,       ///< Water. Its fog is stored from kWaterRangeShift, kWaterPowerShift and kWaterDepthShift
 		kInstanceGlows = 1u << 3,       ///< Emissive. Its index in the glow colours is stored from kGlowPlaceShift
 		kInstanceGlowAlone = 1u << 4,   ///< The emission is not multiplied by the albedo

@@ -1,4 +1,3 @@
-#include "RTGI/Fine.hlsli"
 #include "RTGI/RadianceCache.hlsli"
 #include "RTGI/Shading.hlsli"
 
@@ -103,8 +102,7 @@ namespace RTGI
 	{
 		uint probe = ListedProbe(TraceList[entry]), index = entry * count + ray;
 		// Rays without light only tell where a probe is placed. An inactive one still notices when a surface comes near
-		bool fine = TraceList[entry] & LISTED_FINE;
-		bool inactive = ProbeInfo[probe] & PROBE_INACTIVE, dark = inactive || (!fine && ray < FirstLight(count));
+		bool inactive = ProbeInfo[probe] & PROBE_INACTIVE, dark = inactive || ray < FirstLight(count);
 		float spacing = GridSpacing(ProbeGrid(ProbeInfo[probe]));
 		RayCellsRW[index] = uint2(NO_CELL, 0);
 		RaysRW[index] = 0;
@@ -112,10 +110,7 @@ namespace RTGI
 		if (inactive && ray >= PlacingRays(count))
 			return;
 		float3 origin = float3(UnpackCell(ProbeCell[probe])) * spacing + UnpackOffset(ProbeOffset[probe], spacing);
-		float3 direction;
-		[branch] if (fine)
-			direction = FineDirection(ray, probe, ProbeHarmonics[FINE_STATES + probe].x >> FINE_COUNT_SHIFT);
-		else direction = RayDirection(ray, count);
+		float3 direction = RayDirection(ray, count);
 		uint seed = Hash(probe * RAYS_PER_PROBE + ray + Hash(Frame));
 		// Alpha tested triangles are hit or missed by all rays alike, whatever the frame and the probe. Otherwise a probe among
 		// leaves would find another surface with each update, change its light, and move or fall asleep and wake up again
@@ -125,7 +120,19 @@ namespace RTGI
 		uint shown = 0;
 		float range;
 		Hit hit;
-		if (!Trace(origin, direction, RAY_LENGTH, false, COVERAGE_SEED, hit)) {
+		// What moves does not place a probe. Otherwise a banner beside it would push it to and fro, and its light would change
+		// each time. A probe that a door passes through also keeps the light of the place without it
+		bool found, near = false;
+		[loop] for (uint tries = 0; tries < 2; tries++)
+		{
+			found = Trace(origin, direction, RAY_LENGTH, false, COVERAGE_SEED, hit);
+			if (!found || hit.instance >= MOST_MOVING || !(dark || IsInside(hit)))
+				break;
+			near = InNextCell(hit.range, direction, spacing);
+			SceneRoot = STILL_ROOT;
+		}
+		near = near || InNextCell(hit.surface, direction, spacing);
+		if (!found) {
 			range = MAX_RAY_DISTANCE;
 			if (!dark) {
 				radiance = FarRadiance(direction) + EffectLight(hit);
@@ -144,22 +151,21 @@ namespace RTGI
 				uint room = RoomOf(hit.instance);
 				LitHit lit = LightHit(hit, origin + direction * range, hit.frontFace ? normal : -normal, albedo, HitGlow(hit, albedo), -direction, room, seed, false);
 				float3 light = lit.light + EffectLight(hit);
-				radiance = Fogged(light, origin, direction, range);
+				Air air = AirAlong(origin, direction, range);
+				radiance = Through(air, light);
 				[branch] if (any(lit.reflected > 0.0))
 				{
 					// Fog also covers what the hit reflects
-					float3 share = Fogged(light + lit.reflected, origin, direction, range) - radiance;
+					float3 share = Through(air, light + lit.reflected) - radiance;
 					RayCellsRW[index] = uint2(FindLight(lit, range, room), PackShare(share));
-					// Without the Diffuse Colour Boost
-					float3 plain = ColorManagement::SceneToLinear(albedo) / max(ColorManagement::SceneToLinear(BounceAlbedo(albedo)), 1e-4);
-					shown = PackShare(Fogged(light + lit.reflected * min(plain, 1.0), origin, direction, range) - radiance);
+					shown = PackShare(Through(air, light + lit.reflected * WithoutBoost(albedo)) - radiance);
 				}
 				leaked = LeakedLight(direction, range);
 			}
 		}
 		ShownRaysRW[index] = uint2(shown, PackRadiance(radiance));
 		// MoveProbesCS also needs to know about water, whose surface is not the hit if the ground below is visible
-		RaysRW[index] = PackRay(radiance + leaked, range, plane) | uint2(InNextCell(hit.surface, direction, spacing) ? RAY_WATER : 0, 0);
+		RaysRW[index] = PackRay(radiance + leaked, range, plane) | uint2(near ? RAY_NEAR : 0, 0);
 	}
 }
 

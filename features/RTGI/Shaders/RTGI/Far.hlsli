@@ -21,7 +21,7 @@ namespace RTGI
 	// the light would grow with every bounce. From DALC mode 2 on, that term is the game's ambient light
 	float3 FarAmbient(float3 normal, bool surroundings)
 	{
-		float3 ambient = Color::Ambient(max(0.0, SharedData::GetAmbient(normal)));
+		float3 ambient = Color::Ambient(max(0.0, SharedData::GetAmbient(normal) - SharedData::GetFlash(normal)));
 #if defined(IBL)
 		if (SharedData::iblSettings.EnableIBL && HasSky()) {
 			ImageBasedLighting::DiffuseIBLTerms terms = ImageBasedLighting::GetDiffuseIBLTerms(ambient, -normal);
@@ -29,6 +29,26 @@ namespace RTGI
 		}
 #endif
 		return ColorManagement::SceneToLinear(max(0.0, ambient));
+	}
+
+	// What a flash of the game's lightning adds to the game's ambient light, linear. FarAmbient leaves it out, as the probes
+	// would hold on to it. Surfaces get it directly, see FlashReaching
+	float3 FlashLight(float3 normal)
+	{
+		float3 ambient = SharedData::GetAmbient(normal);
+		float3 before = Color::Ambient(max(0.0, ambient - SharedData::GetFlash(normal)));
+		ambient = Color::Ambient(max(0.0, ambient));
+#if defined(IBL)
+		// Image based lighting weights the game's ambient light, as presets do at night. Without the probes, it is also what
+		// the environment term of the first two modes is made from
+		if (SharedData::iblSettings.EnableIBL && HasSky()) {
+			float3 sky = ImageBasedLighting::GetDiffuseIBLTerms(0.0, -normal).sky;
+			float weight = SharedData::iblSettings.DALCMode >= 2 ? SharedData::iblSettings.DALCAmount : SharedData::iblSettings.EnvIBLScale;
+			ambient = ambient * weight + sky;
+			before = before * weight + sky;
+		}
+#endif
+		return max(0.0, ColorManagement::SceneToLinear(ambient) - ColorManagement::SceneToLinear(before));
 	}
 
 	// Radiance of a ray that misses. The ambient light is an irradiance; the first order radiance that integrates to it

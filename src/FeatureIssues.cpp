@@ -104,7 +104,7 @@ namespace FeatureIssues
 								 .rejectionReason = "Replaced by RTGI",
 								 .replacementFeature = "RTGI",
 								 .userMessage = "Reflections are now part of RTGI. Remove the old feature as it's no longer needed.",
-								 .removedInVersion = { 2, 1, 0 },
+								 .removedInVersion = { 2, 3, 0 },
 								 .modifiedShaderDirectory = false,
 								 .issueType = FeatureIssueInfo::IssueType::OBSOLETE } },
 		{ "ScreenSpaceGI", { .shortName = "ScreenSpaceGI",
@@ -112,7 +112,7 @@ namespace FeatureIssues
 							   .rejectionReason = "Replaced by RTGI",
 							   .replacementFeature = "RTGI",
 							   .userMessage = "Indirect light and ambient occlusion are now part of RTGI. Remove the old feature as it's no longer needed.",
-							   .removedInVersion = { 2, 1, 0 },
+							   .removedInVersion = { 2, 3, 0 },
 							   .modifiedShaderDirectory = false,
 							   .issueType = FeatureIssueInfo::IssueType::OBSOLETE } },
 		{ "Skylighting", { .shortName = "Skylighting",
@@ -120,7 +120,7 @@ namespace FeatureIssues
 							 .rejectionReason = "Replaced by RTGI",
 							 .replacementFeature = "RTGI",
 							 .userMessage = "Light from the sky is now part of RTGI. Remove the old feature as it's no longer needed.",
-							 .removedInVersion = { 2, 1, 0 },
+							 .removedInVersion = { 2, 3, 0 },
 							 .modifiedShaderDirectory = false,
 							 .issueType = FeatureIssueInfo::IssueType::OBSOLETE } },
 		{ "RainRefraction", { .shortName = "RainRefraction",
@@ -895,6 +895,12 @@ namespace FeatureIssues
 	{
 		// Check if the feature is in our obsolete features map
 		return s_obsoleteFeatureData.find(featureName) != s_obsoleteFeatureData.end();
+	}
+
+	std::string GetReplacement(const std::string& featureName)
+	{
+		const auto it = s_obsoleteFeatureData.find(featureName);
+		return it != s_obsoleteFeatureData.end() && !it->second.replacementFeature.empty() ? it->second.replacementFeature : featureName;
 	}
 
 	void ScanForOrphanedFeatureINIs(bool checkLoadedFeatures)

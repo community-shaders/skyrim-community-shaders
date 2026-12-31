@@ -2,6 +2,10 @@
 #include "Common/ViewAtmosphere.hlsli"
 #include "PhysicalSky/Common.hlsli"
 #include "PhysicalSky/Lightning.hlsli"
+#if defined(RAYTRACED_GI)
+SamplerState LinearSampler : register(s0);
+#	include "RTGI/LightVolume.hlsli"
+#endif
 
 Texture3D<float4> MediumSource : register(t0);
 RWTexture3D<float4> IntegratedLuminance : register(u0);
@@ -37,11 +41,14 @@ cbuffer MediumDispatch : register(b0)
 		float3 transient = 0.0;
 		if (SharedData::physSkyData.lightningColorIntensity.w > 0.0) {
 			const float3 worldPosition = position + FrameBuffer::CameraPosAdjust.xyz;
+			float visibility = SharedData::InInterior ? 0.0 : 1.0;
+#if defined(RAYTRACED_GI)
+			visibility *= RTGI::SkyReaching(position);
+#endif
 			[unroll] for (uint emitter = 0u; emitter < 2u; ++emitter)
 			{
 				const float3 direction = normalize(Lightning::Emitter(emitter).xyz - worldPosition);
 				const float cosine = dot(normalize(position), direction);
-				const float visibility = SharedData::InInterior ? 0.0 : 1.0;
 				transient += Lightning::IncidentFrom(emitter, worldPosition) * visibility *
 				             (rayleigh * PhysSky::Phase::Rayleigh(cosine) + mie * PhysSky::Phase::CornetteShanks(cosine, SharedData::physSkyData.aerosolPhaseG) + source.a * (1.0 / (4.0 * 3.14159265)));
 			}

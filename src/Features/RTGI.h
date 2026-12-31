@@ -10,8 +10,8 @@
  * Probes are placed on demand on three nested grids around the camera. The GPU assigns and schedules them without the CPU.
  * Compute shaders trace their rays against a BVH of the loaded world (see RTGIScene::SceneTracker), distant probes less
  * often. Diffuse light for opaque surfaces is gathered from the probes at up to two pixels per 8x8 block, then upscaled.
- * Reflections use the same probes for nearby surfaces and a filtered cube map for the sky, weighted by the sky visibility
- * stored in the probes.
+ * Reflections of rough surfaces use the same probes for nearby surfaces and a filtered cube map for the sky, weighted by the
+ * sky visibility stored in the probes. Those of smooth surfaces and of water follow rays over the screen, and then through the BVH.
  */
 struct RTGI : Feature
 {
@@ -59,6 +59,8 @@ public:
 	bool Works() const { return problem == Problem::kNone && SwitchedOn(); }
 	/** @brief Whether the probes hold light. While a new area is traced they do not yet. */
 	bool IsLit() const { return forwardReady; }
+	/** @brief Whether the light of the sky stays as it is in this frame. A probe would keep the light of a flash for a second or longer. */
+	bool KeepsSky();
 	/** @brief Whether surfaces get the probes' light in place of the game's ambient light. */
 	bool LightsSurfaces() const { return forwardReady && settings.DiffuseLight; }
 	/** @brief Each pixel's mean incoming radiance, linear. */
@@ -81,25 +83,26 @@ public:
 	ID3D11ShaderResourceView* GetFarField() const { return farFieldTexture->srv.get(); }
 	/** @brief Binds the resources of Forward.hlsli to the compute stage, or unbinds them. */
 	void BindCompute(bool a_bind);
+	/** @brief The same for LightVolume.hlsli. */
+	void BindVolume(bool a_bind);
 	/** @brief Rebuilds the light grid from this frame's lights, given relative to the camera. */
 	void PlaceLights(std::span<const RTGIScene::LightGrid::Sphere> a_lights);
 
 	struct Settings
 	{
 		bool DiffuseLight = true;      ///< The probes' light takes the place of the game's ambient light and ambient occlusion
-		bool Reflections = true;       ///< Reflections come from the probes. With both off nothing is traced
-		uint UpdatesPerSecond = 3000;  ///< Of all probes together. New ones count towards it but never wait. The sharp maps for reflections have as many again
+		bool Reflections = true;       ///< Reflections come from the probes, and on smooth surfaces from rays. With both off nothing is traced
+		uint UpdatesPerSecond = 3000;  ///< Of all probes together. New ones count towards it but never wait
 		float Hysteresis = 0.97f;      ///< Share of its previous light a probe keeps per update at 60 per second. Converted to the real time between updates
 		float SkyIntensity = 1.0f;     ///< Multiplier for the sky in reflections, except those of water
 		float DiffuseBoost = 1.0f;     ///< Colours that light bounces off are raised to the power of 1 / this
 		float SkylightLeaking = 0.1f;  ///< Share of the ambient light that rays bring from surfaces far away, as if walls let it through
 		uint InteriorSun = 1;          ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
 		bool MultiBounce = true;
-		bool AmbientOcclusion = true;    ///< For ambient light, reflections and all lights, below the probe spacing
-		float NormalBias = 0.1f;         ///< Metres in the finest grid. Doubles with the spacing, like the next
-		float ViewBias = 0.3f;           ///< Metres
-		float SurfaceDistance = 0.3f;    ///< Metres. Probes closer to a surface move away
-		bool ReflectionParallax = true;  ///< Correct the direction in which the probes are read for reflections by the distance of what they see
+		bool AmbientOcclusion = true;  ///< For ambient light, reflections and all lights, below the probe spacing
+		float NormalBias = 0.1f;       ///< Metres in the finest grid. Doubles with the spacing, like the next
+		float ViewBias = 0.3f;         ///< Metres
+		float SurfaceDistance = 0.3f;  ///< Metres. Probes closer to a surface move away
 		uint DebugView = 0;
 		bool LogStatistics = false;
 	} settings;
@@ -111,10 +114,6 @@ private:
 	static constexpr uint kPlaces = kGrids * kGridSide * kGridSide * kGridSide;
 	static constexpr DirectX::XMINT3 kNearCounts{ 16, 16, 8 };  ///< Box around the camera in the finest grid that always has probes
 	static constexpr uint kProbes = 16384;                      ///< Pool size
-	static constexpr uint kFineSide = 2048;                     ///< Texels of the texture with the sharp maps. Mirrors Fine.hlsli, like the next
-	static constexpr uint kFineCells = 28 * 28;                 ///< Parts of the texture that have one map or several smaller ones
-	static constexpr uint kFineMips = 3;                        ///< Of the sharp maps, each for a larger roughness. Mirrors FINE_ROUGHNESS in Fine.hlsli
-	static constexpr uint kFineCounters = 128;                  ///< Of one frame. Mirrors SET in AssignFineCS.hlsl
 	static constexpr uint kMirrorDepthMips = 5;                 ///< Mirrors MIRROR_DEPTH_MIPS in MirrorRays.hlsli
 	static constexpr uint kTilesAcross = 128;                   ///< Probes per atlas row
 	static constexpr uint kMaxRequests = 8192;                  ///< Probe requests per turn
@@ -134,7 +133,7 @@ private:
 	static constexpr float kCacheClock = 1024.0f;      ///< Steps per second. Mirrors CACHE_CLOCK in RadianceCache.hlsli
 	static constexpr uint kCacheSeconds = 8;           ///< After which a tile is released that no ray hits, up to one less
 	static constexpr uint kCounters = 64;              ///< Of one frame. Mirrors SET in ScheduleProbesCS.hlsl
-	static constexpr uint kHarmonicWords = 37;         ///< Per probe. Mirrors HARMONIC_WORDS in Harmonics.hlsli
+	static constexpr uint kHarmonicWords = 17;         ///< Per probe. Mirrors HARMONIC_WORDS in Harmonics.hlsli
 	static constexpr uint kCubeMips = 6;               ///< Mips of the filtered sky and the far field. LAST_CUBE_MIP in FarField.hlsli is one less
 	static constexpr uint kFarFieldSide = 32;
 	static constexpr DirectX::XMUINT3 kVolume{ 32, 20, 32 };  ///< Cells of the light volume. Mirrors VOLUME_COUNTS in Common.hlsli
@@ -169,11 +168,11 @@ private:
 		uint cacheTime;
 		uint skyFace;
 		float effectsWeight;
-		uint reflectionParallax;
-		float fineBudget;
 		float turnTime;
 		uint turn;
-		float3 pad;
+		uint reflections;
+		float lightFade;
+		float3 sunLight;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -191,7 +190,6 @@ private:
 		uint reflections;
 		uint waterReflections;
 		std::array<float4, 3> volumeClip;
-		uint reflectionParallax;
 	};
 
 	enum Kernel : uint
@@ -214,9 +212,6 @@ private:
 		kBlendDistance,
 		kBlendRadiance,
 		kFitRadiance,
-		kAssignFine,
-		kBlendFine,
-		kFilterFine,
 		kMove,
 		kFilterSky,
 		kFarField,
@@ -230,6 +225,10 @@ private:
 		kMirrorDepth,
 		kFollowMirrors,
 		kFollowWater,
+		kTraceMirrors,
+		kTraceWater,
+		kFillMirrors,
+		kFillWater,
 		kBlurMirrors,
 		kBlurMirrorsDown,
 		kUpscaleMirrors,
@@ -275,12 +274,14 @@ private:
 	void TraceProbes();
 	/** @brief Finds the light around what the probes' rays have hit, and adds it to them. */
 	void LightCache();
+	/** @brief Averages the light of the listed cells, and lets rays list them again. */
+	void UpdateCache();
 	void StoreProbes();
 	/** @brief Empties the radiance cache. */
 	void ClearCache();
-	/** @brief Notes in which frame a second begins. */
-	/// Seconds since the last frame. Long frames, as after loading, do not count in full
+	/** @brief Seconds since the last frame. Long frames, as after loading, do not count in full. */
 	static float FrameTime();
+	/** @brief Notes in which frame a second begins. */
 	void CountSeconds(float a_passed);
 	void FilterSky();
 	void UpdateFarField();
@@ -289,7 +290,7 @@ private:
 	bool CanReflect(bool a_water);
 	/// Runs the game's screen space reflection pass while the reflections of water need it, even if the player has turned it off
 	void KeepReflectionPass(bool a_needed);
-	/** @brief Finds reflections on the screen shown by the views at kDepthView, kColorView and kReflectorView, and else in the probes. Adds those of surfaces to the scene, and leaves those of water to CompositeWater. */
+	/** @brief Finds reflections on the screen shown by the views at kDepthView, kColorView and kReflectorView, and else with rays into the scene. Adds those of surfaces to the scene, and leaves those of water to CompositeWater. */
 	void Reflect(bool a_water);
 	/** @brief Whether RTGI's own ambient occlusion has all it needs, or may have once its shaders are compiled. */
 	bool HasOcclusion();
@@ -355,21 +356,18 @@ private:
 	std::unique_ptr<StructuredBuffer> forwardGrid, lightCells;
 	RTGIScene::LightGrid lightGrid;
 	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, probeUse, probeInfo, probeOffset, probeCell, probeAge, freeProbes, probeCounts, requests;
-	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, mirrorAreas, debugCounts;
+	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, mirrorAreas, tracedTiles, debugCounts;
 	std::unique_ptr<StructuredBuffer> cacheSlots, cacheFree, cacheDirect, cacheIndirect, cacheState, cacheUpdates, cacheLit, rayCells, shownRays;
-	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, areaArguments, cacheArguments, probeTable;
-	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, reachAtlas, irradianceTexture, mirrorDepth, mirrorSamples, waterWaves, waterRanges;
-	std::unique_ptr<Texture2D> mirrorPixels;                                             ///< Which pixels of the areas have a ray
+	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, areaArguments, mirrorArguments, cacheArguments, probeTable;
+	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, skyAtlas, irradianceTexture, mirrorDepth, mirrorSamples, waterWaves, waterRanges;
+	std::unique_ptr<Texture2D> mirrorPixels, smoothPixels;                               ///< Which pixels of the areas have a ray, and its normal before and after smoothing
+	std::unique_ptr<Texture2D> mirrorRest, tracedMirrors, tracedPixels;                  ///< See FollowMirrorsCS.hlsl and TraceMirrorsCS.hlsl
 	std::unique_ptr<Texture2D> blurredRows;                                              ///< Between the two runs of BlurMirrorsCS
 	std::array<std::unique_ptr<Texture2D>, 2> blurredMirrors, mirrorReach, mirrorTrend;  ///< Of this frame and the last
 	uint mirrorTurn = 0;                                                                 ///< Which of them are of this frame
 	uint mirrorFrame = 0;                                                                ///< In which they were last made
-	std::pair<uint, uint> mirrorSize{};                                                  ///< Of the screen then, in groups
-	std::unique_ptr<StructuredBuffer> fineOwners, fineUse, fineCounts;                   ///< See AssignFineCS.hlsl
-	std::unique_ptr<Texture2D> fineRadiance, fineReach;                                  ///< The sharp maps
-	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kFineMips - 1> fineRadianceMips, fineReachMips;
-	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 2> sharpestMips;               ///< The first mip of each alone, which the others are made from
-	std::unique_ptr<StructuredBuffer> probeHarmonics, harmonicLobes, harmonicSolution;  ///< See Harmonics.hlsli and FitRadianceCS.hlsl
+	std::pair<uint, uint> mirrorSize{};                                                  ///< renderSize then
+	std::unique_ptr<StructuredBuffer> probeHarmonics, harmonicLobes, harmonicSolution;   ///< See Harmonics.hlsli and FitRadianceCS.hlsl
 	std::unique_ptr<Texture2D> skyTexture, filteredSky, farFieldTexture;
 	std::unique_ptr<Texture3D> volumeLight;  ///< Light for effects, particles and water
 	std::array<float4, 3> volumeClip{};      ///< See ForwardGrid. Zero if the last frame did not fill the volume
@@ -383,6 +381,8 @@ private:
 	bool probesPending = false, matchPending = false;  ///< The readback holds a copy that the CPU has not read yet
 	bool statisticsWanted = false;                     ///< The debug section is open
 
+	std::pair<uint, uint> renderSize{};               ///< Mirrors Dimensions in Common.hlsli
+	bool cellsListed = false;                         ///< TraceProbes has listed cells of the radiance cache that LightCache has yet to light
 	uint cacheTime = 0;                               ///< Clock of the radiance cache, in steps of 1 / kCacheClock seconds
 	std::array<uint, kCacheSeconds> secondFrames{};   ///< The frame in which each of the last seconds began
 	uint second = 0;                                  ///< Seconds in secondFrames so far
@@ -393,7 +393,6 @@ private:
 	float3 gridEye{};
 	std::optional<std::array<float, 4>> bakedSettings;  ///< Settings of other features that the baked colours contain
 	bool colorsStale = false;                           ///< They have changed since the last bake
-	bool usesFine = false;                              ///< The sharp maps are updated and read
 	bool forwardReady = false;                          ///< Whether forward shaders may use the probes
 	bool probesStale = true;                            ///< All probes must be released
 	uint restart = 0;                                   ///< Mirrors Restart in Common.hlsli
@@ -418,16 +417,20 @@ private:
 	bool waterTraced = false;     ///< mirrorSamples holds the rays of water
 	bool surfacesTraced = false;  ///< The deferred composite leaves out what rays add to smooth surfaces
 	float lastHour = 0.0f;
+	float lightFade = 0.0f;   ///< Mirrors LightFade in Common.hlsli
+	float3 sunLight{};        ///< The same for SunLight
+	uint flashFrame = 0;      ///< The last one with a flash of lightning
+	bool flashStale = false;  ///< Everything was traced anew during a flash
+	bool Flashes();
 	const RE::TESWeather* lastWeather = nullptr;
 	std::atomic_bool resetRequested = false;
 	std::atomic_bool restartProbes = false;
 	uint logFrame = 0;
-	uint heldCount = 0;                     ///< Probes in use. Statistics, like the next
-	uint seenCount = 0;                     ///< Read by the screen
-	std::array<uint, 13> fineStatistics{};  ///< The first counters of AssignFineCS.hlsl
-	uint waitingCount = 0;                  ///< First in turn: just moved, or their light has jumped
-	uint tracedCount = 0;                   ///< In one frame
-	uint tileCount = 0;                     ///< Of the radiance cache, in use
-	float rateSum = 0.0f;                   ///< Of the shares of the full rate that the probes update at
+	uint heldCount = 0;     ///< Probes in use. Statistics, like the next
+	uint seenCount = 0;     ///< Read by the screen
+	uint waitingCount = 0;  ///< First in turn: just moved, or their light has jumped
+	uint tracedCount = 0;   ///< In one frame
+	uint tileCount = 0;     ///< Of the radiance cache, in use
+	float rateSum = 0.0f;   ///< Of the shares of the full rate that the probes update at
 	std::array<uint, 4> matchCounts{};
 };

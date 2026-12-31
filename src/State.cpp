@@ -1377,15 +1377,15 @@ void State::CheckTypedUAVLoadSupport()
 		const char* usage;
 	};
 	static const FormatEntry kFormats[] = {
-		{ DXGI_FORMAT_R11G11B10_FLOAT, "R11G11B10_FLOAT", "Main render target (deferred composite, View Atmosphere, RTGI debug views), RTGI radiance atlas" },
-		{ DXGI_FORMAT_R16G16B16A16_FLOAT, "R16G16B16A16_FLOAT", "Main render target with HDR Display (deferred composite, View Atmosphere, Subsurface Scattering), Post Processing (lens flare), Physical Sky (lightning)" },
+		{ DXGI_FORMAT_R11G11B10_FLOAT, "R11G11B10_FLOAT", "Main render target (deferred composite, View Atmosphere, RTGI reflections and debug views), RTGI radiance atlas" },
+		{ DXGI_FORMAT_R16G16B16A16_FLOAT, "R16G16B16A16_FLOAT", "Main render target with HDR Display (deferred composite, View Atmosphere, Subsurface Scattering), Post Processing (lens flare), Physical Sky (lightning), RTGI reflections" },
 		{ DXGI_FORMAT_R10G10B10A2_UNORM, "R10G10B10A2_UNORM", "RTGI irradiance atlas" },
-		{ DXGI_FORMAT_R8G8_UNORM, "R8G8_UNORM", "RTGI reach atlas" },
+		{ DXGI_FORMAT_R8_UNORM, "R8_UNORM", "RTGI sky atlas" },
 		{ DXGI_FORMAT_R32G32B32A32_FLOAT, "R32G32B32A32_FLOAT", "Grass Collision (collisionTexture)" },
 		{ DXGI_FORMAT_R16G16_UNORM, "R16G16_UNORM", "Terrain Shadows (RWTexShadowHeights)" },
 		{ DXGI_FORMAT_R8G8B8A8_UNORM, "R8G8B8A8_UNORM", "HDR Display UI brightness (uiTexture)" },
 		{ DXGI_FORMAT_R16G16_FLOAT, "R16G16_FLOAT", "RTGI distance atlas" },
-		{ DXGI_FORMAT_R16_FLOAT, "R16_FLOAT", "Vanilla volumetric lighting density (DensityRW)" },
+		{ DXGI_FORMAT_R16_FLOAT, "R16_FLOAT", "Vanilla volumetric lighting density (DensityRW), RTGI reflections of water" },
 	};
 
 	bool anyUnsupported = false;
@@ -1821,6 +1821,10 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		data.AmbientSHR = { dalcSH.r.c0, dalcSH.r.c1[0], dalcSH.r.c1[1], dalcSH.r.c1[2] };
 		data.AmbientSHG = { dalcSH.g.c0, dalcSH.g.c1[0], dalcSH.g.c1[1], dalcSH.g.c1[2] };
 		data.AmbientSHB = { dalcSH.b.c0, dalcSH.b.c1[0], dalcSH.b.c1[1], dalcSH.b.c1[2] };
+
+		// The sky does not count a flash down in interiors
+		if (!Util::IsInterior())
+			data.FlashAmbient = globals::features::skySync.GetFlashAmbient();
 
 		data.HDRData = globals::features::hdrDisplay.GetSharedDataHDR();
 

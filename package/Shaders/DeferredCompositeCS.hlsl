@@ -87,10 +87,8 @@ SamplerState LinearSampler : register(s0);
 	static const float FIRST_PERSON_DEPTH = 18.0;  // Units. Just beyond the near plane, where hardly anything else is
 	float4 occlusion = RTGIOcclusionTexture[dispatchID.xy];
 	occlusion = SharedData::GetScreenDepth(depth) < FIRST_PERSON_DEPTH ? float4(normalWS, 1.0) : float4(normalize(occlusion.xyz * 2.0 - 1.0), occlusion.w);
-	// Leaves are partly transparent, and their gaps are missing from the occluders
-	static const float LEAF_OCCLUSION = 0.7;
 	if (!subsurfaceSkin && MasksTexture[dispatchID.xy].y > 0.0)
-		occlusion.w = lerp(1.0, occlusion.w, LEAF_OCCLUSION);
+		occlusion.w = lerp(1.0, occlusion.w, RTGI::LEAF_OCCLUSION);
 	[branch] if (RTGI::Grids[0].Diffuse)
 	{
 		// The game's ambient light was added with the direct light: it is taken out again, and the light the
@@ -119,9 +117,12 @@ SamplerState LinearSampler : register(s0);
 			diffuseColor = max(0.0, diffuseColor - directionalAmbientColor * maxScale);
 		}
 
-		// The albedo carries the vertex colour, its darkening included
+		// The albedo already contains the occlusion of the vertex colour, so only what the screen shows beyond that is added. Masks2 is 0
+		// where there is none
+		float open = saturate(occlusion.w / max(subsurfaceSkin ? 1.0 : masks2AO, EPSILON_DIVISION));
 		float3 linAlbedo = ColorManagement::SceneToLinear(albedo);
-		linDiffuseColor = ColorManagement::SceneToLinear(diffuseColor) + RTGIIrradianceTexture[dispatchID.xy] * linAlbedo * MultiBounceAO(saturate(linAlbedo), occlusion.w);
+		float3 light = RTGIIrradianceTexture[dispatchID.xy] + RTGI::FlashReaching(positionWS.xyz, normalWS);
+		linDiffuseColor = ColorManagement::SceneToLinear(diffuseColor) + light * linAlbedo * MultiBounceAO(saturate(linAlbedo), open);
 	}
 #endif
 

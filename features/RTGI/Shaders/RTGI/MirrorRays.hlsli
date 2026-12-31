@@ -9,11 +9,11 @@
 #include "RTGI/Screen.hlsli"
 
 // Reflections that are sharper than the probes can show: those of water, with WATER defined, and else those of smooth surfaces
-// in the G-buffer. All rays are those of a perfect mirror without waves or a normal map, one per area of 4x4 pixels, so that together they
-// show a clean image. For surfaces, BlurMirrorsCS then spreads it by the roughness and keeps a history, and UpscaleMirrorsCS
+// in the G-buffer. All rays are those of a perfect mirror without waves, or with the normal map only as far as it turns whole areas, one per area
+// of 4x4 pixels, so that together they show a clean image. For surfaces, BlurMirrorsCS then spreads it by the roughness and keeps a history, and UpscaleMirrorsCS
 // moves the result with the normal map or the waves. SelectMirrorsCS lists the areas with such surfaces, and nothing runs
-// elsewhere. MirrorDepthCS prepares the depth, and FollowMirrorsCS follows the rays over the screen. Those that leave it or pass
-// behind something get the light of the probes
+// elsewhere. MirrorDepthCS prepares the depth, and FollowMirrorsCS follows the rays over the screen. Where they leave it or pass
+// behind something, TraceMirrorsCS follows one ray per tile of 8x8 pixels into the scene of the probes, and FillMirrorsCS hands its light to the areas
 namespace RTGI
 {
 	static const uint MIRROR_TILE = 8;        // Pixels per side of what the passes per pixel cover with a group
@@ -22,6 +22,7 @@ namespace RTGI
 	static const uint MIRROR_DEPTH_MIPS = 5;  // Up to 16x16 pixels. Mirrors kMirrorDepthMips
 	static const float NO_MIRROR = -1.0;      // In the samples, whose alpha is else what SampleAlpha() returns
 	static const float MAX_MIRROR_LIGHT = 60000.0;
+	static const float FAR_AWAY = 1e9;
 
 	Texture2D<float4> ColorTexture : register(t15);  // The scene without water
 #if defined(WATER)
@@ -31,6 +32,8 @@ namespace RTGI
 	static const float MIRROR_RAY_START = 3.0;
 	Texture2D<float3> ReflectanceTexture : register(t16);
 	Texture2D<unorm float4> OcclusionTexture : register(t17);  // Bent normal, and ambient visibility in w
+	// Per area and layer, see PackPick. 0 without a ray. FollowMirrorsCS reads what SelectMirrorsCS made, and smooths the normals for all after it
+	Texture2D<uint> MirrorPixels : register(t42);
 #endif
 
 	// Made by SelectMirrorsCS: the areas, the tiles and the pixels with a ray, each with room for all of the screen. x, and y in the upper half
@@ -115,16 +118,30 @@ namespace RTGI
 #endif
 	}
 
-#if defined(WATER)
-	// The pixel of an area whose ray stands for it. All take turns, and those after each other are far apart. Without temporal
-	// antialiasing it stays the same
-	uint2 RayPixel(uint2 area)
+	// Which of several places a ray is from in this frame. The blur and the history of surfaces average them. Water has neither and would
+	// flicker, so its rays stay where they are
+	uint TurnOfFrame(uint places)
 	{
-		uint turn = SharedData::FrameCount;
-		uint2 at = uint2(turn & 1, (turn ^ turn >> 1) & 1) << 1 | uint2(turn >> 2 & 1, (turn >> 2 ^ turn >> 3) & 1);
-		return min(area * MIRROR_AREA + at, Dimensions - 1);
+#if defined(WATER)
+		return 0;
+#else
+		return SharedData::FrameCount % max(places, 1);
+#endif
 	}
 
+	// A pixel of an area by its place there, along the rows
+	uint2 PixelOf(uint index)
+	{
+		return uint2(index % MIRROR_AREA, index / MIRROR_AREA);
+	}
+
+	// Where a place on screen, in pixels, is on the grid of the areas. Their middles are at whole numbers
+	float2 PlaceInAreas(float2 at)
+	{
+		return (at - 0.5) / float(MIRROR_AREA) - 0.5;
+	}
+
+#if defined(WATER)
 	uint2 SampleTexel(uint2 pixel, uint layer)
 	{
 		return pixel / MIRROR_AREA;
@@ -141,19 +158,23 @@ namespace RTGI
 		return LayerTexel(pixel / MIRROR_AREA, layer);
 	}
 
-	// What SelectMirrorsCS stores for an area and layer: which pixel has the ray, and roughly the normal of its surface
-	uint PackPick(uint index, float3 face)
+	// What MirrorPixels contains for an area and layer: which pixel has the ray, and the normal of the mirror
+	uint PackPick(uint index, float3 normal)
 	{
-		uint2 normal = uint2(saturate(OctEncode(face) * 0.5 + 0.5) * 4095.0 + 0.5);
-		return (index + 1) | normal.x << 8 | normal.y << 20;
+		uint2 packed = uint2(saturate(OctEncode(normal) * 0.5 + 0.5) * 4095.0 + 0.5);
+		return (index + 1) | packed.x << 8 | packed.y << 20;
+	}
+
+	float3 PickNormal(uint packed)
+	{
+		return OctDecode(float2(packed >> 8 & 0xFFF, packed >> 20) / 4095.0 * 2.0 - 1.0);
 	}
 
 	// False without a ray
-	bool UnpackPick(uint packed, uint2 area, out uint2 pixel, out float3 face)
+	bool UnpackPick(uint packed, uint2 area, out uint2 pixel, out float3 normal)
 	{
-		uint index = (packed & 0xFF) - 1;
-		pixel = area * MIRROR_AREA + uint2(index % MIRROR_AREA, index / MIRROR_AREA);
-		face = OctDecode(float2(packed >> 8 & 0xFFF, packed >> 20) / 4095.0 * 2.0 - 1.0);
+		pixel = area * MIRROR_AREA + PixelOf((packed & 0xFF) - 1);
+		normal = PickNormal(packed);
 		return packed != 0;
 	}
 #endif
@@ -197,31 +218,47 @@ namespace RTGI
 	}
 
 	// Normal of the geometry at a pixel, without the normal map, from the depth of its neighbours. On each axis the nearer one
-	// is more likely to belong to the same surface
+	// is more likely to belong to the same surface. Past the edge of the screen there is none
 	float3 FaceNormal(uint2 pixel, float3 position)
 	{
-		float3 right = ScreenPosition(pixel + uint2(1, 0), SceneDepthTexture[pixel + uint2(1, 0)]) - position;
-		float3 left = position - ScreenPosition(pixel - uint2(1, 0), SceneDepthTexture[pixel - uint2(1, 0)]);
-		float3 down = ScreenPosition(pixel + uint2(0, 1), SceneDepthTexture[pixel + uint2(0, 1)]) - position;
-		float3 up = position - ScreenPosition(pixel - uint2(0, 1), SceneDepthTexture[pixel - uint2(0, 1)]);
+		uint2 before = max(pixel, 1) - 1, after = min(pixel + 1, Dimensions - 1);
+		float3 right = after.x == pixel.x ? FAR_AWAY : ScreenPosition(uint2(after.x, pixel.y), SceneDepthTexture[uint2(after.x, pixel.y)]) - position;
+		float3 left = before.x == pixel.x ? FAR_AWAY : position - ScreenPosition(uint2(before.x, pixel.y), SceneDepthTexture[uint2(before.x, pixel.y)]);
+		float3 down = after.y == pixel.y ? FAR_AWAY : ScreenPosition(uint2(pixel.x, after.y), SceneDepthTexture[uint2(pixel.x, after.y)]) - position;
+		float3 up = before.y == pixel.y ? FAR_AWAY : position - ScreenPosition(uint2(pixel.x, before.y), SceneDepthTexture[uint2(pixel.x, before.y)]);
 		float3 normal = normalize(cross(dot(right, right) < dot(left, left) ? right : left, dot(down, down) < dot(up, up) ? down : up));
 		return dot(normal, position) > 0.0 ? -normal : normal;
 	}
 
-	// Just beyond the near plane is only the first person model. The game squeezes its depth, which leaves it flat
+	// Just beyond the near plane is only the first person model. The game squeezes its depth, so that its shape is lost
 	bool IsFirstPerson(uint2 pixel)
 	{
 		static const float FIRST_PERSON_DEPTH = 18.0;  // Units. Mirrors DeferredCompositeCS.hlsl
 		return SharedData::GetScreenDepth(SceneDepthTexture[pixel]) < FIRST_PERSON_DEPTH;
 	}
 
-	// Normal of the side of a surface from which its rays start
-	float3 MirrorFace(uint2 pixel, Mirror mirror)
+	// The plane of the surface that rays start from. normal is that of the mirror. At an edge or on something thin, the depth beside a pixel is
+	// that of something else, and the first person model has none that is of use. There normal takes its place
+	float3 MirrorFace(uint2 pixel, Mirror mirror, float3 normal)
+	{
+#if !defined(WATER)
+		static const float LEAST_ALIKE = 0.5;  // Cosine
+		[branch] if (!IsFirstPerson(pixel))
+		{
+			float3 face = FaceNormal(pixel, mirror.position);
+			normal = dot(face, normal) >= LEAST_ALIKE ? face : normal;
+		}
+#endif
+		return normal;
+	}
+
+	// The normal about which the ray of a pixel is reflected: for water its own, else that of the area and layer
+	float3 MirrorNormal(uint2 pixel, uint layer, Mirror mirror)
 	{
 #if defined(WATER)
 		return mirror.normal;
 #else
-		return IsFirstPerson(pixel) ? mirror.normal : FaceNormal(pixel, mirror.position);
+		return PickNormal(MirrorPixels[SampleTexel(pixel, layer)]);
 #endif
 	}
 
@@ -232,17 +269,30 @@ namespace RTGI
 		return normalize(direction + max(LOWEST - dot(direction, face), 0.0) * face);
 	}
 
+	// As LayerTexel, but for one texel per tile. The areas of a tile share the ray that follows into the scene what their own do not find on screen
+	uint2 TracedTexel(uint2 tile, uint layer)
+	{
+		return uint2(tile.x + layer * ((Dimensions.x + MIRROR_TILE - 1) / MIRROR_TILE), tile.y);
+	}
+
+	// What FollowMirrorsCS leaves to the scene: which pixel of the area had the ray, the share that the screen has shown, and up to where the
+	// ray hits nothing
+	uint2 PackRest(uint2 pixel, float share, float start)
+	{
+		uint2 at = pixel % MIRROR_AREA;
+		return uint2(at.y * MIRROR_AREA + at.x | uint(saturate(share) * 65535.0 + 0.5) << 16, asuint(start));
+	}
+
+	float RestShare(uint2 rest)
+	{
+		return float(rest.x >> 16) / 65535.0;
+	}
+
 #if !defined(WATER)
 	// The middle of an area, in pixels
 	float2 AreaMiddle(int2 area)
 	{
 		return float2(min(uint2(max(area, 0)) * MIRROR_AREA + MIRROR_AREA / 2, Dimensions - 1)) + 0.5;
-	}
-
-	// Where a place on screen, in pixels, is on the grid of the areas. Their middles are at whole numbers
-	float2 PlaceInAreas(float2 at)
-	{
-		return (at - 0.5) / float(MIRROR_AREA) - 0.5;
 	}
 
 	// Direction from the camera to the middle of an area
@@ -259,20 +309,19 @@ namespace RTGI
 	}
 #endif
 
-	// Ray of a pixel. origin is relative to the camera
-	void MirrorReflection(uint2 pixel, Mirror mirror, out float3 origin, out float3 direction)
+	// Ray of a pixel. normal is that of the mirror, see MirrorNormal. origin is relative to the camera
+	void MirrorReflection(uint2 pixel, Mirror mirror, float3 normal, out float3 origin, out float3 direction)
 	{
-		float3 face = MirrorFace(pixel, mirror), view = -normalize(mirror.position);
-		direction = reflect(-view, face);
+		float3 face = MirrorFace(pixel, mirror, normal);
+		direction = reflect(normalize(mirror.position), normal);
 #if !defined(WATER)
 		direction = LeaveFace(direction, face);
 #endif
 		origin = mirror.position + face * MIRROR_RAY_START;
 	}
 
-	// Light of a ray that hits nothing, and in w its share. For water UpscaleMirrorsCS adds that of the sky, from the game's cube map.
-	// roughness: how much the sky is filtered, 0 for what BlurMirrorsCS spreads
-	float4 BeyondMirror(float3 direction, float roughness)
+	// Light of a ray that hits nothing, and in w its share. For water UpscaleMirrorsCS adds that of the sky, from the game's cube map
+	float4 BeyondMirror(float3 direction)
 	{
 #if defined(WATER)
 		return 0.0;
@@ -280,7 +329,7 @@ namespace RTGI
 		float3 light;
 		[branch] if (HasSky())
 		{
-			float4 sky = FilteredSky.SampleLevel(LinearClampSampler, direction, roughness * LAST_CUBE_MIP);
+			float4 sky = FilteredSky.SampleLevel(LinearClampSampler, direction, 0.0);
 			light = sky.rgb * sky.w;
 		}
 		else light = FarAmbient(direction, true);
@@ -289,11 +338,13 @@ namespace RTGI
 	}
 
 #if !defined(WATER)
-	// Share of the probes' light that what is close to a surface leaves open, as in DeferredCompositeCS.hlsl. The rays over the screen need none
+	// Share of the probes' light that what is close to a surface leaves open, as in DeferredCompositeCS.hlsl. Rays need none
 	float3 OpenShare(uint2 pixel, Mirror mirror, float3 normal)
 	{
 		float4 occlusion = OcclusionTexture[pixel];
 		float3 open = 1.0;
+		if (LightFromBehind(pixel) > 0.0)
+			occlusion.w = lerp(1.0, occlusion.w, LEAF_OCCLUSION);
 		[branch] if (occlusion.w < 1.0 && !IsFirstPerson(pixel))
 		{
 			float3 view = -normalize(mirror.position);
@@ -303,22 +354,12 @@ namespace RTGI
 	}
 #endif
 
-	// Light of the probes for a ray whose hit the screen does not show, and in w its share
-	float4 BeyondReach(Mirror mirror, float3 direction)
+	// Falls from 1 to 0 as a place, in pixels, leaves the screen. What the edge shows would be smeared further out
+	float InsideScreen(float2 at)
 	{
-		// The rays ignore the normal map and the waves, so the normal is the one that turns the view into this direction
-		float3 toward = normalize(mirror.position), middle = direction - toward, normal = dot(middle, middle) > 1e-6 ? normalize(middle) : mirror.normal;
-#if defined(FINE_MAPS)
-		// As sharp as possible, as the blur follows
-		ReadsFine = true;
-		mirror.roughness = 0.0;
-#endif
-		float4 light = ReflectProbes(mirror.position + FrameBuffer::CameraPosAdjust.xyz, normal, -toward, direction, mirror.roughness);
-		float4 sky = light.w > 0.0 ? BeyondMirror(direction, mirror.roughness) : 0.0;
-#if defined(FINE_MAPS)
-		ReadsFine = false;
-#endif
-		return float4(light.rgb + light.w * sky.rgb, 1.0 - light.w + light.w * sky.w);
+		static const float FADE = 32.0;
+		float2 outside = max(max(-at, at - float2(Dimensions)), 0.0);
+		return saturate(1.0 - max(outside.x, outside.y) / FADE);
 	}
 
 	// Keeps the light within half floats. Invalid light becomes black, or the pixels around it would take it over
