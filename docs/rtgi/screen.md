@@ -42,9 +42,9 @@ pass, so trying smaller blocks for them first would cost more than it saves.
 | Openness   | Probes that see back faces count less                                                   |
 
 Reflections weigh the probes in the same way. The lookup position is offset along the normal and towards the camera, by
-_Normal Bias_ and _View Bias_, so that a surface does not shadow itself. In the second grid the offsets are twice as
-long, in the third four times. The normal is that of the normal map. The flat normal of the drawn triangle, derived from
-the depth, gives the same or larger errors.
+_Normal Bias_ and _View Bias_, so that a surface does not shadow itself. They double from grid to grid, like the
+spacing. The normal is that of the normal map. The flat normal of the drawn triangle, derived from the depth, gives the
+same or larger errors.
 
 Probes that have come into view have no light for a few frames, or longer if the pool is full. If they make up more than
 three quarters of a cell, the light around the camera fills in for the rest, from the [far field](probes.md#far-field).
@@ -72,32 +72,32 @@ distances that the probes store bent the picture around edges, as neighbouring p
 
 The probes leave out the light of the sky and only know how much of it is visible. Its colour comes from a cube map,
 whose mips are filtered for different roughnesses. One face is renewed per frame. This keeps the sky sharp and lets it
-follow the weather within a few frames, while walls still block it. _Reflected Sky_ scales it, except on water.
+follow the weather within a few frames, while walls still block it.
 
 ### Reflections on screen
 
 These passes run after the deferred composite for the surfaces in the G-buffer, and again for [water](#water), with
 `WATER` defined and without the blur:
 
-1. `SelectMirrorsCS` lists the tiles of 8x8 pixels with such surfaces, their areas of 4x4 pixels, and the pixels that
+1. `SelectReflectionsCS` lists the tiles of 8x8 pixels with such surfaces, their areas of 4x4 pixels, and the pixels that
    send a ray. Without any, the passes below do nothing.
-2. `MirrorDepthCS` stores the nearest depth of ever larger squares of pixels, up to 16x16.
-3. `FollowMirrorsCS` follows the rays over the screen, one per area, and lists the tiles where that is not certain.
-4. `TraceMirrorsCS` follows one ray per listed tile into the scene.
-5. `FillMirrorsCS` gives its light to the areas, as far as the screen had none.
-6. `BlurMirrorsCS` spreads the light over the part of the screen that the lobe covers, along the rows and then along the
+2. `ReflectionDepthCS` stores the nearest depth of ever larger squares of pixels, up to 16x16.
+3. `FollowReflectionsCS` follows the rays over the screen, one per area, and lists the tiles where that is not certain.
+4. `TraceReflectionsCS` follows one ray per listed tile into the scene.
+5. `FillReflectionsCS` gives its light to the areas, as far as the screen had none.
+6. `BlurReflectionsCS` spreads the light over the part of the screen that the lobe covers, along the rows and then along the
    columns, and blends it with the last frames.
-7. `UpscaleMirrorsCS` gives each pixel its light and adds it to the picture.
+7. `UpscaleReflectionsCS` gives each pixel its light and adds it to the picture.
 
 **One image of a mirror.** Rays in random directions within the lobe would need a denoiser. Here each ray is that of a
 perfect mirror, so that all rays together show a clean image of the surroundings. The blur makes it as rough as the
 material. This needs only one ray per area.
 
-**Normal of the mirror.** It is the mean of the normals on screen over the pixels of the surface in the area, blended
+**Normal of the reflector.** It is the mean of the normals on screen over the pixels of the surface in the area, blended
 with those of the areas around it that face nearly the same way. The rays then turn smoothly over round things and
 coarse normal maps. The depth gives a flat normal for each triangle, which showed their borders in every reflection. At
 edges it is wrong, as the pixel beside belongs to something else, and drew bright outlines of sky around objects. It
-only tells on which side of the surface a ray starts, and only if it agrees with the normals on screen.
+only tells on which side of the surface a ray starts, and at edges only if it agrees with the normals on screen.
 
 **Two layers.** An area can contain several surfaces, such as the leg of a table and the floor behind it. The two
 nearest each have a ray in every frame. Further ones have none and take what the areas around them have: a ray that
@@ -154,13 +154,13 @@ hits without a cell each save at most 0.04 ms.
 ### Blur
 
 The width of the lobe on screen follows from the roughness, the distance to what is reflected and the distance to the
-camera, so a reflection is sharp where an object touches the floor. `BlurMirrorsCS` takes up to 12 areas to each side.
-If the lobe is wider, it leaves some out, the more the further away, and others in each frame. Each sample then counts
-for all areas that it stands for. The area itself is no exception, or horizontal and vertical lines would remain that
-only one of the two runs has blurred. A sample also counts by how far the point that its ray has hit is from the middle
-of the lobe, with the shape of a GGX lobe, which has long tails. Only areas on the same plane that face nearly the same
-way count. Seen at an angle, the lobe is longer in the plane of the reflection. The blur always has a width of at least
-0.9 areas, which hides their grid.
+camera, so a reflection is sharp where an object touches the floor. `BlurReflectionsCS` takes up to 12 areas to each
+side. If the lobe is wider, it leaves some out, the more the further away, and others in each frame. Each sample then
+counts for all areas that it stands for. The area itself is no exception, or horizontal and vertical lines would remain
+that only one of the two runs has blurred. A sample also counts by how far the point that its ray has hit is from the
+middle of the lobe, with the shape of a GGX lobe, which has long tails. Only areas on the same plane that face nearly
+the same way count. Seen at an angle, the lobe is longer in the plane of the reflection. The blur always has a width of
+at least 0.9 areas, which hides their grid.
 
 **History.** The result is blended with the last frames, of which 37 % remain after 0.8 s. The history is looked up
 where the mirror image was, which moves differently from the surface that shows it, or else where the surface was. What
@@ -174,13 +174,13 @@ as well, the light rises within a few frames.
 
 ### Normal maps
 
-The blurred image has one value per area, without the detail of the normal map within it. `UpscaleMirrorsCS` blends the
-four areas around the pixel that are on its plane, their light and the normals of their mirrors. If the pixel faces
-elsewhere, it looks the image up at the place where that mirror shows what the pixel reflects. It reads nine areas there
-and blends them smoothly, as linear weights of four would show their grid. If that is not on the same surface, the bump
-shows the light of its own place. The same happens over the last 32 pixels past the edge of the screen: what the edge
-shows would else be smeared over all bumps that look further out. A pixel without any area on its plane gets the light
-of the harmonics.
+The blurred image has one value per area, without the detail of the normal map within it. `UpscaleReflectionsCS` blends
+the four areas around the pixel that are on its plane, their light and the normals of their reflectors. If the pixel
+faces elsewhere, it looks the image up at the place where that reflector shows what the pixel reflects. It reads nine
+areas there and blends them smoothly, as linear weights of four would show their grid. If that is not on the same
+surface, the bump shows the light of its own place. The same happens over the last 32 pixels past the edge of the
+screen: what the edge shows would else be smeared over all bumps that look further out. A pixel without any area on its
+plane gets the light of the harmonics.
 
 Some normals point the reflection into the surface itself. That of a puddle does so on a wall, as wetness makes it point
 up. There is no ray for that, and one along the wall finds the sky, which drew bright patches and bands on wet walls and
@@ -191,27 +191,29 @@ The game squeezes the depth of the first person model, so the depth does not tel
 in for that everywhere.
 
 With _Physical Sky_ and without _Atmosphere and Fog_, the deferred composite has already laid haze and clouds over the
-picture. `UpscaleMirrorsCS` therefore dims what it adds by the same share.
+picture. `UpscaleReflectionsCS` therefore dims what it adds by the same share.
 
 ### Water
 
-The passes for water are the same up to `FillMirrorsCS`, but there is no blur, as water is smooth. They run before the
-game's own reflection pass, which its low preset turns off. RTGI turns the pass on while there is water that reflects.
-The game's own reflections are skipped on all water that these passes cover. The rays start 0.5 units above the water,
-and one pixel of each area with water sends one. It is the same pixel in every frame, and rays into the scene always
-come from the same area of a tile: water has neither the blur nor the history that average turns, so it would flicker.
-What the screen shows below other water does not count.
+The passes for water are the same up to `FillReflectionsCS`, but there is no blur, as water is smooth. They run before
+the game's own reflection pass, which its low preset turns off. RTGI turns the pass on while there is water that
+reflects. The game's own reflections are skipped on all water that these passes cover. The rays start 0.5 units above
+the water, and one pixel of each area with water sends one. It is the same pixel in every frame, and rays into the scene
+always come from the same area of a tile: water has neither the blur nor the history that average turns, so it would
+flicker. What the screen shows below other water does not count.
 
-Water has a deferred composite of its own. The game draws it after the opaque scene, into a picture without anything
-else, which it then blends into the scene with the history of its water antialiasing. `Water.hlsl` leaves the reflection
-out of that picture and writes three things to a second target instead: the normal of the waves, the share that the
-reflection has in the finished colour, and how strongly the water material lets the waves turn it. The finished colour
-is linear in the reflection through every step after it, from the refraction to the fog, so the share is the product of
-these steps. In gamma space this is only close to true behind clouds and beyond the far plane. Just before the game
-blends the picture into the scene, `UpscaleMirrorsCS` adds the reflection of all water at once: from the rays, or else
-the harmonics, and the sky. Without temporal antialiasing the game draws water straight into the scene, and the same
-pass runs after it. Water drawn as distant land keeps its reflection in `Water.hlsl`, which reads the harmonics. So does
-water in other views, such as the game's cube map and the map, with the [far field](probes.md#far-field) instead.
+Water has a deferred composite of its own, with and without RTGI. The game draws it after the opaque scene, into a
+picture without anything else, which it then blends into the scene with the history of its water antialiasing.
+`Water.hlsl` leaves the reflection out of that picture and writes three things to a second target instead: the direction
+that the waves reflect, the share that the light from there has in the finished colour, and whether the water shows the
+game's cube map. The finished colour is linear in the reflection through every step after it, from the refraction to the
+fog, so the share is the product of these steps. In gamma space this is only close to true behind clouds and beyond the
+far plane. Just before the game blends the picture into the scene, `WaterCompositeCS` adds the reflection of all water
+at once: from the rays, or else the harmonics, and the sky. Without RTGI it only adds the game's cube map, and what the
+game's own reflection pass has found on screen is already in the picture. Without temporal antialiasing the game draws
+water straight into the scene, and the same pass runs after it. Water drawn as distant land keeps its reflection in
+`Water.hlsl`, which reads the harmonics. So does water in other views, such as the game's cube map and the map, with the
+[far field](probes.md#far-field) instead.
 
 The rays treat water as flat, as the waves are only known once the water is drawn. The composite therefore looks up the
 ray that flat water would have in the place that the wave points at. It finds that place from the direction of the wave
@@ -232,25 +234,26 @@ run.
 
 ## Ambient occlusion
 
-CORTAO, the screen space ambient occlusion of the Carbon Engine, adds the occlusion below the probe spacing. Its radius
-is limited to 35 units, about half a metre, because the probes already contain everything beyond that. A larger radius
-would darken the ambient light twice, by 10 % on average.
+CORTAO, the screen space ambient occlusion of the Carbon Engine, adds the occlusion below the probe spacing. It reaches
+as far as the probes around the surface are apart: 1 m in the finest grid and twice as far in each of the next, with a
+blend where two grids meet. Things smaller than that, such as a table, fall between the probes. Close to the camera, the
+height of the screen limits the reach.
 
-It is computed from the depth prepass. The first person model is drawn later and therefore counts as unoccluded. Leaves
-get 70 % of the occlusion: they are partly transparent, and their gaps are missing from the occluders. The vertex
-colours of many meshes already contain occlusion, so there only what the screen shows beyond that is added.
+It is computed from the depth prepass, which already has the first person model. Leaves get 70 % of the occlusion: they
+are partly transparent, and their gaps are missing from the occluders. The vertex colours of many meshes already contain
+occlusion, so there only what the screen shows beyond that is added.
 
 The composite multiplies the diffuse light by a visibility that rises with the albedo, because light also bounces
-between the occluder and the surface. CORTAO also returns the bent normal, the mean unoccluded direction. For
-reflections, it and the visibility describe a cone of open directions, and the share of the specular lobe inside that
-cone darkens the light of the harmonics. What rays find is not darkened: they start at the surface and meet the
-occluders themselves.
+between the occluder and the surface. CORTAO also returns the bent normal, the mean unoccluded direction. The diffuse
+light of the probes is read in that direction, as far as the surface is occluded. For reflections, it and the visibility
+describe a cone of open directions, and the share of the specular lobe inside that cone darkens the light of the
+harmonics. What rays find is not darkened: they start at the surface and meet the occluders themselves.
 
 `LightOcclusion.hlsli` darkens the sun and all local lights with it as well, whether or not they have a shadow map. From
 the bent normal and the visibility it derives a horizon around the surface, which is higher on the side away from the
 bent normal, and a light fades out below it. This costs no extra pass. It is only a rough guess of where the occluders
-are: in a test scene with known shadows, the mean error was 8 to 9 %, against 7 to 8 % without any shadow. Grass and the
-first person model are left out. Screen Space Shadows works as without RTGI, and both multiply.
+are: in a test scene with known shadows, the mean error was 8 to 9 %, against 7 to 8 % without any shadow. Grass is left
+out. Screen Space Shadows works as without RTGI, and both multiply.
 
 CORTAO takes 8 samples per pixel. The spatial filter removes the noise that temporal anti-aliasing alone would leave.
 The files in `CORTAO` are Carbon Engine's and must stay unchanged apart from include paths.

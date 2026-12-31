@@ -162,8 +162,8 @@ occlusion](screen.md#ambient-occlusion), with which it is 98 % in Dragonsreach a
 ### Leaked skylight
 
 The game lights every surface from all sides, no matter what surrounds it. RTGI leaves this ambient light out, except
-where rays leave the loaded cells. Places without any light of their own would then be black. _Skylight Leaking_ adds a
-share of it, 0.1 by default, to every ray of a probe, as if walls let some through. In interiors it is the ambient light
+where rays leave the loaded cells. Places without any light of their own are then black. _Skylight Leaking_, 0 by
+default, adds a share of it to every ray of a probe, as if walls let some through. In interiors it is the ambient light
 of the room, as there is no sky.
 
 The idea and the formula are those of Lumen. The light is that of the ray's direction, multiplied by the share and by

@@ -169,11 +169,11 @@ object that uses it has its own copy of the triangles and nodes, which two compu
 2. The nodes are refitted to the triangles, one tree level per dispatch from the deepest up. The shape of the tree stays
    that of the rest pose. Rays then visit a few more nodes than in a new tree, but no tree has to be built.
 
-Characters are posed in every second frame, which the blur of reflections hides. Scenery is with every second build of
-the moving tree, as the probes do not need every pose of a banner, or at once if it is new. At most a million triangles
-are posed at once, those of the nearest objects first. Beyond 3500 units (50 m) scenery keeps its last pose, and
-characters are left out. The bounds of a posed mesh are those of its bones' rest boxes under the current pose, which
-always contain it.
+Characters are posed in every frame, as rays start on the surface that the screen shows and would hit an older pose of
+it. Scenery is with every second build of the moving tree, as the probes do not need every pose of a banner, or at once
+if it is new. At most a million triangles are posed at once, those of the nearest objects first. Beyond 3500 units (50
+m) scenery keeps its last pose, and characters are left out. The bounds of a posed mesh are those of its bones' rest
+boxes under the current pose, which always contain it.
 
 Simplification keeps the vertices that do not clearly follow a single bone, as the rest pose does not show how those
 places bend. Parts of the body that armour hides are left out. Faces keep the expression they had when they were loaded.

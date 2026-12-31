@@ -8,17 +8,17 @@ The CPU only provides the constants of the frame.
 
 ## Placement
 
-Probes lie on three nested grids around the camera. Each has 64x64x64 points, and each has twice the spacing of the one
+Probes lie on four nested grids around the camera. Each has 64x64x64 points, and each has twice the spacing of the one
 before:
 
 | Grid | Spacing | Reach from the camera |
 | ---- | ------- | --------------------- |
-| 0    | 1.56 m  | 47 m                  |
-| 1    | 3.13 m  | 94 m                  |
-| 2    | 6.25 m  | 187 m                 |
+| 0    | 1 m     | 30 m                  |
+| 1    | 2 m     | 60 m                  |
+| 2    | 4 m     | 120 m                 |
+| 3    | 8 m     | 240 m                 |
 
-These are the spacings of Lumen. It has a fourth grid, which would find nothing to light here: the game loads 5x5 cells,
-which end 117 to 175 m from the camera.
+The game loads 5x5 cells, which end 117 to 175 m from the camera, so the last grid covers all that can be traced.
 
 Most grid points are in mid-air or below the ground, so probes come from a pool of 16384 and are only placed where they
 are needed. `ProbeTable` maps grid points to probes. It wraps around, so a moving camera does not move any data.
@@ -41,9 +41,8 @@ Only water that they pass reflects the light of probes, of those that exist.
 **Near the camera.** The 16x16x8 points of the finest grid around the camera always have a probe, so that light is ready
 when the camera turns. `RequestNearCS` requests them in every frame.
 
-**Release.** A probe that no pixel has used for one to two seconds is released. Lumen releases after a few frames. Here,
-that would replace probes all the time while the camera stands still, because the pixel of a block that marks its probes
-changes, and a thin object may not be picked for a while. Probes that a grid has left behind are released at once.
+**Release.** A probe that no pixel has used for 8 frames is released, as in Lumen. A turn of the camera therefore does
+not fill the pool with the probes of all directions. Those that a grid has left behind are released at once.
 
 **Relocation.** The first 32 rays of a probe (see [Updates](#updates)) decide where it belongs. There are three cases:
 
@@ -96,8 +95,8 @@ There are several, because different passes write different parts:
 | `ProbeAge`    | 4     | Seconds since the last update                                                                                                                                                             |
 | `FreeProbes`  | 4     | Number of a free probe                                                                                                                                                                    |
 
-Diffuse lookups only read the first two. `ProbeTable`, which finds the probe of a grid point, takes another 3 MB: 4
-bytes for each point of the three grids.
+Diffuse lookups only read the first two. `ProbeTable`, which finds the probe of a grid point, takes another 4 MB: 4
+bytes for each point of the four grids.
 
 All maps are octahedral. Those for diffuse light have a border of one texel, for the filtering of the lookup. The maps
 of the radiance and the sky are only read texel by texel and need none. Irradiance is divided by 32 and stored as its
@@ -145,11 +144,11 @@ An update traces all 256 rays of a probe and blends the result into its maps.
 
 **Turns.** The probes of an update take three frames, which together are a turn:
 
-| Frame    | Passes                                                                                                                                  |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Tracing  | `PlaceProbesCS`, `ScheduleProbesCS`, `PurgeCacheCS`, `SettleProbesCS`, `TraceProbesCS`                                                  |
-| Lighting | The moving scenery is placed and posed, then `LightCacheCS`, `UpdateCacheCS`, `ResolveRaysCS`                                           |
-| Storing  | `BlendIrradianceCS`, `BlendDistanceCS`, `BlendRadianceCS`, `FitRadianceCS`, `MoveProbesCS`, and one face of the [far field](#far-field) |
+| Frame    | Passes                                                                                        |
+| -------- | --------------------------------------------------------------------------------------------- |
+| Tracing  | `PlaceProbesCS`, `ScheduleProbesCS`, `PurgeCacheCS`, `SettleProbesCS`, `TraceProbesCS`        |
+| Lighting | The moving scenery is placed and posed, then `LightCacheCS`, `UpdateCacheCS`, `ResolveRaysCS` |
+| Storing  | `BlendIrradianceCS`, `BlendDistanceCS`, `BlendRadianceCS`, `FitRadianceCS`, `MoveProbesCS`    |
 
 Most of the time of these passes is the wait for the slowest ray or cell, however many there are: 750, 3000 and 6000
 updates per second differ by only about 0.1 ms per frame. So it is cheaper to do three times as much in every third
@@ -161,14 +160,17 @@ first releases the probes of the old place, and the second adds those of the new
 
 The rays of a turn are stored until its end. There are at most 524288, in 12 MB.
 
-**Directions.** The rays have the same directions in every update, and always hit the same leaves. In a still scene an
-update then finds what the one before has found, and the light does not flicker. Neighbours share the directions, so
-that they have similar errors. The price is that the gaps between the rays never close: a small light that lies in one
-is missed.
+**Directions.** The rays that carry light turn together in every update, by a sequence of rotations that covers all of
+them evenly. With fixed directions the gaps between the rays never close: a probe misses a small light that lies in one,
+its neighbour finds it, and the floor between them shows dark patches. Against a long average, the light on screen was
+typically off by 3.1 % in Dragonsreach and 3.8 % in the Bannered Mare with fixed rays, and by 1.1 % and 0.9 % with
+turning ones. In turn every update finds something else, which the history below has to hide. From one picture to the
+next, 0.7 seconds later, the light changed by 0.8 % and 1.1 % before, and by 1.2 % and 1.4 % now. About 0.8 % of
+each does not come from the probes.
 
-The first 32 rays carry no light. They decide about relocation and activity. In an update with only 64 rays, all of them
-carry light and tell whether the probe is active, but do not move it: `SettleProbesCS` has just placed it with the rays
-of a whole update, whose directions differ.
+The first 32 rays carry no light and never turn, or a probe would not settle. They decide about relocation and activity.
+In an update with only 64 rays, all of them carry light and tell whether the probe is active, but do not move it:
+`SettleProbesCS` has just placed it with the rays of a whole update, whose directions differ.
 
 **Order.** `ScheduleProbesCS` picks the probes of a turn in an order that follows that of Lumen:
 
@@ -178,7 +180,7 @@ of a whole update, whose directions differ.
 2. Probes that have moved, that only had 64 rays so far, or whose light has jumped.
 3. The others, by how long they have waited. Probes on screen with fewer than four updates count as if they had waited
    for about four seconds, so that their light settles soon after they have come into view. The wait counts in full in
-   the finest grid, half in the second and a third in the coarsest. It counts a quarter for probes that no pixel uses and
+   the finest grid, half in the second, a third in the third and a quarter in the last. It counts a quarter for probes that no pixel uses and
    that are further from the camera than two cells of the finest grid, and a quarter for inactive ones.
 
 **Budget.** _Probe Updates per Second_, 3000 by default, limits the second and the third group. The time since the last
@@ -194,9 +196,9 @@ that class fills the rest of the budget. When the camera turns, many probes sudd
 budget is traced then, and the rest stays due.
 
 **Blending.** _Hysteresis_ is the share of the old value that is left after 1/60 s, 97 % by default, so the speed of
-changes does not depend on the frame rate. An update keeps at least 75 %, like in Lumen. This limit applies to all
-probes that wait for more than about 0.16 s. Without it, a probe that has waited for a second would replace most of its
-light with the result of a single update, and its noise would be visible as flicker.
+changes does not depend on the frame rate. An update keeps at least 87.5 %, as its rays differ from those of the last
+one. This limit applies to all probes that wait for more than about 0.07 s. Without it, a probe that has waited for a
+second would replace most of its light with the result of a single update, and its noise would be visible as flicker.
 
 If the light itself changes, the limit must not hold it back. For the irradiance, the rays of an update are split into
 four parts that each cover the whole sphere. Only if all four find a texel darker, or all four brighter, has its light
@@ -212,7 +214,7 @@ clock of the game runs: 20 times the hours that pass in a second are added to th
 usual timescale of 20 this is a ninth per second. From a timescale of about 45 on the budget grows, and from 225 on
 twice as many probes are updated.
 
-The map for the harmonics also keeps at least 75 % per update, as only a few rays reach the narrow lobe of a texel. A
+The map for the harmonics also keeps at least 87.5 % per update, as only a few rays reach the narrow lobe of a texel. A
 texel changes the less, the fewer rays of the update reached it. If the light itself changes, they must not wait that
 long. The same four parts of the rays decide about that, with the same limits: the summed light of the rays of a part is
 compared with that of the map in their directions. It is the sum of the light itself, not of a root of it. The map is
@@ -259,5 +261,5 @@ also need no memory for old rays and sums.
 `FarFieldCS` renders the light of the probes around the camera, from their harmonics, into a cube map with 32x32 texels
 per face and 6 mips. It stands in for probes without light yet, and gives raindrops, water in other views and materials
 in menus and on the map what they reflect. _Image Based Lighting_ takes the light of the surroundings from it, and fog
-gets it from there. It has no light of the sky, whose visibility is in its alpha. One face is renewed per turn, and all
+gets it from there. It has no light of the sky, whose visibility is in its alpha. One face is renewed per frame, and all
 of them after a jump.
