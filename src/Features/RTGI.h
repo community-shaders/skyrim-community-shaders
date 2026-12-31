@@ -202,6 +202,7 @@ private:
 		uint reflections;
 		float lightFade;
 		float3 sunLight;
+		float pad0;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
