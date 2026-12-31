@@ -1731,6 +1731,7 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		}
 
 		data.WaterSystemHeight = -RE::NI_INFINITY;
+		data.DefersWaterReflection = a_inWorld && globals::deferred->CanCompositeWater();
 		data.PostWaterComposite = a_inWorld && globals::features::viewAtmosphere.CompositeEnabled() ? 1u : 0u;
 
 		// The same constants as in the game's fog pass. The property only exists once the scene has been drawn

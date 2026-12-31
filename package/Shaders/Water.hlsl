@@ -328,7 +328,7 @@ VS_OUTPUT main(VS_INPUT input)
 
 typedef VS_OUTPUT PS_INPUT;
 
-#	if defined(RAYTRACED_GI) && !defined(LOD) && !defined(STENCIL) && NUM_SPECULAR_LIGHTS == 0
+#	if !defined(LOD) && !defined(STENCIL) && NUM_SPECULAR_LIGHTS == 0
 #		define DEFERRED_REFLECTION
 #	endif
 
@@ -339,8 +339,8 @@ struct PS_OUTPUT
 #	endif
 
 #	if defined(DEFERRED_REFLECTION)
-	// For the composite in RTGI/UpscaleMirrorsCS.hlsl: the normal in xy, the share of the reflection in the final colour, and
-	// 1 + the reflection magnitude, which is negative without a reflected sky
+	// For WaterCompositeCS.hlsl: the reflected direction in xy, the share of its light in the final colour, and 1 if the far part of that light is
+	// that of the game's cube map, or else -1
 	float4 Reflection: SV_Target1;
 #	endif
 
@@ -951,9 +951,25 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 	return result;
 }
 
-// up is the normal of the surface without its waves, and wave the normal of the waves on level water
-float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 up, float3 wave, float3 viewDirection, float distanceFactor)
+#			if defined(DEFERRED_REFLECTION)
+// Whether WaterCompositeCS adds the reflection
+bool DefersReflection()
 {
+	bool reflects = Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections;
+#				if defined(RAYTRACED_GI)
+	reflects = reflects || RTGI::Grids[0].Reflections;
+#				endif
+	uint flags = Permutation::ExtraShaderDescriptor;
+	return SharedData::DefersWaterReflection && reflects && (flags & Permutation::ExtraFlags::InWorld) && !(flags & Permutation::ExtraFlags::InReflection);
+}
+#			endif
+
+// up is the normal of the surface without its waves, and wave the normal of the waves on level water. If the reflection is deferred, the
+// result is only what the screen shows of it, and remaining is the share that is left for the light from direction
+float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 up, float3 wave, float3 viewDirection, float distanceFactor, bool deferred, out float3 direction, out float remaining)
+{
+	direction = up;
+	remaining = 0.0;
 	bool reflects = Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections;
 #			if defined(RAYTRACED_GI)
 	reflects = reflects || RTGI::Grids[0].Reflections;
@@ -962,18 +978,24 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 up, float3 wa
 		return ReflectionColor.xyz * VarAmounts.y;
 
 	float3 R = reflect(viewDirection, WaterParams.y * normal + (1 - WaterParams.y) * up);
+	direction = R;
+	remaining = deferred;
+	float3 reflectionColor = 0.0;
 
+	[branch] if (!deferred)
+	{
 #			if defined(RAYTRACED_GI)
-	// The game's own cube map is sharp enough to show the waves, and has distant land in it. What is near covers it as the
-	// probes show it
-	float3 farLight;
-	[branch] if (RTGI::HasSky() && (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections))
-		farLight = ColorManagement::SceneToLinear(CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz);
-	else farLight = RTGI::FarMirroredLight(R);
-	float3 reflectionColor = ColorManagement::LinearToScene(RTGI::MirroredLight(input.WPosition.xyz, normal, -viewDirection, R, farLight));
+		// The game's own cube map is sharp enough to show the waves, and has distant land in it. What is near covers it as the
+		// probes show it
+		float3 farLight;
+		[branch] if (RTGI::HasSky() && (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections))
+			farLight = ColorManagement::SceneToLinear(CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz);
+		else farLight = RTGI::FarReflectedLight(R);
+		reflectionColor = ColorManagement::LinearToScene(RTGI::SharpReflectedLight(input.WPosition.xyz, normal, -viewDirection, R, farLight));
 #			else
-	float3 reflectionColor = CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz;
+		reflectionColor = CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz;
 #			endif
+	}
 
 #			if !defined(LOD) && NUM_SPECULAR_LIGHTS == 0
 	float pointingDirection = dot(viewDirection, R) * 0.5 + 0.5;
@@ -987,6 +1009,7 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 up, float3 wa
 	float3 finalSsrReflectionColor = max(0, PreExposure::Decode(ssrReflectionColor.xyz));
 	float ssrFraction = saturate(ssrReflectionColor.w * distanceFactor * ssrAmount);
 	reflectionColor = lerp(reflectionColor, finalSsrReflectionColor, ssrFraction);
+	remaining *= 1.0 - ssrFraction;
 #			endif
 
 	return reflectionColor;
@@ -1303,14 +1326,15 @@ PS_OUTPUT main(PS_INPUT input)
 	isSpecular = true;
 #			else
 
-	float3 specularColor = 0.0;
-#				if defined(DEFERRED_REFLECTION)
 	// The composite adds the reflection to the finished water, whose colour is linear in it. In gamma space that is only close
 	// to true behind clouds and beyond the far plane
-	const bool deferReflection = RTGI::DefersWaterReflection();
-	[branch] if (!deferReflection)
+	bool deferReflection = false;
+#				if defined(DEFERRED_REFLECTION)
+	deferReflection = DefersReflection();
 #				endif
-		specularColor = GetWaterSpecularColor(input, normal, up, wave, viewDirection, distanceBlendFactor);
+	float3 reflectedDirection;
+	float remainingReflection;
+	float3 specularColor = GetWaterSpecularColor(input, normal, up, wave, viewDirection, distanceBlendFactor, deferReflection, reflectedDirection, remainingReflection);
 	float3 reflectedShare = 1.0;
 
 	DiffuseOutput diffuseOutput = GetWaterDiffuseColor(input, normal, wave, viewDirection, distanceMul, depthControl.y, fresnel, viewPosition, depth);
@@ -1617,8 +1641,11 @@ PS_OUTPUT main(PS_INPUT input)
 #			endif
 	psout.Lighting = float4(PreExposure::EncodeScene(finalColor), isSpecular);
 #			if defined(DEFERRED_REFLECTION)
-	const bool reflectsSky = RTGI::HasSky() && (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections);
-	psout.Reflection = float4(GBuffer::EncodeNormal(-normal), deferReflection ? dot(reflectedShare, 1.0 / 3.0) : 0.0, (1.0 + max(WaterParams.y, 0.0)) * (reflectsSky ? 1.0 : -1.0));
+	bool hasCubeMap = true;
+#				if defined(RAYTRACED_GI)
+	hasCubeMap = !RTGI::Grids[0].Reflections || (RTGI::HasSky() && (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections));
+#				endif
+	psout.Reflection = float4(GBuffer::EncodeNormal(reflectedDirection), dot(reflectedShare, 1.0 / 3.0) * remainingReflection, hasCubeMap ? 1.0 : -1.0);
 #			endif
 #		endif
 

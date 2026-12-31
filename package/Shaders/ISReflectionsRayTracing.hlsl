@@ -194,11 +194,6 @@ PS_OUTPUT main(PS_INPUT input)
 	PS_OUTPUT psout;
 	psout.Color = 0;
 
-#	ifndef ENABLESSR
-	// Disable SSR raymarch
-	return psout;
-#	endif
-
 	float2 uv = input.TexCoord;
 	float2 screenPosition = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(uv);
 

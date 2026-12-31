@@ -43,9 +43,9 @@ struct alignas(16) SharedDataCB
 	float FogScale;
 	float FogPower = 1.0f;
 	float FogMost;
-	float TerrainMipBias;  // MipBias as limited by TerrainVT::LimitMipBias
-	float pad0;
-	float3 FlashAmbient;  // The part of the ambient light that is lightning. A normal gets it times 1 + z
+	float TerrainMipBias;        // MipBias as limited by TerrainVT::LimitMipBias
+	uint DefersWaterReflection;  // Deferred::CompositeWater adds the reflections of water in the world
+	float3 FlashAmbient;         // The part of the ambient light that is lightning. A normal gets it times 1 + z
 	float pad1;
 };
 STATIC_ASSERT_ALIGNAS_16(SharedDataCB);

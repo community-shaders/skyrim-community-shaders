@@ -142,14 +142,13 @@ namespace VanillaBinding
 		if (!state->customPixelShader || !shader)
 			return;
 
-		auto& rtgi = globals::features::rtgi;
 		if (shader->shaderType.get() == RE::BSShader::Type::Water) {
 			if ((state->currentPixelDescriptor >> 11 & 0xF) == static_cast<uint32_t>(SIE::ShaderCache::WaterShaderTechniques::Stencil)) {
 				SetWaterOutput(WaterOutput::kMask);
-			} else if (rtgi.loaded && rtgi.DefersReflection(state->currentPixelDescriptor)) {
-				rtgi.BindWaterWaves();
+			} else if (globals::deferred->DefersWaterReflection(state->currentPixelDescriptor)) {
+				globals::deferred->BindWaterReflection();
 				SetWaterOutput(WaterOutput::kReflection);
-			} else if (rtgi.loaded) {
+			} else {
 				ID3D11RenderTargetView* targets[2]{};
 				globals::d3d::context->OMGetRenderTargets(2, targets, nullptr);
 				if (targets[1])
@@ -166,8 +165,8 @@ namespace VanillaBinding
 
 		const std::string_view name = static_cast<const RE::BSImagespaceShader*>(shader)->name;
 		// Blends the finished water into the scene
-		if (rtgi.loaded && name == "BSImagespaceShaderISWaterBlend")
-			rtgi.CompositeWater(RE::RENDER_TARGETS::kRAW_WATER);
+		if (name == "BSImagespaceShaderISWaterBlend")
+			globals::deferred->CompositeWater(RE::RENDER_TARGETS::kRAW_WATER);
 		if (name == "BSImagespaceShaderReflectionsRayTracing") {
 			// The water mask at full size instead of the game's half size copy, which blends the normals at the edges of water
 			auto* mask = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[globals::deferred->forwardRenderTargets[2]].SRV);
@@ -176,8 +175,8 @@ namespace VanillaBinding
 			globals::d3d::context->PSSetShaderResources(4, 1, &reflections);
 			globals::game::shadowState->GetRuntimeData().PSResourceModifiedBits |= (1u << 0) | (1u << 4);
 			// The pass's inputs are bound now, and the traced reflections of water need them too
-			if (rtgi.loaded)
-				rtgi.ReflectInWater();
+			if (globals::features::rtgi.loaded)
+				globals::features::rtgi.ReflectInWater();
 		}
 	}
 }

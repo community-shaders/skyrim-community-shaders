@@ -155,11 +155,19 @@ void Deferred::SetupResources()
 		// Masks2 (vertexAO; fp16 to allow blending)
 		SetupRenderTarget(MASKS2, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R16_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Masks2");
 
-		// Water before temporal antialiasing. RTGI adds the reflections to it in a compute shader
+		// Water before temporal antialiasing. CompositeWater adds the reflections to it in a compute shader
 		SetupRenderTarget(RE::RENDER_TARGETS::kRAW_WATER, texDesc, srvDesc, rtvDesc, uavDesc, texDesc.Format, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS, "Deferred::RawWater");
 		// TAA water history buffers need RGBA16: alpha stores premultiplied coverage for ISWaterBlend
 		SetupRenderTarget(RE::RENDER_TARGETS::kWATER_1, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Water1");
 		SetupRenderTarget(RE::RENDER_TARGETS::kWATER_2, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Water2");
+
+		texDesc.Format = srvDesc.Format = rtvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		texDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		waterReflection = std::make_unique<Texture2D>(texDesc, "Deferred::WaterReflection");
+		waterReflection->CreateSRV(srvDesc);
+		waterReflectionTarget = nullptr;
+		DX::ThrowIfFailed(globals::d3d::device->CreateRenderTargetView(waterReflection->resource.get(), &rtvDesc, waterReflectionTarget.put()));
+		Util::SetResourceName(waterReflectionTarget.get(), "Deferred::WaterReflection RTV");
 	}
 
 	{
@@ -235,6 +243,7 @@ void Deferred::EarlyPrepasses()
 	TracyD3D11Zone(globals::state->tracyCtx, "Early Prepass");
 
 	sceneDepthFinal = false;
+	waterDrawn = false;
 
 	auto shaderCache = globals::shaderCache;
 
@@ -664,13 +673,110 @@ void Deferred::ClearShaderCache()
 		mainCompositeInteriorCS->Release();
 		mainCompositeInteriorCS = nullptr;
 	}
+	if (waterCompositeCS) {
+		waterCompositeCS->Release();
+		waterCompositeCS = nullptr;
+	}
+}
+
+bool Deferred::CanCompositeWater() const
+{
+	return Util::GetTemporal() || postWaterHookInstalled;
+}
+
+bool Deferred::DefersWaterReflection(uint32_t a_pixelDescriptor) const
+{
+	const auto extra = globals::state->permutationData.ExtraShaderDescriptor;
+	const bool inWorld = (extra & static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld)) && !(extra & static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections));
+	using Technique = SIE::ShaderCache::WaterShaderTechniques;
+	const uint32_t technique = a_pixelDescriptor >> 11 & 0xF;  // Or the number of lights that the draw adds
+	return inWorld && (technique == 0 || technique == static_cast<uint32_t>(Technique::Underwater) || technique == static_cast<uint32_t>(Technique::Simple)) && CanCompositeWater();
+}
+
+void Deferred::BindWaterReflection()
+{
+	auto* context = globals::d3d::context;
+	if (!std::exchange(waterDrawn, true)) {
+		constexpr float none[4]{};
+		context->ClearRenderTargetView(waterReflectionTarget.get(), none);
+	}
+	std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets{};
+	winrt::com_ptr<ID3D11DepthStencilView> depth;
+	context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), depth.put());
+	if (targets[0] && targets[1] != waterReflectionTarget.get()) {
+		auto changed = targets;
+		changed[1] = waterReflectionTarget.get();
+		context->OMSetRenderTargets(static_cast<UINT>(changed.size()), changed.data(), depth.get());
+		// Makes the game set its own again for the next draw
+		globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
+	}
+	for (auto* target : targets)
+		if (target)
+			target->Release();
+}
+
+void Deferred::CompositeWater(RE::RENDER_TARGET a_target)
+{
+	if (!std::exchange(waterDrawn, false))
+		return;
+	auto* context = globals::d3d::context;
+	auto* renderer = globals::game::renderer;
+	// The next draw may have its inputs and targets bound already
+	std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets{};
+	winrt::com_ptr<ID3D11DepthStencilView> depth;
+	context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), depth.put());
+	context->OMSetRenderTargets(0, nullptr, nullptr);
+	winrt::com_ptr<ID3D11ShaderResourceView> input;
+	context->PSGetShaderResources(0, 1, input.put());
+	ID3D11ShaderResourceView* none = nullptr;
+	context->PSSetShaderResources(0, 1, &none);
+
+	auto& rtgi = globals::features::rtgi;
+	auto* shader = rtgi.loaded ? rtgi.BindWaterComposite() : nullptr;
+	const bool surroundings = shader;
+	if (!surroundings) {
+		shader = GetComputeWaterComposite();
+		VanillaBinding::BindSharedConstantBuffers(VanillaBinding::SharedBuffers::DataOnly);
+		context->CSSetSamplers(0, 1, &linearSampler);
+	}
+	const auto bind = [&](UINT a_slot, ID3D11ShaderResourceView* a_view) { context->CSSetShaderResources(a_slot, 1, &a_view); };
+	bind(11, waterReflection->srv.get());
+	bind(13, REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV));
+	auto* water = REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[a_target].UAV);
+	context->CSSetUnorderedAccessViews(0, 1, &water, nullptr);
+	context->CSSetShader(shader, nullptr, 0);
+	const auto size = Util::GetScreenDispatchCount(true);
+	globals::profiler->BeginPass("WaterComposite");
+	context->Dispatch(size.x, size.y, 1);
+	globals::profiler->EndPass();
+
+	bind(11, nullptr);
+	bind(13, nullptr);
+	ID3D11UnorderedAccessView* noOutput = nullptr;
+	context->CSSetUnorderedAccessViews(0, 1, &noOutput, nullptr);
+	ID3D11SamplerState* noSampler = nullptr;
+	context->CSSetSamplers(0, 1, &noSampler);
+	context->CSSetShader(nullptr, nullptr, 0);
+	if (surroundings)
+		rtgi.UnbindWaterComposite();
+
+	auto* before = input.get();
+	context->PSSetShaderResources(0, 1, &before);
+	auto restored = targets;
+	if (restored[1] == waterReflectionTarget.get())
+		restored[1] = nullptr;
+	context->OMSetRenderTargets(static_cast<UINT>(restored.size()), restored.data(), depth.get());
+	globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
+	for (auto* target : targets)
+		if (target)
+			target->Release();
 }
 
 void Deferred::Hooks::PostWater_SetCamera::thunk(void* graphicsState, RE::NiCamera* camera, uint32_t flags)
 {
 	func(graphicsState, camera, flags);
-	if (globals::features::rtgi.loaded && globals::state->inWorld)
-		globals::features::rtgi.CompositeWater(RE::RENDER_TARGETS::kMAIN);
+	if (globals::state->inWorld)
+		globals::deferred->CompositeWater(RE::RENDER_TARGETS::kMAIN);
 	globals::features::viewAtmosphere.CompositeAfterWater();
 }
 
@@ -859,4 +965,13 @@ void Deferred::Hooks::Renderer_ResetState::thunk(void* This)
 {
 	func(This);
 	VanillaBinding::BindSharedConstantBuffers();
+}
+
+ID3D11ComputeShader* Deferred::GetComputeWaterComposite()
+{
+	if (!waterCompositeCS) {
+		logger::debug("Compiling WaterCompositeCS");
+		waterCompositeCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\WaterCompositeCS.hlsl", {}, "cs_5_0"));
+	}
+	return waterCompositeCS;
 }

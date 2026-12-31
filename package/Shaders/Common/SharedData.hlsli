@@ -52,9 +52,9 @@ namespace SharedData
 		float FogScale;
 		float FogPower;
 		float FogMost;
-		float TerrainMipBias;  // MipBias for terrain virtual texture pages, eased towards 0 while their pool is too small
-		float pad0;
-		float3 FlashAmbient;  // The part of the ambient light that is lightning. See GetFlash
+		float TerrainMipBias;        // MipBias for terrain virtual texture pages, eased towards 0 while their pool is too small
+		bool DefersWaterReflection;  // WaterCompositeCS.hlsl adds the reflections of water in the world
+		float3 FlashAmbient;         // The part of the ambient light that is lightning. See GetFlash
 		float pad1;
 	};
 
