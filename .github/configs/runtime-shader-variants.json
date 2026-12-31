@@ -59,10 +59,7 @@
             { "profile": "ps_5_0", "defines": ["SHELL_FIELDS"] },
             { "profile": "ps_5_0", "defines": ["SHELL_FIELDS", "PHYSICAL_SKY", "EXP_HEIGHT_FOG"] }
         ],
-        "RTGI/BakeCS.hlsl": [
-            { "defines": [] },
-            { "defines": ["LANDSCAPE"] }
-        ],
+        "RTGI/BakeCS.hlsl": [{ "defines": [] }, { "defines": ["LANDSCAPE"] }],
         "RTGI/DebugCS.hlsl": [
             { "defines": [] },
             { "defines": ["CLOUD_SHADOWS", "TERRAIN_SHADOWS"] },
