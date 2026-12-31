@@ -153,8 +153,10 @@ hits without a cell each save at most 0.04 ms.
 ### Blur
 
 The width of the lobe on screen follows from the roughness, the distance to what is reflected and the distance to the
-camera, so a reflection is sharp where an object touches the floor. `BlurMirrorsCS` takes up to 12 areas to each side,
-and leaves some out if the lobe is wider. A sample counts by how far the point that its ray has hit is from the middle
+camera, so a reflection is sharp where an object touches the floor. `BlurMirrorsCS` takes up to 12 areas to each side.
+If the lobe is wider, it leaves some out, the more the further away, and others in each frame. Each sample then counts
+for all areas that it stands for. The area itself is no exception, or horizontal and vertical lines would remain that
+only one of the two runs has blurred. A sample also counts by how far the point that its ray has hit is from the middle
 of the lobe, with the shape of a GGX lobe, which has long tails. Only areas on the same plane that face nearly the same
 way count. Seen at an angle, the lobe is longer in the plane of the reflection. The blur always has a width of at least
 0.9 areas, which hides their grid.

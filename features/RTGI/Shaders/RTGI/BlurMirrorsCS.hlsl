@@ -266,17 +266,19 @@ namespace RTGI
 		float spread = sqrt(raw * raw + NARROWEST * NARROWEST), slopes = max(Square(spread / widest), 1e-8), rough = Square(raw / spread);
 		float power = lerp(POWERS.x, POWERS.y, rough), wide = lerp(DEVIATIONS.x, DEVIATIONS.y, rough) * spread;
 
-		int stride = max(int(ceil(wide / float(EACH_SIDE))), 1), most = min(int(ceil(wide / float(stride))), EACH_SIDE);
-		// Where samples are left out, others are in each frame, except that of the area itself: on something narrow, all others can belong
-		// to other surfaces. TURN has no factor in common with any stride
-		static const uint TURN = 7919;
-		int shift = int(SharedData::FrameCount * TURN % uint(stride)) - stride / 2;
+		// A wide blur leaves areas out, the more the further away, and others in each frame. Every sample counts for the areas that it stands
+		// for. If that of the area itself counted for more, an image that is only blurred along one axis would remain, which shows as lines.
+		// It is always there, as on something narrow all others can belong to other surfaces
+		int most = min(int(ceil(wide)), EACH_SIDE);
+		static const uint GOLDEN = 2654435769u;  // Golden ratio, as a share of 2^32
+		float widen = max(wide / float(EACH_SIDE) - 1.0, 0.0), shift = float(SharedData::FrameCount * GOLDEN) / 4294967296.0 - 0.5;
 		float4 light = 0.0;
 		float weightSum = 0.0;
 		float2 brightest = 0.0;  // Luminance with its weight, and the weight
 		[loop] for (int i = -most; i <= most; i++)
 		{
-			int offset = i ? i * stride + shift : 0;
+			float turn = float(i) + shift, outward = Square(turn / float(EACH_SIDE));
+			int offset = i ? int(round(turn * (1.0 + widen * outward))) : 0;
 			[branch] if (LoadTap(area + offset * STEP, on, face, normal, tolerance, tap))
 			{
 				// The slope that the surface would need to reflect that point to the camera
@@ -285,7 +287,7 @@ namespace RTGI
 				float lobe = pow(1.0 + tangent / slopes, -power);
 				float away = dot(tap.place - AreaMiddle(area), float2(STEP)) / (wide * float(MIRROR_AREA));
 				float window = Square(saturate(1.0 - away * away));
-				float weight = window * lobe;
+				float weight = window * lobe * (1.0 + 3.0 * widen * outward);
 				light += weight * tap.light;
 				weightSum += weight;
 				float bright = weight * Color::RGBToLuminance(tap.light.rgb);
