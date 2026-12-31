@@ -63,7 +63,6 @@ namespace
 	constexpr uint kIrradianceTile = 8;
 	constexpr uint kDistanceTile = 16;
 	constexpr uint kRadianceTexels = 10;
-	constexpr uint kBlock = 8;
 	constexpr uint kReflectionArea = 4;
 	constexpr uint kReflectionTile = 8;
 	constexpr uint kReflectionLayers = 2;  // Mirrors ReflectionRays.hlsli
@@ -846,19 +845,6 @@ void RTGI::CreateResources()
 	} else {
 		logger::error("[RTGI] No ambient occlusion: cannot load Shaders/RTGI/CORTAO/OccluderLookup.dds ({:08X})", static_cast<std::uint32_t>(result));
 	}
-	const uint blocks = DivideRoundUp(width, kBlock) * DivideRoundUp(height, kBlock);
-	blockPixels = MakeBuffer<uint>(blocks * 2, "RTGI::BlockPixels");
-	struct BlockSample  // Mirrors Screen.hlsli
-	{
-		float3 root;
-		uint normal;
-		float3 position;
-		float3 slope[3];
-	};
-	blockSamples = MakeBuffer<BlockSample>(blocks * 2, "RTGI::BlockSamples");
-	missedPixels = MakeBuffer<uint>(width * height, "RTGI::MissedPixels");
-
-	missedArguments = MakeArguments(kArguments, "RTGI::MissedArguments");
 	areaArguments = MakeArguments(kAreaPasses * kArguments, "RTGI::AreaArguments");
 	// Mirrors ReflectionRays.hlsli: the areas come first, then the tiles, then the rays
 	reflectionAreas = MakeBuffer<uint>((2 + kReflectionLayers) * areasX * areasY, "RTGI::ReflectionAreas");
@@ -906,7 +892,7 @@ void RTGI::CreateResources()
 		// Read and written every frame. Where video memory runs out, the game's textures give way first
 		(*texture)->resource->SetEvictionPriority(DXGI_RESOURCE_PRIORITY_HIGH);
 	}
-	for (const auto* buffer : { &rays, &rayCells, &shownRays, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &blockPixels, &blockSamples, &missedPixels, &reflectionAreas, &tracedTiles, &probeHarmonics, &harmonicLobes, &harmonicSolution })
+	for (const auto* buffer : { &rays, &rayCells, &shownRays, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &reflectionAreas, &tracedTiles, &probeHarmonics, &harmonicLobes, &harmonicSolution })
 		fixedBytes += Util::ResourceBytes(ResourceOf((*buffer)->SRV()).get());
 	for (const auto* textures : { &blurredReflections, &reflectionReach, &reflectionTrend })
 		for (const auto& texture : *textures)
@@ -996,10 +982,8 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 		L"Data\\Shaders\\RTGI\\MoveProbesCS.hlsl",
 		L"Data\\Shaders\\RTGI\\FilterSkyCS.hlsl",
 		L"Data\\Shaders\\RTGI\\FarFieldCS.hlsl",
-		L"Data\\Shaders\\RTGI\\SelectBlocksCS.hlsl",
-		L"Data\\Shaders\\RTGI\\GatherBlocksCS.hlsl",
-		L"Data\\Shaders\\RTGI\\UpscaleCS.hlsl",
-		L"Data\\Shaders\\RTGI\\GatherMissedCS.hlsl",
+		L"Data\\Shaders\\RTGI\\MarkProbesCS.hlsl",
+		L"Data\\Shaders\\RTGI\\GatherPixelsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\GatherVolumeCS.hlsl",
 		L"Data\\Shaders\\RTGI\\SelectReflectionsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\SelectReflectionsCS.hlsl",
@@ -1242,7 +1226,6 @@ void RTGI::UpdateConstants()
 	data.frame = static_cast<uint>(probeFrame);
 	data.restart = restart;
 	data.dimensions = { static_cast<uint>(std::ceil(size.x)), static_cast<uint>(std::ceil(size.y)) };
-	data.blocksX = DivideRoundUp(data.dimensions.x, kBlock);
 	renderSize = { data.dimensions.x, data.dimensions.y };
 	data.hysteresis = settings.Hysteresis;
 	data.frameTime = FrameTime();
@@ -1416,8 +1399,8 @@ void RTGI::UpdateProbes()
 	auto* masks = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[MASKS].SRV);
 	context->CSSetShaderResources(kMasksView, 1, &masks);
 	const auto size = Util::GetScreenDispatchCount(true);
-	Bind({}, { blockPixels->UAV(), probeUse->UAV(), requests->UAV(), requestArguments->uav.get(), probeTable->uav.get() });
-	Run(kSelectBlocks, "RTGI::SelectBlocks", size.x, size.y);
+	Bind({}, { probeUse->UAV(), requests->UAV(), requestArguments->uav.get(), probeTable->uav.get() });
+	Run(kMarkProbes, "RTGI::MarkProbes", size.x, size.y);
 	ReleaseViews();
 	Bind({}, { probeTable->uav.get(), requests->UAV(), requestArguments->uav.get() });
 	Run(kRequestNear, "RTGI::RequestNear", kNearCounts.x * kNearCounts.y * kNearCounts.z / kGroup);
@@ -1603,15 +1586,9 @@ void RTGI::GatherScreen()
 	auto* farField = farFieldTexture->srv.get();
 	context->CSSetShaderResources(kForwardFarFieldView, 1, &farField);
 	const auto size = Util::GetScreenDispatchCount(true);
-	constexpr uint kGatherGroup = 64;
 	if (settings.DiffuseLight) {
-		Bind({ blockPixels->SRV() }, { blockSamples->UAV() });
-		Run(kGatherBlocks, "RTGI::GatherBlocks", DivideRoundUp(size.x * size.y * 2, kGatherGroup));
-		ClearArguments(*missedArguments);
-		Bind({ blockSamples->SRV() }, { irradianceTexture->uav.get(), missedArguments->uav.get(), missedPixels->UAV() });
-		Run(kUpscale, "RTGI::Upscale", size.x, size.y);
-		Bind({ missedPixels->SRV(), missedArguments->srv.get() }, { irradianceTexture->uav.get(), probeUse->UAV(), requests->UAV(), requestArguments->uav.get(), probeTable->uav.get() });
-		RunIndirect(kGatherMissed, "RTGI::GatherMissed", missedArguments->resource.get());
+		Bind({}, { irradianceTexture->uav.get(), probeUse->UAV(), requests->UAV(), requestArguments->uav.get(), probeTable->uav.get() });
+		Run(kGatherPixels, "RTGI::GatherPixels", size.x, size.y);
 		// It has written the table, which the next pass reads
 		auto* table = probeTable->srv.get();
 		Bind({}, {});

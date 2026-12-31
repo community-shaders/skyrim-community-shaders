@@ -76,48 +76,49 @@ whenever they have arrived.
 
 ## Source
 
-| Path                                                   | Contents                                                                    |
-| ------------------------------------------------------ | --------------------------------------------------------------------------- |
-| `src/Features/RTGI.cpp`                                | Settings, movement of the grids, turns, passes                              |
-| `src/Features/RTGI/SceneTracker.cpp`                   | Follows the scene graph, manages meshes, materials, top level               |
-| `src/Features/RTGI/SceneBvh.cpp`                       | Mesh decoding, simplification, BVH building                                 |
-| `features/RTGI/Shaders/RTGI/BakeCS.hlsl`               | Bakes materials to the corners of the triangles                             |
-| `features/RTGI/Shaders/RTGI/PoseCS.hlsl`               | Poses characters and skinned scenery                                        |
-| `src/Features/RTGI/LightGrid.cpp`                      | Lists of the lights that reach each part of the world                       |
-| `features/RTGI/Shaders/RTGI/Common.hlsli`              | Grids, layout of the maps, ray directions                                   |
-| `features/RTGI/Shaders/RTGI/SelectBlocksCS.hlsl`       | Picks the pixels that gather diffuse light, marks and requests their probes |
-| `features/RTGI/Shaders/RTGI/RequestNearCS.hlsl`        | Requests the probes around the camera                                       |
-| `features/RTGI/Shaders/RTGI/PlaceProbesCS.hlsl`        | Gives requested grid points a probe                                         |
-| `features/RTGI/Shaders/RTGI/ResetProbesCS.hlsl`        | Releases all probes                                                         |
-| `features/RTGI/Shaders/RTGI/ScheduleProbesCS.hlsl`     | Releases probes and picks those to update                                   |
-| `features/RTGI/Shaders/RTGI/SettleProbesCS.hlsl`       | Moves new probes out of geometry before their first light                   |
-| `features/RTGI/Shaders/RTGI/MoveProbesCS.hlsl`         | Moves probes out of geometry, switches off useless ones                     |
-| `features/RTGI/Shaders/RTGI/Placement.hlsli`           | The rays that decide about the place of a probe, for the two above          |
-| `features/RTGI/Shaders/RTGI/TraceProbesCS.hlsl`        | Traces the rays of the probes                                               |
-| `features/RTGI/Shaders/RTGI/Bvh.hlsli`                 | Traversal                                                                   |
-| `features/RTGI/Shaders/RTGI/Shading.hlsli`             | Lighting of ray hits                                                        |
-| `features/RTGI/Shaders/RTGI/RadianceCache.hlsli`       | Hash table with the light of surfaces that rays hit                         |
-| `features/RTGI/Shaders/RTGI/LightCacheCS.hlsl`         | Lights the cells of the cache                                               |
-| `features/RTGI/Shaders/RTGI/Gather.hlsli`              | Interpolation of the probes, for diffuse light                              |
-| `features/RTGI/Shaders/RTGI/Reflections.hlsli`         | The same for reflections                                                    |
-| `features/RTGI/Shaders/RTGI/Harmonics.hlsli`           | Spherical harmonics with the surroundings of a probe for rough surfaces     |
-| `features/RTGI/Shaders/RTGI/FitRadianceCS.hlsl`        | Computes them                                                               |
-| `features/RTGI/Shaders/RTGI/FarFieldCS.hlsl`           | Renders the light of the probes around the camera into a small cube map     |
-| `features/RTGI/Shaders/RTGI/FilterSkyCS.hlsl`          | Blurs the sky of the game's cube map for rough surfaces                     |
-| `features/RTGI/Shaders/RTGI/Occlusion*CS.hlsl`         | Ambient occlusion: depth in coarser steps, CORTAO, spatial filter           |
-| `features/RTGI/Shaders/RTGI/Forward.hlsli`             | Entry points for the game's shaders                                         |
-| `features/RTGI/Shaders/RTGI/GatherVolumeCS.hlsl`       | Fills the volume of light for effects, particles, water and fog             |
-| `features/RTGI/Shaders/RTGI/LightVolume.hlsli`         | Reads that volume                                                           |
-| `features/RTGI/Shaders/RTGI/ReflectionRays.hlsli`      | Shared code of the passes for reflections on screen                         |
-| `features/RTGI/Shaders/RTGI/SelectReflectionsCS.hlsl`  | Picks the areas of 4x4 pixels and the pixel of each that sends the ray      |
-| `features/RTGI/Shaders/RTGI/ReflectionDepthCS.hlsl`    | Depth in coarser steps, for the rays over the screen                        |
-| `features/RTGI/Shaders/RTGI/FollowReflectionsCS.hlsl`  | Follows reflections over the screen                                         |
-| `features/RTGI/Shaders/RTGI/TraceReflectionsCS.hlsl`   | Follows into the scene those that the screen does not show                  |
-| `features/RTGI/Shaders/RTGI/FillReflectionsCS.hlsl`    | Gives what they have found to the areas of 4x4 pixels                       |
-| `features/RTGI/Shaders/RTGI/BlurReflectionsCS.hlsl`    | Blurs them by the roughness and keeps their history                         |
-| `features/RTGI/Shaders/RTGI/UpscaleReflectionsCS.hlsl` | Gives each pixel its reflection, with its normal map                        |
-| `features/RTGI/Shaders/RTGI/WaterReflections.hlsli`    | What water reflects of its surroundings                                     |
-| `package/Shaders/WaterCompositeCS.hlsl`                | Adds the reflections to water, also without RTGI                            |
+| Path                                                   | Contents                                                                |
+| ------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `src/Features/RTGI.cpp`                                | Settings, movement of the grids, turns, passes                          |
+| `src/Features/RTGI/SceneTracker.cpp`                   | Follows the scene graph, manages meshes, materials, top level           |
+| `src/Features/RTGI/SceneBvh.cpp`                       | Mesh decoding, simplification, BVH building                             |
+| `features/RTGI/Shaders/RTGI/BakeCS.hlsl`               | Bakes materials to the corners of the triangles                         |
+| `features/RTGI/Shaders/RTGI/PoseCS.hlsl`               | Poses characters and skinned scenery                                    |
+| `src/Features/RTGI/LightGrid.cpp`                      | Lists of the lights that reach each part of the world                   |
+| `features/RTGI/Shaders/RTGI/Common.hlsli`              | Grids, layout of the maps, ray directions                               |
+| `features/RTGI/Shaders/RTGI/MarkProbesCS.hlsl`         | Marks the probes that the screen needs, and requests missing ones       |
+| `features/RTGI/Shaders/RTGI/RequestNearCS.hlsl`        | Requests the probes around the camera                                   |
+| `features/RTGI/Shaders/RTGI/PlaceProbesCS.hlsl`        | Gives requested grid points a probe                                     |
+| `features/RTGI/Shaders/RTGI/ResetProbesCS.hlsl`        | Releases all probes                                                     |
+| `features/RTGI/Shaders/RTGI/ScheduleProbesCS.hlsl`     | Releases probes and picks those to update                               |
+| `features/RTGI/Shaders/RTGI/SettleProbesCS.hlsl`       | Moves new probes out of geometry before their first light               |
+| `features/RTGI/Shaders/RTGI/MoveProbesCS.hlsl`         | Moves probes out of geometry, switches off useless ones                 |
+| `features/RTGI/Shaders/RTGI/Placement.hlsli`           | The rays that decide about the place of a probe, for the two above      |
+| `features/RTGI/Shaders/RTGI/TraceProbesCS.hlsl`        | Traces the rays of the probes                                           |
+| `features/RTGI/Shaders/RTGI/Bvh.hlsli`                 | Traversal                                                               |
+| `features/RTGI/Shaders/RTGI/Shading.hlsli`             | Lighting of ray hits                                                    |
+| `features/RTGI/Shaders/RTGI/RadianceCache.hlsli`       | Hash table with the light of surfaces that rays hit                     |
+| `features/RTGI/Shaders/RTGI/LightCacheCS.hlsl`         | Lights the cells of the cache                                           |
+| `features/RTGI/Shaders/RTGI/Gather.hlsli`              | Interpolation of the probes, for diffuse light                          |
+| `features/RTGI/Shaders/RTGI/GatherPixelsCS.hlsl`       | Diffuse light of each pixel                                             |
+| `features/RTGI/Shaders/RTGI/Reflections.hlsli`         | The same for reflections                                                |
+| `features/RTGI/Shaders/RTGI/Harmonics.hlsli`           | Spherical harmonics with the surroundings of a probe for rough surfaces |
+| `features/RTGI/Shaders/RTGI/FitRadianceCS.hlsl`        | Computes them                                                           |
+| `features/RTGI/Shaders/RTGI/FarFieldCS.hlsl`           | Renders the light of the probes around the camera into a small cube map |
+| `features/RTGI/Shaders/RTGI/FilterSkyCS.hlsl`          | Blurs the sky of the game's cube map for rough surfaces                 |
+| `features/RTGI/Shaders/RTGI/Occlusion*CS.hlsl`         | Ambient occlusion: depth in coarser steps, CORTAO, spatial filter       |
+| `features/RTGI/Shaders/RTGI/Forward.hlsli`             | Entry points for the game's shaders                                     |
+| `features/RTGI/Shaders/RTGI/GatherVolumeCS.hlsl`       | Fills the volume of light for effects, particles, water and fog         |
+| `features/RTGI/Shaders/RTGI/LightVolume.hlsli`         | Reads that volume                                                       |
+| `features/RTGI/Shaders/RTGI/ReflectionRays.hlsli`      | Shared code of the passes for reflections on screen                     |
+| `features/RTGI/Shaders/RTGI/SelectReflectionsCS.hlsl`  | Picks the areas of 4x4 pixels and the pixel of each that sends the ray  |
+| `features/RTGI/Shaders/RTGI/ReflectionDepthCS.hlsl`    | Depth in coarser steps, for the rays over the screen                    |
+| `features/RTGI/Shaders/RTGI/FollowReflectionsCS.hlsl`  | Follows reflections over the screen                                     |
+| `features/RTGI/Shaders/RTGI/TraceReflectionsCS.hlsl`   | Follows into the scene those that the screen does not show              |
+| `features/RTGI/Shaders/RTGI/FillReflectionsCS.hlsl`    | Gives what they have found to the areas of 4x4 pixels                   |
+| `features/RTGI/Shaders/RTGI/BlurReflectionsCS.hlsl`    | Blurs them by the roughness and keeps their history                     |
+| `features/RTGI/Shaders/RTGI/UpscaleReflectionsCS.hlsl` | Gives each pixel its reflection, with its normal map                    |
+| `features/RTGI/Shaders/RTGI/WaterReflections.hlsli`    | What water reflects of its surroundings                                 |
+| `package/Shaders/WaterCompositeCS.hlsl`                | Adds the reflections to water, also without RTGI                        |
 
 ## Cost
 
@@ -127,31 +128,31 @@ game renders 1280x720 pixels, upscaled to 1920x1080.
 | Place                                                             | Time       |
 | ----------------------------------------------------------------- | ---------- |
 | Dragonsreach                                                      | 0.7        |
-| Dragonsreach, floor polished to a roughness of 0.25               | 1.2        |
-| Dragonsreach, every surface made of metal with a roughness of 0.3 | 1.6        |
+| Dragonsreach, floor polished to a roughness of 0.25               | 1.1        |
+| Dragonsreach, every surface made of metal with a roughness of 0.3 | 1.4        |
 | The Bannered Mare                                                 | 0.6 to 0.8 |
-| Whiterun, outside of its walls                                    | 0.9        |
-| Riverwood                                                         | 0.8 to 1.3 |
+| Whiterun, outside of its walls                                    | 0.7 to 0.9 |
+| Riverwood                                                         | 0.9 to 1.4 |
 | Dawnstar                                                          | 0.9 to 1.4 |
 | Dawnstar's harbour, half of the picture water                     | 1.7        |
-| Markarth, with its streams                                        | 0.9 to 1.1 |
+| Markarth, with its streams                                        | 0.8 to 1.1 |
 
-Reflections on surfaces, with all their passes, are 0.54 ms of this on the polished floor and 0.91 ms with every surface
-made of metal, which is the worst case. In the harbour, those of water are another 0.38 ms. The largest passes:
+Reflections on surfaces, with all their passes, are 0.50 ms of this on the polished floor and 0.78 ms with every surface
+made of metal, which is the worst case. In the harbour, those of water are another 0.39 ms. The largest passes:
 
 | Pass                  | Floor | Metal | Work                                                             |
 | --------------------- | ----- | ----- | ---------------------------------------------------------------- |
-| `TraceReflections`    | 0.16  | 0.21  | Reflected rays into the scene, for what the screen does not show |
-| `SelectReflections`   | 0.11  | 0.15  | Picks the pixels that send a reflected ray                       |
-| `RefitNodes`          | 0.10  | 0.10  | Fits the BVH of characters to their pose                         |
-| `BlurReflectionsDown` | 0.10  | 0.20  | Second half of the blur of reflections, and their history        |
-| `LightCache`          | 0.07  | 0.07  | Lights what the rays of the probes have hit                      |
-| `TraceProbes`         | 0.07  | 0.06  | Rays of the probes                                               |
+| `TraceReflections`    | 0.16  | 0.20  | Reflected rays into the scene, for what the screen does not show |
+| `GatherPixels`        | 0.11  | 0.13  | Diffuse light of each pixel                                      |
+| `SelectReflections`   | 0.10  | 0.14  | Picks the pixels that send a reflected ray                       |
+| `BlurReflectionsDown` | 0.09  | 0.12  | Second half of the blur of reflections, and their history        |
 | `Occlusion`           | 0.07  | 0.07  | Ambient occlusion                                                |
-| `BlurReflections`     | 0.07  | 0.12  | First half of the blur                                           |
-| `Upscale`             | 0.05  | 0.05  | Diffuse light of each pixel                                      |
-| `UpscaleReflections`  | 0.05  | 0.12  | Reflection of each pixel                                         |
-| `FollowReflections`   | 0.04  | 0.09  | Follows reflections over the screen                              |
+| `RefitNodes`          | 0.07  | 0.06  | Fits the BVH of characters to their pose                         |
+| `LightCache`          | 0.06  | 0.06  | Lights what the rays of the probes have hit                      |
+| `TraceProbes`         | 0.06  | 0.06  | Rays of the probes                                               |
+| `BlurReflections`     | 0.05  | 0.09  | First half of the blur                                           |
+| `UpscaleReflections`  | 0.04  | 0.11  | Reflection of each pixel                                         |
+| `FollowReflections`   | 0.04  | 0.08  | Follows reflections over the screen                              |
 
 The passes of the probes only run in one of three frames, and their time is spread over all. It hardly depends on _Probe
 Updates per Second_: between 750 and 6000 it differs by about 0.1 ms.
@@ -170,8 +171,8 @@ milliseconds.
 | Rays of a turn                                                    | 12                 | 12                  |
 | Occlusion                                                         | 12                 | 26                  |
 | Reflections                                                       | 10                 | 24                  |
-| Diffuse light                                                     | 9                  | 20                  |
-| All                                                               | 219                | 258                 |
+| Diffuse light                                                     | 4                  | 8                   |
+| All                                                               | 214                | 246                 |
 
 The last three have the size of the output, also with an upscaler. The buffers of the scene grow by half when a place
 does not fit, and keep that size until the game exits. The largest of the places measured filled four fifths of them.

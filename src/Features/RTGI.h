@@ -14,9 +14,9 @@ struct RTGIResources
 	std::unique_ptr<ConstantBuffer> constantBuffer;
 	std::unique_ptr<StructuredBuffer> forwardGrid, lightCells;
 	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, probeUse, probeInfo, probeOffset, probeCell, probeAge, freeProbes, probeCounts, requests;
-	std::unique_ptr<StructuredBuffer> blockPixels, blockSamples, missedPixels, reflectionAreas, tracedTiles;
+	std::unique_ptr<StructuredBuffer> reflectionAreas, tracedTiles;
 	std::unique_ptr<StructuredBuffer> cacheSlots, cacheFree, cacheDirect, cacheIndirect, cacheState, cacheUpdates, cacheLit, rayCells, shownRays;
-	std::unique_ptr<Buffer> traceArguments, requestArguments, missedArguments, areaArguments, reflectionArguments, cacheArguments, probeTable;
+	std::unique_ptr<Buffer> traceArguments, requestArguments, areaArguments, reflectionArguments, cacheArguments, probeTable;
 	std::unique_ptr<Texture2D> irradianceAtlas, distanceAtlas, radianceAtlas, skyAtlas, irradianceTexture, reflectionDepth, reflectionSamples, waterRanges;
 	std::unique_ptr<Texture2D> reflectionPixels, smoothPixels;                                       ///< Which pixels of the areas have a ray, and its normal before and after smoothing
 	std::unique_ptr<Texture2D> reflectionRest, tracedReflections, tracedPixels;                      ///< See FollowReflectionsCS.hlsl and TraceReflectionsCS.hlsl
@@ -181,7 +181,6 @@ private:
 		uint frame;
 		uint restart;
 		DirectX::XMUINT2 dimensions;
-		uint blocksX;
 		float hysteresis;
 		float normalBias;
 		float viewBias;
@@ -198,11 +197,11 @@ private:
 		uint skyFace;
 		float effectsWeight;
 		float turnTime;
+		float3 sunLight;
+		float lightFade;
 		uint turn;
 		uint reflections;
-		float lightFade;
-		float3 sunLight;
-		float pad0;
+		float2 pad0;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -244,10 +243,8 @@ private:
 		kMove,
 		kFilterSky,
 		kFarField,
-		kSelectBlocks,
-		kGatherBlocks,
-		kUpscale,
-		kGatherMissed,
+		kMarkProbes,
+		kGatherPixels,
 		kGatherVolume,
 		kSelectReflections,
 		kSelectWater,

@@ -14,23 +14,18 @@ Light off.
 
 ## Diffuse light
 
-Gathering means reading eight probes for every pixel, which is too much. It runs in four passes:
+`GatherPixelsCS` blends the eight probes around the surface for every pixel, towards the pixel's normal and away from
+it. The square root of the light changes about linearly with the direction, so these two also give the light of leaves,
+which comes through their back in part, and that for the longer normal of [ambient occlusion](#ambient-occlusion).
 
-1. `SelectBlocksCS` splits each block of 8x8 pixels into a near and a far layer and picks one pixel of each. It also marks
-   and requests the probes these pixels need.
-2. `GatherBlocksCS` gathers the light for the picked pixels, along the normal and three directions tilted from it by 60
-   degrees. A sample stores the linear function of the direction that fits all four. Leaves also get light through their
-   back, so there the four directions are those of a tetrahedron.
-3. `UpscaleCS` blends the samples of the nearest four blocks for each pixel, weighted by plane distance and normal, and
-   evaluates the result for the pixel's own normal. This keeps the detail of normal maps, which one value per block loses.
-4. `GatherMissedCS` gathers directly for pixels that no sample fits, such as thin objects. It also marks and requests
-   their probes, as the first pass may never pick such a pixel.
+Two cheaper ways were tried. Both save about 0.04 ms at 1280x720 pixels, and both flicker on trees, where neighbouring
+pixels show leaves of different depth and direction. The errors are those in Riverwood against the blend for every
+pixel, which itself changes by 1.9 % from picture to picture:
 
-The function is fitted to the square root of the light, which varies less than the light itself. The four directions
-share the probes and their weights, so they cost little more than one.
-
-Indoors the result differs from gathering in every pixel by about 1 of 255 on average. Few pixels are left for the last
-pass, so trying smaller blocks for them first would cost more than it saves.
+| Method                                                                       | Mean error | Largest 1 % |
+| ---------------------------------------------------------------------------- | ---------- | ----------- |
+| One or two pixels per 8x8, the others filled in by their distance and normal | 5.2 %      | 48 %        |
+| One of the eight probes per pixel, picked at random by its weight            | 4.6 %      | 44 %        |
 
 ### Weight of a probe
 

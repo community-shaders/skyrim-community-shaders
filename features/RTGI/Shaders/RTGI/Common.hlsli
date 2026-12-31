@@ -7,7 +7,7 @@
 // World space probes on nested grids around the camera, each with twice the spacing of the one before. The last one covers
 // the loaded cells. Probes come from a fixed pool and are only assigned to grid points
 // near the camera and to those that the screen needs; ProbeTable maps grid points to probes. Everything about them is
-// decided on the GPU: SelectBlocksCS and RequestNearCS request them, PlaceProbesCS and ScheduleProbesCS assign, release and
+// decided on the GPU: MarkProbesCS and RequestNearCS request them, PlaceProbesCS and ScheduleProbesCS assign, release and
 // select them. An update traces all rays of a probe and blends the result into its maps. It takes a turn of three frames, see
 // RTGI::Phase. New probes come first, the others take turns, distant ones less often. Until a new one has light, FarField.hlsli stands in.
 // Lengths are in game units, positions are absolute unless named otherwise, and radiance is linear.
@@ -33,7 +33,6 @@ namespace RTGI
 	static const uint DISTANCE_TILE = 16;
 	static const uint RADIANCE_TEXELS = 10;        // Without a border, as nothing filters it
 	static const float RADIANCE_SHARPNESS = 0.35;  // Cosine power of a texel's lobe over the square of the texels per side. With narrower ones a light would count more or less by how near it is to a texel
-	static const uint BLOCK = 8;                   // Upscaling block side in pixels
 	static const float IRRADIANCE_GAMMA = 5.0;     // Stored as (E / most)^(1 / gamma), so that blending is perceptually even
 	static const float LEAF_OCCLUSION = 0.7;       // Share of the ambient occlusion on leaves. They are partly transparent, and their gaps are missing from the occluders
 	static const float MOST_IRRADIANCE = 32.0;     // Largest value the 10 bit irradiance map can hold
@@ -95,7 +94,6 @@ namespace RTGI
 		uint Frame;
 		uint Restart;  // 1: all probes start again, as the scene has changed. 2: all light has changed
 		uint2 Dimensions;
-		uint BlocksX;
 		float Hysteresis;  // Share of its history a probe keeps per update, if there were 60 per second
 		float NormalBias;  // In the finest grid, like the next
 		float ViewBias;
@@ -112,10 +110,10 @@ namespace RTGI
 		uint SkyFace;            // First face of the sky that is prefiltered in this frame
 		float EffectsWeight;     // Of the last frame's effects in reflections, from the game's settings
 		float TurnTime;          // Seconds between this turn and the last
+		float3 SunLight;         // For ray hits. SharedData::DirLightColor, but without flashes of lightning
+		float LightFade;         // How much faster than usual old light is forgotten, per second, as the time of day runs fast
 		uint Turn;               // Counts how often probes were chosen for an update. Tracing, lighting and storing them take a frame each, see RTGI::Phase
 		uint Reflections;        // The settings. 1: on, 2: with characters and loose objects that are not on screen
-		float LightFade;         // How much faster than usual old light is forgotten, per second, as the time of day runs fast
-		float3 SunLight;         // For ray hits. SharedData::DirLightColor, but without flashes of lightning
 	};
 
 #	if defined(PROBE_TABLE)

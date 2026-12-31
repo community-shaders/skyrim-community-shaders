@@ -30,13 +30,15 @@ here, and the random choice would flicker. The last grid fades out over four cel
 
 **Requests.** Pixels mark the probes they read, called _visible_ below, and request the missing ones. In the last cell
 of a grid they do this for both grids. A request changes the table entry of the point with an atomic operation, so only
-the first one is listed. `SelectBlocksCS` does this in every frame, also for the surface of water in front of a pixel. A
-turn takes at most 8192 requests, and the rest are made again. `PlaceProbesCS` assigns free probes to the listed points
-at the start of the next [turn](#updates), which may be the same frame, so a point has light two to four frames after
-its request. The few pixels that `GatherMissedCS` finds are later in the frame and may wait for five. Until then, pixels
-take the light of the probes that their cell has, or that around the camera if those hold less than a quarter of its
-weight. The rays of probes request none, as their hits take light from the [radiance cache](shading.md#radiance-cache).
-Only water that they pass reflects the light of probes, of those that exist.
+the first one is listed. `MarkProbesCS` does this in every frame for one or two pixels of each block of 8x8, the nearer
+and the farther ones, and for the surface of water in front of them. A turn takes at most 8192 requests, and the rest
+are made again. `PlaceProbesCS` assigns free probes to the listed points at the start of the next [turn](#updates),
+which may be the same frame, so a point has light two to four frames after its request. Thin objects may never be
+picked, so `GatherPixelsCS` also marks one probe per pixel, another in each frame. Those requests are later in the frame
+and may wait for five. Until then, pixels take the light of the probes that their cell has, or that around the camera if
+those hold less than a quarter of its weight. The rays of probes request none, as their hits take light from the
+[radiance cache](shading.md#radiance-cache). Only water that they pass reflects the light of probes, of those that
+exist.
 
 **Near the camera.** The 16x16x8 points of the finest grid around the camera always have a probe, so that light is ready
 when the camera turns. `RequestNearCS` requests them in every frame.

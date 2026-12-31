@@ -79,16 +79,6 @@ namespace RTGI
 		}
 		return normal;
 	}
-
-	// Light at one pixel of a block for any normal: the square root of the irradiance is root + the sum of normal[i] *
-	// slope[i]. Mirrors RTGI::CreateResources
-	struct BlockSample
-	{
-		float3 root;
-		uint normal;
-		float3 position;  // Relative to the camera. 0 for none
-		float3 slope[3];
-	};
 }
 
 #endif  // __RTGI_SCREEN_HLSLI__
