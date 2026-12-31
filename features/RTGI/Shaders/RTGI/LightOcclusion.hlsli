@@ -3,7 +3,7 @@
 
 #include "Common/SharedData.hlsli"
 
-// Occlusion of direct lights, derived from the ambient occlusion
+// Occlusion of the direct lights without a shadow map, derived from the ambient occlusion
 namespace RTGI
 {
 	Texture2D<unorm float4> OcclusionTexture : register(t58);  // Bent normal and visibility

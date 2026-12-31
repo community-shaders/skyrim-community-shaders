@@ -186,6 +186,12 @@ namespace RTGI
 		return normalize(faces[texel.z]);
 	}
 
+	// Whether the pixels before one continue its surface better than those after it, by the depths of two on each side
+	bool ContinuesBefore(float beforeLast, float before, float depth, float after, float afterNext)
+	{
+		return abs(2.0 * before - beforeLast - depth) < abs(2.0 * after - afterNext - depth);
+	}
+
 	// Two unit vectors perpendicular to a direction and to each other
 	void Basis(float3 direction, out float3 across, out float3 along)
 	{

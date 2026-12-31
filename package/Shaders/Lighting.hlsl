@@ -3134,7 +3134,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(RAYTRACED_GI) && defined(DEFERRED)
 	// After the foliage above, whose leaves would let light through what occludes them too
-	dirDetailedShadow *= RTGI::LightVisibility(lightOcclusion, DirLightDirection);
+	[branch] if (!SharedData::HasDirectionalShadows)
+		dirDetailedShadow *= RTGI::LightVisibility(lightOcclusion, DirLightDirection);
 #	endif
 
 	dirDetailedShadow = min(dirDetailedShadow * detailedWindowWeight, windowVisibility);
@@ -3466,7 +3467,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		// Transmission and other soft light keep pointLightShadow: they are lit from behind.
 		float pointLightDetailedShadow = pointLightShadow;
 #			if defined(RAYTRACED_GI) && defined(DEFERRED)
-		pointLightDetailedShadow *= RTGI::LightVisibility(lightOcclusion, normalizedLightDirection);
+		[branch] if (!(light.lightFlags & (LightLimitFix::LightFlags::Shadow | LightLimitFix::LightFlags::LocalShadow)))
+			pointLightDetailedShadow *= RTGI::LightVisibility(lightOcclusion, normalizedLightDirection);
 #			endif
 #			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
 		if (lightIndex >= LightLimitFix::NumStrictLights && (light.lightFlags & LightLimitFix::LightFlags::ContactShadow))

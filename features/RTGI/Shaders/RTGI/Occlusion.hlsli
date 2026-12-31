@@ -47,10 +47,9 @@ namespace RTGI
 		int2 last = int2(Dimensions) - 1;
 		int2 before = max(pixel - along, 0), after = min(pixel + along, last);
 		float d0 = SceneDepthTexture[before], d1 = SceneDepthTexture[after];
-		float error0 = abs(2.0 * d0 - SceneDepthTexture[max(pixel - 2 * along, 0)] - depth);
-		float error1 = abs(2.0 * d1 - SceneDepthTexture[min(pixel + 2 * along, last)] - depth);
+		bool continues = ContinuesBefore(SceneDepthTexture[max(pixel - 2 * along, 0)], d0, depth, d1, SceneDepthTexture[min(pixel + 2 * along, last)]);
 		float3 position = OcclusionPosition(pixel, depth);
-		bool first = all(after == pixel) || (error0 < error1 && all(before != pixel || along == 0));
+		bool first = all(after == pixel) || (continues && all(before != pixel || along == 0));
 		return first ? position - OcclusionPosition(before, d0) : OcclusionPosition(after, d1) - position;
 	}
 

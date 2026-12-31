@@ -1292,7 +1292,7 @@ void RTGI::BindFrame()
 		irradianceTexture->srv.get(),
 		REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[ALBEDO].SRV),
 		REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[MASKS2].SRV),
-		occlusionTexture->srv.get(),
+		GetOcclusion(),
 		nullptr,  // t18 and t22 are only for FitRadianceCS
 		filteredSky->srv.get(),
 		ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,
@@ -1898,7 +1898,7 @@ void RTGI::BindProbes(SetViews a_set, bool a_bind)
 void RTGI::BindForward()
 {
 	BindProbes(&ID3D11DeviceContext::PSSetShaderResources, true);
-	auto* occlusion = occlusionTexture->srv.get();
+	auto* occlusion = GetOcclusion();
 	globals::d3d::context->PSSetShaderResources(kForwardOcclusionView, 1, &occlusion);
 }
 

@@ -244,11 +244,11 @@ light of the probes is read in that direction, as far as the surface is occluded
 describe a cone of open directions, and the share of the specular lobe inside that cone darkens the light of the
 harmonics. What rays find is not darkened: they start at the surface and meet the occluders themselves.
 
-`LightOcclusion.hlsli` darkens the sun and all local lights with it as well, whether or not they have a shadow map. From
-the bent normal and the visibility it derives a horizon around the surface, which is higher on the side away from the
-bent normal, and a light fades out below it. This costs no extra pass. It is only a rough guess of where the occluders
-are: in a test scene with known shadows, the mean error was 8 to 9 %, against 7 to 8 % without any shadow. Grass is left
-out. Screen Space Shadows works as without RTGI, and both multiply.
+Most lamps have no shadow map, and neither has the sun in most interiors. `LightOcclusion.hlsli` darkens these lights
+with it as well. From the bent normal and the visibility it derives a horizon around the surface, which is higher on the
+side away from the bent normal, and a light fades out below it. This costs no extra pass. It is only a rough guess of
+where the occluders are, and it also takes light where nothing blocks it, so lights with a shadow map are left alone.
+Grass is left out. Screen Space Shadows works as without RTGI, and both multiply.
 
 CORTAO takes 8 samples per pixel. The spatial filter removes the noise that temporal anti-aliasing alone would leave.
 The files in `CORTAO` are Carbon Engine's and must stay unchanged apart from include paths.
