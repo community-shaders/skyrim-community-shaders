@@ -24,7 +24,7 @@ RWTexture2D<float2> Output : register(u0);
 struct ContactLight
 {
 	float3 Position;  // Camera-relative
-	float InvRange;   // Shadows reach part of the light's radius
+	float InvRange;   // See LightLimitFix::ContactLight::range
 	float Intensity;
 	float Strength;  // Fades out with distance when there are too many lights
 	float Reach;     // Trace length in units
