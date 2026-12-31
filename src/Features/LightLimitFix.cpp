@@ -307,6 +307,8 @@ void LightLimitFix::SetupResources()
 
 	{
 		strictLightDataCB = new ConstantBuffer(ConstantBufferDesc<StrictLightDataCB>(), "LLF::StrictLightDataCB");
+		// Geometry only uploads changes, and shaders loop over the light count in here.
+		strictLightDataCB->Update(strictLightDataTemp);
 	}
 }
 
