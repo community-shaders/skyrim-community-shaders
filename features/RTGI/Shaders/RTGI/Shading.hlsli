@@ -53,10 +53,6 @@ namespace RTGI
 	static const float TRACED_ERROR = 4.0;      // Largest distance of a traced surface behind the rasterised one
 	static const float FAR = 1e6;
 
-	// Set for hits that a reflection shows directly. They get the light of surfaces on screen. All others only bounce light,
-	// to which the settings for bounced light apply
-	static bool ShownDirectly = false;
-
 	// Snow albedo: the object's snow tint times the mean of the snow texture
 	float3 SnowColor(uint flags)
 	{
@@ -70,7 +66,7 @@ namespace RTGI
 	float3 HitAlbedo(Hit hit, float3 normal)
 	{
 		float3 albedo = Color::LambertAlbedo(HitColor(hit));
-		uint flags = LoadInstance(hit.instance).flags;
+		uint flags = Instances[hit.instance].flags;
 		[branch] if (flags & INSTANCE_SNOW)
 		{
 			// Stands in for the game's noise texture and normal maps, which soften the snow's edge
@@ -81,7 +77,7 @@ namespace RTGI
 		}
 		// Blends towards the water's colour with depth: deep in x, shallow in y
 		if (UnderWater(hit)) {
-			uint4 colors = Samples[LoadInstance(hit.water).firstSample];
+			uint4 colors = Samples[Instances[hit.water].firstSample];
 			float2 depth = WaterDepth(hit);
 			albedo = lerp(albedo, lerp(UnpackColor(colors.y), UnpackColor(colors.x), depth.x), depth.y);
 		}
@@ -95,7 +91,7 @@ namespace RTGI
 		float3 light = 0.0;
 		[branch] if (hit.effect < hit.range)
 		{
-			uint kind = uint(GlowColors[LoadInstance(hit.effectInstance).flags >> 16].w);
+			uint kind = uint(GlowColors[Instances[hit.effectInstance].flags >> 16].w);
 			light = kind == BLENDED ? Color::EffectMult(hit.effectColor) : Color::AdditiveEffect(hit.effectColor, kind == FIRE, kind == SPRITE);
 		}
 		return ColorManagement::SceneToLinear(light);
@@ -227,7 +223,7 @@ namespace RTGI
 	// The colour that light bounces off
 	float3 BounceAlbedo(float3 albedo)
 	{
-		return ShownDirectly ? albedo : pow(abs(albedo), BounceExponent);
+		return pow(abs(albedo), BounceExponent);
 	}
 
 	// Radiance that a surface sends out: what it reflects of the sun and of point lights, and its own glow. Only the sun and the
@@ -237,17 +233,15 @@ namespace RTGI
 	{
 		float3 sunDirection = normalize(SharedData::DirLightDirection.xyz);
 		float3 sun = Color::DirectionalLight(SharedData::DirLightColor.xyz) * saturate(dot(normal, sunDirection));
-		// Without the probes' diffuse light, surfaces on screen keep the game's directional and ambient light
-		bool likeGame = ShownDirectly && GameLight;
-		uint sunMode = likeGame ? 0 : SunMode;
-		if (ShownDirectly && sunMode)
+		// Rays add the one without shadows by themselves, see AddBouncedSun
+		if (SunMode == 1)
 			sun = 0.0;
 		if (any(sun > 0.0))
 			sun *= SunLeft(position);
 
 		static const uint SUN = 0xFFFFFFFF;
 		float3 relative = position - FrameBuffer::CameraPosAdjust.xyz;
-		bool sunCasts = SharedData::HasDirectionalShadows || sunMode == 2;
+		bool sunCasts = SharedData::HasDirectionalShadows || SunMode == 2;
 		// Sums of the lights without and with shadows. Those with shadows share what they add by their own linear light
 		float3 open = sunCasts ? 0.0 : sun, casting = sunCasts ? sun : 0.0;
 		float3 shares = ColorManagement::SceneToLinear(casting), picked = shares, toPicked = sunDirection;
@@ -330,44 +324,10 @@ namespace RTGI
 	LitHit ShadeHit(float3 position, float3 normal, float3 albedo, float3 glow, uint room, uint seed)
 	{
 		LitHit lit = GlowingHit(position, normal, albedo, glow);
-		const bool likeGame = ShownDirectly && GameLight;
-		lit.light = DirectLight(position, normal, BounceAlbedo(albedo), glow, room, seed) + (likeGame ? lit.reflected * FarAmbient(normal, true) : 0.0);
-		if (likeGame || !MultiBounce)
+		lit.light = DirectLight(position, normal, BounceAlbedo(albedo), glow, room, seed);
+		if (!MultiBounce)
 			lit.reflected = 0.0;
 		return lit;
-	}
-
-	// Light that arrives around a hit seen in a reflection, from the probes nearby. Away from the screen there are none. The
-	// probes' rays often hit the same surfaces, so shaders with the radiance cache find it there, and only then use the
-	// ambient light. range: length of the ray
-	float3 AroundHit(LitHit lit, float3 view, float range)
-	{
-		float3 around = 0.0;
-		[branch] if (any(lit.reflected > 0.0))
-		{
-			float3 directions[GATHER_DIRECTIONS];
-			[unroll] for (uint d = 0; d < GATHER_DIRECTIONS; d++)
-			{
-				directions[d] = lit.normal;
-			}
-			Gathered gathered = GatherKnown(lit.position, lit.normal, view, directions, false);
-			around = gathered.light[0];
-			[branch] if (gathered.known < 0.999)
-			{
-				float3 beyond = FarAmbient(lit.normal, false);
-#if defined(CACHE_SLOTS_READ)
-				uint cell = FindCacheCell(lit.position, lit.normal, range);
-				float3 direct, bounced;
-				[branch] if (cell != NO_CELL)
-				{
-					if (ReadCell(cell, direct, bounced))
-						beyond = bounced;
-				}
-#endif
-				around += (1.0 - gathered.known) * beyond;
-			}
-		}
-		return around;
 	}
 
 	// Light that a ray brings through what it hits, so that places without any light do not turn black. In full from a

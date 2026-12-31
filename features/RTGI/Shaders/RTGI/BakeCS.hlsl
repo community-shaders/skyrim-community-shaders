@@ -18,7 +18,6 @@ cbuffer BakeCB : register(b0)
 	float UVDensity;  // Mean length of a triangle in texture coordinates
 	uint AlphaTested;
 	float AlphaThreshold;
-	uint Tint;               // Colour, and in the top 8 bits one of the TINT_ kinds
 	uint ModelSpaceNormals;  // The normal map is relative to the mesh instead of the surface
 	uint Effect;             // Emissive effect. UseTextureAlpha and the Palette and Point constants are only for these
 	uint UseTextureAlpha;
@@ -29,13 +28,10 @@ cbuffer BakeCB : register(b0)
 	uint LinearTextures;    // One bit per layer: it stores linear colours, as the textures of True PBR do
 	uint PointCount;        // For billboards and particles: sample points on the original mesh, whose mean light each plane gets. 0 for others
 	uint Physical;          // A True PBR material
-	float ColorScale;       // Base colour multiplier of Advanced Skin
-	uint pad;
+	uint3 pad;
 	float4 PointPlaces[16];  // Texture coordinates of the points. z: side of the square a point represents
 	float4 PointTints[16];
 };
-
-static const uint TINT_HAIR = 1, TINT_SKIN = 2, TINT_FACE = 3;
 
 struct BakeVertex
 {
@@ -51,8 +47,7 @@ Texture2D<float4> Diffuse[6] : register(t5);
 Texture2D<float4> NormalMap[6] : register(t11);
 #else
 Texture2D<float4> Diffuse : register(t5);
-Texture2D<float4> GlowMap : register(t6);  // The palette for effects, the tint for faces
-Texture2D<float4> FaceDetail : register(t7);
+Texture2D<float4> GlowMap : register(t6);  // The palette for effects
 Texture2D<float4> NormalMap : register(t11);
 #endif
 RWStructuredBuffer<uint4> SamplesRW : register(u0);
@@ -137,27 +132,49 @@ float SampleArea(uint place)
 	return place == CENTRE ? AreaInTexture() : 0.25 * UVDensity * UVDensity;
 }
 
-// Mirrors GetFacegenBaseColor and GetFacegenRGBTintBaseColor in Lighting.hlsl
-float3 TintSkin(float3 color, float3 tint, float3 detail)
+// The game's mips are averaged in sRGB, not in linear light. That darkens textures with strong contrasts and shifts their colour, the more
+// the coarser the mip is. Colours therefore get more taps on large triangles, and mips much finer than the gaps between the taps
+uint ColorTaps(Texture2D<float4> image, uint place, float most = 256.0)
 {
-	tint *= color * 2.0;
-	return saturate((color * color + tint - tint * color) * detail);
+#if defined(LANDSCAPE)
+	return TapCount(place);  // Six layers of soft contrast, on many triangles
+#else
+	static const float TEXELS = 64.0;
+	float2 size;
+	image.GetDimensions(size.x, size.y);
+	return uint(clamp(SampleArea(place) * size.x * size.y / TEXELS, float(TapCount(place)), most));
+#endif
 }
 
-float3 TintSkin(float3 color, float2 uv, uint place)
+// False without a texture
+bool PickColorMip(Texture2D<float4> image, uint place, uint taps, out float mip)
 {
-	uint kind = Tint >> 24;
-	float3 tint = UnpackUnorm4(Tint).rgb, detail = float3(1.01171875, 0.99609375, 1.01171875);
+	bool found = PickMip(image, SampleArea(place), taps, mip);
 #if !defined(LANDSCAPE)
-	[branch] if (kind == TINT_FACE)
-	{
-		float mip;
-		tint = PickMip(GlowMap, SampleArea(place), TapCount(place), mip) ? GlowMap.SampleLevel(LinearWrapSampler, uv, mip).rgb : 0.5;
-		if (PickMip(FaceDetail, SampleArea(place), TapCount(place), mip))
-			detail = 3.984375 * (float3(0.00392156886, 0.0, 0.00392156886) + FaceDetail.SampleLevel(LinearWrapSampler, uv, mip).rgb);
-	}
+	static const float HARMLESS = 1.0, FINER = 4.0;
+	mip = max(min(mip, HARMLESS), mip - FINER);
 #endif
-	return kind == TINT_SKIN || kind == TINT_FACE ? TintSkin(color, tint, detail) : color;
+	return found;
+}
+
+// As Tap, but for any number of taps. They have no pattern that could match one of the texture
+float3 ColorTap(uint place, uint i)
+{
+#if defined(LANDSCAPE)
+	return Tap(place, i);
+#else
+	static const float2 STEP = float2(0.7548776662, 0.5698402910);
+	float2 at = frac(0.5 + float(i + 1) * STEP);
+	float3 tap;
+	if (place == CENTRE) {
+		if (at.x + at.y > 1.0)
+			at = 1.0 - at;
+		tap = float3(MixUV(float3(1.0 - at.x - at.y, at)), RTGI::SampleWeights(at).w);
+	} else {
+		tap = float3(CornerUV[place] + (at - 0.5) * 0.5 * UVDensity, 1.0);
+	}
+	return tap;
+#endif
 }
 
 // Mirrors the vertex colours of Lighting.hlsl: GetPBRVertexColor for True PBR
@@ -174,46 +191,52 @@ float3 TexelColor(float3 color, bool linearInput, bool glow)
 	return linearInput ? Color::LinearToPBRMaterial(color) * Color::PBRLightingScale : color;
 }
 
-// Mirrors the hair colour of Lighting.hlsl, with and without Hair Specular
-float3 TintHair(float3 color, float3 vertexColor)
+// Mean colour of a sample, averaged in linear space. Transparent texels of alpha tested textures are ignored
+float3 MeanColor(Texture2D<float4> image, uint place, bool linearInput)
 {
-	static const float USUAL_MULT = 1.5;  // Default of BaseColorMult, which makes up for the darker lobes of Hair Specular
-	float3 tint = lerp(1.0, UnpackUnorm4(Tint).rgb, vertexColor.g), vertex = 1.0;
-	float saturation = 1.0, scale = 1.0;
-#if defined(CS_HAIR)
-	if (SharedData::hairSpecularSettings.Enabled) {
-		// Black marks accessories, which take neither colour
-		float tinted = step(4.5 / 255.0, max(vertexColor.r, max(vertexColor.g, vertexColor.b)));
-		tint = lerp(1.0, UnpackUnorm4(Tint).rgb, tinted);
-		vertex = lerp(1.0, vertexColor, tinted);
-		saturation = SharedData::hairSpecularSettings.HairSaturation;
-		scale = SharedData::hairSpecularSettings.BaseColorMult / USUAL_MULT;
-	}
-#endif
-	return Color::Saturation(color * ColorManagement::SRGBToWorking(tint) * ColorManagement::SRGBToWorking(vertex), saturation) * scale;
-}
-
-// Mean colour of a sample. Averages finer mips in linear space, as the mips themselves are averaged in gamma space and too
-// dark. Transparent texels of alpha tested textures are ignored
-float3 MeanColor(Texture2D<float4> image, uint place, bool linearInput, bool glow)
-{
+	uint taps = ColorTaps(image, place);
 	float mip;
-	if (!PickMip(image, SampleArea(place), TapCount(place), mip))
-		return glow ? 0.0 : 0.5;
+	if (!PickColorMip(image, place, taps, mip))
+		return 0.5;
 	float3 sum = 0.0;
 	float weightSum = 0.0;
-	[loop] for (uint i = 0; i < TapCount(place); i++)
+	[loop] for (uint i = 0; i < taps; i++)
 	{
-		float3 tap = Tap(place, i);
+		float3 tap = ColorTap(place, i);
 		float4 color = image.SampleLevel(LinearWrapSampler, tap.xy, mip);
-		if (!glow)
-			color.rgb = TintSkin(color.rgb, tap.xy, place);
-		float weight = tap.z * (AlphaTested && !glow ? max(color.a, 1e-3) : 1.0);
-		sum += weight * ColorManagement::SceneToLinear(TexelColor(color.rgb, linearInput, glow));
+		float weight = tap.z * (AlphaTested ? max(color.a, 1e-3) : 1.0);
+		sum += weight * ColorManagement::SceneToLinear(TexelColor(color.rgb, linearInput, false));
 		weightSum += weight;
 	}
 	return ColorManagement::LinearToScene(sum / weightSum);
 }
+
+#if !defined(LANDSCAPE)
+// Mean glow of a sample. Except for True PBR, a texel's glow is multiplied by its colour, but a hit only knows the mean colour. The
+// glow of bright texels therefore counts more, which makes that product right where only parts glow, like the panes of a window
+float3 MeanGlow(uint place, bool linearInput)
+{
+	static const float MOST = 1024.0;  // Small parts can glow brightly
+	uint taps = max(ColorTaps(GlowMap, place, MOST), ColorTaps(Diffuse, place, MOST));
+	float glowMip, colorMip;
+	if (!PickColorMip(GlowMap, place, taps, glowMip))
+		return 0.0;
+	bool colored = PickColorMip(Diffuse, place, taps, colorMip);
+	float3 sum = 0.0, weightSum = 0.0;
+	[loop] for (uint i = 0; i < taps; i++)
+	{
+		float3 tap = ColorTap(place, i), weight = tap.z;
+		float4 color = colored ? Diffuse.SampleLevel(LinearWrapSampler, tap.xy, colorMip) : 1.0;
+		if (AlphaTested)
+			weight *= max(color.a, 1e-3);
+		if (!Physical)
+			weight *= max(ColorManagement::SceneToLinear(TexelColor(color.rgb, linearInput, false)), 1e-4);
+		sum += weight * ColorManagement::SceneToLinear(TexelColor(GlowMap.SampleLevel(LinearWrapSampler, tap.xy, glowMip).rgb, linearInput, true));
+		weightSum += weight;
+	}
+	return ColorManagement::LinearToScene(sum / weightSum);
+}
+#endif
 
 // Mean normal of a sample, as the map stores it. Without a map straight up, or 0 in model space, where up is not known
 float3 MeanNormal(Texture2D<float4> image, uint place)
@@ -413,7 +436,7 @@ void BakeEffect(out float3 colors[4])
 			float weight = layers[place][i] + (i == 0 ? 1e-4 : 0.0);
 			[branch] if (i < TextureCount && weight > 0.0)
 			{
-				colors[place] += weight * MeanColor(Diffuse[i], place, LinearTextures >> i & 1, false);
+				colors[place] += weight * MeanColor(Diffuse[i], place, LinearTextures >> i & 1);
 				mapped[place] += weight * MeanNormal(NormalMap[i], place);
 				weightSum[place] += weight;
 			}
@@ -441,14 +464,12 @@ void BakeEffect(out float3 colors[4])
 		uint glow[4] = { 0, 0, 0, 0 };
 		[loop] for (place = 0; place < 4; place++)
 		{
-			colors[place] = MeanColor(Diffuse, place, LinearTextures & 1, false) * ColorScale;
+			colors[place] = MeanColor(Diffuse, place, LinearTextures & 1);
 			mapped[place] = MeanNormal(NormalMap, place);
-			if (Tint >> 24 == TINT_HAIR)
-				colors[place] = TintHair(colors[place], VertexColor[place].rgb);
-			else if (UseVertexColor)
+			if (UseVertexColor)
 				colors[place] *= VertexTint(VertexColor[place].rgb);
 			[branch] if (FirstGlow)
-				glow[place] = RTGI::PackColor(MeanColor(GlowMap, place, LinearTextures & 1, true) * (Physical && UseVertexColor ? VertexTint(VertexColor[place].rgb) : 1.0));
+				glow[place] = RTGI::PackColor(MeanGlow(place, LinearTextures & 1) * (Physical && UseVertexColor ? VertexTint(VertexColor[place].rgb) : 1.0));
 		}
 		if (FirstGlow)
 			SamplesRW[FirstGlow + index] = uint4(glow[0], glow[1], glow[2], glow[3]);

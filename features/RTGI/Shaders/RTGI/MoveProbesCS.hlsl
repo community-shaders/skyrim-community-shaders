@@ -87,6 +87,6 @@ namespace RTGI
 	}
 	GroupRain[thread] = rain;
 	GroupMemoryBarrierWithGroupSync();
-	if (thread == 0 && entry < RTGI::MOST_RAYS / count)
+	if (thread == 0 && entry < RTGI::MOST_RAYS / count && !(TraceList[entry] & RTGI::LISTED_FINE))
 		RTGI::Move(RTGI::ListedProbe(TraceList[entry]), count);
 }

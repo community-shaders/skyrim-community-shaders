@@ -3,6 +3,7 @@
 
 #include "RTGI/Common.hlsli"
 #include "RTGI/Far.hlsli"
+#include "RTGI/FarField.hlsli"
 
 // Directions that GatherDirections gathers at once
 #if !defined(GATHER_DIRECTIONS)
@@ -92,11 +93,17 @@ namespace RTGI
 			return known / max(whole, 1e-6);
 		}
 
-		// The same on screen, where probes are only missing for a frame, or if there are too many. Then a quarter of a cell is
-		// enough for the whole, as its light is mostly closer to that of the others than the ambient light
+		// The same on screen, where probes are only missing for a few frames, or if there are too many. Then a quarter of a cell is
+		// enough for the whole, as its light is mostly closer to that of the others than what stands in for it
 		float ShareOnScreen()
 		{
 			return saturate(4.0 * Share());
+		}
+
+		// What the light around the camera stands in for. Where no probe is of use, as in mid-air below the open sky, none is missing
+		float MissingOnScreen()
+		{
+			return whole > 0.0 ? 1.0 - ShareOnScreen() : 0.0;
 		}
 	};
 
@@ -109,7 +116,8 @@ namespace RTGI
 	struct Gathered
 	{
 		float3 light[GATHER_DIRECTIONS];
-		float known;  // Share of the light that the probes know
+		float known;    // Share of the light that the probes know
+		float missing;  // Share for which there are probes without light yet
 	};
 
 	// Cosine weighted mean radiance over the hemisphere around each direction, from the eight probes around a surface, or those
@@ -156,15 +164,23 @@ namespace RTGI
 				result.light[d] += share * mean * mean;
 			}
 			result.known += share;
+			result.missing += onScreen ? at.share * cell.MissingOnScreen() : 0.0;
 		}
 		return result;
 	}
 
-	// The same with the ambient light for what the probes do not know
+	// The same with the light around the camera and the ambient light for what the probes do not know
 	Gathered GatherDirections(float3 surface, float3 normal, float3 view, float3 towards[GATHER_DIRECTIONS], bool onScreen)
 	{
 		Gathered result = GatherKnown(surface, normal, view, towards, onScreen);
-		float beyond = 1.0 - result.known;
+		float beyond = 1.0 - result.known - result.missing;
+		[branch] if (result.missing > 0.001)
+		{
+			[unroll] for (uint d = 0; d < GATHER_DIRECTIONS; d++)
+			{
+				result.light[d] += result.missing * SurroundingLight(towards[d], 1.0);
+			}
+		}
 		[branch] if (beyond > 0.001)
 		{
 			[unroll] for (uint d = 0; d < GATHER_DIRECTIONS; d++)

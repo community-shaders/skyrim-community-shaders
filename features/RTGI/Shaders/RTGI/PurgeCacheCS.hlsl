@@ -7,11 +7,11 @@ RWStructuredBuffer<uint> CacheFreeRW : register(u3);  // Number of free tiles, t
 
 // Releases the tiles that no ray has hit for a while, and all if the scene or its light has changed. If few are left in the
 // pool, they are released earlier. If all slots of a bucket are in use, the one that has waited longest for a ray makes room
-// for new ones, unless rays still hit all of them. Each frame takes care of a share of the buckets
+// for new ones, unless rays still hit all of them. Each turn takes care of a share of the buckets
 [numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID) {
 	static const uint SET = 64, TILES = 4;  // Mirrors ScheduleProbesCS.hlsl
 	static const uint FEW_LEFT = RTGI::CACHE_TILES / 16;
-	uint bucket = index + (RTGI::Restart ? 0 : RTGI::Frame % RTGI::PURGE_FRAMES * (RTGI::CACHE_BUCKETS / RTGI::PURGE_FRAMES));
+	uint bucket = index + (RTGI::Restart ? 0 : RTGI::Turn % RTGI::PURGE_TURNS * (RTGI::CACHE_BUCKETS / RTGI::PURGE_TURNS));
 	uint first = bucket * RTGI::CACHE_BUCKET, slot, kept = 0, oldest = first;
 	uint oldestUse = CacheFreeRW[0] < FEW_LEFT ? RTGI::OldestProbeUse : RTGI::OldestCacheUse;
 	bool release[RTGI::CACHE_BUCKET];
@@ -28,7 +28,7 @@ RWStructuredBuffer<uint> CacheFreeRW : register(u3);  // Number of free tiles, t
 		release[oldest - first] = true;
 	}
 	if (index == 0)
-		CountsRW[(RTGI::Frame & 1) * SET + TILES] = RTGI::CACHE_TILES - CacheFreeRW[0];
+		CountsRW[(RTGI::Turn & 1) * SET + TILES] = RTGI::CACHE_TILES - CacheFreeRW[0];
 	[loop] for (slot = first; slot < first + RTGI::CACHE_BUCKET; slot++)
 	{
 		[branch] if (release[slot - first])

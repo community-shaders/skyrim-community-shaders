@@ -44,14 +44,6 @@ namespace RTGI
 		return GridEye;
 	}
 
-	// Light around the camera with the sky, without the reflected sky setting. Linear
-	float3 SurroundingLight(float3 direction, float roughness)
-	{
-		float mip = roughness * LAST_CUBE_MIP;
-		float4 around = FarFieldTexture.SampleLevel(LinearSampler, direction, mip);
-		return ColorManagement::SceneToLinear(around.rgb) + around.w * FilteredSky.SampleLevel(LinearSampler, direction, mip).rgb;
-	}
-
 	// Reflection for draws that the probes do not light: the pattern comes from the light around the camera, the
 	// brightness from the draw's own ambient light
 	float3 ReflectedAmbient(float3 direction, float roughness)
@@ -88,7 +80,7 @@ namespace RTGI
 		[branch] if (Grids[0].Reflections && LightsForward())
 		{
 			float remaining;
-			float4 seen = ReflectGrid(position + Eye(), normal, view, direction, 0.0, 0.0, remaining);
+			float4 seen = ReflectGrid(position + Eye(), normal, view, direction, 0.0, remaining);
 			light = seen.rgb + (seen.w + remaining) * farLight;
 		}
 		else light = Grids[0].Reflections ? SurroundingLight(direction, 0.0) : farLight;
@@ -174,6 +166,7 @@ namespace RTGI
 #undef GridBases
 #undef NormalBias
 #undef ViewBias
+#undef ReflectionParallax
 #undef LinearClampSampler
 
 #endif  // __RTGI_FORWARD_HLSLI__

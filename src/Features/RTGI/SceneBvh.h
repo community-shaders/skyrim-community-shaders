@@ -75,15 +75,13 @@ namespace RTGIScene
 		kInstanceGlows = 1u << 3,       ///< Emissive. Its index in the glow colours is stored from kGlowPlaceShift
 		kInstanceGlowAlone = 1u << 4,   ///< The emission is not multiplied by the albedo
 		kInstanceEffect = 1u << 5,      ///< Unlit effect that only emits. Its glow index is stored from kGlowPlaceShift
-		kInstanceOneSided = 1u << 6,    ///< The game does not draw its back faces. Only in the dynamic BVH, whose instances have no snow
 		kInstancePane = 1u << 7,        ///< Window that lets the sun in: shadow rays pass it. Not on instances with snow
 		kInstanceSnowWhole = 1u << 15,  ///< Snow is not masked by vertex alpha
 	};
 
 	constexpr std::uint32_t kWaterRangeShift = 6, kWaterPowerShift = 11, kWaterDepthShift = 16;
 	constexpr std::uint32_t kGlowPlaceShift = 16;
-	constexpr std::uint32_t kInstanceSnowBits = 0xFFC0 | kInstanceSnow;  ///< All but the colour
-	constexpr std::uint32_t kSnowSteepShift = 6, kSnowColorShift = 16;   ///< Emissive instances store their glow index in place of the snow colour
+	constexpr std::uint32_t kSnowSteepShift = 6, kSnowColorShift = 16;  ///< Emissive instances store their glow index in place of the snow colour
 
 	struct Bounds
 	{

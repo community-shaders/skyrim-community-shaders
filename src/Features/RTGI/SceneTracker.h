@@ -14,10 +14,10 @@ namespace RTGIScene
 	 * incremental walk of the whole graph finds changes without a hook, such as visibility flags and swapped materials.
 	 * Transforms of moving objects are read every frame, those of still objects every few frames.
 	 *
-	 * The instances are in three trees. Worker threads build the meshes and the tree of what is still, which is swapped in
+	 * The instances are in two trees. Worker threads build the meshes and the tree of what is still, which is swapped in
 	 * when finished. Scenery that moves, such as doors, mill wheels and banners, has a small tree that is built every frame.
-	 * Both are joined under one root and make up the scene that the probes trace. Characters and loose objects are in the
-	 * dynamic BVH, which is separate.
+	 * Both are joined under one root and make up the scene that the probes trace. Characters and loose objects are not in it:
+	 * they move faster than the probes' light follows.
 	 */
 	class SceneTracker
 	{
@@ -32,6 +32,7 @@ namespace RTGIScene
 			std::uint32_t triangles = 0;  ///< In the triangle buffer: of unique meshes, and of the copy of each posed one
 			std::uint32_t pendingMeshes = 0;
 			std::uint32_t pendingBakes = 0;
+			std::uint32_t bakes = 0;       ///< Since the game started
 			std::uint32_t walkFrames = 0;  ///< Frames that the last full walk took
 			std::uint32_t stillBuilds = 0;
 			std::uint32_t unreadable = 0;  ///< Objects without readable vertices
@@ -39,11 +40,10 @@ namespace RTGIScene
 			std::uint64_t bytes = 0;
 			float cpuMs = 0.0f;
 			float cpuPeakMs = 0.0f;
-			std::uint32_t dynamicMeshes = 0;  ///< Instances in the dynamic BVH
-			std::uint32_t posedMeshes = 0;    ///< Meshes of both trees that were posed in this frame
-			float dynamicMs = 0.0f;           ///< Time per frame to build the moving tree and the dynamic BVH
-			float stillMs = 0.0f;             ///< Worker time per build of the still tree
-			float meshMs = 0.0f;              ///< Total worker time for meshes
+			std::uint32_t posedMeshes = 0;  ///< In the last frame that posed them
+			float movingMs = 0.0f;          ///< Time per frame to build the moving tree
+			float stillMs = 0.0f;           ///< Worker time per build of the still tree
+			float meshMs = 0.0f;            ///< Total worker time for meshes
 		};
 
 		struct BakeShaders
@@ -86,12 +86,15 @@ namespace RTGIScene
 		bool Settled() const { return settled; }
 
 		/**
-		 * @brief Builds the tree of moving scenery, and with a_dynamic the dynamic BVH of the characters and loose objects near
-		 * the camera, in the pose of this frame. Compute shaders pose the skinned meshes. Render thread, after Update.
+		 * @brief Builds the tree of moving scenery in the pose of this frame. Compute shaders pose the skinned meshes. Render
+		 * thread, after Update.
 		 */
-		void Place(const float3& a_eye, const PoseShaders& a_shaders, bool a_dynamic);
-		/** @brief Top level nodes and instances of the dynamic BVH, to bind in place of the first two Views. Null if empty. */
-		std::array<ID3D11ShaderResourceView*, 2> DynamicViews() const;
+		void Place(const float3& a_eye, const PoseShaders& a_shaders);
+
+		/** @brief Whether Place has to run before anything is traced: the still tree has changed, or something that moved is gone, with the data that the moving tree refers to. */
+		bool PlaceDue() const { return placeDue; }
+		/** @brief The passes of Place, for the profiler. */
+		static constexpr std::array kPosePasses{ "RTGI::PoseTriangles", "RTGI::RefitNodes" };
 		/** @brief Whether the scene contained water when Place was last called. */
 		bool HasWater() const { return hasWater; }
 
@@ -172,10 +175,8 @@ namespace RTGIScene
 			float paletteRow = 1.0f;
 			float paletteAlphaRow = 1.0f;
 			std::uint32_t color = 0xFF606060u;    ///< Used until the bake, or permanently without textures. Deep colour for water
-			std::uint32_t tint = 0;               ///< Tint of hair, skin or a face, with the kind in the top 8 bits
 			std::uint32_t shallow = 0xFF606060u;  ///< Shallow colour of water
 			std::uint8_t alphaThreshold = 0;
-			float colorScale = 1.0f;  ///< Base colour multiplier of Advanced Skin
 			std::uint64_t key = 0;
 		};
 
@@ -196,6 +197,7 @@ namespace RTGIScene
 			RE::BSGraphics::TriShape* renderer = nullptr;
 			std::uint64_t shape = 0;  ///< Key in meshOf, see ShapeOf
 			Material material;
+			float2 palette;  ///< Mean of the palette rows of an effect
 			RE::NiTransform world;
 			std::uint32_t flags = 0;
 			std::uint32_t glow = 0;                      ///< Index in the glow colours, 0 for none
@@ -212,16 +214,15 @@ namespace RTGIScene
 			std::uint64_t restsIn = 0;      ///< Index of the first still tree that contains it again, or 0 while it moves
 			std::uint32_t moves = 0;        ///< Moves since it last rested
 			bool usable = true;
-			bool posed = false;    ///< Posed by its bones
-			bool copied = false;   ///< Has its own copy of the mesh to pose
-			bool dynamic = false;  ///< Belongs to a character, can be pushed by Havok, is a projectile in flight or drifts, so it is only in the dynamic BVH
-			bool moving = false;   ///< In the moving tree
-			bool drifts = false;   ///< Small and moves by itself, such as a butterfly. Counts as dynamic
-			bool hidden = false;   ///< The game does not draw it at the moment
+			bool posed = false;   ///< Posed by its bones
+			bool copied = false;  ///< Has its own copy of the mesh to pose
+			bool moving = false;  ///< In the moving tree
+			bool drifts = false;  ///< Small and moves by itself, such as a butterfly. It is in no tree
+			bool hidden = false;  ///< The game does not draw it at the moment
 			/** @brief Whether the next still tree contains it. */
 			bool Still() const { return !hidden && Rests(); }
 			/** @brief Whether it belongs into the still tree while it is not hidden. */
-			bool Rests() const { return !dynamic && (!moving || restsIn); }
+			bool Rests() const { return !drifts && (!moving || restsIn); }
 		};
 
 		struct MeshResult
@@ -263,7 +264,7 @@ namespace RTGIScene
 		void ReadParticles(Instance& a_instance);
 		void ReadBillboard(Instance& a_instance);
 		void FitPlanes(Instance& a_instance, const RE::NiPoint3& a_center, float a_size);
-		static Material ReadMaterial(RE::BSGeometry& a_geometry, const Material* a_known);
+		static Material ReadMaterial(RE::BSGeometry& a_geometry);
 		/** @brief Current emissive colour of a geometry. */
 		static float3 ReadGlow(RE::BSGeometry& a_geometry);
 		/** @brief Returns the flags with the instance's glow index, and allocates one if it is emissive. */
@@ -352,10 +353,9 @@ namespace RTGIScene
 		std::unique_ptr<StructuredBuffer> sceneNodes, sceneInstances;  ///< Top level that the probes trace. See kMostMoving for the layout
 		std::uint32_t sceneNodeCapacity = 0, sceneInstanceCapacity = 0;
 		std::vector<Placement> movingPlacements;
+		std::uint32_t placings = 0;  ///< Counts the calls of Place
+		bool placeDue = false;
 		bool joined = false;  ///< The root of the scene is up to date, and the moving tree is empty
-		std::unique_ptr<StructuredBuffer> dynamicNodes, dynamicInstances;
-		std::uint32_t dynamicNodeCapacity = 0, dynamicInstanceCapacity = 0;
-		std::vector<Placement> dynamicPlacements;
 
 		/** @brief Up to 64 triangles or nodes that one thread group of PoseCS processes. Mirrors PoseCS.hlsl. */
 		struct PoseBatch

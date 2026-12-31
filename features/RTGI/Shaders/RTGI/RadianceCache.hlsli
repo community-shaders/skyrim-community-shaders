@@ -23,6 +23,9 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
+#include "Common/Color.hlsli"
+#include "Common/ColorManagement.hlsli"
+#include "Common/SharedData.hlsli"
 #include "RTGI/Common.hlsli"
 #include "RTGI/Far.hlsli"
 
@@ -39,7 +42,7 @@ namespace RTGI
 	static const uint CACHE_BUCKETS = 16384;
 	static const uint CACHE_BUCKET = 16;  // Slots in each
 	static const uint CACHE_SLOTS = CACHE_BUCKETS * CACHE_BUCKET;
-	static const uint PURGE_FRAMES = 8;  // In which all buckets are searched for old tiles
+	static const uint PURGE_TURNS = 8;  // In which all buckets are searched for old tiles
 	static const uint CACHE_TILES = 131072;
 	static const uint CACHE_SIDE = 2;                         // Cells of a tile per side
 	static const uint CACHE_CELLS = CACHE_SIDE * CACHE_SIDE;  // Of the finest level
@@ -142,6 +145,18 @@ namespace RTGI
 	float3 UnknownLight(float3 normal)
 	{
 		return SkylightLeaking * FarAmbient(normal, false);
+	}
+
+	// Light of the lamps in a cell, with the directional light that some interiors have for the probes' rays only. It has no shadows, so it
+	// just needs the normal. The cell does not contain it: the normals of the surfaces in a cell differ
+	float3 AddBouncedSun(float3 direct, float3 normal)
+	{
+		[branch] if (SunMode == 1)
+		{
+			float3 sun = Color::BRDFScale * Color::DirectionalLight(SharedData::DirLightColor.xyz) * saturate(dot(normal, normalize(SharedData::DirLightDirection.xyz)));
+			direct = ColorManagement::SceneToLinear(ColorManagement::LinearToScene(direct) + sun);
+		}
+		return direct;
 	}
 
 	// Time since the last update of a cell. It does not depend on the length of single frames

@@ -392,7 +392,7 @@ namespace RTGIScene
 			constexpr std::size_t kFewest = 32 * 3;  // Indices. Smaller meshes are left as they are
 			constexpr float kShare = 0.25f;          // Target share of triangles, if the errors allow it
 			constexpr float kError = 3.0f;           // Units
-			constexpr float kSkinnedError = 0.25f;   // Units. Reflections show characters directly, and layers of clothing lie close together
+			constexpr float kSkinnedError = 0.25f;   // Units. Layers of cloth lie close together
 			constexpr float kRelativeError = 0.03f;  // Relative to the mesh size, to preserve small objects
 			constexpr float kColorError = 0.01f;     // Allowed change of vertex colours and terrain texture weights. Low, as the simplifier weights this error by triangle area, which is small for narrow strips of another colour
 			if (a_indices.size() < kFewest)

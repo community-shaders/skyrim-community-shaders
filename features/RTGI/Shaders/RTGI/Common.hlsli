@@ -8,8 +8,8 @@
 // the loaded cells. Probes come from a fixed pool and are only assigned to grid points
 // near the camera and to those that the screen needs; ProbeTable maps grid points to probes. Everything about them is
 // decided on the GPU: SelectBlocksCS and RequestNearCS request them, PlaceProbesCS and ScheduleProbesCS assign, release and
-// select them. An update traces all rays of a probe and blends the result into its maps. New probes are traced in the frame
-// that needs them, the others take turns, distant ones less often.
+// select them. An update traces all rays of a probe and blends the result into its maps. It takes a turn of three frames, see
+// RTGI::Phase. New probes come first, the others take turns, distant ones less often. Until a new one has light, FarField.hlsli stands in.
 // Lengths are in game units, positions are absolute unless named otherwise, and radiance is linear.
 namespace RTGI
 {
@@ -21,33 +21,31 @@ namespace RTGI
 	static const int3 NEAR_COUNTS = int3(16, 16, 8);  // Box around the camera in the finest grid that always has probes
 	static const uint REQUESTED = 1;                  // Table entry of a point that waits for a probe. Larger ones are the probe index + TABLE_PROBES
 	static const uint TABLE_PROBES = 2;
-	static const uint MAX_REQUESTS = 8192;  // Probe requests per frame
+	static const uint MAX_REQUESTS = 8192;  // Probe requests per turn
 	static const uint RAYS_PER_PROBE = 256;
-	static const uint PLACING_RAYS = 32;        // The first of them carry no light. They decide where a probe is placed
-	static const uint FEW_RAYS = 64;            // Per probe in a frame with many new ones
-	static const uint MOST_RAYS = 524288;       // Per frame
-	static const uint LISTED_FEW = 0x80000000;  // Set in all entries of the trace list of such a frame
-	static const uint IRRADIANCE_TEXELS = 6;    // Per side. Tiles add a border of one texel
+	static const uint PLACING_RAYS = 32;         // The first of them carry no light. They decide where a probe is placed
+	static const uint FEW_RAYS = 64;             // Per probe in a turn with many new ones
+	static const uint MOST_RAYS = 524288;        // Per turn
+	static const uint LISTED_FEW = 0x80000000;   // Set in all entries of the trace list of such a turn
+	static const uint LISTED_FINE = 0x40000000;  // Set in entries for the sharp maps, see Fine.hlsli
+	static const uint IRRADIANCE_TEXELS = 6;     // Per side. Tiles add a border of one texel
 	static const uint IRRADIANCE_TILE = 8;
 	static const uint DISTANCE_TEXELS = 14;
 	static const uint DISTANCE_TILE = 16;
-	static const uint RADIANCE_TEXELS = 22;
+	static const uint RADIANCE_TEXELS = 10;
 	static const uint RADIANCE_TILE = RADIANCE_TEXELS + 2;
-	static const uint RADIANCE_LEVELS = 3;                      // Mips of the reflection maps. Each halves the tiles, which have their own border
-	static const float LOBE_SHARPNESS = 0.2551;                 // Cosine power of a texel's lobe over the square of the texels per side. About as wide as the texel spacing
-	static const float FIRST_SHARPNESS = 4.0 * LOBE_SHARPNESS;  // The same for level 0, which has the smoothest surfaces: half as wide
-	static const float LAST_SHARPNESS = 3.0 * LOBE_SHARPNESS;   // For the last level. A lobe as wide as its few texels would be too close to that of the irradiance
-	static const uint BLOCK = 8;                                // Upscaling block side in pixels
-	static const float IRRADIANCE_GAMMA = 5.0;                  // Stored as (E / most)^(1 / gamma), so that blending is perceptually even
-	static const float MOST_IRRADIANCE = 32.0;                  // Largest value the 10 bit irradiance map can hold
-	static const float NEAREST_REACH = 35.0;                    // Shortest distance the reflection maps can hold
-	static const uint PROBE_BACKFACES = 0x3F;                   // Share of the rays that saw a back face
-	static const uint PROBE_SHELTER_SHIFT = 6;                  // Share of the rain that reaches the probe
-	static const uint PROBE_SHELTER = 0x7F;                     // Its largest value
-	static const uint PROBE_INACTIVE = 0x2000;                  // Inside geometry or far from every surface
-	static const uint PROBE_RELIT = 0x4000;                     // All light has changed: the next update drops the stored light
-	static const uint PROBE_ROUGH = 0x8000;                     // This update has only few rays
-	static const uint PROBE_GRID_SHIFT = 16;                    // Grid that the probe belongs to
+	static const float RADIANCE_SHARPNESS = 0.35;  // Cosine power of a texel's lobe over the square of the texels per side. With narrower ones a light would count more or less by how near it is to a texel
+	static const uint BLOCK = 8;                   // Upscaling block side in pixels
+	static const float IRRADIANCE_GAMMA = 5.0;     // Stored as (E / most)^(1 / gamma), so that blending is perceptually even
+	static const float MOST_IRRADIANCE = 32.0;     // Largest value the 10 bit irradiance map can hold
+	static const float NEAREST_REACH = 35.0;       // Shortest distance that the probes keep for reflections
+	static const uint PROBE_BACKFACES = 0x3F;      // Share of the rays that saw a back face
+	static const uint PROBE_SHELTER_SHIFT = 6;     // Share of the rain that reaches the probe
+	static const uint PROBE_SHELTER = 0x7F;        // Its largest value
+	static const uint PROBE_INACTIVE = 0x2000;     // Inside geometry or far from every surface
+	static const uint PROBE_RELIT = 0x4000;        // All light has changed: the next update drops the stored light
+	static const uint PROBE_ROUGH = 0x8000;        // This update has only few rays
+	static const uint PROBE_GRID_SHIFT = 16;       // Grid that the probe belongs to
 	static const uint PROBE_GRID = 0x3;
 	static const uint PROBE_UPDATES_SHIFT = 21;  // Updates since the probe was placed or moved
 	static const uint PROBE_UPDATES = 0x1F;      // Their largest value
@@ -72,9 +70,10 @@ namespace RTGI
 		float ViewOffset;
 		uint BouncedSun;        // Surfaces do not get the directional light, only the probes' rays do
 		uint Diffuse;           // The probes' light takes the place of the game's ambient light
-		uint Reflections;       // The probes give the reflections, or with 2 rays give those of smooth surfaces in the G-buffer
+		uint Reflections;       // The probes give the reflections, or with 2 UpscaleMirrorsCS adds those of smooth surfaces in the G-buffer
 		uint WaterReflections;  // UpscaleMirrorsCS adds the reflections of water in the world
 		float4 VolumeClip[3];   // Rows x, y and w of the camera matrix that the light volume was made with. Zero without a volume
+		uint CorrectParallax;   // See FromProbe in Reflections.hlsli
 	};
 	StructuredBuffer<ForwardGrid> Grids : register(t59);
 	Buffer<uint> ProbeTable : register(t32);
@@ -84,6 +83,7 @@ namespace RTGI
 #	define GridBases Grids[0].Bases
 #	define NormalBias Grids[0].NormalOffset
 #	define ViewBias Grids[0].ViewOffset
+#	define ReflectionParallax Grids[0].CorrectParallax
 // Samples stay inside a tile's border, so the address mode does not matter
 #	define LinearClampSampler LinearSampler
 #else
@@ -94,7 +94,7 @@ namespace RTGI
 		float Spacing;          // Between the probes of the finest grid
 		int4 GridBases[GRIDS];  // Grid coordinates of the lowest corners
 		float3 RainSource;      // Direction towards the rain's origin
-		float UpdateBudget;     // Probe updates in this frame. New probes are traced in any case and count towards it
+		float UpdateBudget;     // Probe updates in this turn. New probes are traced in any case and count towards it
 		int3 NearCorner;        // Lowest point of the box around the camera that always has probes
 		uint OldestCacheUse;    // Tiles of the radiance cache that no ray has hit since this frame are released
 		uint Frame;
@@ -108,15 +108,19 @@ namespace RTGI
 		float SkyScale;
 		uint MultiBounce;
 		uint DebugView;
-		uint SunMode;           // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
-		float SkylightLeaking;  // Share of the ambient light that rays bring from hits far away
-		float BounceExponent;   // Applied to the albedo of ray hits. Below 1, light bounces brighter
-		uint GameLight;         // The probes do not light surfaces: they have the game's ambient and directional light
-		float FrameTime;        // Seconds, limited after long frames
-		uint OldestProbeUse;    // Probes that the screen has not used since this frame are released, and tiles of full buckets that no ray has hit
-		uint CacheTime;         // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
-		uint SkyFace;           // First face of the sky that is prefiltered in this frame
-		float EffectsWeight;    // Of the last frame's effects in reflections, from the game's settings
+		uint SunMode;             // Directional light that the game draws without shadows. 0: lights everything, 1: only ray hits, 2: only ray hits, with traced shadows
+		float SkylightLeaking;    // Share of the ambient light that rays bring from hits far away
+		float BounceExponent;     // Applied to the albedo of ray hits. Below 1, light bounces brighter
+		uint GameLight;           // The probes do not light surfaces: they have the game's ambient and directional light
+		float FrameTime;          // Seconds, limited after long frames
+		uint OldestProbeUse;      // Probes that the screen has not used since this frame are released, and tiles of full buckets that no ray has hit
+		uint CacheTime;           // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
+		uint SkyFace;             // First face of the sky that is prefiltered in this frame
+		float EffectsWeight;      // Of the last frame's effects in reflections, from the game's settings
+		uint ReflectionParallax;  // See FromProbe in Reflections.hlsli
+		float FineBudget;         // Updates of the sharp maps in this turn, see Fine.hlsli. 0 without the maps
+		float TurnTime;           // Seconds between this turn and the last
+		uint Turn;                // Counts how often probes were chosen for an update. Tracing, lighting and storing them take a frame each, see RTGI::Phase
 		float3 padding;
 	};
 
@@ -261,6 +265,14 @@ namespace RTGI
 	}
 
 	// Table index of a grid point. The grids wrap around in the table, so moving them moves no entries
+#if !defined(RTGI_FORWARD)
+	// With more new probes than this in a turn, each gets fewer rays, and all others wait
+	float MostPlaced()
+	{
+		return max(128.0, 2.6 * UpdateBudget);
+	}
+#endif
+
 	uint TablePlace(int3 coord, uint grid)
 	{
 		uint3 place = uint3(coord & (GRID_SIDE - 1));
@@ -456,7 +468,7 @@ namespace RTGI
 
 	uint ListedProbe(uint listed)
 	{
-		return listed & ~LISTED_FEW;
+		return listed & ~(LISTED_FEW | LISTED_FINE);
 	}
 
 	// The rays that decide where a probe is placed. A few rays do both
@@ -505,6 +517,13 @@ namespace RTGI
 	float2 StoreUnorm8(float2 value, uint2 texel)
 	{
 		return floor(saturate(value) * 255.0 + RandomRounding(texel).rg) / 255.0;
+	}
+
+	// The same without randomness, for what is not averaged over time
+	float3 NearestSmallFloat(float3 value)
+	{
+		static const uint3 lost = (1u << uint3(17, 17, 18)) - 1;
+		return value > 0.0 ? asfloat((asuint(value) + (lost + 1) / 2) & ~lost) : 0.0;
 	}
 
 	// For R11G11B10_FLOAT, which has 6, 6 and 5 bits of mantissa

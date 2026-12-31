@@ -1,6 +1,6 @@
 #include "RTGI/MirrorRays.hlsli"
 
-// The nearest depth of ever larger squares of pixels, by which TraceMirrorsCS skips empty space
+// The nearest depth of ever larger squares of pixels, by which FollowMirrorsCS skips empty space
 RWTexture2D<float> Mip0RW : register(u0);
 RWTexture2D<float> Mip1RW : register(u1);
 RWTexture2D<float> Mip2RW : register(u2);

@@ -138,7 +138,7 @@ SamplerState LinearSampler : register(s0);
 		float3 visible = MultiBounceAO(saturate(reflectance), RTGI::LobeVisibility(occlusion.xyz, occlusion.w, normalWS, RTGI::LobeDirection(normalWS, view, roughness), roughness));
 		[branch] if (RTGI::Grids[0].Reflections)
 		{
-			// UpscaleMirrorsCS adds what is traced
+			// UpscaleMirrorsCS adds the rest
 			float share = RTGI::Grids[0].Reflections == 2 ? 1.0 - RTGI::RayShare(roughness) : 1.0;
 			reflected = 0.0;
 			[branch] if (share > 0.0)

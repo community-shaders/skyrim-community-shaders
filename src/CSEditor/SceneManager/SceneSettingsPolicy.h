@@ -75,6 +75,7 @@ namespace SceneSettingsPolicy
 		{ "PostProcessing", "Motion Blur", "VelocityScale" },
 		// Its debug section
 		{ "RTGI", "DebugView" },
+		{ "RTGI", "ReflectionParallax" },
 		{ "RTGI", "LogStatistics" },
 		// Debug section: backend log verbosity, read only at startup
 		{ "Upscaling", "streamlineLogLevel" },

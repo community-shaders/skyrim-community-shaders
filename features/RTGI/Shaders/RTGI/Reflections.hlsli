@@ -2,105 +2,96 @@
 #define __RTGI_REFLECTIONS_HLSLI__
 
 #include "RTGI/FarField.hlsli"
+#include "RTGI/Fine.hlsli"
 #include "RTGI/Gather.hlsli"
+#include "RTGI/Harmonics.hlsli"
 
-// Reflections from the probes. The radiance atlas stores each probe's surroundings filtered by lobes of three widths, one
-// per mip, and the reach atlas how far away they are and how much of them is sky. The sky's own light comes from a filtered
-// cube map, which is sharper and always current. The irradiance map, whose lobe is the hemisphere, continues the levels for
-// the roughest surfaces
+// Reflections from the probes. The coefficients of Harmonics.hlsli give the light of a probe's surroundings, filtered by the lobe of the
+// surface, and how much of them is sky. The sky's own light comes from a filtered cube map, which is sharper and always
+// current. A probe is read in the direction from it to what the surface reflects. Without ReflectionParallax, in that of the reflection, as
+// if everything were far away
 namespace RTGI
 {
-#if defined(RTGI_FORWARD)
-	Texture2D<float3> RadianceAtlas : register(t30);
-	TextureCube<float4> FilteredSky : register(t56);  // Mips are evenly spaced in roughness. w: intensity setting
-	Texture2D<unorm float2> ReachAtlas : register(t57);
-#else
-	Texture2D<float3> RadianceAtlas : register(t18);
-	TextureCube<float4> FilteredSky : register(t19);
-	Texture2D<unorm float2> ReachAtlas : register(t22);  // Visibility of the sky, and the distance, see EncodeReach
-#endif
-
-	static const float IRRADIANCE_LEVEL = RADIANCE_LEVELS;
-
-	float2 ReflectionUV(uint2 tile, float3 direction, uint level)
+	// Radiance in xyz, and in w the visibility of the sky, whose light is left out, from the terms of a lobe. Black before the
+	// first fit
+	float4 ProbeReflection(uint probe, float terms[HARMONICS])
 	{
-		uint side = RADIANCE_TILE >> level;
-		return AtlasUV(tile, side, side - 2, direction);
-	}
-
-	float3 ProbeRadiance(uint2 tile, float3 direction, uint level)
-	{
-		return RadianceAtlas.SampleLevel(LinearClampSampler, ReflectionUV(tile, direction, level), level);
-	}
-
-	// Visibility of the sky and distance of what a probe sees in a direction
-	float2 ProbeReach(uint2 tile, float3 direction)
-	{
-		float2 seen = ReachAtlas.SampleLevel(LinearClampSampler, ReflectionUV(tile, direction, 0), 0);
-		return float2(seen.x, DecodeReach(seen.y));
-	}
-
-	// Parallax: a reflected ray starts at the surface and not in the probe. Returns the point it hits, relative to the probe,
-	// by following the distances that the probe stored, from the widest lobe to the narrowest. from is the surface relative to
-	// the probe. Every probe searches alone: where one sees an edge and the next one what is behind it, the mean of their
-	// distances lies in empty space, and would bend the picture around the edge. The ray is known to hit nothing before empty
-	float3 ProbeHit(uint2 tile, float3 from, float3 direction, float empty)
-	{
-		static const float NEAREST_HIT = 3.5;
-		float3 there = direction;
-		float hit = -dot(from, direction);
-		[unroll] for (int level = RADIANCE_LEVELS - 1; level >= 0; level--)
+		float4 sum = 0.0, offset = 0.0;
+		[unroll] for (uint i = 0; i < LIGHT_WORDS; i++)
 		{
-			hit += DecodeReach(ReachAtlas.SampleLevel(LinearClampSampler, ReflectionUV(tile, there, level), level).y);
-			hit = clamp(hit, max(NEAREST_HIT, empty), MAX_RAY_DISTANCE);
-			there = from + direction * hit;
-			hit -= length(there);
+			uint4 word = ProbeHarmonics[probe * HARMONIC_WORDS + i];
+			sum += terms[2 * i] * UnpackHarmonic(word.xy);
+			[flatten] if (i + 1 < LIGHT_WORDS)
+				sum += terms[min(2 * i + 1, HARMONICS - 1)] * UnpackHarmonic(word.zw);
+			else offset = UnpackHarmonic(word.zw);
 		}
-		return there;
+		float4 light = offset.x > 0.0 ? max(exp(sum) - offset, 0.0) : 0.0;
+		return float4(light.rgb, min(light.w, 1.0));
 	}
 
-	// Radiance in xyz, and in w the visibility of the sky, whose light the reflection maps leave out. sky is that of level 0
-	float4 ProbeReflection(uint2 tile, float3 direction, uint level, float sky)
+	// Direction from a probe to what a surface reflects in a direction. away is the surface seen from the probe, middle that of
+	// the lobe. The probe knows the mean distance over the lobe, so the correction is as smooth as the light
+	float3 FromProbe(uint probe, float3 away, float3 direction, float3 middle, float terms[HARMONICS])
 	{
-		[branch] if (level != 0 && HasSky())
-			sky = ReachAtlas.SampleLevel(LinearClampSampler, ReflectionUV(tile, direction, level), level).x;
-		return float4(ProbeRadiance(tile, direction, level), sky);
+		static const float LEAST = 1.0;  // Units
+		float stored = 0.0;
+		[unroll] for (uint i = 0; i < REACH_WORDS; i++)
+		{
+			uint4 word = ProbeHarmonics[probe * HARMONIC_WORDS + LIGHT_WORDS + i];
+			float4 low = f16tof32(word), high = f16tof32(word >> 16);
+			[unroll] for (uint j = 0; j < 4; j++)
+			{
+				uint at = 8 * i + 2 * j;
+				stored += at < HARMONICS ? terms[min(at, HARMONICS - 1)] * low[j] : 0.0;
+				stored += at + 1 < HARMONICS ? terms[min(at + 1, HARMONICS - 1)] * high[j] : 0.0;
+			}
+		}
+		// Where the reflected ray leaves the sphere with that radius around the probe
+		float range = DecodeReach(saturate(stored)), along = dot(away, middle);
+		float hit = max(sqrt(max(along * along - dot(away, away) + range * range, 0.0)) - along, LEAST);
+		return normalize(away + hit * direction);
 	}
 
-	// What the probes of a cell contribute, see ReflectGrid. known receives their share
-	float4 ReflectCell(GridCell at, float3 surface, float3 normal, float3 direction, float level, float empty, out float known)
+	// How much the probe at a corner of a cell counts for a surface
+	float WeighProbe(GridCell at, uint corner, float3 surface, float3 normal, inout Knowledge cell, out uint probe)
 	{
-		// The reflection maps are used up to their last level, and beyond it the irradiance map fades in
-		float wide = saturate(level - float(RADIANCE_LEVELS - 1));
-		uint sharper = min(uint(level), RADIANCE_LEVELS - 2);
-		float blend = min(level - float(sharper), 1.0);
-		known = 0.0;
+		int3 offset = CellCorner(corner), coord = at.corner + offset;
+		probe = FindProbe(coord, at.grid);
+		uint info = ProbeInfo[probe];
+		float weight = cell.Add(info, CornerWeight(at.alpha, offset));
+		if (weight > 0.0)
+			weight *= ProbeWeight(info, ProbeTile(probe), float3(coord) * at.spacing + UnpackOffset(ProbeOffset[probe], at.spacing), surface, at.position, normal, at.spacing);
+		return weight;
+	}
+
+	// The probes of a cell with their weights, whose sum is 1. Returns the share of the light that they know, 0 for none. missing receives
+	// that of probes without light yet
+	float WeighProbes(GridCell at, float3 surface, float3 normal, out uint probes[8], out float weights[8], out float missing)
+	{
+		uint i;
+		missing = 0.0;
+		[unroll] for (i = 0; i < 8; i++)
+		{
+			probes[i] = 0;
+			weights[i] = 0.0;
+		}
 		if (at.share <= 0.0)
 			return 0.0;
-		uint2 tiles[8];
-		float3 from[8];  // The surface as seen from the probe
-		float weights[8];
 		float weightSum = 0.0;
 		Knowledge cell = (Knowledge)0;
-		uint i;
 		[loop] for (i = 0; i < 8; i++)
 		{
-			int3 offset = CellCorner(i), coord = at.corner + offset;
-			uint probe = FindProbe(coord, at.grid), info = ProbeInfo[probe];
-			float3 probePosition = float3(coord) * at.spacing + UnpackOffset(ProbeOffset[probe], at.spacing);
-			tiles[i] = ProbeTile(probe);
-			from[i] = surface - probePosition;
-			weights[i] = cell.Add(info, CornerWeight(at.alpha, offset));
-			if (weights[i] > 0.0)
-				weights[i] *= ProbeWeight(info, tiles[i], probePosition, surface, at.position, normal, at.spacing);
+			uint probe;
+			weights[i] = WeighProbe(at, i, surface, normal, cell, probe);
+			probes[i] = probe;
 			weightSum += weights[i];
 		}
+		missing = at.share * cell.MissingOnScreen();
 		if (weightSum <= 0.0)
 			return 0.0;
-		known = at.share * cell.ShareOnScreen();
 
-		// Each probe costs up to 8 texture samples below. Leaves out those that hardly count, which are most behind walls and
-		// near the faces of a cell. All lose the same weight, so that none drops out with a visible step
+		// Leaves out those that hardly count, which are most behind walls and near the faces of a cell. All lose the same weight,
+		// so that none drops out with a visible step
 		static const float LEAST_SHARE = 0.01;
 		float least = weightSum * LEAST_SHARE;
 		weightSum = 0.0;
@@ -109,68 +100,9 @@ namespace RTGI
 			weights[i] = max(weights[i] - least, 0.0);
 			weightSum += weights[i];
 		}
-
-		float4 narrow = 0.0;
-		float3 broad = 0.0;
-		float narrowSum = 0.0;
-		[loop] for (i = 0; i < 8; i++)
-		{
-			[branch] if (weights[i] > 0.0)
-			{
-				[branch] if (wide < 1.0)
-				{
-					// A probe whose search did not settle knows less of the light
-					static const float LEAST = 0.01, STRICTNESS = 8.0;
-					float3 there = ProbeHit(tiles[i], from[i], direction, empty);
-					float2 seen = ProbeReach(tiles[i], there);
-					float miss = length(there) / seen.y - 1.0, weight = weights[i] * max(exp(-STRICTNESS * miss * miss), LEAST);
-					[branch] if (blend < 1.0)
-						narrow += weight * (1.0 - blend) * ProbeReflection(tiles[i], there, sharper, seen.x);
-					[branch] if (blend > 0.0)
-						narrow += weight * blend * ProbeReflection(tiles[i], there, sharper + 1, seen.x);
-					narrowSum += weight;
-				}
-				if (wide > 0.0)
-					broad += weights[i] * ProbeIrradiance(tiles[i], direction);
-			}
-		}
-		broad /= weightSum;
-		return known * ((1.0 - wide) * narrow / max(narrowSum, 1e-30) + float4(wide * broad * broad, 0.0));
-	}
-
-	// Radiance in xyz, and in w the visibility of the sky, whose light is left out. level selects the width of the lobe, from
-	// the narrowest (0) to IRRADIANCE_LEVEL. remaining receives the share that the probes do not know
-	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float level, float empty, out float remaining)
-	{
-		GridPair grids = FindGrids(surface);
-		float4 result = 0.0;
-		remaining = 1.0;
-		[loop] for (uint g = 0; g < grids.count; g++)
-		{
-			float known;
-			result += ReflectCell(CellOf(grids, g, surface, normal, view), surface, normal, direction, level, empty, known);
-			remaining -= known;
-		}
-		remaining = max(remaining, 0.0);
-		return result;
-	}
-
-	// The same with the sky, or the ambient light without one, for what the probes do not know.  empty: length of a ray that has hit nothing yet
-	float4 ReflectProbes(float3 position, float3 normal, float3 view, float3 direction, float level, float empty = 0.0)
-	{
-		float remaining;
-		float4 result = ReflectGrid(position, normal, view, direction, level, empty, remaining);
-		[branch] if (remaining >= 1e-3)
-			result += HasSky() ? float4(0.0, 0.0, 0.0, remaining) : float4(remaining * FarAmbient(direction, true), 0.0);
-		return result;
-	}
-
-	// Share of a reflection that is traced from the surface instead of taken from the probes, see MirrorRays.hlsli. The
-	// probes' sharpest lobe is about as wide as that of roughness 0.2, and they do not show people
-	float RayShare(float roughness)
-	{
-		static const float ROUGHEST = 0.4, FADE = 0.1;
-		return saturate((ROUGHEST - roughness) / FADE);
+		[unroll] for (i = 0; i < 8; i++)
+			weights[i] /= weightSum;
+		return at.share * cell.ShareOnScreen();
 	}
 
 	// The middle of a specular lobe. If rough, it leans from the mirror direction towards the normal
@@ -178,6 +110,84 @@ namespace RTGI
 	{
 		float a = roughness * roughness, sharp = saturate(1.0 - a);
 		return normalize(lerp(normal, reflect(-view, normal), saturate(sharp * (sqrt(sharp) + a))));
+	}
+
+	// What the probes of a cell contribute, see ReflectGrid. known receives their share, and missing that of probes without light yet
+	float4 ReflectCell(GridCell at, float3 surface, float3 normal, float3 direction, float roughness, float terms[HARMONICS], out float known, out float missing)
+	{
+		uint probes[8];
+		float weights[8];
+		known = WeighProbes(at, surface, normal, probes, weights, missing);
+		if (known <= 0.0)
+			return 0.0;
+		float3 middle = LobeDirection(normal, reflect(-direction, normal), roughness);
+		float4 light = 0.0;
+		[loop] for (uint i = 0; i < 8; i++)
+		{
+			[branch] if (weights[i] > 0.0)
+			{
+#if defined(FINE_MAPS)
+				[branch] if (ReadsFine)
+				{
+					MarkFine(probes[i]);
+					float4 found;
+					float range, share = FineLight(probes[i], surface - (float3(at.corner + CellCorner(i)) * at.spacing + UnpackOffset(ProbeOffset[probes[i]], at.spacing)), direction, found, range);
+					light += weights[i] * share * found;
+					FineKnown += known * weights[i] * share;
+					// All estimate the same distance. This mean keeps a single wrong one from deciding it, which would leave a sharp patch in a blurred reflection
+					FineRanged += range > 0.0 ? known * weights[i] * share : 0.0;
+					FineRange += range > 0.0 ? known * weights[i] * share * log2(range) : 0.0;
+					weights[i] *= 1.0 - share;
+					if (weights[i] <= 0.0)
+						continue;
+				}
+#endif
+				[branch] if (ReflectionParallax)
+				{
+					float own[HARMONICS];
+					float3 place = float3(at.corner + CellCorner(i)) * at.spacing + UnpackOffset(ProbeOffset[probes[i]], at.spacing);
+					HarmonicTerms(FromProbe(probes[i], surface - place, direction, middle, terms), normal, roughness, own);
+					light += weights[i] * ProbeReflection(probes[i], own);
+				}
+				else light += weights[i] * ProbeReflection(probes[i], terms);
+			}
+		}
+		return known * light;
+	}
+
+	// Radiance in xyz, and in w the visibility of the sky, whose light is left out. direction is that of a mirror. remaining
+	// receives the share that the probes do not know
+	float4 ReflectGrid(float3 surface, float3 normal, float3 view, float3 direction, float roughness, out float remaining)
+	{
+		roughness = max(roughness, HARMONIC_ROUGHNESS);
+		float terms[HARMONICS];
+		HarmonicTerms(direction, normal, roughness, terms);
+		GridPair grids = FindGrids(surface);
+		float4 result = 0.0;
+		remaining = 1.0;
+		[loop] for (uint g = 0; g < grids.count; g++)
+		{
+			float known, missing;
+			result += ReflectCell(CellOf(grids, g, surface, normal, view), surface, normal, direction, roughness, terms, known, missing);
+#if !defined(RENDERS_FAR_FIELD)
+			[branch] if (missing > 0.001)
+			{
+				result += missing * LightAround(direction, roughness);
+				remaining -= missing;
+			}
+#endif
+			remaining -= known;
+		}
+		remaining = max(remaining, 0.0);
+		return result;
+	}
+
+	// Share of a reflection that rays over the screen and the sharp maps of the probes give, see MirrorRays.hlsli. The rest comes from their
+	// harmonics
+	float RayShare(float roughness)
+	{
+		static const float ROUGHEST = 0.6, FADE = 0.1;
+		return saturate((ROUGHEST - roughness) / FADE);
 	}
 
 	// Solid angle that two cones share, relative to a hemisphere, from the cosines of their half angles and the angle between
@@ -201,20 +211,28 @@ namespace RTGI
 		return lerp(1.0, ratio, saturate((1.0 - visibility) * 10.0));
 	}
 
+	// The same, where what the probes do not know is sky, or the ambient light without one
+	float4 ReflectProbes(float3 position, float3 normal, float3 view, float3 direction, float roughness)
+	{
+		float remaining;
+		float4 light = ReflectGrid(position, normal, view, direction, roughness, remaining);
+		[branch] if (remaining >= 1e-3)
+			light += HasSky() ? float4(0.0, 0.0, 0.0, remaining) : float4(remaining * FarAmbient(direction, true), 0.0);
+		return light;
+	}
+
+	// Light of the probes for a surface's specular lobe, and in w the visibility of the sky, whose light is left out
+	float4 ReflectLobe(float3 position, float3 normal, float3 view, float roughness)
+	{
+		return ReflectProbes(position, normal, view, reflect(-view, normal), roughness);
+	}
+
 	// Radiance over a surface's specular lobe, linear
 	float3 GatherReflection(float3 position, float3 normal, float3 view, float roughness)
 	{
-		float3 direction = LobeDirection(normal, view, roughness);
-
-		// The blend of two neighbouring levels that comes closest to the GGX lobe, fitted to random surroundings. It counts the
-		// blur between texels too. Level 0 is as wide as the lobe of the roughness SHARPEST, and stands in for all below it
-		static const float SHARPEST = 0.215, BEND = 0.9;
-		float x = saturate((roughness - SHARPEST) / (1.0 - SHARPEST));
-		float level = IRRADIANCE_LEVEL * x * (1.0 + BEND) / (1.0 + BEND * x);
-
-		float4 light = ReflectProbes(position, normal, view, direction, level);
+		float4 light = ReflectLobe(position, normal, view, roughness);
 		if (light.w > 0.0) {
-			float4 sky = FilteredSky.SampleLevel(LinearClampSampler, direction, roughness * LAST_CUBE_MIP);
+			float4 sky = FilteredSky.SampleLevel(LinearClampSampler, LobeDirection(normal, view, roughness), roughness * LAST_CUBE_MIP);
 			light.rgb += light.w * sky.rgb * sky.w;
 		}
 		return light.rgb;

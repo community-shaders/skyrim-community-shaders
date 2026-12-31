@@ -41,6 +41,7 @@ namespace RTGI
 				bounced = UnknownLight(lit.normal);
 			[branch] if (!known || float(CellAge(CacheState[cell])) > STALE_SECONDS * CACHE_CLOCK)
 				direct = DirectLight(lit.position, lit.normal, 1.0, 0.0, room, seed);
+			direct = AddBouncedSun(direct, lit.normal);
 			light = Fogged(lit.light + lit.reflected * (direct + bounced) + EffectLight(hit), origin, direction, hit.range) + LeakedLight(direction, hit.range);
 		}
 		return light;
@@ -90,7 +91,7 @@ namespace RTGI
 		direct = lerp(heldDirect, direct, added.x);
 		float3 bounced = 0.0;
 		[branch] if (MultiBounce)
-			bounced = lerp(heldBounced, min(TraceBounce(update.position, normal, seed), MOST_IRRADIANCE), added.y);
+			bounced = lerp(heldBounced, clamp(TraceBounce(update.position, normal, seed), 0.0, MOST_IRRADIANCE), added.y);
 		// As many equally weighted rays would be as steady as the mean
 		float count = 1.0 / ((before > 0.0 ? pow(1.0 - added.y, 2.0) / before : 0.0) + added.y * added.y);
 		// Random rounding, as small changes would be lost otherwise

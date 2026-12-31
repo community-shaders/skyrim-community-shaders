@@ -32,5 +32,5 @@ RWStructuredBuffer<uint> CountsRW : register(u7);
 	ProbeOffsetRW[probe] = RTGI::PackOffset(0.0, 1.0);
 	ProbeUseRW[probe] = RTGI::Frame;
 	ProbeAgeRW[probe] = 0.0;
-	InterlockedAdd(CountsRW[(RTGI::Frame & 1) * SET + PLACED], 1);
+	InterlockedAdd(CountsRW[(RTGI::Turn & 1) * SET + PLACED], 1);
 }

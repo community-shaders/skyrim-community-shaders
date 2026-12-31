@@ -52,11 +52,9 @@ namespace RTGI
 	static const uint INSTANCE_HOLLOW = 1;           // Alpha tested or two-sided: it has no inside, and its coverage is tested
 	static const uint INSTANCE_SNOW = 2;             // Bits 6-14: smallest normal.z with snow. Bits 16-31: snow colour, unless it glows
 	static const uint INSTANCE_SNOW_WHOLE = 0x8000;  // No vertex mask: snow on every upward face
-	static const float DYNAMIC_REACH = 3500.0;       // Units around the camera within which the dynamic BVH has objects. Mirrors kReach in SceneTracker::Place
 	static const uint INSTANCE_WATER = 4;            // Bits 16-31: depth in units at which it is opaque. Bits 6-10 and 11-15: range and power of the falloff
 	static const uint INSTANCE_GLOWS = 8;            // Bits 16-31: index into GlowColors
 	static const uint INSTANCE_EFFECT = 32;          // Adds its light but does not end a ray
-	static const uint INSTANCE_ONE_SIDED = 64;       // Only in the dynamic BVH, whose instances have no snow
 	static const uint INSTANCE_PANE = 128;           // Window that lets the sun in. Not on instances with snow
 	static const uint INSTANCE_GLOW_ALONE = 16;      // Its glow is not multiplied by its albedo
 
@@ -69,45 +67,11 @@ namespace RTGI
 	// the sine of the normal's tilt along the triangle's first edge and across it, as signed bytes, then the mask of
 	// projected snow. A glow map's colours follow, with one element per triangle. Water only has a deep and a shallow colour
 	StructuredBuffer<uint4> Samples : register(t4);
-#if defined(BOTH_SCENES)
-	// Shaders that trace both scenes use the dynamic BVH while Dynamic is set
-	StructuredBuffer<BvhNode> DynamicTopNodes : register(t33);
-	StructuredBuffer<BvhInstance> DynamicInstances : register(t34);
-	static bool Dynamic = false;
-#endif
 	StructuredBuffer<float4> GlowColors : register(t23);  // Current emissive colours. w: for effects their EffectKind, else the offset of the glow map's samples from the mesh's, 0 without one
-
-	BvhInstance LoadInstance(uint index)
-	{
-#if defined(BOTH_SCENES)
-		BvhInstance instance;
-		if (Dynamic)
-			instance = DynamicInstances[index];
-		else
-			instance = Instances[index];
-		return instance;
-#else
-		return Instances[index];
-#endif
-	}
 
 	uint RoomOf(uint index)
 	{
-		return LoadInstance(index).firstNode >> ROOM_SHIFT;
-	}
-
-	BvhNode LoadTopNode(uint index)
-	{
-#if defined(BOTH_SCENES)
-		BvhNode node;
-		if (Dynamic)
-			node = DynamicTopNodes[index];
-		else
-			node = TopNodes[index];
-		return node;
-#else
-		return TopNodes[index];
-#endif
+		return Instances[index].firstNode >> ROOM_SHIFT;
 	}
 
 	struct Hit
@@ -139,7 +103,7 @@ namespace RTGI
 		if (hit.instance == hit.water)
 			return 1.0;
 		static const float RANGE_STEPS = 24.0, POWER_STEPS = 8.0;  // Mirrors kRangeSteps and kPowerSteps in SceneTracker.cpp
-		uint flags = LoadInstance(hit.water).flags;
+		uint flags = Instances[hit.water].flags;
 		float depth = saturate((hit.range - hit.surface) / float(flags >> 16));
 		float clear = saturate((1.0 - depth) * RANGE_STEPS / float(flags >> 6 & 0x1F));
 		return float2(depth, 1.0 - pow(clear, float(flags >> 11 & 0x1F) / POWER_STEPS));
@@ -227,7 +191,7 @@ namespace RTGI
 
 	uint4 HitSamples(Hit hit, uint surface)
 	{
-		BvhInstance instance = LoadInstance(hit.instance);
+		BvhInstance instance = Instances[hit.instance];
 		return Samples[instance.firstSample + 2 * (hit.primitive - instance.firstTriangle) + surface];
 	}
 
@@ -245,7 +209,7 @@ namespace RTGI
 	// Normal of the triangle that a ray hit, on the side of the ray
 	float3 HitPlane(Hit hit, float3 direction)
 	{
-		BvhInstance instance = LoadInstance(hit.instance);
+		BvhInstance instance = Instances[hit.instance];
 		float3 n = cross(Triangles[hit.primitive].e1, Triangles[hit.primitive].e2);
 		n = normalize(n.x * instance.worldToObject[0].xyz + n.y * instance.worldToObject[1].xyz + n.z * instance.worldToObject[2].xyz);
 		return dot(n, direction) > 0.0 ? -n : n;
@@ -254,7 +218,7 @@ namespace RTGI
 	// Normal of the water that a ray entered, on the side that faces up in the mesh's own space
 	float3 WaterNormal(Hit hit)
 	{
-		BvhInstance water = LoadInstance(hit.water);
+		BvhInstance water = Instances[hit.water];
 		float3 n = cross(Triangles[hit.waterTriangle].e1, Triangles[hit.waterTriangle].e2);
 		n *= n.z < 0.0 ? -1.0 : 1.0;
 		return normalize(n.x * water.worldToObject[0].xyz + n.y * water.worldToObject[1].xyz + n.z * water.worldToObject[2].xyz);
@@ -263,7 +227,7 @@ namespace RTGI
 	// Baked normal of the front face in world space
 	float3 HitNormal(Hit hit)
 	{
-		BvhInstance instance = LoadInstance(hit.instance);
+		BvhInstance instance = Instances[hit.instance];
 		float3 normal;
 		[branch] if (instance.flags & INSTANCE_WATER)
 		{
@@ -284,7 +248,7 @@ namespace RTGI
 	// Emitted light
 	float3 HitGlow(Hit hit, float3 albedo)
 	{
-		BvhInstance instance = LoadInstance(hit.instance);
+		BvhInstance instance = Instances[hit.instance];
 		float4 glow = 0.0;
 		[branch] if (instance.flags & INSTANCE_GLOWS)
 		{
@@ -294,13 +258,6 @@ namespace RTGI
 		}
 		return instance.flags & INSTANCE_GLOW_ALONE ? glow.rgb : glow.rgb * albedo;
 	}
-
-	// Set for the dynamic BVH. Its rays pass through back faces that the game does not draw. The probes' rays hit
-	// them, to detect probes inside geometry
-	static bool CullBackFaces = false;
-
-	// Everything but effects and water is ignored up to this distance, as the ray is known to hit nothing before
-	static float EmptyUntil = 0.0;
 
 	// Shadow rays pass front faces this close to their end, as a lamp's own mesh surrounds its light. A wall right behind a
 	// lamp still blocks rays from the next room, which meet the back of the shell around the light
@@ -335,7 +292,7 @@ namespace RTGI
 			if (inside)
 				n = Nodes[firstNode + node];
 			else
-				n = LoadTopNode(node);
+				n = TopNodes[node];
 			uint inner = n.scale >> 24;
 			uint entered = passes ? 0 : EnterChildren(n, o, inverse, hit.range);
 			if ((entered & inner) && depth < BVH_STACK) {
@@ -376,10 +333,6 @@ namespace RTGI
 						if (determinant == 0.0 || !(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t < hit.range))
 							continue;
 						if (anyHit && determinant > 0.0 && t > limit - LampClearance)
-							continue;
-						if (CullBackFaces && determinant < 0.0 && (flags & INSTANCE_ONE_SIDED))
-							continue;
-						if (t < EmptyUntil && !(flags & (INSTANCE_EFFECT | INSTANCE_WATER)))
 							continue;
 						// Hashes the vertices, not the index: spatial splits can duplicate a triangle
 						if ((flags & INSTANCE_HOLLOW) && dot(SampleByte(Samples[firstSample + 2 * (primitive - firstTriangle)], 3), SampleWeights(float2(u, v))) <= HashFloat(seed ^ Hash(Triangles[primitive].vertices01 ^ Triangles[primitive].vertex2 << 16)))
@@ -433,14 +386,13 @@ namespace RTGI
 			node = (group >> 16) + before;
 			if (instances >> top & 1) {
 				instanceIndex = node;
-				BvhInstance instance = LoadInstance(instanceIndex);
+				BvhInstance instance = Instances[instanceIndex];
 				firstNode = instance.firstNode & ((1u << ROOM_SHIFT) - 1);
 				firstTriangle = instance.firstTriangle;
 				firstSample = instance.firstSample;
 				flags = instance.flags;
 				// Water, effects and window panes do not block shadow rays
 				passes = anyHit && ((flags & (INSTANCE_WATER | INSTANCE_EFFECT)) || (flags & (INSTANCE_PANE | INSTANCE_SNOW)) == INSTANCE_PANE);
-				passes = passes || (EmptyUntil >= limit && !(flags & (INSTANCE_EFFECT | INSTANCE_WATER)));
 				o = float3(dot(instance.worldToObject[0], float4(origin, 1.0)), dot(instance.worldToObject[1], float4(origin, 1.0)), dot(instance.worldToObject[2], float4(origin, 1.0)));
 				d = float3(dot(instance.worldToObject[0].xyz, direction), dot(instance.worldToObject[1].xyz, direction), dot(instance.worldToObject[2].xyz, direction));
 				inverse = InverseDirection(d);
@@ -453,7 +405,7 @@ namespace RTGI
 		// The water's surface becomes the hit if nothing is below it, or if the ground is beyond the water's opaque
 		// depth. Back faces stay the hit, as they show that a probe is inside geometry
 		if (UnderWater(hit)) {
-			BvhInstance water = LoadInstance(hit.water);
+			BvhInstance water = Instances[hit.water];
 			if (!found || (hit.frontFace && hit.range - hit.surface >= float(water.flags >> 16))) {
 				found = true;
 				hit.range = hit.surface;
@@ -469,7 +421,7 @@ namespace RTGI
 	// Whether a ray started within an object. Leaves, tents and other sheets have no inside
 	bool IsInside(Hit hit)
 	{
-		return !hit.frontFace && !(LoadInstance(hit.instance).flags & INSTANCE_HOLLOW);
+		return !hit.frontFace && !(Instances[hit.instance].flags & INSTANCE_HOLLOW);
 	}
 }
 

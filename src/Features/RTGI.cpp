@@ -7,7 +7,6 @@
 #include "Effects11.h"
 #include "ExponentialHeightFog.h"
 #include "Globals.h"
-#include "HairSpecular.h"
 #include "I18n/I18n.h"
 #include "IBL.h"
 #include "LightLimitFix.h"
@@ -36,12 +35,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	SkylightLeaking,
 	InteriorSun,
 	MultiBounce,
-	TraceReflections,
-	ReflectDynamic,
 	AmbientOcclusion,
 	NormalBias,
 	ViewBias,
 	SurfaceDistance,
+	ReflectionParallax,
 	DebugView,
 	LogStatistics)
 
@@ -65,30 +63,29 @@ namespace
 	// The shaders repeat these. Mirrors Common.hlsli and DebugCS.hlsl
 	constexpr uint kIrradianceTile = 8;
 	constexpr uint kDistanceTile = 16;
-	constexpr uint kRadianceTile = 24;
+	constexpr uint kRadianceTile = 12;
 	constexpr uint kBlock = 8;
-	constexpr uint kMirrorBlock = 2;
-	constexpr uint kWaterBlock = 4;
-	constexpr uint kMirrorArea = 8;
-	// The arguments for the areas with reflections: per area, per ray, for the blur, and for the whole screen. Mirrors MirrorRays.hlsli
+	constexpr uint kMirrorArea = 4;
+	constexpr uint kMirrorLayers = 2;  // Mirrors MirrorRays.hlsli
+	// The arguments for the passes of reflections: per tile, per ray, per area, and for the whole screen. Mirrors MirrorRays.hlsli
 	constexpr uint kAreaPasses = 4;
-	constexpr uint kDebugMatch = 6;  // Last view of the traced scene
-	constexpr uint kDebugReflection = 12;
-	constexpr uint kDebugDynamic = 13;
-	constexpr uint kDebugViews = 14;
-	constexpr uint kSceneViews = 31;
+	constexpr uint kDebugMatch = 6;
+	constexpr uint kDebugViews = 13;
+	constexpr uint kSceneViews = 32;    // The last one is the far field, which GatherScreen and Reflect bind
 	constexpr uint kProbeInfoView = 7;  // The offsets of the probes follow
 	constexpr uint kFilteredSkyView = 19;
-	constexpr uint kMasksView = 10;  // For the passes of GatherScreen and the debug views. FilterSkyCS has the sky there
+	constexpr uint kPerProbe = 3 * sizeof(uint);  // Offset of the arguments for a group per updated probe
+	constexpr uint kMasksView = 10;               // For the passes of GatherScreen and the debug views. FilterSkyCS has the sky there
 	constexpr uint kListView = 11;
 	constexpr uint kCacheView = 38;  // The slots, then the light. Only the state for TraceProbesCS.hlsl
 	constexpr uint kColorView = 15;
 	constexpr uint kReflectorView = 16;
 	constexpr uint kCubeMapView = 13;
-	constexpr uint kDynamicSceneView = 33;  // Top level of the dynamic BVH, for shaders that trace both scenes
 	constexpr uint kInteriorSuns = 3;
 	constexpr float kMostBoost = 4.0f;
 	constexpr uint kDepthView = 12;
+	constexpr uint kRadianceView = 18;
+	constexpr uint kReachView = 22;
 	constexpr uint kForwardOcclusionView = 58;  // Mirrors LightOcclusion.hlsli
 	constexpr uint kForwardTableView = 32;
 	constexpr uint kForwardVolumeView = 34;
@@ -96,8 +93,10 @@ namespace
 	constexpr uint kForwardGridView = 59;
 	constexpr uint kForwardView = 50;  // First of kForwardViews
 	constexpr uint kForwardViews = 4;
-	constexpr uint kForwardRadianceView = 30;  // The far field follows
-	constexpr uint kForwardSkyView = 56;       // The reach atlas follows
+	constexpr uint kForwardFarFieldView = 31;
+	constexpr uint kHarmonicsView = 68;  // Mirrors Fine.hlsli, like the next
+	constexpr uint kFineView = 110;
+	constexpr uint kForwardSkyView = 56;
 	constexpr uint kIrradianceView = 14;
 	constexpr uint kMirrorAreasView = 44;    // Their arguments follow
 	constexpr uint kTerrainView = 60;        // Mirrors TerrainShadows.hlsli
@@ -118,6 +117,134 @@ namespace
 	uint DivideRoundUp(uint a_value, uint a_divisor)
 	{
 		return (a_value + a_divisor - 1) / a_divisor;
+	}
+
+	// See Harmonics.hlsli
+	constexpr uint kLongBands = 6, kShortBands = 2;
+	constexpr uint kHarmonics = (kLongBands + 1) * (kLongBands + 1) + (kShortBands + 1) * (kShortBands + 1) - 1;
+	constexpr uint kLobes = 512;  // Mirrors LOBES in FitRadianceCS.hlsl
+	constexpr float kHarmonicRoughness = 0.35f;
+	constexpr double kBandFades[kLongBands + kShortBands][4]{
+		{ 1.99680, -2.30999, -2.91832, 2.28892 },
+		{ 1.49812, -1.30371, -2.40574, 2.09107 },
+		{ 1.23247, -1.07057, -1.65874, 1.52247 },
+		{ 1.75121, -4.36337, 3.42905, -0.81518 },
+		{ 1.87874, -5.76388, 5.90273, -2.00774 },
+		{ 1.89541, -6.52109, 7.55411, -2.93027 },
+		{ -2.57256, 12.14641, -5.89103, 0.05766 },
+		{ -2.04969, 13.00699, -15.41846, 5.03806 }
+	};
+
+	// The functions that belong to the coefficients. Mirrors HarmonicTerms in Harmonics.hlsli
+	std::array<double, kHarmonics> HarmonicTerms(const float3& a_direction, const float3& a_normal, double a_roughness)
+	{
+		std::array<double, kHarmonics> terms{ 0.282095 };
+		const auto addBands = [&](const float3& a_axis, uint a_bands, uint a_first, uint a_fades) {
+			double cosine = 1.0, sine = 0.0, start = 1.0;  // Powers of x + iy
+			for (uint m = 0; m <= a_bands; ++m) {
+				double now = start, before = 0.0;
+				for (uint l = m; l <= a_bands; ++l) {
+					if (l > m)
+						before = std::exchange(now, ((2.0 * l - 1.0) * a_axis.z * now - (l + m - 1.0) * before) / (l - m));
+					if (l == 0)
+						continue;
+					double square = (m > 0 ? 2.0 : 1.0) * (2.0 * l + 1.0) / (4.0 * std::numbers::pi);
+					for (uint i = l - m + 1; i <= l + m; ++i)
+						square /= i;
+					const auto& fade = kBandFades[a_fades + l - 1];
+					const double scaled = std::sqrt(square) * (fade[0] + a_roughness * (fade[1] + a_roughness * (fade[2] + a_roughness * fade[3]))) * now;
+					terms[a_first + l * l + l + m] = scaled * cosine;
+					if (m > 0)
+						terms[a_first + l * l + l - m] = scaled * sine;
+				}
+				const double next = cosine * a_axis.x - sine * a_axis.y;
+				sine = cosine * a_axis.y + sine * a_axis.x;
+				cosine = next;
+				start *= 2.0 * m + 1.0;
+			}
+		};
+		float3 middle = a_direction + a_normal;
+		middle.Normalize();
+		addBands(a_direction, kLongBands, 0, 0);
+		addBands(middle, kShortBands, (kLongBands + 1) * (kLongBands + 1) - 1, kLongBands);
+		return terms;
+	}
+
+	// The matrices of FitRadianceCS: how much each texel of a probe's radiance map adds to each of a fixed set of GGX
+	// lobes, and how much the logarithm of each lobe's light adds to each coefficient in the least squares solution
+	void MakeHarmonicFit(uint a_texels, std::vector<float>& a_lobes, std::vector<float>& a_solution)
+	{
+		// The lobes fill their five dimensions evenly: two of the normal, two of the view and the roughness. With random ones, or fewer,
+		// the light of real scenes fits worse
+		const auto place = [](uint a_lobe, int a_dimension) {
+			constexpr double kStep = 1.1347241384015194;  // The solution of x^6 = x + 1
+			double whole;
+			return std::modf(0.5 + (a_lobe + 1.0) * std::pow(kStep, -(a_dimension + 1)), &whole);
+		};
+		const auto toDirection = [](double a_height, double a_turn) {
+			const double z = 1.0 - 2.0 * a_height, around = std::sqrt(1.0 - z * z), turn = 2.0 * std::numbers::pi * a_turn;
+			return float3(static_cast<float>(around * std::cos(turn)), static_cast<float>(around * std::sin(turn)), static_cast<float>(z));
+		};
+		std::vector<std::pair<float3, float>> texels;  // Direction, and size relative to the others
+		for (uint i = 0; i < a_texels * a_texels; ++i) {
+			const float x = (static_cast<float>(i % a_texels) + 0.5f) / static_cast<float>(a_texels) * 2.0f - 1.0f, y = (static_cast<float>(i / a_texels) + 0.5f) / static_cast<float>(a_texels) * 2.0f - 1.0f;
+			float3 direction(x, y, 1.0f - std::abs(x) - std::abs(y));
+			const float fold = std::max(-direction.z, 0.0f);
+			direction.x += direction.x >= 0.0f ? -fold : fold;
+			direction.y += direction.y >= 0.0f ? -fold : fold;
+			const float length = direction.Length();
+			texels.emplace_back(direction / length, 1.0f / (length * length * length));
+		}
+		a_lobes.clear();
+		std::vector<std::array<double, kHarmonics>> rows;
+		constexpr float kLeastAlpha = kHarmonicRoughness * kHarmonicRoughness;
+		for (uint i = 0; i < kLobes; ++i) {
+			const float alpha = std::pow(kLeastAlpha, 1.0f - static_cast<float>(place(i, 4))), square = alpha * alpha;
+			const float3 up = toDirection(place(i, 0), place(i, 1));
+			float3 view = toDirection(place(i, 2), place(i, 3));
+			if (view.Dot(up) < 0.0f)
+				view = -view;
+			const float viewCosine = std::max(view.Dot(up), 0.02f);
+			std::vector<float> weights;
+			float sum = 0.0f;
+			for (const auto& [direction, size] : texels) {
+				const float cosine = std::max(direction.Dot(up), 0.0f);
+				float3 middle = view + direction;
+				middle.Normalize();
+				const float slope = middle.Dot(up) * middle.Dot(up) * (square - 1.0f) + 1.0f;
+				const float hidden = cosine * std::sqrt(square + (1.0f - square) * viewCosine * viewCosine) + viewCosine * std::sqrt(square + (1.0f - square) * cosine * cosine);
+				weights.push_back(size * cosine / (slope * slope * std::max(hidden, 1e-6f)));
+				sum += weights.back();
+			}
+			for (const float weight : weights)
+				a_lobes.push_back(weight / sum);
+			float3 reflected = 2.0f * view.Dot(up) * up - view;
+			rows.push_back(HarmonicTerms(reflected, up, std::sqrt(alpha)));
+		}
+		// (A^T A + damping) X = A^T, by elimination
+		constexpr double kDamping = 3e-3 * kLobes / kHarmonics;
+		std::vector<std::vector<double>> system(kHarmonics, std::vector<double>(kHarmonics + kLobes));
+		for (uint i = 0; i < kHarmonics; ++i) {
+			for (uint j = 0; j < kHarmonics; ++j)
+				for (const auto& row : rows)
+					system[i][j] += row[i] * row[j];
+			system[i][i] += kDamping;
+			for (uint j = 0; j < kLobes; ++j)
+				system[i][kHarmonics + j] = rows[j][i];
+		}
+		for (uint i = 0; i < kHarmonics; ++i) {
+			const double pivot = system[i][i];  // Positive, as the matrix is positive definite
+			for (auto& value : system[i])
+				value /= pivot;
+			for (uint k = 0; k < kHarmonics; ++k)
+				if (const double factor = system[k][i]; k != i)
+					for (uint j = i; j < kHarmonics + kLobes; ++j)
+						system[k][j] -= factor * system[i][j];
+		}
+		a_solution.clear();
+		for (const auto& row : system)
+			for (uint j = 0; j < kLobes; ++j)
+				a_solution.push_back(static_cast<float>(row[kHarmonics + j]));
 	}
 
 	template <class T>
@@ -391,14 +518,6 @@ void RTGI::DrawSettings()
 		tooltip(T(TKEY("multi_bounce_tooltip"), "Light keeps bouncing between surfaces instead of only once. Costs one more ray for each place that is lit."));
 	}
 	{
-		auto _ = Util::DisableGuard(!settings.Reflections);
-		ImGui::Checkbox(T(TKEY("trace_reflections"), "Traced Reflections"), &settings.TraceReflections);
-		tooltip(T(TKEY("trace_reflections_tooltip"), "Water and smooth surfaces trace rays for a sharp reflection of the whole scene, not only of what is on screen. Without it, they only reflect what is on screen, and the blurred light of the probes elsewhere, which is faster."));
-		auto dynamic = Util::DisableGuard(!settings.TraceReflections);
-		ImGui::Checkbox(T(TKEY("reflect_dynamic"), "Characters and Loose Objects in Reflections"), &settings.ReflectDynamic);
-		tooltip(T(TKEY("reflect_dynamic_tooltip"), "Traced reflections show nearby people, creatures and loose objects. The probes never contain them."));
-	}
-	{
 		auto _ = Util::DisableGuard(!settings.DiffuseLight);
 		ImGui::Checkbox(T(TKEY("ambient_occlusion"), "Ambient Occlusion"), &settings.AmbientOcclusion);
 		tooltip(T(TKEY("ambient_occlusion_tooltip"), "Darkens ambient light, reflections and all lights in corners and creases."));
@@ -441,7 +560,6 @@ void RTGI::DrawDebugSection()
 		T(TKEY("debug_view_screen_colour"), "Screen: Colour"),
 		T(TKEY("debug_view_occlusion"), "Screen: Ambient Occlusion"),
 		T(TKEY("debug_view_reflection"), "Gathered Reflections"),
-		T(TKEY("debug_view_dynamic"), "Traced Dynamic Objects"),
 	};
 	int view = static_cast<int>(settings.DebugView);
 	if (ImGui::Combo(T(TKEY("debug_view"), "Debug View"), &view, views.data(), static_cast<int>(views.size())))
@@ -454,6 +572,7 @@ void RTGI::DrawDebugSection()
 		else if (state != ShaderState::kReady)
 			ImGui::TextColored(Util::Colors::GetWarning(), "%s", T(TKEY("debug_view_compiling"), "Appears when its shader is compiled."));
 	}
+	ImGui::Checkbox(T(TKEY("reflection_parallax"), "Parallax for Probe Reflections"), &settings.ReflectionParallax);
 	ImGui::Checkbox(T(TKEY("log_statistics"), "Log Statistics"), &settings.LogStatistics);
 	if (!tracker)
 		return;
@@ -465,7 +584,7 @@ void RTGI::DrawDebugSection()
 	line(T(TKEY("stat_pending"), "Waiting to be built"), std::format("{}", s.pendingMeshes));
 	line(T(TKEY("stat_memory"), "Memory"), std::format("{} MB", (s.bytes + fixedBytes) >> 20));
 	line(T(TKEY("stat_cpu"), "Scene tracking (peak)"), std::format("{:.2f} ms ({:.2f} ms)", s.cpuMs, s.cpuPeakMs));
-	line(T(TKEY("stat_dynamic"), "Characters and loose objects (all posed meshes, CPU time with moving scenery)"), std::format("{} ({}, {:.2f} ms)", s.dynamicMeshes, s.posedMeshes, s.dynamicMs));
+	line(T(TKEY("stat_posed"), "Posed meshes (CPU time of moving scenery)"), std::format("{} ({:.2f} ms)", s.posedMeshes, s.movingMs));
 	statisticsWanted = true;
 	line(T(TKEY("stat_probes_used"), "Probes in use (visible)"), std::format("{} / {} ({})", heldCount, kProbes, seenCount));
 }
@@ -549,7 +668,7 @@ RTGI::Problem RTGI::FindProblem()
 	if (outOfMemory)
 		return Problem::kMemory;
 	// Without the others only their own effect is missing
-	constexpr std::array kNeeded{ kBake, kBakeLandscape, kReset, kPurgeCache, kRequestNear, kPlace, kSchedule, kSettle, kTrace, kLightCache, kUpdateCache, kResolveRays, kBlendIrradiance, kBlendDistance, kBlendRadiance, kMove, kFilterSky, kFarField, kSelectBlocks, kGatherBlocks, kUpscale, kGatherMissed, kGatherVolume };
+	constexpr std::array kNeeded{ kBake, kBakeLandscape, kReset, kPurgeCache, kRequestNear, kPlace, kSchedule, kSettle, kTrace, kLightCache, kUpdateCache, kResolveRays, kBlendIrradiance, kBlendDistance, kBlendRadiance, kFitRadiance, kMove, kFilterSky, kFarField, kSelectBlocks, kGatherBlocks, kUpscale, kGatherMissed, kGatherVolume };
 	Problem found = Problem::kNone;
 	for (const auto kernel : kNeeded) {
 		if (GetShader(kernel))
@@ -621,16 +740,19 @@ void RTGI::ReleaseResources()
 	for (auto* state : { &clampSampler, &wrapSampler, &borderSampler })
 		*state = nullptr;
 	constantBuffer.reset();
-	for (auto* buffer : { &forwardGrid, &lightCells, &rayDirections, &rays, &traceList, &probeUse, &probeInfo, &probeOffset, &probeCell, &probeAge, &freeProbes, &probeCounts, &requests, &blockPixels, &blockSamples, &missedPixels, &mirrorRays, &mirrorAreas, &debugCounts, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &rayCells })
+	for (auto* buffer : { &forwardGrid, &lightCells, &rayDirections, &rays, &traceList, &probeUse, &probeInfo, &probeOffset, &probeCell, &probeAge, &freeProbes, &probeCounts, &requests, &blockPixels, &blockSamples, &missedPixels, &mirrorAreas, &debugCounts, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &rayCells, &shownRays, &probeHarmonics, &harmonicLobes, &harmonicSolution, &fineOwners, &fineUse, &fineCounts })
 		buffer->reset();
-	for (auto* buffer : { &traceArguments, &requestArguments, &missedArguments, &mirrorArguments, &areaArguments, &cacheArguments, &probeTable })
+	for (auto* buffer : { &traceArguments, &requestArguments, &missedArguments, &areaArguments, &cacheArguments, &probeTable })
 		buffer->reset();
 	for (auto* buffer : { &probeReadback, &matchReadback })
 		*buffer = nullptr;
-	for (auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &mirrorDepth, &mirrorSamples, &waterWaves, &waterRanges, &skyTexture, &filteredSky, &farFieldTexture, &packedDepth, &rawOcclusionTexture, &occlusionTexture })
+	for (auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &fineRadiance, &fineReach, &irradianceTexture, &mirrorDepth, &mirrorSamples, &waterWaves, &waterRanges, &skyTexture, &filteredSky, &farFieldTexture, &packedDepth, &rawOcclusionTexture, &occlusionTexture })
 		texture->reset();
-	for (auto& texture : blurredMirrors)
-		texture.reset();
+	for (auto* textures : { &blurredMirrors, &mirrorReach, &mirrorTrend })
+		for (auto& texture : *textures)
+			texture.reset();
+	mirrorPixels.reset();
+	blurredRows.reset();
 	volumeLight.reset();
 	const auto releaseViews = [](auto& a_views) {
 		for (auto& view : a_views)
@@ -639,9 +761,10 @@ void RTGI::ReleaseResources()
 	releaseViews(packedDepthMips);
 	releaseViews(filteredSkyMips);
 	releaseViews(skyFaces);
-	releaseViews(radianceMips);
-	releaseViews(reachMips);
 	releaseViews(mirrorDepthMips);
+	releaseViews(fineRadianceMips);
+	releaseViews(fineReachMips);
+	releaseViews(sharpestMips);
 	occluderTable = nullptr;
 	waterWavesTarget = nullptr;
 	fixedBytes = 0;
@@ -681,6 +804,18 @@ void RTGI::CreateResources()
 	directions.append_range(RayDirections(kFewRays));
 	rayDirections = MakeBuffer<float3>(kRaysPerProbe + kFewRays, "RTGI::RayDirections", true);
 	rayDirections->UpdatePartial(directions.data(), directions.size() * sizeof(directions[0]));
+	{
+		std::vector<float> lobes, solution;
+		MakeHarmonicFit(kRadianceTile - 2, lobes, solution);
+		harmonicLobes = MakeBuffer<float4>(static_cast<uint>(lobes.size()) / 4, "RTGI::HarmonicLobes");
+		harmonicLobes->UpdateRange(lobes.data(), 0, lobes.size() * sizeof(lobes[0]));
+		harmonicSolution = MakeBuffer<float4>(static_cast<uint>(solution.size()) / 4, "RTGI::HarmonicSolution");
+		harmonicSolution->UpdateRange(solution.data(), 0, solution.size() * sizeof(solution[0]));
+		static_assert(kHarmonicWords == (kHarmonics + 1) / 2 + (kHarmonics + 7) / 8);
+		probeHarmonics = MakeBuffer<DirectX::XMUINT4>(kProbes * (1 + kHarmonicWords), "RTGI::ProbeHarmonics");
+		constexpr uint kNone[4]{};
+		globals::d3d::context->ClearUnorderedAccessViewUint(probeHarmonics->UAV(), kNone);
+	}
 	rays = MakeBuffer<DirectX::XMUINT2>(kMostRays, "RTGI::Rays");
 	traceList = MakeBuffer<uint>(kMostRays / kFewRays, "RTGI::TraceList");
 	struct CacheUpdate  // Mirrors RadianceCache.hlsli
@@ -691,6 +826,7 @@ void RTGI::CreateResources()
 		uint room;
 	};
 	rayCells = MakeBuffer<DirectX::XMUINT2>(kMostRays, "RTGI::RayCells");
+	shownRays = MakeBuffer<DirectX::XMUINT2>(kMostRays, "RTGI::ShownRays");
 	struct CacheSlot  // Mirrors RadianceCache.hlsli
 	{
 		uint key;
@@ -718,26 +854,55 @@ void RTGI::CreateResources()
 	probeAge = MakeBuffer<float>(kProbes, "RTGI::ProbeAge");
 	freeProbes = MakeBuffer<uint>(1 + kProbes, "RTGI::FreeProbes");
 	probeCounts = MakeBuffer<uint>(2 * kCounters, "RTGI::ProbeCounts");
-	probeReadback = MakeReadback((1 + kCounters) * sizeof(uint), "RTGI::ProbeReadback");
+	probeReadback = MakeReadback((1 + kCounters + kFineCounters) * sizeof(uint), "RTGI::ProbeReadback");
 	debugCounts = MakeBuffer<uint>(static_cast<uint>(matchCounts.size()), "RTGI::DebugCounts");
 	matchReadback = MakeReadback(static_cast<uint>(sizeof(matchCounts)), "RTGI::MatchReadback");
 
 	constexpr uint tilesX = kTilesAcross, tilesY = kProbes / kTilesAcross;
 	irradianceAtlas = MakeTexture(tilesX * kIrradianceTile, tilesY * kIrradianceTile, DXGI_FORMAT_R10G10B10A2_UNORM, "RTGI::IrradianceAtlas");
 	distanceAtlas = MakeTexture(tilesX * kDistanceTile, tilesY * kDistanceTile, DXGI_FORMAT_R16G16_FLOAT, "RTGI::DistanceAtlas");
-	radianceAtlas = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::RadianceAtlas", kRadianceLevels);
-	reachAtlas = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R8G8_UNORM, "RTGI::ReachAtlas", kRadianceLevels);
-	MakeMipViews(*radianceAtlas, radianceMips, "RTGI::RadianceAtlas");
-	MakeMipViews(*reachAtlas, reachMips, "RTGI::ReachAtlas");
+	radianceAtlas = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::RadianceAtlas");
+	reachAtlas = MakeTexture(tilesX * kRadianceTile, tilesY * kRadianceTile, DXGI_FORMAT_R8G8_UNORM, "RTGI::ReachAtlas");
+	fineRadiance = MakeTexture(kFineSide, kFineSide, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::FineRadiance", kFineMips);
+	fineReach = MakeTexture(kFineSide, kFineSide, DXGI_FORMAT_R8G8_UNORM, "RTGI::FineReach", kFineMips);
+	MakeMipViews(*fineRadiance, fineRadianceMips, "RTGI::FineRadiance");
+	MakeMipViews(*fineReach, fineReachMips, "RTGI::FineReach");
+	for (uint i = 0; i < sharpestMips.size(); ++i) {
+		const auto& texture = i ? *fineReach : *fineRadiance;
+		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+		srv.Format = texture.desc.Format;
+		srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srv.Texture2D.MipLevels = 1;
+		DX::ThrowIfFailed(device->CreateShaderResourceView(texture.resource.get(), &srv, sharpestMips[i].put()));
+		Util::SetResourceName(sharpestMips[i].get(), "RTGI::Fine First Mip%u SRV", i);
+	}
+	fineOwners = MakeBuffer<uint>((1 + 4 + 16) * kFineCells, "RTGI::FineOwners");
+	fineUse = MakeBuffer<uint>(kProbes, "RTGI::FineUse");
+	fineCounts = MakeBuffer<uint>(2 * kFineCounters, "RTGI::FineCounts");
+	for (const auto* buffer : { &fineOwners, &fineUse, &fineCounts }) {
+		constexpr uint kNone[4]{};
+		globals::d3d::context->ClearUnorderedAccessViewUint((*buffer)->UAV(), kNone);
+	}
 
 	const uint width = globals::game::graphicsState->screenWidth, height = globals::game::graphicsState->screenHeight;
 	irradianceTexture = MakeTexture(width, height, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::Irradiance");
 	mirrorDepth = MakeTexture(width, height, DXGI_FORMAT_R32_FLOAT, "RTGI::MirrorDepth", kMirrorDepthMips);
 	MakeMipViews(*mirrorDepth, mirrorDepthMips, "RTGI::MirrorDepth");
-	mirrorSamples = MakeTexture(DivideRoundUp(width, kMirrorBlock), DivideRoundUp(height, kMirrorBlock), DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::MirrorSamples");
-	for (auto& texture : blurredMirrors)
-		texture = MakeTexture(DivideRoundUp(width, kMirrorArea), DivideRoundUp(height, kMirrorArea), DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::BlurredMirrors");
-	waterRanges = MakeTexture(DivideRoundUp(width, kWaterBlock), DivideRoundUp(height, kWaterBlock), DXGI_FORMAT_R16_FLOAT, "RTGI::WaterRanges");
+	const uint areasX = DivideRoundUp(width, kMirrorArea), areasY = DivideRoundUp(height, kMirrorArea), layersX = areasX * kMirrorLayers;
+	// Surfaces have a ray per area and layer. Water has one per area
+	mirrorSamples = MakeTexture(layersX, areasY, DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::MirrorSamples");
+	mirrorPixels = MakeTexture(layersX, areasY, DXGI_FORMAT_R32_UINT, "RTGI::MirrorPixels");
+	constexpr float noMirror[4]{ 0.0f, 0.0f, 0.0f, -1.0f };  // Mirrors NO_MIRROR in MirrorRays.hlsli
+	blurredRows = MakeTexture(layersX, areasY, DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::BlurredRows");
+	for (auto& texture : blurredMirrors) {
+		texture = MakeTexture(layersX, areasY, DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::BlurredMirrors");
+		globals::d3d::context->ClearUnorderedAccessViewFloat(texture->uav.get(), noMirror);
+	}
+	for (auto& texture : mirrorReach)
+		texture = MakeTexture(layersX, areasY, DXGI_FORMAT_R16G16_FLOAT, "RTGI::MirrorReach");
+	for (auto& texture : mirrorTrend)
+		texture = MakeTexture(layersX, areasY, DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::MirrorTrend");
+	waterRanges = MakeTexture(areasX, areasY, DXGI_FORMAT_R16_FLOAT, "RTGI::WaterRanges");
 	waterWaves = MakeTexture(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "RTGI::WaterWaves", 1, D3D11_BIND_RENDER_TARGET);
 	DX::ThrowIfFailed(device->CreateRenderTargetView(waterWaves->resource.get(), nullptr, waterWavesTarget.put()));
 	Util::SetResourceName(waterWavesTarget.get(), "RTGI::WaterWaves RTV");
@@ -763,23 +928,9 @@ void RTGI::CreateResources()
 	missedPixels = MakeBuffer<uint>(width * height, "RTGI::MissedPixels");
 
 	missedArguments = MakeArguments(kArguments, "RTGI::MissedArguments");
-	mirrorArguments = MakeArguments(kArguments, "RTGI::MirrorArguments");
 	areaArguments = MakeArguments(kAreaPasses * kArguments, "RTGI::AreaArguments");
-	constexpr uint kMostAreaRays = 8;  // Mirrors MirrorRays.hlsli. The areas come first, then the rays
-	mirrorAreas = MakeBuffer<uint>((1 + kMostAreaRays) * blurredMirrors[0]->desc.Width * blurredMirrors[0]->desc.Height, "RTGI::MirrorAreas");
-	struct MirrorRay  // Mirrors MirrorRays.hlsli
-	{
-		float3 dynamicPosition;
-		uint pixel;
-		uint normal;
-		uint albedo;
-		uint glow[2];
-		float start;
-	};
-	// Every other block has a ray
-	constexpr uint kShadeGroup = 64;  // Mirrors ShadeMirrorsCS.hlsl
-	mirrorRays = MakeBuffer<MirrorRay>(std::min(DivideRoundUp(mirrorSamples->desc.Width * mirrorSamples->desc.Height, 2 * kShadeGroup) + 1, static_cast<uint>(D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)) * kShadeGroup, "RTGI::MirrorRays");
-
+	// Mirrors MirrorRays.hlsli: the areas come first, then the tiles, then the rays
+	mirrorAreas = MakeBuffer<uint>((2 + kMirrorLayers) * areasX * areasY, "RTGI::MirrorAreas");
 	// Copy of the game's sky cube map with a full mip chain, for prefiltering
 	auto& reflections = globals::game::renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
 	D3D11_TEXTURE2D_DESC sky{};
@@ -819,15 +970,17 @@ void RTGI::CreateResources()
 		globals::d3d::context->ClearUnorderedAccessViewFloat(filteredSkyMips[mip].get(), kBlack);
 	}
 
-	for (const auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &irradianceTexture, &mirrorDepth, &mirrorSamples, &waterWaves, &waterRanges, &rawOcclusionTexture, &occlusionTexture }) {
+	for (const auto* texture : { &irradianceAtlas, &distanceAtlas, &radianceAtlas, &reachAtlas, &fineRadiance, &fineReach, &irradianceTexture, &mirrorDepth, &mirrorSamples, &waterWaves, &waterRanges, &rawOcclusionTexture, &occlusionTexture }) {
 		fixedBytes += Util::ResourceBytes((*texture)->resource.get());
 		// Read and written every frame. Where video memory runs out, the game's textures give way first
 		(*texture)->resource->SetEvictionPriority(DXGI_RESOURCE_PRIORITY_HIGH);
 	}
-	for (const auto* buffer : { &rays, &rayCells, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &blockPixels, &blockSamples, &missedPixels, &mirrorRays, &mirrorAreas })
+	for (const auto* buffer : { &rays, &rayCells, &shownRays, &cacheSlots, &cacheFree, &cacheDirect, &cacheIndirect, &cacheState, &cacheUpdates, &cacheLit, &blockPixels, &blockSamples, &missedPixels, &mirrorAreas, &probeHarmonics, &harmonicLobes, &harmonicSolution })
 		fixedBytes += Util::ResourceBytes(ResourceOf((*buffer)->SRV()).get());
-	for (const auto& texture : blurredMirrors)
-		fixedBytes += Util::ResourceBytes(texture->resource.get());
+	for (const auto* textures : { &blurredMirrors, &mirrorReach, &mirrorTrend })
+		for (const auto& texture : *textures)
+			fixedBytes += Util::ResourceBytes(texture->resource.get());
+	fixedBytes += Util::ResourceBytes(mirrorPixels->resource.get()) + Util::ResourceBytes(blurredRows->resource.get());
 	fixedBytes += Util::ResourceBytes(probeTable->resource.get()) + Util::ResourceBytes(packedDepth->resource.get());
 
 	tracker = new RTGIScene::SceneTracker();
@@ -907,6 +1060,10 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 		L"Data\\Shaders\\RTGI\\BlendIrradianceCS.hlsl",
 		L"Data\\Shaders\\RTGI\\BlendDistanceCS.hlsl",
 		L"Data\\Shaders\\RTGI\\BlendRadianceCS.hlsl",
+		L"Data\\Shaders\\RTGI\\FitRadianceCS.hlsl",
+		L"Data\\Shaders\\RTGI\\AssignFineCS.hlsl",
+		L"Data\\Shaders\\RTGI\\BlendFineCS.hlsl",
+		L"Data\\Shaders\\RTGI\\FilterFineCS.hlsl",
 		L"Data\\Shaders\\RTGI\\MoveProbesCS.hlsl",
 		L"Data\\Shaders\\RTGI\\FilterSkyCS.hlsl",
 		L"Data\\Shaders\\RTGI\\FarFieldCS.hlsl",
@@ -918,16 +1075,12 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 		L"Data\\Shaders\\RTGI\\SelectMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\SelectMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\MirrorDepthCS.hlsl",
-		L"Data\\Shaders\\RTGI\\TraceMirrorsCS.hlsl",
-		L"Data\\Shaders\\RTGI\\ShadeMirrorsCS.hlsl",
+		L"Data\\Shaders\\RTGI\\FollowMirrorsCS.hlsl",
+		L"Data\\Shaders\\RTGI\\FollowMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\BlurMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\BlurMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\UpscaleMirrorsCS.hlsl",
-		L"Data\\Shaders\\RTGI\\TraceMirrorsCS.hlsl",
-		L"Data\\Shaders\\RTGI\\ShadeMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\UpscaleMirrorsCS.hlsl",
-		L"Data\\Shaders\\RTGI\\TraceMirrorsCS.hlsl",
-		L"Data\\Shaders\\RTGI\\TraceMirrorsCS.hlsl",
 		L"Data\\Shaders\\RTGI\\OcclusionPrepassCS.hlsl",
 		L"Data\\Shaders\\RTGI\\OcclusionCS.hlsl",
 		L"Data\\Shaders\\RTGI\\OcclusionFilterCS.hlsl",
@@ -943,14 +1096,10 @@ ID3D11ComputeShader* RTGI::GetShader(Kernel a_kernel)
 			defines.push_back({ "LANDSCAPE", "" });
 		if (a_kernel == kRefitNodes)
 			defines.push_back({ "REFIT", "" });
-		if (a_kernel == kSelectWater || a_kernel == kTraceWater || a_kernel == kShadeWater || a_kernel == kCompositeWater || a_kernel == kFollowWater)
+		if (a_kernel == kSelectWater || a_kernel == kFollowWater || a_kernel == kCompositeWater)
 			defines.push_back({ "WATER", "" });
-		if (a_kernel == kFollowMirrors || a_kernel == kFollowWater)
-			defines.push_back({ "SCREEN_ONLY", "" });
 		if (a_kernel == kBlurMirrorsDown)
 			defines.push_back({ "DOWN", "" });
-		if (a_kernel == kBake && globals::features::hairSpecular.loaded)
-			defines.push_back({ "CS_HAIR", "" });
 		if (globals::features::ibl.loaded)
 			defines.push_back({ "IBL", "" });
 		if (globals::features::terrainShadows.loaded)
@@ -1035,7 +1184,12 @@ void RTGI::Schedule()
 		probesStale = true;
 		sceneSettled = false;
 	}
+	// The table wraps around, so after a jump it has probes of other places. A turn releases them, and the next one adds those that are missing
+	constexpr float kJump = 2.0f * kSpacing;  // The grids have as much room beyond what is read
+	constexpr uint kJumpTurns = 2;
+	const float3 before = gridEye;
 	MoveGrids();
+	jumpTurns = float3::Distance(before, gridEye) > kJump ? kJumpTurns : jumpTurns - (jumpTurns ? 1 : 0);
 	// Traces everything again once the scene is complete, as earlier rays missed geometry that was still loading
 	if (!sceneSettled && tracker->Settled()) {
 		sceneSettled = true;
@@ -1043,6 +1197,24 @@ void RTGI::Schedule()
 	}
 	if (restart || probesStale)
 		wholeSky = kWholeSkyFrames;
+	const auto wait = [](std::initializer_list<const char*> a_passes) {
+		for (const char* pass : a_passes)
+			globals::profiler->MarkPassSkipped(pass);
+	};
+	// What an interrupted turn has traced is outdated. The next frame begins a new one
+	wholeTurn = restart || probesStale || jumpTurns;
+	phase = wholeTurn ? kStoring : static_cast<Phase>((phase + 1) % kPhases);
+	sinceTurn += FrameTime();
+	if (Does(kTracing)) {
+		++turn;
+		turnTime = std::exchange(sinceTurn, 0.0f);
+	} else {
+		wait({ "RTGI::PlaceProbes", "RTGI::ScheduleProbes", "RTGI::PurgeCache", "RTGI::AssignFine", "RTGI::SettleProbes", "RTGI::TraceProbes" });
+	}
+	if (!Does(kLighting))
+		wait({ "RTGI::LightCache", "RTGI::UpdateCache", "RTGI::ResolveRays" });
+	if (!Does(kStoring))
+		wait({ "RTGI::BlendIrradiance", "RTGI::BlendDistance", "RTGI::BlendRadiance", "RTGI::FitRadiance", "RTGI::BlendFine", "RTGI::FilterFine", "RTGI::MoveProbes" });
 }
 
 void RTGI::UpdateSky()
@@ -1112,15 +1284,26 @@ void RTGI::UpdateConstants()
 	data.dimensions = { static_cast<uint>(std::ceil(size.x)), static_cast<uint>(std::ceil(size.y)) };
 	data.blocksX = DivideRoundUp(data.dimensions.x, kBlock);
 	data.hysteresis = settings.Hysteresis;
-	const float passed = FrameTime();
-	data.frameTime = passed;
+	data.frameTime = FrameTime();
 	data.cacheTime = cacheTime;
 	data.oldestCacheUse = secondFrames[second % kCacheSeconds];
 	data.oldestProbeUse = secondFrames[(second + kCacheSeconds - kProbeSeconds) % kCacheSeconds];
 	data.skyFace = wholeSky ? 0 : skyFace;
 	static const auto* effectsWeight = RE::GetINISetting("fAlphaWeight:Display");
 	data.effectsWeight = effectsWeight ? effectsWeight->GetFloat() : 0.0f;
-	data.updateBudget = passed * static_cast<float>(settings.UpdatesPerSecond);
+	data.reflectionParallax = settings.ReflectionParallax;
+	bool fine = settings.Reflections && GetShader(kAssignFine) && GetShader(kBlendFine) && GetShader(kFilterFine);
+	fine = fine && (usesFine || Does(kTracing));
+	if (fine && !usesFine) {
+		// What the maps show may be from long ago. AssignFineCS then hands them out again, before anything reads them
+		constexpr uint kNone[4]{};
+		globals::d3d::context->ClearUnorderedAccessViewUint(fineOwners->UAV(), kNone);
+	}
+	usesFine = fine;
+	data.fineBudget = fine ? std::max(turnTime * static_cast<float>(settings.UpdatesPerSecond), 1.0f) : 0.0f;
+	data.updateBudget = turnTime * static_cast<float>(settings.UpdatesPerSecond);
+	data.turnTime = turnTime;
+	data.turn = turn;
 	data.nearCorner = nearCorner;
 	data.normalBias = settings.NormalBias * kUnitsPerMetre;
 	data.viewBias = settings.ViewBias * kUnitsPerMetre;
@@ -1170,11 +1353,11 @@ void RTGI::BindFrame()
 		REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[ALBEDO].SRV),
 		REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[MASKS2].SRV),
 		occlusionTexture->srv.get(),
-		radianceAtlas->srv.get(),
+		nullptr,  // t18 and t22 are only for FitRadianceCS and BlendFineCS
 		filteredSky->srv.get(),
 		ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,
 		ibl.loaded ? ibl.skyIBLTexture->srv.get() : nullptr,
-		reachAtlas->srv.get(),
+		nullptr,
 		scene[5],
 		lightCells->SRV(),
 		nullptr,  // t25 is bound by CloudShadows::BindOcclusion below
@@ -1187,6 +1370,8 @@ void RTGI::BindFrame()
 	context->CSSetShaderResources(0, kSceneViews, views.data());
 	auto* directions = rayDirections->SRV();
 	context->CSSetShaderResources(kRayDirectionsView, 1, &directions);
+	auto* harmonics = probeHarmonics->SRV();
+	context->CSSetShaderResources(kHarmonicsView, 1, &harmonics);
 	// Light Limit Fix's cached shadow maps
 	const bool keptMaps = lights.loaded && lights.IsLocalShadowCacheActive() && lights.localShadowBuffer;
 	const std::array<ID3D11ShaderResourceView*, 2> kept{ keptMaps ? lights.localShadowBuffer->srv.get() : nullptr, keptMaps ? lights.localShadowCache->srv.get() : nullptr };
@@ -1215,6 +1400,7 @@ void RTGI::Unbind()
 	BindSunShades(nullptr, nullptr, nullptr);
 	ID3D11ShaderResourceView* none = nullptr;
 	context->CSSetShaderResources(kRayDirectionsView, 1, &none);
+	context->CSSetShaderResources(kHarmonicsView, 1, &none);
 	ID3D11SamplerState* samplers[2]{};
 	context->CSSetSamplers(0, ARRAYSIZE(samplers), samplers);
 	ID3D11Buffer* constants[2]{};
@@ -1262,11 +1448,7 @@ void RTGI::UpdateProbes()
 		Bind({}, { probeCell->UAV(), probeInfo->UAV(), freeProbes->UAV() });
 		Run(kReset, "RTGI::ResetProbes", kProbes / kGroup);
 	}
-	const uint set = static_cast<uint>(probeFrame) % 2 * kCounters * sizeof(uint);
-	const D3D11_BOX counters{ set, 0, 0, set + kCounters * static_cast<uint>(sizeof(uint)), 1, 1 };
-	constexpr std::array<uint, kCounters> kNoCounts{};
-	context->UpdateSubresource(ResourceOf(probeCounts->UAV()).get(), 0, &counters, kNoCounts.data(), 0, 0);
-	// Assigns probes to the points that the screen and the box around the camera request
+	// Requests probes for the points around what is on screen, and in a box around the camera
 	BindFrame();
 	auto* masks = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[MASKS].SRV);
 	context->CSSetShaderResources(kMasksView, 1, &masks);
@@ -1276,6 +1458,26 @@ void RTGI::UpdateProbes()
 	ReleaseViews();
 	Bind({}, { probeTable->uav.get(), requests->UAV(), requestArguments->uav.get() });
 	Run(kRequestNear, "RTGI::RequestNear", kNearCounts.x * kNearCounts.y * kNearCounts.z / kGroup);
+	Bind({}, {});
+	if (Does(kTracing))
+		TraceProbes();
+	else
+		BindFrame();
+	if (Does(kLighting))
+		LightCache();
+	if (Does(kStoring))
+		StoreProbes();
+}
+
+void RTGI::TraceProbes()
+{
+	auto* context = globals::d3d::context;
+	constexpr uint kGroup = 64;
+	const uint set = turn % 2 * kCounters * sizeof(uint);
+	const D3D11_BOX counters{ set, 0, 0, set + kCounters * static_cast<uint>(sizeof(uint)), 1, 1 };
+	constexpr std::array<uint, kCounters> kNoCounts{};
+	context->UpdateSubresource(ResourceOf(probeCounts->UAV()).get(), 0, &counters, kNoCounts.data(), 0, 0);
+	// Assigns probes to the points that the screen and the box around the camera have requested since the last turn
 	Bind({ requests->SRV(), requestArguments->srv.get() }, { probeTable->uav.get(), probeCell->UAV(), probeInfo->UAV(), probeOffset->UAV(), probeUse->UAV(), probeAge->UAV(), freeProbes->UAV(), probeCounts->UAV() });
 	RunIndirect(kPlace, "RTGI::PlaceProbes", requestArguments->resource.get());
 
@@ -1289,10 +1491,19 @@ void RTGI::UpdateProbes()
 	ClearArguments(*requestArguments);
 
 	Bind({}, { cacheSlots->UAV(), cacheState->UAV(), probeCounts->UAV(), cacheFree->UAV() });
-	Run(kPurgeCache, "RTGI::PurgeCache", kCacheBuckets / kGroup / (restart ? 1 : kPurgeFrames));
+	Run(kPurgeCache, "RTGI::PurgeCache", kCacheBuckets / kGroup / (restart ? 1 : kPurgeTurns));
 
-	constexpr uint kPerProbe = 3 * sizeof(uint);  // Offset into the arguments
 	BindFrame();
+	if (usesFine) {
+		const uint fineSet = turn % 2 * kFineCounters * sizeof(uint);
+		const D3D11_BOX fineCounters{ fineSet, 0, 0, fineSet + kFineCounters * static_cast<uint>(sizeof(uint)), 1, 1 };
+		constexpr std::array<uint, kFineCounters> kNoFineCounts{};
+		context->UpdateSubresource(ResourceOf(fineCounts->UAV()).get(), 0, &fineCounters, kNoFineCounts.data(), 0, 0);
+		Bind({ fineUse->SRV(), probeCounts->SRV() }, { probeHarmonics->UAV(), fineOwners->UAV(), traceList->UAV(), traceArguments->uav.get(), fineCounts->UAV() });
+		Run(kAssignFine, "RTGI::AssignFine", kProbes / kGroup);
+		Bind({ nullptr, nullptr }, {});
+		BindFrame();
+	}
 	Bind({}, { probeOffset->UAV(), probeInfo->UAV() });
 	RunIndirect(kSettle, "RTGI::SettleProbes", traceArguments->resource.get(), kPerProbe);
 	Bind({}, {});
@@ -1300,22 +1511,49 @@ void RTGI::UpdateProbes()
 	context->CSSetShaderResources(kProbeInfoView, static_cast<UINT>(placed.size()), placed.data());
 	constexpr std::array<uint, 2 * kArguments> kNoUpdates{ 0, 1, 1, 0, 0, 1, 1, 0 };
 	context->UpdateSubresource(cacheArguments->resource.get(), 0, nullptr, kNoUpdates.data(), 0, 0);
-	Bind({}, { rays->UAV(), rayCells->UAV(), cacheSlots->UAV(), cacheFree->UAV(), cacheLit->UAV(), cacheUpdates->UAV(), cacheArguments->uav.get() });
+	Bind({}, { rays->UAV(), rayCells->UAV(), cacheSlots->UAV(), cacheFree->UAV(), cacheLit->UAV(), cacheUpdates->UAV(), cacheArguments->uav.get(), shownRays->UAV() });
 	ID3D11ShaderResourceView* state = cacheState->SRV();
 	context->CSSetShaderResources(kCacheView, 1, &state);
 	RunIndirect(kTrace, "RTGI::TraceProbes", traceArguments->resource.get());
 	state = nullptr;
 	context->CSSetShaderResources(kCacheView, 1, &state);
-	LightCache();
-
 	Bind({}, {});
+}
+
+void RTGI::StoreProbes()
+{
+	auto* context = globals::d3d::context;
 	ReleaseViews();
-	Bind({ traceList->SRV(), rays->SRV(), probeInfo->SRV(), probeAge->SRV() }, { irradianceAtlas->uav.get() });
+	Bind({ traceList->SRV(), rays->SRV(), probeInfo->SRV(), probeAge->SRV(), shownRays->SRV() }, { irradianceAtlas->uav.get() });
 	RunIndirect(kBlendIrradiance, "RTGI::BlendIrradiance", traceArguments->resource.get(), kPerProbe);
 	Bind({}, { distanceAtlas->uav.get() });
 	RunIndirect(kBlendDistance, "RTGI::BlendDistance", traceArguments->resource.get(), kPerProbe);
-	Bind({}, { radianceAtlas->uav.get(), reachAtlas->uav.get(), radianceMips[0].get(), reachMips[0].get(), radianceMips[1].get(), reachMips[1].get() });
+	Bind({}, { radianceAtlas->uav.get(), reachAtlas->uav.get() });
 	RunIndirect(kBlendRadiance, "RTGI::BlendRadiance", traceArguments->resource.get(), kPerProbe);
+	{
+		const auto maps = [&](ID3D11ShaderResourceView* a_radiance, ID3D11ShaderResourceView* a_reach) {
+			context->CSSetShaderResources(kRadianceView, 1, &a_radiance);
+			context->CSSetShaderResources(kReachView, 1, &a_reach);
+		};
+		ID3D11ShaderResourceView* none = nullptr;
+		context->CSSetShaderResources(kHarmonicsView, 1, &none);
+		Bind({ traceList->SRV(), harmonicLobes->SRV(), probeInfo->SRV(), harmonicSolution->SRV() }, { probeHarmonics->UAV() });
+		maps(radianceAtlas->srv.get(), reachAtlas->srv.get());
+		RunIndirect(kFitRadiance, "RTGI::FitRadiance", traceArguments->resource.get(), kPerProbe);
+		Bind({}, {});
+		if (usesFine) {
+			Bind({ traceList->SRV(), rays->SRV(), probeInfo->SRV(), nullptr, shownRays->SRV() }, { fineRadiance->uav.get(), fineReach->uav.get(), fineCounts->UAV(), probeHarmonics->UAV() });
+			RunIndirect(kBlendFine, "RTGI::BlendFine", traceArguments->resource.get(), kPerProbe);
+			Bind({ traceList->SRV(), nullptr, nullptr, nullptr, nullptr }, { fineRadianceMips[0].get(), fineRadianceMips[1].get(), fineReachMips[0].get(), fineReachMips[1].get() });
+			maps(sharpestMips[0].get(), sharpestMips[1].get());
+			ID3D11ShaderResourceView* states = probeHarmonics->SRV();
+			context->CSSetShaderResources(kHarmonicsView, 1, &states);
+			RunIndirect(kFilterFine, "RTGI::FilterFine", traceArguments->resource.get(), kPerProbe);
+			context->CSSetShaderResources(kHarmonicsView, 1, &none);
+			Bind({ nullptr }, {});
+		}
+		maps(nullptr, nullptr);
+	}
 	Bind({ traceList->SRV(), rays->SRV(), nullptr, nullptr }, { probeInfo->UAV(), probeOffset->UAV(), probeAge->UAV() });
 	RunIndirect(kMove, "RTGI::MoveProbes", traceArguments->resource.get(), kPerProbe);
 	Bind({ nullptr, nullptr }, {});
@@ -1335,7 +1573,7 @@ void RTGI::ClearCache()
 
 void RTGI::LightCache()
 {
-	// The probes' rays have listed the cells to light. BindFrame has bound the scene
+	// The probes' rays have listed the cells to light
 	auto* context = globals::d3d::context;
 	const auto bind = [&](uint a_slot, ID3D11ShaderResourceView* a_view) { context->CSSetShaderResources(a_slot, 1, &a_view); };
 	Bind({}, { cacheDirect->UAV(), cacheIndirect->UAV(), cacheState->UAV() });
@@ -1351,7 +1589,7 @@ void RTGI::LightCache()
 	Bind({ cacheLit->SRV(), cacheArguments->srv.get() }, { cacheIndirect->UAV(), cacheState->UAV(), cacheSlots->UAV() });
 	RunIndirect(kUpdateCache, "RTGI::UpdateCache", cacheArguments->resource.get(), kArguments * sizeof(uint));
 
-	Bind({ scene, instances }, { rays->UAV() });
+	Bind({ scene, instances }, { rays->UAV(), shownRays->UAV() });
 	bind(kListView, rayCells->SRV());
 	const std::array light{ cacheSlots->SRV(), cacheDirect->SRV(), cacheIndirect->SRV(), cacheState->SRV() };
 	context->CSSetShaderResources(kCacheView, static_cast<UINT>(light.size()), light.data());
@@ -1389,9 +1627,15 @@ void RTGI::FilterSky()
 
 void RTGI::UpdateFarField()
 {
+	// One face per turn of the probes, whose light it shows, see FarFieldCS.hlsl. The light around the camera changes slowly
+	const bool whole = std::exchange(wholeFarField, false) || wholeTurn;
+	if (!whole && phase != kStoring) {
+		globals::profiler->MarkPassSkipped("RTGI::FarField");
+		return;
+	}
 	constexpr uint kGroup = 8;
 	Bind({}, { farFieldTexture->uav.get() });
-	Run(kFarField, "RTGI::FarField", kFarFieldSide / kGroup, kFarFieldSide / kGroup, kCubeFaces);
+	Run(kFarField, "RTGI::FarField", kFarFieldSide / kGroup, kFarFieldSide / kGroup, whole ? kCubeFaces : 1);
 	Bind({}, {});
 	globals::d3d::context->GenerateMips(farFieldTexture->srv.get());
 }
@@ -1404,6 +1648,8 @@ void RTGI::GatherScreen()
 	context->CSSetShaderResources(kIrradianceView, 1, &none);
 	auto* masks = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[MASKS].SRV);
 	context->CSSetShaderResources(kMasksView, 1, &masks);
+	auto* farField = farFieldTexture->srv.get();
+	context->CSSetShaderResources(kForwardFarFieldView, 1, &farField);
 	const auto size = Util::GetScreenDispatchCount(true);
 	constexpr uint kGatherGroup = 64;
 	if (settings.DiffuseLight) {
@@ -1438,10 +1684,9 @@ bool RTGI::CanReflect(bool a_water)
 	if (!settings.Reflections)
 		return false;
 	// All are requested at once. A pass that is missing would leave the others with old input
-	const std::array needed{ GetShader(a_water ? kSelectWater : kSelectMirrors), GetShader(kMirrorDepth), GetShader(a_water ? kCompositeWater : kUpscaleMirrors) };
-	const bool follows = settings.TraceReflections ? GetShader(a_water ? kTraceWater : kTraceMirrors) && GetShader(a_water ? kShadeWater : kShadeMirrors) : GetShader(a_water ? kFollowWater : kFollowMirrors) != nullptr;
+	const std::array needed{ GetShader(a_water ? kSelectWater : kSelectMirrors), GetShader(kMirrorDepth), GetShader(a_water ? kFollowWater : kFollowMirrors), GetShader(a_water ? kCompositeWater : kUpscaleMirrors) };
 	const bool blurs = a_water || (GetShader(kBlurMirrors) && GetShader(kBlurMirrorsDown));
-	return follows && blurs && !std::ranges::contains(needed, nullptr);
+	return blurs && !std::ranges::contains(needed, nullptr);
 }
 
 void RTGI::Reflect(bool a_water)
@@ -1452,6 +1697,7 @@ void RTGI::Reflect(bool a_water)
 	const uint x = DivideRoundUp(size.x, kGroupsMerged), y = DivideRoundUp(size.y, kGroupsMerged);
 	const auto bind = [&](uint a_slot, ID3D11ShaderResourceView* a_view) { context->CSSetShaderResources(a_slot, 1, &a_view); };
 	bind(kIrradianceView, nullptr);
+	bind(kForwardFarFieldView, farFieldTexture->srv.get());
 
 	const std::array<ID3D11ShaderResourceView*, 2> noAreas{}, areas{ mirrorAreas->SRV(), areaArguments->srv.get() };
 	const auto bindAreas = [&](const auto& a_views) { context->CSSetShaderResources(kMirrorAreasView, static_cast<UINT>(a_views.size()), a_views.data()); };
@@ -1459,14 +1705,14 @@ void RTGI::Reflect(bool a_water)
 	// No groups yet. The last value is what the first becomes for the whole screen
 	const std::array<uint, kAreaPasses * kArguments> start{ 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, y, 1, x };
 	context->UpdateSubresource(areaArguments->resource.get(), 0, nullptr, start.data(), 0, 0);
-	Bind({}, { mirrorAreas->UAV(), areaArguments->uav.get() });
+	Bind({}, { mirrorAreas->UAV(), areaArguments->uav.get(), a_water ? nullptr : mirrorPixels->uav.get() });
 	Run(a_water ? kSelectWater : kSelectMirrors, a_water ? "RTGI::SelectWater" : "RTGI::SelectMirrors", size.x, size.y);
 	const auto runAreas = [&](Kernel a_kernel, const char* a_name, uint a_pass) { RunIndirect(a_kernel, a_name, areaArguments->resource.get(), a_pass * kArguments * sizeof(uint)); };
 	enum : uint
 	{
-		kPerArea,
+		kPerTile,
 		kPerRay,
-		kPerBlur,
+		kPerArea,
 		kPerScreen
 	};
 	// What the areas without reflections contain, for those beside them
@@ -1477,57 +1723,65 @@ void RTGI::Reflect(bool a_water)
 		context->ClearUnorderedAccessViewFloat(waterRanges->uav.get(), noRange);
 	} else {
 		waterTraced = false;
-		context->ClearUnorderedAccessViewFloat(blurredMirrors[1]->uav.get(), noMirror);
+		// The history is only of use if it is that of the last frame, at the same resolution
+		const auto frame = globals::state->frameCount;
+		if (std::exchange(mirrorFrame, frame) + 1 != frame || globals::state->ShouldResetHistory() || mirrorSize != std::pair{ size.x, size.y })
+			context->ClearUnorderedAccessViewFloat(blurredMirrors[mirrorTurn]->uav.get(), noMirror);
+		mirrorSize = { size.x, size.y };
+		mirrorTurn ^= 1;
+		context->ClearUnorderedAccessViewFloat(blurredMirrors[mirrorTurn]->uav.get(), noMirror);
 	}
 
 	Bind({}, { mirrorDepth->uav.get(), mirrorDepthMips[0].get(), mirrorDepthMips[1].get(), mirrorDepthMips[2].get(), mirrorDepthMips[3].get() });
 	bindAreas(areas);
 	runAreas(kMirrorDepth, a_water ? "RTGI::WaterDepth" : "RTGI::MirrorDepth", kPerScreen);
 
-	const auto scene = tracker->Views();
-	if (settings.TraceReflections) {
-		auto dynamic = ReflectsDynamic() ? tracker->DynamicViews() : decltype(tracker->DynamicViews()){};
-		context->CSSetShaderResources(kDynamicSceneView, static_cast<UINT>(dynamic.size()), dynamic.data());
-		ClearArguments(*mirrorArguments);
-		Bind({ scene[0], scene[1] }, { mirrorRays->UAV(), mirrorArguments->uav.get(), mirrorSamples->uav.get(), waterRanges->uav.get() });
-		bind(kIrradianceView, mirrorDepth->srv.get());
-		runAreas(a_water ? kTraceWater : kTraceMirrors, a_water ? "RTGI::TraceWater" : "RTGI::TraceMirrors", kPerRay);
-		dynamic = {};
-		context->CSSetShaderResources(kDynamicSceneView, static_cast<UINT>(dynamic.size()), dynamic.data());
-
-		Bind({}, { mirrorSamples->uav.get(), waterRanges->uav.get() });
-		bind(kListView, mirrorRays->SRV());
-		bind(kIrradianceView, mirrorArguments->srv.get());
-		const std::array cache{ cacheSlots->SRV(), cacheDirect->SRV(), cacheIndirect->SRV(), cacheState->SRV() };
-		context->CSSetShaderResources(kCacheView, static_cast<UINT>(cache.size()), cache.data());
-		RunIndirect(a_water ? kShadeWater : kShadeMirrors, a_water ? "RTGI::ShadeWater" : "RTGI::ShadeMirrors", mirrorArguments->resource.get());
-		const std::array<ID3D11ShaderResourceView*, cache.size()> none{};
-		context->CSSetShaderResources(kCacheView, static_cast<UINT>(none.size()), none.data());
-
-	} else {
-		Bind({ scene[0], scene[1] }, { nullptr, nullptr, mirrorSamples->uav.get(), waterRanges->uav.get() });
-		bind(kIrradianceView, mirrorDepth->srv.get());
-		bind(kListView, REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_ONLY_ALPHA].SRV));
-		runAreas(a_water ? kFollowWater : kFollowMirrors, a_water ? "RTGI::FollowWater" : "RTGI::FollowMirrors", kPerRay);
-		bind(kListView, nullptr);
-		Bind({}, {});
+	Bind({}, { fineUse->UAV(), mirrorSamples->uav.get(), waterRanges->uav.get() });
+	bind(kFineView, fineRadiance->srv.get());
+	bind(kFineView + 1, fineReach->srv.get());
+	bind(kIrradianceView, mirrorDepth->srv.get());
+	bind(kListView, REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_ONLY_ALPHA].SRV));
+	if (!a_water) {
+		bind(kCacheView, blurredMirrors[mirrorTurn ^ 1]->srv.get());
+		bind(kCacheView + 1, mirrorReach[mirrorTurn ^ 1]->srv.get());
 	}
+	runAreas(a_water ? kFollowWater : kFollowMirrors, a_water ? "RTGI::FollowWater" : "RTGI::FollowMirrors", kPerRay);
+	bind(kListView, nullptr);
+	bind(kFineView, nullptr);
+	bind(kFineView + 1, nullptr);
+	Bind({}, {});
 
 	bind(kIrradianceView, nullptr);
 	if (!a_water) {
-		bind(kListView, nullptr);
-		Bind({}, { blurredMirrors[0]->uav.get() });
+		bind(kListView, mirrorPixels->srv.get());
+		Bind({}, { blurredRows->uav.get() });
+		context->ClearUnorderedAccessViewFloat(blurredRows->uav.get(), noMirror);
 		bind(kIrradianceView, mirrorSamples->srv.get());
-		runAreas(kBlurMirrors, "RTGI::BlurMirrors", kPerBlur);
-		Bind({}, { blurredMirrors[1]->uav.get() });
-		bind(kIrradianceView, blurredMirrors[0]->srv.get());
-		runAreas(kBlurMirrorsDown, "RTGI::BlurMirrorsDown", kPerBlur);
+		runAreas(kBlurMirrors, "RTGI::BlurMirrors", kPerArea);
+		Bind({}, { blurredMirrors[mirrorTurn]->uav.get(), mirrorReach[mirrorTurn]->uav.get(), mirrorTrend[mirrorTurn]->uav.get() });
+		bind(kIrradianceView, blurredRows->srv.get());
+		bind(kCacheView, blurredMirrors[mirrorTurn ^ 1]->srv.get());
+		bind(kCacheView + 1, mirrorReach[mirrorTurn ^ 1]->srv.get());
+		bind(kCacheView + 2, mirrorTrend[mirrorTurn ^ 1]->srv.get());
+		bind(kCacheView + 3, REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].SRV));
+		runAreas(kBlurMirrorsDown, "RTGI::BlurMirrorsDown", kPerArea);
+		bind(kCacheView + 1, nullptr);
+		bind(kCacheView + 2, nullptr);
+		bind(kCacheView + 3, nullptr);
 
 		bind(kColorView, nullptr);
 		Bind({}, { REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].UAV) });
-		bind(kIrradianceView, mirrorSamples->srv.get());
-		bind(kListView, blurredMirrors[1]->srv.get());
-		runAreas(kUpscaleMirrors, "RTGI::UpscaleMirrors", kPerArea);
+		bind(kIrradianceView, nullptr);
+		bind(kListView, blurredMirrors[mirrorTurn]->srv.get());
+		bind(kCacheView, mirrorReach[mirrorTurn]->srv.get());
+		bind(kCacheView + 1, mirrorPixels->srv.get());
+		bind(kFineView, fineRadiance->srv.get());
+		bind(kFineView + 1, fineReach->srv.get());
+		runAreas(kUpscaleMirrors, "RTGI::UpscaleMirrors", kPerTile);
+		bind(kCacheView + 1, nullptr);
+		bind(kFineView, nullptr);
+		bind(kFineView + 1, nullptr);
+		bind(kCacheView, nullptr);
 	}
 	bindAreas(noAreas);
 	Unbind();
@@ -1733,24 +1987,24 @@ void RTGI::KeepCamera()
 void RTGI::BindProbes(SetViews a_set, bool a_bind)
 {
 	std::array<ID3D11ShaderResourceView*, kForwardViews> views{};
-	std::array<ID3D11ShaderResourceView*, 2> reflections{};
-	std::array<ID3D11ShaderResourceView*, 2> farViews{};
-	ID3D11ShaderResourceView *grid = nullptr, *places = nullptr, *volume = nullptr;
+	ID3D11ShaderResourceView *farField = nullptr, *sky = nullptr, *grid = nullptr, *places = nullptr, *volume = nullptr, *harmonics = nullptr;
 	if (a_bind) {
 		grid = forwardGrid->SRV();
 		places = probeTable->srv.get();
 		volume = volumeLight->srv.get();
+		harmonics = probeHarmonics->SRV();
 		views = { irradianceAtlas->srv.get(), distanceAtlas->srv.get(), probeInfo->SRV(), probeOffset->SRV() };
-		reflections = { radianceAtlas->srv.get(), farFieldTexture->srv.get() };
-		farViews = { filteredSky->srv.get(), reachAtlas->srv.get() };
+		farField = farFieldTexture->srv.get();
+		sky = filteredSky->srv.get();
 	}
 	auto* context = globals::d3d::context;
 	(context->*a_set)(kForwardView, kForwardViews, views.data());
 	(context->*a_set)(kForwardGridView, 1, &grid);
 	(context->*a_set)(kForwardTableView, 1, &places);
 	(context->*a_set)(kForwardVolumeView, 1, &volume);
-	(context->*a_set)(kForwardRadianceView, static_cast<UINT>(reflections.size()), reflections.data());
-	(context->*a_set)(kForwardSkyView, static_cast<UINT>(farViews.size()), farViews.data());
+	(context->*a_set)(kHarmonicsView, 1, &harmonics);
+	(context->*a_set)(kForwardFarFieldView, 1, &farField);
+	(context->*a_set)(kForwardSkyView, 1, &sky);
 }
 
 void RTGI::BindForward()
@@ -1776,11 +2030,10 @@ void RTGI::BindCompute(bool a_bind)
 void RTGI::WatchColors()
 {
 	auto& linearLighting = globals::features::linearLighting;
-	const auto& hair = globals::features::hairSpecular.settings;
 	const auto colors = linearLighting.GetCommonBufferData();
 	const bool linear = linearLighting.IsLinearLightingActive();
-	const std::array<float, 7> now{ linear ? colors.diffuseGamma : 0.0f, linear ? colors.diffuseCurve : 0.0f, linear ? colors.diffuseWhiteReflectance : 0.0f,
-		globals::features::truePBR.settings.VertexAOStrength, static_cast<float>(hair.Enabled), hair.HairSaturation, hair.BaseColorMult };
+	const std::array<float, 4> now{ linear ? colors.diffuseGamma : 0.0f, linear ? colors.diffuseCurve : 0.0f, linear ? colors.diffuseWhiteReflectance : 0.0f,
+		globals::features::truePBR.settings.VertexAOStrength };
 	if (const auto before = std::exchange(bakedSettings, now); before && before != now)
 		colorsStale = true;
 	// Waits for the last bake, as a slider that is dragged changes its value every frame
@@ -1818,6 +2071,7 @@ void RTGI::UpdateForward(const float3& a_eye)
 	grid.volumeClip = volumeClip;
 	for (auto& row : grid.volumeClip)
 		row.w += row.x * moved.x + row.y * moved.y + row.z * moved.z;
+	grid.reflectionParallax = settings.ReflectionParallax;
 	forwardGrid->Update(&grid, sizeof(grid));
 }
 
@@ -1859,12 +2113,17 @@ void RTGI::DrawIrradiance()
 	volumeClip = {};
 	bool works = Works() && tracker->Ready() && !map;
 	if (works) {
-		const bool drawn = (settings.DebugView && settings.DebugView <= kDebugMatch) || settings.DebugView == kDebugDynamic;
-		works = GuardScene([&] { tracker->Place(gridEye, { GetShader(kPoseTriangles), GetShader(kRefitNodes) }, ReflectsDynamic() || drawn); });
+		Schedule();
+		// Only rays meet what moves, and the next ones start two frames later
+		if (Does(kLighting) || tracker->PlaceDue()) {
+			works = GuardScene([&] { tracker->Place(gridEye, { GetShader(kPoseTriangles), GetShader(kRefitNodes) }); });
+		} else {
+			for (const char* pass : RTGIScene::SceneTracker::kPosePasses)
+				globals::profiler->MarkPassSkipped(pass);
+		}
 	}
 	UseGameOcclusion(!works || !settings.DiffuseLight || (settings.AmbientOcclusion && !HasOcclusion()));
 	if (works) {
-		Schedule();
 		UpdateConstants();
 		UpdateProbes();
 		if (!HasSky()) {
@@ -1884,6 +2143,7 @@ void RTGI::DrawIrradiance()
 		const bool sky = HasSky();
 		const float open[4]{ 0.0f, 0.0f, 0.0f, sky ? 1.0f : 0.0f };
 		globals::d3d::context->ClearUnorderedAccessViewFloat(farFieldTexture->uav.get(), open);
+		wholeFarField = true;
 		globals::d3d::context->GenerateMips(farFieldTexture->srv.get());
 		if (sky) {
 			UpdateSky();
@@ -1923,15 +2183,10 @@ void RTGI::DrawDebugView()
 	auto& main = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 	ID3D11UnorderedAccessView* outputs[]{ REX::W32::AsReal(main.UAV), debugCounts->UAV() };
 	context->CSSetUnorderedAccessViews(0, ARRAYSIZE(outputs), outputs, nullptr);
-	// The reflection view leaves out the dynamic objects while they are not traced for reflections
-	auto dynamic = settings.DebugView == kDebugReflection && !ReflectsDynamic() ? decltype(tracker->DynamicViews()){} : tracker->DynamicViews();
-	context->CSSetShaderResources(kDynamicSceneView, static_cast<UINT>(dynamic.size()), dynamic.data());
 	auto* masks = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[MASKS].SRV);
 	context->CSSetShaderResources(kMasksView, 1, &masks);
 	const auto size = Util::GetScreenDispatchCount(true);
 	Run(kDebug, "RTGI::DebugView", size.x, size.y);
-	dynamic = {};
-	context->CSSetShaderResources(kDynamicSceneView, static_cast<UINT>(dynamic.size()), dynamic.data());
 	Unbind();
 	context->OMSetRenderTargets(static_cast<UINT>(bound.size()), bound.data(), depth.get());
 	if (settings.DebugView != kDebugMatch)
@@ -1960,16 +2215,20 @@ void RTGI::ReadStatistics()
 		seenCount = counts[3];
 		rateSum = static_cast<float>(counts[4]) / kRateScale;
 		tileCount = counts[5];
+		std::copy_n(counts + 1 + kCounters, fineStatistics.size(), fineStatistics.begin());
 		context->Unmap(probeReadback.get(), 0);
 		probesPending = false;
 	}
 	if (probesPending || !(std::exchange(statisticsWanted, false) || settings.LogStatistics))
 		return;
 	const D3D11_BOX free{ 0, 0, 0, sizeof(uint), 1, 1 };
-	const uint set = static_cast<uint>(probeFrame) % 2 * kCounters * sizeof(uint);
+	const uint set = turn % 2 * kCounters * sizeof(uint);
 	const D3D11_BOX counters{ set, 0, 0, set + kCounters * static_cast<uint>(sizeof(uint)), 1, 1 };
 	context->CopySubresourceRegion(probeReadback.get(), 0, 0, 0, 0, ResourceOf(freeProbes->UAV()).get(), 0, &free);
 	context->CopySubresourceRegion(probeReadback.get(), 0, sizeof(uint), 0, 0, ResourceOf(probeCounts->UAV()).get(), 0, &counters);
+	const uint fineSet = turn % 2 * kFineCounters * sizeof(uint);
+	const D3D11_BOX fineCounters{ fineSet, 0, 0, fineSet + kFineCounters * static_cast<uint>(sizeof(uint)), 1, 1 };
+	context->CopySubresourceRegion(probeReadback.get(), 0, (1 + kCounters) * static_cast<uint>(sizeof(uint)), 0, 0, ResourceOf(fineCounts->UAV()).get(), 0, &fineCounters);
 	probesPending = true;
 }
 
@@ -1979,9 +2238,11 @@ void RTGI::LogStatistics()
 	if (++logFrame % kInterval != 0)
 		return;
 	const auto& s = tracker->GetStatistics();
-	logger::info("[RTGI] objects {} placed {} moving {} glowing {} | meshes {} triangles {} | pending {} meshes {} bakes | walk {} frames | still tree builds {} | unreadable {} corrected {} | {} MB | cpu {:.3f} ms peak {:.3f} | dynamic: {} meshes, {} posed, in {:.3f} ms | background: still tree {:.2f} ms, meshes {:.0f} ms in all",
-		s.instances, s.placed, s.moving, s.glowing, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.walkFrames, s.stillBuilds, s.unreadable, s.corrected, (s.bytes + fixedBytes) >> 20, s.cpuMs, s.cpuPeakMs, s.dynamicMeshes, s.posedMeshes, s.dynamicMs, s.stillMs, s.meshMs);
+	logger::info("[RTGI] objects {} placed {} moving {} glowing {} | meshes {} triangles {} | pending {} meshes {} bakes | baked {} | walk {} frames | still tree builds {} | unreadable {} corrected {} | {} MB | cpu {:.3f} ms peak {:.3f} | posed {} moving scenery {:.3f} ms | background: still tree {:.2f} ms, meshes {:.0f} ms in all",
+		s.instances, s.placed, s.moving, s.glowing, s.meshes, s.triangles, s.pendingMeshes, s.pendingBakes, s.bakes, s.walkFrames, s.stillBuilds, s.unreadable, s.corrected, (s.bytes + fixedBytes) >> 20, s.cpuMs, s.cpuPeakMs, s.posedMeshes, s.movingMs, s.stillMs, s.meshMs);
 	logger::info("[RTGI] probes: in use {} of {} visible {} traced {} first in turn {} | full rate for {:.0f} | cache tiles {} of {} | settled {}", heldCount, kProbes, seenCount, tracedCount, waitingCount, rateSum, tileCount, kCacheTiles, sceneSettled);
+	const auto& fine = fineStatistics;
+	logger::info("[RTGI] sharp maps: wanted per cascade {} {} {} | read {} updated {} changed {} without room {} | cells with halved ones {} {} {}", fine[6], fine[7], fine[8], fine[9], fine[10], fine[12], fine[11], fine[3], fine[4], fine[5]);
 	const auto& lights = globals::features::lightLimitFix;
 	logger::info("[RTGI] lights {} limited to rooms {}", lights.lightCount, lights.roomLightCount);
 	if (settings.DebugView == kDebugMatch)
