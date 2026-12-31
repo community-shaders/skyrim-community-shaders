@@ -150,7 +150,7 @@ private:
 
 	static const char* FromUnits(int32_t value, int32_t unitScale);
 	static VolumetricLightingDescriptor& GetVLDescriptor();
-	static void SetVLQuality(VolumetricLightingDescriptor& descriptor, std::uint32_t quality);
+	void SetVLQuality(VolumetricLightingDescriptor& descriptor, std::uint32_t quality);
 	void DrawVolumetricLightingSettings(int32_t& quality, TextureSize& customSize, bool isInterior, bool inLocationType);
 	TextureSize& FetchCurrentSizeInUnits(bool interior);
 	void SetupVL();
