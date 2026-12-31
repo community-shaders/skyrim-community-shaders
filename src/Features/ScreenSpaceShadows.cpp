@@ -105,7 +105,7 @@ bool ScreenSpaceShadows::LocalContactShaderReady()
 
 void ScreenSpaceShadows::GatherContactLights(LocalContactCB& a_data)
 {
-	static constexpr float kRange = 0.5f;  // Fraction of a light's radius its contact shadows reach.
+	static constexpr float kRange = 0.5f;  // Fraction of a light's radius its contact shadows reach. Mirrors RANGE in LocalContactCS.hlsl
 
 	const auto& llf = globals::features::lightLimitFix;
 	const auto* camera = RE::Main::WorldRootCamera();
@@ -139,7 +139,7 @@ void ScreenSpaceShadows::GatherContactLights(LocalContactCB& a_data)
 	for (const auto& [light, distance] : candidates) {
 		const float range = kRange * light->radius;
 		const RE::NiPoint3 position = llf.eyePositionCached + RE::NiPoint3(light->position.x, light->position.y, light->position.z);
-		if (distance - range >= CONTACT_MAX_DISTANCE || (camera && !Util::IsSphereInFrustum(frustum, position, range)))
+		if (distance - light->radius >= CONTACT_MAX_DISTANCE || (camera && !Util::IsSphereInFrustum(frustum, position, light->radius)))
 			continue;
 		auto& entry = a_data.Lights[a_data.LightCount++];
 		entry.Position = light->position;
