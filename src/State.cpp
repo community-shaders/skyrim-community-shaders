@@ -1761,6 +1761,7 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		} else {
 			data.MipBias = 0;
 		}
+		data.TerrainMipBias = globals::features::extendedMaterials.terrainVT.LimitMipBias(data.MipBias);
 
 		if (auto sky = globals::game::sky) {
 			const auto& skySync = globals::features::skySync;

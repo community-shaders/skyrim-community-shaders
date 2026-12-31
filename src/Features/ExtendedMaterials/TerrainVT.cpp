@@ -317,6 +317,7 @@ void TerrainVT::ReadbackFeedback()
 	++counters.readbacks;
 	counters.requestedPerMip = {};
 	pending.clear();
+	uint32_t pagesWithoutTile = 0;
 	for (uint32_t mip = 0; mip < kMips; ++mip) {
 		const int32_t originX = static_cast<int32_t>(data[kOriginsOffset + mip * 2]);
 		const int32_t originY = static_cast<int32_t>(data[kOriginsOffset + mip * 2 + 1]);
@@ -336,12 +337,25 @@ void TerrainVT::ReadbackFeedback()
 					tile.lastRequested = readbackSerial;
 					if (tile.ready)
 						continue;
+				} else {
+					++pagesWithoutTile;
 				}
 				pending.push_back(page);
 			}
 		}
 	}
 	counters.requested = static_cast<uint32_t>(pending.size());
+
+	const uint32_t demand = TileDemand(pagesWithoutTile);
+	if (demand > kDemandHigh)
+		biasEase = std::min(biasEase + kBiasEaseStep, kMaxBiasEase);
+	else if (demand < kDemandLow)
+		biasEase = std::max(biasEase - kBiasEaseStep, 0.0f);
+}
+
+uint32_t TerrainVT::TileDemand(uint32_t pagesWithoutTile) const
+{
+	return pagesWithoutTile + static_cast<uint32_t>(std::ranges::count_if(tiles, [&](const Tile& tile) { return tile.used && !Evictable(tile); }));
 }
 
 void TerrainVT::Evict(uint32_t tileIndex)
@@ -367,7 +381,7 @@ int32_t TerrainVT::AllocateTile()
 	for (uint32_t i = 0; i < tiles.size(); ++i) {
 		if (!tiles[i].used)
 			return static_cast<int32_t>(i);
-		if (tiles[i].lastRequested + kEvictAge <= readbackSerial && (oldest < 0 || tiles[i].lastRequested < tiles[oldest].lastRequested))
+		if (Evictable(tiles[i]) && (oldest < 0 || tiles[i].lastRequested < tiles[oldest].lastRequested))
 			oldest = static_cast<int32_t>(i);
 	}
 	if (oldest >= 0) {

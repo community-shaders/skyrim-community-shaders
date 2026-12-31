@@ -181,6 +181,7 @@ void ExtendedMaterials::DrawDebugSection()
 	for (const uint32_t n : k.requestedPerMip)
 		perMip += std::to_string(n) + " ";
 	ImGui::Text(T(TKEY("vt_per_mip"), "Requests per mip: %s"), perMip.c_str());
+	ImGui::Text(T(TKEY("vt_bias_ease"), "Mip bias eased by: %.2f"), terrainVT.BiasEase());
 }
 
 #undef I18N_KEY_PREFIX
