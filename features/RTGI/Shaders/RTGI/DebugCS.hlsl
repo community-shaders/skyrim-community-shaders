@@ -45,12 +45,9 @@ namespace RTGI
 	float3 ProbeStateColor(uint probe)
 	{
 		uint info = ProbeInfo[probe];
-		bool inside = (info & PROBE_BACKFACES) > PROBE_BACKFACES / 4;
 		float3 color = any(UnpackOffset(ProbeOffset[probe], 1.0) != 0.0) ? float3(0.05, 0.25, 1.0) : float3(0.05, 1.0, 0.1);
-		if (inside)
-			color = float3(1.0, 0.0, 1.0);
-		if (info & PROBE_INACTIVE)
-			color = inside ? float3(1.0, 0.05, 0.05) : 0.35;
+		if (info & PROBE_INSIDE)
+			color = float3(1.0, 0.05, 0.05);
 		if (!(info & PROBE_TRACED))
 			color = float3(1.0, 0.8, 0.0);
 		return color;

@@ -24,10 +24,10 @@ namespace RTGI
 	StructuredBuffer<uint> ProbeOffset : register(t8);  // From the grid point, see PackOffset
 #endif
 
-	// Whether a probe has valid light: traced, active and not inside geometry
+	// Whether a probe has light, and is not inside geometry
 	bool Usable(uint info)
 	{
-		return (info & PROBE_TRACED) && !(info & PROBE_INACTIVE) && (info & PROBE_BACKFACES) <= PROBE_BACKFACES / 4;
+		return (info & PROBE_TRACED) && !(info & PROBE_INSIDE);
 	}
 
 	// 1 without back faces, falling to 0 at the limit of Usable. Probes in a hollow, as under a ramp of planks, see some
@@ -72,7 +72,7 @@ namespace RTGI
 		return trilinear.x * trilinear.y * trilinear.z;
 	}
 
-	// Tracks how much of a cell's weight comes from probes with light. Missing ones count as unknown. Probes inside geometry or in mid-air are left out, and the others take over their share
+	// Tracks how much of a cell's weight comes from probes with light. Missing ones count as unknown. Probes inside geometry are left out, and the others take over their share
 	struct Knowledge
 	{
 		float known, whole;
@@ -100,7 +100,7 @@ namespace RTGI
 			return saturate(4.0 * Share());
 		}
 
-		// What the light around the camera stands in for. Where no probe is of use, as in mid-air below the open sky, none is missing
+		// What the light around the camera stands in for. Where all probes are inside geometry, none is missing
 		float MissingOnScreen()
 		{
 			return whole > 0.0 ? 1.0 - ShareOnScreen() : 0.0;

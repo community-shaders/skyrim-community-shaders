@@ -79,7 +79,7 @@ namespace RTGI
 			uint2 source = BorderSource(int2(local), int(IRRADIANCE_TEXELS));
 			value = GroupTexels[source.y * IRRADIANCE_TILE + source.x];
 		}
-		if (entry < MOST_RAYS / count && !(info & PROBE_INACTIVE))
+		if (entry < MOST_RAYS / count && !(info & PROBE_INSIDE))
 			IrradianceRW[texel] = float4(value, 1.0);
 	}
 }

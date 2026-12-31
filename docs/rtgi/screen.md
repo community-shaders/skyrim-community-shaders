@@ -44,8 +44,8 @@ same or larger errors.
 Probes that have come into view have no light for a few frames, or longer if the pool is full. If they make up more than
 three quarters of a cell, the light around the camera fills in for the rest, from the [far field](probes.md#far-field).
 Else the others of the cell take over. Beyond the grids and in places without any probe of use it is the ambient light:
-that of image based lighting if it is on and there is a sky, else the game's. The share of inactive probes goes to the
-others of the cell, because a probe inside a wall says nothing about the light in the room.
+that of image based lighting if it is on and there is a sky, else the game's. The share of probes inside geometry goes
+to the others of the cell, because a probe inside a wall says nothing about the light in the room.
 
 ## Reflections
 

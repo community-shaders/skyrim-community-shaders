@@ -16,7 +16,7 @@ groupshared float GroupShare;
 namespace RTGI
 {
 	static const uint KEPT_FRAMES = 8;      // Without the screen using a probe, until it is released
-	static const float HIDDEN_RATE = 0.25;  // Of probes that the screen does not use, and of inactive ones on top
+	static const float HIDDEN_RATE = 0.25;  // Of probes that the screen does not use, and of those inside geometry on top
 	static const uint GROUP = 64;           // Rays per group. Mirrors TraceProbesCS.hlsl
 
 	static const uint FIRST_UPDATES = 4;  // Of a new probe, which are averaged. See History
@@ -111,7 +111,7 @@ namespace RTGI
 		float rate = 1.0 / float(grid + 1);
 		if (!seen && any(away > 2.0 * Spacing))
 			rate *= HIDDEN_RATE;
-		if (info & PROBE_INACTIVE)
+		if (info & PROBE_INSIDE)
 			rate *= HIDDEN_RATE;
 		float seconds = ProbeAgeRW[probe];
 		ProbeAgeRW[probe] = seconds + TurnTime;
@@ -121,7 +121,7 @@ namespace RTGI
 		// third in the third and so on. The first updates of probes on screen count as long waits, see TurnClass
 		bool placed = !(info & PROBE_TRACED), few = FewRays();
 		// A probe that keeps moving between two surfaces starts again with every move, and would always come first
-		bool first = seen && !(info & PROBE_INACTIVE) && (info >> PROBE_MOVES_SHIFT & PROBE_MOVES) < PROBE_MOVES;
+		bool first = seen && !(info & PROBE_INSIDE) && (info >> PROBE_MOVES_SHIFT & PROBE_MOVES) < PROBE_MOVES;
 		uint updates = info & PROBE_RELIT ? 0 : info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES;
 		// The wait up to the last turn, as ChooseClass has counted it. With the time of this turn, a long one would make too many
 		// due, and be followed by another long one

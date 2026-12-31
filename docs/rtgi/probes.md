@@ -69,10 +69,10 @@ among the first to be traced again, without the history of its old place. Betwee
 After 15 moves in a row it therefore stays where it is. If that is inside geometry, it still moves in its regular
 updates.
 
-**Inactive probes** are inside geometry, or have no surface within one cell. The surface of water counts, as clear water
-reflects their light far above the ground, and so does anything that moves. They keep their grid point, and only their
-first 32 rays count, so they wake up by themselves when a surface comes near. Places without a sky keep the probes in
-mid-air active: they light tall characters, smoke and effects there, which would otherwise get the game's ambient light.
+**Probes inside geometry** get no light. They keep their grid point, and only their first 32 rays are traced, to find a
+way out. Probes without a surface nearby get light like all others. DDGI turns them off, but then a branch between two
+of them gets the light of whatever probe is left, and the edge of that cell shows on the tree as a sharp line. In
+Riverwood turning them off saved nothing either, as the budget decides how many probes are updated.
 
 ## Contents
 
@@ -88,14 +88,14 @@ mid-air active: they light tall characters, smoke and effects there, which would
 The state is in buffers with one element per probe, as it is looked up by the number of the probe and never filtered.
 There are several, because different passes write different parts:
 
-| Buffer        | Bytes | Contents                                                                                                                                                                                  |
-| ------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ProbeInfo`   | 4     | Packed: share of back faces, rain shelter, inactive, grid, updates since the placement or the last move, moves in a row, whether it has light, had only few rays, or its light has jumped |
-| `ProbeOffset` | 4     | Packed: offset from the grid point, 10 bits per axis                                                                                                                                      |
-| `ProbeCell`   | 8     | Packed: grid point, 16 bits per axis                                                                                                                                                      |
-| `ProbeUse`    | 4     | Frame in which the screen last used it                                                                                                                                                    |
-| `ProbeAge`    | 4     | Seconds since the last update                                                                                                                                                             |
-| `FreeProbes`  | 4     | Number of a free probe                                                                                                                                                                    |
+| Buffer        | Bytes | Contents                                                                                                                                                                                                       |
+| ------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ProbeInfo`   | 4     | Packed: share of back faces, rain shelter, whether it is inside geometry, grid, updates since the placement or the last move, moves in a row, whether it has light, had only few rays, or its light has jumped |
+| `ProbeOffset` | 4     | Packed: offset from the grid point, 10 bits per axis                                                                                                                                                           |
+| `ProbeCell`   | 8     | Packed: grid point, 16 bits per axis                                                                                                                                                                           |
+| `ProbeUse`    | 4     | Frame in which the screen last used it                                                                                                                                                                         |
+| `ProbeAge`    | 4     | Seconds since the last update                                                                                                                                                                                  |
+| `FreeProbes`  | 4     | Number of a free probe                                                                                                                                                                                         |
 
 Diffuse lookups only read the first two. `ProbeTable`, which finds the probe of a grid point, takes another 4 MB: 4
 bytes for each point of the four grids.
@@ -182,7 +182,7 @@ of a whole update, whose directions differ.
 3. The others, by how long they have waited. Probes on screen with fewer than four updates count as if they had waited
    for about four seconds, so that their light settles soon after they have come into view. The wait counts in full in
    the finest grid, half in the second, a third in the third and a quarter in the last. It counts a quarter for probes that no pixel uses and
-   that are further from the camera than two cells of the finest grid, and a quarter for inactive ones.
+   that are further from the camera than two cells of the finest grid, and a quarter for those inside geometry.
 
 **Budget.** _Probe Updates per Second_, 3000 by default, limits the second and the third group. The time since the last
 turn decides how many of them are traced, so light changes at the same speed at any frame rate. New probes are always
@@ -227,12 +227,12 @@ After all light in Dragonsreach is halved, half of the change is visible in diff
 The distances keep their values five times as long, and at least 80 % per update, because few rays reach each of their
 texels and geometry rarely changes.
 
-A probe that was just placed, has moved, or wakes up starts without a history: its next update replaces the old values,
-which belong to another place or time. The three updates after that are averaged with equal weights. The same applies to
-an update that drops the light after a jump of all light. New probes count in full at once, as they have light from
-their first turn on. Until then the light around the camera, from the [far field](#far-field), stands in for them. It is
-closer to their light than the game's ambient light, so that a quick turn of the camera shows no flash. As far as it
-sees the sky, it needs the prefiltered map of the sky as well.
+A probe that was just placed, has moved, or is free of geometry again starts without a history: its next update replaces
+the old values, which belong to another place or time. The three updates after that are averaged with equal weights. The
+same applies to an update that drops the light after a jump of all light. New probes count in full at once, as they have
+light from their first turn on. Until then the light around the camera, from the [far field](#far-field), stands in for
+them. It is closer to their light than the game's ambient light, so that a quick turn of the camera shows no flash. As
+far as it sees the sky, it needs the prefiltered map of the sky as well.
 
 **Jumps.** Waiting, sleeping and forced weather change all light at once. All probes are then traced as soon as the
 budget allows and drop the stored light, and the radiance cache starts empty. The same happens when the interior sun

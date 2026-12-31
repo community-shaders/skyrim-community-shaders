@@ -11,20 +11,15 @@ RWStructuredBuffer<uint> ProbeInfoRW : register(u0);
 RWStructuredBuffer<uint> ProbeOffsetRW : register(u1);
 RWStructuredBuffer<float> ProbeAgeRW : register(u2);  // Seconds since the last update
 
-groupshared uint GroupNear;                   // Whether one of the rays that place the probe met water nearby, or something that moves
 groupshared float2 GroupRain[RTGI::THREADS];  // Weight of a thread's rays towards the rain's origin that see the sky, and of all
 
 namespace RTGI
 {
-	// Moves a probe out of geometry and away from surfaces, and deactivates it inside geometry or far from any surface. It
-	// only uses rays that never change their directions, as a probe would not settle otherwise
+	// Moves a probe out of geometry and away from surfaces
 	void Move(uint probe, uint count)
 	{
 		uint info = ProbeInfoRW[probe];
 		float spacing = GridSpacing(ProbeGrid(info));
-		bool near = GroupNear != 0;
-		[loop] for (uint ray = 0; ray < PlacingRays(count); ray++)
-			near = near || (GroupRanges[ray] > 0.0 && InNextCell(GroupRanges[ray], GroupTowards[ray], spacing));
 		uint backfaces, traced;
 		float3 offset = UnpackOffset(ProbeOffsetRW[probe], spacing), target = WantedOffset(PlacingRays(count), offset, spacing, backfaces, traced);
 		bool inside = backfaces * 4 > traced;
@@ -44,38 +39,27 @@ namespace RTGI
 		if (count == RAYS_PER_PROBE)
 			moves = moving ? min(moves + 1, PROBE_MOVES) : 0;
 
-		// Probes in mid-air, away from water too, only light tall characters, smoke and effects. Below the open sky the game's
-		// ambient light fills in for them. Indoors that is too bright, so there they stay active
-		bool inactive = inside || (!near && HasSky());
-		// The maps of a probe that wakes up are old, so it counts as a new one
-		bool woken = !inactive && (info & PROBE_INACTIVE);
-		if (woken)
+		// Inside geometry a probe gets no light. What it has when it is free again is old, so it counts as a new one
+		bool freed = !inside && (info & PROBE_INSIDE);
+		if (freed)
 			updates = 0;
 		// The share of rain that reaches the probe
 		float2 rain = 0.0;
 		[loop] for (uint i = 0; i < THREADS; i++)
 			rain += GroupRain[i];
-		float shelter = inactive || !HasSky() ? 0.0 : rain.x / max(rain.y, 1e-6);
-		// Rounded down, so that a share at the limit above is within it for those who read it too
-		ProbeInfoRW[probe] = backfaces * PROBE_BACKFACES / max(traced, 1) | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inactive ? PROBE_INACTIVE : 0) | (info & PROBE_ROUGH ? PROBE_RELIT : 0) | (info & PROBE_GRID << PROBE_GRID_SHIFT) |
-		                     updates << PROBE_UPDATES_SHIFT | moves << PROBE_MOVES_SHIFT | (woken ? 0 : PROBE_TRACED);
+		float shelter = inside || !HasSky() ? 0.0 : rain.x / max(rain.y, 1e-6);
+		ProbeInfoRW[probe] = backfaces * PROBE_BACKFACES / max(traced, 1) | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inside ? PROBE_INSIDE : 0) | (info & PROBE_ROUGH ? PROBE_RELIT : 0) | (info & PROBE_GRID << PROBE_GRID_SHIFT) |
+		                     updates << PROBE_UPDATES_SHIFT | moves << PROBE_MOVES_SHIFT | (freed ? 0 : PROBE_TRACED);
 		ProbeAgeRW[probe] = 0.0;
 	}
 }
 
 [numthreads(RTGI::THREADS, 1, 1)] void main(uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex) {
 	uint entry = groupID.x, count = RTGI::RayCount(TraceList[0]), ray;
-	if (thread == 0)
-		GroupNear = 0;
-	GroupMemoryBarrierWithGroupSync();
 	[loop] for (ray = thread; ray < RTGI::PlacingRays(count); ray += RTGI::THREADS)
 	{
-		uint2 stored = Rays[entry * count + ray];
-		float range = RTGI::UnpackRay(stored).w;
-		GroupRanges[ray] = range;
+		GroupRanges[ray] = RTGI::UnpackRay(Rays[entry * count + ray]).w;
 		GroupTowards[ray] = RTGI::RayDirection(ray, count);
-		if (range != 0.0 && (stored.x & RTGI::RAY_NEAR))
-			InterlockedOr(GroupNear, 1);
 	}
 	static const float RAIN_CONE = 8.0;  // Cosine power
 	float2 rain = 0.0;

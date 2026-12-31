@@ -39,7 +39,7 @@ namespace RTGI
 	static const uint PROBE_BACKFACES = 0x3F;      // Share of the rays that saw a back face
 	static const uint PROBE_SHELTER_SHIFT = 6;     // Share of the rain that reaches the probe
 	static const uint PROBE_SHELTER = 0x7F;        // Its largest value
-	static const uint PROBE_INACTIVE = 0x2000;     // Inside geometry or far from every surface
+	static const uint PROBE_INSIDE = 0x2000;       // Inside geometry: more than a quarter of the rays that place it saw one
 	static const uint PROBE_RELIT = 0x4000;        // All light has changed: the next update drops the stored light
 	static const uint PROBE_ROUGH = 0x8000;        // This update has only few rays
 	static const uint PROBE_GRID_SHIFT = 16;       // Grid that the probe belongs to
@@ -213,8 +213,6 @@ namespace RTGI
 	}
 
 	// Radiance, the distance as a half float, and the plane that was hit. Distance 0 means not traced, below 0 a back face
-	static const uint RAY_NEAR = 0x40000000;  // Set in x if there is something in the next cell that does not place the probe: water, or what moves
-
 	uint2 PackRay(float3 radiance, float range, float3 plane)
 	{
 		float distance = clamp(abs(range), 1e-3, MAX_RAY_DISTANCE);
@@ -231,13 +229,6 @@ namespace RTGI
 	float3 UnpackPlane(uint2 p)
 	{
 		return OctDecode(float2(int2(p.y << 8, p.y) >> 24) / 127.0);
-	}
-
-	// Whether a surface at a distance along a ray lies within the neighbouring cells
-	bool InNextCell(float range, float3 direction, float spacing)
-	{
-		float3 along = abs(direction);
-		return range * max(along.x, max(along.y, along.z)) <= spacing;
 	}
 
 	// Whether a stored distance is that of a ray that hit nothing

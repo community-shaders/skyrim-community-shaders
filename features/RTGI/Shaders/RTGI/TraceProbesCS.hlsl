@@ -100,19 +100,19 @@ namespace RTGI
 	void TraceRay(uint entry, uint ray, uint count)
 	{
 		uint probe = ListedProbe(TraceList[entry]), index = entry * count + ray;
-		// Rays without light only tell where a probe is placed. An inactive one still notices when a surface comes near
-		bool inactive = ProbeInfo[probe] & PROBE_INACTIVE, dark = inactive || ray < FirstLight(count);
+		// Rays without light only tell where a probe is placed, and one inside geometry needs no others
+		bool inside = ProbeInfo[probe] & PROBE_INSIDE, dark = inside || ray < FirstLight(count);
 		float spacing = GridSpacing(ProbeGrid(ProbeInfo[probe]));
 		RayCellsRW[index] = uint2(NO_CELL, 0);
 		RaysRW[index] = 0;
 		ShownRaysRW[index] = 0;
-		if (inactive && ray >= PlacingRays(count))
+		if (inside && ray >= PlacingRays(count))
 			return;
 		float3 origin = float3(UnpackCell(ProbeCell[probe])) * spacing + UnpackOffset(ProbeOffset[probe], spacing);
 		float3 direction = RayDirection(ray, count);
 		uint seed = Hash(probe * RAYS_PER_PROBE + ray + Hash(Frame));
 		// Alpha tested triangles are hit or missed by all rays alike, whatever the frame and the probe. Otherwise a probe among
-		// leaves would find another surface with each update, change its light, and move or fall asleep and wake up again
+		// leaves would find another surface with each update, change its light, and move
 		static const uint COVERAGE_SEED = 0;
 
 		float3 radiance = 0.0, leaked = 0.0, plane = -direction;
@@ -121,16 +121,16 @@ namespace RTGI
 		Hit hit;
 		// What moves does not place a probe. Otherwise a banner beside it would push it to and fro, and its light would change
 		// each time. A probe that a door passes through also keeps the light of the place without it
-		bool found, near = false;
+		bool found;
+		if (dark)
+			SceneRoot = STILL_ROOT;
 		[loop] for (uint tries = 0; tries < 2; tries++)
 		{
 			found = Trace(origin, direction, RAY_LENGTH, false, COVERAGE_SEED, hit);
-			if (!found || hit.instance >= FIRST_STILL || !(dark || IsInside(hit)))
+			if (!found || hit.instance >= FIRST_STILL || !IsInside(hit))
 				break;
-			near = InNextCell(hit.range, direction, spacing);
 			SceneRoot = STILL_ROOT;
 		}
-		near = near || InNextCell(hit.surface, direction, spacing);
 		if (!found) {
 			range = MAX_RAY_DISTANCE;
 			if (!dark) {
@@ -163,8 +163,7 @@ namespace RTGI
 			}
 		}
 		ShownRaysRW[index] = uint2(shown, PackRadiance(radiance));
-		// MoveProbesCS also needs to know about water, whose surface is not the hit if the ground below is visible
-		RaysRW[index] = PackRay(radiance + leaked, range, plane) | uint2(near ? RAY_NEAR : 0, 0);
+		RaysRW[index] = PackRay(radiance + leaked, range, plane);
 	}
 }
 

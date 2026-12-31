@@ -57,7 +57,7 @@ namespace RTGI
 			GroupBrightness[thread] = float2(Color::RGBToLuminance(StoredLight(light)), Color::RGBToLuminance(RadianceRW[corner + nearest]));
 		}
 		GroupMemoryBarrierWithGroupSync();
-		if (entry >= MOST_RAYS / count || (info & PROBE_INACTIVE))
+		if (entry >= MOST_RAYS / count || (info & PROBE_INSIDE))
 			return;
 
 		bool sky = HasSky();
