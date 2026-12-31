@@ -165,8 +165,8 @@ them evenly. With fixed directions the gaps between the rays never close: a prob
 its neighbour finds it, and the floor between them shows dark patches. Against a long average, the light on screen was
 typically off by 3.1 % in Dragonsreach and 3.8 % in the Bannered Mare with fixed rays, and by 1.1 % and 0.9 % with
 turning ones. In turn every update finds something else, which the history below has to hide. From one picture to the
-next, 0.7 seconds later, the light changed by 0.8 % and 1.1 % before, and by 1.2 % and 1.4 % now. About 0.8 % of
-each does not come from the probes.
+next, 0.7 seconds later, the light changed by 0.8 % and 1.1 % before, and by 1.2 % and 1.4 % now. About 0.8 % of each
+does not come from the probes.
 
 The first 32 rays carry no light and never turn, or a probe would not settle. They decide about relocation and activity.
 In an update with only 64 rays, all of them carry light and tell whether the probe is active, but do not move it:

@@ -126,31 +126,32 @@ game renders 1280x720 pixels, upscaled to 1920x1080.
 
 | Place                                                             | Time       |
 | ----------------------------------------------------------------- | ---------- |
-| Dragonsreach, floor polished to a roughness of 0.25               | 1.0        |
-| Dragonsreach, every surface made of metal with a roughness of 0.3 | 1.4        |
-| The Bannered Mare                                                 | 0.5 to 0.6 |
-| Whiterun, outside of its walls                                    | 0.8        |
-| Riverwood                                                         | 1.2        |
-| Dawnstar                                                          | 1.1        |
-| Dawnstar's harbour, half of the picture water                     | 1.4        |
-| Markarth, with its streams                                        | 1.0        |
-| Six dungeons                                                      | 0.5 to 0.8 |
+| Dragonsreach                                                      | 0.7        |
+| Dragonsreach, floor polished to a roughness of 0.25               | 1.2        |
+| Dragonsreach, every surface made of metal with a roughness of 0.3 | 1.6        |
+| The Bannered Mare                                                 | 0.6 to 0.8 |
+| Whiterun, outside of its walls                                    | 0.9        |
+| Riverwood                                                         | 0.8 to 1.3 |
+| Dawnstar                                                          | 0.9 to 1.4 |
+| Dawnstar's harbour, half of the picture water                     | 1.7        |
+| Markarth, with its streams                                        | 0.9 to 1.1 |
 
-Reflections on surfaces, with all their passes, are 0.56 ms of this on the polished floor and 0.89 ms with every surface
-made of metal, which is the worst case. The largest passes:
+Reflections on surfaces, with all their passes, are 0.54 ms of this on the polished floor and 0.91 ms with every surface
+made of metal, which is the worst case. In the harbour, those of water are another 0.38 ms. The largest passes:
 
 | Pass                  | Floor | Metal | Work                                                             |
 | --------------------- | ----- | ----- | ---------------------------------------------------------------- |
-| `TraceReflections`    | 0.17  | 0.23  | Reflected rays into the scene, for what the screen does not show |
-| `BlurReflectionsDown` | 0.10  | 0.13  | Second half of the blur of reflections, and their history        |
-| `TraceProbes`         | 0.09  | 0.07  | Rays of the probes                                               |
-| `SelectReflections`   | 0.09  | 0.13  | Picks the pixels that send a reflected ray                       |
-| `Occlusion`           | 0.07  | 0.07  | Ambient occlusion                                                |
-| `BlurReflections`     | 0.07  | 0.11  | First half of the blur                                           |
+| `TraceReflections`    | 0.16  | 0.21  | Reflected rays into the scene, for what the screen does not show |
+| `SelectReflections`   | 0.11  | 0.15  | Picks the pixels that send a reflected ray                       |
+| `RefitNodes`          | 0.10  | 0.10  | Fits the BVH of characters to their pose                         |
+| `BlurReflectionsDown` | 0.10  | 0.20  | Second half of the blur of reflections, and their history        |
 | `LightCache`          | 0.07  | 0.07  | Lights what the rays of the probes have hit                      |
-| `UpscaleReflections`  | 0.05  | 0.14  | Reflection of each pixel                                         |
-| `Upscale`             | 0.04  | 0.05  | Diffuse light of each pixel                                      |
-| `FollowReflections`   | 0.04  | 0.10  | Follows reflections over the screen                              |
+| `TraceProbes`         | 0.07  | 0.06  | Rays of the probes                                               |
+| `Occlusion`           | 0.07  | 0.07  | Ambient occlusion                                                |
+| `BlurReflections`     | 0.07  | 0.12  | First half of the blur                                           |
+| `Upscale`             | 0.05  | 0.05  | Diffuse light of each pixel                                      |
+| `UpscaleReflections`  | 0.05  | 0.12  | Reflection of each pixel                                         |
+| `FollowReflections`   | 0.04  | 0.09  | Follows reflections over the screen                              |
 
 The passes of the probes only run in one of three frames, and their time is spread over all. It hardly depends on _Probe
 Updates per Second_: between 750 and 6000 it differs by about 0.1 ms.
@@ -204,7 +205,6 @@ the background.
 - Off screen, a flame is reflected as an evenly bright shape. Only the average of its texture is known per triangle.
 - Small bright lights spread too far over surfaces with a roughness from 0.5 to 0.7. The few coefficients cannot describe
   them more sharply.
-- A small light can lie in a gap between the fixed rays of a probe and be missing from the diffuse light around it.
 - Lightning lights surfaces directly but does not bounce, and reflections of what is off screen do not show it. During a
   flash, ray hits and the probes' sky keep the light from before it, as the probes would hold on to it for a second or
   longer. Water does show clouds that light up. _Sky Sync_ moves the game's lightning from the sun to the ambient light,
