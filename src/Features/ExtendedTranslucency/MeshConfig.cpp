@@ -31,7 +31,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ThreadThickness,
 	StretchStrength,
 	UseNormalMap,
-	GlassIOR);
+	GlassIOR,
+	WetnessStrength,
+	FiberIOR,
+	WetnessSwelling);
 
 namespace ETMeshConfig
 {

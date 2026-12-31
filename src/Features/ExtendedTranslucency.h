@@ -48,19 +48,21 @@ struct ExtendedTranslucency final : Feature
 
 	enum MaterialModel : uint32_t
 	{
-		Disabled = 0,                         // In user settings, 0 means 'Disabled'
-		RimLight = 1,                         // Legacy naive rim edge (no physical model)
-		IsotropicFabric = 2,                  // Legacy 1D alpha / |v.n| model
-		AnisotropicFabric = 3,                // Legacy 2D fabric model (kept unchanged for compatibility/comparison)
-		AnisotropicFabricRefined = 4,         // Refined exact 2D elliptical multi-ply fabric (no stretch)
-		AnisotropicFabricUVStretch = 5,       // Refined 2D fabric + UV-to-world static stretch + pose stretch ("UV + Pose")
-		AnisotropicFabricDynamicStretch = 6,  // Refined 2D fabric + pose (skinning) stretch only ("Pose Only")
-		IsotropicFiberWeb = 7,                // Refined isotropic planar fiber web (Ramanujan E(sin theta)/mu, no stretch)
-		IsotropicFiberWebUVStretch = 8,       // Refined isotropic fiber web + UV-to-world areal stretch + pose stretch
-		BeerLambertSlab = 9,                  // Homogeneous absorbing/scattering Beer-Lambert slab
-		DielectricGlass = 10,                 // Thin glass/acrylic pane (Snell refraction + double-interface Schlick Fresnel)
-		IsotropicFiberWebDynamicStretch = 11, // Refined isotropic fiber web + pose (skinning) stretch only
-		Count = 12,
+		Disabled = 0,                          // In user settings, 0 means 'Disabled'
+		RimLight = 1,                          // Legacy naive rim edge (no physical model)
+		IsotropicFabric = 2,                   // Legacy 1D alpha / |v.n| model
+		AnisotropicFabric = 3,                 // Legacy 2D fabric model (kept unchanged for compatibility/comparison)
+		AnisotropicFabricRefined = 4,          // Refined exact 2D elliptical multi-ply fabric (no stretch)
+		AnisotropicFabricUVStretch = 5,        // Refined 2D fabric + UV-to-world static stretch + pose stretch ("UV + Pose")
+		AnisotropicFabricDynamicStretch = 6,   // Refined 2D fabric + pose (skinning) stretch only ("Pose Only")
+		IsotropicFiberWeb = 7,                 // Refined isotropic planar fiber web (Ramanujan E(sin theta)/mu, no stretch)
+		IsotropicFiberWebUVStretch = 8,        // Refined isotropic fiber web + UV-to-world areal stretch + pose stretch
+		BeerLambertSlab = 9,                   // Homogeneous absorbing/scattering Beer-Lambert slab
+		DielectricGlass = 10,                  // Thin glass/acrylic pane (Snell refraction + double-interface Schlick Fresnel)
+		IsotropicFiberWebDynamicStretch = 11,  // Refined isotropic fiber web + pose (skinning) stretch only
+		AnisotropicFabricUVOnly = 12,          // Refined 2D fabric + static UV-to-world stretch only (no pose stretch)
+		IsotropicFiberWebUVOnly = 13,          // Refined isotropic fiber web + static UV-to-world stretch only (no pose stretch)
+		Count = 14,
 
 		DescriptorUseDefault = 0,  // In ExtraFeatureDescriptor, 0 means 'UseDefault' instead of 'Disabled' (unused by the shader)
 		DescriptorDisabled = 31,   // In ExtraFeatureDescriptor, value >= Count means 'Disabled'
@@ -89,6 +91,7 @@ struct ExtendedTranslucency final : Feature
 	enum class StretchOption : int
 	{
 		None,
+		UVOnly,
 		PoseOnly,
 		UVAndPose
 	};
@@ -113,6 +116,9 @@ struct ExtendedTranslucency final : Feature
 		float StretchStrength = 1.0f;
 		uint32_t UseNormalMap = 0;
 		float GlassIOR = 1.5f;
+		float WetnessStrength = 1.0f;
+		float FiberIOR = 1.54f;
+		float WetnessSwelling = 0.20f;
 
 		bool operator==(const MaterialParams&) const = default;
 	};

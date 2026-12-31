@@ -137,8 +137,12 @@ namespace Permutation
 		float ExtendedTranslucencyThreadThickness; // [0.1, 1.5] Yarn cross-section ratio h/w
 		float ExtendedTranslucencyStretchStrength; // [0, 2] Exponent scaling stretch response
 		float ExtendedTranslucencyGlassIOR;        // [1.1, 2.4] Dielectric Glass index of refraction
-		float ExtendedTranslucencyAlphaIncrease;   // [0, 1] Additive alpha increase
-		float ExtendedTranslucencyPadding;
+		float ExtendedTranslucencyAlphaIncrease;    // [0, 1] Additive alpha increase
+		float ExtendedTranslucencyWetnessStrength;  // [0, 1] Environmental wetness translucency response
+		float ExtendedTranslucencyFiberIOR;         // [1.40, 1.72] Fiber refractive index for wet index matching
+		float ExtendedTranslucencyWetnessSwelling;  // [0, 1] Hydrophilic radial fiber swelling when wet
+		float ExtendedTranslucencyPadding0;
+		float ExtendedTranslucencyPadding1;
 	};
 
 }

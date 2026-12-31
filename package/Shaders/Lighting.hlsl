@@ -3888,6 +3888,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float AlphaMaterialStretchStrength = Permutation::ExtendedTranslucencyStretchStrength;
 		bool AlphaMaterialUseNormalMap = (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::ETUseNormalMap) != 0;
 		float AlphaMaterialGlassIOR = Permutation::ExtendedTranslucencyGlassIOR;
+		float AlphaMaterialWetnessStrength = Permutation::ExtendedTranslucencyWetnessStrength;
+		float AlphaMaterialFiberIOR = Permutation::ExtendedTranslucencyFiberIOR;
+		float AlphaMaterialWetnessSwelling = Permutation::ExtendedTranslucencyWetnessSwelling;
 
 		[branch] if (ExtendedTranslucency::IsValidMaterial(AlphaMaterialModel))
 		{
@@ -3927,19 +3930,19 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				bool etHasWorldJ = false;
 				float2 etStretch = 1.0.xx;
 
-				const bool etNeedsUVStretch = ExtendedTranslucency::IsUVStretchMaterial(AlphaMaterialModel);
+				const bool etNeedsStaticStretch = ExtendedTranslucency::IsStaticStretchMaterial(AlphaMaterialModel);
 				const bool etNeedsDynStretch = ExtendedTranslucency::IsDynamicStretchMaterial(AlphaMaterialModel);
 				const bool etHasVertexStretch = (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::ETHasVertexStretch) != 0;
 
-				[branch] if (etHasVertexStretch && (etNeedsUVStretch || etNeedsDynStretch))
+				[branch] if (etHasVertexStretch && (etNeedsStaticStretch || etNeedsDynStretch))
 				{
 					etStretch = ExtendedTranslucency::ShapeStretch(input.FabricStretch, AlphaMaterialStretchStrength);
 				}
 
 #			if defined(MODELSPACENORMALS)
-				const bool etNeedsWorldJ = ((!etHasVertexStretch) && (etNeedsUVStretch || etNeedsDynStretch)) || ExtendedTranslucency::IsRefinedFabric2DMaterial(AlphaMaterialModel);
+				const bool etNeedsWorldJ = ((!etHasVertexStretch) && (etNeedsStaticStretch || etNeedsDynStretch)) || ExtendedTranslucency::IsRefinedFabric2DMaterial(AlphaMaterialModel);
 #			else
-				const bool etNeedsWorldJ = (!etHasVertexStretch) && (etNeedsUVStretch || etNeedsDynStretch);
+				const bool etNeedsWorldJ = (!etHasVertexStretch) && (etNeedsStaticStretch || etNeedsDynStretch);
 #			endif
 				[branch] if (etNeedsWorldJ)
 				{
@@ -3952,14 +3955,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 					[branch] if (!etHasVertexStretch)
 					{
 						const bool etHasCPUScale = all(Permutation::ExtendedTranslucencyInvUVScale > 0.0);
-						[branch] if (etNeedsUVStretch && etHasCPUScale)
+						[branch] if (etNeedsStaticStretch && etHasCPUScale)
 						{
 							if (etHasWorldJ) {
 								float2 rawLambda = float2(length(etWorldJu), length(etWorldJv)) * Permutation::ExtendedTranslucencyInvUVScale;
 								etStretch = ExtendedTranslucency::ShapeStretch(rawLambda, AlphaMaterialStretchStrength);
 							}
 						}
-						else if (etNeedsDynStretch || etNeedsUVStretch)
+						else if (etNeedsDynStretch)
 						{
 							// Fallback dynamic skinning stretch when CPU vertex data was unavailable
 							float3 dMdx = ddx_fine(input.ModelPosition.xyz);
@@ -3978,6 +3981,17 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 					float originalAlpha = alpha;
 					alpha = saturate(ExtendedTranslucency::ReduceAlphaOptical(alpha, AlphaMaterialReduction) + AlphaMaterialIncrease);
 
+					float etThickness = AlphaMaterialThickness;
+#			if defined(WETNESS_EFFECTS)
+					[branch] if (AlphaMaterialWetnessStrength > 0.0 && ExtendedTranslucency::IsRefinedFabricMaterial(AlphaMaterialModel))
+					{
+						float etEnvWetness = saturate(max(wetnessState.glossinessSpecular, sqrt(saturate(wetnessState.glossinessAlbedo))));
+						ExtendedTranslucency::ApplyWetFabricOptics(
+							alpha, etThickness, etEnvWetness * AlphaMaterialWetnessStrength,
+							AlphaMaterialFiberIOR, AlphaMaterialWetnessSwelling, baseColor.xyz);
+					}
+#			endif
+
 					[branch] if (ExtendedTranslucency::IsRefinedFabric2DMaterial(AlphaMaterialModel))
 					{
 #			if !defined(MODELSPACENORMALS)
@@ -3985,28 +3999,26 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 						float3 basisT, basisB;
 						ExtendedTranslucency::BuildOrthonormalFabricBasis(tbnTr[0], tbnTr[1], basisN, basisT, basisB);
 						alpha = ExtendedTranslucency::GetViewDependentAlphaFabric2DRefined(
-							alpha, viewDirection, basisT, basisB, basisN, AlphaMaterialThickness, AlphaMaterialSoftness, etStretch);
+							alpha, viewDirection, basisT, basisB, basisN, etThickness, AlphaMaterialSoftness, etStretch);
 #			else
 						if (etHasWorldJ) {
 							float3 basisN = worldNormal.xyz;
 							float3 basisT, basisB;
 							ExtendedTranslucency::BuildOrthonormalFabricBasis(etWorldJu, etWorldJv, basisN, basisT, basisB);
 							alpha = ExtendedTranslucency::GetViewDependentAlphaFabric2DRefined(
-								alpha, viewDirection, basisT, basisB, basisN, AlphaMaterialThickness, AlphaMaterialSoftness, etStretch);
+								alpha, viewDirection, basisT, basisB, basisN, etThickness, AlphaMaterialSoftness, etStretch);
 						} else {
 							float areaStretch = sqrt(etStretch.x * etStretch.y);
 							alpha = ExtendedTranslucency::GetViewDependentAlphaIsotropicWeb(
-								alpha, viewDirection, worldNormal.xyz, AlphaMaterialThickness, AlphaMaterialSoftness, areaStretch);
+								alpha, viewDirection, worldNormal.xyz, etThickness, AlphaMaterialSoftness, areaStretch);
 						}
 #			endif
 					}
-					else if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFiberWeb ||
-					         AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVStretch ||
-					         AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFiberWebDynamicStretch)
+					else if (ExtendedTranslucency::IsRefinedFabricMaterial(AlphaMaterialModel))
 					{
 						float areaStretch = sqrt(etStretch.x * etStretch.y);
 						alpha = ExtendedTranslucency::GetViewDependentAlphaIsotropicWeb(
-							alpha, viewDirection, worldNormal.xyz, AlphaMaterialThickness, AlphaMaterialSoftness, areaStretch);
+							alpha, viewDirection, worldNormal.xyz, etThickness, AlphaMaterialSoftness, areaStretch);
 					}
 					else if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::BeerLambertSlab)
 					{

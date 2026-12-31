@@ -16,7 +16,9 @@ namespace ExtendedTranslucency
 		static const uint BeerLambertSlab = 9;
 		static const uint DielectricGlass = 10;
 		static const uint IsotropicFiberWebDynamicStretch = 11;
-		static const uint Disabled = 12;  // Any value >= 12
+		static const uint AnisotropicFabricUVOnly = 12;
+		static const uint IsotropicFiberWebUVOnly = 13;
+		static const uint Disabled = 14;  // Any value >= 14
 	}
 
 #if defined(VSHADER)
@@ -108,22 +110,44 @@ namespace ExtendedTranslucency
 		return Material >= MaterialModel::RimLight && Material <= MaterialModel::AnisotropicFabric;
 	}
 
-	bool IsUVStretchMaterial(uint Material)
+	bool IsStaticStretchMaterial(uint Material)
 	{
-		return Material == MaterialModel::AnisotropicFabricUVStretch ||
-		       Material == MaterialModel::IsotropicFiberWebUVStretch;
+		static const uint mask = (1u << MaterialModel::AnisotropicFabricUVStretch) |
+		                         (1u << MaterialModel::IsotropicFiberWebUVStretch) |
+		                         (1u << MaterialModel::AnisotropicFabricUVOnly) |
+		                         (1u << MaterialModel::IsotropicFiberWebUVOnly);
+		return ((1u << Material) & mask) != 0u;
 	}
 
 	bool IsDynamicStretchMaterial(uint Material)
 	{
-		return Material == MaterialModel::AnisotropicFabricDynamicStretch ||
-		       Material == MaterialModel::IsotropicFiberWebDynamicStretch;
+		static const uint mask = (1u << MaterialModel::AnisotropicFabricDynamicStretch) |
+		                         (1u << MaterialModel::IsotropicFiberWebDynamicStretch) |
+		                         (1u << MaterialModel::AnisotropicFabricUVStretch) |
+		                         (1u << MaterialModel::IsotropicFiberWebUVStretch);
+		return ((1u << Material) & mask) != 0u;
 	}
 
 	bool IsRefinedFabric2DMaterial(uint Material)
 	{
-		return Material >= MaterialModel::AnisotropicFabricRefined &&
-		       Material <= MaterialModel::AnisotropicFabricDynamicStretch;
+		static const uint mask = (1u << MaterialModel::AnisotropicFabricRefined) |
+		                         (1u << MaterialModel::AnisotropicFabricUVStretch) |
+		                         (1u << MaterialModel::AnisotropicFabricDynamicStretch) |
+		                         (1u << MaterialModel::AnisotropicFabricUVOnly);
+		return ((1u << Material) & mask) != 0u;
+	}
+
+	bool IsRefinedFabricMaterial(uint Material)
+	{
+		static const uint mask = (1u << MaterialModel::AnisotropicFabricRefined) |
+		                         (1u << MaterialModel::AnisotropicFabricUVStretch) |
+		                         (1u << MaterialModel::AnisotropicFabricDynamicStretch) |
+		                         (1u << MaterialModel::AnisotropicFabricUVOnly) |
+		                         (1u << MaterialModel::IsotropicFiberWeb) |
+		                         (1u << MaterialModel::IsotropicFiberWebUVStretch) |
+		                         (1u << MaterialModel::IsotropicFiberWebDynamicStretch) |
+		                         (1u << MaterialModel::IsotropicFiberWebUVOnly);
+		return ((1u << Material) & mask) != 0u;
 	}
 
 	uint GetMaterialModelFromDescriptor(uint Descriptor)
@@ -170,6 +194,37 @@ namespace ExtendedTranslucency
 			return alpha;
 		}
 		return 1.0 - pow(max(1.0 - alpha, 1e-6), 1.0 - reduction);
+	}
+
+	// Normalized Fresnel scattering efficiency ratio s(w) = R(n_f, n_m(w)) / R(n_f, 1.0)
+	// as liquid water (n_w = 1.333) displaces air (n_a = 1.0) inside porous fabric.
+	float GetWetScatteringRatio(float fiberIOR, float wetness)
+	{
+		float nm = lerp(1.0, 1.333, wetness);
+		float rDry = (fiberIOR - 1.0) / (fiberIOR + 1.0);
+		float rWet = (fiberIOR - nm) / (fiberIOR + nm);
+		float ratio = rWet / max(rDry, 1e-4);
+		return clamp(ratio * ratio, 0.02, 1.0);
+	}
+
+	// Real-time wet fabric translucency and hydrophilic yarn swelling.
+	// Uses the exact pure-scattering Kubelka-Munk rational limit with albedo-luminance damping so
+	// white/light fabrics turn dramatically sheerer when soaked while dark dyed fabrics mostly stay
+	// opaque and rely on WetnessEffects for TIR darkening and water-film specular.
+	void ApplyWetFabricOptics(inout float alpha, inout float kappa, float wetness, float fiberIOR, float swelling, float3 dryAlbedo)
+	{
+		float w = saturate(wetness);
+		float y = saturate(dot(dryAlbedo, float3(0.2126, 0.7152, 0.0722)));
+		float sRaw = GetWetScatteringRatio(fiberIOR, w);
+		float sEff = lerp(1.0, sRaw, lerp(0.25, 1.0, y));
+
+		// Pure-scattering K-M limit: alpha_wet = alpha0 * sEff / ((1 - alpha0) + alpha0 * sEff)
+		alpha = (alpha * sEff) * rcp((1.0 - alpha) + alpha * sEff);
+
+		// Optional hydrophilic radial fiber swelling gently thickens yarn cross-section and closes tiny pores
+		float swellW = swelling * w;
+		alpha = saturate(alpha + (1.0 - alpha) * (0.14 * swellW * (1.0 - alpha)));
+		kappa *= 1.0 + 0.35 * swellW;
 	}
 
 	// Compute world/model UV Jacobian vectors J_u = dP/du, J_v = dP/dv from precomputed screen derivatives.

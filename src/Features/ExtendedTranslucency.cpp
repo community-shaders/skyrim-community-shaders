@@ -12,12 +12,12 @@
 
 #include "../I18n/I18n.h"
 #include "../Menu/MenuIcons.h"
-#include "ExtendedTranslucency/MeshConfig.h"
 #include "../ShaderCache.h"
 #include "../State.h"
 #include "../Util.h"
 #include "../Utils/D3D.h"
 #include "../Utils/UI.h"
+#include "ExtendedTranslucency/MeshConfig.h"
 
 #define I18N_KEY_PREFIX "feature.extended_translucency."
 
@@ -32,6 +32,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	StretchStrength,
 	UseNormalMap,
 	GlassIOR,
+	WetnessStrength,
+	FiberIOR,
+	WetnessSwelling,
 	SkinnedOnly);
 
 const RE::BSFixedString ExtendedTranslucency::NiExtraDataName_AnisotropicAlphaMaterial = "AnisotropicAlphaMaterial";
@@ -586,29 +589,36 @@ namespace
 		return { rawSrv, lu0, lv0 };
 	}
 
-	bool IsUVStretchMode(uint32_t a_mode)
+	bool UsesStaticStretchMode(uint32_t a_mode)
 	{
 		return a_mode == ExtendedTranslucency::MaterialModel::AnisotropicFabricUVStretch ||
-		       a_mode == ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVStretch;
+		       a_mode == ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVStretch ||
+		       a_mode == ExtendedTranslucency::MaterialModel::AnisotropicFabricUVOnly ||
+		       a_mode == ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVOnly;
 	}
 
-	bool IsDynamicStretchMode(uint32_t a_mode)
+	bool UsesDynamicStretchMode(uint32_t a_mode)
 	{
 		return a_mode == ExtendedTranslucency::MaterialModel::AnisotropicFabricDynamicStretch ||
-		       a_mode == ExtendedTranslucency::MaterialModel::IsotropicFiberWebDynamicStretch;
+		       a_mode == ExtendedTranslucency::MaterialModel::IsotropicFiberWebDynamicStretch ||
+		       a_mode == ExtendedTranslucency::MaterialModel::AnisotropicFabricUVStretch ||
+		       a_mode == ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVStretch;
 	}
 
 	bool IsRefinedFabricMode(uint32_t a_mode)
 	{
 		return (a_mode >= ExtendedTranslucency::MaterialModel::AnisotropicFabricRefined &&
-		        a_mode <= ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVStretch) ||
-		       a_mode == ExtendedTranslucency::MaterialModel::IsotropicFiberWebDynamicStretch;
+				   a_mode <= ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVStretch) ||
+		       a_mode == ExtendedTranslucency::MaterialModel::IsotropicFiberWebDynamicStretch ||
+		       a_mode == ExtendedTranslucency::MaterialModel::AnisotropicFabricUVOnly ||
+		       a_mode == ExtendedTranslucency::MaterialModel::IsotropicFiberWebUVOnly;
 	}
 
 	bool IsRefined2DMode(uint32_t a_mode)
 	{
-		return a_mode >= ExtendedTranslucency::MaterialModel::AnisotropicFabricRefined &&
-		       a_mode <= ExtendedTranslucency::MaterialModel::AnisotropicFabricDynamicStretch;
+		return (a_mode >= ExtendedTranslucency::MaterialModel::AnisotropicFabricRefined &&
+				   a_mode <= ExtendedTranslucency::MaterialModel::AnisotropicFabricDynamicStretch) ||
+		       a_mode == ExtendedTranslucency::MaterialModel::AnisotropicFabricUVOnly;
 	}
 }
 
@@ -768,11 +778,14 @@ void ExtendedTranslucency::BSLightingShader_SetupGeometry(RE::BSRenderPass* pass
 	permutation.ExtendedTranslucencyThreadThickness = params.ThreadThickness;
 	permutation.ExtendedTranslucencyStretchStrength = params.StretchStrength;
 	permutation.ExtendedTranslucencyGlassIOR = params.GlassIOR;
+	permutation.ExtendedTranslucencyWetnessStrength = params.WetnessStrength;
+	permutation.ExtendedTranslucencyFiberIOR = params.FiberIOR;
+	permutation.ExtendedTranslucencyWetnessSwelling = params.WetnessSwelling;
 	// Upload per-draw stretch constants and smooth per-vertex stretch SRV only for stretch modes
-	// (skip static meshes for pure Dynamic Stretch since they have no skeletal deformation)
-	const bool isUVStretch = IsUVStretchMode(params.AlphaMode);
-	const bool isDynStretch = IsDynamicStretchMode(params.AlphaMode);
-	if (isUVStretch || (isDynStretch && isSkinned)) {
+	// (skip static meshes for pure Pose Only stretch since they have no skeletal deformation)
+	const bool useStaticStretch = UsesStaticStretchMode(params.AlphaMode);
+	const bool useDynamicStretch = UsesDynamicStretchMode(params.AlphaMode) && isSkinned;
+	if (useStaticStretch || useDynamicStretch) {
 		float worldScale = (isSkinned && geomData.skinInstance->rootParent) ?
 		                       geomData.skinInstance->rootParent->world.scale :
 		                       pass->geometry->world.scale;
@@ -785,14 +798,14 @@ void ExtendedTranslucency::BSLightingShader_SetupGeometry(RE::BSRenderPass* pass
 		if (stretch.srv) {
 			feature.drawStretchSRV = stretch.srv;
 			uint32_t stretchFlags = static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETHasVertexStretch);
-			if (isUVStretch) {
+			if (useStaticStretch) {
 				stretchFlags |= static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETUseStaticVertexStretch);
 			}
-			if (isSkinned) {
+			if (useDynamicStretch) {
 				stretchFlags |= static_cast<uint32_t>(State::ExtraFeatureDescriptors::ETUseDynamicVertexStretch);
 			}
 			permutation.ExtraFeatureDescriptor |= stretchFlags;
-		} else if (isUVStretch && stretch.lu0 > 1e-4f && stretch.lv0 > 1e-4f) {
+		} else if (useStaticStretch && stretch.lu0 > 1e-4f && stretch.lv0 > 1e-4f) {
 			// PS ddx/ddy fallback when vertex SRV could not be built
 			float texScaleU = 1.0f;
 			float texScaleV = 1.0f;
@@ -851,12 +864,16 @@ ExtendedTranslucency::ModelChoice ExtendedTranslucency::DecomposeModel(uint32_t 
 		return { BaseModel::Anisotropic, Formulation::Refined, StretchOption::UVAndPose };
 	case MaterialModel::AnisotropicFabricDynamicStretch:
 		return { BaseModel::Anisotropic, Formulation::Refined, StretchOption::PoseOnly };
+	case MaterialModel::AnisotropicFabricUVOnly:
+		return { BaseModel::Anisotropic, Formulation::Refined, StretchOption::UVOnly };
 	case MaterialModel::IsotropicFiberWeb:
 		return { BaseModel::Isotropic, Formulation::Refined, StretchOption::None };
 	case MaterialModel::IsotropicFiberWebUVStretch:
 		return { BaseModel::Isotropic, Formulation::Refined, StretchOption::UVAndPose };
 	case MaterialModel::IsotropicFiberWebDynamicStretch:
 		return { BaseModel::Isotropic, Formulation::Refined, StretchOption::PoseOnly };
+	case MaterialModel::IsotropicFiberWebUVOnly:
+		return { BaseModel::Isotropic, Formulation::Refined, StretchOption::UVOnly };
 	case MaterialModel::BeerLambertSlab:
 		return { BaseModel::BeerLambertSlab, Formulation::Refined, StretchOption::None };
 	case MaterialModel::DielectricGlass:
@@ -878,6 +895,7 @@ uint32_t ExtendedTranslucency::ComposeModel(const ModelChoice& a_choice)
 		}
 		return a_choice.stretch == StretchOption::UVAndPose ? MaterialModel::IsotropicFiberWebUVStretch :
 		       a_choice.stretch == StretchOption::PoseOnly  ? MaterialModel::IsotropicFiberWebDynamicStretch :
+		       a_choice.stretch == StretchOption::UVOnly    ? MaterialModel::IsotropicFiberWebUVOnly :
 		                                                      MaterialModel::IsotropicFiberWeb;
 	case BaseModel::Anisotropic:
 		if (!refined) {
@@ -885,6 +903,7 @@ uint32_t ExtendedTranslucency::ComposeModel(const ModelChoice& a_choice)
 		}
 		return a_choice.stretch == StretchOption::UVAndPose ? MaterialModel::AnisotropicFabricUVStretch :
 		       a_choice.stretch == StretchOption::PoseOnly  ? MaterialModel::AnisotropicFabricDynamicStretch :
+		       a_choice.stretch == StretchOption::UVOnly    ? MaterialModel::AnisotropicFabricUVOnly :
 		                                                      MaterialModel::AnisotropicFabricRefined;
 	case BaseModel::BeerLambertSlab:
 		return MaterialModel::BeerLambertSlab;
@@ -908,6 +927,9 @@ void ExtendedTranslucency::SanitizeParams(MaterialParams& a_params, const Materi
 	a_params.StretchStrength = Util::ClampFinite(a_params.StretchStrength, a_defaults.StretchStrength, 0.0f, 2.0f);
 	a_params.UseNormalMap = a_params.UseNormalMap ? 1u : 0u;
 	a_params.GlassIOR = Util::ClampFinite(a_params.GlassIOR, a_defaults.GlassIOR, 1.1f, 2.4f);
+	a_params.WetnessStrength = Util::ClampFinite(a_params.WetnessStrength, a_defaults.WetnessStrength, 0.0f, 1.0f);
+	a_params.FiberIOR = Util::ClampFinite(a_params.FiberIOR, a_defaults.FiberIOR, 1.40f, 1.72f);
+	a_params.WetnessSwelling = Util::ClampFinite(a_params.WetnessSwelling, a_defaults.WetnessSwelling, 0.0f, 1.0f);
 }
 
 namespace
@@ -978,29 +1000,24 @@ bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bo
 	}
 
 	if (hasFormulation && choice.formulation == Formulation::Refined) {
-		ImGui::TextUnformatted(T(TKEY("stretch_option"), "Fabric Stretch"));
+		const char* stretchNames[] = {
+			T(TKEY("stretch_none"), "None"),
+			T(TKEY("stretch_uv_only"), "UV Only"),
+			T(TKEY("stretch_pose_only"), "Pose Only"),
+			T(TKEY("stretch_uv_and_pose"), "UV + Pose"),
+		};
+		int stretch = static_cast<int>(choice.stretch);
+		if (ImGui::Combo(T(TKEY("stretch_option"), "Fabric Stretch"), &stretch, stretchNames, static_cast<int>(std::size(stretchNames)))) {
+			choice.stretch = static_cast<StretchOption>(stretch);
+			changed = true;
+		}
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("stretch_option_tooltip"),
 								  "How stretching fabric opens the weave and increases sheerness.\n"
 								  "  - None: Fabric is never stretched.\n"
+								  "  - UV Only: Static tension sculpted into the mesh (UV assumed unstretched), with no skeletal pose stretch.\n"
 								  "  - Pose Only: Stretch caused by the skeleton animation (bending a knee, raising an arm). The bind pose is the rest state.\n"
-								  "  - UV + Pose: Pose stretch plus the tension already sculpted into the mesh. The texture layout (UV) is assumed to be the unstretched fabric."));
-		}
-		int stretch = static_cast<int>(choice.stretch);
-		ImGui::SameLine();
-		if (ImGui::RadioButton(T(TKEY("stretch_none"), "None"), &stretch, static_cast<int>(StretchOption::None))) {
-			choice.stretch = StretchOption::None;
-			changed = true;
-		}
-		ImGui::SameLine();
-		if (ImGui::RadioButton(T(TKEY("stretch_pose_only"), "Pose Only"), &stretch, static_cast<int>(StretchOption::PoseOnly))) {
-			choice.stretch = StretchOption::PoseOnly;
-			changed = true;
-		}
-		ImGui::SameLine();
-		if (ImGui::RadioButton(T(TKEY("stretch_uv_and_pose"), "UV + Pose"), &stretch, static_cast<int>(StretchOption::UVAndPose))) {
-			choice.stretch = StretchOption::UVAndPose;
-			changed = true;
+								  "  - UV + Pose: Static UV tension combined with skeletal pose stretch."));
 		}
 	}
 
@@ -1052,6 +1069,32 @@ bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bo
 			ImGui::Text("%s", T(TKEY("thread_thickness_tooltip"), "Cross-sectional thickness-to-width ratio of woven threads (1.0 = circular yarn, <1.0 = flattened woven silk/nylon ribbons, >1.0 = thick knit)."));
 		}
 		changed |= DrawRevertButton("##revert_thickness", a_params.ThreadThickness, kDefaults.ThreadThickness);
+
+		if (ImGui::SliderFloat(T(TKEY("wetness_strength"), "Wetness Response"), &a_params.WetnessStrength, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+			changed = true;
+		}
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("wetness_strength_tooltip"), "How strongly environmental wetness (Wetness Effects rain, splashes, and water) increases fabric translucency via refractive index matching (0 = waterproof, 1 = full physical response)."));
+		}
+		changed |= DrawRevertButton("##revert_wetness_strength", a_params.WetnessStrength, kDefaults.WetnessStrength);
+
+		if (a_params.WetnessStrength > 0.0f) {
+			if (ImGui::SliderFloat(T(TKEY("fiber_ior"), "Fiber IOR"), &a_params.FiberIOR, 1.40f, 1.72f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+				changed = true;
+			}
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("%s", T(TKEY("fiber_ior_tooltip"), "Fiber refractive index controlling wet index-matching transparency (1.53-1.54 = cotton/nylon/linen, 1.56 = silk, 1.62 = polyester)."));
+			}
+			changed |= DrawRevertButton("##revert_fiber_ior", a_params.FiberIOR, kDefaults.FiberIOR);
+
+			if (ImGui::SliderFloat(T(TKEY("wetness_swelling"), "Wetness Swelling"), &a_params.WetnessSwelling, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+				changed = true;
+			}
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("%s", T(TKEY("wetness_swelling_tooltip"), "Hydrophilic radial yarn swelling when wet (0.0 = nylon/polyester, 0.35-0.50 = cotton/linen)."));
+			}
+			changed |= DrawRevertButton("##revert_wetness_swelling", a_params.WetnessSwelling, kDefaults.WetnessSwelling);
+		}
 	}
 
 	if (IsRefined2DMode(a_params.AlphaMode)) {
@@ -1066,7 +1109,7 @@ bool ExtendedTranslucency::DrawMaterialParamsEditor(MaterialParams& a_params, bo
 		changed |= DrawRevertButton("##revert_normal_map", a_params.UseNormalMap, kDefaults.UseNormalMap);
 	}
 
-	if (IsUVStretchMode(a_params.AlphaMode) || IsDynamicStretchMode(a_params.AlphaMode)) {
+	if (UsesStaticStretchMode(a_params.AlphaMode) || UsesDynamicStretchMode(a_params.AlphaMode)) {
 		if (ImGui::SliderFloat(T(TKEY("stretch_strength"), "Stretch Strength"), &a_params.StretchStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
 			changed = true;
 		}
@@ -1136,6 +1179,32 @@ void ExtendedTranslucency::DrawSettings()
 					ImGui::Text("%s", T(TKEY("thread_thickness_tooltip"), "Cross-sectional thickness-to-width ratio of woven threads (1.0 = circular yarn, <1.0 = flattened woven silk/nylon ribbons, >1.0 = thick knit)."));
 				}
 				DrawRevertButton("##revert_thickness", settings.ThreadThickness, kDefaults.ThreadThickness);
+
+				if (ImGui::SliderFloat(T(TKEY("wetness_strength"), "Wetness Response"), &settings.WetnessStrength, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+					// applied per draw
+				}
+				if (auto _tt = Util::HoverTooltipWrapper()) {
+					ImGui::Text("%s", T(TKEY("wetness_strength_tooltip"), "How strongly environmental wetness (Wetness Effects rain, splashes, and water) increases fabric translucency via refractive index matching (0 = waterproof, 1 = full physical response)."));
+				}
+				DrawRevertButton("##revert_wetness_strength", settings.WetnessStrength, kDefaults.WetnessStrength);
+
+				if (settings.WetnessStrength > 0.0f) {
+					if (ImGui::SliderFloat(T(TKEY("fiber_ior"), "Fiber IOR"), &settings.FiberIOR, 1.40f, 1.72f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+						// applied per draw
+					}
+					if (auto _tt = Util::HoverTooltipWrapper()) {
+						ImGui::Text("%s", T(TKEY("fiber_ior_tooltip"), "Fiber refractive index controlling wet index-matching transparency (1.53-1.54 = cotton/nylon/linen, 1.56 = silk, 1.62 = polyester)."));
+					}
+					DrawRevertButton("##revert_fiber_ior", settings.FiberIOR, kDefaults.FiberIOR);
+
+					if (ImGui::SliderFloat(T(TKEY("wetness_swelling"), "Wetness Swelling"), &settings.WetnessSwelling, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+						// applied per draw
+					}
+					if (auto _tt = Util::HoverTooltipWrapper()) {
+						ImGui::Text("%s", T(TKEY("wetness_swelling_tooltip"), "Hydrophilic radial yarn swelling when wet (0.0 = nylon/polyester, 0.35-0.50 = cotton/linen)."));
+					}
+					DrawRevertButton("##revert_wetness_swelling", settings.WetnessSwelling, kDefaults.WetnessSwelling);
+				}
 			}
 
 			if (IsRefined2DMode(settings.AlphaMode)) {
@@ -1149,7 +1218,7 @@ void ExtendedTranslucency::DrawSettings()
 				DrawRevertButton("##revert_normal_map", settings.UseNormalMap, kDefaults.UseNormalMap);
 			}
 
-			if (IsUVStretchMode(settings.AlphaMode) || IsDynamicStretchMode(settings.AlphaMode)) {
+			if (UsesStaticStretchMode(settings.AlphaMode) || UsesDynamicStretchMode(settings.AlphaMode)) {
 				if (ImGui::SliderFloat(T(TKEY("stretch_strength"), "Stretch Strength"), &settings.StretchStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
 					// applied per draw
 				}
