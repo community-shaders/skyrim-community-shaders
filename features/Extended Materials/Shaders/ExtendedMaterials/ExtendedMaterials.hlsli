@@ -79,7 +79,11 @@ namespace ExtendedMaterials
 		mipLevel++;
 #endif
 
-		return floor(max(mipLevel + SharedData::MipBias, 0));
+#if !defined(EM_VT_BAKE)  // terrain pages do not depend on the upscaler (TerrainVT::BakeMipBias)
+		mipLevel += SharedData::MipBias;
+#endif
+
+		return floor(max(mipLevel, 0));
 	}
 
 	float GetMipLevelFromDims(float2 coords, float2 textureDims)

@@ -46,6 +46,8 @@ namespace SharedData
 		float PreExposureHistoryRatio;
 		float3 WorldEyePosition;  // Eye of the main world view
 		bool FirstPersonView;     // The first-person pass is drawing
+		float TerrainMipBias;     // MipBias for terrain virtual texture pages, eased towards 0 while their pool is too small
+		float3 pad0;
 	};
 
 	struct GrassLightingSettings

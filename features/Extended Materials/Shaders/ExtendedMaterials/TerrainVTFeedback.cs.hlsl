@@ -7,7 +7,7 @@
 //   byte 6160    per mip m: the absolute window origin int2 the bits assume, floor(camera / side_m) - 32.
 // Each request also sets the same page at mip + 2 (clamped), so a coarse fallback streams in first, and the coarser
 // page TerrainVT::Sample shows until those are baked (t23, the page table), so the LRU never evicts a page on screen.
-// Constant buffer: FrameBuffer::PerFrame (b12).
+// Constant buffers: SharedData (b5), FrameBuffer::PerFrame (b12).
 
 #include "Common/FrameBuffer.hlsli"
 #include "ExtendedMaterials/ExtendedMaterialsTerrainVT.hlsli"
@@ -26,17 +26,21 @@ float3 ReconstructWorld(uint2 pixel, uint2 size, float depth)
 	return position.xyz / position.w;
 }
 
+/// Requests the page of `mip` at worldXY, or of the finest coarser mip whose window reaches it.
 void Request(float2 worldXY, uint mip)
 {
-	const float pageUnits = EM_VT_PAGE_TEXELS * EM_VT_TEXEL0 * (float)(1u << mip);
-	const int2 page = (int2)floor(worldXY / pageUnits);
-	// The CPU decodes the wrapped bit against this mip's 64-page window (REQUEST_ORIGINS): a page outside it would
-	// decode as the page 64 over, on the other side of the camera.
-	const int2 origin = (int2)floor(FrameBuffer::CameraPosAdjust.xy / pageUnits) - 32;
-	if (any(page < origin) || any(page >= origin + 64))
-		return;
-	const uint bit = (uint)(page.y & 63) * 64 + (uint)(page.x & 63);
-	Requests.InterlockedOr(REQUEST_BITMAPS + mip * 512 + (bit >> 5) * 4, 1u << (bit & 31));
+	for (uint m = mip; m < EM_VT_MIPS; m++) {
+		const float pageUnits = EM_VT_PAGE_TEXELS * EM_VT_TEXEL0 * (float)(1u << m);
+		const int2 page = (int2)floor(worldXY / pageUnits);
+		// The CPU decodes the wrapped bit against this mip's 64-page window (REQUEST_ORIGINS): a page outside it would
+		// decode as the page 64 over, on the other side of the camera.
+		const int2 origin = (int2)floor(FrameBuffer::CameraPosAdjust.xy / pageUnits) - 32;
+		if (all(page >= origin) && all(page < origin + 64)) {
+			const uint bit = (uint)(page.y & 63) * 64 + (uint)(page.x & 63);
+			Requests.InterlockedOr(REQUEST_BITMAPS + m * 512 + (bit >> 5) * 4, 1u << (bit & 31));
+			return;
+		}
+	}
 }
 
 [numthreads(8, 8, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
