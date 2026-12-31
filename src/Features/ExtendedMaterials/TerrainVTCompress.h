@@ -8,8 +8,8 @@
 #include "Buffer.h"
 
 /**
- * @brief BC3-encodes a scratch tile on the GPU (TerrainVTCompress.cs.hlsl) into an R32G32B32A32_UINT texture,
- * one texel per block, and copies it into the BC3 pool.
+ * @brief BC7-encodes a scratch tile on the GPU (TerrainVTCompress.cs.hlsl) into an R32G32B32A32_UINT texture,
+ * one texel per block, and copies it into the BC7 pool.
  */
 class TerrainVTCompress
 {
