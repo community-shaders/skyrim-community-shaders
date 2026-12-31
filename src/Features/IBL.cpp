@@ -234,6 +234,9 @@ void IBL::Prepass()
 		context->Dispatch(1, 1, 1);
 		globals::profiler->EndPass();
 	} else {
+		// Volumetric fog still reads it, and would keep the light from before the mode changed
+		const float none[4]{};
+		context->ClearUnorderedAccessViewFloat(envIBLTexture->uav.get(), none);
 		// Still need to set sampler and shader for sky IBL dispatch below
 		context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
 		context->CSSetShader(GetDiffuseIBLCS(), nullptr, 0);
