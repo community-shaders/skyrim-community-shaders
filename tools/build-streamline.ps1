@@ -19,7 +19,7 @@ function Get-MissingPlugins { $plugins | Where-Object { -not (Test-Path (Join-Pa
 function Stop-Build([string]$Message) { Write-Error "[build-streamline] $Message"; exit 1 }
 
 # The fork plugins include the FFX and XeSS headers.
-foreach ($file in 'premake.lua', 'external\fidelityfx-sdk\ffx-api\include', 'external\xess\inc') {
+foreach ($file in 'premake.lua', 'external\fidelityfx-sdk\Kits\FidelityFX\api\include', 'external\xess\inc') {
     if (-not (Test-Path (Join-Path $SlSrc $file))) {
         Stop-Build "extern/Streamline has no $file; run: git submodule update --init --recursive extern/Streamline"
     }

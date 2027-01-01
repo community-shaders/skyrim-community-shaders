@@ -953,27 +953,28 @@ foreach(_line IN LISTS _RUNTIME_LINES)
     endif()
 endforeach()
 
-# The FSR runtimes must also be the ones the Streamline fork pins. The one for D3D12 is there only when the fork's own FidelityFX
-# SDK submodule is checked out.
-set(_FFX_PINNED_DIR "${CMAKE_SOURCE_DIR}/extern/Streamline/external")
-if(NOT EXISTS "${_FFX_PINNED_DIR}/fidelityfx-bin/amd_fidelityfx_vk.dll")
-    message(
-        FATAL_ERROR
-        "Missing pinned Vulkan FSR runtime in ${_FFX_PINNED_DIR}; run git lfs pull in extern/Streamline"
-    )
-endif()
+# The FSR runtimes must also be the ones the Streamline fork pins: its FidelityFX SDK submodule holds AMD's signed files.
+set(_FFX_PINNED_DIR
+    "${CMAKE_SOURCE_DIR}/extern/Streamline/external/fidelityfx-sdk/Kits/FidelityFX/signedbin"
+)
 foreach(
-    _pinned
+    _runtime
     IN
     ITEMS
-        fidelityfx-bin/amd_fidelityfx_vk.dll
-        fidelityfx-sdk/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll
+        amd_fidelityfx_framegeneration_dx12.dll
+        amd_fidelityfx_framegeneration_vk.dll
+        amd_fidelityfx_loader_dx12.dll
+        amd_fidelityfx_loader_vk.dll
+        amd_fidelityfx_upscaler_dx12.dll
+        amd_fidelityfx_upscaler_vk.dll
 )
-    if(NOT EXISTS "${_FFX_PINNED_DIR}/${_pinned}")
-        continue()
+    if(NOT EXISTS "${_FFX_PINNED_DIR}/${_runtime}")
+        message(
+            FATAL_ERROR
+            "Missing pinned FSR runtime ${_FFX_PINNED_DIR}/${_runtime}; run: git submodule update --init --recursive extern/Streamline"
+        )
     endif()
-    get_filename_component(_runtime "${_pinned}" NAME)
-    file(SHA256 "${_FFX_PINNED_DIR}/${_pinned}" _expected)
+    file(SHA256 "${_FFX_PINNED_DIR}/${_runtime}" _expected)
     file(
         SHA256
             "${CMAKE_SOURCE_DIR}/package/SKSE/Plugins/CommunityShaders/bin/${_runtime}"
@@ -982,7 +983,7 @@ foreach(
     if(NOT _actual STREQUAL _expected)
         message(
             FATAL_ERROR
-            "The packaged ${_runtime} is not the one that the Streamline fork pins. If the fork's file is a Git LFS pointer, run: git -C extern/Streamline lfs pull"
+            "The packaged ${_runtime} is not the one that the Streamline fork pins"
         )
     endif()
 endforeach()
@@ -1027,7 +1028,8 @@ function(cs_ship_terms _path _component _name)
 endfunction()
 set(_sl_external Streamline/external)
 cs_ship_terms(dxvk/LICENSE DXVK dxvk.license)
-cs_ship_terms(${_sl_external}/fidelityfx-sdk/LICENSE.txt Streamline fidelityfx.license)
+cs_ship_terms(${_sl_external}/fidelityfx-sdk/docs/license.md Streamline fidelityfx.license)
+cs_ship_terms(${_sl_external}/fidelityfx-sdk/3rdpartynotice.md Streamline fidelityfx.third-party-notice)
 cs_ship_terms(${_sl_external}/xess/LICENSE.txt Streamline xess.license)
 cs_ship_terms(${_sl_external}/xess/third-party-programs.txt Streamline xess.third-party-programs)
 # Linked into the plugin through ORGModuleServices::Fx, both MIT.
