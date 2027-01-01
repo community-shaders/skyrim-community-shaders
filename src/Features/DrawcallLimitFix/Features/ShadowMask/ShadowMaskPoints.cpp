@@ -28,10 +28,11 @@ namespace DCLF::Features::ShadowMask
 			}
 		}
 
-		/** @brief Clears kSHADOW_MASK for a batch of a_view and makes its run, or null when the batch is not taken. */
-		std::shared_ptr<Run> BeginMasks(View a_view, const float a_clear[4])
+		void ClearMask(const float a_clear[4]) { ::RenderGraph::Engine::Skeleton::ClearColour(RE::RENDER_TARGET::kSHADOW_MASK, a_clear); }
+
+		/** @brief Makes the run for a batch of a_view, or null when the batch is not taken. The mask is cleared either way, before the submit. */
+		std::shared_ptr<Run> BeginMasks(View a_view)
 		{
-			::RenderGraph::Engine::Skeleton::ClearColour(RE::RENDER_TARGET::kSHADOW_MASK, a_clear);
 			if (!ShadowMaskDraws::Clients().CanTake(a_view))
 				return nullptr;
 			auto run = std::make_shared<Run>();
@@ -58,18 +59,22 @@ namespace DCLF::Features::ShadowMask
 		static const Shadows::Native::LightSet kNoSet;
 		const auto* set = Shadows::Native::RenderSet();
 		const auto& lights = set ? *set : kNoSet;
-		// Lighting takes an empty channel for full shadow. A local light without maps this frame gets no mask draw, so its channel starts lit.
+		auto run = BeginMasks(View::World);
+		std::string why;
+		std::uint32_t leftOut = 0;
+		if (run && !Native::Build(View::World, *run, lights.lights, lights.mask, lights.sun, why, nullptr, &leftOut))
+			::RenderGraph::Fatal("shadow masks", std::format("native's world masks cannot be built: {}", why));
+		// Lighting takes an empty channel for full shadow. A local light without maps this frame, or whose program is still building, gets no
+		// mask draw, so its channel starts lit. Only the build knows the latter, so the clear follows it.
 		float clear[4];
 		std::copy_n(a_clear, 4, clear);
 		for (const auto& light : lights.lights)
-			if (light.kind != Shadows::Native::LightKind::Directional && light.maskIndex < 4 && !Shadows::Native::DrewMaps(light.light))
+			if (light.kind != Shadows::Native::LightKind::Directional && light.maskIndex < 4 &&
+				((leftOut >> light.maskIndex & 1u) || !Shadows::Native::DrewMaps(light.light)))
 				clear[light.maskIndex] = 1.0f;
-		auto run = BeginMasks(View::World, clear);
+		ClearMask(clear);
 		if (!run)
 			return;
-		std::string why;
-		if (!Native::Build(View::World, *run, lights.lights, lights.mask, lights.sun, why))
-			::RenderGraph::Fatal("shadow masks", std::format("native's world masks cannot be built: {}", why));
 		// Volumetric Shadows, Exponential Height Fog and Skylighting take the sun's cascades at the mask draw.
 		if (Native::DrawsSun(lights.lights))
 			globals::state->OnShadowMaskDraw();
@@ -80,7 +85,8 @@ namespace DCLF::Features::ShadowMask
 	{
 		DCLF_ZONE("CS.DCLF.ShadowMask.Native");
 		constexpr float kClear[4]{ 1.0f, 1.0f, 1.0f, 1.0f };
-		auto run = BeginMasks(View::Menu, kClear);
+		ClearMask(kClear);
+		auto run = BeginMasks(View::Menu);
 		if (!run)
 			return;
 		const auto* node = Native::MenuSceneNode();

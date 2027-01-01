@@ -481,7 +481,7 @@ namespace DCLF::Features::ShadowMask::Native
 	}
 
 	bool Build(View a_view, Run& a_run, std::span<const Light> a_lights, const Shadows::Native::MaskSettings& a_settings, const Shadows::Native::SunSplits& a_sun,
-		std::string& a_why, const RE::NiPoint3* a_menuEye)
+		std::string& a_why, const RE::NiPoint3* a_menuEye, std::uint32_t* a_leftOut)
 	{
 		DCLF_ZONE("CS.DCLF.ShadowMask.Build");
 		Frame frame;
@@ -502,6 +502,8 @@ namespace DCLF::Features::ShadowMask::Native
 				break;
 			case PassResult::LeftOut:
 				LeftOut().Report(PassResult::LeftOut, why);
+				if (a_leftOut && light.maskIndex < 4)
+					*a_leftOut |= 1u << light.maskIndex;
 				break;
 			case PassResult::Failed:
 				a_why = std::move(why);

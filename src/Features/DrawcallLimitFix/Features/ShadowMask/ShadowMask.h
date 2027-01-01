@@ -92,10 +92,11 @@ namespace DCLF::Features::ShadowMask
 
 		/**
 		 * @brief Computes a view's draws from a_lights, its caster array in the engine's order. False, with a_why, when a light cannot be
-		 * computed. a_menuEye is the menu camera's eye, for a menu scene. Render thread.
+		 * computed. a_menuEye is the menu camera's eye, for a menu scene. a_leftOut gets a bit for each mask channel whose light has no
+		 * draw because its program is still building. Render thread.
 		 */
 		bool Build(View a_view, Run& a_run, std::span<const Light> a_lights, const Shadows::Native::MaskSettings& a_settings, const Shadows::Native::SunSplits& a_sun,
-			std::string& a_why, const RE::NiPoint3* a_menuEye = nullptr);
+			std::string& a_why, const RE::NiPoint3* a_menuEye = nullptr, std::uint32_t* a_leftOut = nullptr);
 
 		/** @brief AE 109050: the vertex descriptor of a raw Utility technique (the technique less 0x2B). Only a mask technique depends on a_sceneShadows. */
 		std::uint32_t VertexDescriptorOf(std::uint32_t a_raw, bool a_sceneShadows = false);
