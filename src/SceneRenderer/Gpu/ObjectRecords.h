@@ -117,6 +117,7 @@ namespace SceneRenderer::WriterPublish
 				a_sent.push_back({ a_geometry, a_record, hash });
 		}
 
+		/** @brief With the index still held, so the seal that applies a geometry's removal has every record from before it. */
 		void Send(const std::vector<Sent>& a_sent, bool a_main)
 		{
 			if (a_sent.empty())
@@ -139,7 +140,7 @@ namespace SceneRenderer::WriterPublish
 			pending.removed.emplace_back(a_geometry, a_seq);
 		}
 
-		/** @brief A hook that looked its geometries up before may still send, up to a_seq, and is too late. */
+		/** @brief Drops every record. One up to a_seq that is sent later is too late. */
 		void Clear(std::uint64_t a_seq)
 		{
 			const std::scoped_lock guard(lock);

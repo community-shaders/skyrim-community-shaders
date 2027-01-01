@@ -701,7 +701,8 @@ namespace SceneRenderer::WriterPublish
 				const bool main = FrameAnchors::IsMainThread();
 				const auto clock = main && Simulation::Lane::MainOnlyPass() ? Simulation::Publication::Clock::Main : Simulation::Publication::Clock::Lane;
 				{
-					// Held while sampling, as in Actors::Publish.
+					// Held while sampling, as in Actors::Publish, and until the records are in the list: a geometry's removal comes after the lock, so the
+					// seal that applies it has every record from before it.
 					const std::shared_lock guard(indexLock);
 					const auto it = index.find(a_key);
 					if (it == index.end())
@@ -721,8 +722,8 @@ namespace SceneRenderer::WriterPublish
 						std::memcpy(record.transform, &row, sizeof(record.transform));
 						g_records.Found(target.geometry, record, target.serial, main, batch);
 					}
+					g_records.Send(batch, main);
 				}
-				g_records.Send(batch, main);
 			}
 
 			/** @brief With the bounds of the scene family's watched nodes a_key moves (listed roots, fade and ordered nodes). */
