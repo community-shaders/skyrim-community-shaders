@@ -353,6 +353,10 @@ namespace SceneRenderer
 			return nullptr;
 		}
 
+		/** @brief For the log: a_key and what is above it in the mirror, to a_top or the last record. */
+		std::string DescribeChain(const void* a_key, const void* a_top = nullptr) const;
+		/** @brief For the log: the reference that a_key or the nearest record above it names, or 0. */
+		std::uint32_t OwnerFormOf(const void* a_key) const;
 		/** @brief For the log. */
 		std::string DescribeUnpinned(const void* a_geometry, const void* a_categoryNode) const;
 		/** @brief Without a pin the geometry is left out and counted. */

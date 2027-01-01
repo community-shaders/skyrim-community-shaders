@@ -39,7 +39,10 @@ namespace SceneRenderer::Engine::LiveReads
 	/** @brief Whether the next miss is logged or fatal: a caller then names its object (a diagnostic read) for NoteMissNamed. */
 	bool DescribesMiss(Miss a_site) noexcept;
 
-	/** @brief Names a held object at a miss. Reads engine memory outside a hook, so only for a logged or fatal miss. */
+	/**
+	 * @brief Names a held object at a miss. It follows live parents and the reference outside a hook, so only for a logged or fatal miss, and
+	 * never on the scene lane, which names an object from the mirror (Coordinator::DescribeChain).
+	 */
 	std::string Describe(const RE::NiAVObject* a_object, std::string_view a_where);
 
 	void NoteMissNamed(Miss a_site, const void* a_key, std::string_view a_what);

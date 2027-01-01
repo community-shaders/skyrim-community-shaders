@@ -274,7 +274,7 @@ namespace SceneRenderer::Scene
 
 	std::string Coordinator::DescribeUncaptured(const RE::BSGeometry* a_geometry, const JoinResult& a_result) const
 	{
-		std::string out = Engine::LiveReads::Describe(a_geometry, "geometry");
+		std::string out = fmt::format("geometry '{}' of reference {:08X}: {}", NameOf(a_geometry), OwnerFormOf(a_geometry), DescribeChain(a_geometry));
 		const auto* property = a_result.witness.property;
 		const auto* material = a_result.witness.material;
 		const auto* record = mirror.Property(property);

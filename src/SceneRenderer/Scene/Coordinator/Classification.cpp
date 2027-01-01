@@ -361,22 +361,36 @@ namespace SceneRenderer::Scene
 		return false;
 	}
 
-	std::string Coordinator::DescribeUnpinned(const void* a_geometry, const void* a_categoryNode) const
+	std::string Coordinator::DescribeChain(const void* a_key, const void* a_top) const
 	{
-		// The mirror's facts only: with no pin, the object itself may be gone.
+		// The mirror's facts only: what is above an object may be gone, and without a pin the object too.
 		std::string chain;
 		std::uint32_t depth = 0;
-		for (const void* key = a_geometry; key && depth < 32; ++depth) {
+		for (const void* key = a_key; key && depth < Engine::kMaxParentDepth; ++depth) {
 			const auto* record = mirror.Node(key);
 			const auto* rtti = record ? static_cast<const RE::NiRTTI*>(record->rtti) : nullptr;
 			chain += fmt::format("{}{} {}", depth ? " <- " : "", rtti && rtti->name ? rtti->name : "?", key);
-			if (key == a_categoryNode)
+			if (key == a_top)
 				break;
 			key = record ? record->parent : nullptr;
 		}
+		return chain;
+	}
+
+	std::uint32_t Coordinator::OwnerFormOf(const void* a_key) const
+	{
+		std::uint32_t depth = 0;
+		for (const void* key = a_key; key && depth < Engine::kMaxParentDepth; key = mirror.Parent(key), ++depth)
+			if (const auto* record = mirror.Node(key); record && record->formID)
+				return record->formID;
+		return 0;
+	}
+
+	std::string Coordinator::DescribeUnpinned(const void* a_geometry, const void* a_categoryNode) const
+	{
 		const auto* record = mirror.Node(a_geometry);
 		return fmt::format("{} under {} {} (capture {}): {}", addSource == TrackSource::CategoryAppeared ? "an appeared category's walk" : "an attach event",
-			ViewRoot(a_categoryNode) ? "the view root" : "category node", a_categoryNode, record ? record->sequence : 0, chain);
+			ViewRoot(a_categoryNode) ? "the view root" : "category node", a_categoryNode, record ? record->sequence : 0, DescribeChain(a_geometry, a_categoryNode));
 	}
 
 	void Coordinator::AddGeometry(RE::BSGeometry* a_geometry, RE::NiNode* a_categoryNode, Ineligible a_parentReason, GeometryPrep& a_prep)
