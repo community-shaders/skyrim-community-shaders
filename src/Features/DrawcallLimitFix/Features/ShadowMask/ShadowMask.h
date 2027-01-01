@@ -106,7 +106,7 @@ namespace DCLF::Features::ShadowMask
 		/** @brief The world's sun light, read now. On the thread that runs the game. */
 		Shadows::Native::SunSplits ReadSun();
 
-		/** @brief Whether the lights have the world's sun with its cascades drawn. */
+		/** @brief Whether the lights have the world's sun and this frame drew its cascades, as Build asks for its mask. */
 		bool DrawsSun(std::span<const Light> a_lights);
 	}
 

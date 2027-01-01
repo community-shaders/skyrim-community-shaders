@@ -525,7 +525,8 @@ namespace DCLF::Features::ShadowMask::Native
 	bool DrawsSun(std::span<const Light> a_lights)
 	{
 		return std::ranges::any_of(a_lights, [](const Light& a_light) {
-			return a_light.kind == LightKind::Directional && !a_light.descriptors.empty() && a_light.descriptors[0].target == RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM;
+			return a_light.kind == LightKind::Directional && !a_light.descriptors.empty() && a_light.descriptors[0].target == RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM &&
+			       Shadows::Native::DrewMaps(a_light.light);
 		});
 	}
 }
