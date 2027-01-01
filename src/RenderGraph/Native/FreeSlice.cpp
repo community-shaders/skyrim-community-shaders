@@ -103,13 +103,16 @@ namespace RenderGraph::Engine::Native::FreeSlice
 			const CostModel* cost = nullptr;
 			double remainingMs = 0.0;
 			bool allowSlow = false;
+			bool oldestFirst = false;
 			bool oldestAnyway = false;
 		};
 
-		/** @brief The oldest entry that fits, else at Force, with nothing freed yet in this window, the oldest. */
+		/** @brief The oldest entry that fits, else with oldestAnyway the oldest. oldestFirst takes the oldest (entry 0) without looking at its size. */
 		std::int32_t Choose(void* a_ctx, const rhi::DeferredFreeEntryView* a_entries, std::uint32_t a_count) noexcept
 		{
 			const auto& context = *static_cast<const ChooseContext*>(a_ctx);
+			if (context.oldestFirst && a_count)
+				return 0;
 			for (std::uint32_t i = 0; i < a_count; ++i) {
 				const std::size_t bucket = CostModel::Bucket(a_entries[i].bytes);
 				if (!context.allowSlow && context.cost->slow[bucket])
@@ -130,6 +133,7 @@ namespace RenderGraph::Engine::Native::FreeSlice
 			std::shared_ptr<rhi::DevicePtr> device;
 			bool active = false;
 			bool empty = false;
+			bool overdue = false;  // the oldest entry is kForcePresents old
 			Window window = Window::Pace;
 			Level level = Level::Slack;
 			double exactMs = 0.0;
@@ -296,6 +300,7 @@ namespace RenderGraph::Engine::Native::FreeSlice
 		const bool drainRequested = g_drainRequested.exchange(false, std::memory_order_acq_rel);
 		s.level = target > 0.0 ? Level::Slack : Level::Floor;
 		s.budgetMs = 0.0;
+		s.overdue = Age(stats) >= kForcePresents;
 		if (s.empty)
 			return;
 		if (drainRequested || Vram::Target().Over() || DrainSize(stats) || Util::MenuState::Open(Util::MenuState::Menu::Loading)) {
@@ -311,7 +316,7 @@ namespace RenderGraph::Engine::Native::FreeSlice
 			s.runEnd = Clock::now();
 			s.bytes = bytes;
 			s.empty = true;
-		} else if (bytes >= kForceBytes || stats.count >= kForceCount || Age(stats) >= kForcePresents) {
+		} else if (bytes >= kForceBytes || stats.count >= kForceCount || s.overdue) {
 			s.level = Level::Force;
 			s.budgetMs = (std::max)(target, kFloorMs);
 		} else {
@@ -345,10 +350,11 @@ namespace RenderGraph::Engine::Native::FreeSlice
 			if (s.readyAt && (s.level == Level::Slack || a_stopWhenReady))
 				break;
 			const double remaining = s.budgetMs - Ms(now - s.runStart);
+			// An overdue entry goes before the ones that fit. New small frees would otherwise use up every window, and a large one never goes.
 			const bool oldestAnyway = s.level == Level::Force && s.items == 0;
 			if (remaining <= 0.0 && !oldestAnyway)
 				break;
-			ChooseContext context{ &s.cost, (std::max)(remaining, 0.0), s.window == Window::Unrouted, oldestAnyway };
+			ChooseContext context{ &s.cost, (std::max)(remaining, 0.0), s.window == Window::Unrouted, oldestAnyway && s.overdue, oldestAnyway };
 			rhi::DeferredFreeResult result{};
 			{
 				ZoneScopedN("CS.FreeSlice.Item");

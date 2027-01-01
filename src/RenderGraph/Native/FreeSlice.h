@@ -11,7 +11,8 @@
  * Each window picks a level from the queue's size and age and from memory pressure:
  * - Slack: the predicted wait less a margin, until the wait is over.
  * - Floor: a predicted wait under 0.5 ms. Only items that fit kFloorMs, so that the queue still moves.
- * - Force: a large or old (60 presents) queue. As Floor or Slack, plus its oldest entry whatever its size.
+ * - Force: a large or old (60 presents) queue. As Floor or Slack, but its first free is the oldest entry, whatever its size, when that
+ *   is 60 presents old or nothing fits.
  * - Drain: over the VRAM target, in a loading screen, or a very large queue. Frees everything.
  */
 namespace RenderGraph::Engine::Native::FreeSlice
