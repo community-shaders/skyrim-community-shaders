@@ -93,7 +93,7 @@ namespace RenderGraph::Engine
 
 		/**
 		 * @brief Whether the system runtime's devices have ID3D12Device10 and enhanced barriers. Windows 11 22H2's has the interface, but reports the
-		 * barriers as missing with every driver. True with a_reason set when no device can be made to tell.
+		 * barriers as missing with every driver. False with a_reason set, also when no adapter makes a device: CS's own would fail the same way.
 		 */
 		bool SystemHasEnhancedBarriers(std::string& a_reason)
 		{
@@ -112,8 +112,8 @@ namespace RenderGraph::Engine
 			const auto make = [&](IDXGIAdapter1* a_adapter, void** a_out) { return create(a_adapter, D3D_FEATURE_LEVEL_12_0, __uuidof(ID3D12Device), a_out); };
 			auto device = create ? DeviceToCheck(make, result, AnyDevice) : nullptr;
 			if (!device) {
-				a_reason = "no adapter made a feature level 12_0 device to check it with";
-				return true;
+				a_reason = fmt::format("the system's D3D12 runtime made no feature level 12_0 device on any adapter (D3D12CreateDevice hr {:#010x})", static_cast<std::uint32_t>(result));
+				return false;
 			}
 			if (!device.try_as<ID3D12Device10>()) {
 				a_reason = "the system's D3D12 runtime has no ID3D12Device10 (enhanced barriers)";
@@ -218,11 +218,8 @@ namespace RenderGraph::Engine
 				return choice;
 			}
 			std::string systemReason;
-			if (SystemHasEnhancedBarriers(systemReason)) {
-				if (!systemReason.empty())
-					choice.description = fmt::format("the system runtime, unchecked ({})", systemReason);
+			if (SystemHasEnhancedBarriers(systemReason))
 				return choice;
-			}
 			if (!kShippedSdkVersion) {
 				choice.error = systemReason + ", and this build ships no Agility SDK";
 				return choice;
