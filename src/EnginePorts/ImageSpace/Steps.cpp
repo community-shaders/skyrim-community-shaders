@@ -206,7 +206,7 @@ namespace RenderGraph::Engine::ImageSpace
 			return a_at;
 		};
 		const auto rows = a_input.rows.Bytes();
-		Pending pending{ .entry = a_entry, .compute = info.compute, .groups = a_input.groups };
+		Pending pending{ .entry = a_entry, .compute = info.compute, .groups = a_input.groups, .submitted = a_input.submitted };
 		if (info.compute) {
 			if (rows.empty())
 				RenderGraph::Fatal(info.effectName, "nothing wrote compute constants for its dispatch");

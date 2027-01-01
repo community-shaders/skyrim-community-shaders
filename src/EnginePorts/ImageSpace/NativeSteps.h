@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <utility>
 
 namespace RenderGraph::Engine::ImageSpace
@@ -61,5 +62,6 @@ namespace RenderGraph::Engine::ImageSpace
 		NativeSteps::Sprite sprite;                                                 // for a step that draws a quad of the engine's
 		std::array<std::uint32_t, 3> groups{};                                      // a compute step's
 		const std::array<ID3D11ShaderResourceView*, kMaxSlots>* sources = nullptr;  // by slot, for a step that reads loaded textures
+		std::function<void()> submitted;                                            // once the step's stage was submitted: a staged step can be dropped
 	};
 }

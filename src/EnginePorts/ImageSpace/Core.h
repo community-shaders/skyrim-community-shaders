@@ -21,6 +21,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -317,6 +318,7 @@ namespace RenderGraph::Engine::ImageSpace
 		bool open = true;
 		// Taken as the gate entry opens, so a dropped run leaves the request due.
 		Frame::OneShot* shot = nullptr;
+		std::function<void()> submitted;  // StepInput::submitted
 	};
 
 	/** @brief One client of a CS stage. Its passes' specs are in each build's step table. */

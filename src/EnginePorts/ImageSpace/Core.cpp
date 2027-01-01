@@ -637,6 +637,8 @@ namespace RenderGraph::Engine::ImageSpace
 				a_gate.OpenDraw(pending.entry, pending.vertices);
 			if (pending.shot)
 				pending.shot->Take();
+			if (pending.submitted)
+				FrameAnchors::AfterSubmit(pending.submitted);
 		}
 	}
 
