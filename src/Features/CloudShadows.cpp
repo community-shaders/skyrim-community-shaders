@@ -73,6 +73,9 @@ CloudShadows::GpuSettings CloudShadows::GetCommonBufferData()
 void CloudShadows::NoteFaceClouds(std::uint32_t a_face, std::uint32_t a_layers)
 {
 	faceLayers[a_face] = a_layers;
+	// Without clouds the capture window runs out, so nothing reads the cubemap of all clouds.
+	if (!a_layers)
+		return;
 	captureWindow.Record(CaptureFrame());
 	occlusionChanged = true;
 }

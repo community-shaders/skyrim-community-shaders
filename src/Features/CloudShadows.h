@@ -61,7 +61,7 @@ public:
 
 	virtual inline bool HasShaderDefine(RE::BSShader::Type) override { return true; }
 
-	/** @brief A reflection face's clouds are submitted. a_layers has a bit for each layer they drew. Render thread. */
+	/** @brief A reflection face's sky is submitted. a_layers has a bit for each cloud layer it drew, none for a face without clouds. Render thread. */
 	void NoteFaceClouds(std::uint32_t a_face, std::uint32_t a_layers);
 
 	/** @brief The highest layer up to a_layer that every face holds, or -1 while a layer waits for its first full cube. Render thread. */

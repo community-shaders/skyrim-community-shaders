@@ -250,7 +250,8 @@ namespace DCLF::Features::Sky
 			a_why = "its run was not submitted";
 			return PassResult::Failed;
 		}
-		if (cloudLayers)
+		// A cloud that only waits for its program or texture leaves the face's last clouds.
+		if (cloudLayers || a_why.empty())
 			globals::features::cloudShadows.NoteFaceClouds(a_view.face, cloudLayers);
 		return PassResult::Drawn;
 	}
