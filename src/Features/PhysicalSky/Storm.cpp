@@ -165,6 +165,12 @@ void CloudStormManager::Update(TextureManager& textures, const CloudTexture& pat
 	auto next = std::make_shared<Replacement>();
 	std::vector<std::array<CloudTexture, 5>> sources;
 	for (const auto& id : nextKey.instances) {
+		if (storms.active.size() == CloudStormSet::kMaxStorms) {
+			static bool logged = false;
+			if (!std::exchange(logged, true))
+				logger::warn("PhysicalSky: more than {} storms are active ({}); the rest are left out", CloudStormSet::kMaxStorms, nextKey.instances.size());
+			break;
+		}
 		const auto& instance = instances.at(id);
 		const float values[] = { instance.center.x, instance.center.y, instance.radius, instance.backHalfSize,
 			instance.backRotation, instance.coreHeight, instance.altitude, instance.height, instance.strength,

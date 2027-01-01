@@ -60,7 +60,7 @@ namespace VolumetricCloudsPassesDetail
 	using Slot = PhysSkyCloudSlot::Value;
 
 	// The latch of the cloud programs' per-frame values. Offsets are multiples of 16.
-	inline constexpr std::uint32_t kMaxLatchStorms = 16;
+	inline constexpr std::uint32_t kMaxLatchStorms = CloudStormSet::kMaxStorms;
 	inline constexpr std::uint32_t kMaxLatchWeights = 64;
 	// The voxel lighting array holds 32 slices per placement, so the largest texture array holds 64 placements.
 	inline constexpr std::uint32_t kMaxLatchVoxels = D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION / 32u;

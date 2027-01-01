@@ -68,6 +68,9 @@ static_assert(sizeof(CloudStormParcel) == 112 && sizeof(CloudStormData) == 1840 
 
 struct CloudStormSet
 {
+	// The storms the cloud passes' latch holds.
+	static constexpr uint32_t kMaxStorms = 16;
+
 	struct WindState
 	{
 		float2 baseOffset = {};
