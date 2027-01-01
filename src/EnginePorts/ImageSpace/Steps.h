@@ -254,7 +254,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 		bool Registered() const
 		{
-			return std::ranges::any_of(clients, [](const Frame::DeclaredClientOf<Build>& a_client) { return a_client.Registered(); });
+			return std::ranges::any_of(clients, [](const Frame::DeclaredClientOf<Build>& a_client) { return a_client.MayRun(); });
 		}
 
 		/** @brief Render owner. The build a run of a_anchor uses now. With Anchor::Count, the build of any open stage that holds the client. */
