@@ -1,5 +1,7 @@
 #include "WindFeature.h"
 
+#include "Snapshot/Publication.h"
+#include "Utils/Zones.h"
 #include "Wind.h"
 
 #define I18N_KEY_PREFIX "feature.wind."
@@ -81,7 +83,7 @@ void WindFeature::DrawSettings()
 	ImGui::SeparatorText(T(TKEY("precipitation"), "Snow and Rain"));
 	ImGui::SliderFloat(T(TKEY("precipitation_gust"), "Precipitation Gust"), &settings.PrecipitationGust, 0.0f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("precipitation_gust_tooltip"), "Snow and rain are pushed along the wind during a gust, so they surge with the grass. Still snowfall and windless rain are not pushed. 0 = off. Not in VR yet."));
+		ImGui::Text("%s", T(TKEY("precipitation_gust_tooltip"), "Snow and rain are pushed along the wind during a gust, so they surge with the grass. Still snowfall and windless rain are not pushed. 0 = off."));
 	}
 }
 
@@ -105,6 +107,66 @@ void WindFeature::RestoreDefaultSettings()
 float WindFeature::GetPrecipitationGust() const
 {
 	return loaded && settings.Enabled ? std::clamp(settings.PrecipitationGust, 0.0f, 4.0f) : 0.0f;
+}
+
+float2 WindFeature::StepPrecipitationDrift(bool a_rain, const RE::NiPoint3& a_windVelocity)
+{
+	constexpr double kPrecipGustSpeed = 1500.0;  // world units per second at a full gust and setting 1
+	auto& drift = drifts[a_rain ? 1 : 0];
+	Wind::Update();
+	// Pause-aware, so snow and rain stop in menus like the engine's own. It moves on every render, also between two game updates.
+	const double now = Wind::GetSeconds();
+	if (now != drift.time) {
+		const double dt = drift.time < 0.0 ? 0.0 : std::clamp(now - drift.time, 0.0, 0.1);
+		drift.time = now;
+		const auto& wind = Wind::Get();
+		// The engine's wind for this emitter, turned by the shift angle and scaled by the shift speed, minus the engine's wind.
+		double vx = 0.0, vy = 0.0;
+		if (ShiftsActive()) {
+			const double wx = a_windVelocity.x, wy = a_windVelocity.y;
+			const double c = std::cos(wind.rawAngleOffset), sn = std::sin(wind.rawAngleOffset);
+			const double scale = wind.rawSpeedScale;
+			vx = (wx * c - wy * sn) * scale - wx;
+			vy = (wx * sn + wy * c) * scale - wy;
+		}
+		// Still snow and windless drizzle stay calm. Rain is pushed in moderate wind too.
+		const double lo = a_rain ? 0.1 : 0.3, hi = a_rain ? 0.3 : 0.6;
+		const double t = std::clamp((wind.baseSpeed - lo) / (hi - lo), 0.0, 1.0);
+		const double gate = t * t * (3.0 - 2.0 * t);
+		const double push = GetPrecipitationGust() * gate * std::clamp(Wind::GetCameraGust(), 0.0f, 1.0f) * kPrecipGustSpeed;
+		vx += wind.rawDirection.x * push;
+		vy += wind.rawDirection.y * push;
+		if (!std::isfinite(vx) || !std::isfinite(vy) || !PrecipitationActive())
+			vx = vy = 0.0;  // with both settings off, keep the built-up offset but add nothing to it
+		else
+			hasDrift = true;
+		drift.velocity = float2{ static_cast<float>(vx), static_cast<float>(vy) };
+		// Unwrapped, because the outgoing and incoming weather's emitters can have different cube sizes.
+		drift.total[0] += vx * dt;
+		drift.total[1] += vy * dt;
+	}
+	return drift.velocity;
+}
+
+void WindFeature::DriftPrecipitation(bool a_rain, const RE::NiPoint3& a_windVelocity, float a_cubeSize, RE::NiPoint3& a_compositeOffset, RE::NiPoint3& a_frameVelocity)
+{
+	DCLF_ZONE("CS.Wind.DriftPrecipitation");
+	// Seconds of the drift's movement a streak shows
+	constexpr float kStreakSeconds = 1.0f / 60.0f;
+	const float2 velocity = StepPrecipitationDrift(a_rain, a_windVelocity);
+	const auto& drift = drifts[a_rain ? 1 : 0];
+	// The shader wraps with a signed fmod over the cube size, so the added offset must keep the engine offset's sign.
+	const double cubeSize = std::max(static_cast<double>(a_cubeSize), 1.0);
+	const auto wrapped = [cubeSize](double a_extra, float a_engine) {
+		double e = std::fmod(a_extra, cubeSize);
+		if (e < 0.0)
+			e += cubeSize;
+		return static_cast<float>(a_engine < 0.0f ? e - cubeSize : e);
+	};
+	a_compositeOffset.x += wrapped(drift.total[0], a_compositeOffset.x);
+	a_compositeOffset.y += wrapped(drift.total[1], a_compositeOffset.y);
+	a_frameVelocity.x += velocity.x * kStreakSeconds;
+	a_frameVelocity.y += velocity.y * kStreakSeconds;
 }
 
 void WindFeature::ApplySettings()

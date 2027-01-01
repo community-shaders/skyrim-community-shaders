@@ -1,10 +1,12 @@
 #include "TreeWind.h"
+#include "Compat/Compat.h"
 
 #include <imgui.h>
 
 #include "../I18n/I18n.h"
 #include "Globals.h"
-#include "State.h"
+#include "Snapshot/Publication.h"
+#include "Utils/UI.h"
 #include "Wind.h"
 
 #define I18N_KEY_PREFIX "feature.tree_wind."
@@ -45,29 +47,32 @@ namespace
 	}
 }
 
+TreeWind::TreeWind()
+{
+	CS_BIND_SETTINGS("TreeWind", settings, Enabled, TreeModSupport);
+}
+
 void TreeWind::DrawSettings()
 {
 	ImGui::Text("%s", std::vformat(T(TKEY("status"), "Weather wind {:.2f}   storminess {:.2f}   gust strength {:.2f}"),
 						  std::make_format_args(statusWind, statusStorminess, statusGust))
 						  .c_str());
-	const size_t shapeCount = bendWeights.Count();
-	ImGui::Text("%s", std::vformat(T(TKEY("status_shapes"), "Tree LOD shapes with bend data: {}"), std::make_format_args(shapeCount)).c_str());
 
 	ImGui::SeparatorText(T(TKEY("presets"), "Presets"));
-	if (ImGui::Button(T(TKEY("preset_gentle"), "Gentle")))
+	if (Util::Button(T(TKEY("preset_gentle"), "Gentle")))
 		ApplyPreset(Preset::Gentle);
 	ImGui::SameLine();
-	if (ImGui::Button(T(TKEY("preset_default"), "Default")))
+	if (Util::Button(T(TKEY("preset_default"), "Default")))
 		ApplyPreset(Preset::Default);
 	ImGui::SameLine();
-	if (ImGui::Button(T(TKEY("preset_windy"), "Windy")))
+	if (Util::Button(T(TKEY("preset_windy"), "Windy")))
 		ApplyPreset(Preset::Windy);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("presets_tooltip"), "Set the sway, speed, flutter and gust values. Distances and weather thresholds stay as they are."));
 	}
 
 	ImGui::SeparatorText(T(TKEY("sway"), "Sway"));
-	ImGui::Checkbox(T(TKEY("enabled"), "Trees Sway"), &settings.Enabled);
+	Util::Checkbox(T(TKEY("enabled"), "Trees Sway"), settings.Enabled);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("enabled_tooltip"), "Distant (LOD) trees sway in the wind. Off = still, as without this feature."));
 	}
@@ -101,7 +106,7 @@ void TreeWind::DrawSettings()
 		T(TKEY("gust_rarity_storm_tooltip"), "Higher = rarer, shorter gusts in storms."));
 
 	ImGui::SeparatorText(T(TKEY("tree_mods"), "Tree Mods"));
-	ImGui::Checkbox(T(TKEY("tree_mod_support"), "Tree Mod Support"), &settings.TreeModSupport);
+	Util::Checkbox(T(TKEY("tree_mod_support"), "Tree Mod Support"), settings.TreeModSupport);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("tree_mod_support_tooltip"),
 							  "Also sways 3D tree LOD from tree mods built differently from DynDOLOD's own models, such as Happy Little Trees, Nature of the Wild Lands and Ulvenwald."));
@@ -182,93 +187,20 @@ void TreeWind::ApplyPreset(Preset a_preset)
 	}
 }
 
-struct TreeWind::Hooks
-{
-	struct BSLightingShader_SetupGeometry
-	{
-		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
-		{
-			func(This, Pass, RenderFlags);
-			globals::features::treeWind.BeginDraw(Pass);
-		}
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	struct BSLightingShader_RestoreGeometry
-	{
-		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
-		{
-			globals::features::treeWind.EndDraw();
-			func(This, Pass, RenderFlags);
-		}
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	struct BSUtilityShader_SetupGeometry
-	{
-		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
-		{
-			func(This, Pass, RenderFlags);
-			globals::features::treeWind.BeginDraw(Pass);
-		}
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	struct BSUtilityShader_RestoreGeometry
-	{
-		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
-		{
-			globals::features::treeWind.EndDraw();
-			func(This, Pass, RenderFlags);
-		}
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	static void Install()
-	{
-		stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
-		stl::write_vfunc<0x7, BSLightingShader_RestoreGeometry>(RE::VTABLE_BSLightingShader[0]);
-		stl::write_vfunc<0x6, BSUtilityShader_SetupGeometry>(RE::VTABLE_BSUtilityShader[0]);
-		stl::write_vfunc<0x7, BSUtilityShader_RestoreGeometry>(RE::VTABLE_BSUtilityShader[0]);
-		logger::info("[Tree Wind] Installed hooks - BSLightingShader and BSUtilityShader Setup/RestoreGeometry");
-	}
-};
-
 void TreeWind::PostPostLoad()
 {
-	if (GetModuleHandleW(L"K747_LodWind.dll")) {
+	if (Compat::IsLoaded(Compat::Mod::WindsweptTreeLod)) {
 		loaded = false;
 		failedLoadedMessage = T(TKEY("old_plugin_installed"),
 			"The Windswept Tree LOD plugin (K747_LodWind.dll) is installed. This feature replaces it: remove Windswept Tree LOD to use it.");
 		logger::warn("[Tree Wind] {}", failedLoadedMessage);
-		return;
 	}
-	Hooks::Install();
 }
 
-void TreeWind::BeginDraw(RE::BSRenderPass* a_pass)
-{
-	drawBendWeights = nullptr;
-	if (!swayActive)
-		return;
-	const auto kind = TreeShapes::Classify(a_pass, settings.TreeModSupport);
-	drawBendWeights = kind == TreeShapes::Kind::None ? nullptr : bendWeights.Get(a_pass->geometry, kind, settings.TreeModSupport);
-}
-
-void TreeWind::EndDraw()
-{
-	drawBendWeights = nullptr;
-}
-
-void TreeWind::SetupResources()
-{
-	windOnCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<WindCB>(), "TreeWind::WindOn");
-	windOffCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<WindCB>(), "TreeWind::WindOff");
-}
-
-void TreeWind::Reset()
+void TreeWind::BeginRender()
 {
 	ZoneScoped;
+	// Before the first snapshot there is no wind.
 	Wind::SetStormTuning({ settings.GustRainy, settings.GustSnow, settings.GustCloudy, settings.GustWindCalm, settings.GustWindStorm });
 	Wind::Update();
 	const auto& wind = Wind::Get();
@@ -282,9 +214,9 @@ void TreeWind::Reset()
 	statusStorminess = storminess;
 	statusGust = gustStrength;
 
-	// Capped so a hitch or a load does not jump the trees
-	const bool paused = globals::game::ui && globals::game::ui->GameIsPaused();
-	const double deltaTime = paused ? 0.0 : std::min(static_cast<double>(RE::GetSecondsSinceLastFrame()), 0.25);
+	// Capped so a hitch or a load does not jump the trees.
+	const auto& snapshot = Snapshot::Current();
+	const double deltaTime = snapshot ? std::min(Snapshot::PresentationClock::StepGameTime(windClock, *snapshot), 0.25) : 0.0;
 	prevPhase = phase;
 	phase += deltaTime * (settings.BaseSpeed + settings.WindSpeedGain * std::clamp(windSpeed, 0.0f, 1.0f));
 	// Wraps at 200 pi, a whole number of cycles for every sway frequency in TreeWind.hlsli, and keeps float
@@ -295,61 +227,15 @@ void TreeWind::Reset()
 		prevPhase -= kPhaseWrap;
 	}
 
-	// The map menus draw the LOD too, and it should stand still there. While off, the draws skip all
-	// per-draw work; both buffers then read as off, whatever is still bound at VS b3.
-	swayActive = settings.Enabled && !globals::state->isMapMenuOpen;
-	boundWindCB = nullptr;
-	boundBendWeights = nullptr;
+	const bool swayActive = settings.Enabled.Adopted() && !(snapshot && snapshot->menus.map);
 
 	WindCB data{};
-	data.Wind = { static_cast<float>(phase), static_cast<float>(prevPhase), windSpeed, windAngle };
-	data.Params = { settings.Amplitude, settings.MinDistance, swayActive ? 1.0f : 0.0f, 0.0f };
-	data.Shape = { settings.BendExponent, 1.0f, settings.Flutter, settings.TreeSpread };
-	data.Detail = { settings.FlutterShare, settings.FlutterSpeed, settings.NearScale, settings.NearRampEnd };
-	data.Gusts = { gustStrength, gustRarity, 0.0f, 0.0f };
-	windOnCB->Update(data);
-
-	data.Params.z = 0.0f;
-	windOffCB->Update(data);
-
-	bendWeights.Commit();
-	if (bendWeightsTreeModSupport != settings.TreeModSupport) {
-		bendWeights.Clear();
-		bendWeightsTreeModSupport = settings.TreeModSupport;
-	} else if (globals::state->frameCount % 300 == 0) {
-		bendWeights.Evict();
-	}
-}
-
-void TreeWind::SetShaderResources(ID3D11DeviceContext* a_context)
-{
-	if (!swayActive)
-		return;
-	const auto shader = globals::state->currentShader;
-	if (!shader)
-		return;
-
-	const auto type = shader->shaderType.get();
-	ID3D11Buffer* buffer = nullptr;
-	if (type == RE::BSShader::Type::DistantTree) {
-		// Standard tree LOD draws only trees, and sways from its instance data without bend data
-		buffer = windOnCB->CB();
-	} else if (type == RE::BSShader::Type::Lighting || type == RE::BSShader::Type::Utility) {
-		buffer = drawBendWeights ? windOnCB->CB() : windOffCB->CB();
-		// A draw without bend data reads the off buffer and never samples t120, so the last bend data can stay
-		if (drawBendWeights && drawBendWeights != boundBendWeights) {
-			a_context->VSSetShaderResources(120, 1, &drawBendWeights);
-			boundBendWeights = drawBendWeights;
-		}
-	} else {
-		return;
-	}
-
-	// Most draws in a row are not tree LOD and want the same off buffer
-	if (buffer != boundWindCB) {
-		a_context->VSSetConstantBuffers(3, 1, &buffer);
-		boundWindCB = buffer;
-	}
+	data.Wind = float4{ static_cast<float>(phase), static_cast<float>(prevPhase), windSpeed, windAngle };
+	data.Params = float4{ settings.Amplitude, settings.MinDistance, swayActive ? 1.0f : 0.0f, 0.0f };
+	data.Shape = float4{ settings.BendExponent, 1.0f, settings.Flutter, settings.TreeSpread };
+	data.Detail = float4{ settings.FlutterShare, settings.FlutterSpeed, settings.NearScale, settings.NearRampEnd };
+	data.Gusts = float4{ gustStrength, gustRarity, 0.0f, 0.0f };
+	frameWind = data;
 }
 
 #undef I18N_KEY_PREFIX

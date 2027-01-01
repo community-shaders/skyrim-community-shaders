@@ -1,14 +1,9 @@
 ﻿#pragma once
 #include <mutex>
 
-#include <BS_thread_pool.hpp>
-
 /** @brief Manages cached water placement instructions for all worldspaces and LOD levels. */
 class WaterCache
 {
-private:
-	struct RuntimeCache;
-
 public:
 	/** @brief Largest plausible worldspace extent in cells; plugins can set bounds far past any landscape. */
 	static constexpr int32_t kMaxWorldspaceCells = 512;
@@ -30,55 +25,31 @@ public:
 		float waterHeight{};
 	};
 
-	/** @brief Instruction list for a LOD chunk, plus the runtime cache instance backing it so the caller can keep it alive. */
-	struct InstructionResult
+	/** @brief For the overlay, which the loading screen draws while the main thread builds. */
+	struct Progress
 	{
-		std::shared_ptr<RuntimeCache> cache;
-		std::vector<Instruction>* instructions = nullptr;
+		std::atomic<uint32_t> total{ 0 };  // 0 while no build runs
+		std::atomic<uint32_t> done{ 0 };
+		std::atomic<uint32_t> failed{ 0 };  // of the last build
 	};
 
-	/** @brief Thread-safe snapshot of asynchronous cache build progress. */
-	struct BuildProgressSnapshot
-	{
-		uint32_t total{};
-		uint32_t completed{};
-		uint32_t failed{};
-		uint32_t done{};
-		bool active{};
-		int64_t elapsedMs{};
-	};
+	/** @brief Any thread. The tiles of the LOD chunk that starts at cell x, y, or null if it has none. */
+	std::shared_ptr<const std::vector<Instruction>> GetInstructions(RE::TESWorldSpace* worldSpace, uint32_t lodLevel, int32_t x, int32_t y) const;
 
-	/**
-	 * @brief Sets the active worldspace and loads its runtime cache.
-	 * @param worldSpace The worldspace to activate, or nullptr to clear.
-	 * @return True if the worldspace cache was successfully activated.
-	 */
-	bool SetCurrentWorldSpace(const RE::TESWorldSpace* worldSpace);
-	/**
-	 * @brief Retrieves water placement instructions for a specific LOD chunk.
-	 * @param worldSpace The worldspace to query.
-	 * @param lodLevel The LOD level (0 = closest).
-	 * @param x The chunk X coordinate.
-	 * @param y The chunk Y coordinate.
-	 * @return Result with a null instructions pointer if unavailable; otherwise the cache keeps the instructions alive for as long as the result is held.
-	 */
-	InstructionResult GetInstructions(const RE::TESWorldSpace* worldSpace, uint32_t lodLevel, uint32_t x, uint32_t y);
+	/** @brief Main thread. Loads each worldspace's file, and first builds those that are missing or weren't made for identity: the files name water by
+	 * form ID, so they only fit the load order they were built with. False if one could not be built. */
+	bool Load(uint64_t identity);
+	/** @brief Any thread. The next start builds the caches again. */
+	static void RemoveFiles();
 
-	/** @brief Generates precache height data for Tamriel using extended data sets. */
-	static void GenerateTamrielPrecache();
-	/** @brief Loads caches from disk, or generates them if not found. */
-	bool LoadOrGenerateCaches();
-	/** @brief Deletes existing caches, regenerates, and reloads them. */
-	bool RegenerateCaches();
-	/** @brief Generates disk caches for all valid worldspaces asynchronously. */
-	bool GenerateCaches();
+	/** @brief Main thread, before the game frees its forms, which the caches point to. */
+	void DropForms();
 
-	/** @brief Returns whether an asynchronous cache build is currently running. */
-	bool IsBuildRunning() const { return async.running.load(); }
-	/** @brief Returns whether the last asynchronous cache build failed. */
-	bool HasBuildFailed() const { return async.failed.load(); }
-	/** @brief Returns a thread-safe snapshot of the current build progress. */
-	BuildProgressSnapshot GetBuildProgressSnapshot() const { return buildProgress.Snapshot(); }
+	const Progress& GetProgress() const { return progress; }
+
+	/** @brief Main thread, after the build at the game's start. The engine keeps a copy of a plugin file for each thread that read it, with a
+	 * buffer as large as the file; this gives them ordinary buffers. */
+	void ShrinkPluginCopies();
 
 private:
 	struct WorldSpaceHeader
@@ -96,6 +67,14 @@ private:
 		int32_t height{};
 		MinMax bounds{};
 		int32_t dataCount{};
+	};
+
+	/** @brief Of a .wc file. A new label makes files of an older layout count as missing. */
+	struct CacheHeader
+	{
+		uint32_t label = Util::FCC("WTC2");
+		int32_t dataCount{};
+		uint64_t identity{};
 	};
 
 	struct Heights
@@ -126,108 +105,37 @@ private:
 		std::vector<Instruction> instructions;
 	};
 
-	// Per WorldSpace RuntimeCache that is the disk cache processed into a runtime optimised format with fast lookups
-	struct RuntimeCache
-	{
-		WorldSpaceHeader header;
-		// LODLevel -> LODChunk -> Instructions
-		std::vector<std::vector<std::vector<Instruction>>> instructions;
+	/** @brief The instructions of each LOD chunk with water, by ChunkKey. */
+	using Chunks = ankerl::unordered_dense::map<std::uint64_t, std::vector<Instruction>>;
+	/** @brief By worldspace. */
+	using Worlds = ankerl::unordered_dense::map<RE::FormID, Chunks>;
 
-		std::vector<Instruction>* GetInstructions(int32_t lodLevel, int32_t x, int32_t y);
-	};
+	Progress progress;
 
-	/** The monitor is last so it joins before the pool and flags it uses are destroyed. */
-	struct AsyncBuild
-	{
-		std::unique_ptr<BS::thread_pool<>> pool;
-		std::atomic<bool> running{ false };
-		std::atomic<bool> failed{ false };
-		std::jthread monitor;
-	};
+	/** @brief Never null. Replaced as a whole. */
+	std::atomic<std::shared_ptr<const Worlds>> worlds{ std::make_shared<const Worlds>() };
 
-	struct BuildProgress
-	{
-		std::atomic<uint32_t> total{ 0 };
-		std::atomic<uint32_t> completed{ 0 };
-		std::atomic<uint32_t> failed{ 0 };
-		std::atomic<bool> active{ false };
-		std::chrono::steady_clock::time_point t0{};
+	// Each job adds its thread's copy at its end.
+	std::mutex pluginCopiesMutex;
+	ankerl::unordered_dense::set<RE::TESFile*> pluginCopies;
 
-		void Start(uint32_t tot)
-		{
-			total.store(tot, std::memory_order_relaxed);
-			completed.store(0, std::memory_order_relaxed);
-			failed.store(0, std::memory_order_relaxed);
-			t0 = std::chrono::steady_clock::now();
-			active.store(true, std::memory_order_relaxed);
-		}
+	/** @brief Writes a file for each worldspace, in jobs, and waits for them. */
+	void Build(const std::vector<RE::TESWorldSpace*>& worldSpaces, uint64_t identity);
 
-		void Done(bool ok)
-		{
-			if (ok)
-				completed.fetch_add(1, std::memory_order_relaxed);
-			else
-				failed.fetch_add(1, std::memory_order_relaxed);
-		}
-
-		void Stop() { active.store(false, std::memory_order_relaxed); }
-
-		uint32_t DoneCount() const
-		{
-			return completed.load(std::memory_order_relaxed) + failed.load(std::memory_order_relaxed);
-		}
-
-		int64_t ElapsedMs() const
-		{
-			return duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-		}
-
-		BuildProgressSnapshot Snapshot() const
-		{
-			BuildProgressSnapshot s;
-			s.total = total.load(std::memory_order_relaxed);
-			s.completed = completed.load(std::memory_order_relaxed);
-			s.failed = failed.load(std::memory_order_relaxed);
-			s.done = s.completed + s.failed;
-			s.active = active.load(std::memory_order_relaxed);
-			s.elapsedMs = duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-			return s;
-		}
-	};
-
-	BuildProgress buildProgress;
-
-	using CacheMap = std::unordered_map<std::string, std::shared_ptr<RuntimeCache>>;
-
-	std::atomic<std::shared_ptr<const CacheMap>> cacheMap{ std::make_shared<CacheMap>() };
-
-	// Guards currentCache/currentWorldSpace against concurrent terrain-streaming and cache-reload threads.
-	std::mutex currentCacheMutex;
-	std::shared_ptr<RuntimeCache> currentCache;
-	std::string currentWorldSpace;
-
-	// Last, so the build threads stop before the caches and progress they write are destroyed.
-	AsyncBuild async;
-
-	/** @brief Same as SetCurrentWorldSpace, but assumes currentCacheMutex is already held. */
-	bool SetCurrentWorldSpaceLocked(const RE::TESWorldSpace* worldSpace);
-
-	bool LoadCaches();
-
-	static void BuildPreCache(RE::TESWorldSpace* worldSpace, PreCache& cache);
-	static bool BuildDiskCache(RE::TESWorldSpace* worldSpace, DiskCache& diskCache);
+	using PluginCopies = ankerl::unordered_dense::set<RE::TESFile*>;
+	void BuildDiskCache(RE::TESWorldSpace* worldSpace, DiskCache& diskCache);
 	static void GenerateInstructions(int32_t lodLevel, DiskCache& diskCache, const std::vector<CellData>& cellData, int32_t& instructionCount);
-	static bool TryBuildRuntimeCache(const DiskCache& diskCache, RuntimeCache& cache);
+	static Chunks ChunksOf(const std::vector<Instruction>& instructions);
 	static std::vector<RE::TESWorldSpace*> GetValidWorldSpaces();
 	static void GetLODCoords(int32_t lodLevel, int32_t x, int32_t y, int32_t& outX, int32_t& outY);
 
-	static bool TryGetCellData(RE::TESWorldSpace* worldSpace, RE::TESFileArray* files, int32_t x, int32_t y, RE::FormID& outFormID, float& outWaterHeight, float& outLandHeight, bool resolveFormID);
+	static bool TryGetCellData(RE::TESWorldSpace* worldSpace, RE::TESFileArray* files, int32_t x, int32_t y, RE::FormID& outFormID, float& outWaterHeight, float& outLandHeight, PluginCopies& copies);
 	static void ReadWaterData(RE::TESFile* file, float& waterHeight, RE::FormID& formID);
 	static void ReadMinLandHeightData(RE::TESFile* file, float& minHeight);
 
-	template <class T>
-	static bool TryWriteCacheToFile(const std::string& name, const WorldSpaceHeader& header, const std::vector<T>& vec);
+	static std::string FileName(const RE::TESWorldSpace* worldSpace);
+	static void TryWriteCacheToFile(const std::string& name, const CacheHeader& header, const std::vector<Instruction>& vec);
 
-	template <class T>
-	static bool TryReadCacheFromFile(const std::string& name, WorldSpaceHeader& header, std::vector<T>& vec);
+	template <class Header, class T>
+	static bool TryReadCacheFromFile(const std::string& name, Header& header, std::vector<T>& vec);
 };

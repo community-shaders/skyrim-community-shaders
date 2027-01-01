@@ -1,5 +1,7 @@
 #include "Wind.h"
 
+#include "Utils/Zones.h"
+
 namespace Wind
 {
 	namespace
@@ -10,6 +12,15 @@ namespace Wind
 		Ambient current{};
 		double lastSeconds = 0.0;
 		float cameraGustDelay = 0.0f;
+		SkyState lastSky{};  // the sky and the time current was computed for
+		bool tuningChanged = true;
+
+		template <class T>
+		void SetTuning(T& a_held, const T& a_new)
+		{
+			tuningChanged |= !(a_held == a_new);
+			a_held = a_new;
+		}
 
 		// The engine jumps Sky::windAngle on a weather change; consumers get it turned over a few seconds instead.
 		constexpr float kTurnSeconds = 1.5f;
@@ -210,17 +221,17 @@ namespace Wind
 
 	void SetStormTuning(const StormTuning& a_tuning)
 	{
-		tuning = a_tuning;
+		SetTuning(tuning, a_tuning);
 	}
 
 	void SetGustTuning(const GustTuning& a_tuning)
 	{
-		gustTuning = a_tuning;
+		SetTuning(gustTuning, a_tuning);
 	}
 
 	void SetShiftTuning(const ShiftTuning& a_tuning)
 	{
-		shiftTuning = a_tuning;
+		SetTuning(shiftTuning, a_tuning);
 	}
 
 	float GetGustPeak(float a_storminess)
@@ -245,10 +256,16 @@ namespace Wind
 
 	void Update(const SkyState& a_sky, double a_seconds)
 	{
+		DCLF_ZONE("CS.Wind.Update");
+		if (a_sky == lastSky && a_seconds == lastSeconds && !tuningChanged)
+			return;
+		lastSky = a_sky;
+		tuningChanged = false;
+
 		Ambient next{};
 		const float angle = std::isfinite(a_sky.windAngle) ? a_sky.windAngle : 0.0f;
 		next.baseAngle = angle;
-		next.baseDirection = { std::cos(angle), std::sin(angle) };
+		next.baseDirection = float2{ std::cos(angle), std::sin(angle) };
 		next.baseSpeed = std::isfinite(a_sky.windSpeed) ? std::clamp(a_sky.windSpeed, 0.0f, 1.0f) : 0.0f;
 		const float weatherPct = std::clamp(a_sky.weatherPct, 0.0f, 1.0f);
 		const auto blend = [&](auto a_read) {
@@ -267,7 +284,7 @@ namespace Wind
 		next.rawSpeedScale = shift.speedScale;
 		next.turn = shift.turn;
 		const float rawAngle = next.baseAngle + shift.angle;
-		next.rawDirection = { std::cos(rawAngle), std::sin(rawAngle) };
+		next.rawDirection = float2{ std::cos(rawAngle), std::sin(rawAngle) };
 
 		// Grass and trees follow the shift smoothed, so they lean after the snow instead of popping. The step is the
 		// pause-aware time since the last update (0 for a second call in the same frame).
@@ -291,11 +308,16 @@ namespace Wind
 			smoothAngle += std::remainder(next.baseAngle - smoothAngle, 6.2831853f) * (1.0f - std::exp(-static_cast<float>(turnStep) / kTurnSeconds));
 		angleSeconds = a_seconds;
 		next.baseAngle = smoothAngle;
-		next.baseDirection = { std::cos(smoothAngle), std::sin(smoothAngle) };
+		next.baseDirection = float2{ std::cos(smoothAngle), std::sin(smoothAngle) };
 		next.angle = next.baseAngle + smoothAngleOffset;
-		next.direction = { std::cos(next.angle), std::sin(next.angle) };
+		next.direction = float2{ std::cos(next.angle), std::sin(next.angle) };
 		next.speed = std::clamp(next.baseSpeed * smoothSpeedScale, 0.0f, 1.0f);
 		current = next;
+	}
+
+	double GetSeconds()
+	{
+		return lastSeconds;
 	}
 
 	const Ambient& Get()

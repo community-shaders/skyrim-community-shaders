@@ -6,37 +6,15 @@
 #include "Common/Math.hlsli"
 #include "Common/Random.hlsli"
 
-#ifndef GRASS_WIND_REGISTER
-#	define GRASS_WIND_REGISTER b2
-#endif
-
-// Matches GrassCollision::GrassWindCB.
-cbuffer GrassWindParams : register(GRASS_WIND_REGISTER)
-{
-	// Gust strength 0-2, flutter gain 0-2, shake phase now and last frame (radians).
-	float Gust;
-	float Flutter;
-	float FlutterPhase;
-	float FlutterPrevPhase;
-
-	// Gust front: unit wind direction and seconds of delay per world unit (0 = no sweep).
-	float3 FrontParams;
-	// Scale of the rolling ripple, 0-1 (lowered in storms).
-	float RippleScale;
-
-	// Gust envelope at now - 8 s .. now + 8 s, 64 samples (kGustTableSize / kGustTableHalfWindow in GrassCollision.h).
-	float4 GustTable[16];
-
-	// Storm waves: weight 0-1 and irregularity 0-1 (the storm wave time is per bucket).
-	float StormWave;
-	float StormVariation;
-	// Last frame's time in seconds: last frame's gust is the table read this far back.
-	float GustPrevSeconds;
-	float GrassWindPad1;
-};
+// GrassCullCS.hlsl fills these from its wind row and defines GustSample: sample a_index of the gust envelope at now - 8 s .. now + 8 s, 64 samples
+// (kGustTableSize / kGustTableHalfWindow in GrassCollision.h).
+static float Gust, Flutter, FlutterPhase, FlutterPrevPhase;
+static float3 FrontParams;
+static float RippleScale, StormWave, StormVariation, GustPrevSeconds;
+float GustSample(uint a_index);
 
 // The vanilla wave with a random length and height: slow sines with unrelated frequencies warp the phase and vary the height along the
-// travel direction. Every sine here repeats every 200 pi of the timer, which the CPU wrap relies on (kStormTimerWrap).
+// travel direction. Every sine here repeats every 200 pi of the timer, which the wrap in GrassCullCS.hlsl relies on (StormTimers).
 float StormWindScalar(float2 localXY, float timer, float variation)
 {
 	float u = (localXY.x + localXY.y) * -0.0078125 + timer;
@@ -57,7 +35,7 @@ float SampleGustTable(float t)
 	const float tablePos = clamp(t * (63.0 / 16.0), 0.0, 63.0);
 	const uint t0 = (uint)tablePos;
 	const uint t1 = min(t0 + 1, 63u);
-	return lerp(GustTable[t0 >> 2][t0 & 3], GustTable[t1 >> 2][t1 & 3], frac(tablePos));
+	return lerp(GustSample(t0), GustSample(t1), frac(tablePos));
 }
 
 // Takes the vanilla wave (x = now, y = last frame) and blends the storm waves in. localXY is the instance position the wave is based on.

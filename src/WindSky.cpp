@@ -1,7 +1,10 @@
-#include "Wind.h"
+#include "WindSky.h"
 
 #include "Globals.h"
-#include "State.h"
+#include "Snapshot/EngineReads.h"
+#include "Snapshot/PresentationClock.h"
+#include "Snapshot/Publication.h"
+#include "Utils/Zones.h"
 
 namespace Wind
 {
@@ -22,17 +25,25 @@ namespace Wind
 		}
 	}
 
+	void Capture(Snapshot::Builder& a_builder)
+	{
+		DCLF_ZONE("CS.Wind.Capture");
+		Block block{};
+		if (const auto* sky = CS_ENGINE_READ(Sky, globals::game::sky)) {
+			block.sky.windAngle = std::isfinite(sky->windAngle) ? sky->windAngle : 0.0f;
+			block.sky.windSpeed = std::isfinite(sky->windSpeed) ? std::clamp(sky->windSpeed, 0.0f, 1.0f) : 0.0f;
+			block.sky.weather = ReadWeather(sky->currentWeather);
+			block.sky.lastWeather = ReadWeather(sky->lastWeather);
+			block.sky.weatherPct = sky->currentWeatherPct;
+		}
+		a_builder.Set(block);
+	}
+
 	void Update()
 	{
-		SkyState state{};
-		if (const auto* sky = globals::game::sky) {
-			state.windAngle = sky->windAngle;
-			state.windSpeed = sky->windSpeed;
-			state.weather = ReadWeather(sky->currentWeather);
-			state.lastWeather = ReadWeather(sky->lastWeather);
-			state.weatherPct = sky->currentWeatherPct;
-		}
-		// CS's pause-aware clock: gusts and shifts stop while the game is paused (menus, console, loading).
-		Update(state, globals::state ? static_cast<double>(globals::state->timer) : 0.0);
+		const auto* block = Snapshot::CurrentBlock<Block>();
+		const auto& snapshot = Snapshot::Current();
+		// The clock stops while the game is paused, and moves on every render with motion interpolation.
+		Update(block ? block->sky : SkyState{}, snapshot ? Snapshot::PresentationClock::GameTime(*snapshot) : 0.0);
 	}
 }
