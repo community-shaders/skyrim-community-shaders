@@ -86,6 +86,9 @@ struct DrawcallLimitFix : Feature
 	virtual void Prepass() override;
 	virtual void EarlyPrepass() override;
 	virtual void DrawSettings() override;
+	virtual bool HasDebugSection() const override { return true; }
+	/** @brief The frame's counts, as a capture's "this frame" section holds them. */
+	virtual void DrawDebugSection() override;
 	/** @brief A set CS_DCLF_* switch always beats a saved value. */
 	virtual void SaveSettings(json& o_json) override;
 	virtual void LoadSettings(json& o_json) override;
