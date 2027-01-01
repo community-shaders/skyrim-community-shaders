@@ -235,6 +235,7 @@ namespace DCLF::Features::Fades
 	{
 		// First, so the engine's writers skip the roots the write-back covers.
 		PublishWriterTables();
+		ForgetUnlistedStoredFades();
 		WriteFadeStores();
 	}
 

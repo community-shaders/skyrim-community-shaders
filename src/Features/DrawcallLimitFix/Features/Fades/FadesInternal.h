@@ -31,6 +31,8 @@ namespace DCLF::Features::Fades
 	 * over it, or the next seed would start from it.
 	 */
 	bool FadeStoredSinceSeed(const void* a_node);
+	/** @brief Main thread, after new writer tables. A root that left them gets no seed, and no fade of its listing is written any more. */
+	void ForgetUnlistedStoredFades();
 	/** @brief Main thread. The node was read for a seed, with what was stored. */
 	void NoteFadeSeeded(const void* a_node);
 	void RegisterDiagnostics(Api::InstallContext& a_context);

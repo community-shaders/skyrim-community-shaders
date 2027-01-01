@@ -19,6 +19,7 @@
 #include <ankerl/unordered_dense.h>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 
 namespace DCLF::Features::Fades
 {
@@ -143,6 +144,13 @@ namespace DCLF::Features::Fades
 	{
 		TakeStoredFades();
 		return storedFades.contains(a_node);
+	}
+
+	void ForgetUnlistedStoredFades()
+	{
+		TakeStoredFades();
+		for (auto it = storedFades.begin(); it != storedFades.end();)
+			it = FadeWrittenByDclf(*it) ? std::next(it) : storedFades.erase(it);
 	}
 
 	void NoteFadeSeeded(const void* a_node)
