@@ -126,7 +126,7 @@ and choose the lifetime with care:
 | `Persistent` | written once, or when a setting changes                             |
 
 - **Transients share memory.** Before the first write they hold another texture's pixels. Write every texel that is read later.
-- **A history starts at zero.** To reset one, pass a flag that makes the shader ignore the old contents. Don't make a new texture.
+- **A history starts at zero**, except a depth or multisampled one, which its first writer must clear. To reset one, pass a flag that makes the shader ignore the old contents. Don't make a new texture.
 - **Sizes.** Don't keep a texture's size in a pass. A resize replaces the texture, and the pass stays. Read the size each frame, with
   `Frame::Revision::Adopted().Extent(texture)`.
 - **The engine's targets** come from `FrameAnchors::EngineTexture`. Import other D3D11 textures with `FrameAnchors::ImportTexture`, only in a client's
