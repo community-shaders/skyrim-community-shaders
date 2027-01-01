@@ -110,7 +110,7 @@ namespace DCLF::Features::ShadowMask
 		bool DrawsSun(std::span<const Light> a_lights);
 	}
 
-	/** @brief Clears kSHADOW_MASK to a_clear and draws the world's masks (SE 100423, AE 107141) from the light set. Render owner. */
+	/** @brief Clears kSHADOW_MASK to a_clear, lit where a local light has no maps, and draws the world's masks (SE 100423, AE 107141) from the light set. Render owner. */
 	void DrawWorldMasks(const float a_clear[4]);
 
 	/** @brief Clears kSHADOW_MASK and draws a menu scene's masks (SE 51856, AE 52728) with the menu camera's eye. Fatal when they cannot be built. Render owner. */

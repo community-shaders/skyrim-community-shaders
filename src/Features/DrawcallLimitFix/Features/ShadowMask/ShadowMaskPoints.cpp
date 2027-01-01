@@ -3,12 +3,14 @@
 #include "Utils/Zones.h"
 
 #include "EnginePorts/Skeleton/Skeleton.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
 #include "Features/DrawcallLimitFix/Native/RenderDepth.h"
 #include "Globals.h"
 #include "RenderGraph/Fatal.h"
 #include "State.h"
 #include "Utils/VersionedRelocation.h"
 
+#include <algorithm>
 #include <format>
 
 namespace DCLF::Features::ShadowMask
@@ -53,12 +55,18 @@ namespace DCLF::Features::ShadowMask
 	void DrawWorldMasks(const float a_clear[4])
 	{
 		DCLF_ZONE("CS.DCLF.ShadowMask.Native");
-		auto run = BeginMasks(View::World, a_clear);
-		if (!run)
-			return;
 		static const Shadows::Native::LightSet kNoSet;
 		const auto* set = Shadows::Native::RenderSet();
 		const auto& lights = set ? *set : kNoSet;
+		// Lighting takes an empty channel for full shadow. A local light without maps this frame gets no mask draw, so its channel starts lit.
+		float clear[4];
+		std::copy_n(a_clear, 4, clear);
+		for (const auto& light : lights.lights)
+			if (light.kind != Shadows::Native::LightKind::Directional && light.maskIndex < 4 && !Shadows::Native::DrewMaps(light.light))
+				clear[light.maskIndex] = 1.0f;
+		auto run = BeginMasks(View::World, clear);
+		if (!run)
+			return;
 		std::string why;
 		if (!Native::Build(View::World, *run, lights.lights, lights.mask, lights.sun, why))
 			::RenderGraph::Fatal("shadow masks", std::format("native's world masks cannot be built: {}", why));
