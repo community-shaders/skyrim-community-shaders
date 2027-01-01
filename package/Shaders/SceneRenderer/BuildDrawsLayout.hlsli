@@ -211,7 +211,7 @@ struct ShadowBuildView
 	uint casterFirstsIndex SHARED_DEFAULT(0);
 };
 
-/** @brief One full-frustum sun process. The engine has no limit on how many there are. */
+/** @brief The planes of one full-frustum sun cull. The renderer fits one for the sun (SunViews.cpp). */
 struct SunEntryProcess
 {
 	uint mask SHARED_DEFAULT(0);  // the active planes
