@@ -81,7 +81,7 @@ namespace RenderGraph
 		std::shared_ptr<HostCopy> copy(new HostCopy());
 		std::uint64_t bytes = 0;
 		for (const auto& part : a_parts) {
-			if (!part.from || part.offset + part.bytes > part.from->GetSize())
+			if (!part.from || part.offset > part.from->GetSize() || part.bytes > part.from->GetSize() - part.offset)
 				throw std::runtime_error("a part of the copy runs past its buffer");
 			copy->offsets.push_back(bytes);
 			copy->sizes.push_back(part.bytes);
