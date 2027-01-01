@@ -726,26 +726,32 @@ void DynamicCubemaps::SetupResources()
 		uavDesc.Texture2DArray.FirstArraySlice = 0;
 		uavDesc.Texture2DArray.ArraySize = texDesc.ArraySize;
 
+		delete envCaptureTexture;
 		envCaptureTexture = new Texture2D(texDesc, "DynamicCubemaps::EnvCapture");
 		envCaptureTexture->CreateSRV(srvDesc);
 		envCaptureTexture->CreateUAV(uavDesc);
 
+		delete envCaptureRawTexture;
 		envCaptureRawTexture = new Texture2D(texDesc, "DynamicCubemaps::EnvCaptureRaw");
 		envCaptureRawTexture->CreateSRV(srvDesc);
 		envCaptureRawTexture->CreateUAV(uavDesc);
 
+		delete envCapturePositionTexture;
 		envCapturePositionTexture = new Texture2D(texDesc, "DynamicCubemaps::EnvCapturePosition");
 		envCapturePositionTexture->CreateSRV(srvDesc);
 		envCapturePositionTexture->CreateUAV(uavDesc);
 
+		delete envCaptureReflectionsTexture;
 		envCaptureReflectionsTexture = new Texture2D(texDesc, "DynamicCubemaps::EnvCaptureReflections");
 		envCaptureReflectionsTexture->CreateSRV(srvDesc);
 		envCaptureReflectionsTexture->CreateUAV(uavDesc);
 
+		delete envCaptureRawReflectionsTexture;
 		envCaptureRawReflectionsTexture = new Texture2D(texDesc, "DynamicCubemaps::EnvCaptureRawReflections");
 		envCaptureRawReflectionsTexture->CreateSRV(srvDesc);
 		envCaptureRawReflectionsTexture->CreateUAV(uavDesc);
 
+		delete envCapturePositionReflectionsTexture;
 		envCapturePositionReflectionsTexture = new Texture2D(texDesc, "DynamicCubemaps::EnvCapturePositionReflections");
 		envCapturePositionReflectionsTexture->CreateSRV(srvDesc);
 		envCapturePositionReflectionsTexture->CreateUAV(uavDesc);
@@ -754,14 +760,17 @@ void DynamicCubemaps::SetupResources()
 		srvDesc.Format = texDesc.Format;
 		uavDesc.Format = texDesc.Format;
 
+		delete envTexture;
 		envTexture = new Texture2D(texDesc, "DynamicCubemaps::Env");
 		envTexture->CreateSRV(srvDesc);
 		envTexture->CreateUAV(uavDesc);
 
+		delete envReflectionsTexture;
 		envReflectionsTexture = new Texture2D(texDesc, "DynamicCubemaps::EnvReflections");
 		envReflectionsTexture->CreateSRV(srvDesc);
 		envReflectionsTexture->CreateUAV(uavDesc);
 
+		delete envFilteredTexture;
 		envFilteredTexture = new Texture2D(texDesc, "DynamicCubemaps::EnvFiltered");
 		envFilteredTexture->CreateSRV(srvDesc);
 		envFilteredTexture->CreateUAV(uavDesc);
@@ -781,10 +790,13 @@ void DynamicCubemaps::SetupResources()
 			arraySRVDesc.Texture2DArray.ArraySize = 6;
 			arraySRVDesc.Texture2DArray.MostDetailedMip = 0;
 			arraySRVDesc.Texture2DArray.MipLevels = MIPLEVELS;
+			if (envFilteredTextureArraySRV)
+				envFilteredTextureArraySRV->Release();
 			DX::ThrowIfFailed(device->CreateShaderResourceView(envFilteredTexture->resource.get(), &arraySRVDesc, &envFilteredTextureArraySRV));
 			Util::SetResourceName(envFilteredTextureArraySRV, "DynamicCubemaps::EnvFiltered ArraySRV");
 		}
 
+		delete envInferredTexture;
 		envInferredTexture = new Texture2D(texDesc, "DynamicCubemaps::EnvInferred");
 		envInferredTexture->CreateSRV(srvDesc);
 		envInferredTexture->CreateUAV(uavDesc);
@@ -793,6 +805,12 @@ void DynamicCubemaps::SetupResources()
 		// Encoded directly into here via UAV, then copied per subresource to the BC6H texture.
 		// Mips below 4x4 still take one block each, so they are encoded into a 1x1 tail array.
 		{
+			for (auto& uav : bc6hScratchUAVs) {
+				if (uav)
+					uav->Release();
+				uav = nullptr;
+			}
+
 			std::uint32_t scratchBase = std::max(1u, texDesc.Width / 4);
 			bc6hMipLevels = std::min<std::uint32_t>(MIPLEVELS, static_cast<std::uint32_t>(std::size(bc6hScratchUAVs)));
 			bc6hScratchMipLevels = 0;
@@ -810,6 +828,7 @@ void DynamicCubemaps::SetupResources()
 			scratchDesc.Usage = D3D11_USAGE_DEFAULT;
 			scratchDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
 			scratchDesc.MiscFlags = 0;
+			delete bc6hScratchTexture;
 			bc6hScratchTexture = new Texture2D(scratchDesc, "DynamicCubemaps::BC6HScratch");
 
 			D3D11_UNORDERED_ACCESS_VIEW_DESC scratchUAVDesc = {};
@@ -829,6 +848,7 @@ void DynamicCubemaps::SetupResources()
 				tailDesc.Height = 1;
 				tailDesc.MipLevels = 1;
 				tailDesc.ArraySize = 6 * (bc6hMipLevels - bc6hScratchMipLevels);
+				delete bc6hTailScratchTexture;
 				bc6hTailScratchTexture = new Texture2D(tailDesc, "DynamicCubemaps::BC6HTailScratch");
 
 				scratchUAVDesc.Texture2DArray.MipSlice = 0;
@@ -859,13 +879,16 @@ void DynamicCubemaps::SetupResources()
 			bc6hSRVDesc.TextureCube.MostDetailedMip = 0;
 			bc6hSRVDesc.TextureCube.MipLevels = bc6hMipLevels;
 
+			delete envTextureBC6H;
 			envTextureBC6H = new Texture2D(bc6hDesc, "DynamicCubemaps::EnvTextureBC6H");
 			envTextureBC6H->CreateSRV(bc6hSRVDesc);
 
+			delete envReflectionsTextureBC6H;
 			envReflectionsTextureBC6H = new Texture2D(bc6hDesc, "DynamicCubemaps::EnvReflectionsBC6H");
 			envReflectionsTextureBC6H->CreateSRV(bc6hSRVDesc);
 		}
 
+		delete updateCubemapCB;
 		updateCubemapCB = new ConstantBuffer(ConstantBufferDesc<UpdateCubemapCB>(), "DynamicCubemaps::UpdateCubemapCB");
 		captureLightingState = std::make_unique<StructuredBuffer>(StructuredBufferDesc<CaptureLightingState>(uint64_t(1), true, false), 1, "DynamicCubemaps::CaptureLightingState");
 		captureLightingState->CreateUAV();
@@ -874,10 +897,12 @@ void DynamicCubemaps::SetupResources()
 	}
 
 	{
+		delete bc6hEncodeCB;
 		bc6hEncodeCB = new ConstantBuffer(ConstantBufferDesc<BC6HEncodeCB>(), "DynamicCubemaps::BC6HEncodeCB");
 	}
 
 	{
+		delete spmapCB;
 		spmapCB = new ConstantBuffer(ConstantBufferDesc<SpecularMapFilterSettingsCB>(), "DynamicCubemaps::SpmapCB");
 	}
 
@@ -891,6 +916,8 @@ void DynamicCubemaps::SetupResources()
 
 		for (std::uint32_t level = 1; level < MIPLEVELS; ++level) {
 			uavDesc.Texture2DArray.MipSlice = level;
+			if (uavArray[level - 1])
+				uavArray[level - 1]->Release();
 			DX::ThrowIfFailed(device->CreateUnorderedAccessView(envFilteredTexture->resource.get(), &uavDesc, &uavArray[level - 1]));
 			Util::SetResourceName(uavArray[level - 1], "DynamicCubemaps::EnvFiltered UAV mip%u", level);
 		}
@@ -898,6 +925,9 @@ void DynamicCubemaps::SetupResources()
 
 	{
 		winrt::com_ptr<ID3D11Resource> defaultCubemapResource;
+		if (defaultCubemap)
+			defaultCubemap->Release();
+		defaultCubemap = nullptr;
 		DirectX::CreateDDSTextureFromFile(device, L"Data\\Shaders\\DynamicCubemaps\\defaultcubemap.dds", defaultCubemapResource.put(), &defaultCubemap);
 		Util::SetResourceName(defaultCubemapResource.get(), "DynamicCubemaps::DefaultCubemap");
 		Util::SetResourceName(defaultCubemap, "DynamicCubemaps::DefaultCubemap SRV");

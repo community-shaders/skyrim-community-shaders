@@ -302,9 +302,11 @@ void IBL::SetupResources()
 			.Texture2D = { .MipSlice = 0 }
 		};
 
+		delete envIBLTexture;
 		envIBLTexture = new Texture2D(texDesc, "IBL::EnvIBL");
 		envIBLTexture->CreateSRV(srvDesc);
 		envIBLTexture->CreateUAV(uavDesc);
+		delete skyIBLTexture;
 		skyIBLTexture = new Texture2D(texDesc, "IBL::SkyIBL");
 		skyIBLTexture->CreateSRV(srvDesc);
 		skyIBLTexture->CreateUAV(uavDesc);

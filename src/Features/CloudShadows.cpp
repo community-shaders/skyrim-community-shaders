@@ -330,12 +330,15 @@ void CloudShadows::SetupResources()
 		for (int layer = 0; layer < kMaxCloudLayers; ++layer) {
 			char name[64];
 			snprintf(name, sizeof(name), "CloudShadows::Layer[%d]", layer);
+			delete texCloudShadowLayers[layer];
 			texCloudShadowLayers[layer] = new Texture2D(texDesc, name);
 			texCloudShadowLayers[layer]->CreateSRV(srvDesc);
 
 			for (int face = 0; face < 6; ++face) {
 				REX::W32::AsReal(reflections.cubeSideRTV[face])->GetDesc(&rtvDesc);
 				rtvDesc.Format = texDesc.Format;
+				if (cloudShadowLayerRTVs[layer][face])
+					cloudShadowLayerRTVs[layer][face]->Release();
 				DX::ThrowIfFailed(device->CreateRenderTargetView(texCloudShadowLayers[layer]->resource.get(), &rtvDesc, &cloudShadowLayerRTVs[layer][face]));
 				Util::SetResourceName(cloudShadowLayerRTVs[layer][face], "CloudShadows::Layer[%d] RTV[%d]", layer, face);
 				// Faces are only written once the engine renders them; self shadowing can read them before that
@@ -344,6 +347,7 @@ void CloudShadows::SetupResources()
 			}
 		}
 
+		delete texCubemapCloudOccCopy;
 		texCubemapCloudOccCopy = new Texture2D(texDesc, "CloudShadows::CubemapCloudOccCopy");
 		texCubemapCloudOccCopy->CreateSRV(srvDesc);
 		// Bound for self shadowing before the first reflections prepass fills it

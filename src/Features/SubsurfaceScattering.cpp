@@ -400,6 +400,7 @@ void SubsurfaceScattering::DrawSSS()
 void SubsurfaceScattering::SetupResources()
 {
 	{
+		delete blurCB;
 		blurCB = new ConstantBuffer(ConstantBufferDesc<BlurCB>(), "SSS::BlurCB");
 	}
 
@@ -419,10 +420,12 @@ void SubsurfaceScattering::SetupResources()
 		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
 		REX::W32::AsReal(main.UAV)->GetDesc(&uavDesc);
 
+		delete blurHorizontalTemp;
 		blurHorizontalTemp = new Texture2D(texDesc, "SSS::BlurHorizontalTemp");
 		blurHorizontalTemp->CreateSRV(srvDesc);
 		blurHorizontalTemp->CreateUAV(uavDesc);
 
+		delete diffuseNoAlbedoTex;
 		diffuseNoAlbedoTex = new Texture2D(texDesc, "SSS::DiffuseNoAlbedo");
 		diffuseNoAlbedoTex->CreateSRV(srvDesc);
 		diffuseNoAlbedoTex->CreateUAV(uavDesc);

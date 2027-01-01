@@ -792,8 +792,51 @@ struct BSShaderRenderTargets_Create
 		"Controls the number of focus shadows.",
 		static_cast<uintptr_t>(0), 4, 0, 4 };
 
+	/**
+	 * @brief Releases what the game keeps of its old render targets when it creates them again on a screen size change.
+	 *
+	 * The game releases most of them itself. It leaves out the views for unordered access, the cube maps, and all depth
+	 * targets after the first one that does not exist. These would keep the old textures alive.
+	 */
+	static void ReleaseLeftovers()
+	{
+		const auto release = [](auto*& a_object) {
+			if (a_object)
+				std::exchange(a_object, nullptr)->Release();
+		};
+
+		auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
+		auto& depthTargets = renderer->GetDepthStencilData().depthStencils;
+		auto& cubemapTargets = renderer->GetRendererData().cubemapRenderTargets;
+
+		// How many there are depends on the version of the game, but the arrays follow each other. The first target belongs to the window.
+		auto* const targetsEnd = reinterpret_cast<RE::BSGraphics::RenderTargetData*>(&depthTargets);
+		for (auto* target = &renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER + 1]; target < targetsEnd; ++target)
+			if (!target->texture)
+				release(target->UAV);
+
+		auto* const depthTargetsEnd = reinterpret_cast<RE::BSGraphics::DepthStencilData*>(&cubemapTargets);
+		for (auto* target = &depthTargets[0]; target < depthTargetsEnd; ++target) {
+			release(target->texture);
+			release(target->depthSRV);
+			release(target->stencilSRV);
+			for (auto& view : target->views)
+				release(view);
+			for (auto& view : target->readOnlyViews)
+				release(view);
+		}
+
+		for (auto& target : cubemapTargets) {
+			release(target.texture);
+			release(target.SRV);
+			for (auto& view : target.cubeSideRTV)
+				release(view);
+		}
+	}
+
 	static void thunk()
 	{
+		ReleaseLeftovers();
 		Util::SetGameSettingValue<std::int32_t>("iNumFocusShadow:Display", iNumFocusShadow, 0);
 		if (globals::features::hdrDisplay.loaded)
 			globals::features::hdrDisplay.PreCreateRenderTargets();

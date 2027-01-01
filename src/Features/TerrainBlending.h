@@ -135,7 +135,7 @@ public:
 	Texture2D* blendedDepthTexture = nullptr;
 	Texture2D* blendedDepthTexture16 = nullptr;
 
-	RE::BSGraphics::DepthStencilData terrainDepth;
+	RE::BSGraphics::DepthStencilData terrainDepth{};
 
 	ID3D11DepthStencilState* terrainDepthStencilState = nullptr;
 
