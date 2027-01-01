@@ -379,6 +379,14 @@ namespace RenderGraph::Engine::Targets
 		};
 		for (const auto i : kWorldColours)
 			resize(table.colours[i], atDisplay.colours[i], atRender.colours[i]);
+		// A target planned at kMAIN's size takes kMAIN's new one. What the engine, or a plugin that changed its set, gives the slot doesn't count.
+		const auto& plans = detail::Set().plans;
+		const auto& main = table.colours[kMain];
+		for (const auto i : kWorldColours)
+			if (auto& shape = table.colours[i]; shape.width && plans[i] && plans[i]->mainSize) {
+				shape.width = main.width;
+				shape.height = main.height;
+			}
 		for (const auto i : kWorldDepths)
 			resize(table.depths[i], atDisplay.depths[i], atRender.depths[i]);
 		// Scaled up as NativeCameraZExtent does.
