@@ -31,7 +31,6 @@ namespace DCLF::Diagnostics
 						++soleGeometries;
 				});
 		}
-		void Add(const RE::NiRefObject* a_object) { Add(static_cast<const RE::NiObject*>(a_object)); }
 
 		std::string Text(const char* a_name) const
 		{
