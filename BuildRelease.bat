@@ -58,6 +58,16 @@ if %ERRORLEVEL% NEQ 0 (
 if defined USERVCPKG set "VCPKG_ROOT=%USERVCPKG%"
 :skipvsenv
 
+rem vcpkg builds with the newest Visual Studio unless told otherwise, and its
+rem libraries must use the same standard library as the plugin.
+if /I NOT "%configpreset%" == "ALL-VS2022" goto :vsready
+if NOT "%VisualStudioVersion%" == "17.0" (
+    echo ERROR: ALL-VS2022 needs Visual Studio 2022's environment, this shell has another; run from a plain shell instead
+    exit /b 1
+)
+set "VCPKG_VISUAL_STUDIO_PATH=%VSINSTALLDIR:~0,-1%"
+:vsready
+
 if not defined CMAKE_BUILD_PARALLEL_LEVEL set "CMAKE_BUILD_PARALLEL_LEVEL=%NUMBER_OF_PROCESSORS%"
 
 rem Complete builds require current Vulkan runtime outputs. Dev-Fast builds only

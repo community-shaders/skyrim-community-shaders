@@ -8,6 +8,8 @@ set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE
 )
 # vcpkg leaves the Visual Studio environment out when a triplet names a toolchain file.
 set(VCPKG_LOAD_VCVARS_ENV ON)
+# Set by BuildRelease.bat for ALL-VS2022. Part of the packages' hash, so those built with another Visual Studio are not reused.
+set(VCPKG_ENV_PASSTHROUGH VCPKG_VISUAL_STUDIO_PATH)
 # The compiler itself is already part of each package's hash.
 set(VCPKG_ENV_PASSTHROUGH_UNTRACKED CS_LLVM_DIR)
 
