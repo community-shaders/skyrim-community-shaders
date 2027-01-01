@@ -581,6 +581,7 @@ VS_OUTPUT DCLFRefractionVertex(uint index, uint a_instance)
 		const float3x3 boneRSMatrix = Skinned::GetBoneRSMatrixBindless(boneOffset, DCLFObjects[object].DCLFBoneRows, boneIndices, boneWeights);
 		normalMS = normalize(mul(normalMS, transpose(boneRSMatrix)));
 		normalVS = mul(FrameBuffer::CameraView, float4(normalMS, 0)).xyz;
+		// As the engine draws it: its skinned stage also takes the model-space eye, though the position and normal are in world space.
 		if ((flags & kDCLFRefractionFalloff) != 0)
 			falloff = dot(normalMS, normalize(eyeMS - positionWS.xyz));
 	} else {
