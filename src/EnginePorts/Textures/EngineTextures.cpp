@@ -61,7 +61,8 @@ namespace RenderGraph::Engine::Textures
 		/** @brief Freed once the texture is destroyed and the GPU is past it. Also safe if the texture refuses the tag. */
 		void DropWithTexture(winrt::com_ptr<ID3D11Resource>& a_texture, std::shared_ptr<Record> a_record)
 		{
-			Tripwire::AttachGraphResource(a_texture.get(), a_record->graph, std::move(a_record));
+			// The owner is a copy: an argument that moved the record could run before the one that reads its graph.
+			Tripwire::AttachGraphResource(a_texture.get(), a_record->graph, a_record);
 			a_texture = nullptr;
 		}
 
