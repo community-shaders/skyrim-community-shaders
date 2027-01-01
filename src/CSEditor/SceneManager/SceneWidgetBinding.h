@@ -87,6 +87,11 @@ namespace SceneWidgetBinding
 		Sketch  // edited over the Scene Manager's value, until the menu moves on
 	};
 
+	/** @brief The value a scene page gives a setting: its own entry, else the highest lower layer, else the base.
+	 *  @return Null when the live member already holds that base. */
+	const json* FindPageValue(const SceneSettingsManager::SceneContextId& a_page,
+		const SceneSettingsManager::SettingIdentity& a_setting);
+
 	/// Wraps one intercepted widget call for the duration of that call.
 	class Guard
 	{
