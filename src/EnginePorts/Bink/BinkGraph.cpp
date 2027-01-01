@@ -124,7 +124,7 @@ namespace RenderGraph::Engine::Bink::Graph
 		std::uint64_t stagingBytes = 0;
 		// Render thread.
 		Staging decoding;  // this tick's, from the first lock
-		Staging last;      // cleared once the engine's tiles hold a newer one
+		Staging last;      // the newest decoded frame, which a tick that decodes none draws
 	};
 
 	namespace
@@ -570,16 +570,23 @@ namespace RenderGraph::Engine::Bink::Graph
 		return data;
 	}
 
+	namespace
+	{
+		/** @brief What the tick decoded becomes the movie's last frame. */
+		void KeepDecoded(Movie& a_movie)
+		{
+			if (a_movie.decoding)
+				a_movie.last = std::move(a_movie.decoding);
+		}
+	}
+
 	bool Queue(const std::shared_ptr<Movie>& a_movie)
 	{
 		auto& state = Get();
-		if (a_movie->decoding) {
-			a_movie->last = std::move(a_movie->decoding);
-			a_movie->decoding.reset();
-		} else if (!a_movie->last) {
+		KeepDecoded(*a_movie);
+		if (!a_movie->last)
 			return false;
-		}
-		// Nothing decoded: draw the last frame again.
+		// With nothing decoded in this tick, this is the last frame again.
 		state.pending = Pending{ a_movie, a_movie->last };
 		++state.queued;
 		return true;
@@ -587,7 +594,7 @@ namespace RenderGraph::Engine::Bink::Graph
 
 	void EndTick(Movie& a_movie)
 	{
-		a_movie.decoding.reset();
+		KeepDecoded(a_movie);
 	}
 
 	void MovieEnded()

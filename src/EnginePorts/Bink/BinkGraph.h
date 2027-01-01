@@ -58,7 +58,10 @@ namespace RenderGraph::Engine::Bink
 		 */
 		bool Queue(const std::shared_ptr<Movie>& a_movie);
 
-		/** @brief Drops a staging buffer the tick took but did not queue. */
+		/**
+		 * @brief Makes the frame the tick decoded the movie's last one. A tick that lags queues nothing, and the next tick may draw without decoding:
+		 * it then shows this frame, as the engine's tiles would.
+		 */
 		void EndTick(Movie& a_movie);
 
 		/** @brief Resets for the next movie. The client stays registered. */
