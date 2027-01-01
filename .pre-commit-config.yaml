@@ -9,6 +9,7 @@ repos:
             exclude: \.patch$
           - id: mixed-line-ending
             args: [--fix=lf]
+            exclude: \.(bat|cmd)$
           - id: check-yaml
           - id: check-json
 
@@ -55,4 +56,7 @@ ci:
         Automated formatting by clang-format, prettier, and other hooks.
         See https://pre-commit.ci for details.
     autofix_prs: true
+    # The native renderer comes in several pull requests. Each lacks the strings of the others, so these two would rewrite
+    # translation files that another one owns. Remove this line once the last one is merged.
+    skip: [extract-i18n, sort-i18n]
     autoupdate_commit_msg: "build(deps): update pre-commit hooks"
