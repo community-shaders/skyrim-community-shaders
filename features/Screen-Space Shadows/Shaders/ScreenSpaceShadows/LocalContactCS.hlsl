@@ -44,6 +44,7 @@ cbuffer LocalContactCB : register(b1)
 static const float MAX_DISTANCE = 1024.0;  // View depth beyond which the shadows are too small to see. Mirrors ScreenSpaceShadows::CONTACT_MAX_DISTANCE
 static const float FADE_START = 768.0;
 static const uint STEPS = 6;
+static const float RANGE = 0.5;  // Fraction of a light's radius its shadows reach. Mirrors kRange in ScreenSpaceShadows::GatherContactLights
 
 // Extent of the trace result. Its texel (x, y) lies on half-resolution texel (2x, 2y).
 float2 TraceSize()
@@ -120,10 +121,11 @@ groupshared int3 TileMin;  // Bounds of the group's surface positions
 groupshared int3 TileMax;
 groupshared uint TileLights[2];  // Bit per light that reaches the bounds
 
-// How much light i adds to a surface, which decides its share of the rays.
+// How much light i adds to a surface, which decides its share of the rays. Counts lights whose shadows do not reach it:
+// the result dims them too, so without them a weak light nearby would black out what a strong one lights.
 float GetWeight(uint i, float3 position, float3 normal, out float falloff)
 {
-	float3 toLight = (Lights[i].Position - position) * Lights[i].InvRange;
+	float3 toLight = (Lights[i].Position - position) * Lights[i].InvRange * RANGE;
 	falloff = saturate(1.0 - dot(toLight, toLight));
 	// Weighted by angle, as the lighting is: a flickering candle nearly level with a surface lights it little, and
 	// must not switch shadows on and off across it. The margin leaves no lit gaps on the facets of a curved surface.
@@ -162,7 +164,7 @@ float GetWeight(uint i, float3 position, float3 normal, out float falloff)
 	GroupMemoryBarrierWithGroupSync();
 
 	if (index < LightCount && TileMin.x <= TileMax.x) {
-		float3 toBounds = (clamp(Lights[index].Position, float3(TileMin), float3(TileMax)) - Lights[index].Position) * Lights[index].InvRange;
+		float3 toBounds = (clamp(Lights[index].Position, float3(TileMin), float3(TileMax)) - Lights[index].Position) * Lights[index].InvRange * RANGE;
 		if (dot(toBounds, toBounds) < 1.0)
 			InterlockedOr(TileLights[index / 32], 1u << (index % 32));
 	}
@@ -212,14 +214,17 @@ float GetWeight(uint i, float3 position, float3 normal, out float falloff)
 			falloff = saturate(1.0 - dot(toLight, toLight) * light.InvRange * light.InvRange);
 			toLight = normalize(toLight);
 			float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START)) * saturate(4.0 * falloff);
-			float stepOffset = (((pattern * 7u + 3u) & 15u) + 0.5) / 16.0;
-			float3 tangent = normalize(cross(toLight, abs(toLight.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
-			float2 disk;
-			sincos(pattern * 2.399963, disk.y, disk.x);                // golden angle
-			disk *= sqrt((pattern + 0.5) / 16.0) * light.Reach / 6.0;  // bigger fires cast softer shadows
-			float3 target = light.Position + tangent * disk.x + cross(toLight, tangent) * disk.y;
-			float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
-			result.x = Trace(origin, target, light.Reach, stepOffset) * fade * light.Strength * Strength;
+			[branch] if (fade > 0.0)
+			{
+				float stepOffset = (((pattern * 7u + 3u) & 15u) + 0.5) / 16.0;
+				float3 tangent = normalize(cross(toLight, abs(toLight.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+				float2 disk;
+				sincos(pattern * 2.399963, disk.y, disk.x);                // golden angle
+				disk *= sqrt((pattern + 0.5) / 16.0) * light.Reach / 6.0;  // bigger fires cast softer shadows
+				float3 target = light.Position + tangent * disk.x + cross(toLight, tangent) * disk.y;
+				float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
+				result.x = Trace(origin, target, light.Reach, stepOffset) * fade * light.Strength * Strength;
+			}
 		}
 		else if (inRange)
 		{
