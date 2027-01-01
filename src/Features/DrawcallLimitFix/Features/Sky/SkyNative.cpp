@@ -433,7 +433,8 @@ namespace DCLF::Features::Sky::Native
 			}
 
 			auto& c = a_draw.constants;
-			if (Family::LatchTriangles(a_object.shape, a_object.triangles, Family::VertexDescOf(shader, a_technique), a_draw, c, a_owners, a_why) != Family::GeometryResult::Ok)
+			const Family::TriShape shape{ a_object.vertexBuffer.get(), a_object.indexBuffer.get(), a_object.vertexDesc };
+			if (Family::LatchTriangles(&shape, a_object.triangles, Family::VertexDescOf(shader, a_technique), a_draw, c, a_owners, a_why) != Family::GeometryResult::Ok)
 				return PassResult::Failed;
 			auto world = a_object.world;
 			auto previousWorld = a_object.previousWorld;
@@ -556,7 +557,11 @@ namespace DCLF::Features::Sky::Native
 		std::memcpy(out.previousWorld.data(), static_cast<const std::byte*>(static_cast<const void*>(a_geometry)) + kPreviousWorld, sizeof(out.previousWorld));
 		out.triShape = a_geometry->GetType().get() == RE::BSGeometry::Type::kTriShape;
 		if (out.triShape) {
-			out.shape = reinterpret_cast<const Family::TriShape*>(a_geometry->GetGeometryRuntimeData().rendererData);
+			if (const auto* shape = reinterpret_cast<const Family::TriShape*>(a_geometry->GetGeometryRuntimeData().rendererData)) {
+				out.vertexBuffer.copy_from(shape->vertexBuffer);
+				out.indexBuffer.copy_from(shape->indexBuffer);
+				out.vertexDesc = shape->vertexDesc;
+			}
 			out.triangles = static_cast<const RE::BSTriShape*>(a_geometry)->GetTrishapeRuntimeData().triangleCount;
 		}
 		return out;

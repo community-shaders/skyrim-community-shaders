@@ -47,7 +47,9 @@ namespace DCLF::Features::Sky::Native
 		winrt::com_ptr<ID3D11ShaderResourceView> baseView;
 		winrt::com_ptr<ID3D11ShaderResourceView> blendView;
 		std::array<float, 13> world{}, previousWorld{};  // NiTransforms
-		const Family::TriShape* shape = nullptr;
+		// Held, as the views are. A plugin may replace the geometry's mesh by then.
+		winrt::com_ptr<ID3D11Buffer> vertexBuffer, indexBuffer;
+		std::uint64_t vertexDesc = 0;
 		std::uint32_t triangles = 0;
 		bool operator==(const PassObject&) const = default;
 	};
