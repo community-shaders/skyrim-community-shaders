@@ -34,6 +34,38 @@ namespace Simulation::Physics
 																					  },
 			.holds = "a rigid body reference a Havok step's apply took, let go on the main thread when no step runs" });
 
+		[[maybe_unused]] const bool g_inputSetHolder = ::Snapshot::Holders::Register({ .name = "Physics.InputSet", .bound = ::Snapshot::Holders::Bound::Frame, .side = ::Snapshot::Holders::Side::Any, .count = [] {
+																						  std::scoped_lock lock(g_setLock);
+																						  return ::Snapshot::Holders::Count{ .items = g_set.size() };
+																					  },
+			.holds = "a rigid body reference a drive waits with for the next Havok step, or out of the world until the body has left its Havok world" });
+
+		/**
+		 * @brief No Havok step takes the set at the main menu, so there its bodies go once they have left their Havok world. One still in it, as the
+		 * player's in a loading screen, keeps its drive for the next step. Main thread, when no step runs, as for ReleaseApplied.
+		 */
+		void ReleaseDetached()
+		{
+			std::vector<RE::bhkRigidBody*> detached;
+			{
+				std::scoped_lock lock(g_setLock);
+				std::erase_if(g_set, [&](const Entry& a_entry) {
+					if (WorldOf(a_entry.body))
+						return false;
+					detached.push_back(a_entry.body);
+					return true;
+				});
+				if (detached.empty())
+					return;
+				g_setIndex.clear();
+				for (std::uint32_t i = 0; i < g_set.size(); ++i)
+					g_setIndex.emplace(g_set[i].body, i);
+			}
+			for (auto* body : detached)
+				body->DecRefCount();
+		}
+		[[maybe_unused]] const bool g_outOfWorldDrain = ::Snapshot::Holders::AddOutOfWorldDrain(::Snapshot::Holders::Side::Game, &ReleaseDetached);
+
 		void ApplySet();
 
 		/** @brief The step, bhkWorld vtable slot 0x32: (world, flags), flags 1 for a warm start. */
