@@ -183,7 +183,9 @@ namespace DCLF::Features::BloodSplatter
 			const RE::NiPoint3 point{ a_block.flarePoint[0], a_block.flarePoint[1], a_block.flarePoint[2] };
 			const auto forward = unit(r[0][0], r[1][0], r[2][0]);
 			const auto toPoint = unit(point.x - eye.x, point.y - eye.y, point.z - eye.z);
-			flare.scale = forward[0] * toPoint[0] + forward[1] * toPoint[1] + forward[2] * toPoint[2];
+			// The sun can be behind the camera. The engine passes the negative scale on, and its frame buffer, which holds no negative colours, adds
+			// nothing. The HDR scene target would subtract the flare.
+			flare.scale = (std::max)(0.0f, forward[0] * toPoint[0] + forward[1] * toPoint[1] + forward[2] * toPoint[2]);
 			if (RE::NiPoint3 screen; Snapshot::FrameCamera::WorldToScreen(drawn, point, screen, 1e-5f))
 				flare.lightLoc = { std::clamp(screen.x, 0.0f, 1.0f) * 2.0f - 1.0f, std::clamp(screen.y, 0.0f, 1.0f) * 2.0f - 1.0f, screen.z, 0.1f };
 			return flare;
