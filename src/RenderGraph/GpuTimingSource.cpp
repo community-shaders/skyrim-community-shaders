@@ -13,7 +13,8 @@
 #include <array>
 #include <chrono>
 #include <format>
-#include <unordered_map>
+#include <map>
+#include <tuple>
 #include <utility>
 
 namespace GpuTimingSource
@@ -48,12 +49,12 @@ namespace GpuTimingSource
 		struct TotalsByName
 		{
 			std::vector<std::string> names;  // in the order first seen
-			std::unordered_map<std::string, std::size_t> index;
+			std::map<std::tuple<std::string, Queue, RangeKind>, std::size_t> index;
 			std::vector<Totals> totals;
 
 			Totals& Of(const std::string& a_name, Queue a_queue, RangeKind a_kind)
 			{
-				const auto [at, inserted] = index.try_emplace(a_name, names.size());
+				const auto [at, inserted] = index.try_emplace({ a_name, a_queue, a_kind }, names.size());
 				if (inserted) {
 					names.push_back(a_name);
 					totals.push_back({ a_queue, a_kind });
@@ -232,7 +233,7 @@ namespace GpuTimingSource
 				if (!total.count)
 					continue;
 				stageSelf += total.queue == Queue::Graphics ? total.self : 0.0;
-				text += fmt::format("\n    stage {:>6.3f} {:>6.3f} {:>5.1f}  [{}] {}", total.self / frames, total.inclusive / frames,
+				text += fmt::format("\n    stage {:>6.3f} {:>6.3f} {:>5.1f}  [{}] {}", total.inclusive / frames, total.self / frames,
 					static_cast<double>(total.count) / frames, QueueName(total.queue), a_events.stages.names[i]);
 			}
 			text += fmt::format("\n    stages on the graphics queue, self: {:.3f} ms a frame", stageSelf / frames);
