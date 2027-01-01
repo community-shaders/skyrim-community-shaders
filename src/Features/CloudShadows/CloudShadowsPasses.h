@@ -46,6 +46,9 @@ public:
 	/** @brief Empties the cubemap of all clouds in the next ReflectionsPrepass run, before its copy. */
 	void QueueClear();
 
+	/** @brief Clouds draw again, so a clear that did not run yet would wipe them. */
+	void CancelClear();
+
 	/** @brief Copies the cubemap of all clouds in the next ReflectionsPrepass run. */
 	void QueueOcclusionCopy();
 

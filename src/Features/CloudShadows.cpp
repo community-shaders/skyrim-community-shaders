@@ -144,6 +144,7 @@ void CloudShadows::ReflectionsPrepass()
 			}
 		} else {
 			occlusionClearedWithoutClouds = false;
+			CloudShadowsPasses::Get().CancelClear();
 		}
 
 		// Nothing reads the occlusion cubemap while the window is not current.

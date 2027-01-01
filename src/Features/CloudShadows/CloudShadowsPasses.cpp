@@ -29,6 +29,7 @@ struct CloudShadowsPasses::Impl
 	RenderGraph::Frame::DeclaredTexture2D total, occlusion;
 	UINT width = 0;
 
+	// Until a run that does them was submitted.
 	bool clearPending = false;
 	bool copyPending = false;
 };
@@ -128,8 +129,10 @@ void CloudShadowsPasses::Setup(const D3D11_TEXTURE2D_DESC& a_reflections)
 						faces[face] = a_pass.RenderTarget(total, org::RtvView{ UINT32_MAX, 0, face }).View();
 					return faces; },
 				.prepare = [next](RecordRun<>& a_run) {
-					if (std::exchange(next->clearPending, false))
-						a_run.Record(); },
+					if (!next->clearPending)
+						return;
+					a_run.Record();
+					FrameAnchors::AfterSubmit([next] { next->clearPending = false; }); },
 				.record = [edge = next->width](const std::array<org::DeclaredViewToken, kFaces>& a_faces, org::PassRecordContext& a_recording) {
 					std::array<rhi::ColorAttachment, kFaces> colours{};
 					for (std::uint32_t face = 0; face < kFaces; ++face) {
@@ -152,8 +155,10 @@ void CloudShadowsPasses::Setup(const D3D11_TEXTURE2D_DESC& a_reflections)
 				.target = TextureOf(*next->occlusion),
 				.slices = kFaces,
 				.prepare = [next](CopyRun& a_run) {
-					if (std::exchange(next->copyPending, false))
-						a_run.Copy();
+					if (!next->copyPending)
+						return;
+					a_run.Copy();
+					FrameAnchors::AfterSubmit([next] { next->copyPending = false; });
 				} });
 			// The anchor runs at every cubemap render.
 			a_client.active = [next] { return next->clearPending || next->copyPending; };
@@ -170,6 +175,12 @@ void CloudShadowsPasses::QueueClear()
 	if (!IsActive())
 		Fatal("a clear was asked for before setup");
 	impl->clearPending = true;
+}
+
+void CloudShadowsPasses::CancelClear()
+{
+	if (impl)
+		impl->clearPending = false;
 }
 
 void CloudShadowsPasses::QueueOcclusionCopy()
