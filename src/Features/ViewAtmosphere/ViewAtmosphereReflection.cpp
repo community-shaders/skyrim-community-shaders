@@ -154,7 +154,7 @@ struct ViewAtmosphereReflection::Impl
 			std::copy_n(words.begin() + kFlagsWord, flags.size(), flags.begin());
 			const float historyWeight = mediumHistory.Valid(flags) ? std::clamp(globals::features::viewAtmosphere.settings.historyWeight, 0.0f, 0.99f) : 0.0f;
 			words[kHistoryWord] = std::bit_cast<std::uint32_t>(historyWeight);
-			mediumHistory.Written(flags);
+			FrameAnchors::AfterSubmit([this, flags] { mediumHistory.Written(flags); });
 			gate->OpenDispatch(kSkyEntry, 1, 1, 1);
 			gate->OpenDispatch(kMediumEntry, kMediumGroups[0], kMediumGroups[1], kMediumGroups[2]);
 			gate->OpenDispatch(kHistoryEntry, 1, 1, 1);

@@ -167,7 +167,7 @@ struct ViewAtmosphereVolume::Impl
 	std::array<RenderGraph::Frame::DeclaredTexture3D, 2> pair;
 
 	RenderGraph::Frame::TemporalHistoryOf<HistoryKey> history;
-	std::uint32_t written = 0;  // the texture of the pair that the last committed run wrote
+	std::uint32_t written = 0;  // the texture of the pair that the last submitted run wrote
 	const void* committedVersion = nullptr;
 	std::optional<std::uint32_t> committedWritten;
 
@@ -382,7 +382,7 @@ ViewAtmosphere::Parameters ViewAtmosphereVolume::Commit()
 		const auto key = HistoryKeyOf(parameters);
 		if (!state.history.Valid(key) || !adopted.Written(state.pair[from]))
 			parameters.history.x = 0.0f;
-		state.history.Written(key);
+		FrameAnchors::AfterSubmit([&state, key] { state.history.Written(key); });
 	}
 	// On every run, so the inject pass never binds texels nothing wrote.
 	const auto render = Util::RenderSize();
@@ -403,15 +403,16 @@ ViewAtmosphere::Parameters ViewAtmosphereVolume::Commit()
 		state.gate->OpenDispatch(Entry(from, true, grid), (size.x + 7u) / 8u, (size.y + 7u) / 8u, 1);
 	}
 	// The next frame reads it once this run is submitted (Executed).
-	state.written = 1u - from;
-	state.committedWritten = state.written;
-	state.committedVersion = adopted.Version(state.pair[state.written]);
+	state.committedWritten = 1u - from;
+	state.committedVersion = adopted.Version(state.pair[1u - from]);
 	return parameters;
 }
 
 void ViewAtmosphereVolume::Executed()
 {
 	auto& state = *impl;
-	if (const auto source = std::exchange(state.committedWritten, std::nullopt))
+	if (const auto source = std::exchange(state.committedWritten, std::nullopt)) {
+		state.written = *source;
 		RenderGraph::Frame::NoteWritten(state.pair[*source], state.committedVersion);
+	}
 }
