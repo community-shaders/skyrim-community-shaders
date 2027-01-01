@@ -26,14 +26,22 @@ namespace Snapshot::VersionHolds
 		std::atomic<std::uint64_t> version{ 0 };  // 0 for an unused record
 		std::atomic<std::uint64_t> ordinal{ 0 };
 		std::atomic<std::int64_t> madeMs{ 0 };
+		// Of all sites. A sum over them could miss a hold that moves from one site to another meanwhile.
+		std::atomic<std::uint32_t> live{ 0 };
 		std::array<std::atomic<std::uint32_t>, kSites> held{};
 
-		std::uint64_t Total() const
+		std::uint32_t Total() const { return live.load(std::memory_order_acquire); }
+
+		/** @brief live covers the site's count at all times, so at 0 every site's is 0 too. */
+		void Add(std::size_t a_site)
 		{
-			std::uint64_t total = 0;
-			for (const auto& count : held)
-				total += count.load(std::memory_order_acquire);
-			return total;
+			live.fetch_add(1, std::memory_order_acq_rel);
+			held[a_site].fetch_add(1, std::memory_order_acq_rel);
+		}
+		void Remove(std::size_t a_site)
+		{
+			held[a_site].fetch_sub(1, std::memory_order_acq_rel);
+			live.fetch_sub(1, std::memory_order_acq_rel);
 		}
 	};
 
@@ -160,7 +168,7 @@ namespace Snapshot::VersionHolds
 		Held(std::shared_ptr<U> a_pointer) :
 			pointer(std::move(a_pointer)), record(pointer ? HoldsOf(*pointer) : nullptr)
 		{
-			Count(1);
+			Count(true);
 		}
 		/** @brief Another site's hold. As Held<void, ...> it may be of any type, which keeps the version's record. */
 		template <class U, SiteName Other>
@@ -168,12 +176,12 @@ namespace Snapshot::VersionHolds
 		Held(const Held<U, Other>& a_other) :
 			pointer(a_other.pointer), record(a_other.record)
 		{
-			Count(1);
+			Count(true);
 		}
 		Held(const Held& a_other) :
 			pointer(a_other.pointer), record(a_other.record)
 		{
-			Count(1);
+			Count(true);
 		}
 		Held(Held&& a_other) noexcept :
 			pointer(std::move(a_other.pointer)), record(std::exchange(a_other.record, nullptr))
@@ -184,12 +192,12 @@ namespace Snapshot::VersionHolds
 			std::swap(record, a_other.record);
 			return *this;
 		}
-		~Held() { Count(-1); }
+		~Held() { Count(false); }
 
 		void reset() { *this = Held(); }
 		Pointer Take()
 		{
-			Count(-1);
+			Count(false);
 			record = nullptr;
 			return std::move(pointer);
 		}
@@ -221,12 +229,15 @@ namespace Snapshot::VersionHolds
 		template <class, SiteName>
 		friend class Held;
 
-		void Count(int a_by)
+		void Count(bool a_add)
 		{
 			if (!record)
 				return;
 			static const std::size_t site = AddSite(Site.text);
-			record->held[site].fetch_add(static_cast<std::uint32_t>(a_by), std::memory_order_acq_rel);
+			if (a_add)
+				record->Add(site);
+			else
+				record->Remove(site);
 		}
 
 		Pointer pointer;
