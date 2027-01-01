@@ -34,6 +34,8 @@ namespace SceneRenderer::Scene
 			std::vector<RE::NiPointer<RE::NiAVObject>> owners;
 			// Each tree root's key in fadeRootSwitch, by root slot.
 			std::vector<const void*> treeSwitch;
+			// By root slot: listed while the mirror had no record of its node.
+			std::vector<std::uint8_t> unrecorded;
 		};
 
 		struct LiveRoots
@@ -121,14 +123,17 @@ namespace SceneRenderer::Scene
 		/** @brief Lets a tree's LOD switch refresh its root's row. The mirror can get the node's record after the listing. */
 		void FollowTreeSwitch(const Api::CoordinatorComponentContext& a_context, const LiveRoots& a_live, const void* a_node, std::uint32_t a_root)
 		{
+			auto& state = a_context.State<FadeRootState>();
+			if (state.unrecorded.size() <= a_root)
+				state.unrecorded.resize(std::size_t(a_root) + 1);
 			const auto* record = a_context.Mirror().Node(a_node);
+			state.unrecorded[a_root] = !record;
 			if (!record || !record->treeLodSwitch)
 				return;
 			auto& switches = a_live.roots.fadeRootSwitch;
 			if (const auto it = switches.find(record->treeLodSwitch); it != switches.end() && it->second == a_root)
 				return;
 			a_live.family.NoteWrite();
-			auto& state = a_context.State<FadeRootState>();
 			ForgetTreeSwitch(state, a_live.roots, a_root);
 			if (state.treeSwitch.size() <= a_root)
 				state.treeSwitch.resize(std::size_t(a_root) + 1);
@@ -176,6 +181,23 @@ namespace SceneRenderer::Scene
 			return r;
 		}
 
+		void RefreshFadeInputs(const Api::CoordinatorComponentContext& a_context, const void* a_node);
+		void RefreshFadeRootSwitch(const Api::CoordinatorComponentContext& a_context, const void* a_switch);
+
+		/** @brief For a root listed before its node's record: the attach that brings the record writes the root's slots again. */
+		void TakeLateRecord(const Api::CoordinatorComponentContext& a_context, const LiveRoots& a_live, const void* a_node, std::uint32_t a_root)
+		{
+			const auto& state = a_context.State<FadeRootState>();
+			if (a_root >= state.unrecorded.size() || !state.unrecorded[a_root])
+				return;
+			FollowTreeSwitch(a_context, a_live, a_node, a_root);
+			if (state.unrecorded[a_root])
+				return;
+			RefreshFadeInputs(a_context, a_node);
+			if (a_root < state.treeSwitch.size() && state.treeSwitch[a_root])
+				RefreshFadeRootSwitch(a_context, state.treeSwitch[a_root]);
+		}
+
 		/** @brief Lists the fade node a written slot names, or unlists the slot. */
 		void ListFadeRoot(const Api::CoordinatorComponentContext& a_context, std::uint32_t a_slot)
 		{
@@ -196,6 +218,7 @@ namespace SceneRenderer::Scene
 				family.objectRow.resize(std::size_t(a_slot) + 1, kNoFadeRoot);
 			}
 			if (const std::uint32_t current = family.objectRow[a_slot]; node && current < roots.fadeRootNode.size() && roots.fadeRootNode[current] == node) {
+				TakeLateRecord(a_context, live, node, current);
 				MarkMapHidden(a_context, live, current, a_slot);
 				return;
 			}
@@ -287,6 +310,7 @@ namespace SceneRenderer::Scene
 			auto& state = a_context.State<FadeRootState>();
 			a_context.HandBack(state.owners);
 			state.treeSwitch.clear();
+			state.unrecorded.clear();
 		}
 
 		Api::TableFamilyId fadeRootFamily;
