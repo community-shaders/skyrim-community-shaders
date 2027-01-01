@@ -284,6 +284,17 @@ namespace DCLF::Features::Shadows::Native
 		for (const auto& light : set->lights)
 			if (Engine::DrawLightMaps(light))
 				drawnMaps.push_back(light.light);
+	}
+
+	void KeepSubmittedMaps()
+	{
+		const auto* set = RenderSet();
+		std::erase_if(drawnMaps, [&](const RE::BSShadowLight* a_light) {
+			const auto* light = set ? set->Find(a_light) : nullptr;
+			return !light || std::ranges::any_of(light->views, [](const auto& a_view) {
+				return Engine::DrawsCasters(a_view) && !IndirectDraws::Get().DrewShadowSlice(a_view.target, a_view.slice);
+			});
+		});
 		NotePicks();
 	}
 

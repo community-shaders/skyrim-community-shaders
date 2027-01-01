@@ -392,6 +392,7 @@ void DrawcallLimitFix::BeforeShadowMaps()
 void DrawcallLimitFix::AfterShadowMaps()
 {
 	SceneRenderer::FrameDriver::Get().AfterShadowMaps();
+	DCLF::Features::Shadows::Native::KeepSubmittedMaps();
 }
 
 void DrawcallLimitFix::EarlyPrepass()

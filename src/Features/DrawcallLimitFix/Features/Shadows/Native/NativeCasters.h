@@ -22,15 +22,24 @@ namespace DCLF::Features::Shadows::Native
 	 */
 	void SelectCasters();
 
-	/** @brief Draws each kept light's shadow maps from the adopted light set. A light whose views DCLF cannot draw casts no shadow. Render side. */
+	/**
+	 * @brief Captures each kept light's shadow maps from the adopted light set, for the shadow epoch. A light whose views DCLF cannot draw
+	 * casts no shadow. Render side.
+	 */
 	void RenderShadowMaps();
+
+	/**
+	 * @brief After the shadow epoch: of the captured lights, DrewMaps keeps those whose maps the epoch drew. If it was not submitted, the
+	 * maps hold what an earlier frame drew, with that frame's cascades and another light perhaps in a slice. Render side.
+	 */
+	void KeepSubmittedMaps();
 
 	/** @brief Adopts the light set's shadow view list, sets the frame's capacity and decides which views DCLF draws. Render side, before the shadow maps. */
 	void AdoptShadowViews();
 
 	/**
-	 * @brief Whether this frame's RenderShadowMaps drew a_light's maps. If not, the masks must leave its channel lit, and its descriptors may
-	 * hold no target yet (a light first kept on a load's first world frame). Render side.
+	 * @brief Whether this frame's shadow epoch drew a_light's maps. If not, the masks must leave its channel lit, and its descriptors may
+	 * hold no target yet (a light first kept on a load's first world frame). Render side, after KeepSubmittedMaps.
 	 */
 	bool DrewMaps(const RE::BSShadowLight* a_light);
 
