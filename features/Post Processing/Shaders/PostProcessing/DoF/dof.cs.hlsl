@@ -182,6 +182,13 @@ cbuffer DoFCB : register(b1)
 	float BokehBladeRoundness;
 	float ProceduralBokehAreaScale;
 	float SensorWidthMM;
+	// View space, in game units: x right, y up, z forward.
+	float3 PlayerBase;
+	float PlayerRadius;  // 0 = the player is not ignored
+	float3 PlayerTop;
+	float FocusAreaSize;  // radius as a fraction of the screen height, 0 = single point
+	float2 ViewTan;       // tangent of the half field of view
+	float2 DoFPad;
 };
 
 // One CoC tile covers exactly one gather thread group: 8x8 half res pixels == 16x16 full res pixels.
@@ -367,9 +374,108 @@ float4 PerformFullFragmentGaussianBlur(Texture2D source, float2 texcoord, uint2 
 	return fragment;
 }
 
+static const uint FOCUS_GRID = 9;
+static const uint FOCUS_SAMPLES = FOCUS_GRID * FOCUS_GRID;
+// The focus is pulled to the middle band of distances in the area: between the distance with
+// FOCUS_TAKEOVER of the area at or beyond it and the one with 1 - FOCUS_TAKEOVER, onto the edge
+// closer to the current focus. A surface filling more than FOCUS_TAKEOVER always takes the focus; a
+// smaller one only when it sits in the middle of the distances in view. Shares are of the area
+// outside the player, so the player standing in the area cannot stop the focus from moving.
+static const float FOCUS_TAKEOVER = 0.55f;
+// Share of the focus area that must be free of the player for its distance to be trusted.
+static const float FOCUS_MIN_FREE = 0.1f;
+// How far around the player to look when the player covers the focus area.
+static const float FOCUS_WIDE_SCALE = 3.0f;
+static const float FOCUS_WIDE_MAX = 0.45f;
+
+// Reads one texel: filtering across an edge gives a distance where nothing is.
+float GetSurfaceDepth(float2 uv)
+{
+	uint2 size;
+	DepthTexture.GetDimensions(size.x, size.y);
+	float depth = DepthTexture[min(uint2(saturate(uv) * size), size - 1)];
+	return max(SharedData::GetScreenDepth(depth) * GAME_UNIT_TO_M * 0.001f, 1e-6);  // in KM
+}
+
+// The player is a capsule, so someone else standing at the same distance is not ignored.
+// Anything between the camera and the player is skipped too: in third person it is never what you look at.
+bool IsPlayer(float2 uv, float depthKM)
+{
+	float viewZ = depthKM * 1000.0f / GAME_UNIT_TO_M;
+	if (viewZ < min(PlayerBase.z, PlayerTop.z) - PlayerRadius)
+		return true;
+	float3 position = float3((uv * float2(2, -2) + float2(-1, 1)) * ViewTan, 1) * viewZ;
+	float3 axis = PlayerTop - PlayerBase;
+	float along = saturate(dot(position - PlayerBase, axis) / max(dot(axis, axis), 1e-4f));
+	float3 offset = position - (PlayerBase + axis * along);
+	return dot(offset, offset) < PlayerRadius * PlayerRadius;
+}
+
+// Finds the distance that covers most of a round area, as 1 / km so near and far blur weigh alike.
+// Thin or passing objects at the near or far end of the view cannot pull the focus (see FOCUS_TAKEOVER).
+// Returns false when the player covers nearly all of it.
+bool MeasureFocusArea(float radius, float previous, out float result)
+{
+	float values[FOCUS_SAMPLES];
+	float weights[FOCUS_SAMPLES];
+	float total = 0;
+	float free = 0;
+	float2 uvRadius = radius * float2(SharedData::BufferDim.y * SharedData::BufferDim.z, 1);
+
+	uint i;
+	[loop] for (i = 0; i < FOCUS_SAMPLES; ++i)
+	{
+		float2 offset = (float2(i % FOCUS_GRID, i / FOCUS_GRID) / (FOCUS_GRID - 1)) * 2 - 1;
+		float2 uv = FocusCoord + offset * uvRadius;
+		float r2 = dot(offset, offset);
+		float weight = r2 <= 1.0f && all(uv == saturate(uv)) ? exp(-0.5f * r2) : 0;
+		float depth = GetSurfaceDepth(uv);
+		total += weight;
+		if (PlayerRadius > 0 && IsPlayer(uv, depth))
+			weight = 0;
+		free += weight;
+		values[i] = 1.0f / depth;
+		weights[i] = weight;
+	}
+
+	result = previous;
+	if (free <= total * FOCUS_MIN_FREE)
+		return false;
+
+	// The two distances the focus can settle on: the farthest and nearest that hold the takeover share.
+	float farther = 1e10f;
+	float nearer = 1e10f;
+	[loop] for (i = 0; i < FOCUS_SAMPLES; ++i)
+	{
+		if (weights[i] <= 0)
+			continue;
+		float covered = 0;
+		[loop] for (uint j = 0; j < FOCUS_SAMPLES; ++j)
+			covered += values[j] <= values[i] ? weights[j] : 0;
+		if (covered >= free * (1 - FOCUS_TAKEOVER))
+			farther = min(farther, values[i]);
+		if (covered >= free * FOCUS_TAKEOVER)
+			nearer = min(nearer, values[i]);
+	}
+	result = abs(previous - farther) < abs(previous - nearer) ? farther : nearer;
+	return true;
+}
+
 [numthreads(1, 1, 1)] void CS_UpdateFocus(uint2 DTid : SV_DispatchThreadID) {
-	float depth = AutoFocus ? GetDepth(FocusCoord) : ManualFocusPlane;
 	float previousFocus = TexPreviousFocus[uint2(0, 0)];
+
+	[branch] if (AutoFocus && FocusAreaSize > 0)
+	{
+		float previous = previousFocus > 0 ? 1.0f / previousFocus : 1.0f / GetSurfaceDepth(FocusCoord);
+		float target;
+		// With nothing but the player in view, the last focus is kept.
+		if (!MeasureFocusArea(FocusAreaSize, previous, target))
+			MeasureFocusArea(min(FocusAreaSize * FOCUS_WIDE_SCALE, FOCUS_WIDE_MAX), previous, target);
+		RWFocus[DTid] = 1.0f / (TransitionSpeed >= 1 ? target : lerp(previous, target, TransitionSpeed));
+		return;
+	}
+
+	float depth = AutoFocus ? GetDepth(FocusCoord) : ManualFocusPlane;
 	RWFocus[DTid] = TransitionSpeed >= 1 ? depth : lerp(previousFocus, depth, TransitionSpeed);
 }
 

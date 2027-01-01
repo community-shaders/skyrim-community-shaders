@@ -17,6 +17,74 @@
 namespace
 {
 	constexpr float RaceMenuFocalLengthMM = 18.0f;
+	/// Frame rate at which Gameplay Focus moves as fast as the plain per-frame Transition Speed.
+	constexpr float kFocusReferenceFPS = 60.0f;
+	constexpr float kMaxFocusFrameSeconds = 0.25f;
+
+	/// The player's body as a capsule in view space: x right, y up, z forward, in game units.
+	struct PlayerCapsule
+	{
+		float3 base;
+		float3 top;
+		float radius = 0.0f;
+		float2 viewTan;
+	};
+
+	/** @brief Whether the camera follows the player from outside, so the player can get in the way of the focus. */
+	bool IsFollowCamera()
+	{
+		const auto* camera = RE::PlayerCamera::GetSingleton();
+		if (!camera || !camera->currentState)
+			return false;
+		const auto& states = camera->GetRuntimeData().cameraStates;
+		for (const auto state : { RE::CameraStates::kThirdPerson, RE::CameraStates::kMount, RE::CameraStates::kDragon,
+				 RE::CameraStates::kBleedout, RE::CameraStates::kFurniture, RE::CameraStates::kPCTransition })
+			if (camera->currentState == states[state])
+				return true;
+		return false;
+	}
+
+	/** @brief The space the player, and any mount, takes up on screen. The radius is 0 when it cannot be found. */
+	PlayerCapsule GetPlayerCapsule()
+	{
+		PlayerCapsule capsule;
+		auto* player = globals::game::player;
+		auto* camera = RE::Main::WorldRootCamera();
+		if (!player || !camera || !player->Is3DLoaded())
+			return capsule;
+
+		constexpr float kWidthPerHeight = 0.4f;        // Leaves room for arms, cloaks and sheathed weapons.
+		constexpr float kMountWidthPerHeight = 0.75f;  // Half a horse's length.
+		float height = std::max(player->GetHeight(), 64.0f);
+		float radius = height * kWidthPerHeight;
+		auto position = player->GetPosition();
+		if (RE::NiPointer<RE::Actor> mount; player->GetMount(mount) && mount) {
+			const float mountHeight = std::max(mount->GetHeight(), 64.0f);
+			radius = std::max(radius, mountHeight * kMountWidthPerHeight);
+			height += mountHeight * 0.5f;
+			position = mount->GetPosition();
+		}
+
+		// Each row of the projection is a view axis scaled by 1 / tan(half field of view); the last row is the view direction.
+		const auto& matrix = camera->GetRuntimeData().worldToCam;
+		const auto rowDot = [&](int row, const RE::NiPoint3& v) { return matrix[row][0] * v.x + matrix[row][1] * v.y + matrix[row][2] * v.z; };
+		const auto rowLength = [&](int row) { return std::sqrt(rowDot(row, { matrix[row][0], matrix[row][1], matrix[row][2] })); };
+		const float lengthX = rowLength(0);
+		const float lengthY = rowLength(1);
+		if (!(lengthX > 1e-4f) || !(lengthY > 1e-4f))
+			return capsule;
+		const auto& rotate = camera->world.rotate;
+		const RE::NiPoint3 forward{ rotate.entry[0][0], rotate.entry[1][0], rotate.entry[2][0] };
+		const auto toView = [&](const RE::NiPoint3& point) {
+			const auto relative = point - camera->world.translate;
+			return float3(rowDot(0, relative) / lengthX, rowDot(1, relative) / lengthY, relative.Dot(forward));
+		};
+		capsule.base = toView(position);
+		capsule.top = toView(position + RE::NiPoint3{ 0.0f, 0.0f, height });
+		capsule.viewTan = float2(1.0f / lengthX, 1.0f / lengthY);
+		capsule.radius = radius;
+		return capsule;
+	}
 }
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -24,6 +92,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	AutoFocus,
 	TransitionSpeed,
 	FocusCoord,
+	GameplayFocus,
+	FocusAreaSize,
+	IgnorePlayer,
 	ManualFocusPlane,
 	FocalLength,
 	FNumber,
@@ -87,10 +158,23 @@ void DoF::DrawSettings()
 		ImGui::TextUnformatted(T("feature.post_processing.do_f.auto_focus_desc", "Focus on whatever is under the focus point. When off, Manual Focus sets the distance."));
 
 	if (settings.AutoFocus) {
-		const SceneWidgetInterceptor::ProxyScope proxy(&settings.FocusCoord, 1.0f);
-		ImGui::SliderFloat2(T("feature.post_processing.do_f.focus_point", "Focus Point"), autoFocusCoord, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		{
+			const SceneWidgetInterceptor::ProxyScope proxy(&settings.FocusCoord, 1.0f);
+			ImGui::SliderFloat2(T("feature.post_processing.do_f.focus_point", "Focus Point"), autoFocusCoord, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::TextUnformatted(T("feature.post_processing.do_f.focus_point_desc", "Screen position auto focus measures, from the top-left (0, 0) to the bottom-right (1, 1)."));
+		}
+		ImGui::Checkbox(T("feature.post_processing.do_f.gameplay_focus", "Gameplay Focus"), &settings.GameplayFocus);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T("feature.post_processing.do_f.focus_point_desc", "Screen position auto focus measures, from the top-left (0, 0) to the bottom-right (1, 1)."));
+			ImGui::TextUnformatted(T("feature.post_processing.do_f.gameplay_focus_desc", "Focus on what fills most of an area around the focus point, so a branch or a passing object cannot grab the focus. Not used by Target Focus or the Cinematic Camera."));
+		if (settings.GameplayFocus) {
+			ImGui::SliderFloat(T("feature.post_processing.do_f.focus_area_size", "Focus Area Size"), &settings.FocusAreaSize, 0.02f, 0.4f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::TextUnformatted(T("feature.post_processing.do_f.focus_area_size_desc", "Radius of the area, as a fraction of the screen height. Larger is steadier; smaller picks out smaller things."));
+			ImGui::Checkbox(T("feature.post_processing.do_f.ignore_player", "Ignore Player"), &settings.IgnorePlayer);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::TextUnformatted(T("feature.post_processing.do_f.ignore_player_desc", "In third person, look past your own character and mount."));
+		}
 	}
 	{
 		const SceneWidgetInterceptor::ProxyScope proxy(&settings.ManualFocusPlane, 1.0f);
@@ -254,6 +338,7 @@ void DoF::DrawDebugSection()
 		Util::DrawDebugValueRows("##DoFFocusRows", {
 													   { T("feature.post_processing.do_f.debug_distance", "Distance"), Util::DebugNum(debugDistance) },
 													   { T("feature.post_processing.do_f.debug_focus_plane", "Focus Plane"), Util::DebugNum(debugFocusPlane) },
+													   { T("feature.post_processing.do_f.debug_player_distance", "Player Distance"), debugPlayerDistance ? Util::DebugNum(*debugPlayerDistance) : std::string("-") },
 												   });
 	}
 
@@ -658,6 +743,7 @@ bool DoF::EnsurePostSmoothingTargets(const D3D11_TEXTURE2D_DESC& colorDesc)
 
 void DoF::Draw(TextureInfo& inout_tex)
 {
+	debugPlayerDistance.reset();
 	if (!owner)
 		return;
 
@@ -684,6 +770,7 @@ void DoF::Draw(TextureInfo& inout_tex)
 	float2 focusCoord = renderSettings.FocusCoord;
 	debugFocusPlane = manualFocus;
 	bool autoFocus = renderSettings.AutoFocus;
+	bool gameplayFocus = autoFocus && renderSettings.GameplayFocus;
 	int bladeCount = renderSettings.BokehBladeCount;
 	float bladeRoundness = renderSettings.BokehBladeRoundness;
 
@@ -699,6 +786,7 @@ void DoF::Draw(TextureInfo& inout_tex)
 		bladeCount = cam->ApertureBladeCount;
 		bladeRoundness = cam->ApertureRoundness;
 		autoFocus = false;
+		gameplayFocus = false;
 
 		switch (cam->Mode) {
 		case CinematicCamera::FocusMode::Manual:
@@ -730,6 +818,7 @@ void DoF::Draw(TextureInfo& inout_tex)
 		nearBlur = 0.0f;
 		float targetFocusDistanceGame = 0;
 		autoFocus = false;
+		gameplayFocus = false;
 
 		RE::TESObjectREFR* target = resolver->FindTarget(renderSettings.consoleSelection, currentRef);
 		if (!target)
@@ -753,6 +842,7 @@ void DoF::Draw(TextureInfo& inout_tex)
 	if (resolver && player && globals::game::ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME)) {
 		if (!cam)
 			focusLen = RaceMenuFocalLengthMM;
+		gameplayFocus = false;
 		autoFocus = resolver->GetReferenceFocusCoord(player, focusCoord);
 		if (!autoFocus) {
 			manualFocus = Util::Units::GameUnitsToMeters(resolver->GetDistanceToReference(player)) * 0.001f;
@@ -812,6 +902,19 @@ void DoF::Draw(TextureInfo& inout_tex)
 	const uint tileDilateRadius = wantNearRadiusPx > 0.0f ? std::min(48u, (uint)std::ceil(wantNearRadiusPx / conservativeTileStepPx) + 1u) : 0u;
 	const float nearMaxReachPx = tileDilateRadius > 0u ? std::min(wantNearRadiusPx, (float)(tileDilateRadius - 1u) * conservativeTileStepPx) : 0.0f;
 
+	PlayerCapsule playerCapsule;
+	if (gameplayFocus) {
+		if (renderSettings.IgnorePlayer && IsFollowCamera()) {
+			playerCapsule = GetPlayerCapsule();
+			if (playerCapsule.radius > 0.0f)
+				debugPlayerDistance = Util::Units::GameUnitsToMeters(playerCapsule.base.z);
+		}
+		if (transitionSpeed < 1.0f) {
+			const float frameSeconds = std::clamp(RE::GetSecondsSinceLastFrame(), 0.0f, kMaxFocusFrameSeconds);
+			transitionSpeed = 1.0f - std::pow(1.0f - transitionSpeed, frameSeconds * kFocusReferenceFPS);
+		}
+	}
+
 	DoFCB dofData = {
 		.TransitionSpeed = focusFrame == ~0u || state->frameCount != focusFrame + 1 || state->ShouldResetHistory() ? 1.f : transitionSpeed,
 		.FocusCoord = focusCoord,
@@ -843,7 +946,12 @@ void DoF::Draw(TextureInfo& inout_tex)
 		.BokehBladeCount = (uint)std::clamp(bladeCount, 4, 16),
 		.BokehBladeRoundness = std::clamp(bladeRoundness, 0.0f, 1.0f),
 		.ProceduralBokehAreaScale = proceduralBokehAreaScale,
-		.SensorWidthMM = std::max(sensorWidthMM, 1.0f)
+		.SensorWidthMM = std::max(sensorWidthMM, 1.0f),
+		.PlayerBase = playerCapsule.base,
+		.PlayerRadius = playerCapsule.radius,
+		.PlayerTop = playerCapsule.top,
+		.FocusAreaSize = gameplayFocus ? std::max(renderSettings.FocusAreaSize, 0.01f) : 0.0f,
+		.ViewTan = playerCapsule.viewTan
 	};
 	dofCB->Update(dofData);
 
