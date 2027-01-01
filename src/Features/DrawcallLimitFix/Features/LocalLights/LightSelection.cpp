@@ -171,9 +171,12 @@ namespace DCLF
 				return a_left.rotation < a_right.rotation;
 			return a_left.seen != a_right.seen ? a_left.seen : a_left.offView < a_right.offView;
 		});
-		// Last frame's host gives the role up once the camera doesn't see it, so that a spot light in view can take it below.
+		// Last frame's host gives the role up once the camera doesn't see it or shares no room with it, so that a spot light in view can take it
+		// below. This walk of the host is never committed, and the loop walks it again in its turn.
 		if (focusFound && !frame.sun)
-			focusFound = std::ranges::any_of(candidates, [&](const Weighed& a_candidate) { return a_candidate.seen && focusFlags[a_candidate.light]; });
+			focusFound = std::ranges::any_of(candidates, [&](const Weighed& a_candidate) {
+				return a_candidate.seen && focusFlags[a_candidate.light] && SharesRoomWithCamera(a_candidate.light);
+			});
 		for (const auto& candidate : candidates) {
 			auto* shadowLight = const_cast<RE::BSShadowLight*>(candidate.light);
 			const bool underLimit = kept < LocalShadowCandidates::kMax;
