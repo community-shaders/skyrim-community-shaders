@@ -997,7 +997,7 @@ namespace TextureStreaming
 					if (top < resident) {
 						upgradeBytes += t.bytesFrom[top] - t.bytesFrom[resident];
 						committed += t.bytesFrom[top] - t.bytesFrom[resident];
-					} else {
+					} else if (Policy::Shows(pinned, resident, top)) {  // else the install drops it and nothing is freed
 						committed -= std::min(committed, t.bytesFrom[resident] - t.bytesFrom[top]);
 					}
 					continue;
