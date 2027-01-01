@@ -482,10 +482,11 @@ namespace SceneRenderer::ScenePublish::ValueLane
 	{
 		bool found = false;
 		Util::WhileHeld([] { return TreeLane::Read(); }, [&](const TreeLane::Tree::Reader& a_tree) {
-			const auto* entry = a_tree ? a_tree->Find(a_object) : nullptr;
-			found = entry && !entry->gone;
+			const auto* entry = a_tree ? a_tree->FindDescribed(a_object) : nullptr;
+			found = entry != nullptr;
 			if (found && a_tree->Kept(*entry))
 				HookReads(SceneCapture::NextSequence()).Object(a_object, entry->Geometry(), a_tree->Watched(*entry), a_object); });
+		// One that is on its way there is found by its key.
 		if (!found)
 			PublishKey(a_object, false);
 	}
@@ -494,8 +495,8 @@ namespace SceneRenderer::ScenePublish::ValueLane
 		// Only the tree may say what it is: a flag write's address can be something else than a scene object.
 		bool found = false;
 		Util::WhileHeld([] { return TreeLane::Read(); }, [&](const TreeLane::Tree::Reader& a_tree) {
-			const auto* entry = a_tree ? a_tree->Find(a_object) : nullptr;
-			found = entry && !entry->gone;
+			const auto* entry = a_tree ? a_tree->FindDescribed(a_object) : nullptr;
+			found = entry != nullptr;
 			if (found && (entry->kind & SceneCapture::kKindFadeNode))
 				PublishNode(At(a_object)); });
 		// One that is on its way there is found by its key.

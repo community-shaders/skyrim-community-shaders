@@ -310,6 +310,15 @@ namespace SceneRenderer::ScenePublish
 				const auto at = entries.Find(a_key);
 				return at == kNoEntry ? nullptr : &entries[at];
 			}
+			/**
+			 * @brief Null also for one that is gone, or that only a link names so far: its capture is on its way, and until it is here nothing says
+			 * what the object is.
+			 */
+			const Entry* FindDescribed(const void* a_key) const
+			{
+				const auto* entry = Find(a_key);
+				return entry && entry->list && !entry->gone ? entry : nullptr;
+			}
 			/** @brief Visits the parents of a_entry without the named root, nearest first, at most a_most. Returns whether it is in the world. */
 			template <class Visit>
 			bool Above(const Entry& a_entry, std::size_t a_most, Visit&& a_visit) const
