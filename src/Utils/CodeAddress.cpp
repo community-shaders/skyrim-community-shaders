@@ -63,6 +63,8 @@ namespace Util::CodeAddress
 	{
 		const auto begin = reinterpret_cast<std::uintptr_t>(a_address);
 		const auto end = begin + a_size;
+		if (end < begin)
+			return false;  // it would run past the last address
 		for (auto at = begin; at < end;) {
 			MEMORY_BASIC_INFORMATION info{};
 			if (!::VirtualQuery(reinterpret_cast<const void*>(at), &info, sizeof(info)) || info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
