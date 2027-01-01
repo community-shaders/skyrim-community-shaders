@@ -222,7 +222,7 @@ namespace SceneRenderer
 		void SetFamilyInputs(Api::DrawFamily a_family, RE::BSShader& a_shader);
 		/** @brief Render thread, when the refraction normals are imported. */
 		void SetRefractionInputs(DXGI_FORMAT a_format, std::uint8_t a_writeMask);
-		/** @brief Render thread. A change rebuilds every forward pipeline. */
+		/** @brief Render thread. The formats are fixed for the session once they are known: others in a later call are fatal. */
 		void SetViewForwardTargets(Api::ViewSetId a_view, const ForwardTargets& a_targets);
 
 		/** @brief Render thread, once a frame. Posts the engine's shaders and the deferred ranges' targets when they are first known. */
