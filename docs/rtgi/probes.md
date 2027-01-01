@@ -67,18 +67,20 @@ tree](scene.md). Otherwise a banner that swings beside a probe pushes it away an
 every time. The other rays do meet what moves, except from inside: a probe that a door or a banner passes through keeps
 the light it would have without it.
 
-`SettleProbesCS` does this for new probes in up to four steps, before they gather any light. Its rays only reach two
-cells, as nothing further away matters. If a probe were first lit at its grid point and then moved, the light of a wrong
-place, such as below a floor, would be on screen until its next update. While the camera turns, these spots would be the
-strongest flicker. For all other probes `MoveProbesCS` checks the place with every update. A probe that has moved is
-among the first to be traced again, without the history of its old place. Between two surfaces a probe can move forever.
-After 15 moves in a row it therefore stays where it is. If that is inside geometry, it still moves in its regular
-updates.
+`SettleProbesCS` takes the first step for new probes before they gather any light. Its rays only reach two cells, as
+nothing further away matters. If a probe were first lit at its grid point and then moved, the light of a wrong place,
+such as below a floor, would be on screen until its next update. While the camera turns, these spots would be the
+strongest flicker. Without this pass, the worst patches in Riverwood are off by 10.5 % at rest instead of 7.1 %. Up to
+four steps, one after the other, took twice the time and gave the same picture. For all other probes `MoveProbesCS`
+checks the place with every update of 256 rays. Beyond 40 m, where an update has 64, they keep the place that
+`SettleProbesCS` has found. A probe that has moved is among the first to be traced again, without the history of its old
+place. Between two surfaces a probe can move forever. After 15 moves in a row it therefore stays where it is. If that is
+inside geometry, it still moves in its regular updates.
 
 **Probes inside geometry** get no light. They keep their grid point, and only their first 32 rays are traced, to find a
-way out. Probes without a surface nearby get light like all others. DDGI turns them off, but then a branch between two
-of them gets the light of whatever probe is left, and the edge of that cell shows on the tree as a sharp line. In
-Riverwood turning them off saved nothing either, as the budget decides how many probes are updated.
+way out, or all 64 beyond 40 m. Probes without a surface nearby get light like all others. DDGI turns them off, but then
+a branch between two of them gets the light of whatever probe is left, and the edge of that cell shows on the tree as a
+sharp line. In Riverwood turning them off saved nothing either, as the budget decides how many probes are updated.
 
 ## Contents
 
@@ -157,8 +159,8 @@ All steps of an update happen in the frame in which it starts:
 | Step               | Passes                                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- |
 | Finding the probes | `ReleaseProbesCS`, `MarkProbesCS`, `RequestNearCS`, `PlaceProbesCS`                                        |
-| Tracing            | `ScheduleProbesCS`, `SettleProbesCS`, `TraceProbesCS`                                                      |
-| Lighting the hits  | `PurgeCacheCS`, `LightCacheCS`, `UpdateCacheCS`, `ResolveRaysCS`                                           |
+| Tracing            | `PurgeCacheCS`, `ScheduleProbesCS`, `SettleProbesCS`, `TraceProbesCS`                                      |
+| Lighting the hits  | `LightCacheCS`, `UpdateCacheCS`, `ResolveRaysCS`                                                           |
 | Storing            | `BlendDistanceCS`, `FilterRaysCS`, `BlendIrradianceCS`, `BlendRadianceCS`, `FitRadianceCS`, `MoveProbesCS` |
 
 Most of the time of these passes is the wait for the slowest ray or cell, however many there are: 25 and 200 updates per
@@ -180,16 +182,16 @@ light of each ray with that of the same ray of the six probes around it, as Lume
 
 - its ray has hit what the probe would see in almost the same direction, falling to nothing at 0.2 radians. What it sees further away than the probe is taken as being as near.
 - nothing is between the two rays, by the distances that both probes have stored, 1.25 cells ahead.
-- its rays have the same directions, so it also has 256 or also has 64, and it is not inside geometry.
+- its rays have the same directions, so it also has 256 or also has 64. It is in the same grid, not inside geometry, and has not moved since.
 
 `KeptRays` holds the light and the distance of the last rays of every probe for this, before the filter, so that nothing
 spreads further than one cell. The harmonics for reflections are made from the unfiltered rays. Against a long average
 over many directions, the diffuse light on screen is off by:
 
-| Rays              | Dragonsreach, typical | Dragonsreach, in the worst patches |
-| ----------------- | --------------------- | ---------------------------------- |
-| 256, not filtered | 2.9 %                 | 10.6 %                             |
-| 256, filtered     | 2.1 %                 | 7.4 %                              |
+| Rays         | Dragonsreach, typical | Dragonsreach, worst patches | Riverwood, typical | Riverwood, worst patches |
+| ------------ | --------------------- | --------------------------- | ------------------ | ------------------------ |
+| Not filtered | 3.0 %                 | 11.2 %                      | 2.5 %              | 9.9 %                    |
+| Filtered     | 2.1 %                 | 6.8 %                       | 1.8 %              | 6.8 %                    |
 
 Without the filter, dark patches are visible on the floor of Dragonsreach.
 
@@ -241,9 +243,8 @@ in up to eight rounds of 8192 groups of 64 rays, and drop the stored light. The 
 frame takes about 6 ms in Dragonsreach and 14 ms in Riverwood. The same happens when the interior sun setting changes.
 After a loading screen or a change of the worldspace, all probes and the cache are dropped at once. They start again
 when the scene is complete, as earlier rays missed geometry. The map of the sky is renewed as a whole for 12 frames
-then, as the game redraws its cube map over several. What starts over during a flash of lightning does so once more
-after it, as it would keep the light of the flash. Cells that load while the player walks only reach the probes with
-their regular updates.
+then, as the game redraws its cube map over several. During a flash of lightning, ray hits and the sky keep the light
+from before it. Cells that load while the player walks only reach the probes with their regular updates.
 
 ### Why whole updates
 

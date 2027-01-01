@@ -53,7 +53,7 @@ The sizes of the Unreal caches follow from the formats and lengths of their buff
 ## What Unreal does better
 
 - **Light before anyone looks.** The surface cache lights what is close to the camera in all directions. Ours only knows
-  places that rays of probes have hit. Probes always surround the camera, but only within 12 m to the sides. Beyond that, a
+  places that rays of probes have hit. Probes always surround the camera, but only within 8 m to the sides and 4 m up and down. Beyond that, a
   turn meets new probes and new places at once.
 - **More samples per place.** A cell of the World Cache averages up to 16 frames. Ours has 7 to 8 samples for bounced
   light and little more than one for direct light. Keeping direct light for two or four seconds and passing on 16 samples

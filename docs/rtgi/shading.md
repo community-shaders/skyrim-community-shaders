@@ -6,8 +6,9 @@ The light that leaves a hit towards the probe is
 
 All rays of the probes take what is in the brackets from the [radiance cache](#radiance-cache), and `DirectLight` in
 `Shading.hlsli` computes the sun and the lamps for it. Besides the cache, only these compute them: rays of reflections
-that hit a character, a loose object or a place without a cell, and the debug views _Traced Scene: Lighting_ and _Traced
-Scene: With Characters_.
+that hit a character, a loose object or a place without a cell, and the debug views _Traced Scene: Lighting_, _Traced
+Scene: With Characters_ and _Probes: Perfect Reflections_. With _Only Bounced_, each of these rays also adds the
+directional light of an interior without shadows.
 
 Only diffuse light is computed. A hit has no highlights and no reflections, except for the surface of water.
 
@@ -106,7 +107,8 @@ the cell that is one size larger or smaller at the same place, if there is one. 
 two samples at most.
 
 **Update.** The cells are lit between the tracing of the probes' rays and the blending of their light, in the same
-frame. A ray therefore brings light that its own hit has asked for. Four passes work on the cache:
+frame. A ray therefore brings light that its own hit has asked for. `PurgeCacheCS` releases tiles before the rays are
+traced. Four passes then fill and read the cache:
 
 1. `TraceProbesCS` finds the cell of each hit. If the cell has fewer than four samples or its last
    update was at least half a second ago, it is listed once.
@@ -146,17 +148,19 @@ itself. If there is no cell at all, [leaked skylight](#leaked-skylight) stands i
 
 The light in linear units, compared with paths of five bounces that use neither the cache nor the probes:
 
-| View         | A probe over paths from the probe | Light on screen over paths from the surface |
-| ------------ | --------------------------------- | ------------------------------------------- |
-| Jorrvaskr    | 97 %                              | 92 to 98 %                                  |
-| Dragonsreach | 98 %                              | 107 %                                       |
-| Inn          | 98 %                              | 109 %                                       |
-| Whiterun     | 99 %                              | 99 to 106 %                                 |
-| Riverwood    | 96 %                              | 99 %                                        |
+| View                                       | A probe over paths from the probe | Light on screen over paths from the surface | The same with ambient occlusion |
+| ------------------------------------------ | --------------------------------- | ------------------------------------------- | ------------------------------- |
+| Dragonsreach                               | 96 %                              | 104 %                                       | 97 %                            |
+| The Bannered Mare                          | 97 %                              | 104 %                                       | 96 %                            |
+| Jorrvaskr                                  | 102 %                             | 113 %                                       | 104 %                           |
+| Whiterun, behind the gate                  | 96 %                              | 102 %                                       | 95 %                            |
+| Riverwood                                  | 95 %                              | 104 %                                       | 97 %                            |
+| Floor of a shop in Whiterun, from close up | 100 %                             | 94 %                                        | 94 %                            |
 
 The first column tests the cache and what the probes store, the second also the interpolation between them. It is above
 100 % where many small things are close to the surfaces. The probes do not show these but leave them to [ambient
-occlusion](screen.md#ambient-occlusion), with which it is 98 % in Dragonsreach and 100 % in the inn.
+occlusion](screen.md#ambient-occlusion). The paths from the surface also meet characters and loose objects, which the
+probes do not see.
 
 ### Leaked skylight
 

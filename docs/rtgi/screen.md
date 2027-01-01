@@ -14,9 +14,10 @@ Light off.
 
 ## Diffuse light
 
-`GatherPixelsCS` blends the eight probes around the surface for every pixel, towards the pixel's normal and away from
-it. The square root of the light changes about linearly with the direction, so these two also give the light of leaves,
-which comes through their back in part, and that for the longer normal of [ambient occlusion](#ambient-occlusion).
+`GatherPixelsCS` blends the eight probes around the surface for every pixel, towards the pixel's normal, turned by the
+[ambient occlusion](#ambient-occlusion), and away from it. The square root of the light changes about linearly with the
+direction, so these two also give the light of leaves, which comes through their back in part, and that for the longer
+normal of the occlusion.
 
 Two cheaper ways were tried. Both save about 0.04 ms at 1280x720 pixels, and both flicker on trees, where neighbouring
 pixels show leaves of different depth and direction. The errors are those in Riverwood against the blend for every
@@ -41,11 +42,12 @@ _Normal Bias_ and _View Bias_, so that a surface does not shadow itself. They do
 spacing. The normal is that of the normal map. The flat normal of the drawn triangle, derived from the depth, gives the
 same or larger errors.
 
-Probes that have come into view have no light for a few frames, or longer if the pool is full. If they make up more than
-three quarters of a cell, the light around the camera fills in for the rest, from the [far field](probes.md#far-field).
-Else the others of the cell take over. Beyond the grids and in places without any probe of use it is the ambient light:
-that of image based lighting if it is on and there is a sky, else the game's. The share of probes inside geometry goes
-to the others of the cell, because a probe inside a wall says nothing about the light in the room.
+A probe is only missing if the pool is full, or if more than 8192 were requested in one frame. If such probes make up
+more than three quarters of a cell, the light around the camera fills in for the rest, from the [far
+field](probes.md#far-field). Else the others of the cell take over. Beyond the grids and in places without any probe of
+use it is the ambient light: that of image based lighting if it is on and there is a sky, else the game's. The share of
+probes inside geometry goes to the others of the cell, because a probe inside a wall says nothing about the light in the
+room.
 
 ## Reflections
 
@@ -179,8 +181,9 @@ plane gets the light of the harmonics.
 
 Some normals point the reflection into the surface itself. That of a puddle does so on a wall, as wetness makes it point
 up. There is no ray for that, and one along the wall finds the sky, which drew bright patches and bands on wet walls and
-roofs. The deeper the reflection points into the surface, the more it shows the light of the surface itself, from 0.3 to
-1 as the sine of the angle.
+roofs. The deeper the reflection points into the surface, the more it shows the light of the surface itself.
+`FollowReflectionsCS` decides this for the normal that sends the ray, from 0.1 to 0.3 as the sine of the angle, and
+`UpscaleReflectionsCS` for the normal map of each pixel, from 0.3 to 1.
 
 The game squeezes the depth of the first person model, so the depth does not tell its shape. The normals on screen stand
 in for that everywhere.
@@ -248,7 +251,17 @@ Most lamps have no shadow map, and neither has the sun in most interiors. `Light
 with it as well. From the bent normal and the visibility it derives a horizon around the surface, which is higher on the
 side away from the bent normal, and a light fades out below it. This costs no extra pass. It is only a rough guess of
 where the occluders are, and it also takes light where nothing blocks it, so lights with a shadow map are left alone.
-Grass is left out. Screen Space Shadows works as without RTGI, and both multiply.
+Grass and hair are left out. Screen Space Shadows works as without RTGI, and both multiply.
+
+The result is close to paths traced from the surface, see [Bounces](shading.md#bounces), but too dark in the deepest
+corners. By the visibility that CORTAO finds, in five places indoors and outdoors:
+
+| Visibility | Share of the picture | Light of the probes over paths | The same with the occlusion |
+| ---------- | -------------------- | ------------------------------ | --------------------------- |
+| Below 0.4  | 1 to 4 %             | 125 to 192 %                   | 26 to 55 %                  |
+| 0.4 to 0.6 | 3 to 6 %             | 119 to 158 %                   | 61 to 90 %                  |
+| 0.6 to 0.8 | 6 to 12 %            | 115 to 123 %                   | 81 to 91 %                  |
+| Above 0.8  | 82 to 87 %           | 98 to 111 %                    | 97 to 108 %                 |
 
 CORTAO takes 8 samples per pixel. The spatial filter removes the noise that temporal anti-aliasing alone would leave.
 The files in `CORTAO` are Carbon Engine's and must stay unchanged apart from include paths.
@@ -264,9 +277,9 @@ eight probes for every pixel of every layer would add up. `GatherVolumeCS` there
 for 32x20x32 cells between the camera and 160 m, and `AmbientLightFromAbove()` takes it from there with one filtered
 sample. The slices of this volume grow in proportion to the distance: they are 0.1 m deep near the camera and 2 m deep
 at 10 m. Cells behind the farthest visible surface get the light in front of it, so that light from the other side of a
-wall does not leak through the filtering. The volume does not request probes. Where there are none, as in mid-air far
-from the camera, it holds the ambient light. Transparent surfaces have normals of their own and read the probes
-directly, for reflections the harmonics.
+wall does not leak through the filtering. The volume does not request probes. Where there are none, it holds the light
+around the camera, and beyond the grids the ambient light. Transparent surfaces have normals of their own and read the
+probes directly, for reflections the harmonics.
 
 Forward shaders also read the rain shelter: the share of the probe's rays towards the rain that reach the sky. Surfaces
 below a roof stay dry.

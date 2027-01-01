@@ -6,7 +6,7 @@ the placed instances. Whether an object moves decides its tree:
 | Tree   | Contents                                                     | Built                                      | Seen by             |
 | ------ | ------------------------------------------------------------ | ------------------------------------------ | ------------------- |
 | Still  | Scenery that does not move                                   | On a worker thread, when something changes | All rays            |
-| Moving | Scenery that moves: doors, mill wheels, banners              | Every third frame                          | All rays            |
+| Moving | Scenery that moves: doors, mill wheels, banners              | Every frame                                | All rays            |
 | Loose  | Characters with what they carry, and all that Havok can push | Every frame, within 3500 units (50 m)      | Rays of reflections |
 
 Three kinds of rays trace them: those of the probes, those of the [radiance cache](shading.md#radiance-cache) for
