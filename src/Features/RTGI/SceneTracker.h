@@ -225,6 +225,7 @@ namespace RTGIScene
 			bool posed = false;             ///< Posed by its bones
 			bool copied = false;            ///< Has its own copy of the mesh to pose
 			bool poseDue = false;           ///< Gets a new pose in this frame
+			std::uint64_t dueIn = 0;        ///< Last frame in which it was due, even if it had no valid pose. 0 for none
 			bool moving = false;            ///< In the moving tree
 			bool loose = false;             ///< Belongs to a character, can be pushed by Havok, or is a projectile in flight
 			bool drifts = false;            ///< Small and keeps moving, such as a butterfly

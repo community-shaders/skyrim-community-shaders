@@ -1562,6 +1562,7 @@ namespace RTGIScene
 
 	void SceneTracker::ReleaseCopy(Instance& a_instance)
 	{
+		a_instance.dueIn = 0;
 		if (!std::exchange(a_instance.copied, false))
 			return;
 		nodePool->Free(a_instance.pose.firstNode, a_instance.mesh->nodeCount);
@@ -2362,7 +2363,7 @@ namespace RTGIScene
 				skeletons.emplace_back();
 			auto& skeleton = skeletons[it->second];
 			const float interval = std::clamp(distance / kEveryFrame, instance->Loose() ? 1.0f : kScenery, kLongest);
-			skeleton.overdue = std::max(skeleton.overdue, instance->copied ? static_cast<float>(frame - instance->posedIn) / interval : FLT_MAX);
+			skeleton.overdue = std::max(skeleton.overdue, instance->dueIn ? static_cast<float>(frame - instance->dueIn) / interval : FLT_MAX);
 			skeleton.triangles += instance->mesh->triangleCount;
 			skeleton.parts.push_back(instance);
 			average += static_cast<float>(instance->mesh->triangleCount) / interval;
@@ -2370,11 +2371,15 @@ namespace RTGIScene
 		std::ranges::stable_sort(skeletons, std::greater{}, &Skeleton::overdue);
 		std::uint32_t triangles = 0;
 		for (const auto& skeleton : skeletons) {
-			if (triangles && static_cast<float>(triangles + skeleton.triangles) > (skeleton.overdue >= 1.0f ? static_cast<float>(kMostTriangles) : average))
+			const bool due = skeleton.overdue >= 1.0f;
+			// One that is larger than the limit still gets its turn
+			if (!(due && !triangles) && static_cast<float>(triangles + skeleton.triangles) > (due ? static_cast<float>(kMostTriangles) : average))
 				continue;
 			triangles += skeleton.triangles;
-			for (auto* part : skeleton.parts)
+			for (auto* part : skeleton.parts) {
 				part->poseDue = true;
+				part->dueIn = frame;
+			}
 		}
 	}
 
