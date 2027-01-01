@@ -925,7 +925,10 @@ set_property(
 file(STRINGS "${_RUNTIME_HASHES}" _RUNTIME_LINES)
 foreach(_line IN LISTS _RUNTIME_LINES)
     if(NOT _line MATCHES "^([0-9a-f]+)  (.+)$")
-        message(FATAL_ERROR "Not a sha256sum line in ${_RUNTIME_HASHES}: ${_line}")
+        message(
+            FATAL_ERROR
+            "Not a sha256sum line in ${_RUNTIME_HASHES}: ${_line}"
+        )
     endif()
     set(_expected "${CMAKE_MATCH_1}")
     set(_runtime
@@ -1497,8 +1500,7 @@ if(AUTO_PLUGIN_DEPLOYMENT)
                 OUTPUT ${DEPLOY_TARGET_HASH}_shaders_only.stamp
                 COMMAND
                     ${CMAKE_COMMAND} -E make_directory
-                    "${DEPLOY_TARGET}/Shaders"
-                    ${_direct_shader_cmds}
+                    "${DEPLOY_TARGET}/Shaders" ${_direct_shader_cmds}
                 COMMAND
                     ${CMAKE_COMMAND} -E touch
                     ${DEPLOY_TARGET_HASH}_shaders_only.stamp
@@ -1517,8 +1519,7 @@ if(AUTO_PLUGIN_DEPLOYMENT)
                 OUTPUT ${DEPLOY_TARGET_HASH}_shaders_full.stamp
                 COMMAND
                     ${CMAKE_COMMAND} -E make_directory
-                    "${DEPLOY_TARGET}/Shaders"
-                    ${_direct_shader_cmds}
+                    "${DEPLOY_TARGET}/Shaders" ${_direct_shader_cmds}
                 COMMAND
                     ${CMAKE_COMMAND} -E touch
                     ${DEPLOY_TARGET_HASH}_shaders_full.stamp
@@ -1870,9 +1871,7 @@ else()
     )
 endif()
 add_custom_command(
-    OUTPUT
-        ${AIO_PACKAGE}
-        ${_aio_install_cmds}
+    OUTPUT ${AIO_PACKAGE} ${_aio_install_cmds}
     COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST_PATH}"
     COMMAND ${CMAKE_COMMAND} -E rm -f "${AIO_PACKAGE}"
     COMMAND ${CMAKE_COMMAND} -E chdir "${AIO_DIR}" ${AIO_ARCHIVE_COMMAND}

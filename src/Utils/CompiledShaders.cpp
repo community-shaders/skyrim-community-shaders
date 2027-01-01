@@ -20,7 +20,7 @@ namespace Util::CompiledShaders
 {
 	namespace
 	{
-		constexpr std::size_t kMostLogged = 200;   // A changed shader file can compile thousands: the rest are only in the file.
+		constexpr std::size_t kMostLogged = 200;    // A changed shader file can compile thousands: the rest are only in the file.
 		constexpr std::size_t kMostListed = 20000;  // Shader edits over many sessions must not grow the file without end.
 
 		std::filesystem::path ListPath() { return ShaderStoreFolder() / L"compiled-shaders.txt"; }
