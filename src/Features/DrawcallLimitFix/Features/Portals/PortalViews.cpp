@@ -68,7 +68,7 @@ namespace DCLF
 			Index(Portals::GraphCopy::Take(live, std::move(edgeFlags)), newGraph);
 			if (Features::Portals::History::Active())
 				Features::Portals::History::NoteRooms(graphVersion, graph->rooms);
-			walk.RunMain(*graph, camera);
+			walk.RunMain(*graph, camera, newGraph ? nullptr : mainCameraRoom);
 			edgeFlags = walk.TakeEdgeFlags();
 			const auto& reached = walk.Current();
 			mainUnbound = reached.visibleUnbound;
@@ -362,6 +362,7 @@ namespace DCLF
 		context->alwaysRender = alwaysRender;
 		if (valid) {
 			context->graph = graph;
+			context->cameraRoom = mainCameraRoom;
 			context->alwaysRenderProgram = 1 + static_cast<std::uint32_t>(graph->rooms.size() + graph->shared.size());
 			const auto& reached = walk.Current();
 			// The visibility map's: the walk's rooms and crossed portals' shared nodes, then every portal of each popped room, as

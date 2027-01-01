@@ -40,6 +40,8 @@ namespace DCLF::Portals
 		std::uint32_t alwaysRenderProgram = UINT32_MAX;
 		// For the render side's walk at the drawn camera (DrawnPrograms). Null without a graph.
 		std::shared_ptr<const GraphCopy> graph;
+		// The camera's room in the game half's walk, where the walk at the drawn camera starts too while the room holds it. Identity only.
+		const void* cameraRoom = nullptr;
 		// By room index and by shared node, whether the engine's visibility map holds it (PortalViews::RoomVisible). Empty without a graph.
 		std::vector<std::uint8_t> roomReached, sharedVisible;
 		// The crossed portals' shared nodes, which the visibility map holds with an empty frustum (Traverse, AE 106378+0x624).

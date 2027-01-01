@@ -109,7 +109,7 @@ namespace DCLF
 		const auto& graph = *a_context.graph;
 		PortalWalk walk;
 		walk.notes = &steps;
-		walk.RunMain(graph, a_camera);
+		walk.RunMain(graph, a_camera, a_context.cameraRoom);
 		walk.EncodeMain(*a_context.sharedPrograms, words);
 		const auto& walked = walk.frame;
 		const auto& eye = walk.camera.eye;

@@ -956,7 +956,7 @@ namespace DCLF
 		return side > 0.0f;
 	}
 
-	void PortalWalk::RunMain(const Portals::GraphCopy& a_graph, const std::byte* a_camera)
+	void PortalWalk::RunMain(const Portals::GraphCopy& a_graph, const std::byte* a_camera, const void* a_cameraRoom)
 	{
 		graph = &a_graph;
 		edgeFlags = a_graph.edgeFlags;
@@ -972,13 +972,19 @@ namespace DCLF
 				Note("graph occluder plane {}: {}", a_occluder, judged ? "used" : "not used");
 			}
 		});
-		// From every room holding the near plane's centre, else from unbound space.
-		for (const void* room : graph->rooms)
-			if (room && graph->RoomHolds(room, point.data())) {
-				Walk(room, !frame.cameraRoom);
-				if (!frame.cameraRoom)
-					frame.cameraRoom = room;
-			}
+		// From the last camera room alone while it holds the near plane's centre, else from every room that does, else from unbound space.
+		// Each walk starts unbound space's program again, so after several it lacks the paths of all but the last.
+		if (a_cameraRoom && std::ranges::contains(graph->rooms, a_cameraRoom) && graph->RoomHolds(a_cameraRoom, point.data())) {
+			Walk(a_cameraRoom, true);
+			frame.cameraRoom = a_cameraRoom;
+		} else {
+			for (const void* room : graph->rooms)
+				if (room && graph->RoomHolds(room, point.data())) {
+					Walk(room, !frame.cameraRoom);
+					if (!frame.cameraRoom)
+						frame.cameraRoom = room;
+				}
+		}
 		if (!frame.cameraRoom)
 			Walk(nullptr, true);
 		frame.nearPoint = point;

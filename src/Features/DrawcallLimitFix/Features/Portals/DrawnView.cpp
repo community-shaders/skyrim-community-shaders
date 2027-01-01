@@ -56,7 +56,7 @@ namespace DCLF::Portals
 		DCLF_ZONE("CS.DCLF.Portals.DrawnWalk");
 		auto walk = std::make_shared<DrawnWalk>();
 		walk->generation = context->generation;
-		s.walk.RunMain(*context->graph, camera.data());
+		s.walk.RunMain(*context->graph, camera.data(), context->cameraRoom);
 		s.walk.EncodeMain(*context->sharedPrograms, walk->words);
 		const auto& walked = s.walk.Current();
 		walk->unbound = walked.visibleUnbound;
