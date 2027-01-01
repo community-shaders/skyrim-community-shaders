@@ -39,6 +39,7 @@ public:
 	/** @brief Retains a mesh loaded from meshes\LOD\Grass\<stem>_LOD0.nif or <stem>_LOD1.nif. */
 	struct LODMesh
 	{
+		// Null unless usable.
 		RE::NiPointer<RE::NiAVObject> modelRoot;  // holder: Grass.LodMeshes
 		LODMaterial material;
 		ID3D11Buffer* vertexBuffer = nullptr;

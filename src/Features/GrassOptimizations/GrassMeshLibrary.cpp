@@ -198,7 +198,6 @@ void GrassMeshLibrary::LoadLODMesh(LODMesh& entry, const std::string& stem, LODT
 	RE::NiPointer<RE::NiNode> root;
 
 	if (RE::BSModelDB::Demand(modelPath.c_str(), root, args) == RE::BSResource::ErrorCode::kNone && root) {
-		entry.modelRoot = RE::NiPointer<RE::NiAVObject>(root.get());
 		RE::BSTriShape* ts = nullptr;
 
 		if (FindLODShape(root.get(), ts) && ts) {
@@ -217,18 +216,21 @@ void GrassMeshLibrary::LoadLODMesh(LODMesh& entry, const std::string& stem, LODT
 				entry.canopyHeight = GrassLighting::GetCanopyHeight(ts);
 				entry.occlusionRadius = bound.radius + std::hypot(bound.center.x, bound.center.y, bound.center.z - 0.5f * std::abs(entry.canopyHeight));
 				entry.pinBase = NeedsBasePin(ts);
-				entry.material = ReadMaterial(ts);
 
-				if (vertexStride != 0 && entry.indexCount != 0)
+				if (vertexStride != 0 && entry.indexCount != 0) {
+					entry.material = ReadMaterial(ts);
+					entry.modelRoot = RE::NiPointer<RE::NiAVObject>(root.get());
 					entry.usable = true;
-				else
+				} else {
 					logger::warn("[GRASS OPTIMIZATIONS] LOD mesh {} rejected: indices={} stride={} descVal={:016X}", modelPath, entry.indexCount, vertexStride, entry.vertexDesc);
-
+				}
 			} else {
 				logger::warn("[GRASS OPTIMIZATIONS] LOD mesh {} has no GPU buffers", modelPath);
 			}
 		} else {
 			logger::warn("[GRASS OPTIMIZATIONS] LOD mesh {} requires one TriShape with baked node and geometry transforms", modelPath);
 		}
+		// The last reference to a rejected model must go on the main thread.
+		Snapshot::Retire::Release(std::move(root));
 	}
 }
