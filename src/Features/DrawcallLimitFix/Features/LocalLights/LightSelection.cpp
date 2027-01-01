@@ -194,8 +194,10 @@ namespace DCLF
 			frame.locals.push_back({ shadowLight, slot, mask, rooms.context ? static_cast<std::uint32_t>(frame.strictContexts.size()) : 0u, rooms.walk, candidate.order });
 			// Without a host yet, the first spot light takes the role. The engine also gives it without focus targets, where it changes
 			// nothing. Here it would, since each render's pick draws the host ahead of the other lights.
+			// The engine keeps only lights its camera sees, so an unseen candidate can't be the host: no render that leaves it out would
+			// draw focus shadows, though a light in view could have them.
 			auto& hosts = focusFlags[shadowLight];
-			hosts = focusOn && (hosts || (!focusFound && shadowLight->GetIsFrustumLight()));
+			hosts = focusOn && candidate.seen && (hosts || (!focusFound && shadowLight->GetIsFrustumLight()));
 			if (hosts) {
 				focusFound = true;
 				lastFocusHost = shadowLight;
