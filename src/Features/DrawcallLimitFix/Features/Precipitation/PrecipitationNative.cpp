@@ -66,8 +66,9 @@ namespace DCLF::Features::Precipitation
 
 		struct Fall
 		{
-			RE::NiPointer<RE::BSGeometry> geometry;  // held: its buffers are read after the capture
-			const Family::TriShape* shape = nullptr;
+			// Held, as the source is: a plugin may replace the geometry's mesh before the draw.
+			winrt::com_ptr<ID3D11Buffer> vertexBuffer, indexBuffer;
+			std::uint64_t vertexDesc = 0;
 			std::uint32_t triangles = 0;
 			std::uint32_t technique = 0;  // EnvCubeSnow 4 (a snow emitter) or EnvCubeRain 5
 			std::uint32_t layers = 0;     // the density rounded up
@@ -136,8 +137,10 @@ namespace DCLF::Features::Precipitation
 			a_out.layers = emitter->cubeSize > 0.0f ? LayersOf(emitter->density) : 0u;
 			if (!a_out.layers)
 				return false;
-			a_out.geometry.reset(const_cast<RE::BSGeometry*>(&a_geometry));
-			a_out.shape = reinterpret_cast<const Family::TriShape*>(data.rendererData);
+			const auto& mesh = *reinterpret_cast<const Family::TriShape*>(data.rendererData);
+			a_out.vertexBuffer.copy_from(mesh.vertexBuffer);
+			a_out.indexBuffer.copy_from(mesh.indexBuffer);
+			a_out.vertexDesc = mesh.vertexDesc;
 			a_out.triangles = shape.triangleCount;
 			a_out.technique = emitter->emitterType.get() == Type::kSnow ? 4u : kRainTechnique;
 			const auto flags = property->flags.underlying();
@@ -363,7 +366,8 @@ namespace DCLF::Features::Precipitation
 				return building ? LeftOut : Failed;
 			}
 
-			if (Family::LatchTriangles(a_fall.shape, a_fall.triangles, Family::kEveryAttribute, a_draw, c, a_owners, a_why) != Family::GeometryResult::Ok)
+			const Family::TriShape shape{ a_fall.vertexBuffer.get(), a_fall.indexBuffer.get(), a_fall.vertexDesc };
+			if (Family::LatchTriangles(&shape, a_fall.triangles, Family::kEveryAttribute, a_draw, c, a_owners, a_why) != Family::GeometryResult::Ok)
 				return Failed;
 			c.volumeIndexCount = a_draw.indexCount;
 			c.volumeCopies = a_copies;
