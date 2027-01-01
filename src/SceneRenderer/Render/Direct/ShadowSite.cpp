@@ -135,7 +135,8 @@ namespace SceneRenderer::Direct
 			if (view.target >= Draws::kShadowDepthTargets)
 				continue;
 			const bool occlusion = IsOcclusionView(latched.type);
-			// Without a caster the map still has to be cleared, or it keeps those of the last place.
+			// Without a caster an occlusion map still has to be cleared here, or it keeps those of the last place. A shadow map's slice is cleared
+			// at the start of this graph in every frame that draws it (ShadowMapsNative.cpp).
 			if (slot->set->List(latched.type).empty() && !occlusion)
 				continue;
 			auto& mapRow = state->mapRows.emplace_back();
