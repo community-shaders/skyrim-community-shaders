@@ -363,7 +363,8 @@ namespace DCLF::Features::Particles::ParticleSnapshots
 			a_frame.aspect = a_slot.aspect[0];
 		}
 
-		// Back to front by distance along the camera's forward (AE 71489, then AE 71490).
+		// Back to front by distance along the camera's forward (AE 71489, then AE 71490). The engine (AE 77463) takes the camera's forward in the
+		// world and the particles' own positions, so under a rotated system its order is not the distance's. Effects were made with that look.
 		void OrderBackToFront(std::vector<std::uint16_t>& order, std::vector<float>& depth, const Quads& a_slot, const Camera& a_camera,
 			std::uint32_t a_count)
 		{
