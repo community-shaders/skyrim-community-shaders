@@ -139,10 +139,10 @@ namespace RenderGraph::Engine::ImageSpace
 
 	/**
 	* @brief Stages one face tint bake (ISAlphaBlend into kPLAYER_FACEGEN_TINT) from its sixteen mask views (null reads the null texture) and rows.
-	* False when the build has no pass for it yet or a mask is still loading: the caller tries again the next frame. Render owner, inside the
-	* pre-depth stage.
+	* False when the build has no pass for it yet or a mask is still loading: the caller tries again the next frame. a_submitted runs once the
+	* bake is on its way to the GPU, and never for one whose stage is dropped. Render owner, inside the pre-depth stage.
 	*/
-	bool StageFaceTint(const std::array<ID3D11ShaderResourceView*, 16>& a_masks, const StepRows& a_rows);
+	bool StageFaceTint(const std::array<ID3D11ShaderResourceView*, 16>& a_masks, const StepRows& a_rows, std::function<void()> a_submitted);
 
 	/**
 	* @brief Stages the water work the game side planned: a_simulation's waiting steps, then a_work's mask. What the frame's build
