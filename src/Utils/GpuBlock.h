@@ -51,7 +51,8 @@ namespace CS
 
 	/**
 	 * @brief The GPU block Gpu, built from a feature's settings by the map Fields (GpuField entries). Members not in the map keep their
-	 * default. A colour hook converts the RGB at a float pointer in place (LinearLighting::SRGBToWorking). Any thread.
+	 * default. A colour hook converts the RGB at a float pointer in place (LinearLighting::SRGBToWorking). Fill it on the thread that owns
+	 * rendering: revisions are adopted there, so every setting in the block is of one revision.
 	 */
 	template <class Gpu, class... Fields>
 	struct GpuBlock

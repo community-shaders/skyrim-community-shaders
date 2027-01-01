@@ -81,7 +81,7 @@ namespace CS
 		/** @brief The bound ids whose bytes differ from the ones last raised. For the missed-writer check. */
 		static std::vector<SettingVariableId> Unraised();
 
-		/** @brief From here on only PublishAdopted changes the adopted values. */
+		/** @brief From here on only PublishAdopted changes an adopted value. A setting's first bind still gives it its first one. */
 		static void StartAdopting();
 
 		/** @brief At the adoption point: stores the adopted value of every setting among a_changed, the variables a_values changed. */
