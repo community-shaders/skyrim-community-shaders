@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace DCLF::Features::RayScene
@@ -15,26 +16,29 @@ namespace DCLF::Features::RayScene
 		float distance = FLT_MAX;  // 0: kept whatever the others take
 		std::uint64_t triangles = 0;
 		std::uint64_t bytes = 0;  // 0: not known yet
+		bool has = false;         // it has its structure
+		std::uint32_t index = 0;  // another one for each, which decides between two at one distance
+
+		// One that comes has to be this much nearer than one that stays, so a small step of the eye does not exchange the two.
+		static constexpr float kComeWithin = 0.9f;
+		float Rank() const { return has ? distance * kComeWithin : distance; }
+		bool Before(const Share& a_other) const { return Rank() != a_other.Rank() ? Rank() < a_other.Rank() : index < a_other.index; }
 	};
 
 	/** @brief How far a budget reaches. By default everything has room. */
 	struct Cut
 	{
-		// One that comes has to be this much nearer than one that stays, so a small step of the eye does not exchange the two.
-		static constexpr float kComeWithin = 0.9f;
-
-		float distance = FLT_MAX;
+		std::optional<Share> first;  // the nearest one without room
 		std::uint64_t most = ~0ull;  // of one
 		double bytesPerTriangle = 0.0;
 
 		std::uint64_t BytesOf(const Share& a_share) const { return a_share.bytes ? a_share.bytes : static_cast<std::uint64_t>(static_cast<double>(a_share.triangles) * bytesPerTriangle); }
 
-		/** @brief a_has: it has its structure. */
-		bool Keeps(const Share& a_share, bool a_has) const
+		bool Keeps(const Share& a_share) const
 		{
 			if (BytesOf(a_share) > most)
 				return false;
-			return distance == FLT_MAX || a_share.distance <= 0.0f || a_share.distance < distance * (a_has ? 1.0f : kComeWithin);
+			return !first || a_share.distance <= 0.0f || a_share.Before(*first);
 		}
 	};
 
@@ -57,7 +61,7 @@ namespace DCLF::Features::RayScene
 			return cut;
 		// One that takes most of a small budget would send all others away.
 		cut.most = a_room / 2;
-		std::sort(a_shares.begin(), a_shares.end(), [](const Share& a_left, const Share& a_right) { return a_left.distance < a_right.distance; });
+		std::sort(a_shares.begin(), a_shares.end(), [](const Share& a_left, const Share& a_right) { return a_left.Before(a_right); });
 		std::uint64_t taken = 0;
 		for (const auto& share : a_shares) {
 			const std::uint64_t wanted = cut.BytesOf(share);
@@ -65,7 +69,9 @@ namespace DCLF::Features::RayScene
 				continue;
 			taken += wanted;
 			if (taken > a_room) {
-				cut.distance = share.distance;
+				// Those that nobody measured yet are not sent away.
+				if (share.distance != FLT_MAX)
+					cut.first = share;
 				break;
 			}
 		}

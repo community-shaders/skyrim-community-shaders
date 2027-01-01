@@ -601,9 +601,9 @@ namespace DCLF::Features::RayScene
 		}
 
 		/** @brief Its size is the compacted one, which stays. One that an object waits for or has instead counts as the nearest. */
-		Share ShareOf(const Entry& a_entry)
+		Share ShareOf(std::uint32_t a_index, const Entry& a_entry)
 		{
-			return { a_entry.replacing || a_entry.standIn ? 0.0f : a_entry.distance, a_entry.geometry->key.indexCount / 3, a_entry.compactedBytes };
+			return { a_entry.replacing || a_entry.standIn ? 0.0f : a_entry.distance, a_entry.geometry->key.indexCount / 3, a_entry.compactedBytes, a_entry.state != State::Pending, a_index };
 		}
 
 		/** @brief Takes the structures of the meshes away that nearer ones leave no room for. */
@@ -614,16 +614,16 @@ namespace DCLF::Features::RayScene
 			a_world.cutLimit = a_world.limit;
 			const auto isMesh = [](const Entry& a_entry) { return a_entry.geometry && a_entry.state != State::Refused && a_entry.state != State::Deformed; };
 			std::vector<Share> shares;
-			for (const auto& entry : a_world.entries)
-				if (isMesh(entry))
-					shares.push_back(ShareOf(entry));
+			for (std::uint32_t index = 0; index < a_world.entries.size(); ++index)
+				if (const auto& entry = a_world.entries[index]; isMesh(entry))
+					shares.push_back(ShareOf(index, entry));
 			// The holes between structures of many sizes take some of the pages.
 			a_world.cut = CutOf(std::move(shares), a_world.limit - a_world.limit / 8);
 			a_world.overBudget = false;
 			bool left = false;
 			for (std::uint32_t index = 0; index < a_world.entries.size(); ++index) {
 				auto& entry = a_world.entries[index];
-				if (!isMesh(entry) || a_world.cut.Keeps(ShareOf(entry), entry.state != State::Pending))
+				if (!isMesh(entry) || a_world.cut.Keeps(ShareOf(index, entry)))
 					continue;
 				a_world.overBudget = true;
 				// One in a batch goes once the batch is back.
@@ -706,7 +706,7 @@ namespace DCLF::Features::RayScene
 				auto& entry = a_world.entries[index];
 				const auto& key = entry.geometry->key;
 				const auto& ranges = entry.geometry->ranges;
-				if (!a_world.cut.Keeps(ShareOf(entry), false)) {
+				if (!a_world.cut.Keeps(ShareOf(index, entry))) {
 					beyond.push_back(index);
 					continue;
 				}
