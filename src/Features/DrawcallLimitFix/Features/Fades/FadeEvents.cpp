@@ -36,15 +36,15 @@ namespace DCLF::Features::Fades
 		// Nodes whose fade was stored straight, by a reported write or a snap. The simulation lane pushes them before the main thread's next
 		// step begins with the write-back.
 		RenderGraph::Frame::EventQueue<const void*> storedFadeEvents;
-		// Main thread. The generation seeded since, or 0. An entry goes with that state's first report.
-		ankerl::unordered_dense::map<const void*, std::uint32_t> storedFades;
+		// Main thread. The ones not seeded again since.
+		ankerl::unordered_dense::set<const void*> storedFades;
 
 		void TakeStoredFades()
 		{
 			// Not at the store: nothing may keep the writer tables for its thread.
 			storedFadeEvents.Drain([](const void* a_node) {
 				if (FadeWrittenByDclf(a_node))
-					storedFades.insert_or_assign(a_node, 0u);
+					storedFades.insert(a_node);
 			});
 		}
 
@@ -139,23 +139,16 @@ namespace DCLF::Features::Fades
 		}
 	}
 
-	bool FadeStoredSince(const void* a_node, std::uint32_t a_generation)
+	bool FadeStoredSinceSeed(const void* a_node)
 	{
 		TakeStoredFades();
-		const auto it = storedFades.find(a_node);
-		if (it == storedFades.end())
-			return false;
-		if (it->second == 0 || a_generation < it->second)
-			return true;
-		storedFades.erase(it);
-		return false;
+		return storedFades.contains(a_node);
 	}
 
-	void NoteFadeSeeded(const void* a_node, std::uint32_t a_generation)
+	void NoteFadeSeeded(const void* a_node)
 	{
 		TakeStoredFades();
-		if (const auto it = storedFades.find(a_node); it != storedFades.end())
-			it->second = a_generation;
+		storedFades.erase(a_node);
 	}
 
 	void RecheckFadeAmount(RE::NiAVObject* a_node)

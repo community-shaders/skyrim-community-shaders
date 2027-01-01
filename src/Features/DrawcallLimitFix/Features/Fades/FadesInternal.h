@@ -27,11 +27,11 @@ namespace DCLF::Features::Fades
 	 */
 	void RecheckPlayerFades();
 	/**
-	 * @brief Main thread. Whether the fade was stored straight on the node after a_generation was seeded. That generation's reported fade must not
-	 * go over it, or the next seed would start from it.
+	 * @brief Main thread. Whether the fade was stored straight on the node after its last seed was read. A fade reported from that seed must not go
+	 * over it, or the next seed would start from it.
 	 */
-	bool FadeStoredSince(const void* a_node, std::uint32_t a_generation);
-	/** @brief Main thread. a_generation was seeded from the node, with what was stored. */
-	void NoteFadeSeeded(const void* a_node, std::uint32_t a_generation);
+	bool FadeStoredSinceSeed(const void* a_node);
+	/** @brief Main thread. The node was read for a seed, with what was stored. */
+	void NoteFadeSeeded(const void* a_node);
 	void RegisterDiagnostics(Api::InstallContext& a_context);
 }

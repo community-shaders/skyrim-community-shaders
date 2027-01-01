@@ -59,11 +59,14 @@ namespace DCLF::Features::Fades
 		// The stores hold their publications' retirement node, so the nodes live.
 		DCLF_ZONE("CS.DCLF.FadeWriteBack.Stores");
 		for (const auto& store : stores->stores) {
-			if (!FadeWrittenByDclf(store.node)) {
+			const std::uint32_t generation = WrittenFadeGeneration(store.node);
+			if (!generation) {
 				LogLost("[DCLF] fade write-back: store dropped (not listed): node {} fade {:.3f}", store.node, store.fade);
 				continue;
 			}
-			if (FadeStoredSince(store.node, store.generation))
+			// A seed of the newer generation was read already, and its first update is always reported. That one may be on the node by now,
+			// since a root listed again can have another slot, where no applied frame holds this one back.
+			if (store.generation != generation || FadeStoredSinceSeed(store.node))
 				continue;
 			// The engine owns the other bits. One exchange, so no reader finds a shown node without them.
 			auto* node = static_cast<std::byte*>(store.node);

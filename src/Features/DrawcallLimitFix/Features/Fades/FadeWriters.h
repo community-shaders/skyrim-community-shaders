@@ -26,6 +26,8 @@ namespace DCLF::Features::Fades
 	 * tables are kept.
 	 */
 	bool FadeWrittenByDclf(const void* a_node);
+	/** @brief The generation a_node is listed with, or 0 when it is not listed. Callers as FadeWrittenByDclf's. */
+	std::uint32_t WrittenFadeGeneration(const void* a_node);
 	/** @brief Main thread. Whether a_node is a listed root that shows nothing at the fade the write-back last left on it. */
 	bool WrittenFadeHides(const RE::NiAVObject& a_node);
 

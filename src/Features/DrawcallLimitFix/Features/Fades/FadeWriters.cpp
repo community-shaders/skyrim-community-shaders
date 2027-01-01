@@ -244,6 +244,15 @@ namespace DCLF::Features::Fades
 		return roots && roots->fadeRootIndex.contains(a_node);
 	}
 
+	std::uint32_t WrittenFadeGeneration(const void* a_node)
+	{
+		const auto* roots = WriterRoots();
+		if (!roots)
+			return 0;
+		const auto it = roots->fadeRootIndex.find(a_node);
+		return it != roots->fadeRootIndex.end() && it->second < roots->fadeRoots.size() ? roots->fadeRoots[it->second].generation : 0;
+	}
+
 	bool WrittenFadeHides(const RE::NiAVObject& a_node)
 	{
 		return FadeState::PlanOf(a_node) != kFadeRootOther && !ShowsChildren(&a_node, true) && FadeWrittenByDclf(&a_node);

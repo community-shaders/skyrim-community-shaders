@@ -57,7 +57,7 @@ namespace DCLF::Features::Fades
 				// ReferenceOf gives none for a detached node, which can outlive its reference.
 				if (const auto* reference = SceneRenderer::Engine::Lifetime::ReferenceOf(*seed.node); reference && reference->IsActor())
 					RecheckFadeAmount(seed.node.get());
-				NoteFadeSeeded(seed.node.get(), seed.generation);
+				NoteFadeSeeded(seed.node.get());
 				auto root = FadeState::StaticOf(*seed.node);
 				root.generation = seed.generation;
 				const auto& centre = seed.node->worldBound.center;
