@@ -6,83 +6,61 @@
 # Fast shader-only deployment (recommended for dev iteration)
 cmake --build build/ALL --target COPY_SHADERS
 
-# Full deployment (DLL + tests + shaders)
+# Full deployment (DLL + shaders)
 cmake --build build/ALL --target DEPLOY_ALL
 
-# Prove an HLSL refactor changed no behavior (compares compiled DXBC vs a git ref)
-pwsh tools/verify-shader-refactor.ps1 package/Shaders/Foo.hlsl   # or tools/verify-shader-refactor.sh
+# Compile one render graph shader to SPIR-V and DXIL. Repeat -D for each define
+python tools/validate-shaders.py package/Shaders/DeferredCompositeCS.hlsl -D INTERIOR
+
+# Compile every listed variant of the shaders whose name matches
+python tools/validate-shaders.py --from-source --filter DiffuseIBLCS
+
+# Compile every shader that your changes reach, through includes too
+python tools/validate_changed_shaders.py --base origin/dev -- python tools/validate-shaders.py --from-source
+
+# Prove that a refactor changed no behavior
+python tools/verify-shader-refactor.py package/Shaders/Foo.hlsl
 ```
+
+The scripts need `dxc.exe`, which they find in an installed Vulkan SDK (`VULKAN_SDK` or `C:\VulkanSDK`). What to look out for in the HLSL itself is in
+[shader-rules.md](./shader-rules.md).
+
+## Validating
+
+CI compiles every variant of every shader. The variants are listed in `.github/configs`, and its
+[README](../../.github/configs/README.md) says when a new define needs an entry there.
+
+`validate-shaders.py` also runs `shader-check`, which finds code that AMD's compilers get wrong, when it is built
+(`tools/shader-check/CMakeLists.txt` has the commands). It says so when it is not.
+
+A shader that fails to compile stops the game, with its name in the message. So check a shader with the defines its program really gets: its own,
+plus those of every loaded feature (`State::GetCommonDefines`).
 
 ## Verifying refactors
 
-`tools/verify-shader-refactor.ps1` (bash wrapper: `tools/verify-shader-refactor.sh`)
-compiles a shader from a base git ref and from the working tree across the
-`HDR_OUTPUT` permutations, then compares the compiled bytecode. The base
-ref's whole include tree is materialized (via `git archive`), so the base compiles
-against base-ref `.hlsli` headers and the working tree against working headers — a
-refactor that also edits a shared header is compared correctly, not masked:
+`tools/verify-shader-refactor.py` compiles a shader from a base git ref and from the working tree, and compares the outputs. Each side uses its
+own copy of the includes, so an edit to a shared header is compared correctly.
 
-- **IDENTICAL** SHA-256 of the `.cso` ⇒ the refactor is a provable no-op (fxc emits
-  no timestamps without `/Zi`, so identical source ⇒ identical bytes).
-- **DIFFERS** ⇒ it dumps and diffs the `/Fc` assembly so a legitimate-but-non-identical
-  change can be reviewed.
+- **identical**: the refactor is a provable no-op.
+- **DIFFERS**: it prints the lines of the disassembly that differ, to review a change that only moves instructions.
 
-Exit codes: `0` all identical, `2` some differ, `1` compile error. Defaults to comparing
-the working tree against `merge-base(HEAD, origin/dev)`; pass `-BaseRef <ref>` to override.
-Requires `fxc.exe` from the Windows SDK. The permutation sweep is strong evidence, not the
-full `shader-validation.yaml` matrix — pass `-Permutations` for exotic define combos.
+Exit codes: `0` all identical, `2` some differ, `1` compile error. The base is `merge-base(HEAD, origin/dev)`; pass `--base <ref>` for another. It
+compares only the stage's define alone and with `HDR_OUTPUT`: pass `-p "DEFINE OTHER=2"` for each other variant that matters. The engine's own
+shaders, such as Lighting, need `--hlsl-version 2018`.
 
-## Overview
+## Deploying
 
-Two deployment targets for different workflows:
+- **`COPY_SHADERS`** copies only the changed shaders, in seconds.
+- **`DEPLOY_ALL`** builds and deploys everything, in minutes.
+- **`prepare_shaders`** only assembles the shaders in `build/ALL/aio`, for validation.
 
-- **`COPY_SHADERS`** - Fast shader-only deployment (seconds)
-- **`DEPLOY_ALL`** - Full build + tests + deployment (minutes)
+Building the plugin alone (`--target CommunityShaders`) also deploys the DLL and the changed shaders, so the two always match.
 
-### Requirements
+Deploying needs:
 
-- Must have `AUTO_PLUGIN_DEPLOYMENT=ON` in your CMake preset
-- Must have `CommunityShadersOutputDir` environment variable set to your Skyrim directory
+1. The `CommunityShadersOutputDir` environment variable, set to your Skyrim `Data` directory (or a mod's folder).
+2. A preset with `AUTO_PLUGIN_DEPLOYMENT=ON`. Run `cmake --preset ALL-WITH-AUTO-DEPLOYMENT` once to create the build directory.
 
-### Usage
-
-#### Manual
-
-```bash
-# Fast iteration: Only copy changed shaders to game directory
-cmake --build build/ALL --target COPY_SHADERS
-
-# Or in Visual Studio: Right-click "COPY_SHADERS" target -> Build
-
-# Full deployment (same as running cmake --build with no target):
-cmake --build build/ALL --target DEPLOY_ALL
-```
-
-#### Automatic (VSCode)
-
-You can configure VSCode to automatically deploy shaders when you save `.hlsl` or `.hlsli` files using the [RunOnSave](https://marketplace.visualstudio.com/items?itemName=emeraldwalk.RunOnSave) extension.
-
-**See [VSCode Setup](../development/vscode-setup.md) for complete configuration instructions.**
-
-### Prerequisites
-
-1. Run `cmake --preset ALL-WITH-AUTO-DEPLOYMENT` at least once to create build directory
-2. Set `CommunityShadersOutputDir` environment variable to your Skyrim `Data` directory
-3. Ensure `AUTO_PLUGIN_DEPLOYMENT=ON` in your CMake preset
-
-### What COPY_SHADERS does now
-
-1. ✅ Transforms shaders from source layout → game layout (via AIO staging)
-2. ✅ Copies only changed shader files (incremental robocopy)
-3. ✅ Deploys to `$CommunityShadersOutputDir/Shaders`
-4. ❌ Does NOT build the DLL
-5. ❌ Does NOT run shader tests
-6. ❌ Does NOT deploy non-shader files
-
-### Target Comparison
-
-| Target            | Builds DLL | Runs Tests | Copies Shaders | Use Case              |
-| ----------------- | ---------- | ---------- | -------------- | --------------------- |
-| `COPY_SHADERS`    | ❌         | ❌         | ✅             | Fast shader iteration |
-| `DEPLOY_ALL`      | ✅         | ✅         | ✅             | Full deployment       |
-| `prepare_shaders` | ❌         | ✅         | ✅ (AIO only)  | CI validation         |
+A running game can take the copied shaders without a restart
+([how](./shader-rules.md#editing-shaders-in-a-running-game)). To deploy each time you save a shader in VSCode, see
+[VSCode Setup](./vscode-setup.md).
