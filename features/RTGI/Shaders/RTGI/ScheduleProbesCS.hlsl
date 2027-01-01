@@ -11,6 +11,7 @@ RWStructuredBuffer<uint> CountsRW : register(u5);
 groupshared uint GroupClass;  // Probes that have waited longer than this class are updated, and this share of it
 groupshared float GroupShare;
 groupshared float GroupBudget;  // Groups of rays for probes that are not new
+groupshared float GroupWhole;   // And for whole updates of new ones
 
 namespace RTGI
 {
@@ -92,7 +93,7 @@ namespace RTGI
 		[branch] if (!(info & PROBE_TRACED))
 		{
 			InterlockedAdd(CountsRW[Counter(COUNT_WHOLE, 0)], wanted, before);
-			groups = float(before + wanted) <= UpdateBudget ? wanted : FEW_RAYS / RAY_GROUP;
+			groups = Restart || float(before + wanted) <= GroupWhole ? wanted : FEW_RAYS / RAY_GROUP;
 		}
 		else if (Restart)
 			due = info & PROBE_RELIT;
@@ -133,6 +134,9 @@ namespace RTGI
 	if (thread == 0) {
 		float budget = max(RTGI::UpdateBudget - float(CountsRW[RTGI::Counter(RTGI::COUNT_NEW, 0)]), 0.0);
 		GroupBudget = budget;
+		// Every new probe needs at least one group of rays
+		static const float REST = 1.0 - float(RTGI::FEW_RAYS) / float(RTGI::RAYS_PER_PROBE);
+		GroupWhole = min(RTGI::UpdateBudget, (float(RTGI::MOST_GROUPS) - float(CountsRW[RTGI::Counter(RTGI::COUNT_PLACED, 0)])) / REST);
 		RTGI::ChooseClass(budget, GroupClass, GroupShare);
 	}
 	GroupMemoryBarrierWithGroupSync();

@@ -810,6 +810,10 @@ void RTGI::CreateResources()
 	distanceAtlas = MakeTexture(tilesX * kDistanceTile, tilesY * kDistanceTile, DXGI_FORMAT_R16G16_FLOAT, "RTGI::DistanceAtlas");
 	radianceAtlas = MakeTexture(tilesX * kRadianceTexels, tilesY * kRadianceTexels, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::RadianceAtlas");
 	skyAtlas = MakeTexture(tilesX * kRadianceTexels, tilesY * kRadianceTexels, DXGI_FORMAT_R8_UNORM, "RTGI::SkyAtlas");
+	// NaN in new memory would stay, as updates blend with it
+	constexpr float kNothing[4]{};
+	for (const auto* texture : { &distanceAtlas, &radianceAtlas })
+		globals::d3d::context->ClearUnorderedAccessViewFloat((*texture)->uav.get(), kNothing);
 
 	const uint width = globals::game::graphicsState->screenWidth, height = globals::game::graphicsState->screenHeight;
 	irradianceTexture = MakeTexture(width, height, DXGI_FORMAT_R11G11B10_FLOAT, "RTGI::Irradiance");
