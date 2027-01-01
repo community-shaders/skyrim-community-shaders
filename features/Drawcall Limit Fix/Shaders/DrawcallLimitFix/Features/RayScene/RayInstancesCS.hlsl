@@ -178,7 +178,7 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 		// In first person the frame hides the player's body from every view (kHiddenBoundRadius).
 		const bool hidden = placement.Bound.w < 0.0f;
 		const bool mapHidden = (row.Material & kMaterialMapHidden) && MapHides;
-		const bool shown = !mapHidden && (hidden || !fadedOut);
+		bool shown = !mapHidden && (hidden || !fadedOut);
 		const bool cutout = (row.Geometry & kCutout) != 0, seeThrough = (row.Geometry & kSeeThrough) != 0;
 		const uint kind = (row.Geometry >> kSurfaceShift) & 7, surface = hidden ? kRaySceneSurfaceShadowOnly : kind;
 
@@ -222,6 +222,10 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 		               ((row.Geometry & kAdds) ? kRaySceneObjectAdds : 0) | (surface << kRaySceneObjectSurfaceShift);
 		objects[a_slot] = object;
 
+		// The engine draws meshes with a material alpha of 0, such as hidden parts of an outfit. An effect's palette can still give that alpha a
+		// colour, so what traces decides on effects by their opacity.
+		if (seeThrough && !(row.Geometry & kEffect) && object.Opacity == 0.0f)
+			shown = false;
 		const bool waiting = cutout && object.Texture == 0;
 		if (shown && waiting)
 			InterlockedAdd(frame[kWaitingInstancesWord], 1);
