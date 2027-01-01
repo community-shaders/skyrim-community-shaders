@@ -162,10 +162,10 @@ VS_OUTPUT main(uint a_vertexID : SV_VertexID)
 	DCLFDrawVertexLayout = LightingDraw.VertexLayout;
 	const uint index = DCLFPullIndex16(LightingDraw.IndexAddress, LightingDraw.FirstIndex + a_vertexID);
 	DCLFStream first = { LightingDraw.VertexAddress, LightingDraw.VertexStride };
-	DCLFStream second = { DeviceRef(0, 0), 0u };
-	VS_INPUT input = DCLFPulledInput(index, first, second);
-	// A dynamic shape, such as a face or hair, has no position in its vertex buffer (the layout flags it in the second stream, bit 54). Its
-	// draw latches them.
+	// The draw has one stream. A dynamic shape, such as a face or hair, has no position in it (the layout flags it in the second stream, bit 54):
+	// its draw latches them. The position is loaded whatever the layout says, and a null second stream would be a load through a null ref. So the
+	// vertex buffer stands for both, and what was loaded is replaced.
+	VS_INPUT input = DCLFPulledInput(index, first, first);
 	[branch] if (((DCLFDrawVertexLayout.y >> 12) & 1u) == 0)
 		input.Position = asfloat(OrgLatch_LightingDraw.Load4(OrgOffset_LightingDraw + LightingDraw.PositionsOffset + index * 16));
 	return DCLFShade(input);
