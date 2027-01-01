@@ -142,6 +142,9 @@ namespace RenderGraph::Engine::Scaleform
 		StreamHeader EndState() const;
 	};
 
+	/** @brief Whether a command of the stream being recorded reads what a_texture holds now. False on a thread that records no UI. */
+	bool OpenStreamReads(const RE::GTexture* a_texture);
+
 	/**
 	 * @brief Whether the stream being recorded has drawn bitmaps from the a_uv part (left, top, right, bottom) of what a_texture holds now.
 	 * False on a thread that records no UI.

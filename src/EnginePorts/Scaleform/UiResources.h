@@ -17,7 +17,7 @@ namespace RE
  *
  * A texture made from an image gets its contents at once. Later writes (the glyph cache's Update, Unmap) are queued as uploads of the UI
  * stream being recorded, and the render owner applies them in call order before it replays that stream, or a later one if that is skipped.
- * A write over glyphs the stream has drawn already gives the texture new memory first, so those draws keep the old contents.
+ * A write over what the stream has drawn already gives the texture new memory first, so those draws keep the old contents.
  */
 namespace RenderGraph::Engine::Scaleform::UiResources
 {

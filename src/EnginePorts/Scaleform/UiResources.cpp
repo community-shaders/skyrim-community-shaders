@@ -256,6 +256,16 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			return true;
 		}
 
+		/** @brief Before a write over what the open stream has drawn: gives a_texture new memory, or logs that the draws show the new contents. */
+		void KeepDrawn(Texture& a_texture)
+		{
+			if (StartVersion(a_texture))
+				return;
+			static std::atomic_flag logged;
+			if (!logged.test_and_set())
+				logger::warn("[ORG] Scaleform: a texture written after a draw of the same frame read it could not get new memory; the draw shows the new contents (logged once)");
+		}
+
 		void* TextureDestroy(Texture* a_self, std::uint32_t a_flags)
 		{
 			ReleaseData(*a_self);
@@ -373,11 +383,8 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 				(void)s_mismatch.Report("its image has another pixel size than the texture");
 				return;
 			}
-			if (OverwritesDrawn(*a_self, a_level, a_count, a_rects) && !StartVersion(*a_self)) {
-				static std::atomic_flag logged;
-				if (!logged.test_and_set())
-					logger::warn("[ORG] Scaleform: a texture written after a draw of the same frame read it could not get new memory; the draw shows the new contents (logged once)");
-			}
+			if (OverwritesDrawn(*a_self, a_level, a_count, a_rects))
+				KeepDrawn(*a_self);
 			for (std::int32_t i = 0; i < a_count; ++i) {
 				const auto& rect = a_rects[i];
 				const auto width = static_cast<std::uint32_t>(rect.src.right - rect.src.left);
@@ -442,6 +449,9 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		{
 			if (!a_self->texture || !a_self->mapped || a_count <= 0 || a_level < 0)
 				return false;
+			// Whole levels are written, so any draw that read the texture would change.
+			if (OpenStreamReads(reinterpret_cast<const RE::GTexture*>(a_self)))
+				KeepDrawn(*a_self);
 			const std::uint32_t bpp = BytesPerPixel(a_self->desc.Format);
 			for (std::int32_t i = 0; i < a_count && static_cast<UINT>(a_level + i) < a_self->desc.MipLevels; ++i) {
 				std::uint32_t width = 0, height = 0;

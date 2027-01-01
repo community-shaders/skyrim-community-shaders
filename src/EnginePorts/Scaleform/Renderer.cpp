@@ -1153,7 +1153,7 @@ namespace RenderGraph::Engine::Scaleform
 		};
 	}
 
-	bool OpenStreamDrew(const RE::GTexture* a_texture, const float (&a_uv)[4])
+	bool OpenStreamReads(const RE::GTexture* a_texture)
 	{
 		// Only the thread that records the UI may look at its stream.
 		if (t_uiMode == UiMode::None || !Rec().stream)
@@ -1162,9 +1162,15 @@ namespace RenderGraph::Engine::Scaleform
 		const auto named = stream.named.find(a_texture);
 		if (named == stream.named.end())
 			return false;
-		const auto view = ReadTextureInfo(a_texture).view;
-		if (stream.textures[named->second].view != view)
+		return stream.textures[named->second].view == ReadTextureInfo(a_texture).view;
+	}
+
+	bool OpenStreamDrew(const RE::GTexture* a_texture, const float (&a_uv)[4])
+	{
+		if (!OpenStreamReads(a_texture))
 			return false;
+		const auto& stream = *Rec().stream;
+		const auto& view = stream.textures[stream.named.find(a_texture)->second].view;
 		// Back to where the stream first named the texture with this view.
 		for (auto it = stream.commands.rbegin(); it != stream.commands.rend(); ++it) {
 			if (it->key != a_texture)
