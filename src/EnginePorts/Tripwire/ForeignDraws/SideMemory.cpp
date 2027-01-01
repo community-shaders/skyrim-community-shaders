@@ -103,7 +103,13 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideMemory
 			D3D11_RESOURCE_DIMENSION dimension{};
 			a_resource->GetType(&dimension);
 			D3D11_USAGE usage = D3D11_USAGE_DEFAULT;
-			if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
+			if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE1D) {
+				D3D11_TEXTURE1D_DESC desc{};
+				static_cast<ID3D11Texture1D*>(a_resource)->GetDesc(&desc);
+				a_item.bytes = TextureBytes(desc.Format, desc.Width, 1, 1, desc.MipLevels, desc.ArraySize, 1);
+				a_item.detail = TextureDetail(desc.Width, 1, desc.ArraySize, desc.MipLevels, desc.Format);
+				usage = desc.Usage;
+			} else if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
 				D3D11_TEXTURE2D_DESC desc{};
 				static_cast<ID3D11Texture2D*>(a_resource)->GetDesc(&desc);
 				a_item.bytes = TextureBytes(desc.Format, desc.Width, desc.Height, 1, desc.MipLevels, desc.ArraySize, (std::max)(desc.SampleDesc.Count, 1u));
