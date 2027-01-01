@@ -71,8 +71,16 @@ namespace SceneRenderer::Api
 		// The vertex stream's buffer (Api::VertexStreamOf).
 		void PerStreamVertex(const std::shared_ptr<org::VersionedBuffer>& a_buffer) { Group({ SceneBufferGroup::Unit::StreamVertex }, { a_buffer }); }
 		// The depth commit latches a_bytes from offset 0. A versioned buffer is copied into the adopted version.
-		void Latched(std::shared_ptr<org::Buffer> a_buffer, std::size_t a_bytes) { buffers.latched.push_back({ std::move(a_buffer), nullptr, a_bytes }); }
-		void Latched(std::shared_ptr<org::VersionedBuffer> a_buffer, std::size_t a_bytes) { buffers.latched.push_back({ nullptr, std::move(a_buffer), a_bytes }); }
+		void Latched(std::shared_ptr<org::Buffer> a_buffer, std::size_t a_bytes)
+		{
+			if (a_buffer)
+				buffers.latched.push_back({ std::move(a_buffer), nullptr, a_bytes });
+		}
+		void Latched(std::shared_ptr<org::VersionedBuffer> a_buffer, std::size_t a_bytes)
+		{
+			if (a_buffer)
+				buffers.latched.push_back({ nullptr, std::move(a_buffer), a_bytes });
+		}
 		// Registered with every graph under its own name. Versioned buffers are not, because that would pin a version.
 		void Plain(std::shared_ptr<org::Resource> a_resource)
 		{
