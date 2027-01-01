@@ -1,0 +1,122 @@
+// Every listed root node's world bound, sampled each frame, which BSFadeNode::OnVisible tests. A member's placement row won't do: one
+// the walk does not sample, such as a head part under a helmet, has none.
+
+#include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
+#include "RenderGraph/Async/Lanes.h"
+#include "SceneRenderer/EngineAccess/LiveReads.h"
+#include "SceneRenderer/Extensions/FrameRowSets.h"
+#include "SceneRenderer/Extensions/RootStates.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Gpu/SceneTable.h"
+#include "SceneRenderer/Runtime/KeptState.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
+#include "Utils/Zones.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <memory>
+#include <vector>
+
+namespace DCLF::Features::Fades
+{
+	namespace
+	{
+		/** @brief The retirement hold keeps the nodes the tables name alive for the producer. */
+		struct BoundsInput
+		{
+			HeldTables<"root bounds' input"> tables;
+			HeldRetirement<"root bounds' input (retirement)"> retirement;
+		};
+
+		Api::FrameRowSetId boundsPool;
+		std::shared_ptr<const BoundsInput> idleBoundsInput = std::make_shared<BoundsInput>();
+		// Producer only, one at a time in frame order.
+		KeptWholeArray<FadeRootBound> rootBounds;
+		std::vector<std::vector<std::uint32_t>> boundChunkMarks;
+
+		Api::FrameValueInput BoundsKick(const Api::FrameRowSetKick&)
+		{
+			const auto& view = Scene::FrameView::Get();
+			auto tables = view.AcceptedTables();
+			if (!tables)
+				return { idleBoundsInput };
+			auto input = std::make_shared<BoundsInput>();
+			input->tables = std::move(tables);
+			input->retirement = view.InstalledRetirement();
+			return { std::move(input) };
+		}
+
+		void BoundsSample(Api::FrameRowSetProducer& a_producer)
+		{
+			const auto* input = a_producer.Input<BoundsInput>();
+			if (!input || !input->tables)
+				return;
+			DCLF_ZONE("CS.DCLF.FrameValues.FadeRootBounds");
+			a_producer.BeginBuild(rootBounds);
+			const auto list = Extensions::RootListOf(*input->tables);
+			const std::size_t roots = list.Size();
+			auto& out = rootBounds.Mutable();
+			if (out.size() < roots) {
+				const std::size_t first = out.size();
+				out.resize(roots, FadeRootBound{});
+				rootBounds.MarkRange(first, roots - first);
+			}
+			constexpr std::size_t kGrain = 512;
+			const std::size_t chunks = (roots + kGrain - 1) / kGrain;
+			if (boundChunkMarks.size() < chunks)
+				boundChunkMarks.resize(chunks);
+			const auto* scene = a_producer.scene;
+			::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.FrameValues.FadeRootBounds", roots, kGrain, [&](std::size_t a_begin, std::size_t a_end) {
+				auto& marks = boundChunkMarks[a_begin / kGrain];
+				marks.clear();
+				for (std::size_t r = a_begin; r < a_end; ++r) {
+					FadeRootBound row{};
+					if (const auto* node = static_cast<const RE::NiAVObject*>(list.NodeOf(static_cast<std::uint32_t>(r)))) {
+						float bound[4];
+						const auto state = scene->BoundOf(node, bound);
+						// Without a record the row keeps its values. Out of the world it draws nothing, otherwise the miss is counted.
+						if (state != ScenePublish::ChainState::Known) {
+							if (state == ScenePublish::ChainState::Unknown)
+								Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Bound, node,
+									[&] { return Engine::LiveReads::Describe(node, "fade root") + "; " + scene->ExplainBound(node); });
+							continue;
+						}
+						std::copy(std::begin(bound), std::begin(bound) + 3, row.centre);
+						row.radius = bound[3];
+						row.generation = list.rows[r].generation;
+					}
+					if (std::memcmp(&out[r], &row, sizeof(row)) != 0) {
+						out[r] = row;
+						marks.push_back(static_cast<std::uint32_t>(r));
+					}
+				}
+			});
+			for (std::size_t c = 0; c < chunks; ++c)
+				for (const std::uint32_t r : boundChunkMarks[c])
+					rootBounds.Mark(r);
+		}
+
+		void BoundsSend(Api::FrameRowSetProducer& a_producer)
+		{
+			a_producer.Send(rootBounds);
+		}
+	}
+
+	void RegisterRootBounds(Api::InstallContext& a_context)
+	{
+		boundsPool = a_context.RegisterFrameRowSet({ .name = "fade-root-bounds", .stride = sizeof(FadeRootBound), .kick = &BoundsKick, .sample = &BoundsSample, .send = &BoundsSend, .require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return Extensions::RootListOf(a_requirements.tables).Size(); } });
+	}
+
+	std::uint32_t RootBoundsIndex()
+	{
+		return FrameValues::Get().RowSetIndex(boundsPool);
+	}
+
+	const std::vector<FadeRootBound>& ProducerRootBounds()
+	{
+		return rootBounds.Get();
+	}
+}
