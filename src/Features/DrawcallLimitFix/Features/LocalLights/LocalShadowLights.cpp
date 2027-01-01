@@ -155,10 +155,13 @@ namespace DCLF
 			plain = CapturePlainLights(nullptr);
 		if (!plain)
 			return count;
+		const auto place = [&](const PlainLights::Light& a_light, float (&a_position)[3]) {
+			if (!blends || !PlainLightTrack().Evaluate(a_light.key, a_position))
+				std::ranges::copy(a_light.position, a_position);
+		};
 		const auto put = [&](const PlainLights::Light& a_light) {
 			auto& out = a_out[count++];
-			if (!blends || !PlainLightTrack().Evaluate(a_light.key, out.position))
-				std::ranges::copy(a_light.position, out.position);
+			place(a_light, out.position);
 			out.radius = a_light.radius;
 			std::ranges::copy(a_light.color, out.color);
 			out.shadowMaskIndex = ~0u;
@@ -171,7 +174,18 @@ namespace DCLF
 		}
 		const auto drawnEye = ::Snapshot::FrameCamera::DrawnEye();
 		const float eye[3]{ drawnEye.x, drawnEye.y, drawnEye.z };
-		for (const auto index : NearestLights(std::span<const PlainLights::Light>(plain->lights), eye, room))
+		// By the positions this render draws, as the eye is this render's.
+		struct Sphere
+		{
+			float position[3];
+			float radius;
+		};
+		std::vector<Sphere> spheres(plain->lights.size());
+		for (std::size_t i = 0; i < spheres.size(); ++i) {
+			place(plain->lights[i], spheres[i].position);
+			spheres[i].radius = plain->lights[i].radius;
+		}
+		for (const auto index : NearestLights(std::span<const Sphere>(spheres), eye, room))
 			put(plain->lights[index]);
 		return count;
 	}
