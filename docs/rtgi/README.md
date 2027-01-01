@@ -256,7 +256,8 @@ views of the traced scene show what the probes see, without characters and loose
 reflections see. _Gathered Reflections_ gives every surface the reflection of the harmonics at their sharpest, or the
 ambient light that takes their place while _Reflections_ is off. _Probes: Reflections_ shows each probe as a ball that
 reflects what the probe holds, and _Probes: Perfect Reflections_ as a mirror with a traced ray per pixel, for
-comparison. The views share one shader, which is compiled when a view is first chosen.
+comparison. On the first person model the views of gathered light and reflections are flat: the game draws it later, and
+it reads the probes itself. The views share one shader, which is compiled when a view is first chosen.
 
 _Match With Screen_ compares the first hit of a camera ray with the depth buffer, which finds missing or misplaced
 objects.
