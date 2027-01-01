@@ -706,7 +706,7 @@ void RTGI::SetupResources()
 			tracker->Stop();
 		UseGameOcclusion(true);
 		KeepReflectionPass(false);
-		globals::deferred->ClearShaderCache();  // They were compiled for RTGI
+		globals::shaderCache->Clear();  // They were compiled for RTGI
 	}
 }
 
