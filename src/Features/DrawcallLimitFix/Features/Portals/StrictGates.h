@@ -43,7 +43,10 @@ namespace DCLF::Portals
 	 */
 	bool GateFactsOf(const void* a_object, ScenePublish::GateFacts& a_out);
 
-	/** @brief a_object's gating ancestors, itself included, top-down. Empty (open everywhere) for a miss. Any thread. */
+	/**
+	 * @brief a_object's gating ancestors, itself included, top-down. Empty (open everywhere) for a miss. The rooms' programs are FrameContext's, so
+	 * only the render owner and the walk's thread may call it.
+	 */
 	void ChainOf(const void* a_object, GateChain& a_out);
 
 	/**
