@@ -1,7 +1,7 @@
 // ISTemporalAA_Water (TAA_BLEND_WATER): vanilla's TAA form that CS's ISTemporalAA.hlsl does not rewrite, and which it includes.
 //
 // The engine uploads PerGeometry as one 0x60-byte block (AE 108791), not by name, so its rows are fixed. Their values come
-// from AE 107278: c0 inverse size and the dynamic-resolution UV limit, c1 the jitter, c2 the four neighbour weights,
+// from AE 107278: c0 inverse size and the dynamic-resolution UV limit, c1 the jitter and CS's history reset, c2 the four neighbour weights,
 // c3 one texel's UV step, c4 the blend weights, c5 the near and far planes, the menu flag and the mask threshold.
 //
 // waterMask (t5) is the normals target, whose z marks water. FrameBuffer is the PerFrame the engine's draw had bound.
@@ -18,7 +18,7 @@ ISTEMPORALAA_FORM_ORG_RESOURCES(ORG_RESOURCE)
 
 #if defined(PSHADER)
 static float4 InverseSize_MaxUV = OrgEngineRow(PerGeometryAt, 0);
-static float4 UVOffset_SampleWeight8_Zero = OrgEngineRow(PerGeometryAt, 1);
+static float4 UVOffset_SampleWeight8_Reset = OrgEngineRow(PerGeometryAt, 1);  // w: the history holds nothing to blend with (CS's, the engine leaves it zero)
 static float4 SampleWeights0123 = OrgEngineRow(PerGeometryAt, 2);
 static float4 SampleWeights4567 = OrgEngineRow(PerGeometryAt, 3);
 static float4 LowFrequency_HighFrequency_Sharpen_Overlay = OrgEngineRow(PerGeometryAt, 4);
@@ -94,6 +94,9 @@ TAA_FORM_OUTPUT main(float4 position : SV_POSITION0, float2 texCoord : TEXCOORD0
 #	ifdef HDR_OUTPUT
 	history.x = DecodeFeedbackLuma(history.x);
 #	endif
+	const bool reset = UVOffset_SampleWeight8_Reset.w != 0.0;
+	if (reset)
+		history = 0.0;
 
 	// The neighbourhood's colours whose lumas are the nearest above and below the history's.
 	static const float Highest = 1.001, Lowest = -0.001;
@@ -130,7 +133,7 @@ TAA_FORM_OUTPUT main(float4 position : SV_POSITION0, float2 texCoord : TEXCOORD0
 	const float waterAmount = waterMask.Sample(waterMaskSampler, centerUV).z;
 	const bool isEffect = NearFar_Menu_EffectThreshold.w < effects.x;
 	const bool isWater = !isEffect && 0.0001 < waterAmount;
-	const bool noHistory = any(previousUV >= 1.0) || 0.0 >= min(previousUV.x, previousUV.y) || NearFar_Menu_EffectThreshold.w < effects.y;
+	const bool noHistory = reset || any(previousUV >= 1.0) || 0.0 >= min(previousUV.x, previousUV.y) || NearFar_Menu_EffectThreshold.w < effects.y;
 	float3 blurred = colors[Left] * SampleWeights0123.z;
 	blurred = colors[BottomLeft] * SampleWeights0123.w + blurred;
 	blurred = colors[Bottom] * SampleWeights0123.y + blurred;
