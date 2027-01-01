@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <cstring>
 #include <fmt/ranges.h>
@@ -204,27 +205,34 @@ namespace DCLF::Features::Landscape
 			return {};
 		}
 
-		/** @brief A texture the engine has not loaded yet is watched, and its load captures the quads again. */
-		Views ViewsOf(const LandscapeSeamsFix::Resources& a_source)
+		struct SourceViews
 		{
 			Views views{};
+			std::bitset<kViews> loading;  // a texture without a view yet. The other null views are of layers that have no such texture.
+		};
+
+		/** @brief A texture the engine has not loaded yet is watched, and its load captures the quads again. */
+		SourceViews ViewsOf(const LandscapeSeamsFix::Resources& a_source)
+		{
+			SourceViews out;
 			// The slots before kFirstTexture stay null, since the quad table holds the data and the weights.
-			const auto viewOf = [](const RE::NiSourceTexturePtr& a_texture) -> ID3D11ShaderResourceView* {
+			const auto take = [&](std::size_t a_slot, const RE::NiSourceTexturePtr& a_texture) {
 				if (!a_texture)
-					return nullptr;
+					return;
 				auto* view = MaterialPort::ViewOf(a_texture.get());
 				if (!view) {
 					MaterialWrites::WatchTextureLoad(a_texture.get(), Bindings().loads);
 					view = MaterialPort::ViewOf(a_texture.get());
 				}
-				return view;
+				out.views[a_slot] = view;
+				out.loading[a_slot] = !view;
 			};
 			for (std::size_t extra = 0; extra < a_source.extras.size(); ++extra) {
 				for (std::size_t t = 0; t < a_source.extras[extra].size(); ++t)
-					views[2 + extra * LandscapeSeamsFix::TexturesPerExtra + t] = viewOf(a_source.extras[extra][t]);
-				views[kHeightViews + extra] = viewOf(a_source.displacements[extra]);
+					take(2 + extra * LandscapeSeamsFix::TexturesPerExtra + t, a_source.extras[extra][t]);
+				take(kHeightViews + extra, a_source.displacements[extra]);
 			}
-			return views;
+			return out;
 		}
 
 		/**
@@ -262,7 +270,7 @@ namespace DCLF::Features::Landscape
 			}
 			auto [entry, inserted] = captured.try_emplace(a_slot);
 			auto& previous = entry->second;
-			const Views views = ViewsOf(*source);
+			const auto [views, loading] = ViewsOf(*source);
 			previous.wanted = views;
 			const bool sameGeometry = previous.geometry == geometry;
 			previous.geometry = geometry;
@@ -284,7 +292,8 @@ namespace DCLF::Features::Landscape
 			for (std::size_t t = kFirstTexture; t < views.size(); ++t) {
 				// The same view keeps its last binding while a new window is asked for. A new window captures the quad again.
 				const GpuTextures::Binding held = previous.views[t] == views[t] ? previous.bindings[t] : GpuTextures::Binding{};
-				bindings[t] = BindView(views[t], &held);
+				if (!loading[t])
+					bindings[t] = BindView(views[t], &held);
 				valid &= bindings[t].index != GpuTextures::kInvalid;
 			}
 			// The last complete value still holds the old resources, so it is drawn until every texture of the new source is bound.
