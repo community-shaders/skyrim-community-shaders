@@ -1,5 +1,6 @@
 #include "GrassMeshLibrary.h"
 #include "Features/GrassLighting.h"
+#include "GrassLODGenerator.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "Utils/VertexView.h"
 
@@ -20,11 +21,11 @@ std::string GrassMeshLibrary::StemOf(const char* path)
 
 GrassMeshLibrary::RegisteredMesh& GrassMeshLibrary::RegisterMesh(const char* modelPath)
 {
-	const auto stem = StemOf(modelPath);
+	// Meshes in different folders can share a file name.
 	std::scoped_lock lock(meshMutex);
-	auto [entry, inserted] = meshes.try_emplace(stem);
+	auto [entry, inserted] = meshes.try_emplace(modelPath);
 	if (inserted)
-		entry->second.stem = stem;
+		entry->second.stem = StemOf(modelPath);
 
 	return entry->second;
 }
@@ -210,8 +211,9 @@ ID3D11ComputeShader* GrassMeshLibrary::GetDetectCS()
 	return detectCS.get();
 }
 
-void GrassMeshLibrary::EnsureLODMeshes(RegisteredMesh& mesh)
+void GrassMeshLibrary::EnsureLODMeshes(const GrassDrawResources& source, bool generateMissing)
 {
+	auto& mesh = *source.key.mesh;
 	for (uint32_t tier = 0; tier < (uint32_t)LODTier::kCount; ++tier) {
 		auto& entry = mesh.lodMeshes[tier];
 		if (entry.state != LoadState::kUnrequested)
@@ -222,11 +224,24 @@ void GrassMeshLibrary::EnsureLODMeshes(RegisteredMesh& mesh)
 			loader = std::make_unique<BS::thread_pool<>>(1);
 
 		loader->detach_task([this, target = &mesh, tier = (LODTier)tier] {
-			LODLoadResult result{ target, tier, {} };
+			LODLoadResult result{ target, &target->lodMeshes[(size_t)tier], {} };
 			LoadLODMesh(result.mesh, target->stem, tier);
 			std::scoped_lock lock(resultMutex);
 			results.push_back(std::move(result));
 		});
+	}
+
+	if (generateMissing && mesh.generated.state == LoadState::kUnrequested &&
+		std::ranges::all_of(mesh.lodMeshes, [](const LODMesh& entry) { return entry.state == LoadState::kUnavailable; })) {
+		auto capture = GrassLODGenerator::Capture(source);
+		mesh.generated.state = capture ? LoadState::kQueued : LoadState::kUnavailable;
+		if (capture) {
+			loader->detach_task([this, target = &mesh, capture = std::move(*capture)]() mutable {
+				GrassLODGenerator::Build(capture, target->stem);
+				std::scoped_lock lock(resultMutex);
+				results.push_back({ target, &target->generated, std::move(capture.lod) });
+			});
+		}
 	}
 }
 
@@ -246,7 +261,7 @@ void GrassMeshLibrary::CommitLoadedLODMeshes()
 		++lodGeneration;
 
 	for (auto& result : done) {
-		auto& entry = result.target->lodMeshes[(size_t)result.tier];
+		auto& entry = *result.entry;
 		if (!result.target->activeBuckets || result.mesh.state != LoadState::kReady) {
 			// Release unused model trees and keep failed loads cached.
 			entry = {};
@@ -262,14 +277,17 @@ void GrassMeshLibrary::CommitLoadedLODMeshes()
 	done.clear();
 }
 
-const GrassMeshLibrary::LODMesh* GrassMeshLibrary::GetLODMesh(const RegisteredMesh& mesh, LODTier tier)
+const GrassMeshLibrary::LODMesh* GrassMeshLibrary::GetLODMesh(const RegisteredMesh& mesh, LODTier tier, bool allowGenerated)
 {
 	const auto& entries = mesh.lodMeshes;
 	if (entries[(size_t)tier].state == LoadState::kReady)
 		return &entries[(size_t)tier];
 
 	const auto& middle = entries[(size_t)LODTier::kMiddle];
-	return tier == LODTier::kFar && middle.state == LoadState::kReady ? &middle : nullptr;
+	if (tier == LODTier::kFar && middle.state == LoadState::kReady)
+		return &middle;
+
+	return allowGenerated && mesh.generated.state == LoadState::kReady ? &mesh.generated : nullptr;
 }
 
 void GrassMeshLibrary::ReleaseMesh(RegisteredMesh& mesh)
@@ -343,8 +361,8 @@ void GrassMeshLibrary::LoadLODMesh(LODMesh& entry, const std::string& stem, LODT
 			auto* rd = grd.rendererData;
 
 			if (rd && rd->vertexBuffer && rd->indexBuffer) {
-				entry.vertexBuffer = reinterpret_cast<ID3D11Buffer*>(rd->vertexBuffer);
-				entry.indexBuffer = reinterpret_cast<ID3D11Buffer*>(rd->indexBuffer);
+				entry.vertexBuffer.copy_from(reinterpret_cast<ID3D11Buffer*>(rd->vertexBuffer));
+				entry.indexBuffer.copy_from(reinterpret_cast<ID3D11Buffer*>(rd->indexBuffer));
 				// Match the source grass instancing flags while retaining the LOD vertex format.
 				entry.vertexDesc = *reinterpret_cast<const uint64_t*>(&grd.vertexDesc) | 0x8000000000000080ull;
 				entry.vertexStride = VertexStrideFromDesc(entry.vertexDesc);

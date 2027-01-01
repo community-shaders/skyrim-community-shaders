@@ -540,7 +540,7 @@ void GrassBucketStore::UploadPending(ID3D11DeviceContext* ctx)
 	if (frameParams.enableMeshLOD) {
 		for (auto* bucket : pendingUploads) {
 			if (bucket->HasPendingSlices())
-				meshLibrary.EnsureLODMeshes(*bucket->drawResources.key.mesh);
+				meshLibrary.EnsureLODMeshes(bucket->drawResources, frameParams.generateLODs);
 		}
 	}
 

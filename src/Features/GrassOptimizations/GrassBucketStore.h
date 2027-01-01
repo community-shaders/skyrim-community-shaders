@@ -25,6 +25,7 @@ public:
 		bool enableMeshLOD = false;
 		bool enableMidLOD = false;
 		bool enableFarLOD = false;
+		bool generateLODs = false;
 		float fadeStart = 0.0f;  // Slices uploaded this frame begin fading in at this time.
 	};
 

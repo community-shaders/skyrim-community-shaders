@@ -47,6 +47,7 @@ public:
 		float OcclusionTightness = 0.9f;
 		float CollisionDistance = 2048.0f;
 		bool EnableMeshLOD = true;
+		bool GenerateMissingLODs = true;
 		bool EnableMidLOD = true;
 		float MidLODPixelSize = 25.0f;
 		bool EnableFarLOD = true;

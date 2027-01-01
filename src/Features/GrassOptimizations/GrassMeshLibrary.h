@@ -35,13 +35,13 @@ public:
 		kReady
 	};
 
-	/** @brief Retains a mesh loaded from meshes\LOD\Grass\<stem>_LOD0.nif or <stem>_LOD1.nif. */
+	/** @brief Retains a mesh loaded from meshes\LOD\Grass\<stem>_LOD0.nif or <stem>_LOD1.nif, or one generated without either. */
 	struct LODMesh
 	{
-		RE::NiPointer<RE::NiAVObject> modelRoot;
+		RE::NiPointer<RE::NiAVObject> modelRoot;                     // Null for a generated mesh.
 		const RE::BSLightingShaderMaterialBase* material = nullptr;  // Null without a diffuse texture.
-		ID3D11Buffer* vertexBuffer = nullptr;
-		ID3D11Buffer* indexBuffer = nullptr;
+		winrt::com_ptr<ID3D11Buffer> vertexBuffer;
+		winrt::com_ptr<ID3D11Buffer> indexBuffer;
 		uint32_t indexCount = 0;
 		float boundExtent = 0.0f;
 		float canopyHeight = 1.0f;
@@ -59,12 +59,13 @@ public:
 	/** @brief Mesh-cost scale for a mesh drawing this many indices; eight triangles cost one. */
 	static float MeshCost(uint32_t indexCount) { return std::sqrt(std::max(1.0f, (float)indexCount / 24.0f)); }
 
-	/** @brief Stable identity and render-thread LOD state for a mesh stem. */
+	/** @brief Stable identity and render-thread LOD state for a grass model. */
 	struct RegisteredMesh
 	{
 		std::string stem;
 		uint32_t activeBuckets = 0;
 		std::array<LODMesh, (size_t)LODTier::kCount> lodMeshes;
+		LODMesh generated;  // Serves both tiers when neither file loads. Kept while unused, as it is only a few KB.
 	};
 
 	/** @brief Returns a stable mesh registration for a model path. */
@@ -82,14 +83,14 @@ public:
 	/** @brief Releases the classification shader and allows a failed compile to retry. */
 	void ClearShaderCache();
 
-	/** @brief Queues missing LODs without blocking instance preparation or allocation. */
-	void EnsureLODMeshes(RegisteredMesh& mesh);
-	/** @brief Publishes completed model loads on the render thread. */
+	/** @brief Queues missing LODs without blocking instance preparation, generating one when the grass has no LOD file. */
+	void EnsureLODMeshes(const GrassDrawResources& source, bool generateMissing);
+	/** @brief Publishes completed model loads and generated meshes on the render thread. */
 	void CommitLoadedLODMeshes();
 	/** @brief Advances whenever committed loads change which LOD meshes are available. */
 	uint32_t GetLODGeneration() const { return lodGeneration; }
-	/** @brief Returns a ready tier, with the middle mesh serving an unavailable far tier. */
-	static const LODMesh* GetLODMesh(const RegisteredMesh& mesh, LODTier tier);
+	/** @brief Returns a ready tier, with the middle mesh serving an unavailable far tier and a generated mesh serving both. */
+	static const LODMesh* GetLODMesh(const RegisteredMesh& mesh, LODTier tier, bool allowGenerated);
 	/** @brief Evicts ready LODs after the last bucket releases the mesh, retaining failed-load results. */
 	void ReleaseMesh(RegisteredMesh& mesh);
 
@@ -108,7 +109,7 @@ private:
 	struct LODLoadResult
 	{
 		RegisteredMesh* target;
-		LODTier tier;
+		LODMesh* entry;  // The target's tier or generated mesh to fill.
 		LODMesh mesh;
 	};
 

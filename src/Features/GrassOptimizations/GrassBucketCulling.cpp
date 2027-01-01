@@ -688,8 +688,8 @@ uint32_t GrassOptimizations::DispatchWidth(uint32_t groupCount)
 
 void GrassBucketStore::PrepareBucket(GrassBucket& bucket)
 {
-	const uint32_t lodState = (meshLibrary.GetLODGeneration() << 3) | (frameParams.enableMeshLOD ? 1u : 0u) | (frameParams.enableMidLOD ? 2u : 0u) |
-	                          (frameParams.enableFarLOD ? 4u : 0u);
+	const uint32_t lodState = (meshLibrary.GetLODGeneration() << 4) | (frameParams.enableMeshLOD ? 1u : 0u) | (frameParams.enableMidLOD ? 2u : 0u) |
+	                          (frameParams.enableFarLOD ? 4u : 0u) | (frameParams.generateLODs ? 8u : 0u);
 
 	if (bucket.preparedLODState != lodState) {
 		bucket.preparedLODState = lodState;
@@ -700,11 +700,12 @@ void GrassBucketStore::PrepareBucket(GrassBucket& bucket)
 		bucket.boundExtent = DirectX::XMVectorGetX(DirectX::XMVector3Length(center)) + draw.modelRadius;
 
 		if (frameParams.enableMeshLOD) {
-			meshLibrary.EnsureLODMeshes(*bucket.drawResources.key.mesh);
+			const auto& mesh = *bucket.drawResources.key.mesh;
+			meshLibrary.EnsureLODMeshes(bucket.drawResources, frameParams.generateLODs);
 			if (frameParams.enableMidLOD)
-				bucket.lodMeshes[0] = meshLibrary.GetLODMesh(*bucket.drawResources.key.mesh, GrassMeshLibrary::LODTier::kMiddle);
+				bucket.lodMeshes[0] = meshLibrary.GetLODMesh(mesh, GrassMeshLibrary::LODTier::kMiddle, frameParams.generateLODs);
 			if (frameParams.enableFarLOD)
-				bucket.lodMeshes[1] = meshLibrary.GetLODMesh(*bucket.drawResources.key.mesh, GrassMeshLibrary::LODTier::kFar);
+				bucket.lodMeshes[1] = meshLibrary.GetLODMesh(mesh, GrassMeshLibrary::LODTier::kFar, frameParams.generateLODs);
 			for (const auto* lod : bucket.lodMeshes) {
 				if (lod)
 					bucket.boundExtent = std::max(bucket.boundExtent, lod->boundExtent);
