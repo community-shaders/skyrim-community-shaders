@@ -159,8 +159,18 @@ namespace Simulation::Physics
 			return;
 		const float want = *g_stepTime + *g_carry;
 		const float size = want / static_cast<float>(*g_maxSteps);
-		if (size > 1.0f / 30.0f)
+		constexpr float kLongestStep = 1.0f / 30.0f;
+		if (size > kLongestStep) {
+			// A single long pass loses time here as it does in the engine. A rate this low loses some in every lane step.
+			static std::uint32_t s_loggedRate = 0;
+			const auto rate = Lane::GetRate();
+			if (1.0f / static_cast<float>(rate) >= kLongestStep * static_cast<float>(*g_maxSteps) && std::exchange(s_loggedRate, rate) != rate)
+				logger::warn(
+					"[Physics] physics run slower than the game: at an NPC Simulation Rate of {} Hz a step needs {:.0f} ms of physics, and uMaxNumPhysicsStepsPerUpdate={} "
+					"in the [HAVOK] section of Skyrim.ini allows {:.0f} ms. Set the ini value to its default of 3, or the rate above 30 Hz",
+					rate, 1000.0f / static_cast<float>(rate), *g_maxSteps, 1000.0f * kLongestStep * static_cast<float>(*g_maxSteps));
 			return;
+		}
 		*g_stepSize = (std::max)(*g_stepSize, size);
 		*g_stepTime = want;
 		*g_carry = 0.0f;

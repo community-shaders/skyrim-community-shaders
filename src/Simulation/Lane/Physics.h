@@ -69,7 +69,7 @@ namespace Simulation::Physics
 	 * @brief Main thread, right after a lane step's bhkWorld::SetFrameDelta call: gives the step its whole time. Havok takes at most
 	 * uMaxNumPhysicsStepsPerUpdate psi steps no longer than the step size, which SSE Display Tweaks sets from the main passes' frame time. The rest of a
 	 * lane step's time would go to the carry, which the main-only passes' SetFrameDelta calls spend, and physics would run 20-25% slow. So its psi steps
-	 * get longer, up to 1/30 s.
+	 * get longer, up to 1/30 s. With the engine's 3 steps that is enough for every lane rate. A lane rate that an ini value of 1 is too low for is logged.
 	 */
 	void KeepLaneStepTime() noexcept;
 }
