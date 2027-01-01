@@ -113,9 +113,10 @@ namespace SceneRenderer
 			bool culled = false;                                                 // the culls were seen for this root
 			std::uint64_t changes = 0;                                           // of bits or membership
 			std::uint64_t capturedChanges = ~0ull;                               // changes as capturedBits was taken
-			std::vector<std::pair<const RE::NiAVObject*, bool>> capturedBits;    // as the last capture listed them, in node order
 		} subtree;
-		std::uint64_t rootBitsSerial = 0;  // FrameGlobals::viewRootBits, with subtree
+		// The members as the last capture listed them, in node order. Apart from subtree, which starts over with each root.
+		std::vector<std::pair<const RE::NiAVObject*, bool>> capturedBits;
+		std::uint64_t rootBitsSerial = 0;  // FrameGlobals::viewRootBits, with capturedBits
 
 		bool CulledBit(const SubtreeNode& a_node) { return subtree.culled && a_node.saved ? a_node.culled : a_node.hidden; }
 
@@ -344,13 +345,17 @@ namespace SceneRenderer
 						g->cullHidden.emplace_back(node.key, CulledBit(node));
 				if (std::exchange(subtree.capturedChanges, subtree.changes) != subtree.changes) {
 					const std::span bits(g->cullHidden.begin() + listed, g->cullHidden.end());
-					if (!std::ranges::equal(bits, subtree.capturedBits)) {
-						subtree.capturedBits.assign(bits.begin(), bits.end());
+					if (!std::ranges::equal(bits, capturedBits)) {
+						capturedBits.assign(bits.begin(), bits.end());
 						++rootBitsSerial;
 					}
 				}
 				std::inplace_merge(g->cullHidden.begin(), g->cullHidden.begin() + listed, g->cullHidden.end());
 				g->firstPersonGeometry = subtree.geometry;
+			} else if (!capturedBits.empty()) {
+				// The root is gone, and its members' own bits count again.
+				capturedBits.clear();
+				++rootBitsSerial;
 			}
 		}
 		g->viewRootBits = rootBitsSerial;
