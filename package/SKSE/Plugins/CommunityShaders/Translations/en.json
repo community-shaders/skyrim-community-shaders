@@ -2965,6 +2965,8 @@
     "feature.post_processing.color_grading.input_mid_level": "Input Mid-Level",
     "feature.post_processing.color_grading.lift": "Lift",
     "feature.post_processing.color_grading.lift_gamma_gain": "Lift Gamma Gain",
+    "feature.post_processing.color_grading.lift_gamma_gain_skipped_hdr": "Lift Gamma Gain only works on SDR output, so it is skipped while HDR is on.",
+    "feature.post_processing.color_grading.lift_gamma_gain_skipped_ldr": "Lift Gamma Gain is skipped because Skip LDR Color Grading is on.",
     "feature.post_processing.color_grading.linear_section_length": "Linear Section Length",
     "feature.post_processing.color_grading.linear_section_start": "Linear Section Start",
     "feature.post_processing.color_grading.log_type": "Log Type",

@@ -379,6 +379,15 @@ namespace
 		return period < static_cast<size_t>(kPeriodCount) ? static_cast<PeriodMask>(1u << period) : kAllPeriods;
 	}
 
+	/// A flat page spans the whole day, but only the running period of a periodic layer reaches the
+	/// scene, so folding all six would let an off-hours entry answer for right now.
+	PeriodMask PagePeriodMask(const SceneContextId& a_page)
+	{
+		return a_page.period == TimeOfDayPeriod::Count ?
+		           LivePeriodMask() :
+		           static_cast<PeriodMask>(1u << static_cast<int>(a_page.period));
+	}
+
 	/// Highest-ranking layer one context supplies at an address, folded across the periods asked for:
 	/// a user entry outranks a tombstone, which outranks an overwrite.
 	SettingLayer FoldContextLayer(const SceneContextId& a_context, const std::string& a_feature,
@@ -432,6 +441,20 @@ namespace
 		return supplier;
 	}
 
+	/** @brief What a page falls back on at an address it supplies nothing for: the highest lower layer, else the base.
+	 *  @return Null when the live member already holds that base. */
+	const json* FindFallbackValue(const SceneContextId& a_page, const SceneSettingsManager::SettingIdentity& a_setting)
+	{
+		const auto periods = PagePeriodMask(a_page);
+		for (const auto& lower : GetLowerContexts(a_page)) {
+			// A tombstone below only empties its own context, so the layers under it still supply.
+			const auto* supplier = FindSupplyingEntry(lower, a_setting, periods);
+			if (supplier && !supplier->deleted)
+				return &supplier->value;
+		}
+		return SceneSettingsManager::GetSingleton()->FindAppliedBaseline(a_setting);
+	}
+
 	/** @brief The value the last Baseline pack applying to a setting gives it, or null.
 	 *  Later packs merge over earlier ones, so the last to hold the key is the one in effect.
 	 *  @param a_packId Receives the pack supplying the value. */
@@ -467,6 +490,13 @@ namespace
 		feature->ApplyContextualDefaults(a_storage);
 		return SceneSettingsInternal::GetCatalogSerializedValue(a_storage, a_setting);
 	}
+}
+
+const json* SceneWidgetBinding::FindPageValue(const SceneSettingsManager::SceneContextId& a_page,
+	const SceneSettingsManager::SettingIdentity& a_setting)
+{
+	const auto* supplier = FindSupplyingEntry(a_page, a_setting, PagePeriodMask(a_page));
+	return supplier && !supplier->deleted ? &supplier->value : FindFallbackValue(a_page, a_setting);
 }
 
 SceneWidgetBinding::Guard::Guard(const char* a_label, const Value& a_value, GutterPolicy a_policy) :
@@ -803,11 +833,7 @@ SceneSettingsManager::SettingLayer SceneWidgetBinding::Guard::ResolveWinningLaye
 
 std::uint8_t SceneWidgetBinding::Guard::CoveredPeriodMask() const
 {
-	// A flat page spans the whole day, but only the running period of a periodic layer reaches the
-	// scene, so folding all six would let an off-hours entry answer for right now.
-	if (contextId.period == TimeOfDayPeriod::Count)
-		return LivePeriodMask();
-	return static_cast<PeriodMask>(1u << armedSlot);
+	return PagePeriodMask(contextId);
 }
 
 SceneSettingsManager::SettingLayer SceneWidgetBinding::Guard::ResolveLowerLayer() const
@@ -961,17 +987,7 @@ void SceneWidgetBinding::Guard::StoreHoldingValue()
 
 const json* SceneWidgetBinding::Guard::ResolveFallbackValue(const Component& a_component) const
 {
-	auto* manager = SceneSettingsManager::GetSingleton();
-	const auto setting = ComponentIdentity(a_component);
-
-	const auto periods = CoveredPeriodMask();
-	for (const auto& lower : GetLowerContexts(contextId)) {
-		// A tombstone below only empties its own context, so the layers under it still supply.
-		const auto* supplier = FindSupplyingEntry(lower, setting, periods);
-		if (supplier && !supplier->deleted)
-			return &supplier->value;
-	}
-	return manager->FindAppliedBaseline(setting);
+	return FindFallbackValue(contextId, ComponentIdentity(a_component));
 }
 
 void SceneWidgetBinding::Guard::WriteComponent(void* a_storage, const Component& a_component, const json& a_stored) const
@@ -1181,8 +1197,8 @@ void SceneWidgetBinding::Guard::EnableOverride()
 
 bool SceneWidgetBinding::Guard::TryEnableOverrideFromGesture()
 {
-	// The hover test below accepts disabled controls, so a panel locked to defaults must refuse here.
-	if (Util::AreSettingsShowingDefaults())
+	// The hover test below accepts disabled controls, so a locked panel or a control its feature greys must refuse here.
+	if (Util::AreSettingsShowingDefaults() || (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled))
 		return false;
 	// Only states where the left checkbox is off and ticking it starts editing.
 	if (state != State::Paused && state != State::Absent && state != State::Overwritten &&
