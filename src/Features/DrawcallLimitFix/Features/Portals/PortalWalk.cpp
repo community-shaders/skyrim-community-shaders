@@ -760,8 +760,10 @@ namespace DCLF
 			Program start;
 			Reset(start);
 			addOccluders(start, a_startRoom, kRoomOccluders);
-			if (FindRoom(a_startRoom) < 0)
-				frame.rooms[AddRoom(a_startRoom)] = std::move(start);
+			// An earlier walk may have reached this room through a portal. The start is in it, so its own program replaces that one, as
+			// the engine's map insert does (AE 76122).
+			const auto found = FindRoom(a_startRoom);
+			frame.rooms[found < 0 ? AddRoom(a_startRoom) : static_cast<std::uint32_t>(found)] = std::move(start);
 		}
 		std::deque<const void*> queue{ a_startRoom };
 		while (!queue.empty()) {
