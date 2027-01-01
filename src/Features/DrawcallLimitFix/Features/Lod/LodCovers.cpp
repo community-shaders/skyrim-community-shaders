@@ -271,6 +271,17 @@ namespace DCLF::Features::Lod::Covers
 			}
 		}
 
+		/** @brief Whether another cover still keeps one of the references out of the picture. Each is held by the cover that saw it first. */
+		bool HeldByAnother(const Cover& a_cover, std::span<const RE::NiPointer<RE::NiAVObject>> a_roots)
+		{
+			return std::ranges::any_of(a_roots, [&](const auto& a_root) {
+				auto* fade = a_root->AsFadeNode();
+				if (!fade || std::bit_cast<std::uint32_t>(fade->GetFadeAmount()) != std::bit_cast<std::uint32_t>(kHeldAmount))
+					return false;
+				return std::ranges::any_of(covers, [&](const Cover& a_other) { return &a_other != &a_cover && std::ranges::contains(a_other.held, a_root, &Held::root); });
+			});
+		}
+
 		void ReleaseHeld(Cover& a_cover)
 		{
 			for (const auto& held : a_cover.held) {
@@ -602,17 +613,22 @@ namespace DCLF::Features::Lod::Covers
 							ReleaseHeld(cover);
 						continue;
 					}
+					std::vector<RE::NiPointer<RE::NiAVObject>> large;
+					if (cover.kind == Kind::LargeReferences) {
+						CollectLarge(*a_manager.worldSpace, cover.x, cover.y, true, large);
+						// The cell's cover can hold some of them, and lets go once the cell's LOD hides. The large references' LOD stays until then.
+						if (HeldByAnother(cover, large))
+							continue;
+					}
 					cover.whole = true;
 					ReleaseHeld(cover);
 					if (cover.kind == Kind::Cell) {
 						cells.push_back(cover.cell);
 						// The cell's LOD hides now, so its large references can't wait any longer for the ones that are not there.
-						if (auto* large = Find(Kind::LargeReferences, cover.x, cover.y))
-							ReleaseHeld(*large);
+						if (auto* largeCover = Find(Kind::LargeReferences, cover.x, cover.y))
+							ReleaseHeld(*largeCover);
 					} else {
-						std::vector<RE::NiPointer<RE::NiAVObject>> roots;
-						CollectLarge(*a_manager.worldSpace, cover.x, cover.y, true, roots);
-						EndFadeIn(roots);
+						EndFadeIn(large);
 					}
 				}
 			}
