@@ -118,7 +118,7 @@ void CloudStormManager::Update(TextureManager& textures, const CloudTexture& pat
 		activation.clear();
 		activeWorldspace.clear();
 		storms.wind.clear();
-		replacement.reset();
+		storms.replacement.reset();
 		key.reset();
 		storms.altitude = float2{};
 		return;
@@ -160,7 +160,7 @@ void CloudStormManager::Update(TextureManager& textures, const CloudTexture& pat
 	const auto previousIds = std::exchange(activeIds, {});
 	const auto previousStorms = std::exchange(storms.active, {});
 	const auto previousWind = std::exchange(storms.wind, {});
-	replacement.reset();
+	storms.replacement.reset();
 	storms.altitude = float2{ FLT_MAX, -FLT_MAX };
 	auto next = std::make_shared<Replacement>();
 	std::vector<std::array<CloudTexture, 5>> sources;
@@ -268,7 +268,7 @@ void CloudStormManager::Update(TextureManager& textures, const CloudTexture& pat
 	key = std::move(nextKey);
 	lightingRevision = ~uint64_t(0);
 	if (!storms.active.empty())
-		replacement = std::move(next);
+		storms.replacement = std::move(next);
 	if (storms.active.empty()) {
 		storms.altitude = float2{};
 		return;
@@ -433,7 +433,7 @@ void CloudStormSet::CommitMotion()
 		wind[index].history = active[index].parcels;
 }
 
-bool CloudStormManager::Replacement::Replaces(const RE::BSGeometry* geometry) const
+bool CloudStormReplacement::Replaces(const RE::BSGeometry* geometry) const
 {
 	if (!geometry)
 		return false;
@@ -455,7 +455,7 @@ bool CloudStormManager::Replacement::Replaces(const RE::BSGeometry* geometry) co
 	return false;
 }
 
-bool CloudStormManager::Replacement::NamesTexture(std::string_view path) const
+bool CloudStormReplacement::NamesTexture(std::string_view path) const
 {
 	const auto normalize = [](char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
 	return std::ranges::any_of(textures, [&](const std::string& expected) {

@@ -49,10 +49,14 @@ public:
 	const CloudStormSet& Storms() const { return *storms; }
 	const VoxelCloudSet& Voxels() const { return *voxels; }
 
+	/** @brief What the drawn storms hide. Null while no storm can be drawn, so nothing is hidden before its replacement is there. */
+	std::shared_ptr<const CloudStormReplacement> Replacement() const { return drawable ? storms->replacement : nullptr; }
+
 private:
 	const LocalNdfPlacement* local = nullptr;
 	const CloudStormSet* storms = nullptr;
 	const VoxelCloudSet* voxels = nullptr;
+	bool drawable = false;  // a registration is adopted
 	// By map set, from the adopted one on.
 	std::map<std::uint64_t, LocalNdfPlacement> keptLocal;
 	std::map<std::uint64_t, CloudStormSet> keptStorms;

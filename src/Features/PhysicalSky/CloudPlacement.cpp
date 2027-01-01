@@ -31,6 +31,7 @@ void CloudPlacement::Bind(const LocalNdfManager& a_local, const CloudStormManage
 		for (auto& [_, set] : keptVoxels)
 			set = {};
 	}
+	drawable = a_adopted != nullptr;
 	if (!a_adopted) {
 		// A coming revision may still hold older maps, so nothing is dropped.
 		local = &a_local.Placement();

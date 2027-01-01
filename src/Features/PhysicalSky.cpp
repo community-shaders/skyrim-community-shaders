@@ -1881,7 +1881,7 @@ void PhysicalSky::BeginRender()
 		~Publish()
 		{
 			skySync.PublishWorkingLightColors(colors);
-			sky.skyReplacementSpec.Publish(sky.cbData.enabled ? sky.cloudStormManager.CurrentReplacement() : nullptr);
+			sky.skyReplacementSpec.Publish(sky.cbData.enabled ? sky.cloudPlacement.Replacement() : nullptr);
 		}
 	} publish{ *this, skySync, lightColors };
 
