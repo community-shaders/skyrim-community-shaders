@@ -238,7 +238,10 @@ namespace Util
 		// Before CS first sets it, the engine's value (from its INI) is the one in force.
 		if (!flag.known) {
 			const auto* shader = TemporalShader();
-			flag = { true, shader && shader->taaEnabled };
+			// Without the manager there is no value yet, so the next call asks again.
+			if (!shader)
+				return false;
+			flag = { true, shader->taaEnabled };
 		}
 		return flag.enabled;
 	}
@@ -246,9 +249,10 @@ namespace Util
 	void SetTemporal(bool enabled)
 	{
 		auto* shader = TemporalShader();
-		Temporal() = { true, shader && enabled };
-		if (shader)
-			shader->taaEnabled = enabled;
+		if (!shader)
+			return;
+		Temporal() = { true, enabled };
+		shader->taaEnabled = enabled;
 	}
 
 	void DisableVanillaTAA()
