@@ -1,5 +1,6 @@
 #include "GameSetting.h"
 #include "I18n/I18n.h"
+#include "Snapshot/EngineReads.h"
 
 #include "Utils/UI.h"
 
@@ -11,8 +12,8 @@ namespace Util
 	{
 		// List of INI setting collections to iterate over
 		std::vector<RE::SettingCollectionList<RE::Setting>*> collections = {
-			globals::game::iniSettingCollection,
-			globals::game::iniPrefSettingCollection,
+			CS_ENGINE_READ(Ini, globals::game::iniSettingCollection),
+			CS_ENGINE_READ(Ini, globals::game::iniPrefSettingCollection),
 		};
 
 		// Iterate over each collection and log the settings
@@ -24,7 +25,7 @@ namespace Util
 		}
 
 		// Retrieve and log settings from the GameSettingCollection
-		auto game = globals::game::gameSettingCollection;
+		auto game = CS_ENGINE_READ(Ini, globals::game::gameSettingCollection);
 		for (const auto& set : game->settings) {
 			logger::info("Game Setting {}", set.second->GetName());
 		}
@@ -47,10 +48,10 @@ namespace Util
 
 		// Initialize collections
 		std::vector<std::pair<RE::INISettingCollection*, std::string>> iniCollections = {
-			{ globals::game::iniSettingCollection, "INISettingCollection" },
-			{ globals::game::iniPrefSettingCollection, "INIPrefSettingCollection" }
+			{ CS_ENGINE_READ(Ini, globals::game::iniSettingCollection), "INISettingCollection" },
+			{ CS_ENGINE_READ(Ini, globals::game::iniPrefSettingCollection), "INIPrefSettingCollection" }
 		};
-		auto gameSettingCollection = globals::game::gameSettingCollection;
+		auto gameSettingCollection = CS_ENGINE_READ(Ini, globals::game::gameSettingCollection);
 
 		// Handle INI settings
 		for (const auto& [settingName, settingData] : settingsMap) {
@@ -113,10 +114,10 @@ namespace Util
 	{
 		if (ImGui::TreeNode(treeName.c_str())) {  // Create a tree node
 			std::vector<std::pair<RE::INISettingCollection*, std::string>> iniCollections = {
-				{ globals::game::iniSettingCollection, "INISettingCollection" },
-				{ globals::game::iniPrefSettingCollection, "INIPrefSettingCollection" }
+				{ CS_ENGINE_READ(Ini, globals::game::iniSettingCollection), "INISettingCollection" },
+				{ CS_ENGINE_READ(Ini, globals::game::iniPrefSettingCollection), "INIPrefSettingCollection" }
 			};
-			auto gameSettingCollection = globals::game::gameSettingCollection;
+			auto gameSettingCollection = CS_ENGINE_READ(Ini, globals::game::gameSettingCollection);
 
 			for (const auto& [settingName, settingData] : settingsMap) {
 				// Handle INI and INIPref settings
@@ -259,13 +260,13 @@ namespace Util
 
 	void SaveGameSettings(const std::map<std::string, GameSetting>& settingsMap)
 	{
-		auto ini = globals::game::iniSettingCollection;
+		auto ini = CS_ENGINE_READ(Ini, globals::game::iniSettingCollection);
 
 		char subKeyBackup[0x104];
 		strcpy_s(subKeyBackup, 260, ini->subKey);
 		strcpy_s(ini->subKey, 260, CS_SETTINGS_PATH.data());
 
-		auto iniPref = globals::game::iniPrefSettingCollection;
+		auto iniPref = CS_ENGINE_READ(Ini, globals::game::iniPrefSettingCollection);
 
 		char subKeyPrefBackup[0x104];
 		strcpy_s(subKeyPrefBackup, 260, iniPref->subKey);
@@ -277,7 +278,7 @@ namespace Util
 			{ iniPref, "INIPrefSettingCollection" }
 		};
 
-		auto gameSettingCollection = globals::game::gameSettingCollection;
+		auto gameSettingCollection = CS_ENGINE_READ(Ini, globals::game::gameSettingCollection);
 
 		// Single iteration for settings
 		for (const auto& [settingName, settingData] : settingsMap) {
@@ -316,13 +317,13 @@ namespace Util
 
 	void LoadGameSettings(const std::map<std::string, GameSetting>& settingsMap)
 	{
-		auto ini = globals::game::iniSettingCollection;
+		auto ini = CS_ENGINE_READ(Ini, globals::game::iniSettingCollection);
 
 		char subKeyBackup[0x104];
 		strcpy_s(subKeyBackup, 260, ini->subKey);
 		strcpy_s(ini->subKey, 260, CS_SETTINGS_PATH.data());
 
-		auto iniPref = globals::game::iniPrefSettingCollection;
+		auto iniPref = CS_ENGINE_READ(Ini, globals::game::iniPrefSettingCollection);
 
 		char subKeyPrefBackup[0x104];
 		strcpy_s(subKeyPrefBackup, 260, iniPref->subKey);
@@ -334,7 +335,7 @@ namespace Util
 			{ iniPref, "INIPrefSettingCollection" }
 		};
 
-		auto gameSettingCollection = globals::game::gameSettingCollection;
+		auto gameSettingCollection = CS_ENGINE_READ(Ini, globals::game::gameSettingCollection);
 
 		for (const auto& [settingName, settingData] : settingsMap) {
 			if (settingData.offset == 0) {  // INI-based or Game settings

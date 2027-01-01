@@ -1,13 +1,52 @@
 #include "FileSystem.h"
+#include "FileRename.h"
+#include "Globals.h"
+#include "RenderGraph/Native/RenderThread.h"
+#include "Utils/Modules.h"
 #include <Windows.h>
 #include <cmath>
 #include <commdlg.h>
+#include <dxgi.h>
 #include <filesystem>
 #include <fstream>
 #include <psapi.h>
 
 namespace Util
 {
+	HWND GameWindow()
+	{
+		DXGI_SWAP_CHAIN_DESC desc{};
+		auto* chain = globals::d3d::swapChain;
+		return chain && SUCCEEDED(chain->GetDesc(&desc)) ? desc.OutputWindow : nullptr;
+	}
+
+	DialogOwner::DialogOwner() :
+		game(GameWindow()), onGameThread(game && GetWindowThreadProcessId(game, nullptr) == GetCurrentThreadId())
+	{
+		RenderGraph::Engine::Native::RenderThread::EnterDialog();
+		if (onGameThread)
+			return;
+		// It covers the game's window, unseen, so the dialog opens over the game.
+		RECT area{};
+		if (game)
+			GetWindowRect(game, &area);
+		standIn = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, area.left, area.top, area.right - area.left,
+			area.bottom - area.top, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+		if (!standIn)
+			logger::warn("Could not make the owner window of a dialog (Win32 error {}): the dialog may open behind the game", GetLastError());
+	}
+
+	DialogOwner::~DialogOwner()
+	{
+		if (standIn) {
+			// Windows would activate whatever lies below. This doesn't wait for the game's thread.
+			if (game)
+				SetForegroundWindow(game);
+			DestroyWindow(standIn);
+		}
+		RenderGraph::Engine::Native::RenderThread::LeaveDialog();
+	}
+
 	FileDialogResult ShowFileDialog(const FileDialogOptions& a_options)
 	{
 		std::array<wchar_t, 32768> buffer{};
@@ -17,7 +56,8 @@ namespace Util
 		std::copy(initial.begin(), initial.end(), buffer.begin());
 		OPENFILENAMEW dialog{};
 		dialog.lStructSize = static_cast<DWORD>(sizeof(dialog));
-		dialog.hwndOwner = GetActiveWindow();
+		const DialogOwner owner;
+		dialog.hwndOwner = owner.Window();
 		dialog.lpstrFilter = a_options.filter;
 		dialog.lpstrFile = buffer.data();
 		dialog.nMaxFile = static_cast<DWORD>(buffer.size());
@@ -70,6 +110,12 @@ namespace Util
 		std::filesystem::path GetCommunityShaderPath()
 		{
 			return GetDataPath() / "SKSE" / "Plugins" / "CommunityShaders";
+		}
+
+		std::filesystem::path GetRuntimeDir()
+		{
+			const std::filesystem::path plugin = ModulePath(ModuleAt(reinterpret_cast<const void*>(&GetRuntimeDir)));
+			return plugin.empty() ? plugin : plugin.parent_path() / "CommunityShaders" / "bin";
 		}
 
 		std::filesystem::path GetImGuiIniPath()
@@ -145,13 +191,10 @@ namespace Util
 		std::filesystem::path GetCurrentModuleRealPath()
 		{
 			try {
-				HMODULE selfModule = nullptr;
-				if (!GetModuleHandleExW(
-						GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-						reinterpret_cast<LPCWSTR>(&GetCurrentModuleRealPath),
-						&selfModule)) {
+				const auto selfModule = Util::ModuleAt(reinterpret_cast<const void*>(&GetCurrentModuleRealPath));
+				if (!selfModule)
 					return {};
-				}
+				// Mod Organizer 2 makes GetModuleFileNameW (Util::ModulePath) give the virtual path. This call it leaves alone.
 				wchar_t buffer[MAX_PATH]{};
 				DWORD size = GetModuleFileNameExW(GetCurrentProcess(), selfModule, buffer, MAX_PATH);
 				if (size == 0 || size == MAX_PATH) {
@@ -439,15 +482,24 @@ namespace Util
 
 		namespace
 		{
-			/** @brief Truncating binary write; true only when the file opened, wrote and closed without error. */
-			bool WriteRawContent(const std::filesystem::path& path, std::string_view content)
+			/** @brief Truncating binary write, down to the disk. Returns ERROR_SUCCESS or the Win32 error that stopped it. */
+			DWORD WriteRawContent(const std::filesystem::path& path, std::string_view content)
 			{
-				std::ofstream file(path, std::ios::binary | std::ios::trunc);
-				if (!file.is_open())
-					return false;
-				file.write(content.data(), static_cast<std::streamsize>(content.size()));
-				file.close();
-				return !file.fail();
+				const HANDLE file = ::CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+				if (file == INVALID_HANDLE_VALUE)
+					return ::GetLastError();
+				DWORD error = ERROR_SUCCESS;
+				while (!content.empty() && error == ERROR_SUCCESS) {
+					constexpr std::size_t kMostAtOnce = 1 << 30;
+					DWORD written = 0;
+					if (!::WriteFile(file, content.data(), static_cast<DWORD>((std::min)(content.size(), kMostAtOnce)), &written, nullptr))
+						error = ::GetLastError();
+					content.remove_prefix(written);
+				}
+				if (error == ERROR_SUCCESS && !::FlushFileBuffers(file))
+					error = ::GetLastError();
+				::CloseHandle(file);
+				return error;
 			}
 		}
 
@@ -465,25 +517,26 @@ namespace Util
 			// Process and thread qualified so concurrent writers cannot collide on the temporary.
 			auto temporaryPath = path;
 			temporaryPath += std::format(".{}.{}.tmp", ::GetCurrentProcessId(), ::GetCurrentThreadId());
-			if (!WriteRawContent(temporaryPath, content)) {
-				logger::error("Could not write temporary {} file '{}'", context, Util::PathHelpers::ToUtf8(temporaryPath));
+			// It is on the disk before it takes the target's name, so that a power cut can't leave the name on an empty file.
+			if (const DWORD writeError = WriteRawContent(temporaryPath, content); writeError != ERROR_SUCCESS) {
+				logger::error("Could not write temporary {} file '{}' (Win32 error {})", context, Util::PathHelpers::ToUtf8(temporaryPath), writeError);
 				std::filesystem::remove(temporaryPath, ec);
 				return false;
 			}
 
-			if (::MoveFileExW(temporaryPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+			std::error_code moveError;
+			Util::RenameSerialized(temporaryPath, path, moveError);
+			if (!moveError)
 				return true;
-			}
 
-			const auto moveError = ::GetLastError();
 			// Virtual filesystems can reject the replace while still allowing a direct write.
-			const bool wroteDirectly = WriteRawContent(path, content);
+			const bool wroteDirectly = WriteRawContent(path, content) == ERROR_SUCCESS;
 			std::filesystem::remove(temporaryPath, ec);
 			if (wroteDirectly) {
-				logger::warn("Replaced {} '{}' by direct write (Win32 error {})", context, Util::PathHelpers::ToUtf8(path), moveError);
+				logger::warn("Replaced {} '{}' by direct write (Win32 error {})", context, Util::PathHelpers::ToUtf8(path), moveError.value());
 				return true;
 			}
-			logger::error("Could not replace {} '{}' (Win32 error {})", context, Util::PathHelpers::ToUtf8(path), moveError);
+			logger::error("Could not replace {} '{}' (Win32 error {})", context, Util::PathHelpers::ToUtf8(path), moveError.value());
 			return false;
 		}
 

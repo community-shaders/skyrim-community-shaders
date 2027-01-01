@@ -1,0 +1,96 @@
+#pragma once
+
+// The switch table: every switch CS reads, in alphabetical order (checked in SwitchRegistry.cpp). A name read at run time that is
+// not in it is logged (SwitchRegistry::NoteRead), so a new switch shows up.
+//
+// The libraries describe their own switches (docs/switches.md in OpenRenderGraph, SWITCHES.md in BasicRHI). One of theirs has a row here
+// only if CS reads it too, or if Release builds must ignore it.
+
+#include "Utils/SwitchRegistry.h"
+
+namespace SwitchRegistry
+{
+	inline constexpr Row kSwitches[] = {
+		{ .name = "CS_AMD_GPU_CAPTURE", .kind = Kind::Diagnostic, .description = "the AMD GPU capture's mode, over the menu's choice: Radeon Developer Panel's tool started at load for an RGP profile or an RGD crash dump that the diagnostic capture adds to its zip (Diagnostics/Sections/RadeonPanel.h)" },
+		{ .name = "CS_CAPTURE_BUDGET_MB", .kind = Kind::Diagnostic, .description = "the host memory a diagnostic capture may use for the copies of what the anchor frame's passes wrote; what has no room is left out and listed in manifest.json. 0: captures take no anchor frame (frame/contents.*, frame/b/, and what screen/ and mesh/ make of it)" },
+		{ .name = "CS_CAPTURE_POSES", .kind = Kind::Diagnostic, .description = "0: diagnostic captures leave out poses/ (every nearby character's skins, skeleton and poses for each update and render, PoseCapture.h)" },
+		{ .name = "CS_D3D12_AFTERMATH", .kind = Kind::Diagnostic, .description = "1: NVIDIA Aftermath GPU crash dumps on the native D3D12 device too, beside CommunityShaders.log. Pipelines build slower. Needs a build with AFTERMATH" },
+		{ .name = "CS_DCLF", .kind = Kind::Feature, .description = "0: refused at startup with a message, since nothing else draws the world" },
+		{ .name = "CS_DCLF_CULL", .kind = Kind::Feature, .reduced = "off|frustum", .description = "off|frustum|occlusion (default): GPU culling" },
+		{ .name = "CS_DCLF_FOLIAGE_VISBUF", .kind = Kind::Feature, .reduced = "0", .description = "0: the main view's trees are drawn and lit as before; 1 (default): as IDs in the Z-prepass and lit in compute, on a device with barycentrics and typed stores to the main targets" },
+		{ .name = "CS_DCLF_MIRROR_STRICT", .kind = Kind::Diagnostic, .description = "1: a value the scene mirror should hold but does not (a write hook coverage gap) stops the game instead of being counted" },
+		{ .name = "CS_DCLF_PARITY", .kind = Kind::Parity, .description = "1: set parity (the frame's claims against the set, and the visibility words read back after the colour epoch against the CPU's decisions), the kept stores against a rebuild every 60 frames, and the scene mirror against the live objects every frame" },
+		{ .name = "CS_DCLF_PIPELINE", .kind = Kind::Feature, .description = "auto (default: exteriors GPU-driven, interiors CPU-driven)|gpu|cpu: the draws culled and recorded on the GPU, or culled on the CPU and recorded as direct draws; gpu and cpu hold for both kinds of cell (over the saved setting)" },
+		{ .name = "CS_DCLF_PIPELINE_PRECOMPILE", .kind = Kind::Diagnostic, .description = "0: no startup pipeline step; each DCLF pipeline builds when first drawn (the pipeline manifest is still read and saved)" },
+		{ .name = "CS_DCLF_PLAYER_PARITY", .kind = Kind::Parity, .description = "1: the compatibility monitor starts on (the menu switches it live): engine state other plugins change with no hook DCLF sees, by reference and plugin" },
+		{ .name = "CS_DCLF_PORTAL_UNIFORM_SCAN", .kind = Kind::Diagnostic, .description = "Evaluate portal batches with the diagnostic uniform instruction scan" },
+		{ .name = "CS_DCLF_RAY_SCENE", .kind = Kind::Feature, .description = "1: keep a ray tracing acceleration structure of the scene (native Vulkan and native D3D12)" },
+		{ .name = "CS_DCLF_RAY_SCENE_BUDGET_MB", .kind = Kind::Feature, .description = "the most video memory the acceleration structures may take, in MiB (default 2048)" },
+		{ .name = "CS_DCLF_RAY_SCENE_GRASS", .kind = Kind::Feature, .description = "how far from the eye the ray scene has grass, in world units (default 0: nowhere)" },
+		{ .name = "CS_DCLF_RAY_SCENE_GRASS_MOST", .kind = Kind::Feature, .description = "the most clusters of grass in the ray scene, the nearest first (default 32768)" },
+		{ .name = "CS_DCLF_RELEASE_GUARD", .kind = Kind::Diagnostic, .description = "1: the engine objects' last releases on DCLF's threads (the scene lane, the pool) counted and named by class (NiRefObject::DeleteThis patched)" },
+		{ .name = "CS_DCLF_SHADER_DEBUG", .kind = Kind::Diagnostic, .description = "default on (off in the release profile, 1 turns it on): shaders with debug info; 0: without" },
+		{ .name = "CS_DCLF_STATS", .kind = Kind::Diagnostic, .description = "1: the periodic report" },
+		{ .name = "CS_DCLF_TEX_STREAM", .kind = Kind::Feature, .reduced = "0", .description = "0: the game's textures stay whole, not shells with streamed mip windows; read at the first texture load" },
+		{ .name = "CS_DCLF_VALUE_CHECK", .kind = Kind::Diagnostic, .description = "n: at every n-th seal the main thread reads everything in the world again, skins' bones too, and the composer's lane compares it with what the write hooks told it, each value that changed with no hook logged as an error (SceneRenderer/Gpu/SceneValueLane.h). At every n-th read the kept texture transforms are compared with their records too. Not for timing. 0: off" },
+		{ .name = "CS_DISABLE_FEATURES", .kind = Kind::Feature, .description = "comma-separated feature short names disabled at boot" },
+		{ .name = "CS_ENABLE_FEATURES", .kind = Kind::Test, .description = "comma-separated feature short names that load at boot for this run even when the saved settings disable them" },
+		{ .name = "CS_ENGINE_JOBS", .kind = Kind::Test, .description = "0: Skyrim's JobThreads run its job lists instead of the shared scheduler (Scheduling/TaskFramework.h; it sets TSF_ENGINE_JOBS=0), to tell a fault of the takeover from the engine's own; needs CS_SIM_LANE=off" },
+		{ .name = "CS_FOREIGN_DRAWS", .kind = Kind::Feature, .description = "0: other plugins' draws on the engine's context (ImGui menus) are dropped instead of composited over the frame at the present (EnginePorts/Tripwire/ForeignDraws.h)" },
+		{ .name = "CS_FRAME_LIMITER", .kind = Kind::Feature, .description = "0: native's render thread does not limit the frame rate itself before each frame: Reflex holds the limits even with its low-latency mode off, SSE Display Tweaks waits inside Renderer::End, and frames may queue for the GPU as far as the engine's latency allows (RenderGraph/Native/FrameLimiter.h)" },
+		{ .name = "CS_FRAME_RATE_LOG", .kind = Kind::Diagnostic, .description = "1: a line every five seconds with the mean frame rate and update rate" },
+		{ .name = "CS_GPU_COUNTERS_RANGES", .kind = Kind::Diagnostic, .description = "a headless run's hardware counter capture, queued once the counter backend is ready" },
+		{ .name = "CS_GPU_COUNTERS_SAMPLES", .kind = Kind::Diagnostic, .description = "that capture's samples (default 3)" },
+		{ .name = "CS_GPU_COUNTERS_START_FRAME", .kind = Kind::Diagnostic, .description = "the frame that capture starts at" },
+		{ .name = "CS_GPU_EVENT_TIMERS", .kind = Kind::Diagnostic, .description = "<frames>: the GPU event timers on, their counts logged every that many frames" },
+		{ .name = "CS_HANG_WATCHDOG", .kind = Kind::Diagnostic, .description = "seconds without progress before the hang watchdog writes its report (default 15; 0: no reports)" },
+		{ .name = "CS_INTEL_GPU_CAPTURE", .kind = Kind::Diagnostic, .description = "1 or 0, over the menu's Intel GPU capture setting: the native Vulkan device is made with the Intel driver's performance counters, each pipeline's SIMD width and scratch memory go to the log, and a diagnostic capture gets every pass's counters in intel/ (Diagnostics/Sections/IntelPanel.h)" },
+		{ .name = "CS_MOTION_INTERP", .kind = Kind::Feature, .description = "Overrides the Motion Interpolation setting (Advanced, Simulation Lane) when set: 0 draws every source at its newest sample, 1 blends the camera, bodies, lights, grass bodies and texture transforms to presentation time (Snapshot/PresentationClock.h). Unset: the setting decides (on by default). Native only" },
+		{ .name = "CS_NATIVE_MOVE_END_WAIT", .kind = Kind::Diagnostic, .description = "0: a frame-rate limiter another plugin runs inside Renderer::End (SSE Display Tweaks) holds native's recorded frames there, instead of the render thread sleeping that long before the next frame" },
+		{ .name = "CS_ORG_ALIAS_LOG", .kind = Kind::Diagnostic, .description = "1: every alias plan's placements, ranks and exclusions, and each pair of one graph's transients that share memory" },
+		{ .name = "CS_ORG_ASYNC_COMPUTE", .kind = Kind::Feature, .description = "1|0: passes that ask for the compute queue run there, or on the graphics queue. Unset: the graphics queue on AMD, where the split submissions cost more than the overlap gains" },
+		{ .name = "CS_ORG_D3D12_SDK", .kind = Kind::Diagnostic, .description = "0|1|<version>, with native D3D12: force the system runtime (0), the shipped Agility SDK (1), or the Agility SDK of that D3D12SDKVersion from CS_ORG_D3D12_SDK_PATH (else Data/SKSE/Plugins/CommunityShaders/D3D12). Unset: the system runtime when it has ID3D12Device10, else the shipped SDK" },
+		{ .name = "CS_ORG_D3D12_SDK_PATH", .kind = Kind::Diagnostic, .description = "the folder CS_ORG_D3D12_SDK loads D3D12Core.dll from" },
+		{ .name = "CS_ORG_D3D12_SIMULATE", .kind = Kind::Test, .description = "win10: the D3D12 runtime choice sees a system runtime without ID3D12Device10 and loads the shipped Agility SDK; win10-old: without ID3D12SDKConfiguration1 too, so DirectX 12 falls back to Vulkan; win11-22h2: with ID3D12Device10 but without enhanced barriers, which loads the SDK too; linux: DirectX 12 is not offered, as on Linux" },
+		{ .name = "CS_ORG_DEFRAG", .kind = Kind::Feature, .description = "native: 1 always compacts ORG's shared blocks, moving read-only textures (org::relocation::Mover), 0 never; unset, while video memory use is over the target" },
+		{ .name = "CS_ORG_GRAPH_RESOURCES_FRAME", .kind = Kind::Diagnostic, .description = "<n>: at frame n, log which pass writes what another epoch reads" },
+		{ .name = "CS_ORG_LATE_RECORD_STRICT", .kind = Kind::Test, .description = "0 lets an inline late batch be recorded on the render thread or at its submission (a pass that does not opt in to late recording workers, or a job not done in time); it is then counted (ORG.LateRecord.Fallbacks) and logged once. Unset: such a batch ends the game wherever a frame mismatch does (every build but the Release profile)" },
+		{ .name = "CS_ORG_LIFETIME_CHECK", .kind = Kind::Diagnostic, .description = "log each resource kept across frames (History or Persistent) that the frame writes before reading, so a Transient lifetime would do" },
+		{ .name = "CS_ORG_MISMATCH_FATAL", .kind = Kind::Diagnostic, .description = "0/1: whether a frame that does not match its declaration stops the game (by default only in Dev-Fast, lab and Debug builds)" },
+		{ .name = "CS_ORG_NATIVE_BACKEND", .kind = Kind::Feature, .description = "the native device's API; overrides the Graphics API menu and GraphicsAPI.ini" },
+		{ .name = "CS_ORG_NATIVE_DEBUG_LABELS", .kind = Kind::Diagnostic, .description = "1: debug labels and object names without the validation layer, for profilers (RGP, Nsight); on D3D12 also AMD's marker extension; the AMD GPU capture's profile mode sets it" },
+		{ .name = "CS_ORG_NATIVE_LOCKSTEP", .kind = Kind::Feature, .description = "1: run in lockstep, the menu's \"Multithreaded engine\" off: input, update and render in order on the main thread, no render thread, the simulation lane off (unless CS_SIM_LANE is set) and no presentation interpolation; overrides the setting" },
+		{ .name = "CS_ORG_NATIVE_VALIDATION", .kind = Kind::Diagnostic, .description = "1: BasicRHI's API validation (Vulkan layers or the D3D12 debug layer)" },
+		{ .name = "CS_ORG_PASS_STATISTICS", .kind = Kind::Diagnostic, .description = "0: the render graph records no pass timestamps and reads none back (the performance overlay's pass graph has no GPU times)" },
+		{ .name = "CS_ORG_PIPELINE_CACHE", .kind = Kind::Feature, .description = "0: no on-disk pipeline cache (Data/ShaderCacheORG/v3/pipelines-*.bin); every pipeline is built again each run" },
+		{ .name = "CS_ORG_RECORDING_TIMESTAMPS", .kind = Kind::Diagnostic, .description = "1|passes: the recordings kept across frames carry pass timestamps; lists: list timestamps only; 0: none. Unset: while the profiler has a reader" },
+		{ .name = "CS_ORG_SHUFFLE_PASSES", .kind = Kind::Diagnostic, .description = "a number: every graph runs the passes that nothing orders in an order shuffled by this seed, to find passes that use something they do not declare. An image that changes with the seed names one. Unset or 0: off" },
+		{ .name = "CS_ORG_VK_QUEUES", .kind = Kind::Diagnostic, .description = "<n>: native Vulkan: the device uses at most n queues of each queue family, and FSR frame generation is chosen by that number; 1 plays an Intel GPU" },
+		{ .name = "CS_ORG_VK_RESOURCE_HEAP", .kind = Kind::Diagnostic, .description = "<n>: native Vulkan: the shader-visible resource heap holds at most n descriptors (at least 65535), as on Intel Arc under Mesa" },
+		{ .name = "CS_PRESENT_TRACE", .kind = Kind::Diagnostic, .description = "1: present-trace.csv at exit: each present's interval, its wait for an image, the limiters' sleeps and the frame's time from its start to the GPU's end" },
+		{ .name = "CS_REFLEX_REPORT", .kind = Kind::Diagnostic, .description = "1: every five seconds, the driver's Reflex frame report (GPU busy time and frame period, simulation and submit to GPU end) in the log's [Reflex] lines" },
+		{ .name = "CS_RENDERDOC_DLL", .kind = Kind::Diagnostic, .description = "the RenderDoc DLL to load instead of the installed one" },
+		{ .name = "CS_RENDERDOC_REF_ALL", .kind = Kind::Diagnostic, .description = "0: RenderDoc's \"reference all resources\" option off (on by default: DXVK resources outlive its frame tracking)" },
+		{ .name = "CS_SIMD_LEVEL", .kind = Kind::Test, .description = "sse|avx|avx2|avx512 (default: the widest the CPU has): the instruction set of the CPU cull's and the presentation blend's kernels, never above what the CPU has. The results are the same bits at every level" },
+		{ .name = "CS_SIM_LANE", .kind = Kind::Test, .description = "off|decoupled: overrides the Simulation Lane setting (Simulation/Step.h). off: the engine's own order, one step in every update, and none of the lane's hooks; unset keeps the setting (decoupled by default)" },
+		{ .name = "CS_SL_VERBOSE", .kind = Kind::Diagnostic, .description = "1: Streamline's verbose log" },
+		{ .name = "CS_STREAMLINE_DLSS", .kind = Kind::Diagnostic, .description = "0: Streamline loads neither DLSS nor DLSS-G (DLSS-G's plugin adds VK_NV_optical_flow even when DXVK runs on another vendor's GPU)" },
+		{ .name = "CS_STREAMLINE_REFLEX", .kind = Kind::Diagnostic, .description = "0: Streamline does not load Reflex, PCL or DLSS-G (for Nsight captures)" },
+		{ .name = "CS_SWAPCHAIN_IMAGES", .kind = Kind::Feature, .description = "<n>, Vulkan without v-sync: the swap chain has at least n images, 4 when unset; 0: as many as the game asked for" },
+		{ .name = "CS_UPROF_WINDOW", .kind = Kind::Diagnostic, .description = "<zone>[,<zone>...]: AMD uProf samples only while one of these zones is open (BasicTelemetry scopes, UProfWindow::Scope); the collection must start paused. Not in Release" },
+		{ .name = "CS_VRAM_BUDGET_MIB", .kind = Kind::Test, .description = "<MiB>: the video memory target is a share of this budget where it is under the driver's, so a 1080p run reaches it" },
+		{ .name = "CS_WINDOW_BACKGROUND", .kind = Kind::Feature, .description = "1: the game's window opens behind the others without taking the focus, and stays there until it is clicked or chosen in the task bar or with Alt+Tab (src/Input/CursorGate.h)" },
+		{ .name = "DXVK_CONFIG", .kind = Kind::Feature, .description = "DXVK's own options, for the device of other plugins' overlays; with RenderDoc loaded and this unset, CS sets the options its replay needs" },
+		{ .name = "DXVK_DEBUG", .kind = Kind::Diagnostic, .description = "hang: BasicRHI's crash markers and fault reports (DRED on D3D12); from the environment DXVK reads it too, for other plugins' devices" },
+		{ .name = "DXVK_PIPELINE_STATS", .kind = Kind::Diagnostic, .description = "1: log each Vulkan graphics pipeline's driver statistics (registers, spills) as PipelineStats lines, under DCLF's pipeline names (pipelines.csv); the AMD GPU capture's profile modes set it" },
+		{ .name = "ORG_GPU_LEDGER_SELFTEST", .kind = Kind::Test, .description = "builds with CS_GPU_LEDGER, with ORG_GPU_LEDGER=2: 1: at start, makes one of each mistake the ledger checks for on a small heap of its own, and logs how many kinds it found as \"[GPULEDGER] the self-test found\"" },
+		{ .name = "ORG_INLINE_KEEP", .kind = Kind::Test, .description = "1 (default): an inline late batch keeps up to six recorded lists, keyed by its passes' skip answers and record keys, and submits a matching one again. 0: every inline late batch records again each run (the full recording cost, for measurement)" },
+		{ .name = "ORG_INLINE_RECORD_TIMING", .kind = Kind::Test, .description = "time each inline late batch recording and each of its passes' Record, and log the totals per batch every 600 recordings" },
+		{ .name = "ORG_MEMCHECK", .kind = Kind::Diagnostic, .description = "native Vulkan, builds with CS_ORG_MEMCHECK: memory write validation. guards: pads after every allocation, checked once per frame, and each list's copies, clears and attachments checked against its passes; content: also, while armed, one GPU operation at a time and every device-local buffer hashed after each list" },
+		{ .name = "ORG_NV_STABLE_SLOTS", .kind = Kind::Test, .description = "NVIDIA on D3D12 only. 1 (default): a change of the display or render size, and the frame placement move that follows from it, waits for the GPU and gives the new textures the descriptor slots of the old ones, a workaround for a driver bug (it reads old descriptor indices, and the device is lost). 0: new slots and no wait, as everywhere else, to test whether a later driver still needs it" },
+		{ .name = "SARP_D3D12_GPU_VALIDATION", .kind = Kind::Diagnostic, .description = "1, with the D3D12 debug layer (CS_ORG_NATIVE_VALIDATION): GPU-based validation too" },
+	};
+
+	// Any name with one of these prefixes is known: the libraries' own switches, and families read by a computed name.
+	inline constexpr std::string_view kPrefixes[] = { "BASICRHI_", "CS_GPU_COUNTERS_", "DXVK_", "ORG_", "SARP_", "VK_" };
+}

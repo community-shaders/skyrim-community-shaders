@@ -10,14 +10,9 @@ namespace Util
 	std::optional<REL::Version> GetDllVersion(const std::wstring& dllPath);
 
 	/**
-	 * @brief Get the number of logical processors on the highest-efficiency cores.
-	 *
-	 * On Intel hybrid CPUs this returns only P-core logical processors.
-	 * On non-hybrid CPUs all cores share the same efficiency class, so this
-	 * returns std::thread::hardware_concurrency(). Falls back to
-	 * hardware_concurrency() on any API failure. The result is cached.
-	 *
-	 * @return The logical processor count for performance cores.
+	 * @brief The product name in a DLL's version information, which names what a renamed or stand-in DLL really is.
+	 * @param dllPath Absolute path to the DLL file.
+	 * @return The name as UTF-8, or an empty string when the file has none.
 	 */
-	uint32_t GetPerformanceCoreCount();
+	std::string GetDllProductName(const std::wstring& dllPath);
 }  // namespace Util

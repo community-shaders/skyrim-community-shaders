@@ -30,18 +30,37 @@ namespace Util
 	/** @brief Returns the latest completed celestial-transition generation. */
 	[[nodiscard]] std::uint32_t GetCompletedCelestialTransitionGeneration();
 
-	float4 TryGetWaterData(float offsetX, float offsetY);
+	/**
+	* @brief Water colour and absolute water height (w) of the exterior cell at a_position, or a height of -FLT_MAX without one.
+	* Reads the game, for the snapshot's core capture.
+	*/
+	float4 TryGetWaterData(const RE::NiPoint3& a_position);
+	/**
+	* @brief far, near, far - near, far * near of the main camera, from the adopted snapshot's core block. Render owner.
+	*/
 	float4 GetCameraData();
+	/** @brief Whether the TAA shader's flag is on: CS's copy of what SetTemporal last set (the engine's value before that). */
 	bool GetTemporal();
 	// Toggle the ISTemporalAA scene-resolve flag (companion to GetTemporal).
 	void SetTemporal(bool enabled);
 	// Disable vanilla TAA (bUseTAA:Display). CS drives TAA itself.
 	void DisableVanillaTAA();
+	/**
+	* @brief The world FOV in degrees as drawn: the camera's worldFOV plus its fovOffset, from the adopted snapshot's core block. Render
+	* owner.
+	*/
+	float GetWorldFOVDegrees();
+	/** @brief The same, read from the game, for captures. Game thread. */
+	float GetGameWorldFOVDegrees();
 	float GetVerticalFOVRad();
+	/** @brief The display size the frame renders for: the adopted DisplaySize frame variable. Render owner. */
+	float2 DisplaySize();
 
+	/** @brief The eye the frame draws with (posAdjust): native's frame camera on the render owner, else the engine's renderer state. */
 	RE::NiPoint3 GetEyePosition();
 
-	float2 ConvertToDynamic(float2 a_size, bool a_ignoreLock = false);
+	/** @brief The size the world renders at before the upscale: the adopted RenderSize frame variable. Render owner. */
+	float2 RenderSize();
 
 	// Game unit conversions
 	namespace Units
@@ -65,7 +84,6 @@ namespace Util
 		// Distance conversions
 		inline float GameUnitsToMeters(float gameUnits) { return gameUnits * GAME_UNIT_TO_M; }
 		inline float GameUnitsToCm(float gameUnits) { return gameUnits * GAME_UNIT_TO_CM; }
-		inline float GameUnitsToKm(float gameUnits) { return gameUnits * GAME_UNIT_TO_KM; }
 		inline float GameUnitsToFeet(float gameUnits) { return gameUnits * GAME_UNIT_TO_FEET; }
 		inline float GameUnitsToInches(float gameUnits) { return gameUnits * GAME_UNIT_TO_INCHES; }
 
@@ -128,7 +146,8 @@ namespace Util
 		uint x;
 		uint y;
 	};
-	DispatchCount GetScreenDispatchCount(bool a_dynamic = true);
+	/** @brief 8x8 thread groups that cover the render size. */
+	DispatchCount RenderDispatchCount();
 
 	/** @brief Pixel rectangle with an inclusive minimum and an exclusive maximum. */
 	struct ScreenRect
@@ -153,13 +172,6 @@ namespace Util
 	 * @return The clamped rectangle, empty when the box is outside the view, or the whole target when it crosses the eye plane.
 	 */
 	ScreenRect ProjectBoxToScreenRect(const float3& a_center, const float3& a_halfExtent, float2 a_size);
-
-	/**
-	 * @brief Checks if dynamic resolution is currently enabled.
-	 *
-	 * @return true if dynamic resolution is enabled, false otherwise.
-	 */
-	bool IsDynamicResolution();
 
 	/**
 	 * Usage:
@@ -254,7 +266,20 @@ namespace Util
 	/** @brief Tangent of a sky billboard angular half-width, or the fallback when its bound is unavailable. */
 	float GetBillboardHalfTan(const RE::NiAVObject* a_billboard, const RE::NiPoint3& a_viewer, float a_fallback);
 
+	/**
+	* @brief Whether the main view shows an interior cell, or a worldspace without sky or with fixed dimensions. The world map shows its
+	* worldspace, also in an interior; the graph's size follows the loaded cell instead (Frame::Vars::Interior). From the adopted
+	* snapshot (Snapshot::CoreFrame::noSky). Render owner.
+	*/
 	bool IsInterior();
+	/** @brief The same, read from the game, for captures and the sky's update. Game thread. */
+	bool IsGameInterior();
+
+	/**
+	* @brief Whether the main view shows this interior cell. False for an exterior cell, and for the player's interior while the world map
+	* opened in it draws a worldspace. Inside a snapshot capture only.
+	*/
+	bool ShowsInterior(const RE::TESObjectCELL* a_cell);
 
 	/** @brief Sun disc visibility in [0, 1] from its sky shader blend alpha; 0 when the sun is missing or hidden. */
 	float GetSunVisibility(const RE::Sun* a_sun);
@@ -309,7 +334,4 @@ namespace Util
 	{
 		return s[0] | s[1] << 8 | s[2] << 16 | s[3] << 24;
 	}
-
-	/** @brief Writes a transform's rotation and translation into row-major 3x4 form, without its uniform scale. */
-	void StoreTransform3x4NoScale(DirectX::XMFLOAT3X4& Dest, const RE::NiTransform& Source);
 }  // namespace Util
