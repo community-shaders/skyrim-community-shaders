@@ -1545,7 +1545,7 @@ if(AUTO_PLUGIN_DEPLOYMENT)
                 COMMAND
                     ${CMAKE_COMMAND} -E touch
                     ${DEPLOY_TARGET_HASH}_shaders_direct.stamp
-                DEPENDS ${HLSL_FILES}
+                DEPENDS ${_shader_copy_inputs}
                 COMMENT
                     "Shader deploy from the sources to ${DEPLOY_TARGET}/Shaders"
             )
