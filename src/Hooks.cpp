@@ -222,6 +222,14 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 	// Only check against non-shader bits
 	state->permutationData.PixelShaderDescriptor = Util::ShaderDescriptor::UploadedPixelDescriptor(state->permutationData.PixelShaderDescriptor, state->modifiedPixelDescriptor, State::GetRuntimePixelBits(*shader));
 
+	state->useVanillaShaderPair = false;
+	if (type == RE::BSShader::Type::Lighting && !skipPixelShader && shaderCache->IsEnabled() && state->ShaderEnabled(type)) {
+		// Custom and vanilla Lighting stages use different interpolator registers. Look up both so both get queued.
+		const auto* vertexShader = shaderCache->GetVertexShader(*shader, state->modifiedVertexDescriptor);
+		const auto* pixelShader = shaderCache->GetPixelShader(*shader, state->modifiedPixelDescriptor);
+		state->useVanillaShaderPair = !vertexShader || !pixelShader;
+	}
+
 	state->customVertexShader = nullptr;
 	state->customPixelShader = nullptr;
 	bool shaderFound = func(shader, vertexDescriptor, pixelDescriptor, skipPixelShader);
@@ -1104,7 +1112,7 @@ namespace Hooks
 			auto state = globals::state;
 			auto shaderCache = globals::shaderCache;
 
-			if (!state->settingCustomShader) {
+			if (!state->settingCustomShader && !state->useVanillaShaderPair) {
 				if (shaderCache->IsEnabled()) {
 					auto currentShader = state->currentShader;
 					auto type = currentShader->shaderType.get();
@@ -1137,7 +1145,7 @@ namespace Hooks
 			auto state = globals::state;
 			auto shaderCache = globals::shaderCache;
 
-			if (!state->settingCustomShader) {
+			if (!state->settingCustomShader && !state->useVanillaShaderPair) {
 				if (shaderCache->IsEnabled()) {
 					auto currentShader = state->currentShader;
 					auto type = currentShader->shaderType.get();
@@ -1329,12 +1337,26 @@ namespace Hooks
 
 	struct BSLightingShader_SetupGeometry_GeometrySetupConstantPointLights
 	{
+		/** @brief Whether the vanilla shader for a technique lights in model space. Mirrors the engine's updateEyePosition. */
+		static bool IsVanillaModelSpace(uint32_t technique)
+		{
+			using enum SIE::ShaderCache::LightingShaderTechniques;
+			const auto type = SIE::ShaderCache::GetLightingTechnique(technique);
+			return !(technique & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Skinned)) &&
+			       type != Envmap && type != MultilayerParallax && type != Eye;
+		}
+
 		static void thunk(RE::BSGraphics::PixelShader* PixelShader, RE::BSRenderPass* Pass, DirectX::XMMATRIX& Transform, uint32_t LightCount, uint32_t ShadowLightCount, float WorldScale, uint32_t)
 		{
-			if (globals::features::lightLimitFix.loaded)
+			const auto* state = globals::state;
+			// The vanilla fallback shader reads the engine's light constants, not the strict light buffer.
+			if (state->customPixelShader && globals::features::lightLimitFix.loaded) {
 				globals::features::lightLimitFix.BSLightingShader_SetupGeometry_GeometrySetupConstantPointLights(Pass);
-			else
-				func(PixelShader, Pass, Transform, LightCount, ShadowLightCount, WorldScale, 0);
+			} else {
+				const bool modelSpace = !state->customPixelShader &&
+				                        IsVanillaModelSpace(static_cast<const RE::BSLightingShader*>(state->currentShader)->currentRawTechnique);
+				func(PixelShader, Pass, Transform, LightCount, ShadowLightCount, WorldScale, modelSpace);
+			}
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
