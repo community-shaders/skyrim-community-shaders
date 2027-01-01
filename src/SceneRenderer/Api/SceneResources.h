@@ -65,10 +65,10 @@ namespace SceneRenderer::Api
 	 * @brief A feature's programs and buffers, held with the scene's tables. The state belongs to the render thread. Other threads may read
 	 * only the handles setup made, which are never replaced.
 	 *
-	 * - setup: render thread, once, before the passes' setups. It also lists its buffers. A null result means none, and no other callback runs.
+	 * - setup: render thread, once, before the passes' setups. It also lists its buffers. A null result means none, and neither require nor sealed runs.
 	 * - require: snapshot builder, per revision: what the buffers must hold before a set seals, for those that no group covers. It may read
 	 *   only the posted input words and the object count, because a revision where those did not change is kept without calling it.
-	 * - postInputs: render thread. Writes inputWords zeroed words. A change makes a new revision.
+	 * - postInputs: render thread, also before setup and when setup made nothing. Writes inputWords zeroed words. A change makes a new revision.
 	 * - sealed: snapshot builder, once a revision's set seals, before any of its shapes.
 	 */
 	struct SceneResources
