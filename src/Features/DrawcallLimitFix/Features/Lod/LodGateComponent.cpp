@@ -48,10 +48,13 @@ namespace DCLF::Features::Lod::Gates
 				a_context.Requeue(a_geometry, std::uint8_t(Api::kRequeueReevaluate | Api::kRequeueSlots));
 			} else {
 				gate->second.outgoingGeometries.insert(geometry);
-				// The flip will hold it out again. A gate that a swap ended after its flip may hold it out now.
-				if (a_context.TrackedStateOf(a_geometry).veto == Api::kVetoHold)
+				// While the gate is open the geometry stays drawn, and the flip holds it out. One that gets its entry after the flip is held out
+				// at once, since its replacement is drawn already.
+				const std::uint8_t veto = gate->second.state == LodGate::State::Open ? std::uint8_t{ 0 } : Api::kVetoHold;
+				// A gate that a swap ended after its flip may hold it out now.
+				if (const std::uint8_t before = a_context.TrackedStateOf(a_geometry).veto; before != veto && (before == Api::kVetoHold || veto == Api::kVetoHold))
 					a_context.Requeue(a_geometry, Api::kRequeueSlots);
-				a_context.SetEntryVeto(a_geometry, 0);
+				a_context.SetEntryVeto(a_geometry, veto);
 			}
 		}
 
