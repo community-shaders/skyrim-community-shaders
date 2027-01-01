@@ -142,11 +142,12 @@ namespace Simulation::Physics
 	void IdleBegin() noexcept { SetWorld(kIdle); }
 	void IdleEnd() noexcept { ClearWorld(kIdle); }
 
-	void WaitStepDue() noexcept
+	std::uint32_t PlayerPhases() noexcept { return g_world.load(std::memory_order_acquire) / kPhaseEnd; }
+
+	void WaitStepDue(std::uint32_t a_phases) noexcept
 	{
 		auto s = g_world.load(std::memory_order_acquire);
-		const auto phase = s / kPhaseEnd;
-		while (HeldByMain(s) || (!(s & (kJoining | kIdle | kLaneNext)) && s / kPhaseEnd == phase))
+		while (HeldByMain(s) || (!(s & (kJoining | kIdle | kLaneNext)) && s / kPhaseEnd == a_phases))
 			s = NextWorld(s);
 	}
 

@@ -44,8 +44,14 @@ namespace Simulation::Physics
 
 	void JoinEnd() noexcept;
 
-	/** @brief The Cell animations job's thread: waits until the step may start. */
-	void WaitStepDue() noexcept;
+	/** @brief A count of the player phases that ended, for WaitStepDue. Any thread. */
+	std::uint32_t PlayerPhases() noexcept;
+
+	/**
+	 * @brief The Cell animations job's thread: waits until the step may start. a_phases is PlayerPhases() from before the lane pass was let go, so a phase
+	 * that ended since counts.
+	 */
+	void WaitStepDue(std::uint32_t a_phases) noexcept;
 
 	/** @brief Main thread, in the lane's join: the collision damage drain the tail's step held back. */
 	void AtJoin();

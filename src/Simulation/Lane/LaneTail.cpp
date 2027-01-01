@@ -209,9 +209,10 @@ namespace Simulation::Lane::detail::Tail
 				g_lastWriterEndNs.store(0, std::memory_order_relaxed);
 				// Before the release: this job's writer span and the main thread's next pass must see the tail outstanding.
 				g_outstanding.store(true, std::memory_order_release);
+				const auto phases = Physics::PlayerPhases();
 				g_preStep.store(1, std::memory_order_release);
 				g_preStep.notify_all();
-				Physics::WaitStepDue();
+				Physics::WaitStepDue(phases);
 				const WriterScope scope;
 				func(a_data);
 			}
