@@ -200,6 +200,13 @@ add_executable(
 )
 target_compile_features(CommunityShadersCrashDump PRIVATE cxx_std_23)
 target_link_libraries(CommunityShadersCrashDump PRIVATE dbghelp)
+# A new helper links the plugin again: the steps after that link copy both to the AIO folder and the deploy targets, and
+# the archive depends on the plugin.
+set_property(
+    TARGET ${PROJECT_NAME}
+    APPEND
+    PROPERTY LINK_DEPENDS "$<TARGET_FILE:CommunityShadersCrashDump>"
+)
 add_dependencies(${PROJECT_NAME} CommunityShadersCrashDump)
 
 # #######################################################################################################################
