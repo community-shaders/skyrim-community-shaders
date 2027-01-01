@@ -339,7 +339,18 @@ namespace SceneRenderer::WriterPublish
 				t_read.Clear();
 				ScenePublish::PublishBounds(a_actor, &t_read);
 				{
-					// Held while sampling: the movers keep their geometries alive until they leave the index.
+					const std::shared_lock guard(indexLock);
+					if (!index.contains(a_actor))
+						return;
+				}
+				// These call into the engine, so they stay outside the lock.
+				Vitals(*a_actor, record->vitals);
+				if (const auto bodies = g_bodies.load(std::memory_order_acquire); bodies)
+					if (auto* actor = const_cast<RE::TESObjectREFR*>(a_actor)->As<RE::Actor>())
+						bodies(*actor, record->bodies);
+				{
+					// Held while sampling: the movers keep their geometries alive until they leave the index. Held until the record is in the list, too: a
+					// geometry's removal comes after the lock, so the seal that applies it has every record from before it.
 					const std::shared_lock guard(indexLock);
 					const auto it = index.find(a_actor);
 					if (it == index.end() || it->second.empty())
@@ -418,31 +429,25 @@ namespace SceneRenderer::WriterPublish
 						}
 					}
 					// While the index lock keeps the geometries alive.
-					if (::DCLF::Diagnostics::Armed<::DCLF::Diagnostics::ActorPoseSampled>()) {
-						record->vitals.position = a_actor->GetPosition();
+					if (::DCLF::Diagnostics::Armed<::DCLF::Diagnostics::ActorPoseSampled>())
 						::DCLF::Diagnostics::Notify(::DCLF::Diagnostics::ActorPoseSampled{ *a_actor, *record });
+					std::shared_ptr<const ActorRecord> published = std::move(record);
+					const bool main = FrameAnchors::IsMainThread() && !OfUnsealedStep(*published);
+					{
+						auto& shard = NewestOf(a_actor);
+						std::scoped_lock shardGuard(shard.lock);
+						if (published->seq <= g_clearedAt.load(std::memory_order_acquire))
+							return;
+						auto& slot = shard.actors[a_actor];
+						if (!slot || slot->seq < published->seq)
+							slot = published;
 					}
-				}
-				Vitals(*a_actor, record->vitals);
-				if (const auto bodies = g_bodies.load(std::memory_order_acquire); bodies)
-					if (auto* actor = const_cast<RE::TESObjectREFR*>(a_actor)->As<RE::Actor>())
-						bodies(*actor, record->bodies);
-				std::shared_ptr<const ActorRecord> published = std::move(record);
-				const bool main = FrameAnchors::IsMainThread() && !OfUnsealedStep(*published);
-				{
-					auto& shard = NewestOf(a_actor);
-					std::scoped_lock guard(shard.lock);
-					if (published->seq <= g_clearedAt.load(std::memory_order_acquire))
-						return;
-					auto& slot = shard.actors[a_actor];
-					if (!slot || slot->seq < published->seq)
-						slot = published;
-				}
-				{
-					const std::scoped_lock guard(g_pending.lock);
-					if (published->seq <= g_clearedAt.load(std::memory_order_acquire))
-						return;
-					(main ? g_pending.main : g_pending.lane).push_back(std::move(published));
+					{
+						const std::scoped_lock pendingGuard(g_pending.lock);
+						if (published->seq <= g_clearedAt.load(std::memory_order_acquire))
+							return;
+						(main ? g_pending.main : g_pending.lane).push_back(std::move(published));
+					}
 				}
 			}
 
