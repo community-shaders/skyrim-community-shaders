@@ -16,6 +16,7 @@ namespace SceneRenderer::SkinIndices
 	{
 		std::span<const std::uint16_t> indices;
 		std::uint8_t lodByte = 0;
+		std::uint32_t Count() const { return static_cast<std::uint32_t>(indices.size()); }
 	};
 
 	// NiSkinPartition::Unk_25 (AE 71151) draws partition i when this table is non-zero at (index + singleLevel * 4) * 3 + the
@@ -38,16 +39,16 @@ namespace SceneRenderer::SkinIndices
 	/** @brief Whether dismember flag a_part shows its partition. A skin without flags, or with too few, shows the rest. */
 	inline bool Shown(std::span<const std::uint8_t> a_shown, std::size_t a_part) { return a_part >= a_shown.size() || a_shown[a_part]; }
 
-	/** @brief The indices each level draws. a_part(i) gives partition i's Part. */
+	/** @brief The indices each level draws. a_part(i) gives partition i's Part, or anything else with its Count() and lodByte. */
 	template <class F>
 	LevelEnds EndsOf(std::size_t a_parts, F&& a_part, std::span<const std::uint8_t> a_shown)
 	{
 		LevelEnds ends{};
 		for (std::size_t i = 0; i < a_parts; ++i) {
-			const Part part = a_part(i);
+			const auto& part = a_part(i);
 			if (Shown(a_shown, i))
 				for (std::uint32_t level = LevelOf(part.lodByte); level < ends.size(); ++level)
-					ends[level] += static_cast<std::uint32_t>(part.indices.size());
+					ends[level] += part.Count();
 		}
 		return ends;
 	}

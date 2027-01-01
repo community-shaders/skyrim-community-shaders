@@ -74,14 +74,15 @@ namespace SceneRenderer
 			winrt::com_ptr<ID3D11Buffer> vertexBuffer;  // the engine's
 			const void* rawVertices = nullptr;
 			winrt::com_ptr<ID3D11Buffer> indexBuffer;
-			std::uint32_t first = 0, count = 0;  // in indices, when the set has several partitions
+			std::uint32_t first = 0, count = 0;  // in indices. first only when the set has several partitions
 			std::uint8_t lodByte = 0;
+			std::uint32_t Count() const { return count; }
 		};
 		struct Meshes;
 
+		/** @brief For a set of several partitions: the indices of one alone are not kept. */
 		auto PartOf() const
 		{
-			// Of a set with one partition only the counts are read.
 			return [this](std::size_t a_part) { return SkinIndices::Part{ { indices.data() + parts[a_part].first, parts[a_part].count }, parts[a_part].lodByte }; };
 		}
 		static std::shared_ptr<const SkinMesh> Make(const RE::BSGeometry& a_geometry, const RE::NiSkinPartition& a_partition, bool a_morphed);

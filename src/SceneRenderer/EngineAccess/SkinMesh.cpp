@@ -204,7 +204,10 @@ namespace SceneRenderer
 		return shown;
 	}
 
-	SkinIndices::LevelEnds SkinMesh::EndsOf(std::span<const std::uint8_t> a_shown) const { return SkinIndices::EndsOf(parts.size(), PartOf(), a_shown); }
+	SkinIndices::LevelEnds SkinMesh::EndsOf(std::span<const std::uint8_t> a_shown) const
+	{
+		return SkinIndices::EndsOf(parts.size(), [this](std::size_t a_part) -> const Partition& { return parts[a_part]; }, a_shown);
+	}
 
 	const SkinMesh::List* SkinMesh::ListOf(std::span<const std::uint8_t> a_shown) const
 	{
