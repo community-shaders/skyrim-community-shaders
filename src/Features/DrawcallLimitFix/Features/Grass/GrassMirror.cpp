@@ -113,7 +113,8 @@ namespace DCLF::Features::Grass
 
 	Mirror& RenderMirror()
 	{
-		static Mirror mirror;
+		// Never destroyed: nothing may release engine objects while the process is torn down.
+		static auto& mirror = *new Mirror;
 		return mirror;
 	}
 
