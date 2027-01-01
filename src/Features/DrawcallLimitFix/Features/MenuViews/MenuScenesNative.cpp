@@ -191,7 +191,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 
 		/** @brief The point light rows (c15, c22, c29.xy) for a pass outside the world, with Light Limit Fix's values, or the engine's (AE 107313)
-		 * while that is off. Returns the shadow lights' mask channels, each at its light's row: a light Light Limit Fix has turned off takes no row. */
+		 * in Linear Lighting's working space while that is off. Returns the shadow lights' mask channels, each at its light's row: a light Light Limit Fix has turned off takes no row. */
 		std::array<float, 4> PointLightRows(const Lights& a_lights, const RE::NiPoint3& a_eye, LightingSceneConstants& a_out)
 		{
 			std::array<float, 4> channels{};
@@ -208,7 +208,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 					continue;
 				const auto& engine = niLight->GetLightRuntimeData();
 				float radius = engine.radius.x, fade = engine.fade;
-				float3 colour{ engine.diffuse.red, engine.diffuse.green, engine.diffuse.blue };
+				const auto& linear = globals::features::linearLighting;
+				const auto diffuse = linear.loaded ? linear.LightColorToWorking(niLight) : engine.diffuse;
+				float3 colour{ diffuse.red, diffuse.green, diffuse.blue };
 				if (llf.loaded) {
 					const auto light = llf.ProcessLight(bsLight, niLight);
 					if (light.lightFlags.any(LightLimitFix::LightFlags::Disabled))
