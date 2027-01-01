@@ -775,28 +775,12 @@ namespace SceneRenderer
 		Readback::Writes* ordered = r.writes.TakeInOrder();
 		const std::uint32_t cut = r.cutFrame.load(std::memory_order_acquire);
 		const bool wrote = ordered != nullptr;
-		for (auto* list = ordered; list;) {
-			// Sets only. The full write after the cut restores the clears.
-			const bool beforeCut = cut && list->frame < cut;
-			// Its nodes live while it holds its publication's retirement node.
-			for (const auto& write : list->writes) {
-				if (beforeCut && !write.set)
-					continue;
-				Store(write.node, write.set);
-				if (!write.geometry)
-					r.rootVerdicts.insert_or_assign(write.node, write.set);
-				else if (write.set)
-					SetChain(r, static_cast<RE::NiAVObject*>(write.node), write.root);
-			}
-			auto* following = list->next;
-			delete list;
-			list = following;
-		}
 		// Replaced every call, so nothing older is kept past a frame.
 		r.writtenTables = Scene::FrameView::Get().AcceptedTables();
 		r.writtenRoots = r.writtenTables ? Extensions::RootListOf(*r.writtenTables) : Api::RootListView{};
 		r.writtenEntryRoots = Scene::FrameView::Get().GetEntryRoots();
-		// Everything listed is visible at a new camera cut.
+		// Everything listed is visible at a new camera cut. Before the lists, since one may already hold the verdicts of the cut's frame, which
+		// the decoder writes once.
 		if (cut && r.cutWritten != cut && r.writtenTables) {
 			r.cutWritten = cut;
 			const auto& tables = *r.writtenTables;
@@ -828,6 +812,23 @@ namespace SceneRenderer
 				Store(geometry, true);
 				SetChain(r, geometry, entryNode);
 			}
+		}
+		for (auto* list = ordered; list;) {
+			// Sets only. The full write after the cut restores the clears.
+			const bool beforeCut = cut && list->frame < cut;
+			// Its nodes live while it holds its publication's retirement node.
+			for (const auto& write : list->writes) {
+				if (beforeCut && !write.set)
+					continue;
+				Store(write.node, write.set);
+				if (!write.geometry)
+					r.rootVerdicts.insert_or_assign(write.node, write.set);
+				else if (write.set)
+					SetChain(r, static_cast<RE::NiAVObject*>(write.node), write.root);
+			}
+			auto* following = list->next;
+			delete list;
+			list = following;
 		}
 		// Forget verdicts of roots no longer listed.
 		if (wrote && ++r.verdictPrunes >= 60) {
