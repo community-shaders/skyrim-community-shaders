@@ -44,6 +44,7 @@ namespace
 	std::string g_d3d12Fallback;  // why the chosen DirectX 12 runs on Vulkan, or empty
 	bool g_d3d12OnLinux = false;  // the chosen DirectX 12 runs on Vulkan because of Linux
 	bool g_d3d12Agility = false;  // DirectX 12 runs on the Agility SDK CS ships
+	bool g_saveFailed = false;    // the last choice made in the menu could not be written
 
 	/** @brief The mode CS_ORG_NATIVE_BACKEND asks for, or nothing when unset. */
 	std::optional<GraphicsMode> FromSwitches()
@@ -277,15 +278,21 @@ void GraphicsAPI::DrawSettings()
 			"includes."));
 		ImGui::PopTextWrapPos();
 	}
+	// The page shows what the next start reads, so a choice that could not be saved is not taken.
+	const auto choose = [&](GraphicsMode a_mode, bool a_multithreaded) {
+		g_saveFailed = !SaveChoice(a_mode, a_multithreaded);
+		if (g_saveFailed)
+			return;
+		selected = a_mode;
+		multithreaded = a_multithreaded;
+	};
 	ImGui::Spacing();
 	ImGui::TextUnformatted(T(TKEY("next_start"), "At the next start:"));
 	for (const auto mode : { GraphicsMode::NativeVulkan, GraphicsMode::NativeD3D12 }) {
 		const bool notOnLinux = mode == GraphicsMode::NativeD3D12 && Util::Wine::OnLinux();
 		Util::DisableGuard disable(!Available(mode) || notOnLinux);
-		if (ImGui::RadioButton(RenderGraph::Mode::Label(mode), selected == mode) && selected != mode) {
-			selected = mode;
-			SaveChoice(selected, multithreaded);
-		}
+		if (ImGui::RadioButton(RenderGraph::Mode::Label(mode), selected == mode) && selected != mode)
+			choose(mode, multithreaded);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::TextUnformatted(tooltips[static_cast<size_t>(mode)]);
 			if (notOnLinux)
@@ -294,14 +301,18 @@ void GraphicsAPI::DrawSettings()
 				ImGui::TextUnformatted(T(TKEY("not_built"), "This build does not include this mode."));
 		}
 	}
-	if (ImGui::Checkbox(T(TKEY("multithreaded"), "Multithreaded engine"), &multithreaded))
-		SaveChoice(selected, multithreaded);
+	if (bool on = multithreaded; ImGui::Checkbox(T(TKEY("multithreaded"), "Multithreaded engine"), &on))
+		choose(selected, on);
 	Util::SettingHint(T(TKEY("multithreaded_tooltip"),
 		"On: Community Shaders renders on its own thread while the game updates, and non-player characters can step at their own rate. "
 		"Off: input, the game's update and rendering run one after the other on the game's main thread, as the game does without "
 		"Community Shaders. Turn it off when another mod misbehaves."));
 
 	ImGui::Spacing();
+	if (g_saveFailed)
+		warn(I18n::GetSingleton()->Format(TKEY("save_failed"), { { "file", Util::PathHelpers::ToUtf8(ChoicePath()) } },
+									 "Your choice could not be saved in {file}, so nothing was changed. Make sure that the file is not read-only, then choose again.")
+				.c_str());
 	if (overridden) {
 		const char* why = source == Source::Ini ?
 		                      T(TKEY("override_ini"), "GraphicsAPI.ini ([Override] Mode) sets the mode, so this choice applies only once that line is removed.") :
