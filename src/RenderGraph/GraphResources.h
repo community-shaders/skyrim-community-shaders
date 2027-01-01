@@ -243,7 +243,7 @@ namespace GraphResources
 
 		/** @brief Sets up a versioned texture's slot, or joins a_join's as its next version, and lists the texture (LiveTextures, FindBySlot).
 		*  Fatal when the shape class or slice count differs. */
-		void AdoptSlot(std::shared_ptr<org::VersionedTexture> a_join);
+		void AdoptSlot();
 
 		std::string name;
 		Options options;

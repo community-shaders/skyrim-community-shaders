@@ -410,24 +410,27 @@ namespace GraphResources
 		return byName;
 	}
 
-	void Resource::AdoptSlot(std::shared_ptr<org::VersionedTexture> a_join)
+	void Resource::AdoptSlot()
 	{
+		auto join = std::exchange(options.joinSlot, nullptr);
+		if (join && !options.versioned)
+			RenderGraph::Fatal("graph resources", fmt::format("{} joins a slot but is not versioned", name));
 		if (!graph)
 			return;
 		auto image = std::dynamic_pointer_cast<org::GloballyIndexedResource>(graph);
 		if (options.versioned && !Aliasable() && image) {
 			const auto fail = [&](std::string_view a_why) {
-				RenderGraph::Fatal("graph resources", fmt::format("{} could not {} its slot: {}", name, a_join ? "join" : "make", a_why));
+				RenderGraph::Fatal("graph resources", fmt::format("{} could not {} its slot: {}", name, join ? "join" : "make", a_why));
 			};
 			try {
-				if (a_join) {
+				if (join) {
 					// A new slice count needs graphs built for it, which only a revision switches in. A join publishes at once.
-					const auto previous = a_join->CurrentResource();
+					const auto previous = join->CurrentResource();
 					if (!previous || previous->GetArraySize() != image->GetArraySize())
 						fail(fmt::format("{} slices, not the slot's {}", image->GetArraySize(), previous ? previous->GetArraySize() : 0u));
 					const RenderGraph::Frame::Boundary::Caller caller("twin");
-					a_join->PublishImage(std::move(image));
-					slot = std::move(a_join);
+					join->PublishImage(std::move(image));
+					slot = std::move(join);
 				} else {
 					slot = org::VersionedTexture::CreateImage(std::move(image));
 				}
@@ -863,14 +866,11 @@ namespace GraphResources
 	Texture2D::Texture2D(const D3D11_TEXTURE2D_DESC& a_desc, std::string a_name, Options a_options) :
 		Resource(std::move(a_name), a_options), desc(a_desc)
 	{
-		auto join = std::exchange(options.joinSlot, nullptr);
-		if (join && !options.versioned)
-			RenderGraph::Fatal("graph resources", fmt::format("{} joins a slot but is not versioned", name));
 #if !defined(CS_RELEASE_PROFILE)
 		CheckScreenSized(desc, name, options);
 #endif
 		Create();
-		AdoptSlot(std::move(join));
+		AdoptSlot();
 	}
 
 	void Texture2D::Create()
@@ -908,7 +908,7 @@ namespace GraphResources
 		Resource(std::move(a_name), a_options), desc(a_desc)
 	{
 		Create();
-		AdoptSlot(nullptr);
+		AdoptSlot();
 	}
 
 	void Texture3D::Create()
