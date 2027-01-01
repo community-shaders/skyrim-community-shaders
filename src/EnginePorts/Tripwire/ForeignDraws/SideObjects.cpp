@@ -21,12 +21,13 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideObjects
 		constexpr std::size_t kGetDeviceSlot = 3;  // ID3D11DeviceChild's first method after IUnknown's
 		constexpr std::size_t kMaxClasses = 64;    // D3D11 has about 30 kinds of device children
 
-		/** @brief Written before its slot is patched, then never changed. */
+		/** @brief All but patched is written before its slot is patched, then never changed. */
 		struct PatchedClass
 		{
 			std::atomic<void**> vtable{ nullptr };
 			GetDeviceFn original = nullptr;
-			HMODULE module = nullptr;  // of the side device's own code
+			HMODULE module = nullptr;            // of the side device's own code
+			std::atomic<bool> patched{ false };  // the slot leads to the hook
 		};
 
 		struct PatchedClasses
@@ -104,12 +105,13 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideObjects
 		}
 		constexpr auto kHooks = MakeHooks(std::make_index_sequence<kMaxClasses>{});
 
+		/** @brief Not yet while another thread patches the class, so Adopt waits for that one at the lock. */
 		bool IsAdopted(const PatchedClasses& a_patched, void** a_vtable)
 		{
 			for (const auto& entry : a_patched.classes) {
 				auto** const known = entry.vtable.load(std::memory_order_acquire);
 				if (known == a_vtable)
-					return true;
+					return entry.patched.load(std::memory_order_acquire);
 				if (!known)
 					break;
 			}
@@ -153,6 +155,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideObjects
 		}
 		entry.vtable.store(vtable, std::memory_order_release);
 		::InterlockedExchangePointer(slot, reinterpret_cast<void*>(kHooks[index]));
+		entry.patched.store(true, std::memory_order_release);
 		DWORD ignored = 0;
 		::VirtualProtect(slot, sizeof(*slot), protection, &ignored);
 		if (index == 0)
