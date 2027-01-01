@@ -366,7 +366,7 @@ namespace SceneRenderer
 		 * a bound is not known, whose object is not visited.
 		 */
 		static bool VisitViewDraws(const ViewDrawsCapture& a_draws, std::uint32_t a_objectFlags, ViewBounds& a_bounds, const std::function<void(const ViewDraw&)>& a_visit);
-		/** @brief Any thread. Whether the view's epochs draw its members this frame. */
+		/** @brief Render thread, after the frame start decided the coverage. Whether the view's epochs draw its members this frame. */
 		bool ViewCovered(Api::ViewSetId a_view) const;
 		/** @brief Whether a feature took the view and its targets are published. */
 		bool ViewDrawable(Api::ViewSetId a_view) const;
