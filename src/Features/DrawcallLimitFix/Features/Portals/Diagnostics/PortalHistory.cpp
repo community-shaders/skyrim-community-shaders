@@ -92,7 +92,7 @@ namespace DCLF::Features::Portals::History
 			Visible,
 			NotReached,  // the walk did not reach its room
 			Program,     // its room's portal or occluder tests
-			Other,       // cull mode 2, a zero radius, no program, the view planes
+			Other,       // cull mode 2, a zero radius, the view planes, an encoding that isn't valid
 			Count
 		};
 		using Tally = std::array<std::uint32_t, static_cast<std::size_t>(Cull::Count)>;
@@ -100,12 +100,15 @@ namespace DCLF::Features::Portals::History
 		std::uint32_t Of(const Tally& a_tally, Cull a_cull) { return a_tally[static_cast<std::size_t>(a_cull)]; }
 		std::uint32_t InView(const Tally& a_tally) { return a_tally[0] + a_tally[1] + a_tally[2] + a_tally[3]; }
 
+		/** @brief Without a program the culls use the view planes alone, which TestRoots has tested. */
+		bool Draws(const PortalModel::Verdict& a_verdict) { return a_verdict.visible != 0; }
+
 		Cull CullOf(const PortalModel::Verdict& a_verdict)
 		{
 			using R = PortalModel::Reason;
-			return a_verdict.visible == 1 ? Cull::Visible : a_verdict.reason == R::kNotReached ? Cull::NotReached :
-			                                            a_verdict.reason == R::kRejected       ? Cull::Program :
-			                                                                                     Cull::Other;
+			return Draws(a_verdict) ? Cull::Visible : a_verdict.reason == R::kNotReached ? Cull::NotReached :
+			                                      a_verdict.reason == R::kRejected       ? Cull::Program :
+			                                                                               Cull::Other;
 		}
 
 		/** @brief Consecutive frames with the same answer, of those that have the root in the drawn view. */
@@ -154,6 +157,7 @@ namespace DCLF::Features::Portals::History
 					verdict = PortalModel::Visible(words, root.program, centre, radius, root.flags);
 				} catch (const std::exception&) {
 					lowered = false;
+					verdict.visible = 0;  // the GPU rejects the bound
 				}
 				auto& track = a_tracks[i];
 				const auto cull = static_cast<std::size_t>(CullOf(verdict));
@@ -227,7 +231,7 @@ namespace DCLF::Features::Portals::History
 					if (!a_runs)
 						continue;
 					for (const auto& run : a_tracks[i].runs)
-						lines += fmt::format("    frames {}-{}: {} ({})\n", run.first, run.last, run.verdict.visible == 1 ? "visible" : "culled", run.why);
+						lines += fmt::format("    frames {}-{}: {} ({})\n", run.first, run.last, Draws(run.verdict) ? "visible" : "culled", run.why);
 					if (a_tracks[i].runsLeftOut)
 						lines += fmt::format("    ... {} more changes\n", a_tracks[i].runsLeftOut);
 				}
