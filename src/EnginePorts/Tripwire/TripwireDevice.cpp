@@ -373,7 +373,10 @@ namespace RenderGraph::Engine::Tripwire
 
 	namespace
 	{
-		/** @brief Microsoft's effects framework (FX11) makes one per effect and passes it to each shader. The native shaders ignore it. */
+		/**
+		 * @brief Microsoft's effects framework (FX11) makes one per effect and passes it to each shader, also for shaders without interfaces. No
+		 * shader gets it, the engine's or a plugin's, so dynamic linkage doesn't work (docs/development/mod-compatibility.md).
+		 */
 		class NullClassLinkage final : public ID3D11ClassLinkage
 		{
 		public:
@@ -418,18 +421,25 @@ namespace RenderGraph::Engine::Tripwire
 			HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID, const IUnknown*) override { return S_OK; }
 			HRESULT STDMETHODCALLTYPE GetClassInstance(LPCSTR, UINT, ID3D11ClassInstance** a_out) override
 			{
+				NoteLinkage(_ReturnAddress(), "GetClassInstance");
 				if (a_out)
 					*a_out = nullptr;
 				return E_NOTIMPL;
 			}
 			HRESULT STDMETHODCALLTYPE CreateClassInstance(LPCSTR, UINT, UINT, UINT, UINT, ID3D11ClassInstance** a_out) override
 			{
+				NoteLinkage(_ReturnAddress(), "CreateClassInstance");
 				if (a_out)
 					*a_out = nullptr;
 				return E_NOTIMPL;
 			}
 
 		private:
+			static void NoteLinkage(const void* a_caller, const char* a_method)
+			{
+				PluginGaps::Note(a_caller, "ID3D11ClassLinkage", a_method, "dynamic shader linkage is not supported, so it fails");
+			}
+
 			std::atomic<ULONG> references{ 1 };
 			winrt::com_ptr<ID3D11Device> device{ nullptr };
 		};
