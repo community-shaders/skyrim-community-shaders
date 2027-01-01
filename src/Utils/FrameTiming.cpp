@@ -34,7 +34,8 @@ namespace FrameTiming
 				const auto end = written.load(std::memory_order_acquire);
 				// The interval of the first stamp kept needs the stamp before it.
 				const std::uint64_t keep = (std::min<std::uint64_t>)(kRing, a_out.size() + 1);
-				if (end - read + (last != 0 ? 1 : 0) > keep) {
+				const auto unread = end - read;
+				if (unread > kRing || unread + (last != 0 ? 1 : 0) > a_out.size() + 1) {
 					read = end - keep;
 					last = 0;
 				}

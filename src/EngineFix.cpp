@@ -20,6 +20,7 @@
 #include "EngineFixes/ScaleformTargetReleaseFix.h"
 #include "EngineFixes/ShaderTypeFlagFix.h"
 #include "EngineFixes/ShadowLightRoomListFix.h"
+#include "EngineFixes/SkinnedDecalPaletteFix.h"
 #include "EngineFixes/StreamReleaseFix.h"
 #include "EngineFixes/TextureDoubleReleaseFix.h"
 #include "EngineFixes/WaterCurrentLifetimeFix.h"
@@ -44,6 +45,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 	static ScaleformTargetReleaseFix scaleformTargetReleaseFix;
 	static ShaderTypeFlagFix shaderTypeFlagFix;
 	static ShadowLightRoomListFix shadowLightRoomListFix;
+	static SkinnedDecalPaletteFix skinnedDecalPaletteFix;
 	static StreamReleaseFix streamReleaseFix;
 	static TextureDoubleReleaseFix textureDoubleReleaseFix;
 	static WaterCurrentLifetimeFix waterCurrentLifetimeFix;
@@ -69,6 +71,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 		&scaleformTargetReleaseFix,
 		&shaderTypeFlagFix,
 		&shadowLightRoomListFix,
+		&skinnedDecalPaletteFix,
 		&streamReleaseFix,
 		&textureDoubleReleaseFix,
 		&waterCurrentLifetimeFix

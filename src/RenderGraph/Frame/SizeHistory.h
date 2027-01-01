@@ -5,7 +5,7 @@
 
 /**
 * @brief The render and display sizes of the session. A pass can keep a value from an earlier size, so the diagnostic capture compares
-* what it finds against every size used. When each was in use is in the capture's history/events.tsv. Any thread.
+* what it finds against the sizes used. When each was in use is in the capture's history/events.tsv. Any thread.
 */
 namespace RenderGraph::Frame::SizeHistory
 {
@@ -26,7 +26,7 @@ namespace RenderGraph::Frame::SizeHistory
 	struct History
 	{
 		Size render, display;
-		std::vector<Size> renderSizes, displaySizes;  // every distinct one of the session, in order of first use
+		std::vector<Size> renderSizes, displaySizes;  // the first 64 distinct ones of the session, in order of first use
 	};
 	History Take();
 }
