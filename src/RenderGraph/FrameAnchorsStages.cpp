@@ -640,17 +640,19 @@ namespace FrameAnchors
 			}
 			fields.clients = static_cast<std::uint32_t>(clients.size());
 			a_state.describingParity = a_parity;
-			for (const auto& client : clients)
+			for (const auto& client : clients) {
+				auto rows = client->passRows;
 				if (client->rows) {
-					std::array<std::uint64_t, 4> rows{};
+					rows = {};
 					a_state.describingAgainst = a_built->key.get();
 					a_state.describingClient = client.get();
 					client->rows(rows);
 					a_state.describingAgainst = nullptr;
 					a_state.describingClient = nullptr;
-					for (std::size_t w = 0; w < rows.size(); ++w)
-						fields.rows[w] |= rows[w];
 				}
+				for (std::size_t w = 0; w < rows.size(); ++w)
+					fields.rows[w] |= rows[w];
+			}
 			const auto& info = declaredInfo[a_declared];
 			for (std::size_t i = 0; i < clients.size() && i < RenderGraph::Frame::kSegmentClients; ++i) {
 				if (!clients[i]->declared || clients[i]->declared())
