@@ -36,26 +36,19 @@ cbuffer PerFrame : register(b0)
 		// FidelityFX FG blends in PQ space, so UI must be PQ/BT.2020.
 		const float uiReferenceNits = max(paperWhite, 1.0);
 
-		// Additive light can have RGB above alpha. Give it enough coverage before
-		// unpremultiplying so FidelityFX never adds an unweighted PQ value.
-		float aIn = max(ui.a, max(ui.r, max(ui.g, ui.b)));
-		if (aIn > 0.0) {
-			// Scaleform draws after the model. Leave any pixels it changed on the normal UI path.
-			[branch] if (hasMagicPreview > 0.5)
-			{
-				if (all(MagicPreview.Load(int3(dispatchID.xy, 0)) == ui)) {
-					float3 scenePQ = ScenePQ.Load(int3(dispatchID.xy, 0)).rgb;
-					float3 scene = Color::BT2020ToBT709(Color::pq::Decode(scenePQ, 1.0));
-					float3 glow = TransferFunctions::Gamma22ToLinear(ui.rgb) * uiReferenceNits * uiBrightness;
-					float3 gamma = TransferFunctions::LinearToGamma22(glow) + TransferFunctions::LinearToGamma22(max(0, scene)) * (1.0 - ui.a);
-					float3 nits = Color::BT709ToBT2020(TransferFunctions::Gamma22ToLinear(gamma));
-					// Match gamma blending after FidelityFX adds scenePQ * (1 - coverage).
-					float3 compositePQ = Color::pq::Encode(nits / 10000.0, 10000.0);
-					UITex[dispatchID.xy] = float4(saturate(compositePQ - scenePQ * (1.0 - aIn)), aIn);
-					return;
-				}
-			}
+		// A translucent base can leave opacity beyond the glow. Only reduce it
+		// where the final UI still matches the model captured before Scaleform.
+		float peak = max(ui.r, max(ui.g, ui.b));
+		[branch] if (hasMagicPreview > 0.5 && ui.a > peak)
+		{
+			if (all(MagicPreview.Load(int3(dispatchID.xy, 0)) == ui))
+				ui.a = peak;
+		}
 
+		// Keep low input alpha for background compensation below, but give
+		// additive light enough coverage to avoid an unweighted PQ value.
+		float aIn = max(ui.a, peak);
+		if (aIn > 0.0) {
 			// Pause menu only: raise coverage in the soft AA band to avoid washout.
 			float aOut = aIn;
 			if (fgTweenMenuMidAlphaBoost > 0.5) {
