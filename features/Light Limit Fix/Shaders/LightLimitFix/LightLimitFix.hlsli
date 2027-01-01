@@ -137,6 +137,22 @@ namespace LightLimitFix
 		return shadow;
 	}
 
+	/**
+	 * @brief Falloff inside a spot light's frustum; behind the light and outside the cone is dark, like the vanilla mask.
+	 * @param positionLS Light clip-space position; divided by w when in front of the light.
+	 */
+	float GetSpotFalloff(LocalShadowData data, inout float4 positionLS)
+	{
+		float spotFalloff = 0.0;
+		[branch] if (positionLS.w > 1e-4)
+		{
+			positionLS.xyz /= positionLS.w;
+			[branch] if (all(abs(positionLS.xy) < 1.0) && positionLS.z >= 0.0)
+				spotFalloff = saturate(1.0 - pow(length(positionLS.xy), data.Params2.x));
+		}
+		return spotFalloff;
+	}
+
 	// position is relative to eyePosition; each cached projection is relative to its own Origin.
 	// Shadow behind a hemisphere light; Skyrim's vanilla mask leaves it lit.
 	float GetLocalShadow(Texture2DArray<float> shadowMaps, SamplerState samp, LocalShadowData data, uint slice, float3 position, float3 eyePosition, float3 towardLight, bool skinnedReceiver, float noise, float texel, uint sampleCount, float radiusUV, float backHalfShadow = 1.0)
@@ -153,18 +169,12 @@ namespace LightLimitFix
 
 			[branch] if (shadowType == LOCAL_SHADOW_TYPE_SPOT)
 			{
-				// The vanilla mask only draws the frustum volume: behind the light and outside the cone is dark.
-				rawShadow = 0.0;
-				[branch] if (positionLS.w > 1e-4)
+				rawShadow = GetSpotFalloff(data, positionLS);
+				[branch] if (rawShadow > 0.0)
 				{
-					positionLS.xyz /= positionLS.w;
-					[branch] if (all(abs(positionLS.xy) < 1.0) && positionLS.z >= 0.0)
-					{
-						float2 uv = positionLS.xy * 0.5 + 0.5;
-						float receiverDepth = positionLS.z - data.Params.z;
-						float spotFalloff = saturate(1.0 - pow(length(positionLS.xy), data.Params2.x));
-						rawShadow = SampleLocalShadowPCF(shadowMaps, samp, slice, uv, receiverDepth, noise, texel, 1.0 - texel, texel, sampleCount, radiusUV) * spotFalloff;
-					}
+					float2 uv = positionLS.xy * 0.5 + 0.5;
+					float receiverDepth = positionLS.z - data.Params.z;
+					rawShadow *= SampleLocalShadowPCF(shadowMaps, samp, slice, uv, receiverDepth, noise, texel, 1.0 - texel, texel, sampleCount, radiusUV);
 				}
 			}
 			else
@@ -215,5 +225,18 @@ namespace LightLimitFix
 		data.Params.w = 1.0;
 		return fadeIn * GetLocalShadow(LocalShadowMaps, samp, data, slice, position, eyePosition, towardLight, skinnedReceiver, noise,
 							SharedData::lightLimitFixSettings.LocalShadowTexelSize, SharedData::lightLimitFixSettings.LocalShadowSamples, SharedData::lightLimitFixSettings.LocalShadowFilterRadius, backHalfShadow);
+	}
+
+	/** @brief GetLocalShadowWithLightFade without the occlusion: the light's fade-in and spot cone only. */
+	float GetUnshadowedLightFade(uint slice, float3 position, float3 eyePosition)
+	{
+		LocalShadowData data = LocalShadows[slice];
+		float lightFade = data.Params.w;
+		[branch] if (data.Params.y > 0.0 && (uint)data.Params.x == LOCAL_SHADOW_TYPE_SPOT)
+		{
+			float4 positionLS = mul(data.ShadowProj, float4(position + (eyePosition - data.Origin.xyz), 1.0));
+			lightFade *= GetSpotFalloff(data, positionLS);
+		}
+		return lightFade;
 	}
 }
