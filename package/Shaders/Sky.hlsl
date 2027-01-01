@@ -1,6 +1,71 @@
 // SPDX-License-Identifier: MIT AND (LicenseRef-GPL-3.0-with-Modding-Exception WITH GPL-3.0-linking-source-exception)
 // Original code Copyright (c) 2022 Ilya Perapechka (MIT), modifications GPL-3.0 with Modding Exception (see EXCEPTIONS.md)
 
+// DCLF's sky family. Exponential Height Fog's froxel volumes (t19, t22) are never read here: UNREAD entries.
+#define ORG_SHARED_CONSTANTS
+#define ORG_HEADER_RESOURCES
+// The sun, moon and cloud bits belong to a draw, so each main sets the permutation block from the draw's latch.
+#define DCLF_PULLED_ROWS
+#include "Common/OrgResources.hlsli"
+#include "Common/PhysicalSkyOrgHandles.hlsli"
+
+// Pulled by buffer view ref. VertexLayout is the engine's input layout key (the vertex shader's mask and the geometry's VertexDesc).
+struct SkyOrgGeometry
+{
+	uint2 VertexAddress;
+	uint2 IndexAddress;
+	uint2 VertexLayout;
+	uint VertexStride;
+	uint FirstIndex;
+};
+
+// DrawConstants in Features/Sky/Sky.h. Textures.w is the self-shadowing input (t26): a cloud layer's occlusion in the main pass, or
+// SKY_ORG_OCCLUSION for the occlusion cubemap (t25). Matrices are rows, because Load<T> does not keep row_major.
+struct SkyOrgDraw
+{
+	float4 WorldViewProjRows[4];
+	float4 WorldRows[4];
+	float4 PreviousWorldRows[4];
+	float3 EyePosition;
+	float VParams;
+	float4 BlendColor[3];
+	float2 TexCoordOff;
+	float2 PParams;
+	float AlphaTestRef;
+	uint ExtraShaderDescriptor;
+	uint2 Padding;
+	SkyOrgGeometry Geometry;
+	uint4 Textures;
+	uint4 Samplers;
+	PhysSkyOrgHandles PhysSky;
+};
+
+#define SKY_ORG_OCCLUSION 0xFFFFFFFF
+
+#define SKY_ORG_RESOURCES(X)                                                           \
+	X(SHARED, ConstantBuffer, Shared, 0)                                               \
+	X(SRV, Texture2D<float>, TexDepthSampler, 17)                                      \
+	X(EXTERN, Texture2D<float4>, DepthTexture, 17)                                     \
+	X(EXTERN, TextureCube<float>, CloudShadowsTexture, 25)                             \
+	X(EXTERN, Texture2D<sh2>, EnvIBLTexture, 76)                                       \
+	X(EXTERN, Texture2D<sh2>, SkyIBLTexture, 77)                                       \
+	X(EXTERN, TextureCube<float3>, EnvReflectionsTexture, 30)                          \
+	X(EXTERN, TextureCube<float3>, EnvTexture, 31)                                     \
+	X(UNREAD, Texture3D<float4>, ExponentialHeightFogIntegratedLightScattering, 19)    \
+	X(UNREAD, Texture3D<float4>, ExponentialHeightFogIntegratedLightScatteringFar, 22) \
+	X(LATCH, SkyOrgDraw, SkyDraw, 2)
+ORG_PUSH_BLOCK(SKY_ORG_RESOURCES(ORG_HANDLE))
+SKY_ORG_RESOURCES(ORG_RESOURCE)
+static SkyOrgGeometry SkyGeometry = SkyDraw.Geometry;
+static Texture2D<float4> TexBaseSampler = ResourceDescriptorHeap[SkyDraw.Textures.x];
+static Texture2D<float4> TexBlendSampler = ResourceDescriptorHeap[SkyDraw.Textures.y];
+static Texture2D<float4> TexNoiseGradSampler = ResourceDescriptorHeap[SkyDraw.Textures.z];
+static SamplerState SampBaseSampler = SamplerDescriptorHeap[SkyDraw.Samplers.x];
+static SamplerState SampBlendSampler = SamplerDescriptorHeap[SkyDraw.Samplers.y];
+static SamplerState SampNoiseGradSampler = SamplerDescriptorHeap[SkyDraw.Samplers.z];
+static uint OrgHandle_CloudSelfShadowTexture = SkyDraw.Textures.w != SKY_ORG_OCCLUSION ? SkyDraw.Textures.w : OrgHandle_CloudShadowsTexture;
+PHYS_SKY_ORG_HANDLES(SkyDraw.PhysSky)
+
 #include "Common/ColorManagement.hlsli"
 #include "Common/FastMath.hlsli"
 #include "Common/FlareOcclusion.hlsli"
@@ -95,16 +160,13 @@ struct VS_OUTPUT
 };
 
 #ifdef VSHADER
-cbuffer PerGeometry : register(b2)
-{
-	row_major float4x4 WorldViewProj : packoffset(c0);
-	row_major float4x4 World : packoffset(c4);
-	row_major float4x4 PreviousWorld : packoffset(c8);
-	float3 EyePosition : packoffset(c12);
-	float VParams : packoffset(c12.w);
-	float4 BlendColor[3] : packoffset(c13);
-	float2 TexCoordOff : packoffset(c16);
-};
+static float4x4 WorldViewProj = float4x4(SkyDraw.WorldViewProjRows[0], SkyDraw.WorldViewProjRows[1], SkyDraw.WorldViewProjRows[2], SkyDraw.WorldViewProjRows[3]);
+static float4x4 World = float4x4(SkyDraw.WorldRows[0], SkyDraw.WorldRows[1], SkyDraw.WorldRows[2], SkyDraw.WorldRows[3]);
+static float4x4 PreviousWorld = float4x4(SkyDraw.PreviousWorldRows[0], SkyDraw.PreviousWorldRows[1], SkyDraw.PreviousWorldRows[2], SkyDraw.PreviousWorldRows[3]);
+static float3 EyePosition = SkyDraw.EyePosition;
+static float VParams = SkyDraw.VParams;
+static float4 BlendColor[3] = SkyDraw.BlendColor;
+static float2 TexCoordOff = SkyDraw.TexCoordOff;
 
 #	if defined(DITHER) && defined(TEX)
 /** @brief Fraction of the sun's neighbourhood showing sky, since the vanilla sun query quad sees gaps between distant ridges. */
@@ -129,7 +191,7 @@ float GetSunGlareVisibility()
 }
 #	endif
 
-VS_OUTPUT main(VS_INPUT input)
+VS_OUTPUT SkyVertex(VS_INPUT input)
 {
 	VS_OUTPUT vsout;
 
@@ -247,38 +309,51 @@ VS_OUTPUT main(VS_INPUT input)
 
 	return vsout;
 }
+
+#	define DCLF_PULLED_VERTICES
+#	include "Common/DCLFVertexPull.hlsli"
+
+VS_OUTPUT main(uint a_vertexID : SV_VertexID)
+{
+	Permutation::ExtraShaderDescriptor = SkyDraw.ExtraShaderDescriptor;
+	DCLFDrawVertexLayout = SkyGeometry.VertexLayout;
+	const uint index = DCLFPullIndex16(SkyGeometry.IndexAddress, SkyGeometry.FirstIndex + a_vertexID);
+	DCLFStream first = { SkyGeometry.VertexAddress, SkyGeometry.VertexStride };
+	DCLFStream second = { DeviceRef(0, 0), 0u };
+	DCLFStreamsAt(index, first, second);
+
+	VS_INPUT input;
+	input.Position = DCLFPullPosition(first, second);
+#	if defined(TEX) || defined(HORIZFADE)
+	input.TexCoord = DCLFPullHalf2(1, first, second);
+#	endif
+	input.Color = DCLFPullUnorm4(5, 0, first, second);
+	return SkyVertex(input);
+}
 #endif
 
 typedef VS_OUTPUT PS_INPUT;
 
+// The reflection faces bind the face alone, then Cloud Shadows' occlusion.
 struct PS_OUTPUT
 {
 	float4 Color: SV_Target0;
+#if defined(SKY_ORG_FACES)
+#	if defined(CLOUD_SHADOWS) && defined(CLOUDS) && !defined(DEFERRED)
+	float4 CloudShadows: SV_Target1;
+#	endif
+#else
 	float4 MotionVectors: SV_Target1;
 	float4 Normal: SV_Target2;
-#if defined(CLOUD_SHADOWS) && defined(CLOUDS) && !defined(DEFERRED)
+#	if defined(CLOUD_SHADOWS) && defined(CLOUDS) && !defined(DEFERRED)
 	float4 CloudShadows: SV_Target3;
+#	endif
 #endif
 };
 
 #ifdef PSHADER
-SamplerState SampBaseSampler : register(s0);
-SamplerState SampBlendSampler : register(s1);
-SamplerState SampNoiseGradSampler : register(s2);
-
-Texture2D<float4> TexBaseSampler : register(t0);
-Texture2D<float4> TexBlendSampler : register(t1);
-Texture2D<float4> TexNoiseGradSampler : register(t2);
-
-cbuffer PerGeometry : register(b2)
-{
-	float2 PParams : packoffset(c0);
-};
-
-cbuffer AlphaTestRefCB : register(b11)
-{
-	float AlphaTestRefRS : packoffset(c0);
-}
+static float2 PParams = SkyDraw.PParams;
+static float AlphaTestRefRS = SkyDraw.AlphaTestRef;
 
 #	include "Common/MotionBlur.hlsli"
 #	include "Common/SharedData.hlsli"
@@ -307,7 +382,7 @@ cbuffer AlphaTestRefCB : register(b11)
 
 #	if defined(PHYSICAL_SKY)
 #		define PS_SKY_SAMPLERS
-#		include "PhysicalSky/Common.hlsli"
+#		include "Common/PhysicalSky/Common.hlsli"
 #		if defined(TEX) && defined(CLOUDS)
 #			define PS_CLOUDS
 #		endif
@@ -328,14 +403,12 @@ cbuffer AlphaTestRefCB : register(b11)
 #		include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
 #	endif
 
-Texture2D<float> TexDepthSampler : register(t17);
-
 #	if defined(PHYSICAL_SKY)
 float GetPhysSkyCloudShadow(float3 viewDir, uint2 pxCoord)
 {
 	if ((Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection) != 0) {
 #		if defined(CLOUD_SHADOWS)
-		float cloudCubeSample = CloudShadows::CloudShadowsTexture.SampleLevel(SampBaseSampler, viewDir, 0).x;
+		float cloudCubeSample = CloudShadows::SampleOcclusion(SampBaseSampler, viewDir);
 		return saturate(cloudCubeSample * SharedData::cloudShadowsSettings.Opacity);
 #		else
 		return 0.0;
@@ -407,6 +480,8 @@ void EvaluateProceduralSun(float3 viewDirection, float3 sunTint, float haloInten
 
 PS_OUTPUT main(PS_INPUT input)
 {
+	Permutation::ExtraShaderDescriptor = SkyDraw.ExtraShaderDescriptor;
+
 	PS_OUTPUT psout;
 #	if defined(EFFECTS11)
 	float3 skyScale = ColorManagement::SRGBToWorking(PParams.yyy * SharedData::enbSettings.SkyScaleMultiplier);
@@ -488,7 +563,7 @@ PS_OUTPUT main(PS_INPUT input)
 		baseColor.w = sunCoverage;
 #			if defined(CLOUD_SHADOWS)
 		if (sunCoverage > 0.0f && SharedData::proceduralSunSettings.cloudOcclusionStrength > 0.0f) {
-			float cloudOpacity = CloudShadows::CloudShadowsTexture.SampleLevel(SampBaseSampler, viewDirection, 0).x;
+			float cloudOpacity = CloudShadows::SampleOcclusion(SampBaseSampler, viewDirection);
 			sunCloudTransmission = StandaloneSun::GetCloudTransmission(cloudOpacity, SharedData::proceduralSunSettings.cloudOcclusionStrength);
 		}
 #			endif
@@ -509,7 +584,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 #			if defined(CLOUD_SHADOWS)
 		// The clouds drawn next hide the sun only as much as the sky; dimming it here by their total opacity makes them hide it harder
-		float cloudOpacity = saturate(CloudShadows::CloudShadowsTexture.SampleLevel(SampBaseSampler, viewDirection, 0));
+		float cloudOpacity = saturate(CloudShadows::SampleOcclusion(SampBaseSampler, viewDirection));
 		proceduralSunColor *= pow(1.0 - cloudOpacity, (ProceduralSun::CloudExtinction - 1.0) * cloudOpacity);
 #			endif
 
@@ -543,7 +618,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 #			if defined(CLOUD_SHADOWS)
 		if (physicalSkyHdrSun && !standaloneSunActive) {
-			float cloudMult = CloudShadows::GetCloudShadowMult(input.WorldPosition.xyz, SampBaseSampler);
+			float cloudMult = CloudShadows::GetOcclusionShadowMult(input.WorldPosition.xyz, SampBaseSampler);
 			baseColor.xyz *= cloudMult;
 #				if defined(ENABLE_LL)
 			alphaTransmittance = cloudMult;
@@ -774,7 +849,7 @@ PS_OUTPUT main(PS_INPUT input)
 		// SKY
 		float3 skyViewDir = normalize(input.WorldPosition.xyz);
 		float skyShadow = GetPhysSkyCloudShadow(skyViewDir, input.Position.xy);
-		float2 physSkyScreenUV = input.Position.xy * SharedData::BufferDim.zw * FrameBuffer::DynamicResolutionParams2.xy;  // adjust for dynamic res
+		float2 physSkyScreenUV = input.Position.xy * SharedData::BufferDim.zw;
 		float3 physSkyColor = inReflection ? PhysSky::SampleSky(skyViewDir, skyShadow, PhysSky::SampSv) : PhysSky::SampleViewSky(skyViewDir, skyShadow, PhysSky::SampSv);
 #			if defined(PROCEDURAL_AURORA)
 		// Like stars and moons: attenuated by the atmosphere and added before volumetric clouds cover it
@@ -828,7 +903,7 @@ PS_OUTPUT main(PS_INPUT input)
 			psout.Color.xyz *= PhysSky::SampleViewCelestialTr(normalize(input.WorldPosition.xyz), PhysSky::SampSv);
 		}
 		if (SharedData::physSkyData.enableVolumetricClouds && (inReflection || !SharedData::PostWaterComposite)) {
-			float2 physSkyScreenUV = input.Position.xy * SharedData::BufferDim.zw * FrameBuffer::DynamicResolutionParams2.xy;  // adjust for dynamic res
+			float2 physSkyScreenUV = input.Position.xy * SharedData::BufferDim.zw;
 			psout.Color.xyz = inReflection ? ColorManagement::SceneColor::ScaleByLinear(psout.Color.xyz, PhysSky::TexVolCubeTr.SampleLevel(PhysSky::SampSv, normalize(input.WorldPosition.xyz), 0)) : PhysSky::ApplyVolumetricCloudTransmittanceUv(psout.Color.xyz, physSkyScreenUV, PhysSky::SampSv);
 		}
 #		else
@@ -841,7 +916,7 @@ PS_OUTPUT main(PS_INPUT input)
 		} else
 #			endif
 			if (SharedData::physSkyData.enableVolumetricClouds && (inReflection || !SharedData::PostWaterComposite)) {
-			float2 physSkyScreenUV = input.Position.xy * SharedData::BufferDim.zw * FrameBuffer::DynamicResolutionParams2.xy;  // adjust for dynamic res
+			float2 physSkyScreenUV = input.Position.xy * SharedData::BufferDim.zw;
 			float3 physSkyViewDir = normalize(input.WorldPosition.xyz);
 			psout.Color.xyz = inReflection ? PhysSky::CompositeVolumetricCloudsCube(psout.Color.xyz, physSkyViewDir, PhysSky::SampSv) : PhysSky::CompositeVolumetricCloudsUv(psout.Color.xyz, physSkyScreenUV, PhysSky::SampSv);
 		}
@@ -857,15 +932,17 @@ PS_OUTPUT main(PS_INPUT input)
 		skyFogDistance = max(skyFogDistance, SharedData::extendedHorizonSettings.farWaterDistance);
 #		endif
 		float3 skyFogPosition = normalize(input.FogPosition.xyz) * skyFogDistance;
-		float4 exponentialHeightFog = ExponentialHeightFog::GetExponentialHeightFogNoVolumetric(skyFogPosition, FrameBuffer::CameraPosAdjust.xyz, psout.Color.xyz, float4(input.Position.xy * FrameBuffer::DynamicResolutionParams2.xy, input.Position.z, 1));
+		float4 exponentialHeightFog = ExponentialHeightFog::GetExponentialHeightFogNoVolumetric(skyFogPosition, FrameBuffer::CameraPosAdjust.xyz, psout.Color.xyz, float4(input.Position.xy, input.Position.z, 1));
 		psout.Color.xyz = lerp(psout.Color.xyz, exponentialHeightFog.xyz, exponentialHeightFog.w);
 	}
 #	endif
 
 	float2 screenMotionVector = MotionBlur::GetSSMotionVector(input.WorldPosition, input.PreviousWorldPosition);
 
+#	if !defined(SKY_ORG_FACES)
 	psout.MotionVectors = float4(screenMotionVector, 0, psout.Color.w * alphaTransmittance);
 	psout.Normal = float4(0.5, 0.5, 0, psout.Color.w * alphaTransmittance);
+#	endif
 
 #	if defined(CLOUD_SHADOWS) && defined(CLOUDS) && !defined(DEFERRED)
 	// A broadcast alpha would square coverage under SRC_ALPHA blending.
@@ -899,7 +976,9 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 	psout.Color.w *= alphaTransmittance;
 #	if !defined(OCCLUSION)
-	psout.Color.rgb = PreExposure::EncodeScene(psout.Color.rgb);
+	// PreExposure::EncodeScene would scale a face's sky like the main view's.
+	if (!Permutation::RenderToUI && !inReflection)
+		psout.Color.rgb = PreExposure::Encode(psout.Color.rgb);
 #	endif
 	return psout;
 }
