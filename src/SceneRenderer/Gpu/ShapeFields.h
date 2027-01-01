@@ -79,21 +79,23 @@ namespace SceneRenderer
 		const auto same = [&]<FieldUse Use, class T>(const ShapeField<Use, T>& a_a, const ShapeField<Use, T>& a_b) {
 			if constexpr (Use == FieldUse::KeyOnly || Use == FieldUse::Ignored)
 				return true;
-			else if constexpr (HasShapeFields<T>) {
-				found = DifferingField(a_a.value, a_b.value, a_implied);
-				return !found;
-			} else {
+			else {
 				if constexpr (Use == FieldUse::Implied)
 					if (!a_implied)
 						return true;
-				bool equal;
-				if constexpr (Use == FieldUse::Contents)
-					equal = SameContents(a_a.value, a_b.value);
-				else
-					equal = SameValue(a_a.value, a_b.value);
-				if (!equal)
-					found = a_a.name;
-				return equal;
+				if constexpr (HasShapeFields<T>) {
+					found = DifferingField(a_a.value, a_b.value, a_implied);
+					return !found;
+				} else {
+					bool equal;
+					if constexpr (Use == FieldUse::Contents)
+						equal = SameContents(a_a.value, a_b.value);
+					else
+						equal = SameValue(a_a.value, a_b.value);
+					if (!equal)
+						found = a_a.name;
+					return equal;
+				}
 			}
 		};
 		const auto left = a_left.Fields();
