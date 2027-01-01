@@ -99,8 +99,9 @@ namespace
 	constexpr uint kReflectionAreasView = 44;    // Their arguments follow
 	constexpr uint kReflectionMediumView = 125;  // Mirrors ViewAtmosphere.hlsli
 	constexpr uint kTerrainView = 60;            // Mirrors TerrainShadows.hlsli
-	constexpr uint kTableView = 30;              // Mirrors ProbeTable in Common.hlsli
-	constexpr uint kRayDirectionsView = 43;      // Mirrors RayDirections in Common.hlsli
+	constexpr uint kProbeCellView = 29;          // Mirrors Common.hlsli, like the next
+	constexpr uint kTableView = 30;
+	constexpr uint kRayDirectionsView = 43;  // Mirrors RayDirections in Common.hlsli
 	constexpr uint kMaxOutputs = 8;
 	constexpr uint kCubeFaces = 6;
 	constexpr uint kArguments = 4;       // Three group counts, then the number of entries
@@ -1427,17 +1428,17 @@ void RTGI::TraceProbes()
 	BindFrame();
 	Bind({ probeUse->SRV() }, { probeInfo->UAV(), probeAge->UAV(), traceList->UAV(), rayGroups->UAV(), traceArguments->uav.get(), probeCounts->UAV() });
 	Run(kSchedule, "RTGI::ScheduleProbes", kProbes / kGroup);
-
+	// D3D11 drops views of what is still bound as an output
+	Bind({}, {});
 	BindFrame();
-	Bind({}, { probeOffset->UAV(), probeInfo->UAV() });
+	Bind({}, { probeOffset->UAV() });
 	RunIndirect(kSettle, "RTGI::SettleProbes", traceArguments->resource.get(), kPerProbe);
 	Bind({}, {});
-	const std::array placed{ probeInfo->SRV(), probeOffset->SRV() };
-	context->CSSetShaderResources(kProbeInfoView, static_cast<UINT>(placed.size()), placed.data());
+	const auto bind = [&](uint a_slot, ID3D11ShaderResourceView* a_view) { context->CSSetShaderResources(a_slot, 1, &a_view); };
+	bind(kProbeInfoView + 1, probeOffset->SRV());
 	constexpr std::array<uint, 2 * kArguments> kNoUpdates{ 0, 1, 1, 0, 0, 1, 1, 0 };
 	context->UpdateSubresource(cacheArguments->resource.get(), 0, nullptr, kNoUpdates.data(), 0, 0);
 	Bind({}, { rays->UAV(), rayCells->UAV(), cacheSlots->UAV(), cacheFree->UAV(), cacheLit->UAV(), cacheUpdates->UAV(), cacheArguments->uav.get(), shownRays->UAV() });
-	const auto bind = [&](uint a_slot, ID3D11ShaderResourceView* a_view) { context->CSSetShaderResources(a_slot, 1, &a_view); };
 	bind(kListView, rayGroups->SRV());
 	bind(kCacheView, cacheState->SRV());
 	RunIndirect(kTrace, "RTGI::TraceProbes", traceArguments->resource.get());
@@ -1474,6 +1475,8 @@ void RTGI::StoreProbes()
 		Bind({}, {});
 		maps(nullptr, nullptr);
 	}
+	ID3D11ShaderResourceView* cells = probeCell->SRV();
+	context->CSSetShaderResources(kProbeCellView, 1, &cells);
 	Bind({ traceList->SRV(), rays->SRV(), nullptr, nullptr }, { probeInfo->UAV(), probeOffset->UAV(), probeAge->UAV() });
 	RunIndirect(kMove, "RTGI::MoveProbes", traceArguments->resource.get(), kPerProbe);
 	Bind({ nullptr, nullptr }, {});
@@ -2060,6 +2063,8 @@ void RTGI::DrawDebugView()
 	context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
 	auto* masks = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[MASKS].SRV);
 	context->CSSetShaderResources(kMasksView, 1, &masks);
+	auto* farField = farFieldTexture->srv.get();
+	context->CSSetShaderResources(kForwardFarFieldView, 1, &farField);
 	const auto size = Util::GetScreenDispatchCount(true);
 	Run(kDebug, "RTGI::DebugView", size.x, size.y);
 	Unbind();
