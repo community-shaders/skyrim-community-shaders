@@ -42,7 +42,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 		/** @brief A picture that wasn't drawn again for this long goes, and its textures with it: its thread or its menu stopped drawing. */
 		constexpr auto kStalePicture = std::chrono::seconds(1);
 
-		/** @brief The most work one thread's queue may hold. Only a game that updates without rendering for a long time gets there. */
+		/** @brief A thread's queue that holds more than this runs without a present. Only a game that updates without rendering for a long time gets there. */
 		constexpr std::size_t kMaxQueuedBytes = 256u << 20;
 		/** @brief An open list that holds more than this runs at the next call, not only when the frame ends. */
 		constexpr std::size_t kMaxOpenBytes = 32u << 20;
@@ -706,6 +706,22 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 				Publish(a_side, *a_piece.shows, *a_piece.overlay);
 		}
 
+		/**
+		 * @brief Under a ContextLock: runs a_record's waiting lists up to order a_last. A list that writes what a plugin has mapped waits for the
+		 * unmap, and so do those after it, since D3D11 forbids such a write.
+		 */
+		void RunQueue(SideDevice::Backend& a_side, ThreadRecord& a_record, std::uint64_t a_last)
+		{
+			auto& queue = a_record.queue;
+			const auto& mapped = GetState().mapped;
+			const auto end = std::ranges::find_if(queue, [&](const Piece& a_piece) {
+				return a_piece.order > a_last || std::ranges::find_first_of(a_piece.writes, mapped) != a_piece.writes.end();
+			});
+			std::for_each(queue.begin(), end, [&](const Piece& a_piece) { RunPiece(a_side, a_piece); });
+			queue.erase(queue.begin(), end);
+			a_record.queued.store(static_cast<std::uint32_t>(queue.size()), std::memory_order_release);
+		}
+
 		/** @brief Runs a_piece now, or at the next present if it reads an engine texture or follows a piece that does. */
 		void RunInOrder(ThreadRecord& a_record, Piece&& a_piece)
 		{
@@ -722,18 +738,16 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			std::size_t bytes = 0;
 			for (const auto& piece : queue)
 				bytes += piece.bytes;
+			a_record.queued.store(static_cast<std::uint32_t>(queue.size()), std::memory_order_release);
 			if (bytes > kMaxQueuedBytes) {
 				static std::once_flag s_logged;
 				std::call_once(s_logged, [&] {
 					logger::warn("[ORG] foreign draws: no frame was rendered for so long that {}'s waiting D3D11 work is over {} MB; it runs with older contents of the engine's textures",
 						a_record.firstCaller, kMaxQueuedBytes >> 20);
 				});
-				for (const auto& piece : queue)
-					RunPiece(side, piece);
-				queue.clear();
+				RunQueue(side, a_record, GetState().order);
 				a_record.ran = true;
 			}
-			a_record.queued.store(static_cast<std::uint32_t>(queue.size()), std::memory_order_release);
 		}
 
 		/**
@@ -1608,16 +1622,9 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			}
 			EngineMirrors::Refresh(mirrors);
 			const SideDevice::ContextLock context(a_side);
-			for (const auto& thread : a_threads) {
-				// A piece queued meanwhile may read a mirror that has no copy yet. One that writes what a plugin has mapped waits for the unmap.
-				auto& queue = thread->queue;
-				const auto end = std::ranges::find_if(queue, [&](const Piece& a_piece) {
-					return a_piece.order > last || std::ranges::find_first_of(a_piece.writes, GetState().mapped) != a_piece.writes.end();
-				});
-				std::for_each(queue.begin(), end, [&](const Piece& a_piece) { RunPiece(a_side, a_piece); });
-				queue.erase(queue.begin(), end);
-				thread->queued.store(static_cast<std::uint32_t>(queue.size()), std::memory_order_release);
-			}
+			// A list queued meanwhile may read a mirror that has no copy yet.
+			for (const auto& thread : a_threads)
+				RunQueue(a_side, *thread, last);
 			return true;
 		}
 
