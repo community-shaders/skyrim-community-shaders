@@ -71,8 +71,8 @@ namespace SceneRenderer::PlacementRows
 		};
 
 		/**
-		 * @brief The skin's bones, and the sphere around their own spheres in a_billboard's space. Empty unless every bone hangs under
-		 * a_billboard.
+		 * @brief The skin's bones, and the sphere around their own spheres in a_billboard's space. Unless every bone hangs under a_billboard, the
+		 * bones are empty and a_bound stays as it is.
 		 *
 		 * A lagging bone trails behind in the world. Its controller writes that as a local translation through the billboard's world rotation of
 		 * the time, which only a cull turns, so the lag goes back to the world through it.
@@ -108,6 +108,7 @@ namespace SceneRenderer::PlacementRows
 						nodes.push_back({ child.get(), relative * local, above + relative.rotate * lag * relative.scale });
 					}
 			}
+			RE::NiBound bones;
 			for (std::uint32_t i = 0; i < count; ++i) {
 				const auto found = std::ranges::find(nodes, a_skin.bones[i], &Below::object);
 				if (found == nodes.end() || found == nodes.begin()) {
@@ -120,10 +121,11 @@ namespace SceneRenderer::PlacementRows
 				const auto center = found->relative * bound.center;
 				const float radius = bound.radius * found->relative.scale + found->lag.Length();
 				if (i)
-					Enclose(a_bound, center, radius);
+					Enclose(bones, center, radius);
 				else
-					a_bound.center = center, a_bound.radius = radius;
+					bones.center = center, bones.radius = radius;
 			}
+			a_bound = bones;
 		}
 	}
 
