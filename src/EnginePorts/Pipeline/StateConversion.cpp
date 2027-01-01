@@ -45,6 +45,14 @@ namespace RenderGraph::Engine::Pipeline
 
 		bool IsCull(D3D11_CULL_MODE a_mode) { return a_mode >= D3D11_CULL_NONE && a_mode <= D3D11_CULL_BACK; }
 
+		bool IsFilter(D3D11_FILTER a_filter)
+		{
+			// D3D11_FILTER bits: mip linear 0x1, mag linear 0x4, min linear 0x10, anisotropic 0x40 (only with all three), reduction in 0x180 (any value).
+			constexpr std::uint32_t kLinear = 0x15, kAnisotropic = 0x40, kReduction = 0x180;
+			const auto sampling = static_cast<std::uint32_t>(a_filter) & ~kReduction;
+			return !(sampling & ~kLinear) || sampling == (kAnisotropic | kLinear);
+		}
+
 		bool ValidFace(const D3D11_DEPTH_STENCILOP_DESC& a_face)
 		{
 			return IsStencilOp(a_face.StencilFailOp) && IsStencilOp(a_face.StencilDepthFailOp) && IsStencilOp(a_face.StencilPassOp) && IsCompare(a_face.StencilFunc);
@@ -156,6 +164,8 @@ namespace RenderGraph::Engine::Pipeline
 			if (!IsAddress(mode))
 				return Refuse(a_error, std::format("address mode {}", static_cast<int>(mode)));
 		const auto filter = static_cast<std::uint32_t>(a_desc.Filter);
+		if (!IsFilter(a_desc.Filter))
+			return Refuse(a_error, std::format("filter {:#x}", filter));
 		// D3D11_FILTER bits: anisotropic 0x40, comparison reduction 0x80.
 		if ((filter & 0x40) && a_desc.MaxAnisotropy > D3D11_REQ_MAXANISOTROPY)
 			return Refuse(a_error, std::format("max anisotropy {}", a_desc.MaxAnisotropy));
