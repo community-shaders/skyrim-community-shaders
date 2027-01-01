@@ -1112,11 +1112,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			a_out.count = (std::min)(a_count, static_cast<UINT>(a_out.views.size()));
 			for (UINT i = 0; i < a_out.count && a_views; ++i) {
 				// A handle stands for an engine target. A plugin's own view of the back buffer may be of another thread's overlay, or of one a resize
-				// replaced.
+				// replaced. The first of them draws on the overlay and the others on nothing: D3D11 refuses a view bound to two slots.
 				if (a_views[i] && (IsHandle(a_views[i]) || IsOverlay(a_views[i]))) {
 					if (!a_out.overlay)
-						a_out.overlay = OverlayTarget(a_record);
-					a_out.views[i] = a_out.overlay;
+						a_out.views[i] = a_out.overlay = OverlayTarget(a_record);
 				} else {
 					a_out.views[i] = a_views[i];
 					NoteListWrite(a_views[i]);
