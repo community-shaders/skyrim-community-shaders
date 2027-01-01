@@ -192,10 +192,11 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	using SideMappedCallback = std::function<void(std::shared_ptr<SideTextureMapping>)>;
 
 	/**
-	 * @brief Follows a side texture that a plugin may keep writing. The callback gets its contents once the lists recorded so far ran, and again
-	 * after later writes, each time once the reader is done with the last. Contents that can't be read for lack of memory come at a later
-	 * present; null means they never can. Writes past the engine's handles are not seen. Never waits for
-	 * the GPU. Returns a token for UnwatchSideTexture, 0 for a texture DescribeSideTexture refuses. Any thread.
+	 * @brief Follows a side texture that a plugin may keep writing. The callback gets its contents once the lists have run that wait for a present
+	 * and the calling thread's open one, and again after later writes, each time once the reader is done with the last. What another thread has in
+	 * its open list counts as a later write. Contents that can't be read for lack of memory come at a later present; null means they never can.
+	 * Writes past the engine's handles are not seen. Never waits for the GPU. Returns a token for UnwatchSideTexture, 0 for a texture
+	 * DescribeSideTexture refuses. Any thread.
 	 */
 	std::uint64_t WatchSideTexture(ID3D11Texture2D* a_texture, SideMappedCallback a_onMapped);
 

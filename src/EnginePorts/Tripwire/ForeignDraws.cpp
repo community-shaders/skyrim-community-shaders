@@ -371,7 +371,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			bool dirty = false;                           // written since its last copy into staging
 			bool reading = false;                         // the copy into staging isn't mapped yet
 			std::shared_ptr<SideTextureMapping> mapping;  // staging is mapped until its reader is done
-			bool fresh = false;                           // its first contents wait for the lists recorded before the watch
+			bool fresh = false;                           // not copied yet: lists recorded before the watch may still write it
 			bool making = false, unmade = false;          // staging is being made on a worker, or can never be made
 			bool loggedBusy = false, loggedUnmade = false;
 			std::chrono::steady_clock::time_point mapped;
@@ -510,7 +510,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 				if (a_watch.mapping)
 					return false;
 			}
-			if (!a_watch.dirty || a_watch.making)
+			if (!a_watch.dirty || a_watch.fresh || a_watch.making)
 				return false;
 			if (!a_watch.staging) {
 				if (std::exchange(a_watch.unmade, false)) {
@@ -542,7 +542,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 				return;
 			// A plugin's thread may be using the context, so its lock is taken only for something to do.
 			if (std::scoped_lock lock(watches.lock); watches.ended.empty() &&
-													 std::ranges::none_of(watches.watches, [](const SideWatch& a_watch) { return a_watch.dirty || a_watch.reading || (a_watch.mapping && a_watch.mapping->read.load(std::memory_order_acquire)); }))
+													 std::ranges::none_of(watches.watches, [](const SideWatch& a_watch) { return (a_watch.dirty && !a_watch.fresh) || a_watch.reading || (a_watch.mapping && a_watch.mapping->read.load(std::memory_order_acquire)); }))
 				return;
 			auto* immediate = side->immediate.get();
 			const SideDevice::ContextLock context(*side);
@@ -567,16 +567,31 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			}
 		}
 
-		/** @brief After the present's lists ran, so a new watch's first contents have what they drew. */
-		void BeginFreshWatches()
+		/** @brief Under a ContextLock: whether a list that waits for the next present writes a_resource. */
+		bool QueuedWrite(ID3D11Resource* a_resource)
+		{
+			auto& state = GetState();
+			std::scoped_lock lock(state.lock);
+			return std::ranges::any_of(state.threads, [&](const auto& a_thread) {
+				return std::ranges::any_of(a_thread->queue, [&](const Piece& a_piece) { return std::ranges::find(a_piece.writes, a_resource) != a_piece.writes.end(); });
+			});
+		}
+
+		/** @brief After the present's lists ran. A new watch whose texture a list still waiting writes stays fresh until that one ran too. */
+		void BeginFreshWatches(SideDevice::Backend& a_side)
 		{
 			auto& watches = Watches();
 			if (watches.count.load(std::memory_order_acquire) == 0)
 				return;
+			if (std::scoped_lock lock(watches.lock); std::ranges::none_of(watches.watches, &SideWatch::fresh))
+				return;
+			const SideDevice::ContextLock context(a_side);
 			std::scoped_lock lock(watches.lock);
 			for (auto& watch : watches.watches)
-				if (std::exchange(watch.fresh, false))
+				if (watch.fresh && !QueuedWrite(watch.texture.get())) {
+					watch.fresh = false;
 					watch.dirty = true;
+				}
 		}
 
 		// Tags every overlay texture. A plugin may keep its own view of one that a resize replaced (IsOverlay).
@@ -1239,16 +1254,6 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 
 	namespace
 	{
-		/** @brief Under a ContextLock: whether a list that waits for the next present writes a_resource. */
-		bool QueuedWrite(ID3D11Resource* a_resource)
-		{
-			auto& state = GetState();
-			std::scoped_lock lock(state.lock);
-			return std::ranges::any_of(state.threads, [&](const auto& a_thread) {
-				return std::ranges::any_of(a_thread->queue, [&](const Piece& a_piece) { return std::ranges::find(a_piece.writes, a_resource) != a_piece.writes.end(); });
-			});
-		}
-
 		/** @brief A discard or no-overwrite map of a dynamic resource, whose write the deferred context keeps in order. */
 		HRESULT MapInList(ThreadRecord& a_record, ID3D11Resource* a_resource, UINT a_subresource, D3D11_MAP a_type, UINT a_flags, D3D11_MAPPED_SUBRESOURCE* a_out)
 		{
@@ -1554,6 +1559,9 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 		watch.onMapped = std::move(a_onMapped);
 		watch.fresh = watch.making = true;
 		const auto desc = watch.desc;
+		// The caller's own draws into it count as recorded before the watch, so they have to be in the queue or done.
+		if (t_record && std::ranges::find(t_record->writes, a_texture) != t_record->writes.end())
+			RunOpenList();
 		std::uint64_t token = 0;
 		{
 			auto& watches = Watches();
@@ -1672,7 +1680,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 				SubmitRan(*thread);
 			}
 		const bool ran = RunQueues(*side, threads);
-		BeginFreshWatches();
+		BeginFreshWatches(*side);
 		if (ran)
 			side->Submit();
 
