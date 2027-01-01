@@ -73,6 +73,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <deque>
 #include <iterator>
@@ -159,10 +160,13 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return out;
 		}
 
-		/** @brief The alpha test reference the batch renderer sets for an alpha property: its threshold times the exe's 1/255 (0x3B808081). */
-		float AlphaRefOf(const RE::NiAlphaProperty& a_alpha)
+		/**
+		 * @brief The alpha test reference the batch renderer sets for an alpha property (AE 108317): its threshold times the shader property's
+		 * alpha, whole, times the exe's 1/255 (0x3B808081).
+		 */
+		float AlphaRefOf(const RE::NiAlphaProperty& a_alpha, float a_propertyAlpha = 1.0f)
 		{
-			return static_cast<float>(a_alpha.alphaThreshold) * std::bit_cast<float>(0x3B808081u);
+			return std::trunc(static_cast<float>(a_alpha.alphaThreshold) * a_propertyAlpha) * std::bit_cast<float>(0x3B808081u);
 		}
 
 		/**
@@ -1295,7 +1299,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			else if (!a_effect && LightingAlphaOf(a_property) < 1.0f)
 				state.blend = 1;
 			if (alpha && alpha->GetAlphaTesting())
-				state.alphaRef = AlphaRefOf(*alpha);
+				state.alphaRef = AlphaRefOf(*alpha, a_effect ? a_property.alpha : LightingAlphaOf(a_property));
 			const bool test = a_property.flags.any(Flag::kZBufferTest), write = a_property.flags.any(Flag::kZBufferWrite);
 			// SetupGeometry applies the depth flags to every pass but a decal's, which keeps its group's mode.
 			const bool lightingDecal = !a_effect && a_property.flags.any(Flag::kDecal, Flag::kDynamicDecal);
