@@ -4,6 +4,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Native/RenderThread.h"
+#include "Simulation/Lane/Lane.h"
 
 #include <atomic>
 #include <mutex>
@@ -38,6 +39,12 @@ namespace GameThread
 		{
 			return t_taskDepth != 0;
 		}
+
+		/** @brief Main thread: whether engine jobs run beside it, in a BesideJobsScope or in the simulation lane's tail. */
+		bool BesideJobs() noexcept
+		{
+			return t_besideJobsDepth != 0 || Simulation::Lane::TailOutstanding();
+		}
 	}
 
 	void RunQueued()
@@ -65,7 +72,7 @@ namespace GameThread
 
 	bool CanWriteNow() noexcept
 	{
-		return InTask() || (::FrameAnchors::IsMainThread() && !InUiFrame() && t_besideJobsDepth == 0);
+		return InTask() || (::FrameAnchors::IsMainThread() && !InUiFrame() && !BesideJobs());
 	}
 
 	BesideJobsScope::BesideJobsScope() noexcept
@@ -112,7 +119,7 @@ namespace GameThread
 	{
 		if (InTask())
 			return;
-		const bool mainUnsafe = ::FrameAnchors::IsMainThread() && (InUiFrame() || t_besideJobsDepth != 0);
+		const bool mainUnsafe = ::FrameAnchors::IsMainThread() && (InUiFrame() || BesideJobs());
 		if (!mainUnsafe && !RenderGraph::Engine::Native::RenderThread::OnRenderThread())
 			return;
 		{
@@ -121,7 +128,7 @@ namespace GameThread
 			if (!state.unsafe.emplace(a_what).second)
 				return;
 		}
-		const char* where = InUiFrame() ? "the ImGui frame" : mainUnsafe ? "the render half beside the frame's jobs" :
+		const char* where = InUiFrame() ? "the ImGui frame" : mainUnsafe ? "the main thread beside the frame's jobs" :
 		                                                                   "the render thread";
 		logger::error("[GameThread] an engine write from {} outside GameThread::Queue and Write: {}", where, a_what);
 	}
