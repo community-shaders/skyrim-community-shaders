@@ -58,7 +58,7 @@ public:
 
 	bool updateShader = true;
 	bool settingCustomShader = false;
-	bool useVanillaShaderPair = false;  ///< Set per technique while a custom Lighting stage is unavailable.
+	bool useVanillaShaderPair = false;
 	RE::BSGraphics::VertexShader* customVertexShader = nullptr;
 	RE::BSGraphics::PixelShader* customPixelShader = nullptr;
 	RE::BSShader* currentShader = nullptr;
