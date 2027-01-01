@@ -281,7 +281,6 @@ namespace RTGIScene
 		// triangles around the middle of each plane let it be bright there and dark at its corners
 		constexpr std::uint32_t kPlaneVertices = 5, kPlaneTriangles = 4;
 		constexpr float kQuadArea = 4.0f;
-		constexpr float kPlanePeak = 3.0f;  // Light in the middle relative to the mean. Mirrors BakeCS.hlsl
 
 		std::uint32_t PlanesOf(const RE::BSGeometry& a_geometry)
 		{
@@ -349,6 +348,22 @@ namespace RTGIScene
 			return &planes[a_planes - 2].shape;
 		}
 
+		constexpr float kGameGamma = 1.6f;  // Mirrors GAME_GAMMA in TransferFunctions.hlsli
+
+		// Light in the middle of such a plane relative to its mean. The colour falls off evenly towards the edges, but the light is a power of it
+		float PlanePeak()
+		{
+			const float power = globals::features::linearLighting.IsLinearLightingActive() ? 1.0f : kGameGamma;
+			return (power + 1.0f) * (power + 2.0f) * 0.5f;
+		}
+
+		// Whether Linear Lighting raises the opacity of an effect to a power. Mirrors its hook of the effect shaders, for the blend modes that AddsLight allows
+		bool CurvesOpacity(const RE::BSShaderProperty& a_property, const RE::NiAlphaProperty* a_blend)
+		{
+			return globals::features::linearLighting.IsLinearLightingActive() && a_property.flags.none(RE::BSShaderProperty::EShaderPropertyFlag::kPremultAlpha) &&
+			       a_blend && a_blend->GetAlphaBlending() && a_blend->GetSrcBlendMode() == RE::NiAlphaProperty::AlphaFunction::kSrcAlpha;
+		}
+
 		float EffectOpacity(const RE::BSGeometry& a_geometry, const RE::BSShaderProperty& a_property, const RE::BSEffectShaderMaterial& a_material)
 		{
 			float opacity = a_property.alpha * a_material.baseColor.alpha;
@@ -357,8 +372,6 @@ namespace RTGIScene
 				opacity *= std::clamp(PlanesOf(a_geometry) ? a_material.falloffStartOpacity : (a_material.falloffStartOpacity + a_material.falloffStopOpacity) * 0.5f, 0.0f, 1.0f);
 			return opacity;
 		}
-
-		constexpr float kGameGamma = 1.6f;  // Mirrors GAME_GAMMA in TransferFunctions.hlsli
 
 		// Mirror ColorManagement::SceneToLinear and LinearToScene
 		float3 ToLinear(const float3& a_color)
@@ -433,7 +446,7 @@ namespace RTGIScene
 			auto light = material->greyscaleTexture && property->flags.any(Flag::kGrayscaleToPaletteColor) ? float3(1.0f, 1.0f, 1.0f) : float3(color.red, color.green, color.blue);
 			const bool byAlpha = blend && blend->GetAlphaBlending() && blend->GetSrcBlendMode() == RE::NiAlphaProperty::AlphaFunction::kSrcAlpha;
 			if (byAlpha && !(material->greyscaleTexture && property->flags.any(Flag::kGrayscaleToPaletteAlpha)))
-				light *= EffectOpacity(a_geometry, *property, *material);
+				light *= std::pow(std::max(EffectOpacity(a_geometry, *property, *material), 0.0f), CurvesOpacity(*property, blend) ? kGameGamma : 1.0f);
 			light *= std::max(material->baseColorScale, 0.0f);
 			// External emittance, animated by the weather, the time of day or a light
 			const auto tint = property->emittanceColor ? linearLighting.SRGBToWorking(*property->emittanceColor) : RE::NiColor{ 1.0f, 1.0f, 1.0f };
@@ -631,7 +644,7 @@ namespace RTGIScene
 			std::uint32_t physical;
 			std::uint32_t tint;
 			float colorScale;
-			std::uint32_t pad;
+			std::uint32_t curvedAlpha;
 			float4 uvTransform;
 			std::array<float4, 16> pointPlaces;
 			std::array<float4, 16> pointTints;
@@ -1121,6 +1134,7 @@ namespace RTGIScene
 		material.vertexColors = property->flags.any(Flag::kVertexColors);
 		material.vertexAlpha = property->flags.any(Flag::kVertexAlpha);
 		material.textureAlpha = blend && blend->GetAlphaBlending() && blend->GetSrcBlendMode() == Blend::kSrcAlpha;
+		material.curvedAlpha = CurvesOpacity(*property, blend);
 		material.paletteColor = base->greyscaleTexture && property->flags.any(Flag::kGrayscaleToPaletteColor);
 		material.paletteAlpha = material.textureAlpha && base->greyscaleTexture && property->flags.any(Flag::kGrayscaleToPaletteAlpha);
 		material.textures[material.textureCount++] = base->sourceTexture;
@@ -1134,7 +1148,7 @@ namespace RTGIScene
 
 		material.key = 1ull << 14 | static_cast<std::uint64_t>(material.vertexColors) | static_cast<std::uint64_t>(material.vertexAlpha) << 1 |
 		               static_cast<std::uint64_t>(material.textureAlpha) << 2 | static_cast<std::uint64_t>(material.paletteColor) << 3 |
-		               static_cast<std::uint64_t>(material.paletteAlpha) << 4;
+		               static_cast<std::uint64_t>(material.paletteAlpha) << 4 | static_cast<std::uint64_t>(material.curvedAlpha) << 5;
 		// The baked colours of the planes depend on the billboard's mesh
 		if (PlanesOf(a_geometry) && !IsParticles(a_geometry))
 			material.key = Mix(material.key, reinterpret_cast<std::uintptr_t>(runtime.rendererData));
@@ -1738,6 +1752,8 @@ namespace RTGIScene
 		const auto& linearLighting = globals::features::linearLighting;
 
 		constexpr float kFollow = 0.25f;  // Share of a new value per frame
+		const auto& runtime = system->GetGeometryRuntimeData();
+		const float power = runtime.shaderProperty && CurvesOpacity(*runtime.shaderProperty, runtime.alphaProperty.get()) ? kGameGamma : 1.0f;
 		float area = 0.0f, size = 0.0f, squares = 0.0f;
 		float3 center, color;
 		const auto each = [&](auto&& a_visit) {
@@ -1757,7 +1773,7 @@ namespace RTGIScene
 			center += a_place * a_share;
 			const auto tint = arrays.color ? arrays.color[a_particle] : RE::NiColorA(1.0f, 1.0f, 1.0f, 1.0f);
 			const auto working = linearLighting.SRGBToWorking(RE::NiColor{ tint.red, tint.green, tint.blue });
-			color += ToLinear(float3(working.red, working.green, working.blue) * tint.alpha) * a_share;
+			color += ToLinear(float3(working.red, working.green, working.blue) * std::pow(std::max(tint.alpha, 0.0f), power)) * a_share;
 		});
 		if (area <= 0.0f) {
 			// No particles at the moment: the planes stay, and their light fades out
@@ -1776,9 +1792,9 @@ namespace RTGIScene
 		// Scales the light so that the planes emit as much in total as the camera facing particles
 		float filled = kQuadArea * area / (PlanesSeen(a_instance.planes) * world.scale * world.scale);
 		// Alpha blended particles cover each other, so their light is limited
-		if (const auto* alpha = system->GetGeometryRuntimeData().alphaProperty.get(); alpha && alpha->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kInvSrcAlpha)
+		if (const auto* alpha = runtime.alphaProperty.get(); alpha && alpha->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kInvSrcAlpha)
 			filled = std::min(filled, 1.0f);
-		const float4 now(color.x, color.y, color.z, kPlanePeak * filled);
+		const float4 now(color.x, color.y, color.z, PlanePeak() * filled);
 		if (!(a_instance.particles.w > 0.0f))
 			a_instance.particles = { now.x, now.y, now.z, 0.0f };
 		a_instance.particles = float4::Lerp(a_instance.particles, now, kFollow);
@@ -1794,7 +1810,7 @@ namespace RTGIScene
 		constexpr float kMostLayers = 4.0f;
 		const float scale = a_instance.geometry->world.scale;
 		const float area = a_instance.material.shape ? a_instance.material.shape->area * scale * scale / (world.scale * world.scale) : kQuadArea * whole * whole / (half * half);
-		a_instance.particles.w = kPlanePeak * std::min(area, kMostLayers * kQuadArea * whole * whole / (half * half)) / PlanesSeen(a_instance.planes);
+		a_instance.particles.w = PlanePeak() * std::min(area, kMostLayers * kQuadArea * whole * whole / (half * half)) / PlanesSeen(a_instance.planes);
 	}
 
 	void SceneTracker::RequestMesh(Instance& a_instance)
@@ -2075,7 +2091,7 @@ namespace RTGIScene
 			                                                                     1;
 			bakeConstants->Update(BakeConstants{ mesh.firstVertex, mesh.firstTriangle, mesh.triangleCount, entry.first, entry.glow ? entry.first + entry.glow : 0, material.textureCount,
 				material.vertexColors, material.vertexAlpha, mesh.uvDensity * lengthen(uv), material.alphaTested, material.alphaThreshold / 255.0f, material.modelNormals,
-				material.effect, material.textureAlpha, material.paletteColor, material.paletteAlpha, material.paletteRow, material.paletteAlphaRow, material.linearTextures, points, material.physical, material.tint, material.colorScale, 0, uv,
+				material.effect, material.textureAlpha, material.paletteColor, material.paletteAlpha, material.paletteRow, material.paletteAlphaRow, material.linearTextures, points, material.physical, material.tint, material.colorScale, material.curvedAlpha, uv,
 				shape.places, shape.tints });
 			context->CSSetShaderResources(kBakeTextures, static_cast<UINT>(textures.size()), textures.data());
 			constexpr std::uint32_t kGroupSize = 64;

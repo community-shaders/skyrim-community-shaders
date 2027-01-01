@@ -23,14 +23,14 @@ cbuffer BakeCB : register(b0)
 	uint UseTextureAlpha;
 	uint UsePaletteColor;
 	uint UsePaletteAlpha;
-	float PaletteRow;       // Material's factor for the palette row of the colour
-	float PaletteAlphaRow;  // And of the alpha
-	uint LinearTextures;    // One bit per layer: it stores linear colours, as the textures of True PBR do
-	uint PointCount;        // For billboards and particles: sample points on the original mesh, whose mean light each plane gets. 0 for others
-	uint Physical;          // A True PBR material
-	uint Tint;              // Colour, and in the top 8 bits one of the TINT_ kinds
-	float ColorScale;       // Base colour multiplier of Advanced Skin
-	uint pad;
+	float PaletteRow;        // Material's factor for the palette row of the colour
+	float PaletteAlphaRow;   // And of the alpha
+	uint LinearTextures;     // One bit per layer: it stores linear colours, as the textures of True PBR do
+	uint PointCount;         // For billboards and particles: sample points on the original mesh, whose mean light each plane gets. 0 for others
+	uint Physical;           // A True PBR material
+	uint Tint;               // Colour, and in the top 8 bits one of the TINT_ kinds
+	float ColorScale;        // Base colour multiplier of Advanced Skin
+	uint CurvedAlpha;        // Linear Lighting raises the opacity of the effect to a power, see Effect.hlsl
 	float4 UVTransform;      // The material's scale in xy and offset in zw. UVDensity and PointPlaces contain it
 	float4 PointPlaces[16];  // Texture coordinates of the points. z: side of the square a point represents
 	float4 PointTints[16];
@@ -359,17 +359,18 @@ float4 SamplePalette(float2 place)
 float3 EffectAt(float2 uv, float4 vertexColor, bool textured, float mip)
 {
 	float4 tint = float4(UseVertexColor ? vertexColor.rgb : 1.0, UseVertexAlpha ? vertexColor.a : 1.0);
+	float power = CurvedAlpha ? TransferFunctions::GAME_GAMMA : 1.0;
 	if (!textured)
-		return ColorManagement::SceneToLinear(tint.rgb * tint.a);
+		return ColorManagement::SceneToLinear(ColorManagement::SRGBToWorking(tint.rgb) * pow(saturate(tint.a), power));
 	float4 color = Diffuse.SampleLevel(LinearWrapSampler, uv, mip);
 	float alpha = UsePaletteAlpha ? SamplePalette(float2(color.a, PaletteAlphaRow * tint.a)).a : tint.a * (UseTextureAlpha ? color.a : 1.0);
 	if (UsePaletteColor)
 		color.rgb = SamplePalette(float2(color.g, PaletteRow * tint.r)).rgb;
-	return ColorManagement::SceneToLinear(ColorManagement::TextureToWorking(color.rgb) * (UsePaletteColor ? 1.0 : ColorManagement::SRGBToWorking(tint.rgb)) * alpha);
+	return ColorManagement::SceneToLinear(ColorManagement::TextureToWorking(color.rgb) * (UsePaletteColor ? 1.0 : ColorManagement::SRGBToWorking(tint.rgb)) * pow(saturate(alpha), power));
 }
 
 // Light on one of the crossed planes that replace a billboard or particles, relative to its middle: dark at the
-// corners. The mean over the plane is 1 / kPlanePeak of SceneTracker.cpp
+// corners. PlanePeak() in SceneTracker.cpp makes up for that
 float PlaneShape(uint place)
 {
 	return all(CornerUV[place] == 0.5) ? 1.0 : 0.0;

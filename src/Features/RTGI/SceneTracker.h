@@ -155,8 +155,9 @@ namespace RTGIScene
 			bool physical = false;             ///< A True PBR material
 			std::uint32_t linearTextures = 0;  ///< One bit per colour texture that stores linear colours
 			bool glowMap = false;              ///< Stored as the last colour texture
-			bool effect = false;               ///< Emissive effect. The next five members only apply to these
+			bool effect = false;               ///< Emissive effect. The next six members only apply to these
 			bool textureAlpha = false;
+			bool curvedAlpha = false;   ///< Linear Lighting raises the opacity to a power
 			bool paletteColor = false;  ///< The last colour texture is the palette
 			bool paletteAlpha = false;
 			float paletteRow = 1.0f;
