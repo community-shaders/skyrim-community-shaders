@@ -2,6 +2,14 @@ add_compile_definitions(SKYRIM)
 set(CommonLibPath "extern/CommonLibSSE-NG")
 set(CommonLibName "CommonLibSSE")
 
+# LTO defaults ON; presets can override via cache variable to skip the
+# expensive link during development iteration. A target takes
+# these variables when it is created.
+if(NOT DEFINED CACHE{CMAKE_INTERPROCEDURAL_OPTIMIZATION})
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+endif()
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF)
+
 add_library("${PROJECT_NAME}" SHARED)
 
 target_compile_features("${PROJECT_NAME}" PRIVATE cxx_std_23)
@@ -42,13 +50,6 @@ target_sources(
 )
 
 target_precompile_headers("${PROJECT_NAME}" PRIVATE include/PCH.h)
-
-# LTO defaults ON; presets can override via cache variable to skip the
-# expensive link during development iteration.
-if(NOT DEFINED CACHE{CMAKE_INTERPROCEDURAL_OPTIMIZATION})
-    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
-endif()
-set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF)
 
 # The prebuilt CommonLib calls functions that standard libraries before 14.51 (Visual Studio 2022's too)
 # lack. CommonLib's own check compares the compilers only, and every preset has the same Clang.
