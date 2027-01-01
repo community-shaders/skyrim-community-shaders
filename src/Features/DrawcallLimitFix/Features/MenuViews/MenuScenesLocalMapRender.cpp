@@ -153,6 +153,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			facts.state = LandStateOf(a_geometry);
 			for (std::uint32_t i = 0; i < facts.material.textureCount; ++i)
 				a_out.Hold(facts.material.textures[i].view);
+			if (facts.projected)
+				for (auto* view : facts.projected->textures.views)
+					a_out.Hold(view);
 			a_out.Add(MapBatch::Land, a_geometry, a_out.lands, std::move(facts));
 		}
 
