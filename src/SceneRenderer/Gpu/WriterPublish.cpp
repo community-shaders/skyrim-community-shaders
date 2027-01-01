@@ -2,6 +2,7 @@
 #include "SceneRenderer/Observe/PoseEvents.h"
 
 #include "SceneRenderer/EngineAccess/Lifetime.h"
+#include "SceneRenderer/EngineAccess/SkinPalettes.h"
 #include "SceneRenderer/EngineAccess/Walkers.h"
 
 #include "Compat/Compat.h"
@@ -190,7 +191,7 @@ namespace SceneRenderer::WriterPublish
 			/** @brief The rows it added: 0 without a skin, or with an unbound bone (a_unbound), whose zero rows would draw vertices at the origin. */
 			std::uint32_t AppendPalette(const RE::BSGeometry& a_geometry, std::vector<std::array<float, 4>>& a_out, bool& a_unbound)
 			{
-				const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
+				auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 				const auto* data = skin ? skin->skinData.get() : nullptr;
 				if (!data || !skin->boneWorldTransforms || !data->GetBoneCount())  // lifetime-ok: the caller, a write hook, checked SkinBonesReadable
 					return 0;
@@ -205,6 +206,7 @@ namespace SceneRenderer::WriterPublish
 				a_out.resize(at + std::size_t(bones) * kRowsPerBone);
 				for (std::uint32_t i = 0; i < bones; ++i)
 					BoneRows(*skin->boneWorldTransforms[i], data->GetBoneDataSkinToBone(i), &a_out[at + std::size_t(i) * kRowsPerBone]);  // lifetime-ok: as above
+				SkinPalettes::EnsureMade(a_geometry, *skin);
 				return bones * kRowsPerBone;
 			}
 
