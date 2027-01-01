@@ -482,15 +482,24 @@ namespace Util
 
 		namespace
 		{
-			/** @brief Truncating binary write; true only when the file opened, wrote and closed without error. */
-			bool WriteRawContent(const std::filesystem::path& path, std::string_view content)
+			/** @brief Truncating binary write, down to the disk. Returns ERROR_SUCCESS or the Win32 error that stopped it. */
+			DWORD WriteRawContent(const std::filesystem::path& path, std::string_view content)
 			{
-				std::ofstream file(path, std::ios::binary | std::ios::trunc);
-				if (!file.is_open())
-					return false;
-				file.write(content.data(), static_cast<std::streamsize>(content.size()));
-				file.close();
-				return !file.fail();
+				const HANDLE file = ::CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+				if (file == INVALID_HANDLE_VALUE)
+					return ::GetLastError();
+				DWORD error = ERROR_SUCCESS;
+				while (!content.empty() && error == ERROR_SUCCESS) {
+					constexpr std::size_t kMostAtOnce = 1 << 30;
+					DWORD written = 0;
+					if (!::WriteFile(file, content.data(), static_cast<DWORD>((std::min)(content.size(), kMostAtOnce)), &written, nullptr))
+						error = ::GetLastError();
+					content.remove_prefix(written);
+				}
+				if (error == ERROR_SUCCESS && !::FlushFileBuffers(file))
+					error = ::GetLastError();
+				::CloseHandle(file);
+				return error;
 			}
 		}
 
@@ -508,25 +517,20 @@ namespace Util
 			// Process and thread qualified so concurrent writers cannot collide on the temporary.
 			auto temporaryPath = path;
 			temporaryPath += std::format(".{}.{}.tmp", ::GetCurrentProcessId(), ::GetCurrentThreadId());
-			if (!WriteRawContent(temporaryPath, content)) {
-				logger::error("Could not write temporary {} file '{}'", context, Util::PathHelpers::ToUtf8(temporaryPath));
+			// It is on the disk before it takes the target's name, so that a power cut can't leave the name on an empty file.
+			if (const DWORD writeError = WriteRawContent(temporaryPath, content); writeError != ERROR_SUCCESS) {
+				logger::error("Could not write temporary {} file '{}' (Win32 error {})", context, Util::PathHelpers::ToUtf8(temporaryPath), writeError);
 				std::filesystem::remove(temporaryPath, ec);
 				return false;
 			}
 
-			// A power cut must not leave the new name on an empty file.
-			if (const HANDLE written = ::CreateFileW(temporaryPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-				written != INVALID_HANDLE_VALUE) {
-				::FlushFileBuffers(written);
-				::CloseHandle(written);
-			}
 			std::error_code moveError;
 			Util::RenameSerialized(temporaryPath, path, moveError);
 			if (!moveError)
 				return true;
 
 			// Virtual filesystems can reject the replace while still allowing a direct write.
-			const bool wroteDirectly = WriteRawContent(path, content);
+			const bool wroteDirectly = WriteRawContent(path, content) == ERROR_SUCCESS;
 			std::filesystem::remove(temporaryPath, ec);
 			if (wroteDirectly) {
 				logger::warn("Replaced {} '{}' by direct write (Win32 error {})", context, Util::PathHelpers::ToUtf8(path), moveError.value());
