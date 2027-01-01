@@ -249,7 +249,7 @@ namespace DCLF::Features::Grass
 		}
 		++bucket.shapes;
 		bucket.total += static_cast<std::uint32_t>(a_event.instances.size());
-		totalsChanged = true;
+		layoutStale = true;
 		MarkBucket(slot);
 		return bucket;
 	}
@@ -258,7 +258,7 @@ namespace DCLF::Features::Grass
 	{
 		auto& bucket = buckets[a_slot];
 		bucket.total -= a_instances;
-		totalsChanged = true;
+		layoutStale = true;
 		MarkBucket(a_slot);
 		if (--bucket.shapes)
 			return;
@@ -300,6 +300,8 @@ namespace DCLF::Features::Grass
 				source.vertexBuffer.copy_from(lod->vertexBuffer);
 				source.indexBuffer.copy_from(lod->indexBuffer);
 				bucket.meshes[tier] = AddMeshUser(std::move(source));
+				// A mesh that another bucket leased before settles nothing, and only the layout gives this bucket its slot.
+				layoutStale = true;
 				SetLodTextures(bucket, tier, lod->material);
 			}
 			bucket.lodPending = false;
@@ -395,9 +397,9 @@ namespace DCLF::Features::Grass
 			return !why;
 		};
 		const bool settled = meshes.Settle(GpuResources{}, a_changes.meshes, fill, refused);
-		if (settled || totalsChanged) {
+		if (settled || layoutStale) {
 			LayOutVisible();
-			totalsChanged = false;
+			layoutStale = false;
 		}
 		shapeSlots.Take(a_changes.shapes);
 		bucketSlots.Take(a_changes.buckets);

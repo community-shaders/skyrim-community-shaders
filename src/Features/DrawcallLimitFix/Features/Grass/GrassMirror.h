@@ -152,7 +152,7 @@ namespace DCLF::Features::Grass
 		std::uint64_t adds = 0, removes = 0, groupRemoves = 0;
 	};
 
-	/** @brief When any bucket's instance total changes, every bucket's visible bases are laid out again and every bucket row is resent. */
+	/** @brief When any bucket's instance total or meshes change, every bucket's visible bases are laid out again and every bucket row is resent. */
 	class Mirror
 	{
 	public:
@@ -227,7 +227,7 @@ namespace DCLF::Features::Grass
 		ankerl::unordered_dense::map<BucketKey, std::uint32_t, BucketKeyHash> bucketIndex;
 		MarkedSlots shapeSlots, bucketSlots;
 		std::vector<Group> groups;  // by shape slot, empty when free
-		bool totalsChanged = false;
+		bool layoutStale = false;
 		LeasedMeshes<Mesh> meshes;
 		// A mesh's range stays where it is while the mesh lives. GrassIndicesCS writes every range again each frame before the draws, so a range
 		// can change owners between two commits.
