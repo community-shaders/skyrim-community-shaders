@@ -13,6 +13,9 @@
 #include "SceneRenderer/EngineAccess/Family/FamilyClient.h"
 #include "Snapshot/FrameSnapshot.h"
 
+#include <d3d11.h>
+#include <winrt/base.h>
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -68,11 +71,13 @@ namespace DCLF::Features::BloodSplatter
 	struct DrawInputs
 	{
 		bool flare = false;
-		const Family::TriShape* shape = nullptr;
+		// Held, as the views are: a plugin may replace a held geometry's mesh or textures before the draw.
+		winrt::com_ptr<ID3D11Buffer> vertexBuffer, indexBuffer;
+		std::uint64_t vertexDesc = 0;
 		std::uint32_t triangles = 0;
 		float worldViewProj[4][4]{};
-		float alpha = 0.0f;                                // a flare's without the flare scale, which the render side takes from its camera
-		std::array<ID3D11ShaderResourceView*, 4> views{};  // unwrapped; null where the technique samples nothing
+		float alpha = 0.0f;                                               // a flare's without the flare scale, which the render side takes from its camera
+		std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 4> views{};  // unwrapped; null where the technique samples nothing
 		bool operator==(const DrawInputs&) const = default;
 	};
 
