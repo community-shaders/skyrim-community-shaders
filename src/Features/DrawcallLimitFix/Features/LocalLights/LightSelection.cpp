@@ -171,6 +171,9 @@ namespace DCLF
 				return a_left.rotation < a_right.rotation;
 			return a_left.seen != a_right.seen ? a_left.seen : a_left.offView < a_right.offView;
 		});
+		// Last frame's host gives the role up once the camera doesn't see it, so that a spot light in view can take it below.
+		if (focusFound && !frame.sun)
+			focusFound = std::ranges::any_of(candidates, [&](const Weighed& a_candidate) { return a_candidate.seen && focusFlags[a_candidate.light]; });
 		for (const auto& candidate : candidates) {
 			auto* shadowLight = const_cast<RE::BSShadowLight*>(candidate.light);
 			const bool underLimit = kept < LocalShadowCandidates::kMax;
