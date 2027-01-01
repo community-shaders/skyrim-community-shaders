@@ -289,14 +289,13 @@ namespace DCLF::Features::Water::Shapes
 		{
 			auto& state = Get();
 			ended.reset();
-			if (!Detail::recording.exchange(false, std::memory_order_acq_rel))
-				return;
-			ended.emplace();
 			std::uint32_t maxSlot = 0;
 			bool anySlot = false;
 			{
-				// The scene lane may still finish a walk it started before the flag fell.
+				// The flag falls under the lock: a walk the scene lane files later is left out (NoteWalk), because the GPU's words are from before it.
 				std::scoped_lock lock(state.mutex);
+				if (!Detail::recording.exchange(false, std::memory_order_acq_rel))
+					return;
 				for (const auto& [geometry, record] : state.shapes)
 					for (const std::uint32_t slot : { record.last.slot, record.last.layerSlot })
 						if (slot != kNoSlot && record.lastWalk == state.walks) {
@@ -304,6 +303,7 @@ namespace DCLF::Features::Water::Shapes
 							anySlot = true;
 						}
 			}
+			ended.emplace();
 			if (anySlot)
 				*ended = StartGpu(maxSlot);
 			else
@@ -497,10 +497,10 @@ namespace DCLF::Features::Water::Shapes
 
 	void NoteWalk(std::vector<Sample>& a_samples)
 	{
-		if (!Active())
-			return;
 		auto& state = Get();
 		std::scoped_lock lock(state.mutex);
+		if (!Active())
+			return;
 		const std::uint64_t walk = ++state.walks;
 		for (auto& sample : a_samples) {
 			auto it = state.shapes.find(sample.geometry);
