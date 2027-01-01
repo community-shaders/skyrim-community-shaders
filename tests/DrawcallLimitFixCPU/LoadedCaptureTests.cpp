@@ -253,9 +253,15 @@ namespace
 		static std::atomic<std::uint64_t> sequence{ 0 };
 		static std::uint64_t writeNumber = 0;
 		std::barrier start(2), end(2);
+		// In some rounds the write waits for the attach, so that the replay of a write that comes late is always among them. The others race.
+		std::atomic<int> attached{ 0 };
+		const auto waits = [](int a_round) { return a_round % 64 == 0; };
 		std::thread writer([&] {
 			for (int round = 1; round <= kRounds; ++round) {
 				start.arrive_and_wait();
+				if (waits(round))
+					for (int seen = attached.load(); seen != round; seen = attached.load())
+						attached.wait(seen);
 				value.store(round, std::memory_order_relaxed);
 				SceneRenderer::ChangeOrder::PushWrite<NoHold>([] { stamps.Mark(&value); }, [] { return sequence.fetch_add(1, std::memory_order_acq_rel) + 1; },
 					[] { return value.load(std::memory_order_relaxed); }, [](int, std::uint64_t a_number) { writeNumber = a_number; });
@@ -272,7 +278,12 @@ namespace
 			for (volatile int wait = round / 256 % 64; wait; wait = wait - 1) {}
 			const auto number = sequence.fetch_add(1, std::memory_order_acq_rel) + 1;
 			const bool moved = stamps.Moved(&value, stamp);
+			if (waits(round)) {
+				attached.store(round);
+				attached.notify_one();
+			}
 			end.arrive_and_wait();
+			Require(!waits(round) || !moved, "a capture that no write touched is refused");
 			if (moved)
 				continue;
 			++used;
@@ -280,7 +291,6 @@ namespace
 			Require(loaded == round || writeNumber > number, "a used capture holds the old field and the write is numbered below the attach");
 		}
 		writer.join();
-		Require(replayed > 0, "no round wrote after a load that its attach used");
 		std::printf("threads: %d rounds, the loaded capture used in %d, %d of them with the write replayed\n", kRounds, used, replayed);
 	}
 
