@@ -49,15 +49,12 @@ namespace RenderGraph::Engine
 	bool TonemapCallSite(std::uint32_t a_input, std::uint32_t a_output)
 	{
 		TonemapTargets targets;
-		if (!ImageSpace::ChainTonemapTargets(targets))
-			targets = EngineTargets(a_input, a_output);
 		// Effects11 replaces the chain's tonemap step, so it reads and writes that step's images while CS's steps draw the chain, not the
 		// engine's targets.
-		TonemapTargets fx = targets;
-		if (!targets.chain && !ImageSpace::ChainSceneTargets(fx))
-			fx = targets;
+		if (!ImageSpace::ChainSceneTargets(targets))
+			targets = EngineTargets(a_input, a_output);
 		// Before the anchor runs its passes.
-		FxRuntime::Get().Prepare(fx);
+		FxRuntime::Get().Prepare(targets);
 		if (globals::features::postProcessing.loaded)
 			PostProcessingPasses::Get().BeforeTonemap(targets);
 		FrameAnchors::Run(FrameAnchors::Anchor::Tonemap);

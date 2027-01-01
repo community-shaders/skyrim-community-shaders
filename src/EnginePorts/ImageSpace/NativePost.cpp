@@ -1073,12 +1073,9 @@ namespace RenderGraph::Engine::ImageSpace
 				r.adaptResets = block->adaptResets;
 			}
 			EnterScope();
-			{
-				const ChainHdrGuard chain;
-				for (const auto& step : HdrSteps({}, r.frame, r.state, levels))
-					Stage(step);
-				LeaveScope();
-			}
+			for (const auto& step : HdrSteps({}, r.frame, r.state, levels))
+				Stage(step);
+			LeaveScope();
 			KeepTargets(a_output);
 		}
 

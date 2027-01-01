@@ -13,7 +13,6 @@ namespace RenderGraph::Engine
 		FrameAnchors::Texture output;
 		rhi::Format inputFormat{};
 		rhi::Format outputFormat{};
-		bool chain = false;  // the input is also written by a client that changes the scene
 	};
 
 	/**

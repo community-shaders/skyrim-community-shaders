@@ -181,9 +181,6 @@ namespace RenderGraph::Engine::ImageSpace
 	/** @brief A client writes the pair this frame, so AdaptedLuminanceId names it. Render owner. */
 	void NoteAdaptedLuminanceWritten();
 
-	/** @brief ChainSceneTargets inside the world chain's HDR effect, false elsewhere. Render owner. */
-	bool ChainTonemapTargets(TonemapTargets& a_out);
-
 	/** @brief kMAIN and the final target while CS's steps draw the world chain (SceneInMain). False elsewhere. Render owner. */
 	bool ChainSceneTargets(TonemapTargets& a_out);
 

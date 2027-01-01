@@ -89,7 +89,7 @@ namespace RenderGraph::Engine::ImageSpace
 		std::array<OwnedTarget, 2> taaWaterHistory;
 		// True for ISBlurN, false for ISNonHDRBlurN.
 		std::array<bool, 7> blurHdr{};
-		bool inEndOfFrame = false, inHdr = false;
+		bool inEndOfFrame = false;
 		bool captureFrame = false;
 		bool scratchWritten = false, scratchRead = false;  // by the routed tonemap; by a routed TAA or depth of field
 	};
@@ -219,21 +219,6 @@ namespace RenderGraph::Engine::ImageSpace
 	* frame draws the world again. Render owner.
 	*/
 	void OpenCapture();
-
-	struct ChainHdrGuard
-	{
-		ChainHdrGuard() : active(Chain().inEndOfFrame)
-		{
-			if (active)
-				Chain().inHdr = true;
-		}
-		~ChainHdrGuard()
-		{
-			if (active)
-				Chain().inHdr = false;
-		}
-		bool active = false;
-	};
 
 	/** @brief Nulls when CS does not own the pair. Render owner. */
 	std::array<const GraphResources::Resource*, 2> AdaptedPairOf();
