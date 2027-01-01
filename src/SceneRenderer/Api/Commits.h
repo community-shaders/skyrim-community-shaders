@@ -14,7 +14,10 @@ namespace SceneRenderer::Api
 		Shadow,  // the shadow epoch's shared inputs
 	};
 
-	/** @brief Writes a feature's part of a commit's frame data. Render thread, after the vertex stream uploads and before any pass runs. */
+	/**
+	 * @brief Writes a feature's part of a commit's frame data. Render thread, after the vertex stream uploads and before any pass runs.
+	 * The name is a string literal.
+	 */
 	struct CommitHook
 	{
 		std::string_view name;
