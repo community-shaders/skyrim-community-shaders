@@ -61,11 +61,13 @@ namespace Util::CodeAddress
 
 	bool IsReadable(const void* a_address, std::size_t a_size) noexcept
 	{
-		const auto* const first = static_cast<const std::uint8_t*>(a_address);
-		for (const auto* at : { first, first + a_size - 1 }) {
+		const auto begin = reinterpret_cast<std::uintptr_t>(a_address);
+		const auto end = begin + a_size;
+		for (auto at = begin; at < end;) {
 			MEMORY_BASIC_INFORMATION info{};
-			if (!::VirtualQuery(at, &info, sizeof(info)) || info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+			if (!::VirtualQuery(reinterpret_cast<const void*>(at), &info, sizeof(info)) || info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
 				return false;
+			at = reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
 		}
 		return true;
 	}
