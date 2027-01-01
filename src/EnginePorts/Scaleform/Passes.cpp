@@ -1203,8 +1203,8 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			}
 		}
 
-		/** @brief The surface a_display draws onto. Null with a_reason when there is none yet or the graph can't draw onto it. */
-		Surface* SurfaceFor(PathState& a_state, const Display& a_display, const ColourTarget& a_target, bool a_masks, const char*& a_reason)
+		/** @brief The surface a_display draws onto. Null with a_reason when the graph can't draw onto it, or with a_lagged when it can't yet. */
+		Surface* SurfaceFor(PathState& a_state, const Display& a_display, const ColourTarget& a_target, bool a_masks, const char*& a_reason, bool& a_lagged)
 		{
 			if (a_display.scratch != -1) {
 				auto* scratch = const_cast<Surface*>(ScratchSurface(a_state, a_display.scratch));
@@ -1242,6 +1242,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 				if (DeclareSurface(a_state, role)) {
 					++a_state.surfacesGeneration;
 					ObserveClientKey(a_state);
+					a_lagged = true;
 				}
 				a_reason = "a surface made again (drawn once the Interface graph is built with it)";
 				return nullptr;
@@ -1401,7 +1402,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		const bool masks = a_display.scratch == -1 && a_display.depth && std::ranges::any_of(a_display.commands, [](const Command& a_command) {
 			return a_command.kind == Command::Kind::ClearStencil || a_command.state.stencil != Stencil::Off;
 		});
-		Surface* surface = SurfaceFor(state, a_display, UiTargetOf(a_display), masks, a_reason);
+		Surface* surface = SurfaceFor(state, a_display, UiTargetOf(a_display), masks, a_reason, a_lagged);
 		if (!surface)
 			return false;
 		// The render thread never builds a pipeline. Until a revision with it is adopted the whole segment waits, since a missing fill or
