@@ -1,0 +1,18 @@
+#pragma once
+
+// A commit writes per-frame values into a latch block and its epoch's first pass copies them to their targets. Features include this
+// header directly, so it must stay self-contained.
+
+#include "SceneRenderer/Render/Payload/Versioned.h"
+
+#include <Render/LatchBlock.h>
+#include <Render/LatchedCopies.h>
+
+namespace SceneRenderer::Draws
+{
+	using LatchedCopy = org::LatchedCopy;
+	using LatchedList = org::LatchedList;
+	using LatchRegionsHeld = org::LatchRegionsHeld;
+	using LatchedTarget = org::LatchedTarget;
+	using org::SetLatchWords;
+}
