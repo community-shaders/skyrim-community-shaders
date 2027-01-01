@@ -386,17 +386,22 @@ struct VolumetricCloudsPasses::Impl
 		ShadowVolumeKey shadowKey;
 		float3 shadowIncrement{};  // the march's step in voxels
 		bool shadowRebuild = false;
-		// What this run makes true for the next ones. Commit calls them: a staged run can be dropped.
+		// What this run makes true for the next ones. Executed calls them: a staged or committed run can be dropped.
+		std::vector<std::function<void()>> marks;
+	};
+	// What the last commit did, for Executed. A dropped run's is replaced by the next commit's.
+	struct Committed
+	{
+		// The screen targets' versions it read, in Twins().screens' order. Executed marks them written.
+		std::vector<const void*> screens;
 		std::vector<std::function<void()>> marks;
 	};
 	std::optional<Pending> pending;
+	std::optional<Committed> committed;
 	std::uint64_t pendingFrame = UINT64_MAX;  // the FrameClock frame that staged pending
 	// The screen histories are two sets: a run writes the current slot and reads the other.
 	std::uint32_t slot = 0;
-	bool slotCommitted = false;     // committed, but not executed yet
-	std::uint32_t writtenSlot = 0;  // by the last commit
-	// The screen targets' versions the last commit read, in Twins().screens' order. Executed marks them written.
-	std::vector<const void*> committedScreens;
+	std::uint32_t writtenSlot = 0;            // by the last commit
 	std::optional<std::uint32_t> queryStamp;  // of the last lightning query
 	VoxelLightingMaps voxelLightingMaps;      // what the last PlanLighting saw bound
 	ShadowVolumeKey shadowKey;                // what the raw shadow volume was last marched from
@@ -418,11 +423,13 @@ struct VolumetricCloudsPasses::Impl
 
 	void Commit()
 	{
+		committed.reset();
 		if (!Active()) {
 			pending.reset();
 			return;
 		}
 		auto& frame = *pending;
+		auto& done = committed.emplace();
 		const auto run = RenderGraph::RunGate::Current();
 		const std::uint32_t stamp = readback->Commit(run);
 		latch->Write(run, 0, std::span<const std::byte>(frame.latch));
@@ -432,43 +439,47 @@ struct VolumetricCloudsPasses::Impl
 			const float maxDrift = std::max({ std::abs(drift.x), std::abs(drift.y), std::abs(drift.z) }) * PhysicalSky::kShadowVolW;
 			const bool march = frame.shadowRebuild || frame.shadowKey != shadowKey || maxDrift > PhysicalSky::kShadowVolumeMaxDriftVoxels ||
 			                   !shadowMarchedLastRun;
-			shadowMarchedLastRun = march;
 			if (march) {
 				const auto& [entry, groups] = *frame.shadowMarch;
 				gate->OpenDispatch(entry, groups[0], groups[1], groups[2]);
-				shadowKey = frame.shadowKey;
-				shadowIncrement = frame.shadowIncrement;
 			}
+			frame.marks.push_back([this, march, key = frame.shadowKey, increment = frame.shadowIncrement] {
+				shadowMarchedLastRun = march;
+				if (march) {
+					shadowKey = key;
+					shadowIncrement = increment;
+				}
+			});
 		}
 		const auto& adopted = RenderGraph::Frame::Revision::Adopted();
-		committedScreens.clear();
 		for (const auto& screen : Twins().screens)
-			committedScreens.push_back(adopted.Version(screen.twin));
+			done.screens.push_back(adopted.Version(screen.twin));
 		for (const auto& [entry, groups] : frame.dispatches)
 			gate->OpenDispatch(entry + (FollowsHistory(entry) ? slot : 0u), groups[0], groups[1], groups[2]);
 		writtenSlot = slot;
-		slotCommitted = true;
 		if (frame.boundary)
 			gate->OpenDraw(kBoundary, PhysicalSky::kCloudBoundaryCells * PhysicalSky::kCloudBoundaryCells * 6u, 2);
 		if (frame.query)
 			queryStamp = stamp;
-		for (const auto& mark : frame.marks)
-			mark();
+		done.marks = std::move(frame.marks);
 		pending.reset();
 	}
 
 	void Executed()
 	{
 		readback->Executed();
-		if (std::exchange(slotCommitted, false))
-			slot ^= 1u;
+		const auto done = std::exchange(committed, std::nullopt);
+		if (!done)
+			return;
+		slot ^= 1u;
 		std::size_t i = 0;
 		for (const auto& screen : Twins().screens) {
-			if (i < committedScreens.size() && committedScreens[i])
-				RenderGraph::Frame::NoteWritten(screen.twin, committedScreens[i]);
+			if (i < done->screens.size() && done->screens[i])
+				RenderGraph::Frame::NoteWritten(screen.twin, done->screens[i]);
 			++i;
 		}
-		committedScreens.clear();
+		for (const auto& mark : done->marks)
+			mark();
 	}
 
 	void Make(const PhysicalSky& a_feature, const CloudClientKey& a_key, const std::shared_ptr<Impl>& a_self, FrameAnchors::ClientDesc& a_client);
