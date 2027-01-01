@@ -245,6 +245,7 @@ namespace DCLF::Features::TreeWind
 			std::unordered_map<std::uint32_t, std::shared_ptr<LodShape>> bySlot;
 			std::map<std::pair<std::uint64_t, bool>, std::weak_ptr<LodBlock>> blocks;  // by world translate and tree-mod support
 			std::vector<std::shared_ptr<LodShape>> toBuild;
+			bool changed = false;  // since the last Count
 		};
 
 		std::shared_ptr<void> MakeLodComponent() { return std::make_shared<LodComponent>(); }
@@ -311,6 +312,7 @@ namespace DCLF::Features::TreeWind
 				return;
 			const auto shape = std::move(it->second);
 			state.bySlot.erase(it);
+			state.changed = true;
 			std::erase(shape->slots, a_slot);
 			SetRow(a_context, a_slot, Extensions::kNoFamilyRow);
 			if (shape->slots.empty()) {
@@ -335,6 +337,7 @@ namespace DCLF::Features::TreeWind
 				return;
 			const auto& shape = copy->shape;
 			state.bySlot.emplace(a_slot, shape);
+			state.changed = true;
 			shape->slots.push_back(a_slot);
 			shape->listed.store(true, std::memory_order_release);
 			if (!shape->block) {
@@ -361,6 +364,60 @@ namespace DCLF::Features::TreeWind
 				shape->first = kNoRows;
 			}
 			state.bySlot.clear();
+			state.changed = true;
+		}
+
+		/** @brief The report's numbers of the resident shapes. */
+		void Count(const LodComponent& a_state)
+		{
+			auto& stats = Counters();
+			std::uint32_t shapes = 0, ready = 0, still = 0, waiting = 0, building = 0, rows = kLodWindRows;
+			std::uint64_t trees = 0, unitBytes = 0;
+			for (const auto& [slot, shape] : a_state.bySlot) {
+				if (slot != shape->slots.front())
+					continue;
+				++shapes;
+				building += shape->posted;
+				unitBytes += shape->unitBytes;
+				waiting += shape->waits;
+				ready += shape->data != nullptr;
+				still += shape->built && !shape->data && !shape->waits;
+				if (shape->data) {
+					const auto shapeRows = static_cast<std::uint32_t>(shape->data->size() / 4);
+					rows += shapeRows;
+					trees += shapeRows - (shape->facts.vertexCount + 63) / 64;
+				}
+			}
+			stats.shapes = shapes;
+			stats.slots = static_cast<std::uint32_t>(a_state.bySlot.size());
+			stats.ready = ready;
+			stats.still = still;
+			stats.waiting = waiting;
+			stats.building = building;
+			stats.rows = rows;
+			stats.trees = trees;
+			stats.unitBytes = unitBytes;
+		}
+
+		/** @brief Posts the stale shapes. a_taken: builds were taken, which may have made other shapes stale. */
+		void PostBuilds(LodComponent& a_state, bool a_taken)
+		{
+			auto toBuild = std::exchange(a_state.toBuild, {});
+			if (a_taken) {
+				std::erase_if(a_state.blocks, [](const auto& a_block) { return a_block.second.expired(); });
+				for (const auto& [slot, shape] : a_state.bySlot)
+					if (slot == shape->slots.front() && Stale(*shape))
+						toBuild.push_back(shape);
+			}
+			// Trunks first, since a block's crowns follow the cards they add.
+			std::ranges::stable_partition(toBuild, [](const auto& a_shape) { return a_shape->kind == Kind::Trunk; });
+			for (auto& shape : toBuild) {
+				if (shape->slots.empty() || !Stale(*shape))
+					continue;
+				++(shape->built ? Counters().rebuilds : Counters().builds);
+				shape->posted = true;
+				Builder().Post([shape, block = shape->block] { Build(shape, block); });
+			}
 		}
 
 		void TakeBuilds(const Api::CoordinatorComponentContext& a_context)
@@ -386,48 +443,12 @@ namespace DCLF::Features::TreeWind
 				if (!shape.slots.empty())
 					Place(a_context, shape);
 			});
-			if (!taken && state.toBuild.empty())
-				return;
-			auto toBuild = std::exchange(state.toBuild, {});
-			if (taken) {
-				std::erase_if(state.blocks, [](const auto& a_block) { return a_block.second.expired(); });
-				for (const auto& [slot, shape] : state.bySlot)
-					if (slot == shape->slots.front() && Stale(*shape))
-						toBuild.push_back(shape);
+			if (taken || !state.toBuild.empty()) {
+				PostBuilds(state, taken);
+				state.changed = true;
 			}
-			// Trunks first, since a block's crowns follow the cards they add.
-			std::ranges::stable_partition(toBuild, [](const auto& a_shape) { return a_shape->kind == Kind::Trunk; });
-			for (auto& shape : toBuild) {
-				if (shape->slots.empty() || !Stale(*shape))
-					continue;
-				++(shape->built ? Counters().rebuilds : Counters().builds);
-				shape->posted = true;
-				Builder().Post([shape, block = shape->block] { Build(shape, block); });
-			}
-
-			auto& stats = Counters();
-			std::uint32_t shapes = 0, ready = 0, still = 0, waiting = 0, building = 0;
-			std::uint64_t trees = 0, unitBytes = 0;
-			for (const auto& [slot, shape] : state.bySlot) {
-				if (slot != shape->slots.front())
-					continue;
-				++shapes;
-				building += shape->posted;
-				unitBytes += shape->unitBytes;
-				waiting += shape->waits;
-				ready += shape->data != nullptr;
-				still += shape->built && !shape->data && !shape->waits;
-				if (shape->data)
-					trees += shape->data->size() / 4 - (shape->facts.vertexCount + 63) / 64;
-			}
-			stats.shapes = shapes;
-			stats.slots = static_cast<std::uint32_t>(state.bySlot.size());
-			stats.ready = ready;
-			stats.still = still;
-			stats.waiting = waiting;
-			stats.building = building;
-			stats.trees = trees;
-			stats.unitBytes = unitBytes;
+			if (std::exchange(state.changed, false))
+				Count(state);
 		}
 
 		// The buffer. Setup and the commits run on the render thread, the requirement on the snapshot builder.
@@ -491,7 +512,6 @@ namespace DCLF::Features::TreeWind
 				Counters().sentBytes += rows * kRowBytes;
 			}
 			sent.generation = columns->generations;
-			Counters().rows = columns->end;
 		}
 
 		void Select(Api::FrameBindingSelect& a_select)
