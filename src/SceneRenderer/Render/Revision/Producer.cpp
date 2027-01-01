@@ -633,9 +633,9 @@ namespace SceneRenderer
 				ViewForwardSlotsOf(tables, viewOn[v] && producer.inputs.cpuPipeline, viewForwardSlots);
 			for (std::size_t d = 0; traits.trees && d < Extensions::kDrawFamilies; ++d) {
 				const auto family = static_cast<Api::DrawFamily>(d);
-				viewRevisionFaces[d] = viewOn[v] && Extensions::DrawFamilyHasFaces(family) ?
-				                           ForwardPipelineOf(a_make.catalog, ForwardPipelineKey{ 0, 0, DrawFamilyLaneSlotOf(family).forwardFlags }, view.targets) :
-				                           rhi::PipelineHandle{};
+				viewRevisionFaces[v][d] = viewOn[v] && Extensions::DrawFamilyHasFaces(family) ?
+				                              ForwardPipelineOf(a_make.catalog, ForwardPipelineKey{ 0, 0, DrawFamilyLaneSlotOf(family).forwardFlags }, view.targets) :
+				                              rhi::PipelineHandle{};
 			}
 			if (!view.resources || (traits.OverMainView() && !viewOn[v]))
 				continue;
@@ -773,8 +773,8 @@ namespace SceneRenderer
 			in.depthRange = view.depthRange;
 			in.sequenceDraws = static_cast<std::uint32_t>(std::min<std::uint64_t>(a_sealed.Of(view.resources->sequences).units, UINT32_MAX));
 			for (std::size_t d = 0; traits.trees && d < Extensions::kDrawFamilies; ++d)
-				if (viewRevisionFaces[d].valid() && a_make.familyOn[d] && familyUnits[d])
-					in.faces[d] = { viewRevisionFaces[d], a_make.familyPipelines[d].drawSignature, familyUnits[d] };
+				if (viewRevisionFaces[v][d].valid() && a_make.familyOn[d] && familyUnits[d])
+					in.faces[d] = { viewRevisionFaces[v][d], a_make.familyPipelines[d].drawSignature, familyUnits[d] };
 			if (!traits.OverMainView() || ((!in.plan.buckets.empty() || in.plan.forward) && viewLatches.zeros))
 				shape = MakeViewShape(*view.resources, in);
 		}
@@ -861,7 +861,7 @@ namespace SceneRenderer
 				for (const std::uint8_t forward : viewForwardSlots)
 					a_mixer.Mix(forward);
 			if (TraitsOf(kind).trees)
-				for (const auto& pipeline : viewRevisionFaces) {
+				for (const auto& pipeline : viewRevisionFaces[v]) {
 					a_mixer.Mix(pipeline.index);
 					a_mixer.Mix(pipeline.generation);
 				}

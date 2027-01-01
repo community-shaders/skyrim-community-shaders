@@ -29,7 +29,8 @@ namespace SceneRenderer
 		};
 		HostedCommit hostedCommit;
 		std::array<std::vector<rhi::PipelineHandle>, kViews> viewRevisionPipelines;
-		std::array<rhi::PipelineHandle, Extensions::kDrawFamilies> viewRevisionFaces{};
+		// Per trees view, since each has its own target formats.
+		std::array<std::array<rhi::PipelineHandle, Extensions::kDrawFamilies>, kViews> viewRevisionFaces{};
 		std::vector<std::uint8_t> viewForwardSlots;
 	};
 }
