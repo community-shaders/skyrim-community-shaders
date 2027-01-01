@@ -640,10 +640,13 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			return;
 		auto* system = RE::TESWaterSystem::GetSingleton();
 		auto* culler = *reinterpret_cast<std::byte**>(REL::RelocationID(528002, 414947).address());
-		if (!system || !culler || !Field<void*>(culler, 0x18))
-			return;
 		Work work;
 		work.snapshot = a_snapshot.id;
+		if (!system || !culler || !Field<void*>(culler, 0x18)) {
+			// Every world snapshot has its work, or a repeat of this one would draw the mask of an older camera.
+			Pending().Push(std::move(work));
+			return;
+		}
 		work.clearCube = SceneChanged();
 		g_counts.updates.fetch_add(1, std::memory_order_relaxed);
 		auto* ui = RE::UI::GetSingleton();
