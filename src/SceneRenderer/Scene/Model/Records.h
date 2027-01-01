@@ -223,13 +223,15 @@ namespace SceneRenderer
 
 	/**
 	 * @brief The buffers belong in the key because the scene holds them but not the TriShape: one that a plugin swaps out can be freed while
-	 * an object still draws its buffers, and another shape's TriShape made at its address.
+	 * an object still draws its buffers, and another shape's TriShape made at its address. So do the level ends, which are the shape's own: two
+	 * shapes on one TriShape can differ in them.
 	 */
 	struct GeometryKey
 	{
 		const void* shape = nullptr;  // or the key of a range, a second index list or a palette
 		const void* vertexBuffer = nullptr;
 		const void* indexBuffer = nullptr;
+		std::array<std::uint32_t, 2> lodEnds{};
 		bool operator==(const GeometryKey&) const = default;
 	};
 

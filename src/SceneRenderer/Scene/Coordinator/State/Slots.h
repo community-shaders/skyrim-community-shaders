@@ -86,7 +86,7 @@ namespace SceneRenderer::Scene
 			bool layer = false;        // a non-TriShape key: a layer's second index list, or particle quads
 			bool ownsBuffers = false;  // the key is DCLF's own and never reused, so its slot follows it to other buffers
 
-			GeometryKey SlotKey() const { return ownsBuffers ? GeometryKey{ key } : GeometryKey{ key, vertexBuffer, indexBuffer }; }
+			GeometryKey SlotKey() const { return ownsBuffers ? GeometryKey{ key } : GeometryKey{ key, vertexBuffer, indexBuffer, lodEnds }; }
 
 			/**
 			 * @brief Whole triangles inside a_indexBytes (0: not known yet). An object LOD shape's segments can count more triangles than its buffer
