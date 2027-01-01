@@ -143,13 +143,14 @@ namespace Util::CursorLoader
 			return read;
 		}
 
-		void InstallCursors(ReadCursors a_read, const SlotSettings& types)
+		void InstallCursors(ReadCursors a_read)
 		{
 			Shutdown();
 			for (size_t slot = 0; slot < g_cursors.size(); ++slot) {
 				if (!a_read.textures[slot])
 					continue;
-				g_cursors[slot] = { a_read.textures[slot].detach(), a_read.sizes[slot], ImVec2(types[slot].HotspotX, types[slot].HotspotY) };
+				// The hotspot of the settings the file was read with, as the hardware cursor has it. The theme may have changed since.
+				g_cursors[slot] = { a_read.textures[slot].detach(), a_read.sizes[slot], a_read.images[slot].hotspot };
 			}
 			HardwareCursor::SetImages(std::move(a_read.images));
 
@@ -216,7 +217,7 @@ namespace Util::CursorLoader
 			return;
 		}
 		if (auto cursors = read->Take()) {
-			InstallCursors(std::move(*cursors), theme.Cursor.Types);
+			InstallCursors(std::move(*cursors));
 		}
 		// One read at a time, so the cursors also follow a setting that changes every frame.
 		if (pending && !read->Pending() && globals::d3d::device) {
