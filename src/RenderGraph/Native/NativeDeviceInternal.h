@@ -147,7 +147,7 @@ namespace RenderGraph::Engine::Native
 			// The graph has imported the buffer, so the CPU waits for graph work before touching its memory.
 			std::atomic<bool> graphShared{ false };
 			D3D11_BUFFER_DESC bufferDesc{};
-			NativeImageInfo image{};
+			NativeImageInfo image{};  // only its handle changes after creation, under graphLock (Rebind)
 			Shape shape;
 			std::vector<SubresourceLayout> layout;
 			// Map waits only for the last immediate work that used this resource.
@@ -192,7 +192,7 @@ namespace RenderGraph::Engine::Native
 			 * @brief Points the record at the new image after an ORG relocation. Returns the old import, which the caller releases once no
 			 * work can use it.
 			 */
-			rhi::ResourcePtr Rebind(rhi::ResourcePtr a_next, const NativeImageInfo& a_image);
+			rhi::ResourcePtr Rebind(rhi::ResourcePtr a_next, VkImage a_image);
 		};
 
 		/** @brief The live NativeResource records, so DescribeResource can tell them from other owners. */

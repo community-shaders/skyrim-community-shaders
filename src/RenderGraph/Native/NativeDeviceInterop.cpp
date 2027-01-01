@@ -383,7 +383,13 @@ namespace RenderGraph::Engine::Native
 		if (record->kind != NativeResource::Kind::Image)
 			return false;
 		a_info.kind = NativeResourceKind::Image;
-		a_info.image = record->image;
+		{
+			// Only a tracked texture moves to another image. An exempt one's lock can be held during a wait (ImmutableTextureOf).
+			std::unique_lock guard(record->graphLock, std::defer_lock);
+			if (record->ownership == NativeResource::Ownership::Tracked)
+				guard.lock();
+			a_info.image = record->image;
+		}
 		// An SRV is described with its own mips and slices, and only the depth aspect of a depth image.
 		if (Tripwire::KindOf(a_object) == Tripwire::Kind::ShaderResourceView) {
 			D3D11_SHADER_RESOURCE_VIEW_DESC view{};

@@ -353,10 +353,10 @@ namespace RenderGraph::Engine::Native
 			uint64_t idleBytes = 0;
 		};
 
-		rhi::ResourcePtr NativeResource::Rebind(rhi::ResourcePtr a_next, const NativeImageInfo& a_image)
+		rhi::ResourcePtr NativeResource::Rebind(rhi::ResourcePtr a_next, VkImage a_image)
 		{
 			std::lock_guard guard(graphLock);
-			image = a_image;
+			image.image = a_image;
 			return std::exchange(resource, std::move(a_next));
 		}
 
@@ -1376,7 +1376,7 @@ namespace RenderGraph::Engine::Native
 			// An import only wraps an image that exists, so this is no memory shortage. Going on would draw with an image about to be freed.
 			if (!import)
 				::RenderGraph::Fatal("native textures", fmt::format("{}: its texture moved, and the new image could not be imported for the context", a_record.name));
-			auto old = a_record.Rebind(std::move(import), image);
+			auto old = a_record.Rebind(std::move(import), current);
 			// A batch rekeys together: a record may move into an image another one left.
 			if (a_rekeys)
 				a_rekeys->emplace_back(reinterpret_cast<std::uint64_t>(previous), reinterpret_cast<std::uint64_t>(current));
