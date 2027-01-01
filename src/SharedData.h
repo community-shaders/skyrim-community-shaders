@@ -35,9 +35,11 @@ struct alignas(16) SharedDataCB
 	float RcpPreExposure = 1.0f;
 	float PreviousPreExposure = 1.0f;
 	float PreExposureHistoryRatio = 1.0f;
+	uint SunlightOverridden;  // A feature replaced the weather's sunlight (LinearLighting::SetSunlightColor)
+	float3 pad0;
 };
 STATIC_ASSERT_ALIGNAS_16(SharedDataCB);
-static_assert(sizeof(SharedDataCB) == 688 && offsetof(SharedDataCB, PreExposureHistoryRatio) == 684, "Common/SharedData.hlsli's SharedData has this layout");
+static_assert(sizeof(SharedDataCB) == 704 && offsetof(SharedDataCB, SunlightOverridden) == 688, "Common/SharedData.hlsli's SharedData has this layout");
 
 struct SharedLighting
 {

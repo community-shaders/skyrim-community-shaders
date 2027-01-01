@@ -509,7 +509,10 @@ float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPo
 #		endif
 
 	// Scene lighting, not the engine's DLightColor, so features that change the sun or ambient (IBL, Physical Sky) reach effects
-	const float sceneLightingScale = suppressExternalEmittance ? 1.0 : Color::EffectLightingScale;
+	float3 sceneLightingScale = suppressExternalEmittance ? 1.0 : Color::EffectLightingScale;
+	// The weather's effect lighting is the most light an effect gets; its sunlight is meant for surfaces and blows effects out
+	if (!SharedData::InInterior && !SharedData::SunlightOverridden)
+		sceneLightingScale *= saturate(Color::DirectionalLight(DLightColor.xyz) / max(ShadowSampling::GetDirectionalLighting() + sceneAmbientColor, EPSILON_DIVISION));
 	float3 dirColor = ShadowSampling::GetDirectionalLighting() * sceneLightingScale;
 	float3 ambientColor = sceneAmbientColor * sceneLightingScale;
 
