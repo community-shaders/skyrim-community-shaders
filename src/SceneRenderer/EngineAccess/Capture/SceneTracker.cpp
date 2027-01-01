@@ -8,6 +8,7 @@
 #include "SceneRenderer/EngineAccess/Walkers.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Holders.h"
+#include "Snapshot/Retire.h"
 #include "Utils/Clocks.h"
 
 #include "RenderGraph/Fatal.h"
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -334,9 +336,13 @@ namespace SceneRenderer
 	{
 		if (!a_child)
 			return;
+		Event* unpushed = nullptr;
 		// Until the push: the capture names materials whose captures it pushes on their own queue.
-		Util::WhileHeld([] { return SceneCapture::SequenceHold(); }, [&](const SceneCapture::SequenceHold&) { PushAttachedHeld(a_child, a_parent); },
+		Util::WhileHeld([] { return SceneCapture::SequenceHold(); }, [&](const SceneCapture::SequenceHold&) { PushAttachedHeld(a_child, a_parent, unpushed); },
 			[&] {
+				// Its references may be the last by then, and this can be any thread.
+				if (unpushed)
+					Snapshot::Retire::PushOwner(std::shared_ptr<Event>(unpushed));
 				// The attach's reads come before its message to the tree and its event, so a fault in them leaves neither. The mirror goes without the
 				// subtree, and a detach that waited for this attach takes out what it had of it.
 				AbandonMove(a_child);
@@ -353,11 +359,11 @@ namespace SceneRenderer
 			PushChain(move.oldest, move.newest, move.wakes);
 	}
 
-	void SceneTracker::PushAttachedHeld(RE::NiAVObject* a_child, const RE::NiAVObject* a_parent)
+	void SceneTracker::PushAttachedHeld(RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, Event*& a_unpushed)
 	{
 		// The parent's list alone: its child is either below the same waiting root or that root, which an attach reads again.
 		LoadedCapture::NoteWrite(a_parent ? a_parent : a_child->parent);  // lifetime-ok: in its hook
-		auto* event = new Event{};
+		auto* event = a_unpushed = new Event{};
 		event->type = EventType::Attached;
 		event->node.reset(a_child);
 		CollectAncestors(a_child, event->ancestors);
@@ -380,6 +386,7 @@ namespace SceneRenderer
 			SubtreeEvents().Push(SubtreeEvent{ a_child, SubtreeEvent::Kind::Attached });
 		// The held detach of this child goes with its attach, so the scene pass applies them together as a move.
 		const ChildEvents detach = TakeHeldDetach(a_child);
+		a_unpushed = nullptr;
 		if (detach.oldest && !t_move.child) {
 			std::uint32_t wakes = WakeBit(SceneWake::Detach);
 			if (event->captured) {

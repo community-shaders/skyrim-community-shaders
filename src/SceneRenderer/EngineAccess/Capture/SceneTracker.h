@@ -149,7 +149,8 @@ namespace SceneRenderer
 
 	private:
 		void Push(Event* a_event);
-		void PushAttachedHeld(RE::NiAVObject* a_child, const RE::NiAVObject* a_parent);
+		/** @brief a_unpushed names the event from its making until the queue has it. */
+		void PushAttachedHeld(RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, Event*& a_unpushed);
 		void PushDetachedInHook(RE::NiAVObject* a_child, const RE::NiAVObject* a_parent);
 		/** @brief An exception ended a hook of a_child. Its move open on this thread ends, and the scene pass gets what it held. */
 		void AbandonMove(const RE::NiAVObject* a_child);
