@@ -19,10 +19,6 @@
 #	define IS_VOLUMETRIC_FOG
 #endif
 
-#if !defined(DYNAMIC_CUBEMAPS) && defined(IBL)
-#	undef IBL
-#endif
-
 #if defined(VSHADER)
 struct VS_INPUT
 {
@@ -463,8 +459,8 @@ cbuffer PerGeometry : register(b2)
 
 #	define LinearSampler SampBaseSampler
 
-#	if defined(SKYLIGHTING)
-#		include "Skylighting/Skylighting.hlsli"
+#	if defined(RAYTRACED_GI)
+#		include "RTGI/Forward.hlsli"
 #	endif
 
 #	if defined(IBL)
@@ -492,30 +488,41 @@ float GetAuthoredColorScale(float3 light)
 	return saturate(Color::RGBToLuminance(light));
 }
 
+/** @brief The scene's directional light, or 0 where RTGI applies it to ray hits only. Surfaces get none there either. */
+float3 GetSceneDirectional()
+{
+	float3 light = ShadowSampling::GetDirectionalLighting();
+#	if defined(RAYTRACED_GI)
+	if (!RTGI::HasDirectionalLight())
+		light = 0.0;
+#	endif
+	return light;
+}
+
+/** @brief Ambient light around an effect: the probes' where they light the world, else the game's or that of image based lighting. */
+float3 GetSceneAmbient(float3 worldPosition)
+{
+	float3 ambient = ShadowSampling::GetAmbientLighting(worldPosition);
+#	if defined(RAYTRACED_GI)
+	ambient = RTGI::AmbientLightFromAbove(ambient, worldPosition);
+#	endif
+	return ambient;
+}
+
 #	if defined(LIGHTING)
 float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPosition, inout float shadowVariance)
 {
-	const float3 sceneAmbientColor = ShadowSampling::GetAmbientLighting(worldPosition);
+	float3 sceneAmbientColor = GetSceneAmbient(worldPosition);
 	bool suppressExternalEmittance = SharedData::InInterior && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SuppressExternalEmittance);
-
-#		if defined(SKYLIGHTING)
-	float skylightingDiffuse = 1.0;
-	if (!SharedData::InInterior) {
-		float3 positionMSSkylight = worldPosition;
-
-		sh2 skylightingSH = Skylighting::SampleNoBias(positionMSSkylight);
-		skylightingDiffuse = Skylighting::EvaluateDiffuse(skylightingSH, float3(0, 0, 1), Skylighting::GetFadeOutFactor(positionMSSkylight));
-	}
-#		endif
 
 	// Scene lighting, not the engine's DLightColor, so features that change the sun or ambient (IBL, Physical Sky) reach effects
 	const float sceneLightingScale = suppressExternalEmittance ? 1.0 : Color::EffectLightingScale;
-	float3 dirColor = ShadowSampling::GetDirectionalLighting() * sceneLightingScale;
+	float3 dirColor = GetSceneDirectional() * sceneLightingScale;
 	float3 ambientColor = sceneAmbientColor * sceneLightingScale;
 
 #		if defined(EFFECTS11)
 	if (SharedData::enbSettings.Enable) {
-		dirColor = ShadowSampling::GetDirectionalLighting();
+		dirColor = GetSceneDirectional();
 		ambientColor = sceneAmbientColor;
 		dirColor *= SharedData::enbSettings.ParticleLightingInfluence;
 		ambientColor *= SharedData::enbSettings.ParticleAmbientInfluence;
@@ -546,15 +553,6 @@ float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPo
 	if (SharedData::physSkyData.enabled) {
 		dirColor *= PhysSky::SampleDirLightTr(SampDepthSampler);
 		dirColor *= PhysSky::GetDirlightTransmittance(worldPosition + SharedData::GetWorldEyePosition(), SampDepthSampler, true);
-	}
-#		endif
-
-#		if defined(SKYLIGHTING)
-#			if defined(IBL)
-	if (!SharedData::iblSettings.EnableIBL)
-#			endif
-	{
-		ambientColor = ColorManagement::SceneColor::ScaleByLinear(ambientColor, skylightingDiffuse);
 	}
 #		endif
 
@@ -637,7 +635,7 @@ float3 GetShadowedSceneLight(float3 sceneLight, float3 worldPosition, float2 scr
 		sunlightTransmission *= PhysSky::SampleDirLightTr(SampDepthSampler);
 #		endif
 
-	return max(sceneLight - ShadowSampling::GetDirectionalLighting() * (1.0 - sunlightTransmission), 0.0);
+	return max(sceneLight - GetSceneDirectional() * (1.0 - sunlightTransmission), 0.0);
 }
 #	endif
 
@@ -833,7 +831,7 @@ PS_OUTPUT main(PS_INPUT input)
 			// The vertex tint only colours the fog here; brightness comes from the scene lighting
 			float3 volumetricFogTint = BaseColor.xyz;
 			volumetricFogTint /= max(max(max(volumetricFogTint.x, volumetricFogTint.y), volumetricFogTint.z), 1.0);
-			float3 volumetricFogLight = ShadowSampling::GetDirectionalLighting() * volumetricFogShadow + ShadowSampling::GetAmbientLighting(input.WorldPosition.xyz);
+			float3 volumetricFogLight = GetSceneDirectional() * volumetricFogShadow + GetSceneAmbient(input.WorldPosition.xyz);
 			baseColor.xyz = pow(max(volumetricFogTint * baseTexColor.xyz, 0.0), SharedData::enbSettings.VolumetricFogCurve) * volumetricFogLight * volumetricFogScale * 0.5;
 			lightingInfluence = 0.0;
 		}
@@ -932,7 +930,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		endif
 	if (applyViewRayShadow) {
 		// One call site: each GetShadowedSceneLight inlines the whole view-ray shadow loop.
-		const float3 sceneLight = ShadowSampling::GetSceneLightingColor(input.WorldPosition.xyz);
+		const float3 sceneLight = GetSceneAmbient(input.WorldPosition.xyz) + GetSceneDirectional();
 		const float3 shadowedLight = GetShadowedSceneLight(sceneLight, input.WorldPosition.xyz, input.Position.xy, depth, shadowVariance);
 #		if defined(PHYSICAL_SKY)
 		if (SharedData::physSkyData.enabled && SharedData::physSkyData.lightSkyStatics)
@@ -1114,7 +1112,8 @@ PS_OUTPUT main(PS_INPUT input)
 	psout.Masks2 = float4(1, 0, 0, finalColor.w);
 #			endif
 #		else
-	psout.Albedo = float4(psout.Diffuse.xyz * !(Permutation::VertexShaderDescriptor & Permutation::EffectFlags::SkyObject), finalColor.w);
+	// Its colour is finished: no more light falls on it
+	psout.Albedo = float4(0, 0, 0, finalColor.w);
 	psout.Specular = float4(0, 0, 0, finalColor.w);
 	psout.Reflectance = float4(0, 0, 0, finalColor.w);
 	psout.Masks = float4(0, 0, 0, finalColor.w);

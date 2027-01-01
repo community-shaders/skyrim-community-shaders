@@ -267,12 +267,6 @@ namespace PBR
 		return AddRoughnessVariance(roughness, SpecularAntiAliasingVariance(normalDx, normalDy, 0.25f, 0.18f));
 	}
 
-	/// @brief Estimates linear sky visibility using the receiving leaf's opacity as a proxy for the canopy.
-	float GetFoliageSkyVisibility(float visibility, float opacity)
-	{
-		return lerp(1.0f, saturate(visibility), saturate(opacity));
-	}
-
 	/// @brief Allows extra light through the canopy up to the probe sunlight visibility.
 	float GetFoliageShadowVisibility(float shadow, float opacity, float leakCap)
 	{
@@ -286,6 +280,13 @@ namespace PBR
 		return max(0.0f, ColorManagement::LinearToScene(
 							 ColorManagement::SceneToLinear(frontAmbient) + ColorManagement::SceneToLinear(backAmbient)) -
 							 frontAmbient);
+	}
+
+	/// @brief Returns the share of a thin surface's albedo that reflects light from its back. total is the albedo with that share.
+	float GetThinSurfaceBackShare(float3 frontAlbedo, float3 totalAlbedo)
+	{
+		return saturate(1.0f - Color::RGBToLuminance(ColorManagement::SceneToLinear(frontAlbedo)) /
+								   max(Color::RGBToLuminance(ColorManagement::SceneToLinear(totalAlbedo)), EPSILON_DIVISION));
 	}
 
 	/**

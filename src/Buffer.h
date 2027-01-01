@@ -345,7 +345,7 @@ private:
 	std::string name_;
 };
 
-/** @brief RAII wrapper around a D3D11 2D texture with SRV, UAV, RTV, and DSV support. */
+/** @brief RAII wrapper around a D3D11 2D texture with SRV, UAV, and RTV support. */
 class Texture2D
 {
 public:
@@ -394,20 +394,11 @@ public:
 		detail::SetD3DName(rtv.get(), name_, " RTV");
 	}
 
-	/** @brief Creates a depth-stencil view from the given descriptor. */
-	void CreateDSV(D3D11_DEPTH_STENCIL_VIEW_DESC const& a_desc)
-	{
-		auto device = globals::d3d::device;
-		DX::ThrowIfFailed(device->CreateDepthStencilView(resource.get(), &a_desc, dsv.put()));
-		detail::SetD3DName(dsv.get(), name_, " DSV");
-	}
-
 	D3D11_TEXTURE2D_DESC desc;
 	winrt::com_ptr<ID3D11Texture2D> resource;
 	winrt::com_ptr<ID3D11ShaderResourceView> srv;
 	winrt::com_ptr<ID3D11UnorderedAccessView> uav;
 	winrt::com_ptr<ID3D11RenderTargetView> rtv;
-	winrt::com_ptr<ID3D11DepthStencilView> dsv;
 
 private:
 	std::string name_;

@@ -482,11 +482,6 @@ void GrassOptimizations::DrawBucketDrawGroup(GrassBucket& b, uint32_t drawGroup,
 	ID3D11ShaderResourceView* recordSRV = records->srv.get();
 	ctx->VSSetShaderResources(2, 1, &recordSRV);
 
-	if (!IsGrassDepthTechnique()) {
-		ID3D11ShaderResourceView* lightingSRV = bucketStore.cullOutput.lightingTiers[tier] ? bucketStore.cullOutput.lightingTiers[tier]->srv.get() : nullptr;
-		ctx->VSSetShaderResources(6, 1, &lightingSRV);
-	}
-
 	if (!pbr)
 		ctx->VSSetShaderResources(5, 1, &textures.complexSRV);
 

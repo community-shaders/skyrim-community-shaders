@@ -60,6 +60,8 @@ public:
 	void Render();
 	/** @brief Builds and binds a small omnidirectional medium before the six reflection faces. */
 	void RenderReflection();
+	/** @brief Views of the medium that RenderReflection last built, for t125 to t127. Null unless it was in this frame or the last. */
+	std::array<ID3D11ShaderResourceView*, 3> ReflectionMedium() const;
 	/** @brief Binds the integrated medium to a shader stage. */
 	void Bind(bool compute = false);
 	/** @brief Removes shared medium bindings from both shader stages. */

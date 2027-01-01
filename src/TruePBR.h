@@ -15,6 +15,9 @@ bool IsMaterialOfType(const RE::BSShaderMaterial* material)
 	return material != nullptr && *reinterpret_cast<const void* const*>(material) == vtable;
 }
 
+/** @brief True when a lighting property is flagged as True PBR and has one of its materials. */
+bool IsPBRShaderProperty(const RE::BSShaderProperty* property);
+
 /** @brief The engine's default land texture, used where a land quad names none. */
 RE::TESLandTexture* GetDefaultLandTexture();
 
@@ -265,6 +268,7 @@ public:
 	};
 
 	std::vector<std::unique_ptr<ConstantBuffer>> hybridMaterialBuffers;
+	std::vector<std::array<float, 3>> hybridMaterialScales;  ///< Base colour scale of each binding
 
 	// GetRenderPasses reserves bit 4 for batching. Only the pixel descriptor uses it for deferred rendering.
 	static constexpr uint32_t PassPbrMato = 1u << 4;
@@ -275,6 +279,10 @@ public:
 	const RE::BSFixedString& GetMaterialObjectKey() const;
 	/** @brief Returns the projection buffer for this geometry, or null if no binding is ready. */
 	ID3D11Buffer* GetHybridMaterialBuffer(const RE::BSGeometry* geometry) const;
+	/** @brief Base colour scale of the projection on this geometry, or null if no binding is ready. */
+	const std::array<float, 3>* GetHybridMaterialScale(const RE::BSGeometry* geometry) const;
+	/** @brief Index of this geometry's projection binding, if it is ready. */
+	std::optional<size_t> GetHybridMaterialIndex(const RE::BSGeometry* geometry) const;
 	/** @brief Upload projection constants, keeping the last successful binding on failure. */
 	void UpdateMaterialObjectBinding(std::string_view editorId, const PBRMaterialObjectData& data);
 

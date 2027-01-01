@@ -296,6 +296,17 @@ Skin::SkinData Skin::MakeData(const SkinMaterials::Material& a_material, bool a_
 	return data;
 }
 
+std::optional<float> Skin::GetBaseColorMultiplier(RE::BSGeometry* a_geometry)
+{
+	if (!loaded || !settings.EnableSkin)
+		return 1.0f;
+	std::lock_guard lock(mutex);
+	const auto it = geometries.find(a_geometry);
+	if (it == geometries.end() || !it->second.ready)
+		return std::nullopt;
+	return MakeData(it->second.effective, it->second.head).skinParams2.w;
+}
+
 Skin::SkinData Skin::GetCommonBufferData()
 {
 	std::lock_guard lock(mutex);

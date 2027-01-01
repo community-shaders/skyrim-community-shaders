@@ -23,11 +23,10 @@ namespace ExternalEmittance
 			a_geometry->AddExtraData(tag.get());
 	}
 
-	bool UsesOwnEmit(const RE::BSRenderPass& a_pass)
+	bool UsesOwnEmit(const RE::BSShaderProperty& a_property, RE::BSGeometry& a_geometry)
 	{
-		const auto* property = a_pass.shaderProperty;
-		return property && property->flags.any(ExternalEmittanceFlag) && a_pass.geometry && a_pass.geometry->AsTriShape() &&
-		       (property->flags.any(ShaderPropertyFlag::kOwnEmit) || a_pass.geometry->HasExtraData(AuthoredOwnEmitTag));
+		return a_property.flags.any(ExternalEmittanceFlag) && a_geometry.AsTriShape() &&
+		       (a_property.flags.any(ShaderPropertyFlag::kOwnEmit) || a_geometry.HasExtraData(AuthoredOwnEmitTag));
 	}
 
 	static RE::TESObjectREFR* GetReference(const RE::BSGeometry* a_geometry)

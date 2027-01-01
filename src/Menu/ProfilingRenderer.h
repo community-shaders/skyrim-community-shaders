@@ -67,7 +67,7 @@ public:
 	 * Call it every frame the feature page is shown: it also records the feature's graph, so the popover opens
 	 * on a filled history.
 	 *
-	 * @param featurePrefix The profiler timer name prefix identifying the feature (e.g. "ScreenSpaceGI").
+	 * @param featurePrefix The profiler timer name prefix identifying the feature (e.g. "RTGI").
 	 * @param rightLimit Screen x the chip must end before.
 	 * @return True when the chip was drawn.
 	 */

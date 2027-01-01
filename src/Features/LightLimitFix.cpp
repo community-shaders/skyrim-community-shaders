@@ -5,6 +5,7 @@
 #include "LightLimitFix/LightAttach.h"
 #include "LinearLighting.h"
 #include "PhysicalSky.h"
+#include "RTGI.h"
 #include "Utils/ColorSpace.h"
 
 #include "I18n/I18n.h"
@@ -325,7 +326,7 @@ void LightLimitFix::RestoreDefaultSettings()
 	settings = {};
 }
 
-RE::NiNode* GetParentRoomNode(RE::NiAVObject* object)
+RE::NiNode* LightLimitFix::GetParentRoomNode(RE::NiAVObject* object)
 {
 	if (object == nullptr) {
 		return nullptr;
@@ -845,6 +846,15 @@ void LightLimitFix::UpdateLights()
 	memcpy_s(mapped.pData, bytes, lightsData.data(), bytes);
 	context->Unmap(lights->resource.get(), 0);
 
+	if (auto& rtgi = globals::features::rtgi; rtgi.loaded) {
+		static std::vector<RTGIScene::LightGrid::Sphere> reaches;
+		reaches.clear();
+		// Probes keep light for a second, much longer than lightning lasts, so rays do not see it. A radius of 0 skips a light
+		for (const auto& light : std::span(lightsData.data(), lightCount))
+			reaches.push_back({ light.positionWS.data.x, light.positionWS.data.y, light.positionWS.data.z, light.lightFlags.any(LightFlags::Lightning) ? 0.0f : light.radius });
+		rtgi.PlaceLights(reaches);
+	}
+
 	UpdateStructure();
 }
 
@@ -1044,16 +1054,16 @@ void LightLimitFix::ParticleLightConfigStore::Load()
 	}
 }
 
-LightLimitFix::VertexColorCacheEntry LightLimitFix::GetParticleLightConfig(const RE::BSRenderPass* a_pass)
+LightLimitFix::VertexColorCacheEntry LightLimitFix::GetParticleLightConfig(RE::BSGeometry* a_geometry, RE::BSShaderProperty* a_property)
 {
-	if (!a_pass || !a_pass->geometry || !a_pass->shaderProperty)
+	if (!a_geometry || !a_property)
 		return {};
 
 	if (!settings.EnableParticleLights)
 		return {};
 
-	auto shaderProperty = a_pass->shaderProperty->GetRTTI() == globals::rtti::BSEffectShaderPropertyRTTI.get() ?
-	                          static_cast<RE::BSEffectShaderProperty*>(a_pass->shaderProperty) :
+	auto shaderProperty = a_property->GetRTTI() == globals::rtti::BSEffectShaderPropertyRTTI.get() ?
+	                          static_cast<RE::BSEffectShaderProperty*>(a_property) :
 	                          nullptr;
 	if (!shaderProperty || shaderProperty->lightData)
 		return {};
@@ -1062,11 +1072,11 @@ LightLimitFix::VertexColorCacheEntry LightLimitFix::GetParticleLightConfig(const
 	if (!material)
 		return {};
 
-	auto parent = a_pass->geometry->parent;
+	auto parent = a_geometry->parent;
 	if (!parent || parent->GetRTTI() != globals::rtti::NiBillboardNodeRTTI.get())
 		return {};
 
-	auto* node = a_pass->geometry;
+	auto* node = a_geometry;
 	auto& linearLighting = globals::features::linearLighting;
 	const bool colorManagementEnabled = linearLighting.IsLinearLightingActive();
 	const bool acesCgEnabled = colorManagementEnabled && linearLighting.IsACEScgActive();
@@ -1108,8 +1118,8 @@ LightLimitFix::VertexColorCacheEntry LightLimitFix::GetParticleLightConfig(const
 	entry.acescgEnabled = acesCgEnabled;
 	entry.config = config;
 	entry.baseColor = { 1, 1, 1, 1 };
-	if (auto rendererData = a_pass->geometry->GetGeometryRuntimeData().rendererData) {
-		if (auto triShape = a_pass->geometry->AsTriShape()) {
+	if (auto rendererData = a_geometry->GetGeometryRuntimeData().rendererData) {
+		if (auto triShape = a_geometry->AsTriShape()) {
 			const std::uint32_t vertexSize = rendererData->vertexDesc.GetSize();
 			if (rendererData->vertexDesc.HasFlag(RE::BSGraphics::Vertex::Flags::VF_COLORS) && rendererData->rawVertexData && vertexSize > 0u) {
 				const std::uint32_t offset = rendererData->vertexDesc.GetAttributeOffset(RE::BSGraphics::Vertex::Attribute::VA_COLOR);
@@ -1173,6 +1183,22 @@ bool LightLimitFix::QueueParticleLight(const RE::BSRenderPass* a_pass, VertexCol
 	return true;
 }
 
+/** @brief Alpha flags of the additive billboards that can become lights. */
+static constexpr std::uint16_t kParticleLightBlend = 4109;
+
+bool LightLimitFix::IsReplacedByLight(RE::BSGeometry& a_geometry)
+{
+	using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+	const auto& runtime = a_geometry.GetGeometryRuntimeData();
+	auto* property = runtime.shaderProperty.get();
+	const auto* alpha = static_cast<const RE::NiAlphaProperty*>(runtime.alphaProperty.get());
+	if (!loaded || !settings.EnableParticleLights || !settings.EnableParticleLightsCulling || !alpha || alpha->alphaFlags != kParticleLightBlend ||
+		!property || !property->flags.all(Flag::kSoftEffect, Flag::kZBufferTest))
+		return false;
+	const auto reference = GetParticleLightConfig(&a_geometry, property);
+	return reference.valid && reference.config.cull;
+}
+
 bool LightLimitFix::ShouldSkipRenderPass(const RE::BSRenderPass* a_pass)
 {
 	using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
@@ -1186,10 +1212,10 @@ bool LightLimitFix::ShouldSkipRenderPass(const RE::BSRenderPass* a_pass)
 bool LightLimitFix::ShouldCullParticleLight(const RE::BSRenderPass* a_pass)
 {
 	auto* alphaProperty = static_cast<RE::NiAlphaProperty*>(a_pass->geometry->GetGeometryRuntimeData().alphaProperty.get());
-	if (!alphaProperty || alphaProperty->alphaFlags != 4109)
+	if (!alphaProperty || alphaProperty->alphaFlags != kParticleLightBlend)
 		return false;
 
-	auto reference = GetParticleLightConfig(a_pass);
+	auto reference = GetParticleLightConfig(a_pass->geometry, a_pass->shaderProperty);
 	if (!reference.valid || !QueueParticleLight(a_pass, reference))
 		return false;
 	return settings.EnableParticleLightsCulling && reference.config.cull;

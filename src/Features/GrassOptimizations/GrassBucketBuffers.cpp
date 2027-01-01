@@ -2,14 +2,12 @@
 #include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/LinearLighting.h"
-#include "Features/Skylighting.h"
 
 #include <bit>
 
 void GrassOptimizations::SetupResources()
 {
 	cullParamsCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<CullParamsCB>(), "GrassOptimizations::CullParamsCB");
-	cullSkylightingCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<Skylighting::SkylightingCB>(), "GrassOptimizations::CullSkylightingCB");
 	{
 		// Select the engine instance stream in the optimized shader.
 		std::array<uint32_t, sizeof(DrawBucketCB) / sizeof(uint32_t)> marker{};
@@ -447,8 +445,6 @@ bool GrassBucketStore::CreateCullOutput(GrassCullBuffers& buffers, uint32_t capa
 				continue;
 
 			output.tiers[tier] = createRecords(kCullRecordStride, std::format("GrassOptimizations::CompactedBuf Tier{}", tier));
-			if (globals::features::skylighting.loaded)
-				output.lightingTiers[tier] = createRecords(kCullLightingStride, std::format("GrassOptimizations::CompactedLightingBuf Tier{}", tier));
 		}
 
 		output.tierMask = tierMask;

@@ -4,7 +4,6 @@
 
 #include "Features/AtmosphericOptics.h"
 #include "Features/CloudShadows.h"
-#include "Features/DynamicCubemaps.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExtendedHorizon.h"
@@ -21,7 +20,6 @@
 #include "Features/ProceduralSun.h"
 #include "Features/RealRain.h"
 #include "Features/Skin.h"
-#include "Features/Skylighting.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainShadows.h"
 #include "Features/TerrainVariation.h"
@@ -49,16 +47,14 @@ std::pair<unsigned char*, size_t> _GetFeatureBufferData(Ts... feat_datas)
 	return std::make_pair(storage.data(), storage.size());
 }
 
-std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
+std::pair<unsigned char*, size_t> GetFeatureBufferData()
 {
 	return _GetFeatureBufferData(
 		globals::features::grassLighting.settings,
 		globals::features::extendedMaterials.settings,
-		globals::features::dynamicCubemaps.GetCommonBufferData(),
 		globals::features::terrainShadows.GetCommonBufferData(),
 		globals::features::lightLimitFix.GetCommonBufferData(),
 		globals::features::wetnessEffects.GetCommonBufferData(),
-		globals::features::skylighting.GetCommonBufferData(a_inWorld),
 		globals::features::cloudShadows.GetCommonBufferData(),
 		globals::features::lodBlending.settings,
 		globals::features::hairSpecular.settings,

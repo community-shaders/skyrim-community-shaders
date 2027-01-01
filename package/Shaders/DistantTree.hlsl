@@ -4,14 +4,11 @@
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
+#include "Common/GameFog.hlsli"
 #include "Common/MotionBlur.hlsli"
 #include "Common/Permutation.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
-#if !defined(DYNAMIC_CUBEMAPS) && defined(IBL)
-#	undef IBL
-#endif
-
 #if defined(VSHADER)
 struct VS_INPUT
 {
@@ -186,22 +183,29 @@ const static float DepthOffsets[16] = {
 
 #	include "Common/ShadowSampling.hlsli"
 
-#	if defined(EXP_HEIGHT_FOG)
-void ApplyReflectionExponentialHeightFog(inout float3 color, float3 positionWS, float4 screenPosition)
+// Reflections have no fog pass, so trees apply the fog themselves. Mirrors Lighting.hlsl
+float3 ApplyReflectionFog(float3 color, float3 positionWS, float4 screenPosition)
 {
-	float3 fogColor = ColorManagement::SRGBToWorking(AmbientColor.xyz);
-	float4 exponentialHeightFog = ExponentialHeightFog::GetExponentialHeightFogNoVolumetric(positionWS, FrameBuffer::CameraPosAdjust.xyz, fogColor, float4(screenPosition.xy * FrameBuffer::DynamicResolutionParams2.xy, screenPosition.z, 1));
-	color = lerp(color, exponentialHeightFog.xyz, exponentialHeightFog.w);
-}
+	float4 fog = GameFog::Get(length(positionWS));
+#	if defined(IBL)
+	if (SharedData::iblSettings.EnableIBL)
+		fog.xyz = ImageBasedLighting::GetFogIBLColor(fog.xyz, positionWS);
 #	endif
+#	if defined(EXP_HEIGHT_FOG)
+	if (SharedData::exponentialHeightFogSettings.enabled) {
+		if (!ExponentialHeightFog::ShouldDisableVanillaFog())
+			color = lerp(color, fog.xyz, fog.w);
+		fog = ExponentialHeightFog::GetExponentialHeightFogNoVolumetric(positionWS, FrameBuffer::CameraPosAdjust.xyz, fog.xyz, float4(screenPosition.xy * FrameBuffer::DynamicResolutionParams2.xy, screenPosition.z, 1));
+	}
+#	endif
+	return lerp(color, fog.xyz, fog.w);
+}
 
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
 
-#	if defined(EXP_HEIGHT_FOG)
 	const bool inReflection = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection) != 0;
-#	endif
 
 #	if defined(RENDER_DEPTH)
 	uint2 temp = uint2(input.Position.xy);
@@ -285,31 +289,13 @@ PS_OUTPUT main(PS_INPUT input)
 	psout.Diffuse.xyz = diffuseColor * baseColor.xyz;
 	psout.Diffuse.w = 1;
 
-#			if !defined(DEFERRED) && defined(PHYSICAL_SKY)
-	if (SharedData::physSkyData.enabled) {
-		float3 physSkyViewPosition = mul(FrameBuffer::CameraView, float4(input.WorldPosition.xyz, 1)).xyz;
-		float2 physSkyScreenUV = FrameBuffer::ViewToUV(physSkyViewPosition, true);
-		const float3 physSkyViewDir = normalize(input.WorldPosition.xyz);
-		if (inReflection)
-			psout.Diffuse.xyz = PhysSky::CompositeAerialPerspectiveReflection(psout.Diffuse.xyz, physSkyViewDir, length(input.WorldPosition.xyz), SampColorSampler);
-		else
-			psout.Diffuse.xyz = PhysSky::CompositeAerialPerspective(psout.Diffuse.xyz, physSkyViewDir, input.Position.xy, physSkyScreenUV, length(input.WorldPosition.xyz), SampColorSampler);
-	}
-#			endif
-
-#			if defined(EXP_HEIGHT_FOG)
-	if (inReflection && SharedData::exponentialHeightFogSettings.enabled) {
-		ApplyReflectionExponentialHeightFog(psout.Diffuse.xyz, input.WorldPosition.xyz, input.Position);
-	}
-#			endif
-
 	psout.MotionVector = MotionBlur::GetSSMotionVector(input.WorldPosition, input.PreviousWorldPosition);
 
 	psout.Normal.xy = GBuffer::EncodeNormal(FrameBuffer::WorldToView(normal, false));
 	psout.Normal.zw = 0;
 
 	psout.Albedo = float4(baseColor.xyz, 1);
-	psout.Masks = float4(0, 0, 1, 0);
+	psout.Masks = float4(0, 0, Color::RGBToYCoCg(directionalAmbientColor * baseColor.xyz).x, 0);
 	psout.Masks2 = float4(0, 0, 0, 1);
 #		else
 #			if defined(TREE_WIND)
@@ -336,11 +322,13 @@ PS_OUTPUT main(PS_INPUT input)
 	diffuseColor += directionalAmbientColor;
 
 	float3 color = diffuseColor * baseColor.xyz;
-#			if defined(EXP_HEIGHT_FOG)
-	if (inReflection && SharedData::exponentialHeightFogSettings.enabled) {
-		ApplyReflectionExponentialHeightFog(color, input.WorldPosition.xyz, input.Position);
-	}
+	if (inReflection) {
+#			if defined(PHYSICAL_SKY)
+		if (SharedData::physSkyData.enabled)
+			color = PhysSky::CompositeAerialPerspectiveReflection(color, normalize(input.WorldPosition.xyz), length(input.WorldPosition.xyz), SampDiffuse);
 #			endif
+		color = ApplyReflectionFog(color, input.WorldPosition.xyz, input.Position);
+	}
 	psout.Diffuse = float4(color, 1.0);
 #		endif  // DEFERRED
 #	endif      // RENDER_DEPTH

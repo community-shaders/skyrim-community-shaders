@@ -1,6 +1,6 @@
 {
     "DALCAmount": 1.0,
-    "DALCMode": 3,
+    "DALCMode": 2,
     "DisableInLoadingScreen": true,
     "DisableInWorldMap": true,
     "EnableIBL": 1,

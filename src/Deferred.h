@@ -35,8 +35,8 @@ public:
 		float4x4 DistantShadowProj;
 	};
 	STATIC_ASSERT_ALIGNAS_16(DirectionalShadowLightData);
-	// Mirrored in ShadowSampling.hlsli, UpdateProbesCS.hlsl, VolumetricFogLightScatteringCS.hlsl,
-	// LightScattering.cs.hlsl and ApShadow.hlsli; a size change here must change all of them.
+	// Mirrored in ShadowSampling.hlsli, VolumetricFogLightScatteringCS.hlsl,
+	// LightScattering.cs.hlsl, ApShadow.hlsli and RTGI/Shading.hlsli; a size change here must change all of them.
 	static_assert(sizeof(DirectionalShadowLightData) == 5 * sizeof(float4x4) + 2 * sizeof(float4));
 
 	/** @brief Creates render targets, samplers, and the directional shadow structured buffer. */
@@ -66,6 +66,21 @@ public:
 	/** @brief Runs feature prepasses between StartDeferred and geometry rendering. */
 	void PrepassPasses();
 
+	/** @brief Whether the reflections of water can be added after it is drawn. Without temporal antialiasing the game draws it straight into the scene, and only the hook after it can add the rest. */
+	bool CanCompositeWater() const;
+
+	/** @brief Whether a water draw with this pixel descriptor may leave its reflection to CompositeWater. */
+	bool DefersWaterReflection(uint32_t a_pixelDescriptor) const;
+
+	/** @brief Adds the output for the reflection to the render targets of a water draw. */
+	void BindWaterReflection();
+
+	/**
+	 * @brief Adds the reflections to the water drawn since the last call.
+	 * @param a_target Render target that holds this water.
+	 */
+	void CompositeWater(RE::RENDER_TARGET a_target);
+
 	/** @brief Releases cached composite compute shaders, forcing recompilation on next use. */
 	void ClearShaderCache();
 
@@ -77,9 +92,12 @@ public:
 
 	/**
 	 * @brief Gets or compiles the interior deferred composite compute shader.
-	 * @return Cached or freshly compiled compute shader with INTERIOR and feature-dependent defines.
+	 * @return Cached or freshly compiled compute shader, without Physical Sky.
 	 */
 	ID3D11ComputeShader* GetComputeMainCompositeInterior();
+
+	/** @brief Compiles the composite of water without RTGI, which only reflects the game's cube map. Until then, Water.hlsl adds the reflections itself. */
+	void CompileWaterComposite();
 
 	/**
 	 * @brief Uploads directional shadow parameters from BSShadowDirectionalLight to the t98 structured buffer.
@@ -102,8 +120,7 @@ public:
 
 	ID3D11ComputeShader* mainCompositeCS = nullptr;
 	ID3D11ComputeShader* mainCompositeInteriorCS = nullptr;
-	bool mainCompositeSsgiSpecular = false;
-	bool mainCompositeInteriorSsgiSpecular = false;
+	ID3D11ComputeShader* waterCompositeCS = nullptr;
 	bool postWaterHookInstalled = false;
 
 	// Directional shadow structured buffer (t98): cascade splits and projections.
@@ -119,6 +136,12 @@ public:
 	ID3D11SamplerState* pointSampler = nullptr;
 
 private:
+	std::unique_ptr<Texture2D> waterReflection;  ///< Second output of Water.hlsl, for WaterCompositeCS.hlsl
+	winrt::com_ptr<ID3D11RenderTargetView> waterReflectionTarget;
+	winrt::com_ptr<ID3D11ShaderResourceView> waterCubeMap;  ///< Of the water drawn since the last CompositeWater
+	bool waterDrawn = false;                                ///< waterReflection waits for CompositeWater
+	bool waterCompositeCompiled = false;                    ///< Or failed to compile
+
 	winrt::com_ptr<ID3D11ShaderResourceView> directionalShadowMap;
 	uint32_t directionalShadowMapFrame = UINT32_MAX;
 	uint32_t directionalShadowDataFrame = UINT32_MAX;

@@ -16,8 +16,6 @@
 
 #if defined(IBL)
 #	include "IBL/IBL.hlsli"
-#elif defined(SKYLIGHTING)
-#	include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 #endif
 
 // Populated once per frame by Deferred::CopyShadowLightData from BSShadowDirectionalLight.
@@ -187,11 +185,6 @@ namespace ShadowSampling
 	float3 GetDirectionalLighting()
 	{
 		return Color::DirectionalLight(SharedData::DirLightColor.xyz);
-	}
-
-	float3 GetSceneLightingColor(float3 positionMS)
-	{
-		return GetAmbientLighting(positionMS) + GetDirectionalLighting();
 	}
 
 	void ExtractLightingWithAmbient(float3 inputColor, float3 ambientColorAmb, out float3 dirColor, out float3 ambientColor)

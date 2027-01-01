@@ -27,7 +27,6 @@ namespace NativeMenu
 		};
 
 		AppendRows(rows, HDRRows());
-		AppendRows(rows, SSGIRows());
 
 		return rows;
 	}

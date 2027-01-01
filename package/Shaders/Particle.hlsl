@@ -9,10 +9,6 @@
 #	include "PhysicalSky/Lightning.hlsli"
 #endif
 
-#if !defined(DYNAMIC_CUBEMAPS) && defined(IBL)
-#	undef IBL
-#endif
-
 #if defined(VSHADER) && defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
 #	include "RealRain/NearDrop.hlsli"
 #endif
@@ -286,6 +282,9 @@ cbuffer PerGeometry : register(b2)
 };
 
 #	define LinearSampler SampSourceTexture
+#	if defined(RAYTRACED_GI)
+#		include "RTGI/Forward.hlsli"
+#	endif
 #	include "Common/Permutation.hlsli"
 #	include "Common/ShadowSampling.hlsli"
 #	if defined(PHYSICAL_SKY)
@@ -296,10 +295,7 @@ cbuffer PerGeometry : register(b2)
 #		include "IBL/IBL.hlsli"
 #	endif
 
-#	if defined(DYNAMIC_CUBEMAPS)
-#		define SampColorSampler SampSourceTexture
-#		include "DynamicCubemaps/DynamicCubemaps.hlsli"
-#	endif
+#	define SampColorSampler SampSourceTexture
 
 #	if defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
 #		define REFRACTIVE_RAIN
@@ -391,13 +387,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 		const Raindrop::NearDrop drop = Raindrop::GetNearDrop(raindropNormal, input.RaindropData, posWS.xyz, frontFace);
 
-		// Without Dynamic Cubemaps the drops reflect the weather's sky and ground, as they refract it below
-#		if defined(DYNAMIC_CUBEMAPS)
-		float3 reflectColor = ColorManagement::SceneToLinear(DynamicCubemaps::EnvReflectionsTexture.SampleLevel(SampSourceTexture, drop.reflectDir, 0).xyz);
+		// Without RTGI the drops reflect the weather's sky and ground, as they refract it below
+#		if defined(RAYTRACED_GI)
+		float3 reflectColor = RTGI::SurroundingLight(drop.reflectDir, 0.0);
 #		else
 		float3 reflectColor = Raindrop::BackgroundLight(drop.reflectDir, SampSourceTexture, SharedData::realRainSettings.RainContrast);
 #		endif
-		// The env cubemap doesn't follow the weather, so the view through the drop is built from the weather's light: sky
+		// The view through the drop is built from the weather's light: sky
 		// through the haze, and ground at the distance a ray from eye height reaches it. Steep rays hit ground a few metres
 		// away with almost no haze, which gives drops their dark band; shallow rays hit it far off and take the haze's light.
 		const float contrast = SharedData::realRainSettings.RainContrast;
@@ -418,7 +414,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 #		endif
 
-		// The env cubemap only carries faint bounce light, so lights are shaded on the drop directly
+		// The reflected surroundings only contain bounced light, so lights are shaded on the drop directly
 		// Sun reflection only, no transmission: the cloud shadow volume is too soft to block the sun's glow through drops under overcast
 		float3 directLighting = Raindrop::ShadeDrop(drop, ColorManagement::SceneToLinear(GetDirLightColor(posWS.xyz)), SharedData::DirLightDirection.xyz, LightDisk::DirectionalSource(), 0.0);
 #		if defined(PHYSICAL_SKY) && defined(RAIN)
@@ -484,6 +480,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (SharedData::iblSettings.EnableIBL) {
 		ambientColor = ImageBasedLighting::GetDiffuseIBL(ambientColor, float3(0, 0, -1), positionWS.xyz);
 	}
+#		endif
+
+#		if defined(RAYTRACED_GI)
+	ambientColor = RTGI::AmbientLightFromAbove(ambientColor, positionWS.xyz);
 #		endif
 
 	propertyColor += dirLightColor;

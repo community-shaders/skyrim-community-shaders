@@ -184,7 +184,6 @@ namespace NativeMenu
 
 	std::vector<Row> GraphicsRows();
 	std::vector<Row> HDRRows();
-	std::vector<Row> SSGIRows();
 
 	void Register();
 }

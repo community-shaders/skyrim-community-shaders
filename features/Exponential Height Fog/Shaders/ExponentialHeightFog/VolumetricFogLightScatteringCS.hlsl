@@ -28,8 +28,6 @@ cbuffer EngineLocalShadowCB : register(b1)
 #if defined(PHYSICAL_SKY)
 #	include "PhysicalSky/Common.hlsli"
 #endif
-#define SKYLIGHTING_PROBE_REGISTER t50
-#include "Skylighting/Skylighting.hlsli"
 
 struct DirectionalShadowLightData
 {
@@ -140,6 +138,9 @@ float2 FixupHistoryUV(float2 uv, float previousCellDepth, out bool validHistory)
 	return uv;
 }
 
+#if defined(RAYTRACED_GI)
+#	include "RTGI/LightVolume.hlsli"
+#endif
 #include "ExponentialHeightFog/VolumetricFogLighting.hlsli"
 
 [numthreads(8, 8, 4)] void main(uint3 dispatchID : SV_DispatchThreadID) {

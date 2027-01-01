@@ -8,7 +8,6 @@ namespace GrassInstance
 	static const uint Stride = 16;
 
 	static const uint RecordStride = 32;
-	static const uint LightingStride = 8;
 
 	// Metadata packs 12-bit unorm fade, 4 bits of flags and the size variance as a half.
 	static const uint RecordFadeMask = 0xFFFu;
@@ -63,14 +62,6 @@ namespace GrassInstance
 		return mad(q.w, t, v) + mad(q.yzx, t.zxy, -(q.zxy * t.yzx));
 	}
 
-	struct InstanceLighting
-	{
-		float3 sunAttenuation;
-		float4 skylightingSH;
-		float skylightingShadowVisibility;
-	};
-
-	// Unoccluded skylighting SH exceeds half precision.
 	static const float RecordHalfLimit = 60000.0;
 
 	uint PackRecordHalf2(float2 v)
@@ -84,25 +75,17 @@ namespace GrassInstance
 		return float2(f16tof32(packed & 0xFFFFu), f16tof32(packed >> 16));
 	}
 
-	/** @brief Packs square-root encoded sun attenuation and visibility as 8-bit unorm, and SH as halves. */
-	uint3 PackLighting(InstanceLighting lighting)
+	/** @brief Packs square-root encoded sun attenuation as 8-bit unorm. */
+	uint PackSunAttenuation(float3 attenuation)
 	{
-		const uint4 bytes = (uint4)round(saturate(float4(sqrt(saturate(lighting.sunAttenuation)), lighting.skylightingShadowVisibility)) * 255.0);
-		return uint3(
-			bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24),
-			PackRecordHalf2(lighting.skylightingSH.xy),
-			PackRecordHalf2(lighting.skylightingSH.zw));
+		const uint3 bytes = (uint3)round(sqrt(saturate(attenuation)) * 255.0);
+		return bytes.x | (bytes.y << 8) | (bytes.z << 16);
 	}
 
-	InstanceLighting UnpackLighting(uint3 packed)
+	float3 UnpackSunAttenuation(uint packed)
 	{
-		InstanceLighting lighting;
-		const float4 bytes = float4(packed.x & 0xFFu, (packed.x >> 8) & 0xFFu, (packed.x >> 16) & 0xFFu, packed.x >> 24) / 255.0;
-		lighting.sunAttenuation = bytes.xyz * bytes.xyz;
-		lighting.skylightingShadowVisibility = bytes.w;
-		lighting.skylightingSH = float4(UnpackRecordHalf2(packed.y), UnpackRecordHalf2(packed.z));
-
-		return lighting;
+		const float3 bytes = float3(packed & 0xFFu, (packed >> 8) & 0xFFu, (packed >> 16) & 0xFFu) / 255.0;
+		return bytes * bytes;
 	}
 
 	float WindScalar(float2 localXY, float timer)
@@ -154,20 +137,9 @@ namespace GrassInstance
 SamplerState LinearSampler : register(s0);
 #	define SampColorSampler LinearSampler
 #	define PS_LINEAR_SHADOW_SAMPLER
-#	if defined(SKYLIGHTING)
-SamplerState SampSkylightingWrap : register(s1);
-#		define SKYLIGHTING_PROBE_REGISTER t50
-#		define SKYLIGHTING_COVERAGE_REGISTER t51
-#		define SKYLIGHTING_ZENITH_REGISTER t52
-#		define SKYLIGHTING_SHADOW_VIS
-#		define SKYLIGHTING_LINEAR_WRAP_SAMPLER SampSkylightingWrap
-#	endif
 
 #	include "Common/FrameBuffer.hlsli"
 #	include "Common/SharedData.hlsli"
-#	if defined(SKYLIGHTING)
-#		include "Skylighting/Skylighting.hlsli"
-#	endif
 #	if defined(EXP_HEIGHT_FOG)
 #		include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
 #	endif
@@ -196,26 +168,6 @@ namespace GrassInstance
 		return attenuation;
 	}
 
-#	if defined(SKYLIGHTING)
-	/** @brief Skylighting SH and sun visibility. Vanilla grass biases upward and ignores the visibility. */
-	sh2 SampleSkylighting(float3 eyeRel, float3 probeNormal, out float shadowVisibility, bool simpleShading = false)
-	{
-		shadowVisibility = 1.0;
-#		if defined(GRASS_LIGHTING)
-		const bool sampleShadow = true;
-#		else
-		const bool sampleShadow = false;
-		probeNormal.z = abs(probeNormal.z);
-#		endif
-
-		sh2 result;
-		[branch] if (simpleShading)
-			result = Skylighting::SampleFast(eyeRel, shadowVisibility, sampleShadow);
-		else result = Skylighting::Sample(eyeRel, probeNormal, shadowVisibility, sampleShadow);
-
-		return result;
-	}
-#	endif
 }
 #endif  // GRASS_INSTANCE_LIGHTING
 

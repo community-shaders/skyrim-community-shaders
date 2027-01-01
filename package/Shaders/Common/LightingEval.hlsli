@@ -194,7 +194,7 @@ void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext
 	}
 #	endif
 	lobeWeights.diffuse = material.BaseColor;
-#	if defined(DYNAMIC_CUBEMAPS)
+#	if defined(WORLD_REFLECTIONS)
 	if (any(material.F0 > 0.0)) {
 		const float3 N = context.worldNormal;
 		const float3 V = context.viewDir;
@@ -295,25 +295,14 @@ float3 GetAmbientLighting(float3 normal, float3 position, bool inWorld, bool inR
 
 // Only PBR materials and grass have thin surfaces.
 #if defined(TRUE_PBR) || defined(GRASS_LIGHTING)
-// Foliage uses its own opacity as a canopy proxy. An opacity of 1 treats occluders as opaque.
-float3 GetThinSurfaceTransmissionLighting(float3 ambientColor, float3 transmissionWeight, float3 transmissionNormal,
-	float3 worldPosition, float vertexAO, float skyOccluderOpacity
-#	if defined(SKYLIGHTING)
-	,
-	sh2 skylightingSH,
-	float fadeOutFactor = -1.0f
-#	endif
-)
+float3 GetThinSurfaceTransmissionLighting(float3 ambientColor, float3 transmissionWeight, float3 transmissionNormal, float3 worldPosition)
 {
-	float3 transmittedAmbientColor = transmissionWeight * ambientColor;
-#	if defined(SKYLIGHTING)
-	// Sample the requested hemisphere so backlighting can use downward normals.
-	float fade = fadeOutFactor >= 0.0f ? fadeOutFactor : Skylighting::GetFadeOutFactor(worldPosition);
-	float skylightingDiffuse = SharedData::InInterior ? 1.0f : saturate(Skylighting::EvaluateDiffuse(skylightingSH, transmissionNormal, fade) / max(vertexAO, EPSILON_DIVISION));
-	float canopyVisibility = PBR::GetFoliageSkyVisibility(skylightingDiffuse, skyOccluderOpacity);
-	transmittedAmbientColor = Skylighting::ApplyAmbientOcclusion(transmittedAmbientColor, transmissionWeight, canopyVisibility);
+#	if defined(IBL) && !defined(GRASS_LIGHTING) && !defined(DEFERRED)
+	// Forward draws without the probes' light get their image based lighting here
+	if (SharedData::iblSettings.EnableIBL && ImageBasedLighting::LitByProbes())
+		ambientColor = ImageBasedLighting::GetDiffuseIBL(ImageBasedLighting::GetDiffuseIBLTerms(ambientColor, -transmissionNormal), worldPosition);
 #	endif
-	return transmittedAmbientColor;
+	return transmissionWeight * ambientColor;
 }
 #endif
 

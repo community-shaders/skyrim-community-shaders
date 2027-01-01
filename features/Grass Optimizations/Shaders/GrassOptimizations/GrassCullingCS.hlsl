@@ -1,6 +1,5 @@
 #define GRASS_INSTANCE_LIGHTING
 #define PHYSSKY_CACHED_DIRLIGHT_TR
-#define SKYLIGHTING_SETTINGS_REGISTER b7
 #include "Common/GrassInstance.hlsli"
 #include "Common/Random.hlsli"
 #ifdef GRASS_COLLISION
@@ -169,9 +168,8 @@ static const uint ArgsStride = 20;
 
 // Each draw group's DrawIndexedInstanced arguments store the instance count at byte offset 4.
 RWByteAddressBuffer Args : register(u0);
-// Records and skylighting SH per LOD tier.
+// Records per LOD tier.
 RWByteAddressBuffer Compacted[TierCount] : register(u1);
-RWByteAddressBuffer CompactedLighting[TierCount] : register(u4);
 static const uint DrawGroupCulled = DrawGroupCount;
 
 // Reserve output once per occupied draw group to reduce global atomics.
@@ -254,14 +252,13 @@ bool OccludedSphere(float4 clipC, float radius)
 	return true;
 }
 
-uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, out float3 worldPos, out float4 rotation, out float sizeVariance, out float2 wind, out float fade, out uint flags, out float3 up, out float3 canopyOffset)
+uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, out float3 worldPos, out float4 rotation, out float sizeVariance, out float2 wind, out float fade, out uint flags, out float3 canopyOffset)
 {
 	worldPos = 0.0;
 	rotation = float4(0.0, 0.0, 0.0, 1.0);
 	wind = 0.0;
 	fade = 0.0;
 	flags = 0;
-	up = float3(0.0, 0.0, 1.0);
 	canopyOffset = 0.0;
 
 	const uint4 packed = Instances.Load4(idx * GrassInstance::Stride);
@@ -371,7 +368,7 @@ uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, o
 	const float3 canopyHeights = bucket.CanopyHeights;
 	const float canopyMid = 0.5 * abs(tier == 0 ? canopyHeights.x : (tier == 1 ? canopyHeights.y : canopyHeights.z));
 	rotation = GrassInstance::DecodeQuaternion(packed.z, packed.w);
-	up = GrassInstance::GetUpVector(rotation);
+	const float3 up = GrassInstance::GetUpVector(rotation);
 	canopyOffset = canopyMid * (1.0 + sizeVariance) * up;
 
 	// Occlusion uses the canopy sphere without frustum deformation padding.
@@ -414,21 +411,8 @@ uint CullInstance(CullBucket bucket, uint idx, GrassInstance::CullGroup group, o
 	return drawGroup;
 }
 
-/** @brief Lighting at mid canopy, shared by every vertex of the instance. */
-GrassInstance::InstanceLighting GetInstanceLighting(float3 eyeRel, float3 up, bool simpleShading)
-{
-	GrassInstance::InstanceLighting lighting;
-	lighting.sunAttenuation = GrassInstance::GetSunAttenuation(eyeRel, CameraPos.xyz, LinearSampler);
-	lighting.skylightingSH = 0.0;
-	lighting.skylightingShadowVisibility = 1.0;
-#if defined(SKYLIGHTING)
-	lighting.skylightingSH = GrassInstance::SampleSkylighting(eyeRel, up, lighting.skylightingShadowVisibility, simpleShading);
-#endif
-	return lighting;
-}
-
 // The versioned name must match GetCullCS, so a DLL with a different buffer layout cannot load this shader.
-[numthreads(64, 1, 1)] void CullGrassV3(uint3 groupId : SV_GroupID, uint threadIdx : SV_GroupIndex) {
+[numthreads(64, 1, 1)] void CullGrassV4(uint3 groupId : SV_GroupID, uint threadIdx : SV_GroupIndex) {
 	if (threadIdx < DrawGroupCount)
 		LocalDrawGroupCount[threadIdx] = 0;
 
@@ -498,11 +482,10 @@ GrassInstance::InstanceLighting GetInstanceLighting(float3 eyeRel, float3 up, bo
 	float2 wind = 0.0;
 	float fade = 0.0;
 	uint flags = 0;
-	float3 up = float3(0.0, 0.0, 1.0);
 	float3 canopyOffset = 0.0;
 
 	if (activeGroup && threadIdx < group.Count)
-		drawGroup = CullInstance(bucket, group.SourceStart + threadIdx, group, worldPos, rotation, sizeVariance, wind, fade, flags, up, canopyOffset);
+		drawGroup = CullInstance(bucket, group.SourceStart + threadIdx, group, worldPos, rotation, sizeVariance, wind, fade, flags, canopyOffset);
 
 	uint localSlot = 0;
 	if (drawGroup != DrawGroupCulled)
@@ -529,11 +512,11 @@ GrassInstance::InstanceLighting GetInstanceLighting(float3 eyeRel, float3 up, bo
 	// Simple-shading records fill the range from the back.
 	const uint slot = bucket.OutputOffset + (drawGroup < TierCount ? drawGroupSlot : bucket.OutputCount - 1 - drawGroupSlot);
 	const uint byteOffset = slot * GrassInstance::RecordStride;
-	const uint lightingOffset = slot * GrassInstance::LightingStride;
-	const uint3 lighting = GrassInstance::PackLighting(GetInstanceLighting(worldPos + canopyOffset - CameraPos.xyz, up, drawGroup >= TierCount));
+	// Sun attenuation at mid canopy, shared by every vertex of the instance
+	const uint sunAttenuation = GrassInstance::PackSunAttenuation(GrassInstance::GetSunAttenuation(worldPos + canopyOffset - CameraPos.xyz, CameraPos.xyz, LinearSampler));
 
 	const uint4 row0 = uint4(asuint(worldPos), GrassInstance::PackMeta(fade, flags, sizeVariance));
-	const uint4 row1 = uint4(GrassInstance::PackRotation(rotation), GrassInstance::PackRecordHalf2(wind), lighting.x);
+	const uint4 row1 = uint4(GrassInstance::PackRotation(rotation), GrassInstance::PackRecordHalf2(wind), sunAttenuation);
 
 	// Shader Model 5.0 requires literal UAV array indices.
 	[unroll] for (uint outTier = 0; outTier < TierCount; ++outTier)
@@ -541,9 +524,6 @@ GrassInstance::InstanceLighting GetInstanceLighting(float3 eyeRel, float3 up, bo
 		if (tier == outTier) {
 			Compacted[outTier].Store4(byteOffset, row0);
 			Compacted[outTier].Store4(byteOffset + 16, row1);
-#if defined(SKYLIGHTING)
-			CompactedLighting[outTier].Store2(lightingOffset, lighting.yz);
-#endif
 		}
 	}
 }

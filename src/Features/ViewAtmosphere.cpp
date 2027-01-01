@@ -6,13 +6,12 @@
 
 #include "Deferred.h"
 #include "Features/CloudShadows.h"
-#include "Features/DynamicCubemaps.h"
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExtendedHorizon.h"
 #include "Features/IBL.h"
 #include "Features/LightLimitFix.h"
 #include "Features/PhysicalSky.h"
-#include "Features/Skylighting.h"
+#include "Features/RTGI.h"
 #include "Features/TerrainShadows.h"
 #include "HiZPyramid.h"
 #include "ShaderCache.h"
@@ -189,10 +188,15 @@ bool ViewAtmosphere::Prepare()
 			defines.emplace_back("TERRAIN_SHADOWS", "");
 		if (globals::features::cloudShadows.loaded)
 			defines.emplace_back("CLOUD_SHADOWS", "");
+		std::vector<std::pair<const char*, const char*>> integrateDefines{ { "PHYSICAL_SKY", "" } };
+		if (globals::features::rtgi.loaded) {
+			defines.emplace_back("RAYTRACED_GI", "");
+			integrateDefines.emplace_back("RAYTRACED_GI", "");
+		}
 		if (!injectCS)
 			injectCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\LightScattering.cs.hlsl", defines, "cs_5_0")));
 		if (!integrateCS)
-			integrateCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\Integrate.cs.hlsl", { { "PHYSICAL_SKY", "" } }, "cs_5_0")));
+			integrateCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\Integrate.cs.hlsl", integrateDefines, "cs_5_0")));
 		if (!injectCS || !integrateCS)
 			return false;
 	}
@@ -311,10 +315,7 @@ void ViewAtmosphere::Render()
 	auto& terrain = globals::features::terrainShadows;
 	auto& clouds = globals::features::cloudShadows;
 	auto& ibl = globals::features::ibl;
-	auto& skylighting = globals::features::skylighting;
 	auto& lights = globals::features::lightLimitFix;
-	auto& cubemaps = globals::features::dynamicCubemaps;
-	auto* environment = cubemaps.loaded && cubemaps.cubemapValid[0] && cubemaps.envTextureBC6H ? cubemaps.envTextureBC6H->srv.get() : nullptr;
 	const bool localLights = data.flags.y && fog.settings.volumetricFogEnabled && lights.loaded && lights.lights && lights.lightGrid && lights.lightIndexList;
 	const bool localShadows = localLights && lights.IsLocalShadowCacheActive() && lights.localShadowBuffer && lights.localShadowCache;
 	auto [engineShadows, engineShadowCB] = PrepareLocalShadows(localLights);
@@ -325,8 +326,8 @@ void ViewAtmosphere::Render()
 	auto* cloudLayer = clouds.loaded ? clouds.texCloudShadowLayers[CloudShadows::kMaxCloudLayers - 1] : nullptr;
 	const auto previousShadowFlags = data.flags.z & (1u | 256u | 512u);
 	data.flags.z = (shadowView && shadowData ? 1u : 0u) | (useIBL ? 4u : 0u) |
-	               (skylighting.loaded && skylighting.texProbeArray ? 8u : 0u) | (localLights ? 32u : 0u) |
-	               (localShadows ? 64u : 0u) | (engineShadows ? 128u : 0u) | (terrainReady ? 256u : 0u) | (cloudLayer ? 512u : 0u) | (environment ? 1024u : 0u);
+	               (localLights ? 32u : 0u) |
+	               (localShadows ? 64u : 0u) | (engineShadows ? 128u : 0u) | (terrainReady ? 256u : 0u) | (cloudLayer ? 512u : 0u);
 	if ((data.flags.z & (1u | 256u | 512u)) != previousShadowFlags)
 		data.history.x = 0.0f;
 	// Cells behind the farthest depth update less often. Built before any binding below, as it clears the slots it uses.
@@ -350,11 +351,9 @@ void ViewAtmosphere::Render()
 	bind(4, farthestDepthMips ? globals::hiZPyramid->GetSRV() : nullptr);
 	bind(5, engineShadows);
 	bind(25, cloudLayer ? cloudLayer->srv.get() : nullptr);
-	bind(31, environment);
 	bind(35, localLights ? lights.lights->srv.get() : nullptr);
 	bind(36, localLights ? lights.lightIndexList->srv.get() : nullptr);
 	bind(37, localLights ? lights.lightGrid->srv.get() : nullptr);
-	bind(50, skylighting.loaded && skylighting.texProbeArray ? skylighting.texProbeArray->srv.get() : nullptr);
 	bind(60, terrainReady ? terrain.texShadowHeight->srv.get() : nullptr);
 	bind(61, sky.texTrLut->srv.get());
 	bind(76, useIBL ? ibl.envIBLTexture->srv.get() : nullptr);
@@ -365,6 +364,9 @@ void ViewAtmosphere::Render()
 	bind(112, sky.texShadowVolume ? sky.texShadowVolume->srv.get() : nullptr);
 	bind(69, sky.texCloudShadowMean ? sky.texCloudShadowMean->srv.get() : nullptr);
 	bind(70, CloudDiffuseTransport());
+	auto& rtgi = globals::features::rtgi;
+	if (rtgi.loaded)
+		rtgi.BindVolume(true);
 	ID3D11UnorderedAccessView* nullUavs[2]{};
 	globals::profiler->BeginPass("ViewAtmosphere::LightScattering");
 	for (uint32_t level = 0; level < 3; ++level) {
@@ -389,8 +391,10 @@ void ViewAtmosphere::Render()
 		context->CSSetUnorderedAccessViews(0, 2, nullUavs, nullptr);
 	}
 	globals::profiler->EndPass();
-	for (UINT slot : { 0u, 1u, 2u, 4u, 5u, 25u, 31u, 35u, 36u, 37u, 50u, 60u, 61u, 67u, 68u, 69u, 70u, 76u, 77u, 98u, 102u, 103u, 112u, 127u })
+	for (UINT slot : { 0u, 1u, 2u, 4u, 5u, 25u, 35u, 36u, 37u, 60u, 61u, 67u, 69u, 70u, 76u, 77u, 98u, 102u, 103u, 112u, 127u })
 		bind(slot, nullptr);
+	if (rtgi.loaded)
+		rtgi.BindVolume(false);
 	ID3D11Buffer* nullBuffers[2]{};
 	ID3D11SamplerState* nullSamplers[2]{};
 	context->CSSetConstantBuffers(0, 2, nullBuffers);
@@ -496,7 +500,6 @@ void ViewAtmosphere::RenderReflection()
 	// SkyTail. Rebuilding its 200x150x30 ray march here would dominate this small cache.
 	auto& terrain = globals::features::terrainShadows;
 	auto& clouds = globals::features::cloudShadows;
-	auto& skylighting = globals::features::skylighting;
 	auto& ibl = globals::features::ibl;
 	const bool useFog = fog.IsActive();
 	const bool useIBL = useFog && ibl.loaded && ibl.settings.EnableIBL && !ibl.IsDisabledForCurrentScene() && ibl.envIBLTexture;
@@ -508,7 +511,7 @@ void ViewAtmosphere::RenderReflection()
 	const float distance = 40000.0f / Util::Units::GAME_UNIT_TO_M;
 	reflection.grids[0].depth = { 0, distance, offset, std::log2(1.0f + distance / offset) };
 	reflection.atlas = { 32, 32, 32, 0 };
-	reflection.flags = { 1u, uint32_t(useFog), (useIBL ? 4u : 0u) | (skylighting.loaded && skylighting.texProbeArray ? 8u : 0u) | (terrainReady ? 256u : 0u) | (cloudLayer ? 512u : 0u), 1u };
+	reflection.flags = { 1u, uint32_t(useFog), (useIBL ? 4u : 0u) | (terrainReady ? 256u : 0u) | (cloudLayer ? 512u : 0u), 1u };
 	// History smooths camera-relative point sampling; it is only valid across consecutive updates of the same inputs.
 	const uint32_t frameCount = globals::state->frameCount;
 	const bool historyValid = reflectionFrame != UINT32_MAX && frameCount - reflectionFrame <= 1u && !globals::state->ShouldResetHistory() &&
@@ -526,7 +529,6 @@ void ViewAtmosphere::RenderReflection()
 	context->CSSetSamplers(0, 1, &sampler);
 	bind(2, sky.texMsLut->srv.get());
 	bind(25, cloudLayer ? cloudLayer->srv.get() : nullptr);
-	bind(50, skylighting.loaded && skylighting.texProbeArray ? skylighting.texProbeArray->srv.get() : nullptr);
 	bind(60, terrainReady ? terrain.texShadowHeight->srv.get() : nullptr);
 	bind(61, sky.texTrLut->srv.get());
 	bind(62, sky.texSvLut->srv.get());
@@ -561,7 +563,7 @@ void ViewAtmosphere::RenderReflection()
 	context->Dispatch(16, 32, 1);
 	context->CSSetUnorderedAccessViews(0, 2, nullOutputs, nullptr);
 	globals::profiler->EndPass();
-	for (UINT slot : { 2u, 25u, 50u, 60u, 61u, 62u, 63u, 67u, 69u, 70u, 76u, 77u, 112u, 114u, 115u, 125u, 126u, 127u })
+	for (UINT slot : { 2u, 25u, 60u, 61u, 62u, 63u, 67u, 69u, 70u, 76u, 77u, 112u, 114u, 115u, 125u, 126u, 127u })
 		bind(slot, nullptr);
 	sampler = nullptr;
 	context->CSSetSamplers(0, 1, &sampler);
@@ -571,6 +573,14 @@ void ViewAtmosphere::RenderReflection()
 	reflectionIndex = previous;
 	auto* tail = sky.texSkyTail->srv.get();
 	context->PSSetShaderResources(66, 1, &tail);
+}
+
+std::array<ID3D11ShaderResourceView*, 3> ViewAtmosphere::ReflectionMedium() const
+{
+	if (reflectionFrame == UINT32_MAX || globals::state->frameCount - reflectionFrame > 1u)
+		return {};
+	const uint32_t newest = reflectionIndex ^ 1u;
+	return { reflectionLum[newest]->srv.get(), reflectionTr[newest]->srv.get(), reflectionParameters->SRV() };
 }
 
 void ViewAtmosphere::Unbind()
@@ -613,8 +623,6 @@ bool ViewAtmosphere::CompositeEnabled()
 			defines.emplace_back("EXP_HEIGHT_FOG", "");
 		if (globals::features::ibl.loaded)
 			defines.emplace_back("IBL", "");
-		if (globals::features::dynamicCubemaps.loaded)
-			defines.emplace_back("DYNAMIC_CUBEMAPS", "");
 		// Far water past the far plane must not be composited as sky (Composite.cs.hlsl)
 		if (globals::features::extendedHorizon.loaded)
 			defines.emplace_back("EXTENDED_HORIZON", "");
@@ -654,8 +662,8 @@ void ViewAtmosphere::CompositeAfterWater()
 	if (sky.loaded && sky.cbData.enabled && sky.cbData.enableVolumetricClouds)
 		sky.RenderVolumetricClouds(PhysicalSky::VolumetricCloudPass::kMainViewAndCubemap);
 
-	const std::array<uint32_t, 7> inheritedSlots = { 19, 22, 31, 76, 77, 78, 79 };
-	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 7> inherited;
+	const std::array<uint32_t, 6> inheritedSlots = { 19, 22, 76, 77, 78, 79 };
+	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 6> inherited;
 	for (size_t i = 0; i < inheritedSlots.size(); ++i) {
 		context->PSGetShaderResources(inheritedSlots[i], 1, inherited[i].put());
 		auto* srv = inherited[i].get();
@@ -743,7 +751,9 @@ std::pair<ID3D11ShaderResourceView*, ID3D11Buffer*> ViewAtmosphere::PrepareLocal
 			continue;
 		const auto& descriptor = lightData.shadowmapDescriptors[0];
 		const uint32_t slice = descriptor.shadowmapIndex;
-		if (descriptor.renderTarget != RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS || slice >= sliceCount ||
+		// The game takes the target back to none once it has drawn the map
+		const bool inShadowMaps = descriptor.renderTarget == RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS || descriptor.renderTarget == RE::RENDER_TARGETS_DEPTHSTENCIL::kNONE;
+		if (!inShadowMaps || slice >= sliceCount ||
 			slice < firstSlice || slice - firstSlice >= viewDesc.Texture2DArray.ArraySize)
 			continue;
 		shadowLights[lightData.maskIndex] = light;

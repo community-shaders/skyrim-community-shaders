@@ -48,6 +48,8 @@ struct LightLimitFix : OverlayFeature
 	bool WantsRenderPassSkipHook() const override { return true; }
 	/** @brief Queue particle lights and skip only their culled source passes. */
 	bool ShouldSkipRenderPass(const RE::BSRenderPass* a_pass) override;
+	/** @brief Whether a billboard is not drawn because a particle light takes its place. */
+	bool IsReplacedByLight(RE::BSGeometry& a_geometry);
 
 public:
 	virtual inline std::string GetName() override { return "Light Limit Fix"; }
@@ -532,7 +534,10 @@ public:
 	/** @brief Post-geometry setup: uploads the strict light constant buffer to the GPU if changed. */
 	void BSLightingShader_SetupGeometry_After(RE::BSRenderPass* a_pass);
 
-	eastl::hash_map<RE::NiNode*, uint8_t> roomNodes;
+	/** @brief The room or portal node above an object, or nullptr if it is in none. */
+	static RE::NiNode* GetParentRoomNode(RE::NiAVObject* object);
+
+	eastl::hash_map<RE::NiNode*, uint8_t> roomNodes;  ///< Bit in LightData::roomFlags of each room and portal that a light is limited to
 
 	/** @brief Contains vtable hooks for BSLightingShader, BSEffectShader, and BSWaterShader geometry setup. */
 	struct Hooks
@@ -674,6 +679,6 @@ private:
 
 	// Keep vector register saves off the common non-particle path.
 	[[msvc::noinline]] bool ShouldCullParticleLight(const RE::BSRenderPass* a_pass);
-	VertexColorCacheEntry GetParticleLightConfig(const RE::BSRenderPass* a_pass);
+	VertexColorCacheEntry GetParticleLightConfig(RE::BSGeometry* a_geometry, RE::BSShaderProperty* a_property);
 	bool QueueParticleLight(const RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
 };

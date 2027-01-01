@@ -85,12 +85,11 @@ namespace WaterEffects
 		return heights.x + heights.y + heights.z;
 	}
 
-	float2 GetParallaxOffset(PS_INPUT input, float3 normalsAmplitude, float3 normalScalesRcp)
+	float2 GetParallaxOffset(PS_INPUT input, float3 viewDirection, float3 normalsAmplitude, float3 normalScalesRcp)
 	{
 		if (!any(normalsAmplitude))
 			return 0;
 
-		float3 viewDirection = normalize(input.WPosition.xyz);
 		float2 parallaxOffsetTS = viewDirection.xy / -viewDirection.z;
 
 		// Parallax scale is also multiplied by normalScalesRcp

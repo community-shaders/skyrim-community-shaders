@@ -7,7 +7,6 @@
 #include "Features/CSEditor.h"
 #include "Features/CloudShadows.h"
 #include "Features/DeveloperTools.h"
-#include "Features/DynamicCubemaps.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExtendedHorizon.h"
@@ -28,15 +27,14 @@
 #include "Features/PostProcessing.h"
 #include "Features/ProceduralAurora.h"
 #include "Features/ProceduralSun.h"
+#include "Features/RTGI.h"
 #include "Features/RealRain.h"
 #include "Features/RemoteControl.h"
 #include "Features/RenderDoc.h"
-#include "Features/ScreenSpaceGI.h"
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenshotFeature.h"
 #include "Features/Skin.h"
 #include "Features/SkySync.h"
-#include "Features/Skylighting.h"
 #include "Features/SubsurfaceScattering.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
@@ -71,7 +69,6 @@ namespace globals
 	namespace features
 	{
 		CloudShadows cloudShadows{};
-		DynamicCubemaps dynamicCubemaps{};
 		VolumetricShadows volumetricShadows{};
 		ExtendedHorizon extendedHorizon{};
 		ExtendedMaterials extendedMaterials{};
@@ -87,9 +84,8 @@ namespace globals
 		PhysicalSky physicalSky{};
 		ProceduralSun proceduralSun{};
 		RealRain realRain{};
-		ScreenSpaceGI screenSpaceGI{};
+		RTGI rtgi{};
 		ScreenSpaceShadows screenSpaceShadows{};
-		Skylighting skylighting{};
 		TerrainVariation terrainVariation{};
 		SkySync skySync{};
 		SubsurfaceScattering subsurfaceScattering{};

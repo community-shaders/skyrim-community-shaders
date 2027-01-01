@@ -3,13 +3,19 @@
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/Math.hlsli"
+#if defined(PSHADER)
+#	include "Common/Permutation.hlsli"
+#endif
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 
 namespace ImageBasedLighting
 {
-#if defined(IBL_DEFERRED)
+#if defined(IBL_PROBES)
+	Texture2D<sh2> EnvIBLTexture : register(t20);
+	Texture2D<sh2> SkyIBLTexture : register(t21);
+#elif defined(IBL_DEFERRED)
 	Texture2D<sh2> EnvIBLTexture : register(t14);
 	Texture2D<sh2> SkyIBLTexture : register(t15);
 #else
@@ -51,9 +57,7 @@ namespace ImageBasedLighting
 	// Reflection cubemap distance fallback
 	// ============================================================================
 
-	/// Mirrors Water.hlsl's dynamic -> static reflection distance fallback.
-	/// Returns 0 near the camera (full dynamic env IBL) and 1 at/after the
-	/// configured distance (pure ReflectionsCubemap IBL).
+	/// 0 at the camera, 1 from the configured distance on, where only the sky's cube map is left.
 	float GetIBLReflectionFallbackFactor(float3 positionMS)
 	{
 		// Interiors have no sky IBL, so the fallback would fade to black.
@@ -67,25 +71,19 @@ namespace ImageBasedLighting
 		return lerp(iblColor, reflectionsColor, GetIBLReflectionFallbackFactor(positionMS));
 	}
 
-	/** @brief Distance fallback from env + sky toward linReflections; DALC modes (2+) keep their vanilla ambient term, which has no dynamic env to fall back from. */
-	float3 ApplyAmbientReflectionFallback(float3 linEnv, float3 linSky, float3 linReflections, float3 positionMS)
+	/** @brief Distance fallback from env + sky to the sky alone. DALC modes (2+) keep their vanilla ambient term at any distance. */
+	float3 ApplyAmbientReflectionFallback(float3 linEnv, float3 linSky, float3 positionMS)
 	{
 		if (SharedData::iblSettings.DALCMode >= 2)
 			return linEnv + linSky;
-		return ApplyIBLReflectionFallback(linEnv + linSky, linReflections, positionMS);
-	}
-
-	/** @brief Diffuse distance fallback, where the sky SH is already the native reflections cubemap term. */
-	float3 ApplyAmbientReflectionFallback(float3 linEnv, float3 linSky, float3 positionMS)
-	{
-		return ApplyAmbientReflectionFallback(linEnv, linSky, linSky, positionMS);
+		return ApplyIBLReflectionFallback(linEnv + linSky, linSky, positionMS);
 	}
 
 	// ============================================================================
 	// Ratio / settings helpers
 	// ============================================================================
 
-	/// DALC-to-IBL matching ratio. Modes 2-3 skip the env dispatch that caches it, so compute it live.
+	/// DALC-to-IBL matching ratio. Mode 2 skips the env dispatch that caches it, so compute it live.
 	float3 GetCachedIBLRatio()
 	{
 		float3 iblRatio;
@@ -127,7 +125,7 @@ namespace ImageBasedLighting
 	// High-level: compute the full diffuse ambient replacement
 	// ============================================================================
 
-	/// Env and sky terms shared by occluded and unoccluded ambient.
+	/// Env and sky terms of the ambient light, before the distance fallback.
 	struct DiffuseIBLTerms
 	{
 		float3 env;
@@ -147,43 +145,38 @@ namespace ImageBasedLighting
 		return terms;
 	}
 
-	/// Compute diffuse IBL ambient (gamma-space) without directional occlusion.
+	/// Compute diffuse IBL ambient (gamma-space).
 	/// Falls back toward ReflectionCubemap-only IBL at the configured distance.
 	float3 GetDiffuseIBL(DiffuseIBLTerms terms, float3 positionMS = float3(0, 0, 0))
 	{
 		return ApplyAmbientReflectionFallback(terms.env, terms.sky, positionMS);
 	}
 
+	/// Whether RTGI's probes light what is drawn. They hold the light of the sky and of the surroundings already
+	bool LitByProbes()
+	{
+#if defined(RAYTRACED_GI) && (defined(DEFERRED) || defined(IBL_DEFERRED))
+		return SharedData::iblSettings.ProbesLight;
+#elif defined(RAYTRACED_GI) && defined(PSHADER)
+		return SharedData::iblSettings.ProbesLight && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection);
+#else
+		return false;
+#endif
+	}
+
+	/// Ambient light of what the probes do not light. The rest keeps the game's, which their light then takes the place of.
 	float3 GetDiffuseIBL(float3 vanillaDALC, float3 rayDir, float3 positionMS = float3(0, 0, 0))
 	{
-		return GetDiffuseIBL(GetDiffuseIBLTerms(vanillaDALC, rayDir), positionMS);
-	}
-
-	/// Compute diffuse IBL ambient with a skylighting visibility factor applied per DALCMode
-	/// (mode 3 dims both DALC and sky; modes 0-2 dim only the sky contribution).
-	float3 GetDiffuseIBLOccluded(DiffuseIBLTerms terms, float visibility, float3 positionMS = float3(0, 0, 0))
-	{
-		float3 linEnv = terms.env;
-		if (SharedData::iblSettings.DALCMode == 3)
-			linEnv *= visibility;
-		return ApplyAmbientReflectionFallback(linEnv, terms.sky * visibility, positionMS);
-	}
-
-	float3 GetDiffuseIBLOccluded(float3 vanillaDALC, float3 rayDir, float visibility, float3 positionMS = float3(0, 0, 0))
-	{
-		return GetDiffuseIBLOccluded(GetDiffuseIBLTerms(vanillaDALC, rayDir), visibility, positionMS);
-	}
-
-	/// Combined env + sky IBL color with a visibility factor applied to the sky term.
-	float3 GetIBLColorOccluded(float3 rayDir, float visibility, float3 positionMS = float3(0, 0, 0))
-	{
-		const float3 skyColor = GetSkyIBLColor(rayDir) * visibility;
-		return ApplyIBLReflectionFallback(GetEnvIBLColor(rayDir) + skyColor, skyColor, positionMS);
+		float3 ambient = vanillaDALC;
+		[branch] if (!LitByProbes())
+			ambient = GetDiffuseIBL(GetDiffuseIBLTerms(vanillaDALC, rayDir), positionMS);
+		return ambient;
 	}
 
 	// Integrate radiance against the normalized HG phase, rather than a surface cosine lobe.
 	// DiffuseIBLCS projects Sample(-rayDir), so its SH direction is opposite the cubemap direction.
-	float3 GetPhaseIBLColorOccluded(float3 viewDirection, float phaseG, float visibility, float3 positionMS)
+	// skyVisibility is the share of the sky's light that reaches the position.
+	float3 GetPhaseIBLColor(float3 viewDirection, float phaseG, float3 positionMS, float skyVisibility = 1.0)
 	{
 		const sh2 phase = SphericalHarmonics::EvaluatePhaseHG(-viewDirection, phaseG);
 		float3 envColor = max(0.0, float3(
@@ -197,7 +190,7 @@ namespace ImageBasedLighting
 									dot(SkyIBLTexture.Load(int3(0, 0, 0)), phase),
 									dot(SkyIBLTexture.Load(int3(1, 0, 0)), phase),
 									dot(SkyIBLTexture.Load(int3(2, 0, 0)), phase)));
-			skyColor = Color::Saturation(skyColor, SharedData::iblSettings.SkyIBLSaturation) * SharedData::iblSettings.SkyIBLScale * visibility;
+			skyColor = Color::Saturation(skyColor, SharedData::iblSettings.SkyIBLSaturation) * SharedData::iblSettings.SkyIBLScale * skyVisibility;
 		}
 		return ApplyIBLReflectionFallback(envColor + skyColor, skyColor, positionMS);
 	}

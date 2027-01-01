@@ -6,4 +6,4 @@
  * @return Non-owning pointer into thread-local storage and the packed size.
  *         Do NOT delete the returned pointer.
  */
-std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_early);
+std::pair<unsigned char*, size_t> GetFeatureBufferData();

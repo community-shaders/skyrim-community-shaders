@@ -19,7 +19,6 @@
 #include "Utils/ShaderContentStore.h"
 #include "Utils/ShaderLookupCache.h"
 
-#include "Features/DynamicCubemaps.h"
 #include "Features/ExtendedMaterials.h"
 #include "Features/RenderDoc.h"
 #include "Features/TreeWind.h"
@@ -4236,7 +4235,7 @@ namespace SIE
 		std::string lowerExtension = extension;
 		std::transform(lowerExtension.begin(), lowerExtension.end(), lowerExtension.begin(),
 			[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		if (lowerExtension == ".hlsl" || lowerExtension == ".hlsli") {
+		if (lowerExtension == ".hlsl" || lowerExtension == ".hlsli" || lowerExtension == ".h") {
 			for (auto* feature : Feature::GetFeatureList())
 				if (feature->loaded)
 					feature->OnShaderSourceChanged(filePath);

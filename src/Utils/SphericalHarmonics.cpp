@@ -201,12 +201,6 @@ SH2Color SphericalHarmonics::DiffuseConvolution(SH2Color sh)
 }
 
 template <typename T>
-static T reflect(const T& i, const T& n)
-{
-	return i - n * (2.0f * i.Dot(n));
-}
-
-template <typename T>
 static T normalize(const T& v)
 {
 	const float len2 = v.Dot(v);
@@ -214,28 +208,6 @@ static T normalize(const T& v)
 		return v;
 	}
 	return v * (1.0f / sqrtf(len2));
-}
-
-// Author: ProfJack
-// Constructs the SH of an approximate specular lobe
-SH2 SphericalHarmonics::FauxSpecularLobe(float3 N, float3 V, float roughness)
-{
-	// https://www.gdcvault.com/play/1026701/Fast-Denoising-With-Self-Stabilizing
-	// get dominant ggx reflection direction
-	roughness = std::clamp(roughness, 0.0f, 1.0f);
-	float f = (1 - roughness) * (sqrt(1 - roughness) + roughness);
-	float3 R = reflect(-V, N);
-	float3 D = R * f + N * (1 - f);
-	float3 dominantDir = normalize(D);
-
-	// lobe half angle
-	// credit: Olivier Therrien
-	float roughness2 = roughness * roughness;
-	float halfAngle = std::clamp(4.1679f * roughness2 * roughness2 - 9.0127f * roughness2 * roughness + 4.6161f * roughness2 + 1.7048f * roughness + 0.1f, 0.0f, 3.14159265358979323846f / 2.0f);
-	float lerpFactor = halfAngle / (3.14159265358979323846f / 2.0f);
-	SH2 directional = Evaluate(dominantDir);
-	SH2 cosineLobe = Scale(EvaluateCosineLobe(dominantDir), 1.0f / 3.14159265358979323846f);
-	return Add(Scale(directional, lerpFactor), Scale(cosineLobe, 1.0f - lerpFactor));
 }
 
 float SphericalHarmonics::SHHallucinateZH3Irradiance(SH2 sh, float3 direction)

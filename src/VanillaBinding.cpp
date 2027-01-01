@@ -3,7 +3,7 @@
 #include "Deferred.h"
 #include "Features/CloudShadows.h"
 #include "Features/PhysicalSky.h"
-#include "Features/Skylighting.h"
+#include "Features/RTGI.h"
 #include "Features/TerrainShadows.h"
 #include "Globals.h"
 #include "ShaderCache.h"
@@ -77,22 +77,59 @@ namespace VanillaBinding
 
 		auto& cloudShadows = globals::features::cloudShadows;
 		auto& physicalSky = globals::features::physicalSky;
-		auto& skylighting = globals::features::skylighting;
 		auto& terrainShadows = globals::features::terrainShadows;
 
-		ID3D11SamplerState* samplers[] = { globals::deferred->linearSampler, skylighting.linearWrapSampler.get() };
-		(context->*setSamplers)(0, static_cast<UINT>(std::size(samplers)), samplers);
+		(context->*setSamplers)(0, 1, &globals::deferred->linearSampler);
 
 		// Matches CloudShadows::BindOcclusion, so grass drops stale clouds with everything else.
 		bind(25, cloudShadows.captureWindow.IsCurrent(globals::state->frameCount) ? cloudShadows.texCubemapCloudOccCopy : nullptr);
-		bind(50, skylighting.texProbeArray);
-		bind(51, skylighting.texProbeCoverage);
-		bind(52, skylighting.texZenithOcclusion);
-		bind(53, skylighting.texShadowVisibility);
 		bind(54, physicalSky.texDirLightTr);
 		bind(60, terrainShadows.texShadowHeight);
 		bind(69, physicalSky.texCloudShadowMean);
 		bind(112, physicalSky.texShadowVolume);
+	}
+
+	/** Sets what water draws write, which differs from the game's blend state. The game's mask pass only writes the mask in the third
+	 * channel, but Water.hlsl also stores the normal of the surface there, and later passes only read the third and fourth
+	 * channel. The lit water has a second target for the composite of its reflection, which other water must not write. */
+	enum class WaterOutput
+	{
+		kReflection,
+		kColor,
+		kMask
+	};
+	static void SetWaterOutput(WaterOutput a_output)
+	{
+		static winrt::com_ptr<ID3D11BlendState> states[3][2];
+		auto& [usual, changed] = states[static_cast<size_t>(a_output)];
+		auto* context = globals::d3d::context;
+		winrt::com_ptr<ID3D11BlendState> current;
+		float factor[4];
+		UINT samples;
+		context->OMGetBlendState(current.put(), factor, &samples);
+		if (!current || current == changed)
+			return;
+		if (current != usual) {
+			D3D11_BLEND_DESC desc;
+			current->GetDesc(&desc);
+			if (!desc.IndependentBlendEnable)
+				std::fill(std::begin(desc.RenderTarget) + 1, std::end(desc.RenderTarget), desc.RenderTarget[0]);
+			desc.IndependentBlendEnable = true;
+			if (a_output == WaterOutput::kMask) {
+				desc.RenderTarget[0].RenderTargetWriteMask |= D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN;
+			} else {
+				desc.RenderTarget[1].BlendEnable = false;
+				desc.RenderTarget[1].RenderTargetWriteMask = a_output == WaterOutput::kReflection ? D3D11_COLOR_WRITE_ENABLE_ALL : 0;
+			}
+			changed = nullptr;
+			if (FAILED(globals::d3d::device->CreateBlendState(&desc, changed.put())))
+				return;
+			Util::SetResourceName(changed.get(), "VanillaBinding::WaterOutput");
+			usual = current;
+		}
+		context->OMSetBlendState(changed.get(), factor, samples);
+		// Makes the game set its own again for the next draw
+		globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
 	}
 
 	void BindDrawResources()
@@ -102,13 +139,44 @@ namespace VanillaBinding
 
 		const auto* state = globals::state;
 		const auto* shader = state->currentShader;
-		if (!state->customPixelShader || !shader || shader->shaderType.get() != RE::BSShader::Type::ImageSpace)
+		if (!state->customPixelShader || !shader)
 			return;
 
-		if (std::string_view(static_cast<const RE::BSImagespaceShader*>(shader)->name) == "BSImagespaceShaderReflectionsRayTracing") {
+		if (shader->shaderType.get() == RE::BSShader::Type::Water) {
+			if ((state->currentPixelDescriptor >> 11 & 0xF) == static_cast<uint32_t>(SIE::ShaderCache::WaterShaderTechniques::Stencil)) {
+				SetWaterOutput(WaterOutput::kMask);
+			} else if (globals::deferred->DefersWaterReflection(state->currentPixelDescriptor)) {
+				globals::deferred->BindWaterReflection();
+				SetWaterOutput(WaterOutput::kReflection);
+			} else {
+				ID3D11RenderTargetView* targets[2]{};
+				globals::d3d::context->OMGetRenderTargets(2, targets, nullptr);
+				if (targets[1])
+					SetWaterOutput(WaterOutput::kColor);
+				for (auto* target : targets)
+					if (target)
+						target->Release();
+			}
+			return;
+		}
+
+		if (shader->shaderType.get() != RE::BSShader::Type::ImageSpace)
+			return;
+
+		const std::string_view name = static_cast<const RE::BSImagespaceShader*>(shader)->name;
+		// Blends the finished water into the scene
+		if (name == "BSImagespaceShaderISWaterBlend")
+			globals::deferred->CompositeWater(RE::RENDER_TARGETS::kRAW_WATER);
+		if (name == "BSImagespaceShaderReflectionsRayTracing") {
+			// The water mask at full size instead of the game's half size copy, which blends the normals at the edges of water
+			auto* mask = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[globals::deferred->forwardRenderTargets[2]].SRV);
+			globals::d3d::context->PSSetShaderResources(0, 1, &mask);
 			auto* reflections = REX::W32::AsReal(globals::game::renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV);
 			globals::d3d::context->PSSetShaderResources(4, 1, &reflections);
-			globals::game::shadowState->GetRuntimeData().PSResourceModifiedBits |= (1u << 4);
+			globals::game::shadowState->GetRuntimeData().PSResourceModifiedBits |= (1u << 0) | (1u << 4);
+			// The pass's inputs are bound now, and the traced reflections of water need them too
+			if (globals::features::rtgi.loaded)
+				globals::features::rtgi.ReflectInWater();
 		}
 	}
 }

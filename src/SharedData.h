@@ -37,8 +37,16 @@ struct alignas(16) SharedDataCB
 	float PreExposureHistoryRatio = 1.0f;
 	float3 WorldEyePosition;  // Eye of the main world view
 	uint FirstPersonView;     // The first-person pass is drawing
-	float TerrainMipBias;     // MipBias as limited by TerrainVT::LimitMipBias
-	float3 pad0;
+	float3 FogNearColor;      // The game's fog, in the form that its shaders use. See GameFog.hlsli
+	float FogStart;
+	float3 FogFarColor;
+	float FogScale;
+	float FogPower = 1.0f;
+	float FogMost;
+	float TerrainMipBias;        // MipBias as limited by TerrainVT::LimitMipBias
+	uint DefersWaterReflection;  // Deferred::CompositeWater adds the reflections of water in the world
+	float3 FlashAmbient;         // The part of the ambient light that is lightning. A normal gets it times 1 + z
+	float pad1;
 };
 STATIC_ASSERT_ALIGNAS_16(SharedDataCB);
 

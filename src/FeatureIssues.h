@@ -176,6 +176,9 @@ namespace FeatureIssues
 	 */
 	bool IsObsoleteFeature(const std::string& featureName);
 
+	/** @brief Short name of the feature that took the place of an obsolete one, or the same name for any other. */
+	std::string GetReplacement(const std::string& featureName);
+
 	/**
 	 * Get the mod download link for a replacement feature (if available and not core)
 	 *

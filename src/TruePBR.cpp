@@ -603,17 +603,29 @@ const RE::BSFixedString& TruePBR::GetMaterialObjectKey() const
 	return key;
 }
 
-ID3D11Buffer* TruePBR::GetHybridMaterialBuffer(const RE::BSGeometry* geometry) const
+std::optional<size_t> TruePBR::GetHybridMaterialIndex(const RE::BSGeometry* geometry) const
 {
 	if (geometry && !hybridMaterialBuffers.empty()) {
 		const auto* extra = geometry->GetExtraData(GetMaterialObjectKey());
 		if (extra && extra->GetRTTI() == globals::rtti::NiIntegerExtraDataRTTI.get()) {
 			const auto index = static_cast<size_t>(static_cast<const RE::NiIntegerExtraData*>(extra)->value);
 			if (index < hybridMaterialBuffers.size() && hybridMaterialBuffers[index])
-				return hybridMaterialBuffers[index]->CB();
+				return index;
 		}
 	}
-	return nullptr;
+	return std::nullopt;
+}
+
+ID3D11Buffer* TruePBR::GetHybridMaterialBuffer(const RE::BSGeometry* geometry) const
+{
+	const auto index = GetHybridMaterialIndex(geometry);
+	return index ? hybridMaterialBuffers[*index]->CB() : nullptr;
+}
+
+const std::array<float, 3>* TruePBR::GetHybridMaterialScale(const RE::BSGeometry* geometry) const
+{
+	const auto index = GetHybridMaterialIndex(geometry);
+	return index ? &hybridMaterialScales[*index] : nullptr;
 }
 
 void TruePBR::UpdateMaterialObjectBinding(std::string_view editorId, const PBRMaterialObjectData& data)
@@ -632,6 +644,7 @@ void TruePBR::UpdateMaterialObjectBinding(std::string_view editorId, const PBRMa
 	const auto& g = data.glintParameters;
 	const Constants constants{ data.baseColorScale, data.roughness, data.specularLevel, g.enabled, {},
 		{ g.screenSpaceScale, 40.f - g.logMicrofacetDensity, g.microfacetRoughness, g.densityRandomization } };
+	hybridMaterialScales[data.bindingIndex] = data.baseColorScale;
 	auto& binding = hybridMaterialBuffers[data.bindingIndex];
 	try {
 		if (binding) {
@@ -666,6 +679,7 @@ void TruePBR::SetupMaterialObjectData()
 		} }, enableVerboseJsonLogging);
 
 	hybridMaterialBuffers.resize(pbrMaterialObjects.size());
+	hybridMaterialScales.resize(pbrMaterialObjects.size());
 	int32_t index = 0;
 	for (auto& [_, data] : pbrMaterialObjects)
 		data.bindingIndex = index++;
@@ -942,7 +956,7 @@ struct BSLightingShaderProperty_LoadBinary
 	static inline REL::Relocation<decltype(thunk)> func;
 };
 
-static bool IsPBRShaderProperty(const RE::BSShaderProperty* property)
+bool IsPBRShaderProperty(const RE::BSShaderProperty* property)
 {
 	// A plugin can swap a PBR property's material for a vanilla one with the same feature and leave the flag set.
 	const auto* material = property->material;

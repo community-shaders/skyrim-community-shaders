@@ -31,7 +31,6 @@
 #include "Features/RemoteControl/NvPerf.h"
 #include "Features/Skin.h"
 #include "Features/SkySync.h"
-#include "Features/Skylighting.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
 #include "Features/TreeWind.h"
@@ -200,7 +199,6 @@ void State::Draw(bool a_isCompute)
 	auto& truePBR = globals::features::truePBR;
 	auto context = globals::d3d::context;
 	auto& volumetricShadows = globals::features::volumetricShadows;
-	auto& skylighting = globals::features::skylighting;
 
 	if (shaderCache->IsEnabled()) {
 		if (terrainBlending.loaded && terrainBlending.settings.Enabled) {
@@ -261,8 +259,6 @@ void State::Draw(bool a_isCompute)
 					if (volumetricShadows.loaded)
 						volumetricShadows.CopyShadowLightData();
 					globals::deferred->CaptureDirectionalShadowMap();
-					if (skylighting.loaded)
-						skylighting.CaptureShadowCascadeSRV();
 				}
 			}
 		}
@@ -1381,13 +1377,15 @@ void State::CheckTypedUAVLoadSupport()
 		const char* usage;
 	};
 	static const FormatEntry kFormats[] = {
-		{ DXGI_FORMAT_R11G11B10_FLOAT, "R11G11B10_FLOAT", "Dynamic Cubemaps (envCapture/Raw/Position) — non-HDR" },
-		{ DXGI_FORMAT_R16G16B16A16_FLOAT, "R16G16B16A16_FLOAT", "Dynamic Cubemaps (HDR), Skylighting outProbeArray" },
+		{ DXGI_FORMAT_R11G11B10_FLOAT, "R11G11B10_FLOAT", "Main render target (deferred composite, View Atmosphere, RTGI reflections and debug views), RTGI radiance atlas" },
+		{ DXGI_FORMAT_R16G16B16A16_FLOAT, "R16G16B16A16_FLOAT", "Main render target with HDR Display (deferred composite, View Atmosphere, Subsurface Scattering), Post Processing (lens flare), Physical Sky (lightning), RTGI reflections" },
+		{ DXGI_FORMAT_R10G10B10A2_UNORM, "R10G10B10A2_UNORM", "RTGI irradiance atlas" },
+		{ DXGI_FORMAT_R8_UNORM, "R8_UNORM", "RTGI sky atlas" },
 		{ DXGI_FORMAT_R32G32B32A32_FLOAT, "R32G32B32A32_FLOAT", "Grass Collision (collisionTexture)" },
 		{ DXGI_FORMAT_R16G16_UNORM, "R16G16_UNORM", "Terrain Shadows (RWTexShadowHeights)" },
 		{ DXGI_FORMAT_R8G8B8A8_UNORM, "R8G8B8A8_UNORM", "HDR Display UI brightness (uiTexture)" },
-		{ DXGI_FORMAT_R8_UINT, "R8_UINT", "Skylighting accumulation frames (outAccumFramesArray)" },
-		{ DXGI_FORMAT_R16_FLOAT, "R16_FLOAT", "Vanilla volumetric lighting density (DensityRW)" },
+		{ DXGI_FORMAT_R16G16_FLOAT, "R16G16_FLOAT", "RTGI distance atlas" },
+		{ DXGI_FORMAT_R16_FLOAT, "R16_FLOAT", "Vanilla volumetric lighting density (DensityRW), RTGI reflections of water" },
 	};
 
 	bool anyUnsupported = false;
@@ -1414,7 +1412,7 @@ void State::CheckTypedUAVLoadSupport()
 		logger::warn(
 			"[TypedUAVLoad] One or more required formats lack typed-UAV-load support on this GPU. "
 			"Affected features will read undefined data and may produce visual artifacts. "
-			"Consider disabling: Dynamic Cubemaps, Grass Collision, Terrain Shadows, Skylighting, HDR Display.");
+			"Consider disabling: Grass Collision, Terrain Shadows, RTGI, HDR Display.");
 	}
 }
 
@@ -1436,7 +1434,7 @@ void State::SetupResources()
 	permutationCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<PermutationCB>(), "State::PermutationCB");
 	sharedDataCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<SharedDataCB>(), "State::SharedDataCB");
 
-	auto [data, size] = GetFeatureBufferData(false);
+	auto [data, size] = GetFeatureBufferData();
 	(void)data;
 	featureDataCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc((uint32_t)size), "State::FeatureDataCB");
 
@@ -1733,7 +1731,19 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		}
 
 		data.WaterSystemHeight = -RE::NI_INFINITY;
+		data.DefersWaterReflection = a_inWorld && globals::deferred->CanCompositeWater();
 		data.PostWaterComposite = a_inWorld && globals::features::viewAtmosphere.CompositeEnabled() ? 1u : 0u;
+
+		// The same constants as in the game's fog pass. The property only exists once the scene has been drawn
+		if (const auto* fog = shaderManager->shadowSceneNode[0] ? shaderManager->shadowSceneNode[0]->GetRuntimeData().fogProperty.get() : nullptr; fog && fog->farDistance > fog->nearDistance) {
+			constexpr float kLeastPower = 0.01f;  // pow(0, 0) is not a number in HLSL
+			data.FogScale = 1.0f / (fog->farDistance - fog->nearDistance);
+			data.FogStart = fog->nearDistance * data.FogScale;
+			data.FogPower = std::max(fog->power, kLeastPower);
+			data.FogMost = fog->clamp;
+			data.FogNearColor = { fog->nearColor.red, fog->nearColor.green, fog->nearColor.blue };
+			data.FogFarColor = { fog->farColor.red, fog->farColor.green, fog->farColor.blue };
+		}
 
 		data.InInterior = Util::IsInterior();
 		data.HasDirectionalShadows = HasDirectionalShadows();
@@ -1813,6 +1823,10 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		data.AmbientSHG = { dalcSH.g.c0, dalcSH.g.c1[0], dalcSH.g.c1[1], dalcSH.g.c1[2] };
 		data.AmbientSHB = { dalcSH.b.c0, dalcSH.b.c1[0], dalcSH.b.c1[1], dalcSH.b.c1[2] };
 
+		// The sky does not count a flash down in interiors
+		if (!Util::IsInterior())
+			data.FlashAmbient = globals::features::skySync.GetFlashAmbient();
+
 		data.HDRData = globals::features::hdrDisplay.GetSharedDataHDR();
 
 		Wind::Update();
@@ -1829,7 +1843,7 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 	}
 
 	{
-		auto [data, size] = GetFeatureBufferData(a_inWorld);
+		auto [data, size] = GetFeatureBufferData();
 
 		featureDataCB->Update(data, size);
 	}

@@ -10,8 +10,6 @@ x-features: &features
     - CLOUD_SHADOWS
     - CS_HAIR
     - CS_SKIN
-    - DYNAMIC_CUBEMAPS
-    - ENABLESSR
     - ENABLE_LL
     - EXP_HEIGHT_FOG
     - EXTENDED_MATERIALS
@@ -20,8 +18,8 @@ x-features: &features
     - LIGHT_LIMIT_FIX
     - LOD_BLENDING
     - PHYSICAL_SKY
+    - RAYTRACED_GI
     - SCREEN_SPACE_SHADOWS
-    - SKYLIGHTING
     - SSS
     - TERRAIN_BLENDING
     - TERRAIN_SHADOWS

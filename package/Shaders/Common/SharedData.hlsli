@@ -46,8 +46,16 @@ namespace SharedData
 		float PreExposureHistoryRatio;
 		float3 WorldEyePosition;  // Eye of the main world view
 		bool FirstPersonView;     // The first-person pass is drawing
-		float TerrainMipBias;     // MipBias for terrain virtual texture pages, eased towards 0 while their pool is too small
-		float3 pad0;
+		float3 FogNearColor;      // The game's fog, in the form that its shaders use. See GameFog.hlsli
+		float FogStart;
+		float3 FogFarColor;
+		float FogScale;
+		float FogPower;
+		float FogMost;
+		float TerrainMipBias;        // MipBias for terrain virtual texture pages, eased towards 0 while their pool is too small
+		bool DefersWaterReflection;  // WaterCompositeCS.hlsl adds the reflections of water in the world
+		float3 FlashAmbient;         // The part of the ambient light that is lightning. See GetFlash
+		float pad1;
 	};
 
 	struct GrassLightingSettings
@@ -78,14 +86,6 @@ namespace SharedData
 		bool EnableParallaxWarpingFix;
 		bool ExtendTerrainIntoLod;
 		bool EnableExtendedTerrainLodNoise;
-	};
-
-	struct CubemapCreatorSettings
-	{
-		uint Enabled;
-		float3 pad0;
-
-		float4 CubemapColor;
 	};
 
 	struct TerraOccSettings
@@ -167,25 +167,6 @@ namespace SharedData
 		float4 LoadedArea;  // xy: world centre of the loaded cells, z: half their side
 	};
 
-	struct SkylightingSettings
-	{
-		row_major float4x4 OcclusionViewProj;
-		row_major float4x4 ZenithViewProj;
-		float4 OcclusionSHBasis4Pi;  // SH basis of the occlusion direction, times 4 pi (Monte Carlo weight)
-
-		float4 PosOffset;   // xyz: cell origin in camera model space
-		uint4 ArrayOrigin;  // xyz: array origin
-		int4 ValidMargin;
-
-		float3 ZenithOffset;  // eye movement since the zenith capture
-		uint ZenithValid;
-
-		float MinDiffuseVisibility;
-		float MinSpecularVisibility;
-		uint AccumulateOcclusion;  // 0 on zenith frames, whose capture is not a sky visibility sample
-		uint pad0;
-	};
-
 	struct CloudShadowsSettings
 	{
 		float Opacity;
@@ -244,13 +225,13 @@ namespace SharedData
 		float EnvIBLSaturation;
 		float SkyIBLSaturation;
 		float FogAmount;
-		uint DALCMode;  // 0: Luminance Ratio, 1: Color Ratio, 2: DALC + Sky, 3: DALC + Sky (Directional)
+		uint DALCMode;  // 0: Luminance Ratio, 1: Color Ratio, 2: DALC + Sky
 		uint EnableReflectionFallback;
 		float ReflectionFallbackDistance;
 		uint ENBSkyFalloff;  // Effects 11 owns IBL: darken sky irradiance from below
+		uint ProbesLight;    // RTGI lights surfaces
 		float pad0;
 		float pad1;
-		float pad2;
 	};
 
 	struct ExtendedTranslucencySettings
@@ -453,7 +434,7 @@ namespace SharedData
 	struct ExponentialHeightFogSettings
 	{
 		uint enabled;
-		uint useDynamicCubemaps;
+		uint useAmbientLight;
 		float startDistance;
 		float fogHeight;
 		float fogHeightFalloff;
@@ -687,11 +668,9 @@ namespace SharedData
 	{
 		GrassLightingSettings grassLightingSettings;
 		CPMSettings extendedMaterialSettings;
-		CubemapCreatorSettings cubemapCreatorSettings;
 		TerraOccSettings terraOccSettings;
 		LightLimitFixSettings lightLimitFixSettings;
 		WetnessEffectsSettings wetnessEffectsSettings;
-		SkylightingSettings skylightingSettings;
 		CloudShadowsSettings cloudShadowsSettings;
 		LODBlendingSettings lodBlendingSettings;
 		HairSpecularSettings hairSpecularSettings;
@@ -770,6 +749,12 @@ namespace SharedData
 	float3 GetAmbient(float3 normal)
 	{
 		return SphericalHarmonics::Unproject(AmbientSHR, AmbientSHG, AmbientSHB, normal);
+	}
+
+	// What a flash of the game's lightning adds to GetAmbient. It comes from above, see SkySync::AddFlashAmbient
+	float3 GetFlash(float3 normal)
+	{
+		return FlashAmbient * (1.0 + normal.z);
 	}
 }
 #endif  // __SHARED_DATA_DEPENDENCY_HLSL__

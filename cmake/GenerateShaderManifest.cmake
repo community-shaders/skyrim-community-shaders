@@ -1,4 +1,4 @@
-# Writes OUTPUT: the SHA-256 of every shipped .hlsl/.hlsli keyed by install path, compiled into the plugin
+# Writes OUTPUT: the SHA-256 of every shipped .hlsl/.hlsli/.h keyed by install path, compiled into the plugin
 # for the startup integrity check (src/Integrity.cpp). Mirrors what packaging copies into Shaders/.
 set(_rows "")
 
@@ -9,6 +9,7 @@ macro(cs_manifest_add_root root owner)
         RELATIVE "${root}"
         "${root}/*.hlsl"
         "${root}/*.hlsli"
+        "${root}/*.h"
     )
     list(FILTER _files EXCLUDE REGEX "(^|/)Tests/")
     list(SORT _files)

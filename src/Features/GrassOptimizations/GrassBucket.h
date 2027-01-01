@@ -15,8 +15,7 @@ inline constexpr uint32_t kMaxRecordGroups = 1u << 19;
 inline constexpr uint32_t kTierCount = 1 + (uint32_t)GrassMeshLibrary::LODTier::kCount;
 // Full-shading draw groups, then simple-shading draw groups.
 inline constexpr uint32_t kDrawGroupCount = kTierCount * 2;
-inline constexpr uint32_t kCullRecordStride = 32;   // Matches GrassInstance::RecordStride.
-inline constexpr uint32_t kCullLightingStride = 8;  // Matches GrassInstance::LightingStride.
+inline constexpr uint32_t kCullRecordStride = 32;  // Matches GrassInstance::RecordStride.
 // Each indirect draw stores five DWORDs, with the instance count second.
 inline constexpr uint32_t kArgsStride = 5 * sizeof(uint32_t);
 
@@ -145,7 +144,6 @@ struct GrassPool
 struct GrassCullBuffers
 {
 	std::array<std::unique_ptr<Buffer>, kTierCount> tiers;
-	std::array<std::unique_ptr<Buffer>, kTierCount> lightingTiers;
 
 	uint32_t tierMask = 0;  // Tiers with a buffer.
 	uint32_t capacity = 0;  // Records per tier buffer.

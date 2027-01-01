@@ -4,7 +4,6 @@
 #include <d3d11.h>
 
 struct CloudShadows;
-struct DynamicCubemaps;
 struct VolumetricShadows;
 struct ExtendedHorizon;
 struct ExtendedMaterials;
@@ -20,9 +19,8 @@ struct InteriorSun;
 struct PhysicalSky;
 struct ProceduralSun;
 struct RealRain;
-struct ScreenSpaceGI;
+struct RTGI;
 struct ScreenSpaceShadows;
-struct Skylighting;
 struct TerrainVariation;
 struct SkySync;
 struct SubsurfaceScattering;
@@ -105,7 +103,6 @@ namespace globals
 	namespace features
 	{
 		extern CloudShadows cloudShadows;
-		extern DynamicCubemaps dynamicCubemaps;
 		extern VolumetricShadows volumetricShadows;
 		extern ExtendedHorizon extendedHorizon;
 		extern ExtendedMaterials extendedMaterials;
@@ -121,9 +118,8 @@ namespace globals
 		extern PhysicalSky physicalSky;
 		extern ProceduralSun proceduralSun;
 		extern RealRain realRain;
-		extern ScreenSpaceGI screenSpaceGI;
+		extern RTGI rtgi;
 		extern ScreenSpaceShadows screenSpaceShadows;
-		extern Skylighting skylighting;
 		extern TerrainVariation terrainVariation;
 		extern SkySync skySync;
 		extern SubsurfaceScattering subsurfaceScattering;

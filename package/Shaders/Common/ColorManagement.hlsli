@@ -272,11 +272,6 @@ namespace ColorManagement
 		{
 			return LinearToScene(SceneToLinear(sceneColor) * linearScale + linearOffset);
 		}
-
-		float3 LerpInLinear(float3 lhsSceneColor, float3 rhsSceneColor, float weight)
-		{
-			return LinearToScene(lerp(SceneToLinear(lhsSceneColor), SceneToLinear(rhsSceneColor), weight));
-		}
 	}
 
 #endif
