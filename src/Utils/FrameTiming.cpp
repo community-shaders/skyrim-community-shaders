@@ -9,6 +9,7 @@ namespace FrameTiming
 {
 	namespace
 	{
+		// Many times what a reader asks for at once, so that no stamp is overwritten while it is read.
 		constexpr std::size_t kRing = 1024;
 		constexpr std::size_t kThreads = static_cast<std::size_t>(Thread::Count);
 
@@ -31,8 +32,9 @@ namespace FrameTiming
 			std::size_t TakeIntervals(std::span<float> a_out)
 			{
 				const auto end = written.load(std::memory_order_acquire);
+				// The interval of the first stamp kept needs the stamp before it.
 				const std::uint64_t keep = (std::min<std::uint64_t>)(kRing, a_out.size() + 1);
-				if (end - read > keep) {
+				if (end - read + (last != 0 ? 1 : 0) > keep) {
 					read = end - keep;
 					last = 0;
 				}
