@@ -110,6 +110,28 @@ namespace DCLF::Features::TextureTransforms
 				});
 		}
 
+		/** @brief Calls a_take(slot, index in its row, value) for every frame variable of the list until it returns false. Returns whether none did. */
+		template <class Take>
+		bool ReadVariables(const MaterialFrameList& a_list, const Integrations::LinearLighting::WorkingSpace* a_space, const Take& a_take)
+		{
+			for (const std::uint32_t s : a_list.variables) {
+				const auto& slot = a_list.slots[s];
+				const auto variables = Extensions::FrameVariablesOf(slot.kind);
+				for (std::size_t i = 0; i < variables.size(); ++i)
+					if (((slot.reads >> (1 + i)) & 1) && !a_take(s, 1 + i, ReadVariable(variables[i], slot, a_space)))
+						return false;
+			}
+			return true;
+		}
+
+		/** @brief Game half. By bits, since a plugin may store a NaN. */
+		bool VariablesKept(const Values& a_values, const Integrations::LinearLighting::WorkingSpace* a_space)
+		{
+			return ReadVariables(*a_values.list, a_space, [&](std::uint32_t a_slot, std::size_t a_index, const std::array<float, 4>& a_value) {
+				return std::memcmp(&a_values.rows[a_slot][a_index], a_value.data(), sizeof(a_value)) == 0;
+			});
+		}
+
 		void CheckKept(const Values& a_values, std::uint32_t a_buffer, std::uint64_t a_flips)
 		{
 			const auto& records = TexcoordWrites::Records();
@@ -146,10 +168,13 @@ namespace DCLF::Features::TextureTransforms
 			const std::size_t buffer = a_start.globals ? a_start.globals->material.vanilla.textureTransformBuffer & 1u : 0u;
 			const auto* space = Integrations::LinearLighting::LiveWorkingSpace();
 			// The writers run in the simulation lane's step, so the last values are kept between two steps. A plugin can write a material at any
-			// time, and in a paused game no step follows, so a written record is read at once.
+			// time, and in a paused game no step follows. So a written record is read at once, and no hook sees a write of a variable, so a paused
+			// game compares them all.
+			const auto& snapshot = Snapshot::Building();
+			const bool stepFollows = snapshot && snapshot->gameRan;
 			LastRead now{ list, space, buffer, Simulation::TextureFlips(), nullptr };
 			if (now.list == lastRead.list && now.space == lastRead.space && now.buffer == lastRead.buffer && now.step == lastRead.step &&
-				lastRead.values && !follower.Written(TexcoordWrites::Records()))
+				lastRead.values && !follower.Written(TexcoordWrites::Records()) && (stepFollows || VariablesKept(*lastRead.values, space)))
 				return;
 			std::shared_ptr<Values> values;
 			for (auto& spare : spares) {
@@ -170,13 +195,10 @@ namespace DCLF::Features::TextureTransforms
 				TexcoordWrites::Records(), static_cast<std::uint32_t>(buffer), flips);
 			if (read == follower.kMissing)
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("no texcoord record for material {:p}, which the installed list names", static_cast<const void*>(follower.missing)));
-			for (const std::uint32_t s : list->variables) {
-				const auto& slot = list->slots[s];
-				const auto variables = Extensions::FrameVariablesOf(slot.kind);
-				for (std::size_t i = 0; i < variables.size(); ++i)
-					if ((slot.reads >> (1 + i)) & 1)
-						values->rows[s][1 + i] = ReadVariable(variables[i], slot, space);
-			}
+			ReadVariables(*list, space, [&](std::uint32_t a_slot, std::size_t a_index, const std::array<float, 4>& a_value) {
+				values->rows[a_slot][a_index] = a_value;
+				return true;
+			});
 			if (checkEvery && values->read % checkEvery == 0)
 				CheckKept(*values, static_cast<std::uint32_t>(buffer), flips);
 			if (const auto& building = Snapshot::Building(); building && building->sim)
