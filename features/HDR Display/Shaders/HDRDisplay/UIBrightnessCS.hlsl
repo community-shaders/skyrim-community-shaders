@@ -5,6 +5,7 @@
 #include "Common/Color.hlsli"
 
 Texture2D<float4> ScenePQ : register(t0);
+Texture2D<float4> MagicPreview : register(t1);
 RWTexture2D<float4> UITex : register(u0);
 
 cbuffer PerFrame : register(b0)
@@ -17,6 +18,7 @@ cbuffer PerFrame : register(b0)
 	float isSceneLinear : packoffset(c1.y);             ///< Unused in this shader
 	float isMainOrLoadingMenu : packoffset(c1.z);       ///< Unused; layout matches HDRDataCB
 	float fgTweenMenuMidAlphaBoost : packoffset(c1.w);  ///< 1 = TweenMenu open: apply mid-alpha AA boost only for pause UI
+	float hasMagicPreview : packoffset(c2.z);
 }
 
 [numthreads(8, 8, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
@@ -38,6 +40,22 @@ cbuffer PerFrame : register(b0)
 		// unpremultiplying so FidelityFX never adds an unweighted PQ value.
 		float aIn = max(ui.a, max(ui.r, max(ui.g, ui.b)));
 		if (aIn > 0.0) {
+			// Scaleform draws after the model. Leave any pixels it changed on the normal UI path.
+			[branch] if (hasMagicPreview > 0.5)
+			{
+				if (all(MagicPreview.Load(int3(dispatchID.xy, 0)) == ui)) {
+					float3 scenePQ = ScenePQ.Load(int3(dispatchID.xy, 0)).rgb;
+					float3 scene = Color::BT2020ToBT709(Color::pq::Decode(scenePQ, 1.0));
+					float3 glow = TransferFunctions::Gamma22ToLinear(ui.rgb) * uiReferenceNits * uiBrightness;
+					float3 gamma = TransferFunctions::LinearToGamma22(glow) + TransferFunctions::LinearToGamma22(max(0, scene)) * (1.0 - ui.a);
+					float3 nits = Color::BT709ToBT2020(TransferFunctions::Gamma22ToLinear(gamma));
+					// Match gamma blending after FidelityFX adds scenePQ * (1 - coverage).
+					float3 compositePQ = Color::pq::Encode(nits / 10000.0, 10000.0);
+					UITex[dispatchID.xy] = float4(saturate(compositePQ - scenePQ * (1.0 - aIn)), aIn);
+					return;
+				}
+			}
+
 			// Pause menu only: raise coverage in the soft AA band to avoid washout.
 			float aOut = aIn;
 			if (fgTweenMenuMidAlphaBoost > 0.5) {

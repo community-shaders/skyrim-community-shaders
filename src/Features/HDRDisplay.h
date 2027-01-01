@@ -181,7 +181,7 @@ public:
 		float fgTweenMenuMidAlphaBoost;  ///< 1.0 = TweenMenu (pause) open — FG UIBrightnessCS mid-alpha boost only
 		float previewSDR;                ///< 1.0 = emit gamma 2.2 SDR (crop preview) instead of PQ HDR10
 		float applyAutoHDR;              ///< 1.0 = expand SDR tonemap output (Effects11 or PP SDR tonemapper + AutoHDR) into HDR
-		float pad2;
+		float hasMagicPreview;           ///< 1.0 = t1 identifies the current frame's magic preview
 		float pad3;
 	};
 
@@ -263,6 +263,13 @@ private:
 	// Borrowed only between the UI redirect and Present.
 	ID3D11RenderTargetView* previewTarget = nullptr;
 	void BeginPreview(ID3D11RenderTargetView* target);
+	struct MagicPreview;
+	winrt::com_ptr<ID3D11ComputeShader> magicPreviewCS;
+	bool triedMagicPreviewCS = false;
+	bool previewHasAdditive = false;
+	bool hasMagicPreview = false;
+	bool PrepareMagicPreview(ID3D11Texture2D* source);
+	void CaptureMagicPreview(ID3D11ShaderResourceView* source);
 
 	HRESULT PresentToSwapChain(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags);
 	void DrawImGuiForPresent(bool frameGenActive, bool hdrReady);

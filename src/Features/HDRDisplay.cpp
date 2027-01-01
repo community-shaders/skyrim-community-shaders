@@ -645,6 +645,31 @@ void HDRDisplay::PreCreateRenderTargets()
 	}
 }
 
+struct HDRDisplay::MagicPreview
+{
+	static void thunk(RE::Inventory3DManager* manager)
+	{
+		auto& hdr = globals::features::hdrDisplay;
+		if (!hdr.previewTarget || !hdr.settings.enableHDR || !hdr.IsFGCompositingThisFrame() ||
+			manager->GetRuntimeData().loadedModels.empty() || !RE::UI::GetSingleton()->IsMenuOpen(RE::MagicMenu::MENU_NAME))
+			return func(manager);
+
+		auto* ui = globals::features::upscaling.dx12SwapChain.uiBufferWrapped;
+		if (!ui || ui->rtv != hdr.previewTarget || !ui->srv || !hdr.PrepareMagicPreview(ui->resource11))
+			return func(manager);
+
+		// FG draws into the wrapped UI buffer, leaving the native RGBA8 UI texture idle.
+		// Preserve earlier UI before Render submits the model and before Scaleform draws the movie.
+		hdr.hasMagicPreview = false;
+		globals::d3d::context->CopyResource(hdr.uiTexture->resource.get(), ui->resource11);
+		hdr.previewHasAdditive = false;
+		func(manager);
+		if (hdr.previewHasAdditive)
+			hdr.CaptureMagicPreview(ui->srv);
+	}
+	static inline REL::Relocation<decltype(thunk)> func;
+};
+
 void HDRDisplay::PostPostLoad()
 {
 	// When Upscaling is loaded it installs equivalent hooks for these same addresses in its own
@@ -657,6 +682,7 @@ void HDRDisplay::PostPostLoad()
 
 	stl::detour_thunk<HDR_MenuBackground_Draw>(REL::RelocationID(100412, 107130));
 	stl::detour_thunk<HDR_Movie_Draw>(REL::RelocationID(87907, 90279));
+	stl::detour_thunk<MagicPreview>(REL::RelocationID(50882, 51755));
 }
 
 void HDRDisplay::SetupResources()
@@ -898,6 +924,7 @@ void HDRDisplay::BeginPreview(ID3D11RenderTargetView* target)
 
 void HDRDisplay::SetUIBuffer()
 {
+	hasMagicPreview = false;
 	previewTarget = nullptr;
 	auto& fb = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kFRAMEBUFFER];
 
@@ -1063,8 +1090,10 @@ ID3D11BlendState* HDRDisplay::GetPatchedAlphaBlendState(ID3D11BlendState* origin
 				single = false;
 			}
 		}
-		if (single && bound.get() == previewTarget)
+		if (single && bound.get() == previewTarget) {
+			previewHasAdditive = true;
 			return entry.additive.get();
+		}
 	}
 
 	if (!bound || !entry.patched)
@@ -1460,6 +1489,7 @@ ID3D11Texture2D* HDRDisplay::ComposeCleanCapture(ID3D11ShaderResourceView* scene
 
 void HDRDisplay::DestroyResources()
 {
+	hasMagicPreview = false;
 	previewTarget = nullptr;
 	if (hdrTexture) {
 		hdrTexture->srv = nullptr;
@@ -1617,7 +1647,10 @@ void HDRDisplay::RestoreLDRRenderTargets()
 
 void HDRDisplay::ClearShaderCache()
 {
+	hasMagicPreview = false;
 	previewTarget = nullptr;
+	magicPreviewCS = nullptr;
+	triedMagicPreviewCS = false;
 	patchedBlendStateCache.clear();
 	if (hdrOutputCS) {
 		hdrOutputCS->Release();
@@ -1651,6 +1684,68 @@ ID3D11ComputeShader* HDRDisplay::GetUIBrightnessCS()
 		}
 	}
 	return uiBrightnessCS;
+}
+
+bool HDRDisplay::PrepareMagicPreview(ID3D11Texture2D* source)
+{
+	if (!source || !uiTexture || !uiTexture->srv || !uiTexture->uav)
+		return false;
+	D3D11_TEXTURE2D_DESC src{}, dst{};
+	source->GetDesc(&src);
+	uiTexture->resource->GetDesc(&dst);
+	if (src.Width != dst.Width || src.Height != dst.Height || src.Format != dst.Format)
+		return false;
+
+	if (!triedMagicPreviewCS) {
+		triedMagicPreviewCS = true;
+		D3D11_FEATURE_DATA_FORMAT_SUPPORT2 caps{ DXGI_FORMAT_R8G8B8A8_UNORM, 0 };
+		if (SUCCEEDED(globals::d3d::device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &caps, sizeof(caps))) &&
+			(caps.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD)) {
+			std::vector<std::pair<const char*, const char*>> defines;
+			magicPreviewCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\HDRDisplay\\MagicPreviewCS.hlsl", defines, "cs_5_0")));
+		}
+	}
+	return magicPreviewCS != nullptr;
+}
+
+void HDRDisplay::CaptureMagicPreview(ID3D11ShaderResourceView* source)
+{
+	auto* context = globals::d3d::context;
+	ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+	winrt::com_ptr<ID3D11DepthStencilView> depth;
+	winrt::com_ptr<ID3D11ComputeShader> shader;
+	winrt::com_ptr<ID3D11ShaderResourceView> input;
+	winrt::com_ptr<ID3D11UnorderedAccessView> output;
+	context->OMGetRenderTargets(ARRAYSIZE(rtvs), rtvs, depth.put());
+	ID3D11ClassInstance* classes[D3D11_SHADER_MAX_INTERFACES]{};
+	UINT classCount = ARRAYSIZE(classes);
+	context->CSGetShader(shader.put(), classes, &classCount);
+	context->CSGetShaderResources(0, 1, input.put());
+	context->CSGetUnorderedAccessViews(0, 1, output.put());
+
+	auto* target = uiTexture->uav.get();
+	context->OMSetRenderTargets(0, nullptr, nullptr);
+	context->CSSetShaderResources(0, 1, &source);
+	context->CSSetUnorderedAccessViews(0, 1, &target, nullptr);
+	context->CSSetShader(magicPreviewCS.get(), nullptr, 0);
+	const auto groups = Util::GetScreenDispatchCount(false);
+	globals::profiler->BeginPass("HDRDisplay::MagicPreview");
+	context->Dispatch(groups.x, groups.y, 1);
+	globals::profiler->EndPass();
+
+	auto* srv = input.get();
+	auto* uav = output.get();
+	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+	context->CSSetShaderResources(0, 1, &srv);
+	context->CSSetShader(shader.get(), classCount ? classes : nullptr, classCount);
+	for (UINT i = 0; i < classCount; ++i)
+		if (classes[i])
+			classes[i]->Release();
+	context->OMSetRenderTargets(ARRAYSIZE(rtvs), rtvs, depth.get());
+	for (auto* view : rtvs)
+		if (view)
+			view->Release();
+	hasMagicPreview = true;
 }
 
 void HDRDisplay::ScaleUIBrightnessForFG()
@@ -1689,12 +1784,18 @@ void HDRDisplay::ScaleUIBrightnessForFG()
 		// Read the same scene FidelityFX will use, including the fallback copy when HDROutputCS is missing.
 		auto* scene = upscaling.dx12SwapChain.swapChainBufferWrapped->srv;
 		context->CSSetShaderResources(0, 1, &scene);
+		winrt::com_ptr<ID3D11ShaderResourceView> savedInput;
+		if (hasMagicPreview) {
+			context->CSGetShaderResources(1, 1, savedInput.put());
+			auto* preview = uiTexture->srv.get();
+			context->CSSetShaderResources(1, 1, &preview);
+		}
 		context->CSSetShader(computeShader, nullptr, 0);
 		globals::profiler->BeginPass("HDRDisplay::UIBrightness");
 		context->Dispatch(dispatchCount.x, dispatchCount.y, 1);
 		globals::profiler->EndPass();
-		scene = nullptr;
-		context->CSSetShaderResources(0, 1, &scene);
+		ID3D11ShaderResourceView* restore[] = { nullptr, savedInput.get() };
+		context->CSSetShaderResources(0, hasMagicPreview ? 2 : 1, restore);
 	}
 
 	uavs[0] = nullptr;
@@ -1776,6 +1877,7 @@ HDRDisplay::HDRDataCB HDRDisplay::BuildHDRData() const
 	data.previewSDR = 0.f;
 	// Effects11 ENB presets are SDR; Jiaye SDR-only tonemappers opt in via Color Grading AutoHDR.
 	data.applyAutoHDR = (applyAutoHDR || globals::features::postProcessing.WantsAutoHDR()) ? 1.f : 0.f;
+	data.hasMagicPreview = hasMagicPreview ? 1.f : 0.f;
 	return data;
 }
 
