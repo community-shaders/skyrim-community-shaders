@@ -192,13 +192,16 @@ namespace DCLF
 			if (rooms.context)
 				frame.strictContexts.push_back(rooms.context);
 			frame.locals.push_back({ shadowLight, slot, mask, rooms.context ? static_cast<std::uint32_t>(frame.strictContexts.size()) : 0u, rooms.walk, candidate.order });
-			// Without a host yet, the first spot light takes the role.
+			// Without a host yet, the first spot light takes the role. The engine also gives it without focus targets, where it changes
+			// nothing. Here it would, since each render's pick draws the host ahead of the other lights.
 			auto& hosts = focusFlags[shadowLight];
-			if (hosts || (!focusFound && shadowLight->GetIsFrustumLight())) {
-				hosts = true;
+			hosts = focusOn && (hosts || (!focusFound && shadowLight->GetIsFrustumLight()));
+			if (hosts) {
 				focusFound = true;
 				lastFocusHost = shadowLight;
 				Features::Shadows::Native::FocusHost(*shadowLight, *camera);
+			} else {
+				shadowLight->GetRuntimeData().drawFocusShadows = false;
 			}
 			Features::Shadows::Native::KeepLocal(*shadowLight, *camera);
 			// The engine writes the light into one slot, but its Accumulate takes one per hemisphere. The others keep stale contents, so
