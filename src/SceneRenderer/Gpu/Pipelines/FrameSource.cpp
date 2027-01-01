@@ -79,7 +79,8 @@ namespace SceneRenderer::FrameSource
 					return false;
 				std::size_t at = open + 1;
 				at = SkipSpace(text, at);
-				if (!ReadNumber(text, at, a_out.count))
+				// The bound has to be one decimal number: of an expression or a hex number this would read the first digits only.
+				if (!ReadNumber(text, at, a_out.count) || SkipSpace(text, at) != text.size() - 1)
 					return false;
 				a_out.array = true;
 				text = Trim(std::string_view(text).substr(0, open));
