@@ -190,8 +190,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return (a_pass & (EF::Particles | EF::StripParticles)) && netimmerse_cast<const RE::NiParticleSystem*>(&a_geometry) != nullptr;
 		}
 
-		/** @brief The point light rows (c15, c22, c29.x) as the latch writes Light Limit Fix's strict lights for a pass outside the world.
-		 * Returns the shadow lights' mask channels, each at its light's row: a light Light Limit Fix has turned off takes no row. */
+		/** @brief The point light rows (c15, c22, c29.xy) for a pass outside the world, with Light Limit Fix's values, or the engine's (AE 107313)
+		 * while that is off. Returns the shadow lights' mask channels, each at its light's row: a light Light Limit Fix has turned off takes no row. */
 		std::array<float, 4> PointLightRows(const Lights& a_lights, const RE::NiPoint3& a_eye, LightingSceneConstants& a_out)
 		{
 			std::array<float, 4> channels{};
@@ -199,33 +199,41 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				return static_cast<float>(static_cast<const RE::BSShadowLight*>(a_lights.lights[a_light])->GetRuntimeData().maskIndex);
 			};
 			auto& llf = globals::features::lightLimitFix;
-			if (!llf.loaded) {
-				for (std::uint32_t i = 0; i < a_lights.shadow && i < channels.size(); ++i)
-					channels[i] = channelOf(1 + i);
-				return channels;
-			}
 			constexpr std::uint32_t kPositions = 15, kColours = 22, kCount = 29, kMaxLights = 7;
-			std::uint32_t count = 0;
+			std::uint32_t count = 0, shadows = 0;
 			for (std::uint32_t i = 1; i < a_lights.count && count < kMaxLights; ++i) {
 				auto* bsLight = a_lights.lights[i];
 				auto* niLight = bsLight ? bsLight->light.get() : nullptr;
 				if (!niLight)
 					continue;
-				auto light = llf.ProcessLight(bsLight, niLight);
-				light.fade *= bsLight->lodDimmer;
-				if (light.lightFlags.any(LightLimitFix::LightFlags::Disabled))
-					continue;
+				const auto& engine = niLight->GetLightRuntimeData();
+				float radius = engine.radius.x, fade = engine.fade;
+				float3 colour{ engine.diffuse.red, engine.diffuse.green, engine.diffuse.blue };
+				if (llf.loaded) {
+					const auto light = llf.ProcessLight(bsLight, niLight);
+					if (light.lightFlags.any(LightLimitFix::LightFlags::Disabled))
+						continue;
+					radius = light.radius;
+					fade = light.fade;
+					colour = light.color;
+				}
+				fade *= bsLight->lodDimmer;
 				const auto position = niLight->world.translate - a_eye;
-				const float row0[4]{ position.x, position.y, position.z, light.radius };
-				const float row1[4]{ light.color.x * light.fade, light.color.y * light.fade, light.color.z * light.fade, 0.0f };
+				const float row0[4]{ position.x, position.y, position.z, radius };
+				const float row1[4]{ colour.x * fade, colour.y * fade, colour.z * fade, 0.0f };
 				std::memcpy(a_out.psGeometry[kPositions + count], row0, 16);
 				std::memcpy(a_out.psGeometry[kColours + count], row1, 16);
 				// The shadow lights come first, from place 1.
-				if (i <= a_lights.shadow && count < channels.size())
-					channels[count] = channelOf(i);
+				if (i <= a_lights.shadow) {
+					if (count < channels.size())
+						channels[count] = channelOf(i);
+					++shadows;
+				}
 				++count;
 			}
 			a_out.psGeometry[kCount][0] = static_cast<float>(count);
+			// The technique's count (GeometryPort) includes the shadow lights that took no row, and the shader masks that many of the first rows.
+			a_out.psGeometry[kCount][1] = std::min(a_out.psGeometry[kCount][1], static_cast<float>(shadows));
 			return channels;
 		}
 	}
