@@ -59,9 +59,12 @@ namespace RenderGraph::Engine::ImageSpace
 	*/
 	void WantMenuPrograms(const Frame::Vars::ImageSpaceShape& a_shape);
 
-	/** @brief RenderEffect with ISCopy, from an engine target or the loaded texture a_view (a_source is kLoadedSource). */
-	void StageMenuCopy(std::int32_t a_source, std::int32_t a_destination, ID3D11ShaderResourceView* a_view);
+	/** @brief RenderEffect with ISCopy, from an engine target or the loaded texture a_view (a_source is kLoadedSource). Returns as StageMenuKey. */
+	bool StageMenuCopy(std::int32_t a_source, std::int32_t a_destination, ID3D11ShaderResourceView* a_view);
 
-	/** @brief Stages a menu's step. A step without a pass is a mismatch, or lag before the stage's first build. */
-	void StageMenuKey(const StepKey& a_key, const StepInput& a_input);
+	/**
+	* @brief Stages a menu's step. A step without a pass is a mismatch, or lag before the stage's first build.
+	* @return False when it draws nothing yet and a later frame's call will: its build or its texture is still to come.
+	*/
+	bool StageMenuKey(const StepKey& a_key, const StepInput& a_input);
 }

@@ -25,7 +25,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 
 	/**
 	 * @brief Draws a_display on the graph. False with a_reason when it did not, and a_lagged when that is only schedule lag. True with an
-	 * a_reason means that some of its draws were left out or read zero, such as those of a texture still loading.
+	 * a_reason means that some of its draws were left out or read zero, and a_lagged then that some wait for a texture still loading.
 	 */
 	bool Submit(Display& a_display, const char*& a_reason, bool& a_lagged);
 }

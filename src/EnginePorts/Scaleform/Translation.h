@@ -119,6 +119,7 @@ namespace RenderGraph::Engine::Scaleform::Translation
 		std::mutex mutex;                                                             // guards reasons
 		std::map<std::string, std::uint64_t> reasons;                                 // a whole display counts once
 		std::atomic<std::uint64_t> draws3D{ 0 }, blurs{ 0 }, colorMatrices{ 0 }, pushes{ 0 };
+		std::atomic<std::uint64_t> heldBack{ 0 };  // segments and ImageSpace effects that wait for something to be built or loaded
 	};
 
 	Counters& Count();

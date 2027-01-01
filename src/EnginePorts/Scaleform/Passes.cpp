@@ -305,6 +305,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			bool committed = false;
 			const char* commitReason = nullptr;
 			const char* partialReason = nullptr;  // why some of its draws are missing while the rest is drawn
+			bool partialWaits = false;            // some of them wait for a texture, and a later frame draws them
 		};
 
 		PathState& Path()
@@ -741,7 +742,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 						UiTrace::Resolved(i, readKind, added ? "a new engine target read, declared from the next build" : "");
 					if (added) {
 						state.partialReason = "a draw of a new engine target read (drawn once the UI stage's build declares it)";
-						waiting[i] = true;
+						waiting[i] = state.partialWaits = true;
 					}
 					continue;
 				}
@@ -753,7 +754,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 						UiTrace::Resolved(i, readKind, ::DCLF::GpuTextures::DescribeFailure(view, 0, outcome));
 					if (outcome.Waits()) {
 						state.partialReason = "a draw of a texture that is still loading";
-						waiting[i] = true;
+						waiting[i] = state.partialWaits = true;
 						continue;
 					}
 					// Never readable: its draws read zero, as D3D11 reads a texture without a view.
@@ -1447,6 +1448,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		state.pendingMasks = masks;
 		state.pendingReads = held->reads;
 		state.partialReason = nullptr;
+		state.partialWaits = false;
 		state.commitReason = nullptr;
 		state.committed = false;
 		a_reason = nullptr;
@@ -1462,6 +1464,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			RegisterReads(state);
 		if (!a_reason) {
 			a_reason = state.partialReason;
+			a_lagged = state.partialWaits;
 			return true;
 		}
 		Failure(a_reason);

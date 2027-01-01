@@ -110,6 +110,8 @@ namespace RenderGraph::Engine::Scaleform::Translation
 		const bool drawn = Passes::Submit(capture.display, reason, lagged);
 		if (UiTrace::On())
 			UiTrace::Segment(drawn ? nullptr : (reason ? reason : "the graph did not draw a segment"));
+		if (lagged)
+			Count().heldBack.fetch_add(1, std::memory_order_relaxed);
 		if (drawn) {
 			capture.scratchFilled |= scratchBit;
 			if (reason)

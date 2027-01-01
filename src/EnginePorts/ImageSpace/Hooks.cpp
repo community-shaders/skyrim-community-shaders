@@ -136,7 +136,8 @@ namespace RenderGraph::Engine::ImageSpace
 				return;
 			if (known && info->id == Effects::ISCopy) {
 				EnterScope();
-				StageMenuCopy(a_source, a_destination, a_view);
+				if (!StageMenuCopy(a_source, a_destination, a_view))
+					Scaleform::NoteEffectHeldBack();
 				LeaveScope();
 				return;
 			}

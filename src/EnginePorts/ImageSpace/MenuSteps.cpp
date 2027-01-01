@@ -252,51 +252,51 @@ namespace RenderGraph::Engine::ImageSpace
 			a_shape.luminanceLevels);
 	}
 
-	void StageMenuCopy(std::int32_t a_source, std::int32_t a_destination, ID3D11ShaderResourceView* a_view)
+	bool StageMenuCopy(std::int32_t a_source, std::int32_t a_destination, ID3D11ShaderResourceView* a_view)
 	{
 		const std::array<ID3D11ShaderResourceView*, kMaxSlots> sources{ a_view };
-		StageMenuKey({ WorldScope::MenuCopy, Effects::ISCopy, { .in = a_source, .out = a_destination } }, { .sources = &sources });
+		return StageMenuKey({ WorldScope::MenuCopy, Effects::ISCopy, { .in = a_source, .out = a_destination } }, { .sources = &sources });
 	}
 
-	void StageMenuKey(const StepKey& a_key, const StepInput& a_input)
+	bool StageMenuKey(const StepKey& a_key, const StepInput& a_input)
 	{
 		auto& menu = Menu();
 		// A menu can draw before the first revision, such as the first loading screen.
 		if (!menu.group.Registered())
-			return;
+			return false;
 		const auto effect = NativePost::EffectIndex(a_key.effect);
 		const auto name = kEffects[effect].effectName;
 		if (a_key == FrozenKey()) {
 			// In a capture frame the post stage left the final image in the final target. Nothing to draw.
 			const auto& frame = Frame::Driver::Current();
 			if (frame.kind == Frame::Kind::FrozenWorld && frame.capture)
-				return;
+				return true;
 			// With HDR on, the scene texture still holds the frozen world, which the HDR composite reads.
 			if (Engine::UiTargets::DrawsIntoHdrUi())
-				return;
+				return true;
 		}
 		const auto find = menu.group.Find(a_key, Anchor::ImageSpace);
 		// New sizes whose revision is not adopted yet.
 		if (find.found == StepFound::Behind)
-			return;
+			return false;
 		if (find.found == StepFound::NoPass) {
 			Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Count,
 				fmt::format("{}{} of a menu has no CS pass; it draws nothing", name, VariantText(a_key.variant)));
-			return;
+			return true;
 		}
 		const bool isTint = find.at.part == kTintPart;
 		auto& client = menu.group.ClientOf(find);
 		if (!find.place.InStage()) {
 			Frame::Driver::NoteTapError(Frame::Driver::TapError::NotDeclared, isTint ? Frame::SegmentId::Count : Frame::SegmentId::Ui,
 				fmt::format("{}{} of {} came while no open stage holds the client; it draws nothing", name, VariantText(a_key.variant), client.id));
-			return;
+			return true;
 		}
 		const auto entry = find.at.entry;
 		if (find.found == StepFound::NotHeld || !find.Part().Made(entry)) {
 			// Nothing is drawn until the schedule holds the build.
 			if (menu.lagged++ == 0)
 				logger::info("[ORG] ImageSpace: {} waits for the build with the menu composites; it draws nothing until then (counted)", name);
-			return;
+			return false;
 		}
 		const auto* spec = find.Part().SpecOf(entry);
 		const auto latched = spec ? LatchedSlots(spec->key.effect, spec->permutation) : 0u;
@@ -304,11 +304,12 @@ namespace RenderGraph::Engine::ImageSpace
 			RenderGraph::Fatal(name, "a step that reads loaded textures was staged without them");
 		LoadedSources loaded;
 		if (latched && !ResolveLoadedSources(latched, *a_input.sources, loaded))
-			return;
+			return false;
 		StageStep(client, entry, spec, effect, a_input);
 		if (latched) {
 			client.batch.back().sources = loaded.sources;
 			client.batch.back().source = std::move(loaded.owners);
 		}
+		return true;
 	}
 }

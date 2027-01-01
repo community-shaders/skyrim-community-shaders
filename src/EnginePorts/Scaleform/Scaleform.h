@@ -45,7 +45,7 @@ namespace RenderGraph::Engine::Scaleform
 
 	/**
 	 * @brief Whether the open book's pages are in the memory their targets have now. False for the first frames of a book whose targets
-	 * had none (MemoryDemand::Use::Book). Render owner, after DrawInterface's start.
+	 * had none (MemoryDemand::Use::Book), until a call copied and drew every page. Render owner, after DrawInterface's start.
 	 */
 	bool BookPagesDrawn();
 
@@ -54,6 +54,9 @@ namespace RenderGraph::Engine::Scaleform
 	 * the next update draws the interface inline, with the scene.
 	 */
 	bool BeginMenuScene();
+
+	/** @brief An ImageSpace effect drew nothing since its texture or its pass is not ready yet: the menu that asked is not complete. Any thread. */
+	void NoteEffectHeldBack();
 
 	/** @brief Counts engine render work other than GFx's, which would draw out of order in a record-only DrawInterface. Any thread. */
 	void NoteOtherUiWork(const char* a_what);
