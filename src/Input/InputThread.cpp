@@ -135,7 +135,8 @@ namespace Input::Thread
 			return whole;
 		}
 
-		void OnMouse(Worker& a_worker, HANDLE a_device, const RAWMOUSE& a_mouse)
+		/** @brief a_foreground: whether this process had the foreground when the mouse moved. */
+		void OnMouse(Worker& a_worker, HANDLE a_device, const RAWMOUSE& a_mouse, bool a_foreground)
 		{
 			auto& sample = a_worker.sample;
 			std::int32_t dx = 0, dy = 0;
@@ -171,7 +172,7 @@ namespace Input::Thread
 					sample.buttons &= static_cast<std::uint8_t>(~(1u << i));
 			}
 			++sample.reports;
-			if (!sample.foreground)
+			if (!a_foreground)
 				return;
 			sample.x += dx;
 			sample.y += dy;
@@ -199,8 +200,10 @@ namespace Input::Thread
 					UINT size = static_cast<UINT>(buffer.size());
 					if (GetRawInputData(reinterpret_cast<HRAWINPUT>(message.lParam), RID_INPUT, buffer.data(), &size, sizeof(RAWINPUTHEADER)) != static_cast<UINT>(-1)) {
 						const auto* input = reinterpret_cast<const RAWINPUT*>(buffer.data());
+						// Windows marks each report as it arrives. The focus may have changed since.
+						const bool inForeground = GET_RAWINPUT_CODE_WPARAM(message.wParam) == RIM_INPUT;
 						if (input->header.dwType == RIM_TYPEMOUSE)
-							OnMouse(a_worker, input->header.hDevice, input->data.mouse);
+							OnMouse(a_worker, input->header.hDevice, input->data.mouse, inForeground);
 					}
 				}
 				DispatchMessageW(&message);
