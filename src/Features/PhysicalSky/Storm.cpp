@@ -268,7 +268,9 @@ void CloudStormManager::Update(TextureManager& textures, const CloudTexture& pat
 		return;
 	}
 	const auto count = storms.Count();
-	if (!height || height->Desc().ArraySize != count) {
+	// Other sources need another registration. The clouds draw the last storms from the last maps until then, so those stay as they are.
+	if (!height || mapSources != sources) {
+		mapSources = sources;
 		height = StormTexture(count, "PhysicalSky::StormHeight");
 		modeling = StormTexture(count, "PhysicalSky::StormModeling");
 		++mapSet;

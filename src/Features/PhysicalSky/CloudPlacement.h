@@ -8,7 +8,10 @@
 #include <map>
 #include <string>
 
-/** @brief The set of maps each placement manager uses. A manager counts its number up when its placements need other maps. */
+/**
+* @brief The set of maps each placement manager uses. Placements name slices of their maps, so a manager makes new maps and counts its
+* number up when a slice gets another source. The same sources with other values are written over, which needs no registration.
+*/
 struct CloudMapSets
 {
 	std::uint64_t local = 0, storms = 0, voxels = 0;
@@ -20,7 +23,8 @@ struct CloudMapSets
 * @brief The frame's local clouds, storms and voxel clouds.
 *
 * The cloud passes read the old maps until the registration with a manager's new ones is adopted. Until then each kind keeps the
-* placements its adopted maps were made for. Wind still moves them, and placements that only go away do so at once. Render thread.
+* placements its adopted maps were made for. Wind still moves them. When a kind's last placement goes away, it does so at once. One of several
+* stays with the others until the maps without it are ready. Render thread.
 */
 class CloudPlacement
 {

@@ -188,7 +188,12 @@ bool LocalNdfManager::Update(const NdfSettings& settings, TextureManager& textur
 		placement.altitude = float4{ minAltitude <= maxAltitude ? minAltitude : 0.f, minAltitude <= maxAltitude ? maxAltitude - minAltitude : 0.f, 1.f, static_cast<float>(layers.size()) };
 	}
 	const auto count = static_cast<uint32_t>(std::max<size_t>(layers.size(), 1));
-	if (!height || height->Desc().Width != dimension || height->Desc().ArraySize != count) {
+	std::vector<std::array<CloudTexture, 3>> sources;
+	for (const auto& layer : layers)
+		sources.push_back(layer.sources);
+	// Other sources need another registration. The clouds draw the last placement from the last maps until then, so those stay as they are.
+	if (!height || height->Desc().Width != dimension || mapSources != sources) {
+		mapSources = std::move(sources);
 		height = CreateLocalTexture(dimension, count, "PhysicalSky::LocalNdfHeight");
 		modeling = CreateLocalTexture(dimension, count, "PhysicalSky::LocalNdfModeling");
 		maximum = CreateLocalTexture(dimension, count, "PhysicalSky::LocalNdfMaximum");

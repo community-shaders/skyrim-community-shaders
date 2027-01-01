@@ -41,6 +41,7 @@ private:
 	static_assert(sizeof(Parameters) == 96);
 	CloudMap2D height, modeling, maximum;
 	uint64_t mapSet = 0;
+	std::vector<std::array<CloudTexture, 3>> mapSources;  // by slice, what the maps were made from
 	LocalNdfPlacement placement;
 	std::vector<std::string> assets;
 	Util::FileRead<std::vector<std::string>> assetScan;

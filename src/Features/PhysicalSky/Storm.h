@@ -162,4 +162,5 @@ private:
 	CloudStormSet storms;
 	std::shared_ptr<const Replacement> replacement;
 	CloudMap2D height, modeling;
+	std::vector<std::array<CloudTexture, 5>> mapSources;  // by slice, what the maps were made from
 };
