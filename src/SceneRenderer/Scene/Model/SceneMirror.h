@@ -302,20 +302,32 @@ namespace SceneRenderer
 		std::string firstEviction;
 	};
 
-	/** @brief Depth first, a_root included, as ForEachLive. True when a key had no record, which is passed over. */
+	/**
+	 * @brief Depth first, a_root included, as ForEachLive. True when a key had no record, which is passed over. So is a child whose record names
+	 * another parent: a capture from before a move can arrive after it, and then lists the child in the old place too.
+	 */
 	template <class State, class Visit>
 	bool ForEachMirror(const SceneMirror& a_mirror, const void* a_root, State a_state, Visit&& a_visit)
 	{
 		bool missing = false;
-		std::vector<std::pair<const void*, State>> stack{ { a_root, std::move(a_state) } };
+		struct Entry
+		{
+			const void* key;
+			const void* parent;  // that listed it, null for the root
+			State state;
+		};
+		std::vector<Entry> stack;
+		stack.push_back({ a_root, nullptr, std::move(a_state) });
 		while (!stack.empty()) {
-			auto [key, state] = std::move(stack.back());
+			auto [key, parent, state] = std::move(stack.back());
 			stack.pop_back();
 			const auto* record = a_mirror.Node(key);
 			if (!record) {
 				missing = true;
 				continue;
 			}
+			if (parent && record->parent != parent)
+				continue;
 			State below = state;
 			const Engine::Walk walk = Engine::Detail::Answer(a_visit, key, *record, std::as_const(state), below);
 			if (walk == Engine::Walk::Stop)
@@ -324,7 +336,7 @@ namespace SceneRenderer
 				continue;
 			for (const void* child : record->children)
 				if (child)
-					stack.emplace_back(child, below);
+					stack.push_back({ child, key, below });
 		}
 		return missing;
 	}
