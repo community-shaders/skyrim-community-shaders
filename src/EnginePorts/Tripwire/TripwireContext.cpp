@@ -154,6 +154,15 @@ namespace RenderGraph::Engine::Tripwire
 		}
 
 		std::atomic<std::uint64_t> foreignVertexWrites{ 0 };
+
+		/** @brief The geometry pool has what the CPU wrote to a plugin's buffer (PluginGeometry). A copy on the GPU doesn't reach it. */
+		void NoteGeometryCopy(const void* a_caller, const char* a_method, ID3D11Resource* a_destination)
+		{
+			if (a_destination && !IsHandle(a_destination) && ForeignDraws::IsForeign(a_caller) &&
+				GpuOnlyBuffer(a_destination, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER))
+				PluginGaps::Note(a_caller, "ID3D11DeviceContext", a_method,
+					"into a vertex or index buffer, which only the plugin's own draws see. A mesh in the scene keeps its last contents; UpdateSubresource changes them");
+		}
 	}
 
 	void STDMETHODCALLTYPE DeviceContextHandle::UpdateSubresource(ID3D11Resource* a_resource, UINT a_subresource, const D3D11_BOX* a_box, const void* a_data,
@@ -193,6 +202,7 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::CopyResource(ID3D11Resource* a_destination, ID3D11Resource* a_source)
 	{
 		TW_SITE(CopyResource);
+		NoteGeometryCopy(twCaller, twSite.method, a_destination);
 		TW_FOREIGN_ORDERED(a_destination, a_source, context->CopyResource(a_destination, twWork.source));
 		if (DropsUnbacked("CopyResource", false, { a_destination, a_source }))
 			return;
@@ -203,6 +213,7 @@ namespace RenderGraph::Engine::Tripwire
 		ID3D11Resource* a_source, UINT a_sourceSubresource, const D3D11_BOX* a_box)
 	{
 		TW_SITE(CopySubresourceRegion);
+		NoteGeometryCopy(twCaller, twSite.method, a_destination);
 		TW_FOREIGN_ORDERED(a_destination, a_source,
 			context->CopySubresourceRegion(a_destination, a_destinationSubresource, a_x, a_y, a_z, twWork.source, a_sourceSubresource, a_box));
 		core.Trip(twSite.slot, twSite.method, twCaller);
