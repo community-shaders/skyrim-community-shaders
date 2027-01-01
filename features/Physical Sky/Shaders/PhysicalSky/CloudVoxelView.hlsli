@@ -2,7 +2,11 @@
 #define PHYSICAL_SKY_CLOUD_VOXEL_VIEW_HLSLI
 
 #ifdef CLOUD_VOXEL_VIEW
-cbuffer VoxelViewDispatch : register(b3) { uint4 VoxelScreenRect; };
+// ORG: the CloudDispatch latch (Volumetrics.cs.hlsl's push block), which the main view reads as StormScreenRect.
+ORG_GLOBAL_LATCH_BEGIN(VoxelViewDispatchData, VoxelViewDispatch, 3)
+uint4 VoxelScreenRect;
+ORG_GLOBAL_LATCH_END(VoxelViewDispatchData, CloudDispatch, 3)
+static uint4 VoxelScreenRect = CloudDispatch.VoxelScreenRect;
 
 // Both integrals represent the same full-resolution checkerboard pixel.
 // Composite before the shared temporal reconstruction, without spatial upsampling.
@@ -127,7 +131,7 @@ void StoreVoxelCloudSample(uint2 tid, float4 voxelColor, float voxelDepth)
 						          CloudAmbientTransport::ViewSource(position, context.ndf.height_fraction, density, ambientSky, ambientGround);
 					}
 					// Native NVDF integrates aerial perspective at each occupied step.
-					if (!ViewAtmosphere::Enabled()) {
+					if (!CloudAirFromViewAtmosphere()) {
 						const float4 air = SampleCloudAerialPerspective(direction, distance, 0.0);
 						source = source * air.a + air.rgb * opacity;
 					}

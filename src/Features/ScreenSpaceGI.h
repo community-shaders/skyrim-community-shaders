@@ -1,6 +1,11 @@
 #pragma once
 
 #include "Buffer.h"
+#include "RenderGraph/ConstantFields.h"
+#include "Utils/Setting.h"
+
+// The constants' field list, which the shaders include too.
+#include "../../features/Screen Space GI/Shaders/ScreenSpaceGI/Constants.hlsli"
 
 struct ScreenSpaceGI : Feature
 {
@@ -8,6 +13,8 @@ private:
 	static constexpr std::string_view MOD_ID = "130375";
 
 public:
+	ScreenSpaceGI();
+
 	virtual inline std::string GetName() override { return "Screen Space GI"; }
 	virtual std::string GetDisplayName() override { return T("feature.screen_space_gi.name", "Screen Space GI"); }
 	virtual inline std::string GetShortName() override { return "ScreenSpaceGI"; }
@@ -26,60 +33,52 @@ public:
 				T("feature.screen_space_gi.key_feature_5", "Configurable quality and performance settings") } };
 	}
 
-	/** @brief Resets all settings to their default values and flags shaders for recompilation. */
+	/** @brief Resets all settings to their default values. */
 	virtual void RestoreDefaultSettings() override;
 	/** @brief Draws the ImGui settings UI with quality presets, visual parameters, and denoising options. */
 	virtual void DrawSettings() override;
-	virtual bool HasDebugSection() const override { return true; }
-	virtual void DrawDebugSection() override;
 
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 
-	/** @brief Registers the loading screen listener that resets the temporal history. */
-	virtual void PostPostLoad() override;
-	/** @brief Creates GPU textures, samplers, constant buffers, and compiles compute shaders. */
-	virtual void SetupResources() override;
-	/** @brief Releases and recompiles all SSGI compute shaders. */
-	virtual void ClearShaderCache() override;
-	/** @brief Compiles all SSGI compute shaders with current resolution and feature defines. */
-	void CompileComputeShaders();
-	/** @brief Checks whether all required compute shaders and the noise texture loaded successfully. */
-	bool ShadersOK();
-
-	/** @brief Executes the full SSGI pipeline: depth prefilter, radiance fetch, GI, blur, and upsample. */
-	void DrawSSGI();
-	/** @brief Updates the SSGI constant buffer with current camera, resolution, and settings data. */
-	void UpdateSB();
-
-	//////////////////////////////////////////////////////////////////////////////////
-
-	bool recompileFlag = false;
-	uint outputAoIdx = 0;
-	uint outputIlIdx = 0;
-
-	// Loading screen radiance decays at only 1/MaxAccumFrames per frame, bleeding the old scene
-	// into the new one for some frames.
-	std::atomic<bool> queuedResetHistory{ true };
-
-	class MenuOpenCloseEventHandler : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+	enum class Preset
 	{
-	public:
-		virtual RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override;
-
-		static bool Register();
+		AOOnly,
+		Low,
+		Standard,
+		Extreme,
+		Reference,
 	};
 
+	/** @brief Writes a preset's settings, as its menu button does. */
+	void ApplyPreset(Preset a_preset);
+
+	/** @brief Whether this frame's composite takes the specular GI texture. */
+	bool FrameSpecularGI() const;
+
+	/** @brief For a diagnostic capture. Render thread. */
+	std::string DescribeState() const;
+	/** @brief Registers this feature's part of a diagnostic capture. */
+	virtual void PostPostLoad() override;
+	virtual void DataLoaded() override;
+	virtual void SetupResources() override;
+	/** @brief Writes the Vanilla SSAO setting to the engine's toggle, on the game thread. */
+	void ApplyVanillaSSAO();
+	std::optional<bool> vanillaSSAO;  // the setting Prepass last applied. Render owner
+	virtual void Prepass() override;
+	virtual void ClearShaderCache() override;
+
+	/** @brief The shape settings are CS::Setting: they set the programs, textures and client. */
 	struct Settings
 	{
-		bool Enabled = true;
-		bool EnableGI = true;
-		bool EnableExperimentalSpecularGI = false;
+		CS::Setting<bool> Enabled = true;
+		CS::Setting<bool> EnableGI = true;
+		CS::Setting<bool> EnableExperimentalSpecularGI = false;
 		bool EnableVanillaSSAO = false;
 		// performance/quality
 		uint NumSlices = 4u;
 		uint NumSteps = 8u;
-		int ResolutionMode = 1;  // 0-full, 1-half, 2-quarter - DBF default
+		CS::Setting<int> ResolutionMode = 1;  // 0-full, 1-half, 2-quarter - DBF default
 		// visual
 		float MinScreenRadius = 0.01f;
 		float AORadius = 256.f;
@@ -93,8 +92,8 @@ public:
 		float AOPower = 1.0f;
 		float GIStrength = 1.0f;
 		// denoise
-		bool EnableTemporalDenoiser = true;
-		bool EnableBlur = true;
+		CS::Setting<bool> EnableTemporalDenoiser = true;
+		CS::Setting<bool> EnableBlur = true;
 		float DepthDisocclusion = .1f;
 		float NormalDisocclusion = .1f;
 		uint MaxAccumFrames = 16;
@@ -102,85 +101,17 @@ public:
 		float DistanceNormalisation = 2.f;
 	} settings;
 
-	struct alignas(16) SSGICB
+	struct SSGICB
 	{
-		float4x4 PrevInvViewMat;
-		float4 NDCToViewMul;
-		float4 NDCToViewAdd;
-
-		float2 TexDim;
-		float2 RcpTexDim;  //
-		float2 FrameDim;
-		float2 RcpFrameDim;  //
-		float pad0;
-
-		uint NumSlices;
-		uint NumSteps;
-
-		float MinScreenRadius;  //
-		float AORadius;
-		float GIRadius;
-		float EffectRadius;
-		float Thickness;  //
-		float2 DepthFadeRange;
-		float DepthFadeScaleConst;
-
-		float GISaturation;  //
-		float GIDistanceCompensation;
-		float GICompensationMaxDist;
-		float pad1;
-
-		float AOPower;  //
-		float GIStrength;
-
-		float DepthDisocclusion;
-		float NormalDisocclusion;
-		uint MaxAccumFrames;  //
-
-		float BlurRadius;
-		float DistanceNormalisation;
-
-		float2 pad;
+		SSGI_CONSTANT_FIELDS(CONSTANT_FIELD, CONSTANT_FIELD_ARRAY)
 	};
-	STATIC_ASSERT_ALIGNAS_16(SSGICB);
-	eastl::unique_ptr<ConstantBuffer> ssgiCB;
 
-	eastl::unique_ptr<Texture2D> texNoise = nullptr;
-	eastl::unique_ptr<Texture2D> texWorkingDepth = nullptr;
-	winrt::com_ptr<ID3D11UnorderedAccessView> uavWorkingDepth[5] = { nullptr };
-	eastl::unique_ptr<Texture2D> texPrevGeo = nullptr;
-	eastl::unique_ptr<Texture2D> texRadiance = nullptr;
-	eastl::unique_ptr<Texture2D> texRadianceTemp = nullptr;
-	winrt::com_ptr<ID3D11UnorderedAccessView> uavRadiance[5] = { nullptr };
-	eastl::unique_ptr<Texture2D> texNormal = nullptr;
-	winrt::com_ptr<ID3D11UnorderedAccessView> uavNormal[5] = { nullptr };
-	eastl::unique_ptr<Texture2D> texAccumFrames[2] = { nullptr };
-	eastl::unique_ptr<Texture2D> texAo[2] = { nullptr };
-	eastl::unique_ptr<Texture2D> texAoOutput = nullptr;
-	eastl::unique_ptr<Texture2D> texIlY[2] = { nullptr };
-	eastl::unique_ptr<Texture2D> texIlCoCg[2] = { nullptr };
-	eastl::unique_ptr<Texture2D> texGiSpecular[2] = { nullptr };
-
-	/** @brief Returns the current output SRVs for AO, indirect lighting Y/CoCg, and specular GI (or nullptrs if disabled). */
-	inline auto GetOutputTextures()
-	{
-		return (loaded && settings.Enabled) ?
-		           std::make_tuple(
-					   texAoOutput->srv.get(),
-					   texIlY[outputIlIdx]->srv.get(),
-					   texIlCoCg[outputIlIdx]->srv.get(),
-					   texGiSpecular[outputAoIdx]->srv.get()) :
-		           std::make_tuple(nullptr, nullptr, nullptr, nullptr);
-	}
-
-	winrt::com_ptr<ID3D11SamplerState> linearClampSampler = nullptr;
-	winrt::com_ptr<ID3D11SamplerState> pointClampSampler = nullptr;
-
-	winrt::com_ptr<ID3D11ComputeShader> prefilterDepthsCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> prefilterRadianceCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> prefilterNormalCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> radianceDisoccCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> giCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> blurCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> upsampleCompute = nullptr;
+	/**
+	 * @brief This frame's constants for a render of a_frameDim, once per frame: it also keeps the camera for the next frame's
+	 * reprojection. a_historyValid: the last frame's result fits this one.
+	 */
+	SSGICB BuildConstants(float2 a_frameDim, bool a_historyValid);
+	float4x4 prevInvView = {};
 };
+
+CS_ASSERT_CONSTANT_LAYOUT(ScreenSpaceGI::SSGICB, SSGI_CONSTANT_FIELDS);

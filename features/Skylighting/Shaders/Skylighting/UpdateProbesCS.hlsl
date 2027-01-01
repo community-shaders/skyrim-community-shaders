@@ -1,31 +1,32 @@
+// The shared constant buffers are heap reads (ORG_SHARED_CONSTANTS).
+#define ORG_SHARED_CONSTANTS
+#include "Common/OrgResources.hlsli"
+
+#include "Common/DirectionalShadowLightData.hlsli"
+
+#define UPDATE_PROBES_RESOURCES(X)                           \
+	X(SHARED, ConstantBuffer, Shared, 0)                     \
+	X(SRV, Texture2D<unorm float>, srcOcclusionDepth, 0)     \
+	X(SRV, Texture2DArray<float4>, ShadowCascadeMap, 1)      \
+	X(SRV, Texture2DArray<float4>, ESRAMShadow, 3)           \
+	X(SRV, Texture2D<float>, srcZenithDepth, 4)              \
+	X(UAV, RWTexture3D<sh2>, outProbeArray, 0)               \
+	X(UAV, RWTexture3D<uint>, outAccumFramesArray, 1)        \
+	X(UAV, RWTexture3D<uint>, outShadowBitmask, 2)           \
+	X(UAV, RWTexture3D<float>, outShadowVisibility, 3)       \
+	X(UAV, RWTexture3D<uint>, outCoverage, 4)                \
+	X(SAMPLER, SamplerComparisonState, comparisonSampler, 0) \
+	X(CBUFFER, DirectionalShadowLightData, Shadows, 0)
+ORG_PUSH_BLOCK(UPDATE_PROBES_RESOURCES(ORG_HANDLE))
+
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Math.hlsli"
-#include "Skylighting/Skylighting.hlsli"
+#include "Common/Skylighting.hlsli"
 
-Texture2D<unorm float> srcOcclusionDepth : register(t0);
-Texture2DArray<float4> ShadowCascadeMap : register(t1);
-Texture2DArray<float4> ESRAMShadow : register(t3);
-Texture2D<float> srcZenithDepth : register(t4);
+UPDATE_PROBES_RESOURCES(ORG_RESOURCE)
 
-struct DirectionalShadowLightData
-{
-	column_major float4x4 ShadowProj[2];
-	column_major float4x4 InvShadowProj[2];
-	float2 EndSplitDistances;
-	float2 StartSplitDistances;
-	float DistantEndSplit;
-	uint3 _pad0;
-	column_major float4x4 DistantShadowProj;
-};
-StructuredBuffer<DirectionalShadowLightData> DirectionalShadowLights : register(t2);
-
-RWTexture3D<sh2> outProbeArray : register(u0);
-RWTexture3D<uint> outAccumFramesArray : register(u1);
-RWTexture3D<uint> outShadowBitmask : register(u2);
-RWTexture3D<float> outShadowVisibility : register(u3);
-RWTexture3D<uint> outCoverage : register(u4);
-
-SamplerComparisonState comparisonSampler : register(s0);
+// Members, not a copy: DXC cannot copy this struct out of a constant buffer.
+#define SHADOW_LIGHT ORG_CB(Shadows)
 
 static const float3 noise3D[32] = {
 	float3(0.247, -0.583, 0.891),
@@ -115,8 +116,6 @@ static const float3 noise3D[32] = {
 	bool advanceShadowHistory = false;
 	float shadowSample = 1.0;
 	if (onScreen) {
-		DirectionalShadowLightData shadowData = DirectionalShadowLights[0];
-
 		float3 jitteredMS = cellCentreMS + noise3D[jitterIndex] * 128;
 		float4 jitteredCS = mul(FrameBuffer::CameraViewProj, float4(jitteredMS, 1));
 
@@ -125,19 +124,19 @@ static const float3 noise3D[32] = {
 			float linearDepth = SharedData::GetScreenDepth(ndcDepth);
 
 			if (ndcDepth > 0 && ndcDepth < 1 && linearDepth > 0) {
-				if (linearDepth >= shadowData.EndSplitDistances.y) {
+				if (linearDepth >= SHADOW_LIGHT.EndSplitDistances.y) {
 					// Past the directional shadow range: fully lit
 					advanceShadowHistory = true;
 				} else {
 					float3 positionWS = jitteredMS + FrameBuffer::CameraPosAdjust.xyz;
 
-					uint cascadeIndex = (linearDepth > shadowData.EndSplitDistances.x) ? 1u : 0u;
-					float3 positionLS = mul(shadowData.ShadowProj[cascadeIndex], float4(positionWS, 1)).xyz;
+					uint cascadeIndex = (linearDepth > SHADOW_LIGHT.EndSplitDistances.x) ? 1u : 0u;
+					float3 positionLS = mul(SHADOW_LIGHT.ShadowProj[cascadeIndex], float4(positionWS, 1)).xyz;
 					bool inCascade = all(positionLS.xy > 0) && all(positionLS.xy < 1) && positionLS.z > 0 && positionLS.z < 1;
 					// The jitter can leave cascade 0's footprint; cascade 1 covers a wider area, so try it next.
 					if (!inCascade && cascadeIndex == 0) {
 						cascadeIndex = 1;
-						positionLS = mul(shadowData.ShadowProj[1], float4(positionWS, 1)).xyz;
+						positionLS = mul(SHADOW_LIGHT.ShadowProj[1], float4(positionWS, 1)).xyz;
 						inCascade = all(positionLS.xy > 0) && all(positionLS.xy < 1) && positionLS.z > 0 && positionLS.z < 1;
 					}
 
@@ -146,7 +145,7 @@ static const float3 noise3D[32] = {
 						float esramShadow = ESRAMShadow.SampleCmpLevelZero(comparisonSampler, float3(positionLS.xy, cascadeIndex), positionLS.z);
 						shadowSample = min(cascadeShadow, esramShadow);
 
-						float fade = saturate(linearDepth / shadowData.EndSplitDistances.y);
+						float fade = saturate(linearDepth / SHADOW_LIGHT.EndSplitDistances.y);
 						float fadeFactor = 1.0 - pow(fade * fade, 8);
 						shadowSample = lerp(1.0, shadowSample, fadeFactor);
 						advanceShadowHistory = true;

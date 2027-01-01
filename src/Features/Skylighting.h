@@ -1,5 +1,9 @@
 #pragma once
 
+#include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameSnapshot.h"
+#include "Snapshot/PrecipitationOcclusion.h"
+
 /** @brief Simulates realistic ambient lighting by calculating sky occlusion via a 3D probe array. */
 struct Skylighting : Feature
 {
@@ -33,14 +37,9 @@ public:
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 
-	/** @brief Creates GPU resources including occlusion textures, probe arrays, and samplers. */
 	virtual void SetupResources() override;
-	/** @brief Releases cached compute shaders and recompiles them. */
-	virtual void ClearShaderCache() override;
-	/** @brief Compiles the probe update compute shader from HLSL source. */
-	void CompileComputeShaders();
 
-	/** @brief Dispatches the probe update compute shader during the prepass stage. */
+	/** @brief Queues the probe update of the Prepass anchor on a frame whose sky map the probes take. */
 	virtual void Prepass() override;
 
 	/** @brief Installs rendering hooks and registers event handlers after plugin load. */
@@ -63,7 +62,7 @@ public:
 
 		float3 PosOffset;  // cell origin in camera model space
 		uint _pad0;
-		uint ArrayOrigin[3];  // xyz: array origin, w: max accum frames
+		uint ArrayOrigin[3];
 		uint _pad1;
 		int ValidMargin[4];
 
@@ -84,32 +83,18 @@ public:
 	 */
 	SkylightingCB GetCommonBufferData(bool a_inWorld);
 
-	/**
-	 * @brief Builds the data for sampling the probes at any point in the frame, without advancing the probe grid.
-	 * @param a_eyePos World position that sampled positions are relative to.
-	 * @return Populated SkylightingCB structure with a zero ValidMargin.
-	 */
-	SkylightingCB BuildBufferData(const float3& a_eyePos) const;
+	/** @brief The probe update is submitted, so the next one counts the grid's movement (ValidMargin) from here. Render owner. */
+	void NoteProbesUpdated()
+	{
+		updatedGridCell = gridCell;
+		probesStale = false;
+	}
 
-	/** @brief Returns the world size of one probe cell. */
-	float3 GetProbeCellSize() const;
-	/** @brief Returns the grid cell the probe volume is centred on for an eye position. */
-	float3 GetProbeCellID(const float3& a_eyePos) const;
+	/** @brief This frame's zenith capture is in the zenith map. Render owner. */
+	void NoteZenithCopied() { zenith = zenithDrawn; }
 
-	winrt::com_ptr<ID3D11SamplerState> comparisonSampler = nullptr;
-	winrt::com_ptr<ID3D11SamplerState> linearWrapSampler = nullptr;
-
-	Texture2D* texOcclusion = nullptr;
-	Texture2D* texZenithOcclusion = nullptr;
-	Texture3D* texProbeArray = nullptr;
-	Texture3D* texAccumFramesArray = nullptr;
-	Texture3D* texProbeCoverage = nullptr;
-	Texture3D* texShadowBitmask = nullptr;
-	Texture3D* texShadowVisibility = nullptr;
-
-	ID3D11ShaderResourceView* shadowCascadeSRV = nullptr;
-
-	winrt::com_ptr<ID3D11ComputeShader> probeUpdateCompute = nullptr;
+	// The sun's shadow mask was drawn at least once, so its cascades hold a map.
+	bool sunMaskDrawn = false;
 
 	// misc parameters
 	uint probeArrayDims[3] = { 256, 256, 128 };
@@ -123,76 +108,77 @@ public:
 	static constexpr uint COVERAGE_UNKNOWN = 2;
 
 	// cached variables
-	bool queuedResetSkylighting = true;
-	uint32_t interiorFrames = 0;
-	static constexpr uint32_t kReleaseInteriorFrames = 60;
-	bool probeVolumesFailed = false;
-	uint probeVolumesFailFrame = 0;
-	static constexpr uint kProbeVolumeRetryFrames = 300;
-	bool inOcclusion = false;
+	// Set by the game thread at the end of a load, taken by the render side.
+	std::atomic<bool> queuedResetSkylighting = true;
+	// The probes hold nothing, or another place from before an interior or a reset. The next update takes none of them as history and
+	// writes the reset state where it has no sample. Nothing else reads them before it (GetCommonBufferData).
+	bool probesStale = true;
 	// World height of the probe grid's bottom layer, from the snapped grid origin.
 	float probeGridBottomZ = -FLT_MAX;
+	// The probe grid's centre cell in this frame's constants, and in those of the last probe update. Render owner.
+	float3 gridCell{ 0, 0, 0 }, updatedGridCell{ 0, 0, 0 };
 	REX::W32::XMFLOAT4X4 OcclusionTransform;
 	float4 OcclusionSHBasis4Pi;
 	uint frameCount = 0;
 	// Top-down occluder depth for telling which probes share a receiver's side of a roof.
-	REX::W32::XMFLOAT4X4 ZenithTransform;
-	float3 zenithEyePos;
-	bool zenithValid = false;
+	struct ZenithView
+	{
+		REX::W32::XMFLOAT4X4 transform;
+		float3 eye;  // which the transform is relative to
+		bool valid = false;
+	};
+	ZenithView zenith;       // what the zenith map holds
+	ZenithView zenithDrawn;  // the frame's zenith capture, which the graph copies there
+	// This frame's capture is the zenith one: due (BeginOcclusionFrame), and taken (PlaceSkyOcclusionMap).
+	bool zenithDue = false;
 	bool zenithFrame = false;
-	// The capture is relative to the main camera, whose eye is only current in the next in-world buffer update.
-	bool zenithEyePending = false;
+	// DCLF drew the sky map this frame (occlusionFrame). A map it did not draw holds an earlier frame's.
+	bool skyMapDrawn = false;
 
-	/** @brief Clears the accumulation frames array to force a full rebuild of skylighting probes. */
-	void ResetSkylighting();
+	// The render frame BeginOcclusionFrame last ran for, and the sky direction it chose.
+	std::uint64_t occlusionFrame = UINT64_MAX;
+	float3 occlusionDirection;
+	// The sky map's camera, which DCLF's view of the map reads.
+	Snapshot::PrecipitationOcclusion::MapCamera occlusionCamera;
+
 	/**
-	 * @brief Creates the probe volumes when missing and queues a rebuild.
-	 * @return True when the volumes exist. A failed allocation leaves all five null and is retried after kProbeVolumeRetryFrames.
+	 * @brief Once a frame, before the first map's camera is set up: a queued reset, the frame's quarter (frameCount, QuarterFrustum) and the
+	 * sky direction (r2 sequence over the zenith disc).
 	 */
-	bool EnsureProbeVolumes();
-	/// Frees the probe volumes; nothing samples them inside an interior cell.
-	void ReleaseProbeVolumes();
-	/// Binds the probe volumes and zenith map to the pixel shader slots.
-	void BindProbeVolumes();
-	void CaptureShadowCascadeSRV();
+	void BeginOcclusionFrame();
+	/** @brief Whether the probe update takes this frame's sky map, once the occlusion point has passed. */
+	bool UpdatesThisFrame() const;
+	/** @brief Whether this frame's Prepass updates the probes. As UpdatesThisFrame, and all that the update needs is there. */
+	bool UpdatesProbes() const;
+	/**
+	 * @brief The sky map's camera and projection from the frame's precipitation block, and DCLF's view of the map.
+	 */
+	void PlaceSkyOcclusionMap();
+	/** @brief Narrows the sky map's frustum to the frame's quarter of it (frameCount). */
+	static void QuarterFrustum(RE::NiFrustum& a_frustum);
 
-	std::chrono::time_point<std::chrono::system_clock> lastUpdateTimer = std::chrono::system_clock::now();
+	/** @brief Takes a queued reset: the next update rebuilds all probes. */
+	void ResetSkylighting();
 
 	//////////////////////////////////////////////////////////////////////////////////
 
 	// Hooks
-	struct BSLightingShaderProperty_GetPrecipitationOcclusionMapRenderPassesImpl
-	{
-		static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, uint32_t renderMode, RE::BSGraphics::BSShaderAccumulator* accumulator);
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	/** @brief Renders the skylighting occlusion map using the precipitation rendering system. */
+	/**
+	 * @brief At the engine's occlusion point (Main::Draw's Precipitation::RenderOcclusion call), in place of the engine's own mask.
+	 * Drawcall Limit Fix drew the precipitation mask and the sky map in the frame's shadow epoch.
+	 */
 	void RenderOcclusion();
+	/**
+	 * @brief Before the shadow maps (Deferred's Main_RenderShadowMaps hook): sets up the maps Drawcall Limit Fix draws in this frame's shadow
+	 * epoch.
+	 */
+	void RenderOcclusionAtShadowMaps();
+	/** @brief The probe grid's bottom for an eye at height a_eyeZ: the grid's snapped origin less half its height. */
+	float ProbeGridBottomZ(float a_eyeZ) const;
 
 	struct Main_Precipitation_RenderOcclusion
 	{
 		static void thunk();
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	struct SetViewFrustum
-	{
-		static void thunk(RE::NiCamera* a_camera, RE::NiFrustum* a_frustum);
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	/** @brief Returns no alpha group once the engine's fixed alpha group pool is full, instead of overrunning it. */
-	struct BSShaderAccumulator_StartGroupingAlphas
-	{
-		static constexpr std::uint32_t VANILLA_POOL_SIZE = 512;
-		static constexpr std::uint32_t POOL_SIZE = VANILLA_POOL_SIZE * 2;
-		static inline std::uint32_t poolCapacity = VANILLA_POOL_SIZE;
-
-		/** @brief Repoints the engine's alpha group pool to a POOL_SIZE buffer, keeping the vanilla pool if its references are not all found. */
-		static void GrowPool();
-
-		static RE::BSBatchRenderer::GeometryGroup* thunk(RE::BSShaderAccumulator* accumulator, RE::NiBound* bound);
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
@@ -205,7 +191,7 @@ public:
 		static bool Register()
 		{
 			static MenuOpenCloseEventHandler singleton;
-			auto ui = globals::game::ui;
+			auto ui = CS_ENGINE_READ(UI, globals::game::ui);
 
 			if (!ui) {
 				logger::error("UI event source not found");

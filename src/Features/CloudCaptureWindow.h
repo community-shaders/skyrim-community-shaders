@@ -12,6 +12,8 @@ struct CloudCaptureWindow
 	uint32_t lastCaptureFrame = kNeverCaptured;
 	/** @brief First frame of the current unbroken run of captures. */
 	uint32_t resumeFrame = kNeverCaptured;
+	/** @brief resumeFrame of the run whose clouds were last copied for the readers. */
+	uint32_t copiedRun = kNeverCaptured;
 
 	/** @brief Records a face capture; the first one, or one after a gap of more than a cube, restarts the run. */
 	void Record(uint32_t frame)
@@ -27,4 +29,10 @@ struct CloudCaptureWindow
 		return lastCaptureFrame != kNeverCaptured && frame - lastCaptureFrame <= framesPerCube &&
 		       frame - resumeFrame >= framesPerCube;
 	}
+
+	/** @brief Records that the readers' copy was taken from the current run. */
+	void Copied() { copiedRun = resumeFrame; }
+
+	/** @brief True while the captures are current and the readers' copy is of their run. */
+	bool IsCopyCurrent(uint32_t frame) const { return IsCurrent(frame) && copiedRun == resumeFrame; }
 };

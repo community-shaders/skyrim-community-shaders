@@ -5,10 +5,10 @@
 
 // Independent As/Ac weather. RGBA stores density and density-weighted
 // bottom, top and type. Detail is evaluated from the shared mipmapped noises.
-Texture2D<float4> TexMiddleWeather : register(t99);
-Texture2D<float2> TexUpperSunDepth : register(t100);
-Texture2D<float> TexMiddleWarp : register(t101);
-Texture2D<float> TexMiddleCell : register(t103);
+ORG_HEADER_SRV(Texture2D<float4>, TexMiddleWeather, 99)
+ORG_HEADER_SRV(Texture2D<float2>, TexUpperSunDepth, 100)
+ORG_HEADER_SRV(Texture2D<float>, TexMiddleWarp, 101)
+ORG_HEADER_SRV(Texture2D<float>, TexMiddleCell, 103)
 
 float2 UpperSunGridCenter()
 {
@@ -41,11 +41,28 @@ float MiddleProfile(float height, float softness)
 	return smoothstep(0.0, softness, height) * (1.0 - smoothstep(1.0 - softness, 1.0, height));
 }
 
-float MiddleDetailNoise(Texture2D<float> noise, float2 uv, float footprint)
+float LargestSide(Texture2D<float> image)
 {
 	uint width, height;
-	noise.GetDimensions(width, height);
-	const float mip = log2(max(footprint * max(width, height), 1.0));
+	image.GetDimensions(width, height);
+	return max(width, height);
+}
+
+float LargestSide(Texture3D<unorm float4> image)
+{
+	uint width, height, depth;
+	image.GetDimensions(width, height, depth);
+	return max(max(width, height), depth);
+}
+
+// Statics, so a march asks for each size once and not at every step.
+static const float MiddleWarpSize = LargestSide(TexMiddleWarp);
+static const float MiddleCellSize = LargestSide(TexMiddleCell);
+static const float ShapeNoiseSize = LargestSide(TexCloudShapeNoise);
+
+float MiddleDetailNoise(Texture2D<float> noise, float size, float2 uv, float footprint)
+{
+	const float mip = log2(max(footprint * size, 1.0));
 	return saturate(noise.SampleLevel(TileableSampler, uv, mip));
 }
 
@@ -107,13 +124,13 @@ float4 MiddleCloudColumn(float2 position, float footprint = 0.0, float bandFootp
 				// Move whole cells with a broad, filtered field. A UV-scale warp
 				// containing fine octaves folds the carrier into long thin ribbons.
 				const float warpFootprint = max(uvFootprint * MiddleCloudCells.x * 0.25, 0.125);
-				warp = (float2(MiddleDetailNoise(TexMiddleWarp, cellUV * 0.25 + 0.17, warpFootprint),
-							MiddleDetailNoise(TexMiddleWarp, cellUV * 0.25 + 0.63, warpFootprint)) *
+				warp = (float2(MiddleDetailNoise(TexMiddleWarp, MiddleWarpSize, cellUV * 0.25 + 0.17, warpFootprint),
+							MiddleDetailNoise(TexMiddleWarp, MiddleWarpSize, cellUV * 0.25 + 0.63, warpFootprint)) *
 							   2.0 -
 						   1.0) *
 				       (MiddleCloudCells.w * 0.125);
 			}
-			cell = MiddleDetailNoise(TexMiddleCell, cellUV + warp, uvFootprint * MiddleCloudCells.x);
+			cell = MiddleDetailNoise(TexMiddleCell, MiddleCellSize, cellUV + warp, uvFootprint * MiddleCloudCells.x);
 			// The shared cell source already has its own contrast/response.
 			// Do not square it again before the final volumetric shaping.
 		}
@@ -159,15 +176,14 @@ float4 MiddleShapeNoise(float3 position, float footprint, float dimensionalProfi
 	// Low NDF clouds suppress fine interior noise with profile * 3. Interpolate
 	// the mip continuously here: discrete profile bands would mark thin decks.
 	const float profileMip = saturate(dimensionalProfile) * 3.0;
-	uint width, height, depth;
 	[branch] if (info.useVoxelNoise != 0u)
 	{
+		uint width, height, depth;
 		NoiseVoxel.GetDimensions(width, height, depth);
 		const float mip = max(profileMip, log2(max(footprint * frequency * max(max(width, height), depth), 1.0)));
 		return NoiseVoxel.SampleLevel(TileableSampler, uv, mip);
 	}
-	TexCloudShapeNoise.GetDimensions(width, height, depth);
-	const float mip = max(profileMip, log2(max(footprint * frequency * max(max(width, height), depth), 1.0)));
+	const float mip = max(profileMip, log2(max(footprint * frequency * ShapeNoiseSize, 1.0)));
 	return TexCloudShapeNoise.SampleLevel(TileableSampler, uv, mip);
 }
 

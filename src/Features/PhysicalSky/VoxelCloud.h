@@ -47,41 +47,74 @@ struct VoxelCloudData
 };
 static_assert(sizeof(VoxelCloudData) == 96);
 
+struct VoxelCloudSet
+{
+	std::vector<VoxelCloudData> active;
+	float2 altitude = {};
+
+	uint32_t Count() const { return static_cast<uint32_t>(active.size()); }
+	bool Empty() const { return active.empty(); }
+	Util::ScreenRect ScreenRect(float bottomZ, uint32_t width, uint32_t height) const;
+};
+
 struct VoxelCloudManager
 {
 	static constexpr uint32_t kAssetSlots = 8;
+	/** @brief Reads the instance files on a worker. The last assets stay until then. */
 	void LoadInstances();
 	void Update(const SceneBlend& selection, const std::string& worldspace, bool enabled);
-	void Bind() const;
-	/** Load the shared noise independently of whether a voxel placement is active. */
-	ID3D11ShaderResourceView* Noise();
-	void UpdateLighting(ID3D11ComputeShader* shader, float3 direction);
+	/** Load the shared noise independently of whether a voxel placement is active. Null until a worker read it. */
+	const CloudFile& Noise();
+	/** @brief The first slice and the slice count of the lighting cache to build for the drawn clouds this frame, if any. */
+	std::optional<std::array<uint32_t, 2>> PlanLighting(const VoxelCloudSet& drawn, float3 direction);
+	/** @brief The run that builds the planned slices was committed. */
+	void LightingBuilt(uint32_t count);
+	const VoxelCloudSet& Clouds() const { return clouds; }
+	uint64_t MapSet() const { return mapSet; }
+	/** @brief The lighting cache is a new texture, so PlanLighting builds it all again. */
+	void InvalidateLighting() { lightingValid = false; }
 	void DrawSettings(SceneBlend& selection, const std::string& worldspace, float3 cameraMeters);
-	uint32_t Count() const { return static_cast<uint32_t>(active.size()); }
-	float2 Altitude() const { return altitude; }
-	Util::ScreenRect ScreenRect(float bottomZ, uint32_t width, uint32_t height) const;
+	// From t60 on: modeling 0-7, distance 0-7, the noise volume.
+	const std::array<CloudFile, kAssetSlots * 2 + 1>& Bindings() const { return bindings; }
+	const CloudFile& LoadedNoise() const { return noiseVoxel; }
+	// t85, null before the first placement.
+	CloudTexture Lighting() const { return lighting; }
 
 private:
+	// An asset's volumes (modeling, distance), or the noise volume.
+	struct Volumes
+	{
+		std::array<CloudFile, 2> files;
+		std::string error;
+	};
 	struct Resource
 	{
-		std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 2> views;
+		std::array<CloudFile, 2> files;
+		Util::FileRead<Volumes> read;
 		bool attempted = false;
 	};
+	struct AssetFiles
+	{
+		std::map<std::string, VoxelCloudAsset> assets;
+		std::string error;
+	};
+	static AssetFiles ReadAssets();
+	void TakeLoaded();
 	std::map<std::string, VoxelCloudAsset> assets;
 	std::map<std::string, Resource> resources;
-	std::vector<VoxelCloudData> active;
-	std::array<ID3D11ShaderResourceView*, kAssetSlots * 2 + 2> bindings{};
-	winrt::com_ptr<ID3D11ShaderResourceView> noiseVoxel;
+	VoxelCloudSet clouds;
+	uint64_t mapSet = 0;
+	std::array<CloudFile, kAssetSlots * 2 + 1> bindings{};
+	CloudFile noiseVoxel;
+	Util::FileRead<Volumes> noiseRead;
 	bool noiseAttempted = false;
-	eastl::unique_ptr<StructuredBuffer> data;
-	eastl::unique_ptr<Texture2D> lighting;
-	eastl::unique_ptr<ConstantBuffer> lightingConstants;
+	Util::FileRead<AssetFiles> assetRead;
+	CloudMap2D lighting;
 	std::vector<VoxelCloudData> lightingGeometry;
 	float3 lightingDirection{};
 	uint32_t lightingNextSlice = 0, lightingRemaining = 0;
 	bool lightingValid = false;
-	uint32_t capacity = 0;
-	float2 altitude = {};
+	uint32_t plannedSlices = 0;  // of the last PlanLighting
 	std::string key, error;
 	bool scanned = false;
 	Resource& LoadResource(const std::string& id, const VoxelCloudAsset& asset);

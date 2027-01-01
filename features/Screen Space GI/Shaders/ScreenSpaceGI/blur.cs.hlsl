@@ -1,6 +1,24 @@
 // FAST DENOISING WITH SELF-STABILIZING RECURRENT BLURS
 // 	https://developer.download.nvidia.com/video/gputechconf/gtc/2020/presentations/s22699-fast-denoising-with-self-stabilizing-recurrent-blurs.pdf
 
+#define ORG_SHARED_CONSTANTS
+#include "Common/OrgResources.hlsli"
+
+#define BLUR_RESOURCES(X)                               \
+	X(SHARED, ConstantBuffer, Shared, 0)                \
+	X(EXTERN, SSGIConstants, SsgiConstants, 1)          \
+	X(EXTERN, SamplerState, samplerPointClamp, 0)       \
+	X(EXTERN, SamplerState, samplerLinearClamp, 1)      \
+	X(SRV, Texture2D<half>, srcDepth, 0)                \
+	X(SRV, Texture2D<half4>, srcNormalRoughness, 1)     \
+	X(SRV, Texture2D<unorm float>, srcAccumFrames, 2)   \
+	X(SRV, Texture2D<float4>, srcIlY, 3)                \
+	X(SRV, Texture2D<float2>, srcIlCoCg, 4)             \
+	X(UAV, RWTexture2D<unorm float>, outAccumFrames, 0) \
+	X(UAV, RWTexture2D<float4>, outIlY, 1)              \
+	X(UAV, RWTexture2D<float2>, outIlCoCg, 2)
+ORG_PUSH_BLOCK(BLUR_RESOURCES(ORG_HANDLE))
+
 #include "Common/FastMath.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
@@ -8,15 +26,7 @@
 #include "Common/Random.hlsli"
 #include "ScreenSpaceGI/common.hlsli"
 
-Texture2D<half> srcDepth : register(t0);
-Texture2D<half4> srcNormalRoughness : register(t1);
-Texture2D<unorm float> srcAccumFrames : register(t2);  // maybe half-res
-Texture2D<float4> srcIlY : register(t3);               // maybe half-res
-Texture2D<float2> srcIlCoCg : register(t4);            // maybe half-res
-
-RWTexture2D<unorm float> outAccumFrames : register(u0);
-RWTexture2D<float4> outIlY : register(u1);
-RWTexture2D<float2> outIlCoCg : register(u2);
+BLUR_RESOURCES(ORG_RESOURCE)
 
 // samples = 8, min distance = 0.5, average samples on radius = 2
 static const float3 g_Poisson8[8] = {
@@ -52,29 +62,6 @@ float3x3 getBasis(float3 N)
 	return float3x3(T, B, N);
 }
 
-// D - Dominant reflection direction
-float2x3 getKernelBasis(float3 D, float3 N, float roughness = 1.0, float anisoFade = 1.0)
-{
-	float3x3 basis = getBasis(N);
-
-	float3 T = basis[0];
-	float3 B = basis[1];
-
-	float NoD = dot(N, D);
-	if (NoD < 0.999) {
-		float3 R = reflect(-D, N);
-		T = normalize(cross(N, R));
-		B = cross(R, T);
-
-		float skewFactor = lerp(0.5 + 0.5 * roughness, 1.0, NoD);
-		skewFactor = lerp(skewFactor, 1.0, anisoFade);
-
-		B /= skewFactor;
-	}
-
-	return float2x3(T, B);
-}
-
 // TODO: spinning blur
 float2x2 getRotationMatrix(float noise)
 {
@@ -87,9 +74,9 @@ float2x2 getRotationMatrix(float noise)
 	// Early exit if dispatch thread is outside frame bounds
 	if (any(dtid >= uint2(OUT_FRAME_DIM)))
 		return;
-	const float2 frameScale = FrameDim * RcpTexDim;
+	const float2 frameScale = SsgiFrame.FrameDim * SsgiFrame.RcpTexDim;
 
-	float radius = BlurRadius;
+	float radius = SsgiFrame.BlurRadius;
 #ifdef TEMPORAL_DENOISER
 	float accumFrames = srcAccumFrames[dtid];
 	radius = lerp(radius, 2, 1 / (1 + accumFrames * 255));
@@ -103,15 +90,16 @@ float2x2 getRotationMatrix(float noise)
 	float3 pos = ScreenToViewPosition(screenPos, depth);
 	float3 normal = GBuffer::DecodeNormal(FULLRES_LOAD(srcNormalRoughness, dtid, uv * frameScale, samplerLinearClamp).xy);
 
-	const float2 pixelDirRBViewspaceSizeAtCenterZ = depth.xx * NDCToViewMul.xy * RCP_OUT_FRAME_DIM;
+	const float2 pixelDirRBViewspaceSizeAtCenterZ = depth.xx * SsgiFrame.NDCToViewMul.xy * RCP_OUT_FRAME_DIM;
 	const float worldRadius = radius * pixelDirRBViewspaceSizeAtCenterZ.x;
-	float2x3 TvBv = getKernelBasis(normal, normal);  // D = N
+	const float3x3 basis = getBasis(normal);
+	float2x3 TvBv = float2x3(basis[0], basis[1]);
 	float halfAngle = Math::HALF_PI;
 
 	TvBv[0] *= worldRadius;
 	TvBv[1] *= worldRadius;
 #ifdef TEMPORAL_DENOISER
-	halfAngle *= 1 - lerp(0, 0.8, sqrt(saturate(accumFrames * 255 / (float)MaxAccumFrames)));
+	halfAngle *= 1 - lerp(0, 0.8, sqrt(saturate(accumFrames * 255 / (float)SsgiFrame.MaxAccumFrames)));
 #endif
 
 	const float4 ilY = srcIlY[dtid];
@@ -131,34 +119,34 @@ float2x2 getRotationMatrix(float noise)
 		float3 viewSamplePos = pos + TvBv[0] * poissonOffset.x + TvBv[1] * poissonOffset.y;
 		float2 screenPosSample = FrameBuffer::ViewToUV(viewSamplePos);
 
-		if (any(screenPosSample < 0) || any(screenPosSample > 1)) {
+		// One test: DXC makes a branch of each side of an ||.
+		if (any(min(screenPosSample, 1 - screenPosSample) < 0)) {
 			continue;
 		}
 
 		float2 uvSample = screenPosSample;
-		uvSample = (floor(uvSample * OUT_FRAME_DIM) + 0.5) * RCP_OUT_FRAME_DIM;  // Snap to the pixel centre
+		// Snap to the texel centre, inside the frame GI wrote.
+		uvSample = (min(floor(uvSample * OUT_FRAME_DIM), OutFrameLastTexel()) + 0.5) * RCP_OUT_FRAME_DIM;
 
-		float depthSample = srcDepth.SampleLevel(samplerPointClamp, uvSample * frameScale, RES_MIP);
+		float depthSample = srcDepth.SampleLevel(samplerPointClamp, uvSample * DEPTH_CHAIN_SCALE, RES_MIP);
 		float3 posSample = ScreenToViewPosition(screenPosSample, depthSample);
 
 		float4 normalRoughnessSample = srcNormalRoughness.SampleLevel(samplerPointClamp, uvSample * frameScale, 0);
 		float3 normalSample = GBuffer::DecodeNormal(normalRoughnessSample.xy);
 
 		// geometry weight
-		w *= saturate(1 - abs(dot(normal, posSample - pos)) * DistanceNormalisation);
+		w *= saturate(1 - abs(dot(normal, posSample - pos)) * SsgiFrame.DistanceNormalisation);
 		// normal weight
 		w *= 1 - saturate(FastMath::acosFast4(saturate(dot(normalSample, normal))) / halfAngle);
 
 		w = max(w, 0.01);
 
-		if (w > 1e-8) {
-			ySum += srcIlY.SampleLevel(samplerPointClamp, uvSample * OUT_FRAME_SCALE, 0) * w;
-			coCgSum += srcIlCoCg.SampleLevel(samplerPointClamp, uvSample * OUT_FRAME_SCALE, 0) * w;
+		ySum += srcIlY.SampleLevel(samplerPointClamp, uvSample * INTERNAL_FRAME_SCALE, 0) * w;
+		coCgSum += srcIlCoCg.SampleLevel(samplerPointClamp, uvSample * INTERNAL_FRAME_SCALE, 0) * w;
 #if defined(TEMPORAL_DENOISER)
-			fSum += srcAccumFrames.SampleLevel(samplerPointClamp, uvSample * OUT_FRAME_SCALE, 0) * w;
+		fSum += srcAccumFrames.SampleLevel(samplerPointClamp, uvSample * INTERNAL_FRAME_SCALE, 0) * w;
 #endif
-			wSum += w;
-		}
+		wSum += w;
 	}
 
 	outIlY[dtid] = ySum / wSum;

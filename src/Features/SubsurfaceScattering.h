@@ -2,6 +2,7 @@
 
 #include "Buffer.h"
 #include "Utils/Game.h"
+#include "Utils/Setting.h"
 
 #define SSSS_N_SAMPLES 21
 
@@ -9,6 +10,8 @@
 struct SubsurfaceScattering : Feature
 {
 public:
+	SubsurfaceScattering();
+
 	struct DiffusionProfile
 	{
 		float BlurRadius;
@@ -26,9 +29,9 @@ public:
 
 	struct Settings
 	{
-		uint EnableCharacterLighting = false;
-		float CharacterLightingStrength = 1.0f;
-		int SSMode = 1;
+		CS::Setting<std::uint32_t> EnableCharacterLighting = 0;
+		CS::Setting<float> CharacterLightingStrength = 1.0f;
+		CS::Setting<int> SSMode = 1;
 		int ScatterMode = kPreAndPostScatter;
 		DiffusionProfile BaseProfile{ 1.0f, 1.0f, { 0.48f, 0.41f, 0.28f }, { 0.56f, 0.56f, 0.56f } };
 		DiffusionProfile HumanProfile{ 1.0f, 1.0f, { 0.48f, 0.41f, 0.28f }, { 1.0f, 0.37f, 0.3f } };
@@ -47,6 +50,21 @@ public:
 	};
 	STATIC_ASSERT_ALIGNAS_16(Kernel);
 
+	/**
+	 * @brief Where the passes run: up to kMax rects that do not overlap, each starting on an 8x8 group. Characters far apart get a rect each,
+	 * so the passes skip the pixels between them.
+	 */
+	struct SkinRects
+	{
+		static constexpr std::size_t kMax = 8;
+
+		std::array<Util::ScreenRect, kMax> rects{};
+		std::size_t count = 0;
+
+		/** @brief Covers a_rect too, with at most a_limit rects: it joins the rects it overlaps, or the one that grows least. */
+		void Add(Util::ScreenRect a_rect, std::size_t a_limit = kMax);
+	};
+
 	struct alignas(16) BlurCB
 	{
 		Kernel BaseKernel;
@@ -59,50 +77,23 @@ public:
 		uint pad;
 		float4 MeanFreePathBase;
 		float4 MeanFreePathHuman;
-		uint DispatchOrigin[2]{};
-		uint padOrigin[2]{};
+		uint SkinRects[SkinRects::kMax][4];
 	};
 	STATIC_ASSERT_ALIGNAS_16(BlurCB);
 
-	ConstantBuffer* blurCB = nullptr;
 	BlurCB blurCBData{};
 
 	/** @brief Kernel offset range of the separable blur, in kernel units. */
 	static constexpr float kKernelRange = SSSS_N_SAMPLES > 20 ? 3.0f : 2.0f;
 
-	/** @brief World-space bounding spheres of the faces drawn this frame. */
-	struct SkinBounds
-	{
-		std::vector<RE::NiBound> spheres;  ///< One bound per facegen pass.
-		bool fullScreen = false;
-
-		/** @brief Returns true when no face was drawn. */
-		[[nodiscard]] bool Empty() const { return !fullScreen && spheres.empty(); }
-		/** @brief Forgets the frame's faces, keeping the storage. */
-		void Clear()
-		{
-			spheres.clear();
-			fullScreen = false;
-		}
-		/**
-		 * @brief Records a geometry's world bound, or flags the frame full screen if the bound is unusable.
-		 * @param a_geometry The face geometry being drawn.
-		 */
-		void Add(RE::BSGeometry* a_geometry);
-	};
-
-	bool validMaterial = true;
 	bool updateKernels = true;
-	SkinBounds skinBounds;
+	/**
+	 * @brief The render size pixels that hold the frame's skin, in at most a_limit rects, with a_reach world units around each object. The
+	 * whole render size while an object's bound is unknown, none when no skin is in view. Set at Drawcall Limit Fix's install. It
+	 * takes the list its colour commit made, so it answers once a frame. Render thread.
+	 */
+	SkinRects (*skinRects)(float a_reach, std::size_t a_limit) = nullptr;
 
-	Texture2D* blurHorizontalTemp = nullptr;
-	Texture2D* diffuseNoAlbedoTex = nullptr;
-
-	ID3D11ComputeShader* prepassSS = nullptr;
-	ID3D11ComputeShader* prepassBurleySS = nullptr;
-	ID3D11ComputeShader* horizontalSSBlur = nullptr;
-	ID3D11ComputeShader* verticalSSBlur = nullptr;
-	ID3D11ComputeShader* burleySS = nullptr;
 	RE::BGSKeyword* isBeastRaceKeyword = nullptr;
 
 	virtual inline std::string GetName() override { return "Subsurface Scattering"; }
@@ -125,10 +116,12 @@ public:
 
 	bool HasShaderDefine(RE::BSShader::Type) override { return true; };
 
-	/** @brief Creates GPU resources including constant buffers and temporary render textures. */
 	virtual void SetupResources() override;
-	/** @brief Resets per-frame state including character lighting and kernel recalculation. */
+	/** @brief Makes the kernels again after a settings change. */
 	virtual void Reset() override;
+
+	/** @brief Writes the adopted settings into the engine's character light. Main thread, once per game update after the capture. */
+	void ApplyCharacterLight(bool a_enabled, float a_strength);
 	virtual void RestoreDefaultSettings() override;
 
 	/** @brief Draws the ImGui settings panel for Subsurface Scattering configuration. */
@@ -158,58 +151,17 @@ public:
 	 */
 	void CalculateKernel(DiffusionProfile& a_profile, Kernel& kernel);
 
-	/**
-	 * @brief Returns how far the separable blur can read from a skin pixel, as a world-space box padding.
-	 * @return Zero for Burley, whose reads are gated by the skin mask.
-	 */
-	float GetDispatchPadding() const;
+	/** @brief This frame's constants. a_mode: the SSMode the passes run (0 separable, 1 Burley). */
+	BlurCB BuildBlurConstants(int a_mode);
 
-	/**
-	 * @brief Resolves the screen rectangle the compute passes must cover.
-	 * @return The padded union of the faces drawn this frame in render-area pixels, or the whole render area.
-	 */
-	Util::ScreenRect GetDispatchRect() const;
-
-	/** @brief Dispatches the SSS blur compute shaders (prepass, horizontal, vertical or Burley). */
-	void DrawSSS();
+	/** @brief The render size pixels the passes run over: the frame's skin, and around it what the blur reads. Once a frame, as skinRects. */
+	SkinRects FrameSkinRects(int a_mode) const;
 
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 
-	/** @brief Releases all cached compute shaders for recompilation. */
-	virtual void ClearShaderCache() override;
-	/** @brief Returns the diffuse extraction prepass compute shader, compiling on first use. */
-	ID3D11ComputeShader* GetComputeShaderPrepass();
-	/** @brief Returns the horizontal separable SSS blur compute shader, compiling on first use. */
-	ID3D11ComputeShader* GetComputeShaderHorizontalBlur();
-	/** @brief Returns the vertical separable SSS blur compute shader, compiling on first use. */
-	ID3D11ComputeShader* GetComputeShaderVerticalBlur();
-	/** @brief Returns the Burley SSS compute shader, compiling on first use. */
-	ID3D11ComputeShader* GetComputeShaderBurley();
-
 	/** @brief Looks up the beast race keyword after game data is loaded. */
 	virtual void DataLoaded() override;
-	/** @brief Installs the BSLightingShader geometry setup hook after plugin load. */
-	virtual void PostPostLoad() override;
-
-	/**
-	 * @brief Detects face/face-gen materials and flags beast race status for shader permutations.
-	 * @param Pass The render pass being set up.
-	 */
-	void BSLightingShader_SetupSkin(RE::BSRenderPass* Pass);
-
-	struct Hooks
-	{
-		struct BSLightingShader_SetupGeometry
-		{
-			static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		static void Install()
-		{
-			stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
-			logger::info("[SSS] Installed hooks");
-		}
-	};
+	virtual void FormsUnloading() override;
+	virtual void FormsReloaded() override;
 };

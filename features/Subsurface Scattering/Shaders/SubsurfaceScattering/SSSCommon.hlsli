@@ -6,11 +6,15 @@
 
 #define SSSS_N_SAMPLES 21
 
+#define SSS_MAX_SKIN_RECTS 8  // Mirrors SkinRects::kMax
+
 #define SSS_SCATTER_MODE_PRE 0
 #define SSS_SCATTER_MODE_POST 1
 #define SSS_SCATTER_MODE_PRE_POST 2
 
-cbuffer PerFrameSSS : register(b1)
+// The pass constants. Must match SubsurfaceScattering::BlurCB. Each shader lists them as the CBUFFER
+// entry PerFrameSSS , a view of the execution's latch region (SubsurfaceScatteringPasses.cpp).
+struct SSSConstants
 {
 	float4 Kernels[SSSS_N_SAMPLES + SSSS_N_SAMPLES];
 	float4 BaseProfile;
@@ -21,8 +25,22 @@ cbuffer PerFrameSSS : register(b1)
 	uint pad;
 	float4 MeanFreePathBase;
 	float4 MeanFreePathHuman;
-	uint2 DispatchOrigin;
+	// Left, top, right and bottom of the pixels each dispatch runs over: skin and the reach of the blur. They do not overlap.
+	uint4 SkinRects[SSS_MAX_SKIN_RECTS];
 };
+
+// The rect of this dispatch.
+#define SSS_SKIN_RECT ORG_CB(PerFrameSSS).SkinRects[SkinRectIndex]
+
+// One kernel sample. The blur indexes the kernels by a value known only at run time, so they are read in place: a copy of the
+// array would go to scratch memory.
+#define SSSKernel(i) ORG_CB(PerFrameSSS).Kernels[i]
+
+/** Whether the extraction covered a pixel. ColorTexture holds nothing defined outside. */
+bool SSSInSkinRect(uint2 pixel, uint4 rect)
+{
+	return all(pixel >= rect.xy) && all(pixel < rect.zw);
+}
 
 float3 SSSDecodeAlbedo(float3 encodedAlbedo)
 {

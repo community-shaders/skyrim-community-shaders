@@ -1,7 +1,9 @@
 #pragma once
 
 #include "Buffer.h"
+#include "Snapshot/FrameSnapshot.h"
 
+#include <atomic>
 #include <chrono>
 
 struct AtmosphericOptics : Feature
@@ -73,7 +75,29 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(CommonBufferData);
 	static_assert(sizeof(CommonBufferData) == 64, "AtmosphericOptics::CommonBufferData must match AtmosphericOpticsSettings in SharedData.hlsli");
 
-	/** @brief Packs the current display and strength for the shared feature constant buffer. */
+	/** @brief The sky, weather and moon values the halos follow. */
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::AtmosphericOptics;
+
+		bool inOtherRealm = false;  // Util::kOtherRealms
+		bool sky = false;           // without it the values below are 0 and the moons send nothing
+		bool night = false;
+		bool front = false;
+		float skyStrength = 0.0f;    // GetSkyStrength
+		float cloudiness = 0.0f;     // GetCloudiness
+		float coronaWeather = 0.0f;  // GetCoronaWeather through the transition
+		float masserLight = 0.0f;    // GetMoonLight
+		float secundaLight = 0.0f;
+		bool operator==(const Block&) const = default;
+	};
+
+	/** @brief Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
+
+	virtual void PostPostLoad() override;
+
+	/** @brief Render thread. Reads only the adopted snapshot. */
 	CommonBufferData GetCommonBufferData();
 
 	virtual void DrawSettings() override;
@@ -86,17 +110,17 @@ private:
 	/** @brief How well a weather carries ice halos, 0 to 1: none in rain or thick cloud, strongest on cold clear days. */
 	static float GetWeatherStrength(const RE::TESWeather* a_weather, float a_coldness);
 
-	/** @brief Weather strength blended through the current weather transition. */
-	float GetSkyStrength();
+	/** @brief Weather strength blended through the current weather transition, 0 out of the full sky. Game thread. */
+	float GetSkyStrength(const RE::Sky& a_sky, const RE::PlayerCharacter* a_player);
 
-	/** @brief This day's or night's display and look; o_spell is how much of it the passing cirrus shows right now, 0 to 1. */
-	DayType GetDay(Display& o_display, float& o_spell) const;
+	/** @brief The look of the day or night at a_days (days passed); o_spell is how much of it the passing cirrus shows now, 0 to 1. */
+	DayType GetDay(const Block& a_frame, float a_days, Display& o_display, float& o_spell) const;
 
-	/** @brief In-game day number, rolling over at midnight; an offset of 0.5 rolls at noon, so a night keeps one number. */
-	static uint32_t GetDayIndex(float a_offset = 0.0f);
+	/** @brief The day number at a_days, rolling over at midnight; an offset of 0.5 rolls at noon, so a night keeps one number. */
+	static uint32_t GetDayIndex(float a_days, float a_offset = 0.0f);
 
 	/** @brief Fills the moon light, corona and moon halo values. */
-	void SetMoons(CommonBufferData& o_data) const;
+	void SetMoons(const Block& a_frame, float a_days, CommonBufferData& o_data) const;
 
 	/** @brief Thin water cloud that can carry a corona round the moons, from the weather. */
 	static float GetCoronaWeather(const RE::TESWeather* a_weather);
@@ -104,12 +128,15 @@ private:
 	/** @brief Below this the halos count as off and the shader skips them. */
 	static constexpr float kMinStrength = 1.0f / 255.0f;
 
+	// Render thread.
 	float strength = 0.0f;  // last strength sent to the shader, eased so it never pops
 	Display shown{};        // last display sent to the shader, eased the same way
 	std::chrono::steady_clock::time_point lastUpdate{};
+	float lastDays = 0.0f;                        // days passed at the last update, to spot time skips
+	std::atomic<DayType> today{ DayType::None };  // for the menu
+	// Game thread (Capture).
 	const RE::TESObjectCELL* coldnessCell = nullptr;  // only compared, never read
 	float coldness = 0.0f;
-	float lastDays = 0.0f;                               // days passed at the last update, to spot time skips
 	const RE::TESWorldSpace* realmWorldspace = nullptr;  // only compared, never read
 	bool inOtherRealm = false;
 };

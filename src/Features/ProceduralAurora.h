@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Buffer.h"
+#include "Snapshot/FrameSnapshot.h"
+#include "Utils/Setting.h"
 
 #include <atomic>
 #include <chrono>
@@ -8,6 +10,9 @@
 struct ProceduralAurora : Feature
 {
 public:
+	/** @brief Binds the settings the game thread reads. */
+	ProceduralAurora();
+
 	virtual inline std::string GetName() override { return "Procedural Aurora"; }
 	virtual std::string GetDisplayName() override { return T("feature.procedural_aurora.name", "Procedural Aurora"); }
 	virtual inline std::string GetShortName() override { return "ProceduralAurora"; }
@@ -33,7 +38,7 @@ public:
 
 	struct Settings
 	{
-		bool Enabled = true;
+		CS::Setting<bool> Enabled = true;  // the game thread reads it adopted
 		float Brightness = 0.92f;
 		float Speed = 0.3f;  // real auroras drift slowly; storms speed up on their own
 		float RayStrength = 0.3f;
@@ -89,7 +94,22 @@ public:
 	/** @brief Whether the procedural aurora replaces the vanilla one; off while Effects 11 owns the aurora. */
 	bool IsActive() const;
 
-	/** @brief Packs the settings for the shared feature constant buffer (SharedData::proceduralAuroraSettings). */
+	/** @brief What OnSkyUpdate read on the game thread. */
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::ProceduralAurora;
+
+		float vanillaVisibility = 0.0f;  // the ribbons' material alpha, 0 to 1
+		bool inOtherRealm = false;       // a realm in DisabledWorldspaces, or a weather with its own aurora
+		bool operator==(const Block&) const = default;
+	};
+
+	/** @brief Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
+
+	virtual void PostPostLoad() override;
+
+	/** @brief The block of SharedData::proceduralAuroraSettings. It advances the animation clock, so FeatureBuffer.cpp asks once a render. */
 	CommonBufferData GetCommonBufferData();
 
 	/** @brief Draws the settings: a few simple choices, each with a Custom option that opens its exact sliders. */
@@ -117,18 +137,19 @@ private:
 		int colorPreset = -1;  // -1: the colors from the settings
 	};
 
-	/** @brief Rolls the current night's storm level and colors from the in-game day count. */
+	/** @brief The storm level and colors of the snapshot's night. */
 	Night GetNight() const;
 
-	/** @brief In-game night number; it rolls over at noon so a night keeps its look past midnight. */
+	/** @brief Rolls over at noon, so a night keeps its look past midnight. 0 before the first snapshot. */
 	static uint32_t GetNightIndex();
 
-	/** @brief Index of the color preset the current colors match, or -1 for custom colors. */
-	int MatchPreset() const;
+	/** @brief -1 for custom colors. */
+	static int MatchPreset(const Settings& a_settings);
 
 	/** @brief Copies a color preset into the settings. */
 	void ApplyPreset(int index);
-	bool IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const;
+	/** @brief Any thread. Hands settings.DisabledWorldspaces to the game thread. */
+	void PublishDisabledWorldspaces();
 
 	/** @brief Draws the Tonight summary and the Preview button. */
 	void DrawTonight(const Night& night);
@@ -145,12 +166,10 @@ private:
 	double lastGameDays = -1.0;                    // day count last frame, to spot time jumps
 	std::atomic<float> vanillaVisibility{ 0.0f };  // vanilla fade read in OnSkyUpdate: the ribbons' material alpha, 0 to 1
 	bool ribbonsCulled = false;                    // whether OnSkyUpdate last culled the vanilla ribbons
-	std::atomic<bool> inOtherRealm{ false };       // disabled worldspace or a weather with its own always-visible aurora
-	bool worldspaceDisabled = false;               // the player's worldspace is in DisabledWorldspaces
-	mutable std::mutex worldspaceListMutex;        // settings.DisabledWorldspaces: edited on the render thread, read in OnSkyUpdate
-	std::atomic<bool> realmListChanged{ true };    // DisabledWorldspaces changed, so OnSkyUpdate checks it again
-	RE::TESWorldSpace* lastWorldspace = nullptr;   // worldspace OnSkyUpdate last checked
-	float curtainCount = 0.0f;                     // curtains sent to the shader, eased toward the setting so they fade
+	// Game thread.
+	Util::WorldspaceFilter disabledWorldspaces;  // settings.DisabledWorldspaces
+	bool inOtherRealm = false;                   // the player's worldspace is disabled, or the weather has its own always-visible aurora
+	float curtainCount = 0.0f;                   // curtains sent to the shader, eased toward the setting so they fade
 
 	// Menu state: which rows show Custom though their values match a choice, and the preview
 	bool customColors = false;
