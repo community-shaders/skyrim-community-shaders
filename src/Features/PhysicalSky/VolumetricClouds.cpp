@@ -703,13 +703,16 @@ static constexpr struct
 
 bool PhysicalSky::EnsureVolumetricScreenResources()
 {
-	if (texVolTr) {
-		assert(std::ranges::all_of(kScreenTargets, [this](const auto& target) { return this->*target.texture != nullptr; }));
-		return true;
-	}
-
 	D3D11_TEXTURE2D_DESC mainDesc;
 	REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&mainDesc);
+	if (texVolTr) {
+		assert(std::ranges::all_of(kScreenTargets, [this](const auto& target) { return this->*target.texture != nullptr; }));
+		if (texVolTr->desc.Width == mainDesc.Width && texVolTr->desc.Height == mainDesc.Height)
+			return true;
+		// The game creates its render targets again when the screen changes size.
+		ReleaseVolumetricScreenResources();
+	}
+
 	try {
 		for (const auto& target : kScreenTargets)
 			this->*target.texture = CreateCloudTexture(mainDesc.Width, mainDesc.Height, target.format, target.name);
