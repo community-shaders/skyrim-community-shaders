@@ -107,8 +107,10 @@ namespace DCLF::Features::Effects
 	/** @brief The engine binds the depth copy at t3 for a Soft pass. */
 	inline constexpr std::uint32_t kSoftDepthRegister = 118;
 
-	// Shares bit 3 with refraction, which an effect record never has.
+	// They share bits 3 and 4 with refraction, which an effect record never has.
 	inline constexpr std::uint32_t kRecordEffectSuppressEmittance = 1u << 3;
+	/** @brief The record's alpha reference is a blood effect's threshold alone: its draw has no alpha test. */
+	inline constexpr std::uint32_t kRecordEffectUntestedAlphaRef = 1u << 4;
 
 	/** @brief PropertyRecord::feature. */
 	inline constexpr std::uint32_t kEffectHasSourcePath = 1u << 0;

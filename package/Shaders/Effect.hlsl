@@ -879,13 +879,24 @@ cbuffer PerGeometry : register(b2)
 	float4 MembraneVars : packoffset(c11);
 };
 
+// The reference the discard compares with, 0 without an alpha test. A blood record holds its threshold also without one, for its colour.
+float DCLFEffectAlphaTestRef()
+{
+	const DCLFObjectRecord record = DCLFObjects[DCLFObjectIndex];
+#		if defined(BLOOD)
+	return (record.DCLFRecordFlags & kDCLFRecordUntestedAlphaRef) ? 0.0 : record.AlphaTestRef;
+#		else
+	return record.AlphaTestRef;
+#		endif
+}
+
 // PropertyColor is the property's emittance colour and the material's alpha times the object's fade.
 #		if defined(DCLF_PULLED)
 static float AlphaTestRefRS;
 static float4 PropertyColor;
 static bool DCLFSuppressExternalEmittance;
 #		else
-static const float AlphaTestRefRS = DCLFObjects[DCLFObjectIndex].AlphaTestRef;
+static const float AlphaTestRefRS = DCLFEffectAlphaTestRef();
 static const float4 PropertyColor = float4(DCLFShading[DCLFObjectIndex].EmitColor.xyz,
 	DCLFShading[DCLFObjectIndex].MaterialData.z* DCLFAlphaFade(DCLFObjectIndex, (DCLFObjectWord & 0x40000000u) != 0));
 static const bool DCLFSuppressExternalEmittance = (DCLFObjects[DCLFObjectIndex].DCLFRecordFlags & kDCLFRecordSuppressEmittance) != 0;
@@ -1289,7 +1300,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	if defined(BLOOD)
 #		if defined(DCLF_BINDLESS)
 	// The alpha property's threshold / 255 and the frame's two globals.
-	const float4 bloodRef = float4(AlphaTestRefRS, DCLFEffectBlood.yz, 0);
+	const float4 bloodRef = float4(DCLFObjects[DCLFObjectIndex].AlphaTestRef, DCLFEffectBlood.yz, 0);
 #		else
 	const float4 bloodRef = AlphaTestRef;
 #		endif
@@ -1691,7 +1702,7 @@ PS_OUTPUT DCLFPulledPixel(PS_INPUT input, uint a_instance)
 	DCLFDrawStatics(DCLFDrawSequence(a_instance));
 	if (DCLFViewBits.x & kDCLFViewReflection)
 		Permutation::ExtraShaderDescriptor |= Permutation::ExtraFlags::InReflection;
-	AlphaTestRefRS = DCLFObjects[DCLFObjectIndex].AlphaTestRef;
+	AlphaTestRefRS = DCLFEffectAlphaTestRef();
 	PropertyColor = float4(DCLFShading[DCLFObjectIndex].EmitColor.xyz,
 		DCLFShading[DCLFObjectIndex].MaterialData.z * DCLFAlphaFade(DCLFObjectIndex, (DCLFObjectWord & 0x40000000u) != 0));
 	DCLFSuppressExternalEmittance = (DCLFObjects[DCLFObjectIndex].DCLFRecordFlags & kDCLFRecordSuppressEmittance) != 0;

@@ -27,7 +27,8 @@ namespace DCLF::Features::Effects
 			.build = Api::ProgramBuild::ForwardOrDecal,
 			.rootViewsForwardOnly = true,
 			.records = { .suppressEmittance = kRecordEffectSuppressEmittance,
-				.alphaRefPassBits = EffectFlag::Blood },
+				.alphaRefPassBits = EffectFlag::Blood,
+				.untestedAlphaRef = kRecordEffectUntestedAlphaRef },
 			.programSource = &EffectShader,
 		});
 	}
