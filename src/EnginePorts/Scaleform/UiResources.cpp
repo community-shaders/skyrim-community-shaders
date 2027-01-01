@@ -700,6 +700,8 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 				uploads.queue.pop_front();
 			}
 		}
+		std::uint64_t applied = g_appliedSequence.load(std::memory_order_relaxed);
+		while (applied < a_sequence && !g_appliedSequence.compare_exchange_weak(applied, a_sequence, std::memory_order_relaxed)) {}
 		if (ready.empty())
 			return;
 		auto* context = Context();
@@ -717,8 +719,6 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			context->UpdateSubresource(upload.texture.get(), upload.subresource, upload.whole ? nullptr : &upload.box, upload.bytes.data(), upload.rowPitch, 0);
 			textures->push_back(std::move(upload.texture));
 		}
-		std::uint64_t applied = g_appliedSequence.load(std::memory_order_relaxed);
-		while (applied < a_sequence && !g_appliedSequence.compare_exchange_weak(applied, a_sequence, std::memory_order_relaxed)) {}
 		RenderGraphRuntime::Get().ReleaseAtFrameEnd(std::move(textures));
 	}
 
