@@ -890,8 +890,15 @@ namespace SceneRenderer
 				// Released while building. One used again since builds twice, and the first build in is taken.
 				if (found == a_family.entries.end() || found->second.Built() || found->second.failed)
 					return;
-				if (!a_build.build.payload)
+				if (!a_build.build.payload) {
+					// Of shader files from before a reload, which the lane has followed since: nothing but this would ask for the new ones.
+					if (a_build.live->builtFor < ShaderPrograms::Get().FollowedSources()) {
+						a_family.entries.erase(found);
+						lane.dirty = true;
+						return TryRequest(a_build.key);
+					}
 					return FailKey(a_family, a_build.key, a_build.what, a_build.build.error);
+				}
 				a_admit(a_build.key, found->second, LivePipeline{ a_build.build.payload, RegisterLive(a_build.live, a_build.build.payload) });
 				lane.dirty = true;
 				a_family.counters.NoteReady();

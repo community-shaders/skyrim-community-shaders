@@ -253,6 +253,9 @@ namespace SceneRenderer
 		/** @brief The pipeline lane, before UpdateLane. Drops every entry and returns true when a shader reload moved the sources. */
 		bool FollowSources();
 
+		/** @brief Pipeline lane. The sources generation that Find's programs are of, as of the last FollowSources. */
+		std::uint64_t FollowedSources() const { return programsGeneration; }
+
 		/** @brief Any thread. */
 		static std::uint64_t CurrentSourcesGeneration();
 		/** @brief Any thread. Whether a shader hot reload ran in this session, so a shader that doesn't compile may be an edit in progress. */
