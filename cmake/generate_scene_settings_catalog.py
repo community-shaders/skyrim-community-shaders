@@ -637,10 +637,18 @@ def collect_struct_bodies(paths: list[Path]) -> dict[str, list[str]]:
     return bodies
 
 
+# A CS::Setting<T> member is its T to the catalog. Its value is its first member, so the
+# member's address is the value's address, and the JSON holds the plain value.
+SETTING_WRAPPER_RE = re.compile(r"(?:::)?CS\s*::\s*Setting\s*<\s*(.+?)\s*>")
+
+
 def clean_type(type_name: str) -> str:
     type_name = re.sub(r"\b(const|volatile|mutable|static|inline|constexpr)\b", "", type_name)
     type_name = type_name.replace("&", "").replace("*", "").strip()
     type_name = re.sub(r"\s+", " ", type_name)
+    wrapped = SETTING_WRAPPER_RE.fullmatch(type_name)
+    if wrapped:
+        type_name = clean_type(wrapped.group(1))
     return type_name
 
 
@@ -667,6 +675,10 @@ def parse_field_statement(raw_statement: str) -> tuple[str, str] | None:
     match = re.match(r"(.+?)\s+([A-Za-z_]\w*)$", statement)
     if not match:
         return None
+    # A CS::Setting<T> keeps its wrapper here, so an access into a struct T can go through the value.
+    # Every reader of the type calls clean_type, which unwraps it.
+    if SETTING_WRAPPER_RE.search(match.group(1)):
+        return match.group(2), f"CS::Setting<{clean_type(match.group(1))}>"
     return match.group(2), clean_type(match.group(1))
 
 
@@ -1146,7 +1158,7 @@ def collect_component_persisted_controls(
         persisted = {}
         for pair in re.finditer(
                 r'\{\s*"([^"]+)"\s*,\s*([A-Za-z_]\w*)\s*->\s*'
-                r'([A-Za-z_]\w*)\s*\}', method_bodies["SaveSettings"]):
+                r'([A-Za-z_]\w*)\s*(?:\.\s*Get\s*\(\s*\))?\s*\}', method_bodies["SaveSettings"]):
             container = aliases.get(pair.group(2))
             if container in containers:
                 persisted.setdefault((container, pair.group(3)), set()).add(pair.group(1))
@@ -1162,8 +1174,9 @@ def collect_component_persisted_controls(
             arguments = split_args(draw_body[control.end():close])
             if len(arguments) < 2:
                 continue
+            # "&feat->enabled", or "feat->enabled" for a CS::Setting through Util::Checkbox.
             storage = re.fullmatch(
-                r"\s*&\s*([A-Za-z_]\w*)\s*->\s*([A-Za-z_]\w*)\s*",
+                r"\s*&?\s*([A-Za-z_]\w*)\s*->\s*([A-Za-z_]\w*)\s*",
                 arguments[1])
             if not storage or aliases.get(storage.group(1)) not in containers:
                 continue
@@ -1700,6 +1713,8 @@ def collect_local_setting_aliases(body: str) -> dict[str, tuple[str, ...]]:
     for match in pattern.finditer(mask_cpp_source(body)):
         expression = strip_integral_casts(
             unwrap_combo_proxy(re.sub(r"\s+", " ", match.group(3)), True))
+        # `auto& fb = *settings.Filmback.Raw();` edits a struct-valued CS::Setting in place.
+        expression = re.sub(r"^\*\s*(.+?)\s*\.\s*Raw\s*\(\s*\)$", r"\1", expression)
         setting_pattern = (
             r"((?:settings|debugSettings|[A-Za-z_]\w*Settings)\."
             r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*))")
@@ -3731,9 +3746,10 @@ def _project_standard_controls(
                     function, control.start(), *identity, kind, args, choices=choices), 3)
                 add_choices(identity, choices)
 
-            # A feature may draw an owned component's setting itself, e.g. `&component.settings.Enabled`.
+            # A feature may draw an owned component's setting itself, e.g. `&component.settings.Enabled`, or
+            # `component.settings.Enabled` for a CS::Setting through a Util control.
             container = re.search(
-                r"&\s*([A-Za-z_]\w*)\s*\.\s*settings\s*\.\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*$",
+                r"(?:&|^)\s*([A-Za-z_]\w*)\s*\.\s*settings\s*\.\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*$",
                 args[storage_index])
             component_owner = (
                 (component_containers or {}).get(function.owner, {}).get(container.group(1))
@@ -4338,7 +4354,13 @@ def nested_type_candidates(owner: str, field_type: str) -> list[str]:
 def build_entries(source_dir: Path) -> list[dict[str, object]]:
     src_paths = list((source_dir / "src").rglob("*.cpp")) + list((source_dir / "src").rglob("*.h"))
     src_paths += [source_dir / "src" / "TruePBR.cpp", source_dir / "src" / "TruePBR.h"]
-    src_paths = sorted({p for p in src_paths if p.exists()})
+    # The scene renderer's and Drawcall Limit Fix's trees have no scene settings (their switches are their own), and their
+    # namespaced helper structs reuse names a feature's settings components use (Camera): resolved by name, they would make
+    # those components ambiguous. DCLF's camera math (Snapshot/ShadowCameras.h, DCLF::ShadowCameras::Camera) lives outside
+    # the trees and is skipped the same way.
+    skipped = (source_dir / "src" / "Features" / "DrawcallLimitFix", source_dir / "src" / "SceneRenderer")
+    dclf_outside = {source_dir / "src" / "Snapshot" / "ShadowCameras.h", source_dir / "src" / "Snapshot" / "ShadowCameras.cpp"}
+    src_paths = sorted({p for p in src_paths if p.exists() and not any(tree in p.parents for tree in skipped) and p not in dclf_outside})
 
     macros = collect_nlohmann_macros(src_paths)
     for type_name, fields in collect_json_initializer_fields(src_paths).items():
@@ -4622,6 +4644,9 @@ def build_entries(source_dir: Path) -> list[dict[str, object]]:
             if not value_type and clean_type(field_type).split("::")[-1] in enum_types:
                 value_type = "Integer"
             field_access = f"{access}.{field}"
+            if not value_type and SETTING_WRAPPER_RE.fullmatch(field_type):
+                # A struct in a CS::Setting: its members are reached through the value.
+                field_access = f"{access}.{field}.Get()"
             if value_type:
                 add_entry(
                     context, path, field, value_type, field_access,

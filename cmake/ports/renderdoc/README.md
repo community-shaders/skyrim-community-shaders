@@ -28,7 +28,7 @@ For example, for v1.43:
 
 - `https://renderdoc.org/stable/1.43/RenderDoc_1.43_64.zip`
 
-For Community Shaders, the DLL is stored in `package/SKSE/Plugins/Renderdoc/renderdoc.dll` and is deployed as part of the mod package.
+For Community Shaders, the DLL is stored in `package/SKSE/Plugins/CommunityShaders/bin/renderdoc.dll` and is deployed as part of the mod package.
 
 ## Usage
 
@@ -56,6 +56,9 @@ To update the RenderDoc version:
 2. Update the `SHA512` hash (vcpkg will provide the correct hash on first build attempt)
 3. Update the `version` in `vcpkg.json`
 4. Test the build with `vcpkg install renderdoc --overlay-ports=cmake/ports`
+5. Take `renderdoc.dll` out of the same version's zip and replace the one in `package/SKSE/Plugins/CommunityShaders/bin/`
+6. Update its version and hash in `package/SKSE/Plugins/CommunityShaders/Licenses/THIRD_PARTY.md`, and the version in this README
+7. Compare `features/Developer Tools/Renderdoc/LICENSE.md` with RenderDoc's current license
 
 ## License
 

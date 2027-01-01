@@ -23,63 +23,55 @@
             "hidden": true,
             "cacheVariables": {
                 "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-                "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/ports/",
+                "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchains/clang-cl.cmake",
+                "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/ports/;${sourceDir}/extern/SSETaskSchedulingFramework/cmake/ports/",
                 "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets/",
                 "VCPKG_TARGET_TRIPLET": "x64-windows-static-md-release",
                 "VCPKG_BUILD_TYPE": "release"
             }
         },
         {
-            "name": "win64",
+            "name": "clang",
             "hidden": true,
-            "architecture": "x64",
-            "cacheVariables": {
-                "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL"
-            }
-        },
-        {
-            "name": "msvc",
-            "hidden": true,
-            "cacheVariables": {
-                "CMAKE_CXX_FLAGS": "/EHsc /MP $penv{CXXFLAGS}",
-                "CMAKE_CXX_FLAGS_RELEASE": "/O2 /Ob3 /DNDEBUG"
-            },
-            "generator": "Visual Studio 18 2026",
-            "vendor": {
-                "microsoft.com/VisualStudioSettings/CMake/1.0": {
-                    "intelliSenseMode": "windows-msvc-x64",
-                    "enableMicrosoftCodeAnalysis": true,
-                    "enableClangTidyCodeAnalysis": true
-                }
-            }
-        },
-        {
-            "name": "ninja",
-            "hidden": true,
-            "generator": "Ninja",
             "architecture": {
                 "value": "x64",
                 "strategy": "external"
             },
             "cacheVariables": {
                 "CMAKE_CXX_FLAGS": "/EHsc $penv{CXXFLAGS}",
-                "CMAKE_BUILD_TYPE": "Release",
-                "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
-                "CMAKE_EXE_LINKER_FLAGS": "/machine:x64"
+                "CMAKE_CXX_SCAN_FOR_MODULES": "OFF",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL"
+            },
+            "vendor": {
+                "microsoft.com/VisualStudioSettings/CMake/1.0": {
+                    "intelliSenseMode": "windows-clang-x64",
+                    "enableClangTidyCodeAnalysis": true
+                }
             }
         },
         {
             "name": "skyrim",
             "hidden": true,
-            "inherits": ["common", "vcpkg", "win64", "msvc"]
+            "generator": "Ninja Multi-Config",
+            "cacheVariables": {
+                "CMAKE_CONFIGURATION_TYPES": "Release;Debug",
+                "CMAKE_CXX_FLAGS_RELEASE": "/O2 /Ob3 /DNDEBUG"
+            },
+            "inherits": ["common", "vcpkg", "clang"]
         },
         {
             "name": "skyrim-ninja",
             "hidden": true,
-            "inherits": ["common", "vcpkg", "ninja"]
+            "generator": "Ninja",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            },
+            "inherits": ["common", "vcpkg", "clang"]
         },
         {
             "name": "ALL",
+            "description": "Optimized, with every diagnostic. VR is on so that the plugin loads there and can say that VR is not supported",
             "cacheVariables": {
                 "ENABLE_SKYRIM_AE": "ON",
                 "ENABLE_SKYRIM_SE": "ON",
@@ -92,28 +84,21 @@
         },
         {
             "name": "ALL-VS2022",
-            "generator": "Visual Studio 17 2022",
-            "cacheVariables": {
-                "ENABLE_SKYRIM_AE": "ON",
-                "ENABLE_SKYRIM_SE": "ON",
-                "ENABLE_SKYRIM_VR": "ON",
-                "AUTO_PLUGIN_DEPLOYMENT": "OFF",
-                "COMMONLIB_PREBUILT_MULTICONFIG": "ON",
-                "VCPKG_APPLOCAL_DEPS": "OFF"
-            },
-            "inherits": "skyrim"
+            "description": "ALL with Visual Studio 2022's libraries: BuildRelease.bat takes that version's environment. LLVM 22 comes from elsewhere, see cmake/toolchains/clang-cl.cmake.",
+            "inherits": "ALL"
         },
         {
             "name": "ALL-DEBUG",
             "description": "Debug build for CS SKSE plugin. CommonLibSSE is linked against the prebuilt Release package via fallback location properties.",
             "inherits": "ALL",
             "cacheVariables": {
-                "COMMONLIB_PREBUILT_MULTICONFIG": "ON"
+                "COMMONLIB_PREBUILT_MULTICONFIG": "ON",
+                "CS_GPU_LEDGER": "ON"
             }
         },
         {
             "name": "Dev-Fast",
-            "description": "Fast dev iteration: Ninja, no LTO, /Od, /Z7, incremental link, full PDB. Never ship these binaries.",
+            "description": "Fast dev iteration: Ninja, no LTO, /Od, full PDB. Never ship these binaries.",
             "cacheVariables": {
                 "ENABLE_SKYRIM_AE": "ON",
                 "ENABLE_SKYRIM_SE": "ON",
@@ -124,7 +109,10 @@
                 "VCPKG_APPLOCAL_DEPS": "OFF",
                 "COMMONLIB_PREBUILT_MULTICONFIG": "ON",
                 "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "OFF",
+                "CS_GPU_LEDGER": "ON",
                 "SC_DEVFAST_OPTS": "ON",
+                "CS_STOP_ON_MISMATCH": "ON",
+                "SC_UNITY_BUILD": "ON",
                 "CMAKE_CXX_FLAGS_RELEASE": "/Od /Ob1 /DNDEBUG",
                 "CMAKE_SHARED_LINKER_FLAGS_RELEASE": ""
             },
@@ -132,17 +120,38 @@
         },
         {
             "name": "PR",
-            "description": "CI builds for pull requests: mild optimization (/O2, no LTO), no compile-time debug info (public-symbols PDB only). Roughly halves CI build time vs the LTCG shipping path.",
+            "description": "CI builds for pull requests: /O2 without LTO, no compile-time debug info (public-symbols PDB only)",
             "inherits": "ALL",
             "cacheVariables": {
                 "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "OFF",
                 "SC_COMPILE_PDB": "OFF",
                 "ZIP_TO_DIST": "OFF",
-                "AIO_ZIP_TO_DIST": "OFF"
+                "AIO_ZIP_TO_DIST": "OFF",
+                "CS_ORG_MEMCHECK": "OFF"
+            }
+        },
+        {
+            "name": "Release",
+            "description": "What players get: ALL's build with DCLF's extra diagnostics, DevBench, NvPerf, Tracy and SPIR-V debug info off. Aftermath's GPU crash dumps are in when its SDK is found; the release workflow builds without it",
+            "inherits": "ALL",
+            "cacheVariables": {
+                "CS_RELEASE_PROFILE": "ON",
+                "CS_DCLF_DIAGNOSTICS": "OFF",
+                "CS_ORG_MEMCHECK": "OFF",
+                "DEVBENCH_BRIDGE": "OFF",
+                "NVPERF_SUPPORT": "OFF",
+                "TRACY_SUPPORT": "OFF"
             }
         }
     ],
     "buildPresets": [
+        {
+            "name": "Release",
+            "description": "What players get: optimized, diagnostics off, AIO folder in build/Release/aio and its package in dist",
+            "configurePreset": "Release",
+            "configuration": "Release",
+            "targets": ["Package-AIO-Manual"]
+        },
         {
             "name": "Dev",
             "description": "Default build preset for developers, generate an AIO folder thats ready to copy",
@@ -152,22 +161,15 @@
         },
         {
             "name": "ALL",
-            "description": "(Deprecated), kept for CI, use Package instead",
+            "description": "Optimized build with every diagnostic, for testers and developers: the AIO package in dist",
             "configurePreset": "ALL",
             "configuration": "Release",
             "targets": ["Package-AIO-Manual"]
         },
         {
             "name": "ALL-VS2022",
-            "description": "Same as ALL but using Visual Studio 17 2022 toolchain",
+            "description": "Same as ALL with Visual Studio 2022's libraries",
             "configurePreset": "ALL-VS2022",
-            "configuration": "Release",
-            "targets": ["Package-AIO-Manual"]
-        },
-        {
-            "name": "Package",
-            "description": "Build preset to generate an AIO package (.7z when 7-Zip is found, else .zip) in <SRC>/dist folder, mostly for CI",
-            "configurePreset": "ALL",
             "configuration": "Release",
             "targets": ["Package-AIO-Manual"]
         },
@@ -193,7 +195,7 @@
         },
         {
             "name": "PR",
-            "description": "CI build for pull requests: mildly optimized package without LTCG or full debug info",
+            "description": "CI build for pull requests: optimized package without LTO or full debug info",
             "configurePreset": "PR",
             "configuration": "Release",
             "targets": ["Package-AIO-Manual"]

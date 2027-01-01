@@ -32,6 +32,10 @@ jobs:
             - name: Prepare shaders
               uses: ./.github/actions/prepare-shaders
 
+            - name: Install hlslkit
+              run: pip install git+https://github.com/alandtse/hlslkit.git
+              shell: bash
+
             - name: Checkout existing wiki
               run: |
                   WIKI_URL="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.wiki.git"

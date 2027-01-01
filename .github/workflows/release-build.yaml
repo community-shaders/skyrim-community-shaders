@@ -46,6 +46,7 @@ jobs:
             run-cpp: ${{ github.event_name != 'workflow_dispatch' || inputs.build-cpp == true }}
             run-shader-validation: ${{ github.event_name != 'workflow_dispatch' || inputs.validate-shaders == true }}
             cache-key-suffix: ${{ inputs.cache-key-suffix || '' }}
+            cmake-preset: Release
             sign: ${{ github.repository == 'community-shaders/skyrim-community-shaders' }}
         secrets:
             CS_SIGNING_PFX_BASE64: ${{ secrets.CS_SIGNING_PFX_BASE64 }}

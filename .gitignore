@@ -13,3 +13,6 @@ shadertoolsconfig.json
 .claude/settings.local.json
 
 **/__pycache__/
+
+# OMS pass shaders, copied from the ORGModuleServices checkout at configure time (cmake/RenderGraph.cmake).
+/package/Shaders/ORGModuleServices/
