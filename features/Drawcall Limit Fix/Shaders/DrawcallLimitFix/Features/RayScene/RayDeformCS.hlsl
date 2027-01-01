@@ -75,8 +75,10 @@ float Sway(float3 a_position, float a_weight)
 	return (smoothed.x + 0.1f * smoothed.y) * params.z * a_weight;
 }
 
-// A vertex without weights is at the eye, wherever that goes, so it is no part of a shape.
+// A vertex without weights is at the eye, wherever that goes, so it is no part of a shape. The rasterizer sees a triangle with one from its
+// edge, which draws nothing.
 static const float kLeastWeight = 0.5f;
+static const uint kLeftOut = 0x7FC00000;  // a quiet NaN
 float WeightSum(uint a_vertex)
 {
 	DCLFDrawVertexLayout = Layout;
@@ -152,8 +154,14 @@ float3 Deformed(uint a_vertex)
 			InterlockedMax(results[row + 1], asuint(SwayWeight(a_vertex)));
 		return;
 	}
+	if (BoneRows && WeightSum(a_vertex) < kLeastWeight) {
+		// A NaN leaves its triangles out of the structure. The weights never change, so a refit has the same triangles.
+		if (ResultsIndex == 0)
+			DeviceStoreUniform(uint3, DeviceRefAdd(Positions, a_vertex * kPositionBytes), kLeftOut.xxx);
+		return;
+	}
 	float3 position = Deformed(a_vertex);
-	// A structure may only be refit while the same triangles are valid, and one with a NaN is not. An object scaled to nothing gets here.
+	// A structure may only be refit while the same triangles are valid, so no other vertex may be a NaN. An object scaled to nothing gets here.
 	if (any(isnan(position)) || any(isinf(position)))
 		position = 0.0f;
 	DeviceStoreUniform(uint3, DeviceRefAdd(Positions, a_vertex * kPositionBytes), asuint(position));
