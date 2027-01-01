@@ -13,7 +13,9 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <limits>
+#include <utility>
 
 namespace SceneRenderer::LatePoses
 {
@@ -55,7 +57,8 @@ namespace SceneRenderer::LatePoses
 			Search last;
 			std::uint64_t lastFrame = 0;  // when it was taken
 			Search inUse;                 // what the frame's plan came from. Its objects outlive the frame's producer
-			bool planned = false;
+			std::shared_ptr<const FramePlan> plan;
+			std::vector<std::uint16_t> scaleOf;  // per node of inUse, its scale's index + 1 in the plan, or 0
 		};
 		State& S()
 		{
@@ -252,7 +255,7 @@ namespace SceneRenderer::LatePoses
 	{
 		auto& s = S();
 		const std::uint64_t previous = s.frame++;
-		s.planned = false;
+		s.plan = nullptr;
 		// The last references run the engine's destructors, so they go through the engine lane.
 		const auto release = [](Search& a_search) {
 			if (!a_search.nodes.empty() || !a_search.skins.empty() || !a_search.rigid.empty())
@@ -269,7 +272,7 @@ namespace SceneRenderer::LatePoses
 		s.last = {};
 		// About each hidden node's world position at the frame's start, by the share of its current world scale it was hidden to.
 		auto plan = std::make_shared<FramePlan>();
-		std::vector<std::uint16_t> index(s.inUse.nodes.size() + 1, 0);
+		std::vector<std::uint16_t> index(s.inUse.nodes.size() + 1, 0);  // by the search's index + 1
 		for (std::size_t i = 0; i < s.inUse.nodes.size(); ++i) {
 			// A rebuilt skeleton gets a new entry array.
 			if (const auto* entries = s.inUse.entryArrays[i]) {
@@ -298,21 +301,48 @@ namespace SceneRenderer::LatePoses
 				plan->rigid.push_back({ shape.get(), index[scale] });
 		if (plan->skins.empty() && plan->rigid.empty())
 			return nullptr;
-		s.planned = true;
+		s.plan = plan;
+		s.scaleOf.assign(index.begin() + 1, index.end());
 		return plan;
 	}
 
-	bool ConfirmFrame()
+	namespace
+	{
+		/** @brief a_plan with only the scales marked in a_holds, or null when that leaves nothing. */
+		std::shared_ptr<const FramePlan> PlanOf(const FramePlan& a_plan, const std::vector<bool>& a_holds)
+		{
+			const auto holds = [&](std::uint16_t a_index) { return a_index && a_holds[a_index - 1]; };
+			auto plan = std::make_shared<FramePlan>();
+			plan->scales = a_plan.scales;
+			for (auto skin : a_plan.skins) {
+				bool any = false;
+				for (auto& scale : skin.scaleOf)
+					any |= (scale = holds(scale) ? scale : std::uint16_t{ 0 }) != 0;
+				if (any)
+					plan->skins.push_back(std::move(skin));
+			}
+			std::ranges::copy_if(a_plan.rigid, std::back_inserter(plan->rigid), holds, &FramePlan::Rigid::scale);
+			return plan->skins.empty() && plan->rigid.empty() ? nullptr : plan;
+		}
+	}
+
+	std::shared_ptr<const FramePlan> ConfirmFrame()
 	{
 		auto& s = S();
 		auto search = SearchRoots();
-		// Once the plugin stops hiding one of the nodes, the frame draws its own rows.
-		bool holds = s.planned;
-		for (std::size_t i = 0; holds && i < s.inUse.worlds.size(); ++i)
-			holds = std::ranges::find(search.worlds, s.inUse.worlds[i]) != search.worlds.end();
+		auto plan = std::exchange(s.plan, nullptr);
+		if (plan) {
+			// What the plugin no longer hides draws its own rows, and the rest stays shrunk.
+			std::vector<bool> holds(plan->scales.size(), false);
+			for (std::size_t i = 0; i < s.scaleOf.size(); ++i)
+				if (s.scaleOf[i])
+					holds[s.scaleOf[i] - 1] = std::ranges::contains(search.worlds, s.inUse.worlds[i]);
+			if (std::ranges::contains(holds, false))
+				plan = PlanOf(*plan, holds);
+		}
 		s.last = std::move(search);
 		s.lastFrame = s.frame;
-		return holds;
+		return plan;
 	}
 
 	void BuildRows(const FramePlan& a_plan, const std::function<bool(const void*, Location&)>& a_find, const std::vector<BindlessPlacement>& a_rows,

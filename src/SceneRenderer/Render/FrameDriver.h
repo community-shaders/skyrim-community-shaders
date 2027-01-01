@@ -22,6 +22,11 @@ namespace SceneRenderer
 {
 	struct FrameTicket;
 
+	namespace LatePoses
+	{
+		struct FramePlan;
+	}
+
 	inline double MillisecondsSince(std::chrono::steady_clock::time_point a_start)
 	{
 		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a_start).count();
@@ -186,7 +191,9 @@ namespace SceneRenderer
 		std::shared_ptr<const FrameTicket> gameTicket;  // game side
 		bool cutSeen = false;                           // game side: since the last ticket the camera moved further than the visibility readback follows
 		std::shared_ptr<const FrameTicket> ticket;      // render side
-		std::shared_ptr<const FrameTicket> expected;    // render side: from ExpectTicket to the routed render's frame start
+		// Render side: the late poses the render's frame values were kicked with. On one thread the kick comes before the confirmation.
+		std::shared_ptr<const LatePoses::FramePlan> latePlanKicked;
+		std::shared_ptr<const FrameTicket> expected;  // render side: from ExpectTicket to the routed render's frame start
 		// Render side: the publication the frame revision adopted last. The game half installs it when no newer fragment was posted.
 		org::async::PublishedValue<const void> renderAdopted;
 		// Render half to game half: 1 + the stops asked (FrameView::StopsAsked) when the last render's claims epochs were covered, else 0. A

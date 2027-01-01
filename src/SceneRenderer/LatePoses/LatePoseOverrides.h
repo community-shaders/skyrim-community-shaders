@@ -4,7 +4,7 @@
 // frame's placements and palettes, which the epochs from the depth commit on read. Only the game half reads the engine.
 //
 // The game half's end searches the roots for nodes far smaller than their parent. That confirms this frame's plan and becomes the next
-// frame's. So a hide that starts shows one frame late, while one that stops does not, because the check refuses the plan.
+// frame's. So a hide that starts shows one frame late, while one that stops does not, because the check takes it out of the plan.
 
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Shading/LightingConstants.h"
@@ -73,8 +73,11 @@ namespace SceneRenderer::LatePoses
 	/** @brief Game thread. The frame's plan from last frame's search, or null. */
 	std::shared_ptr<const FramePlan> PrepareFrame();
 
-	/** @brief Game thread, at the game half's end. Searches the roots for next frame, and returns whether this frame's plan holds. */
-	bool ConfirmFrame();
+	/**
+	 * @brief Game thread, at the game half's end. Searches the roots for next frame, and returns this frame's plan: the same one while all its
+	 * nodes are still hidden, one without those that are not, or null.
+	 */
+	std::shared_ptr<const FramePlan> ConfirmFrame();
 
 	/** @brief The producer. Applies a_plan into a_out. a_find gives a geometry's rows. A skin whose palette is not the plan's size is left out. */
 	void BuildRows(const FramePlan& a_plan, const std::function<bool(const void*, Location&)>& a_find, const std::vector<BindlessPlacement>& a_rows,

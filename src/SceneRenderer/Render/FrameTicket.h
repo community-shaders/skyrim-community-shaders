@@ -41,8 +41,9 @@ namespace SceneRenderer
 		std::uint64_t world = 0;        // Snapshot::Holders::WorldStamp
 		bool utilityShader = false;     // the engine's exists
 		std::shared_ptr<const FrameGlobals> globals;
-		std::shared_ptr<const LatePoses::FramePlan> latePlan;  // every render of the ticket uses it
-		std::uint64_t valuesSample = 0;                        // the newest frame values sampling job at its game half. Its renders upload no later rows
+		// Every render of the ticket uses it. LatePoses::ConfirmFrame replaces it once, before the publish.
+		mutable std::shared_ptr<const LatePoses::FramePlan> latePlan;
+		std::uint64_t valuesSample = 0;  // the newest frame values sampling job at its game half. Its renders upload no later rows
 		// The features' values (RegisterTicketPart). Written by the game thread before the publish.
 		mutable std::array<std::shared_ptr<const void>, kTicketParts> parts;
 		// The scene fragment the game half took out of the post. The ticket's first render hands it to the frame revision
@@ -53,8 +54,6 @@ namespace SceneRenderer
 		mutable std::atomic<bool> partsLeft{ false };
 		// Whichever side exchanges it first owns `scene`.
 		mutable std::atomic<bool> sceneHanded{ false };
-		// LatePoses::ConfirmFrame. Written once, before the publish.
-		mutable bool latePosesConfirmed = false;
 		// What the game half installed, which its renders adopt. The render side drops it once the world ended, since a parked render thread
 		// keeps the world's last ticket through the menu.
 		mutable Scene::FrameView::HeldInstalledFrame<"frame ticket"> installed;

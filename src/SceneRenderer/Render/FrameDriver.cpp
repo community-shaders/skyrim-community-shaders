@@ -487,7 +487,8 @@ namespace SceneRenderer
 		}
 		{
 			DCLF_ZONE("CS.DCLF.BF.FrameValuesKick");
-			FrameValues::Get().SetLatePoses(t.latePlan);
+			latePlanKicked = t.latePlan;
+			FrameValues::Get().SetLatePoses(latePlanKicked);
 			// A repeated render uploads again.
 			(void)FrameValues::Get().Kick(t.globals, t.valuesSample);
 		}
@@ -501,8 +502,8 @@ namespace SceneRenderer
 	{
 		const TimedPoint timed(frameUs);
 		// Late poses are parts a plugin hid after the shadow maps. Each upload starts on the plain rows, so every render of the ticket
-		// applies them, before the depth epoch.
-		if (ticket && ticket->latePosesConfirmed)
+		// applies them, before the depth epoch. Rows made from a plan that did not hold whole stay unused.
+		if (ticket && ticket->latePlan && ticket->latePlan == latePlanKicked)
 			FrameValues::Get().UseLatePoses();
 		// The depth epoch hosts the view passes, so they draw after its index pool copies. Against the previous frame's pool, a reused slot
 		// would read old indices with new vertices and fault the device. If it did not commit, the views run after it with stale inputs and
@@ -541,9 +542,9 @@ namespace SceneRenderer
 	void FrameDriver::GameHalfEnd()
 	{
 		const Snapshot::EngineReads::CaptureScope capture;
-		const bool confirmed = LatePoses::ConfirmFrame();
+		auto confirmed = LatePoses::ConfirmFrame();
 		if (gameTicket)
-			gameTicket->latePosesConfirmed = confirmed;
+			gameTicket->latePlan = std::move(confirmed);
 		Scene::FrameView::SetGameHalf(false);
 		FrameGlobals::EndGameHalf();
 	}
