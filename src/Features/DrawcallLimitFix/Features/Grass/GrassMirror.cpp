@@ -28,6 +28,12 @@ namespace DCLF::Features::Grass
 			return ankerl::unordered_dense::hash<std::uint64_t>{}((a_hash * 0x9E3779B97F4A7C15ull) ^ a_value);
 		}
 
+		// -0 equals 0, so both must hash alike.
+		std::uint32_t FloatBits(float a_value)
+		{
+			return a_value == 0.0f ? 0u : std::bit_cast<std::uint32_t>(a_value);
+		}
+
 		// The commit fills the mesh slots, visible bases, count and bindings.
 		void FillBucketRow(BucketRow& a_row, const BucketKey& a_key, const BucketSource& a_source)
 		{
@@ -101,8 +107,8 @@ namespace DCLF::Features::Grass
 		hash = Mix(hash, reinterpret_cast<std::uintptr_t>(a_key.diffuse));
 		hash = Mix(hash, a_key.vertexDesc);
 		const std::uint64_t bits = (std::uint64_t(a_key.clampMode) << 3) | (a_key.pbr ? 1u : 0u) | (a_key.sphereNormal ? 2u : 0u) | (a_key.uniformScale ? 4u : 0u) | (std::uint64_t(a_key.windClass) << 24) | (a_key.pinBase ? 1u << 26 : 0u);
-		hash = Mix(hash, bits | (std::uint64_t(std::bit_cast<std::uint32_t>(a_key.alphaRef)) << 32));
-		return Mix(hash, std::uint64_t(std::bit_cast<std::uint32_t>(a_key.windDirection[0])) | (std::uint64_t(std::bit_cast<std::uint32_t>(a_key.windDirection[1])) << 32));
+		hash = Mix(hash, bits | (std::uint64_t(FloatBits(a_key.alphaRef)) << 32));
+		return Mix(hash, std::uint64_t(FloatBits(a_key.windDirection[0])) | (std::uint64_t(FloatBits(a_key.windDirection[1])) << 32));
 	}
 
 	Mirror& RenderMirror()
