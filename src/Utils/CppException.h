@@ -78,8 +78,10 @@ namespace Util::CppException
 				continue;
 			const auto* thrown = object + type->memberOffset;
 			if (type->vbtableOffset >= 0) {
+				// The table's place counts from the whole object. memberOffset is the exception's place within the virtual base.
+				const auto* table = object + type->vbtableOffset;
 				thrown += type->vbtableOffset;
-				thrown += *reinterpret_cast<const std::int32_t*>(*reinterpret_cast<const std::byte* const*>(thrown) + type->vbtableEntry);
+				thrown += *reinterpret_cast<const std::int32_t*>(*reinterpret_cast<const std::byte* const*>(table) + type->vbtableEntry);
 			}
 			const char* what = reinterpret_cast<const std::exception*>(thrown)->what();
 			std::snprintf(a_out.what, sizeof(a_out.what), "%s", what ? what : "");
