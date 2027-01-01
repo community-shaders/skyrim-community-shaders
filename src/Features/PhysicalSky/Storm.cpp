@@ -595,6 +595,8 @@ void CloudStormManager::DrawSettings()
 	if (Util::Button(T(TKEY("storm_reload"), "Reload instances")))
 		LoadInstances();
 	ImGui::SameLine();
+	// The files that are being read replace every instance, so an edit made now would be lost.
+	const Util::DisableGuard reading(instanceRead.Pending());
 	if (Util::Button(T(TKEY("storm_new"), "New instance"))) {
 		for (uint32_t i = 1;; ++i) {
 			const auto id = std::format("Storm{}", i);
