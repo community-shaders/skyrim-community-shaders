@@ -106,6 +106,17 @@ GPU writes, and 3D and multisampled textures, are not copied. Nor are the result
 buffer: a mesh in the scene keeps what the CPU wrote last, so fill it with `UpdateSubresource` or a map. A game texture's pixels can't be read: with
 texture streaming on, the engine's texture has no storage.
 
+## Bone matrices
+
+The engine does not draw the scene here, so it doesn't update a `NiSkinInstance` each frame. CS runs the engine's update once for each skin, when the renderer
+first reads its bones, soon after the mesh has joined the world. After that:
+
+- **`numMatrices` is right.** Before it, the count is 0 and the matrices are null, as they are in the unmodified game until a skin's first draw. To
+  know the bone count at any time, use `skinData->GetBoneCount()`.
+- **`boneMatrices` and `prevBoneMatrices` are valid memory but old.** They hold the pose of that first read.
+- **For current matrices, call the engine's update yourself**, on the main thread: `REL::RelocationID(75655, 77461)`, which takes the skin instance and
+  the geometry's `world`. It does nothing when `frameID` is already the engine's current frame. Set `frameID` to -1 first if the bones have moved since.
+
 ## Working around a mod in CS
 
 - `src/Compat/Compat.h` lists the mods CS knows, by DLL. Ask `Compat::IsLoaded`. Put a workaround in a file of its own in `src/Compat/`, or in the
