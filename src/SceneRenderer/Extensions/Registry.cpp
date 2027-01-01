@@ -234,7 +234,7 @@ namespace SceneRenderer::Extensions
 			{
 				if (a_resources.name.empty() || !a_resources.setup || !a_resources.postInputs != !a_resources.inputWords)
 					Refuse("{} registered incomplete scene resources", feature);
-				if (lists.sceneResourceInputs + a_resources.inputWords > kSceneResourceInputWords)
+				if (a_resources.inputWords > kSceneResourceInputWords - lists.sceneResourceInputs)
 					Refuse("{}'s scene resources {} post words past kSceneResourceInputWords: grow it first", feature, a_resources.name);
 				lists.sceneResources.push_back({ a_resources, lists.sceneResourceInputs });
 				lists.sceneResourceInputs += a_resources.inputWords;
@@ -408,7 +408,7 @@ namespace SceneRenderer::Extensions
 			{
 				if (a_globals.name.empty() || !a_globals.floats || !a_globals.capture)
 					Refuse("{} registered an incomplete frame-globals contribution", feature);
-				if (lists.frameGlobalsFloats + a_globals.floats > kFrameGlobalsFloats)
+				if (a_globals.floats > kFrameGlobalsFloats - lists.frameGlobalsFloats)
 					Refuse("{}'s frame globals {} are past kFrameGlobalsFloats: grow it first", feature, a_globals.name);
 				const std::uint32_t first = lists.frameGlobalsFloats;
 				lists.frameGlobals.push_back({ a_globals, first });
@@ -639,7 +639,7 @@ namespace SceneRenderer::Extensions
 						registers.front(), registers.back(), first, end - 1);
 				if (lists.materialTextureRegisters + registers.size() > kFeatureTextureSlots)
 					Refuse("{}'s material contributor {} takes registers past kFeatureTextureSlots", feature, a_contributor.name);
-				if (lists.materialWitnessWords + a_contributor.witnessWords > kMaterialContributorWitnessWords)
+				if (a_contributor.witnessWords > kMaterialContributorWitnessWords - lists.materialWitnessWords)
 					Refuse("{}'s material contributor {} writes witness words past kMaterialContributorWitnessWords: grow it first", feature, a_contributor.name);
 				if (lists.materialContributors.size() >= kMaterialContributorSlots)
 					Refuse("{}'s material contributor {} is one past kMaterialContributorSlots: grow it first", feature, a_contributor.name);
