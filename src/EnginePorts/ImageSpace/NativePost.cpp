@@ -1238,9 +1238,9 @@ namespace RenderGraph::Engine::ImageSpace
 			RunSlot(slot, true);
 		// The underwater mask is drawn over the last one, and rain and snow leave out what it marks. The game clears it only after its own depth
 		// of field (AE 107385), which most frames at the waterline don't draw.
-		if (std::exchange(Start().maskDrawn, false)) {
+		if (Start().maskDrawn) {
 			constexpr float kZero[4]{};
-			Skeleton::ClearColour(RE::RENDER_TARGET::kUNDERWATER_MASK, kZero);
+			Skeleton::ClearColour(RE::RENDER_TARGET::kUNDERWATER_MASK, kZero, [] { Start().maskDrawn = false; });
 		}
 		LeaveScope();
 		if (f.screenshot)
