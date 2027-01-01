@@ -916,6 +916,8 @@ void DynamicCubemaps::SetupResources()
 
 		for (std::uint32_t level = 1; level < MIPLEVELS; ++level) {
 			uavDesc.Texture2DArray.MipSlice = level;
+			if (uavArray[level - 1])
+				uavArray[level - 1]->Release();
 			DX::ThrowIfFailed(device->CreateUnorderedAccessView(envFilteredTexture->resource.get(), &uavDesc, &uavArray[level - 1]));
 			Util::SetResourceName(uavArray[level - 1], "DynamicCubemaps::EnvFiltered UAV mip%u", level);
 		}
@@ -923,6 +925,9 @@ void DynamicCubemaps::SetupResources()
 
 	{
 		winrt::com_ptr<ID3D11Resource> defaultCubemapResource;
+		if (defaultCubemap)
+			defaultCubemap->Release();
+		defaultCubemap = nullptr;
 		DirectX::CreateDDSTextureFromFile(device, L"Data\\Shaders\\DynamicCubemaps\\defaultcubemap.dds", defaultCubemapResource.put(), &defaultCubemap);
 		Util::SetResourceName(defaultCubemapResource.get(), "DynamicCubemaps::DefaultCubemap");
 		Util::SetResourceName(defaultCubemap, "DynamicCubemaps::DefaultCubemap SRV");

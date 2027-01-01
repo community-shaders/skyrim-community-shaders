@@ -51,7 +51,7 @@ public:
 	Texture2D* envTexture = nullptr;
 	Texture2D* envReflectionsTexture = nullptr;
 	Texture2D* envFilteredTexture = nullptr;
-	ID3D11UnorderedAccessView* uavArray[8];
+	ID3D11UnorderedAccessView* uavArray[8] = {};
 
 	// Reflection capture
 
