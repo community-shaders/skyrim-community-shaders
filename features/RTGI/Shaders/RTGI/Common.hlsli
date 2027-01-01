@@ -24,7 +24,7 @@ namespace RTGI
 	static const uint TABLE_PROBES = 2;
 	static const uint MAX_REQUESTS = 8192;        // Probe requests per frame
 	static const uint KEPT_FRAMES = 2;            // In which a probe stays after the screen has last used it
-	static const uint RAYS_PER_PROBE = 256;       // In an update
+	static const uint RAYS_PER_PROBE = 256;       // In an update close to the camera. Their number falls with the distance, see WantedRays
 	static const uint PLACING_RAYS = 32;          // The first of them carry no light. They decide where a probe is placed
 	static const uint FEW_RAYS = 64;              // In an update of a distant probe, and in the first one of many new probes. See ScheduleProbesCS.hlsl
 	static const float FEW_RAYS_BEYOND = 2800.0;  // Distance from the camera: 40 m
@@ -44,10 +44,11 @@ namespace RTGI
 	static const uint PROBE_SHELTER = 0x7F;        // Its largest value
 	static const uint PROBE_INSIDE = 0x2000;       // Inside geometry: more than a quarter of the rays that place it saw one
 	static const uint PROBE_RELIT = 0x4000;        // All light has changed: the next update drops the stored light
-	static const uint PROBE_FEW = 0x8000;          // The last update had FEW_RAYS
 	static const uint PROBE_GRID_SHIFT = 16;       // Grid that the probe belongs to
 	static const uint PROBE_GRID = 0x3;
 	static const uint PROBE_LISTED = 0x40000;    // Is updated in this round
+	static const uint PROBE_GROUPS_SHIFT = 19;   // Groups of rays in the last update, less one
+	static const uint PROBE_GROUPS = 0x3;
 	static const uint PROBE_UPDATES_SHIFT = 21;  // Updates since the probe was placed or moved
 	static const uint PROBE_UPDATES = 0x1F;      // Their largest value
 	static const uint PROBE_MOVES_SHIFT = 26;    // Moves in a row
@@ -426,18 +427,18 @@ namespace RTGI
 		return ((Turn - ago) & 1) * (COUNT_WAITS + WAIT_CLASSES) + kind;
 	}
 
-	// An entry of the list of updates: the probe, whether it gets few rays, and the first of its groups of rays. Those have a list too,
+	// An entry of the list of updates: the probe, the number of its groups of rays, and the first of them. The groups have a list too,
 	// with the number of the group within the update instead
-	static const uint LISTED_FEW = 0x8000;
+	static const uint LISTED_GROUPS_SHIFT = 14;
 
-	uint ListProbe(uint probe, bool few, uint group)
+	uint ListProbe(uint probe, uint groups, uint group)
 	{
-		return probe | (few ? LISTED_FEW : 0) | group << 16;
+		return probe | (groups - 1) << LISTED_GROUPS_SHIFT | group << 16;
 	}
 
 	uint ListedProbe(uint listed)
 	{
-		return listed & (LISTED_FEW - 1);
+		return listed & (POOL - 1);
 	}
 
 	uint ListedGroup(uint listed)
@@ -447,17 +448,18 @@ namespace RTGI
 
 	uint RayCount(uint listed)
 	{
-		return listed & LISTED_FEW ? FEW_RAYS : RAYS_PER_PROBE;
+		return ((listed >> LISTED_GROUPS_SHIFT & PROBE_GROUPS) + 1) * RAY_GROUP;
 	}
 
-	// The rays of a probe's update, by the place of its grid point. Distant probes cover few pixels
+	// The rays of a probe's update, by the place of its grid point. The further away a probe is, the fewer pixels it covers. Their number falls
+	// by a group of rays at a time, along a line that reaches FEW_RAYS at FEW_RAYS_BEYOND
 	uint WantedRays(float3 place)
 	{
-		return distance(place, GridEye) > FEW_RAYS_BEYOND ? FEW_RAYS : RAYS_PER_PROBE;
+		static const float GROUPS = float(RAYS_PER_PROBE / RAY_GROUP), LEAST = float(FEW_RAYS / RAY_GROUP);
+		return uint(clamp(ceil(GROUPS - (GROUPS - LEAST) * distance(place, GridEye) / FEW_RAYS_BEYOND), LEAST, GROUPS)) * RAY_GROUP;
 	}
 
-	// The rays that tell whether a probe is inside geometry, and those of a whole update also where it is placed. In an update with few rays, all of them do
-	// and also carry light
+	// The rays that tell whether a probe is inside geometry and, unless it only has few, where it is placed. Few rays all do so, and also carry light
 	uint PlacingRays(uint count)
 	{
 		return count == FEW_RAYS ? FEW_RAYS : PLACING_RAYS;
@@ -470,10 +472,10 @@ namespace RTGI
 	}
 
 	// Spherical Fibonacci points, the same in every update, so that little changes in a still scene. Neighbours have similar
-	// errors. First come PLACING_RAYS, then the others of a whole update, and last FEW_RAYS. Each of these sets is sorted into groups of similar directions
+	// errors. Each number of rays has a set of its own: first its PLACING_RAYS, then the others, both sorted into groups of similar directions
 	float3 RayDirection(uint ray, uint count)
 	{
-		return RayDirections[count == FEW_RAYS ? RAYS_PER_PROBE + ray : ray];
+		return RayDirections[count / RAY_GROUP * (count - RAY_GROUP) / 2 + ray];
 	}
 
 	// What a probe keeps of its last rays with light, for FilterRaysCS.hlsl: the radiance with 9 bits per channel, and the distance in cells in steps

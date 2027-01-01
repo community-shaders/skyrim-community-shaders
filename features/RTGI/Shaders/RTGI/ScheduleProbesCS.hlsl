@@ -113,13 +113,12 @@ namespace RTGI
 		// Those for which there is no room stay due
 		[branch] if (group + groups <= MOST_GROUPS)
 		{
-			bool few = groups == FEW_RAYS / RAY_GROUP;
 			InterlockedAdd(TraceArgumentsRW[3], 1, entry);
-			TraceListRW[entry] = ListProbe(probe, few, group);
+			TraceListRW[entry] = ListProbe(probe, groups, group);
 			[loop] for (uint i = 0; i < groups; i++)
-				RayGroupsRW[group + i] = ListProbe(probe, few, i);
+				RayGroupsRW[group + i] = ListProbe(probe, groups, i);
 			InterlockedMax(TraceArgumentsRW[0], group + groups);
-			info = info & ~PROBE_FEW | PROBE_LISTED | (few ? PROBE_FEW : 0);
+			info = info & ~(PROBE_GROUPS << PROBE_GROUPS_SHIFT) | (groups - 1) << PROBE_GROUPS_SHIFT | PROBE_LISTED;
 			seconds = 0.0;
 			updates = groups < wanted ? 0 : updates + 1;
 		}

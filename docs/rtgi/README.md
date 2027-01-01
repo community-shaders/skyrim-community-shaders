@@ -24,11 +24,11 @@ runs in compute shaders (`cs_5_0`) on the game's own D3D11 device and needs no r
 
 ## Overview
 
-Light is stored in probes, points in the world that each trace up to 256 rays per update. Pixels interpolate the probes
-around them. This makes the number of rays for diffuse light and rough reflections independent of the resolution, and
-lets the light accumulate in the world for as long as a surface is in view. Close to the camera it also stays when the
-camera turns. Only smooth surfaces and water trace rays of their own: over the screen first, and where that fails one
-per 8x8 pixels through the scene.
+Light is stored in probes, points in the world that each trace up to 256 rays per update, the fewer the further away
+they are. Pixels interpolate the probes around them. This makes the number of rays for diffuse light and rough
+reflections independent of the resolution, and lets the light accumulate in the world for as long as a surface is in
+view. Close to the camera it also stays when the camera turns. Only smooth surfaces and water trace rays of their own:
+over the screen first, and where that fails one per 8x8 pixels through the scene.
 
 What rays hit takes its light from the radiance cache, a hash table of the surfaces around the camera. A surface that
 many rays hit is lit only once, and the cache also carries the light from bounce to bounce.

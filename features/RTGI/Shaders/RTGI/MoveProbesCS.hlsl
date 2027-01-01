@@ -49,7 +49,7 @@ namespace RTGI
 		[loop] for (uint i = 0; i < THREADS; i++)
 			rain += GroupRain[i];
 		float shelter = inside || !HasSky() ? 0.0 : rain.x / max(rain.y, 1e-6);
-		ProbeInfoRW[probe] = backfaces * PROBE_BACKFACES / max(traced, 1) | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inside ? PROBE_INSIDE : 0) | (info & (PROBE_FEW | PROBE_GRID << PROBE_GRID_SHIFT)) |
+		ProbeInfoRW[probe] = backfaces * PROBE_BACKFACES / max(traced, 1) | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inside ? PROBE_INSIDE : 0) | (info & (PROBE_GROUPS << PROBE_GROUPS_SHIFT | PROBE_GRID << PROBE_GRID_SHIFT)) |
 		                     updates << PROBE_UPDATES_SHIFT | moves << PROBE_MOVES_SHIFT | (freed ? 0 : PROBE_TRACED);
 		ProbeAgeRW[probe] = 0.0;
 	}

@@ -747,9 +747,11 @@ void RTGI::CreateResources()
 	forwardGrid = MakeBuffer<ForwardGrid>(1, "RTGI::ForwardGrid", true);
 	lightCells = MakeBuffer<uint>(RTGIScene::LightGrid::kMostWords, "RTGI::LightCells", true);
 	PlaceLights({});
-	auto directions = RayDirections(kPlacingRays);
-	directions.append_range(RayDirections(kRaysPerProbe - kPlacingRays));
-	directions.append_range(RayDirections(kFewRays));
+	auto directions = RayDirections(kFewRays);  // One set for each number of rays, see RayDirection in Common.hlsli
+	for (uint count = kFewRays + kRayGroup; count <= kRaysPerProbe; count += kRayGroup) {
+		directions.append_range(RayDirections(kPlacingRays));
+		directions.append_range(RayDirections(count - kPlacingRays));
+	}
 	rayDirections = MakeBuffer<float3>(static_cast<uint>(directions.size()), "RTGI::RayDirections", true);
 	rayDirections->UpdatePartial(directions.data(), directions.size() * sizeof(directions[0]));
 	{

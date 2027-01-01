@@ -30,9 +30,9 @@ namespace RTGI
 			if (any(other < base) || any(other >= base + GRID_SIDE))
 				continue;
 			uint neighbour = FindProbe(other, grid), state = ProbeInfo[neighbour];
-			// With light from this round or from before, unless that is outdated or from before the probe was moved, and with rays in the same directions
+			// With light from this round or from before, unless that is outdated or from before the probe was moved, and with as many rays, or they would have other directions
 			bool lit = state & PROBE_LISTED || ((state & PROBE_TRACED) && !(state & PROBE_RELIT) && (state >> PROBE_UPDATES_SHIFT & PROBE_UPDATES));
-			if (!lit || (state & PROBE_INSIDE) || ((state ^ info) & PROBE_FEW))
+			if (!lit || (state & PROBE_INSIDE) || ((state ^ info) & PROBE_GROUPS << PROBE_GROUPS_SHIFT))
 				continue;
 			float4 kept = UnpackKeptRay(KeptRays[neighbour * KEPT_RAYS + ray - FirstLight(count)]);
 			float3 away = float3(STEPS[i]) + UnpackOffset(ProbeOffset[neighbour], 1.0) - offset;
