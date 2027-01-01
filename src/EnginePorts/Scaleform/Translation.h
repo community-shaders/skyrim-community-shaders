@@ -257,8 +257,8 @@ namespace RenderGraph::Engine::Scaleform::Translation
 		float offsetX, offsetY;
 		std::uint8_t color[4];   // B, G, R, A
 		std::uint8_t color2[4];  // B, G, R, A
-		float strength;
-		float cxform[8];  // rMul, rAdd, gMul, gAdd, bMul, bAdd, aMul, aAdd
+		float strength;          // the game's renderer never reads it, so neither do the filters
+		float cxform[8];         // rMul, rAdd, gMul, gAdd, bMul, bAdd, aMul, aAdd
 	};
 	static_assert(sizeof(BlurParams) == 0x44);
 

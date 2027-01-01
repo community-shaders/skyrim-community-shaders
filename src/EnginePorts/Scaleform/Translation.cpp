@@ -1042,6 +1042,7 @@ namespace RenderGraph::Engine::Scaleform::Translation
 			original = TextureIndex(a_state, a_source);
 			if (held < 0)
 				source = original;
+			// The game's renderer samples a_sourceRect in every pass, also where the source is the last pass's target with its picture at 0, 0.
 			const auto constants = MakeBlurConstants(sets[2], lastSlot, true, sourceWidth, sourceHeight, originalWidth, originalHeight);
 			const std::uint8_t blend = capture.inMask ? 7 : static_cast<std::uint8_t>(8 + kBlendStates[capture.blendMode > 14 ? 0 : capture.blendMode]);
 			EmitBlurPass(a_state, a_state.matrix, a_destRect, a_sourceRect, sourceWidth, sourceHeight, lastSlot, constants, original,

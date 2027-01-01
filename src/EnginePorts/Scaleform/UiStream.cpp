@@ -196,6 +196,7 @@ namespace RenderGraph::Engine::Scaleform
 			std::memcpy(matrix, bytes, sizeof(matrix));
 			break;
 		case UiOp::SetUserMatrix:
+			// As the game's renderer (SE 82929): 3D draws see it once the view or the perspective is set again.
 			std::memcpy(userMatrix, bytes, sizeof(userMatrix));
 			break;
 		case UiOp::SetCxform:
