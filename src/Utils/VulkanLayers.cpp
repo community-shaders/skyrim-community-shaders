@@ -6,20 +6,18 @@ namespace Util::VulkanLayers
 	{
 		constexpr const wchar_t* kLayerKey = L"SOFTWARE\\Khronos\\Vulkan\\ImplicitLayers";
 		const std::wstring wanted(a_fileName);
+		// A value is named after its manifest's path. The registry allows names of 16383 characters.
+		std::vector<wchar_t> valueName(16384);
 		for (HKEY hive : { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER }) {
 			HKEY key = nullptr;
 			if (RegOpenKeyExW(hive, kLayerKey, 0, KEY_READ, &key) != ERROR_SUCCESS)
 				continue;
 			std::filesystem::path found;
 			for (DWORD i = 0; found.empty(); ++i) {
-				wchar_t valueName[MAX_PATH]{};
-				DWORD nameLen = MAX_PATH;
-				const LSTATUS status = RegEnumValueW(key, i, valueName, &nameLen, nullptr, nullptr, nullptr, nullptr);
-				if (status == ERROR_MORE_DATA)
-					continue;
-				if (status != ERROR_SUCCESS)
+				auto nameLen = static_cast<DWORD>(valueName.size());
+				if (RegEnumValueW(key, i, valueName.data(), &nameLen, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
 					break;
-				std::filesystem::path manifest(valueName);
+				std::filesystem::path manifest(valueName.data());
 				if (_wcsicmp(manifest.filename().c_str(), wanted.c_str()) == 0)
 					found = std::move(manifest);
 			}
