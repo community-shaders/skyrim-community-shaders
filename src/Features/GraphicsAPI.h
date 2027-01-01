@@ -14,9 +14,8 @@
  *
  * The first of these decides:
  * 1. The switch CS_ORG_NATIVE_BACKEND, set by the user.
- * 2. A test run: Vulkan, so that the menu choice never changes what a test runs.
- * 3. The override in GraphicsAPI.ini ([Override] Mode).
- * 4. The menu choice in GraphicsAPI.json. Both files take vulkan, vk, d3d12 or dx12, and any other name counts as no
+ * 2. The override in GraphicsAPI.ini ([Override] Mode).
+ * 3. The menu choice in GraphicsAPI.json. Both files take vulkan, vk, d3d12 or dx12, and any other name counts as no
  *    choice.
  *
  * "Multithreaded engine" off is the compatibility mode: input, update and render run in order on the main thread
