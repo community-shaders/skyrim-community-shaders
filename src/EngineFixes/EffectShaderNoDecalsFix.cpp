@@ -1,8 +1,9 @@
 #include "EffectShaderNoDecalsFix.h"
 
-void EffectShaderNoDecalsFix::Install()
+EngineFix::Result EffectShaderNoDecalsFix::Install()
 {
 	stl::write_vfunc<0x19, BSTriShape_LinkObject>(RE::VTABLE_BSTriShape[0]);
+	return Result::Applied;
 }
 
 void EffectShaderNoDecalsFix::BSTriShape_LinkObject::thunk(RE::BSTriShape* a_this, RE::NiStream& a_stream)

@@ -1,5 +1,16 @@
 # Normalize all text files to LF
 * text=auto eol=lf
 
+# cmd loses labels in batch files with LF line endings
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
 # Ensure patch files always use LF line endings
 *.patch text eol=lf
+
+# Written by tools: make-shipped-shaders.py and collect-shader-variants.py
+package/ShaderCacheORG/pack/*.txt linguist-generated
+
+# Binaries are never text
+*.exe binary
+*.dll binary

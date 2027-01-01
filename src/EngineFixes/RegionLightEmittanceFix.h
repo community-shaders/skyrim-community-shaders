@@ -6,5 +6,5 @@
 struct RegionLightEmittanceFix : EngineFix
 {
 	std::string GetName() override { return "Region Light Emittance Fix"; }
-	void Install() override;
+	Result Install() override;
 };

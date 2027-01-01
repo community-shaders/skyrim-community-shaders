@@ -1,0 +1,12 @@
+// The git state declared in Plugin.h, as it was when CMake last ran. Compiled alone, without the precompiled header.
+#include <string_view>
+
+namespace Plugin
+{
+	using namespace std::literals;
+
+	extern constexpr std::string_view BUILD_DESCRIBE = "@GIT_DESCRIBE@"sv;
+	extern constexpr std::string_view BUILD_BRANCH = "@GIT_BRANCH@"sv;
+	extern constexpr std::string_view BUILD_HASH = "@GIT_HASH@"sv;
+	extern constexpr bool BUILD_DIRTY = @GIT_DIRTY@;
+}

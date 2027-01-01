@@ -2,6 +2,7 @@
 
 #include "Features/ExtendedMaterials.h"
 #include "Globals.h"
+#include "Snapshot/EngineReads.h"
 
 namespace
 {
@@ -32,31 +33,32 @@ LODBlendRingFix& LODBlendRingFix::GetInstance()
 	return instance;
 }
 
-void LODBlendRingFix::Install()
+EngineFix::Result LODBlendRingFix::Install()
 {
 	// Raised by TES on every grid shift; TES defers its per-cell LOD blend reflag until it clears.
 	blendInProgress = reinterpret_cast<bool*>(REL::RelocationID(527641, 414593).address());
+	return Result::Applied;
 }
 
 void LODBlendRingFix::EndSlide()
 {
-	assert(blendInProgress);
-	*blendInProgress = false;
+	if (blendInProgress)
+		*blendInProgress = false;  // game-write: on the game thread
 	sliding = false;
 }
 
 void LODBlendRingFix::Update()
 {
-	auto* tes = globals::game::tes;
-	auto* player = globals::game::player;
-	if (!tes || !player || tes->interiorCell || !tes->GetRuntimeData2().worldSpace || globals::features::extendedMaterials.ExtendsTerrainIntoLod()) {
+	const auto* tes = CS_ENGINE_READ(TES, globals::game::tes);
+	const auto* player = CS_ENGINE_READ(Player, RE::PlayerCharacter::GetSingleton());
+	if (!tes || !player || tes->interiorCell || !tes->GetRuntimeData2().worldSpace || !globals::features::extendedMaterials.LoadedLandFades()) {
 		if (sliding)
 			EndSlide();
 		hasCenter = false;
 		return;
 	}
 
-	auto& state = *globals::game::smState;
+	auto& state = *CS_ENGINE_READ(ShaderManagerState, globals::game::smState);
 	const float2 engineCenter = ToFloat2(state.gridArrayCenter);
 	if (!hasCenter || engineCenter != center) {
 		gridCenter = engineCenter;
@@ -71,7 +73,7 @@ void LODBlendRingFix::Update()
 	}
 
 	if (!gridsToLoad)
-		gridsToLoad = RE::GetINISetting("uGridsToLoad:General");
+		gridsToLoad = CS_ENGINE_READ(Ini, RE::GetINISetting("uGridsToLoad:General"));
 	const float slack = gridsToLoad ? LeanSlack(gridsToLoad->data.u) : 0.0f;
 	const auto position = player->GetPosition();
 	float2 lean = float2(position.x, position.y) - gridCenter;
@@ -86,7 +88,7 @@ void LODBlendRingFix::Update()
 	} else
 		center = desired;
 
-	state.oldGridArrayCenter = state.gridArrayCenter = RE::NiPoint2(center.x, center.y);
+	state.oldGridArrayCenter = state.gridArrayCenter = RE::NiPoint2(center.x, center.y);  // game-write: on the game thread
 	// Pins the renderer's own game-time lerp at t = 0 so it never releases blendInProgress early.
-	state.gridArrayLerpStart = std::numeric_limits<float>::max();
+	state.gridArrayLerpStart = std::numeric_limits<float>::max();  // game-write: on the game thread
 }

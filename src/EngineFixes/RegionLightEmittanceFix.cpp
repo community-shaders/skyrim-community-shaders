@@ -1,6 +1,6 @@
 #include "RegionLightEmittanceFix.h"
 
-void RegionLightEmittanceFix::Install()
+EngineFix::Result RegionLightEmittanceFix::Install()
 {
 	const auto updateManagedNodes = REL::RelocationID(18464, 18895).address();
 	const auto previousWeatherArg = updateManagedNodes + REL::Relocate(0x3DC, 0x3CA);
@@ -8,5 +8,6 @@ void RegionLightEmittanceFix::Install()
 	// The region resolves one weather, so both blend inputs need it or transitioning lights fade to black.
 	constexpr std::uint8_t movR9R14[]{ 0x4D, 0x8B, 0xCE };
 	if (!REL::safe_write(previousWeatherArg, movR9R14, sizeof(movR9R14), original))
-		logger::warn("[Engine Fixes] {} skipped: unexpected regional emittance blend arguments", GetName());
+		return Refuse("unexpected code at the regional emittance's blend arguments; another mod changed it");
+	return Result::Applied;
 }

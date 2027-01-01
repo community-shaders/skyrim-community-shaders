@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Format.h"
+#include "PlayerWait.h"
 #include "WinApi.h"
 #include <algorithm>
 #include <cstdint>
@@ -35,6 +36,32 @@ namespace Util
 		std::vector<std::filesystem::path> paths;
 		uint32_t error = 0;  ///< CommDlgExtendedError; empty paths with zero error means cancellation.
 	};
+	/** @brief The game's window, or null before the swap chain exists. */
+	HWND GameWindow();
+
+	/**
+	 * @brief The owner for a modal Windows dialog, on the thread that shows it. The hang watchdog waits while it lives.
+	 *
+	 * On the game window's thread it is the game's window. Elsewhere it is a hidden topmost window of the calling thread: with the
+	 * game's window as owner, the dialog waits for messages to the game thread, which may itself be waiting for the render thread.
+	 */
+	class DialogOwner
+	{
+	public:
+		DialogOwner();
+		~DialogOwner();
+		DialogOwner(const DialogOwner&) = delete;
+		DialogOwner& operator=(const DialogOwner&) = delete;
+
+		HWND Window() const { return onGameThread ? game : standIn; }
+
+	private:
+		PlayerWaitScope wait;
+		HWND game = nullptr;
+		HWND standIn = nullptr;
+		bool onGameThread = false;  // the calling thread made the game's window
+	};
+
 	/** @brief Opens a native file dialog without changing the working directory. */
 	FileDialogResult ShowFileDialog(const FileDialogOptions& a_options);
 
@@ -60,6 +87,12 @@ namespace Util
 		 * @return Data / "SKSE" / "Plugins" / "CommunityShaders"
 		 */
 		std::filesystem::path GetCommunityShaderPath();
+
+		/**
+		 * The folder of the DLLs CS ships: "CommunityShaders" / "bin" beside CS's own DLL, for the mod managers' virtual file systems.
+		 * Empty when CS's DLL has no known path.
+		 */
+		std::filesystem::path GetRuntimeDir();
 
 		/**
 		 * Gets the CommunityShaders_ImGui.ini file path
@@ -252,11 +285,11 @@ namespace Util
 		 * Resolves a game-root-relative path to a real filesystem path, bypassing MO2's VFS.
 		 *
 		 * MO2 maps the game's Data directory to a mod's physical root folder via its virtual
-		 * file system. Paths like "Data\Shaders\Upscaling\FidelityFX" don't exist on disk when
+		 * file system. Paths like "Data\Shaders\Upscaling" don't exist on disk when
 		 * passed to ShellExecute outside the game process. This function strips the leading
 		 * "Data\" component and prepends GetRootRealPath() to produce the real on-disk path.
 		 *
-		 * @param dataRelativePath Path relative to the game root (e.g. L"Data\\Shaders\\Upscaling\\FidelityFX")
+		 * @param dataRelativePath Path relative to the game root (e.g. L"Data\\Shaders\\Upscaling")
 		 * @return Real filesystem path, or empty path if GetRootRealPath() fails
 		 */
 		std::filesystem::path GetRealPathFromDataRelative(const std::filesystem::path& dataRelativePath);
@@ -330,29 +363,6 @@ namespace Util
 
 		/** @brief ReadJsonFile that also rejects documents whose root is not an object. */
 		std::optional<nlohmann::json> ReadJsonObject(const std::filesystem::path& path, std::string_view context, std::uintmax_t maxBytes = 0, std::string* error = nullptr);
-	}
-
-	/**
-	 * Enumerates all DLLs in a directory and returns a vector of (name, version string) pairs.
-	 */
-	inline std::vector<std::pair<std::string, std::string>> EnumerateDllVersions(const std::filesystem::path& dir)
-	{
-		std::vector<std::pair<std::string, std::string>> result;
-		try {
-			for (const auto& entry : std::filesystem::directory_iterator(dir)) {
-				if (entry.is_regular_file() && entry.path().extension() == L".dll") {
-					const auto& path = entry.path();
-					auto version = Util::GetDllVersion(path.c_str());
-					auto name = path.filename().string();
-					std::string versionStr = version ? Util::GetFormattedVersion(*version) : "Unknown";
-					result.emplace_back(name, versionStr);
-				}
-			}
-		} catch (const std::filesystem::filesystem_error& e) {
-			// Log error but return empty vector to avoid crashing
-			logger::warn("Failed to enumerate DLL versions in {}: {}", dir.string(), e.what());
-		}
-		return result;
 	}
 
 	namespace FileSystem

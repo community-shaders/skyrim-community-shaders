@@ -28,7 +28,7 @@ on:
                 type: string
                 default: ""
             cmake-preset:
-                description: "CMake configure/build preset for the C++ build (ALL = full LTCG shipping flags; PR = mild optimization without LTCG or full debug info)"
+                description: "CMake configure/build preset for the C++ build (Release = what players get; ALL = the same flags with diagnostics; PR = no LTO or full debug info)"
                 type: string
                 default: "ALL"
             sign:
@@ -82,6 +82,24 @@ jobs:
                   cmake-preset: ${{ matrix.compiler.cmake-preset }}
                   build-dir: ${{ matrix.compiler.build-dir }}
 
+            # Build Streamline plugins before CMake discovers staging inputs.
+            - name: Build Streamline fork plugins
+              shell: pwsh
+              run: |
+                  ./tools/build-streamline.ps1
+                  if ($LASTEXITCODE -ne 0) {
+                    throw "Streamline fork build failed with exit code $LASTEXITCODE"
+                  }
+
+            - name: Install DXVK build tools (meson and ninja)
+              shell: pwsh
+              run: |
+                  python -m pip install meson==1.13.1 ninja==1.13.2
+
+            - name: Build DXVK
+              shell: pwsh
+              run: ./tools/build-dxvk.ps1
+
             - name: Decode signing certificate
               if: inputs.sign
               shell: pwsh
@@ -95,13 +113,76 @@ jobs:
                   [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
                   "CS_SIGN_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+            # The runners have no Nsight Aftermath SDK, so its option (on by default for local builds)
+            # is off here. The feature template compiles with the plugin, so that it keeps up with the interfaces.
             - name: Build using run-cmake
               uses: lukka/run-cmake@v10
               with:
                   configurePreset: ${{ matrix.compiler.cmake-preset }}
                   buildPreset: ${{ matrix.compiler.cmake-preset }}
+                  configurePresetAdditionalArgs: "['-DAFTERMATH=OFF', '-DCS_BUILD_TEMPLATE=ON']"
               env:
                   CS_SIGN_PASSWORD: ${{ inputs.sign && secrets.CS_SIGNING_PFX_PASSWORD || '' }}
+
+            # They take their packages from the vcpkg folder of the build above.
+            - name: Run the C++ unit tests
+              shell: pwsh
+              run: |
+                  $packages = "$PWD/${{ matrix.compiler.build-dir }}/vcpkg_installed/x64-windows-static-md-release"
+                  $failed = @()
+                  foreach ($test in 'DiagnosticCapture', 'DrawcallLimitFixCPU', 'SettingsEdits') {
+                    $dir = "build/unit-tests/$test"
+                    cmake -S "tests/$test" -B $dir -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/toolchains/clang-cl.cmake" "-DCMAKE_PREFIX_PATH=$packages"
+                    if ($LASTEXITCODE -ne 0) { throw "Configuring tests/$test failed" }
+                    cmake --build $dir
+                    if ($LASTEXITCODE -ne 0) { throw "Building tests/$test failed" }
+                    ctest --test-dir $dir --output-on-failure --no-tests=error
+                    if ($LASTEXITCODE -ne 0) { $failed += $test }
+                  }
+                  if ($failed.Count -ne 0) {
+                    throw "Unit tests failed: $($failed -join ', ')"
+                  }
+
+            - name: Verify packaged runtimes
+              shell: pwsh
+              run: |
+                  $aioDir = '${{ matrix.compiler.build-dir }}/aio'
+                  # The runtimes that lie in package/ with their terms, then those that CMake adds (cs_ship_runtime in CMakeLists.txt).
+                  $packaged = @(Get-Content cmake/runtime-dlls.sha256 | ForEach-Object { ($_ -split ' +')[1] })
+                  $packaged += 'nvngx_dlss.license.txt', 'reflex.license.txt', 'streamline.license.txt'
+                  $required = @($packaged | ForEach-Object { "SKSE/Plugins/CommunityShaders/bin/$_" })
+                  $required += @(Get-Content '${{ matrix.compiler.build-dir }}/runtime_paths.txt')
+                  if ('SKSE/Plugins/CommunityShaders/D3D12/D3D12Core.dll' -notin $required) {
+                    throw 'The build has no D3D12 Agility SDK runtime'
+                  }
+                  $missing = @($required | Where-Object {
+                    -not (Test-Path (Join-Path $aioDir $_) -PathType Leaf)
+                  })
+                  if ($missing.Count -ne 0) {
+                    throw "AIO is missing required runtimes: $($missing -join ', ')"
+                  }
+
+                  # The core package, which players install without the AIO. The PR preset makes none.
+                  Get-ChildItem -LiteralPath dist -File -Filter 'CommunityShaders-*.zip' | ForEach-Object {
+                    $zip = [IO.Compression.ZipFile]::OpenRead($_.FullName)
+                    $entries = $zip.Entries.FullName -replace '\\', '/'
+                    $zip.Dispose()
+                    $files = $required + @(
+                      'SKSE/Plugins/CommunityShaders.dll',
+                      'SKSE/Plugins/CommunityShadersCrashDump.exe'
+                    )
+                    $missing = @($files | Where-Object { $_ -notin $entries })
+                    if ($missing.Count -ne 0) {
+                      throw "$($_.Name) is missing: $($missing -join ', ')"
+                    }
+                  }
+
+                  $archives = @(Get-ChildItem -LiteralPath dist -File | Where-Object {
+                    $_.Name -match '^CommunityShaders_AIO-.*\.(7z|zip)$'
+                  })
+                  if ($archives.Count -eq 0) {
+                    throw 'Build did not produce an AIO archive'
+                  }
 
             - name: Verify release signature
               if: inputs.sign
@@ -128,8 +209,8 @@ jobs:
               shell: pwsh
               run: |
                   $buildDir = "${{ matrix.compiler.build-dir }}"
-                  $generated = @(@("$buildDir/CommunityShaders.vcxproj", "$buildDir/build.ninja") | Where-Object { Test-Path $_ })
-                  $fromSource = $generated.Count -gt 0 -and [bool](Select-String -Path $generated -Pattern "CommonLibSSE\.vcxproj|CommonLibSSE\.dir" -Quiet)
+                  $generated = @(Get-ChildItem "$buildDir/build.ninja", "$buildDir/CMakeFiles/impl-*.ninja" -ErrorAction SilentlyContinue)
+                  $fromSource = $generated.Count -gt 0 -and [bool](Select-String -Path $generated.FullName -Pattern "CommonLibSSE\.dir" -Quiet)
                   if ($fromSource) {
                       $message = "CommonLibSSE was compiled from source (prebuilt bundle unused), adding about 20 minutes. Run tools/check-commonlib-prebuilt.py and see the CMake configure log for the rejection reason."
                       Write-Host "::warning::$message"
@@ -211,62 +292,43 @@ jobs:
             - name: Prepare shaders
               if: steps.check-hlsl.outputs.skip != 'true'
               uses: ./.github/actions/prepare-shaders
-            - name: Locate fxc.exe
+            # Finds SPIR-V that a GPU driver compiles wrongly. The shader step below uses it when it is built. Its packages come
+            # from the vcpkg folder of the step above.
+            - name: Build and test shader-check
               if: steps.check-hlsl.outputs.skip != 'true'
-              id: find_fxc
               shell: pwsh
               run: |
-                  $fxcCmd = Get-Command -Name fxc.exe -ErrorAction SilentlyContinue
-                  if ($fxcCmd) {
-                    $fxcPath = $fxcCmd.Source
-                    Write-Host "Found fxc.exe at $fxcPath"
-                    Add-Content -Path $env:GITHUB_OUTPUT -Value "fxc_path=$fxcPath"
-                  } else {
-                    $fxcPath = ''
-                    $sdkRoot = 'C:\Program Files (x86)\Windows Kits\10\bin'
-                    if (Test-Path $sdkRoot) {
-                      $versions = Get-ChildItem -Path $sdkRoot -Directory | Sort-Object -Descending
-                      foreach ($v in $versions) {
-                        $candidate = Join-Path $v.FullName 'x64\fxc.exe'
-                        if (Test-Path $candidate) { $fxcPath = $candidate; break }
-                      }
-                    }
-                    if ($fxcPath -ne '') {
-                      Write-Host "Found fxc.exe at $fxcPath"
-                      Add-Content -Path $env:GITHUB_OUTPUT -Value "fxc_path=$fxcPath"
-                    } else {
-                      Write-Warning "fxc.exe not found in PATH or common SDK locations"
-                      Add-Content -Path $env:GITHUB_OUTPUT -Value "fxc_path="
-                    }
-                  }
-
+                  $packages = "$PWD/build/ALL/vcpkg_installed/x64-windows-static-md-release"
+                  cmake -S tools/shader-check -B build/shader-check -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/toolchains/clang-cl.cmake" "-DCMAKE_PREFIX_PATH=$packages"
+                  if ($LASTEXITCODE -ne 0) { throw 'Configuring shader-check failed' }
+                  cmake --build build/shader-check --target shader-check
+                  if ($LASTEXITCODE -ne 0) { throw 'Building shader-check failed' }
+                  python tools/shader-check/tests/run_tests.py
+                  if ($LASTEXITCODE -ne 0) { throw "shader-check's tests failed" }
+            # Rewrites Lighting, Effect and Water as the game does, so the step below also compiles the form that most objects draw with.
+            - name: Build pulled-source
+              if: steps.check-hlsl.outputs.skip != 'true'
+              shell: pwsh
+              run: |
+                  cmake -S tools/pulled-source -B build/pulled-source -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/toolchains/clang-cl.cmake"
+                  if ($LASTEXITCODE -ne 0) { throw 'Configuring pulled-source failed' }
+                  cmake --build build/pulled-source
+                  if ($LASTEXITCODE -ne 0) { throw 'Building pulled-source failed' }
+            # Every shader and variant, to SPIR-V and to DXIL, with the Vulkan SDK's DXC, which is the one that ships.
             # --shader-dir stays on build/ALL: prepare-shaders always populates
             # the ALL preset; inputs.cmake-preset only selects the C++ tier.
             - name: Validate shader compilation
               if: steps.check-hlsl.outputs.skip != 'true'
               shell: bash
               run: |
-                  if [ -z "${{ steps.find_fxc.outputs.fxc_path }}" ]; then
-                    echo "fxc.exe not found - shader validation requires fxc.exe. Set --fxc to a valid path or ensure fxc.exe is in PATH." >&2
-                    exit 1
-                  fi
-                  hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml --max-warnings 0 --suppress-warnings X1519
-                  # shader-validation.yaml carries no EM_TERRAIN_VT variant. This pass is for errors such as
-                  # register clashes, so X4000 is not baselined; /Od matches the game's Lighting pixel compiles.
-                  hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders --output-dir build/ShaderCache/TerrainVT --config .github/configs/shader-validation-terrain-vt.yaml --max-warnings 0 --suppress-warnings X1519,X4000 --skip-optimization Lighting.hlsl:PSHADER
-                  # Runtime-compiled shaders (Util::CompileShader) are outside the hlslkit config. Report-only
-                  # until the sweep has passed on dev; then drop the fallback so a failure fails the job.
-                  python tools/validate-runtime-shaders.py --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders ||
-                    echo "::warning title=Runtime shader validation::tools/validate-runtime-shaders.py reported failures (report-only)"
+                  set -o pipefail
+                  python tools/validate-shaders.py --shader-dir build/ALL/aio/Shaders | tee build/shader-validation.log
 
             - name: Upload shader validation logs
               if: failure() && steps.check-hlsl.outputs.skip != 'true'
               uses: actions/upload-artifact@v7
               with:
                   name: shader-validation-logs
-                  path: |
-                      build/ShaderCache/new_issues.log
-                      build/ShaderCache/*.log
-                      build/ShaderCache/TerrainVT/*.log
+                  path: build/shader-validation.log
                   retention-days: 7
                   if-no-files-found: ignore

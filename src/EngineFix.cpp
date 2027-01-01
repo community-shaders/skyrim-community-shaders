@@ -1,56 +1,77 @@
 ﻿#include "EngineFix.h"
 
+#include "EngineFixes/AutoDynamicResolutionFix.h"
+#include "EngineFixes/BipedCopySkinFix.h"
+#include "EngineFixes/BipedRootLifetimeFix.h"
+#include "EngineFixes/CellFreeDeferFix.h"
 #include "EngineFixes/CullQueueOverflowFix.h"
 #include "EngineFixes/EffectShaderNoDecalsFix.h"
-#include "EngineFixes/EmptyOverlayCullFix.h"
+#include "EngineFixes/GrassCacheReadFix.h"
+#include "EngineFixes/GrassPlacementFix.h"
+#include "EngineFixes/IdleTimersLockFix.h"
 #include "EngineFixes/LODBlendRingFix.h"
+#include "EngineFixes/LandAttachFix.h"
 #include "EngineFixes/LandscapeSeamsFix.h"
+#include "EngineFixes/LateDisableFix.h"
 #include "EngineFixes/LightListSearchFix.h"
+#include "EngineFixes/LoadingActorMoveFix.h"
+#include "EngineFixes/ReferencesMapLockFix.h"
 #include "EngineFixes/RegionLightEmittanceFix.h"
-#include "EngineFixes/ShadowCascadeStabilityFix.h"
-#include "EngineFixes/ShadowCasterFlagFix.h"
+#include "EngineFixes/ScaleformTargetReleaseFix.h"
+#include "EngineFixes/ShaderTypeFlagFix.h"
 #include "EngineFixes/ShadowLightRoomListFix.h"
-#include "EngineFixes/ShadowmapCascadeCullingFix.h"
-#include "EngineFixes/ShadowmapCascadeRasterizerFix.h"
-#include "EngineFixes/SunOcclusionPollFix.h"
-#include "EngineFixes/SunShadowMaskFix.h"
+#include "EngineFixes/StreamReleaseFix.h"
 #include "EngineFixes/TextureDoubleReleaseFix.h"
-#include "EngineFixes/WaterReflectionCubemapFix.h"
+#include "EngineFixes/WaterCurrentLifetimeFix.h"
 
 const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 {
+	static AutoDynamicResolutionFix autoDynamicResolutionFix;
+	static BipedCopySkinFix bipedCopySkinFix;
+	static BipedRootLifetimeFix bipedRootLifetimeFix;
+	static CellFreeDeferFix cellFreeDeferFix;
 	static CullQueueOverflowFix cullQueueOverflowFix;
 	static EffectShaderNoDecalsFix effectShaderNoDecalsFix;
-	static EmptyOverlayCullFix emptyOverlayCullFix;
+	static GrassCacheReadFix grassCacheReadFix;
+	static GrassPlacementFix grassPlacementFix;
+	static IdleTimersLockFix idleTimersLockFix;
+	static LandAttachFix landAttachFix;
+	static LateDisableFix lateDisableFix;
 	static LightListSearchFix lightListSearchFix;
+	static LoadingActorMoveFix loadingActorMoveFix;
+	static ReferencesMapLockFix referencesMapLockFix;
 	static RegionLightEmittanceFix regionLightEmittanceFix;
-	static ShadowCascadeStabilityFix shadowCascadeStabilityFix;
-	static ShadowCasterFlagFix shadowCasterFlagFix;
+	static ScaleformTargetReleaseFix scaleformTargetReleaseFix;
+	static ShaderTypeFlagFix shaderTypeFlagFix;
 	static ShadowLightRoomListFix shadowLightRoomListFix;
-	static ShadowmapCascadeCullingFix shadowmapCascadeCullingFix;
-	static ShadowmapRasterizerFix shadowmapRasterizerFix;
-	static SunShadowMaskFix sunShadowMaskFix;
-	static SunOcclusionPollFix sunOcclusionPollFix;
+	static StreamReleaseFix streamReleaseFix;
 	static TextureDoubleReleaseFix textureDoubleReleaseFix;
-	static WaterReflectionCubemapFix waterReflectionCubemapFix;
+	static WaterCurrentLifetimeFix waterCurrentLifetimeFix;
 
 	static std::vector<EngineFix*> fixes = {
+		&autoDynamicResolutionFix,
+		&bipedCopySkinFix,
+		&bipedRootLifetimeFix,
+		&cellFreeDeferFix,
 		&cullQueueOverflowFix,
 		&effectShaderNoDecalsFix,
-		&emptyOverlayCullFix,
+		&grassCacheReadFix,
+		&grassPlacementFix,
+		&idleTimersLockFix,
 		&LandscapeSeamsFix::GetInstance(),
 		&LODBlendRingFix::GetInstance(),
+		&landAttachFix,
+		&lateDisableFix,
 		&lightListSearchFix,
+		&loadingActorMoveFix,
+		&referencesMapLockFix,
 		&regionLightEmittanceFix,
-		&shadowCascadeStabilityFix,
-		&shadowCasterFlagFix,
+		&scaleformTargetReleaseFix,
+		&shaderTypeFlagFix,
 		&shadowLightRoomListFix,
-		&shadowmapCascadeCullingFix,
-		&shadowmapRasterizerFix,
-		&sunShadowMaskFix,
-		&sunOcclusionPollFix,
+		&streamReleaseFix,
 		&textureDoubleReleaseFix,
-		&waterReflectionCubemapFix
+		&waterCurrentLifetimeFix
 	};
 
 	return fixes;
@@ -66,9 +87,23 @@ const std::vector<EngineFix*>& EngineFix::GetOnDataLoadedFixesList()
 void EngineFix::InstallFixes(const std::vector<EngineFix*>& fixes)
 {
 	for (const auto fix : fixes) {
-		fix->Install();
-		logger::info("[Engine Fixes] Installed {}", fix->GetName());
+		switch (fix->Install()) {
+		case Result::Applied:
+			logger::info("[Engine Fixes] Installed {}", fix->GetName());
+			break;
+		case Result::NotNeeded:
+			logger::info("[Engine Fixes] {} is not needed here", fix->GetName());
+			break;
+		case Result::Refused:
+			break;
+		}
 	}
+}
+
+EngineFix::Result EngineFix::Refuse(std::string_view a_reason)
+{
+	logger::warn("[Engine Fixes] {} not applied: {}", GetName(), a_reason);
+	return Result::Refused;
 }
 
 void EngineFix::InstallOnPostPostLoadFixes()
@@ -79,10 +114,4 @@ void EngineFix::InstallOnPostPostLoadFixes()
 void EngineFix::InstallOnDataLoadedFixes()
 {
 	InstallFixes(GetOnDataLoadedFixesList());
-}
-
-void EngineFix::GenerateAllShaderPermutations(RE::BSShader* a_shader)
-{
-	for (const auto fix : GetOnPostPostLoadFixesList())
-		fix->GenerateShaderPermutations(a_shader);
 }

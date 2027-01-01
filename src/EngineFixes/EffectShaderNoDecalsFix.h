@@ -1,5 +1,7 @@
 #pragma once
 
+#include "EngineFix.h"
+
 /**
  * @brief Prevents decals from being applied to soft-effect geometry.
  *
@@ -16,7 +18,7 @@ struct EffectShaderNoDecalsFix : EngineFix
 {
 	std::string GetName() override { return "Effect Shader No Decals Fix"; }
 
-	void Install() override;
+	Result Install() override;
 
 private:
 	struct BSTriShape_LinkObject

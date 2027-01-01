@@ -11,5 +11,5 @@ struct LightListSearchFix : EngineFix
 {
 	std::string GetName() override { return "Light List Search Fix"; }
 
-	void Install() override;
+	Result Install() override;
 };

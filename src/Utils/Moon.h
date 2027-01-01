@@ -2,6 +2,7 @@
 #pragma once
 
 #include "ColorSpace.h"
+#include "Compat/Compat.h"
 
 namespace Util::Moon
 {
@@ -84,8 +85,7 @@ namespace Util::Moon
 	/** @brief Whether Moon and Stars (po3_MoonMod.dll) is loaded. */
 	inline bool IsMoonAndStarsLoaded()
 	{
-		static const bool loaded = GetModuleHandle(L"po3_MoonMod.dll") != nullptr;
-		return loaded;
+		return Compat::IsLoaded(Compat::Mod::MoonAndStars);
 	}
 
 	/** @brief Get the axis a moon faces along from its rotation; Moon and Stars meshes are a quarter turn off vanilla. */

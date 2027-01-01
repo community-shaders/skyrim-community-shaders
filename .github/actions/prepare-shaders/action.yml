@@ -21,7 +21,3 @@ runs:
           uses: actions/setup-python@v6
           with:
               python-version: "3.11"
-
-        - name: Install hlslkit
-          run: pip install git+https://github.com/alandtse/hlslkit.git
-          shell: bash

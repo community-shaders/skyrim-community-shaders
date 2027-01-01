@@ -27,6 +27,14 @@ on:
             - "features/**"
             - "src/Features/**"
             - "package/Shaders/**"
+            - "tests/**/CMakeLists.txt"
+            - "tools/build-dxvk.ps1"
+            - "tools/build-streamline.ps1"
+            - "tools/validate-shaders.py"
+            - "tools/validate_changed_shaders.py"
+            - "tools/dxc.py"
+            - "tools/pulled-source/**"
+            - "tools/shader-check/**"
             - ".github/configs/**"
 
 # Least-privilege defaults; individual jobs override where needed.
@@ -84,6 +92,10 @@ jobs:
                         - 'vcpkg-configuration.json'
                         - '.gitmodules'
                         - 'extern/**'
+                        - 'cmake/**'
+                        - 'tests/**/CMakeLists.txt'
+                        - 'tools/build-dxvk.ps1'
+                        - 'tools/build-streamline.ps1'
                       cmake:
                         - 'CMakeLists.txt'
                         - 'CMakePresets.json'
@@ -99,9 +111,12 @@ jobs:
                         - '**.hlsli'
                         - 'package/Shaders/**'
                         - 'features/**/Shaders/**'
-                        # The runtime-shader sweep runs from the PR checkout and reads its
-                        # shader paths, entry points and defines from the C++ compile calls.
-                        - 'tools/validate-runtime-shaders.py'
+                        # The sweep runs from the PR checkout, and reads from the C++ sources
+                        # which shader files the code names.
+                        - 'tools/validate-shaders.py'
+                        - 'tools/pulled-source/**'
+                        - 'tools/shader-check/**'
+                        - 'tools/dxc.py'
                         - 'tools/validate_changed_shaders.py'
                         - 'src/**'
                   base_sha: ${{ github.event.pull_request.base.sha }}
@@ -125,8 +140,8 @@ jobs:
             run-cpp: ${{ needs.check-changes.outputs.should-build != 'false' }}
             run-shader-validation: ${{ needs.check-changes.outputs.hlsl-should-build != 'false' }}
             hlsl-should-build: ${{ needs.check-changes.outputs.hlsl-should-build || 'true' }}
-            # PR builds use mild optimization (no LTCG, public-symbols PDB only)
-            # for ~2x faster CI; releases keep the full-fat ALL preset.
+            # PR builds use the same optimization as releases, without LTO (public-symbols PDB only)
+            # for ~2x faster CI; releases use the Release preset.
             cmake-preset: PR
 
     # Security: this job uses GITHUB_TOKEN with write permissions but does NOT execute
