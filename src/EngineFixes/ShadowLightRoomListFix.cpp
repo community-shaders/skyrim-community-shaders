@@ -1,8 +1,9 @@
 #include "ShadowLightRoomListFix.h"
 
-void ShadowLightRoomListFix::Install()
+EngineFix::Result ShadowLightRoomListFix::Install()
 {
 	stl::detour_thunk<EnableLight>(REL::RelocationID(99708, 106342));
+	return Detoured<EnableLight>() ? Result::Applied : Refuse("ShadowSceneNode::EnableLight could not be hooked");
 }
 
 void ShadowLightRoomListFix::EnableLight::thunk(RE::ShadowSceneNode* shadowSceneNode, RE::BSLight* light)

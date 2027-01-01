@@ -22,12 +22,11 @@ namespace
 	};
 }
 
-void LightListSearchFix::Install()
+EngineFix::Result LightListSearchFix::Install()
 {
 	const REL::RelocationID addLight(100990, 107777);
-	if (!REL::verify_code(addLight.address(), AddLightPrologue)) {
-		logger::warn("[Engine Fixes] {} not applied: unexpected code at BSShaderPropertyLightData::AddLight (another mod or an unverified runtime)", GetName());
-		return;
-	}
+	if (!REL::verify_code(addLight.address(), AddLightPrologue))
+		return Refuse("unexpected code at BSShaderPropertyLightData::AddLight; another mod changed it");
 	stl::detour_thunk<AddLight>(addLight);
+	return Detoured<AddLight>() ? Result::Applied : Refuse("BSShaderPropertyLightData::AddLight could not be hooked");
 }

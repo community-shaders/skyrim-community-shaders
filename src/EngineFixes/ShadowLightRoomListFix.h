@@ -13,7 +13,7 @@ struct ShadowLightRoomListFix : EngineFix
 {
 	std::string GetName() override { return "Shadow Light Room List Fix"; }
 
-	void Install() override;
+	Result Install() override;
 
 private:
 	struct EnableLight

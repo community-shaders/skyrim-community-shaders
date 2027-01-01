@@ -1,6 +1,6 @@
 {
     "name": "tracy",
-    "version-string": "0.14.2-20a293b3",
+    "version-string": "0.15.0",
     "description": "A real time, nanosecond resolution, remote telemetry, hybrid frame and sampling profiler for games and other applications.",
     "homepage": "https://github.com/wolfpld/tracy",
     "license": "BSD-3-Clause",
@@ -44,6 +44,9 @@
         },
         "crash-handler": {
             "description": "Enable crash handler"
+        },
+        "delayed-init": {
+            "description": "Initialize the profiler, and each thread's queue producer, on first use (TRACY_DELAYED_INIT). With on-demand, a thread makes no producer until a profiler connects."
         },
         "fibers": {
             "description": "Enable fibers support"

@@ -1,0 +1,10 @@
+{
+    "name": "directx-headers",
+    "version-string": "1.722.0-preview",
+    "port-version": 1,
+    "description": "Official DirectX 12 Headers, pinned to the Agility SDK preview that carries DXR clustered geometry and partitioned TLAS. Header-only overlay: no CMake build.",
+    "homepage": "https://devblogs.microsoft.com/directx/",
+    "documentation": "https://devblogs.microsoft.com/directx/gettingstarted-dx12agility/",
+    "license": "MIT",
+    "supports": "windows & x64"
+}

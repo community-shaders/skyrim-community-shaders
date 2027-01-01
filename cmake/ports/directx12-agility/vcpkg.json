@@ -1,0 +1,8 @@
+{
+    "name": "directx12-agility",
+    "version": "1.621.0",
+    "description": "The DirectX 12 Agility SDK's runtime (D3D12Core.dll) and a header with its SDK version, for a plugin that ships it.",
+    "homepage": "https://aka.ms/directx12agility",
+    "license": null,
+    "supports": "windows & x64 & !uwp & !xbox"
+}

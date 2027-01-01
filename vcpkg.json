@@ -24,18 +24,20 @@
     },
     "default-features": ["commonlibsse-ng"],
     "dependencies": [
-        "bshoshany-thread-pool",
+        "boost-container-hash",
         "clib-util",
         "cppwinrt",
         "directx-headers",
+        "directx12-agility",
         "directxtex",
-        "effects11",
         "eastl",
         "efsw",
+        "flecs",
         {
             "name": "imgui",
-            "features": ["dx11-binding", "win32-binding", "docking-experimental"]
+            "features": ["win32-binding", "docking-experimental"]
         },
+        "implot",
         {
             "name": "libavif",
             "default-features": false,
@@ -47,13 +49,16 @@
         "pystring",
         "renderdoc",
         "stb",
+        "tbb",
         {
             "name": "tracy",
-            "features": ["on-demand"]
+            "features": ["on-demand", "delayed-init"]
         },
+        "tree-sitter",
         "unordered-dense",
         "xbyak",
-        "xxhash"
+        "xxhash",
+        "zstd"
     ],
     "overrides": [
         {
@@ -74,10 +79,6 @@
             "version": "3.1.3"
         },
         {
-            "name": "bshoshany-thread-pool",
-            "version": "5.1.0"
-        },
-        {
             "name": "detours",
             "version": "4.0.1",
             "port-version": 8
@@ -96,11 +97,11 @@
         },
         {
             "name": "tracy",
-            "version-string": "0.14.2-20a293b3"
+            "version-string": "0.15.0"
         },
         {
             "name": "directx-headers",
-            "version": "1.614.1"
+            "version-string": "1.722.0-preview"
         }
     ],
     "builtin-baseline": "dddca6fa87f177e0678e2545c4b4636a44aa05bd"

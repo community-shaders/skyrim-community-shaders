@@ -3,16 +3,15 @@
 #include "EngineFix.h"
 
 /**
- * @brief Stops Skyrim 1.7 from releasing the D3D11 objects of an unloaded texture twice.
+ * @brief Releases a renderer texture's D3D objects once on Skyrim 1.7 and the GOG build (1.6.1179).
  *
- * 1.7 gave BSGraphics::Texture a destructor that releases the resource and its views, but kept the older
- * code that does the same right before it. The second release takes the reference counts below zero, so
- * D3D11 mostly never destroys the texture and video memory grows with every area visited. If it was
- * destroyed in between, the second release uses freed memory.
+ * Their renderer-texture release (Address Library id 77322) releases the texture, its UAV and its view twice: once explicitly, then again in
+ * the members' destructors. Every creator still takes one reference per object, as on 1.6.1170. CS's handles free themselves at the last
+ * reference, so the second Release reads freed memory. The fix skips the explicit releases.
  */
 struct TextureDoubleReleaseFix : EngineFix
 {
 	std::string GetName() override { return "Texture Double Release Fix"; }
 
-	void Install() override;
+	Result Install() override;
 };

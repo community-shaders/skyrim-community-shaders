@@ -8,15 +8,15 @@ struct LODBlendRingFix : EngineFix
 {
 	std::string GetName() override { return "LOD Blend Ring Fix"; }
 
-	void Install() override;
+	Result Install() override;
 
 	static LODBlendRingFix& GetInstance();
 
-	/** @brief Owns the engine's ring center for this frame. Main thread, once per frame. */
+	/** @brief Owns the engine's ring center from this update on. Game thread, once per update after its capture (SideEffects::WriteCsEngineState). */
 	void Update();
 
 private:
-	/** @brief Ends any slide and lets the engine run its deferred per-cell LOD blend reflag. */
+	/** @brief Ends any slide, so the engine runs the per-cell LOD blend reflag it deferred. */
 	void EndSlide();
 
 	bool* blendInProgress = nullptr;

@@ -18,10 +18,11 @@ namespace
 	}
 }
 
-void CullQueueOverflowFix::Install()
+EngineFix::Result CullQueueOverflowFix::Install()
 {
 	stl::write_vfunc<0x18, AppendVirtual<RE::BSCullingProcess>>(RE::VTABLE_BSCullingProcess[0]);
 	stl::write_vfunc<0x18, AppendVirtual<RE::BSParabolicCullingProcess>>(RE::VTABLE_BSParabolicCullingProcess[0]);
+	return Result::Applied;
 }
 
 template <class Process>

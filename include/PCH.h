@@ -23,9 +23,10 @@ void* operator new[](size_t size, size_t alignment, size_t alignmentOffset, cons
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 
-#ifndef TRACY_SUPPORT
-	#undef TRACY_ENABLE
-#endif
+// Every build has the profiling call sites. Without TRACY_SUPPORT, CMake leaves TRACY_ENABLE out and Tracy's macros do nothing.
+#include <Tracy/Tracy.hpp>
+
+#include "Utils/HookOriginals.h"
 
 using namespace std::literals;
 
@@ -48,6 +49,7 @@ namespace stl
 		} else {
 			T::func = trampoline.write_call<Size>(a_src, T::thunk);
 		}
+		Util::HookOriginals::Note(a_src, T::func.address());
 	}
 
 	template <class F, size_t index, class T>
@@ -55,6 +57,7 @@ namespace stl
 	{
 		REL::Relocation<std::uintptr_t> vtbl{ F::VTABLE[index] };
 		T::func = vtbl.write_vfunc(T::size, T::thunk);
+		Util::HookOriginals::Note(vtbl.address() + T::size * sizeof(std::uintptr_t), T::func.address());
 	}
 
 	template <std::size_t idx, class T>
@@ -62,6 +65,7 @@ namespace stl
 	{
 		REL::Relocation<std::uintptr_t> vtbl{ id };
 		T::func = vtbl.write_vfunc(idx, T::thunk);
+		Util::HookOriginals::Note(vtbl.address() + idx * sizeof(std::uintptr_t), T::func.address());
 	}
 
 	template <std::size_t idx, class T>
@@ -69,6 +73,7 @@ namespace stl
 	{
 		REL::Relocation<std::uintptr_t> vtbl{ offset };
 		T::func = vtbl.write_vfunc(idx, T::thunk);
+		Util::HookOriginals::Note(vtbl.address() + idx * sizeof(std::uintptr_t), T::func.address());
 	}
 
 	template <class T>
@@ -76,6 +81,7 @@ namespace stl
 	{
 		auto& trampoline = SKSE::GetTrampoline();
 		T::func = trampoline.write_branch<5>(a_src, T::thunk);
+		Util::HookOriginals::Note(a_src, T::func.address());
 	}
 
 	template <class F, class T>
@@ -112,21 +118,15 @@ namespace stl
 			SKSE::log::error("Detour attach failed at 0x{:X} (error {})", a_address, result);
 			// Leave func null so callers checking it see the hook is not installed.
 			T::func = 0;
+			return;
 		}
+		Util::HookOriginals::Note(a_address, T::func.address());
 	}
 
 	template <class T>
 	void detour_thunk(REL::RelocationID a_relId)
 	{
 		detour_thunk<T>(a_relId.address());
-	}
-
-	template <class T>
-	void detour_thunk_ignore_func(REL::RelocationID a_relId)
-	{
-		auto target = reinterpret_cast<PVOID>(a_relId.address());
-		if (const auto result = detour_attach(&target, reinterpret_cast<PVOID>(T::thunk)); result != NO_ERROR)
-			SKSE::log::error("Detour attach failed at 0x{:X} (error {})", a_relId.address(), result);
 	}
 
 	// a_original: detour this function instead of the slot's current one (0 = current)
@@ -242,4 +242,3 @@ using uint = uint32_t;
 #include "Util.h"
 #include "Feature.h"
 #include "Buffer.h"
-#include "EngineFix.h"
