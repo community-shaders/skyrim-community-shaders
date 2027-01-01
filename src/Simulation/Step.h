@@ -55,7 +55,7 @@ namespace Simulation
 	/** @brief Sends the plugins the SimulationInterface. Main thread. */
 	void OnDataLoaded();
 
-	/** @brief This update's game seconds. With the lane, the engine's global can hold the lane step's instead. Any thread. */
+	/** @brief This update's game seconds. With the lane, the engine's global can hold the lane step's instead. Game thread: without the lane this reads that global. */
 	float FrameSeconds() noexcept;
 
 	/**
