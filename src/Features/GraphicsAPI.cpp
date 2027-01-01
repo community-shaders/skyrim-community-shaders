@@ -108,7 +108,6 @@ namespace
 		bool multithreaded = true;         // on when the file holds none
 	};
 
-	/** @brief The feature's section of a settings file. */
 	Saved ReadSaved(const json& a_feature)
 	{
 		Saved saved;
@@ -119,42 +118,29 @@ namespace
 		return saved;
 	}
 
-	Saved FromSettings()
+	/** @brief The menu choice's own file, since ApplyAtBoot runs before Baseline presets can be read. In SettingsUser.json, whose values lie
+	 * over theirs, the menu would show a preset's value that the boot did not use. */
+	std::filesystem::path ChoicePath()
 	{
-		const auto settings = Util::FileHelpers::ReadJsonObject(Util::PathHelpers::GetSettingsUserPath(), "user config (Graphics API)");
-		if (!settings)
-			return {};
-		const auto feature = settings->find("Graphics API");
-		if (feature == settings->end() || !feature->is_object())
-			return {};
-		return ReadSaved(*feature);
+		return Util::PathHelpers::GetCommunityShaderPath() / "GraphicsAPI.json";
 	}
 
-	/** @brief Writes the choice into SettingsUser.json now, so a restart right after it can't lose it. The default is written too, so changing it
-	 * later does not move a user who chose it. */
+	Saved FromSettings()
+	{
+		const auto settings = Util::FileHelpers::ReadJsonObject(ChoicePath(), "the Graphics API choice");
+		return settings ? ReadSaved(*settings) : Saved{};
+	}
+
+	/** @brief Writes the choice now, so a restart right after it can't lose it. The default is written too, so changing it later does not
+	 * move a user who chose it. */
 	bool SaveChoice(GraphicsMode a_mode, bool a_multithreaded)
 	{
-		const auto path = Util::PathHelpers::GetSettingsUserPath();
-		json settings = json::object();
-		std::error_code error;
-		if (std::filesystem::exists(path, error)) {
-			auto loaded = Util::FileHelpers::ReadJsonObject(path, "user config (Graphics API)");
-			if (!loaded) {
-				// Rewriting an unreadable file would lose the user's other settings.
-				logger::error("[Graphics API] {} could not be read, so the choice of {} was not saved", path.string(), KeyOf(a_mode));
-				return false;
-			}
-			settings = std::move(*loaded);
-		}
-		auto& feature = settings["Graphics API"];
-		if (!feature.is_object())
-			feature = json::object();
-		feature["Mode"] = KeyOf(a_mode);
-		feature["Multithreaded"] = a_multithreaded;
-		if (!Util::FileHelpers::WriteJsonAtomically(path, settings, 1, "config (Graphics API)"))
+		const auto path = ChoicePath();
+		const json choice{ { "Mode", KeyOf(a_mode) }, { "Multithreaded", a_multithreaded } };
+		if (!Util::FileHelpers::WriteJsonAtomically(path, choice, 1, "the Graphics API choice"))
 			return false;
 		logger::info("[Graphics API] Saved {} ({}) for the next start in {}", KeyOf(a_mode), a_multithreaded ? "multithreaded" : "lockstep",
-			path.string());
+			Util::PathHelpers::ToUtf8(path));
 		return true;
 	}
 
@@ -228,6 +214,9 @@ void GraphicsAPI::ApplyAtBoot()
 	ApplyThreading(boot, saved);
 	RenderGraph::Mode::Resolve(boot.mode, !boot.multithreaded);
 	g_boot = boot;
+	auto& page = globals::features::graphicsAPI;
+	page.selected = saved.mode.value_or(GraphicsMode::NativeVulkan);
+	page.multithreaded = saved.multithreaded;
 	LogChoice();
 }
 
@@ -327,23 +316,4 @@ void GraphicsAPI::DrawSettings()
 	} else if (multithreaded != g_boot.multithreaded) {
 		ImGui::TextColored(theme.StatusPalette.RestartNeeded, "%s", T(TKEY("threading_restart"), "Restart the game to switch the multithreaded engine."));
 	}
-}
-
-void GraphicsAPI::LoadSettings(json& o_json)
-{
-	const Saved saved = ReadSaved(o_json);
-	selected = saved.mode.value_or(GraphicsMode::NativeVulkan);
-	multithreaded = saved.multithreaded;
-}
-
-void GraphicsAPI::SaveSettings(json& o_json)
-{
-	o_json["Mode"] = KeyOf(selected);
-	o_json["Multithreaded"] = multithreaded;
-}
-
-void GraphicsAPI::RestoreDefaultSettings()
-{
-	selected = GraphicsMode::NativeVulkan;
-	multithreaded = true;
 }
