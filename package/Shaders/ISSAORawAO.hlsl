@@ -91,12 +91,14 @@ float4 main(float4 position : SV_POSITION0, float2 texCoord : TEXCOORD0) : SV_Ta
 
 #	if !defined(EDITOR)
 	const float2 motion = MotionVectorsTex.Sample(MotionVectorsSampler, uv).xy;
+	// Without motion the direction is NaN, and the clamp after it takes the corner texel. The engine's shader does the same.
 	const float2 aheadUV = motion * rsqrt(dot(motion, motion)) * 0.055 + texCoord;
 	const float2 motionAhead = MotionVectorsTex.Sample(MotionVectorsSampler, min(maxUV, max(aheadUV, 0.0))).xy;
 	const float2 historyUV = min(max(motion + texCoord, 0.0), float2(FrameBuffer::DynamicResolutionParams2.w, 1.0));
 	const float3 history = AccumAOTex.Sample(AccumAOSampler, historyUV).xyz;
 
 	// The history counts less where the depth, the motion or the occlusion changed.
+	// The engine's weights, 256 / 257 and 1 / 257, are not the exact inverse of how the depth is stored below.
 	const float depthMatch = max(-abs(depth - dot(history.yz, float2(0.99610895, 0.0038910506))) * 200.0 + 1.0, 0.0);
 	const float2 motionChange = motion - motionAhead;
 	const float motionMatch = max(-sqrt(dot(motionChange, motionChange)) * 200.0 + 1.0, 0.2);
