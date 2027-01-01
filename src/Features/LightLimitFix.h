@@ -310,6 +310,7 @@ public:
 	{
 		float3 position;  ///< Relative to eyePositionCached; the rest position of a flickering light
 		float radius;     ///< At rest, without flicker
+		float range;      ///< How far its contact shadows reach
 		float intensity;  ///< At rest, without flicker
 	};
 	struct AverageFade
