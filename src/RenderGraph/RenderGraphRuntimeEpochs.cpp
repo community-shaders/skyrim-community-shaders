@@ -131,14 +131,12 @@ bool RenderGraphRuntime::ExecuteEpoch(Segment a_segment, const std::function<voi
 		// Only until the first present may an epoch build at its submission.
 		if (RenderGraph::Builds::Steady() && !impl->host->Graph(EpochOf(a_segment)) && !impl->host->EpochFailed(EpochOf(a_segment)))
 			FaultIsFatal(fmt::format("{} has no graph at its submission after the first present", Impl::SegmentLabel(a_segment)));
-		std::function<void(org::RenderGraph&)> beforePrepare;
-		if (a_beforePrepare) {
-			beforePrepare = [&](org::RenderGraph& a_graph) {
-				if (epochCommitHook)  // other modules' work in this epoch's graph goes first
-					epochCommitHook(a_segment);
+		const auto beforePrepare = [&](org::RenderGraph& a_graph) {
+			if (epochCommitHook)  // other modules' work in this epoch's graph goes first
+				epochCommitHook(a_segment);
+			if (a_beforePrepare)
 				a_beforePrepare(a_graph);
-			};
-		}
+		};
 		impl->host->SubmitEpoch(EpochOf(a_segment), beforePrepare, a_resourceOwner);
 		GpuTimingSource::OnEpochSubmitted(impl->host->LastHostFrame(), a_segment);
 		impl->submittedSegments |= std::uint64_t{ 1 } << static_cast<std::uint32_t>(a_segment);
