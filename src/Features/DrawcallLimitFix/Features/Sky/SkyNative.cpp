@@ -194,6 +194,15 @@ namespace DCLF::Features::Sky::Native
 			return log;
 		}
 
+		/** @brief The game's own camera, around which it placed the sky objects. Nothing without a camera. */
+		std::optional<RE::NiPoint3> SnapshotEye()
+		{
+			if (const auto& snapshot = Snapshot::Current())
+				if (const auto& camera = Snapshot::GameCameraAccess::Main(*snapshot); camera.valid)
+					return camera.position;
+			return std::nullopt;
+		}
+
 		std::uint64_t s_builds = 0;  // render thread: one per batch, sun, glare or face build
 
 		/** @brief What every pass of a build reads alike: the camera and the engine globals. */
@@ -242,13 +251,11 @@ namespace DCLF::Features::Sky::Native
 		private:
 			void Anchor()
 			{
-				// The game placed the sky objects around its own camera. A face can wait for a later frame than the update that placed its eye, and
-				// the dome is only a few hundred units wide, so without this a walking step would turn the clouds by degrees.
-				if (const auto& snapshot = Snapshot::Current()) {
-					const auto& camera = Snapshot::GameCameraAccess::Main(*snapshot);
-					anchored = camera.valid;
-					snapshotEye = camera.position;
-				}
+				// A face can wait for a later frame than the update that placed its eye, and the dome is only a few hundred units wide, so without
+				// this a walking step would turn the clouds by degrees.
+				const auto placed = SnapshotEye();
+				anchored = placed.has_value();
+				snapshotEye = placed.value_or(RE::NiPoint3{});
 			}
 		};
 
@@ -644,6 +651,12 @@ namespace DCLF::Features::Sky::Native
 		};
 
 		using PlacementRows::Viewer;
+
+		/**
+		 * @brief The viewer a billboard turns to, for a camera with a_rotation at a_eye. It stands where the game's camera did: the turn comes first,
+		 * then an anchored frame moves the object along with the eye.
+		 */
+		Viewer ViewerOf(const RE::NiMatrix3& a_rotation, const RE::NiPoint3& a_eye) { return Viewer::Of(a_rotation, SnapshotEye().value_or(a_eye)); }
 
 		RE::NiTransform TurnedWorld(const Billboard& a_node, const RE::NiTransform& a_relative, const Viewer& a_camera)
 		{
@@ -1209,7 +1222,7 @@ namespace DCLF::Features::Sky::Native
 			return &root->sun->object;
 		// Valid until the next call. Render thread.
 		static PassObject turned;
-		return &Turned(*root, *root->sun, Viewer::Of(view.rotation, view.position), turned);
+		return &Turned(*root, *root->sun, ViewerOf(view.rotation, view.position), turned);
 	}
 
 	void RegisterRootCapture()
@@ -1231,7 +1244,7 @@ namespace DCLF::Features::Sky::Native
 			return root != nullptr;
 		Frame frame(a_inputs, *TicketGlobals());
 		frame.eye = view.position;
-		DrawRoot(frame, *root, View::Main, Viewer::Of(view.rotation, view.position), a_draws, a_owners, a_why);
+		DrawRoot(frame, *root, View::Main, ViewerOf(view.rotation, view.position), a_draws, a_owners, a_why);
 		return true;
 	}
 
@@ -1243,7 +1256,7 @@ namespace DCLF::Features::Sky::Native
 		if (!root || root->Empty())
 			return root != nullptr;
 		const Frame frame(a_view, a_inputs, *TicketGlobals());
-		DrawRoot(frame, *root, View::Face, Viewer::Of(a_view.world.rotate, a_view.world.translate), a_draws, a_owners, a_why);
+		DrawRoot(frame, *root, View::Face, ViewerOf(a_view.world.rotate, a_view.world.translate), a_draws, a_owners, a_why);
 		return true;
 	}
 
@@ -1267,7 +1280,7 @@ namespace DCLF::Features::Sky::Native
 			return PassResult::Failed;
 		}
 		PassObject turned;
-		const auto& object = Turned(*root, *root->glare, Viewer::Of(view.rotation, view.position), turned);
+		const auto& object = Turned(*root, *root->glare, ViewerOf(view.rotation, view.position), turned);
 		const auto modes = ModesOf(Technique::kSunGlare, false, root->glare->SubTwoSided(), root->glare->SubAlphaTest());
 		return BuildPass(Frame(a_inputs, root->globals), object, Technique::kSunGlare, modes, nullptr, a_draw, a_owners, a_why);
 	}
