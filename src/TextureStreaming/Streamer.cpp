@@ -83,6 +83,8 @@ namespace TextureStreaming
 			std::atomic<bool> baseRequested{ false };
 			// One build at a time, from its request until its window is shown, has failed or was not needed. The first is RequestBase's to ask for.
 			std::atomic<bool> building{ true };
+			// The top of the window the build loads, from its start to its end.
+			std::atomic<std::uint32_t> buildTop{ Policy::kNoWindow };
 			std::atomic<const char*> pinnedBy{ "" };  // set before pinned
 			std::atomic<bool> pinned{ false };        // set under stateMutex, so an install sees it or has ended before
 
@@ -314,6 +316,7 @@ namespace TextureStreaming
 			a_read.top = LimitTop(a_texture, first ? a_texture.baseTop : wanted);
 			if (a_read.resident == a_read.top || !Policy::Shows(pinned, a_read.resident, a_read.top))
 				return false;
+			a_texture.buildTop.store(a_read.top, std::memory_order_release);
 			a_read.bytes = BytesFrom(a_texture.desc, a_read.top);
 			if (auto why = ReadFile(a_texture.path, WindowOffset(a_texture, a_read.top), a_read.bytes, a_read.contents); !why.empty()) {
 				Fail(a_texture, Policy::LoadFailure::File, std::move(why));
@@ -416,6 +419,7 @@ namespace TextureStreaming
 
 		void EndBuild(Texture& a_texture)
 		{
+			a_texture.buildTop.store(Policy::kNoWindow, std::memory_order_relaxed);
 			// An exchange, so that a pin whose Ask came too early is seen here.
 			(void)a_texture.building.exchange(false, std::memory_order_acq_rel);
 			if (a_texture.pinned.load(std::memory_order_acquire) && a_texture.residentTop.load(std::memory_order_acquire) != 0 && !a_texture.failures.Count())
@@ -987,11 +991,14 @@ namespace TextureStreaming
 				}
 
 				if (t.building.load(std::memory_order_acquire)) {
-					if (wanted < resident) {
-						upgradeBytes += t.bytesFrom[wanted] - t.bytesFrom[resident];
-						committed += t.bytesFrom[wanted] - t.bytesFrom[resident];
+					// A build that started loads the top it took then, whatever is wanted now. One that waits for its turn takes what is wanted.
+					const auto started = t.buildTop.load(std::memory_order_acquire);
+					const auto top = started == Policy::kNoWindow ? wanted : started;
+					if (top < resident) {
+						upgradeBytes += t.bytesFrom[top] - t.bytesFrom[resident];
+						committed += t.bytesFrom[top] - t.bytesFrom[resident];
 					} else {
-						committed -= std::min(committed, t.bytesFrom[resident] - t.bytesFrom[wanted]);
+						committed -= std::min(committed, t.bytesFrom[resident] - t.bytesFrom[top]);
 					}
 					continue;
 				}
