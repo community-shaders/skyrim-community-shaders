@@ -2,6 +2,7 @@
 #include "SceneRenderer/Render/Resources/FrameRecords.h"
 #include "RenderGraph/BufferRefs.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/PublishedResources.h"
 #include "SceneRenderer/Render/Internal.h"
 #include "Utils/Zones.h"
 
@@ -215,6 +216,10 @@ namespace SceneRenderer::Draws
 		// The faces' graphs do not declare another view's registration.
 		if (!a_texture || (a_faces && !a_texture->faces))
 			return FrameNullIndex(a_register);
-		return Extensions::FrameTextureIndex(*a_texture, index, a_faces) ? index : FrameNullIndex(a_register);
+		if (Extensions::FrameTextureIndex(*a_texture, index, a_faces))
+			return index;
+		// A feature that is off may name an id nobody published. Every graph build declares the published ones a registration lists, so one that
+		// can't be read is a fault.
+		return !a_faces && PublishedResources::IsPublished(Extensions::MainGraphIdOf(*a_texture)) ? kInvalidIndex : FrameNullIndex(a_register);
 	}
 }

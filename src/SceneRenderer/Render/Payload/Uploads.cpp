@@ -130,7 +130,7 @@ namespace SceneRenderer
 			::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::DrawInputs, ::RenderGraph::Frame::SegmentId::Count, a_what);
 		}
 
-		// Unresolved frame textures read zero, like an unbound view.
+		// Unresolved frame textures (FrameTextureAt) read zero, like an unbound view.
 		void CountMissingFrameTextures(const MainCommit& a_commit, const std::array<std::uint32_t, kTextureRegisters>& a_frameTextures)
 		{
 			DCLF_ZONE("CS.DCLF.CMP.CountMissingFrameTextures");

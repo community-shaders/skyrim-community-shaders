@@ -70,7 +70,7 @@ namespace SceneRenderer::Draws
 
 	/**
 	 * @brief Render thread. What the main view's draws, or the reflection faces', read at a_register from t16 up: the registered a_texture's
-	 * graph resource, or a null view. a_texture may be null.
+	 * graph resource, or a null view. a_texture may be null. kInvalidIndex when the main view's texture is published and can't be read.
 	 */
 	std::uint32_t FrameTextureAt(const Api::FrameTexture* a_texture, std::uint32_t a_register, bool a_faces);
 }
