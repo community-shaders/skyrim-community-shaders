@@ -60,7 +60,8 @@ namespace
 							Util::CameraAngles::Blend(a.entry, b.entry, t, out.entry);
 							const double error = std::max(std::abs(Turn(a, out) - t * whole), std::abs(Turn(out, b) - (1.0 - t) * whole));
 							// Near half a turn the angle is an arcsine close to 1, which magnifies rounding.
-							if (error >= (whole > 3.0 ? 3e-3 : 2e-5) && ++failures <= 20)
+							const bool near = error < (whole > 3.0 ? 3e-3 : 2e-5);  // false for a NaN
+							if (!near && ++failures <= 20)
 								std::cerr << "blend of headings " << from << " and " << to << " at " << t << " off by " << error / kDegree << " degrees\n";
 						}
 					}
