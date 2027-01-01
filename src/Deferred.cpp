@@ -244,6 +244,7 @@ void Deferred::EarlyPrepasses()
 
 	sceneDepthFinal = false;
 	waterDrawn = false;
+	waterCubeMap = nullptr;
 
 	auto shaderCache = globals::shaderCache;
 
@@ -702,7 +703,7 @@ void Deferred::BindWaterReflection()
 		constexpr float none[4]{};
 		context->ClearRenderTargetView(waterReflectionTarget.get(), none);
 	}
-	// Some water has a cube map of its own, and in interiors it has none
+	// That of the first water that has one counts for all. In interiors none has
 	if (!waterCubeMap && (globals::state->currentPixelDescriptor & static_cast<uint32_t>(SIE::ShaderCache::WaterShaderFlags::Reflections)))
 		context->PSGetShaderResources(3, 1, waterCubeMap.put());
 	std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets{};
