@@ -22,6 +22,7 @@ namespace Util
 	 * @return A normalized file path as a lowercase string with single forward slashes.
 	 */
 	std::string FixFilePath(const std::string& a_path);
+	/** @brief UTF-16 to UTF-8. */
 	std::string WStringToString(const std::wstring& wideString);
 
 	/**

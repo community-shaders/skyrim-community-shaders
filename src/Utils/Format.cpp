@@ -43,11 +43,8 @@ namespace Util
 
 	std::string WStringToString(const std::wstring& wideString)
 	{
-		std::string result;
-		std::transform(wideString.begin(), wideString.end(), std::back_inserter(result), [](wchar_t c) {
-			return (char)c;
-		});
-		return result;
+		// Only an empty string has no value.
+		return stl::utf16_to_utf8(wideString).value_or(std::string());
 	}
 
 	std::string FormatMilliseconds(float ms)
