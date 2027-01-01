@@ -65,8 +65,12 @@ namespace SceneRenderer::Extensions
 			auto& entry = table[kind];
 			entry.name = port.name;
 			entry.shaderType = port.shaderType;
-			entry.rtti = port.propertyRtti ? port.propertyRtti() : nullptr;
-			entry.vtable = port.materialVtable ? port.materialVtable() : nullptr;
+			const void* rtti = port.propertyRtti ? port.propertyRtti() : nullptr;
+			const void* vtable = port.materialVtable ? port.materialVtable() : nullptr;
+			if (const auto taken = std::max(PortOfRtti(rtti), PortOfVtable(vtable)))
+				Refuse("material port {} has the property or material class of {}", port.name, table[taken].name);
+			entry.rtti = rtti;
+			entry.vtable = vtable;
 			entry.materialBytes = port.materialBytes;
 			entry.textureFields = port.textureFields;
 			entry.space.vs = StageOf(port.vs);
