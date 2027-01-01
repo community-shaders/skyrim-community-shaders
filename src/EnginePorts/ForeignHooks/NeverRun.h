@@ -46,7 +46,7 @@ namespace RenderGraph::Engine::NeverRun
 	 */
 	enum class Entry : std::uint8_t
 	{
-		NeverRuns,  // nothing calls the function
+		NeverRuns,  // nothing of the game or CS calls the function. Another plugin may (Renderer::SubmitAccumulator), for a scene of its own
 		Runs,       // CS's detour draws in its place, so callers still come: a hook over the detour runs
 		PutBack,    // the same, but CS puts its detour back over other hooks once a world is loaded
 	};
