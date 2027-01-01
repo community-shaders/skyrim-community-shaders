@@ -4,62 +4,70 @@
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 
+#include "Common/NamespacedCBuffer.hlsli"
+#include "Common/OrgResources.hlsli"
+
 namespace SharedData
 {
 	static const uint TonemapOwnerVanilla = 0;
 	static const uint TonemapOwnerPostProcessing = 1;
 	static const uint TonemapOwnerEffects11 = 2;
-	static const uint TonemapOwnerPostProcessingFallback = 3;
 
-	cbuffer SharedData : register(b5)
+// X(type, name), B(name) for a bool: the members of SharedData after WaterData, in order.
+#define SHARED_DATA_MEMBERS(X, B)                                                                          \
+	X(float4, DirLightDirection)                                                                           \
+	X(float4, DirLightColor)                                                                               \
+	X(float4, SunDirection)                                                                                \
+	X(float4, SunColor)                                                                                    \
+	X(float4, MasserDirection)                                                                             \
+	X(float4, MasserColor)                                                                                 \
+	X(float4, SecundaDirection)                                                                            \
+	X(float4, SecundaColor)                                                                                \
+	X(float4, CameraData)                                                                                  \
+	X(float4, BufferDim)                                                                                   \
+	X(float, Timer)                                                                                        \
+	X(uint, FrameCount)                                                                                    \
+	X(uint, FrameCountAlwaysActive)                                                                        \
+	B(InInterior) /* If the current cell is an interior */                                                 \
+	B(HasDirectionalShadows)                                                                               \
+	B(InMapMenu)                /* If the world/local map is open (the renderer is still deferred here) */ \
+	B(HideSky)                  /* HideSky flag in WorldSpace, e.g. Blackreach */                          \
+	X(float, MipBias)           /* Offset to mip level for TAA sharpness */                                \
+	X(float, TerrainMipBias)    /* MipBias for terrain pages, less TerrainVT::BiasEase */                  \
+	X(uint, PostWaterComposite) /* ViewAtmosphere::CompositeState, 0 without a composite after water */    \
+	X(uint, ResetHistory)                                                                                  \
+	X(uint, TonemapOwner)                                                                                  \
+	X(float4, AmbientSHR)                                                                                  \
+	X(float4, AmbientSHG)                                                                                  \
+	X(float4, AmbientSHB)                                                                                  \
+	X(float4, HDRData)                                                                                     \
+	X(float, PreExposure)                                                                                  \
+	X(float, RcpPreExposure)                                                                               \
+	X(float, PreviousPreExposure)                                                                          \
+	X(float, PreExposureHistoryRatio)
+#define SHARED_DATA_MEMBER(type, name) type NSCB(SharedData, name);
+#define SHARED_DATA_BOOL(name) ORG_SHARED_BOOL NSCB(SharedData, name);
+#define SHARED_DATA_ALIAS(type, name) ORG_SHARED_ALIAS(SharedData, SharedData, type, name)
+#define SHARED_DATA_BOOL_ALIAS(name) ORG_SHARED_ALIAS(SharedData, SharedData, bool, name)
+	ORG_SHARED_CBUFFER(SharedData, SharedData, 5)
 	{
-		float4 WaterData[25];
-		float4 DirLightDirection;
-		float4 DirLightColor;
-		float4 SunDirection;
-		float4 SunColor;
-		float4 MasserDirection;
-		float4 MasserColor;
-		float4 SecundaDirection;
-		float4 SecundaColor;
-		float4 CameraData;
-		float4 BufferDim;
-		float Timer;
-		uint FrameCount;
-		uint FrameCountAlwaysActive;
-		bool InInterior;  // If the current cell is an interior
-		bool HasDirectionalShadows;
-		bool InMapMenu;           // If the world/local map is open (note that the renderer is still deferred here)
-		bool HideSky;             // HideSky flag in WorldSpace, e.g. Blackreach
-		float MipBias;            // Offset to mip level for TAA sharpness
-		float WaterSystemHeight;  // TES::GetWaterHeight in camera-relative Z; -FLT_MAX when no water body found
-		uint PostWaterComposite;
-		uint ResetHistory;
-		uint TonemapOwner;
-		float4 AmbientSHR;
-		float4 AmbientSHG;
-		float4 AmbientSHB;
-		float4 HDRData;
-		float PreExposure;
-		float RcpPreExposure;
-		float PreviousPreExposure;
-		float PreExposureHistoryRatio;
-		float3 WorldEyePosition;  // Eye of the main world view
-		bool FirstPersonView;     // The first-person pass is drawing
-		float TerrainMipBias;     // MipBias for terrain virtual texture pages, eased towards 0 while their pool is too small
-		float3 pad0;
+		float4 NSCB(SharedData, WaterData)[25];
+		SHARED_DATA_MEMBERS(SHARED_DATA_MEMBER, SHARED_DATA_BOOL)
 	};
+	ORG_SHARED_VIEW(SharedData)
+	ORG_SHARED_ARRAY_ALIAS(SharedData, SharedData, float4, WaterData, 25)
+	SHARED_DATA_MEMBERS(SHARED_DATA_ALIAS, SHARED_DATA_BOOL_ALIAS)
 
 	struct GrassLightingSettings
 	{
 		float Glossiness;
 		float SpecularStrength;
 		float SubsurfaceScatteringAmount;
-		bool OverrideComplexGrassSettings;
+		ORG_SHARED_BOOL OverrideComplexGrassSettings;
 
 		float BasicGrassBrightness;
 		float ComplexGrassThreshold;
-		// Only read by the GRASS_OPTIMIZATIONS permutation, for grass drawn with an LOD mesh.
+		// Only read for grass drawn with an LOD mesh.
 		float MidLODBrightness;
 		float FarLODBrightness;
 		float PBRWrappedLightingAmount;
@@ -70,14 +78,15 @@ namespace SharedData
 
 	struct CPMSettings
 	{
-		bool EnableComplexMaterial;
-		bool EnableParallax;
-		bool EnableTerrainParallax;
-		bool EnableHeightBlending;
-		bool EnableShadows;
-		bool EnableParallaxWarpingFix;
-		bool ExtendTerrainIntoLod;
-		bool EnableExtendedTerrainLodNoise;
+		ORG_SHARED_BOOL EnableComplexMaterial;
+		ORG_SHARED_BOOL EnableParallax;
+		ORG_SHARED_BOOL EnableTerrainParallax;
+		ORG_SHARED_BOOL EnableHeightBlending;
+		ORG_SHARED_BOOL EnableShadows;
+		ORG_SHARED_BOOL EnableParallaxWarpingFix;
+		ORG_SHARED_BOOL ExtendTerrainIntoLod;
+		ORG_SHARED_BOOL EnableExtendedTerrainLodNoise;
+		uint4 pad0;
 	};
 
 	struct CubemapCreatorSettings
@@ -90,7 +99,7 @@ namespace SharedData
 
 	struct TerraOccSettings
 	{
-		bool EnableTerrainShadow;
+		ORG_SHARED_BOOL EnableTerrainShadow;
 		float3 Scale;
 		float2 ZRange;
 		float2 Offset;
@@ -119,7 +128,7 @@ namespace SharedData
 		float Wetness;
 		float PuddleWetness;
 
-		bool EnableWetnessEffects;
+		ORG_SHARED_BOOL EnableWetnessEffects;
 		float MaxRainWetness;
 		float MaxPuddleWetness;
 		float MaxShoreWetness;
@@ -132,10 +141,10 @@ namespace SharedData
 		float MinRainWetness;
 		float SkinWetness;
 		float WeatherTransitionSpeed;
-		bool EnableRaindropFx;
+		ORG_SHARED_BOOL EnableRaindropFx;
 
-		bool EnableSplashes;
-		bool EnableRipples;
+		ORG_SHARED_BOOL EnableSplashes;
+		ORG_SHARED_BOOL EnableRipples;
 		uint EnableVanillaRipples;
 		float RaindropFxRange;
 
@@ -161,7 +170,7 @@ namespace SharedData
 
 		float WallRainWetness;
 		float WallRainDarkening;
-		bool EnableWallRain;
+		ORG_SHARED_BOOL EnableWallRain;
 		float WallRainTrailLength;
 
 		float4 LoadedArea;  // xy: world centre of the loaded cells, z: half their side
@@ -189,7 +198,8 @@ namespace SharedData
 	struct CloudShadowsSettings
 	{
 		float Opacity;
-		float3 pad0;
+		float OcclusionCurrent;  // 1 while Cloud Shadows' occlusion cubemap holds the current sky, else 0
+		float2 pad0;
 	};
 
 	struct LODBlendingSettings
@@ -197,7 +207,7 @@ namespace SharedData
 		float LODTerrainBrightness;
 		float LODObjectBrightness;
 		float LODObjectSnowBrightness;
-		bool DisableTerrainVertexColors;
+		ORG_SHARED_BOOL DisableTerrainVertexColors;
 		float LODTerrainGamma;
 		float LODObjectGamma;
 		float LODObjectSnowGamma;
@@ -683,37 +693,43 @@ namespace SharedData
 		float4 Moons;      // x: droplet size in micrometres, y: corona strength, z: pillar brightness, w: moon halo brightness
 	};
 
-	cbuffer FeatureData : register(b6)
-	{
-		GrassLightingSettings grassLightingSettings;
-		CPMSettings extendedMaterialSettings;
-		CubemapCreatorSettings cubemapCreatorSettings;
-		TerraOccSettings terraOccSettings;
-		LightLimitFixSettings lightLimitFixSettings;
-		WetnessEffectsSettings wetnessEffectsSettings;
-		SkylightingSettings skylightingSettings;
-		CloudShadowsSettings cloudShadowsSettings;
-		LODBlendingSettings lodBlendingSettings;
-		HairSpecularSettings hairSpecularSettings;
-		TerrainVariationSettings terrainVariationSettings;
-		IBLSettings iblSettings;
-		ExtendedTranslucencySettings extendedTranslucencySettings;
-		LinearLightingSettings linearLightingSettings;
-		ENBSettings enbSettings;
-		TerrainBlendingSettings terrainBlendingSettings;
-		ExponentialHeightFogSettings exponentialHeightFogSettings;
-		TruePBRSettings truePBRSettings;
-		SkinData skinData;
-		ExtendedHorizonSettings extendedHorizonSettings;
-		PhysSkyData physSkyData;
-		RealRainSettings realRainSettings;
-		ViewAtmosphereSettings viewAtmosphereSettings;
-		ProceduralSunSettings proceduralSunSettings;
-		ProceduralAuroraSettings proceduralAuroraSettings;
-		AtmosphericOpticsSettings atmosphericOpticsSettings;
+// X(type, name): the members of FeatureData, in order.
+#define FEATURE_DATA_MEMBERS(X)                                   \
+	X(GrassLightingSettings, grassLightingSettings)               \
+	X(CPMSettings, extendedMaterialSettings)                      \
+	X(CubemapCreatorSettings, cubemapCreatorSettings)             \
+	X(TerraOccSettings, terraOccSettings)                         \
+	X(LightLimitFixSettings, lightLimitFixSettings)               \
+	X(WetnessEffectsSettings, wetnessEffectsSettings)             \
+	X(SkylightingSettings, skylightingSettings)                   \
+	X(CloudShadowsSettings, cloudShadowsSettings)                 \
+	X(LODBlendingSettings, lodBlendingSettings)                   \
+	X(HairSpecularSettings, hairSpecularSettings)                 \
+	X(TerrainVariationSettings, terrainVariationSettings)         \
+	X(IBLSettings, iblSettings)                                   \
+	X(ExtendedTranslucencySettings, extendedTranslucencySettings) \
+	X(LinearLightingSettings, linearLightingSettings)             \
+	X(ENBSettings, enbSettings)                                   \
+	X(TerrainBlendingSettings, terrainBlendingSettings)           \
+	X(ExponentialHeightFogSettings, exponentialHeightFogSettings) \
+	X(TruePBRSettings, truePBRSettings)                           \
+	X(SkinData, skinData)                                         \
+	X(ExtendedHorizonSettings, extendedHorizonSettings)           \
+	X(PhysSkyData, physSkyData)                                   \
+	X(RealRainSettings, realRainSettings)                         \
+	X(ViewAtmosphereSettings, viewAtmosphereSettings)             \
+	X(ProceduralSunSettings, proceduralSunSettings)               \
+	X(ProceduralAuroraSettings, proceduralAuroraSettings)         \
+	X(AtmosphericOpticsSettings, atmosphericOpticsSettings)
+#define FEATURE_DATA_MEMBER(type, name) type NSCB(SharedData, name);
+#define FEATURE_DATA_ALIAS(type, name) ORG_SHARED_ALIAS(FeatureData, SharedData, type, name)
+	ORG_SHARED_CBUFFER(FeatureData, FeatureData, 6){
+		FEATURE_DATA_MEMBERS(FEATURE_DATA_MEMBER)
 	};
+	ORG_SHARED_VIEW(FeatureData)
+	FEATURE_DATA_MEMBERS(FEATURE_DATA_ALIAS)
 
-	Texture2D<float4> DepthTexture : register(t17);
+	ORG_HEADER_SRV(Texture2D<float4>, DepthTexture, 17)
 
 	// Get a int3 to be used as texture sample coord. [0,1] in uv space
 	int3 ConvertUVToSampleCoord(float2 uv)
@@ -744,10 +760,10 @@ namespace SharedData
 		return GetScreenDepth(depth);
 	}
 
-	/** @brief Offset from camera-relative to absolute positions. The first-person pass rebases CameraPosAdjust near the world origin. */
+	/** @brief Offset from camera-relative to absolute positions. Every view's camera is placed in the world, first person's at its own eye. */
 	float3 GetWorldEyePosition()
 	{
-		return FirstPersonView ? WorldEyePosition : FrameBuffer::CameraPosAdjust.xyz;
+		return FrameBuffer::CameraPosAdjust.xyz;
 	}
 
 	// Returns water data for the tile containing worldPosition (camera-relative XY).

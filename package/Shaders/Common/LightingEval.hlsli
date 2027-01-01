@@ -16,15 +16,16 @@
 #endif
 
 #if defined(TRUE_PBR)
-DirectContext CreateDirectLightingContext(float3 worldNormal, float3 coatWorldNormal, float3 vertexNormal, float3 viewDir, float3 coatViewDir, float3 lightDir, float3 coatLightDir, float3 lightColor, float detailedShadow, float softShadow)
+DirectContext CreateDirectLightingContext(float3 unitWorldNormal, float3 unitCoatWorldNormal, float3 unitVertexNormal, float3 unitViewDir, float3 unitCoatViewDir, float3 lightDir, float3 coatLightDir, float3 lightColor, float detailedShadow, float softShadow)
 #else
-DirectContext CreateDirectLightingContext(float3 worldNormal, float3 vertexNormal, float3 viewDir, float3 lightDir, float3 lightColor, float detailedShadow, float softShadow)
+DirectContext CreateDirectLightingContext(float3 unitWorldNormal, float3 unitVertexNormal, float3 unitViewDir, float3 lightDir, float3 lightColor, float detailedShadow, float softShadow)
 #endif
 {
+	// Normalizing the unit vectors again would make second copies for the light loop to hold.
 	DirectContext context = (DirectContext)0;
-	context.worldNormal = normalize(worldNormal);
-	context.vertexNormal = normalize(vertexNormal);
-	context.viewDir = normalize(viewDir);
+	context.worldNormal = unitWorldNormal;
+	context.vertexNormal = unitVertexNormal;
+	context.viewDir = unitViewDir;
 	context.lightDir = normalize(lightDir);
 	context.halfVector = normalize(context.viewDir + context.lightDir);
 	context.lightColor = lightColor;
@@ -33,8 +34,8 @@ DirectContext CreateDirectLightingContext(float3 worldNormal, float3 vertexNorma
 #if defined(TRUE_PBR)
 	context.frontTransmissionVisibility = 1.0f;
 	context.backTransmissionVisibility = 1.0f;
-	context.coatWorldNormal = normalize(coatWorldNormal);
-	context.coatViewDir = normalize(coatViewDir);
+	context.coatWorldNormal = unitCoatWorldNormal;
+	context.coatViewDir = unitCoatViewDir;
 	context.coatLightDir = normalize(coatLightDir);
 	context.coatHalfVector = normalize(context.coatViewDir + context.coatLightDir);
 	[branch] if ((PBRFlags & PBR::Flags::InterlayerParallax) != 0)
@@ -140,6 +141,22 @@ float3 EvaluateSoftLighting(DirectContext context, MaterialProperties material, 
 	if (HasBackLighting())
 		lighting += LightDisk::DiffuseCosine(-NdotL, context.lightDisk) * material.backLightColor;
 	return lighting * context.lightColor * context.softShadow;
+}
+#endif
+
+#if defined(LIGHTING) && !defined(TRUE_PBR) && !defined(CS_HAIR_SHADING) && !defined(CS_SKIN_SHADING) && !defined(ANISO_LIGHTING) && !defined(SPARKLE) && !defined(PBR_MATO)
+#	define SKIPS_LIGHTS_BEHIND
+/**
+ * @brief Whether a point light behind the surface adds nothing, so its shadows need not be read. Must match EvaluateLighting, whose specular
+ * lobe can still reach the pixel there: it must be too weak to change a half float of a lit scene.
+ */
+bool IsBehindSurface(MaterialProperties material, float3 worldNormal, float3 viewDir, float3 lightDir, float3 lightColor)
+{
+	if (dot(worldNormal, lightDir) >= 0.0 || HasSoftLighting() || HasRimLighting() || HasBackLighting())
+		return false;
+	const float lobe = material.Shininess > 0.0 ? pow(saturate(dot(normalize(viewDir + lightDir), worldNormal)), material.Shininess) : 1.0;
+	const float3 specular = lightColor * material.SpecularColor * material.Glossiness * lobe;
+	return max(max(specular.x, specular.y), specular.z) <= 1e-6;
 }
 #endif
 

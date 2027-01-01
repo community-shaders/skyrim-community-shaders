@@ -1,10 +1,11 @@
 #include "Common/Math.hlsli"
+#include "Common/OrgResources.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 
 namespace Glints
 {
-	Texture2D<float4> Glint2023NoiseMap : register(t20);
+	ORG_HEADER_SRV(Texture2D<float4>, Glint2023NoiseMap, 20)
 
 	//=======================================================================================
 	// TOOLS

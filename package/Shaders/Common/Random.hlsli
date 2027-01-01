@@ -16,6 +16,15 @@ namespace Random
 		{ 0.1250, 0.0000 }
 	};
 
+	/** SpiralSampleOffsets8[i] for a run-time i. DXC builds a dynamically indexed const array in local memory at the shader's entry. */
+	float2 SpiralSampleOffset8(uint i)
+	{
+		float2 offset = SpiralSampleOffsets8[7];
+		[unroll] for (uint k = 0; k < 7; ++k)
+			offset = i == k ? SpiralSampleOffsets8[k] : offset;
+		return offset;
+	}
+
 	const static float2 PoissonSampleOffsets16[] = {
 		{ -0.39721655431143005f, 0.8056832047758435f },
 		{ 0.5039282018939948f, 0.8175656806923035f },
@@ -141,6 +150,22 @@ namespace Random
 		v.y += v.z * v.x;
 		v.z += v.x * v.y;
 
+		return v;
+	}
+
+	// 4D PCG hash, as UE's Rand4DPCG32 (jcgt.org/published/0009/03/02/).
+	uint4 Rand4DPCG32(int4 p)
+	{
+		uint4 v = uint4(p) * 1664525u + 1013904223u;
+		v.x += v.y * v.w;
+		v.y += v.z * v.x;
+		v.z += v.x * v.y;
+		v.w += v.y * v.z;
+		v ^= v >> 16u;
+		v.x += v.y * v.w;
+		v.y += v.z * v.x;
+		v.z += v.x * v.y;
+		v.w += v.y * v.z;
 		return v;
 	}
 
