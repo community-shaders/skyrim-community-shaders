@@ -172,62 +172,53 @@ TerrainHeightBlend PrepareTerrainHeightBlend(float blendFactor, float4 w1, EM_TE
 	return blend;
 }
 
-// Height-sharpened weights for one tap, heightBlend > 1:
-// pow(w * heightBlend^(HEIGHT_MULT * h), heightBlend), renormalized.
+// Height-sharpened weights for one tap, heightBlend > 1, and the height they blend to:
+// pow(w * heightBlend^(HEIGHT_MULT * h), heightBlend), renormalized
+// = exp2(heightBlend * (log2(w) + c h)), c = HEIGHT_MULT * log2(heightBlend).
 // When all heights are nearly equal the base weights come back unchanged, so pow() is not
 // applied to vertex weights alone (which hardens triangle borders).
-void SharpenTerrainWeights(TerrainHeightBlend blend, float heights[EM_TERRAIN_LAYERS], out float weights[EM_TERRAIN_LAYERS])
+// The height is the log-sum-exp of the logits log2(w) + c h, normalized so equal heights
+// keep their height: the dominant layer's height where one wins, and continuous where layers swap. The
+// sharpened weights' own weighted height steps by log2(wB / wA) / c there, and the step casts a crack-like shadow.
+void SharpenTerrainWeights(TerrainHeightBlend blend, float heights[EM_TERRAIN_LAYERS], out float weights[EM_TERRAIN_LAYERS], out float totalHeight)
 {
+	const float c = HEIGHT_MULT * blend.logHeightBlend;
+	float logits[EM_TERRAIN_LAYERS];
+	float m = -1e30;
 	float hMin = heights[0];
 	float hMax = heights[0];
-	[unroll] for (int i = 1; i < EM_TERRAIN_LAYERS; i++)
+	[unroll] for (int i = 0; i < EM_TERRAIN_LAYERS; i++)
 	{
+		logits[i] = max(blend.logBaseWeights[i], -64.0) + c * heights[i];
+		m = max(m, logits[i]);
 		hMin = min(hMin, heights[i]);
 		hMax = max(hMax, heights[i]);
 	}
 
-	[branch] if ((hMax - hMin) > 1e-3)
+	// Relative to the largest logit, so exp2 cannot overflow.
+	float sum = 0.0;
+	float norm = 0.0;
+	[unroll] for (int j = 0; j < EM_TERRAIN_LAYERS; j++)
 	{
-		// pow(w * heightBlend^(HEIGHT_MULT * h), heightBlend)
-		// = exp2(heightBlend * (log2(w) + HEIGHT_MULT * h * log2(heightBlend)))
-		[unroll] for (int j = 0; j < EM_TERRAIN_LAYERS; j++)
-		{
-			float logWeight = blend.logBaseWeights[j] + (HEIGHT_MULT * heights[j]) * blend.logHeightBlend;
-			weights[j] = min(100, exp2(blend.heightBlend * logWeight));
-		}
-		NormalizeTerrainWeights(weights);
+		weights[j] = exp2(blend.heightBlend * (logits[j] - m));
+		sum += weights[j];
+		norm += exp2(blend.heightBlend * max(blend.logBaseWeights[j], -64.0));
 	}
-	else
+	totalHeight = (m + (log2(sum) - log2(max(norm, 1e-30))) * rcp(blend.heightBlend)) * rcp(max(c, 1e-6));
+
+	const bool sharpen = (hMax - hMin) > 1e-3;
+	[unroll] for (int k = 0; k < EM_TERRAIN_LAYERS; k++)
 	{
-		CopyTerrainWeights(blend.baseWeights, weights);
+		weights[k] = sharpen ? weights[k] * rcp(sum) : blend.baseWeights[k];
 	}
 }
 
 // Normalized landscape weights for one tap, height-sharpened when heightBlend > 1, and the height they blend to.
-// Sharpened, the height is the log-sum-exp of the sharpening logits log2(w) + c h, normalized so equal heights
-// keep their height: the dominant layer's height where one wins, and continuous where layers swap. The
-// sharpened weights' own weighted height steps by log2(wB / wA) / c there, and the step casts a crack-like shadow.
 void ProcessTerrainHeightWeights(TerrainHeightBlend blend, float heights[EM_TERRAIN_LAYERS], out float weights[EM_TERRAIN_LAYERS], out float totalHeight)
 {
 	[branch] if (blend.heightBlend > 1.0)
 	{
-		SharpenTerrainWeights(blend, heights, weights);
-		const float c = HEIGHT_MULT * blend.logHeightBlend;
-		float logits[EM_TERRAIN_LAYERS];
-		float m = -1e30;
-		[unroll] for (int i = 0; i < EM_TERRAIN_LAYERS; i++)
-		{
-			logits[i] = max(blend.logBaseWeights[i], -64.0) + c * heights[i];
-			m = max(m, logits[i]);
-		}
-		float sum = 0.0;
-		float norm = 0.0;
-		[unroll] for (int j = 0; j < EM_TERRAIN_LAYERS; j++)
-		{
-			sum += exp2(blend.heightBlend * (logits[j] - m));
-			norm += exp2(blend.heightBlend * max(blend.logBaseWeights[j], -64.0));
-		}
-		totalHeight = (m + (log2(sum) - log2(max(norm, 1e-30))) * rcp(blend.heightBlend)) * rcp(max(c, 1e-6));
+		SharpenTerrainWeights(blend, heights, weights, totalHeight);
 	}
 	else
 	{
