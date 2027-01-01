@@ -20,6 +20,9 @@ the result over the finished frame (`src/EnginePorts/Tripwire/ForeignDraws.h`). 
 - **Occlusion queries around draws that read an engine texture measure nothing,** because those draws run at the next present. Timestamps and pipeline
   statistics don't either. The log names the plugin.
 - **`CreateDeferredContext` fails on D3D12.** On Vulkan, binding an engine object in such a context crashes.
+- **Shaders can't use dynamic linkage.** `CreateClassLinkage` succeeds, since effect frameworks always call it, but `GetClassInstance` and
+  `CreateClassInstance` return `E_NOTIMPL`.
+- **Of several engine targets bound at once, only the first shows.** The others are bound as null.
 - **Present hooks run once per game update, on the game thread,** not once per drawn frame. A frame counter there counts updates, and a limiter there
   slows the game, not the picture.
 
@@ -98,9 +101,10 @@ then calls on the main thread after every step. `src/Simulation/Step.h` has the 
 
 ## Buffers and textures
 
-Buffers and textures that a plugin makes with the engine's device can be used in the scene: CS copies them and follows later writes. Buffers that the GPU
-writes, and 3D and multisampled textures, are not copied. A game texture's pixels can't be read: with texture streaming on, the engine's texture
-has no storage.
+Buffers and textures that a plugin makes with the engine's device can be used in the scene: CS copies them and follows later writes. Buffers that the
+GPU writes, and 3D and multisampled textures, are not copied. Nor are the results of `CopyResource` or `CopySubresourceRegion` into a vertex or index
+buffer: a mesh in the scene keeps what the CPU wrote last, so fill it with `UpdateSubresource` or a map. A game texture's pixels can't be read: with
+texture streaming on, the engine's texture has no storage.
 
 ## Working around a mod in CS
 
