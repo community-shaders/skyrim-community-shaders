@@ -870,14 +870,24 @@ namespace
 				const auto* property = values.Find<Types::kProperty>(object->property);
 				Expect(property && property->flags == object->property->flags && property->alpha == object->property->alpha, "a property's values are old");
 			}
-			Expect(values.Size<Types::kProperty>() == used.size() && out.properties.size() == used.size(), "a property that nothing uses has values");
-			for (const auto& [key, value] : out.nodes)
-				Expect(values.Find<Types::kNode>(key) && *values.Find<Types::kNode>(key) == value, "a reader missed a bound");
-			for (const auto& [key, value] : out.places)
-				Expect(values.Find<Types::kPlace>(key) && values.Find<Types::kPlace>(key)->place == value.place, "a reader missed a place");
-			for (const auto& [key, value] : out.properties)
-				Expect(values.Find<Types::kProperty>(key)->alpha == value.alpha && values.Find<Types::kProperty>(key)->flags == value.flags, "a reader missed a property");
-			Expect(out.places.size() == values.Size<Types::kPlace>() && out.pointers.size() == values.Size<Types::kPointers>(), "a reader has more or less");
+			Expect(values.Size<Types::kProperty>() == used.size(), "a property that nothing uses has values");
+			// The reader has every value and no other, each as it is now.
+			const auto received = [&]<std::size_t Kind>(std::integral_constant<std::size_t, Kind>, const char* a_what, auto&& a_same) {
+				const auto& got = out.Of<Kind>();
+				Expect(got.size() == values.Size<Kind>(), a_what);
+				for (const auto& [key, value] : got) {
+					const auto* now = values.Find<Kind>(key);
+					Expect(now && a_same(*now, value), a_what);
+				}
+			};
+			received(std::integral_constant<std::size_t, Types::kNode>{}, "a reader missed a bound", std::equal_to{});
+			received(std::integral_constant<std::size_t, Types::kPlace>{}, "a reader missed a place", [](const auto& a_now, const auto& a_got) {
+				return a_now.place == a_got.place && a_now.updated == a_got.updated && a_now.bytes == a_got.bytes;
+			});
+			received(std::integral_constant<std::size_t, Types::kPointers>{}, "a reader missed a pointer",
+				[](const auto& a_now, const auto& a_got) { return a_now.property == a_got.property; });
+			received(std::integral_constant<std::size_t, Types::kProperty>{}, "a reader missed a property",
+				[](const auto& a_now, const auto& a_got) { return a_now.flags == a_got.flags && a_now.alpha == a_got.alpha; });
 		}
 	};
 
