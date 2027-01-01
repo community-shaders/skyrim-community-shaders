@@ -5,6 +5,7 @@
 #include "Common/Color.hlsli"
 
 Texture2D<float4> ScenePQ : register(t0);
+Texture2D<float4> MagicPreview : register(t1);
 RWTexture2D<float4> UITex : register(u0);
 
 cbuffer PerFrame : register(b0)
@@ -17,6 +18,7 @@ cbuffer PerFrame : register(b0)
 	float isSceneLinear : packoffset(c1.y);             ///< Unused in this shader
 	float isMainOrLoadingMenu : packoffset(c1.z);       ///< Unused; layout matches HDRDataCB
 	float fgTweenMenuMidAlphaBoost : packoffset(c1.w);  ///< 1 = TweenMenu open: apply mid-alpha AA boost only for pause UI
+	float hasMagicPreview : packoffset(c2.z);
 }
 
 [numthreads(8, 8, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
@@ -34,9 +36,18 @@ cbuffer PerFrame : register(b0)
 		// FidelityFX FG blends in PQ space, so UI must be PQ/BT.2020.
 		const float uiReferenceNits = max(paperWhite, 1.0);
 
-		// Additive light can have RGB above alpha. Give it enough coverage before
-		// unpremultiplying so FidelityFX never adds an unweighted PQ value.
-		float aIn = max(ui.a, max(ui.r, max(ui.g, ui.b)));
+		// A translucent base can leave opacity beyond the glow. Only reduce it
+		// where the final UI still matches the model captured before Scaleform.
+		float peak = max(ui.r, max(ui.g, ui.b));
+		[branch] if (hasMagicPreview > 0.5 && ui.a > peak)
+		{
+			if (all(MagicPreview.Load(int3(dispatchID.xy, 0)) == ui))
+				ui.a = peak;
+		}
+
+		// Keep low input alpha for background compensation below, but give
+		// additive light enough coverage to avoid an unweighted PQ value.
+		float aIn = max(ui.a, peak);
 		if (aIn > 0.0) {
 			// Pause menu only: raise coverage in the soft AA band to avoid washout.
 			float aOut = aIn;
