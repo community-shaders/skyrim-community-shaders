@@ -23,6 +23,7 @@
 #include "Menu.h"
 #include "Menu/CursorLoader.h"
 #include "Menu/FontAtlasState.h"
+#include "Menu/HardwareCursor.h"
 #include "Menu/Icons/helpers/IconFonts.h"
 #include "Menu/SettingsTabRenderer.h"
 #include "Presets/UnifiedPresetCatalog.h"
@@ -341,6 +342,7 @@ void OverlayRenderer::RenderOverlay(
 		io.ClearInputKeys();
 		io.ClearEventsQueue();
 		s_windowOverlapAlpha.clear();
+		HardwareCursor::Hide();
 		EditorWindow::GetSingleton()->UpdateOpenState();
 		return;
 	}
@@ -580,10 +582,21 @@ void OverlayRenderer::HandleABTesting()
 
 void OverlayRenderer::FinalizeImGuiFrame()
 {
-	if (auto* menu = Menu::GetSingleton();
-		menu && menu->GetSettings().Theme.UseCustomCursor && Util::CursorLoader::GetLoadedCount() > 0) {
-		Util::CursorLoader::DrawCustomCursor(*menu);
+	const auto& menu = *Menu::GetSingleton();
+	const auto& settings = menu.GetSettings();
+
+	// MouseDrawCursor says whether this frame shows a cursor. It stays set only when the cursor is drawn into the frame.
+	if (auto& io = ImGui::GetIO(); io.MouseDrawCursor && settings.UseHardwareCursor) {
+		const auto window = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
+		const float windowScale = Util::CursorLoader::GetScale(settings.Theme) / Util::GetScreenScaleRatio().y;
+		if (HardwareCursor::Publish(window, ImGui::GetMouseCursor(), windowScale))
+			io.MouseDrawCursor = false;
+	} else {
+		HardwareCursor::Hide();
 	}
+
+	if (settings.Theme.UseCustomCursor && Util::CursorLoader::GetLoadedCount() > 0)
+		Util::CursorLoader::DrawCustomCursor(menu);
 
 	ImGui::Render();
 

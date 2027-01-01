@@ -8,8 +8,10 @@
 #include "EngineFix.h"
 #include "Feature.h"
 #include "Globals.h"
+#include "Input/MouseTap.h"
 #include "Menu.h"
 #include "Menu/BackgroundBlur.h"
+#include "Menu/HardwareCursor.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "TruePBR.h"
@@ -952,6 +954,8 @@ namespace Hooks
 	{
 		static LRESULT thunk(HWND a_hwnd, UINT a_msg, WPARAM a_wParam, LPARAM a_lParam)
 		{
+			if (HardwareCursor::HandleMessage(a_hwnd, a_msg, a_wParam, a_lParam))
+				return TRUE;
 			auto menu = globals::menu;
 			if ((a_msg == WM_KILLFOCUS || a_msg == WM_SETFOCUS) && menu->initialized) {
 				menu->focusChanged = true;
@@ -1370,6 +1374,7 @@ namespace Hooks
 		// This input hook also drives per-frame Reflex update (see BSInputDeviceManager_PollInputDevices::thunk).
 		logger::info("Hooking BSInputDeviceManager::PollInputDevices");
 		stl::write_thunk_call<BSInputDeviceManager_PollInputDevices>(REL::RelocationID(67315, 68617).address() + REL::Relocate(0x7B, 0x7B));
+		Input::MouseTap::Install();
 
 		logger::info("Hooking BSShader::LoadShaders");
 		stl::detour_thunk<BSShader_LoadShaders>(REL::RelocationID(101339, 108326));

@@ -207,6 +207,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FeatureListSort,
 	SkipConstraintWarning,
 	RequireShiftToDock,
+	UseHardwareCursor,
 	UseResolutionFont,
 	Theme,
 	SelectedThemePreset)
@@ -748,7 +749,9 @@ void Menu::Init()
 	}
 
 	auto& imgui_io = ImGui::GetIO();
-	imgui_io.ConfigFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_DockingEnable;
+	// The Win32 backend must not call SetCursor: HardwareCursor sets the cursor, or the menu draws it (MouseDrawCursor).
+	imgui_io.ConfigFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_DockingEnable |
+	                       ImGuiConfigFlags_NoMouseCursorChange;
 	// Skyrim delivers input as a frame-sized batch. ImGui's default trickle mode may consume only
 	// part of such a batch to spread rapid transitions over subsequent frames. High-rate wheel input
 	// can therefore grow InputEventsQueue without bound and replay stale cursor/input state seconds
