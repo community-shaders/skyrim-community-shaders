@@ -247,6 +247,10 @@ namespace SceneRenderer::Scene
 	{
 		if (!publishedKey || publishForced || setSnapshotDirty || DeltasPending() || !(CurrentPublishKey() == publishedKey))
 			return true;
+		// What waits is in no table. An object that is refused while it waits changes only this.
+		RefreshPending();
+		if (setPendingChanged)
+			return true;
 		++pumpStats.unchanged;
 		return false;
 	}
