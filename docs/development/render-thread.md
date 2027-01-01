@@ -72,8 +72,9 @@ Two traps:
 
 - **Don't wait until you are an object's last holder.** The engine's model database and some mods wait for the same thing, and then nobody lets go.
   Let go at an event, such as the object leaving the world.
-- **Data made for one world can arrive after that world has ended.** Stamp it with `Holders::WorldStamp()` and drop it when `Holders::Current(stamp)`
-  is false.
+- **Data made for one world can arrive after that world has ended.** Read `Holders::WorldStamp()` before you start to make it. Publish the result with
+  that stamp, and only then ask `Holders::Current(stamp)`: if it is false, take the result back and let go of it. The row's `end` function takes what is
+  posted too. A check before the publish is not enough, because the world can end between the two, and nobody would take the result.
 
 ### Forms
 
