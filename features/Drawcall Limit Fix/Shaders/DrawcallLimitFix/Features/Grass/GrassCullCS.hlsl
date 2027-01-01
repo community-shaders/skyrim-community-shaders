@@ -361,7 +361,7 @@ bool InActiveCollisionTile(float2 a_viewXY, float a_reach)
 		distFade = min(distFade, 1.0 - saturate((dist - (edge - fadeRange)) / max(fadeRange, 1e-4)));
 	}
 	const DrawRow draw = Draw();
-	const float spawnFade = saturate((draw.fadeNow - shape.spawnStart) * draw.fadeInTimeRcp);
+	const float spawnFade = draw.fadeInTimeRcp > 0.0 ? saturate((draw.fadeNow - shape.spawnStart) * draw.fadeInTimeRcp) : 1.0;
 	const float fade = distFade * spawnFade * lodFade;
 	// Drops a fade that the alpha test discards everywhere, too, at the vertex stage's unorm16 precision.
 	const float storedFade = round(saturate(fade) * 65535.0) / 65535.0;

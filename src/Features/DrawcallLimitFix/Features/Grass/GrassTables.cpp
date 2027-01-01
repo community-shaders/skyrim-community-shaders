@@ -679,7 +679,7 @@ namespace DCLF::Features::Grass
 			row.prevTimeBase = a_tables.prevTimeBase;
 			row.fadeNow = a_mirror.FadeClock();
 			const float fadeIn = Taken(kFadeInTime);
-			row.fadeInTimeRcp = fadeIn > 0.0f ? 1.0f / fadeIn : 1e6f;
+			row.fadeInTimeRcp = fadeIn > 0.0f ? 1.0f / fadeIn : 0.0f;
 			SampleLight(row);
 			const bool sampled = SampleCull(row) && BindFrameTextures(owned, a_tables);
 			if (a_draw && sampled && a_tables.sentInstanceSlots) {

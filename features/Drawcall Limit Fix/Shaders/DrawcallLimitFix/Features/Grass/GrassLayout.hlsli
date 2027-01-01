@@ -197,7 +197,7 @@ struct DrawRow
 	float timeBase SHARED_DEFAULT(0.0f);
 	float prevTimeBase SHARED_DEFAULT(0.0f);
 	float fadeNow SHARED_DEFAULT(0.0f);
-	float fadeInTimeRcp SHARED_DEFAULT(0.0f);
+	float fadeInTimeRcp SHARED_DEFAULT(0.0f);  // 0 without a spawn fade
 	SHARED_FLOAT4(dirLightDirection, 0.0f);  // w: ShadowClampValue
 	SHARED_FLOAT4(dirLightColor, 0.0f);      // w: FogNearColor.w
 	SHARED_FLOAT4(ambientColor, 0.0f);

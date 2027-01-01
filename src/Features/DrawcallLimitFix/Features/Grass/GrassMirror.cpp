@@ -148,6 +148,8 @@ namespace DCLF::Features::Grass
 			return;
 		}
 		auto& shape = shapes[a_event.shape];
+		// A group handed on again is on screen already, so it does not fade in again.
+		const float spawnStart = replaced ? replaced->row.spawnStart : fadeClock;
 		if (replaced)
 			RemoveGroup(shape, a_event.group);
 		++stats.adds;
@@ -165,7 +167,7 @@ namespace DCLF::Features::Grass
 		row.bucket = group.bucket;
 		row.firstInstance = group.first;
 		row.count = count;
-		row.spawnStart = fadeClock;
+		row.spawnStart = spawnStart;
 		row.flags = 0;
 		shapeSlots.Mark(slot);
 	}
