@@ -5,12 +5,13 @@
 #include "SceneRenderer/EngineAccess/Capture/SceneEvents.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
 
+#include "EnginePorts/MainTick.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "SceneRenderer/Gpu/SceneValueLane.h"
 #include "SceneRenderer/Shading/FollowedWrites.h"
 #include "SceneRenderer/Shading/MaterialPort.h"
-#include "Simulation/Lane/Lane.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FaceTint.h"
 #include "Snapshot/Holders.h"
@@ -283,6 +284,10 @@ namespace SceneRenderer::MaterialWrites
 		logger::info("[DCLF] material write hooks subscribed: float and colour controllers, 14 material classes");
 		// After every plugin's load, so Engine Fixes' loader, if present, is the slot this wraps.
 		stl::write_vfunc<0x1A, LoadTexture>(RE::VTABLE_BSShaderResourceManager[0]);
+		// A writer on a frame job may store beside its setter until the jobs are joined, and may be back in each update, so these writes are read at
+		// each join.
+		if (!::RenderGraph::Engine::MainTick::AddIdle("DCLF's material reads after the frame jobs", &ReadAfterJobs))
+			::RenderGraph::Fatal("Drawcall Limit Fix", "the frame-job wait is not hooked, so what plugins store into materials on frame jobs would not be read.");
 		installed = true;
 	}
 
@@ -338,14 +343,13 @@ namespace SceneRenderer::MaterialWrites
 
 	namespace
 	{
-		/** @brief Held until ReadAfterSetters reads it again. */
+		/** @brief Held until it is read again (ReadAfterSetters, ReadAfterJobs). */
 		struct SetterWrite
 		{
 			RE::NiPointer<RE::BSShaderProperty> property;  // null for a material rewrite
 			RE::BSShaderMaterial* material = nullptr;      // one count (MaterialPort::TakeMaterial, TakeReference)
 			std::uint64_t materialHash = 0;                // as the last hook that captured it saw it, 0 when none did
 			std::uint64_t propertyHash = 0;                // the per-object values as the last hook saw them
-			std::uint64_t update = 0;                      // the read points passed before the newest note
 			bool mainThread = true;                        // every note came from the main thread
 		};
 		struct SetterKey
@@ -367,7 +371,6 @@ namespace SceneRenderer::MaterialWrites
 		{
 			std::mutex lock;
 			ankerl::unordered_dense::map<SetterKey, SetterWrite, SetterKeyHash> entries;
-			std::atomic<std::uint64_t> readPoints{ 0 };
 			std::atomic<std::uint64_t> taken{ 0 };
 		};
 		SetterWrites& Setters()
@@ -483,71 +486,75 @@ namespace SceneRenderer::MaterialWrites
 		const bool mainThread = ::FrameAnchors::IsMainThread();
 		const std::uint64_t propertyHash = a_property ? PropertyHash(*a_property) : 0;
 		auto& writes = Setters();
-		const auto update = writes.readPoints.load(std::memory_order_acquire);
 		std::unique_lock guard(writes.lock);
 		const auto [it, inserted] = writes.entries.try_emplace(SetterKey{ referenced, a_property });
 		auto& entry = it->second;
 		if (inserted) {
-			entry = { RE::NiPointer<RE::BSShaderProperty>(const_cast<RE::BSShaderProperty*>(a_property)), referenced, materialHash, propertyHash, update, mainThread };
+			entry = { RE::NiPointer<RE::BSShaderProperty>(const_cast<RE::BSShaderProperty*>(a_property)), referenced, materialHash, propertyHash, mainThread };
 			return;
 		}
 		if (captured)
 			entry.materialHash = materialHash;
 		entry.propertyHash = propertyHash;
-		entry.update = update;
 		entry.mainThread = entry.mainThread && mainThread;
 		guard.unlock();
 		MaterialPort::ReleaseTaken(referenced);
 	}
 
-	void ReadAfterSetters()
+	namespace
 	{
-		if (!::FrameAnchors::IsMainThread())
-			return;
-		auto& writes = Setters();
-		const auto now = writes.readPoints.fetch_add(1, std::memory_order_acq_rel) + 1;
-		const bool tail = Simulation::Lane::TailOutstanding();
-		std::vector<SetterWrite> ready;
+		/** @brief Main thread. a_joined: no frame job runs, so the writes that jobs noted are read too. */
+		void ReadSetterWrites(bool a_joined)
 		{
-			std::lock_guard guard(writes.lock);
-			if (writes.entries.empty())
+			auto& writes = Setters();
+			std::vector<SetterWrite> ready;
+			{
+				std::lock_guard guard(writes.lock);
+				if (writes.entries.empty())
+					return;
+				std::erase_if(writes.entries, [&](auto& a_pair) {
+					auto& entry = a_pair.second;
+					if (!entry.mainThread && !a_joined)
+						return false;
+					ready.push_back(std::move(entry));
+					return true;
+				});
+			}
+			if (ready.empty())
 				return;
-			// A job thread's note waits for the update it ran in to end: the engine joins that update's frame jobs before the next one, and a lane tail
-			// joins at a later lane pass.
-			std::erase_if(writes.entries, [&](auto& a_pair) {
-				auto& entry = a_pair.second;
-				if (!entry.mainThread && (entry.update + 1 >= now || tail))
-					return false;
-				ready.push_back(std::move(entry));
-				return true;
-			});
-		}
-		if (ready.empty())
-			return;
-		// The writers that store beside a setter run on this thread or have finished, so these reads are a write point's.
-		for (auto& entry : ready) {
-			auto* property = entry.property.get();
-			// A property that has another material since was named by its swap's hook.
-			const bool current = !property || property->material == entry.material;
-			if (current) {
-				const bool material = !entry.materialHash || MaterialHash(*entry.material) != entry.materialHash;
-				const bool values = property && PropertyHash(*property) != entry.propertyHash;
-				if (material || values) {
-					// Without a hash from the hook the capture is only a refresh.
-					if ((values || entry.materialHash) && writes.taken.fetch_add(1, std::memory_order_relaxed) < 8)
-						logger::info("[DCLF] material {:p} changed after a setter's hook, with no hook of its own: captured again", static_cast<const void*>(entry.material));
-					NoteWritten(entry.material);
-					if (property) {
-						NoteShading(property);
-						Scene::PushPropertyChange(property, (1u << SceneCapture::PropertyRecord::kFieldCount) - 1);
+			// The writers that store beside a setter run on this thread or are joined, so these reads are a write point's.
+			for (auto& entry : ready) {
+				auto* property = entry.property.get();
+				// A property that has another material since was named by its swap's hook.
+				const bool current = !property || property->material == entry.material;
+				if (current) {
+					const bool material = !entry.materialHash || MaterialHash(*entry.material) != entry.materialHash;
+					const bool values = property && PropertyHash(*property) != entry.propertyHash;
+					if (material || values) {
+						// Without a hash from the hook the capture is only a refresh.
+						if ((values || entry.materialHash) && writes.taken.fetch_add(1, std::memory_order_relaxed) < 8)
+							logger::info("[DCLF] material {:p} changed after a setter's hook, with no hook of its own: captured again", static_cast<const void*>(entry.material));
+						NoteWritten(entry.material);
+						if (property) {
+							NoteShading(property);
+							Scene::PushPropertyChange(property, (1u << SceneCapture::PropertyRecord::kFieldCount) - 1);
+						}
 					}
 				}
+				MaterialPort::ReleaseTaken(entry.material);
+				if (entry.property)
+					Snapshot::Retire::Release(RE::NiPointer<RE::NiRefObject>(std::move(entry.property)));
 			}
-			MaterialPort::ReleaseTaken(entry.material);
-			if (entry.property)
-				Snapshot::Retire::Release(RE::NiPointer<RE::NiRefObject>(std::move(entry.property)));
 		}
 	}
+
+	void ReadAfterSetters()
+	{
+		if (::FrameAnchors::IsMainThread())
+			ReadSetterWrites(false);
+	}
+
+	void ReadAfterJobs() { ReadSetterWrites(true); }
 }
 
 namespace SceneRenderer::Api

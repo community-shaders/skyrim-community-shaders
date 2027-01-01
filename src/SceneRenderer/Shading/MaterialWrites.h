@@ -46,15 +46,15 @@ namespace SceneRenderer::MaterialWrites
 	/**
 	 * @brief Any thread, in a setter's hook after the call: SetMaterial (also when the engine kept an equal material), SetFlags or an in-place
 	 * rewrite. Some plugins then store into the material or property themselves (DCMF's skin sets store a new face material's tint map), so
-	 * both are read again at the next main-thread read point (ReadAfterSetters) and taken again if they moved. a_property may be null.
+	 * both are read again once the writer is done (ReadAfterSetters, ReadAfterJobs) and taken again if they moved. a_property may be null.
 	 */
 	void NoteSetterWrite(const RE::BSShaderProperty* a_property, const RE::BSShaderMaterial* a_material);
 
-	/**
-	 * @brief Main thread, at the frame values' input point. A write hooked on a job thread is read once the update it ran in has joined its
-	 * frame jobs and no lane tail still runs.
-	 */
+	/** @brief At the frame values' input point: reads what setters wrote on the main thread. Does nothing on another. */
 	void ReadAfterSetters();
+
+	/** @brief Main thread, where the frame jobs and the simulation lane's tail are joined (MainTick::AddIdle): reads what setters wrote on any thread. */
+	void ReadAfterJobs();
 
 	void DrainShadingChanges(std::vector<const void*>& a_out);
 }
