@@ -755,7 +755,11 @@ std::string LandscapeSeamsFix::DescribeQuads()
 			                                        static_cast<float>((*a_quad.grid)[layer][a_vertex]);
 			if (!texture || weight == 0.0f)
 				continue;
-			mix.emplace_back(texture, weight);
+			// Layers can share a texture.
+			if (const auto it = std::ranges::find(mix, texture, &Mix::value_type::first); it != mix.end())
+				it->second += weight;
+			else
+				mix.emplace_back(texture, weight);
 			total += weight;
 		}
 		for (auto& [texture, weight] : mix)
