@@ -140,7 +140,8 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			winrt::com_ptr<ID3D11ShaderResourceView> view;
 			FrameAnchors::Texture texture;
 			std::uint64_t lastCommit = 0;
-			bool engineTarget = false;  // read by its declared index only
+			std::uint64_t generation = 0;  // the first readsGeneration whose client declares it
+			bool engineTarget = false;     // read by its declared index only
 		};
 
 		using Reads = std::vector<FrameAnchors::Texture>;
@@ -225,10 +226,11 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			return slots;
 		}
 
-		/** @brief The surfaces generation a registration was made with. */
+		/** @brief The surfaces and reads generations a registration was made with. */
 		struct ClientState
 		{
 			std::uint64_t surfaces = 0;
+			std::uint64_t reads = 0;
 		};
 
 		struct ClientKey
@@ -285,6 +287,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			Display* pending = nullptr;
 			Surface* pendingSurface = nullptr;
 			bool pendingMasks = false;
+			std::uint64_t pendingReads = 0;                                     // the reads generation the build it draws with declares
 			std::vector<std::shared_ptr<const RasterProgram>> pendingPrograms;  // null for a clear
 			bool committed = false;
 			const char* commitReason = nullptr;
@@ -592,7 +595,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			return EngineTargetOf(resource.get());
 		}
 
-		/** @brief The declared read for a display texture, or null when it is read untracked. a_new: the next build declares it. */
+		/** @brief The declared read for a display texture, or null when it is read untracked. a_new: the build drawn with does not declare it yet. */
 		const void* DeclaredRead(PathState& a_state, ID3D11ShaderResourceView* a_view, bool& a_new, bool& a_engineTarget)
 		{
 			a_new = false;
@@ -602,6 +605,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			for (auto& read : a_state.reads)
 				if (read.view.get() == a_view) {
 					read.lastCommit = a_state.commits;
+					a_new = read.generation > a_state.pendingReads;
 					a_engineTarget = read.engineTarget;
 					return read.texture.Key();
 				}
@@ -635,6 +639,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			read.view.copy_from(a_view);
 			read.texture = texture;
 			read.lastCommit = a_state.commits;
+			read.generation = a_state.readsGeneration + 1;  // RegisterReads raises it after this run
 			read.engineTarget = target >= 0;
 			a_engineTarget = read.engineTarget;
 			a_state.reads.push_back(std::move(read));
@@ -919,7 +924,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 					const auto drawable = std::ranges::count_if(state.surfaces, [](const auto& a_surface) { return a_surface->Drawable(); });
 					logger::info("[ORG] Scaleform: a client for the next revision with {} surfaces and {} tracked reads (registration {})", drawable,
 						state.reads.size(), state.registrations);
-					return std::make_shared<ClientState>(ClientState{ a_key.surfaces });
+					return std::make_shared<ClientState>(ClientState{ a_key.surfaces, a_key.reads });
 				});
 		}
 
@@ -1442,6 +1447,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		state.pending = &a_display;
 		state.pendingSurface = surface;
 		state.pendingMasks = masks;
+		state.pendingReads = held->reads;
 		state.partialReason = nullptr;
 		state.commitReason = nullptr;
 		state.committed = false;
