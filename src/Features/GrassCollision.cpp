@@ -163,7 +163,8 @@ namespace
 
 	PublishedBodies& Published()
 	{
-		static PublishedBodies published;
+		// Never destroyed: nothing may release engine objects while the process is torn down.
+		static auto& published = *new PublishedBodies;
 		return published;
 	}
 
