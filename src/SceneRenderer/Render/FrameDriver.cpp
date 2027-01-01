@@ -200,7 +200,7 @@ namespace SceneRenderer
 			// A repeat of the ticket takes nothing.
 			if (!expected->sceneHanded.exchange(true, std::memory_order_acq_rel))
 				offer.fragment = std::exchange(expected->scene, std::nullopt);
-			(void)ScenePost::PassOverEnded(offer.fragment);
+			(void)ScenePost::PassOverStale(offer.fragment);
 		} else {
 			const auto& snapshot = Snapshot::Current();
 			if (snapshot && (snapshot->kind == Snapshot::FrameKind::Loading || snapshot->kind == Snapshot::FrameKind::Movie))

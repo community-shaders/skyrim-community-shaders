@@ -15,11 +15,17 @@ namespace SceneRenderer::ScenePost
 	/** @brief Any thread. Replaces a scene posted and not yet taken. One of an ended world is passed over instead. */
 	void Post(Fragment a_scene);
 
-	/** @brief Any thread. Takes the newest posted scene. One of an ended world is passed over instead. */
+	/** @brief Any thread. Takes the newest posted scene. A stale one is passed over instead (PassOverStale). */
 	std::optional<Fragment> Take();
 
 	/** @brief Any thread. Passes a_scene over when its world ended, and says whether it did. */
 	bool PassOverEnded(std::optional<Fragment>& a_scene);
+
+	/**
+	 * @brief Any thread, for a scene that no Begin was handed. Passes it over when its world ended or a newer scene was taken, and says whether
+	 * it did. A ticket holds a scene while the builder posts the next one, which a Begin without that ticket can take first.
+	 */
+	bool PassOverStale(std::optional<Fragment>& a_scene);
 
 	/** @brief Any thread. A scene that no Begin was handed goes back to the slot, or is released when a newer one was taken or posted. */
 	void Return(Fragment a_scene);
