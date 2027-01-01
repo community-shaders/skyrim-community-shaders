@@ -222,8 +222,9 @@ namespace DCLF::Features::TreeWind
 				source.treeName = shape.facts.treeName;
 				// Keyed by vertex buffer, so a shape captured again adds its trunk cards once.
 				result.built = TreeShapes::BuildBendData(a_block->cards, shape.vertexBuffer, source, shape.kind, shape.treeMods, *data, shape.units);
-				shape.positions = {};
-				shape.indices = {};
+				// Not {}, which empties a vector and keeps its memory.
+				shape.positions = std::vector<RE::NiPoint3>();
+				shape.indices = std::vector<std::uint16_t>();
 				Counters().vertices += shape.facts.vertexCount;
 			}
 			// Only a shape that follows its block is built again after it found its trunks.
