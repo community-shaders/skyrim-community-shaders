@@ -4,6 +4,7 @@
 
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/Lifetime.h"
 
 namespace SceneRenderer::SkinPalettes
 {
@@ -27,6 +28,22 @@ namespace SceneRenderer::SkinPalettes
 		using UpdateSkinInstance = void (*)(RE::NiSkinInstance*, const RE::NiTransform*);
 		static const REL::Relocation<UpdateSkinInstance> updateSkinInstance{ REL::Offset(Engine::Address::kUpdateSkinInstance) };
 		updateSkinInstance(a_skin, &a_world);
+	}
+
+	/**
+	 * @brief Runs the engine's update for a_geometry's a_skin if none ever has, for plugins that read its count and matrices: the engine's own
+	 * first draw of a skin, which would fill them, doesn't run. They stay as of this call. Call it where the bones may be read, all of them bound.
+	 */
+	inline void EnsureMade(const RE::BSGeometry& a_geometry, RE::NiSkinInstance& a_skin)
+	{
+		if (a_skin.boneMatrices)
+			return;
+		// The update also reads rootParent, a raw pointer like the bones. A face's shapes name themselves.
+		if (a_skin.rootParent != &a_geometry && !Engine::Lifetime::OnChain(a_geometry, a_skin.rootParent))
+			return;
+		Update(&a_skin, a_geometry.world);
+		// The bones can still move in this engine frame, and an update for this frame's pose must not find it done.
+		--a_skin.frameID;
 	}
 
 	// False when its size mismatches its block.
