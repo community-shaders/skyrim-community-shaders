@@ -82,12 +82,14 @@ namespace DCLF::Features::Faces
 				const auto entry = a_context.TrackedWriteOf(a_shape);
 				if (!entry.tracked)
 					return;
-				const std::uint32_t index = StreamRowOf(tables, entry.slot);
-				if (index == kNoStreamRow) {
-					if (entry.streamWaiting)
-						a_context.ScheduleWrite(a_shape);
+				// Also one that is still drawn as it was before: the write that waits may hold more than positions.
+				if (entry.streamWaiting) {
+					a_context.ScheduleWrite(a_shape);
 					return;
 				}
+				const std::uint32_t index = StreamRowOf(tables, entry.slot);
+				if (index == kNoStreamRow)
+					return;
 				auto& stream = tables.streamRows[index];
 				if (!a_view->positions || a_view->vertexCount != stream.count) {
 					a_context.ScheduleWrite(a_shape);

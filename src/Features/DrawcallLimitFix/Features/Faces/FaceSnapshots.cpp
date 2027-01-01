@@ -93,6 +93,8 @@ namespace DCLF::Features::Faces
 			// Whoever raises it from 0 is the triple buffer's writer until it is 0 again, and also takes the captures asked for meanwhile. So no
 			// writer waits, and the last data is always published.
 			std::atomic<std::uint32_t> captures{ 0 };
+			// A morph job of the head began after the record was published, so its end captures the record.
+			std::atomic<bool> morphBegan{ false };
 			// A capture saw a changed shape, so the walk rebuilds the record.
 			std::atomic<bool> stale{ false };
 			std::uint32_t seenWalk = 0;
@@ -120,6 +122,33 @@ namespace DCLF::Features::Faces
 
 		std::atomic<std::uint64_t> generation{ 0 };
 
+		/** @brief The head whose morph job a thread runs. One for each thread that ever ran one, and never freed. */
+		struct RunningMorph
+		{
+			std::atomic<const RE::NiNode*> head{ nullptr };
+			RunningMorph* next = nullptr;
+		};
+		std::atomic<RunningMorph*> runningMorphs{ nullptr };
+
+		RunningMorph& OwnRunningMorph()
+		{
+			thread_local RunningMorph* own = nullptr;
+			if (!own) {
+				own = new RunningMorph();
+				own->next = runningMorphs.load(std::memory_order_relaxed);
+				while (!runningMorphs.compare_exchange_weak(own->next, own, std::memory_order_seq_cst, std::memory_order_relaxed)) {}
+			}
+			return *own;
+		}
+
+		bool Morphs(const RE::NiNode* a_head) const
+		{
+			for (const auto* morph = runningMorphs.load(std::memory_order_seq_cst); morph; morph = morph->next)
+				if (morph->head.load(std::memory_order_acquire) == a_head)
+					return true;
+			return false;
+		}
+
 		std::shared_ptr<Record> MakeRecord()
 		{
 			return { new Record(), [this](Record* a_record) {
@@ -138,7 +167,8 @@ namespace DCLF::Features::Faces
 					records->emplace(node, head.record);
 			published.Publish(std::move(records));
 			removed = false;
-			// Pairs with MorphHook's: what the walk copies after this holds the data of each morph that did not find the new record.
+			// Pairs with MorphHook's two: a morph that did not find the new record when it began is either seen to run after this (Morphs), or
+			// its data is whole. One that is seen to run finds the record at its end.
 			std::atomic_thread_fence(std::memory_order_seq_cst);
 		}
 
@@ -146,13 +176,24 @@ namespace DCLF::Features::Faces
 		 * @brief Copies the head's shapes into the next slot. a_locked holds each shape's own lock, as the engine's renderer does: for the walk,
 		 * which runs outside the morph stage's order, and for a shape that is not a head's, whose writer nothing orders against the stage.
 		 */
-		void Capture(Record& a_record, bool a_locked = false, bool a_changedOnly = false)
+		void Capture(Record& a_record, bool a_locked = false, bool a_changedOnly = false, bool a_first = false)
 		{
 			if (a_record.captures.fetch_add(1, std::memory_order_acq_rel))
 				return;
 			for (std::uint32_t asked = 1, taken = 0; asked; taken = asked, asked = a_record.captures.fetch_sub(taken, std::memory_order_acq_rel) - taken)
 				if (!a_changedOnly || Changed(a_record, a_locked))
-					CaptureOwned(a_record, a_locked);
+					// What was asked for meanwhile comes from a job that ended.
+					CaptureOwned(a_record, a_locked, a_first && !taken);
+		}
+
+		/**
+		 * @brief The walk's first copy of a published record, for heads that no morph job may come to. A job writes without the shapes' locks and
+		 * starts from the unmorphed face, so nothing is copied beside one: it captures the record at its end, and the shapes wait for that.
+		 */
+		void CaptureFirst(Record& a_record)
+		{
+			if (!Morphs(a_record.head.get()))
+				Capture(a_record, true, false, true);
 		}
 
 		/** @brief Against the last publication's copy. The record's writer only. */
@@ -183,7 +224,7 @@ namespace DCLF::Features::Faces
 			return false;
 		}
 
-		void CaptureOwned(Record& a_record, bool a_locked)
+		void CaptureOwned(Record& a_record, bool a_locked, bool a_first)
 		{
 			float* out = a_record.storage.PrepareWrite(a_record.handover.WriteSlot(), a_record.floats).data();
 			auto& data = a_record.publishedData;
@@ -202,6 +243,12 @@ namespace DCLF::Features::Faces
 				if (count)
 					std::memcpy(out + shape.offset, source, std::size_t(count) * 16);
 				data.push_back(source);
+			}
+			if (a_first) {
+				// Pairs with MorphHook's: a job that wrote any of what was copied has said so.
+				std::atomic_thread_fence(std::memory_order_seq_cst);
+				if (a_record.morphBegan.load(std::memory_order_relaxed))
+					return;
 			}
 			a_record.publishedSlot = a_record.handover.WriteSlot();
 			a_record.slotGeneration[a_record.publishedSlot] = generation.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -262,10 +309,20 @@ namespace DCLF::Features::Faces
 	{
 		static void thunk(RE::BSFaceGenNiNode* a_head)
 		{
-			func(a_head);
 			auto& impl = *Get().impl;
-			// The morph writes without the shape's lock, so either this lookup finds the record, or the walk's copy reads this morph's data. The
-			// read's pin is no fence when the thread holds one already.
+			auto& running = impl.OwnRunningMorph();
+			running.head.store(a_head, std::memory_order_relaxed);
+			// The fences pair with the walk's (Publish, CaptureOwned). A read's pin is no fence when the thread holds one already.
+			std::atomic_thread_fence(std::memory_order_seq_cst);
+			{
+				const auto records = impl.published.Read();
+				if (const auto it = records->find(a_head); it != records->end())
+					it->second->morphBegan.store(true, std::memory_order_relaxed);
+			}
+			std::atomic_thread_fence(std::memory_order_seq_cst);
+			func(a_head);
+			// Before the lookup, so a walk that still sees the job has published what the lookup finds.
+			running.head.store(nullptr, std::memory_order_release);
 			std::atomic_thread_fence(std::memory_order_seq_cst);
 			const auto records = impl.published.Read();
 			if (const auto it = records->find(a_head); it != records->end())
@@ -431,9 +488,9 @@ namespace DCLF::Features::Faces
 			}
 			d.scratch.clear();
 			record->seenWalk = d.walk;
-			// After the record's publication: a morph job that missed it had already written the data.
+			// After the record's publication, so a morph job that runs now captures it.
 			if (record->slotGeneration[record->handover.ReadSlot()] == 0) {
-				d.Capture(*record, true);
+				d.CaptureFirst(*record);
 				record->handover.Take();
 			}
 		}
