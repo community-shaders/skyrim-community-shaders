@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace RenderGraph::Engine::ImageSpace
@@ -97,9 +98,15 @@ namespace RenderGraph::Engine::ImageSpace
 					return;
 				}
 				EnterScope();
+				Native::WaterEffects::Simulation::Staged staged{ .taken = { .rippleGeometry = waiting.rippleGeometry }, .newest = a_simulation.newest };
+				const auto submitted = a_simulation.staged.Submitted();
+				bool any = false;
 				if (waiting.clear) {
 					constexpr auto effect = Effects::ISWaterDisplacementClearSimulation;
-					if (TakeStartStep({ WorldScope::WaterDisplacement, effect }, { .rows = NativePost::RowsOf(NativePost::EffectIndex(effect)) }) != StartOutcome::Waits) {
+					const auto outcome = TakeStartStep({ WorldScope::WaterDisplacement, effect }, { .rows = NativePost::RowsOf(NativePost::EffectIndex(effect)), .submitted = submitted });
+					if (outcome != StartOutcome::Waits) {
+						any = outcome == StartOutcome::Staged;
+						staged.taken.clear = true;
 						waiting.clear = false;
 						a_simulation.newest = RE::RENDER_TARGET::kWATER_DISPLACEMENT;
 					}
@@ -116,7 +123,7 @@ namespace RenderGraph::Engine::ImageSpace
 						break;
 					std::size_t count = 1;
 					const auto effect = EffectOf(step.kind);
-					StepInput input;
+					StepInput input{ .submitted = submitted };
 					if (ripple) {
 						while (count < kRipplesPerDraw && taken + count < steps.size() && steps[taken + count].kind == Step::Kind::Ripple)
 							++count;
@@ -131,11 +138,16 @@ namespace RenderGraph::Engine::ImageSpace
 					const auto outcome = TakeStartStep({ WorldScope::WaterDisplacement, effect, { .index = cursor.slot } }, input, static_cast<std::uint32_t>(count));
 					if (outcome == StartOutcome::Waits)
 						break;
+					any |= outcome == StartOutcome::Staged;
 					if (outcome == StartOutcome::Staged && !ripple)
 						a_simulation.newest = target;
 					taken += count;
 				}
-				waiting.steps.erase(waiting.steps.begin(), waiting.steps.begin() + static_cast<std::ptrdiff_t>(taken));
+				const auto rest = waiting.steps.begin() + static_cast<std::ptrdiff_t>(taken);
+				staged.taken.steps.assign(waiting.steps.begin(), rest);
+				waiting.steps.erase(waiting.steps.begin(), rest);
+				if (any)
+					a_simulation.staged.Keep(std::move(staged));
 				LeaveScope();
 			}
 
@@ -158,6 +170,7 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		using namespace NativeStart;
 		ZoneScopedN("CS.PostNative.Water");
+		a_simulation.TakeBackLost();
 		auto& waiting = a_simulation.waiting;
 		BoundWaiting(waiting.steps);
 		if (!Usable() || !IS().on || !Start().group.Registered() || !FrameAnchors::IsRenderOwner()) {
