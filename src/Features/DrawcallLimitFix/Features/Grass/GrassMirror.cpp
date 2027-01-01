@@ -140,13 +140,15 @@ namespace DCLF::Features::Grass
 			}
 			return;
 		}
-		if (!bucketSlots.HasFree() && buckets.size() >= GrassInstances::kMaxBuckets && !bucketIndex.contains(a_event.key)) {
+		const Group* replaced = FindGroup(a_event.shape, a_event.group);
+		const bool freesBucket = replaced && buckets[replaced->bucket].shapes == 1;
+		if (!bucketSlots.HasFree() && !freesBucket && buckets.size() >= GrassInstances::kMaxBuckets && !bucketIndex.contains(a_event.key)) {
 			::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::DrawInputs, ::RenderGraph::Frame::SegmentId::Count,
 				fmt::format("a grass group needs a kind of grass past DCLF's {}; it is left out", GrassInstances::kMaxBuckets));
 			return;
 		}
 		auto& shape = shapes[a_event.shape];
-		if (shape.contains(a_event.group))
+		if (replaced)
 			RemoveGroup(shape, a_event.group);
 		++stats.adds;
 		const std::uint32_t slot = shapeSlots.Acquire();
@@ -166,6 +168,15 @@ namespace DCLF::Features::Grass
 		row.spawnStart = fadeClock;
 		row.flags = 0;
 		shapeSlots.Mark(slot);
+	}
+
+	const Group* Mirror::FindGroup(const void* a_shape, std::uint32_t a_group) const
+	{
+		const auto shape = shapes.find(a_shape);
+		if (shape == shapes.end())
+			return nullptr;
+		const auto group = shape->second.find(a_group);
+		return group != shape->second.end() ? &groups[group->second] : nullptr;
 	}
 
 	void Mirror::RemoveShape(const void* a_shape)

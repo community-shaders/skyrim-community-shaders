@@ -206,6 +206,8 @@ namespace DCLF::Features::Grass
 
 	private:
 		void Apply(Event&& a_event);
+		/** @brief Null when the mirror does not hold it. Good until the next add. */
+		const Group* FindGroup(const void* a_shape, std::uint32_t a_group) const;
 		void RemoveShape(const void* a_shape);
 		void RemoveGroup(Shape& a_shape, std::uint32_t a_group);
 		void ReleaseGroup(Group& a_group);
