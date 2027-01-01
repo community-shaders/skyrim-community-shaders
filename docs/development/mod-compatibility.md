@@ -14,6 +14,9 @@ the result over the finished frame (`src/EnginePorts/Tripwire/ForeignDraws.h`). 
   that add or multiply act on the overlay, not on the scene.
 - **Reading the scene is late.** A plugin gets a copy of an engine texture, made at the next present. Copying and mapping at once gives a black picture.
   Map a few frames later, or with `D3D11_MAP_FLAG_DO_NOT_WAIT` until it succeeds.
+- **To save the picture on the screen, hook `Main::DrawFrame`'s call of the screenshot function,** as Photo Mode does, and ask for a screenshot through
+  `RE::MenuControls`. CS runs the hook once the picture is ready, a few updates later. In the hook, `kSCREENSHOT`, `kFRAMEBUFFER` and the back buffer
+  can be copied and mapped at once. With HDR on, the picture is an SDR version. With the menus hidden, it has no interface or overlays.
 - **Occlusion queries around draws that read an engine texture measure nothing,** because those draws run at the next present. Timestamps and pipeline
   statistics don't either. The log names the plugin.
 - **`CreateDeferredContext` fails on D3D12.** On Vulkan, binding an engine object in such a context crashes.
@@ -32,6 +35,9 @@ The log lists what a plugin asked for and did not get. `CS_FOREIGN_DRAWS=0` drop
 - **A hook on the `OnVisible` of fade, leaf or tree nodes is skipped** for the nodes that DCLF draws, since DCLF steps their fades itself.
   `Main::IsRoomVisible` is answered from DCLF's own walk through the portals, so a hook on that walk is not reached either.
 - **Replacing the pixel shader of an ImageSpace effect has no effect,** nor has a hook on `BSImagespaceShader::Render` once the world is drawn.
+- **The game's brightness, saturation, contrast and tint only show as far as the player lets them** while CS's Post Processing is on. Color Grading's
+  Cinematic Blend and Tint Blend set the share, and are 0 by default. This covers `ImageSpaceManager::overrideBaseData`, which Photo Mode's
+  Filters tab writes.
 - **`Inventory3DManager::Render` draws only inside a menu's `PostDisplay`.** Other scenes that a plugin submits are not drawn, except the local map, which
   appears in a later frame.
 
