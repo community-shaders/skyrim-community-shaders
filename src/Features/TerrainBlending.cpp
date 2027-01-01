@@ -113,6 +113,14 @@ void TerrainBlending::SetupResources()
 	{
 		auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 
+		if (terrainDepth.views[0])
+			terrainDepth.views[0]->Release();
+		if (terrainDepth.depthSRV)
+			terrainDepth.depthSRV->Release();
+		if (terrainDepth.texture)
+			terrainDepth.texture->Release();
+		terrainDepth = {};
+
 		D3D11_TEXTURE2D_DESC texDesc;
 		REX::W32::AsReal(mainDepth.texture)->GetDesc(&texDesc);
 		DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, NULL, REX::W32::AsReal(&terrainDepth.texture)));
@@ -137,6 +145,7 @@ void TerrainBlending::SetupResources()
 		texDesc.Format = DXGI_FORMAT_R32_FLOAT;
 		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 
+		delete blendedDepthTexture;
 		blendedDepthTexture = new Texture2D(texDesc, "TerrainBlending::BlendedDepth");
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
@@ -153,6 +162,7 @@ void TerrainBlending::SetupResources()
 		srvDesc.Format = texDesc.Format;
 		uavDesc.Format = texDesc.Format;
 
+		delete blendedDepthTexture16;
 		blendedDepthTexture16 = new Texture2D(texDesc, "TerrainBlending::BlendedDepth16");
 		blendedDepthTexture16->CreateSRV(srvDesc);
 		blendedDepthTexture16->CreateUAV(uavDesc);

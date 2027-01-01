@@ -479,6 +479,7 @@ void GrassCollision::PostPostLoad()
 
 void GrassCollision::SetupResources()
 {
+	delete perFrame;
 	perFrame = new ConstantBuffer(ConstantBufferDesc<PerFrame>());
 	windCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<GrassWindCB>(), "GrassCollision::WindCB");
 
@@ -508,6 +509,7 @@ void GrassCollision::SetupResources()
 			.Texture2D = { .MipSlice = 0 }
 		};
 
+		delete collisionTexture;
 		collisionTexture = new Texture2D(texDesc, "GrassCollision::Collision");
 		collisionTexture->CreateSRV(srvDesc);
 		collisionTexture->CreateUAV(uavDesc);
@@ -517,6 +519,7 @@ void GrassCollision::SetupResources()
 		texDesc.Format = DXGI_FORMAT_R8_UNORM;
 		srvDesc.Format = texDesc.Format;
 		uavDesc.Format = texDesc.Format;
+		delete collisionTileMask;
 		collisionTileMask = new Texture2D(texDesc, "GrassCollision::TileMask");
 		collisionTileMask->CreateSRV(srvDesc);
 		collisionTileMask->CreateUAV(uavDesc);

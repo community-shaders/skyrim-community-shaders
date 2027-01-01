@@ -189,10 +189,12 @@ void Skylighting::SetupResources()
 		REX::W32::AsReal(precipitationOcclusion.depthSRV)->GetDesc(&srvDesc);
 		REX::W32::AsReal(precipitationOcclusion.views[0])->GetDesc(&dsvDesc);
 
+		delete texOcclusion;
 		texOcclusion = new Texture2D(texDesc, "Skylighting::Occlusion");
 		texOcclusion->CreateSRV(srvDesc);
 		texOcclusion->CreateDSV(dsvDesc);
 
+		delete texZenithOcclusion;
 		texZenithOcclusion = new Texture2D(texDesc, "Skylighting::ZenithOcclusion");
 		texZenithOcclusion->CreateSRV(srvDesc);
 		texZenithOcclusion->CreateDSV(dsvDesc);
