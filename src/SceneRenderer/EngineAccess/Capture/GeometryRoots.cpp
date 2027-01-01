@@ -12,6 +12,7 @@
 #include "SceneRenderer/Extensions/EngineEvents.h"
 #include "Snapshot/Holders.h"
 #include "Snapshot/Retire.h"
+#include "Utils/WhileHeld.h"
 
 namespace SceneRenderer::GeometryRoots
 {
@@ -22,6 +23,8 @@ namespace SceneRenderer::GeometryRoots
 		// Each geometry with a listed node, and what is above it: once for every such geometry below. A child edit above one takes it out and in
 		// again, so these are the live chains.
 		KeyCounts<> g_chains;
+		// Listed nodes whose capture an exception ended, so the scene lacks them. The next capture of their geometry takes them again.
+		KeyCounts<> g_uncaptured;
 
 		struct Change
 		{
@@ -74,13 +77,20 @@ namespace SceneRenderer::GeometryRoots
 			// lists it.
 			if (!g_listed.Add(&a_node)) {
 				g_listed.Remove(&a_node);
-				return;
+				if (!g_uncaptured.Set(&a_node, false))
+					return;
+			} else {
+				if (ChainHidden(a_geometry))
+					g_hidden.Set(&a_node, true);
+				ForEachAbove(a_geometry, [](const RE::NiAVObject& a_object) { g_chains.Add(&a_object); });
+				inWorld.fetch_add(1, std::memory_order_acq_rel);
 			}
-			if (ChainHidden(a_geometry))
-				g_hidden.Set(&a_node, true);
-			ForEachAbove(a_geometry, [](const RE::NiAVObject& a_object) { g_chains.Add(&a_object); });
-			inWorld.fetch_add(1, std::memory_order_acq_rel);
-			SceneTracker::Get().PushAttached(&a_node);
+			Util::RunToEnd([&] { SceneTracker::Get().PushAttached(&a_node); },
+				[&](bool a_abnormal) {
+					// Still listed, since it is in the world: its geometry's detach takes it out as any other.
+					if (a_abnormal)
+						g_uncaptured.Set(&a_node, true);
+				});
 			g_changes.Push(Change{ .joined = RE::NiPointer<RE::NiNode>(&a_node) });
 			// After both pushes: the category capture that sees the count finds them.
 			SceneTracker::CountUnheldEdit();
@@ -138,6 +148,7 @@ namespace SceneRenderer::GeometryRoots
 			SceneTracker::Get().PushDetached(&a_node);
 			g_listed.Remove(&a_node);
 			g_hidden.Set(&a_node, false);
+			g_uncaptured.Set(&a_node, false);
 			ForEachAbove(a_geometry, [](const RE::NiAVObject& a_object) { g_chains.Remove(&a_object); });
 			inWorld.fetch_sub(1, std::memory_order_acq_rel);
 			g_changes.Push(Change{ .left = &a_node });
@@ -166,6 +177,7 @@ namespace SceneRenderer::GeometryRoots
 		// Each change is followed by a gather, which takes it here.
 		g_listed.Fold(32);
 		g_hidden.Fold(32);
+		g_uncaptured.Fold(32);
 		g_chains.Fold(256);
 		g_changes.Drain([&held](Change&& a_change) {
 			if (a_change.joined) {
