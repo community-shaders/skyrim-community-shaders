@@ -164,6 +164,7 @@ namespace RenderGraph::Engine::ImageSpace
 				float angle = 0;
 				std::uint16_t normals = 0, history = 0;  // the normals parity; the history CS writes
 				bool draws = true, focus = false;        // as WorldFields' saoDraws, and saoFocus on a screen that has the distance
+				bool half = false;                       // the size of the frame's SAO targets, which follow the setting a revision later
 			};
 
 			/** @brief A new one each first call. Only the distribution is the engine's. */
@@ -194,6 +195,7 @@ namespace RenderGraph::Engine::ImageSpace
 				in.cameraHeight = static_cast<std::uint32_t>(cameraHeight);
 				in.angle = SsaoAngle();
 				in.draws = SaoDraws(s);
+				in.half = Frame::Vars::Adopted(Frame::Vars::EngineImageSpace()).saoHalf;
 				const auto* inputs = SnapshotInputs();
 				in.focus = inputs && inputs->FocusFromDepth() && HasFocusDistance(Frame::Vars::Adopted(Frame::Vars::DisplaySize()));
 				in.normals = EngineNormalsParity();
@@ -252,8 +254,8 @@ namespace RenderGraph::Engine::ImageSpace
 					SetBits(step.rows, 2, 0, level == 1 ? 1u : 0u);
 					steps.push_back(std::move(step));
 				}
-				const auto width = s.saoHalf ? a_in.width >> 1 : a_in.width;
-				const auto height = s.saoHalf ? a_in.height >> 1 : a_in.height;
+				const auto width = a_in.half ? a_in.width >> 1 : a_in.width;
+				const auto height = a_in.half ? a_in.height >> 1 : a_in.height;
 				const float sw = static_cast<float>(width), sh = static_cast<float>(height);
 				auto raw = WorldStep(WorldScope::Ssao, s.saoTemporal ? E::ISSAORawAO : E::ISSAORawAONoTemporal, { .parity = a_in.history, .normals = a_in.normals }, 4);
 				SetId(raw.rows, 0, kSaoProjection / (sw * a_in.frustumX), kSaoProjection / (sh * a_in.frustumY), 1.0f / a_in.frustumX, 1.0f / a_in.frustumY);

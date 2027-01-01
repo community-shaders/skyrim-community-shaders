@@ -115,6 +115,8 @@ namespace RenderGraph::Engine::ImageSpace
 			RaiseShape("ImageSpace at Begin: the blurs moved to the other side of the tonemap");
 		} else if (SaoWanted() != RaisedShape().sao) {
 			RaiseShape("ImageSpace at Begin: the SAO was switched");
+		} else if (SaoHalfNow() != RaisedShape().saoHalf) {
+			RaiseShape("ImageSpace at Begin: the SAO's size changed");
 		}
 	}
 

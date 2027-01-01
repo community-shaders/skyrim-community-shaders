@@ -38,6 +38,7 @@ namespace RenderGraph::Engine::ImageSpace
 			shape.taaWater = TaaWaterNow();
 			shape.ldrSlots = LdrSlotsNow();
 			shape.sao = SaoWanted();
+			shape.saoHalf = SaoHalfNow();
 			WaterShapeNow(shape);
 			for (const auto blend : kShapeBlends) {
 				D3D11_BLEND_DESC desc{};
@@ -85,6 +86,12 @@ namespace RenderGraph::Engine::ImageSpace
 		return world ? world->saoOn : RaisedShape().sao;
 	}
 
+	bool SaoHalfNow()
+	{
+		const auto* world = SnapshotWorld();
+		return world ? world->saoHalf : RaisedShape().saoHalf;
+	}
+
 	void RaiseShape(std::string_view a_writer)
 	{
 		const auto shape = EngineShapeNow();
@@ -92,9 +99,9 @@ namespace RenderGraph::Engine::ImageSpace
 			return;
 		logger::info(
 			"[ORG] ImageSpace: the engine's shape changed ({}): luminance {}, displacement {}, effects {}, states {}, "
-			"TAA water {}, blurs after the tonemap {}, SAO on {}",
+			"TAA water {}, blurs after the tonemap {}, SAO on {}, at half size {}",
 			a_writer, shape.luminanceLevels, shape.displacementSize, shape.effects, shape.states,
-			shape.taaWater, shape.ldrSlots, shape.sao);
+			shape.taaWater, shape.ldrSlots, shape.sao, shape.saoHalf);
 		// So the composites' programs build before their first revision.
 		WantMenuPrograms(shape);
 	}

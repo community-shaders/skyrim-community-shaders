@@ -49,6 +49,15 @@ namespace RenderGraph::Engine::ImageSpace
 			return 0;
 		}
 
+		/** @brief The engine's target for an SAO image. RenderSSAO adds its half-size flag to the index: each _DOWNSCALED target follows its full one. */
+		RE::RENDER_TARGET SaoTarget(RE::RENDER_TARGET a_full, bool a_half)
+		{
+			static_assert(RE::RENDER_TARGET::kSAO_DOWNSCALED == RE::RENDER_TARGET::kSAO + 1);
+			static_assert(RE::RENDER_TARGET::kSAO_RAWAO_DOWNSCALED == RE::RENDER_TARGET::kSAO_RAWAO + 1);
+			static_assert(RE::RENDER_TARGET::kSAO_TEMP_BLUR_DOWNSCALED == RE::RENDER_TARGET::kSAO_TEMP_BLUR + 1);
+			return static_cast<RE::RENDER_TARGET>(static_cast<std::int32_t>(a_full) + (a_half ? 1 : 0));
+		}
+
 		/** @brief None while the engine is not ready. */
 		template <class Values>
 		std::optional<WorldKey> WorldKeyOf(const Values& a_values)
@@ -59,7 +68,7 @@ namespace RenderGraph::Engine::ImageSpace
 			// The setting counts only while Dynamic Cubemaps is loaded.
 			const auto& dynamicCubemaps = globals::features::dynamicCubemaps;
 			const std::uint32_t ssr = dynamicCubemaps.loaded && a_values.Get(dynamicCubemaps.settings.EnabledSSR) ? 1u : 0u;
-			return WorldKey{ Frame::Vars::WorldSize(a_values), shape->effects, shape->states, ssr, shape->sao,
+			return WorldKey{ Frame::Vars::WorldSize(a_values), shape->effects, shape->states, ssr, shape->sao, shape->saoHalf,
 				HasFocusDistance(a_values.Get(Frame::Vars::DisplaySize())) };
 		}
 
@@ -286,11 +295,12 @@ namespace RenderGraph::Engine::ImageSpace
 			// NativeCameraZExtent sizes the camera depth.
 			a_build.contrastLevel = ContrastLevel(RevisionShapeOf(*ProgramInputs(), RE::RENDER_TARGET::kSAO_CAMERAZ));
 			MakeTransient(world.ssrMask, RE::RENDER_TARGET::kNORMAL_TAAMASK_SSRMASK_DOWNSAMPLED, "ImageSpace::SSRMaskDownsampled");
+			const bool half = a_build.key.saoHalf;
 			if (a_build.key.sao)
-				MakeTransient(world.saoTemp, RE::RENDER_TARGET::kSAO_TEMP_BLUR, "ImageSpace::SAOBlurTemp");
-			KeptExtentLike(world.sao, RE::RENDER_TARGET::kSAO);
+				MakeTransient(world.saoTemp, SaoTarget(RE::RENDER_TARGET::kSAO_TEMP_BLUR, half), "ImageSpace::SAOBlurTemp");
+			KeptExtentLike(world.sao, SaoTarget(RE::RENDER_TARGET::kSAO, half));
 			for (auto& history : world.saoHistory)
-				KeptExtentLike(history, RE::RENDER_TARGET::kSAO_RAWAO);
+				KeptExtentLike(history, SaoTarget(RE::RENDER_TARGET::kSAO_RAWAO, half));
 		}
 
 		/** @brief Registers the water blend client (a_water) or the scopes client. */
@@ -472,10 +482,10 @@ namespace RenderGraph::Engine::ImageSpace
 		auto& world = World();
 		// One texel until the SAO is on. Its steps switch in with the same revision.
 		const auto declareSao = [](OwnedTarget& a_out, RE::RENDER_TARGET a_like, std::string_view a_name) {
-			const auto like = static_cast<std::int32_t>(a_like);
 			DeclareKept(a_out, a_name, Frame::DependsOn(Frame::Vars::EngineTargetShapes(), Frame::Vars::EngineImageSpace()),
-				[like](const Frame::Inputs& a_in, D3D11_TEXTURE2D_DESC& a_desc) {
-					return HistoryDescLike(like, a_in.Get(Frame::Vars::EngineImageSpace()).sao, a_desc, a_in);
+				[a_like](const Frame::Inputs& a_in, D3D11_TEXTURE2D_DESC& a_desc) {
+					const auto shape = a_in.Get(Frame::Vars::EngineImageSpace());
+					return HistoryDescLike(SaoTarget(a_like, shape.saoHalf), shape.sao, a_desc, a_in);
 				});
 		};
 		declareSao(world.sao, RE::RENDER_TARGET::kSAO, "ImageSpace::SAO");

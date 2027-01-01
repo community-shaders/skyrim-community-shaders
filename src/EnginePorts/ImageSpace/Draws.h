@@ -38,6 +38,9 @@ namespace RenderGraph::Engine::ImageSpace
 	/** @brief The game's setting. Frames draw SAO once a revision with it is adopted (SaoDraws). */
 	bool SaoWanted();
 
+	/** @brief Whether the game has the SAO at half size. Frames draw it so once a revision with it is adopted. */
+	bool SaoHalfNow();
+
 	Frame::Vars::ImageSpaceShape RaisedShape();
 
 	/** @brief Setup. A missing engine target is fatal. */

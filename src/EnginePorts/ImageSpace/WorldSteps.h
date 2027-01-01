@@ -22,6 +22,7 @@ namespace RenderGraph::Engine::ImageSpace
 		std::uint32_t effects = 0, states = 0;
 		std::uint32_t ssr = 0;  // Dynamic Cubemaps' EnabledSSR (kSsrPermutation)
 		bool sao = false;       // ImageSpaceShape::sao
+		bool saoHalf = false;   // ImageSpaceShape::saoHalf
 		bool focus = false;     // HasFocusDistance
 		friend bool operator==(const WorldKey&, const WorldKey&) = default;
 	};
