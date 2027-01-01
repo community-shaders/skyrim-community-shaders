@@ -158,17 +158,37 @@ struct CloudMaps::Impl
 		return declared = Pending();
 	}
 
-	/** @brief Runs the waiting steps of each manager whose list the registration holds. */
+	/**
+	* @brief Runs the waiting steps of each manager whose list the registration holds. A manager also waits while a map that its steps
+	* read is still to be written by an earlier one that waits, as its steps would run once, from the old contents.
+	*/
 	void Commit(const Registration& a_registration)
 	{
 		auto* host = RenderGraphRuntime::Get().Host();
 		if (!host)
 			return;
 		const auto run = org::host::CurrentRun(*host);
+		std::unordered_set<MapPtr> late;
 		for (std::size_t owner = 0; owner < kOwners; ++owner) {
 			auto& manager = managers[owner];
-			if (!manager.Waits() || a_registration.lists[owner] != manager.steps)
+			if (!manager.Waits())
 				continue;
+			bool waits = a_registration.lists[owner] != manager.steps;
+			std::vector<MapPtr> writes;
+			for (std::size_t i = 0; i < manager.waiting.size(); ++i) {
+				if (!manager.waiting[i])
+					continue;
+				for (const auto& input : (*manager.steps)[i].inputs) {
+					if (input.Writes())
+						writes.push_back(input.texture.map);
+					else
+						waits |= late.contains(input.texture.map);
+				}
+			}
+			if (waits) {
+				late.insert(writes.begin(), writes.end());
+				continue;
+			}
 			manager.committed = true;
 			for (std::size_t i = 0; i < manager.waiting.size(); ++i) {
 				const auto& values = manager.waiting[i];
