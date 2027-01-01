@@ -24,6 +24,7 @@ namespace DCLF::Features::Lod::Covers
 		struct WaitingCover
 		{
 			std::vector<const void*> geometries;  // not drawn yet
+			std::vector<const void*> drawn;       // found drawn. One can leave the set again while the cover waits for the others
 			std::vector<const void*> unresolved;  // roots whose geometries are not all known yet
 		};
 
@@ -47,6 +48,17 @@ namespace DCLF::Features::Lod::Covers
 			if (static_cast<Ineligible>(entry.reason) != Ineligible::None || entry.veto == Api::kVetoHold)
 				return true;
 			return entry.resident && !entry.waiting && !entry.veto;
+		}
+
+		template <class Test>
+		void MoveWhere(std::vector<const void*>& a_from, std::vector<const void*>& a_to, Test&& a_test)
+		{
+			std::erase_if(a_from, [&](const void* a_geometry) {
+				if (!a_test(a_geometry))
+					return false;
+				a_to.push_back(a_geometry);
+				return true;
+			});
 		}
 
 		void ApplyCover(const CoverContext& a_context, Api::EngineChannelId a_channel, const Api::Stacked& a_event)
@@ -103,7 +115,10 @@ namespace DCLF::Features::Lod::Covers
 			for (auto& [token, cover] : state.waiting) {
 				// A category capture places roots without a batch.
 				ResolveRoots(a_context, state, cover);
-				std::erase_if(cover.geometries, [&](const void* a_geometry) { return CoverGeometryDrawn(a_context, a_geometry); });
+				MoveWhere(cover.geometries, cover.drawn, [&](const void* a_geometry) { return CoverGeometryDrawn(a_context, a_geometry); });
+				// The LOD goes only when all of them are drawn in this same commit.
+				if (cover.geometries.empty() && cover.unresolved.empty())
+					MoveWhere(cover.drawn, cover.geometries, [&](const void* a_geometry) { return !CoverGeometryDrawn(a_context, a_geometry); });
 				if (cover.geometries.empty() && cover.unresolved.empty())
 					drawn.push_back(token);
 			}
