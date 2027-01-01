@@ -1003,6 +1003,7 @@ namespace DCLF
 		camera.view = {};
 		sphere = &a_sphere;
 		bool any = false;
+		// As the engine does for a light (AE 106400), each start counts as the first: visibleUnbound is the last one's.
 		for (const void* room : graph->rooms)
 			if (room && graph->RoomHolds(room, point.data())) {
 				Walk(room, true);
