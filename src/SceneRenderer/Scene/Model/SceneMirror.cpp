@@ -394,6 +394,15 @@ namespace SceneRenderer
 		std::erase_if(left, [settled](const auto& a_left) { return a_left.second < settled; });
 		if (left.empty())
 			leftNewest = 0;
+		std::erase_if(skinsLeft, [&](const void* a_skin) {
+			const auto it = geometriesBySkin.find(a_skin);
+			if (it == geometriesBySkin.end() || !it->second.geometries.empty())
+				return true;
+			if (it->second.sequence >= settled)
+				return false;
+			geometriesBySkin.erase(it);
+			return true;
+		});
 		std::erase_if(materialValues, [settled](const auto& a_kept) { return std::max(a_kept.second.surface.sequence, a_kept.second.diffuse.sequence) < settled; });
 		while (!recent.empty() && recent.front().batch + 2 < batch && recent.front().update.sequence < settled) {
 			if (const auto it = recentLast.find(recent.front().key); it != recentLast.end() && it->second == recentBase)
@@ -632,7 +641,7 @@ namespace SceneRenderer
 			return;
 		std::erase(it->second.geometries, a_key);
 		if (it->second.geometries.empty())
-			geometriesBySkin.erase(it);
+			skinsLeft.push_back(a_skin);
 	}
 
 	void SceneMirror::ShareSkinPartition(const void* a_key, std::uint64_t a_sequence)
@@ -643,30 +652,29 @@ namespace SceneRenderer
 		auto* sharers = EntryOf(geometriesBySkin, taken->skin);
 		if (!sharers)
 			return;
-		if (taken->skinPartition == sharers->partition) {
-			sharers->sequence = std::max(sharers->sequence, a_sequence);
-			return;
-		}
-		auto give = [this](const GeometryRecord& a_from, GeometryRecord& a_to) {
-			a_to.skinPartition = a_from.skinPartition;
-			a_to.skinData = a_from.skinData;
-			a_to.boneCount = a_from.boneCount;
-			a_to.mesh = a_from.mesh;
+		auto give = [&](GeometryRecord& a_to) {
+			a_to.skinPartition = sharers->partition;
+			a_to.skinData = sharers->data;
+			a_to.boneCount = sharers->boneCount;
+			a_to.mesh = sharers->mesh;
 			NoteChange(a_to.key, RecordType::Geometry, GeometryRecord::kSkin);
 		};
+		const bool same = taken->skinPartition == sharers->partition;
 		if (a_sequence < sharers->sequence) {
-			for (const void* key : sharers->geometries)
-				if (auto* from = EntryOf(geometries, key); from && from->skinPartition == sharers->partition && !from->ownBuffers) {
-					give(*from, *taken);
-					break;
-				}
+			if (!same)
+				give(*taken);
 			return;
 		}
 		sharers->partition = taken->skinPartition;
+		sharers->data = taken->skinData;
+		sharers->boneCount = taken->boneCount;
+		sharers->mesh = taken->mesh;
 		sharers->sequence = a_sequence;
+		if (same)
+			return;
 		for (const void* key : sharers->geometries)
 			if (auto* to = EntryOf(geometries, key); to && to->skinPartition != sharers->partition && !to->ownBuffers)
-				give(*taken, *to);
+				give(*to);
 	}
 
 	std::vector<const void*> SceneMirror::GeometriesOfSkin(const void* a_skin) const

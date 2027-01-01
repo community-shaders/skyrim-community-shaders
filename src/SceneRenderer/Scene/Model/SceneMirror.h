@@ -236,10 +236,17 @@ namespace SceneRenderer
 		struct Sharers
 		{
 			std::vector<const void*> geometries;
-			const void* partition = nullptr;  // the newest one a record took from the skin
-			std::uint64_t sequence = 0;       // and that record's number
+			// What the newest record took from the skin, and that record's number. Kept here, since its geometry can leave before an older capture
+			// of another one arrives.
+			const void* partition = nullptr;
+			const void* data = nullptr;
+			std::uint32_t boneCount = 0;
+			std::shared_ptr<const SkinMesh> mesh;
+			std::uint64_t sequence = 0;
 		};
 		ankerl::unordered_dense::map<const void*, Sharers> geometriesBySkin;
+		// Skins whose last geometry left. Their entries stay while an older capture may still arrive.
+		std::vector<const void*> skinsLeft;
 		/** @brief RaceMenu replaces a skin's partition with no event for each geometry, so the newest one a record took goes to them all. */
 		void ShareSkinPartition(const void* a_key, std::uint64_t a_sequence);
 		void LinkSkin(const void* a_skin, const void* a_key);
