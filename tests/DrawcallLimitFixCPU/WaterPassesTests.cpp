@@ -17,7 +17,7 @@ namespace
 	void Fail(const PassShape& a_shape, const PassFrame& a_frame, const char* a_what, std::uint32_t a_engine, std::uint32_t a_drawn)
 	{
 		if (++failures <= 20)
-			std::printf("flags %#x, vertex %#x, frame %d%d%d%d: %s: the engine %#x, the draw %#x\n", a_shape.waterFlags, a_shape.vertexDescLow,
+			std::printf("flags %#x, vertex %#x, frame %d%d%d%d: %s: the engine %#x, expected %#x\n", a_shape.waterFlags, a_shape.vertexDescLow,
 				a_frame.cameraUnderwater, a_frame.interior, a_frame.waterEnabled, a_frame.localMapPasses, a_what, a_engine, a_drawn);
 	}
 
@@ -36,12 +36,18 @@ namespace
 		for (std::uint32_t bits = 0; bits < (1u << kFrameInputs); ++bits) {
 			const PassFrame frame = FrameOf(bits);
 			const auto engine = DeriveRenderPasses(a_shape, 0, frame);
-			if (engine.none || engine.localMap) {
-				// No main water passes. Only the two inputs that say so may do this.
-				if (frame.waterEnabled && !frame.localMapPasses)
-					Fail(a_shape, frame, "no passes", 0, classified.surfaceDescriptor);
+			// Expected from the inputs alone, since the comparisons below hold for a frame that should draw nothing too.
+			const bool none = !frame.waterEnabled, localMap = !none && frame.localMapPasses, drawsWater = !none && !localMap;
+			if (engine.none != none)
+				Fail(a_shape, frame, "no passes", engine.none, none);
+			if (engine.localMap != localMap)
+				Fail(a_shape, frame, "the local map's passes", engine.localMap, localMap);
+			if (engine.surface.present != drawsWater)
+				Fail(a_shape, frame, "surface present", engine.surface.present, drawsWater);
+			if (engine.stencil.present != drawsWater)
+				Fail(a_shape, frame, "mask present", engine.stencil.present, drawsWater);
+			if (!drawsWater)
 				continue;
-			}
 			const auto drawn = FrameDescriptors(classified, frame);
 			std::uint32_t lookup = engine.lookupDescriptor;
 			// Under water the engine asks for texture coordinates a shape may not have (UnderwaterDescriptor).
