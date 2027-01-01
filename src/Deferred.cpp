@@ -20,6 +20,7 @@
 #include "Features/SubsurfaceScattering.h"
 #include "Features/TerrainBlending.h"
 #include "Features/Upscaling.h"
+#include "Features/VolumetricFire.h"
 
 #include "Hooks.h"
 
@@ -463,6 +464,9 @@ void Deferred::DeferredPasses()
 
 	if (dynamicCubemaps.loaded)
 		dynamicCubemaps.PostDeferred();
+
+	// called while unloaded too: switching the feature off must show the hidden flame cards again
+	globals::features::volumetricFire.DrawFires();
 
 	if (globals::features::effects11.loaded) {
 		globals::features::effects11.DrawVolumetricRays();

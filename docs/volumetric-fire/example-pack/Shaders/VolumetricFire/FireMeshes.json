@@ -1,0 +1,81 @@
+{
+    "format": 1,
+    "comment": "A minimal Volumetric Fire pack: the translated kind and one mesh row. Only meshes with a row and a look draw with this pack alone (no baked kind is installed). See docs/volumetric-fire/packs.md.",
+    "meshes": {
+        "architecture\\solitude\\clutter\\slighthousefire.nif": [
+            {
+                "fire": "translated",
+                "volumes": [
+                    {
+                        "offset": [-162.1, -176.2, -2.6],
+                        "size": [47.5, 47.5, 115.8],
+                        "yaw": 11
+                    },
+                    {
+                        "offset": [-161.2, 25.6, -2.6],
+                        "size": [50.0, 50.0, 121.7],
+                        "yaw": 28,
+                        "phase": 7.3,
+                        "gain": 1.09
+                    },
+                    {
+                        "offset": [-54.7, -82.4, -2.6],
+                        "size": [52.2, 52.2, 127.1],
+                        "yaw": 46,
+                        "phase": 14.6,
+                        "gain": 1.03
+                    },
+                    {
+                        "offset": [-53.8, 140.2, -2.6],
+                        "size": [50.2, 50.2, 122.4],
+                        "yaw": 63,
+                        "phase": 21.9,
+                        "gain": 0.98
+                    },
+                    {
+                        "offset": [45.9, -178.2, -2.6],
+                        "size": [49.6, 49.6, 121.0],
+                        "yaw": 300,
+                        "phase": 29.2,
+                        "gain": 0.86
+                    },
+                    {
+                        "offset": [46.8, 23.6, -2.6],
+                        "size": [52.2, 52.2, 127.1],
+                        "yaw": 318,
+                        "phase": 36.5,
+                        "gain": 1.06
+                    },
+                    {
+                        "offset": [153.3, -63.4, -2.6],
+                        "size": [50.1, 50.1, 122.2],
+                        "yaw": 336,
+                        "phase": 43.8,
+                        "gain": 1.0
+                    },
+                    {
+                        "offset": [154.2, 138.4, -2.6],
+                        "size": [48.0, 48.0, 117.0],
+                        "yaw": 353,
+                        "phase": 51.1,
+                        "gain": 0.95
+                    }
+                ],
+                "look": {
+                    "source": "card",
+                    "tex": "textures\\effects\\fxfirescrolltile02.dds",
+                    "pal": "textures\\effects\\gradients\\gradfirecloak01.dds",
+                    "u": [0.387, 1.194],
+                    "v": [-2.891, -2.043],
+                    "period": 1.3,
+                    "alpha": [0.0, 1.0, 1.0, 0.0],
+                    "red": [0.0, 0.498, 0.498, 0.0],
+                    "aspect": 0.475,
+                    "mult": 1.5,
+                    "base": [0.498, 0.498, 0.498, 1.0]
+                },
+                "note": "the Solitude lighthouse fire drawn as its own flame card made volumetric (look read from the mesh by tools/translate_look.py)"
+            }
+        ]
+    }
+}
