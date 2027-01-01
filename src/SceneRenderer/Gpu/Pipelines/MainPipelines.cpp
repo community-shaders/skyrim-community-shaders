@@ -888,6 +888,7 @@ namespace SceneRenderer
 					const auto stage = z.stage.ForBuild();
 					Impl::PipelineDesc desc(DrawPipelines::Get().impl->zLayout->GetHandle(), stage, a_pixel, z.depthFormat);
 					desc.raster = z.raster;
+					desc.topology = static_cast<rhi::PrimitiveTopology>(built.zKey.topology);
 					desc.depth.ds.depthEnable = true;
 					desc.depth.ds.depthWrite = false;
 					desc.depth.ds.depthFunc = rhi::CompareOp::Equal;
