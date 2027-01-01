@@ -499,9 +499,8 @@ namespace SceneRenderer
 		track->pivots = a_block.pivots;
 		InTicket sample{ &ticket, a_block.at, a_block.columns };
 		sample.Take();
-		const std::size_t c = (a_block.clock & kClockMask) - 1;
-		// In their anchor's space, as the rows.
-		(void)track->Push(sample, ticket.times.clock[c], appliedBefore[c], camera,
+		// In their anchor's space, as the rows. A block without a clock (a placement's) has one sample, the newest.
+		(void)track->Push(sample, ticket.times.Of(a_block.clock), AppliedBefore(a_block.clock), camera,
 			[&](const InTicket& a_last, const InTicket& a_next) { return kernels.jumps(a_last.Columns(), a_next.Columns(), matrices, Blend::kJump); });
 	}
 
