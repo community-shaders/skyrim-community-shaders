@@ -131,6 +131,7 @@ namespace CS
 			setting.Set(value);
 			return *this;
 		}
+		SettingElement& operator=(const SettingElement& a_other) { return *this = a_other.Get(); }
 
 	private:
 		S& setting;
