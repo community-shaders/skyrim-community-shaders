@@ -174,7 +174,7 @@ namespace SceneRenderer
 	{
 		auto& p = impl->warmUp;
 		const auto* lighting = ShaderPrograms::LoadedLightingShader();
-		if (!lighting || !Enabled() || !impl->targetsKnown.load(std::memory_order_acquire) || ::Switches::Value("CS_DCLF_PIPELINE_PRECOMPILE") == "0" ||
+		if (!lighting || !impl->stagesKnown.load(std::memory_order_acquire) || ::Switches::Value("CS_DCLF_PIPELINE_PRECOMPILE") == "0" ||
 			!ShaderPrograms::Get().CanPrepareStages())
 			return;
 		for (std::size_t f = 0; f < Extensions::kProgramFamilies; ++f)

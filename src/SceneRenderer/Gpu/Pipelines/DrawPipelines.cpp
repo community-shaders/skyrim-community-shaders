@@ -225,10 +225,11 @@ namespace SceneRenderer
 		}
 		targets = impl->renderInput.targets = a_formats;
 		impl->taaMaskFormat = a_taaMask;
-		impl->targetsKnown.store(true, std::memory_order_release);
 		logger::info("[DCLF] Main pass target formats: {}, TAA mask {}", describe(targets), static_cast<int>(a_taaMask));
-		if (Enabled())
-			impl->PostInput();
+		if (!Enabled())
+			return;
+		impl->stagesKnown.store(true, std::memory_order_release);
+		impl->PostInput();
 	}
 
 	std::shared_ptr<const PipelineCatalog> DrawPipelines::TakeCatalog()

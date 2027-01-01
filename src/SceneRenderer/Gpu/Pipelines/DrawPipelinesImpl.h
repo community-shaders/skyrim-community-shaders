@@ -778,8 +778,8 @@ namespace SceneRenderer
 			std::uint64_t pumpBusyAtStart = 0;  // for the average builds at once
 		};
 		WarmUp warmUp;
-		// DrawPipelines::targets is set. For PrepareStages, on another thread.
-		std::atomic<bool> targetsKnown{ false };
+		// Initialize succeeded and DrawPipelines::targets is set. For PrepareStages, which may run on another thread while the setup does both.
+		std::atomic<bool> stagesKnown{ false };
 		// The same for the session, so no key holds it.
 		DXGI_FORMAT taaMaskFormat = DXGI_FORMAT_UNKNOWN;
 
