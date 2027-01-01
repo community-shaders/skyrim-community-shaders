@@ -169,6 +169,9 @@ namespace DCLF::Features::Shadows::Native
 
 	void SelectCasters()
 	{
+		// Without a sun nobody writes the board, and CaptureSet copies it also when nothing is selected, so nothing of the last selection may
+		// stay.
+		Sun::SunBoard().valid = false;
 		auto* node = SceneNode();
 		auto* world = WorldCamera();
 		if (!node || !world)
@@ -180,8 +183,6 @@ namespace DCLF::Features::Shadows::Native
 		const bool focusOn = SceneRenderer::Engine::Global<std::uint8_t>(SceneRenderer::Engine::Address::kFocusShadows) != 0 && SceneRenderer::Engine::Global<std::uint32_t>(SceneRenderer::Engine::Address::kFocusTargetCount) != 0;
 		FocusFound() = 0;
 		keptThisFrame = 0;
-		// Without a sun nobody writes the board, so nothing of the last selection may stay.
-		Sun::SunBoard().valid = false;
 		SelectSun(*node, *world, focusOn);
 		AfterFullFrustum();
 		keptLocals.clear();
