@@ -33,8 +33,9 @@ namespace Util
 			return path;
 		}
 
-		// a_from onto a_to without MoveFileExW: false (a_ec unset) when it could not try, so the caller renames normally.
-		bool RenameByHandle(const std::filesystem::path& a_from, const std::filesystem::path& a_to, std::error_code& a_ec)
+		// a_from onto a_to without MoveFileExW: false (a_ec unset) when it could not try, so the caller renames normally. a_created: a_to
+		// was no file before, and is an empty one until a rename succeeds.
+		bool RenameByHandle(const std::filesystem::path& a_from, const std::filesystem::path& a_to, std::error_code& a_ec, bool& a_created)
 		{
 			constexpr DWORD kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 			// The source first: a missing one leaves no empty target behind.
@@ -47,6 +48,7 @@ namespace Util
 				::CloseHandle(source);
 				return false;
 			}
+			a_created = ::GetLastError() != ERROR_ALREADY_EXISTS;
 			const std::wstring real = FinalPath(target);
 			::CloseHandle(target);
 			if (real.empty()) {
@@ -76,8 +78,12 @@ namespace Util
 		static std::mutex renames;
 		std::scoped_lock lock(renames);
 		a_ec.clear();
-		if (UnderUsvfs() && RenameByHandle(a_from, a_to, a_ec))
-			return;
-		std::filesystem::rename(a_from, a_to, a_ec);
+		bool created = false;
+		if (!UnderUsvfs() || !RenameByHandle(a_from, a_to, a_ec, created))
+			std::filesystem::rename(a_from, a_to, a_ec);
+		// A failed rename leaves no empty target behind. One with contents is another writer's.
+		std::error_code ignored;
+		if (a_ec && created && std::filesystem::file_size(a_to, ignored) == 0)
+			std::filesystem::remove(a_to, ignored);
 	}
 }
