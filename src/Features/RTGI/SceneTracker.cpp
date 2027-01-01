@@ -1393,7 +1393,6 @@ namespace RTGIScene
 		if (dark && a_instance.glow) {
 			// First, as it keeps the slot until the next still tree has arrived
 			stillDirty = stillDirty || a_instance.Still();
-			placeDue = placeDue || a_instance.moving;
 			glowing[a_instance.glow] = nullptr;
 			Release({ .glow = std::exchange(a_instance.glow, 0u) });
 		}
@@ -1482,7 +1481,6 @@ namespace RTGIScene
 			if (known.shape == shape && known.posed == posed) {
 				if (known.loose != loose) {
 					stillDirty = stillDirty || known.Still();
-					placeDue = placeDue || known.moving;
 					known.loose = loose;
 					known.drifts = false;
 					known.world = WorldOf(a_geometry, known.skeleton.get());
@@ -1606,7 +1604,6 @@ namespace RTGIScene
 
 	void SceneTracker::ReleaseData(Instance& a_instance)
 	{
-		placeDue = placeDue || a_instance.moving;
 		ReleaseCopy(a_instance);
 		for (auto** used : { &a_instance.colors, &a_instance.nextColors }) {
 			if (auto* entry = std::exchange(*used, nullptr))
@@ -1653,7 +1650,6 @@ namespace RTGIScene
 		constexpr std::uint32_t kDriftingMoves = 4;
 		constexpr float kSmall = 32.0f;
 		if (++a_instance.moves > kDriftingMoves && !a_instance.planes && a_instance.geometry->worldBound.radius < kSmall) {
-			placeDue = placeDue || a_instance.moving;
 			a_instance.drifts = true;
 			a_instance.moving = false;
 			return;
@@ -1672,7 +1668,6 @@ namespace RTGIScene
 		a_instance.moving = movers < kMostMoving;
 		a_instance.restsIn = a_instance.moving ? stillRequests + 1 : 0;
 		movers += a_instance.moving;
-		placeDue = placeDue || a_instance.moving;
 		stillDirty = true;
 	}
 
@@ -2026,7 +2021,6 @@ namespace RTGIScene
 			if (instance.nextColors && (instance.nextColors->baked || instance.nextColors->partial || !instance.material.textureCount)) {
 				// First, as it keeps the old colours until the next still tree has arrived
 				stillDirty = stillDirty || instance.Still();
-				placeDue = placeDue || instance.moving;
 				if (!instance.moving && !instance.Loose()) {
 					instance.shownGlow = instance.shownIn > stillReceived ? instance.shownGlow : instance.colors->glow;
 					instance.shownIn = stillRequests + 1;
@@ -2132,7 +2126,6 @@ namespace RTGIScene
 		stillRoot = nodes.front();
 		sceneNodes->UpdateRange(nodes.data() + 1, kStillNodes * sizeof(BvhNode), (nodes.size() - 1) * sizeof(BvhNode));
 		sceneInstances->UpdateRange(placed.data(), kFirstStill * sizeof(BvhInstance), placed.size() * sizeof(BvhInstance));
-		placeDue = true;
 		for (auto& instance : instances) {
 			if (instance.restsIn && instance.restsIn <= still->index) {
 				instance.moving = false;
@@ -2228,17 +2221,14 @@ namespace RTGIScene
 			settled);
 	}
 
-	void SceneTracker::Place(const float3& a_eye, const PoseShaders& a_shaders, bool a_scenery, bool a_loose)
+	void SceneTracker::Place(const float3& a_eye, const PoseShaders& a_shaders, bool a_loose)
 	{
 		constexpr float kReach = 3500.0f;        // Distance up to which meshes are posed and loose objects are placed, in units
 		constexpr float kKeep = 1.25f * kReach;  // Up to which a loose object keeps its copy of a mesh
 		const auto start = Clock::now();
-		if (a_scenery) {
-			placeDue = false;
-			movingPlacements.clear();
-			hasWater = false;
-			movers = 0;
-		}
+		hasWater = false;
+		movers = 0;
+		movingPlacements.clear();
 		loosePlacements.clear();
 		posedMeshes.clear();
 		poseBones.clear();
@@ -2276,8 +2266,6 @@ namespace RTGIScene
 					ReleaseCopy(instance);
 				continue;
 			}
-			if (!a_scenery)
-				continue;
 			hasWater = hasWater || (instance.flags & kInstanceWater);
 			movers += instance.moving;
 			if (!instance.colors || instance.hidden || !instance.moving)
@@ -2311,13 +2299,11 @@ namespace RTGIScene
 				place(*instance, unposed());
 			}
 		}
-		if (a_scenery)
-			statistics.moving = static_cast<std::uint32_t>(movingPlacements.size());
+		statistics.moving = static_cast<std::uint32_t>(movingPlacements.size());
 		statistics.loose = static_cast<std::uint32_t>(loosePlacements.size());
 		statistics.posedMeshes = static_cast<std::uint32_t>(posedMeshes.size());
 
-		if (a_scenery)
-			movingRoot = UploadTree(std::span(movingPlacements).first(std::min<std::size_t>(movingPlacements.size(), kMostMoving)), kMovingNodes, 0);
+		movingRoot = UploadTree(std::span(movingPlacements).first(std::min<std::size_t>(movingPlacements.size(), kMostMoving)), kMovingNodes, 0);
 		std::array roots{ BvhNode{}, stillRoot, movingRoot, UploadTree(loosePlacements, kLooseNodes, kMostMoving), BvhNode{} };
 		static_assert(roots.size() == kMovingNodes);
 		roots.front() = JoinBvhs(std::span(roots).subspan(1, 2));

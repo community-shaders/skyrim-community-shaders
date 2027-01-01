@@ -137,8 +137,7 @@ Skinned scenery is always in it. The tree holds up to 2048 objects. Any more sta
 with a delay.
 
 The CPU builds it by sorting the instances along a Morton curve and grouping every eight neighbours into a node. This
-takes a fraction of the time of a proper build. It happens once per [turn](probes.md#updates) of the probes, just before
-the cache is lit, and whenever a new still tree arrives.
+takes a fraction of the time of a proper build. It happens in every frame, just before the probes are traced.
 
 **Loose tree.** It is built in the same way, but in every frame, as the rays of reflections start in every frame. It
 holds the nearest 1024 objects. The motion type of the rigid body decides whether Havok can push an object, so a mug on
@@ -172,7 +171,7 @@ object that uses it has its own copy of the triangles and nodes, which two compu
 Rays start on the surface that the screen shows, and would hit an older pose of it. A character is therefore posed in
 every frame within 350 units (5 m), and less often further away, in proportion to its distance, but at least in every
 eighth frame. An old pose is then never more than a few pixels off. In between it moves and turns with its skeleton.
-Banners and other skinned scenery are posed in every sixth frame at most, as the probes do not need every pose of them.
+Banners and other skinned scenery are posed in about every sixth frame, as the probes do not need every pose of them.
 All meshes of a skeleton are posed together.
 
 To spread the cost evenly, what is most overdue is first, and some are posed ahead of their time until a frame has as

@@ -15,33 +15,25 @@ namespace RTGI
 {
 	static const uint THREADS = IRRADIANCE_TILE * IRRADIANCE_TILE;
 
-	// The share of its history that a texel keeps. If every part of the rays finds it darker or brighter than it was, the light
-	// has changed, and the texel follows without the usual limit, see LeastKept, after a large darkening at once. If only some find it
-	// brighter, that may come from a few bright rays, and it follows slowly as long as updates are less than about 0.6 seconds apart. All
-	// changes are relative to the light, in its encoding: 0.25 is three quarters of it. With fixed limits, as in the DDGI SDK, probes would
-	// hold on to their light at dusk and stay dark at dawn, each for another time
+	// The share of its history that a texel keeps. If every part of the rays finds it darker or brighter than it was, the light has
+	// changed, and the texel follows faster, see MostKept. All changes are relative to the light, in its encoding. With fixed limits, as in the
+	// DDGI SDK, probes would hold on to their light at dusk and stay dark at dawn, each for another time
 	float TexelHistory(uint info, float brightness, float darkest, float brightest, float previous, float seconds)
 	{
-		static const float DARKENING = 0.25, FASTER = 0.75, BRIGHTENING = 0.10, SLOWER = 0.25;
 		if (previous <= 0.0)
 			return 0.0;
-		float changed = max(darkest - previous, previous - brightest) / max(brightness, previous), kept = Hysteresis;
-		float least = LeastKept(changed);
-		if (previous - brightest > DARKENING * previous)
-			kept -= FASTER;
-		else if (darkest <= previous && brightness - previous > BRIGHTENING * brightness)
-			kept = 1.0 - SLOWER * (1.0 - kept);
-		return History(info, kept, seconds, least) * StillRight(LightFade, seconds);
+		float changed = max(darkest - previous, previous - brightest) / max(brightness, previous);
+		return History(info, MostKept(changed)) * StillRight(LightFade, seconds);
 	}
 
 	void Blend(uint entry, uint2 local, uint index)
 	{
-		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[0]), info = ProbeInfo[probe];
+		uint listed = TraceList[entry], probe = ListedProbe(listed), count = RayCount(listed), first = ListedGroup(listed) * RAY_GROUP, info = ProbeInfo[probe];
 		uint2 texel = ProbeTile(probe) * IRRADIANCE_TILE + local;
 		[loop] for (uint ray = FirstLight(count) + index; ray < count; ray += THREADS)
 		{
 			GroupTowards[ray] = RayDirection(ray, count);
-			GroupRays[ray] = UnpackRay(Rays[entry * count + ray]);
+			GroupRays[ray] = UnpackRay(Rays[first + ray]);
 		}
 		GroupMemoryBarrierWithGroupSync();
 
@@ -79,7 +71,7 @@ namespace RTGI
 			uint2 source = BorderSource(int2(local), int(IRRADIANCE_TEXELS));
 			value = GroupTexels[source.y * IRRADIANCE_TILE + source.x];
 		}
-		if (entry < MOST_RAYS / count && !(info & PROBE_INSIDE))
+		if (!(info & PROBE_INSIDE))
 			IrradianceRW[texel] = float4(value, 1.0);
 	}
 }

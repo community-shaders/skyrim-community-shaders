@@ -3,8 +3,7 @@
 StructuredBuffer<uint> TraceList : register(t0);
 StructuredBuffer<uint2> Rays : register(t1);
 StructuredBuffer<uint> ProbeInfo : register(t2);
-StructuredBuffer<float> ProbeAge : register(t3);  // Seconds since the last update
-RWTexture2D<float2> DistanceRW : register(u0);    // Mean distance and mean squared distance, in cells
+RWTexture2D<float2> DistanceRW : register(u0);  // Mean distance and mean squared distance, in cells
 
 groupshared float2 GroupTexels[RTGI::DISTANCE_TILE * RTGI::DISTANCE_TILE];
 groupshared float4 GroupRays[RTGI::RAYS_PER_PROBE];  // Direction and distance in cells
@@ -23,10 +22,10 @@ namespace RTGI
 
 	void Blend(uint entry, uint2 local, uint index)
 	{
-		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[0]), info = ProbeInfo[probe];
+		uint listed = TraceList[entry], probe = ListedProbe(listed), count = RayCount(listed), first = ListedGroup(listed) * RAY_GROUP, info = ProbeInfo[probe];
 		uint2 texel = ProbeTile(probe) * DISTANCE_TILE + local;
-		if (index >= FirstLight(count) && index < count)
-			GroupRays[index] = float4(RayDirection(index, count), min(Reach(UnpackRay(Rays[entry * count + index]).w) / GridSpacing(ProbeGrid(info)), FARTHEST));
+		[loop] for (uint ray = index; ray < count; ray += THREADS)
+			GroupRays[ray] = float4(RayDirection(ray, count), min(Reach(UnpackRay(Rays[first + ray]).w) / GridSpacing(ProbeGrid(info)), FARTHEST));
 		GroupMemoryBarrierWithGroupSync();
 
 		int2 inner = int2(local) - 1;
@@ -38,15 +37,15 @@ namespace RTGI
 			float3 sum = 0.0;
 			[loop] for (uint i = FirstLight(count); i < count; i++)
 			{
-				float4 ray = GroupRays[i];
-				sum += pow(max(dot(texelDirection, ray.xyz), 0.0), SHARPNESS) * float3(ray.w, ray.w * ray.w, 1.0);
+				float3 towards = GroupRays[i].xyz;
+				float range = GroupRays[i].w;
+				sum += pow(max(dot(texelDirection, towards), 0.0), SHARPNESS) * float3(range, range * range, 1.0);
 			}
 			value = sum.z > 1e-5 ? sum.xy / sum.z : float2(FARTHEST, FARTHEST * FARTHEST);
 			// Only about four rays reach a texel, and what surrounds a probe rarely changes. Therefore the history is longer than
-			// that of the light and has a lower limit for probes with long pauses, or their visibility would change at every
-			// update
-			static const float LONGER = 5.0, LEAST_KEPT = 0.8;
-			value = lerp(value, DistanceRW[texel], History(info, Hysteresis, ProbeAge[probe] / LONGER, LEAST_KEPT));
+			// that of the light
+			static const float KEPT = 0.8;
+			value = lerp(value, DistanceRW[texel], History(info, KEPT));
 		}
 		GroupTexels[index] = value;
 		GroupMemoryBarrierWithGroupSync();
@@ -54,7 +53,7 @@ namespace RTGI
 			uint2 source = BorderSource(int2(local), int(DISTANCE_TEXELS));
 			value = GroupTexels[source.y * DISTANCE_TILE + source.x];
 		}
-		if (entry < MOST_RAYS / count && !(info & PROBE_INSIDE))
+		if (!(info & PROBE_INSIDE))
 			DistanceRW[texel] = value;
 	}
 }

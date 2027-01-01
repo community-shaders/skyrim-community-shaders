@@ -13,7 +13,7 @@ struct RTGIResources
 	winrt::com_ptr<ID3D11SamplerState> clampSampler, wrapSampler, borderSampler;
 	std::unique_ptr<ConstantBuffer> constantBuffer;
 	std::unique_ptr<StructuredBuffer> forwardGrid, lightCells;
-	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, probeUse, probeInfo, probeOffset, probeCell, probeAge, freeProbes, probeCounts, requests;
+	std::unique_ptr<StructuredBuffer> rayDirections, rays, traceList, rayGroups, keptRays, probeUse, probeInfo, probeOffset, probeCell, probeAge, freeProbes, probeCounts, requests;
 	std::unique_ptr<StructuredBuffer> reflectionAreas, tracedTiles;
 	std::unique_ptr<StructuredBuffer> cacheSlots, cacheFree, cacheDirect, cacheIndirect, cacheState, cacheUpdates, cacheLit, rayCells, shownRays;
 	std::unique_ptr<Buffer> traceArguments, requestArguments, areaArguments, reflectionArguments, cacheArguments, probeTable;
@@ -45,7 +45,7 @@ struct RTGIResources
  *
  * Probes are placed on demand on four nested grids around the camera. The GPU assigns and schedules them without the CPU.
  * Compute shaders trace their rays against a BVH of the loaded world (see RTGIScene::SceneTracker), distant probes less
- * often. Diffuse light for opaque surfaces is gathered from the probes at up to two pixels per 8x8 block, then upscaled.
+ * often. Every pixel of an opaque surface gathers its diffuse light from the probes around it.
  * Reflections of rough surfaces use the same probes for nearby surfaces and a filtered cube map for the sky, weighted by the
  * sky visibility stored in the probes. Those of smooth surfaces and of water follow rays over the screen, and then through the BVH,
  * where only they meet characters and loose objects.
@@ -126,13 +126,12 @@ public:
 		bool DiffuseLight = true;      ///< The probes' light takes the place of the game's ambient light and ambient occlusion
 		bool Reflections = true;       ///< Reflections come from the probes, and on smooth surfaces from rays. With both off nothing is traced
 		bool ReflectLoose = true;      ///< The rays of reflections also meet characters and loose objects
-		uint UpdatesPerSecond = 3000;  ///< Of all probes together. New ones count towards it but never wait
-		float Hysteresis = 0.97f;      ///< Share of its previous light a probe keeps per update at 60 per second. Converted to the real time between updates
+		uint UpdatesPerFrame = 100;    ///< Of all probes together. New ones count towards it but never wait
 		float DiffuseBoost = 1.0f;     ///< Colours that light bounces off are raised to the power of 1 / this
 		float SkylightLeaking = 0.0f;  ///< Share of the ambient light that rays bring from surfaces far away, as if walls let it through
 		uint InteriorSun = 1;          ///< Directional light of interiors without shadows for it. 0: on surfaces and ray hits, 1: only on ray hits, 2: only on ray hits, with traced shadows
 		bool MultiBounce = true;
-		bool AmbientOcclusion = true;  ///< For ambient light, reflections and all lights, below the probe spacing
+		bool AmbientOcclusion = true;  ///< For ambient light, reflections and lights without a shadow map, below the probe spacing
 		float NormalBias = 0.1f;       ///< Metres in the finest grid. Doubles with the spacing, like the next
 		float ViewBias = 0.3f;         ///< Metres
 		float SurfaceDistance = 0.3f;  ///< Metres. Probes closer to a surface move away
@@ -147,23 +146,25 @@ private:
 	static constexpr DirectX::XMINT3 kNearCounts{ 16, 16, 8 };  ///< Box around the camera in the finest grid that always has probes
 	static constexpr uint kProbes = 16384;                      ///< Pool size
 	static constexpr uint kTilesAcross = 128;                   ///< Probes per atlas row
-	static constexpr uint kMaxRequests = 8192;                  ///< Probe requests per turn
+	static constexpr uint kMaxRequests = 8192;                  ///< Probe requests per frame
 	static constexpr uint kRaysPerProbe = 256;
-	static constexpr uint kPlacingRays = 32;
-	static constexpr uint kFewRays = 64;       ///< Per probe in a turn with many new ones
-	static constexpr uint kMostRays = 524288;  ///< Of all probes per turn
+	static constexpr uint kPlacingRays = 32;  ///< Of these
+	static constexpr uint kFewRays = 64;      ///< In updates of distant probes, and in the first ones of many new probes
+	static constexpr uint kRayGroup = 64;
+	static constexpr uint kMostGroups = 8192;  ///< Of rays in a round
+	static constexpr uint kMostRounds = kProbes * (kRaysPerProbe / kRayGroup) / kMostGroups;
 	// Of the radiance cache. Mirrors RadianceCache.hlsli
 	static constexpr uint kCacheBuckets = 16384;
-	static constexpr uint kPurgeTurns = 8;             ///< In which all buckets are searched for old tiles
+	static constexpr uint kPurgeTurns = 8;             ///< Frames in which all buckets are searched for old tiles
 	static constexpr uint kCacheSlots = 262144;        ///< Of the hash table
 	static constexpr uint kCacheTiles = 131072;        ///< With the light of the slots in use
 	static constexpr uint kCacheCells = 4;             ///< Of a tile
 	static constexpr uint kCacheTile = 5;              ///< With their mean
-	static constexpr uint kMostCacheUpdates = 131072;  ///< Cells per turn that get new light
+	static constexpr uint kMostCacheUpdates = 131072;  ///< Cells per round that get new light
 	static constexpr float kCacheClock = 1024.0f;      ///< Steps per second. Mirrors CACHE_CLOCK in RadianceCache.hlsli
 	static constexpr uint kCacheSeconds = 8;           ///< After which a tile is released that no ray hits, up to one less
 	static constexpr uint kFullCacheSeconds = 2;       ///< The same while the cache is full
-	static constexpr uint kCounters = 64;              ///< Of a turn. Mirrors Counter in Common.hlsli
+	static constexpr uint kCounters = 64;              ///< Of a round. Mirrors Counter in Common.hlsli
 	static constexpr uint kHarmonicWords = 17;         ///< Per probe. Mirrors HARMONIC_WORDS in Harmonics.hlsli
 	static constexpr uint kFarFieldSide = 32;
 	static constexpr DirectX::XMUINT3 kVolume{ 32, 20, 32 };  ///< Cells of the light volume. Mirrors VOLUME_COUNTS in Common.hlsli
@@ -181,7 +182,7 @@ private:
 		uint frame;
 		uint restart;
 		DirectX::XMUINT2 dimensions;
-		float hysteresis;
+		uint turn;
 		float normalBias;
 		float viewBias;
 		float minFrontfaceDistance;
@@ -196,12 +197,9 @@ private:
 		uint cacheTime;
 		uint skyFace;
 		float effectsWeight;
-		float turnTime;
+		uint reflections;
 		float3 sunLight;
 		float lightFade;
-		uint turn;
-		uint reflections;
-		float2 pad0;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Constants);
 
@@ -227,6 +225,7 @@ private:
 		kPoseTriangles,
 		kRefitNodes,
 		kReset,
+		kRelease,
 		kPurgeCache,
 		kRequestNear,
 		kPlace,
@@ -236,8 +235,9 @@ private:
 		kLightCache,
 		kUpdateCache,
 		kResolveRays,
-		kBlendIrradiance,
 		kBlendDistance,
+		kFilterRays,
+		kBlendIrradiance,
 		kBlendRadiance,
 		kFitRadiance,
 		kMove,
@@ -267,16 +267,6 @@ private:
 	};
 
 	ID3D11ComputeShader* GetShader(Kernel a_kernel);
-	/** @brief The work for a set of probes, a frame for each part. Most of its time is the wait for the slowest ray or cell, however many there are. */
-	enum Phase : uint
-	{
-		kTracing,   ///< Chooses the probes and follows their rays
-		kLighting,  ///< Lights what the rays have hit
-		kStoring,   ///< Adds that to the probes
-		kPhases
-	};
-	/** @brief Whether this frame does a phase. */
-	bool Does(Phase a_phase) const { return wholeTurn || phase == a_phase; }
 	/** @brief Follows the camera with the grid, and decides whether all probes must start again. */
 	void Schedule();
 	void MoveGrids();
@@ -295,8 +285,10 @@ private:
 	void UpdateForward(const float3& a_eye);
 	void UpdateSky();
 	void UpdateConstants();
-	/** @brief Assigns probes to what is on screen, and does the current Phase of the work for some of them. */
+	/** @brief Assigns probes to what is on screen, and updates the new ones and some of the others. */
 	void UpdateProbes();
+	/** @brief Starts counting for another set of updates. */
+	void BeginRound();
 	void TraceProbes();
 	/** @brief Finds the light around what the probes' rays have hit, and adds it to them. */
 	void LightCache();
@@ -376,7 +368,6 @@ private:
 	bool statisticsWanted = false;  ///< The debug section is open
 
 	std::pair<uint, uint> renderSize{};               ///< Mirrors Dimensions in Common.hlsli
-	bool cellsListed = false;                         ///< TraceProbes has listed cells of the radiance cache that LightCache has yet to light
 	uint cacheTime = 0;                               ///< Clock of the radiance cache, in steps of 1 / kCacheClock seconds
 	std::array<uint, kCacheSeconds> secondFrames{};   ///< The frame in which each of the last seconds began
 	uint second = 0;                                  ///< Seconds in secondFrames so far
@@ -390,12 +381,7 @@ private:
 	bool forwardReady = false;                          ///< Whether forward shaders may use the probes
 	bool probesStale = true;                            ///< All probes must be released
 	uint restart = 0;                                   ///< Mirrors Restart in Common.hlsli
-	Phase phase = kStoring;
-	bool wholeTurn = false;  ///< This frame does all phases, as what is shown would else be outdated or missing
-	uint jumpTurns = 0;      ///< Whole turns that are left since the camera has jumped
-	uint turn = 0;           ///< Counts how often the phases have begun
-	float turnTime = 0.0f;   ///< Seconds between the last two beginnings
-	float sinceTurn = 0.0f;  ///< Seconds since the last one
+	uint turn = 0;                                      ///< Mirrors Turn in Common.hlsli
 	bool sceneSettled = false;
 	/// Frames in which the whole sky is renewed after a jump, as the game redraws its cube map over several frames
 	static constexpr uint kWholeSkyFrames = 12;

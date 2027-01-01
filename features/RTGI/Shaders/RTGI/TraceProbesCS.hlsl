@@ -1,9 +1,9 @@
 #include "RTGI/RadianceCache.hlsli"
 #include "RTGI/Shading.hlsli"
 
-StructuredBuffer<uint> TraceList : register(t11);
+StructuredBuffer<uint> RayGroups : register(t11);     // See ListProbe
 StructuredBuffer<uint> CacheState : register(t38);    // See CACHE_COUNT
-RWStructuredBuffer<uint2> RaysRW : register(u0);      // RayCount for each entry of the list
+RWStructuredBuffer<uint2> RaysRW : register(u0);      // RAY_GROUP for each of them
 RWStructuredBuffer<uint2> RayCellsRW : register(u1);  // For each of them: the cell of the light at its hit, and the share of it that reaches the probe
 RWStructuredBuffer<RTGI::CacheSlot> CacheSlotsRW : register(u2);
 RWStructuredBuffer<uint> CacheFreeRW : register(u3);  // Number of free tiles, then the tiles
@@ -14,8 +14,6 @@ RWBuffer<uint> CacheArgumentsRW : register(u6);        // Dispatch arguments of 
 
 namespace RTGI
 {
-	static const uint GROUP = 64;  // Mirrors ScheduleProbesCS.hlsl
-
 	// Takes a tile from the pool for a slot, if any is left. PurgeCacheCS.hlsl releases slots without one
 	void TakeTile(uint slot)
 	{
@@ -28,7 +26,7 @@ namespace RTGI
 	}
 
 	// The slot of a place, which is claimed if there is none yet. CACHE_SLOTS if its bucket is full, which
-	// is rare. PurgeCacheCS.hlsl then frees a slot of it for the next turn, unless rays still hit all of them
+	// is rare. PurgeCacheCS.hlsl then frees a slot of it for the next frame, unless rays still hit all of them
 	uint ClaimSlot(CachePlace place)
 	{
 		uint first = place.bucket * CACHE_BUCKET, i, before;
@@ -97,9 +95,8 @@ namespace RTGI
 		return cell;
 	}
 
-	void TraceRay(uint entry, uint ray, uint count)
+	void TraceRay(uint index, uint probe, uint ray, uint count)
 	{
-		uint probe = ListedProbe(TraceList[entry]), index = entry * count + ray;
 		// Rays without light only tell where a probe is placed, and one inside geometry needs no others
 		bool inside = ProbeInfo[probe] & PROBE_INSIDE, dark = inside || ray < FirstLight(count);
 		float spacing = GridSpacing(ProbeGrid(ProbeInfo[probe]));
@@ -168,8 +165,8 @@ namespace RTGI
 }
 
 // Each group traces rays of one probe with similar directions, so that the traversal is coherent
-[numthreads(RTGI::GROUP, 1, 1)] void main(uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex) {
+[numthreads(RTGI::RAY_GROUP, 1, 1)] void main(uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex) {
 	RTGI::GroupThread = thread;
-	uint count = RTGI::RayCount(TraceList[0]), groups = count / RTGI::GROUP;
-	RTGI::TraceRay(groupID.x / groups, groupID.x % groups * RTGI::GROUP + thread, count);
+	uint listed = RayGroups[groupID.x];
+	RTGI::TraceRay(groupID.x * RTGI::RAY_GROUP + thread, RTGI::ListedProbe(listed), RTGI::ListedGroup(listed) * RTGI::RAY_GROUP + thread, RTGI::RayCount(listed));
 }

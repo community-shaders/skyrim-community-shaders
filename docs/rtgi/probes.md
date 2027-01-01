@@ -28,23 +28,29 @@ the last cell before a grid ends, its light fades into that of the next one, so 
 Lumen picks one of the two at random instead, and later passes average the result over several frames. Nothing does so
 here, and the random choice would flicker. The last grid fades out over four cells.
 
-**Requests.** Pixels mark the probes they read, called _visible_ below, and request the missing ones. In the last cell
-of a grid they do this for both grids. A request changes the table entry of the point with an atomic operation, so only
-the first one is listed. `MarkProbesCS` does this in every frame for one or two pixels of each block of 8x8, the nearer
-and the farther ones, and for the surface of water in front of them. A turn takes at most 8192 requests, and the rest
-are made again. `PlaceProbesCS` assigns free probes to the listed points at the start of the next [turn](#updates),
-which may be the same frame, so a point has light two to four frames after its request. Thin objects may never be
-picked, so `GatherPixelsCS` also marks one probe per pixel, another in each frame. Those requests are later in the frame
-and may wait for five. Until then, pixels take the light of the probes that their cell has, or that around the camera if
-those hold less than a quarter of its weight. The rays of probes request none, as their hits take light from the
-[radiance cache](shading.md#radiance-cache). Only water that they pass reflects the light of probes, of those that
+**Requests.** In every frame, `MarkProbesCS` goes through all pixels. Each marks the eight probes of its cell as used,
+called _visible_ below, and requests the missing ones. In the last cell of a grid it does this for both grids, and it
+also does it for the surface of water in front of the pixel. Most pixels of a block of 8x8 share their cell, which then
+is only looked up once. A request changes the table entry of the point with an atomic operation, so only the first one
+is listed. `PlaceProbesCS` assigns free probes to the listed points, and they are traced before the pixels read them. So
+a surface has its own light in the first frame in which it is on screen. One frame takes at most 8192 requests, and the
+rest are made again in the next one.
+
+If a cell has no probes yet, or the pool is empty, a pixel takes the light around the camera for the missing ones, as
+far as the others hold less than a quarter of its weight. The rays of probes request none, as their hits take light from
+the [radiance cache](shading.md#radiance-cache). Only water that they pass reflects the light of probes, of those that
 exist.
 
 **Near the camera.** The 16x16x8 points of the finest grid around the camera always have a probe, so that light is ready
 when the camera turns. `RequestNearCS` requests them in every frame.
 
-**Release.** A probe that no pixel has used for 8 frames is released, as in Lumen. A turn of the camera therefore does
-not fill the pool with the probes of all directions. Those that a grid has left behind are released at once.
+**Release.** A probe that no pixel has used for more than two frames is released, as in Lumen at Medium, and so is one
+that its grid has left behind. A turn of the camera therefore does not fill the pool with the probes of all directions.
+`ReleaseProbesCS` runs before the requests, so its probes are free in the same frame. The price is that leaves in the
+wind constantly need other probes: in Riverwood, about 120 of 11,000 are new in every frame while the camera stands
+still. They take more than half of the budget, so that the others are updated half as often as if probes stayed for 8
+frames. The light on screen showed no difference between 2, 8 and 30 frames, neither at rest nor after the camera had
+looked up or down.
 
 **Relocation.** The first 32 rays of a probe (see [Updates](#updates)) decide where it belongs. There are three cases:
 
@@ -76,26 +82,27 @@ Riverwood turning them off saved nothing either, as the budget decides how many 
 
 ## Contents
 
-| Data                              | Per probe | Format             | Total  | Use                                                     |
-| --------------------------------- | --------- | ------------------ | ------ | ------------------------------------------------------- |
-| Irradiance                        | 6x6       | `R10G10B10A2`      | 4 MB   | Diffuse light                                           |
-| Distance                          | 14x14     | `R16G16`           | 16 MB  | Mean distance and mean squared distance, for visibility |
-| Radiance, without the sky's light | 10x10     | `R11G11B10`        | 6 MB   | Input of the harmonics                                  |
-| Visibility of the sky             | 10x10     | `R8`               | 2 MB   | Likewise                                                |
-| [Harmonics](#harmonics)           | 272 bytes | Half floats        | 4 MB   | Reflections of rough surfaces                           |
-| State                             | 28 bytes  | Buffers, see below | 0.4 MB | What the schedule and the lookups need to know          |
+| Data                              | Per probe | Format                             | Total  | Use                                                                     |
+| --------------------------------- | --------- | ---------------------------------- | ------ | ----------------------------------------------------------------------- |
+| Irradiance                        | 6x6       | `R10G10B10A2`                      | 4 MB   | Diffuse light                                                           |
+| Distance                          | 14x14     | `R16G16`                           | 16 MB  | Mean distance and mean squared distance, for visibility                 |
+| Radiance, without the sky's light | 10x10     | `R11G11B10`                        | 6 MB   | Input of the harmonics                                                  |
+| Visibility of the sky             | 10x10     | `R8`                               | 2 MB   | Likewise                                                                |
+| [Harmonics](#harmonics)           | 272 bytes | Half floats                        | 4 MB   | Reflections of rough surfaces                                           |
+| State                             | 28 bytes  | Buffers, see below                 | 0.4 MB | What the schedule and the lookups need to know                          |
+| `KeptRays`                        | 224 rays  | `R9G9B9` light, 5 bits of distance | 14 MB  | Last rays of every probe, for the [filter between neighbours](#updates) |
 
 The state is in buffers with one element per probe, as it is looked up by the number of the probe and never filtered.
 There are several, because different passes write different parts:
 
-| Buffer        | Bytes | Contents                                                                                                                                                                                                       |
-| ------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ProbeInfo`   | 4     | Packed: share of back faces, rain shelter, whether it is inside geometry, grid, updates since the placement or the last move, moves in a row, whether it has light, had only few rays, or its light has jumped |
-| `ProbeOffset` | 4     | Packed: offset from the grid point, 10 bits per axis                                                                                                                                                           |
-| `ProbeCell`   | 8     | Packed: grid point, 16 bits per axis                                                                                                                                                                           |
-| `ProbeUse`    | 4     | Frame in which the screen last used it                                                                                                                                                                         |
-| `ProbeAge`    | 4     | Seconds since the last update                                                                                                                                                                                  |
-| `FreeProbes`  | 4     | Number of a free probe                                                                                                                                                                                         |
+| Buffer        | Bytes | Contents                                                                                                                                                                                                                                 |
+| ------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ProbeInfo`   | 4     | Packed: share of back faces, rain shelter, whether it is inside geometry, grid, updates since the placement or the last move, moves in a row, whether it has light, is updated in this frame, had only few rays, or its light has jumped |
+| `ProbeOffset` | 4     | Packed: offset from the grid point, 10 bits per axis                                                                                                                                                                                     |
+| `ProbeCell`   | 8     | Packed: grid point, 16 bits per axis                                                                                                                                                                                                     |
+| `ProbeUse`    | 4     | Frame in which the screen last used it                                                                                                                                                                                                   |
+| `ProbeAge`    | 4     | Seconds since the last update                                                                                                                                                                                                            |
+| `FreeProbes`  | 4     | Number of a free probe                                                                                                                                                                                                                   |
 
 Diffuse lookups only read the first two. `ProbeTable`, which finds the probe of a grid point, takes another 4 MB: 4
 bytes for each point of the four grids.
@@ -142,72 +149,74 @@ The harmonics give all reflections above a roughness of 0.6, a share of those fr
 
 ## Updates
 
-An update traces all 256 rays of a probe and blends the result into its maps.
+An update traces all rays of a probe and blends the result into its maps. These are 256 rays, or 64 for a probe that is
+more than 40 m from the camera, as in Lumen.
 
-**Turns.** The probes of an update take three frames, which together are a turn:
+All steps of an update happen in the frame in which it starts:
 
-| Frame    | Passes                                                                                        |
-| -------- | --------------------------------------------------------------------------------------------- |
-| Tracing  | `PlaceProbesCS`, `ScheduleProbesCS`, `PurgeCacheCS`, `SettleProbesCS`, `TraceProbesCS`        |
-| Lighting | The moving scenery is placed and posed, then `LightCacheCS`, `UpdateCacheCS`, `ResolveRaysCS` |
-| Storing  | `BlendIrradianceCS`, `BlendDistanceCS`, `BlendRadianceCS`, `FitRadianceCS`, `MoveProbesCS`    |
+| Step               | Passes                                                                                                     |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Finding the probes | `ReleaseProbesCS`, `MarkProbesCS`, `RequestNearCS`, `PlaceProbesCS`                                        |
+| Tracing            | `ScheduleProbesCS`, `SettleProbesCS`, `TraceProbesCS`                                                      |
+| Lighting the hits  | `PurgeCacheCS`, `LightCacheCS`, `UpdateCacheCS`, `ResolveRaysCS`                                           |
+| Storing            | `BlendDistanceCS`, `FilterRaysCS`, `BlendIrradianceCS`, `BlendRadianceCS`, `FitRadianceCS`, `MoveProbesCS` |
 
-Most of the time of these passes is the wait for the slowest ray or cell, however many there are: 750, 3000 and 6000
-updates per second differ by only about 0.1 ms per frame. So it is cheaper to do three times as much in every third
-frame than a part in each. The rest of RTGI runs in every frame.
-
-After a jump of all light, a change of the scene or a jump of the camera by more than two cells, what is on screen would
-be wrong or missing. A single frame then does the work of a whole turn. After a jump of the camera two frames do: the
-first releases the probes of the old place, and the second adds those of the new one.
-
-The rays of a turn are stored until its end. There are at most 524288, in 12 MB.
+Most of the time of these passes is the wait for the slowest ray or cell, however many there are: 25 and 200 updates per
+frame differ by only 0.1 to 0.16 ms. Three times as many in every third frame would therefore be cheaper. But then new
+probes would have no light in their first frame, or the time would change from frame to frame.
 
 **Directions.** The rays have the same directions in every update, and always hit the same leaves. In a still scene an
-update then finds what the one before has found, and the light does not change. Neighbours share the directions, so that
-they have similar errors. The price is that the gaps between the rays never close: a small light that lies in one is
-missed, and the floor below can show dark patches. Against a long average over many directions, the light on screen is
-typically off by 3.1 % in Dragonsreach and 3.8 % in the Bannered Mare. Rays that turn in every update bring this down to
-1.1 % and 0.9 %, but then the light changes slowly and shows as moving blotches when the camera stands still.
+update then finds what the one before has found, and the light does not change. Rays that turn in every update would
+bring a lower error, but then the light changes slowly and shows as moving blotches when the camera stands still. A
+cycle of four fixed sets has the same fault: the light flickers three times as much as with one.
 
-The first 32 rays carry no light. They decide about relocation and activity. In an update with only 64 rays, all of them
-carry light and tell whether the probe is active, but do not move it: `SettleProbesCS` has just placed it with the rays
-of a whole update, whose directions differ.
+The first 32 rays carry no light. They decide where the probe belongs, and whether it is inside geometry. In an update
+with only 64 rays, all of them carry light and tell whether the probe is inside geometry, but do not move it:
+`SettleProbesCS` has just placed it with the rays of a whole update, whose directions differ.
 
-**Order.** `ScheduleProbesCS` picks the probes of a turn in an order that follows that of Lumen:
+**Filter between neighbours.** The gaps between fixed rays never close. A small light that lies in one is missed by one
+probe and counts too much for the next, so the floor below can show dark patches. `FilterRaysCS` therefore averages the
+light of each ray with that of the same ray of the six probes around it, as Lumen does. A neighbour counts as far as
 
-1. New probes, all in the turn in which they are placed. If there are many, each only gets 64 rays, and all others wait.
-   These rays give a first impression, which the next update replaces. Many are more than 2.6 times the budget of the
-   turn and more than 128, so 390 at 60 frames per second.
-2. Probes that have moved, that only had 64 rays so far, or whose light has jumped.
-3. The others, by how long they have waited. Probes on screen with fewer than four updates count as if they had waited
-   for about four seconds, so that their light settles soon after they have come into view. The wait counts in full in
-   the finest grid, half in the second, a third in the third and a quarter in the last. It counts a quarter for probes that no pixel uses and
-   that are further from the camera than two cells of the finest grid, and a quarter for those inside geometry.
+- its ray has hit what the probe would see in almost the same direction, falling to nothing at 0.2 radians. What it sees further away than the probe is taken as being as near.
+- nothing is between the two rays, by the distances that both probes have stored, 1.25 cells ahead.
+- its rays have the same directions, so it also has 256 or also has 64, and it is not inside geometry.
 
-**Budget.** _Probe Updates per Second_, 3000 by default, limits the second and the third group. The time since the last
-turn decides how many of them are traced, so light changes at the same speed at any frame rate. New probes are always
-traced. Their number is taken off the budget of the others, so while many appear, the third group waits. The second
-keeps up to half of the budget, unless many are new. In a small scene probes are updated more often than once a second,
-in a wide view distant ones wait for several seconds. While more probes wait in the second group than one turn may
-trace, as after a jump of all light, the budget doubles.
+`KeptRays` holds the light and the distance of the last rays of every probe for this, before the filter, so that nothing
+spreads further than one cell. The harmonics for reflections are made from the unfiltered rays. Against a long average
+over many directions, the diffuse light on screen is off by:
+
+| Rays              | Dragonsreach, typical | Dragonsreach, in the worst patches |
+| ----------------- | --------------------- | ---------------------------------- |
+| 256, not filtered | 2.9 %                 | 10.6 %                             |
+| 256, filtered     | 2.1 %                 | 7.4 %                              |
+
+Without the filter, dark patches are visible on the floor of Dragonsreach.
+
+**Order.** `ScheduleProbesCS` picks the probes of a frame in this order:
+
+1. New probes, all of them in the frame in which they are placed. They count towards the budget. Those beyond it only get 64 rays, which give a first impression that the next update replaces.
+2. Probes that have moved, that only had 64 rays instead of 256 so far, or whose light has jumped.
+3. The others, by how long they have waited. Probes on screen with fewer than four updates count as if they had waited for about four seconds, so that their light settles soon after they have come into view. The wait counts in full in the finest grid, half in the second, a third in the third and a quarter in the last. It counts a quarter for probes that no pixel uses and that are further from the camera than two cells of the finest grid, and a quarter for those inside geometry.
+
+**Budget.** _Probe Updates per Frame_, 100 by default as in Lumen, is the number of updates with 256 rays that the
+second and the third group may have together with the first. One with 64 rays counts as a quarter. If there are more new
+probes than that, the others wait. In Dragonsreach every visible probe is updated about twice per second, in a wide view
+distant ones wait for several seconds.
 
 The GPU cannot sort 16384 probes cheaply. The pass therefore counts them by their wait, in classes of an eighth of a
-doubling, and the counts of one turn give the class from which on the probes of the next one are due. A random share of
-that class fills the rest of the budget. When the camera turns, many probes suddenly count as seen. At most twice the
+doubling, and the counts of one frame give the class from which on the probes of the next one are due. A random share of
+that class fills the rest of the budget. When the camera turns, many probes suddenly count as seen. No more than the
 budget is traced then, and the rest stays due.
 
-**Blending.** _Hysteresis_ is the share of the old value that is left after 1/60 s, 97 % by default, so the speed of
-changes does not depend on the frame rate. An update keeps at least 75 %, like in Lumen. This limit applies to all
-probes that wait for more than about 0.16 s. Without it, a probe that has waited for a second would replace most of its
-light with the result of a single update, and its noise would be visible as flicker.
+**Blending.** An update keeps 75 % of the old light, like in Lumen. Otherwise the noise of a single update would be
+visible as flicker.
 
-If the light itself changes, the limit must not hold it back. For the irradiance, the rays of an update are split into
-four parts that each cover the whole sphere. Only if all four find a texel darker, or all four brighter, has its light
-changed. The part that differs least counts. The limit shrinks from a change of about a quarter on and is gone at a
-half. A texel that has lost three quarters of its light drops the old value almost at once, or light would linger in a
-room whose lamp went out. If only some parts find it brighter, a few rays may have hit a fire, and it follows at a
-quarter of the speed. Stock DDGI has similar rules, but with fixed limits. At dusk all light is below them. There some
-probes dropped their light and others kept it for ten seconds and more, and at dawn some stayed dark.
+If the light itself changes, this must not hold it back. For the irradiance, the rays of an update are split into four
+parts that each cover the whole sphere. Only if all four find a texel darker, or all four brighter, has its light
+changed. The part that differs least counts. The share that is kept shrinks from a change of about a quarter on and is
+gone at a half. Stock DDGI has similar rules, but with fixed limits. At dusk all light is below them. There some probes
+dropped their light and others kept it for ten seconds and more, and at dawn some stayed dark.
 
 **Time of day.** The light of the sky falls to about a hundredth within an hour at dusk. With a high timescale that
 takes a second or less. All stored light, that of the radiance cache too, is therefore forgotten faster the faster the
@@ -215,37 +224,31 @@ clock of the game runs: 20 times the hours that pass in a second are added to th
 usual timescale of 20 this is a ninth per second. From a timescale of about 45 on the budget grows, and from 225 on
 twice as many probes are updated.
 
-The map for the harmonics also keeps at least 75 % per update, as only a few rays reach the narrow lobe of a texel. A
-texel changes the less, the fewer rays of the update reached it. If the light itself changes, they must not wait that
-long. The same four parts of the rays decide about that, with the same limits: the summed light of the rays of a part is
+The map for the harmonics also keeps 75 % per update, as only a few rays reach the narrow lobe of a texel. A texel
+changes the less, the fewer rays of the update reached it. If the light itself changes, they must not wait that long.
+The same four parts of the rays decide about that, with the same limits: the summed light of the rays of a part is
 compared with that of the map in their directions. It is the sum of the light itself, not of a root of it. The map is
 smoother than the rays, so sums of anything else differ in a still scene too, which made reflections outdoors unsteady.
 
-After all light in Dragonsreach is halved, half of the change is visible in diffuse light after about 5 s and 90 % after
-9 s. This includes the delay of the radiance cache, whose bounced light follows over some seconds.
-
-The distances keep their values five times as long, and at least 80 % per update, because few rays reach each of their
-texels and geometry rarely changes.
+The distances keep 80 % per update, because few rays reach each of their texels and geometry rarely changes.
 
 A probe that was just placed, has moved, or is free of geometry again starts without a history: its next update replaces
 the old values, which belong to another place or time. The three updates after that are averaged with equal weights. The
-same applies to an update that drops the light after a jump of all light. New probes count in full at once, as they have
-light from their first turn on. Until then the light around the camera, from the [far field](#far-field), stands in for
-them. It is closer to their light than the game's ambient light, so that a quick turn of the camera shows no flash. As
-far as it sees the sky, it needs the prefiltered map of the sky as well.
+same applies to an update that drops the light after a jump of all light.
 
-**Jumps.** Waiting, sleeping and forced weather change all light at once. All probes are then traced as soon as the
-budget allows and drop the stored light, and the radiance cache starts empty. The same happens when the interior sun
-setting changes. After a loading screen or a change of the worldspace, all probes and the cache are dropped at once.
-They start again when the scene is complete, as earlier rays missed geometry. The map of the sky is renewed as a whole
-for 12 frames then, as the game redraws its cube map over several. What starts over during a flash of lightning does so
-once more after it, as it would keep the light of the flash. Cells that load while the player walks only reach the
-probes with their regular updates.
+**Jumps.** Waiting, sleeping and forced weather change all light at once. All probes are then traced in the same frame,
+in up to eight rounds of 8192 groups of 64 rays, and drop the stored light. The radiance cache starts empty. This one
+frame takes about 6 ms in Dragonsreach and 14 ms in Riverwood. The same happens when the interior sun setting changes.
+After a loading screen or a change of the worldspace, all probes and the cache are dropped at once. They start again
+when the scene is complete, as earlier rays missed geometry. The map of the sky is renewed as a whole for 12 frames
+then, as the game redraws its cube map over several. What starts over during a flash of lightning does so once more
+after it, as it would keep the light of the flash. Cells that load while the player walks only reach the probes with
+their regular updates.
 
 ### Why whole updates
 
-An update could also trace a few rays of every probe each frame and keep a running sum over the last 256. A simulation
-of random rooms at the same number of rays, 256 per second and probe, shows why it does not:
+An update could also trace a few rays of every probe each frame and keep a running sum of them. A simulation of random
+rooms with 256 rays per second and probe shows why it does not:
 
 | Update                       | Mean error | Largest step of a texel |
 | ---------------------------- | ---------- | ----------------------- |
@@ -255,7 +258,7 @@ of random rooms at the same number of rays, 256 per second and probe, shows why 
 | 256 rays, once per second    | 0.8 %      | 0.8 %                   |
 
 256 rays spread evenly over the sphere miss less than the same number from many differently turned sets. Whole updates
-also need no memory for old rays and sums.
+also need no memory for sums.
 
 ## Far field
 

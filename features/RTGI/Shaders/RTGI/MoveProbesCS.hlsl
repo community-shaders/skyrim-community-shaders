@@ -28,15 +28,16 @@ namespace RTGI
 		// two surfaces would cost rays in every frame, and its light would flicker. After PROBE_MOVES moves in a row it stays where
 		// it is, unless that is inside geometry. Then it still moves in its regular updates
 		uint moves = info >> PROBE_MOVES_SHIFT & PROBE_MOVES, before = info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES;
-		// An update that drops the stored light is the first one again
-		uint updates = info & PROBE_RELIT ? 1 : min(before + 1, PROBE_UPDATES);
+		// An update that drops the stored light is the first one again. After one with fewer rays than the probe should have, the next one is
+		bool rough = count < WantedRays(float3(UnpackCell(ProbeCell[probe])) * spacing);
+		uint updates = rough ? 0 : (info & PROBE_RELIT ? 1 : min(before + 1, PROBE_UPDATES));
 		// SettleProbesCS.hlsl has placed new probes with the rays of a whole update. Those of one with few rays differ, and would undo it
-		bool moving = count == RAYS_PER_PROBE && Moves(offset, target, spacing);
+		bool moving = count != FEW_RAYS && Moves(offset, target, spacing);
 		if (moving && (moves < PROBE_MOVES || (inside && before > 0))) {
 			ProbeOffsetRW[probe] = PackOffset(target, spacing);
 			updates = 0;
 		}
-		if (count == RAYS_PER_PROBE)
+		if (count != FEW_RAYS)
 			moves = moving ? min(moves + 1, PROBE_MOVES) : 0;
 
 		// Inside geometry a probe gets no light. What it has when it is free again is old, so it counts as a new one
@@ -48,17 +49,17 @@ namespace RTGI
 		[loop] for (uint i = 0; i < THREADS; i++)
 			rain += GroupRain[i];
 		float shelter = inside || !HasSky() ? 0.0 : rain.x / max(rain.y, 1e-6);
-		ProbeInfoRW[probe] = backfaces * PROBE_BACKFACES / max(traced, 1) | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inside ? PROBE_INSIDE : 0) | (info & PROBE_ROUGH ? PROBE_RELIT : 0) | (info & PROBE_GRID << PROBE_GRID_SHIFT) |
+		ProbeInfoRW[probe] = backfaces * PROBE_BACKFACES / max(traced, 1) | uint(shelter * float(PROBE_SHELTER) + 0.5) << PROBE_SHELTER_SHIFT | (inside ? PROBE_INSIDE : 0) | (info & (PROBE_FEW | PROBE_GRID << PROBE_GRID_SHIFT)) |
 		                     updates << PROBE_UPDATES_SHIFT | moves << PROBE_MOVES_SHIFT | (freed ? 0 : PROBE_TRACED);
 		ProbeAgeRW[probe] = 0.0;
 	}
 }
 
 [numthreads(RTGI::THREADS, 1, 1)] void main(uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex) {
-	uint entry = groupID.x, count = RTGI::RayCount(TraceList[0]), ray;
+	uint listed = TraceList[groupID.x], count = RTGI::RayCount(listed), first = RTGI::ListedGroup(listed) * RTGI::RAY_GROUP, ray;
 	[loop] for (ray = thread; ray < RTGI::PlacingRays(count); ray += RTGI::THREADS)
 	{
-		GroupRanges[ray] = RTGI::UnpackRay(Rays[entry * count + ray]).w;
+		GroupRanges[ray] = RTGI::UnpackRay(Rays[first + ray]).w;
 		GroupTowards[ray] = RTGI::RayDirection(ray, count);
 	}
 	static const float RAIN_CONE = 8.0;  // Cosine power
@@ -68,11 +69,11 @@ namespace RTGI
 		[loop] for (ray = thread; ray < count; ray += RTGI::THREADS)
 		{
 			float weight = pow(saturate(dot(RTGI::RayDirection(ray, count), RTGI::RainSource)), RAIN_CONE);
-			rain += float2(RTGI::Missed(RTGI::UnpackRay(Rays[entry * count + ray]).w) ? weight : 0.0, weight);
+			rain += float2(RTGI::Missed(RTGI::UnpackRay(Rays[first + ray]).w) ? weight : 0.0, weight);
 		}
 	}
 	GroupRain[thread] = rain;
 	GroupMemoryBarrierWithGroupSync();
-	if (thread == 0 && entry < RTGI::MOST_RAYS / count)
-		RTGI::Move(RTGI::ListedProbe(TraceList[entry]), count);
+	if (thread == 0)
+		RTGI::Move(RTGI::ListedProbe(listed), count);
 }

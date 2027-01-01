@@ -24,12 +24,12 @@ namespace RTGI
 		return light.w > 0.0 && !(HasSky() && Missed(light.w)) ? light.rgb : 0.0;
 	}
 
-	// The least share of its history that the map keeps in an update. Only a few rays reach the narrow lobe of a texel, so with
+	// The most that the map keeps of its history in an update. Only a few rays reach the narrow lobe of a texel, so with
 	// less the reflections would change visibly at every update. For the same reason a texel only changes by a few percent
 	// of what the share allows. Whether the light has changed is decided as for the diffuse light: by the sum of the rays of each part, and
 	// that of the stored light in their directions. Sums of anything but the light itself would differ in a still scene too, as the map is
 	// smoother than the rays
-	float LeastKeptOfMap(uint count)
+	float MostKeptOfMap(uint count)
 	{
 		float brighter = 1.0, darker = 1.0;
 		[loop] for (uint part = 0; part < RAY_PARTS; part++)
@@ -42,26 +42,28 @@ namespace RTGI
 			brighter = min(brighter, change);
 			darker = min(darker, -change);
 		}
-		return LeastKept(max(brighter, darker));
+		return MostKept(max(brighter, darker));
 	}
 
 	void Blend(uint entry, uint thread)
 	{
-		uint probe = ListedProbe(TraceList[entry]), count = RayCount(TraceList[0]), info = ProbeInfo[probe];
+		uint listed = TraceList[entry], probe = ListedProbe(listed), count = RayCount(listed), first = ListedGroup(listed) * RAY_GROUP, info = ProbeInfo[probe];
 		uint2 corner = ProbeTile(probe) * RADIANCE_TEXELS;
-		if (thread >= FirstLight(count) && thread < count) {
-			GroupTowards[thread] = RayDirection(thread, count);
-			float4 light = float4(UnpackRadiance(ShownRays[entry * count + thread].x), UnpackRay(Rays[entry * count + thread]).w);
-			GroupRays[thread] = light;
-			uint2 nearest = min(uint2((OctEncode(GroupTowards[thread]) * 0.5 + 0.5) * float(RADIANCE_TEXELS)), RADIANCE_TEXELS - 1);
-			GroupBrightness[thread] = float2(Color::RGBToLuminance(StoredLight(light)), Color::RGBToLuminance(RadianceRW[corner + nearest]));
+		[loop] for (uint ray = thread; ray < count; ray += THREADS)
+		{
+			float3 towards = RayDirection(ray, count);
+			float4 light = float4(UnpackRadiance(ShownRays[first + ray].x), UnpackRay(Rays[first + ray]).w);
+			uint2 nearest = min(uint2((OctEncode(towards) * 0.5 + 0.5) * float(RADIANCE_TEXELS)), RADIANCE_TEXELS - 1);
+			GroupTowards[ray] = towards;
+			GroupRays[ray] = light;
+			GroupBrightness[ray] = float2(Color::RGBToLuminance(StoredLight(light)), Color::RGBToLuminance(RadianceRW[corner + nearest]));
 		}
 		GroupMemoryBarrierWithGroupSync();
-		if (entry >= MOST_RAYS / count || (info & PROBE_INSIDE))
+		if (info & PROBE_INSIDE)
 			return;
 
 		bool sky = HasSky();
-		float history = History(info, Hysteresis, ProbeAge[probe], LeastKeptOfMap(count)) * StillRight(LightFade, ProbeAge[probe]);
+		float history = History(info, MostKeptOfMap(count)) * StillRight(LightFade, ProbeAge[probe]);
 		[branch] if (thread < RADIANCE_TEXELS * RADIANCE_TEXELS)
 		{
 			uint2 local = uint2(thread % RADIANCE_TEXELS, thread / RADIANCE_TEXELS), texel = corner + local;

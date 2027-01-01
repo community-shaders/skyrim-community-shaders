@@ -81,10 +81,8 @@ namespace RTGIScene
 		 * @brief Builds the trees of moving scenery and of loose objects in the pose of this frame. Compute shaders pose the
 		 * skinned meshes. Render thread, after Update.
 		 */
-		void Place(const float3& a_eye, const PoseShaders& a_shaders, bool a_scenery, bool a_loose);
+		void Place(const float3& a_eye, const PoseShaders& a_shaders, bool a_loose);
 
-		/** @brief Whether Place has to run for the scenery before anything is traced: the still tree has changed, or something that moved is gone, with the data that the moving tree refers to. */
-		bool PlaceDue() const { return placeDue; }
 		/** @brief The passes of Place, for the profiler. */
 		static constexpr std::array kPosePasses{ "RTGI::PoseTriangles", "RTGI::RefitNodes" };
 		/** @brief Whether the scene contained water when Place was last called. */
@@ -369,7 +367,6 @@ namespace RTGIScene
 		std::vector<Placement> movingPlacements, loosePlacements;
 		BvhNode movingRoot{};
 		bool followsLoose = false;  ///< See Update
-		bool placeDue = false;
 
 		/** @brief Up to 64 triangles or all nodes of a tree level. Mirrors PoseCS.hlsl. */
 		struct PoseBatch

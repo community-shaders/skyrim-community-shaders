@@ -1,25 +1,21 @@
 #include "RTGI/Common.hlsli"
 
 StructuredBuffer<uint> ProbeUse : register(t0);
-RWBuffer<uint> ProbeTableRW : register(u0);
-RWStructuredBuffer<uint2> ProbeCellRW : register(u1);
-RWStructuredBuffer<uint> ProbeInfoRW : register(u2);
-RWStructuredBuffer<float> ProbeAgeRW : register(u3);   // Seconds since the last update
-RWStructuredBuffer<uint> FreeProbesRW : register(u4);  // Their number, then their indices
-RWStructuredBuffer<uint> TraceListRW : register(u5);
-RWBuffer<uint> TraceArgumentsRW : register(u6);  // Dispatch arguments of the trace, and of one group per probe
-RWStructuredBuffer<uint> CountsRW : register(u7);
+RWStructuredBuffer<uint> ProbeInfoRW : register(u0);
+RWStructuredBuffer<float> ProbeAgeRW : register(u1);  // Seconds since the last update
+RWStructuredBuffer<uint> TraceListRW : register(u2);  // The updates, see ListProbe
+RWStructuredBuffer<uint> RayGroupsRW : register(u3);  // Their groups of rays
+RWBuffer<uint> TraceArgumentsRW : register(u4);       // Dispatch arguments of the trace, and of one group per probe
+RWStructuredBuffer<uint> CountsRW : register(u5);
 
 groupshared uint GroupClass;  // Probes that have waited longer than this class are updated, and this share of it
 groupshared float GroupShare;
+groupshared float GroupBudget;  // Groups of rays for probes that are not new
 
 namespace RTGI
 {
-	static const uint KEPT_FRAMES = 8;      // Without the screen using a probe, until it is released
 	static const float HIDDEN_RATE = 0.25;  // Of probes that the screen does not use, and of those inside geometry on top
-	static const uint GROUP = 64;           // Rays per group. Mirrors TraceProbesCS.hlsl
-
-	static const uint FIRST_UPDATES = 4;  // Of a new probe, which are averaged. See History
+	static const uint FIRST_UPDATES = 4;    // Of a new probe, which are averaged. See History
 
 	// Eight classes per doubling of the wait
 	uint WaitClass(float seconds)
@@ -29,7 +25,7 @@ namespace RTGI
 	}
 
 	// The class of a probe, of which the highest comes first. Probes with fewer than FIRST_UPDATES updates count as if they had
-	// waited for long: the light of a single one is noisy, and if the others took their regular turns, about a second apart, a
+	// waited for long: the light of a single one is noisy, and if the others only took their regular turns, a
 	// probe would visibly change for some seconds after it has come into view. Others that have waited even longer still get
 	// their turn while the camera moves
 	uint TurnClass(uint updates, bool first, float seconds)
@@ -41,23 +37,11 @@ namespace RTGI
 		return updates == 0 ? WAIT_CLASSES - 1 : waited;
 	}
 
-	bool FewRays()
-	{
-		return float(CountsRW[Counter(COUNT_PLACED, 0)]) > MostPlaced();
-	}
-
 	// Finds how long a probe must have waited for an update, so that as many are due as the budget allows, from the counts
-	// of the last turn
-	void ChooseClass(out uint chosen, out float share)
+	// of the last frame
+	void ChooseClass(float budget, out uint chosen, out float share)
 	{
-		static const uint LAST = WAIT_CLASSES - 1;
-		// New probes are traced in any case and leave less for the others, which may have to wait. Only those of the last class
-		// keep up to half of the budget, as they have no light of their own that is right
-		float urgent = float(CountsRW[Counter(COUNT_WAITS + LAST, 1)]);
-		float budget = max(UpdateBudget - float(CountsRW[Counter(COUNT_PLACED, 0)]), min(urgent, 0.5 * UpdateBudget)), found = 0.0, count = 0.0;
-		// A sudden change of all light may take more
-		if (Restart || urgent > UpdateBudget)
-			budget *= 2.0;
+		float found = 0.0, count = 0.0;
 		// From the longest wait down to the class that exceeds the budget. AMD's driver loses the class if it is picked by a
 		// condition in a loop over all of them
 		chosen = WAIT_CLASSES;
@@ -69,95 +53,88 @@ namespace RTGI
 		}
 		while (chosen > 0 && found + count < budget);
 		share = saturate((budget - found) / max(count, 1.0));
-		// In the turn of such a change, all probes move to the last class, which the counts do not show yet
-		if (Restart) {
-			chosen = LAST;
-			share = saturate(budget / float(max(POOL - FreeProbesRW[0], 1)));
-		}
-	}
-
-	void Release(uint probe, uint place)
-	{
-		uint before;
-		ProbeTableRW[place] = 0;
-		ProbeCellRW[probe] = 0;
-		ProbeInfoRW[probe] = 0;
-		InterlockedAdd(FreeProbesRW[0], 1, before);
-		FreeProbesRW[before + 1] = probe;
 	}
 
 	void Schedule(uint probe)
 	{
-		uint2 cell = ProbeCellRW[probe];
+		uint2 cell = ProbeCell[probe];
 		if (!(cell.y & CELL_HELD))
 			return;
-		int3 coord = UnpackCell(cell);
 		uint info = ProbeInfoRW[probe], grid = ProbeGrid(info);
-		int3 base = GridBases[grid].xyz;
-		float3 away = abs(float3(coord) * GridSpacing(grid) - GridEye);
-		bool seen = Frame - ProbeUse[probe] < KEPT_FRAMES;
-		bool inWindow = all(coord >= base) && all(coord < base + GRID_SIDE), near = grid == 0 && all(coord >= NearCorner) && all(coord < NearCorner + NEAR_COUNTS);
-		// A point outside the grid shares its table entry with one inside, whose probe may only be placed after this
-		if (!inWindow || !(seen || near)) {
-			Release(probe, TablePlace(coord, grid));
-			return;
-		}
-
+		float3 place = float3(UnpackCell(cell)) * GridSpacing(grid);
 		if (Restart == 1)
 			info &= ~(PROBE_UPDATES << PROBE_UPDATES_SHIFT | PROBE_MOVES << PROBE_MOVES_SHIFT);
-		if (Restart)
+		if (Restart == 1 || Restart == 2)
 			info |= PROBE_RELIT;
+		bool seen = Frame - ProbeUse[probe] <= KEPT_FRAMES;
 		// Arms and held items read the probes around the camera but do not mark them
 		float rate = 1.0 / float(grid + 1);
-		if (!seen && any(away > 2.0 * Spacing))
+		if (!seen && any(abs(place - GridEye) > 2.0 * Spacing))
 			rate *= HIDDEN_RATE;
 		if (info & PROBE_INSIDE)
 			rate *= HIDDEN_RATE;
-		float seconds = ProbeAgeRW[probe];
-		ProbeAgeRW[probe] = seconds + TurnTime;
-
-		// New probes are traced at once. Those that were moved or whose light has jumped have light already and go first among
-		// the others. All others take turns: the one that has waited longest comes next, with half the wait in the second grid, a
-		// third in the third and so on. The first updates of probes on screen count as long waits, see TurnClass
-		bool placed = !(info & PROBE_TRACED), few = FewRays();
 		// A probe that keeps moving between two surfaces starts again with every move, and would always come first
 		bool first = seen && !(info & PROBE_INSIDE) && (info >> PROBE_MOVES_SHIFT & PROBE_MOVES) < PROBE_MOVES;
 		uint updates = info & PROBE_RELIT ? 0 : info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES;
-		// The wait up to the last turn, as ChooseClass has counted it. With the time of this turn, a long one would make too many
+		float seconds = ProbeAgeRW[probe];
+		// The wait up to the last frame, as ChooseClass has counted it. With the time of this frame, a long one would make too many
 		// due, and be followed by another long one
-		uint waited = TurnClass(updates, first, seconds * rate), slot = MOST_RAYS, order;
-		seconds += TurnTime;
-		bool due = placed || (!few && (waited > GroupClass || (waited == GroupClass && HashFloat(probe + Hash(Frame)) < GroupShare)));
-		// When the camera turns, many have suddenly waited long for their new rate. The rest stays due
-		[branch] if (due && !placed)
+		uint waited = TurnClass(updates, first, seconds * rate);
+		seconds += Restart == 3 ? 0.0 : FrameTime;
+		ProbeAgeRW[probe] = seconds;
+
+		// New probes are traced in any case, but those beyond the budget only with few rays. Those that were moved or whose light has
+		// jumped have light already and go first among the others. All others take turns: the one that has waited longest comes
+		// next, with half the wait in the second grid, a third in the third and so on. The first updates of probes on screen
+		// count as long waits, see TurnClass. When all light has changed, all are updated, in as many rounds as it takes
+		uint wanted = WantedRays(place) / RAY_GROUP, groups = wanted, before;
+		bool due = true;
+		[branch] if (!(info & PROBE_TRACED))
 		{
-			InterlockedAdd(CountsRW[Counter(COUNT_DUE, 0)], 1, order);
-			due = float(order) < 2.0 * UpdateBudget;
+			InterlockedAdd(CountsRW[Counter(COUNT_WHOLE, 0)], wanted, before);
+			groups = float(before + wanted) <= UpdateBudget ? wanted : FEW_RAYS / RAY_GROUP;
 		}
-		uint capacity = MOST_RAYS / (few ? FEW_RAYS : RAYS_PER_PROBE);
+		else if (Restart)
+			due = info & PROBE_RELIT;
+		else
+		{
+			due = waited > GroupClass || (waited == GroupClass && HashFloat(probe + Hash(Frame)) < GroupShare);
+			// When the camera turns, many have suddenly waited long for their new rate. The rest stays due
+			[branch] if (due)
+			{
+				InterlockedAdd(CountsRW[Counter(COUNT_DUE, 0)], groups, before);
+				due = float(before + groups) <= GroupBudget;
+			}
+		}
+		uint group = MOST_GROUPS, entry;
 		[branch] if (due)
-			InterlockedAdd(TraceArgumentsRW[3], 1, slot);
-		// Those that do not fit into the list stay due
-		[branch] if (slot < capacity)
+			InterlockedAdd(CountsRW[Counter(COUNT_LISTED, 0)], groups, group);
+		// Those for which there is no room stay due
+		[branch] if (group + groups <= MOST_GROUPS)
 		{
-			TraceListRW[slot] = probe | (few ? LISTED_FEW : 0);
-			InterlockedAdd(TraceArgumentsRW[0], (few ? FEW_RAYS : RAYS_PER_PROBE) / GROUP);
-			// A few rays only give a first impression, which the next update replaces
-			info = few ? info | PROBE_ROUGH : info & ~PROBE_ROUGH;
+			bool few = groups == FEW_RAYS / RAY_GROUP;
+			InterlockedAdd(TraceArgumentsRW[3], 1, entry);
+			TraceListRW[entry] = ListProbe(probe, few, group);
+			[loop] for (uint i = 0; i < groups; i++)
+				RayGroupsRW[group + i] = ListProbe(probe, few, i);
+			InterlockedMax(TraceArgumentsRW[0], group + groups);
+			info = info & ~PROBE_FEW | PROBE_LISTED | (few ? PROBE_FEW : 0);
 			seconds = 0.0;
-			updates = few ? 0 : updates + 1;
+			updates = groups < wanted ? 0 : updates + 1;
 		}
-		InterlockedAdd(CountsRW[Counter(COUNT_WAITS + TurnClass(updates, first, seconds * rate), 0)], 1);
+		InterlockedAdd(CountsRW[Counter(COUNT_WAITS + TurnClass(updates, first, seconds * rate), 0)], wanted);
 		ProbeInfoRW[probe] = info;
 		InterlockedAdd(CountsRW[Counter(COUNT_SEEN, 0)], seen ? 1 : 0);
 	}
 }
 
-// Releases probes that left their grid or are not needed anymore, and selects the ones to trace: all new ones, and as many of
-// the others as the budget allows
+// Selects the probes to trace: all new ones, and as many of the others as the budget allows
 [numthreads(64, 1, 1)] void main(uint probe : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
-	if (thread == 0)
-		RTGI::ChooseClass(GroupClass, GroupShare);
+	if (thread == 0) {
+		float budget = max(RTGI::UpdateBudget - float(CountsRW[RTGI::Counter(RTGI::COUNT_NEW, 0)]), 0.0);
+		GroupBudget = budget;
+		RTGI::ChooseClass(budget, GroupClass, GroupShare);
+	}
 	GroupMemoryBarrierWithGroupSync();
 	RTGI::Schedule(probe);
 }

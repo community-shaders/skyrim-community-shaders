@@ -22,10 +22,10 @@ groupshared float4 GroupLobes[RTGI::LOBES];    // Logarithms
 groupshared uint4 GroupPacked[RTGI::HARMONICS];
 
 [numthreads(RTGI::LOBES, 1, 1)] void main(uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex) {
-	uint entry = groupID.x, probe = RTGI::ListedProbe(TraceList[entry]), count = RTGI::RayCount(TraceList[0]), i;
+	uint probe = RTGI::ListedProbe(TraceList[groupID.x]), i;
 	uint2 corner = RTGI::ProbeTile(probe) * RTGI::RADIANCE_TEXELS;
 	// Skipped entries cannot return before the last barrier, so their loops have no turns
-	bool used = entry < RTGI::MOST_RAYS / count && !(ProbeInfo[probe] & RTGI::PROBE_INSIDE);
+	bool used = !(ProbeInfo[probe] & RTGI::PROBE_INSIDE);
 	uint texels = used ? RTGI::TEXELS : 0, lobes = used ? RTGI::LOBES : 0;
 	[loop] for (i = thread; i < texels; i += RTGI::LOBES)
 	{

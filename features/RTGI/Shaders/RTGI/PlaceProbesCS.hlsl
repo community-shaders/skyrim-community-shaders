@@ -32,4 +32,5 @@ RWStructuredBuffer<uint> CountsRW : register(u7);
 	ProbeUseRW[probe] = RTGI::Frame;
 	ProbeAgeRW[probe] = 0.0;
 	InterlockedAdd(CountsRW[RTGI::Counter(RTGI::COUNT_PLACED, 0)], 1);
+	InterlockedAdd(CountsRW[RTGI::Counter(RTGI::COUNT_NEW, 0)], RTGI::WantedRays(float3(coord) * RTGI::GridSpacing(grid)) / RTGI::RAY_GROUP);
 }

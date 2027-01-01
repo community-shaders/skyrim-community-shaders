@@ -96,22 +96,21 @@ from the other side of a thin wall would share the cell.
 
 **Release.** A tile that no ray of a probe has hit for seven to eight seconds is released. When less than a sixteenth of
 the pool is left, one to two seconds are enough. If all slots of a bucket are in use, the one that has waited longest
-for a ray is released too, unless rays have hit all of them within the last one to two seconds. Each
-[turn](probes.md#updates) of the probes searches an eighth of the buckets. Hits of probe rays that find no tile only get
-[leaked skylight](#leaked-skylight). Only the rays of the probes take tiles, those of reflections and of the cache just
-read them. The largest still view measured used about 52,000 tiles, and a camera that circled in Riverwood up to 92,000.
+for a ray is released too, unless rays have hit all of them within the last one to two seconds. Each frame searches an
+eighth of the buckets. Hits of probe rays that find no tile only get [leaked skylight](#leaked-skylight). Only the rays
+of the probes take tiles, those of reflections and of the cache just read them. The largest still view measured used
+about 42,000 tiles, and a camera that walked through Riverwood up to 113,000.
 
 **Moving.** When the camera moves, the cells of a place change their size. A new cell therefore starts with the light of
 the cell that is one size larger or smaller at the same place, if there is one. That light may be old, so it counts as
 two samples at most.
 
-**Update.** A turn of the probes takes three frames. The first traces their rays, the second lights the cells, and the
-third blends the light of the rays into the probes. A ray therefore brings light that its own hit has asked for. Four
-passes work on the cache:
+**Update.** The cells are lit between the tracing of the probes' rays and the blending of their light, in the same
+frame. A ray therefore brings light that its own hit has asked for. Four passes work on the cache:
 
-1. `TraceProbesCS`, in the first frame, finds the cell of each hit. If the cell has fewer than four samples or its last
+1. `TraceProbesCS` finds the cell of each hit. If the cell has fewer than four samples or its last
    update was at least half a second ago, it is listed once.
-2. `LightCacheCS`, in the second frame, lights the listed cells. It adds the sun and the lamps with one shadow, as
+2. `LightCacheCS` lights the listed cells. It adds the sun and the lamps with one shadow, as
    described above, and sends one ray in a random direction for the bounced light.
 3. `UpdateCacheCS` averages the bounced light for the coarser level.
 4. `ResolveRaysCS` multiplies the light of the cell by the colour of each hit and adds it to the ray.

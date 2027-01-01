@@ -6,9 +6,9 @@
 #include "RTGI/Common.hlsli"
 
 // Ambient occlusion and bent normals (CORTAO, circular occluder ray traced ambient occlusion) below the probe spacing. The
-// deferred composite applies them to ambient light and reflections, and LightOcclusion.hlsli to direct lights. It runs
-// before lighting, so it only has the depth prepass. The files in CORTAO are Carbon Engine's, unchanged apart from include
-// paths. Its view space looks down -z
+// deferred composite applies them to ambient light and reflections, and LightOcclusion.hlsli to lights without a shadow map.
+// It runs before lighting, so it only has the depth prepass. The files in CORTAO are Carbon Engine's, unchanged apart from
+// include paths. Its view space looks down -z
 namespace RTGI
 {
 	static const float OCCLUSION_RADIUS = 1.0;  // Relative to the screen's height. Limits the reach where the camera is close

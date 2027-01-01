@@ -93,7 +93,7 @@ namespace RTGI
 			return known / max(whole, 1e-6);
 		}
 
-		// The same on screen, where probes are only missing for a few frames, or if there are too many. Then a quarter of a cell is
+		// The same on screen, where probes are only missing if there are too many. Then a quarter of a cell is
 		// enough for the whole, as its light is mostly closer to that of the others than what stands in for it
 		float ShareOnScreen()
 		{
@@ -216,7 +216,7 @@ namespace RTGI
 	}
 }
 
-// Shaders that mark or request probes define the slots of PROBE_USE, PROBE_REQUESTS, PROBE_REQUEST_COUNT and PROBE_TABLE
+// Shaders that request probes define the slots of PROBE_REQUESTS, PROBE_REQUEST_COUNT and PROBE_TABLE
 #if defined(PROBE_REQUESTS)
 namespace RTGI
 {
@@ -238,33 +238,6 @@ namespace RTGI
 			InterlockedMax(RequestCountRW[0], listed / PLACE_GROUP + 1);
 		}
 		else ProbeTable[place] = before;
-	}
-}
-#endif
-
-#if defined(PROBE_USE)
-namespace RTGI
-{
-	RWStructuredBuffer<uint> ProbeUseRW : register(PROBE_USE);  // Frame in which the screen last used a probe
-
-	static const uint MARKS = 16;
-
-	// Marks one of up to MARKS probes that GatherIrradiance reads for a surface as used, or requests it if it is missing. Where
-	// it changes between two grids, these are the probes of both
-	void MarkProbe(float3 surface, float3 normal, float3 view, uint i)
-	{
-		GridPair grids = FindGrids(surface);
-		if (i / 8 >= grids.count)
-			return;
-		GridCell at = CellAround(surface, normal, view, grids.first + i / 8);
-		if (at.share <= 0.0)
-			return;
-		uint place = TablePlace(at.corner + CellCorner(i & 7), at.grid), entry = ProbeTable[place], probe = entry - TABLE_PROBES;
-		if (entry < REQUESTED)
-			Request(place);
-		// Most probes are already marked, which saves the write
-		else if (probe < POOL && ProbeUseRW[probe] != Frame)
-			ProbeUseRW[probe] = Frame;
 	}
 }
 #endif

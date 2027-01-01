@@ -48,7 +48,7 @@ namespace RTGI
 	static const uint CACHE_SIDE = 2;  // Cells of a tile per side
 	static const uint CACHE_CELLS = CACHE_SIDE * CACHE_SIDE;
 	static const uint CACHE_TILE = CACHE_CELLS + 1;  // With their mean
-	static const uint MOST_CACHE_UPDATES = 131072;   // Cells per turn
+	static const uint MOST_CACHE_UPDATES = 131072;   // Cells per round
 
 	static const float CELL_SHARE = 0.05;     // Size of a cell over its distance from the camera, at most. Down to half of it
 	static const float LEAST_SIZE = 8.96;     // Of a cell: 12.8 cm. These sizes are those of the World Cache in Unreal Engine 5

@@ -19,14 +19,13 @@ groupshared uint GroupSettled;
 // but these are short, as a probe never leaves its cell
 [numthreads(RTGI::THREADS, 1, 1)] void main(uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex) {
 	RTGI::GroupThread = thread;
-	uint entry = groupID.x, count = RTGI::RayCount(TraceList[0]);
-	uint probe = entry < RTGI::MOST_RAYS / count ? RTGI::ListedProbe(TraceList[entry]) : 0, info = ProbeInfoRW[probe];
+	uint probe = RTGI::ListedProbe(TraceList[groupID.x]), info = ProbeInfoRW[probe];
 	float spacing = RTGI::GridSpacing(RTGI::ProbeGrid(info));
 	float3 point0 = float3(RTGI::UnpackCell(RTGI::ProbeCell[probe])) * spacing;
 	float3 direction = RTGI::RayDirection(thread, RTGI::RAYS_PER_PROBE);
 	if (thread == 0) {
 		GroupOffset = RTGI::UnpackOffset(ProbeOffsetRW[probe], spacing);
-		GroupSettled = entry >= RTGI::MOST_RAYS / count || (info & RTGI::PROBE_TRACED) ? 1 : 0;
+		GroupSettled = info & RTGI::PROBE_TRACED ? 1 : 0;
 	}
 	GroupTowards[thread] = direction;
 	RTGI::SceneRoot = RTGI::STILL_ROOT;

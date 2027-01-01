@@ -1,8 +1,4 @@
 #define GATHER_DIRECTIONS 2
-#define PROBE_USE u1
-#define PROBE_REQUESTS u2
-#define PROBE_REQUEST_COUNT u3
-#define PROBE_TABLE u4
 #include "RTGI/Screen.hlsli"
 
 RWTexture2D<float3> IrradianceRW : register(u0);
@@ -16,9 +12,6 @@ namespace RTGI
 		if (!LoadSurface(pixel, position, normal))
 			return 0.0;
 		float3 surface = position + FrameBuffer::CameraPosAdjust.xyz, view = -normalize(position);
-		// MarkProbesCS may never pick a pixel of a thin object. Neighbours share the work, and change places in every frame
-		MarkProbe(surface, normal, view, ((pixel.x & 3) + (pixel.y & 3) * 4 + Frame * 5) % MARKS);
-
 		float3 open = OpenNormal(pixel, position, normal);
 		float longer = length(open);
 		open /= longer;

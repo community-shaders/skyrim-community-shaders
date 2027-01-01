@@ -7,9 +7,10 @@
 // World space probes on nested grids around the camera, each with twice the spacing of the one before. The last one covers
 // the loaded cells. Probes come from a fixed pool and are only assigned to grid points
 // near the camera and to those that the screen needs; ProbeTable maps grid points to probes. Everything about them is
-// decided on the GPU: MarkProbesCS and RequestNearCS request them, PlaceProbesCS and ScheduleProbesCS assign, release and
-// select them. An update traces all rays of a probe and blends the result into its maps. It takes a turn of three frames, see
-// RTGI::Phase. New probes come first, the others take turns, distant ones less often. Until a new one has light, FarField.hlsli stands in.
+// decided on the GPU, in every frame: ReleaseProbesCS releases those that nothing needs anymore, MarkProbesCS and RequestNearCS
+// request what is missing, PlaceProbesCS assigns them, and ScheduleProbesCS selects those to update. An update traces all rays of a probe
+// and blends the result into its maps. New probes get their light in the frame in which they are placed, the others take turns, distant ones
+// less often. Only where the pool has no probe left, FarField.hlsli stands in.
 // Lengths are in game units, positions are absolute unless named otherwise, and radiance is linear.
 namespace RTGI
 {
@@ -21,13 +22,15 @@ namespace RTGI
 	static const int3 NEAR_COUNTS = int3(16, 16, 8);  // Box around the camera in the finest grid that always has probes
 	static const uint REQUESTED = 1;                  // Table entry of a point that waits for a probe. Larger ones are the probe index + TABLE_PROBES
 	static const uint TABLE_PROBES = 2;
-	static const uint MAX_REQUESTS = 8192;  // Probe requests per turn
-	static const uint RAYS_PER_PROBE = 256;
-	static const uint PLACING_RAYS = 32;        // The first of them carry no light. They decide where a probe is placed
-	static const uint FEW_RAYS = 64;            // Per probe in a turn with many new ones
-	static const uint MOST_RAYS = 524288;       // Per turn
-	static const uint LISTED_FEW = 0x80000000;  // Set in all entries of the trace list of such a turn
-	static const uint IRRADIANCE_TEXELS = 6;    // Per side. Tiles add a border of one texel
+	static const uint MAX_REQUESTS = 8192;        // Probe requests per frame
+	static const uint KEPT_FRAMES = 2;            // In which a probe stays after the screen has last used it
+	static const uint RAYS_PER_PROBE = 256;       // In an update
+	static const uint PLACING_RAYS = 32;          // The first of them carry no light. They decide where a probe is placed
+	static const uint FEW_RAYS = 64;              // In an update of a distant probe, and in the first one of many new probes. See ScheduleProbesCS.hlsl
+	static const float FEW_RAYS_BEYOND = 2800.0;  // Distance from the camera: 40 m
+	static const uint RAY_GROUP = 64;             // Rays of a thread group
+	static const uint MOST_GROUPS = 8192;         // Of them in a round. Mirrors RTGI::UpdateProbes
+	static const uint IRRADIANCE_TEXELS = 6;      // Per side. Tiles add a border of one texel
 	static const uint IRRADIANCE_TILE = 8;
 	static const uint DISTANCE_TEXELS = 14;
 	static const uint DISTANCE_TILE = 16;
@@ -41,9 +44,10 @@ namespace RTGI
 	static const uint PROBE_SHELTER = 0x7F;        // Its largest value
 	static const uint PROBE_INSIDE = 0x2000;       // Inside geometry: more than a quarter of the rays that place it saw one
 	static const uint PROBE_RELIT = 0x4000;        // All light has changed: the next update drops the stored light
-	static const uint PROBE_ROUGH = 0x8000;        // This update has only few rays
+	static const uint PROBE_FEW = 0x8000;          // The last update had FEW_RAYS
 	static const uint PROBE_GRID_SHIFT = 16;       // Grid that the probe belongs to
 	static const uint PROBE_GRID = 0x3;
+	static const uint PROBE_LISTED = 0x40000;    // Is updated in this round
 	static const uint PROBE_UPDATES_SHIFT = 21;  // Updates since the probe was placed or moved
 	static const uint PROBE_UPDATES = 0x1F;      // Their largest value
 	static const uint PROBE_MOVES_SHIFT = 26;    // Moves in a row
@@ -88,13 +92,13 @@ namespace RTGI
 		float Spacing;          // Between the probes of the finest grid
 		int4 GridBases[GRIDS];  // Grid coordinates of the lowest corners
 		float3 RainSource;      // Direction towards the rain's origin
-		float UpdateBudget;     // Probe updates in this turn. New probes are traced in any case and count towards it
+		float UpdateBudget;     // Groups of rays in this frame. New probes are traced in any case and count towards it
 		int3 NearCorner;        // Lowest point of the box around the camera that always has probes
 		uint OldestCacheUse;    // Tiles of the radiance cache that no ray has hit since this frame are released
 		uint Frame;
-		uint Restart;  // 1: all probes start again, as the scene has changed. 2: all light has changed
+		uint Restart;  // 1: all probes start again, as the scene has changed. 2: all light has changed. 3: another round for those that are left
 		uint2 Dimensions;
-		float Hysteresis;  // Share of its history a probe keeps per update, if there were 60 per second
+		uint Turn;         // Counts the rounds of updates. There is one per frame, and more when all probes start again
 		float NormalBias;  // In the finest grid, like the next
 		float ViewBias;
 		float MinFrontfaceDistance;
@@ -109,11 +113,9 @@ namespace RTGI
 		uint CacheTime;          // Clock of the radiance cache, in steps of 1 / CACHE_CLOCK seconds
 		uint SkyFace;            // First face of the sky that is prefiltered in this frame
 		float EffectsWeight;     // Of the last frame's effects in reflections, from the game's settings
-		float TurnTime;          // Seconds between this turn and the last
+		uint Reflections;        // The settings. 1: on, 2: with characters and loose objects that are not on screen
 		float3 SunLight;         // For ray hits. SharedData::DirLightColor, but without flashes of lightning
 		float LightFade;         // How much faster than usual old light is forgotten, per second, as the time of day runs fast
-		uint Turn;               // Counts how often probes were chosen for an update. Tracing, lighting and storing them take a frame each, see RTGI::Phase
-		uint Reflections;        // The settings. 1: on, 2: with characters and loose objects that are not on screen
 	};
 
 #	if defined(PROBE_TABLE)
@@ -122,7 +124,7 @@ namespace RTGI
 	Buffer<uint> ProbeTable : register(t30);  // Per grid point: 0 for no probe, or see above
 #	endif
 	StructuredBuffer<uint2> ProbeCell : register(t29);       // Per probe: its grid point, see PackCell
-	StructuredBuffer<float3> RayDirections : register(t43);  // PLACING_RAYS, the others up to RAYS_PER_PROBE, then FEW_RAYS. The last two in groups of similar directions
+	StructuredBuffer<float3> RayDirections : register(t43);  // See RayDirection
 	SamplerState LinearClampSampler : register(s0);
 #endif
 
@@ -252,14 +254,6 @@ namespace RTGI
 	{
 		return info >> PROBE_GRID_SHIFT & PROBE_GRID;
 	}
-
-#if !defined(RTGI_FORWARD)
-	// With more new probes than this in a turn, each gets fewer rays, and all others wait
-	float MostPlaced()
-	{
-		return max(128.0, 2.6 * UpdateBudget);
-	}
-#endif
 
 	// Table index of a grid point. The grids wrap around in the table, so moving them moves no entries
 	uint TablePlace(int3 coord, uint grid)
@@ -417,11 +411,14 @@ namespace RTGI
 		return int3(cell.x << 16, cell.x, cell.y << 16) >> 16;
 	}
 
-	// Counters of a turn. A buffer holds two sets, of this turn and of the last. Mirrors RTGI::ReadStatistics
+	// Counters of a round. A buffer holds two sets, of this round and of the last. Mirrors RTGI::ReadStatistics
 	static const uint COUNT_SEEN = 0;
 	static const uint COUNT_PLACED = 1;  // New probes
-	static const uint COUNT_DUE = 2;     // Probes that wanted an update in their turn
-	static const uint COUNT_WAITS = 8;   // Probes by their turn, see TurnClass in ScheduleProbesCS.hlsl
+	static const uint COUNT_DUE = 2;     // The next ones count groups of rays: of the other probes that want an update
+	static const uint COUNT_NEW = 3;     // Of whole updates for all new probes
+	static const uint COUNT_WHOLE = 4;   // Of those that are still within the budget
+	static const uint COUNT_LISTED = 5;  // Of all updates
+	static const uint COUNT_WAITS = 8;   // Of the next updates by their turn, see TurnClass in ScheduleProbesCS.hlsl
 	static const uint WAIT_CLASSES = 56;
 
 	uint Counter(uint kind, uint ago)
@@ -429,18 +426,37 @@ namespace RTGI
 		return ((Turn - ago) & 1) * (COUNT_WAITS + WAIT_CLASSES) + kind;
 	}
 
-	// Rays of each probe that an entry of the trace list belongs to. The same for all entries of a frame
+	// An entry of the list of updates: the probe, whether it gets few rays, and the first of its groups of rays. Those have a list too,
+	// with the number of the group within the update instead
+	static const uint LISTED_FEW = 0x8000;
+
+	uint ListProbe(uint probe, bool few, uint group)
+	{
+		return probe | (few ? LISTED_FEW : 0) | group << 16;
+	}
+
+	uint ListedProbe(uint listed)
+	{
+		return listed & (LISTED_FEW - 1);
+	}
+
+	uint ListedGroup(uint listed)
+	{
+		return listed >> 16;
+	}
+
 	uint RayCount(uint listed)
 	{
 		return listed & LISTED_FEW ? FEW_RAYS : RAYS_PER_PROBE;
 	}
 
-	uint ListedProbe(uint listed)
+	// The rays of a probe's update, by the place of its grid point. Distant probes cover few pixels
+	uint WantedRays(float3 place)
 	{
-		return listed & ~LISTED_FEW;
+		return distance(place, GridEye) > FEW_RAYS_BEYOND ? FEW_RAYS : RAYS_PER_PROBE;
 	}
 
-	// The rays that tell whether a probe is active, and those of a whole update also where it is placed. In an update with few rays, all of them do
+	// The rays that tell whether a probe is inside geometry, and those of a whole update also where it is placed. In an update with few rays, all of them do
 	// and also carry light
 	uint PlacingRays(uint count)
 	{
@@ -454,31 +470,49 @@ namespace RTGI
 	}
 
 	// Spherical Fibonacci points, the same in every update, so that little changes in a still scene. Neighbours have similar
-	// errors
+	// errors. First come PLACING_RAYS, then the others of a whole update, and last FEW_RAYS. Each of these sets is sorted into groups of similar directions
 	float3 RayDirection(uint ray, uint count)
 	{
 		return RayDirections[count == FEW_RAYS ? RAYS_PER_PROBE + ray : ray];
 	}
 
-	// The least share of its light that a probe keeps in an update. The light counts as changed if all RAY_PARTS of the rays find it brighter, or
+	// What a probe keeps of its last rays with light, for FilterRaysCS.hlsl: the radiance with 9 bits per channel, and the distance in cells in steps
+	// of a third of its doubling. 0 for back faces
+	static const uint KEPT_RAYS = RAYS_PER_PROBE - PLACING_RAYS;
+	static const float KEPT_NEAREST = 0.5, KEPT_STEPS = 3.0;
+
+	uint PackKeptRay(float3 radiance, float cells)
+	{
+		if (cells <= 0.0)
+			return 0;
+		uint3 stored = uint3(min(EncodeLight(radiance) * 511.0 + 0.5, 511.0));
+		return stored.r | stored.g << 9 | stored.b << 18 | uint(clamp(log2(cells / KEPT_NEAREST) * KEPT_STEPS + 1.5, 1.0, 31.0)) << 27;
+	}
+
+	// The distance is 0 for back faces
+	float4 UnpackKeptRay(uint p)
+	{
+		float3 stored = float3(uint3(p, p >> 9, p >> 18) & 0x1FF) / 511.0, square = stored * stored;
+		uint steps = p >> 27;
+		return float4(MOST_IRRADIANCE * square * square * stored, steps ? KEPT_NEAREST * exp2((float(steps) - 1.0) / KEPT_STEPS) : 0.0);
+	}
+
+	static const uint RAY_PARTS = 4;  // Each is spread over the whole sphere
+
+	// The most that a probe keeps of its light in an update. The light counts as changed if all RAY_PARTS of the rays find it brighter, or
 	// all darker, than it was. changed is the smallest of these differences, as a share of the light in the encoding of the irradiance map: 0.05
 	// is a quarter of the light itself, and 0.15 a half
-	float LeastKept(float changed)
+	float MostKept(float changed)
 	{
 		static const float KEPT = 0.75, UNCHANGED = 0.05, CHANGED = 0.15;
 		return KEPT * (1.0 - smoothstep(UNCHANGED, CHANGED, changed));
 	}
 
-	static const uint RAY_PARTS = 4;  // Each is spread over the whole sphere
-
-	// The share of its history that a probe keeps in an update: as much as if there had been 60 updates per second since the
-	// last one that each keep the given share, but not less than a limit. Otherwise the noise of a single update would replace
-	// the light of a probe that has waited for a second or more. The first updates after a placement or a move are averaged
-	float History(uint info, float keptPerUpdate, float seconds, float least)
+	// The share of its history that a probe keeps in an update. The first ones after a placement or a move are averaged
+	float History(uint info, float most)
 	{
-		static const float REFERENCE_RATE = 60.0;
 		float updates = float(info >> PROBE_UPDATES_SHIFT & PROBE_UPDATES);
-		return info & PROBE_RELIT ? 0.0 : min(max(pow(abs(keptPerUpdate), REFERENCE_RATE * seconds), least), updates / (updates + 1.0));
+		return info & PROBE_RELIT ? 0.0 : min(most, updates / (updates + 1.0));
 	}
 
 	// The share of old light that is still right after some time, as the time of day changes the light everywhere

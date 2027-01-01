@@ -6,7 +6,7 @@ RWStructuredBuffer<uint> CacheFreeRW : register(u2);  // Number of free tiles, t
 
 // Releases the tiles that no ray has hit for a while, and all if the scene or its light has changed. If few are left in the
 // pool, they are released earlier. If all slots of a bucket are in use, the one that has waited longest for a ray makes room
-// for new ones, unless rays still hit all of them. Each turn takes care of a share of the buckets
+// for new ones, unless rays still hit all of them. Each frame takes care of a share of the buckets
 [numthreads(64, 1, 1)] void main(uint index : SV_DispatchThreadID) {
 	static const uint FEW_LEFT = RTGI::CACHE_TILES / 16;
 	uint bucket = index + (RTGI::Restart ? 0 : RTGI::Turn % RTGI::PURGE_TURNS * (RTGI::CACHE_BUCKETS / RTGI::PURGE_TURNS));
