@@ -53,7 +53,7 @@ namespace StartupStages
 		{
 			total.fetch_add(1, std::memory_order_relaxed);
 			unfinished.fetch_add(1);
-			if (!batchRuns.load(std::memory_order_relaxed) && !batchRuns.exchange(true)) {
+			if (!batchRuns.load() && !batchRuns.exchange(true)) {
 				batchStart.store(Now(), std::memory_order_relaxed);
 				// With the end's line, a log tells whether compilation still goes on.
 				logger::info("Compilation started");
@@ -62,10 +62,12 @@ namespace StartupStages
 
 		void FinishBatch()
 		{
-			// Requests that came meanwhile belong to the same batch.
-			if (unfinished.load() != 0 || stopped.load())
-				return;
-			batchRuns.store(false);
+			do {
+				// Requests that came meanwhile belong to the same batch. Only one call ends it.
+				if (unfinished.load() != 0 || stopped.load() || !batchRuns.exchange(false))
+					return;
+				// One may have seen the batch just before it ended, and then it goes on. One that came after has started the next.
+			} while (unfinished.load() != 0 && !batchRuns.exchange(true));
 			const auto progress = GetProgress();
 			logger::info("Compilation completed in {}: {} tasks", Util::FormatDuration(progress.milliseconds), progress.done);
 			Util::FinishShaderStoreBatch("shader compilation");
