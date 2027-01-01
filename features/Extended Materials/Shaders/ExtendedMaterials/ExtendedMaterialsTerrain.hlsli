@@ -369,10 +369,8 @@ struct TerrainParallaxView
 	float2 world0;       // its absolute world xy
 	float heightScale;   // the pixel's HeightScale before TruePBR layer scales
 	float level;         // the virtual texture mip the pixel's colour samples (TerrainVT::MipLevel)
-	uint heightMip;      // the one mip parallax reads heights from (geometric-mean footprint, rounded)
+	uint heightMip;      // the one mip TerrainParallaxRaw reads: the view trace's, then the shadows'
 	bool valid;
-	float viewHitRaw;  // raw height where the view trace met the surface, when viewHit
-	bool viewHit;      // the view trace hit at the pixel's final UV
 };
 
 static TerrainParallaxView terrainParallax = (TerrainParallaxView)0;
@@ -445,8 +443,7 @@ static const float TerrainTraceStride = 4.0;
 /// first meets the height field, walked one sample per TerrainTraceStride texels with the samples shifted by noise
 /// (dithered into TAA, so no layering shows), then refined by bisection (only until a step spans half a texel)
 /// and a secant step. The bracket closes at s = 1, the bottom of the height range. A ray within one texel reads one
-/// height at its middle, where the crossing of a flat height field lies exactly. Coarsens terrainParallax.heightMip to fit the ray in TerrainTraceSamples;
-/// the shadow reads the same mip, matching the height it starts from.
+/// height at its middle, where the crossing of a flat height field lies exactly. Coarsens terrainParallax.heightMip to fit the ray in TerrainTraceSamples.
 float TraceTerrainParallax(float2 start, float2 delta, float heightNorm, float noise)
 {
 #if defined(EM_TERRAIN_VT_LAND)
@@ -532,67 +529,64 @@ inline float TerrainMaxWeightedHeightScale(PS_INPUT input, DisplacementParams pa
 	return TerrainMaxWeightedHeightScaleW(input.LandBlendWeights1, input.LandBlendWeights2.EM_TERRAIN_WEIGHTS2_SWIZZLE, params);
 }
 
-/// Raw blended height at coords that the landscape shadows start from: the height layer there, or the view
-/// trace's crossing when that is higher. The crossing lies on a chord between trace samples, below a convex
-/// surface, so starting from it alone would shade the tops of bumps. False, and no parallax shadow, without one.
+/// Raw blended height at coords that the landscape shadows start from, and the mip they read. False, and no parallax
+/// shadow, without a height layer.
 bool ComputeTerrainParallaxShadowBaseHeight(PS_INPUT input, float2 coords, float mipLevels[EM_TERRAIN_LAYERS], float quality, float noise, DisplacementParams params[EM_TERRAIN_LAYERS], StochasticOffsets sharedOffset, out float sh0)
 {
+#if defined(EM_TERRAIN_VT_LAND)
+	// The view trace's coarser mip averages distant relief away. These pages are resident: the colour shows them.
+	terrainParallax.heightMip = TerrainVT::DitheredMip(terrainParallax.level, noise);
+	terrainHeightPage = TerrainVT::NoHeightPage();
+#endif
 	sh0 = TerrainParallaxRaw(TerrainParallaxWorld(coords));
-	[flatten] if (terrainParallax.viewHit)
-		sh0 = max(sh0, terrainParallax.viewHitRaw);
 	return terrainParallax.valid && TerrainHasAnyDisplacement();
 }
 
-/// Landscape parallax soft shadow toward tangent-space light L from raw height sh0: jittered taps along the ray
-/// through the height layer, one per TerrainTraceStride texels it crosses (a high sun's short ray takes two), at
-/// most `iterations`.
-float TerrainParallaxSoftShadow(PS_INPUT input, float2 coords, float mipLevels[EM_TERRAIN_LAYERS], float3 L, float sh0, uint iterations, float noise, DisplacementParams params[EM_TERRAIN_LAYERS], StochasticOffsets sharedOffset)
+/// Landscape UV the farthest shadow tap reaches toward a light on the horizon.
+static const float TerrainShadowReach = 0.1;
+/// Shadow per raw height unit the taps rise above the shaded point on average.
+static const float TerrainShadowStrength = 8.0;
+
+/// Landscape parallax soft shadow toward tangent-space light L from raw height sh0: the mean rise of `taps` (up to 4)
+/// jittered taps above sh0. The light's elevation only shortens the reach: landscape heights are too shallow for a
+/// true horizon test to shadow anything.
+float TerrainParallaxSoftShadow(float2 coords, float3 L, float sh0, uint taps, float noise)
 {
-	const TerrainHeightUnits units = GetTerrainHeightUnits(input.LandBlendWeights1, input.LandBlendWeights2.EM_TERRAIN_WEIGHTS2_SWIZZLE, params);
-	const float h0 = sh0 * units.heightNorm + 0.5;
-	// The ray runs to the top of the height range.
-	ParallaxShadowRay ray = MakeParallaxShadowRay(L, units.maxHeight, h0, 1.0, 0.0);
-	const float2 w0 = TerrainParallaxWorld(coords);
-	const float2 wRise = mul(terrainParallax.uvToWorld, ray.uvPerRise);
-	ray.footprint = min(TerrainParallaxTexel() * rcp(max(length(wRise), 1e-6)), ParallaxShadowMaxFootprint);
-	const uint taps = min(iterations, (uint)max(2.0, ceil(ray.riseMax * length(wRise) * rcp(TerrainParallaxTexel() * TerrainTraceStride))));
-	float visibility = 1.0;
-#if defined(EM_TERRAIN_VT_LAND)  // without the height layer terrainParallax.valid is false and fxc flags the dead loop
-	// Two taps per iteration, fetched together; a tap past `taps` counts as lit.
-	[loop] for (uint k = 0; terrainParallax.valid && ray.riseMax > 1e-4 && k < taps; k += 2)
+	float occlusion = 0.0;
+#if defined(EM_TERRAIN_VT_LAND)
+	const float2 world = TerrainParallaxWorld(coords);
+	const float2 reach = mul(terrainParallax.uvToWorld, L.xy * TerrainShadowReach);
+	const float4 tapReach = rcp(float4(1, 2, 3, 4) + noise);
+	[unroll] for (uint i = 0; i < 4; i++)
 	{
-		[unroll] for (uint i = 0; i < 2; i++)
-		{
-			const float t = (k + i + noise) * rcp((float)taps) * ray.riseMax;
-			const float tap = ParallaxShadowTapVisibility(ray, h0, t, TerrainParallaxRaw(w0 + wRise * t) * units.heightNorm + 0.5);
-			visibility = min(visibility, k + i < taps ? tap : 1.0);
-		}
-		[branch] if (visibility <= 0.0) break;
+		[branch] if (i < taps)
+			occlusion += max(0.0, TerrainParallaxRaw(world + reach * tapReach[i]) - sh0);
 	}
 #endif
-	return ParallaxShadowFinish(visibility);
+	return 1.0 - saturate(occlusion * TerrainShadowStrength * rcp((float)taps));
 }
 
-/// Point-light landscape shadow: runs once per light, so it gets the point-light cell budget.
+/// Taps of the landscape shadows: point lights run once per light, so they take one.
+static const uint TerrainPointShadowTaps = 1;
+static const uint TerrainDirectionalShadowTaps = 4;
+
+/// Point-light landscape shadow.
 float GetParallaxSoftShadowMultiplierTerrain(PS_INPUT input, float2 coords, float mipLevels[EM_TERRAIN_LAYERS], float3 L, float sh0, float quality, float noise, DisplacementParams params[EM_TERRAIN_LAYERS], StochasticOffsets sharedOffset)
 {
 	// One return: fxc reports an early return here as an uninitialized variable (X4000).
 	float shadow = 1.0;
 	if (quality > 0.0)
-		shadow = TerrainParallaxSoftShadow(input, coords, mipLevels, L, sh0, ParallaxShadowIterations(quality * ParallaxPointShadowQualityScale), noise, params, sharedOffset);
+		shadow = TerrainParallaxSoftShadow(coords, L, sh0, TerrainPointShadowTaps, noise);
 	return shadow;
 }
 
-/// Most taps the directional landscape shadow takes: the screen noise jitters them and TAA blends the rest.
-static const uint TerrainShadowTaps = 6;
-
-/// Directional landscape shadow: evaluated once per pixel, at most TerrainShadowTaps taps.
+/// Directional landscape shadow: evaluated once per pixel.
 float EvaluateTerrainDirectionalParallaxShadowMultiplier(PS_INPUT input, float2 coords, float mipLevels[EM_TERRAIN_LAYERS], float3 lightDirection, float quality, float noise, DisplacementParams params[EM_TERRAIN_LAYERS], StochasticOffsets sharedOffset, float sh0)
 {
 	// One return: fxc reports an early return here as an uninitialized variable (X4000).
 	float shadow = 1.0;
 	if (quality > 0.0)
-		shadow = TerrainParallaxSoftShadow(input, coords, mipLevels, lightDirection, sh0, min(ParallaxShadowIterations(quality), TerrainShadowTaps), noise, params, sharedOffset);
+		shadow = TerrainParallaxSoftShadow(coords, lightDirection, sh0, TerrainDirectionalShadowTaps, noise);
 	return shadow;
 }
 
