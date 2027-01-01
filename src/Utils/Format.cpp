@@ -22,42 +22,6 @@ namespace Util
 		return std::format("[{}][{}]", Plugin::BUILD_BRANCH, Plugin::BUILD_DESCRIBE);
 	}
 
-	std::string DefinesToString(const std::vector<std::pair<const char*, const char*>>& defines)
-	{
-		std::string result;
-		for (const auto& def : defines) {
-			if (def.first != nullptr) {
-				result += def.first;
-				if (def.second != nullptr && !std::string(def.second).empty()) {
-					result += "=";
-					result += def.second;
-				}
-				result += ' ';
-			} else {
-				break;
-			}
-		}
-		return result;
-	}
-
-	std::string DefinesToString(const std::vector<D3D_SHADER_MACRO>& defines)
-	{
-		std::string result;
-		for (const auto& def : defines) {
-			if (def.Name != nullptr) {
-				result += def.Name;
-				if (def.Definition != nullptr && !std::string(def.Definition).empty()) {
-					result += "=";
-					result += def.Definition;
-				}
-				result += ' ';
-			} else {
-				break;
-			}
-		}
-		return result;
-	}
-
 	std::string FixFilePath(const std::string& a_path)
 	{
 		std::string lowerFilePath = a_path;
@@ -95,22 +59,6 @@ namespace Util
 			oss << std::fixed << std::setprecision(3) << ms << " ms";
 		else
 			oss << std::fixed << std::setprecision(2) << ms << " ms";
-		return oss.str();
-	}
-
-	std::string FormatMicroseconds(float us)
-	{
-		if (std::abs(us) < 1e-4f)
-			return "0 us";
-		std::ostringstream oss;
-		oss << std::fixed << std::setprecision(2) << us << " us";
-		return oss.str();
-	}
-
-	std::string FormatPercent(float percent)
-	{
-		std::ostringstream oss;
-		oss << std::fixed << std::setprecision(1) << percent << "%";
 		return oss.str();
 	}
 
@@ -180,45 +128,6 @@ namespace Util
 		return fmt::format("{:02}:{:02}:{:02}", hours, minutes, seconds);
 	}
 
-	std::string TimeAgoString(std::chrono::steady_clock::time_point last)
-	{
-		using namespace std::chrono;
-		auto now = steady_clock::now();
-		auto diff = duration_cast<seconds>(now - last).count();
-		if (diff < 60)
-			return std::to_string(diff) + "s";
-		if (diff < 3600)
-			return std::to_string(diff / 60) + "m";
-		return std::to_string(diff / 3600) + "h";
-	}
-
-	std::string TimeAgoStringQPC(const LARGE_INTEGER& lastTime, const LARGE_INTEGER& frequency)
-	{
-		if (lastTime.QuadPart == 0) {
-			return "0s";
-		}
-
-		LARGE_INTEGER currentTime;
-		QueryPerformanceCounter(&currentTime);
-
-		// Calculate elapsed seconds
-		int64_t elapsedTicks = currentTime.QuadPart - lastTime.QuadPart;
-		if (elapsedTicks < 0) {
-			return "0s";  // Handle case where clock went backwards
-		}
-
-		int64_t elapsedSeconds = elapsedTicks / frequency.QuadPart;
-
-		// Format the same way as TimeAgoString
-		if (elapsedSeconds < 60) {
-			return std::to_string(elapsedSeconds) + "s";
-		} else if (elapsedSeconds < 3600) {
-			return std::to_string(elapsedSeconds / 60) + "m";
-		} else {
-			return std::to_string(elapsedSeconds / 3600) + "h";
-		}
-	}
-
 	std::string FormatDeltaWithPercent(float a, float b, float threshold)
 	{
 		float delta = b - a;
@@ -232,33 +141,6 @@ namespace Util
 		return (delta > 0.0f ? "+" : "") + FormatMilliseconds(delta) + buffer;
 	}
 
-	std::string FormatDeltaWithPercent(float delta)
-	{
-		// Format as percentage with sign
-		char buffer[32];
-		if (delta >= 0.0f) {
-			std::snprintf(buffer, sizeof(buffer), "+%.1f%%", delta);
-		} else {
-			std::snprintf(buffer, sizeof(buffer), "%.1f%%", delta);
-		}
-		return buffer;
-	}
-
-	float CalculatePercentage(float part, float total, float defaultValue)
-	{
-		return (total > 0.0f) ? (part / total * 100.0f) : defaultValue;
-	}
-
-	float CalculateCostPerCall(float frameTime, float drawCalls)
-	{
-		return (drawCalls > 0.0f) ? (frameTime / drawCalls) : 0.0f;
-	}
-
-	float CalculateOtherFrameTime(float totalFrameTime, float measuredSum)
-	{
-		return totalFrameTime - measuredSum;
-	}
-
 	bool IEquals(std::string_view a, std::string_view b)
 	{
 		return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
@@ -270,6 +152,29 @@ namespace Util
 	std::string ToLower(std::string text)
 	{
 		std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		return text;
+	}
+
+	std::string CsvField(std::string_view text)
+	{
+		if (text.find_first_of("\",\r\n") == std::string_view::npos)
+			return std::string(text);
+		std::string field = "\"";
+		for (const char c : text) {
+			if (c == '"')
+				field += '"';
+			field += c;
+		}
+		return field + '"';
+	}
+
+	std::string FileStamp()
+	{
+		const auto now = std::time(nullptr);
+		std::tm local{};
+		localtime_s(&local, &now);
+		char text[32]{};
+		std::strftime(text, sizeof(text), "%Y%m%d-%H%M%S", &local);
 		return text;
 	}
 
@@ -330,18 +235,6 @@ namespace Util
 			}
 		}
 		return folded;
-	}
-
-	std::string GetShaderDefinesSuffix(const std::string& definesStr)
-	{
-		if (definesStr.empty())
-			return {};
-		uint32_t h = 2166136261u;  // FNV-1a 32-bit offset basis
-		for (unsigned char c : definesStr) {
-			h ^= c;
-			h *= 16777619u;  // FNV prime
-		}
-		return std::format("_{:08X}", h);
 	}
 
 	std::string PrettifyIdentifier(std::string_view id)

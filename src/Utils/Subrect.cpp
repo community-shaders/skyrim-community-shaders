@@ -122,7 +122,7 @@ namespace Util::Subrect
 		seededDefaults = std::move(defaults);
 	}
 
-	void Controller::DrawEditor(ID3D11ShaderResourceView* previewSrv, ID3D11Texture2D* previewTexture, float uvVisibleWidth, float uvStartX, ImDrawCallback imageRenderCallback)
+	void Controller::DrawEditor(const std::function<void(float)>& drawPreview, float aspectRatio)
 	{
 		// Hosts that render without first calling LoadSettings would otherwise
 		// see an empty presets vector and the combo would mislabel as "(Custom)".
@@ -186,27 +186,16 @@ namespace Util::Subrect
 		ImGui::Spacing();
 		ImGui::Text("%s", ::T("ui.subrect.interactive_cropping", "Interactive Cropping (Drag on the image to select)"));
 
-		if (!previewSrv || !previewTexture) {
+		if (!drawPreview) {
 			ImGui::TextDisabled("%s", ::T("ui.subrect.preview_unavailable", "Preview unavailable."));
 			return;
 		}
 
-		D3D11_TEXTURE2D_DESC desc{};
-		previewTexture->GetDesc(&desc);
 		float maxWidth = std::min(400.0f, ImGui::GetContentRegionAvail().x);
-		float aspectRatio = (static_cast<float>(desc.Width) * uvVisibleWidth) / static_cast<float>(desc.Height);
 		ImVec2 imageSize(maxWidth, maxWidth / aspectRatio);
 		ImVec2 cursorPos = ImGui::GetCursorScreenPos();
 
-		ImDrawList* hostDrawList = ImGui::GetWindowDrawList();
-		if (imageRenderCallback) {
-			hostDrawList->AddCallback(imageRenderCallback, nullptr);
-		}
-		ImGui::Image(reinterpret_cast<ImTextureID>(previewSrv), imageSize,
-			ImVec2(uvStartX, 0.0f), ImVec2(uvStartX + uvVisibleWidth, 1.0f));
-		if (imageRenderCallback) {
-			hostDrawList->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
-		}
+		drawPreview(imageSize.x);
 
 		ImGui::SetCursorScreenPos(cursorPos);
 		ImGui::SetNextItemAllowOverlap();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <imgui.h>
 #include <vector>
 
@@ -64,16 +65,10 @@ namespace Util::Subrect
 		/**
 		 * @brief Draw the interactive crop editor widget using ImGui.
 		 *
-		 * @param previewSrv SRV of the texture to display as the preview.
-		 * @param previewTexture The texture resource (used to query dimensions).
-		 * @param uvVisibleWidth Fraction of the texture width visible in the preview window.
-		 * @param uvStartX Starting U coordinate for the visible preview window.
-		 * @param imageRenderCallback Optional ImDrawList callback queued around the preview
-		 *        image draw for overriding blend state (paired with ImDrawCallback_ResetRenderState).
+		 * @param drawPreview Draws the picture to crop at the cursor, as wide as its argument. Empty: there is none.
+		 * @param aspectRatio The picture's width over its height.
 		 */
-		void DrawEditor(ID3D11ShaderResourceView* previewSrv, ID3D11Texture2D* previewTexture,
-			float uvVisibleWidth = 1.0f, float uvStartX = 0.0f,
-			ImDrawCallback imageRenderCallback = nullptr);
+		void DrawEditor(const std::function<void(float)>& drawPreview, float aspectRatio);
 
 		/**
 		 * @brief Resolve the current crop UV region to pixel coordinates.
