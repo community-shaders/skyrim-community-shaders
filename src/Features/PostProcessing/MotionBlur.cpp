@@ -117,11 +117,7 @@ void MotionBlur::ReleaseIdleResources()
 
 void MotionBlur::RestoreDefaultSettings()
 {
-	// Reset to defaults
-	settings = Settings{};
-	settings.VelocityScale = 300.0f;
-	settings.SampleCount = 8;  // 8 base samples = 16 actual samples
-	settings.ScalePreset = MotionScale::Medium;
+	settings = {};
 }
 
 void MotionBlur::LoadSettings(json& j)
@@ -136,7 +132,7 @@ void MotionBlur::LoadSettings(json& j)
 		// Ensure valid enum value
 		int scalePreset = static_cast<int>(settings.ScalePreset);
 		if (scalePreset < 0 || scalePreset > 4) {
-			settings.ScalePreset = MotionScale::Medium;
+			settings.ScalePreset = Settings{}.ScalePreset;
 		}
 	} catch (json::exception&) {
 		RestoreDefaultSettings();
@@ -224,8 +220,8 @@ void MotionBlur::Draw(TextureInfo& inout_tex)
 			return;
 		}
 
-		// Check for resize and update resources if needed
-		CheckAndResizeResources(inout_tex);
+		if (!CheckAndResizeResources(inout_tex))
+			return;
 
 		// Compute dynamic resolution dimensions for dispatch (without overwriting lastWidth/lastHeight
 		// which are used for resource size tracking)
@@ -238,8 +234,8 @@ void MotionBlur::Draw(TextureInfo& inout_tex)
 			dynamicHeight = (uint32_t)res.y;
 		}
 
-		// Update constant buffers
-		UpdateConstantBuffers();
+		if (!UpdateConstantBuffers())
+			return;
 
 		// Execute passes
 		globals::profiler->BeginPass("PostProcessing::MotionBlur");
@@ -268,14 +264,8 @@ bool MotionBlur::CheckAndResizeResources(const TextureInfo& inout_tex)
 		uint32_t width = texDesc.Width;
 		uint32_t height = texDesc.Height;
 
-		// Check if dimensions changed
-		if (width == lastWidth && height == lastHeight && verticalPassTexture) {
-			return false;
-		}
-
-		// Update tracking
-		lastWidth = width;
-		lastHeight = height;
+		if (width == lastWidth && height == lastHeight && blurOutputTexture && blurOutputTexture->desc.Format == texDesc.Format)
+			return true;
 
 		auto device = globals::d3d::device;
 		if (!device) {
@@ -306,7 +296,8 @@ bool MotionBlur::CheckAndResizeResources(const TextureInfo& inout_tex)
 		D3D11_TEXTURE2D_DESC horizontalDesc = gridDesc;
 		horizontalDesc.Height = horizontalPassHeight;
 
-		// Release previous resources
+		// Commit the new size only after all four textures and views exist.
+		lastWidth = lastHeight = 0;
 		verticalPassTexture = nullptr;
 		neighborMaxTexture = nullptr;
 		blurOutputTexture = nullptr;
@@ -370,6 +361,8 @@ bool MotionBlur::CheckAndResizeResources(const TextureInfo& inout_tex)
 			return false;
 		}
 
+		lastWidth = width;
+		lastHeight = height;
 		return true;
 	} catch (const std::exception& e) {
 		logger::error("Motion blur resource resize error: {}", e.what());
@@ -392,8 +385,6 @@ bool MotionBlur::UpdateConstantBuffers()
 		logger::error("Motion blur error: Constant buffers are invalid");
 		return false;
 	}
-
-	bool updated = false;
 
 	float velocityScale = GetScaleValueFromPreset(settings.ScalePreset);
 	if (const auto* cam = owner ? owner->GetActivePhysicalCameraState() : nullptr) {
@@ -424,7 +415,6 @@ bool MotionBlur::UpdateConstantBuffers()
 		try {
 			blurConstantBufferObj->Update(motionBlurCB);
 			lastMotionBlurCB = motionBlurCB;
-			updated = true;
 		} catch (const std::exception& e) {
 			logger::error("Motion blur error updating blur constant buffer: {}", e.what());
 			return false;
@@ -436,14 +426,13 @@ bool MotionBlur::UpdateConstantBuffers()
 		try {
 			reductionPassConstantBufferObj->Update(reductionPassCB);
 			lastReductionPassCB = reductionPassCB;
-			updated = true;
 		} catch (const std::exception& e) {
 			logger::error("Motion blur error updating reduction constant buffer: {}", e.what());
 			return false;
 		}
 	}
 
-	return updated;
+	return true;
 }
 
 void MotionBlur::SetupComputePass(

@@ -919,44 +919,21 @@ void PhysicalGlare::Draw(TextureInfo& inout_tex)
 	auto state = globals::state;
 	auto context = globals::d3d::context;
 
-	if (!AllShadersReady({
-			&thresholdCS,
-			&apertureCS,
-			&tearFilmCS,
-			&psfCS,
-			&multiplyCS,
-			&packCS,
-			&compositeCS,
-			&fftRowCS[0],
-			&fftRowCS[1],
-			&fftRowCS[2],
-			&fftRowCS[3],
-			&fftColCS[0],
-			&fftColCS[1],
-			&fftColCS[2],
-			&fftColCS[3],
-			&fftRowInvCS[0],
-			&fftRowInvCS[1],
-			&fftRowInvCS[2],
-			&fftRowInvCS[3],
-			&fftColInvCS[0],
-			&fftColInvCS[1],
-			&fftColInvCS[2],
-			&fftColInvCS[3],
-		}))
+	outputReady = false;
+	const Settings effective = GetEffectiveSettings();
+	const uint resolution = NormaliseFFTResolution(effective.FFTResolution);
+	const uint fftVariant = GetFFTVariant(resolution);
+	if (!AllShadersReady({ &thresholdCS, &apertureCS, &psfCS, &multiplyCS, &packCS, &compositeCS,
+			&fftRowCS[fftVariant], &fftColCS[fftVariant], &fftRowInvCS[fftVariant], &fftColInvCS[fftVariant] }))
+		return;
+	if (effective.ApertureMode == 1 && effective.TearFilmStrength > 0.f && !AllShadersReady({ &tearFilmCS }))
 		return;
 
 	idleFrames = 0;
-	if (!EnsureTargets(NormaliseFFTResolution(settings.FFTResolution))) {
-		outputReady = false;
+	if (!EnsureTargets(resolution))
 		return;
-	}
 
 	state->BeginPerfEvent("Physical Glare");
-
-	// Cinematic Camera adapter: effective settings carry the unified aperture
-	// while Lens mode is active; saved settings stay untouched.
-	const Settings effective = GetEffectiveSettings();
 
 	// Accumulate tear film time
 	if (effective.ApertureMode == 1 && effective.TearFilmStrength > 0.f) {
@@ -1055,7 +1032,6 @@ void PhysicalGlare::Draw(TextureInfo& inout_tex)
 	}
 
 	// ========== Step 3: Forward FFT on scene (per channel) ==========
-	const uint fftVariant = GetFFTVariant(currentFFTResolution);
 	for (int ch = 0; ch < 3; ch++) {
 		// Row FFT: texFFT[ch][0] -> texFFT[ch][1]
 		DispatchFFT(fftRowCS[fftVariant].get(), texFFT[ch][0].get(), texFFT[ch][1].get(), currentFFTResolution);

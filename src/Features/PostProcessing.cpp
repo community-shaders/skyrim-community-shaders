@@ -360,8 +360,8 @@ void PostProcessing::ProcessSettings(json& o_json)
 		if (feat && o_json.contains(feat->GetType())) {
 			try {
 				if (!feat->IsAutoEnabled())
-					feat->enabled = o_json.value(feat->GetType(), json::object()).value("enabled", true);
-				json featSettings = o_json.value(feat->GetType(), json::object()).value("settings", json::object());
+					feat->enabled = o_json.at(feat->GetType()).value("enabled", feat->enabled);
+				json featSettings = o_json.at(feat->GetType()).value("settings", json::object());
 				feat->LoadSettings(featSettings);
 			} catch (const json::exception& e) {
 				logger::warn("Failed to load Post Processing settings for {}: {}", feat->GetType(), e.what());

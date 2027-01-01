@@ -1425,7 +1425,7 @@ class SceneSettingsCatalogGeneratorTests(unittest.TestCase):
                            ("Camera/settings", ("LensFOV",)),
                            ("Lens Flare/settings", ("ApertureBlades", "FStop", "ApertureRotation")),
                            ("Physical Glare/settings", ("ApertureBlades", "FStop", "ApertureRotation")),
-                           ("Vignette/settings", ("FocalLength",))):
+                           ("Vignette/settings", ("FocalLength", "Anamorphism"))):
             for key in keys:
                 with self.subTest(path=path, key=key):
                     entry = self.entries_by_id[("PostProcessing", path, key)]
