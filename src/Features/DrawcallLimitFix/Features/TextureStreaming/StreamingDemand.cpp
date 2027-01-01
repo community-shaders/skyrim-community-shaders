@@ -154,11 +154,13 @@ namespace DCLF::Features::Streaming
 			const auto &eye = camera.eye, &forward = camera.forward;
 			const float dx = sphere[0] - eye[0], dy = sphere[1] - eye[1], dz = sphere[2] - eye[2];
 			const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-			if (useFeedback && TextureStreaming::Policy::InsideSphere(distance, sphere[3]))
+			// What reports needs no estimate there. Nothing else would ask for the textures of what doesn't.
+			const bool inside = TextureStreaming::Policy::InsideSphere(distance, sphere[3]);
+			if (inside && !blind)
 				continue;
 			const float footprint = TextureStreaming::Policy::FootprintForDistance(distance, sphere[3], camera.pixelsPerRadian, distanceScale);
 			// Errs towards in view.
-			const bool inView = blind && dx * forward[0] + dy * forward[1] + dz * forward[2] >= distance * camera.cosine - sphere[3];
+			const bool inView = blind && (inside || dx * forward[0] + dy * forward[1] + dz * forward[2] >= distance * camera.cosine - sphere[3]);
 			auto& asked = inView ? footprints[material].visible : footprints[material].distance;
 			asked = std::min(asked, footprint);
 		}
