@@ -46,18 +46,16 @@ groupshared float3 g_scratchRadiance[8][8];
 	const uint2 pixCoord = baseCoord * 2;
 	// The dispatch is rounded up to 16 pixels, so the last groups pass the frame (at 640x360, rows 360-367). The radiance pass
 	// wrote only the frame: past it the texture holds whatever its memory held last (on the render graph, another transient's
-	// data). Clamp the 2x2 gather to the frame; the mips past it repeat the edge.
-	const uint2 readCoord = min(pixCoord, max(uint2(OUT_FRAME_DIM), 2) - 2);
-	const float2 texUV = (readCoord + .5) * RCP_INTERNAL_TEX_DIM;
+	// data). Each texel is clamped to the frame on its own, since an odd frame size ends in the middle of a 2x2 quad. The mips past
+	// the frame repeat its edge.
+	const uint2 last = OutFrameLastTexel();
+	const uint2 first = min(pixCoord, last);
+	const uint2 second = min(pixCoord + 1, last);
 
-	float4 rad0 = srcRadiance.GatherRed(samplerPointClamp, texUV);
-	float4 rad1 = srcRadiance.GatherGreen(samplerPointClamp, texUV);
-	float4 rad2 = srcRadiance.GatherBlue(samplerPointClamp, texUV);
-
-	float3 radiance0 = float3(rad0.w, rad1.w, rad2.w);
-	float3 radiance1 = float3(rad0.z, rad1.z, rad2.z);
-	float3 radiance2 = float3(rad0.x, rad1.x, rad2.x);
-	float3 radiance3 = float3(rad0.y, rad1.y, rad2.y);
+	float3 radiance0 = srcRadiance[first];
+	float3 radiance1 = srcRadiance[uint2(second.x, first.y)];
+	float3 radiance2 = srcRadiance[uint2(first.x, second.y)];
+	float3 radiance3 = srcRadiance[second];
 
 	outRadiance0[pixCoord + uint2(0, 0)] = radiance0;
 	outRadiance0[pixCoord + uint2(1, 0)] = radiance1;
