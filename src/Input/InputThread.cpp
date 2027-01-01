@@ -89,14 +89,21 @@ namespace Input::Thread
 			return name;
 		}
 
+		/** @brief In pixels. Injected input has no device: null. */
+		struct AbsolutePosition
+		{
+			HANDLE device = nullptr;
+			double x = 0.0, y = 0.0;
+		};
+
 		struct Worker
 		{
 			HWND window = nullptr;
 			HANDLE timer = nullptr;
 			Sample sample;
-			// Absolute-mode mice: the last position in pixels, and the fractions not yet given as counts.
-			bool haveAbsolute = false;
-			double absoluteX = 0.0, absoluteY = 0.0, carryX = 0.0, carryY = 0.0;
+			// Absolute-mode mice: each one's last position, and the fractions not yet given as counts.
+			std::vector<AbsolutePosition> absolutes;
+			double carryX = 0.0, carryY = 0.0;
 			XInputGetState_t getState = nullptr;
 			int pad = -1;
 			int nextPadSlot = 0;
@@ -128,7 +135,7 @@ namespace Input::Thread
 			return whole;
 		}
 
-		void OnMouse(Worker& a_worker, const RAWMOUSE& a_mouse)
+		void OnMouse(Worker& a_worker, HANDLE a_device, const RAWMOUSE& a_mouse)
 		{
 			auto& sample = a_worker.sample;
 			std::int32_t dx = 0, dy = 0;
@@ -138,19 +145,21 @@ namespace Input::Thread
 				const double width = GetSystemMetrics(desktop ? SM_CXVIRTUALSCREEN : SM_CXSCREEN);
 				const double height = GetSystemMetrics(desktop ? SM_CYVIRTUALSCREEN : SM_CYSCREEN);
 				const double x = a_mouse.lLastX / 65535.0 * width, y = a_mouse.lLastY / 65535.0 * height;
-				if (a_worker.haveAbsolute) {
-					a_worker.carryX += x - a_worker.absoluteX;
-					a_worker.carryY += y - a_worker.absoluteY;
+				auto& absolutes = a_worker.absolutes;
+				if (const auto last = std::ranges::find(absolutes, a_device, &AbsolutePosition::device); last != absolutes.end()) {
+					a_worker.carryX += x - last->x;
+					a_worker.carryY += y - last->y;
 					dx = TakeWhole(a_worker.carryX);
 					dy = TakeWhole(a_worker.carryY);
+					last->x = x;
+					last->y = y;
+				} else {
+					absolutes.push_back({ a_device, x, y });
 				}
-				a_worker.absoluteX = x;
-				a_worker.absoluteY = y;
-				a_worker.haveAbsolute = true;
 			} else {
 				dx = a_mouse.lLastX;
 				dy = a_mouse.lLastY;
-				a_worker.haveAbsolute = false;
+				a_worker.absolutes.clear();
 			}
 			const auto flags = a_mouse.usButtonFlags;
 			constexpr std::array<std::pair<USHORT, USHORT>, 5> kButtons{ { { RI_MOUSE_BUTTON_1_DOWN, RI_MOUSE_BUTTON_1_UP }, { RI_MOUSE_BUTTON_2_DOWN, RI_MOUSE_BUTTON_2_UP },
@@ -191,7 +200,7 @@ namespace Input::Thread
 					if (GetRawInputData(reinterpret_cast<HRAWINPUT>(message.lParam), RID_INPUT, buffer.data(), &size, sizeof(RAWINPUTHEADER)) != static_cast<UINT>(-1)) {
 						const auto* input = reinterpret_cast<const RAWINPUT*>(buffer.data());
 						if (input->header.dwType == RIM_TYPEMOUSE)
-							OnMouse(a_worker, input->data.mouse);
+							OnMouse(a_worker, input->header.hDevice, input->data.mouse);
 					}
 				}
 				DispatchMessageW(&message);
@@ -339,7 +348,7 @@ namespace Input::Thread
 			const bool wasForeground = sample.foreground;
 			sample.foreground = process == GetCurrentProcessId();
 			if (!sample.foreground && wasForeground) {
-				a_worker.haveAbsolute = false;
+				a_worker.absolutes.clear();
 				sample.buttons = 0;
 			}
 
