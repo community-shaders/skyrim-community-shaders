@@ -103,6 +103,8 @@ struct CloudStormSet
 
 	void UpdateMotion(double time, double previousTime, float2 lowWind, float2 highWind, float lowWindAltitude, float highWindAltitude);
 	void CommitMotion();
+	/// Rebuilds the storms' scattering calibration, only for a new phase or new storms.
+	void UpdateLighting(float dropletDiameter);
 	/// Conservative low-resolution pixel rectangle, including local light probes.
 	Util::ScreenRect ScreenRect(float bottomZ, uint32_t width, uint32_t height, float2 weatherAltitude, float curvatureRadius) const;
 	bool VolcanicOnly() const
@@ -111,6 +113,8 @@ struct CloudStormSet
 	}
 	uint32_t Count() const { return static_cast<uint32_t>(active.size()); }
 	bool Empty() const { return active.empty(); }
+
+	float lightingDiameter = -1.f;  // what UpdateLighting ran for; negative to run it again
 
 private:
 	static void UpdatePlume(CloudStormData& instance, WindState& motion, float2 lowWind, float2 highWind, float lowAltitude, float highAltitude, double time);
@@ -126,8 +130,6 @@ struct CloudStormManager
 	/// Applies the resolved scene selection and advances interrupted or instantaneous transitions.
 	void Update(TextureManager& textures, const CloudTexture& pattern, uint64_t noiseRevision,
 		const std::string& worldspace, bool enabled, const SceneBlend& selection, double time, float transitionSeconds);
-	/// Rebuilds instance scattering calibration only when albedo or phase changes.
-	void UpdateLighting(float dropletDiameter);
 	void DrawSettings();
 	/// Edits the Supercell selection for the scene armed in Scene Manager.
 	void DrawSceneSettings();
@@ -162,8 +164,6 @@ private:
 	std::map<std::string, float> activation;
 	std::vector<std::string> activeIds;
 	uint64_t mapSet = 0;
-	uint64_t lightingRevision = ~uint64_t(0);
-	float lightingDiameter = -1.f;
 	CloudStormSet storms;
 	CloudMap2D height, modeling;
 	std::vector<std::array<CloudTexture, 5>> mapSources;  // by slice, what the maps were made from

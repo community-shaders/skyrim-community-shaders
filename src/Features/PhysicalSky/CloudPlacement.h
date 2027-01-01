@@ -40,6 +40,9 @@ public:
 	/** @brief Keeps the managers' placements for a_sets, which a registration can hold from now on. */
 	void Keep(const LocalNdfManager& a_local, const CloudStormManager& a_storms, const VoxelCloudManager& a_voxels, const CloudMapSets& a_sets);
 
+	/** @brief Lights the kept storms like the current ones. */
+	void UpdateLighting(float a_dropletDiameter);
+
 	/** @brief Moves the kept storms like the current ones. */
 	void UpdateMotion(double a_time, double a_previousTime, float2 a_lowWind, float2 a_highWind, float a_lowWindAltitude, float a_highWindAltitude);
 	void CommitMotion();

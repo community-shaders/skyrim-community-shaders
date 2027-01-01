@@ -266,7 +266,7 @@ void CloudStormManager::Update(TextureManager& textures, const CloudTexture& pat
 	}
 	nextKey.textureRevision = textures.revision;
 	key = std::move(nextKey);
-	lightingRevision = ~uint64_t(0);
+	storms.lightingDiameter = -1.f;
 	if (!storms.active.empty())
 		storms.replacement = std::move(next);
 	if (storms.active.empty()) {

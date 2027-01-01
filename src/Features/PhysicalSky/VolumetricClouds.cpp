@@ -582,16 +582,15 @@ void PhysicalSky::RenderCloudCrossSection()
 	cloudCrossSectionReady = true;
 }
 
-void CloudStormManager::UpdateLighting(float dropletDiameter)
+void CloudStormSet::UpdateLighting(float dropletDiameter)
 {
-	if (lightingRevision == storms.revision && lightingDiameter == dropletDiameter)
+	if (lightingDiameter == dropletDiameter)
 		return;
 	const CloudMiePhase phase(dropletDiameter);
-	for (auto& instance : storms.active) {
+	for (auto& instance : active) {
 		instance.ambientPhase = phase.AmbientPhase(instance.driftDensity.w);
 		instance.msCalibration = CloudMsCoefficients(instance.driftDensity.w, phase);
 	}
-	lightingRevision = storms.revision;
 	lightingDiameter = dropletDiameter;
 }
 
@@ -861,8 +860,9 @@ void PhysicalSky::RenderVolumetricClouds()
 		.cloudAmbientSHOnly = settings.cloudAmbientSHOnly ? 1u : 0u,
 		.cloudCascadeShadows = settings.cloudCascadeShadows ? 1u : 0u,
 	};
-	cloudStormManager.UpdateLighting(lighting.dropletDiameter);
-	// The storms kept for older maps move too, as they may be the ones drawn.
+	// The storms kept for older maps are lit and move too, as they may be the ones drawn.
+	cloudStormManager.Storms().UpdateLighting(lighting.dropletDiameter);
+	cloudPlacement.UpdateLighting(lighting.dropletDiameter);
 	const auto moveStorms = [&](auto& a_storms) {
 		a_storms.UpdateMotion(volWind.stormTime, previousWind.stormTime,
 			CloudVelocity(settings.cloudLayer.wind.lowVelocity), CloudVelocity(settings.cloudLayer.wind.highVelocity),

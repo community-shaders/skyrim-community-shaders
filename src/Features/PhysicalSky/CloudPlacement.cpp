@@ -51,6 +51,12 @@ void CloudPlacement::Keep(const LocalNdfManager& a_local, const CloudStormManage
 	keptVoxels[a_sets.voxels] = a_voxels.Clouds();
 }
 
+void CloudPlacement::UpdateLighting(float a_dropletDiameter)
+{
+	for (auto& [_, set] : keptStorms)
+		set.UpdateLighting(a_dropletDiameter);
+}
+
 void CloudPlacement::UpdateMotion(double a_time, double a_previousTime, float2 a_lowWind, float2 a_highWind, float a_lowWindAltitude, float a_highWindAltitude)
 {
 	for (auto& [_, set] : keptStorms)
