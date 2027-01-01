@@ -44,8 +44,8 @@ namespace RenderGraph::Engine::Scaleform
 	void SetOffscreenDraw(void (*a_draw)(bool a_mapMenu));
 
 	/**
-	 * @brief Whether the open book's pages are in the memory their targets have now. False for the first frames of a book whose targets
-	 * had none (MemoryDemand::Use::Book), until a call copied and drew every page. Render owner, after DrawInterface's start.
+	 * @brief Whether the open book's pages are in the memory their targets have now. False from the book's opening until a call copied and
+	 * drew every page: the targets have no memory then (MemoryDemand::Use::Book), or hold the last book's pages. Render owner, after DrawInterface's start.
 	 */
 	bool BookPagesDrawn();
 

@@ -24,6 +24,7 @@
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/Hash.h"
+#include "Utils/MenuState.h"
 
 #include <algorithm>
 #include <array>
@@ -801,7 +802,7 @@ namespace RenderGraph::Engine::Scaleform
 		 * The targets have memory only while their menu is open (MemoryDemand). Every call draws everything again, so one before the memory is
 		 * there can be left out.
 		 */
-		template <Frame::MemoryDemand::Use Memory>
+		template <Frame::MemoryDemand::Use Memory, Util::MenuState::Menu Menu>
 		struct OffscreenPreDisplay
 		{
 			static void thunk(void* a_menu)
@@ -817,7 +818,10 @@ namespace RenderGraph::Engine::Scaleform
 			{
 				// The UI job is joined and this is the thread that would handle messages, so the stack stays as it is through the call.
 				auto* menu = due.Take(CS_ENGINE_READ(UI, RE::UI::GetSingleton())->menuStack);
-				if (!Frame::MemoryDemand::Held(Memory)) {
+				// The targets keep their memory a while after the menu closes, and with it what the menu drew before this opening. Menus
+				// open on this thread, so none does between here and the scene.
+				const auto openings = Util::MenuState::Openings(Menu);
+				if (std::exchange(opening, openings) != openings || !Frame::MemoryDemand::Held(Memory)) {
 					called = false;
 					drawn.store(false, std::memory_order_relaxed);
 				}
@@ -852,14 +856,16 @@ namespace RenderGraph::Engine::Scaleform
 
 			static inline DueMenu due;
 			static inline bool running = false;
-			/** @brief Whether the menu was called since its targets have their memory. */
+			/** @brief The menu's opening that called and drawn are about (MenuState::Openings). */
+			static inline std::uint32_t opening = 0;
+			/** @brief Whether the menu was called since it opened and its targets have their memory. */
 			static inline bool called = false;
-			/** @brief Whether a call drew everything into that memory. */
+			/** @brief Whether a call since then drew everything into that memory. */
 			static inline std::atomic<bool> drawn{ false };
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
-		using BookPreDisplay = OffscreenPreDisplay<Frame::MemoryDemand::Use::Book>;
-		using MapPreDisplay = OffscreenPreDisplay<Frame::MemoryDemand::Use::LocalMap>;
+		using BookPreDisplay = OffscreenPreDisplay<Frame::MemoryDemand::Use::Book, Util::MenuState::Menu::Book>;
+		using MapPreDisplay = OffscreenPreDisplay<Frame::MemoryDemand::Use::LocalMap, Util::MenuState::Menu::Map>;
 
 		/** @brief Marks the thread's allocations as the UI's, as DrawInterface does. */
 		class UiMemoryContext
