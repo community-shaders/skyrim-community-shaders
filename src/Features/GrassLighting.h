@@ -31,7 +31,7 @@ public:
 		uint OverrideComplexGrassSettings = false;
 		float BasicGrassBrightness = 1.0f;
 		float ComplexGrassThreshold = 0.03f;
-		// Only consumed by the GRASS_OPTIMIZATIONS permutation, for grass drawn with an LOD mesh.
+		// For grass drawn with a LOD mesh.
 		float MidLODBrightness = 1.0f;
 		float FarLODBrightness = 1.0f;
 		float PBRWrappedLightingAmount = 0.5f;
@@ -48,7 +48,7 @@ public:
 
 	Settings settings;
 
-	/** @brief Tallest vertex height; negative for flat ground cover. */
+	/** @brief Tallest vertex height; negative for flat ground cover. Reads every vertex, so callers keep the result. */
 	static float GetCanopyHeight(RE::BSTriShape* shape);
 
 	/** @brief Draws the ImGui settings UI for grass specular, SSS, and lighting options. */

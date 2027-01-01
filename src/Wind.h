@@ -3,8 +3,8 @@
 /**
  * @brief Shared wind state, one value set per frame, for every feature that needs wind.
  *
- * Core service, not a toggleable feature. It reads the weather's wind and publishes it through Wind::Get()
- * for C++ callers. Shaders get it from the features that use it, in their own constant buffers.
+ * Core service, not a toggleable feature. It computes the wind on the render thread from the adopted snapshot (Wind::Block, WindSky.h) and
+ * publishes it through Wind::Get() for C++ callers. Shaders get it from the features that use it, in their own constant buffers.
  *
  * Direction convention: Sky::windAngle is counter-clockwise from +X, and the engine moves rain and snow
  * along (cos a, sin a). Every wind consumer uses that same direction.
@@ -43,9 +43,11 @@ namespace Wind
 		bool rainy = false;
 		bool snowy = false;
 		bool cloudy = false;
+
+		bool operator==(const Weather&) const = default;
 	};
 
-	/** @brief The game state one update reads. The host fills it. */
+	/** @brief The game state one update reads. The host fills it (WindSky.cpp). */
 	struct SkyState
 	{
 		float windAngle = 0.0f;  // radians
@@ -53,9 +55,11 @@ namespace Wind
 		std::optional<Weather> weather;
 		std::optional<Weather> lastWeather;  // set during a weather change
 		float weatherPct = 1.0f;             // 0-1: progress of that change
+
+		bool operator==(const SkyState&) const = default;
 	};
 
-	/** @brief How the weather maps to storminess. The defaults match Tree Wind's; Tree Wind passes its own settings for now. */
+	/** @brief How the weather maps to storminess. The defaults match Tree Wind's settings, which it sets here every render. */
 	struct StormTuning
 	{
 		float rainy = 1.0f;      // storminess of a rainy weather
@@ -63,6 +67,8 @@ namespace Wind
 		float cloudy = 0.35f;    // ... a cloudy weather
 		float windCalm = 0.15f;  // weather wind speed (0-1) at or below which wind adds no storminess
 		float windStorm = 0.6f;  // ... at or above which it counts as a full storm
+
+		bool operator==(const StormTuning&) const = default;
 	};
 
 	void SetStormTuning(const StormTuning& a_tuning);
@@ -71,6 +77,8 @@ namespace Wind
 	struct GustTuning
 	{
 		float frequency = 1.0f;
+
+		bool operator==(const GustTuning&) const = default;
 	};
 
 	void SetGustTuning(const GustTuning& a_tuning);
@@ -88,6 +96,8 @@ namespace Wind
 		float snapMix = 0.3f;     // 0-1: share of turn edges that snap (about 0.3-0.6 s) instead of ramping (about 1.5-4 s)
 		float lulls = 1.0f;       // 0-2: how often the wind briefly drops
 		float smoothing = 0.2f;   // seconds: how far grass and trees lag behind the shift
+
+		bool operator==(const ShiftTuning&) const = default;
 	};
 
 	void SetShiftTuning(const ShiftTuning& a_tuning);
@@ -104,11 +114,14 @@ namespace Wind
 	/** @brief The gust (0-1) at the camera now, in step with the grass around it. */
 	[[nodiscard]] float GetCameraGust();
 
-	/** @brief Reads the sky and refreshes the state. Cheap; called by State::UpdateSharedData every frame and by any consumer that needs it first. */
+	/** @brief Refreshes the state from the adopted snapshot, at the pause-aware game time shown. Called by State::UpdateSharedData every frame and by any consumer that needs it first. Render thread. */
 	void Update();
 
-	/** @brief Refreshes the state from a_sky at pause-aware a_seconds. */
+	/** @brief Refreshes the state from a_sky at pause-aware a_seconds. Does nothing while the sky, the time and the tunings stay as they were. */
 	void Update(const SkyState& a_sky, double a_seconds);
+
+	/** @brief The pause-aware game time the state was computed for, in seconds. */
+	[[nodiscard]] double GetSeconds();
 
 	/** @brief The state of the current frame. Zero wind (direction +X) before the first update or without a sky. */
 	[[nodiscard]] const Ambient& Get();
