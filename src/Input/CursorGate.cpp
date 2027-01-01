@@ -37,7 +37,7 @@ namespace Input::CursorGate
 			std::atomic<bool> hidden{ false };                 // by the callers' display count
 			std::atomic<bool> sizing{ false }, menu{ false };  // Windows' own loops for the frame and the system menu
 			std::atomic<bool> clipAllowed{ false }, menuCursor{ false };
-			std::atomic<bool> keptInside{ false };  // held.held, for the exit, which takes no lock
+			std::atomic<bool> keptInside{ false };  // the gate's clip was in place when last looked at. The exit reads it without the lock
 			std::mutex mutex;                       // for the rest, so a release never misses a clip being set
 			bool confined = false;                  // by any code of the process
 			RECT clip{};                            // as Windows took it
@@ -130,7 +130,11 @@ namespace Input::CursorGate
 				}
 				std::scoped_lock lock(shared.mutex);
 				shared.confined = false;
-				return g_clipCursor(nullptr);
+				const BOOL done = g_clipCursor(nullptr);
+				// What the gate asked for stays in held, so it takes the clip again only once the cursor has left the window.
+				if (done)
+					shared.keptInside.store(false, std::memory_order_release);
+				return done;
 			}
 			if (!Focused()) {
 				LogHeld("ClipCursor", a_caller);
@@ -483,6 +487,8 @@ namespace Input::CursorGate
 			// Neither is known on the secure desktop (a lock screen, a UAC prompt).
 			if (!GetClipCursor(&facts.clip) || !GetCursorPos(&facts.cursor))
 				return;
+			// Any program can replace or drop the clip without a message.
+			shared.keptInside.store(shared.held.held && EqualRect(&facts.clip, &shared.held.taken), std::memory_order_release);
 			for (const int button : { VK_LBUTTON, VK_RBUTTON, VK_MBUTTON })
 				facts.buttonDown = facts.buttonDown || (GetAsyncKeyState(button) & 0x8000);
 
