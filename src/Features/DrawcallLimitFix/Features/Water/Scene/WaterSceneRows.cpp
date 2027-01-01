@@ -180,8 +180,10 @@ namespace DCLF::Features::Water::WaterScene
 			const std::uint32_t rows = kInitialWaterRows;
 			scene->rows = Draws::MakeVersioned(a_setup.StructuredBuffer(rows, sizeof(WaterObjectRow), "cs.dclf.water-rows"),
 				{ .extent = { 0, sizeof(WaterObjectRow), sizeof(WaterObjectRow) } });
-			scene->frame = Draws::MakeVersioned(a_setup.StructuredBuffer(1, sizeof(WaterFrameRow), "cs.dclf.water-frame"),
-				{ .extent = { 0, sizeof(WaterFrameRow), sizeof(WaterFrameRow) } });
+			// Water.hlsl reads it as StructuredBuffer<float4>, and the view's stride must be the shader's.
+			constexpr std::uint32_t kFrameRowBytes = sizeof(WaterFrameRow) / kFrameRows;
+			scene->frame = Draws::MakeVersioned(a_setup.StructuredBuffer(kFrameRows, kFrameRowBytes, "cs.dclf.water-frame"),
+				{ .extent = { 0, kFrameRowBytes, kFrameRowBytes } });
 			a_setup.PerFamily(rowFamily, { scene->rows });
 			a_setup.Latched(scene->frame, sizeof(WaterFrameRow));
 			return scene;

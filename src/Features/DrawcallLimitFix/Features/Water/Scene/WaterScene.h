@@ -24,7 +24,7 @@ namespace DCLF::Features::Water::WaterScene
 	/** @brief The water port's material kind. */
 	inline constexpr std::uint8_t kMaterialKindWater = 2;
 
-	/** @brief t59: one WaterFrameRow. */
+	/** @brief t59: a WaterFrameRow, one float4 an element. */
 	inline constexpr std::uint32_t kFrameRowRegister = 59;
 	/**
 	 * @brief The object record word with a water object's row. The next word has the row's tag. Both are DCLFTreeParams.xy, which only a tree's
