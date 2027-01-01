@@ -299,6 +299,8 @@ namespace SceneRenderer::Extensions
 
 			bool RegisterOwnedRootsObserver(const Api::OwnedRootsObserver& a_observer) override
 			{
+				if (!a_observer.updateEntry && !a_observer.afterWrites)
+					Refuse("{} registered an incomplete owned roots observer", feature);
 				// Nothing would call the observer.
 				if (!UpdateEntryInstalled())
 					return false;

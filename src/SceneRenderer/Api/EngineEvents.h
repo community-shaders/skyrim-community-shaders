@@ -18,7 +18,7 @@ namespace SceneRenderer::Api
 	class KeySink;
 
 	/**
-	 * @brief Runs where DCLF writes the results of its culls and fades onto the owned roots, which are the fade roots it lists.
+	 * @brief Runs where DCLF writes the results of its culls and fades onto the owned roots, which are the fade roots it lists. One of the two is enough.
 	 *
 	 * - updateEntry: main thread at Main::Update's entry, in registration order.
 	 * - afterWrites: main thread, after every updateEntry.
