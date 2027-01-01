@@ -757,10 +757,11 @@ namespace RenderGraph::Frame
 			const Inputs inputs(adopted.get());
 			for (const auto& weak : registry.programs)
 				if (const auto program = weak.lock(); program && program->adoptedValues.get() != adopted.get()) {
-					program->adoptedValues = adopted;
-					// A program declared after the adopted revision started may have no build yet, and keeps the last.
+					// A program declared after the adopted revision started may have no build yet. Its build changes no values, so no revision
+					// follows it, and every Begin looks again until it is there.
 					auto key = KeyAt(*program, inputs);
 					if (const auto* found = FindProgram(*program, key)) {
+						program->adoptedValues = adopted;
 						program->adopted = *found;
 						program->adoptedKey = Detail::ProgramKeyAt{ program->dependencies.SerialsIn(*adopted), std::move(key) };
 						DropUnused(*program);
