@@ -18,6 +18,8 @@ set_option(TRACY_DELAYED_INIT "Initialize the profiler, and each thread's queue 
 
 # On demand, the symbol worker loads every module's symbols (SymInitialize, then each module's PDB) only once a profiler
 # first connects: unconnected, nothing resolves a symbol, and the symbol tables are hundreds of MB of the game's memory.
+# The wait clears the queue and m_symbolsBusy as the loop after it does: a connection can end between two of its checks, and
+# the next one waits for m_symbolsBusy.
 vcpkg_replace_string("${SOURCE_PATH}/public/client/TracyProfiler.cpp"
     [[    InitAllocator();
     InitCallstack();
@@ -31,7 +33,9 @@ vcpkg_replace_string("${SOURCE_PATH}/public/client/TracyProfiler.cpp"
             s_symbolThreadGone.store( true, std::memory_order_release );
             return;
         }
+        while( m_symbolQueue.front() ) m_symbolQueue.pop();
         std::this_thread::sleep_for( std::chrono::milliseconds( 20 ) );
+        m_symbolsBusy.store( false, std::memory_order_release );
     }
 #endif
     InitCallstack();
