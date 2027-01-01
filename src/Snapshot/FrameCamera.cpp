@@ -293,8 +293,7 @@ namespace Snapshot::FrameCamera
 			if (!frame.active)
 				return {};
 			const auto& now = GameCameraAccess::Sample(a_snapshot);
-			if (!a_snapshot.events.breaksHistory)
-				AddPose(a_render, GameCameraAccess::PreviousSample(a_snapshot));
+			AddPose(a_render, GameCameraAccess::PreviousSample(a_snapshot));
 			AddPose(a_render, now);
 			if (poses.Count() < 2 || poses.Newest().id != now.id)
 				return {};

@@ -197,7 +197,7 @@ namespace Snapshot
 		// Private so that render-side code cannot place things by the wrong eye: a render frame draws from FrameCamera::View(). Snapshot/GameCamera.h reads
 		// it.
 		CameraSample camera{};
-		CameraSample previousCamera{};  // of the previous game update, invalid if the game did not run in it
+		CameraSample previousCamera{};  // of the previous game update, invalid if the game did not run in it or the history broke since
 	};
 
 	/** @brief Game thread. An unchanged block costs one comparison and no allocation. */
