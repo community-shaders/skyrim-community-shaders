@@ -104,7 +104,7 @@ namespace SceneRenderer::Api
 		void (*install)(InstallContext& a_context) = nullptr;
 		void (*earlyHooks)() = nullptr;
 		void (*preflight)() = nullptr;
-		/** @brief Optional, any thread. One short line on whether the integration's feature is in use now. */
+		/** @brief Optional, render thread. One short line on whether the integration's feature is in use now. */
 		std::string (*status)() = nullptr;
 	};
 }

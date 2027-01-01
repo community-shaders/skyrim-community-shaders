@@ -7,7 +7,7 @@
 
 namespace DCLF::Integrations
 {
-	// Whether the CS feature an integration supports is loaded and switched on, for its status line. Any thread.
+	// Whether the CS feature an integration supports is loaded and switched on, for its status line. Render thread, which is the one that changes both.
 	inline std::string FeatureStatus(::Feature& a_feature)
 	{
 		if (!a_feature.loaded)
