@@ -22,7 +22,8 @@
  * The scene's values on their way from the write hooks to the lane that keeps them. No engine types and no locks.
  *
  * Every read of a value takes the value's next order (ReadOrders) after the engine's write and before the read. So of two reads the one with
- * the higher order has seen both writes, and it stays. A read that repeats the one before isn't logged.
+ * the higher order has seen both writes, and it stays. A read that repeats the one before isn't logged. It may rely on that one only once the
+ * log has it: a cut that comes right after the second hook would else miss a value whose hook is over.
  *
  * A hook that knows its object logs an ObjectWrite. One that knows only a key reads what the newest tree lists under it and also logs a
  * KeyWrite. Both have a number from the attaches' counter, by which the lane finds what a hook missed:
@@ -64,20 +65,16 @@ namespace SceneRenderer::ScenePublish
 			// Each read comes after the writes before every lower order.
 			return SlotOf(a_key, a_kind).taken.fetch_add(1, std::memory_order_acq_rel) + 1;
 		}
-		/** @brief Whether read a_order found the same as the one before it. a_hash must depend on the whole value. */
-		bool Repeats(const void* a_key, std::size_t a_kind, std::uint32_t a_order, std::uint64_t a_hash)
-		{
-			const bool repeats = Follows(a_key, a_kind, a_order, a_hash);
-			Note(a_key, a_kind, a_order, a_hash);
-			return repeats;
-		}
-		/** @brief Repeats, but notes nothing. */
+		/** @brief Whether read a_order found the same as the one before it, which was noted. a_hash must depend on the whole value. */
 		bool Follows(const void* a_key, std::size_t a_kind, std::uint32_t a_order, std::uint64_t a_hash)
 		{
 			// Pairs with Note: what was done before a read was noted is seen by whoever relies on it.
 			return SlotOf(a_key, a_kind).last.load(std::memory_order_acquire) == Mark(a_key, a_kind, a_order - 1, a_hash);
 		}
-		/** @brief A slower read may overwrite a newer one's, which only makes the next read look new. */
+		/**
+		 * @brief Call once a cut would find the read's value, or the one it repeats. A slower read may overwrite a newer one's, which only makes the
+		 * next read look new.
+		 */
 		void Note(const void* a_key, std::size_t a_kind, std::uint32_t a_order, std::uint64_t a_hash)
 		{
 			SlotOf(a_key, a_kind).last.store(Mark(a_key, a_kind, a_order, a_hash), std::memory_order_release);
@@ -109,11 +106,12 @@ namespace SceneRenderer::ScenePublish
 	{
 		ObjectWrite<W> write;
 		std::span<const std::byte> bytes;  // until this thread's next read
+		std::uint64_t hash = 0;
 		bool repeats = false;
 	};
 	/**
 	 * @brief a_key's next read. a_read(bytes) returns the value and may set bytes that come with it. Types::kSlot<W> tells a_orders the kinds of
-	 * values apart, and Types::Hash(value, bytes) depends on all of both.
+	 * values apart, and Types::Hash(value, bytes) depends on all of both. The read isn't noted.
 	 */
 	template <class Types, class Orders, class Read>
 	auto ReadInOrder(Orders& a_orders, const void* a_key, std::uint64_t a_number, Read&& a_read)
@@ -123,7 +121,8 @@ namespace SceneRenderer::ScenePublish
 		OrderedRead<W> found{ { a_key, a_number } };
 		found.write.order = a_orders.Next(a_key, slot);
 		found.write.value = a_read(found.bytes);
-		found.repeats = a_orders.Repeats(a_key, slot, found.write.order, Types::Hash(found.write.value, found.bytes));
+		found.hash = Types::Hash(found.write.value, found.bytes);
+		found.repeats = a_orders.Follows(a_key, slot, found.write.order, found.hash);
 		return found;
 	}
 	/**
@@ -134,11 +133,14 @@ namespace SceneRenderer::ScenePublish
 	bool LogRead(Orders& a_orders, const void* a_key, std::uint64_t a_number, bool a_always, Number&& a_next, Read&& a_read)
 	{
 		auto found = ReadInOrder<Types>(a_orders, a_key, a_number, a_read);
-		if (found.repeats && !a_always)
-			return false;
-		found.write.after = a_next();
-		(void)Logs::Append(found.write, found.bytes);
-		return true;
+		const bool logs = !found.repeats || a_always;
+		if (logs) {
+			found.write.after = a_next();
+			(void)Logs::Append(found.write, found.bytes);
+		}
+		// Only now that the log has the value: whoever finds the same from here on logs nothing.
+		a_orders.Note(a_key, Types::template kSlot<decltype(found.write.value)>, found.write.order, found.hash);
+		return logs;
 	}
 
 	/** @brief Unlike the system's thread ids, never given to another thread. */
@@ -399,7 +401,8 @@ namespace SceneRenderer::ScenePublish
 		using Bytes = std::span<const std::byte>;
 		a_attaching.Begin(a_number);
 		const auto seed = [&](const void* a_key, auto&& a_read) {
-			// The lane may hold nothing for it, so what repeats the last read goes too.
+			// The lane may hold nothing for it, so what repeats the last read goes too. It isn't noted, since the message is sent later: the next
+			// hook logs what it finds, even the same.
 			const auto found = ReadInOrder<Types>(a_orders, a_key, a_number, a_read);
 			a_attach.Add(found);
 			return found.write.value;
