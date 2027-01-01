@@ -28,8 +28,8 @@ namespace RenderGraph
 
 	TextureShape TextureShape::Of(const NativeTextureWrap& a_wrap)
 	{
-		return { static_cast<D3D11_RESOURCE_DIMENSION>(a_wrap.dimension), a_wrap.width, a_wrap.height, (std::max)(a_wrap.depthOrArraySize, 1u),
-			(std::max)(a_wrap.mipLevels, 1u), (std::max)(a_wrap.sampleCount, 1u), static_cast<DXGI_FORMAT>(a_wrap.format), D3D11_USAGE_DEFAULT, a_wrap.bindFlags, 0,
+		return { static_cast<D3D11_RESOURCE_DIMENSION>(a_wrap.dimension), (std::max)(a_wrap.width, 1u), (std::max)(a_wrap.height, 1u),
+			(std::max)(a_wrap.depthOrArraySize, 1u), (std::max)(a_wrap.mipLevels, 1u), (std::max)(a_wrap.sampleCount, 1u), static_cast<DXGI_FORMAT>(a_wrap.format), D3D11_USAGE_DEFAULT, a_wrap.bindFlags, 0,
 			a_wrap.miscFlags };
 	}
 
