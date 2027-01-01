@@ -22,10 +22,30 @@ namespace
 		if (_InterlockedDecrement(&a_object.count) == 0)
 			a_object.freed.fetch_add(1);
 	}
+
+	// The worker before, between and after the two other droppers.
+	void EachPlace()
+	{
+		for (int place = 0; place < 3; ++place) {
+			Object object;
+			object.count = 3;
+			for (int other = 0; other < place; ++other)
+				Drop(object);
+			const bool dropped = Snapshot::DecrementUnlessLast(object.count);
+			Require(dropped == (place < 2), "only the last reference is handed back");
+			Require(!object.freed.load() && object.count == (dropped ? 2 - place : 1), "the worker takes one off, or nothing off the last one");
+			for (int other = place; other < 2; ++other)
+				Drop(object);
+			if (!dropped)
+				Drop(object);
+			Require(object.freed.load() == 1 && object.count == 0, "an object was not freed exactly once, one thread after the other");
+		}
+	}
 }
 
 int main()
 {
+	EachPlace();
 	constexpr std::size_t kObjects = 4096;
 	constexpr int kRounds = 200;
 	std::uint64_t handedBack = 0, droppedByWorker = 0;
@@ -74,7 +94,6 @@ int main()
 	start.arrive_and_wait();
 	engine.join();
 	worker.join();
-	Require(handedBack && droppedByWorker, "the race never went both ways");
 	std::printf("SharedCountTests passed (%llu dropped by the worker, %llu handed back)\n", static_cast<unsigned long long>(droppedByWorker),
 		static_cast<unsigned long long>(handedBack));
 }
