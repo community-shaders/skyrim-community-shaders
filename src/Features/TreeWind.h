@@ -72,7 +72,7 @@ public:
 	virtual inline std::string_view GetShaderDefineName() override { return "TREE_WIND"; }
 	virtual inline bool HasShaderDefine(RE::BSShader::Type t) override
 	{
-		return t == RE::BSShader::Type::Lighting || t == RE::BSShader::Type::Utility || t == RE::BSShader::Type::DistantTree;
+		return t == RE::BSShader::Type::Lighting || t == RE::BSShader::Type::DistantTree;
 	}
 	virtual std::string_view GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 	virtual inline std::string GetFeatureModLink() override { return MakeNexusModURL(MOD_ID); }
