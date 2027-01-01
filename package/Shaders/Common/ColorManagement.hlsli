@@ -134,7 +134,7 @@ namespace Color
 
 namespace ColorManagement
 {
-	static const float LEGACY_TEXTURE_GAMMA = 1.8;
+	static const float LEGACY_TEXTURE_GAMMA = 1.8;  // Mirrors kLegacyTextureGamma
 
 	float3 DiffuseToWorking(float3 color, bool linearInput = false)
 	{

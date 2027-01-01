@@ -21,51 +21,33 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
-// Hi-Z uses six output mips on D3D11. Extended reductions require more UAVs and a completion counter.
-#ifndef SPD_MAX_MIPS
-#	define SPD_MAX_MIPS 6
-#endif
+#include "Common/OrgResources.hlsli"
 
-globallycoherent RWTexture2D<float> SpdMip1 : register(u0);
-globallycoherent RWTexture2D<float> SpdMip2 : register(u1);
-globallycoherent RWTexture2D<float> SpdMip3 : register(u2);
-globallycoherent RWTexture2D<float> SpdMip4 : register(u3);
-globallycoherent RWTexture2D<float> SpdMip5 : register(u4);
-globallycoherent RWTexture2D<float> SpdMip6 : register(u5);
-#if SPD_MAX_MIPS > 6
-globallycoherent RWTexture2D<float> SpdMip7 : register(u6);
-globallycoherent RWTexture2D<float> SpdMip8 : register(u7);
-globallycoherent RWTexture2D<float> SpdMip9 : register(u8);
-globallycoherent RWTexture2D<float> SpdMip10 : register(u9);
-globallycoherent RWTexture2D<float> SpdMip11 : register(u10);
-globallycoherent RWTexture2D<float> SpdMip12 : register(u11);
-globallycoherent RWByteAddressBuffer SpdCounter : register(u12);
-#endif
-
-// Mip 0 has a dedicated SRV so reads never overlap the output UAVs.
-Texture2D<float> SpdSource : register(t0);
-
-cbuffer SpdParams : register(b0)
+struct SpdParameters
 {
-	uint2 SpdSourceSize;
-	uint SpdMipCount;       // Output levels, from 1 to SPD_MAX_MIPS.
-	uint SpdNumWorkGroups;  // Group count for tail completion.
+	uint2 SourceSize;
+	uint MipCount;  // Output levels, from 1 to 6.
+	uint Pad;
 };
 
-groupshared float spdIntermediate[16][16];
-#if SPD_MAX_MIPS > 6
-groupshared uint spdCounterValue;
+// Mip 0 has a dedicated SRV so reads never overlap the output UAVs.
+#define SPD_RESOURCES(X)                   \
+	X(SRV, Texture2D<float>, SpdSource, 0) \
+	X(UAV, RWTexture2D<float>, SpdMip1, 0) \
+	X(UAV, RWTexture2D<float>, SpdMip2, 1) \
+	X(UAV, RWTexture2D<float>, SpdMip3, 2) \
+	X(UAV, RWTexture2D<float>, SpdMip4, 3) \
+	X(UAV, RWTexture2D<float>, SpdMip5, 4) \
+	X(UAV, RWTexture2D<float>, SpdMip6, 5) \
+	X(LATCH, SpdParameters, SpdParams, 0)
+ORG_PUSH_BLOCK(SPD_RESOURCES(ORG_HANDLE))
+SPD_RESOURCES(ORG_RESOURCE)
 
-// The tail reads texture mip 6 after all groups have written it.
-float SpdLoad(int2 tex)
-{
-	return SpdMip6[tex];
-}
-#endif
+groupshared float spdIntermediate[16][16];
 
 float SpdLoadSource(int2 tex)
 {
-	return SpdSource.Load(int3(clamp(tex, int2(0, 0), int2(SpdSourceSize) - 1), 0));
+	return SpdSource.Load(int3(clamp(tex, int2(0, 0), int2(SpdParams.SourceSize) - 1), 0));
 }
 
 void SpdStore(int2 pix, float value, uint index)
@@ -89,26 +71,6 @@ void SpdStore(int2 pix, float value, uint index)
 	case 5:
 		SpdMip6[pix] = value;
 		break;
-#if SPD_MAX_MIPS > 6
-	case 6:
-		SpdMip7[pix] = value;
-		break;
-	case 7:
-		SpdMip8[pix] = value;
-		break;
-	case 8:
-		SpdMip9[pix] = value;
-		break;
-	case 9:
-		SpdMip10[pix] = value;
-		break;
-	case 10:
-		SpdMip11[pix] = value;
-		break;
-	default:
-		SpdMip12[pix] = value;
-		break;
-#endif
 	}
 }
 
@@ -126,16 +88,6 @@ float SpdLoadIntermediate(uint x, uint y)
 {
 	return spdIntermediate[x][y];
 }
-#if SPD_MAX_MIPS > 6
-// Only the last completed group processes the tail.
-bool SpdExitWorkgroup(uint numWorkGroups, uint localInvocationIndex)
-{
-	if (localInvocationIndex == 0)
-		SpdCounter.InterlockedAdd(0, 1, spdCounterValue);
-	GroupMemoryBarrierWithGroupSync();
-	return spdCounterValue != (numWorkGroups - 1);
-}
-#endif
 
 float SpdReduceIntermediate(uint2 i0, uint2 i1, uint2 i2, uint2 i3)
 {
@@ -145,21 +97,6 @@ float SpdReduceIntermediate(uint2 i0, uint2 i1, uint2 i2, uint2 i3)
 	float v3 = SpdLoadIntermediate(i3.x, i3.y);
 	return SpdReduce4(v0, v1, v2, v3);
 }
-#if SPD_MAX_MIPS > 6
-float SpdReduceLoad4(uint2 i0, uint2 i1, uint2 i2, uint2 i3)
-{
-	float v0 = SpdLoad(int2(i0));
-	float v1 = SpdLoad(int2(i1));
-	float v2 = SpdLoad(int2(i2));
-	float v3 = SpdLoad(int2(i3));
-	return SpdReduce4(v0, v1, v2, v3);
-}
-
-float SpdReduceLoad4(uint2 base)
-{
-	return SpdReduceLoad4(uint2(base + uint2(0, 0)), uint2(base + uint2(0, 1)), uint2(base + uint2(1, 0)), uint2(base + uint2(1, 1)));
-}
-#endif
 
 float SpdReduceLoadSource(int2 base)
 {
@@ -253,38 +190,6 @@ void SpdDownsampleMip_5(uint2 workGroupID, uint localInvocationIndex, uint mip)
 		SpdStore(int2(workGroupID.xy), v, mip);
 	}
 }
-#if SPD_MAX_MIPS > 6
-void SpdDownsampleMips_6_7(uint x, uint y, uint mips)
-{
-	int2 tex = int2(x * 4 + 0, y * 4 + 0);
-	int2 pix = int2(x * 2 + 0, y * 2 + 0);
-	float v0 = SpdReduceLoad4(tex);
-	SpdStore(pix, v0, 6);
-
-	tex = int2(x * 4 + 2, y * 4 + 0);
-	pix = int2(x * 2 + 1, y * 2 + 0);
-	float v1 = SpdReduceLoad4(tex);
-	SpdStore(pix, v1, 6);
-
-	tex = int2(x * 4 + 0, y * 4 + 2);
-	pix = int2(x * 2 + 0, y * 2 + 1);
-	float v2 = SpdReduceLoad4(tex);
-	SpdStore(pix, v2, 6);
-
-	tex = int2(x * 4 + 2, y * 4 + 2);
-	pix = int2(x * 2 + 1, y * 2 + 1);
-	float v3 = SpdReduceLoad4(tex);
-	SpdStore(pix, v3, 6);
-
-	if (mips <= 7)
-		return;
-	// Values are local to this thread; no barrier is needed.
-
-	float v = SpdReduce4(v0, v1, v2, v3);
-	SpdStore(int2(x, y), v, 7);
-	SpdStoreIntermediate(x, y, v);
-}
-#endif
 
 void SpdDownsampleNextFour(uint x, uint y, uint2 workGroupID, uint localInvocationIndex, uint baseMip, uint mips)
 {
@@ -327,7 +232,7 @@ uint2 ffxRemapForWaveReduction(uint a)
 }
 
 // Output index N writes texture mip N+1.
-void SpdDownsample(uint2 workGroupID, uint localInvocationIndex, uint mips, uint numWorkGroups)
+void SpdDownsample(uint2 workGroupID, uint localInvocationIndex, uint mips)
 {
 	// Map threads to 16x16 coordinates shared by the four tile quadrants.
 	uint2 sub_xy = ffxRemapForWaveReduction(localInvocationIndex % 64);
@@ -336,25 +241,8 @@ void SpdDownsample(uint2 workGroupID, uint localInvocationIndex, uint mips, uint
 	SpdDownsampleMips_0_1(x, y, workGroupID, localInvocationIndex, mips);
 
 	SpdDownsampleNextFour(x, y, workGroupID, localInvocationIndex, 2, mips);
-#if SPD_MAX_MIPS > 6
-	if (mips <= 6)
-		return;
-
-	// Only the last group continues across tile boundaries.
-	if (SpdExitWorkgroup(numWorkGroups, localInvocationIndex))
-		return;
-
-	// Reset the completion counter for the next dispatch.
-	if (localInvocationIndex == 0)
-		SpdCounter.Store(0, 0);
-
-	// The final group reduces texture mip 6 into the remaining levels.
-	SpdDownsampleMips_6_7(x, y, mips);
-
-	SpdDownsampleNextFour(x, y, uint2(0, 0), localInvocationIndex, 8, mips);
-#endif
 }
 
 [numthreads(256, 1, 1)] void main(uint3 WorkGroupId : SV_GroupID, uint LocalThreadIndex : SV_GroupIndex) {
-	SpdDownsample(WorkGroupId.xy, LocalThreadIndex, SpdMipCount, SpdNumWorkGroups);
+	SpdDownsample(WorkGroupId.xy, LocalThreadIndex, SpdParams.MipCount);
 }

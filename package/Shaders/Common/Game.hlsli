@@ -18,7 +18,7 @@
 // by the Inverse Square Lighting feature so callers can switch to the
 // centralized constant without a numeric behavior change. The exact
 // reciprocal of GAME_UNIT_TO_M is 70.028011f.
-#define METRES_TO_UNITS 70.0f
+#define METRES_TO_UNITS 70.0f  // Mirrors LightLimitFix::MetresToUnits
 
 // Wind speed conversions
 #define WIND_RAW_TO_NORMALIZED (1.0f / 255.0f)

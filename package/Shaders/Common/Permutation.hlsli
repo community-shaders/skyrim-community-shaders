@@ -1,6 +1,8 @@
 #ifndef __PERMUTATION_DEPENDENCY_HLSL__
 #define __PERMUTATION_DEPENDENCY_HLSL__
 
+#include "Common/NamespacedCBuffer.hlsli"
+
 namespace Permutation
 {
 
@@ -85,10 +87,9 @@ namespace Permutation
 		static const uint NoSkyScattering = (1 << 9);
 		static const uint IsAurora = (1 << 10);
 		static const uint IsMoon = (1 << 11);
+		static const uint Forward = (1 << 13);  // DCLF: a draw of the engine's blended pass
 		static const uint IsSecunda = (1 << 14);
 		static const uint ProjectedTextureIsSRGB = (1 << 12);
-		static const uint GrassPBR = (1 << 13);
-		static const uint WaterFlowmapAtlas = (1 << 15);
 		static const uint HairNormalFlow = (1 << 16);
 		static const uint LeafCards = (1 << 17);
 	}
@@ -102,30 +103,42 @@ namespace Permutation
 		static const int THLand4HasDisplacement = (1 << 4);
 		static const int THLand5HasDisplacement = (1 << 5);
 		static const int THLandHasDisplacement = (1 << 9);
-		static const int TVMeshVariation = (1 << 10);
-		static const int TerrainNoBlend = (1 << 11);  // the mesh opts out of Terrain Blending
 	}
 
+#if defined(ORG_LATCHED_PERMUTATION)
+	// The block is latched with the draw. ORG_LATCHED_PERMUTATION names the latch, which the shader declares before it includes this.
+	static uint VertexShaderDescriptor = ORG_LATCHED_PERMUTATION.Descriptors.x;
+	static uint PixelShaderDescriptor = ORG_LATCHED_PERMUTATION.Descriptors.y;
+	static uint ExtraShaderDescriptor = ORG_LATCHED_PERMUTATION.Descriptors.z;
+	static uint ExtraFeatureDescriptor = ORG_LATCHED_PERMUTATION.Descriptors.w;
+	static float EffectRadius = ORG_LATCHED_PERMUTATION.EffectRadius;
+	static uint BaseTextureIsWorking = ORG_LATCHED_PERMUTATION.BaseTextureIsWorking;
+	static uint RenderToUI = ORG_LATCHED_PERMUTATION.RenderToUI;
+#elif defined(DCLF_PULLED_ROWS)
+	// DCLF's pulled stages: main assigns these from the draw's pipeline row before anything reads them.
+	static uint VertexShaderDescriptor;
+	static uint PixelShaderDescriptor;
+	static uint ExtraShaderDescriptor;
+	static uint ExtraFeatureDescriptor;
+#else
 	cbuffer PerShader : register(b4)
 	{
-		uint VertexShaderDescriptor;
-		uint PixelShaderDescriptor;
-		uint ExtraShaderDescriptor;
-		uint ExtraFeatureDescriptor;
-
-		float EffectRadius;
-		uint BaseTextureIsWorking;
-		uint RenderToUI;
-		float GrassCanopyHeight;  // Model-space height of the grass mesh being drawn
-
-		// Extended Materials height pyramid slices of the draw's height sources, two 16-bit
-		// slices per component (ExtendedMaterials::HeightPyramidSlice).
-		uint4 HeightPyramidSlices;
-
-		float MaterialEmissiveMultiplier;  // Interior Sun window glow scale for this lighting draw, 1 otherwise
-		float3 PerShaderPadding;
+		uint NSCB(Permutation, VertexShaderDescriptor);
+		uint NSCB(Permutation, PixelShaderDescriptor);
+		uint NSCB(Permutation, ExtraShaderDescriptor);
+		uint NSCB(Permutation, ExtraFeatureDescriptor);
 	};
+	NSCB_ALIAS(Permutation, uint, VertexShaderDescriptor)
+	NSCB_ALIAS(Permutation, uint, PixelShaderDescriptor)
+	NSCB_ALIAS(Permutation, uint, ExtraShaderDescriptor)
+	NSCB_ALIAS(Permutation, uint, ExtraFeatureDescriptor)
+#endif  // DCLF_PULLED_ROWS
 
+#if !defined(ORG_LATCHED_PERMUTATION)
+	// Only the menus' models, which are latched draws, set these.
+	static const uint BaseTextureIsWorking = 0;
+	static const uint RenderToUI = 0;
+#endif
 }
 
 // Scene encoding depends on the draw permutation, so it lives here.

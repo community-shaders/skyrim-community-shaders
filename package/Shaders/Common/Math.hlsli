@@ -62,6 +62,14 @@ namespace Math
 		return v - quadPixel.y * ddy_fine(v);
 	}
 
+	/// @brief Whether the condition holds in any pixel of the quad, read through fine derivatives. Needs uniform control flow.
+	bool QuadAnyTrue(bool condition)
+	{
+		const float row = condition ? 1.0 : 0.0;
+		const float quad = (condition || ddx_fine(row) != 0.0) ? 1.0 : 0.0;
+		return quad != 0.0 || ddy_fine(quad) != 0.0;
+	}
+
 	/// @brief Rebuild blue for a two-channel (BC5 UNORM) tangent-space normal map sample
 	/// @param rawNormal Raw 0..1 normal map sample, before any layer blend or unpack
 	/// @return The sample with blue rebuilt from red and green when blue is exactly 0, otherwise unchanged

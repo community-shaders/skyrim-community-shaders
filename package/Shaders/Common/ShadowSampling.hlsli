@@ -3,6 +3,7 @@
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/Math.hlsli"
+#include "Common/OrgResources.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 
@@ -20,21 +21,15 @@
 #	include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 #endif
 
-// Populated once per frame by Deferred::CopyShadowLightData from BSShadowDirectionalLight.
-// Column-major float4x4 projections so HLSL `mul(proj, float4(pos, 1))` matches the
-// XMMATRIX layout written by XMStoreFloat4x4 on the C++ side.
-struct DirectionalShadowLightData
-{
-	column_major float4x4 ShadowProj[2];
-	column_major float4x4 InvShadowProj[2];
-	float2 EndSplitDistances;
-	float2 StartSplitDistances;
-	float DistantEndSplit;
-	uint3 _pad0;
-	column_major float4x4 DistantShadowProj;
-};
+#include "Common/DirectionalShadowLightData.hlsli"
 
-StructuredBuffer<DirectionalShadowLightData> DirectionalShadowLights : register(t98);
+#if defined(CS_ORG_BINDLESS) && defined(ORG_HEADER_RESOURCES)
+// The frame's one record, as an EXTERN_LATCH entry of the shader's resource list. Deferred writes it on the CPU.
+ORG_RESOURCE(LATCH, DirectionalShadowLightData, DirectionalShadowLight, 98)
+static const DirectionalShadowLightData DirectionalShadowLights[1] = { DirectionalShadowLight };
+#else
+ORG_HEADER_SRV(StructuredBuffer<DirectionalShadowLightData>, DirectionalShadowLights, 98)
+#endif
 
 #if defined(VOLUMETRIC_SHADOWS)
 #	include "VolumetricShadows/VolumetricShadows.hlsli"
@@ -61,7 +56,7 @@ namespace ShadowSampling
 #endif
 
 #if defined(CLOUD_SHADOWS)
-		worldShadow *= CloudShadows::GetCloudShadowMult(positionWS, LinearSampler);
+		worldShadow *= CloudShadows::GetOcclusionShadowMult(positionWS, LinearSampler);
 #endif
 
 		return worldShadow;
@@ -70,7 +65,13 @@ namespace ShadowSampling
 	float Get3DFilteredShadow(float3 positionWS, float3 viewDirection, float2 screenPosition, out float surfaceShadow)
 	{
 #if defined(EFFECT)
-		float viewRayLength = min(Permutation::EffectRadius * 0.2, 256);
+#	if defined(DCLF_BINDLESS)
+		// The object's bound, not the permutation block's: that belongs to the pipeline row.
+		const float effectRadius = DCLFWorldBoundRadius(DCLFObjectIndex);
+#	else
+		const float effectRadius = Permutation::EffectRadius;
+#	endif
+		float viewRayLength = min(effectRadius * 0.2, 256);
 		float3 startPosition = positionWS - viewDirection * viewRayLength;
 		float3 endPosition = positionWS + viewDirection * viewRayLength;
 #elif defined(UNDERWATER)
@@ -101,7 +102,7 @@ namespace ShadowSampling
 		float cloudShadow = 1.0;
 #	if defined(CLOUD_SHADOWS)
 		if (worldShadows)
-			cloudShadow = CloudShadows::GetCloudShadowMult((startPosition + endPosition) * 0.5, LinearSampler);
+			cloudShadow = CloudShadows::GetOcclusionShadowMult((startPosition + endPosition) * 0.5, LinearSampler);
 #	endif
 
 #	if defined(TERRAIN_SHADOWS)

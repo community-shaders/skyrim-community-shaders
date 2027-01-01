@@ -59,7 +59,7 @@ namespace Lightning
 	}
 	float2 CloudMask(float3 worldPosition, float height, float potential)
 	{
-		// Explicit components avoid dynamically indexed local writes in FXC's rolled cloud march.
+		// Explicit components avoid dynamically indexed local writes in the cloud march.
 		const float active = SourceMask(SharedData::physSkyData.lightningPositionRadius,
 			SharedData::physSkyData.lightningPhotometry.w > 0.0, worldPosition, height, potential);
 		const float pending = SourceMask(SharedData::physSkyData.lightningPreparationPositionRadius,

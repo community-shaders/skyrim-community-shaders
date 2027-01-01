@@ -5,10 +5,11 @@
 #include "Common/ColorManagement.hlsli"
 #include "Common/Game.hlsli"
 #include "Common/Math.hlsli"
+#include "Common/OrgResources.hlsli"
+#include "Common/PhysicalSky/ShadowVolume.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/ViewAtmosphere.hlsli"
-#include "PhysicalSky/ShadowVolume.hlsli"
 
 #if defined(CLOUD_SHADOWS)
 #	include "CloudShadows/CloudShadows.hlsli"
@@ -23,42 +24,25 @@ namespace PhysSky
 {
 #endif
 
-#ifdef PS_PREPASS_SAMPLERS
-	SamplerState SampTr : register(s0);  // in lighting, use shadow
-	SamplerState SampSv : register(s1);  // in lighting, use color
-	SamplerState SampNoise : register(s2);
-#endif
-
+// The pixel stages' registers. An ORG build with ORG_HEADER_RESOURCES reads them by the OrgHandle_<name> it declares.
 #ifdef PS_SKY_SAMPLERS
-	SamplerState SampTr : register(s3);
-	SamplerState SampSv : register(s4);
+	ORG_HEADER_SAMPLER(SamplerState, SampTr, 3)
+	ORG_HEADER_SAMPLER(SamplerState, SampSv, 4)
 #endif
 
-#ifdef PS_DEFERRED_SAMPLERS
-	SamplerState SampSv : register(s1);
-#endif
-
-#ifdef PS_PREPASS_RSRCS
-#	ifndef PS_NO_RSRCS
-	Texture2D<float4> TexTrLut : register(t0);
-	Texture2D<float4> TexMsLut : register(t1);
-	Texture2D<float4> TexSvLut : register(t2);
-	Texture3D<float4> TexApLut : register(t3);
+#ifndef PS_PREPASS_RSRCS
+	ORG_HEADER_SRV(Texture2D<float4>, TexTrLut, 61)
+	ORG_HEADER_SRV(Texture2D<float4>, TexSvLut, 62)
+	ORG_HEADER_SRV(Texture3D<float4>, TexApLut, 63)
+	ORG_HEADER_SRV(Texture2D<unorm float>, TexApShadow, 64)
+// Bound only for shaders that define PHYSSKY_CACHED_DIRLIGHT_TR, so the others need no handle of it.
+#	if defined(PHYSSKY_CACHED_DIRLIGHT_TR)
+	ORG_HEADER_SRV(Texture2D<float4>, TexDirLightTr, 54)
 #	endif
-#elif defined(PS_DEFERRED_RSRCS)
-Texture3D<float4> TexApLut : register(t16);
-Texture2D<unorm float> TexApShadow : register(t17);
-#else
-Texture2D<float4> TexTrLut : register(t61);
-Texture2D<float4> TexSvLut : register(t62);
-Texture3D<float4> TexApLut : register(t63);
-Texture2D<unorm float> TexApShadow : register(t64);
-// Bound only for shaders that define PHYSSKY_CACHED_DIRLIGHT_TR.
-Texture2D<float4> TexDirLightTr : register(t54);
-Texture2D<float4> TexSkyTail : register(t66);
+	ORG_HEADER_SRV(Texture2D<float4>, TexSkyTail, 66)
 #endif
 
-#include "PhysicalSky/DiskPhase.hlsli"
+#include "Common/PhysicalSky/DiskPhase.hlsli"
 
 	static const float RCP_PI = 1 / Math::PI;  // PI
 	static const float AP_MAX_DIST = 40000.0f / GAME_UNIT_TO_M;
@@ -290,22 +274,6 @@ Texture2D<float4> TexSkyTail : register(t66);
 
 	namespace Phase
 	{
-		float HG(float cos_theta, float g)
-		{
-			static const float scale = .25 * RCP_PI;
-			const float g2 = g * g;
-
-			float num = (1.0 - g2);
-			float denom = pow(abs(1.0 + g2 - 2.0 * g * cos_theta), 1.5);
-
-			return scale * num / denom;
-		}
-
-		float HGDualLobe(float cos_theta, float g_0, float g_1, float w)
-		{
-			return lerp(HG(cos_theta, g_0), HG(cos_theta, g_1), w);
-		}
-
 		float CornetteShanks(float cos_theta, float g)
 		{
 			static const float scale = .375 * RCP_PI;
@@ -315,69 +283,6 @@ Texture2D<float4> TexSkyTail : register(t66);
 			float denom = (2.0 + g2) * pow(abs(1.0 + g2 - 2.0 * g * cos_theta), 1.5);
 
 			return scale * num / denom;
-		}
-
-		float Draine(float cos_theta, float g, float alpha)
-		{
-			static const float scale = .25 * RCP_PI;
-			const float g2 = g * g;
-
-			float num = (1.0 - g2) * (1.0 + alpha * cos_theta * cos_theta);
-			float denom = pow(abs(1.0 + g2 - 2.0 * g * cos_theta), 1.5) * (1.0 + alpha * (1.0 + 2.0 * g2) * .333333333333333);
-
-			return scale * num / denom;
-		}
-
-		// https://www.shadertoy.com/view/tl33Rn
-		float smoothstep_unchecked(float x) { return (x * x) * (3.0 - x * 2.0); }
-		float smoothbump(float a, float r, float x) { return 1.0 - smoothstep_unchecked(min(abs(x - a), r) / r); }
-		float powerful_scurve(float x, float p1, float p2) { return pow(1.0 - pow(1.0 - saturate(x), p2), p1); }
-		float3 CloudFit(float cos_theta)
-		{
-			float x = acos(cos_theta);
-			float x2 = max(0., x - 2.45) / (Math::PI - 2.15);
-			float x3 = max(0., x - 2.95) / (Math::PI - 2.95);
-			float y = (exp(-max(x * 1.5 + 0.0, 0.0) * 30.0)         // front peak
-			           + smoothstep(1.7, 0., x) * 0.45 * 0.8        // front ramp
-			           + smoothbump(0.4, 0.5, cos_theta) * 0.02     // front bump middle
-			           - smoothstep(1., 0.2, x) * 0.06              // front ramp damp wave
-			           + smoothbump(2.18, 0.20, x) * 0.06           // first trail wave
-			           + smoothstep(2.28, 2.45, x) * 0.18           // trailing piece
-			           - powerful_scurve(x2 * 4.0, 3.5, 8.) * 0.04  // trail
-			           + x2 * -0.085 + x3 * x3 * 0.1);              // trail peak
-
-			float3 ret = y;
-			// spectralize a bit
-			ret = lerp(ret, ret + 0.008 * 2., smoothstep(0.94, 1., cos_theta) * sin(x * 10. * float3(8, 4, 2)));
-			ret = lerp(ret, ret - 0.008 * 2., smoothbump(-0.7, 0.14, cos_theta) * sin(x * 20. * float3(8, 4, 2)));   // fogbow
-			ret = lerp(ret, ret - 0.008 * 5., smoothstep(-0.994, -1., cos_theta) * sin(x * 30. * float3(3, 4, 2)));  // glory
-
-			// scale and offset should be tweaked so integral on sphere is 1
-			ret += 0.13 * 1.4;
-			return ret * 3.9 * 0.25 * RCP_PI;  // Edit: additonal 1/4pi to be consistent with the rest
-		}
-
-		// numerical fit https://www.shadertoy.com/view/4sjBDG
-		float ThomasSchander(float costh)
-		{
-			// This function was optimized to minimize (delta*delta)/reference in order to capture
-			// the low intensity behavior.
-			float bestParams[10];
-			bestParams[0] = 9.805233e-06;
-			bestParams[1] = -6.500000e+01;
-			bestParams[2] = -5.500000e+01;
-			bestParams[3] = 8.194068e-01;
-			bestParams[4] = 1.388198e-01;
-			bestParams[5] = -8.370334e+01;
-			bestParams[6] = 7.810083e+00;
-			bestParams[7] = 2.054747e-03;
-			bestParams[8] = 2.600563e-02;
-			bestParams[9] = -4.552125e-12;
-
-			float p1 = costh + bestParams[3];
-			float4 expValues = exp(float4(bestParams[1] * costh + bestParams[2], bestParams[5] * p1 * p1, bestParams[6] * costh, bestParams[9] * costh));
-			float4 expValWeight = float4(bestParams[0], bestParams[4], bestParams[7], bestParams[8]);
-			return dot(expValues, expValWeight) * 0.25;
 		}
 
 		float Rayleigh(float cos_theta)
@@ -393,10 +298,12 @@ Texture2D<float4> TexSkyTail : register(t66);
 	{
 		if (ViewAtmosphere::Enabled())
 			return 0.0;
-		return TexApShadow[pxCoord];
+		// Render-sized under an upscaler: a pixel past the render rectangle has no shadow.
+		uint2 dimensions;
+		TexApShadow.GetDimensions(dimensions.x, dimensions.y);
+		return all(pxCoord < dimensions) ? TexApShadow[pxCoord] : 0.0;
 	}
 
-#	ifndef PS_DEFERRED_RSRCS
 	float3 SampleSky(float3 viewDir, float shadow, SamplerState sampSv)
 	{
 		uint2 skyDims;
@@ -447,11 +354,11 @@ Texture2D<float4> TexSkyTail : register(t66);
 	{
 		if (!SharedData::physSkyData.directionalLightEnabled)
 			return 1.0;
-#		if defined(PHYSSKY_CACHED_DIRLIGHT_TR) && !defined(PS_DEFERRED_RSRCS) && !defined(PS_PREPASS_RSRCS)
+#	if defined(PHYSSKY_CACHED_DIRLIGHT_TR)
 		return TexDirLightTr.Load(int3(0, 0, 0)).rgb;
-#		else
+#	else
 		return SampleTr(GetDirLightBodyDir(), samp, SharedData::physSkyData.diskAngularRadius.w);
-#		endif
+#	endif
 	}
 
 	float3 SampleViewCelestialTr(float3 direction, SamplerState samp)
@@ -468,7 +375,7 @@ Texture2D<float4> TexSkyTail : register(t66);
 		return lerp(1.0, SampleAtmosphereLightTr(TexTrLut, samp, origin + direction * AP_MAX_DIST, direction), data.trMix);
 	}
 
-#		if defined(CLOUD_SHADOWS) && defined(CLOUDS) && defined(PS_SKY_SAMPLERS)
+#	if defined(CLOUD_SHADOWS) && defined(CLOUDS) && defined(PS_SKY_SAMPLERS)
 	float3 RelightCloud(float4 baseColor, float3 viewDir, float3 cloudPosWS, SamplerState sampTr, SamplerState sampCube)
 	{
 		if (baseColor.w <= 0)
@@ -476,10 +383,11 @@ Texture2D<float4> TexSkyTail : register(t66);
 
 		SharedData::PhysSkyData data = SharedData::physSkyData;
 
+		// The body lighting the scene, not the swinging shadow direction.
 		float3 dirLightDir = GetDirLightBodyDir();
 		float3 dirLightColor = SharedData::DirLightColor;
 
-		// TODO: planet shadowing
+		// No planet shadowing: the clouds' direct light is only attenuated by the atmosphere.
 
 		float3 trAtmos = SampleAtmosphereLightTr(TexTrLut, sampTr, cloudPosWS + float3(0, 0, data.zCameraPlanet), dirLightDir, data.diskAngularRadius.w);
 		trAtmos = lerp(1, trAtmos, data.trMix);
@@ -531,7 +439,7 @@ Texture2D<float4> TexSkyTail : register(t66);
 			float directSingleScatter = 0.9 * cloudOpticalDepth * exp(-0.75 * cloudOpticalDepth);
 			cloudColor += baseColor.xyz * dirLightColor * forwardMiePhase * silverSingleScatter * directVisibility * data.silverLiningMix * data.cloudRelightMix;
 
-#			if defined(IBL)
+#		if defined(IBL)
 			if (SharedData::iblSettings.EnableIBL) {
 				float3 cloudAmbientDir = normalize(-viewDir);
 				float skyVisibility = saturate(cloudAmbientDir.z * 0.5 + 0.5) * exp(-cloudOpticalDepth);
@@ -550,17 +458,16 @@ Texture2D<float4> TexSkyTail : register(t66);
 				float iblFill = baseColor.a * exp(-0.35 * cloudOpticalDepth) * lerp(0.25, 1.0, 1.0 - directVisibility);
 				cloudColor += baseColor.xyz * iblAmbient * iblFill * data.cloudRelightMix;
 			}
-#			endif
+#		endif
 
 			cloudColor += baseColor.xyz * phaseCloud * directVisibility * directSingleScatter * dirLightColor;
 		}
 
 		return cloudColor;
 	}
-#		endif
 #	endif
 
-	// The skyCoord overloads let a caller share one SkyViewCoord: FXC does not merge copies across branches.
+	// The skyCoord overloads let a caller share one SkyViewCoord.
 	float4 SampleAp(float2 skyCoord, float dist, float shadow, SamplerState sampSv)
 	{
 		if (ViewAtmosphere::Enabled())
@@ -594,27 +501,25 @@ Texture2D<float4> TexSkyTail : register(t66);
 		return SampleAp(viewDir, dist, GetApShadow(pxCoord), sampSv);
 	}
 
-#	ifndef PS_PREPASS_RSRCS
-	Texture2D<float4> TexLightningChannels : register(t113);
-	TextureCube<float4> TexLightningReflection : register(t109);
+	ORG_HEADER_SRV(Texture2D<float4>, TexLightningChannels, 113)
+	ORG_HEADER_SRV(TextureCube<float4>, TexLightningReflection, 109)
 	// Volumetric cloud main-view result and shadow volume. Pixel shaders use t110-t112 to avoid feature texture conflicts.
-#		if defined(PS_DEFERRED_RSRCS)
-	Texture2D<float> TexVolTr : register(t18);
-	Texture2D<float4> TexVolLum : register(t19);
-	Texture3D<float> TexShadowVolume : register(t20);
-#		else
-	Texture2D<float> TexVolTr : register(t110);
-	Texture2D<float4> TexVolLum : register(t111);
-	Texture3D<float> TexShadowVolume : register(t112);
-	TextureCube<float> TexVolCubeTr : register(t114);
-	TextureCube<float4> TexVolCubeLum : register(t115);
-	TextureCube<float4> TexVolCubeDepth : register(t67);
-#		endif
+	ORG_HEADER_SRV(Texture2D<float>, TexVolTr, 110)
+	ORG_HEADER_SRV(Texture2D<float4>, TexVolLum, 111)
+	ORG_HEADER_SRV(Texture3D<float>, TexShadowVolume, 112)
+	ORG_HEADER_SRV(TextureCube<float>, TexVolCubeTr, 114)
+	ORG_HEADER_SRV(TextureCube<float4>, TexVolCubeLum, 115)
+	ORG_HEADER_SRV(TextureCube<float4>, TexVolCubeDepth, 67)
 
 	// The screen-space cloud targets only exist while volumetric clouds are enabled.
 	float3 CompositeVolumetricClouds(float3 color, uint2 pxCoord)
 	{
 		if (!SharedData::physSkyData.enableVolumetricClouds)
+			return color;
+		// Render-sized under an upscaler: a pixel past the render rectangle is outside the frame's image.
+		uint2 dimensions;
+		TexVolLum.GetDimensions(dimensions.x, dimensions.y);
+		if (any(pxCoord >= dimensions))
 			return color;
 		const float4 cloud = TexVolLum[pxCoord];
 		const float3 channel = !ViewAtmosphere::Enabled() && SharedData::physSkyData.lightningColorIntensity.w > 0.0 ? TexLightningChannels[pxCoord].rgb : 0.0;
@@ -643,7 +548,6 @@ Texture2D<float4> TexSkyTail : register(t66);
 		return ColorManagement::SceneColor::ScaleByLinear(color, volTr);
 	}
 
-#		ifndef PS_DEFERRED_RSRCS
 	float3 CompositeVolumetricCloudsCube(float3 color, float3 viewDir, float2 skyCoord, SamplerState samp)
 	{
 		// Celestial layers are drawn over the already-composited sky. Only occlude
@@ -699,7 +603,6 @@ Texture2D<float4> TexSkyTail : register(t66);
 	{
 		return CompositeReflectionMedium(color, viewDir, SkyViewCoord(viewDir), distance, samp, skyRay);
 	}
-#		endif
 
 	float3 CompositeAerialPerspective(float3 color, float3 viewDir, uint2 pxCoord, float dist, SamplerState sampSv)
 	{
@@ -734,7 +637,6 @@ Texture2D<float4> TexSkyTail : register(t66);
 		return CompositeAerialPerspective(color, SkyViewCoord(viewDir), screenPos, screenUv, dist, sampSv);
 	}
 
-#		ifndef PS_DEFERRED_RSRCS
 	float3 CompositeAerialPerspectiveReflection(float3 color, float3 viewDir, float2 skyCoord, float dist, SamplerState sampSv)
 	{
 		if (ViewAtmosphere::ReflectionEnabled())
@@ -752,9 +654,6 @@ Texture2D<float4> TexSkyTail : register(t66);
 	{
 		return CompositeAerialPerspectiveReflection(color, viewDir, SkyViewCoord(viewDir), dist, sampSv);
 	}
-#		endif
-
-#	endif
 
 #endif
 
@@ -769,11 +668,18 @@ Texture2D<float4> TexSkyTail : register(t66);
 
 	// Clouded / clear incident radiance, computed before reflection fog. This
 	// diffuse transport estimate is independent of the finite direct-shadow box.
-	Texture2D<float4> TexCloudDiffuseTransport : register(t70);
+	// An ORG pass that lists it as an EXTERN entry defines PS_CLOUD_TRANSPORT_EXTERN (LutGen's SKY_TAIL).
+#if defined(CS_ORG_BINDLESS) && defined(PS_CLOUD_TRANSPORT_EXTERN)
+	static Texture2D<float4> TexCloudDiffuseTransport = ResourceDescriptorHeap[OrgHandle_TexCloudDiffuseTransport];
+#else
+Texture2D<float4> TexCloudDiffuseTransport : register(t70);
+#endif
 	float3 GetCloudDiffuseTransmittance(float3 worldPosAbs)
 	{
 		const SharedData::PhysSkyData data = SharedData::physSkyData;
-		if (!data.enableVolumetricClouds || data.volCloudLowThickness <= 0.0)
+		// One relational test: an early return behind an || with a negation miscompiles on AMD RDNA2.
+		const float lowThickness = data.enableVolumetricClouds ? data.volCloudLowThickness : 0.0;
+		if (lowThickness <= 0.0)
 			return 1.0;
 		const float4 transport = TexCloudDiffuseTransport.Load(int3(0, 1, 0));
 		if (transport.w == 0.0)
@@ -783,7 +689,7 @@ Texture2D<float4> TexSkyTail : register(t66);
 		return lerp(saturate(transport.rgb), 1.0, aboveCloud);
 	}
 
-#if !defined(PS_DEFERRED_RSRCS) && (!defined(PS_PREPASS_RSRCS) || defined(PS_ENABLE_DIRLIGHT_TRANSMITTANCE))
+#if !defined(PS_PREPASS_RSRCS) || defined(PS_ENABLE_DIRLIGHT_TRANSMITTANCE)
 	float4 GetShadowVolumeSample(float3 posRelative, float3 sunDir)
 	{
 		SharedData::PhysSkyData data = SharedData::physSkyData;
@@ -803,7 +709,9 @@ Texture2D<float4> TexSkyTail : register(t66);
 		SharedData::PhysSkyData data = SharedData::physSkyData;
 		float3 transmittance = 1.0;
 
-		if (!data.enableVolumetricClouds || data.volCloudLowThickness <= 0)
+		// One relational test: an early return behind an || with a negation miscompiles on AMD RDNA2.
+		const float lowThickness = data.enableVolumetricClouds ? data.volCloudLowThickness : 0.0;
+		if (lowThickness <= 0.0)
 			return transmittance;
 
 		float3 posRelative = worldPosAbs;

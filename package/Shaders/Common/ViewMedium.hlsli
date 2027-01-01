@@ -4,11 +4,17 @@
 #include "Common/ViewAtmosphere.hlsli"
 
 #ifdef PHYSICAL_SKY
-#	include "PhysicalSky/Common.hlsli"
+#	include "Common/PhysicalSky/Common.hlsli"
 #endif
 
 #ifdef MEDIUM_COMPOSITE
-Texture2D<float4> TexMediumCloudDepth : register(t41);
+ORG_HEADER_SRV(Texture2D<float4>, TexMediumCloudDepth, 41)
+#elif defined(DCLF_BINDLESS)
+// DCLF's pixel object rows hold t116, so its draws read the cloud depth at t105.
+Texture2D<float4> TexMediumCloudDepth : register(t105);
+#elif defined(ORG_HEADER_RESOURCES)
+// The includer declares the handle (Common/PhysicalSkyOrgHandles.hlsli).
+ORG_HEADER_SRV(Texture2D<float4>, TexMediumCloudDepth, 116)
 #else
 Texture2D<float4> TexMediumCloudDepth : register(t116);
 #endif
@@ -43,17 +49,17 @@ namespace ViewMedium
 	ViewAtmosphere::Medium SampleViewMedium(float3 position, float2 screenUV, SamplerState samplerState, bool fullCloudRay, float cloudFadeShare)
 	{
 		if (fullCloudRay && ViewAtmosphere::Enabled())
-			position = normalize(position) * ViewAtmosphere::Data[0].grids[2].depth.y;
+			position = normalize(position) * VIEW_ATMOSPHERE_PARAMETERS.grids[2].depth.y;
 		ViewAtmosphere::Medium medium = SampleHeightMedium(position, screenUV, samplerState);
 
 #ifdef PHYSICAL_SKY
-		if (!SharedData::physSkyData.enabled || !SharedData::physSkyData.enableVolumetricClouds)
+		// One compare: after an `||` of the two flags AMD's RDNA2 compiler takes `enabled` for false in the rest of the shader.
+		if (min(uint(SharedData::physSkyData.enabled), uint(SharedData::physSkyData.enableVolumetricClouds)) == 0u)
 			return medium;
-		const float2 uv = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(screenUV);
-		uint2 dimensions;
-		TexMediumCloudDepth.GetDimensions(dimensions.x, dimensions.y);
-		const float2 maximum = max(floor(float2(dimensions) * FrameBuffer::DynamicResolutionParams1.xy) - 0.5, 0.5);
-		const float2 sampleUv = clamp(uv * float2(dimensions), 0.5, maximum) / float2(dimensions);
+		// Kept half a texel inside the cloud targets, which are the screen's size.
+		const float2 screenSize = SharedData::BufferDim.xy;
+		const float2 maximum = max(floor(screenSize) - 0.5, 0.5);
+		const float2 sampleUv = clamp(screenUV * screenSize, 0.5, maximum) / screenSize;
 		const float4 metadata = TexMediumCloudDepth.SampleLevel(samplerState, sampleUv, 0);
 		const float cloudDistance = metadata.x * 1000.0 / GAME_UNIT_TO_M;
 		const float distance = length(position);
