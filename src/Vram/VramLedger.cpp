@@ -334,7 +334,7 @@ namespace Vram
 			for (const auto& [what, bytes] : a_graph.driver)
 				lines.push_back({ "Driver: " + what, bytes, Kind::Opaque, 2, "from the driver's device memory report; part of the line above" });
 			if (a_graph.driverDeviceMemory) {
-				std::int64_t rest = opaque;
+				std::int64_t rest = opaque - Signed(side);
 				for (const auto& [what, bytes] : a_graph.driver)
 					rest -= Signed(bytes);
 				const std::int64_t others = Signed(a_graph.driverDeviceMemory) - Signed(a_graph.ledgerBytes);
