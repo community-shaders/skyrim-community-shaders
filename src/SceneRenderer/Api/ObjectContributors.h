@@ -17,6 +17,7 @@ namespace RE
 {
 	class BSFadeNode;
 	class BSGeometry;
+	class BSShaderMaterial;
 	class BSShaderProperty;
 	class NiNode;
 	class TESObjectREFR;
