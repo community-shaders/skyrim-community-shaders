@@ -402,7 +402,7 @@ struct VolumetricCloudsPasses::Impl
 	// The screen histories are two sets: a run writes the current slot and reads the other.
 	std::uint32_t slot = 0;
 	std::uint32_t writtenSlot = 0;            // by the last commit
-	std::optional<std::uint32_t> queryStamp;  // of the last lightning query
+	std::optional<std::uint32_t> queryStamp;  // of the last lightning query, once submitted
 	VoxelLightingMaps voxelLightingMaps;      // what the last PlanLighting saw bound
 	ShadowVolumeKey shadowKey;                // what the raw shadow volume was last marched from
 	float3 shadowIncrement{};                 // and its step, from which the resample takes its sub-voxel offsets
@@ -460,7 +460,7 @@ struct VolumetricCloudsPasses::Impl
 		if (frame.boundary)
 			gate->OpenDraw(kBoundary, PhysicalSky::kCloudBoundaryCells * PhysicalSky::kCloudBoundaryCells * 6u, 2);
 		if (frame.query)
-			queryStamp = stamp;
+			frame.marks.push_back([this, stamp] { queryStamp = stamp; });
 		done.marks = std::move(frame.marks);
 		pending.reset();
 	}

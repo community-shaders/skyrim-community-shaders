@@ -323,6 +323,8 @@ bool VolumetricCloudsPasses::QueueLightningQuery()
 	if (!impl || !impl->pending)
 		return false;
 	impl->pending->query = true;
+	// An older query's stamp would take its candidates for this one's, also when this run is dropped.
+	impl->queryStamp.reset();
 	impl->Open(*impl->pending, kLightningQuery, 1);
 	return true;
 }
