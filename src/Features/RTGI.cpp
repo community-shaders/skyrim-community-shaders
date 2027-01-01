@@ -700,8 +700,10 @@ void RTGI::SetupResources()
 		failedLoadedMessage = T("feature.rtgi.problem_memory", "Not running: out of graphics memory. See the log.");
 		logger::error("[RTGI] {} {}", failedLoadedMessage, error.what());
 		ReleaseResources();
-		if (tracker)
+		if (tracker) {
 			tracker->Stop();
+			tracker->EndFrame();  // Reset is not called from now on
+		}
 		UseGameOcclusion(true);
 		KeepReflectionPass(false);
 		globals::shaderCache->Clear();  // They were compiled for RTGI
