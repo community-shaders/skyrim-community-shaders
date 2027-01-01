@@ -102,13 +102,14 @@ namespace
 	{
 		ParkGate gate;
 		gate.StartOrResume();
-		std::atomic<bool> entered{ false }, answered{ false }, left{ false };
+		std::atomic<bool> entered{ false }, answered{ false }, leaving{ false }, worked{ false }, left{ false };
 		std::thread renderer([&] {
 			gate.EnterDialog();
 			entered.store(true);
-			while (!answered.load())
-				std::this_thread::sleep_for(100us);
+			answered.wait(false);
+			leaving.store(true);
 			gate.LeaveDialog();
+			Require(worked.load(), "the thread left the dialog during the close's work");
 			left.store(true);
 			gate.StandIfAsked([] {});
 		});
@@ -117,8 +118,13 @@ namespace
 		gate.ParkForClose();
 		gate.Park();  // a later producer does not wait for the dialog either
 		answered.store(true);
-		std::this_thread::sleep_for(20ms);
-		Require(!left.load(), "the thread left the dialog during the close's work");
+		answered.notify_one();
+		while (!leaving.load())
+			std::this_thread::yield();
+		// The close's work, which leaves the thread room to go on if nothing holds it.
+		for (int i = 0; i < 100; ++i)
+			std::this_thread::yield();
+		worked.store(true);
 		gate.EndClose();
 		while (!left.load())
 			std::this_thread::yield();
@@ -134,5 +140,6 @@ int main()
 	NothingToWaitFor();
 	ParkersTogether();
 	PublishesMeanwhile();
-	CloseInDialog();
+	for (int round = 0; round < 200; ++round)
+		CloseInDialog();
 }
