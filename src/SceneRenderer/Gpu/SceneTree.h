@@ -845,10 +845,12 @@ namespace SceneRenderer::ScenePublish
 				LetGoOf(a_at, held);
 				Carry(a_at, a_object.reference);
 			}
-			if ((was ^ entry.kind) & (kWatchedKinds | SceneCapture::kKindGeometry)) {
+			const bool sorts = ((was ^ entry.kind) & (kWatchedKinds | SceneCapture::kKindGeometry)) != 0;
+			if (sorts)
 				moved.push_back(entry.key);
+			// A reference of its own makes a plain object watched, and then the references above it list it too.
+			if (sorts || held != a_object.reference)
 				MarkAbove(a_at);
-			}
 		}
 		void Remove(std::uint32_t a_at)
 		{
