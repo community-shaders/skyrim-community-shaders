@@ -44,14 +44,15 @@ namespace Input::Thread
 		struct State
 		{
 			Seqlock<Sample> published;
-			std::atomic<Source> source{ Source::None };  // for the game's poll, set before appliedRaw
+			std::atomic<Source> source{ Source::None };  // for the game's poll, set before applied
 			std::atomic<void*> newDevice{ nullptr };     // the game's new mouse with a reference, until the thread takes both
 			std::atomic<void*> oldDevice{ nullptr };     // the thread's last mouse with its reference, for the poll to release
 			void* givenDevice = nullptr;                 // the last mouse the game's poll gave. The poll's own
 			bool acquired = false;                       // by the poll. The poll's own
 			HANDLE wake = nullptr;
-			std::atomic<bool> wantRaw{ true };
-			std::atomic<bool> appliedRaw{ true };  // as the thread last applied wantRaw
+			// The source asked for, as the number of the request. Each request switches, so the odd ones ask for DirectInput.
+			std::atomic<std::uint32_t> asked{ 0 };
+			std::atomic<std::uint32_t> applied{ 0 };  // the request the thread has finished
 		};
 
 		State& Get()
@@ -59,6 +60,8 @@ namespace Input::Thread
 			static State state;
 			return state;
 		}
+
+		bool AsksRaw(std::uint32_t a_request) { return a_request % 2 == 0; }
 
 		double Frequency()
 		{
@@ -369,12 +372,12 @@ namespace Input::Thread
 			PollPad(a_worker, now);
 
 			TakeDevice(a_worker);
-			if (const bool want = state.wantRaw.load(std::memory_order_acquire); want != state.appliedRaw.load(std::memory_order_relaxed)) {
-				if (want)
+			if (const auto asked = state.asked.load(std::memory_order_acquire); asked != state.applied.load(std::memory_order_relaxed)) {
+				if (AsksRaw(asked))
 					UseRawInput(a_worker, now);
 				else
 					UseDirectInput(a_worker);
-				state.appliedRaw.store(want, std::memory_order_release);
+				state.applied.store(asked, std::memory_order_release);
 			}
 			if (sample.source == Source::DirectInput)
 				ReadFallback(a_worker);
@@ -479,12 +482,13 @@ namespace Input::Thread
 	void SetRawInput(bool a_rawInput)
 	{
 		auto& state = Get();
-		if (state.wantRaw.load(std::memory_order_relaxed) == a_rawInput)
+		const auto asked = state.asked.load(std::memory_order_relaxed);
+		if (AsksRaw(asked) == a_rawInput)
 			return;
 		// Unacquire removes the mouse's Raw Input registration, so it goes before the thread registers.
 		if (a_rawInput && std::exchange(state.acquired, false))
 			CallDevice(state.givenDevice, kUnacquire);
-		state.wantRaw.store(a_rawInput, std::memory_order_release);
+		state.asked.store(asked + 1, std::memory_order_release);
 		Wake();
 	}
 
@@ -503,8 +507,9 @@ namespace Input::Thread
 			if (auto* unused = state.newDevice.exchange(a_device, std::memory_order_acq_rel))
 				CallDevice(unused, kRelease);
 		}
-		// Not while the thread is still switching, when it removes or makes its Raw Input registration.
-		const bool switching = state.appliedRaw.load(std::memory_order_acquire) != state.wantRaw.load(std::memory_order_relaxed);
+		// Not while the thread is still switching, when it removes or makes its Raw Input registration. By the request's number and not by the source: the
+		// thread may be at work on a request that was taken back since.
+		const bool switching = state.applied.load(std::memory_order_acquire) != state.asked.load(std::memory_order_relaxed);
 		// DI_OK (0) and S_FALSE (1, already acquired) are success, as the engine takes them.
 		if (!switching && state.source.load(std::memory_order_acquire) == Source::DirectInput)
 			state.acquired = CallDevice(a_device, kAcquire) <= 1;
