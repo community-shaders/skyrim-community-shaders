@@ -462,6 +462,7 @@ static const uint kDCLFRecordAlphaBlended = 1u << 1;       // Mirrors kRecordAlp
 static const uint kDCLFRecordMeshVariation = 1u << 3;      // Mirrors kRecordMeshVariation. Terrain Variation's
 static const uint kDCLFRecordNoGroundBlend = 1u << 4;      // Mirrors kRecordNoGroundBlend. Extended Materials'
 static const uint kDCLFRecordSuppressEmittance = 1u << 3;  // Mirrors kRecordEffectSuppressEmittance. An effect draw's
+static const uint kDCLFRecordUntestedAlphaRef = 1u << 4;   // Mirrors kRecordEffectUntestedAlphaRef. A blood effect draw's
 static const float kDCLFDecalDepthNudge = 1.0 / 1048576.0;
 static const float kDCLFDecalFloatSteps = 4.0;
 float4 DCLFDecalNudged(float4 a_position, uint a_object, float a_near)

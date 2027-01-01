@@ -235,13 +235,15 @@ namespace SceneRenderer
 		       ((a_key.rasterFlags & kRasterTwoSided) ? kRecordRefractionTwoSided : 0u);
 	}
 	// Bits 3-7 are shared by refraction, a program family's records and feature object bits, of which a record has one at most.
+	/** @brief Effect's Blood permutation, whose AlphaTestRef.x is threshold / 255 whatever the alpha test (AE 107527). */
+	inline bool FamilyAlphaRefKey(const PipelineKey& a_key) { return (a_key.passDescriptor & Extensions::FamilyRules(a_key.rasterFlags).records.alphaRefPassBits) != 0; }
 	/** @brief None for a Lighting key. */
 	inline std::uint32_t FamilyRecordFlagsOf(const PipelineKey& a_key, std::uint32_t a_objectFlags)
 	{
-		return (a_objectFlags & kObjectSuppressExternalEmittance) ? Extensions::FamilyRules(a_key.rasterFlags).records.suppressEmittance : 0u;
+		const auto& records = Extensions::FamilyRules(a_key.rasterFlags).records;
+		return ((a_objectFlags & kObjectSuppressExternalEmittance) ? records.suppressEmittance : 0u) |
+		       (!(a_objectFlags & kObjectAlphaTest) && FamilyAlphaRefKey(a_key) ? records.untestedAlphaRef : 0u);
 	}
-	/** @brief Effect's Blood permutation, whose AlphaTestRef.x is threshold / 255 whatever the alpha test (AE 107527). */
-	inline bool FamilyAlphaRefKey(const PipelineKey& a_key) { return (a_key.passDescriptor & Extensions::FamilyRules(a_key.rasterFlags).records.alphaRefPassBits) != 0; }
 	inline float AlphaTestRefOf(std::uint32_t a_objectFlags, const PipelineKey* a_key)
 	{
 		const bool blood = a_key && !(a_objectFlags & kObjectNoBindings) && FamilyAlphaRefKey(*a_key);
