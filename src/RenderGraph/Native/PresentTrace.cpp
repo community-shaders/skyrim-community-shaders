@@ -99,7 +99,11 @@ namespace RenderGraph::Engine::Native::PresentTrace
 						row.callMs, f.gpuWaitMs, f.limiterSleepMs, f.reflexSleepMs, f.movedSleepMs, f.endWaitMs, f.startNs ? ms(f.startNs) : 0.0,
 						f.startNs && end ? static_cast<double>(end - f.startNs) * kMsPerNs : 0.0);
 				}
-				logger::info("[Pacing] present-trace.csv: {} presents", rows.size());
+				out.close();
+				if (out)
+					logger::info("[Pacing] present-trace.csv: {} presents", rows.size());
+				else
+					logger::warn("[Pacing] present-trace.csv could not be written");
 			}
 		};
 
