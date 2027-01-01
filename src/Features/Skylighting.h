@@ -93,9 +93,6 @@ public:
 	/** @brief This frame's zenith capture is in the zenith map. Render owner. */
 	void NoteZenithCopied() { zenith = zenithDrawn; }
 
-	// The sun's shadow mask was drawn at least once, so its cascades hold a map.
-	bool sunMaskDrawn = false;
-
 	// misc parameters
 	uint probeArrayDims[3] = { 256, 256, 128 };
 	float occlusionDistance = 10000.f;

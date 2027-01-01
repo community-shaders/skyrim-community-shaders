@@ -227,7 +227,7 @@ bool Skylighting::UpdatesThisFrame() const
 bool Skylighting::UpdatesProbes() const
 {
 	const auto& passes = SkylightingPasses::Get();
-	return loaded && UpdatesThisFrame() && sunMaskDrawn && !globals::state->isMapMenuOpen && passes.HasClient() && passes.VolumesExist();
+	return loaded && UpdatesThisFrame() && !globals::state->isMapMenuOpen && passes.HasClient() && passes.VolumesExist();
 }
 
 void Skylighting::PlaceSkyOcclusionMap()

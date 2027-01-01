@@ -218,8 +218,7 @@ void SkylightingPasses::Update(const Skylighting& a_feature)
 		return;
 	ProbeRun run{ .zenith = a_feature.zenithFrame };
 	if (a_feature.UpdatesProbes())
-		// Without shadow maps the cascades end at 0, which is fully lit.
-		run.shadows = a_feature.sunMaskDrawn && Deferred::Sun().lit ? Deferred::Sun().light : Deferred::DirectionalShadowLightData{};
+		run.shadows = Deferred::Sun().light;
 	impl->pending.reset();
 	if (run.zenith || run.shadows)
 		impl->pending = run;
