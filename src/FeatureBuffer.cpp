@@ -1,12 +1,16 @@
 #include "FeatureBuffer.h"
 
 #include <array>
+#include <optional>
+#include <tuple>
+#include <type_traits>
 
 #include "Features/AtmosphericOptics.h"
 #include "Features/CloudShadows.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
+#include "Features/ExponentialHeightFog/ExponentialHeightFogPasses.h"
 #include "Features/ExtendedHorizon.h"
 #include "Features/ExtendedMaterials.h"
 #include "Features/ExtendedTranslucency.h"
@@ -29,53 +33,89 @@
 #include "Features/WetnessEffects.h"
 #include "TruePBR.h"
 
-template <class... Ts>
-std::pair<unsigned char*, size_t> _GetFeatureBufferData(Ts... feat_datas)
+namespace
 {
-	// The packed size is a compile-time constant, so reuse one aligned, thread-local buffer
-	// instead of allocating/freeing every UpdateSharedData call. The returned pointer is
-	// non-owning and must NOT be deleted by the caller.
-	static_assert(((sizeof(Ts) % 16 == 0) && ...));
-	constexpr size_t totalSize = (... + sizeof(Ts));
-	alignas(16) static thread_local std::array<unsigned char, totalSize> storage;
-	size_t offset = 0;
+	// The render graph's fog volumes take a new slice count at the next frame boundary, so the readers use the count they have.
+	ViewAtmosphere::GpuSettings ViewAtmosphereBufferData()
+	{
+		auto data = globals::features::viewAtmosphere.GetCommonBufferData();
+		if (const auto slices = ExponentialHeightFogPasses::Get().Slices()) {
+			data.nearSlices = slices->first;
+			data.middleSlices = slices->second;
+		}
+		return data;
+	}
 
-	([&] {
-		*reinterpret_cast<decltype(feat_datas)*>(storage.data() + offset) = feat_datas;
-		offset += sizeof(decltype(feat_datas));
-	}(),
-		...);
+	/** @brief Every feature's block, in the order of FeatureData in SharedData.hlsli. */
+	auto MakeBlocks(bool a_inWorld)
+	{
+		return std::tuple{
+			globals::features::grassLighting.settings,
+			globals::features::extendedMaterials.settings,
+			globals::features::dynamicCubemaps.GetCommonBufferData(),
+			globals::features::terrainShadows.GetCommonBufferData(),
+			globals::features::lightLimitFix.GetCommonBufferData(),
+			globals::features::wetnessEffects.GetCommonBufferData(),
+			globals::features::skylighting.GetCommonBufferData(a_inWorld),
+			globals::features::cloudShadows.GetCommonBufferData(),
+			globals::features::lodBlending.settings,
+			globals::features::hairSpecular.settings,
+			globals::features::terrainVariation.settings,
+			globals::features::ibl.GetCommonBufferData(),
+			globals::features::extendedTranslucency.GetCommonBufferData(),
+			globals::features::linearLighting.GetCommonBufferData(),
+			globals::features::effects11.GetCommonBufferData(),
+			globals::features::terrainBlending.GetCommonBufferData(),
+			globals::features::exponentialHeightFog.GetCommonBufferData(),
+			globals::features::truePBR.settings,
+			globals::features::skin.GetCommonBufferData(),
+			globals::features::extendedHorizon.GetCommonBufferData(),
+			globals::features::physicalSky.cbData,
+			globals::features::realRain.GetCommonBufferData(),
+			ViewAtmosphereBufferData(),
+			globals::features::proceduralSun.GetCommonBufferData(),
+			globals::features::proceduralAurora.GetCommonBufferData(),
+			globals::features::atmosphericOptics.GetCommonBufferData()
+		};
+	}
 
-	return std::make_pair(storage.data(), storage.size());
+	using Blocks = decltype(MakeBlocks(false));
+
+	/**
+	 * @brief The blocks that change between a render's first shared constants and its last. Everything else is a function of the snapshot,
+	 * the settings and the camera, which stand from the render's start. The height fog's volume switch and slice counts can also change,
+	 * in the render that starts or stops the fog volume; the rest of that render keeps the first values.
+	 */
+	void UpdateLateBlocks(Blocks& a_blocks, bool a_inWorld)
+	{
+		// EarlyPrepass moves its light and can switch its map.
+		std::get<TerrainShadows::PerFrame>(a_blocks) = globals::features::terrainShadows.GetCommonBufferData();
+		// EarlyPrepass sizes the shadow cache, and the filter's radius is there only while the world is recorded.
+		std::get<LightLimitFix::PerFrame>(a_blocks) = globals::features::lightLimitFix.GetCommonBufferData();
+		// Only the world has a probe grid.
+		std::get<Skylighting::SkylightingCB>(a_blocks) = globals::features::skylighting.GetCommonBufferData(a_inWorld);
+		// The reflection faces capture the clouds, and their copy is queued after them.
+		std::get<CloudShadows::GpuSettings>(a_blocks).occlusionCurrent = globals::features::cloudShadows.OcclusionCurrent() ? 1.0f : 0.0f;
+	}
+
+	constexpr std::size_t kPackedBytes = []<class... Ts>(std::type_identity<std::tuple<Ts...>>) {
+		static_assert(((sizeof(Ts) % 16 == 0) && ...));
+		return (... + sizeof(Ts));
+	}(std::type_identity<Blocks>{});
 }
 
-std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
+std::span<const std::byte> GetFeatureBufferData(bool a_inWorld, bool a_newRender)
 {
-	return _GetFeatureBufferData(
-		globals::features::grassLighting.settings,
-		globals::features::extendedMaterials.settings,
-		globals::features::dynamicCubemaps.GetCommonBufferData(),
-		globals::features::terrainShadows.GetCommonBufferData(),
-		globals::features::lightLimitFix.GetCommonBufferData(),
-		globals::features::wetnessEffects.GetCommonBufferData(),
-		globals::features::skylighting.GetCommonBufferData(a_inWorld),
-		globals::features::cloudShadows.GetCommonBufferData(),
-		globals::features::lodBlending.settings,
-		globals::features::hairSpecular.settings,
-		globals::features::terrainVariation.settings,
-		globals::features::ibl.GetCommonBufferData(),
-		globals::features::extendedTranslucency.GetCommonBufferData(),
-		globals::features::linearLighting.GetCommonBufferData(),
-		globals::features::effects11.GetCommonBufferData(),
-		globals::features::terrainBlending.settings,
-		globals::features::exponentialHeightFog.GetCommonBufferData(),
-		globals::features::truePBR.settings,
-		globals::features::skin.GetCommonBufferData(),
-		globals::features::extendedHorizon.GetCommonBufferData(),
-		globals::features::physicalSky.cbData,
-		globals::features::realRain.GetCommonBufferData(),
-		globals::features::viewAtmosphere.settings,
-		globals::features::proceduralSun.GetCommonBufferData(),
-		globals::features::proceduralAurora.GetCommonBufferData(),
-		globals::features::atmosphericOptics.GetCommonBufferData());
+	static std::optional<Blocks> blocks;
+	alignas(16) static std::array<std::byte, kPackedBytes> packed;
+	if (a_newRender || !blocks)
+		blocks.emplace(MakeBlocks(a_inWorld));
+	else
+		UpdateLateBlocks(*blocks, a_inWorld);
+	std::apply([](const auto&... a_blocks) {
+		std::size_t offset = 0;
+		((std::memcpy(packed.data() + offset, &a_blocks, sizeof(a_blocks)), offset += sizeof(a_blocks)), ...);
+	},
+		*blocks);
+	return packed;
 }

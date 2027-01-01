@@ -40,8 +40,6 @@ namespace LegacyGraphicsCompatibility
 				  ((1u << 21) | (4u << 17)));
 	static_assert(NormalizeLegacyUtilityDescriptor(1u << 20) == (1u << 20));
 
-	void BindLegacyGrassPerGeometryToPixelShader();
-
 	[[nodiscard]] constexpr std::optional<ImageSpaceSelectorTranslation> GetLegacyImageSpaceSelectorTranslation(
 		RE::ImageSpaceManager::ImageSpaceEffectEnum a_effect) noexcept
 	{
@@ -74,21 +72,6 @@ namespace LegacyGraphicsCompatibility
 			return 1.0F;
 		}
 		return 0.0F;
-	}
-
-	[[nodiscard]] constexpr bool TranslateLegacyImageSpaceConstants(
-		RE::ImageSpaceManager::ImageSpaceEffectEnum a_effect,
-		bool a_imageSpaceEffectUnk88,
-		std::span<float> a_constants) noexcept
-	{
-		const auto translation = GetLegacyImageSpaceSelectorTranslation(a_effect);
-		if (!translation || translation->floatIndex >= a_constants.size()) {
-			return false;
-		}
-
-		a_constants[translation->floatIndex] =
-			ResolveLegacyImageSpaceSelector(*translation, a_imageSpaceEffectUnk88);
-		return true;
 	}
 
 	void Install();

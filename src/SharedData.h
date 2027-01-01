@@ -23,8 +23,8 @@ struct alignas(16) SharedDataCB
 	uint InMapMenu;
 	uint HideSky;
 	float MipBias;
-	float WaterSystemHeight;  // TES::GetWaterHeight in camera-relative Z; -NI_INFINITY when no water body found
-	uint PostWaterComposite;
+	float TerrainMipBias = 0.0f;  // MipBias as eased for the terrain pages (TerrainVT::BiasEase)
+	uint PostWaterComposite;      // ViewAtmosphere::CompositeState
 	uint ResetHistory;
 	uint TonemapOwner;
 	float4 AmbientSHR;
@@ -35,16 +35,13 @@ struct alignas(16) SharedDataCB
 	float RcpPreExposure = 1.0f;
 	float PreviousPreExposure = 1.0f;
 	float PreExposureHistoryRatio = 1.0f;
-	float3 WorldEyePosition;  // Eye of the main world view
-	uint FirstPersonView;     // The first-person pass is drawing
-	float TerrainMipBias;     // MipBias as limited by TerrainVT::LimitMipBias
-	float3 pad0;
 };
 STATIC_ASSERT_ALIGNAS_16(SharedDataCB);
+static_assert(sizeof(SharedDataCB) == 688 && offsetof(SharedDataCB, PreExposureHistoryRatio) == 684, "Common/SharedData.hlsli's SharedData has this layout");
 
 struct SharedLighting
 {
-	const RE::NiLight* directionalLight = nullptr;
+	bool directionalOverridden = false;  // the directional colour is Sky Sync's working-space override: no conversion
 	Util::ColorSpace::LightColor directional;
 	Util::ColorSpace::LightColor sun;
 	Util::ColorSpace::LightColor masser;
