@@ -28,7 +28,8 @@ if(CS_BUILD_TEMPLATE)
     # The packages' include folders count as system folders only for a target that links them.
     target_link_libraries(
         NewFeatureTemplate
-        PRIVATE $<COMPILE_ONLY:$<TARGET_PROPERTY:${PROJECT_NAME},LINK_LIBRARIES>>
+        PRIVATE
+            $<COMPILE_ONLY:$<TARGET_PROPERTY:${PROJECT_NAME},LINK_LIBRARIES>>
     )
     # Its own precompiled header: Clang refuses one built with other defines, and a DLL's sources have <name>_EXPORTS.
     target_precompile_headers(
