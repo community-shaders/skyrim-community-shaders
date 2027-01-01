@@ -201,14 +201,27 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			std::string ownId;            // set when this client registers colour itself, as for HDR's twin
 			rhi::Format colourFormat = rhi::Format::Unknown;
 			rhi::Format depthFormat = rhi::Format::Unknown;
-			std::uint32_t width = 0, height = 0;
 			const GraphResources::Texture2D* declared = nullptr;  // a scratch image's. Its size changes only at adoption
 			// One per instance. Empty when the graph can't draw onto the surface.
 			std::vector<std::shared_ptr<const Slots>> slots;
 
 			bool Drawable() const { return !slots.empty(); }
-			std::uint32_t Width() const { return declared ? declared->Desc().Width : width; }
-			std::uint32_t Height() const { return declared ? declared->Desc().Height : height; }
+			/**
+			 * @brief The size its draws can cover, in the version the frame uses. It is the graph textures' size: kMAIN's engine texture has the
+			 * render size, and the displays draw onto its display-sized twin.
+			 */
+			std::uint32_t Width() const
+			{
+				if (declared)
+					return declared->Desc().Width;
+				return depth ? std::min(colour.Width(), depth.Width()) : colour.Width();
+			}
+			std::uint32_t Height() const
+			{
+				if (declared)
+					return declared->Desc().Height;
+				return depth ? std::min(colour.Height(), depth.Height()) : colour.Height();
+			}
 
 			/** @brief Empties every slot, so an older build's pass on this surface draws nothing more. */
 			void Clear() const
@@ -1081,20 +1094,6 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			return depth >= 0 ? AfterUpscale(FrameAnchors::Depth(static_cast<std::uint32_t>(depth))) : FrameAnchors::Texture{};
 		}
 
-		/** @brief Takes the size a_surface's draws can cover. Its depth may be the smaller one: main depth stands for the display-sized one. */
-		D3D11_TEXTURE2D_DESC TakeSize(Surface& a_surface)
-		{
-			D3D11_TEXTURE2D_DESC desc{};
-			a_surface.colourTexture->GetDesc(&desc);
-			a_surface.width = desc.Width;
-			a_surface.height = desc.Height;
-			if (a_surface.depthTexture && a_surface.depth) {
-				a_surface.width = std::min(a_surface.width, a_surface.depth.Width());
-				a_surface.height = std::min(a_surface.height, a_surface.depth.Height());
-			}
-			return desc;
-		}
-
 		/** @brief Makes the role's surface. It has no passes when the target can't be imported. */
 		std::shared_ptr<Surface> MakeSurface(Role a_role, ID3D11Texture2D* a_colour, DXGI_FORMAT a_format, ID3D11Texture2D* a_depth)
 		{
@@ -1107,9 +1106,8 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			surface->depth = DepthTextureOf(a_depth);
 			if (surface->depth)
 				surface->depthFormat = surface->depth.Format();
-			const auto colourDesc = TakeSize(*surface);
 			logger::info("[ORG] Scaleform: the {} surface: {} ({}x{}, DXGI format {}), depth {}", RoleName(a_role),
-				!surface->ownId.empty() ? surface->ownId : (surface->colour.Id().empty() ? std::string("an engine target") : surface->colour.Id()), colourDesc.Width, colourDesc.Height, static_cast<int>(a_format),
+				!surface->ownId.empty() ? surface->ownId : (surface->colour.Id().empty() ? std::string("an engine target") : surface->colour.Id()), surface->Width(), surface->Height(), static_cast<int>(a_format),
 				surface->depth ? "an engine depth-stencil" : (a_depth ? "not importable" : "none"));
 			if (surface->colour && surface->colourFormat != rhi::Format::Unknown)
 				surface->slots = MakeSlots();
@@ -1180,9 +1178,8 @@ namespace RenderGraph::Engine::Scaleform::Passes
 				return nullptr;
 			surface->colourTexture.copy_from(a_target.texture);
 			surface->depthTexture.copy_from(depthTexture);
-			const auto desc = TakeSize(*surface);
 			logger::info("[ORG] Scaleform: the {} texture was made again ({}x{}); its surface draws it as the slot's next version, nothing is built",
-				RoleName(a_role), desc.Width, desc.Height);
+				RoleName(a_role), surface->Width(), surface->Height());
 			return surface;
 		}
 
