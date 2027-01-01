@@ -401,6 +401,9 @@ namespace SceneRenderer::LatePoses
 			// The last plan's producer may still read its search.
 			.end = [] {
 				auto& s = S();
+				// Made from inUse. A world that ends inside a game half must leave nothing for its ConfirmFrame.
+				s.plan = nullptr;
+				s.scaleOf.clear();
 				for (auto* search : { &s.last, &s.inUse })
 					Snapshot::Retire::PushOwner(std::make_shared<Search>(std::exchange(*search, {}))); },
 			.order = Snapshot::Holders::EndOrder::LatePoses });
