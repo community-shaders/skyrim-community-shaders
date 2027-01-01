@@ -343,9 +343,10 @@ namespace SceneRenderer
 				a_out.forwardDepthWrite = false;
 			}
 
-			// Blended geometry and a fading pass (hint 9) draw after the deferred composite, as the engine's blended draw (AE 106585) does, with write
-			// mode 11. The engine never writes their depth, so faded actors rely on draw order to hide their own back parts. No fixed order hides
-			// both hair behind a head and a mouth inside it, so a fading part writes depth as its opaque pass would.
+			// Blended geometry (hint 1) and a fading pass (hint 9) draw after the deferred composite, with write mode 11. As in the engine, kZBufferTest
+			// and kZBufferWrite decide whether blended geometry tests and writes depth: AE 106585 sets both on, and SetupGeometry (AE 107300) turns off
+			// what the property lacks. The engine only tests depth for a fading pass (AE 106584), so faded actors rely on draw order to hide their own
+			// back parts. No fixed order hides both hair behind a head and a mouth inside it, so here a fading part writes depth as its opaque pass would.
 			const bool fading = a_accumulated && a_accumulated->blendFade && !a_layer;
 			const bool translucent = blending || a_property.materialAlpha < 1.0f || fading;
 			if (a_out.refraction) {

@@ -197,7 +197,11 @@ namespace SceneRenderer
 		return LightingTechniqueOf(a_descriptor) == kLightingTechniqueHair && (a_descriptor & kPassProjectedUV) != 0;
 	}
 
-	/** @brief The descriptor to draw with: with DoAlphaTest exactly in the lists the renderer alpha-tests. GetRenderPasses' own bit flickers. */
+	/**
+	 * @brief The descriptor to draw with. The lists that the renderer alpha-tests always have DoAlphaTest, since GetRenderPasses' own bit flickers
+	 * there. In the other lists only decals have it, as GetRenderPasses gives it to them without an alpha test. Their reference is 0, which
+	 * discards nothing.
+	 */
 	inline std::uint32_t DrawnPassDescriptor(std::uint32_t a_descriptor, std::uint32_t a_subPass)
 	{
 		if (HairProjection(a_descriptor))
@@ -205,7 +209,7 @@ namespace SceneRenderer
 		return (a_subPass == 1 || a_subPass == 3 || a_subPass == 4) ? (a_descriptor | kPassDoAlphaTest) : a_descriptor;
 	}
 
-	/** @brief Whether GetRenderPasses (AE 106516) gives the main pass hint 9, so a fading object is drawn blended, without depth write or shadow bits. */
+	/** @brief Whether GetRenderPasses (AE 106516) gives the main pass hint 9, so a fading object is drawn blended, without shadow bits. */
 	bool BlendFading(const SceneCapture::LeafView& a_leaf, const SceneCapture::PropertyRecord* a_property);
 
 	/** @brief Whether GetRenderPasses blends an opaque decal because its fade node is fading. */
