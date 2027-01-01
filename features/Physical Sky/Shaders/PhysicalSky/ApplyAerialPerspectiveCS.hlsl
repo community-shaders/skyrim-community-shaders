@@ -47,7 +47,7 @@ APPLY_AP_RESOURCES(ORG_RESOURCE)
 	if (any(dispatchID.xy >= uint2(SharedData::BufferDim.xy)))
 		return;
 
-	// As DeferredCompositeCS.hlsl. The depth is zero without Dynamic Cubemaps.
+	// As DeferredCompositeCS.hlsl.
 	float2 uv = float2(dispatchID.xy + 0.5) * SharedData::BufferDim.zw;
 	const float depth = SceneDepth[dispatchID.xy];
 

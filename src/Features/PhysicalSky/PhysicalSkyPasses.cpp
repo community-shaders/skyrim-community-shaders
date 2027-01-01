@@ -8,7 +8,6 @@
 #include "EnginePorts/Textures/GpuTextures.h"
 #include "Features/CloudShadows.h"
 #include "Features/CloudShadows/CloudShadowsPasses.h"
-#include "Features/DynamicCubemaps.h"
 #include "Features/PhysicalSky.h"
 #include "Features/PhysicalSky/VolumetricCloudsPasses.h"
 #include "Features/TerrainShadows.h"
@@ -282,15 +281,14 @@ struct PhysicalSkyPasses::Impl
 	bool MakeComposite(FrameAnchors::ClientDesc& a_client, const std::shared_ptr<Impl>& a_self)
 	{
 		const auto main = FrameAnchors::EngineTexture(FrameAnchors::Colour(RE::RENDER_TARGETS::kMAIN));
-		const bool readsDepth = globals::features::dynamicCubemaps.loaded;
-		const auto depth = readsDepth ? FrameAnchors::EngineTexture(FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY)) : FrameAnchors::Texture{};
-		if (!main || (readsDepth && !depth)) {
+		const auto depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY));
+		if (!main || !depth) {
 			logger::error("[ORG] Physical Sky: kMAIN or the depth copy cannot be imported for the aerial perspective");
 			return false;
 		}
-		// ApplyAerialPerspectiveCS's resource list order. A null depth reads zero.
+		// ApplyAerialPerspectiveCS's resource list order.
 		const auto bindings = [&](std::string_view a_tr, std::string_view a_lum) {
-			return std::vector<Bind>{ Bind::Shared(), Bind::Uav(main), depth ? Bind::Srv(depth) : Bind::Handle(DCLF::GpuTextures::Get().NullIndex()), Bind::Published(PhysicalSkyPasses::kApLutId),
+			return std::vector<Bind>{ Bind::Shared(), Bind::Uav(main), Bind::Srv(depth), Bind::Published(PhysicalSkyPasses::kApLutId),
 				Bind::Published(PhysicalSkyPasses::kApShadowId), Bind::Published(a_tr), Bind::Published(a_lum),
 				Bind::Published(VolumetricCloudsPasses::kLightningChannelsId), Bind::Handle(samplers[1].Index()) };
 		};
@@ -307,8 +305,7 @@ struct PhysicalSkyPasses::Impl
 		builder.Add(AnchorPasses::Dispatch{ .name = "apply.1", .program = applyAp.Get(), .bindings = bindings(VolumetricCloudsPasses::kVolTrCurrent1Id, VolumetricCloudsPasses::kVolLumCurrent1Id), .prepare = applies(1) });
 		a_client.active = [state = a_self] { return state->compositeFrame == RenderGraph::FrameClock::BeginFrame(); };
 		builder.Finish(a_client);
-		logger::info("[ORG] Physical Sky: an aerial perspective after the graph composite for the next revision ({}; depth {})", kCompositeClientId,
-			readsDepth ? "the depth copy" : "none (no Dynamic Cubemaps)");
+		logger::info("[ORG] Physical Sky: an aerial perspective after the graph composite for the next revision ({})", kCompositeClientId);
 		return true;
 	}
 
