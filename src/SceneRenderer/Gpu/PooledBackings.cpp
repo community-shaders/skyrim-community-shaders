@@ -1,0 +1,81 @@
+#include "SceneRenderer/Gpu/PooledBackings.h"
+
+#include "RenderGraph/Relocation/Holders.h"
+#include "RenderGraph/RenderGraphRuntime.h"
+#include "SceneRenderer/Render/Resources/TableSizes.h"
+#include "Utils/Switches.h"
+#include "Vram/Target.h"
+
+#include <ORGModuleServices/BackingPool.h>
+#include <ORGModuleServices/ElasticCapacity.h>
+#include <ORGModuleServices/GraphHostBackings.h>
+#include <OpenRenderGraph/DeviceMemory.h>
+#include <Resources/Buffers/Buffer.h>
+
+namespace SceneRenderer::PooledBackings
+{
+	namespace
+	{
+		const org::services::GraphHostAccess& Host()
+		{
+			static const org::services::GraphHostAccess host = []() -> const org::GraphHost* { return RenderGraphRuntime::Get().Host(); };
+			return host;
+		}
+	}
+
+	std::uint64_t DeviceAddressOf(const org::Buffer& a_buffer)
+	{
+		// The address went out, so the buffer must not move while the GPU runs.
+		::RenderGraph::Relocation::FollowAtIdle(a_buffer);
+		return org::services::GraphHostDeviceAddress(Host(), a_buffer);
+	}
+
+	org::services::BackingPoolHooks Hooks()
+	{
+		auto hooks = org::services::GraphHostBackingHooks(Host());
+		hooks.allocate = [allocate = std::move(hooks.allocate)](const org::services::BackingRequest& a_request) {
+			auto allocation = allocate(a_request);
+			if (a_request.flags.deviceAddress && allocation.buffer) {
+				// An address kept here would go stale if the backing moved. Readers ask the buffer (DeviceAddressOf).
+				::RenderGraph::Relocation::FollowAtIdle(*allocation.buffer);
+				allocation.address = 0;
+			}
+			return allocation;
+		};
+		return hooks;
+	}
+
+	org::services::BackingPoolHooks PerFrameHooks()
+	{
+		auto hooks = org::services::GraphHostBackingHooks(Host());
+		hooks.allocate = [allocate = std::move(hooks.allocate)](const org::services::BackingRequest& a_request) {
+			// For all of them, so the pool's reuse by equal flags is unchanged.
+			auto request = a_request;
+			request.flags.perFrame = true;
+			auto allocation = allocate(request);
+			// ORG never moves a per-frame backing. The pin says the same for the address it hands out.
+			if (request.flags.deviceAddress && allocation.buffer)
+				::RenderGraph::Relocation::Pin(*allocation.buffer);
+			return allocation;
+		};
+		return hooks;
+	}
+
+	std::uint32_t PerFrameSpares()
+	{
+		// The newest frame's backing is still bound when the next is acquired. With one fewer, one is made again every few frames.
+		return org::services::PerFrameSpares(RenderGraphRuntime::kGameFramesInFlight);
+	}
+
+	const org::services::ShrinkPolicy& Shrink()
+	{
+		static const org::services::ShrinkPolicy policy = Draws::TableSizes::ShrinkAt(Draws::TableSizes::kShrinkAtPercent);
+		return policy;
+	}
+
+	bool RoomFor(std::uint64_t a_bytes)
+	{
+		rhi::ma::Budget local{}, system{};
+		return !org::memory::AllocatorBudget(local, system) || Draws::TableSizes::Fits(local.usageBytes, Vram::Target().Highest(local.budgetBytes), a_bytes);
+	}
+}
