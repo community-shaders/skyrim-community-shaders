@@ -294,7 +294,7 @@ namespace SceneRenderer::Api
 	 *
 	 * - kind: MaterialRecord::kind of its materials, below Extensions::kMaterialKinds. No two ports share one, and 0 is Lighting.
 	 * - textureFields: offsets of the NiSourceTexture fields in the material.
-	 * - vs, ps: at most 64 variables per stage.
+	 * - vs, ps: at most 64 variables per stage, and 228 floats besides the scratch ones.
 	 * - frameVariables: at most kMaxMaterialFrameVariables, in static storage.
 	 * - capture: runs on the capturing thread, while something holds the property.
 	 * - derive, evaluate, shading: pure. evaluate returns false for a material the port does not cover.

@@ -537,7 +537,8 @@ namespace SceneRenderer::Extensions
 			{
 				const auto spaceValid = [](const Api::MaterialStageSpace& a_stage) {
 					return a_stage.variables <= kMaxStageVariables && (a_stage.names.empty() || a_stage.names.size() == a_stage.variables) &&
-					       a_stage.places.size() == a_stage.names.size();
+					       a_stage.places.size() == a_stage.names.size() &&
+					       std::ranges::all_of(a_stage.sized, [&](const auto& a_sized) { return a_sized.first < a_stage.variables; });
 				};
 				if (!a_port.kind || a_port.kind >= kMaterialKinds || a_port.shaderType == RE::BSShader::Type::Lighting || a_port.shaderType >= RE::BSShader::Type::Total || a_port.name.empty() || !a_port.propertyRtti ||
 					!a_port.materialVtable || !a_port.capture || !a_port.derive || !a_port.evaluate || !a_port.shading || !spaceValid(a_port.vs) || !spaceValid(a_port.ps))

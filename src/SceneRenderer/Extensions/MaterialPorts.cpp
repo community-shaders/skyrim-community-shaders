@@ -1,4 +1,5 @@
 #include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/Refuse.h"
 #include "SceneRenderer/Shading/MaterialPort.h"
 
 #include <algorithm>
@@ -24,6 +25,8 @@ namespace SceneRenderer
 			layout.offset[i] = static_cast<std::uint8_t>(next);
 			next += layout.size[i];
 		}
+		if (next > kScratchRegion)
+			Extensions::Refuse("a material stage's {} variables take {} floats, past the {} before the scratch region", a_count, next, kScratchRegion);
 		return layout;
 	}
 }
