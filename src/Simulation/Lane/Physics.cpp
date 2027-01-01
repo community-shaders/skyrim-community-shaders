@@ -3,6 +3,8 @@
 #include "Simulation/Lane/Physics.h"
 #include "Simulation/Lane/PhysicsInternal.h"
 
+#include "Simulation/Lane/Lane.h"
+
 #include <algorithm>
 #include <atomic>
 #include <mutex>
