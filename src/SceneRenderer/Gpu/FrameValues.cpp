@@ -163,9 +163,9 @@ namespace SceneRenderer
 		void (*const endWorld)() = [] { Get().LeaveWorld(); };
 		H::Register({ .name = "DCLF.FrameValues.Plans", .bound = H::Bound::World, .side = H::Side::Game, .count = [] {
 						 const auto& s = *Get().impl;
-						 return H::Count{ .items = s.plans.size() + s.unsampled.size() + (s.plan ? 1u : 0u) + s.rootViewMovers.size() };
+						 return H::Count{ .items = s.plans.size() + s.unsampled.size() + (s.plan ? 1u : 0u) + s.rootViewMovers.size() + s.unsampledShading.size() };
 					 },
-			.holds = "a placement plan a sampling job reads (its engine references), or a root view mover",
+			.holds = "a placement plan a sampling job reads (its engine references), a root view mover, or a shading item no job took",
 			.end = endWorld,
 			.order = H::EndOrder::FrameValues });
 		H::Register({ .name = "DCLF.FrameValues.ChainHeld", .bound = H::Bound::World, .side = H::Side::Any, .count = [] { return H::Count{ .items = Get().impl->chainHeld.load(std::memory_order_relaxed) }; }, .holds = "a kept mover or root, or a written slot or item, as the chain's last turn left them", .end = endWorld, .order = H::EndOrder::FrameValues });
@@ -479,6 +479,10 @@ namespace SceneRenderer
 		for (auto& [geometry, item] : s.rootViewMovers)
 			ReleaseItem(item);
 		s.rootViewMovers.clear();
+		// Left by kicks before the upload queue existed. They name the world's objects by slots that the next world gives to others, and the scene lane
+		// names every slot again there.
+		s.unsampledShading.clear();
+		s.unsampledFieldValues.clear();
 		// Without the upload queue no sampling job ran and none reads the plans. They hold engine references, so the main thread lets go of them.
 		if (!Available()) {
 			Snapshot::Retire::PushOwner(std::move(unfinished));
