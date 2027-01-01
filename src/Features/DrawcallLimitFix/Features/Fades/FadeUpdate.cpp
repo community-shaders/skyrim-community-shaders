@@ -267,9 +267,10 @@ namespace DCLF::FadeState
 
 	void FirstUpdate(FadeNodeState& a_state, const FadeRootStatic& a_root, const float a_centre[3], const FadeFrame& a_frame)
 	{
-		// OnVisible on a copy, which keeps the metric and LOD fields out.
-		if (!a_frame.fadesOn || a_frame.lodAdjust == 0.0f)
+		// No camera updates nothing. With fades off the engine still draws the node, whatever its fade.
+		if (a_frame.lodAdjust == 0.0f)
 			return;
+		// OnVisible on a copy, which keeps the metric and LOD fields out.
 		FadeNodeState next = a_state;
 		a_state.verdict = OnVisible(next, a_root, a_centre, a_frame) & (kFadeVerdictServiced | kFadeVerdictDrawn);
 		a_state.currentFade = next.currentFade;
