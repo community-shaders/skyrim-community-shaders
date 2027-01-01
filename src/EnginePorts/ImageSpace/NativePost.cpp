@@ -43,6 +43,7 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -759,6 +760,14 @@ namespace RenderGraph::Engine::ImageSpace
 			return runtime;
 		}
 
+		PostState& WorldState()
+		{
+			auto& r = R();
+			if (const auto lost = r.stagedHdr.Lost())
+				std::tie(r.state, r.adaptResets) = *lost;
+			return r.state;
+		}
+
 		std::uintptr_t ManagerBase()
 		{
 			return reinterpret_cast<std::uintptr_t>(RE::ImageSpaceManager::GetSingleton());
@@ -1031,7 +1040,7 @@ namespace RenderGraph::Engine::ImageSpace
 		bool Stage(const NativeStep& a_step)
 		{
 			ZoneScopedN("CS.PostNative.Stage");
-			const StepInput input{ .rows = a_step.rows, .groups = a_step.groups };
+			const StepInput input{ .rows = a_step.rows, .groups = a_step.groups, .submitted = a_step.submitted };
 			return WorldStepKey(a_step.key) ? StageWorldKey(a_step.key, a_step.effect, input) : StageChainKey(a_step.key, a_step.group, a_step.effect, input);
 		}
 
@@ -1066,14 +1075,19 @@ namespace RenderGraph::Engine::ImageSpace
 				Frame::Driver::NoteStepLag(Frame::SegmentId::Ui, Chain().group.Id(1), "the HDR effect");
 				return;
 			}
+			auto& state = WorldState();
+			const std::pair before{ state, r.adaptResets };
 			// The first HDR effect after the count moved resets, however often a snapshot renders and whatever frames without the effect came
 			// between.
 			if (const auto* block = NativeBlock(); block && block->adaptResets != r.adaptResets) {
-				r.state.resetPending = true;
+				state.resetPending = true;
 				r.adaptResets = block->adaptResets;
 			}
 			EnterScope();
-			for (const auto& step : HdrSteps({}, r.frame, r.state, levels))
+			auto steps = HdrSteps({}, r.frame, state, levels);
+			steps.back().submitted = r.stagedHdr.Submitted();
+			r.stagedHdr.Keep(before);
+			for (const auto& step : steps)
 				Stage(step);
 			LeaveScope();
 			KeepTargets(a_output);
@@ -1214,25 +1228,26 @@ namespace RenderGraph::Engine::ImageSpace
 			LeaveScope();
 		}
 		EnterScope();
-		const auto tail = EofTailSteps(f, route);
+		auto tail = EofTailSteps(f, route);
 		SaveShot().Expect();
-		for (const auto& step : tail) {
+		for (auto& step : tail) {
 			if (step.key.scope == WorldScope::Screenshot)
 				SaveShot().Offer();
+			if (step.reset)
+				step.submitted = [order = step.reset] {
+					order->Served();
+					static std::uint32_t s_logged = 0;
+					if (s_logged < 64) {
+						++s_logged;
+						logger::info("[ORG] TAA: frame {} starts the history again", Frame::Driver::Current().frame);
+					}
+				};
 			const bool queued = Stage(step);
 			if (step.key.scope != WorldScope::Taa)
 				continue;
 			// The game asks for TAA some frames before a build with its pass runs. Those frames write no history.
-			if (!queued) {
+			if (!queued)
 				r.taaHistory.Stale();
-			} else if (step.reset) {
-				step.reset->Served();
-				static std::uint32_t s_logged = 0;
-				if (s_logged < 64) {
-					++s_logged;
-					logger::info("[ORG] TAA: frame {} starts the history again", Frame::Driver::Current().frame);
-				}
-			}
 		}
 		for (const auto slot : route.ldr)
 			RunSlot(slot, true);

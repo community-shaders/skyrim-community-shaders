@@ -12,6 +12,7 @@
 #include "EnginePorts/ImageSpace/Steps.h"
 #include "EnginePorts/ImageSpace/WorldSteps.h"
 #include "RenderGraph/Frame/HistoryReset.h"
+#include "RenderGraph/Frame/StagedUndo.h"
 #include "RenderGraph/Frame/TemporalHistory.h"
 #include "RenderGraph/Native/WaterEffects.h"
 #include "State.h"
@@ -19,6 +20,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -131,6 +133,7 @@ namespace RenderGraph::Engine::ImageSpace
 			NativeSteps::Rows rows;
 			std::array<std::uint32_t, 3> groups{};
 			std::shared_ptr<Frame::HistoryReset::Order> reset;  // when this frame starts TAA's history again
+			std::function<void()> submitted;                    // as StepInput's
 		};
 
 		struct Runtime
@@ -139,7 +142,8 @@ namespace RenderGraph::Engine::ImageSpace
 			PostState state;
 			// A menu scene's HDR effect writes the engine's targets, not CS's pair, so its parity must not move the world's.
 			PostState menuState;
-			std::uint32_t adaptResets = 0;  // the snapshot's count last applied
+			std::uint32_t adaptResets = 0;                                                    // the snapshot's count last applied
+			::RenderGraph::Frame::StagedUndo<std::pair<PostState, std::uint32_t>> stagedHdr;  // state and adaptResets
 			// The snapshot's count last applied, and whether the render frame taaResetFrame applies one.
 			std::uint32_t taaResets = 0, taaResetsApplied = 0;
 			std::uint64_t taaResetFrame = UINT64_MAX;
@@ -154,6 +158,9 @@ namespace RenderGraph::Engine::ImageSpace
 		Frame::OneShot& SaveShot();
 
 		Runtime& R();
+
+		/** @brief Runtime::state, without the advance of an earlier frame's HDR effect that was dropped. */
+		PostState& WorldState();
 
 		std::uintptr_t ManagerBase();
 

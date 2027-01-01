@@ -571,7 +571,9 @@ namespace RenderGraph::Engine::ImageSpace
 		// The game's request clears kRAW_WATER too, but that already holds the water this frame drew.
 		if (!history.Valid(key))
 			ClearWaterHistory(previous);
-		StageScope({ WaterBlendStep() });
-		history.Written(key);
+		auto blend = WaterBlendStep();
+		// A dropped blend wrote no history, so the next one must not read this frame's texture.
+		blend.submitted = [&history, key] { history.Written(key); };
+		StageScope({ std::move(blend) });
 	}
 }
