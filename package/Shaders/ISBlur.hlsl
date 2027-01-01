@@ -1,3 +1,12 @@
+// Drawn by EnginePorts/ImageSpace, with the FrameBuffer the engine's draw had bound.
+#define ORG_SHARED_CONSTANTS
+#define ORG_SHARED_FRAMEBUFFER_AT PerGeometryAt
+#include "Common/OrgEngineConstants.hlsli"
+#include "Common/OrgResources.hlsli"
+#define ISBLUR_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, ImageTex, 0) X(SRV, Texture2D<float4>, AvgLumTex, 1) X(SAMPLER, SamplerState, ImageSampler, 0) X(SAMPLER, SamplerState, AvgLumSampler, 1) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
+ORG_PUSH_BLOCK(ISBLUR_ORG_RESOURCES(ORG_HANDLE))
+ISBLUR_ORG_RESOURCES(ORG_RESOURCE)
+
 #include "Common/Color.hlsli"
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
@@ -10,19 +19,12 @@ struct PS_OUTPUT
 };
 
 #if defined(PSHADER)
-SamplerState ImageSampler : register(s0);
-SamplerState AvgLumSampler : register(s1);
-
-Texture2D<float4> ImageTex : register(t0);
-Texture2D<float4> AvgLumTex : register(t1);
-
-cbuffer PerGeometry : register(b2)
-{
-	float4 BlurBrightPass : packoffset(c0);
-	float4 BlurScale : packoffset(c1);
-	float BlurRadius : packoffset(c2);
-	float4 BlurOffsets[16] : packoffset(c3);
-};
+// BlurRadius has a row of its own in the cbuffer: BlurOffsets starts at c3.
+static float4 BlurBrightPass = OrgEngineRow(PerGeometryAt, 0);
+static float4 BlurScale = OrgEngineRow(PerGeometryAt, 1);
+static float BlurRadius = OrgEngineRow(PerGeometryAt, 2).x;
+// Read by row, not copied to an array: see Common/OrgEngineConstants.hlsli.
+float4 GetBlurOffset(uint index) { return OrgEngineRow(PerGeometryAt, 3 + index); }
 
 float4 GetImageColor(float2 texCoord, float blurScale)
 {
@@ -46,7 +48,8 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 
 	for (int blurIndex = 0; blurIndex < blurRadius; ++blurIndex) {
-		float2 screenPosition = BlurOffsets[blurIndex].xy + input.TexCoord.xy;
+		const float4 blurOffset = GetBlurOffset(blurIndex);
+		float2 screenPosition = blurOffset.xy + input.TexCoord.xy;
 		float4 imageColor = 0;
 		[branch] if (BlurScale.x < 0.5)
 		{
@@ -59,11 +62,12 @@ PS_OUTPUT main(PS_INPUT input)
 #	if defined(BRIGHTPASS)
 		imageColor = BlurBrightPass.y * max(0, -BlurBrightPass.x + imageColor);
 #	endif
-		color += imageColor * BlurOffsets[blurIndex].z;
+		color += imageColor * blurOffset.z;
 	}
 
 #	if defined(BRIGHTPASS)
-	float avgLum = Color::RGBToLuminance(AvgLumTex.Sample(AvgLumSampler, input.TexCoord.xy).xyz);
+	// Vanilla scales the average luminance texel by the color range, like the image taps.
+	float avgLum = Color::RGBToLuminance(AvgLumTex.Sample(AvgLumSampler, input.TexCoord.xy).xyz * blurScale.y);
 	color.w = avgLum;
 #	endif
 

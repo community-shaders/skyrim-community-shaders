@@ -1,8 +1,16 @@
 #include "PCH.h"
 
 #include "CursorLoader.h"
+#include "HardwareCursor.h"
 #include "Menu.h"
+#include "Utils/FileLane.h"
 #include "Utils/Logging.h"
+
+#include <array>
+#include <fstream>
+#include <iterator>
+
+#include <stb_image.h>
 
 namespace Util::CursorLoader
 {
@@ -27,7 +35,9 @@ namespace Util::CursorLoader
 
 		eastl::array<LoadedCursor, ImGuiMouseCursor_COUNT> g_cursors = {};
 
-		void ForEachSlot(const Menu::ThemeSettings& theme, auto&& fn)
+		using SlotSettings = decltype(Menu::ThemeSettings::CursorSettings::Types);
+
+		void ForEachSlot(const SlotSettings& types, auto&& fn)
 		{
 			static constexpr struct
 			{
@@ -45,8 +55,23 @@ namespace Util::CursorLoader
 				{ ImGuiMouseCursor_NotAllowed, "cursor_not_allowed.png" },
 			};
 			for (const auto& slot : kSlots) {
-				fn(slot.cursor, slot.defaultFile, theme.Cursor.Types[static_cast<size_t>(slot.cursor)]);
+				fn(slot.cursor, slot.defaultFile, types[static_cast<size_t>(slot.cursor)]);
 			}
+		}
+
+		/** @brief Empty when the file can't be read or decoded. */
+		HardwareCursor::Image LoadImage(const std::filesystem::path& path, const ImVec2& hotspot)
+		{
+			HardwareCursor::Image image;
+			std::ifstream file(path, std::ios::binary);
+			const std::vector<char> bytes{ std::istreambuf_iterator<char>(file), {} };
+			auto* pixels = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(bytes.data()), static_cast<int>(bytes.size()), &image.width, &image.height, nullptr, 4);
+			if (!pixels)
+				return {};
+			image.pixels.assign(pixels, pixels + static_cast<size_t>(image.width) * image.height * 4);
+			image.hotspot = hotspot;
+			stbi_image_free(pixels);
+			return image;
 		}
 
 		std::string EffectiveFile(const Menu::ThemeSettings::CursorImageSettings& settings, const char* defaultFile)
@@ -63,9 +88,9 @@ namespace Util::CursorLoader
 		}
 
 		/** @brief The theme whose folder has the image: the selected theme, else the slot's source theme. Empty when neither does. */
-		std::string FindSourceTheme(const Menu& menu, const Menu::ThemeSettings::CursorImageSettings& settings, const char* defaultFile)
+		std::string FindSourceTheme(const std::string& selectedTheme, const Menu::ThemeSettings::CursorImageSettings& settings, const char* defaultFile)
 		{
-			for (const auto& themeName : { menu.GetSettings().SelectedThemePreset, settings.SourceTheme }) {
+			for (const auto& themeName : { selectedTheme, settings.SourceTheme }) {
 				if (!themeName.empty() && IsUsableFile(Util::PathHelpers::GetThemesPath() / themeName / EffectiveFile(settings, defaultFile))) {
 					return themeName;
 				}
@@ -73,14 +98,68 @@ namespace Util::CursorLoader
 			return {};
 		}
 
-		std::filesystem::path ResolvePath(const Menu& menu, const Menu::ThemeSettings::CursorImageSettings& settings, const char* defaultFile)
+		std::filesystem::path ResolvePath(const std::string& selectedTheme, const Menu::ThemeSettings::CursorImageSettings& settings, const char* defaultFile)
 		{
 			const auto fileName = EffectiveFile(settings, defaultFile);
-			if (const auto themeName = FindSourceTheme(menu, settings, defaultFile); !themeName.empty()) {
+			if (const auto themeName = FindSourceTheme(selectedTheme, settings, defaultFile); !themeName.empty()) {
 				return Util::PathHelpers::GetThemesPath() / themeName / fileName;
 			}
 			const auto sharedPath = Util::PathHelpers::GetCursorsPath() / fileName;
 			return IsUsableFile(sharedPath) ? sharedPath : std::filesystem::path{};
+		}
+
+		struct ReadCursors
+		{
+			std::array<winrt::com_ptr<ID3D11ShaderResourceView>, ImGuiMouseCursor_COUNT> textures;
+			std::array<ImVec2, ImGuiMouseCursor_COUNT> sizes{};
+			HardwareCursor::Images images;  // the same, for Windows
+			int loadedCount = 0;
+			int failedCount = 0;
+		};
+
+		/** @brief Any thread. */
+		ReadCursors ReadCursorFiles(const std::string& selectedTheme, const SlotSettings& types)
+		{
+			ReadCursors read;
+			try {
+				ForEachSlot(types, [&](ImGuiMouseCursor cursor, const char* defaultFile, const Menu::ThemeSettings::CursorImageSettings& settings) {
+					const auto path = ResolvePath(selectedTheme, settings, defaultFile);
+					if (path.empty()) {
+						return;
+					}
+
+					const auto slot = static_cast<size_t>(cursor);
+					auto image = LoadImage(path, ImVec2(settings.HotspotX, settings.HotspotY));
+					if (image.pixels.empty() || !Util::LoadTextureFromPixels(globals::d3d::device, path.string().c_str(), image.pixels, image.width, image.height, read.textures[slot].put(), read.sizes[slot])) {
+						++read.failedCount;
+						return;
+					}
+					read.images[slot] = std::move(image);
+					++read.loadedCount;
+				});
+			} catch (const std::exception& e) {
+				logger::warn("The theme's cursors could not all be read: {}", e.what());
+			}
+			return read;
+		}
+
+		void InstallCursors(ReadCursors a_read, const SlotSettings& types)
+		{
+			Shutdown();
+			for (size_t slot = 0; slot < g_cursors.size(); ++slot) {
+				if (!a_read.textures[slot])
+					continue;
+				g_cursors[slot] = { a_read.textures[slot].detach(), a_read.sizes[slot], ImVec2(types[slot].HotspotX, types[slot].HotspotY) };
+			}
+			HardwareCursor::SetImages(std::move(a_read.images));
+
+			if (a_read.loadedCount == 0) {
+				logger::warn("No cursor images found under Themes/<preset>/ or Interface/CommunityShaders/Cursors/");
+			} else if (a_read.failedCount > 0) {
+				logger::warn("Loaded {} custom cursor image(s); {} file(s) failed to decode", a_read.loadedCount, a_read.failedCount);
+			} else {
+				logger::info("Loaded {} custom cursor image(s)", a_read.loadedCount);
+			}
 		}
 	}
 
@@ -97,8 +176,8 @@ namespace Util::CursorLoader
 
 	void RecordSourceThemes(const Menu& menu, Menu::ThemeSettings& theme)
 	{
-		ForEachSlot(theme, [&](ImGuiMouseCursor cursor, const char* defaultFile, const Menu::ThemeSettings::CursorImageSettings& settings) {
-			if (auto themeName = FindSourceTheme(menu, settings, defaultFile); !themeName.empty()) {
+		ForEachSlot(theme.Cursor.Types, [&](ImGuiMouseCursor cursor, const char* defaultFile, const Menu::ThemeSettings::CursorImageSettings& settings) {
+			if (auto themeName = FindSourceTheme(menu.GetSettings().SelectedThemePreset, settings, defaultFile); !themeName.empty()) {
 				theme.Cursor.Types[static_cast<size_t>(cursor)].SourceTheme = std::move(themeName);
 			}
 		});
@@ -120,64 +199,33 @@ namespace Util::CursorLoader
 		for (auto& cursor : g_cursors) {
 			cursor.Release();
 		}
+		HardwareCursor::SetImages({});
 	}
 
-	bool Reload(Menu* menu)
+	void UpdateReload(Menu& menu, bool& pending)
 	{
-		if (!menu) {
-			return false;
-		}
-
-		Shutdown();
-
-		if (!menu->GetSettings().Theme.UseCustomCursor) {
-			return true;
-		}
-
-		auto* device = globals::d3d::device;
-		static Util::OnceFlag loggedMissingDevice;
-		if (!device) {
-			if (loggedMissingDevice.First())
-				logger::warn("CursorLoader::Reload: D3D device is null; will retry when available");
-			return false;
-		}
-		loggedMissingDevice.Reset();
-
-		MigrateLegacyCursorSettings(menu->GetSettings().Theme);
-		const auto& theme = menu->GetSettings().Theme;
-
-		int loadedCount = 0;
-		int failedCount = 0;
-		ForEachSlot(theme, [&](ImGuiMouseCursor cursor, const char* defaultFile, const Menu::ThemeSettings::CursorImageSettings& settings) {
-			const auto path = ResolvePath(*menu, settings, defaultFile);
-			if (path.empty()) {
-				return;
+		// Never destroyed: an image not taken yet may outlive the device.
+		static auto* read = new Util::FileRead<ReadCursors>();
+		auto& theme = menu.GetSettings().Theme;
+		if (!theme.UseCustomCursor) {
+			if (pending || read->Pending()) {
+				read->Cancel();
+				Shutdown();
+				pending = false;
 			}
-
-			ID3D11ShaderResourceView* srv = nullptr;
-			ImVec2 size{};
-			if (!Util::LoadTextureFromFile(device, path.string().c_str(), &srv, size)) {
-				++failedCount;
-				return;
-			}
-
-			auto& loaded = g_cursors[static_cast<size_t>(cursor)];
-			loaded.texture = srv;
-			loaded.size = size;
-			loaded.hotspot = ImVec2(settings.HotspotX, settings.HotspotY);
-			++loadedCount;
-		});
-
-		if (loadedCount == 0) {
-			logger::warn("CursorLoader::Reload: No cursor images found under Themes/<preset>/ or Interface/CommunityShaders/Cursors/");
-		} else {
-			if (failedCount > 0) {
-				logger::warn("CursorLoader::Reload: Loaded {} custom cursor image(s); {} file(s) failed to decode", loadedCount, failedCount);
-			} else {
-				logger::info("CursorLoader::Reload: Loaded {} custom cursor image(s)", loadedCount);
-			}
+			return;
 		}
-		return true;
+		if (auto cursors = read->Take()) {
+			InstallCursors(std::move(*cursors), theme.Cursor.Types);
+		}
+		// One read at a time, so the cursors also follow a setting that changes every frame.
+		if (pending && !read->Pending() && globals::d3d::device) {
+			pending = false;
+			MigrateLegacyCursorSettings(theme);
+			read->Start(Util::MenuFiles(), [selectedTheme = menu.GetSettings().SelectedThemePreset, types = theme.Cursor.Types] {
+				return ReadCursorFiles(selectedTheme, types);
+			});
+		}
 	}
 
 	void DrawCustomCursor(const Menu& menu)

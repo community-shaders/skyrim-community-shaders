@@ -1,4 +1,12 @@
-#include "Common/Color.hlsli"
+// Drawn by EnginePorts/ImageSpace, with the FrameBuffer the engine's draw had bound.
+#define ORG_SHARED_CONSTANTS
+#define ORG_SHARED_FRAMEBUFFER_AT PerGeometryAt
+#include "Common/OrgEngineConstants.hlsli"
+#include "Common/OrgResources.hlsli"
+#define ISDOWNSAMPLE_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, SourceTex, 0) X(SAMPLER, SamplerState, SourceSampler, 0) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
+ORG_PUSH_BLOCK(ISDOWNSAMPLE_ORG_RESOURCES(ORG_HANDLE))
+ISDOWNSAMPLE_ORG_RESOURCES(ORG_RESOURCE)
+
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 
@@ -10,57 +18,23 @@ struct PS_OUTPUT
 };
 
 #if defined(PSHADER)
-SamplerState SourceSampler : register(s0);
-SamplerState PreviousFrameSourceSampler : register(s1);
-SamplerState MotionVectorsSampler : register(s2);
-
-Texture2D<float4> SourceTex : register(t0);
-Texture2D<float4> PreviousFrameSourceTex : register(t1);
-Texture2D<float4> MotionVectorsTex : register(t2);
-
-cbuffer PerGeometry : register(b2)
-{
-	float2 TexelSize : packoffset(c0);
-	float SamplesCount : packoffset(c0.z);
-	bool CompensateJittering : packoffset(c0.w);
-	float4 OffsetsAndWeights[16] : packoffset(c1);
-};
+// c0 packs TexelSize (xy) and SamplesCount (z, read with asuint).
+static float4 OrgRow0 = OrgEngineRow(PerGeometryAt, 0);
+static float2 TexelSize = OrgRow0.xy;
+static uint SamplesCount = asuint(OrgRow0.z);
+// Read by row, not copied to an array: see Common/OrgEngineConstants.hlsli.
+float4 GetOffsetAndWeight(uint index) { return OrgEngineRow(PerGeometryAt, 1 + index); }
 
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
 
 	float4 downsampledColor = 0;
-	float luminance = 0;
-	for (uint sampleIndex = 0; sampleIndex < asuint(SamplesCount); ++sampleIndex) {
-		float2 texCoord = OffsetsAndWeights[sampleIndex].xy * TexelSize.xy + input.TexCoord;
-#	if defined(DYNAMIC_SOURCE)
-		texCoord = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(texCoord);
-#	endif
-		float4 sourceColor = SourceTex.Sample(SourceSampler, texCoord);
-#	if defined(DYNAMIC_SOURCE)
-		downsampledColor += sourceColor;
-#	else
-		float sampleLuminance = Color::RGBToLuminanceAlternative(sourceColor.xyz);
-		if (sampleLuminance > luminance) {
-			downsampledColor = sourceColor;
-			luminance = sampleLuminance;
-		}
-#	endif
+	for (uint sampleIndex = 0; sampleIndex < SamplesCount; ++sampleIndex) {
+		float2 texCoord = GetOffsetAndWeight(sampleIndex).xy * TexelSize.xy + input.TexCoord;
+		downsampledColor += SourceTex.Sample(SourceSampler, FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(texCoord));
 	}
-#	if defined(DYNAMIC_SOURCE)
-	psout.Color = downsampledColor / asuint(SamplesCount);
-#	else
-	if (CompensateJittering) {
-		float2 adjustedTexCoord = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(input.TexCoord);
-		float2 motion = MotionVectorsTex.Sample(MotionVectorsSampler, adjustedTexCoord).xy;
-		float4 previousFrameColor =
-			PreviousFrameSourceTex.Sample(PreviousFrameSourceSampler, input.TexCoord + motion).xyzw;
-		psout.Color = 0.5 * (previousFrameColor + downsampledColor);
-	} else {
-		psout.Color = downsampledColor;
-	}
-#	endif
+	psout.Color = downsampledColor / SamplesCount;
 
 	return psout;
 }
