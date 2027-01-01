@@ -1,3 +1,43 @@
+// The composite (src/DeferredComposite.cpp) passes heap handles in the push block, those of the
+// shared constant buffers too (ORG_SHARED_CONSTANTS).
+#define ORG_SHARED_CONSTANTS
+#include "Common/OrgResources.hlsli"
+
+// 24/32-bit depth: TerrainBlending ON -> R32_FLOAT (no unorm),
+// OFF -> R24_UNORM_X8_TYPELESS game depth (unorm).
+#if defined(TERRAIN_BLENDING)
+#	define DEFERRED_COMPOSITE_DEPTH_TEXTURE Texture2D<float>
+#else
+#	define DEFERRED_COMPOSITE_DEPTH_TEXTURE Texture2D<unorm float>
+#endif
+
+// Every permutation's resources: a permutation leaves out what it does not read. The skylighting
+// probes (t8) and coverage (t21, t22) and the IBL SH (t14, t15) are declared by their headers.
+#define DEFERRED_COMPOSITE_RESOURCES(X)                         \
+	X(SHARED, ConstantBuffer, Shared, 0)                        \
+	X(SRV, Texture2D<float3>, SpecularTexture, 0)               \
+	X(SRV, Texture2D<unorm float3>, AlbedoTexture, 1)           \
+	X(SRV, Texture2D<unorm float3>, NormalRoughnessTexture, 2)  \
+	X(SRV, Texture2D<float3>, MasksTexture, 3)                  \
+	X(SRV, Texture2D<unorm float>, Masks2Texture, 9)            \
+	X(UAV, RWTexture2D<float4>, MainRW, 0)                      \
+	X(UAV, RWTexture2D<float4>, NormalTAAMaskSpecularMaskRW, 1) \
+	X(UAV, RWTexture2D<float2>, MotionVectorsRW, 2)             \
+	X(SRV, DEFERRED_COMPOSITE_DEPTH_TEXTURE, DepthTexture, 4)   \
+	X(SRV, Texture2D<float3>, ReflectanceTexture, 5)            \
+	X(SRV, TextureCube<float3>, EnvTexture, 6)                  \
+	X(SRV, TextureCube<float3>, EnvReflectionsTexture, 7)       \
+	X(SAMPLER, SamplerState, LinearSampler, 0)                  \
+	X(EXTERN, Texture3D<sh2>, SkylightingProbeArray, 8)         \
+	X(SRV, Texture2D<float4>, SsgiAoTexture, 10)                \
+	X(SRV, Texture2D<float4>, SsgiYTexture, 11)                 \
+	X(SRV, Texture2D<float4>, SsgiCoCgTexture, 12)              \
+	X(SRV, Texture2D<float4>, SsgiSpecularTexture, 13)          \
+	X(EXTERN, Texture2D<sh2>, EnvIBLTexture, 14)                \
+	X(EXTERN, Texture2D<sh2>, SkyIBLTexture, 15)                \
+	X(EXTERN, Texture3D<uint>, SkylightingProbeCoverage, 21)    \
+	X(EXTERN, Texture2D<float>, SkylightingZenithDepth, 22)
+ORG_PUSH_BLOCK(DEFERRED_COMPOSITE_RESOURCES(ORG_HANDLE))
 
 #include "Common/BRDF.hlsli"
 #include "Common/ColorManagement.hlsli"
@@ -7,45 +47,15 @@
 #include "Common/Shading.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
-Texture2D<float3> SpecularTexture : register(t0);
-Texture2D<unorm float3> AlbedoTexture : register(t1);
-Texture2D<unorm float3> NormalRoughnessTexture : register(t2);
-Texture2D<float3> MasksTexture : register(t3);
-Texture2D<unorm float> Masks2Texture : register(t9);
-
-RWTexture2D<float4> MainRW : register(u0);
-RWTexture2D<float4> NormalTAAMaskSpecularMaskRW : register(u1);
-RWTexture2D<float2> MotionVectorsRW : register(u2);
-
-// 24/32-bit depth: TerrainBlending ON -> R32_FLOAT (no unorm),
-// OFF -> R24_UNORM_X8_TYPELESS game depth (unorm).
-#if defined(TERRAIN_BLENDING)
-Texture2D<float> DepthTexture : register(t4);
-#else
-Texture2D<unorm float> DepthTexture : register(t4);
-#endif
-
-#if defined(DYNAMIC_CUBEMAPS)
-Texture2D<float3> ReflectanceTexture : register(t5);
-TextureCube<float3> EnvTexture : register(t6);
-TextureCube<float3> EnvReflectionsTexture : register(t7);
-
-SamplerState LinearSampler : register(s0);
-#endif
+DEFERRED_COMPOSITE_RESOURCES(ORG_RESOURCE)
 
 #if defined(SKYLIGHTING)
 #	define SKYLIGHTING_PROBE_REGISTER t8
 #	define SKYLIGHTING_COVERAGE_REGISTER t21
-#	define SKYLIGHTING_ZENITH_REGISTER t22
-#	include "Skylighting/Skylighting.hlsli"
+#	include "Common/Skylighting.hlsli"
 #endif
 
 #if defined(SSGI)
-Texture2D<float4> SsgiAoTexture : register(t10);
-Texture2D<float4> SsgiYTexture : register(t11);
-Texture2D<float4> SsgiCoCgTexture : register(t12);
-Texture2D<float4> SsgiSpecularTexture : register(t13);
-
 /** @brief Diffuse bounce luma (irradiance / PI) for a normal. */
 float GetSSGIDiffuseY(float4 ilYSh, float3 normalWS)
 {
@@ -96,20 +106,12 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 #	endif
 #endif
 
-#if defined(PHYSICAL_SKY)
-#	define PS_DEFERRED_RSRCS
-#	define PS_DEFERRED_SAMPLERS
-// t16 TexApLut, t17 TexApShadow, t18 TexVolTr, t19 TexVolLum, t20 TexShadowVolume, s1 SampSv
-#	include "PhysicalSky/Common.hlsli"
-#endif
-
 [numthreads(8, 8, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
 	// Early exit if dispatch thread is outside screen bounds
 	if (any(dispatchID.xy >= uint2(SharedData::BufferDim.xy)))
 		return;
 
 	float2 uv = float2(dispatchID.xy + 0.5) * SharedData::BufferDim.zw;
-	uv *= FrameBuffer::DynamicResolutionParams2.xy;  // adjust for dynamic res
 
 	float3 normalGlossiness = NormalRoughnessTexture[dispatchID.xy];
 	float3 normalVS = GBuffer::DecodeNormal(normalGlossiness.xy);
@@ -117,7 +119,7 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 	float3 diffuseColor = PreExposure::Decode(MainRW[dispatchID.xy].xyz);
 	float3 specularColor = PreExposure::Decode(SpecularTexture[dispatchID.xy]);
 	float3 albedo = AlbedoTexture[dispatchID.xy];
-#if defined(SSGI) || defined(DEBUG)
+#if defined(SSGI)
 	const bool subsurfaceSkin = MasksTexture[dispatchID.xy].x > 0.0;
 	const float masks2AO = 1.0 - Masks2Texture[dispatchID.xy].x;
 	if (subsurfaceSkin)
@@ -133,11 +135,6 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 		MotionVectorsRW[dispatchID.xy] = MotionBlur::GetSSMotionVector(positionWS, positionWS);  // Apply sky motion vectors
 
 	float glossiness = normalGlossiness.z;
-
-#if defined(DEBUG_VIEW)
-	float3 debugV = -normalize(positionWS.xyz);
-	float3 debugCubemapIrradiance = 0;
-#endif
 
 	float3 linDiffuseColor = ColorManagement::SceneToLinear(diffuseColor);
 	float3 normalWS = normalize(mul(FrameBuffer::CameraViewInverse, float4(normalVS, 0)).xyz);
@@ -314,26 +311,6 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 #endif
 
 	color = ColorManagement::LinearToScene(color);
-
-#if defined(PHYSICAL_SKY)
-	if (SharedData::physSkyData.enabled && depth < 1 - 1e-6) {
-		color.xyz = PhysSky::CompositeAerialPerspective(color.xyz, normalize(positionWS.xyz), dispatchID.xy, length(positionWS.xyz), PhysSky::SampSv);
-	}
-#endif
-
-#if defined(DEBUG)
-
-	if (uv.x < 0.5 && uv.y < 0.5) {
-		color = color;
-	} else if (uv.x < 0.5) {
-		color = albedo;
-	} else if (uv.y < 0.5) {
-		color = normalVS;
-	} else {
-		color = glossiness;
-	}
-
-#endif
 
 	MainRW[dispatchID.xy] = float4(PreExposure::Encode(color), 1.0);
 	NormalTAAMaskSpecularMaskRW[dispatchID.xy] = float4(GBuffer::EncodeNormalVanilla(normalVS), 0.0, 0.0);
