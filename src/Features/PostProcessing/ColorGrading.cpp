@@ -1,6 +1,7 @@
 #include "ColorGrading.h"
 
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
+#include "CSEditor/SceneManager/SceneWidgetBinding.h"
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
 #include "RasterPass.h"
 #include "ShaderCache.h"
@@ -90,6 +91,16 @@ namespace
 	constexpr float kLutWeightEpsilon = 1e-4f;
 	const SceneSettingsManager::SettingIdentity kDisplayTransformLutSetting{ "PostProcessing", { "Color Grading and Tone Mapping", "settings" }, "displayTransformLut" };
 	const SceneSettingsManager::SettingIdentity kFinishingLutSetting{ "PostProcessing", { "Color Grading and Tone Mapping", "settings" }, "finishingLut" };
+	const SceneSettingsManager::SettingIdentity kSkipLdrSetting{ "PostProcessing", { "Color Grading and Tone Mapping", "settings" }, "skipLDR" };
+
+	/** @brief The value the edited scene page gives a setting, or the live one outside scene pages. */
+	json GetEditedValue(const SceneSettingsManager::SettingIdentity& setting, const json& liveValue)
+	{
+		if (!SceneWidgetInterceptor::IsArmed())
+			return liveValue;
+		const auto* pageValue = SceneWidgetBinding::FindPageValue(SceneWidgetInterceptor::GetArmedContext()->contextId, setting);
+		return pageValue ? *pageValue : liveValue;
+	}
 
 	bool IsSupportedLutExtension(const std::filesystem::path& path)
 	{
@@ -508,19 +519,46 @@ struct TonemapperInfo
 	}
 };
 
+bool ColorGrading::IsBuiltinGradingBypassed()
+{
+	if (!SceneWidgetInterceptor::IsArmed())
+		return activeBuiltinGradingWeight <= kLutWeightEpsilon && !activeDisplayLuts.empty();
+
+	const auto state = ExtractDominantState<DisplayTransformLutState>(GetEditedValue(kDisplayTransformLutSetting, settings.displayTransformLut));
+	if (!state.enabled || state.path.empty())
+		return false;
+	// A LUT that fails to load leaves built-in grading running.
+	const auto* loaded = EnsureLutLoaded(state.path);
+	return loaded && loaded->texture && loaded->texture->srv;
+}
+
+const char* ColorGrading::GetLiftGammaGainSkipReason(bool hdrActive) const
+{
+	if (hdrActive)
+		return T(TKEY("lift_gamma_gain_skipped_hdr"), "Lift Gamma Gain only works on SDR output, so it is skipped while HDR is on.");
+	if (GetEditedValue(kSkipLdrSetting, settings.skipLDR) == true)
+		return T(TKEY("lift_gamma_gain_skipped_ldr"), "Lift Gamma Gain is skipped because Skip LDR Color Grading is on.");
+	return nullptr;
+}
+
 void ColorGrading::DrawSettings()
 {
 	DrawDisplayTransformLutSection();
 
+	auto& hdrRef = globals::features::hdrDisplay;
+	const bool hdrActive = hdrRef.loaded && hdrRef.settings.enableHDR;
+
 	const auto displayLutState = ExtractDominantState<DisplayTransformLutState>(settings.displayTransformLut);
-	const bool displayLutBypass = !SceneWidgetInterceptor::IsArmed() && activeBuiltinGradingWeight <= kLutWeightEpsilon && !activeDisplayLuts.empty();
+	const bool displayLutBypass = IsBuiltinGradingBypassed();
+	const char* displayLutBypassText = T(TKEY("display_lut_bypass_hint"), "Built-in Color Grading and Tonemapping are bypassed while Display Transform LUT is active.");
 	const bool displayLutHint = displayLutBypass || (!SceneWidgetInterceptor::IsArmed() && displayLutState.enabled && !displayLutState.path.empty());
 
 	ImGui::SeparatorText(T(TKEY("color_grading"), "Color Grading"));
 	if (displayLutHint) {
-		Util::SettingHint(T(TKEY("display_lut_bypass_hint"), "Built-in Color Grading and Tonemapping are bypassed while Display Transform LUT is active."), false);
+		Util::SettingHint(displayLutBypassText, false);
 		ImGui::Spacing();
 	}
+	ImGui::BeginGroup();
 	{
 		Util::DisableGuard bypassGuard(displayLutBypass);
 		{
@@ -604,9 +642,18 @@ void ColorGrading::DrawSettings()
 			ImGui::Spacing();
 			ImGui::TextDisabled("%s", T(TKEY("post_tonemapping_settings"), "Post-Tonemapping Settings"));
 			if (ImGui::TreeNode(T(TKEY("lift_gamma_gain"), "Lift Gamma Gain"))) {
-				ImGui::DragFloat4(T(TKEY("lift"), "Lift"), &settings.lift.x, 1e-3f, -1.f, 1.f, "%.3f");
-				ImGui::DragFloat4(T(TKEY("gamma"), "Gamma"), &settings.gamma.x, 1e-3f, -1.5f, 1.5f, "%.3f");
-				ImGui::DragFloat4(T(TKEY("gain"), "Gain"), &settings.gain.x, 1e-3f, 0.f, 2.f, "%.3f");
+				const char* skipReason = GetLiftGammaGainSkipReason(hdrActive);
+				ImGui::BeginGroup();
+				{
+					Util::DisableGuard skipGuard(skipReason != nullptr);
+					ImGui::DragFloat4(T(TKEY("lift"), "Lift"), &settings.lift.x, 1e-3f, -1.f, 1.f, "%.3f");
+					ImGui::DragFloat4(T(TKEY("gamma"), "Gamma"), &settings.gamma.x, 1e-3f, -1.5f, 1.5f, "%.3f");
+					ImGui::DragFloat4(T(TKEY("gain"), "Gain"), &settings.gain.x, 1e-3f, 0.f, 2.f, "%.3f");
+				}
+				ImGui::EndGroup();
+				// While a LUT bypasses everything, its own tooltip already covers these sliders.
+				if (skipReason && !displayLutBypass)
+					Util::HoverTip(skipReason);
 				ImGui::TreePop();
 			}
 		}
@@ -614,9 +661,6 @@ void ColorGrading::DrawSettings()
 		ImGui::SeparatorText(T(TKEY("tonemapping"), "Tonemapping"));
 		ImGui::Checkbox(T(TKEY("enable_tonemapping"), "Enable Tonemapping"), &settings.enableTonemap);
 		if (settings.enableTonemap) {
-			auto& hdrRef = globals::features::hdrDisplay;
-			const bool hdrActive = hdrRef.loaded && hdrRef.settings.enableHDR;
-
 			if (ImGui::Checkbox(T(TKEY("use_open_drt"), "Use OpenDRT"), &settings.useOpenDrt))
 				recompileFlag = true;
 
@@ -792,6 +836,10 @@ void ColorGrading::DrawSettings()
 			}
 		}
 	}
+
+	ImGui::EndGroup();
+	if (displayLutBypass)
+		Util::HoverTip(displayLutBypassText);
 
 	DrawFinishingLutSection();
 

@@ -328,6 +328,10 @@ struct ColorGrading : public PostProcessFeature
 	const CachedLutTexture* EnsureLutLoaded(const std::string& relativePath);
 	void RefreshDiscoveredLuts();
 	void ResolveActiveExternalLuts();
+	/** @brief Whether a Display Transform LUT fully replaces built-in grading, on the edited scene page or else live. */
+	bool IsBuiltinGradingBypassed();
+	/** @brief Why Lift Gamma Gain is skipped, on the edited scene page or else live; null when it applies. */
+	const char* GetLiftGammaGainSkipReason(bool hdrActive) const;
 	void DrawDisplayTransformLutSection();
 	void DrawFinishingLutSection();
 	bool DrawLutFilePicker(const char* popupId, std::string& path, std::string& filter, std::string& pickerError, bool editable);
