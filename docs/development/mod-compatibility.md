@@ -113,7 +113,8 @@ first reads its bones, soon after the mesh has joined the world. After that:
 
 - **`numMatrices` is right.** Before it, the count is 0 and the matrices are null, as they are in the unmodified game until a skin's first draw. To
   know the bone count at any time, use `skinData->GetBoneCount()`.
-- **`boneMatrices` and `prevBoneMatrices` are valid memory but old.** They hold the pose of that first read.
+- **`boneMatrices` and `prevBoneMatrices` are valid memory but old.** They hold the pose of the last time the engine's
+  update ran for the skin: that first read, or a later hit on its actor.
 - **For current matrices, call the engine's update yourself**, on the main thread: `REL::RelocationID(75655, 77461)`, which takes the skin instance and
   the geometry's `world`. It does nothing when `frameID` is already the engine's current frame. Set `frameID` to -1 first if the bones have moved since.
 
