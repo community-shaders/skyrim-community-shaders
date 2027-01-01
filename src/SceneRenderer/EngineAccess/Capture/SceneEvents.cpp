@@ -176,6 +176,8 @@ namespace SceneRenderer::Scene
 				return;
 			if (auto* object = netimmerse_cast<RE::NiAVObject*>(target))
 				PushNodeUpdate(object, SceneCapture::NodeRecord::kControllers);
+			else if (const auto* alpha = netimmerse_cast<RE::NiAlphaProperty*>(target))
+				PushAlphaUpdate(alpha, SceneCapture::AlphaRecord::kControllers);
 			else
 				PushPropertyUpdate(netimmerse_cast<RE::BSShaderProperty*>(target), SceneCapture::PropertyRecord::kControllers);
 		}
@@ -188,8 +190,9 @@ namespace SceneRenderer::Scene
 				return;
 			if (auto* object = netimmerse_cast<RE::NiAVObject*>(target)) {
 				ChangeOrder::Push([&] { PushNodeUpdate(object, SceneCapture::NodeRecord::kControllers); }, [&] { PushNodeStructure(object); });
+			} else if (const auto* alpha = netimmerse_cast<RE::NiAlphaProperty*>(target)) {
+				PushAlphaChange(alpha, SceneCapture::AlphaRecord::kControllers);
 			} else {
-				// An alpha property has no controllers in its record, and its entries are classified again all the same.
 				ChangeOrder::Push([&] { PushPropertyUpdate(netimmerse_cast<RE::BSShaderProperty*>(target), SceneCapture::PropertyRecord::kControllers); },
 					[&] { propertyEvents.Push(target); });
 			}
