@@ -232,6 +232,30 @@ namespace
 		CHECK(FadeState::OnVisible(state, root, away, frame) == (kFadeVerdictInView | kFadeVerdictServiced));
 	}
 
+	void FirstUpdates()
+	{
+		const float middle[3]{ 150.0f, 0.0f, 0.0f };
+		const auto root = Root();
+		FadeFrame frame = Frame();
+		// Missed by the last cull: drawn at once, in full.
+		FadeNodeState state;
+		state.currentFade = 0.0f;
+		state.lastVisible = 95;
+		FadeState::FirstUpdate(state, root, middle, frame);
+		CHECK(state.verdict == (kFadeVerdictServiced | kFadeVerdictDrawn) && state.currentFade == 1.0f);
+		// With fades off it is drawn too, and its fade stays.
+		state = {};
+		state.currentFade = 0.0f;
+		frame.fadesOn = 0;
+		FadeState::FirstUpdate(state, root, middle, frame);
+		CHECK(state.verdict == (kFadeVerdictServiced | kFadeVerdictDrawn) && state.currentFade == 0.0f);
+		// Without a camera there is no update.
+		state = {};
+		frame.lodAdjust = 0.0f;
+		FadeState::FirstUpdate(state, root, middle, frame);
+		CHECK(state.verdict == 0);
+	}
+
 	void LodLevels()
 	{
 		// From level 1 to 3 at a distance of 50: a level at a time, each with a cross-fade of two steps.
@@ -258,6 +282,7 @@ namespace
 int main()
 {
 	Fades();
+	FirstUpdates();
 	LodLevels();
 	Differential();
 	std::printf("The fade update's port and shader agree\n");
