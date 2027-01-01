@@ -28,10 +28,10 @@ foreach ($file in 'premake.lua', 'external\fidelityfx-sdk\ffx-api\include', 'ext
 $sha = & git -C $SlSrc rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { Stop-Build "could not resolve the extern/Streamline revision" }
 $short = $sha.Substring(0, 8)
-$changes = & git -C $SlSrc status --porcelain --untracked-files=no
+$changes = & git -C $SlSrc status --porcelain
 if ($LASTEXITCODE -ne 0) { Stop-Build "could not read the state of extern/Streamline" }
 
-# A changed tree always goes to MSBuild, which finds what to rebuild.
+# A changed tree, new files included, always goes to MSBuild, which finds what to rebuild.
 if (-not $changes -and -not (Get-MissingPlugins) -and (Test-Path $Stamp) -and ((Get-Content $Stamp -Raw).Trim() -eq $sha)) {
     Write-Host "[build-streamline] fork plugins up to date ($short) - skipping"
     exit 0
@@ -57,9 +57,14 @@ if (-not $env:SL_PLATFORM_TOOLSET -and $vsVersion -like '17.*') { $env:SL_PLATFO
 Write-Host "[build-streamline] generating VS solution (setup.bat: packman + premake)..."
 # setup.bat requires the Streamline root as cmd's working directory.
 $prevEAP = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-& cmd /c "cd /d $SlSrc && .\setup.bat vs2022" 2>&1 | Write-Host
-$setupExit = $LASTEXITCODE
-$ErrorActionPreference = $prevEAP
+Push-Location -LiteralPath $SlSrc
+try {
+    & cmd /c '.\setup.bat vs2022' 2>&1 | Write-Host
+    $setupExit = $LASTEXITCODE
+} finally {
+    Pop-Location
+    $ErrorActionPreference = $prevEAP
+}
 if ($setupExit -ne 0 -or -not (Test-Path $Sln)) { Stop-Build "setup.bat did not produce $Sln" }
 
 # No stamp while the DLLs are being replaced, so a build that fails part-way is never taken for a finished one.
