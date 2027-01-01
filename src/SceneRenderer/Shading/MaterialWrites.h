@@ -13,7 +13,7 @@ namespace SceneRenderer::MaterialWrites
 {
 	void Install();
 
-	/** @brief Any thread, lock-free. */
+	/** @brief Any thread. Takes a short lock if the material names a texture that is not loaded yet (WatchTextureLoad). */
 	void NoteWritten(const RE::BSShaderMaterial* a_material);
 
 	/**
