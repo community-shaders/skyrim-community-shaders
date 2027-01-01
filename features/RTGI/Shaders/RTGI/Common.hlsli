@@ -46,8 +46,8 @@ namespace RTGI
 	static const uint PROBE_RELIT = 0x4000;        // All light has changed: the next update drops the stored light
 	static const uint PROBE_GRID_SHIFT = 16;       // Grid that the probe belongs to
 	static const uint PROBE_GRID = 0x3;
-	static const uint PROBE_LISTED = 0x40000;    // Is updated in this round
-	static const uint PROBE_GROUPS_SHIFT = 19;   // Groups of rays in the last update, less one
+	static const uint PROBE_LISTED = 0x40000;   // Is updated in this round
+	static const uint PROBE_GROUPS_SHIFT = 19;  // Groups of rays in the last update, less one
 	static const uint PROBE_GROUPS = 0x3;
 	static const uint PROBE_UPDATES_SHIFT = 21;  // Updates since the probe was placed or moved
 	static const uint PROBE_UPDATES = 0x1F;      // Their largest value
