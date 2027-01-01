@@ -27,11 +27,11 @@ namespace Util
 		constexpr auto kSpin = std::chrono::milliseconds(1);
 		if (const auto left = a_deadline - clock::now(); left > kSpin) {
 			// One per thread: a timer holds one due time.
-			thread_local const HANDLE timer = ::CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+			thread_local const winrt::handle timer{ ::CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS) };
 			LARGE_INTEGER due{};  // relative, in 100 ns units
 			due.QuadPart = -(std::max<LONGLONG>)(1, std::chrono::duration_cast<std::chrono::nanoseconds>(left - kSpin).count() / 100);
-			if (timer && ::SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
-				::WaitForSingleObject(timer, INFINITE);
+			if (timer && ::SetWaitableTimer(timer.get(), &due, 0, nullptr, nullptr, FALSE))
+				::WaitForSingleObject(timer.get(), INFINITE);
 		}
 		while (clock::now() < a_deadline)
 			YieldProcessor();
