@@ -161,8 +161,6 @@ namespace RenderGraph::Engine::Tripwire
 		Kind kind = Kind::Count;
 		std::string name;
 		std::shared_ptr<org::Resource> graph;
-		/** @brief Without a reference added. */
-		IUnknown* wrapped = nullptr;
 	};
 
 	/** @brief Safe on any COM object. */
@@ -171,7 +169,10 @@ namespace RenderGraph::Engine::Tripwire
 	/** @brief kind is Count when a_object is not a handle. */
 	Info Describe(const void* a_object);
 
-	/** @brief A handle's wrapped D3D11 object or null, cheaper than Describe. */
+	/**
+	 * @brief A handle's wrapped D3D11 object or null, without a reference. Retarget may swap it, and the old one is freed once the GPU finished the
+	 * work submitted by then, so only compare it or use it at once.
+	 */
 	IUnknown* WrappedOf(const void* a_object);
 
 	/** @brief A handle's kind, cheaper than Describe. Count when a_object is not a handle. */

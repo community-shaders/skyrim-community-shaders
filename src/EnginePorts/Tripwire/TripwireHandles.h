@@ -43,10 +43,10 @@ namespace RenderGraph::Engine::Tripwire
 		/** @brief Set once by the factory, before the handle is handed out. */
 		void Init(Kind a_kind, Options&& a_options, IUnknown* a_wrap);
 
-		/** @brief Whether to forward the call. Records one that is not. */
-		bool Enter(const char* a_method, const void* a_caller) const
+		/** @brief The object to forward the call to. Null records the call. */
+		winrt::com_ptr<IUnknown> Enter(const char* a_method, const void* a_caller) const
 		{
-			const bool forward = Wrapped() != nullptr;
+			auto forward = Wrapped();
 			if (!forward)
 				Record(a_method, a_caller);
 			return forward;
@@ -61,21 +61,30 @@ namespace RenderGraph::Engine::Tripwire
 		std::string Name() const;
 		void SetName(std::string a_name);
 
-		/**
-		* @brief The wrapped object, which Retarget may swap. The old one is freed once the GPU finished the work submitted by
-		* then. That is a grace period and not a hold, enough for a reader that takes its reference in a few instructions. A thread suspended for
-		* several frames in between would read freed memory, so don't keep the raw pointer.
-		*/
-		IUnknown* Wrapped() const { return wrapped.load(std::memory_order_acquire); }
+		/** @brief The wrapped object, which Retarget may swap. */
+		winrt::com_ptr<IUnknown> Wrapped() const { return Current(wrapped); }
 		std::shared_ptr<org::Resource> Graph() const { return Held(&HandleState::graph); }
 		std::shared_ptr<org::RangeItem> Geometry() const { return Held(&HandleState::geometry); }
 		std::shared_ptr<const void> Owner() const { return Held(&HandleState::owner); }
 
+		/** @brief A copy of a_field, one of those that Retarget swaps, with a reference of its own where it holds one. Any thread. */
+		template <class T>
+		T Current(const T& a_field) const
+		{
+			std::shared_lock guard(targetLock);
+			return a_field;
+		}
+
 		Kind kind = Kind::Count;
 		std::atomic<ULONG> refs{ 1 };
-		std::atomic<IUnknown*> wrapped{ nullptr };
+		/**
+		 * @brief Held while Retarget swaps what the handle stands for, and while a reader copies a part of it. Nothing else may run under it: the
+		 * render owner takes it too.
+		 */
+		mutable std::shared_mutex targetLock;
+		winrt::com_ptr<IUnknown> wrapped{ nullptr };
 		/** @brief Null when the handle has no graph resource, geometry object or owner. */
-		std::atomic<const HandleState*> state{ nullptr };
+		std::shared_ptr<const HandleState> state;
 		/** @brief Nothing is behind the handle. */
 		std::atomic<bool> unbacked{ false };
 
@@ -93,8 +102,8 @@ namespace RenderGraph::Engine::Tripwire
 		template <class T>
 		std::shared_ptr<T> Held(std::shared_ptr<T> HandleState::* a_member) const
 		{
-			const auto* current = state.load(std::memory_order_acquire);
-			return current ? current->*a_member : nullptr;
+			std::shared_lock guard(targetLock);
+			return state ? (*state).*a_member : nullptr;
 		}
 
 		mutable std::shared_mutex nameLock;
@@ -225,9 +234,9 @@ namespace RenderGraph::Engine::Tripwire
 	Ret STDMETHODCALLTYPE Name Params override                                                         \
 	{                                                                                                  \
 		void* const twCaller = _ReturnAddress();                                                       \
-		if (core.Enter(#Name, twCaller)) {                                                             \
+		if (const auto twWrapped = core.Enter(#Name, twCaller)) {                                      \
 			const ::RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller twOuter(twCaller);        \
-			return static_cast<Interface*>(core.Wrapped())->Name Args;                                 \
+			return static_cast<Interface*>(twWrapped.get())->Name Args;                                \
 		}                                                                                              \
 		TW_STRIP Fail return ::RenderGraph::Engine::Tripwire::Detail::Failure<Ret>();                  \
 	}
@@ -382,28 +391,6 @@ namespace RenderGraph::Engine::Tripwire
 		ChildHandle() = default;
 	};
 
-	/** @brief What GetDesc answers, which Retarget swaps. */
-	template <class Desc>
-	class SwappedDesc
-	{
-	public:
-		explicit SwappedDesc(const Desc& a_desc) :
-			descs{ a_desc, a_desc } {}
-
-		Desc Get() const { return descs[current.load(std::memory_order_acquire)]; }
-		/** @brief Render owner only. Two calls while one Get copies could tear it: they are a frame apart, and the copy takes a few instructions. */
-		void Set(const Desc& a_desc)
-		{
-			const std::uint8_t next = current.load(std::memory_order_relaxed) ^ 1u;
-			descs[next] = a_desc;
-			current.store(next, std::memory_order_release);
-		}
-
-	private:
-		std::array<Desc, 2> descs;
-		std::atomic<std::uint8_t> current{ 0 };
-	};
-
 	template <class Trips, Kind K, class Desc, D3D11_RESOURCE_DIMENSION Dimension>
 	class ResourceHandle final : public ChildHandle<ResourceHandle<Trips, K, Desc, Dimension>, Trips, K>
 	{
@@ -414,7 +401,7 @@ namespace RenderGraph::Engine::Tripwire
 		{
 			if (!a_out)
 				return;
-			*a_out = desc.Get();
+			*a_out = this->core.Current(desc);
 			if constexpr (K == Kind::Texture2D)
 				ForeignDraws::DescribeForPlugin(_ReturnAddress(), this, *a_out);
 		}
@@ -424,7 +411,8 @@ namespace RenderGraph::Engine::Tripwire
 				*a_out = Dimension;
 		}
 
-		SwappedDesc<Desc> desc;
+		/** @brief Swapped by Retarget (HandleCore::Current). */
+		Desc desc;
 	};
 
 	template <class Trips, Kind K, class Desc>
@@ -439,7 +427,7 @@ namespace RenderGraph::Engine::Tripwire
 		void STDMETHODCALLTYPE GetDesc(Desc* a_out) override
 		{
 			if (a_out)
-				*a_out = desc.Get();
+				*a_out = this->core.Current(desc);
 		}
 		void STDMETHODCALLTYPE GetResource(ID3D11Resource** a_out) override
 		{
@@ -448,14 +436,15 @@ namespace RenderGraph::Engine::Tripwire
 					resource.copy_to(a_out);
 				return;
 			}
-			if (this->core.Enter("GetResource", _ReturnAddress())) {
-				static_cast<typename Trips::Interface*>(this->core.Wrapped())->GetResource(a_out);
+			if (const auto wrapped = this->core.Enter("GetResource", _ReturnAddress())) {
+				static_cast<typename Trips::Interface*>(wrapped.get())->GetResource(a_out);
 				return;
 			}
 			Detail::Zero(a_out);
 		}
 
-		SwappedDesc<Desc> desc;
+		/** @brief Swapped by Retarget (HandleCore::Current). */
+		Desc desc;
 		/** @brief What GetResource answers. Retarget leaves it: it is the field's stable texture handle. */
 		winrt::com_ptr<ID3D11Resource> resource;
 	};

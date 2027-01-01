@@ -292,9 +292,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	HandleCore::~HandleCore()
 	{
-		if (auto* object = wrapped.load(std::memory_order_acquire))
-			object->Release();
-		RenderGraphRuntime::Get().ReleaseAtFrameEnd(std::shared_ptr<const HandleState>(state.load(std::memory_order_acquire)));
+		RenderGraphRuntime::Get().ReleaseAtFrameEnd(std::move(state));
 	}
 
 	void HandleCore::Init(Kind a_kind, Options&& a_options, IUnknown* a_wrap)
@@ -302,14 +300,11 @@ namespace RenderGraph::Engine::Tripwire
 		kind = a_kind;
 		name = std::move(a_options.name);
 		if (a_options.graph || a_options.owner || a_options.geometry)
-			state.store(new HandleState{ std::move(a_options.graph), std::move(a_options.owner), std::move(a_options.geometry) }, std::memory_order_release);
-		wrapped.store(a_wrap, std::memory_order_release);
-		if (!a_wrap)
-			return;
-		a_wrap->AddRef();
+			state = std::make_shared<const HandleState>(std::move(a_options.graph), std::move(a_options.owner), std::move(a_options.geometry));
+		wrapped.copy_from(a_wrap);
 		// The wrapped object can outlive the handle in a getter's result.
-		if (const auto* current = state.load(std::memory_order_acquire); current && !Detail::CoreOf(a_wrap))
-			(void)AttachGraphResource(a_wrap, current->graph, current->owner, current->geometry);
+		if (a_wrap && state && !Detail::CoreOf(a_wrap))
+			(void)AttachGraphResource(a_wrap, state->graph, state->owner, state->geometry);
 	}
 
 	std::string HandleCore::Name() const
@@ -431,20 +426,21 @@ namespace RenderGraph::Engine::Tripwire
 				return S_OK;
 			}
 			// The engine's texture save helper probes this way.
-			if (IsOtherObjectIid(a_riid) || (!a_core.Wrapped() && IsNativeUpgradeIid(a_riid))) {
+			const auto wrapped = a_core.Wrapped();
+			if (IsOtherObjectIid(a_riid) || (!wrapped && IsNativeUpgradeIid(a_riid))) {
 				*a_out = nullptr;
 				return E_NOINTERFACE;
 			}
-			if (a_core.Wrapped()) {
+			if (wrapped) {
 				const ForeignDraws::OuterCaller outer(a_caller);
-				return a_core.Wrapped()->QueryInterface(a_riid, a_out);
+				return wrapped->QueryInterface(a_riid, a_out);
 			}
 			a_core.Record("QueryInterface", a_caller, IidText(a_riid));
 			*a_out = nullptr;
 			return E_NOINTERFACE;
 		}
 
-		ID3D11DeviceChild* Child(const HandleCore& a_core) { return static_cast<ID3D11DeviceChild*>(a_core.Wrapped()); }
+		ID3D11DeviceChild* Child(const winrt::com_ptr<IUnknown>& a_wrapped) { return static_cast<ID3D11DeviceChild*>(a_wrapped.get()); }
 
 		/** @brief Puts a_entry in place of whatever its GUID held. An empty one only removes it. */
 		void KeepPrivateData(HandleCore& a_core, HandleCore::PrivateData&& a_entry)
@@ -462,21 +458,22 @@ namespace RenderGraph::Engine::Tripwire
 
 		HRESULT SetPrivateData(HandleCore& a_core, REFGUID a_guid, UINT a_size, const void* a_data)
 		{
+			const auto wrapped = a_core.Wrapped();
 			if (IsDebugName(a_guid)) {
 				std::string name = a_data ? std::string(static_cast<const char*>(a_data), strnlen(static_cast<const char*>(a_data), a_size)) : std::string();
 				// Memory dumps and captures then name what made a native texture. Views share their texture's owner, so only its own name is passed on.
 				const bool texture = a_core.kind == Kind::Texture1D || a_core.kind == Kind::Texture2D || a_core.kind == Kind::Texture3D;
-				if (texture && !a_core.Wrapped() && !name.empty())
+				if (texture && !wrapped && !name.empty())
 					if (const auto owner = a_core.Owner())
 						Services().nameResource(owner.get(), name);
 				a_core.SetName(std::move(name));
-				if (a_core.Wrapped())
-					Child(a_core)->SetPrivateData(a_guid, a_size, a_data);
+				if (wrapped)
+					Child(wrapped)->SetPrivateData(a_guid, a_size, a_data);
 				return S_OK;
 			}
 			// The icon loader and Landscape Seams Fix use tags.
-			if (a_core.Wrapped())
-				return Child(a_core)->SetPrivateData(a_guid, a_size, a_data);
+			if (wrapped)
+				return Child(wrapped)->SetPrivateData(a_guid, a_size, a_data);
 			HandleCore::PrivateData entry{ .guid = a_guid };
 			if (a_data)
 				entry.bytes.assign(static_cast<const std::uint8_t*>(a_data), static_cast<const std::uint8_t*>(a_data) + a_size);
@@ -486,8 +483,8 @@ namespace RenderGraph::Engine::Tripwire
 
 		HRESULT SetPrivateDataInterface(HandleCore& a_core, REFGUID a_guid, const IUnknown* a_data)
 		{
-			if (a_core.Wrapped())
-				return Child(a_core)->SetPrivateDataInterface(a_guid, a_data);
+			if (const auto wrapped = a_core.Wrapped())
+				return Child(wrapped)->SetPrivateDataInterface(a_guid, a_data);
 			HandleCore::PrivateData entry{ .guid = a_guid };
 			entry.held.copy_from(const_cast<IUnknown*>(a_data));
 			KeepPrivateData(a_core, std::move(entry));
@@ -529,8 +526,8 @@ namespace RenderGraph::Engine::Tripwire
 					std::memcpy(a_data, name.data(), name.size());
 				return result;
 			}
-			if (a_core.Enter("GetPrivateData", a_caller))
-				return Child(a_core)->GetPrivateData(a_guid, a_size, a_data);
+			if (const auto wrapped = a_core.Enter("GetPrivateData", a_caller))
+				return Child(wrapped)->GetPrivateData(a_guid, a_size, a_data);
 			Zero(a_size);
 			return E_FAIL;
 		}
@@ -563,7 +560,6 @@ namespace RenderGraph::Engine::Tripwire
 			info.kind = core->kind;
 			info.name = core->Name();
 			info.graph = core->Graph();
-			info.wrapped = core->Wrapped();
 		}
 		return info;
 	}
@@ -571,7 +567,7 @@ namespace RenderGraph::Engine::Tripwire
 	IUnknown* WrappedOf(const void* a_object)
 	{
 		const auto* core = Detail::CoreOf(a_object);
-		return core ? core->Wrapped() : nullptr;
+		return core ? core->Wrapped().get() : nullptr;
 	}
 
 	Kind KindOf(const void* a_object)
@@ -646,14 +642,16 @@ namespace RenderGraph::Engine::Tripwire
 	namespace
 	{
 		/**
-		 * @brief The handle at the end of a_core's chain of wrapped handles, with a_object set to it. Native's kFRAMEBUFFER field wraps the back
+		 * @brief The handle at the end of a_core's chain of wrapped handles, with a_object, which keeps it, set to it. Native's kFRAMEBUFFER field wraps the back
 		 * buffer handle the native swap chain gave the engine.
 		 */
-		const HandleCore* Innermost(const HandleCore* a_core, IUnknown*& a_object)
+		const HandleCore* Innermost(const HandleCore* a_core, winrt::com_ptr<IUnknown>& a_object)
 		{
-			for (auto* inner = Detail::CoreOf(a_core->Wrapped()); inner; inner = Detail::CoreOf(a_core->Wrapped())) {
-				a_object = a_core->Wrapped();
+			auto wrapped = a_core->Wrapped();
+			while (const auto* const inner = Detail::CoreOf(wrapped.get())) {
 				a_core = inner;
+				a_object = std::move(wrapped);
+				wrapped = a_core->Wrapped();
 			}
 			return a_core;
 		}
@@ -664,15 +662,17 @@ namespace RenderGraph::Engine::Tripwire
 		const auto* core = Detail::CoreOf(a_object);
 		if (!core)
 			return a_object;
-		core = Innermost(core, a_object);
-		if (!core->Wrapped()) {
+		winrt::com_ptr<IUnknown> held;
+		core = Innermost(core, held);
+		const auto wrapped = core->Wrapped();
+		if (!wrapped) {
 			static std::array<std::atomic<bool>, kKinds> warned{};
 			if (!warned[static_cast<std::size_t>(core->kind)].exchange(true))
 				// It took it from an engine field: its getters answer its own binds.
 				logger::info("[ORG] foreign draws: another plugin passed a native {} (\"{}\"), which its own device gets as null", InterfaceName(core->kind),
 					core->Name());
 		}
-		return core->Wrapped();
+		return wrapped.get();
 	}
 
 	IUnknown* UnwrapObject(IUnknown* a_object)
@@ -680,8 +680,11 @@ namespace RenderGraph::Engine::Tripwire
 		const auto* core = Detail::CoreOf(a_object);
 		if (!core)
 			return a_object;
-		core = Innermost(core, a_object);
-		return core->Wrapped() ? core->Wrapped() : a_object;
+		winrt::com_ptr<IUnknown> held;
+		core = Innermost(core, held);
+		if (const auto wrapped = core->Wrapped())
+			return wrapped.get();
+		return held ? held.get() : a_object;
 	}
 
 	namespace
@@ -795,25 +798,28 @@ namespace RenderGraph::Engine::Tripwire
 				RenderGraph::Fatal("tripwire retarget", fmt::format("handle \"{}\" is a {}, not a {}", core->Name(), InterfaceName(core->kind), InterfaceName(HandleT::kKind)));
 			if (!Frame::Boundary::InAdoptionPoint())
 				RenderGraph::Fatal("tripwire retarget", fmt::format("handle \"{}\" was retargeted outside the frame's adoption point, or off the render owner", core->Name()));
-			IUnknown* next = a_target.wrap;
-			if (next && Detail::CoreOf(next) == core)
+			if (a_target.wrap && Detail::CoreOf(a_target.wrap) == core)
 				RenderGraph::Fatal("tripwire retarget", fmt::format("handle \"{}\" was retargeted at itself", core->Name()));
-			if (next) {
-				next->AddRef();
-				// As Init, unless the object has a tag of its own already.
-				if ((a_target.graph || a_target.owner) && !Detail::CoreOf(next) && !TagOf(next))
-					(void)AttachGraphResource(next, a_target.graph, a_target.owner);
+			winrt::com_ptr<IUnknown> wrapped;
+			wrapped.copy_from(a_target.wrap);
+			// As Init, unless the object has a tag of its own already.
+			if (wrapped && (a_target.graph || a_target.owner) && !Detail::CoreOf(wrapped.get()) && !TagOf(wrapped.get()))
+				(void)AttachGraphResource(wrapped.get(), a_target.graph, a_target.owner);
+			std::shared_ptr<const HandleState> state;
+			if (a_target.graph || a_target.owner)
+				state = std::make_shared<const HandleState>(std::move(a_target.graph), std::move(a_target.owner));
+			{
+				std::unique_lock guard(core->targetLock);
+				static_cast<HandleT*>(a_handle)->desc = a_target.desc;
+				core->state.swap(state);
+				std::swap(core->wrapped, wrapped);
+				core->unbacked.store(a_target.wrap == nullptr, std::memory_order_release);
 			}
-			const HandleState* fresh = a_target.graph || a_target.owner ? new HandleState{ std::move(a_target.graph), std::move(a_target.owner), {} } : nullptr;
-			static_cast<HandleT*>(a_handle)->desc.Set(a_target.desc);
-			const HandleState* oldState = core->state.exchange(fresh, std::memory_order_acq_rel);
-			IUnknown* oldWrap = core->wrapped.exchange(next, std::memory_order_acq_rel);
-			core->unbacked.store(next == nullptr, std::memory_order_release);
 			// The GPU may still use the old ones.
 			auto& runtime = RenderGraphRuntime::Get();
-			if (oldWrap)
-				runtime.ReleaseAtFrameEnd(std::shared_ptr<const void>(oldWrap, [](const void* a_object) { static_cast<IUnknown*>(const_cast<void*>(a_object))->Release(); }));
-			runtime.ReleaseAtFrameEnd(std::shared_ptr<const HandleState>(oldState));
+			if (auto* const old = wrapped.detach())
+				runtime.ReleaseAtFrameEnd(std::shared_ptr<const void>(old, [](const void* a_object) { static_cast<IUnknown*>(const_cast<void*>(a_object))->Release(); }));
+			runtime.ReleaseAtFrameEnd(std::move(state));
 		}
 	}
 
