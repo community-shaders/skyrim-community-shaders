@@ -7,6 +7,7 @@
 #include "../../RenderGraph/Mode.h"
 #include "../../RenderGraph/Native/RenderThread.h"
 #include "../../RenderGraph/RenderGraphRuntime.h"
+#include "Utils/Logging.h"
 #include "Utils/Switches.h"
 
 #include <chrono>
@@ -130,12 +131,15 @@ void Streamline::UpdateReflex(bool a_enable, bool a_boost, bool a_useMarkers, ui
 															   "low-latency",
 				a_frameLimitUs, markers);
 		} else {
-			logger::warn("[Streamline] slReflexSetOptions failed (result {})", static_cast<int>(reflexRes));
+			// Tried again at each input poll.
+			static Util::ReasonLog s_refusals("[Streamline] Reflex refused its options, so it does not pace the frames", spdlog::level::warn);
+			s_refusals.Report(fmt::format("slReflexSetOptions failed (result {})", static_cast<int>(reflexRes)));
 		}
 	}
 	// slReflexSleep is where the frame limiter is actually enforced, so it has to run whenever a
-	// limit is set, not only when low-latency mode is on.
-	const bool sleeps = mode != sl::ReflexMode::eOff || a_frameLimitUs != 0u;
+	// limit is set, not only when low-latency mode is on. While Reflex refuses the options, its limit is not
+	// the one wanted now, so CS's limiter paces instead.
+	const bool sleeps = g_sl.reflexOptions == wanted && (mode != sl::ReflexMode::eOff || a_frameLimitUs != 0u);
 	g_sl.reflexSleeps.store(sleeps, std::memory_order_release);
 	// Native's render thread sleeps itself (ReflexSleepRender), and the game thread never waits for the render side's pacing.
 	if (sleeps && !RenderGraph::Engine::Native::RenderThread::Running()) {
