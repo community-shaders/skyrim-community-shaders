@@ -261,7 +261,9 @@ void VRAMBudget::Tick()
 	const double targetMiB = Vram::Target().Aim(budget.load()) / kMiB;
 	// The gap between the two edges keeps it from switching back and forth.
 	const double loadLimitMiB = targetMiB * (unloadsBeforeLoads ? kLoadShare - 0.05 : kLoadShare);
-	SetUnloadBeforeLoads(threshold < 100.0f && usageMiB > loadLimitMiB);
+	// A load in progress keeps the settings it started with.
+	if (!loading)
+		SetUnloadBeforeLoads(threshold < 100.0f && usageMiB > loadLimitMiB);
 	if (threshold >= 100.0f) {
 		exhausted = false;
 		return;
@@ -317,14 +319,16 @@ std::vector<RE::TESObjectCELL*> VRAMBudget::PickVictims(RE::TES* a_tes) const
 	if (a_tes->exteriorBuffer) {
 		const std::uint32_t slots = ExteriorBufferSize();
 		const auto occupied = static_cast<size_t>(std::count_if(a_tes->exteriorBuffer, a_tes->exteriorBuffer + slots, [](auto* a_cell) { return a_cell != nullptr; }));
-		// Never the last one: only the engine's own eviction releases the worldspace once the exterior buffer is empty.
-		for (std::uint32_t i = slots; i-- > 0 && exteriors.size() + 1 < occupied;)
+		for (std::uint32_t i = slots; i-- > 0;)
 			if (unloadable(a_tes->exteriorBuffer[i]))
 				exteriors.push_back(a_tes->exteriorBuffer[i]);
+		// The farthest first, so the last to go is a cell the player is about to enter. Inside, the player's position says nothing about them.
+		if (outside)
+			std::ranges::stable_sort(exteriors, std::greater{}, [&](const RE::TESObjectCELL* a_cell) { return OffsetFrom(*player, *a_cell).Squared(); });
+		// Never the last one: only the engine's own eviction releases the worldspace once the exterior buffer is empty.
+		if (!exteriors.empty() && exteriors.size() == occupied)
+			exteriors.pop_back();
 	}
-	// The farthest first, so the last to go is a cell the player is about to enter. Inside, the player's position says nothing about them.
-	if (outside)
-		std::ranges::stable_sort(exteriors, std::greater{}, [&](const RE::TESObjectCELL* a_cell) { return OffsetFrom(*player, *a_cell).Squared(); });
 	if (a_tes->interiorBuffer) {
 		for (std::uint32_t i = InteriorBufferSize(); i-- > 0;)
 			if (unloadable(a_tes->interiorBuffer[i]))
