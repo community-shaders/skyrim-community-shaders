@@ -65,8 +65,8 @@ DXC (from the Vulkan SDK) builds every shader to SPIR-V and DXIL. CI validates a
 # Every variant whose shader path or name matches
 python tools/validate-shaders.py --from-source --filter <regex>
 
-# Only what your changes touch
-python tools/validate_changed_shaders.py -- python tools/validate-shaders.py --from-source
+# Only what your branch touches, committed or not
+python tools/validate_changed_shaders.py --base origin/dev -- python tools/validate-shaders.py --from-source
 
 # Prove that a refactor changes nothing: exit 0 = identical, 2 = differs
 python tools/verify-shader-refactor.py package/Shaders/Foo.hlsl
