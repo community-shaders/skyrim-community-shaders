@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Feature.h"
+#include "RenderGraph/GraphResources.h"
 
 class BSLightingShaderMaterialPBR;
 
@@ -72,14 +73,18 @@ public:
 	virtual void DrawSettings() override;
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
+
 	/** @brief Loads PBR texture set and material object configurations from disk. */
 	virtual void SetupResources() override;
-	/** @brief Per-frame prepass that initializes the glint noise texture and binds it to the pipeline. */
-	virtual void Prepass() override;
-	/** @brief Installs all Detours hooks for PBR material, shader, and decal interception. */
+	/** @brief Once the render graph is up: publishes the glints noise. */
+	virtual void PostSetupResources() override;
+	/** @brief Installs the hooks for PBR materials, land, decals and material objects. */
 	virtual void PostPostLoad() override;
-	/** @brief Looks up the default PBR land texture set by editor ID after data files are loaded. */
+	/** @brief Puts the default PBR land texture set in. */
 	virtual void DataLoaded() override;
+	/** @brief Gives the default land texture its own texture set back: the game keeps that texture when it frees its forms. */
+	virtual void FormsUnloading() override;
+	virtual void FormsReloaded() override;
 
 	/**
 	 * @brief Serializes current PBR settings to JSON.
@@ -122,17 +127,6 @@ public:
 	/** @brief True when TESObjectLAND_SetupMaterial gives this land PBR materials, i.e. any of its quads uses a PBR texture set. */
 	bool IsPBRLand(const RE::TESObjectLAND* land);
 	/**
-	 * @brief Configures per-material shader constants and textures for PBR rendering.
-	 *
-	 * Handles both standard PBR and landscape PBR materials by binding appropriate
-	 * textures, PBR parameter constants, and shader flags to the graphics pipeline.
-	 *
-	 * @param shader The lighting shader being set up.
-	 * @param material The material to configure for PBR rendering.
-	 * @return True if PBR setup was performed, false if the material is not PBR.
-	 */
-	bool BSLightingShader_SetupMaterial(RE::BSLightingShader* shader, RE::BSLightingShaderMaterialBase const* material);
-	/**
 	 * @brief Converts a generated grass material to PBR.
 	 *
 	 * @param sourceProperty Source lighting property containing the PBR material.
@@ -144,7 +138,7 @@ public:
 	struct GrassPBRConstants
 	{
 		uint32_t flags;
-		float params1[3];
+		float params1[3];  // roughness scale, specular level, emissive scale: 1 here, Linear Lighting's is the frame's
 		float params2[4];
 		float params3[4];
 		float params4[4];
@@ -153,43 +147,22 @@ public:
 	};
 	static_assert(sizeof(GrassPBRConstants) == 80 && offsetof(GrassPBRConstants, params4) == 48 && offsetof(GrassPBRConstants, params5) == 64);
 
-	/** @brief Set the renderer's textures and samplers for a PBR grass material. @param simpleOnly Binds only the emissive texture. */
-	static void SetGrassPBRTextures(const BSLightingShaderMaterialPBR* material, bool simpleOnly = false);
-
-	/** @brief Return an LOD mesh's PBR material, or nullptr when it lacks a texture that the source grass's flags use. */
-	static const BSLightingShaderMaterialPBR* GetGrassLODMaterial(const RE::BSLightingShaderMaterialBase* lodMaterial, uint32_t pbrFlags);
-
 	/** @brief Return a PBR grass material's PerMaterial constants. */
 	static GrassPBRConstants GetGrassPBRConstants(const BSLightingShaderMaterialPBR* material);
 
-	/** @brief Flag the fuzz and displacement code a PBR material doesn't use in a grass descriptor. */
-	static uint32_t GetGrassPBRPixelDescriptor(uint32_t descriptor, uint32_t pbrFlags);
+	/** @brief Random numbers for each texel and its three neighbours, two half floats in each channel (Common/Glints/Glints2023.hlsli). */
+	static constexpr std::string_view kGlintsNoiseId = "TruePBR::GlintsNoise";
+	std::unique_ptr<GraphResources::Texture2D> glintsNoise;
 
-	/**
-	 * @brief Binds extended PBR shader resources (displacement, RMAOS textures) to the device context.
-	 *
-	 * Only issues PSSetShaderResources calls for slots that have been modified since the last flush,
-	 * batching consecutive dirty slots into single API calls.
-	 *
-	 * @param a_context The D3D11 device context to bind resources on.
-	 */
-	void SetShaderResources(ID3D11DeviceContext* a_context);
-	/**
-	 * @brief Returns the displacement map last set for landscape layer `layer` (t80 + layer).
-	 * @param layer Landscape layer, 0-5.
-	 * @return The SRV, or nullptr when none was set. The shader reads it only for tiles whose
-	 * PBRFlags mark displacement, so a value left from an earlier draw is never sampled.
-	 */
-	ID3D11ShaderResourceView* GetLandscapeDisplacementSRV(uint32_t layer) const;
+	/** @brief First pixel texture register of TruePBR's own slots, and how many: the landscape displacement layers (t80-t85), then RMAOS (t86-t91). */
+	static constexpr uint32_t FirstExtendedTexture = 80;
+	static constexpr uint32_t NumExtendedTextures = 12;
+
 	/**
 	 * @brief Pre-compiles all PBR-specific lighting shader permutations.
 	 * @param shader The BSShader whose PBR permutations to generate.
 	 */
 	virtual void GenerateShaderPermutations(RE::BSShader* shader) override;
-
-	/** @brief Creates and populates the 128x128 glint noise texture via a compute shader dispatch. */
-	void SetupGlintsTexture();
-	eastl::unique_ptr<Texture2D> glintsNoiseTexture = nullptr;
 
 	struct PBRTextureSetData
 	{
@@ -223,12 +196,6 @@ public:
 	/** @brief Loads all PBR texture set configurations from JSON files in Data/PBRTextureSets. */
 	void SetupTextureSetData();
 	/**
-	 * @brief Reloads PBR texture set configurations from disk, updating existing entries in place.
-	 *
-	 * Also refreshes all active landscape materials with the updated parameters.
-	 */
-	void ReloadTextureSetData();
-	/**
 	 * @brief Looks up PBR texture set data by the form's editor ID.
 	 * @param textureSet The texture set form to look up.
 	 * @return Pointer to the PBR data if found, nullptr otherwise.
@@ -244,13 +211,14 @@ public:
 	/**
 	 * @brief Replaces the default land texture set with a PBR variant if one named "DefaultPBRLand" exists.
 	 *
-	 * Only performs the replacement once; subsequent calls are no-ops.
+	 * Game thread, once per load of the game's data.
 	 */
 	void SetupDefaultPBRLandTextureSet();
 
 	std::unordered_map<std::string, PBRTextureSetData> pbrTextureSets;
 	RE::BGSTextureSet* defaultPbrLandTextureSet = nullptr;
 	bool defaultLandTextureSetReplaced = false;
+	RE::BGSTextureSet* vanillaLandTextureSet = nullptr;  // what the default land texture had before; the game's own, never freed
 	std::string selectedPbrTextureSetName;
 	PBRTextureSetData* selectedPbrTextureSet = nullptr;
 
@@ -264,19 +232,31 @@ public:
 		int32_t bindingIndex = 0;  // Runtime-only index for vanilla meshes with a configured PBR projection.
 	};
 
-	std::vector<std::unique_ptr<ConstantBuffer>> hybridMaterialBuffers;
+	/** @brief What Lighting.hlsl's PBR_MATO reads of a material object: a row of Drawcall Limit Fix's table. */
+	struct alignas(16) HybridMaterial
+	{
+		std::array<float, 3> colorScale;
+		float roughness;
+		float specularLevel;
+		uint32_t glintEnabled;
+		uint32_t padding[2];
+		std::array<float, 4> glint;
+	};
+	static_assert(offsetof(HybridMaterial, glint) == 32);
+	static_assert(sizeof(HybridMaterial) == 48);
+	using HybridMaterials = std::vector<HybridMaterial>;
+	/** @brief Every material object's values by bindingIndex, published whole. Null before the setup. */
+	std::atomic<std::shared_ptr<const HybridMaterials>> hybridMaterials;
 
 	// GetRenderPasses reserves bit 4 for batching. Only the pixel descriptor uses it for deferred rendering.
 	static constexpr uint32_t PassPbrMato = 1u << 4;
 
-	/** @brief Checks whether a raw lighting pass projects a PBR material onto a vanilla mesh. */
-	bool IsHybridPass(uint32_t technique) const;
+	/** @brief The geometry extra data naming a hybrid mesh's material object, its bindingIndex. */
+	static constexpr const char* kMaterialObjectKey = "CS_PBRMaterialObject";
 	/** @brief Returns the geometry extra-data key for the projected material's binding index. */
 	const RE::BSFixedString& GetMaterialObjectKey() const;
-	/** @brief Returns the projection buffer for this geometry, or null if no binding is ready. */
-	ID3D11Buffer* GetHybridMaterialBuffer(const RE::BSGeometry* geometry) const;
-	/** @brief Upload projection constants, keeping the last successful binding on failure. */
-	void UpdateMaterialObjectBinding(std::string_view editorId, const PBRMaterialObjectData& data);
+	/** @brief Publishes pbrMaterialObjects as hybridMaterials. */
+	void PublishMaterialObjects();
 
 	/** @brief Loads all PBR material object configurations from JSON files in Data/PBRMaterialObjects. */
 	void SetupMaterialObjectData();
@@ -292,6 +272,8 @@ public:
 	 * @return True if PBR data exists for this material object.
 	 */
 	bool IsPBRMaterialObject(const RE::TESForm* materialObject);
+	/** @brief Whether a property draws with a PBR material, a landscape's included. Its textures hold linear colours. */
+	static bool IsPBRShaderProperty(const RE::BSShaderProperty* property);
 
 	std::unordered_map<std::string, PBRMaterialObjectData> pbrMaterialObjects;
 	std::string selectedPbrMaterialObjectName;

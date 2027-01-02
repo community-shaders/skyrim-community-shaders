@@ -5,15 +5,15 @@
 #include "Effects11.h"
 #include "Effects11/EffectManager.h"
 #include "Effects11/SettingManager.h"
-#include "LightLimitFix/Common.h"
 #include "LinearLighting.h"
+#include "RealRain/RealRainPasses.h"
 
 #include "I18n/I18n.h"
 #include "Menu.h"
-#include "ShaderCache.h"
 #include "State.h"
 #include "Utils/D3D.h"
 #include "Utils/DebugSection.h"
+#include "Utils/FileSystem.h"
 #include "Utils/Game.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -45,20 +45,21 @@ namespace
 
 	constexpr auto kDefaultRaindropsPath = L"Data\\Shaders\\RealRain\\Raindrops.png";
 
-	/** @brief Loads a raindrop normal map (RGB normal, A coverage) as a mipmapped BC7 texture named a_name. */
+	/** @brief Any thread with WIC. RGB is the normal, A the coverage. */
 	RealRain::RaindropTexture LoadRaindropTexture(const std::filesystem::path& a_path, const char* a_name)
 	{
 		RealRain::RaindropTexture result;
 		const auto fail = [&](std::string a_status) {
-			logger::warn("[Real Rain] {}: {}", a_path.string(), a_status);
+			logger::warn("[Real Rain] {}: {}", Util::PathHelpers::ToUtf8(a_path), a_status);
 			result.status = std::move(a_status);
 			return std::move(result);
 		};
 
 		// Most presets ship without enbraindrops.png, so a missing file is not worth a warning
-		if (!std::filesystem::exists(a_path)) {
-			logger::debug("[Real Rain] Raindrop texture not found: {}", a_path.string());
-			result.status = std::format("Texture not found: {}", a_path.filename().string());
+		std::error_code ec;
+		if (!std::filesystem::exists(a_path, ec)) {
+			logger::debug("[Real Rain] Raindrop texture not found: {}", Util::PathHelpers::ToUtf8(a_path));
+			result.status = std::format("Texture not found: {}", Util::PathHelpers::ToUtf8(a_path.filename()));
 			return result;
 		}
 
@@ -107,7 +108,7 @@ namespace
 			return fail(std::format("Failed to create shader resource view (HRESULT 0x{:08X})", static_cast<uint32_t>(hr)));
 		Util::SetResourceName(result.srv.get(), "%s SRV", a_name);
 
-		logger::info("[Real Rain] Loaded raindrop texture: {} ({}x{}, BC7, {} mips)", a_path.string(), metadata.width, metadata.height, metadata.mipLevels);
+		logger::info("[Real Rain] Loaded raindrop texture: {} ({}x{}, BC7, {} mips)", Util::PathHelpers::ToUtf8(a_path), metadata.width, metadata.height, metadata.mipLevels);
 		return result;
 	}
 }
@@ -116,9 +117,8 @@ namespace
 
 void RealRain::DrawSettings()
 {
-	if (!defaultRaindrops.status.empty())
-		Util::Text::WrappedWarning("%s", defaultRaindrops.status.c_str());
-
+	if (const auto reason = UnavailableReason(); !reason.empty())
+		Util::Text::WrappedWarning("%s", reason.c_str());
 	// The Effects 11 preset's [RAIN] keys replace Enable, Motion Stretch and Motion Transparency while it is active
 	{
 		const Util::LockedSection enbLock(IsManagedByENB(), T("common.settings_managed_by_enb", "This setting is managed by Effects 11."));
@@ -223,7 +223,7 @@ void RealRain::DrawDebugSection()
 	Util::DebugSection section;
 	if (!section)
 		return;
-	const WeatherRain weather = GetWeatherRain();
+	const WeatherRain& weather = weatherRain;
 	const PerFrame& data = perFrameCache;
 	const auto metresPerSecond = [](float a_x, float a_y) { return std::hypot(a_x, a_y) * Util::Units::GAME_UNIT_TO_M; };
 	ImGui::Text(T(TKEY("debug_weather_density"), "Weather precipitation density: %.2f"), weather.density);
@@ -238,6 +238,11 @@ void RealRain::DrawDebugSection()
 	ImGui::Text(T(TKEY("debug_camera_speed"), "Camera speed the shells see: %.1f m/s"), metresPerSecond(data.CameraVelocity.x, data.CameraVelocity.y));
 	ImGui::Text(T(TKEY("debug_rain_rate"), "Rain rate: %.1f mm/h"), data.RainRate);
 	ImGui::Text(T(TKEY("debug_rain_visibility"), "Rain visibility: %.1f"), data.RainVisibility);
+}
+
+std::string RealRain::UnavailableReason() const
+{
+	return defaultRaindrops.status;
 }
 
 #undef I18N_KEY_PREFIX
@@ -280,75 +285,14 @@ void RealRain::SetupResources()
 {
 	defaultRaindrops = LoadRaindropTexture(kDefaultRaindropsPath, "RealRain::DefaultRaindrops");
 
-	D3D11_BLEND_DESC blendDesc{};
-	blendDesc.RenderTarget[0].BlendEnable = TRUE;
-	blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
-	blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-	blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-	blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
-	blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
-	blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-	blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-	if (FAILED(globals::d3d::device->CreateBlendState(&blendDesc, alphaBlendState.put()))) {
-		logger::error("[Real Rain] Failed to create alpha blend state, refractive rain disabled");
-		return;
-	}
-	Util::SetResourceName(alphaBlendState.get(), "RealRain::AlphaBlendState");
-
-	// The copy flag never changes; without the buffer only the engine's own drops are drawn
-	const uint32_t dropCopyFlag[4]{ 1, 0, 0, 0 };
-	const D3D11_SUBRESOURCE_DATA dropCopyData{ dropCopyFlag, 0, 0 };
-	D3D11_BUFFER_DESC dropCopyDesc{};
-	dropCopyDesc.ByteWidth = sizeof(dropCopyFlag);
-	dropCopyDesc.Usage = D3D11_USAGE_IMMUTABLE;
-	dropCopyDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-	if (SUCCEEDED(globals::d3d::device->CreateBuffer(&dropCopyDesc, &dropCopyData, dropCopyBuffer.put())))
-		Util::SetResourceName(dropCopyBuffer.get(), "RealRain::DropCopyFlag");
-	else
-		logger::warn("[Real Rain] Failed to create the drop copy buffer, drawing the engine's drops only");
-
-	// The shells are seen from inside, so neither face may be culled
-	D3D11_RASTERIZER_DESC rasterizerDesc{};
-	rasterizerDesc.FillMode = D3D11_FILL_SOLID;
-	rasterizerDesc.CullMode = D3D11_CULL_NONE;
-	rasterizerDesc.DepthClipEnable = TRUE;
-	if (FAILED(globals::d3d::device->CreateRasterizerState(&rasterizerDesc, layersRasterizerState.put()))) {
-		logger::error("[Real Rain] Failed to create rain shell rasterizer state, rain shells disabled");
-		return;
-	}
-	Util::SetResourceName(layersRasterizerState.get(), "RealRain::LayersRasterizerState");
-
-	D3D11_SAMPLER_DESC samplerDesc{};
-	samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-	samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-	samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
-	if (SUCCEEDED(globals::d3d::device->CreateSamplerState(&samplerDesc, curtainSampler.put())))
-		Util::SetResourceName(curtainSampler.get(), "RealRain::CurtainSampler");
-	else
-		logger::warn("[Real Rain] Failed to create the curtain sampler, rain curtains disabled");
-
-	D3D11_TEXTURE2D_DESC skyTableDesc{};
-	skyTableDesc.Width = kSkyTableWidth;
-	skyTableDesc.Height = kSkyTableHeight;
-	skyTableDesc.MipLevels = 1;
-	skyTableDesc.ArraySize = 1;
-	skyTableDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-	skyTableDesc.SampleDesc.Count = 1;
-	skyTableDesc.Usage = D3D11_USAGE_DEFAULT;
-	skyTableDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-	try {
-		skyTableTexture = std::make_unique<Texture2D>(skyTableDesc, "RealRain::DropSkyTable");
-		skyTableTexture->CreateSRV(D3D11_SHADER_RESOURCE_VIEW_DESC{ .Format = skyTableDesc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = { .MostDetailedMip = 0, .MipLevels = 1 } });
-		skyTableTexture->CreateRTV(D3D11_RENDER_TARGET_VIEW_DESC{ .Format = skyTableDesc.Format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D, .Texture2D = { .MipSlice = 0 } });
-	} catch (const std::exception& e) {
-		logger::warn("[Real Rain] Failed to create the drop sky table, rain shells and curtains disabled: {}", e.what());
-		skyTableTexture = nullptr;
-	}
+	RealRainPasses::Get().Setup();
 }
 
 void RealRain::LoadPresetRaindrops(const std::filesystem::path& a_presetPath)
 {
-	presetRaindrops = LoadRaindropTexture(a_presetPath / "enbraindrops.png", "RealRain::PresetRaindrops");
+	presetRaindropsRead.Start(Util::MenuFiles(), [path = a_presetPath / "enbraindrops.png"] {
+		return LoadRaindropTexture(path, "RealRain::PresetRaindrops");
+	});
 }
 
 bool RealRain::IsManagedByENB() const
@@ -364,53 +308,20 @@ ID3D11ShaderResourceView* RealRain::GetRaindropSRV() const
 	return defaultRaindrops.srv.get();
 }
 
-namespace
+RainModel::Wind RealRain::GetWind(const FrameInputs& a_inputs, float a_gustiness) const
 {
-	/** @brief One weather's rain; 0 density without rain. */
-	RealRain::WeatherRain GetRainOf(RE::TESWeather* a_weather)
-	{
-		if (!a_weather || !a_weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy) || !a_weather->precipitationData)
-			return {};
-		const float density = a_weather->precipitationData->GetSettingValue(RE::BGSShaderParticleGeometryData::DataID::kParticleDensity).f;
-		return {
-			.density = std::isfinite(density) ? std::clamp(density, 0.0f, RealRain::kMaxWeatherDensity) : 1.0f,
-			// Frequency 255 means no thunder or lightning
-			.storm = static_cast<std::uint8_t>(a_weather->data.thunderLightningFrequency) != 255 ? 1.0f : 0.0f,
-			.wind = a_weather->data.windSpeed / 255.0f
-		};
-	}
-}
-
-RealRain::WeatherRain RealRain::GetWeatherRain() const
-{
-	// No sky (interiors): settings apply unscaled
-	const auto sky = globals::game::sky;
-	if (!sky || !sky->currentWeather)
-		return { .density = 1.0f };
-	const WeatherRain current = GetRainOf(sky->currentWeather);
-	const float share = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
-	if (share >= 1.0f || !sky->lastWeather)
-		return current;
-	const WeatherRain previous = GetRainOf(sky->lastWeather);
-	return { std::lerp(previous.density, current.density, share), std::lerp(previous.storm, current.storm, share), std::lerp(previous.wind, current.wind, share) };
-}
-
-RainModel::Wind RealRain::GetWind(float a_gustiness) const
-{
-	const auto sky = globals::game::sky;
-	if (!sky)
+	if (!a_inputs.wind)
 		return {};
 	// Sky::windAngle: counter-clockwise from +X, the direction the engine moves precipitation. Sky::windSpeed: the
 	// weather's 0-1 wind, blended through transitions. Storms swing the direction (StormSwing)
-	return RainModel::MakeWind(sky->windAngle, sky->windSpeed * kWindSpeedScale, a_gustiness, static_cast<float>(gusts.time));
+	return RainModel::MakeWind(a_inputs.windAngle, a_inputs.windSpeed * kWindSpeedScale, a_gustiness, static_cast<float>(gusts.time));
 }
 
-void RealRain::UpdateGusts(const RainModel::Wind& a_wind, float a_gustiness)
+void RealRain::UpdateGusts(const FrameInputs& a_inputs, const RainModel::Wind& a_wind, float a_gustiness)
 {
-	const float4& eye = GetRainCameraPosition();
 	gusts.Update(a_wind, { .gustiness = a_gustiness,
-							 .seconds = RE::BSTimer::GetSingleton()->delta,
-							 .eye = { eye.x * kToMetres, eye.y * kToMetres },
+							 .seconds = a_inputs.gameSeconds,
+							 .eye = { a_inputs.eye.x * kToMetres, a_inputs.eye.y * kToMetres },
 							 .engineDrift = dropVelocity.w > 0.0f ? std::sqrt(dropVelocity.x * dropVelocity.x + dropVelocity.y * dropVelocity.y) * kToMetres : 0.0f,
 							 .windSensitivity = settings.WindSensitivity,
 							 .volumeSize = rainCubeSize * kToMetres });
@@ -426,21 +337,27 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	if (!perFrameCacheChecker.IsNewFrame())
 		return perFrameCache;
 
+	if (auto raindrops = presetRaindropsRead.Take())
+		presetRaindrops = std::move(*raindrops);
+
 	// Rate, visibility and density come from the settings in both modes (no Effects 11 counterpart). The weather's
 	// precipitation density scales the rate, and thunder switches drop sizes to a thunderstorm's
-	const WeatherRain weather = GetWeatherRain();
+	const FrameInputs inputs = SnapshotInputs();
+	const WeatherRain& weather = weatherRain = inputs.weather;
+	frameSeconds = inputs.realSeconds;
 	// Gusts scale with the weather's wind. Without Gusts the rain still drifts with the steady wind, at no cost
 	const float gustiness = !settings.Gusts ? 0.0f : settings.WindGusts * std::clamp((weather.wind - kCalmWind) / (kGustyWind - kCalmWind), 0.0f, 1.0f);
-	const RainModel::Wind wind = GetWind(gustiness);
-	UpdateGusts(wind, gustiness);
-	MeasureCameraVelocity();
+	const RainModel::Wind wind = GetWind(inputs, gustiness);
+	UpdateGusts(inputs, wind, gustiness);
+	MeasureCameraVelocity(inputs);
 	// Effects 11 replaces the enable flag while it's active
 	const bool enabled = (IsManagedByENB() ? SettingManager::GetSingleton().GetValue<bool>(EffectManager::GetSingleton().ids.enableRain) : settings.Enable) &&
-	                     GetRaindropSRV() && alphaBlendState;
+	                     GetRaindropSRV();
 	// The motion history and the light list feed only the drawn rain. Off, they're skipped, and start afresh when it
 	// draws again
-	if (enabled)
-		UpdateMotionHistory();
+	const bool drawn = enabled && inputs.raining;
+	if (drawn && settings.Layers)
+		UpdateMotionHistory(inputs);
 	else
 		motionHistory.Reset();
 	PerFrame data{
@@ -479,9 +396,9 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	const auto sizes = RainModel::GetSizeClasses(data.RainRate, data.Storminess);
 	std::ranges::copy(sizes.classes, data.ShellClasses);
 	data.ShellRain = float4{ sizes.slope, sizes.crossSection, 0.0f, 0.0f };
-	SetSkyColors(data);
-	if (enabled) {
-		SelectRainLights(data, GetRainCameraPosition());
+	SetSkyColors(data, inputs.sky);
+	if (drawn) {
+		SelectRainLights(data, inputs);
 	} else {
 		rainLights.Clear();
 	}
@@ -490,297 +407,89 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	return data;
 }
 
-namespace
+void RealRain::SetSkyColors(PerFrame& a_data, const SkyColors& a_sky)
 {
-	/** @brief Share of a cloud layer the weather shows, 0-1, blended through the transition. Needs a current weather. */
-	float GetCloudLayerShare(const RE::Sky* a_sky, int a_layer)
-	{
-		const auto shown = [a_layer](const RE::TESWeather* a_weather) {
-			return a_weather->cloudLayerDisabledBits & (1u << a_layer) ? 0.0f : 1.0f;
-		};
-		const float current = shown(a_sky->currentWeather);
-		return a_sky->lastWeather ? std::lerp(shown(a_sky->lastWeather), current, std::clamp(a_sky->currentWeatherPct, 0.0f, 1.0f)) : current;
-	}
-}
-
-void RealRain::SetSkyColors(PerFrame& a_data)
-{
-	a_data.SkyUpper = {};
-	a_data.SkyHorizon = {};
-	a_data.CloudColor = {};
-	const auto* sky = globals::game::sky;
-	if (!sky || sky->mode.get() != RE::Sky::Mode::kFull)
+	a_data.SkyUpper = float4{};
+	a_data.SkyHorizon = float4{};
+	a_data.CloudColor = float4{};
+	if (!a_sky.full)
 		return;
 	const auto& linearLighting = globals::features::linearLighting;
-	const auto upper = linearLighting.SRGBToWorking(sky->skyColor[(uint)RE::TESWeather::ColorTypes::kSkyUpper]);
-	const auto horizon = linearLighting.SRGBToWorking(sky->skyColor[(uint)RE::TESWeather::ColorTypes::kHorizon]);
-	a_data.SkyUpper = { upper.red, upper.green, upper.blue, 1.0f };
-	a_data.SkyHorizon = { horizon.red, horizon.green, horizon.blue, 0.0f };
-
-	// The cloud layers the vanilla sky draws: colours averaged by layer opacity, and the sky share they cover together
-	const auto* clouds = sky->clouds;
-	if (!clouds || !sky->currentWeather)
+	const auto upper = linearLighting.SRGBToWorking(a_sky.upper);
+	const auto horizon = linearLighting.SRGBToWorking(a_sky.horizon);
+	a_data.SkyUpper = float4{ upper.red, upper.green, upper.blue, 1.0f };
+	a_data.SkyHorizon = float4{ horizon.red, horizon.green, horizon.blue, 0.0f };
+	if (a_sky.cloudCover <= 0.0f)
 		return;
-	RE::NiColor sum{};
-	float weight = 0.0f;
-	float clear = 1.0f;
-	const int layers = std::min<int>(clouds->numLayers, RE::Clouds::kTotalLayers);
-	for (int i = 0; i < layers; ++i) {
-		// Layers the weather disables are only hidden: they keep their geometry, colour and alpha
-		const float alpha = std::clamp(clouds->alphas[i], 0.0f, 1.0f) * GetCloudLayerShare(sky, i);
-		if (!clouds->clouds[i] || alpha <= 0.0f)
-			continue;
-		sum.red += clouds->colors[i].red * alpha;
-		sum.green += clouds->colors[i].green * alpha;
-		sum.blue += clouds->colors[i].blue * alpha;
-		weight += alpha;
-		clear *= 1.0f - alpha;
-	}
-	if (weight <= 0.0f)
-		return;
-	const auto cloud = linearLighting.SRGBToWorking(RE::NiColor{ sum.red / weight, sum.green / weight, sum.blue / weight });
-	a_data.CloudColor = { cloud.red, cloud.green, cloud.blue, 1.0f - clear };
+	const auto cloud = linearLighting.SRGBToWorking(a_sky.cloud);
+	a_data.CloudColor = float4{ cloud.red, cloud.green, cloud.blue, a_sky.cloudCover };
 }
 
-void RealRain::SelectRainLights(PerFrame& a_data, const float4& a_eye)
+void RealRain::SelectRainLights(PerFrame& a_data, const FrameInputs& a_inputs)
 {
 	std::vector<RainModel::LightList::Candidate> candidates;
 
-	const auto* smState = globals::game::smState;
-	if (auto* shadowSceneNode = smState ? smState->shadowSceneNode[0] : nullptr) {
-		// Engine data only, so the drops are lit with or without Light Limit Fix. Its extension data (inverse-square flag,
-		// emitter size) overlays engine fields and is only read while it is loaded
-		const bool lightLimitFix = globals::features::lightLimitFix.loaded;
-		auto& effects11 = globals::features::effects11;
-		const auto consider = [&](const RE::NiPointer<RE::BSLight>& a_entry) {
-			auto* bsLight = a_entry.get();
-			auto* niLight = bsLight ? bsLight->light.get() : nullptr;
-			if (!niLight || bsLight->ambientLight || niLight->GetFlags().any(RE::NiAVObject::Flag::kHidden))
-				return;
-			const bool shadowLight = bsLight->IsShadowLight();
-			// Spotlights light a cone, which the drops' point falloff can't follow
-			if (shadowLight && static_cast<RE::BSShadowLight*>(bsLight)->GetIsFrustumLight())
-				return;
+	auto& effects11 = globals::features::effects11;
+	const auto consider = [&](const RainLight& a_light) {
+		const auto working = globals::features::linearLighting.SRGBToWorking(a_light.diffuse);
+		float3 color{ working.red, working.green, working.blue };
+		if (effects11.enableEffect)
+			effects11.OverridePointLightColor(color);
+		const auto& world = a_light.position;
+		// Inverse-square irradiance at the camera: the drops it lights most are the ones nearest the eye
+		const float rank = (color.x + color.y + color.z) * a_light.fade / (world.GetSquaredDistance(a_inputs.eye) + a_light.softening);
+		if (rank > 1e-7f)
+			candidates.push_back({ reinterpret_cast<const void*>(a_light.key), rank, float4{ world.x, world.y, world.z, a_light.softening }, float4{ color.x, color.y, color.z, a_light.fade } });
+	};
+	for (const auto& light : a_inputs.lights)
+		consider(light);
 
-			// A shadow light's lodDimmer drops to zero past the shadow distance; the drops take it unshadowed at any distance
-			float fade = niLight->GetLightRuntimeData().fade * (shadowLight ? 1.0f : bsLight->lodDimmer);
-			float softening = kMinLightSoftening;
-			if (lightLimitFix) {
-				// Mirrors LightLimitFix::ProcessLight; 0.8 m^2 in game units mirrors LightLimitFix::ScaledUnitsSq
-				const auto* ext = LLFCommon::RuntimeLightDataExt::Get(niLight);
-				if (bsLight->pointLight && ext->flags.any(LightLimitFix::LightFlags::InverseSquare)) {
-					constexpr float scaledUnitsSq = 0.8f * 70.0f * 70.0f;
-					fade *= 4.0f;
-					softening = std::max(softening, scaledUnitsSq * ext->size * ext->size * 0.5f);
-				}
-			}
-			const auto working = globals::features::linearLighting.LightColorToWorking(niLight);
-			float3 color{ working.red, working.green, working.blue };
-			if (effects11.enableEffect)
-				effects11.OverridePointLightColor(color);
-
-			const auto& world = niLight->world.translate;
-			const float3 offset{ world.x - a_eye.x, world.y - a_eye.y, world.z - a_eye.z };
-			// Inverse-square irradiance at the camera: the drops it lights most are the ones nearest the eye
-			const float rank = (color.x + color.y + color.z) * fade / (offset.x * offset.x + offset.y * offset.y + offset.z * offset.z + softening);
-			if (rank > 1e-7f)
-				candidates.push_back({ niLight, rank, float4{ world.x, world.y, world.z, softening }, float4{ color.x, color.y, color.z, fade } });
-		};
-		const auto& runtimeData = shadowSceneNode->GetRuntimeData();
-		for (const auto& entry : runtimeData.activeLights)
-			consider(entry);
-		for (const auto& entry : runtimeData.activeShadowLights)
-			consider(entry);
-	}
-
-	rainLights.Update(candidates, RE::BSTimer::GetSingleton()->realTimeDelta);
+	rainLights.Update(candidates, a_inputs.realSeconds);
 	std::array<DirectX::XMFLOAT4, kMaxRainLights> positions{}, colors{};
 	a_data.LightCount = rainLights.Write(positions, colors);
 	std::ranges::copy(positions, a_data.LightPosition);
 	std::ranges::copy(colors, a_data.LightColor);
 }
 
-bool RealRain::IsRefractiveRainPass()
-{
-	auto state = globals::state;
-	// Runs per draw, so use the cached buffer instead of re-reading settings. Only while our rain shaders are bound:
-	// with shader replacement off, or ours still compiling, the engine's own shaders draw the rain, and they ignore the
-	// drop copies' offsets and the refractive blend
-	return state->currentPixelDescriptor == static_cast<uint32_t>(SIE::ShaderCache::ParticleShaderTechniques::EnvCubeRain) &&
-	       perFrameCache.Enable && state->customVertexShader && state->customPixelShader;
-}
-
-bool RealRain::HasRecentRainCamera() const
-{
-	return hasRainCameraPosition && globals::state->frameCount - rainCameraFrame <= 1u;
-}
-
-const float4& RealRain::GetRainCameraPosition() const
-{
-	return HasRecentRainCamera() ? rainCameraPosition : globals::game::frameBufferCached.GetCameraPosAdjust();
-}
-
-void RealRain::MeasureCameraVelocity()
+void RealRain::MeasureCameraVelocity(const FrameInputs& a_inputs)
 {
 	// Once per frame. The shells are camera-centred, so they need the drops' motion relative to the camera
-	const float4& position = GetRainCameraPosition();
-	// The two sources can hold different cameras, so a switch between them starts the measurement afresh
-	const bool fromRain = HasRecentRainCamera();
-	if (fromRain != lastCameraFromRain)
+	if (a_inputs.cameraCut)
 		cameraMotion.Reset();
-	lastCameraFromRain = fromRain;
 	// The history from before a teleport belongs to another place
-	if (!cameraMotion.Update({ position.x * kToMetres, position.y * kToMetres }, RE::BSTimer::GetSingleton()->realTimeDelta))
+	if (!cameraMotion.Update({ a_inputs.eye.x * kToMetres, a_inputs.eye.y * kToMetres }, a_inputs.realSeconds))
 		motionHistory.Reset();
 }
 
-void RealRain::UpdateMotionHistory()
+void RealRain::UpdateMotionHistory(const FrameInputs& a_inputs)
 {
 	// The shells take each drop's path relative to the camera from this history: how far the drops moved against the
 	// camera since each sample (RainModel::MotionHistory)
-	const auto* timer = RE::BSTimer::GetSingleton();
-	const float realSeconds = timer->realTimeDelta;
-	const float gameSeconds = timer->delta;
+	const float realSeconds = a_inputs.realSeconds;
+	const float gameSeconds = a_inputs.gameSeconds;
 	if (!std::isfinite(realSeconds) || realSeconds <= 0.0f || !std::isfinite(gameSeconds))
 		return;
 	// Engine drift per real second, gust push per game second, camera step per frame: all displacements this frame
 	const float2 wind = dropVelocity.w > 0.0f ? float2{ dropVelocity.x * realSeconds, dropVelocity.y * realSeconds } : float2{};
-	const float2 travel{ wind.x + gusts.pushVelocity.x * kToUnits * gameSeconds - cameraMotion.step.x * kToUnits, wind.y + gusts.pushVelocity.y * kToUnits * gameSeconds - cameraMotion.step.y * kToUnits };
+	const float2 travel{ wind.x + (gusts.pushVelocity.x * gameSeconds - cameraMotion.step.x) * kToUnits, wind.y + (gusts.pushVelocity.y * gameSeconds - cameraMotion.step.y) * kToUnits };
 	motionHistory.Advance(travel, realSeconds);
 }
 
-void RealRain::MeasureDropVelocity(RE::BSRenderPass* a_pass)
+std::span<const DirectX::XMFLOAT4> RealRain::BuildDriftTable()
 {
-	if (!dropVelocityChecker.IsNewFrame())
-		return;
-	// The per-frame buffer holds the world camera while the rain draws; elsewhere it may hold another camera, such as
-	// the first-person arms camera
-	rainCameraPosition = globals::game::frameBufferCached.GetCameraPosAdjust();
-	hasRainCameraPosition = true;
-	const uint32_t frame = globals::state->frameCount;
-	rainCameraFrame = frame;
-	const auto* property = a_pass ? netimmerse_cast<RE::BSParticleShaderProperty*>(a_pass->shaderProperty) : nullptr;
-	auto* emitter = property ? property->particleEmitter : nullptr;
-	// Only the engine's rain emitter, whose BSParticleShaderCubeEmitter layout we read
-	static const std::uintptr_t rainVtable = RE::VTABLE_BSParticleShaderRainEmitter[0].address();
-	// Velocity is measured only between consecutive rain draws: across a gap the offset's change belongs to many frames
-	if (lastDriftFrame + 1u != frame)
-		hasLastDriftOffset = false;
-	lastDriftFrame = frame;
-	if (!emitter || *reinterpret_cast<const std::uintptr_t*>(emitter) != rainVtable) {
-		hasLastDriftOffset = false;
-		dropVelocity = {};
-		return;
-	}
-	const auto* cube = static_cast<const RE::BSParticleShaderCubeEmitter*>(emitter);
-	// Wind drift only. compositeOffsetVector also includes the camera offset that holds the rain still in the world,
-	// which would count the player's movement as wind
-	const RE::NiPoint3 offset = cube->offsetVector;
-	const float cubeSize = std::max(cube->cubeSize, 1.0f);
-	rainCubeSize = cubeSize;
-	// Fall at terminal velocity, ignoring the weather's rain speed, over the game-time step, so rain slows with Slow
-	// Time and kill cams. Sideways drift comes from the engine. Velocities are per real second, for a real shutter
-	static const float referenceFallSpeed = RainModel::ReferenceFallSpeed() * kToUnits;
-	const auto* timer = RE::BSTimer::GetSingleton();
-	const float seconds = timer->realTimeDelta;
-	if (hasLastDriftOffset) {
-		// The offset wraps over the cube: take the shortest step
-		const auto step = [cubeSize](float a_now, float a_last) {
-			const float d = std::fmod(a_now - a_last, cubeSize);
-			if (d > 0.5f * cubeSize)
-				return d - cubeSize;
-			if (d < -0.5f * cubeSize)
-				return d + cubeSize;
-			return d;
-		};
-		const float3 travelled{ step(offset.x, lastDriftOffset.x), step(offset.y, lastDriftOffset.y), -referenceFallSpeed * timer->delta };
-		fall = RainModel::AdvanceFall(fall, timer->delta, cubeSize * kToMetres);
-		const float3 measured{ travelled.x / seconds, travelled.y / seconds, travelled.z / seconds };
-		if (seconds > 0.0f && std::isfinite(measured.x) && std::isfinite(measured.y) && std::isfinite(measured.z)) {
-			// Smoothed, so a hitch doesn't flash every streak to a new length
-			const float blend = dropVelocity.w > 0.0f ? 0.25f : 1.0f;
-			dropVelocity = float4{ std::lerp(dropVelocity.x, measured.x, blend), std::lerp(dropVelocity.y, measured.y, blend),
-				std::lerp(dropVelocity.z, measured.z, blend), 1.0f };
-		}
-	}
-	lastDriftOffset = offset;
-	hasLastDriftOffset = true;
+	const auto& frame = perFrameCache;
+	motionHistory.FillDriftTable({ frame.DropVelocity.x + frame.GustPush.z - frame.CameraVelocity.x, frame.DropVelocity.y + frame.GustPush.w - frame.CameraVelocity.y }, driftTable);
+	return driftTable;
 }
 
-void RealRain::ModifyParticle(RE::BSRenderPass* a_pass)
+void RealRain::Prepass()
 {
-	if (globals::state->currentPixelDescriptor != static_cast<uint32_t>(SIE::ShaderCache::ParticleShaderTechniques::EnvCubeRain))
-		return;
-	MeasureDropVelocity(a_pass);
-
-	// The rain vertex shader reads Enable even when refraction is off this frame
-	auto context = globals::d3d::context;
-	ID3D11Buffer* cbs[] = { globals::state->sharedDataCB->CB(), globals::state->featureDataCB->CB() };
-	context->VSSetConstantBuffers(5, 2, cbs);
-	if (!perFrameCache.Enable)
-		return;
-
-	ID3D11ShaderResourceView* srv = GetRaindropSRV();
-	context->PSSetShaderResources(kRaindropTextureSlot, 1, &srv);
-	// The drops light themselves from Physical Sky; restored after the draw by RestoreParticleResources
-	if (!particleResourcesBound) {
-		BindRainResources(particleResources);
-		particleResourcesBound = true;
-	}
+	RealRainPasses::Get().Prepass();
 }
 
-void RealRain::DrawDropCopies()
+std::uint32_t RealRain::GetDropCopies() const
 {
-	// The engine draws the rain volume once per frame; its buffers, shaders and states are still bound
-	if (!dropCopyBuffer || !IsRefractiveRainPass() || !dropCopiesChecker.IsNewFrame())
-		return;
 	// DropDensity copies at RainModel::kReferenceRainRate, scaled by rain rate, never fewer than the engine's own
 	const float copies = RainModel::VolumeCopies(static_cast<float>(settings.DropDensity), perFrameCache.RainRate);
-	const UINT copyCount = static_cast<UINT>(std::clamp(std::lround(copies), 1l, static_cast<long>(kMaxDropDensity)));
-	if (copyCount <= 1)
-		return;
-	auto context = globals::d3d::context;
-
-	winrt::com_ptr<ID3D11Buffer> indexBuffer;
-	DXGI_FORMAT indexFormat{};
-	UINT indexOffset = 0;
-	context->IAGetIndexBuffer(indexBuffer.put(), &indexFormat, &indexOffset);
-	winrt::com_ptr<ID3D11Buffer> vertexBuffer;
-	UINT vertexStride = 0, vertexOffset = 0;
-	context->IAGetVertexBuffers(0, 1, vertexBuffer.put(), &vertexStride, &vertexOffset);
-	if (!indexBuffer || !vertexBuffer || !vertexStride)
-		return;
-	D3D11_BUFFER_DESC indexDesc{}, vertexDesc{};
-	indexBuffer->GetDesc(&indexDesc);
-	vertexBuffer->GetDesc(&vertexDesc);
-	// A drop is four vertices and six indices; never index past the vertices
-	const UINT indexSize = indexFormat == DXGI_FORMAT_R32_UINT ? 4 : 2;
-	const UINT bufferIndices = indexDesc.ByteWidth > indexOffset ? (indexDesc.ByteWidth - indexOffset) / indexSize : 0;
-	const UINT drops = vertexDesc.ByteWidth > vertexOffset ? (vertexDesc.ByteWidth - vertexOffset) / vertexStride / 4 : 0;
-	const UINT indexCount = std::min(bufferIndices, drops * 6);
-	if (!indexCount)
-		return;
-
-	globals::profiler->BeginPass("RealRain::DropCopies");
-	winrt::com_ptr<ID3D11Buffer> previousBuffer;
-	context->VSGetConstantBuffers(kDropCopySlot, 1, previousBuffer.put());
-	ID3D11Buffer* copyBuffer = dropCopyBuffer.get();
-	context->VSSetConstantBuffers(kDropCopySlot, 1, &copyBuffer);
-	context->DrawIndexedInstanced(indexCount, copyCount - 1, 0, 0, 0);
-	ID3D11Buffer* restored = previousBuffer.get();
-	context->VSSetConstantBuffers(kDropCopySlot, 1, &restored);
-	globals::profiler->EndPass();
-}
-
-void RealRain::ParticleShaderHacks()
-{
-	auto state = globals::state;
-	if (!state->currentShader || state->currentShader->shaderType.get() != RE::BSShader::Type::Particle)
-		return;
-	if (!IsRefractiveRainPass())
-		return;
-
-	float blendFactor[4] = { 0, 0, 0, 0 };
-	globals::d3d::context->OMSetBlendState(alphaBlendState.get(), blendFactor, 0xFFFFFFFF);
-	globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
+	return static_cast<std::uint32_t>(std::clamp(std::lround(copies), 1l, static_cast<long>(kMaxDropDensity)));
 }

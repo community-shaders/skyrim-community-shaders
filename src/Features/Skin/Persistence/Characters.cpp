@@ -1,10 +1,11 @@
 #include "Characters.h"
+#include "Snapshot/EngineReads.h"
 
 #include "../Editor/Files.h"
 
+#include <atomic>
 #include <cctype>
 #include <fstream>
-#include <mutex>
 
 namespace SkinCharacters
 {
@@ -14,13 +15,13 @@ namespace SkinCharacters
 		constexpr size_t MaxBytes = 1024 * 1024;
 		constexpr size_t MaxMaterials = 256;
 
-		std::mutex mutex;
-		std::shared_ptr<const State> state = std::make_shared<State>();
+		// Written by the file jobs only, one at a time.
+		std::atomic<std::shared_ptr<const State>> state{ std::make_shared<const State>() };
 
 		void Publish(State a_next)
 		{
-			a_next.revision = state->revision + 1;
-			state = std::make_shared<State>(std::move(a_next));
+			a_next.revision = Get()->revision + 1;
+			state.store(std::make_shared<const State>(std::move(a_next)), std::memory_order_release);
 		}
 
 		std::string Lower(std::string_view a_text)
@@ -57,7 +58,7 @@ namespace SkinCharacters
 				!std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return std::isxdigit(c) != 0; }))
 				throw std::runtime_error(T("feature.skin.character_file_target", "\"target\" must be \"player\" or an NPC record such as \"0xA2C8E~Skyrim.esm\"."));
 			const auto plugin = text.substr(split + 1);
-			auto* data = RE::TESDataHandler::GetSingleton();
+			auto* data = CS_ENGINE_READ(Data, RE::TESDataHandler::GetSingleton());
 			const auto* file = data ? data->LookupModByName(plugin) : nullptr;
 			if (!file)
 				throw std::runtime_error(T("feature.skin.character_file_plugin_missing", "Its plugin is not installed: ") + plugin);
@@ -164,7 +165,7 @@ namespace SkinCharacters
 	{
 		if (!a_actor)
 			return {};
-		if (a_actor == RE::PlayerCharacter::GetSingleton())
+		if (a_actor == CS_ENGINE_READ(Player, RE::PlayerCharacter::GetSingleton()))
 			return PlayerTarget();
 		// Actors generated from leveled lists use a temporary record; the record their appearance comes from is stable.
 		auto* npc = a_actor->GetActorBase();
@@ -214,14 +215,12 @@ namespace SkinCharacters
 		for (const auto& problem : next.problems)
 			logger::warn("[Advanced Skin] {}: {}", SkinEditor::UTF8(problem.file), problem.diagnostic);
 		logger::info("[Advanced Skin] {} character file(s) in use.", next.characters.size());
-		std::lock_guard lock(mutex);
 		Publish(std::move(next));
 	}
 
 	Snapshot Get()
 	{
-		std::lock_guard lock(mutex);
-		return state;
+		return state.load(std::memory_order_acquire);
 	}
 
 	const Character* Find(const State& a_state, const std::string& a_key)
@@ -235,8 +234,7 @@ namespace SkinCharacters
 		if (!a_target)
 			throw std::runtime_error(T("feature.skin.character_no_identity", "This character was generated at runtime and has no record to save adjustments for."));
 		Normalize(a_customization);
-		std::lock_guard lock(mutex);
-		State next = *state;
+		State next = *Get();
 		const auto existing = next.characters.find(a_target.key);
 		const auto file = existing != next.characters.end() ? existing->second.file : Directory() / FileName(a_target, a_customization.name);
 		// Keep an empty winning file: deleting it could reveal another mod's adjustments.

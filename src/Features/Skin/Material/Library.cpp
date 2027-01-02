@@ -17,8 +17,9 @@ namespace SkinLibrary
 			if (!bytes)
 				return entry;
 			const auto session = SkinEditor::SessionOutput(entry.path);
-			entry.origin = SkinEditor::IsLooseResource(entry.path) ? Origin::Loose : session ? Origin::Session :
-			                                                                                   Origin::Archive;
+			entry.origin = session                                 ? Origin::Session :
+			               SkinEditor::IsLooseResource(entry.path) ? Origin::Loose :
+			                                                         Origin::Archive;
 			if (entry.origin == Origin::Session)
 				entry.savedTo = SkinEditor::UTF8(*session);
 			if (bytes->size() > MaxBytes)

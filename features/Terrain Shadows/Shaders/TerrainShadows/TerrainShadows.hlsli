@@ -1,10 +1,8 @@
-#ifndef TERRAIN_SHADOW_REGISTER
-#	define TERRAIN_SHADOW_REGISTER t60
-#endif
+#include "Common/OrgResources.hlsli"
 
 namespace TerrainShadows
 {
-	Texture2D<float2> ShadowHeightTexture : register(TERRAIN_SHADOW_REGISTER);
+	ORG_HEADER_SRV(Texture2D<float2>, ShadowHeightTexture, 60)
 
 	// Lowers shadow heights to hide self-shadowing from the coarse heightmap.
 	static const float SelfShadowBias = 256.0;
@@ -41,6 +39,10 @@ namespace TerrainShadows
 		column.lit = !SharedData::terraOccSettings.EnableTerrainShadow || any(uv < 0.0) || any(uv > 1.0);
 		if (column.lit)
 			return column;
+		// Stop at the last texel centre: some callers' samplers wrap.
+		float2 dims;
+		ShadowHeightTexture.GetDimensions(dims.x, dims.y);
+		uv = min(uv, 1.0 - 0.5 / dims);
 		column.shadowHeight = GetTerrainZ(ShadowHeightTexture.SampleLevel(samp, uv, 0));
 		// Blurring in z hides the heightmap's xy resolution; capped by the bias so lit flat terrain stays lit.
 		float zBlur = max(min(SharedData::terraOccSettings.ZBlur, SelfShadowBias), minBlur);

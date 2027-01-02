@@ -10,7 +10,6 @@ using namespace SkinMaterials;
 
 void Skin::LoadSettings(json& a_json)
 {
-	std::lock_guard lock(mutex);
 	Settings next;
 	try {
 		next.EnableSkin = a_json.value("EnableSkin", true);
@@ -53,12 +52,11 @@ void Skin::LoadSettings(json& a_json)
 	} catch (const std::exception& e) {
 		logger::warn("[Advanced Skin] Global settings retained: {}", e.what());
 	}
-	Invalidate(true);
+	Invalidate();
 }
 
 void Skin::SaveSettings(json& a_json)
 {
-	std::lock_guard lock(mutex);
 	json profile = json::object();
 	const auto fields = ParameterTable();
 	for (size_t i = 0; i < fields.size(); ++i)
@@ -71,14 +69,13 @@ void Skin::SaveSettings(json& a_json)
 
 void Skin::RestoreDefaultSettings()
 {
-	std::lock_guard lock(mutex);
 	settings = {};
-	Invalidate(true);
+	Invalidate();
 }
 
 void Skin::DrawSettings()
 {
-	std::lock_guard lock(mutex);
+	TakeEditorResults();
 	bool changed = ImGui::Checkbox(T("feature.skin.enable_advanced_skin", "Enable Advanced Skin"), &settings.EnableSkin);
 	ImGui::TextWrapped("%s", T("feature.skin.global_material_inheritance_v2", "Applies to all compatible skin. A skin texture's material file and per-character adjustments override only the values they explicitly set. Edit them in CS Editor > Skin Editor."));
 	if (ImGui::CollapsingHeader(T("feature.skin.common_parameters", "Common skin parameters"), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -115,12 +112,15 @@ void Skin::DrawDebugSection()
 	if (!section)
 		return;
 
-	std::lock_guard lock(mutex);
-	const auto entry = textures.find(settings.DetailTexture);
-	if (entry == textures.end() || !entry->second->resource.view)
+	if (settings.DetailTexture.empty())
+		return;
+	// The game side's textures are its own, so the page reads the file itself.
+	bool waiting = false;
+	const auto detail = debugTextures.Find(settings.DetailTexture, waiting);
+	if (!detail || !detail->view)
 		return;
 
-	const auto& view = entry->second->resource.view;
+	const auto& view = detail->view;
 	winrt::com_ptr<ID3D11Resource> resource;
 	view->GetResource(resource.put());
 	const auto texture = resource.as<ID3D11Texture2D>();

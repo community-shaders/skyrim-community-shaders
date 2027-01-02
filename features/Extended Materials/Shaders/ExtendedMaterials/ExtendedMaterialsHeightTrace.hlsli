@@ -24,6 +24,10 @@ float EM_TRACE_CAT(TraceParallaxMarch, EM_TRACE_SUFFIX)(float2 start, float2 del
 {
 	hit = false;
 	const uint startLevel = PyramidStartLevelOf(delta, minLevel, PyramidBaseCells, PyramidLevels);
+	// Heights are sampled at multiples of 1 / steps along the ray, whatever cells it crosses, about eight to a cell. Counted from
+	// the cells' borders they would jump where a groove crosses the grid, which draws the groove's edge as a comb.
+	const float cellTexels = texelsPerUV / (float)(PyramidBaseCells >> minLevel);
+	const float steps = max(ceil(length(delta) * texelsPerUV / max(cellTexels * 0.125, 2.0)), 1.0);
 	uint level = startLevel;
 	float s = 0.0;
 	float sLo = 0.0;
@@ -55,35 +59,29 @@ float EM_TRACE_CAT(TraceParallaxMarch, EM_TRACE_SUFFIX)(float2 start, float2 del
 			continue;
 		}
 
-		// Finest usable level: walk the segment with real heights, about one sample per 2 texels.
-		const float segmentTexels = (sExit - s) * length(delta) * texelsPerUV;
-		const uint samples = (uint)clamp(ceil(segmentTexels * 0.5), 1.0, 4.0);
-		float sPrev = s;
-		// The height here is at most bounds.y, so the ray is at or above the surface.
-		float fPrev = bounds.y - (1.0 - s);
-		[loop] for (uint k = 1; k <= samples; k++)
+		// Finest usable level: the ray's sample places in this cell, with real heights. The ray's end belongs to its last cell.
+		const float sNext = sExit + PyramidCellNudge(cellsPerParam);
+		[loop] for (float k = max(ceil(s * steps - 1e-3), 0.0); k <= steps && (k < sNext * steps || sExit >= 1.0); k += 1.0)
 		{
-			const float sk = lerp(s, sExit, k / (float)samples);
+			const float sk = k * rcp(steps);
 			const float fk = EM_TRACE_HEIGHT(start + delta * sk) - (1.0 - sk);
 			[branch] if (fk >= 0.0)
 			{
 				hit = true;
-				sLo = sPrev;
-				fLo = fPrev;
+				// One step back the ray was above the surface: it was sampled there, or a cell it cleared was skipped.
+				sLo = max(sk - rcp(steps), 0.0);
+				fLo = -rcp(steps);
 				sHi = sk;
 				fHi = fk;
 				break;
 			}
-			sPrev = sk;
-			fPrev = fk;
 		}
 		[branch] if (hit) break;
 
 		// Stay at the finest level: on rough relief its neighbour needs walking too, and only a skipped cell climbs.
-		s = sExit + PyramidCellNudge(cellsPerParam);
+		s = sNext;
 	}
 
-	// One return: fxc reports an early return under [branch] here as an uninitialized variable (X4000).
 	float result = saturate(s);
 	[branch] if (hit)
 	{
@@ -109,12 +107,15 @@ float EM_TRACE_CAT(TraceParallaxMarch, EM_TRACE_SUFFIX)(float2 start, float2 del
 
 /// Light-cone visibility (before ParallaxShadowFinish) of the shadow ray from (uv0, h0); see
 /// ParallaxShadowRay. Cells the ray clears by the whole cone are skipped, a cell whose minimum
-/// covers the cone ends the trace dark, and only cells in between are sampled, once each at a
-/// jittered point. maxIterations bounds the cells visited; the ray is taken as clear past it.
+/// covers the cone ends the trace dark, and only cells in between are sampled, about four times each,
+/// at jittered places counted along the ray as in the view trace. maxIterations bounds the cells visited; the ray is taken as clear past it.
 float EM_TRACE_CAT(TraceParallaxShadow, EM_TRACE_SUFFIX)(float2 uv0, float h0, ParallaxShadowRay ray, uint minLevel, uint maxIterations, float jitter EM_TRACE_PARAMS)
 {
 	const uint startLevel = PyramidStartLevelOf(ray.uvPerRise * ray.riseMax, minLevel, PyramidBaseCells, PyramidLevels);
 	const float clearSlope = 1.0 - ParallaxShadowPenumbra;
+	const float cellTexels = rcp(ray.texelUV * (float)(PyramidBaseCells >> minLevel));
+	const float steps = clamp(ceil(length(ray.uvPerRise) * ray.riseMax / (ray.texelUV * max(cellTexels * 0.25, 2.0))), 1.0, 64.0);
+	const float stepRise = ray.riseMax * rcp(steps);
 	uint level = startLevel;
 	float t = 0.0;
 	float visibility = 1.0;
@@ -147,11 +148,15 @@ float EM_TRACE_CAT(TraceParallaxShadow, EM_TRACE_SUFFIX)(float2 uv0, float h0, P
 			continue;
 		}
 
-		const float tk = lerp(t, tExit, 0.25 + 0.5 * jitter);
-		visibility = min(visibility, ParallaxShadowTapVisibility(ray, h0, tk, EM_TRACE_HEIGHT(uv0 + ray.uvPerRise * tk)));
+		const float tNext = tExit + PyramidCellNudge(cellsPerParam);
+		[loop] for (float k = max(ceil(t * rcp(stepRise) - jitter), 0.0); (k + jitter) * stepRise < tNext && visibility > 0.0; k += 1.0)
+		{
+			const float tk = (k + jitter) * stepRise;
+			visibility = min(visibility, ParallaxShadowTapVisibility(ray, h0, tk, EM_TRACE_HEIGHT(uv0 + ray.uvPerRise * tk)));
+		}
 		[branch] if (visibility <= 0.0) break;
 
-		t = tExit + PyramidCellNudge(cellsPerParam);
+		t = tNext;
 	}
 	return visibility;
 }

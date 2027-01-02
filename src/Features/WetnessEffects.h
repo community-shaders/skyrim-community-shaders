@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Buffer.h"
+#include "Snapshot/FrameSnapshot.h"
 
 /** @brief Adds dynamic weather-driven wetness, puddle formation, shore wetness, and raindrop effects. */
 struct WetnessEffects : Feature
@@ -124,11 +125,30 @@ public:
 	/** @brief Builds the per-frame constant buffer data including weather state and settings. */
 	PerFrame GetCommonBufferData() const;
 
-	/** @brief Advances the rain animation clock; runs once per frame, however often the feature buffer is rebuilt. */
-	virtual void Reset() override;
+	/** @brief The weathers' rain and wetness, computed from the sky on the game thread. */
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::WetnessEffects;
 
-	/** @brief Updates wetness state and binds the per-frame constant buffer. */
-	virtual void Prepass() override;
+		bool sky = false;
+		bool fullSky = false;     // Sky::mode is kFull
+		bool gameRains = false;   // Sky::IsRaining
+		bool hasWeather = false;  // the sky has a current weather
+		float weatherPct = 0.0f;
+		float raining = 0.0f;        // the weathers' rain intensity, faded as Sky::IsRaining fades it
+		float wetness = 0.0f;        // the weathers' wetness, current plus last, at most 1
+		float puddleWetness = 0.0f;  // the same for puddles
+		// World centre xy of the loaded cells and half their side. Interiors have no LOD land to match, so nothing fades there.
+		std::array<float, 3> loadedArea{ 0.0f, 0.0f, 1e9f };
+		bool operator==(const Block&) const = default;
+	};
+
+	/** @brief Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
+
+	/** @brief Advances the rain animation clock; runs once per frame, however often the feature buffer is rebuilt. */
+	virtual void BeginRender() override;
+
 	/** @brief Detects Splashes of Storms mod presence for compatibility handling. */
 	virtual void PostPostLoad() override;
 
@@ -193,6 +213,7 @@ private:
 	void DrawWeatherAnalysis() const;
 
 	size_t rainTimer = 0;  // microseconds; size_t for precision
+	Snapshot::UpdateTick steppedSnapshot;
 	bool splashesOfStormsLoaded = false;
 
 	// Weather wetness calculation result for debug display

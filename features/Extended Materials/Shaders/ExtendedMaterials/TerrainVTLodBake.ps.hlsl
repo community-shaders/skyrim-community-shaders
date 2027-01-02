@@ -7,8 +7,38 @@
 // World units per layer UV tile of loaded land (fLandTextureTilingMult = 3, its default).
 #define EM_LOD_TERRAIN_TILE_UNITS (512.0 / 3.0)
 // Palette texels per layer UV tile.
-#define EM_LOD_TERRAIN_PALETTE_TEXELS 512.0
+#define EM_LOD_TERRAIN_PALETTE_TEXELS 256.0
 #define EM_VT_BAKE_TILE 144.0
+
+// The pass (C++: TerrainVTPasses) draws every page of a frame into one row of tiles, a quad per page. The latch holds a LodBakePage
+// for each instance.
+#define ORG_SHARED_CONSTANTS
+#define ORG_HEADER_RESOURCES
+#include "Common/OrgResources.hlsli"
+
+struct LodBakePage
+{
+	float4 Rect;    // xy: world minimum of the tile (border included), zw: its world size
+	float4 Origin;  // xy: the tile's first pixel in the row, zw: the row's size in pixels
+};
+
+#define LOD_BAKE_RESOURCES(X)                             \
+	X(SHARED, ConstantBuffer, Shared, 0)                  \
+	X(SRV, Texture2DArray<float4>, LodTerrainPalette, 28) \
+	X(SAMPLER, SamplerState, BakeSampler, 0)              \
+	X(LATCH, LodBakePage, FirstPage, 1)                   \
+	X(EXTERN, Texture2D<uint4>, LodTerrainData, 27)       \
+	X(EXTERN, StructuredBuffer<float4>, LodTerrainConstants, 33)
+// Header resources this shader never reads.
+#define LOD_BAKE_UNREAD(X)                                  \
+	X(UNREAD, Texture2DArray<uint>, TerrainVTPageTable, 23) \
+	X(UNREAD, Texture2DArray<float4>, TerrainVTPool, 32)    \
+	X(UNREAD, Texture2D<float4>, TerrainVTAlbedo, 57)       \
+	X(UNREAD, Texture2D<float>, TerrainVTHeight, 68)        \
+	X(UNREAD, SamplerState, TerrainVTSampler, 7)            \
+	X(UNREAD, Texture2D<float4>, DepthTexture, 17)
+ORG_PUSH_BLOCK(LOD_BAKE_RESOURCES(ORG_HANDLE))
+LOD_BAKE_UNREAD(ORG_RESOURCE)
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/Random.hlsli"
@@ -20,19 +50,25 @@
 #	include "TerrainVariation/TerrainVariation.hlsli"
 #endif
 
-Texture2DArray<float4> LodTerrainPalette : register(t28);
-SamplerState BakeSampler : register(s0);
+LOD_BAKE_RESOURCES(ORG_RESOURCE)
 
 struct VSOut
 {
 	float4 position: SV_Position;
+	nointerpolation float4 rect: RECT;      // LodBakePage's
+	nointerpolation float2 origin: ORIGIN;  // LodBakePage's xy
 };
 
-VSOut FullscreenVS(uint id : SV_VertexID)
+VSOut TerrainVTLodBakeVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 {
+	const LodBakePage page = OrgLatch_FirstPage.Load<LodBakePage>(OrgOffset_FirstPage + instance * 32);
+	// Two triangles: (0,0) (1,0) (0,1), then (0,1) (1,0) (1,1).
+	const uint corner = vertex < 3 ? vertex : vertex - 2;
+	const float2 at = (page.Origin.xy + float2(corner & 1, corner >> 1) * EM_VT_BAKE_TILE) / page.Origin.zw;
 	VSOut o;
-	const float2 uv = float2((id << 1) & 2, id & 2);
-	o.position = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
+	o.position = float4(at * float2(2, -2) + float2(-1, 1), 0, 1);
+	o.rect = page.Rect;
+	o.origin = page.Origin.xy;
 	return o;
 }
 
@@ -108,7 +144,8 @@ PSOut TerrainVTLodBakePS(VSOut input)
 	o.rmaos = float4(1, 0, 1, 0.04);
 	o.height = TerrainVT::EncodeHeight(0.0);
 
-	const float2 worldXY = LodBakeRect.xy + input.position.xy / EM_VT_BAKE_TILE * LodBakeRect.zw;
+	const float2 tilePixel = input.position.xy - input.origin;
+	const float2 worldXY = input.rect.xy + tilePixel / EM_VT_BAKE_TILE * input.rect.zw;
 	const float2 local = worldXY - LodTerrainWindow.xy;
 	// Absolute: the window corner is a whole number of UV tiles, so the wrap is the same.
 	const float2 uv = worldXY / EM_LOD_TERRAIN_TILE_UNITS;
@@ -117,16 +154,16 @@ PSOut TerrainVTLodBakePS(VSOut input)
 	const StochasticOffsets variation = ComputeStochasticOffsets(worldXY, input.position.xy);
 #endif
 	// Bake texel against the palette texel (units per palette texel = tile units / palette texels).
-	const float lod = max(log2(LodBakeRect.z / EM_VT_BAKE_TILE / (EM_LOD_TERRAIN_TILE_UNITS / EM_LOD_TERRAIN_PALETTE_TEXELS)) + TerrainVT::BakeMipBias, 0.0);
+	const float lod = max(log2(input.rect.z / EM_VT_BAKE_TILE / (EM_LOD_TERRAIN_TILE_UNITS / EM_LOD_TERRAIN_PALETTE_TEXELS)) + TerrainVT::BakeMipBias, 0.0);
 
 	const float2 quadF = local / EM_LOD_TERRAIN_QUAD_UNITS;
 	const int2 quad = LodTerrainCell.xy * 2 + (int2)floor(quadF);
 	const float2 grid = frac(quadF) * 16.0;
 	// Near a border the neighbour's border weights fade in up to half, so both quads reach the same blend there.
 	const bool2 low = grid < 8.0;
-	const float2 across = 0.5 * (1.0 - smoothstep(0.0, EM_LOD_TERRAIN_SEAM_VERTICES, low ? grid : 16.0 - grid));
-	const int2 side = low ? -1 : 1;
-	const float2 border = low ? 16.0 : 0.0;
+	const float2 across = 0.5 * (1.0 - smoothstep(0.0, EM_LOD_TERRAIN_SEAM_VERTICES, min(grid, 16.0 - grid)));
+	const int2 side = 1 - 2 * int2(low);
+	const float2 border = 16.0 * float2(low);
 	const int2 quads[4] = { quad, quad + int2(side.x, 0), quad + int2(0, side.y), quad + side };
 	const float2 grids[4] = { grid, float2(border.x, grid.y), float2(grid.x, border.y), border };
 	const float shares[4] = { (1 - across.x) * (1 - across.y), across.x * (1 - across.y), (1 - across.x) * across.y, across.x * across.y };
@@ -161,7 +198,7 @@ PSOut TerrainVTLodBakePS(VSOut input)
 			weights[n * 6 + i] = quadWeights[i];
 			share += quadWeights[i];
 			legacyShare += legacy ? quadWeights[i] : 0.0;
-			pbrShare += quadWeights[i] > 0.0 && any(LodTerrainPbr[quadSlices[i] & 127] != 0.0) ? quadWeights[i] : 0.0;
+			pbrShare += quadWeights[i] > 0.0 && any(LodTerrainPbrOf(quadSlices[i] & 127) != 0.0) ? quadWeights[i] : 0.0;
 		}
 	}
 	// Legacy land cannot draw a TruePBR layer, so that layer fades out toward it and the others take over what it
@@ -172,7 +209,7 @@ PSOut TerrainVTLodBakePS(VSOut input)
 		const float others = share - pbrShare;
 		const float gain = others > 1e-6 ? (share - pbrShare * fade) / others : 1.0;
 		[unroll] for (uint s = 0; s < EM_LOD_TERRAIN_BLEND_LAYERS; s++)
-			weights[s] *= weights[s] > 0.0 && any(LodTerrainPbr[slices[s] & 127] != 0.0) ? fade : gain;
+			weights[s] *= weights[s] > 0.0 && any(LodTerrainPbrOf(slices[s] & 127) != 0.0) ? fade : gain;
 		share = pbrShare * fade + others * gain;
 	}
 	[branch] if (loaded)
@@ -208,7 +245,7 @@ PSOut TerrainVTLodBakePS(VSOut input)
 			{
 				// As loaded TruePBR land: a TruePBR set's RMAOS, two-channel normal; a legacy set beside one gets
 				// roughness 1 - gloss and no specular.
-				float4 layerRmaos = LodTerrainPbr[slice];
+				float4 layerRmaos = LodTerrainPbrOf(slice);
 				const bool layerPbr = any(layerRmaos != 0.0);
 				// Each tap converts to working space before the blend, as loaded land's do.
 #if defined(TERRAIN_VARIATION)
@@ -231,7 +268,7 @@ PSOut TerrainVTLodBakePS(VSOut input)
 					w = exp2((1 + HEIGHT_POWER) * (log2(w) + HEIGHT_MULT * diffuse.a * log2(1 + HEIGHT_POWER)));
 				blended += diffuse.rgb * w;
 				normalGloss += normal * w;
-				specPower += LodTerrainSpecPower[slice >> 2][slice & 3] * w;
+				specPower += LodTerrainSpecPowerOf(slice) * w;
 				rmaos += layerRmaos * w;
 				height += (diffuse.a - 0.5) * w;
 				total += w;

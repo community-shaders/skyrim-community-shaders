@@ -211,7 +211,7 @@ void Skin::DrawTextureInputs(SkinMaterials::Changes& a_changes, const SkinMateri
 		if (LayerAvailable(Layer::CharacterMaterial)) {
 			const float width = ImGui::CalcTextSize(LayerLabel(Layer::CharacterMaterial)).x + ImGui::GetStyle().FramePadding.x * 2.0f;
 			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (ImGui::GetContentRegionAvail().x - width) * 0.5f));
-			if (ImGui::Button(LayerLabel(Layer::CharacterMaterial)))
+			if (Util::Button(LayerLabel(Layer::CharacterMaterial)))
 				editor.layer = Layer::CharacterMaterial;
 		}
 		return;
@@ -266,7 +266,7 @@ void Skin::DrawTextureInputs(SkinMaterials::Changes& a_changes, const SkinMateri
 					if (ImGui::InputTextWithHint("##path", none, &input, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll)) {
 						const auto normalized = NormalizeTexturePath(input);
 						edit = normalized.empty() ? (material ? TextureEdit{} : TextureEdit{ TextureMode::Default, {} }) : TextureEdit{ TextureMode::Resource, normalized };
-						Invalidate(true);
+						ReloadFiles(true);
 					}
 				}
 				Util::AddTooltip(path.empty() ? none : path.c_str());
@@ -275,7 +275,7 @@ void Skin::DrawTextureInputs(SkinMaterials::Changes& a_changes, const SkinMateri
 					OpenResourceBrowser(editor.browser, path.empty() ? editor.key : path);
 				if (const auto chosen = ResourceBrowserPopup(editor.browser, ".dds")) {
 					edit = { TextureMode::Resource, NormalizeTexturePath(*chosen) };
-					Invalidate(true);
+					ReloadFiles(true);
 				}
 				ImGui::SameLine();
 				if (Util::IconButton("##none", Icons::TI(ICON_TI_X), i == 2 ? T("feature.skin.use_global_detail", "Use global detail") : T("feature.skin.use_neutral", "Use neutral")))
@@ -307,10 +307,17 @@ void Skin::DrawTextureChannels(const SkinMaterials::Material& a_material)
 		path = settings.DetailTexture;
 	const auto key = path + std::to_string(editor.channel);
 	if (editor.thumbnailKey != key) {
-		editor.thumbnail = {};
 		editor.thumbnailKey = key;
-		if (!path.empty())
-			editor.thumbnail = ChannelPreview(path, editor.channel);
+		if (path.empty())
+			editor.thumbnail = {};
+		else
+			RunJob([path, channel = editor.channel, key]() -> EditorResult { return [key, thumbnail = ChannelPreview(path, channel)](Skin& a_skin) {
+																				 if (a_skin.editor.thumbnailKey == key)
+																					 a_skin.editor.thumbnail = thumbnail;
+																			 }; },
+				false, [key](Skin& a_skin) {
+					if (a_skin.editor.thumbnailKey == key)
+						a_skin.editor.thumbnail = {}; });
 	}
 	if (editor.thumbnail.view) {
 		const float size = std::min(256.0f * Util::GetUIScale(), ImGui::GetContentRegionAvail().x);
@@ -318,8 +325,12 @@ void Skin::DrawTextureChannels(const SkinMaterials::Material& a_material)
 	} else {
 		Util::Text::Disabled("%s", T("feature.skin.no_per_material_dds_dependency", "No per-material DDS dependency"));
 	}
-	if (ImGui::Button(T("feature.skin.check_dependencies", "Check dependencies"))) {
-		CheckTextures(a_material);
-		Notify(T("feature.skin.all_explicit_skin_dds_inputs_are_readable_single_2d_textures", "All explicit Skin DDS inputs are readable single 2D textures. Package them using the displayed paths."));
+	if (Util::Button(T("feature.skin.check_dependencies", "Check dependencies"))) {
+		RunJob([a_material]() -> EditorResult {
+			CheckTextures(a_material);
+			return [](Skin& a_skin) {
+				a_skin.Notify(T("feature.skin.all_explicit_skin_dds_inputs_are_readable_single_2d_textures", "All explicit Skin DDS inputs are readable single 2D textures. Package them using the displayed paths."));
+			};
+		});
 	}
 }

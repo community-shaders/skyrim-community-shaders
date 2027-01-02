@@ -65,6 +65,10 @@ void Skin::DrawTexturePanel()
 	}
 	DrawTextureHeader();
 	ImGui::Spacing();
+	if (editor.draftKey != editor.key) {
+		Util::Text::Disabled("%s", T("feature.skin.loading_material", "Reading the material..."));
+		return;
+	}
 	DrawLayerStack();
 	DrawLayerToolbar();
 	DrawLayerNote();
@@ -75,7 +79,7 @@ void Skin::DrawTexturePanel()
 
 void Skin::DrawTextureHeader()
 {
-	const auto entry = FindMaterial(editor.key);
+	const auto entry = EditorMaterials().Find(editor.key);
 	ImGui::AlignTextToFramePadding();
 	ImGui::TextUnformatted(Stem(editor.key).c_str());
 	const char* origin;
@@ -120,10 +124,10 @@ void Skin::DrawTextureHeader()
 		const auto label = SkinSurfaces::Label(surface.description);
 		if (shown.find(label) == std::string::npos)
 			shown += (shown.empty() ? "" : " · ") + label;
-		const auto activeKey = ResolveActiveKey(surface.diffuseKey, surface.normalKey, customization);
+		const auto activeKey = EditorMaterials().ActiveKey(surface.diffuseKey, surface.normalKey, customization);
 		if (matchesDiffuse && activeKey != editor.key && !surface.normalKey.empty())
 			appendPart(overriddenBy[surface.normalKey], label);
-		if (matchesNormal && !surface.diffuseKey.empty() && surface.diffuseKey != editor.key && HasOverride(surface.diffuseKey, customization)) {
+		if (matchesNormal && !surface.diffuseKey.empty() && surface.diffuseKey != editor.key && EditorMaterials().HasOverride(surface.diffuseKey, customization)) {
 			if (activeKey == editor.key)
 				appendPart(replaces[surface.diffuseKey], label);
 			else
@@ -228,8 +232,8 @@ void Skin::DrawLayerStack()
 		} else {
 			ImGui::AlignTextToFramePadding();
 			Util::Text::Disabled("%s", LayerLabel(layer));
-			Util::AddTooltip(editor.actor.get() ? T("feature.skin.character_no_identity", "This character was generated at runtime and has no record to save adjustments for.") :
-												  T("feature.skin.layer_needs_character", "Choose Player or an NPC to adjust one character."),
+			Util::AddTooltip(editor.actor ? T("feature.skin.character_no_identity", "This character was generated at runtime and has no record to save adjustments for.") :
+											T("feature.skin.layer_needs_character", "Choose Player or an NPC to adjust one character."),
 				Util::kTooltipWhenDisabled);
 		}
 		if (LayerDirty(layer)) {
@@ -296,14 +300,18 @@ void Skin::DrawLayerToolbar()
 
 	if (ImGui::BeginPopup("##skin_wetness")) {
 		bool fixed = editor.previewWetness >= 0;
-		if (ImGui::Checkbox(T("feature.skin.preview_override_wetness", "Test a specific wetness level"), &fixed))
+		if (ImGui::Checkbox(T("feature.skin.preview_override_wetness", "Test a specific wetness level"), &fixed)) {
 			editor.previewWetness = fixed ? 0.5f : -1.0f;
+			Invalidate();
+		}
 		{
 			Util::DisableGuard disabled(!fixed);
 			float wetness = std::max(editor.previewWetness, 0.0f);
 			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-			if (ImGui::SliderFloat(T("feature.skin.preview_wetness", "Preview wetness"), &wetness, 0, 1) && fixed)
+			if (ImGui::SliderFloat(T("feature.skin.preview_wetness", "Preview wetness"), &wetness, 0, 1) && fixed) {
 				editor.previewWetness = wetness;
+				Invalidate();
+			}
 		}
 		if (!fixed)
 			Util::Text::Disabled("%s", T("feature.skin.preview_live_wetness", "Using the character's current wetness."));
@@ -314,17 +322,24 @@ void Skin::DrawLayerToolbar()
 		const SKSE::stl::scope_exit endPopup([]() noexcept { ImGui::EndPopup(); });
 		if (editor.layer == Layer::Material) {
 			if (const auto chosen = ResourcePicker(editor.browser, T("feature.skin.import_material_file", "Copy values from another material file..."), editor.key, SidecarExtension)) {
-				const auto bytes = FindResource(*chosen);
-				const auto definition = bytes ? Parse(*bytes) : Definition{};
-				if (definition.status != Status::Valid)
-					throw std::runtime_error(definition.diagnostic.empty() ? T("feature.skin.game_resource_is_unavailable", "Game resource is unavailable: ") + *chosen : definition.diagnostic);
-				// Painted inputs belong to the other texture's UV layout, so only the numeric values are copied.
-				PushUndo({ editor.material, editor.character });
-				for (size_t i = 0; i < ParameterCount; ++i)
-					if (definition.material.specified[i])
-						editor.material.parameters[i] = definition.material.parameters.values[i];
-				Invalidate();
-				Notify(T("feature.skin.values_copied", "Values copied into the draft. Painted textures are not copied: they only fit their own texture."));
+				RunJob([file = *chosen, key = editor.key]() -> EditorResult {
+					const auto bytes = FindResource(file);
+					const auto definition = bytes ? Parse(*bytes) : Definition{};
+					if (definition.status != Status::Valid)
+						throw std::runtime_error(definition.diagnostic.empty() ? T("feature.skin.game_resource_is_unavailable", "Game resource is unavailable: ") + file : definition.diagnostic);
+					return [key, material = definition.material](Skin& a_skin) {
+						auto& editor = a_skin.editor;
+						if (editor.draftKey != key || editor.key != key)
+							return;
+						// Painted inputs belong to the other texture's UV layout, so only the numeric values are copied.
+						a_skin.PushUndo({ editor.material, editor.character });
+						for (size_t i = 0; i < ParameterCount; ++i)
+							if (material.specified[i])
+								editor.material.parameters[i] = material.parameters.values[i];
+						a_skin.Invalidate();
+						a_skin.Notify(T("feature.skin.values_copied", "Values copied into the draft. Painted textures are not copied: they only fit their own texture."));
+					};
+				});
 				ImGui::CloseCurrentPopup();
 			}
 		} else {
@@ -336,7 +351,7 @@ void Skin::DrawLayerToolbar()
 					PushUndo({ editor.material, editor.character });
 					imported.name = editor.character.name.empty() ? editor.actorName : editor.character.name;
 					editor.character = std::move(imported);
-					Invalidate(true);
+					Invalidate();
 					Notify(T("feature.skin.character_file_loaded_short", "Loaded into the draft. Save to keep it."));
 				}
 			}
