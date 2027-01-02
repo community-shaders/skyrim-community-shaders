@@ -8,9 +8,12 @@ A file several features need belongs in package/Shaders/Common. The complete pac
 Nor may the core download put a file into a folder of a separate feature. An older download of that feature can stay installed. Its files
 then win over the core download's, though the version check refuses the feature.
 
+Nor may a separate feature have a file of the same path as another download. Which of the two a player gets then depends on the install order.
+
 Exit code 0 when every include is right.
 """
 
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -19,21 +22,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def shader_files():
-    """Every shader by its path in the game's shader folder: (the separate feature it belongs to or None, the file)."""
-    files = {}
+    """Every shader by its path in the game's shader folder: (the separate feature it belongs to or None, the file). And the errors: the files
+    of two downloads with one path."""
+    files, errors = {}, []
     owners = [(None, ROOT / "package/Shaders")]
     owners += [(None if (f / "CORE").exists() else f.name, f / "Shaders") for f in sorted((ROOT / "features").iterdir())]
     for owner, folder in owners:
         for path in folder.rglob("*.hlsl*"):
-            files[path.relative_to(folder).as_posix().lower()] = (owner, path)
-    return files
+            name = path.relative_to(folder).as_posix().lower()
+            other_owner, other = files.setdefault(name, (owner, path))
+            if other_owner != owner:
+                errors.append(f"{path.relative_to(ROOT).as_posix()}: has the path of {other.relative_to(ROOT).as_posix()}, which is in another download")
+    return files, errors
 
 
 def unguarded_includes(text):
-    """The line number and name of each include outside every #if and #ifdef. An #ifndef is an include guard."""
-    conditions = []
+    """The line number and name of each include outside every #if and #ifdef. An #ifndef is an include guard, so its #else is a condition. The
+    #else of an #if or #ifdef is what a player without the feature gets."""
+    conditions = []  # of each open block: whether its first branch is a condition, and whether the current one is
     for number, line in enumerate(text.splitlines(), 1):
-        directive = re.match(r"\s*#\s*(ifndef|ifdef|if|endif|include)\b(.*)", line)
+        directive = re.match(r"\s*#\s*(ifndef|ifdef|if|elif|else|endif|include)\b(.*)", line)
         if not directive:
             continue
         kind, rest = directive.groups()
@@ -42,18 +50,21 @@ def unguarded_includes(text):
                 conditions.pop()
         elif kind == "include":
             name = re.search(r'["<](.+?)[">]', rest)
-            if name and not any(conditions):
+            if name and not any(current for _, current in conditions):
                 yield number, name[1].replace("\\", "/").lower()
+        elif kind in ("elif", "else"):
+            if conditions:
+                first = conditions[-1][0]
+                conditions[-1] = (first, kind == "elif" or not first)
         else:
-            conditions.append(kind != "ifndef")
+            conditions.append((kind != "ifndef",) * 2)
 
 
 def main():
-    files = shader_files()
-    errors = []
+    files, errors = shader_files()
     for name, (owner, path) in files.items():
         for number, included in unguarded_includes(path.read_text(encoding="utf-8", errors="replace")):
-            target = files.get((Path(name).parent / included).as_posix()) or files.get(included)
+            target = files.get(posixpath.normpath(posixpath.join(posixpath.dirname(name), included))) or files.get(posixpath.normpath(included))
             if target and target[0] not in (None, owner):
                 errors.append(f"{path.relative_to(ROOT).as_posix()}:{number}: includes {included} of the separate feature {target[0]}")
     separate_folders = {Path(name).parts[0] for name, (owner, _) in files.items() if owner and len(Path(name).parts) > 1} - {"common"}

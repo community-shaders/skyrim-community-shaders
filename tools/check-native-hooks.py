@@ -152,8 +152,8 @@ def table_failures(table: list[tuple[dict[str, int], str]]) -> list[str]:
 def draws(kind: str, args: list[str], call: str, functions: set[tuple[str, int]]) -> bool:
     if kind == "write_vfunc":
         return bool(RENDER_VTABLE_RE.search(call)) or (args[0].lower() in PASS_SLOTS and bool(PROPERTY_VTABLE_RE.search(call)))
-    found = re.search(r"\bRelocationID\(\s*(\d+)\s*,\s*(\d+)", call)
-    return bool(found) and (("se", int(found.group(1))) in functions or ("ae", int(found.group(2))) in functions)
+    found = re.search(r"\b(?:RelocationID|RELOCATION_ID)\s*[({]\s*(\d[\d']*)\s*,\s*(\d[\d']*)", call)
+    return bool(found) and any((runtime, int(i.replace("'", ""))) in functions for runtime, i in zip(("se", "ae"), found.groups()))
 
 
 def main() -> int:
@@ -161,7 +161,7 @@ def main() -> int:
     failures = table_failures(table)
     functions = {key for ids, _ in table for key in ids.items()} | {(runtime, i) for pair in PARTLY_RUN for runtime, i in zip(("se", "ae"), pair)}
     found = set()
-    for name, text in sources(ROOT, "src", suffixes=(".cpp", ".h")):
+    for name, text in sources(ROOT, "src"):
         if "stl::" not in text or name.startswith(EXCLUDED):
             continue
         text = strip_comments(text)

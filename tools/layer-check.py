@@ -15,10 +15,14 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from cpp_code import strip_code
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 RULES = ROOT / "tools" / "layer-rules.txt"
-INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
+# src/ and src/Features are on the include path, so a project header can stand in either form.
+INCLUDE = re.compile(r'^\s*#\s*include\s*(?:"([^"]+)"|<([^>]+)>)')
+DIRECTIVE = re.compile(r"\s*#\s*include\b")
 
 
 def read_rules():
@@ -61,9 +65,16 @@ def layer_of(layers, rel):
     return None
 
 
-def resolve(path, target):
+def includes(text):
+    """The line number, the name and whether it is quoted, of each include outside comments and string literals."""
+    for number, (line, code) in enumerate(zip(text.split("\n"), strip_code(text).split("\n")), 1):
+        if DIRECTIVE.match(code) and (m := INCLUDE.match(line)):
+            yield number, m[1] or m[2], bool(m[1])
+
+
+def resolve(path, target, quoted):
     """The src/-relative file an include names, or None outside src/ (system and library headers)."""
-    for candidate in (path.parent / target, SRC / target, SRC / "Features" / target):
+    for candidate in (*([path.parent / target] if quoted else []), SRC / target, SRC / "Features" / target):
         if candidate.is_file():
             resolved = candidate.resolve()
             if SRC in resolved.parents:
@@ -84,11 +95,8 @@ def main():
             if source is None:
                 errors.append(f"src/{rel}: in no layer ({RULES.name} needs a pattern for it)")
                 continue
-            for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                m = INCLUDE.match(line)
-                if not m:
-                    continue
-                target = resolve(path, m.group(1))
+            for number, name_in_file, quoted in includes(path.read_text(encoding="utf-8-sig", errors="replace")):
+                target = resolve(path, name_in_file, quoted)
                 if target is None:
                     continue
                 destination = layer_of(layers, target)

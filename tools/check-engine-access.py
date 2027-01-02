@@ -84,7 +84,8 @@ def raw_reads(code: str):
 # that passes through a CS hook, and for engine events. Extend the list when CS starts writing another kind of engine state.
 MUTATORS = re.compile(
     r"(?:->|\.)(?:ForceWeather|SetWeather|ResetWeather|ReleaseWeatherOverride)\s*\(|\bUtil::ForceWeather\s*\(|\bConsole::ExecuteCommand\s*\(|"
-    r"\b(?:gameHour|timeScale|daysPassed)->value\s*=(?!=)|\bGetSoundHandle\s*\(|->ShowMenus\s*\("
+    r"\b(?:gameHour|timeScale|daysPassed)->value\s*(?:[-+*/]?=(?!=)|\+\+|--)|(?:\+\+|--)[\w:>.()-]*\b(?:gameHour|timeScale|daysPassed)->value\b|"
+    r"\bGetSoundHandle\s*\(|->ShowMenus\s*\("
 )
 WRITE = re.compile(r"\bGameThread::(?:Queue|Write)\s*\(")
 EXPECT = re.compile(r"\bGameThread::ExpectWritable\s*\(")
@@ -102,7 +103,7 @@ ROW_NAME = re.compile(r"\.name\s*=\s*\"([^\"]+)\"")
 # A scope whose braces hold declarations that live past one call: a namespace, class, struct or union body.
 SCOPE_OPEN = re.compile(r"\b(?:namespace|class|struct|union)\b[^;{}()]*$")
 ALIGNMENT = re.compile(r"\balignas\s*\([^()]*(?:\([^()]*\))?\)")
-STATIC = re.compile(r"\s*(?:(?:thread_local|constinit)\s+)*static\b")
+STATIC = re.compile(r"\s*(?:(?:thread_local|constinit|const|inline)\s+)*static\b")
 # A declaration statement: type, name, optional initializer, semicolon. Excludes functions (a parameter list
 # before the end) and using/typedef aliases, and an engine function whose signature names the type.
 DECLARATION = re.compile(r"^[^()]*;\s*$|^[^;]*\b\w+\s*(?:\{[^}]*\}|=[^;]*)\s*;\s*$")

@@ -52,7 +52,7 @@ repos:
             entry: python tools/check-native-hooks.py
             language: python
             pass_filenames: false
-            files: ^(src/.*\.(cpp|h|hpp|inl)|tools/(check-native-hooks|cpp_code)\.py)$
+            files: ^(src/.*\.(cpp|h|hpp|inl)|tools/(check-native-hooks|cpp_code|re/address_audit)\.py)$
           # A constant that C++ and a shader both write down has one value.
           - id: shader-constants
             name: shared shader constants
@@ -73,7 +73,7 @@ repos:
             entry: python tools/layer-check.py
             language: python
             pass_filenames: false
-            files: ^(src/.*\.(cpp|h|hpp|inl)|tools/layer-(check\.py|rules\.txt))$
+            files: ^(src/.*\.(cpp|h|hpp|inl)|tools/(layer-check\.py|layer-rules\.txt|cpp_code\.py))$
           # No new raw reads or writes of engine memory, no reads of engine pointers without an owner, and no stored engine reference without a row in
           # the holder table (docs/development/engine-rules.md, render-thread.md).
           - id: engine-access

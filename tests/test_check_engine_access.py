@@ -76,7 +76,11 @@ class EngineAccessTest(unittest.TestCase):
             ('GameThread::Queue("weather", [=] { sky->ForceWeather(weather, true); });', False),
             ('void Set() { GameThread::ExpectWritable("weather"); sky->SetWeather(weather); }', False),
             ("calendar->gameHour->value = 3;", True),
+            ("calendar->gameHour->value += 3;", True),
+            ("calendar->timeScale->value++;", True),
+            ("++RE::Calendar::GetSingleton()->daysPassed->value;", True),
             ("return calendar->gameHour->value == 3;", False),
+            ("return calendar->gameHour->value + 3;", False),
         ):
             with self.subTest(line=line):
                 self.assertEqual(counted("writes", line), expected)
@@ -87,6 +91,7 @@ class EngineAccessTest(unittest.TestCase):
             ("std::vector<RE::NiPointer<RE::NiNode>> held;", True),
             ("void F() {\n RE::NiPointer<RE::NiNode> node;\n}", False),
             ("void F() {\n static RE::NiPointer<RE::NiNode> node;\n}", True),
+            ("void F() {\n const static RE::NiPointer<RE::NiNode> node;\n}", True),
             ("void F(RE::NiPointer<RE::NiNode> a_node);", False),
             ("using Held = RE::NiPointer<RE::NiNode>;", False),
         ):

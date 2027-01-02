@@ -59,6 +59,25 @@ class ShaderConstantsTest(unittest.TestCase):
                 self.assertEqual(code, 0, output)
                 self.assertIn("1 shader constants compared", output)
 
+    def test_casts_and_integer_division_are_those_of_cpp(self):
+        for expression, value in (
+            ("float(1) / 2", "0.5"),
+            ("(float)1 / 2", "0.5"),
+            ("static_cast<float>(1) / 2", "0.5"),
+            ("std::uint32_t{ 7 } / 2", "3"),
+            ("uint(2.9)", "2"),
+            ("static_cast<std::uint8_t>(0x1FF)", "255"),
+            ("bool(4)", "1"),
+            ("static_cast<Reason>(4)", "4"),
+            ("-7 / 2", "-3"),
+            ("-7 % 2", "-1"),
+            ("7 / 2", "3"),
+        ):
+            with self.subTest(expression=expression):
+                cpp = f"constexpr float kValue = {expression};"
+                self.assertEqual(self.check(f"static const float V = {value};  // Mirrors kValue", cpp)[0], 0)
+                self.assertEqual(self.check(f"static const float V = {value} + 1;  // Mirrors kValue", cpp)[0], 1)
+
     def test_a_different_value_fails(self):
         for hlsl in (
             "static const uint kMaxFaces = 5;  // Mirrors kMaxFaces",

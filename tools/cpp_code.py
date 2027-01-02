@@ -3,6 +3,7 @@
 import bisect
 import re
 
+RAW_PREFIX = re.compile(r"(?<!\w)(?:u8|[uUL])?\Z")
 WORD_BEFORE = re.compile(r"(?<![\w'])\d[\w.']*\Z")
 
 
@@ -22,7 +23,7 @@ def strip_code(text):
             end = past("\n", i)
         elif text.startswith("/*", i):
             end = past("*/", i + 2)
-        elif text.startswith('R"', i) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+        elif text.startswith('R"', i) and RAW_PREFIX.search(text, max(0, i - 3), i):
             open_paren = text.find("(", i + 2)
             end = past(")" + text[i + 2 : open_paren] + '"', open_paren)
         if end is not None:
@@ -37,7 +38,7 @@ def strip_code(text):
             while j < n and text[j] != c and text[j] != "\n":
                 j += 2 if text[j] == "\\" else 1
             j = j + 1 if j < n and text[j] == c else min(j, n)  # an unclosed one ends before the newline
-            out[i:j] = " " * (j - i)
+            out[i:j] = re.sub(r"[^\n]", " ", text[i:j])  # a backslash can continue it on the next line
             i = j
         else:
             i += 1

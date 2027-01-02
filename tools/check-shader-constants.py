@@ -26,6 +26,8 @@ Usage:
 
 import argparse
 import ast
+import math
+import operator
 import re
 import struct
 import sys
@@ -197,8 +199,26 @@ class Unknown(Exception):
 FUNCTIONS = {
     "std__popcount": lambda v: bin(v).count("1"), "std__bit_width": lambda v: v.bit_length(), "std__to_underlying": lambda v: v,
     "std__max": max, "std__min": min, "max": max, "min": min,
+    "cast_to_other": operator.index,  # a static_cast to an enum or an alias: an integer keeps its value, and a float has none here
 }
 CASTS = r"(?:std::)?u?int(?:8|16|32|64)?_t|(?:std::)?size_t|uint|int|float|double|unsigned|bool"
+
+
+def cast(type_name, value):
+    """The number as the type holds it."""
+    name = type_name.removeprefix("std::")
+    if name in ("float", "double"):
+        return float(value)
+    if name == "bool":
+        return int(value != 0)
+    bits = 64 if name == "size_t" else int(re.search(r"\d+|$", name)[0] or 32)
+    value = int(value) % (1 << bits)
+    return value - (1 << bits) if name.startswith("int") and value >> (bits - 1) else value
+
+
+def divide(a, b):
+    """The quotient of two integers, rounded toward zero as in C++ and HLSL."""
+    return abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
 
 
 class Evaluator:
@@ -223,11 +243,12 @@ class Evaluator:
         text = re.sub(r"(?<=[0-9a-fA-F])'(?=[0-9a-fA-F])", "", constant.text)
         text = re.sub(r"\b(0[xX][0-9a-fA-F]+|\d+)[uUlLzZ]+\b", r"\1", text)
         text = re.sub(r"(\d\.\d*|\.\d+|\b\d+[eE][-+]?\d+)[fFhH]\b", r"\1", text)
-        text = re.sub(r"\bstatic_cast\s*<[^<>]*>", "", text)
+        # Every form of a cast becomes a call of its type.
+        text = re.sub(r"\bstatic_cast\s*<\s*([^<>]*?)\s*>", lambda match: match[1] if re.fullmatch(CASTS, match[1]) else "cast_to_other", text)
         text = re.sub(r"\b(sizeof|offsetof)\s*\(\s*([\w:]+)\s*(?:,\s*([\w.\[\]]+)\s*)?\)", lambda match: str(self.layout_value(*match.groups())), text)
-        text = re.sub(rf"\b(?:{CASTS})\s*(?=\()", "", text)
-        text = re.sub(rf"\(\s*(?:{CASTS})\s*\)", "", text)
-        text = re.sub(rf"\b(?:{CASTS})\s*\{{([^{{}}]*)\}}", r"(\1)", text)
+        text = re.sub(rf"\(\s*({CASTS})\s*\)\s*(?=\()", r"\1", text)
+        text = re.sub(rf"\(\s*({CASTS})\s*\)\s*([\w.:]+)", r"\1(\2)", text)
+        text = re.sub(rf"\b({CASTS})\s*\{{([^{{}}]*)\}}", r"\1(\2)", text)
         text = text.replace("::", "__").replace("&&", " and ").replace("||", " or ").replace("\n", " ").strip()
         if "?" in text:
             raise Unknown
@@ -255,13 +276,18 @@ class Evaluator:
             a, b = self.node(node.left, constant), self.node(node.right, constant)
             whole = isinstance(a, int) and isinstance(b, int)
             operators = {
-                ast.Add: lambda: a + b, ast.Sub: lambda: a - b, ast.Mult: lambda: a * b, ast.Div: lambda: a // b if whole else a / b, ast.Mod: lambda: a % b,
+                ast.Add: lambda: a + b, ast.Sub: lambda: a - b, ast.Mult: lambda: a * b, ast.Div: lambda: divide(a, b) if whole else a / b,
+                ast.Mod: lambda: a - b * divide(a, b) if whole else math.fmod(a, b),
                 ast.LShift: lambda: a << b, ast.RShift: lambda: a >> b, ast.BitOr: lambda: a | b, ast.BitAnd: lambda: a & b, ast.BitXor: lambda: a ^ b,
             }
             if type(node.op) in operators:
                 return operators[type(node.op)]()
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in FUNCTIONS and not node.keywords:
-            return FUNCTIONS[node.func.id](*[self.node(argument, constant) for argument in node.args])
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
+            name, values = node.func.id, [self.node(argument, constant) for argument in node.args]
+            if name in FUNCTIONS:
+                return FUNCTIONS[name](*values)
+            if re.fullmatch(CASTS, name.replace("__", "::")):
+                return cast(name.replace("__", "::"), *values)
         raise Unknown
 
 

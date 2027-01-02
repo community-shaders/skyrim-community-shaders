@@ -98,6 +98,21 @@ class FormTests(unittest.TestCase):
                                          ("ae17", 380450), ("se", 519394), ("ae", 504099), ("ae17", 504099)}))
         self.assertEqual([u[1] for u in unread], [5])
 
+    def test_const_after_the_type(self):
+        uses, unread = uses_in({"src/A.cpp": "REL::RelocationID const kTable{ 508691, 380450 };\nREL::ID const kBare(12345);\n"})
+        self.assertIn(("se", 508691), lookups(uses))
+        self.assertEqual([u[1] for u in unread], [2])
+
+    def test_a_named_id_with_two_values_is_unread(self):
+        uses, unread = uses_in({
+            "src/A.cpp": "namespace A { constexpr std::uint64_t kId = 111111, kSame = 333333; }\n"
+                         "namespace B { constexpr std::uint64_t kId = 222222, kSame = 333333; }\n"
+                         "constexpr Offset kFar{ { kId }, { 1 } };\n"
+                         "constexpr Offset kNear{ { kSame }, { 2 } };\n",
+        })
+        self.assertEqual([u[1] for u in unread], [3])
+        self.assertIn(("ae", 333333), lookups(uses))
+
     def test_an_id_that_ae17_renumbered(self):
         uses, unread = uses_in({
             "src/A.cpp": "inline std::uintptr_t ResolveID(std::uint64_t a_se, std::uint64_t a_ae, std::uint64_t a_ae1799) { return 0; }\n"
