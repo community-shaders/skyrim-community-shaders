@@ -128,7 +128,7 @@ void PresetManager::ScanLibraryDirectory(const std::filesystem::path& relativePa
 		info.rootPath = libraryRoot;
 		info.isLegacy = false;
 		info.isUnifiedPack = unifiedPacks;
-		info.valid = ValidateLibraryPreset(libraryRoot, info.invalidReason);
+		info.valid = info.exportable = ValidateLibraryPreset(libraryRoot, info.invalidReason);
 		out.push_back(std::move(info));
 	}
 }
@@ -158,6 +158,8 @@ std::vector<PresetManager::PresetInfo> PresetManager::ScanPresets(bool includeUn
 		legacy.invalidReason = std::format("No {} + {} folder at game root or Data", kEnbSeriesIniName, kEnbSeriesDirName);
 	else
 		legacy.rootPath = GetLegacyENBSeriesIniPath().parent_path();
+	std::string exportProblem;
+	legacy.exportable = legacy.valid && ValidateLibraryPreset(legacy.rootPath, exportProblem);
 	found.push_back(std::move(legacy));
 
 	ScanLibraryDirectory(Util::PathHelpers::kEffects11PresetsSubdir, false, found);
@@ -260,8 +262,8 @@ std::filesystem::path PresetManager::GetActivePresetRoot() const
 
 bool PresetManager::CanExportActivePreset() const
 {
-	std::string reason;
-	return ValidateLibraryPreset(GetActivePresetRoot(), reason);
+	const auto* active = FindPreset(activePresetId);
+	return active && active->exportable;
 }
 
 bool PresetManager::ExportActivePresetTo(const std::filesystem::path& destRoot, bool saveCurrent)

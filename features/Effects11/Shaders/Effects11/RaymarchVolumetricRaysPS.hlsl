@@ -1,9 +1,26 @@
+// The UNREAD entries are ShadowSampling.hlsli's other resources, which nothing here reads.
+#define ORG_SHARED_CONSTANTS
+#define ORG_HEADER_RESOURCES
+#include "Common/OrgResources.hlsli"
+
+#define RAYMARCH_VOLUMETRIC_RAYS_RESOURCES(X)                               \
+	X(SHARED, ConstantBuffer, Shared, 0)                                    \
+	X(SAMPLER, SamplerState, defaultSampler, 0)                             \
+	X(EXTERN, Texture2D<float4>, DepthTexture, 17)                          \
+	X(EXTERN, Texture2D<float2>, ShadowHeightTexture, 60)                   \
+	X(EXTERN, TextureCube<float>, CloudShadowsTexture, 25)                  \
+	X(UNREAD_LATCH, DirectionalShadowLightData, DirectionalShadowLight, 98) \
+	X(UNREAD, Texture2D<float2>, SharedShadowMap, 18)                       \
+	X(UNREAD, Texture2D<sh2>, EnvIBLTexture, 76)                            \
+	X(UNREAD, Texture2D<sh2>, SkyIBLTexture, 77)
+ORG_PUSH_BLOCK(RAYMARCH_VOLUMETRIC_RAYS_RESOURCES(ORG_HANDLE))
+
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 
 #define LinearSampler defaultSampler
-SamplerState defaultSampler : register(s0);
+RAYMARCH_VOLUMETRIC_RAYS_RESOURCES(ORG_RESOURCE)
 
 #include "Common/ShadowSampling.hlsli"
 
@@ -49,7 +66,7 @@ float GetVolumetricRaysScattering(float3 positionMS, float noise, float3 cameraO
 #endif
 
 #if defined(CLOUD_SHADOWS)
-		shadow *= CloudShadows::GetCloudShadowMult(samplePos, LinearSampler);
+		shadow *= CloudShadows::GetOcclusionShadowMult(samplePos, LinearSampler);
 #endif
 
 		float alongSun = dot(samplePos, sunDirection);

@@ -52,26 +52,17 @@ namespace ENBExtender
 
 	// UI variable processing
 	void ParseSourceGroupScopes(const std::string& preprocessedSource, Effect& effect);
-	bool ProcessExtenderStringVariable(ID3DX11EffectVariable* variable, const D3DX11_EFFECT_VARIABLE_DESC& varDesc, std::vector<std::string>& groupStack, Effect& effect);
-	bool CreateUIVariable(Effect::UIVariable& out, ID3DX11EffectVariable* variable, const D3DX11_EFFECT_VARIABLE_DESC& varDesc, const D3DX11_EFFECT_TYPE_DESC& typeDesc, const std::vector<std::string>& groupStack, Effect& effect);
+	/** @brief A string global: a UIGroupBegin/End marker, a separator or a label. */
+	bool ProcessExtenderStringVariable(const org::services::fx::Variable& variable, std::vector<std::string>& groupStack, Effect& effect);
+	/** @brief The UI variable of a numeric global with a UIName, writing through value. False when it shows none. */
+	bool CreateUIVariable(Effect::UIVariable& out, const org::services::fx::Variable& variable, const org::services::fx::ValueRef& value, const std::vector<std::string>& groupStack, Effect& effect);
 	void InsertUIDefines(Effect& effect);
 
 	// Post-load processing
 	void LoadTechniqueDropdownMetadata(Effect& effect);
 
-	// Encrypted presets (compiled by KiENBExtender.dll)
-	/** @brief True if the effect source is a KIEFX-encrypted ENB Extender preset. */
+	/** @brief True if the effect source is a KIEFX-encrypted ENB Extender preset, which has no readable source. */
 	bool IsEncryptedSource(std::string_view source);
-	/**
-	 * @brief Compiles an encrypted preset through KiENBExtender's ENBExt_Compile export and creates the effect.
-	 * @param effectPath Effect file path; its name, e.g. "enbbloom.fx", selects the extender slot.
-	 * @param effect Receives the created effect.
-	 * @param error Receives a user-facing message on failure.
-	 * @return True if the effect was created.
-	 */
-	bool CreateEncryptedEffect(const std::filesystem::path& effectPath, winrt::com_ptr<ID3DX11Effect>& effect, std::string& error);
-	/** @brief Assigns UI groups to an encrypted effect's variables by matching group-scoped keys in its ini, since source group scopes are unavailable. */
-	void ResolveCompiledGroups(Effect& effect, const std::filesystem::path& iniPath);
 
 	/** @brief Answers No to KiLoader's prompt that ENB Extender's bundled ENBHelperSE.dll needs ENB; must run before KiLoader's SKSE satellite loads. */
 	void SuppressHelperPrompt();

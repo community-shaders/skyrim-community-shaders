@@ -526,7 +526,7 @@ namespace Overlays
 
 		std::string weatherFile;
 #ifdef ENABLE_ENB_EXTENDER
-		if (const auto* entry = static_cast<ExtendedEffect&>(a_effect).WeatherEntryForEdit(a_index, EffectManager::GetSingleton().GetDominantWeatherID()))
+		if (const auto entry = static_cast<ExtendedEffect&>(a_effect).WeatherEntryForEdit(a_index, EffectManager::GetSingleton().GetDominantWeatherID()))
 			weatherFile = entry->fileName;
 #endif
 		// A weather slot's own value, not the displayed blend in a_before, is what the op changes

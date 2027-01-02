@@ -2,35 +2,30 @@
 // MASK draws the light's sky disc at half resolution, BLUR smears it radially towards the light,
 // and COMPOSITE adds the result to the main target.
 
+#define ORG_SHARED_CONSTANTS
+#define ORG_HEADER_RESOURCES
+#include "Common/OrgResources.hlsli"
+#include "Effects11/SunRaysData.hlsli"
+
+#define SUN_RAYS_RESOURCES(X)                      \
+	X(SHARED, ConstantBuffer, Shared, 0)           \
+	X(SAMPLER, SamplerState, LinearSampler, 0)     \
+	X(SRV, Texture2D<float>, RaysTexture, 0)       \
+	X(LATCH, SunRaysData, Rays, 1)                 \
+	X(EXTERN, Texture2D<float4>, DepthTexture, 17) \
+	X(EXTERN, TextureCube<float>, CloudShadowsTexture, 25)
+ORG_PUSH_BLOCK(SUN_RAYS_RESOURCES(ORG_HANDLE))
+
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 
-SamplerState LinearSampler : register(s0);
+SUN_RAYS_RESOURCES(ORG_RESOURCE)
 
 #if defined(MASK) && defined(CLOUD_SHADOWS)
 #	include "CloudShadows/CloudShadows.hlsli"
 #endif
-
-Texture2D<float> RaysTexture : register(t0);
-
-cbuffer SunRaysData : register(b1)
-{
-	float2 LightUV;
-	float2 UVScale;
-	float2 UVMax;
-	float BlurFactor;
-	uint StepCount;
-	float3 LightDirection;
-	float LightBillboardTan;
-	float3 RaysColor;
-	float MaskBrightness;
-	float MaskExponent;
-	uint WeightedSteps;
-	uint UseNoise;
-	float InvScreenWidth;
-}
 
 struct VS_OUTPUT_POST
 {
@@ -42,18 +37,18 @@ static const float SkyDepth = 0.999997;
 
 float SampleRays(float2 uv)
 {
-	return RaysTexture.SampleLevel(LinearSampler, min(saturate(uv) * UVScale, UVMax), 0);
+	return RaysTexture.SampleLevel(LinearSampler, saturate(uv), 0);
 }
 
 float RadialBlur(float2 uv, float2 target, float noise)
 {
-	float stepInv = rcp(float(StepCount));
+	float stepInv = rcp(float(Rays.StepCount));
 	float shift = -stepInv * noise;
 	float rays = 0.0;
-	[loop] for (uint i = 0; i < StepCount; i++)
+	[loop] for (uint i = 0; i < Rays.StepCount; i++)
 	{
 		shift += stepInv;
-		float weight = WeightedSteps ? 1.0 - shift : 1.0;
+		float weight = Rays.WeightedSteps ? 1.0 - shift : 1.0;
 		rays += SampleRays(lerp(uv, target, shift)) * weight;
 	}
 	return rays * stepInv;
@@ -61,7 +56,7 @@ float RadialBlur(float2 uv, float2 target, float noise)
 
 float GetNoise(float2 pixel)
 {
-	return UseNoise ? Random::InterleavedGradientNoise(pixel, SharedData::FrameCount) : 0.5;
+	return Rays.UseNoise ? Random::InterleavedGradientNoise(pixel, SharedData::FrameCount) : 0.5;
 }
 
 #if defined(MASK)
@@ -75,16 +70,16 @@ float main(VS_OUTPUT_POST input) : SV_Target0
 	float4 positionMS = mul(FrameBuffer::CameraViewProjInverse, positionCS);
 	float3 viewDirection = normalize(positionMS.xyz / positionMS.w);
 
-	float cosAngle = dot(viewDirection, LightDirection);
+	float cosAngle = dot(viewDirection, Rays.LightDirection);
 	if (cosAngle <= 0.0)
 		return 0.0;
 
 	float tanAngleSq = max(1.0 - cosAngle * cosAngle, 0.0) / (cosAngle * cosAngle);
-	float radiusSq = tanAngleSq / max(LightBillboardTan * LightBillboardTan, 1e-8);
-	float mask = MaskBrightness * pow(saturate(1.0 - radiusSq), MaskExponent);
+	float radiusSq = tanAngleSq / max(Rays.LightBillboardTan * Rays.LightBillboardTan, 1e-8);
+	float mask = Rays.MaskBrightness * pow(saturate(1.0 - radiusSq), Rays.MaskExponent);
 
 #	if defined(CLOUD_SHADOWS)
-	mask *= saturate(1.0 - CloudShadows::CloudShadowsTexture.SampleLevel(LinearSampler, viewDirection, 0));
+	mask *= saturate(1.0 - CloudShadows::SampleOcclusion(LinearSampler, viewDirection));
 #	endif
 
 	float2 edge = abs(uv * 2.0 - 1.0);
@@ -95,15 +90,15 @@ float main(VS_OUTPUT_POST input) : SV_Target0
 float main(VS_OUTPUT_POST input) : SV_Target0
 {
 	float2 uv = input.txcoord0;
-	return RadialBlur(uv, lerp(uv, LightUV, BlurFactor), GetNoise(input.pos.xy));
+	return RadialBlur(uv, lerp(uv, Rays.LightUV, Rays.BlurFactor), GetNoise(input.pos.xy));
 }
 #elif defined(COMPOSITE)
 float4 main(VS_OUTPUT_POST input) : SV_Target0
 {
 	float2 uv = input.txcoord0;
-	float3 direction = normalize(float3(LightUV - uv, 0.035));
-	float2 target = uv + direction.xy * (InvScreenWidth * float(StepCount) * 6.0);
+	float3 direction = normalize(float3(Rays.LightUV - uv, 0.035));
+	float2 target = uv + direction.xy * (SharedData::BufferDim.z * float(Rays.StepCount) * 6.0);
 	float rays = RadialBlur(uv, target, GetNoise(input.pos.xy));
-	return float4(rays * ColorManagement::SRGBToWorking(RaysColor), 1.0);
+	return float4(rays * ColorManagement::SRGBToWorking(Rays.RaysColor), 1.0);
 }
 #endif

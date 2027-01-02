@@ -1,15 +1,18 @@
+#define ORG_SHARED_CONSTANTS
+#define ORG_HEADER_RESOURCES
+#include "Common/OrgResources.hlsli"
+
+#define APPLY_VOLUMETRIC_RAYS_RESOURCES(X)            \
+	X(SHARED, ConstantBuffer, Shared, 0)              \
+	X(SRV, Texture2D<float>, BlurredShadowTexture, 0) \
+	X(SRV, Texture2D<float>, RaymarchDepthTexture, 1) \
+	X(EXTERN, Texture2D<float4>, DepthTexture, 17)
+ORG_PUSH_BLOCK(APPLY_VOLUMETRIC_RAYS_RESOURCES(ORG_HANDLE))
+
 #include "Common/ColorManagement.hlsli"
 #include "Common/SharedData.hlsli"
 
-Texture2D<float> BlurredShadowTexture : register(t0);
-Texture2D<float> RaymarchDepthTexture : register(t1);
-
-// Half-res target dimensions; same layout the blur passes use.
-cbuffer VLData : register(b1)
-{
-	int2 ScreenSize;
-	int2 ScreenSizeMin1;
-}
+APPLY_VOLUMETRIC_RAYS_RESOURCES(ORG_RESOURCE)
 
 struct VS_OUTPUT_POST
 {
@@ -32,13 +35,17 @@ float UpsampleScattering(float2 fullResPixel, float fullResDepth)
 		(1.0 - fraction.x) * fraction.y,
 		fraction.x * fraction.y);
 
+	uint2 size;
+	BlurredShadowTexture.GetDimensions(size.x, size.y);
+	int2 lastPixel = int2(size) - 1;
+
 	float referenceDepth = SharedData::GetScreenDepth(fullResDepth);
 
 	float weightedSum = 0.0;
 	float weightSum = 0.0;
 	[unroll] for (uint i = 0; i < 4; i++)
 	{
-		int2 tap = clamp(basePixel + offsets[i], int2(0, 0), ScreenSizeMin1);
+		int2 tap = clamp(basePixel + offsets[i], int2(0, 0), lastPixel);
 		float tapDepth = RaymarchDepthTexture[tap];
 		float relativeDelta = abs(referenceDepth - tapDepth) / max(referenceDepth, 1e-4);
 		float weight = bilinearWeights[i] * rcp(0.01 + relativeDelta);

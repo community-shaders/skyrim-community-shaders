@@ -27,6 +27,7 @@ public:
 		std::string displayName;
 		std::filesystem::path rootPath;  ///< Contains enbseries.ini + enbseries/
 		bool valid = true;
+		bool exportable = false;  ///< ValidateLibraryPreset holds: a Legacy install can be valid without enbeffect.fx
 		std::string invalidReason;
 		bool isLegacy = false;
 		bool isUnifiedPack = false;
@@ -82,7 +83,7 @@ public:
 	/** @brief Folder that currently holds the active enbseries.ini + enbseries/ (library, pack, or Legacy). */
 	std::filesystem::path GetActivePresetRoot() const;
 
-	/** @brief Whether the active selection has a valid ENBSeries layout that can be exported. */
+	/** @brief Whether the active selection can be exported, as the last DiscoverPresets found it. */
 	bool CanExportActivePreset() const;
 
 	/**

@@ -7,22 +7,13 @@ class ENBAdaptation : public EffectBase
 public:
 	virtual std::string GetName() const override { return "enbadaptation.fx"; }
 
-	virtual void Execute() override;
+	virtual void Unload() override;
 	virtual void UpdateEffectVariables() override;
 
-	/** @brief Releases the sun mask shader so it recompiles on the next frame it is needed. */
-	void ClearShaderCache();
+	/** @brief Whether the ORG FX runtime ran the Draw technique, whose output the next frame adapts from. */
+	void MarkHistoryValid(bool a_written) { hasHistory = a_written; }
 
-	/** @brief The adaptation texture the latest Execute wrote, or nullptr if it did not write one. */
-	ID3D11ShaderResourceView* GetOutputSRV() const;
-
-	TextureManager::Texture textureCurrent;
-	TextureManager::Texture textureSunMasked;
-
-protected:
-	void CreateEffectTextures() override;
-
-private:
+	/** @brief Mirrors SunMaskConstants in AdaptationSunMaskPS.hlsl, which reads the matrices' rows. */
 	struct alignas(16) SunMaskCB
 	{
 		Matrix CameraViewProj;
@@ -32,22 +23,14 @@ private:
 		float4 MaskParams;
 	};
 
-	/** @brief Names of the adaptation ping-pong pair for this frame: (previous, output). */
-	std::pair<const char*, const char*> GetTextureNames() const;
+	/** @brief The side of the sun mask's square texture, that of the smallest downsampled frame it reads. */
+	static constexpr uint32_t kSunMaskSize = 256;
 
-	/** @brief Compiles the sun mask shader and creates its constant buffer and sampler on first use. */
-	bool EnsureSunMaskResources();
-	/**
-	 * @brief Replaces the [PROCEDURALSUN] disc with the surrounding sky in the image adaptation measures.
-	 * @return The masked image, or a_source when masking is off or unavailable.
-	 */
-	ID3D11ShaderResourceView* MaskProceduralSun(ID3D11ShaderResourceView* a_source);
+	/** @brief This frame's constants. Without a [PROCEDURALSUN] disc to mask, the mask leaves every pixel as it is. */
+	SunMaskCB SunMaskConstants() const;
 
-	ID3D11PixelShader* sunMaskPS = nullptr;
-	bool sunMaskPSFailed = false;
-	const char* outputTextureName = nullptr;  // literal from GetTextureNames, stable across the swap increment
-	winrt::com_ptr<ID3D11Buffer> sunMaskCB;
-	winrt::com_ptr<ID3D11SamplerState> sunMaskSampler;
+private:
+	bool hasHistory = false;
 
 	uint32_t idForceMinMax = 0xFFFFFFFF;
 	uint32_t idAdaptTime = 0xFFFFFFFF;

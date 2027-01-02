@@ -98,7 +98,7 @@ void ExtendedEffect::RebuildTimeOfDayGroups()
 
 	for (size_t i = 0; i < uiVariables.size(); ++i) {
 		auto& uiVar = uiVariables[i];
-		if (uiVar.timePeriod.empty() || !uiVar.effectVariable)
+		if (uiVar.timePeriod.empty() || !uiVar.value)
 			continue;
 		const auto& name = uiVar.name;
 		const auto& period = uiVar.timePeriod;
@@ -108,11 +108,8 @@ void ExtendedEffect::RebuildTimeOfDayGroups()
 		std::string baseName = name.substr(0, name.size() - period.size());
 		auto groupIt = groupOfBase.find(baseName);
 		if (groupIt == groupOfBase.end()) {
-			auto baseVarIt = variables.find(baseName);
-			if (baseVarIt == variables.end())
-				continue;
-			auto* baseVar = baseVarIt->second.get();
-			if (!baseVar || !baseVar->IsValid())
+			const auto baseVar = GetValue(baseName);
+			if (!baseVar)
 				continue;
 
 			groupIt = groupOfBase.emplace(std::move(baseName), timeOfDayGroups.size()).first;
@@ -162,9 +159,9 @@ void ExtendedEffect::ApplyTimeOfDayInterpolation()
 					result[c] += uiVar.vectorValue[c] * weight;
 		}
 		if (group.components == 1)
-			group.baseVariable->AsScalar()->SetFloat(result[0]);
+			group.baseVariable.SetFloat(result[0]);
 		else
-			group.baseVariable->AsVector()->SetFloatVector(result);
+			group.baseVariable.SetFloatVector(result);
 	}
 }
 
@@ -198,7 +195,7 @@ void ExtendedEffect::LoadWeatherData()
 		for (const auto& uiVar : uiVariables) {
 			if (uiVar.isLabel)
 				continue;
-			if (!uiVar.effectVariable && !uiVar.isDefine)
+			if (!uiVar.value && !uiVar.isDefine)
 				continue;
 			if (!IsWeatherSeparated(uiVar))
 				continue;
@@ -207,19 +204,11 @@ void ExtendedEffect::LoadWeatherData()
 			if (iniKey.empty())
 				continue;
 
-			const auto& alias = uiVar.hasRootAlias ? uiVar.displayName : uiVar.legacyKey;
 			auto readValue = [&](const std::string& suffix) {
 				const auto key = iniKey + suffix;
 				char buffer[1024];
-				auto read = [&](const std::string& address, const char* fallback) {
-					return GetPrivateProfileStringA(section.c_str(), address.c_str(), fallback, buffer, sizeof(buffer), filePathStr.c_str());
-				};
-				if (!read(key, "")) {
-					// Only a missing key returns the non-empty default. An empty override blocks the alias.
-					if (alias.empty() || !read(key, "1") || !read(alias + suffix, ""))
-						return;
-				}
-				values[key] = buffer;
+				if (GetPrivateProfileStringA(section.c_str(), key.c_str(), "", buffer, sizeof(buffer), filePathStr.c_str()))
+					values[key] = buffer;
 			};
 			if (IsPerComponentVector(uiVar)) {
 				for (int c = 0; c < GetComponentCount(uiVar.type); ++c)
@@ -252,7 +241,7 @@ void ExtendedEffect::RebuildWeatherCaches()
 		const auto& uiVar = uiVariables[i];
 		if (uiVar.isLabel || uiVar.isPatched)
 			continue;
-		if (!uiVar.effectVariable && !uiVar.isDefine)
+		if (!uiVar.value && !uiVar.isDefine)
 			continue;
 		if (!IsWeatherSeparated(uiVar))
 			continue;
@@ -304,7 +293,7 @@ void ExtendedEffect::ParseWeatherValue(const WeatherValues& values, const Weathe
 		parseComponent(item, c);
 }
 
-WeatherManager::WeatherEntry* ExtendedEffect::WeatherEntryForEdit(size_t index, uint32_t weatherID) const
+std::shared_ptr<const WeatherManager::WeatherEntry> ExtendedEffect::WeatherEntryForEdit(size_t index, uint32_t weatherID) const
 {
 	const auto& uiVar = uiVariables[index];
 	// Must match ApplyWeatherBlending: with weather overrides off, edits belong to the base value
@@ -370,12 +359,12 @@ void ExtendedEffect::ApplyWeatherBlending(float blendFactor, uint32_t currentWea
 			blended[c] = lastVal + blendFactor * (currentVal - lastVal);
 		}
 
-		if (!uiVar.effectVariable)
+		if (!uiVar.value)
 			continue;
 		if (slot.components == 1)
-			uiVar.effectVariable->AsScalar()->SetFloat(uiVar.floatValue);
+			uiVar.value.SetFloat(uiVar.floatValue);
 		else
-			uiVar.effectVariable->AsVector()->SetFloatVector(uiVar.vectorValue);
+			uiVar.value.SetFloatVector(uiVar.vectorValue);
 	}
 }
 
@@ -389,7 +378,7 @@ void ExtendedEffect::SyncWeatherVarFromUI(size_t index, uint32_t weatherID)
 	if (uiVar.type != UIVariableType::Float && !isVector)
 		return;
 
-	auto* entry = WeatherEntryForEdit(index, weatherID);
+	const auto entry = WeatherEntryForEdit(index, weatherID);
 	std::string iniKey = GetVariableIniKey(uiVar);
 	if (!entry || iniKey.empty()) {
 		CaptureBaseValue(uiVar);

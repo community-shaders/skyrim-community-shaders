@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -12,16 +14,16 @@ public:
 
 	struct WeatherEntry
 	{
-		std::string fileName;
+		std::string fileName;  ///< below the preset's folder (PresetPath::NameInside)
 		std::vector<uint32_t> weatherIDs;
 	};
 
+	/** @brief Reads the active preset's lists, and the settings of the weathers they name. Render side. */
 	void Initialize();
-	void LoadWeatherList();
-	void LoadLocationWeather();
 
-	/** @brief Looks up a listed weather independently of EnableMultipleWeathers. */
-	WeatherEntry* FindWeatherEntry(uint32_t weatherID);
+	/** @brief Any thread. Looks up a listed weather independently of EnableMultipleWeathers. Null when it is not listed; weathers of one
+	 *  section get the same entry. */
+	std::shared_ptr<const WeatherEntry> FindWeatherEntry(uint32_t weatherID) const;
 
 	/// @brief Gets the effective weather ID, checking for location-based overrides first.
 	/// @param actualWeatherID The real weather form ID from the game
@@ -32,7 +34,8 @@ public:
 	/// @return 0 when the weather is not listed or EnableMultipleWeathers is off ("weather not captured")
 	uint32_t GetWeatherIndex(uint32_t weatherID) const;
 
-	const std::unordered_map<std::string, WeatherEntry>& GetWeatherEntries() const { return weatherEntries; }
+	/** @brief Render side; valid until the next Initialize. */
+	const std::unordered_map<std::string, WeatherEntry>& GetWeatherEntries() const { return lists.load(std::memory_order_acquire)->entries; }
 
 	std::unordered_map<std::string, std::string> GetWeatherFiles() const;
 
@@ -40,11 +43,18 @@ public:
 	static constexpr uint32_t LocalFormIDMask = 0x00FFFFFF;
 
 private:
-	std::unordered_map<std::string, WeatherEntry> weatherEntries;
-	std::unordered_map<uint32_t, std::string> weatherIDMap;
+	struct Lists
+	{
+		std::unordered_map<std::string, WeatherEntry> entries;  ///< by section name
+		std::unordered_map<uint32_t, std::string> sections;     ///< weather ID -> section name
+		/** @brief Worldspace ID -> location ID -> fake weather ID */
+		std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t>> locations;
+	};
+	// The editor's reload (render side) replaces them whole while the game thread reads them.
+	std::atomic<std::shared_ptr<const Lists>> lists{ std::make_shared<const Lists>() };
 
-	// Location weather: worldSpaceID -> (locationID -> fakeWeatherID)
-	std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t>> locationWeatherMap;
+	void ReadWeatherList(Lists& a_lists);
+	void ReadLocationWeather(Lists& a_lists);
 
 	void ParseWeatherIDs(const std::string& weatherIDsStr, std::vector<uint32_t>& weatherIDs);
 	uint32_t ParseHexID(const std::string& hexStr);
