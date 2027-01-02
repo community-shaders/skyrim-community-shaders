@@ -259,6 +259,7 @@ private:
 		bool recordFingerprint = true;
 		SkinCharacters::Target draftTarget;
 		SkinCharacters::Customization character, characterBaseline;
+		uint64_t characterDraft = 0;  ///< Counts the character drafts that were opened, so a save knows whether its own is still open.
 		std::vector<Draft> undo, redo;
 		SkinEditor::TextureTools tools;
 		SkinEditor::ResourceBrowser browser;

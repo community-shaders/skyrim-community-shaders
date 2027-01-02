@@ -187,6 +187,7 @@ void Skin::ShowActor(const Editor::Shown& a_shown, Editor::Source a_source)
 		const auto& target = a_shown.target;
 		if (!(target == editor.draftTarget) || !editor.draftTarget) {
 			editor.draftTarget = target;
+			++editor.characterDraft;
 			// Held, since a save on the file lane publishes new ones.
 			const auto characters = SkinCharacters::Get();
 			const auto* saved = target ? SkinCharacters::Find(*characters, target.key) : nullptr;
@@ -294,7 +295,12 @@ void Skin::SelectKey(const std::string& a_key)
 void Skin::LoadMaterialDraft(const std::string& a_key, bool a_clearHistory)
 {
 	const auto request = ++editor.draftRequest;
-	RunJob([request, key = a_key, a_clearHistory]() -> EditorResult {
+	// Now, not once the file is read: the character can be edited until then, and those edits stay undoable.
+	if (a_clearHistory) {
+		editor.undo.clear();
+		editor.redo.clear();
+	}
+	RunJob([request, key = a_key]() -> EditorResult {
 		const auto entry = SkinLibrary::Read(key);
 		std::string warning;
 		if (entry.definition.authoredFor) {
@@ -305,7 +311,7 @@ void Skin::LoadMaterialDraft(const std::string& a_key, bool a_clearHistory)
 				warning = e.what();
 			}
 		}
-		return [request, key, a_clearHistory, definition = entry.definition, warning](Skin& a_skin) {
+		return [request, key, definition = entry.definition, warning](Skin& a_skin) {
 			auto& editor = a_skin.editor;
 			// Another texture was selected meanwhile, or this one's draft was edited.
 			if (request != editor.draftRequest || (key == editor.draftKey && a_skin.MaterialDirty()))
@@ -314,16 +320,11 @@ void Skin::LoadMaterialDraft(const std::string& a_key, bool a_clearHistory)
 			editor.material = editor.materialBaseline = definition.status == Status::Valid ? ToChanges(definition.material) : Changes{};
 			editor.recordFingerprint = definition.status != Status::Valid || definition.authoredFor.has_value();
 			editor.fingerprintWarning = warning;
-			if (a_clearHistory) {
-				editor.undo.clear();
-				editor.redo.clear();
-			} else {
-				// Keep character undo/redo, but never restore the material from before the reload.
-				for (auto& draft : editor.undo)
-					draft.material = editor.material;
-				for (auto& draft : editor.redo)
-					draft.material = editor.material;
-			}
+			// Keep character undo/redo, but never restore the material from before the load.
+			for (auto& draft : editor.undo)
+				draft.material = editor.material;
+			for (auto& draft : editor.redo)
+				draft.material = editor.material;
 			editor.thumbnailKey.clear();
 			a_skin.Invalidate();
 		};
@@ -376,11 +377,17 @@ void Skin::SaveCharacter()
 	if (editor.character.name.empty())
 		editor.character.name = editor.actorName;
 	std::erase_if(editor.character.materials, [](const auto& item) { return item.second.Empty(); });
-	RunJob([target = editor.draftTarget, character = editor.character]() -> EditorResult {
+	RunJob([target = editor.draftTarget, draft = editor.characterDraft, character = editor.character]() -> EditorResult {
 		const auto file = UTF8(SkinCharacters::Save(target, character));
-		return [target, character, file](Skin& a_skin) {
-			if (a_skin.editor.draftTarget == target)
-				a_skin.editor.characterBaseline = character;
+		return [target, draft, character, file](Skin& a_skin) {
+			auto& editor = a_skin.editor;
+			if (editor.draftTarget == target) {
+				// The character was left and opened again while the save ran, so the draft is from the old file. Edits made since stay.
+				if (editor.characterDraft != draft && !a_skin.CharacterDirty())
+					editor.character = character;
+				editor.characterBaseline = character;
+				a_skin.Invalidate();
+			}
 			a_skin.Notify(I18n::GetSingleton()->Format("feature.skin.character_saved_short", { { "path", file } }, "Saved {path}"));
 		};
 	},
