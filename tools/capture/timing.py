@@ -26,9 +26,10 @@ def frame_times(capture):
         return sum(values) / len(values) if values else 0.0
 
     present = column("present_ms")
-    lines = [
+    lines = [f"Frame time over {len(rows)} frames: not known, no frame has its present_ms."] if not present else [
         f"Frame time over {len(rows)} frames: mean {mean('present_ms'):.3f} ms ({1000 / mean('present_ms') if mean('present_ms') else 0:.1f} fps), "
-        f"p50 {percentile(present, 50):.3f}, p95 {percentile(present, 95):.3f}, max {max(present):.3f} ms.",
+        f"p50 {percentile(present, 50):.3f}, p95 {percentile(present, 95):.3f}, max {max(present):.3f} ms."]
+    lines += [
         f"The render thread waited {mean('render_wait_ms'):.3f} ms per frame for the GPU or the display. Near zero, the CPU set the frame rate.",
         f"CPU time per frame: main thread {mean('main_thread_cpu_ms'):.3f} ms, render thread {mean('render_thread_cpu_ms'):.3f} ms, "
         f"submission thread {mean('submit_thread_cpu_ms'):.3f} ms."]

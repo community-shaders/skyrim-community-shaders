@@ -58,3 +58,10 @@ def test_longest_presents(tmp_path):
     assert "last 2 presents" in lines[1]
     assert lines[2].strip() == "-2.500 s, render frame 90: 99.0 ms (waits 0.1, image 0.2, Present 98.0); camera turned 3.25 degrees; frame generation DLSS-G, 4 shown"
     assert lines[3].endswith("frame generation off")
+
+
+def test_frames_without_their_times(tmp_path):
+    path = made(tmp_path, frames=FRAMES.replace("\n10,", "\n,").replace("\n30,", "\n,"))
+    lines = timing.frame_times(Capture.open(path))
+    assert lines[0] == "Frame time over 2 frames: not known, no frame has its present_ms." and "waited 7.000 ms" in lines[1]
+    assert cli.main(["summary", str(path)]) == 0

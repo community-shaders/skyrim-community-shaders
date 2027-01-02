@@ -4,6 +4,7 @@ import json
 import pathlib
 import struct
 import sys
+import types
 import zipfile
 import zlib
 
@@ -16,7 +17,7 @@ import capture as cli
 import checks
 import screen
 from contents import Contents
-from frame import Capture
+from frame import Capture, CaptureError
 from test_capture import GOOD, dispatch, recording, submit, write
 
 OLD, RENDER = (1129, 635), (1280, 720)
@@ -118,3 +119,23 @@ def test_texels_are_the_ones_trace_gives(name):
         for x in range(4):
             at = (y * 4 + x) * size
             assert np.allclose(out[y, x], decode(data[at:at + size]), rtol=1e-6)
+
+
+def test_only_the_last_row_s_padding_may_be_missing():
+    from contents import Copy
+    copy = Copy(None, {"what": "full", "name": "Main", "format": "R32_Float", "width": 2, "height": 3, "rows": 3, "rowPitch": 12})
+    copy.__dict__["data"] = bytes(32)
+    assert screen.texels(copy).shape == (3, 2, 1)
+    copy.__dict__["data"] = bytes(31)
+    with pytest.raises(CaptureError, match="Main is cut short"):
+        screen.texels(copy)
+
+
+@pytest.mark.parametrize("groups, work", [((160, 90, 1), True), ((0, 90, 1), False), ((160, 90, 0), False)])
+def test_a_dispatch_of_no_groups_is_no_work(groups, work):
+    run = types.SimpleNamespace(commands=[dict(zip("xyz", groups), op="dispatch")])
+    assert screen.works(None, run) == work
+    for draw in (False, True):
+        run.commands = [{"op": "counts-from", "draw": draw, "block": "gate"}, {"op": "execute-indirect"}]
+        # A draw's third word is its first vertex.
+        assert screen.works(types.SimpleNamespace(counts=lambda *_: (*groups, 0)), run) == (work or draw and bool(groups[0]))

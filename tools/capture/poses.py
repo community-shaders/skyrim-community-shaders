@@ -9,7 +9,8 @@ the player during the window:
   whenever they are neither that blend nor a record's palette.
 
 It rebuilds each skin at each pose and each render and reports:
-- stretch: a triangle edge longer than in the skin's previous pose (or render) by both --ratio and --units, or far past its bind length;
+- stretch: a triangle edge longer than in the skin's previous pose (or render) by both --ratio and --units, or far past its usual length;
+  skins whose usual length is itself far past the bind length are listed apart, and are no findings: loose cloth has such edges too;
 - seams: two skins of one actor that place a bone they share apart (from uploaded rows);
 - uploads that are not their blend's samples, renders that drew one skin from an older pose than its siblings;
 and for each finding the actor, skin, bones, update or render, the stage that changed those bones and what wrote them.
@@ -26,7 +27,7 @@ import struct
 
 import numpy as np
 
-from frame import CaptureError
+from frame import CaptureError, reading
 
 STAGES = ("actor-job", "player-3d", "republish", "foreign", "capture")
 FLAGS = {
@@ -46,6 +47,8 @@ class Reader:
 
     def raw(self, n):
         v = self.d[self.p:self.p + n]
+        if len(v) < n:
+            raise ValueError(f"a record ends {n - len(v)} bytes early")
         self.p += n
         return v
 
@@ -66,7 +69,7 @@ class Poses:
     def __init__(self, data):
         if data[:8] != b"CSPOSES\0":
             raise CaptureError("poses/poses.bin is not of a format this tool reads")
-        self.version = struct.unpack_from("<I", data, 8)[0]
+        self.version = struct.unpack_from("<2I", data, 8)[0]
         self.actors = {}
         self.bones = collections.defaultdict(dict)   # actor -> bone id -> dict
         self.meshes = {}
@@ -77,12 +80,11 @@ class Poses:
         self.renders = []
         self.summary = ""
         last = {}  # actor -> (bones, 13) uint32 words, for the samples' XOR
-        p = 16
-        while p + 5 <= len(data):
-            tag, length = struct.unpack_from("<BI", data, p)
-            p += 5
-            r = Reader(data[p:p + length])
-            p += length
+        file = Reader(data)
+        file.p = 16
+        while file.p < len(data):
+            tag, length = file.take("BI")
+            r = Reader(file.raw(length))
             if tag == 1:
                 aid, form, player = r.take("IIB")
                 self.actors[aid] = {"id": aid, "form": form, "player": bool(player), "name": r.string()}
@@ -128,6 +130,9 @@ class Poses:
                 words = planes.T.copy().view("<u4").reshape(n, 13)
                 table = last.get(aid, np.zeros((0, 13), np.uint32))
                 need = int(ids.max()) + 1 if n else 0
+                # Ids count up from zero, and a bone's record comes before the first pose with it.
+                if need > len(self.bones[aid]):
+                    raise ValueError(f"a pose of actor {aid} has bone {need - 1}, and the actor has {len(self.bones[aid])}")
                 if len(table) < need:
                     table = last[aid] = np.concatenate([table, np.zeros((need - len(table), 13), np.uint32)])
                 words ^= table[ids]
@@ -360,9 +365,9 @@ class Replay:
 
     def stretched(self, sid, length, reference):
         """Whether edge lengths stretch a skin against reference lengths (the previous pose, or the two poses a blend drew between):
-        an edge longer by both --ratio and --units. Or, against the skin's usual lengths, by --persist times and 4 --units, which a
-        stretch that lasts the whole window shows. Joints bend edges a little from pose to pose; a bone put where its neighbours are
-        not stretches its edges at once. Returns the finding or None."""
+        an edge longer by both --ratio and --units. Or, against the skin's usual lengths, by --persist times and 4 --units, which shows a
+        stretch that lasts; one that lasts the whole window is the usual length, and long_edges tells it. Joints bend edges a little from
+        pose to pose; a bone put where its neighbours are not stretches its edges at once. Returns the finding or None."""
         if length is None:
             return None
         geo = self.cap.mesh_geometry(self.cap.skins[sid]["mesh"])
@@ -392,6 +397,20 @@ class Replay:
                     tally[int(skin["bones"][v])] += float(w)
         return {"ratio": float(length[worst] / max(base[worst], 1e-6)), "excess": float(length[worst] - base[worst]), "edges": int(bad.sum()),
                 "lasting": not sudden.any(), "bones": [b for b, _ in tally.most_common(4)]}
+
+    def long_edges(self):
+        """A line for each skin that usually has edges past their bind lengths by --persist times and 4 --units."""
+        lines = []
+        for sid, skin in self.cap.skins.items():
+            if self.args.actor not in (None, skin["actor"]) or (usual := self.usual(sid)) is None:
+                continue
+            bind = self.cap.mesh_geometry(skin["mesh"])[4]
+            bad = (usual > bind * self.args.persist) & (usual - bind > 4 * self.args.units)
+            if bad.any():
+                worst = int(np.argmax(np.where(bad, usual - bind, 0)))
+                lines.append(f"  {self.cap.actor_name(skin['actor'])} skin '{skin['name']}': {int(bad.sum())} of {len(bind)} edges, "
+                             f"worst {usual[worst]:.1f} units and {bind[worst]:.1f} in its bind pose")
+        return ["edges far past their bind length all through the window (a lasting stretch, or loose cloth):", *lines] if lines else []
 
     def pivots_of(self, sid, flags):
         """The pivots the blend turned a block's bones about, when the capture says it did."""
@@ -576,7 +595,7 @@ class Replay:
             for bone, at in placed.items():
                 if len(at) >= 2:
                     pts = np.array([t for _, t in at])
-                    out[bone] = (float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0))), [s for s, _ in at])
+                    out[bone] = (float(np.linalg.norm(pts[:, None] - pts[None], axis=2).max()), [s for s, _ in at])
             return out
 
         drawn = gaps(None)
@@ -622,7 +641,7 @@ class Replay:
 
     def report(self):
         """The lines of what was found."""
-        lines = []
+        lines = self.long_edges()
         if self.blended:
             growth, ratio, at = self.worst_growth
             lines.append(f"blended skins: {self.blended}; the most an edge grew past both its poses: {growth:.2f} units ({ratio:.2f}x, render {at}); "
@@ -685,7 +704,7 @@ def write_obj(cap, replay, args):
         verts = skin_vertices(geo, pal)
         out.append(f"o {skin['name'] or 'skin'}_{sid}")
         out.extend(f"v {x:.4f} {y:.4f} {z:.4f}" for x, y, z in verts)
-        out.extend(f"f {a + 1 + count} {b + 1 + count} {c + 1 + count}" for a, b, c in geo[5] if max(a, b, c) < len(verts))
+        out.extend(f"f {a + 1 + count} {b + 1 + count} {c + 1 + count}" for a, b, c in geo[5].tolist() if max(a, b, c) < len(verts))
         count += len(verts)
     with open(args.obj, "w") as f:
         f.write("\n".join(out) + "\n")
@@ -707,7 +726,9 @@ def run(capture, args):
     """(whether there are findings, the lines)."""
     if "poses/poses.bin" not in capture:
         raise CaptureError(f"{capture.path} has no poses/poses.bin ({capture.section('poses/poses.bin', 'CS_CAPTURE_POSES turned them off, or the version is without them')})")
-    cap = Poses(capture.bytes("poses/poses.bin"))
+    data = capture.bytes("poses/poses.bin")
+    with reading("poses/poses.bin"):
+        cap = Poses(data)
     lines = [*filter(None, [cap.summary]), *(held(cap) if args.list else [])]
     replay = Replay(cap, args)
     if args.obj:

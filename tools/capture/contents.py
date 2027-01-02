@@ -4,6 +4,7 @@ import bisect
 import functools
 import math
 import struct
+from collections import Counter
 from dataclasses import dataclass, field
 
 import mesh as meshes
@@ -14,6 +15,7 @@ from frame import WORK, CaptureError, matches, shape
 SAME_SHAPE = 0.02
 
 
+@functools.cache  # a few thousand values, decoded for millions of texels
 def small_float(bits, mantissa):
     """An unsigned float of 5 exponent bits, as R11G11B10_Float has."""
     exponent, fraction = bits >> mantissa, bits & ((1 << mantissa) - 1)
@@ -89,16 +91,19 @@ def non_finite(row, data):
         return None
     size, decode = known
     columns, nan, infinite = row.get("columns", row["width"]), 0, 0
-    # The bytes past a row's texels are not the texture's.
+    # Many texels are alike, and decoding one takes longest: each value is decoded once.
+    tally = Counter()
     for line in range(row["rows"]):
+        # The bytes past a row's texels are not the texture's.
         start = line * row["rowPitch"]
         texels = data[start:start + columns * size]
-        for at in range(0, len(texels) // size * size, size):
-            value = decode(texels[at:at + size])
-            if any(map(math.isnan, value)):
-                nan += 1
-            elif any(map(math.isinf, value)):
-                infinite += 1
+        tally.update(struct.iter_unpack(f"{size}s", texels[:len(texels) // size * size]))
+    for (texel,), count in tally.items():
+        value = decode(texel)
+        if any(map(math.isnan, value)):
+            nan += count
+        elif any(map(math.isinf, value)):
+            infinite += count
     return nan, infinite, columns * row["rows"]
 
 
@@ -305,12 +310,16 @@ class Contents:
         return next((c for c in step.copies if c.resource == handle and c.what == "reduced"), None)
 
     def changed(self, step, handle, x, y):
-        """Whether a pass changed a texel: False only when copies of one kind, before and after it, are the same there."""
+        """Whether a pass changed a texel: False only when copies of one kind, before and after it, are the same there. Reduced ones,
+        whose cells are the mean of many texels, count only where no whole ones have it."""
         earlier = self.last_writer(handle, step.index)
-        pairs = [(after.at(x, y), old.at(x, y)) for after in step.copies for old in (earlier.copies if earlier else []) + step.inputs
-            if after.resource == old.resource == handle and after.what == old.what != "buffer" and after.mip == old.mip and after.slice == old.slice]
-        return not any(a is not None and b is not None and struct.pack(f"<{len(a.channels)}d", *a.channels) == struct.pack(f"<{len(b.channels)}d", *b.channels)
-            for a, b in pairs)
+        for what in ("full", "reduced"):
+            pairs = [(after.at(x, y), old.at(x, y)) for after in step.copies for old in (earlier.copies if earlier else []) + step.inputs
+                if after.resource == old.resource == handle and after.what == old.what == what and after.mip == old.mip and after.slice == old.slice]
+            pairs = [(a.channels, b.channels) for a, b in pairs if a is not None and b is not None]
+            if pairs:
+                return not any(struct.pack(f"<{len(a)}d", *a) == struct.pack(f"<{len(b)}d", *b) for a, b in pairs)
+        return True
 
     def opaque(self, step):
         """The work of a pass that the capture has no commands of."""
@@ -409,14 +418,14 @@ def trace(contents, handle, x, y, most=200):
             step = contents.last_writer(resource, step.index)
         name = f"{frame.name(resource)} at {at_x},{at_y}"
         if not step:
-            if (resource, None) not in seen:
-                seen.add((resource, None))
+            if (resource, at_x, at_y, None) not in seen:
+                seen.add((resource, at_x, at_y, None))
                 value = contents.before(contents.steps[min(before, len(contents.steps) - 1)], resource, at_x, at_y)
                 earlier.append(f"  {name}: {value.text() if value else 'no copy has it'}")
             continue
-        if (resource, step.index) in seen:
+        if (resource, at_x, at_y, step.index) in seen:
             continue
-        seen.add((resource, step.index))
+        seen.add((resource, at_x, at_y, step.index))
         if len(seen) > most:
             hidden += 1
             continue
@@ -472,9 +481,10 @@ def trace(contents, handle, x, y, most=200):
     for title, those in (("NaN starts in:", [o for o in origins if o.nan]), ("Infinity starts in (some passes write it on purpose, for 'nothing here'):", [o for o in origins if not o.nan])):
         if those:
             lines += ["", title]
-        for origin in sorted(those, key=lambda o: not o.cpu):
-            lines.append(f"  {origin.step.name} ({origin.step.stage}), which writes {origin.resource}: " +
-                (f"the processor gave it NaN ({', '.join(origin.cpu[:4])})" if origin.cpu else "nothing it reads has one there"))
+        # Several texels of a resource may start in one pass.
+        lines += dict.fromkeys(f"  {origin.step.name} ({origin.step.stage}), which writes {origin.resource}: " +
+            (f"the processor gave it NaN ({', '.join(origin.cpu[:4])})" if origin.cpu else "nothing it reads has one there")
+            for origin in sorted(those, key=lambda o: not o.cpu))
     lines += ["", "These are candidates: a pass may read a texel elsewhere, and what it reads through bindless tables is not all declared."]
     return Trace(origins, passes, lines)
 

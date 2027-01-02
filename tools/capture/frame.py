@@ -1,5 +1,6 @@
 """The data of a capture, as its files hold it."""
 
+import contextlib
 import csv
 import fnmatch
 import functools
@@ -8,6 +9,7 @@ import pathlib
 import re
 import struct
 import zipfile
+import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -24,6 +26,15 @@ WORK = {
 
 class CaptureError(Exception):
     pass
+
+
+@contextlib.contextmanager
+def reading(what):
+    """Around code that reads or decodes a file: what fails on a damaged or cut one is a CaptureError that names it."""
+    try:
+        yield
+    except (OSError, EOFError, RuntimeError, ValueError, struct.error, csv.Error, zipfile.BadZipFile, zlib.error) as error:
+        raise CaptureError(f"{what} is damaged or cut short ({error})") from error
 
 
 def matches(pattern, name):
@@ -82,7 +93,8 @@ class Capture:
     def bytes(self, name):
         if name not in self.names:
             raise CaptureError(f"{self.path} has no {name}")
-        return self._read(self._root + name)
+        with reading(name):
+            return self._read(self._root + name)
 
     @functools.cached_property
     def _contents(self):
@@ -91,10 +103,16 @@ class Capture:
     def copied(self, row):
         """The bytes of a copy: a row of frame/contents.jsonl with an offset. A packed one is put back as the GPU wrote it."""
         data = self._contents[row["offset"]:row["offset"] + row["bytes"]]
+        if len(data) < row["bytes"]:
+            raise CaptureError(f"frame/contents.bin is cut short: {row.get('name', 'a copy')} has {len(data)} of {row['bytes']} bytes")
         if "packed" not in row:
             return data
         # The bytes of all texels' first byte, then of their second, each the difference to the same byte a row above.
         size, texel = row["packed"]
+        if size <= 0 or texel <= 0 or size % texel:
+            raise CaptureError(f"frame/contents.jsonl is damaged: {row.get('name', 'a copy')} has rows of {size} bytes with texels of {texel}")
+        if size > len(data):
+            return data  # without a whole row it is stored as it is
         whole = len(data) // size * size
         texels, out = whole // texel, bytearray(data)
         for place in range(texel):
@@ -111,13 +129,15 @@ class Capture:
     def json(self, name, default=None):
         if name not in self.names and default is not None:
             return default
-        return json.loads(self.bytes(name))
+        with reading(name):
+            return json.loads(self.bytes(name))
 
     def lines(self, name):
         """A .jsonl file's objects. None of a file the capture does not have."""
         if name not in self.names:
             return []
-        return [json.loads(line) for line in self.bytes(name).decode("utf-8").splitlines() if line.strip()]
+        with reading(name):
+            return [json.loads(line) for line in self.bytes(name).decode("utf-8").splitlines() if line.strip()]
 
     def table(self, name):
         """The rows of a .csv or .tsv file by their column names. None of a file the capture does not have."""
@@ -125,7 +145,8 @@ class Capture:
             return []
         lines = [line for line in self.bytes(name).decode("utf-8", "replace").splitlines() if not line.startswith("#")]
         tabs = name.endswith(".tsv")
-        return list(csv.DictReader(lines, delimiter="\t" if tabs else ",", quoting=csv.QUOTE_NONE if tabs else csv.QUOTE_MINIMAL))
+        with reading(name):
+            return list(csv.DictReader(lines, delimiter="\t" if tabs else ",", quoting=csv.QUOTE_NONE if tabs else csv.QUOTE_MINIMAL))
 
     def section(self, name, unknown):
         """What the manifest says of a part, or unknown when it says nothing."""

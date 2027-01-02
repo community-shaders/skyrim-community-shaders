@@ -320,14 +320,15 @@ def diff(a, b, state=False):
             lines += [f"    {line}" for line in delta[:12]]
             if len(delta) > 12:
                 lines.append(f"    and {len(delta) - 12} more")
-    shared = [key for key in first if key in second]
+    shared, reordered = [key for key in first if key in second], False
     for stage in dict.fromkeys(key[0] for key in shared):
         keys, other = ([key for key in those if key[0] == stage and key in first and key in second] for those in (first, second))
         if keys != other:
+            reordered = True
             at = next(i for i, (x, y) in enumerate(zip(keys, other)) if x != y)
             lines += ["", f"{stage} runs its passes in another order, from {name(keys[at])} on"]
     lines += ["", f"{len(shared)} passes in both, {len(shared) - len(changed)} with the same commands."]
-    return first != second, lines
+    return reordered or first != second, lines
 
 
 def contents(capture, name=None):

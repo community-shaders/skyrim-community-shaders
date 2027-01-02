@@ -4,6 +4,7 @@ import json
 import pathlib
 import struct
 import sys
+import types
 
 import pytest
 
@@ -11,6 +12,7 @@ np = pytest.importorskip("numpy")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import capture as cli
+import poses
 
 IDENTITY = (1, 0, 0, 0, 1, 0, 0, 0, 1)
 
@@ -74,3 +76,49 @@ def test_no_poses_says_so(tmp_path, capsys):
     (tmp_path / "manifest.json").write_text("{}")
     assert cli.main(["poses", str(tmp_path)]) == 2
     assert "has no poses/poses.bin" in capsys.readouterr().err
+
+
+def test_a_hand_torn_all_the_time_is_told_without_a_finding(tmp_path, capsys):
+    assert cli.main(["poses", capture(tmp_path / "a", [20, 20, 20])]) == 0
+    assert "Prisoner (00000014) skin 'glove': 2 of 3 edges, worst 21.0 units and 1.0 in its bind pose" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("change", [
+    lambda data: data[:8],
+    lambda data: data[:16] + b"\x06\xff\xff",
+    lambda data: data[:-3],
+    lambda data: data[:16] + chunk(1, b"\0"),
+    # A pose with a bone no record names: its transforms would need a table of 200 GB.
+    lambda data: data + chunk(6, struct.pack("<IBBQIQ3fH", 9, 1, 0, 9, 0, 9, 0, 0, 0, 0) + struct.pack("<2I", 1, 0xFFFFFFFF) + bytes(52)),
+])
+def test_a_damaged_file_is_refused(tmp_path, capsys, change):
+    path = capture(tmp_path / "a", [0, 0])
+    file = tmp_path / "a/poses/poses.bin"
+    file.write_bytes(change(file.read_bytes()))
+    assert cli.main(["poses", path]) == 2
+    assert "poses/poses.bin is damaged or cut short" in capsys.readouterr().err
+
+
+def replay(**parts):
+    args = types.SimpleNamespace(seam=2.0, actor=0, render=None, update=0, stage=None, obj=None)
+    cap = types.SimpleNamespace(samples=[], actor_name=lambda aid: "Prisoner", bone_name=lambda aid, bone: f"bone {bone}", **parts)
+    return poses.Replay(cap, args)
+
+
+@pytest.mark.parametrize("third, seam", [((0.95, 1.645448, 0), False), ((2.1, 0, 0), True)])
+def test_a_seam_is_the_distance_of_two_skins(third, seam):
+    made = replay(skins={i: {"name": f"skin {i}", "mesh": 0, "bones": [0]} for i in range(3)}, meshes={0: {"skinToBone": np.array([transform(0)], np.float32)}})
+    blocks = [({"skin": i}, np.array([[(1, 0, 0, x), (0, 1, 0, y), (0, 0, 1, z)]], float), None) for i, (x, y, z) in enumerate(((0, 0, 0), (1.9, 0, 0), third))]
+    made.check_seams({"seq": 1, "update": 1}, 0, blocks)
+    assert bool(made.findings) == seam
+
+
+def test_obj_faces_past_16_bits(tmp_path):
+    count = 40000
+    geometry = np.zeros((count, 3), np.float32), np.tile(np.float32([1, 0, 0, 0]), (count, 1)), np.zeros((count, 4), np.int64), None, None, np.array([[0, 1, 39999]], np.uint16)
+    made = replay(skins={i: {"name": "", "mesh": 0} for i in range(2)}, mesh_geometry=lambda mesh: geometry)
+    made.cap.samples = [{"actor": 0, "update": 0, "stage": 1, "skins": [(0, 0, 0), (1, 0, 0)]}]
+    made.skin_palette = lambda sample, sid: np.eye(3, 4)[None]
+    made.args.obj = str(tmp_path / "out.obj")
+    poses.write_obj(made.cap, made, made.args)
+    assert [line for line in (tmp_path / "out.obj").read_text().splitlines() if line.startswith("f ")] == ["f 1 2 40000", "f 40001 40002 80000"]

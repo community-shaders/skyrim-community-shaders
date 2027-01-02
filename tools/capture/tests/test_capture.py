@@ -485,3 +485,84 @@ def test_summary_reads_a_copy_without_counts():
 def test_summary_looks_through_buffers():
     looked, findings, notes, _ = values_of([({"what": "buffer", "name": "Rows"}, struct.pack("<4I", 7, 0x7FC00000, 0xFF800000, 0xFFFFFFFF))])
     assert looked == 1 and not findings and notes[0][1] == ["  Rows: first in cs.sun, 1 NaN, 1 infinite of 4 words"]
+
+
+def test_summary_keeps_an_input_s_counts_apart():
+    # The input was counted, and what the pass wrote was not.
+    counted = {"what": "reduced", "name": "Sun", "format": "R32_Float", "nan": 0, "inf": 0, "texels": 2, "input": True}
+    full = {"what": "full", "name": "Sun", "format": "R32_Float", "width": 2, "height": 1, "rowPitch": 8, "rows": 1}
+    looked, findings, _, _ = values_of([(counted, b""), (full, struct.pack("<2f", 1, NAN))])
+    assert looked == 2 and findings[0][1] == ["  Sun: first in cs.sun, 1 NaN of 2 texels"]
+
+
+def test_a_texel_changed_under_an_equal_mean(tmp_path):
+    contents = texels.Contents(Capture.open(anchor(tmp_path)))
+    def made(what, *values):
+        row = {"what": what, "resource": "2:1", "format": "R32_Float", "width": 2, "height": 1, "mip": 0, "slice": 0, "rowPitch": 8, "rows": 1, "gridWidth": 1, "gridHeight": 1}
+        out = texels.Copy(contents, row)
+        out.data = struct.pack("<2f" if what == "full" else "<4e", *values)
+        return out
+    blit, sprite = contents.steps[2], contents.steps[4]
+    mean = made("reduced", 0.5, 0, 0, 1)
+    blit.copies, sprite.copies = [made("full", 0, 1), mean], [made("full", 1, 1), mean]
+    assert contents.changed(sprite, "2:1", 0, 0) and not contents.changed(sprite, "2:1", 1, 0)
+    # Without whole copies the means decide.
+    blit.copies, sprite.copies = [mean], [mean]
+    assert not contents.changed(sprite, "2:1", 0, 0)
+
+
+def test_trace_takes_each_texel_of_a_resource(tmp_path):
+    # Read at another size, one texel of the screen is two of Noise's.
+    contents = texels.Contents(Capture.open(anchor(tmp_path)))
+    places = {"0:1": (1, 0), "1:1": (0, 0)}
+    contents.steps[2].reads.insert(0, "0:1")
+    contents.across = lambda handle, x, y, other: places[other] if handle == "2:1" else (x, y)
+    lines = texels.trace(contents, "2:1", 0, 0).lines
+    assert [line for line in lines if line.startswith("[") and "Noise" in line] == ["[2] Noise at 0,0: nan  <- NaN or infinity", "[1] Noise at 1,0: 0.25"]
+
+
+def test_diff_finds_another_order(made, capsys):
+    def swapped(data):
+        data["recordings"][0]["entries"].reverse()
+    assert cli.main(["diff", str(made()), str(made(swapped, "b"))]) == 1
+    assert "runs its passes in another order" in capsys.readouterr().out
+
+
+def rewritten(path, name, change):
+    """The capture with a file of it changed."""
+    with zipfile.ZipFile(path) as archive:
+        kept = {each: archive.read(each) for each in archive.namelist()}
+    kept["CS-Capture-1/" + name] = change(kept["CS-Capture-1/" + name])
+    with zipfile.ZipFile(path, "w") as archive:
+        for each, data in kept.items():
+            archive.writestr(each, data)
+    return str(path)
+
+
+@pytest.mark.parametrize("name, change, command", [
+    ("manifest.json", lambda data: data[:-4], ["summary"]),
+    ("frame/b/submissions.jsonl", lambda data: data[:-4], ["trace", "Light", "0", "0"]),
+    ("frame/b/frame.json", lambda data: b"\xff" + data, ["trace", "Light", "0", "0"]),
+    ("frame/contents.bin", lambda data: data[:-4], ["summary"]),
+    ("mesh/screenshot.png", lambda data: data[:20], ["pixel", "0", "0", "--no-trace"]),
+    ("mesh/object-picture.bin", lambda data: data[:40], ["pixel", "0", "0", "--no-trace"]),
+])
+def test_a_cut_file_is_an_error(tmp_path, capsys, name, change, command):
+    assert cli.main([command[0], rewritten(anchor(tmp_path), name, change), *command[1:]]) == 2
+    assert "cut short" in capsys.readouterr().err
+
+
+def test_cut_counts_are_an_error(made, capsys):
+    assert cli.main(["summary", rewritten(made(), "frame/values.bin", lambda data: data[:20])]) == 2
+    assert "cut short" in capsys.readouterr().err
+
+
+def test_a_packed_copy_of_no_whole_row(tmp_path):
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as archive:
+        archive.writestr("CS-Capture-1/manifest.json", "{}")
+        archive.writestr("CS-Capture-1/frame/contents.bin", b"tail")
+    capture = Capture.open(tmp_path / "a.zip")
+    assert capture.copied({"offset": 0, "bytes": 4, "packed": [1 << 40, 8]}) == b"tail"
+    for packed in ([0, 8], [4, 0], [4, 3]):
+        with pytest.raises(CaptureError, match="damaged"):
+            capture.copied({"offset": 0, "bytes": 4, "packed": packed})

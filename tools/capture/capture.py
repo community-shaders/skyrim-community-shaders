@@ -24,6 +24,7 @@ when they find where a NaN starts, and any command with 2 when it cannot read th
 
 import argparse
 import importlib
+import struct
 import sys
 
 import checks
@@ -95,6 +96,10 @@ def main(argv=None):
         found, lines = args.run(args)
     except CaptureError as error:
         print(f"error: {error}", file=sys.stderr)
+        return 2
+    except struct.error as error:
+        # Values unpacked past the end of a file.
+        print(f"error: a file of {args.capture} is damaged or cut short ({error})", file=sys.stderr)
         return 2
     print("\n".join(lines))
     return 1 if found else 0

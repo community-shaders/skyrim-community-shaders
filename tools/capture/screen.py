@@ -7,7 +7,7 @@ import numpy as np
 
 import checks
 from contents import Contents, small_float, uniform_layout
-from frame import WORK
+from frame import WORK, CaptureError
 from pngio import write_rgb
 
 COMPOSITE = "cs.deferred.composite"
@@ -38,8 +38,11 @@ def texels(copy):
     elif not (layout := uniform_layout(name)):
         return None
     code, count, scale = layout
-    line = np.dtype([("texels", f"<{code}", (columns, count)), ("rest", "V", row["rowPitch"] - columns * count * np.dtype(code).itemsize)])
+    used = columns * count * np.dtype(code).itemsize
     # A device may leave the padding off the last row.
+    if row["rowPitch"] < used or len(copy.data) < (row["rows"] - 1) * row["rowPitch"] + used:
+        raise CaptureError(f"the copy of {row.get('name', 'a texture')} is cut short: {len(copy.data)} bytes for {row['rows']} rows of {row['rowPitch']}")
+    line = np.dtype([("texels", f"<{code}", (columns, count)), ("rest", "V", row["rowPitch"] - used)])
     out = np.frombuffer(copy.data.ljust(row["rows"] * row["rowPitch"], b"\0"), line, row["rows"])["texels"]
     if name == "R11G11B10_Float":
         eleven, ten = (np.array([small_float(i, mantissa) for i in range(32 << mantissa)]) for mantissa in (6, 5))
@@ -128,9 +131,11 @@ def works(frame, run):
             if not counts or not counts["block"]:
                 return True
             # A block that nothing wrote this frame reads as zeros.
-            if (words := frame.counts(run, counts)) and words[0] and words[1]:
+            if (words := frame.counts(run, counts)) and all(words[:2] if counts["draw"] else words[:3]):
                 return True
             counts = None
+        elif command["op"] == "dispatch" and not (command["x"] and command["y"] and command["z"]):
+            continue
         elif command["op"] in WORK:
             return True
     return False

@@ -247,15 +247,17 @@ def values_summary(rows, data_of, compute, findings, notes, about):
     """NaN and infinity in every copy of the anchor frame that can hold one. Returns how many copies were looked through."""
     from contents import non_finite  # contents imports this module
 
-    place = ("epoch", "batch", "pass", "name", "mip", "slice")
+    def place(row):
+        return *(row.get(key) for key in ("epoch", "batch", "pass", "name", "mip", "slice")), bool(row.get("input"))
+
     # A resource copied in full mostly has a reduced picture too, whose counts are of all its texels.
-    counted = {tuple(row.get(key) for key in place) for row in rows if row["kind"] == "copy" and "nan" in row}
+    counted = {place(row) for row in rows if row["kind"] == "copy" and "nan" in row}
     passes, looked, unread = {}, {"textures": 0, "buffers": 0}, set()
     drawn, dispatched, before, buffers = {}, {}, {}, {}
     for row in rows:
         if row["kind"] == "pass":
             passes[row["epoch"], row["batch"], row["pass"]] = row["name"]
-        if row["kind"] != "copy" or ("nan" not in row and tuple(row.get(key) for key in place) in counted):
+        if row["kind"] != "copy" or ("nan" not in row and place(row) in counted):
             continue
         buffer = row.get("what") == "buffer"
         found = non_finite(row, b"" if "nan" in row else data_of(row))

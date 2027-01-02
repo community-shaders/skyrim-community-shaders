@@ -3,7 +3,7 @@
 import struct
 from dataclasses import dataclass, field
 
-from frame import CaptureError
+from frame import CaptureError, reading
 
 
 def row(capture, name, key, value):
@@ -86,16 +86,20 @@ def drawn_at(capture, x, y):
     if "mesh/object-picture.bin" not in capture:
         raise CaptureError(f"there is no object picture ({frame.get('picture')})")
     picture = frame["picture"]
-    shot = struct.unpack(">II", capture.bytes("mesh/" + frame["screenshot"]["file"])[16:24])
+    file = "mesh/" + frame["screenshot"]["file"]
+    with reading(file):
+        shot = struct.unpack_from(">II", capture.bytes(file), 16)
     if not (0 <= x < shot[0] and 0 <= y < shot[1]):
         raise CaptureError(f"the screenshot is {shot[0]}x{shot[1]}")
     out = Drawn(x * picture["drawnWidth"] // shot[0], y * picture["drawnHeight"] // shot[1], shot)
     data, plane = capture.bytes("mesh/object-picture.bin"), picture["width"] * picture["height"] * 4
     at = (out.y * picture["width"] + out.x) * 4
-    draw, triangle = (struct.unpack_from("<I", data, plane * i + at)[0] for i in range(2))
+    with reading("mesh/object-picture.bin"):
+        draw, triangle = (struct.unpack_from("<I", data, plane * i + at)[0] for i in range(2))
+        depth = struct.unpack_from("<f", data, 2 * plane + at)[0]
     if draw == NO_DRAW:
         return out
-    out.draw, out.triangle, out.depth = draw, triangle, struct.unpack_from("<f", data, 2 * plane + at)[0]
+    out.draw, out.triangle, out.depth = draw, triangle, depth
 
     out.row = row(capture, "draws.csv", "draw", str(draw))
     out.object = row(capture, "objects.tsv", "object", out.row.get("object"))
