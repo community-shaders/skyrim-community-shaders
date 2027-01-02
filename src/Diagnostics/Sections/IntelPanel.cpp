@@ -105,6 +105,8 @@ namespace Diagnostics::Sections::Intel
 			{
 				if (!g_session)
 					return "the Intel GPU capture setting is off";
+				if (RenderGraphRuntime::VendorId() != kVendorIntel)
+					return "the game does not run on an Intel GPU";
 				if (GpuCounters::Probe())
 					return {};
 				return GpuCounters::GetDeviceInfo().error;
@@ -139,8 +141,8 @@ namespace Diagnostics::Sections::Intel
 
 			void Cancel() override
 			{
-				if (std::exchange(g_measuring, 0))
-					GpuCounters::CancelCapture();
+				if (const auto measuring = std::exchange(g_measuring, 0))
+					GpuCounters::CancelCapture(measuring);
 			}
 
 			bool Armed() const override { return g_measuring != 0; }

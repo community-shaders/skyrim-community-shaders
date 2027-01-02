@@ -71,26 +71,30 @@ namespace Diagnostics::History::Memory
 			{
 				WarnWhenLow();
 				const auto now = Util::ClockNs();
-				Mark last;
+				std::vector<Mark> marks;
 				std::uint64_t lost = 0;
 				for (const auto& mark : Marks().Read(lost))
-					if (mark.at > taken) {
-						last = mark;
-						loads += mark.loaded;
-					}
-				if (last.at)
-					taken = last.at;
-				if (!last.at && now < nextRow)
+					if (mark.at > taken)
+						marks.push_back(mark);
+				if (marks.empty() && now < nextRow)
 					return;
 				nextRow = now + step;
 				auto row = Read(now);
+				// A row for each, so that none hides another.
+				for (const auto& mark : marks) {
+					taken = mark.at;
+					loads += mark.loaded;
+					row.loads = loads;
+					row.what = mark.what;
+					if (mark.loaded)
+						Log(row, fmt::format("load {} ended ({})", loads, mark.what.data()));
+					Add(row);
+				}
 				row.loads = loads;
-				row.what = last.what;
-				if (last.loaded) {
-					Log(row, fmt::format("load {} ended ({})", loads, last.what.data()));
-				} else if (now >= logged + kLogEvery)
+				if (now >= logged + kLogEvery)
 					Log(row, "now");
-				Add(row);
+				if (marks.empty())
+					Add(row);
 			}
 
 		private:

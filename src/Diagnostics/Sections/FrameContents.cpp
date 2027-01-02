@@ -353,7 +353,9 @@ namespace Diagnostics::Sections
 					return;
 				}
 				const auto& contents = *taken->contents;
-				const auto packed = PackContents(contents);
+				// The mesh section may have been skipped, or failed to write it. Then the contents keep their own copy.
+				std::error_code error;
+				const auto packed = PackContents(contents, std::filesystem::exists(a_writer.Folder() / kObjectPictureFile, error));
 				WriteFiles(a_writer, packed.files, "frame/", "frame/contents files");
 				a_writer.Manifest("contents", { { "budgetBytes", budget }, { "hostBytes", contents.hostBytes }, { "deviceBytes", contents.deviceBytes }, { "repeats", packed.repeats }, { "elsewhere", packed.elsewhere }, { "overBudget", contents.overBudget } });
 				std::string left;
@@ -431,7 +433,7 @@ namespace Diagnostics::Sections
 	{
 		if (!Budget())
 			return;
-		Capture::Register({ .name = "frame/contents", .stage = Capture::Stage::Contents, .deadline = std::chrono::milliseconds(45000), .order = Capture::kOrderFrameContents },
+		Capture::Register({ .name = "frame/contents", .stage = Capture::Stage::Contents, .deadline = std::chrono::milliseconds(45000), .order = Capture::kOrderFrameContents, .writesLast = true },
 			std::make_unique<AnchorFrame>());
 	}
 }

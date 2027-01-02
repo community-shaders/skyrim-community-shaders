@@ -163,8 +163,8 @@ namespace GpuCounters
 
 	/// Queues a capture for the next Present. Fails while another is pending or running.
 	bool RequestCapture(const CaptureConfiguration& configuration, std::uint64_t& captureId, std::string& error);
-	/// The pending or running capture completes as failed.
-	void CancelCapture();
+	/// The pending or running capture completes as failed. With a captureId only that one, so a later one of somebody else goes on.
+	void CancelCapture(std::uint64_t captureId = 0);
 	Status GetStatus();
 	std::shared_ptr<const CaptureResult> LatestResult();
 	/// Called on the render thread when a capture completes or fails.
@@ -210,7 +210,7 @@ namespace GpuCounters
 		error = "GPU counters are not in Release builds";
 		return false;
 	}
-	inline void CancelCapture() {}
+	inline void CancelCapture(std::uint64_t) {}
 	inline Status GetStatus() { return {}; }
 	inline std::shared_ptr<const CaptureResult> LatestResult() { return nullptr; }
 	inline void SetCompletionCallback(std::function<void(const CaptureResult&)>) {}

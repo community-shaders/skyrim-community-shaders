@@ -59,6 +59,7 @@ namespace Diagnostics::Capture
 		Stage stage = Stage::Window;
 		std::chrono::milliseconds deadline{ 3000 };  // for Poll: from Begin in the stages before the window, from the window's end otherwise
 		int order = kOrderDefault;                   // equal ones run in the order they registered
+		bool writesLast = false;                     // Write runs after that of the others, whose files it looks for
 	};
 
 	/** @brief The capture's folder. A cancelled capture's is deleted once nothing holds it, so nothing writes into it again. */

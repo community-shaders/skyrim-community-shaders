@@ -21,7 +21,7 @@ namespace Diagnostics::Sections
 		/** @brief The file that has a copy's texture whole, or empty. */
 		std::string_view Elsewhere(const Record::Copy& a_copy)
 		{
-			return a_copy.what == Record::What::Full && a_copy.name == Anchor::kObjectPicture ? "mesh/object-picture.bin" : std::string_view{};
+			return a_copy.what == Record::What::Full && a_copy.name == Anchor::kObjectPicture ? kObjectPictureFile : std::string_view{};
 		}
 
 		struct Layout
@@ -66,7 +66,7 @@ namespace Diagnostics::Sections
 		}
 	}
 
-	ContentsFiles PackContents(const Record& a_record)
+	ContentsFiles PackContents(const Record& a_record, bool a_hasObjectPicture)
 	{
 		ContentsFiles out;
 		const auto file = [&](std::string_view a_name) -> const std::string& {
@@ -91,7 +91,7 @@ namespace Diagnostics::Sections
 			// The index has the copies in the order of their rows.
 			const auto& indexed = a_record.index.at(copy++);
 			auto row = json::parse(line);
-			if (const auto place = Elsewhere(indexed); !place.empty()) {
+			if (const auto place = Elsewhere(indexed); a_hasObjectPicture && !place.empty()) {
 				row["kind"] = "elsewhere";
 				row["file"] = place;
 				row.erase("offset");

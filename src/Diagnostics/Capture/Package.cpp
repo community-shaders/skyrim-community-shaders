@@ -137,6 +137,7 @@ namespace Diagnostics::Capture
 				if (ok)
 					continue;
 				Note(name, "failed: could not redact the file, so it is left out");
+				session.leftOut = true;
 				std::filesystem::remove(path, error);
 				all = all && !std::filesystem::exists(path, error) && !error;
 			}
@@ -202,12 +203,13 @@ namespace Diagnostics::Capture
 	{
 		auto& s = a_session;
 		Packager packager(s);
-		for (auto& section : s.sections) {
-			if (s.Cancelled())
-				return;
-			if (section.Live())
-				packager.Add(section);
-		}
+		for (const bool last : { false, true })
+			for (auto& section : s.sections) {
+				if (s.Cancelled())
+					return;
+				if (section.Live() && section.entry->section.writesLast == last)
+					packager.Add(section);
+			}
 		if (std::filesystem::exists(s.Dir() / "capture.log"))
 			packager.Note("capture.log", "ok");
 		const bool redacted = packager.RedactTheRest();
@@ -225,9 +227,9 @@ namespace Diagnostics::Capture
 			std::filesystem::rename(unfinished, zip, error);
 			if (error)
 				zipError = "the zip could not get its name: " + error.message();
-		} else
-			std::filesystem::remove(unfinished, error);
+		}
 		if (!zipError.empty()) {
+			std::filesystem::remove(unfinished, error);
 			s.error = zipError + "; the capture is left as a folder";
 			s.result = s.Dir();
 			packager.WriteManifest(zipError);

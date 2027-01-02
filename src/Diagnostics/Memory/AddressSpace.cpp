@@ -101,7 +101,8 @@ namespace Diagnostics::Memory
 			return Util::PathHelpers::ToUtf8(std::filesystem::path(path).filename());
 		}
 
-		void AddResident(std::uintptr_t a_base, std::uint64_t a_bytes, std::vector<PSAPI_WORKING_SET_EX_INFORMATION>& a_pages, std::uint64_t& a_resident)
+		/** @brief Adds the pages in RAM to a_resident, and to a_unshared, when given, those that are no longer shared with the file. */
+		void AddResident(std::uintptr_t a_base, std::uint64_t a_bytes, std::vector<PSAPI_WORKING_SET_EX_INFORMATION>& a_pages, std::uint64_t& a_resident, std::uint64_t* a_unshared)
 		{
 			constexpr std::uint64_t kPage = 4096;
 			for (std::uint64_t done = 0; done < a_bytes;) {
@@ -111,7 +112,14 @@ namespace Diagnostics::Memory
 				for (std::uint64_t i = 0; i < count; ++i)
 					a_pages[i].VirtualAddress = reinterpret_cast<void*>(a_base + done + i * kPage);
 				if (::K32QueryWorkingSetEx(::GetCurrentProcess(), a_pages.data(), static_cast<DWORD>(count * sizeof(a_pages[0]))))
-					a_resident += kPage * static_cast<std::uint64_t>(std::count_if(a_pages.begin(), a_pages.begin() + static_cast<std::ptrdiff_t>(count), [](const auto& a_page) { return a_page.VirtualAttributes.Valid; }));
+					for (std::uint64_t i = 0; i < count; ++i) {
+						const auto& page = a_pages[i].VirtualAttributes;
+						if (!page.Valid)
+							continue;
+						a_resident += kPage;
+						if (a_unshared && !page.Shared)
+							*a_unshared += kPage;
+					}
 				done += count * kPage;
 			}
 		}
@@ -138,7 +146,8 @@ namespace Diagnostics::Memory
 			                                                                  "other";
 		}
 
-		/** @brief Whether committed pages count against RAM and page file. A module's do once they were written. */
+		/** @brief Whether committed pages count against RAM and page file. A module's do once they were written: the writable
+		 *  ones here, and WalkAddressSpace adds those that were protected again, as far as they are in RAM. */
 		bool IsPrivate(const MEMORY_BASIC_INFORMATION& a_region)
 		{
 			if (a_region.Type == MEM_PRIVATE)
@@ -164,6 +173,7 @@ namespace Diagnostics::Memory
 			std::uintptr_t base;
 			std::uint64_t bytes;
 			std::size_t allocation;
+			bool image;  // of a module, and not counted as private by its protection
 		};
 		std::vector<Part> parts;  // whose pages are asked about: not the write-combined ones, which are never in the working set
 		SYSTEM_INFO info{};
@@ -190,7 +200,7 @@ namespace Diagnostics::Memory
 					if (region.Protect & PAGE_WRITECOMBINE)
 						allocation.writeCombined += size;
 					else if (!(region.Protect & (PAGE_GUARD | PAGE_NOACCESS)))
-						parts.push_back({ base, size, walked.size() - 1 });
+						parts.push_back({ base, size, walked.size() - 1, region.Type == MEM_IMAGE && !IsPrivate(region) });
 					if (region.Protect & PAGE_GUARD)
 						allocation.guard = true;
 					if (IsPrivate(region))
@@ -210,8 +220,10 @@ namespace Diagnostics::Memory
 
 		const auto asked = Util::ClockNs();
 		std::vector<PSAPI_WORKING_SET_EX_INFORMATION> pages(8192);
-		for (const auto& part : parts)
-			AddResident(part.base, part.bytes, pages, walked[part.allocation].allocation.resident);
+		for (const auto& part : parts) {
+			auto& of = walked[part.allocation];
+			AddResident(part.base, part.bytes, pages, of.allocation.resident, part.image ? &of.privateBytes : nullptr);
+		}
 		space.residentMs = static_cast<double>(Util::ClockNs() - asked) * 1e-6;
 
 		space.owners = FixedOwners();

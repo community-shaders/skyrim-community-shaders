@@ -242,7 +242,11 @@ namespace Diagnostics::Capture
 			Log(std::format("[Capture] {}: written to {}{}", done->id, Utf8(lastResult), lastError.empty() ? "" : " (" + lastError + ")"));
 			host.written(lastResult, lastError);
 			// Here and not on the worker: until this function took the session, a cancel could still delete the zip.
-			if (done->whenWhole && done->error.empty())
+			if (!done->whenWhole || !done->error.empty())
+				return;
+			if (done->leftOut)
+				Log("[Capture] the zip lacks a file that could not be cleaned of your user name, so the files it was made from are kept");
+			else
 				done->whenWhole();
 		}
 
@@ -265,8 +269,17 @@ namespace Diagnostics::Capture
 			auto s = std::make_shared<Session>();
 			s->id = nextId++;
 			s->startWall = std::chrono::system_clock::now();
-			s->folder = std::make_shared<FolderHold>(root / ("CS-Capture-" + Stamp(s->startWall)));
+			// A capture that was cancelled in the same second may still hold, and then delete, its folder.
+			const auto name = "CS-Capture-" + Stamp(s->startWall);
+			auto folder = root / name;
 			std::error_code error;
+			const auto taken = [&] {
+				return std::filesystem::exists(folder, error) || std::filesystem::exists(std::filesystem::path(folder).concat(".zip"), error) ||
+				       std::filesystem::exists(UnfinishedZip(folder), error);
+			};
+			for (int i = 2; taken(); ++i)
+				folder = root / std::format("{}-{}", name, i);
+			s->folder = std::make_shared<FolderHold>(std::move(folder));
 			std::filesystem::create_directories(s->Dir(), error);
 			if (error) {
 				Refuse(std::format("could not create {}: {}", Utf8(s->Dir()), error.message()));

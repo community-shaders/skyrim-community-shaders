@@ -1,7 +1,7 @@
 #pragma once
 
 // Text tables that code anywhere fills while a capture's window records. Declare a Rows at namespace scope, and format a row only when
-// Rows::Active. Outside a window a call site costs one relaxed load.
+// Rows::Active. Outside a window a call site costs one load.
 
 #include "Section.h"
 
@@ -22,8 +22,8 @@ namespace Diagnostics::Capture
 		Rows(const Rows&) = delete;
 		Rows& operator=(const Rows&) = delete;
 
-		/** @brief True while a capture's window records. Any thread. */
-		static bool Active() { return recording.load(std::memory_order_relaxed); }
+		/** @brief True while a capture's window records. Window and Ms are this window's after it. Any thread. */
+		static bool Active() { return recording.load(std::memory_order_acquire); }
 		/** @brief The capture id of the newest window, zero before the first. For what a table keeps between two rows. Any thread. */
 		static std::uint32_t Window() { return window.load(std::memory_order_relaxed); }
 

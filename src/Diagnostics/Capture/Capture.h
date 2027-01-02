@@ -57,7 +57,7 @@ namespace Diagnostics::Capture
 
 	/**
 	 * @brief Packages existing files as a capture without a window: a_write fills the folder on the packaging worker. a_name is the
-	 * manifest's key when it fails. a_whenWhole runs once the zip is whole and can no longer be cancelled: only then may the files it was
+	 * manifest's key when it fails. a_whenWhole runs once the zip is whole, with every file, and can no longer be cancelled: only then may the files it was
 	 * made from be deleted. False when a capture runs. Render thread, a_whenWhole too.
 	 */
 	bool PackageFiles(std::string a_name, std::function<void(Writer&)> a_write, std::function<void()> a_whenWhole = {});

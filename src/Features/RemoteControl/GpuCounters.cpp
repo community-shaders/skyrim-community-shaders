@@ -641,11 +641,12 @@ namespace GpuCounters
 		return Validate(a_configuration, true, a_error) && Queue(Get(), a_configuration, a_captureId, a_error);
 	}
 
-	void CancelCapture()
+	void CancelCapture(std::uint64_t a_captureId)
 	{
 		auto& profiler = Get();
 		std::lock_guard lock(profiler.mutex);
-		profiler.cancelRequested = true;
+		if (!a_captureId || profiler.status.captureId == a_captureId)
+			profiler.cancelRequested = true;
 	}
 
 	Status GetStatus()
