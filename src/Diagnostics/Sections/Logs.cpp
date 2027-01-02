@@ -66,7 +66,13 @@ namespace Diagnostics::Sections
 	{
 		bool whole = true;
 		std::error_code error;
-		for (const auto& entry : std::filesystem::directory_iterator(a_folder, error)) {
+		std::filesystem::directory_iterator at(a_folder, error);
+		// A folder that is not there holds no logs.
+		if (error == std::errc::no_such_file_or_directory)
+			return true;
+		std::error_code listing = error;
+		for (; !listing && at != std::filesystem::directory_iterator(); at.increment(listing)) {
+			const auto& entry = *at;
 			const auto file = Util::PathHelpers::ToUtf8(entry.path().filename());
 			const auto name = Util::ToLower(file);
 			const bool fault = name.ends_with("_device_fault.bin");
@@ -79,12 +85,17 @@ namespace Diagnostics::Sections
 				std::filesystem::create_directories(a_writer.Folder() / "logs", error);
 				std::filesystem::copy_file(entry.path(), a_writer.Folder() / "logs" / entry.path().filename(), std::filesystem::copy_options::overwrite_existing, error);
 				a_writer.Note(target, error ? "failed: " + error.message() : "ok");
+				whole &= !error;
 			} else if (auto text = ReadClipped(entry.path()))
 				whole &= a_writer.Text(target, std::move(*text));
 			else {
 				a_writer.Note(target, "failed: could not read it");
 				whole = false;
 			}
+		}
+		if (listing) {
+			a_writer.Note("logs/", "failed: not every log was found: " + listing.message());
+			whole = false;
 		}
 		return whole;
 	}

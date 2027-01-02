@@ -36,6 +36,8 @@ namespace CrashDump
 		std::mutex hangMutex;
 
 		constexpr DWORD kCrashDumpWaitMs = 120000;
+		// A hang request gives the section back by then, unless its thread died.
+		constexpr DWORD kHangEndsMs = kHangDumpWaitMs + 5000;
 
 		// A game or driver that probes memory in a loop would flood the log.
 		constexpr std::uint32_t kFirstChanceLogLimit = 16;
@@ -319,11 +321,11 @@ namespace CrashDump
 			// Another thread's crash dump may hold the section, or a hang dump.
 			const DWORD self = GetCurrentThreadId();
 			DWORD none = 0;
-			for (DWORD waited = 0; !dumpingThread.compare_exchange_strong(none, self) && none != self && waited < kCrashDumpWaitMs; waited += 50) {
+			for (DWORD waited = 0; !dumpingThread.compare_exchange_strong(none, self) && none != self && waited < kHangEndsMs + kCrashDumpWaitMs; waited += 50) {
 				Sleep(50);
 				none = 0;
 			}
-			for (DWORD waited = 0; hangBusy.load() && waited < kCrashDumpWaitMs; waited += 50)
+			for (DWORD waited = 0; hangBusy.load() && waited < kHangEndsMs; waited += 50)
 				Sleep(50);
 			helper.shared->threadId = self;
 			helper.shared->kind = RequestKind::kCrash;
@@ -348,9 +350,10 @@ namespace CrashDump
 		LONG WINAPI OnUnhandled(EXCEPTION_POINTERS* a_exception)
 		{
 			// A corrupt heap often faults two threads close together. Going on would end the process under the first one's dump and crash log.
+			// The dump's own wait is bounded, so only the time outside it counts.
 			const DWORD self = GetCurrentThreadId();
 			DWORD first = 0;
-			for (DWORD waited = 0; !crashingThread.compare_exchange_strong(first, self) && first != self && waited < kOtherCrashWaitMs; waited += 50) {
+			for (DWORD waited = 0; !crashingThread.compare_exchange_strong(first, self) && first != self && waited < kOtherCrashWaitMs; waited += dumpingThread.load() ? 0 : 50) {
 				Sleep(50);
 				first = 0;
 			}
@@ -506,8 +509,7 @@ namespace CrashDump
 
 	bool Writing() { return dumpingThread.load() != 0; }
 
-	HangDumpResult RequestHangDump(std::uint32_t a_threadId, const std::filesystem::path& a_dump, const std::filesystem::path& a_text, std::uint32_t a_timeoutMs,
-		std::uint32_t& a_error)
+	HangDumpResult RequestHangDump(std::uint32_t a_threadId, const std::filesystem::path& a_dump, const std::filesystem::path& a_text, std::uint32_t& a_error)
 	{
 		a_error = 0;
 		if (!helper.shared)
@@ -523,7 +525,7 @@ namespace CrashDump
 		helper.shared->exceptionPointers = 0;
 		CopyPath(helper.shared->dumpPath, a_dump);
 		CopyPath(helper.shared->textPath, a_text);
-		const bool answered = Ask(a_timeoutMs);
+		const bool answered = Ask(kHangDumpWaitMs);
 		// Read before the section is given back: a crash that waits for it fills it again at once.
 		const bool written = helper.shared->written;
 		const auto error = helper.shared->error;

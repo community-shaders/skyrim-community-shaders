@@ -10,6 +10,8 @@
 #include "Utils/Format.h"
 #include "Utils/Modules.h"
 
+#include <fmt/ranges.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -44,12 +46,23 @@ namespace Diagnostics::Sections::Recovery
 			std::uint64_t started = 0, ended = 0;  // FILETIME. The next start's, when the end itself is not known
 			std::vector<Evidence> files;
 			std::vector<fs::path> cutOff;
-			fs::path amd;  // where AMD's tool puts its dump. It outlives the game to finish it
+			std::vector<std::string> lostLogs;  // that could not be kept, so this session wrote over them
+			fs::path amd;                       // where AMD's tool puts its dump. It outlives the game to finish it
+		};
+
+		/** @brief What the cleanup's worker could not delete. */
+		struct Cleanup
+		{
+			std::vector<fs::path> cutOff;
+			bool logs = false;
+			std::atomic<bool> done{ false };
 		};
 
 		// Written by AtLoad, then the render thread's.
 		std::optional<Found> found;
-		std::vector<fs::path> finished;  // folders of captures whose zip is whole
+		std::optional<Found> leaving;      // being deleted
+		std::shared_ptr<Cleanup> cleanup;  // its result
+		std::vector<fs::path> finished;    // folders of captures whose zip is whole
 		fs::path root;
 		std::string unreadable;  // why AtLoad gave up
 		fs::path note;           // this session's. Empty: another game runs from the same folder, and the files are its own
@@ -121,9 +134,11 @@ namespace Diagnostics::Sections::Recovery
 			return std::nullopt;
 		}
 
-		/** @brief Moves the last session's logs away, which this one would overwrite. The settings files stay, and are copied. */
-		void KeepLogs()
+		/** @brief Moves the last session's logs away, which this one would overwrite. The settings files stay, and are copied. Returns those that could
+		 *  not be kept, with the reason. */
+		std::vector<std::string> KeepLogs()
 		{
+			std::vector<std::string> lost;
 			std::vector<fs::path> files;
 			std::error_code error;
 			for (const auto& entry : fs::directory_iterator(root, error))
@@ -132,11 +147,16 @@ namespace Diagnostics::Sections::Recovery
 			fs::create_directories(root / kKept, error);
 			for (const auto& file : files) {
 				const auto kept = root / kKept / file.filename();
-				if (Util::ToLower(ToUtf8(file.extension())) == ".log")
+				const bool moves = Util::ToLower(ToUtf8(file.extension())) == ".log";
+				if (moves)
 					fs::rename(file, kept, error);
-				else
-					fs::copy_file(file, kept, error);
+				// A file that another program has open can often still be copied.
+				if (!moves || error)
+					fs::copy_file(file, kept, fs::copy_options::overwrite_existing, error);
+				if (error)
+					lost.push_back(fmt::format("{}: {}", ToUtf8(file.filename()), error.message()));
 			}
+			return lost;
 		}
 
 		void ForgetLogs()
@@ -266,6 +286,9 @@ namespace Diagnostics::Sections::Recovery
 			nlohmann::ordered_json files = nlohmann::ordered_json::array();
 			// The logs first: the next start keeps only the newest session's, and finds these in the folder if the game ends before the zip.
 			bool whole = WriteLogs(a_writer, root / kKept);
+			// They are gone, so they don't count.
+			if (!a_found.lostLogs.empty())
+				a_writer.Note("logs/ of the last session", fmt::format("failed: not kept at the start: {}", fmt::join(a_found.lostLogs, "; ")));
 			WriteVariantLists(a_writer);
 			for (const auto& [path, kind] : a_found.files) {
 				// These are never deleted, so a missing one does not count.
@@ -308,7 +331,7 @@ namespace Diagnostics::Sections::Recovery
 			kept = true;
 			// Of the session before, which nobody packaged.
 			ForgetLogs();
-			KeepLogs();
+			look.lostLogs = KeepLogs();
 			WriteJson(root / kKept / kRecord, { { "started", look.started }, { "ended", look.ended }, { "unwell", unwell }, { "deviceLost", lost } });
 		} else if (const auto record = ReadJson(root / kKept / kRecord); record.is_object()) {
 			// Of an earlier session, still not packaged.
@@ -366,6 +389,8 @@ namespace Diagnostics::Sections::Recovery
 		if (found)
 			logger::info("[Capture] the last session's end: {}; {} fault files, {} cut-off captures. The menu offers to package them", NameOf(found->end), found->files.size(),
 				found->cutOff.size());
+		if (found && !found->lostLogs.empty())
+			logger::warn("[Capture] logs of the last session could not be kept: {}", fmt::format("{}", fmt::join(found->lostLogs, "; ")));
 		if (!finished.empty())
 			(void)RenderGraph::Frame::Detach(RenderGraph::Frame::Executor::Streaming, "capture folders", [folders = std::exchange(finished, {})] {
 				std::error_code error;
@@ -392,10 +417,29 @@ namespace Diagnostics::Sections::Recovery
 			DeleteFileW(note.c_str());
 	}
 
-	std::optional<End> Offered() { return found ? std::optional(found->end) : std::nullopt; }
+	/** @brief Offers again what the cleanup could not delete. Render thread. */
+	static void TakeCleanup()
+	{
+		if (!cleanup || !cleanup->done.load(std::memory_order_acquire))
+			return;
+		const auto left = std::exchange(cleanup, nullptr);
+		auto taken = std::exchange(leaving, std::nullopt);
+		if (left->cutOff.empty() && !left->logs)
+			return;
+		logger::warn("[Capture] not all files of the last session could be deleted, so they are offered again");
+		taken->cutOff = std::move(left->cutOff);
+		found = std::move(taken);
+	}
+
+	std::optional<End> Offered()
+	{
+		TakeCleanup();
+		return found ? std::optional(found->end) : std::nullopt;
+	}
 
 	bool Package()
 	{
+		TakeCleanup();
 		if (!found)
 			return false;
 		// The worker writes it, and the render thread reads it once the packaging is done.
@@ -414,12 +458,22 @@ namespace Diagnostics::Sections::Recovery
 	{
 		if (!found)
 			return;
-		(void)RenderGraph::Frame::Detach(RenderGraph::Frame::Executor::Streaming, "last session", [folders = std::move(found->cutOff)] {
-			std::error_code error;
-			for (const auto& folder : folders)
-				fs::remove_all(folder, error);
-			ForgetLogs();
-		});
-		found.reset();
+		const auto result = std::make_shared<Cleanup>();
+		if (!RenderGraph::Frame::Detach(RenderGraph::Frame::Executor::Streaming, "last session", [folders = found->cutOff, result] {
+				std::error_code error;
+				for (const auto& folder : folders) {
+					fs::remove_all(folder, error);
+					if (fs::exists(folder, error))
+						result->cutOff.push_back(folder);
+				}
+				ForgetLogs();
+				result->logs = fs::exists(root / kKept, error);
+				result->done.store(true, std::memory_order_release);
+			})) {
+			logger::warn("[Capture] the files of the last session could not be deleted now, so they are still offered");
+			return;
+		}
+		leaving = std::exchange(found, std::nullopt);
+		cleanup = result;
 	}
 }

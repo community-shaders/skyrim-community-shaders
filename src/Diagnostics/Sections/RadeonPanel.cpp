@@ -453,6 +453,10 @@ namespace Diagnostics::Sections::Radeon
 		bool fromSwitch = false;
 		g_session = ReadSetting(fromSwitch);
 		g_selected = g_session;
+		const auto logDir = logger::log_directory();
+		// Also with the capture off: a tool left running would connect to this game.
+		if (logDir)
+			StopLeftovers(*logDir / kFolder);
 		if (g_session == Mode::Off)
 			return;
 		auto& tool = Get();
@@ -476,13 +480,11 @@ namespace Diagnostics::Sections::Radeon
 			logger::warn("[AMD capture] {} is missing: the tool is not started", Util::PathHelpers::ToUtf8(exe));
 			return;
 		}
-		const auto logDir = logger::log_directory();
 		if (!logDir) {
 			setState(State::StartFailed, "no log folder");
 			return;
 		}
 		const auto root = *logDir / kFolder;
-		StopLeftovers(root);
 		PruneSessions(root);
 		const auto dir = root / Util::FileStamp();
 		std::filesystem::create_directories(dir, error);
@@ -590,7 +592,12 @@ namespace Diagnostics::Sections::Radeon
 					std::unique_lock lock(tool.mutex);
 					requested = tool.captureId == a_writer.Id() && tool.requested;
 					if (requested) {
-						tool.changed.wait_for(lock, kResultTimeout, [&] { return tool.reply || tool.state == State::Exited; });
+						// A cancel does not signal the tool's condition, so it is asked about in between.
+						const auto until = std::chrono::steady_clock::now() + kResultTimeout;
+						while (!tool.reply && tool.state != State::Exited && !a_writer.Cancelled() && std::chrono::steady_clock::now() < until)
+							tool.changed.wait_for(lock, std::chrono::milliseconds(250));
+						if (a_writer.Cancelled())
+							return;
 						reply = tool.reply;
 					}
 					a_writer.Note("amd", fmt::format("{} mode; the tool is {}", Key(g_session), StateText(tool)));

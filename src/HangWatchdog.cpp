@@ -26,10 +26,9 @@ namespace HangWatchdog
 	{
 		constexpr std::uint64_t kDefaultSeconds = 15;
 		constexpr int kMaxReports = 3;
-		constexpr std::uint64_t kMainStopMs = 5000;         // the main thread's stack is logged
-		constexpr std::uint64_t kProbeMs = 3000;            // the queues are described, well before the report
-		constexpr std::size_t kKeptReports = 6;             // files on disk
-		constexpr std::uint32_t kHelperTimeoutMs = 180000;  // a dump of a large process can take a while
+		constexpr std::uint64_t kMainStopMs = 5000;  // the main thread's stack is logged
+		constexpr std::uint64_t kProbeMs = 3000;     // the queues are described, well before the report
+		constexpr std::size_t kKeptReports = 6;      // files on disk
 
 		std::atomic<bool> started{ false };
 		std::atomic<bool> ignored{ false };                  // Ignore ran: the process is ending
@@ -147,7 +146,7 @@ namespace HangWatchdog
 			PruneReports(*dir);
 			const auto begin = Util::AwakeMs();
 			std::uint32_t error = 0;
-			switch (CrashDump::RequestHangDump(a_thread, dump, text, kHelperTimeoutMs, error)) {
+			switch (CrashDump::RequestHangDump(a_thread, dump, text, error)) {
 			case CrashDump::HangDumpResult::Written:
 				logger::critical("[HANG] wrote {} and {} in {:.1f} s", text.filename().string(), dump.filename().string(), (Util::AwakeMs() - begin) / 1000.0);
 				break;
@@ -159,7 +158,7 @@ namespace HangWatchdog
 				logger::error("[HANG] the crash dump helper is not running: no report");
 				break;
 			case CrashDump::HangDumpResult::NoAnswer:
-				logger::error("[HANG] the crash dump helper did not answer within {} s: no report", kHelperTimeoutMs / 1000);
+				logger::error("[HANG] the crash dump helper did not answer within {} s: no report", CrashDump::kHangDumpWaitMs / 1000);
 				break;
 			case CrashDump::HangDumpResult::Crashing:
 				logger::error("[HANG] a crash dump is being written: no report");

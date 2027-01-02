@@ -43,7 +43,9 @@ namespace CrashDump
 		Crashing,  ///< a crash dump is being written, which uses the same section
 	};
 
-	/** @brief Any thread but a_threadId: every thread's stack, a_threadId's first, to a_text, then a minidump to a_dump. Waits for it. */
-	HangDumpResult RequestHangDump(std::uint32_t a_threadId, const std::filesystem::path& a_dump, const std::filesystem::path& a_text, std::uint32_t a_timeoutMs,
-		std::uint32_t& a_error);
+	/** @brief The longest a hang dump may take: one of a large process can take a while. A crash waits this long for it. */
+	inline constexpr std::uint32_t kHangDumpWaitMs = 180000;
+
+	/** @brief Any thread but a_threadId: every thread's stack, a_threadId's first, to a_text, then a minidump to a_dump. Waits for it, kHangDumpWaitMs at most. */
+	HangDumpResult RequestHangDump(std::uint32_t a_threadId, const std::filesystem::path& a_dump, const std::filesystem::path& a_text, std::uint32_t& a_error);
 }

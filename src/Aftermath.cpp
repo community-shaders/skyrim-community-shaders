@@ -139,6 +139,7 @@ namespace
 		a_add(GFSDK_Aftermath_GpuCrashDumpDescriptionKey_ApplicationVersion, Plugin::VERSION.string().c_str());
 	}
 
+	// As the SDK calls it since 2025.5. An older SDK does not know the last type, so the build stops here.
 	void OnResolveMarker(const void* a_marker, uint32_t a_markerSize, void*, PFN_GFSDK_Aftermath_ResolveMarker a_resolve)
 	{
 		// ORG's Vulkan checkpoints are tagged indexes, not string pointers.
