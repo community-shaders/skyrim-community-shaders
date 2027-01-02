@@ -142,12 +142,3 @@ first reads its bones, soon after the mesh has joined the world. After that:
     ```
 
 - To find a write that nothing reports, turn on "Watch for changes other plugins make" on the Drawcall Limit Fix page.
-
-## Known issues that come from other mods
-
-These happen without CS too:
-
-- Held weapons jump for one frame after a load: XPMSE's script `XPMSEWeaponStyleScaleEffect`.
-- A crash in `TESObjectREFR::InitItemImpl` after "Yes" to a save's inactive content: one of its plugins lacks a master.
-- Cloaks and hair blow further at a low update rate: HDT-SMP.
-- A blue or grey sheet sweeps through a hall for some seconds: the fog of Helios' weathers.
