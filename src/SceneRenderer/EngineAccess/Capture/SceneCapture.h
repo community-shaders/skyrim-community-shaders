@@ -101,7 +101,7 @@ namespace SceneRenderer::SceneCapture
 		// Held, since the object may be renamed or freed.
 		RE::BSFixedString name;
 
-		// Not compared: NextSequence at the capture's start, and in the mirror the newest number of a kHidden write after it.
+		// Not compared: NextSequence at the capture's start, and in the mirror the newest number of a kHidden write or read after it.
 		std::uint64_t sequence = 0;
 		std::uint64_t hiddenSequence = 0;
 

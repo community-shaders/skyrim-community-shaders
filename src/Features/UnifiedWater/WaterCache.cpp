@@ -1,7 +1,6 @@
 #include "WaterCache.h"
 #include "Snapshot/EngineReads.h"
 
-#include <bit>
 #include <cmath>
 #include <latch>
 
@@ -42,30 +41,56 @@ namespace
 			a_worldSpace = a_worldSpace->parentWorld;
 		return a_worldSpace;
 	}
-
-	/** @brief The chunk of a_lodLevel cells a side that holds a cell. */
-	std::uint64_t ChunkKey(const uint32_t a_lodLevel, const int32_t a_x, const int32_t a_y)
-	{
-		// The levels are powers of two, so the shift rounds down for cells below zero too.
-		const auto shift = std::countr_zero(a_lodLevel);
-		const auto x = static_cast<std::uint16_t>(a_x >> shift);
-		const auto y = static_cast<std::uint16_t>(a_y >> shift);
-		return static_cast<std::uint64_t>(a_lodLevel) << 32 | static_cast<std::uint32_t>(x) << 16 | y;
-	}
 }
 
-std::shared_ptr<const std::vector<WaterCache::Instruction>> WaterCache::GetInstructions(RE::TESWorldSpace* worldSpace, const uint32_t lodLevel, const int32_t x, const int32_t y) const
+std::vector<WaterCache::Instruction> WaterCache::GetInstructions(RE::TESWorldSpace* worldSpace, const uint32_t lodLevel, const int32_t x, const int32_t y) const
 {
-	if (!std::has_single_bit(lodLevel))
-		return nullptr;
+	std::vector<Instruction> instructions;
 	const auto loaded = worlds.load(std::memory_order_acquire);
 	const auto world = loaded->find(WaterParent(worldSpace)->GetFormID());
 	if (world == loaded->end())
-		return nullptr;
-	const auto chunk = world->second.find(ChunkKey(lodLevel, x, y));
-	if (chunk == world->second.end())
-		return nullptr;
-	return { loaded, &chunk->second };
+		return instructions;
+
+	const auto& [bounds, cells] = world->second;
+	const auto level = static_cast<int32_t>(lodLevel);
+	const auto cellAt = [&](const int32_t localX, const int32_t localY) -> const Cell* {
+		const int32_t cellX = x + localX - bounds.minX;
+		const int32_t cellY = y + localY - bounds.minY;
+		if (cellX < 0 || cellX >= bounds.width || cellY < 0 || cellY >= bounds.height)
+			return nullptr;
+		const auto& cell = cells[static_cast<size_t>(cellY) * bounds.width + cellX];
+		return cell.form ? &cell : nullptr;
+	};
+
+	std::vector<bool> covered(static_cast<size_t>(lodLevel) * lodLevel);
+	for (int32_t localY = 0; localY < level; ++localY) {
+		for (int32_t localX = 0; localX < level; ++localX) {
+			const auto* first = cellAt(localX, localY);
+			if (!first || covered[localY * level + localX])
+				continue;
+
+			const auto fits = [&](const int32_t a_x, const int32_t a_y) {
+				const auto* cell = cellAt(a_x, a_y);
+				return cell && !covered[a_y * level + a_x] && cell->form == first->form && cell->waterHeight == first->waterHeight;
+			};
+			// Level 4's tiles stay one cell each, as each is hidden when its cell loads. The others take the largest square of equal water.
+			const int32_t maxSize = level > 4 ? std::min(level - localX, level - localY) : 1;
+			int32_t size = 1;
+			for (; size < maxSize; ++size) {
+				bool grows = true;
+				for (int32_t i = 0; grows && i <= size; ++i)
+					grows = fits(localX + i, localY + size) && fits(localX + size, localY + i);
+				if (!grows)
+					break;
+			}
+			for (int32_t coveredY = localY; coveredY < localY + size; ++coveredY)
+				for (int32_t coveredX = localX; coveredX < localX + size; ++coveredX)
+					covered[coveredY * level + coveredX] = true;
+
+			instructions.push_back({ .form = first->form, .x = x + localX, .y = y + localY, .size = static_cast<uint32_t>(size), .waterHeight = first->waterHeight });
+		}
+	}
+	return instructions;
 }
 
 bool WaterCache::Load(const uint64_t identity)
@@ -80,9 +105,9 @@ bool WaterCache::Load(const uint64_t identity)
 		std::vector<RE::TESWorldSpace*> missing;
 		for (auto* worldSpace : a_worldSpaces) {
 			CacheHeader header;
-			std::vector<Instruction> instructions;
-			if (TryReadCacheFromFile(FileName(worldSpace), header, instructions) && header.identity == identity)
-				loaded->emplace(worldSpace->GetFormID(), ChunksOf(instructions));
+			std::vector<DiskCell> cells;
+			if (TryReadCacheFromFile(FileName(worldSpace), header, cells) && header.identity == identity && header.bounds.Holds(cells.size()))
+				loaded->emplace(worldSpace->GetFormID(), World{ header.bounds, Resolve(cells) });
 			else
 				missing.push_back(worldSpace);
 		}
@@ -140,9 +165,9 @@ void WaterCache::Build(const std::vector<RE::TESWorldSpace*>& worldSpaces, const
 	for (auto* worldSpace : worldSpaces) {
 		// The game waits for these jobs, so they take every worker.
 		const bool posted = RenderGraph::Frame::Detach(RenderGraph::Frame::Executor::Preparation, "water cache build", [this, worldSpace, identity, &jobs] {
-			DiskCache cache = {};
-			BuildDiskCache(worldSpace, cache);
-			TryWriteCacheToFile(FileName(worldSpace), CacheHeader{ .dataCount = cache.header.dataCount, .identity = identity }, cache.instructions);
+			Bounds bounds;
+			const auto cells = ReadCells(worldSpace, bounds);
+			TryWriteCacheToFile(FileName(worldSpace), CacheHeader{ .dataCount = static_cast<int32_t>(cells.size()), .identity = identity, .bounds = bounds }, cells);
 			++progress.done;
 			jobs.count_down();
 		});
@@ -153,14 +178,9 @@ void WaterCache::Build(const std::vector<RE::TESWorldSpace*>& worldSpaces, const
 	progress.total = 0;
 }
 
-void WaterCache::BuildDiskCache(RE::TESWorldSpace* worldSpace, DiskCache& diskCache)
+std::vector<WaterCache::DiskCell> WaterCache::ReadCells(RE::TESWorldSpace* worldSpace, Bounds& bounds)
 {
 	const auto t0 = std::chrono::steady_clock::now();
-
-	diskCache.header = {};
-	diskCache.instructions = {};
-	auto& hdr = diskCache.header;
-	auto& [minX, minY, maxX, maxY] = diskCache.header.bounds;
 
 	const auto editorID = worldSpace->editorID;
 
@@ -171,36 +191,28 @@ void WaterCache::BuildDiskCache(RE::TESWorldSpace* worldSpace, DiskCache& diskCa
 	const auto wsMax = worldSpace->maximumCoords;
 
 	if (editorID == "Tamriel") {
-		if (TryReadCacheFromFile("Tamriel_precache.wpc", preCache.header, preCache.heights)) {
-			diskCache.header = preCache.header;
-			hasPrecache = true;
-		} else {
+		hasPrecache = TryReadCacheFromFile("Tamriel_precache.wpc", preCache.header, preCache.heights);
+		if (!hasPrecache)
 			logger::warn("[Unified Water] [Cache] Tamriel: Failed to load precache, falling back to generation");
-			Util::WorldToCell(wsMin, minX, minY);
-			Util::WorldToCell(wsMax, maxX, maxY);
-			maxX -= 1;
-			maxY -= 1;
-			hdr.width = maxX - minX + 1;
-			hdr.height = maxY - minY + 1;
-			hdr.dataCount = 0;
-		}
+	}
+	if (hasPrecache) {
+		const auto& header = preCache.header;
+		bounds = { header.bounds.minX, header.bounds.minY, header.width, header.height };
 	} else {
-		Util::WorldToCell(wsMin, minX, minY);
+		int32_t maxX, maxY;
+		Util::WorldToCell(wsMin, bounds.minX, bounds.minY);
 		Util::WorldToCell(wsMax, maxX, maxY);
-		maxX -= 1;
-		maxY -= 1;
-		hdr.width = maxX - minX + 1;
-		hdr.height = maxY - minY + 1;
-		hdr.dataCount = 0;
+		bounds.width = maxX - bounds.minX;
+		bounds.height = maxY - bounds.minY;
 	}
 
 	bool invalidWS = wsMin.x == FLT_MIN || wsMin.y == FLT_MIN || wsMax.x == FLT_MAX || wsMax.y == FLT_MAX || wsMin.x == FLT_MAX || wsMin.y == FLT_MAX || wsMax.x == FLT_MIN || wsMax.y == FLT_MIN;
-	invalidWS = invalidWS || hdr.width <= 0 || hdr.height <= 0 || hdr.width > kMaxWorldspaceCells || hdr.height > kMaxWorldspaceCells;
+	invalidWS = invalidWS || !bounds.Valid();
 
 	if (invalidWS) {
 		logger::warn("[Unified Water] [Cache] {}: Invalid WorldSpace - skipping", editorID.c_str());
-		diskCache = {};
-		return;
+		bounds = {};
+		return {};
 	}
 
 	logger::info("[Unified Water] [Cache] {}: Building disk cache...", editorID.c_str());
@@ -212,7 +224,7 @@ void WaterCache::BuildDiskCache(RE::TESWorldSpace* worldSpace, DiskCache& diskCa
 		pluginCopies.insert(copies.begin(), copies.end());
 	});
 
-	auto cellData = std::vector<CellData>(hdr.width * hdr.height);
+	std::vector<DiskCell> cells(static_cast<size_t>(bounds.width) * bounds.height);
 
 	int32_t waterCellCount = 0;
 	int32_t precacheFallbackCount = 0;
@@ -223,33 +235,28 @@ void WaterCache::BuildDiskCache(RE::TESWorldSpace* worldSpace, DiskCache& diskCa
 	int32_t firstUnresolvedFormY = 0;
 	RE::FormID firstUnresolvedFormID = 0;
 
-	for (auto y = minY; y <= maxY; ++y) {
-		for (auto x = minX; x <= maxX; ++x) {
-			const int32_t idx = (y - minY) * hdr.width + x - minX;
+	for (auto y = bounds.minY; y < bounds.minY + bounds.height; ++y) {
+		for (auto x = bounds.minX; x < bounds.minX + bounds.width; ++x) {
+			const auto idx = static_cast<size_t>(y - bounds.minY) * bounds.width + x - bounds.minX;
 
 			RE::FormID formID = 0;
 			float landHeight = FLT_MAX;
 			float waterHeight = FLT_MAX;
 
-			if (!TryGetCellData(worldSpace, files, x, y, formID, waterHeight, landHeight, copies)) {
-				if (!hasPrecache) {
+			const auto records = ReadCellRecords(worldSpace, files, x, y, formID, waterHeight, landHeight, copies);
+			if (records != CellRecords::kCellAndLand && hasPrecache) {
+				// A damaged precache can have a header that promises more than it holds.
+				if (idx >= preCache.heights.size()) {
 					skippedMissingCellDataCount++;
-					cellData[idx] = {};
 					continue;
 				}
-
-				const auto precacheIdx = static_cast<size_t>(idx);
-				if (precacheIdx >= preCache.heights.size()) {
-					// Corrupt precache files can have headers that outlive their payload
-					skippedMissingCellDataCount++;
-					cellData[idx] = {};
-					continue;
-				}
-
-				const auto [land, water] = preCache.heights[precacheIdx];
-				landHeight = land;
-				waterHeight = water;
+				formID = 0;
+				landHeight = preCache.heights[idx].land;
+				waterHeight = preCache.heights[idx].water;
 				precacheFallbackCount++;
+			} else if (records == CellRecords::kNone) {
+				skippedMissingCellDataCount++;
+				continue;
 			}
 
 			const bool validHeights = IsValidCellHeight(waterHeight) && IsValidCellHeight(landHeight);
@@ -279,14 +286,13 @@ void WaterCache::BuildDiskCache(RE::TESWorldSpace* worldSpace, DiskCache& diskCa
 					firstUnresolvedFormID = requestedFormID;
 				}
 				skippedUnresolvedFormCount++;
-				cellData[idx] = {};
 				continue;
 			}
 
-			if (form)
+			if (form) {
 				waterCellCount++;
-
-			cellData[idx] = { landHeight, waterHeight, formID, form };
+				cells[idx] = { formID, waterHeight };
+			}
 		}
 	}
 
@@ -300,210 +306,52 @@ void WaterCache::BuildDiskCache(RE::TESWorldSpace* worldSpace, DiskCache& diskCa
 			editorID.c_str(), precacheFallbackCount, skippedMissingCellDataCount, skippedInvalidHeightCount);
 	}
 
-	logger::debug("[Unified Water] [Cache] {}: Generating instructions for {} water cells...", editorID.c_str(), waterCellCount);
-
-	int32_t instructionCount;
-	GenerateInstructions(4, diskCache, cellData, instructionCount);
-	logger::debug("[Unified Water] [Cache] {}: LOD4 - {} instructions generated", editorID.c_str(), instructionCount);
-
-	GenerateInstructions(8, diskCache, cellData, instructionCount);
-	logger::debug("[Unified Water] [Cache] {}: LOD8 - {} instructions generated", editorID.c_str(), instructionCount);
-
-	GenerateInstructions(16, diskCache, cellData, instructionCount);
-	logger::debug("[Unified Water] [Cache] {}: LOD16 - {} instructions generated", editorID.c_str(), instructionCount);
-
-	GenerateInstructions(32, diskCache, cellData, instructionCount);
-	logger::debug("[Unified Water] [Cache] {}: LOD32 - {} instructions generated", editorID.c_str(), instructionCount);
-
-	diskCache.header.dataCount = static_cast<int32_t>(diskCache.instructions.size());
-
 	const auto t1 = std::chrono::steady_clock::now();
 	const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
-	logger::info("[Unified Water] [Cache] {}: Cache generated in {} ms", worldSpace->GetFormEditorID(), ms);
+	logger::info("[Unified Water] [Cache] {}: Cache generated in {} ms, {} cells with water", worldSpace->GetFormEditorID(), ms, waterCellCount);
+	return cells;
 }
 
-void WaterCache::GenerateInstructions(const int32_t lodLevel, DiskCache& diskCache, const std::vector<CellData>& cellData, int32_t& instructionCount)
+std::vector<WaterCache::Cell> WaterCache::Resolve(const std::vector<DiskCell>& diskCells)
 {
-	instructionCount = 0;
-	const auto& hdr = diskCache.header;
-	const auto& [minX, minY, maxX, maxY] = hdr.bounds;
-	int32_t lodMinX, lodMinY, lodMaxX, lodMaxY;
-	GetLODCoords(lodLevel, minX, minY, lodMinX, lodMinY);
-	GetLODCoords(lodLevel, maxX, maxY, lodMaxX, lodMaxY);
-
-	auto& instructions = diskCache.instructions;
-	instructions.reserve(lodLevel == 4 ? cellData.size() : cellData.size() / 5);
-	std::vector<bool> processed(lodLevel * lodLevel);
-
-	// Loop over all lod chunks
-	for (int32_t lodY = lodMinY; lodY <= lodMaxY; ++lodY) {
-		for (int32_t lodX = lodMinX; lodX <= lodMaxX; ++lodX) {
-			// Chunk base coordinates
-			const int32_t baseX = lodX * lodLevel - minX;
-			const int32_t baseY = lodY * lodLevel - minY;
-
-			int32_t cellsRemaining = lodLevel * lodLevel;
-			std::ranges::fill(processed, false);
-
-			// Loop over all cells within the chunk
-			for (int32_t localY = 0; localY < lodLevel; ++localY) {
-				for (int32_t localX = 0; localX < lodLevel; ++localX) {
-					const size_t localIndex = localY * lodLevel + localX;
-					// Skip any processed cells
-					if (processed[localIndex])
-						continue;
-
-					// Array relative cell coordinates
-					const int32_t cellX = baseX + localX;
-					const int32_t cellY = baseY + localY;
-
-					// Skip any cells outside the map
-					if (cellX < 0 || cellX >= hdr.width || cellY < 0 || cellY >= hdr.height) {
-						processed[localIndex] = true;
-						cellsRemaining--;
-						continue;
-					}
-
-					const int32_t cellIndex = cellY * hdr.width + cellX;
-					const auto& [heights, formID, form] = cellData[cellIndex];
-
-					// Skip any cells without water
-					if (!form) {
-						processed[localIndex] = true;
-						cellsRemaining--;
-						continue;
-					}
-
-					// Neighbouring cells must match target values to merge
-					const float targetHeight = heights.water;
-					const auto targetType = formID;
-					const uint8_t targetFlags = form->flags.underlying();
-
-					int32_t size = 1;
-					int32_t maxSize = 1;
-					if (lodLevel > 4) {
-						// For LOD 4 we don't want combined meshes, they need to be toggled off as real cells load
-						// For others, size can only grow to what's left in the chunk or the maximum map dimensions
-						maxSize = std::min(lodLevel - localX, lodLevel - localY);
-						maxSize = std::min(maxSize, hdr.width - cellX);
-						maxSize = std::min(maxSize, hdr.height - cellY);
-					}
-
-					// Try to grow to the largest square possible starting at localX/localY
-					for (int32_t candidateSize = 2; candidateSize <= maxSize; ++candidateSize) {
-						bool failed = false;
-
-						// Check new top row
-						const int32_t newRowY = localY + candidateSize - 1;
-						for (int32_t dx = 0; dx < candidateSize; ++dx) {
-							const int32_t rx = baseX + (localX + dx);
-							const int32_t ry = baseY + newRowY;
-							const int32_t idx = ry * hdr.width + rx;
-							const int32_t cLocalIdx = newRowY * lodLevel + localX + dx;
-							const auto& [cHeights, cFormID, cForm] = cellData[idx];
-							if (processed[cLocalIdx] || !cForm || cHeights.water != targetHeight || cFormID != targetType || cForm->flags.underlying() != targetFlags) {
-								failed = true;
-								break;
-							}
-						}
-
-						if (failed)
-							break;
-
-						// Check new right column, excluding the corner already checked above
-						const int32_t newColX = localX + candidateSize - 1;
-						for (int32_t dy = 0; dy < candidateSize - 1; ++dy) {
-							const int32_t rx = baseX + newColX;
-							const int32_t ry = baseY + (localY + dy);
-							const int32_t idx = ry * hdr.width + rx;
-							const int32_t cLocalIdx = (localY + dy) * lodLevel + newColX;
-							const auto& [cHeights, cFormID, cForm] = cellData[idx];
-							if (processed[cLocalIdx] || !cForm || cHeights.water != targetHeight || cFormID != targetType || cForm->flags.underlying() != targetFlags) {
-								failed = true;
-								break;
-							}
-						}
-
-						if (failed)
-							break;
-
-						// Success for this candidate size
-						size = candidateSize;
-					}
-
-					// Mark all cells within this group as processed
-					for (int32_t yy = localY; yy < localY + size; ++yy) {
-						for (int32_t xx = localX; xx < localX + size; ++xx) {
-							processed[yy * lodLevel + xx] = true;
-						}
-					}
-					cellsRemaining -= size * size;
-					instructionCount++;
-
-					Instruction instruction;
-					instruction.lodLevel = lodLevel;
-					instruction.form.id = formID;
-					// Convert back to game cell coords
-					instruction.x = cellX + minX;
-					instruction.y = cellY + minY;
-					instruction.size = size;
-					instruction.waterHeight = targetHeight;
-
-					// Add new instruction to list
-					instructions.push_back(instruction);
-
-					if (cellsRemaining <= 0)
-						break;
-				}
-
-				if (cellsRemaining <= 0)
-					break;
-			}
-		}
-	}
-}
-
-WaterCache::Chunks WaterCache::ChunksOf(const std::vector<Instruction>& instructions)
-{
-	Chunks chunks;
-	int32_t skippedInvalidInstructionCount = 0;
+	std::vector<Cell> cells(diskCells.size());
+	int32_t skippedInvalidHeightCount = 0;
 	int32_t skippedUnresolvedFormCount = 0;
+	// Neighbours mostly share their form.
+	RE::FormID lastID = 0;
+	RE::TESWaterForm* last = nullptr;
 
-	for (auto instruction : instructions) {
+	for (size_t i = 0; i < cells.size(); ++i) {
+		const auto& [formID, waterHeight] = diskCells[i];
+		if (!formID)
+			continue;
 		// The file could be damaged.
-		if (!std::has_single_bit(instruction.lodLevel) || !IsValidCellHeight(instruction.waterHeight)) {
-			skippedInvalidInstructionCount++;
+		if (!IsValidCellHeight(waterHeight)) {
+			skippedInvalidHeightCount++;
 			continue;
 		}
-
-		const auto formID = instruction.form.id;
-		instruction.form.ptr = LookupWaterForm(formID);
-		if (!instruction.form.ptr) {
-			if (!skippedUnresolvedFormCount) {
-				logger::warn("[Unified Water] [Cache] Failed to load WaterForm {:08X} at LOD{} cell {},{} - skipping instruction",
-					formID, instruction.lodLevel, instruction.x, instruction.y);
+		if (formID != lastID) {
+			lastID = formID;
+			last = LookupWaterForm(formID);
+			if (last && !last->IsInitialized()) {
+				logger::warn("[Unified Water] [Cache] WaterForm {:08X} is not initialized", formID);
+				last->InitItemImpl();
 			}
+		}
+		if (!last) {
+			if (!skippedUnresolvedFormCount)
+				logger::warn("[Unified Water] [Cache] Failed to load WaterForm {:08X} - skipping its cells", formID);
 			skippedUnresolvedFormCount++;
 			continue;
 		}
-
-		if (!instruction.form.ptr->IsInitialized()) {
-			logger::warn("[Unified Water] [Cache] WaterForm {:08X} is not initialized", formID);
-			instruction.form.ptr->InitItemImpl();
-		}
-
-		chunks[ChunkKey(instruction.lodLevel, instruction.x, instruction.y)].push_back(instruction);
+		cells[i] = { last, waterHeight };
 	}
 
-	if (skippedInvalidInstructionCount) {
-		logger::warn("[Unified Water] [Cache] Skipped {} invalid cached instructions", skippedInvalidInstructionCount);
-	}
-
-	if (skippedUnresolvedFormCount > 1) {
-		logger::warn("[Unified Water] [Cache] Skipped {} cached instructions with unresolvable water forms", skippedUnresolvedFormCount);
-	}
-
-	return chunks;
+	if (skippedInvalidHeightCount)
+		logger::warn("[Unified Water] [Cache] Skipped {} cached cells with invalid water heights", skippedInvalidHeightCount);
+	if (skippedUnresolvedFormCount > 1)
+		logger::warn("[Unified Water] [Cache] Skipped {} cached cells with unresolvable water forms", skippedUnresolvedFormCount);
+	return cells;
 }
 
 std::vector<RE::TESWorldSpace*> WaterCache::GetValidWorldSpaces()
@@ -530,12 +378,6 @@ std::vector<RE::TESWorldSpace*> WaterCache::GetValidWorldSpaces()
 std::string WaterCache::FileName(const RE::TESWorldSpace* worldSpace)
 {
 	return std::format("{}_cache.wc", worldSpace->GetFormEditorID());
-}
-
-void WaterCache::GetLODCoords(const int32_t lodLevel, const int32_t x, const int32_t y, int32_t& outX, int32_t& outY)
-{
-	outX = x >= 0 ? x / lodLevel : (x - (lodLevel - 1)) / lodLevel;
-	outY = y >= 0 ? y / lodLevel : (y - (lodLevel - 1)) / lodLevel;
 }
 
 void WaterCache::ShrinkPluginCopies()
@@ -565,7 +407,7 @@ void WaterCache::ShrinkPluginCopies()
 	});
 }
 
-bool WaterCache::TryGetCellData(RE::TESWorldSpace* worldSpace, RE::TESFileArray* files, const int32_t x, const int32_t y, RE::FormID& outFormID, float& outWaterHeight, float& outLandHeight, PluginCopies& copies)
+WaterCache::CellRecords WaterCache::ReadCellRecords(RE::TESWorldSpace* worldSpace, RE::TESFileArray* files, const int32_t x, const int32_t y, RE::FormID& outFormID, float& outWaterHeight, float& outLandHeight, PluginCopies& copies)
 {
 	const auto open = [&](RE::TESFile* a_file) {
 		auto* copy = a_file->Duplicate();
@@ -608,19 +450,15 @@ bool WaterCache::TryGetCellData(RE::TESWorldSpace* worldSpace, RE::TESFileArray*
 		file = --fileIndex >= 0 ? open(arrayData[fileIndex]) : nullptr;
 	} while (fileIndex >= 0);
 
-	if (!foundWaterData || !foundLandData) {
-		outFormID = 0;
-		outWaterHeight = FLT_MIN;
-		outLandHeight = 0;
-		return false;
-	}
+	if (!foundWaterData)
+		return CellRecords::kNone;
 
 	if (outWaterHeight == FLT_MAX)
 		outWaterHeight = worldSpace->defaultWaterHeight;
 	if (outLandHeight == FLT_MAX)
 		outLandHeight = worldSpace->defaultLandHeight;
 
-	return foundWaterData && foundLandData;
+	return foundLandData ? CellRecords::kCellAndLand : CellRecords::kCell;
 }
 
 void WaterCache::ReadWaterData(RE::TESFile* file, float& waterHeight, RE::FormID& formID)
@@ -675,7 +513,7 @@ void WaterCache::ReadMinLandHeightData(RE::TESFile* file, float& minHeight)
 	}
 }
 
-void WaterCache::TryWriteCacheToFile(const std::string& name, const CacheHeader& header, const std::vector<Instruction>& vec)
+void WaterCache::TryWriteCacheToFile(const std::string& name, const CacheHeader& header, const std::vector<DiskCell>& vec)
 {
 	namespace fs = std::filesystem;
 	const fs::path path = Util::PathHelpers::GetUnifiedWaterCachePath() / name;
@@ -687,7 +525,7 @@ void WaterCache::TryWriteCacheToFile(const std::string& name, const CacheHeader&
 	}
 
 	ofs.write(reinterpret_cast<const char*>(&header), sizeof(header));
-	ofs.write(reinterpret_cast<const char*>(vec.data()), vec.size() * sizeof(Instruction));
+	ofs.write(reinterpret_cast<const char*>(vec.data()), vec.size() * sizeof(DiskCell));
 
 	if (!ofs.good())
 		logger::error("[Unified Water] [Cache] Failed to write cache '{}'", path.string());

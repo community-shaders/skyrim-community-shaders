@@ -1,4 +1,5 @@
 #include "Features/DrawcallLimitFix/Features/Grass/GrassMirror.h"
+#include "EnginePorts/Textures/TextureFeedbackWord.h"
 #include "Snapshot/Holders.h"
 
 #include "Features/GrassOptimizations.h"
@@ -235,10 +236,12 @@ namespace DCLF::Features::Grass
 		} else {
 			slot = bucketSlots.Acquire();
 			buckets.resize(bucketSlots.Size());
+			bucketGenerations.resize(bucketSlots.Size(), 0);
 			bucketIndex.emplace(a_event.key, slot);
 			auto& bucket = buckets[slot];
 			bucket = Bucket{ .key = a_event.key, .source = std::move(a_event.source), .slot = slot, .live = true };
 			FillBucketRow(bucket.row, bucket.key, bucket.source);
+			bucket.row.flags |= TextureFeedback::TenancyOf(bucketGenerations[slot]) << GrassInstances::kBucketTenancyShift;
 			bucket.tiers[0].textures = SourceTextures(bucket.source);
 			bucket.meshes[0] = AddMeshUser(std::move(a_event.mesh));
 		}
@@ -269,6 +272,7 @@ namespace DCLF::Features::Grass
 			--lodPending;
 		bucketIndex.erase(bucket.key);
 		bucket = Bucket{ .slot = a_slot };
+		++bucketGenerations[a_slot];
 		bucketSlots.Release(a_slot);
 	}
 

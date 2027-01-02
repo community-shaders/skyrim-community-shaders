@@ -1,5 +1,6 @@
 // The accumulate phase on the scene lane: joins bound, residency kept or dropped, pipeline constants made and shadow indices refreshed.
 
+#include "EnginePorts/Textures/TextureFeedbackWord.h"
 #include "Features/LinearLighting.h"
 #include "Internal.h"
 #include "RenderGraph/Async/Lanes.h"
@@ -327,6 +328,7 @@ namespace SceneRenderer::Scene
 			tables.materials[slot] = record;
 			PinMaterialViews(slot, *held->second.held, FrameGlobals::Current().material);
 			tables.materialVersion[slot] = ++materialVersions;
+			tables.materialTenancy[slot] = DCLF::TextureFeedback::TenancyOf(tables.materialSlots.Generation(slot));
 			tables.NoteMaterial(slot);
 			tables.materialSlotKey[slot] = key;
 			materialIt = materialIndex.emplace(key, slot).first;

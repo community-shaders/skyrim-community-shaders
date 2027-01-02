@@ -8,6 +8,7 @@
 #include "Compat/Compat.h"
 
 #include "RenderGraph/Fatal.h"
+#include "SceneRenderer/EngineAccess/Capture/HiddenSweep.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneEvents.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
 #include "SceneRenderer/Gpu/ScenePublish.h"
@@ -874,15 +875,17 @@ namespace SceneRenderer::WriterPublish
 		/**
 		 * SWF_HOOK_OBJECT_UPDATE's POST (NiAVObject::Update, SE 68900 / AE 70251), on the writer's thread. An actor's root updated outside the
 		 * actor's own writers publishes the actor, now and at the sync point, which also sees geometries FrameValues lists later. Any other node
-		 * publishes what is under it: the task pool's 3D tasks and a flickering light's update move geometries, bounds and lights.
+		 * publishes what is under it: the task pool's 3D tasks and a flickering light's update move geometries, bounds and lights. So do a plugin's
+		 * own models, which it may update from a hook inside an actor's writer. That writer's end publishes only what is under actors.
 		 */
 		void OnObjectUpdate(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
-			if (Actors::t_inWriter)
-				return;
 			auto* object = SceneWriter::Arg<RE::NiAVObject*>(a_event, 0);
 			auto* owner = object ? object->GetUserData() : nullptr;
-			if (owner && owner->GetFormType() == RE::FormType::ActorCharacter && owner->Get3D() == object) {
+			const bool actor = owner && owner->GetFormType() == RE::FormType::ActorCharacter;
+			if (Actors::t_inWriter && actor)
+				return;
+			if (actor && owner->Get3D() == object) {
 				Actors::MarkDirty(owner->GetFormID());
 				Actors::Publish(owner, ActorSource::Foreign);
 			} else if (owner)
@@ -890,6 +893,8 @@ namespace SceneRenderer::WriterPublish
 			else if (object) {
 				ScenePublish::PublishPlacementsUnder(object);
 				OnSubtreeUpdated(object);
+				// A plugin's model, which it shows or hides with a store of its own before the update that places it.
+				HiddenSweep::Ask(*object);
 			}
 		}
 	}
@@ -997,6 +1002,19 @@ namespace SceneRenderer::WriterPublish
 		const auto* owner = OwnerOf(a_object);
 		if (owner && owner->GetFormType() != RE::FormType::ActorCharacter)
 			Objects::PublishKey(owner);
+	}
+
+	void OnWritten(const RE::NiAVObject& a_object)
+	{
+		auto* owner = Engine::Lifetime::ReferenceOf(a_object);
+		if (!owner)
+			ScenePublish::PublishPlacementsUnder(&a_object);
+		else if (owner->GetFormType() != RE::FormType::ActorCharacter)
+			Objects::PublishKey(owner);
+		else if (!Actors::t_inWriter) {
+			Actors::MarkDirty(owner->GetFormID());
+			Actors::Publish(owner, ActorSource::Foreign);
+		}
 	}
 
 	void OnHavokNode(const RE::NiAVObject* a_node)

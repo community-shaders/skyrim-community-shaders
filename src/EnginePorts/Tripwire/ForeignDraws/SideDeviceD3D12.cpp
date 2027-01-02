@@ -164,7 +164,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 		static constexpr D3D_FEATURE_LEVEL kLevels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
 		D3D_FEATURE_LEVEL level{};
 		IUnknown* queues[] = { queue };
-		if (const HRESULT result = ::D3D11On12CreateDevice(device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, kLevels, static_cast<UINT>(std::size(kLevels)), queues, 1, 0,
+		// D3D11On12 queues the copy of a new resource's first contents without the context's lock. A worker thread of its own would record that copy
+		// while another thread flushes the context, both into one D3D12 command list. Without the worker, whoever uses the context records it.
+		constexpr UINT kFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+		if (const HRESULT result = ::D3D11On12CreateDevice(device, kFlags, kLevels, static_cast<UINT>(std::size(kLevels)), queues, 1, 0,
 				backend->device.put(), backend->immediate.put(), &level);
 			FAILED(result) || !backend->device || !backend->immediate) {
 			logger::warn("[ORG] foreign draws: D3D11On12 could not make a D3D11 device on the native D3D12 device ({:#x}); other plugins' overlays are not shown",

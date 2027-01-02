@@ -86,14 +86,11 @@ namespace
 	{
 		ZoneScoped;
 		const auto* set = DCLF::Features::Shadows::Native::RenderSet();
-		g_sunShadow.lit = set && set->sun.light;
-		// A sunlit interior can draw the cascades without drawing a shadow mask.
-		g_sunShadow.map = g_sunShadow.lit && Util::IsInterior() && globals::state->HasDirectionalShadows();
-		if (!g_sunShadow.lit)
+		g_sunShadow = { .map = set && set->sun.light && globals::state->HasDirectionalShadows() && DCLF::Features::Shadows::Native::DrewSunMaps() };
+		if (!g_sunShadow.map)
 			return;
 		const auto& sun = set->sun;
 		auto& light = g_sunShadow.light;
-		light = {};
 		light.EndSplitDistances = float2{ sun.end[0], sun.end[1] };
 		light.StartSplitDistances = float2{ sun.start[0], sun.start[1] };
 		const auto transform = [&](std::size_t a_index) { return reinterpret_cast<const DirectX::XMFLOAT4X4*>(sun.descriptors[a_index].lightTransform.data()); };
@@ -196,11 +193,6 @@ ID3D11BlendState* Deferred::BlendState(std::uint32_t a_mode, std::uint32_t a_alp
 }
 
 const Deferred::SunShadow& Deferred::Sun() { return g_sunShadow; }
-
-void Deferred::NoteSunMask()
-{
-	g_sunShadow.map = g_sunShadow.lit && globals::state->HasDirectionalShadows();
-}
 
 void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 {

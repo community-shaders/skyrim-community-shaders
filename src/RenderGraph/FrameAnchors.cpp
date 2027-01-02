@@ -412,12 +412,47 @@ namespace FrameAnchors
 			return kDeclared;
 		}
 
+		/** @brief What lookups and taps read of each client, the retired ones included. */
+		void IndexClients(State& a_state)
+		{
+			a_state.clientIndex.clear();
+			for (auto& list : a_state.anchorClients)
+				list.clear();
+			for (std::size_t i = 0; i < a_state.clients.size(); ++i) {
+				auto& client = a_state.clients[i];
+				client.anchors = AnchorMask(*client.desc);
+				for (std::uint32_t d = 0; d < kDeclared; ++d)
+					client.steps[d] = StepMaskOf(d, *client.desc);
+				a_state.clientIndex.emplace(client.desc->id, i);
+				for (std::uint32_t mask = client.anchors; mask; mask &= mask - 1)
+					a_state.anchorClients[std::countr_zero(mask)].push_back(static_cast<std::uint32_t>(i));
+			}
+		}
+
+		/** @brief At Begin, once the frame's builds are attached: removes the retired clients that none of them holds. */
+		void DropRetired(State& a_state)
+		{
+			const auto held = [&](const Client& a_client) {
+				for (const auto& stage : a_state.attachedBuilds) {
+					const auto built = stage.load(std::memory_order_acquire);
+					const auto* client = built ? built->snapshot->ClientOf(*a_client.desc) : nullptr;
+					if (client && SameClient(*client, a_client.desc))
+						return true;
+				}
+				return false;
+			};
+			if (std::erase_if(a_state.clients, [&](const Client& a_client) { return a_client.retired && !held(a_client); }))
+				IndexClients(a_state);
+		}
+
 		/** @brief For the next builds. */
 		void Publish(State& a_state)
 		{
 			auto snapshot = std::make_shared<Snapshot>();
 			snapshot->serial = ++a_state.serial;
 			for (const auto& client : a_state.clients) {
+				if (client.retired)
+					continue;
 				snapshot->clientById.emplace(client.desc->id, static_cast<std::uint32_t>(snapshot->clients.size()));
 				snapshot->clients.push_back(client.desc);
 				for (const auto& pass : client.desc->passes)
@@ -445,19 +480,7 @@ namespace FrameAnchors
 					RenderGraph::Fatal("frame anchors", fmt::format("the {} holds {} clients and a frame's description has room for {}; {} does not fit (raise kSegmentClients)",
 															declaredInfo[d].names.label, held.size(), RenderGraph::Frame::kSegmentClients, held.back()->id));
 			}
-			// What lookups and taps read of each client.
-			a_state.clientIndex.clear();
-			for (auto& list : a_state.anchorClients)
-				list.clear();
-			for (std::size_t i = 0; i < a_state.clients.size(); ++i) {
-				auto& client = a_state.clients[i];
-				client.anchors = AnchorMask(*client.desc);
-				for (std::uint32_t d = 0; d < kDeclared; ++d)
-					client.steps[d] = StepMaskOf(d, *client.desc);
-				a_state.clientIndex.emplace(client.desc->id, i);
-				for (std::uint32_t mask = client.anchors; mask; mask &= mask - 1)
-					a_state.anchorClients[std::countr_zero(mask)].push_back(static_cast<std::uint32_t>(i));
-			}
+			IndexClients(a_state);
 			a_state.snapshot.store(std::move(snapshot), std::memory_order_release);
 		}
 
@@ -620,6 +643,20 @@ namespace FrameAnchors
 		return true;
 	}
 
+	void Retire(std::string_view a_id, const std::source_location& a_where)
+	{
+		auto lock = Guard();
+		auto& state = Anchors();
+		auto* existing = FindClient(state, a_id);
+		if (!existing || existing->retired)
+			return;
+		existing->retired = true;
+		const auto desc = existing->desc;
+		Publish(state);
+		const RenderGraph::Frame::Boundary::Change change(desc->id, "retire", a_where);
+		Rebuild(state, StagesHolding(*desc), fmt::format("client '{}' retired", desc->id));
+	}
+
 	void Unregister(std::string_view a_id, const std::source_location& a_where)
 	{
 		auto lock = Guard();
@@ -646,7 +683,7 @@ namespace FrameAnchors
 		auto& runtime = RenderGraphRuntime::Get();
 		if (!runtime.IsActive())
 			return false;
-		const auto waiting = [&] { return std::ranges::count_if(state.clients, [&](Client& a_client) { return WaitsToJoin(state, a_client); }); };
+		const auto waiting = [&] { return std::ranges::count_if(state.clients, [&](Client& a_client) { return !a_client.retired && WaitsToJoin(state, a_client); }); };
 		if (waiting() == 0)
 			return true;
 		// Before the first present the graphs are built here, later off the render thread.

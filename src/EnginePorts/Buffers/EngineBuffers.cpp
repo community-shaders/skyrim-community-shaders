@@ -151,7 +151,8 @@ namespace RenderGraph::Engine::Buffers
 		void FollowPluginBuffer(ID3D11Buffer* a_buffer, const D3D11_BUFFER_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, std::uintptr_t a_maker)
 		{
 			const void* const contents = a_data ? a_data->pSysMem : nullptr;
-			if (!PluginGeometry::Followed(a_desc))
+			// A staging buffer can hold what the plugin copies into a mesh's.
+			if (!PluginGeometry::Followed(a_desc) && a_desc.Usage != D3D11_USAGE_STAGING)
 				return;
 			// A buffer the plugin can map is often an overlay's, so it gets a pool copy only once the scene asks for it.
 			if (contents && a_desc.Usage != D3D11_USAGE_DYNAMIC && a_desc.Usage != D3D11_USAGE_STAGING)

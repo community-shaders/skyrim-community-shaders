@@ -94,7 +94,7 @@ namespace SceneRenderer
 	struct MaterialRowHeader
 	{
 		// The stages read these fields at fixed offsets.
-		std::uint32_t unused = 0;
+		std::uint32_t feedbackTenancy = 0;  // SceneTables::materialTenancy
 		// The row's index: the material's in the frame's material rows and in texture streaming's feedback.
 		std::uint32_t slot = 0;
 		RenderGraph::BufferRef feedbackRef;
@@ -106,8 +106,8 @@ namespace SceneRenderer
 		RenderGraph::BufferRef heightBounds;  // DCLF::HeightBounds of the height texture, or null
 	};
 	static_assert(kMaterialRowHeader + sizeof(MaterialRowHeader) <= kMaterialRowBytes);
-	// Must match DCLFMaterialTextureIndex in DCLFObjects.hlsli.
-	static_assert(offsetof(MaterialRowHeader, slot) == 4 && offsetof(MaterialRowHeader, textures) == 16 && offsetof(MaterialRowHeader, samplers) == 80 && offsetof(MaterialRowHeader, features) == 16 + 4 * 32 &&
+	// Must match DCLFMaterialTextureIndex in DCLFObjects.hlsli and DCLFTextureFeedback in Lighting.hlsl.
+	static_assert(offsetof(MaterialRowHeader, feedbackTenancy) == 0 && offsetof(MaterialRowHeader, slot) == 4 && offsetof(MaterialRowHeader, feedbackRef) == 8 && offsetof(MaterialRowHeader, textures) == 16 && offsetof(MaterialRowHeader, samplers) == 80 && offsetof(MaterialRowHeader, features) == 16 + 4 * 32 &&
 				  offsetof(MaterialRowHeader, featureFlags) == 216 && offsetof(MaterialRowHeader, heightBounds) == 224);
 	inline constexpr std::uint32_t kPipelineRowBytes = 1024;
 	// Zero up to the permutation block. A stage's technique and geometry blocks (b0, b2) both start at the row, because a scene build takes

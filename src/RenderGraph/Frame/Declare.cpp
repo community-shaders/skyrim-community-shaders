@@ -128,11 +128,11 @@ namespace RenderGraph::Frame
 			ErasedKey key;  // the registered client's, null while none is registered
 			bool registered = false;
 			bool invalid = true;                 // a new declaration, evaluated at the next revision
-			bool adoptPending = false;           // the registration's adopted call has not run yet
-			std::uint64_t registeredSerial = 0;  // the change serial of the values the registration was made for
+			bool adoptPending = false;           // the registration's adopted call has not run yet, or its removal is not adopted
+			std::uint64_t registeredSerial = 0;  // the change serial of the values the registration, or its removal, was made for
 			std::uint64_t generation = 0;        // the newest registration's
 			ErasedState state;                   // the newest registration's, null for a client without one
-			ErasedState adoptedState;            // the adopted registration's
+			ErasedState adoptedState;            // the adopted registration's. A removed one's until the removal is adopted
 		};
 
 		struct ProgramBuild
@@ -394,7 +394,7 @@ namespace RenderGraph::Frame
 			return a_dependencies;
 		}
 
-		/** @brief Registers, registers again or removes a client for a new key. Null when nothing changed. */
+		/** @brief Registers, registers again or retires a client for a new key. Null when nothing changed. */
 		std::optional<FrameAnchors::StageBuildNeed> EvaluateClient(Detail::ClientDeclaration& a_client, const Inputs& a_values)
 		{
 			auto key = a_client.functions.key(a_values);
@@ -402,14 +402,17 @@ namespace RenderGraph::Frame
 				return std::nullopt;
 			if (key && a_client.registered && a_client.functions.equal(key.get(), a_client.key.get()))
 				return std::nullopt;
-			const auto before = a_client.registered ? FrameAnchors::ClientSegments(a_client.id) : 0;
+			// A retired registration's too, while a build holds it.
+			const auto before = FrameAnchors::ClientSegments(a_client.id);
+			const auto* values = a_values.Snapshot();
+			a_client.registeredSerial = values ? values->Serial() : 0;
 			if (!key) {
-				FrameAnchors::Unregister(a_client.id);
+				// The frame runs the old registration, with its state, until the revision without it is adopted, as with a new key.
+				FrameAnchors::Retire(a_client.id);
 				a_client.registered = false;
-				a_client.adoptPending = false;
+				a_client.adoptPending = true;
 				a_client.key.reset();
 				a_client.state.reset();
-				a_client.adoptedState.reset();
 				logger::info("[ORG] frame declaration: client {} removed for the next revision", a_client.id);
 				return FrameAnchors::StageBuildNeed{ before, FrameAnchors::ClientsSerial(), fmt::format("the removal of client '{}'", a_client.id) };
 			}
@@ -426,8 +429,6 @@ namespace RenderGraph::Frame
 				Refuse("client {} was refused by the frame anchors", a_client.id);
 			a_client.registered = true;
 			a_client.adoptPending = a_client.functions.adopted || a_client.state;
-			const auto* values = a_values.Snapshot();
-			a_client.registeredSerial = values ? values->Serial() : 0;
 			a_client.key = std::move(key);
 			logger::info("[ORG] frame declaration: client {} registered for the next revision", a_client.id);
 			return FrameAnchors::StageBuildNeed{ before | FrameAnchors::ClientSegments(a_client.id), FrameAnchors::ClientsSerial(),
@@ -437,9 +438,9 @@ namespace RenderGraph::Frame
 		void AdoptRegistration(Detail::ClientDeclaration& a_client)
 		{
 			a_client.adoptPending = false;
-			// The newest registration has the registered key.
+			// The newest registration has the registered key. A removed one has no state.
 			a_client.adoptedState = a_client.state;
-			if (a_client.functions.adopted)
+			if (a_client.registered && a_client.functions.adopted)
 				a_client.functions.adopted(a_client.key.get(), a_client.adoptedState);
 		}
 	}
@@ -548,9 +549,14 @@ namespace RenderGraph::Frame
 		return declaration && declaration->registered;
 	}
 
+	bool DeclaredClient::MayRun() const
+	{
+		return declaration && (declaration->registered || declaration->adoptPending);
+	}
+
 	FrameAnchors::Placement Detail::PlacementOf(const ClientDeclaration* a_client, FrameAnchors::Anchor a_anchor)
 	{
-		if (!a_client || !a_client->registered)
+		if (!a_client)
 			return { .reason = FrameAnchors::Reason::Unregistered };
 		return FrameAnchors::Place(a_client->id, a_anchor);
 	}
@@ -739,7 +745,7 @@ namespace RenderGraph::Frame
 			const auto clients = DeclarationsOf().clients;
 			for (const auto& weak : clients) {
 				const auto client = weak.lock();
-				if (!client || !client->adoptPending || !client->registered)
+				if (!client || !client->adoptPending)
 					continue;
 				AdoptRegistration(*client);
 				++adopted;
@@ -772,11 +778,13 @@ namespace RenderGraph::Frame
 			const auto clients = registry.clients;
 			for (const auto& weak : clients) {
 				const auto client = weak.lock();
-				if (!client || !client->adoptPending || !client->registered || adopted->Serial() < client->registeredSerial)
+				if (!client || !client->adoptPending || adopted->Serial() < client->registeredSerial)
 					continue;
-				const auto key = client->functions.key(client->dependencies.ValuesOf(adopted.get(), client->id));
-				if (!key || !client->functions.equal(key.get(), client->key.get()))
-					continue;
+				if (client->registered) {
+					const auto key = client->functions.key(client->dependencies.ValuesOf(adopted.get(), client->id));
+					if (!key || !client->functions.equal(key.get(), client->key.get()))
+						continue;
+				}
 				AdoptRegistration(*client);
 			}
 		}

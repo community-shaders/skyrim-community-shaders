@@ -382,7 +382,9 @@ namespace SceneRenderer::SceneCapture
 
 	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property)
 	{
-		return CaptureProperty(a_property, a_property.material);
+		// As TakeMaterial names it: for a port that snapshots its property, the property itself.
+		const auto* material = MaterialPort::NamesMaterial(a_property) ? a_property.material : reinterpret_cast<const RE::BSShaderMaterial*>(&a_property);  // lifetime-ok: an address to name, of the caller's live property
+		return CaptureProperty(a_property, material);
 	}
 
 	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_material, bool a_readMaterial)

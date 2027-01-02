@@ -520,8 +520,7 @@ void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 
 	std::vector<std::pair<RE::BSTriShape*, const WaterCache::Instruction*>> built;
 	RE::NiPointer<RE::BSMultiBoundNode> water;
-	// Keeps what `built` points to alive.
-	std::shared_ptr<const std::vector<WaterCache::Instruction>> instructions;
+	std::vector<WaterCache::Instruction> instructions;  // what `built` points to
 
 	if (singleton.IsWaterDataReady() && block && block->doneLoading && !block->attached && block->chunk && block->waterNode) {
 		// Keep terrain water alive while moving it out of its owning node
@@ -537,7 +536,7 @@ void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 		const auto worldSpace = block->terrainNode->manager->worldSpace;
 
 		instructions = singleton.waterCache.GetInstructions(worldSpace, lodLevel, node->baseCellX, node->baseCellY);
-		if (!instructions) {
+		if (instructions.empty()) {
 			// Without tiles the chunk stays vanilla.
 			block->chunk->AttachChild(water.get(), true);
 			func(block);
@@ -554,7 +553,7 @@ void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 			water->DetachChildAt(--count);
 		}
 
-		for (const auto& instruction : *instructions) {
+		for (const auto& instruction : instructions) {
 			RE::NiCloningProcess cloningProcess;
 
 			RE::BSTriShape* shape = singleton.waterMesh->CreateClone(cloningProcess)->AsTriShape();
@@ -591,7 +590,7 @@ void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 			RepairSharedMaterials(waterSystem, waterSystem->waterNormals, &RE::TESWaterObject::normals);
 			const auto firstNewReflection = waterSystem->waterReflections.size();
 			const auto firstNewNormals = waterSystem->waterNormals.size();
-			waterSystem->AddWater(shape, instruction->form.ptr, instruction->waterHeight, nullptr, true, false);
+			waterSystem->AddWater(shape, instruction->form, instruction->waterHeight, nullptr, true, false);
 
 			// Remove from WaterSystem, will manage it ourselves
 			if (!waterSystem->waterObjects.empty() && waterSystem->waterObjects.back()->shape.get() == shape) {
@@ -607,9 +606,9 @@ void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 			REX::EnumSet waterFlags = static_cast<RE::BSWaterShaderProperty::WaterFlag>(0b10000100);
 			waterFlags |= RE::BSWaterShaderProperty::WaterFlag::kUseCubemapReflections;
 			waterFlags |= RE::BSWaterShaderProperty::WaterFlag::kUseReflections;
-			if (instruction->form.ptr->flags.any(RE::TESWaterForm::Flag::kEnableFlowmap))
+			if (instruction->form->flags.any(RE::TESWaterForm::Flag::kEnableFlowmap))
 				waterFlags |= RE::BSWaterShaderProperty::WaterFlag::kEnableFlowmap;
-			if (instruction->form.ptr->flags.any(RE::TESWaterForm::Flag::kBlendNormals))
+			if (instruction->form->flags.any(RE::TESWaterForm::Flag::kBlendNormals))
 				waterFlags |= RE::BSWaterShaderProperty::WaterFlag::kBlendNormals;
 			waterShaderProp->waterFlags = waterFlags;
 		}

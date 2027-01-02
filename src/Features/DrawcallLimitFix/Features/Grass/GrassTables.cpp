@@ -534,8 +534,11 @@ namespace DCLF::Features::Grass
 			for (std::uint32_t slot = 0; slot < a_mirror.BucketSlots(); ++slot)
 				if (const auto* bucket = a_mirror.SlotBucket(slot))
 					for (std::uint32_t t = 0; t < kTiers; ++t)
-						if (bucket->meshes[t])
-							std::ranges::copy(OwnViews(bucket->tiers[t].textures), (*views)[slot * kTiers + t].begin());
+						if (bucket->meshes[t]) {
+							auto& published = (*views)[slot * kTiers + t];
+							std::ranges::copy(OwnViews(bucket->tiers[t].textures), published.views.begin());
+							published.tenancy = bucket->row.flags >> kBucketTenancyShift;
+						}
 			TextureFeedback::PublishGrassViews(std::move(views));
 		}
 

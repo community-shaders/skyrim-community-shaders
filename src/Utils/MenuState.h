@@ -50,4 +50,7 @@ namespace Util::MenuState
 	* @brief Any thread. Whether a_menu is on the menu stack, from its flag. False until Watch ran.
 	*/
 	bool Open(Menu a_menu) noexcept;
+
+	/** @brief Any thread. How often a_menu has opened since Watch ran, so a reader can tell one opening from the next. */
+	std::uint32_t Openings(Menu a_menu) noexcept;
 }

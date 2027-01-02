@@ -31,6 +31,7 @@ namespace DCLF::GrassInstances
 				  offsetof(BucketRow, windDirection) % 8 == 0 && offsetof(BucketRow, pbrParams3) % 16 == 0);
 	static_assert(offsetof(DrawRow, windVector) % 16 == 0 && offsetof(DrawRow, dirLightDirection) % 16 == 0 && offsetof(DrawRow, collisionOffset) % 8 == 0 &&
 				  offsetof(DrawRow, light) % 8 == 0 && offsetof(DrawRow, wind) % 16 == 0 && offsetof(WindRow, stormTime) % 8 == 0);
+	static_assert((kBucketNoMaps << kTiers) <= (1u << kBucketTenancyShift), "a bucket's flags and its tenancy share a word");
 	static_assert((std::uint64_t(kMaxDrawSlots) << 16) <= 0x7FFFFFFFu, "the draw slot rides in a signed vertex offset");
 
 	inline constexpr std::uint32_t kInstanceShorts = 16;

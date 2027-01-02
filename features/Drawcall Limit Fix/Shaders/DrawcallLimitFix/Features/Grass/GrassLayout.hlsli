@@ -60,6 +60,8 @@ static const uint kBucketPinBase = 1u << 6;
 static const uint kBucketPinBaseMask = ((1u << kTiers) - 1) * kBucketPinBase;
 // Shifted by the tier: it has a diffuse of its own but not the maps the material's shading reads, so it always gets simple shading.
 static const uint kBucketNoMaps = 1u << 9;
+// The high 16 bits: what the bucket adds to the epochs of its streaming feedback (TextureFeedback::TenancyOf).
+static const uint kBucketTenancyShift = 16;
 
 struct BucketRow
 {

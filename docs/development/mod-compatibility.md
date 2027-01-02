@@ -5,6 +5,8 @@ What other SKSE plugins can rely on when Community Shaders (CS) is installed, wh
 CS draws every frame itself, on Vulkan or D3D12, and usually on a thread of its own. The engine's D3D11 device, context and swap chain are only handles that CS
 answers. The engine's functions that draw the world are never entered.
 
+[Known mod issues](./known-mod-issues.md) lists particular mods: what goes wrong with each, and what it would have to change.
+
 ## Drawing with D3D11
 
 Menus made with ImGui, crosshairs and other overlays work unchanged. CS sends a plugin's D3D11 calls to a second D3D11 device on the same GPU, and lays
@@ -80,10 +82,14 @@ if (swf)
 | A shader or alpha property, or the alpha threshold                  | `SWF_FIELD_PROPERTIES` on each geometry that has it     |
 | A skin instance or partition, or a `BSDynamicTriShape`'s positions  | `SWF_FIELD_SKIN` on each geometry that shares the skin  |
 | A shape's `rendererData`, its buffers, vertex description or counts | `SWF_FIELD_MESH` on the geometry                        |
-| A transform, outside the engine's update                            | `SWF_FIELD_TRANSFORM` on the object                     |
+| A world transform, outside the engine's update; bones too           | `SWF_FIELD_TRANSFORM` on the object, or on a node above |
 | `BSFadeNode::currentFade`                                           | `SWF_FIELD_FADE` on the fade node                       |
 | A node's child slots, in place                                      | `SWF_FIELD_CHILDREN` on the parent                      |
 
+- **Report hidden bits too.** CS reads some objects' hidden bits back at each update, to repair stores that nobody reported. This is a safety net and does
+  not replace a report. It takes up to some seconds, longer where much is loaded, and never sees a bit that is changed and changed back between two
+  reads. Nothing else is read back this way.
+- **`Write` does nothing when the object already has the value.** After a store of your own, use `NotifyWritten`.
 - **Report after the stores, on the same thread, and before you release what they replaced.** DCLF knows a mesh by its address, and a new mesh can get
   a freed one's address.
 - **An object that is not in the world yet needs no report.** Finish it, then attach it.
@@ -102,9 +108,10 @@ then calls on the main thread after every step. `src/Simulation/Step.h` has the 
 ## Buffers and textures
 
 Buffers and textures that a plugin makes with the engine's device can be used in the scene: CS copies them and follows later writes. Buffers that the
-GPU writes, and 3D and multisampled textures, are not copied. Nor are the results of `CopyResource` or `CopySubresourceRegion` into a vertex or index
-buffer: a mesh in the scene keeps what the CPU wrote last, so fill it with `UpdateSubresource` or a map. A game texture's pixels can't be read: with
-texture streaming on, the engine's texture has no storage.
+GPU writes, and 3D and multisampled textures, are not copied. Fill a mesh's vertex or index buffer with `UpdateSubresource` or a map, or with
+`CopyResource` or `CopySubresourceRegion` from a staging buffer, or from a dynamic vertex or index buffer, that the CPU filled. After a copy from any
+other source, the mesh in the scene keeps its last contents. A game texture's pixels can't be read: with texture streaming on, the engine's texture has
+no storage.
 
 ## Bone matrices
 
@@ -130,12 +137,3 @@ first reads its bones, soon after the mesh has joined the world. After that:
     ```
 
 - To find a write that nothing reports, turn on "Watch for changes other plugins make" on the Drawcall Limit Fix page.
-
-## Known issues that come from other mods
-
-These happen without CS too:
-
-- Held weapons jump for one frame after a load: XPMSE's script `XPMSEWeaponStyleScaleEffect`.
-- A crash in `TESObjectREFR::InitItemImpl` after "Yes" to a save's inactive content: one of its plugins lacks a master.
-- Cloaks and hair blow further at a low update rate: HDT-SMP.
-- A blue or grey sheet sweeps through a hall for some seconds: the fog of Helios' weathers.

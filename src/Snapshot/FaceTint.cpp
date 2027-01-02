@@ -5,7 +5,6 @@
 #include "Globals.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
-#include "RenderGraph/FrameClock.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Holders.h"
 #include "Snapshot/Publication.h"
@@ -49,7 +48,8 @@ namespace Snapshot::FaceTint
 
 		struct Render
 		{
-			std::uint64_t staged = 0, stagedFrame = 0, done = 0;
+			std::uint64_t drawn = 0;  // the bake kPLAYER_FACEGEN_TINT holds and no head has yet, 0 for none
+			std::uint64_t done = 0;
 		};
 		Render g_render;  // render owner
 
@@ -309,12 +309,11 @@ namespace Snapshot::FaceTint
 			return;
 		const auto* block = Snapshot::CurrentBlock<Block>();
 		auto& render = g_render;
-		const auto frame = RenderGraph::FrameClock::BeginFrame();
-		// That frame's pre-depth stage is submitted, so the copy reads what it drew.
-		if (render.staged && frame > render.stagedFrame) {
+		// An earlier frame's stage was submitted with the bake, so the copy reads what it drew.
+		if (render.drawn) {
 			for (std::size_t i = 0; block && i < block->bakes.size(); ++i) {
 				const auto& bake = block->bakes[i];
-				if (bake->serial != render.staged)
+				if (bake->serial != render.drawn)
 					continue;
 				// The copy's extent is the source's, so a smaller destination would be written past its end.
 				D3D11_TEXTURE2D_DESC to{}, from{};
@@ -327,22 +326,20 @@ namespace Snapshot::FaceTint
 				globals::d3d::context->CopyResource(bake->destination.get(), bake->source.get());
 				stats.copied.fetch_add(1, std::memory_order_relaxed);
 			}
-			render.done = std::exchange(render.staged, 0);
+			render.done = std::exchange(render.drawn, 0);
 			g_done.store(render.done, std::memory_order_release);
 		}
-		if (!block || render.staged)
+		if (!block)
 			return;
-		// One bake a frame: they share kPLAYER_FACEGEN_TINT.
+		// One bake a frame: they share kPLAYER_FACEGEN_TINT. One whose stage is dropped is staged again by the next frame.
 		for (const auto& bake : block->bakes) {
 			if (bake->serial <= render.done)
 				continue;
-			if (RenderGraph::Engine::ImageSpace::StageFaceTint(bake->views, bake->rows)) {
-				render.staged = bake->serial;
-				render.stagedFrame = frame;
-				stats.drawn.fetch_add(1, std::memory_order_relaxed);
-			} else {
+			if (!RenderGraph::Engine::ImageSpace::StageFaceTint(bake->views, bake->rows, [serial = bake->serial] {
+					g_render.drawn = serial;
+					stats.drawn.fetch_add(1, std::memory_order_relaxed);
+				}))
 				stats.waits.fetch_add(1, std::memory_order_relaxed);
-			}
 			break;
 		}
 	}

@@ -588,7 +588,7 @@ void DCLFGrassFeedback(PS_INPUT a_input, float2 a_uv, float2 a_scale, uint2 a_pi
 {
 	const float2 dx = DCLFGrassUvDdx * a_scale, dy = DCLFGrassUvDdy * a_scale;
 	if (DCLFTextureFeedbackPixel(a_pixel))
-		DCLFReportTexture(DCLFGrassDraw().feedback, 65536 + GRASS_BUCKET(a_input) * kTiers + GRASS_TIER(a_input), dx, dy);
+		DCLFReportTexture(DCLFGrassDraw().feedback, 65536 + GRASS_BUCKET(a_input) * kTiers + GRASS_TIER(a_input), DCLFGrassBucketFlags >> kBucketTenancyShift, dx, dy);
 }
 #	endif
 

@@ -78,16 +78,12 @@ public:
 	/** @brief The frame's sun shadow, kept once the shadow maps are rendered. */
 	struct SunShadow
 	{
-		DirectionalShadowLightData light{};  // without a sun shadow light, the last one's
-		bool lit = false;                    // the frame has a sun shadow light
-		bool map = false;                    // kSHADOWMAPS_ESRAM holds its cascades
+		DirectionalShadowLightData light{};  // zero without the map: the cascades end at 0, which every shader takes for lit
+		bool map = false;                    // kSHADOWMAPS_ESRAM holds this frame's cascades
 	};
 
-	/** @brief Render thread, from EarlyPrepasses on. The map is known once the shadow mask is drawn. */
+	/** @brief Render thread. The frame's from EarlyPrepasses on. Before that, as for the reflection faces, still the last one's. */
 	static const SunShadow& Sun();
-
-	/** @brief The shadow mask drew the sun from its cascades. */
-	static void NoteSunMask();
 
 	/// Set once DeferredPasses copies the finished opaque depth, cleared at frame start.
 	/// SceneDepth::Id names that final depth while set.
