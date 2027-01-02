@@ -10,6 +10,7 @@
 #include "Features/Effects11.h"
 #include "Features/Effects11/EffectManager.h"
 #include "Features/Effects11/Overlays/PresetOverlays.h"
+#include "Features/Effects11/Passes/FxRuntime.h"
 #include "Features/Effects11/PresetManager.h"
 #include "Features/Effects11/SettingManager.h"
 #include "Features/Effects11/SettingsPatches.h"
@@ -658,6 +659,18 @@ void Effects11Editor::DrawStatus()
 			T("feature.effects11.open_presets_tooltip", "Load and switch Effects 11 presets on the Presets page."));
 	}
 
+	// Files the render graph cannot run (encrypted, or code it cannot translate).
+	if (const auto skips = FxRuntime::Get().GraphSkips(); !skips.empty()) {
+		row(T(TKEY("status_graph"), "Render graph"));
+		const auto text = I18n::GetSingleton()->Format(TKEY("status_graph_skipped"), { { "count", std::to_string(skips.size()) } }, "{count} file(s) do not run");
+		Util::Text::Warning("%s", text.c_str());
+		std::string tip = T(TKEY("status_graph_skipped_tip"),
+			"The preset runs without these files. Encrypted files, geometry shaders and unordered access views are not supported.");
+		for (const auto& [file, reason] : skips)
+			tip += std::format("\n\n{}: {}", file, reason);
+		Util::AddTooltip(tip.c_str());
+	}
+
 	// Time of day
 	row(T(TKEY("status_time"), "Time"));
 	{
@@ -685,7 +698,7 @@ void Effects11Editor::DrawStatus()
 	} else {
 		auto& weatherManager = WeatherManager::GetSingleton();
 		auto weatherName = [&](uint32_t a_id) -> std::string {
-			if (auto* entry = weatherManager.FindWeatherEntry(a_id))
+			if (const auto entry = weatherManager.FindWeatherEntry(a_id))
 				return entry->fileName;
 			return I18n::GetSingleton()->Format(TKEY("weather_no_file"), { { "id", std::format("0x{:08X}", a_id) } }, "{id} (no weather file)");
 		};
@@ -900,7 +913,7 @@ void Effects11Editor::DrawCategory(const std::string& a_category, const char* a_
 	const auto& realRain = globals::features::realRain;
 	const bool usable = a_category != "RAIN" || (realRain.loaded && realRain.GetRaindropSRV());
 	if (!usable) {
-		const std::string reason = realRain.loaded ? realRain.defaultRaindrops.status : T(TKEY("real_rain_disabled"), "Real Rain is disabled");
+		const std::string reason = realRain.loaded ? realRain.UnavailableReason() : T(TKEY("real_rain_disabled"), "Real Rain is disabled");
 		const auto unavailable = I18n::GetSingleton()->Format(TKEY("rain_unavailable"), { { "reason", reason } }, "Rain is unavailable: {reason}");
 		Util::Text::WrappedWarning("%s", unavailable.c_str());
 	} else if (a_category == "RAIN" && !realRain.presetRaindrops.status.empty()) {
@@ -1199,7 +1212,7 @@ void Effects11Editor::DrawColorTimeOfDayRow(const Setting& a_setting, const char
 		constexpr ImGuiColorEditFlags flags = ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoTooltip |
 		                                      ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR | ImGuiColorEditFlags_NoOptions;
 		if (ImGui::ColorEdit3("##c", rgb, flags)) {
-			value.values[period] = { rgb[0], rgb[1], rgb[2] };
+			value.values[period] = float3{ rgb[0], rgb[1], rgb[2] };
 			changed = true;
 		}
 
@@ -1243,7 +1256,7 @@ void Effects11Editor::DrawColorTimeOfDayRow(const Setting& a_setting, const char
 			if (ImGui::MenuItem(T(TKEY("paste"), "Paste"), nullptr, false, Effects11UI::Clipboard::HasColor())) {
 				float paste[3];
 				Effects11UI::Clipboard::GetColor(paste);
-				value.values[period] = { paste[0], paste[1], paste[2] };
+				value.values[period] = float3{ paste[0], paste[1], paste[2] };
 				changed = true;
 			}
 			ImGui::EndPopup();
@@ -1550,6 +1563,7 @@ void Effects11Editor::Revert()
 void Effects11Editor::ReloadShaders()
 {
 	RefreshPresetPaths();
+	PresetManager::GetSingleton().RefreshActive();
 	Util::ShaderPatches::Load();
 	Util::SettingsPatches::Load();
 	SettingManager::GetSingleton().Load();
@@ -1815,7 +1829,7 @@ std::string Effects11Editor::EditTargetFile(const std::string& a_category) const
 	const bool ignoreWeather = IsInterior() ? settingManager.GetIgnoreWeatherSystemInterior(a_category) : settingManager.GetIgnoreWeatherSystem(a_category);
 	if (ignoreWeather)
 		return baseFile;
-	if (auto* entry = WeatherManager::GetSingleton().FindWeatherEntry(EditWeatherID()))
+	if (const auto entry = WeatherManager::GetSingleton().FindWeatherEntry(EditWeatherID()))
 		return entry->fileName;
 	return baseFile;
 }

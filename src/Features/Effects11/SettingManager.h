@@ -1,15 +1,27 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <shared_mutex>
 #include <string_view>
 
-/** @brief Lets the string-keyed setting maps be probed with a string_view, so the per-frame
- *  lookups made with string literals never allocate a temporary std::string. */
-struct SettingStringHash
+#include "Utils/Hash.h"
+
+/**
+ * @brief A setting's key or category, as a hash of its text. The compiler hashes a literal, so the per-frame lookups hash no text and
+ * compare none. A text known only at run time must be a std::string.
+ */
+struct SettingName
 {
-	using is_transparent = void;
-	size_t operator()(std::string_view value) const noexcept { return std::hash<std::string_view>{}(value); }
+	uint64_t hash;
+
+	template <size_t N>
+	consteval SettingName(const char (&a_literal)[N]) :
+		hash(Util::Fnv1a{}.Bytes(std::string_view(a_literal, N - 1)).Value())
+	{}
+	SettingName(const std::string& a_text) :
+		hash(Util::Fnv1a{}.Bytes(std::string_view(a_text)).Value())
+	{}
 };
 
 enum class SettingType
@@ -141,7 +153,7 @@ public:
 		float3 defaultValue, bool hasWeatherSupport = false);
 
 	template <typename T>
-	T GetValue(std::string_view key, std::string_view category, bool rawValue = false);
+	T GetValue(SettingName key, SettingName category, bool rawValue = false);
 
 	template <typename T>
 	T GetValue(uint32_t id, bool rawValue = false);
@@ -149,12 +161,12 @@ public:
 	template <typename T>
 	void SetValue(uint32_t id, const T& value);
 
-	uint32_t GetSettingID(std::string_view key, std::string_view category) const;
+	uint32_t GetSettingID(SettingName key, SettingName category) const;
 
-	float GetInterpolatedTimeOfDayValue(std::string_view key, std::string_view category);
-	float3 GetInterpolatedColorTimeOfDayValue(std::string_view key, std::string_view category);
+	float GetInterpolatedTimeOfDayValue(SettingName key, SettingName category);
+	float3 GetInterpolatedColorTimeOfDayValue(SettingName key, SettingName category);
 
-	const Setting* GetSettingInfo(std::string_view key, std::string_view category) const;
+	const Setting* GetSettingInfo(SettingName key, SettingName category) const;
 	/** @brief The setting with this ID, or null. */
 	const Setting* GetSettingInfo(uint32_t id) const;
 
@@ -187,7 +199,42 @@ public:
 	// Weather integration
 	/** @brief True when EnableMultipleWeathers is on, so weather-aware settings read and write the weather files. */
 	bool IsWeatherSystemEnabled() const;
-	void SetWeatherBlendFactors(uint32_t currentWeatherID, uint32_t lastWeatherID, float blendFactor);
+
+	/** @brief What weather-aware and time-of-day reads blend by. */
+	struct Factors
+	{
+		std::array<float, 4> timeOfDay1{};
+		std::array<float, 4> timeOfDay2{};
+		uint32_t currentWeatherID = 0;
+		uint32_t lastWeatherID = 0;
+		float weatherBlend = 0.0f;
+
+		bool IsInterior() const { return timeOfDay2[2] + timeOfDay2[3] > 0.5f; }
+		bool operator==(const Factors&) const = default;
+	};
+	/** @brief The render side's, for every read outside ScopedFactors. */
+	void SetFactors(const Factors& a_factors);
+
+	/**
+	 * @brief Makes reads on this thread blend by a_factors, which must outlive the scope, instead of the shared ones, which the render
+	 * side sets for the snapshot it renders. Null changes nothing.
+	 */
+	class ScopedFactors
+	{
+	public:
+		explicit ScopedFactors(const Factors* a_factors) :
+			previous(threadFactors)
+		{
+			if (a_factors)
+				threadFactors = a_factors;
+		}
+		~ScopedFactors() { threadFactors = previous; }
+		ScopedFactors(const ScopedFactors&) = delete;
+		ScopedFactors& operator=(const ScopedFactors&) = delete;
+
+	private:
+		const Factors* previous;
+	};
 
 	/**
 	 * @brief Pins weather-aware reads on this thread to a fixed blend between the last (0) and current (1)
@@ -231,13 +278,10 @@ public:
 	void SetIgnoreWeatherSystem(const std::string& category, bool ignore);
 	void SetIgnoreWeatherSystemInterior(const std::string& category, bool ignore);
 
-	// Time of day interpolation data
-	void SetTimeOfDayData(const float timeOfDay1[4], const float timeOfDay2[4]);
-
 private:
 	struct CategorySettings
 	{
-		std::unordered_map<std::string, uint32_t, SettingStringHash, std::equal_to<>> settings;  // key -> ID
+		std::unordered_map<std::string, uint32_t> settings;  // key -> ID
 		std::vector<std::string> settingOrder;
 		bool ignoreWeatherSystem = false;
 		bool ignoreWeatherSystemInterior = true;
@@ -248,46 +292,54 @@ private:
 		std::string dependsOnCategory;
 	};
 
+	/** @brief One weather's value and defined periods for each setting, by ID. */
+	struct WeatherSettings
+	{
+		std::vector<SettingValue> values;
+		// The periods the weather defines, in its file or by a UI edit. The others read the live enbseries.ini value
+		// rather than the copy that values took when the weather file was loaded.
+		std::vector<uint8_t> defined;
+
+		uint8_t DefinedMask(uint32_t settingID) const { return settingID < defined.size() ? defined[settingID] : uint8_t{ 0 }; }
+	};
+	using WeatherMap = std::unordered_map<uint32_t, WeatherSettings>;
+
+	// A setting keeps its ID, and a category its address, until the game exits: neither is ever removed.
 	std::vector<Setting> allSettings;
-	std::unordered_map<std::string, CategorySettings, SettingStringHash, std::equal_to<>> categories;
+	std::vector<const CategorySettings*> settingCategories;  // by setting ID
+	std::unordered_map<uint64_t, uint32_t> settingIDs;       // by NameHash
+	std::unordered_map<std::string, CategorySettings> categories;
 	std::vector<std::string> categoryOrder;
-	std::unordered_map<uint32_t, std::vector<SettingValue>> weatherData;
-	std::unordered_map<uint32_t, std::vector<SettingValue>> lastSavedWeatherData;
-	// Per setting, the periods each weather actually defines (in its file or by a UI edit). The others read the live
-	// enbseries.ini value rather than the copy snapshotted when the weather file was loaded.
-	std::unordered_map<uint32_t, std::vector<uint8_t>> weatherDefined;
-	std::unordered_map<uint32_t, std::vector<uint8_t>> lastSavedWeatherDefined;
+	WeatherMap weathers;
+	WeatherMap lastSavedWeathers;
 
-	uint32_t currentWeatherID = 0;
-	uint32_t lastWeatherID = 0;
-	float weatherBlendFactor = 0.0f;
+	const Factors& BlendFactors() const { return threadFactors ? *threadFactors : factors; }
+
+	Factors factors;
 	static inline thread_local float threadWeatherBlend = -1.0f;
+	static inline thread_local const Factors* threadFactors = nullptr;
 	uint32_t multipleWeathersSettingID = 0xFFFFFFFF;
-
-	float timeOfDay1[4] = { 0, 0, 0, 0 };
-	float timeOfDay2[4] = { 0, 0, 0, 0 };
 
 	mutable std::shared_mutex mutex;
 
 	void RegisterSettingInternal(Setting& setting);
 	void LoadWeatherIgnoreSettings(const std::string& filePath);
 	bool IsWeatherSystemEnabledInternal() const;
-	/** @brief Bitmask of the periods the weather defines for the setting, in its file or through a UI edit. */
-	uint8_t GetWeatherDefinedMask(uint32_t weatherID, uint32_t settingID) const;
-	/** @brief The setting as the weather sees it: its defined periods over the live enbseries.ini value. */
-	SettingValue ResolveWeatherValue(uint32_t weatherID, uint32_t settingID) const;
-	/** @brief The weather's value vector, grown to cover every setting with the base values. Caller holds the unique lock. */
-	std::vector<SettingValue>& WeatherValuesFor(uint32_t weatherID);
-	/** @brief The weather's defined-period masks, grown to cover every setting. Caller holds the unique lock. */
-	std::vector<uint8_t>& WeatherDefinedFor(uint32_t weatherID);
+	static uint64_t NameHash(SettingName key, SettingName category) { return Util::Fnv1a{}.Mix(category.hash).Mix(key.hash).Value(); }
+	/** @brief The weather's settings, or null. */
+	static const WeatherSettings* FindWeather(const WeatherMap& map, uint32_t weatherID);
+	/** @brief The setting as the weather sees it: its defined periods over the live enbseries.ini value. A null weather defines none. */
+	template <typename T>
+	T ResolveWeatherValue(const WeatherSettings* weather, uint32_t settingID) const;
+	/** @brief The weather's settings, grown to cover every setting with the base values, none defined. Caller holds the unique lock. */
+	WeatherSettings& WeatherSettingsFor(uint32_t weatherID);
 
 	template <typename T>
-	T GetValueInternal(uint32_t id, bool rawValue = false, float weatherBlendOverride = -1.0f) const;
+	T GetValueInternal(uint32_t id, bool rawValue = false) const;
 	template <typename T>
 	void SetValueInternal(uint32_t id, const T& value);
-	uint32_t GetSettingIDInternal(std::string_view key, std::string_view category) const;
+	uint32_t GetSettingIDInternal(SettingName key, SettingName category) const;
 
-	SettingValue InterpolateValues(const SettingValue& a, const SettingValue& b, float t) const;
 	float ComputeTimeOfDayInterpolation(const TimeOfDayValue& value) const;
 	/** @brief Blends the periods by time-of-day weight; hdrWeighting also scales each weight by the period colour's luminance. */
 	float3 ComputeColorTimeOfDayInterpolation(const ColorTimeOfDayValue& value, bool hdrWeighting) const;

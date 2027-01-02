@@ -128,7 +128,7 @@ void PresetManager::ScanLibraryDirectory(const std::filesystem::path& relativePa
 		info.rootPath = libraryRoot;
 		info.isLegacy = false;
 		info.isUnifiedPack = unifiedPacks;
-		info.valid = ValidateLibraryPreset(libraryRoot, info.invalidReason);
+		info.valid = info.exportable = ValidateLibraryPreset(libraryRoot, info.invalidReason);
 		out.push_back(std::move(info));
 	}
 }
@@ -143,12 +143,8 @@ void PresetManager::DiscoverPresets()
 		presets.size(), FormatPresetIdForLog(activePresetId));
 }
 
-std::vector<PresetManager::PresetInfo> PresetManager::ScanPresets(bool includeUnifiedPacks) const
+PresetManager::PresetInfo PresetManager::ScanLegacy() const
 {
-	Util::FileHelpers::EnsureDirectoryExists(Util::PathHelpers::GetEffects11PresetsRealPath());
-	Util::FileHelpers::EnsureDirectoryExists(Util::PathHelpers::GetUnifiedPresetsRealPath());
-	std::vector<PresetInfo> found;
-
 	PresetInfo legacy;
 	legacy.id = kLegacyPresetId;
 	legacy.displayName = "Legacy (game root / Data)";
@@ -158,7 +154,29 @@ std::vector<PresetManager::PresetInfo> PresetManager::ScanPresets(bool includeUn
 		legacy.invalidReason = std::format("No {} + {} folder at game root or Data", kEnbSeriesIniName, kEnbSeriesDirName);
 	else
 		legacy.rootPath = GetLegacyENBSeriesIniPath().parent_path();
-	found.push_back(std::move(legacy));
+	std::string exportProblem;
+	legacy.exportable = legacy.valid && ValidateLibraryPreset(legacy.rootPath, exportProblem);
+	return legacy;
+}
+
+void PresetManager::RefreshActive()
+{
+	const auto active = std::ranges::find(presets, activePresetId, &PresetInfo::id);
+	if (active == presets.end())
+		return;
+	std::string problem;
+	if (active->isLegacy)
+		*active = ScanLegacy();
+	else
+		active->exportable = ValidateLibraryPreset(active->rootPath, problem);
+}
+
+std::vector<PresetManager::PresetInfo> PresetManager::ScanPresets(bool includeUnifiedPacks) const
+{
+	Util::FileHelpers::EnsureDirectoryExists(Util::PathHelpers::GetEffects11PresetsRealPath());
+	Util::FileHelpers::EnsureDirectoryExists(Util::PathHelpers::GetUnifiedPresetsRealPath());
+	std::vector<PresetInfo> found;
+	found.push_back(ScanLegacy());
 
 	ScanLibraryDirectory(Util::PathHelpers::kEffects11PresetsSubdir, false, found);
 	if (includeUnifiedPacks)
@@ -260,8 +278,8 @@ std::filesystem::path PresetManager::GetActivePresetRoot() const
 
 bool PresetManager::CanExportActivePreset() const
 {
-	std::string reason;
-	return ValidateLibraryPreset(GetActivePresetRoot(), reason);
+	const auto* active = FindPreset(activePresetId);
+	return active && active->exportable;
 }
 
 bool PresetManager::ExportActivePresetTo(const std::filesystem::path& destRoot, bool saveCurrent)
