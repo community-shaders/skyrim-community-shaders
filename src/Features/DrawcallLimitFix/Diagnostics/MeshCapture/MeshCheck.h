@@ -111,8 +111,9 @@ namespace DCLF::Diagnostics::MeshCapture
 
 	struct Totals
 	{
-		std::uint64_t bytes = 0, keptBytes = 0;
+		std::uint64_t bytes = 0, keptBytes = 0, suspectBytes = 0;
 		std::uint32_t failed = 0, leftOut = 0;
+		std::uint32_t notCompared = 0;  // suspects past the limit on their bytes
 	};
 
 	/** @brief Render thread, at the Present that ends the frame. No tables: DCLF has no scene. */
@@ -148,7 +149,10 @@ namespace DCLF::Diagnostics::MeshCapture
 		std::vector<std::byte> vertices, indices;
 	};
 
-	/** @brief A worker's, once the batch's copy is done. Checks its meshes and adds the bytes worth keeping to a_files. */
+	/**
+	 * @brief A worker's, once the batch's copy is done. Checks its meshes, and adds the bytes worth keeping to a_files and a_suspects, each up
+	 * to a limit.
+	 */
 	void CheckMeshes(const FrameScene& a_scene, std::vector<Mesh>& a_meshes, const Batch& a_batch, Totals& a_totals, std::vector<File>& a_files, std::vector<Suspect>& a_suspects);
 
 	/** @brief Render thread. The suspects' bytes against the engine's own copies, of the shapes it still has. Adds the copies that differ to a_files. */

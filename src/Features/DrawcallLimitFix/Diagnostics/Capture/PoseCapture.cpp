@@ -583,7 +583,7 @@ namespace PoseCapture
 			const auto offset = a_event.offset, rows = a_event.rows;
 			auto& s = S();
 			std::scoped_lock lock(s.lock);
-			if (!Recording())
+			if (!Recording() || !Room(s))
 				return;
 			const auto known = s.skinByGeometry.find({ a_event.geometry, a_event.skinPartition });
 			const bool ours = known != s.skinByGeometry.end() && s.actors.contains(a_event.actor);
@@ -621,14 +621,18 @@ namespace PoseCapture
 				if (!a_event.read(offset, block.rows, drawn))
 					continue;
 				const auto uploaded = Hash(drawn.rows.data(), drawn.rows.size_bytes());
-				const bool stored = !drawn.matchesBlend && !drawn.matchesNewest && !std::ranges::contains(s.skins[block.skin].recent, uploaded);
-				const std::uint8_t flags = (drawn.blending ? kBlending : 0) | (drawn.firstPerson ? kFirstPerson : 0) | (drawn.turned ? kTurned : 0) |
-				                           (drawn.matchesBlend ? kMatchesLerp : 0) | (drawn.matchesNewest ? kMatchesNewest : 0) | (stored ? kRowsStored : 0) |
-				                           (drawn.pivots ? kPivots : 0);
 				std::array<std::uint64_t, 2> samples{};
 				for (std::size_t i = 0; i < samples.size(); ++i)
 					if (!drawn.palette[i].empty())
 						samples[i] = Hash(drawn.palette[i].data(), drawn.palette[i].size_bytes());
+				// A reader rebuilds the rows from recorded palettes alone. A sample from before the recording began is in no record.
+				const auto& recent = s.skins[block.skin].recent;
+				const auto recorded = [&](std::uint64_t a_hash) { return std::ranges::contains(recent, a_hash); };
+				const bool blendRecorded = drawn.matchesBlend && std::ranges::all_of(samples, [&](std::uint64_t a_hash) { return !a_hash || recorded(a_hash); });
+				const bool stored = !blendRecorded && !recorded(uploaded);
+				const std::uint8_t flags = (drawn.blending ? kBlending : 0) | (drawn.firstPerson ? kFirstPerson : 0) | (drawn.turned ? kTurned : 0) |
+				                           (drawn.matchesBlend ? kMatchesLerp : 0) | (drawn.matchesNewest ? kMatchesNewest : 0) | (stored ? kRowsStored : 0) |
+				                           (drawn.pivots ? kPivots : 0);
 				PutAll(out, offset, block.skin, flags, drawn.samples, drawn.alpha, drawn.time, samples, uploaded, static_cast<std::uint32_t>(drawn.rows.size() / 4));
 				if (stored) {
 					Put(out, drawn.rows.data(), drawn.rows.size_bytes());

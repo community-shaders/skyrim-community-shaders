@@ -179,6 +179,7 @@ namespace DCLF::Diagnostics::MeshCapture
 			j["check"] = { { "meshes", a_run.drawn.meshes.size() }, { "objectLod", lod }, { "failed", totals.failed }, { "leaveTheirBound", leaves },
 				{ "objectsCompared", a_run.scene.compared }, { "objectsStale", a_run.scene.stale.size() },
 				{ "withoutChecksum", unchecked }, { "bytesRead", totals.bytes }, { "bytesKept", totals.keptBytes }, { "leftOutOfBytes", totals.leftOut },
+				{ "notComparedWithEngine", totals.notCompared },
 				{ "ms", MillisecondsSince(a_run.start) } };
 			return ::Diagnostics::Capture::JsonText(j);
 		}
@@ -305,7 +306,8 @@ namespace DCLF::Diagnostics::MeshCapture
 				r.resolution[0] = camera.GetDynamicResolutionParams1().x;
 				r.resolution[1] = camera.GetDynamicResolutionParams1().y;
 				r.scene = TakeScene();
-				r.shot = ObjectPicture::Take();
+				if (r.wantsPicture)
+					r.shot = ObjectPicture::Take();
 				ObjectPicture::End();
 			}
 			void Cancel() override { Stop(); }

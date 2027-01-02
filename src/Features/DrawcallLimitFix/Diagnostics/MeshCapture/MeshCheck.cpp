@@ -33,7 +33,7 @@ namespace DCLF::Diagnostics::MeshCapture
 
 		constexpr const char* kSame = "same";
 		constexpr std::uint64_t kBatchBytes = 64ull << 20;
-		// Of all the bytes kept for the capture.
+		// Of all the bytes kept for the capture's files, and as much again for the suspects.
 		constexpr std::uint64_t kKeptBytes = 192ull << 20;
 		// A corner this far from its object's bound, in radii and in units past it, is noted.
 		constexpr float kFarRadii = 1.5f, kFarUnits = 64.0f;
@@ -481,8 +481,15 @@ namespace DCLF::Diagnostics::MeshCapture
 			MeasureExtent(a_scene, mesh, gpu);
 			a_totals.failed += mesh.Failed() ? 1u : 0u;
 			Keep(mesh, gpu, a_totals, a_files);
-			if (mesh.Failed() || mesh.leavesBound)
+			if (mesh.Failed() || mesh.leavesBound) {
+				const std::uint64_t size = gpu.vertices.size() + gpu.indices.size();
+				if (a_totals.suspectBytes + size > kKeptBytes) {
+					++a_totals.notCompared;
+					continue;
+				}
+				a_totals.suspectBytes += size;
 				a_suspects.push_back({ i, { gpu.vertices.begin(), gpu.vertices.end() }, { gpu.indices.begin(), gpu.indices.end() } });
+			}
 		}
 	}
 
