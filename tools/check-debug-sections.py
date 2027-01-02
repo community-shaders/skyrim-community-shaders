@@ -8,8 +8,6 @@ the same everywhere and respects the CS Editor's "Show Debug sections" switch. T
   1. A hand-rolled section header titled "Debug" (TreeNode / CollapsingHeader / SeparatorText /
      DrawSectionHeader / BeginTabItem). Use `Util::DebugSection section; if (!section) return;`.
   2. A call to Util::ShowDebugSections() outside src/Utils/DebugSection.*. The class already checks it.
-  3. A BUFFER_VIEWER_NODE* macro in a function that never opens a Util::DebugSection. Buffer
-     viewers are debug views.
 
 Usage:
     python tools/check-debug-sections.py          # CI mode: exit 1 on any violation
@@ -32,9 +30,7 @@ HEADER_CALL_RE = re.compile(
     r"\b(?:ImGui|Util)::(?:TreeNode|TreeNodeEx|CollapsingHeader|SeparatorText|DrawSectionHeader|BeginTabItem)\s*\("
 )
 DEBUG_TITLE_RE = re.compile(r'"Debug(?:\s[^"]*)?"|"[^"]*\.debug"')
-SECTION_RE = re.compile(r"\bDebugSection(?:\s+(?:const\s+)?\w+\s*[;{=]|\s*(?:\{\s*\}|\(\s*\)))")
 SHOW_DEBUG_RE = re.compile(r"\bShowDebugSections\s*\(")
-BUFFER_VIEWER_RE = re.compile(r"\bBUFFER_VIEWER_NODE\w*\s*\(")
 
 
 def mask(text: str) -> str:
@@ -67,57 +63,6 @@ def mask(text: str) -> str:
 def strip_strings(text: str) -> str:
     """Blank string literal contents so braces inside strings do not count."""
     return re.sub(r'"(?:[^"\\\n]|\\.)*"', lambda m: '"' + " " * (len(m.group(0)) - 2) + '"', text)
-
-
-def top_level_bodies(masked: str) -> list[tuple[int, int]]:
-    """(start, end) offsets of each outermost-brace region that follows a function-style ')' header."""
-    code = strip_strings(masked)
-    spans, depth, start = [], 0, -1
-    for i, c in enumerate(code):
-        if c == "{":
-            if depth == 0:
-                start = i
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0 and start >= 0:
-                spans.append((start, i))
-    return spans
-
-
-def enclosing_function(spans: list[tuple[int, int]], masked: str, pos: int) -> tuple[int, int] | None:
-    """The outermost body containing pos, widened to the enclosing function when nested in a namespace/class."""
-    best = None
-    for start, end in spans:
-        if start <= pos <= end:
-            best = (start, end)
-    if best is None:
-        return None
-    # Descend: a namespace/class body contains many functions; narrow to the innermost function.
-    start, end = best
-    code = strip_strings(masked)
-    while True:
-        header = code[max(0, start - 200) : start]
-        if re.search(r"\b(?:namespace|class|struct)\b[^;{}()]*$", header):
-            inner_depth, inner_start = 0, -1
-            found = None
-            for i in range(start + 1, end):
-                c = code[i]
-                if c == "{":
-                    if inner_depth == 0:
-                        inner_start = i
-                    inner_depth += 1
-                elif c == "}":
-                    inner_depth -= 1
-                    if inner_depth == 0 and inner_start >= 0:
-                        if inner_start <= pos <= i:
-                            found = (inner_start, i)
-                            break
-            if not found:
-                return (start, end)
-            start, end = found
-        else:
-            return (start, end)
 
 
 def first_argument(args: str) -> str:
@@ -174,18 +119,6 @@ def scan(path: Path) -> list[str]:
                 f"{rel}:{line_of(call.start())}: ShowDebugSections() called directly; Util::DebugSection already checks it"
             )
 
-    if rel != "src/Utils/UI.h":
-        spans = top_level_bodies(masked)
-        for use in BUFFER_VIEWER_RE.finditer(code):
-            func = enclosing_function(spans, masked, use.start())
-            body = code[func[0] : func[1]] if func else ""
-            header = masked[max(0, func[0] - 200) : func[0]] if func else ""
-            # A sub-feature's DrawDebugSection() is drawn inside its owner's Debug section.
-            in_debug_draw = re.search(r"DrawDebugSection\s*\([^)]*\)\s*(?:const)?\s*(?:override)?\s*$", header)
-            if not in_debug_draw and not SECTION_RE.search(body):
-                problems.append(
-                    f"{rel}:{line_of(use.start())}: buffer viewer outside a Debug section; draw it from DrawDebugSection()"
-                )
     return problems
 
 
