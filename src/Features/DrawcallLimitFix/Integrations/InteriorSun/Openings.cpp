@@ -691,6 +691,8 @@ namespace DCLF::Integrations::InteriorSun::Openings
 			if (result.made && result.positive == positive)
 				frame.draws.push_back(result.draw);
 		}
+		// An axis whose side the sun just changed counts as ready: the sun is almost edge-on to its openings, and while not ready no window
+		// map would be drawn at all.
 		frame.ready = std::ranges::all_of(std::array{ 0u, 1u, 2u }, [&](std::uint32_t a_axis) { return (*a_direction)[a_axis] == 0.0f || state.results[a_axis].made; });
 		// While the shell is between two lists nothing tells whether an axis is due, so the work memory stays as it is. A run recorded this
 		// frame keeps its memory until it retires.
