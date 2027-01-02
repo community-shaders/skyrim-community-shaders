@@ -138,6 +138,7 @@ struct RealRain : Feature
 		float fade = 0.0f;
 		float softening = 0.0f;  ///< Squared softening of its falloff, game units^2
 		bool lane = false;       ///< The simulation step writes it, not the main thread
+		bool linear = false;     ///< Its diffuse is linear already, not sRGB
 		bool operator==(const RainLight&) const = default;
 	};
 	/** @brief Lights a capture takes: more than the list holds, so a held light stays known while others outrank it. */

@@ -11,6 +11,7 @@
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "State.h"
+#include "Utils/ColorSpace.h"
 #include "Utils/D3D.h"
 #include "Utils/DebugSection.h"
 #include "Utils/FileSystem.h"
@@ -431,7 +432,13 @@ void RealRain::SelectRainLights(PerFrame& a_data, const FrameInputs& a_inputs)
 
 	auto& effects11 = globals::features::effects11;
 	const auto consider = [&](const RainLight& a_light) {
-		const auto working = globals::features::linearLighting.SRGBToWorking(a_light.diffuse);
+		// Mirrors LinearLighting::LightColorToWorking, which needs the light itself.
+		const auto& linearLighting = globals::features::linearLighting;
+		auto working = a_light.diffuse;
+		if (!a_light.linear)
+			working = linearLighting.SRGBToWorking(working);
+		else if (linearLighting.IsACEScgActive())
+			Util::ColorSpace::SRGBGamutToAP1(&working.red);
 		float3 color{ working.red, working.green, working.blue };
 		if (effects11.enableEffect)
 			effects11.OverridePointLightColor(color);

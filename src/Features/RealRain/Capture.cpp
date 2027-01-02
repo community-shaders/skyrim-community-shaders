@@ -159,6 +159,7 @@ std::uint32_t RealRain::CollectRainLights(const RE::NiPoint3& a_eye, std::span<R
 		if (lightLimitFix) {
 			// Mirrors LightLimitFix::ProcessLight; 0.8 m^2 in game units mirrors LightLimitFix::ScaledUnitsSq
 			const auto* ext = LLFCommon::RuntimeLightDataExt::Get(niLight);
+			light.linear = bsLight->pointLight && ext->flags.any(LightLimitFix::LightFlags::Linear);
 			if (bsLight->pointLight && ext->flags.any(LightLimitFix::LightFlags::InverseSquare)) {
 				constexpr float scaledUnitsSq = 0.8f * 70.0f * 70.0f;
 				light.fade *= 4.0f;
