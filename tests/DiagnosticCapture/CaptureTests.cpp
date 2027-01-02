@@ -269,7 +269,17 @@ namespace
 			const nlohmann::json json = Encoded(L"C:\\Users\\" + user + L"\\x", CP_UTF8);
 			for (const bool ascii : { false, true })
 				Check(redact(json.dump(-1, ' ', ascii)) == "\"%USERPROFILE%\\\\x\"", "the path is redacted in JSON");
+			// A JSON text inside another: the letters' escapes get a second slash too.
+			const nlohmann::json nested = json.dump(-1, ' ', true);
+			Check(redact(nested.dump(-1, ' ', true)) == "\"\\\"%USERPROFILE%\\\\\\\\x\\\"\"", "the path is redacted in JSON inside JSON");
 		}
+		// Only one of the two letters in capitals.
+		const Redaction mixed(std::vector<PrivatePath>{ { L"C:\\Users\\Zo\u00EB Br\u00FCnhild", name } });
+		const std::wstring mixedPath = L"c:\\users\\ZO\u00CB br\u00FCnhild\\x";
+		for (const UINT codePage : { UINT{ CP_UTF8 }, UINT{ CP_ACP } })
+			Check(mixed(Encoded(mixedPath, codePage)) == "%USERPROFILE%\\x", std::format("the path is redacted in mixed case in code page {}", codePage));
+		Check(mixed(Utf16(mixedPath)) == Utf16(L"%USERPROFILE%\\x"), "the path is redacted in mixed case in UTF-16");
+		Check(mixed("C:\\Users\\Zo C:\\Users\\Zoe") == "C:\\Users\\Zo C:\\Users\\Zoe", "a path that only starts the same is kept");
 		const Redaction drive(std::vector<PrivatePath>{ { L"D:\\", "%DOCUMENTS%" }, { L"", name } });
 		Check(drive("D:\\Games\\x") == "D:\\Games\\x", "a drive alone and an unknown path redact nothing");
 		const Redaction both(std::vector<PrivatePath>{ { L"D:\\Home\\Tamsin\\", "%DOCUMENTS%" }, { L"C:\\Users\\TAMSIN~1", name } });
@@ -297,6 +307,32 @@ namespace
 		Check(!whole, "a zip that failed is not reported as whole");
 		CloseHandle(held);
 		std::filesystem::remove_all(lastResult);
+
+		// One that can be deleted is left out, and the zip is made without it.
+		const auto writeDeletable = [&](Writer& a_writer) {
+			std::ofstream(a_writer.Folder() / "held.txt") << "text";
+			held = CreateFileW((a_writer.Folder() / "held.txt").c_str(), GENERIC_READ, FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+		};
+		Check(PackageFiles("held", writeDeletable, [&] { whole = true; }), "files with one that can only be deleted are packaged");
+		Check(StepTo(Phase::Idle), "the packaging without a file ends");
+		Check(held != INVALID_HANDLE_VALUE && lastResult.extension() == ".zip", "a file that is left out does not stop the zip");
+		Check(!whole, "a zip that lacks a file is not reported as whole");
+		CloseHandle(held);
+		std::filesystem::remove(lastResult);
+	}
+
+	/** @brief The folder is named after the second. */
+	void TestSameSecond()
+	{
+		std::vector<std::filesystem::path> results;
+		for (int i = 0; i < 2; ++i) {
+			Check(PackageFiles("same second", [](Writer& a_writer) { a_writer.Text("a.txt", "a"); }, {}), "files are packaged");
+			Check(StepTo(Phase::Idle), "the packaging ends");
+			Check(lastResult.extension() == ".zip" && !std::ranges::contains(results, lastResult), "each capture has a zip of its own");
+			results.push_back(lastResult);
+		}
+		for (const auto& result : results)
+			std::filesystem::remove(result);
 	}
 
 	/** @brief A cancel after the zip is whole, before the capture saw that. */
@@ -476,6 +512,7 @@ int main(int a_argc, char** a_argv)
 	TestRedaction();
 	TestJsonText();
 	TestUnreadableFile();
+	TestSameSecond();
 	TestLateCancel();
 
 	// A capture still works after every cancel.

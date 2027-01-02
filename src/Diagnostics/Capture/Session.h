@@ -8,6 +8,7 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Diagnostics::Capture
@@ -59,6 +60,7 @@ namespace Diagnostics::Capture
 		// Read by the render thread once packaged is set.
 		std::filesystem::path result;
 		std::string error;
+		bool leftOut = false;  // the zip lacks a file that could not be redacted
 		std::atomic<bool> packaged{ false };
 
 		const std::filesystem::path& Dir() const { return folder->path; }
@@ -85,8 +87,14 @@ namespace Diagnostics::Capture
 	private:
 		struct Spelling
 		{
-			std::string text;  // lower case
+			std::string start;  // lower case. What is before the first letter that Lower does not fold
+			// The rest in order, each part with its spellings in lower and upper case.
+			std::vector<std::vector<std::string>> rest;
 			std::string with;
+
+			bool operator==(const Spelling&) const = default;
+			/** @brief Where the path that starts at a_at ends, or npos when another text is there. */
+			std::size_t End(std::string_view a_text, std::size_t a_at) const;
 		};
 		std::vector<Spelling> spellings;
 	};
