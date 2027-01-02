@@ -130,11 +130,11 @@ struct LensFlare : public PostProcessFeature
 	/** @brief Clamped to [FFT_MIN, FFT_MAX] and rounded up to a power of two. */
 	static uint NormaliseFFTResolution(int a_resolution);
 
-	/** @brief The constants every pass starts from, for an input of this size. The passes set their own sizes. */
-	LensFlareCB BuildConstants(uint a_width, uint a_height) const;
+	/** @brief The constants every pass starts from, for an input of this size and a build for a_mode. The passes set their own sizes. */
+	LensFlareCB BuildConstants(uint a_width, uint a_height, GhostMode a_mode) const;
 
 	/** @brief One group per distinct ghost kernel scale in Ultra mode, at most MAX_KERNEL_GROUPS. Otherwise one with the global scale. */
-	std::vector<KernelGroup> KernelGroups(uint32_t a_activeGhostMask) const;
+	std::vector<KernelGroup> KernelGroups(uint32_t a_activeGhostMask, GhostMode a_mode) const;
 
 	virtual void RestoreDefaultSettings() override;
 	virtual void LoadSettings(json&) override;

@@ -125,9 +125,10 @@ namespace PostChain
 		{
 		public:
 			ColorGradingRun(LatchRegion<ColorGrading::ColorCB> a_constants, Condition a_bakes, std::shared_ptr<org::RunReadback> a_curve,
-				ExternalTwins a_external, ExternalVersions a_externalVersions, std::uint32_t a_tonemapId, std::optional<SavedImage> a_saved) :
+				ExternalTwins a_external, ExternalVersions a_externalVersions, std::uint32_t a_tonemapId, std::optional<ColorGrading::ColorCB> a_data,
+				std::optional<SavedImage> a_saved) :
 				constants(a_constants), bakes(a_bakes), curve(std::move(a_curve)), saved(std::move(a_saved)),
-				external(std::move(a_external)), externalVersions(a_externalVersions), tonemapId(a_tonemapId) {}
+				external(std::move(a_external)), externalVersions(a_externalVersions), tonemapId(a_tonemapId), lastData(std::move(a_data)) {}
 
 			void Commit(const CommitContext& a_commit, PostProcessFeature& a_feature) override
 			{
@@ -175,7 +176,7 @@ namespace PostChain
 			ExternalTwins external;                         // held while the build runs
 			ExternalVersions externalVersions;              // what external binds, 0 for an empty slot
 			std::uint32_t tonemapId;                        // the tonemapper the programs were compiled with
-			std::optional<ColorGrading::ColorCB> lastData;  // the last constants that fit this build's LUTs and tonemapper
+			std::optional<ColorGrading::ColorCB> lastData;  // the last constants that fit this build's LUTs and tonemapper, at first those at the build
 			RenderGraph::Frame::KeyedBake<std::array<std::byte, sizeof(ColorGrading::ColorCB)>> bake{ "the colour grading LUT" };
 		};
 
@@ -246,9 +247,14 @@ namespace PostChain
 					a_builder.SetCurrent(image);
 					SaveGraded(a_builder, image);
 				}
+				// The settings may change again before this build's first commit, which then draws with what they were now.
+				std::optional<ColorGrading::ColorCB> data;
+				auto& live = *globals::features::postProcessing.GetPipelineFeature<ColorGrading>(PostProcessing::FeaturePipelineIndex::ColorGrading);
+				const auto tonemapId = static_cast<std::uint32_t>(a_inputs.observed.back());
+				if (live.TonemapId() == tonemapId && ActiveExternalVersions(live) == boundVersions)
+					data = live.BuildConstants();
 				const auto makeRun = [&](std::shared_ptr<org::RunReadback> a_curve) {
-					return std::make_shared<ColorGradingRun>(constants, bakes, std::move(a_curve), bound, boundVersions,
-						static_cast<std::uint32_t>(a_inputs.observed.back()), saved);
+					return std::make_shared<ColorGradingRun>(constants, bakes, std::move(a_curve), bound, boundVersions, tonemapId, data, saved);
 				};
 				if (!a_inputs.observed[a_inputs.observed.size() - 2])
 					return makeRun(nullptr);

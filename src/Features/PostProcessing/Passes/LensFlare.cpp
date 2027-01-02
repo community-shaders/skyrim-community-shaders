@@ -36,6 +36,7 @@ namespace PostChain
 		/** @brief What one build's passes were made for. */
 		struct PassShape
 		{
+			LensFlare::GhostMode mode{};  // the setting may be newer until the next build runs
 			bool fft = false;
 			std::uint32_t fftSize = 0;     // FFT path: N
 			std::uint32_t groups = 0;      // FFT path: kernel groups
@@ -72,7 +73,7 @@ namespace PostChain
 			void Commit(const CommitContext& a_commit, PostProcessFeature& a_feature) override
 			{
 				auto& flare = static_cast<LensFlare&>(a_feature);
-				const CB data = flare.BuildConstants(fullWidth, fullHeight);
+				const CB data = flare.BuildConstants(fullWidth, fullHeight, shape.mode);
 				a_commit.Write(thresholdConstants, Sized(data, halfWidth, halfHeight, fullWidth, fullHeight));
 				if (!shape.fft) {
 					a_commit.Write(ghostConstants, Sized(data, halfWidth, halfHeight, halfWidth, halfHeight));
@@ -82,7 +83,7 @@ namespace PostChain
 				}
 
 				// The halo is in the first group only.
-				const auto groups = flare.KernelGroups(data.ActiveGhostMask);
+				const auto groups = flare.KernelGroups(data.ActiveGhostMask, shape.mode);
 				const std::uint32_t n = shape.fftSize;
 				for (std::size_t i = 0; i < kernels.size(); ++i) {
 					auto& kernel = kernels[i];
@@ -194,11 +195,12 @@ namespace PostChain
 			{
 				PassShape shape;
 				const int mode = static_cast<int>(static_cast<std::uint32_t>(a_inputs.key[0]));
+				shape.mode = static_cast<LensFlare::GhostMode>(mode);
 				shape.fft = FFTMode(mode);
 				if (shape.fft) {
 					shape.fftSize = static_cast<std::uint32_t>(a_inputs.key[1]);
 					// Quality has one group. Ultra's count is observed by Update.
-					shape.groups = static_cast<LensFlare::GhostMode>(mode) == LensFlare::GhostMode::Ultra ? static_cast<std::uint32_t>(a_inputs.observed[1]) : 1u;
+					shape.groups = shape.mode == LensFlare::GhostMode::Ultra ? static_cast<std::uint32_t>(a_inputs.observed[1]) : 1u;
 				} else {
 					shape.blurPasses = static_cast<std::uint32_t>(a_inputs.observed[2]);
 				}
@@ -209,7 +211,8 @@ namespace PostChain
 			static std::uint32_t LiveGroups(const LensFlare& a_flare)
 			{
 				// The size does not change the ghost mask.
-				const auto groups = a_flare.KernelGroups(a_flare.BuildConstants(1, 1).ActiveGhostMask).size();
+				const auto mode = static_cast<LensFlare::GhostMode>(a_flare.settings.GhostModeInt.Get());
+				const auto groups = a_flare.KernelGroups(a_flare.BuildConstants(1, 1, mode).ActiveGhostMask, mode).size();
 				return static_cast<std::uint32_t>(std::clamp<std::size_t>(groups, 1, LensFlare::MAX_KERNEL_GROUPS));
 			}
 

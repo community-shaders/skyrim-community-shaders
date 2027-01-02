@@ -243,11 +243,11 @@ void LensFlare::SaveSettings(json& o_json)
 	o_json = settings;
 }
 
-std::vector<LensFlare::KernelGroup> LensFlare::KernelGroups(uint32_t a_activeGhostMask) const
+std::vector<LensFlare::KernelGroup> LensFlare::KernelGroups(uint32_t a_activeGhostMask, GhostMode a_mode) const
 {
 	std::vector<KernelGroup> groups;
 
-	if (static_cast<GhostMode>(settings.GhostModeInt.Get()) == GhostMode::Ultra) {
+	if (a_mode == GhostMode::Ultra) {
 		// Group enabled ghosts by effective kernel scale (merge similar within 0.001)
 		for (int i = 0; i < NUM_GHOSTS; i++) {
 			if (!(a_activeGhostMask & (1u << i)))
@@ -288,7 +288,7 @@ std::vector<LensFlare::KernelGroup> LensFlare::KernelGroups(uint32_t a_activeGho
 	return groups;
 }
 
-LensFlare::LensFlareCB LensFlare::BuildConstants(uint a_width, uint a_height) const
+LensFlare::LensFlareCB LensFlare::BuildConstants(uint a_width, uint a_height, GhostMode a_mode) const
 {
 	LensFlareCB data = {};
 	data.ThresholdLevel = std::exp2f(settings.ThresholdEV - 3.0f);  // EV100 → linear luminance
@@ -328,9 +328,8 @@ LensFlare::LensFlareCB LensFlare::BuildConstants(uint a_width, uint a_height) co
 	data.ApertureSize = 1.0f / std::max(fStop, 1.0f);
 
 	// Compute PadScale based on mode
-	GhostMode mode = static_cast<GhostMode>(settings.GhostModeInt.Get());
 	float maxKernelScale = settings.KernelScale;  // Quality mode: use global directly
-	if (mode == GhostMode::Ultra) {
+	if (a_mode == GhostMode::Ultra) {
 		// Ultra: PadScale based on max effective scale across enabled ghosts
 		maxKernelScale = 0.0f;
 		for (int i = 0; i < NUM_GHOSTS; i++) {

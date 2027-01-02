@@ -58,6 +58,14 @@ namespace PostChain
 			std::size_t gatherQuality = 0;
 		};
 
+		/** @brief A custom aperture with the samples made from it, and the constants of the last frame that used it. */
+		struct CustomAperture
+		{
+			std::shared_ptr<GraphResources::Texture2D> texture;
+			SampleTable samples{};
+			DoF::DoFCB constants{};
+		};
+
 		/**
 		* @brief The key holds only what changes the pass list. The rest, the sample table included, is latched, so a blade or shape change needs
 		* no build. The focus history stays on the GPU in a 1x1 texture owned here.
@@ -92,7 +100,11 @@ namespace PostChain
 				if (frame.constants.BokehMode == 1) {
 					// PrepareFrame names only a loaded shape.
 					custom = dof.owner->bokehResources.GetShape(frame.customShapeIndex);
-					shape = custom;
+					if (aperture.texture != custom) {
+						aperture.texture = custom;
+						aperture.samples = dof.BokehSamples(frame);
+					}
+					aperture.constants = frame.constants;
 				}
 
 				// The settings come from the revision (Key). These are not frame variables.
@@ -164,10 +176,10 @@ namespace PostChain
 					bindings.push_back(Bind::Latch(samples));
 					a_builder.Dispatch({ .name = a_name, .shader = std::move(a_shader), .bindings = std::move(bindings), .groups = { a_groupsX, a_groupsY, 1 }, .when = a_when.value_or(blurs) });
 				};
-				const auto boundShape = built.customShape ? shape : nullptr;
-				if (boundShape)
-					a_builder.Register(*boundShape);
-				const Bind shapeBind = boundShape ? Bind::Srv(*boundShape) : Bind::Unused();
+				const auto bound = built.customShape ? aperture : CustomAperture{};
+				if (bound.texture)
+					a_builder.Register(*bound.texture);
+				const Bind shapeBind = bound.texture ? Bind::Srv(*bound.texture) : Bind::Unused();
 				const auto gatherInputs = [&](Slots& a_slots) {
 					if (!built.adaptiveGather)
 						return;
@@ -235,14 +247,23 @@ namespace PostChain
 						Groups(width), Groups(height));
 				}
 				a_builder.SetCurrent(output);
-				// boundShape keeps the custom aperture while the build runs.
-				return MakeRun([this, built, constants, samples, blurs, measures, untouched, boundShape](const CommitContext& a_commit, PostProcessFeature& a_feature) {
+				// bound keeps the custom aperture while the build runs.
+				return MakeRun([this, built, constants, samples, blurs, measures, untouched, bound](const CommitContext& a_commit, PostProcessFeature& a_feature) {
 					// The chain commits only frames it runs, after Update. Until the revision with a new build is adopted, the frame's
 					// constants may name a shape this build does not bind, so they keep to the build's.
 					DoF::Frame committed = frame;
 					if (!built.customShape) {
 						committed.constants.BokehMode = 0;
 						committed.constants.HighlightShape = 0;
+					}
+					// Another aperture's samples and sizes do not fit the texture bound here.
+					const bool newerShape = committed.constants.BokehMode == 1 && aperture.texture != bound.texture;
+					if (newerShape) {
+						committed.constants.HighlightShape = bound.constants.HighlightShape;
+						committed.constants.CustomShapeRadiusScale = bound.constants.CustomShapeRadiusScale;
+						committed.constants.BokehMaxRadius = bound.constants.BokehMaxRadius;
+						committed.constants.TileDilateRadius = bound.constants.TileDilateRadius;
+						committed.constants.NearMaxReachPx = bound.constants.NearMaxReachPx;
 					}
 					// The focus snaps when DoF did not run the previous frame or the history resets.
 					const bool resetFocus = !focusHistory.Valid();
@@ -253,7 +274,7 @@ namespace PostChain
 						a_commit.Open(measures);
 					a_commit.Open(committed.run ? blurs : untouched);
 					a_commit.Write(constants, DoFLatch{ .cb = committed.constants, .resetFocus = resetFocus ? 1u : 0u });
-					a_commit.Write(samples, static_cast<DoF&>(a_feature).BokehSamples(committed));
+					a_commit.Write(samples, newerShape ? bound.samples : static_cast<DoF&>(a_feature).BokehSamples(committed));
 				});
 			}
 
@@ -271,7 +292,7 @@ namespace PostChain
 				return built;
 			}
 
-			std::shared_ptr<GraphResources::Texture2D> shape;  // the last custom aperture. Kept while none is used, since a build may be for older words
+			CustomAperture aperture;  // the last one used. Kept while none is, since a build may be for older words
 			// Focus distance in km, updated in place each frame. Physical Lens reads it as a plain resource, so it is not declared.
 			std::unique_ptr<GraphResources::Texture2D> focus;
 			DoF::Frame frame;                                  // this frame's, from Update
