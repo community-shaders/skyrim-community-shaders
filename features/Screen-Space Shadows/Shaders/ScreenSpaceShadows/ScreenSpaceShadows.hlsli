@@ -3,17 +3,18 @@ namespace ScreenSpaceShadows
 {
 	Texture2D<unorm float2> ScreenSpaceShadowsTexture : register(t45);
 
-	// Half-resolution local-light contact shadows (LocalContactCS.hlsl): r = occlusion of the clustered lights
-	// flagged LightFlags::ContactShadow, g = linear view depth; r is -1 where none reaches the surface. Apply it to
-	// those lights only.
-	// Nothing is bound while the pass is off, which GetDimensions reports as 0.
-	Texture2D<float2> LocalContactShadowTexture : register(t46);
-
 	/** @brief Weight of a local-contact texel at view depth sampleZ for a receiver at centerZ: 1 at equal depth, 0 past about 5%. */
 	float LocalContactDepthWeight(float sampleZ, float centerZ)
 	{
 		return saturate(1.0 - abs(sampleZ - centerZ) / (0.05 * centerZ + 1.0));
 	}
+
+#if !defined(ORG_HEADER_RESOURCES)
+	// Half-resolution local-light contact shadows (LocalContactCS.hlsl): r = occlusion of the clustered lights
+	// flagged LightFlags::ContactShadow, g = linear view depth; r is -1 where none reaches the surface. Apply it to
+	// those lights only.
+	// While the pass is off GetDimensions reports 0 (nothing bound) or one texel.
+	Texture2D<float2> LocalContactShadowTexture : register(t21);  // t46 is the graph water's refraction
 
 	/** @brief Visibility for clustered local lights flagged ContactShadow; 1 while the pass is off. Depth-aware bilinear upsample. */
 	float GetLocalContactShadow(float2 screenPosition, float viewZ)
@@ -21,7 +22,7 @@ namespace ScreenSpaceShadows
 		uint width, height;
 		LocalContactShadowTexture.GetDimensions(width, height);
 		float visibility = 1.0;
-		[branch] if (width > 0)
+		[branch] if (width > 1)
 		{
 			float2 p = screenPosition * 0.5 - 0.5;
 			int2 base = int2(floor(p));
@@ -46,8 +47,20 @@ namespace ScreenSpaceShadows
 	{
 		uint width, height;
 		LocalContactShadowTexture.GetDimensions(width, height);
-		return width > 0 ? saturate(1.0 + 3.0 * dot(faceNormal, lightDirection)) : 1.0;
+		return width > 1 ? saturate(1.0 + 3.0 * dot(faceNormal, lightDirection)) : 1.0;
 	}
+#else
+	// Graph passes and the menu's models are not drawn over the scene's depth, which the contact shadows are traced in.
+	float GetLocalContactShadow(float2 screenPosition, float viewZ)
+	{
+		return 1.0;
+	}
+
+	float GetLocalContactFaceShadow(float3 faceNormal, float3 lightDirection)
+	{
+		return 1.0;
+	}
+#endif
 
 	float2 GetScreenSpaceShadows(float3 screenPosition, float2 uv, float noise)
 	{

@@ -3,7 +3,10 @@
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 
+#include "Common/DCLFObjects.hlsli"
 #include "Common/Game.hlsli"
+#include "Common/NamespacedCBuffer.hlsli"
+#include "Common/OrgResources.hlsli"
 #include "LightLimitFix/Attenuation.hlsli"
 
 namespace LightLimitFix
@@ -11,19 +14,57 @@ namespace LightLimitFix
 
 #include "LightLimitFix/Common.hlsli"
 
-	cbuffer StrictLightData : register(b3)
+#if defined(CS_ORG_BINDLESS) && defined(ORG_HEADER_RESOURCES)
+	// An ORG pass shader (ORG_HEADER_RESOURCES): the draw's room and eye are a latch region, an EXTERN_LATCH entry of the
+	// shader's resource list (Common/OrgResources.hlsli), with the cbuffer's layout. The names below read it.
+	struct StrictLightDataValues
 	{
-		uint NumStrictLights;
+		uint pad0;
 		int RoomIndex;
 		uint ShadowBitMask;
 		uint FirstPerson;
 		float4 WorldEyePosition;
-		Light StrictLights[15];
 	};
+	ORG_RESOURCE(LATCH, StrictLightDataValues, StrictLightData, 3)
+	static const int RoomIndex = StrictLightData.RoomIndex;
+	static const uint ShadowBitMask = StrictLightData.ShadowBitMask;
+	static const uint FirstPerson = StrictLightData.FirstPerson;
+	static const float4 WorldEyePosition = StrictLightData.WorldEyePosition;
+	int RoomIndexOf() { return RoomIndex; }
+	uint ShadowBitMaskOf() { return ShadowBitMask; }
+#else
+	cbuffer StrictLightData : register(b3)
+	{
+		uint NSCB(LightLimitFix, pad0);
+		int NSCB(LightLimitFix, RoomIndex);
+		uint NSCB(LightLimitFix, ShadowBitMask);
+		uint NSCB(LightLimitFix, FirstPerson);
+		float4 NSCB(LightLimitFix, WorldEyePosition);
+	};
+#	if defined(DCLF_BINDLESS)
+	// Drawcall Limit Fix gives these two per object. Read them where used: a plain draw's object word (DCLF_PULLED) is loaded after
+	// statics are initialised.
+	int RoomIndexOf() { return DCLFObjects[DCLFObjectIndex].RoomIndex; }
+	// The shadow lights are the draw's, selected by BuildDrawsCS this frame (the object word), not the record's; as the host shader
+	// narrows them (Lighting.hlsl: none for a pass without DefShadow).
+#		if defined(DCLF_SHADOW_LIGHT_MASK)
+	uint ShadowBitMaskOf() { return DCLF_SHADOW_LIGHT_MASK; }
+#		else
+	uint ShadowBitMaskOf() { return DCLFLocalShadowMask; }
+#		endif
+#	else
+	NSCB_ALIAS(LightLimitFix, int, RoomIndex)
+	NSCB_ALIAS(LightLimitFix, uint, ShadowBitMask)
+	int RoomIndexOf() { return RoomIndex; }
+	uint ShadowBitMaskOf() { return ShadowBitMask; }
+#	endif  // DCLF_BINDLESS
+	NSCB_ALIAS(LightLimitFix, uint, FirstPerson)
+	NSCB_ALIAS(LightLimitFix, float4, WorldEyePosition)
+#endif      // CS_ORG_BINDLESS && ORG_HEADER_RESOURCES
 
-	StructuredBuffer<Light> lights : register(t35);
-	StructuredBuffer<uint> lightList : register(t36);       //MAX_CLUSTER_LIGHTS * 16^3
-	StructuredBuffer<LightGrid> lightGrid : register(t37);  //16^3
+	ORG_HEADER_SRV(StructuredBuffer<Light>, lights, 35)
+	ORG_HEADER_SRV(StructuredBuffer<uint>, lightList, 36)       //MAX_CLUSTER_LIGHTS * 16^3
+	ORG_HEADER_SRV(StructuredBuffer<LightGrid>, lightGrid, 37)  //16^3
 
 	struct LocalShadowData
 	{
@@ -33,12 +74,12 @@ namespace LightLimitFix
 		float4 Origin;
 	};
 
-	StructuredBuffer<LocalShadowData> LocalShadows : register(t102);
-	Texture2DArray<float> LocalShadowMaps : register(t103);
-
 	static const uint LOCAL_SHADOW_TYPE_SPOT = 0;
 	static const uint LOCAL_SHADOW_TYPE_HEMISPHERE = 1;
 	static const uint LOCAL_SHADOW_TYPE_OMNI = 2;
+
+	ORG_HEADER_SRV(StructuredBuffer<LocalShadowData>, LocalShadows, 102)
+	ORG_HEADER_SRV(Texture2DArray<float>, LocalShadowMaps, 103)
 
 	bool GetClusterIndex(in float2 uv, in float z, inout uint clusterIndex)
 	{
@@ -65,15 +106,16 @@ namespace LightLimitFix
 	bool IsLightIgnored(Light light)
 	{
 		if (light.lightFlags & LightLimitFix::LightFlags::Shadow) {
-			return !(ShadowBitMask & (1 << light.shadowLightIndex));
+			return !(ShadowBitMaskOf() & (1 << light.shadowLightIndex));
 		}
 
 		// The unsigned compare also rejects -1, which means no room
-		if (!(light.lightFlags & LightFlags::PortalStrict) || (uint)RoomIndex >= ROOM_FLAG_COUNT)
+		const int roomIndex = RoomIndexOf();
+		if (!(light.lightFlags & LightFlags::PortalStrict) || (uint)roomIndex >= ROOM_FLAG_COUNT)
 			return false;
 
 		// Index the word directly: NVIDIA drivers miscompile an unrolled loop here in unoptimized shaders
-		return !(light.roomFlags[(uint)RoomIndex >> 5] & (1u << (RoomIndex & 31)));
+		return !(light.roomFlags[(uint)roomIndex >> 5] & (1u << (roomIndex & 31)));
 	}
 
 	float2x2 GetShadowRotationMatrix(float noise)
@@ -125,9 +167,11 @@ namespace LightLimitFix
 			const float2x2 rotationMatrix = GetShadowRotationMatrix(noise);
 			const uint stride = sampleCount >= 8 ? 1 : 2;
 			float sum = 0.0;
-			[loop] for (uint i = 0; i < 8; i += stride)
+			// Unrolled, so that each tap's offset is a constant. Indexing the table costs more than the longer code.
+			[unroll] for (uint i = 0; i < 8; ++i)
 			{
-				float2 tapUV = uv + mul(Random::SpiralSampleOffsets8[i], rotationMatrix) * radiusUV;
+				[branch] if (stride == 2 && (i & 1) != 0) continue;
+				float2 tapUV = uv + mul(Random::SpiralSampleOffset8(i), rotationMatrix) * radiusUV;
 				if (paraboloid)
 					tapUV = ClampToParaboloidRim(tapUV, omni, lowerHalf, rimRadius);
 				sum += SampleLocalShadowTap(shadowMaps, samp, slice, clamp(tapUV, clampMin, clampMax), receiverDepth, texel);
@@ -135,6 +179,72 @@ namespace LightLimitFix
 			shadow = sum * (stride == 1 ? 0.125 : 0.25);
 		}
 		return shadow;
+	}
+
+	// positionLS is the position through ShadowProj, which takes it relative to Origin. params and coneExponent are the data's Params and
+	// Params2.x. Both kinds of map share one filter call, since the unrolled taps are most of the code.
+	float SampleLocalShadow(Texture2DArray<float> shadowMaps, SamplerState samp, uint slice, float4 positionLS, float4 params, float coneExponent, float noise, float texel, uint sampleCount, float radiusUV, float backHalfShadow)
+	{
+		bool sampled = false;
+		float unsampled = 1.0;
+		float2 uv = 0.0;
+		float receiverDepth = 0.0;
+		float2 clampMin = texel;
+		float2 clampMax = 1.0 - texel;
+		bool paraboloid = false;
+		bool omni = false;
+		bool lowerHalf = false;
+		float spotFalloff = 1.0;
+
+		const uint shadowType = (uint)params.x;
+		[branch] if (shadowType == LOCAL_SHADOW_TYPE_SPOT)
+		{
+			// The vanilla mask only draws the frustum volume: behind the light and outside the cone is dark.
+			unsampled = 0.0;
+			[branch] if (positionLS.w > 1e-4)
+			{
+				positionLS.xyz /= positionLS.w;
+				[branch] if (all(abs(positionLS.xy) < 1.0) && positionLS.z >= 0.0)
+				{
+					sampled = true;
+					uv = positionLS.xy * 0.5 + 0.5;
+					receiverDepth = positionLS.z - params.z;
+					spotFalloff = saturate(1.0 - pow(length(positionLS.xy), coneExponent));
+				}
+			}
+		}
+		else
+		{
+			const bool isOmni = shadowType == LOCAL_SHADOW_TYPE_OMNI;
+			const bool isLowerHalf = positionLS.z < -1.0;
+			[branch] if (isOmni || !isLowerHalf)
+			{
+				float3 lightDirection = normalize(normalize(positionLS.xyz) + float3(0.0, 0.0, isLowerHalf ? -1.0 : 1.0));
+				// Must keep the sign: the lower paraboloid half has a negative axis term, and the
+				// flip it produces is what maps that hemisphere. Clamping to a positive epsilon
+				// collapses the whole lower half onto one edge texel. Matches vanilla Utility.hlsl.
+				float axialTerm = lightDirection.z;
+				axialTerm = abs(axialTerm) < 1e-4 ? (axialTerm < 0.0 ? -1e-4 : 1e-4) : axialTerm;
+				uv = lightDirection.xy / axialTerm * 0.5 + 0.5;
+				if (isOmni) {
+					uv.y = isLowerHalf ? 1.0 - 0.5 * uv.y : 0.5 * uv.y;
+					clampMin.y = isLowerHalf ? 0.5 + texel : texel;
+					clampMax.y = isLowerHalf ? 1.0 - texel : 0.5 - texel;
+				}
+				sampled = true;
+				paraboloid = true;
+				omni = isOmni;
+				lowerHalf = isLowerHalf;
+				receiverDepth = saturate(length(positionLS.xyz) / params.y) - params.z;
+			}
+			else
+			{
+				unsampled = backHalfShadow;
+			}
+		}
+
+		return sampled ? SampleLocalShadowPCF(shadowMaps, samp, slice, uv, receiverDepth, noise, clampMin, clampMax, texel, sampleCount, radiusUV, paraboloid, omni, lowerHalf) * spotFalloff :
+		                 unsampled;
 	}
 
 	// position is relative to eyePosition; each cached projection is relative to its own Origin.
@@ -147,64 +257,35 @@ namespace LightLimitFix
 		[branch] if (data.Params.y > 0.0)
 		{
 			fade = data.Params.w;
-			const uint shadowType = (uint)data.Params.x;
-			float3 shadowPosition = position + (eyePosition - data.Origin.xyz) + towardLight * (skinnedReceiver ? data.Params2.y : 0.0);
-			float4 positionLS = mul(data.ShadowProj, float4(shadowPosition, 1.0));
-
-			[branch] if (shadowType == LOCAL_SHADOW_TYPE_SPOT)
-			{
-				// The vanilla mask only draws the frustum volume: behind the light and outside the cone is dark.
-				rawShadow = 0.0;
-				[branch] if (positionLS.w > 1e-4)
-				{
-					positionLS.xyz /= positionLS.w;
-					[branch] if (all(abs(positionLS.xy) < 1.0) && positionLS.z >= 0.0)
-					{
-						float2 uv = positionLS.xy * 0.5 + 0.5;
-						float receiverDepth = positionLS.z - data.Params.z;
-						float spotFalloff = saturate(1.0 - pow(length(positionLS.xy), data.Params2.x));
-						rawShadow = SampleLocalShadowPCF(shadowMaps, samp, slice, uv, receiverDepth, noise, texel, 1.0 - texel, texel, sampleCount, radiusUV) * spotFalloff;
-					}
-				}
-			}
-			else
-			{
-				const bool omni = shadowType == LOCAL_SHADOW_TYPE_OMNI;
-				const bool lowerHalf = positionLS.z < -1.0;
-				[branch] if (omni || !lowerHalf)
-				{
-					float3 lightDirection = normalize(normalize(positionLS.xyz) + float3(0.0, 0.0, lowerHalf ? -1.0 : 1.0));
-					// Must keep the sign: the lower paraboloid half has a negative axis term, and the
-					// flip it produces is what maps that hemisphere. Clamping to a positive epsilon
-					// collapses the whole lower half onto one edge texel. Matches vanilla Utility.hlsl.
-					float axialTerm = lightDirection.z;
-					axialTerm = abs(axialTerm) < 1e-4 ? (axialTerm < 0.0 ? -1e-4 : 1e-4) : axialTerm;
-					float2 uv = lightDirection.xy / axialTerm * 0.5 + 0.5;
-					float2 clampMin = texel;
-					float2 clampMax = 1.0 - texel;
-					if (omni) {
-						uv.y = lowerHalf ? 1.0 - 0.5 * uv.y : 0.5 * uv.y;
-						clampMin.y = lowerHalf ? 0.5 + texel : texel;
-						clampMax.y = lowerHalf ? 1.0 - texel : 0.5 - texel;
-					}
-
-					float receiverDepth = saturate(length(positionLS.xyz) / data.Params.y) - data.Params.z;
-					rawShadow = SampleLocalShadowPCF(shadowMaps, samp, slice, uv, receiverDepth, noise, clampMin, clampMax, texel, sampleCount, radiusUV, true, omni, lowerHalf);
-				}
-				else
-				{
-					rawShadow = backHalfShadow;
-				}
-			}
+			const float3 shadowPosition = position + (eyePosition - data.Origin.xyz) + towardLight * (skinnedReceiver ? data.Params2.y : 0.0);
+			rawShadow = SampleLocalShadow(shadowMaps, samp, slice, mul(data.ShadowProj, float4(shadowPosition, 1.0)), data.Params, data.Params2.x, noise, texel, sampleCount, radiusUV, backHalfShadow);
 		}
 
 		return lerp(1.0, rawShadow, fade);
 	}
 
+	// The cached shadow of a slot. A light loop has little room in registers, so this reads the record piece by piece instead of
+	// holding its 28 values at once.
 	float GetLocalShadow(SamplerState samp, uint slice, float3 position, float3 eyePosition, float3 towardLight, bool skinnedReceiver, float noise, float backHalfShadow = 1.0)
 	{
-		return GetLocalShadow(LocalShadowMaps, samp, LocalShadows[slice], slice, position, eyePosition, towardLight, skinnedReceiver, noise,
-			SharedData::lightLimitFixSettings.LocalShadowTexelSize, SharedData::lightLimitFixSettings.LocalShadowSamples, SharedData::lightLimitFixSettings.LocalShadowFilterRadius, backHalfShadow);
+		float rawShadow = 1.0;
+		float fade = 0.0;
+		const float4 params = LocalShadows[slice].Params;
+
+		[branch] if (params.y > 0.0)
+		{
+			fade = params.w;
+			const float2 params2 = LocalShadows[slice].Params2.xy;
+			const float3 shadowPosition = position + (eyePosition - LocalShadows[slice].Origin.xyz) + towardLight * (skinnedReceiver ? params2.y : 0.0);
+			float4 positionLS = LocalShadows[slice].ShadowProj._m00_m10_m20_m30 * shadowPosition.x;
+			positionLS = LocalShadows[slice].ShadowProj._m01_m11_m21_m31 * shadowPosition.y + positionLS;
+			positionLS = LocalShadows[slice].ShadowProj._m02_m12_m22_m32 * shadowPosition.z + positionLS;
+			positionLS += LocalShadows[slice].ShadowProj._m03_m13_m23_m33;
+			rawShadow = SampleLocalShadow(LocalShadowMaps, samp, slice, positionLS, params, params2.x, noise,
+				SharedData::lightLimitFixSettings.LocalShadowTexelSize, SharedData::lightLimitFixSettings.LocalShadowSamples, SharedData::lightLimitFixSettings.LocalShadowFilterRadius, backHalfShadow);
+		}
+
+		return lerp(1.0, rawShadow, fade);
 	}
 
 	// For receivers that skip a caster until it is cached: fades in the whole light, not just its shadow.
