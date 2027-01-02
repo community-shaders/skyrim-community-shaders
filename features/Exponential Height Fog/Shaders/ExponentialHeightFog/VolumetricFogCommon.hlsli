@@ -284,10 +284,10 @@ namespace ExponentialHeightFog
 		return density * 0.001f * max(column, 0.0f);
 	}
 
-	float EvaluateHeightFogLightTransmittance(float3 positionWS, float3 cameraWS, float3 lightDirection)
+	float EvaluateHeightFogLightTransmittance(float3 positionWS, float3 cameraWS, float3 lightDirection, bool volumetric)
 	{
 		const SharedData::ExponentialHeightFogSettings fog = SharedData::exponentialHeightFogSettings;
-		const float scale = fog.volumetricFogEnabled ? fog.volumetricFogExtinctionScale * 0.5f : 0.48045301392f;
+		const float scale = volumetric ? fog.volumetricFogExtinctionScale * 0.5f : 0.48045301392f;
 		if (scale <= 0.0f || fog.sunlightAttenuationAmount <= 0.0f || max(fog.fogDensity, fog.fogDensity2) <= 0.0f)
 			return 1.0f;
 		float height = positionWS.z + cameraWS.z;
@@ -316,6 +316,11 @@ namespace ExponentialHeightFog
 		const float transmittance = exp(-min(scale * opticalDepth, 80.0f));
 		return lerp(1.0f, transmittance, saturate(fog.sunlightAttenuationAmount));
 	}
+	float EvaluateHeightFogLightTransmittance(float3 positionWS, float3 cameraWS, float3 lightDirection)
+	{
+		return EvaluateHeightFogLightTransmittance(positionWS, cameraWS, lightDirection, SharedData::exponentialHeightFogSettings.volumetricFogEnabled != 0);
+	}
+
 }
 
 #endif

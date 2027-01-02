@@ -147,7 +147,13 @@ float3 ComputeDirectionalLightColor(float3 positionWS)
 		}
 	}
 #endif
-	return dirLightColor * ExponentialHeightFog::EvaluateHeightFogLightTransmittance(positionWS, FrameBuffer::CameraPosAdjust.xyz, lightDirection);
+#ifdef VIEW_ATMOSPHERE_INJECTION
+	const bool volumetric = SharedData::exponentialHeightFogSettings.volumetricFogEnabled != 0;
+#else
+	// This fills the fog's own volumes. The shared switch is still off for their first run, whose result is the next ones' history.
+	const bool volumetric = true;
+#endif
+	return dirLightColor * ExponentialHeightFog::EvaluateHeightFogLightTransmittance(positionWS, FrameBuffer::CameraPosAdjust.xyz, lightDirection, volumetric);
 }
 
 #if defined(LIGHT_LIMIT_FIX)
