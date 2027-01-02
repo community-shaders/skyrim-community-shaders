@@ -362,8 +362,9 @@ namespace CrashDump
 					break;
 				Sleep(50);
 			}
-			// The frames stop because of the crash, so they are not a hang.
-			HangWatchdog::Ignore();
+			// The frames stop because of the crash, so they are not a hang. Every other call is under or beside an outermost one, which has said so.
+			if (outermost)
+				HangWatchdog::Ignore();
 			if (a_exception && a_exception->ExceptionRecord && !unhandledReported.exchange(true)) {
 				const auto& record = *a_exception->ExceptionRecord;
 				const bool overflow = record.ExceptionCode == EXCEPTION_STACK_OVERFLOW;
@@ -385,13 +386,11 @@ namespace CrashDump
 			else if (previousFilter)
 				result = previousFilter(a_exception);
 			// A filter has the thread go on, so the process lives and the next crash is handled like the first.
-			if (result == EXCEPTION_CONTINUE_EXECUTION) {
+			if (result == EXCEPTION_CONTINUE_EXECUTION && outermost) {
+				passedOn.store(false);
+				unhandledReported.store(false);
 				HangWatchdog::Ignore(false);
-				if (outermost) {
-					passedOn.store(false);
-					unhandledReported.store(false);
-					crashingThread.store(0);
-				}
+				crashingThread.store(0);
 			}
 			return result;
 		}
