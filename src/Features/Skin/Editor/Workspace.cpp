@@ -187,7 +187,9 @@ void Skin::ShowActor(const Editor::Shown& a_shown, Editor::Source a_source)
 		const auto& target = a_shown.target;
 		if (!(target == editor.draftTarget) || !editor.draftTarget) {
 			editor.draftTarget = target;
-			const auto* saved = target ? SkinCharacters::Find(*SkinCharacters::Get(), target.key) : nullptr;
+			// Held, since a save on the file lane publishes new ones.
+			const auto characters = SkinCharacters::Get();
+			const auto* saved = target ? SkinCharacters::Find(*characters, target.key) : nullptr;
 			editor.character = editor.characterBaseline = saved ? saved->customization : SkinCharacters::Customization{};
 			if (!saved)
 				editor.character.name = editor.characterBaseline.name = editor.actorName;

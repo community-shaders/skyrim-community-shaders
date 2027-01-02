@@ -308,9 +308,8 @@ void Skin::DrawTextureChannels(const SkinMaterials::Material& a_material)
 	const auto key = path + std::to_string(editor.channel);
 	if (editor.thumbnailKey != key) {
 		editor.thumbnailKey = key;
-		if (path.empty())
-			editor.thumbnail = {};
-		else
+		editor.thumbnail = {};
+		if (!path.empty())
 			RunJob([path, channel = editor.channel, key]() -> EditorResult { return [key, thumbnail = ChannelPreview(path, channel)](Skin& a_skin) {
 																				 if (a_skin.editor.thumbnailKey == key)
 																					 a_skin.editor.thumbnail = thumbnail;
@@ -322,7 +321,7 @@ void Skin::DrawTextureChannels(const SkinMaterials::Material& a_material)
 	if (editor.thumbnail.view) {
 		const float size = std::min(256.0f * Util::GetUIScale(), ImGui::GetContentRegionAvail().x);
 		ImGui::Image(reinterpret_cast<ImTextureID>(editor.thumbnail.view.get()), ImVec2(size, size));
-	} else {
+	} else if (path.empty()) {
 		Util::Text::Disabled("%s", T("feature.skin.no_per_material_dds_dependency", "No per-material DDS dependency"));
 	}
 	if (Util::Button(T("feature.skin.check_dependencies", "Check dependencies"))) {

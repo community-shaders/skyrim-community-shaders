@@ -117,6 +117,7 @@ void Skin::DrawDebugSection()
 	// The game side's textures are its own, so the page reads the file itself.
 	bool waiting = false;
 	const auto detail = debugTextures.Find(settings.DetailTexture, waiting);
+	debugTextures.Prune();
 	if (!detail || !detail->view)
 		return;
 

@@ -106,7 +106,8 @@ namespace SkinEditor
 		Refresh(a_state, a_suffix);
 		const auto& shown = a_state.shown;
 		ImGui::TextUnformatted(T("feature.skin.browser_title", "Game Data folder, as the game sees it"));
-		ImGui::TextDisabled("%s/", a_state.directory.c_str());
+		// The folder whose entries are listed below: the next one's may still be read.
+		ImGui::TextDisabled("%s/", (shown.directory.empty() ? a_state.directory : shown.directory).c_str());
 		ImGui::BeginDisabled(a_state.directory == Root);
 		if (Util::Button(T("feature.skin.browser_up", "Up")))
 			Enter(a_state, Parent(a_state.directory));

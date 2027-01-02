@@ -391,7 +391,9 @@ void Skin::DrawLayerNote()
 		Util::AddTooltip(T("feature.skin.record_fingerprint", "Record which version of this texture the material was made for"));
 		return;
 	}
-	const auto* saved = SkinCharacters::Find(*SkinCharacters::Get(), editor.draftTarget.key);
+	// Held, since a save on the file lane publishes new ones.
+	const auto characters = SkinCharacters::Get();
+	const auto* saved = SkinCharacters::Find(*characters, editor.draftTarget.key);
 	ImGui::AlignTextToFramePadding();
 	Util::Text::Secondary("%s", T("feature.skin.saves_to", "Saves to"));
 	ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
