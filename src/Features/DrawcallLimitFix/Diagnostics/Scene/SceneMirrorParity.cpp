@@ -86,6 +86,35 @@ namespace DCLF::Diagnostics
 			return live;
 		}
 
+		/**
+		 * @brief a_property's record for the probe, its material read under a reference, since another thread may swap and free it meanwhile.
+		 * A property whose material gave no reference is left out: its record would lack the material's values.
+		 */
+		void CaptureLiveProperty(const RE::BSShaderProperty& a_property, SceneCapture::Records& a_out)
+		{
+			using Property = SceneCapture::PropertyRecord;
+			constexpr std::uint32_t kAll = ~0u;
+			auto update = SceneCapture::CapturePropertyFields(a_property, kAll);
+			if (update.fields == kAll)
+				a_out.properties.push_back(std::move(std::get<Property>(update.record)));
+		}
+
+		/** @brief a_geometry's records, without what its type's feature copies. Main thread. */
+		void CaptureLive(const RE::BSGeometry& a_geometry, SceneCapture::Records& a_out)
+		{
+			a_out.nodes.push_back(SceneCapture::CaptureNode(a_geometry));
+			a_out.geometries.push_back(SceneCapture::CaptureGeometry(a_geometry, false));
+			const auto& g = a_out.geometries.back();
+			const auto hold = [](const void* a_object) { return RE::NiPointer<RE::NiRefObject>(static_cast<RE::NiRefObject*>(const_cast<void*>(a_object))); };  // lifetime-ok: the live geometry holds it until this takes its own
+			const auto property = hold(g.property), layer = hold(g.layerProperty), alpha = hold(g.alpha);
+			if (property)
+				CaptureLiveProperty(*static_cast<const RE::BSShaderProperty*>(g.property), a_out);  // lifetime-ok: held above
+			if (layer)
+				CaptureLiveProperty(*static_cast<const RE::BSShaderProperty*>(g.layerProperty), a_out);  // lifetime-ok: held above
+			if (alpha)
+				a_out.alphas.push_back(SceneCapture::CaptureAlpha(*static_cast<const RE::NiAlphaProperty*>(g.alpha)));  // lifetime-ok: held above
+		}
+
 		/** @brief Settles the last probe's pending differences first. */
 		void Check(const SceneMirror& a_mirror, const MirrorProbe& a_probe)
 		{
@@ -114,6 +143,10 @@ namespace DCLF::Diagnostics
 					if ((differ & SceneCapture::GeometryRecord::kRenderer) && Extensions::GeometryTypeContributionOf(a_live.type).paletteUnits)
 						differ = a_mirror->Differ(WithQuadsOf(a_live, *a_mirror));
 				}
+				// An update since the last check may be newer than the probe, and the mirror right. The next probe of the object compares these again.
+				const auto key = reinterpret_cast<std::uintptr_t>(a_live.key) | a_type;
+				if (const auto written = m.eventFields.find(key); written != m.eventFields.end())
+					differ &= ~written->second;
 				if (!differ)
 					return;
 				std::string what = fmt::format("{} {} '{}': {}", SceneMirror::kTypeNames[a_type], a_live.key, a_name ? a_name : "", a_fields(differ));
@@ -159,7 +192,7 @@ namespace DCLF::Diagnostics
 							fmt::join(a_live.landBlend, " "), a_mirror->capturedFrame, a_mirror->thread, writer,
 							a_mirror->writtenFrame, SceneRenderer::SceneClock::Step());
 				}
-				auto& p = pending[reinterpret_cast<std::uintptr_t>(a_live.key) | a_type];
+				auto& p = pending[key];
 				p.type = a_type;
 				p.fields |= differ;
 				if (const auto owner = a_probe.owners.find(a_live.key); owner != a_probe.owners.end())
@@ -294,7 +327,7 @@ namespace DCLF::Diagnostics
 						root = at;
 					}
 				const auto properties = records.properties.size(), alphas = records.alphas.size();
-				SceneCapture::CaptureLeaf(*geometry, records, nullptr, nullptr, false);
+				CaptureLive(*geometry, records);
 				if (owner) {
 					probe->owners.emplace(geometry, owner);
 					for (auto i = properties; i < records.properties.size(); ++i)

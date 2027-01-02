@@ -201,13 +201,21 @@ namespace DCLF::Diagnostics::PlayerParity
 	}
 
 	std::shared_ptr<const Offenders> Current() { return published.load(std::memory_order_acquire); }
-	void Clear() { clearPending.store(true, std::memory_order_release); }
+	void Clear()
+	{
+		if (Active()) {
+			clearPending.store(true, std::memory_order_release);
+			return;
+		}
+		// No check comes while the monitor is off. The coordinator's table starts over when it is turned on again.
+		published.store(std::make_shared<const Offenders>(), std::memory_order_release);
+	}
 
-	std::string WriteReport(const std::filesystem::path& a_path)
+	ReportResult WriteReport(const std::filesystem::path& a_path)
 	{
 		std::ofstream out(a_path);
 		if (!out)
-			return fmt::format("could not write {}", Util::PathHelpers::ToUtf8(a_path));
+			return { false, fmt::format("could not write {}", Util::PathHelpers::ToUtf8(a_path)) };
 
 		const auto offenders = Current();
 		out << fmt::format("Community Shaders {} (build {}), Drawcall Limit Fix compatibility monitor report\n", Plugin::VERSION.string(), Plugin::BUILD_DESCRIBE);
@@ -223,8 +231,14 @@ namespace DCLF::Diagnostics::PlayerParity
 				offender.references > 1 ? fmt::format(" and {} other references sharing it", offender.references - 1) : "", named.plugin,
 				named.lastPlugin.empty() ? "" : fmt::format(" (last edited by {})", named.lastPlugin), offender.count, offender.firstFrame, offender.lastFrame, offender.example);
 		}
+		// A full disk shows only once the last bytes are out.
+		out.close();
+		if (!out) {
+			logger::error("[DCLF] compatibility monitor: writing the report to {} failed", Util::PathHelpers::ToUtf8(a_path));
+			return { false, fmt::format("writing {} failed", Util::PathHelpers::ToUtf8(a_path)) };
+		}
 		logger::info("[DCLF] compatibility monitor: report written to {}", Util::PathHelpers::ToUtf8(a_path));
-		return Util::PathHelpers::ToUtf8(a_path);
+		return { true, Util::PathHelpers::ToUtf8(a_path) };
 	}
 
 #	define I18N_KEY_PREFIX "feature.dclf.compat_monitor."

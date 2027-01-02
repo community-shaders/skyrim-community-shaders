@@ -19,7 +19,14 @@ namespace DCLF::Diagnostics
 		std::unique_ptr<basic_telemetry::Session> session;
 		std::filesystem::path telemetryDirectory;
 
-		void WriteStalls(const basic_telemetry::SessionSnapshot& a_snapshot, const std::filesystem::path& a_dir)
+		/** @brief Closes a_file. False when any of its writes failed. */
+		bool Finish(std::ofstream& a_file)
+		{
+			a_file.close();
+			return !a_file.fail();
+		}
+
+		bool WriteStalls(const basic_telemetry::SessionSnapshot& a_snapshot, const std::filesystem::path& a_dir)
 		{
 			std::unordered_map<basic_telemetry::StableId, std::string> names;
 			for (const auto& definition : a_snapshot.scopeDefinitions)
@@ -31,9 +38,10 @@ namespace DCLF::Diagnostics
 				       << event.inclusiveNs << ',' << event.threadCpuNs << ',' << event.nonRunningNs << '\n';
 			if (a_snapshot.droppedEvents || a_snapshot.droppedContendedScopeSamples)
 				logger::warn("[DCLF] telemetry: dropped {} stall events and {} contended scope samples", a_snapshot.droppedEvents, a_snapshot.droppedContendedScopeSamples);
+			return Finish(stalls);
 		}
 
-		void WriteThreads(const std::filesystem::path& a_dir)
+		bool WriteThreads(const std::filesystem::path& a_dir)
 		{
 			auto rows = basic_telemetry::TakeTallies();
 			std::ranges::sort(rows, [](const auto& a, const auto& b) { return a.threadId != b.threadId ? a.threadId < b.threadId : a.totalNs > b.totalNs; });
@@ -42,21 +50,25 @@ namespace DCLF::Diagnostics
 			for (const auto& row : rows)
 				out << row.threadId << ",\"" << row.thread << "\",\"" << row.scope << "\"," << row.count << ',' << row.totalNs << ',' << row.maxNs << ','
 				    << row.topLevelNs << '\n';
+			return Finish(out);
 		}
 
 	}
 
-	void StopTelemetry()
+	bool StopTelemetry()
 	{
 		if (!session)
-			return;
+			return true;
 		basic_telemetry::talliesRecording.store(false, std::memory_order_relaxed);
 		const auto snapshot = session->Snapshot();
 		session.reset();
 		std::error_code error;
 		std::filesystem::create_directories(telemetryDirectory, error);
-		WriteStalls(snapshot, telemetryDirectory);
-		WriteThreads(telemetryDirectory);
+		const bool stalls = WriteStalls(snapshot, telemetryDirectory), threads = WriteThreads(telemetryDirectory);
+		if (stalls && threads)
+			return true;
+		logger::error("[DCLF] telemetry: its files could not be written{}{}", error ? ": " : "", error ? error.message() : std::string());
+		return false;
 	}
 
 	void StartTelemetry(const std::filesystem::path& a_directory)

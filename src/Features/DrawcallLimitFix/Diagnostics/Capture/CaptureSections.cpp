@@ -119,16 +119,16 @@ namespace DCLF::CaptureSections
 				on = true;
 				Diagnostics::StartTelemetry(a_context.Folder("telemetry"));
 			}
-			void End(Context&) override { Stop(); }
+			void End(Context&) override
+			{
+				if (!Stop())
+					throw std::runtime_error("the telemetry files could not be written");
+			}
 			void Cancel() override { Stop(); }
 			bool Armed() const override { return on; }
 
 		private:
-			void Stop()
-			{
-				if (std::exchange(on, false))
-					Diagnostics::StopTelemetry();
-			}
+			bool Stop() { return !std::exchange(on, false) || Diagnostics::StopTelemetry(); }
 			bool on = false;
 		};
 
@@ -211,9 +211,10 @@ namespace DCLF::CaptureSections
 		public:
 			void Begin(Context& a_context) override
 			{
-				if (Diagnostics::PlayerParity::Active())
-					a_context.Note("compat.txt", "ok: " + Diagnostics::PlayerParity::WriteReport(a_context.Folder() / "compat.txt"));
-				else
+				if (Diagnostics::PlayerParity::Active()) {
+					const auto report = Diagnostics::PlayerParity::WriteReport(a_context.Folder() / "compat.txt");
+					a_context.Note("compat.txt", (report.written ? "ok: " : "failed: ") + report.text);
+				} else
 					a_context.Note("compat.txt",
 						Diagnostics::PlayerParity::kBuilt ? "skipped: the compatibility monitor is off" : "skipped: this build leaves the compatibility monitor out");
 			}

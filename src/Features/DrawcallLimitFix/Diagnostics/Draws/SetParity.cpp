@@ -136,8 +136,9 @@ namespace DCLF::Diagnostics
 			// bit 4 a deferred range's object, which only the colour segment culls.
 			std::vector<std::uint8_t> flags;
 			std::vector<const RE::BSGeometry*> geometry;
-			// Keeps every named geometry alive until the readback.
 			HeldTables<"draw check readback"> tables;
+			// Of the same publication. Keeps every named geometry alive until the readback.
+			HeldRetirement<"draw check readback (retirement)"> retirement;
 			std::vector<std::uint32_t> frustumWords;
 			// The queries the GPU's cull answered, by object (PortalQueries.hlsli): the bound, program and flags it really used.
 			std::vector<std::uint32_t> queries;
@@ -339,7 +340,7 @@ namespace DCLF::Diagnostics
 				const bool depthDrawn = current && (word & Draws::kVisibilityDepthDrawn);
 				const bool colourDrawn = current && (word & Draws::kVisibilityColourDrawn);
 				const std::uint8_t flags = snapshot.flags[o];
-				const auto* geometry = snapshot.geometry[o];  // held by snapshot.tables
+				const auto* geometry = snapshot.geometry[o];  // held by snapshot.retirement
 				const bool member = flags & 1;
 				const bool alpha = flags & 4;
 				counts.judged += current && verdict != 3;
@@ -491,9 +492,12 @@ namespace DCLF::Diagnostics
 		snapshot.tables = Scene::FrameView::Get().AcceptedTables();
 		if (!snapshot.tables)
 			return;
+		snapshot.retirement = Scene::FrameView::Get().InstalledRetirement();
 		if (const auto* draws = DrawsView::Get().InstalledDraws(); draws && draws->tables) {
 			snapshot.otherTables = draws->tables.get() != snapshot.tables.get();
 			snapshot.tables = draws->tables;
+			if (const auto& publication = DrawsView::Get().adoptedSnapshot->publication)
+				snapshot.retirement = publication->retirementHold;
 		}
 		snapshot.cullViewProj = state.depthViewProj;
 		snapshot.ticket = std::exchange(state.ticket, std::nullopt);

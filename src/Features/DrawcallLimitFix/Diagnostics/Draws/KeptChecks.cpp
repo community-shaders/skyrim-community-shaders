@@ -120,14 +120,14 @@ namespace DCLF::Diagnostics
 
 	void CheckShadingSampled(const SceneTables& a_tables)
 	{
-		// A shading row is sampled once, when named. A row still zero at two checks was never sampled and draws with alpha 0.
-		// Frames whose rows are not done are skipped.
+		// A shading row is sampled once, when named. A row still zero at two checks of one object was never sampled and
+		// draws with alpha 0. Frames whose rows are not done are skipped.
 		const auto* shading = FrameValues::Get().ShadingIfDone();
 		if (!shading)
 			return;
 		auto& parity = DrawsState::Get().shading;
 		auto& before = DrawsState::Get().shadingUnsampledBefore;
-		const std::size_t count = std::min(a_tables.objects.size(), a_tables.residentSlot.size());
+		const std::size_t count = std::min({ a_tables.objects.size(), a_tables.residentSlot.size(), a_tables.objectIdentity.size() });
 		before.resize(count, 0);
 		for (std::uint32_t slot = 0; slot < count; ++slot) {
 			const auto& object = a_tables.objects[slot];
@@ -139,11 +139,11 @@ namespace DCLF::Diagnostics
 			}
 			const bool unsampled = resident && (slot >= shading->size() || (*shading)[slot].written == 0);
 			if (resident)
-				parity.Check(!unsampled || !before[slot], [&] {
+				parity.Check(!unsampled || before[slot] != a_tables.objectIdentity[slot], [&] {
 					const auto* geometry = slot < a_tables.objectGeometry.size() ? a_tables.objectGeometry[slot] : nullptr;
 					return fmt::format("slot {} '{}' (flags {:08X})", slot, GeometryName(geometry), a_tables.objects[slot].flags);
 				});
-			before[slot] = unsampled ? 1 : 0;
+			before[slot] = unsampled ? a_tables.objectIdentity[slot] : 0;
 		}
 		parity.Report("sampled shading rows", "UNSAMPLED");
 	}

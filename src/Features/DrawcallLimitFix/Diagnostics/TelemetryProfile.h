@@ -8,6 +8,6 @@ namespace DCLF::Diagnostics
 {
 	/** @brief Starts the session, whose files go to a_directory. Present's thread. */
 	void StartTelemetry(const std::filesystem::path& a_directory);
-	/** @brief Ends the session and writes its files. Does nothing without one. Present's thread. */
-	void StopTelemetry();
+	/** @brief Ends the session and writes its files. Does nothing without one. False when they could not be written, which is logged. Present's thread. */
+	bool StopTelemetry();
 }

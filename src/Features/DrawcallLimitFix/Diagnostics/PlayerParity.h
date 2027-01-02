@@ -82,11 +82,16 @@ namespace DCLF::Diagnostics::PlayerParity
 	/** @brief Any thread. */
 	std::shared_ptr<const Offenders> Current();
 
-	/** @brief At the coordinator's next check. */
+	/** @brief At the coordinator's next check, or at once while the monitor is off. */
 	void Clear();
 
-	/** @brief Returns the path, or why it was not written. Main or render thread. */
-	std::string WriteReport(const std::filesystem::path& a_path);
+	struct ReportResult
+	{
+		bool written = false;
+		std::string text;  // the path, or why it was not written
+	};
+	/** @brief Main or render thread. */
+	ReportResult WriteReport(const std::filesystem::path& a_path);
 
 	void DrawPanel();
 
@@ -100,7 +105,7 @@ namespace DCLF::Diagnostics::PlayerParity
 	inline void NoteCheck() {}
 	inline std::shared_ptr<const Offenders> Current() { return nullptr; }
 	inline void Clear() {}
-	inline std::string WriteReport(const std::filesystem::path&) { return "not written: this build leaves the compatibility monitor out"; }
+	inline ReportResult WriteReport(const std::filesystem::path&) { return { false, "not written: this build leaves the compatibility monitor out" }; }
 	inline void DrawPanel() {}
 #endif
 }

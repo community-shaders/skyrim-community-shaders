@@ -22,9 +22,9 @@ namespace DCLF::Diagnostics
 
 		BuildDrawsLatch colourLatch{};  // the colour commit's last culling latch
 
-		// Resident slots whose shading row no producer sampled (written 0) at two checks running.
+		// Resident slots whose shading row no producer sampled (written 0) at two checks running, for the same object.
 		ParityCounter shading;
-		std::vector<std::uint8_t> shadingUnsampledBefore;  // at the last check
+		std::vector<std::uint64_t> shadingUnsampledBefore;  // at the last check: the object's identity, 0 for a slot that was sampled
 
 		// Kept store checks, each run on its store's thread.
 		struct Kept
