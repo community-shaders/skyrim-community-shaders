@@ -71,8 +71,8 @@ private:
 		int32_t height{};
 
 		bool Valid() const { return width > 0 && height > 0 && width <= kMaxWorldspaceCells && height <= kMaxWorldspaceCells; }
-		/** @brief Whether cellCount is that of these bounds. A worldspace with unusable bounds has an empty file. */
-		bool Holds(size_t cellCount) const { return cellCount == (Valid() ? static_cast<size_t>(width) * height : 0); }
+		/** @brief Whether cellCount is that of these bounds. A worldspace with unusable bounds has an empty file, with a size of 0. */
+		bool Holds(size_t cellCount) const { return Valid() ? cellCount == static_cast<size_t>(width) * height : !cellCount && !width && !height; }
 	};
 
 	/** @brief Of a .wc file. A new label makes files of an older layout count as missing. */
