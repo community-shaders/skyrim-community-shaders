@@ -1,21 +1,21 @@
 #include "TruePBR.h"
+#include "Snapshot/EngineReads.h"
+
+#include "Features/DrawcallLimitFix.h"
 
 #include "Features/ExtendedMaterials.h"
-#include "Features/GrassOptimizations.h"
 
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBRLandscape.h"
 
-#include "Features/InteriorSun.h"
-#include "Features/LinearLighting.h"
-#include "Hooks.h"
 #include "I18n/I18n.h"
+#include "RenderGraph/FileTexture.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Util.h"
 #include "Utils/DebugSection.h"
 #include "Utils/EditorIDCache.h"
-#include "Utils/UI.h"
+#include "Utils/GameThread.h"
 
 #define I18N_KEY_PREFIX "feature.true_pbr."
 
@@ -63,12 +63,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	VertexAOStrength,
 	EnableMicroShadows,
 	MicroShadowStrength);
-
-#define CHECK_PBR_TEXTURE(textureName)                                                                         \
-	if (!(pbrMaterial->textureName)) {                                                                         \
-		logger::warn("[TruePBR] {} missing {}; treating as nonPBR", pbrMaterial->inputFilePath, #textureName); \
-		return false;                                                                                          \
-	}
 
 namespace PNState
 {
@@ -257,20 +251,24 @@ void TruePBR::DrawSettings()
 				ImGui::TreePop();
 			}
 			if (wasEdited) {
-				std::lock_guard lock(BSLightingShaderMaterialPBR::AllMutex);
-				for (auto& [material, extensions] : BSLightingShaderMaterialPBR::All) {
-					if (extensions.textureSetData == selectedPbrTextureSet) {
-						material->ApplyTextureSetData(*extensions.textureSetData);
-					}
-				}
-				std::lock_guard landscapeLock(BSLightingShaderMaterialPBRLandscape::AllMutex);
-				for (auto& [material, textureSets] : BSLightingShaderMaterialPBRLandscape::All) {
-					for (uint32_t textureSetIndex = 0; textureSetIndex < BSLightingShaderMaterialPBRLandscape::NumTiles; ++textureSetIndex) {
-						if (textureSets[textureSetIndex] == selectedPbrTextureSet) {
-							SetupPBRLandscapeTextureParameters(*material, *textureSets[textureSetIndex], textureSetIndex);
+				// A copy: the sliders can change the set again before the write runs.
+				GameThread::Queue("TruePBR: the menu's edit of the live materials", [selected = selectedPbrTextureSet, data = *selectedPbrTextureSet] {
+					std::lock_guard lock(BSLightingShaderMaterialPBR::AllMutex);
+					for (auto& [material, extensions] : BSLightingShaderMaterialPBR::All) {
+						if (extensions.textureSetData == selected) {
+							material->ApplyTextureSetData(data);
 						}
 					}
-				}
+					std::lock_guard landscapeLock(BSLightingShaderMaterialPBRLandscape::AllMutex);
+					for (auto& [material, textureSets] : BSLightingShaderMaterialPBRLandscape::All) {
+						for (uint32_t textureSetIndex = 0; textureSetIndex < BSLightingShaderMaterialPBRLandscape::NumTiles; ++textureSetIndex) {
+							if (textureSets[textureSetIndex] == selected) {
+								const DrawcallLimitFix::MaterialWriteScope written{ material };
+								SetupPBRLandscapeTextureParameters(*material, data, textureSetIndex);
+							}
+						}
+					}
+				});
 			}
 			if (selectedPbrTextureSet != nullptr) {
 				if (Util::Button(T(TKEY("save"), "Save"))) {
@@ -373,13 +371,15 @@ void TruePBR::DrawSettings()
 				ImGui::TreePop();
 			}
 			if (wasEdited) {
-				UpdateMaterialObjectBinding(selectedPbrMaterialObjectName, *selectedPbrMaterialObject);
-				std::lock_guard lock(BSLightingShaderMaterialPBR::AllMutex);
-				for (auto& [material, extensions] : BSLightingShaderMaterialPBR::All) {
-					if (extensions.materialObjectData == selectedPbrMaterialObject) {
-						material->ApplyMaterialObjectData(*extensions.materialObjectData);
+				PublishMaterialObjects();
+				GameThread::Queue("TruePBR: the menu's edit of the live materials", [selected = selectedPbrMaterialObject, data = *selectedPbrMaterialObject] {
+					std::lock_guard lock(BSLightingShaderMaterialPBR::AllMutex);
+					for (auto& [material, extensions] : BSLightingShaderMaterialPBR::All) {
+						if (extensions.materialObjectData == selected) {
+							material->ApplyMaterialObjectData(data);
+						}
 					}
-				}
+				});
 			}
 			if (selectedPbrMaterialObject != nullptr) {
 				if (Util::Button(T(TKEY("material_save"), "Save"))) {
@@ -420,106 +420,38 @@ void TruePBR::RestoreDefaultSettings()
 
 #undef I18N_KEY_PREFIX
 
+namespace
+{
+	TruePBR::HybridMaterial RowOf(const TruePBR::PBRMaterialObjectData& a_data)
+	{
+		const auto& g = a_data.glintParameters;
+		return { a_data.baseColorScale, a_data.roughness, a_data.specularLevel, g.enabled, {},
+			{ g.screenSpaceScale, 40.f - g.logMicrofacetDensity, g.microfacetRoughness, g.densityRandomization } };
+	}
+}
+
 void TruePBR::SetupResources()
 {
 	SetupTextureSetData();
 	// Live materials and geometries retain their config pointers and indices across renderer setup.
 	if (pbrMaterialObjects.empty())
 		SetupMaterialObjectData();
-
-	for (const auto& [editorId, data] : pbrMaterialObjects) {
-		if (!hybridMaterialBuffers[data.bindingIndex])
-			UpdateMaterialObjectBinding(editorId, data);
-	}
+	PublishMaterialObjects();
 }
 
-void TruePBR::Prepass()
+void TruePBR::PublishMaterialObjects()
 {
-	SetupDefaultPBRLandTextureSet();
-
-	auto context = globals::d3d::context;
-	if (!glintsNoiseTexture)
-		SetupGlintsTexture();
-	ID3D11ShaderResourceView* srv = glintsNoiseTexture->srv.get();
-	context->PSSetShaderResources(20, 1, &srv);
-}
-
-void TruePBR::SetupGlintsTexture()
-{
-	constexpr uint noiseTexSize = 128;
-
-	D3D11_TEXTURE2D_DESC tex_desc{
-		.Width = noiseTexSize,
-		.Height = noiseTexSize,
-		.MipLevels = 1,
-		.ArraySize = 1,
-		.Format = DXGI_FORMAT_R32G32B32A32_FLOAT,
-		.SampleDesc = { .Count = 1, .Quality = 0 },
-		.Usage = D3D11_USAGE_DEFAULT,
-		.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS,
-		.CPUAccessFlags = 0,
-		.MiscFlags = 0
-	};
-	D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc = {
-		.Format = tex_desc.Format,
-		.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
-		.Texture2D = {
-			.MostDetailedMip = 0,
-			.MipLevels = 1 }
-	};
-	D3D11_UNORDERED_ACCESS_VIEW_DESC uav_desc = {
-		.Format = tex_desc.Format,
-		.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D,
-		.Texture2D = { .MipSlice = 0 }
-	};
-
-	glintsNoiseTexture = eastl::make_unique<Texture2D>(tex_desc, "TruePBR::GlintsNoise");
-	glintsNoiseTexture->CreateSRV(srv_desc);
-	glintsNoiseTexture->CreateUAV(uav_desc);
-
-	// Compile
-	auto noiseGenProgram = reinterpret_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\Common\\Glints\\noisegen.cs.hlsl", {}, "cs_5_0"));
-	if (!noiseGenProgram) {
-		logger::error("Failed to compile glints noise generation shader!");
+	if (pbrMaterialObjects.empty())
 		return;
-	}
+	auto rows = std::make_shared<HybridMaterials>(pbrMaterialObjects.size());
+	for (const auto& [editorId, data] : pbrMaterialObjects)
+		(*rows)[data.bindingIndex] = RowOf(data);
+	hybridMaterials.store(std::move(rows));
+}
 
-	// Generate the noise
-	{
-		auto context = globals::d3d::context;
-
-		struct OldState
-		{
-			ID3D11ComputeShader* shader;
-			ID3D11UnorderedAccessView* uav[1];
-			ID3D11ClassInstance* instance;
-			UINT numInstances;
-		};
-
-		OldState newer{}, old{};
-		context->CSGetShader(&old.shader, &old.instance, &old.numInstances);
-		context->CSGetUnorderedAccessViews(0, ARRAYSIZE(old.uav), old.uav);
-
-		{
-			newer.uav[0] = glintsNoiseTexture->uav.get();
-			context->CSSetShader(noiseGenProgram, nullptr, 0);
-			context->CSSetUnorderedAccessViews(0, ARRAYSIZE(newer.uav), newer.uav, nullptr);
-			context->Dispatch((noiseTexSize + 31) >> 5, (noiseTexSize + 31) >> 5, 1);
-		}
-
-		context->CSSetShader(old.shader, &old.instance, old.numInstances);
-		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(old.uav), old.uav, nullptr);
-
-		// Release COM objects to prevent memory leaks
-		if (old.shader)
-			old.shader->Release();
-		for (auto& uav : old.uav) {
-			if (uav)
-				uav->Release();
-		}
-	}
-
-	noiseGenProgram->Release();
+void TruePBR::PostSetupResources()
+{
+	glintsNoise = RenderGraph::PublishFileTexture("Data\\Shaders\\Common\\Glints\\noise.dds", kGlintsNoiseId);
 }
 
 void TruePBR::SetupTextureSetData()
@@ -540,39 +472,6 @@ void TruePBR::SetupTextureSetData()
 		} }, enableVerboseJsonLogging);
 }
 
-void TruePBR::ReloadTextureSetData()
-{
-	if (enableVerboseJsonLogging) {
-		logger::info("[TruePBR] reloading PBR texture set configs");
-	}
-
-	PNState::ReadPBRRecordConfigs("Data\\PBRTextureSets", [this](const std::string& editorId, const json& config) {
-		try {
-			if (auto it = pbrTextureSets.find(editorId); it != pbrTextureSets.cend()) {
-				it->second = config;
-			}
-			return true;
-		} catch (const std::exception& e) {
-			logger::error("Failed to deserialize config for {}: {}.", editorId, e.what());
-			return false;
-		} }, enableVerboseJsonLogging);
-
-	std::lock_guard lock(BSLightingShaderMaterialPBR::AllMutex);
-	for (const auto& [material, extensions] : BSLightingShaderMaterialPBR::All) {
-		if (extensions.textureSetData != nullptr) {
-			material->ApplyTextureSetData(*extensions.textureSetData);
-		}
-	}
-	std::lock_guard landscapeLock(BSLightingShaderMaterialPBRLandscape::AllMutex);
-	for (const auto& [material, textureSets] : BSLightingShaderMaterialPBRLandscape::All) {
-		for (uint32_t textureSetIndex = 0; textureSetIndex < BSLightingShaderMaterialPBRLandscape::NumTiles; ++textureSetIndex) {
-			if (textureSets[textureSetIndex] != nullptr) {
-				SetupPBRLandscapeTextureParameters(*material, *textureSets[textureSetIndex], textureSetIndex);
-			}
-		}
-	}
-}
-
 TruePBR::PBRTextureSetData* TruePBR::GetPBRTextureSetData(const RE::TESForm* textureSet)
 {
 	if (textureSet == nullptr) {
@@ -591,61 +490,10 @@ bool TruePBR::IsPBRTextureSet(const RE::TESForm* textureSet)
 	return GetPBRTextureSetData(textureSet) != nullptr;
 }
 
-bool TruePBR::IsHybridPass(uint32_t technique) const
-{
-	constexpr auto mask = static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ProjectedUV) | PassPbrMato;
-	return (technique & mask) == mask;
-}
-
 const RE::BSFixedString& TruePBR::GetMaterialObjectKey() const
 {
-	static const RE::BSFixedString key("CS_PBRMaterialObject");
+	static const RE::BSFixedString key(kMaterialObjectKey);
 	return key;
-}
-
-ID3D11Buffer* TruePBR::GetHybridMaterialBuffer(const RE::BSGeometry* geometry) const
-{
-	if (geometry && !hybridMaterialBuffers.empty()) {
-		const auto* extra = geometry->GetExtraData(GetMaterialObjectKey());
-		if (extra && extra->GetRTTI() == globals::rtti::NiIntegerExtraDataRTTI.get()) {
-			const auto index = static_cast<size_t>(static_cast<const RE::NiIntegerExtraData*>(extra)->value);
-			if (index < hybridMaterialBuffers.size() && hybridMaterialBuffers[index])
-				return hybridMaterialBuffers[index]->CB();
-		}
-	}
-	return nullptr;
-}
-
-void TruePBR::UpdateMaterialObjectBinding(std::string_view editorId, const PBRMaterialObjectData& data)
-{
-	struct alignas(16) Constants
-	{
-		std::array<float, 3> colorScale;
-		float roughness;
-		float specularLevel;
-		uint32_t glintEnabled;
-		uint32_t padding[2];
-		std::array<float, 4> glint;
-	};
-	static_assert(offsetof(Constants, glint) == 32);
-	static_assert(sizeof(Constants) == 48);
-	const auto& g = data.glintParameters;
-	const Constants constants{ data.baseColorScale, data.roughness, data.specularLevel, g.enabled, {},
-		{ g.screenSpaceScale, 40.f - g.logMicrofacetDensity, g.microfacetRoughness, g.densityRandomization } };
-	auto& binding = hybridMaterialBuffers[data.bindingIndex];
-	try {
-		if (binding) {
-			binding->Update(constants);
-			return;
-		}
-
-		// A non-null slot makes the pass eligible for hybrid lighting. Publish only after the first upload.
-		auto buffer = std::make_unique<ConstantBuffer>(ConstantBufferDesc<Constants>(), "TruePBR::HybridMaterialObject");
-		buffer->Update(constants);
-		binding = std::move(buffer);
-	} catch (const std::exception& e) {
-		logger::warn("[TruePBR] Failed to upload hybrid material object {}: {}", editorId, e.what());
-	}
 }
 
 void TruePBR::SetupMaterialObjectData()
@@ -665,7 +513,6 @@ void TruePBR::SetupMaterialObjectData()
 			return false;
 		} }, enableVerboseJsonLogging);
 
-	hybridMaterialBuffers.resize(pbrMaterialObjects.size());
 	int32_t index = 0;
 	for (auto& [_, data] : pbrMaterialObjects)
 		data.bindingIndex = index++;
@@ -769,69 +616,25 @@ namespace Permutations
 
 		return GenerateFlagPermutations(flags, constantFlags);
 	}
-
-	std::unordered_set<uint32_t> GeneratePBRGrassPixelPermutations()
-	{
-		using enum SIE::ShaderCache::GrassShaderFlags;
-
-		constexpr std::array flags{ AlphaTest };
-		constexpr std::array materialFlags{ AlphaTest, PbrNoFuzz };
-		constexpr uint32_t constantFlags = static_cast<uint32_t>(SIE::ShaderCache::GrassShaderTechniques::TruePbr);
-
-		std::unordered_set<uint32_t> result = GenerateFlagPermutations(flags, constantFlags);
-		result.merge(GenerateFlagPermutations(materialFlags, constantFlags | static_cast<uint32_t>(PbrNoDisplacement)));
-		result.merge(GenerateFlagPermutations(flags, constantFlags | static_cast<uint32_t>(SimpleShading)));
-
-		return result;
-	}
 }
 
 void TruePBR::GenerateShaderPermutations(RE::BSShader* shader)
 {
 	auto state = globals::state;
-	auto shaderCache = globals::shaderCache;
 	if (shader->shaderType == RE::BSShader::Type::Lighting) {
 		const auto pixelPermutations = Permutations::GeneratePBRLightingPixelPermutations();
 		for (auto descriptor : pixelPermutations) {
 			auto vertexShaderDesriptor = descriptor;
 			auto pixelShaderDescriptor = descriptor;
 			state->ModifyShaderLookup(*shader, vertexShaderDesriptor, pixelShaderDescriptor);
-			std::ignore = shaderCache->GetPixelShader(*shader, pixelShaderDescriptor, true);
+			DrawcallLimitFix::QueueStartupStages(*shader, true, pixelShaderDescriptor);
 		}
 	} else if (shader->shaderType == RE::BSShader::Type::Utility) {
 		for (auto descriptor : Permutations::GeneratePBRUtilityPixelPermutations()) {
-			std::ignore = shaderCache->GetPixelShader(*shader, descriptor, true);
-		}
-	} else if (shader->shaderType == RE::BSShader::Type::Grass && globals::features::grassOptimizations.loaded) {
-		for (auto descriptor : Permutations::GeneratePBRGrassPixelPermutations()) {
-			std::ignore = shaderCache->GetPixelShader(*shader, descriptor, true);
+			DrawcallLimitFix::QueueStartupStages(*shader, true, descriptor);
 		}
 	}
 }
-
-struct ExtendedRendererState
-{
-	static constexpr uint32_t NumPSTextures = 12;
-	static constexpr uint32_t FirstPSTexture = 80;
-
-	uint32_t PSResourceModifiedBits = 0;
-	std::array<ID3D11ShaderResourceView*, NumPSTextures> PSTexture;
-
-	void SetPSTexture(size_t textureIndex, RE::BSGraphics::Texture* newTexture)
-	{
-		auto* resourceView = newTexture ? REX::W32::AsReal(newTexture->resourceView) : nullptr;
-		//if (PSTexture[textureIndex] != resourceView)
-		{
-			PSTexture[textureIndex] = resourceView;
-			PSResourceModifiedBits |= (1 << textureIndex);
-		}
-	}
-
-	ExtendedRendererState()
-	{
-		std::fill(PSTexture.begin(), PSTexture.end(), nullptr);
-	}
-} extendedRendererState;
 
 struct BSLightingShaderProperty_LoadBinary
 {
@@ -942,25 +745,12 @@ struct BSLightingShaderProperty_LoadBinary
 	static inline REL::Relocation<decltype(thunk)> func;
 };
 
-static bool IsPBRShaderProperty(const RE::BSShaderProperty* property)
+bool TruePBR::IsPBRShaderProperty(const RE::BSShaderProperty* property)
 {
 	// A plugin can swap a PBR property's material for a vanilla one with the same feature and leave the flag set.
 	const auto* material = property->material;
 	return property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting) &&
 	       (IsMaterialOfType<BSLightingShaderMaterialPBR>(material) || IsMaterialOfType<BSLightingShaderMaterialPBRLandscape>(material));
-}
-
-/** @brief False when BSLightingShader_SetupMaterial would cast the material to the other PBR class; vanilla picks the technique from property flags. */
-static bool PBRMaterialMatchesTechnique(SIE::ShaderCache::LightingShaderTechniques technique, bool landscapeMaterial)
-{
-	using enum SIE::ShaderCache::LightingShaderTechniques;
-	if (technique == MTLand || technique == MTLandLODBlend) {
-		return landscapeMaterial;
-	}
-	if (technique == None || technique == TreeAnim) {
-		return !landscapeMaterial;
-	}
-	return true;
 }
 
 /** @brief Returns the values of a NiFloatsExtraData block, or an empty span when it is absent or malformed. */
@@ -985,7 +775,7 @@ struct BSLightingShaderProperty_PostLinkObject
 	static void thunk(RE::BSLightingShaderProperty* property, RE::NiStream& stream)
 	{
 		func(property, stream);
-		if (!IsPBRShaderProperty(property)) {
+		if (!TruePBR::IsPBRShaderProperty(property)) {
 			return;
 		}
 
@@ -1030,469 +820,11 @@ struct BSLightingShaderProperty_PostLinkObject
 	static inline REL::Relocation<decltype(thunk)> func;
 };
 
-struct BSLightingShaderProperty_GetRenderPasses
-{
-	static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, std::uint32_t renderFlags, RE::BSShaderAccumulator* accumulator)
-	{
-		auto renderPasses = func(property, geometry, renderFlags, accumulator);
-		if (renderPasses == nullptr) {
-			return renderPasses;
-		}
-
-		const auto issEnabledAndInteriorWithSun = globals::features::interiorSun.loaded && globals::features::interiorSun.isInteriorWithSun;
-
-		const bool isPbr = IsPBRShaderProperty(property);
-		const bool isPbrLandscape = isPbr && IsMaterialOfType<BSLightingShaderMaterialPBRLandscape>(property->material);
-		const bool hybrid = !isPbr && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kProjectedUV) &&
-		                    globals::features::truePBR.GetHybridMaterialBuffer(geometry);
-
-		auto currentPass = renderPasses->head;
-		while (currentPass != nullptr) {
-			if (currentPass->shader->shaderType == RE::BSShader::Type::Lighting) {
-				auto lightingTechnique = currentPass->passEnum - SIE::ShaderCache::LightingTechniqueStart;
-				auto lightingFlags = lightingTechnique & ~(~0u << 24);
-				auto lightingType = SIE::ShaderCache::GetLightingPassTechnique(currentPass->passEnum);
-				lightingFlags &= ~(static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::TruePbr) | TruePBR::PassPbrMato);
-				if (isPbr && PBRMaterialMatchesTechnique(lightingType, isPbrLandscape)) {
-					lightingFlags |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::TruePbr);
-					lightingFlags &= ~static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Specular);
-					if (isPbrLandscape) {
-						auto* material = static_cast<BSLightingShaderMaterialPBRLandscape*>(property->material);
-						if (material->HasGlint()) {
-							lightingFlags |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::AnisoLighting);
-						}
-					} else {
-						auto* material = static_cast<BSLightingShaderMaterialPBR*>(property->material);
-						if (material->glintParameters.enabled || (property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kProjectedUV) && material->projectedMaterialGlintParameters.enabled)) {
-							lightingFlags |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::AnisoLighting);
-						}
-					}
-				} else if (hybrid && (lightingFlags & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ProjectedUV))) {
-					using enum SIE::ShaderCache::LightingShaderTechniques;
-					// Parallax and multilayer techniques use the projection texture slots themselves.
-					if (lightingType == None || lightingType == Glowmap || lightingType == Envmap || lightingType == TreeAnim ||
-						lightingType == LODObjects || lightingType == LODObjectHD)
-						lightingFlags |= TruePBR::PassPbrMato;
-				}
-
-				if (issEnabledAndInteriorWithSun)
-					lightingFlags |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ShadowDir) | static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::DefShadow);
-
-				lightingTechnique = (static_cast<uint32_t>(lightingType) << 24) | lightingFlags;
-				currentPass->passEnum = lightingTechnique + SIE::ShaderCache::LightingTechniqueStart;
-			}
-			currentPass = currentPass->next;
-		}
-
-		return renderPasses;
-	}
-	static inline REL::Relocation<decltype(thunk)> func;
-};
-
-struct BSLightingShaderProperty_GetRenderPasses_LocalMap
-{
-	static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, std::uint32_t renderFlags, RE::BSShaderAccumulator* accumulator)
-	{
-		auto renderPasses = func(property, geometry, renderFlags, accumulator);
-		if (renderPasses == nullptr || !IsPBRShaderProperty(property)) {
-			return renderPasses;
-		}
-
-		for (auto* pass = renderPasses->head; pass != nullptr; pass = pass->next) {
-			if (pass->shader->shaderType == RE::BSShader::Type::Utility) {
-				constexpr uint32_t UtilityTechniqueStart = 0x2B;
-				auto utilityTechnique = pass->passEnum - UtilityTechniqueStart;
-				if (utilityTechnique & static_cast<uint32_t>(SIE::ShaderCache::UtilityShaderFlags::RenderBaseTexture)) {
-					utilityTechnique |= static_cast<uint32_t>(SIE::ShaderCache::UtilityShaderFlags::TruePbr);
-					pass->passEnum = utilityTechnique + UtilityTechniqueStart;
-				}
-			}
-		}
-
-		return renderPasses;
-	}
-	static inline REL::Relocation<decltype(thunk)> func;
-};
-
 static bool HasDisplacementTexture(const BSLightingShaderMaterialPBR* material)
 {
 	return material->displacementTexture != nullptr &&
-	       material->displacementTexture != globals::game::graphicsState->GetRuntimeData().defaultTextureBlack;
+	       material->displacementTexture != CS_ENGINE_READ(GraphicsState, globals::game::graphicsState)->GetRuntimeData().defaultTextureBlack;
 }
-
-/** @brief True when slot 4 green is explicitly enabled and its texture is available. */
-static bool HasFuzzRoughnessTexture(const BSLightingShaderMaterialPBR* material)
-{
-	if (!material->fuzzRoughnessTexture || material->displacementTexture == globals::game::graphicsState->GetRuntimeData().defaultTextureBlack) {
-		return false;
-	}
-
-	const auto* texture = material->displacementTexture.get();
-	return texture != nullptr && texture->rendererTexture != nullptr && texture->rendererTexture->resourceView != nullptr;
-}
-
-bool TruePBR::BSLightingShader_SetupMaterial(RE::BSLightingShader* shader, RE::BSLightingShaderMaterialBase const* material)
-{
-	using enum SIE::ShaderCache::LightingShaderTechniques;
-
-	const auto& lightingPSConstants = ShaderConstants::LightingPS::Get();
-
-	auto lightingFlags = shader->currentRawTechnique & ~(~0u << 24);
-	auto lightingType = SIE::ShaderCache::GetLightingTechnique(shader->currentRawTechnique);
-	if (!(lightingType == LODLand || lightingType == LODLandNoise) && (lightingFlags & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::TruePbr))) {
-		auto shadowState = globals::game::shadowState;
-		auto renderer = globals::game::renderer;
-		auto graphicsState = globals::game::graphicsState;
-		auto smState = globals::game::smState;
-
-		RE::BSGraphics::Renderer::PrepareVSConstantGroup(RE::BSGraphics::ConstantGroupLevel::PerMaterial);
-		RE::BSGraphics::Renderer::PreparePSConstantGroup(RE::BSGraphics::ConstantGroupLevel::PerMaterial);
-
-		if (lightingType == MTLand || lightingType == MTLandLODBlend) {
-			auto* pbrMaterial = static_cast<const BSLightingShaderMaterialPBRLandscape*>(material);
-
-			constexpr size_t NormalStartIndex = 7;
-
-			for (uint32_t textureIndex = 0; textureIndex < BSLightingShaderMaterialPBRLandscape::NumTiles; ++textureIndex) {
-				if (pbrMaterial->landscapeBaseColorTextures[textureIndex] != nullptr) {
-					shadowState->SetPSTexture(textureIndex, pbrMaterial->landscapeBaseColorTextures[textureIndex]->rendererTexture);
-					shadowState->SetPSTextureAddressMode(textureIndex, RE::BSGraphics::TextureAddressMode::kWrapSWrapT);
-					shadowState->SetPSTextureFilterMode(textureIndex, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-				}
-				if (pbrMaterial->landscapeNormalTextures[textureIndex] != nullptr) {
-					const uint32_t normalTextureIndex = NormalStartIndex + textureIndex;
-					shadowState->SetPSTexture(normalTextureIndex, pbrMaterial->landscapeNormalTextures[textureIndex]->rendererTexture);
-					shadowState->SetPSTextureAddressMode(normalTextureIndex, RE::BSGraphics::TextureAddressMode::kWrapSWrapT);
-					shadowState->SetPSTextureFilterMode(normalTextureIndex, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-				}
-				if (pbrMaterial->landscapeDisplacementTextures[textureIndex] != nullptr) {
-					extendedRendererState.SetPSTexture(textureIndex, pbrMaterial->landscapeDisplacementTextures[textureIndex]->rendererTexture);
-				}
-				if (pbrMaterial->landscapeRMAOSTextures[textureIndex] != nullptr) {
-					extendedRendererState.SetPSTexture(BSLightingShaderMaterialPBRLandscape::NumTiles + textureIndex, pbrMaterial->landscapeRMAOSTextures[textureIndex]->rendererTexture);
-				}
-			}
-
-			if (pbrMaterial->terrainOverlayTexture != nullptr) {
-				shadowState->SetPSTexture(13, pbrMaterial->terrainOverlayTexture->rendererTexture);
-				shadowState->SetPSTextureAddressMode(13, RE::BSGraphics::TextureAddressMode::kClampSClampT);
-				shadowState->SetPSTextureFilterMode(13, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-			}
-
-			if (pbrMaterial->terrainNoiseTexture != nullptr) {
-				shadowState->SetPSTexture(15, pbrMaterial->terrainNoiseTexture->rendererTexture);
-				shadowState->SetPSTextureAddressMode(15, RE::BSGraphics::TextureAddressMode::kWrapSWrapT);
-				shadowState->SetPSTextureFilterMode(15, RE::BSGraphics::TextureFilterMode::kBilinear);
-			}
-
-			{
-				uint32_t flags = 0;
-				for (uint32_t textureIndex = 0; textureIndex < BSLightingShaderMaterialPBRLandscape::NumTiles; ++textureIndex) {
-					if (pbrMaterial->isPbr[textureIndex]) {
-						flags |= (1 << textureIndex);
-						if (pbrMaterial->landscapeDisplacementTextures[textureIndex] != nullptr && pbrMaterial->landscapeDisplacementTextures[textureIndex] != graphicsState->GetRuntimeData().defaultTextureBlack) {
-							flags |= (1 << (BSLightingShaderMaterialPBRLandscape::NumTiles + textureIndex));
-						}
-						if (pbrMaterial->glintParameters[textureIndex].enabled) {
-							flags |= (1 << (2 * BSLightingShaderMaterialPBRLandscape::NumTiles + textureIndex));
-						}
-					}
-				}
-				shadowState->SetPSConstant(flags, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.PBRFlags);
-			}
-
-			{
-				const size_t PBRParamsStartIndex = lightingPSConstants.PBRParams1;
-				const size_t GlintParametersStartIndex = lightingPSConstants.LandscapeTexture1GlintParameters;
-
-				for (uint32_t textureIndex = 0; textureIndex < BSLightingShaderMaterialPBRLandscape::NumTiles; ++textureIndex) {
-					std::array<float, 3> PBRParams;
-					PBRParams[0] = pbrMaterial->roughnessScales[textureIndex];
-					PBRParams[1] = pbrMaterial->displacementScales[textureIndex];
-					PBRParams[2] = pbrMaterial->specularLevels[textureIndex];
-					shadowState->SetPSConstant(PBRParams, RE::BSGraphics::ConstantGroupLevel::PerMaterial, PBRParamsStartIndex + textureIndex);
-
-					std::array<float, 4> glintParameters;
-					glintParameters[0] = pbrMaterial->glintParameters[textureIndex].screenSpaceScale;
-					glintParameters[1] = 40.f - pbrMaterial->glintParameters[textureIndex].logMicrofacetDensity;
-					glintParameters[2] = pbrMaterial->glintParameters[textureIndex].microfacetRoughness;
-					glintParameters[3] = pbrMaterial->glintParameters[textureIndex].densityRandomization;
-					shadowState->SetPSConstant(glintParameters, RE::BSGraphics::ConstantGroupLevel::PerMaterial, GlintParametersStartIndex + textureIndex);
-				}
-			}
-
-			{
-				std::array<float, 4> lodTexParams;
-				lodTexParams[0] = pbrMaterial->terrainTexOffsetX;
-				lodTexParams[1] = pbrMaterial->terrainTexOffsetY;
-				lodTexParams[2] = 1.f;
-				lodTexParams[3] = pbrMaterial->terrainTexFade;
-				shadowState->SetPSConstant(lodTexParams, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.LODTexParams);
-			}
-		} else if (lightingType == None || lightingType == TreeAnim) {
-			auto* pbrMaterial = static_cast<const BSLightingShaderMaterialPBR*>(material);
-			CHECK_PBR_TEXTURE(diffuseTexture);
-			CHECK_PBR_TEXTURE(normalTexture);
-			CHECK_PBR_TEXTURE(rmaosTexture);
-			if (pbrMaterial->diffuseRenderTargetSourceIndex != -1) {
-				shadowState->SetPSTexture(0, renderer->GetRuntimeData().renderTargets[pbrMaterial->diffuseRenderTargetSourceIndex]);
-			} else {
-				shadowState->SetPSTexture(0, pbrMaterial->diffuseTexture->rendererTexture);
-			}
-			shadowState->SetPSTextureAddressMode(0, static_cast<RE::BSGraphics::TextureAddressMode>(pbrMaterial->textureClampMode));
-			shadowState->SetPSTextureFilterMode(0, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-
-			shadowState->SetPSTexture(1, pbrMaterial->normalTexture->rendererTexture);
-			shadowState->SetPSTextureAddressMode(1, static_cast<RE::BSGraphics::TextureAddressMode>(pbrMaterial->textureClampMode));
-			shadowState->SetPSTextureFilterMode(1, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-
-			shadowState->SetPSTexture(5, pbrMaterial->rmaosTexture->rendererTexture);
-			shadowState->SetPSTextureAddressMode(5, static_cast<RE::BSGraphics::TextureAddressMode>(pbrMaterial->textureClampMode));
-			shadowState->SetPSTextureFilterMode(5, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-
-			stl::enumeration<PBRShaderFlags> shaderFlags;
-			if (!pbrMaterial->pbrFlags.any(PBRFlags::TwoLayer, PBRFlags::HairMarschner)) {
-				if (pbrMaterial->pbrFlags.any(PBRFlags::ThinSurface)) {
-					shaderFlags.set(PBRShaderFlags::ThinSurface);
-				}
-				if (pbrMaterial->pbrFlags.any(PBRFlags::Foliage)) {
-					shaderFlags.set(PBRShaderFlags::Foliage);
-				}
-			}
-			const auto& thinSurfaceParams = pbrMaterial->GetThinSurfaceParameters();
-			std::array<float, 4> lightingEffectParams{ pbrMaterial->GetSubsurfaceBalance(), thinSurfaceParams[0], thinSurfaceParams[1], thinSurfaceParams[2] };
-			shadowState->SetPSConstant(lightingEffectParams, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.LightingEffectParams);
-			if (pbrMaterial->pbrFlags.any(PBRFlags::TwoLayer)) {
-				shaderFlags.set(PBRShaderFlags::TwoLayer);
-				if (pbrMaterial->pbrFlags.any(PBRFlags::InterlayerParallax)) {
-					shaderFlags.set(PBRShaderFlags::InterlayerParallax);
-				}
-				if (pbrMaterial->pbrFlags.any(PBRFlags::CoatNormal)) {
-					shaderFlags.set(PBRShaderFlags::CoatNormal);
-				}
-				if (pbrMaterial->pbrFlags.any(PBRFlags::ColoredCoat)) {
-					shaderFlags.set(PBRShaderFlags::ColoredCoat);
-				}
-
-				std::array<float, 4> PBRParams2;
-				PBRParams2[0] = pbrMaterial->GetCoatColor().red;
-				PBRParams2[1] = pbrMaterial->GetCoatColor().green;
-				PBRParams2[2] = pbrMaterial->GetCoatColor().blue;
-				PBRParams2[3] = pbrMaterial->GetCoatStrength();
-				shadowState->SetPSConstant(PBRParams2, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.PBRParams2);
-
-				std::array<float, 4> PBRParams3;
-				PBRParams3[0] = pbrMaterial->GetCoatRoughness();
-				PBRParams3[1] = pbrMaterial->GetCoatSpecularLevel();
-				shadowState->SetPSConstant(PBRParams3, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.MultiLayerParallaxData);
-			} else if (pbrMaterial->pbrFlags.any(PBRFlags::HairMarschner)) {
-				shaderFlags.set(PBRShaderFlags::HairMarschner);
-			} else {
-				if (pbrMaterial->pbrFlags.any(PBRFlags::Subsurface)) {
-					shaderFlags.set(PBRShaderFlags::Subsurface);
-
-					std::array<float, 4> PBRParams2;
-					PBRParams2[0] = pbrMaterial->GetSubsurfaceColor().red;
-					PBRParams2[1] = pbrMaterial->GetSubsurfaceColor().green;
-					PBRParams2[2] = pbrMaterial->GetSubsurfaceColor().blue;
-					PBRParams2[3] = pbrMaterial->GetSubsurfaceOpacity();
-					shadowState->SetPSConstant(PBRParams2, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.PBRParams2);
-				}
-				if (pbrMaterial->pbrFlags.any(PBRFlags::Fuzz)) {
-					shaderFlags.set(PBRShaderFlags::Fuzz);
-
-					std::array<float, 4> PBRParams3;
-					PBRParams3[0] = pbrMaterial->GetFuzzColor().red;
-					PBRParams3[1] = pbrMaterial->GetFuzzColor().green;
-					PBRParams3[2] = pbrMaterial->GetFuzzColor().blue;
-					PBRParams3[3] = pbrMaterial->GetFuzzWeight();
-					shadowState->SetPSConstant(PBRParams3, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.MultiLayerParallaxData);
-				} else {
-					if (pbrMaterial->GetGlintParameters().enabled) {
-						shaderFlags.set(PBRShaderFlags::Glint);
-
-						std::array<float, 4> GlintParameters;
-						GlintParameters[0] = pbrMaterial->GetGlintParameters().screenSpaceScale;
-						GlintParameters[1] = 40.f - pbrMaterial->GetGlintParameters().logMicrofacetDensity;
-						GlintParameters[2] = pbrMaterial->GetGlintParameters().microfacetRoughness;
-						GlintParameters[3] = pbrMaterial->GetGlintParameters().densityRandomization;
-						shadowState->SetPSConstant(GlintParameters, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.MultiLayerParallaxData);
-					}
-					if ((lightingFlags & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ProjectedUV)) != 0 && pbrMaterial->GetProjectedMaterialGlintParameters().enabled) {
-						shaderFlags.set(PBRShaderFlags::ProjectedGlint);
-
-						std::array<float, 4> ProjectedGlintParameters;
-						ProjectedGlintParameters[0] = pbrMaterial->GetProjectedMaterialGlintParameters().screenSpaceScale;
-						ProjectedGlintParameters[1] = 40.f - pbrMaterial->GetProjectedMaterialGlintParameters().logMicrofacetDensity;
-						ProjectedGlintParameters[2] = pbrMaterial->GetProjectedMaterialGlintParameters().microfacetRoughness;
-						ProjectedGlintParameters[3] = pbrMaterial->GetProjectedMaterialGlintParameters().densityRandomization;
-						shadowState->SetPSConstant(ProjectedGlintParameters, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.SparkleParams);
-					}
-				}
-			}
-
-			{
-				std::array<float, 4> PBRProjectedUVParams1;
-				PBRProjectedUVParams1[0] = pbrMaterial->GetProjectedMaterialBaseColorScale()[0];
-				PBRProjectedUVParams1[1] = pbrMaterial->GetProjectedMaterialBaseColorScale()[1];
-				PBRProjectedUVParams1[2] = pbrMaterial->GetProjectedMaterialBaseColorScale()[2];
-				PBRProjectedUVParams1[3] = pbrMaterial->GetFuzzRoughness();
-				shadowState->SetPSConstant(PBRProjectedUVParams1, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.MaterialObjectRGBScale);
-
-				std::array<float, 4> PBRProjectedUVParams2;
-				PBRProjectedUVParams2[0] = pbrMaterial->GetProjectedMaterialRoughness();
-				PBRProjectedUVParams2[1] = pbrMaterial->GetProjectedMaterialSpecularLevel();
-				shadowState->SetPSConstant(PBRProjectedUVParams2, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.ParallaxOccData);
-			}
-
-			const bool hasEmissive = pbrMaterial->emissiveTexture != nullptr && pbrMaterial->emissiveTexture != graphicsState->GetRuntimeData().defaultTextureBlack;
-			if (hasEmissive) {
-				shadowState->SetPSTexture(6, pbrMaterial->emissiveTexture->rendererTexture);
-				shadowState->SetPSTextureAddressMode(6, static_cast<RE::BSGraphics::TextureAddressMode>(pbrMaterial->textureClampMode));
-				shadowState->SetPSTextureFilterMode(6, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-
-				shaderFlags.set(PBRShaderFlags::HasEmissive);
-			}
-
-			if (HasDisplacementTexture(pbrMaterial)) {
-				shadowState->SetPSTexture(4, pbrMaterial->displacementTexture->rendererTexture);
-				shadowState->SetPSTextureAddressMode(4, static_cast<RE::BSGraphics::TextureAddressMode>(pbrMaterial->textureClampMode));
-				shadowState->SetPSTextureFilterMode(4, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-
-				shaderFlags.set(PBRShaderFlags::HasDisplacement);
-			}
-
-			const bool hasFeaturesTexture0 = pbrMaterial->featuresTexture0 != nullptr && pbrMaterial->featuresTexture0 != graphicsState->GetRuntimeData().defaultTextureWhite;
-			if (hasFeaturesTexture0) {
-				shadowState->SetPSTexture(12, pbrMaterial->featuresTexture0->rendererTexture);
-				shadowState->SetPSTextureAddressMode(12, static_cast<RE::BSGraphics::TextureAddressMode>(pbrMaterial->textureClampMode));
-				shadowState->SetPSTextureFilterMode(12, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-
-				shaderFlags.set(PBRShaderFlags::HasFeaturesTexture0);
-			}
-
-			const bool hasFeaturesTexture1 = pbrMaterial->featuresTexture1 != nullptr && pbrMaterial->featuresTexture1 != graphicsState->GetRuntimeData().defaultTextureWhite;
-			if (hasFeaturesTexture1) {
-				shadowState->SetPSTexture(9, pbrMaterial->featuresTexture1->rendererTexture);
-				shadowState->SetPSTextureAddressMode(9, static_cast<RE::BSGraphics::TextureAddressMode>(pbrMaterial->textureClampMode));
-				shadowState->SetPSTextureFilterMode(9, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-
-				shaderFlags.set(PBRShaderFlags::HasFeaturesTexture1);
-			}
-
-			if (shaderFlags.any(PBRShaderFlags::Fuzz) && HasFuzzRoughnessTexture(pbrMaterial)) {
-				shaderFlags.set(PBRShaderFlags::HasFuzzRoughnessTexture);
-			}
-
-			{
-				shadowState->SetPSConstant(shaderFlags, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.PBRFlags);
-			}
-
-			{
-				std::array<float, 3> PBRParams1;
-				PBRParams1[0] = pbrMaterial->GetRoughnessScale();
-				PBRParams1[1] = pbrMaterial->GetDisplacementScale();
-				PBRParams1[2] = pbrMaterial->GetSpecularLevel();
-				shadowState->SetPSConstant(PBRParams1, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.PBRParams1);
-			}
-		}
-
-		{
-			const uint32_t bufferIndex = smState->textureTransformCurrentBuffer;
-
-			std::array<float, 4> texCoordOffsetScale;
-			texCoordOffsetScale[0] = material->texCoordOffset[bufferIndex].x;
-			texCoordOffsetScale[1] = material->texCoordOffset[bufferIndex].y;
-			texCoordOffsetScale[2] = material->texCoordScale[bufferIndex].x;
-			texCoordOffsetScale[3] = material->texCoordScale[bufferIndex].y;
-			shadowState->SetVSConstant(texCoordOffsetScale, RE::BSGraphics::ConstantGroupLevel::PerMaterial, 11);
-		}
-
-		if (lightingFlags & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::CharacterLight)) {
-			std::array<float, 4> characterLightParams{};  // in C++, arrays will be zero-initialized
-			if (smState->characterLightEnabled) {
-				std::copy_n(smState->characterLightParams, 4, characterLightParams.data());
-			}
-			shadowState->SetPSConstant(characterLightParams, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.CharacterLightParams);
-		}
-
-		RE::BSGraphics::Renderer::FlushVSConstantGroup(RE::BSGraphics::ConstantGroupLevel::PerMaterial);
-		RE::BSGraphics::Renderer::FlushPSConstantGroup(RE::BSGraphics::ConstantGroupLevel::PerMaterial);
-		RE::BSGraphics::Renderer::ApplyVSConstantGroup(RE::BSGraphics::ConstantGroupLevel::PerMaterial);
-		RE::BSGraphics::Renderer::ApplyPSConstantGroup(RE::BSGraphics::ConstantGroupLevel::PerMaterial);
-
-		return true;
-	}
-
-	return false;
-}
-
-struct BSLightingShader_SetupGeometry
-{
-	// Vanilla needs the point-light count in bits 3-5. Pixel lookups during setup need the pass flags there.
-	static constexpr uint32_t LightCountMask = 0b111000u;
-	struct Technique
-	{
-		uint32_t withLightCount;
-		uint32_t original;
-
-		uint32_t ForPixelLookup(uint32_t technique) const
-		{
-			// A projected lookup can already have unrelated flags masked or remapped by the caller.
-			// Restore only the count field and the flags temporarily changed for native PBR.
-			if ((technique & original & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ProjectedUV)) != 0) {
-				const auto setupMask = LightCountMask | (withLightCount ^ original);
-				return (technique & ~setupMask) | (original & setupMask);
-			}
-			return technique == withLightCount ? original : technique;
-		}
-	};
-	static inline thread_local Technique activeTechnique{};
-
-	static void thunk(RE::BSLightingShader* shader, RE::BSRenderPass* pass, uint32_t renderFlags)
-	{
-		const auto originalTechnique = shader->currentRawTechnique;
-
-		if ((shader->currentRawTechnique & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::TruePbr)) != 0) {
-			shader->currentRawTechnique |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::AmbientSpecular);
-			shader->currentRawTechnique ^= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::AnisoLighting);
-		}
-
-		shader->currentRawTechnique &= ~LightCountMask;
-		shader->currentRawTechnique |= (std::clamp(pass->numLights - 1, 0, 7) << 3);
-
-		const auto previous = std::exchange(activeTechnique, Technique{ shader->currentRawTechnique, originalTechnique });
-		func(shader, pass, renderFlags);
-		activeTechnique = previous;
-		shader->currentRawTechnique = originalTechnique;
-		const auto& truePBR = globals::features::truePBR;
-		if (truePBR.IsHybridPass(originalTechnique)) {
-			auto* buffer = truePBR.GetHybridMaterialBuffer(pass->geometry);
-			globals::d3d::context->PSSetConstantBuffers(8, 1, &buffer);
-		}
-	}
-	static inline REL::Relocation<decltype(thunk)> func;
-};
-
-struct BSLightingShader_GetPixelTechnique
-{
-	static uint32_t thunk(uint32_t rawTechnique)
-	{
-		const auto passTechnique = BSLightingShader_SetupGeometry::activeTechnique.ForPixelLookup(rawTechnique);
-
-		uint32_t pixelTechnique = passTechnique & ~0b111000000u;
-		if (globals::features::truePBR.IsHybridPass(passTechnique)) {
-			pixelTechnique &= ~TruePBR::PassPbrMato;
-			pixelTechnique |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::PbrMato);
-		}
-		if ((pixelTechnique & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ModelSpaceNormals)) == 0) {
-			pixelTechnique &= ~static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Skinned);
-		}
-		pixelTechnique |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::VC);
-
-		return pixelTechnique;
-	}
-};
 
 void SetupPBRLandscapeTextureParameters(BSLightingShaderMaterialPBRLandscape& material, const TruePBR::PBRTextureSetData& textureSetData, uint32_t textureIndex)
 {
@@ -1590,7 +922,7 @@ bool TruePBR::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)
 			}
 
 			auto material = static_cast<BSLightingShaderMaterialPBRLandscape*>(shaderProperty->material);
-			const auto& stateData = globals::game::graphicsState->GetRuntimeData();
+			const auto& stateData = CS_ENGINE_READ(GraphicsState, globals::game::graphicsState)->GetRuntimeData();
 
 			for (uint32_t textureIndex = 0; textureIndex < BSLightingShaderMaterialPBRLandscape::NumTiles; ++textureIndex) {
 				material->landscapeBaseColorTextures[textureIndex] = stateData.defaultTextureBlack;
@@ -1611,13 +943,15 @@ bool TruePBR::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)
 					SetupLandscapeTexture(*material, *landTexture, textureIndex + 1, textureSets);
 				}
 			}
+			// Written in place after SetMaterial's copy: DCLF's material records follow the material's writes.
+			DrawcallLimitFix::NoteMaterialWritten(material);
 
-			if (globals::game::bEnableLandFade->GetBool()) {
+			if (CS_ENGINE_READ(Ini, globals::game::bEnableLandFade)->GetBool()) {
 				shaderProperty->unk108 = false;
 			}
 
 			bool noLODLandBlend = false;
-			auto tes = RE::TES::GetSingleton();
+			auto tes = CS_ENGINE_READ(TES, RE::TES::GetSingleton());
 			auto worldSpace = tes->GetRuntimeData2().worldSpace;
 			if (worldSpace != nullptr) {
 				if (auto terrainManager = worldSpace->GetTerrainManager()) {
@@ -1634,9 +968,10 @@ bool TruePBR::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)
 
 			auto geometry = static_cast<RE::BSGeometry*>(quadMesh->GetChildren()[0].get());
 			shaderProperty->SetupGeometry(geometry);
-			geometry->GetGeometryRuntimeData().shaderProperty = RE::NiPointer(shaderProperty);
+			// The quad is in the scene already (the land's attach ran before this hook's call returned): a scene write.
+			DrawcallLimitFix::WriteShaderProperty(geometry, shaderProperty);
 
-			globals::game::smState->shadowSceneNode[0]->AttachObject(geometry);
+			CS_ENGINE_READ(ShaderManagerState, globals::game::smState)->shadowSceneNode[0]->AttachObject(geometry);
 		}
 
 		return true;
@@ -1665,7 +1000,7 @@ void TruePBR::SetupGrassMaterial(RE::BSLightingShaderProperty* sourceProperty, R
 		grassMaterial.diffuseTexture = generatedMaterial->diffuseTexture;
 		grassMaterial.textureClampMode = generatedMaterial->textureClampMode;
 	}
-	const auto& stateData = globals::game::graphicsState->GetRuntimeData();
+	const auto& stateData = CS_ENGINE_READ(GraphicsState, globals::game::graphicsState)->GetRuntimeData();
 	if (grassMaterial.diffuseTexture == nullptr) {
 		grassMaterial.diffuseTexture = stateData.defaultTextureWhite;
 	}
@@ -1683,85 +1018,19 @@ void TruePBR::SetupGrassMaterial(RE::BSLightingShaderProperty* sourceProperty, R
 static bool HasGrassFeaturesTexture0(const BSLightingShaderMaterialPBR* material)
 {
 	return material->featuresTexture0 != nullptr &&
-	       material->featuresTexture0 != globals::game::graphicsState->GetRuntimeData().defaultTextureWhite;
+	       material->featuresTexture0 != CS_ENGINE_READ(GraphicsState, globals::game::graphicsState)->GetRuntimeData().defaultTextureWhite;
 }
 
 static bool HasGrassFeaturesTexture1(const BSLightingShaderMaterialPBR* material)
 {
 	return material->featuresTexture1 != nullptr &&
-	       material->featuresTexture1 != globals::game::graphicsState->GetRuntimeData().defaultTextureWhite;
+	       material->featuresTexture1 != CS_ENGINE_READ(GraphicsState, globals::game::graphicsState)->GetRuntimeData().defaultTextureWhite;
 }
 
 static bool HasGrassEmissive(const BSLightingShaderMaterialPBR* material)
 {
 	return material->emissiveTexture != nullptr &&
-	       material->emissiveTexture != globals::game::graphicsState->GetRuntimeData().defaultTextureBlack;
-}
-
-void TruePBR::SetGrassPBRTextures(const BSLightingShaderMaterialPBR* material, bool simpleOnly)
-{
-	auto* shadowState = globals::game::shadowState;
-	const auto clampMode = static_cast<RE::BSGraphics::TextureAddressMode>(material->textureClampMode);
-
-	if (HasGrassEmissive(material)) {
-		shadowState->SetPSTexture(6, material->emissiveTexture->rendererTexture);
-		shadowState->SetPSTextureAddressMode(6, clampMode);
-		shadowState->SetPSTextureFilterMode(6, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-	}
-
-	if (simpleOnly)
-		return;
-
-	shadowState->SetPSTexture(2, material->normalTexture->rendererTexture);
-	shadowState->SetPSTextureAddressMode(2, clampMode);
-	shadowState->SetPSTextureFilterMode(2, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-	shadowState->SetPSTexture(3, material->rmaosTexture->rendererTexture);
-	shadowState->SetPSTextureAddressMode(3, clampMode);
-	shadowState->SetPSTextureFilterMode(3, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-
-	if (HasGrassFeaturesTexture0(material)) {
-		shadowState->SetPSTexture(4, material->featuresTexture0->rendererTexture);
-		shadowState->SetPSTextureAddressMode(4, clampMode);
-		shadowState->SetPSTextureFilterMode(4, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-	}
-
-	if (HasGrassFeaturesTexture1(material)) {
-		shadowState->SetPSTexture(5, material->featuresTexture1->rendererTexture);
-		shadowState->SetPSTextureAddressMode(5, clampMode);
-		shadowState->SetPSTextureFilterMode(5, RE::BSGraphics::TextureFilterMode::kAnisotropic);
-	}
-
-	if (HasDisplacementTexture(material)) {
-		shadowState->SetPSTexture(7, material->displacementTexture->rendererTexture);
-	}
-}
-
-const BSLightingShaderMaterialPBR* TruePBR::GetGrassLODMaterial(const RE::BSLightingShaderMaterialBase* lodMaterial, uint32_t pbrFlags)
-{
-	if (!IsMaterialOfType<BSLightingShaderMaterialPBR>(lodMaterial))
-		return nullptr;
-
-	const auto* material = static_cast<const BSLightingShaderMaterialPBR*>(lodMaterial);
-	const auto unused = [pbrFlags](PBRShaderFlags flag) { return (pbrFlags & static_cast<uint32_t>(flag)) == 0; };
-
-	// The white RMAOS placeholder would read as metal.
-	const bool complete = material->normalTexture && material->rmaosTexture &&
-	                      material->rmaosTexture != globals::game::graphicsState->GetRuntimeData().defaultTextureWhite &&
-	                      (unused(PBRShaderFlags::HasFeaturesTexture0) || HasGrassFeaturesTexture0(material)) &&
-	                      (unused(PBRShaderFlags::HasFeaturesTexture1) || HasGrassFeaturesTexture1(material)) &&
-	                      (unused(PBRShaderFlags::HasEmissive) || HasGrassEmissive(material)) &&
-	                      (unused(PBRShaderFlags::HasDisplacement) || HasDisplacementTexture(material));
-
-	return complete ? material : nullptr;
-}
-
-uint32_t TruePBR::GetGrassPBRPixelDescriptor(uint32_t descriptor, uint32_t pbrFlags)
-{
-	if ((pbrFlags & static_cast<uint32_t>(PBRShaderFlags::Fuzz)) == 0)
-		descriptor |= static_cast<uint32_t>(SIE::ShaderCache::GrassShaderFlags::PbrNoFuzz);
-	if ((pbrFlags & static_cast<uint32_t>(PBRShaderFlags::HasDisplacement)) == 0 || !globals::features::extendedMaterials.loaded)
-		descriptor |= static_cast<uint32_t>(SIE::ShaderCache::GrassShaderFlags::PbrNoDisplacement);
-	return descriptor;
+	       material->emissiveTexture != CS_ENGINE_READ(GraphicsState, globals::game::graphicsState)->GetRuntimeData().defaultTextureBlack;
 }
 
 TruePBR::GrassPBRConstants TruePBR::GetGrassPBRConstants(const BSLightingShaderMaterialPBR* material)
@@ -1795,10 +1064,9 @@ TruePBR::GrassPBRConstants TruePBR::GetGrassPBRConstants(const BSLightingShaderM
 	const auto& subsurfaceColor = material->GetSubsurfaceColor();
 	const auto& fuzzColor = material->GetFuzzColor();
 	const auto& thinSurfaceParams = material->GetThinSurfaceParameters();
-	const auto& linearLighting = globals::features::linearLighting;
 	return {
 		shaderFlags.underlying(),
-		{ material->GetRoughnessScale(), material->GetSpecularLevel(), linearLighting.IsLinearLightingActive() ? linearLighting.settings.emitColorMult : 1.0f },
+		{ material->GetRoughnessScale(), material->GetSpecularLevel(), 1.0f },
 		{ hasSubsurface ? subsurfaceColor.red : 0.0f, hasSubsurface ? subsurfaceColor.green : 0.0f,
 			hasSubsurface ? subsurfaceColor.blue : 0.0f, hasSubsurface ? material->GetSubsurfaceOpacity() : 1.0f },
 		{ hasFuzz ? fuzzColor.red : 0.0f, hasFuzz ? fuzzColor.green : 0.0f,
@@ -1836,7 +1104,7 @@ struct BSTempEffectSimpleDecal_SetupGeometry
 
 			constexpr static RE::NiColor whiteColor(1.f, 1.f, 1.f);
 			*shaderProperty->emissiveColor = whiteColor;
-			const bool hasEmissive = pbrMaterial->emissiveTexture != nullptr && pbrMaterial->emissiveTexture != globals::game::graphicsState->GetRuntimeData().defaultTextureBlack;
+			const bool hasEmissive = pbrMaterial->emissiveTexture != nullptr && pbrMaterial->emissiveTexture != CS_ENGINE_READ(GraphicsState, globals::game::graphicsState)->GetRuntimeData().defaultTextureBlack;
 			shaderProperty->emissiveMult = hasEmissive ? 1.f : 0.f;
 
 			{
@@ -1875,7 +1143,7 @@ struct BSTempEffectGeometryDecal_Initialize
 
 			constexpr static RE::NiColor whiteColor(1.f, 1.f, 1.f);
 			*shaderProperty->emissiveColor = whiteColor;
-			const bool hasEmissive = pbrMaterial->emissiveTexture != nullptr && pbrMaterial->emissiveTexture != globals::game::graphicsState->GetRuntimeData().defaultTextureBlack;
+			const bool hasEmissive = pbrMaterial->emissiveTexture != nullptr && pbrMaterial->emissiveTexture != CS_ENGINE_READ(GraphicsState, globals::game::graphicsState)->GetRuntimeData().defaultTextureBlack;
 			shaderProperty->emissiveMult = hasEmissive ? 1.f : 0.f;
 
 			{
@@ -1890,115 +1158,12 @@ struct BSTempEffectGeometryDecal_Initialize
 			}
 
 			if (auto* alphaProperty = static_cast<RE::NiAlphaProperty*>(decal->decal->GetGeometryRuntimeData().alphaProperty.get())) {
-				alphaProperty->alphaFlags = (alphaProperty->alphaFlags & ~0x1FE) | 0xED;
+				DrawcallLimitFix::WriteAlphaFlags(alphaProperty, static_cast<std::uint16_t>((alphaProperty->alphaFlags & ~0x1FE) | 0xED));
 			}
 
 			shaderProperty->SetupGeometry(decal->decal.get());
-			decal->decal->GetGeometryRuntimeData().shaderProperty = RE::NiPointer(shaderProperty);
+			DrawcallLimitFix::WriteShaderProperty(decal->decal.get(), shaderProperty);
 		}
-	}
-	static inline REL::Relocation<decltype(thunk)> func;
-};
-
-struct BSGrassShaderProperty_GetRenderPasses
-{
-	static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, std::uint32_t renderFlags, RE::BSShaderAccumulator* accumulator)
-	{
-		auto* renderPasses = func(property, geometry, renderFlags, accumulator);
-		if (renderPasses == nullptr || !property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen) ||
-			!IsMaterialOfType<BSLightingShaderMaterialPBR>(property->material)) {
-			return renderPasses;
-		}
-
-		for (auto* pass = renderPasses->head; pass != nullptr; pass = pass->next) {
-			if (pass->shader->shaderType == RE::BSShader::Type::Grass && pass->passEnum != 0x5C00005C) {
-				pass->passEnum = 0x5C000042;
-			}
-		}
-		return renderPasses;
-	}
-	static inline REL::Relocation<decltype(thunk)> func;
-};
-
-struct BSGrassShader_SetupTechnique
-{
-	static bool thunk(RE::BSShader* shader, uint32_t globalTechnique)
-	{
-		if (globalTechnique != 0x5C000042) {
-			return func(shader, globalTechnique);
-		}
-
-		auto* shadowState = globals::game::shadowState;
-		auto* graphicsState = globals::game::graphicsState;
-		auto* renderer = globals::game::renderer;
-
-		uint32_t shaderDescriptor = static_cast<uint32_t>(SIE::ShaderCache::GrassShaderTechniques::TruePbr);
-		if (graphicsState->GetUseEarlyZ()) {
-			shaderDescriptor |= static_cast<uint32_t>(SIE::ShaderCache::GrassShaderFlags::AlphaTest);
-		}
-
-		if (!Hooks::BSShader_BeginTechnique::thunk(shader, shaderDescriptor, shaderDescriptor, false)) {
-			return false;
-		}
-
-		// Match vanilla grass depth sampling so the alpha tests cover the same pixels.
-		shadowState->SetPSTextureFilterMode(0, RE::BSGraphics::TextureFilterMode::kTrilinear);
-
-		static auto fogMethod = REL::Relocation<void (*)()>(REL::RelocationID(100000, 106707));
-		fogMethod();
-
-		if (!globals::game::bShadowsOnGrass->GetBool()) {
-			shadowState->SetPSTexture(1, graphicsState->GetRuntimeData().defaultTextureWhite->rendererTexture);
-			shadowState->SetPSTextureAddressMode(1, RE::BSGraphics::TextureAddressMode::kClampSClampT);
-			shadowState->SetPSTextureFilterMode(1, RE::BSGraphics::TextureFilterMode::kNearest);
-		} else {
-			shadowState->SetPSTexture(1, renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kSHADOW_MASK]);
-			shadowState->SetPSTextureAddressMode(1, RE::BSGraphics::TextureAddressMode::kClampSClampT);
-			shadowState->SetPSTextureFilterMode(1, globals::game::shadowMaskQuarter->GetInteger() != 4 ? RE::BSGraphics::TextureFilterMode::kBilinear : RE::BSGraphics::TextureFilterMode::kNearest);
-		}
-		return true;
-	}
-	static inline REL::Relocation<decltype(thunk)> func;
-};
-
-struct BSGrassShader_SetupMaterial
-{
-	static void thunk(RE::BSShader* shader, RE::BSLightingShaderMaterialBase const* material)
-	{
-		// Let vanilla bind the diffuse texture and clamp addressing, so it matches the depth pass
-		func(shader, material);
-
-		const auto technique = SIE::ShaderCache::GetGrassTechnique(globals::state->currentPixelDescriptor);
-		if (technique != SIE::ShaderCache::GrassShaderTechniques::TruePbr) {
-			return;
-		}
-
-		auto* shadowState = globals::game::shadowState;
-		auto* pbrMaterial = static_cast<const BSLightingShaderMaterialPBR*>(material);
-		const auto& grassPSConstants = ShaderConstants::GrassPS::Get();
-
-		RE::BSGraphics::Renderer::PreparePSConstantGroup(RE::BSGraphics::ConstantGroupLevel::PerMaterial);
-
-		TruePBR::SetGrassPBRTextures(pbrMaterial);
-
-		const TruePBR::GrassPBRConstants constants = TruePBR::GetGrassPBRConstants(pbrMaterial);
-		shadowState->SetPSConstant(constants.flags, RE::BSGraphics::ConstantGroupLevel::PerMaterial, grassPSConstants.PBRFlags);
-
-		std::array<float, 3> pbrParams1{ constants.params1[0], constants.params1[1], constants.params1[2] };
-		shadowState->SetPSConstant(pbrParams1, RE::BSGraphics::ConstantGroupLevel::PerMaterial, grassPSConstants.PBRParams1);
-
-		std::array<float, 4> pbrParams2{ constants.params2[0], constants.params2[1], constants.params2[2], constants.params2[3] };
-		std::array<float, 4> pbrParams3{ constants.params3[0], constants.params3[1], constants.params3[2], constants.params3[3] };
-		std::array<float, 4> pbrParams4{ constants.params4[0], constants.params4[1], constants.params4[2], constants.params4[3] };
-		std::array<float, 4> pbrParams5{ constants.params5[0], constants.params5[1], constants.params5[2], constants.params5[3] };
-
-		shadowState->SetPSConstant(pbrParams2, RE::BSGraphics::ConstantGroupLevel::PerMaterial, grassPSConstants.PBRParams2);
-		shadowState->SetPSConstant(pbrParams3, RE::BSGraphics::ConstantGroupLevel::PerMaterial, grassPSConstants.PBRParams3);
-		shadowState->SetPSConstant(pbrParams4, RE::BSGraphics::ConstantGroupLevel::PerMaterial, grassPSConstants.PBRParams4);
-		shadowState->SetPSConstant(pbrParams5, RE::BSGraphics::ConstantGroupLevel::PerMaterial, grassPSConstants.PBRParams5);
-
-		RE::BSGraphics::Renderer::FlushPSConstantGroup(RE::BSGraphics::ConstantGroupLevel::PerMaterial);
-		RE::BSGraphics::Renderer::ApplyPSConstantGroup(RE::BSGraphics::ConstantGroupLevel::PerMaterial);
 	}
 	static inline REL::Relocation<decltype(thunk)> func;
 };
@@ -2060,7 +1225,7 @@ struct TESBoundObject_Clone3D
 								targetExt.materialObjectData = pbrData;
 								targetExt.lastOwnerRefFormID = ref->GetFormID();
 							}
-						} else if (shaderProperty->GetMaterialType() == RE::BSShaderMaterial::Type::kLighting && !IsPBRShaderProperty(shaderProperty)) {
+						} else if (shaderProperty->GetMaterialType() == RE::BSShaderMaterial::Type::kLighting && !TruePBR::IsPBRShaderProperty(shaderProperty)) {
 							// Vanilla materials can be shared by unrelated statics. Tag only the geometry in this clone.
 							const auto& key = truePBR->GetMaterialObjectKey();
 							if (!tag)
@@ -2118,27 +1283,6 @@ struct PBR_TESObjectLAND_SetupMaterial
 	static inline REL::Relocation<decltype(thunk)> func;
 };
 
-struct PBR_BSLightingShader_SetupMaterial
-{
-	static void thunk(RE::BSLightingShader* shader, RE::BSLightingShaderMaterialBase const* material)
-	{
-		if (!material)
-			return;
-
-		if (globals::features::truePBR.BSLightingShader_SetupMaterial(shader, material)) {
-			return;
-		}
-
-		// Vanilla dereferences these unconditionally; they are null when the texture set never loaded or was cleared.
-		if ((material->diffuseRenderTargetSourceIndex == -1 && !material->diffuseTexture) || !material->normalTexture) {
-			return;
-		}
-
-		func(shader, material);
-	}
-	static inline REL::Relocation<decltype(thunk)> func;
-};
-
 void TruePBR::PostPostLoad()
 {
 	logger::info("[TruePBR] Hooking BGSTextureSet");
@@ -2147,13 +1291,7 @@ void TruePBR::PostPostLoad()
 	logger::info("[TruePBR] Hooking BSLightingShaderProperty");
 	stl::write_vfunc<0x18, BSLightingShaderProperty_LoadBinary>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::write_vfunc<0x1E, BSLightingShaderProperty_PostLinkObject>(RE::VTABLE_BSLightingShaderProperty[0]);
-	stl::write_vfunc<0x2A, BSLightingShaderProperty_GetRenderPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
-	stl::write_vfunc<0x2C, BSLightingShaderProperty_GetRenderPasses_LocalMap>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::detour_thunk<BSLightingShaderProperty_OnLoadTextureSet>(REL::RelocationID(99865, 106510));
-
-	logger::info("[TruePBR] Hooking BSLightingShader");
-	stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
-	stl::detour_thunk_ignore_func<BSLightingShader_GetPixelTechnique>(REL::RelocationID(101633, 108700));
 
 	logger::info("[TruePBR] Hooking TESLandTexture");
 	stl::write_vfunc<0x32, TESForm_GetFormEditorID>(RE::VTABLE_TESLandTexture[0]);
@@ -2168,21 +1306,11 @@ void TruePBR::PostPostLoad()
 	logger::info("[TruePBR] Hooking BSTempEffectGeometryDecal");
 	stl::write_vfunc<0x25, BSTempEffectGeometryDecal_Initialize>(RE::VTABLE_BSTempEffectGeometryDecal[0]);
 
-	logger::info("[TruePBR] Hooking BSGrassShaderProperty");
-	stl::write_vfunc<0x2A, BSGrassShaderProperty_GetRenderPasses>(RE::VTABLE_BSGrassShaderProperty[0]);
-
-	logger::info("[TruePBR] Hooking BSGrassShader");
-	stl::write_vfunc<0x2, BSGrassShader_SetupTechnique>(RE::VTABLE_BSGrassShader[0]);
-	stl::write_vfunc<0x4, BSGrassShader_SetupMaterial>(RE::VTABLE_BSGrassShader[0]);
-
 	logger::info("[TruePBR] Hooking TESObjectSTAT");
 	stl::write_vfunc<0x4A, TESBoundObject_Clone3D>(RE::VTABLE_TESObjectSTAT[0]);
 
 	logger::info("[TruePBR] Hooking TESObjectLAND");
 	stl::detour_thunk<PBR_TESObjectLAND_SetupMaterial>(REL::RelocationID(18368, 18791));
-
-	logger::info("[TruePBR] Hooking BSLightingShader::SetupMaterial");
-	stl::write_vfunc<0x4, PBR_BSLightingShader_SetupMaterial>(RE::VTABLE_BSLightingShader[0]);
 }
 
 void TruePBR::DataLoaded()
@@ -2191,53 +1319,29 @@ void TruePBR::DataLoaded()
 	SetupDefaultPBRLandTextureSet();
 }
 
+void TruePBR::FormsUnloading()
+{
+	if (defaultLandTextureSetReplaced) {
+		if (auto* defaultLandTexture = GetDefaultLandTexture(); defaultLandTexture && defaultLandTexture->textureSet == defaultPbrLandTextureSet)
+			defaultLandTexture->textureSet = vanillaLandTextureSet;
+	}
+	defaultLandTextureSetReplaced = false;
+	defaultPbrLandTextureSet = nullptr;
+}
+
+void TruePBR::FormsReloaded()
+{
+	DataLoaded();
+}
+
 void TruePBR::SetupDefaultPBRLandTextureSet()
 {
 	if (!defaultLandTextureSetReplaced && defaultPbrLandTextureSet != nullptr) {
 		if (auto* defaultLandTexture = GetDefaultLandTexture()) {
 			logger::info("[TruePBR] replacing default land texture set record with {}", defaultPbrLandTextureSet->GetFormEditorID());
+			vanillaLandTextureSet = defaultLandTexture->textureSet;
 			defaultLandTexture->textureSet = defaultPbrLandTextureSet;
 			defaultLandTextureSetReplaced = true;
 		}
 	}
-}
-
-ID3D11ShaderResourceView* TruePBR::GetLandscapeDisplacementSRV(uint32_t layer) const
-{
-	return layer < BSLightingShaderMaterialPBRLandscape::NumTiles ? extendedRendererState.PSTexture[layer] : nullptr;
-}
-
-void TruePBR::SetShaderResources(ID3D11DeviceContext* a_context)
-{
-	uint32_t mask = extendedRendererState.PSResourceModifiedBits;
-
-	if (mask == 0) [[likely]] {
-		// No dirty slots, early exit
-		return;
-	}
-
-	constexpr uint32_t firstTexture = ExtendedRendererState::FirstPSTexture;
-	auto& textures = extendedRendererState.PSTexture;
-
-	while (mask) {
-		// Find index of the least significant set bit
-		uint32_t batchStart = std::countr_zero(mask);
-
-		// Check for consecutive set bits and batch them
-		uint32_t shiftedMask = mask >> batchStart;
-		uint32_t batchCount = std::countr_one(shiftedMask);
-
-		// Issue one API call for this batch
-		a_context->PSSetShaderResources(
-			firstTexture + batchStart,
-			batchCount,
-			&textures[batchStart]);
-
-		// Clear the bits we just processed
-		uint32_t clearMask = ((1u << batchCount) - 1u) << batchStart;
-		mask &= ~clearMask;
-	}
-
-	// Reset modified bits
-	extendedRendererState.PSResourceModifiedBits = 0;
 }

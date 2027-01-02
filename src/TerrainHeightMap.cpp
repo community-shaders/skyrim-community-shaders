@@ -3,8 +3,22 @@
 #include <DirectXTex.h>
 #include <pystring/pystring.h>
 
+#include "Features/TerrainShadows.h"
+#include "Features/TerrainShadows/TerrainShadowsPasses.h"
 #include "Globals.h"
+#include "Snapshot/Publication.h"
 #include "Util.h"
+
+namespace
+{
+	/** @brief The frame's land worldspace editor ID, empty for none. Valid while the adopted snapshot is. */
+	const std::string& FrameLandWorldspace()
+	{
+		static const std::string none;
+		const auto* frame = Snapshot::CurrentBlock<TerrainShadows::Block>();
+		return frame ? frame->landWorldspace : none;
+	}
+}
 
 void TerrainHeightMap::ParseHeightmapPath(std::filesystem::path p, bool xlodgen_style)
 {
@@ -98,34 +112,23 @@ void TerrainHeightMap::Discover()
 
 bool TerrainHeightMap::IsReady() const
 {
-	if (auto tes = RE::TES::GetSingleton())
-		if (auto worldspace = Util::GetLandDataWorldspace(tes->GetRuntimeData2().worldSpace))
-			return cachedHeightmap && cachedHeightmap->worldspace == worldspace->GetFormEditorID();
-	return false;
+	const auto& worldspace = FrameLandWorldspace();
+	return !worldspace.empty() && cachedHeightmap && cachedHeightmap->worldspace == worldspace;
 }
 
 void TerrainHeightMap::LoadForCurrentWorldspace()
 {
-	auto tes = globals::game::tes;
-	if (!tes)
-		return;
-
-	auto worldspace = Util::GetLandDataWorldspace(tes->GetRuntimeData2().worldSpace);
-
-	if (!worldspace) {
+	const std::string& worldspace_name = FrameLandWorldspace();
+	if (worldspace_name.empty()) {
 		lastWorldspace.clear();
-		if (texHeightMap && ++framesWithoutWorld >= kReleaseFrames) {
-			texHeightMap = nullptr;
-			cachedHeightmap = nullptr;
-			++loadGeneration;
-		}
 		return;
 	}
-	framesWithoutWorld = 0;
 
-	std::string worldspace_name = worldspace->GetFormEditorID();
 	const bool enteredWorldspace = worldspace_name != lastWorldspace;
 	lastWorldspace = worldspace_name;
+	// The read is of a worldspace the player left.
+	if (enteredWorldspace)
+		read.Cancel();
 
 	// Keep the previous world's map cached when no replacement exists.
 	if (!heightmaps.contains(worldspace_name))
@@ -134,64 +137,36 @@ void TerrainHeightMap::LoadForCurrentWorldspace()
 	if (cachedHeightmap && cachedHeightmap->worldspace == worldspace_name)
 		return;
 
-	auto device = globals::d3d::device;
+	auto& target = heightmaps[worldspace_name];
+
+	// Retry a failed file once per worldspace entry instead of every frame.
+	if (enteredWorldspace)
+		target.loadFailed = false;
+
+	if (const auto done = read.Take()) {
+		const auto* mip0 = *done ? (*done)->GetImage(0, 0, 0) : nullptr;
+		if (mip0 && TerrainShadowsPasses::Get().SetHeightmap(*mip0)) {
+			width = static_cast<uint32_t>(mip0->width);
+			height = static_cast<uint32_t>(mip0->height);
+			cachedHeightmap = &target;
+			return;
+		}
+		logger::error("Height map {} could not be taken", target.filename);
+		target.loadFailed = true;
+	}
+	if (read.Pending() || target.loadFailed)
+		return;
 
 	logger::debug("Loading height map...");
-	{
-		auto& target_heightmap = heightmaps[worldspace_name];
-
-		// Retry a failed file once per worldspace entry instead of every frame.
-		if (enteredWorldspace)
-			target_heightmap.loadFailed = false;
-		if (target_heightmap.loadFailed)
-			return;
-		target_heightmap.loadFailed = true;
-
-		DirectX::ScratchImage image;
-		try {
-			std::filesystem::path path{ target_heightmap.dir };
-			path /= target_heightmap.filename;
-
-			DX::ThrowIfFailed(LoadFromDDSFile(path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, image));
-		} catch (const DX::com_exception& e) {
-			logger::error("{}", e.what());
-			return;
+	static auto* lane = new Util::FileLane("terrain height map");
+	read.Start(*lane, [path = std::filesystem::path{ target.dir } / target.filename, name = target.filename]() -> std::shared_ptr<const DirectX::ScratchImage> {
+		auto image = std::make_shared<DirectX::ScratchImage>();
+		if (const HRESULT hr = DirectX::LoadFromDDSFile(path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, *image); FAILED(hr)) {
+			logger::error("Height map {} could not be read (0x{:08X})", name, static_cast<uint32_t>(hr));
+			return nullptr;
 		}
-
-		try {
-			const auto& metadata = image.GetMetadata();
-			UINT formatSupport = 0;
-			DX::ThrowIfFailed(device->CheckFormatSupport(metadata.format, &formatSupport));
-			constexpr UINT requiredSupport = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
-			if (metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || metadata.arraySize != 1 ||
-				(formatSupport & requiredSupport) != requiredSupport) {
-				logger::error("Unsupported height map {}: expected a sampleable single-slice 2D texture", target_heightmap.filename);
-				return;
-			}
-
-			winrt::com_ptr<ID3D11Resource> resource;
-			DX::ThrowIfFailed(CreateTexture(device, image.GetImages(), image.GetImageCount(), metadata, resource.put()));
-			auto texture = std::make_unique<Texture2D>(resource.as<ID3D11Texture2D>().detach(), "TerrainHeightMap::HeightMap");
-
-			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {
-				.Format = texture->desc.Format,
-				.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
-				.Texture2D = {
-					.MostDetailedMip = 0,
-					.MipLevels = 1 }
-			};
-			texture->CreateSRV(srvDesc);
-
-			texHeightMap = std::move(texture);
-			cachedHeightmap = &target_heightmap;
-			target_heightmap.loadFailed = false;
-		} catch (const DX::com_exception& e) {
-			logger::error("{}", e.what());
-			return;
-		}
-	}
-
-	++loadGeneration;
+		return image;
+	});
 }
 
 float3 TerrainHeightMap::GetScale() const
@@ -210,7 +185,7 @@ float2 TerrainHeightMap::GetOffset() const
 
 	// Texel centres lie on terrain vertices anchored at the south-west corner.
 	const auto scale = GetScale();
-	const float2 halfTexel = texHeightMap ? float2{ 0.5f / texHeightMap->desc.Width, -0.5f / texHeightMap->desc.Height } : float2{};
+	const float2 halfTexel = width && height ? float2{ 0.5f / width, -0.5f / height } : float2{};
 	return float2{ -cachedHeightmap->pos0.x * scale.x, -cachedHeightmap->pos0.y * scale.y } + halfTexel;
 }
 

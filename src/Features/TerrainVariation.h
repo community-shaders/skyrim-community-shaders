@@ -1,6 +1,5 @@
 #pragma once
 
-#include <atomic>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
@@ -59,8 +58,8 @@ public:
 
 	/** @brief Collects the diffuse texture paths referenced by every landscape texture record. */
 	virtual void DataLoaded() override;
-	/** @brief Initializes the feature and applies shader settings after plugin load. */
-	virtual void PostPostLoad() override;
+	/** @brief The new forms may name other textures. */
+	virtual void FormsReloaded() override { DataLoaded(); }
 
 	// Guards landscapeDiffusePaths, landscapeDiffuseFileNames, meshTextureCache and meshTextureKeepAlive.
 	std::shared_mutex meshTextureMutex;
@@ -72,10 +71,6 @@ public:
 	std::unordered_map<const char*, bool> meshTextureCache;
 	// Keeps every cached key interned so its pointer cannot be recycled.
 	std::vector<RE::BSFixedString> meshTextureKeepAlive;
-	std::atomic<uint32_t> meshTextureGeneration{ 0 };
-	const char* lastMeshTextureKey = nullptr;
-	uint32_t lastMeshTextureGeneration = 0;
-	bool lastMeshTextureResult = false;
 
 	/**
 	 * @brief Resolves whether a diffuse texture is a landscape surface, cliff face or mountain slab, memoising the result.
@@ -85,12 +80,4 @@ public:
 	 * @return True if the texture qualifies for mesh stochastic variation.
 	 */
 	bool IsLandscapeDiffuseTexture(const RE::BSFixedString& a_name);
-
-	/**
-	 * @brief Flags qualifying non-landscape draws so the shader applies stochastic variation.
-	 * @param a_pass The render pass being set up.
-	 */
-	void BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass);
-
-	struct Hooks;
 };

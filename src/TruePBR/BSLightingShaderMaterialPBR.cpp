@@ -1,4 +1,7 @@
 #include "BSLightingShaderMaterialPBR.h"
+#include "Snapshot/EngineReads.h"
+
+#include "Features/DrawcallLimitFix.h"
 
 #include "TruePBR.h"
 
@@ -33,7 +36,7 @@ BSLightingShaderMaterialPBR* BSLightingShaderMaterialPBR::Make()
 	auto* scrapHeap = globals::game::memoryManager->GetThreadScrapHeap();
 	auto* material = static_cast<BSLightingShaderMaterialPBR*>(scrapHeap->Allocate(sizeof(BSLightingShaderMaterialPBR), 8));
 	if (material) {
-		std::memset(material, 0, sizeof(BSLightingShaderMaterialPBR));
+		std::memset(static_cast<void*>(material), 0, sizeof(BSLightingShaderMaterialPBR));
 		std::construct_at(material);
 	}
 	return material;
@@ -49,6 +52,7 @@ RE::BSShaderMaterial* BSLightingShaderMaterialPBR::Create()
 
 void BSLightingShaderMaterialPBR::CopyMembers(RE::BSShaderMaterial* that)
 {
+	const DrawcallLimitFix::MaterialWriteScope written{ this };
 	BSLightingShaderMaterialBase::CopyMembers(that);
 
 	auto* pbrThat = static_cast<BSLightingShaderMaterialPBR*>(that);
@@ -172,6 +176,7 @@ RE::BSShaderMaterial::Feature BSLightingShaderMaterialPBR::GetFeature() const
 
 void BSLightingShaderMaterialPBR::ApplyTextureSetData(const TruePBR::PBRTextureSetData& textureSetData)
 {
+	const DrawcallLimitFix::MaterialWriteScope written{ this };
 	specularColorScale = textureSetData.roughnessScale;
 	specularPower = textureSetData.specularLevel;
 	rimLightPower = textureSetData.displacementScale;
@@ -261,6 +266,7 @@ bool BSLightingShaderMaterialPBR::ApplyNifThinSurfaceParameters(std::span<const 
 
 void BSLightingShaderMaterialPBR::ApplyMaterialObjectData(const TruePBR::PBRMaterialObjectData& materialObjectData)
 {
+	const DrawcallLimitFix::MaterialWriteScope written{ this };
 	projectedMaterialBaseColorScale = materialObjectData.baseColorScale;
 	projectedMaterialRoughness = materialObjectData.roughness;
 	projectedMaterialSpecularLevel = materialObjectData.specularLevel;
@@ -269,6 +275,7 @@ void BSLightingShaderMaterialPBR::ApplyMaterialObjectData(const TruePBR::PBRMate
 
 void BSLightingShaderMaterialPBR::ClearMaterialObjectData()
 {
+	const DrawcallLimitFix::MaterialWriteScope written{ this };
 	projectedMaterialBaseColorScale = { 1.f, 1.f, 1.f };
 	projectedMaterialRoughness = 1.f;
 	projectedMaterialSpecularLevel = 0.04f;
@@ -277,7 +284,8 @@ void BSLightingShaderMaterialPBR::ClearMaterialObjectData()
 
 void BSLightingShaderMaterialPBR::OnLoadTextureSet(std::uint64_t arg1, RE::BSTextureSet* inTextureSet)
 {
-	const auto& stateData = globals::game::graphicsState->GetRuntimeData();
+	const DrawcallLimitFix::MaterialWriteScope written{ this };
+	const auto& stateData = CS_ENGINE_READ(GraphicsState, globals::game::graphicsState)->GetRuntimeData();
 
 	if (diffuseTexture == nullptr || diffuseTexture == stateData.defaultTextureNormalMap) {
 		if (!IsValidTextureSet(inTextureSet)) {
@@ -328,6 +336,7 @@ void BSLightingShaderMaterialPBR::OnLoadTextureSet(std::uint64_t arg1, RE::BSTex
 
 void BSLightingShaderMaterialPBR::ClearTextures()
 {
+	const DrawcallLimitFix::MaterialWriteScope written{ this };
 	BSLightingShaderMaterialBase::ClearTextures();
 	rmaosTexture.reset();
 	emissiveTexture.reset();
@@ -338,8 +347,9 @@ void BSLightingShaderMaterialPBR::ClearTextures()
 
 void BSLightingShaderMaterialPBR::ReceiveValuesFromRootMaterial(bool skinned, bool rimLighting, bool softLighting, bool backLighting, bool MSN, const char* rootName, const char* geometryName)
 {
+	const DrawcallLimitFix::MaterialWriteScope written{ this };
 	BSLightingShaderMaterialBase::ReceiveValuesFromRootMaterial(skinned, rimLighting, softLighting, backLighting, MSN, rootName, geometryName);
-	const auto& stateData = globals::game::graphicsState->GetRuntimeData();
+	const auto& stateData = CS_ENGINE_READ(GraphicsState, globals::game::graphicsState)->GetRuntimeData();
 	if (rmaosTexture == nullptr) {
 		rmaosTexture = stateData.defaultTextureWhite;
 	}
@@ -393,6 +403,7 @@ uint32_t BSLightingShaderMaterialPBR::GetTextures(RE::NiSourceTexture** textures
 
 void BSLightingShaderMaterialPBR::LoadBinary(RE::NiStream& stream)
 {
+	const DrawcallLimitFix::MaterialWriteScope written{ this };
 	BSLightingShaderMaterialBase::LoadBinary(stream);
 
 	if (loadedWithFeature == RE::BSLightingShaderMaterial::Feature::kMultilayerParallax) {

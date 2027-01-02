@@ -1,18 +1,14 @@
 #include "TerrainVT.h"
-#include "LodTerrain.h"
+#include "TerrainVTPasses.h"
 
 #include <algorithm>
 #include <bit>
-#include <chrono>
 #include <cmath>
-#include <cstring>
-
-#include "State.h"
-#include "Util.h"
+#include <numeric>
+#include <utility>
 
 namespace
 {
-	constexpr uint32_t kTileCount = TerrainVT::kTilesX * TerrainVT::kTilesY;
 	constexpr uint32_t kTableEntries = TerrainVT::kTableSize * TerrainVT::kTableSize;
 }
 
@@ -32,289 +28,28 @@ uint32_t* TerrainVT::TableEntry(const Page& page)
 	return &cpuTable[page.mip * kTableEntries + (static_cast<uint32_t>(page.y) & (kTableSize - 1)) * kTableSize + (static_cast<uint32_t>(page.x) & (kTableSize - 1))];
 }
 
-void TerrainVT::SetupResources()
+TerrainVT::Counters TerrainVT::CloseWindow()
 {
-	auto* device = globals::d3d::device;
-	try {
-		D3D11_TEXTURE2D_DESC tableDesc{};
-		tableDesc.Width = kTableSize;
-		tableDesc.Height = kTableSize;
-		tableDesc.MipLevels = 1;
-		tableDesc.ArraySize = kMips;
-		tableDesc.Format = DXGI_FORMAT_R32_UINT;
-		tableDesc.SampleDesc.Count = 1;
-		tableDesc.Usage = D3D11_USAGE_DEFAULT;
-		tableDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		pageTable = std::make_unique<Texture2D>(tableDesc, "ExtendedMaterials::TerrainVT PageTable");
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-		srvDesc.Format = tableDesc.Format;
-		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
-		srvDesc.Texture2DArray.MipLevels = 1;
-		srvDesc.Texture2DArray.ArraySize = kMips;
-		pageTable->CreateSRV(srvDesc);
-
-		D3D11_TEXTURE2D_DESC poolDesc{};
-		poolDesc.Width = kTilesX * kTileTexels;
-		poolDesc.Height = kTilesY * kTileTexels;
-		poolDesc.MipLevels = 1;
-		poolDesc.ArraySize = kSlices;
-		poolDesc.Format = DXGI_FORMAT_BC7_UNORM;
-		poolDesc.SampleDesc.Count = 1;
-		poolDesc.Usage = D3D11_USAGE_DEFAULT;
-		poolDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		pool = std::make_unique<Texture2D>(poolDesc, "ExtendedMaterials::TerrainVT Pool");
-		srvDesc.Format = poolDesc.Format;
-		srvDesc.Texture2DArray.ArraySize = kSlices;
-		pool->CreateSRV(srvDesc);
-
-		D3D11_TEXTURE2D_DESC scratchDesc{};
-		scratchDesc.Width = kTileTexels;
-		scratchDesc.Height = kTileTexels;
-		scratchDesc.MipLevels = 1;
-		scratchDesc.ArraySize = kSlices;
-		scratchDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-		scratchDesc.SampleDesc.Count = 1;
-		scratchDesc.Usage = D3D11_USAGE_DEFAULT;
-		scratchDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-		scratch = std::make_unique<Texture2D>(scratchDesc, "ExtendedMaterials::TerrainVT Scratch");
-		srvDesc.Format = scratchDesc.Format;
-		scratch->CreateSRV(srvDesc);
-		for (uint32_t slice = 0; slice < kSlices; ++slice) {
-			D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
-			rtvDesc.Format = scratchDesc.Format;
-			rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
-			rtvDesc.Texture2DArray.FirstArraySlice = slice;
-			rtvDesc.Texture2DArray.ArraySize = 1;
-			DX::ThrowIfFailed(device->CreateRenderTargetView(scratch->resource.get(), &rtvDesc, scratchRTV[slice].put()));
-			Util::SetResourceName(scratchRTV[slice].get(), "ExtendedMaterials::TerrainVT Scratch RTV %u", slice);
-		}
-
-		D3D11_BUFFER_DESC requestDesc{};
-		requestDesc.ByteWidth = kRequestUints * sizeof(uint32_t);
-		requestDesc.Usage = D3D11_USAGE_DEFAULT;
-		requestDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-		requestDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
-		requestBuffer = std::make_unique<Buffer>(requestDesc, nullptr, "ExtendedMaterials::TerrainVT Requests");
-		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
-		uavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
-		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-		uavDesc.Buffer.NumElements = kRequestUints;
-		uavDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
-		requestBuffer->CreateUAV(uavDesc);
-
-		D3D11_BUFFER_DESC stagingDesc{};
-		stagingDesc.ByteWidth = requestDesc.ByteWidth;
-		stagingDesc.Usage = D3D11_USAGE_STAGING;
-		stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-		for (uint32_t i = 0; i < 3; ++i) {
-			const std::string name = "ExtendedMaterials::TerrainVT Readback " + std::to_string(i);
-			readback[i] = std::make_unique<Buffer>(stagingDesc, nullptr, name.c_str());
-		}
-
-		D3D11_SAMPLER_DESC samplerDesc{};
-		samplerDesc.Filter = D3D11_FILTER_ANISOTROPIC;
-		samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-		samplerDesc.MaxAnisotropy = 8;
-		samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
-		samplerDesc.MinLOD = 0.0f;
-		samplerDesc.MaxLOD = 0.0f;
-		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, sampler.put()));
-		Util::SetResourceName(sampler.get(), "ExtendedMaterials::TerrainVT Sampler");
-
-		DX::ThrowIfFailed(globals::d3d::context->QueryInterface(__uuidof(ID3D11DeviceContext1), context1.put_void()));
-	} catch (...) {
-		logger::error("[Extended Materials] Terrain virtual texture creation failed; it is off");
-		pageTable.reset();
-		pool.reset();
-		scratch.reset();
-		requestBuffer.reset();
-		for (auto& buffer : readback)
-			buffer.reset();
-		for (auto& rtv : scratchRTV)
-			rtv = nullptr;
-		sampler = nullptr;
-		context1 = nullptr;
-		enabled = false;
-		return;
+	auto window = std::exchange(counters, {});
+	window.pending = static_cast<uint32_t>(pending.size());
+	for (const auto& tile : tiles) {
+		window.tilesUsed += tile.used;
+		window.tilesReady += tile.ready;
 	}
-
-	compress.SetupResources();
-
-	tiles.assign(kTileCount, Tile{});
-	resident.clear();
-	pending.clear();
-	cpuTable.fill(0);
-	dirtyMips = (1u << kMips) - 1;
-	enabled = true;
+	window.tileCount = static_cast<uint32_t>(tiles.size());
+	return window;
 }
 
-void TerrainVT::ClearShaderCache()
+void TerrainVT::DecodeRequests(const uint32_t* data)
 {
-	if (feedbackCS.valid()) {
-		if (auto* shader = feedbackCS.get())
-			shader->Release();
-	}
-	feedbackCS = {};
-	shaderFailed = false;
-	compress.ClearShaderCache();
-	InvalidateAll();
-}
-
-bool TerrainVT::FeedbackShaderReady()
-{
-	if (shaderFailed)
-		return false;
-	if (!feedbackCS.valid()) {
-		feedbackCS = std::async(std::launch::async, []() {
-			return Util::CompileShader(L"Data\\Shaders\\ExtendedMaterials\\TerrainVTFeedback.cs.hlsl", {}, "cs_5_0", "main");
-		}).share();
-	}
-	if (feedbackCS.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-		return false;
-	if (!feedbackCS.get()) {
-		shaderFailed = true;
-		logger::error("[Extended Materials] Terrain virtual texture feedback shader failed to compile; it is off");
-		return false;
-	}
-	return true;
-}
-
-void TerrainVT::Update()
-{
-	if (!enabled)
-		return;
-
-	RE::TESWorldSpace* worldSpace = LodTerrain::CurrentLandWorldSpace();
-	if (worldSpace != lastWorldSpace) {
-		lastWorldSpace = worldSpace;
-		InvalidateAll();
-		// Feedback still in flight names the previous world's pages.
-		for (auto& slot : slots)
-			slot.submitted = false;
-	}
-
-	compress.Poll();
-	ReadbackFeedback();
-
-	++counters.frames;
-	const auto now = std::chrono::steady_clock::now();
-	if (now - lastCountersLog >= std::chrono::seconds(2)) {
-		lastCountersLog = now;
-		shown = counters;
-		shown.pending = static_cast<uint32_t>(pending.size());
-		for (const auto& tile : tiles) {
-			shown.tilesUsed += tile.used;
-			shown.tilesReady += tile.ready;
-		}
-		counters = {};
-	}
-}
-
-void TerrainVT::DispatchFeedback(ID3D11ShaderResourceView* depth)
-{
-	// No land to page in an interior or outside the world.
-	if (!enabled || !depth || !lastWorldSpace || !FeedbackShaderReady())
-		return;
-
-	winrt::com_ptr<ID3D11Resource> resource;
-	depth->GetResource(resource.put());
-	winrt::com_ptr<ID3D11Texture2D> texture;
-	if (FAILED(resource->QueryInterface(texture.put())))
-		return;
-	D3D11_TEXTURE2D_DESC depthDesc;
-	texture->GetDesc(&depthDesc);
-
-	auto* context = globals::d3d::context;
-	winrt::com_ptr<ID3D11ComputeShader> oldShader;
-	context->CSGetShader(oldShader.put(), nullptr, nullptr);
-	ID3D11ShaderResourceView* oldSRV = nullptr;
-	context->CSGetShaderResources(0, 1, &oldSRV);
-	ID3D11UnorderedAccessView* oldUAV = nullptr;
-	context->CSGetUnorderedAccessViews(0, 1, &oldUAV);
-	ID3D11Buffer* oldShared[2]{};
-	context->CSGetConstantBuffers(5, 2, oldShared);
-	ID3D11Buffer* oldFrame = nullptr;
-	context->CSGetConstantBuffers(12, 1, &oldFrame);
-
-	const UINT zeros[4]{};
-	ID3D11UnorderedAccessView* uav = requestBuffer->uav.get();
-	context->ClearUnorderedAccessViewUint(uav, zeros);
-
-	ID3D11Buffer* frameBuffer = *globals::game::perFrame;
-	context->CSSetConstantBuffers(12, 1, &frameBuffer);
-	ID3D11Buffer* shared[2] = { globals::state->sharedDataCB->CB(), globals::state->featureDataCB->CB() };
-	context->CSSetConstantBuffers(5, 2, shared);
-	context->CSSetShader(static_cast<ID3D11ComputeShader*>(feedbackCS.get()), nullptr, 0);
-	context->CSSetShaderResources(0, 1, &depth);
-	// The table as terrain samples it this frame, for the pages actually shown (TerrainVTFeedback.cs.hlsl).
-	if (dirtyMips)
-		UploadPageTable();
-	ID3D11ShaderResourceView* table = pageTable->srv.get();
-	context->CSSetShaderResources(kPageTableSlot, 1, &table);
-	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-
-	const uint32_t block = kFeedbackDownscale * 8;
-	context->Dispatch((depthDesc.Width + block - 1) / block, (depthDesc.Height + block - 1) / block, 1);
-
-	ID3D11ShaderResourceView* noSRV = nullptr;
-	context->CSSetShaderResources(0, 1, &noSRV);
-	context->CSSetShaderResources(kPageTableSlot, 1, &noSRV);
-	const uint32_t frame = globals::state->frameCount;
-	const uint32_t slot = frame % 3;
-	context->CopyResource(readback[slot]->resource.get(), requestBuffer->resource.get());
-	slots[slot] = { true, frame };
-
-	context->CSSetShader(oldShader.get(), nullptr, 0);
-	context->CSSetShaderResources(0, 1, &oldSRV);
-	context->CSSetUnorderedAccessViews(0, 1, &oldUAV, nullptr);
-	context->CSSetConstantBuffers(5, 2, oldShared);
-	context->CSSetConstantBuffers(12, 1, &oldFrame);
-	if (oldSRV)
-		oldSRV->Release();
-	if (oldUAV)
-		oldUAV->Release();
-	for (auto* buffer : oldShared) {
-		if (buffer)
-			buffer->Release();
-	}
-	if (oldFrame)
-		oldFrame->Release();
-}
-
-void TerrainVT::ReadbackFeedback()
-{
-	auto* context = globals::d3d::context;
-	const uint32_t frame = globals::state->frameCount;
-
-	// The newest buffer the GPU has finished, from last frame when it is done already; older ones are superseded.
-	int32_t order[3] = { 0, 1, 2 };
-	std::ranges::sort(order, [&](int32_t a, int32_t b) { return slots[a].frame > slots[b].frame; });
-	int32_t best = -1;
-	D3D11_MAPPED_SUBRESOURCE mapped{};
-	HRESULT hr = E_FAIL;
-	for (const int32_t i : order) {
-		if (!slots[i].submitted || slots[i].frame == frame)
-			continue;
-		hr = context->Map(readback[i]->resource.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
-		if (hr != DXGI_ERROR_WAS_STILL_DRAWING) {
-			best = i;
-			break;
-		}
-	}
-	if (best < 0)
-		return;
-	for (auto& slot : slots) {
-		if (slot.submitted && slot.frame <= slots[best].frame)
-			slot.submitted = false;
-	}
-	if (FAILED(hr))
-		return;
-	std::vector<uint32_t> data(kRequestUints);
-	std::memcpy(data.data(), mapped.pData, kRequestUints * sizeof(uint32_t));
-	context->Unmap(readback[best]->resource.get(), 0);
-
 	++readbackSerial;
 	++counters.readbacks;
+	const auto word = [&](uint32_t a_index) { return std::bit_cast<float>(data[a_index]); };
+	const View seen{ { word(0), word(1), word(2) }, { word(3), word(4), word(5) }, word(6) };
+	if (!SameView(view, seen)) {
+		view = seen;
+		viewSerial = readbackSerial;
+	}
 	counters.requestedPerMip = {};
 	pending.clear();
 	uint32_t pagesWithoutTile = 0;
@@ -335,8 +70,14 @@ void TerrainVT::ReadbackFeedback()
 				if (it != resident.end()) {
 					auto& tile = tiles[it->second];
 					tile.lastRequested = readbackSerial;
-					if (tile.ready)
+					if (tile.ready) {
+						// A page 64 over shares the table entry and may have taken it since.
+						if (!Published(tile.page)) {
+							*TableEntry(tile.page) = Entry(tile.page);
+							dirtyMips |= 1u << mip;
+						}
 						continue;
+					}
 				} else {
 					++pagesWithoutTile;
 				}
@@ -345,17 +86,14 @@ void TerrainVT::ReadbackFeedback()
 		}
 	}
 	counters.requested = static_cast<uint32_t>(pending.size());
+	counters.marked += std::accumulate(counters.requestedPerMip.begin(), counters.requestedPerMip.end(), 0u);
 
-	const uint32_t demand = TileDemand(pagesWithoutTile);
-	if (demand > kDemandHigh)
+	// By age alone: AllocateTile keeps this view's tiles for good, and those of pages the eased bias no longer asks for don't count.
+	const size_t demand = pagesWithoutTile + std::ranges::count_if(tiles, [&](const Tile& tile) { return tile.used && !Unrequested(tile); });
+	if (demand > tiles.size())
 		biasEase = std::min(biasEase + kBiasEaseStep, kMaxBiasEase);
-	else if (demand < kDemandLow)
+	else if (demand < tiles.size() * 15 / 16)
 		biasEase = std::max(biasEase - kBiasEaseStep, 0.0f);
-}
-
-uint32_t TerrainVT::TileDemand(uint32_t pagesWithoutTile) const
-{
-	return pagesWithoutTile + static_cast<uint32_t>(std::ranges::count_if(tiles, [&](const Tile& tile) { return tile.used && !Evictable(tile); }));
 }
 
 void TerrainVT::Evict(uint32_t tileIndex)
@@ -375,51 +113,66 @@ void TerrainVT::Evict(uint32_t tileIndex)
 	tile = Tile{};
 }
 
-int32_t TerrainVT::AllocateTile()
+bool TerrainVT::SameView(const View& a_first, const View& a_second)
 {
-	int32_t oldest = -1;
+	// Compared with the view's first readback, so a slow move adds up. Mip 0's pages are 16 units wide, and a page is about a tenth of
+	// its distance: within these the edge of what the view asks for moves by a small part of a page.
+	constexpr float kEyeUnits = 1.0f, kTurn = 1.0f / 256.0f, kZoom = 1.0f / 256.0f;
+	const auto apart = [](const float3& a, const float3& b) {
+		const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+		return x * x + y * y + z * z;
+	};
+	return apart(a_first.eye, a_second.eye) <= kEyeUnits * kEyeUnits && apart(a_first.forward, a_second.forward) <= kTurn * kTurn &&
+	       std::abs(a_first.zoom - a_second.zoom) <= kZoom * std::abs(a_first.zoom);
+}
+
+double TerrainVT::Rank(const Page& page) const
+{
+	const double side = page.Side();
+	const double dx = (page.x + 0.5) - view.eye.x / side;
+	const double dy = (page.y + 0.5) - view.eye.y / side;
+	return dx * dx + dy * dy;
+}
+
+int32_t TerrainVT::AllocateTile(const Page& page)
+{
+	int32_t oldest = -1, last = -1;
+	double lastRank = Rank(page);
 	for (uint32_t i = 0; i < tiles.size(); ++i) {
-		if (!tiles[i].used)
+		const auto& tile = tiles[i];
+		if (!tile.used)
 			return static_cast<int32_t>(i);
-		if (Evictable(tiles[i]) && (oldest < 0 || tiles[i].lastRequested < tiles[oldest].lastRequested))
+		if (tile.lastRequested < viewSerial && Unrequested(tile) && (oldest < 0 || tile.lastRequested < tiles[oldest].lastRequested))
 			oldest = static_cast<int32_t>(i);
+		if (const double rank = Rank(tile.page); rank > lastRank) {
+			last = static_cast<int32_t>(i);
+			lastRank = rank;
+		}
 	}
-	if (oldest >= 0) {
+	const int32_t taken = oldest >= 0 ? oldest : last;
+	if (taken >= 0) {
 		++counters.lruEvicted;
-		Evict(static_cast<uint32_t>(oldest));
+		Evict(static_cast<uint32_t>(taken));
 	} else {
 		++counters.allocFailed;
 	}
-	return oldest;
+	return taken;
 }
 
 std::vector<TerrainVT::Page> TerrainVT::TakeBakes(const std::function<bool(const Page&)>& bakeable)
 {
 	std::vector<Page> bakes;
-	if (!enabled)
-		return bakes;
-
 	std::erase_if(pending, [&](const Page& page) {
 		const auto it = resident.find(Key(page.mip, page.x, page.y));
 		return it != resident.end() && tiles[it->second].ready;
 	});
 
-	const auto eye = Util::GetEyePosition();
-	const auto distance = [&](const Page& page) {
-		const auto rect = page.Rect();
-		const double dx = (rect.minX + rect.maxX) * 0.5 - eye.x;
-		const double dy = (rect.minY + rect.maxY) * 0.5 - eye.y;
-		return dx * dx + dy * dy;
-	};
 	// A long queue (after a load or a fast turn) drains faster, so pages catch up within a few frames.
 	const size_t budget = std::min<size_t>(kBakesPerFrame + pending.size() / kBacklogPerBake, kMaxBakesPerFrame);
-	// Nearest first in page sides: the pages covering the most screen, and a coarse fallback before the fine
-	// pages around it.
-	std::sort(pending.begin(), pending.end(), [&](const Page& a, const Page& b) {
-		return distance(a) / (a.Side() * a.Side()) < distance(b) / (b.Side() * b.Side());
-	});
+	std::sort(pending.begin(), pending.end(), [&](const Page& a, const Page& b) { return Rank(a) < Rank(b); });
 
 	std::vector<Page> deferred;
+	bool full = false;  // no tile can be freed for the page at hand, so for none after it. Pages with a tile still bake again into it
 	size_t next = 0;
 	for (; next < pending.size() && bakes.size() < budget; ++next) {
 		Page page = pending[next];
@@ -434,11 +187,11 @@ std::vector<TerrainVT::Page> TerrainVT::TakeBakes(const std::function<bool(const
 		if (it != resident.end()) {
 			index = static_cast<int32_t>(it->second);
 		} else {
-			index = AllocateTile();
+			index = full ? -1 : AllocateTile(page);
 			if (index < 0) {
+				full = true;
 				deferred.push_back(page);
-				++next;
-				break;
+				continue;
 			}
 			resident[key] = static_cast<uint32_t>(index);
 		}
@@ -449,6 +202,8 @@ std::vector<TerrainVT::Page> TerrainVT::TakeBakes(const std::function<bool(const
 		tile.ready = false;
 		tile.page = page;
 		tile.lastRequested = readbackSerial;
+		// The commit writes the page's entry into the staged slice.
+		dirtyMips |= 1u << page.mip;
 		bakes.push_back(page);
 	}
 	counters.taken += static_cast<uint32_t>(bakes.size());
@@ -458,43 +213,19 @@ std::vector<TerrainVT::Page> TerrainVT::TakeBakes(const std::function<bool(const
 	return bakes;
 }
 
-TerrainVT::WorldRect TerrainVT::BeginPage(const Page& page)
-{
-	auto* context = globals::d3d::context;
-	ID3D11RenderTargetView* rtvs[kSlices];
-	for (uint32_t slice = 0; slice < kSlices; ++slice)
-		rtvs[slice] = scratchRTV[slice].get();
-	context->OMSetRenderTargets(kSlices, rtvs, nullptr);
-	const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(kTileTexels), static_cast<float>(kTileTexels), 0.0f, 1.0f };
-	context->RSSetViewports(1, &viewport);
-	const D3D11_RECT scissor{ 0, 0, static_cast<LONG>(kTileTexels), static_cast<LONG>(kTileTexels) };
-	context->RSSetScissorRects(1, &scissor);
-	return page.RectWithBorder();
-}
-
 void TerrainVT::FinishPage(const Page& page, bool complete)
 {
-	if (!enabled || page.tileX >= kTilesX || page.tileY >= kTilesY)
+	if (page.tileX >= kTilesX || page.tileY >= kTilesY)
 		return;
 	auto& tile = tiles[page.tileY * kTilesX + page.tileX];
 	// The tile was evicted or reassigned while the page baked.
 	if (!tile.used || tile.page.mip != page.mip || tile.page.x != page.x || tile.page.y != page.y)
 		return;
 
-	// The scratch tile is read as a shader resource, so it cannot stay bound as a render target.
-	globals::d3d::context->OMSetRenderTargets(0, nullptr, nullptr);
-	if (!compress.Compress(scratch->srv.get(), pool->resource.get(), page.tileX, page.tileY))
-		return;
-
 	tile.ready = complete;
 	++(complete ? counters.finished : counters.incomplete);
-	tile.lastRequested = readbackSerial;
-	auto* entry = TableEntry(page);
-	// The page 64 pages away would stay ready but never show again.
-	if (*entry && *entry != Entry(page))
-		Evict(((*entry >> 8) & 0xFFu) * kTilesX + (*entry & 0xFFu));
-	*entry = Entry(page);
-	dirtyMips |= 1u << page.mip;
+	// The GPU's entry went up with the bake (TerrainPages).
+	*TableEntry(page) = Entry(page);
 }
 
 bool TerrainVT::Published(const Page& page)
@@ -504,22 +235,8 @@ bool TerrainVT::Published(const Page& page)
 	return (*TableEntry(page) & kTagMask) == (Entry(page) & kTagMask);
 }
 
-void TerrainVT::EndBakes()
-{
-	globals::d3d::context->OMSetRenderTargets(0, nullptr, nullptr);
-	// Terrain drawn later this frame reads the table bound earlier: a tile handed to another page must not
-	// show its new content under the old page's entry for a frame.
-	if (dirtyMips)
-		UploadPageTable();
-	auto* flags = globals::game::stateUpdateFlags;
-	flags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
-	flags->set(RE::BSGraphics::ShaderFlags::DIRTY_VIEWPORT);
-}
-
 void TerrainVT::InvalidateWorldRect(float minX, float minY, float maxX, float maxY)
 {
-	if (!enabled)
-		return;
 	for (uint32_t i = 0; i < tiles.size(); ++i) {
 		if (!tiles[i].used)
 			continue;
@@ -535,8 +252,6 @@ void TerrainVT::InvalidateWorldRect(float minX, float minY, float maxX, float ma
 
 void TerrainVT::InvalidateAll()
 {
-	if (!enabled)
-		return;
 	for (uint32_t i = 0; i < tiles.size(); ++i) {
 		counters.allEvicted += tiles[i].used;
 		Evict(i);
@@ -545,34 +260,21 @@ void TerrainVT::InvalidateAll()
 	pending.clear();
 }
 
+void TerrainVT::ResetTable(uint32_t a_tileRows)
+{
+	InvalidateAll();
+	biasEase = 0.0f;
+	tiles.assign(static_cast<size_t>(kTilesX) * a_tileRows, Tile{});
+	dirtyMips = (1u << kMips) - 1;
+}
+
 void TerrainVT::UploadPageTable()
 {
-	auto* context = globals::d3d::context;
 	for (uint32_t mip = 0; mip < kMips; ++mip) {
 		if (!(dirtyMips & (1u << mip)))
 			continue;
-		context->UpdateSubresource(pageTable->resource.get(), D3D11CalcSubresource(0, mip, 1), nullptr,
-			&cpuTable[mip * kTableEntries], kTableSize * sizeof(uint32_t), 0);
+		// Each mip of the virtual texture is a slice of the table.
+		writes.WriteTexture(TerrainVTPasses::Target::PageTable, 0, mip, nullptr, &cpuTable[mip * kTableEntries], kTableSize * sizeof(uint32_t));
 	}
 	dirtyMips = 0;
-}
-
-void TerrainVT::Bind(ID3D11DeviceContext* context)
-{
-	if (!Enabled()) {
-		ID3D11ShaderResourceView* none = nullptr;
-		ID3D11SamplerState* noSampler = nullptr;
-		context->PSSetShaderResources(kPageTableSlot, 1, &none);
-		context->PSSetShaderResources(kPoolSlot, 1, &none);
-		context->PSSetSamplers(kSamplerSlot, 1, &noSampler);
-		return;
-	}
-	if (dirtyMips)
-		UploadPageTable();
-	ID3D11ShaderResourceView* table = pageTable->srv.get();
-	ID3D11ShaderResourceView* poolSRV = pool->srv.get();
-	ID3D11SamplerState* samplerState = sampler.get();
-	context->PSSetShaderResources(kPageTableSlot, 1, &table);
-	context->PSSetShaderResources(kPoolSlot, 1, &poolSRV);
-	context->PSSetSamplers(kSamplerSlot, 1, &samplerState);
 }

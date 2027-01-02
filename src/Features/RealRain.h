@@ -2,7 +2,8 @@
 
 #include "RealRain/RainModel.h"
 #include "RealRain/TextureFootprint.h"
-#include "Utils/AsyncShaderSet.h"
+#include "Snapshot/FrameSnapshot.h"
+#include "Utils/FileLane.h"
 
 #include <winrt/base.h>
 
@@ -22,6 +23,7 @@ struct RealRain : Feature
 	virtual LegacyNames GetLegacyNames() const override { return { "Rain Refraction", "RainRefraction" }; }
 	virtual inline std::string_view GetShaderDefineName() override { return "REAL_RAIN"; }
 	virtual std::string_view GetCategory() const override { return FeatureCategories::kSky; }
+	static constexpr UINT kRaindropTextureSlot = 80;  ///< Mirrors TexRaindropNormals in Particle.hlsl
 	virtual bool HasShaderDefine(RE::BSShader::Type a_type) override { return a_type == RE::BSShader::Type::Particle; }
 
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
@@ -114,9 +116,66 @@ struct RealRain : Feature
 		float density = 0.0f;  ///< Precipitation density; 0 without rain
 		float storm = 0.0f;    ///< 1 with thunder and lightning
 		float wind = 0.0f;     ///< Wind speed, 0-1
+		bool operator==(const WeatherRain&) const = default;
 	};
 
-	/** @brief Feature buffer. Mirrors RealRainSettings in SharedData.hlsli. Enable is cleared without a raindrop texture or blend state. */
+	/** @brief The weather's sky and vanilla cloud colours, as the game holds them. */
+	struct SkyColors
+	{
+		bool full = false;  ///< Exteriors; the colours are only read then
+		RE::NiColor upper{};
+		RE::NiColor horizon{};
+		RE::NiColor cloud{};
+		float cloudCover = 0.0f;  ///< Share of the sky they cover, 0-1
+		bool operator==(const SkyColors&) const = default;
+	};
+
+	struct RainLight
+	{
+		std::uintptr_t key = 0;  ///< Its NiLight's address; compared only, as the light may be gone
+		RE::NiPoint3 position{};
+		RE::NiColor diffuse{};
+		float fade = 0.0f;
+		float softening = 0.0f;  ///< Squared softening of its falloff, game units^2
+		bool lane = false;       ///< The simulation step writes it, not the main thread
+		bool linear = false;     ///< Its diffuse is linear already, not sRGB
+		bool operator==(const RainLight&) const = default;
+	};
+	/** @brief Lights a capture takes: more than the list holds, so a held light stays known while others outrank it. */
+	static constexpr std::uint32_t kMaxCandidateLights = 24;
+
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::RealRain;
+
+		bool raining = false;  ///< A rain emitter draws; what follows is only filled then
+		WeatherRain weather{};
+		SkyColors sky{};
+		float gameRate = 0.0f;        ///< Game seconds per real second; 0 while the game stands still
+		RE::NiPoint3 windVelocity{};  ///< Game units per game second
+		RE::NiPoint3 velocity{};      ///< Its whole drift
+		float cubeSize = 0.0f;        ///< Rain volume size, game units
+		std::uint32_t lightCount = 0;
+		std::array<RainLight, kMaxCandidateLights> lights{};
+		bool operator==(const Block&) const = default;
+	};
+
+	struct FrameInputs
+	{
+		bool raining = false;
+		WeatherRain weather{};
+		SkyColors sky{};
+		bool wind = false;
+		float windAngle = 0.0f;
+		float windSpeed = 0.0f;
+		float gameSeconds = 0.0f;  ///< Since the last drawn frame
+		float realSeconds = 0.0f;
+		RE::NiPoint3 eye{};      ///< World camera the frame draws with
+		bool cameraCut = false;  ///< The camera doesn't continue the last frame's
+		std::vector<RainLight> lights;
+	};
+
+	/** @brief Feature buffer. Mirrors RealRainSettings in SharedData.hlsli. Enable is cleared without a raindrop texture. */
 	struct PerFrame
 	{
 		uint Enable;
@@ -162,6 +221,7 @@ struct RealRain : Feature
 
 	RaindropTexture defaultRaindrops;  ///< Bundled with the feature
 	RaindropTexture presetRaindrops;   ///< enbraindrops.png from the Effects 11 preset
+	Util::FileRead<RaindropTexture> presetRaindropsRead;
 
 	virtual void RestoreDefaultSettings() override;
 	virtual void LoadSettings(json& o_json) override;
@@ -169,188 +229,87 @@ struct RealRain : Feature
 	virtual void DrawSettings() override;
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
-	/** @brief Loads the bundled default raindrop texture. */
 	virtual void SetupResources() override;
+	virtual void PostPostLoad() override;
+	virtual void Prepass() override;
+	/** @brief Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
 
 	/** @brief This frame's feature buffer; the [RAIN] values come from Effects 11 while IsManagedByENB(). */
 	PerFrame GetCommonBufferData();
+	/** @brief The last feature buffer GetCommonBufferData made. Render thread. */
+	const PerFrame& GetFrame() const { return perFrameCache; }
+	/** @brief Real seconds the last drawn frame's rain moved by; 0 while the game stands still. Render thread. */
+	float GetFrameSeconds() const { return frameSeconds; }
+	/**
+	 * @brief The shells' drift table for this frame, valid until the next call. Render thread. The shells read each drop's path and
+	 * lean from it at the drop's fall time, one interpolated lookup instead of three history walks.
+	 */
+	std::span<const DirectX::XMFLOAT4> BuildDriftTable();
+	/** @brief How many times the near rain volume is drawn for DropDensity at the rain rate, the engine's own included. */
+	std::uint32_t GetDropCopies() const;
+	/** @brief Why refractive rain cannot be drawn, for the menus: the bundled texture's failure. Empty when it can. */
+	std::string UnavailableReason() const;
 	/** @brief True while Effects 11 is active and owns the [RAIN] settings. */
 	bool IsManagedByENB() const;
 	/** @brief The preset's raindrop texture under Effects 11 if loaded, else the bundled one; null if neither loaded. */
 	ID3D11ShaderResourceView* GetRaindropSRV() const;
-	/** @brief Loads enbraindrops.png from the Effects 11 preset folder; called whenever a preset is applied. */
+	/**
+	 * @brief Reads enbraindrops.png from the Effects 11 preset folder on a worker; called whenever a preset is applied. The last
+	 * preset's texture stays until GetCommonBufferData takes the new one.
+	 */
 	void LoadPresetRaindrops(const std::filesystem::path& a_presetPath);
 
-	/** @brief For rain passes: binds the vertex shader feature buffers and raindrop texture, and measures the rain's motion. */
-	void ModifyParticle(RE::BSRenderPass* a_pass);
-	/** @brief Switches refractive rain passes to alpha blending. */
-	void ParticleShaderHacks();
-	/** @brief Redraws the engine's rain volume enough times for DropDensity at the rain rate; the shader offsets each copy. */
-	void DrawDropCopies();
-	/**
-	 * @brief Draws the drop sky table, the curtains and the shells right after the engine's rain, while its targets, depth
-	 * and occlusion are bound.
-	 */
-	void DrawRainLayers();
-	/** @brief Creates the drift table if needed and uploads this frame's. False on a D3D failure, which skips the shells. */
-	bool PrepareDriftTable();
-	/** @brief After the engine's rain draw: restores the pixel slots ModifyParticle bound for it. */
-	void RestoreParticleResources();
-	virtual void ClearShaderCache() override;
-
 private:
-	/** @brief True for a rain pass drawn with our rain shaders while refractive rain is active. */
-	bool IsRefractiveRainPass();
-	/** @brief The current weather's rain, blended with the previous weather's while it transitions. */
-	WeatherRain GetWeatherRain() const;
+	/** @brief This frame's inputs from the snapshot and the presentation clock; also steps the drops' fall. */
+	FrameInputs SnapshotInputs();
+	/** @brief The lights that light the drops most at a_eye, unsorted, and how many. Game thread. */
+	static std::uint32_t CollectRainLights(const RE::NiPoint3& a_eye, std::span<RainLight> a_out);
 	/**
-	 * @brief The weather's wind direction and speed, swinging back and forth in storms. The only place the wind is read,
+	 * @brief Sets the drops' velocity from the emitter's own, and advances their fall by a_gameSeconds.
+	 * @param a_velocity Sideways drift, game units per game second.
+	 */
+	void SetDropVelocity(const RE::NiPoint3& a_velocity, float a_cubeSize, float a_gameSeconds);
+	/**
+	 * @brief The weather's wind direction and speed, swinging back and forth in storms. The only place the rain's wind is read,
 	 * so a wind feature can replace its body.
 	 * @param a_gustiness Gust strength, 0 to WindGusts; scales the storm swing.
 	 */
-	RainModel::Wind GetWind(float a_gustiness) const;
+	RainModel::Wind GetWind(const FrameInputs& a_inputs, float a_gustiness) const;
 	/**
 	 * @brief Advances the air drift and gust clock one frame, and reads the gust at the camera: its rain multiplier and
 	 * its sideways push on the drops.
 	 * @param a_gustiness Gust strength, 0 to WindGusts.
 	 */
-	void UpdateGusts(const RainModel::Wind& a_wind, float a_gustiness);
-	/** @brief Measures the engine's rain drift since last frame, per real second, from the emitter's wind offset. */
-	void MeasureDropVelocity(RE::BSRenderPass* a_pass);
+	void UpdateGusts(const FrameInputs& a_inputs, const RainModel::Wind& a_wind, float a_gustiness);
 	/** @brief Measures the camera's horizontal motion since last frame, skipping teleports. */
-	void MeasureCameraVelocity();
+	void MeasureCameraVelocity(const FrameInputs& a_inputs);
 	/**
 	 * @brief Fills the buffer's light list with the scene lights that light the drops most at the camera. Once a frame.
-	 * @param a_eye World camera to rank them from. Positions are stored in world space: the shaders subtract the camera
-	 * they draw with, as the camera cached when this runs may be another one (reflections, the first-person arms).
+	 * Positions are stored in world space: the shaders subtract the camera they draw with, as the camera cached when this
+	 * runs may be another one (reflections, the first-person arms).
 	 */
-	void SelectRainLights(PerFrame& a_data, const float4& a_eye);
+	void SelectRainLights(PerFrame& a_data, const FrameInputs& a_inputs);
 	/** @brief Fills the buffer's weather sky and vanilla cloud colours, the drops' background without Physical Sky. */
-	static void SetSkyColors(PerFrame& a_data);
-	/** @brief True when the world camera was recorded by this frame's or last frame's rain draw. */
-	bool HasRecentRainCamera() const;
-	/**
-	 * @brief World camera position from the rain draw; the cached frame buffer's until the rain has drawn, or after a
-	 * gap in the rain, when the recorded one is where the camera was before the gap.
-	 */
-	const float4& GetRainCameraPosition() const;
+	static void SetSkyColors(PerFrame& a_data, const SkyColors& a_sky);
 	/** @brief Integrates the drops' horizontal motion relative to the camera and records it in the motion history. */
-	void UpdateMotionHistory();
-	/**
-	 * @brief Queues the shell and curtain shaders in the background the first time each is wanted, and takes the finished
-	 * ones. Until a set has compiled it stays null and isn't drawn; a set that fails to compile stays null.
-	 * @param a_shells The rain shells are on.
-	 * @param a_curtains The rain curtains are on.
-	 */
-	void UpdateLayerShaders(bool a_shells, bool a_curtains);
-	/**
-	 * @brief Traces the curtains at quarter resolution and composites them over the scene; restores the state it changes.
-	 * @param a_sceneDepth The depth the rain is tested against, readable (not bound as a depth target).
-	 */
-	void DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth);
+	void UpdateMotionHistory(const FrameInputs& a_inputs);
 
-	/// Pixel slots the rain shaders read Physical Sky's sky and cloud textures from, each with the view it replaced. It
-	/// binds them early in the frame, but later passes reuse the slots before the rain
-	using RainResourceSlots = std::array<std::pair<UINT, winrt::com_ptr<ID3D11ShaderResourceView>>, 13>;
-	/** @brief Binds the rain's Physical Sky resources, saving what each slot held into a_saved. */
-	static void BindRainResources(RainResourceSlots& a_saved);
-	/** @brief Puts back the views BindRainResources saved, and clears a_saved. */
-	static void RestoreRainResources(RainResourceSlots& a_saved);
-	static constexpr UINT kRaindropTextureSlot = 80;  ///< Mirrors TexRaindropNormals in Particle.hlsl
-	RainResourceSlots particleResources{};            ///< Saved around the engine's rain draw
-	bool particleResourcesBound = false;
+	std::array<DirectX::XMFLOAT4, RainModel::MotionHistory::kTableSize> driftTable{};
 
-	// Rain shells, all drawn by one cone. Mirrors RainLayers::Segments in Layers.hlsl
-	static constexpr UINT kLayerSegments = 64;
-	static constexpr UINT kLayerSceneDepthSlot = 4;  ///< Mirrors TexSceneDepth in Layers.hlsl
-	static constexpr UINT kLayerHistorySlot = 6;     ///< Mirrors DriftTable in Layers.hlsl
-	static constexpr UINT kZenithDepthSlot = 8;      ///< Mirrors TexZenithDepth in Layers.hlsl
-	std::array<DirectX::XMFLOAT4, RainModel::MotionHistory::kTableSize> driftTableUpload{};
-	std::unique_ptr<StructuredBuffer> driftTableBuffer;
-	bool driftTableFailed = false;  ///< The last upload failed; its warning is logged once
-	winrt::com_ptr<ID3D11VertexShader> layersVS;
-	winrt::com_ptr<ID3D11PixelShader> layersPS;
-	// Shell fields: what the shells take only from the view direction, at 1 / kShellFieldScale of render size. Mirrors
-	// RainLayers::FieldScale and TexShellFields in Layers.hlsl, which lists the slices; read with curtainSampler
-	static constexpr UINT kShellFieldScale = 4;
-	static constexpr UINT kShellFieldSlot = 5;
-	static constexpr UINT kShellFieldSlices = 4;
-	winrt::com_ptr<ID3D11VertexShader> shellFieldsVS;
-	winrt::com_ptr<ID3D11PixelShader> shellFieldsPS;
-	std::unique_ptr<Texture2D> shellFieldTexture;
-	std::array<winrt::com_ptr<ID3D11RenderTargetView>, kShellFieldSlices> shellFieldTargets;  ///< One per slice
-	/**
-	 * @brief Draws the shell fields at a fraction of a_target's size, leaving the viewport as it found it. The caller
-	 * restores the targets, shaders, blend state, a_sceneDepth's slot and the sampler slot.
-	 * @param a_sceneDepth Depth the shells read, which tells the fields where the scene cuts the far shell short.
-	 * @return False if the field texture couldn't be created, which skips the shells.
-	 */
-	bool DrawShellFields(ID3D11RenderTargetView* a_target, ID3D11ShaderResourceView* a_sceneDepth);
-	winrt::com_ptr<ID3D11RasterizerState> layersRasterizerState;
-	winrt::com_ptr<ID3D11DepthStencilState> layersDepthState;  ///< The rain's depth state, writes off
-	D3D11_DEPTH_STENCIL_DESC layersDepthDesc{};                ///< Source of layersDepthState, to detect changes
-	/// Compiles the shell and curtain shaders off the render thread: the curtain trace takes a minute or more on a cold cache
-	Util::AsyncShaderSet layerShaders;
-	bool shellShadersQueued = false;
-	bool curtainShadersQueued = false;
-	bool skyTableShadersQueued = false;
-	bool layerShadersChecked = true;                    ///< The last queued compiles have been named or reported as failed
-	std::atomic_bool layerRecompileRequested{ false };  ///< Set by ClearShaderCache, which the file watcher calls off the render thread
-
-	// Drop sky table: a sub-pixel drop's light for every view direction, drawn once a frame for the shells and curtains.
-	// Mirrors Raindrop::SkyTableSize in DropLight.hlsli and TexDropSkyLight in Layers.hlsl and Curtains.hlsl
-	static constexpr UINT kSkyTableWidth = 64;
-	static constexpr UINT kSkyTableHeight = 32;
-	static constexpr UINT kSkyTableSlot = 7;
-	winrt::com_ptr<ID3D11VertexShader> skyTableVS;
-	winrt::com_ptr<ID3D11PixelShader> skyTablePS;
-	std::unique_ptr<Texture2D> skyTableTexture;  ///< Created by SetupResources; null if that failed, which disables the shells and curtains
-	/** @brief Draws the drop sky table with the rain's sky resources bound, and binds it for the shells and curtains. */
-	void DrawDropSkyTable();
-
-	// Rain curtains. Mirrors RainCurtains::Scale and the registers in Curtains.hlsl
-	static constexpr UINT kCurtainScale = 4;
-	static constexpr UINT kCurtainTextureSlot = 5;
-	static constexpr UINT kCurtainSamplerSlot = 4;
-	winrt::com_ptr<ID3D11VertexShader> curtainsVS;
-	winrt::com_ptr<ID3D11PixelShader> curtainsTracePS;
-	winrt::com_ptr<ID3D11PixelShader> curtainsCompositePS;
-	winrt::com_ptr<ID3D11SamplerState> curtainSampler;  ///< Linear clamp, for the curtains and the shell fields
-	/// Traced curtains (coverage, coverage * distance) at 1 / kCurtainScale of render size. Ping-ponged: each frame traces
-	/// into one, blending in the other as history
-	std::array<std::unique_ptr<Texture2D>, 2> curtainTextures;
-	uint32_t curtainCurrent = 0;
-	bool curtainHistoryValid = false;  ///< The other texture holds a trace
-	uint32_t curtainHistoryFrame = 0;  ///< Frame that trace was made, so only the next frame reuses it
-	Util::FrameChecker layersChecker;
-
-	// Drop copies. The engine's volume holds ~1000 drops in 18.5 m, far fewer than heavy rain; each copy adds the volume
-	// again
-	static constexpr UINT kDropCopySlot = 7;      ///< Vertex constant buffer slot. Mirrors RainCopy in Particle.hlsl
-	winrt::com_ptr<ID3D11Buffer> dropCopyBuffer;  ///< Copy flag; bound only for the copy draw, so the engine's draw reads 0
-	Util::FrameChecker dropCopiesChecker;
-
-	winrt::com_ptr<ID3D11BlendState> alphaBlendState;
-
-	// Cached: the feature buffer is rebuilt several times per frame and the particle hooks run per pass
+	// Cached: the feature buffer is rebuilt several times per frame
 	PerFrame perFrameCache{};
+	WeatherRain weatherRain{};  ///< The weather behind perFrameCache, for the debug section
 	Util::FrameChecker perFrameCacheChecker;
 
-	// Rain motion, measured from the emitter and used by the next frame's buffer
-	RE::NiPoint3 lastDriftOffset{};
 	float4 dropVelocity{};
 	double fall = 0.0;  ///< Reference drop's total fall, m
-	bool hasLastDriftOffset = false;
-	uint32_t lastDriftFrame = 0;  ///< Frame lastDriftOffset was read, so velocity is only measured between consecutive draws
-	RainModel::Gusts gusts;       ///< Gust sheets, and their push on the drops
-	float rainCubeSize = 0.0f;    ///< Rain volume size, game units; 0 until measured
-	Util::FrameChecker dropVelocityChecker;
+	RainModel::Gusts gusts;
 	RainModel::CameraMotion cameraMotion;
-	bool lastCameraFromRain = false;  ///< The camera motion was last measured from the rain draw rather than the cached frame buffer
-	float4 rainCameraPosition{};      ///< World camera position recorded during the rain draw
-	uint32_t rainCameraFrame = 0;     ///< Frame rainCameraPosition was recorded
-
+	RainModel::MotionHistory motionHistory;  ///< Game units
 	RainModel::LightList rainLights;
-	RainModel::MotionHistory motionHistory;  ///< The drops' horizontal travel relative to the camera, game units
-	bool hasRainCameraPosition = false;
+	float rainCubeSize = 0.0f;   ///< Rain volume size, game units; 0 until measured
+	double lastGameTime = -1.0;  ///< Presented game time of the last drawn frame; negative before the first
+	float frameSeconds = 0.0f;   ///< Real seconds the last drawn frame moved by
+	float gameRate = 1.0f;       ///< Game seconds per real second while the game last ran
 };

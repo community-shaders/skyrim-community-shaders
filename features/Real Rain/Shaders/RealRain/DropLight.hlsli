@@ -2,7 +2,7 @@
 #define REAL_RAIN_DROP_LIGHT_HLSLI
 
 // Light reaching the drops: the sky and ground behind them, and the scene's lights. Include after
-// RealRain/Raindrop.hlsli and, when PHYSICAL_SKY is defined, after PhysicalSky/Common.hlsli.
+// RealRain/Raindrop.hlsli and, when PHYSICAL_SKY is defined, after Common/PhysicalSky/Common.hlsli.
 
 namespace Raindrop
 {
@@ -104,7 +104,9 @@ namespace Raindrop
 	// every view direction, drawn once a frame by DropSkyLight.hlsl so the shells and curtains read it in one lookup. It
 	// changes only with the sky, so a coarse grid holds it. Rows are spaced by the square root of the height, so they
 	// crowd around the horizon, where the light turns from ground to sky within HorizonBlend
-	static const uint2 SkyTableSize = uint2(64, 32);  // Mirrors RealRain::kSkyTableWidth and kSkyTableHeight
+	static const uint SkyTableWidth = 64;   // Mirrors kSkyTableWidth
+	static const uint SkyTableHeight = 32;  // Mirrors kSkyTableHeight
+	static const uint2 SkyTableSize = uint2(SkyTableWidth, SkyTableHeight);
 
 	/** @brief Table coordinate of a view direction: x wraps with the azimuth, y runs from straight down to straight up. */
 	float2 SkyTableCoord(float3 direction)
@@ -172,7 +174,7 @@ namespace Raindrop
 	// Smallest falloff softening, game units^2 (~10 cm): keeps lights with no size from blowing up in drops passing
 	// through them. Mirrors RealRain::kMinLightSoftening
 	static const float MinLightDistanceSq = 49.0;
-	// Mirrors LightLimitFix::SCALED_UNITS_SQ (0.8 m^2 in game units), so the drops match its inverse-square lights
+	// The same as SCALED_UNITS_SQ in LightLimitFix/Attenuation.hlsli (0.8 m^2 in game units), so the drops match its inverse-square lights
 	static const float ScaledUnitsSq = 0.8 * METRES_TO_UNITS * METRES_TO_UNITS;
 
 	/** @brief A light from the rain's list. */

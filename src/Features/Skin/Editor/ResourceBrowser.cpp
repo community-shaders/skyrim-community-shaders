@@ -1,9 +1,11 @@
 #include "ResourceBrowser.h"
 
 #include "Files.h"
+#include "Utils/UI.h"
 
 #include <cctype>
 #include <imgui_stdlib.h>
+#include <utility>
 
 namespace SkinEditor
 {
@@ -34,33 +36,44 @@ namespace SkinEditor
 				directory.erase(0, 5);
 			if (!directory.starts_with("textures/"))
 				return Root;
-			// The hint is a file, and it may come from an archive: show the nearest folder that exists loose.
-			std::error_code error;
-			do
-				directory = Parent(directory);
-			while (directory != Root && !std::filesystem::is_directory(OnDisk(directory), error));
-			return directory;
+			return Parent(directory);
 		}
-		void List(ResourceBrowser& a_state, std::string_view a_suffix)
+		ResourceBrowser::Listing List(std::string a_directory, bool a_nearest, const std::string& a_suffix)
 		{
-			a_state.folders.clear();
-			a_state.files.clear();
-			a_state.error.clear();
-			a_state.listed = true;
+			ResourceBrowser::Listing result;
+			// The hint may come from an archive: show the nearest folder that exists loose.
+			for (std::error_code error; a_nearest && a_directory != Root && !std::filesystem::is_directory(OnDisk(a_directory), error);)
+				a_directory = Parent(a_directory);
+			result.directory = std::move(a_directory);
 			try {
-				for (const auto& entry : std::filesystem::directory_iterator(OnDisk(a_state.directory))) {
+				for (const auto& entry : std::filesystem::directory_iterator(OnDisk(result.directory))) {
 					auto name = UTF8(entry.path().filename());
 					if (entry.is_directory())
-						a_state.folders.push_back(std::move(name));
+						result.folders.push_back(std::move(name));
 					else if (Lower(name).ends_with(a_suffix))
-						a_state.files.push_back(std::move(name));
+						result.files.push_back(std::move(name));
 				}
 			} catch (const std::exception& e) {
-				a_state.error = e.what();
+				result.error = e.what();
 			}
 			const auto order = [](const std::string& a, const std::string& b) { return Lower(a) < Lower(b); };
-			std::sort(a_state.folders.begin(), a_state.folders.end(), order);
-			std::sort(a_state.files.begin(), a_state.files.end(), order);
+			std::sort(result.folders.begin(), result.folders.end(), order);
+			std::sort(result.files.begin(), result.files.end(), order);
+			return result;
+		}
+		/** @brief Asks for the folder once, and shows it when it is read. */
+		void Refresh(ResourceBrowser& a_state, std::string_view a_suffix)
+		{
+			if (!a_state.listed) {
+				a_state.listed = true;
+				a_state.listing.Start(SkinFiles::Lane(), [directory = a_state.directory, nearest = std::exchange(a_state.nearest, false), suffix = std::string(a_suffix)] {
+					return List(directory, nearest, suffix);
+				});
+			}
+			if (auto listing = a_state.listing.Take()) {
+				a_state.shown = std::move(*listing);
+				a_state.directory = a_state.shown.directory;
+			}
 		}
 		void Enter(ResourceBrowser& a_state, std::string a_directory)
 		{
@@ -74,12 +87,13 @@ namespace SkinEditor
 	{
 		a_state = {};
 		a_state.directory = StartDirectory(a_start);
+		a_state.nearest = true;
 		ImGui::OpenPopup("##skin_resource_browser");
 	}
 
 	std::optional<std::string> ResourcePicker(ResourceBrowser& a_state, const char* a_label, const std::string& a_start, std::string_view a_suffix)
 	{
-		if (ImGui::Button(a_label))
+		if (Util::Button(a_label))
 			OpenResourceBrowser(a_state, a_start);
 		return ResourceBrowserPopup(a_state, a_suffix);
 	}
@@ -89,40 +103,41 @@ namespace SkinEditor
 		std::optional<std::string> chosen;
 		if (!ImGui::BeginPopup("##skin_resource_browser"))
 			return chosen;
-		if (!a_state.listed)
-			List(a_state, a_suffix);
+		Refresh(a_state, a_suffix);
+		const auto& shown = a_state.shown;
 		ImGui::TextUnformatted(T("feature.skin.browser_title", "Game Data folder, as the game sees it"));
-		ImGui::TextDisabled("%s/", a_state.directory.c_str());
+		// The folder whose entries are listed below: the next one's may still be read.
+		ImGui::TextDisabled("%s/", (shown.directory.empty() ? a_state.directory : shown.directory).c_str());
 		ImGui::BeginDisabled(a_state.directory == Root);
-		if (ImGui::Button(T("feature.skin.browser_up", "Up")))
+		if (Util::Button(T("feature.skin.browser_up", "Up")))
 			Enter(a_state, Parent(a_state.directory));
 		ImGui::EndDisabled();
 		ImGui::SameLine();
-		if (ImGui::Button(T("feature.skin.refresh_surfaces", "Refresh")))
+		if (Util::Button(T("feature.skin.refresh_surfaces", "Refresh")))
 			a_state.listed = false;
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
 		ImGui::InputTextWithHint("##filter", T("feature.skin.browser_filter", "Filter this folder"), &a_state.filter);
-		if (!a_state.error.empty())
-			ImGui::TextWrapped("%s", a_state.error.c_str());
+		if (!shown.error.empty())
+			ImGui::TextWrapped("%s", shown.error.c_str());
 		std::string enter;
 		if (ImGui::BeginChild("##entries", ImVec2(ImGui::GetFontSize() * 36, ImGui::GetFontSize() * 22), ImGuiChildFlags_Borders)) {
 			const auto filter = Lower(a_state.filter);
 			const auto visible = [&](const std::string& name) { return filter.empty() || Lower(name).find(filter) != std::string::npos; };
-			for (const auto& folder : a_state.folders)
+			for (const auto& folder : shown.folders)
 				if (visible(folder) && ImGui::Selectable((folder + "/").c_str(), false, ImGuiSelectableFlags_NoAutoClosePopups))
-					enter = a_state.directory + "/" + folder;
-			for (const auto& file : a_state.files)
+					enter = shown.directory + "/" + folder;
+			for (const auto& file : shown.files)
 				if (visible(file) && ImGui::Selectable(file.c_str()))
-					chosen = Lower(a_state.directory + "/" + file);
-			if (a_state.folders.empty() && a_state.files.empty() && a_state.error.empty())
+					chosen = Lower(shown.directory + "/" + file);
+			if (!a_state.listing.Pending() && shown.folders.empty() && shown.files.empty() && shown.error.empty())
 				ImGui::TextDisabled("%s", T("feature.skin.browser_empty", "No matching loose files here."));
 		}
 		ImGui::EndChild();
 		ImGui::TextDisabled("%s", T("feature.skin.browser_archive_hint", "Files packed in a BSA are not listed; enter their resource path as text instead."));
 		if (!enter.empty())
 			Enter(a_state, std::move(enter));
-		if (chosen || ImGui::Button(T("feature.skin.cancel", "Cancel")))
+		if (chosen || Util::Button(T("feature.skin.cancel", "Cancel")))
 			ImGui::CloseCurrentPopup();
 		ImGui::EndPopup();
 		return chosen;

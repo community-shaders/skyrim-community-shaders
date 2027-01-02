@@ -1,8 +1,24 @@
 #include "TerrainHelper.h"
 
+#include "Features/DrawcallLimitFix.h"
 #include "Globals.h"
-#include "ShaderCache.h"
-#include "State.h"
+#include "Snapshot/Retire.h"
+
+namespace
+{
+	/**
+	 * @brief A block to store. Its last holder may be a capture on any thread, and the last release of a texture runs the engine's
+	 * destructor, so that goes to the main thread.
+	 */
+	std::shared_ptr<const TerrainHelper::ExtendedSlots> MakeSlots(TerrainHelper::ExtendedSlots&& a_slots)
+	{
+		return { new TerrainHelper::ExtendedSlots(std::move(a_slots)), [](TerrainHelper::ExtendedSlots* a_block) {
+					for (auto& texture : a_block->parallax)
+						Snapshot::Retire::Release(std::move(texture));
+					delete a_block;
+				} };
+	}
+}
 
 void TerrainHelper::DataLoaded()
 {
@@ -10,7 +26,7 @@ void TerrainHelper::DataLoaded()
 	const auto defaultLandTextureSet = RE::TESForm::LookupByEditorID<RE::BGSTextureSet>("LandscapeDefault");
 	if (defaultLandTextureSet != nullptr) {
 		logger::info("[Terrain Helper] LandscapeDefault EDID texture set found");
-		defaultLandTexture = defaultLandTextureSet;
+		defaultLandTextureID = defaultLandTextureSet->GetFormID();
 		// only enable if TerrainHelper.esp is loaded
 		enabled = true;
 	} else {
@@ -31,9 +47,13 @@ bool TerrainHelper::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)
 		return false;
 	}
 
+	// Looked up by ID on each use: a data reload frees the forms kDataLoaded saw.
+	auto* defaultLandTexture = RE::TESForm::LookupByID<RE::BGSTextureSet>(defaultLandTextureID);
+
 	for (uint32_t quadI = 0; quadI < 4; ++quadI) {
 		// Get hash key of vanilla material
 		uint32_t hashKey = 0;
+		const RE::BSShaderMaterial* material = nullptr;
 
 		if (land->loadedData->mesh[quadI] == nullptr) {
 			// continue if cannot find mesh
@@ -45,7 +65,8 @@ bool TerrainHelper::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)
 		if (geometry != nullptr) {
 			const auto shaderProp = static_cast<RE::BSLightingShaderProperty*>(geometry->GetGeometryRuntimeData().shaderProperty.get());
 			if (shaderProp != nullptr) {
-				hashKey = shaderProp->GetBaseMaterial()->hashKey;
+				material = shaderProp->GetBaseMaterial();
+				hashKey = material->hashKey;
 			}
 		}
 
@@ -78,124 +99,43 @@ bool TerrainHelper::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)
 			}
 		}
 
-		// Assign textures to material
-		{
-			const std::unique_lock lock(extendedSlotsMutex);
-			auto& slot = extendedSlots.try_emplace(hashKey).first->second;
-
-			for (uint32_t textureI = 0; textureI < 6; ++textureI) {
-				if (textureSets[textureI] == nullptr) {
-					continue;
-				}
-
-				auto txSet = textureSets[textureI];
-				if (txSet->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(3)) != nullptr) {
-					txSet->SetTexture(static_cast<RE::BSTextureSet::Texture>(3), slot.parallax[textureI]);
-				}
+		// Load the textures outside the lock, which draws and captures take
+		ExtendedSlots block;
+		std::array<bool, 6> named{};
+		for (uint32_t textureI = 0; textureI < 6; ++textureI) {
+			auto txSet = textureSets[textureI];
+			if (txSet != nullptr && txSet->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(3)) != nullptr) {
+				txSet->SetTexture(static_cast<RE::BSTextureSet::Texture>(3), block.parallax[textureI]);
+				named[textureI] = true;
 			}
 		}
+
+		// Assign textures to material. A layer that names none keeps what the hash had.
+		std::shared_ptr<const ExtendedSlots> replaced;
+		{
+			const std::unique_lock lock(extendedSlotsMutex);
+			auto& slots = extendedSlots[hashKey];
+			for (uint32_t textureI = 0; slots && textureI < 6; ++textureI) {
+				if (!named[textureI]) {
+					block.parallax[textureI] = slots->parallax[textureI];
+				}
+			}
+			if (!slots || slots->parallax != block.parallax) {
+				replaced = std::exchange(slots, MakeSlots(std::move(block)));
+			}
+		}
+		// The material may have been captured before its textures were here
+		DrawcallLimitFix::NoteMaterialWritten(material);
 	}
 
 	return true;
 }
 
-struct THExtendedRendererState
+std::shared_ptr<const TerrainHelper::ExtendedSlots> TerrainHelper::SlotsOf(uint32_t a_hashKey)
 {
-	static constexpr uint32_t NumPSTextures = 6;
-	static constexpr uint32_t FirstPSTexture = 92;
-
-	uint32_t PSResourceModifiedBits = 0;
-	std::array<ID3D11ShaderResourceView*, NumPSTextures> PSTexture;
-
-	void SetPSTexture(size_t textureIndex, RE::BSGraphics::Texture* newTexture)
-	{
-		auto* resourceView = newTexture ? REX::W32::AsReal(newTexture->resourceView) : nullptr;
-
-		PSTexture[textureIndex] = resourceView;
-		PSResourceModifiedBits |= (1 << textureIndex);
-	}
-
-	THExtendedRendererState()
-	{
-		std::fill(PSTexture.begin(), PSTexture.end(), nullptr);
-	}
-} thExtendedRendererState;
-
-ID3D11ShaderResourceView* TerrainHelper::GetDisplacementSRV(uint32_t layer) const
-{
-	return layer < THExtendedRendererState::NumPSTextures ? thExtendedRendererState.PSTexture[layer] : nullptr;
-}
-
-void TerrainHelper::SetShaderResources(ID3D11DeviceContext* a_context)
-{
-	uint32_t mask = thExtendedRendererState.PSResourceModifiedBits;
-
-	if (mask == 0) [[likely]] {
-		return;  // Nothing to update
-	}
-
-	constexpr uint32_t firstTexture = THExtendedRendererState::FirstPSTexture;
-	auto& textures = thExtendedRendererState.PSTexture;
-
-	while (mask) {
-		// Find the position of the first set bit
-		uint32_t batchStart = std::countr_zero(mask);
-
-		// Count consecutive 1s starting from batchStart
-		uint32_t shiftedMask = mask >> batchStart;
-		uint32_t batchCount = std::countr_one(shiftedMask);
-
-		a_context->PSSetShaderResources(
-			firstTexture + batchStart,
-			batchCount,
-			&textures[batchStart]);
-
-		// Clear the processed bits
-		uint32_t clearMask = ((1u << batchCount) - 1u) << batchStart;
-		mask &= ~clearMask;
-	}
-
-	thExtendedRendererState.PSResourceModifiedBits = 0;
-}
-
-void TerrainHelper::BSLightingShader_SetupMaterial(RE::BSLightingShaderMaterialBase const* material)
-{
-	if (!enabled) {
-		// terrain helper is not enabled
-		return;
-	}
-
-	if (material == nullptr) {
-		return;
-	}
-
-	// Read the slots in place under the shared lock: copying them would add and release a reference per texture on every draw.
 	const std::shared_lock lock(extendedSlotsMutex);
-
-	const auto it = extendedSlots.find(material->hashKey);
-	if (it == extendedSlots.end()) {
-		// hash does not exists
-		return;
-	}
-	const auto& materialBase = it->second;
-
-	const auto state = globals::state;
-	const auto& stateData = globals::game::graphicsState->GetRuntimeData();
-
-	state->permutationData.ExtraFeatureDescriptor &= ~uint(State::ExtraFeatureDescriptors::THLandHasDisplacement);
-
-	// Populate extended slots
-	// Bits 0-5 track individual texture displacement; THLandHasDisplacement (bit 9) tracks if any texture has displacement
-	for (uint32_t textureI = 0; textureI < 6; ++textureI) {
-		if (materialBase.parallax[textureI] != nullptr && materialBase.parallax[textureI] != stateData.defaultTextureNormalMap) {
-			thExtendedRendererState.SetPSTexture(textureI, materialBase.parallax[textureI]->rendererTexture);
-			state->permutationData.ExtraFeatureDescriptor |= 1 << textureI;
-			state->permutationData.ExtraFeatureDescriptor |= uint(State::ExtraFeatureDescriptors::THLandHasDisplacement);
-		} else {
-			thExtendedRendererState.SetPSTexture(textureI, nullptr);
-			state->permutationData.ExtraFeatureDescriptor &= ~(1 << textureI);
-		}
-	}
+	const auto it = extendedSlots.find(a_hashKey);
+	return it != extendedSlots.end() ? it->second : nullptr;
 }
 
 struct TH_TESObjectLAND_SetupMaterial
@@ -214,26 +154,6 @@ struct TH_TESObjectLAND_SetupMaterial
 	static inline REL::Relocation<decltype(thunk)> func;
 };
 
-struct TH_BSLightingShader_SetupMaterial
-{
-	static void thunk(RE::BSLightingShader* shader, RE::BSLightingShaderMaterialBase const* material)
-	{
-		// A geometry with no resolvable material (e.g. a decal whose textures all
-		// failed to load) can reach here with material == nullptr; the original
-		// engine function dereferences it unconditionally.
-		if (!material)
-			return;
-
-		func(shader, material);
-
-		auto& terrainHelper = globals::features::terrainHelper;
-		if (terrainHelper.loaded) {
-			terrainHelper.BSLightingShader_SetupMaterial(material);
-		}
-	}
-	static inline REL::Relocation<decltype(thunk)> func;
-};
-
 void TerrainHelper::Load()
 {
 	// Install TESObjectLAND hook early so TH is inner relative to TruePBR's PostPostLoad hook.
@@ -241,10 +161,4 @@ void TerrainHelper::Load()
 	// This intentionally matches TruePBR's REL::RelocationID(18368, 18791).
 	logger::info("[Terrain Helper] Hooking TESObjectLAND");
 	stl::detour_thunk<TH_TESObjectLAND_SetupMaterial>(REL::RelocationID(18368, 18791));
-}
-
-void TerrainHelper::PostPostLoad()
-{
-	logger::info("[Terrain Helper] Hooking BSLightingShader::SetupMaterial");
-	stl::write_vfunc<0x4, TH_BSLightingShader_SetupMaterial>(RE::VTABLE_BSLightingShader[0]);
 }

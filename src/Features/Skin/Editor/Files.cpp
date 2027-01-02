@@ -1,6 +1,8 @@
 #include "Files.h"
+#include "Utils/Hash.h"
 
 #include "../Runtime/Textures.h"
+#include "Utils/FileRename.h"
 #include "Utils/FileSystem.h"
 
 #include <cwctype>
@@ -46,12 +48,6 @@ namespace SkinEditor
 		outputs[OutputKey(a_resource)] = std::filesystem::absolute(a_file);
 	}
 
-	void ForgetOutputs()
-	{
-		std::lock_guard lock(outputMutex);
-		outputs.clear();
-	}
-
 	std::string UTF8(const std::filesystem::path& a_path)
 	{
 		return Util::PathHelpers::ToUtf8(a_path);
@@ -59,10 +55,7 @@ namespace SkinEditor
 
 	uint64_t Fingerprint(std::span<const uint8_t> a_bytes)
 	{
-		uint64_t value = 14695981039346656037ULL;
-		for (auto byte : a_bytes)
-			value = (value ^ byte) * 1099511628211ULL;
-		return value;
+		return Util::Fnv1a{}.Bytes(a_bytes.data(), a_bytes.size()).Value();
 	}
 
 	std::optional<Bytes> FindResource(const std::string& a_path)
@@ -119,7 +112,8 @@ namespace SkinEditor
 		std::array<wchar_t, MAX_PATH> buffer{};
 		const auto title = winrt::to_hstring(T("feature.skin.choose_output_folder_title", "Choose the mod folder that contains (or will contain) textures"));
 		BROWSEINFOW dialog{};
-		dialog.hwndOwner = GetActiveWindow();
+		const Util::DialogOwner owner;
+		dialog.hwndOwner = owner.Window();
 		dialog.pszDisplayName = buffer.data();
 		dialog.lpszTitle = title.c_str();
 		dialog.ulFlags = BIF_RETURNONLYFSDIRS | BIF_EDITBOX;
@@ -168,6 +162,7 @@ namespace SkinEditor
 			const Output* output = nullptr;
 			bool existed = false;
 			bool replaced = false;
+			bool claimed = false;  // an empty file of ours has the name
 		};
 		std::vector<File> files;
 		std::set<std::wstring> destinations;
@@ -217,12 +212,23 @@ namespace SkinEditor
 				};
 				if (!unchanged())
 					throw std::runtime_error(T("feature.skin.output_changed_during_publication", "Output changed during publication: ") + UTF8(file.path));
-				const DWORD flags = MOVEFILE_WRITE_THROUGH | (file.existed ? MOVEFILE_REPLACE_EXISTING : 0);
-				if (MoveFileExW(file.temporary.c_str(), file.path.c_str(), flags)) {
+				if (!file.existed) {
+					// The rename replaces what is there, so an empty file of ours takes the name first. That fails if another program was faster.
+					const HANDLE claim = CreateFileW(file.path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+					if (claim != INVALID_HANDLE_VALUE) {
+						CloseHandle(claim);
+						file.claimed = true;
+					} else if (GetLastError() == ERROR_FILE_EXISTS)
+						throw std::runtime_error(T("feature.skin.output_changed_during_publication", "Output changed during publication: ") + UTF8(file.path));
+				}
+				std::error_code renameError;
+				Util::RenameSerialized(file.temporary, file.path, renameError);
+				if (!renameError) {
 					file.replaced = true;
 				} else {
-					const auto code = GetLastError();
-					if (!unchanged())
+					const auto code = renameError.value();
+					// A new target is still the empty file.
+					if (!unchanged() && (file.existed || !std::filesystem::is_empty(file.path)))
 						throw std::runtime_error(T("feature.skin.output_changed_during_publication", "Output changed during publication: ") + UTF8(file.path));
 					std::ofstream fallback(file.path, std::ios::binary | std::ios::trunc);
 					if (fallback.is_open()) {
@@ -262,6 +268,9 @@ namespace SkinEditor
 			for (const auto& file : files) {
 				std::error_code ignored;
 				std::filesystem::remove(file.temporary, ignored);
+				// One with contents is another program's by now.
+				if (file.claimed && !file.replaced && std::filesystem::file_size(file.path, ignored) == 0)
+					std::filesystem::remove(file.path, ignored);
 			}
 			throw std::runtime_error(message);
 		}

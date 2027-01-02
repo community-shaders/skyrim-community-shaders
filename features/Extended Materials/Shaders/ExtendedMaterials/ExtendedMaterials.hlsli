@@ -44,6 +44,8 @@ namespace ExtendedMaterials
 	static const uint ParallaxTraceMaxIterations = 48;
 	// Bisection steps on a bracketed crossing before the final secant step.
 	static const uint ParallaxTraceBisections = 3;
+	// Steps of a view ray over a relief of many texels, for a mesh without height bounds. A ray that crosses more cells takes one step per cell.
+	static const float ParallaxMeshSteps = 6.0;
 
 	/// Cells the shadow trace may visit at a quality in (0, 1].
 	inline uint ParallaxShadowIterations(float quality)

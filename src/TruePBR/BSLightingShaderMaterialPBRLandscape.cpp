@@ -1,4 +1,7 @@
 #include "BSLightingShaderMaterialPBRLandscape.h"
+#include "Snapshot/EngineReads.h"
+
+#include "Features/DrawcallLimitFix.h"
 
 BSLightingShaderMaterialPBRLandscape::BSLightingShaderMaterialPBRLandscape()
 {
@@ -19,7 +22,7 @@ BSLightingShaderMaterialPBRLandscape* BSLightingShaderMaterialPBRLandscape::Make
 	auto* scrapHeap = globals::game::memoryManager->GetThreadScrapHeap();
 	auto* material = static_cast<BSLightingShaderMaterialPBRLandscape*>(scrapHeap->Allocate(sizeof(BSLightingShaderMaterialPBRLandscape), 8));
 	if (material) {
-		std::memset(material, 0, sizeof(BSLightingShaderMaterialPBRLandscape));
+		std::memset(static_cast<void*>(material), 0, sizeof(BSLightingShaderMaterialPBRLandscape));
 		std::construct_at(material);
 	}
 	return material;
@@ -35,6 +38,7 @@ RE::BSShaderMaterial* BSLightingShaderMaterialPBRLandscape::Create()
 
 void BSLightingShaderMaterialPBRLandscape::CopyMembers(RE::BSShaderMaterial* that)
 {
+	const DrawcallLimitFix::MaterialWriteScope written{ this };
 	BSLightingShaderMaterialBase::CopyMembers(that);
 
 	auto* pbrThat = static_cast<BSLightingShaderMaterialPBRLandscape*>(that);
@@ -71,6 +75,7 @@ RE::BSShaderMaterial::Feature BSLightingShaderMaterialPBRLandscape::GetFeature()
 
 void BSLightingShaderMaterialPBRLandscape::ClearTextures()
 {
+	const DrawcallLimitFix::MaterialWriteScope written{ this };
 	BSLightingShaderMaterialBase::ClearTextures();
 	for (auto& texture : landscapeBaseColorTextures) {
 		texture.reset();
@@ -90,8 +95,9 @@ void BSLightingShaderMaterialPBRLandscape::ClearTextures()
 
 void BSLightingShaderMaterialPBRLandscape::ReceiveValuesFromRootMaterial(bool skinned, bool rimLighting, bool softLighting, bool backLighting, bool MSN, const char* rootName, const char* geometryName)
 {
+	const DrawcallLimitFix::MaterialWriteScope written{ this };
 	BSLightingShaderMaterialBase::ReceiveValuesFromRootMaterial(skinned, rimLighting, softLighting, backLighting, MSN, rootName, geometryName);
-	const auto& stateData = globals::game::graphicsState->GetRuntimeData();
+	const auto& stateData = CS_ENGINE_READ(GraphicsState, globals::game::graphicsState)->GetRuntimeData();
 	if (terrainOverlayTexture == nullptr) {
 		terrainOverlayTexture = stateData.defaultTextureNormalMap;
 	}
