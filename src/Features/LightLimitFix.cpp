@@ -1501,6 +1501,7 @@ void LightLimitFix::FollowLocalShadowGraph()
 	if (shape == localShadowShape)
 		return;
 	localShadowShape = shape;
+	localShadowCacheActive.store(static_cast<bool>(shape), std::memory_order_relaxed);
 	localShadowSliceOwner.assign(shape.slots, nullptr);
 	for (auto& caster : localShadowCasters) {
 		caster.slice = -1;

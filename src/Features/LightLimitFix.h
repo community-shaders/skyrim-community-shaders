@@ -9,6 +9,7 @@
 #include <ORGModuleServices/Async/PublishedValue.h>
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -385,7 +386,8 @@ struct LightLimitFix : OverlayFeature
 	uint32_t localShadowCopyFrame = 0;  // the last with copies asked for (CopyLocalShadowMaps)
 	RE::NiPoint3 localShadowCameraPosition{};
 
-	LocalShadowsPasses::Shape localShadowShape;  // the adopted cache's (FollowLocalShadowGraph)
+	LocalShadowsPasses::Shape localShadowShape;  // the adopted cache's (FollowLocalShadowGraph). Render thread
+	std::atomic<bool> localShadowCacheActive = false;
 	eastl::vector<LocalShadowData> localShadowFrameData;
 
 	uint32_t localShadowStatTracked = 0;
@@ -393,8 +395,8 @@ struct LightLimitFix : OverlayFeature
 	uint32_t localShadowStatRendered = 0;
 
 	bool IsLocalShadowsEnabled() const { return settings.EnableLocalShadows && localShadowsAtStartup; }
-	/** @brief True when the adopted frame revision has a cache. From EarlyPrepass on, the frame then publishes it and its slot data. */
-	bool IsLocalShadowCacheActive() const { return static_cast<bool>(localShadowShape); }
+	/** @brief Any thread. True when the adopted frame revision has a cache. From EarlyPrepass on, the frame then publishes it and its slot data. */
+	bool IsLocalShadowCacheActive() const { return localShadowCacheActive.load(std::memory_order_relaxed); }
 	/**
 	 * @brief The cache's resolution for the setting (0 matches the engine). The engine's resolution over it is a power of two,
 	 * since LocalShadowCopyCS tree-reduces.

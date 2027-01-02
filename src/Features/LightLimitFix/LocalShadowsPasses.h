@@ -43,6 +43,7 @@ public:
 		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
 		std::uint32_t engineResolution = 0;  // the engine's shadow maps', a power of two times the cache's
 		std::uint32_t engineSlices = 0;
+		const void* texture = nullptr;  // the bound cache, compared only: a new one of the same size holds no maps
 		explicit operator bool() const { return slots != 0; }
 		friend bool operator==(const Shape&, const Shape&) = default;
 	};

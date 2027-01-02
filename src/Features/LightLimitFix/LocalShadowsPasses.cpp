@@ -335,7 +335,7 @@ LocalShadowsPasses::Shape LocalShadowsPasses::Adopted() const
 	const auto& cache = impl->shared->cache;
 	const auto engine = adopted.Get(RenderGraph::Frame::Vars::EngineShadowMap());
 	const auto extent = adopted.Extent(cache);
-	const Shape shape{ .slots = extent[2], .resolution = extent[0], .format = cache->Desc().Format, .engineResolution = engine.size.width, .engineSlices = engine.slices };
+	const Shape shape{ .slots = extent[2], .resolution = extent[0], .format = cache->Desc().Format, .engineResolution = engine.size.width, .engineSlices = engine.slices, .texture = adopted.Version(cache) };
 	// The copy tree-reduces the engine's texels, so the ratio must be a power of two. A cache made for newer values waits for them.
 	const bool copyable = shape.resolution > 1 && shape.engineResolution % shape.resolution == 0 && std::has_single_bit(shape.engineResolution / shape.resolution);
 	if (copyable && (!impl->adopted->wholeSlices || shape.resolution == shape.engineResolution))
