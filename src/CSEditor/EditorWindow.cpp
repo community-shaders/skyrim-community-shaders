@@ -1912,6 +1912,7 @@ namespace
 			sky->lastWeatherUpdate = sky->currentGameHour;  // Renews the override's expiry, as ForceWeather does.
 			return;
 		}
+		EditorWindow::GetSingleton()->KeepRegion(sky);
 		Util::ForceWeather(sky, weather, true);
 	}
 
@@ -2060,18 +2061,22 @@ RE::TESWeather* EditorWindow::GetLockedWeather() const
 	return g_lockedWeather.load(std::memory_order_acquire);
 }
 
+void EditorWindow::KeepRegion(const RE::Sky* sky)
+{
+	if (!std::exchange(regionKept, true))
+		regionBeforeLock = sky->region;
+}
+
 void EditorWindow::LockWeather(RE::TESWeather* weather)
 {
 	if (!weather)
 		return;
 
-	const bool wasLocked = IsWeatherLocked();
 	g_lockedWeather.store(weather, std::memory_order_release);
 	g_weatherLockActive.store(true, std::memory_order_release);
-	GameThread::Write("CS Editor: lock the weather", [this, wasLocked] {
-		// ForceWeather clears the sky's region; UnlockWeather restores it so the engine doesn't reroll.
-		if (auto* sky = CS_ENGINE_READ(Sky, globals::game::sky); sky && !wasLocked)
-			regionBeforeLock = sky->region;
+	GameThread::Write("CS Editor: lock the weather", [this] {
+		if (auto* sky = CS_ENGINE_READ(Sky, globals::game::sky))
+			KeepRegion(sky);
 		MaintainWeatherLock();
 	});
 
@@ -2154,9 +2159,11 @@ void EditorWindow::UnlockWeather()
 		if (auto* sky = CS_ENGINE_READ(Sky, globals::game::sky)) {
 			sky->overrideWeather = nullptr;
 			sky->defaultWeather = sky->currentWeather;
-			sky->region = regionBeforeLock;
+			if (regionKept)
+				sky->region = regionBeforeLock;
 		}
 		regionBeforeLock = nullptr;
+		regionKept = false;
 	});
 
 	logger::info("Weather unlocked: {}", locked->GetFormEditorID() ? locked->GetFormEditorID() : "Unknown");
@@ -2190,6 +2197,7 @@ void EditorWindow::DropForms()
 	g_weatherLockActive.store(false, std::memory_order_release);
 	g_lockedWeather.store(nullptr, std::memory_order_release);
 	regionBeforeLock = nullptr;
+	regionKept = false;
 	weatherLockedByOverlay = false;
 	overlayWeatherLockPending = false;
 

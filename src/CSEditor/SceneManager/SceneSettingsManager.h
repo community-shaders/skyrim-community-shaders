@@ -1069,6 +1069,7 @@ private:
 	std::map<SceneType, std::vector<json>> unresolvedUserEntries;
 	std::uint64_t entryPresentationRevision = 0;
 	json preservedUserSettingsRoot = json::object();
+	bool preservedUserSettingsUnsaved = false;  // it has changes the file lacks
 	bool userSettingsDocumentLoaded = false;
 	bool userSettingsDocumentWritable = true;
 	Util::OnceFlag userSettingsWriteBlockedWarning;

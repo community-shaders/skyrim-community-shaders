@@ -694,13 +694,19 @@ void LightEditor::DrawSettings()
 	DrawToolbar();
 	ImGui::Spacing();
 
-	const auto drawTop = [this](const ImVec2& topSize) {
+	// Until UpdateSelectedLight has taken the new selection on, the values are the last light's.
+	const bool starting = selected.isSelected && previous != selected;
+	const auto drawTop = [this, starting](const ImVec2& topSize) {
 		// Bounds the split pane, which sizes itself to the space left.
 		if (ImGui::BeginChild("##LightTop", topSize, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
-			BrowserUI::SplitPane({ "##LightSplit", kLightInspectorBesideMinWidth, kLightInspectorWidth, kDefaultStackedTableRatio, EditorWindow::GetSingleton()->resetLayout }, stackedTableRatio, [this](const ImVec2& size) { DrawLightTable(size); }, [this](const ImVec2& size) { DrawInspector(size); });
+			BrowserUI::SplitPane({ "##LightSplit", kLightInspectorBesideMinWidth, kLightInspectorWidth, kDefaultStackedTableRatio, EditorWindow::GetSingleton()->resetLayout }, stackedTableRatio, [this](const ImVec2& size) { DrawLightTable(size); }, [this, starting](const ImVec2& size) {
+				Util::DisableGuard disabled(starting);
+				DrawInspector(size); });
 		ImGui::EndChild();
 	};
-	BrowserUI::StackedSplit("##LightAdjustSplit", topPaneRatio, kDefaultTopPaneRatio, EditorWindow::GetSingleton()->resetLayout, drawTop, [this](const ImVec2& size) { DrawAdjustments(size); });
+	BrowserUI::StackedSplit("##LightAdjustSplit", topPaneRatio, kDefaultTopPaneRatio, EditorWindow::GetSingleton()->resetLayout, drawTop, [this, starting](const ImVec2& size) {
+		Util::DisableGuard disabled(starting);
+		DrawAdjustments(size); });
 
 	if (isAttaching)
 		ImGui::EndDisabled();

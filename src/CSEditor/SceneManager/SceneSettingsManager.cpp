@@ -1258,6 +1258,12 @@ void SceneSettingsManager::DropForms()
 	// Under the new load order's IDs these settings would go to other weathers.
 	if (deferredSceneChangesPending)
 		WriteUserSettings();
+	// They could not be written, and only the containers below have them: the document keeps them by plugin and local ID.
+	if (weatherDataLoaded && weatherUserSettingsModified && userSettingsDocumentWritable && preservedUserSettingsRoot.is_object()) {
+		preservedUserSettingsRoot = BuildUserSettingsDocument(true, locationDataLoaded);
+		preservedUserSettingsUnsaved = true;
+		deferredSceneChangesPending = true;
+	}
 	gameDataReady = false;
 	weatherDataLoaded = false;
 	weatherSceneConfigs.clear();

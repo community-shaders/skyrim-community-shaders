@@ -5,6 +5,7 @@
 #include "SceneSettingsContextRules.h"
 #include "SceneSettingsInternal.h"
 #include "SceneSettingsLocationTargets.h"
+#include "Utils/FormReload.h"
 #include "Utils/Game.h"
 
 #include <algorithm>
@@ -115,10 +116,10 @@ void SceneSettingsManager::CaptureLocation(ContextBlock& a_block)
 	a_block.cellId = cell->GetFormID();
 	a_block.worldspaceId = worldspace ? worldspace->GetFormID() : 0;
 	a_block.regionId = GetActiveRegionId(cell);
-	// Lasts until the player changes place, so snapshots share it. Game thread only.
-	static std::tuple<RE::FormID, RE::FormID, RE::FormID> place;
+	// Lasts until the player changes place or the forms are loaded again, so snapshots share it. Game thread only.
+	static std::tuple<RE::FormID, RE::FormID, RE::FormID, std::uint32_t> place;
 	static std::shared_ptr<const std::vector<LocationTarget>> chain;
-	if (const std::tuple now{ a_block.locationId, a_block.cellId, a_block.regionId }; !chain || place != now) {
+	if (const std::tuple now{ a_block.locationId, a_block.cellId, a_block.regionId, Util::FormReload::Generation() }; !chain || place != now) {
 		place = now;
 		chain = std::make_shared<const std::vector<LocationTarget>>(BuildLocationTargetChain(location, cell, false));
 	}

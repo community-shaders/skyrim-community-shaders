@@ -184,7 +184,7 @@ namespace SceneSettingsOverwrites
 		json data;
 		if (!ReadBoundedSceneJson(path, data))
 			return true;
-		if (PresetActivation::SceneFeatureName(path, data) != featureShortName)
+		if (Feature::CurrentShortName(PresetActivation::SceneFeatureName(path, data)) != featureShortName)
 			return true;
 
 		bool changed = false;
@@ -212,7 +212,7 @@ namespace SceneSettingsOverwrites
 		const std::vector<const SceneSettingsManager::SettingEntry*>& entries)
 	{
 		json data;
-		return ReadBoundedSceneJson(path, data) && PresetActivation::SceneFeatureName(path, data) == featureShortName &&
+		return ReadBoundedSceneJson(path, data) && Feature::CurrentShortName(PresetActivation::SceneFeatureName(path, data)) == featureShortName &&
 		       std::ranges::any_of(entries, [&](const auto* entry) {
 				   const auto* node = GetObjectAtPath(data, entry->settingPath);
 				   return node && node->contains(entry->settingKey);

@@ -223,10 +223,11 @@ void SceneSettingsManager::WriteUserSettings()
 	auto path = GetUserSettingsFilePath();
 	json data = BuildUserSettingsDocument(weatherLoaded, locationLoaded);
 	// Unchanged since the last write (or load): nothing to put on disk.
-	const bool unchanged = data == preservedUserSettingsRoot;
+	const bool unchanged = !preservedUserSettingsUnsaved && data == preservedUserSettingsRoot;
 	const bool saved = unchanged || Util::FileHelpers::WriteJsonAtomically(path, data, kOverwriteJsonIndent, "SceneManager.json");
 	if (saved) {
 		preservedUserSettingsRoot = data;
+		preservedUserSettingsUnsaved = false;
 		if (locationLoaded && locationTransitionModified) {
 			if (!unresolvedLocationUserSettings.is_object())
 				unresolvedLocationUserSettings = json::object();
@@ -427,6 +428,7 @@ void SceneSettingsManager::LoadAllUserSettings()
 		if (IsRootTransitionControl(index))
 			userTransitionControls[index].reset();
 	RefreshTransitionControls();
+	preservedUserSettingsUnsaved = false;
 	std::error_code ec;
 	if (!std::filesystem::exists(path, ec)) {
 		userSettingsDocumentLoaded = true;

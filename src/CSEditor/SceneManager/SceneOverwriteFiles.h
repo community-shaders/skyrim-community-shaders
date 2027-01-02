@@ -28,7 +28,8 @@ private:
 		std::vector<std::filesystem::path> directories, files;
 	};
 
-	void Add(const std::filesystem::path& a_directory);
+	/** @brief a_above: the real paths of the folders it is in, since a junction back to one of them would never end. */
+	void Add(const std::filesystem::path& a_directory, std::vector<std::filesystem::path>& a_above);
 	const Directory* Find(const std::filesystem::path& a_directory) const;
 
 	// By Util::FileSystemPathKey, as a pack may spell a folder in another case.

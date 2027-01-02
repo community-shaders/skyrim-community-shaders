@@ -1512,6 +1512,9 @@ void WeatherWidget::InheritAllFromParent()
 
 void WeatherWidget::RequestApply()
 {
+	// Here too, since the form gets a copy: the editor shows and saves what the form has.
+	auto& thunderFrequency = settings.weatherProperties["Thunder Lightning Frequency"];
+	thunderFrequency = std::clamp(thunderFrequency, kMinThunderLightningFrequency, static_cast<int>(UINT8_MAX));
 	SettingsWidget::RequestApply();
 	if (std::exchange(pendingReinit, false))
 		Widget::ForceWeatherReinit(weather);

@@ -236,6 +236,8 @@ public:
 	 * @param weather The weather form to force active and guard against engine weather changes.
 	 */
 	void LockWeather(RE::TESWeather* weather);
+	/** @brief Remembers the sky's region for the unlock, unless a lock did already. Before the first ForceWeather, which clears it. Game thread. */
+	void KeepRegion(const RE::Sky* sky);
 
 	/** @brief Unlock the weather, releasing the override so natural progression resumes. The sky is restored on the game thread. */
 	void UnlockWeather();
@@ -551,8 +553,9 @@ private:
 	std::atomic<bool> overlayWeatherLockPending = false;
 	/// An attempt is queued for the game thread.
 	std::atomic<bool> overlayWeatherLockQueued = false;
-	/// Sky region at lock time, restored on unlock since ForceWeather clears it. Game thread.
+	/// Sky region at lock time, restored on unlock since ForceWeather clears it and the engine would reroll the weather. Game thread.
 	RE::TESRegion* regionBeforeLock = nullptr;
+	bool regionKept = false;  // regionBeforeLock is a lock's, and may be null
 
 	// Time control state. timePaused and savedTimeScale are the game thread's; the menu reads them.
 	std::atomic<bool> timePaused = false;
