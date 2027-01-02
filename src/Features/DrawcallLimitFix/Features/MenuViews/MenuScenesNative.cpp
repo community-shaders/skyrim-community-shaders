@@ -2274,9 +2274,14 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		if ((!run->draws.empty() || scheme == 4) && SceneDraws::Hand(std::move(run)))
 			++g_places.used;
 		// A light scheme with an ImageSpace override (manager +0xB0) runs the HDR effect from kMAIN into the back buffer, as the engine's
-		// RenderEndOfFrameEffects(1, 0) here does. Without one, and with the engine's TAA off (as CS keeps it while menus draw), nothing follows.
-		if (hdr && !::RenderGraph::Engine::ImageSpace::MenuSceneHdr(kMainTarget, kFramebufferTarget, *hdr))
-			::RenderGraph::Fatal("menu scenes", std::format("scheme {}: the menu scene's HDR effect could not be staged", scheme));
+		// RenderEndOfFrameEffects(1, 0) here does. Without one, scheme 4's picture is copied there as it is: Enderal's game data names no
+		// ImageSpace for the loading screens and the main menu. The other schemes draw into the back buffer themselves.
+		if (hdr) {
+			if (!::RenderGraph::Engine::ImageSpace::MenuSceneHdr(kMainTarget, kFramebufferTarget, *hdr))
+				::RenderGraph::Fatal("menu scenes", std::format("scheme {}: the menu scene's HDR effect could not be staged", scheme));
+		} else if (scheme == 4) {
+			::RenderGraph::Engine::ImageSpace::MenuSceneCopy(kMainTarget, kFramebufferTarget);
+		}
 		return 0;
 	}
 }

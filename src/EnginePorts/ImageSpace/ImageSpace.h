@@ -89,6 +89,14 @@ namespace RenderGraph::Engine::ImageSpace
 	* RenderEndOfFrameEffects, AE 52727). False without ImageSpace or the frame's inputs. Render owner, inside the UI stage.
 	*/
 	bool MenuSceneHdr(std::int32_t a_source, std::int32_t a_final, const MenuOverride& a_override);
+
+	/**
+	* @brief A menu scene's copy from a_source into a_final, for a light scheme without an ImageSpace override, and the movies after the scene
+	* draw into a_final. The engine resolves its TAA into a_final at this place. With TAA off it keeps a_source bound, and UI::DrawInterface
+	* copies it after the last movie, but the UI stage has the copy before the movies that follow the scene. Render owner, inside the UI stage.
+	*/
+	void MenuSceneCopy(std::int32_t a_source, std::int32_t a_final);
+
 	struct LocalMapForm
 	{
 		std::array<float, 2> texel{};  // 1 / the local map's size

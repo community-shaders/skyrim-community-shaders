@@ -14,6 +14,7 @@
 #include "EnginePorts/ImageSpace/StartSteps.h"
 #include "EnginePorts/ImageSpace/Steps.h"
 #include "EnginePorts/ImageSpace/WorldSteps.h"
+#include "EnginePorts/Scaleform/Scaleform.h"
 #include "EnginePorts/Skeleton/Skeleton.h"
 #include "EnginePorts/TonemapAnchor.h"
 #include "Features/HDRDisplay.h"
@@ -1171,6 +1172,19 @@ namespace RenderGraph::Engine::ImageSpace
 		LeaveScope();
 		KeepTargets(a_final);
 		return true;
+	}
+
+	void MenuSceneCopy(std::int32_t a_source, std::int32_t a_final)
+	{
+		using namespace NativePost;
+		if (!IS().on)
+			return;
+		ZoneScopedN("CS.PostNative.MenuCopy");
+		EnterScope();
+		if (!StageMenuCopy(a_source, a_final, nullptr))
+			Scaleform::NoteEffectHeldBack();
+		LeaveScope();
+		KeepTargets(a_final);
 	}
 
 	/** @brief LocalMapRenderer::Render's RenderEffect(0x62), AE 16335. Row 0 is 1 / size, rows 1 to 3 the form. */
