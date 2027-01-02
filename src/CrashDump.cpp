@@ -46,12 +46,12 @@ namespace CrashDump
 		std::atomic<DWORD> crashingThread{ 0 };
 		constexpr DWORD kOtherCrashWaitMs = 60000;
 
-		// The session's first-chance dump (DumpsAtFirstChance): asked for once, of this thread's fault at this address.
+		// The session's first-chance dump (DumpsAtFirstChance): asked for once. The thread and address of its fault, unless it could not be written.
 		std::atomic<bool> firstChanceDumped{ false };
 		std::atomic<DWORD> firstChanceThread{ 0 };
 		std::atomic<const void*> firstChanceAddress{ nullptr };
 
-		// Set by the first unhandled exception. Later ones only go on to the other filters.
+		// Set by the first unhandled exception, until a filter has its thread go on. Others meanwhile only go on to the other filters.
 		std::atomic<bool> unhandledReported{ false };
 
 		// The thread whose crash dump is being written, 0 for none: another's waits for it.
@@ -264,7 +264,7 @@ namespace CrashDump
 			return fmt::format(". C++ exception {}: {}", reading.text.type, *reading.text.what ? reading.text.what : "it has no message");
 		}
 
-		void WriteCrashDump(EXCEPTION_POINTERS* a_exception);
+		bool WriteCrashDump(EXCEPTION_POINTERS* a_exception);
 
 		/** @brief Runs before the frame handlers of the code that raised the exception, which may still catch it (a driver's probe, a __try). */
 		LONG CALLBACK OnFirstChance(EXCEPTION_POINTERS* a_exception)
@@ -279,9 +279,10 @@ namespace CrashDump
 			// The dump comes before any line: a line allocates, and the heap may be corrupt.
 			if (helper.shared && !firstChanceDumped.load(std::memory_order_acquire) && !unhandledReported.load(std::memory_order_acquire) &&
 				DumpsAtFirstChance(a_exception->ExceptionRecord->ExceptionAddress) && !firstChanceDumped.exchange(true)) {
-				firstChanceAddress.store(a_exception->ExceptionRecord->ExceptionAddress, std::memory_order_relaxed);
-				firstChanceThread.store(GetCurrentThreadId(), std::memory_order_release);
-				WriteCrashDump(a_exception);
+				if (WriteCrashDump(a_exception)) {
+					firstChanceAddress.store(a_exception->ExceptionRecord->ExceptionAddress, std::memory_order_relaxed);
+					firstChanceThread.store(GetCurrentThreadId(), std::memory_order_release);
+				}
 			}
 
 			static std::atomic<std::uint32_t> logged{ 0 };
@@ -315,8 +316,8 @@ namespace CrashDump
 			return false;
 		}
 
-		/** @brief Calls nothing that needs much stack before the request. */
-		void WriteCrashDump(EXCEPTION_POINTERS* a_exception)
+		/** @brief Calls nothing that needs much stack before the request. False when the helper could not write the dump, so that another try may help. */
+		bool WriteCrashDump(EXCEPTION_POINTERS* a_exception)
 		{
 			// Another thread's crash dump may hold the section, or a hang dump.
 			const DWORD self = GetCurrentThreadId();
@@ -344,6 +345,7 @@ namespace CrashDump
 			else
 				logger::critical("[CRASH] CommunityShaders.dmp could not be written (error {})", error);
 			spdlog::default_logger()->flush();
+			return !answered || written;
 		}
 
 		/** @brief No frame handler took the exception, so the process is ending. */
@@ -352,13 +354,16 @@ namespace CrashDump
 			// A corrupt heap often faults two threads close together. Going on would end the process under the first one's dump and crash log.
 			// The dump's own wait is bounded, so only the time outside it counts.
 			const DWORD self = GetCurrentThreadId();
-			DWORD first = 0;
-			for (DWORD waited = 0; !crashingThread.compare_exchange_strong(first, self) && first != self && waited < kOtherCrashWaitMs; waited += dumpingThread.load() ? 0 : 50) {
+			bool outermost = false;  // not called by a filter that this function passed the exception on to
+			for (DWORD waited = 0; waited < kOtherCrashWaitMs; waited += dumpingThread.load() ? 0 : 50) {
+				DWORD first = 0;
+				outermost = crashingThread.compare_exchange_strong(first, self);
+				if (outermost || first == self)
+					break;
 				Sleep(50);
-				first = 0;
 			}
 			// The frames stop because of the crash, so they are not a hang.
-			HangWatchdog::Ignore();
+			const bool ignoredBefore = HangWatchdog::Ignore();
 			if (a_exception && a_exception->ExceptionRecord && !unhandledReported.exchange(true)) {
 				const auto& record = *a_exception->ExceptionRecord;
 				const bool overflow = record.ExceptionCode == EXCEPTION_STACK_OVERFLOW;
@@ -379,9 +384,13 @@ namespace CrashDump
 				result = later(a_exception);
 			else if (previousFilter)
 				result = previousFilter(a_exception);
-			// Reached with the process alive when a filter had the thread go on.
-			if (result == EXCEPTION_CONTINUE_EXECUTION)
+			// A filter has the thread go on, so the process lives and the next crash is handled like the first.
+			if (result == EXCEPTION_CONTINUE_EXECUTION && outermost) {
+				passedOn.store(false);
+				unhandledReported.store(false);
+				HangWatchdog::Ignore(ignoredBefore);
 				crashingThread.store(0);
+			}
 			return result;
 		}
 

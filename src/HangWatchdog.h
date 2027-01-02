@@ -18,8 +18,11 @@ namespace HangWatchdog
 	/** @brief kDataLoaded. */
 	void Start();
 
-	/** @brief Any thread: no more reports, for an error box that holds the render thread until the player closes the game. */
-	void Ignore();
+	/**
+	 * @brief Any thread: no more reports, for an error box that holds the render thread until the player closes the game. False: reports again.
+	 * @return Whether there were none before.
+	 */
+	bool Ignore(bool a_ignore = true);
 
 	/** @brief Render thread. */
 	void OnPresent();
