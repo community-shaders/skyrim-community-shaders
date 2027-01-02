@@ -513,7 +513,7 @@ class Replay:
                 flags = b["flags"]
                 pal, ends = self.drawn(b, r["ns"])
                 per_actor[aid].append((b, pal, ends))
-                if flags & FLAGS["rows-stored"] and not flags & (FLAGS["turned"] | FLAGS["first-person"]):
+                if flags & FLAGS["rows-stored"] and not flags & (FLAGS["turned"] | FLAGS["first-person"] | FLAGS["matches-lerp"] | FLAGS["matches-newest"]):
                     match = ""
                     for seq, old in reversed(history[sid]):
                         # Float32 rows at world translations hold about 7 digits; the replay's lerp runs in float64.
