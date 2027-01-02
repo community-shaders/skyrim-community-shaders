@@ -268,6 +268,9 @@ void InteriorSun::IndexWindowRules()
 	for (auto& [key, rule] : rules) {
 		constexpr std::string_view textures = "textures/";
 		for (const auto& path : { *key, "textures/pbr/" + key->substr(textures.size()) }) {
+			// The twin can have a rule of its own.
+			if (path != *key && windows.masks.contains(path))
+				continue;
 			const auto texture = LoadTexture(std::filesystem::path(path).make_preferred().string());
 			auto* diffuse = texture.get();
 			if (!diffuse)
