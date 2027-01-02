@@ -1563,6 +1563,7 @@ void Effects11Editor::Revert()
 void Effects11Editor::ReloadShaders()
 {
 	RefreshPresetPaths();
+	PresetManager::GetSingleton().RefreshActive();
 	Util::ShaderPatches::Load();
 	Util::SettingsPatches::Load();
 	SettingManager::GetSingleton().Load();

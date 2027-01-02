@@ -42,6 +42,8 @@ public:
 
 	/** @brief Rescans Legacy, library and unified pack folders and repairs an invalid active selection. */
 	void DiscoverPresets();
+	/** @brief Looks at the active preset's files again, for a reload after the player added a missing one. Keeps the selection. */
+	void RefreshActive();
 	/**
 	 * @brief Lists Legacy first (invalid when not installed), then library presets and, when includeUnifiedPacks,
 	 *        unified packs' effects11 folders, sorted by name. Leaves the discovered list and the selection alone.
@@ -83,7 +85,7 @@ public:
 	/** @brief Folder that currently holds the active enbseries.ini + enbseries/ (library, pack, or Legacy). */
 	std::filesystem::path GetActivePresetRoot() const;
 
-	/** @brief Whether the active selection can be exported, as the last DiscoverPresets found it. */
+	/** @brief Whether the active selection can be exported, as the last DiscoverPresets or RefreshActive found it. */
 	bool CanExportActivePreset() const;
 
 	/**
@@ -108,6 +110,8 @@ private:
 
 	/** @brief The discovered preset with this id, or null. */
 	const PresetInfo* FindPreset(const std::string& id) const;
+	/** @brief The Legacy entry, as its files are now. */
+	PresetInfo ScanLegacy() const;
 	/** @brief Keeps a valid selection, else applies SelectDefaultPreset. */
 	void EnsureDefaultSelection();
 	/** @brief Adds each preset folder under a CommunityShaders subfolder, across the VFS and real mod roots. */
