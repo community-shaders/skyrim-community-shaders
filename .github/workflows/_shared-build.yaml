@@ -322,6 +322,7 @@ jobs:
               shell: bash
               run: |
                   set -o pipefail
+                  python -m pip install pyyaml
                   python tools/validate-shaders.py --shader-dir build/ALL/aio/Shaders | tee build/shader-validation.log
 
             - name: Upload shader validation logs
