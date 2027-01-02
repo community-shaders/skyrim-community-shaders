@@ -1,3 +1,30 @@
+// Drawn by EnginePorts/ImageSpace, with the FrameBuffer the engine's draw had bound. The list is the same in every permutation. The fog is
+// vanilla's, coloured by Image Based Lighting: Exponential Height Fog and Physical Sky draw theirs in ViewAtmosphere's composite.
+// SharedData.hlsli declares the UNREAD depth.
+#define ORG_SHARED_CONSTANTS
+#define ORG_HEADER_RESOURCES
+#define ORG_SHARED_FRAMEBUFFER_AT PerGeometryAt
+#include "Common/OrgEngineConstants.hlsli"
+#include "Common/OrgResources.hlsli"
+#define ISSAOCOMPOSITE_ORG_RESOURCES(X)                \
+	X(SHARED, ConstantBuffer, Shared, 0)               \
+	X(SRV, Texture2D<float4>, sourceTex, 0)            \
+	X(SRV, Texture2D<float4>, SAOTex, 1)               \
+	X(SRV, Texture2D<float4>, depthTex, 2)             \
+	X(SRV, Texture2D<float4>, NormalsSSRMaskTex, 3)    \
+	X(SRV, Texture2D<float4>, SSRSourceTex, 4)         \
+	X(SAMPLER, SamplerState, sourceSampler, 0)         \
+	X(SAMPLER, SamplerState, SAOSampler, 1)            \
+	X(SAMPLER, SamplerState, depthSampler, 2)          \
+	X(SAMPLER, SamplerState, NormalsSSRMaskSampler, 3) \
+	X(SAMPLER, SamplerState, SSRSourceSampler, 4)      \
+	X(EXTERN, Texture2D<sh2>, EnvIBLTexture, 76)       \
+	X(EXTERN, Texture2D<sh2>, SkyIBLTexture, 77)       \
+	X(UNREAD, Texture2D<float4>, DepthTexture, 17)     \
+	X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
+ORG_PUSH_BLOCK(ISSAOCOMPOSITE_ORG_RESOURCES(ORG_HANDLE))
+ISSAOCOMPOSITE_ORG_RESOURCES(ORG_RESOURCE)
+
 #include "Common/ColorManagement.hlsli"
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
@@ -12,43 +39,14 @@ struct PS_OUTPUT
 };
 
 #if defined(PSHADER)
-SamplerState sourceSampler : register(s0);
-SamplerState SAOSampler : register(s1);
-SamplerState depthSampler : register(s2);
-SamplerState NormalsSSRMaskSampler : register(s3);
-SamplerState SSRSourceSampler : register(s6);
-
-Texture2D<float4> sourceTex : register(t0);
-Texture2D<float4> SAOTex : register(t1);
-Texture2D<float4> depthTex : register(t2);
-Texture2D<float4> NormalsSSRMaskTex : register(t3);
-Texture2D<float4> SSRSourceTex : register(t6);
-
-// Mirrors the vanilla constant layout. The snow specular and sparkle terms (EyePosition.w and the Sparkles
-// parameters) are not read: CS forces bEnableImprovedSnow off and strips the Lighting SNOW permutation, so
-// nothing writes the snow specular/alpha target this pass used to composite.
-cbuffer PerGeometry : register(b2)
-{
-	float4 FogParam : packoffset(c0);
-	float4 FogNearColor : packoffset(c1);
-	float4 FogFarColor : packoffset(c2);
-	float4 CameraNearFar : packoffset(c3);
-	float4 LightDirection : packoffset(c4);
-	float4 EyePosition : packoffset(c5);          // bEnableImprovedSnow in w
-	float4 SparklesParameters1 : packoffset(c6);  // fSparklesIntensity in x, fSpecularSparklesIntensity in y, fSparklesSpecularPower in z, fSparklesDensity or fSparklesDensity - 0.5 if bUsePrecomputedNoise in w
-	float4 SparklesParameters2 : packoffset(c7);  // fSparklesSize or fSparklesSize + 1 if bUsePrecomputedNoise in x, fNonSpecularSparklesIntensity in y, bToggleSparkles in z, bSparklesOnly in w
-	float4 SparklesParameters3 : packoffset(c8);  // bDeactivateAOOnSnow in x, fSparklesMaxDistance in y, bUsePrecomputedNoise in z
-	float4 SparklesParameters4 : packoffset(c9);  // fShadowSparkleIntensity in x, fSnowSparklesColorR in y, fSnowSparklesColorG in z, fSnowSparklesColorB in w
-	float4 SSRParams : packoffset(c10);
-};
+static float4 FogParam = OrgEngineRow(PerGeometryAt, 0);
+static float4 FogNearColor = OrgEngineRow(PerGeometryAt, 1);
+static float4 FogFarColor = OrgEngineRow(PerGeometryAt, 2);
+static float4 CameraNearFar = OrgEngineRow(PerGeometryAt, 3);
+static float4 SSRParams = OrgEngineRow(PerGeometryAt, 4);
 
 #	if defined(IBL)
 #		include "IBL/IBL.hlsli"
-#	endif
-
-#	if defined(EXP_HEIGHT_FOG) && defined(APPLY_FOG)
-SamplerState SampColorSampler : register(s9);
-#		include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
 #	endif
 
 PS_OUTPUT main(PS_INPUT input)
@@ -91,51 +89,15 @@ PS_OUTPUT main(PS_INPUT input)
 		float fogFactor = min(FogParam.w, pow(saturate(fogDistanceFactor * FogParam.y - FogParam.x), FogParam.z));
 		// The engine writes these constants straight into the buffer, bypassing any C++ conversion hook.
 		float3 fogColor = lerp(ColorManagement::SRGBToWorking(FogNearColor.xyz), ColorManagement::SRGBToWorking(FogFarColor.xyz), fogFactor);
-#		if defined(IBL) || defined(EXP_HEIGHT_FOG)
-		float2 monoUV = input.TexCoord.xy;
-		float4 positionWS = float4(2 * float2(monoUV.x, -monoUV.y + 1) - 1, depth, 1);
-		positionWS = mul(FrameBuffer::CameraViewProjInverse, positionWS);
-		positionWS.xyz = positionWS.xyz / positionWS.w;
-#		endif
 #		if defined(IBL)
 		if (SharedData::iblSettings.EnableIBL) {
-			fogColor = ImageBasedLighting::GetFogIBLColor(fogColor, positionWS.xyz);
+			float4 positionWS = mul(FrameBuffer::CameraViewProjInverse, float4(2 * float2(input.TexCoord.x, 1 - input.TexCoord.y) - 1, depth, 1));
+			fogColor = ImageBasedLighting::GetFogIBLColor(fogColor, positionWS.xyz / positionWS.w);
 		}
 #		endif
-#		if defined(EXP_HEIGHT_FOG)
-		bool exponentialHeightFogEnabled = SharedData::exponentialHeightFogSettings.enabled;
-		float4 exponentialHeightFog = (float4)0;
-		if (exponentialHeightFogEnabled) {
-#			if defined(EXTENDED_HORIZON)
-			// Fog the sky out to the same horizon as the distant water.
-			if (!isGeometryDepth && SharedData::extendedHorizonSettings.farWaterDistance > 0.0) {
-				float skyRayLength = length(positionWS.xyz);
-				positionWS.xyz *= max(skyRayLength, SharedData::extendedHorizonSettings.farWaterDistance) / max(skyRayLength, 1e-4);
-			}
-#			endif
-			float4 fogScreenPosition = float4(monoUV * SharedData::BufferDim.xy, depth, 1.0f);
-			exponentialHeightFog = ExponentialHeightFog::GetExponentialHeightFog(positionWS.xyz, FrameBuffer::CameraPosAdjust.xyz, fogColor, fogScreenPosition);
-		}
-		if (isGeometryDepth || exponentialHeightFogEnabled) {
-			float fogFade = exponentialHeightFogEnabled ? ExponentialHeightFog::GetVanillaFogFade(FogNearColor.w) : FogNearColor.w;
-			float3 fogSource = exponentialHeightFogEnabled && !isGeometryDepth ? composedColor.xyz : fogFade * composedColor.xyz;
-			// Vanilla fog only ever applies to geometry; sky pixels take height fog alone.
-			if (exponentialHeightFogEnabled && isGeometryDepth && !ExponentialHeightFog::ShouldDisableVanillaFog()) {
-				// Apply vanilla fog first, then exp fog on top
-				composedColor.xyz = lerp(fogSource, fogFade * fogColor, fogFactor);
-				composedColor.xyz = lerp(composedColor.xyz, fogFade * exponentialHeightFog.xyz, exponentialHeightFog.w);
-			} else if (exponentialHeightFogEnabled) {
-				// Disable vanilla fog, only apply exp height fog
-				composedColor.xyz = lerp(fogSource, fogFade * exponentialHeightFog.xyz, exponentialHeightFog.w);
-			} else {
-				composedColor.xyz = lerp(fogSource, fogFade * fogColor, fogFactor);
-			}
-		}
-#		else
 		if (isGeometryDepth) {
 			composedColor.xyz = FogNearColor.w * lerp(composedColor.xyz, fogColor, fogFactor);
 		}
-#		endif
 		composedColor.xyz = PreExposure::Encode(composedColor.xyz);
 	}
 #	endif

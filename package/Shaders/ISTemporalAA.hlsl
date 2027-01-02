@@ -1,3 +1,20 @@
+// TAA_BLEND_WATER is vanilla's water form (ISTemporalAAForms.hlsli). The rest of this file is CS's own TAA.
+#if defined(TAA_BLEND_WATER)
+#	define ISTEMPORALAA_VANILLA_FORM
+#	include "ISTemporalAAForms.hlsli"
+#endif
+
+#if !defined(ISTEMPORALAA_VANILLA_FORM)
+// Drawn by EnginePorts/ImageSpace, with the FrameBuffer the engine's draw had bound.
+#	define ORG_SHARED_CONSTANTS
+#	define ORG_SHARED_FRAMEBUFFER_AT PerGeometryAt
+#	include "Common/OrgEngineConstants.hlsli"
+#	include "Common/OrgResources.hlsli"
+#	define ISTEMPORALAA_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, currentFrameTex, 0) X(SRV, Texture2D<float4>, historyTex, 1) X(SRV, Texture2D<float4>, velocityTex, 2) X(SRV, Texture2D<float4>, depthTex, 3) X(SRV, Texture2D<float4>, maskTex, 4) X(SRV, Texture2D<float4>, alphaTex, 5) X(SAMPLER, SamplerState, currentFrameSampler, 0) X(SAMPLER, SamplerState, historySampler, 1) X(SAMPLER, SamplerState, velocitySampler, 2) X(SAMPLER, SamplerState, depthSampler, 3) X(SAMPLER, SamplerState, maskSampler, 4) X(SAMPLER, SamplerState, alphaSampler, 5) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
+ORG_PUSH_BLOCK(ISTEMPORALAA_ORG_RESOURCES(ORG_HANDLE))
+ISTEMPORALAA_ORG_RESOURCES(ORG_RESOURCE)
+#endif
+
 #include "Common/Color.hlsli"
 #include "Common/DisplayMapping.hlsli"
 #include "Common/DummyVSTexCoord.hlsl"
@@ -11,61 +28,20 @@ struct PS_OUTPUT
 	float4 Feedback: SV_Target1;
 };
 
-#if defined(PSHADER)
+#if defined(PSHADER) && !defined(ISTEMPORALAA_VANILLA_FORM)
 
-Texture2D<float4> currentFrameTex : register(t0);
-Texture2D<float4> historyTex : register(t1);
-Texture2D<float4> velocityTex : register(t2);
-Texture2D<float4> depthTex : register(t3);
-Texture2D<float4> maskTex : register(t4);
-Texture2D<float4> alphaTex : register(t5);
-
-SamplerState currentFrameSampler : register(s0);
-SamplerState historySampler : register(s1);
-SamplerState velocitySampler : register(s2);
-SamplerState depthSampler : register(s3);
-SamplerState maskSampler : register(s4);
-SamplerState alphaSampler : register(s5);
-
-cbuffer PerGeometry : register(b2)
-{
-	float4 TexelSizeParams : packoffset(c0);
-	float4 JitterAndRes : packoffset(c1);
-	float4 NeighborWeights : packoffset(c2);
-	float4 TexelOffset : packoffset(c3);
-	float4 BlendParams : packoffset(c4);
-	float4 ThresholdParams : packoffset(c5);
-};
+static float4 TexelSizeParams = OrgEngineRow(PerGeometryAt, 0);
+static float4 JitterAndReset = OrgEngineRow(PerGeometryAt, 1);  // w: the history holds nothing to blend with
+static float4 NeighborWeights = OrgEngineRow(PerGeometryAt, 2);
+static float4 TexelOffset = OrgEngineRow(PerGeometryAt, 3);
+static float4 BlendParams = OrgEngineRow(PerGeometryAt, 4);
+static float4 ThresholdParams = OrgEngineRow(PerGeometryAt, 5);
 
 // Decompiler comparison idiom: cmp(expr) => -(expr), used as a truthy mask in ?: selects.
 #	define cmp -
 
 #	ifdef HDR_OUTPUT
-// Internal working space for TAA is PQ/BT2020.
-// PQ maps [0, 10000 nits] to [0, 1], so the vanilla 1.001 bracket ceiling is correct —
-// nothing in the scene legitimately exceeds 1.0 PQ. This is why PQ avoids the bracket
-// collapse that caused halos with the linear BT2020 working space.
-float3 ConvertRenderInput(float3 gammaColor)
-{
-	return DisplayMapping::LinearToPQ(Color::BT709ToBT2020(TransferFunctions::SignedGamma22ToLinear(gammaColor)), 10000.0);
-}
-float3 ConvertRenderOutput(float3 pqColor)
-{
-	return TransferFunctions::LinearToSignedGamma22(Color::BT2020ToBT709(DisplayMapping::PQtoLinear(pqColor, 10000.0)));
-}
-// Feedback luma round-trip: feedbackOut.x is read back as history.x next frame.
-// Game gamma exceeds 1.0 above paper white, so HDRDisplay makes the feedback RT float.
-float EncodeFeedbackLuma(float pqLuma)
-{
-	// PQ → linear (single channel: luma only, no colour transform needed)
-	float linearLuma = DisplayMapping::PQtoLinear(pqLuma.xxx, 10000.0).x;
-	return TransferFunctions::LinearToSignedGamma22(linearLuma);
-}
-float DecodeFeedbackLuma(float gammaLuma)
-{
-	float linearLuma = TransferFunctions::SignedGamma22ToLinear(gammaLuma);
-	return DisplayMapping::LinearToPQ(linearLuma.xxx, 10000.0).x;
-}
+#		include "ISTemporalAAHdr.hlsli"
 #	endif
 
 static const float3 kLumaWeights = float3(0.5, 0.25, 0.25);
@@ -83,25 +59,25 @@ static const float3 kLumaWeights = float3(0.5, 0.25, 0.25);
 
 float2 ClampScreenUV(float2 screenUV, float2 drMax)
 {
-	return min(max(FrameBuffer::DynamicResolutionParams1.xy * screenUV, float2(0, 0)), drMax);
+	return min(max(screenUV, float2(0, 0)), drMax);
 }
 
 float4 ClampScreenUV4(float4 screenUV, float2 drMax)
 {
-	return min(max(FrameBuffer::DynamicResolutionParams1.xyxy * screenUV, float4(0, 0, 0, 0)), drMax.xyxy);
+	return min(max(screenUV, float4(0, 0, 0, 0)), drMax.xyxy);
 }
 
 float2 ClampHistoryUV(float2 reprojectedUV)
 {
-	float2 uv = max(FrameBuffer::DynamicResolutionParams1.zw * reprojectedUV, float2(0, 0));
+	float2 uv = max(reprojectedUV, float2(0, 0));
 	uv.x = min(FrameBuffer::DynamicResolutionParams2.w, uv.x);
-	uv.y = min(FrameBuffer::DynamicResolutionParams1.w, uv.y);
+	uv.y = min(1.0, uv.y);
 	return uv;
 }
 
 float2 GetDynamicResolutionMax()
 {
-	return float2(FrameBuffer::DynamicResolutionParams2.z, FrameBuffer::DynamicResolutionParams1.y);
+	return float2(FrameBuffer::DynamicResolutionParams2.z, 1.0);
 }
 
 // Neighbour tap: .yxz sample; luma via dot(.xzy, kLumaWeights). See channel-layout comment above.
@@ -238,7 +214,7 @@ PS_OUTPUT main(PS_INPUT input)
 	PS_OUTPUT psout;
 	float2 texCoord = input.TexCoord;
 	float4 colorOut, feedbackOut;
-	if (SharedData::ResetHistory) {
+	if (SharedData::ResetHistory || JitterAndReset.w != 0.0) {
 		float2 uv = ClampScreenUV(texCoord, GetDynamicResolutionMax());
 		float luma = dot(SampleCenterRGB(uv).yzx, kLumaWeights);
 #	ifdef HDR_OUTPUT

@@ -1,3 +1,12 @@
+// Drawn by EnginePorts/ImageSpace, with the FrameBuffer the engine's draw had bound.
+#define ORG_SHARED_CONSTANTS
+#define ORG_SHARED_FRAMEBUFFER_AT PerGeometryAt
+#include "Common/OrgEngineConstants.hlsli"
+#include "Common/OrgResources.hlsli"
+#define ISSAOBLUR_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, sourceTex, 0) X(SAMPLER, SamplerState, sourceSampler, 0) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
+ORG_PUSH_BLOCK(ISSAOBLUR_ORG_RESOURCES(ORG_HANDLE))
+ISSAOBLUR_ORG_RESOURCES(ORG_RESOURCE)
+
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 
@@ -9,14 +18,7 @@ struct PS_OUTPUT
 };
 
 #if defined(PSHADER)
-SamplerState sourceSampler : register(s0);
-
-Texture2D<float4> sourceTex : register(t0);
-
-cbuffer PerGeometry : register(b2)
-{
-	float4 g_ScreenInfos : packoffset(c0);
-};
+static float4 g_ScreenInfos = OrgEngineRow(PerGeometryAt, 0);
 
 float GetBlurFactor(float3 color)
 {
