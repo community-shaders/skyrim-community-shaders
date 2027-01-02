@@ -76,7 +76,7 @@ def with_layout(entry, same_keys):
 
 def draws_world_map(line):
     tag, _, words = line.partition("\t")
-    words = words.split()
+    words = words.partition("|")[0].split()
     return tag in ("lighting", "forward") and len(words) > 3 and bool(int(words[3]) & WORLD_MAP)
 
 
@@ -84,7 +84,7 @@ def shared_pipelines(reports, head, least):
     """One report with both APIs' pipeline lists: the lines that at least that many reports have, and the world map's of any."""
     count, chosen = Counter(), set()
     for report in reports:
-        lists = [set(report[name][1]) for name in PIPELINES if name in report and report[name][0] == head]
+        lists = [set(report[name][1]) for name in PIPELINES if head and name in report and report[name][0] == head]
         count.update(lists[0] if lists else ())
         chosen.update(line for lines in lists for line in lines if draws_world_map(line))
     chosen.update(line for line, reports_with in count.items() if reports_with >= least)
@@ -93,7 +93,7 @@ def shared_pipelines(reports, head, least):
 
 def new_lines(package_list, reports, name, same_keys=None):
     """The list's version line, the lines of the reports' lists that the package's lacks, and how many lists of another key layout were left
-    out. A package without the list gets the key layout of the first report that has one."""
+    out. A package without the list gets the key layout of the first report that has one. A pipeline list without a layout is left out too."""
     head, known, _ = with_layout(split(package_list.read_bytes(), name), same_keys) if package_list.is_file() else ("", [], 0)
     seen, new, skipped = set(known), [], 0
     for report in reports:
@@ -102,7 +102,7 @@ def new_lines(package_list, reports, name, same_keys=None):
         their_head, lines, _ = report[name]
         if not head and not known and LAYOUT.fullmatch(their_head):
             head = their_head
-        if their_head != head:
+        if their_head != head or name in PIPELINES and not LAYOUT.fullmatch(head):
             skipped += 1
             continue
         new += [line for line in lines if line not in seen]
@@ -139,7 +139,8 @@ def main(arguments=None):
 
     asking = {name: reports for name in (*PIPELINES, PROGRAMS)}
     if options.shared:
-        head = new_lines(pack / PIPELINES[0], reports, PIPELINES[0], options.same_keys)[0]
+        # Players with only D3D12 lists, and a package without a Vulkan list, still have a layout.
+        head = next(filter(None, (new_lines(pack / name, reports, name, options.same_keys)[0] for name in PIPELINES)), "")
         shared = shared_pipelines(reports, head, options.shared)
         asking = {**dict.fromkeys(PIPELINES, [shared]), PROGRAMS: []}
         others = sum(name in report and report[name][0] != head for report in reports for name in PIPELINES)

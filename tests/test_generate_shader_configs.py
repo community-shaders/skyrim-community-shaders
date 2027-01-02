@@ -113,6 +113,10 @@ class GenerateTests(unittest.TestCase):
         self.assertIn("1 variants, 1 rows of another form left out", self.run_on(path))
         self.assertEqual([name for name, _ in self.stage().entries[2:]], ["Lighting:Pixel:VC+HAIR"])
 
+    def test_a_flag_without_a_define_is_a_row_of_another_form(self):
+        bare = row("PSHADER VC SSS").replace("-D PSHADER -D VC -D SSS", "-D")
+        self.assertIn("1 variants, 1 rows of another form left out", self.run_tool(row("PSHADER VC SSS"), bare))
+
     def test_names_a_shader_the_config_lacks(self):
         self.assertIn("New.hlsl PSHADER: not in the config", self.run_tool(row("PSHADER VC", source="New.hlsl")))
 

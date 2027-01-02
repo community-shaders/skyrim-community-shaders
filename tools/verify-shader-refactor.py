@@ -2,7 +2,8 @@
 """Prove that an HLSL refactor changes nothing: compile a shader from a base revision and from the working tree, and compare the outputs.
 
 Each permutation is built with DXC to SPIR-V and to DXIL, as the render graph builds its programs (CS_ORG_BINDLESS). The base revision
-compiles against its own copy of every include, so a refactor that also edits a shared .hlsli is compared correctly.
+compiles against its own copy of every include, the shader library's (extern/ORGModuleServices) too, so a refactor that also edits a shared
+.hlsli is compared correctly.
 The same bytes are the same GPU program. When they differ, the lines of the disassembly that differ are printed, to review a change that
 only moves instructions.
 
@@ -24,23 +25,41 @@ import tempfile
 from dxc import STAGE_DEFINES, find_dxc, include_args, spirv_flags, stage_library_shaders
 
 ROOT = Path(__file__).resolve().parents[1]
+LIBRARY = "extern/ORGModuleServices"
 SHOWN_LINES = 40
 
 
-def git(*args):
-    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, encoding="utf-8")
+def git(*args, folder=ROOT):
+    return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, encoding="utf-8")
+
+
+def extract(archive, target):
+    with tarfile.open(archive) as tar:
+        tar.extractall(target, filter="data")
 
 
 def extract_shaders(revision, target):
-    """The revision's shader folders. Submodules are not in it, so both sides use the working tree's library shaders."""
+    """The revision's shader folders. Submodules are not in it (base_library)."""
     folders = [line for line in git("ls-tree", "-r", "-d", "--name-only", "-z", revision).stdout.split("\0")
                if line == "package/Shaders" or (line.startswith("features/") and line.count("/") == 2 and line.endswith("/Shaders"))]
     archive = target / "base.tar"
     result = git("archive", "--format=tar", "-o", str(archive), revision, "--", *folders)
     if result.returncode:
         sys.exit(f"git archive {revision} failed: {result.stderr.strip()}")
-    with tarfile.open(archive) as tar:
-        tar.extractall(target, filter="data")
+    extract(archive, target)
+
+
+def base_library(revision, target, working):
+    """The include folder with the library shaders of the revision's submodule commit. The working tree's when the revision has no such submodule."""
+    commit = git("rev-parse", "--verify", "--quiet", f"{revision}:{LIBRARY}").stdout.strip()
+    if not commit:
+        return working
+    archive = target / "library.tar"
+    result = git("archive", "--format=tar", "--prefix=ORGModuleServices/", "-o", str(archive), f"{commit}:shaders", folder=ROOT / LIBRARY)
+    if result.returncode:
+        sys.exit(f"{LIBRARY} lacks the commit {commit} of {revision}. Fetch it first: {result.stderr.strip()}")
+    extract(archive, target / "library")
+    return target / "library"
 
 
 def assembly(dxc, output):
@@ -81,7 +100,8 @@ def main():
         extract_shaders(base, before)
         if not (before / shader).is_file():
             sys.exit(f"{shader.as_posix()} is not in {base}")
-        library = stage_library_shaders(Path(temp))
+        working = stage_library_shaders(Path(temp))
+        libraries = {"base": base_library(base, before, working), "work": working}
         for permutation in permutations:
             defines = [arg for define in permutation.split() for arg in ("-D", define if "=" in define else define + "=1")]
             for extension, flags in formats.items():
@@ -90,7 +110,7 @@ def main():
                 for side, root in (("base", before), ("work", ROOT)):
                     output = Path(temp, f"{side}.{extension}")
                     result = subprocess.run([str(dxc), "-nologo", "-HV", args.hlsl_version, "-T", f"{stage}_6_6", "-E", args.entry, *flags, "-D", "CS_ORG_BINDLESS=1",
-                                             *defines, *include_args(root, shader, library), "-Fo", str(output), str(root / shader)], capture_output=True, text=True)
+                                             *defines, *include_args(root, shader, libraries[side]), "-Fo", str(output), str(root / shader)], capture_output=True, text=True)
                     if result.returncode:
                         failed = True
                         print(f"{label}: the {side} build FAILED")

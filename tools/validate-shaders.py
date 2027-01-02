@@ -275,6 +275,9 @@ def compile_one(tools, shader_dir, build, output_format, output):
         result = subprocess.run([str(check), str(output)], capture_output=True, text=True, errors="replace")
         if result.returncode:
             text = result.stdout + result.stderr
+        # A warning doesn't fail the build. An error's output has its warnings with it.
+        elif warnings := [line.removeprefix(str(output)).strip(" :") for line in result.stdout.splitlines() if ": warning " in line]:
+            print("\n  ".join([f"WARNING {build.shader}: {build.name}", *warnings]))
     wrong = push_error(tools["dxc"], build, output) if result.returncode == 0 and build.includes and output_format == "dxil" else ""
     output.unlink(missing_ok=True)
     if result.returncode == 0:

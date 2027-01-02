@@ -28,16 +28,19 @@ def compile_case(dxc, source, stage, name, folder):
     return out
 
 
-def reported(tool, module):
+def reported(tool, module, hazard):
+    """What shader-check says of a module: error, warning or none. Anything else is a text that no case expects."""
     result = subprocess.run([str(tool), str(module)], capture_output=True, text=True)
-    lines = [line for line in result.stdout.splitlines()[:-1]]
-    if result.returncode == 2:
-        return "not checked", lines
-    for level in ("error", "warning"):
-        if any(re.search(rf": {level} (equality-guard|nonuniform-store) ", line) for line in lines):
-            # The exit code is what a caller sees.
-            return (level if (result.returncode == 1) == (level == "error") else f"{level} with exit code {result.returncode}"), lines
-    return "none", lines
+    lines = result.stdout.splitlines()[:-1]
+    found = [match.groups() for match in (re.search(r": (error|warning) ([\w-]+) ", line) for line in lines) if match]
+    levels = {level for level, _ in found}
+    got = next((level for level in ("error", "warning") if level in levels), "none")
+    # The exit code is what a caller sees. A crash has one of its own.
+    if result.returncode != (1 if got == "error" else 0):
+        return f"{got} with exit code {result.returncode}", lines
+    if others := {name for _, name in found} - {hazard}:
+        return f"{got} of {', '.join(sorted(others))}", lines
+    return got, lines
 
 
 def main():
@@ -51,13 +54,13 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         folder = pathlib.Path(temporary)
         total = 0
-        for file, stage in (("EqualityGuards.hlsl", "cs"), ("NonUniformStores.hlsl", "ps")):
+        for file, stage, hazard in (("EqualityGuards.hlsl", "cs", "equality-guard"), ("NonUniformStores.hlsl", "ps", "nonuniform-store")):
             cases = [match.groups() for match in map(CASE.match, (HERE / file).read_text().splitlines()) if match]
             if not cases:
                 sys.exit(f"no cases in {file}")
             for name, expected, _ in cases:
                 module = compile_case(dxc, HERE / file, stage, name, folder)
-                got, lines = reported(args.tool, module)
+                got, lines = reported(args.tool, module, hazard)
                 total += 1
                 if got != expected:
                     failed += 1

@@ -92,6 +92,23 @@ class CollectTests(unittest.TestCase):
         self.assertEqual((self.pack / names[0]).read_text(encoding="utf-8"), f"{LAYOUT}\n{OLD}\n{MAP}\n{NEW}\n")
         self.assertEqual((self.pack / names[1]).read_text(encoding="utf-8"), f"{LAYOUT}\n{MAP}\n{NEW}\n")
 
+    def test_shared_pipelines_from_d3d12_lists_alone(self):
+        name = "dclf-pipelines-d3d12.txt"
+        (self.pack / "dclf-pipelines-vulkan.txt").unlink()
+        captures = [self.capture(f"{i}.zip", {f"shader-variants/{name}": [LAYOUT, NEW]}) for i in range(2)]
+        self.run_tool(*captures, "--shared", 2, "--write")
+        self.assertEqual((self.pack / name).read_text(encoding="utf-8"), f"{LAYOUT}\n{NEW}\n")
+
+    def test_a_word_can_end_at_the_bar(self):
+        self.assertTrue(collect.draws_world_map("lighting\t1 1 1 262144|FF"))
+        self.assertFalse(collect.draws_world_map("lighting\t1 1 1 1|FF"))
+
+    def test_leaves_out_a_pipeline_list_without_a_layout(self):
+        name = "dclf-pipelines-d3d12.txt"
+        capture = self.capture("a.zip", {f"shader-variants/{name}": [NEW]})
+        self.assertIn(f"{name}: 0 new, 1 lists of another key layout", self.run_tool(capture, "--write"))
+        self.assertFalse((self.pack / name).exists())
+
     def test_reads_lists_of_a_layout_with_the_same_keys(self):
         name = "dclf-pipelines-vulkan.txt"
         older = "# key layout C2918622AD1A9FFF"

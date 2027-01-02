@@ -122,7 +122,7 @@ def read_variants(text, features):
         stage, defines = STAGES.get(target[:2]), words[1::2]
         if not stage or not (match := SHADER.fullmatch(source)):
             continue
-        if set(words[::2]) != {"-D"} or not all(map(DEFINE.fullmatch, defines)) or defines[0] != stage:
+        if len(words) % 2 or set(words[::2]) != {"-D"} or not all(map(DEFINE.fullmatch, defines)) or defines[0] != stage:
             bad += 1
             continue
         own = [define for define in dict.fromkeys(defines[1:]) if not RENDERER.fullmatch(name_of(define))]
