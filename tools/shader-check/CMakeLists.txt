@@ -46,5 +46,3 @@ target_link_libraries(
     shader-check
     PRIVATE ShaderCheck ORGModuleServices::ShaderStore
 )
-
-endif()

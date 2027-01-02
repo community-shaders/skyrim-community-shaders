@@ -55,7 +55,7 @@ def main():
             cases = [match.groups() for match in map(CASE.match, (HERE / file).read_text().splitlines()) if match]
             if not cases:
                 sys.exit(f"no cases in {file}")
-            for name, expected in cases:
+            for name, expected, _ in cases:
                 module = compile_case(dxc, HERE / file, stage, name, folder)
                 got, lines = reported(args.tool, module)
                 total += 1

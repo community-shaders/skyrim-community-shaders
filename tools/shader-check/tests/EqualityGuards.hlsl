@@ -1,6 +1,6 @@
 // The equality guard cases of run_tests.py. Each block is one compute shader's body, built with its name as the define. The comment
 // after the #if says what shader-check must report: `error` or `none`, then what AMD's RDNA2 compiler
-// does with it: `wrong`, `right`, or `loop` for a body with a loop, whose output is not checked (driver-oracle.cpp never runs one).
+// does with it: `wrong`, `right`, or `loop` for a body with a loop, whose output is not checked.
 // `error, right` is code the check stops although that driver got it right: a small change to it fails.
 
 [[vk::binding(0, 0)]] ByteAddressBuffer In;
