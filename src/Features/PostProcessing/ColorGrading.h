@@ -77,6 +77,7 @@ struct ColorGrading : public PostProcessFeature
 		Util::FileRead<LutLoad> pending;  // the members above stay until it is done
 		// What the last load was asked for.
 		uint64_t requestedCheck = 0;
+		std::chrono::steady_clock::time_point nextFileCheck{};
 		std::string requestedPackId;
 		std::vector<std::string> requestedScenePackIds;
 	};
@@ -310,7 +311,7 @@ struct ColorGrading : public PostProcessFeature
 	std::vector<ResolvedFinishingLutSlot> activeFinishingLuts;
 
 	/**
-	* @brief Render thread. The LUT's last complete load, starting another when its file may have changed. Never waits: a new LUT has no
+	* @brief Render thread. The LUT's last complete load. Looks at the file again once a second, off this thread, and loads a changed one. Never waits: a new LUT has no
 	* texture until its load is done. Null for an empty path.
 	 */
 	const CachedLutTexture* EnsureLutLoaded(const std::string& relativePath);

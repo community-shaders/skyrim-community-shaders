@@ -1335,15 +1335,21 @@ const ColorGrading::CachedLutTexture* ColorGrading::EnsureLutLoaded(const std::s
 	const auto& activePackId = catalog.GetActivePackId();
 	const auto& scenePackIds = catalog.GetEnabledScenePackIds();
 	const auto check = lutCheck.load(std::memory_order_relaxed);
-	if (entry.requestedCheck == check && entry.requestedPackId == activePackId && entry.requestedScenePackIds == scenePackIds)
+	const bool asked = entry.requestedCheck != check || entry.requestedPackId != activePackId || entry.requestedScenePackIds != scenePackIds;
+	// An author may save a new file over the one in use.
+	const auto now = std::chrono::steady_clock::now();
+	if (!asked && now < entry.nextFileCheck)
 		return &entry;
+	entry.nextFileCheck = now + std::chrono::seconds(1);
+	// A file that failed is read again only when it changed or the user asks.
+	const bool known = entry.texture || !asked;
 	entry.requestedCheck = check;
 	entry.requestedPackId = activePackId;
 	entry.requestedScenePackIds = scenePackIds;
 
 	// Lives as long as the process.
 	static auto* lane = new Util::FileLane("color grading LUTs");
-	entry.pending.Start(*lane, [normalized, activePackId, scenePackIds, knownPath = entry.texture ? entry.resolvedPath : std::filesystem::path(),
+	entry.pending.Start(*lane, [normalized, activePackId, scenePackIds, knownPath = known ? entry.resolvedPath : std::filesystem::path(),
 								   knownWriteTime = entry.lastWriteTime] {
 		LutLoad load;
 		try {

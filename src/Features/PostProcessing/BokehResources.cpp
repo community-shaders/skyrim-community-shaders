@@ -60,6 +60,12 @@ bool BokehResources::LoadTextureFromFile(const std::filesystem::path& path, int 
 		logger::warn("BokehResources: Bokeh shape {} has no image", path.string());
 		return false;
 	}
+	// The largest texture a device has to support.
+	constexpr std::size_t maxSize = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+	if (top->width > maxSize || top->height > maxSize) {
+		logger::warn("BokehResources: Bokeh shape {} is {}x{}, over the limit of {}", path.string(), top->width, top->height, maxSize);
+		return false;
+	}
 	const D3D11_TEXTURE2D_DESC desc{
 		.Width = static_cast<UINT>(top->width),
 		.Height = static_cast<UINT>(top->height),
