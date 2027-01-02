@@ -39,12 +39,19 @@ namespace CameraLatency::InputTap
 			double padGainX = 0.0, padGainY = 0.0;            // counts a stick-second, from the last poll
 			double padIntegralX = 0.0, padIntegralY = 0.0;    // the stick's integral at the last poll
 			bool padValid = false;
+			std::uint64_t version = 0;  // raised by each Publish
 		};
 
 		struct Tap
 		{
 			GameSide writer;  // the poll's copy
 			Input::Seqlock<GameSide> published;
+
+			void Publish()
+			{
+				++writer.version;
+				published.Store(writer);
+			}
 		};
 
 		Tap& Get()
@@ -94,7 +101,7 @@ namespace CameraLatency::InputTap
 				game.givenX = sample.x;
 				game.givenY = sample.y;
 				game.givenZ = sample.wheel;
-				tap.published.Store(game);
+				tap.Publish();
 				std::memcpy(a_state, &out, sizeof(out));
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -145,15 +152,22 @@ namespace CameraLatency::InputTap
 			return;
 		game.droppedX += std::exchange(game.lastX, 0);
 		game.droppedY += std::exchange(game.lastY, 0);
-		tap.published.Store(game);
+		tap.Publish();
 	}
 
 	TapCounts Read()
 	{
-		const auto sample = Input::Thread::Read();
-		const auto game = Get().published.Load();
+		// Both from between the same two polls. A poll in between may have dropped counts that an older sample does not hold.
+		const auto& published = Get().published;
+		auto game = published.Load();
+		auto sample = Input::Thread::Read();
+		for (auto now = published.Load(); now.version != game.version; now = published.Load()) {
+			game = now;
+			sample = Input::Thread::Read();
+		}
 		TapCounts counts{ static_cast<double>(sample.x - game.droppedX) + game.virtualX, static_cast<double>(sample.y - game.droppedY) + game.virtualY };
-		if (game.padValid && sample.padConnected) {
+		// The integral stays when the gamepad disconnects, so the turn shown until then stays too.
+		if (game.padValid) {
 			double x, y;
 			Input::Thread::StickIntegralAt(sample, Util::ClockTicks(), x, y);
 			counts.x += game.padGainX * (x - game.padIntegralX);
@@ -167,10 +181,10 @@ namespace CameraLatency::InputTap
 		auto& tap = Get();
 		auto& game = tap.writer;
 		const auto sample = Input::Thread::Read();
-		double x = 0.0, y = 0.0;
-		if (sample.padConnected)
-			Input::Thread::StickIntegralAt(sample, Util::ClockTicks(), x, y);
-		const bool valid = sample.padConnected && game.padValid;
+		double x, y;
+		Input::Thread::StickIntegralAt(sample, Util::ClockTicks(), x, y);
+		// Also at the poll that finds the gamepad disconnected, for the turn since the one before.
+		const bool valid = game.padValid;
 		// The render side already turned by the last gain times the stick's integral, so that is consumed. The game's own turn would step the
 		// drawn camera back when the stick is released or reversed. A push's first poll has no gain yet and takes the game's turn.
 		const auto consume = [valid](double a_gain, double a_integral, double a_game) { return valid && a_gain != 0.0 ? a_gain * a_integral : a_game; };
@@ -187,6 +201,6 @@ namespace CameraLatency::InputTap
 		game.padIntegralX = x;
 		game.padIntegralY = y;
 		game.padValid = sample.padConnected;
-		tap.published.Store(game);
+		tap.Publish();
 	}
 }
