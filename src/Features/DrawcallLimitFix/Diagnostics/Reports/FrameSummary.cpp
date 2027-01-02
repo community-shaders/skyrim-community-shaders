@@ -23,7 +23,7 @@ std::vector<std::string> DCLF::Reports::FrameSummary()
 			lines.push_back(fmt::format("Not drawn ({}): {}", SceneRenderer::kIneligibleNames[i], stats.ineligible[i]));
 	const auto& draws = SceneRenderer::IndirectDraws::Get().GetStats();
 	lines.push_back(fmt::format("Indirect draws: {} drawn from {} records, {} epochs; culling tested {}, rejected {}",
-		draws.drawn, draws.records, draws.epochs, draws.counts[SceneRenderer::Draws::kCountTestedWord], draws.counts[SceneRenderer::Draws::kCountCulledWord]));
+		draws.drawn, draws.records, draws.epochs, draws.counts[SceneRenderer::Draws::kCountTestedWord], draws.counts[SceneRenderer::Draws::kCountCulledWord] + draws.counts[SceneRenderer::Draws::kCountOccludedWord]));
 	const auto set = SceneRenderer::Scene::FrameView::Get().FrameClaims();
 	lines.push_back(fmt::format("DCLF set: {} members", set ? static_cast<std::uint32_t>(set->phases.size()) : 0u));
 	{

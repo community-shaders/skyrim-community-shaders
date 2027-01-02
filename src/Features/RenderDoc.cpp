@@ -657,8 +657,15 @@ void RenderDoc::TriggerCapture(uint32_t a_frameCount, std::string_view a_userCom
 
 	const uint32_t frameCount = std::clamp(a_frameCount, kMinCaptureFrameCount, kMaxCaptureFrameCount);
 	logger::info("[RenderDoc] Capturing the next {} frame(s)", frameCount);
-	userComments = a_userComments;
-	userCommentCaptures = frameCount;
+	// The captures that are done get the comments they were asked with.
+	Poll();
+	// RenderDoc replaces the count of an earlier request, whose frames and comments are then part of this one's.
+	if (!userCommentCaptures)
+		userComments.clear();
+	if (!a_userComments.empty() && userComments != a_userComments)
+		userComments.append(userComments.empty() ? "" : "\n").append(a_userComments);
+	// The frame being captured now was asked for earlier, and is not in the new count.
+	userCommentCaptures = frameCount + (renderDocApi->IsFrameCapturing() ? 1u : 0u);
 	renderDocApi->TriggerMultiFrameCapture(frameCount);
 }
 

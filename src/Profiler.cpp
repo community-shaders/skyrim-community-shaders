@@ -43,13 +43,18 @@ void Profiler::EndFrame()
 	const auto frame = frameCounter.fetch_add(1, std::memory_order_relaxed) + 1;
 	if (IsActive())
 		std::erase_if(timers, [frame](const Timer& a_timer) { return frame - a_timer.lastFrame >= kTimerRetireFrames; });
+	if (timers.empty())
+		lastTotalMs = 0.0f;
 }
 
 void Profiler::AddFrame(std::span<const PassTime> a_passes)
 {
 	std::unordered_map<std::string_view, float> times;
-	for (const auto& pass : a_passes)
+	lastTotalMs = 0.0f;
+	for (const auto& pass : a_passes) {
 		times[pass.name] += pass.ms;
+		lastTotalMs += pass.ms;
+	}
 
 	const auto sample = [&](Timer& a_timer) {
 		const auto time = times.find(a_timer.name);
@@ -65,14 +70,6 @@ void Profiler::AddFrame(std::span<const PassTime> a_passes)
 	for (const auto& pass : a_passes)
 		if (times.contains(pass.name))
 			sample(timers.emplace_back(Timer{ .name = pass.name }));
-}
-
-float Profiler::GetTotalTimeMs() const
-{
-	float total = 0.0f;
-	for (const auto& timer : timers)
-		total += timer.gpu.lastMs;
-	return total;
 }
 
 Profiler::FrameStats Profiler::GetFrameStats() const

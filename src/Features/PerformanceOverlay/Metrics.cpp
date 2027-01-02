@@ -74,6 +74,9 @@ namespace
 		presents = 0;
 	}
 
+	// How long FSR-FG's counter of presented frames may stand still before the multiplier stands in for it.
+	constexpr float kMaxStalledSeconds = 0.5f;
+
 	/** @brief What a counter gained, 0 when it started over. */
 	double Gain(std::uint64_t a_now, std::uint64_t a_start)
 	{
@@ -162,16 +165,18 @@ double OverlayMetrics::CountPresented(float a_seconds, std::size_t a_rendered)
 	const std::uint64_t last = std::exchange(lastPresentedFrames, counter);
 	if (fsrOwnsPresent) {
 		if (last != 0 && counter > last) {
-			// Per frame, not averaged, so the two graphs compare.
+			// Per frame, not averaged, so the two graphs compare. The frames share the time since the counter last moved, unless it stood
+			// still for so long that the multiplier stood in.
 			const auto frames = static_cast<double>(counter - last);
-			presentedMs = static_cast<float>(a_seconds * 1000.0 / frames);
+			const float seconds = a_seconds + (presentedStalledSeconds <= kMaxStalledSeconds ? presentedStalledSeconds : 0.0f);
+			presentedMs = static_cast<float>(seconds * 1000.0 / frames);
 			presentedStalledSeconds = 0.0f;
 			return frames;
 		}
 		// The counter stands still while the game is paused or a menu is up. It stays at zero until sl.fsr_g's present loop publishes
 		// it, and a swapchain recreate (a vsync toggle, a change of the method) freezes it: then the multiplier has to do.
 		presentedStalledSeconds += a_seconds;
-		if (presentedMs > 0.0f && presentedStalledSeconds <= 0.5f)
+		if (presentedMs > 0.0f && presentedStalledSeconds <= kMaxStalledSeconds)
 			return 0.0;
 	}
 	// DLSS-G publishes no such counter.
@@ -225,9 +230,10 @@ void OverlayMetrics::Update(int a_historySize, float a_readoutSeconds, bool a_vi
 	window.seconds += seconds;
 
 	if (frameGeneration) {
-		window.generatedPresents += CountPresented(seconds, count);
+		const double framesPresented = CountPresented(seconds, count);
+		window.generatedPresents += framesPresented;
 		window.generatedMs += elapsedMs;
-		if (presentedMs > 0.0f)
+		if (framesPresented > 0.0 && presentedMs > 0.0f)
 			presented.history.Push(presentedMs);
 	}
 

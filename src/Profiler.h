@@ -120,8 +120,8 @@ public:
 	/** @brief The passes in the order first seen. A pass that stopped keeps its last time until it is dropped. */
 	const std::vector<Timer>& GetTimers() const { return timers; }
 
-	/** @brief The sum of every timer's last sample, in milliseconds. */
-	float GetTotalTimeMs() const;
+	/** @brief The sum of the last complete present's passes, in milliseconds. */
+	float GetTotalTimeMs() const { return lastTotalMs; }
 
 	/** @brief The frame interval's statistics, tracked even while GPU timing is off. Throttle it like GetPercentile. */
 	FrameStats GetFrameStats() const;
@@ -133,4 +133,5 @@ private:
 	RollingHistory frameHistory;
 	int64_t lastFrameTicks = 0;
 	std::vector<Timer> timers;
+	float lastTotalMs = 0.0f;
 };

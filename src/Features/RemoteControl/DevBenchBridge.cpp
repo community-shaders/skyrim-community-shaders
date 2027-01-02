@@ -755,7 +755,9 @@ namespace
 			return RunOnRenderThread(save);
 		if (action == "load") {
 			return RunOnRenderThread([state]() -> json {
-				state->Load(/*allowReload=*/true);
+				if (!state->Load(/*allowReload=*/true))
+					return json{ { "error", "the saved settings could not be read or applied, so defaults and Baselines may be in use; CommunityShaders.log says why" },
+						{ "action", "load" }, { "applied", false } };
 				logger::info("DevBenchBridge: settings(load) applied");
 				return json{ { "action", "load" }, { "applied", true } };
 			});
@@ -835,7 +837,7 @@ namespace
 		{ "communityshaders.frames", &BuildFramesResult,
 			R"({"description":"Per-frame timings for benchmarks: Present-to-Present frame time, CPU time of the Present thread and of the whole process, frame-generation flag. Idle until started. Action-dispatched. start -> {id} or {error} while a recording is pending or running; recording begins at the next Present and ends at stop or after 16384 frames (full). stop -> {id,recording,frames,full}; takes effect at the next Present, so poll status until recording is false. status -> {id,recording,frames,full}. read -> {id,recording,frames,full,tscHz,presentThreadId,columns:{frameMs,presentThreadCpuMs,processCpuMs,frameGeneration}}: equal-length arrays, one entry per frame, ms rounded to 4 decimals.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["start","stop","status","read"]}},"required":["action"]}})" },
 		{ "communityshaders.settings", &BuildSettingsResult,
-			R"({"description":"Save, load, or reset the GLOBAL Community Shaders user configuration (the *.json files in Data/SKSE/Plugins/CommunityShaders). Action-dispatched; each answers {action,applied} once it ran on the render thread, or {error,detail}. save: persist current settings (State::Save). load: re-read settings from disk and apply (State::Load). reset: restore every feature to its defaults then persist. Use after communityshaders.feature set/reset to make changes durable, or to roll an A/B session back to the saved baseline.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["save","load","reset"]}},"required":["action"]}})" },
+			R"({"description":"Save, load, or reset the GLOBAL Community Shaders user configuration (the *.json files in Data/SKSE/Plugins/CommunityShaders). Action-dispatched; each answers {action,applied} once it ran on the render thread, or {error,detail}. save: persist current settings (State::Save). load: re-read settings from disk and apply (State::Load); without a readable file, defaults and Baselines are applied and the answer is an error with applied false. reset: restore every feature to its defaults then persist. Use after communityshaders.feature set/reset to make changes durable, or to roll an A/B session back to the saved baseline.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["save","load","reset"]}},"required":["action"]}})" },
 		{ "communityshaders.devflags", &BuildDevFlagsResult,
 			R"({"description":"Named runtime booleans guarding temporary candidate code paths (DEV_FLAG(\"tmp::name\") in C++), for screening a change on and off in one launch. Flags read false until set and reset at every launch. Action-dispatched. set: params flags (object of name -> boolean; all validated before any is applied). list (default): every flag a call site has read or set. reset: every flag false. All return {flags:{name:bool}}.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["set","list","reset"]},"flags":{"type":"object","additionalProperties":{"type":"boolean"}}}}})" },
 		{ "communityshaders.pipelines", &BuildPipelinesResult,

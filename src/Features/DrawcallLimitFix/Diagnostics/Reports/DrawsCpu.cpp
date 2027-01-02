@@ -12,9 +12,9 @@ namespace DCLF::Reports
 	std::string CpuPipelineLine()
 	{
 		const auto w = Direct::TakeWindowCounters();
-		const std::uint32_t renderWaits = ThreadSide::TakeRenderWaits();
 		if (!w.frames)
 			return {};
+		const std::uint32_t renderWaits = ThreadSide::TakeRenderWaits();
 		const double n = static_cast<double>(w.frames);
 		std::string views;
 		for (std::size_t v = 0; v < Direct::kViewTypes; ++v) {
