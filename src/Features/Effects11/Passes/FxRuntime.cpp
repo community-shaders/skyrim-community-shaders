@@ -707,6 +707,8 @@ namespace
 		Res input, output;
 		std::bitset<kTextureRows> rows;  // the rows of kTextures that a step reads or writes
 		bool adapts = false;             // it writes ImageSpace's adapted pair
+		// The helper techniques that draw. The next frame blends with what they wrote.
+		bool drawsAperture = false, drawsFocus = false, drawsAdaptation = false;
 		std::uint32_t fxPasses = 0;
 		std::size_t programs = 0;
 		std::vector<SkippedFile> skipped;
@@ -798,13 +800,13 @@ namespace
 				Names names{ { "TexturePrevious", apertureHistory }, { "TextureAperture", Black() }, { "TextureCurrent", Black() },
 					{ "TextureFocus", Black() }, { "TextureOriginal", original }, { "TextureAdaptation", adaptationHistory } };
 				// Each helper can be missing. One that does not draw leaves its texture black.
-				const bool hasAperture = Technique(Fx::DepthOfField, "Aperture", "DofAperture", names);
+				const bool hasAperture = plan.drawsAperture = Technique(Fx::DepthOfField, "Aperture", "DofAperture", names);
 				if (hasAperture)
 					names[1].second = Tex("DofAperture");
 				if (Technique(Fx::DepthOfField, "ReadFocus", "DofReadFocus", names))
 					names[2].second = Tex("DofReadFocus");
 				names[0].second = focusHistory;
-				const bool hasFocus = Technique(Fx::DepthOfField, "Focus", "DofFocus", names);
+				const bool hasFocus = plan.drawsFocus = Technique(Fx::DepthOfField, "Focus", "DofFocus", names);
 				if (hasFocus)
 					names[3].second = Tex("DofFocus");
 				// The later effects read the result as the scene.
@@ -860,6 +862,7 @@ namespace
 						{ { "TextureCurrent", downsampled16 ? Tex("AdaptationCurrent") : masked }, { "TexturePrevious", Tex("AdaptationHistory") } })) {
 					CopyTexture("adaptation-history", Tex("Adaptation"), Tex("AdaptationHistory"));
 					adaptation = Tex("Adaptation");
+					plan.drawsAdaptation = true;
 				}
 			}
 
@@ -1001,9 +1004,7 @@ namespace
 			const auto& effect = EffectFor(a_fx);
 			const auto& slot = effect.lowered.resources[a_slot];
 			Res image;
-			if (const auto& file = effect.files[a_slot])
-				image = AP::TextureOf(*file);
-			else if (slot.name == "TextureColor")
+			if (slot.name == "TextureColor")
 				image = a_color;
 			else if (slot.name == "TextureDepth")
 				image = shape.images.depth;
@@ -1017,13 +1018,17 @@ namespace
 					}
 			// The aperture DoF wrote this frame, unless the effect names its own.
 			if (!image && slot.name == "TextureAperture")
-				image = aperture;
+				image = aperture ? aperture : Black();
+			// The chain's textures come before a file that the variable names, as the D3D11 runtime set them last.
+			if (!image)
+				if (const auto& file = effect.files[a_slot])
+					return Srv(AP::TextureOf(*file));
+			// The chain's textures are flat. A view of another dimension than the shader's reads anything on Vulkan; D3D11 read zero.
+			if (const auto null = slot.variable >= 0 ? NullKindOf(effect.desc->variables[slot.variable].type.name) : std::nullopt)
+				return AP::Bind::Handle(DCLF::GpuTextures::Get().NullIndex(*null));
 			// A pass cannot read its own target. Presets rely on D3D11's answer, zero.
-			if (!image || image == a_target) {
-				if (const auto null = slot.variable >= 0 ? NullKindOf(effect.desc->variables[slot.variable].type.name) : std::nullopt)
-					return AP::Bind::Handle(DCLF::GpuTextures::Get().NullIndex(*null));
+			if (!image || image == a_target)
 				image = Black();
-			}
 			return Srv(image);
 		}
 
@@ -1419,12 +1424,8 @@ struct FxRuntime::Impl
 
 		for (const auto& [key, links] : owner->techniques) {
 			auto& chain = e.chains[key];
-			for (const auto& link : links) {
-				const auto* technique = desc.FindTechnique(link.name);
-				if (!technique)
-					return fail(fmt::format("technique '{}' was not parsed", link.name));
-				chain.push_back({ static_cast<std::uint32_t>(technique - desc.techniques.data()), link.renderTargetName });
-			}
+			for (const auto& link : links)
+				chain.push_back({ link.index, link.renderTargetName });
 		}
 		e.indexVariables = FxServices::IndexVariables(desc);
 		logger::info("[ORG] Effects11: {} parsed and lowered ({} techniques, {} resources, {} value bytes)", name,
@@ -1641,11 +1642,10 @@ struct FxRuntime::Impl
 				manager.UpdateEffectValues(*e.owner);
 				updatedFrame[i] = globals::state->frameCount;
 				// DoF and adaptation blend with their history from the next frame on, each helper once it has one.
-				const auto has = [&](const char* a_technique) { return e.owner->techniques.contains(a_technique); };
 				if (static_cast<Fx>(i) == Fx::DepthOfField)
-					FrameAnchors::AfterSubmit([&manager, aperture = has("Aperture"), focus = has("Focus")] { manager.enbDepthOfField.MarkHistoryValid(aperture, focus); });
+					FrameAnchors::AfterSubmit([&manager, aperture = a_plan.drawsAperture, focus = a_plan.drawsFocus] { manager.enbDepthOfField.MarkHistoryValid(aperture, focus); });
 				else if (static_cast<Fx>(i) == Fx::Adaptation)
-					FrameAnchors::AfterSubmit([&manager, draws = has("Draw")] { manager.enbAdaptation.MarkHistoryValid(draws); });
+					FrameAnchors::AfterSubmit([&manager, draws = a_plan.drawsAdaptation] { manager.enbAdaptation.MarkHistoryValid(draws); });
 			}
 			auto& image = valueBytes[i];
 			image.assign(e.lowered.valuesSize, 0);

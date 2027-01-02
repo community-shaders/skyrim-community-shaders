@@ -69,7 +69,7 @@ public:
 
 	struct TechniqueInfo
 	{
-		std::string name;
+		std::uint32_t index = 0;  ///< In desc->techniques. Two groups can each have a technique of one name.
 		std::string renderTargetName;
 		std::vector<TechniqueBinding> bindings;
 	};

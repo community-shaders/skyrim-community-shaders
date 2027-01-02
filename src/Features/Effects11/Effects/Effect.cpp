@@ -502,7 +502,7 @@ void Effect::LoadTechniques()
 			}
 
 			TechniqueInfo info;
-			info.name = technique.name;
+			info.index = index;
 			info.renderTargetName = EffectReflection::ObjectAnnotation(technique.annotations, "RenderTarget");
 
 			for (int bi = 0; bi < 16; ++bi) {
