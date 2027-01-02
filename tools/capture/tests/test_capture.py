@@ -341,6 +341,12 @@ def test_trace_ends_where_the_inputs_are_good(tmp_path):
     origins, _ = traced(anchor(tmp_path, noise=0.5), "Engine::kFRAMEBUFFER", 0)
     assert [o.step.name for o in origins] == ["cs.light"]
 
+
+def test_trace_names_a_nan_made_of_an_infinity(tmp_path):
+    origins, _ = traced(anchor(tmp_path, noise=float("inf")), "Light", 0)
+    assert [(o.step.name, o.nan) for o in origins] == [("cs.light", True), ("cs.noise", False)]
+
+
 def test_trace_names_the_processor(tmp_path):
     origins, _ = traced(anchor(tmp_path, push=[0x7FC00000]), "Engine::kFRAMEBUFFER", 0)
     assert origins[0].cpu == ["push constant word 0"]
@@ -520,7 +526,10 @@ def test_a_later_whole_input_goes_before_a_mean(tmp_path):
     blit, later = contents.steps[2], contents.steps[3]
     blit.copies, later.inputs, later.writes = [mean], [whole], []
     assert contents.written(blit, "2:1", 0, 0).channels == (3,)
-    later.inputs = []
+    # What a pass finds: the whole copy of the pass before goes before the mean it has itself.
+    blit.copies, later.inputs = [whole], [mean]
+    assert contents.before(later, "2:1", 0, 0).channels == (3,)
+    blit.copies, later.inputs = [mean], []
     assert contents.written(blit, "2:1", 0, 0).nan
 
 

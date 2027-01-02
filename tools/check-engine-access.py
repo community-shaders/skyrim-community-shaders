@@ -93,7 +93,12 @@ EXPECT = re.compile(r"\bGameThread::ExpectWritable\s*\(")
 
 
 def direct_writes(code: str):
-    return outside(MUTATORS, code, calls(WRITE, code) + blocks_with(EXPECT, code)) if MUTATORS.search(code) else set()
+    if not MUTATORS.search(code):
+        return set()
+    # The check covers what follows it in its block.
+    pairs = blocks_of(code)
+    checked = [(m.start(), block[1]) for m in EXPECT.finditer(code) if (block := block_around(pairs, m.start()))]
+    return outside(MUTATORS, code, calls(WRITE, code) + checked)
 
 
 # A NiPointer or BSTSmartPointer in a class member or a static outlives the function that took it, so something must let it go at the end of its scope

@@ -92,6 +92,7 @@ def test_a_hand_torn_all_the_time_is_told_without_a_finding(tmp_path, capsys):
     lambda data: data[:16] + chunk(1, b"\0"),
     # A mesh whose positions start past its vertices, found when it is replayed.
     lambda data: data.replace(struct.pack("<Q2I", MESH_LAYOUT, 3, 28), struct.pack("<Q2I", MESH_LAYOUT | 60 << 2, 3, 28)),
+    lambda data: data.replace(struct.pack("<Q2I", MESH_LAYOUT, 3, 28), struct.pack("<Q2I", MESH_LAYOUT + (1 << 28), 3, 28)),
     # A pose with a bone no record names: its transforms would need a table of 200 GB.
     lambda data: data + chunk(6, struct.pack("<IBBQIQ3fH", 9, 1, 0, 9, 0, 9, 0, 0, 0, 0) + struct.pack("<2I", 1, 0xFFFFFFFF) + bytes(52)),
 ])

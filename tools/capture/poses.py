@@ -200,6 +200,8 @@ class Poses:
         else:
             pos = raw[:, po:po + 6].copy().view("<f2").reshape(count, 3).astype(np.float32)
         so = offset(6)
+        if so + 12 > stride:
+            raise ValueError(f"weights and bone indices at {so} of a vertex of {stride} bytes")
         weights = raw[:, so:so + 8].copy().view("<f2").reshape(count, 4).astype(np.float32)
         indices = raw[:, so + 8:so + 12].astype(np.int64)
         tris = np.concatenate([p[0] for p in m["parts"]]) if m["parts"] else np.zeros((0, 3), np.uint16)

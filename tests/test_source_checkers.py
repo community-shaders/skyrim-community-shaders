@@ -62,6 +62,11 @@ class EngineAccessTest(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertEqual(bool(ENGINE.direct_writes(code)), expected)
 
+    def test_a_checked_setter(self):
+        write, check = "calendar->gameHour->value = a;", 'GameThread::ExpectWritable("time");'
+        self.assertFalse(ENGINE.direct_writes(f"void Set(float a) {{ {check} if (a) {{ {write} }} }}"))
+        self.assertTrue(ENGINE.direct_writes(f"void Set(float a) {{ {write} {check} }}"))
+
 
 class LayerCheckTest(unittest.TestCase):
     def test_includes_of_both_forms_outside_comments_and_strings(self):

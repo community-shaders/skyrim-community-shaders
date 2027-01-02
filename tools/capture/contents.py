@@ -307,13 +307,20 @@ class Contents:
         return left("reduced")
 
     def before(self, step, handle, x, y):
-        """The value a pass finds at a texel."""
-        for copy in sorted((c for c in step.inputs if c.resource == handle and c.what != "buffer"), key=lambda c: c.what != "full"):
-            if (value := copy.at(x, y)) is not None:
-                return value
+        """The value a pass finds at a texel: from a whole copy when there is one."""
+        def found(what):
+            copies = (c for c in step.inputs if c.resource == handle and c.what == what)
+            return next((value for copy in copies if (value := copy.at(x, y)) is not None), None)
+        if (value := found("full")) is not None:
+            return value
         writer = self.last_writer(handle, step.index)
+        value = self.written(writer, handle, x, y) if writer else None
+        if value is not None and not value.texels:
+            return value
+        if (mean := found("reduced")) is not None:
+            return mean
         if writer:
-            return self.written(writer, handle, x, y)
+            return value
         for each in self.steps[:step.index]:
             for copy in each.inputs:
                 if copy.resource == handle and copy.what != "buffer" and (value := copy.at(x, y)) is not None:
@@ -479,7 +486,9 @@ def trace(contents, handle, x, y, most=200):
             cpu = contents.cpu_nans(step)
             if cpu:
                 lines.append(f"      the processor gave it NaN: {', '.join(cpu[:8])}")
-            if not follow or any(each.startswith("push") for each in cpu):
+            # Infinities can give one too (inf - inf).
+            new = value.nan and all(rank > 1 for *_, rank in follow)
+            if new or not follow or any(each.startswith("push") for each in cpu):
                 origins.append(Origin(step, frame.name(resource), cpu, value.nan or bool(cpu)))
             elif cpu:
                 shared.append(Origin(step, frame.name(resource), cpu, True))

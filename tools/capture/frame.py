@@ -33,7 +33,7 @@ def reading(what):
     """Around code that reads or decodes a file: what fails on a damaged or cut one is a CaptureError that names it."""
     try:
         yield
-    except (OSError, EOFError, RuntimeError, ValueError, struct.error, csv.Error, zipfile.BadZipFile, zlib.error) as error:
+    except (OSError, EOFError, RuntimeError, TypeError, ValueError, struct.error, csv.Error, zipfile.BadZipFile, zlib.error) as error:
         raise CaptureError(f"{what} is damaged or cut short ({error})") from error
 
 
