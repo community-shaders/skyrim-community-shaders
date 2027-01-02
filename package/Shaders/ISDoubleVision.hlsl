@@ -1,3 +1,12 @@
+// Drawn by EnginePorts/ImageSpace, with the FrameBuffer the engine's draw had bound.
+#define ORG_SHARED_CONSTANTS
+#define ORG_SHARED_FRAMEBUFFER_AT PerGeometryAt
+#include "Common/OrgEngineConstants.hlsli"
+#include "Common/OrgResources.hlsli"
+#define ISDOUBLEVISION_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, Src0Tex, 0) X(SRV, Texture2D<float4>, Src1Tex, 1) X(SAMPLER, SamplerState, Src0Sampler, 0) X(SAMPLER, SamplerState, Src1Sampler, 1) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
+ORG_PUSH_BLOCK(ISDOUBLEVISION_ORG_RESOURCES(ORG_HANDLE))
+ISDOUBLEVISION_ORG_RESOURCES(ORG_RESOURCE)
+
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 
@@ -9,17 +18,8 @@ struct PS_OUTPUT
 };
 
 #if defined(PSHADER)
-SamplerState Src0Sampler : register(s0);
-SamplerState Src1Sampler : register(s1);
-
-Texture2D<float4> Src0Tex : register(t0);
-Texture2D<float4> Src1Tex : register(t1);
-
-cbuffer PerGeometry : register(b2)
-{
-	float4 blurParams : packoffset(c0);
-	float4 doubleVisParams : packoffset(c1);
-};
+static float4 blurParams = OrgEngineRow(PerGeometryAt, 0);
+static float4 doubleVisParams = OrgEngineRow(PerGeometryAt, 1);
 
 float2 GetSourceTexCoord(float2 texCoord)
 {

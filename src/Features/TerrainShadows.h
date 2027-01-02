@@ -4,11 +4,15 @@
 #include <filesystem>
 
 #include "Buffer.h"
+#include "Snapshot/FrameSnapshot.h"
+#include "Utils/Setting.h"
 
 /** @brief Adds heightmap-based terrain shadow casting that updates dynamically with sun position. */
 struct TerrainShadows : public Feature
 {
 public:
+	TerrainShadows();
+
 	virtual inline std::string GetName() override { return "Terrain Shadows"; }
 	virtual std::string GetDisplayName() override { return T("feature.terrain_shadows.name", "Terrain Shadows"); }
 	/** @brief Returns the short identifier name. */
@@ -30,15 +34,11 @@ public:
 
 	struct Settings
 	{
-		bool EnableTerrainShadow = true;
-		/** Leave loaded terrain out of the farthest sun shadow cascade and let the heightmap shadow it instead. */
-		bool ReplaceFarCascadeTerrain = false;
+		CS::Setting<bool> EnableTerrainShadow = true;
 	} settings;
 
-	bool needPrecompute = false;
 	uint shadowUpdateIdx = 0;
-	std::uint32_t handledTimeJumpRefreshGeneration = 0;
-	std::uint32_t handledHeightMapGeneration = 0;
+	std::uint32_t timeJumpsSeen = 0;  // Block::timeJumps when a refresh was last asked for
 
 	struct ShadowUpdateCB
 	{
@@ -51,7 +51,6 @@ public:
 		float2 ZRange;
 	} shadowUpdateCBData;
 	static_assert(sizeof(ShadowUpdateCB) % 16 == 0);
-	std::unique_ptr<ConstantBuffer> shadowUpdateCB = nullptr;
 
 	struct alignas(16) PerFrame
 	{
@@ -67,51 +66,50 @@ public:
 	/** @brief Builds the per-frame constant buffer data with terrain shadow scale, offset, and z-range. */
 	PerFrame GetCommonBufferData();
 
-	winrt::com_ptr<ID3D11ComputeShader> shadowUpdateProgram = nullptr;
+	/** @brief What the game thread captures. */
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::TerrainShadows;
 
-	std::unique_ptr<Texture2D> texShadowHeight = nullptr;
+		std::string landWorldspace;  // editor ID, empty for none
+		// How many jumps of the sky's time were complete, so that a refresh for one uses the direction after it.
+		std::uint32_t timeJumps = 0;
+		bool operator==(const Block&) const = default;
+	};
+
+	static void Capture(Snapshot::Builder& a_builder);
 
 	/** @brief Checks whether a valid heightmap is loaded for the current worldspace. */
 	bool IsHeightMapReady();
 	/** @brief Checks whether shadows are enabled and the shadow height texture is computed for the current heightmap. */
 	bool IsShadowMapReady();
 
-	/** @brief Discovers heightmaps and creates constant buffers and compute shaders. */
 	virtual void SetupResources() override;
-
-	/** @brief Compiles the shadow update compute shader from HLSL source. */
-	void CompileComputeShaders();
 
 	/** @brief Draws the ImGui settings panel for Terrain Shadows configuration. */
 	virtual void DrawSettings() override;
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
 
-	/** @brief Loads heightmaps, precomputes shadow textures, and updates shadows in the early prepass. */
+	/** @brief Loads the worldspace's heightmap and queues this frame's shadow update. */
 	virtual void EarlyPrepass() override;
+	/** @brief For a diagnostic capture. Render thread. */
+	std::string DescribeState() const;
 	/** @brief Installs event-driven time-change hooks. */
 	virtual void PostPostLoad() override;
 	/** @brief Registers engine time-change and player-cell event handlers. */
 	virtual void DataLoaded() override;
 	/** @brief Requests celestial synchronization after loading an existing save. */
 	virtual void GameLoaded() override;
-	/** @brief Creates the shadow height texture after a new heightmap is loaded. */
-	void Precompute();
 	/**
-	 * @brief Dispatches the shadow update compute shader using the current sun direction.
+	 * @brief Queues the shadow update's stripes for the current sun direction.
 	 * @param a_refreshImmediately Whether to update the full map without temporal blending.
-	 * @return True when the compute dispatch was submitted.
 	 */
-	bool UpdateShadow(bool a_refreshImmediately);
-
-	/** @brief Binds the shadow height texture to shader resource slots for reflection rendering. */
-	virtual void ReflectionsPrepass() override;
+	void UpdateShadow(bool a_refreshImmediately);
 
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 
 	virtual inline void RestoreDefaultSettings() override { settings = {}; }
-	/** @brief Releases the cached shadow update compute shader and recompiles it. */
-	virtual void ClearShaderCache() override;
 	virtual bool IsCore() const override { return true; };
 };

@@ -22,7 +22,9 @@ bool DCLFTextureFeedbackPixel(uint2 a_pixel)
 #endif
 }
 
-void DCLFReportTexture(DeviceRef a_buffer, uint a_slot, float2 a_dx, float2 a_dy)
+// a_tenancy moves the epochs of the slot's present user past those of the users before it (TextureFeedback::TenancyOf), so the worker and
+// this stage both take a past user's word for an old one.
+void DCLFReportTexture(DeviceRef a_buffer, uint a_slot, uint a_tenancy, float2 a_dx, float2 a_dy)
 {
 	if (DeviceRefIsNull(a_buffer))
 		return;
@@ -34,7 +36,7 @@ void DCLFReportTexture(DeviceRef a_buffer, uint a_slot, float2 a_dx, float2 a_dy
 		return;
 	const float footprint = 0.5 * log2(covered) + SharedData::MipBias;
 	const uint value = min(uint(max(footprint + 32.0, 0.0) * 256.0), 0xFFFFu);
-	const uint epoch = (SharedData::FrameCountAlwaysActive >> 6) % 0xFFFFu + 1u;  // TextureFeedback::EpochOf: 1 to 0xFFFF, so a zero word is empty
+	const uint epoch = ((SharedData::FrameCountAlwaysActive >> 6) + a_tenancy) % 0xFFFFu + 1u;  // TextureFeedback::EpochOf: 1 to 0xFFFF, so a zero word is empty
 	const uint packed = (epoch << 16) | value;
 	const DeviceRef word = DeviceRefAdd(a_buffer, 4 * a_slot);
 	const uint held = DeviceLoad(uint, word, 4);

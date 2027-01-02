@@ -3,16 +3,14 @@
 // Taps are rejected by relative linear-depth difference, so the kernel behaves the
 // same near and far instead of depending on raw depth-buffer precision.
 
-Texture2D<float> InputTexture : register(t0);
-Texture2D<float> LinearDepthTexture : register(t1);
-RWTexture2D<float> OutputTexture : register(u0);
+#include "Common/OrgResources.hlsli"
 
-// Half-res target dimensions (dynamic resolution area).
-cbuffer VLData : register(b1)
-{
-	int2 ScreenSize;
-	int2 ScreenSizeMin1;
-}
+#define BLUR_VOLUMETRIC_RAYS_RESOURCES(X)           \
+	X(SRV, Texture2D<float>, InputTexture, 0)       \
+	X(SRV, Texture2D<float>, LinearDepthTexture, 1) \
+	X(UAV, RWTexture2D<float>, OutputTexture, 0)
+ORG_PUSH_BLOCK(BLUR_VOLUMETRIC_RAYS_RESOURCES(ORG_HANDLE))
+BLUR_VOLUMETRIC_RAYS_RESOURCES(ORG_RESOURCE)
 
 #define TG_DIM 256
 #define WINDOW 12
@@ -35,14 +33,18 @@ static const float TapWeights[5] = { 0.178400, 0.210431, 0.222338, 0.210431, 0.1
 	int2 pixel = int2(groupId.x, groupId.y * (TG_DIM - WINDOW * 2) + base);
 #endif
 
-	// Clamp so the halo lanes replicate the edge instead of reading outside the render area.
-	int2 clampedPixel = clamp(pixel, 0, ScreenSizeMin1);
+	uint2 size;
+	InputTexture.GetDimensions(size.x, size.y);
+	int2 lastPixel = int2(size) - 1;
+
+	// Clamp so the halo lanes replicate the edge instead of reading outside the texture.
+	int2 clampedPixel = clamp(pixel, 0, lastPixel);
 	scattering[idx] = InputTexture[clampedPixel];
 	linearDepth[idx] = LinearDepthTexture[clampedPixel];
 
 	GroupMemoryBarrierWithGroupSync();
 
-	if (base < 0 || base >= TG_DIM - WINDOW * 2 || any(pixel > ScreenSizeMin1))
+	if (base < 0 || base >= TG_DIM - WINDOW * 2 || any(pixel > lastPixel))
 		return;
 
 	float centerDepth = linearDepth[idx];

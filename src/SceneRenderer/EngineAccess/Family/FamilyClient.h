@@ -94,8 +94,8 @@ namespace SceneRenderer::Family
 			                HeldForBatch(family, "its undeclared client", false, 0, FrameAnchors::Anchor::EngineDraws);
 		}
 
-		/** @brief Any thread. A frame revision registered the client, so its passes are in the graphs. */
-		bool Registered(View a_view = {}) const { return At(a_view) && declarations[static_cast<std::size_t>(a_view)].Registered(); }
+		/** @brief Any thread. A frame revision registered the client, so its passes are in the graphs the frame may run. */
+		bool Registered(View a_view = {}) const { return At(a_view) && declarations[static_cast<std::size_t>(a_view)].MayRun(); }
 
 		/** @brief Render thread. On Graph, a_index gets the bindless index of a published id the view's draws may read. */
 		InputResult ReadPublished(std::string_view a_id, std::uint32_t& a_index, View a_view = {}) const

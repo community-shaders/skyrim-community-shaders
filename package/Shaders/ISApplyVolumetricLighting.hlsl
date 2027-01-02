@@ -1,3 +1,16 @@
+// Drawn by Features/VolumetricLighting/VolumetricLightingPasses.
+#define ORG_SHARED_CONSTANTS
+#include "Common/OrgResources.hlsli"
+#include "Common/VolumetricLightingConstants.hlsli"
+#include "Common/VolumetricLightingRepartition.hlsli"
+
+#define VL_APPLY_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, DepthTex, 0) X(SRV, Texture2D<float4>, PreviousFrameTex, 1) X(SRV, Texture3D<float4>, VLTex, 2) X(SRV, Texture2D<float4>, NoiseGradSamplerTex, 4) X(SRV, Texture2D<float4>, MotionVectorsTex, 5) X(SRV, Texture2D<float4>, PreviousDepthTex, 6) X(SAMPLER, SamplerState, DepthSampler, 0) X(SAMPLER, SamplerState, PreviousFrameSampler, 1) X(SAMPLER, SamplerState, VLSampler, 2) X(SAMPLER, SamplerState, NoiseGradSamplerSampler, 4) X(SAMPLER, SamplerState, MotionVectorsSampler, 5) X(SAMPLER, SamplerState, PreviousDepthSampler, 6) X(LATCH, VolumetricLightingApplyConstants, PerGeometry, 2)
+ORG_PUSH_BLOCK(VL_APPLY_RESOURCES(ORG_HANDLE))
+VL_APPLY_RESOURCES(ORG_RESOURCE)
+
+static float4 g_IntensityX_TemporalY = PerGeometry.IntensityTemporal;
+#define VL_REPARTITION(U) VolumetricLightingRepartition::Sample(U, PerGeometry.Repartition.x)
+
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Random.hlsli"
@@ -11,36 +24,21 @@ struct PS_OUTPUT
 };
 
 #if defined(PSHADER)
-SamplerState DepthSampler : register(s0);
-SamplerState PreviousFrameSampler : register(s1);
-SamplerState VLSampler : register(s2);
-SamplerState RepartitionSampler : register(s3);
-SamplerState NoiseGradSamplerSampler : register(s4);
-SamplerState MotionVectorsSampler : register(s5);
-SamplerState PreviousDepthSampler : register(s6);
-
-Texture2D<float4> DepthTex : register(t0);
-Texture2D<float4> PreviousFrameTex : register(t1);
-Texture3D<float4> VLTex : register(t2);
-Texture1D<float4> RepartitionTex : register(t3);
-Texture2D<float4> NoiseGradSamplerTex : register(t4);
-Texture2D<float4> MotionVectorsTex : register(t5);
-Texture2D<float4> PreviousDepthTex : register(t6);
-
-cbuffer PerGeometry : register(b2)
-{
-	float4 g_IntensityX_TemporalY : packoffset(c0);
-};
 
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
 	static const float kVLThresholdBias = 1.0 / 128.0;
 
+	// The pass draws the whole target, over which TexCoord runs from 0 to 1.
+	input.TexCoord = input.Position.xy / SharedData::BufferDim.xy;
+	if (any(input.TexCoord >= 1.0))
+		discard;
+
 	float2 screenPosition = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(input.TexCoord);
 	float depth = DepthTex.Sample(DepthSampler, screenPosition).x;
 
-	float repartition = clamp(RepartitionTex.SampleLevel(RepartitionSampler, depth, 0).x, 0, 0.9999);
+	float repartition = clamp(VL_REPARTITION(depth), 0, 0.9999);
 	float vl = g_IntensityX_TemporalY.x * VLTex.SampleLevel(VLSampler, float3(input.TexCoord, repartition), 0).x;
 
 	const bool dither = !SharedData::enbSettings.Enable || !SharedData::enbSettings.GameVolumetricRaysDisableDithering;
@@ -52,7 +50,7 @@ PS_OUTPUT main(PS_INPUT input)
 		float2 motionVector = MotionVectorsTex.Sample(MotionVectorsSampler, screenPosition).xy;
 		float2 previousTexCoord = input.TexCoord + motionVector;
 		bool isValid = previousTexCoord.x >= 0 && previousTexCoord.x < 1 && previousTexCoord.y >= 0 && previousTexCoord.y < 1;
-		float2 previousScreenPosition = FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(previousTexCoord);
+		float2 previousScreenPosition = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(previousTexCoord);
 		float previousVl = PreviousFrameTex.Sample(PreviousFrameSampler, previousScreenPosition).x;
 		float previousDepth = PreviousDepthTex.Sample(PreviousDepthSampler, previousScreenPosition).x;
 

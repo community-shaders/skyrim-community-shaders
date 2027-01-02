@@ -6,6 +6,7 @@
 #include "SceneRenderer/Settings/Toggles.h"
 
 #include <Render/ResourceUseDeclaration.h>
+#include <Resources/Buffers/VersionedBuffer.h>
 #include <rhi.h>
 
 #include <array>

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Buffer.h"
 #include "PostProcessFeature.h"
 
 struct Camera : public PostProcessFeature
@@ -33,22 +32,15 @@ struct Camera : public PostProcessFeature
 		float4 Grain;
 	};
 
-	eastl::unique_ptr<ConstantBuffer> cameraCB = nullptr;
-
-	winrt::com_ptr<ID3D11PixelShader> cameraPS = nullptr;
-	winrt::com_ptr<ID3D11PixelShader> finishPS = nullptr;
-
-	winrt::com_ptr<ID3D11SamplerState> colorSampler = nullptr;
-
-	virtual void SetupResources() override;
-	virtual void ClearShaderCache() override;
-	void CompileRasterShaders();
-
 	virtual void RestoreDefaultSettings() override;
 	virtual void LoadSettings(json&) override;
 	virtual void SaveSettings(json&) override;
 
 	virtual void DrawSettings() override;
 
-	virtual void Draw(TextureInfo&) override;
+	/**
+	 * @brief This frame's constants for a pass of a_res pixels: the settings, with the fisheye FOV from Cinematic Camera while
+	 * it drives the lens. The ORG chain latches them (Passes/Camera.cpp).
+	 */
+	CameraCB Constants(float2 a_res) const;
 };

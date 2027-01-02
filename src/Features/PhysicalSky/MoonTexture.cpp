@@ -1,6 +1,10 @@
 #include "MoonTexture.h"
 
+#include "Ndf.h"
+#include "Utils/ThreadSide.h"
+
 #include <DirectXTex.h>
+#include <unordered_map>
 
 namespace
 {
@@ -61,19 +65,28 @@ namespace
 	}
 }
 
-std::optional<float3> MoonTexture::GetMeanColor(std::string_view path, bool linearLighting)
+MoonTexture::Mean MoonTexture::GetMeanColor(std::string_view path, bool linearLighting)
 {
 	if (path.empty())
-		return std::nullopt;
+		return { .ready = true };
 
-	static std::array<std::unordered_map<std::string, std::optional<float3>>, 2> caches;
-	auto& cache = caches[linearLighting];
-	auto resourcePath = ResourcePath(path);
-	if (const auto found = cache.find(resourcePath); found != cache.end())
-		return found->second;
-
-	const auto mean = Measure(resourcePath, linearLighting);
-	if (!mean)
-		logger::warn("[Physical Sky] Cannot read moon texture '{}'; its disc falls back to vanilla brightness", resourcePath);
-	return cache.emplace(std::move(resourcePath), mean).first->second;
+	ThreadSide::ExpectRender("the moon textures' means");
+	struct Entry
+	{
+		Util::FileRead<Mean> read;
+		Mean mean;
+	};
+	static auto& s_means = *new std::array<std::unordered_map<std::string, Entry>, 2>;  // by mode and path
+	const auto [found, added] = s_means[linearLighting].try_emplace(ResourcePath(path));
+	auto& entry = found->second;
+	if (added)
+		entry.read.Start(PhysicalSkyFiles(), [resourcePath = found->first, linearLighting] {
+			const auto color = Measure(resourcePath, linearLighting);
+			if (!color)
+				logger::warn("[PhysicalSky] Cannot read moon texture '{}'; its disc falls back to vanilla brightness", resourcePath);
+			return Mean{ .ready = true, .color = color };
+		});
+	if (const auto mean = entry.read.Take())
+		entry.mean = *mean;
+	return entry.mean;
 }

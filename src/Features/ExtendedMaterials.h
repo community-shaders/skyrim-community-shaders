@@ -1,10 +1,15 @@
 #pragma once
 
 #include "Buffer.h"
-#include "ExtendedMaterials/HeightPyramidCache.h"
-#include "ExtendedMaterials/LodTerrain.h"
-#include "ExtendedMaterials/TerrainVT.h"
-#include "ExtendedMaterials/TerrainVTBake.h"
+#include "ExtendedMaterials/LandCell.h"
+#include "Snapshot/FrameSnapshot.h"
+
+class TerrainPages;
+struct LandscapeSeamsDrawn;
+namespace RenderGraph::Frame
+{
+	class Inputs;
+}
 
 struct ExtendedMaterials : Feature
 {
@@ -42,6 +47,9 @@ struct ExtendedMaterials : Feature
 		uint EnableParallaxWarpingFix = 1;
 		uint ExtendTerrainIntoLod = 1;
 		uint EnableExtendedTerrainLodNoise = 0;
+
+		uint EnableTerrainVT = 1;  // read once, at SetupResources
+		uint pad[3]{};
 	};
 	STATIC_ASSERT_ALIGNAS_16(Settings);
 
@@ -55,67 +63,70 @@ struct ExtendedMaterials : Feature
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
 
-	/** @brief Installs the projected multilayer hooks and the Terrain Blending hooks required by the terrain virtual texture. */
 	virtual void PostPostLoad() override;
 
-	/** @brief Creates the height pyramid array, the height cache, the LOD terrain and the terrain virtual texture resources. */
+	/** @brief Makes the terrain virtual texture and the LOD terrain when EnableTerrainVT is on. */
 	virtual void SetupResources() override;
 
 	/** @brief Rereads the LOD terrain and rebakes its pages when Seasons of Skyrim is loaded: a save can hold another season in the same worldspace. */
 	virtual void GameLoaded() override;
 
-	/**
-	 * @brief Moves the LOD terrain window and uploads its finished work (LodTerrain::Update), reads back
-	 * the terrain virtual texture's feedback and evicts its pages over LOD cells that finished loading.
-	 */
+	/** @brief The terrain pages read the land again: the new forms may be another load order's. */
+	virtual void FormsReloaded() override;
+
+	/** @brief Hands the terrain pages' lane this frame's view and land, and drops shader variants when TerrainVTActive() changed. */
 	virtual void EarlyPrepass() override;
 
-	/** @brief Drops the height pyramid and terrain virtual texture shaders so they recompile on next use. */
+	/** @brief Bakes every page of the terrain virtual texture again. */
 	virtual void ClearShaderCache() override;
 
 	/**
-	 * @brief Defines EM_TERRAIN_VT while TerrainVTActive(); without it landscape shaders blend their layers directly.
+	 * @brief Defines EM_TERRAIN_VT while TerrainVTActive(); without it landscape shaders blend their layers directly. Defines
+	 * EM_LOD_TERRAIN_LAYERS while ExtendsTerrainIntoLod(); without it loaded land fades to its LOD diffuse at the grid's edge.
 	 */
 	virtual std::vector<std::pair<std::string_view, std::string_view>> GetShaderDefineOptions() override;
 
 	/**
-	 * @brief True while the terrain virtual texture has its resources, LOD terrain data and working bake, and Terrain Blending's
-	 * hooks, which collect the passes the bake replays, are installed (PostPostLoad installs them either way).
-	 * Terrain Blending, when loaded and enabled, only decides whether objects also fade into the ground through the RVT.
+	 * @brief True while the terrain virtual texture exists and Drawcall Limit Fix draws the land on the GPU. Terrain Blending, when
+	 * loaded and enabled, only decides whether objects also fade into the ground through the RVT.
 	 */
 	bool TerrainVTActive() const;
+	/** @brief TerrainVTActive in a_in's revision, for a declaration that depends on DrawcallLimitFix::PipelineDependency(). */
+	bool TerrainVTActiveIn(const RenderGraph::Frame::Inputs& a_in) const;
 
-	/** @brief True while LOD terrain draws the landscape layers; otherwise it draws its LOD textures and loaded terrain fades to them. */
+	/** @brief Mips to take off the upscaler's mip bias for the terrain pages (TerrainVT::BiasEase). Any thread. */
+	float TerrainBiasEase() const;
+
+	/** @brief True while LOD terrain draws the landscape layers; otherwise it draws its LOD textures and loaded terrain fades to them. Render thread. */
 	bool ExtendsTerrainIntoLod() const { return loaded && settings.ExtendTerrainIntoLod && TerrainVTActive(); }
+	/** @brief Whether loaded terrain fades to its LOD textures, as of the last EarlyPrepass. Any thread. */
+	bool LoadedLandFades() const { return !loaded || landFades.load(std::memory_order_relaxed); }
 
-	/**
-	 * @brief Resolves the current Lighting draw's height textures to height pyramid slices,
-	 * building any pyramid seen for the first time, writes them to the permutation buffer and
-	 * binds the pyramid array. Does nothing for non-Lighting draws.
-	 * @param context Immediate context.
-	 * @note Call from State::Draw before the permutation buffer is uploaded.
-	 */
-	void PrepareHeightPyramids(ID3D11DeviceContext* context);
+	/** @brief What the terrain virtual texture reads of the game. */
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::ExtendedMaterials;
 
-	HeightPyramidCache heightPyramids;
+		RE::FormID landWorldSpace = 0;
+		std::vector<LandCell> landCells;
+		std::shared_ptr<const LandscapeSeamsDrawn> seams;  // as of the update before
+		bool operator==(const Block&) const = default;
+	};
 
-	/**
-	 * @brief Bakes the terrain virtual texture pages from the terrain passes Terrain Blending collected.
-	 * @param passes The terrain passes drawn this frame.
-	 * @param draw Draws passes[index] through the engine.
-	 * @note Render thread, before the terrain passes draw (TerrainBlending::RenderTerrainBlendingPasses).
-	 */
-	void BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw);
+	/** @brief Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
 
-	LodTerrain lodTerrain;
-	/// Set by GameLoaded for the next EarlyPrepass, which runs on the render thread.
-	std::atomic_bool terrainResetPending = false;
-	/// TerrainVTActive() at the last EarlyPrepass; unset before the first.
-	std::optional<bool> terrainVTWasActive;
+	/** @brief What a page holds depends on these: a change evicts every page. */
+	uint64_t TerrainVTContentKey() const;
 
-	TerrainVT terrainVT;
+	bool terrainVTAtBoot = false;
 
-	TerrainVTBake terrainVTBake;
+	/// TerrainVTActive() and ExtendsTerrainIntoLod() at the last EarlyPrepass; unset before the first.
+	std::optional<std::pair<bool, bool>> lastDefines;
+	std::atomic<bool> landFades{ false };
+
+	/// Null without the terrain virtual texture.
+	std::shared_ptr<TerrainPages> terrainPages;
 
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;

@@ -1,6 +1,11 @@
 #pragma once
 
+#include "../Runtime/FileJobs.h"
 #include "I18n/I18n.h"
+
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace SkinEditor
 {
@@ -8,11 +13,18 @@ namespace SkinEditor
 	/// choice is a resource path such as `textures/myskin/body_rfaos.dds`, never a path on disk.
 	struct ResourceBrowser
 	{
-		std::string directory;
+		struct Listing
+		{
+			std::string directory;
+			std::string error;
+			std::vector<std::string> folders, files;
+		};
+		std::string directory;  ///< The folder asked for.
 		std::string filter;
-		std::string error;
-		std::vector<std::string> folders, files;
-		bool listed = false;
+		Listing shown;  ///< The last complete listing.
+		Util::FileRead<Listing> listing;
+		bool listed = false;   ///< directory was asked for since it changed.
+		bool nearest = false;  ///< List the nearest folder above directory that exists.
 	};
 	/// Draws a button that opens the browser. `a_start` is a resource path whose folder is shown first;
 	/// `a_suffix` is the lower-case file name ending to list, such as ".dds". Returns the chosen resource path.

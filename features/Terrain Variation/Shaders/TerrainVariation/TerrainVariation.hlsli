@@ -104,7 +104,7 @@ inline float StochasticCornerWeight(float2 skewUV, float2 cell)
 		c2 = t;                                       \
 	}
 
-// period < 1 leaves the cell as is. The max() is for fxc: a literal 0 period would otherwise warn X4008.
+// period < 1 leaves the cell as is.
 inline float2 WrapCell(float2 cell, float period)
 {
 	return period >= 1.0 ? cell - period * floor(cell / max(period, 1.0)) : cell;
@@ -176,7 +176,7 @@ inline StochasticOffsets ComputeStochasticOffsetsScaledPeriodic(float2 uv, float
 /** @brief UV of a lattice cell from ComputeStochasticOffsetsScaledPeriodic, at the same scale. */
 inline float2 StochasticCellUV(float2 cell, float scale)
 {
-	// Inverse of SKEW_MATRIX. A named static const here, global or local, moves fxc's output in TRUE_PBR permutations.
+	// Inverse of SKEW_MATRIX.
 	return mul(float2x2(1.0, 0.0, 0.5, 0.8660254), cell) / scale;
 }
 

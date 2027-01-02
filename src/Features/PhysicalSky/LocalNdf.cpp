@@ -1,6 +1,7 @@
 #include "Features/PhysicalSky.h"
 
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
+#include "Features/PhysicalSky/CloudMaps.h"
 #include "I18n/I18n.h"
 #include "Util.h"
 
@@ -21,7 +22,7 @@ namespace
 		return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
 	}
 
-	eastl::unique_ptr<Texture2D> CreateLocalTexture(uint32_t dimension, uint32_t count, const char* name)
+	CloudMap2D CreateLocalTexture(uint32_t dimension, uint32_t count, const char* name)
 	{
 		D3D11_TEXTURE2D_DESC desc{};
 		desc.Width = desc.Height = dimension;
@@ -29,10 +30,7 @@ namespace
 		desc.ArraySize = count;
 		desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-		auto texture = eastl::make_unique<Texture2D>(desc, name);
-		texture->CreateSRV({ .Format = desc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY, .Texture2DArray = { .MipLevels = 1, .ArraySize = count } });
-		texture->CreateUAV({ .Format = desc.Format, .ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY, .Texture2DArray = { .ArraySize = count } });
-		return texture;
+		return CloudMaps::MakeTexture2D(desc, name, true);
 	}
 }
 
@@ -47,67 +45,44 @@ std::filesystem::path LocalNdfManager::AssetPath(const std::string& asset)
 
 void LocalNdfManager::RefreshAssets()
 {
-	assets.clear();
-	std::error_code error;
-	for (std::filesystem::directory_iterator it(kAssetRoot, error), end; !error && it != end; it.increment(error)) {
-		if (it->is_directory(error)) {
-			const auto id = Util::PathHelpers::ToUtf8(it->path().filename());
-			if (!AssetPath(id).empty())
-				assets.push_back(id);
+	assetScan.Start(PhysicalSkyFiles(), [] {
+		std::vector<std::string> found;
+		std::error_code error;
+		for (std::filesystem::directory_iterator it(kAssetRoot, error), end; !error && it != end; it.increment(error)) {
+			if (it->is_directory(error)) {
+				const auto id = Util::PathHelpers::ToUtf8(it->path().filename());
+				if (!AssetPath(id).empty())
+					found.push_back(id);
+			}
 		}
-	}
-	std::ranges::sort(assets);
+		std::ranges::sort(found);
+		return found;
+	});
 	scanned = true;
 	key.clear();
 }
 
 void LocalNdfManager::SetupResources()
 {
-	cb = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<Parameters>());
 	height = CreateLocalTexture(1, 1, "PhysicalSky::LocalNdfHeight");
 	modeling = CreateLocalTexture(1, 1, "PhysicalSky::LocalNdfModeling");
 	maximum = CreateLocalTexture(1, 1, "PhysicalSky::LocalNdfMaximum");
-	const float clear[4] = {};
-	globals::d3d::context->ClearUnorderedAccessViewFloat(height->uav.get(), clear);
-	globals::d3d::context->ClearUnorderedAccessViewFloat(modeling->uav.get(), clear);
-	globals::d3d::context->ClearUnorderedAccessViewFloat(maximum->uav.get(), clear);
-	D3D11_SAMPLER_DESC desc{};
-	desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-	desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-	desc.MaxLOD = D3D11_FLOAT32_MAX;
-	desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
-	desc.MaxAnisotropy = 1;
-	sampler = nullptr;
-	DX::ThrowIfFailed(globals::d3d::device->CreateSamplerState(&desc, sampler.put()));
-	weights = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<float4>(1u, true), 1, "PhysicalSky::LocalNdfWeights");
-	weights->CreateSRV();
-	layerWeights.assign(1, float4{});
-	weights->Update(layerWeights.data(), sizeof(float4));
-	targets.clear();
-	previews.clear();
+	++mapSet;
+	placement = {};
 	activeAssets.clear();
-}
-
-void LocalNdfManager::CompileShaders(Util::AsyncShaderSet& a_shaders)
-{
-	key.clear();
-	altitude = {};
-	a_shaders.Add(program, L"Data\\Shaders\\PhysicalSky\\LocalNdf.cs.hlsl");
 }
 
 NdfTextureSet LocalNdfManager::GetTextures() const
 {
-	return { height ? height->srv.get() : nullptr, modeling ? modeling->srv.get() : nullptr };
+	return { height, modeling };
 }
 
 bool LocalNdfManager::Update(const NdfSettings& settings, TextureManager& textures, const std::string& worldspace)
 {
-	if (!program || !cb || !sampler)
-		return false;
 	struct Layer
 	{
 		Parameters data;
-		std::array<ID3D11ShaderResourceView*, 3> sources;
+		std::array<CloudTexture, 3> sources;
 		float weight;
 		std::string asset;
 	};
@@ -144,26 +119,23 @@ bool LocalNdfManager::Update(const NdfSettings& settings, TextureManager& textur
 		if (heightWeight > 0.f)
 			textures.EnsureLoaded(heightPath);
 		textures.EnsureLoaded(modelingPath);
-		std::error_code error;
-		const bool hasMask = std::filesystem::exists(maskPath, error);
-		if (error) {
-			rejectedAssets.push_back(instance.asset);
+		textures.EnsureLoaded(maskPath, true);
+		// The cloud joins once its textures are read.
+		if ((heightWeight > 0.f && textures.Waiting(heightPath)) || textures.Waiting(modelingPath) || textures.Waiting(maskPath))
 			continue;
-		}
-		if (hasMask)
-			textures.EnsureLoaded(maskPath);
+		const bool hasMask = !textures.Absent(maskPath);
 		NdfTextureSet maps{ heightWeight > 0.f ? textures.Query(heightPath) : nullptr, textures.Query(modelingPath) };
-		auto* mask = hasMask ? textures.Query(maskPath) : nullptr;
-		if (!NdfManager::IsTextureNdf(maps.modeling, 3) || (heightWeight > 0.f && !NdfManager::IsTexturePair(maps)) || (hasMask && !NdfManager::IsTextureNdf(mask, 1))) {
+		const auto mask = hasMask ? textures.Query(maskPath) : nullptr;
+		if (!NdfManager::IsTextureNdf(maps.modeling.file, 3) || (heightWeight > 0.f && !NdfManager::IsTexturePair(maps)) || (hasMask && !NdfManager::IsTextureNdf(mask, 1))) {
 			rejectedAssets.push_back(instance.asset);
 			continue;
 		}
 		Parameters data{};
-		data.centerSize = { ClampFinite(instance.center.x, -1e7f, 1e7f, 0.f), ClampFinite(instance.center.y, -1e7f, 1e7f, 0.f),
+		data.centerSize = float4{ ClampFinite(instance.center.x, -1e7f, 1e7f, 0.f), ClampFinite(instance.center.y, -1e7f, 1e7f, 0.f),
 			ClampFinite(instance.size.x, 1.f, 128000.f, 16384.f), ClampFinite(instance.size.y, 1.f, 128000.f, 16384.f) };
 		const float angle = ClampFinite(instance.rotation, -36000.f, 36000.f, 0.f) * 0.01745329252f;
-		data.rotationWeights = { std::cos(angle), std::sin(angle), modelWeight, heightWeight };
-		data.heightFeather = { ClampFinite(instance.altitude, -24000.f, 48000.f, 256.f), ClampFinite(instance.heightSpan, 1.f, 24000.f, 1792.f),
+		data.rotationWeights = float4{ std::cos(angle), std::sin(angle), modelWeight, heightWeight };
+		data.heightFeather = float4{ ClampFinite(instance.altitude, -24000.f, 48000.f, 256.f), ClampFinite(instance.heightSpan, 1.f, 24000.f, 1792.f),
 			ClampFinite(instance.feather, 0.f, std::min(data.centerSize.z, data.centerSize.w) * 0.5f, 200.f), 0.f };
 		data.hasMask = hasMask ? 1u : 0u;
 		data.modelingAlpha = instance.modelingAlpha ? 1u : 0u;
@@ -190,13 +162,7 @@ bool LocalNdfManager::Update(const NdfSettings& settings, TextureManager& textur
 		nextWeights.push_back({ layer.weight, static_cast<float>(layer.data.modelingBlend), 0.f, 0.f });
 	if (nextWeights.empty())
 		nextWeights.push_back({});
-	if (nextWeights.size() != layerWeights.size()) {
-		weights = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<float4>(static_cast<UINT>(nextWeights.size()), true), static_cast<UINT>(nextWeights.size()), "PhysicalSky::LocalNdfWeights");
-		weights->CreateSRV();
-	}
-	if (nextWeights.size() != layerWeights.size() || std::memcmp(nextWeights.data(), layerWeights.data(), nextWeights.size() * sizeof(float4)) != 0)
-		weights->Update(nextWeights.data(), nextWeights.size() * sizeof(float4));
-	layerWeights = std::move(nextWeights);
+	placement.layerWeights = std::move(nextWeights);
 	std::string nextKey = worldspace;
 	nextKey.push_back('\0');
 	for (const auto& layer : layers) {
@@ -208,7 +174,7 @@ bool LocalNdfManager::Update(const NdfSettings& settings, TextureManager& textur
 	if (key == nextKey && textureRevision == textures.revision)
 		return false;
 	activeAssets.clear();
-	rect = altitude = {};
+	placement.rect = placement.altitude = float4{};
 	uint32_t dimension = 1;
 	effectiveTexelSize = 0.f;
 	if (!layers.empty()) {
@@ -218,93 +184,46 @@ bool LocalNdfManager::Update(const NdfSettings& settings, TextureManager& textur
 		minimum.y = std::floor(minimum.y / effectiveTexelSize) * effectiveTexelSize - effectiveTexelSize;
 		dimension = std::clamp(static_cast<uint32_t>(std::ceil(std::max(maximumPosition.x - minimum.x, maximumPosition.y - minimum.y) / effectiveTexelSize)) + 1u, 1u, 2048u);
 		const float side = dimension * effectiveTexelSize;
-		rect = { minimum.x, minimum.y, 1.f / side, 1.f / side };
-		altitude = { minAltitude <= maxAltitude ? minAltitude : 0.f, minAltitude <= maxAltitude ? maxAltitude - minAltitude : 0.f, 1.f, static_cast<float>(layers.size()) };
+		placement.rect = float4{ minimum.x, minimum.y, 1.f / side, 1.f / side };
+		placement.altitude = float4{ minAltitude <= maxAltitude ? minAltitude : 0.f, minAltitude <= maxAltitude ? maxAltitude - minAltitude : 0.f, 1.f, static_cast<float>(layers.size()) };
 	}
 	const auto count = static_cast<uint32_t>(std::max<size_t>(layers.size(), 1));
-	if (!height || height->desc.Width != dimension || height->desc.ArraySize != count || targets.empty()) {
+	std::vector<std::array<CloudTexture, 3>> sources;
+	for (const auto& layer : layers)
+		sources.push_back(layer.sources);
+	// Other sources need another registration. The clouds draw the last placement from the last maps until then, so those stay as they are.
+	if (!height || height->Desc().Width != dimension || mapSources != sources) {
+		mapSources = std::move(sources);
 		height = CreateLocalTexture(dimension, count, "PhysicalSky::LocalNdfHeight");
 		modeling = CreateLocalTexture(dimension, count, "PhysicalSky::LocalNdfModeling");
 		maximum = CreateLocalTexture(dimension, count, "PhysicalSky::LocalNdfMaximum");
-		targets.clear();
-		previews.clear();
-		targets.resize(count);
-		previews.resize(count);
-		std::array<Texture2D*, 3> maps{ height.get(), modeling.get(), maximum.get() };
-		for (uint32_t slice = 0; slice < count; ++slice) {
-			for (uint32_t map = 0; map < maps.size(); ++map) {
-				D3D11_UNORDERED_ACCESS_VIEW_DESC uav{ .Format = maps[map]->desc.Format, .ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY, .Texture2DArray = { .FirstArraySlice = slice, .ArraySize = 1 } };
-				DX::ThrowIfFailed(globals::d3d::device->CreateUnorderedAccessView(maps[map]->resource.get(), &uav, targets[slice][map].put()));
-			}
-		}
+		++mapSet;
 	}
-	auto* context = globals::d3d::context;
-	winrt::com_ptr<ID3D11ComputeShader> previousShader;
-	winrt::com_ptr<ID3D11Buffer> previousCb;
-	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 3> previousSources;
-	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 3> previousLocalSources;
-	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 3> previousTargets;
-	context->CSGetShader(previousShader.put(), nullptr, nullptr);
-	context->CSGetConstantBuffers(1, 1, previousCb.put());
-	for (UINT i = 0; i < previousSources.size(); ++i)
-		context->CSGetShaderResources(i, 1, previousSources[i].put());
-	for (UINT i = 0; i < previousTargets.size(); ++i) {
-		context->CSGetUnorderedAccessViews(i, 1, previousTargets[i].put());
-		context->CSGetShaderResources(32 + i, 1, previousLocalSources[i].put());
-	}
-	ID3D11ShaderResourceView* empty[3] = {};
-	context->CSSetShaderResources(32, 3, empty);
-	const float clear[4] = {};
-	context->ClearUnorderedAccessViewFloat(height->uav.get(), clear);
-	context->ClearUnorderedAccessViewFloat(modeling->uav.get(), clear);
-	context->ClearUnorderedAccessViewFloat(maximum->uav.get(), clear);
-	winrt::com_ptr<ID3D11SamplerState> savedSampler;
-	context->CSGetSamplers(0, 1, savedSampler.put());
-	auto* samp = sampler.get();
-	auto* buffer = cb->CB();
-	context->CSSetSamplers(0, 1, &samp);
-	context->CSSetConstantBuffers(1, 1, &buffer);
-	context->CSSetShader(program.get(), nullptr, 0);
-	globals::profiler->BeginPass("PhysicalSky::LocalNdf");
+	using Input = CloudMaps::Input;
+	std::vector<CloudMaps::Step> steps;
+	// Each layer writes its own slice, and the shader clears every texel it covers.
+	const auto add = [&](std::string a_name, const Parameters& a_data, const std::array<CloudTexture, 3>& a_sources, uint32_t a_slice) {
+		CloudMaps::Step step{ .name = std::move(a_name),
+			.program = CloudMaps::Program::LocalNdf,
+			.inputs = { Input::Srv(a_sources[0]), Input::Srv(a_sources[1]), Input::Srv(a_sources[2]), Input::UavArray(height),
+				Input::UavArray(modeling), Input::UavArray(maximum), Input::SamplerOf(CloudMaps::Sampler::ClampLinear),
+				Input::Latch(), Input::Word(a_slice) },
+			.groups = { (dimension + 7u) / 8u, (dimension + 7u) / 8u, 1 } };
+		step.Constants(a_data);
+		steps.push_back(std::move(step));
+	};
 	for (size_t index = 0; index < layers.size(); ++index) {
 		auto& layer = layers[index];
-		layer.data.rect = rect;
-		layer.data.altitude = altitude;
+		layer.data.rect = placement.rect;
+		layer.data.altitude = placement.altitude;
 		layer.data.dimension = dimension;
-		cb->Update(layer.data);
-		ID3D11ShaderResourceView* sources[] = { layer.sources[0], layer.sources[1], layer.sources[2] };
-		ID3D11UnorderedAccessView* outputViews[] = { targets[index][0].get(), targets[index][1].get(), targets[index][2].get() };
-		context->CSSetShaderResources(0, 3, sources);
-		context->CSSetUnorderedAccessViews(0, 3, outputViews, nullptr);
-		context->Dispatch((dimension + 7u) / 8u, (dimension + 7u) / 8u, 1);
-		ID3D11ShaderResourceView* emptySources[3] = {};
-		ID3D11UnorderedAccessView* emptyTargets[3] = {};
-		context->CSSetShaderResources(0, 3, emptySources);
-		context->CSSetUnorderedAccessViews(0, 3, emptyTargets, nullptr);
+		add(std::format("local.{}", index), layer.data, layer.sources, static_cast<uint32_t>(index));
 		activeAssets.push_back(layer.asset);
 	}
-	globals::profiler->EndPass();
-	ID3D11ShaderResourceView* nullSources[3] = {};
-	ID3D11UnorderedAccessView* nullUavs[3] = {};
-	context->CSSetShaderResources(0, 3, nullSources);
-	context->CSSetUnorderedAccessViews(0, 3, nullUavs, nullptr);
-	buffer = nullptr;
-	context->CSSetConstantBuffers(1, 1, &buffer);
-	samp = savedSampler.get();
-	context->CSSetSamplers(0, 1, &samp);
-	context->CSSetShader(previousShader.get(), nullptr, 0);
-	buffer = previousCb.get();
-	context->CSSetConstantBuffers(1, 1, &buffer);
-	for (UINT i = 0; i < previousSources.size(); ++i) {
-		auto* source = previousSources[i].get();
-		context->CSSetShaderResources(i, 1, &source);
-	}
-	for (UINT i = 0; i < previousTargets.size(); ++i) {
-		auto* target = previousTargets[i].get();
-		auto* source = previousLocalSources[i].get();
-		context->CSSetUnorderedAccessViews(i, 1, &target, nullptr);
-		context->CSSetShaderResources(32 + i, 1, &source);
-	}
+	// No layer: zero weights write zeros.
+	if (layers.empty())
+		add("local.empty", Parameters{ .dimension = dimension }, {}, 0);
+	CloudMaps::Get().Submit(CloudMaps::Owner::Local, std::move(steps));
 	textureRevision = textures.revision;
 	key = std::move(nextKey);
 	return true;
@@ -314,6 +233,8 @@ void LocalNdfManager::DrawSettings(NdfSettings& settings, const std::string& wor
 {
 	if (!scanned)
 		RefreshAssets();
+	if (auto found = assetScan.Take())
+		assets = std::move(*found);
 	if (ImGui::Button(T(TKEY("local_ndf_scan"), "Scan asset folders")))
 		RefreshAssets();
 	ImGui::TextUnformatted(kAssetRoot);
@@ -386,8 +307,8 @@ void LocalNdfManager::DrawSettings(NdfSettings& settings, const std::string& wor
 		changed = true;
 	}
 	if (ImGui::Button(T(TKEY("local_ndf_stationary_maximum"), "Stationary maximum overlay preset"))) {
-		state.center = {};
-		state.size = { 16384.f, 16384.f };
+		state.center = float2{};
+		state.size = float2{ 16384.f, 16384.f };
 		state.rotation = 0.f;
 		state.strength = state.modelingWeight = 1.f;
 		state.heightWeight = state.feather = 0.f;
@@ -447,50 +368,15 @@ void LocalNdfManager::DrawSettings(NdfSettings& settings, const std::string& wor
 		ImGui::TextWrapped("%s: %s", T(TKEY("local_ndf_rejected"), "Rejected local cloud asset"), asset.c_str());
 }
 
-void LocalNdfManager::DrawDebug(TextureManager& textures, float scale)
+void LocalNdfManager::DrawDebug()
 {
 	if (!ImGui::TreeNode(T(TKEY("local_ndf_debug"), "Local NDF resources")))
 		return;
 	ImGui::Text("%s: %zu", T(TKEY("local_ndf_active"), "Active transition endpoints"), activeAssets.size());
 	ImGui::Text("%s: %.2f", T(TKEY("local_ndf_effective_texel"), "Effective texel size (m; atlas limited to 2048)"), effectiveTexelSize);
-	ImGui::Text("XY: %.2f, %.2f; Z: %.2f .. %.2f", rect.x, rect.y, altitude.x, altitude.x + altitude.y);
-	auto& sky = globals::features::physicalSky;
-	for (size_t i = 0; i < activeAssets.size(); ++i) {
-		ImGui::PushID(static_cast<int>(i));
-		ImGui::Text("%s: %.4f", activeAssets[i].c_str(), layerWeights[i].x);
-		std::array<Texture2D*, 3> maps{ height.get(), modeling.get(), maximum.get() };
-		const char* labels[] = { T(TKEY("local_ndf_debug_height"), "Height / influence"),
-			T(TKEY("local_ndf_debug_model"), "Modeling / opacity"), T(TKEY("local_ndf_debug_maximum"), "Maximum floor") };
-		for (size_t map = 0; map < maps.size(); ++map) {
-			auto& preview = previews[i][map];
-			if (!preview) {
-				auto desc = maps[map]->desc;
-				desc.ArraySize = 1;
-				desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-				preview = eastl::make_unique<Texture2D>(desc, "PhysicalSky::LocalNdfPreview");
-				preview->CreateSRV({ .Format = desc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = { .MipLevels = 1 } });
-			}
-			globals::d3d::context->CopySubresourceRegion(preview->resource.get(), 0, 0, 0, 0, maps[map]->resource.get(), static_cast<UINT>(i), nullptr);
-			const auto id = "localState" + std::to_string(i) + "Map" + std::to_string(map);
-			sky.DrawDebugCloudTexture(preview->srv.get(), id.c_str(), labels[map], scale);
-		}
-		ImGui::PopID();
-	}
-	auto sources = activeAssets;
-	sources.insert(sources.end(), rejectedAssets.begin(), rejectedAssets.end());
-	std::ranges::sort(sources);
-	sources.erase(std::unique(sources.begin(), sources.end()), sources.end());
-	for (size_t i = 0; i < sources.size(); ++i) {
-		const auto path = AssetPath(sources[i]);
-		if (path.empty())
-			continue;
-		ImGui::PushID(static_cast<int>(i));
-		ImGui::TextUnformatted(sources[i].c_str());
-		sky.DrawDebugCloudTexture(textures.Query((path / "Height.dds").string()), "heightInput", T(TKEY("local_ndf_height_input"), "Height input"), scale);
-		sky.DrawDebugCloudTexture(textures.Query((path / "Modeling.dds").string()), "modelInput", T(TKEY("local_ndf_model_input"), "Modeling input / alpha mask"), scale);
-		sky.DrawDebugCloudTexture(textures.Query((path / "Mask.dds").string()), "maskInput", T(TKEY("local_ndf_mask_input"), "Optional mask input"), scale, true);
-		ImGui::PopID();
-	}
+	ImGui::Text("XY: %.2f, %.2f; Z: %.2f .. %.2f", placement.rect.x, placement.rect.y, placement.altitude.x, placement.altitude.x + placement.altitude.y);
+	for (size_t i = 0; i < activeAssets.size(); ++i)
+		ImGui::Text("%s: %.4f", activeAssets[i].c_str(), placement.layerWeights[i].x);
 	ImGui::TreePop();
 }
 

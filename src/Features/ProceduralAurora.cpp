@@ -1,4 +1,6 @@
 #include "ProceduralAurora.h"
+#include "Snapshot/EngineReads.h"
+#include "Snapshot/Publication.h"
 
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
 #include "Effects11.h"
@@ -6,8 +8,8 @@
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "State.h"
-#include "Utils/Climate.h"
 #include "Utils/DebugSection.h"
+#include "Utils/GameThread.h"
 #include "Utils/Hash.h"
 
 #include <cmath>
@@ -37,6 +39,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	BodyColor,
 	CrownColor,
 	DisabledWorldspaces)
+
+ProceduralAurora::ProceduralAurora()
+{
+	CS_BIND_SETTINGS("ProceduralAurora", settings, Enabled);
+}
 
 namespace
 {
@@ -227,11 +234,11 @@ namespace
 	}
 }
 
-int ProceduralAurora::MatchPreset() const
+int ProceduralAurora::MatchPreset(const Settings& a_settings)
 {
 	for (size_t i = 0; i < kColorPresets.size(); i++) {
 		const auto& preset = kColorPresets[i];
-		if (SameColor(settings.FringeColor, preset.fringe) && SameColor(settings.BodyColor, preset.body) && SameColor(settings.CrownColor, preset.crown))
+		if (SameColor(a_settings.FringeColor, preset.fringe) && SameColor(a_settings.BodyColor, preset.body) && SameColor(a_settings.CrownColor, preset.crown))
 			return static_cast<int>(i);
 	}
 	return -1;
@@ -251,7 +258,7 @@ void ProceduralAurora::ApplyPreset(int index)
 
 bool ProceduralAurora::IsActive() const
 {
-	return loaded && settings.Enabled && !globals::features::effects11.OwnsFeature(E11Handoff::Feature::ProceduralAurora);
+	return loaded && settings.Enabled.Adopted() && !globals::features::effects11.OwnsFeature(E11Handoff::Feature::ProceduralAurora);
 }
 
 float ProceduralAurora::GetCoronaAmount(float storm) const
@@ -276,7 +283,7 @@ void ProceduralAurora::DrawTonight(const Night& night)
 	ImGui::SameLine();
 	Util::Badge(strength, night.storm >= 0.8f ? Util::Colors::GetWarning() : Util::Colors::GetSecondary());
 	ImGui::SameLine();
-	Util::Badge(ShortName(PresetName(night.colorPreset >= 0 ? night.colorPreset : MatchPreset())).c_str(), Util::Colors::GetSecondary());
+	Util::Badge(ShortName(PresetName(night.colorPreset >= 0 ? night.colorPreset : MatchPreset(settings))).c_str(), Util::Colors::GetSecondary());
 	if (GetCoronaAmount(night.storm) > 0.3f) {
 		ImGui::SameLine();
 		Util::Badge(T(TKEY("tonight_corona"), "Corona"), Util::Colors::GetInfo());
@@ -296,20 +303,21 @@ void ProceduralAurora::DrawSettings()
 	const bool managedByEffects11 = globals::features::effects11.OwnsFeature(E11Handoff::Feature::ProceduralAurora);
 	const Util::LockedSection enbLock(managedByEffects11,
 		T("common.settings_managed_by_enb", "This setting is managed by Effects 11."));
-	const Util::DefaultsWhileActive<Settings> shownDefaults(settings, managedByEffects11, &worldspaceListMutex);
+	Util::DefaultsWhileActive<Settings> shownSettings(settings, managedByEffects11);
+	auto& settings = shownSettings.Shown();  // hides the member, which the page must not touch while it is managed
 	// A scene page binds only the sliders, so it shows them all and skips the choices that write several at once
 	const bool scenePage = SceneWidgetInterceptor::IsArmed();
 	if (!scenePage)
 		lastMenuDraw = std::chrono::steady_clock::now();
 
-	ImGui::Checkbox(T(TKEY("enabled"), "Enabled"), &settings.Enabled);
+	Util::Checkbox(T(TKEY("enabled"), "Enabled"), settings.Enabled);
 	if (!scenePage)
 		DrawTonight(GetNight());
 	ImGui::Spacing();
 
 	Util::SeparatorTextWithFont(T(TKEY("section_look"), "Look"), Menu::FontRole::Subheading);
 	// Colors: the preset list, then the three colors as swatches; editing one makes the colors Custom
-	const int matched = MatchPreset();
+	const int matched = MatchPreset(settings);
 	const char* colorsTip = T(TKEY("preset_tooltip"), "The aurora's colors. Click a swatch to change it, or pick Surprise Me for a new preset each night.");
 	const float swatches = 3.0f * (ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x);
 	if (!scenePage) {
@@ -464,8 +472,8 @@ void ProceduralAurora::DrawSettings()
 
 		if (!scenePage && ImGui::TreeNodeEx(T(TKEY("disabled_worldspaces"), "Disabled Worldspaces"), ImGuiTreeNodeFlags_None)) {
 			Util::TextUnformattedDisabled(T(TKEY("disabled_worldspaces_hint"), "No aurora here, so realms like Sovngarde keep their own sky."));
-			if (Util::WorldspaceListEditor(settings.DisabledWorldspaces, worldspaceListMutex))
-				realmListChanged = true;
+			if (Util::WorldspaceListEditor(settings.DisabledWorldspaces))
+				PublishDisabledWorldspaces();
 			ImGui::TreePop();
 		}
 	}
@@ -489,15 +497,17 @@ void ProceduralAurora::DrawDebugSection()
 	ImGui::Text(T(TKEY("debug_time"), "Animation Time: %.1f"), animationTime);
 }
 
-bool ProceduralAurora::IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const
+void ProceduralAurora::PublishDisabledWorldspaces()
 {
-	const std::scoped_lock lock(worldspaceListMutex);
-	return Util::IsWorldspaceListed(settings.DisabledWorldspaces, worldspace);
+	GameThread::Queue("Procedural Aurora's disabled worldspaces", [this, list = settings.DisabledWorldspaces]() mutable {
+		disabledWorldspaces.Set(std::move(list));
+	});
 }
 
 ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 {
-	if (!IsActive() || inOtherRealm.load(std::memory_order_relaxed)) {
+	const Block* frame = Snapshot::CurrentBlock<Block>();
+	if (!IsActive() || (frame && frame->inOtherRealm)) {
 		previewing = false;
 		auroraVisibility = 0.0f;
 		lastClockUpdate = {};
@@ -514,10 +524,10 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 	lower[2] = RouteHue(middle[2], lower[2]);
 	const auto middleDisplay = LchToDisplay(middle);
 	const auto topDisplay = LchToDisplay(ToAuroraLch(night.crown));
-	data.FringeColor = { lower[0], lower[1], lower[2], night.fringeAmount };
-	data.BodyColor = { middle[0], middle[1], middle[2], night.storm };
-	data.CrownColor = { topDisplay[0], topDisplay[1], topDisplay[2], night.crownStart };
-	data.BodyDisplayColor = { middleDisplay[0], middleDisplay[1], middleDisplay[2] };
+	data.FringeColor = float4{ lower[0], lower[1], lower[2], night.fringeAmount };
+	data.BodyColor = float4{ middle[0], middle[1], middle[2], night.storm };
+	data.CrownColor = float4{ topDisplay[0], topDisplay[1], topDisplay[2], night.crownStart };
+	data.BodyDisplayColor = float3{ middleDisplay[0], middleDisplay[1], middleDisplay[2] };
 	data.Brightness = settings.Brightness;
 
 	// Advance the animation clock by real time, paused while the game is paused; it restarts each in-game night
@@ -529,8 +539,8 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 	const float fadeStep = static_cast<float>(std::clamp(delta, 0.0, 0.1));
 	const float targetCurtains = static_cast<float>(std::clamp(settings.CurtainCount, 1, kMaxCurtains));
 	curtainCount = firstFrame ? targetCurtains : curtainCount + std::clamp(targetCurtains - curtainCount, -fadeStep, fadeStep);
-	const auto ui = RE::UI::GetSingleton();
-	if (ui && ui->GameIsPaused())
+	const auto& snapshot = Snapshot::Current();
+	if (snapshot && snapshot->menus.paused)
 		delta = 0.0;
 	const uint32_t nightIndex = GetNightIndex();
 	if (nightIndex != clockNight) {
@@ -541,15 +551,14 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 	data.Time = static_cast<float>(animationTime);
 	data.Softness = settings.Softness;
 	// Ease toward the vanilla visibility so the aurora never pops; snap on the first frame and after time jumps
-	float vanilla = vanillaVisibility.load(std::memory_order_relaxed);
+	float vanilla = frame ? frame->vanillaVisibility : 0.0f;
 	if (!std::isfinite(vanilla) || vanilla < kMinVisibility)
 		vanilla = 0.0f;
 	if (previewing && std::chrono::duration<double>(now - lastMenuDraw).count() > 0.5)
 		previewing = false;
 	if (previewing)
 		vanilla = 1.0f;
-	auto* calendar = Util::Climate::GetCalendar();
-	const double gameDays = calendar ? static_cast<double>(calendar->GetDaysPassed()) : -1.0;
+	const double gameDays = snapshot ? static_cast<double>(snapshot->gameDaysPassed) : -1.0;
 	const bool timeJumped = lastGameDays >= 0.0 && gameDays >= 0.0 && std::abs(gameDays - lastGameDays) > kTimeJumpDays;
 	lastGameDays = gameDays;
 	const float visibilityStep = fadeStep * 0.5f;
@@ -557,7 +566,7 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 	                       vanilla :
 	                       auroraVisibility + std::clamp(vanilla - auroraVisibility, -visibilityStep, visibilityStep);
 	// The cut-off applies only to what the shader gets, so small steps at high frame rates still add up
-	data.Atmosphere = { auroraVisibility < kMinVisibility ? 0.0f : auroraVisibility, settings.Haze, settings.Nebula };
+	data.Atmosphere = float3{ auroraVisibility < kMinVisibility ? 0.0f : auroraVisibility, settings.Haze, settings.Nebula };
 	data.CurtainSize = std::clamp(settings.CurtainSize, 0.5f, 1.5f);
 	data.CurtainCount = curtainCount;
 	data.RayStrength = settings.RayStrength;
@@ -577,45 +586,54 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 	constexpr float kArcSeeds[kMaxCurtains] = { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 7.0f };  // ribbons, then distant arcs
 	for (int j = 0; j < kMaxCurtains; j++) {
 		const float waveSeed = Frac(seed * 0.0713f + kArcSeeds[j] * 0.317f) * 64.0f;
-		data.RibbonMotion[j] = {
+		data.RibbonMotion[j] = float4{
 			(Noise(waveSeed, t * 0.02f) - 0.5f) * 0.25f,
 			1.0f + 0.06f * (Noise(waveSeed + 5.0f, t * 0.015f) * 2.0f - 1.0f),
 			std::lerp(0.8f, 1.2f, Noise(waveSeed + 9.0f, t * 0.05f)),
 			t * 0.03f * (Hash11(waveSeed) > 0.5f ? 1.0f : -1.0f)
 		};
 	}
-	data.CoronaMotion = {
+	data.CoronaMotion = float4{
 		Noise(cseed + 2.0f, t * 0.01f) - 0.5f,
 		Noise(cseed + 4.0f, t * 0.01f) - 0.5f,
 		1.0f + 0.18f * (Noise(cseed + 11.0f, t * 0.03f) * 2.0f - 1.0f) + 0.25f * surge,
 		(Noise(cseed + 13.0f, t * 0.025f) - 0.5f) * 0.2f
 	};
-	data.SkyMotion = { surge, Hash11(cseed + 17.0f) * 6.2832f + (Noise(cseed + 19.0f, t * 0.01f) - 0.5f) * 2.0f, 0.85f + 0.15f * Noise(cseed + 9.0f, t * 0.05f), 0.0f };
+	data.SkyMotion = float4{ surge, Hash11(cseed + 17.0f) * 6.2832f + (Noise(cseed + 19.0f, t * 0.01f) - 0.5f) * 2.0f, 0.85f + 0.15f * Noise(cseed + 9.0f, t * 0.05f), 0.0f };
 	return data;
 }
 
 uint32_t ProceduralAurora::GetNightIndex()
 {
-	auto* calendar = Util::Climate::GetCalendar();
-	if (!calendar)
+	const auto& snapshot = Snapshot::Current();
+	if (!snapshot)
 		return 0;
-	return static_cast<uint32_t>(std::max(std::floor(calendar->GetDaysPassed() + 0.5f), 0.0f));
+	return static_cast<uint32_t>(std::max(std::floor(snapshot->gameDaysPassed + 0.5f), 0.0f));
+}
+
+void ProceduralAurora::PostPostLoad()
+{
+	Snapshot::RegisterCapture(&ProceduralAurora::Capture);
+}
+
+void ProceduralAurora::Capture(Snapshot::Builder& a_builder)
+{
+	const auto& aurora = globals::features::proceduralAurora;
+	if (!aurora.loaded)
+		return;
+	a_builder.Set(Block{ .vanillaVisibility = aurora.vanillaVisibility.load(std::memory_order_relaxed), .inOtherRealm = aurora.inOtherRealm });
 }
 
 void ProceduralAurora::OnSkyUpdate(RE::Sky* a_sky)
 {
 	ZoneScoped;
-	const auto player = RE::PlayerCharacter::GetSingleton();
+	const auto player = CS_ENGINE_READ(Player, RE::PlayerCharacter::GetSingleton());
 	const auto worldspace = player ? player->GetWorldspace() : nullptr;
-	if (worldspace != lastWorldspace || realmListChanged.exchange(false)) {
-		lastWorldspace = worldspace;
-		worldspaceDisabled = IsWorldspaceDisabled(worldspace);
-	}
 	// Always-visible aurora models are scripted skies (eclipse, Bloodmoon, realm vortexes), so they keep their own art
 	const auto weather = a_sky ? a_sky->currentWeather : nullptr;
 	const bool specialSky = weather && weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kPermAurora);
-	inOtherRealm.store(worldspaceDisabled || specialSky, std::memory_order_relaxed);
-	const bool hideRibbons = IsActive() && !inOtherRealm.load(std::memory_order_relaxed);
+	inOtherRealm = disabledWorldspaces.Lists(worldspace) || specialSky;
+	const bool hideRibbons = IsActive() && !inOtherRealm;
 	if (!hideRibbons && !ribbonsCulled)
 		return;
 
@@ -649,7 +667,7 @@ ProceduralAurora::Night ProceduralAurora::GetNight() const
 	night.fringeAmount = settings.FringeAmount;
 	night.crownStart = settings.CrownStart;
 
-	if (!Util::Climate::GetCalendar())
+	if (!Snapshot::Current())
 		return night;
 	const uint32_t nightIndex = GetNightIndex();
 	auto roll = [nightIndex](uint32_t salt) { return Util::Random01(nightIndex, salt); };
@@ -672,10 +690,7 @@ ProceduralAurora::Night ProceduralAurora::GetNight() const
 
 void ProceduralAurora::LoadSettings(json& o_json)
 {
-	{
-		const std::scoped_lock lock(worldspaceListMutex);
-		settings = o_json;
-	}
+	settings = o_json;
 
 	// Keep hand-edited values inside the slider ranges; a non-finite value (NaN, inf) falls back to its default
 	const Settings defaults{};
@@ -700,22 +715,18 @@ void ProceduralAurora::LoadSettings(json& o_json)
 	for (const auto& [color, fallback] : colors)
 		for (size_t i = 0; i < color->size(); ++i)
 			sanitize((*color)[i], (*fallback)[i], 0.0f, 1.0f);
-	realmListChanged = true;
+	PublishDisabledWorldspaces();
 }
 
 void ProceduralAurora::SaveSettings(json& o_json)
 {
-	const std::scoped_lock lock(worldspaceListMutex);
 	o_json = settings;
 }
 
 void ProceduralAurora::RestoreDefaultSettings()
 {
-	{
-		const std::scoped_lock lock(worldspaceListMutex);
-		settings = {};
-	}
-	realmListChanged = true;
+	settings = {};
+	PublishDisabledWorldspaces();
 	customColors = customMotion = customDetail = customStorms = false;
 }
 

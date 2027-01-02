@@ -251,9 +251,11 @@ namespace FrameAnchors
 			// The declared segments that hold it (HeldStages caches them for heldOf), so taps need not compare ids.
 			const ClientDesc* heldOf = nullptr;
 			StageMask held = 0;
-			// Made at Publish: the anchors it has passes at, and each declared segment's steps that hold it.
+			// Made by IndexClients: the anchors it has passes at, and each declared segment's steps that hold it.
 			std::uint32_t anchors = 0;
 			std::array<StepMask, kDeclared> steps{};
+			// Not in the next builds (Retire). It goes once no attached build holds it.
+			bool retired = false;
 		};
 
 		/** @brief Render thread, except the snapshot and built serials, which builds also touch. */
@@ -261,7 +263,7 @@ namespace FrameAnchors
 		{
 			org::GraphHost* host = nullptr;
 			std::vector<Client> clients;
-			// Made at Publish: indices in clients, by id and by anchor.
+			// Made with each change of clients: indices in it, by id and by anchor.
 			std::unordered_map<std::string_view, std::size_t> clientIndex;
 			std::array<std::vector<std::uint32_t>, kAnchors> anchorClients;
 			std::map<std::string, std::shared_ptr<EngineImport>, std::less<>> imports;  // by graph id. Ids of one image share an entry
@@ -341,6 +343,7 @@ namespace FrameAnchors
 		std::uint32_t DeclaredOfEpoch(std::uint32_t a_epoch);
 		std::uint32_t DeclaredOfAnchor(std::uint32_t a_index);
 		void Publish(State& a_state);
+		void DropRetired(State& a_state);
 		void Rebuild(State& a_state, StageMask a_stages, std::string_view a_reason, bool a_structural = false);
 		StageMask HeldStages(Client& a_client);
 		bool WaitsToJoin(const State& a_state, Client& a_client);

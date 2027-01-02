@@ -145,6 +145,7 @@ namespace SceneRenderer::Api
 	 * - keyName: one word, and not "lighting", "shadow", "forward" or "refraction". It is the tag of the family's lines in the pipeline key lists.
 	 * - rootViewsForwardOnly: a category root's view, such as first person, draws these keys only when forward.
 	 * - records.alphaRefPassBits: pass bits whose keys keep the alpha threshold as reference whatever the alpha test.
+	 * - records.untestedAlphaRef: the record flag of such a key's object without an alpha test.
 	 */
 	struct ProgramFamilyContribution
 	{
@@ -155,7 +156,7 @@ namespace SceneRenderer::Api
 		bool rootViewsForwardOnly = false;
 		struct Records
 		{
-			std::uint32_t suppressEmittance = 0, alphaRefPassBits = 0;
+			std::uint32_t suppressEmittance = 0, alphaRefPassBits = 0, untestedAlphaRef = 0;
 		} records;
 		const void* (*programSource)() = nullptr;
 	};

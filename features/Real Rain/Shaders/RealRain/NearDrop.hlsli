@@ -38,11 +38,12 @@ namespace Raindrop
 	 * wraps around its center, so the camera's position and the center are taken out to keep drops still in the world.
 	 * @param engineOffset The engine's offset, which already has both taken out, game units.
 	 * @param volumeCenter Center of the volume relative to the camera, game units.
+	 * @param eyeHeight World height of the drawn camera, game units.
 	 */
-	float3 GetVolumeOffset(Variant variant, float3 engineOffset, float3 volumeCenter)
+	float3 GetVolumeOffset(Variant variant, float3 engineOffset, float3 volumeCenter, float eyeHeight)
 	{
-		const float fall = variant.speedScale * SharedData::realRainSettings.FallPhase;
-		return float3(engineOffset.xy + SharedData::realRainSettings.GustPush.xy, fall - FrameBuffer::CameraPosAdjust.z - volumeCenter.z);
+		const float fall = variant.speedScale * REAL_RAIN_SIZE_SETTINGS.FallPhase;
+		return float3(engineOffset.xy + REAL_RAIN_SIZE_SETTINGS.GustPush.xy, fall - eyeHeight - volumeCenter.z);
 	}
 
 	/**
@@ -50,25 +51,27 @@ namespace Raindrop
 	 * @param position Drop position in the space worldViewProj takes, w = 1.
 	 * @param corner Sign of the corner's offset; y = 1 is the leading end.
 	 * @param engineMotion Streak used until the rain's motion has been measured.
+	 * @param renderSize Size of the drawn area, pixels.
+	 * @param projectionScale x and y scale of the drawn camera's projection.
 	 * @param coverage Opacity after widening the drop and spreading it over its streak.
 	 */
-	float4 PlaceDrop(Variant variant, float4 position, float2 corner, float4x4 worldViewProj, float3 engineMotion, out float coverage)
+	float4 PlaceDrop(Variant variant, float4 position, float2 corner, float4x4 worldViewProj, float3 engineMotion, float2 renderSize, float2 projectionScale, out float coverage)
 	{
 		// Streak along the measured motion once it exists; the engine's Velocity is a fixed vector
-		const float4 dropVelocity = SharedData::realRainSettings.DropVelocity;
-		const float2 relativeDrift = dropVelocity.xy + SharedData::realRainSettings.GustPush.zw - CameraStreakShare * SharedData::realRainSettings.CameraVelocity.xy;
+		const float4 dropVelocity = REAL_RAIN_SIZE_SETTINGS.DropVelocity;
+		const float2 relativeDrift = dropVelocity.xy + REAL_RAIN_SIZE_SETTINGS.GustPush.zw - CameraStreakShare * REAL_RAIN_SIZE_SETTINGS.CameraVelocity.xy;
 		const float3 velocity = float3(relativeDrift, dropVelocity.z * variant.speedScale);
-		float3 motion = dropVelocity.w > 0.0 ? velocity * ShutterTime * SharedData::realRainSettings.MotionStretch :
-		                                       engineMotion * SharedData::realRainSettings.MotionStretch;
+		float3 motion = dropVelocity.w > 0.0 ? velocity * ShutterTime * REAL_RAIN_SIZE_SETTINGS.MotionStretch :
+		                                       engineMotion * REAL_RAIN_SIZE_SETTINGS.MotionStretch;
 		// The streak trails behind the drop
 		float4 center = position - float4(motion * 0.5, 0);
 		float4 leading = mul(worldViewProj, center + float4(motion * 0.5, 0));
 		float4 trailing = mul(worldViewProj, center - float4(motion * 0.5, 0));
 		float4 dropPosition = lerp(trailing, leading, corner.y * 0.5 + 0.5);
 
-		float2 renderSize = SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy;
+		projectionScale = abs(projectionScale);
 		const float dropRadius = variant.radius;
-		float2 radiusClip = dropRadius * SharedData::realRainSettings.TextureRadiusScale * abs(float2(FrameBuffer::CameraProj[0][0], FrameBuffer::CameraProj[1][1]));
+		float2 radiusClip = dropRadius * REAL_RAIN_SIZE_SETTINGS.TextureRadiusScale * projectionScale;
 		float2 radiusPixels = radiusClip * renderSize * 0.5 / max(abs(dropPosition.w), EPSILON_DIVISION);
 		float rasterScale = max(1.0, MinimumRadiusPixels / max(min(radiusPixels.x, radiusPixels.y), EPSILON_DIVISION));
 		float2 motionPixels = (leading.xy / max(abs(leading.w), EPSILON_DIVISION) - trailing.xy / max(abs(trailing.w), EPSILON_DIVISION)) * renderSize * 0.5;
@@ -76,12 +79,20 @@ namespace Raindrop
 		// The drop covers its own area once per exposure, spread over its streak at the width the eye resolves. Drawn at
 		// least a pixel wide with that coverage, times Rain Visibility (1 is physical)
 		float radius = sqrt(radiusPixels.x * radiusPixels.y);
-		float eyeRadius = max(radius, 0.25 * EyeAcuity * abs(FrameBuffer::CameraProj[1][1]) * renderSize.y);
+		float eyeRadius = max(radius, 0.25 * EyeAcuity * projectionScale.y * renderSize.y);
 		float motionLength = length(motionPixels);
 		float eyeArea = Math::PI * eyeRadius * eyeRadius + 2.0 * eyeRadius * motionLength;
-		coverage = saturate(SharedData::realRainSettings.RainVisibility * Math::PI * radius * radius / max(eyeArea, EPSILON_DIVISION));
+		coverage = saturate(REAL_RAIN_SIZE_SETTINGS.RainVisibility * Math::PI * radius * radius / max(eyeArea, EPSILON_DIVISION));
 
-		dropPosition.xy += corner * radiusClip * rasterScale;
+		// The quad runs along the streak towards its leading end. Fixed screen axes would thin a sideways streak to less than a pixel and mirror
+		// one that rises on the screen.
+		const float4 motionClip = leading - trailing;
+		const float2 projectedMotion = (motionClip.xy * dropPosition.w - dropPosition.xy * motionClip.w) * renderSize;
+		const float projectedLength = length(projectedMotion);
+		const float2 along = projectedLength > EPSILON_DIVISION ? projectedMotion / projectedLength : float2(0, -1);
+		const float2 across = float2(-along.y, along.x);
+		const float2 offsetPixels = (across * corner.x * radiusPixels.x + along * corner.y * radiusPixels.y) * rasterScale;
+		dropPosition.xy += offsetPixels * 2.0 / renderSize * abs(dropPosition.w);
 		return dropPosition;
 	}
 }
@@ -137,16 +148,16 @@ namespace Raindrop
 	 * @param raindropData xy: raindrop texture UV, z: coverage from PlaceDrop.
 	 * @param positionWS Camera-relative position.
 	 */
-	NearDrop GetNearDrop(float4 texel, float3 raindropData, float3 positionWS, bool frontFace)
+	NearDrop GetNearDrop(float4 texel, float3 raindropData, float3 positionWS)
 	{
 		NearDrop drop;
 		drop.alpha = saturate(texel.w * raindropData.z * (1.0 - SharedData::realRainSettings.MotionTransparency));
 		texel.y = 1.0 - texel.y;
 
-		// A drop is round: face the viewer, as the quad leans with its streak
+		// A drop is round: face the viewer, as the quad leans with its streak. The tangent follows the texture's U axis, which turns with the streak.
 		float3 N = normalize(-positionWS);
-		float3 acrossScreen = ddx(positionWS);
-		float3 T = normalize(acrossScreen - dot(acrossScreen, N) * N);
+		float3 acrossDrop = ddx(positionWS) * ddx(raindropData.x) + ddy(positionWS) * ddy(raindropData.x);
+		float3 T = normalize(acrossDrop - dot(acrossDrop, N) * N);
 		float3 B = cross(N, T);
 		float3x3 TBN = float3x3(T, B, N);
 
@@ -162,9 +173,6 @@ namespace Raindrop
 		drop.alpha = saturate(drop.alpha * clamp(Gust(positionWS), 0.0, DropBurst));
 		if (drop.alpha <= 0.0)
 			discard;
-
-		if (frontFace)
-			normalWS = -normalWS;
 
 		drop.normal = normalWS;
 		drop.view = N;

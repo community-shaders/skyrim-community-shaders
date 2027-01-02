@@ -2,11 +2,21 @@
 
 #include "Buffer.h"
 #include "Feature.h"
-#include "Utils/TexturePreview.h"
+#include "Utils/Setting.h"
+
+#include <array>
+#include <cstdint>
+
+namespace RenderGraph::Frame
+{
+	class Inputs;
+}
 
 class ViewAtmosphere : public Feature
 {
 public:
+	ViewAtmosphere();
+
 	std::string GetName() override { return "Atmosphere and Fog"; }
 	std::string GetShortName() override { return "ViewAtmosphere"; }
 	std::string GetDisplayName() override { return T("feature.view_atmosphere.name", "Atmosphere and Fog"); }
@@ -17,24 +27,46 @@ public:
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override;
 	/** @brief Draws shared quality controls. */
 	void DrawSettings() override;
-	bool HasDebugSection() const override { return true; }
-	/** @brief Draws the shared volume previews. */
-	void DrawDebugSection() override;
 	/** @brief Loads global volume quality settings. */
 	void LoadSettings(json& value) override;
 	/** @brief Saves global volume quality settings. */
 	void SaveSettings(json& value) override;
 	/** @brief Restores shared volume quality defaults. */
 	void RestoreDefaultSettings() override;
-	struct alignas(16) Settings
+	void SetupResources() override;
+	/** @brief FeatureData's block. Its layout is fixed. AtmosphereGpuBlock fills every member. */
+	struct alignas(16) GpuSettings
 	{
-		uint enabled = 1;
-		uint nearPixelSize = 16;
-		uint nearSlices = 64;
-		uint middlePixelSize = 64;
-		uint middleSlices = 32;
-		uint distantPixelSize = 32;
-		uint distantSlices = 64;
+		uint enabled;
+		uint nearPixelSize;
+		uint nearSlices;
+		uint middlePixelSize;
+		uint middleSlices;
+		uint distantPixelSize;
+		uint distantSlices;
+		uint historyMissSamples;
+		float nearRange;
+		float localRange;
+		float historyWeight;
+		float sampleJitter;
+		float shadowBias;
+		float depthDistribution;
+		float lookupJitter;
+		float padding;
+	};
+	STATIC_ASSERT_ALIGNAS_16(GpuSettings);
+	static_assert(sizeof(GpuSettings) == 64);
+
+	/** @brief The toggle and the grid sizes change the frame's shape, so they are CS::Setting. */
+	struct Settings
+	{
+		CS::Setting<std::uint32_t> enabled = 1;
+		CS::Setting<std::uint32_t> nearPixelSize = 16;
+		CS::Setting<std::uint32_t> nearSlices = 64;
+		CS::Setting<std::uint32_t> middlePixelSize = 64;
+		CS::Setting<std::uint32_t> middleSlices = 32;
+		CS::Setting<std::uint32_t> distantPixelSize = 32;
+		CS::Setting<std::uint32_t> distantSlices = 64;
 		uint historyMissSamples = 4;
 		float nearRange = 8000.0f;
 		float localRange = 60000.0f;
@@ -43,44 +75,28 @@ public:
 		float shadowBias = 0.002f;
 		float depthDistribution = 8.0f;
 		float lookupJitter = 1.0f;
-		float padding = 0.0f;
 	} settings;
-	STATIC_ASSERT_ALIGNAS_16(Settings);
-	static_assert(sizeof(Settings) == 64);
 
-	/** @brief Prepares the shared volume before standalone fog selects its path. */
-	bool Prepare();
-	/** @brief Reports whether post-water composition is available for the active media. */
-	bool CompositeEnabled();
-	/** @brief Composes the finished medium once after water and before transparency. */
-	void CompositeAfterWater();
-	/** @brief Prepares engine local-light shadow bindings for either volume renderer. */
-	std::pair<ID3D11ShaderResourceView*, ID3D11Buffer*> PrepareLocalShadows(bool enabled);
-	/** @brief Injects and integrates the prepared volume after feature prepasses. */
-	void Render();
-	/** @brief Builds and binds a small omnidirectional medium before the six reflection faces. */
-	void RenderReflection();
-	/** @brief Binds the integrated medium to a shader stage. */
-	void Bind(bool compute = false);
-	/** @brief Removes shared medium bindings from both shader stages. */
-	void Unbind();
-	/** @brief Invalidates shared medium shaders and history. */
-	void ClearShaderCache() override;
-	bool IsPrepared() const { return prepared; }
-	bool IsReady() const { return ready; }
-	ID3D11ShaderResourceView* Luminance() const { return integratedLum ? integratedLum->srv.get() : nullptr; }
-	ID3D11ShaderResourceView* Transmittance() const { return integratedTr ? integratedTr->srv.get() : nullptr; }
-	ID3D11ShaderResourceView* Source() const { return ready && history ? history->srv.get() : nullptr; }
-	/** @brief Cloud/clear diffuse transport from the last completed reflection sky update. */
-	ID3D11ShaderResourceView* CloudDiffuseTransport() const { return ready && settings.enabled && reflectionSkySH ? reflectionSkySH->srv.get() : nullptr; }
+	GpuSettings GetCommonBufferData() const;
 
-private:
+	struct AtlasLayout
+	{
+		DirectX::XMUINT4 size[3];    // width, height, slices
+		DirectX::XMUINT4 offset[3];  // the corner in the atlas
+		DirectX::XMUINT4 atlas;
+	};
+
+	/** @brief For a revision's display size and settings, at most 8 M texels. Clamps the settings. */
+	AtlasLayout LayoutAt(const RenderGraph::Frame::Inputs& a_in) const;
+
+	/** @brief As in Common/ViewAtmosphere.hlsli. */
 	struct Grid
 	{
 		DirectX::XMUINT4 size;
 		DirectX::XMUINT4 offset;
 		float4 depth;
 	};
+	/** @brief ViewAtmosphere::Data. All zero means no medium. */
 	struct Parameters
 	{
 		Grid grids[3];
@@ -91,39 +107,27 @@ private:
 	};
 	STATIC_ASSERT_ALIGNAS_16(Parameters);
 	static_assert(sizeof(Grid) == 48 && sizeof(Parameters) == 256);
-	/** @brief Mirrors MediumDispatch in LightScattering.cs.hlsl; integration reads only the level. */
-	struct alignas(16) DispatchParameters
+
+	/** @brief The bits of flags.z that ExponentialHeightFog::VolumetricFogInput's light inputs leave free. */
+	enum MediumInput : std::uint32_t
 	{
-		uint32_t level = 0;
-		uint32_t farthestDepthMips = 0;  ///< 0 updates every cell each frame.
-		float2 farthestDepthSize{};
+		kTerrainShadows = 256u,  // only for the histories: the shaders ask SharedData
+		kEnvironment = 1024u,    // Dynamic Cubemaps' environment
 	};
-	STATIC_ASSERT_ALIGNAS_16(DispatchParameters);
-	TexturePreview preview;
-	Parameters data{};
-	std::unique_ptr<StructuredBuffer> parameters;
-	std::unique_ptr<ConstantBuffer> dispatchCB;
-	std::unique_ptr<ConstantBuffer> engineLocalShadowCB;
-	std::unique_ptr<Texture3D> source, history, integratedLum, integratedTr;
-	uint32_t idleFrames = 0;
-	static constexpr uint32_t kReleaseIdleFrames = 600;  // Frames without the shared volume before it is freed.
-	winrt::com_ptr<ID3D11ComputeShader> injectCS, integrateCS;
-	winrt::com_ptr<ID3D11SamplerState> linearSampler, shadowSampler;
-	winrt::com_ptr<ID3D11ComputeShader> mediumCompositeCS;
-	std::unique_ptr<StructuredBuffer> reflectionParameters;
-	// Ping-pong: one pair is written while the other holds the previous result as history.
-	std::unique_ptr<Texture3D> reflectionLum[2], reflectionTr[2];
-	uint32_t reflectionIndex = 0;
-	uint32_t reflectionFrame = UINT32_MAX;
-	DirectX::XMUINT4 reflectionFlags{};
-	std::unique_ptr<Texture2D> reflectionSkySH;
-	winrt::com_ptr<ID3D11ComputeShader> reflectionCS, reflectionSkyCS;
-	winrt::com_ptr<ID3D11SamplerState> reflectionSampler;
-	bool reflectionShadersRequested = false;
-	uint32_t mediumCompositeFrame = UINT32_MAX;
-	bool mediumShaderRequested = false;
-	bool prepared = false;
-	bool ready = false;
-	uint32_t lastFrame = UINT32_MAX;
-	bool heldAcrossMap = false;  ///< lastFrame was advanced through map frames; validated on the first frame after the map closes
+
+	/** @brief With the weight of a continuous history in history.x. flags.z is left zero. */
+	Parameters ParametersFor(const AtlasLayout& a_layout, bool a_useFog) const;
+
+	/** @brief At every Prepass: notes what the next revision's clients depend on. */
+	void Prepare();
+	/** @brief Reports whether post-water composition is available for the active media. */
+	bool CompositeEnabled() const;
+	/** @brief SharedData's PostWaterComposite: bit 0 while the composite runs, bit 1 while the shared volume is part of it. Stable within a frame. */
+	std::uint32_t CompositeState() const;
+	/** @brief Composes the finished medium once after water and before transparency. */
+	void CompositeAfterWater();
+	/** @brief The block Reflection.cs.hlsl reads, with flags.w = 1. */
+	static std::array<std::uint32_t, 64> ReflectionParameters(bool a_useFog, std::uint32_t a_inputs);
+	/** @brief Whether the shared volume replaces the fog's volumes and the AP shadow this frame. */
+	bool IsPrepared() const;
 };

@@ -2,20 +2,28 @@
 
 #include "Ndf.h"
 
+struct LocalNdfPlacement
+{
+	float4 rect = {};
+	float4 altitude = {};
+	std::vector<float4> layerWeights = std::vector<float4>(1);
+
+	bool Empty() const { return altitude.z <= 0.f; }
+};
+
 struct LocalNdfManager
 {
 	void SetupResources();
-	void CompileShaders(Util::AsyncShaderSet& a_shaders);
 	bool Update(const NdfSettings& settings, TextureManager& textures, const std::string& worldspace);
 	void DrawSettings(NdfSettings& settings, const std::string& worldspace, float2 cameraMeters);
-	void DrawDebug(TextureManager& textures, float scale);
+	void DrawDebug();
+	/** @brief Lists the asset folders on a worker. */
 	void RefreshAssets();
 	static std::filesystem::path AssetPath(const std::string& asset);
-	float4 GetRect() const { return rect; }
-	float4 GetAltitude() const { return altitude; }
+	const LocalNdfPlacement& Placement() const { return placement; }
+	uint64_t MapSet() const { return mapSet; }
 	NdfTextureSet GetTextures() const;
-	ID3D11ShaderResourceView* GetMaximum() const { return maximum ? maximum->srv.get() : nullptr; }
-	ID3D11ShaderResourceView* GetWeights() const { return weights ? weights->SRV() : nullptr; }
+	CloudTexture GetMaximum() const { return maximum; }
 
 private:
 	struct Parameters
@@ -31,21 +39,16 @@ private:
 		uint32_t modelingBlend;
 	};
 	static_assert(sizeof(Parameters) == 96);
-	eastl::unique_ptr<Texture2D> height, modeling, maximum;
-	eastl::unique_ptr<StructuredBuffer> weights;
-	std::vector<std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 3>> targets;
-	std::vector<std::array<eastl::unique_ptr<Texture2D>, 3>> previews;
-	std::vector<float4> layerWeights;
-	eastl::unique_ptr<ConstantBuffer> cb;
-	winrt::com_ptr<ID3D11ComputeShader> program;
-	winrt::com_ptr<ID3D11SamplerState> sampler;
+	CloudMap2D height, modeling, maximum;
+	uint64_t mapSet = 0;
+	std::vector<std::array<CloudTexture, 3>> mapSources;  // by slice, what the maps were made from
+	LocalNdfPlacement placement;
 	std::vector<std::string> assets;
+	Util::FileRead<std::vector<std::string>> assetScan;
 	std::vector<std::string> activeAssets;
 	std::vector<std::string> rejectedAssets;
 	std::string key;
 	uint64_t textureRevision = 0;
-	float4 rect = {};
-	float4 altitude = {};
 	float effectiveTexelSize = 0.f;
 	bool scanned = false;
 };

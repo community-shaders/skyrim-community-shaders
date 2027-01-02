@@ -5,8 +5,8 @@
 // A CPU-side controller that unifies the physical camera parameters (filmback,
 // lens, focus, exposure) consumed by the post processing effects. It owns no
 // shaders and adds no passes: each effect reads the per-frame immutable
-// PhysicalCameraState and adapts it to its own existing settings (per-effect
-// adapters in Draw()). The controller has no knowledge of individual features,
+// PhysicalCameraState and adapts it to its own existing settings (where it
+// fills its constants). The controller has no knowledge of individual features,
 // and shaders have no knowledge of the controller.
 //
 // The controller is also the only writer of PlayerCamera::worldFOV. It applies
@@ -16,6 +16,9 @@
 
 #define TDM_API_COMMONLIB
 #include "TDM/TrueDirectionalMovementAPI.h"
+#include "Utils/Setting.h"
+
+#include <optional>
 
 struct PhysicalLens;
 
@@ -62,6 +65,8 @@ namespace CinematicCamera
 		float SensorWidthMM = 36.0f;
 		float SensorHeightMM = 24.0f;
 		int GateFit = (int)GateFit::Horizontal;
+
+		bool operator==(const FilmbackSettings&) const = default;
 	};
 
 	struct LensSettings
@@ -71,6 +76,8 @@ namespace CinematicCamera
 		int ApertureBladeCount = 6;
 		float ApertureBladeRotationDeg = 0.0f;
 		float ApertureRoundness = 0.5f;
+
+		bool operator==(const LensSettings&) const = default;
 	};
 
 	struct FocusSettings
@@ -79,6 +86,8 @@ namespace CinematicCamera
 		float ManualDistanceM = 10.0f;
 		float2 ScreenPointUV = float2(0.5f, 0.5f);
 		float TransitionSpeed = 0.5f;
+
+		bool operator==(const FocusSettings&) const = default;
 	};
 
 	struct ExposureSettings
@@ -90,15 +99,18 @@ namespace CinematicCamera
 		float FrameRate = 24.0f;
 		float ShutterAngleDeg = 180.0f;
 		float ExposureCompensationEV = 0.0f;
+
+		bool operator==(const ExposureSettings&) const = default;
 	};
 
+	// The controller's update reads them adopted on the game thread. The menu edits the groups through Raw() and raises them once per draw.
 	struct CameraSettings
 	{
-		bool Enabled = false;
-		FilmbackSettings Filmback;
-		LensSettings Lens;
-		FocusSettings Focus;
-		ExposureSettings Exposure;
+		CS::Setting<bool> Enabled = false;
+		CS::Setting<FilmbackSettings> Filmback;
+		CS::Setting<LensSettings> Lens;
+		CS::Setting<FocusSettings> Focus;
+		CS::Setting<ExposureSettings> Exposure;
 	};
 
 	// Immutable per-frame physical camera state. The only contract between the
@@ -141,6 +153,8 @@ namespace CinematicCamera
 		// Projection (degrees).
 		float HorizontalFOVDeg = 39.6f;
 		float VerticalFOVDeg = 27.0f;
+
+		bool operator==(const PhysicalCameraState&) const = default;
 	};
 
 	// CPU-side focus target resolution shared by the Cinematic Camera focus
@@ -157,33 +171,44 @@ namespace CinematicCamera
 
 		bool GetTargetLockEnabled();
 		bool GetInDialogue();
-		RE::NiPoint3 GetCameraPos();
+		/** @brief A reference's focus point: an actor's head, else its position. Game thread (the snapshot capture). */
 		RE::NiPoint3 GetReferenceFocusPosition(RE::TESObjectREFR* a_ref);
-		float GetDistanceToReference(RE::TESObjectREFR* a_ref);
-		bool GetReferenceFocusCoord(RE::TESObjectREFR* a_ref, float2& a_focusCoord);
+
+		/** @brief A focus point as the render frame's drawn camera sees it. */
+		struct Seen
+		{
+			bool projected = false;  // it is on screen, at coord
+			float2 coord = { 0.5f, 0.5f };
+			float distance = 0.0f;  // game units from the camera
+		};
+		/** @brief Null without a point or a drawn camera. Render owner. */
+		static std::optional<Seen> See(const std::optional<RE::NiPoint3>& a_point);
+
+		/** @brief Where a frame focuses: on the surface at uv, or at a fixed distance. */
+		struct Focus
+		{
+			bool automatic = false;
+			float2 uv = { 0.5f, 0.5f };
+			float manualM = 10.0f;
+
+			/** @brief Focuses on the point: on the surface there while it is on screen, else at its distance. */
+			void On(const Seen& a_seen);
+		};
+		/**
+		* @brief The Cinematic Camera's focus. a_target is its Target mode's point and a_player RaceMenu's, which wins. A point that is not
+		* seen changes nothing. Render owner.
+		*/
+		static Focus Resolve(const PhysicalCameraState& a_camera, const std::optional<RE::NiPoint3>& a_target, const std::optional<RE::NiPoint3>& a_player);
 
 		// Target selection with the existing priority: console pick (when
 		// allowed), TDM lock, dialogue speaker. Updates a_currentRef for UI.
 		RE::TESObjectREFR* FindTarget(bool a_allowConsoleSelection, uint& a_currentRef);
 
-		struct TargetFocusResult
-		{
-			bool hasTarget = false;  // a target (or held history) is available
-			bool projected = false;  // target visible on screen -> autofocus at coord
-			float2 focusCoord = { 0.5f, 0.5f };
-			float distanceM = 10.0f;
-		};
-
-		// Full resolution for the cinematic Target focus mode. When the target
-		// is lost, the last valid input is held; with no history the caller
-		// falls back to its manual distance.
-		TargetFocusResult ResolveTarget(bool a_allowConsoleSelection, uint& a_currentRef);
+		// The Target focus mode's point. When the target is lost, the last valid point is held. Game thread (the capture).
+		std::optional<RE::NiPoint3> ResolveTarget(bool a_allowConsoleSelection, uint& a_currentRef);
 
 	private:
-		bool hasValidHistory = false;
-		bool historyProjected = false;
-		float2 historyCoord = { 0.5f, 0.5f };
-		float historyDistanceM = 10.0f;
+		std::optional<RE::NiPoint3> lastPoint;
 	};
 
 	struct Controller
@@ -191,6 +216,8 @@ namespace CinematicCamera
 		CameraSettings settings;
 
 		FocusResolver focusResolver;
+
+		Controller();
 
 		// Per-frame published state (null to effects while !stateValid).
 		PhysicalCameraState activeState{};
@@ -212,20 +239,22 @@ namespace CinematicCamera
 		void SaveSettings(json& o_json);
 		void RestoreDefaultSettings();
 
-		// Per-frame update. `runnable` is false while Post Processing cannot
-		// run (bypassed, Effects11 owns the tonemap, main/loading menu open).
+		// Per-frame update, on the game thread. `runnable` is false while Post Processing cannot run (bypassed, Effects11 owns the tonemap,
+		// main/loading menu open).
 		void Update(bool runnable, float viewportAspect);
 
+		// Game thread. The render side reads Post Processing's snapshot block.
 		[[nodiscard]] const PhysicalCameraState* GetState() const { return stateValid ? &activeState : nullptr; }
 
 		[[nodiscard]] const char* GetFilmbackPresetName() const;
-		[[nodiscard]] const char* GetFovStateText() const;
+		[[nodiscard]] static const char* GetFovStateText(FovState a_state);
 
 		// Filmback / Lens / Focus / Exposure parameter page with readouts.
 		void DrawSettings(PhysicalLens* physicalLens = nullptr);
 
 	private:
 		[[nodiscard]] PhysicalCameraState BuildState(float viewportAspect) const;
+		void RaiseEdits();
 		void ApplyFOV(float viewportAspect);
 		void ValidateSettings();
 

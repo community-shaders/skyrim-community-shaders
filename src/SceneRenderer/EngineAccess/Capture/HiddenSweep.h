@@ -12,8 +12,10 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace SceneRenderer::HiddenSweep
 {
@@ -57,6 +59,17 @@ namespace SceneRenderer::HiddenSweep
 	/** @brief The oldest batch numbered below a_floor, or null. Every event numbered before it was taken by now. Give it back with Return. */
 	Batch* Take(std::uint64_t a_floor);
 	void Return(Batch* a_batch);
+
+	/** @brief An object that was just updated, on the updating thread. Its bit is compared with the next batches, ahead of its turn in the round. */
+	void Ask(const RE::NiAVObject& a_object);
+	struct Asked
+	{
+		Asked* next = nullptr;
+		std::uint64_t sequence = 0;  // as a batch's
+		Sample sample;
+	};
+	/** @brief The scene lane's: appends the asked ones numbered below a_floor, in order. */
+	void TakeAsked(std::uint64_t a_floor, std::vector<std::unique_ptr<Asked>>& a_out);
 
 	/** @brief a_name and a_form say what it is on, for the log. */
 	struct Mismatch

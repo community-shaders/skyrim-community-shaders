@@ -1,10 +1,18 @@
 #pragma once
 
-#include "Buffer.h"
+#include <array>
+#include <filesystem>
+#include <memory>
+#include <string>
 
 namespace DirectX
 {
 	class ScratchImage;
+}
+
+namespace GraphResources
+{
+	class Texture2D;
 }
 
 struct BokehResources
@@ -25,11 +33,10 @@ struct BokehResources
 	};
 	static_assert(sizeof(ShapeSample) == 16);
 
-	std::array<eastl::unique_ptr<Texture2D>, MAX_SHAPES> texBokehShapes = {};
 	// Importance-sampled positions generated once when each texture is loaded. The shader still
 	// samples the source texture for continuous coverage and colour; this table prevents sparse
 	// silhouettes from throwing away most of the fixed gather taps.
-	std::array<eastl::unique_ptr<StructuredBuffer>, MAX_SHAPES> shapeSampleBuffers = {};
+	std::array<std::array<ShapeSample, GATHER_SAMPLE_COUNT>, MAX_SHAPES> shapeSamples = {};
 	std::array<float, MAX_SHAPES> shapeSampleRadiusScales = {};
 	std::array<float, MAX_SHAPES> shapeSampleMaxRadii = {};
 	int numLoadedShapes = NUM_BUILTIN_SHAPES;
@@ -46,19 +53,21 @@ struct BokehResources
 	std::array<std::string, MAX_CUSTOM_SHAPES> customShapePaths = {};
 	std::array<std::string, MAX_CUSTOM_SHAPES> customShapeNames = {};
 
-	winrt::com_ptr<ID3D11SamplerState> bokehSampler = nullptr;
-
 	void Setup();
 	bool LoadCustomShape(const std::string& filePath, int slotIndex);
-	ID3D11ShaderResourceView* GetShapeSRV(int shapeIndex) const;
-	ID3D11ShaderResourceView* GetShapeSampleSRV(int shapeIndex) const;
+	/** @brief The loaded shape's texture; null when the slot is empty or its file did not load. */
+	std::shared_ptr<GraphResources::Texture2D> GetShape(int shapeIndex) const;
 	float GetShapeSampleRadiusScale(int shapeIndex) const;
 	float GetShapeSampleMaxRadius(int shapeIndex) const;
+	/** @brief The shape's gather sample table; null when the shape is not loaded. */
+	const std::array<ShapeSample, GATHER_SAMPLE_COUNT>* GetShapeSamples(int shapeIndex) const;
 	int GetTotalShapeCount() const { return numLoadedShapes; }
 
 	const char* GetShapeName(int index) const;
 
 private:
+	std::array<std::shared_ptr<GraphResources::Texture2D>, MAX_SHAPES> shapes = {};
+
 	bool LoadTextureFromFile(const std::filesystem::path& path, int index);
 	bool BuildShapeSamples(const DirectX::ScratchImage& image, int index);
 };

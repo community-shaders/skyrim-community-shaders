@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace NvPerf
+namespace GpuCounters
 {
 	struct CaptureResult;
 }
@@ -16,7 +16,7 @@ namespace NvPerf
  *
  * Exposes shader tools (feature, inspect, shadercache, capture, nvperf, settings) to AI assistants
  * through the external devbench host (see src/Features/RemoteControl/DevBenchBridge.cpp), accessible
- * via MCP and REST. Also hosts the Nsight Perf capture controls (Features/RemoteControl/NvPerf).
+ * via MCP and REST. Also hosts the Nsight Perf capture controls (Features/RemoteControl/GpuCounters).
  */
 class RemoteControl
 {
@@ -37,7 +37,7 @@ public:
 	/** @brief True when this build was compiled with the devbench bridge. */
 	static bool IsDevBenchBridgeBuilt();
 
-	/** @brief Renders the devbench tab: host status, bound port and the registered tools. */
+	/** @brief Renders the devbench tab: host status and the last request. */
 	void DrawDevBenchPanel();
 
 	/** @brief Renders the Nsight Perf tab: GPU support, the capture's metrics and ranges, recent captures and the viewed result. */
@@ -64,18 +64,17 @@ private:
 	// The Nsight Perf section's inputs. UI state only: nothing here is saved.
 	struct NvPerfPanel
 	{
-		std::vector<char> defaultMetricEnabled;  // per NvPerf::DefaultMetrics() entry
+		std::vector<char> defaultMetricEnabled;  // per GpuCounters::DefaultMetrics() entry
 		std::string extraMetrics;                // comma-separated name[:kind]
 		std::string ranges;                      // comma-separated range filters
 		int samples = 1;
 		int delayFrames = 0;
-		int nestingLevels = 1;
 		std::string requestError;
 
 		/** @brief A finished capture and when it was first seen. */
 		struct RecentCapture
 		{
-			std::shared_ptr<const NvPerf::CaptureResult> result;
+			std::shared_ptr<const GpuCounters::CaptureResult> result;
 			std::filesystem::file_time_type time;
 		};
 		std::vector<RecentCapture> recent;  // newest first

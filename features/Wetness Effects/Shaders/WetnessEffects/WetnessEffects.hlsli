@@ -4,6 +4,7 @@
 #include "Common/BRDF.hlsli"
 #include "Common/Game.hlsli"
 #include "Common/LightDisk.hlsli"
+#include "Common/OrgResources.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/Shading.hlsli"
 #include "Common/SharedData.hlsli"
@@ -11,7 +12,7 @@
 
 namespace WetnessEffects
 {
-	Texture2D<float4> TexPrecipOcclusion : register(t70);
+	ORG_HEADER_SRV(Texture2D<float4>, TexPrecipOcclusion, 70)
 
 	// https://github.com/BelmuTM/Noble/blob/master/LICENSE.txt
 
@@ -419,13 +420,14 @@ namespace WetnessEffects
 		return float4(sum.flow.xy / max(sum.normalCoverage, 1.0), sum.flow.zw);
 	}
 
-	float4 GetWallRainLayerFlow(WallRainProjection projection, WallRainLayer layer, uint axisSeed)
+	/** @brief Returns a layer's flow. streaks is layer.streaks as a literal, so that each kind's loops hold only its own values. */
+	float4 GetWallRainLayerFlow(WallRainProjection projection, WallRainLayer layer, uint axisSeed, bool streaks)
 	{
 		float2 position = projection.position + layer.positionOffset;
 		float columnPosition = position.x / layer.cellSize.x;
 		int baseColumn = int(floor(columnPosition));
 		int columnStep = frac(columnPosition) < 0.5 ? -1 : 1;
-		float activeFade = layer.streaks ? 0.08 : 0.04;
+		float activeFade = streaks ? 0.08 : 0.04;
 		WallRainSum sum = (WallRainSum)0;
 		[loop] for (int neighbour = 0; neighbour < 4; neighbour++)
 		{
@@ -443,7 +445,7 @@ namespace WetnessEffects
 				float4 timing = UnpackWallRainRandom(streamSeed);
 				float dropInterval = layer.storm ? lerp(0.8, 1.3, timing.z) : lerp(4.0, 6.0, timing.z);
 				float streamInterval = layer.storm ? lerp(4.0, 6.0, timing.z) : lerp(8.0, 12.0, timing.z);
-				float interval = layer.streaks ? streamInterval : dropInterval;
+				float interval = streaks ? streamInterval : dropInterval;
 				float clock = SharedData::wetnessEffectsSettings.Time / interval + timing.x;
 				int cycle = int(floor(clock));
 				float lifetime = interval * 1.85;
@@ -456,12 +458,9 @@ namespace WetnessEffects
 					float active = smoothstep(random.w * (1.0 - activeFade), random.w * (1.0 - activeFade) + activeFade, activity);
 					if (active > 0.0) {
 						float4 waterSample;
-						[branch] if (layer.streaks)
-						{
+						if (streaks) {
 							waterSample = GetWallRainStreakEvent(localPosition, projection, layer.cellSize, random, eventSeed, age, lifetime, layer.storm);
-						}
-						else
-						{
+						} else {
 							waterSample = GetWallRainDrop(localPosition, projection, layer.cellSize, random, age, lifetime, layer.scale);
 						}
 						AddWallRainSample(sum, waterSample * (layer.detailFade * active));
@@ -496,8 +495,9 @@ namespace WetnessEffects
 	/**
 	 * @brief Sums the rain flow over the projection axes and layers.
 	 *
-	 * Visits only the active pairs through a bitmask: with constant loop counts AMD drivers unroll the drop and streak code
-	 * into six copies.
+	 * The loop follows a bitmask of the pairs the settings allow, and a pixel skips those it does not need. The mask comes from
+	 * constants, so a pair's values are the same for the whole wave and take no register per pixel. With constant loop counts AMD
+	 * drivers unroll the drop and streak code into six copies.
 	 */
 	float4 GetWallRainFlow(float3 position, float3 across, float3 down, float2 footprint, float slope, float3 weights)
 	{
@@ -505,8 +505,9 @@ namespace WetnessEffects
 		float stormWeight = smoothstep(0.15, 0.85, rainAmount);
 		float streakWeight = SharedData::wetnessEffectsSettings.WallRainLayering * 0.5 * slope;
 		uint layerMask = (stormWeight > 0.0 ? 3u : 1u) * (streakWeight > 0.0 ? 5u : 1u);
-		uint3 axisMasks = weights > 0.0 ? layerMask << (uint3(0, 1, 2) * WALL_RAIN_LAYER_COUNT) : 0u;
-		uint pending = axisMasks.x | axisMasks.y | axisMasks.z;
+		uint3 axisMasks = uint3(weights > 0.0) * (layerMask << (uint3(0, 1, 2) * WALL_RAIN_LAYER_COUNT));
+		uint activeMask = axisMasks.x | axisMasks.y | axisMasks.z;
+		uint pending = (stormWeight > 0.0 ? 0x333u : 0x111u) * (SharedData::wetnessEffectsSettings.WallRainLayering > 0.0 ? 5u : 1u);
 
 		float4 flow = 0.0;
 		WallRainSum axisSum = (WallRainSum)0;
@@ -522,9 +523,16 @@ namespace WetnessEffects
 			WallRainProjection projection = GetWallRainCoordinates(position, cross(across, down), across, down, footprint, slope, axisU, axisV, axisN);
 			WallRainLayer layer = GetWallRainLayer(current % WALL_RAIN_LAYER_COUNT, streakCellSize, rainAmount, max(footprint.x, footprint.y));
 
-			[branch] if (layer.sampleCount > 0)
+			[branch] if ((activeMask & (1u << current)) != 0u && layer.sampleCount > 0)
 			{
-				AddWallRainSample(axisSum, GetWallRainLayerFlow(projection, layer, axisSeed) * (layer.streaks ? streakWeight : 1.0) * (layer.storm ? stormWeight : 1.0));
+				[branch] if (layer.streaks)
+				{
+					AddWallRainSample(axisSum, GetWallRainLayerFlow(projection, layer, axisSeed, true) * streakWeight * (layer.storm ? stormWeight : 1.0));
+				}
+				else
+				{
+					AddWallRainSample(axisSum, GetWallRainLayerFlow(projection, layer, axisSeed, false) * (layer.storm ? stormWeight : 1.0));
+				}
 			}
 			pending &= pending - 1u;
 			if (pending == 0u || firstbitlow(pending) / WALL_RAIN_LAYER_COUNT != axis) {
@@ -665,7 +673,7 @@ namespace WetnessEffects
 		float rainWetnessAdd,
 		bool enablePuddleEffects,
 		bool enableRainFlowEffects,
-		WallRainState rainFlow = (WallRainState)0,
+		WallRainState rainFlow,
 		float2 surfaceHeight = float2(0.5, 0.0))
 	{
 		SurfaceWetnessState state = InitSurfaceWetnessState(shadingNormal, 1.0);

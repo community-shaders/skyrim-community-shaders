@@ -1,18 +1,28 @@
 // depth-aware upsampling: https://gist.github.com/pixelmager/a4364ea18305ed5ca707d89ddc5f8743
 
+#define ORG_SHARED_CONSTANTS
+#include "Common/OrgResources.hlsli"
+
+#define UPSAMPLE_RESOURCES(X)                      \
+	X(SHARED, ConstantBuffer, Shared, 0)           \
+	X(EXTERN, SSGIConstants, SsgiConstants, 1)     \
+	X(EXTERN, SamplerState, samplerPointClamp, 0)  \
+	X(EXTERN, SamplerState, samplerLinearClamp, 1) \
+	X(SRV, Texture2D<half>, srcDepth, 0)           \
+	X(SRV, Texture2D<half>, srcAo, 1)              \
+	X(SRV, Texture2D<half4>, srcIlY, 2)            \
+	X(SRV, Texture2D<half2>, srcIlCoCg, 3)         \
+	X(SRV, Texture2D<half4>, srcGiSpecular, 4)     \
+	X(UAV, RWTexture2D<half>, outAo, 0)            \
+	X(UAV, RWTexture2D<half4>, outIlY, 1)          \
+	X(UAV, RWTexture2D<half2>, outIlCoCg, 2)       \
+	X(UAV, RWTexture2D<half4>, outGiSpecular, 3)
+ORG_PUSH_BLOCK(UPSAMPLE_RESOURCES(ORG_HANDLE))
+
 #include "Common/FastMath.hlsli"
 #include "ScreenSpaceGI/common.hlsli"
 
-Texture2D<half> srcDepth : register(t0);
-Texture2D<half> srcAo : register(t1);           // half-res
-Texture2D<half4> srcIlY : register(t2);         // half-res
-Texture2D<half2> srcIlCoCg : register(t3);      // half-res
-Texture2D<half4> srcGiSpecular : register(t4);  // half-res
-
-RWTexture2D<half> outAo : register(u0);
-RWTexture2D<half4> outIlY : register(u1);
-RWTexture2D<half2> outIlCoCg : register(u2);
-RWTexture2D<half4> outGiSpecular : register(u3);
+UPSAMPLE_RESOURCES(ORG_RESOURCE)
 
 #define min4(v) min(min(v.x, v.y), min(v.z, v.w))
 #define max4(v) max(max(v.x, v.y), max(v.z, v.w))
@@ -21,16 +31,20 @@ RWTexture2D<half4> outGiSpecular : register(u3);
 
 [numthreads(8, 8, 1)] void main(const uint2 dtid : SV_DispatchThreadID) {
 	// Early exit if dispatch thread is outside frame bounds
-	if (any(dtid >= uint2(FrameDim)))
+	if (any(dtid >= uint2(SsgiFrame.FrameDim)))
 		return;
 #ifdef HALF_RES
-	int2 px00 = (dtid >> 1) + (dtid & 1) - 1;
+	const int2 pxBase = (dtid >> 1) + (dtid & 1) - 1;
 #else  // QUARTER_RES
-	int2 px00 = (dtid >> 2) + (dtid & 2) / 2 - 1;
+	const int2 pxBase = (dtid >> 2) + (dtid & 2) / 2 - 1;
 #endif
-	int2 px10 = px00 + int2(1, 0);
-	int2 px01 = px00 + int2(0, 1);
-	int2 px11 = px00 + int2(1, 1);
+	// The footprint stays inside the frame the chain wrote: at the left and top edges it starts at -1, a load past the
+	// texture that Vulkan leaves undefined, and at the right and bottom edges it ends past the last written texel.
+	const int2 last = int2(OutFrameLastTexel());
+	int2 px00 = clamp(pxBase, 0, last);
+	int2 px10 = clamp(pxBase + int2(1, 0), 0, last);
+	int2 px01 = clamp(pxBase + int2(0, 1), 0, last);
+	int2 px11 = clamp(pxBase + int2(1, 1), 0, last);
 
 	float4 d = float4(
 		srcDepth.Load(int3(px00, RES_MIP)),
@@ -70,7 +84,8 @@ RWTexture2D<half4> outGiSpecular : register(u3);
 	}
 	else
 	{
-		float2 uv = (dtid + .5) * RcpFrameDim * OUT_FRAME_DIM * RcpTexDim;
+		// The bilinear footprint stops at the last written texel's centre.
+		float2 uv = min((dtid + .5) * SsgiFrame.RcpFrameDim * OUT_FRAME_DIM, OutFrameLastTexel() + 0.5) * RCP_INTERNAL_TEX_DIM;
 		ao = srcAo.SampleLevel(samplerLinearClamp, uv, 0);
 		y = srcIlY.SampleLevel(samplerLinearClamp, uv, 0);
 		coCg = srcIlCoCg.SampleLevel(samplerLinearClamp, uv, 0);

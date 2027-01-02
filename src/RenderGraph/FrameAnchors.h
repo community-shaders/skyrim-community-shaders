@@ -213,7 +213,13 @@ namespace FrameAnchors
 	/** @brief For a pass recorded ahead whose Record reads its run's slot: a new value makes its recording again. Any thread. */
 	std::uint64_t UniqueRevision();
 
-	/** @brief Until the client's anchors rebuild, old graphs still hold its passes, with gates closed and no callbacks. */
+	/**
+	* @brief Leaves a client out of the next builds. Until the frame runs on one of those, its schedule still holds the registration, and the
+	* client is placed and tapped as before, so its work ends in the frame whose build no longer has its passes.
+	*/
+	void Retire(std::string_view a_id, const std::source_location& a_where = std::source_location::current());
+
+	/** @brief Ends a client at once, for one whose state goes away. Old graphs still hold its passes, with gates closed and no callbacks. */
 	void Unregister(std::string_view a_id, const std::source_location& a_where = std::source_location::current());
 
 	/**
@@ -305,7 +311,7 @@ namespace FrameAnchors
 	/** @brief Inside a commit: holds a_owner until the GPU is done with this run, or its work is dropped. Released on any thread. */
 	void HoldForRun(std::shared_ptr<const void> a_owner);
 
-	/** @brief Inside a commit: a_done runs once the run is submitted, before the executed callbacks. Never when the work is dropped. */
+	/** @brief Inside a commit or StageInputs: a_done runs once the run is submitted, before the executed callbacks. Never when the work is dropped. */
 	void AfterSubmit(std::function<void()> a_done);
 
 	/** @brief A stage's state: None while its window is open, Absent while it has no schedule in this frame yet, NoStage otherwise. */

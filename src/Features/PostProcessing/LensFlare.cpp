@@ -4,24 +4,9 @@
 #include "Features/PostProcessing.h"
 #include "I18n/I18n.h"
 #include "Menu/MenuIcons.h"
-#include "ShaderCache.h"
 #include "State.h"
 #include "Util.h"
 #include "Utils/DebugView.h"
-
-namespace
-{
-	uint NormaliseFFTResolution(int resolution)
-	{
-		const uint clamped = std::clamp(static_cast<uint>(std::max(resolution, 0)), LensFlare::FFT_MIN, LensFlare::FFT_MAX);
-		return std::bit_ceil(clamped);
-	}
-
-	uint GetFFTVariant(uint resolution)
-	{
-		return static_cast<uint>(std::countr_zero(resolution) - std::countr_zero(LensFlare::FFT_MIN));
-	}
-}
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	LensFlare::Settings,
@@ -59,6 +44,17 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	disableGhosts,
 	disableBlur)
 
+uint LensFlare::NormaliseFFTResolution(int a_resolution)
+{
+	const uint clamped = std::clamp(static_cast<uint>(std::max(a_resolution, 0)), FFT_MIN, FFT_MAX);
+	return std::bit_ceil(clamped);
+}
+
+LensFlare::LensFlare()
+{
+	CS_BIND_SETTINGS("PostProcessing.LensFlare", settings, FFTResolution, GhostModeInt);
+}
+
 void LensFlare::DrawSettings()
 {
 	auto tooltip = [](const char* text) {
@@ -87,7 +83,7 @@ void LensFlare::DrawSettings()
 			T("feature.post_processing.lens_flare.ghost_mode_quality", "Quality (FFT Bokeh)"),
 			T("feature.post_processing.lens_flare.ghost_mode_ultra", "Ultra (Per-Ghost FFT)")
 		};
-		ImGui::Combo(T("feature.post_processing.lens_flare.ghost_mode", "Ghost Mode"), &settings.GhostModeInt, modeNames, 3);
+		Util::Combo(T("feature.post_processing.lens_flare.ghost_mode", "Ghost Mode"), settings.GhostModeInt, modeNames, 3);
 		tooltip(T("feature.post_processing.lens_flare.tooltip_ghost_mode",
 			"Fast: procedural radial ghosts (low cost).\n"
 			"Quality: FFT convolution with bokeh shape.\n"
@@ -230,16 +226,6 @@ void LensFlare::DrawDebugSection()
 		ImGui::SliderInt(T("feature.post_processing.lens_flare.blur_iterations", "Blur Iterations"), &debugsettings.blurIterations, 1, 4);
 		tooltip(T("feature.post_processing.lens_flare.tooltip_blur_iterations", "Kawase blur cycles (down+up). 1 = sharp, 2+ = smoother"));
 	}
-
-	Util::SectionCard card("##LensFlareBuffers", ICON_TI_EYE, T("feature.post_processing.lens_flare.debug_card_buffers", "Buffers"));
-	static float debugRescale = .25f;
-	ImGui::SliderFloat(T("feature.post_processing.lens_flare.view_resize", "View Resize"), &debugRescale, 0.f, 1.f);
-	BUFFER_VIEWER_NODE_TITLE(texThreshold, T("feature.post_processing.lens_flare.buffer_threshold", "Threshold (half-res)"), debugRescale);
-	BUFFER_VIEWER_NODE_TITLE(texGhostHalo, T("feature.post_processing.lens_flare.buffer_ghost_halo", "Ghost + Halo (half-res)"), debugRescale);
-	BUFFER_VIEWER_NODE_TITLE(texBlurTemp, T("feature.post_processing.lens_flare.buffer_blur_temp", "Blur Temp (quarter-res)"), debugRescale);
-	if (settings.GhostModeInt >= (int)GhostMode::Quality) {
-		BUFFER_VIEWER_NODE_TITLE(texFFTResult, T("feature.post_processing.lens_flare.buffer_fft_result", "FFT Convolution Result"), debugRescale);
-	}
 }
 
 void LensFlare::RestoreDefaultSettings()
@@ -257,430 +243,14 @@ void LensFlare::SaveSettings(json& o_json)
 	o_json = settings;
 }
 
-void LensFlare::SetupResources()
+std::vector<LensFlare::KernelGroup> LensFlare::KernelGroups(uint32_t a_activeGhostMask, GhostMode a_mode) const
 {
-	auto device = globals::d3d::device;
-
-	logger::debug("LensFlare: Creating buffers...");
-	{
-		lensFlareCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<LensFlareCB>());
-	}
-
-	logger::debug("LensFlare: Creating samplers...");
-	{
-		D3D11_SAMPLER_DESC samplerDesc = {
-			.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-			.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP,
-			.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP,
-			.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP,
-			.MaxAnisotropy = 1,
-			.MinLOD = 0,
-			.MaxLOD = D3D11_FLOAT32_MAX
-		};
-		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, colorSampler.put()));
-
-		D3D11_SAMPLER_DESC borderDesc = {
-			.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-			.AddressU = D3D11_TEXTURE_ADDRESS_BORDER,
-			.AddressV = D3D11_TEXTURE_ADDRESS_BORDER,
-			.AddressW = D3D11_TEXTURE_ADDRESS_BORDER,
-			.MaxAnisotropy = 1,
-			.MinLOD = 0,
-			.MaxLOD = D3D11_FLOAT32_MAX
-		};
-		DX::ThrowIfFailed(device->CreateSamplerState(&borderDesc, borderSampler.put()));
-	}
-
-	CompileComputeShaders();
-	currentFFTResolution = NormaliseFFTResolution(settings.FFTResolution);
-}
-
-bool LensFlare::EnsureTextures()
-{
-	if (texThreshold)
-		return true;
-	const uint32_t frame = globals::state->frameCount;
-	if (frame - textureFailFrame < kTextureRetryFrames)
-		return false;
-
-	auto renderer = globals::game::renderer;
-	try {
-		auto gameTexMainCopy = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY];
-
-		D3D11_TEXTURE2D_DESC baseDesc;
-		REX::W32::AsReal(gameTexMainCopy.texture)->GetDesc(&baseDesc);
-
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {
-			.Format = DXGI_FORMAT_R16G16B16A16_FLOAT,
-			.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
-			.Texture2D = { .MostDetailedMip = 0, .MipLevels = 1 }
-		};
-
-		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {
-			.Format = DXGI_FORMAT_R16G16B16A16_FLOAT,
-			.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D,
-			.Texture2D = { .MipSlice = 0 }
-		};
-
-		auto createTex = [&](eastl::unique_ptr<Texture2D>& tex, uint width, uint height) {
-			D3D11_TEXTURE2D_DESC texDesc = baseDesc;
-			texDesc.Width = width;
-			texDesc.Height = height;
-			texDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-			texDesc.MipLevels = 1;
-			texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-			texDesc.MiscFlags = 0;
-			tex = eastl::make_unique<Texture2D>(texDesc);
-			tex->CreateSRV(srvDesc);
-			tex->CreateUAV(uavDesc);
-		};
-
-		uint fullW = baseDesc.Width;
-		uint fullH = baseDesc.Height;
-		uint halfW = std::max(fullW / 2, 1u);
-		uint halfH = std::max(fullH / 2, 1u);
-		uint quarterW = std::max(fullW / 4, 1u);
-		uint quarterH = std::max(fullH / 4, 1u);
-
-		createTex(texThreshold, halfW, halfH);       // half resolution
-		createTex(texGhostHalo, halfW, halfH);       // half resolution
-		createTex(texBlurTemp, quarterW, quarterH);  // quarter resolution
-
-		logger::debug("LensFlare: textures created - full {}x{}, half {}x{}, quarter {}x{}", fullW, fullH, halfW, halfH, quarterW, quarterH);
-	} catch (const std::exception& e) {
-		logger::error("[PostProcessing] Could not create Lens Flare textures: {}", e.what());
-		ReleaseTextures();
-		textureFailFrame = frame;
-		return false;
-	}
-	return true;
-}
-
-void LensFlare::ReleaseTextures()
-{
-	outputReady = false;
-	for (auto* texture : { &texThreshold, &texGhostHalo, &texBlurTemp, &texFFT[0], &texFFT[1], &texSceneFFT, &texFFTResult })
-		texture->reset();
-	for (auto& cache : bokehFFTCache) {
-		cache.texture.reset();
-		cache.valid = false;
-	}
-	bokehFFTDirty = true;
-}
-
-void LensFlare::ReleaseIdleResources()
-{
-	if (texThreshold && ++idleFrames > kIdleReleaseFrames)
-		ReleaseTextures();
-}
-
-void LensFlare::CreateFFTTextures(uint resolution)
-{
-	currentFFTResolution = resolution;
-	bokehFFTDirty = true;
-
-	D3D11_TEXTURE2D_DESC texDesc = {
-		.Width = resolution,
-		.Height = resolution,
-		.MipLevels = 1,
-		.ArraySize = 1,
-		.Format = DXGI_FORMAT_R32G32_FLOAT,
-		.SampleDesc = { .Count = 1, .Quality = 0 },
-		.Usage = D3D11_USAGE_DEFAULT,
-		.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS,
-	};
-
-	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {
-		.Format = texDesc.Format,
-		.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
-		.Texture2D = { .MostDetailedMip = 0, .MipLevels = 1 }
-	};
-
-	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {
-		.Format = texDesc.Format,
-		.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D,
-		.Texture2D = { .MipSlice = 0 }
-	};
-
-	// FFT ping-pong textures (RG32F)
-	for (int pp = 0; pp < 2; pp++) {
-		texFFT[pp] = eastl::make_unique<Texture2D>(texDesc);
-		texFFT[pp]->CreateSRV(srvDesc);
-		texFFT[pp]->CreateUAV(uavDesc);
-	}
-
-	for (auto& cache : bokehFFTCache) {
-		cache.texture.reset();
-		cache.valid = false;
-	}
-
-	// Scene FFT cache (RG32F) — reused across kernel groups in Ultra mode
-	texSceneFFT = eastl::make_unique<Texture2D>(texDesc);
-	texSceneFFT->CreateSRV(srvDesc);
-	texSceneFFT->CreateUAV(uavDesc);
-
-	// FFT result (RGBA16F at FFT resolution)
-	texDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-	srvDesc.Format = texDesc.Format;
-	uavDesc.Format = texDesc.Format;
-
-	texFFTResult = eastl::make_unique<Texture2D>(texDesc);
-	texFFTResult->CreateSRV(srvDesc);
-	texFFTResult->CreateUAV(uavDesc);
-
-	auto context = globals::d3d::context;
-	const FLOAT clearColor[4] = { 0.f, 0.f, 0.f, 0.f };
-	context->ClearUnorderedAccessViewFloat(texFFTResult->uav.get(), clearColor);
-
-	logger::debug("LensFlare: FFT textures created at {}x{}", resolution, resolution);
-}
-
-void LensFlare::ClearShaderCache()
-{
-	outputReady = false;
-	BumpShaderGeneration();
-	const auto shaderPtrs = std::array{
-		&thresholdCS, &ghostHaloCS, &blurDownCS, &blurUpCS,
-		&fftMultiplyCS,
-		&bokehPrepareCS, &fftThresholdCS, &fftGhostComposeCS, &fftGhostComposeFirstCS
-	};
-
-	{
-		std::lock_guard lock(shaderMutex);
-		for (auto shader : shaderPtrs)
-			if ((*shader)) {
-				(*shader)->Release();
-				shader->detach();
-			}
-		for (auto shaders : { &fftRowCS, &fftColCS, &fftRowInvCS, &fftColInvCS }) {
-			for (auto& shader : *shaders) {
-				if (shader) {
-					shader->Release();
-					shader.detach();
-				}
-			}
-		}
-	}
-	bokehFFTDirty = true;
-
-	CompileComputeShaders();
-}
-
-void LensFlare::CompileComputeShaders()
-{
-	std::vector<ComputeShaderCompileInfo> shaderInfos = {
-		{ &thresholdCS, "lensflare.cs.hlsl", {}, "CSThreshold" },
-		{ &ghostHaloCS, "lensflare.cs.hlsl", {}, "CSGhostHalo" },
-		{ &blurDownCS, "lensflare.cs.hlsl", {}, "CSFlareDown" },
-		{ &blurUpCS, "lensflare.cs.hlsl", {}, "CSFlareUp" },
-		// FFT ghost pipeline shaders
-		{ &bokehPrepareCS, "lensflare_fft.cs.hlsl", {}, "CSBokehPrepare" },
-		{ &fftThresholdCS, "lensflare_fft.cs.hlsl", {}, "CSFFTThreshold" },
-		{ &fftGhostComposeCS, "lensflare_fft.cs.hlsl", {}, "CSFFTGhostCompose" },
-		{ &fftGhostComposeFirstCS, "lensflare_fft.cs.hlsl", { { "FIRST_GROUP", "" } }, "CSFFTGhostCompose" },
-		{ &fftMultiplyCS, "lensflare_fft.cs.hlsl", {}, "CS_Multiply" },
-	};
-
-	static constexpr std::array<const char*, FFT_VARIANT_COUNT> fftSizes = { "128", "256", "512", "1024" };
-	for (uint i = 0; i < FFT_VARIANT_COUNT; ++i) {
-		shaderInfos.push_back({ &fftRowCS[i], "lensflare_fft.cs.hlsl", { { "ROW_PASS", "" }, { "FORWARD", "" }, { "FFT_SIZE", fftSizes[i] } }, "CS_FFT" });
-		shaderInfos.push_back({ &fftColCS[i], "lensflare_fft.cs.hlsl", { { "COL_PASS", "" }, { "FORWARD", "" }, { "FFT_SIZE", fftSizes[i] } }, "CS_FFT" });
-		shaderInfos.push_back({ &fftRowInvCS[i], "lensflare_fft.cs.hlsl", { { "ROW_PASS", "" }, { "INVERSE", "" }, { "FFT_SIZE", fftSizes[i] } }, "CS_FFT" });
-		shaderInfos.push_back({ &fftColInvCS[i], "lensflare_fft.cs.hlsl", { { "COL_PASS", "" }, { "INVERSE", "" }, { "FFT_SIZE", fftSizes[i] } }, "CS_FFT" });
-	}
-
-	CompileComputeShadersAsync(L"Data\\Shaders\\PostProcessing\\LensFlare", shaderInfos);
-}
-
-bool LensFlare::FFTShadersReady(uint resolution) const
-{
-	const uint variant = GetFFTVariant(resolution);
-	return AllShadersReady({ &fftRowCS[variant], &fftColCS[variant], &fftRowInvCS[variant], &fftColInvCS[variant],
-		&bokehPrepareCS, &fftMultiplyCS, &fftThresholdCS, &fftGhostComposeCS, &fftGhostComposeFirstCS });
-}
-
-void LensFlare::DispatchFFT(ID3D11ComputeShader* shader, Texture2D* input, Texture2D* output, uint resolution)
-{
-	auto context = globals::d3d::context;
-
-	ID3D11ShaderResourceView* srv = input->srv.get();
-	ID3D11UnorderedAccessView* uav = output->uav.get();
-
-	context->CSSetShaderResources(0, 1, &srv);
-	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-	context->CSSetShader(shader, nullptr, 0);
-	context->Dispatch(resolution, 1, 1);
-
-	srv = nullptr;
-	uav = nullptr;
-	context->CSSetShaderResources(0, 1, &srv);
-	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-}
-
-void LensFlare::PrepareBokehFFT(BokehFFTCache& cache, const LensFlareCB& data)
-{
-	if (cache.valid && cache.kernelScale == data.KernelScale &&
-		cache.apertureSize == data.ApertureSize && cache.apertureRotation == data.ApertureRotation &&
-		cache.apertureBlades == data.ApertureBlades)
-		return;
-
-	if (!cache.texture) {
-		cache.texture = eastl::make_unique<Texture2D>(texSceneFFT->desc);
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {
-			.Format = texSceneFFT->desc.Format,
-			.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
-			.Texture2D = { .MostDetailedMip = 0, .MipLevels = 1 }
-		};
-		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {
-			.Format = texSceneFFT->desc.Format,
-			.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D,
-			.Texture2D = { .MipSlice = 0 }
-		};
-		cache.texture->CreateSRV(srvDesc);
-		cache.texture->CreateUAV(uavDesc);
-	}
-
-	auto context = globals::d3d::context;
-	lensFlareCB->Update(data);
-	auto cb = lensFlareCB->CB();
-	context->CSSetConstantBuffers(1, 1, &cb);
-	const uint fftVariant = GetFFTVariant(currentFFTResolution);
-
-	// Step 1: Generate procedural aperture kernel → RG32F (real=aperture, imag=0), centered + zero-padded
-	{
-		std::array<ID3D11UnorderedAccessView*, 1> uavs = { texFFT[0]->uav.get() };
-
-		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-
-		context->CSSetShader(bokehPrepareCS.get(), nullptr, 0);
-		context->Dispatch((currentFFTResolution + 7) >> 3, (currentFFTResolution + 7) >> 3, 1);
-
-		uavs.fill(nullptr);
-		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-	}
-
-	// Step 2: Forward FFT bokeh kernel: texFFT[0] → texFFT[1] → cached kernel
-	DispatchFFT(fftRowCS[fftVariant].get(), texFFT[0].get(), texFFT[1].get(), currentFFTResolution);
-	DispatchFFT(fftColCS[fftVariant].get(), texFFT[1].get(), cache.texture.get(), currentFFTResolution);
-
-	cache.kernelScale = data.KernelScale;
-	cache.apertureSize = data.ApertureSize;
-	cache.apertureRotation = data.ApertureRotation;
-	cache.apertureBlades = data.ApertureBlades;
-	cache.valid = true;
-}
-
-void LensFlare::DrawFast(TextureInfo& inout_tex, LensFlareCB& data)
-{
-	std::ignore = inout_tex;
-	auto context = globals::d3d::context;
-	uint halfW = texThreshold->desc.Width;
-	uint halfH = texThreshold->desc.Height;
-	uint quarterW = texBlurTemp->desc.Width;
-	uint quarterH = texBlurTemp->desc.Height;
-
-	std::array<ID3D11ShaderResourceView*, 1> srvs = { nullptr };
-	std::array<ID3D11UnorderedAccessView*, 1> uavs = { nullptr };
-
-	auto resetViews = [&]() {
-		srvs.fill(nullptr);
-		uavs.fill(nullptr);
-		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-	};
-
-	// === Pass 2: Ghost + Halo — half res → half res ===
-	{
-		data.OutputWidth = (float)halfW;
-		data.OutputHeight = (float)halfH;
-		data.InputWidth = (float)halfW;
-		data.InputHeight = (float)halfH;
-		lensFlareCB->Update(data);
-		auto cb = lensFlareCB->CB();
-		context->CSSetConstantBuffers(1, 1, &cb);
-
-		srvs.at(0) = texThreshold->srv.get();
-		uavs.at(0) = texGhostHalo->uav.get();
-		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-		context->CSSetShader(ghostHaloCS.get(), nullptr, 0);
-		context->Dispatch((halfW + 7) >> 3, (halfH + 7) >> 3, 1);
-		resetViews();
-	}
-
-	// === Pass 3: Kawase blur ===
-	if (!debugsettings.disableBlur && AllShadersReady({ &blurDownCS, &blurUpCS })) {
-		for (int iter = 0; iter < debugsettings.blurIterations; iter++) {
-			data.OutputWidth = (float)quarterW;
-			data.OutputHeight = (float)quarterH;
-			data.InputWidth = (float)halfW;
-			data.InputHeight = (float)halfH;
-			lensFlareCB->Update(data);
-			auto cb = lensFlareCB->CB();
-			context->CSSetConstantBuffers(1, 1, &cb);
-
-			srvs.at(0) = texGhostHalo->srv.get();
-			uavs.at(0) = texBlurTemp->uav.get();
-			context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-			context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-			context->CSSetShader(blurDownCS.get(), nullptr, 0);
-			context->Dispatch((quarterW + 7) >> 3, (quarterH + 7) >> 3, 1);
-			resetViews();
-
-			data.OutputWidth = (float)halfW;
-			data.OutputHeight = (float)halfH;
-			data.InputWidth = (float)quarterW;
-			data.InputHeight = (float)quarterH;
-			lensFlareCB->Update(data);
-			cb = lensFlareCB->CB();
-			context->CSSetConstantBuffers(1, 1, &cb);
-
-			srvs.at(0) = texBlurTemp->srv.get();
-			uavs.at(0) = texGhostHalo->uav.get();
-			context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-			context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-			context->CSSetShader(blurUpCS.get(), nullptr, 0);
-			context->Dispatch((halfW + 7) >> 3, (halfH + 7) >> 3, 1);
-			resetViews();
-		}
-	}
-}
-
-void LensFlare::DrawQuality(TextureInfo& inout_tex, LensFlareCB& data)
-{
-	std::ignore = inout_tex;
-	auto context = globals::d3d::context;
-
-	const uint targetRes = NormaliseFFTResolution(settings.FFTResolution);
-	if (!FFTShadersReady(targetRes))
-		return;
-
-	uint N = currentFFTResolution;
-	uint halfW = texThreshold->desc.Width;
-	uint halfH = texThreshold->desc.Height;
-
-	// Handle FFT resolution change
-	if (targetRes != currentFFTResolution || !texSceneFFT) {
-		CreateFFTTextures(targetRes);
-		N = targetRes;
-	}
-
-	const uint fftVariant = GetFFTVariant(N);
-	data.FFTResolution = N;
-	GhostMode mode = static_cast<GhostMode>(settings.GhostModeInt);
-
-	// === Build kernel groups ===
-	struct KernelGroup
-	{
-		float kernelScale;
-		uint32_t ghostMask;
-	};
 	std::vector<KernelGroup> groups;
 
-	if (mode == GhostMode::Ultra) {
+	if (a_mode == GhostMode::Ultra) {
 		// Group enabled ghosts by effective kernel scale (merge similar within 0.001)
 		for (int i = 0; i < NUM_GHOSTS; i++) {
-			if (!(data.ActiveGhostMask & (1u << i)))
+			if (!(a_activeGhostMask & (1u << i)))
 				continue;
 			float ks = settings.KernelScale * settings.Ghosts[i].KernelScale;  // effective scale
 			bool merged = false;
@@ -713,133 +283,13 @@ void LensFlare::DrawQuality(TextureInfo& inout_tex, LensFlareCB& data)
 
 	if (groups.empty()) {
 		// Quality mode or no Ultra groups: single pass with global KernelScale
-		groups.push_back({ settings.KernelScale, data.ActiveGhostMask });
+		groups.push_back({ settings.KernelScale, a_activeGhostMask });
 	}
-
-	for (size_t i = 0; i < bokehFFTCache.size(); ++i) {
-		if (bokehFFTDirty || i >= groups.size())
-			bokehFFTCache[i].valid = false;
-		if (i >= groups.size())
-			bokehFFTCache[i].texture.reset();
-	}
-	bokehFFTDirty = false;
-
-	// === Step 1: Threshold scene → FFT format (RG32F, N×N) ===
-	if (fftThresholdCS) {
-		data.OutputWidth = (float)N;
-		data.OutputHeight = (float)N;
-		data.InputWidth = (float)halfW;
-		data.InputHeight = (float)halfH;
-		lensFlareCB->Update(data);
-		auto cb = lensFlareCB->CB();
-		context->CSSetConstantBuffers(1, 1, &cb);
-
-		ID3D11ShaderResourceView* srv = texThreshold->srv.get();
-		ID3D11UnorderedAccessView* uav = texFFT[0]->uav.get();
-		context->CSSetShaderResources(0, 1, &srv);
-		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-		context->CSSetShader(fftThresholdCS.get(), nullptr, 0);
-		context->Dispatch((N + 7) >> 3, (N + 7) >> 3, 1);
-
-		srv = nullptr;
-		uav = nullptr;
-		context->CSSetShaderResources(0, 1, &srv);
-		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-	}
-
-	// === Step 2: Forward FFT scene → cache in texSceneFFT ===
-	{
-		DispatchFFT(fftRowCS[fftVariant].get(), texFFT[0].get(), texFFT[1].get(), N);
-		DispatchFFT(fftColCS[fftVariant].get(), texFFT[1].get(), texSceneFFT.get(), N);
-	}
-
-	// === Step 3: Per-group convolution loop ===
-	float originalHaloStrength = data.HaloStrength;
-
-	for (int gi = 0; gi < (int)groups.size(); gi++) {
-		auto& group = groups[gi];
-
-		// Update CB for this group
-		data.KernelScale = group.kernelScale;
-		data.ActiveGhostMask = group.ghostMask;
-		if (gi > 0)
-			data.HaloStrength = 0.f;  // Halo only in first group
-
-		auto& cache = bokehFFTCache[gi];
-		PrepareBokehFFT(cache, data);
-
-		// 3b: Frequency-domain multiply (scene × bokeh)
-		if (fftMultiplyCS) {
-			std::array<ID3D11ShaderResourceView*, 2> mulSrvs = { texSceneFFT->srv.get(), cache.texture->srv.get() };
-			std::array<ID3D11UnorderedAccessView*, 1> mulUavs = { texFFT[1]->uav.get() };
-
-			context->CSSetShaderResources(0, (uint)mulSrvs.size(), mulSrvs.data());
-			context->CSSetUnorderedAccessViews(0, (uint)mulUavs.size(), mulUavs.data(), nullptr);
-			context->CSSetShader(fftMultiplyCS.get(), nullptr, 0);
-			context->Dispatch((N + 7) >> 3, (N + 7) >> 3, 1);
-
-			mulSrvs.fill(nullptr);
-			mulUavs.fill(nullptr);
-			context->CSSetShaderResources(0, (uint)mulSrvs.size(), mulSrvs.data());
-			context->CSSetUnorderedAccessViews(0, (uint)mulUavs.size(), mulUavs.data(), nullptr);
-		}
-
-		// 3c: Inverse FFT
-		DispatchFFT(fftRowInvCS[fftVariant].get(), texFFT[1].get(), texFFT[0].get(), N);
-		DispatchFFT(fftColInvCS[fftVariant].get(), texFFT[0].get(), texFFT[1].get(), N);
-
-		// 3d: Compose IFFT result → additive into texGhostHalo
-		if (auto* composeCS = gi == 0 ? fftGhostComposeFirstCS.get() : fftGhostComposeCS.get()) {
-			data.OutputWidth = (float)halfW;
-			data.OutputHeight = (float)halfH;
-			data.InputWidth = (float)N;
-			data.InputHeight = (float)N;
-			lensFlareCB->Update(data);
-			auto cb = lensFlareCB->CB();
-			context->CSSetConstantBuffers(1, 1, &cb);
-
-			// t0 = IFFT result (RG32F)
-			std::array<ID3D11ShaderResourceView*, 1> srvs = { texFFT[1]->srv.get() };
-			std::array<ID3D11UnorderedAccessView*, 1> uavs = { texGhostHalo->uav.get() };
-
-			context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-			context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-			context->CSSetShader(composeCS, nullptr, 0);
-			context->Dispatch((halfW + 7) >> 3, (halfH + 7) >> 3, 1);
-
-			srvs.fill(nullptr);
-			uavs.fill(nullptr);
-			context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-			context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-		}
-	}
-
-	// Restore original halo strength for subsequent passes
-	data.HaloStrength = originalHaloStrength;
+	return groups;
 }
 
-void LensFlare::Draw(TextureInfo& inout_tex)
+LensFlare::LensFlareCB LensFlare::BuildConstants(uint a_width, uint a_height, GhostMode a_mode) const
 {
-	if (!AllShadersReady({ &thresholdCS, &ghostHaloCS, &blurDownCS, &blurUpCS }))
-		return;
-	idleFrames = 0;
-	if (!EnsureTextures())
-		return;
-
-	auto state = globals::state;
-	auto context = globals::d3d::context;
-
-	globals::profiler->BeginPass("PostProcessing::LensFlare");
-	state->BeginPerfEvent("Lens Flare");
-
-	D3D11_TEXTURE2D_DESC inputDesc;
-	inout_tex.tex->GetDesc(&inputDesc);
-	uint fullW = inputDesc.Width;
-	uint fullH = inputDesc.Height;
-	uint halfW = texThreshold->desc.Width;
-	uint halfH = texThreshold->desc.Height;
-
-	// Build base constant buffer data
 	LensFlareCB data = {};
 	data.ThresholdLevel = std::exp2f(settings.ThresholdEV - 3.0f);  // EV100 → linear luminance
 	data.ThresholdRange = settings.ThresholdRange;
@@ -852,7 +302,7 @@ void LensFlare::Draw(TextureInfo& inout_tex)
 	data.HaloCompression = settings.HaloCompression;
 	data.HaloChromaShift = settings.HaloChromaShift;
 	data.Intensity = settings.Intensity;
-	data.FFTResolution = currentFFTResolution;
+	data.FFTResolution = NormaliseFFTResolution(settings.FFTResolution);
 	std::memcpy(data.Tint, settings.Tint.data(), sizeof(float) * 3);
 	data.GLocalMask = settings.GLocalMask ? 1 : 0;
 
@@ -872,15 +322,14 @@ void LensFlare::Draw(TextureInfo& inout_tex)
 	}
 	data.ActiveGhostMask = enabledMask;
 	data.KernelScale = settings.KernelScale;
-	data.AspectRatio = (float)fullW / (float)fullH;
+	data.AspectRatio = (float)a_width / (float)a_height;
 	data.ApertureBlades = apertureBlades;
 	data.ApertureRotation = apertureRotationDeg * 3.14159265358979323846f / 180.0f;  // degrees → radians
 	data.ApertureSize = 1.0f / std::max(fStop, 1.0f);
 
 	// Compute PadScale based on mode
-	GhostMode mode = static_cast<GhostMode>(settings.GhostModeInt);
 	float maxKernelScale = settings.KernelScale;  // Quality mode: use global directly
-	if (mode == GhostMode::Ultra) {
+	if (a_mode == GhostMode::Ultra) {
 		// Ultra: PadScale based on max effective scale across enabled ghosts
 		maxKernelScale = 0.0f;
 		for (int i = 0; i < NUM_GHOSTS; i++) {
@@ -891,60 +340,5 @@ void LensFlare::Draw(TextureInfo& inout_tex)
 			maxKernelScale = settings.KernelScale;  // fallback if none enabled
 	}
 	data.PadScale = std::clamp(1.0f - maxKernelScale, 0.1f, 1.0f);
-
-	std::array<ID3D11ShaderResourceView*, 1> srvs = { nullptr };
-	std::array<ID3D11UnorderedAccessView*, 1> uavs = { nullptr };
-	std::array<ID3D11SamplerState*, 2> samplers = { colorSampler.get(), borderSampler.get() };
-
-	auto resetViews = [&]() {
-		srvs.fill(nullptr);
-		uavs.fill(nullptr);
-		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-	};
-
-	context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
-
-	// === Pass 1: Threshold — full res input → half res output ===
-	{
-		data.OutputWidth = (float)halfW;
-		data.OutputHeight = (float)halfH;
-		data.InputWidth = (float)fullW;
-		data.InputHeight = (float)fullH;
-		lensFlareCB->Update(data);
-		auto cb = lensFlareCB->CB();
-		context->CSSetConstantBuffers(1, 1, &cb);
-
-		srvs.at(0) = inout_tex.srv;
-		uavs.at(0) = texThreshold->uav.get();
-		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-		context->CSSetShader(thresholdCS.get(), nullptr, 0);
-		context->Dispatch((halfW + 7) >> 3, (halfH + 7) >> 3, 1);
-		resetViews();
-	}
-
-	// === Ghost + Halo generation (mode-dependent) ===
-	if (debugsettings.disableGhosts) {
-		const FLOAT clearColor[4]{};
-		context->ClearUnorderedAccessViewFloat(texGhostHalo->uav.get(), clearColor);
-	} else if ((mode == GhostMode::Quality || mode == GhostMode::Ultra) &&
-			   FFTShadersReady(NormaliseFFTResolution(settings.FFTResolution))) {
-		DrawQuality(inout_tex, data);
-	} else {
-		DrawFast(inout_tex, data);
-	}
-
-	// Cleanup
-	resetViews();
-	auto nullCB = (ID3D11Buffer*)nullptr;
-	samplers.fill(nullptr);
-	context->CSSetConstantBuffers(1, 1, &nullCB);
-	context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
-	context->CSSetShader(nullptr, nullptr, 0);
-
-	inout_tex = { texGhostHalo->resource.get(), texGhostHalo->srv.get() };
-	state->EndPerfEvent();
-	globals::profiler->EndPass();
-	outputReady = true;
+	return data;
 }

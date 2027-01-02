@@ -155,13 +155,15 @@ namespace RenderGraph::Engine::Tripwire
 
 		std::atomic<std::uint64_t> foreignVertexWrites{ 0 };
 
-		/** @brief The geometry pool has what the CPU wrote to a plugin's buffer (PluginGeometry). A copy on the GPU doesn't reach it. */
-		void NoteGeometryCopy(const void* a_caller, const char* a_method, ID3D11Resource* a_destination)
+		/** @brief The geometry pool gets what a plugin copies into its mesh's buffer, when the CPU filled the source (PluginGeometry). */
+		void FollowGeometryCopy(const void* a_caller, const char* a_method, ID3D11Resource* a_destination, std::uint64_t a_offset, ID3D11Resource* a_source,
+			const D3D11_BOX* a_box)
 		{
-			if (a_destination && !IsHandle(a_destination) && ForeignDraws::IsForeign(a_caller) &&
-				GpuOnlyBuffer(a_destination, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER))
+			using namespace Buffers::PluginGeometry;
+			if (a_destination && a_source && ForeignDraws::IsForeign(a_caller) && Copied(a_destination, a_offset, a_source, a_box) == Copy::Unknown)
 				PluginGaps::Note(a_caller, "ID3D11DeviceContext", a_method,
-					"into a vertex or index buffer, which only the plugin's own draws see. A mesh in the scene keeps its last contents; UpdateSubresource changes them");
+					"into a vertex or index buffer, from a source other than a staging or dynamic buffer the CPU filled. Only the plugin's own draws see it. A mesh in the "
+					"scene keeps its last contents; UpdateSubresource changes them");
 		}
 	}
 
@@ -191,6 +193,8 @@ namespace RenderGraph::Engine::Tripwire
 				// A plugin's own mesh buffer has a copy in the geometry pool, which the graph draws.
 				if (!pooled)
 					Buffers::PluginGeometry::Updated(buffer, from, a_data, size);
+			} else if (!engines) {
+				Buffers::PluginGeometry::Overwritten(a_resource);
 			}
 		}
 		TW_FOREIGN_ORDERED(a_resource, nullptr, Update(a_subresource, a_box, a_data, a_rowPitch, a_depthPitch));
@@ -202,7 +206,7 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::CopyResource(ID3D11Resource* a_destination, ID3D11Resource* a_source)
 	{
 		TW_SITE(CopyResource);
-		NoteGeometryCopy(twCaller, twSite.method, a_destination);
+		FollowGeometryCopy(twCaller, twSite.method, a_destination, 0, a_source, nullptr);
 		TW_FOREIGN_ORDERED(a_destination, a_source, context->CopyResource(a_destination, twWork.source));
 		if (DropsUnbacked("CopyResource", false, { a_destination, a_source }))
 			return;
@@ -213,7 +217,7 @@ namespace RenderGraph::Engine::Tripwire
 		ID3D11Resource* a_source, UINT a_sourceSubresource, const D3D11_BOX* a_box)
 	{
 		TW_SITE(CopySubresourceRegion);
-		NoteGeometryCopy(twCaller, twSite.method, a_destination);
+		FollowGeometryCopy(twCaller, twSite.method, a_destination, a_x, a_source, a_box);
 		TW_FOREIGN_ORDERED(a_destination, a_source,
 			context->CopySubresourceRegion(a_destination, a_destinationSubresource, a_x, a_y, a_z, twWork.source, a_sourceSubresource, a_box));
 		core.Trip(twSite.slot, twSite.method, twCaller);

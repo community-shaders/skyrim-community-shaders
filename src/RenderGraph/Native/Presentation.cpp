@@ -2,6 +2,7 @@
 
 #include "RenderGraph/Native/Presentation.h"
 
+#include "Diagnostics/History/PresentHistory.h"
 #include "I18n/I18n.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Native/FrameLimiter.h"
@@ -373,8 +374,10 @@ namespace RenderGraph::Engine::Native
 			return S_OK;
 		}
 		QueuePresent([this, source = std::move(source), a_syncInterval, frame = PresentTrace::Take(), queued = std::chrono::steady_clock::now(),
-						 markerFrame = Streamline::GetSingleton()->MarkerFrameId()](std::chrono::steady_clock::time_point a_start) {
+						 markerFrame = Streamline::GetSingleton()->MarkerFrameId(),
+						 note = Diagnostics::History::Presents::Queue(Streamline::GetSingleton()->PresentedInputs())](std::chrono::steady_clock::time_point a_start) {
 			ZoneScopedN("CS.Native.QueuedPresent");
+			const auto waited = std::chrono::steady_clock::now();
 			lagStats.Add(a_start - queued);
 			// Reflex and DLSS-G read the present's frame from PresentStart.
 			Streamline::GetSingleton()->SetPCLMarkerForFrame(Streamline::PclMarker::PresentStart, markerFrame);
@@ -382,9 +385,11 @@ namespace RenderGraph::Engine::Native
 			Show(a_syncInterval > 0, source);
 			Streamline::GetSingleton()->SetPCLMarkerForFrame(Streamline::PclMarker::PresentEnd, markerFrame);
 			taskStats.Add(std::chrono::steady_clock::now() - a_start);
-			if (lastPresent.presentedNs)
+			if (lastPresent.presentedNs) {
+				Diagnostics::History::Presents::Presenting::Shown(note, frame, waited, lastPresent.acquireMs, lastPresent.callMs);
 				PresentTrace::OnPresent(frame, lastPresent.presentedNs, lastPresent.acquireMs, lastPresent.callMs, presenter->Timeline().Get(),
 					presenter->PresentValue());
+			}
 			LogStats();
 		});
 		return S_OK;
@@ -405,6 +410,7 @@ namespace RenderGraph::Engine::Native
 	{
 		queuedPresents.fetch_add(1, std::memory_order_relaxed);
 		RenderGraphRuntime::Get().QueueOnSubmitThread([this, work = std::move(a_work), waits = RenderGraphRuntime::Get().TakePresentWaits()] {
+			const Diagnostics::History::Presents::Presenting presenting;
 			presentWaits.store(true, std::memory_order_release);
 			const auto start = std::chrono::steady_clock::now();
 			for (const auto& wait : waits)

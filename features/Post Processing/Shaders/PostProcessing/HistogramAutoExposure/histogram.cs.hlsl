@@ -1,17 +1,25 @@
-#include "Common/PreExposure.hlsli"
 /// By ProfJack/五脚猫, 2024-2-17 UTC
 /// ref:
 /// https://bruop.github.io/exposure/
 /// https://knarkowicz.wordpress.com/2016/01/09/automatic-exposure/
 
+#define ORG_SHARED_CONSTANTS
+#include "Common/OrgResources.hlsli"
 #include "PostProcessing/HistogramAutoExposure/common.hlsli"
 
+// The push block holds the shared constants' handles, so it comes before the headers that declare them.
+#define HISTOGRAM_RESOURCES(X)                               \
+	X(SHARED, ConstantBuffer, Shared, 0)                     \
+	X(SRV, Texture2D<float4>, TexColor, 0)                   \
+	X(UAV, RWStructuredBuffer<uint>, RWBufferHistogram, 0)   \
+	X(UAV, RWStructuredBuffer<float>, RWBufferAdaptation, 1) \
+	X(LATCH, AutoExposureConstants, AutoExposure, 1)
+ORG_PUSH_BLOCK(HISTOGRAM_RESOURCES(ORG_HANDLE))
+
 #include "Common/Color.hlsli"
+#include "Common/PreExposure.hlsli"
 
-RWStructuredBuffer<uint> RWBufferHistogram : register(u0);
-RWStructuredBuffer<float> RWBufferAdaptation : register(u1);
-
-Texture2D<float4> TexColor : register(t0);
+HISTOGRAM_RESOURCES(ORG_RESOURCE)
 
 const static float MinLogLum = -13;
 const static float LogLumRange = 31;
@@ -39,7 +47,7 @@ float2 hash2D(float2 p)
 // Precompute box bounds to avoid per-pixel calculations
 float4 ComputeBoxBounds(float2 dims)
 {
-	float4 box = float4(.5 - AdaptArea * .5, .5 + AdaptArea * .5);
+	float4 box = float4(.5 - AutoExposure.AdaptArea * .5, .5 + AutoExposure.AdaptArea * .5);
 	return float4(
 		dims.x * box.r,
 		dims.y * box.g,
@@ -140,7 +148,15 @@ float4 ComputeBoxBounds(float2 dims)
 			RWBufferHistogram[clearBin] = 0;
 		}
 
-		float adaptedLum = lerp(max(1e-5, RWBufferAdaptation[0]), avgLum, AdaptLerp);
+		float adaptedLum = lerp(max(1e-5, RWBufferAdaptation[0]), avgLum, AutoExposure.AdaptLerp);
 		RWBufferAdaptation[0] = adaptedLum;
 	}
+}
+
+	// The history buffers' first contents.
+	[numthreads(256, 1, 1)] void CS_Reset(uint gidx : SV_GroupIndex)
+{
+	RWBufferHistogram[gidx] = 0;
+	if (gidx == 0)
+		RWBufferAdaptation[0] = 0;
 }

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Buffer.h"
 #include "PostProcessFeature.h"
 
 struct Vignette : public PostProcessFeature
@@ -24,13 +23,6 @@ struct Vignette : public PostProcessFeature
 		float2 RcpDynRes;
 		float pad[2];
 	};
-	eastl::unique_ptr<ConstantBuffer> vignetteCB = nullptr;
-
-	winrt::com_ptr<ID3D11PixelShader> vignettePS = nullptr;
-
-	virtual void SetupResources() override;
-	virtual void ClearShaderCache() override;
-	void CompileRasterShaders();
 
 	virtual void RestoreDefaultSettings() override;
 	virtual void LoadSettings(json&) override;
@@ -38,5 +30,9 @@ struct Vignette : public PostProcessFeature
 
 	virtual void DrawSettings() override;
 
-	virtual void Draw(TextureInfo&) override;
+	/**
+	 * @brief This frame's constants for a pass of a_res pixels: the settings, with the focal length from Cinematic Camera
+	 * while it drives the lens. The ORG chain latches them (Passes/Vignette.cpp).
+	 */
+	VignetteCB Constants(float2 a_res) const;
 };

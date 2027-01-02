@@ -1,15 +1,6 @@
 #define PHYSICAL_LENS_PLAN_BAKE 1
 #include "PostProcessing/PhysicalLensFlare/flare.cs.hlsl"
-RWStructuredBuffer<float4> PlanOutput : register(u5);
-StructuredBuffer<float4> PlanTable : register(t6);
-RWStructuredBuffer<uint> PlanStatus : register(u0);
-RWStructuredBuffer<uint> PlanRequests : register(u4);
-StructuredBuffer<uint> RequestedPlans : register(t0);
-#ifdef PHYSICAL_LENS_PLAN_GRID_CAP
-static const uint PlanningGridCap = PHYSICAL_LENS_PLAN_GRID_CAP;
-#else
-static const uint PlanningGridCap = Grid;
-#endif
+PHYSICAL_LENS_PLANNING_RESOURCES(ORG_RESOURCE)
 
 float PlanAngle(float2 uv)
 {
@@ -92,8 +83,8 @@ void BakePlan(uint path, uint row, uint lane)
 	job.Bounds = ExpandedBounds;
 	float2 footprint = abs(Paths[job.PathIndex].SensorMap.x) * (job.Bounds.zw - job.Bounds.xy) / float2(SensorWidth, SensorHeight) * float2(OutputWidth, OutputHeight);
 	uint grid = PupilRadius > 9 || max(footprint.x, footprint.y) > 96 ? 17 : 15;
-	if (PlanningGridCap > 33)
-		grid = PlanningGridCap;
+	if (Grid > 33)
+		grid = Grid;
 	// Importance probes use uncoated throughput: a green AR cancellation must
 	// not undersample a pupil that still transmits red/blue ghosts. Adjacent
 	// bands share the same geometry and sample positions.
@@ -108,8 +99,6 @@ void BakePlan(uint path, uint row, uint lane)
 	// Hullin section 4.2: nonuniform beam areas reveal optical distortion.
 	// Screen-space curvature adds an error scale, so a large affine ghost does
 	// not consume the same ray budget as a folded or strongly curved one.
-	float2 samplingError = 0;
-	float irradianceEstimate = 0;
 	if (BeamState > 0) {
 		float4 stats = 0;
 		if (lane < 36) {
@@ -140,18 +129,6 @@ void BakePlan(uint path, uint row, uint lane)
 		}
 		float4 total = BeamStatistics[0];
 		float variation = sqrt(max(total.y * total.z / max(total.x * total.x, 1e-20) - 1, 0));
-		samplingError = float2(variation, total.w);
-#ifdef PHYSICAL_LENS_PLAN_DIAGNOSTICS
-		if (lane == 0) {
-			float transmitted = 0;
-			for (uint probe = 0; probe < 49; ++probe)
-				transmitted += PilotGeometry[probe].z * saturate(PilotGeometry[probe].w * 3 + .5);
-			float2 extent = job.Bounds.zw - job.Bounds.xy;
-			float coatingScale = lerp(Paths[path].SensorMap.z, Paths[path].SensorMap.w, Coating) / max(Paths[path].SensorMap.z, 1e-20);
-			float flux = transmitted / 49 * extent.x * extent.y / (PI * PupilRadius * PupilRadius) * coatingScale;
-			irradianceEstimate = flux * flux / max(total.x * 49 / 36, 4 / (OutputWidth * OutputHeight));
-		}
-#endif
 		float desired = 7 * sqrt(max(total.w / 8, 0) / .35);
 		desired = max(desired, 8 * sqrt(min(variation, 9)));
 		// The coarse pilot cannot reliably discover a narrow transmitting lobe.
@@ -160,16 +137,12 @@ void BakePlan(uint path, uint row, uint lane)
 		// Small two-cell steps avoid replacing a whole third of the lattice at a
 		// single threshold while the source moves. All levels retain a center ray.
 		uint cells = (uint)clamp(2 * ceil(desired * .5), 16, 32);
-		grid = PlanningGridCap > 33 ? PlanningGridCap : min(cells + 1, PlanningGridCap);
+		grid = Grid > 33 ? Grid : min(cells + 1, Grid);
 	}
 	job.Padding = grid;
 	if (lane == 0) {
 		PlanOutput[(row * PathCount + path) * 6] = job.Bounds;
-#ifdef PHYSICAL_LENS_PLAN_DIAGNOSTICS
-		PlanOutput[(row * PathCount + path) * 6 + 1] = float4(grid, samplingError, irradianceEstimate);
-#else
 		PlanOutput[(row * PathCount + path) * 6 + 1] = float4(grid, 0, 0, 0);
-#endif
 	}
 	if (lane < 8) {
 		float2 marginal = 0;
@@ -187,14 +160,18 @@ void BakePlan(uint path, uint row, uint lane)
 		PlanOutput[(row * PathCount + path) * 6 + 2 + lane] = float4(PupilPDF[lane * 2], PupilPDF[lane * 2 + 1]);
 }
 
-[numthreads(64, 1, 1)] void BakeRequestedPlans(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+// Zeroes the plan status when the lens model or sensor changes.
+[numthreads(64, 1, 1)] void ClearPlanStatus(uint3 id : SV_DispatchThreadID) {
+	uint count, stride;
+	PlanStatus.GetDimensions(count, stride);
+	if (id.x < count)
+		PlanStatus[id.x] = 0;
+}
+
+	[numthreads(64, 1, 1)] void BakeRequestedPlans(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
 	uint entry = RequestedPlans[group.x];
 	BakePlan(entry % PathCount, entry / PathCount, lane);
-}
-	// Offline reference also verifies the request cache against a complete table.
-	[numthreads(64, 1, 1)] void BakePlans(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
-{
-	BakePlan(group.x, group.y, lane);
 }
 
 float4 PlanBounds(uint row, uint path)
@@ -218,10 +195,7 @@ float4 BoundUnion(float4 a, float4 b) { return float4(min(a.xy, b.xy), max(a.zw,
 	float4 original = lerp(PlanBounds(a, job.PathIndex), PlanBounds(b, job.PathIndex), t);
 	float2 expansion = (job.Bounds.zw - job.Bounds.xy) / max(original.zw - original.xy, 1e-5);
 	float cells = (max(ga, gb) - 1) * max(expansion.x, expansion.y);
-	uint grid = Reserved > 1 ? Grid : min(uint(2 * ceil(cells * .5) + 1), PlanningGridCap);
-#ifdef PHYSICAL_LENS_REFERENCE_GRID
-	grid = PHYSICAL_LENS_REFERENCE_GRID;
-#endif
+	uint grid = Reserved > 1 ? Grid : min(uint(2 * ceil(cells * .5) + 1), Grid);
 	job.Padding = grid;
 	if (lane == 0)
 		OutJobs[group.y] = job;

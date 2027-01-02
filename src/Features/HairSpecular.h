@@ -1,5 +1,11 @@
 #pragma once
 
+#include "RenderGraph/GraphResources.h"
+#include "Utils/ShaderDescriptor.h"
+
+#include <memory>
+#include <string_view>
+
 struct HairSpecular : Feature
 {
 private:
@@ -25,10 +31,7 @@ public:
 
 	virtual inline std::string GetFeatureModLink() override { return MakeNexusModURL(MOD_ID); }
 
-	/** @brief Binds the tangent shift texture as a pixel shader resource. */
-	virtual void Prepass() override;
-
-	/** @brief Loads the tangent shift DDS texture from disk and creates its SRV. */
+	/** @brief Loads the tangent shift DDS texture from disk, as a published graph texture. */
 	virtual void SetupResources() override;
 
 	/** @brief Installs the hook that reads the normal-flow marker from loaded NIFs. */
@@ -44,12 +47,12 @@ public:
 	 * @brief Runtime flag a marked hair property carries. The engine reads Weapon_Blood only on weapons, so it means
 	 * nothing on worn hair. Clones of the property (the player's hair, for one) copy it with the other flags.
 	 */
-	static constexpr auto NormalFlowFlag = RE::BSShaderProperty::EShaderPropertyFlag::kWeaponBlood;
+	static constexpr auto NormalFlowFlag = Util::ShaderDescriptor::kHairNormalFlowFlag;
 
 	/** @brief True for a hair-technique property marked as having a normal-flow map. */
 	static bool HasNormalFlow(const RE::BSShaderProperty* a_property)
 	{
-		return a_property && a_property->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kHairTint, NormalFlowFlag);
+		return a_property && Util::ShaderDescriptor::HasHairNormalFlow(a_property->flags.underlying());
 	}
 
 	struct Hooks
@@ -89,7 +92,9 @@ public:
 		uint pad[3];
 	} settings;
 
-	eastl::unique_ptr<Texture2D> texTangentShift = nullptr;
+	/** @brief The id SetupResources publishes the tangent shift texture under, which the scene renderer reads at t73. */
+	static constexpr std::string_view kTangentShiftId = "HairSpecular::TangentShift";
+	std::unique_ptr<GraphResources::Texture2D> graphTangentShift;
 
 	/** @brief Draws the ImGui settings UI for hair shading model, specular, and self-shadow options. */
 	virtual void DrawSettings() override;

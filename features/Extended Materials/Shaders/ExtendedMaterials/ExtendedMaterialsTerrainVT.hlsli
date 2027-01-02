@@ -2,9 +2,11 @@
 // cache shared by loaded and LOD terrain (C++: TerrainVT). Mip m texel = EM_VT_TEXEL0 * 2^m absolute world units.
 // TerrainVTPageTable (t23), 64 x 64 x mips, toroidal at (p & 63, m): [0..7] tile x, [8..15] tile y,
 //   [16..22] tag x = (p.x >> 6) & 0x7F, [23..29] tag y, [31] valid; a stale entry's tag misses.
-// TerrainVTPool (t105): bordered tiles, slices 0 albedo (display gamma) + coverage, 1 normal xy, specular
-//   power (EncodeSpecPower, 0 on TruePBR land), gloss, 2 RMAOS, 3 height in alpha (EncodeHeight). Sample takes gradients of absolute world xy; MipLevel is shared with
-//   TerrainVTFeedback.cs.hlsl.
+// The pool, bordered tiles, EM_VT_TILES a row:
+//   albedo (display gamma) + coverage; normal xy, specular power (EncodeSpecPower, 0 on TruePBR land), gloss; RMAOS; height (EncodeHeight).
+//   TerrainVTAlbedo (t57), TerrainVTPool (t32) slice 0 the normals and slice 1 RMAOS, TerrainVTHeight (t68). The pool has as many
+//   rows as the display needs, and no RMAOS slice when no TruePBR texture set is installed.
+// Sample takes gradients of absolute world xy; MipLevel is shared with TerrainVTFeedback.cs.hlsl.
 
 #ifndef EM_TERRAIN_VT_HLSLI
 #define EM_TERRAIN_VT_HLSLI
@@ -16,15 +18,25 @@
 #define EM_VT_BORDER 8
 #define EM_VT_TILE 144
 #define EM_VT_TILES 64
-#define EM_VT_POOL_SIZE 9216
 // World units per texel at mip 0.
 #define EM_VT_TEXEL0 0.125
 // Texels of anisotropy the border can absorb on the major axis.
 #define EM_VT_MAX_ANISO 8.0
 
-Texture2DArray<uint> TerrainVTPageTable : register(t23);
-Texture2DArray<float4> TerrainVTPool : register(t105);
-SamplerState TerrainVTSampler : register(s7);
+#include "Common/OrgResources.hlsli"
+#include "Common/SharedData.hlsli"
+
+ORG_HEADER_SRV(Texture2DArray<uint>, TerrainVTPageTable, 23)
+ORG_HEADER_SRV(Texture2DArray<float4>, TerrainVTPool, 32)
+ORG_HEADER_SRV(Texture2D<float4>, TerrainVTAlbedo, 57)
+ORG_HEADER_SRV(Texture2D<float>, TerrainVTHeight, 68)
+#if defined(DCLF_BINDLESS)
+// Drawcall Limit Fix's draws take their samplers from the material row, whose s7 is the terrain's anisotropic sampler. MipLevel
+// counts on EM_VT_MAX_ANISO taps, which s0 does not give on distant land. Lighting.hlsl declares it, for its source rewrite.
+#	define TerrainVTSampler SampTerrainVTSampler
+#else
+ORG_HEADER_SAMPLER(SamplerState, TerrainVTSampler, 7)
+#endif
 
 namespace TerrainVT
 {
@@ -132,20 +144,29 @@ namespace TerrainVT
 		return false;
 	}
 
+	/// Pool texel to UV, and whether RMAOS is stored.
+	float2 PoolScale(out bool hasRmaos)
+	{
+		float3 size;
+		TerrainVTPool.GetDimensions(size.x, size.y, size.z);
+		hasRmaos = size.z > 1.0;
+		return rcp(size.xy);
+	}
+
 	/// Pool UV of `worldXY` inside `tile` of mip `m`.
-	float2 PoolUV(float2 worldXY, uint2 tile, uint m)
+	float2 PoolUV(float2 worldXY, uint2 tile, uint m, float2 poolScale)
 	{
 		const float side = EM_VT_PAGE_TEXELS * EM_VT_TEXEL0 * (float)(1u << m);
 		const float2 inPage = frac(worldXY / side);
-		return (tile * EM_VT_TILE + EM_VT_BORDER + inPage * EM_VT_PAGE_TEXELS) / EM_VT_POOL_SIZE;
+		return (tile * EM_VT_TILE + EM_VT_BORDER + inPage * EM_VT_PAGE_TEXELS) * poolScale;
 	}
 
 	/// World-unit gradients to pool UV gradients at mip `m`, the major axis capped at EM_VT_MAX_ANISO texels.
-	void PoolGradients(float2 dx, float2 dy, uint m, out float2 poolDX, out float2 poolDY)
+	void PoolGradients(float2 dx, float2 dy, uint m, float2 poolScale, out float2 poolDX, out float2 poolDY)
 	{
 		const float toTexels = 1.0 / (EM_VT_TEXEL0 * (float)(1u << m));
 		const float major = max(length(dx), length(dy)) * toTexels;
-		const float scale = toTexels * min(1.0, EM_VT_MAX_ANISO / max(major, 1e-6)) / EM_VT_POOL_SIZE;
+		const float2 scale = toTexels * min(1.0, EM_VT_MAX_ANISO / max(major, 1e-6)) * poolScale;
 		poolDX = dx * scale;
 		poolDY = dy * scale;
 	}
@@ -162,12 +183,17 @@ namespace TerrainVT
 		r.hit = Lookup(worldXY, mip, tile, m);
 		[branch] if (r.hit)
 		{
-			const float2 uv = PoolUV(worldXY, tile, m);
+			bool hasRmaos;
+			const float2 poolScale = PoolScale(hasRmaos);
+			const float2 uv = PoolUV(worldXY, tile, m, poolScale);
 			float2 gx, gy;
-			PoolGradients(dx, dy, m, gx, gy);
-			r.albedo = TerrainVTPool.SampleGrad(TerrainVTSampler, float3(uv, 0), gx, gy);
-			r.normalGloss = TerrainVTPool.SampleGrad(TerrainVTSampler, float3(uv, 1), gx, gy);
-			r.rmaos = TerrainVTPool.SampleGrad(TerrainVTSampler, float3(uv, 2), gx, gy);
+			PoolGradients(dx, dy, m, poolScale, gx, gy);
+			r.albedo = TerrainVTAlbedo.SampleGrad(TerrainVTSampler, uv, gx, gy);
+			r.normalGloss = TerrainVTPool.SampleGrad(TerrainVTSampler, float3(uv, 0), gx, gy);
+			// What legacy land bakes there.
+			r.rmaos = float4(1.0, 0.0, 1.0, 0.04);
+			[branch] if (hasRmaos)
+				r.rmaos = TerrainVTPool.SampleGrad(TerrainVTSampler, float3(uv, 1), gx, gy);
 		}
 		return r;
 	}
@@ -251,7 +277,11 @@ namespace TerrainVT
 		}
 		float stored = 0.5;
 		[branch] if (cached.hit)
-			stored = TerrainVTPool.SampleLevel(TerrainVTSampler, float3(PoolUV(worldXY, cached.tile, cached.mip), 3), 0).a;
+		{
+			bool unusedRmaos;
+			const float2 uv = PoolUV(worldXY, cached.tile, cached.mip, PoolScale(unusedRmaos));
+			stored = TerrainVTHeight.SampleLevel(TerrainVTSampler, uv, 0);
+		}
 		return DecodeHeight(stored);
 	}
 }

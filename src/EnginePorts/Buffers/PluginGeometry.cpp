@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <utility>
 #include <vector>
 #include <winrt/base.h>
 
@@ -23,7 +24,7 @@ namespace RenderGraph::Engine::Buffers::PluginGeometry
 		struct Writes
 		{
 			std::mutex lock;               // held for a copy of the bytes at most, never while the plugin writes
-			std::vector<std::byte> whole;  // the last finished contents, empty before the first
+			std::vector<std::byte> whole;  // the last finished contents, empty before the first, and while a staging buffer's are not known
 			std::vector<std::byte> open;   // what the plugin's map writes
 			void* mapped = nullptr;        // the buffer's own memory while mapped
 		};
@@ -40,7 +41,10 @@ namespace RenderGraph::Engine::Buffers::PluginGeometry
 			return SUCCEEDED(made->Attach(a_buffer, kWritesGuid)) ? made : WritesPtr{};
 		}
 
-		/** @brief Null when it is not a plugin's own followed buffer. */
+		/** @brief A buffer that only copies read and write. One that the CPU fills can be the source of a mesh's contents. */
+		bool Staging(const D3D11_BUFFER_DESC& a_desc) { return a_desc.ByteWidth && a_desc.Usage == D3D11_USAGE_STAGING; }
+
+		/** @brief Null when it is not a plugin's own followed or staging buffer. */
 		ID3D11Buffer* BufferOf(ID3D11Resource* a_resource, D3D11_BUFFER_DESC& a_desc)
 		{
 			if (!a_resource || Tripwire::IsHandle(a_resource))
@@ -51,7 +55,7 @@ namespace RenderGraph::Engine::Buffers::PluginGeometry
 				return nullptr;
 			auto* const buffer = static_cast<ID3D11Buffer*>(a_resource);
 			buffer->GetDesc(&a_desc);
-			return Followed(a_desc) ? buffer : nullptr;
+			return Followed(a_desc) || Staging(a_desc) ? buffer : nullptr;
 		}
 	}
 
@@ -81,6 +85,10 @@ namespace RenderGraph::Engine::Buffers::PluginGeometry
 		if (!writes)
 			return;
 		std::scoped_lock guard(writes->value.lock);
+		if (Staging(desc)) {
+			writes->value.mapped = a_mapped.pData;
+			return;
+		}
 		writes->value.open.resize(desc.ByteWidth);
 		// A map without a discard keeps the rest of the buffer, and the whole buffer is sent on.
 		if (a_type != D3D11_MAP_WRITE_DISCARD && !writes->value.whole.empty())
@@ -99,6 +107,11 @@ namespace RenderGraph::Engine::Buffers::PluginGeometry
 		std::scoped_lock guard(writes->value.lock);
 		if (!writes->value.mapped)
 			return;
+		if (Staging(desc)) {
+			const auto* const bytes = static_cast<const std::byte*>(std::exchange(writes->value.mapped, nullptr));
+			writes->value.whole.assign(bytes, bytes + desc.ByteWidth);
+			return;
+		}
 		std::memcpy(writes->value.mapped, writes->value.open.data(), writes->value.open.size());
 		writes->value.mapped = nullptr;
 		const bool first = writes->value.whole.empty();
@@ -111,7 +124,7 @@ namespace RenderGraph::Engine::Buffers::PluginGeometry
 	void Updated(ID3D11Buffer* a_buffer, std::uint64_t a_offset, const void* a_data, std::uint64_t a_size)
 	{
 		D3D11_BUFFER_DESC desc{};
-		if (!BufferOf(a_buffer, desc) || a_offset > desc.ByteWidth || a_size > desc.ByteWidth - a_offset)
+		if (!BufferOf(a_buffer, desc) || Staging(desc) || a_offset > desc.ByteWidth || a_size > desc.ByteWidth - a_offset)
 			return;
 		const auto writes = Follow(a_buffer);
 		if (!writes)
@@ -127,6 +140,43 @@ namespace RenderGraph::Engine::Buffers::PluginGeometry
 			firstWrites.fetch_add(1, std::memory_order_release);
 	}
 
+	void Overwritten(ID3D11Resource* a_resource)
+	{
+		D3D11_BUFFER_DESC desc{};
+		auto* const buffer = BufferOf(a_resource, desc);
+		const auto writes = buffer && Staging(desc) ? WritesOf(buffer) : nullptr;
+		if (!writes)
+			return;
+		std::scoped_lock guard(writes->value.lock);
+		writes->value.whole = {};
+	}
+
+	Copy Copied(ID3D11Resource* a_destination, std::uint64_t a_offset, ID3D11Resource* a_source, const D3D11_BOX* a_box)
+	{
+		D3D11_BUFFER_DESC to{}, from{};
+		auto* const destination = BufferOf(a_destination, to);
+		if (!destination || to.Usage != D3D11_USAGE_DEFAULT) {
+			Overwritten(a_destination);
+			return Copy::Other;
+		}
+		auto* const source = BufferOf(a_source, from);
+		// Only these: the destination's lock is taken under the source's, so no buffer may be both.
+		const bool filled = source && (from.Usage == D3D11_USAGE_STAGING || from.Usage == D3D11_USAGE_DYNAMIC);
+		const auto writes = filled ? WritesOf(source) : nullptr;
+		if (!writes)
+			return Copy::Unknown;
+		const std::uint64_t begin = a_box ? a_box->left : 0, end = a_box ? a_box->right : from.ByteWidth;
+		if (begin >= end || end > from.ByteWidth || a_offset > to.ByteWidth || end - begin > to.ByteWidth - a_offset)
+			return Copy::Other;
+		std::scoped_lock guard(writes->value.lock);
+		if (writes->value.whole.empty())
+			return Copy::Unknown;
+		const auto* const bytes = writes->value.whole.data() + begin;
+		if (!WriteGeometry(destination, a_offset, bytes, end - begin))
+			Updated(destination, a_offset, bytes, end - begin);
+		return Copy::Passed;
+	}
+
 	std::uint64_t FirstWrites()
 	{
 		return firstWrites.load(std::memory_order_acquire);
@@ -135,7 +185,7 @@ namespace RenderGraph::Engine::Buffers::PluginGeometry
 	std::shared_ptr<org::RangeItem> Want(ID3D11Buffer* a_buffer)
 	{
 		D3D11_BUFFER_DESC desc{};
-		if (!BufferOf(a_buffer, desc))
+		if (!BufferOf(a_buffer, desc) || Staging(desc))
 			return nullptr;
 		const auto writes = WritesOf(a_buffer);
 		if (!writes)

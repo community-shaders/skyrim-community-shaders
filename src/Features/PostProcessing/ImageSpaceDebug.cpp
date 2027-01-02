@@ -28,7 +28,7 @@ void PostProcessing::DrawImageSpaceDebug()
 	Util::SettingHint(T("feature.post_processing.debug.hint", "Live values of the game's current image space, before Post Processing modifies them."), false);
 	ImGui::Spacing();
 
-	const auto& data = imageSpaceManager->gameISData;
+	const auto data = GetImageSpace();
 	const auto& base = data.baseData;
 	const auto& mod = data.modData.data;
 

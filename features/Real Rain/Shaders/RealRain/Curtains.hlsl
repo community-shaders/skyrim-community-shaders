@@ -1,6 +1,30 @@
 // Rain curtains: distant sheets of heavy rain, beyond the rain shells. Traced at quarter resolution (CURTAINS_TRACE),
-// then upsampled over the scene (CURTAINS_COMPOSITE). RealRain::DrawRainCurtains draws both right after the rain,
-// while its targets and samplers are still bound.
+// then upsampled over the scene (CURTAINS_COMPOSITE). The trace is a dispatch
+// (CSHADER).
+
+#include "RealRain/RainOrg.hlsli"
+#if defined(CSHADER)
+#	define RAIN_CURTAINS_RESOURCES(X)                 \
+		X(SHARED, ConstantBuffer, Shared, 0)           \
+		X(SAMPLER, SamplerState, SampSourceTexture, 0) \
+		X(LATCH, RainSkyTable, RainSky, 0)             \
+		X(LATCH, RainPassValues, RainPass, 1)          \
+		X(SRV, Texture2D<float>, TexSceneDepth, 4)     \
+		X(SRV, Texture2D<float4>, TexCurtains, 5)      \
+		X(UAV, RWTexture2D<float4>, CurtainsRW, 0)
+#else
+#	define RAIN_CURTAINS_RESOURCES(X)                  \
+		X(SHARED, ConstantBuffer, Shared, 0)            \
+		X(SAMPLER, SamplerState, SampSourceTexture, 0)  \
+		X(LATCH, RainSkyTable, RainSky, 0)              \
+		X(LATCH, RainPassValues, RainPass, 1)           \
+		X(SRV, Texture2D<float>, TexSceneDepth, 4)      \
+		X(SRV, Texture2D<float4>, TexCurtains, 5)       \
+		X(SRV, Texture2D<float4>, TexUnderwaterMask, 3) \
+		X(SRV, Texture2D<float4>, TexDropSkyLight, 7)
+#endif
+ORG_PUSH_BLOCK(RAIN_CURTAINS_RESOURCES(ORG_HANDLE))
+RAIN_ORG_HEADER_RESOURCES
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
@@ -16,7 +40,7 @@ namespace RainCurtains
 	static const float Far = 6000.0;               // m, horizontal: trace end
 	static const uint Samples = 12;                // Readings per ray, spaced evenly in log distance
 	static const float Prefilter = 1.0;            // Spread per reading across sheets it crosses, as a share of its stretch, so sparse readings don't miss sheets
-	static const float Scale = 4.0;                // Full-res pixels per traced pixel, each way. Mirrors RealRain::kCurtainScale
+	static const float Scale = 4.0;                // Full-res pixels per traced pixel, each way
 	static const float Erosion = 1.0;              // How much a curtain's trailing edge breaks into threads
 	static const float FallbackCloudBase = 500.0;  // m above the camera, when there's no Physical Sky cloud to measure
 	static const float CloudFade = 0.5;            // Share of a curtain's top height over which it fades into the cloud
@@ -43,7 +67,6 @@ namespace RainCurtains
 	// Each frame blends into the reprojected last one, averaging out noise. Only coverage and distance carry over; light is
 	// computed fresh, so lightning shows on the frame it strikes. Last frame's reading is dropped where its ray ended at
 	// another distance, as when grass moved off or onto the pixel: it traced other sheets and would trail as a ghost
-	static const float HistoryWeight = 0.9;
 	static const float HistoryDistance = 200.0;  // m: reprojection distance for rays with no sheet
 	static const float DepthSharpness = 8.0;     // Upsampling depth falloff: 10% depth difference keeps ~half the weight
 	static const float DepthMatch = 0.1;         // Depth weight a tap needs for full curtain: ~33% depth difference
@@ -54,37 +77,18 @@ struct VS_OUTPUT
 	float4 Position: SV_POSITION0;
 };
 
-#ifdef VSHADER
-VS_OUTPUT main(uint vertexID : SV_VertexID)
-{
-	VS_OUTPUT vsout;
-	const float2 corner = float2((vertexID << 1) & 2, vertexID & 2);
-	vsout.Position = float4(corner * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
-	return vsout;
-}
-#endif
-
-#ifdef PSHADER
-SamplerState SampSourceTexture : register(s0);
-SamplerState SampUnderwaterMask : register(s3);
-SamplerState SampCurtains : register(s4);  // Linear clamp
-Texture2D<float4> TexUnderwaterMask : register(t3);
-Texture2D<float> TexSceneDepth : register(t4);
-Texture2D<float4> TexCurtains : register(t5);      // x: coverage, y: coverage * distance, z: ray end (m). Trace reads last frame's, composite this frame's
-Texture2D<float4> TexDropSkyLight : register(t7);  // Raindrop::DropSkyLight's table
-
-cbuffer PerGeometry : register(b2)
-{
-	float ColorScale : packoffset(c0);
-	float3 TextureSize : packoffset(c1);
-};
+#if defined(PSHADER) || defined(CSHADER)
+RAIN_CURTAINS_RESOURCES(ORG_RAIN_RESOURCE)
+#	define SampUnderwaterMask SampSourceTexture
+#	define SampCurtains SampSourceTexture
+static float3 TextureSize = float3(RainPass.OcclusionSize, SharedData::BufferDim.zw);
 
 #	define LinearSampler SampSourceTexture
 #	define SampColorSampler SampSourceTexture
 #	if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
 #		if defined(PHYSICAL_SKY)
-#			include "PhysicalSky/Common.hlsli"
-#			include "PhysicalSky/Lightning.hlsli"
+#			include "Common/PhysicalSky/Common.hlsli"
+#			include "Common/PhysicalSky/Lightning.hlsli"
 #		endif
 #		if defined(EXP_HEIGHT_FOG)
 #			include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
@@ -96,7 +100,7 @@ cbuffer PerGeometry : register(b2)
 /** @brief Camera-relative world position of the scene at a full-resolution pixel. */
 float3 ScenePosition(float2 pixel)
 {
-	const float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(pixel * SharedData::BufferDim.zw);
+	const float2 uv = pixel * SharedData::BufferDim.zw;
 	const float depth = TexSceneDepth.Load(int3(pixel, 0));
 	float4 position = mul(FrameBuffer::CameraViewProjInverse, float4(2.0 * float2(uv.x, 1.0 - uv.y) - 1.0, depth, 1.0));
 	return position.xyz / position.w;
@@ -129,9 +133,9 @@ float CloudBaseHeight()
 }
 
 #	if defined(CURTAINS_TRACE)
-float4 main(VS_OUTPUT input) : SV_Target0
+float4 TraceCurtains(float2 position2D)
 {
-	const float2 pixel = min(input.Position.xy * RainCurtains::Scale, SharedData::BufferDim.xy - 1.0);
+	const float2 pixel = min(position2D * RainCurtains::Scale, SharedData::BufferDim.xy - 1.0);
 	const float3 scene = ScenePosition(pixel);
 	const float3 direction = normalize(scene);
 	const float horizontal = length(direction.xy);
@@ -202,13 +206,21 @@ float4 main(VS_OUTPUT input) : SV_Target0
 	const float4 clip = mul(FrameBuffer::CameraPreviousViewProjUnjittered, float4(position + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz, 1.0));
 	const float2 previousUV = clip.xy / max(clip.w, 1e-6) * float2(0.5, -0.5) + 0.5;
 	if (SharedData::ResetHistory == 0u && clip.w > 0.0 && all(previousUV > 0.0) && all(previousUV < 1.0)) {
-		const float3 history = TexCurtains.SampleLevel(SampCurtains, FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(previousUV), 0).xyz;
+		// The texture is rounded up to whole texels, so it reaches past the screen's right and bottom edges
+		float2 tracedSize;
+		TexCurtains.GetDimensions(tracedSize.x, tracedSize.y);
+		const float2 screenShare = SharedData::BufferDim.xy / (RainCurtains::Scale * tracedSize);
+		const float3 history = TexCurtains.SampleLevel(SampCurtains, FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(previousUV) * screenShare, 0).xyz;
 		if (all(isfinite(history))) {
 			const float sameEnd = exp(-RainCurtains::DepthSharpness * abs(log(max(history.z, 1e-3) / max(farEnd, 1e-3))));
-			traced = lerp(traced, history.xy, RainCurtains::HistoryWeight * sameEnd);
+			traced = lerp(traced, history.xy, RainPass.HistoryWeight * sameEnd);
 		}
 	}
 	return float4(traced, farEnd, 0.0);
+}
+
+[numthreads(8, 8, 1)] void main(uint2 texel : SV_DispatchThreadID) {
+	CurtainsRW[texel] = TraceCurtains(float2(texel) + 0.5);
 }
 #	endif
 
@@ -317,7 +329,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 	// Never more haze than the sky beside it, so it can't wash out paler.
 	// Air only: the screen-space clouds cover the sky but not terrain, which would cut curtains along ridge lines
 	if (SharedData::PostWaterComposite) {
-		const float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.Position.xy * SharedData::BufferDim.zw);
+		const float2 uv = input.Position.xy * SharedData::BufferDim.zw;
 		const ViewAtmosphere::Medium medium = ViewMedium::SampleViewMedium(direction * rayLength, uv, SampSourceTexture, false, RainCurtains::CloudBlend);
 		color = ColorManagement::SceneColor::ScaleAndAddLinear(color, medium.transmittance, medium.luminance);
 	}

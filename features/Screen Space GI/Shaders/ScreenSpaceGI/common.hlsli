@@ -20,57 +20,41 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 
+#include "Common/ConstantFields.hlsli"
 #include "Common/Math.hlsli"
+#include "Common/OrgResources.hlsli"
 #include "Common/SharedData.hlsli"
+#include "ScreenSpaceGI/Constants.hlsli"
 
-cbuffer SSGICB : register(b1)
+// SSGI's per-frame constants, read as SsgiFrame.<name>: a constant buffer view of the frame's latch region. Each shader lists
+// X(EXTERN, SSGIConstants, SsgiConstants, 1) for its handle.
+struct SSGIConstants
 {
-	float4x4 PrevInvViewMat;
-	float4 NDCToViewMul;
-	float4 NDCToViewAdd;
-
-	float2 TexDim;
-	float2 RcpTexDim;
-	float2 FrameDim;
-	float2 RcpFrameDim;
-
-	float pad0;
-
-	uint NumSlices;
-	uint NumSteps;
-
-	float MinScreenRadius;
-	float AORadius;
-	float GIRadius;
-	float EffectRadius;
-	float Thickness;
-	float2 DepthFadeRange;
-	float DepthFadeScaleConst;
-
-	float GISaturation;
-	float GIDistanceCompensation;
-	float GICompensationMaxDist;
-	float pad1;
-
-	float AOPower;
-	float GIStrength;
-
-	float DepthDisocclusion;
-	float NormalDisocclusion;
-	uint MaxAccumFrames;
-
-	float BlurRadius;
-	float DistanceNormalisation;
-	float2 pad;
+	SSGI_CONSTANT_FIELDS(CONSTANT_FIELD, CONSTANT_FIELD_ARRAY)
 };
+
+struct SSGIConstantBuffer
+{
+	SSGIConstants frame;
+};
+
+ORG_RESOURCE(CBUFFER, SSGIConstantBuffer, SsgiConstants, 1)
+// Read once for the whole shader. DXC leaves fields undefined in a static copied from the buffer itself, so the copy is of a member.
+static const SSGIConstants SsgiFrame = ORG_CB(SsgiConstants).frame;
+
+/** The previous frame's inverse view matrix. The rows C++ writes, read as columns. */
+float4x4 SsgiPrevInvViewMat()
+{
+	return transpose(SsgiFrame.PrevInvViewMat);
+}
 
 float ResolveAO(float x)
 {
-	return 1 - pow(max(1 - x, 1e-6), AOPower);
+	return 1 - pow(max(1 - x, 1e-6), SsgiFrame.AOPower);
 }
 
-SamplerState samplerPointClamp : register(s0);
-SamplerState samplerLinearClamp : register(s1);
+ORG_RESOURCE(SAMPLER, SamplerState, samplerPointClamp, 0)
+ORG_RESOURCE(SAMPLER, SamplerState, samplerLinearClamp, 1)
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -99,24 +83,52 @@ float4 filterInf(float4 v) { return float4(filterInf(v.x), filterInf(v.y), filte
 #	define RES_MIP 1
 #	define READ_DEPTH(tex, px) tex.Load(int3(px, RES_MIP))
 #	define FULLRES_LOAD(tex, px, texCoord, samp) tex.SampleLevel(samp, texCoord, 0)
-#	define OUT_FRAME_DIM (FrameDim * 0.5)
-#	define RCP_OUT_FRAME_DIM (RcpFrameDim * 2)
+#	define OUT_FRAME_DIM (SsgiFrame.FrameDim * 0.5)
+#	define RCP_OUT_FRAME_DIM (SsgiFrame.RcpFrameDim * 2)
 #	define OUT_FRAME_SCALE (frameScale * 0.5)
 #elif defined(QUARTER_RES)
 #	define RES_MIP 2
 #	define READ_DEPTH(tex, px) tex.Load(int3(px, RES_MIP))
 #	define FULLRES_LOAD(tex, px, texCoord, samp) tex.SampleLevel(samp, texCoord, 0)
-#	define OUT_FRAME_DIM (FrameDim * 0.25)
-#	define RCP_OUT_FRAME_DIM (RcpFrameDim * 4)
+#	define OUT_FRAME_DIM (SsgiFrame.FrameDim * 0.25)
+#	define RCP_OUT_FRAME_DIM (SsgiFrame.RcpFrameDim * 4)
 #	define OUT_FRAME_SCALE (frameScale * 0.25)
 #else
 #	define RES_MIP 0
 #	define READ_DEPTH(tex, px) tex[px]
 #	define FULLRES_LOAD(tex, px, texCoord, samp) tex[px]
-#	define OUT_FRAME_DIM FrameDim
-#	define RCP_OUT_FRAME_DIM RcpFrameDim
+#	define OUT_FRAME_DIM SsgiFrame.FrameDim
+#	define RCP_OUT_FRAME_DIM SsgiFrame.RcpFrameDim
 #	define OUT_FRAME_SCALE frameScale
 #endif
+
+/**
+* The last texel every internal-size pass writes. OUT_FRAME_DIM ends mid-texel when the render size is odd. Past this texel a
+* texture holds an earlier frame's values, or another pass's data where the memory is shared, so reads clamp to it.
+*/
+uint2 OutFrameLastTexel()
+{
+	return max(uint2(OUT_FRAME_DIM), 1) - 1;
+}
+
+/*
+* The size of the chain's internal-size textures of one mip, as InternalSize in ScreenSpaceGIPasses.cpp. INTERNAL_FRAME_SCALE maps a UV
+* over the internal frame to a UV of these textures, as OUT_FRAME_SCALE does for render-size ones.
+*/
+#define INTERNAL_TEX_DIM float2(max(uint2(SsgiFrame.FrameDim) >> RES_MIP, 1))
+#define RCP_INTERNAL_TEX_DIM (1.0 / INTERNAL_TEX_DIM)
+#define INTERNAL_FRAME_SCALE (OUT_FRAME_DIM * RCP_INTERNAL_TEX_DIM)
+
+/** The size of a mip chain that holds a frame of dim, as ChainSize in ScreenSpaceGIPasses.cpp: the prefilters' whole groups of 16 texels. */
+float2 ChainSize(float2 dim)
+{
+	return float2((uint2(dim) + 15) & ~15u);
+}
+
+// From a UV over the frame to a UV of the working depth (render size), and of the normal and radiance chains (internal size). Every mip
+// of a chain is exactly half the one before it, so one scale fits them all.
+#define DEPTH_CHAIN_SCALE (SsgiFrame.FrameDim / ChainSize(SsgiFrame.FrameDim))
+#define INTERNAL_CHAIN_SCALE (OUT_FRAME_DIM / ChainSize(INTERNAL_TEX_DIM))
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -124,7 +136,7 @@ float4 filterInf(float4 v) { return float4(filterInf(v.x), filterInf(v.y), filte
 float3 ScreenToViewPosition(const float2 screenPos, const float viewspaceDepth)
 {
 	float3 ret;
-	ret.xy = (NDCToViewMul.xy * screenPos.xy + NDCToViewAdd.xy) * viewspaceDepth;
+	ret.xy = (SsgiFrame.NDCToViewMul.xy * screenPos.xy + SsgiFrame.NDCToViewAdd.xy) * viewspaceDepth;
 	ret.z = viewspaceDepth;
 	return ret;
 }

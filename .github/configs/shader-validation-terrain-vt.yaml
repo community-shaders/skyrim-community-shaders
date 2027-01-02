@@ -1,11 +1,8 @@
 # Lighting and Utility permutations compiled with EM_TERRAIN_VT (Extended Materials terrain virtual texture).
-# Hand-written: shader-validation.yaml is generated from game logs and carries no EM_TERRAIN_VT variant.
-# The terrain virtual texture headers declare their own registers next to those of the features below, so
-# every feature that shares Lighting is enabled here to surface register clashes. TRUE_PBR is set per
+# shader-validation.yaml has no variant with it. The terrain virtual texture headers declare their own registers next to those
+# of the features below, so every feature that shares Lighting is enabled here to surface register clashes. TRUE_PBR is set per
 # entry because LOD terrain never takes it (TruePBR.cpp).
 x-features: &features
-    - D3DCOMPILE_DEBUG
-    - D3DCOMPILE_SKIP_OPTIMIZATION
     - EM_TERRAIN_VT
     - CLOUD_SHADOWS
     - CS_HAIR
@@ -98,8 +95,7 @@ shaders:
     - file: Utility.hlsl
       configs:
           VSHADER:
-              common_defines:
-                  [D3DCOMPILE_DEBUG, D3DCOMPILE_SKIP_OPTIMIZATION, EM_TERRAIN_VT, TREE_WIND]
+              common_defines: [EM_TERRAIN_VT, TREE_WIND]
               entries:
                   - entry: Utility:Vertex:1
                     defines: [VSHADER, SHADOWSPLITCOUNT=3, LOD_LANDSCAPE, RENDER_DEPTH]

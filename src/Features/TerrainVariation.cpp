@@ -1,10 +1,9 @@
 #include "TerrainVariation.h"
 #include "../Util.h"
-#include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "Menu/Fonts.h"
-#include "State.h"
+#include "Snapshot/EngineReads.h"
 
 #include <cctype>
 
@@ -81,7 +80,7 @@ namespace
 
 void TerrainVariation::DataLoaded()
 {
-	auto dataHandler = RE::TESDataHandler::GetSingleton();
+	auto dataHandler = CS_ENGINE_READ(Data, RE::TESDataHandler::GetSingleton());
 	if (dataHandler == nullptr) {
 		logger::warn("TerrainVariation: No data handler, landscape texture path list unavailable; mesh support will not match any meshes");
 		return;
@@ -95,7 +94,6 @@ void TerrainVariation::DataLoaded()
 	landscapeDiffuseFileNames.clear();
 	meshTextureCache.clear();
 	meshTextureKeepAlive.clear();
-	meshTextureGeneration.fetch_add(1, std::memory_order_release);
 
 	auto addTextureSet = [this](RE::BGSTextureSet* textureSet) {
 		if (textureSet == nullptr) {
@@ -155,83 +153,6 @@ bool TerrainVariation::IsLandscapeDiffuseTexture(const RE::BSFixedString& a_name
 	}
 
 	return it->second;
-}
-
-void TerrainVariation::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
-{
-	auto& descriptor = globals::state->permutationData.ExtraFeatureDescriptor;
-	descriptor &= ~uint(State::ExtraFeatureDescriptors::TVMeshVariation);
-
-	if (!loaded || settings.enableMeshSupport == 0 || a_pass == nullptr || a_pass->geometry == nullptr) {
-		return;
-	}
-
-	auto& runtimeData = a_pass->geometry->GetGeometryRuntimeData();
-
-	// Alpha tested draws are foliage cards and decals, where shifting UVs would be destructive
-	auto& property0 = runtimeData.alphaProperty;
-	if (property0 && property0->GetRTTI() == globals::rtti::NiAlphaPropertyRTTI.get() && static_cast<RE::NiAlphaProperty*>(property0.get())->GetAlphaTesting()) {
-		return;
-	}
-
-	auto& property1 = runtimeData.shaderProperty;
-	auto lightProperty = property1 && property1->GetRTTI() == globals::rtti::BSLightingShaderPropertyRTTI.get() ? static_cast<RE::BSLightingShaderProperty*>(property1.get()) : nullptr;
-	if (lightProperty == nullptr) {
-		return;
-	}
-
-	using enum RE::BSShaderProperty::EShaderPropertyFlag;
-	if (lightProperty->flags.any(kMultiTextureLandscape, kLODLandscape, kDecal, kDynamicDecal)) {
-		return;
-	}
-
-	// Offsetting a UV only makes sense under wrap addressing
-	auto material = static_cast<const RE::BSLightingShaderMaterialBase*>(lightProperty->GetBaseMaterial());
-	if (material == nullptr || material->textureClampMode != static_cast<std::int32_t>(RE::BSGraphics::TextureAddressMode::kWrapSWrapT)) {
-		return;
-	}
-
-	auto baseTexture = lightProperty->GetBaseTexture();
-	if (baseTexture == nullptr) {
-		return;
-	}
-
-	const char* key = baseTexture->name.c_str();
-	const uint32_t generation = meshTextureGeneration.load(std::memory_order_acquire);
-	if (key != lastMeshTextureKey || generation != lastMeshTextureGeneration) {
-		lastMeshTextureResult = IsLandscapeDiffuseTexture(baseTexture->name);
-		lastMeshTextureKey = key;
-		lastMeshTextureGeneration = generation;
-	}
-	if (lastMeshTextureResult) {
-		descriptor |= uint(State::ExtraFeatureDescriptors::TVMeshVariation);
-	}
-}
-
-struct TerrainVariation::Hooks
-{
-	struct BSLightingShader_SetupGeometry
-	{
-		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
-		{
-			globals::features::terrainVariation.BSLightingShader_SetupGeometry(Pass);
-			func(This, Pass, RenderFlags);
-		}
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	static void Install()
-	{
-		stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
-		logger::info("TerrainVariation: Installed hooks - BSLightingShader_SetupGeometry");
-	}
-};
-
-void TerrainVariation::PostPostLoad()
-{
-	Hooks::Install();
-
-	logger::info("TerrainVariation: Feature initialized");
 }
 
 void TerrainVariation::LoadSettings(json& o_json)

@@ -6,13 +6,18 @@ struct LightningSegment
 	float4 start;
 	float4 end;
 };
-StructuredBuffer<LightningSegment> LightningSegments : register(t94);
-RWStructuredBuffer<float4> LightningCandidates : register(u4);
-Texture2D<float2> LightningResolvedMask : register(t95);
-TextureCube<float2> LightningResolvedCubeMask : register(t95);
-RWTexture2D<float4> RWLightningChannels : register(u4);
-RWTexture2D<float4> RWLightningColor : register(u5);
-RWTexture2DArray<float4> RWLightningCubeColor : register(u5);
+// LightningSegment at a 32-byte stride, lightningControl.z of them (at most 128).
+struct OrgLightningSegments
+{
+	LightningSegment operator[](uint a_index) { return OrgLatch_LightningSegments.Load<LightningSegment>(OrgOffset_LightningSegments + a_index * 32u); }
+};
+static OrgLightningSegments LightningSegments;
+ORG_HEADER_UAV(RWStructuredBuffer<float4>, LightningCandidates, 4)
+ORG_HEADER_SRV(Texture2D<float2>, LightningResolvedMask, 95)
+ORG_HEADER_SRV(TextureCube<float2>, LightningResolvedCubeMask, 95)
+ORG_HEADER_UAV(RWTexture2D<float4>, RWLightningChannels, 4)
+ORG_HEADER_UAV(RWTexture2D<float4>, RWLightningColor, 5)
+ORG_HEADER_UAV(RWTexture2DArray<float4>, RWLightningCubeColor, 5)
 
 float LightningHash(float value)
 {
@@ -96,7 +101,9 @@ float LightningChannelTransmission(float3 direction, float distance)
 
 float4 LightningChannel(float3 direction, float sceneDistance, float footprint, float intensity)
 {
-	if (!Lightning::HasSource() || intensity <= 0.0)
+	// One relational test: an early return behind an || with a negation miscompiles on AMD RDNA2.
+	const float sourceIntensity = Lightning::HasSource() ? intensity : 0.0;
+	if (sourceIntensity <= 0.0)
 		return 0.0;
 	float energy = 0.0, depth = 0.0, strongest = 0.0;
 	const float3 eye = FrameBuffer::CameraPosAdjust.xyz;
@@ -154,7 +161,7 @@ float4 LightningChannel(float3 direction, float sceneDistance, float footprint, 
 	                                                        SharedData::GetScreenDepth(deviceDepth) / max(abs(mul(FrameBuffer::CameraView, float4(ray, 0)).z), 1e-6);
 	const float footprint = 2.0 / max(abs(FrameBuffer::CameraProj[1][1]) * info.activeFrameDim.y, 1.0);
 	float4 channel = LightningChannel(ray, sceneDistance, footprint, SharedData::physSkyData.lightningColorIntensity.w);
-	if (!ViewAtmosphere::Enabled() && channel.a > 0.0)
+	if (!CloudAirFromViewAtmosphere() && channel.a > 0.0)
 		channel.rgb *= SampleCloudAerialPerspective(ray, DecodeCloudDepth(channel.a), 0.0).a;
 	RWLightningChannels[pixel] = float4(min(channel.rgb, 65504.0), channel.a);
 }

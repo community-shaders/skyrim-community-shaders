@@ -23,6 +23,7 @@
 #include <bit>
 #include <optional>
 #include <ranges>
+#include <utility>
 
 namespace FrameAnchors
 {
@@ -945,7 +946,9 @@ namespace FrameAnchors
 			const StagingScope scope{ state, d };
 			state.stagedFrame[d] = frame.frame;
 			UpdateStagesOpen(state);
+			const auto outer = std::exchange(state.commitStage, d);
 			a_write();
+			state.commitStage = outer;
 			return true;
 		}
 		return false;
@@ -1071,6 +1074,7 @@ namespace FrameAnchors
 			if (state.frameRecording[d])
 				OpenInputs(state, d, a_frame.slot);
 		}
+		DropRetired(state);
 		for (std::uint32_t d = 0; d < kDeclared; ++d) {
 			ZoneScopedN("CS.Anchors.UpdateKey");
 			UpdateKey(state, d, a_frame.Holds(static_cast<SegmentId>(d)), a_frame);

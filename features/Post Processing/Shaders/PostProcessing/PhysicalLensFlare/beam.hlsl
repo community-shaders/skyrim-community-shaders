@@ -1,44 +1,29 @@
+// The draw is not indexed: the vertex stage makes its index from SV_VertexID. The band and area layer are push constants.
+#include "PostProcessing/PhysicalLensFlare/resources.hlsli"
+#define PHYSICAL_LENS_BEAM_RESOURCES(X)          \
+	X(SRV, StructuredBuffer<float4>, Rays, 0)    \
+	X(SRV, StructuredBuffer<Source>, Sources, 1) \
+	X(SRV, StructuredBuffer<Job>, Jobs, 3)       \
+	X(SRV, StructuredBuffer<Bundle>, Bundles, 4) \
+	X(SRV, Texture2D<float4>, ApertureField, 5)  \
+	X(SAMPLER, SamplerState, ApertureSampler, 0)
+struct GhostChannelConstants
+{
+	uint RenderChannel, CoarsePass;
+	float2 ChannelPadding;
+};
+#define PHYSICAL_LENS_BEAM_ORG_RESOURCES(X) \
+	X(PUSH, GhostChannelConstants, GhostChannel, 5)
+ORG_PUSH_BLOCK(PHYSICAL_LENS_OPTICS_RESOURCES(ORG_HANDLE) PHYSICAL_LENS_BEAM_RESOURCES(ORG_HANDLE) PHYSICAL_LENS_BEAM_ORG_RESOURCES(ORG_HANDLE))
 #include "PostProcessing/PhysicalLensFlare/optics.hlsli"
 #ifdef PHYSICAL_LENS_AREA_LAYERS
 #	include "PostProcessing/PhysicalLensFlare/area.hlsli"
 #endif
-StructuredBuffer<float4> Rays : register(t0);
-#ifdef PHYSICAL_LENS_COMPACT_BEAMS
-StructuredBuffer<uint> RasterQuads : register(t6);
-#endif
-StructuredBuffer<Source> Sources : register(t1);
-StructuredBuffer<Job> Jobs : register(t3);
-StructuredBuffer<Bundle> Bundles : register(t4);
-Texture2D<float4> ApertureField : register(t5);
-SamplerState ApertureSampler : register(s0);
-#ifdef PHYSICAL_LENS_GATHER
-static const uint CoarsePass = 0;
-#else
-cbuffer GhostChannel : register(b5)
-{
-	uint RenderChannel, CoarsePass;
-	float2 ChannelPadding;
-}
-#endif
+PHYSICAL_LENS_BEAM_RESOURCES(ORG_RESOURCE)
+PHYSICAL_LENS_BEAM_ORG_RESOURCES(ORG_RESOURCE)
+static uint RenderChannel = GhostChannel.RenderChannel;
+static uint CoarsePass = GhostChannel.CoarsePass;
 static const uint RayPlane = PathsPerSource * 3 * Vertices;
-#ifdef PHYSICAL_LENS_GATHER
-struct Vertex
-{
-	float4 Position;
-	float Valid;
-	float3 Aperture;
-	float Irradiance;
-	float2 Kernel;
-	float2 PointCoverage;
-	float3 WaveMip;
-	float2 BoxSigma;
-	float2 ClipSigma;
-	float4 ExtraApertures;
-	float4 CellEdges;
-	float2 ExtraStops;
-	float VioletGain;
-};
-#else
 struct Vertex
 {
 	float4 Position: SV_Position;
@@ -55,43 +40,24 @@ struct Vertex
 	nointerpolation float2 ExtraStops: TEXCOORD7;
 	nointerpolation float VioletGain: TEXCOORD8;
 };
-#endif
 
 float Cross(float2 a, float2 b) { return a.x * b.y - a.y * b.x; }
-#ifdef PHYSICAL_LENS_GATHER
-#	define RETURN_BEAM return
-void BeamVertex(uint vertex, uint instance, uint band, uint cellStep, out Vertex output)
+#ifdef PHYSICAL_LENS_AREA_LAYERS
+#	define RETURN_BEAM                                                              \
+		{                                                                            \
+			output.Position.xy = AreaRasterPosition(output.Position.xy, CoarsePass); \
+			return output;                                                           \
+		}
 #else
-#	ifdef PHYSICAL_LENS_AREA_LAYERS
-#		define RETURN_BEAM                                                              \
-			{                                                                            \
-				output.Position.xy = AreaRasterPosition(output.Position.xy, CoarsePass); \
-				return output;                                                           \
-			}
-#	else
-#		define RETURN_BEAM return output
-#	endif
-Vertex VSMain(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
+#	define RETURN_BEAM return output
 #endif
+Vertex VSMain(uint vertexId : SV_VertexID, uint instance : SV_InstanceID)
 {
-#ifndef PHYSICAL_LENS_GATHER
+	// Two triangles per quad of four vertices.
+	static const uint quadCorner[6] = { 0, 1, 2, 2, 1, 3 };
+	uint vertex = vertexId / 6 * 4 + quadCorner[vertexId % 6];
 	uint band = RenderChannel;
-	uint cellStep = 1;
-#endif
-#ifdef PHYSICAL_LENS_COMPACT_BEAMS
-	uint packed = RasterQuads[band * (1 + 2 * (Grid - 1) * (Grid - 1)) * PathsPerSource + instance];
-	instance = packed >> 14;
-	uint quad = packed & 16383;
-	if (quad > 0) {
-		uint cells = uint(Jobs[instance].Padding) - 1;
-		uint localCell = (quad - 1) / 2;
-		uint paddedCell = (localCell / cells) * (Grid - 1) + localCell % cells;
-		vertex += 4 + paddedCell * 8 + ((quad - 1) % 2) * 4;
-	}
-#endif
-#ifndef PHYSICAL_LENS_GATHER
 	Vertex output;
-#endif
 	output = (Vertex)0;
 	output.Position.w = 1;
 	output.Valid = -1;
@@ -104,7 +70,8 @@ Vertex VSMain(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 	if (job.Weight <= 0)
 #else
 	float areaWeight = 1;
-	if (CoarsePass != 0 || job.Weight <= 0)
+	// One compare, for AMD's equality miscompile (docs/development/shader-rules.md).
+	if ((CoarsePass != 0 ? 0 : job.Weight) <= 0)
 #endif
 		RETURN_BEAM;
 	if (vertex < 4) {
@@ -136,11 +103,11 @@ Vertex VSMain(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 	if (areaWeight <= 0)
 		RETURN_BEAM;
 	uint2 xy = uint2(cell % (Grid - 1), cell / (Grid - 1));
-	if (any(xy + cellStep >= grid) || bundle.Covariance.w >= 1 || bundle.CenterFlux.w <= 0)
+	if (any(xy + 1 >= grid) || bundle.Covariance.w >= 1 || bundle.CenterFlux.w <= 0)
 		RETURN_BEAM;
 	uint base = (instance * 3 + band) * Vertices;
 	uint start = base + xy.y * grid + xy.x;
-	uint indices[4] = { start, start + cellStep, start + grid * cellStep, start + grid * cellStep + cellStep };
+	uint indices[4] = { start, start + 1, start + grid, start + grid + 1 };
 	float4 hits[4], powers[4];
 	bool valid = true;
 	[unroll] for (uint i = 0; i < 4; ++i)
@@ -174,7 +141,8 @@ Vertex VSMain(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 	float2 dx = .5 * (hits[1].xy - hits[0].xy + hits[3].xy - hits[2].xy) * pixelScale;
 	float2 dy = .5 * (hits[2].xy - hits[0].xy + hits[3].xy - hits[1].xy) * pixelScale;
 	float3 covariance = float3(dx * dx + dy * dy, dx.x * dx.y + dy.x * dy.y) / 12;
-	float minor = .5 * (covariance.x + covariance.y - sqrt(max(pow(covariance.x - covariance.y, 2) + 4 * covariance.z * covariance.z, 0)));
+	float spread = covariance.x - covariance.y;
+	float minor = .5 * (covariance.x + covariance.y - sqrt(max(spread * spread + 4 * covariance.z * covariance.z, 0)));
 	float2 spectral = .25 * (Rays[indices[0] + 3 * RayPlane].yz + Rays[indices[1] + 3 * RayPlane].yz + Rays[indices[2] + 3 * RayPlane].yz + Rays[indices[3] + 3 * RayPlane].yz);
 	Source source = Sources[job.SourceIndex];
 	float magnification = Paths[job.PathIndex].SensorMap.y / FocalLength;
@@ -319,13 +287,6 @@ float ApertureClearance(float2 p)
 		clearance = CameraIrisClearance(p, Blades, Rotation, BladeCurvature);
 	return clearance;
 }
-struct GhostColor
-{
-	float Band: SV_Target0;
-	float Violet: SV_Target1;
-};
-
-#ifndef PHYSICAL_LENS_GATHER
 float ShadeGhost(Vertex input)
 {
 	bool isPoint = input.PointCoverage.x < 0;
@@ -392,16 +353,6 @@ float PSMain(Vertex input) :
 {
 	return ShadeGhost(input);
 }
-GhostColor PSViolet(Vertex input)
-{
-	GhostColor output;
-	output.Band = ShadeGhost(input);
-	// Keep the short-wave red response at its blue beam position instead of
-	// inventing an intermediate position by averaging separated spectral lobes.
-	output.Violet = output.Band * input.VioletGain;
-	return output;
-}
-
 float4 PSArea(Vertex input) : SV_Target0
 {
 	float value = ShadeGhost(input);
@@ -409,11 +360,10 @@ float4 PSArea(Vertex input) : SV_Target0
 	                                                                          float4(value * input.VioletGain, 0, value, 0);
 }
 
+// The short-wave red response stays at its blue beam position. Averaging separated spectral lobes would invent one between.
 float2 PSPackedViolet(Vertex input) :
 	SV_Target0
 {
 	float value = ShadeGhost(input);
 	return float2(value, value * input.VioletGain);
 }
-
-#endif

@@ -523,12 +523,4 @@ namespace DCLF::Features::ShadowMask::Native
 		auto* node0 = CS_ENGINE_READ(ShaderManagerState, RE::BSShaderManager::State::GetSingleton()).shadowSceneNode[0];
 		return Shadows::Native::ReadSun(node0 ? reinterpret_cast<const RE::BSShadowLight*>(node0->GetRuntimeData().sunShadowDirLight) : nullptr);
 	}
-
-	bool DrawsSun(std::span<const Light> a_lights)
-	{
-		return std::ranges::any_of(a_lights, [](const Light& a_light) {
-			return a_light.kind == LightKind::Directional && !a_light.descriptors.empty() && a_light.descriptors[0].target == RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM &&
-			       Shadows::Native::DrewMaps(a_light.light);
-		});
-	}
 }

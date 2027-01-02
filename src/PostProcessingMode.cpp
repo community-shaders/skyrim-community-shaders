@@ -7,7 +7,6 @@
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "Presets/UnifiedPresetCatalog.h"
-#include "ShaderCache.h"
 #include "State.h"
 #include "Utils/UI.h"
 
@@ -140,8 +139,29 @@ namespace PostProcessingMode
 		const Mode mode = IsAvailable(chosen) ? chosen : ResolveDefaultMode();
 		heldMode = mode != chosen ? std::optional(chosen) : std::nullopt;
 		Apply(mode);
+		logger::info("Post Processing Mode: {} (chosen {})", magic_enum::enum_name(mode), magic_enum::enum_name(chosen));
 		pendingMode.reset();
 		resolved = true;
+	}
+
+	void LeaveEffects11()
+	{
+		// The switch takes more than a frame, and each of them asks.
+		if (heldMode == Mode::Effects11)
+			return;
+		heldMode = Mode::Effects11;
+		const Mode mode = ResolveDefaultMode();
+		Apply(mode);
+		logger::info("Post Processing Mode: {} (chosen Effects11, whose preset does not work)", magic_enum::enum_name(mode));
+	}
+
+	void ReturnHeld()
+	{
+		if (!heldMode || !IsAvailable(*heldMode))
+			return;
+		const Mode mode = *heldMode;
+		Set(mode);
+		logger::info("Post Processing Mode: {} (chosen, and available again)", magic_enum::enum_name(mode));
 	}
 
 	void ApplyReloaded()
@@ -173,8 +193,6 @@ namespace PostProcessingMode
 		const float rowTop = ImGui::GetCursorPosY();
 		if (Util::SegmentedControl("PostProcessingMode", labels.data(), count, selected) && modes[selected] != current) {
 			Set(modes[selected]);
-			// Every pipeline change reloads the shader cache.
-			globals::shaderCache->SetRecachePending(true);
 			// The segmented control does not flag an ImGui edit, so the overlay's check never sees this change.
 			globals::state->CheckCoreSettingsChanged();
 		}

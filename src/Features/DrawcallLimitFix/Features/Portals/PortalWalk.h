@@ -41,9 +41,8 @@ namespace DCLF
 			std::vector<Program> rooms;                         // by roomKeys
 			std::vector<const void*> accumulated;               // rooms the walk popped (multiBoundRoomAccumList), in order
 			ankerl::unordered_dense::set<const void*> crossed;  // the crossed portals' shared nodes
-			// The main walk's: the camera's near-plane centre, and the camera's room (RunMain), null in unbound space.
-			std::array<float, 3> nearPoint{};
-			const void* cameraRoom = nullptr;
+			std::array<float, 3> nearPoint{};                   // the main walk's: the camera's near-plane centre
+			const void* cameraRoom = nullptr;                   // the camera's room, or the light's (RunMain, RunLight), null in unbound space
 			// By the graph's shared nodes: each frustum, and whether a popped room has the node's portal. EncodeMain's.
 			std::vector<Program> shared;
 			std::vector<std::uint8_t> sharedReached;
@@ -66,8 +65,11 @@ namespace DCLF
 		 * the camera's room so far, or null: as the engine's (AE 13408), the walk starts there alone while that room holds the near-plane centre.
 		 */
 		void RunMain(const Portals::GraphCopy& a_graph, const std::byte* a_camera, const void* a_cameraRoom);
-		/** @brief A portal-strict light's walk on RunMain's graph, from its camera's bytes and a_edgeFlags. After RunMain. */
-		void RunLight(const std::byte* a_camera, const Sphere& a_sphere, const EdgeFlags& a_edgeFlags);
+		/**
+		 * @brief A portal-strict light's walk on RunMain's graph, from its camera's bytes and a_edgeFlags. After RunMain. a_lightRoom is the light's
+		 * room so far, or null: where rooms overlap, the walk starts there before the others.
+		 */
+		void RunLight(const std::byte* a_camera, const Sphere& a_sphere, const EdgeFlags& a_edgeFlags, const void* a_lightRoom);
 		/** @brief The last run's. */
 		const Frame& Current() const { return frame; }
 		/** @brief The edge flags as the last run left them. The walk no longer has them. */

@@ -1,12 +1,12 @@
 #ifndef PHYSICAL_SKY_CLOUD_BLUR_HLSLI
 #define PHYSICAL_SKY_CLOUD_BLUR_HLSLI
 
-Texture2D<float> TexCloudResultTr : register(t29);
-Texture2D<float4> TexCloudResultLum : register(t30);
-Texture2D<float4> TexCloudResultAux : register(t31);
-RWTexture2D<float> RWTexFilteredTr : register(u3);
-RWTexture2D<float4> RWTexFilteredLum : register(u4);
-RWTexture2D<float4> RWTexFilteredAux : register(u5);
+ORG_HEADER_SRV(Texture2D<float>, TexCloudResultTr, 29)
+ORG_HEADER_SRV(Texture2D<float4>, TexCloudResultLum, 30)
+ORG_HEADER_SRV(Texture2D<float4>, TexCloudResultAux, 31)
+ORG_HEADER_UAV(RWTexture2D<float>, RWTexFilteredTr, 3)
+ORG_HEADER_UAV(RWTexture2D<float4>, RWTexFilteredLum, 4)
+ORG_HEADER_UAV(RWTexture2D<float4>, RWTexFilteredAux, 5)
 
 [numthreads(8, 8, 1)] void filterCloudWideFast(uint2 pixel : SV_DispatchThreadID) {
 	const int2 maximum = int2(VolumetricCloudBuffer[0].activeFrameDim) - 1;
@@ -59,15 +59,28 @@ RWTexture2D<float4> RWTexFilteredAux : register(u5);
 #ifndef CLOUD_BLUR_RADIUS
 #	define CLOUD_BLUR_RADIUS 1
 #endif
+// Nine texels are cheaper to read from the textures, 25 from groupshared memory.
+#if CLOUD_BLUR_RADIUS == 1
+#	define CLOUD_FILTER_DEPTH(a_offset) TexCloudResultAux[clamp(int2(pixel) + a_offset, 0, maximum)].y
+#	define CLOUD_FILTER_TR(a_offset) TexCloudResultTr[clamp(int2(pixel) + a_offset, 0, maximum)]
+#	define CLOUD_FILTER_LUM(a_offset) TexCloudResultLum[clamp(int2(pixel) + a_offset, 0, maximum)]
+#else
 static const uint CloudFilterWidth = 8u + 2u * CLOUD_BLUR_RADIUS;
 static const uint CloudFilterCount = CloudFilterWidth * CloudFilterWidth;
 groupshared float CloudFilterTr[CloudFilterCount];
 groupshared float4 CloudFilterLum[CloudFilterCount];
-groupshared float4 CloudFilterAux[CloudFilterCount];
+groupshared float CloudFilterDepth[CloudFilterCount];
+#	define CLOUD_FILTER_INDEX(a_offset) uint(int(center) + (a_offset).y * int(CloudFilterWidth) + (a_offset).x)
+#	define CLOUD_FILTER_DEPTH(a_offset) CloudFilterDepth[CLOUD_FILTER_INDEX(a_offset)]
+#	define CLOUD_FILTER_TR(a_offset) CloudFilterTr[CLOUD_FILTER_INDEX(a_offset)]
+#	define CLOUD_FILTER_LUM(a_offset) CloudFilterLum[CLOUD_FILTER_INDEX(a_offset)]
+#endif
 
-[numthreads(8, 8, 1)] void filterCloud(uint2 pixel : SV_DispatchThreadID, uint2 thread : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+[numthreads(8, 8, 1)] void filterCloud(uint2 pixel : SV_DispatchThreadID, uint2 thread : SV_GroupThreadID, uint lane : SV_GroupIndex)
+{
 	const VolumetricCloudData info = VolumetricCloudBuffer[0];
 	const int2 maximum = int2(info.activeFrameDim) - 1;
+#if CLOUD_BLUR_RADIUS != 1
 	const int2 origin = int2(pixel - thread) - CLOUD_BLUR_RADIUS;
 	[unroll] for (uint load = 0u; load < (CloudFilterCount + 63u) / 64u; ++load)
 	{
@@ -77,13 +90,14 @@ groupshared float4 CloudFilterAux[CloudFilterCount];
 		const int2 samplePixel = clamp(origin + int2(index % CloudFilterWidth, index / CloudFilterWidth), 0, maximum);
 		CloudFilterTr[index] = TexCloudResultTr[samplePixel];
 		CloudFilterLum[index] = TexCloudResultLum[samplePixel];
-		CloudFilterAux[index] = TexCloudResultAux[samplePixel];
+		CloudFilterDepth[index] = TexCloudResultAux[samplePixel].y;
 	}
 	GroupMemoryBarrierWithGroupSync();
+	const uint center = (thread.y + CLOUD_BLUR_RADIUS) * CloudFilterWidth + thread.x + CLOUD_BLUR_RADIUS;
+#endif
 	if (any(pixel >= uint2(info.activeFrameDim)))
 		return;
-	const uint center = (thread.y + CLOUD_BLUR_RADIUS) * CloudFilterWidth + thread.x + CLOUD_BLUR_RADIUS;
-	const float4 metadata = CloudFilterAux[center];
+	const float4 metadata = TexCloudResultAux[pixel];
 	const float falloff = 1.0 - saturate(abs(metadata.x - 1.0) / 6.0);
 	const float radius = (pow(falloff, 4.0) * 0.67 + 0.33) * CLOUD_BLUR_RADIUS;
 	float4 color = 0.0;
@@ -94,8 +108,7 @@ groupshared float4 CloudFilterAux[CloudFilterCount];
 	{
 		[unroll] for (int x = -CLOUD_BLUR_RADIUS; x <= CLOUD_BLUR_RADIUS; ++x)
 		{
-			const uint sampleIndex = uint(int(center) + y * int(CloudFilterWidth) + x);
-			const float sceneDepth = CloudFilterAux[sampleIndex].y;
+			const float sceneDepth = CLOUD_FILTER_DEPTH(int2(x, y));
 			if (abs(sceneDepth - metadata.y) > 0.064)
 				continue;
 #if CLOUD_BLUR_RADIUS == 1
@@ -106,15 +119,15 @@ groupshared float4 CloudFilterAux[CloudFilterCount];
 			const float2 axisWeight = (saturate(1.0 - abs(float2(x, y) - radius)) + saturate(1.0 - abs(float2(x, y) + radius))) * 0.5;
 			const float weight = axisWeight.x * axisWeight.y;
 #endif
-			const float sampleTr = CloudFilterTr[sampleIndex];
+			const float sampleTr = CLOUD_FILTER_TR(int2(x, y));
 			transmittanceRange = float2(min(transmittanceRange.x, sampleTr), max(transmittanceRange.y, sampleTr));
 			transmittance += sampleTr * weight;
-			color += CloudFilterLum[sampleIndex] * weight;
+			color += CLOUD_FILTER_LUM(int2(x, y)) * weight;
 			weightSum += weight;
 		}
 	}
-	color = weightSum > 0.0 ? color / weightSum : CloudFilterLum[center];
-	RWTexFilteredTr[pixel] = weightSum > 0.0 ? clamp(transmittance / weightSum, transmittanceRange.x, transmittanceRange.y) : CloudFilterTr[center];
+	color = weightSum > 0.0 ? color / weightSum : TexCloudResultLum[pixel];
+	RWTexFilteredTr[pixel] = weightSum > 0.0 ? clamp(transmittance / weightSum, transmittanceRange.x, transmittanceRange.y) : TexCloudResultTr[pixel];
 	RWTexFilteredLum[pixel] = color;
 	RWTexFilteredAux[pixel] = metadata;
 }

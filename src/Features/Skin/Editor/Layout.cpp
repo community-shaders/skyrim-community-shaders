@@ -105,8 +105,7 @@ namespace
 
 std::string Skin::GetEditorSubtitle()
 {
-	std::lock_guard lock(mutex);
-	if (!editor.actor.get())
+	if (!editor.actor)
 		return {};
 	std::set<std::string> keys;
 	for (const auto& surface : editor.surfaces) {
@@ -121,7 +120,6 @@ std::string Skin::GetEditorSubtitle()
 
 void Skin::DrawEditorPageActions()
 {
-	std::lock_guard lock(mutex);
 	const float button = Util::IconButtonSize();
 	BrowserUI::RightAlign(button * 2.0f + ImGui::GetStyle().ItemSpacing.x);
 	const auto tools = std::format("{}\n{}", T("feature.skin.workspace_textures", "Texture tools"),
@@ -141,22 +139,16 @@ void Skin::DrawTargetBar()
 	const ImVec4 iconColor = Util::Colors::GetSecondary();
 	using Source = Editor::Source;
 	if (BrowserUI::Chip("##skin_player", T("feature.skin.player", "Player"), Icons::TI(ICON_TI_USER), &iconColor, editor.source == Source::Player ? &accent : nullptr))
-		SelectActor(RE::PlayerCharacter::GetSingleton(), Source::Player);
+		SelectActor(Source::Player);
 	Util::AddTooltip(T("feature.skin.player_tooltip", "Edit the skin textures your character shows."));
 	ImGui::SameLine();
-	if (BrowserUI::Chip("##skin_console", T("feature.skin.console_selection", "Console selection"), Icons::TI(ICON_TI_CROSSHAIR), &iconColor, editor.source == Source::Console ? &accent : nullptr)) {
-		const auto reference = RE::Console::GetSelectedRef();
-		auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
-		if (!actor)
-			throw std::runtime_error(T("feature.skin.select_a_reference_in_the_console_or_choose_player", "Select a reference in the console, or choose Player."));
-		SelectActor(actor, Source::Console);
-	}
+	if (BrowserUI::Chip("##skin_console", T("feature.skin.console_selection", "Console selection"), Icons::TI(ICON_TI_CROSSHAIR), &iconColor, editor.source == Source::Console ? &accent : nullptr))
+		SelectActor(Source::Console);
 	Util::AddTooltip(T("feature.skin.console_tooltip", "Open the console, click an NPC, then choose this to edit what it shows."));
-	const auto actor = editor.actor.get();
-	if (!actor)
+	if (!editor.actor)
 		return;
 	// Equipment and RaceMenu changes rebuild the model; keep the list current without user action.
-	if (globals::state->frameCount - editor.lastRefresh > 30)
+	if (!editor.refreshing && globals::state->frameCount - editor.lastRefresh > 30)
 		RefreshSurfaces();
 	Util::ToolbarDivider();
 	ImGui::AlignTextToFramePadding();
@@ -188,7 +180,7 @@ void Skin::DrawProblems()
 
 void Skin::DrawTextureList()
 {
-	if (!editor.actor.get()) {
+	if (!editor.actor) {
 		BrowserUI::EmptyState(T("feature.skin.empty_no_character", "No character"),
 			T("feature.skin.choose_target_first_v2", "Choose Player, or select an NPC in the console, to see which skin textures it shows."));
 		return;
@@ -223,7 +215,7 @@ void Skin::DrawTextureList()
 			++unidentified;
 			continue;
 		}
-		const auto activeKey = ResolveActiveKey(surface.diffuseKey, surface.normalKey, customization);
+		const auto activeKey = EditorMaterials().ActiveKey(surface.diffuseKey, surface.normalKey, customization);
 		const auto label = SkinSurfaces::Label(surface.description);
 		auto addKey = [&](const std::string& key, bool isDiffuseRole) {
 			if (key.empty())
@@ -241,7 +233,7 @@ void Skin::DrawTextureList()
 			if (isDiffuseRole && activeKey != key && !surface.normalKey.empty() &&
 				std::find(row->second.overriddenBy.begin(), row->second.overriddenBy.end(), surface.normalKey) == row->second.overriddenBy.end())
 				row->second.overriddenBy.push_back(surface.normalKey);
-			if (!isDiffuseRole && activeKey == key && !surface.diffuseKey.empty() && surface.diffuseKey != key && HasOverride(surface.diffuseKey, customization) &&
+			if (!isDiffuseRole && activeKey == key && !surface.diffuseKey.empty() && surface.diffuseKey != key && EditorMaterials().HasOverride(surface.diffuseKey, customization) &&
 				std::find(row->second.overrides.begin(), row->second.overrides.end(), surface.diffuseKey) == row->second.overrides.end())
 				row->second.overrides.push_back(surface.diffuseKey);
 			if (std::find(row->second.shown.begin(), row->second.shown.end(), label) == row->second.shown.end())
@@ -259,7 +251,7 @@ void Skin::DrawTextureList()
 		return true;
 	};
 	const auto draw = [&](const std::string& key, const std::string& meta, const Row* row) {
-		const auto entry = FindMaterial(key);
+		const auto entry = EditorMaterials().Find(key);
 		const auto face = Face(*entry);
 		const bool adjusted = editor.draftTarget && editor.character.materials.contains(key);
 		const bool unsaved = key == editor.draftKey && MaterialDirty();
@@ -349,7 +341,7 @@ void Skin::DrawTextureList()
 
 void Skin::DrawMaterialEditor()
 {
-	std::lock_guard lock(mutex);
+	TakeEditorResults();
 	try {
 		// Ctrl+S is the editor's Save All; it also saves the layer being edited here. Undo stays on the toolbar,
 		// since the editor already claims Ctrl+Z for its own history.

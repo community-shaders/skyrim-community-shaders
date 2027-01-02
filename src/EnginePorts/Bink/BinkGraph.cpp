@@ -1,0 +1,608 @@
+#include "EnginePorts/Bink/BinkGraph.h"
+#include "EnginePorts/Bink/Bink.h"
+#include "EnginePorts/UiTargets.h"
+#include "Globals.h"
+#include "RenderGraph/Fatal.h"
+#include "RenderGraph/Frame/Declare.h"
+#include "RenderGraph/Frame/TapErrors.h"
+#include "RenderGraph/FrameAnchors.h"
+#include "RenderGraph/FrameStaging.h"
+#include "RenderGraph/GraphResources.h"
+#include "RenderGraph/ProgramService.h"
+#include "RenderGraph/RasterProgram.h"
+#include "RenderGraph/RenderGraphRuntime.h"
+#include "RenderGraph/ShaderBindings.h"
+#include "Snapshot/EngineReads.h"
+#include "Utils/Align.h"
+#include "Utils/Logging.h"
+
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/FrameArena.h>
+#include <Render/PassBuilders.h>
+#include <Render/PreparedPass.h>
+#include <RenderPasses/Base/TypedRenderGraphPass.h>
+#include <Resources/ExternalTextureResource.h>
+#include <rhi_helpers.h>
+
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <optional>
+
+namespace RenderGraph::Engine::Bink
+{
+	Layout MakeLayout(std::uint32_t a_videoWidth, std::uint32_t a_videoHeight, std::uint32_t a_tileSize, std::uint32_t a_columns, std::uint32_t a_rows,
+		std::uint32_t a_edgeWidth, std::uint32_t a_edgeHeight, float a_scale, float a_x, float a_y, std::uint32_t a_screenWidth, std::uint32_t a_screenHeight)
+	{
+		Layout layout;
+		layout.videoWidth = a_videoWidth;
+		layout.videoHeight = a_videoHeight;
+		if (!a_tileSize || !a_screenWidth || !a_screenHeight)
+			return layout;
+		// BSMovie::CreateTileTextures's arithmetic in its order, so the quads land on the same pixels.
+		const float screenWidth = static_cast<float>(a_screenWidth);
+		const float screenHeight = static_cast<float>(a_screenHeight);
+		const float tile = static_cast<float>(a_tileSize);
+		const float wholeWidth = (tile / screenWidth) * a_scale;
+		const float wholeHeight = (tile / screenHeight) * a_scale;
+		const float edgeWidth = (static_cast<float>(a_edgeWidth) / screenWidth) * a_scale;
+		const float edgeHeight = (static_cast<float>(a_edgeHeight) / screenHeight) * a_scale;
+		const float stepX = a_scale / screenWidth;
+		const float stepY = a_scale / screenHeight;
+
+		// BSMovie::CreateTileQuad (SE 87910) maps a screen rectangle, 0..1 with y down, to clip space.
+		auto add = [&](std::uint32_t a_column, std::uint32_t a_row, float a_left, float a_top, float a_width, float a_height) {
+			TileDesc tileDesc;
+			tileDesc.x = a_column * a_tileSize;
+			tileDesc.y = a_row * a_tileSize;
+			tileDesc.width = a_column < a_columns ? a_tileSize : a_edgeWidth;
+			tileDesc.height = a_row < a_rows ? a_tileSize : a_edgeHeight;
+			tileDesc.rect[0] = a_left * 2.0f - 1.0f;
+			tileDesc.rect[1] = 1.0f - a_top * 2.0f;
+			tileDesc.rect[2] = a_width * 2.0f + tileDesc.rect[0];
+			tileDesc.rect[3] = tileDesc.rect[1] - a_height * 2.0f;
+			layout.tiles.push_back(tileDesc);
+		};
+
+		// The edge tiles are the last column and row.
+		float top = stepY * a_y;
+		for (std::uint32_t row = 0; row < a_rows + (a_edgeHeight ? 1 : 0); ++row) {
+			const float height = row < a_rows ? wholeHeight : edgeHeight;
+			float left = stepX * a_x;
+			for (std::uint32_t column = 0; column < a_columns; ++column) {
+				add(column, row, left, top, wholeWidth, height);
+				left = left + tile * stepX;
+			}
+			if (a_edgeWidth)
+				add(a_columns, row, left, top, edgeWidth, height);
+			top = top + tile * stepY;
+		}
+		return layout;
+	}
+}
+
+namespace RenderGraph::Engine::Bink::Graph
+{
+	namespace
+	{
+		constexpr const char* kShader = "Bink/BinkCopy.hlsl";
+		constexpr const char* kClientId = "cs.bink";
+		// D3D12's copy rules: rows are 256-byte aligned and a copy starts at 512.
+		constexpr std::uint32_t kRowAlignment = 256;
+		constexpr std::uint64_t kPlacementAlignment = 512;
+		// A 1920x1080 movie fits. Larger ones are drawn in chunks of tile bands.
+		constexpr std::uint32_t kAtlasWidth = 2048;
+		constexpr std::uint32_t kAtlasHeight = 1152;
+
+		// Must match the push block of BinkCopy.hlsl.
+		struct QuadBlock
+		{
+			ShaderBindings::Handle texture = 0;
+			ShaderBindings::Handle sampler = 0;
+			std::uint32_t padding[2]{};
+			float rect[4]{};
+			float uv[4]{};
+		};
+		static_assert(sizeof(QuadBlock) == 48);
+		constexpr std::uint32_t kQuadWords = ShaderBindings::Words<QuadBlock>();
+	}
+
+	struct Tile
+	{
+		TileDesc desc;
+		std::uint64_t offset = 0;
+		std::uint32_t rowPitch = 0;
+		std::uint32_t atlasX = 0, atlasY = 0;  // in its chunk's upload
+		bool edge = false;                     // the decoder fills only the video's part of a power-of-two edge tile
+	};
+
+	class Movie
+	{
+	public:
+		std::vector<Tile> tiles;                         // the decoder's tile index
+		std::vector<std::vector<std::uint32_t>> chunks;  // each chunk fits the movie texture
+		std::uint64_t stagingBytes = 0;
+		// Render thread.
+		Staging decoding;  // this tick's, from the first lock
+		Staging last;      // the newest decoded frame, which a tick that decodes none draws
+	};
+
+	namespace
+	{
+		/** @brief What one run of the pass draws. Immutable once stored. */
+		struct Frame
+		{
+			std::shared_ptr<const Movie> movie;
+			Staging staging;
+			std::shared_ptr<const RasterProgram> program;
+			ShaderBindings::Handle sampler = 0;
+			std::shared_ptr<const void> samplerOwner;
+			std::uint32_t width = 0, height = 0;
+		};
+
+		struct Pending
+		{
+			std::shared_ptr<Movie> movie;
+			Staging staging;
+		};
+
+		/** @brief The interface's target (UiTargets). Its slot is stable, so a resize changes nothing in the graph. */
+		struct DrawTarget
+		{
+			FrameAnchors::Texture resource;
+			rhi::Format format = rhi::Format::Unknown;
+			bool operator==(const DrawTarget&) const = default;
+		};
+
+		struct BinkState
+		{
+			bool setUp = false;
+			std::unique_ptr<GraphResources::Texture2D> atlas;
+			std::shared_ptr<const RunSlots<Frame>> slots;
+			::RenderGraph::Frame::DeclaredClient declared;
+			org::OwnedDescriptorBinding sampler;
+			std::optional<Pending> pending;
+			std::uint64_t queued = 0;
+			std::uint64_t committed = 0;
+			std::uint64_t executed = 0;  // the newest committed frame whose run had the pass
+			std::uint64_t lost = 0;      // logged as errors
+		};
+
+		BinkState& Get()
+		{
+			static BinkState s_state;
+			return s_state;
+		}
+
+		/** @brief By target format. Render thread. */
+		std::map<rhi::Format, ::RenderGraph::Programs::Fixed<RasterProgram>>& TilePrograms()
+		{
+			static std::map<rhi::Format, ::RenderGraph::Programs::Fixed<RasterProgram>> programs;
+			return programs;
+		}
+
+		/** @brief Setup. */
+		void QueueProgram(rhi::Format a_format)
+		{
+			if (TilePrograms().contains(a_format))
+				return;
+			RasterProgram::Desc desc{};
+			desc.vertexSource = kShader;
+			desc.vertexEntry = L"VSMain";
+			desc.pixelSource = kShader;
+			desc.pixelEntry = L"PSMain";
+			desc.constantWords = kQuadWords;
+			// BSMovie::DrawTiles turns blending and depth off, the engine's rasterizer culls nothing, and the quads wind counter-clockwise.
+			desc.targets = { RasterProgram::Target{ .format = a_format } };
+			if (auto program = ::RenderGraph::Programs::Queue("Bink", std::move(desc)))
+				TilePrograms().emplace(a_format, std::move(program));
+		}
+
+		/** @brief Null when none was queued. Fatal before its build is done, which setup waits for. */
+		std::shared_ptr<const RasterProgram> TileProgram(rhi::Format a_format)
+		{
+			const auto found = TilePrograms().find(a_format);
+			return found == TilePrograms().end() ? nullptr : found->second.Get();
+		}
+
+		struct DrawBindings
+		{
+			org::DeclaredViewToken target;
+			org::DeclaredViewToken atlas;
+		};
+
+		struct PassFrame
+		{
+			std::shared_ptr<const RunSlots<Frame>> slots;
+		};
+
+		rhi::TextureBarrier AtlasBarrier(rhi::ResourceHandle a_texture, bool a_toCopy)
+		{
+			rhi::TextureBarrier barrier{};
+			barrier.texture = a_texture;
+			barrier.beforeSync = rhi::ResourceSyncState::All;
+			barrier.afterSync = rhi::ResourceSyncState::All;
+			const auto shader = rhi::ResourceAccessType::ShaderResource;
+			const auto copy = rhi::ResourceAccessType::CopyDest;
+			barrier.beforeAccess = a_toCopy ? shader : copy;
+			barrier.afterAccess = a_toCopy ? copy : shader;
+			barrier.beforeLayout = a_toCopy ? rhi::ResourceLayout::ShaderResource : rhi::ResourceLayout::CopyDest;
+			barrier.afterLayout = a_toCopy ? rhi::ResourceLayout::CopyDest : rhi::ResourceLayout::ShaderResource;
+			// Each chunk overwrites the tiles it draws.
+			barrier.discard = a_toCopy;
+			return barrier;
+		}
+
+		/** @brief Copies each chunk from staging, then draws from it. An empty slot records only the transition to the declared exit state. */
+		class DrawPass final : public org::TypedRenderGraphPass<DrawPass, PassFrame, DrawBindings>
+		{
+		public:
+			DrawPass(FrameAnchors::Texture a_target, std::shared_ptr<org::Resource> a_atlas, std::shared_ptr<const RunSlots<Frame>> a_slots) :
+				target(std::move(a_target)), atlas(std::move(a_atlas)), slots(std::move(a_slots)) {}
+
+			// The atlas enters as a shader resource. Leaving it as a copy destination is the declared write.
+			DrawBindings Declare(org::PassBuilder& a_builder)
+			{
+				DrawBindings bindings{ a_builder.RenderTarget(target).View(), a_builder.ShaderResource(atlas).View() };
+				a_builder.InternalTransition(atlas,
+					org::ResourceState{ rhi::ResourceAccessType::CopyDest, rhi::ResourceLayout::CopyDest, rhi::ResourceSyncState::All });
+				return bindings;
+			}
+
+			// The slot is read at record time, so the kept recording stays current.
+			void Revision(std::vector<std::uint64_t>&) const {}
+
+			// Record reads only its run's slot.
+			static constexpr bool kRecordOnWorker = true;
+
+			PassFrame Prepare(const DrawBindings&, const org::PassPrepareContext&) const { return { slots }; }
+
+			static void Record(const DrawBindings& a_bindings, const PassFrame& a_pass, org::PassRecordContext& a_recording)
+			{
+				auto& commands = a_recording.Commands();
+				const auto atlasTexture = a_recording.Resolve(a_bindings.atlas).GetHandle();
+				const auto toCopy = [&] {
+					auto barrier = AtlasBarrier(atlasTexture, true);
+					commands.Barriers(rhi::BarrierBatch{ { &barrier, 1 }, {}, {} });
+				};
+				const auto frame = a_pass.slots->Take(a_recording.Run());
+				if (!frame || !frame->program || !frame->movie || !frame->staging) {
+					toCopy();
+					return;
+				}
+				a_recording.Retain(frame);
+				const auto staging = frame->staging->buffer->GetAPIResource().GetHandle();
+				// The engine's tick cleared the target before this run.
+				rhi::ColorAttachment colour{};
+				colour.rtv = a_recording.View(a_bindings.target);
+				colour.resource = a_recording.Resolve(a_bindings.target).GetHandle();
+				colour.loadOp = rhi::LoadOp::Load;
+				colour.storeOp = rhi::StoreOp::Store;
+				rhi::PassBeginInfo begin{};
+				begin.colors = { &colour, 1 };
+				begin.width = frame->width;
+				begin.height = frame->height;
+				begin.debugName = "CS Bink tiles";
+				QuadBlock block{};
+				block.texture = a_recording.Index(a_bindings.atlas);
+				block.sampler = frame->sampler;
+				for (const auto& chunk : frame->movie->chunks) {
+					toCopy();
+					for (const auto index : chunk) {
+						const auto& tile = frame->movie->tiles[index];
+						rhi::BufferTextureCopyFootprint copy{};
+						copy.texture = atlasTexture;
+						copy.buffer = staging;
+						copy.x = tile.atlasX;
+						copy.y = tile.atlasY;
+						copy.footprint = { frame->staging->offset + tile.offset, tile.rowPitch, tile.desc.width, tile.desc.height, 1 };
+						commands.CopyBufferToTexture(copy);
+					}
+					auto toShader = AtlasBarrier(atlasTexture, false);
+					commands.Barriers(rhi::BarrierBatch{ { &toShader, 1 }, {}, {} });
+
+					commands.BeginPass(begin);
+					commands.SetPrimitiveTopology(rhi::PrimitiveTopology::TriangleList);
+					commands.BindLayout(frame->program->Layout(a_recording));
+					commands.BindPipeline(frame->program->Pipeline(a_recording));
+					for (const auto index : chunk) {
+						const auto& tile = frame->movie->tiles[index];
+						std::memcpy(block.rect, tile.desc.rect, sizeof(block.rect));
+						// The pixel stage clamps to the tile, as the engine's separate textures do.
+						block.uv[0] = static_cast<float>(tile.atlasX) / kAtlasWidth;
+						block.uv[1] = static_cast<float>(tile.atlasY) / kAtlasHeight;
+						block.uv[2] = static_cast<float>(tile.atlasX + tile.desc.width) / kAtlasWidth;
+						block.uv[3] = static_cast<float>(tile.atlasY + tile.desc.height) / kAtlasHeight;
+						commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, 0, 0, kQuadWords, reinterpret_cast<const std::uint32_t*>(&block));
+						commands.Draw(6, 1, 0, 0);
+					}
+					commands.EndPass();
+				}
+				toCopy();
+			}
+
+		private:
+			FrameAnchors::Texture target;
+			std::shared_ptr<org::Resource> atlas;
+			std::shared_ptr<const RunSlots<Frame>> slots;
+		};
+
+		/** @brief Each commit reads the target of its own registration. */
+		FrameAnchors::ClientDesc MakeClient(const DrawTarget& a_target)
+		{
+			auto& state = Get();
+			FrameAnchors::ClientDesc client{};
+			client.id = kClientId;
+			// The other Present clients draw over the movie frame.
+			client.passes.push_back({ .name = "cs.bink.tiles",
+				.anchor = FrameAnchors::Anchor::Present,
+				.order = -1000,
+				.kind = FrameAnchors::PassKind::Render,
+				.make = [resource = a_target.resource, atlas = state.atlas->Graph(), slots = state.slots] {
+					return std::make_shared<DrawPass>(resource, atlas, slots);
+				},
+				.atExecution = true });
+			client.registerResources = [](org::RenderGraph& a_graph) { Get().atlas->Register(a_graph); };
+			client.commit = [target = a_target](const FrameAnchors::Point&) {
+				auto& current = Get();
+				auto* host = RenderGraphRuntime::Get().Host();
+				if (!host)
+					return;
+				const org::RunRef run = org::host::CurrentRun(*host);
+				current.slots->Store(run, nullptr);
+				if (!current.pending)
+					return;
+				auto pending = std::move(*current.pending);
+				current.pending.reset();
+				auto frame = std::make_shared<Frame>();
+				frame->movie = pending.movie;
+				frame->staging = std::move(pending.staging);
+				frame->program = TileProgram(target.format);
+				frame->sampler = current.sampler.Index();
+				frame->samplerOwner = current.sampler.Owner();
+				// The bound version's size, as a resize is a new version.
+				frame->width = target.resource.Width();
+				frame->height = target.resource.Height();
+				current.slots->Store(run, std::move(frame));
+				current.committed = current.queued;
+			};
+			client.active = [] { return Get().pending.has_value(); };
+			client.executed = [](const FrameAnchors::Point&) {
+				auto& current = Get();
+				current.executed = current.committed;
+			};
+			return client;
+		}
+
+		/** @brief Render thread, when a revision starts and at setup. */
+		DrawTarget CurrentTarget(const ::RenderGraph::Frame::Inputs& a_in)
+		{
+			const auto targets = UiTargets::Current(a_in);
+			return { targets.uiTarget, rhi::helpers::ToRHI(targets.uiFormat) };
+		}
+
+		/** @brief False, logged, when the target cannot be drawn onto. The declaration makes that fatal. */
+		bool MakeRegistration(const DrawTarget& a_target, FrameAnchors::ClientDesc& a_out)
+		{
+			const char* why = !a_target.resource                        ? "it has no slot" :
+			                  !TilePrograms().contains(a_target.format) ? "its tile program was not queued" :
+			                                                              nullptr;
+			if (why) {
+				logger::error("[ORG] Bink: the interface's target (RHI format {}) cannot be drawn onto: {}", static_cast<int>(a_target.format), why);
+				return false;
+			}
+			a_out = MakeClient(a_target);
+			logger::info("[ORG] Bink: the client is made for {} (RHI format {})", a_target.resource.Id(), static_cast<int>(a_target.format));
+			return true;
+		}
+
+		/** @brief Chunks of whole column and row bands that each fit the movie texture. */
+		void MakeChunks(Movie& a_movie, std::uint32_t a_tileSize)
+		{
+			std::uint32_t columns = 0, rows = 0;
+			for (const auto& tile : a_movie.tiles) {
+				columns = (std::max)(columns, tile.desc.x / a_tileSize + 1);
+				rows = (std::max)(rows, tile.desc.y / a_tileSize + 1);
+			}
+			// The last column or row may be an edge tile's power of two.
+			std::vector<std::uint32_t> widths(columns, 0), heights(rows, 0);
+			for (const auto& tile : a_movie.tiles) {
+				auto& width = widths[tile.desc.x / a_tileSize];
+				auto& height = heights[tile.desc.y / a_tileSize];
+				width = (std::max)(width, tile.desc.width);
+				height = (std::max)(height, tile.desc.height);
+			}
+			const auto bands = [](const std::vector<std::uint32_t>& a_sizes, std::uint32_t a_limit, std::vector<std::uint32_t>& a_band, std::vector<std::uint32_t>& a_start) {
+				a_band.assign(a_sizes.size(), 0);
+				a_start.assign(a_sizes.size(), 0);
+				std::uint32_t current = 0, used = 0;
+				for (std::size_t i = 0; i < a_sizes.size(); ++i) {
+					if (used && used + a_sizes[i] > a_limit) {
+						++current;
+						used = 0;
+					}
+					a_band[i] = current;
+					a_start[i] = used;
+					used += a_sizes[i];
+				}
+				return current + 1;
+			};
+			std::vector<std::uint32_t> columnBand, columnStart, rowBand, rowStart;
+			const std::uint32_t columnBands = bands(widths, kAtlasWidth, columnBand, columnStart);
+			(void)bands(heights, kAtlasHeight, rowBand, rowStart);
+			a_movie.chunks.clear();
+			std::vector<std::int32_t> chunkOf;
+			for (std::uint32_t i = 0; i < a_movie.tiles.size(); ++i) {
+				auto& tile = a_movie.tiles[i];
+				const std::uint32_t column = tile.desc.x / a_tileSize;
+				const std::uint32_t row = tile.desc.y / a_tileSize;
+				tile.atlasX = columnStart[column];
+				tile.atlasY = rowStart[row];
+				const std::uint32_t key = rowBand[row] * columnBands + columnBand[column];
+				if (chunkOf.size() <= key)
+					chunkOf.resize(key + 1, -1);
+				if (chunkOf[key] < 0) {
+					chunkOf[key] = static_cast<std::int32_t>(a_movie.chunks.size());
+					a_movie.chunks.emplace_back();
+				}
+				a_movie.chunks[static_cast<std::size_t>(chunkOf[key])].push_back(i);
+			}
+		}
+	}
+
+	void Setup()
+	{
+		auto& state = Get();
+		if (state.setUp)
+			return;
+		auto* host = RenderGraphRuntime::Get().Host();
+		if (!host || !RenderGraphRuntime::Get().IsActive() || !CS_ENGINE_READ(Renderer, globals::game::renderer))
+			RenderGraph::Fatal("Bink", "the render graph is not active");
+		D3D11_TEXTURE2D_DESC atlas{};
+		atlas.Width = kAtlasWidth;
+		atlas.Height = kAtlasHeight;
+		atlas.MipLevels = 1;
+		atlas.ArraySize = 1;
+		atlas.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		atlas.SampleDesc.Count = 1;
+		atlas.Usage = D3D11_USAGE_DEFAULT;
+		atlas.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		// One texture for the session, refilled by every frame's chunks.
+		state.atlas = std::make_unique<GraphResources::Texture2D>(atlas, "Bink::Movie", GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent });
+		state.slots = std::make_shared<const RunSlots<Frame>>();
+		// The engine's sampler for this draw, from CreateSamplerStates (SE 75831).
+		D3D11_SAMPLER_DESC sampler{};
+		sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+		sampler.MaxAnisotropy = 1;
+		sampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
+		sampler.MinLOD = 0.0f;
+		sampler.MaxLOD = D3D11_FLOAT32_MAX;
+		state.sampler = ShaderBindings::CreateSamplerFromD3D11(sampler);
+		const char* missing = !*state.atlas  ? "its movie texture could not be made" :
+		                      !state.sampler ? "its sampler could not be made (no descriptor service)" :
+		                                       nullptr;
+		if (missing)
+			RenderGraph::Fatal("Bink", missing);
+		// The programs for HDR on and off join CS's setup batch, so no later key needs another.
+		for (const bool hdr : { false, true })
+			QueueProgram(rhi::helpers::ToRHI(UiTargets::With(hdr).uiFormat));
+		// One declaration for the session, so a movie never rebuilds the graph. UiTargets reads HdrEnabled.
+		namespace RF = ::RenderGraph::Frame;
+		state.declared = RF::DeclareClient<DrawTarget>(
+			kClientId, RF::DependsOn(RF::Vars::HdrEnabled()),
+			[](const RF::Inputs& a_in) -> std::optional<DrawTarget> { return CurrentTarget(a_in); },
+			[](const DrawTarget& a_target, FrameAnchors::ClientDesc& a_desc) { return MakeRegistration(a_target, a_desc); });
+		state.setUp = true;
+		logger::info("[ORG] Bink: on; the Present anchor's client is declared for the session and registers with the next frame revision");
+	}
+
+	bool Begin()
+	{
+		const auto refuse = [](std::string_view a_reason) {
+			static Util::ReasonLog s_lags("[ORG] Bink: a movie tick lags; nothing draws it");
+			s_lags.Report(a_reason);
+			return false;
+		};
+		const auto fail = [](std::string_view a_reason) {
+			::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::EngineDraw, ::RenderGraph::Frame::SegmentId::Count,
+				fmt::format("a Bink movie tick: {}", a_reason));
+			return false;
+		};
+		auto& state = Get();
+		if (!state.setUp)
+			return fail("the graph path is not set up");
+		if (!RenderGraphRuntime::Get().IsActive())
+			return fail("the render graph is not active");
+		// Not a reason to stop.
+		if (state.executed < state.queued) {
+			state.lost += state.queued - state.executed;
+			logger::error("[ORG] Bink: a movie frame queued for its anchor did not draw ({} so far)", state.lost);
+			state.executed = state.queued;
+		}
+		state.pending.reset();
+		if (!state.declared.Registered())
+			return refuse("no frame revision has registered the Bink client yet");
+		// A tick can come before the frame's Begin, so the UI stage's last schedule must hold the newest registration. Until its revision is adopted,
+		// the tick lags.
+		if (!FrameAnchors::Place(kClientId, FrameAnchors::Anchor::Present).built)
+			return refuse("the UI stage's schedule does not hold the Bink client yet");
+		return true;
+	}
+
+	std::shared_ptr<Movie> CreateMovie(const Layout& a_layout, std::uint32_t a_tileSize)
+	{
+		// The engine's tiles are 256 texels (set at +0x34), so a tile always fits the movie texture.
+		if (!Get().setUp || a_layout.tiles.empty() || !a_tileSize || a_tileSize > kAtlasWidth || a_tileSize > kAtlasHeight)
+			return nullptr;
+		auto movie = std::make_shared<Movie>();
+		std::uint64_t bytes = 0;
+		for (const auto& desc : a_layout.tiles) {
+			if (!desc.width || !desc.height || desc.width > a_tileSize || desc.height > a_tileSize)
+				return nullptr;
+			Tile tile;
+			tile.desc = desc;
+			tile.rowPitch = static_cast<std::uint32_t>(Util::AlignUp<std::uint64_t>(std::uint64_t(desc.width) * 4, kRowAlignment));
+			tile.offset = bytes;
+			tile.edge = desc.x + desc.width > a_layout.videoWidth || desc.y + desc.height > a_layout.videoHeight;
+			bytes = Util::AlignUp<std::uint64_t>(bytes + std::uint64_t(tile.rowPitch) * desc.height, kPlacementAlignment);
+			movie->tiles.push_back(tile);
+		}
+		movie->stagingBytes = bytes;
+		MakeChunks(*movie, a_tileSize);
+		logger::info("[ORG] Bink: a {}x{} movie in {} tiles ({} chunks of the movie texture), {} bytes of staging a frame", a_layout.videoWidth,
+			a_layout.videoHeight, movie->tiles.size(), movie->chunks.size(), bytes);
+		return movie;
+	}
+
+	std::byte* Lock(Movie& a_movie, std::uint32_t a_tile, std::uint32_t& a_rowPitch)
+	{
+		if (a_tile >= a_movie.tiles.size())
+			return nullptr;
+		if (!a_movie.decoding)
+			a_movie.decoding = AcquireStaging("Bink", a_movie.stagingBytes);
+		const auto& tile = a_movie.tiles[a_tile];
+		std::byte* const data = a_movie.decoding->mapped + tile.offset;
+		// The decoder writes only the video's part of an edge tile. The engine's texels there are zero.
+		if (tile.edge)
+			std::memset(data, 0, std::size_t(tile.rowPitch) * tile.desc.height);
+		a_rowPitch = tile.rowPitch;
+		return data;
+	}
+
+	namespace
+	{
+		/** @brief What the tick decoded becomes the movie's last frame. */
+		void KeepDecoded(Movie& a_movie)
+		{
+			if (a_movie.decoding)
+				a_movie.last = std::move(a_movie.decoding);
+		}
+	}
+
+	bool Queue(const std::shared_ptr<Movie>& a_movie)
+	{
+		auto& state = Get();
+		KeepDecoded(*a_movie);
+		if (!a_movie->last)
+			return false;
+		// With nothing decoded in this tick, this is the last frame again.
+		state.pending = Pending{ a_movie, a_movie->last };
+		++state.queued;
+		return true;
+	}
+
+	void EndTick(Movie& a_movie)
+	{
+		KeepDecoded(a_movie);
+	}
+
+	void MovieEnded()
+	{
+		auto& state = Get();
+		state.pending.reset();
+		state.queued = state.committed = state.executed = 0;
+		// The stages' kept recordings retain the movie's last frames.
+		FrameAnchors::DropKeptRecordings(FrameAnchors::Anchor::Present, "a Bink movie ended");
+	}
+}

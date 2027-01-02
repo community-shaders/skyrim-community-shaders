@@ -992,7 +992,7 @@ namespace DCLF
 		Finalize(frame.unbound);
 	}
 
-	void PortalWalk::RunLight(const std::byte* a_camera, const Sphere& a_sphere, const EdgeFlags& a_edgeFlags)
+	void PortalWalk::RunLight(const std::byte* a_camera, const Sphere& a_sphere, const EdgeFlags& a_edgeFlags, const void* a_lightRoom)
 	{
 		edgeFlags = a_edgeFlags;
 		Clear();
@@ -1002,15 +1002,20 @@ namespace DCLF
 		camera.relative = relative;
 		camera.view = {};
 		sphere = &a_sphere;
-		bool any = false;
-		// As the engine does for a light (AE 106400), each start counts as the first: visibleUnbound is the last one's.
+		// As the engine does for a light (AE 106400, SE 99752): from its last room first, while that room holds the start point, then from every
+		// other room that does, else from unbound space. Each start counts as the first, so what is seen of unbound space is the last one's.
+		const void* start = a_lightRoom && std::ranges::contains(graph->rooms, a_lightRoom) && graph->RoomHolds(a_lightRoom, point.data()) ? a_lightRoom : nullptr;
+		if (start)
+			Walk(start, true);
 		for (const void* room : graph->rooms)
-			if (room && graph->RoomHolds(room, point.data())) {
+			if (room && room != start && graph->RoomHolds(room, point.data())) {
 				Walk(room, true);
-				any = true;
+				if (!start)
+					start = room;
 			}
-		if (!any)
+		if (!start)
 			Walk(nullptr, true);
+		frame.cameraRoom = start;
 		sphere = nullptr;
 	}
 

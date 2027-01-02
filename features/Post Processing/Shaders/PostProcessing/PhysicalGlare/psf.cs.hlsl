@@ -19,54 +19,18 @@
 //   [3] Wyman, Sloan, Shirley (2013), Simple Analytic Approximations
 //       to the CIE XYZ Color Matching Functions, JCGT 2(2).
 
-Texture2D<float2> TexDiffraction : register(t0);  // Complex FFT of aperture (RG32F)
-SamplerState WrapSampler : register(s0);          // Wrap-mode bilinear sampler
+#include "PostProcessing/PhysicalGlare/glare.hlsli"
 
-RWTexture2D<float2> RWTexPSF_R : register(u0);
-RWTexture2D<float2> RWTexPSF_G : register(u1);
-RWTexture2D<float2> RWTexPSF_B : register(u2);
-
-cbuffer GlareCB : register(b1)
-{
-	float Threshold;
-	float Intensity;
-	float ScatterStrength;
-	uint ApertureMode;
-
-	int ApertureBlades;
-	float ApertureRotation;
-	float AdaptSpeed;
-	float DeltaTime;
-
-	uint FFTResolution;
-	float PaddingRatio;
-	float ScreenWidth;
-	float ScreenHeight;
-
-	uint ChannelIndex;  // Retained for constant-buffer layout compatibility
-	float FresnelExponent;
-	float ChromaticSpread;
-	float ApertureSize;
-
-	float PSFSharpness;
-	float PSFNoiseFloor;
-	uint EnableEyelashes;
-	float EyelashCurvature;
-
-	// Rows 5-10 (used by aperture shader, not this shader)
-	float4 _cbpad5;
-	float4 _cbpad6;
-	float4 _cbpad7;
-	float4 _cbpad8;
-	float4 _cbpad9;
-	float4 _cbpad10;
-
-	// Row 11: Additional optics
-	float SphericalAberration;
-	uint UseAP1;
-	float KernelScale;
-	float _pad11;
-};
+#define PSF_RESOURCES(X)                         \
+	X(SRV, Texture2D<float2>, TexDiffraction, 0) \
+	X(UAV, RWTexture2D<float2>, RWTexPSF_R, 0)   \
+	X(UAV, RWTexture2D<float2>, RWTexPSF_G, 1)   \
+	X(UAV, RWTexture2D<float2>, RWTexPSF_B, 2)   \
+	X(SAMPLER, SamplerState, WrapSampler, 0)     \
+	X(LATCH, GlareConstants, Glare, 1)
+ORG_PUSH_BLOCK(PSF_RESOURCES(ORG_HANDLE))
+PSF_RESOURCES(ORG_RESOURCE)
+GLARE_CB_FIELDS(ORG_GLOBAL_STATIC)
 
 static const float PI = 3.14159265358979323846;
 
@@ -79,8 +43,6 @@ static const float PI = 3.14159265358979323846;
 // ---------------------------------------------------------------------------
 float3 WavelengthToXYZ(float lambda)
 {
-	// Use intermediate variables to prevent fxc from constant-folding
-	// the entire expression in double precision (X4122 warnings).
 	float dx1 = (lambda - 599.8f) / 37.9f;
 	float dx2 = (lambda - 442.0f) / 16.0f;
 	float dx3 = (lambda - 501.1f) / 20.4f;

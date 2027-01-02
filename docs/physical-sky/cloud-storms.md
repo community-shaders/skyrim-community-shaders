@@ -185,11 +185,22 @@ An instance can supply any combination of these exact-match rules (OR semantics)
   slash directions equally. These are full paths, including `textures\`.
 
 Rules only apply while that instance is active in its assigned worldspace.
-Reference and node matches cull in `BSCullingProcess::AppendVirtual`. The effect
-property's `GetRenderPasses` also rejects matching geometry before it produces
-render passes, covering ordered sky effects that bypass the culling queue.
-Nothing changes reference enable states, save data or persistent scene flags.
-There is no replacement pixel-shader discard. The Red Mountain rules include
+The render side publishes the active storms' rules, and the game thread's next
+capture passes them on when they changed:
+
+- **World objects** are left out of the scene renderer's drawn set
+  (`DrawcallLimitFix/Integrations/PhysicalSky/StormReplacement.cpp`). The scene
+  lane matches the rules with each object's records when the rules change and when
+  an object joins the scene. A replaced object keeps its place in the scene, so it
+  is back as soon as no active storm names it. The hold covers every view: the
+  main view, reflections, shadows and the ray scene. Without an active storm
+  nothing is matched.
+- **The sky root's objects** are captured without a pass
+  (`DrawcallLimitFix/Features/Sky/SkyNative.cpp`).
+
+Nothing changes the game's objects, reference enable states or save data. A rule
+cannot take one object out of a merged distant LOD block, only a whole block that
+it names. The Red Mountain rules include
 the root name retained by the local DynDOLOD resource and the three plume textures,
 so cloned references do not depend on a fixed DynDOLOD-generated FormID.
 

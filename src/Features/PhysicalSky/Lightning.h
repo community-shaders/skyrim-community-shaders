@@ -3,7 +3,11 @@
 #include "Buffer.h"
 #include "LightningPulse.h"
 
+#include <ORGModuleServices/Async/PublishedValue.h>
+#include <array>
 #include <atomic>
+#include <memory>
+#include <optional>
 
 struct PhysicalSky;
 
@@ -22,12 +26,11 @@ public:
 
 	/// Installs the SE/AE weather-sound filter; unrelated weather sounds keep their normal path.
 	static void InstallHooks();
-	/// Creates the candidate readback and immutable-per-discharge channel upload.
-	void SetupResources();
+	void Restart();
 	/// Advances the pause-aware event and fills Physical Sky's shared shader data.
 	void Update(PhysicalSky& sky, const std::string& worldspace, bool available);
-	/// Submits a density-only placement query using the cloud renderer's current resources.
-	void QuerySource(ID3D11ComputeShader* shader);
+	/// Submits a density-only placement query with the frame's cloud work.
+	void QuerySource();
 	/// Counts successful cloud updates, rather than display frames, for mask preparation.
 	void CloudFrameComplete(bool historyValid);
 	/// Replays the last channel seed for visual comparisons, without waiting for weather.
@@ -38,8 +41,8 @@ public:
 	bool OwnsWeather() const { return ownsWeather.load(std::memory_order_relaxed); }
 	/// Clears an existing vanilla flash and stops a thunder sound already playing at takeover.
 	void SuppressVanilla(RE::Sky* sky) const;
-	ID3D11ShaderResourceView* Segments() const { return segments ? segments->SRV() : nullptr; }
 	bool HasSource() const { return phase == Phase::Preparing || phase == Phase::Flashing; }
+	const std::vector<Segment>& Channel() const { return channel; }
 
 private:
 	enum class Phase
@@ -50,15 +53,31 @@ private:
 		Preparing,
 		Flashing
 	};
+	/** @brief A thunder the render side times. Its sound plays on the game thread. */
 	struct Thunder
 	{
-		RE::BSSoundHandle sound;
 		RE::FormID descriptor = 0;
 		RE::NiPoint3 position;
 		double time = 0;
 		float volume = 1.f;
 		bool played = false;
 	};
+	struct GroundPickRequest
+	{
+		uint32_t generation = 0;
+		float3 source = {};
+		float radius = 0;
+		float bottomZ = 0;
+		uint32_t randomState = 0;
+	};
+	struct GroundPick
+	{
+		uint32_t generation = 0;
+		uint32_t randomState = 0;     // after the points it drew, so BuildChannel goes on from there
+		std::optional<float3> point;  // none if no ray hit the ground
+	};
+	org::async::PublishedValue<const GroundPick> groundPick;
+	bool thunderPlayed = false;
 	std::atomic_bool ownsWeather = false;
 	Phase phase = Phase::Idle;
 	// The pending source owns the other mask lane, but never contributes light or sound.
@@ -83,14 +102,17 @@ private:
 	bool replay = false, grounded = false, cloudBase = false;
 	std::vector<Segment> channel;
 	std::vector<Thunder> thunder;
-	eastl::unique_ptr<Buffer> candidates;
-	eastl::unique_ptr<StructuredBuffer> segments;
-	winrt::com_ptr<ID3D11Buffer> readback;
 
 	float Random();
 	void Cancel();
 	void ReadSource(PhysicalSky& sky);
-	void PromoteSource(PhysicalSky& sky);
-	void BuildChannel(float bottomZ);
+	void SelectSource(PhysicalSky& sky, const float4* positions);
+	void PromoteSource();
+	void BuildChannel();
+	void RequestGroundPick(float bottomZ);
+	/** @brief The Havok picks for BuildChannel's ground. Game thread. */
+	static GroundPick PickGround(const GroundPickRequest& a_request);
+	/** @brief Whether the pending source needs no ground, or its pick arrived. */
+	bool GroundPickReady() const;
 	void StartFlash(const PhysicalSky& physicalSky);
 };

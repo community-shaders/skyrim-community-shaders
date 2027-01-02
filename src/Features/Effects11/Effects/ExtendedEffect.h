@@ -11,7 +11,7 @@
 class ExtendedEffect : public Effect
 {
 public:
-	/** @brief Loads per-weather values and builds the blending caches; runs after every compile. */
+	/** @brief Loads per-weather values and builds the blending caches; runs after every load. */
 	void LoadWeatherData();
 	void ApplyWeatherBlending(float blendFactor, uint32_t currentWeatherID, uint32_t lastWeatherID);
 	void SyncWeatherVarFromUI(size_t index, uint32_t weatherID);
@@ -19,7 +19,7 @@ public:
 	bool SaveWeatherOverrides() override;
 
 	/** @brief Weather entry an edit of this variable is saved to, or null when it belongs to the base value. */
-	WeatherManager::WeatherEntry* WeatherEntryForEdit(size_t index, uint32_t weatherID) const;
+	std::shared_ptr<const WeatherManager::WeatherEntry> WeatherEntryForEdit(size_t index, uint32_t weatherID) const;
 	/** @brief A weather file's stored text for an ini key, or null when that file does not define it. @param weatherIDs Every weather ID sharing the file. */
 	const std::string* GetWeatherValue(std::span<const uint32_t> weatherIDs, const std::string& iniKey) const;
 	/** @brief Sets, or with null removes, an ini key for every weather sharing one file. Not marked dirty, so it is never saved. */
@@ -75,7 +75,7 @@ private:
 	/** @brief Per-period variables that blend into one base effect variable. */
 	struct TimeOfDayGroup
 	{
-		ID3DX11EffectVariable* baseVariable = nullptr;
+		org::services::fx::ValueRef baseVariable;
 		int components = 1;
 		bool exteriorWeather = false;
 		std::vector<TimeOfDayEntry> entries;

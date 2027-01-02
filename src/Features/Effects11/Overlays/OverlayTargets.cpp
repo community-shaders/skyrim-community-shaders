@@ -30,7 +30,7 @@ namespace Overlays
 		/** @brief Whether a variable holds a saved value an op can target. */
 		bool IsTargetable(const Effect::UIVariable& a_var)
 		{
-			return !a_var.isLabel && !a_var.isPatched && (a_var.effectVariable || a_var.isDefine);
+			return !a_var.isLabel && !a_var.isPatched && (a_var.value || a_var.isDefine);
 		}
 
 		/** @brief Whether a variable type is Float or FloatN. */
@@ -121,7 +121,7 @@ namespace Overlays
 				else if constexpr (std::is_same_v<T, TimeOfDayValue>)
 					value.values[a_slot.part] = v[0];
 				else
-					value.values[a_slot.part] = { v[0], v[1], v[2] };
+					value.values[a_slot.part] = float3{ v[0], v[1], v[2] };
 			},
 				stored.value);
 			if (weatherID) {
@@ -210,31 +210,26 @@ namespace Overlays
 
 	void WriteVariableValue(Effect::UIVariable& a_var, const OverlayValue& a_value, bool a_alsoBase)
 	{
-		auto* scalar = a_var.effectVariable ? a_var.effectVariable->AsScalar() : nullptr;
 		switch (a_var.type) {
 		case Effect::UIVariableType::Float:
 			a_var.floatValue = a_value.values[0];
 			if (a_alsoBase)
 				a_var.baseFloatValue = a_var.floatValue;
-			if (scalar)
-				scalar->SetFloat(a_var.floatValue);
+			a_var.value.SetFloat(a_var.floatValue);
 			break;
 		case Effect::UIVariableType::Int:
 			a_var.intValue = static_cast<int>(std::lround(a_value.values[0]));
-			if (scalar)
-				scalar->SetInt(a_var.intValue);
+			a_var.value.SetInt(a_var.intValue);
 			break;
 		case Effect::UIVariableType::Bool:
 			a_var.boolValue = a_value.values[0] != 0.0f;
-			if (scalar)
-				scalar->SetBool(a_var.boolValue);
+			a_var.value.SetBool(a_var.boolValue);
 			break;
 		default:
 			std::copy_n(a_value.values.begin(), a_value.components, a_var.vectorValue);
 			if (a_alsoBase)
 				std::copy_n(a_value.values.begin(), a_value.components, a_var.baseVectorValue);
-			if (a_var.effectVariable)
-				a_var.effectVariable->AsVector()->SetFloatVector(a_var.vectorValue);
+			a_var.value.SetFloatVector(a_var.vectorValue);
 			break;
 		}
 	}
@@ -394,9 +389,6 @@ namespace Overlays
 				if (!IsTargetable(var))
 					continue;
 				index.keys.emplace(MatchKey(Effect::GetVariableIniKey(var)), i);
-				const auto& alias = var.hasRootAlias ? var.displayName : var.legacyKey;
-				if (!alias.empty())
-					index.keys.emplace(MatchKey(alias), i);
 			}
 			effects.push_back(std::move(index));
 		}

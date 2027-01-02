@@ -44,8 +44,11 @@ namespace SceneRenderer::HiddenSweep
 		Batches g_read;      // to the lane
 		Batches g_returned;  // to the main thread
 
+		org::runtime::IntrusiveStack<Asked, &Asked::next, org::runtime::QueueTeardown::Leak> g_asked;  // to the lane
+
 		// The lane's: taken and not judged yet, oldest first.
 		Batch* g_waiting = nullptr;
+		std::vector<std::unique_ptr<Asked>> g_askedWaiting;
 
 		// The main thread's.
 
@@ -216,6 +219,25 @@ namespace SceneRenderer::HiddenSweep
 	}
 
 	void Return(Batch* a_batch) { g_returned.Push(a_batch); }
+
+	void Ask(const RE::NiAVObject& a_object)
+	{
+		auto asked = std::make_unique<Asked>();
+		// Before the read, as a batch's.
+		asked->sequence = SceneCapture::NextSequence();
+		asked->sample = Sample(&a_object, a_object.GetFlags().any(RE::NiAVObject::Flag::kHidden));
+		g_asked.Push(asked.release());
+	}
+
+	void TakeAsked(std::uint64_t a_floor, std::vector<std::unique_ptr<Asked>>& a_out)
+	{
+		for (auto* asked = g_asked.TakeInOrder(); asked;)
+			asked = std::exchange(g_askedWaiting.emplace_back(asked)->next, nullptr);
+		// Two threads may push in another order than they took their numbers.
+		const auto late = std::ranges::stable_partition(g_askedWaiting, [&](const auto& a_asked) { return a_asked->sequence < a_floor; });
+		a_out.insert(a_out.end(), std::make_move_iterator(g_askedWaiting.begin()), std::make_move_iterator(late.begin()));
+		g_askedWaiting.erase(g_askedWaiting.begin(), late.begin());
+	}
 
 	void NoteMismatch(const Mismatch& a_mismatch)
 	{

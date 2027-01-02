@@ -1,3 +1,12 @@
+// Drawn by EnginePorts/ImageSpace. t4 is the reflection cubemap CS binds. FrameBuffer is CS's snapshot, not the
+// draw's captured PerFrame.
+#define ORG_SHARED_CONSTANTS
+#include "Common/OrgEngineConstants.hlsli"
+#include "Common/OrgResources.hlsli"
+#define ISREFLECTIONS_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, NormalTex, 0) X(SRV, Texture2D<float4>, ColorTex, 1) X(SRV, Texture2D<float4>, DepthTex, 2) X(SRV, Texture2D<float4>, AlphaTex, 3) X(SRV, TextureCube<float4>, SkyReflectionTex, 4) X(SAMPLER, SamplerState, NormalSampler, 0) X(SAMPLER, SamplerState, ColorSampler, 1) X(SAMPLER, SamplerState, DepthSampler, 2) X(SAMPLER, SamplerState, AlphaSampler, 3) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
+ORG_PUSH_BLOCK(ISREFLECTIONS_ORG_RESOURCES(ORG_HANDLE))
+ISREFLECTIONS_ORG_RESOURCES(ORG_RESOURCE)
+
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/MotionBlur.hlsli"
@@ -16,22 +25,8 @@ struct PS_OUTPUT
 };
 
 #if defined(PSHADER)
-SamplerState NormalSampler : register(s0);
-SamplerState ColorSampler : register(s1);
-SamplerState DepthSampler : register(s2);
-SamplerState AlphaSampler : register(s3);
-
-Texture2D<float4> NormalTex : register(t0);
-Texture2D<float4> ColorTex : register(t1);
-Texture2D<float4> DepthTex : register(t2);
-Texture2D<float4> AlphaTex : register(t3);
-TextureCube<float4> SkyReflectionTex : register(t4);
-
-cbuffer PerGeometry : register(b2)
-{
-	float4 SSRParams : packoffset(c0);  // fReflectionRayThickness in x, fReflectionMarchingRadius in y, fAlphaWeight in z, 1 / fReflectionMarchingRadius in w
-	float3 DefaultNormal : packoffset(c1);
-};
+static float4 SSRParams = OrgEngineRow(PerGeometryAt, 0);
+static float3 DefaultNormal = OrgEngineRow(PerGeometryAt, 1).xyz;
 
 static const int iterations = 64.0;
 static const int binaryIterations = ceil(log2(iterations));
@@ -78,11 +73,6 @@ bool IsSkippedSample(float depth, float2 sampleUV)
 #	else
 	return false;
 #	endif
-}
-
-float2 ConvertRaySamplePrevious(float2 raySample)
-{
-	return FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(raySample);
 }
 
 float4 GetReflectionColor(
@@ -175,7 +165,7 @@ float4 GetReflectionColor(
 
 				// Check that the reprojected data is within the frame
 				if (!FrameBuffer::IsOutsideFrame(reprojectedRaySample.xy))
-					alpha = float4(AlphaTex.SampleLevel(AlphaSampler, ConvertRaySamplePrevious(reprojectedRaySample.xy), 0).xyz, 1.0);
+					alpha = float4(AlphaTex.SampleLevel(AlphaSampler, ConvertRaySample(reprojectedRaySample.xy), 0).xyz, 1.0);
 
 				float3 reflectionColor = color + SSRParams.z * PreExposure::History(alpha.xyz) * alpha.w;
 				return float4(reflectionColor, fadeFactor);
@@ -222,11 +212,6 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 viewDirection = normalize(viewPosition);
 
 	float3 reflectionDirection = reflect(viewDirection, viewNormal);
-	float viewAttenuation = saturate(dot(viewDirection, reflectionDirection));
-	[branch] if (viewAttenuation < 0)
-	{
-		return psout;
-	}
 
 	float4 clipReflectionDirection = mul(FrameBuffer::CameraProj, float4(reflectionDirection, 0.0));
 	float3 ndcPosition = float3(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), depth);

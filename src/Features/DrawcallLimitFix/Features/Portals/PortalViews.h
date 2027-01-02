@@ -81,6 +81,8 @@ namespace DCLF
 			// The largest radius the light has had. With the current one a flickering light would cross a portal again and again, and the room
 			// behind it would leave its shadow map and come back.
 			float reach = 0.0f;
+			const void* room = nullptr;   // where the last walk started (+0x30): a key, only looked up
+			std::uint64_t roomGraph = 0;  // room's graph, as PortalViews::graphSerial
 			Portals::ContextHold context;
 		};
 		enum LightWalk : std::uint32_t
@@ -114,6 +116,7 @@ namespace DCLF
 		bool valid = false;                               // the last Build walked it
 		std::uint64_t graphEnded = 0;                     // graphsEnded when Build took graph
 		std::atomic<std::uint64_t> graphsEnded{ 0 };      // NoteGraphEnded
+		std::uint64_t graphSerial = 0;                    // counts the graphs Build found, since a new one can have a freed one's address
 		// The shapes' edge flags, which persist across walks: the main walks' and the kept lights'.
 		PortalWalk::EdgeFlags edgeFlags;
 		bool lightFlagsPending = false;  // walk has the last light's

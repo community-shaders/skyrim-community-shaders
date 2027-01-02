@@ -4,9 +4,6 @@
 
 #include "Features/PostProcessing.h"
 #include "I18n/I18n.h"
-#include "RasterPass.h"
-#include "ShaderCache.h"
-#include "State.h"
 #include "Util.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -104,134 +101,17 @@ void Camera::SaveSettings(json& o_json)
 	o_json = settings;
 }
 
-void Camera::SetupResources()
+Camera::CameraCB Camera::Constants(float2 a_res) const
 {
-	auto device = globals::d3d::device;
-
-	logger::debug("Creating buffers...");
-	{
-		cameraCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<CameraCB>(), "PostProcessing::Camera::Constants");
-	}
-
-	logger::debug("Creating samplers...");
-	{
-		D3D11_SAMPLER_DESC samplerDesc = {
-			.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-			.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP,
-			.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP,
-			.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP,
-			.MaxAnisotropy = 1,
-			.MinLOD = 0,
-			.MaxLOD = D3D11_FLOAT32_MAX
-		};
-
-		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, colorSampler.put()));
-		Util::SetResourceName(colorSampler.get(), "PostProcessing::Camera::ColorSampler");
-	}
-
-	logger::debug("Compiling shaders...");
-	{
-		CompileRasterShaders();
-	}
-}
-
-void Camera::ClearShaderCache()
-{
-	BumpShaderGeneration();
-	const auto shaderPtrs = std::array{
-		&cameraPS,
-		&finishPS
-	};
-
-	{
-		std::lock_guard lock(shaderMutex);
-		for (auto shader : shaderPtrs)
-			if ((*shader)) {
-				(*shader)->Release();
-				shader->detach();
-			}
-	}
-
-	CompileRasterShaders();
-}
-
-void Camera::CompileRasterShaders()
-{
-	const std::vector<PixelShaderCompileInfo> shaderInfos = {
-		{ &cameraPS, "camera.ps.hlsl" },
-		{ &finishPS, "camera_finish.ps.hlsl" }
-	};
-
-	CompileRasterShadersAsync(L"Data\\Shaders\\PostProcessing\\Camera", {}, shaderInfos);
-}
-
-void Camera::Draw(TextureInfo& inout_tex)
-{
-	if (!owner || !owner->GetFullscreenVS())
-		return;
-	if (!AllShadersReady({ &cameraPS, &finishPS }))
-		return;
-	auto* texLens = owner->GetColorTarget(inout_tex.tex);
-	if (!texLens)
-		return;
-	auto* texOutput = owner->GetColorTarget(texLens->resource.get());
-	if (!texOutput)
-		return;
-
-	globals::profiler->BeginPass("PostProcessing::Camera");
-	auto context = globals::d3d::context;
-	float2 res = { (float)texOutput->desc.Width, (float)texOutput->desc.Height };
-	res = Util::ConvertToDynamic(res);
-	const float aspect = res.x / res.y;
+	const float aspect = a_res.x / a_res.y;
 	const float cornerRadius = sqrt(aspect * aspect * 0.25f + 0.25f);
 	const auto* cam = owner ? owner->GetActivePhysicalCameraState() : nullptr;
 	const float lensFOV = std::clamp(cam ? cam->HorizontalFOVDeg : settings.LensFOV, 20.0f, 160.0f);
-
-	CameraCB data = {
-		.Screen = { res.x, res.y, 1.0f / res.x, 1.0f / res.y },
+	return {
+		.Screen = { a_res.x, a_res.y, 1.0f / a_res.x, 1.0f / a_res.y },
 		.Lens = { settings.LensDistortion, aspect, cornerRadius, lensFOV },
 		.Aberration = { settings.ChromaticAberration.x, settings.ChromaticAberration.y, settings.ChromaticAberration.z, settings.AberrationFalloff },
 		.Softness = { settings.BlurRadius, settings.BlurStrength, settings.BlurFalloff, 0.0f },
 		.Grain = { settings.GrainSize, settings.GrainColor, settings.GrainIntensity, 0.0f }
 	};
-
-	cameraCB->Update(data);
-
-	{
-		PostProcessingRaster::RasterPass pass(context);
-
-		ID3D11Buffer* cb = cameraCB->CB();
-		ID3D11Buffer* sharedDataBuf = globals::state->sharedDataCB->CB();
-		ID3D11SamplerState* sampler = colorSampler.get();
-		ID3D11ShaderResourceView* srv = inout_tex.srv;
-
-		context->PSSetConstantBuffers(1, 1, &cb);
-		context->PSSetConstantBuffers(5, 1, &sharedDataBuf);
-		context->PSSetSamplers(0, 1, &sampler);
-		pass.SetTargets({ texLens->rtv.get() }, res.x, res.y);
-		context->PSSetShaderResources(0, 1, &srv);
-		pass.SetShaders(owner->GetFullscreenVS(), cameraPS.get());
-		pass.Draw();
-
-		// The finish pass can reuse the first pass's input as its output.
-		srv = nullptr;
-		context->PSSetShaderResources(0, 1, &srv);
-		pass.SetTargets({ texOutput->rtv.get() }, res.x, res.y);
-		srv = texLens->srv.get();
-		context->PSSetShaderResources(0, 1, &srv);
-		pass.SetShaders(owner->GetFullscreenVS(), finishPS.get());
-		pass.Draw();
-
-		srv = nullptr;
-		cb = nullptr;
-		sharedDataBuf = nullptr;
-		sampler = nullptr;
-		context->PSSetShaderResources(0, 1, &srv);
-		context->PSSetConstantBuffers(1, 1, &cb);
-		context->PSSetConstantBuffers(5, 1, &sharedDataBuf);
-		context->PSSetSamplers(0, 1, &sampler);
-	}
-
-	inout_tex = { texOutput->resource.get(), texOutput->srv.get() };
-	globals::profiler->EndPass();
 }

@@ -100,6 +100,9 @@ namespace SceneRenderer
 		std::vector<MaterialRecord> materials;
 		// New whenever the record is evaluated again with another result. Compared instead of the 2.3 KB record.
 		std::vector<std::uint32_t> materialVersion;
+		// What the slot's material adds to the epochs of its streaming feedback (TextureFeedback::TenancyOf). Written as the slot is given, so the
+		// reports of a freed slot's material count until the next one comes.
+		std::vector<std::uint32_t> materialTenancy;
 		// MainBuild's kept rows and bindings key on it. New for every pipeline a slot is given.
 		std::vector<std::uint32_t> pipelineBindingVersion;  // parallel to pipelines
 		void NotePipelinesWrite() { ++pipelinesStamp; }
@@ -237,6 +240,7 @@ namespace SceneRenderer
 		{
 			a_column(materials);
 			a_column(materialVersion);
+			a_column(materialTenancy);
 			a_column(materialSlotKey);
 		}
 

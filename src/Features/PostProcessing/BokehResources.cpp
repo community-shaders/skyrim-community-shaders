@@ -1,5 +1,6 @@
 #include "BokehResources.h"
 #include "I18n/I18n.h"
+#include "RenderGraph/GraphResources.h"
 #include "Util.h"
 
 #include <DirectXTex.h>
@@ -17,8 +18,6 @@ namespace
 
 void BokehResources::Setup()
 {
-	auto device = globals::d3d::device;
-
 	logger::debug("BokehResources: Loading built-in bokeh shapes...");
 	for (int i = 0; i < NUM_BUILTIN_SHAPES; i++) {
 		auto shapePath = bokehShapesPath / builtinShapeFiles[i];
@@ -30,23 +29,9 @@ void BokehResources::Setup()
 	for (int i = 0; i < MAX_CUSTOM_SHAPES; i++) {
 		if (!customShapePaths[i].empty()) {
 			LoadTextureFromFile(std::filesystem::path(customShapePaths[i]), NUM_BUILTIN_SHAPES + i);
-			if (texBokehShapes[NUM_BUILTIN_SHAPES + i])
+			if (shapes[NUM_BUILTIN_SHAPES + i])
 				numLoadedShapes = std::max(numLoadedShapes, NUM_BUILTIN_SHAPES + i + 1);
 		}
-	}
-
-	logger::debug("BokehResources: Creating sampler...");
-	{
-		D3D11_SAMPLER_DESC samplerDesc = {
-			.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-			.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR,
-			.AddressV = D3D11_TEXTURE_ADDRESS_MIRROR,
-			.AddressW = D3D11_TEXTURE_ADDRESS_MIRROR,
-			.MaxAnisotropy = 1,
-			.MinLOD = 0,
-			.MaxLOD = D3D11_FLOAT32_MAX
-		};
-		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, bokehSampler.put()));
 	}
 }
 
@@ -54,8 +39,6 @@ bool BokehResources::LoadTextureFromFile(const std::filesystem::path& path, int 
 {
 	if (index < 0 || index >= MAX_SHAPES)
 		return false;
-
-	auto device = globals::d3d::device;
 
 	DirectX::ScratchImage image;
 	try {
@@ -72,29 +55,39 @@ bool BokehResources::LoadTextureFromFile(const std::filesystem::path& path, int 
 		return false;
 	}
 
-	ID3D11Resource* pRsrc = nullptr;
-	try {
-		DX::ThrowIfFailed(CreateTexture(device, image.GetImages(), image.GetImageCount(), image.GetMetadata(), &pRsrc));
-	} catch (std::runtime_error& e) {
-		logger::warn("BokehResources: Error creating texture for bokeh shape {}: {}", path.string(), e.what());
+	const DirectX::Image* top = image.GetImage(0, 0, 0);
+	if (!top) {
+		logger::warn("BokehResources: Bokeh shape {} has no image", path.string());
 		return false;
 	}
-
-	texBokehShapes[index] = eastl::make_unique<Texture2D>(reinterpret_cast<ID3D11Texture2D*>(pRsrc));
-
-	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {
-		.Format = texBokehShapes[index]->desc.Format,
-		.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
-		.Texture2D = {
-			.MostDetailedMip = 0,
-			.MipLevels = 1 }
+	// The largest texture a device has to support.
+	constexpr std::size_t maxSize = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+	if (top->width > maxSize || top->height > maxSize) {
+		logger::warn("BokehResources: Bokeh shape {} is {}x{}, over the limit of {}", path.string(), top->width, top->height, maxSize);
+		return false;
+	}
+	const D3D11_TEXTURE2D_DESC desc{
+		.Width = static_cast<UINT>(top->width),
+		.Height = static_cast<UINT>(top->height),
+		.MipLevels = 1,
+		.ArraySize = 1,
+		.Format = top->format,
+		.SampleDesc = { .Count = 1 },
+		.Usage = D3D11_USAGE_DEFAULT,
+		.BindFlags = D3D11_BIND_SHADER_RESOURCE
 	};
-	texBokehShapes[index]->CreateSRV(srvDesc);
+	// A new texture for each load: a build that binds the slot's last one still holds it.
+	auto texture = std::make_shared<GraphResources::Texture2D>(desc, std::format("PostProcessing::BokehShape{}", index),
+		GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent });
+	const GraphResources::SubresourceData texels{ top->pixels, static_cast<UINT>(top->rowPitch), static_cast<UINT>(top->slicePitch) };
+	texture->Upload({ &texels, 1 });
+
 	if (!BuildShapeSamples(image, index)) {
 		logger::warn("BokehResources: Failed to generate gather samples for bokeh shape {}", path.string());
-		texBokehShapes[index].reset();
+		shapes[index].reset();
 		return false;
 	}
+	shapes[index] = std::move(texture);
 	return true;
 }
 
@@ -201,11 +194,7 @@ bool BokehResources::BuildShapeSamples(const DirectX::ScratchImage& image, int i
 		samples[i] = { x, y, std::clamp((normalizedRadius - 0.2f) * 1.25f, 0.0f, 1.0f), normalizedRadius };
 	}
 
-	auto bufferName = std::format("BokehResources::ShapeSamples{}", index);
-	shapeSampleBuffers[index] = eastl::make_unique<StructuredBuffer>(
-		StructuredBufferDesc<ShapeSample>((uint64_t)GATHER_SAMPLE_COUNT, false, true), GATHER_SAMPLE_COUNT, bufferName.c_str());
-	shapeSampleBuffers[index]->CreateSRV();
-	shapeSampleBuffers[index]->Update(samples.data(), sizeof(samples));
+	shapeSamples[index] = samples;
 	const float apertureArea = 4.0f * coverageSum / float(source->width * source->height);
 	shapeSampleRadiusScales[index] = std::clamp(
 		std::sqrt(std::numbers::pi_v<float> / std::max(apertureArea, 1e-4f)), 0.5f, 4.0f);
@@ -244,34 +233,30 @@ bool BokehResources::LoadCustomShape(const std::string& filePath, int slotIndex)
 	return false;
 }
 
-ID3D11ShaderResourceView* BokehResources::GetShapeSRV(int shapeIndex) const
+std::shared_ptr<GraphResources::Texture2D> BokehResources::GetShape(int shapeIndex) const
 {
-	if (shapeIndex < 0 || shapeIndex >= MAX_SHAPES)
-		return nullptr;
-	if (!texBokehShapes[shapeIndex])
-		return nullptr;
-	return texBokehShapes[shapeIndex]->srv.get();
-}
-
-ID3D11ShaderResourceView* BokehResources::GetShapeSampleSRV(int shapeIndex) const
-{
-	if (shapeIndex < 0 || shapeIndex >= MAX_SHAPES || !shapeSampleBuffers[shapeIndex])
-		return nullptr;
-	return shapeSampleBuffers[shapeIndex]->SRV();
+	return shapeIndex >= 0 && shapeIndex < MAX_SHAPES ? shapes[shapeIndex] : nullptr;
 }
 
 float BokehResources::GetShapeSampleRadiusScale(int shapeIndex) const
 {
-	if (shapeIndex < 0 || shapeIndex >= MAX_SHAPES || !shapeSampleBuffers[shapeIndex])
+	if (shapeIndex < 0 || shapeIndex >= MAX_SHAPES || !shapes[shapeIndex])
 		return 1.0f;
 	return shapeSampleRadiusScales[shapeIndex];
 }
 
 float BokehResources::GetShapeSampleMaxRadius(int shapeIndex) const
 {
-	if (shapeIndex < 0 || shapeIndex >= MAX_SHAPES || !shapeSampleBuffers[shapeIndex])
+	if (shapeIndex < 0 || shapeIndex >= MAX_SHAPES || !shapes[shapeIndex])
 		return 1.0f;
 	return shapeSampleMaxRadii[shapeIndex];
+}
+
+const std::array<BokehResources::ShapeSample, BokehResources::GATHER_SAMPLE_COUNT>* BokehResources::GetShapeSamples(int shapeIndex) const
+{
+	if (shapeIndex < 0 || shapeIndex >= MAX_SHAPES || !shapes[shapeIndex])
+		return nullptr;
+	return &shapeSamples[shapeIndex];
 }
 
 const char* BokehResources::GetShapeName(int index) const

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CloudCaptureWindow.h"
+#include "Features/CloudShadows/CloudShadowsPasses.h"
+#include "Snapshot/FrameSnapshot.h"
 #include "Utils/Game.h"
 
 struct CloudShadows : Feature
@@ -11,11 +13,33 @@ private:
 public:
 	static constexpr int kMaxCloudLayers = 32;
 
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::CloudShadows;
+
+		bool climate = false;
+		std::uint32_t layerCount = 0;                               // those that draw
+		std::array<Snapshot::EngineRef, kMaxCloudLayers> layers{};  // keys, never dereferenced
+		bool operator==(const Block&) const = default;
+	};
+
+	/** @brief Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
+
 	struct alignas(16) Settings
 	{
 		float Opacity = 0.5f;
 		float pad[3];
 	};
+
+	/** @brief CloudShadowsSettings in SharedData.hlsli. */
+	struct alignas(16) GpuSettings
+	{
+		float opacity = 0.0f;
+		float occlusionCurrent = 0.0f;  // OcclusionCurrent
+		float pad[2]{};
+	};
+	static_assert(sizeof(GpuSettings) == 16);
 
 	Settings settings;
 
@@ -37,51 +61,33 @@ public:
 
 	virtual inline bool HasShaderDefine(RE::BSShader::Type) override { return true; }
 
-	bool overrideSky = false;
-	/** @brief Set for a cloud layer drawn outside the reflections capture, which binds that layer's occlusion at t26. */
-	bool bindLayerSelfShadow = false;
-	/**
-	 * @brief Applies sky shader render state overrides for cloud shadow capture.
-	 *
-	 * When overrideSky is set, redirects rendering to the cloud occlusion cubemap
-	 * and configures the appropriate blend state and depth resources. For every
-	 * cloud layer it also binds the cloud occlusion read by cloud self shadowing (t26).
-	 */
-	void SkyShaderHacks();
+	/** @brief A reflection face's sky is submitted. a_layers has a bit for each cloud layer it drew, none for a face without clouds. Render thread. */
+	void NoteFaceClouds(std::uint32_t a_face, std::uint32_t a_layers);
 
-	Texture2D* texCloudShadowLayers[kMaxCloudLayers] = {};
-	ID3D11RenderTargetView* cloudShadowLayerRTVs[kMaxCloudLayers][6] = {};
-	Texture2D* texCubemapCloudOccCopy = nullptr;
+	/** @brief The highest layer up to a_layer that every face holds, or -1 while a layer waits for its first full cube. Render thread. */
+	int SelfShadowLayer(int a_layer) const;
 
-	UINT cubemapMipLevels = 1;
-	int currentLayerForDraw = 0;
-
-	uint32_t renderedLayersMask[6] = {};
-	uint32_t globalRenderedMask = 0;
-	int previouslyRenderedSide = -1;
-	/** @brief Set once the occlusion has been cleared for a weather without cloud layers. */
 	bool occlusionClearedWithoutClouds = false;
-
-	ID3D11BlendState* cloudShadowBlendState = nullptr;
 
 	/** @brief Faces the reflections camera captures per frame and frames per full cube. */
 	static constexpr uint32_t kCaptureFacesPerFrame = 2;
 	static constexpr uint32_t kCaptureFramesPerCube = 6 / kCaptureFacesPerFrame;
 
-	/** @brief The occlusion is bound at t25 only while this reports it current. */
 	CloudCaptureWindow captureWindow{ .framesPerCube = kCaptureFramesPerCube };
-	/** @brief Set when a face of the layer chain was written since the occlusion was last copied for binding. */
+
+	/** @brief Counts render frames that adopted a new snapshot. A repeated render draws no faces, so it is not a gap. Render thread. */
+	uint32_t CaptureFrame();
+	/** @brief Whether the occlusion holds a full cube of the current sky. Every reader must ask this or OcclusionCurrent in SharedData. */
+	bool OcclusionCurrent() { return captureWindow.IsCopyCurrent(CaptureFrame()); }
 	bool occlusionChanged = true;
 
 private:
 	Util::FrameChecker frameChecker;
-	Util::FrameChecker frame_checker[6];
-
-	/** @brief Binds the occlusion copy at t25 for pixel and compute shaders, or null when it is not current. */
-	void BindOcclusion();
+	std::array<uint32_t, 6> faceLayers{};  // a bit for each layer the face's last clouds drew
+	uint32_t captureFrame = 0;
+	uint64_t captureFrameRender = UINT64_MAX;
 
 public:
-	/** @brief Creates cubemap textures, SRVs, RTVs, and blend state for cloud shadow rendering. */
 	virtual void SetupResources() override;
 
 	/** @brief Draws the ImGui settings UI for cloud shadow opacity. */
@@ -91,41 +97,18 @@ public:
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
 
-	Settings GetCommonBufferData();
+	GpuSettings GetCommonBufferData();
 
+	int FindCloudLayer(const void* a_geometry);
 	/**
-	 * @brief Clears the cloud occlusion render target for a given cubemap face if not yet cleared this frame.
-	 * @param side Cubemap face index (0-5).
+	 * @brief The cloud layer a sky draw belongs to, or -1. A reflection face's draw of it also draws into the layer's occlusion, and
+	 * the main view's reads that occlusion at t26. Notes that the weather has clouds.
+	 * @param a_skyObjectType The sky object's type. Anything but clouds is ignored.
+	 * @param a_geometry Its geometry, used only as a key.
 	 */
-	void CheckResourcesSide(int side);
-	void PropagateToCompletion(int side);
-	/**
-	 * @brief Checks if the current sky render pass is rendering clouds to the reflections cubemap and flags it for override.
-	 * @param Pass The BSRenderPass being set up for rendering.
-	 */
-	int FindCloudLayer(RE::BSRenderPass* Pass);
-	void ModifySky(RE::BSRenderPass* Pass);
+	int CloudLayerOfDraw(std::uint32_t a_skyObjectType, const void* a_geometry);
 
-	/** @brief Copies the cloud occlusion cubemap and binds it for the reflections prepass while a capture is current. */
 	virtual void ReflectionsPrepass() override;
-	/** @brief Completes the captured faces and binds the cloud occlusion for this frame's draws while a capture is current. */
-	virtual void EarlyPrepass() override;
 
-	/** @brief Installs the BSSkyShader hooks after all plugins have loaded. */
-	virtual inline void PostPostLoad() override { Hooks::Install(); }
-
-	struct Hooks
-	{
-		struct BSSkyShader_SetupMaterial
-		{
-			static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		static void Install()
-		{
-			stl::write_vfunc<0x6, BSSkyShader_SetupMaterial>(RE::VTABLE_BSSkyShader[0]);
-			logger::info("[Cloud Shadows] Installed hooks");
-		}
-	};
+	virtual void PostPostLoad() override;
 };

@@ -52,12 +52,13 @@ namespace SkinCharacters
 	using Snapshot = std::shared_ptr<const State>;
 
 	std::filesystem::path Directory();
-	/// Reads every character file again. Requires loaded game data.
+	/// Reads every character file again. Requires loaded game data. File job (SkinFiles::Lane).
 	void Reload();
+	/// Any thread. The files in use. Never waits for a job.
 	Snapshot Get();
 	const Character* Find(const State& a_state, const std::string& a_key);
 
-	/// Writes the character's file and applies it. An empty customization keeps a winning override with no adjustments. Returns the file.
+	/// File job (SkinFiles::Lane, PostSave). Writes the character's file and applies it. An empty customization keeps a winning override with no adjustments. Returns the file.
 	std::filesystem::path Save(const Target& a_target, Customization a_customization);
 	/// Reads the adjustments of any character file, whoever it targets, for reuse on another character.
 	Customization Import(const std::filesystem::path& a_path);

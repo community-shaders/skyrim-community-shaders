@@ -22,6 +22,6 @@ namespace SkinLibrary
 	};
 	using Pointer = std::shared_ptr<const Entry>;
 
-	/// Reads the material file for a texture through the game's resource system. Never throws.
+	/// Reads the material file for a texture through the game's resource system. File job (SkinFiles::Lane). Never throws.
 	Entry Read(const std::string& a_key);
 }

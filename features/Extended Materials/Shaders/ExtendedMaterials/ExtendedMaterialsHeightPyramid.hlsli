@@ -1,73 +1,75 @@
 #ifndef EXTENDED_MATERIALS_HEIGHT_PYRAMID_HLSLI
 #define EXTENDED_MATERIALS_HEIGHT_PYRAMID_HLSLI
 
-// Shader-side reads of the height pyramid array: one conservative (min, max) pyramid per
-// height texture, built once by ExtendedMaterials::HeightPyramidCache (HeightPyramid.cs.hlsl)
-// and shared by every draw that binds the texture. Each draw's slices arrive in
-// Permutation::HeightPyramidSlices: mesh source 0 is the parallax / TruePBR displacement map
-// and source 1 the complex-material environment mask; landscape sources 0-5 are the six
-// layers' height maps. Slice 0 is a full-range (0, 1) pyramid that stands in for any texture
-// the cache could not build.
+// The height bounds a mesh's view and shadow traces step through (ExtendedMaterialsHeightTrace.hlsli): a pyramid of conservative
+// (min, max) cells per height texture, built once when the texture is ready (HeightPyramid.cs.hlsl) and shared by every draw that
+// reads the texture. A draw finds it through EM_MESH_HEIGHT_BOUNDS, a buffer view ref (Common/DeviceRef.hlsli) that the includer
+// defines. A null ref is the stand-in for a texture without a pyramid, or whose pyramid is not built yet: every cell has the bounds
+// (0, 1), so a trace knows no more than the full range.
 
 #include "ExtendedMaterials/ExtendedMaterialsHeightPyramidLayout.hlsli"
 
-Texture2DArray<float2> TexHeightPyramids : register(t24);
+#if !defined(EM_MESH_HEIGHT_BOUNDS)
+#	define EM_MESH_HEIGHT_BOUNDS uint2(0, 0)
+#endif
 
 namespace ExtendedMaterials
 {
-	static const uint HeightSourceMeshParallax = 0;
-	static const uint HeightSourceMeshEnvMask = 1;
-
-	/// Pyramid slice of height source `source` (0-7) for the current draw.
-	inline uint HeightPyramidSlice(uint source)
+	inline bool HasPyramid(uint2 pyramid)
 	{
-		const uint packed = Permutation::HeightPyramidSlices[source >> 1];
-		return (source & 1) ? (packed >> 16) : (packed & 0xFFFF);
+		return pyramid.x != 0;
 	}
 
 	/// Raw-channel (min, max) over the dilated level-`level` cell containing uv (wrapping).
-	inline float2 PyramidBounds(uint slice, uint level, float2 uv)
+	inline float2 PyramidBounds(uint2 pyramid, uint level, float2 uv)
 	{
-		const uint n = PyramidBaseCells >> level;
-		const uint2 cell = min((uint2)(frac(uv) * n), n - 1);
-		return TexHeightPyramids.Load(int4(PyramidLevelOrigin(level) + cell, slice, 0));
+		float2 bounds = float2(0.0, 1.0);
+#if defined(DCLF_BINDLESS)
+		[branch] if (HasPyramid(pyramid))
+		{
+			const uint n = PyramidBaseCells >> level;
+			const uint2 cell = min((uint2)(frac(uv) * n), n - 1);
+			const uint index = PyramidCellIndex(level, cell);
+			// The pyramids lie in several buffers, so the draws of a wave can differ in it.
+#	if defined(DCLF_KEYED_DRAWS)
+			ByteAddressBuffer cells = DeviceRefBuffer(pyramid);
+#	else
+			ByteAddressBuffer cells = ResourceDescriptorHeap[NonUniformResourceIndex(pyramid.x)];
+#	endif
+			const uint packed = cells.Load(pyramid.y + (index >> 1) * 4) >> ((index & 1) * 16);
+			bounds = float2(packed & 0xFF, (packed >> 8) & 0xFF) * (1.0 / 255.0);
+		}
+#endif
+		return bounds;
 	}
 
 	/// PyramidBounds for a Terrain Variation fetch, which blends the texture at uv + offset1
 	/// and uv + offset2. The blend is convex, so it lies within the union of both fetches'
 	/// ranges. A shifted cell straddles cells of the grid, so the lookup goes one level coarser,
 	/// whose one-cell margin covers that misalignment (PyramidMinLevel adds the same level).
-	inline float2 PyramidBoundsStochastic(uint slice, uint level, float2 uv, StochasticOffsets offsets)
+	inline float2 PyramidBoundsStochastic(uint2 pyramid, uint level, float2 uv, StochasticOffsets offsets)
 	{
 		const uint coarse = min(level + 1, PyramidLevels - 1);
-		const float2 a = PyramidBounds(slice, coarse, uv + offsets.offset1);
-		const float2 b = PyramidBounds(slice, coarse, uv + offsets.offset2);
+		const float2 a = PyramidBounds(pyramid, coarse, uv + offsets.offset1);
+		const float2 b = PyramidBounds(pyramid, coarse, uv + offsets.offset2);
 		return float2(min(a.x, b.x), max(a.y, b.y));
 	}
 
-	/// floor(log2) of the slice's source width and height.
-	inline float2 PyramidSourceLog2Dims(uint slice)
-	{
-		return round(TexHeightPyramids.Load(int4(PyramidInfoTexel, slice, 0)) * 255.0);
-	}
-
-	/// Finest level whose bounds hold every sample a fetch at `mip` can return inside a cell.
+	/// Finest level whose bounds hold every sample a fetch at `mip` of a texture of textureDims can return inside a cell.
 	/// A bilinear sample at mip m reads top-mip texels up to 1.5 * 2^m texels away, and a level
 	/// L cell's stored range covers one cell (2^L * source / 128 texels) beyond it.
 	/// Stochastic fetches look up one level coarser (PyramidBoundsStochastic).
-	inline uint PyramidMinLevel(uint slice, float mip)
+	inline uint PyramidMinLevel(float2 textureDims, float mip)
 	{
-		const float2 log2Dims = PyramidSourceLog2Dims(slice);
-		const float log2TexelsPerCell = min(log2Dims.x, log2Dims.y) - log2((float)PyramidBaseCells);
+		const float log2TexelsPerCell = log2(min(textureDims.x, textureDims.y) * rcp((float)PyramidBaseCells));
 		const float level = ceil(0.585 + max(mip, 0.0) - log2TexelsPerCell);  // log2(1.5) = 0.585
 		return (uint)clamp(level, 0.0, (float)(PyramidLevels - 1));
 	}
 
-	/// Source texels per UV unit at `mip`, along the slice's larger axis.
-	inline float PyramidTexelsPerUV(uint slice, float mip)
+	/// Texels per UV unit at `mip` of a texture of textureDims, along its larger axis.
+	inline float PyramidTexelsPerUV(float2 textureDims, float mip)
 	{
-		const float2 log2Dims = PyramidSourceLog2Dims(slice);
-		return exp2(max(log2Dims.x, log2Dims.y) - max(mip, 0.0));
+		return max(textureDims.x, textureDims.y) * exp2(-max(mip, 0.0));
 	}
 
 	/// Coarsest level a trace over `levels` bounds levels of `baseCells` level-0 cells per UV
@@ -97,6 +99,7 @@ namespace ExtendedMaterials
 		float2 uvPerRise;  // UV offset per unit of ray rise
 		float riseMax;     // rise from the origin to the height field's global maximum
 		float footprint;   // ray rise across one height texel at the sampled mip
+		float texelUV;     // that texel's size
 	};
 
 	/// Shadow ray toward tangent-space light L from height h0. uvPerHeight is the march's UV
@@ -111,6 +114,7 @@ namespace ExtendedMaterials
 		// A texel's height is known only as an average over the texel, so an occluder edge is
 		// placed to within one texel. Mapped to ray rise that widens the penumbra: distant
 		// surfaces get soft, stable shadows instead of hard blobs of averaged height.
+		ray.texelUV = texelUV;
 		ray.footprint = min(texelUV * rcp(max(length(ray.uvPerRise), 1e-6)), ParallaxShadowMaxFootprint);
 		return ray;
 	}

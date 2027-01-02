@@ -6,11 +6,12 @@
 #include "Common/Game.hlsli"
 #include "Common/LightDisk.hlsli"
 #include "Common/Math.hlsli"
+#include "Common/OrgResources.hlsli"
 #include "Hair/HairShading.hlsli"
 
 namespace Hair
 {
-	Texture2D<float> TexTangentShift : register(t73);
+	ORG_HEADER_SRV(Texture2D<float>, TexTangentShift, 73)
 
 	float3 ShiftWorldNormal(float3 T, float3 N, float n, float2 uv)
 	{

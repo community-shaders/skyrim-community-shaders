@@ -2,6 +2,14 @@
 // remains 512 squared; only its generating Fourier field has higher density.
 #include "PostProcessing/PhysicalLensImaging/diffraction.cs.hlsl"
 
+float2 WaveComplexMultiply(float2 a, float2 b) { return float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+float2 WavePhaseFactor(float phase)
+{
+	float2 r;
+	sincos(phase, r.y, r.x);
+	return r;
+}
+
 static const uint DetailSize = 1024;
 groupshared float4 DetailValues[1024];
 

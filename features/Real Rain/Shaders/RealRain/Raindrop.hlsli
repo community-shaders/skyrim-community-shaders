@@ -8,6 +8,11 @@
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 
+// Where the drop sizes read the rain rate and storminess from. A stage that takes no shared view names its own values
+#ifndef REAL_RAIN_SIZE_SETTINGS
+#	define REAL_RAIN_SIZE_SETTINGS SharedData::realRainSettings
+#endif
+
 /**
  * Rain model shared by the near drops (Particle.hlsl), the shells (Layers.hlsl) and the curtains (Curtains.hlsl): drop
  * sizes, fall speeds, drop counts, light blocked, and the gust field.
@@ -24,21 +29,21 @@ namespace Raindrop
 	// Drop size distribution N(D) = N0 exp(-lambda D), lambda = a R^-0.21 per mm at rain rate R in mm/h.
 	// a = 4.1 for steady rain (Marshall-Palmer), 3.0 for thunderstorms (Joss et al. 1968, more large drops).
 	// Truncated to 0.5 mm (smaller never shows) and 5 mm (larger drops break up)
-	static const float SteadySlope = 4.1;
-	static const float StormSlope = 3.0;
-	static const float SteadyIntercept = 8000.0;  // Marshall-Palmer N0, drops per m^3 per mm of diameter
-	static const float MinimumDiameter = 0.5;
-	static const float MaximumDiameter = 5.0;
+	static const float SteadySlope = 4.1;         // Mirrors kSteadySlope
+	static const float StormSlope = 3.0;          // Mirrors kStormSlope
+	static const float SteadyIntercept = 8000.0;  // Mirrors kSteadyIntercept: Marshall-Palmer N0, drops per m^3 per mm of diameter
+	static const float MinimumDiameter = 0.5;     // Mirrors kMinimumDiameter
+	static const float MaximumDiameter = 5.0;     // Mirrors kMaximumDiameter
 
 	float RainRate()
 	{
-		return max(SharedData::realRainSettings.RainRate, 0.1);
+		return max(REAL_RAIN_SIZE_SETTINGS.RainRate, 0.1);
 	}
 
 	/** @brief Lambda in 1/mm at the current rain rate, blended from steady to storm by storminess. */
 	float DiameterRate()
 	{
-		return lerp(SteadySlope, StormSlope, saturate(SharedData::realRainSettings.Storminess)) * pow(RainRate(), -0.21);
+		return lerp(SteadySlope, StormSlope, saturate(REAL_RAIN_SIZE_SETTINGS.Storminess)) * pow(RainRate(), -0.21);
 	}
 
 	/**
@@ -53,7 +58,7 @@ namespace Raindrop
 		const float l = DiameterRate();
 		return count * l / max(exp(-l * MinimumDiameter) - exp(-l * MaximumDiameter), 1e-6);
 	}
-	static const float ReferenceDiameter = 0.92;  // mm: the drop the engine's fall speed stands for (mean speed in heavy rain)
+	static const float ReferenceDiameter = 0.92;  // Mirrors kReferenceDiameter. mm: the drop the engine's fall speed stands for (mean speed in heavy rain)
 	static const float SpeedSteps = 8.0;          // Mirrors RainModel::kFallSpeedSteps
 
 	// Sphere-averaged Schlick terms for water: light a sub-pixel drop transmits (two interfaces) and reflects
@@ -191,7 +196,7 @@ namespace Raindrop
 
 	/**
 	 * @brief Storm wind swing at a gust time, -1 to 1. Two incommensurate 10-25 s periods so it never repeats.
-	 * Mirrors RainModel::StormSwing.
+	 * Must match RainModel::StormSwing.
 	 */
 	float StormSwing(float time)
 	{
@@ -238,7 +243,7 @@ namespace Raindrop
 
 	/**
 	 * @brief Two independent smooth value noises in [-1, 1] over a unit lattice, from one hash per corner. x is
-	 * GustNoise(position, seed). Mirrors GustField::Noise2 in RainModel.cpp.
+	 * GustNoise(position, seed). Must match GustField::Noise2 in RainModel.cpp.
 	 */
 	float2 GustNoise2(float3 position, uint seed)
 	{
@@ -413,7 +418,7 @@ namespace Raindrop
 		return Math::PI * radius * radius / max(width * (length + width), 1e-12);
 	}
 
-#if defined(PSHADER)
+#if defined(PSHADER) || defined(CSHADER)
 	static const float GroundAlbedo = 0.2;        // Typical grass, soil and rock
 	static const float HorizonBlend = 0.1;        // sin(elevation) over which the view through a drop turns from ground to sky
 	static const float GroundViewHeight = 128.0;  // Eye height over the ground, game units (~1.8 m)

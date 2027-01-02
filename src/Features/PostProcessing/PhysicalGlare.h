@@ -28,21 +28,17 @@
 //   - Catmull-Rom bicubic upsampling from FFT resolution
 //   - Configurable zero-padding ratio for wrap-around control
 
-#include "Buffer.h"
 #include "PostProcessFeature.h"
-
-#include <chrono>
+#include "Utils/Setting.h"
 
 struct PhysicalGlare : public PostProcessFeature
 {
-	bool outputReady = false;
+	PhysicalGlare();
+
 	virtual inline std::string GetType() const override { return "Physical Glare"; }
 	virtual inline std::string GetDisplayName() const override { return T("feature.post_processing.physical_glare.name", "Physical Glare"); }
 	virtual inline std::string GetDesc() const override { return T("feature.post_processing.physical_glare.description", "Physically based glare from aperture diffraction and ocular scattering. FFT convolution with a wavelength-dependent PSF, dual eye/lens modes, wavefront aberrations, and wide-gamut chromatic dispersion."); }
 	virtual bool IsExperimental() const override { return true; }
-	virtual bool WritesToMainTexture() const override { return false; }
-
-	TextureInfo GetGlareOutput() const { return outputReady ? TextureInfo{ texOutput->resource.get(), texOutput->srv.get() } : TextureInfo{}; }
 
 	static constexpr uint FFT_MIN = 128;
 	static constexpr uint FFT_MAX = 1024;
@@ -52,12 +48,12 @@ struct PhysicalGlare : public PostProcessFeature
 		// --- Core ---
 		float ThresholdEV = 8.0f;  // Neutral-equivalent EV100; exp2(EV100 - 3) is applied per RGB channel before exposure.
 		float Intensity = 0.1f;
-		int ApertureMode = 0;  // 0 = Lens (N-polygon), 1 = Pupil (circle)
+		CS::Setting<int> ApertureMode = 0;  // 0 = Lens (N-polygon), 1 = Pupil (circle)
 		int ApertureBlades = 6;
 		float ApertureRotation = 0.f;
 		float ScatterStrength = 1.f;
 		float AdaptSpeed = 3.f;
-		int FFTResolution = 1024;
+		CS::Setting<int> FFTResolution = 1024;
 		float FresnelExponent = 0.f;
 		float ChromaticSpread = 1.f;
 		float FStop = 2.8f;               // F-number (e.g. F2.8). ApertureSize = 1.0 / FStop.
@@ -119,8 +115,8 @@ struct PhysicalGlare : public PostProcessFeature
 		float ScreenWidth;
 		float ScreenHeight;
 
-		// --- Row 3: Channel + optical ---
-		uint ChannelIndex;
+		// --- Row 3: Optical ---
+		uint Padding;
 		float FresnelExponent;
 		float ChromaticSpread;
 		float ApertureSize;
@@ -176,121 +172,24 @@ struct PhysicalGlare : public PostProcessFeature
 		float KernelScale;
 		float _pad11;
 	};
-	eastl::unique_ptr<ConstantBuffer> glareCB = nullptr;
+	static_assert(sizeof(GlareCB) == 192 && offsetof(GlareCB, KernelScale) == 184, "PhysicalGlare/glare.hlsli's GlareConstants has this layout");
 
-	// FFT work textures - RG32F (real, imaginary) per channel, ping-pong pair
-	eastl::unique_ptr<Texture2D> texFFT[3][2] = {};  // [R/G/B][ping/pong]
-
-	// PSF FFT cache (regenerated only when parameters change)
-	eastl::unique_ptr<Texture2D> texPSF_FFT[3] = {};  // [R/G/B]
-	// Static aperture response before the animated tear-film phase.
-	eastl::unique_ptr<Texture2D> texApertureBase = nullptr;
-
-	// Packed RGB IFFT real components. RGBA32F preserves the source R32F
-	// precision while allowing one filtered sample to fetch all channels.
-	eastl::unique_ptr<Texture2D> texGlarePacked = nullptr;
-
-	// Full-resolution output
-	eastl::unique_ptr<Texture2D> texOutput = nullptr;
-
-	// Sampler for bilinear upsampling
-	winrt::com_ptr<ID3D11SamplerState> linearSampler = nullptr;
-
-	// Wrap-mode sampler for chromatic blur UV scaling
-	winrt::com_ptr<ID3D11SamplerState> wrapSampler = nullptr;
-
-	// Compute shaders
-	winrt::com_ptr<ID3D11ComputeShader> thresholdCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> apertureCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> tearFilmCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> psfCS = nullptr;
-	static constexpr uint FFT_VARIANT_COUNT = 4;
-	std::array<winrt::com_ptr<ID3D11ComputeShader>, FFT_VARIANT_COUNT> fftRowCS = {};
-	std::array<winrt::com_ptr<ID3D11ComputeShader>, FFT_VARIANT_COUNT> fftColCS = {};
-	std::array<winrt::com_ptr<ID3D11ComputeShader>, FFT_VARIANT_COUNT> fftRowInvCS = {};
-	std::array<winrt::com_ptr<ID3D11ComputeShader>, FFT_VARIANT_COUNT> fftColInvCS = {};
-	winrt::com_ptr<ID3D11ComputeShader> multiplyCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> packCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> compositeCS = nullptr;
-
-	// PSF parameter cache - regenerate only when changed
-	struct PSFParams
-	{
-		int ApertureMode = 0;
-		int ApertureBlades = 0;
-		float ApertureRotation = 0.f;
-		float ScatterStrength = 0.f;
-		int FFTResolution = 0;
-		float FresnelExponent = 0.f;
-		float ChromaticSpread = 0.f;
-		float FStop = 0.f;
-		float PSFSharpness = 0.f;
-		float PSFNoiseFloor = 0.f;
-		// Eye mode
-		bool EnableEyelashes = false;
-		int EyelashCount = 0;
-		float EyelashLength = 0.f;
-		float EyelashCurvature = 0.f;
-		int ParticleCount = 0;
-		float ParticleSize = 0.f;
-		int GratingCount = 0;
-		float GratingStrength = 0.f;
-		float TearFilmStrength = 0.f;
-		float TearFilmSpeed = 0.f;
-		int TearFilmComplexity = 0;
-		int SutureBranches = 0;
-		float SutureStrength = 0.f;
-		float SutureWidth = 0.f;
-		int StarburstCount = 0;
-		float StarburstStrength = 0.f;
-		float StarburstIrregularity = 0.f;
-		// Lens mode
-		int DustCount = 0;
-		float DustSize = 0.f;
-		int BladeRoughnessFreq = 0;
-		float BladeRoughnessAmp = 0.f;
-		int ScratchCount = 0;
-		float ScratchOpacity = 0.f;
-		float ScratchLength = 0.f;
-		float ScratchWidth = 0.f;
-		float SphericalAberration = 0.f;
-		bool UseAP1 = false;
-		float KernelScale = 0.f;
-	} cachedPSFParams;
-	bool psfDirty = true;
-	bool apertureDirty = true;
 	float tearFilmTimeAccum = 0.f;
-
-	uint currentFFTResolution = 0;
-	std::chrono::steady_clock::time_point nextTargetAttempt{};
-
-	virtual void SetupResources() override;
-	virtual void ClearShaderCache() override;
-	virtual void ReleaseIdleResources() override;
-	uint32_t idleFrames = 0;
-	void CompileComputeShaders();
-	void CreateFFTTextures(uint resolution);
-	void ReleaseFFTTextures();
-	bool EnsureTargets(uint resolution);
 
 	virtual void RestoreDefaultSettings() override;
 	virtual void LoadSettings(json&) override;
 	virtual void SaveSettings(json&) override;
 
 	virtual void DrawSettings() override;
-	virtual bool HasDebugSection() const override { return true; }
-	virtual void DrawDebugSection() override;
-
-	virtual void Draw(TextureInfo&) override;
-
-private:
-	void DispatchFFT(ID3D11ComputeShader* shader, Texture2D* input, Texture2D* output, uint resolution);
-	void GeneratePSF(const Settings& a_effective);
-	bool NeedsPSFRegeneration(const Settings& a_effective) const;
-	bool NeedsApertureRegeneration(const Settings& a_effective) const;
 
 	/// Saved settings with the lens aperture (F-stop, blades, rotation) replaced
 	/// by the Cinematic Camera values while it is active and Lens mode is
 	/// selected. Pupil/Eye mode keeps its own aperture model.
 	[[nodiscard]] Settings GetEffectiveSettings() const;
+
+	/** @brief The FFT size a setting asks for: clamped to [FFT_MIN, FFT_MAX] and rounded up to a power of two. */
+	[[nodiscard]] static uint NormaliseFFTResolution(int a_resolution);
+
+	/** @brief a_width x a_height is the output's size. */
+	[[nodiscard]] GlareCB BuildConstants(const Settings& a_effective, float a_deltaTime, uint a_resolution, float a_width, float a_height) const;
 };

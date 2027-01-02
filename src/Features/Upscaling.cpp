@@ -1,25 +1,35 @@
 #include "Upscaling.h"
+#include "EnginePorts/ImageSpace/PostChain.h"
+#include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
+#include "Snapshot/Publication.h"
 
 #include "../I18n/I18n.h"
-#include "Deferred.h"
+#include "Diagnostics/Capture/Helpers.h"
 #include "HDRDisplay.h"
-#include "Hooks.h"
-#include "RenderDoc.h"
+#include "RenderGraph/Frame/Declare.h"
+#include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/Variables.h"
+#include "RenderGraph/Native/FrameLimiter.h"
+#include "RenderGraph/Native/Native.h"
+#include "RenderGraph/Native/NativeInterop.h"
+#include "RenderGraph/Native/Presentation.h"
 #include "ScreenshotFeature.h"
 #include "State.h"
-#include "Upscaling/DX12SwapChain.h"
-#include "Upscaling/FidelityFX.h"
 #include "Upscaling/Streamline.h"
-#include "Utils/DebugSection.h"
+#include "Upscaling/UpscalingPasses.h"
 #include "Utils/Game.h"
+#include "Utils/Switches.h"
 #include "Utils/UI.h"
 #include "Utils/VersionedRelocation.h"
 #include <Windows.h>
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
-#include <directx/d3dx12.h>
 #include <format>
+#include <nlohmann/json.hpp>
+#include <tuple>
+#include <utility>
 
 #include "Features/PostProcessing.h"
 
@@ -30,11 +40,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	upscaleMethod,
 	upscaleMethodNoDLSS,
 	qualityMode,
-	frameLimitMode,
-	frameGenerationMode,
-	frameGenerationForceEnable,
-	frameGenerationAllowInMenus,
-	streamlineLogLevel,
 	sharpnessFSR,
 	sharpnessEnabledDLSS,
 	sharpnessDLSS,
@@ -43,526 +48,350 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	reflexLowLatencyBoost,
 	reflexUseMarkersToOptimize,
 	reflexUseFPSLimit,
-	reflexFPSLimit);
+	reflexFPSLimit,
+	frameGeneration,
+	frameGenMethod,
+	frameGenMultiplier,
+	dlssgDynamic,
+	hardwareDefaultsApplied,
+	vsync,
+	frameRateLimitDivisor,
+	limitBelowRefresh);
 
-decltype(&D3D11CreateDeviceAndSwapChain) ptrD3D11CreateDeviceAndSwapChainUpscaling;
-
-/**
- * @brief Creates a Direct3D 11 device and swap chain, with support for advanced upscaling and frame generation features.
- *
- * This function intercepts the standard D3D11 device and swap chain creation process to enable integration with Streamline and FidelityFX technologies, as well as optional D3D12 proxying for frame generation. It adjusts swap chain flags for tearing support, manages feature checks, and conditionally routes device creation through Streamline or FidelityFX proxies based on runtime settings and hardware capabilities. If frame generation is enabled and supported, a D3D12 proxy is used; otherwise, the standard D3D11 creation path is followed.
- *
- * @return HRESULT indicating the success or failure of device and swap chain creation.
- */
-HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChainUpscaling(
-	IDXGIAdapter* pAdapter,
-	D3D_DRIVER_TYPE DriverType,
-	HMODULE Software,
-	UINT Flags,
-	[[maybe_unused]] const D3D_FEATURE_LEVEL* pFeatureLevels,
-	[[maybe_unused]] UINT FeatureLevels,
-	UINT SDKVersion,
-	DXGI_SWAP_CHAIN_DESC* pSwapChainDesc,
-	IDXGISwapChain** ppSwapChain,
-	ID3D11Device** ppDevice,
-	D3D_FEATURE_LEVEL* pFeatureLevel,
-	ID3D11DeviceContext** ppImmediateContext)
+Upscaling::Upscaling()
 {
-	DXGI_ADAPTER_DESC adapterDesc;
-	pAdapter->GetDesc(&adapterDesc);
-	globals::state->SetAdapterDescription(adapterDesc.Description);
+	CS_BIND_SETTINGS("Upscaling", settings, sharpnessEnabledDLSS);
+}
 
-	auto& upscaling = globals::features::upscaling;
-	upscaling.LoadUpscalingSDKs();
-
-	// FLIP_DISCARD requires BufferCount >= 2 and a flip-model-compatible (non-sRGB) format.
-	pSwapChainDesc->SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-	if (pSwapChainDesc->BufferCount < 2)
-		pSwapChainDesc->BufferCount = 2;
-
-	if (globals::features::hdrDisplay.loaded) {
-		logger::info("[Upscaling] Upgrading swap chain format from {} to R10G10B10A2_UNORM for HDR", static_cast<int>(pSwapChainDesc->BufferDesc.Format));
-		pSwapChainDesc->BufferDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
-	} else if (pSwapChainDesc->BufferDesc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) {
-		pSwapChainDesc->BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-	} else if (pSwapChainDesc->BufferDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) {
-		pSwapChainDesc->BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+namespace
+{
+	/** @brief Whether a_method is one of the vendors' upscalers. The other methods draw at the display's size. */
+	bool IsSdkMethod(Upscaling::UpscaleMethod a_method)
+	{
+		using enum Upscaling::UpscaleMethod;
+		return a_method == kFSR || a_method == kXeSS || a_method == kDLSS;
 	}
+}
 
-	bool shouldProxy = true;
-	if (shouldProxy)
-		if (!pSwapChainDesc->Windowed)
-			shouldProxy = false;
+static bool DrawStepper(const char* a_label, int* a_index, const std::vector<const char*>& a_options, bool a_disabled = false)
+{
+	const int count = static_cast<int>(a_options.size());
+	if (count == 0)
+		return false;
+	*a_index = std::clamp(*a_index, 0, count - 1);
 
-	auto refreshRate = Upscaling::GetRefreshRate(pSwapChainDesc->OutputWindow);
-	upscaling.refreshRate = refreshRate;
+	ImGui::BeginDisabled(a_disabled);
+	const bool changed = ImGui::SliderInt(a_label, a_index, 0, count - 1, a_options[*a_index], ImGuiSliderFlags_NoInput);
+	*a_index = std::clamp(*a_index, 0, count - 1);
+	ImGui::EndDisabled();
+	return changed;
+}
 
-	if (shouldProxy) {
-		if (upscaling.settings.frameGenerationMode)
-			if (refreshRate >= 120)
-				shouldProxy = true;
-			else if (upscaling.settings.frameGenerationForceEnable)
-				shouldProxy = true;
-			else
-				shouldProxy = false;
-		else
-			shouldProxy = false;
+static bool DrawToggleStepper(const char* a_label, bool* a_value, bool a_disabled = false)
+{
+	const std::vector<const char*> onOff = { T(TKEY("off"), "Off"), T(TKEY("on"), "On") };
+	int idx = *a_value ? 1 : 0;
+	if (DrawStepper(a_label, &idx, onOff, a_disabled)) {
+		*a_value = (idx == 1);
+		return true;
 	}
-
-	upscaling.lowRefreshRate = refreshRate < 120;
-	upscaling.isWindowed = pSwapChainDesc->Windowed;
-
-	const D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_11_1;
-
-	if (shouldProxy) {
-		logger::info("[Frame Generation] Frame Generation enabled, using D3D12 proxy");
-
-		if (upscaling.HasFrameGenModule()) {
-			DX::ThrowIfFailed(D3D11CreateDevice(
-				pAdapter,
-				DriverType,
-				Software,
-				Flags,
-				&featureLevel,
-				1,
-				SDKVersion,
-				ppDevice,
-				pFeatureLevel,
-				ppImmediateContext));
-
-			upscaling.SetProxyD3D11Device(*ppDevice);
-			upscaling.SetProxyD3D11DeviceContext(*ppImmediateContext);
-			upscaling.CreateProxySwapChain(pAdapter, *pSwapChainDesc);
-			upscaling.CreateProxyInterop();
-
-			*ppSwapChain = upscaling.GetProxySwapChain();
-
-			upscaling.d3d12SwapChainActive = true;
-
-			if (upscaling.IsBackendInitialized()) {
-				upscaling.UpgradeBackendInterface((void**)&(*ppDevice));
-				// Don't wrap the swap chain with Streamline when using the D3D12
-				// proxy.  The proxy's GetDevice() returns the D3D11 device for
-				// IID_ID3D11Device, which other SKSE plugins (e.g. SkyrimPlatform)
-				// rely on.  Streamline's wrapper would bypass this override and
-				// forward to the underlying D3D12 swap chain, causing
-				// E_NOINTERFACE.  The proxy must remain the outermost layer.
-				upscaling.SetBackendD3DDevice(*ppDevice);
-				// Feature availability (notably Reflex/PCL) is only reliable after device bind.
-				upscaling.CheckBackendFeatures(pAdapter);
-				upscaling.PostBackendDevice();
-			}
-
-			return S_OK;
-		} else {
-			logger::warn("[Frame Generation] FidelityFX DLLs are not loaded, skipping proxy");
-			upscaling.fidelityFXMissing = true;
-		}
-	}
-
-	auto ret = ptrD3D11CreateDeviceAndSwapChainUpscaling(pAdapter,
-		DriverType,
-		Software,
-		Flags,
-		&featureLevel,
-		1,
-		SDKVersion,
-		pSwapChainDesc,
-		ppSwapChain,
-		ppDevice,
-		pFeatureLevel,
-		ppImmediateContext);
-
-	if (upscaling.IsBackendInitialized()) {
-		upscaling.UpgradeBackendInterface((void**)&(*ppDevice));
-		upscaling.UpgradeBackendInterface((void**)&(*ppSwapChain));
-		upscaling.SetBackendD3DDevice(*ppDevice);
-		// Feature availability (notably Reflex/PCL) is only reliable after device bind.
-		upscaling.CheckBackendFeatures(pAdapter);
-		upscaling.PostBackendDevice();
-	}
-
-	return ret;
+	return false;
 }
 
 void Upscaling::DrawSettings()
 {
-	// Display upscaling options in the UI
-	std::vector<std::string> upscaleModes = {
-		T(TKEY("method_none"), "None"),
-		T(TKEY("method_taa"), "TAA")
+	auto* streamline = Streamline::GetSingleton();
+	const bool dlssAvailable = streamline->IsDLSSSupported();
+	const bool xessAvailable = streamline->IsXeSSSupported();
+
+	const bool dlssgAvailable = streamline->IsDLSSGSupported();
+	const bool fsrfgAvailable = streamline->IsFSRFGSupported();
+	const bool reflexAvailable = streamline->IsReflexSupported();
+
+	auto selectUpscaler = [&](UpscaleMethod a_m) {
+		settings.upscaleMethod = (uint)a_m;
+		if (a_m != UpscaleMethod::kDLSS)
+			settings.upscaleMethodNoDLSS = (uint)a_m;
 	};
 
-	std::string fsrLabel = "AMD FSR 3.1";
-	upscaleModes.push_back(fsrLabel);
-
-	std::string dlssLabel = "NVIDIA DLSS";
-	upscaleModes.push_back(dlssLabel);
-
-	// Determine available modes
-	bool featureDLSS = streamline.featureDLSS;
-	bool featureFSR = true;  // FSR is always available
-
-	uint32_t* currentUpscaleMode = &settings.upscaleMethod;
-	uint32_t availableModes = 1;  // Start with TAA
-	if (featureFSR)
-		availableModes = 2;  // Add FSR
-	if (featureDLSS)
-		availableModes = 3;  // Add DLSS if available
-	else
-		currentUpscaleMode = &settings.upscaleMethodNoDLSS;
-
-	// Dropdown for method selection
-	std::vector<const char*> modeLabels;
-	for (uint32_t i = 0; i <= availableModes; ++i)
-		modeLabels.push_back(upscaleModes[i].c_str());
-	ImGui::Combo(T(TKEY("method"), "Method"), (int*)currentUpscaleMode, modeLabels.data(), (int)modeLabels.size());
-
-	*currentUpscaleMode = std::min(availableModes, *currentUpscaleMode);
-
-	// Check the current upscale method
-	auto upscaleMethod = GetUpscaleMethod();
-
-	if (*currentUpscaleMode == (uint)UpscaleMethod::kFSR && upscaleMethod == UpscaleMethod::kTAA)
-		Util::Text::Warning("%s", T(TKEY("fsr_renderdoc_fallback"), "AMD FSR is unavailable while RenderDoc is loaded, using TAA."));
-
-	// Display warning for DLSS resolution limits
-	if (upscaleMethod == UpscaleMethod::kDLSS) {
-		float2 screenSize{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight };
-		if (screenSize.x > streamline.MAX_RESOLUTION || screenSize.y > streamline.MAX_RESOLUTION) {
-			Util::Text::Warning("Warning: Requested resolution %.0f x %.0f exceeds maximum supported resolution %d x %d for DLSS.",
-				screenSize.x, screenSize.y, streamline.MAX_RESOLUTION, streamline.MAX_RESOLUTION);
-			Util::Text::Warning("DLSS will not function. Lower your resolution or select a different upscaling method.");
+	ImGui::SeparatorText(T(TKEY("display_header"), "Display"));
+	{
+		if (IsVsyncForcedOff()) {
+			bool effectiveVsync = false;
+			DrawToggleStepper(T(TKEY("vsync"), "Vertical Synchronisation"), &effectiveVsync, /*disabled=*/true);
+			ImGui::SameLine();
+			ImGui::TextDisabled("%s", T(TKEY("vsync_dlssg"), "(forced off by DLSS-G)"));
+		} else {
+			DrawToggleStepper(T(TKEY("vsync"), "Vertical Synchronisation"), &settings.vsync);
 		}
+
+		// Reflex holds the limit, or CS's limiter on native's render thread.
+		const bool limited = reflexAvailable || (RenderGraph::Engine::Native::Active() && RenderGraph::Engine::Native::FrameLimiter::On());
+		const int refresh = GetMonitorRefreshRate();
+		const std::vector<int> divisorOptions = FrameRateDivisorOptions(refresh);
+
+		std::vector<std::string> fpsStrings;
+		for (int d : divisorOptions)
+			fpsStrings.push_back(d == 0 ?
+									 std::string(T(TKEY("frame_rate_unlocked"), "Unlocked (variable)")) :
+									 std::format("{} FPS", refresh / d));
+		std::vector<const char*> fpsLabels;
+		for (auto& s : fpsStrings)
+			fpsLabels.push_back(s.c_str());
+
+		// Always one of the options.
+		const auto effective = std::ranges::find(divisorOptions, ResolveFrameRateDivisor(settings.frameRateLimitDivisor, refresh));
+		int sel = static_cast<int>(effective - divisorOptions.begin());
+		// Only an edit is stored: a slower display may not offer the saved divisor, and shows another in its place.
+		if (DrawStepper(T(TKEY("frame_rate"), "Frame Rate"), &sel, fpsLabels, /*disabled=*/!limited))
+			settings.frameRateLimitDivisor = divisorOptions[sel];
+		if (!limited) {
+			ImGui::SameLine();
+			ImGui::TextDisabled("%s", T(TKEY("frame_rate_needs_reflex"), "(needs NVIDIA Reflex)"));
+		}
+		DrawToggleStepper(T(TKEY("limit_below_refresh"), "Limit Below Refresh Rate"), &settings.limitBelowRefresh, /*disabled=*/!limited);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextUnformatted(I18n::GetSingleton()->Format(TKEY("limit_below_refresh_tooltip"), { { "fps", std::format("{:.0f}", BelowRefresh(refresh)) } },
+														   "For displays with a variable refresh rate (G-Sync, FreeSync): keeps the frame rate at {fps} FPS, a little under the display's refresh rate, so that no frame has to wait for the display.")
+					.c_str());
 	}
 
-	// Display upscaling settings if applicable
-	if (upscaleMethod != UpscaleMethod::kNONE && upscaleMethod != UpscaleMethod::kTAA) {
-		const char* upscalePresetsDLSS[] = {
-			T(TKEY("preset_ultra_performance"), "Ultra Performance"),
-			T(TKEY("preset_performance"), "Performance"),
-			T(TKEY("preset_balanced"), "Balanced"),
-			T(TKEY("preset_quality"), "Quality"),
-			T(TKEY("preset_dlaa"), "DLAA")
-		};
-		const char* upscalePresets[] = {
-			T(TKEY("preset_ultra_performance"), "Ultra Performance"),
-			T(TKEY("preset_performance"), "Performance"),
-			T(TKEY("preset_balanced"), "Balanced"),
-			T(TKEY("preset_quality"), "Quality"),
-			T(TKEY("preset_native_aa"), "Native AA")
-		};
-
-		// Compute a safe preset index (4 - qualityMode) clamped to [0,4] to avoid negative/overflow indexing
-		int presetIndex = 0;
-		if (settings.qualityMode <= 4)
-			presetIndex = 4 - static_cast<int>(settings.qualityMode);
-		presetIndex = std::clamp(presetIndex, 0, 4);
-
-		// Choose preset name set and the corresponding scales once, then show a
-		// single SliderInt to avoid duplicated calls.
-		const char* baseLabel = nullptr;
-
-		if (upscaleMethod == UpscaleMethod::kFSR) {
-			baseLabel = upscalePresets[presetIndex];
-		} else if (upscaleMethod == UpscaleMethod::kDLSS) {
-			baseLabel = upscalePresetsDLSS[presetIndex];
+	ImGui::SeparatorText(T(TKEY("upscaling_header"), "Upscaling"));
+	{
+		std::vector<const char*> techLabels = { T(TKEY("off"), "Off"), T(TKEY("method_taa"), "TAA"), "FSR" };
+		std::vector<UpscaleMethod> techMethods = { UpscaleMethod::kNONE, UpscaleMethod::kTAA, UpscaleMethod::kFSR };
+		if (xessAvailable) {
+			techLabels.push_back("XeSS");
+			techMethods.push_back(UpscaleMethod::kXeSS);
+		}
+		if (dlssAvailable) {
+			techLabels.push_back("DLSS");
+			techMethods.push_back(UpscaleMethod::kDLSS);
 		}
 
-		if (baseLabel) {
-			// Format the label with preset name and resolution scale
-			std::string labelWithScale = std::format("{} ( {:.2f}x )", baseLabel, (resolutionScale.x + resolutionScale.y) * 0.5f);
+		// What runs, which is another method than the saved one where this GPU cannot run that.
+		const UpscaleMethod running = GetUpscaleMethod();
+		int techIdx = 0;
+		for (int i = 0; i < static_cast<int>(techMethods.size()); ++i)
+			if (running == techMethods[i])
+				techIdx = i;
+		if (DrawStepper(T(TKEY("upscaling_technique"), "Upscaling Technique"), &techIdx, techLabels))
+			selectUpscaler(techMethods[techIdx]);
 
-			ImGui::SliderInt(T(TKEY("upscale_preset"), "Upscale Preset"), (int*)&settings.qualityMode, 0, 4, labelWithScale.c_str(), ImGuiSliderFlags_AlwaysClamp);
-		}
+		if (streamline->IsUnavailable())
+			ImGui::TextDisabled("%s", T(TKEY("sl_unavailable_note"), "Streamline could not be loaded - upscalers and frame generation are unavailable"));
+		else if (streamline->IsOtherVendorGPU())
+			ImGui::TextWrapped("%s", I18n::GetSingleton()->Format(TKEY("nvidia_only_note"), { { "gpu", streamline->GpuName() } },
+															 "DLSS, DLSS frame generation and Reflex are not available: they need an NVIDIA graphics card, and the game runs on {gpu}.")
+										 .c_str());
 
-		if (upscaleMethod == UpscaleMethod::kFSR) {
-			ImGui::SliderFloat(T(TKEY("sharpness"), "Sharpness"), &settings.sharpnessFSR, 0.0f, 1.0f, "%.1f");
-		} else if (upscaleMethod == UpscaleMethod::kDLSS) {
-			ImGui::Checkbox(T(TKEY("enable_sharpening"), "Enable Sharpening"), &settings.sharpnessEnabledDLSS);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text("%s", T(TKEY("enable_sharpening_tooltip"),
-									  "Applies RCAS sharpening to the DLSS output.\n"
-									  "Off by default; DLSS already resolves a sharp image."));
-			}
-
-			if (settings.sharpnessEnabledDLSS)
-				ImGui::SliderFloat(T(TKEY("sharpness"), "Sharpness"), &settings.sharpnessDLSS, 0.0f, 1.0f, "%.1f");
-
-			const char* presets[] = {
-				T(TKEY("dlss_model_preset_default"), "Default"),
-				T(TKEY("dlss_model_preset_j"), "Preset J"),
-				T(TKEY("dlss_model_preset_k"), "Preset K"),
-				T(TKEY("dlss_model_preset_l"), "Preset L"),
-				T(TKEY("dlss_model_preset_m"), "Preset M")
+		const UpscaleMethod cur = GetUpscaleMethod();
+		if (IsSdkMethod(cur)) {
+			const std::vector<const char*> presets = {
+				T(TKEY("preset_native"), "Native"),
+				T(TKEY("preset_quality"), "Quality"),
+				T(TKEY("preset_balanced"), "Balanced"),
+				T(TKEY("preset_performance"), "Performance"),
+				T(TKEY("preset_ultra_performance"), "Ultra Performance"),
 			};
-			ImGui::Combo(T(TKEY("dlss_model_preset"), "DLSS Model Preset"), (int*)&settings.presetDLSS, presets, 5);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text("%s", T(TKEY("dlss_model_preset_tooltip"),
-									  "Choose which DLSS AI model preset to use.\n"
-									  "Each model offers different visual quality, performance, and motion stability.\n"
-									  "Set to 'Default' for automatic selection based on your Upscale Preset and hardware.\n"
-									  "Changing this setting requires a restart to take effect."));
+			int pIdx = std::clamp((int)settings.qualityMode, 0, 4);
+			if (DrawStepper(T(TKEY("upscale_preset"), "Upscale Preset"), &pIdx, presets))
+				settings.qualityMode = (uint)pIdx;
+
+			if (cur == UpscaleMethod::kFSR)
+				ImGui::SliderFloat(T(TKEY("sharpness"), "Sharpness"), &settings.sharpnessFSR, 0.0f, 1.0f, "%.1f");
+
+			if (cur == UpscaleMethod::kDLSS) {
+				bool sharpen = settings.sharpnessEnabledDLSS;
+				if (DrawToggleStepper(T(TKEY("enable_sharpening"), "Enable Sharpening"), &sharpen))
+					settings.sharpnessEnabledDLSS = sharpen;
+				if (auto _tt = Util::HoverTooltipWrapper()) {
+					ImGui::Text("%s", T(TKEY("enable_sharpening_tooltip"),
+										  "Applies RCAS sharpening to the DLSS output.\n"
+										  "Off by default; DLSS already resolves a sharp image."));
+				}
+				if (settings.sharpnessEnabledDLSS)
+					ImGui::SliderFloat(T(TKEY("sharpness"), "Sharpness"), &settings.sharpnessDLSS, 0.0f, 1.0f, "%.1f");
+
+				const char* models[] = {
+					T(TKEY("dlss_model_preset_default"), "Default"),
+					T(TKEY("dlss_model_preset_j"), "Preset J"),
+					T(TKEY("dlss_model_preset_k"), "Preset K"),
+					T(TKEY("dlss_model_preset_l"), "Preset L"),
+					T(TKEY("dlss_model_preset_m"), "Preset M"),
+				};
+				ImGui::Combo(T(TKEY("dlss_model_preset"), "DLSS Model Preset"), (int*)&settings.presetDLSS, models, IM_ARRAYSIZE(models));
+				if (auto _tt = Util::HoverTooltipWrapper()) {
+					ImGui::Text("%s", T(TKEY("dlss_model_preset_tooltip"),
+										  "Choose which DLSS AI model preset to use.\n"
+										  "Each model offers different visual quality, performance, and motion stability.\n"
+										  "Set to 'Default' for automatic selection based on your Upscale Preset and hardware."));
+				}
+			}
+
+			// XeSS falls back silently, and its softer image looks like a broken upscaler.
+			if (cur == UpscaleMethod::kXeSS && !streamline->IsXeSSHardwareAccelerated()) {
+				ImGui::TextWrapped("%s", T(TKEY("xess_dp4a_note"),
+											 "XeSS is running its DP4a fallback: hardware acceleration needs an Intel Arc GPU. "
+											 "Expect a softer image than FSR at the same preset."));
 			}
 		}
 	}
 
-	const bool frameGenerationDx12PathActive = IsFrameGenerationDx12PathActive();
-
-	ImGui::SeparatorText(T(TKEY("frame_generation"), "Frame Generation"));
-	ImGui::Text("%s", T(TKEY("frame_generation_desc"),
-						  "Frame Generation interpolates real frames with generated ones for a smoother experience"));
-	ImGui::Text("%s", T(TKEY("frame_generation_tech"),
-						  "Uses AMD FSR Frame Generation technology"));
-	if (HasFrameGenModule())
-		ImGui::Text("%s", T(TKEY("frame_generation_available"),
-							  "AMD FSR Frame Generation is available."));
-	ImGui::Text("%s", T(TKEY("frame_generation_proxy_note"),
-						  "Requires a D3D11 to D3D12 proxy which can create compatibility issues"));
-	ImGui::Text("%s", T(TKEY("frame_generation_restart_note"),
-						  "Toggling this setting requires a restart to work correctly"));
-
-	bool onlyRequiresRestart = true;
-
-	if (!isWindowed) {
-		Util::Text::Warning("Warning: Requires windowed mode");
-
-		onlyRequiresRestart = false;
-	}
-
-	if (lowRefreshRate && !settings.frameGenerationForceEnable) {
-		Util::Text::Warning("Warning: Requires a high refresh rate monitor or Force Enable Frame Generation");
-
-		onlyRequiresRestart = false;
-	}
-
-	if (fidelityFXMissing) {
-		Util::Text::Warning("Warning: FidelityFX DLLs are not loaded");
-
-		onlyRequiresRestart = false;
-	}
-
-	if (onlyRequiresRestart && settings.frameGenerationMode && !frameGenerationDx12PathActive)
-		Util::Text::Warning("Warning: Requires restart");
-
-	if (!settings.frameGenerationMode && frameGenerationDx12PathActive)
-		Util::Text::Warning("Warning: Requires restart");
-
-	bool fgEnabled = settings.frameGenerationMode != 0;
-	if (ImGui::Checkbox(T(TKEY("frame_generation"), "Frame Generation"), &fgEnabled))
-		settings.frameGenerationMode = fgEnabled ? 1 : 0;
-
-	if (!frameGenerationDx12PathActive)
-		ImGui::BeginDisabled();
-
-	bool flEnabled = settings.frameLimitMode != 0;
-	if (ImGui::Checkbox(T(TKEY("frame_limit_vrr"), "Frame Limit (Variable Refresh Rate)"), &flEnabled))
-		settings.frameLimitMode = flEnabled ? 1 : 0;
-
-	if (!frameGenerationDx12PathActive)
-		ImGui::EndDisabled();
-
-	ImGui::TextWrapped(T(TKEY("force_frame_generation_hint"), "Allows frame generation to function on low refresh rate monitors. Detected: %.2f Hz"), refreshRate);
-	bool fgForce = settings.frameGenerationForceEnable != 0;
-	if (ImGui::Checkbox(T(TKEY("force_enable_frame_generation"), "Force Enable Frame Generation"), &fgForce))
-		settings.frameGenerationForceEnable = fgForce ? 1 : 0;
-
-	ImGui::Checkbox(T(TKEY("frame_generation_in_menus"), "Frame Generation in Menus"), &settings.frameGenerationAllowInMenus);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::TextUnformatted(T(TKEY("frame_generation_in_menus_tooltip_1"), "Keeps frame generation active while game menus are open."));
-		ImGui::TextUnformatted(T(TKEY("frame_generation_in_menus_tooltip_2"), "May feel smoother, but increases menu input latency."));
-	}
-
-	if (streamline.reflexSupportedOnCurrentAdapter) {
-		ImGui::SeparatorText(T(TKEY("nvidia_reflex"), "NVIDIA Reflex"));
-		const bool reflexBlockedByFrameGeneration = frameGenerationDx12PathActive;
-		const bool reflexAvailable = streamline.initialized && streamline.featureReflex;
-		const bool reflexControlsAvailable = reflexAvailable && !reflexBlockedByFrameGeneration;
-		const bool markerOptimizationAvailable = reflexControlsAvailable && streamline.featurePCL;
-		if (reflexBlockedByFrameGeneration) {
-			ImGui::TextDisabled("%s", T(TKEY("reflex_blocked_by_fg"), "Reflex is unavailable while the DX12 frame-generation swapchain is active."));
+	ImGui::SeparatorText(T(TKEY("fg_header"), "Frame Generation"));
+	{
+		std::vector<const char*> fgLabels = { T(TKEY("fg_method_none"), "None") };
+		std::vector<FrameGenMethod> fgMethods = { FrameGenMethod::kFSR };
+		if (fsrfgAvailable) {
+			fgLabels.push_back(T(TKEY("fg_method_fsr"), "FSR FG"));
+			fgMethods.push_back(FrameGenMethod::kFSR);
+		}
+		if (dlssgAvailable) {
+			fgLabels.push_back(T(TKEY("fg_method_dlssg"), "DLSS FG"));
+			fgMethods.push_back(FrameGenMethod::kDLSSG);
 		}
 
-		if (!reflexAvailable) {
-			ImGui::TextDisabled("%s", T(TKEY("reflex_not_available"), "Reflex is not available. Ensure sl.reflex.dll is present and restart."));
+		int fgSel = 0;
+		if (settings.frameGeneration) {
+			const FrameGenMethod active = GetFrameGenMethod();
+			for (int i = 1; i < static_cast<int>(fgMethods.size()); ++i)
+				if (fgMethods[i] == active)
+					fgSel = i;
+		}
+		if (DrawStepper(T(TKEY("fg_method"), "Frame Generation Method"), &fgSel, fgLabels)) {
+			settings.frameGeneration = (fgSel != 0);
+			if (fgSel != 0)
+				settings.frameGenMethod = (uint)fgMethods[fgSel];
 		}
 
-		if (!reflexControlsAvailable)
-			ImGui::BeginDisabled();
+		if (streamline->FSRFGLacksQueues())
+			ImGui::TextWrapped("%s", T(TKEY("fg_fsr_queues_note"),
+										 "FSR frame generation is not available: this graphics driver offers too few graphics queues for it. Upscaling is not affected."));
 
-		ImGui::Checkbox(T(TKEY("low_latency_mode"), "Low Latency Mode"), &settings.reflexLowLatencyMode);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted(T(TKEY("low_latency_mode_tooltip_1"), "Cuts input delay by syncing CPU work closer to the GPU."));
-			ImGui::TextUnformatted(T(TKEY("low_latency_mode_tooltip_2"), "Can reduce max FPS a little, but usually feels more responsive."));
+		if (settings.frameGeneration && GetFrameGenMethod() == FrameGenMethod::kDLSSG && dlssgAvailable) {
+			const uint32_t maxFrames = streamline->GetDLSSGMaxFramesToGenerate();
+			const uint maxMultiplier = std::clamp<uint>(maxFrames > 0u ? maxFrames + 1u : 2u, 2u, 6u);
+			std::vector<std::string> multStrings = {
+				streamline->IsDLSSGDynamicSupported() ? std::string(T(TKEY("fg_dynamic"), "Dynamic")) : std::string(T(TKEY("fg_auto"), "Auto"))
+			};
+			for (uint m = 2; m <= maxMultiplier; ++m)
+				multStrings.push_back(std::format("{}x", m));
+			std::vector<const char*> multStates;
+			for (auto& s : multStrings)
+				multStates.push_back(s.c_str());
+
+			int multIdx = settings.dlssgDynamic ? 0 :
+			                                      std::clamp((int)settings.frameGenMultiplier - 1, 1, (int)maxMultiplier - 1);
+			if (DrawStepper(T(TKEY("fg_multiplier"), "Frame Generation Multiplier"), &multIdx, multStates)) {
+				settings.dlssgDynamic = (multIdx == 0);
+				if (multIdx >= 1)
+					settings.frameGenMultiplier = (uint)(multIdx + 1);
+			}
+		}
+	}
+
+	if (reflexAvailable) {
+		ImGui::SeparatorText(T(TKEY("ll_header"), "Low Latency"));
+		const std::vector<const char*> reflexStates = { T(TKEY("off"), "Off"), T(TKEY("on"), "On"), T(TKEY("reflex_on_boost"), "On + Boost") };
+		if (IsFrameGenerationActive()) {
+			int idx = GetEffectiveReflex() ? (settings.reflexLowLatencyBoost ? 2 : 1) : 0;
+			DrawStepper(T(TKEY("nv_reflex"), "NVIDIA Reflex Low Latency"), &idx, reflexStates, /*disabled=*/true);
+			ImGui::SameLine();
+			ImGui::TextDisabled("%s", FrameGenerationMethod() == FrameGen::Method::kDLSSG ?
+										  T(TKEY("reflex_forced_dlssg"), "(forced on by DLSS-G)") :
+										  T(TKEY("reflex_forced_fsrfg"), "(forced off by FSR frame gen)"));
+		} else {
+			int idx = settings.reflexLowLatencyMode ? (settings.reflexLowLatencyBoost ? 2 : 1) : 0;
+			if (DrawStepper(T(TKEY("nv_reflex"), "NVIDIA Reflex Low Latency"), &idx, reflexStates)) {
+				settings.reflexLowLatencyMode = (idx >= 1);
+				settings.reflexLowLatencyBoost = (idx == 2);
+			}
 		}
 
-		if (!settings.reflexLowLatencyMode)
-			ImGui::BeginDisabled();
-
-		ImGui::Checkbox(T(TKEY("low_latency_boost"), "Low Latency Boost"), &settings.reflexLowLatencyBoost);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted(T(TKEY("low_latency_boost_tooltip_1"), "Keeps GPU clocks higher to avoid latency spikes at low GPU load."));
-			ImGui::TextUnformatted(T(TKEY("low_latency_boost_tooltip_2"), "Useful if frametime jumps; costs extra power and heat."));
-		}
-
-		if (!markerOptimizationAvailable)
-			ImGui::BeginDisabled();
-
-		ImGui::Checkbox(T(TKEY("use_markers_to_optimize"), "Use Markers To Optimize"), &settings.reflexUseMarkersToOptimize);
+		DrawToggleStepper(T(TKEY("use_markers_to_optimize"), "Use Markers To Optimize"), &settings.reflexUseMarkersToOptimize, /*disabled=*/!GetEffectiveReflex());
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::TextUnformatted(T(TKEY("use_markers_to_optimize_tooltip_1"), "Uses frame markers for tighter Reflex timing."));
 			ImGui::TextUnformatted(T(TKEY("use_markers_to_optimize_tooltip_2"), "Try On first; turn Off if it causes stutter on your setup."));
 		}
 
-		if (!markerOptimizationAvailable)
-			ImGui::EndDisabled();
-
-		if (!markerOptimizationAvailable) {
-			ImGui::TextDisabled("%s", T(TKEY("marker_optimization_unavailable"), "Marker optimization unavailable (PCL not loaded)."));
-		}
-
-		ImGui::Checkbox(T(TKEY("use_fps_limit"), "Use FPS Limit"), &settings.reflexUseFPSLimit);
+		DrawToggleStepper(T(TKEY("use_fps_limit"), "Use FPS Limit"), &settings.reflexUseFPSLimit);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::TextUnformatted(T(TKEY("use_fps_limit_tooltip_1"), "Uses Reflex's internal FPS cap for steadier frametimes."));
 			ImGui::TextUnformatted(T(TKEY("use_fps_limit_tooltip_2"), "Can lower latency versus uncapped rendering."));
 		}
-
-		if (!settings.reflexLowLatencyMode)
-			ImGui::EndDisabled();
-
-		if (!settings.reflexUseFPSLimit)
-			ImGui::BeginDisabled();
-
-		if (!std::isfinite(settings.reflexFPSLimit))
-			settings.reflexFPSLimit = 60.0f;
-		settings.reflexFPSLimit = std::clamp(settings.reflexFPSLimit, 20.0f, 240.0f);
-		ImGui::SliderFloat(T(TKEY("fps_limit"), "FPS Limit"), &settings.reflexFPSLimit, 20.0f, 240.0f, "%.0f");
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted(T(TKEY("fps_limit_tooltip_1"), "Set your frame cap target."));
-			ImGui::TextUnformatted(T(TKEY("fps_limit_tooltip_2"), "Start about 2-3 FPS below refresh rate (e.g. 117 for 120 Hz)."));
-		}
-
-		if (!settings.reflexUseFPSLimit)
-			ImGui::EndDisabled();
-
-		if (!reflexControlsAvailable)
-			ImGui::EndDisabled();
+		if (settings.reflexUseFPSLimit)
+			ImGui::SliderFloat(T(TKEY("fps_limit"), "FPS Limit"), &settings.reflexFPSLimit, kMinReflexFps, kMaxReflexFps, "%.0f", ImGuiSliderFlags_AlwaysClamp);
 	}
-}
-
-void Upscaling::DrawDebugSection()
-{
-	Util::DebugSection section;
-	if (!section)
-		return;
-
-	// Streamline log level selection
-	const char* logLevels[] = {
-		T(TKEY("streamline_logging_off"), "Off"),
-		T(TKEY("streamline_logging_default"), "Default"),
-		T(TKEY("streamline_logging_verbose"), "Verbose")
-	};
-	int logLevelIdx = static_cast<int>(settings.streamlineLogLevel);
-	if (ImGui::Combo(T(TKEY("streamline_logging"), "Streamline Logging"), &logLevelIdx, logLevels, IM_ARRAYSIZE(logLevels))) {
-		settings.streamlineLogLevel = static_cast<uint>(logLevelIdx);
-	}
-	ImGui::TextUnformatted(T(TKEY("streamline_logging_restart_note"), "Changing this requires a restart to take effect."));
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("streamline_logging_tooltip"), "Streamline logging controls the verbosity of NVIDIA Streamline backend logs. Useful for debugging issues with DLSS/DLSS-G."));
-	}
-
-	ImGui::Separator();
-	Util::DrawDllVersionTable(T(TKEY("amd_dlls_title"), "AMD FidelityFX DLLs (click to open folder)"), FidelityFX::PluginDir, FidelityFX::dllVersions, "ffx_dll_versions");
-	Util::DrawDllVersionTable(T(TKEY("nvidia_dlls_title"), "NVIDIA Streamline DLLs (click to open folder)"), Streamline::PluginDir, Streamline::dllVersions, "sl_dll_versions");
 }
 
 void Upscaling::SaveSettings(json& o_json)
 {
 	o_json = settings;
-	auto iniSettingCollection = globals::game::iniPrefSettingCollection;
-	if (iniSettingCollection) {
-		auto setting = iniSettingCollection->GetSetting("bUseTAA:Display");
-		if (setting) {
-			iniSettingCollection->WriteSetting(setting);
-		}
-	}
 }
 
 void Upscaling::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	for (const char* name : { "frameLimitMode", "frameGenerationForceEnable", "frameGenerationAllowInMenus", "streamlineLogLevel" })
+		if (o_json.contains(name))
+			logger::info("[Upscaling] The saved setting {} is from an earlier version and is no longer used", name);
+	// Released versions wrote the frame generation switch under this name. o_json holds the defaults too, so it always has the new
+	// name: only the user's edits and the Baseline packs say whether somebody set it. The old switch was on by default, but it had no effect on a
+	// display below 120 Hz unless it was forced. So "on" is taken over only where it did something.
+	if (const auto saved = o_json.find("frameGenerationMode"); saved != o_json.end() && saved->is_number_integer() && !globals::state->IsSettingChosen(this, "frameGeneration")) {
+		const auto forced = o_json.find("frameGenerationForceEnable");
+		const bool ran = (forced != o_json.end() && forced->is_number_integer() && forced->get<int>() != 0) || GetRefreshRate(GetDesktopWindow()) >= 120.0;
+		settings.frameGeneration = saved->get<int>() != 0 && ran;
+		logger::info("[Upscaling] Frame generation is {}, from the saved setting frameGenerationMode = {} of an earlier version{}",
+			settings.frameGeneration ? "on" : "off", saved->get<int>(), ran ? "" : ", which did not generate frames on this display");
+	}
 
-	// Sanitize loaded settings to ensure enum indices are valid
-	constexpr auto enumCount = 4;  // UpscaleMethod has 4 values: kNONE, kTAA, kFSR, kDLSS
-	if (settings.upscaleMethod >= static_cast<uint>(enumCount)) {
-		logger::warn("[Upscaling] Loaded upscaleMethod {} out of range, clamping to {}", settings.upscaleMethod, enumCount ? enumCount - 1 : 0);
-		settings.upscaleMethod = enumCount ? enumCount - 1 : 0;
+	constexpr auto lastMethod = static_cast<uint>(UpscaleMethod::kXeSS);
+	if (settings.upscaleMethod > lastMethod) {
+		logger::warn("[Upscaling] Loaded upscaleMethod {} out of range, using the default", settings.upscaleMethod);
+		settings.upscaleMethod = static_cast<uint>(UpscaleMethod::kFSR);
 	}
-	if (settings.upscaleMethodNoDLSS > static_cast<uint>(UpscaleMethod::kFSR)) {
-		logger::warn("[Upscaling] Loaded upscaleMethodNoDLSS {} out of range, clamping to {}", settings.upscaleMethodNoDLSS, static_cast<uint>(UpscaleMethod::kFSR));
+	if (settings.upscaleMethodNoDLSS > lastMethod ||
+		settings.upscaleMethodNoDLSS == static_cast<uint>(UpscaleMethod::kDLSS))
 		settings.upscaleMethodNoDLSS = static_cast<uint>(UpscaleMethod::kFSR);
-	}
-	if (settings.qualityMode > 4) {
-		logger::warn("[Upscaling] Loaded qualityMode {} out of range, resetting to 1", settings.qualityMode);
-		settings.qualityMode = 1;
-	}
-	if (settings.presetDLSS > 4) {
-		logger::warn("[Upscaling] Loaded presetDLSS {} out of range, resetting to 0 (Default)", settings.presetDLSS);
-		settings.presetDLSS = 0;
-	}
+
+	if (settings.frameGenMethod > static_cast<uint>(FrameGenMethod::kDLSSG))
+		settings.frameGenMethod = static_cast<uint>(FrameGenMethod::kDLSSG);
+
 	if (settings.qualityMode > 4) {
 		logger::warn("[Upscaling] Loaded qualityMode {} out of range, clamping to 4 (Ultra Performance)", settings.qualityMode);
 		settings.qualityMode = 4;
 	}
-	const float originalReflexFPSLimit = settings.reflexFPSLimit;
-	if (!std::isfinite(settings.reflexFPSLimit)) {
-		settings.reflexFPSLimit = 60.0f;
-		logger::warn(
-			"[Upscaling] Loaded reflexFPSLimit {} is not finite, resetting to {}",
-			originalReflexFPSLimit,
-			settings.reflexFPSLimit);
+	const auto unit = [](float a_value) { return std::isfinite(a_value) ? std::clamp(a_value, 0.0f, 1.0f) : 0.0f; };
+	settings.sharpnessFSR = unit(settings.sharpnessFSR);
+	settings.sharpnessDLSS = unit(settings.sharpnessDLSS);
+	settings.reflexFPSLimit = std::isfinite(settings.reflexFPSLimit) ? std::clamp(settings.reflexFPSLimit, kMinReflexFps, kMaxReflexFps) : 60.0f;
+	if (settings.presetDLSS > 4) {
+		logger::warn("[Upscaling] Loaded presetDLSS {} out of range, using the default", settings.presetDLSS);
+		settings.presetDLSS = 0;
 	}
-	const float clampedReflexFPSLimit = std::clamp(settings.reflexFPSLimit, 20.0f, 240.0f);
-	if (clampedReflexFPSLimit != settings.reflexFPSLimit) {
-		logger::warn(
-			"[Upscaling] Loaded reflexFPSLimit {} out of range, clamping to {}",
-			settings.reflexFPSLimit,
-			clampedReflexFPSLimit);
-	}
-	settings.reflexFPSLimit = clampedReflexFPSLimit;
-	auto iniSettingCollection = globals::game::iniPrefSettingCollection;
-	if (iniSettingCollection) {
-		auto setting = iniSettingCollection->GetSetting("bUseTAA:Display");
-		if (setting) {
-			iniSettingCollection->ReadSetting(setting);
-		}
-	}
+	ApplyHardwareDefaults();
 }
 
 void Upscaling::RestoreDefaultSettings()
 {
 	settings = {};
+	ApplyHardwareDefaults();
 }
 
 void Upscaling::DataLoaded()
 {
-	// Fix screenshots fix from Engine Fixes
 	Util::DisableVanillaTAA();
 
-	// The game defaults this to a non-zero value
-	static auto fDRClampOffset = RE::GetINISetting("fDRClampOffset:Display");
+	// VS_PerFrame's c44.zw subtract it from the ratios for the edge clamp.
+	static auto fDRClampOffset = CS_ENGINE_READ(Ini, RE::GetINISetting("fDRClampOffset:Display"));
 	fDRClampOffset->data.f = 0.0f;
 
-	// unk88 keeps the dynamic-resolution viewport, which rounds the 16x1 lens flare visibility target to nothing
-	const auto& effects = RE::ImageSpaceManager::GetSingleton()->effects;
+	// unk88 keeps the dynamic-resolution viewport, which rounds the 16x1 lens flare visibility target to nothing.
+	const auto& effects = CS_ENGINE_READ(ImageSpace, RE::ImageSpaceManager::GetSingleton())->effects;
 	const auto visibilityIndex = RE::ImageSpaceManager::GetCurrentIndex(RE::ImageSpaceManager::ISLensFlareVisibility);
 	if (visibilityIndex < effects.size() && effects[visibilityIndex])
 		effects[visibilityIndex]->unk88 = false;
-}
-
-void Upscaling::Load()
-{
-	*(uintptr_t*)&ptrD3D11CreateDeviceAndSwapChainUpscaling = SKSE::PatchIAT(hk_D3D11CreateDeviceAndSwapChainUpscaling, "d3d11.dll", "D3D11CreateDeviceAndSwapChain");
 }
 
 struct BSImageSpace_Init_FXAA
@@ -571,82 +400,71 @@ struct BSImageSpace_Init_FXAA
 	{
 		func();
 
-		// Force FXAA off safely
+		// Force FXAA off after the game initializes its image-space state.
 		auto fxaaEnabled = reinterpret_cast<bool*>(REL::RelocationID(513281, 391028).address());
 		*fxaaEnabled = false;
 	}
 	static inline REL::Relocation<decltype(thunk)> func;
 };
 
-struct FaceGen_CopyRenderTarget
+std::string Upscaling::DescribeState() const
 {
-	static RE::NiTexture::RendererData* thunk(RE::BSGraphics::Renderer* a_renderer, RE::RENDER_TARGET a_target, D3D11_USAGE a_usage)
-	{
-		auto source = REX::W32::AsReal(a_renderer->GetRuntimeData().renderTargets[a_target].texture);
-		if (!source) {
-			logger::error("[Upscaling] FaceGen texture copy skipped: missing source render target");
-			return nullptr;
-		}
+	static constexpr std::array kNames{ "none", "TAA", "FSR", "DLSS", "XeSS" };
+	const auto name = [](auto a_method) { return static_cast<std::size_t>(a_method) < kNames.size() ? kNames[static_cast<std::size_t>(a_method)] : "unknown"; };
+	const auto* streamline = Streamline::GetSingleton();
+	const auto display = Util::DisplaySize();
+	const auto render = Util::RenderSize();
+	json j;
+	// Chosen in the menu, what the hardware leaves of it, and what the frame runs.
+	j["methodSetting"] = name(settings.upscaleMethod);
+	j["methodResolved"] = name(GetUpscaleMethod());
+	j["methodThisFrame"] = name(FrameUpscaleMethod());
+	j["qualityThisFrame"] = FrameQualityMode();
+	j["supported"] = { { "resolved", streamline->IsFeatureSupportResolved() }, { "dlss", streamline->IsDLSSSupported() }, { "fsr", streamline->IsFSRSupported() },
+		{ "xess", streamline->IsXeSSSupported() } };
+	j["suspended"] = IsUpscalerSuspended();
+	j["window"] = { { "unusable", IsWindowUnusable() }, { "unfocused", s_windowUnfocused.load() }, { "modifying", s_windowModifying.load() } };
+	j["frameRendersWorld"] = FrameRendersWorld();
+	j["displaySize"] = { display.x, display.y };
+	j["renderSize"] = { render.x, render.y };
+	j["resolutionScale"] = { resolutionScale.x, resolutionScale.y };
+	j["jitter"] = { jitter.x, jitter.y };
+	j["targetFrameRate"] = GetTargetFrameRate();
+	j["renderedFrameRateLimit"] = GetRenderedFrameRateLimit();
+	const auto frame = RenderGraph::Frame::Driver::Current().frame;
+	auto& last = j["lastFrames"] = json::array();
+	for (std::uint64_t i = std::min<std::uint64_t>(frame, 8); i > 0; --i)
+		last.push_back(UpscalingPasses::DescribeFrame(frame - i));
+	return j.dump(1);
+}
 
-		// The render target manager is stored inline at this relocation.
-		static REL::Relocation<RE::BSGraphics::RenderTargetManager*> renderTargetManager{ REL::RelocationID(524970, 411451) };
-#if defined(SKYRIM_CROSS_VR) || defined(ENABLE_SKYRIM_AE)
-		const auto& properties = renderTargetManager->GetRenderTargetProperties(a_target);
-#else
-		const auto& properties = renderTargetManager->renderTargetData[a_target];
-#endif
-		using CreateTexture = RE::NiTexture::RendererData*(RE::BSGraphics::Renderer*, uint32_t, uint32_t, const void*, D3D11_USAGE, DXGI_FORMAT, bool);
-		static REL::Relocation<CreateTexture> createTexture{ REL::RelocationID(75511, 77303) };
-		auto texture = createTexture(a_renderer, properties.width, properties.height, nullptr, a_usage, DXGI_FORMAT_R8G8B8A8_UNORM, false);
-		if (!texture) {
-			logger::error("[Upscaling] FaceGen texture allocation failed ({}x{}, usage {})", properties.width, properties.height, static_cast<uint32_t>(a_usage));
-			return nullptr;
-		}
-
-		if (!texture->texture || (a_usage != D3D11_USAGE_STAGING && !texture->resourceView)) {
-			logger::error("[Upscaling] FaceGen texture allocation returned incomplete resources ({}x{})", properties.width, properties.height);
-			if (texture->resourceView)
-				texture->resourceView->Release();
-			if (texture->texture)
-				texture->texture->Release();
-			delete texture;
-			return nullptr;
-		}
-
-		globals::d3d::context->CopyResource(REX::W32::AsReal(texture->texture), source);
-		return texture;
-	}
-	static inline REL::Relocation<decltype(thunk)> func;
-};
+std::string Upscaling::DescribeFrameGeneration() const
+{
+	const auto* streamline = Streamline::GetSingleton();
+	json j;
+	j["setting"] = settings.frameGeneration;
+	j["wanted"] = FrameGen::Name(WantedFrameGeneration());
+	j["thisFrame"] = FrameGen::Name(FrameGenerationMethod());
+	j["presentHasInputs"] = presentHasInputs.load(std::memory_order_acquire);
+	const char* const skipped = Streamline::FrameGenSkip();
+	j["noInputsBecause"] = skipped ? skipped : "";
+	j["windowUnusable"] = IsWindowUnusable();
+	j["supported"] = { { "resolved", streamline->IsFeatureSupportResolved() }, { "dlssg", streamline->IsDLSSGSupported() },
+		{ "fsrfg", streamline->IsFSRFGSupported() } };
+	j["presentation"] = RenderGraph::Engine::Native::Presentation::Get().DescribeConfig();
+	return j.dump(1);
+}
 
 void Upscaling::PostPostLoad()
 {
-	bool isGOG = !GetModuleHandle(L"steam_api64.dll");
-	stl::detour_thunk<MenuManagerDrawInterfaceStartHook>(REL::RelocationID(79947, 82084));
+	Diagnostics::Capture::RegisterSnapshot("upscaling.json", Diagnostics::Capture::Thread::Render, Diagnostics::Capture::Moment::StartAndEnd,
+		[](std::string_view) { return globals::features::upscaling.DescribeState(); });
+	Diagnostics::Capture::RegisterSnapshot("frame-generation.json", Diagnostics::Capture::Thread::Render, Diagnostics::Capture::Moment::StartAndEnd,
+		[](std::string_view) { return globals::features::upscaling.DescribeFrameGeneration(); });
 
-	// Calculates resolution and jitter
-	stl::write_thunk_call<Main_UpdateJitter>(REL::RelocationID(75460, 77245).address() + Util::VersionedRelocation::Select(0xE5, isGOG ? 0x133 : 0xE2, 0x133));
+	// Calculates render resolution and temporal jitter.
+	stl::write_thunk_call<Main_UpdateJitter>(Util::VersionedRelocation::RendererBeginJitterCall());
 
-	// Disables the original dynamic resolution system
-	REL::safe_write(REL::RelocationID(35556, 36555).address() + REL::Relocate(0x2D, 0x2D), REL::NOP5, sizeof(REL::NOP5));
-
-	// Performs upscaling in between volumetric lighting and post processing
-	stl::write_thunk_call<Main_PostProcessing>(REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7));
-
-	// Patches facegen texture generation to not use dynamic resolution
-	const auto faceGenUpdate = REL::RelocationID(26455, 27041).address();
-	const auto faceGenCopy = faceGenUpdate + Util::VersionedRelocation::Select(0x119, 0x187, 0x19E);
-	if (Util::VersionedRelocation::IsCallTo(faceGenCopy, REL::RelocationID(75524, 77318).address())) {
-		stl::write_thunk_call<FaceGen_CopyRenderTarget>(faceGenCopy);
-	} else {
-		logger::warn("[Upscaling] FaceGen texture allocation guard not installed: unexpected copy call");
-	}
-	stl::detour_thunk<BSFaceGenManager_UpdatePendingCustomizationTextures>(faceGenUpdate);
-
-	// Patches precipitation camera to not use dynamic resolution
-	stl::write_thunk_call<Main_RenderPrecipitation>(REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x3A1, 0x3A1, 0x3BF));
-
-	// Forces FXAA off
 	stl::detour_thunk<BSImageSpace_Init_FXAA>(REL::RelocationID(98974, 105626));
 
 	logger::info("[Upscaling] Installed hooks");
@@ -656,270 +474,91 @@ void Upscaling::PostPostLoad()
 
 Upscaling::UpscaleMethod Upscaling::GetUpscaleMethod() const
 {
-	const auto method = (UpscaleMethod)(streamline.featureDLSS ? settings.upscaleMethod : settings.upscaleMethodNoDLSS);
-	// FSR3 does not work under RenderDoc
-	return method == UpscaleMethod::kFSR && RenderDoc::IsLoaded() ? UpscaleMethod::kTAA : method;
+	auto* streamline = Streamline::GetSingleton();
+	auto method = static_cast<UpscaleMethod>(settings.upscaleMethod);
+	if (method == UpscaleMethod::kDLSS && !streamline->IsDLSSSupported()) {
+		method = static_cast<UpscaleMethod>(settings.upscaleMethodNoDLSS);
+		if (method == UpscaleMethod::kDLSS)
+			method = UpscaleMethod::kFSR;
+	}
+	if (method == UpscaleMethod::kXeSS && !streamline->IsXeSSSupported())
+		method = UpscaleMethod::kFSR;
+	if (method == UpscaleMethod::kFSR && !streamline->IsFSRSupported())
+		method = UpscaleMethod::kTAA;
+	return method;
 }
 
-void Upscaling::CreateUpscalingTextureResources(UpscaleMethod a_upscalemethod)
+void Upscaling::ApplyHardwareDefaults()
 {
-	logger::debug("[Upscaling] Creating texture resources for method {} ({})", static_cast<int>(a_upscalemethod), magic_enum::enum_name(a_upscalemethod));
+	if (!hardwareKnown || settings.hardwareDefaultsApplied)
+		return;
+	settings.hardwareDefaultsApplied = true;
 
-	auto renderer = globals::game::renderer;
-	auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
+	// FSR is the code's default, so the value alone does not say that somebody chose it.
+	if (globals::state->IsSettingChosen(this, "upscaleMethod") || settings.upscaleMethod != (uint)UpscaleMethod::kFSR)
+		return;
 
-	D3D11_TEXTURE2D_DESC texDesc{};
-	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
-	REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
-	REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
-	REX::W32::AsReal(main.UAV)->GetDesc(&uavDesc);
-
-	texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-
-	if (a_upscalemethod == UpscaleMethod::kDLSS || a_upscalemethod == UpscaleMethod::kFSR) {
-		texDesc.Format = DXGI_FORMAT_R8_UNORM;
-		srvDesc.Format = texDesc.Format;
-		uavDesc.Format = texDesc.Format;
-
-		if (!reactiveMaskTexture) {
-			reactiveMaskTexture = new Texture2D(texDesc, "Upscaling::ReactiveMask");
-			reactiveMaskTexture->CreateSRV(srvDesc);
-			reactiveMaskTexture->CreateUAV(uavDesc);
-		}
-
-		if (!transparencyCompositionMaskTexture) {
-			transparencyCompositionMaskTexture = new Texture2D(texDesc, "Upscaling::TransparencyCompositionMask");
-			transparencyCompositionMaskTexture->CreateSRV(srvDesc);
-			transparencyCompositionMaskTexture->CreateUAV(uavDesc);
-		}
-	}
-
-	// Motion vector copy texture is only needed for DLSS
-	if (a_upscalemethod == UpscaleMethod::kDLSS) {
-		if (!motionVectorCopyTexture) {
-			auto& motionVector = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR];
-
-			D3D11_TEXTURE2D_DESC motionTexDesc{};
-			REX::W32::AsReal(motionVector.texture)->GetDesc(&motionTexDesc);
-
-			texDesc.Format = motionTexDesc.Format;
-			srvDesc.Format = texDesc.Format;
-			uavDesc.Format = texDesc.Format;
-
-			motionVectorCopyTexture = new Texture2D(motionTexDesc, "Upscaling::MotionVectorCopy");
-			motionVectorCopyTexture->CreateSRV(srvDesc);
-			motionVectorCopyTexture->CreateUAV(uavDesc);
-		}
-
-		// RCAS sharpener texture - matches kMAIN format for HDR sharpening
-		if (!sharpenerTexture) {
-			REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
-			REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
-
-			texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-
-			srvDesc.Format = texDesc.Format;
-			srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-			srvDesc.Texture2D.MostDetailedMip = 0;
-			srvDesc.Texture2D.MipLevels = 1;
-
-			uavDesc.Format = texDesc.Format;
-			uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-			uavDesc.Texture2D.MipSlice = 0;
-
-			sharpenerTexture = new Texture2D(texDesc, "Upscaling::Sharpener");
-			sharpenerTexture->CreateSRV(srvDesc);
-			sharpenerTexture->CreateUAV(uavDesc);
-		}
+	auto* sl = Streamline::GetSingleton();
+	if (sl->IsDLSSSupported()) {
+		settings.upscaleMethod = (uint)UpscaleMethod::kDLSS;
+		settings.upscaleMethodNoDLSS = (uint)UpscaleMethod::kFSR;
+		logger::info("[Upscaling] Hardware default: DLSS selected (NVIDIA GPU detected)");
+	} else if (sl->IsXeSSHardwareAccelerated()) {
+		// XeSS loads on any vendor's card, but runs its matrix-engine path only on Intel's; elsewhere FSR stays.
+		settings.upscaleMethod = (uint)UpscaleMethod::kXeSS;
+		logger::info("[Upscaling] Hardware default: XeSS selected (Intel GPU detected via Streamline)");
 	}
 }
 
-void Upscaling::DestroyUpscalingTextureResources(UpscaleMethod a_upscalemethod)
+Upscaling::FrameGenMethod Upscaling::GetFrameGenMethod() const
 {
-	logger::debug("[Upscaling] Destroying texture resources for method {} ({})", static_cast<int>(a_upscalemethod), magic_enum::enum_name(a_upscalemethod));
-
-	// Clean up D3D11 textures that are no longer needed
-	// Only destroy textures when switching away from methods that use them
-	if (a_upscalemethod != UpscaleMethod::kDLSS && a_upscalemethod != UpscaleMethod::kFSR) {
-		if (reactiveMaskTexture) {
-			reactiveMaskTexture->srv = nullptr;
-			reactiveMaskTexture->uav = nullptr;
-			reactiveMaskTexture->resource = nullptr;
-
-			delete reactiveMaskTexture;
-			reactiveMaskTexture = nullptr;
-		}
-
-		if (transparencyCompositionMaskTexture) {
-			transparencyCompositionMaskTexture->srv = nullptr;
-			transparencyCompositionMaskTexture->uav = nullptr;
-			transparencyCompositionMaskTexture->resource = nullptr;
-
-			delete transparencyCompositionMaskTexture;
-			transparencyCompositionMaskTexture = nullptr;
-		}
-	}
-
-	// Motion vector copy texture is only needed for DLSS - destroy when switching away from DLSS
-	if (a_upscalemethod != UpscaleMethod::kDLSS) {
-		if (motionVectorCopyTexture) {
-			motionVectorCopyTexture->srv = nullptr;
-			motionVectorCopyTexture->uav = nullptr;
-			motionVectorCopyTexture->resource = nullptr;
-
-			delete motionVectorCopyTexture;
-			motionVectorCopyTexture = nullptr;
-		}
-		if (sharpenerTexture) {
-			sharpenerTexture->srv = nullptr;
-			sharpenerTexture->uav = nullptr;
-			sharpenerTexture->resource = nullptr;
-
-			delete sharpenerTexture;
-			sharpenerTexture = nullptr;
-		}
-	}
+	auto* sl = Streamline::GetSingleton();
+	const bool wantsDLSSG = settings.frameGenMethod == static_cast<uint>(FrameGenMethod::kDLSSG);
+	return sl->IsDLSSGSupported() && (wantsDLSSG || !sl->IsFSRFGSupported()) ? FrameGenMethod::kDLSSG : FrameGenMethod::kFSR;
 }
 
-void Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
+Upscaling::UpscaleMethod Upscaling::FrameUpscaleMethod() const
 {
-	static auto previousUpscaleMode = UpscaleMethod::kTAA;
-	static bool previousFrameGenMode = false;
-
-	bool frameGenModeCurrent = (settings.frameGenerationMode && d3d12SwapChainActive);
-	bool frameGenModeChanged = frameGenModeCurrent != previousFrameGenMode;
-	bool upscaleModeChanged = (previousUpscaleMode != a_upscalemethod);
-
-	if (upscaleModeChanged || frameGenModeChanged) {
-		logger::debug("[Upscaling] Resource change detected - Upscale: {} ({}) -> {} ({}), FrameGen: {} -> {} (d3d12Active={})",
-			static_cast<int>(previousUpscaleMode), magic_enum::enum_name(previousUpscaleMode), static_cast<int>(a_upscalemethod), magic_enum::enum_name(a_upscalemethod), previousFrameGenMode, frameGenModeCurrent, d3d12SwapChainActive);
-
-		// Destroy previous upscaling method resources (only if they were actually active)
-		if (upscaleModeChanged) {
-			DestroyUpscalingTextureResources(a_upscalemethod);
-
-			// Only destroy SDK resources if the previous method was actually performing upscaling
-			if (previousUpscalingWasActive) {
-				if (previousUpscaleMode == UpscaleMethod::kDLSS)
-					streamline.DestroyDLSSResources();
-				else if (previousUpscaleMode == UpscaleMethod::kFSR)
-					fidelityFX.DestroyFSRResources();
-			}
-			if (a_upscalemethod == UpscaleMethod::kFSR)
-				fidelityFX.CreateFSRResources();
-		}
-
-		// Create new upscaling method resources
-		if (upscaleModeChanged) {
-			CreateUpscalingTextureResources(a_upscalemethod);
-		}
-
-		// Update tracking for next call
-		previousUpscaleMode = a_upscalemethod;
-		previousFrameGenMode = (settings.frameGenerationMode && d3d12SwapChainActive);
-		previousUpscalingWasActive = a_upscalemethod == UpscaleMethod::kDLSS || a_upscalemethod == UpscaleMethod::kFSR;
-	}
+	static_assert(static_cast<std::uint32_t>(UpscaleMethod::kXeSS) == static_cast<std::uint32_t>(RenderGraph::Frame::Vars::Upscaler::XeSS));
+	// None before the first adoption, so the first frames upscale nothing rather than evaluate into a texture not yet made.
+	return static_cast<UpscaleMethod>(RenderGraph::Frame::Vars::Adopted(RenderGraph::Frame::Vars::UpscaleMethod()));
 }
 
-ID3D11ComputeShader* Upscaling::GetEncodeTexturesCS()
+uint Upscaling::FrameQualityMode() const
 {
-	auto upscaleMethod = GetUpscaleMethod();
-	uint methodIndex = (uint)upscaleMethod;
-
-	if (!encodeTexturesCS[methodIndex]) {
-		logger::debug("Compiling EncodeTexturesCS.hlsl for upscale method {}", methodIndex);
-
-		std::vector<std::pair<const char*, const char*>> defines;
-
-		// Add upscale method define
-		switch (upscaleMethod) {
-		case UpscaleMethod::kDLSS:
-			defines.push_back({ "DLSS", "" });
-			break;
-		case UpscaleMethod::kFSR:
-			defines.push_back({ "FSR", "" });
-			break;
-		default:
-			// No define for NONE or TAA
-			break;
-		}
-
-		encodeTexturesCS[methodIndex].attach((ID3D11ComputeShader*)Util::CompileShader(L"Data/Shaders/Upscaling/EncodeTexturesCS.hlsl", defines, "cs_5_0"));
-	}
-	return encodeTexturesCS[methodIndex].get();
+	// The quality the adopted render size was derived from (Vars::RenderSize).
+	return RenderGraph::Frame::Vars::Adopted(RenderGraph::Frame::Vars::UpscalerOptionsVar()).qualityMode;
 }
 
-ID3D11PixelShader* Upscaling::GetDepthRefractionUpscalePS()
+FrameGen::Method Upscaling::FrameGenerationMethod() const
 {
-	if (!depthRefractionUpscalePS) {
-		logger::debug("Compiling DepthRefractionUpscalePS.hlsl");
-		std::vector<std::pair<const char*, const char*>> defines = { { "PSHADER", "" } };
-		depthRefractionUpscalePS.attach((ID3D11PixelShader*)Util::CompileShader(L"Data/Shaders/Upscaling/DepthRefractionUpscalePS.hlsl", defines, "ps_5_0"));
-	}
-
-	return depthRefractionUpscalePS.get();
+	return RenderGraph::Engine::Native::Presentation::Get().FrameMethod();
 }
 
-ID3D11PixelShader* Upscaling::GetUnderwaterMaskUpscalePS()
+FrameGen::Method Upscaling::WantedFrameGeneration() const
 {
-	if (!underwaterMaskUpscalePS) {
-		logger::debug("Compiling UnderwaterMaskPS.hlsl");
-		std::vector<std::pair<const char*, const char*>> defines = { { "PSHADER", "" } };
-		underwaterMaskUpscalePS.attach((ID3D11PixelShader*)Util::CompileShader(L"Data/Shaders/Upscaling/UnderwaterMaskUpscalePS.hlsl", defines, "ps_5_0"));
-	}
-
-	return underwaterMaskUpscalePS.get();
+	const auto* sl = Streamline::GetSingleton();
+	if (!loaded || !settings.frameGeneration || !(sl->IsDLSSGSupported() || sl->IsFSRFGSupported()))
+		return FrameGen::Method::kNone;
+	// GetFrameGenMethod takes the one the GPU supports, whichever is chosen.
+	return GetFrameGenMethod() == FrameGenMethod::kDLSSG ? FrameGen::Method::kDLSSG : FrameGen::Method::kFSR;
 }
 
-ID3D11VertexShader* Upscaling::GetUpscaleVS()
+void Upscaling::WantPresentation()
 {
-	if (!upscaleVS) {
-		logger::debug("Compiling UpscaleVS.hlsl");
-		upscaleVS.attach((ID3D11VertexShader*)Util::CompileShader(L"Data/Shaders/Upscaling/UpscaleVS.hlsl", { { "VSHADER", "" } }, "vs_5_0"));
-	}
-
-	return upscaleVS.get();
+	// Without Streamline's answer the method cannot be known yet.
+	if (!loaded || !Streamline::GetSingleton()->IsFeatureSupportResolved())
+		return;
+	const auto method = WantedFrameGeneration();
+	// DLSS-G's own vsync limit applies for the method wanted and not the one that runs now.
+	RenderGraph::Engine::Native::Presentation::Get().Want(method, settings.vsync && !IsVsyncForcedOff(method == FrameGen::Method::kDLSSG));
 }
 
-eastl::unique_ptr<Texture2D> Upscaling::CreateTextureFromSource(ID3D11Resource* src, uint32_t width, uint32_t height,
-	bool copyBindFlags, bool createSRV, bool createUAV, const char* name)
+void Upscaling::BeginRenderFrame()
 {
-	D3D11_TEXTURE2D_DESC srcDesc;
-	static_cast<ID3D11Texture2D*>(src)->GetDesc(&srcDesc);
-
-	D3D11_TEXTURE2D_DESC desc = {};
-	desc.Width = width;
-	desc.Height = height;
-	desc.MipLevels = 1;
-	desc.ArraySize = 1;
-	desc.Format = srcDesc.Format;
-	desc.SampleDesc.Count = 1;
-	desc.Usage = D3D11_USAGE_DEFAULT;
-	desc.BindFlags = copyBindFlags ? srcDesc.BindFlags : (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
-
-	auto tex = eastl::make_unique<Texture2D>(desc);
-
-	if (name) {
-		Util::SetResourceName(tex->resource.get(), name);
-	}
-
-	if (createSRV) {
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-		srvDesc.Format = srcDesc.Format;
-		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-		srvDesc.Texture2D.MostDetailedMip = 0;
-		srvDesc.Texture2D.MipLevels = 1;
-		tex->CreateSRV(srvDesc);
-	}
-	if (createUAV) {
-		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
-		uavDesc.Format = srcDesc.Format;
-		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-		uavDesc.Texture2D.MipSlice = 0;
-		tex->CreateUAV(uavDesc);
-	}
-	return tex;
+	auto& hdr = globals::features::hdrDisplay;
+	if (hdr.loaded)
+		hdr.BeginRenderFrame();
 }
 
 int32_t GetJitterPhaseCount(int32_t renderWidth, int32_t displayWidth)
@@ -929,7 +568,7 @@ int32_t GetJitterPhaseCount(int32_t renderWidth, int32_t displayWidth)
 	return jitterPhaseCount;
 }
 
-// Calculate halton number for index and base.
+// Calculates a Halton-sequence value for the given index and base.
 static float Halton(int32_t index, int32_t base)
 {
 	float f = 1.0f, result = 0.0f;
@@ -952,38 +591,53 @@ void GetJitterOffset(float* outX, float* outY, int32_t index, int32_t phaseCount
 	*outY = y;
 }
 
+bool Upscaling::FrameRendersWorld()
+{
+	const auto& frame = RenderGraph::Frame::Driver::Current();
+	return frame.kind == RenderGraph::Frame::Kind::World || (frame.kind == RenderGraph::Frame::Kind::FrozenWorld && frame.capture);
+}
+
 void Upscaling::ConfigureTAA()
 {
-	auto upscaleMethod = GetUpscaleMethod();
+	auto upscaleMethod = FrameUpscaleMethod();
 
-	// Force enable TAA if needed
+	// Force temporal AA on for every method except the explicit no-AA mode.
 	Util::SetTemporal(upscaleMethod != UpscaleMethod::kNONE);
 }
 
-void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
+void Upscaling::ConfigureUpscaling(std::array<float, 2>& a_jitter)
 {
-	auto upscaleMethod = GetUpscaleMethod();
+	const auto upscaleMethod = FrameUpscaleMethod();
+	const uint qualityMode = FrameQualityMode();
 
-	// Delete or create resources as necessary
-	CheckResources(upscaleMethod);
+	if (Util::DisplaySize().x > 0.0f && !IsWindowUnusable()) {
+		WantPresentation();
+		if (FrameGenerationMethod() == FrameGen::Method::kDLSSG)
+			Streamline::GetSingleton()->EnsureDLSSGOptions();
+	}
+	Streamline::FreeUnusedDLSS(upscaleMethod == UpscaleMethod::kDLSS);
 
-	// Cache original TAA values for UI
-	projectionPosScaleX = a_viewport->projectionPosScaleX;
-	projectionPosScaleY = a_viewport->projectionPosScaleY;
-
-	// Get full screen size
 	auto state = globals::state;
-	float2 screenSize{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight };
+	const float2 screenSize = Util::DisplaySize();
 
 	auto screenWidth = static_cast<int>(screenSize.x);
 	auto screenHeight = static_cast<int>(screenSize.y);
 
-	if (upscaleMethod != UpscaleMethod::kNONE && upscaleMethod != UpscaleMethod::kTAA) {
-		float resolutionScaleBase = 1.0f / ffxFsr3GetUpscaleRatioFromQualityMode((FfxFsr3QualityMode)settings.qualityMode);
+	// With no display size there is no render size or jitter to derive, so such a frame takes the unscaled branch.
+	const bool displayKnown = screenWidth > 0 && screenHeight > 0;
+	if (displayKnown && IsSdkMethod(upscaleMethod)) {
+		namespace Vars = RenderGraph::Frame::Vars;
+		// The adopted render size, which sized the textures this frame binds.
+		const auto derived = Vars::Adopted(Vars::RenderSize());
+		auto renderWidth = static_cast<int>((std::max)(derived.width, 1u));
+		auto renderHeight = static_cast<int>((std::max)(derived.height, 1u));
 
-		auto renderWidth = static_cast<int>(screenWidth * resolutionScaleBase);
-		auto renderHeight = static_cast<int>(screenHeight * resolutionScaleBase);
-
+		// Makes a preset that silently fails to apply visible.
+		static std::tuple s_logged{ 0, 0, UINT_MAX };
+		if (const std::tuple now{ renderWidth, renderHeight, qualityMode }; std::exchange(s_logged, now) != now)
+			logger::info("[Upscaling] internal resolution {}x{} from {}x{} (quality {}, ratio {:.2f}x, method {})",
+				renderWidth, renderHeight, screenWidth, screenHeight, qualityMode,
+				Vars::UpscaleRatio(qualityMode), static_cast<uint>(upscaleMethod));
 		resolutionScale.x = static_cast<float>(renderWidth) / static_cast<float>(screenWidth);
 		resolutionScale.y = static_cast<float>(renderHeight) / static_cast<float>(screenHeight);
 
@@ -991,184 +645,40 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 
 		GetJitterOffset(&jitter.x, &jitter.y, state->frameCount, phaseCount);
 
-		a_viewport->projectionPosScaleX = -2.0f * jitter.x / renderWidth;
-
-		a_viewport->projectionPosScaleY = 2.0f * jitter.y / renderHeight;
+		a_jitter[0] = -2.0f * jitter.x / renderWidth;
+		a_jitter[1] = 2.0f * jitter.y / renderHeight;
 	} else {
-		resolutionScale = { 1.0f, 1.0f };
+		resolutionScale = float2{ 1.0f, 1.0f };
 
-		jitter.x = -a_viewport->projectionPosScaleX * screenWidth / 2.0f;
+		jitter.x = -a_jitter[0] * screenWidth / 2.0f;
 
-		jitter.y = a_viewport->projectionPosScaleY * screenHeight / 2.0f;
+		jitter.y = a_jitter[1] * screenHeight / 2.0f;
 	}
+	// The jitter stays render-side (the frame camera): game-side picking and culling see an unjittered projection.
 
-	auto& runtimeData = a_viewport->GetRuntimeData();
+	// Only a changed value is an event. These are the options the settings choose now, which the next revision carries.
+	RenderGraph::Frame::Vars::Set(RenderGraph::Frame::Vars::UpscalerOptionsVar(), { static_cast<RenderGraph::Frame::Vars::Upscaler>(GetUpscaleMethod()), settings.qualityMode },
+		"Upscaling::ConfigureUpscaling");
+}
 
-	runtimeData.dynamicResolutionPreviousWidthRatio = dynamicResolutionWidthRatio;
-	runtimeData.dynamicResolutionPreviousHeightRatio = dynamicResolutionHeightRatio;
-	runtimeData.dynamicResolutionWidthRatio = resolutionScale.x;
-	runtimeData.dynamicResolutionHeightRatio = resolutionScale.y;
-
-	dynamicResolutionWidthRatio = resolutionScale.x;
-	dynamicResolutionHeightRatio = resolutionScale.y;
-
-	// Disable dynamic resolution unless the game explicitly enables it
-	runtimeData.dynamicResolutionLock = 1;
+void Upscaling::PostSetupResources()
+{
+	// The window's state does not matter here: during setup it is not in the foreground yet.
+	// An overlay that hooks the window's swap chain can miss the second of two replacements close together and keep the window, and
+	// then no swap chain can be made for it. So startup asks for everything it knows at once.
+	WantPresentation();
 }
 
 void Upscaling::SetupResources()
 {
-	QueryPerformanceFrequency(&qpf);
+	UpscalingPasses::Get().Setup();
 
-	auto renderer = globals::game::renderer;
-	auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-
-	D3D11_TEXTURE2D_DESC texDesc{};
-	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
-
-	REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
-	REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
-	REX::W32::AsReal(main.UAV)->GetDesc(&uavDesc);
-
-	texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-
-	texDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-	srvDesc.Format = texDesc.Format;
-	uavDesc.Format = texDesc.Format;
-
-	D3D11_DEPTH_STENCIL_DESC depthStencilDesc = {};
-	depthStencilDesc.DepthEnable = true;                           // Enable depth testing
-	depthStencilDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;  // Write to all depth bits
-	depthStencilDesc.DepthFunc = D3D11_COMPARISON_ALWAYS;          // Always pass depth test (write all depths)
-
-	depthStencilDesc.StencilEnable = false;  // Disable stencil testing
-
-	DX::ThrowIfFailed(globals::d3d::device->CreateDepthStencilState(&depthStencilDesc, upscaleDepthStencilState.put()));
-	Util::SetResourceName(upscaleDepthStencilState.get(), "Upscaling::DepthUpscaleDepthStencilState");
-
-	// Create jitter offset constant buffer for depth upscaling
-	jitterCB = new ConstantBuffer(ConstantBufferDesc<JitterCB>(), "Upscaling::JitterCB");
-
-	// Create upscaling data constant buffer for encode textures compute shader
-	upscalingDataCB = new ConstantBuffer(ConstantBufferDesc<UpscalingDataCB>(), "Upscaling::UpscalingDataCB");
-
-	// Create blend state for depth upscaling
-	D3D11_BLEND_DESC blendDesc = {};
-	blendDesc.AlphaToCoverageEnable = false;
-	blendDesc.IndependentBlendEnable = false;
-	blendDesc.RenderTarget[0].BlendEnable = false;
-	blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-	DX::ThrowIfFailed(globals::d3d::device->CreateBlendState(&blendDesc, upscaleBlendState.put()));
-	Util::SetResourceName(upscaleBlendState.get(), "Upscaling::DepthUpscaleBlendState");
-
-	// Create rasterizer state for fullscreen rendering
-	D3D11_RASTERIZER_DESC rasterizerDesc = {};
-	rasterizerDesc.FillMode = D3D11_FILL_SOLID;
-	rasterizerDesc.CullMode = D3D11_CULL_NONE;
-	rasterizerDesc.FrontCounterClockwise = false;
-	rasterizerDesc.DepthBias = 0;
-	rasterizerDesc.DepthBiasClamp = 0.0f;
-	rasterizerDesc.SlopeScaledDepthBias = 0.0f;
-	rasterizerDesc.DepthClipEnable = false;
-	rasterizerDesc.ScissorEnable = false;
-	rasterizerDesc.MultisampleEnable = false;
-	rasterizerDesc.AntialiasedLineEnable = false;
-	DX::ThrowIfFailed(globals::d3d::device->CreateRasterizerState(&rasterizerDesc, upscaleRasterizerState.put()));
-	Util::SetResourceName(upscaleRasterizerState.get(), "Upscaling::DepthUpscaleRasterizerState");
-
-	CheckResources(GetUpscaleMethod());
-
-	rcas.Initialize();
-
-	if (d3d12SwapChainActive)
-		dx12SwapChain.CreateSharedResources();
-
-	copyDepthToSharedBufferPS.attach((ID3D11PixelShader*)Util::CompileShader(L"Data\\Shaders\\Upscaling\\CopyDepthToSharedBufferPS.hlsl", { { "PSHADER", "" } }, "ps_5_0"));
-}
-
-void Upscaling::ClearShaderCache()
-{
-	for (int i = 0; i < 4; ++i) {
-		encodeTexturesCS[i] = nullptr;  // com_ptr automatically releases
-	}
-
-	depthRefractionUpscalePS = nullptr;  // com_ptr automatically releases
-	underwaterMaskUpscalePS = nullptr;   // com_ptr automatically releases
-	upscaleVS = nullptr;                 // com_ptr automatically releases
-}
-
-bool Upscaling::CopySharedD3D12Resources()
-{
-	// Frame generation must not run on inputs that were never copied this frame.
-	auto* vs = GetUpscaleVS();
-	auto* ps = copyDepthToSharedBufferPS.get();
-	if (!vs || !ps || !dx12SwapChain.motionVectorBufferShared12 || !dx12SwapChain.depthBufferShared12)
-		return false;
-
-	ZoneScoped;
-	TracyD3D11Zone(globals::state->tracyCtx, "Upscaling - Copy Shared D3D12 Resources");
-	globals::state->BeginPerfEvent("Copy Shared D3D12 Resources");
-
-	auto renderer = globals::game::renderer;
-	auto context = globals::d3d::context;
-
-	auto& motionVector = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR];
-	context->CopyResource(dx12SwapChain.motionVectorBufferShared12->resource11, REX::W32::AsReal(motionVector.texture));
-
-	auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
-
-	{
-		// Set up viewport for fullscreen rendering
-		float2 screenSize{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight };
-
-		D3D11_VIEWPORT viewport = {};
-		viewport.TopLeftX = 0.0f;
-		viewport.TopLeftY = 0.0f;
-		viewport.Width = screenSize.x;
-		viewport.Height = screenSize.y;
-		viewport.MinDepth = 0.0f;
-		viewport.MaxDepth = 1.0f;
-		context->RSSetViewports(1, &viewport);
-
-		// Set up Input Assembler for fullscreen triangle
-		context->IASetInputLayout(nullptr);
-		context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
-		context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
-		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
-		// Set up vertex shader
-		context->VSSetShader(vs, nullptr, 0);
-
-		// Set up rasterizer and blend states
-		context->RSSetState(upscaleRasterizerState.get());
-		context->OMSetBlendState(upscaleBlendState.get(), nullptr, 0xffffffff);
-
-		// Set up pixel shader resources
-		ID3D11ShaderResourceView* views[1] = { REX::W32::AsReal(depth.depthSRV) };
-		context->PSSetShaderResources(0, ARRAYSIZE(views), views);
-
-		// Set render target view for pixel shader output
-		ID3D11RenderTargetView* rtvs[1] = { dx12SwapChain.depthBufferShared12->rtv };
-		context->OMSetRenderTargets(ARRAYSIZE(rtvs), rtvs, nullptr);
-
-		context->PSSetShader(ps, nullptr, 0);
-
-		globals::profiler->BeginPass("Upscaling::CopyDepthD3D12");
-		context->Draw(3, 0);
-		globals::profiler->EndPass();
-	}
-
-	// Clean up
-	ID3D11ShaderResourceView* views[1] = { nullptr };
-	context->PSSetShaderResources(0, ARRAYSIZE(views), views);
-
-	context->OMSetRenderTargets(0, nullptr, nullptr);
-	context->PSSetShader(nullptr, nullptr, 0);
-	context->VSSetShader(nullptr, nullptr, 0);
-
-	globals::state->EndPerfEvent();
-	return true;
+	NativeVulkanDeviceInfo vulkan{};
+	const bool onVulkan = RenderGraph::Engine::Native::DescribeVulkanDevice(vulkan);
+	Streamline::GetSingleton()->SetNativeDevice(onVulkan ? static_cast<void*>(vulkan.physicalDevice) : nullptr, vulkan.mutableDescriptors,
+		RenderGraph::Engine::Native::AdapterLuid());
+	hardwareKnown = true;
+	ApplyHardwareDefaults();
 }
 
 void UpdateCameraData()
@@ -1180,629 +690,156 @@ void UpdateCameraData()
 
 void Upscaling::PostDisplay()
 {
-	auto viewport = globals::game::graphicsState;
-
-	viewport->projectionPosScaleX = projectionPosScaleX;
-	viewport->projectionPosScaleY = projectionPosScaleY;
-
-	auto& runtimeData = viewport->GetRuntimeData();
-
-	runtimeData.dynamicResolutionPreviousWidthRatio = 1;
-	runtimeData.dynamicResolutionPreviousHeightRatio = 1;
-	runtimeData.dynamicResolutionWidthRatio = 1;
-	runtimeData.dynamicResolutionHeightRatio = 1;
-	runtimeData.dynamicResolutionLock = 1;
-
-	globals::game::renderer->UpdateViewPort(0, 0, 1);
+	CS_ENGINE_READ(Renderer, globals::game::renderer)->UpdateViewPort(0, 0, 1);
 	UpdateCameraData();
-
-	if (d3d12SwapChainActive)
-		globals::features::hdrDisplay.SetUIBuffer();
-}
-
-void Upscaling::TimerSleepQPC(int64_t targetQPC, int64_t frequency)
-{
-	static const HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-
-	LARGE_INTEGER currentQPC;
-	QueryPerformanceCounter(&currentQPC);
-	const int64_t duration = targetQPC - currentQPC.QuadPart;
-	if (duration <= 0)
-		return;
-
-	// Spin the tail like DXVK; timer wakes land late, more so on long waits
-	const int64_t spinTicks = frequency / 500 + duration / 6;
-	while (timer) {
-		const int64_t sleepTicks = targetQPC - currentQPC.QuadPart - spinTicks;
-		LARGE_INTEGER due;
-		due.QuadPart = -(sleepTicks * 10000000LL / frequency);
-		if (due.QuadPart >= 0 || !SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0))
-			break;
-		WaitForSingleObject(timer, 100);
-		QueryPerformanceCounter(&currentQPC);
-	}
-
-	while (currentQPC.QuadPart < targetQPC) {
-		YieldProcessor();
-		QueryPerformanceCounter(&currentQPC);
-	}
-}
-
-void Upscaling::FrameLimiter()
-{
-	if (d3d12SwapChainActive) {
-		// Use frame latency waitable object if available for better frame pacing
-		HANDLE waitableObject = GetFrameLatencyWaitableObject();
-
-		// Wait for the next frame presentation slot
-		// (bounded so a lost swapchain cannot block the render thread forever)
-		static constexpr DWORD kFrameLatencyWaitTimeoutMs = 1000;
-		WaitForSingleObject(waitableObject, kFrameLatencyWaitTimeoutMs);
-
-		if (settings.frameLimitMode) {
-			static constexpr int64_t kNanosecondsPerSecond = 1000000000LL;
-			static constexpr double kFrameGenerationRateScale = 0.5;
-			const double frameRateScale = ShouldUseFrameGenerationThisFrame() ? kFrameGenerationRateScale : 1.0;
-			int64_t targetFrameTimeNS = int64_t(static_cast<double>(kNanosecondsPerSecond) / (refreshRate * frameRateScale));
-			int64_t targetFrameTicks = (targetFrameTimeNS * qpf.QuadPart) / kNanosecondsPerSecond;
-
-			// Fixed cadence: a late frame is repaid next frame instead of drifting
-			static int64_t nextFrame = 0;
-			// FG toggles with menus; rebase the pending deadline onto the new interval
-			static int64_t lastFrameTicks = 0;
-			nextFrame += targetFrameTicks - lastFrameTicks;
-			lastFrameTicks = targetFrameTicks;
-
-			LARGE_INTEGER timeNow;
-			QueryPerformanceCounter(&timeNow);
-			if (timeNow.QuadPart < nextFrame)
-				TimerSleepQPC(nextFrame, qpf.QuadPart);
-			// Over a whole interval behind (hitch, limiter re-enabled): restart from now
-			nextFrame = timeNow.QuadPart < nextFrame + targetFrameTicks ? nextFrame + targetFrameTicks : timeNow.QuadPart + targetFrameTicks;
-		}
-	}
-}
-
-/*
-* Copyright (c) 2022-2023 NVIDIA CORPORATION. All rights reserved
-*
-* Permission is hereby granted, free of charge, to any person obtaining a copy
-* of this software and associated documentation files (the "Software"), to deal
-* in the Software without restriction, including without limitation the rights
-* to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-* copies of the Software, and to permit persons to whom the Software is
-* furnished to do so, subject to the following conditions:
-*
-* The above copyright notice and this permission notice shall be included in all
-* copies or substantial portions of the Software.
-*
-* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-* AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-* OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-* SOFTWARE.
-*/
-
-double Upscaling::GetRefreshRate(HWND a_window)
-{
-	HMONITOR monitor = MonitorFromWindow(a_window, MONITOR_DEFAULTTONEAREST);
-	MONITORINFOEXW info;
-	info.cbSize = sizeof(info);
-	if (GetMonitorInfoW(monitor, &info) != 0) {
-		// using the CCD get the associated path and display configuration
-		UINT32 requiredPaths, requiredModes;
-		if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &requiredPaths, &requiredModes) == ERROR_SUCCESS) {
-			std::vector<DISPLAYCONFIG_PATH_INFO> paths(requiredPaths);
-			std::vector<DISPLAYCONFIG_MODE_INFO> modes2(requiredModes);
-			if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &requiredPaths, paths.data(), &requiredModes, modes2.data(), nullptr) == ERROR_SUCCESS) {
-				// iterate through all the paths until find the exact source to match
-				for (auto& p : paths) {
-					DISPLAYCONFIG_SOURCE_DEVICE_NAME sourceName;
-					sourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-					sourceName.header.size = sizeof(sourceName);
-					sourceName.header.adapterId = p.sourceInfo.adapterId;
-					sourceName.header.id = p.sourceInfo.id;
-					if (DisplayConfigGetDeviceInfo(&sourceName.header) == ERROR_SUCCESS && wcscmp(info.szDevice, sourceName.viewGdiDeviceName) == 0) {
-						// find the matched device which is associated with current device
-						// there may be the possibility that display may be duplicated and windows may be one of them in such scenario
-						// there may be two callback because source is same target will be different
-						// as window is on both the display so either selecting either one is ok
-						// get the refresh rate
-						UINT numerator = p.targetInfo.refreshRate.Numerator;
-						UINT denominator = p.targetInfo.refreshRate.Denominator;
-						return (double)numerator / (double)denominator;
-					}
-				}
-			}
-		}
-	}
-	logger::error("Failed to retrieve refresh rate from swap chain");
-	return 60;
-}
-
-bool Upscaling::IsFrameGenerationDx12PathActive() const
-{
-	return d3d12SwapChainActive;
-}
-
-bool Upscaling::IsFrameGenerationActive() const
-{
-	return IsFrameGenerationDx12PathActive() && settings.frameGenerationMode && fidelityFX.isFrameGenActive;
-}
-
-bool Upscaling::ShouldPrepareFrameGeneration() const
-{
-	auto* state = globals::state;
-	const bool menuOpen = state && state->IsPausedOrMenuOpen(globals::game::ui);
-	return IsFrameGenerationDx12PathActive() && settings.frameGenerationMode && (settings.frameGenerationAllowInMenus || !menuOpen);
-}
-
-bool Upscaling::ShouldUseFrameGenerationThisFrame() const
-{
-	return frameGenerationPrepared;
+	Snapshot::FrameCamera::OnPastUpscale();
+	globals::state->RefreshBufferDim();
 }
 
 bool Upscaling::IsUpscalingActive() const
 {
-	auto method = GetUpscaleMethod();
-
-	// Only consider vendor upscalers (FSR/DLSS) as "active" when the
-	// selected method actually produces a downscale. If the renderer is
-	// currently running at 1:1 (no downscale), treat upscaling as inactive.
-	if (!(method == UpscaleMethod::kFSR || method == UpscaleMethod::kDLSS)) {
-		return false;
-	}
-
-	// resolutionScale.x represents renderWidth / displayWidth.
-	return resolutionScale.x < .99f;
+	return IsSdkMethod(FrameUpscaleMethod()) && resolutionScale.x < .99f;
 }
 
-// Unified interface methods
-void Upscaling::LoadUpscalingSDKs()
+namespace
 {
-	// Initialize upscaling SDK components during plugin startup
-	// This ensures all SDKs are available before any D3D device creation
-	streamline.LoadInterposer();
-	fidelityFX.LoadFFX();  // Only for frame generation now
-}
-
-HANDLE Upscaling::GetFrameLatencyWaitableObject() const
-{
-	return dx12SwapChain.GetFrameLatencyWaitableObject();
-}
-
-// Backend interface methods
-bool Upscaling::IsBackendInitialized() const
-{
-	return streamline.initialized;
-}
-
-void Upscaling::CheckBackendFeatures(IDXGIAdapter* adapter)
-{
-	streamline.CheckFeatures(adapter);
-}
-
-void Upscaling::UpgradeBackendInterface(void** ppInterface)
-{
-	streamline.slUpgradeInterface(ppInterface);
-}
-
-void Upscaling::SetBackendD3DDevice(ID3D11Device* device)
-{
-	streamline.slSetD3DDevice(device);
-}
-
-void Upscaling::PostBackendDevice()
-{
-	streamline.PostDevice();
-}
-
-// Module availability methods
-bool Upscaling::HasFrameGenModule() const
-{
-	return fidelityFX.featureFSR3FG;
-}
-
-// Proxy interface methods
-void Upscaling::SetProxyD3D11Device(ID3D11Device* device)
-{
-	dx12SwapChain.SetD3D11Device(device);
-}
-
-void Upscaling::SetProxyD3D11DeviceContext(ID3D11DeviceContext* context)
-{
-	dx12SwapChain.SetD3D11DeviceContext(context);
-}
-
-void Upscaling::CreateProxySwapChain(IDXGIAdapter* adapter, DXGI_SWAP_CHAIN_DESC swapChainDesc)
-{
-	dx12SwapChain.CreateSwapChain(adapter, swapChainDesc);
-}
-
-void Upscaling::CreateProxyInterop()
-{
-	dx12SwapChain.CreateInterop();
-}
-
-IDXGISwapChain* Upscaling::GetProxySwapChain()
-{
-	return dx12SwapChain.GetSwapChainProxy();
-}
-
-Upscaling::BlurResources Upscaling::GetBlurResources() const
-{
-	if (d3d12SwapChainActive) {
-		return dx12SwapChain.GetBlurResources();
-	}
-	return {};
-}
-
-void Upscaling::Upscale()
-{
-	ZoneScoped;
-	auto upscaleMethod = GetUpscaleMethod();
-
-	auto state = globals::state;
-	auto context = globals::d3d::context;
-	auto renderer = globals::game::renderer;
-
-	context->OMSetRenderTargets(0, nullptr, nullptr);  // Unbind all bound render targets
-
-	auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-	auto& motionVector = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR];
-
+	/** @brief Logs the first frame of each run of frames that skip the upscaler because their schedule lacks it. Render thread. */
+	void NoteEvaluateLag()
 	{
-		globals::profiler->BeginPass("Upscaling::EncodeTextures");
-		state->BeginPerfEvent("Encode Upscaling Textures");
-		TracyD3D11Zone(globals::state->tracyCtx, "Encode Upscaling Textures");
-
-		auto& temporalAAMask = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kTEMPORAL_AA_MASK];
-		auto& normals = renderer->GetRuntimeData().renderTargets[globals::deferred->forwardRenderTargets[2]];
-		auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
-
-		auto renderSize = Util::ConvertToDynamic(float2{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight });
-		uint32_t renderWidth = (uint32_t)renderSize.x;
-		uint32_t renderHeight = (uint32_t)renderSize.y;
-
-		ID3D11ShaderResourceView* views[4] = { REX::W32::AsReal(temporalAAMask.SRV), REX::W32::AsReal(normals.SRV), REX::W32::AsReal(motionVector.SRV), REX::W32::AsReal(depth.depthSRV) };
-		context->CSSetShaderResources(0, ARRAYSIZE(views), views);
-		context->CSSetShader(GetEncodeTexturesCS(), nullptr, 0);
-
-		UpscalingDataCB upscalingData;
-		upscalingData.trueSamplingDim = float2((float)renderWidth, (float)renderHeight);
-		upscalingDataCB->Update(upscalingData);
-		auto upscalingBuffer = upscalingDataCB->CB();
-		context->CSSetConstantBuffers(0, 1, &upscalingBuffer);
-
-		// u2 (MotionVectorOutput): DLSS only — 5x5 dilated MVec for ghosting reduction.
-		ID3D11UnorderedAccessView* uavs[4] = {
-			reactiveMaskTexture->uav.get(),
-			transparencyCompositionMaskTexture->uav.get(),
-			(upscaleMethod == UpscaleMethod::kDLSS) ? motionVectorCopyTexture->uav.get() : nullptr,
-			nullptr
-		};
-		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
-
-		context->Dispatch((renderWidth + 7) / 8, (renderHeight + 7) / 8, 1);
-
-		ID3D11ShaderResourceView* nullViews[4] = { nullptr, nullptr, nullptr, nullptr };
-		context->CSSetShaderResources(0, ARRAYSIZE(nullViews), nullViews);
-
-		ID3D11UnorderedAccessView* nullUAVs[4] = { nullptr, nullptr, nullptr, nullptr };
-		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(nullUAVs), nullUAVs, nullptr);
-
-		ID3D11Buffer* nullBuffer = nullptr;
-		context->CSSetConstantBuffers(0, 1, &nullBuffer);
-
-		ID3D11ComputeShader* shader = nullptr;
-		context->CSSetShader(shader, nullptr, 0);
-
-		state->EndPerfEvent();
-		globals::profiler->EndPass();
-	}
-
-	{
-		globals::profiler->BeginPass("Upscaling::Upscale");
-		state->BeginPerfEvent("Upscaling");
-		TracyD3D11Zone(globals::state->tracyCtx, "Upscaling Dispatch");
-
-		if (upscaleMethod == UpscaleMethod::kDLSS) {
-			streamline.Upscale(REX::W32::AsReal(main.texture), reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), motionVectorCopyTexture->resource.get());
-		} else if (upscaleMethod == UpscaleMethod::kFSR) {
-			fidelityFX.Upscale(REX::W32::AsReal(main.texture), reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), REX::W32::AsReal(motionVector.texture), settings.sharpnessFSR);
+		static std::uint64_t s_lastFrame = 0;
+		static std::uint32_t s_logged = 0;
+		const auto frame = RenderGraph::Frame::Driver::Current().frame;
+		if (frame != s_lastFrame + 1 && s_logged < 16) {
+			++s_logged;
+			logger::info("[Upscaling] frame {}: the schedule has no upscaler passes yet (it just resumed); the display pair is sampled from the world's targets", frame);
 		}
-
-		state->EndPerfEvent();
-		globals::profiler->EndPass();
+		s_lastFrame = frame;
 	}
 }
 
-void Upscaling::PerformUpscaling()
+bool Upscaling::Upscale()
 {
 	ZoneScoped;
-	TracyD3D11Zone(globals::state->tracyCtx, "Upscaling");
-	Upscale();
-	UpscaleDepth();
 
-	auto& runtimeData = globals::game::graphicsState->GetRuntimeData();
+	auto* streamline = Streamline::GetSingleton();
+	const auto method = FrameUpscaleMethod();
+	const uint qualityMode = FrameQualityMode();
 
-	// Disable dynamic resolution past this point
-	runtimeData.dynamicResolutionLock = 1;
-
-	// Updates the PerFrame constant buffer so that dynamic resolution settings are disabled
-	UpdateCameraData();
+	return method == UpscaleMethod::kFSR  ? streamline->EvaluateFSR(qualityMode, settings.sharpnessFSR) :
+	       method == UpscaleMethod::kDLSS ? streamline->EvaluateDLSS(qualityMode, settings.presetDLSS) :
+	                                        streamline->EvaluateXeSS(qualityMode);
 }
 
-void Upscaling::UpscaleDepth()
+float2 Upscaling::RenderJitterUv() const
 {
-	ZoneScoped;
-	TracyD3D11Zone(globals::state->tracyCtx, "Upscaling - Depth");
-	// Optimization overview:
-	// 1) Early validation exits before issuing GPU work.
-	// 2) Wide-kernel depth mode uses hysteresis to avoid frequent toggles.
-	// 3) Resource copies are skipped for aliased src/dst to reduce copy churn.
-
-	// (1) Early validation exits
-	if (!IsUpscalingActive()) {
-		return;
-	}
-
-	auto state = globals::state;
-	auto renderer = globals::game::renderer;
-	auto context = globals::d3d::context;
-	auto deferred = globals::deferred;
-	if (!state || !renderer || !context || !deferred || !deferred->linearSampler || !jitterCB || !upscaleRasterizerState || !upscaleBlendState || !upscaleDepthStencilState) {
-		return;
-	}
-
-	float2 screenSize{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight };
-	if (screenSize.x <= 0.0f || screenSize.y <= 0.0f) {
-		return;
-	}
-
-	auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
-	auto& depthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN_COPY];
-	auto& refractionNormals = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kREFRACTION_NORMALS];
-	auto& saoCameraZ = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kSAO_CAMERAZ];
-	auto& underwaterMask = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kUNDERWATER_MASK];
-
-	if (!depth.texture || !depth.views[0] || !depthCopy.texture || !depthCopy.depthSRV ||
-		!refractionNormals.texture || !refractionNormals.textureCopy || !refractionNormals.SRVCopy || !refractionNormals.RTV || !saoCameraZ.RTV ||
-		!underwaterMask.texture || !underwaterMask.textureCopy || !underwaterMask.SRVCopy || !underwaterMask.RTV) {
-		return;
-	}
-	auto* fullscreenVS = GetUpscaleVS();
-	auto* depthUpscalePS = GetDepthRefractionUpscalePS();
-	auto* underwaterMaskPS = GetUnderwaterMaskUpscalePS();
-	if (!fullscreenVS || !depthUpscalePS || !underwaterMaskPS) {
-		return;
-	}
-
-	state->BeginPerfEvent("Render Target Upscaling");
-
-	// Set up Input Assembler for fullscreen triangle (no vertex/index buffers needed)
-	context->IASetInputLayout(nullptr);
-	context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
-	context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
-	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
-	// Set up vertex shader that generates fullscreen triangle using SV_VertexID
-	context->VSSetShader(fullscreenVS, nullptr, 0);
-
-	// Set up viewport for fullscreen rendering
-	D3D11_VIEWPORT viewport = {};
-	viewport.TopLeftX = 0.0f;
-	viewport.TopLeftY = 0.0f;
-	viewport.Width = screenSize.x;
-	viewport.Height = screenSize.y;
-	viewport.MinDepth = 0.0f;
-	viewport.MaxDepth = 1.0f;
-	context->RSSetViewports(1, &viewport);
-
-	// Set rasterizer and blend state
-	context->RSSetState(upscaleRasterizerState.get());
-	context->OMSetBlendState(upscaleBlendState.get(), nullptr, 0xffffffff);
-
-	ID3D11SamplerState* samplers[] = { deferred->linearSampler };
-	context->PSSetSamplers(0, ARRAYSIZE(samplers), samplers);
-
-	// Set up jitter/depth-kernel constant buffer for upscaling
-	JitterCB jitterData;
-	jitterData.jitter = jitter;
-	// (2) Wide-kernel hysteresis
-	{
-		constexpr float kEnterWideKernelRatio = 1.55f;
-		constexpr float kExitWideKernelRatio = 1.45f;
-		const float minScale = std::max(std::min(resolutionScale.x, resolutionScale.y), FLT_EPSILON);
-		const float upscaleRatio = 1.0f / minScale;
-
-		if (depthUpscaleUseWideKernel) {
-			if (upscaleRatio < kExitWideKernelRatio) {
-				depthUpscaleUseWideKernel = false;
-			}
-		} else {
-			if (upscaleRatio > kEnterWideKernelRatio) {
-				depthUpscaleUseWideKernel = true;
-			}
-		}
-
-		jitterData.useWideKernel = depthUpscaleUseWideKernel ? 1.0f : 0.0f;
-		jitterData.pad0 = 0.0f;
-	}
-
-	jitterCB->Update(jitterData);
-	auto bufferArray = jitterCB->CB();
-	context->PSSetConstantBuffers(0, 1, &bufferArray);
-
-	// (3) Skip aliased copies
-	const auto copyIfNonAliased = [&](ID3D11Resource* dst, ID3D11Resource* src) {
-		if (dst && src && dst != src) {
-			context->CopyResource(dst, src);
-		}
-	};
-
-	{
-		TracyD3D11Zone(globals::state->tracyCtx, "Upscaling - Depth Upscale");
-
-		// Sometimes this is not already copied e.g. map menu.
-		// Skip alias copies to reduce unnecessary copy churn.
-		copyIfNonAliased(REX::W32::AsReal(depthCopy.texture), REX::W32::AsReal(depth.texture));
-
-		// Set depth stencil state to write 0x00
-		context->OMSetDepthStencilState(upscaleDepthStencilState.get(), 0x00);
-
-		copyIfNonAliased(REX::W32::AsReal(refractionNormals.textureCopy), REX::W32::AsReal(refractionNormals.texture));
-
-		ID3D11ShaderResourceView* srvs[] = { REX::W32::AsReal(refractionNormals.SRVCopy), REX::W32::AsReal(depthCopy.depthSRV), REX::W32::AsReal(depthCopy.stencilSRV) };
-		context->PSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
-
-		ID3D11RenderTargetView* rtvs[] = { REX::W32::AsReal(refractionNormals.RTV), REX::W32::AsReal(saoCameraZ.RTV) };
-		context->OMSetRenderTargets(2, rtvs, REX::W32::AsReal(depth.views[0]));
-
-		context->PSSetShader(depthUpscalePS, nullptr, 0);
-		globals::profiler->BeginPass("Upscaling::DepthUpscale");
-		context->Draw(3, 0);
-		globals::profiler->EndPass();
-	}
-
-	{
-		TracyD3D11Zone(globals::state->tracyCtx, "Upscaling - Underwater Mask");
-
-		viewport.Width = screenSize.x * 0.5f;
-		viewport.Height = screenSize.y * 0.5f;
-		context->RSSetViewports(1, &viewport);
-
-		copyIfNonAliased(REX::W32::AsReal(underwaterMask.textureCopy), REX::W32::AsReal(underwaterMask.texture));
-
-		context->OMSetDepthStencilState(nullptr, 0x00);
-
-		// t0: vanilla mask copy, t1: original depth.
-		ID3D11ShaderResourceView* srvs[] = { REX::W32::AsReal(underwaterMask.SRVCopy), REX::W32::AsReal(depthCopy.depthSRV) };
-		context->PSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
-
-		ID3D11RenderTargetView* rtvs[] = { REX::W32::AsReal(underwaterMask.RTV) };
-		context->OMSetRenderTargets(ARRAYSIZE(rtvs), rtvs, nullptr);
-
-		context->PSSetShader(underwaterMaskPS, nullptr, 0);
-		globals::profiler->BeginPass("Upscaling::UnderwaterMaskUpscale");
-		context->Draw(3, 0);
-		globals::profiler->EndPass();
-	}
-
-	ID3D11ShaderResourceView* nullPSResources[3] = { nullptr, nullptr, nullptr };
-	context->PSSetShaderResources(0, ARRAYSIZE(nullPSResources), nullPSResources);
-
-	state->EndPerfEvent();
-}
-
-void Upscaling::ApplySharpening()
-{
-	ZoneScoped;
-	TracyD3D11Zone(globals::state->tracyCtx, "Upscaling - Sharpening");
-
-	if (!sharpenerTexture)
-		return;
-
-	auto context = globals::d3d::context;
-	auto renderer = globals::game::renderer;
-	auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-
-	if (!main.texture)
-		return;
-
-	context->OMSetRenderTargets(0, nullptr, nullptr);
-
-	if (settings.sharpnessEnabledDLSS && settings.sharpnessDLSS > 0.0f && main.UAV) {
-		// Match FSR3's slider->RCAS conversion exactly (ffx_fsr3upscaler.cpp + FsrRcasCon):
-		//   sharpenessRemapped = -2*slider + 2   (sharpness in stops)
-		//   rcasAttenuation    = exp2(-sharpenessRemapped) = exp2(2*slider - 2)
-		float currentSharpness = (-2.0f * settings.sharpnessDLSS) + 2.0f;
-		currentSharpness = exp2(-currentSharpness);
-
-		// DLSS has already written to sharpenerTexture; sharpen directly into kMAIN.UAV.
-		if (!rcas.ApplySharpen(sharpenerTexture->srv.get(), REX::W32::AsReal(main.UAV), currentSharpness))
-			context->CopyResource(REX::W32::AsReal(main.texture), sharpenerTexture->resource.get());
-	} else {
-		// Sharpening is disabled: resolve the DLSS output without altering it.
-		context->CopyResource(REX::W32::AsReal(main.texture), sharpenerTexture->resource.get());
-	}
-
-	globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
+	const float2 display = Util::DisplaySize();
+	if (!IsUpscalingActive() || display.x <= 0.0f || display.y <= 0.0f)
+		return { 0.0f, 0.0f };
+	return { jitter.x / (display.x * resolutionScale.x), jitter.y / (display.y * resolutionScale.y) };
 }
 
 void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 {
-	globals::features::upscaling.ConfigureTAA();
-	func(a_state);
-	globals::features::upscaling.ConfigureUpscaling(a_state);
+	auto& upscaling = globals::features::upscaling;
+	upscaling.BeginRenderFrame();
+	auto* streamline = Streamline::GetSingleton();
+	streamline->BeginRenderFrame();
+	// SimulationEnd once per snapshot (a repeated render has no new simulation), or every render frame when the render thread marks
+	// the simulation (Streamline::RenderThreadSimulationMarkers). RenderSubmitStart once per render frame, at the render's start:
+	// Reflex counts the GPU work submitted after it as the frame's.
+	if (!Upscaling::IsWindowUnusable() && upscaling.GetEffectiveReflex()) {
+		static std::uint64_t s_lastSimEndSnapshot = 0;
+		static std::uint64_t s_lastSubmitFrame = UINT64_MAX;
+		const auto& snapshot = Snapshot::Current();
+		const std::uint64_t renderFrame = Snapshot::Render().frame;
+		if (std::exchange(s_lastSubmitFrame, renderFrame) != renderFrame) {
+			if (Streamline::RenderThreadSimulationMarkers() || (snapshot && s_lastSimEndSnapshot != snapshot->id)) {
+				if (snapshot)
+					s_lastSimEndSnapshot = snapshot->id;
+				streamline->SetPCLMarker(Streamline::PclMarker::SimulationEnd);
+			}
+			streamline->SetPCLMarker(Streamline::PclMarker::RenderSubmitStart);
+		}
+	}
+	upscaling.ConfigureTAA();
+	auto jitter = RenderGraph::Engine::PostChain::UpdateJitter(a_state);
+	upscaling.ConfigureUpscaling(jitter);
+	Snapshot::FrameCamera::BeginRender(jitter);
 }
 
-void Upscaling::MenuManagerDrawInterfaceStartHook::thunk(int64_t a1)
+void Upscaling::PrepareFrameGeneration()
 {
-	globals::features::upscaling.PostDisplay();
-	globals::features::screenshotFeature.SnapshotCleanScene();
-
-	// For non-Frame Gen HDR: redirect kFRAMEBUFFER.RTV to UI texture before vanilla UI renders
-	// When FG is active, its SetUIBuffer redirects to uiBufferWrapped instead
-	// When HDR Display is not loaded, skip entirely so vanilla UI renders to kFRAMEBUFFER
-	auto& upscaling = globals::features::upscaling;
-	if (!upscaling.d3d12SwapChainActive && globals::features::hdrDisplay.loaded) {
-		globals::features::hdrDisplay.SetUIBuffer();
+	const auto& snapshot = Snapshot::Current();
+	// A snapshot before the first game update (id 0) is the startup's: no gameplay yet.
+	const bool gameplay = snapshot && snapshot->id != 0 && !snapshot->menus.paused && !snapshot->menus.main && !snapshot->menus.loading;
+	auto* streamline = Streamline::GetSingleton();
+	if (FrameGenerationMethod() == FrameGen::Method::kDLSSG) {
+		// The mode goes off for a resize of the swap chain, and stays off until it is done.
+		if (!RenderGraph::Engine::Native::Presentation::Get().Resizing()) {
+			// The dynamic setting falls back to DLSS-G's own choice of multiplier where the GPU has no dynamic mode.
+			const bool dynamic = settings.dlssgDynamic;
+			const bool supported = streamline->IsDLSSGDynamicSupported();
+			(void)streamline->SetDLSSGMode({ .on = true,
+				.sizes = Streamline::Sizes::Current(),
+				.numFrames = GetFixedDLSSGMultiplier() - 1u,
+				.autoMode = dynamic && !supported,
+				.dynamic = dynamic && supported,
+				.dynamicTargetFps = dynamic ? static_cast<float>(GetTargetFrameRate()) : 0.0f });
+		}
+	} else if (gameplay) {
+		streamline->UpdateFSRFrameGenPacing(RenderGraph::Engine::Native::FrameLimiter::HoldsRate());
+		streamline->CaptureFSRFrameGenState();
 	}
-
-	func(a1);
+	if (gameplay)
+		streamline->QueueFrameGenInputs();
+	else
+		Streamline::NoteFrameGenSkip("the game is paused, or the main menu or a loading screen is open");
 }
 
-void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32_t a3, RE::RENDER_TARGET a_target, void* a_4, bool a_5)
+void Upscaling::AroundEndOfFrame(const std::function<void()>& a_effects)
 {
-	auto& postProcessing = globals::features::postProcessing;
-	if (postProcessing.loaded) {
-		postProcessing.DrawBeforeUpscaling();
+	auto& upscaling = globals::features::upscaling;
+	auto upscaleMethod = upscaling.FrameUpscaleMethod();
+
+	// Keep markers, tagging and present on the same usable-window frame.
+	const bool windowUsable = !Upscaling::IsWindowUnusable();
+
+	// A frame whose schedule lacks the upscaler's passes draws as a suspended one: the display pair is sampled from the world.
+	using Outcome = UpscalingPasses::Outcome;
+	auto outcome = Outcome::NoSdk;
+	if (IsSdkMethod(upscaleMethod)) {
+		if (IsUpscalerSuspended())
+			outcome = Outcome::Suspended;
+		else if (!UpscalingPasses::Get().EvaluateScheduled())
+			outcome = Outcome::NotScheduled;
+		else
+			outcome = upscaling.Upscale() ? Outcome::Upscaled : Outcome::Skipped;
+	}
+	if (outcome != Outcome::Upscaled)
+		Streamline::NoteWorldWithoutUpscaler();
+	if (outcome == Outcome::NotScheduled)
+		NoteEvaluateLag();
+	const bool filled = UpscalingPasses::Get().Run(outcome);
+	if (outcome == Outcome::Upscaled || outcome == Outcome::Skipped)
+		UpdateCameraData();
+	// What draws after the display pair reads the display size.
+	if (filled) {
+		Snapshot::FrameCamera::OnPastUpscale();
+		globals::state->RefreshBufferDim();
 	}
 
-	auto& upscaling = globals::features::upscaling;
-	auto upscaleMethod = upscaling.GetUpscaleMethod();
+	// As the post chain's description (PostChain::Read): a suspended upscaler suspends TAA too.
+	Util::SetTemporal(upscaleMethod == UpscaleMethod::kTAA && !Upscaling::IsUpscalerSuspended());
 
-	const bool prepareFrameGeneration = upscaling.ShouldPrepareFrameGeneration();
-	upscaling.frameGenerationPrepared = prepareFrameGeneration && upscaling.CopySharedD3D12Resources();
+	a_effects();
 
-	if (upscaleMethod != UpscaleMethod::kNONE && upscaleMethod != UpscaleMethod::kTAA)
-		upscaling.PerformUpscaling();
+	// kFRAMEBUFFER holds the finished scene, before the UI.
+	globals::features::screenshotFeature.SnapshotCleanSceneOnGraph();
 
-	if (upscaleMethod == UpscaleMethod::kDLSS)
-		upscaling.ApplySharpening();
-
-	Util::SetTemporal(upscaleMethod == UpscaleMethod::kTAA);
-
-	// Redirect kFRAMEBUFFER to float texture before ISHDR runs so HDR values >1.0 survive
-	// When HDR Display is not loaded, ISHDR writes to vanilla kFRAMEBUFFER (SDR path)
-	bool hdrLoaded = globals::features::hdrDisplay.loaded;
-	if (hdrLoaded)
-		globals::features::hdrDisplay.RedirectFramebuffer();
-
-	func(a_this, a3, a_target, a_4, a_5);
-
-	// Restore kFRAMEBUFFER after ISHDR — hdrTexture now has the HDR scene
-	if (hdrLoaded)
-		globals::features::hdrDisplay.RestoreFramebuffer();
+	if (!windowUsable)
+		Streamline::NoteFrameGenSkip("the game window is not the foreground window, or is minimized or being resized");
+	else if (upscaling.IsFrameGenerationActive())
+		upscaling.PrepareFrameGeneration();
 
 	Util::SetTemporal(false);
-}
-
-void Upscaling::Main_RenderPrecipitation::thunk()
-{
-	auto& runtimeData = globals::game::graphicsState->GetRuntimeData();
-	runtimeData.dynamicResolutionLock = 1;
-	func();
-	runtimeData.dynamicResolutionLock = 0;
-}
-
-void Upscaling::BSFaceGenManager_UpdatePendingCustomizationTextures::thunk()
-{
-	auto& runtimeData = globals::game::graphicsState->GetRuntimeData();
-	runtimeData.dynamicResolutionLock = 1;
-	func();
-	runtimeData.dynamicResolutionLock = 0;
 }

@@ -1,8 +1,20 @@
+// Drawn by EnginePorts/ImageSpace, with the FrameBuffer the engine's draw had bound.
+#define ORG_SHARED_CONSTANTS
+#define ORG_SHARED_FRAMEBUFFER_AT PerGeometryAt
+#include "Common/OrgEngineConstants.hlsli"
+#include "Common/OrgResources.hlsli"
+#if defined(DOWNSAMPLE)
+#	define ISHDR_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, ImageTex, 0) X(SRV, Texture2D<float4>, AdaptTex, 1) X(SRV, Texture2D<float4>, AvgTex, 2) X(SAMPLER, SamplerState, ImageSampler, 0) X(SAMPLER, SamplerState, AdaptSampler, 1) X(SAMPLER, SamplerState, AvgSampler, 2) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
+#else
+#	define ISHDR_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, ImageTex, 0) X(SRV, Texture2D<float4>, BlendTex, 1) X(SRV, Texture2D<float4>, AvgTex, 2) X(SAMPLER, SamplerState, ImageSampler, 0) X(SAMPLER, SamplerState, BlendSampler, 1) X(SAMPLER, SamplerState, AvgSampler, 2) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
+#endif
+ORG_PUSH_BLOCK(ISHDR_ORG_RESOURCES(ORG_HANDLE))
+ISHDR_ORG_RESOURCES(ORG_RESOURCE)
+
 #include "Common/Color.hlsli"
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Math.hlsli"
-#include "Common/Permutation.hlsli"
 #include "Common/PreExposure.hlsli"
 #include "Common/SharedData.hlsli"
 
@@ -14,33 +26,14 @@ struct PS_OUTPUT
 };
 
 #if defined(PSHADER)
-SamplerState ImageSampler : register(s0);
-#	if defined(DOWNSAMPLE)
-SamplerState AdaptSampler : register(s1);
-#	elif defined(BLEND)
-SamplerState BlendSampler : register(s1);
-#	endif
-SamplerState AvgSampler : register(s2);
-
-Texture2D<float4> ImageTex : register(t0);
-#	if defined(DOWNSAMPLE)
-Texture2D<float4> AdaptTex : register(t1);
-#	elif defined(BLEND)
-Texture2D<float4> BlendTex : register(t1);
-#	endif
-Texture2D<float4> AvgTex : register(t2);
-
-cbuffer PerGeometry : register(b2)
-{
-	float4 Flags : packoffset(c0);
-	float4 TimingData : packoffset(c1);
-	float4 Param : packoffset(c2);      ///< .x=bloom intensity, .y=tonemap white point, .z=use HejlBurgessDawson
-	float4 Cinematic : packoffset(c3);  ///< .x=saturation, .z=contrast, .w=intensity
-	float4 Tint : packoffset(c4);       ///< .xyz=tint color, .w=tint amount
-	float4 Fade : packoffset(c5);       ///< .xyz=fade color, .w=fade amount
-	float4 BlurScale : packoffset(c6);
-	float4 BlurOffsets[16] : packoffset(c7);
-};
+static float4 Flags = OrgEngineRow(PerGeometryAt, 0);
+static float4 Param = OrgEngineRow(PerGeometryAt, 2);      ///< .x=bloom intensity, .y=tonemap white point, .z=use HejlBurgessDawson
+static float4 Cinematic = OrgEngineRow(PerGeometryAt, 3);  ///< .x=saturation, .z=contrast, .w=intensity
+static float4 Tint = OrgEngineRow(PerGeometryAt, 4);       ///< .xyz=tint color, .w=tint amount
+static float4 Fade = OrgEngineRow(PerGeometryAt, 5);       ///< .xyz=fade color, .w=fade amount
+static float4 BlurScale = OrgEngineRow(PerGeometryAt, 6);
+// Read by row, not copied to an array: see Common/OrgEngineConstants.hlsli.
+float4 GetBlurOffset(uint index) { return OrgEngineRow(PerGeometryAt, 7 + index); }
 
 float ReinhardDerivative(float x, float p)
 {
@@ -105,7 +98,8 @@ PS_OUTPUT main(PS_INPUT input)
 #	if defined(DOWNSAMPLE)
 	float3 downsampledColor = 0;
 	for (int sampleIndex = 0; sampleIndex < DOWNSAMPLE; ++sampleIndex) {
-		float2 texCoord = BlurOffsets[sampleIndex].xy * BlurScale.xy + input.TexCoord;
+		const float4 blurOffset = GetBlurOffset(sampleIndex);
+		float2 texCoord = blurOffset.xy * BlurScale.xy + input.TexCoord;
 
 		[branch] if (Flags.x > 0.5)
 		{
@@ -116,10 +110,10 @@ PS_OUTPUT main(PS_INPUT input)
 
 #		if defined(RGB2LUM)
 		imageColor = Color::RGBToLuminance(imageColor);
-#		elif (defined(LUM) || defined(LUMCLAMP)) && !defined(DOWNADAPT)
+#		elif defined(LUM) && !defined(DOWNADAPT)
 		imageColor = imageColor.x;
 #		endif
-		downsampledColor += imageColor * BlurOffsets[sampleIndex].z;
+		downsampledColor += imageColor * blurOffset.z;
 	}
 
 #		if defined(DOWNADAPT)
@@ -137,7 +131,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 inputColor = BlendTex.Sample(BlendSampler, uv).xyz;
 
 #		if defined(ENABLE_LL)
-	if (Permutation::RenderToUI || SharedData::linearLightingSettings.isMainOrLoadingMenu) {
+	if (SharedData::linearLightingSettings.isMainOrLoadingMenu) {
 		psout.Color = float4(inputColor, 1.0);
 		return psout;
 	}
@@ -149,6 +143,10 @@ PS_OUTPUT main(PS_INPUT input)
 	static const float MENU_SCENE_ISHDR_BYPASS_THRESHOLD = 0.9;  // encoding 1.0 == main/loading
 	if (menuSceneEncoding > MENU_SCENE_ISHDR_BYPASS_THRESHOLD)
 		isHDR = false;
+#		if defined(ORG_HDR_UI)
+	// A menu scene's tonemap into HDR Display's UI texture, which holds the interface in SDR.
+	isHDR = false;
+#		endif
 
 #		if defined(POSTPROCESS)
 	if (SharedData::TonemapOwner == SharedData::TonemapOwnerPostProcessing) {
@@ -162,26 +160,11 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 #		endif
 
-#		if defined(POSTPROCESS)
-	const bool postProcessingFallback = SharedData::TonemapOwner == SharedData::TonemapOwnerPostProcessingFallback;
-	if (postProcessingFallback) {
-		// Post Processing owns the frame, so the vanilla bloom may have been skipped.
-		inputColor = PreExposure::Decode(inputColor);
-#			if defined(ENABLE_ACESCG)
-		inputColor = AP1TosRGB(inputColor);
-#			endif
-	}
-#		else
-	const bool postProcessingFallback = false;
-#		endif
-
 	float3 bloomColor = 0;
-	if (!postProcessingFallback) {
-		if (Flags.x > 0.5) {
-			bloomColor = ImageTex.Sample(ImageSampler, uv).xyz;
-		} else {
-			bloomColor = ImageTex.Sample(ImageSampler, input.TexCoord.xy).xyz;
-		}
+	if (Flags.x > 0.5) {
+		bloomColor = ImageTex.Sample(ImageSampler, uv).xyz;
+	} else {
+		bloomColor = ImageTex.Sample(ImageSampler, input.TexCoord.xy).xyz;
 	}
 
 	float2 avgValue = AvgTex.Sample(AvgSampler, input.TexCoord.xy).xy;

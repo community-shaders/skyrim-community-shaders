@@ -214,15 +214,15 @@ namespace ExponentialHeightFog
 		return max(localDensity * SharedData::exponentialHeightFogSettings.volumetricFogExtinctionScale * 0.5f, 0.0f);
 	}
 
-	/** @brief Per-layer height density integral; both fog layers are evaluated together so FXC emits one copy. */
+	/** @brief Per-layer height density integral; both fog layers are evaluated together. */
 	float2 HeightDensityIntegral(float2 startHeight, float2 endHeight, float2 heightFalloff)
 	{
 		const float2 lower = min(startHeight, endHeight);
 		const float2 upper = max(startHeight, endHeight);
-		const float2 belowFraction = upper <= 0.0 ? 1.0 : saturate(-lower / max(upper - lower, 1e-6));
+		// select, not a lerp on the comparison: a lerp can round the small side away beside a large one.
+		const float2 belowFraction = select(upper <= 0.0, 1.0, saturate(-lower / max(upper - lower, 1e-6)));
 		const float2 falloff = heightFalloff * (max(upper, 0.0) - max(lower, 0.0));
-		const float2 integral = falloff > 0.01 ? (1.0 - exp2(-falloff)) / max(falloff, 1e-6) :
-		                                         0.69314718056 - 0.24022650695 * falloff;
+		const float2 integral = select(falloff > 0.01, (1.0 - exp2(-falloff)) / max(falloff, 1e-6), 0.69314718056 - 0.24022650695 * falloff);
 		return lerp(exp2(-heightFalloff * max(lower, 0.0)) * integral, 0.69314718056, belowFraction);
 	}
 
@@ -284,10 +284,10 @@ namespace ExponentialHeightFog
 		return density * 0.001f * max(column, 0.0f);
 	}
 
-	float EvaluateHeightFogLightTransmittance(float3 positionWS, float3 cameraWS, float3 lightDirection)
+	float EvaluateHeightFogLightTransmittance(float3 positionWS, float3 cameraWS, float3 lightDirection, bool volumetric)
 	{
 		const SharedData::ExponentialHeightFogSettings fog = SharedData::exponentialHeightFogSettings;
-		const float scale = fog.volumetricFogEnabled ? fog.volumetricFogExtinctionScale * 0.5f : 0.48045301392f;
+		const float scale = volumetric ? fog.volumetricFogExtinctionScale * 0.5f : 0.48045301392f;
 		if (scale <= 0.0f || fog.sunlightAttenuationAmount <= 0.0f || max(fog.fogDensity, fog.fogDensity2) <= 0.0f)
 			return 1.0f;
 		float height = positionWS.z + cameraWS.z;
@@ -316,6 +316,11 @@ namespace ExponentialHeightFog
 		const float transmittance = exp(-min(scale * opticalDepth, 80.0f));
 		return lerp(1.0f, transmittance, saturate(fog.sunlightAttenuationAmount));
 	}
+	float EvaluateHeightFogLightTransmittance(float3 positionWS, float3 cameraWS, float3 lightDirection)
+	{
+		return EvaluateHeightFogLightTransmittance(positionWS, cameraWS, lightDirection, SharedData::exponentialHeightFogSettings.volumetricFogEnabled != 0);
+	}
+
 }
 
 #endif

@@ -1,14 +1,18 @@
-#include "Common/FrameBuffer.hlsli"
+#define ORG_SHARED_CONSTANTS
+#include "Common/OrgResources.hlsli"
 
 #include "LightLimitFix/Common.hlsli"
 
-cbuffer PerFrame : register(b0)
-{
-	float LightsNear;
-	float LightsFar;
-	uint2 pad0;  // Padding for 16-byte alignment: 8 -> 16 bytes
-	uint4 ClusterSize;
-}
+#define CLUSTER_BUILDING_RESOURCES(X)                      \
+	X(SHARED, ConstantBuffer, Shared, 0)                   \
+	X(UAV, RWStructuredBuffer<ClusterAABB>, clusters, 0)   \
+	X(UAV, RWStructuredBuffer<uint>, lightIndexCounter, 1) \
+	X(LATCH, ClusterFrame, Cluster, 0)
+ORG_PUSH_BLOCK(CLUSTER_BUILDING_RESOURCES(ORG_HANDLE))
+
+#include "Common/FrameBuffer.hlsli"
+
+CLUSTER_BUILDING_RESOURCES(ORG_RESOURCE)
 
 float3 GetPositionVS(float2 texcoord, float depth)
 {
@@ -23,8 +27,6 @@ float3 GetPositionVS(float2 texcoord, float depth)
 
 //reference
 //https://github.com/Angelo1211/HybridRenderingEngine/
-
-RWStructuredBuffer<ClusterAABB> clusters : register(u0);
 
 float3 IntersectionZPlane(float3 B, float z_dist)
 {
@@ -41,7 +43,16 @@ float3 IntersectionZPlane(float3 B, float z_dist)
 }
 
 [numthreads(64, 1, 1)] void main(uint3 dispatchThreadId : SV_DispatchThreadID) {
+	const uint4 ClusterSize = Cluster.ClusterSize;
+	const float LightsNear = Cluster.LightsNear;
+	const float LightsFar = Cluster.LightsFar;
+
 	uint clusterIndex = dispatchThreadId.x;
+
+	// Resets the counter the culling pass, which runs next, appends with.
+	if (clusterIndex == 0)
+		lightIndexCounter[0] = 0;
+
 	if (clusterIndex >= ClusterSize.x * ClusterSize.y * ClusterSize.z)
 		return;
 

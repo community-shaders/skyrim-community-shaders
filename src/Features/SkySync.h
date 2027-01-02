@@ -1,10 +1,15 @@
 #pragma once
 #include <array>
+#include <memory>
 #include <optional>
+
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 #include "RE/M/Moon.h"
 
+#include "Snapshot/FrameSnapshot.h"
 #include "Utils/Moon.h"
+#include "Utils/Setting.h"
 
 struct PhysicalSky;
 
@@ -15,6 +20,12 @@ private:
 	static constexpr std::string_view MOD_ID = "153543";
 
 public:
+	/**
+	* @brief Physical Sky's light colours for the sun, Masser and Secunda; none leaves the weather's sunlight. Render thread.
+	* The next main tick applies them to the sun light, as a paused game runs no Sky::Update.
+	*/
+	void PublishWorkingLightColors(const std::optional<std::array<RE::NiColor, 3>>& a_colors);
+
 	friend struct PhysicalSky;
 
 	virtual inline std::string GetName() override { return "Sky Sync"; }
@@ -35,30 +46,33 @@ public:
 				T("feature.sky_sync.key_feature_6", "Fixes the sun appearing higher on the horizon when the player gains altitude") } };
 	};
 
+	// Sky Sync runs on the game thread and reads the scalars adopted. PublishDisabledWorldspaces hands over the list.
 	struct Settings
 	{
-		bool Enabled = true;
-		bool OverrideSkyNorth = false;
-		float SkyNorthAngle = 0.0f;
-		bool UseAlternateSunPath = false;
-		int32_t MoonLightSource = 0;
-		int32_t SunPath = 0;
-		float CustomAngle = -35.0f;
-		float MinShadowElevation = 7.0f;
-		float ShadowTransitionDuration = 300.0f;
-		bool DimSunlightUnderHorizon = true;
-		bool DimVolumetricLighting = true;
-		float HorizonFadeHours = 0.7f;
-		float HorizonFadeElevation = 7.0f;
-		float HorizonElevation = -1.0f;
-		float NewMoonIntensity = 0.05f;
-		float CrescentMoonIntensity = 0.25f;
-		float FullMoonIntensity = 1.0f;
+		CS::Setting<bool> Enabled = true;
+		CS::Setting<bool> OverrideSkyNorth = false;
+		CS::Setting<float> SkyNorthAngle = 0.0f;
+		CS::Setting<bool> UseAlternateSunPath = false;
+		CS::Setting<int32_t> MoonLightSource = 0;
+		CS::Setting<int32_t> SunPath = 0;
+		CS::Setting<float> CustomAngle = -35.0f;
+		CS::Setting<float> MinShadowElevation = 7.0f;
+		CS::Setting<float> ShadowTransitionDuration = 300.0f;
+		CS::Setting<bool> DimSunlightUnderHorizon = true;
+		CS::Setting<bool> DimVolumetricLighting = true;
+		CS::Setting<float> HorizonFadeHours = 0.7f;
+		CS::Setting<float> HorizonFadeElevation = 7.0f;
+		CS::Setting<float> HorizonElevation = -1.0f;
+		CS::Setting<float> NewMoonIntensity = 0.05f;
+		CS::Setting<float> CrescentMoonIntensity = 0.25f;
+		CS::Setting<float> FullMoonIntensity = 1.0f;
 		// Editor IDs; the defaults are realms whose weathers keep the same light around the clock
 		std::vector<std::string> DisabledWorldspaces = { "Blackreach", "AlftandWorld", "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" };
 	};
 
 	Settings settings;
+
+	SkySync();
 
 	/** @brief Draws the ImGui settings panel for Sky Sync configuration. */
 	virtual void DrawSettings() override;
@@ -140,10 +154,51 @@ public:
 		RE::NiPoint3 direction;  // world space, between the two bodies' real directions; zero when neither has one
 		Caster discBody;         // the source for the first half of the swing, then the target
 		float discWeight;        // fades the disc out at the source and back in at the target, 1 when settled
+
+		bool operator==(const DirectionalLightBlend&) const = default;
 	};
 
 	/** @brief Blend of the bodies the directional light comes from, for discs and transmittance that should follow the light rather than the shadow direction. */
 	DirectionalLightBlend GetDirectionalLightBlend(const RE::Sky* sky) const;
+
+	/** @brief Sky Sync's snapshot block, which record code reads instead of the feature's members. */
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::SkySync;
+
+		std::array<RE::NiPoint3, 3> rawDirections{};  // world space, by Caster; zero when not computed
+		std::array<RE::NiPoint3, 3> directions{};     // world space, by Caster; as the light uses them
+		DirectionalLightBlend blend{};
+		bool active = false;                                    // the last Update steered the light
+		std::optional<std::array<RE::NiColor, 3>> lightColors;  // the sun light's Physical Sky colours, by Caster
+
+		struct Debug
+		{
+			/** @brief No phase while the texture is not known. */
+			struct MoonLight
+			{
+				float4 color{};
+				std::optional<RE::Moon::Phases::Phase> phase;
+				bool operator==(const MoonLight&) const = default;
+			};
+			MoonLight masser, secunda;
+			float horizonDim = 1.0f;
+			Caster shadowTarget = Caster::Sun;
+			RE::NiPoint3 shadowDirection{ 0.0f, 0.0f, 1.0f };
+			float transitionIntensity = 1.0f;
+			float casterFade = 1.0f;
+			std::optional<float> transition;  // the caster swap's progress, 0 to 1
+			bool operator==(const Debug&) const = default;
+		} debug;
+
+		bool operator==(const Block&) const = default;
+	};
+
+	/** @brief For a diagnostic capture. Game thread. */
+	std::string DescribeState() const;
+
+	/** @brief Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
 
 private:
 	enum class CellFlagExt : uint16_t
@@ -227,11 +282,9 @@ private:
 	bool currentCellInterior = false;
 	RE::TESWorldSpace* currentCellWorldspace = nullptr;
 	bool worldspaceDisabled = false;                         // currentCellWorldspace is in DisabledWorldspaces
-	mutable std::mutex worldspaceListMutex;                  // settings.DisabledWorldspaces: edited on the render thread, read on the main thread
-	std::atomic<bool> worldspaceListChanged{ true };         // DisabledWorldspaces changed, so Update checks it again
 	std::atomic<bool> interiorCelestialsRequested{ false };  // Physical Sky renders this interior, so Update prepares sun and moon directions without steering the light
 	bool active = false;                                     // the last Update steered the light, so the colour hooks may apply its state
-	float sunAngle = 90.0f;
+	Util::WorldspaceFilter disabledWorldspaces;              // settings.DisabledWorldspaces
 	float currentSkyRotation = D3D11_FLOAT32_MAX;
 	float cellNorthRotation = 0.0f;
 	bool skyRotationApplied = false;  // survives the game-load cache reset until the root is restored
@@ -241,7 +294,9 @@ private:
 	float4 colors[BodyCount] = {};
 	RE::NiPoint3 rawDirections[BodyCount] = {};  // sky-local, before shadow elevation locking; zero when not computed this frame
 	float currentDim = 1.0f;
-	std::optional<std::array<RE::NiColor, 3>> workingLightColors = {};
+	// For the sun and the moons, null for none. Physical Sky's BeginRender publishes them, and ApplyLightColor reads them.
+	org::async::PublishedValue<const std::array<RE::NiColor, 3>> workingLightColors;
+	std::optional<std::array<RE::NiColor, 3>> appliedLightColors;  // game thread
 	float moonlightFade = 0.0f;
 	float twilightCap = 0.0f;
 	float moonNightWeight = 0.0f;
@@ -260,7 +315,7 @@ private:
 	float GetLightFactor(bool dimmed) const { return shadowFader.intensityFactor * shadowFader.casterFade * (dimmed ? currentDim : 1.0f); }
 
 	/** @brief Writes Physical Sky's caster colour to the sun light, scaled like the weather sunlight in OnSkyUpdateColors. */
-	void ApplyLightColor(const RE::Sky* sky) const;
+	void ApplyLightColor(const RE::Sky* sky);
 
 	/** @brief The fade's { source, target } bodies, with a zenith end replaced by the body at the other end, and the sun when both are the zenith. */
 	std::pair<Caster, Caster> GetLightBodies() const;
@@ -272,7 +327,11 @@ private:
 	float GetHorizonDim(float heightAboveHorizon) const;
 
 	/** @brief Fraction of the moonlight fade duration that the given hours cover; 1 when the duration is zero. */
-	float GetMoonlightFadeProgress(float hours) const { return settings.HorizonFadeHours > 0.0f ? hours / settings.HorizonFadeHours : 1.0f; }
+	float GetMoonlightFadeProgress(float hours) const
+	{
+		const float fadeHours = settings.HorizonFadeHours.Adopted();
+		return fadeHours > 0.0f ? hours / fadeHours : 1.0f;
+	}
 
 	/** @brief Ramps moonlightFade in while the sun is below the horizon and out otherwise, never above twilightCap. */
 	void UpdateMoonlightFade(float advanceHours, bool immediate);
@@ -289,13 +348,17 @@ private:
 	/** @brief Sky-local sun direction for the active path at any hour, with the night arc below the horizon. */
 	RE::NiPoint3 GetSunDirectionAtHour(const RE::TESClimate::Timing& timing, float hour) const;
 
-	void SetSunAngle();
+	/** @brief The alternate path's tilt in degrees. */
+	float GetSunAngle() const;
 
+	/** @brief Game thread. Keeps the cell's north and turns the sky to it. */
 	void SetSkyRotation(const RE::Sky* sky, RE::TESObjectCELL* cell);
+	/** @brief Game thread. Turns the sky to cellNorthRotation or the chosen north. */
+	void ApplySkyRotation(const RE::Sky* sky);
 	void ResetSkyRotation(const RE::Sky* sky);
 
-	/** @brief Whether the worldspace's editor ID is in the disabled list. */
-	bool IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const;
+	/** @brief Any thread. */
+	void PublishDisabledWorldspaces();
 
 	/** @brief Hours at which the active sun path crosses the horizon, as { sunrise, sunset }. */
 	std::pair<float, float> GetSunHorizonHours(const RE::TESClimate::Timing& timing) const;

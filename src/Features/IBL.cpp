@@ -1,19 +1,21 @@
 #include "IBL.h"
+#include "IBL/IBLPasses.h"
 
-#include "Deferred.h"
-#include "DynamicCubemaps.h"
-#include "Shadercache.h"
 #include "State.h"
 
 #include "Effects11.h"
 #include "Effects11/SettingManager.h"
 #include "Globals.h"
+#include "RenderGraph/FileTexture.h"
 
 #include "../I18n/I18n.h"
-#include <DDSTextureLoader.h>
-#include <DirectXTex.h>
 
 #define I18N_KEY_PREFIX "feature.ibl."
+
+IBL::IBL()
+{
+	CS_BIND_SETTINGS("ImageBasedLighting", settings, EnableIBL, UseStaticIBL, DALCMode);
+}
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	IBL::Settings,
@@ -37,9 +39,10 @@ void IBL::DrawSettings()
 	const bool managedByENB = IsManagedByENB();
 	const Util::LockedSection enbLock(managedByENB,
 		T("common.settings_managed_by_enb", "This setting is managed by Effects 11."));
-	const Util::DefaultsWhileActive<Settings> shownDefaults(settings, managedByENB);
+	Util::DefaultsWhileActive<Settings> shownSettings(settings, managedByENB);
+	auto& settings = shownSettings.Shown();  // hides the member, which the page must not touch while it is managed
 
-	ImGui::Checkbox(T(TKEY("enable_ibl"), "Enable IBL"), (bool*)&settings.EnableIBL);
+	Util::Checkbox(T(TKEY("enable_ibl"), "Enable IBL"), settings.EnableIBL);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("enable_ibl_tooltip"), "Toggle IBL. When enabled, ambient lighting is derived from cubemap spherical harmonics instead of the vanilla system."));
 	}
@@ -72,7 +75,7 @@ void IBL::DrawSettings()
 			T(TKEY("dalc_mode_dalc_plus_sky"), "DALC + Sky"),
 			T(TKEY("dalc_mode_dalc_plus_sky_directional"), "DALC + Sky (Directional)")
 		};
-		ImGui::Combo(T(TKEY("dalc_mode"), "DALC Mode"), (int*)&settings.DALCMode, dalcModeNames, IM_ARRAYSIZE(dalcModeNames));
+		Util::Combo(T(TKEY("dalc_mode"), "DALC Mode"), settings.DALCMode, dalcModeNames, IM_ARRAYSIZE(dalcModeNames));
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("dalc_mode_tooltip"),
 								  "How the DALC-to-IBL brightness ratio is computed:\n"
@@ -82,7 +85,7 @@ void IBL::DrawSettings()
 								  "DALC + Sky (Directional): Same, but Skylighting also dims vanilla ambient per-direction."));
 		}
 	}
-	ImGui::Checkbox(T(TKEY("use_static_ibl"), "Use Static IBL For Out-of-World Objects"), (bool*)&settings.UseStaticIBL);
+	Util::Checkbox(T(TKEY("use_static_ibl"), "Use Static IBL For Out-of-World Objects"), settings.UseStaticIBL);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("use_static_ibl_tooltip"), "Uses pre-baked static IBL cubemap textures for objects rendered outside the game world (e.g. inventory items, loading screens)."));
 	}
@@ -134,17 +137,18 @@ IBL::PerFrame IBL::GetCommonBufferData() const
 	const bool sceneDisabled = IsDisabledForCurrentScene();
 	const bool managedByENB = IsManagedByENB();
 	const Settings source = managedByENB ? Settings{} : settings;
+	// Adopted: the graph projects what a mode reads from the revision that adopts it.
 	PerFrame data = {
-		.EnableIBL = sceneDisabled ? 0u : source.EnableIBL,
+		.EnableIBL = sceneDisabled ? 0u : settings.EnableIBL.Adopted(),
 		.PreserveFogLuminance = source.PreserveFogLuminance,
-		.UseStaticIBL = source.UseStaticIBL,
+		.UseStaticIBL = managedByENB ? source.UseStaticIBL.Get() : settings.UseStaticIBL.Adopted(),
 		.DALCAmount = source.DALCAmount,
 		.EnvIBLScale = source.EnvIBLScale,
 		.SkyIBLScale = source.SkyIBLScale,
 		.EnvIBLSaturation = source.EnvIBLSaturation,
 		.SkyIBLSaturation = source.SkyIBLSaturation,
 		.FogAmount = source.FogAmount,
-		.DALCMode = source.DALCMode,
+		.DALCMode = settings.DALCMode.Adopted(),
 		.EnableReflectionFallback = source.EnableReflectionFallback,
 		.ReflectionFallbackDistance = source.ReflectionFallbackDistance,
 		.ENBSkyFalloff = globals::features::effects11.OwnsFeature(E11Handoff::Feature::IBL)
@@ -181,223 +185,9 @@ bool IBL::IsDisabledForCurrentScene() const
 	return inLoadingScreen || inWorldMap;
 }
 
-void IBL::ReflectionsPrepass()
-{
-	if (loaded) {
-		auto context = globals::d3d::context;
-
-		bool sceneDisabled = IsDisabledForCurrentScene();
-
-		// Set PS shader resource
-		{
-			std::array<ID3D11ShaderResourceView*, 4> srvs = {
-				sceneDisabled ? nullptr : envIBLTexture->srv.get(),
-				sceneDisabled ? nullptr : skyIBLTexture->srv.get(),
-				staticDiffuseIBLTexture ? staticDiffuseIBLTexture->srv.get() : nullptr,
-				staticSpecularIBLTexture ? staticSpecularIBLTexture->srv.get() : nullptr
-			};
-			context->PSSetShaderResources(76, 4, srvs.data());
-		}
-	}
-}
-
-void IBL::Prepass()
-{
-	if (IsDisabledForCurrentScene())
-		return;
-
-	auto context = globals::d3d::context;
-
-	auto& dynamicCubemaps = globals::features::dynamicCubemaps;
-
-	auto& envTexture = dynamicCubemaps.envTexture;
-
-	// Unset PS shader resource
-	{
-		ID3D11ShaderResourceView* views[2]{ nullptr, nullptr };
-		context->PSSetShaderResources(76, 2, views);
-	}
-
-	std::array<ID3D11ShaderResourceView*, 1> srvs = { (dynamicCubemaps.loaded && envTexture) ? envTexture->srv.get() : nullptr };
-	std::array<ID3D11UnorderedAccessView*, 1> uavs = { envIBLTexture->uav.get() };
-	std::array<ID3D11SamplerState*, 1> samplers = { Deferred::GetSingleton()->linearSampler };
-
-	// IBL - Environment cubemap SH projection (skip for DALC-based modes that don't use EnvIBL)
-	if (settings.DALCMode < 2) {
-		samplers[0] = Deferred::GetSingleton()->linearSampler;
-
-		context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
-		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-		context->CSSetShader(GetDiffuseIBLCS(), nullptr, 0);
-		globals::profiler->BeginPass("ImageBasedLighting::EnvDiffuseIBL");
-		context->Dispatch(1, 1, 1);
-		globals::profiler->EndPass();
-	} else {
-		// Still need to set sampler and shader for sky IBL dispatch below
-		context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
-		context->CSSetShader(GetDiffuseIBLCS(), nullptr, 0);
-	}
-
-	// IBL with sky (use game's native reflections cubemap directly)
-	{
-		auto renderer = globals::game::renderer;
-		auto& reflections = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
-		srvs.at(0) = REX::W32::AsReal(reflections.SRV);
-		uavs.at(0) = skyIBLTexture->uav.get();
-
-		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-		globals::profiler->BeginPass("ImageBasedLighting::SkyDiffuseIBL");
-		context->Dispatch(1, 1, 1);
-		globals::profiler->EndPass();
-	}
-
-	// Reset
-	{
-		srvs.fill(nullptr);
-		uavs.fill(nullptr);
-		samplers.fill(nullptr);
-
-		context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
-		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-		context->CSSetShader(nullptr, nullptr, 0);
-	}
-
-	// Set PS shader resource
-	{
-		ID3D11ShaderResourceView* views[2]{ envIBLTexture->srv.get(), skyIBLTexture->srv.get() };
-		context->PSSetShaderResources(76, 2, views);
-	}
-}
-
 void IBL::SetupResources()
 {
-	GetDiffuseIBLCS();
-
-	{
-		D3D11_TEXTURE2D_DESC texDesc{
-			.Width = 4,
-			.Height = 1,
-			.MipLevels = 1,
-			.ArraySize = 1,
-			.Format = DXGI_FORMAT_R16G16B16A16_FLOAT,
-			.SampleDesc = { 1, 0 },
-			.Usage = D3D11_USAGE_DEFAULT,
-			.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS,
-			.CPUAccessFlags = 0,
-			.MiscFlags = 0
-		};
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {
-			.Format = texDesc.Format,
-			.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
-			.Texture2D = {
-				.MostDetailedMip = 0,
-				.MipLevels = texDesc.MipLevels }
-		};
-		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {
-			.Format = texDesc.Format,
-			.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D,
-			.Texture2D = { .MipSlice = 0 }
-		};
-
-		envIBLTexture = new Texture2D(texDesc, "IBL::EnvIBL");
-		envIBLTexture->CreateSRV(srvDesc);
-		envIBLTexture->CreateUAV(uavDesc);
-		skyIBLTexture = new Texture2D(texDesc, "IBL::SkyIBL");
-		skyIBLTexture->CreateSRV(srvDesc);
-		skyIBLTexture->CreateUAV(uavDesc);
-	}
-
-	auto device = globals::d3d::device;
-
-	logger::debug("Loading static Diffuse IBL textures...");
-	{
-		DirectX::ScratchImage image;
-		try {
-			std::filesystem::path path = "Data\\Shaders\\IBL\\DiffuseIBL.dds";
-
-			DX::ThrowIfFailed(LoadFromDDSFile(path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, image));
-		} catch (const DX::com_exception& e) {
-			logger::error("{}", e.what());
-			return;
-		}
-
-		ID3D11Resource* pResource = nullptr;
-		try {
-			DX::ThrowIfFailed(CreateTexture(device,
-				image.GetImages(), image.GetImageCount(),
-				image.GetMetadata(), &pResource));
-		} catch (const DX::com_exception& e) {
-			logger::error("{}", e.what());
-			return;
-		}
-
-		staticDiffuseIBLTexture = eastl::make_unique<Texture2D>(reinterpret_cast<ID3D11Texture2D*>(pResource), "IBL::StaticDiffuse");
-
-		staticDiffuseIBLTexture->desc.MiscFlags |= D3D11_RESOURCE_MISC_TEXTURECUBE;
-
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {
-			.Format = staticDiffuseIBLTexture->desc.Format,
-			.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE,
-			.TextureCube = {
-				.MostDetailedMip = 0,
-				.MipLevels = 1 }
-		};
-		staticDiffuseIBLTexture->CreateSRV(srvDesc);
-	}
-
-	logger::debug("Loading static Specular IBL textures...");
-	{
-		DirectX::ScratchImage image;
-		try {
-			std::filesystem::path path = "Data\\Shaders\\IBL\\SpecIBL.dds";
-
-			DX::ThrowIfFailed(LoadFromDDSFile(path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, image));
-		} catch (const DX::com_exception& e) {
-			logger::error("{}", e.what());
-			return;
-		}
-
-		ID3D11Resource* pResource = nullptr;
-		try {
-			DX::ThrowIfFailed(CreateTexture(device,
-				image.GetImages(), image.GetImageCount(),
-				image.GetMetadata(), &pResource));
-		} catch (const DX::com_exception& e) {
-			logger::error("{}", e.what());
-			return;
-		}
-
-		staticSpecularIBLTexture = eastl::make_unique<Texture2D>(reinterpret_cast<ID3D11Texture2D*>(pResource), "IBL::StaticSpecular");
-
-		staticSpecularIBLTexture->desc.MiscFlags |= D3D11_RESOURCE_MISC_TEXTURECUBE;
-
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {
-			.Format = staticSpecularIBLTexture->desc.Format,
-			.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE,
-			.TextureCube = {
-				.MostDetailedMip = 0,
-				.MipLevels = 8 }
-		};
-		staticSpecularIBLTexture->CreateSRV(srvDesc);
-	}
-}
-
-void IBL::ClearShaderCache()
-{
-	if (diffuseIBLCS)
-		diffuseIBLCS->Release();
-	diffuseIBLCS = nullptr;
-}
-
-ID3D11ComputeShader* IBL::GetDiffuseIBLCS()
-{
-	std::vector<std::pair<const char*, const char*>> defines;
-	if (globals::features::dynamicCubemaps.loaded)
-		defines.push_back({ "DYNAMIC_CUBEMAPS", nullptr });
-	if (!diffuseIBLCS)
-		diffuseIBLCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\IBL\\DiffuseIBLCS.hlsl", defines, "cs_5_0"));
-	return diffuseIBLCS;
+	IBLPasses::Get().Setup();
+	graphStaticDiffuse = RenderGraph::PublishFileTexture("Data\\Shaders\\IBL\\DiffuseIBL.dds", kStaticDiffuseId);
+	graphStaticSpecular = RenderGraph::PublishFileTexture("Data\\Shaders\\IBL\\SpecIBL.dds", kStaticSpecularId);
 }

@@ -258,7 +258,11 @@ namespace RenderGraph::Frame
 		explicit DeclaredClient(std::shared_ptr<Detail::ClientDeclaration> a_declaration) :
 			declaration(std::move(a_declaration)) {}
 
+		/** @brief Whether the newest revision evaluated has a registration. */
 		bool Registered() const;
+
+		/** @brief Whether the frame may run a registration: as Registered, and after a removal until the revision without it is adopted. */
+		bool MayRun() const;
 
 		explicit operator bool() const { return declaration != nullptr; }
 

@@ -1,12 +1,119 @@
 // SPDX-License-Identifier: MIT AND (LicenseRef-GPL-3.0-with-Modding-Exception WITH GPL-3.0-linking-source-exception)
 // Original code Copyright (c) 2022 Ilya Perapechka (MIT), modifications GPL-3.0 with Modding Exception (see EXCEPTIONS.md)
 
+// Which build is which: docs/development/shader-rules.md, "Resources".
+
+// The ORG build takes the ENVCUBE techniques (rain, snow), and DCLF's pulled one the techniques of shader particle geometry.
+#if defined(CS_ORG_BINDLESS)
+#	define PARTICLE_ORG
+#endif
+#if defined(PARTICLE_ORG) && !defined(ENVCUBE)
+#	error "the ORG build is only the ENVCUBE techniques (4, 5)"
+#endif
+#if defined(DCLF_BINDLESS) && defined(ENVCUBE)
+#	error "Drawcall Limit Fix builds only the Particle techniques (0-3)"
+#endif
+
+#if defined(PARTICLE_ORG)
+// DCLF's precipitation family, laid out as Water.hlsl's.
+#	define ORG_SHARED_CONSTANTS
+#	define ORG_HEADER_RESOURCES
+#	define DCLF_PULLED_ROWS
+#	define SKYLIGHTING_PROBE_REGISTER t50
+#	define SKYLIGHTING_COVERAGE_REGISTER t51
+#	include "Common/OrgResources.hlsli"
+#	include "Common/PhysicalSkyOrgHandles.hlsli"
+
+// One draw is a whole rain or snow. Matrices are rows, because Load<T> does not keep row_major. 640 bytes.
+// What the vertex stage needs of the shared constants belongs here: a stage that pulls its vertices and also reads a static ConstantBuffer
+// fails validation in DXC 1.9's SPIR-V. ParticleOrgRain (128 bytes, zero for snow) is Real Rain's part of that.
+struct ParticleOrgRain
+{
+	float4 TextureBounds;
+	float4 DropVelocity;
+	float4 GustPush;
+	float4 CameraVelocity;
+	float2 TextureRadiusScale;
+	float2 ProjectionScale;  // CameraProj's x and y scale
+	float2 RenderSize;       // the world's part of the screen targets, in pixels
+	float FallPhase;
+	float MotionStretch;
+	float RainVisibility;
+	float RainRate;
+	float Storminess;
+	uint Enable;
+	uint RaindropNormals;  // heap index
+	float EyeHeight;       // the drawn camera's world height
+	uint2 RainPadding;
+};
+
+static const uint kMaxLayers = 10;  // Mirrors kMaxLayers
+
+struct ParticleOrgDraw
+{
+	// First, for ParticleLayerAt. A layer draws the volume again at an offset (xyz) with its share of the density (w).
+	float4 Layers[kMaxLayers];
+	float4 ViewProj[4];
+	float4 Occlusion[4];
+	float3 CameraOffset;  // the volume's centre from the eye
+	float CubeSize;
+	float3 Velocity;  // the rain's streak
+	float Rotation;   // a snowflake's
+	float2 ScaleAdjust;
+	float2 InverseTargetSize;
+	uint4 Descriptors;  // vertex, pixel, extra and extra feature descriptors
+	uint VertexStride;
+	uint FirstIndex;
+	uint2 VertexLayout;  // an ENVCUBE draw's VertexDesc
+	uint3 Textures;      // heap indices: source, occlusion map, underwater mask
+	uint VolumeIndexCount;
+	uint3 Samplers;     // sampler heap indices
+	uint VolumeCopies;  // of the first layer: 1, and Real Rain's drop copies
+	uint2 VertexAddress;
+	uint2 IndexAddress;
+	PhysSkyOrgHandles PhysSky;
+	ParticleOrgRain Rain;
+};
+
+#	define PARTICLE_ORG_RESOURCES(X)                                                      \
+		X(SHARED, ConstantBuffer, Shared, 0)                                               \
+		X(LATCH, ParticleOrgDraw, ParticleDraw, 2)                                         \
+		X(EXTERN_LATCH, StrictLightDataValues, StrictLightData, 3)                         \
+		X(EXTERN, Texture2D<float4>, DepthTexture, 17)                                     \
+		X(EXTERN, Texture2D<float2>, SharedShadowMap, 18)                                  \
+		X(EXTERN, Texture3D<float4>, ExponentialHeightFogIntegratedLightScattering, 19)    \
+		X(EXTERN, Texture3D<float4>, ExponentialHeightFogIntegratedLightScatteringFar, 22) \
+		X(EXTERN, TextureCube<float>, CloudShadowsTexture, 25)                             \
+		X(EXTERN, TextureCube<float>, CloudSelfShadowTexture, 26)                          \
+		X(EXTERN, TextureCube<float3>, EnvReflectionsTexture, 30)                          \
+		X(EXTERN, TextureCube<float3>, EnvTexture, 31)                                     \
+		X(EXTERN, StructuredBuffer<Light>, lights, 35)                                     \
+		X(EXTERN, StructuredBuffer<uint>, lightList, 36)                                   \
+		X(EXTERN, StructuredBuffer<LightGrid>, lightGrid, 37)                              \
+		X(EXTERN, Texture3D<sh2>, SkylightingProbeArray, 50)                               \
+		X(EXTERN, Texture3D<uint>, SkylightingProbeCoverage, 51)                           \
+		X(EXTERN, Texture2D<float>, SkylightingZenithDepth, 52)                            \
+		X(EXTERN, Texture2D<float2>, ShadowHeightTexture, 60)                              \
+		X(EXTERN, Texture2D<float4>, TexPrecipOcclusion, 70)                               \
+		X(EXTERN, Texture2D<sh2>, EnvIBLTexture, 76)                                       \
+		X(EXTERN, Texture2D<sh2>, SkyIBLTexture, 77)                                       \
+		X(EXTERN_LATCH, DirectionalShadowLightData, DirectionalShadowLight, 98)            \
+		X(EXTERN, StructuredBuffer<LocalShadowData>, LocalShadows, 102)                    \
+		X(EXTERN, Texture2DArray<float>, LocalShadowMaps, 103)
+ORG_PUSH_BLOCK(PARTICLE_ORG_RESOURCES(ORG_HANDLE))
+PARTICLE_ORG_RESOURCES(ORG_RESOURCE)
+PHYS_SKY_ORG_HANDLES(ParticleDraw.PhysSky)
+#endif
+
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Game.hlsli"
 #include "Common/SharedData.hlsli"
+#if defined(DCLF_BINDLESS)
+#	include "Common/DCLFObjects.hlsli"
+#endif
 #if defined(PHYSICAL_SKY) && defined(RAIN)
-#	include "PhysicalSky/Lightning.hlsli"
+#	include "Common/PhysicalSky/Lightning.hlsli"
 #endif
 
 #if !defined(DYNAMIC_CUBEMAPS) && defined(IBL)
@@ -14,6 +121,7 @@
 #endif
 
 #if defined(VSHADER) && defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
+#	define REAL_RAIN_SIZE_SETTINGS ParticleDraw.Rain
 #	include "RealRain/NearDrop.hlsli"
 #endif
 
@@ -48,41 +156,86 @@ struct VS_OUTPUT
 #if defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
 	float3 RaindropData: TEXCOORD2;  // xy: raindrop texture UV, z: coverage after widening and spreading over the streak
 #endif
+#if defined(DCLF_PULLED)
+	nointerpolation uint DCLFDrawInstance: TEXCOORD15;
+#endif
+#if defined(DCLF_BINDLESS)
+	nointerpolation float DCLFColorScale: TEXCOORD3;  // SetupGeometry's PS ColorScale, which only the vertex stage's block holds
+#endif
 };
 
 #ifdef VSHADER
-cbuffer PerTechnique : register(b0)
+#	if defined(PARTICLE_ORG)
+static float4x4 WorldViewProj = float4x4(ParticleDraw.ViewProj[0], ParticleDraw.ViewProj[1], ParticleDraw.ViewProj[2], ParticleDraw.ViewProj[3]);
+static float4x4 PrecipitationOcclusionWorldViewProj = float4x4(ParticleDraw.Occlusion[0], ParticleDraw.Occlusion[1], ParticleDraw.Occlusion[2], ParticleDraw.Occlusion[3]);
+
+static float4 Layer;  // the vertex's, of ParticleOrgDraw::Layers
+// By a vertex's own index, which would make the compiler load the whole array through ParticleDraw.
+float4 ParticleLayerAt(uint a_layer) { return OrgLatch_ParticleDraw.Load<float4>(OrgOffset_ParticleDraw + a_layer * sizeof(float4)); }
+#	else
+// The geometry's palette block (ParticleShaderRows.cpp): rows 0-10 fVars0-Wind, row 11 ScaleAdjust.xy, the pixel stage's ColorScale and the
+// quad count (asuint w), then the quads' vertices.
+#		if !defined(__spirv__)
+// DXIL refuses two blocks at one register, and FrameBuffer's PerFrame is b12 too.
+cbuffer VS_PerFrame : register(b12, space1)
+#		else
+cbuffer VS_PerFrame : register(b12)
+#		endif
 {
-	float2 ScaleAdjust : packoffset(c0);
+	row_major float4x4 ScreenProj : packoffset(c0);
+	row_major float4x4 ViewProj : packoffset(c8);
+	float3 BonesPivot : packoffset(c40);
+	float3 PreviousBonesPivot : packoffset(c41);
 };
+
+static float2 ScaleAdjust;
+static row_major float4x4 WorldViewProj;
+static float4 fVars0;
+static float4 fVars1;
+static float4 fVars2;
+static float4 fVars3;
+static float4 fVars4;
+static float4 Color1;
+static float4 Color2;
+static float4 Color3;
+static float4 Velocity;
+static float4 Acceleration;
+static float4 Wind;
+static uint ParticleBlock;  // the block's first row in DCLFPalettes
+static uint ParticleQuads;  // the snapshot's quads: vertices past them degenerate
+
+void ParticleHeaderStatics()
+{
+	ParticleBlock = DCLFObjects[DCLFObjectIndex].DCLFBoneOffset;
+	fVars0 = DCLFPalettes[ParticleBlock + 0];
+	fVars1 = DCLFPalettes[ParticleBlock + 1];
+	fVars2 = DCLFPalettes[ParticleBlock + 2];
+	fVars3 = DCLFPalettes[ParticleBlock + 3];
+	fVars4 = DCLFPalettes[ParticleBlock + 4];
+	Color1 = DCLFPalettes[ParticleBlock + 5];
+	Color2 = DCLFPalettes[ParticleBlock + 6];
+	Color3 = DCLFPalettes[ParticleBlock + 7];
+	Velocity = DCLFPalettes[ParticleBlock + 8];
+	Acceleration = DCLFPalettes[ParticleBlock + 9];
+	Wind = DCLFPalettes[ParticleBlock + 10];
+	const float4 frame = DCLFPalettes[ParticleBlock + 11];
+	ScaleAdjust = frame.xy;
+	ParticleQuads = asuint(frame.w);
+	const DCLFPlacement placement = DCLFPlacements[DCLFObjectIndex];
+	const row_major float4x4 world = float4x4(placement.World[0] - float4(0, 0, 0, BonesPivot.x), placement.World[1] - float4(0, 0, 0, BonesPivot.y),
+		placement.World[2] - float4(0, 0, 0, BonesPivot.z), float4(0, 0, 0, 1));
+	WorldViewProj = mul(ViewProj, world);
+}
+#	endif
 
 #	if defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
-// Set only by RealRain::DrawDropCopies; the engine's own draw reads 0
-cbuffer RainCopy : register(b7)
-{
-	uint IsDropCopy;
-};
+// The vertex stage's view of Real Rain's settings and the frame's constants
+#		define RAIN_SETTINGS ParticleDraw.Rain
+static uint IsDropCopy = 0;
+float2 RainProjectionScale() { return ParticleDraw.Rain.ProjectionScale; }
+float2 RainRenderSize() { return ParticleDraw.Rain.RenderSize; }
+float RainEyeHeight() { return ParticleDraw.Rain.EyeHeight; }
 #	endif
-
-cbuffer PerGeometry : register(b2)
-{
-	row_major float4x4 WorldViewProj;  // 0
-	row_major float4x4 WorldView;      // 4
-#	if defined(ENVCUBE)
-	row_major float4x4 PrecipitationOcclusionWorldViewProj;  // 8, 16
-#	endif
-	float4 fVars0;        // 8, 16 ENVCUBE 12, 20
-	float4 fVars1;        // 9, 17 ENVCUBE 13, 21
-	float4 fVars2;        // 10, 18 ENVCUBE 14, 22
-	float4 fVars3;        // 11, 19 ENVCUBE 15, 23
-	float4 fVars4;        // 12, 20 ENVCUBE 16, 24
-	float4 Color1;        // 13, 21 ENVCUBE 17, 25
-	float4 Color2;        // 14, 22 ENVCUBE 18, 26
-	float4 Color3;        // 15, 23 ENVCUBE 19, 27
-	float4 Velocity;      // 16, 24 ENVCUBE 20, 28
-	float4 Acceleration;  // 17, 25 ENVCUBE 21, 29
-	float4 Wind;          // 18, 26 ENVCUBE 22, 30
-}
 
 float2x2 GetRotationMatrix(float angle)
 {
@@ -92,7 +245,7 @@ float2x2 GetRotationMatrix(float angle)
 	return float2x2(float2(cosine, -sine), float2(sine, cosine));
 }
 
-VS_OUTPUT main(VS_INPUT input)
+VS_OUTPUT ParticleVertex(VS_INPUT input)
 {
 	VS_OUTPUT vsout;
 
@@ -100,25 +253,27 @@ VS_OUTPUT main(VS_INPUT input)
 #		if defined(RAIN)
 	float2 positionOffset = input.TexCoord1.xy;
 #		else
-	float2x2 rotationMatrix = GetRotationMatrix(fVars0.w);
-	float2 positionOffset = mul(rotationMatrix, input.TexCoord1.xy) * ScaleAdjust + mul(rotationMatrix, input.TexCoord1.zw);
+	float2x2 rotationMatrix = GetRotationMatrix(ParticleDraw.Rotation);
+	float2 positionOffset = mul(rotationMatrix, input.TexCoord1.xy) * ParticleDraw.ScaleAdjust + mul(rotationMatrix, input.TexCoord1.zw);
 #		endif
 
-	float3 volumeOffset = fVars0.xyz;
+	const float cubeSize = ParticleDraw.CubeSize;
+	const float3 cameraOffset = ParticleDraw.CameraOffset;
+	float3 volumeOffset = Layer.xyz;
 #		if defined(RAIN) && defined(REAL_RAIN)
 	// Each copy of the rain volume adds drops the engine leaves out, shifted by a fixed random offset per instance
 	float3 copyOffset = 0.0;
-	if (SharedData::realRainSettings.Enable && IsDropCopy)
-		copyOffset = ((Random::pcg3d(uint3(input.InstanceID + 1, 0x5241u, 0x494Eu)) >> 8) / 16777216.0) * fVars2.x;
+	if (RAIN_SETTINGS.Enable && IsDropCopy)
+		copyOffset = ((Random::pcg3d(uint3(input.InstanceID + 1, 0x5241u, 0x494Eu)) >> 8) / 16777216.0) * cubeSize;
 	const Raindrop::Variant variant = Raindrop::GetVariant(input.Position.xyz + copyOffset);
-	if (SharedData::realRainSettings.Enable)
-		volumeOffset = Raindrop::GetVolumeOffset(variant, fVars0.xyz, fVars1.xyz) + copyOffset;
+	if (RAIN_SETTINGS.Enable)
+		volumeOffset = Raindrop::GetVolumeOffset(variant, Layer.xyz, cameraOffset, RainEyeHeight()) + copyOffset;
 #		endif
-	float3 normalizedPosition = (volumeOffset + input.Position.xyz) / fVars2.xxx;
+	float3 normalizedPosition = (volumeOffset + input.Position.xyz) / cubeSize.xxx;
 	bool plainWrap = false;
 #		if defined(RAIN) && defined(REAL_RAIN)
 	// Plain wrap: the fall phase runs negative, and the engine's mirrored wrap would put those drops under the ground
-	plainWrap = SharedData::realRainSettings.Enable;
+	plainWrap = RAIN_SETTINGS.Enable;
 #		endif
 	if (plainWrap)
 		normalizedPosition = frac(normalizedPosition);
@@ -127,19 +282,20 @@ VS_OUTPUT main(VS_INPUT input)
 		                                                                 -frac(abs(normalizedPosition));
 
 	float4 msPosition;
-	msPosition.xyz = normalizedPosition * fVars2.xxx + (-(fVars2.x * 0.5).xxx + fVars1.xyz);
+	msPosition.xyz = normalizedPosition * cubeSize.xxx + (-(cubeSize * 0.5).xxx + cameraOffset);
 	msPosition.w = 1;
 
 #		if defined(RAIN) && defined(REAL_RAIN)
 	vsout.RaindropData.z = 1.0;
-	if (SharedData::realRainSettings.Enable) {
-		vsout.Position = Raindrop::PlaceDrop(variant, msPosition, sign(input.TexCoord1.xy), WorldViewProj, Velocity.xyz * abs(input.TexCoord1.y), vsout.RaindropData.z);
+	if (RAIN_SETTINGS.Enable) {
+		vsout.Position = Raindrop::PlaceDrop(variant, msPosition, sign(input.TexCoord1.xy), WorldViewProj, ParticleDraw.Velocity * abs(input.TexCoord1.y),
+			RainRenderSize(), RainProjectionScale(), vsout.RaindropData.z);
 	} else
 #		endif
 	{
 		float4 viewPosition = mul(WorldViewProj, msPosition);
 #		if defined(RAIN)
-		float4 adjustedMsPosition = msPosition - float4(Velocity.xyz, 0);
+		float4 adjustedMsPosition = msPosition - float4(ParticleDraw.Velocity, 0);
 		float positionBlendParam = 0.5 * (1 + input.TexCoord1.y);
 		float4 adjustedViewPosition = mul(WorldViewProj, adjustedMsPosition);
 		float4 finalViewPosition = lerp(adjustedViewPosition, viewPosition, positionBlendParam);
@@ -150,7 +306,7 @@ VS_OUTPUT main(VS_INPUT input)
 		vsout.Position.zw = finalViewPosition.zw;
 	}
 	vsout.Color.xyz = 1.0.xxx;
-	vsout.Color.w = fVars1.w;
+	vsout.Color.w = Layer.w;
 
 	vsout.TexCoord0.xy = input.TexCoord0.xy;
 
@@ -237,11 +393,92 @@ VS_OUTPUT main(VS_INPUT input)
 
 #	if defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
 	// Corner offsets are +-particle size; their sign picks the corner of the drop's covered area in the raindrop texture, so one drop fills each particle
-	vsout.RaindropData.xy = lerp(SharedData::realRainSettings.TextureBounds.xy, SharedData::realRainSettings.TextureBounds.zw, step(0, input.TexCoord1.xy));
+	vsout.RaindropData.xy = lerp(RAIN_SETTINGS.TextureBounds.xy, RAIN_SETTINGS.TextureBounds.zw, step(0, input.TexCoord1.xy));
 #	endif
 
 	return vsout;
 }
+
+#	if defined(PARTICLE_ORG)
+#		define DCLF_PULLED_VERTICES
+#		include "Common/DCLFVertexPull.hlsli"
+
+VS_INPUT ParticlePullVertex(uint a_vertexID)
+{
+	const uint index = DCLFPullIndex16(ParticleDraw.IndexAddress, ParticleDraw.FirstIndex + a_vertexID);
+
+	VS_INPUT input = (VS_INPUT)0;
+	DCLFDrawVertexLayout = ParticleDraw.VertexLayout;
+	DCLFStream first = { ParticleDraw.VertexAddress, ParticleDraw.VertexStride };
+	DCLFStream second = { DeviceRef(0, 0), 0u };
+	DCLFStreamsAt(index, first, second);
+	input.Position = DCLFPullPosition(first, second);
+	// R16G16, for which the input assembler gives z 0 and w 1, and R16G16B16A16.
+	input.TexCoord0 = float4(DCLFPullHalf2(1, first, second), 0, 1);
+	input.TexCoord1 = DCLFPullHalf4(2, first, second);
+	return input;
+}
+
+VS_OUTPUT main(uint a_vertexID : SV_VertexID)
+{
+	// The draw repeats the volume: the first layer's copies, then one volume per further layer.
+	const uint volume = a_vertexID / ParticleDraw.VolumeIndexCount;
+	const bool firstLayer = volume < ParticleDraw.VolumeCopies;
+	Layer = ParticleLayerAt(firstLayer ? 0 : volume - ParticleDraw.VolumeCopies + 1);
+	VS_INPUT input = ParticlePullVertex(a_vertexID - volume * ParticleDraw.VolumeIndexCount);
+#		if defined(RAIN) && defined(REAL_RAIN)
+	IsDropCopy = firstLayer ? volume : 0;
+	input.InstanceID = max(IsDropCopy, 1u) - 1u;
+#		endif
+	return ParticleVertex(input);
+}
+#	else
+/** Three rows a vertex: POSITION, NORMAL, TEXCOORD0.xyz with TEXCOORD1 as R8G8B8A8_SINT in w. Past the snapshot's quads w is 0: no triangle. */
+VS_OUTPUT DCLFParticleVertex(uint a_vertex)
+{
+	ParticleHeaderStatics();
+	[branch] if ((a_vertex >> 2) >= ParticleQuads) return (VS_OUTPUT)0;
+	const uint row = ParticleBlock + 12 + a_vertex * 3;
+	VS_INPUT input;
+	input.Position = DCLFPalettes[row];
+	input.Normal = DCLFPalettes[row + 1];
+	const float4 third = DCLFPalettes[row + 2];
+	input.TexCoord0 = float4(third.xyz, 1);
+	const int packed = asint(third.w);
+	input.TexCoord1 = int4((packed << 24) >> 24, (packed << 16) >> 24, (packed << 8) >> 24, packed >> 24);
+	VS_OUTPUT vsout = ParticleVertex(input);
+	vsout.DCLFColorScale = DCLFPalettes[ParticleBlock + 11].z;
+	return vsout;
+}
+
+#		if defined(DCLF_PULLED)
+VS_OUTPUT DCLFPulledVertex(uint a_vertex, uint a_instance)
+{
+	const DeviceRef sequence = DCLFDrawSequence(a_instance);
+	const uint4 rows = DCLFSequenceRows(sequence);
+	DCLFObjectWord = DCLFSequenceObjectWord(sequence);
+	DCLFPipelineRowAddress = rows.xy;
+	DCLFMaterialRowAddress = rows.zw;
+	VS_OUTPUT vsout = DCLFParticleVertex(a_vertex);
+	vsout.DCLFDrawInstance = a_instance;
+	return vsout;
+}
+
+// Keyed on a wave-uniform instance, so the draw's lookups are scalar.
+VS_OUTPUT main(uint a_vertex : SV_VertexID, uint a_instance : SV_InstanceID DCLF_START_INSTANCE_INPUT)
+{
+	DCLF_ADD_START_INSTANCE(a_instance);
+	VS_OUTPUT vsout = (VS_OUTPUT)0;
+	DCLF_FOR_EACH_DRAW(a_instance, vsout = DCLFPulledVertex(a_vertex, drawInstance));
+	return vsout;
+}
+#		else
+VS_OUTPUT main(uint a_vertex : SV_VertexID)
+{
+	return DCLFParticleVertex(a_vertex);
+}
+#		endif
+#	endif
 #endif
 
 typedef VS_OUTPUT PS_INPUT;
@@ -258,38 +495,35 @@ struct PS_OUTPUT
 #		include "LightLimitFix/LightLimitFix.hlsli"
 #	endif
 
+#	if defined(PARTICLE_ORG)
+static SamplerState SampSourceTexture = SamplerDescriptorHeap[ParticleDraw.Samplers.x];
+static SamplerState SampUnderwaterMask = SamplerDescriptorHeap[ParticleDraw.Samplers.z];
+
+static Texture2D<float4> TexSourceTexture = ResourceDescriptorHeap[ParticleDraw.Textures.x];
+static Texture2D<float4> TexPrecipitationOcclusionTexture = ResourceDescriptorHeap[ParticleDraw.Textures.y];
+static Texture2D<float4> TexUnderwaterMask = ResourceDescriptorHeap[ParticleDraw.Textures.z];
+#		if defined(RAIN) && defined(REAL_RAIN)
+static Texture2D<float4> TexRaindropNormals = ResourceDescriptorHeap[ParticleDraw.Rain.RaindropNormals];
+#		endif
+
+static const float kOcclusionMapSize = 512.0;  // Mirrors kOcclusionMapSize
+#	else
 SamplerState SampSourceTexture : register(s0);
-#	if defined(GRAYSCALE_TO_COLOR) || defined(GRAYSCALE_TO_ALPHA)
+#		if defined(GRAYSCALE_TO_COLOR) || defined(GRAYSCALE_TO_ALPHA)
 SamplerState SampGrayscaleTexture : register(s1);
-#	endif
-#	if defined(ENVCUBE)
-SamplerState SampPrecipitationOcclusionTexture : register(s2);
-SamplerState SampUnderwaterMask : register(s3);
-#	endif
+#		endif
 
 Texture2D<float4> TexSourceTexture : register(t0);
-#	if defined(GRAYSCALE_TO_COLOR) || defined(GRAYSCALE_TO_ALPHA)
+#		if defined(GRAYSCALE_TO_COLOR) || defined(GRAYSCALE_TO_ALPHA)
 Texture2D<float4> TexGrayscaleTexture : register(t1);
+#		endif
 #	endif
-#	if defined(ENVCUBE)
-Texture2D<float4> TexPrecipitationOcclusionTexture : register(t2);
-Texture2D<float4> TexUnderwaterMask : register(t3);
-#	endif
-#	if defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
-Texture2D<float4> TexRaindropNormals : register(t80);
-#	endif
-
-cbuffer PerGeometry : register(b2)
-{
-	float ColorScale : packoffset(c0);
-	float3 TextureSize : packoffset(c1);
-};
 
 #	define LinearSampler SampSourceTexture
 #	include "Common/Permutation.hlsli"
 #	include "Common/ShadowSampling.hlsli"
 #	if defined(PHYSICAL_SKY)
-#		include "PhysicalSky/Common.hlsli"
+#		include "Common/PhysicalSky/Common.hlsli"
 #	endif
 
 #	if defined(IBL)
@@ -305,6 +539,9 @@ cbuffer PerGeometry : register(b2)
 #		define REFRACTIVE_RAIN
 #		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
 #			if defined(EXP_HEIGHT_FOG)
+#				if !defined(SampColorSampler)
+#					define SampColorSampler SampSourceTexture
+#				endif
 #				include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
 #			endif
 #			include "Common/ViewMedium.hlsli"
@@ -366,14 +603,18 @@ void AddPointLighting(float3 positionWS, inout float3 lighting)
 #	endif
 }
 
-PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
+#	if defined(PARTICLE_ORG) || defined(DCLF_PULLED)
+PS_OUTPUT ParticlePixel(PS_INPUT input)
+#	else
+PS_OUTPUT main(PS_INPUT input)
+#	endif
 {
 	PS_OUTPUT psout;
 
 #	if defined(ENVCUBE)
-	float2 precipitationOcclusionUV = (input.PrecipitationOcclusionTexCoord.xy * 0.5 + 0.5) * TextureSize.x;
+	float2 precipitationOcclusionUV = (input.PrecipitationOcclusionTexCoord.xy * 0.5 + 0.5) * kOcclusionMapSize;
 	float precipitationOcclusion = -input.PrecipitationOcclusionTexCoord.z + TexPrecipitationOcclusionTexture.Load(float3(precipitationOcclusionUV, 0)).x;
-	float2 underwaterMaskUv = TextureSize.yz * input.Position.xy;
+	float2 underwaterMaskUv = ParticleDraw.InverseTargetSize * input.Position.xy;
 	float underwaterMask = TexUnderwaterMask.Sample(SampUnderwaterMask, underwaterMaskUv).x;
 	if (precipitationOcclusion - underwaterMask < 0) {
 		discard;
@@ -384,12 +625,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (SharedData::realRainSettings.Enable) {
 		float4 raindropNormal = TexRaindropNormals.Sample(SampSourceTexture, input.RaindropData.xy);
 		// Reconstruct camera-relative worldspace position (camera at origin).
-		float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.Position.xy * SharedData::BufferDim.zw);
+		float2 uv = input.Position.xy * SharedData::BufferDim.zw;
 		float4 posCS = float4(2.0 * float2(uv.x, 1.0 - uv.y) - 1.0, input.Position.z, 1.0);
 		float4 posWS = mul(FrameBuffer::CameraViewProjInverse, posCS);
 		posWS.xyz /= posWS.w;
 
-		const Raindrop::NearDrop drop = Raindrop::GetNearDrop(raindropNormal, input.RaindropData, posWS.xyz, frontFace);
+		const Raindrop::NearDrop drop = Raindrop::GetNearDrop(raindropNormal, input.RaindropData, posWS.xyz);
 
 		// Without Dynamic Cubemaps the drops reflect the weather's sky and ground, as they refract it below
 #		if defined(DYNAMIC_CUBEMAPS)
@@ -469,7 +710,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(ENVCUBE)
 	float3 propertyColor = 0.0;
 
-	float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.Position.xy * SharedData::BufferDim.zw);
+	float2 uv = input.Position.xy * SharedData::BufferDim.zw;
 
 	float4 positionWS = float4(2 * float2(uv.x, -uv.y + 1) - 1, input.Position.z, 1);
 	positionWS = mul(FrameBuffer::CameraViewProjInverse, positionWS);
@@ -490,7 +731,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	propertyColor += ambientColor;
 	AddPointLighting(positionWS.xyz, propertyColor);
 #	else
-	float3 propertyColor = ColorScale;
+	float3 propertyColor = input.DCLFColorScale;
 #	endif
 
 	psout.Color.xyz = propertyColor * baseColor.xyz;
@@ -511,4 +752,48 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.Color.rgb = PreExposure::EncodeScene(psout.Color.rgb);
 	return psout;
 }
+#	if defined(PARTICLE_ORG)
+PS_OUTPUT main(PS_INPUT input)
+{
+	Permutation::VertexShaderDescriptor = ParticleDraw.Descriptors.x;
+	Permutation::PixelShaderDescriptor = ParticleDraw.Descriptors.y;
+	Permutation::ExtraShaderDescriptor = ParticleDraw.Descriptors.z;
+	Permutation::ExtraFeatureDescriptor = ParticleDraw.Descriptors.w;
+	return ParticlePixel(input);
+}
+#	elif defined(DCLF_PULLED)
+// x holds kDCLFViewReflection on a reflection face.
+cbuffer DCLFFrameLighting : register(b13)
+{
+	uint4 DCLFViewBits : packoffset(c14);
+};
+
+PS_OUTPUT DCLFPulledPixel(PS_INPUT input, uint a_instance)
+{
+	const DeviceRef sequence = DCLFDrawSequence(a_instance);
+	const uint4 rows = DCLFSequenceRows(sequence);
+	DCLFObjectWord = DCLFSequenceObjectWord(sequence);
+	DCLFPipelineRowAddress = rows.xy;
+	DCLFMaterialRowAddress = rows.zw;
+	Permutation::VertexShaderDescriptor = DCLFPermutationVertexDescriptor();
+	Permutation::PixelShaderDescriptor = DCLFPermutationPixelDescriptor();
+	Permutation::ExtraShaderDescriptor = DCLFRowUint(DCLFPipelineRowAddress, kDCLFPermutationBlock + 8);
+	Permutation::ExtraFeatureDescriptor = DCLFRowUint(DCLFPipelineRowAddress, kDCLFPermutationBlock + 12);
+	if (DCLFViewBits.x & kDCLFViewReflection)
+		Permutation::ExtraShaderDescriptor |= Permutation::ExtraFlags::InReflection;
+	return ParticlePixel(input);
+}
+
+// Keyed on a wave-uniform instance, or unkeyed (Effect.hlsl's pulled pixel main).
+PS_OUTPUT main(PS_INPUT input)
+{
+#		if !defined(DCLF_UNKEYED_DRAWS)
+	PS_OUTPUT psout = (PS_OUTPUT)0;
+	DCLF_FOR_EACH_DRAW(input.DCLFDrawInstance, psout = DCLFPulledPixel(input, drawInstance));
+	return psout;
+#		else
+	return DCLFPulledPixel(input, input.DCLFDrawInstance);
+#		endif
+}
+#	endif
 #endif

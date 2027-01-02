@@ -1,7 +1,7 @@
 #ifndef PHYSICAL_LENS_MICROSTRUCTURE
 #define PHYSICAL_LENS_MICROSTRUCTURE
 // Equivalent-pupil optical depth and optical path (micrometres), evaluated in
-// millimetres. Matches PhysicalLensMicrostructure.h's independent CPU reference.
+// millimetres.
 float MicroRandom(uint key)
 {
 	key ^= key >> 16;
