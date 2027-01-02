@@ -1705,6 +1705,7 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 			lighting.directional.intensity = lightRuntimeData.fade;
 			lighting.directional.intensity *= globals::features::linearLighting.GetSunlightScale(dirLight);
 			lighting.directional.alpha = lighting.directional.intensity;
+			data.SunlightOverridden = globals::features::linearLighting.IsSunlightOverridden(dirLight);
 
 			const auto& direction = dirLight->GetWorldDirection();
 			data.DirLightDirection = { -direction.x, -direction.y, -direction.z, 0.0f };

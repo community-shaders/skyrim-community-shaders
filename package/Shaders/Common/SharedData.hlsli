@@ -44,7 +44,9 @@ namespace SharedData
 	X(float, PreExposure)                                                                                  \
 	X(float, RcpPreExposure)                                                                               \
 	X(float, PreviousPreExposure)                                                                          \
-	X(float, PreExposureHistoryRatio)
+	X(float, PreExposureHistoryRatio)                                                                      \
+	B(SunlightOverridden) /* A feature replaced the weather's sunlight, so DLightColor holds that sun */   \
+	X(float3, sharedDataPad)
 #define SHARED_DATA_MEMBER(type, name) type NSCB(SharedData, name);
 #define SHARED_DATA_BOOL(name) ORG_SHARED_BOOL NSCB(SharedData, name);
 #define SHARED_DATA_ALIAS(type, name) ORG_SHARED_ALIAS(SharedData, SharedData, type, name)
