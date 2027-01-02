@@ -34,6 +34,9 @@ float EM_TRACE_CAT(TraceParallaxMarch, EM_TRACE_SUFFIX)(float2 start, float2 del
 	float sHi = 0.0;
 	float fLo = 0.0;
 	float fHi = 0.0;
+	// The last sample above the surface, by its place.
+	float kAbove = -2.0;
+	float fAbove = 0.0;
 
 	[loop] for (uint i = 0; i < ParallaxTraceMaxIterations && s < 1.0; i++)
 	{
@@ -70,11 +73,15 @@ float EM_TRACE_CAT(TraceParallaxMarch, EM_TRACE_SUFFIX)(float2 start, float2 del
 				hit = true;
 				// One step back the ray was above the surface: it was sampled there, or a cell it cleared was skipped.
 				sLo = max(sk - rcp(steps), 0.0);
-				fLo = -rcp(steps);
+				fLo = fAbove;
+				[branch] if (kAbove != k - 1.0)
+					fLo = EM_TRACE_HEIGHT(start + delta * sLo) - (1.0 - sLo);
 				sHi = sk;
 				fHi = fk;
 				break;
 			}
+			kAbove = k;
+			fAbove = fk;
 		}
 		[branch] if (hit) break;
 
@@ -149,7 +156,9 @@ float EM_TRACE_CAT(TraceParallaxShadow, EM_TRACE_SUFFIX)(float2 uv0, float h0, P
 		}
 
 		const float tNext = tExit + PyramidCellNudge(cellsPerParam);
-		[loop] for (float k = max(ceil(t * rcp(stepRise) - jitter), 0.0); (k + jitter) * stepRise < tNext && visibility > 0.0; k += 1.0)
+		// A steep ray's nudge can lead far past its end.
+		const float tLast = min(tNext, ray.riseMax);
+		[loop] for (float k = max(ceil(t * rcp(stepRise) - jitter), 0.0); (k + jitter) * stepRise < tLast && visibility > 0.0; k += 1.0)
 		{
 			const float tk = (k + jitter) * stepRise;
 			visibility = min(visibility, ParallaxShadowTapVisibility(ray, h0, tk, EM_TRACE_HEIGHT(uv0 + ray.uvPerRise * tk)));
