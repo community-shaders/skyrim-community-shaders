@@ -2,6 +2,8 @@
 
 from collections import Counter
 
+from frame import reading
+
 # Ranges of less than this a frame, in ms, have no line.
 LEAST = 0.001
 
@@ -11,6 +13,7 @@ def percentile(values, percent):
     return values[min(len(values) - 1, len(values) * percent // 100)]
 
 
+@reading("frames.csv")
 def frame_times(capture):
     """Lines on the frame times of frames.csv: their length, the waits, the threads' CPU times and the GPU's clocks."""
     rows = capture.table("frames.csv")
@@ -39,6 +42,7 @@ def frame_times(capture):
     return lines
 
 
+@reading("history/presents.csv")
 def presents(capture):
     """Lines on the longest of the last presents, which reach back to before the capture. None in an older capture."""
     rows = [row for row in capture.table("history/presents.csv") if row.get("whole_ms")]
@@ -54,6 +58,7 @@ def presents(capture):
     return lines
 
 
+@reading("a timing table")
 def summary(capture):
     """The frame times, then each epoch with its passes, the longest first."""
     lines = frame_times(capture) + presents(capture)

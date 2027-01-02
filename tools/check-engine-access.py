@@ -84,7 +84,8 @@ def raw_reads(code: str):
 # that passes through a CS hook, and for engine events. Extend the list when CS starts writing another kind of engine state.
 MUTATORS = re.compile(
     r"(?:->|\.)(?:ForceWeather|SetWeather|ResetWeather|ReleaseWeatherOverride)\s*\(|\bUtil::ForceWeather\s*\(|\bConsole::ExecuteCommand\s*\(|"
-    r"\b(?:gameHour|timeScale|daysPassed)->value\s*(?:[-+*/]?=(?!=)|\+\+|--)|(?:\+\+|--)[\w:>.()-]*\b(?:gameHour|timeScale|daysPassed)->value\b|"
+    # The parentheses before an incremented member are closed: inside an open call, the member is an argument and only read.
+    r"\b(?:gameHour|timeScale|daysPassed)->value\s*(?:[-+*/]?=(?!=)|\+\+|--)|(?:\+\+|--)\(*(?:[\w:>.-]|\((?:[^()]|\([^()]*\))*\))*\b(?:gameHour|timeScale|daysPassed)->value\b|"
     r"\bGetSoundHandle\s*\(|->ShowMenus\s*\("
 )
 WRITE = re.compile(r"\bGameThread::(?:Queue|Write)\s*\(")

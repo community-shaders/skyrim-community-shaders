@@ -19,7 +19,7 @@ def load(name):
     return module
 
 
-HOOKS, LAYERS, SHADERS = load("check-native-hooks"), load("layer-check"), load("check-separate-shaders")
+ENGINE, HOOKS, LAYERS, SHADERS = map(load, ("check-engine-access", "check-native-hooks", "layer-check", "check-separate-shaders"))
 from cpp_code import strip_code  # noqa: E402
 
 
@@ -48,6 +48,19 @@ class NativeHooksTest(unittest.TestCase):
         ):
             with self.subTest(call=call):
                 self.assertEqual(HOOKS.draws("detour_thunk", ["Hook"], call, functions), expected)
+
+
+class EngineAccessTest(unittest.TestCase):
+    def test_increments_of_the_calendar(self):
+        for code, expected in (
+            ("++calendar->gameHour->value;", True),
+            ("--(calendar->timeScale->value);", True),
+            ("++RE::Calendar::GetSingleton()->daysPassed->value;", True),
+            ("calendar->gameHour->value++;", True),
+            ("++counts.at(calendar->gameHour->value);", False),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(bool(ENGINE.direct_writes(code)), expected)
 
 
 class LayerCheckTest(unittest.TestCase):

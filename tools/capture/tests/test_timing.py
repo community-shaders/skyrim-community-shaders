@@ -43,6 +43,14 @@ def test_timing(tmp_path):
     assert cli.main(["timing", str(path)]) == 0
 
 
+def test_a_damaged_number_is_an_error(tmp_path, capsys):
+    for name, files in (("a", {"frames": "present_ms\n1e\n"}), ("b", {"frames": FRAMES, "gpu_passes": PASSES.replace("2.0,2.0", "2.0e,2.0")})):
+        (tmp_path / name).mkdir()
+        for command in ("timing", "summary") if name == "a" else ("timing",):
+            assert cli.main([command, str(made(tmp_path / name, **files))]) == 2
+            assert "is damaged or cut short" in capsys.readouterr().err
+
+
 def test_without_passes_or_frames(tmp_path):
     for name in ("a", "b"):
         (tmp_path / name).mkdir()

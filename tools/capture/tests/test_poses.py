@@ -17,6 +17,9 @@ import poses
 IDENTITY = (1, 0, 0, 0, 1, 0, 0, 0, 1)
 
 
+MESH_LAYOUT = (1 | 1 << 6 | 0x400) << 44 | 4 << 28
+
+
 def chunk(tag, payload):
     return struct.pack("<BI", tag, len(payload)) + payload
 
@@ -37,8 +40,7 @@ def poses_bin(hand_at):
         out += chunk(2, struct.pack("<2IQ", 0, bone, 0)) + chunk(3, struct.pack("<2IiB", 0, bone, bone - 1, 2) + string(name))
     # Full precision positions, then half weights and byte indices at 16.
     corners = b"".join(struct.pack("<4f4e4B", *at, 0, 1, 0, 0, 0, bone, 0, 0, 0) for at, bone in (((0, 0, 0), 0), ((0, 1, 0), 0), ((1, 0, 0), 1)))
-    description = (1 | 1 << 6 | 0x400) << 44 | 4 << 28
-    out += chunk(4, struct.pack("<2I", 0, 2) + struct.pack("<26f", *transform(0), *transform(0)) + struct.pack("<Q2I", description, 3, 28) + corners
+    out += chunk(4, struct.pack("<2I", 0, 2) + struct.pack("<26f", *transform(0), *transform(0)) + struct.pack("<Q2I", MESH_LAYOUT, 3, 28) + corners
         + struct.pack("<3I3HH2H", 0, 1, 1, 0, 1, 2, 2, 0, 1))
     out += chunk(5, struct.pack("<4IQ", 0, 0, 0, 0, 0) + string("glove") + struct.pack("<3I", 2, 0, 1))
     last = np.zeros(26, "<u4")
@@ -88,6 +90,8 @@ def test_a_hand_torn_all_the_time_is_told_without_a_finding(tmp_path, capsys):
     lambda data: data[:16] + b"\x06\xff\xff",
     lambda data: data[:-3],
     lambda data: data[:16] + chunk(1, b"\0"),
+    # A mesh whose positions start past its vertices, found when it is replayed.
+    lambda data: data.replace(struct.pack("<Q2I", MESH_LAYOUT, 3, 28), struct.pack("<Q2I", MESH_LAYOUT | 60 << 2, 3, 28)),
     # A pose with a bone no record names: its transforms would need a table of 200 GB.
     lambda data: data + chunk(6, struct.pack("<IBBQIQ3fH", 9, 1, 0, 9, 0, 9, 0, 0, 0, 0) + struct.pack("<2I", 1, 0xFFFFFFFF) + bytes(52)),
 ])

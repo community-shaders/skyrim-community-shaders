@@ -511,6 +511,26 @@ def test_a_texel_changed_under_an_equal_mean(tmp_path):
     assert not contents.changed(sprite, "2:1", 0, 0)
 
 
+def test_a_later_whole_input_goes_before_a_mean(tmp_path):
+    contents = texels.Contents(Capture.open(anchor(tmp_path)))
+    contents.size = lambda handle: (2, 1)
+    shape = {"resource": "2:1", "format": "R32_Float", "width": 2, "height": 1, "mip": 0, "slice": 0, "rowPitch": 8, "rows": 1, "gridWidth": 1, "gridHeight": 1}
+    mean, whole = texels.Copy(contents, {**shape, "what": "reduced"}), texels.Copy(contents, {**shape, "what": "full", "input": True})
+    mean.data, whole.data = struct.pack("<4e", NAN, 0, 0, 1), struct.pack("<2f", 3, NAN)
+    blit, later = contents.steps[2], contents.steps[3]
+    blit.copies, later.inputs, later.writes = [mean], [whole], []
+    assert contents.written(blit, "2:1", 0, 0).channels == (3,)
+    later.inputs = []
+    assert contents.written(blit, "2:1", 0, 0).nan
+
+
+def test_bad_texels_are_counted_in_parts(monkeypatch):
+    monkeypatch.setattr(texels, "KEPT_TEXELS", 2)
+    values = [1, 2, 3, NAN, 4, float("inf"), 5, 6, NAN, 7, 8, 9]
+    row = {"what": "full", "format": "R32_Float", "width": 3, "rowPitch": 12, "rows": 4}
+    assert texels.non_finite(row, struct.pack("<12f", *values)) == (2, 1, 12)
+
+
 def test_trace_takes_each_texel_of_a_resource(tmp_path):
     # Read at another size, one texel of the screen is two of Noise's.
     contents = texels.Contents(Capture.open(anchor(tmp_path)))

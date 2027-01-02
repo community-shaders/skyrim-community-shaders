@@ -78,6 +78,10 @@ def texel_format(name):
     return (struct.calcsize(f"<{layout[1]}{layout[0]}"), _uniform(*layout)) if layout else None
 
 
+# Different texels held at once while their copy is counted.
+KEPT_TEXELS = 1 << 16
+
+
 def non_finite(row, data):
     """(NaN, infinite, all) texels of a copy, or None when it does not say: no float format, or one that cannot be read here.
     A buffer has no format: its words count that are NaN as the processor makes it, or infinite."""
@@ -91,19 +95,27 @@ def non_finite(row, data):
         return None
     size, decode = known
     columns, nan, infinite = row.get("columns", row["width"]), 0, 0
-    # Many texels are alike, and decoding one takes longest: each value is decoded once.
     tally = Counter()
+
+    def count_bad():
+        nonlocal nan, infinite
+        for (texel,), count in tally.items():
+            value = decode(texel)
+            if any(map(math.isnan, value)):
+                nan += count
+            elif any(map(math.isinf, value)):
+                infinite += count
+        tally.clear()
+
+    # Many texels are alike, and decoding one takes longest: each value is decoded once, as far as KEPT_TEXELS go.
     for line in range(row["rows"]):
         # The bytes past a row's texels are not the texture's.
         start = line * row["rowPitch"]
         texels = data[start:start + columns * size]
         tally.update(struct.iter_unpack(f"{size}s", texels[:len(texels) // size * size]))
-    for (texel,), count in tally.items():
-        value = decode(texel)
-        if any(map(math.isnan, value)):
-            nan += count
-        elif any(map(math.isinf, value)):
-            infinite += count
+        if len(tally) > KEPT_TEXELS:
+            count_bad()
+    count_bad()
     return nan, infinite, columns * row["rows"]
 
 
@@ -280,9 +292,11 @@ class Contents:
 
     def written(self, step, handle, x, y):
         """The value a pass left at a texel: from a whole copy when there is one. None without a copy that has it."""
-        for copy in sorted((c for c in step.copies if c.resource == handle and c.what != "buffer"), key=lambda c: (c.what != "full", c.mip)):
-            if (value := copy.at(x, y)) is not None:
-                return value
+        def left(what):
+            copies = sorted((c for c in step.copies if c.resource == handle and c.what == what), key=lambda c: c.mip)
+            return next((value for copy in copies if (value := copy.at(x, y)) is not None), None)
+        if (value := left("full")) is not None:
+            return value
         # What a later pass read of it is the same, until the next pass that writes it.
         for later in self.steps[step.index + 1:]:
             for copy in later.inputs:
@@ -290,7 +304,7 @@ class Contents:
                     return value
             if later.ran and handle in later.writes:
                 break
-        return None
+        return left("reduced")
 
     def before(self, step, handle, x, y):
         """The value a pass finds at a texel."""

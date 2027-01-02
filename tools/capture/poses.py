@@ -178,6 +178,7 @@ class Poses:
         return ", ".join(self.bone_name(aid, bid) for bid in bids)
 
     @functools.cache
+    @reading("a mesh of poses/poses.bin")
     def mesh_geometry(self, mid):
         """(positions (V,3), weights (V,4), indices (V,4), edges (E,2), their bind lengths, triangles) of a mesh, or None."""
         m = self.meshes[mid]
