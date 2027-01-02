@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Run incremental HLSL validation: compile only shaders affected by a change.
 
-This is a thin wrapper around ``hlslkit-compile``. It figures out which shader
+This is a thin wrapper around ``validate-shaders.py``. It figures out which shader
 files changed, translates their repo-relative paths into the assembled-AIO
-layout that the validation configs use, and passes them to hlslkit via
-``--changed-files``. hlslkit builds the ``#include`` dependency graph and
+layout that the validation configs use, and passes them to the compile command via
+``--changed-files``. That tool builds the ``#include`` dependency graph and
 compiles only the entry-point shaders that transitively include a changed file.
 
 Two ways to supply the change set:
@@ -26,18 +26,16 @@ following forces a FULL run:
 * a changed shader path that doesn't map into the AIO shader tree (an
   unexpected location we can't reason about).
 
-hlslkit applies a second layer of the same safety net: if any path we pass
+The tool applies a second layer of the same safety net: if any path we pass
 isn't found in the shader tree, it falls back to full validation on its own.
 
-Everything after ``--`` is the ``hlslkit-compile`` command to run; this script
+Everything after ``--`` is the compile command to run; this script
 only appends ``--changed-files`` to it (or runs it unchanged for a full run).
 
 Example::
 
     python tools/validate_changed_shaders.py --changed-list-file changed.txt -- \\
-        hlslkit-compile --fxc fxc.exe --shader-dir build/ALL/aio/Shaders \\
-        --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml \\
-        --max-warnings 0 --suppress-warnings X1519
+        python tools/validate-shaders.py --shader-dir build/ALL/aio/Shaders
 """
 
 import argparse
@@ -170,8 +168,8 @@ def classify_changes(changed: list[str]) -> tuple[list[str] | None, str]:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        description="Run hlslkit-compile incrementally for changed shaders.",
-        epilog="Pass the hlslkit-compile command after a '--' separator.",
+        description="Run validate-shaders.py incrementally for changed shaders.",
+        epilog="Pass the compile command after a '--' separator.",
     )
     parser.add_argument(
         "--changed-list-file",
@@ -191,12 +189,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Print the resolved hlslkit-compile command instead of running it.",
+        help="Print the resolved compile command instead of running it.",
     )
     parser.add_argument(
         "command",
         nargs=argparse.REMAINDER,
-        help="The hlslkit-compile command, after a '--' separator.",
+        help="The compile command, after a '--' separator.",
     )
     args = parser.parse_args(argv)
 
@@ -204,7 +202,7 @@ def main(argv: list[str]) -> int:
     if command and command[0] == "--":
         command = command[1:]
     if not command:
-        parser.error("missing hlslkit-compile command after '--'")
+        parser.error("missing compile command after '--'")
 
     # --- Resolve the change set and decide full vs incremental ---
     from_list = args.changed_list_file is not None
@@ -252,8 +250,8 @@ def main(argv: list[str]) -> int:
     for f in aio_files:
         print(f"[validate-changed]   changed shader: {f}")
 
-    # Write the AIO-relative list and hand it to hlslkit via @file. The real run
-    # blocks until hlslkit has read the file, so it is safe to remove afterward;
+    # Write the AIO-relative list and hand it over via @file. The real run
+    # blocks until the command has read the file, so it is safe to remove afterward;
     # always clean up (including --dry-run) so no stray temp files accumulate.
     fd, list_path = tempfile.mkstemp(prefix="changed_shaders_", suffix=".txt", text=True)
     try:

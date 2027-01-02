@@ -1,71 +1,45 @@
-# Build Configuration Files
+# Shader Validation Variants
 
-This directory contains configuration files used by the CI/CD pipeline for build validation and testing.
+`tools/validate-shaders.py` compiles every shader with DXC, to SPIR-V and to DXIL. The files here say which variants. CI runs it on
+each pull request that changes shaders (`.github/workflows/_shared-build.yaml`).
 
-## Files
+- `shader-validation.yaml`: the shaders the engine's draws use (Lighting, Effect, Water, ...). For each file and stage it lists the
+  variants, named by the descriptor the engine draws with or by their defines, and each variant's defines.
+- `shader-validation-terrain-vt.yaml`: the same for Lighting and Utility with `EM_TERRAIN_VT`, with every feature on that shares Lighting.
+  Add an entry when a new technique uses the terrain virtual texture.
+- `feature-shader-variants.json`: the features' shaders. The script finds most entry points by itself, from the file's name and its
+  `[numthreads]` functions. An entry is only needed for a variant whose defines C++ makes, for a file whose name gives no stage, or
+  for HLSL 2018 sources.
 
-- `shader-validation.yaml`: Configuration for shader compilation validation using hlslkit (Skyrim SE)
-- `shader-validation-terrain-vt.yaml`: Hand-written Lighting and Utility permutations with `EM_TERRAIN_VT`, which the generated config does not carry. Add an entry when a new technique uses the terrain virtual texture; the generation script leaves this file alone
-
-## Generating Configuration Files
-
-These configuration files can be regenerated using the `generate-shader-configs.ps1` script in this directory. This script requires:
-
-1. A valid Skyrim Special Edition installation
-2. The [hlslkit](https://github.com/alandtse/hlslkit) package installed (`pip install hlslkit`)
-3. Community Shaders to be run once with specific settings to generate the required log data
-
-### Prerequisites
-
-Before running the generation script, you must run Skyrim SE **once** with the following Community Shaders settings:
-
-1. **Set Debug Log Level**: In the Community Shaders menu, set the log level to "Debug" or "Trace"
-2. **Clear Disk Cache**: Clear the shader disk cache before running
-3. **Enable Disk Cache**: Ensure disk cache is enabled and will be saved
-4. **Run the Game**: Launch and wait for compilation to complete to generate shader compilation logs
-
-The required log file will be created at:
-
-- **Skyrim SE**: `%USERPROFILE%\Documents\My Games\Skyrim Special Edition\SKSE\CommunityShaders.log`
-
-### Running the Script
+`shader-validation.yaml` can be filled from the game. Take a diagnostic capture (a `CS-Capture-*.zip` in the game's SKSE folder) after
+drawing what you changed, then run:
 
 ```powershell
-# From the repository root
-.\.github\configs\generate-shader-configs.ps1
+# The newest capture
+cmake --build build/ALL --target generate_shader_configs
 
-# Or from the configs directory
-cd .github\configs
-.\generate-shader-configs.ps1
+# Chosen captures, zipped or not, or their stages.csv
+$env:STAGES_CSV = "C:\captures\a.zip;C:\captures\b.zip"
+cmake --build build/ALL --target generate_shader_configs
+
+# The same without CMake. --dry-run only prints what is missing
+python tools/generate-shader-configs.py C:\captures\a.zip --dry-run
 ```
 
-The script will:
+It adds the variants the config lacks. It also turns on, for every variant of a stage, the features that the capture had on, except for
+Linear Lighting and the terrain virtual texture, which it leaves off. It removes nothing, because one session draws only some of the
+variants: delete by hand what no longer exists.
 
-1. Detect available Skyrim installations
-2. Check for required log files
-3. Generate configuration files using hlslkit
-4. Update the files in `.github\configs\`
+The rest is edited by hand:
 
-### Manual Generation
+- **A new variant of `Sky.hlsl` or `BloodSplatter.hlsl`**: add its entry under the file's stage. They are render graph passes, which
+  `stages.csv` does not list.
+- **A new variant with the terrain virtual texture**: add it to `shader-validation-terrain-vt.yaml`.
+- **A new define in a feature shader**: add a variant with it to `variants` in the JSON file.
+- **A new define in every engine shader**: add it to the `common_defines` of the file's stage.
 
-You can also generate the files manually using hlslkit:
+Check with `python tools/validate-shaders.py --from-source --filter MyShader`.
 
-```bash
-hlslkit-generate --log "%USERPROFILE%\Documents\My Games\Skyrim Special Edition\SKSE\CommunityShaders.log" --output .\.github\configs\shader-validation.yaml
-```
-
-## Usage in CI/CD
-
-These files are automatically used by the GitHub Actions workflows during shader validation. They define:
-
-- Common shader compilation defines
-- Expected warnings (with suppression)
-- Shader file configurations
-- Compilation parameters
-
-The files should be regenerated when:
-
-- New shaders are added to the project
-- Shader compilation behavior changes
-- New warnings need to be suppressed
-- Build configurations are modified
+Most objects draw with a form of Lighting, Effect and Water whose source the game rewrites when it reads the file
+(`src/SceneRenderer/Gpu/Pipelines/PulledSource.cpp`). The script compiles that form too when `tools/pulled-source` is built: its
+`CMakeLists.txt` has the two commands. Without it, the script says that this form was not checked.
