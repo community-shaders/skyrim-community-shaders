@@ -93,6 +93,17 @@ if (swf)
 - **Writes to actors' bones from the main thread can race the NPC work** that runs on after `Main::Update` returns, reported or not. CS makes that work
   wait for the plugins it knows (`src/Simulation/Lane/LaneWindows.cpp`).
 
+### Mods that need to report
+
+**Leash Framework.** Each frame, after the engine's update, it stores the world transforms of the rope's node and bones, clears the hidden bit with
+`SetAppCulled(false)`, and then calls only `UpdateWorldBound`. CS sees none of these, so the rope can stay hidden or be drawn at an old place. This is
+read from the mod's source. The mod needs to do this each frame, once its stores are done:
+
+```c
+swf->Write(SWF_WRITE_HIDDEN, root, 0);           /* in place of SetAppCulled(false) */
+swf->NotifyWritten(root, SWF_FIELD_TRANSFORM);   /* for a rope on an actor: the parent of the rope's first bone */
+```
+
 ## Running code once per simulation step
 
 NPCs, physics and scripts can run at a rate of their own, beside the game's updates. A plugin that needs to run after each of their steps listens for the
