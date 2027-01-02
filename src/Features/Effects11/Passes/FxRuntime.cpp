@@ -85,7 +85,8 @@ namespace
 		DXGI_FORMAT format;
 		Lifetime lifetime;
 		bool uav = false;
-		float birth = 0.0f;  // what a kept row holds before its first write
+		float birth = 0.0f;   // what a kept row holds before its first write
+		bool blends = false;  // holds last frame's result for this frame's: a reload starts it again, and it always exists
 	};
 
 	// Each exists only while the plan uses it. History: a later effect reads it even when its chain did not run, since presets then read
@@ -109,13 +110,13 @@ namespace
 		{ "AdaptationCurrent", 16, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
 		{ "Adaptation", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::Transient },
 		// Born 1, since presets multiply or divide by the previous adaptation.
-		{ "AdaptationHistory", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History, false, 1.0f },
+		{ "AdaptationHistory", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History, false, 1.0f, true },
 		// All kept, since a technique the effect lacks leaves its texture as it was.
 		{ "DofAperture", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
-		{ "DofApertureHistory", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
+		{ "DofApertureHistory", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History, false, 0.0f, true },
 		{ "DofReadFocus", 16, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
 		{ "DofFocus", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
-		{ "DofFocusHistory", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
+		{ "DofFocusHistory", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History, false, 0.0f, true },
 		// A pass's input when its RenderTarget annotation names that input, one per chain texture shape.
 		{ "PassInput", 0, DXGI_FORMAT_R16G16B16A16_FLOAT, Lifetime::Transient },
 		{ "PassInputSDR", 0, DXGI_FORMAT_R10G10B10A2_UNORM, Lifetime::Transient },
@@ -219,14 +220,20 @@ namespace
 			.BindFlags = bind };
 	}
 
-	/** @brief Render thread. A row of kTextures, which exists while a_exists says so and follows the display size. */
-	RF::DeclaredTexture2D DeclareRow(const TextureSpec& a_spec, RF::Existence a_exists)
+	/**
+	* @brief Render thread. A row of kTextures, which follows the display size. It exists while a_exists says so. One that blends gets a
+	* new version, which holds its birth value, when a_generation changes: another preset must not blend with this one's history.
+	*/
+	RF::DeclaredTexture2D DeclareRow(const TextureSpec& a_spec, RF::Existence a_exists, RF::Dependencies a_dependencies, RF::RenewFn a_generation)
 	{
 		GraphResources::Options options{ .lifetime = a_spec.lifetime };
 		// An effect may read a kept row before anything wrote it.
 		if (a_spec.lifetime != Lifetime::Transient)
 			options.birth = a_spec.birth ? RF::Birth::Value({ a_spec.birth, a_spec.birth, a_spec.birth, a_spec.birth }) : RF::Birth::Zero();
-		return RF::DeclareTexture2D(fmt::format("Effects11::{}", a_spec.name),
+		const auto name = fmt::format("Effects11::{}", a_spec.name);
+		if (a_spec.blends)
+			return RF::DeclareTexture2D(name, std::move(a_dependencies), [&a_spec](const RF::Inputs& a_in) { return DescOf(a_spec, DisplayOf(a_in)); }, options, std::move(a_generation));
+		return RF::DeclareTexture2D(name,
 			RF::SizedDesc2D{ RF::DependsOn(RF::Vars::DisplaySize()), [&a_spec](const RF::Inputs& a_in) { return DescOf(a_spec, DisplayOf(a_in)); } }, options,
 			std::move(a_exists));
 	}
@@ -550,7 +557,7 @@ namespace
 	*/
 	struct FxObserved
 	{
-		bool ready = false;            // Effects11 is on with a preset loaded; the rest is empty without
+		bool ready = false;            // Effects11 is on with a preset loaded; the rest but the generation is empty without
 		std::uint64_t generation = 0;  // Invalidate's count: a reload builds every program again
 		Res input, output;
 		rhi::Format inputFormat = rhi::Format::Unknown;
@@ -1558,12 +1565,12 @@ struct FxRuntime::Impl
 	/** @brief This tonemap's targets and the running effects, with the technique bindings as the last frame's values left them. */
 	FxObserved Observe(const RenderGraph::Engine::TonemapTargets& a_targets)
 	{
-		FxObserved now;
+		// Also while no preset runs, so that switching Effects11 off and on keeps the history.
+		FxObserved now{ .generation = generation };
 		auto& manager = EffectManager::GetSingleton();
 		if (!globals::features::effects11.IsActive() || !manager.IsInitialized() || !manager.IsPresetLoaded())
 			return now;
 		now.ready = true;
-		now.generation = generation;
 		now.input = a_targets.input;
 		now.output = a_targets.output;
 		now.inputFormat = a_targets.inputFormat;
@@ -1614,7 +1621,11 @@ struct FxRuntime::Impl
 			textures[row] = DeclareRow(kTextures[row], RF::ExistsWhen(ShapeDependencies(), [this, row](const RF::Inputs& a_in) {
 				const auto plan = PlanAt(a_in);
 				return plan && plan->rows[row];
-			}));
+			}),
+				ShapeDependencies(), [this](const RF::Inputs& a_in) {
+					const auto* now = observed.Get(a_in);
+					return now ? now->generation : std::uint64_t{ 0 };
+				});
 		client = RF::DeclareClient<std::shared_ptr<const FxPlan>>(
 			kClientId, ShapeDependencies(),
 			[this](const RF::Inputs& a_in) {
