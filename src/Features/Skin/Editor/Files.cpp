@@ -211,13 +211,22 @@ namespace SkinEditor
 				};
 				if (!unchanged())
 					throw std::runtime_error(T("feature.skin.output_changed_during_publication", "Output changed during publication: ") + UTF8(file.path));
+				if (!file.existed) {
+					// The rename replaces what is there, so an empty file of ours takes the name first. That fails if another program was faster.
+					const HANDLE claim = CreateFileW(file.path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+					if (claim != INVALID_HANDLE_VALUE) {
+						CloseHandle(claim);
+						file.replaced = true;
+					} else if (GetLastError() == ERROR_FILE_EXISTS)
+						throw std::runtime_error(T("feature.skin.output_changed_during_publication", "Output changed during publication: ") + UTF8(file.path));
+				}
 				std::error_code renameError;
 				Util::RenameSerialized(file.temporary, file.path, renameError);
 				if (!renameError) {
 					file.replaced = true;
 				} else {
 					const auto code = renameError.value();
-					// A failed rename can leave the empty file it opened as a new target.
+					// A new target is still the empty file.
 					if (!unchanged() && (file.existed || !std::filesystem::is_empty(file.path)))
 						throw std::runtime_error(T("feature.skin.output_changed_during_publication", "Output changed during publication: ") + UTF8(file.path));
 					std::ofstream fallback(file.path, std::ios::binary | std::ios::trunc);
