@@ -4839,8 +4839,14 @@ PS_OUTPUT DCLFShadePS(PS_INPUT input, bool frontFace)
 #	endif
 
 #	if defined(ENABLE_LL)
-	if (Permutation::RenderToUI && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection))
+	if (Permutation::RenderToUI && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection)) {
+		// Menu art can raise additive alpha above 1 to brighten dim lighting. Blending would apply that gain to gamma values.
+		if (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::AdditiveLighting) {
+			psout.Diffuse.xyz *= max(psout.Diffuse.w, 1.0);
+			psout.Diffuse.w = min(psout.Diffuse.w, 1.0);
+		}
 		psout.Diffuse.xyz = ColorManagement::WorkingToUI(psout.Diffuse.xyz);
+	}
 #	endif
 
 #	if !defined(DEFERRED)
