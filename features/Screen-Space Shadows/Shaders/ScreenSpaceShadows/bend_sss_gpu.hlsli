@@ -216,7 +216,7 @@ static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGrou
 	half2 owner = nearest + floor((nearest - minor_light_frac) * (thread_step / pixel_distance) + 0.5);
 	// Texels past the diagonal belong to the other axis, as in x_axis_major
 	half diagonal = abs((half)row);
-	outOwnsTexel = owner == ray_minor && (x_axis_major ? abs(nearest) < diagonal : abs(nearest) <= diagonal);
+	outOwnsTexel = and(owner == ray_minor, x_axis_major ? abs(nearest) < diagonal : abs(nearest) <= diagonal);
 
 	int2 offset[2];
 	offset[0] = x_axis_major ? int2(row, nearest.x) : int2(nearest.x, row);
@@ -330,7 +330,7 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 		half2 shadow_depth = ray_depths + abs(depths.x - depths.y) * z_sign;
 
 		// Shadows cast from this depth
-		shadowing_depth[i] = use_point_filter ? edge_depth : shadow_depth;
+		shadowing_depth[i] = select(use_point_filter, edge_depth, shadow_depth);
 
 		// Store for later
 		sample_distance[i] = pixel_distance + (WAVE_SIZE * i) * direction;
@@ -374,7 +374,7 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 			start_depth[ray] = SampleDepth(inParameters, owned_texel[ray]);
 	}
 
-	owns_texel = owns_texel && start_depth != 0.0 && start_depth != 1.0;
+	owns_texel = and(owns_texel, and(start_depth != 0.0, start_depth != 1.0));
 	if (!any(owns_texel))
 		return;
 

@@ -9,7 +9,7 @@ namespace LightLimitFix
 
 #include "LightLimitFix/Common.hlsli"
 
-	static const float SCALE = 0.8f;
+	static const float SCALE = 0.8f;  // Mirrors LightLimitFix::Scale
 	static const float METRES_TO_UNITS_SQ = METRES_TO_UNITS * METRES_TO_UNITS;
 	static const float SCALED_UNITS_SQ = SCALE * METRES_TO_UNITS_SQ;
 

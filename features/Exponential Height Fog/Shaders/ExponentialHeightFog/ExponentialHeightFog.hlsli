@@ -3,6 +3,7 @@
 
 #include "Common/Color.hlsli"
 #include "Common/ColorManagement.hlsli"
+#include "Common/OrgResources.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 #include "ExponentialHeightFog/VolumetricFogCommon.hlsli"
@@ -16,11 +17,11 @@
 #endif
 
 #if defined(PHYSICAL_SKY)
-#	include "PhysicalSky/Common.hlsli"
+#	include "Common/PhysicalSky/Common.hlsli"
 #endif
 
-Texture3D<float4> ExponentialHeightFogIntegratedLightScattering : register(t19);
-Texture3D<float4> ExponentialHeightFogIntegratedLightScatteringFar : register(t22);
+ORG_HEADER_SRV(Texture3D<float4>, ExponentialHeightFogIntegratedLightScattering, 19)
+ORG_HEADER_SRV(Texture3D<float4>, ExponentialHeightFogIntegratedLightScatteringFar, 22)
 
 namespace ExponentialHeightFog
 {
@@ -149,9 +150,8 @@ namespace ExponentialHeightFog
 			}
 		}
 
-		// Callers provide full-resolution pixel coordinates by undoing dynamic-resolution
-		// scaling. Normalize by the full buffer so this matches the UV space used to build
-		// the froxel volume and its conservative depth.
+		// Callers provide pixel coordinates. Normalize by the buffer so this matches the UV
+		// space used to build the froxel volume and its conservative depth.
 		float2 volumeUV = screenPosition.xy * SharedData::BufferDim.zw;
 		[branch] if (SharedData::viewAtmosphereSettings.lookupJitter > 0.0f)
 		{

@@ -30,13 +30,14 @@ namespace LightAttachGate
 				entries.clear();
 			const auto [it, inserted] = entries.try_emplace(a_light);
 			Entry& entry = it->second;
-			if (inserted) {
-				entry.phase = nextPhase++;
-				return true;
-			}
-			if (entry.signature != a_signature)
-				return true;
-			return (a_frame + entry.phase) % a_refreshFrames == 0;
+			// The count can move by more than one between two visits, so the refresh waits for a distance, not for one exact frame.
+			const bool walk = inserted || entry.signature != a_signature || a_frame >= entry.refreshFrame;
+			// The first refresh is staggered, so lights that arrive together do not all refresh in one frame.
+			if (inserted)
+				entry.refreshFrame = a_frame + 1 + nextPhase++ % a_refreshFrames;
+			else if (walk)
+				entry.refreshFrame = a_frame + a_refreshFrames;
+			return walk;
 		}
 
 		/** @brief Stores a_light's state after a walk, so the next frame compares against what the walk left behind. */
@@ -55,7 +56,7 @@ namespace LightAttachGate
 		struct Entry
 		{
 			Signature signature{};
-			std::uint32_t phase = 0;
+			std::uint64_t refreshFrame = 0;  // the next walk of an unchanged light
 		};
 
 		std::unordered_map<const void*, Entry> entries;

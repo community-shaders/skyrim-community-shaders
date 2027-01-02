@@ -1,11 +1,67 @@
-SamplerState LinearSampler : register(s0);
-SamplerComparisonState ShadowSampler : register(s1);
-Texture3D<float4> VBufferA : register(t0);
-Texture2DArray<float4> DirectionalShadowMap : register(t1);
-Texture3D<float4> LightScatteringHistory : register(t2);
-Texture2D<float> ConservativeDepthTexture : register(t3);
-Texture2D<float> PrevConservativeDepthTexture : register(t4);
-RWTexture3D<float4> LightScattering : register(u0);
+// The shared constant buffers and the included headers' resources (SharedData's depth, IBL, Skylighting, Terrain
+// and Cloud Shadows, Light Limit Fix) are heap reads through the push block (ORG_SHARED_CONSTANTS,
+// ORG_HEADER_RESOURCES): the EXTERN entries below. Light Limit Fix's strict lights are never read here: an
+// UNREAD_LATCH entry. With PHYSICAL_SKY the scattering reads Physical Sky's transmittance LUT, cloud shadow volume
+// and its mean (EXTERN). The rest of Physical Sky's header is UNREAD.
+#define ORG_SHARED_CONSTANTS
+#define ORG_HEADER_RESOURCES
+#include "Common/OrgResources.hlsli"
+#include "ExponentialHeightFog/VolumetricFogConstants.hlsli"
+
+#include "Common/DirectionalShadowLightData.hlsli"
+
+#define LIGHT_SCATTERING_RESOURCES(X)                                                 \
+	X(SHARED, ConstantBuffer, Shared, 0)                                              \
+	X(LATCH, VolumetricFogConstants, VolumetricFog, 0)                                \
+	X(SAMPLER, SamplerState, LinearSampler, 0)                                        \
+	X(SAMPLER, SamplerComparisonState, ShadowSampler, 1)                              \
+	X(SRV, Texture3D<float4>, VBufferA, 0)                                            \
+	X(SRV, Texture2DArray<float4>, DirectionalShadowMap, 1)                           \
+	X(SRV, Texture3D<float4>, LightScatteringHistory, 2)                              \
+	X(SRV, Texture2D<float>, ConservativeDepthTexture, 3)                             \
+	X(SRV, Texture2D<float>, PrevConservativeDepthTexture, 4)                         \
+	X(UAV, RWTexture3D<float4>, LightScattering, 0)                                   \
+	X(SRV, StructuredBuffer<DirectionalShadowLightData>, DirectionalShadowLights, 98) \
+	X(EXTERN, Texture2D<float4>, DepthTexture, 17)                                    \
+	X(EXTERN, Texture2D<sh2>, EnvIBLTexture, 76)                                      \
+	X(EXTERN, Texture2D<sh2>, SkyIBLTexture, 77)                                      \
+	X(EXTERN, Texture3D<sh2>, SkylightingProbeArray, 50)                              \
+	X(EXTERN, Texture2D<float2>, ShadowHeightTexture, 60)                             \
+	X(EXTERN, TextureCube<float>, CloudShadowsTexture, 25)                            \
+	X(EXTERN, Texture2D<float4>, TexTrLut, 61)                                        \
+	X(EXTERN, Texture3D<float>, TexShadowVolume, 112)                                 \
+	X(EXTERN, Texture2D<float4>, MeanProfile, 69)                                     \
+	X(EXTERN, StructuredBuffer<Light>, lights, 35)                                    \
+	X(EXTERN, StructuredBuffer<uint>, lightList, 36)                                  \
+	X(EXTERN, StructuredBuffer<LightGrid>, lightGrid, 37)                             \
+	X(EXTERN, StructuredBuffer<LocalShadowData>, LocalShadows, 102)                   \
+	X(EXTERN, Texture2DArray<float>, LocalShadowMaps, 103)                            \
+	X(UNREAD_LATCH, StrictLightDataValues, StrictLightData, 3)                        \
+	X(UNREAD, Texture2D<float4>, TexSvLut, 62)                                        \
+	X(UNREAD, Texture3D<float4>, TexApLut, 63)                                        \
+	X(UNREAD, Texture2D<unorm float>, TexApShadow, 64)                                \
+	X(UNREAD, Texture2D<float4>, TexSkyTail, 66)                                      \
+	X(UNREAD, TextureCube<float4>, TexVolCubeDepth, 67)                               \
+	X(UNREAD, Texture2D<float4>, TexDiskPhaseLut, 106)                                \
+	X(UNREAD, TextureCube<float4>, TexLightningReflection, 109)                       \
+	X(UNREAD, Texture2D<float>, TexVolTr, 110)                                        \
+	X(UNREAD, Texture2D<float4>, TexVolLum, 111)                                      \
+	X(UNREAD, Texture2D<float4>, TexLightningChannels, 113)                           \
+	X(UNREAD, TextureCube<float>, TexVolCubeTr, 114)                                  \
+	X(UNREAD, TextureCube<float4>, TexVolCubeLum, 115)
+
+// The engine's local shadow maps, with Light Limit Fix only. Last in the push block, so the block's start is the
+// same in every permutation.
+#if defined(LIGHT_LIMIT_FIX)
+#	define ENGINE_LOCAL_SHADOW_RESOURCES(X)                    \
+		X(SRV, Texture2DArray<float>, EngineLocalShadowMaps, 5) \
+		X(LATCH, EngineLocalShadowConstants, EngineLocalShadow, 1)
+#else
+#	define ENGINE_LOCAL_SHADOW_RESOURCES(X)
+#endif
+
+ORG_PUSH_BLOCK(LIGHT_SCATTERING_RESOURCES(ORG_HANDLE) ENGINE_LOCAL_SHADOW_RESOURCES(ORG_HANDLE))
+LIGHT_SCATTERING_RESOURCES(ORG_RESOURCE)
 
 #include "Common/Random.hlsli"
 #include "ExponentialHeightFog/VolumetricFogCSCommon.hlsli"
@@ -19,47 +75,27 @@ RWTexture3D<float4> LightScattering : register(u0);
 #if defined(LIGHT_LIMIT_FIX)
 #	include "LightLimitFix/LightLimitFix.hlsli"
 
-Texture2DArray<float> EngineLocalShadowMaps : register(t5);
-cbuffer EngineLocalShadowCB : register(b1)
+struct EngineLocalShadowConstants
 {
-	LightLimitFix::LocalShadowData EngineLocalShadows[4];
+	LightLimitFix::LocalShadowData Shadows[4];
 };
+ENGINE_LOCAL_SHADOW_RESOURCES(ORG_RESOURCE)
+// One engine local shadow by index. It is read from the latch buffer by offset: indexing the latched array per
+// thread would make it a private array, which AMD's compiler keeps in scratch memory.
+LightLimitFix::LocalShadowData EngineLocalShadowAt(uint a_index)
+{
+	// LocalShadowData is 112 bytes: a float4x4 and three float4.
+	return OrgLatch_EngineLocalShadow.Load<LightLimitFix::LocalShadowData>(OrgOffset_EngineLocalShadow + 112 * a_index);
+}
 #endif
 #if defined(PHYSICAL_SKY)
-#	include "PhysicalSky/Common.hlsli"
+#	include "Common/PhysicalSky/Common.hlsli"
 #endif
 #define SKYLIGHTING_PROBE_REGISTER t50
-#include "Skylighting/Skylighting.hlsli"
+#include "Common/Skylighting.hlsli"
 
-struct DirectionalShadowLightData
-{
-	column_major float4x4 ShadowProj[2];
-	column_major float4x4 InvShadowProj[2];
-	float2 EndSplitDistances;
-	float2 StartSplitDistances;
-	float DistantEndSplit;
-	uint3 _pad0;
-	column_major float4x4 DistantShadowProj;
-};
-
-StructuredBuffer<DirectionalShadowLightData> DirectionalShadowLights : register(t98);
-
-// 4D PCG hash matching UE's Rand4DPCG32 (jcgt.org/published/0009/03/02/)
-uint4 Rand4DPCG32(int4 p)
-{
-	uint4 v = uint4(p);
-	v = v * 1664525u + 1013904223u;
-	v.x += v.y * v.w;
-	v.y += v.z * v.x;
-	v.z += v.x * v.y;
-	v.w += v.y * v.z;
-	v ^= (v >> 16u);
-	v.x += v.y * v.w;
-	v.y += v.z * v.x;
-	v.z += v.x * v.y;
-	v.w += v.y * v.z;
-	return v;
-}
+// The largest history value the scattering keeps. Above it the integrated volume, in half floats, would overflow.
+static const float kMaxHistoryValue = 65504.0f;
 
 // Matches UE's MakePositiveFinite - ensures no NaN/Inf propagates into history chain
 float4 MakePositiveFinite(float4 v)
@@ -93,7 +129,8 @@ float3 ComputeHistoryVolumeUVAndDepth(float3 positionWS, out bool validHistory, 
 
 	float historyZ = ExponentialHeightFog::ComputeVolumetricNormalizedSlice(previousViewDepth);
 	float3 volumeUV = float3(historyUV, historyZ);
-	validHistory = !any(volumeUV < 0.0f) && !any(volumeUV >= 1.0f);
+	// Written so a NaN coordinate fails too: a NaN would pass "not below 0 and not at or above 1".
+	validHistory = all(volumeUV >= 0.0f) && all(volumeUV < 1.0f);
 	return saturate(volumeUV);
 }
 
@@ -174,7 +211,7 @@ float2 FixupHistoryUV(float2 uv, float previousCellDepth, out bool validHistory)
 	}
 
 	float historyAlpha = VolumetricFogHistoryWeight;
-	[flatten] if (!validHistory || any(historyUV < 0.0f) || any(historyUV >= 1.0f))
+	[flatten] if (!validHistory || !all(historyUV >= 0.0f) || !all(historyUV < 1.0f))
 	{
 		historyAlpha = 0.0f;
 	}
@@ -186,9 +223,9 @@ float2 FixupHistoryUV(float2 uv, float previousCellDepth, out bool validHistory)
 		// Per-voxel random noise matching UE's LightScatteringCS:
 		// Rand4DPCG32(int4(GridCoordinate.xyz, StateFrameIndexMod8 + 8 * SampleIndex))
 		// This decorrelates the jitter pattern across voxels, preventing coherent temporal artifacts
-		uint3 Rand32Bits = Rand4DPCG32(int4(dispatchID.xyz, VolumetricFogStateFrameIndexMod8 + 8 * sampleIndex)).xyz;
+		uint3 Rand32Bits = Random::Rand4DPCG32(int4(dispatchID.xyz, VolumetricFogStateFrameIndexMod8 + 8 * sampleIndex)).xyz;
 		float3 Rand3D = (float3(Rand32Bits) / float(uint(0xffffffff))) * 2.0f - 1.0f;
-		float3 cellOffset = VolumetricFogFrameJitterOffsets[sampleIndex].xyz + VolumetricFogSampleJitterMultiplier * Rand3D;
+		float3 cellOffset = VolumetricFog.FrameJitterOffsets[sampleIndex].xyz + VolumetricFogSampleJitterMultiplier * Rand3D;
 
 		scatteringAndExtinction += ComputeLightScattering(dispatchID, cellOffset);
 	}
@@ -197,9 +234,12 @@ float2 FixupHistoryUV(float2 uv, float previousCellDepth, out bool validHistory)
 	[branch] if (historyAlpha > 0.0f)
 	{
 		float4 history = LightScatteringHistory.SampleLevel(LinearSampler, historyUV, 0);
-		// Sanitize history to prevent NaN/Inf propagation in the temporal chain
+		// A texel that is not finite or is too large is not history. It can only be memory no pass wrote, and the blend
+		// would keep it for thousands of frames.
+		const bool usable = all(isfinite(history)) && all(abs(history) <= kMaxHistoryValue);
+		// Sanitize history to prevent NaN/Inf propagation in the temporal chain. An unusable texel then has weight 0.
 		history = MakePositiveFinite(history);
-		scatteringAndExtinction = lerp(scatteringAndExtinction, history, historyAlpha);
+		scatteringAndExtinction = lerp(scatteringAndExtinction, history, usable ? historyAlpha : 0.0f);
 	}
 
 	LightScattering[dispatchID] = MakePositiveFinite(scatteringAndExtinction);

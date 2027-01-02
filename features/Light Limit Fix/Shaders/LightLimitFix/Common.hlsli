@@ -9,25 +9,35 @@
 
 namespace LightFlags
 {
-	static const uint PortalStrict = (1 << 0);
-	static const uint Shadow = (1 << 1);
-	static const uint Simple = (1 << 2);
-	static const uint ShadowCaster = (1 << 3);
-	static const uint LocalShadow = (1 << 4);
-	static const uint Lightning = (1 << 5);
-	static const uint NoWater = (1 << 6);
-	static const uint ContactShadow = (1 << 7);  // Light darkened by Screen Space Shadows' local contact pass. Mirrors LightLimitFix::LightFlags in LightLimitFix.h
+	static const uint PortalStrict = (1 << 0);   // Mirrors LightFlags::PortalStrict
+	static const uint Shadow = (1 << 1);         // Mirrors LightFlags::Shadow
+	static const uint Simple = (1 << 2);         // Mirrors LightFlags::Simple
+	static const uint ShadowCaster = (1 << 3);   // Mirrors LightFlags::ShadowCaster
+	static const uint LocalShadow = (1 << 4);    // Mirrors LightFlags::LocalShadow
+	static const uint Lightning = (1 << 5);      // Mirrors LightFlags::Lightning
+	static const uint NoWater = (1 << 6);        // Mirrors LightFlags::NoWater
+	static const uint ContactShadow = (1 << 7);  // Mirrors LightFlags::ContactShadow. Light darkened by Screen Space Shadows' local contact pass.
 
-	static const uint Initialised = (1 << 8);
-	static const uint Disabled = (1 << 9);
-	static const uint InverseSquare = (1 << 10);
-	static const uint Linear = (1 << 11);
+	static const uint Initialised = (1 << 8);     // Mirrors LightFlags::Initialised
+	static const uint Disabled = (1 << 9);        // Mirrors LightFlags::Disabled
+	static const uint InverseSquare = (1 << 10);  // Mirrors LightFlags::InverseSquare
+	static const uint Linear = (1 << 11);         // Mirrors LightFlags::Linear
 }
 
 struct ClusterAABB
 {
 	float4 minPoint;
 	float4 maxPoint;
+};
+
+// A frame's values for the cluster shaders. Must match ClusterFrame in LightCulling.cpp.
+struct ClusterFrame
+{
+	float LightsNear;
+	float LightsFar;
+	uint LightCount;
+	uint Pad;
+	uint4 ClusterSize;  // the bound buffers' grid. The dispatches cover it in whole groups, so threads outside it return.
 };
 
 struct LightGrid

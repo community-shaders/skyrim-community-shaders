@@ -21,6 +21,20 @@ struct LinearLighting : Feature
 				T("feature.linear_lighting.key_feature_3", "Makes PBR really work") } };
 	};
 
+	/**
+	* @brief Whether an Effect or particle shader draw sets State::ExtraShaderDescriptors::SourceAlphaBlend, which decodes its alpha: the
+	* alpha property blends by a source alpha that is not premultiplied.
+	* @param a_propertyFlags The shader property's flags.
+	* @param a_alphaFlags The alpha property's flags, 0 without one.
+	*/
+	static constexpr bool DecodesSourceAlpha(std::uint64_t a_propertyFlags, std::uint16_t a_alphaFlags)
+	{
+		using Function = RE::NiAlphaProperty::AlphaFunction;
+		const auto source = static_cast<Function>((a_alphaFlags >> 1) & 0xF), destination = static_cast<Function>((a_alphaFlags >> 5) & 0xF);
+		return !(a_propertyFlags & static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kPremultAlpha)) && (a_alphaFlags & 1u) &&
+		       source == Function::kSrcAlpha && (destination == Function::kInvSrcAlpha || destination == Function::kOne);
+	}
+
 	/** @brief ENABLE_LL is a compile-time define; emit it only when the feature is enabled. */
 	virtual inline std::string_view GetShaderDefineName() override { return "ENABLE_LL"; }
 	virtual inline bool HasShaderDefine(RE::BSShader::Type) override { return IsLinearLightingActive(); }
@@ -105,15 +119,30 @@ struct LinearLighting : Feature
 	bool IsACEScgActive() const { return IsLinearLightingActive() && configuredACEScg; }
 	RE::NiColor SRGBToWorking(RE::NiColor color) const;
 	void SRGBToWorking(float* color) const;
-	RE::NiColor LightColorToWorking(const RE::NiLight* light, bool effect = false) const;
+	/** @brief The working space conversion for a given space, whatever the feature's state. Any thread. */
+	static void SRGBToWorking(float* color, bool acescg);
+	/** @brief The light's colour in the working space; a_diffuse stands for the light's diffuse when given (a published value). */
+	RE::NiColor LightColorToWorking(const RE::NiLight* light, bool effect = false, const RE::NiColor* a_diffuse = nullptr) const;
 	bool IsSunlightOverridden(const RE::NiLight* light) const;
-	/** @brief Whether any light currently carries a working-space sunlight override. */
-	bool HasSunlightOverride() const { return workingSunlight != nullptr; }
 	float GetSunlightScale(const RE::NiLight* light) const;
-	/** @brief The HDR image space's sunlight scale. */
+	/** @brief The HDR image space's sunlight scale, on the game thread. */
 	static float GetSunlightScale();
+	/** @brief Puts a working-space colour into the light in place of the engine's own, which ClearSunlightColor gives back. */
 	void SetSunlightColor(RE::NiLight* light, RE::NiColor color);
-	void ClearSunlightColor(const RE::NiLight* light);
+	void ClearSunlightColor(RE::NiLight* light);
+
+	/** @brief The light's diffuse as the engine set it, whatever override it carries now. */
+	RE::NiColor EngineLightColor(const RE::NiLight* light) const;
+
+	/** @brief The shader manager's ambient values. */
+	struct EngineAmbient
+	{
+		RE::NiTransform directional;
+	};
+	/** @brief The ambient as the engine computes it from its own colours, before any conversion to the working space. */
+	EngineAmbient GetEngineAmbient() const;
+	/** @brief Keeps the unconverted ambient beside the converted one the shader manager holds; none when that one is the engine's. */
+	void SetEngineAmbient(const std::optional<EngineAmbient>& ambient) { engineAmbient = ambient; }
 
 private:
 	void ApplyGameGamma();
@@ -123,6 +152,8 @@ private:
 	bool applyGameGamma = false;
 	const RE::NiLight* workingSunlight = nullptr;
 	RE::NiColor workingSunlightColor{};
+	RE::NiColor engineSunlightColor{};  // workingSunlight's diffuse before the override
+	std::optional<EngineAmbient> engineAmbient;
 
 	bool configuredLinearLighting = false;
 	bool configuredACEScg = false;

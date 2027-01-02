@@ -5,41 +5,40 @@
 // g = linear view depth, clamped to 60000 (half-float range).
 // The sun is covered by Bend (RaymarchCS).
 
-#include "Common/FrameBuffer.hlsli"
-#include "Common/SharedData.hlsli"
-
-#if defined(BLUR)
-Texture2D<float2> TraceTexture : register(t1);
-#endif
-
-#if defined(TERRAIN_BLENDING)
-Texture2D<float> DepthTexture : register(t0);
-#else
-Texture2D<unorm float> DepthTexture : register(t0);
-#endif
-RWTexture2D<float2> Output : register(u0);
+// SharedData's depth is never read here.
+#define ORG_SHARED_CONSTANTS
+#define ORG_HEADER_RESOURCES
+#include "Common/OrgResources.hlsli"
 
 #define MAX_CONTACT_LIGHTS 64  // Mirrors ScreenSpaceShadows::MAX_CONTACT_LIGHTS
 
-struct ContactLight
-{
-	float3 Position;  // Camera-relative
-	float InvRange;   // Shadows reach part of the light's radius
-	float Intensity;
-	float Strength;  // Fades out with distance when there are too many lights
-	float Reach;     // Trace length in units
-	float pad;
-};
+#include "ScreenSpaceShadows/LocalContactConstants.hlsli"
 
-cbuffer LocalContactCB : register(b1)
+#if defined(TERRAIN_BLENDING)
+#	define SCENE_DEPTH_TYPE Texture2D<float>
+#else
+#	define SCENE_DEPTH_TYPE Texture2D<unorm float>
+#endif
+
+// TraceTexture: the trace's result, which only BLUR reads.
+#define LOCAL_CONTACT_RESOURCES(X)                   \
+	X(SHARED, ConstantBuffer, Shared, 0)             \
+	X(LATCH, LocalContactConstants, LocalContact, 1) \
+	X(SRV, SCENE_DEPTH_TYPE, SceneDepth, 0)          \
+	X(SRV, Texture2D<float2>, TraceTexture, 1)       \
+	X(UAV, RWTexture2D<float2>, Output, 0)           \
+	X(UNREAD, Texture2D<float4>, DepthTexture, 17)
+ORG_PUSH_BLOCK(LOCAL_CONTACT_RESOURCES(ORG_HANDLE))
+LOCAL_CONTACT_RESOURCES(ORG_RESOURCE)
+
+#include "Common/FrameBuffer.hlsli"
+#include "Common/SharedData.hlsli"
+
+ContactLight ContactLightAt(uint a_index)
 {
-	float2 FullSize;    // Screen size in pixels, before dynamic resolution
-	float2 OutputSize;  // Dispatched extent: half the render size
-	float Strength;
-	uint LightCount;
-	uint2 pad;
-	ContactLight Lights[MAX_CONTACT_LIGHTS];
-};
+	// Read by offset: a static copy of the list indexed per thread would go to scratch memory on AMD.
+	return OrgLatch_LocalContact.Load<ContactLight>(OrgOffset_LocalContact + 32 + 32 * a_index);
+}
 
 static const float MAX_DISTANCE = 1024.0;  // View depth beyond which the shadows are too small to see. Mirrors ScreenSpaceShadows::CONTACT_MAX_DISTANCE
 static const float FADE_START = 768.0;
@@ -48,14 +47,14 @@ static const uint STEPS = 6;
 // Extent of the trace result. Its texel (x, y) lies on half-resolution texel (2x, 2y).
 float2 TraceSize()
 {
-	return ceil(OutputSize * 0.5);
+	return ceil(LocalContact.OutputSize * 0.5);
 }
 
 #if !defined(BLUR)
 
 float2 RenderSize()
 {
-	return FullSize * FrameBuffer::DynamicResolutionParams1.xy;
+	return LocalContact.FullSize;
 }
 
 // Camera-relative position and normal. Neighbours differ from the centre only in NDC x/y and depth, so their
@@ -74,8 +73,8 @@ float3 ReconstructNormal(int2 pixel, float depth, float4 center, float3 position
 	float4 columnY = float4(m[0][1], m[1][1], m[2][1], m[3][1]) * (-2.0 / RenderSize().y);
 	float4 columnZ = float4(m[0][2], m[1][2], m[2][2], m[3][2]);
 	// Per axis, the neighbour closer in depth lies on the same surface.
-	float4 delta = float4(DepthTexture.Load(int3(pixel + int2(1, 0), 0)), DepthTexture.Load(int3(pixel - int2(1, 0), 0)),
-					   DepthTexture.Load(int3(pixel + int2(0, 1), 0)), DepthTexture.Load(int3(pixel - int2(0, 1), 0))) -
+	float4 delta = float4(SceneDepth.Load(int3(pixel + int2(1, 0), 0)), SceneDepth.Load(int3(pixel - int2(1, 0), 0)),
+					   SceneDepth.Load(int3(pixel + int2(0, 1), 0)), SceneDepth.Load(int3(pixel - int2(0, 1), 0))) -
 	               depth;
 	float2 side = float2(abs(delta.x) < abs(delta.y) ? 1.0 : -1.0, abs(delta.z) < abs(delta.w) ? 1.0 : -1.0);
 	float4 h = center + columnX * side.x + columnZ * (side.x > 0.0 ? delta.x : delta.y);
@@ -107,7 +106,7 @@ float Trace(float3 origin, float3 lightPosition, float reach, float stepOffset)
 		float2 uv = float2(clip.x, -clip.y) / clip.w * 0.5 + 0.5;
 		if (occlusion >= 1.0 || clip.w <= 0.0 || any(uv != saturate(uv)))
 			break;
-		float gap = clip.w - SharedData::GetScreenDepth(DepthTexture.Load(int3(uv * RenderSize(), 0)));
+		float gap = clip.w - SharedData::GetScreenDepth(SceneDepth.Load(int3(uv * RenderSize(), 0)));
 		// Behind the visible surface, but not so deep that the ray passes behind a separate object in front of it.
 		// Both ends are gradual, as is the end of the ray, so shadows have soft edges without extra rays.
 		float minGap = max(0.5, 0.002 * clip.w);
@@ -123,12 +122,13 @@ groupshared uint TileLights[2];  // Bit per light that reaches the bounds
 // How much light i adds to a surface, which decides its share of the rays.
 float GetWeight(uint i, float3 position, float3 normal, out float falloff)
 {
-	float3 toLight = (Lights[i].Position - position) * Lights[i].InvRange;
+	const ContactLight light = ContactLightAt(i);
+	float3 toLight = (light.Position - position) * light.InvRange;
 	falloff = saturate(1.0 - dot(toLight, toLight));
 	// Weighted by angle, as the lighting is: a flickering candle nearly level with a surface lights it little, and
 	// must not switch shadows on and off across it. The margin leaves no lit gaps on the facets of a curved surface.
 	float facing = saturate(dot(normal, toLight) / max(length(toLight), 1e-4) + 0.1);
-	return Lights[i].Intensity * Lights[i].Strength * falloff * falloff * facing;
+	return light.Intensity * light.Strength * falloff * falloff * facing;
 }
 
 // The group has a thread per light: MAX_CONTACT_LIGHTS = 8 * 8.
@@ -142,7 +142,7 @@ float GetWeight(uint i, float3 position, float3 normal, out float falloff)
 	GroupMemoryBarrierWithGroupSync();
 
 	int2 pixel = int2(id * 4);
-	float depth = DepthTexture.Load(int3(pixel, 0));
+	float depth = SceneDepth.Load(int3(pixel, 0));
 	float viewZ = SharedData::GetScreenDepth(depth);
 	bool inside = all(float2(id) < TraceSize());
 	bool traced = inside && viewZ < MAX_DISTANCE;
@@ -161,8 +161,9 @@ float GetWeight(uint i, float3 position, float3 normal, out float falloff)
 	}
 	GroupMemoryBarrierWithGroupSync();
 
-	if (index < LightCount && TileMin.x <= TileMax.x) {
-		float3 toBounds = (clamp(Lights[index].Position, float3(TileMin), float3(TileMax)) - Lights[index].Position) * Lights[index].InvRange;
+	if (index < LocalContact.LightCount && TileMin.x <= TileMax.x) {
+		const ContactLight light = ContactLightAt(index);
+		float3 toBounds = (clamp(light.Position, float3(TileMin), float3(TileMax)) - light.Position) * light.InvRange;
 		if (dot(toBounds, toBounds) < 1.0)
 			InterlockedOr(TileLights[index / 32], 1u << (index % 32));
 	}
@@ -207,7 +208,7 @@ float GetWeight(uint i, float3 position, float3 normal, out float falloff)
 					pick -= weight;
 				}
 			}
-			ContactLight light = Lights[picked];
+			const ContactLight light = ContactLightAt(picked);
 			float3 toLight = light.Position - position;
 			falloff = saturate(1.0 - dot(toLight, toLight) * light.InvRange * light.InvRange);
 			toLight = normalize(toLight);
@@ -219,7 +220,7 @@ float GetWeight(uint i, float3 position, float3 normal, out float falloff)
 			disk *= sqrt((pattern + 0.5) / 16.0) * light.Reach / 6.0;  // bigger fires cast softer shadows
 			float3 target = light.Position + tangent * disk.x + cross(toLight, tangent) * disk.y;
 			float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
-			result.x = Trace(origin, target, light.Reach, stepOffset) * fade * light.Strength * Strength;
+			result.x = Trace(origin, target, light.Reach, stepOffset) * fade * light.Strength * LocalContact.Strength;
 		}
 		else if (inRange)
 		{
@@ -243,7 +244,7 @@ groupshared uint AnyShadow;
 
 	int2 first = int2(group * 4) - 3;
 	int2 last = int2(TraceSize()) - 1;
-	[unroll] for (uint slot = index; slot < 12 * 12; slot += 64)
+	[unroll(3)] for (uint slot = index; slot < 12 * 12; slot += 64)
 	{
 		Texels[slot] = TraceTexture[clamp(first + int2(slot % 12, slot / 12), 0, last)];
 		if (Texels[slot].x > 0.0)
@@ -251,9 +252,9 @@ groupshared uint AnyShadow;
 	}
 	GroupMemoryBarrierWithGroupSync();
 
-	if (any(float2(id) >= OutputSize))
+	if (any(float2(id) >= LocalContact.OutputSize))
 		return;
-	float viewZ = min(SharedData::GetScreenDepth(DepthTexture.Load(int3(id * 2, 0))), 60000.0);  // half-float range
+	float viewZ = min(SharedData::GetScreenDepth(SceneDepth.Load(int3(id * 2, 0))), 60000.0);  // half-float range
 	float2 result = float2(0.0, viewZ);
 	[branch] if (AnyShadow && viewZ < MAX_DISTANCE)
 	{
@@ -277,7 +278,8 @@ groupshared uint AnyShadow;
 			weight += dot(w, 1.0);
 		}
 		// The minimum weight fades lone texels, whose estimate comes from a bad normal on an edge.
-		result.x = weight > 0.0 ? sum / max(weight, 2.0) : -1.0;
+		// select: DXC makes a branch of a scalar ?:, which here costs a third of the pass.
+		result.x = select(weight > 0.0, sum / max(weight, 2.0), -1.0);
 	}
 	Output[id] = result;
 }
