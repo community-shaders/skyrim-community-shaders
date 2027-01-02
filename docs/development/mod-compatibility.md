@@ -86,6 +86,10 @@ if (swf)
 | `BSFadeNode::currentFade`                                           | `SWF_FIELD_FADE` on the fade node                       |
 | A node's child slots, in place                                      | `SWF_FIELD_CHILDREN` on the parent                      |
 
+- **Report hidden bits too.** CS reads some objects' hidden bits back at each update, to repair stores that nobody reported. This is a safety net and does
+  not replace a report. It takes up to some seconds, longer where much is loaded, and never sees a bit that is changed and changed back between two
+  reads. Nothing else is read back this way.
+- **`Write` does nothing when the object already has the value.** After a store of your own, use `NotifyWritten`.
 - **Report after the stores, on the same thread, and before you release what they replaced.** DCLF knows a mesh by its address, and a new mesh can get
   a freed one's address.
 - **An object that is not in the world yet needs no report.** Finish it, then attach it.

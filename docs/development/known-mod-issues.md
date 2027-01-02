@@ -6,9 +6,10 @@ general rules and explains SceneWriterFramework (SWF), which most of these chang
 Most entries come from reading the mod's source or DLL, in the version named, and the fix was not always tried. Keep the mod's own store for when
 `SWF_Connect` returns null. Report on the thread that makes the store, and only for objects that are in the world.
 
-**Hidden bits.** Several mods below hide and show objects with CommonLib's `SetAppCulled`, a plain store that nothing reports. CS finds such a store by
-reading a few hundred objects at each update (`HiddenSweep.h`), so the change shows late, by seconds in a large cell. The fix is the same for all:
-`swf->Write(SWF_WRITE_HIDDEN, object, hidden ? 1 : 0)` in its place.
+**Hidden bits must be reported.** Several mods below hide and show objects with CommonLib's `SetAppCulled`, a plain store that no hook sees. The fix is the
+same for all: `swf->Write(SWF_WRITE_HIDDEN, object, hidden ? 1 : 0)` in its place. CS also scans for such stores, but only as
+[a safety net](./mod-compatibility.md#reporting-writes-through-swf): it finds them late and misses some. So each of these mods still needs the change, and
+"Seen" below says what happens until the scan comes to the object.
 
 ## Mods with an open issue
 
@@ -40,7 +41,7 @@ Body and face morphs, overlays and mapped vertex buffers work. CS finds a morphe
 
 From the source of 1.7.0.
 
-- **Seen:** skin sets, material values, overlay alpha and order, and the actor fade keep an old state. Overlays show and hide late.
+- **Seen:** skin sets, material values, overlay alpha and order, and the actor fade keep an old state. Overlays stay shown or hidden after a change.
 - **Why:** the appliers store into the actor's 3D directly. CS sees only the stores that follow an engine setter, such as those of `MapTint`.
 - **Fix:**
 
@@ -57,9 +58,10 @@ From the source of 1.7.0.
 
 From the source of 1.5.9.
 
-- **Seen:** the left-hand weapon or its scabbard can appear on the back or hip a moment late.
-- **Why:** it attaches the weapon while hidden, and a later task shows it with a plain store (`SetVisible(true)`).
-- **Fix:** `SWF_WRITE_HIDDEN` in `SetVisible`.
+- **Seen:** the left-hand weapon or its scabbard is missing after it is sheathed.
+- **Why:** the weapon is attached while hidden, and a task shows it some updates later with a plain store (`SetVisible(true)` in
+  `Controller::ProcessWeaponDrawnChange`). `GetScabbardNode_Hook` shows the left scabbard the same way.
+- **Fix:** `SWF_WRITE_HIDDEN` in place of `SetVisible`, for showing and hiding.
 
 See also [Mods that CS waits for](#mods-that-cs-waits-for).
 
@@ -67,10 +69,11 @@ See also [Mods that CS waits for](#mods-that-cs-waits-for).
 
 From the source of 1.7.4.
 
-- **Seen:** a display hidden with its "Invisible" option stays for a moment. Switching a display off works at once.
+- **Seen:** a display hidden with its "Invisible" option stays on screen, and one shown again stays missing. Switching a display off works, since that detaches
+  its model.
 - **Why:** displays and skeleton nodes are hidden with plain stores (`ObjectEntryBase::State::SetVisible`, `INodeOverride::ApplyNodeVisibility`,
   `IObjectManager`'s `SetVisible` and `SetHidden`).
-- **Fix:** `SWF_WRITE_HIDDEN` in those. After a node override stores a transform, `NotifyWritten(node, SWF_FIELD_TRANSFORM)`.
+- **Fix:** `SWF_WRITE_HIDDEN` in all of those. After a node override stores a transform, `NotifyWritten(node, SWF_FIELD_TRANSFORM)`.
 
 See also [Mods that CS waits for](#mods-that-cs-waits-for).
 
@@ -78,7 +81,7 @@ See also [Mods that CS waits for](#mods-that-cs-waits-for).
 
 From the source of 1.3.8.
 
-- **Seen:** hair shows through the helmet, or comes and goes late.
+- **Seen:** hair shows through the helmet, or stays shown or hidden after a change.
 - **Why:** the face morph puts the hair's positions back whenever the face moves. The mod pushes them in again from its hook on
   `BSFaceGenNiNode::OnVisible`, which never runs here, since CS does the culling. Its buffer swaps and hidden bits are plain stores.
 - **Fix:**
@@ -91,7 +94,7 @@ From the source of 1.3.8.
 
 From the source of 4.0.2.
 
-- **Seen:** markers appear and go one after the other, over some seconds.
+- **Seen:** markers stay hidden after they are switched on, and stay on screen after they are switched off. The scan then changes them one after the other.
 - **Why:** it shows and hides them with `SetAppCulled` and `CullNode`, which are plain stores.
 - **Fix:**
     1. `SWF_WRITE_HIDDEN` in `Utils::CullNode`. Its last branch hides or shows a whole tree, so walk that with
@@ -103,8 +106,8 @@ From the source of 4.0.2.
 
 From the source of 1.1-Hotfix.
 
-- **Seen:** a candle or lantern can appear late, with its flame floating alone until then. A flame or glow can outlast its candle. The wax of an unlit
-  candle can keep glowing.
+- **Seen:** a candle or lantern can be missing after it loads, with its flame floating alone. A flame or glow can stay after its candle goes out, or stay
+  missing after it is lit. The wax of an unlit candle can keep glowing.
 - **Why:** it hides a model while it loads and shows it once prepared (`QueueLoaded`, `ProcessLoaded`), with plain stores. It darkens the wax by storing
   `emissiveMult` and the emissive colour.
 - **Fix:** `SWF_WRITE_HIDDEN` for every `SetAppCulled` on an object in the world. After the emissive stores (`Piece::Set`, `SceneManager.cpp`),
