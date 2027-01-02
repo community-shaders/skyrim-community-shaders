@@ -53,7 +53,7 @@ bool Effect::Load()
 		}
 	}
 
-	auto findIniKey = [&](const std::string& key) -> const std::string& {
+	auto findIniKey = [&](const std::string& key) -> std::string {
 		// Save writes the literal key. Only fall back to a different dot spacing when that key is absent.
 		auto [first, last] = normalizedIniKeys.equal_range(NormalizeIniKey(key));
 		for (auto it = first; it != last; ++it)
@@ -76,7 +76,7 @@ bool Effect::Load()
 			int numComponents = (uiVar.type == UIVariableType::Float2) ? 2 : (uiVar.type == UIVariableType::Float3) ? 3 :
 			                                                                                                          4;
 			for (int i = 0; i < numComponents; ++i) {
-				const auto& realKey = findIniKey(iniKey + kComponentSuffixes[i]);
+				const auto realKey = findIniKey(iniKey + kComponentSuffixes[i]);
 				std::vector<char> valueBuffer(1024);
 				DWORD result = GetPrivateProfileStringA(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
 				if (result > 0) {
@@ -87,7 +87,7 @@ bool Effect::Load()
 			}
 			uiVar.value.SetFloatVector(uiVar.vectorValue);
 		} else {
-			const auto& realKey = findIniKey(iniKey);
+			const auto realKey = findIniKey(iniKey);
 			std::vector<char> valueBuffer(1024);
 			DWORD result = GetPrivateProfileStringA(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
 			if (result > 0) {
