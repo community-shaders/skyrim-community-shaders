@@ -1,11 +1,11 @@
 // Developer Tools: RenderDoc, Nsight Perf and devbench in one feature. The tools are the RenderDoc and
-// RemoteControl components; this file drives their lifecycle and lays out the panel as three cards
-// that pick which tool's panel shows below them.
+// RemoteControl components; this file drives their lifecycle and lays out the panel as cards, one per
+// tool in this build, that pick which tool's panel shows below them.
 
 #include "Features/DeveloperTools.h"
 
 #include "Features/RemoteControl.h"
-#include "Features/RemoteControl/NvPerf.h"
+#include "Features/RemoteControl/GpuCounters.h"
 #include "Features/RenderDoc.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
@@ -24,14 +24,16 @@
 
 #define I18N_KEY_PREFIX "feature.developer_tools."
 
-DeveloperTools* DeveloperTools::GetSingleton()
+bool DeveloperTools::IsBuilt(Tool a_tool)
 {
-	return &globals::features::developerTools;
-}
-
-void DeveloperTools::Load()
-{
-	globals::features::renderDoc.Load();
+	switch (a_tool) {
+	case Tool::NsightPerf:
+		return GpuCounters::GetDeviceInfo().built;
+	case Tool::DevBench:
+		return RemoteControl::IsDevBenchBridgeBuilt();
+	default:
+		return true;
+	}
 }
 
 void DeveloperTools::DataLoaded()
@@ -72,8 +74,10 @@ std::vector<Feature::SettingSearchEntry> DeveloperTools::GetSettingsSearchEntrie
 	const auto& renderDoc = globals::features::renderDoc;
 	if (renderDoc.enableRenderDocCapture && renderDoc.IsAvailable())
 		entries.push_back({ "capture_frames", T("feature.renderdoc.capture_frames", "Capture Frames"), "RenderDoc Capture Frames", select(Tool::RenderDoc) });
-	entries.push_back({ "nsight", T(TKEY("nsight"), "Nsight Perf"), "NvPerf GPU counters", select(Tool::NsightPerf) });
-	entries.push_back({ "devbench", T(TKEY("devbench"), "devbench"), T(TKEY("devbench_blurb"), "Drive Community Shaders from AI assistants over MCP and REST."), select(Tool::DevBench) });
+	if (IsBuilt(Tool::NsightPerf))
+		entries.push_back({ "nsight", T(TKEY("nsight"), "Nsight Perf"), "NvPerf GPU counters", select(Tool::NsightPerf) });
+	if (IsBuilt(Tool::DevBench))
+		entries.push_back({ "devbench", T(TKEY("devbench"), "devbench"), T(TKEY("devbench_blurb"), "Drive Community Shaders from AI assistants over MCP and REST."), select(Tool::DevBench) });
 	return entries;
 }
 
@@ -87,9 +91,6 @@ void DeveloperTools::DrawSettings()
 	const auto& palette = Menu::GetSingleton()->GetTheme().StatusPalette;
 	auto& renderDoc = globals::features::renderDoc;
 	auto& remoteControl = globals::features::remoteControl;
-
-	ImGui::TextWrapped("%s", T(TKEY("intro"), "Tools for capturing, profiling and remotely driving Community Shaders. Pick a tool to open its settings."));
-	ImGui::Spacing();
 
 	// RenderDoc: the status line's action moves it to the next state, or captures once it is running
 	std::array<Util::OptionCardContent, static_cast<size_t>(Tool::Count)> cards{};
@@ -122,21 +123,17 @@ void DeveloperTools::DrawSettings()
 	}
 
 	// Nsight Perf. Probe() loads the profiler library once; later calls are cheap.
-	NvPerf::Probe();
-	const auto device = NvPerf::GetDeviceInfo();
+	GpuCounters::Probe();
+	const auto device = GpuCounters::GetDeviceInfo();
 	remoteControl.UpdateNvPerfHistory();
-	const auto nvperfState = NvPerf::GetStatus().state;
-	const bool nvperfBusy = nvperfState == NvPerf::CaptureState::Waiting || nvperfState == NvPerf::CaptureState::Capturing ||
-	                        nvperfState == NvPerf::CaptureState::Decoding;
+	const auto nvperfState = GpuCounters::GetStatus().state;
+	const bool nvperfBusy = nvperfState == GpuCounters::CaptureState::Waiting || nvperfState == GpuCounters::CaptureState::Capturing ||
+	                        nvperfState == GpuCounters::CaptureState::Decoding;
 	auto& nvperfCard = cards[static_cast<size_t>(Tool::NsightPerf)];
 	nvperfCard.icon = ICON_TI_CHART_BAR;
 	nvperfCard.title = T(TKEY("nsight"), "Nsight Perf");
 	nvperfCard.description = T(TKEY("nsight_blurb"), "NVIDIA GPU hardware counters per render pass.");
-	if (!device.built) {
-		nvperfCard.status = T(TKEY("nvperf_not_built"), "Not in this build");
-		nvperfCard.statusColor = palette.Disable;
-		nvperfCard.unavailable = true;
-	} else if (!device.gpuSupported) {
+	if (!device.gpuSupported) {
 		nvperfCard.status = T(TKEY("nvperf_unsupported"), "GPU not supported");
 		nvperfCard.statusColor = palette.Warning;
 		nvperfCard.unavailable = true;
@@ -161,11 +158,7 @@ void DeveloperTools::DrawSettings()
 	const std::string devbenchConnected = devbenchPort > 0 ?
 	                                          std::vformat(T(TKEY("devbench_connected_port"), "Connected on port {}"), std::make_format_args(devbenchPort)) :
 	                                          std::string(T(TKEY("devbench_connected"), "Connected"));
-	if (!RemoteControl::IsDevBenchBridgeBuilt()) {
-		devbenchCard.status = T(TKEY("devbench_not_built"), "Not in this build");
-		devbenchCard.statusColor = palette.Disable;
-		devbenchCard.unavailable = true;
-	} else if (devbenchPresent) {
+	if (devbenchPresent) {
 		devbenchCard.status = devbenchConnected.c_str();
 		devbenchCard.statusColor = palette.SuccessColor;
 		if (devbenchPort > 0) {
@@ -184,22 +177,30 @@ void DeveloperTools::DrawSettings()
 		selectionInitialized = true;
 		if (renderDocActive)
 			selectedTool = Tool::RenderDoc;
-		else if (devbenchPresent)
+		else if (devbenchPresent && IsBuilt(Tool::DevBench))
 			selectedTool = Tool::DevBench;
 	}
 
-	// Every card takes the tallest one's height so the row lines up
+	std::vector<Tool> tools;
+	for (size_t i = 0; i < cards.size(); ++i)
+		if (IsBuilt(static_cast<Tool>(i)))
+			tools.push_back(static_cast<Tool>(i));
+
+	// Every card takes the tallest one's height so the row lines up. A build with one tool shows its panel alone.
 	std::optional<Tool> actionTool;
-	if (ImGui::BeginTable("##DeveloperToolCards", static_cast<int>(Tool::Count), ImGuiTableFlags_SizingStretchSame)) {
-		const float cellWidth = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().CellPadding.x * 2.0f * cards.size()) / cards.size();
+	if (tools.size() > 1) {
+		ImGui::TextWrapped("%s", T(TKEY("intro"), "Tools for capturing, profiling and remotely driving Community Shaders. Pick a tool to open its settings."));
+		ImGui::Spacing();
+	}
+	if (tools.size() > 1 && ImGui::BeginTable("##DeveloperToolCards", static_cast<int>(tools.size()), ImGuiTableFlags_SizingStretchSame)) {
+		const float cellWidth = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().CellPadding.x * 2.0f * tools.size()) / tools.size();
 		float height = 0.0f;
-		for (const auto& card : cards)
-			height = std::max(height, Util::OptionCardHeight(card, cellWidth));
-		for (size_t i = 0; i < cards.size(); ++i) {
+		for (const auto tool : tools)
+			height = std::max(height, Util::OptionCardHeight(cards[static_cast<size_t>(tool)], cellWidth));
+		for (const auto tool : tools) {
 			ImGui::TableNextColumn();
-			ImGui::PushID(static_cast<int>(i));
-			const auto tool = static_cast<Tool>(i);
-			const auto click = Util::OptionCard("##ToolCard", cards[i], selectedTool == tool, ImVec2(0.0f, height));
+			ImGui::PushID(static_cast<int>(tool));
+			const auto click = Util::OptionCard("##ToolCard", cards[static_cast<size_t>(tool)], selectedTool == tool, ImVec2(0.0f, height));
 			if (click != Util::OptionCardClick::None)
 				selectedTool = tool;
 			if (click == Util::OptionCardClick::Action)
@@ -222,7 +223,7 @@ void DeveloperTools::DrawSettings()
 			break;
 		case Tool::NsightPerf:
 			if (nvperfBusy)
-				NvPerf::CancelCapture();
+				GpuCounters::CancelCapture();
 			else
 				remoteControl.RequestNvPerfCapture();
 			break;
@@ -237,9 +238,11 @@ void DeveloperTools::DrawSettings()
 		}
 	}
 
-	ImGui::Spacing();
-	ImGui::Separator();
-	ImGui::Spacing();
+	if (tools.size() > 1) {
+		ImGui::Spacing();
+		ImGui::Separator();
+		ImGui::Spacing();
+	}
 
 	switch (selectedTool) {
 	case Tool::RenderDoc:

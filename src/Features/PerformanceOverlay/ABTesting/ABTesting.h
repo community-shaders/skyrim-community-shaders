@@ -1,110 +1,92 @@
 #pragma once
-#include "ABTestAggregator.h"
 #include "Utils/FileSystem.h"
+
 #include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <optional>
 #include <vector>
 
+/** @brief The frame times an A/B test sampled: variant A is the saved configuration (USER), B the tested one (TEST). */
+struct ABResults
+{
+	struct Sample
+	{
+		float frameMs = 0.0f;
+		float passesMs = 0.0f;  // the GPU time of our passes
+	};
+	struct Variant
+	{
+		std::vector<Sample> samples;
+		std::uint32_t excluded = 0;
+		float seconds = 0.0f;
+	};
+	Variant a, b;
+
+	/** @brief Takes a frame, or only counts it when it is an outlier: a shader compile or the settings' load at a swap. */
+	void Add(Variant& a_variant, Sample a_sample);
+
+private:
+	std::vector<float> recent;  // the last frame times of both variants, outliers included
+};
+
 /**
- * @brief Manages A/B testing of feature configurations for performance comparison.
- *
- * Automatically swaps between two configuration snapshots (USER and TEST) at a
- * configurable interval, collecting per-frame draw call timing data through the
- * ABTestAggregator. Both snapshots are held in memory to avoid disk I/O during swaps.
+ * @brief Compares two configurations: swaps between them every few seconds and samples each one's frame times.
+ * Both are kept in memory, so a swap doesn't read a file.
  */
 class ABTestingManager
 {
 public:
-	/** @brief Returns the global singleton instance. */
 	static ABTestingManager* GetSingleton();
 
-	/**
-	 * @brief Sets the swap interval for A/B testing.
-	 * @param interval Number of seconds between variant swaps.
-	 */
-	void SetTestInterval(uint32_t interval);
+	bool IsEnabled() const { return enabled; }
 
-	/** @brief Returns the current swap interval in seconds. */
-	uint32_t GetTestInterval() const { return testInterval; }
-
-	/** @brief Returns true if A/B testing is currently running. */
-	bool IsEnabled() const { return abTestingEnabled; }
-
-	/** @brief Returns true if the TEST (variant B) configuration is currently active. */
-	bool IsUsingTestConfig() const { return usingTestConfig; }
-
-	/**
-	 * @brief Starts A/B testing.
-	 *
-	 * Snapshots the current settings as variant B (TEST), loads and snapshots
-	 * the saved user settings as variant A (USER), then begins the test cycle
-	 * starting with variant B.
-	 */
-	void Enable();
-
-	/**
-	 * @brief Stops A/B testing and restores the TEST configuration.
-	 *
-	 * Loads the variant B (TEST) snapshot back into the active state so the
-	 * user returns to the settings they had when testing was enabled.
-	 */
-	void Disable();
-
-	/**
-	 * @brief Per-frame update that handles timed variant swapping.
-	 *
-	 * Checks elapsed time since the last swap and, when the interval expires,
-	 * toggles between USER and TEST configuration snapshots (in-memory, no disk I/O).
-	 */
+	/** @brief Once a drawn frame: swaps the variants when their time is over, and samples the frame. */
 	void Update();
 
-	/** @brief Draws the ImGui A/B test interval slider in the settings panel. */
+	/** @brief The interval slider, which starts and ends the test. */
 	void DrawSettingsUI();
 
-	/** @brief Draws the in-game overlay showing the active variant and remaining swap time. */
+	/** @brief The small window with the variant in use, its remaining time and what the two differ in. */
 	void DrawOverlayUI();
 
-	/** @brief Returns a mutable reference to the underlying test data aggregator. */
-	ABTestAggregator& GetAggregator() { return aggregator; }
-
-	/** @brief Returns true if both USER and TEST configuration snapshots are available. */
-	bool HasCachedSnapshots() const { return hasTestSnapshot && hasUserSnapshot; }
-
-	/** @brief Returns the cached USER (variant A) configuration snapshot. */
-	const nlohmann::json& GetUserSnapshot() const { return userConfigSnapshot; }
-
-	/** @brief Returns the cached TEST (variant B) configuration snapshot. */
-	const nlohmann::json& GetTestSnapshot() const { return testConfigSnapshot; }
-
-	/**
-	 * @brief Returns a human-readable list of setting differences between USER and TEST.
-	 * @return Vector of formatted strings in "path: oldValue -> newValue" form.
-	 */
-	std::vector<std::string> GetConfigDifferencesForDisplay() const;
-
-	/**
-	 * @brief Returns structured diff entries between the USER and TEST snapshots.
-	 * @param epsilon Floating-point comparison tolerance for detecting changes.
-	 * @return Vector of SettingsDiffEntry describing each changed setting.
-	 */
-	std::vector<SettingsDiffEntry> GetConfigDiffEntries(float epsilon = 0.0001f) const;
-
-	/** @brief Discards both cached configuration snapshots. Called when overlay results are cleared. */
-	void ClearCachedSnapshots();
+	/** @brief The comparison, inside the performance overlay's window. Nothing until both variants have samples. */
+	void DrawResults();
 
 private:
-	uint32_t testInterval = 0;
-	bool abTestingEnabled = false;
-	bool usingTestConfig = false;
-	LARGE_INTEGER timingFrequency = { 0 };
-	LARGE_INTEGER lastTestSwitch = { 0 };
-	ABTestAggregator aggregator;
+	/** @brief Tests the current settings (B) against the saved ones (A), starting with B. */
+	void Enable();
+	/** @brief Ends the test and goes back to the settings it started with (B). */
+	void Disable();
+	void Use(bool a_test);
+	void Summarise();
+	float SecondsLeft() const;
 
-	// In-memory storage for both variants to avoid disk I/O during swapping
-	nlohmann::json testConfigSnapshot;
-	nlohmann::json userConfigSnapshot;
-	bool hasTestSnapshot = false;
-	bool hasUserSnapshot = false;
+	int interval = 0;  // seconds a variant runs, 0 while off
+	bool enabled = false;
+	bool usingTest = false;
+	std::int64_t lastSwap = 0;  // Util::ClockTicks
 
-	// Track what changed between USER and TEST configs
-	std::vector<std::string> GetConfigDifferences() const;
+	nlohmann::json userSettings;
+	nlohmann::json testSettings;
+	std::vector<SettingsDiffEntry> differences;
+
+	ABResults results;
+
+	struct Summary
+	{
+		struct Times
+		{
+			float meanA = 0.0f, meanB = 0.0f;
+			float medianA = 0.0f, medianB = 0.0f;
+		};
+		Times passes;
+		Times frame;
+		std::uint32_t valid = 0;
+		std::uint32_t excluded = 0;
+		float seconds = 0.0f;
+	};
+	/// Made at each swap and at the end, so the frames in between don't pay for it.
+	std::optional<Summary> summary;
+	bool showDifferences = false;
 };

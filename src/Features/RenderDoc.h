@@ -1,8 +1,10 @@
 #pragma once
 
+#include "Utils/FileLane.h"
+
+#include <atomic>
 #include <chrono>
 #include <filesystem>
-#include <mutex>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
@@ -21,7 +23,7 @@ struct CaptureFileInfo
 {
 	std::string filename;
 	std::string sizeStr;
-	uint64_t fileSize;
+	uint64_t fileSize = 0;
 	std::filesystem::file_time_type lastWriteTime;
 	std::filesystem::path fullPath;
 	bool deletionFailed = false;
@@ -40,20 +42,16 @@ public:
 	bool IsAvailable() const { return renderDocApi != nullptr; }
 	/** @brief True when renderdoc.dll is in the process, whether loaded by CS or injected by the RenderDoc UI. */
 	static bool IsLoaded();
-	void TriggerCapture();
-	/** @brief Captures with the configured frame count after checking disk space, as the panel's button does. @return False when it could not start. */
-	bool CaptureNow() { return TriggerConfiguredCapture(); }
-	/** @brief Turns capture on or off for the next start, forcing frame annotations on while it is on and restoring them after. */
-	void SetCaptureEnabled(bool a_enabled);
-	void TriggerMultiFrameCapture(uint32_t a_frameCount);
+	/** @brief Render thread. Captures the next frames, one file each. Each file's comments get a_userComments after the automatic ones. */
+	void TriggerCapture(uint32_t a_frameCount = 1, std::string_view a_userComments = {});
+	/** @brief Render thread. Captures with the configured frame count after checking disk space. @return False when it could not start. */
+	bool CaptureNow();
+	/** @brief Render thread, once a frame: writes the comments of the captures RenderDoc finished since. */
+	void Poll();
+	/** @brief For the next start. */
+	void SetCaptureEnabled(bool a_enabled) { enableRenderDocCapture = a_enabled; }
 	bool HandleCaptureHotkey(uint32_t a_vkKey);
-	void SetCaptureFilePathTemplate(const std::string& a_template);
-	std::string GetCapturesDirectory() const;
-	std::string GetCapturePath(uint32_t a_index);
-	uint32_t GetNumCaptures() const;
 	void ClearFrameCaptures();
-	void SetPendingCaptureComments(std::string a_comments);
-	void ApplyPendingCaptureComments(uint32_t a_index);
 
 	// Lifecycle and UI, driven by DeveloperTools
 	/** @brief Renders the RenderDoc tab of the Developer Tools panel. */
@@ -61,30 +59,31 @@ public:
 	void RestoreDefaultSettings();
 	void LoadSettings(json& o_json);
 	void SaveSettings(json& o_json);
-	/** @brief Loads renderdoc.dll when capture is enabled. Called from DeveloperTools::Load. */
+	/** @brief Loads renderdoc.dll when capture is enabled. Called once the settings are read, before the D3D imports are captured. */
 	void Load();
 
 	// Helper methods
 	std::filesystem::path GetCapturesPath() const;
 	std::filesystem::path GetRenderDocDllPath() const;
-	std::string BuildAutomaticCaptureComments(const std::string& userComments) const;
-	void ApplyAutomaticCommentsToNewCaptures();
+	/** @brief The versions of the game and Community Shaders, the loaded features, then a_userComments. */
+	static std::string BuildCaptureComments(const std::string& a_userComments);
 	void ClearFailedDeletions();
 
 	/** @brief True when the RenderDoc warning should be drawn in the overlay: RenderDoc is loaded and the user has not hidden it. */
 	bool ShouldShowOverlay() const { return IsAvailable() && !hideOverlay; }
 
 private:
-	bool TriggerConfiguredCapture(bool a_checkDiskSpace = true);
 	uint32_t GetCaptureFrameCount() const;
 	void SetCaptureFrameCount(uint32_t a_frameCount);
 	uint64_t GetRequiredCaptureSpaceBytes() const;
-	bool HasSufficientDiskSpaceForConfiguredCapture(uint64_t* a_requiredSpaceBytes = nullptr) const;
+	bool HasSufficientDiskSpaceForConfiguredCapture() const;
 
 	// Cache management for capture files
+	/** @brief Lists the files again on a worker. The list on screen stays until GetCachedCaptureFiles takes the new one. */
 	void RefreshCaptureFileCache();
 	const std::vector<CaptureFileInfo>& GetCachedCaptureFiles();
-	void InvalidateCaptureCache();  // Force cache refresh
+	/** @brief Any thread. The next GetCachedCaptureFiles lists the files again. */
+	void InvalidateCaptureCache();
 
 public:
 	RenderDoc() = default;
@@ -100,9 +99,10 @@ public:
 	void* renderDocModule = nullptr;
 	RENDERDOC_API_1_7_0* renderDocApi = nullptr;
 
-	// Pending comments to attach to the next capture (applied when a new capture is detected)
-	std::string pendingCaptureComments;
-	mutable std::mutex pendingCommentsMutex;
+	// The user's comments for the next userCommentCaptures captures.
+	std::string userComments;
+	uint32_t userCommentCaptures = 0;
+	uint32_t commentedCaptures = 0;  // captures whose comments are written
 
 	// RenderDoc capture enable setting
 	bool enableRenderDocCapture = false;
@@ -111,13 +111,12 @@ public:
 	/** @brief Hides the RenderDoc warning in the overlay. Session-only: deliberately never saved or loaded, so it resets on every launch. */
 	bool hideOverlay = false;
 
-	// Track the last capture count we've processed for automatic comments
-	uint32_t lastCaptureCount = 0;
-
 	// Cache for capture file information to avoid frequent filesystem access
 	std::vector<CaptureFileInfo> cachedCaptureFiles;
 	std::chrono::steady_clock::time_point cacheLastUpdate;
 	bool cacheValid = false;
+	std::atomic<bool> captureFilesChanged{ false };
+	Util::FileRead<std::vector<CaptureFileInfo>> captureFileRead;
 
 	// Track files that failed to delete for UI feedback
 	std::unordered_map<std::filesystem::path, std::string> failedDeletions;
