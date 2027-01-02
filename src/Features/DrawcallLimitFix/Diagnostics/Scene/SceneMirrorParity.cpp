@@ -30,6 +30,7 @@ namespace DCLF::Diagnostics
 		struct MirrorProbeRequest
 		{
 			std::vector<RE::NiPointer<RE::BSGeometry>> geometries;
+			std::uint32_t session = 0;
 		};
 
 		/** @brief A slice captured live, with each record's owning reference form ID, 0 above any reference's root. */
@@ -40,6 +41,7 @@ namespace DCLF::Diagnostics
 			// Sorted. The engine hides and shows these nodes around views within a frame, so their hidden bit is not compared.
 			std::vector<const void*> frameLocalHidden;
 			std::size_t left = 0;  // the slice's geometries the time budget left out
+			std::uint32_t session = 0;
 		};
 
 		/** @brief The coordinator's, but for what passes to and from the game half. */
@@ -54,6 +56,8 @@ namespace DCLF::Diagnostics
 			RenderGraph::Frame::EventQueue<std::shared_ptr<MirrorProbeRequest>, 16> probeRequests;
 			org::async::LatestSlot<MirrorProbe> probePosted;
 			bool probeAwaited = false;  // from the request until its probe is compared
+			// Counts the times the monitor was turned on. A probe asked for before the last one may be older than events that are forgotten.
+			std::uint32_t session = 0;
 			struct Pending
 			{
 				std::uint8_t type = 0;
@@ -222,7 +226,7 @@ namespace DCLF::Diagnostics
 		{
 			// Taken before the drains, so every event older than its capture is in this batch or an earlier one.
 			auto& m = MirrorState();
-			if (auto posted = m.probePosted.Take())
+			if (auto posted = m.probePosted.Take(); posted && posted->session == m.session)
 				m.batchProbe = std::move(posted);
 		}
 
@@ -244,6 +248,7 @@ namespace DCLF::Diagnostics
 			m.probeFrame = sceneFrame;
 			constexpr std::size_t kSlice = 256;
 			auto request = std::make_shared<MirrorProbeRequest>();
+			request->session = m.session;
 			request->geometries.reserve(std::min(kSlice, tracked.size()));
 			auto it = tracked.begin() + static_cast<std::ptrdiff_t>(std::min(m.probeCursor, tracked.size()));
 			for (std::size_t n = 0; n < std::min(kSlice, tracked.size()); ++n, ++it) {
@@ -267,6 +272,7 @@ namespace DCLF::Diagnostics
 				m.batchProbe.reset();
 				(void)m.probePosted.Take();
 				m.probeAwaited = false;
+				++m.session;
 				m.eventFields.clear();
 				return;
 			}
@@ -301,6 +307,7 @@ namespace DCLF::Diagnostics
 			DCLF_ZONE("CS.DCLF.Ingest.ProbeMirror");
 			// Each geometry's records and its ancestors' up to the world root, once each. The owner is the nearest reference above.
 			auto probe = std::make_unique<MirrorProbe>();
+			probe->session = request->session;
 			auto& records = probe->records;
 			{
 				std::vector<std::pair<const RE::NiAVObject*, bool>> cullHidden;

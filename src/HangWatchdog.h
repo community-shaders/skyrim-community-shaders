@@ -19,10 +19,10 @@ namespace HangWatchdog
 	void Start();
 
 	/**
-	 * @brief Any thread: no more reports, for an error box that holds the render thread until the player closes the game. False: reports again.
-	 * @return Whether there were none before.
+	 * @brief Any thread: no more reports, for an error box that holds the render thread until the player closes the game. False takes one such call
+	 * back: there are reports again once every caller has.
 	 */
-	bool Ignore(bool a_ignore = true);
+	void Ignore(bool a_ignore = true);
 
 	/** @brief Render thread. */
 	void OnPresent();

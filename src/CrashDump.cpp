@@ -363,7 +363,7 @@ namespace CrashDump
 				Sleep(50);
 			}
 			// The frames stop because of the crash, so they are not a hang.
-			const bool ignoredBefore = HangWatchdog::Ignore();
+			HangWatchdog::Ignore();
 			if (a_exception && a_exception->ExceptionRecord && !unhandledReported.exchange(true)) {
 				const auto& record = *a_exception->ExceptionRecord;
 				const bool overflow = record.ExceptionCode == EXCEPTION_STACK_OVERFLOW;
@@ -385,11 +385,13 @@ namespace CrashDump
 			else if (previousFilter)
 				result = previousFilter(a_exception);
 			// A filter has the thread go on, so the process lives and the next crash is handled like the first.
-			if (result == EXCEPTION_CONTINUE_EXECUTION && outermost) {
-				passedOn.store(false);
-				unhandledReported.store(false);
-				HangWatchdog::Ignore(ignoredBefore);
-				crashingThread.store(0);
+			if (result == EXCEPTION_CONTINUE_EXECUTION) {
+				HangWatchdog::Ignore(false);
+				if (outermost) {
+					passedOn.store(false);
+					unhandledReported.store(false);
+					crashingThread.store(0);
+				}
 			}
 			return result;
 		}

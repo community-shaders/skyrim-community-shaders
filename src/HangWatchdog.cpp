@@ -31,7 +31,7 @@ namespace HangWatchdog
 		constexpr std::size_t kKeptReports = 6;      // files on disk
 
 		std::atomic<bool> started{ false };
-		std::atomic<bool> ignored{ false };                  // Ignore: the process is ending
+		std::atomic<int> ignored{ 0 };                       // Ignore's callers that want no reports: the process is ending
 		std::atomic<bool> watching{ false };                 // its settings are read: the beats count
 		std::atomic<std::uint64_t> lastBeat{ 0 };            // Util::AwakeMs() at the last Present; 0 before the first after Start
 		std::atomic<std::uint32_t> renderThread{ 0 };        // the thread of the last Present
@@ -308,9 +308,9 @@ namespace HangWatchdog
 		watching.store(true, std::memory_order_release);
 	}
 
-	bool Ignore(bool a_ignore)
+	void Ignore(bool a_ignore)
 	{
-		return ignored.exchange(a_ignore, std::memory_order_relaxed);
+		ignored.fetch_add(a_ignore ? 1 : -1, std::memory_order_relaxed);
 	}
 
 	void OnPresent()
