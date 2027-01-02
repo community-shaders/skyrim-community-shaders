@@ -76,7 +76,7 @@ namespace StreamlineDetail
 		std::array<std::atomic<uint32_t>, kSimFrames> simFrameId{};
 		// The render thread: the frame id its Reflex sleep used, taken by the render frame that follows (0: none).
 		std::atomic<uint32_t> sleptRenderFrameId = { 0 };
-		// Reflex sleeps each frame: low-latency mode or a frame limit is set (UpdateReflex).
+		// Reflex sleeps each frame: it accepted the options wanted now, and they have its low-latency mode or a frame limit (UpdateReflex).
 		std::atomic<bool> reflexSleeps = { false };
 
 		// The options Reflex last accepted: mode, frame limit in microseconds, markers.
@@ -101,6 +101,9 @@ namespace StreamlineDetail
 
 		// Why the frame has no frame generation inputs, or null once they are queued. A string literal. Render thread.
 		const char* inputsSkipped = "no frame has begun";
+		// Streamline refused the inputs recorded last. Recording is later than the queue, maybe on a worker, so the present may show this a
+		// frame late.
+		std::atomic<bool> inputsRefused{ false };
 		// The last frame whose inputs were queued. Render thread.
 		uint32_t inputsFrame = UINT32_MAX;
 	};

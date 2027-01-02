@@ -7,10 +7,12 @@
 #include "../../RenderGraph/Native/Native.h"
 #include "../../RenderGraph/RenderGraphRuntime.h"
 #include "../../State.h"
+#include "../../Utils/Logging.h"
 #include "UpscalingPasses.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <span>
 #include <utility>
 
@@ -153,24 +155,38 @@ namespace
 			return "DLSS-G has not presented with its mode on yet";
 
 		auto record = [&spec, frame, sizes = Streamline::Sizes::Current()](void* a_list, std::span<const RenderGraph::Engine::Native::ExternalImageInfo> a_infos) {
-			const ImageTags tags(a_infos, spec.tags, sizes);
-			if (const sl::Result result = tags.Set(TokenOf(frame), spec.viewport, a_list); result != sl::Result::eOk) {
-				logger::error("[Streamline] slSetTagForFrame failed for {} (result {})", spec.label, static_cast<int>(result));
+			const auto refuse = [&spec](const char* a_call, sl::Result a_result) {
+				// A card or driver that refuses them does so in every frame. Never destroyed: a late recording may use it while the process ends.
+				static auto* s_refusals = new Util::ReasonLog("[Streamline] frame generation's inputs are refused", spdlog::level::err);
+				s_refusals->Report(fmt::format("{} failed for {} (result {})", a_call, spec.label, static_cast<int>(a_result)));
+				g_sl.inputsRefused.store(true, std::memory_order_release);
 				return false;
-			}
-			if (!spec.evaluates)
+			};
+			const auto accept = [] {
+				g_sl.inputsRefused.store(false, std::memory_order_release);
 				return true;
+			};
+			const ImageTags tags(a_infos, spec.tags, sizes);
+			if (const sl::Result result = tags.Set(TokenOf(frame), spec.viewport, a_list); result != sl::Result::eOk)
+				return refuse("slSetTagForFrame", result);
+			if (!spec.evaluates)
+				return accept();
 			const sl::BaseStructure* inputs[] = { &spec.viewport };
 			const sl::Result result = g_sl.slEvaluateFeature(sl::kFeatureFSR_G, TokenOf(frame), inputs, static_cast<uint32_t>(std::size(inputs)), static_cast<sl::CommandBuffer*>(a_list));
-			if (result == sl::Result::eOk || result == sl::Result::eWarnOutOfVRAM)
-				return true;
-			logger::error("[Streamline] slEvaluateFeature failed for {} (result {})", spec.label, static_cast<int>(result));
-			return false;
+			return result == sl::Result::eOk || result == sl::Result::eWarnOutOfVRAM ? accept() : refuse("slEvaluateFeature", result);
 		};
 		if (!UpscalingPasses::Get().QueueFrameGenInputs(spec.label, std::move(record)))
 			return "the UI stage's schedule does not hold frame generation's passes yet";
 		g_sl.inputsFrame = frame;
 		return nullptr;
+	}
+
+	/** @brief Why the frame is presented without interpolation, or null. */
+	const char* MissingInputs()
+	{
+		if (g_sl.inputsSkipped)
+			return g_sl.inputsSkipped;
+		return g_sl.inputsRefused.load(std::memory_order_acquire) ? "Streamline refused the last ones" : nullptr;
 	}
 
 	/** @brief DLSS-G passes the frame through when its tags are null. They copy nothing, so they need no command list. */
@@ -193,15 +209,16 @@ void Streamline::QueueFrameGenInputs()
 
 Diagnostics::History::Presents::FrameGenInputs Streamline::PresentedInputs() const
 {
-	return { .method = g_loadedGenerator.load(std::memory_order_acquire), .marker = MarkerFrameId(), .constants = g_viewport0ConstantsFrame.load(std::memory_order_acquire), .inputs = g_sl.inputsFrame, .skipped = g_sl.inputsSkipped };
+	return { .method = g_loadedGenerator.load(std::memory_order_acquire), .marker = MarkerFrameId(), .constants = g_viewport0ConstantsFrame.load(std::memory_order_acquire), .inputs = g_sl.inputsFrame, .skipped = MissingInputs() };
 }
 
 bool Streamline::CheckFrameGenInputs()
 {
 	const auto method = g_loadedGenerator.load(std::memory_order_acquire);
-	const char* const skipped = g_sl.inputsSkipped;
-	if (skipped && method == FrameGen::Method::kDLSSG)
+	// Not for refused inputs: this frame's may still be recorded, and null tags would replace them.
+	if (g_sl.inputsSkipped && method == FrameGen::Method::kDLSSG)
 		SetNullTags();
+	const char* const skipped = MissingInputs();
 	static const char* s_logged = nullptr;
 	if (std::exchange(s_logged, skipped) != skipped) {
 		if (skipped)
@@ -321,7 +338,9 @@ namespace
 		// CS replaces the swap chain itself (Presentation).
 		options.hostRecreatesSwapchain = sl::Boolean::eTrue;
 		const sl::Result result = g_sl.slFSRFrameGenerationSetOptions(g_sl.viewport, options);
-		if (result != sl::Result::eOk)
+		// A refused pacing update is tried again in each frame, so only a new result is logged.
+		static std::atomic<sl::Result> s_last{ sl::Result::eOk };
+		if (s_last.exchange(result, std::memory_order_relaxed) != result && result != sl::Result::eOk)
 			logger::error("[Streamline] slFSRFrameGenerationSetOptions failed (result {})", static_cast<int>(result));
 		return result;
 	}
@@ -329,8 +348,10 @@ namespace
 
 void Streamline::UpdateFSRFrameGenPacing(bool a_limiterHoldsRate)
 {
-	if (std::exchange(g_fsrOptions.atLimit, a_limiterHoldsRate) != a_limiterHoldsRate)
-		(void)ApplyFSROptions(true);
+	const bool previous = std::exchange(g_fsrOptions.atLimit, a_limiterHoldsRate);
+	// Put back when refused, so the next frame tries again.
+	if (previous != a_limiterHoldsRate && ApplyFSROptions(true) != sl::Result::eOk)
+		g_fsrOptions.atLimit = previous;
 }
 
 void Streamline::CaptureFSRFrameGenState()
