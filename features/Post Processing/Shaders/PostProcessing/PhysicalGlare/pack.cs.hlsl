@@ -1,10 +1,14 @@
 // Physical Glare — lossless RGB IFFT packing for vectorised upsampling
 
-Texture2D<float2> TexIFFT_R : register(t0);
-Texture2D<float2> TexIFFT_G : register(t1);
-Texture2D<float2> TexIFFT_B : register(t2);
+#include "Common/OrgResources.hlsli"
 
-RWTexture2D<float4> RWTexPacked : register(u0);
+#define PACK_RESOURCES(X)                   \
+	X(SRV, Texture2D<float2>, TexIFFT_R, 0) \
+	X(SRV, Texture2D<float2>, TexIFFT_G, 1) \
+	X(SRV, Texture2D<float2>, TexIFFT_B, 2) \
+	X(UAV, RWTexture2D<float4>, RWTexPacked, 0)
+ORG_PUSH_BLOCK(PACK_RESOURCES(ORG_HANDLE))
+PACK_RESOURCES(ORG_RESOURCE)
 
 [numthreads(8, 8, 1)] void CS_Pack(uint2 tid : SV_DispatchThreadID) {
 	uint width, height;

@@ -2,8 +2,6 @@
 
 #include "PostProcessFeature.h"
 
-#include "Buffer.h"
-
 struct HistogramAutoExposure : public PostProcessFeature
 {
 	virtual inline std::string GetType() const override { return "Histogram Auto Exposure"; }
@@ -15,10 +13,6 @@ struct HistogramAutoExposure : public PostProcessFeature
 	}
 	virtual inline bool DisableInMainLoadingMenu() const override { return true; }
 	virtual bool IsActive() const override;
-
-	/// This feature no longer writes to the main texture.
-	/// It only computes the adaptation value which is consumed by the Composite pass.
-	virtual bool WritesToMainTexture() const override { return false; }
 
 	struct Settings
 	{
@@ -36,7 +30,6 @@ struct HistogramAutoExposure : public PostProcessFeature
 		float PurkinjeStrength = 0.f;
 	} settings;
 
-	// buffers
 	struct alignas(16) AutoExposureCB
 	{
 		float2 AdaptArea;
@@ -52,16 +45,14 @@ struct HistogramAutoExposure : public PostProcessFeature
 	};
 	static_assert(sizeof(AutoExposureCB) == 48);
 	static_assert(offsetof(AutoExposureCB, ExposureTarget) == 36);
-	std::unique_ptr<ConstantBuffer> autoExposureCB = nullptr;
-	std::unique_ptr<StructuredBuffer> histogramSB = nullptr;
-	std::unique_ptr<StructuredBuffer> adaptationSB = nullptr;
 
-	winrt::com_ptr<ID3D11ComputeShader> histogramCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> histogramAvgCS = nullptr;
+	/** @brief a_reset: the adaptation takes the measured value at once this frame. */
+	AutoExposureCB Constants(bool a_reset) const;
 
-	virtual void SetupResources() override;
-	virtual void ClearShaderCache() override;
-	void CompileComputeShaders();
+	/** @brief CS_Histogram's group counts for an input a_width by a_height. */
+	static std::array<uint32_t, 2> HistogramGroups(uint a_width, uint a_height);
+
+	virtual void OnShadersRecompiled() override;
 
 	virtual void RestoreDefaultSettings() override;
 	virtual void LoadSettings(json&) override;
@@ -70,24 +61,10 @@ struct HistogramAutoExposure : public PostProcessFeature
 	virtual void DrawSettings() override;
 	void DrawCameraExposureReadout();
 
-	virtual void Draw(TextureInfo&) override;
-
-	/// Get the adaptation structured buffer SRV (contains a single float: adapted luminance).
-	/// Used by the Composite pass to apply exposure.
-	ID3D11ShaderResourceView* GetAdaptationSRV() const { return adaptationSB && !resetAdaptation ? adaptationSB->SRV() : nullptr; }
-
-	/// Get the constant buffer containing exposure parameters (for Composite pass).
-	ID3D11Buffer* GetConstantBuffer() const { return autoExposureCB ? autoExposureCB->CB() : nullptr; }
-
-	// Histogram visualization
-	winrt::com_ptr<ID3D11Buffer> histogramStagingBuffer = nullptr;
-	winrt::com_ptr<ID3D11Buffer> adaptationStagingBuffer = nullptr;
+	// From the pass's readbacks.
 	std::array<uint32_t, 256> histogramData = {};
-	float adaptationValue = 0.f;
-	bool resetAdaptation = true;
-	bool histogramReadbackRequested = false;
-	int64_t histogramReadbackRequestFrame = -1;
-	int64_t exposureReadbackRequestFrame = -1;
+	float meteredLuminance = 0.18f;  // the adapted scene luminance
+	bool restartRequested = false;   // the pass takes it and restarts the adaptation
 	int64_t adaptationReadbackFrame = -1;
 
 	struct ExposureParameters
@@ -99,10 +76,5 @@ struct HistogramAutoExposure : public PostProcessFeature
 	};
 	ExposureParameters GetExposureParameters() const;
 	/// Last completed GPU metering result; never waits for the GPU.
-	float GetPreExposure();
-	std::array<winrt::com_ptr<ID3D11Buffer>, 3> preExposureReadback;
-	std::array<bool, 3> preExposureReadbackPending{};
-	std::array<uint, 3> preExposureReadbackFrames{};
-	uint preExposureCompletedFrame = 0;
-	float preExposureLuminance = 0.18f;
+	float GetPreExposure() const;
 };

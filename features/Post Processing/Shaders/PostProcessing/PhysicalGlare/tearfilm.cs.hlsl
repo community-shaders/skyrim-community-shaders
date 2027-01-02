@@ -1,43 +1,14 @@
 // Physical Glare — animated tear-film phase applied to a cached aperture
 
-Texture2D<float2> TexApertureBase : register(t0);
-RWTexture2D<float2> RWTexAperture : register(u0);
+#include "PostProcessing/PhysicalGlare/glare.hlsli"
 
-cbuffer GlareCB : register(b1)
-{
-	float Threshold;
-	float Intensity;
-	float ScatterStrength;
-	uint ApertureMode;
-	int ApertureBlades;
-	float ApertureRotation;
-	float AdaptSpeed;
-	float DeltaTime;
-	uint FFTResolution;
-	float PaddingRatio;
-	float ScreenWidth;
-	float ScreenHeight;
-	uint ChannelIndex;
-	float FresnelExponent;
-	float ChromaticSpread;
-	float ApertureSize;
-	float PSFSharpness;
-	float PSFNoiseFloor;
-	uint EnableEyelashes;
-	float EyelashCurvature;
-	uint EyelashCount;
-	float EyelashLength;
-	uint ParticleCount;
-	float ParticleSize;
-	uint GratingCount;
-	float GratingStrength;
-	float TearFilmStrength;
-	float TearFilmSpeed;
-	uint TearFilmComplexity;
-	float TearFilmTime;
-	uint SutureBranches;
-	float SutureStrength;
-};
+#define TEAR_FILM_RESOURCES(X)                    \
+	X(SRV, Texture2D<float2>, TexApertureBase, 0) \
+	X(UAV, RWTexture2D<float2>, RWTexAperture, 0) \
+	X(LATCH, GlareConstants, Glare, 1)
+ORG_PUSH_BLOCK(TEAR_FILM_RESOURCES(ORG_HANDLE))
+TEAR_FILM_RESOURCES(ORG_RESOURCE)
+GLARE_CB_FIELDS(ORG_GLOBAL_STATIC)
 
 static const float PI = 3.14159265358979323846;
 

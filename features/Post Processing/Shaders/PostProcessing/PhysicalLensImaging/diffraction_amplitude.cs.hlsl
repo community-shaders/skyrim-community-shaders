@@ -78,37 +78,6 @@ static const float3 AmplitudeSpectrum[69] = {
 	float3(0.000133311612, -1.248236577e-05, -1.150884282e-06),
 	float3(9.863352385e-05, -9.208997529e-06, -8.548670987e-07)
 };
-// Retained for the independent real-amplitude FFT reference and A/B harness.
-[numthreads(8, 8, 1)] void BuildAmplitudePupil(uint3 id : SV_DispatchThreadID) {
-	int2 p = int2(id.xy) - int((512 - WavePupilSize) / 2);
-	float amplitude = 0;
-	if (all(p >= 0) && all(p < int(WavePupilSize))) {
-		[loop] for (uint sy = 0; sy < 8; ++sy)[loop] for (uint sx = 0; sx < 8; ++sx)
-		{
-			float2 q = (float2(p) + (float2(sx, sy) + .5) / 8 - .5 * WavePupilSize) * (2.4 / WavePupilSize);
-			float clearance = 1 - length(q);
-			if (Blades >= 3) {
-				float sector = 2 * PI / Blades, angle = atan2(q.y, q.x) - Rotation;
-				float delta = angle - sector * floor(angle / sector + .5);
-				float2 local = length(q) * float2(cos(delta), sin(delta));
-				float apothem = cos(PI / Blades), sag = (1 - apothem) * BladeCurvature;
-				float edgeLength = 2 * sin(PI / Blades);
-				clearance = min(clearance, apothem + sag - local.x - 4 * sag * local.y * local.y / (edgeLength * edgeLength));
-				if (BladeCurvature < 0)
-					clearance = CameraIrisClearance(q, Blades, Rotation, BladeCurvature);
-			}
-			amplitude += clearance >= 0 ? 1. / 64 : 0;
-		}
-		if (WaveSurface.x > 0) {
-			float stepMM = 2.4 * WaveSurface.z / WavePupilSize;
-			float2 mm = (float2(p) + .5 - .5 * WavePupilSize) * stepMM;
-			// Real transmission only: the diffraction structure is generated
-			// by the aperture, dust and scratches, not by added ray sprites.
-			amplitude *= exp(-WaveSurface.x * Microstructure(mm, stepMM, uint(WaveSurface.y)).x);
-		}
-	}
-	WavePupil[id] = float4(amplitude, 0, 1, amplitude * amplitude);
-}
 
 float DetailedCorner(float2 p, bool2 mirror, uint band)
 {
@@ -126,7 +95,7 @@ float IntegrateDetailedBand(float2 lo, float2 hi, uint band)
 {
 	if (any(hi <= lo))
 		return 0;
-	// Atlas coordinates retain the old 512-FFT physical units.
+	// Atlas coordinates are in the physical units of a 512-point FFT.
 	lo = lo * 2 + 512;
 	hi = hi * 2 + 512;
 	float sum = 0;

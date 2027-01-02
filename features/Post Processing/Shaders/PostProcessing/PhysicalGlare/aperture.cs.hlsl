@@ -24,70 +24,14 @@
 //   [1] Delavennat (2021), Physically-based Real-time Glare, LiU.
 //   [2] Ritschel et al. (2009), Temporal Glare, CGF 28(2).
 
-RWTexture2D<float2> RWTexAperture : register(u0);
+#include "PostProcessing/PhysicalGlare/glare.hlsli"
 
-cbuffer GlareCB : register(b1)
-{
-	float Threshold;
-	float Intensity;
-	float ScatterStrength;
-	uint ApertureMode;
-
-	int ApertureBlades;
-	float ApertureRotation;
-	float AdaptSpeed;
-	float DeltaTime;
-
-	uint FFTResolution;
-	float PaddingRatio;
-	float ScreenWidth;
-	float ScreenHeight;
-
-	uint ChannelIndex;
-	float FresnelExponent;
-	float ChromaticSpread;
-	float ApertureSize;
-
-	float PSFSharpness;
-	float PSFNoiseFloor;
-	uint EnableEyelashes;
-	float EyelashCurvature;
-
-	uint EyelashCount;
-	float EyelashLength;
-	uint ParticleCount;
-	float ParticleSize;
-
-	uint GratingCount;
-	float GratingStrength;
-	float TearFilmStrength;
-	float TearFilmSpeed;
-
-	uint TearFilmComplexity;
-	float TearFilmTime;
-	uint SutureBranches;
-	float SutureStrength;
-
-	float SutureWidth;
-	uint StarburstCount;
-	float StarburstStrength;
-	float StarburstIrregularity;
-
-	uint DustCount;
-	float DustSize;
-	uint BladeRoughnessFreq;
-	float BladeRoughnessAmp;
-
-	uint ScratchCount;
-	float ScratchOpacity;
-	float ScratchLength;
-	float ScratchWidth;
-
-	float SphericalAberration;
-	uint UseAP1;
-	float KernelScale;
-	float _pad11;
-};
+#define APERTURE_RESOURCES(X)                     \
+	X(UAV, RWTexture2D<float2>, RWTexAperture, 0) \
+	X(LATCH, GlareConstants, Glare, 1)
+ORG_PUSH_BLOCK(APERTURE_RESOURCES(ORG_HANDLE))
+APERTURE_RESOURCES(ORG_RESOURCE)
+GLARE_CB_FIELDS(ORG_GLOBAL_STATIC)
 static const float PI = 3.14159265358979323846;
 
 // ---------------------------------------------------------------------------
@@ -220,7 +164,9 @@ float2 ParticlePosition(uint index, float diskRadius)
 			float subR = length(subPos);
 			float subValue = 0.0;
 
-			if (ApertureMode == 1 || ApertureBlades <= 2) {
+			// Mode 1 is a circle, and so are too few blades. One compare: after an `||` that starts with the mode's equality, AMD's RDNA2
+			// compiler takes the mode for 1 and drops the blade roughness.
+			if ((ApertureMode == 1 ? 0 : ApertureBlades) <= 2) {
 				subValue = 1.0 - smoothstep(radius - edgeW, radius + edgeW, subR);
 			} else {
 				float sectorAngle = 2.0 * PI / float(ApertureBlades);

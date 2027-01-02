@@ -2,15 +2,12 @@
 
 #include "PostProcessFeature.h"
 
-#include "Buffer.h"
-
 /// Local Exposure
 /// Separates scene luminance into an edge-aware base layer and a detail layer.
 /// Luminance analysis leaves scene color unchanged; Composite resolves the base
 /// layer and applies the local adjustment with the current global exposure.
 struct LocalExposure : public PostProcessFeature
 {
-	bool outputReady = false;
 	virtual inline std::string GetType() const override { return "Local Exposure"; }
 	virtual inline std::string GetDisplayName() const override { return T("feature.post_processing.local_exposure.name", "Local Exposure"); }
 	virtual inline std::string GetDesc() const override
@@ -18,7 +15,6 @@ struct LocalExposure : public PostProcessFeature
 		return T("feature.post_processing.local_exposure.description",
 			"Local Exposure balances bright and dark regions while retaining edge detail. Its luminance analysis is combined with Auto Exposure in the Composite pass.");
 	}
-	virtual bool WritesToMainTexture() const override { return false; }
 	virtual inline bool DisableInMainLoadingMenu() const override { return true; }
 
 	struct Settings
@@ -64,54 +60,29 @@ struct LocalExposure : public PostProcessFeature
 		float LogLuminanceMax;
 		float Padding1[2];
 	};
+	static_assert(sizeof(LocalExposureCB) == 80 && offsetof(LocalExposureCB, LogLuminanceMax) == 68, "LocalExposure/common.hlsli's LocalExposureConstants has this layout");
 
-	std::unique_ptr<ConstantBuffer> localExposureCB = nullptr;
+	/**
+	 * @brief The constants, latched by the pass (Passes/LocalExposure.cpp).
+	 * @param a_inputWidth, a_inputHeight The scene image's size.
+	 * @param a_blurWidth, a_blurHeight The blurred luminance's size.
+	 */
+	LocalExposureCB Constants(uint a_inputWidth, uint a_inputHeight, uint a_blurWidth, uint a_blurHeight) const;
 
-	// Textures
 	static constexpr uint s_MaxMips = 10;
 	static constexpr uint s_BlurMip = 5;
 	static constexpr uint s_MaxBlurRadius = 64;
 	static constexpr uint s_GridDepth = 32;
 	static constexpr uint s_GridTileSize = 64;
 
-	eastl::unique_ptr<Texture2D> texLogLuminance = nullptr;
-	eastl::unique_ptr<Texture3D> texLuminanceGrid = nullptr;
-	eastl::unique_ptr<Texture2D> texBlurTemp = nullptr;
-	eastl::unique_ptr<Texture2D> texBlurredLuminance = nullptr;
+	/** @brief The log-luminance pyramid's mip count for a scene a_width by a_height. */
+	static uint MipCount(uint a_width, uint a_height);
 
-	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, s_MaxMips> logLuminanceMipSRVs = {};
-	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, s_MaxMips> logLuminanceMipUAVs = {};
-	uint numMips = 0;
-
-	// Sampler
-	winrt::com_ptr<ID3D11SamplerState> linearSampler = nullptr;
-	winrt::com_ptr<ID3D11SamplerState> mirrorSampler = nullptr;
-
-	// Compute shaders
-	winrt::com_ptr<ID3D11ComputeShader> setupCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> downsampleCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> blurHorizontalCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> blurVerticalCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> gridCS = nullptr;
-
-	virtual void SetupResources() override;
-	virtual void ClearShaderCache() override;
-	void CompileComputeShaders();
+	/** @brief The pyramid level the broad blur reads, for a pyramid of a_mips levels. */
+	static uint BlurMip(uint a_mips) { return std::min(s_BlurMip, a_mips - 1); }
 
 	virtual void RestoreDefaultSettings() override;
 	virtual void LoadSettings(json&) override;
 	virtual void SaveSettings(json&) override;
 	virtual void DrawSettings() override;
-	virtual bool HasDebugSection() const override { return true; }
-	virtual void DrawDebugSection() override;
-
-	virtual void Draw(TextureInfo&) override;
-
-	/// Get the original scene luminance used to resolve the base in Composite.
-	ID3D11ShaderResourceView* GetLogLuminanceSRV() const { return outputReady && texLogLuminance ? logLuminanceMipSRVs[0].get() : nullptr; }
-	/// Get the edge-aware grid consumed by Composite.
-	ID3D11ShaderResourceView* GetLuminanceGridSRV() const { return outputReady && texLuminanceGrid ? texLuminanceGrid->srv.get() : nullptr; }
-	/// Get the broad base consumed by Composite.
-	ID3D11ShaderResourceView* GetBlurredLuminanceSRV() const { return outputReady && texBlurredLuminance ? texBlurredLuminance->srv.get() : nullptr; }
-	ID3D11Buffer* GetConstantBuffer() const { return localExposureCB ? localExposureCB->CB() : nullptr; }
 };

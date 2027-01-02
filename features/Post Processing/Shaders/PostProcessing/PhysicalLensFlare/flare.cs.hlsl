@@ -1,3 +1,6 @@
+#include "PostProcessing/PhysicalLensFlare/resources.hlsli"
+ORG_PUSH_BLOCK(PHYSICAL_LENS_OPTICS_RESOURCES(ORG_HANDLE) PHYSICAL_LENS_EXPOSURE_RESOURCES(ORG_HANDLE) PHYSICAL_LENS_FLARE_RESOURCES(ORG_HANDLE)
+		PHYSICAL_LENS_FLARE_PUPIL_RESOURCES(ORG_HANDLE) PHYSICAL_LENS_PLANNING_RESOURCES(ORG_HANDLE))
 #include "PostProcessing/PhysicalLensFlare/optics.hlsli"
 #ifdef PHYSICAL_LENS_AREA_LAYERS
 #	include "PostProcessing/PhysicalLensFlare/area.hlsli"
@@ -7,23 +10,9 @@
 // Tile-local moments and a weighted central-moment merge avoid catastrophic
 // cancellation for tiny emitters near the edge of a 4K frame.
 #include "PostProcessing/PhysicalLensFlare/exposure.hlsli"
-Texture2D<float4> Scene : register(t0);
-StructuredBuffer<Source> Sources : register(t1);
-RWStructuredBuffer<Source> Candidates : register(u0);
-RWStructuredBuffer<Source> Selected : register(u1);
-// Before selection: lit count, regional mean, two component roots.
+// RegionData, before selection: lit count, regional mean, two component roots.
 // After selection: threshold, regional mean, selected base/excess source + 1.
-RWStructuredBuffer<float4> RegionData : register(u4);
-RWStructuredBuffer<float4> OutRays : register(u1);
-RWStructuredBuffer<Bundle> OutBundles : register(u4);
-RWStructuredBuffer<Job> OutJobs : register(u2);
-RWByteAddressBuffer Arguments : register(u3);
-StructuredBuffer<Job> Jobs : register(t3);
-#ifdef PHYSICAL_LENS_COMPACT_BEAMS
-RWStructuredBuffer<uint> OutRasterQuads : register(u5);
-RWByteAddressBuffer RasterArguments : register(u3);
-groupshared uint RasterFirst, RasterCount, RasterQuadStart;
-#endif
+PHYSICAL_LENS_FLARE_RESOURCES(ORG_RESOURCE)
 groupshared float PathScores[1024];
 groupshared uint PathOrder[1024];
 groupshared uint JobBase;
@@ -34,9 +23,7 @@ groupshared float PilotWeights[49];
 groupshared float4 PilotGeometry[49];
 groupshared float4 BeamStatistics[64];
 groupshared float2 PupilPDF[8];
-StructuredBuffer<float2> PupilCoordinates : register(t4);
-RWStructuredBuffer<float2> OutPupilCoordinates : register(u4);
-StructuredBuffer<float4> TracedRays : register(t0);
+PHYSICAL_LENS_FLARE_PUPIL_RESOURCES(ORG_RESOURCE)
 float2 PupilQuantile(float2 q);
 groupshared float3 Colors[64];
 groupshared float3 Moments[64];
@@ -411,147 +398,11 @@ float4 FitPupil(uint pathIndex, float2 uv)
 // into a four-cusped shape even for an on-axis source and circular lens glass.
 groupshared uint Transmitting, ExpansionDone;
 groupshared float4 ExpandedBounds;
-// One group per selected path; evaluate all eight boundary probes in parallel.
-[numthreads(64, 1, 1)] void ExpandJobs(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-	Job job = OutJobs[group.y];
-	Source source = Sources[job.SourceIndex];
-	float radius = Surfaces[0].Aperture;
-	float2 center = (job.Bounds.xy + job.Bounds.zw) * .5;
-	float2 halfSize = (job.Bounds.zw - job.Bounds.xy) * .5;
-	float2 lower = 0, upper = 0;
-	uint refinements = 0;
-	if (lane == 0) {
-		ExpandedBounds = job.Bounds;
-		ExpansionDone = 0;
-	}
-	[loop] for (uint iteration = 0; iteration < 8; ++iteration)
-	{
-		if (lane == 0)
-			Transmitting = 0;
-		GroupMemoryBarrierWithGroupSync();
-		if (lane < 8) {
-			float2 border[8] = { float2(-1, -1), float2(0, -1), float2(1, -1), float2(1, 0), float2(1, 1), float2(0, 1), float2(-1, 1), float2(-1, 0) };
-			float2 pupil = lerp(ExpandedBounds.xy, ExpandedBounds.zw, border[lane] * .5 + .5);
-			float4 ray = Trace(pupil, source.Position.xy, Paths[job.PathIndex].Indices.xy, .550, true);
-			if (ray.w > -.05)
-				InterlockedOr(Transmitting, 1);
-		}
-		GroupMemoryBarrierWithGroupSync();
-		if (lane == 0) {
-			if (Transmitting == 0) {
-				upper = halfSize;
-				if (all(lower == 0))
-					ExpansionDone = 1;
-			} else {
-				lower = halfSize;
-			}
-			// Refine the enclosing bracket instead of switching the sample domain
-			// abruptly by 1.75x when a border ray crosses the iris. Keep the same
-			// eight-iteration cap and always retain a tested enclosing upper bound.
-			if (any(upper > 0)) {
-				if (++refinements >= 4 || iteration == 7)
-					ExpansionDone = 1;
-				halfSize = ExpansionDone != 0 ? upper : (lower + upper) * .5;
-			} else
-				halfSize *= 1.75;
-			ExpandedBounds = float4(max(center - halfSize, -radius), min(center + halfSize, radius));
-			if (all(ExpandedBounds.xy <= -radius) && all(ExpandedBounds.zw >= radius))
-				ExpansionDone = 1;
-		}
-		GroupMemoryBarrierWithGroupSync();
-		if (ExpansionDone != 0)
-			break;
-	}
-	job.Bounds = ExpandedBounds;
-	float2 footprint = abs(Paths[job.PathIndex].SensorMap.x) * (job.Bounds.zw - job.Bounds.xy) / float2(SensorWidth, SensorHeight) * float2(OutputWidth, OutputHeight);
-	uint grid = PupilRadius > 9 || max(footprint.x, footprint.y) > 96 ? 17 : 15;
-	if (Grid > 33)
-		grid = Grid;
-	// Importance probes use uncoated throughput: a green AR cancellation must
-	// not undersample a pupil that still transmits red/blue ghosts. Adjacent
-	// bands share the same geometry and sample positions.
-	if (lane < 49) {
-		float2 uv = (float2(lane % 7, lane / 7) + .5) / 7;
-		float4 pilot = Trace(lerp(job.Bounds.xy, job.Bounds.zw, uv), source.Position.xy, Paths[job.PathIndex].Indices.xy, .550, true);
-		PilotGeometry[lane] = pilot;
-		float edge = saturate(1 - abs(pilot.w) * 3);
-		PilotWeights[lane] = (edge * edge + .25 * saturate(pilot.w * 3 + .5)) * sqrt(max(pilot.z, 0));
-	}
-	GroupMemoryBarrierWithGroupSync();
-	// Hullin section 4.2: nonuniform beam areas reveal optical distortion.
-	// Screen-space curvature adds an error scale, so a large affine ghost does
-	// not consume the same ray budget as a folded or strongly curved one.
-	if (BeamState > 0) {
-		float4 stats = 0;
-		if (lane < 36) {
-			uint i = (lane / 6) * 7 + lane % 6;
-			float4 a = PilotGeometry[i], b = PilotGeometry[i + 1], c = PilotGeometry[i + 7], d = PilotGeometry[i + 8];
-			if (min(min(a.w, b.w), min(c.w, d.w)) > -1e5 && max(max(a.w, b.w), max(c.w, d.w)) > -.2) {
-				float2 ab = b.xy - a.xy, ac = c.xy - a.xy, db = b.xy - d.xy, dc = c.xy - d.xy;
-				float area = .5 * (abs(ab.x * ac.y - ab.y * ac.x) + abs(db.x * dc.y - db.y * dc.x));
-				stats.xyz = float3(area, area * area, 1);
-			}
-		}
-		if (lane < 49 && lane % 7 > 0 && lane % 7 < 6 && lane / 7 > 0 && lane / 7 < 6) {
-			float4 c = PilotGeometry[lane], l = PilotGeometry[lane - 1], r = PilotGeometry[lane + 1], b = PilotGeometry[lane - 7], t = PilotGeometry[lane + 7];
-			if (min(min(l.w, r.w), min(b.w, t.w)) > -1e5 && c.w > -.2) {
-				float2 scale = .5 * float2(OutputWidth, OutputHeight);
-				stats.w = max(length((l.xy + r.xy - 2 * c.xy) * scale), length((b.xy + t.xy - 2 * c.xy) * scale));
-			}
-		}
-		BeamStatistics[lane] = stats;
-		GroupMemoryBarrierWithGroupSync();
-		[unroll] for (uint stride = 32; stride > 0; stride >>= 1)
-		{
-			if (lane < stride) {
-				BeamStatistics[lane].xyz += BeamStatistics[lane + stride].xyz;
-				BeamStatistics[lane].w = max(BeamStatistics[lane].w, BeamStatistics[lane + stride].w);
-			}
-			GroupMemoryBarrierWithGroupSync();
-		}
-		float4 total = BeamStatistics[0];
-		float variation = sqrt(max(total.y * total.z / max(total.x * total.x, 1e-20) - 1, 0));
-		float desired = 7 * sqrt(max(total.w / 8, 0) / .35);
-		desired = max(desired, 8 * sqrt(min(variation, 9)));
-		// The coarse pilot cannot reliably discover a narrow transmitting lobe.
-		// Retain the paper's 16-cell floor; 8-cell grids failed isolated-ghost
-		// convergence even when the pilot's area variance appeared small.
-		// Small two-cell steps avoid replacing a whole third of the lattice at a
-		// single threshold while the source moves. All levels retain a center ray.
-		uint cells = (uint)clamp(2 * ceil(desired * .5), 16, 32);
-		grid = Grid > 33 ? Grid : min(cells + 1, Grid);
-	}
-	job.Padding = grid;
-	if (lane == 0)
-		OutJobs[group.y] = job;
-	if (lane < 8) {
-		float2 marginal = 0;
-		float total = 0;
-		[unroll] for (uint i = 0; i < 7; ++i)
-		{
-			uint left = lane > 0 ? lane - 1 : 0, right = min(lane, 6);
-			marginal += .5 * float2(PilotWeights[i * 7 + left] + PilotWeights[i * 7 + right], PilotWeights[left * 7 + i] + PilotWeights[right * 7 + i]);
-			[unroll] for (uint j = 0; j < 7; ++j) total += PilotWeights[i * 7 + j];
-		}
-		PupilPDF[lane] = total > 1e-20 ? .5 + .5 * marginal * 7 / total : 1;
-	}
-	GroupMemoryBarrierWithGroupSync();
-	// Normalize the trapezoidal integral of the nodal PDF, including endpoints.
-	for (uint coordinate = lane; coordinate < grid; coordinate += 64) {
-		float2 integral = .5 * (PupilPDF[0] + PupilPDF[7]);
-		[unroll] for (uint i = 1; i < 7; ++i) integral += PupilPDF[i];
-		// Quantile accepts an integral in units of one uniform bin.
-		float2 q = float(coordinate) / (grid - 1) * integral / 7;
-		OutPupilCoordinates[group.y * Grid + coordinate] = PupilQuantile(q);
-	}
-	GroupMemoryBarrierWithGroupSync();
-}
 
-	// Compact only visible, transmitting paths. Rank by irradiance rather than
-	// raw footprint: a huge, extremely dilute ghost must not crowd out the chain.
-	// At most 24 jobs in total; no CPU readback or drawing empty sources.
-	[numthreads(256, 1, 1)] void BuildJobs(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
-{
+// Compact only visible, transmitting paths. Rank by irradiance rather than
+// raw footprint: a huge, extremely dilute ghost must not crowd out the chain.
+// At most 24 jobs in total; no CPU readback or drawing empty sources.
+[numthreads(256, 1, 1)] void BuildJobs(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 	Source source = Sources[group.x];
 	if (!any(source.Color.rgb > 0))
 		return;
@@ -707,31 +558,7 @@ float2 PupilQuantile(float2 q)
 	return result;
 }
 
-[numthreads(64, 1, 1)] void TraceGhosts(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-	Job job = Jobs[group.y];
-	Source source = Sources[job.SourceIndex];
-	float wavelengths[3] = { .650, .550, .450 };
-	uint grid = (uint)job.Padding;
-	uint i = group.x * 64 + lane;
-	if (i >= grid * grid)
-		return;
-	uint2 xy = uint2(i % grid, i / grid);
-	float2 coordinate = float2(PupilCoordinates[group.y * Grid + xy.x].x, PupilCoordinates[group.y * Grid + xy.y].y);
-	float2 lo = float2(PupilCoordinates[group.y * Grid + (xy.x > 0 ? xy.x - 1 : 0)].x, PupilCoordinates[group.y * Grid + (xy.y > 0 ? xy.y - 1 : 0)].y);
-	float2 hi = float2(PupilCoordinates[group.y * Grid + min(xy.x + 1, grid - 1)].x, PupilCoordinates[group.y * Grid + min(xy.y + 1, grid - 1)].y);
-	float2 width = (hi - lo) * .5;
-	float2 pupil = lerp(job.Bounds.xy, job.Bounds.zw, coordinate);
-	float4 ray = Trace(pupil, source.Position.xy, Paths[job.PathIndex].Indices.xy, wavelengths[group.z]);
-	float2 step = width * float2(xy.x == 0 || xy.x == grid - 1 ? 2 : 1, xy.y == 0 || xy.y == grid - 1 ? 2 : 1);
-	float coverage = saturate(ray.w / max(2 * max(step.x, step.y), 1e-6) + .5);
-	float2 area = width * (job.Bounds.zw - job.Bounds.xy);
-	// Store integrated energy, including the nonuniform quadrature weight.
-	ray.z *= coverage * area.x * area.y / (PI * PupilRadius * PupilRadius);
-	OutRays[(group.y * 3 + group.z) * Vertices + i] = ray;
-}
-
-	[numthreads(64, 1, 1)] void ReduceGhosts(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
-{
+[numthreads(64, 1, 1)] void ReduceGhosts(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 	Job job = Jobs[group.y];
 	Source source = Sources[job.SourceIndex];
 	uint grid = (uint)job.Padding;
@@ -782,18 +609,5 @@ float2 PupilQuantile(float2 q)
 		float areaWeight = smoothstep(.25, 1, (sourceCovariance.x + sourceCovariance.y) / max(opticalVariance, .25));
 		bundle.Covariance = float4(covariance, max(areaWeight, saturate((5 - sqrt(max(covariance.x, covariance.y))) * .5)));
 		OutBundles[group.y * 3 + group.z] = bundle;
-#ifdef PHYSICAL_LENS_COMPACT_BEAMS
-		bool visible = job.Weight > 0 && bundle.CenterFlux.z > 0 && bundle.CenterFlux.w > 0;
-		bool hasPoint = bundle.Covariance.w > 0;
-		RasterQuadStart = hasPoint ? 0 : 1;
-		RasterCount = visible ? uint(hasPoint) + (bundle.Covariance.w < 1 ? 2 * (grid - 1) * (grid - 1) : 0) : 0;
-		RasterArguments.InterlockedAdd(group.z * 20 + 4, RasterCount, RasterFirst);
-#endif
 	}
-#ifdef PHYSICAL_LENS_COMPACT_BEAMS
-	GroupMemoryBarrierWithGroupSync();
-	uint bandStart = group.z * (1 + 2 * (Grid - 1) * (Grid - 1)) * PathsPerSource;
-	for (uint q = lane; q < RasterCount; q += 64)
-		OutRasterQuads[bandStart + RasterFirst + q] = (group.y << 14) | (RasterQuadStart + q);
-#endif
 }

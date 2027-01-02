@@ -86,10 +86,9 @@ float DiffractionTailCDF(Texture2DArray<float4> psf, SamplerState linearSampler,
 	// central seam so bilinear filtering never mixes opposite prefix directions.
 	float2 uv = min(coordinate, 255.5) / 512;
 	uv = float2(mirrored.x ? 1 - uv.x : uv.x, mirrored.y ? 1 - uv.y : uv.y);
-	// Hardware bilinear weights have only eight fractional bits on D3D11.
-	// In log-spaced cells that visibly quantizes distant bright diffraction.
-	// Gather at the center of the chosen cell: fixed-point addressing must not
-	// round into its neighbor while the full-precision lerp still uses this cell.
+	// Hardware bilinear weights have only eight fractional bits. In log-spaced cells that visibly
+	// quantizes distant bright diffraction. Gather at the center of the chosen cell: fixed-point
+	// addressing must not round into its neighbor while the full-precision lerp still uses this cell.
 	float2 cell = floor(uv * 512 - .5);
 	float4 taps = psf.GatherGreen(linearSampler, float3((cell + 1) / 512, band));
 	float2 f = frac(uv * 512 - .5);

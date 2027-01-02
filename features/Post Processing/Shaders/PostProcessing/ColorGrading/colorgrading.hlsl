@@ -1,15 +1,23 @@
+#include "Common/OrgResources.hlsli"
+
+#define COLOR_GRADING_RESOURCES(X)                 \
+	X(SRV, Texture2D<float4>, TexColor, 0)         \
+	X(SRV, Texture3D<float4>, TexLUT, 1)           \
+	X(UAV, RWTexture3D<float4>, RWLUT, 0)          \
+	X(SAMPLER, SamplerState, GradingSampler, 0)    \
+	X(SRV, Texture3D<float4>, TexDisplayLut0, 2)   \
+	X(SRV, Texture3D<float4>, TexDisplayLut1, 3)   \
+	X(SRV, Texture3D<float4>, TexDisplayLut2, 4)   \
+	X(SRV, Texture3D<float4>, TexDisplayLut3, 5)   \
+	X(SRV, Texture3D<float4>, TexFinishingLut0, 6) \
+	X(SRV, Texture3D<float4>, TexFinishingLut1, 7) \
+	X(SRV, Texture3D<float4>, TexFinishingLut2, 8) \
+	X(SRV, Texture3D<float4>, TexFinishingLut3, 9)
+ORG_PUSH_BLOCK(COLOR_GRADING_RESOURCES(ORG_HANDLE) ORG_HANDLE(CBUFFER, ColorConstants, ColorGradingFrame, 1))
+COLOR_GRADING_RESOURCES(ORG_RESOURCE)
+
 #include "PostProcessing/ColorGrading/Apply.hlsli"
 #include "PostProcessing/fullscreen.hlsli"
-
-Texture2D<float4> TexColor : register(t0);
-Texture3D<float4> TexDisplayLut0 : register(t2);
-Texture3D<float4> TexDisplayLut1 : register(t3);
-Texture3D<float4> TexDisplayLut2 : register(t4);
-Texture3D<float4> TexDisplayLut3 : register(t5);
-Texture3D<float4> TexFinishingLut0 : register(t6);
-Texture3D<float4> TexFinishingLut1 : register(t7);
-Texture3D<float4> TexFinishingLut2 : register(t8);
-Texture3D<float4> TexFinishingLut3 : register(t9);
 
 #include "PostProcessing/ColorGrading/Include/GT7ToneMapping.hlsli"
 #include "PostProcessing/ColorGrading/Include/OpenDRT.hlsli"
@@ -732,15 +740,6 @@ float3 LogToLinearSpace(float3 val, uint logType)
 
 ////////////////////////////////////////////////////////////////////////
 
-namespace NeutralGrading
-{
-	static const uint Input = 1u << 0;
-	static const uint Output = 1u << 1;
-	static const uint CDL = 1u << 2;
-	static const uint Contrast = 1u << 3;
-	static const uint TintFade = 1u << 4;
-}
-
 float3 SampleExternalLut3D(Texture3D<float4> lutTex, float3 uvw, float3 dims)
 {
 	float3 coord = (saturate(uvw) * (dims - 1.0) + 0.5) / dims;
@@ -912,28 +911,14 @@ ColorGradingVSOutput VSColorGrading(uint vertexID : SV_VertexID)
 	output.WhiteBalance1 = whiteBalance[1];
 	output.WhiteBalance2 = whiteBalance[2];
 	output.OklchControlsActive = OklchControlsActive();
-	output.NeutralControls = 0;
-	// Input, Output and TintFade also run around the LUT, so the flags apply with or without skipLUT.
-	if (inOutGamma.z == 1.0 && all(cinematic.xyz == 1.0))
-		output.NeutralControls |= NeutralGrading::Input;
-	if (inOutGamma.w == 1.0)
-		output.NeutralControls |= NeutralGrading::Output;
-	if (all(asccdl[0].xyz == 1.0) && all(asccdl[1].xyz == 1.0) && all(asccdl[2].xyz == 0.0))
-		output.NeutralControls |= NeutralGrading::CDL;
-	if (!logType && all(contrast.xyz == 1.0) && all(pivot.xyz != 0.0) && all(isfinite(pivot.xyz)))
-		output.NeutralControls |= NeutralGrading::Contrast;
-	if (tint.w == 0.0 && fade.w == 0.0 && all(isfinite(tint.xyz)) && all(isfinite(fade.xyz)))
-		output.NeutralControls |= NeutralGrading::TintFade;
+	output.NeutralControls = NeutralGradingControls();
 	return output;
 }
 
 float4 PSColorGrading(ColorGradingVSOutput input) : SV_Target
 {
 	uint2 DTid = uint2(input.Position.xy);
-	float3 color = TexColor[DTid].xyz;
-	[branch] if (!(input.NeutralControls & NeutralGrading::Input))
-		color = ApplyGameCinematic(color);
-	else color = abs(color);
+	float3 color = GradeInput(TexColor[DTid].xyz, input.NeutralControls);
 
 	if (skipLUT)
 		color = ColorGrading(color, float3x3(input.WhiteBalance0.xyz, input.WhiteBalance1, input.WhiteBalance2), input.WhiteBalance0.w != 0.0,
@@ -941,15 +926,8 @@ float4 PSColorGrading(ColorGradingVSOutput input) : SV_Target
 	else
 		color = ApplyLUT(color);
 
-	color = abs(color);
-	[branch] if (!(input.NeutralControls & NeutralGrading::Output))
-		color = pow(color, inOutGamma.w);
-	[branch] if (!(input.NeutralControls & NeutralGrading::TintFade))
-		color = ApplyGameTintFade(color);
-	return float4(color, 1);
+	return GradeOutput(color, input.NeutralControls);
 }
-
-RWTexture3D<float4> RWLUT : register(u0);
 
 [numthreads(8, 8, 8)] void CSLUTGen(uint3 DTid : SV_DispatchThreadID) {
 	float3 uvw = float3(DTid) / float3((LUT_SIZE - 1).xxx);

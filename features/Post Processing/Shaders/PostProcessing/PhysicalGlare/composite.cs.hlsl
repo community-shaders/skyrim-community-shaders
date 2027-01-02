@@ -1,4 +1,3 @@
-#include "Common/PreExposure.hlsli"
 // Physical Glare — Scene composite with energy conservation
 // Community Shaders / Post Processing — Author: Jiaye, 2026
 //
@@ -17,71 +16,22 @@
 //   [1] Delavennat (2021), Physically-based Real-time Glare, LiU.
 //   [4] Jimenez (2012), Filmic SMAA, SIGGRAPH — bicubic via HW bilinear.
 
-Texture2D<float4> TexScene : register(t0);     // Original scene (full resolution)
-Texture2D<float4> TexIFFT_RGB : register(t1);  // Packed RGB real components (FFT resolution)
+#define ORG_SHARED_CONSTANTS
+#include "PostProcessing/PhysicalGlare/glare.hlsli"
 
-RWTexture2D<float4> RWTexOutput : register(u0);  // Final composited output (full resolution)
+// The push block holds the shared constants' handles, so it comes before the header that declares them.
+#define COMPOSITE_RESOURCES(X)                  \
+	X(SHARED, ConstantBuffer, Shared, 0)        \
+	X(SRV, Texture2D<float4>, TexScene, 0)      \
+	X(SRV, Texture2D<float4>, TexIFFT_RGB, 1)   \
+	X(UAV, RWTexture2D<float4>, RWTexOutput, 0) \
+	X(LATCH, GlareConstants, Glare, 1)
+ORG_PUSH_BLOCK(COMPOSITE_RESOURCES(ORG_HANDLE))
 
-SamplerState LinearSampler : register(s0);
+#include "Common/PreExposure.hlsli"
 
-cbuffer GlareCB : register(b1)
-{
-	float Threshold;
-	float Intensity;
-	float ScatterStrength;
-	uint ApertureMode;
-
-	int ApertureBlades;
-	float ApertureRotation;
-	float AdaptSpeed;
-	float DeltaTime;
-
-	uint FFTResolution;
-	float PaddingRatio;
-	float ScreenWidth;
-	float ScreenHeight;
-
-	uint ChannelIndex;
-	float FresnelExponent;
-	float ChromaticSpread;
-	float ApertureSize;
-
-	float PSFSharpness;
-	float PSFNoiseFloor;
-	uint EnableEyelashes;
-	float EyelashCurvature;
-
-	// (remaining fields omitted — only needed by aperture/PSF shaders)
-	// Row 5-10: eye/lens mode params (not needed here)
-	uint EyelashCount;
-	float EyelashLength;
-	uint ParticleCount;
-	float ParticleSize;
-	uint GratingCount;
-	float GratingStrength;
-	float TearFilmStrength;
-	float TearFilmSpeed;
-	uint TearFilmComplexity;
-	float TearFilmTime;
-	uint SutureBranches;
-	float SutureStrength;
-	float SutureWidth;
-	uint StarburstCount;
-	float StarburstStrength;
-	float StarburstIrregularity;
-	uint DustCount;
-	float DustSize;
-	uint BladeRoughnessFreq;
-	float BladeRoughnessAmp;
-	uint ScratchCount;
-	float ScratchOpacity;
-	float ScratchLength;
-	float ScratchWidth;
-	float SphericalAberration;
-	uint UseAP1;
-	float KernelScale;
-	float _pad11;
-};
+COMPOSITE_RESOURCES(ORG_RESOURCE)
+GLARE_CB_FIELDS(ORG_GLOBAL_STATIC)
 
 groupshared float3 GlareTile[256];
 
