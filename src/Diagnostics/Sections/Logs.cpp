@@ -43,17 +43,20 @@ namespace Diagnostics::Sections
 		std::ifstream in(a_path, std::ios::binary);
 		if (error || !in)
 			return std::nullopt;
-		const auto read = [&](std::uintmax_t a_from, std::uintmax_t a_count) {
+		const auto read = [&](std::uintmax_t a_from, std::uintmax_t a_count) -> std::optional<std::string> {
 			std::string text(static_cast<std::size_t>(a_count), '\0');
 			in.seekg(static_cast<std::streamoff>(a_from));
 			in.read(text.data(), static_cast<std::streamsize>(a_count));
-			text.resize(static_cast<std::size_t>(in.gcount()));
-			in.clear();
+			if (!in)
+				return std::nullopt;
 			return text;
 		};
 		if (size <= kLogHead + kLogTail)
 			return read(0, size);
-		return read(0, kLogHead) + fmt::format("\n\n[... {} bytes left out by the capture ...]\n\n", size - kLogHead - kLogTail) + read(size - kLogTail, kLogTail);
+		const auto head = read(0, kLogHead), tail = read(size - kLogTail, kLogTail);
+		if (!head || !tail)
+			return std::nullopt;
+		return *head + fmt::format("\n\n[... {} bytes left out by the capture ...]\n\n", size - kLogHead - kLogTail) + *tail;
 	}
 
 	bool IsLogFile(std::string_view a_name)

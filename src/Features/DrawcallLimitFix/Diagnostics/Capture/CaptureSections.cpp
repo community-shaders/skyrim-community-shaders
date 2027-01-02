@@ -119,17 +119,23 @@ namespace DCLF::CaptureSections
 				on = true;
 				Diagnostics::StartTelemetry(a_context.Folder("telemetry"));
 			}
-			void End(Context&) override
+			void End(Context&) override { write = Stop(); }
+			void Cancel() override
 			{
-				if (!Stop())
+				(void)Stop();
+				write = {};
+			}
+			bool Armed() const override { return on; }
+			void Write(Writer&) override
+			{
+				if (const auto files = std::exchange(write, {}); files && !files())
 					throw std::runtime_error("the telemetry files could not be written");
 			}
-			void Cancel() override { Stop(); }
-			bool Armed() const override { return on; }
 
 		private:
-			bool Stop() { return !std::exchange(on, false) || Diagnostics::StopTelemetry(); }
+			std::function<bool()> Stop() { return std::exchange(on, false) ? Diagnostics::EndTelemetry() : nullptr; }
 			bool on = false;
+			std::function<bool()> write;  // from End until the packaging
 		};
 
 		std::string FrameState(std::string_view a_label)

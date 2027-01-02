@@ -237,8 +237,5 @@ namespace Diagnostics::Capture
 		}
 		std::filesystem::remove_all(s.Dir(), error);
 		s.result = zip;
-		// A cancel this late removes the zip with the folder.
-		if (s.fromMenu && !s.Cancelled())
-			TheHost().deliver(zip);
 	}
 }

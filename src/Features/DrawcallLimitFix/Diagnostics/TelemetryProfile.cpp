@@ -8,9 +8,11 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace DCLF::Diagnostics
 {
@@ -41,9 +43,8 @@ namespace DCLF::Diagnostics
 			return Finish(stalls);
 		}
 
-		bool WriteThreads(const std::filesystem::path& a_dir)
+		bool WriteThreads(std::vector<basic_telemetry::TallyRow> rows, const std::filesystem::path& a_dir)
 		{
-			auto rows = basic_telemetry::TakeTallies();
 			std::ranges::sort(rows, [](const auto& a, const auto& b) { return a.threadId != b.threadId ? a.threadId < b.threadId : a.totalNs > b.totalNs; });
 			std::ofstream out(a_dir / "capture.threads.csv");
 			out << "thread_id,thread,scope,count,total_ns,max_ns,top_level_ns\n";
@@ -52,28 +53,29 @@ namespace DCLF::Diagnostics
 				    << row.topLevelNs << '\n';
 			return Finish(out);
 		}
-
 	}
 
-	bool StopTelemetry()
+	std::function<bool()> EndTelemetry()
 	{
 		if (!session)
-			return true;
+			return [] { return true; };
 		basic_telemetry::talliesRecording.store(false, std::memory_order_relaxed);
-		const auto snapshot = session->Snapshot();
+		auto snapshot = session->Snapshot();
 		session.reset();
-		std::error_code error;
-		std::filesystem::create_directories(telemetryDirectory, error);
-		const bool stalls = WriteStalls(snapshot, telemetryDirectory), threads = WriteThreads(telemetryDirectory);
-		if (stalls && threads)
-			return true;
-		logger::error("[DCLF] telemetry: its files could not be written{}{}", error ? ": " : "", error ? error.message() : std::string());
-		return false;
+		return [snapshot = std::move(snapshot), tallies = basic_telemetry::TakeTallies(), directory = telemetryDirectory] {
+			std::error_code error;
+			std::filesystem::create_directories(directory, error);
+			const bool stalls = WriteStalls(snapshot, directory), threads = WriteThreads(tallies, directory);
+			if (stalls && threads)
+				return true;
+			logger::error("[DCLF] telemetry: its files could not be written{}{}", error ? ": " : "", error ? error.message() : std::string());
+			return false;
+		};
 	}
 
 	void StartTelemetry(const std::filesystem::path& a_directory)
 	{
-		StopTelemetry();
+		(void)EndTelemetry();
 		telemetryDirectory = a_directory;
 		basic_telemetry::SessionConfig config;
 		config.mode = basic_telemetry::CaptureMode::Summary;

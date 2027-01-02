@@ -53,7 +53,7 @@ namespace DCLF::Diagnostics
 			// To the game half, one slice at a time, and back.
 			RenderGraph::Frame::EventQueue<std::shared_ptr<MirrorProbeRequest>, 16> probeRequests;
 			org::async::LatestSlot<MirrorProbe> probePosted;
-			std::atomic<bool> probeAsked{ false };
+			bool probeAwaited = false;  // from the request until its probe is compared
 			struct Pending
 			{
 				std::uint8_t type = 0;
@@ -222,7 +222,8 @@ namespace DCLF::Diagnostics
 		{
 			// Taken before the drains, so every event older than its capture is in this batch or an earlier one.
 			auto& m = MirrorState();
-			m.batchProbe = m.probePosted.Take();
+			if (auto posted = m.probePosted.Take())
+				m.batchProbe = std::move(posted);
 		}
 
 		void OnEventsApplied(const MirrorEventsApplied&)
@@ -238,7 +239,7 @@ namespace DCLF::Diagnostics
 			auto& m = MirrorState();
 			const auto& tracked = V::tracked(a_store);
 			const std::uint32_t sceneFrame = V::sceneFrame(a_store);
-			if (tracked.empty() || m.probeFrame == sceneFrame || m.probeAsked.load(std::memory_order_acquire))
+			if (tracked.empty() || m.probeFrame == sceneFrame || m.probeAwaited)
 				return;
 			m.probeFrame = sceneFrame;
 			constexpr std::size_t kSlice = 256;
@@ -252,7 +253,7 @@ namespace DCLF::Diagnostics
 					request->geometries.push_back(it->second.geometry);
 			}
 			m.probeCursor = static_cast<std::size_t>(it - tracked.begin());
-			m.probeAsked.store(true, std::memory_order_release);
+			m.probeAwaited = true;
 			m.probeRequests.Push(std::move(request));
 		}
 
@@ -265,7 +266,7 @@ namespace DCLF::Diagnostics
 				m.probe.reset();
 				m.batchProbe.reset();
 				(void)m.probePosted.Take();
-				m.probeAsked.store(false, std::memory_order_release);
+				m.probeAwaited = false;
 				m.eventFields.clear();
 				return;
 			}
@@ -278,10 +279,11 @@ namespace DCLF::Diagnostics
 				if (const auto left = m.probe->left; left && count)
 					m.probeCursor = (m.probeCursor % count + count - left % count) % count;
 				m.probe.reset();
+				m.probeAwaited = false;
 				PlayerParity::NoteCheck();
 			}
-			// Most passes bring no probe. Their events still explain a difference that waits for the next check.
-			if (m.pending.empty())
+			// Most passes bring no probe. Their events still explain a difference that waits for the next check, and may be newer than a probe on its way.
+			if (m.pending.empty() && !m.probeAwaited)
 				m.eventFields.clear();
 			PostProbeRequest(Scene::Coordinator::Get());
 		}
@@ -344,7 +346,6 @@ namespace DCLF::Diagnostics
 				}
 			}
 			m.probePosted.Post(std::move(probe));
-			m.probeAsked.store(false, std::memory_order_release);
 			WakeScenePass(SceneWake::Capture);
 		}
 	}

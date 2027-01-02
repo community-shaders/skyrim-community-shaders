@@ -241,8 +241,12 @@ namespace Diagnostics::Capture
 			lastError = done->error;
 			Log(std::format("[Capture] {}: written to {}{}", done->id, Utf8(lastResult), lastError.empty() ? "" : " (" + lastError + ")"));
 			host.written(lastResult, lastError);
-			// Here and not on the worker: until this function took the session, a cancel could still delete the zip.
-			if (!done->whenWhole || !done->error.empty())
+			// Here and not in the packaging: until this function took the session, a cancel could still delete the zip.
+			if (!done->error.empty())
+				return;
+			if (done->fromMenu)
+				(void)PostTo(Thread::Worker, "capture delivery", [zip = done->result] { host.deliver(zip); });
+			if (!done->whenWhole)
 				return;
 			if (done->leftOut)
 				Log("[Capture] the zip lacks a file that could not be cleaned of your user name, so the files it was made from are kept");

@@ -31,6 +31,7 @@ namespace
 	bool menuOpen = false;
 	int logCopies = 0;
 	std::filesystem::path lastResult;
+	std::filesystem::path delivered;  // the last zip given to the player
 
 	void RunWorker()
 	{
@@ -339,13 +340,21 @@ namespace
 	void TestLateCancel()
 	{
 		lastResult.clear();
-		Request(1.0f, true);
-		Check(StepTo(Phase::Packaging), "a capture is packaged");
+		delivered.clear();
+		Request(1.0f, false);
+		Check(StepTo(Phase::Packaging), "a capture from the menu is packaged");
 		RunWorker();
 		Cancel();
 		Check(StepTo(Phase::Idle), "the late cancel ends");
 		RunWorker();
 		Check(CaptureFolders() == 0 && lastResult.empty(), "the late cancel leaves no zip and no result");
+		Check(delivered.empty(), "the late cancel gives the player no zip");
+
+		Request(1.0f, false);
+		Check(StepTo(Phase::Idle), "a capture from the menu ends");
+		RunWorker();
+		Check(!delivered.empty() && delivered == lastResult && std::filesystem::exists(delivered), "the player gets the zip");
+		std::filesystem::remove(lastResult);
 	}
 
 	/** @brief The files a zip is made from may be deleted only when a_whenWhole runs: never after a cancel, however late. */
@@ -439,6 +448,7 @@ int main(int a_argc, char** a_argv)
 				++logCopies;
 				return [] { --logCopies; };
 			},
+		.deliver = [](const std::filesystem::path& a_zip) { delivered = a_zip; },
 		.written = [](const std::filesystem::path& a_result, const std::string&) { lastResult = a_result; },
 	});
 	SetThread(Thread::Worker, [](std::string_view, std::function<void()> a_job) {

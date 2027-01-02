@@ -62,7 +62,7 @@ namespace Diagnostics::Sections::Recovery
 		std::optional<Found> found;
 		std::optional<Found> leaving;      // being deleted
 		std::shared_ptr<Cleanup> cleanup;  // its result
-		std::vector<fs::path> finished;    // folders of captures whose zip is whole
+		std::vector<fs::path> finished;    // folders of captures whose zip is whole, and zips that were cut off
 		fs::path root;
 		std::string unreadable;  // why AtLoad gave up
 		fs::path note;           // this session's. Empty: another game runs from the same folder, and the files are its own
@@ -159,6 +159,13 @@ namespace Diagnostics::Sections::Recovery
 			return lost;
 		}
 
+		/** @brief False too when it cannot be told. */
+		bool Gone(const fs::path& a_path)
+		{
+			std::error_code error;
+			return !fs::exists(a_path, error) && !error;
+		}
+
 		void ForgetLogs()
 		{
 			std::error_code error;
@@ -202,6 +209,9 @@ namespace Diagnostics::Sections::Recovery
 						finished.push_back(path);
 					else if (!LeftAsFolder(path))
 						a_found.cutOff.push_back(path);
+				} else if (name.starts_with("unfinished-CS-Capture-")) {
+					// The folder it was made from is still there, unless the player deleted it.
+					finished.push_back(path);
 				} else if (const auto fault = FaultOf(Util::ToLower(name)); fault && during(path))
 					a_found.files.push_back({ path, *fault });
 			}
@@ -463,11 +473,11 @@ namespace Diagnostics::Sections::Recovery
 				std::error_code error;
 				for (const auto& folder : folders) {
 					fs::remove_all(folder, error);
-					if (fs::exists(folder, error))
+					if (!Gone(folder))
 						result->cutOff.push_back(folder);
 				}
 				ForgetLogs();
-				result->logs = fs::exists(root / kKept, error);
+				result->logs = !Gone(root / kKept);
 				result->done.store(true, std::memory_order_release);
 			})) {
 			logger::warn("[Capture] the files of the last session could not be deleted now, so they are still offered");

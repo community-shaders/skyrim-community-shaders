@@ -118,7 +118,7 @@ namespace PoseCapture
 			bool full = false;
 			std::uint32_t update = 0;
 			ankerl::unordered_dense::map<const void*, Actor> actors;
-			std::uint32_t actorCount = 0;
+			std::uint32_t actorCount = 0, meshCount = 0;
 			ankerl::unordered_dense::map<PointersKey<2>, std::uint32_t, PointersHash> meshes;          // by partition and skin data
 			ankerl::unordered_dense::map<PointersKey<3>, std::uint32_t, PointersHash> skinOf;          // by geometry, partition and skin instance
 			ankerl::unordered_dense::map<PointersKey<2>, std::uint32_t, PointersHash> skinByGeometry;  // by geometry and partition, the newest skin id
@@ -216,16 +216,19 @@ namespace PoseCapture
 			return name ? name : "";
 		}
 
-		/** @brief a_skin's mesh id, written once per partition and skin data: bind transforms, vertices and triangles. Under the lock. */
-		std::uint32_t MeshOf(State& a_s, const RE::BSGeometry& a_geometry, const RE::NiSkinInstance& a_skin)
+		/**
+		 * @brief a_skin's mesh id, written once per partition and skin data: bind transforms, vertices and triangles. a_again: their addresses may
+		 * have been used again, so it is written anew. Under the lock.
+		 */
+		std::uint32_t MeshOf(State& a_s, const RE::BSGeometry& a_geometry, const RE::NiSkinInstance& a_skin, bool a_again)
 		{
 			const auto* data = a_skin.skinData.get();
 			const auto* partition = a_skin.skinPartition.get();
 			const PointersKey<2> key{ partition, data };
-			if (const auto it = a_s.meshes.find(key); it != a_s.meshes.end())
+			if (const auto it = a_s.meshes.find(key); it != a_s.meshes.end() && !a_again)
 				return it->second;
-			const auto id = static_cast<std::uint32_t>(a_s.meshes.size());
-			a_s.meshes.emplace(key, id);
+			const auto id = a_s.meshCount++;
+			a_s.meshes.insert_or_assign(key, id);
 			auto& out = a_s.out;
 			const auto at = Open(out, kMesh);
 			Put(out, id);
@@ -305,16 +308,27 @@ namespace PoseCapture
 				if (!skin->boneWorldTransforms[b])  // lifetime-ok: the caller checked that they are readable
 					return ~0u;
 			const PointersKey<3> key{ &a_geometry, skin->skinPartition.get(), skin };
-			if (const auto it = a_s.skinOf.find(key); it != a_s.skinOf.end())
-				return it->second;
-			const auto mesh = MeshOf(a_s, a_geometry, *skin);
+			// Nothing holds the objects, so another actor's may have the addresses of a skin that is gone. Its bones tell.
+			const auto isStill = [&](const Skin& a_known) {
+				if (a_known.actor != a_actor.id || a_known.bones.size() != bones)
+					return false;
+				for (std::uint32_t b = 0; b < bones; ++b)
+					if (a_actor.bones[a_known.bones[b]].world != reinterpret_cast<std::uintptr_t>(skin->boneWorldTransforms[b]))  // lifetime-ok: as above, and only the address is taken
+						return false;
+				return true;
+			};
+			const auto cached = a_s.skinOf.find(key);
+			const bool stale = cached != a_s.skinOf.end() && !isStill(a_s.skins[cached->second]);
+			if (cached != a_s.skinOf.end() && !stale)
+				return cached->second;
+			const auto mesh = MeshOf(a_s, a_geometry, *skin, stale);
 			const auto id = static_cast<std::uint32_t>(a_s.skins.size());
 			auto& entry = a_s.skins.emplace_back();
 			entry.actor = a_actor.id;
 			entry.bones.reserve(bones);
 			for (std::uint32_t b = 0; b < bones; ++b)
 				entry.bones.push_back(BoneOf(a_s, a_actor, reinterpret_cast<std::uintptr_t>(skin->boneWorldTransforms[b])));  // lifetime-ok: as above, and only the address is taken
-			a_s.skinOf.emplace(key, id);
+			a_s.skinOf.insert_or_assign(key, id);
 			a_s.skinByGeometry[{ &a_geometry, skin->skinPartition.get() }] = id;
 			auto& out = a_s.out;
 			const auto at = Open(out, kSkin);
@@ -691,7 +705,7 @@ namespace PoseCapture
 			summary = fmt::format(
 				"updates {}, actors {} ({} others refused at some record), skins {}, meshes {} ({} without CPU vertices), samples: actor-job {}, player-3d {}, republish {}, foreign {}, "
 				"capture {}; renders {}, render blocks {}, rows stored {}{}; {:.1f} MB before the zip",
-				s.update, s.actors.size(), s.refused.size(), s.skins.size(), s.meshes.size(), s.missingVertices, s.samples[0], s.samples[1], s.samples[2], s.samples[3],
+				s.update, s.actors.size(), s.refused.size(), s.skins.size(), s.meshCount, s.missingVertices, s.samples[0], s.samples[1], s.samples[2], s.samples[3],
 				s.samples[4], s.renders, s.renderBlocksTotal, s.rowsStored, s.full ? "; STOPPED at the size cap" : "",
 				static_cast<double>(s.out.size()) / (1 << 20));
 			const auto at = Open(s.out, kSummary);

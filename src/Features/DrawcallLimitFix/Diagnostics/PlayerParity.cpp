@@ -197,18 +197,19 @@ namespace DCLF::Diagnostics::PlayerParity
 		if (!table.dirty && table.offenders.probes % 30 != 0)
 			return;
 		table.dirty = false;
-		published.store(std::make_shared<const Offenders>(table.offenders), std::memory_order_release);
+		published.store(std::make_shared<const Offenders>(table.offenders));
+		// Cleared while this check ran.
+		if (clearPending.load())
+			published.store(std::make_shared<const Offenders>());
 	}
 
 	std::shared_ptr<const Offenders> Current() { return published.load(std::memory_order_acquire); }
 	void Clear()
 	{
-		if (Active()) {
-			clearPending.store(true, std::memory_order_release);
-			return;
-		}
-		// No check comes while the monitor is off. The coordinator's table starts over when it is turned on again.
-		published.store(std::make_shared<const Offenders>(), std::memory_order_release);
+		// The coordinator's table starts over at the next check, and none comes while the monitor is off.
+		clearPending.store(true);
+		if (!Active())
+			published.store(std::make_shared<const Offenders>());
 	}
 
 	ReportResult WriteReport(const std::filesystem::path& a_path)
