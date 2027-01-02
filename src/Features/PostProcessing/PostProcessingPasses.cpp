@@ -770,7 +770,7 @@ struct PostProcessingPasses::Impl
 			}
 			auto builder = builderFor(StepName(index));
 			build->order.push_back(index);
-			build->runs.push_back(effects[static_cast<std::size_t>(index)]->BuildRun(builder, { .key = key, .observed = observed, .depth = depth, .motion = motion }));
+			build->runs.push_back(effects[static_cast<std::size_t>(index)]->BuildRun(builder, { .key = key, .observed = observed, .depth = depth, .motion = motion, .shaderGeneration = a_key.generation }));
 			readsMain = readsMain && builder.ReadsMain();
 		}
 		if (readsMain)

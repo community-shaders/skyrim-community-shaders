@@ -126,4 +126,6 @@ private:
 	unsigned cachedPathCount = 0;
 	std::vector<PhysicalLensOptics::GhostPath> ghostPaths;
 	std::uint64_t ghostPathsVersion = 0;
+	// Shared by every instance: the effect outlives them, and uploads the paths when the version is another.
+	static inline std::uint64_t lastGhostPathsVersion = 0;
 };

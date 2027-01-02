@@ -279,7 +279,7 @@ bool PhysicalLens::PrepareOptics(float aspect, const CinematicCamera::PhysicalCa
 			for (unsigned front = 0; front < back; ++front)
 				if (!cachedLens.interfaces[back].stop && !cachedLens.interfaces[front].stop)
 					ghostPaths[cachedPathCount++] = PhysicalLensOptics::BuildPath(cachedLens, back, front, settings.Coating);
-		++ghostPathsVersion;
+		ghostPathsVersion = ++lastGhostPathsVersion;
 		cachedPreset = settings.LensPreset;
 		cachedFNumber = optical.fNumber;
 		cachedFocusDistance = optical.focusM;

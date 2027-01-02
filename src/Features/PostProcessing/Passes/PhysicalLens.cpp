@@ -287,6 +287,7 @@ namespace PostChain
 		/** @brief What one build's commits use: the parts it was built with, its regions and conditions, and its sizes. */
 		struct LensRun
 		{
+			std::uint64_t shaderGeneration = 0;
 			uint32_t width = 0, height = 0;
 			std::array<uint32_t, 2> ghostSize{ 1, 1 };
 			LensParts parts;
@@ -340,6 +341,7 @@ namespace PostChain
 				auto run = std::make_shared<LensRun>();
 				auto& r = *run;
 				r.parts = LensParts::Of(a_inputs.key);
+				r.shaderGeneration = a_inputs.shaderGeneration;
 				const auto& shape = a_builder.GetShape();
 				EnsureSession();
 				r.width = shape.width;
@@ -396,6 +398,14 @@ namespace PostChain
 			void CommitRun(LensRun& r, const CommitContext& a_commit, PhysicalLens& lens)
 			{
 				const auto& run = a_commit.Run();
+				// The caches outlive the build, so recompiled shaders make them again.
+				if (bakedGeneration != r.shaderGeneration) {
+					bakedGeneration = r.shaderGeneration;
+					mappingBake.Restart();
+					waveBake.Restart();
+					ghostWaveBake.Restart();
+					planBake.Restart();
+				}
 				const auto* camera = lens.owner ? lens.owner->GetActivePhysicalCameraState() : nullptr;
 				float focusM = 0.f;
 				const auto stamp = readback->Commit(run);
@@ -870,7 +880,8 @@ namespace PostChain
 			float resolvedFocusM = 10.f;
 			bool lastMapped = false, lastConfigured = true;  // for the log line when either changes
 
-			// The caches, shared by every build.
+			// The caches, shared by every build, and the shaders they were made with.
+			std::uint64_t bakedGeneration = 0;
 			RenderGraph::Frame::KeyedBake<std::array<std::byte, kImagingBytes + kTableBytes>> mappingBake{ "the lens mapping" };
 			RenderGraph::Frame::KeyedBake<std::array<std::byte, sizeof(PhysicalLensImaging::DiffractionParameters)>, unsigned, float, float> waveBake{ "the lens starburst" };
 			RenderGraph::Frame::KeyedBake<std::array<float, 4>, std::array<float, 4>> ghostWaveBake{ "the lens ghost diffraction" };

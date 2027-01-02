@@ -465,6 +465,7 @@ namespace PostChain
 		std::span<const std::uint64_t> observed;  // from Update, as the revision carries them
 		// The scene's depth after the upscale, and the motion vectors at the world's size.
 		FrameAnchors::Texture depth, motion;
+		std::uint64_t shaderGeneration = 0;  // raised when the shaders are compiled again, so what an effect keeps across builds is made again
 	};
 
 	/** @brief One per pipeline slot for the session. Never keep the sub-feature, since PostProcessing::SetupResources makes new ones. */
