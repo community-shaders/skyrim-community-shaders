@@ -1,70 +1,45 @@
-#include "Upscaling/UpscaleVS.hlsl"
+struct VS_OUTPUT
+{
+	float4 Position: SV_POSITION;
+	float2 TexCoord: TEXCOORD;
+};
 
 #if defined(PSHADER)
+#	define ORG_SHARED_CONSTANTS
+#	include "Common/OrgResources.hlsli"
+
+// Must match Upscaling::JitterCB.
+struct JitterConstants
+{
+	float2 jitter;
+	float2 pad0;
+};
+
+// The render-sized main depth sampled into the display-sized one. The jitter comes from the run's latch region
+// (Upscaling/UpscalingPasses.cpp).
+#	define DEPTH_UPSCALE_RESOURCES(X)             \
+		X(SHARED, ConstantBuffer, Shared, 0)       \
+		X(SRV, Texture2D<float>, DepthTex, 0)      \
+		X(SAMPLER, SamplerState, LinearSampler, 0) \
+		X(LATCH, JitterConstants, Jitter, 0)
+ORG_PUSH_BLOCK(DEPTH_UPSCALE_RESOURCES(ORG_HANDLE))
+
 #	include "Common/FrameBuffer.hlsli"
 #	include "Common/SharedData.hlsli"
 
-typedef VS_OUTPUT PS_INPUT;
+DEPTH_UPSCALE_RESOURCES(ORG_RESOURCE)
 
-struct PS_OUTPUT
+float main(VS_OUTPUT input) : SV_Depth
 {
-	float4 RefractionNormals: SV_TARGET0;
-	float SAOCameraZ: SV_TARGET1;
-	float Depth: SV_Depth;
-};
-
-SamplerState LinearSampler : register(s0);
-
-Texture2D<float4> RefractionNormals : register(t0);
-Texture2D<float> DepthTex : register(t1);
-
-cbuffer JitterCB : register(b0)
-{
-	float2 jitter;
-	float useWideKernel;
-	float pad0;
-};
-
-float SampleMinDepth2x2(float2 uv)
-{
-	float4 depthQuad = DepthTex.GatherRed(LinearSampler, uv);
-	return min(min(depthQuad.x, depthQuad.y), min(depthQuad.z, depthQuad.w));
-}
-
-float Min4(float4 v)
-{
-	return min(min(v.x, v.y), min(v.z, v.w));
-}
-
-float SampleMinDepthWideGather(float2 uv)
-{
-	// Gather-only wide footprint (4 offset 2x2 GatherRed calls) to save performance.
-	float d0 = Min4(DepthTex.GatherRed(LinearSampler, uv, int2(-1, -1)));
-	float d1 = Min4(DepthTex.GatherRed(LinearSampler, uv, int2(1, -1)));
-	float d2 = Min4(DepthTex.GatherRed(LinearSampler, uv, int2(-1, 1)));
-	float d3 = Min4(DepthTex.GatherRed(LinearSampler, uv, int2(1, 1)));
-	return min(min(d0, d1), min(d2, d3));
-}
-
-PS_OUTPUT main(PS_INPUT input)
-{
-	PS_OUTPUT psout;
-
 	float2 originalUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(input.TexCoord);
 
 	// Remove jitter offset to get the correct sampling coordinates
-	float2 uv = originalUV - (jitter * SharedData::BufferDim.zw);
+	float2 uv = originalUV - (Jitter.jitter * SharedData::BufferDim.zw);
 
-	// Clamp within dynamic-resolution bounds.
-	uv = FrameBuffer::ClampDynamicResolutionAdjustedScreenPosition(uv, input.TexCoord);
+	// Clamp to the frame.
+	uv = FrameBuffer::ClampDynamicResolutionAdjustedScreenPosition(uv);
 
-	// Upscale using linear sampling
-	psout.RefractionNormals = RefractionNormals.SampleLevel(LinearSampler, uv, 0);
-	psout.Depth = DepthTex.SampleLevel(LinearSampler, uv, 0);
-
-	psout.SAOCameraZ = psout.Depth;
-
-	return psout;
+	return DepthTex.SampleLevel(LinearSampler, uv, 0);
 }
 
 #endif

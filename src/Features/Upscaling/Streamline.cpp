@@ -1,673 +1,373 @@
 #include "Streamline.h"
+#include "Features/Upscaling.h"
+#include "Snapshot/CoreFrame.h"
+#include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
+#include "Snapshot/Publication.h"
 
-#include <algorithm>
-#include <cmath>
-#include <dxgi.h>
-#include <dxgi1_3.h>
-
-#include "../../Deferred.h"
-#include "../../Hooks.h"
+#include "../../Globals.h"
+#include "../../RenderGraph/Fatal.h"
+#include "../../RenderGraph/FrameClock.h"
+#include "../../RenderGraph/Mode.h"
+#include "../../RenderGraph/Native/Native.h"
+#include "../../RenderGraph/Native/RenderThread.h"
+#include "../../RenderGraph/RenderGraphRuntime.h"
 #include "../../State.h"
-#include "../../Util.h"
-#include "../Upscaling.h"
-#include "DX12SwapChain.h"
-#include "Utils/Logging.h"
+#include "../../Utils/Game.h"
+#include "UpscalingPasses.h"
+#include "Utils/FileSystem.h"
+#include "Utils/Format.h"
+#include "Utils/Switches.h"
+
+#include "StreamlineInternal.h"
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <filesystem>
+#include <mutex>
+#include <string_view>
+#include <unordered_set>
+
+using namespace StreamlineDetail;
+
+// FidelityFX's Vulkan backend assumes 3 frames in flight for its image views, and sl.fsr keeps them for this many.
+static_assert(RenderGraph::FrameClock::kSlots <= sl::kFSRHostFramesInFlight, "raise kFSRHostFramesInFlight in sl_fsr.h");
 
 namespace
 {
-	constexpr UINT NVIDIA_VENDOR_ID = 0x10DE;
-}
-
-void LoggingCallback(sl::LogType type, const char* msg)
-{
-	// Remove trailing newlines from the raw message
-	std::string rawMsg(msg);
-	while (!rawMsg.empty() && (rawMsg.back() == '\n' || rawMsg.back() == '\r'))
-		rawMsg.pop_back();
-
-	// Remove leading bracketed metadata
-	const char* p = msg;
-	while (*p == '[') {
-		const char* close = strchr(p, ']');
-		if (!close)
-			break;
-		p = close + 1;
-		// Skip whitespace after each bracketed section
-		while (*p == ' ' || *p == '\t') ++p;
+	// Diagnostics that are both expected in this integration and repeated often enough to drown the log. Anything that reports a
+	// feature degrading or failing stays visible.
+	bool IsBenignSLWarning(const char* a_msg)
+	{
+		static constexpr const char* kBenign[] = {
+			"setAsyncFrameMarker is not implemented",
+			"RSync will not run because it was not initialized",
+			"some DX/VK APIs were invoked before slInit",
+			"reseting frame timer",
+		};
+		return a_msg && std::ranges::any_of(kBenign, [&](const char* a_needle) { return std::strstr(a_msg, a_needle) != nullptr; });
 	}
-	// Now p points to the first non-bracketed section (file/line info or message)
-	std::string cleanMsg(p);
-	// Trim leading/trailing whitespace and newlines
-	size_t start = cleanMsg.find_first_not_of(" \t\r\n");
-	size_t end = cleanMsg.find_last_not_of(" \t\r\n");
-	if (start != std::string::npos && end != std::string::npos)
-		cleanMsg = cleanMsg.substr(start, end - start + 1);
-	else
-		cleanMsg.clear();
 
-	// If the cleaned message is empty or only bracketed tokens, log the raw message
-	bool onlyBrackets = true;
-	for (char c : cleanMsg) {
-		if (c != '[' && c != ']' && c != ' ' && c != '\t') {
-			onlyBrackets = false;
+	// Streamline repeats most warnings every frame, and the errors of a feature that keeps failing. Emit each distinct message once so a
+	// real diagnostic is visible without the log turning into a per-frame stream.
+	bool ShouldLogSLMessageOnce(std::string_view a_msg)
+	{
+		static std::mutex s_mutex;
+		static std::unordered_set<size_t> s_seen;
+		// The thread and the time in front ("[tid:45188][5s:008ms:167us]") differ in each repeat.
+		if (const auto thread = a_msg.find("[tid:"); thread != std::string_view::npos) {
+			if (const auto time = a_msg.find("][", thread); time != std::string_view::npos) {
+				if (const auto end = a_msg.find(']', time + 1); end != std::string_view::npos)
+					a_msg.remove_prefix(end + 1);
+			}
+		}
+		const size_t key = std::hash<std::string_view>{}(a_msg);
+		std::lock_guard<std::mutex> lock(s_mutex);
+		return s_seen.insert(key).second;
+	}
+
+	void LogCallback(sl::LogType a_type, const char* a_msg)
+	{
+		static const bool s_verbose = Switches::On("CS_SL_VERBOSE");
+		if (s_verbose) {
+			logger::info("[Streamline/SL] {}", a_msg);
+			return;
+		}
+		if (a_type == sl::LogType::eWarn && IsBenignSLWarning(a_msg))
+			return;
+		switch (a_type) {
+		case sl::LogType::eError:
+		case sl::LogType::eWarn:
+			if (ShouldLogSLMessageOnce(a_msg))
+				logger::warn("[Streamline/SL] {}", a_msg);
+			break;
+		default:
+			// Which FSR version the device got explains a picture or a frame rate.
+			if (a_msg && std::strstr(a_msg, "FidelityFX"))
+				logger::info("[Streamline/SL] {}", a_msg);
+			else
+				logger::trace("[Streamline/SL] {}", a_msg);
 			break;
 		}
 	}
-	if (cleanMsg.empty() || onlyBrackets) {
-		logger::info("[StreamlineSDK:RAW] {}", rawMsg);
-		return;
-	}
 
-	// Use a clear prefix
-	const char* prefix = "[StreamlineSDK]";
-	switch (type) {
-	case sl::LogType::eInfo:
-		logger::info("{} {}", prefix, cleanMsg);
-		break;
-	case sl::LogType::eWarn:
-		logger::warn("{} {}", prefix, cleanMsg);
-		break;
-	case sl::LogType::eError:
-		logger::error("{} {}", prefix, cleanMsg);
-		break;
+	template <typename T>
+	bool Resolve(T*& a_fn, const char* a_name)
+	{
+		a_fn = reinterpret_cast<T*>(GetProcAddress(g_sl.interposer, a_name));
+		if (!a_fn)
+			logger::warn("[Streamline] missing interposer export '{}'", a_name);
+		return a_fn != nullptr;
 	}
 }
 
-std::vector<std::pair<std::string, std::string>> Streamline::dllVersions = {};
-
-void Streamline::LoadInterposer()
+Streamline* Streamline::GetSingleton()
 {
-	triedInitialization = true;
+	static Streamline singleton;
+	return &singleton;
+}
 
-	std::wstring interposerPath = std::wstring(Streamline::PluginDir) + L"\\sl.interposer.dll";
-	interposer = LoadLibraryW(interposerPath.c_str());
-	if (interposer == nullptr) {
-		DWORD errorCode = GetLastError();
-		logger::info("[Streamline] Failed to load interposer: Error Code {0:x}", errorCode);
-		return;
-	} else {
-		logger::info("[Streamline] Interposer loaded at address: {0:p}", static_cast<void*>(interposer));
+// RenderDoc's Vulkan layer does not expose VK_NVX_binary_import or VK_NVX_image_view_handle, and without them the
+// interposer's vkCreateDevice fails, which takes the game down. So Streamline stands down.
+static bool RenderDocLoaded()
+{
+	return GetModuleHandleW(L"renderdoc.dll") != nullptr;
+}
+
+bool Streamline::Initialize()
+{
+	// The graphics mode, since the device does not exist yet.
+	const bool d3d12 = RenderGraph::Mode::NativeD3D12();
+
+	if (RenderDocLoaded()) {
+		logger::info("[Streamline] renderdoc.dll is loaded: Streamline features disabled for this session");
+		return false;
 	}
 
-	// Dynamically log all DLL versions in the Streamline plugin directory
-	std::filesystem::path pluginDir = std::filesystem::path(Streamline::PluginDir);
-	Streamline::dllVersions = Util::EnumerateDllVersions(pluginDir);
-	for (const auto& [name, versionStr] : Streamline::dllVersions)
-		logger::info("[Streamline] {} version: {}", name, versionStr);
-
-	logger::info("[Streamline] Initializing Streamline");
-
-	sl::Preferences pref;
-
-	sl::Feature featuresToLoad[] = { sl::kFeatureDLSS, sl::kFeatureReflex, sl::kFeaturePCL };
-
-	pref.featuresToLoad = featuresToLoad;
-	pref.numFeaturesToLoad = _countof(featuresToLoad);
-
-	// Set log level from settings
-	switch (globals::features::upscaling.settings.streamlineLogLevel) {
-	case 2:
-		pref.logLevel = sl::LogLevel::eVerbose;
-		break;
-	case 1:
-		pref.logLevel = sl::LogLevel::eDefault;
-		break;
-	case 0:
-	default:
-		pref.logLevel = sl::LogLevel::eOff;
-		break;
+	const auto slDir = Util::PathHelpers::GetRuntimeDir();
+	if (slDir.empty()) {
+		logger::warn("[Streamline] could not resolve plugin directory");
+		return false;
 	}
-	pref.logMessageCallback = LoggingCallback;
-	pref.showConsole = false;
-	std::error_code pluginPathError;
-	auto pluginDirAbsolute = std::filesystem::absolute(std::filesystem::path(Streamline::PluginDir), pluginPathError);
-	if (pluginPathError)
-		pluginDirAbsolute = std::filesystem::path(Streamline::PluginDir);
-	static std::wstring pluginDirAbsoluteW;
-	pluginDirAbsoluteW = pluginDirAbsolute.wstring();
-	static const wchar_t* pluginPaths[1]{};
-	pluginPaths[0] = pluginDirAbsoluteW.c_str();
+
+	const auto interposerPath = (slDir / L"sl.interposer.dll").wstring();
+	g_sl.interposer = LoadLibraryExW(interposerPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+	if (!g_sl.interposer) {
+		logger::info("[Streamline] sl.interposer.dll not present in '{}' — Streamline features disabled", slDir.string());
+		return false;
+	}
+
+	const bool resolved =
+		Resolve(g_sl.slInit, "slInit") &&
+		Resolve(g_sl.slIsFeatureSupported, "slIsFeatureSupported") &&
+		Resolve(g_sl.slGetNewFrameToken, "slGetNewFrameToken") &&
+		Resolve(g_sl.slSetTagForFrame, "slSetTagForFrame") &&
+		Resolve(g_sl.slSetConstants, "slSetConstants") &&
+		Resolve(g_sl.slEvaluateFeature, "slEvaluateFeature") &&
+		Resolve(g_sl.slGetFeatureFunction, "slGetFeatureFunction");
+
+	Resolve(g_sl.slSetFeatureLoaded, "slSetFeatureLoaded");
+	Resolve(g_sl.slFreeResources, "slFreeResources");
+	if (!resolved) {
+		FreeLibrary(g_sl.interposer);
+		g_sl.interposer = nullptr;
+		return false;
+	}
+
+	const auto slDirWide = slDir.wstring();
+	const wchar_t* pluginPaths[] = { slDirWide.c_str() };
+	// On another vendor's GPU nothing of NVIDIA's is asked for: their plugins start NVIDIA's libraries, which can reach for an NVIDIA
+	// card beside the game's one.
+	const bool otherVendor = IsOtherVendorGPU();
+
+	// DLSS-G does not load without Reflex. FSR-FG needs PCL's present marker: without it sl.common never recycles the input copies it
+	// makes each frame, several GB at 4K. They make the interposer enable VK_NV_low_latency, which Nsight Graphics refuses to
+	// capture, so CS_STREAMLINE_REFLEX=0 leaves them out.
+	const bool reflexRequested = ::Switches::Value("CS_STREAMLINE_REFLEX") != "0";
+	// CS_STREAMLINE_DLSS=0 leaves DLSS and DLSS-G out.
+	const bool dlssAllowed = ::Switches::Value("CS_STREAMLINE_DLSS") != "0";
+	const bool dlssRequested = dlssAllowed && !otherVendor;
+	// Both frame generation plugins are unloaded again before the first swap chain (UnloadFrameGenBeforeFirstSwapchain), but slInit must
+	// load them so the device takes their extensions and queues. SetNativeDevice asks which of them it can run.
+	std::vector<sl::Feature> featuresToLoad = { sl::kFeatureFSR, sl::kFeatureXeSS, sl::kFeatureFSR_G };
+	if (dlssRequested)
+		featuresToLoad.push_back(sl::kFeatureDLSS);
+	else if (!dlssAllowed)
+		logger::info("[Streamline] CS_STREAMLINE_DLSS=0: DLSS and DLSS-G are not loaded");
+	if (otherVendor)
+		logger::info("[Streamline] the game runs on '{}' (vendor {:#06x}), not an NVIDIA GPU: DLSS, DLSS-G and Reflex are not loaded", gpuName, gpuVendor);
+	if (reflexRequested) {
+		if (!otherVendor)
+			featuresToLoad.push_back(sl::kFeatureReflex);
+		featuresToLoad.push_back(sl::kFeaturePCL);
+	}
+	if (reflexRequested && dlssRequested)
+		featuresToLoad.push_back(sl::kFeatureDLSS_G);
+	else if (!otherVendor)
+		logger::info("[Streamline] DLSS-G is not loaded for the native device: {}", !dlssRequested ? "CS_STREAMLINE_DLSS=0" : "CS_STREAMLINE_REFLEX=0");
+	if (reflexRequested)
+		logger::info("[Streamline] {}PCL loaded{} (CS_STREAMLINE_REFLEX=0 leaves them out)", otherVendor ? "" : "Reflex and ",
+			std::ranges::contains(featuresToLoad, sl::kFeatureDLSS_G) ? ", and DLSS-G" : "");
+	else
+		logger::warn("[Streamline] CS_STREAMLINE_REFLEX=0: no Reflex, PCL or DLSS-G; FSR-FG would hold 32 frames of input copies in VRAM");
+
+	sl::Preferences pref{};
+	pref.renderAPI = d3d12 ? sl::RenderAPI::eD3D12 : sl::RenderAPI::eVulkan;
+	pref.flags |= sl::PreferenceFlags::eUseFrameBasedResourceTagging;
+	// BasicRHI creates the device and calls Streamline's swap chain and command hooks itself (manual hooking).
+	pref.flags |= sl::PreferenceFlags::eUseManualHooking;
+	loadedFeatures.assign(featuresToLoad.begin(), featuresToLoad.end());
+	pluginDirectory = slDirWide;
+	pref.featuresToLoad = featuresToLoad.data();
+	pref.numFeaturesToLoad = static_cast<uint32_t>(featuresToLoad.size());
 	pref.pathsToPlugins = pluginPaths;
 	pref.numPathsToPlugins = 1;
-	logger::info("[Streamline] Plugin search path: {}", pluginDirAbsolute.string());
-
 	pref.engine = sl::EngineType::eCustom;
-	pref.engineVersion = "1.0.0";
+	pref.engineVersion = "1.0";
 	pref.projectId = "f8776929-c969-43bd-ac2b-294b4de58aac";
+	pref.logLevel = Switches::On("CS_SL_VERBOSE") ? sl::LogLevel::eVerbose : sl::LogLevel::eDefault;
+	pref.logMessageCallback = &LogCallback;
 
-	pref.renderAPI = sl::RenderAPI::eD3D11;
-	pref.flags = sl::PreferenceFlags::eUseManualHooking;
-
-	// Hook up all of the functions exported by the SL Interposer Library
-	slInit = (PFun_slInit*)GetProcAddress(interposer, "slInit");
-	slShutdown = (PFun_slShutdown*)GetProcAddress(interposer, "slShutdown");
-	slIsFeatureSupported = (PFun_slIsFeatureSupported*)GetProcAddress(interposer, "slIsFeatureSupported");
-	slIsFeatureLoaded = (PFun_slIsFeatureLoaded*)GetProcAddress(interposer, "slIsFeatureLoaded");
-	slSetFeatureLoaded = (PFun_slSetFeatureLoaded*)GetProcAddress(interposer, "slSetFeatureLoaded");
-	slEvaluateFeature = (PFun_slEvaluateFeature*)GetProcAddress(interposer, "slEvaluateFeature");
-	slAllocateResources = (PFun_slAllocateResources*)GetProcAddress(interposer, "slAllocateResources");
-	slFreeResources = (PFun_slFreeResources*)GetProcAddress(interposer, "slFreeResources");
-	slSetTag = (PFun_slSetTag*)GetProcAddress(interposer, "slSetTag");
-	slGetFeatureRequirements = (PFun_slGetFeatureRequirements*)GetProcAddress(interposer, "slGetFeatureRequirements");
-	slGetFeatureVersion = (PFun_slGetFeatureVersion*)GetProcAddress(interposer, "slGetFeatureVersion");
-	slUpgradeInterface = (PFun_slUpgradeInterface*)GetProcAddress(interposer, "slUpgradeInterface");
-	slSetConstants = (PFun_slSetConstants*)GetProcAddress(interposer, "slSetConstants");
-	slGetNativeInterface = (PFun_slGetNativeInterface*)GetProcAddress(interposer, "slGetNativeInterface");
-	slGetFeatureFunction = (PFun_slGetFeatureFunction*)GetProcAddress(interposer, "slGetFeatureFunction");
-	slGetNewFrameToken = (PFun_slGetNewFrameToken*)GetProcAddress(interposer, "slGetNewFrameToken");
-	slSetD3DDevice = (PFun_slSetD3DDevice*)GetProcAddress(interposer, "slSetD3DDevice");
-
-	if (SL_FAILED(res, slInit(pref, sl::kSDKVersion))) {
-		logger::critical("[Streamline] Failed to initialize Streamline: slInit returned {} ({})", magic_enum::enum_name(res), std::to_underlying(res));
-	} else {
-		initialized = true;
-		featureDLSS = false;
-		featureReflex = false;
-		featurePCL = false;
-		reflexSupportedOnCurrentAdapter = false;
-		reflexOptionsCache = {};
-		lastReflexSleepFrame = UINT32_MAX;
-		logger::info("[Streamline] Successfully initialized Streamline");
-	}
-}
-
-void Streamline::CheckFeatures(IDXGIAdapter* a_adapter)
-{
-	logger::info("[Streamline] Checking features");
-	DXGI_ADAPTER_DESC adapterDesc;
-	a_adapter->GetDesc(&adapterDesc);
-	reflexSupportedOnCurrentAdapter = adapterDesc.VendorId == NVIDIA_VENDOR_ID;
-
-	sl::AdapterInfo adapterInfo;
-	adapterInfo.deviceLUID = (uint8_t*)&adapterDesc.AdapterLuid;
-	adapterInfo.deviceLUIDSizeInBytes = sizeof(LUID);
-
-	auto checkFeatureAvailability = [&](sl::Feature feature, const char* featureName, bool& outAvailable) {
-		outAvailable = false;
-		bool loaded = false;
-		if (SL_FAILED(result, slIsFeatureLoaded(feature, loaded))) {
-			logger::warn("[Streamline] {} load-state query failed: {}", featureName, magic_enum::enum_name(result));
-			return;
-		}
-		if (!loaded) {
-			logger::info("[Streamline] {} feature is not loaded", featureName);
-			sl::FeatureRequirements featureRequirements;
-			sl::Result requirementsResult = slGetFeatureRequirements(feature, featureRequirements);
-			if (requirementsResult != sl::Result::eOk) {
-				logger::info("[Streamline] {} feature failed to load due to: {}", featureName, magic_enum::enum_name(requirementsResult));
-			}
-			return;
-		}
-
-		logger::info("[Streamline] {} feature is loaded", featureName);
-		outAvailable = slIsFeatureSupported(feature, adapterInfo) == sl::Result::eOk;
-	};
-
-	checkFeatureAvailability(sl::kFeatureDLSS, "DLSS", featureDLSS);
-	if (reflexSupportedOnCurrentAdapter) {
-		checkFeatureAvailability(sl::kFeatureReflex, "Reflex", featureReflex);
-		checkFeatureAvailability(sl::kFeaturePCL, "PCL", featurePCL);
-	} else {
-		featureReflex = false;
-		featurePCL = false;
-	}
-
-	if (featureDLSS) {
-		isRTXBelow40series = IsRTXAndBelow40Series(a_adapter);
-
-		if (isRTXBelow40series)
-			logger::info("[Streamline] Older RTX GPU detected, DLSS 4.0 will be used instead of DLSS 4.5");
-		else
-			logger::info("[Streamline] Newer RTX GPU detected, DLSS 4.5 will be used instead of DLSS 4.0");
-	}
-
-	logger::info("[Streamline] DLSS {} available", featureDLSS ? "is" : "is not");
-	if (reflexSupportedOnCurrentAdapter) {
-		logger::info("[Streamline] Reflex {} available", featureReflex ? "is" : "is not");
-		logger::info("[Streamline] PCL {} available", featurePCL ? "is" : "is not");
-	} else {
-		logger::info("[Streamline] Reflex/PCL disabled on non-NVIDIA adapter");
-	}
-	reflexOptionsCache = {};
-	lastReflexSleepFrame = UINT32_MAX;
-}
-
-void Streamline::PostDevice()
-{
-	// Hook up all of the feature functions using the sl function slGetFeatureFunction
-
-	if (featureDLSS) {
-		slGetFeatureFunction(sl::kFeatureDLSS, "slDLSSGetOptimalSettings", (void*&)slDLSSGetOptimalSettings);
-		slGetFeatureFunction(sl::kFeatureDLSS, "slDLSSGetState", (void*&)slDLSSGetState);
-		slGetFeatureFunction(sl::kFeatureDLSS, "slDLSSSetOptions", (void*&)slDLSSSetOptions);
-	}
-
-	slReflexGetState = nullptr;
-	slReflexSleep = nullptr;
-	slReflexSetOptions = nullptr;
-	slPCLSetMarker = nullptr;
-	featureReflex = false;
-	featurePCL = false;
-
-	if (slGetFeatureFunction && reflexSupportedOnCurrentAdapter) {
-		if (slSetFeatureLoaded) {
-			// Reflex/PCL availability can change after device bind; request explicit load here.
-			const auto requestFeatureLoad = [&](sl::Feature feature, const char* featureName) {
-				const sl::Result loadResult = slSetFeatureLoaded(feature, true);
-				if (loadResult != sl::Result::eOk)
-					logger::warn("[Streamline] Failed to request {} load: {}", featureName, magic_enum::enum_name(loadResult));
-			};
-
-			requestFeatureLoad(sl::kFeatureReflex, "Reflex");
-			requestFeatureLoad(sl::kFeaturePCL, "PCL");
-		}
-
-		const auto bindFeatureFn = [&](sl::Feature feature, const char* functionName, void*& fn) {
-			fn = nullptr;
-			const sl::Result bindResult = slGetFeatureFunction(feature, functionName, fn);
-			if (bindResult != sl::Result::eOk)
-				logger::warn("[Streamline] {} bind failed with {}", functionName, magic_enum::enum_name(bindResult));
-			return bindResult == sl::Result::eOk && fn != nullptr;
-		};
-
-		// Keep runtime controls strict: only advertise Reflex/PCL as available when required entry points bind.
-		bool reflexFnsBound = true;
-		reflexFnsBound &= bindFeatureFn(sl::kFeatureReflex, "slReflexGetState", (void*&)slReflexGetState);
-		reflexFnsBound &= bindFeatureFn(sl::kFeatureReflex, "slReflexSleep", (void*&)slReflexSleep);
-		reflexFnsBound &= bindFeatureFn(sl::kFeatureReflex, "slReflexSetOptions", (void*&)slReflexSetOptions);
-		featureReflex = reflexFnsBound && slReflexSetOptions && slReflexSleep;
-
-		if (!featureReflex) {
-			logger::warn("[Streamline] Reflex functions are missing; Reflex runtime controls will be disabled");
-		} else {
-			logger::info("[Streamline] Reflex runtime controls are available");
-		}
-
-		bool pclFnBound = bindFeatureFn(sl::kFeaturePCL, "slPCLSetMarker", (void*&)slPCLSetMarker);
-		featurePCL = pclFnBound && slPCLSetMarker;
-		if (!featurePCL) {
-			logger::warn("[Streamline] PCL marker function is unavailable; marker optimization requests will be ignored");
-		} else {
-			logger::info("[Streamline] PCL marker interface is available");
-		}
-	} else if (!reflexSupportedOnCurrentAdapter) {
-		logger::info("[Streamline] Skipping Reflex/PCL binding on non-NVIDIA adapter");
-	}
-
-	reflexOptionsCache = {};
-	lastReflexSleepFrame = UINT32_MAX;
-}
-
-/**
- * @brief Updates and sets camera and frame constants for the current Streamline frame.
- *
- * Populates and submits camera parameters, projection matrices, motion vector settings, and other per-frame constants to the Streamline SDK for the current frame. Uses cached framebuffer data and global state to ensure correct configuration for upscaling and frame generation features.
- */
-bool Streamline::EnsureFrameToken()
-{
-	if (!initialized || !slGetNewFrameToken || !globals::state)
-		return false;
-
-	if (!frameChecker.IsNewFrame())
-		return frameToken != nullptr;
-
-	static Util::OnceFlag tokenErrorLogged;
-	if (SL_FAILED(result, slGetNewFrameToken(frameToken, &globals::state->frameCount))) {
-		if (tokenErrorLogged.First())
-			logger::error("[Streamline] Could not get frame token: {}", magic_enum::enum_name(result));
-		frameToken = nullptr;
-		return false;
-	}
-	tokenErrorLogged.Reset();
-
-	return frameToken != nullptr;
-}
-
-bool Streamline::CheckFrameConstants(sl::ViewportHandle p_viewport)
-{
-	if (!globals::features::upscaling.streamline.initialized)
-		return false;
-
-	if (!EnsureFrameToken())
-		return false;
-
-	sl::Constants slConstants = {};
-
-	slConstants.cameraAspectRatio = (float)globals::game::graphicsState->screenWidth / (float)globals::game::graphicsState->screenHeight;
-
-	slConstants.cameraFOV = Util::GetVerticalFOVRad();
-	slConstants.cameraNear = *globals::game::cameraNear;
-	slConstants.cameraFar = *globals::game::cameraFar;
-
-	auto viewMatrix = globals::game::frameBufferCached.GetCameraViewInverse().Transpose();
-	auto cameraViewToClip = globals::game::frameBufferCached.GetCameraProjUnjittered().Transpose();
-
-	slConstants.cameraMotionIncluded = sl::Boolean::eTrue;
-	slConstants.cameraPinholeOffset = { 0.f, 0.f };
-	slConstants.cameraRight = { viewMatrix._11, viewMatrix._12, viewMatrix._13 };
-	slConstants.cameraUp = { viewMatrix._21, viewMatrix._22, viewMatrix._23 };
-	slConstants.cameraFwd = { viewMatrix._31, viewMatrix._32, viewMatrix._33 };
-	slConstants.cameraPos = *(sl::float3*)&globals::game::frameBufferCached.GetCameraPosAdjust();
-	slConstants.cameraViewToClip = *(sl::float4x4*)&cameraViewToClip;
-	slConstants.depthInverted = sl::Boolean::eFalse;
-
-	recalculateCameraMatrices(slConstants);
-
-	auto& upscaling = globals::features::upscaling;
-	auto jitter = upscaling.jitter;
-	slConstants.jitterOffset = { -jitter.x, -jitter.y };
-	slConstants.reset = globals::state->ShouldResetHistory() ? sl::Boolean::eTrue : sl::Boolean::eFalse;
-
-	slConstants.mvecScale = { 1.0f, 1.0f };
-	slConstants.motionVectors3D = sl::Boolean::eFalse;
-	slConstants.motionVectorsInvalidValue = FLT_MIN;
-	slConstants.orthographicProjection = sl::Boolean::eFalse;
-	// EncodeTexturesCS dilates the motion vectors (fading out close to the camera), so DLSS must not dilate them again.
-	slConstants.motionVectorsDilated = sl::Boolean::eTrue;
-	slConstants.motionVectorsJittered = sl::Boolean::eFalse;
-
-	if (SL_FAILED(res, slSetConstants(slConstants, *frameToken, p_viewport))) {
-		logger::error("[Streamline] Could not set constants");
+	const sl::Result res = g_sl.slInit(pref, sl::kSDKVersion);
+	if (res != sl::Result::eOk) {
+		logger::warn("[Streamline] slInit failed (result {}) — Streamline features disabled", static_cast<int>(res));
+		FreeLibrary(g_sl.interposer);
+		g_sl.interposer = nullptr;
 		return false;
 	}
 
+	logger::info("[Streamline] initialized on {} for the native device (manual hooking) (SDK {}.{}.{})", d3d12 ? "D3D12" : "Vulkan",
+		SL_VERSION_MAJOR, SL_VERSION_MINOR, SL_VERSION_PATCH);
 	return true;
 }
 
-bool Streamline::IsRTXAndBelow40Series(IDXGIAdapter* a_adapter)
+bool Streamline::InitializeForNative(uint64_t a_adapterLuid)
 {
-	DXGI_ADAPTER_DESC adapterDesc = {};
-
-	a_adapter->GetDesc(&adapterDesc);
-
-	UINT vendorId = adapterDesc.VendorId;
-	UINT deviceId = adapterDesc.DeviceId;
-
-	// Check if NVIDIA
-	if (vendorId != 0x10DE)
-		return false;
-
-	// RTX 30 series (Ampere) - 0x2200-0x25FF
-	if (deviceId >= 0x2200 && deviceId <= 0x2600)
-		return true;
-
-	// RTX 20 series (Turing with RT cores) - 0x1E00-0x1FFF
-	if (deviceId >= 0x1E00 && deviceId <= 0x1FFF)
-		return true;
-
-	return false;
+	if (triedInit)
+		return initialized;
+	triedInit = true;
+	nativeAdapterLuid = a_adapterLuid;
+	ReadAdapterVendor();
+	initialized = Initialize();
+	unavailable = !initialized;
+	return initialized;
 }
 
-void Streamline::SetDLSSOptions(sl::ViewportHandle p_viewport, uint32_t width)
+void Streamline::ReadAdapterVendor()
 {
-	sl::DLSSOptions dlssOptions{};
-
-	// Map quality mode to DLSS mode
-	uint32_t qualityMode = globals::features::upscaling.settings.qualityMode;
-	switch (qualityMode) {
-	case 1:
-		dlssOptions.mode = sl::DLSSMode::eMaxQuality;
-		break;
-	case 2:
-		dlssOptions.mode = sl::DLSSMode::eBalanced;
-		break;
-	case 3:
-		dlssOptions.mode = sl::DLSSMode::eMaxPerformance;
-		break;
-	case 4:
-		dlssOptions.mode = sl::DLSSMode::eUltraPerformance;
-		break;
-	default:
-		dlssOptions.mode = sl::DLSSMode::eDLAA;
-		break;
+	winrt::com_ptr<IDXGIFactory4> factory;
+	const LUID luid{ static_cast<DWORD>(nativeAdapterLuid & 0xFFFFFFFFu), static_cast<LONG>(nativeAdapterLuid >> 32) };
+	winrt::com_ptr<IDXGIAdapter1> adapter;
+	DXGI_ADAPTER_DESC1 desc{};
+	if (!nativeAdapterLuid || FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.put()))) ||
+		FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(adapter.put()))) || FAILED(adapter->GetDesc1(&desc))) {
+		logger::warn("[Streamline] the native device's adapter could not be read: its vendor is unknown, and every feature is asked for");
+		return;
 	}
+	gpuVendor = desc.VendorId;
+	gpuName = Util::WStringToString(desc.Description);
+	isNvidiaGPU = gpuVendor == kVendorNvidia;
+	isIntelGPU = gpuVendor == 0x8086;
+	// Ada (RTX 40) and newer have device IDs from 0x2600 up (AD102 0x2684, GB202 0x2B85); everything older is below, with Ampere
+	// ending in 0x25xx.
+	constexpr uint32_t kFirstAdaDeviceID = 0x2600;
+	isRTXBelow40Series = isNvidiaGPU && desc.DeviceId < kFirstAdaDeviceID;
+}
 
-	dlssOptions.outputWidth = width;
-	dlssOptions.outputHeight = (uint)globals::game::graphicsState->screenHeight;
+void Streamline::UnloadFrameGenBeforeFirstSwapchain()
+{
+	if (!initialized)
+		return;
+	for (const sl::Feature generator : { sl::kFeatureDLSS_G, sl::kFeatureFSR_G }) {
+		if (!std::ranges::contains(loadedFeatures, generator))
+			continue;
+		// Not supported on this adapter: Streamline refuses the change, and the plugin never attaches.
+		const sl::Result result = g_sl.slSetFeatureLoaded ? g_sl.slSetFeatureLoaded(generator, false) : sl::Result::eErrorMissingOrInvalidAPI;
+		logger::info("[Streamline] {} unloaded before the native device's first swap chain (result {}); it loads again for a swap chain of its own",
+			generator == sl::kFeatureDLSS_G ? "DLSS-G" : "FSR-FG", static_cast<int>(result));
+	}
+}
 
-	// Detect HDR from kMAIN format at runtime
+void* Streamline::InterposerModule() const
+{
+	return initialized ? g_sl.interposer : nullptr;
+}
+
+void Streamline::SetNativeDevice(void* a_vkPhysicalDevice, bool a_mutableDescriptors, uint64_t a_luid)
+{
+	if (!initialized || deviceSet)
+		return;
+	deviceSet = true;
+	sl::AdapterInfo adapter{};
+	if (a_vkPhysicalDevice) {
+		adapter.vkPhysicalDevice = a_vkPhysicalDevice;
+	} else {
+		adapter.deviceLUID = reinterpret_cast<uint8_t*>(&a_luid);
+		adapter.deviceLUIDSizeInBytes = sizeof(a_luid);
+	}
+	const auto supported = [&](sl::Feature f) {
+		if (!std::ranges::contains(loadedFeatures, f))
+			return false;
+		// Streamline does not look at queues, and answers yes.
+		if (RenderGraph::Engine::Native::StreamlineLacksQueues(f)) {
+			logger::info("[Streamline] feature {} is off: the graphics driver offers too few graphics queues for it", f);
+			return false;
+		}
+		const sl::Result r = g_sl.slIsFeatureSupported(f, adapter);
+		if (r != sl::Result::eOk)
+			logger::info("[Streamline] feature {} unsupported on the native device (result {})", f, static_cast<int>(r));
+		return r == sl::Result::eOk;
+	};
+	featureDLSS = supported(sl::kFeatureDLSS) && cs_FindFunction(sl::kFeatureDLSS, "slDLSSSetOptions", g_sl.slDLSSSetOptions);
+	featureReflex = supported(sl::kFeatureReflex) && cs_FindFunction(sl::kFeatureReflex, "slReflexSetOptions", g_sl.slReflexSetOptions) &&
+	                cs_FindFunction(sl::kFeatureReflex, "slReflexSleep", g_sl.slReflexSleep);
+	if (featureReflex)
+		cs_FindFunction(sl::kFeatureReflex, "slReflexGetState", g_sl.slReflexGetState);
+	cs_FindFunction(sl::kFeaturePCL, "slPCLSetMarker", g_sl.slPCLSetMarker);
+	featureXeSS = supported(sl::kFeatureXeSS);
+	// XeSS's Vulkan library builds its descriptor set layouts with VK_DESCRIPTOR_TYPE_MUTABLE_EXT, and Streamline reports it supported
+	// on devices without mutable descriptors (Pascal), where those layouts are invalid.
+	if (featureXeSS && a_vkPhysicalDevice && !a_mutableDescriptors) {
+		logger::info("[Streamline] XeSS off: the native Vulkan device has no mutable descriptors, which XeSS's Vulkan library needs");
+		featureXeSS = false;
+	}
+	featureXeSS = featureXeSS && cs_FindFunction(sl::kFeatureXeSS, "slXeSSSetOptions", g_sl.slXeSSSetOptions);
+	featureFSR = supported(sl::kFeatureFSR) && cs_FindFunction(sl::kFeatureFSR, "slFSRSetOptions", g_sl.slFSRSetOptions);
+	fsrfgLacksQueues = RenderGraph::Engine::Native::StreamlineLacksQueues(sl::kFeatureFSR_G);
+	// The frame generation functions resolve while their plugins are unloaded (UnloadFrameGenBeforeFirstSwapchain). The plugins stay
+	// unloaded until a swap chain is made for them (CompleteSwapchainTeardown).
+	featureFSRFG = supported(sl::kFeatureFSR_G) && cs_FindFSRFrameGenFunctions();
+	featureDLSSG = supported(sl::kFeatureDLSS_G) && cs_FindDLSSGFunctions();
+	if (!featureDLSSG && !IsOtherVendorGPU())
+		logger::info("[Streamline] DLSS-G unsupported on the native device: {}", !std::ranges::contains(loadedFeatures, sl::kFeatureDLSS_G) ?
+																					 "not loaded (CS_STREAMLINE_DLSS or CS_STREAMLINE_REFLEX)" :
+																					 "this adapter cannot run it, or its functions are missing");
+	logger::info("[Streamline] native device feature support: DLSS={} Reflex={} FSR={} XeSS={} FSR-G={} DLSS-G={}; NVIDIA {}",
+		featureDLSS, featureReflex, featureFSR, featureXeSS, featureFSRFG, featureDLSSG, isNvidiaGPU);
+}
+
+namespace StreamlineDetail
+{
+	const sl::FrameToken& TokenOf(uint32_t a_frameId)
 	{
-		auto renderer = globals::game::renderer;
-		auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-		D3D11_TEXTURE2D_DESC mainDesc;
-		static_cast<ID3D11Texture2D*>(REX::W32::AsReal(main.texture))->GetDesc(&mainDesc);
-		bool isHDR = mainDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM;
-		dlssOptions.colorBuffersHDR = isHDR ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+		sl::FrameToken* token = nullptr;
+		if (g_sl.slGetNewFrameToken(token, &a_frameId) != sl::Result::eOk || !token)
+			RenderGraph::Fatal("Streamline", "it gave no frame token");
+		return *token;
 	}
-	dlssOptions.useAutoExposure = sl::Boolean::eTrue;
+}  // namespace StreamlineDetail
 
-	std::optional<sl::DLSSPreset> customPreset;
-	switch (globals::features::upscaling.settings.presetDLSS) {
-	case 1:
-		customPreset = sl::DLSSPreset::ePresetJ;
-		break;
-	case 2:
-		customPreset = sl::DLSSPreset::ePresetK;
-		break;
-	case 3:
-		customPreset = sl::DLSSPreset::ePresetL;
-		break;
-	case 4:
-		customPreset = sl::DLSSPreset::ePresetM;
-		break;
-	}
-
-	if (customPreset.has_value()) {
-		dlssOptions.dlaaPreset = customPreset.value();
-		dlssOptions.ultraQualityPreset = customPreset.value();
-		dlssOptions.qualityPreset = customPreset.value();
-		dlssOptions.balancedPreset = customPreset.value();
-		dlssOptions.performancePreset = customPreset.value();
-		dlssOptions.ultraPerformancePreset = customPreset.value();
-	} else if (isRTXBelow40series) {
-		dlssOptions.dlaaPreset = sl::DLSSPreset::ePresetJ;
-		dlssOptions.ultraQualityPreset = sl::DLSSPreset::ePresetJ;
-		dlssOptions.qualityPreset = sl::DLSSPreset::ePresetJ;
-		dlssOptions.balancedPreset = sl::DLSSPreset::ePresetJ;
-		dlssOptions.performancePreset = sl::DLSSPreset::ePresetJ;
-		dlssOptions.ultraPerformancePreset = sl::DLSSPreset::ePresetM;
-	} else {
-		dlssOptions.dlaaPreset = sl::DLSSPreset::ePresetJ;
-		dlssOptions.ultraQualityPreset = sl::DLSSPreset::ePresetJ;
-		dlssOptions.qualityPreset = sl::DLSSPreset::ePresetM;
-		dlssOptions.balancedPreset = sl::DLSSPreset::ePresetM;
-		dlssOptions.performancePreset = sl::DLSSPreset::ePresetM;
-		dlssOptions.ultraPerformancePreset = sl::DLSSPreset::ePresetL;
-	}
-
-	dlssOptions.preExposure = globals::state->preExposure;
-	dlssOptions.sharpness = 0.0f;
-
-	if (SL_FAILED(result, slDLSSSetOptions(p_viewport, dlssOptions))) {
-		logger::critical("[Streamline] Could not enable DLSS");
-	}
+Streamline::Sizes Streamline::Sizes::Current()
+{
+	const auto render = Util::RenderSize();
+	const auto display = Util::DisplaySize();
+	return { static_cast<uint32_t>(render.x), static_cast<uint32_t>(render.y), static_cast<uint32_t>(display.x), static_cast<uint32_t>(display.y) };
 }
 
-void Streamline::EvaluateDLSS(sl::ViewportHandle vp,
-	ID3D11Resource* colorIn, ID3D11Resource* colorOut, ID3D11Resource* depth,
-	ID3D11Resource* mvec, ID3D11Resource* reactiveMask, ID3D11Resource* transparencyMask,
-	const sl::Extent& extentIn, const sl::Extent& extentOut, uint32_t outputWidth)
+void Streamline::BeginRenderFrame()
 {
-	// Minimizing the window shrinks the engine's targets to 8x8, which NGX rejects (eErrorNGXFailed)
-	if (extentIn.width < 16 || extentIn.height < 16 || extentOut.width < 16 || extentOut.height < 16)
-		return;
-
-	auto context = globals::d3d::context;
-
-	sl::Resource colorInRes = { sl::ResourceType::eTex2d, colorIn, 0 };
-	sl::Resource colorOutRes = { sl::ResourceType::eTex2d, colorOut, 0 };
-	sl::Resource depthRes = { sl::ResourceType::eTex2d, depth, 0 };
-	sl::Resource mvecRes = { sl::ResourceType::eTex2d, mvec, 0 };
-	sl::Resource reactiveMaskRes = { sl::ResourceType::eTex2d, reactiveMask, 0 };
-	sl::Resource transparencyMaskRes = { sl::ResourceType::eTex2d, transparencyMask, 0 };
-
-	if (!CheckFrameConstants(vp))
-		return;
-
-	const bool emitPCLMarkers =
-		globals::features::upscaling.settings.reflexUseMarkersToOptimize &&
-		reflexOptionsCache.useMarkersToOptimize &&
-		featurePCL;
-	const auto emitPCLMarker = [&](sl::PCLMarker marker, const char* stageName, uint32_t stageIndex) {
-		if (!emitPCLMarkers || !slPCLSetMarker || !frameToken)
-			return;
-		const sl::Result markerResult = slPCLSetMarker(marker, *frameToken);
-		if (markerResult != sl::Result::eOk) {
-			static Util::OnceFlag markerErrorLogged[2];
-			const uint32_t boundedStageIndex = std::min(stageIndex, 1u);
-			if (!markerErrorLogged[boundedStageIndex].First())
-				return;
-			logger::warn(
-				"[Streamline] slPCLSetMarker({}) failed: {}",
-				stageName,
-				magic_enum::enum_name(markerResult));
-		}
-	};
-
-	SetDLSSOptions(vp, outputWidth);
-
-	sl::ResourceTag tags[] = {
-		{ &colorInRes, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eOnlyValidNow, &extentIn },
-		{ &colorOutRes, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eOnlyValidNow, &extentOut },
-		{ &depthRes, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &extentIn },
-		{ &mvecRes, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &extentIn },
-		{ &reactiveMaskRes, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilPresent, &extentIn },
-		{ &transparencyMaskRes, sl::kBufferTypeTransparencyHint, sl::ResourceLifecycle::eValidUntilPresent, &extentIn }
-	};
-
-	slSetTag(vp, tags, _countof(tags), context);
-
-	sl::ViewportHandle view(vp);
-	const sl::BaseStructure* inputs[] = { &view };
-
-	auto state = globals::state;
-	if (state->frameAnnotations)
-		state->BeginPerfEvent("DLSS Evaluate");
-
-	emitPCLMarker(sl::PCLMarker::eRenderSubmitStart, "DLSS-EvaluateStart", 0);
-	sl::Result evalResult = slEvaluateFeature(sl::kFeatureDLSS, *frameToken, inputs, _countof(inputs), context);
-	emitPCLMarker(sl::PCLMarker::eRenderSubmitEnd, "DLSS-EvaluateEnd", 1);
-
-	if (state->frameAnnotations)
-		state->EndPerfEvent();
-
-	if (evalResult != sl::Result::eOk) {
-		static Util::OnceFlag evalErrorLogged;
-		if (evalErrorLogged.First())
-			logger::error("[Streamline] slEvaluateFeature failed result={}", (int)evalResult);
-	}
+	// Ids must be strictly increasing: a repeated one reads as "already evaluated", and FSR-FG's evaluation is silently dropped. So a
+	// second call in one render frame takes the next id. Everything of a frame must use its one id, or sl.dlss_g finds no constants
+	// at the present ("Unable to find 'common' constants for frame") and interpolates without depth or motion vectors.
+	const uint32_t frame = static_cast<uint32_t>(Snapshot::Render().frame);
+	const uint32_t previous = g_sl.renderFrameId.load(std::memory_order_acquire);
+	uint32_t id = frame > previous ? frame : previous + 1u;
+	// The render thread slept for this frame with the id it reserved (ReflexSleepRender).
+	id = (std::max)(id, g_sl.sleptRenderFrameId.exchange(0, std::memory_order_acq_rel));
+	// The first render of a game update's snapshot takes the update's simulation id when it is still ahead: Reflex then sees the
+	// update's simulation and its render as one frame. A repeat has no simulation of its own.
+	if (const auto& snapshot = Snapshot::Current(); snapshot && !Snapshot::Render().repeat)
+		id = (std::max)(id, SimFrameIdOf(snapshot->id));
+	g_sl.renderFrameId.store(id, std::memory_order_release);
+	g_sl.inputsSkipped = "the frame ran no world post-processing (no scene rendered)";
 }
 
-void Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_reactiveMask, ID3D11Resource* a_transparencyCompositionMask, ID3D11Resource* a_motionVectors)
+const char* Streamline::FrameGenSkip()
 {
-	auto renderer = globals::game::renderer;
-	auto& depthTexture = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
-
-	float2 screenSize{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight };
-	auto renderSize = Util::ConvertToDynamic(screenSize);
-
-	// DLSS input and output must not alias. Always write to the intermediate texture,
-	// then either sharpen or copy the result back to kMAIN.
-	auto& upscaling = globals::features::upscaling;
-	ID3D11Resource* colorOut =
-		upscaling.sharpenerTexture ? upscaling.sharpenerTexture->resource.get() : a_upscalingTexture;
-
-	sl::Extent extentIn{ 0, 0, (uint)renderSize.x, (uint)renderSize.y };
-	sl::Extent extentOut{ 0, 0, (uint)screenSize.x, (uint)screenSize.y };
-
-	EvaluateDLSS(viewport,
-		a_upscalingTexture, colorOut,
-		REX::W32::AsReal(depthTexture.texture), a_motionVectors, a_reactiveMask, a_transparencyCompositionMask,
-		extentIn, extentOut, (uint)screenSize.x);
+	return g_sl.inputsSkipped;
 }
 
-void Streamline::UpdateReflex()
+void Streamline::NoteFrameGenSkip(const char* a_reason)
 {
-	if (!initialized || !reflexSupportedOnCurrentAdapter || !featureReflex || !slReflexSetOptions)
-		return;
-
-	const auto applyReflexOptionsIfChanged = [&](const sl::ReflexOptions& options, const char* onFailMessage) {
-		if (reflexOptionsCache.valid &&
-			reflexOptionsCache.mode == options.mode &&
-			reflexOptionsCache.frameLimitUs == options.frameLimitUs &&
-			reflexOptionsCache.useMarkersToOptimize == options.useMarkersToOptimize) {
-			return;
-		}
-
-		if (SL_FAILED(result, slReflexSetOptions(options))) {
-			logger::error("[Streamline] {}: {}", onFailMessage, magic_enum::enum_name(result));
-			return;
-		}
-
-		reflexOptionsCache.valid = true;
-		reflexOptionsCache.mode = options.mode;
-		reflexOptionsCache.frameLimitUs = options.frameLimitUs;
-		reflexOptionsCache.useMarkersToOptimize = options.useMarkersToOptimize;
-	};
-
-	const auto& upscaling = globals::features::upscaling;
-	const bool reflexBlockedByFrameGeneration = upscaling.IsFrameGenerationDx12PathActive();
-	if (reflexBlockedByFrameGeneration) {
-		sl::ReflexOptions disabledOptions{};
-		disabledOptions.mode = sl::ReflexMode::eOff;
-		disabledOptions.frameLimitUs = 0u;
-		disabledOptions.useMarkersToOptimize = false;
-		applyReflexOptionsIfChanged(disabledOptions, "Failed to disable Reflex while frame-generation DX12 path is active");
-		return;
-	}
-
-	auto& settings = globals::features::upscaling.settings;
-
-	sl::ReflexOptions options{};
-	if (!settings.reflexLowLatencyMode) {
-		options.mode = sl::ReflexMode::eOff;
-	} else {
-		options.mode = settings.reflexLowLatencyBoost ? sl::ReflexMode::eLowLatencyWithBoost : sl::ReflexMode::eLowLatency;
-	}
-
-	const float originalReflexFPSLimit = settings.reflexFPSLimit;
-	float reflexFPSLimit = originalReflexFPSLimit;
-	if (!std::isfinite(reflexFPSLimit)) {
-		reflexFPSLimit = 60.0f;
-		settings.reflexFPSLimit = reflexFPSLimit;
-		logger::warn("[Streamline] reflexFPSLimit is not finite ({}), using {}", originalReflexFPSLimit, reflexFPSLimit);
-	}
-	const float fpsLimit = std::clamp(reflexFPSLimit, 20.0f, 240.0f);
-	options.frameLimitUs = settings.reflexUseFPSLimit ? static_cast<uint32_t>(std::lround(1000000.0 / static_cast<double>(fpsLimit))) : 0u;
-	options.useMarkersToOptimize = settings.reflexUseMarkersToOptimize && featurePCL;
-
-	applyReflexOptionsIfChanged(options, "Failed to apply Reflex options");
-
-	if (!slReflexSleep)
-		return;
-
-	if (options.mode == sl::ReflexMode::eOff && options.frameLimitUs == 0)
-		return;
-
-	const uint32_t currentFrame = globals::state ? globals::state->frameCount : 0;
-	// PollInputDevices can run more than once; sleep must happen once per frame token.
-	if (lastReflexSleepFrame == currentFrame)
-		return;
-
-	if (!EnsureFrameToken())
-		return;
-
-	lastReflexSleepFrame = currentFrame;
-	if (SL_FAILED(result, slReflexSleep(*frameToken))) {
-		logger::warn("[Streamline] Reflex sleep call failed: {}", magic_enum::enum_name(result));
-	}
-}
-
-/**
- * @brief Releases DLSS resources and disables DLSS for the current viewport.
- *
- * Sets the DLSS mode to off and frees all DLSS-related resources associated with the viewport.
- */
-void Streamline::DestroyDLSSResources()
-{
-	sl::DLSSOptions dlssOptions{};
-	dlssOptions.mode = sl::DLSSMode::eOff;
-
-	slDLSSSetOptions(viewport, dlssOptions);
-	slFreeResources(sl::kFeatureDLSS, viewport);
+	g_sl.inputsSkipped = a_reason;
 }
