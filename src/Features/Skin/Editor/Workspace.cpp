@@ -383,8 +383,14 @@ void Skin::SaveCharacter()
 			auto& editor = a_skin.editor;
 			if (editor.draftTarget == target) {
 				// The character was left and opened again while the save ran, so the draft is from the old file. Edits made since stay.
-				if (editor.characterDraft != draft && !a_skin.CharacterDirty())
+				if (editor.characterDraft != draft && !a_skin.CharacterDirty()) {
+					// Material edits made since hold the old character too, and undoing one must not bring it back.
+					for (auto* history : { &editor.undo, &editor.redo })
+						for (auto& step : *history)
+							if (step.character == editor.character)
+								step.character = character;
 					editor.character = character;
+				}
 				editor.characterBaseline = character;
 				a_skin.Invalidate();
 			}
