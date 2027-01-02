@@ -4,7 +4,8 @@
 /// Formula: SceneColor * GlobalExposure * LocalExposure + Bloom * GlobalExposure
 /// Scene and Bloom paths are kept separate so LocalExposure is applied on scene only.
 /// Purkinje effect is applied after compositing on the final perceived image.
-/// Uses #ifdef HAS_BLOOM / HAS_LENS_FLARE / HAS_GLARE / HAS_EXPOSURE / HAS_LOCAL_EXPOSURE to control behavior.
+/// Soft Glow spreads scene light before either exposure, so it follows both like the rest of the scene.
+/// Uses #ifdef HAS_SOFT_GLOW / HAS_BLOOM / HAS_LENS_FLARE / HAS_GLARE / HAS_EXPOSURE / HAS_LOCAL_EXPOSURE to control behavior.
 
 #include "PostProcessing/fullscreen.hlsli"
 
@@ -33,6 +34,12 @@ Texture2DArray<float4> TexPhysicalLens : register(t9);
 
 #ifdef HAS_BLOOM
 Texture2D<float4> TexBloom : register(t1);
+#endif
+
+#ifdef HAS_SOFT_GLOW
+#	include "PostProcessing/SoftGlow/softglow.hlsli"
+Texture2D<float4> TexSoftGlow : register(t16);
+SamplerState SoftGlowSampler : register(s3);
 #endif
 
 #ifdef HAS_LENS_FLARE
@@ -209,6 +216,12 @@ cbuffer CompositeCB : register(b3)
 #else
 	float2 CompositePadding;
 #endif
+	float3 SoftGlowTint;
+	float SoftGlowAmount;
+	float SoftGlowBrightsOnly;
+	float SoftGlowLift;
+	float SoftGlowManualExposure;
+	float SoftGlowPadding;
 };
 
 #ifdef HAS_BLOOM
@@ -359,6 +372,28 @@ float4 PSComposite(FullscreenTriangleVSOutput input) :
 	// Compute global exposure value
 	float avgLuma = TexAdaptation[0];
 	float globalExposure = ExposureTarget * ExposureCompensation / clamp(avgLuma, AdaptationRange.x, AdaptationRange.y);
+#endif
+
+	// Local exposure is still derived from sceneColor, which is what its base luminance was measured on.
+	float3 litScene = sceneColor;
+#ifdef HAS_SOFT_GLOW
+#	ifdef HAS_EXPOSURE
+	float softGlowExposure = globalExposure;
+#	else
+	float softGlowExposure = SoftGlowManualExposure;
+#	endif
+	float2 softGlowSize;
+	TexSoftGlow.GetDimensions(softGlowSize.x, softGlowSize.y);
+#	ifdef HAS_PHYSICAL_LENS
+	float2 softGlowUV = sceneUV;
+#	else
+	float2 softGlowUV = input.TexCoord;
+#	endif
+	float3 softGlow = PreExposure::Decode(SoftGlow::SampleTent(TexSoftGlow, SoftGlowSampler, softGlowUV, rcp(softGlowSize)));
+	litScene = SoftGlow::Apply(sceneColor, softGlow, softGlowExposure, SoftGlowAmount, SoftGlowBrightsOnly, SoftGlowLift, SoftGlowTint);
+#endif
+
+#ifdef HAS_EXPOSURE
 
 	// Formula: SceneColor * GlobalExposure * LocalExposure + Bloom * GlobalExposure
 	// LocalExposure multiplier derived from the base luminance pass (1.0 if not enabled)
@@ -369,7 +404,7 @@ float4 PSComposite(FullscreenTriangleVSOutput input) :
 	float localExposure = 1.0;
 #	endif
 
-	float3 result = sceneColor * globalExposure * localExposure + bloomContrib * globalExposure;
+	float3 result = litScene * globalExposure * localExposure + bloomContrib * globalExposure;
 
 	// Purkinje effect: applied on the final perceived (exposed + composited) image
 	if (PurkinjeStrength > 1e-3) {
@@ -385,10 +420,10 @@ float4 PSComposite(FullscreenTriangleVSOutput input) :
 #	ifdef HAS_LOCAL_EXPOSURE
 	float baseLogLuminance = ResolveBaseLuminance(sceneTid);
 	float localExposure = ComputeLocalExposure(sceneColor, baseLogLuminance, ManualExposure, 0.18);
-	float3 result = (sceneColor * localExposure + bloomContrib) * ManualExposure;
+	float3 result = (litScene * localExposure + bloomContrib) * ManualExposure;
 #	else
 	// No exposure at all: simple additive composite
-	float3 result = sceneColor + bloomContrib;
+	float3 result = litScene + bloomContrib;
 #	endif
 #endif
 

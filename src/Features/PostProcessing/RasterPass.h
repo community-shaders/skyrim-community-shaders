@@ -31,8 +31,8 @@ namespace PostProcessingRaster
 		 * @brief Saves the pipeline state a raster pass touches and switches
 		 *        IA/RS/OM/VS/PS into fullscreen-triangle draw state.
 		 * @param a_context  Immediate device context.
-		 * @param a_psSRVCount Resource slots to preserve, up to 16. Defaults to 8.
-		 * @param a_psSamplerCount Sampler slots to preserve, up to 3. Defaults to 2.
+		 * @param a_psSRVCount Resource slots to preserve, up to 17. Defaults to 8.
+		 * @param a_psSamplerCount Sampler slots to preserve, up to 4. Defaults to 2.
 		 */
 		explicit RasterPass(ID3D11DeviceContext* a_context, UINT a_psSRVCount = 8, UINT a_psSamplerCount = 2);
 
@@ -78,9 +78,9 @@ namespace PostProcessingRaster
 		void Draw();
 
 	private:
-		static constexpr UINT kPSSRVCount = 16;
+		static constexpr UINT kPSSRVCount = 17;
 		static constexpr UINT kPSCBCount = 6;
-		static constexpr UINT kPSSamplerCount = 3;
+		static constexpr UINT kPSSamplerCount = 4;
 
 		ID3D11DeviceContext* context;
 		UINT psSRVCount;

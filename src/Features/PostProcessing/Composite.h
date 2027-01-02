@@ -13,7 +13,7 @@ struct Composite : public PostProcessFeature
 	virtual inline std::string GetDesc() const override
 	{
 		return T("feature.post_processing.composite.description",
-			"Composites Bloom, Lens Flare, Physical Glare, and Auto Exposure onto the main image. "
+			"Composites Bloom, Soft Glow, Lens Flare, Physical Glare, and Auto Exposure onto the main image. "
 			"Applies exposure (SceneColor * Exposure + Bloom * Exposure) before Color Grading. "
 			"Automatically enabled when any contributing feature is active.");
 	}
@@ -33,6 +33,12 @@ struct Composite : public PostProcessFeature
 		float BloomIntensity;
 		float HasPhysicalFlare;
 		float HasPhysicalLens;
+		float SoftGlowTint[3];
+		float SoftGlowAmount;
+		float SoftGlowBrightsOnly;
+		float SoftGlowLift;
+		float SoftGlowManualExposure;
+		float pad;
 	};
 	std::unique_ptr<ConstantBuffer> compositeCB = nullptr;
 	std::unique_ptr<ConstantBuffer> emptyWaveCB;
@@ -47,7 +53,8 @@ struct Composite : public PostProcessFeature
 		EXPOSURE = 1 << 3,
 		LOCAL_EXPOSURE = 1 << 4,
 		PHYSICAL_LENS = 1 << 5,
-		FLAG_COUNT = 64  // 2^6 combinations
+		SOFT_GLOW = 1 << 6,
+		FLAG_COUNT = 128  // 2^7 combinations
 	};
 
 	enum class Output : uint
@@ -72,7 +79,7 @@ struct Composite : public PostProcessFeature
 
 	virtual void SetupResources() override;
 	virtual void ClearShaderCache() override;
-	/// Compile the requested flag range. Physical lens variants are requested by Draw.
+	/// Compile the requested flag range. Physical lens and Soft Glow variants are requested by Draw.
 	void CompileRasterShaders(uint firstFlags = NONE, uint endFlags = PHYSICAL_LENS, Output output = Output::Composite);
 
 	virtual void RestoreDefaultSettings() override {}
