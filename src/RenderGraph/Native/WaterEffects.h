@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RenderGraph/Frame/StagedUndo.h"
 #include "Snapshot/FrameSnapshot.h"
 
 #include <array>
@@ -72,8 +73,18 @@ namespace RenderGraph::Engine::Native::WaterEffects
 	*/
 	struct Simulation
 	{
+		struct Staged
+		{
+			Displacement taken;       // no longer in waiting
+			std::int32_t newest = 8;  // from before
+		};
+
 		Displacement waiting;
 		std::int32_t newest = 8;
+		Frame::StagedUndo<Staged> staged;
+
+		/** @brief Before a frame's steps are staged: those of a stage that was dropped wait again, ahead of the newer ones. */
+		void TakeBackLost();
 	};
 
 	/**

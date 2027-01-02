@@ -626,8 +626,10 @@ namespace SceneRenderer::Scene
 												 SceneCapture::GeometryRecord::kDismember);
 			else if (geometry && (fields & SWF_FIELD_MESH))
 				PushGeometryUpdate(geometry, SceneCapture::GeometryRecord::kRenderer);
-			if (fields & SWF_FIELD_TRANSFORM)
+			if (fields & SWF_FIELD_TRANSFORM) {
 				PushNodeStructure(node);
+				WriterPublish::OnWritten(*node);
+			}
 			if ((fields & SWF_FIELD_SWITCH_INDEX) && netimmerse_cast<RE::NiSwitchNode*>(node))
 				PushSwitchIndex(node);
 			if (fields & SWF_FIELD_FADE)

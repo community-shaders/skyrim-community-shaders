@@ -26,6 +26,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <iterator>
 #include <mutex>
 #include <span>
 #include <vector>
@@ -78,6 +79,7 @@ namespace DCLF::Features::Lod::Covers
 		std::vector<Cover> covers;
 		ankerl::unordered_dense::map<std::uint64_t, std::uint32_t> coverAt;  // by CoverKey
 		std::uint64_t serial = 0;
+		const RE::TESWorldSpace* largeWorld = nullptr;  // the large reference covers' worldspace, null in an interior
 
 		// For the holder census. Changed under the lock.
 		std::atomic<std::uint64_t> heldCount{ 0 };
@@ -318,6 +320,24 @@ namespace DCLF::Features::Lod::Covers
 			return it != coverAt.end() ? &covers[it->second] : nullptr;
 		}
 
+		/**
+		 * @brief Shows the cell's large references whose LOD is hidden already, for a cell cover that holds. One can come after its cover was
+		 * drawn, for example when a script enables it. Held with the rest of the cell it would be missing, LOD and all.
+		 */
+		void ShowLateLarge(Cover& a_cover)
+		{
+			const auto* large = Find(Kind::LargeReferences, a_cover.x, a_cover.y);
+			const auto* manager = RE::BGSTerrainManager::GetActiveManager();
+			if (!large || !large->whole || !largeWorld || !manager || manager->worldSpace != largeWorld)
+				return;
+			std::vector<RE::NiPointer<RE::NiAVObject>> roots;
+			CollectLarge(*manager->worldSpace, a_cover.x, a_cover.y, true, roots);
+			std::erase_if(roots, [&](const auto& a_root) { return std::ranges::contains(a_cover.seen, a_root.get()); });
+			EndFadeIn(roots);
+			for (const auto& root : roots)
+				a_cover.seen.push_back(root.get());
+		}
+
 		/** @brief Marks the covers drawn since the last call. Under the lock, before a read of Cover::drawn. */
 		void TakeDrawn()
 		{
@@ -374,6 +394,11 @@ namespace DCLF::Features::Lod::Covers
 		/** @brief Removes the cover and moves the last one to its place. The caller updates the segments, which then show the cell's LOD. */
 		void Close(Cover& a_cover)
 		{
+			// While the cell still waits its LOD shows, so what the large references' cover held waits with the cell.
+			if (auto* cell = a_cover.kind == Kind::LargeReferences ? Find(Kind::Cell, a_cover.x, a_cover.y) : nullptr; cell && cell->holds) {
+				std::ranges::move(a_cover.held, std::back_inserter(cell->held));
+				a_cover.held.clear();
+			}
 			ReleaseHeld(a_cover);
 			// The scene stops waiting for references that may never come now.
 			if (a_cover.named)
@@ -425,6 +450,7 @@ namespace DCLF::Features::Lod::Covers
 				if (cover->holds) {
 					for (const auto& root : shown)
 						cover->seen.push_back(root.get());
+					ShowLateLarge(*cover);
 					Hold(*cover, roots);
 				}
 				if (!cover->named && Loaded(*a_cell))
@@ -525,9 +551,6 @@ namespace DCLF::Features::Lod::Covers
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
-
-		// The worldspace of the large reference covers, null in an interior. Under the terrain lock.
-		const RE::TESWorldSpace* largeWorld = nullptr;
 
 		/**
 		 * @brief Closes the large reference covers when the player left their worldspace, also for an interior. The engine unloads those
@@ -692,8 +715,10 @@ namespace DCLF::Features::Lod::Covers
 				const auto roots = CollectCell(*cell);
 				TerrainLock lock;
 				if (const auto it = std::ranges::find_if(covers, [&](const Cover& a_cover) { return a_cover.kind == Kind::Cell && a_cover.cell == cell && !a_cover.named; }); it != covers.end()) {
-					if (it->holds)
+					if (it->holds) {
+						ShowLateLarge(*it);
 						Hold(*it, roots);
+					}
 					if (Loaded(*cell))
 						Name(*it, roots);
 				}

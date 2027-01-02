@@ -29,6 +29,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -460,12 +461,16 @@ namespace RenderGraph::Engine::Skeleton
 		}
 
 		/** @brief Opens the target's clear at the place where it runs in this frame. Returns why nothing clears it, or nothing when a pass does. */
-		std::string_view Take(const TargetRef& a_target, const Value& a_value)
+		std::string_view Take(const TargetRef& a_target, const Value& a_value, const std::function<void()>& a_submitted = {})
 		{
 			auto& state = Skel();
 			const auto stage = [&](Place a_place) {
 				const auto spec = SpecAt(a_place, a_target);
-				return spec && FrameAnchors::StageInputs(InfoOf(a_place).id, [&] { spec->Open(a_value); });
+				return spec && FrameAnchors::StageInputs(InfoOf(a_place).id, [&] {
+					spec->Open(a_value);
+					if (a_submitted)
+						FrameAnchors::AfterSubmit(a_submitted);
+				});
 			};
 			if (const auto menu = OpenMenuPlace(a_target); menu && stage(*menu))
 				return {};
@@ -497,9 +502,9 @@ namespace RenderGraph::Engine::Skeleton
 		}
 
 		/** @brief CS's own clear, which must have a place. */
-		void Clear(const TargetRef& a_target, const Value& a_value)
+		void Clear(const TargetRef& a_target, const Value& a_value, const std::function<void()>& a_submitted = {})
 		{
-			const auto why = Skel().setUp ? Take(a_target, a_value) : "the skeleton is not set up";
+			const auto why = Skel().setUp ? Take(a_target, a_value, a_submitted) : "the skeleton is not set up";
 			if (why.empty())
 				return;
 			const auto& frame = RF::Driver::Current();
@@ -604,9 +609,9 @@ namespace RenderGraph::Engine::Skeleton
 
 	void MarkInstalled() { Skel().installed = true; }
 
-	void ClearColour(RE::RENDER_TARGET a_target, const float a_colour[4])
+	void ClearColour(RE::RENDER_TARGET a_target, const float a_colour[4], std::function<void()> a_submitted)
 	{
-		Clear(Targets::Colour(a_target), { .colour = { a_colour[0], a_colour[1], a_colour[2], a_colour[3] } });
+		Clear(Targets::Colour(a_target), { .colour = { a_colour[0], a_colour[1], a_colour[2], a_colour[3] } }, a_submitted);
 	}
 
 	void ClearDepth(RE::RENDER_TARGET_DEPTHSTENCIL a_target, std::uint32_t a_flags, std::uint32_t a_slice)

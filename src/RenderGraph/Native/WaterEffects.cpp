@@ -593,6 +593,16 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		steps.insert(steps.end(), std::make_move_iterator(a_newer.steps.begin()), std::make_move_iterator(a_newer.steps.end()));
 	}
 
+	void Simulation::TakeBackLost()
+	{
+		auto lost = staged.Lost();
+		if (!lost)
+			return;
+		newest = lost->newest;
+		lost->taken.Append(std::move(waiting));
+		waiting = std::move(lost->taken);
+	}
+
 	std::int32_t DisplacementTarget()
 	{
 		return displacementTarget.load(std::memory_order_acquire);

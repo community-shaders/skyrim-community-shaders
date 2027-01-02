@@ -7,7 +7,6 @@
 #include "Features/DrawcallLimitFix/Native/RenderDepth.h"
 #include "Globals.h"
 #include "RenderGraph/Fatal.h"
-#include "State.h"
 #include "Utils/VersionedRelocation.h"
 
 #include <algorithm>
@@ -75,9 +74,6 @@ namespace DCLF::Features::ShadowMask
 		ClearMask(clear);
 		if (!run)
 			return;
-		// Volumetric Shadows, Exponential Height Fog and Skylighting take the sun's cascades at the mask draw.
-		if (Native::DrawsSun(lights.lights))
-			globals::state->OnShadowMaskDraw();
 		SubmitMaskRun(std::move(run));
 	}
 

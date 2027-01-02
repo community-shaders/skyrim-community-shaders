@@ -52,6 +52,8 @@ namespace SceneRenderer::WriterPublish
 	void OnHavokNode(const RE::NiAVObject* a_node);
 	/** @brief A world update by a caller the object family does not list. Publishes what is keyed under a_object's reference. */
 	void OnSubtreeUpdated(const RE::NiAVObject* a_object);
+	/** @brief A plugin reported that it stored world transforms in a_object or below it, bones included. On its thread, after the stores. */
+	void OnWritten(const RE::NiAVObject& a_object);
 
 	// ---- The actor family ----
 	//

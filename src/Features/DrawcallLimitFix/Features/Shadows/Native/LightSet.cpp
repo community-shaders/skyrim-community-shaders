@@ -442,6 +442,15 @@ namespace DCLF::Features::Shadows::Native
 		return a_light.kind != LightKind::Directional && !a_light.views.empty() && draws.DrawsShadowViews() &&
 		       draws.DrewShadowSlice(a_light.views.front().target, a_light.views.front().slice);
 	}
+
+	bool DrewSunMaps()
+	{
+		const auto* set = RenderSet();
+		return set && std::ranges::any_of(set->lights, [](const ShadowLight& a_light) {
+			return a_light.kind == LightKind::Directional && !a_light.descriptors.empty() && a_light.descriptors[0].target == RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM &&
+			       DrewMaps(a_light.light);
+		});
+	}
 }
 
 namespace SceneRenderer::Api

@@ -39,6 +39,8 @@
 
 #include <Render/Runtime/NullViews.h>
 #include <ankerl/unordered_dense.h>
+#include <d3d11.h>
+#include <winrt/base.h>
 
 #include <algorithm>
 #include <array>
@@ -288,7 +290,9 @@ namespace DCLF::Features::Water::Native
 			bool triShape = false;                   // a BSTriShape
 			const MaterialCopy* material = nullptr;  // its water material's bytes, in the ticket's part
 			Port::ObjectInputs object;
-			const Family::TriShape* shape = nullptr;  // the geometry's renderer data
+			// Held: a plugin may replace the geometry's mesh before the draw.
+			winrt::com_ptr<ID3D11Buffer> vertexBuffer, indexBuffer;
+			std::uint64_t vertexDesc = 0;
 			std::uint32_t triangles = 0;
 			// Light Limit Fix numbers the rooms on the render thread, so the number is looked up there.
 			const RE::NiNode* room = nullptr;  // lifetime-ok: a key, only looked up
@@ -305,7 +309,11 @@ namespace DCLF::Features::Water::Native
 			if (!a_out.triShape || !a_out.material)
 				return;
 			a_out.object = Port::CaptureObject(a_water, a_geometry);
-			a_out.shape = reinterpret_cast<const Family::TriShape*>(a_geometry.GetGeometryRuntimeData().rendererData);
+			if (const auto* shape = reinterpret_cast<const Family::TriShape*>(a_geometry.GetGeometryRuntimeData().rendererData)) {
+				a_out.vertexBuffer.copy_from(shape->vertexBuffer);
+				a_out.indexBuffer.copy_from(shape->indexBuffer);
+				a_out.vertexDesc = shape->vertexDesc;
+			}
 			a_out.triangles = static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount;
 			if (globals::features::lightLimitFix.loaded)
 				a_out.room = globals::features::lightLimitFix.GetRoomNode(const_cast<RE::BSGeometry*>(&a_geometry));
@@ -388,7 +396,8 @@ namespace DCLF::Features::Water::Native
 			c.descriptors[3] = permutation.ExtraFeatureDescriptor;
 			c.physSky = a_frame.inputs.physSky;
 
-			if (Family::LatchTriangles(a_object.shape, a_object.triangles, Family::kEveryAttribute, a_draw, c, a_owners, a_why) != Family::GeometryResult::Ok)
+			const Family::TriShape shape{ a_object.vertexBuffer.get(), a_object.indexBuffer.get(), a_object.vertexDesc };
+			if (Family::LatchTriangles(&shape, a_object.triangles, Family::kEveryAttribute, a_draw, c, a_owners, a_why) != Family::GeometryResult::Ok)
 				return Failed;
 
 			// An unbound slot reads zero, with the first sampler.

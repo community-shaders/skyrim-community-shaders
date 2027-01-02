@@ -1093,6 +1093,7 @@ namespace SceneRenderer::Scene
 				auto all = [](std::uint32_t) { return true; };
 				CopyRuns(a_snapshot.materials, a_tables.materials, range, all);
 				CopyRuns(a_snapshot.materialVersion, a_tables.materialVersion, range, all);
+				CopyRuns(a_snapshot.materialTenancy, a_tables.materialTenancy, range, all);
 			};
 			auto run = [&](std::size_t a_begin, std::size_t a_end) {
 				DCLF_ZONE("CS.DCLF.Scene.PublishTables.Shards");
@@ -1117,6 +1118,7 @@ namespace SceneRenderer::Scene
 				const std::size_t materialCount = a_tables.materials.size();
 				a_snapshot.materials.resize(materialCount);
 				a_snapshot.materialVersion.resize(materialCount, 0);
+				a_snapshot.materialTenancy.resize(materialCount, 0);
 				materials = SlotsNamed(a_tables.materialLog, a_snapshot.materialLog.End(), materialCount);
 			}
 			ReplayColumns(a_snapshot, a_tables, objects, materials, a_pool);
@@ -1228,6 +1230,7 @@ namespace SceneRenderer::Scene
 		if (!plan.materials) {
 			snapshot.materials = tables.materials;
 			snapshot.materialVersion = tables.materialVersion;
+			snapshot.materialTenancy = tables.materialTenancy;
 			snapshot.materialLog = tables.materialLog;
 		}
 		if (!plan.extras) {

@@ -106,9 +106,6 @@ namespace DCLF::Features::ShadowMask
 
 		/** @brief The world's sun light, read now. On the thread that runs the game. */
 		Shadows::Native::SunSplits ReadSun();
-
-		/** @brief Whether the lights have the world's sun and this frame drew its cascades, as Build asks for its mask. */
-		bool DrawsSun(std::span<const Light> a_lights);
 	}
 
 	/** @brief Clears kSHADOW_MASK to a_clear, lit where a local light has no maps, and draws the world's masks (SE 100423, AE 107141) from the light set. Render owner. */

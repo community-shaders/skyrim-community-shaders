@@ -1237,7 +1237,7 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 
 // Terrain Blending through the terrain virtual texture: static objects fade into the ground material they stand on.
 // Actors walk over the ground, so skinned meshes keep their own. Skinned tangent-space meshes reach the pixel shader
-// without SKINNED; Drawcall Limit Fix flags those, runtime decals and objects resting on the ground in their object records.
+// without SKINNED; Drawcall Limit Fix flags those, decals and objects resting on the ground in their object records.
 #	if defined(TERRAIN_BLENDING_OBJECTS) && defined(EM_TERRAIN_VT) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(LOD) && !defined(SKINNED)
 #		define EM_TERRAIN_VT_OBJECTS
 // World units above the ground over which an object fades into it.
@@ -1542,14 +1542,18 @@ void DCLFTextureFeedback(float2 a_uv, uint2 a_pixel)
 	const float2 dx = LIGHTING_UV_DDX(a_uv), dy = LIGHTING_UV_DDY(a_uv);
 	if (!DCLFTextureFeedbackPixel(a_pixel))
 		return;
-	// MaterialRowHeader (DrawLayout.h): the slot, then the buffer's ref.
-#		if defined(DCLF_PULLED)
-	const uint3 feedback = DCLFRowUint3(DCLFMaterialRowAddress, 768 + 4);
+	// MaterialRowHeader (DrawLayout.h): the slot's tenancy, the slot, then the buffer's ref.
+#		if defined(DCLF_BOUND_ROWS)
+	const uint4 feedback = DCLFMaterialRowWords[768 / 16];
 #		else
+#			if defined(DCLF_PULLED)
+	const DeviceRef row = DCLFMaterialRowAddress;
+#			else
 	const DeviceRef row = DCLFRefFromBacking(kDCLFBackingMaterialRows, DCLFMaterialRowAddress);
-	const uint3 feedback = DeviceLoad(uint3, DeviceRefAdd(row, 768 + 4), 4);
+#			endif
+	const uint4 feedback = DeviceLoad(uint4, DeviceRefAdd(row, 768), 4);
 #		endif
-	DCLFReportTexture(feedback.yz, feedback.x, dx, dy);
+	DCLFReportTexture(feedback.zw, feedback.y, feedback.x, dx, dy);
 }
 #	endif
 

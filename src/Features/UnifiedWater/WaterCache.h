@@ -1,24 +1,17 @@
 ﻿#pragma once
 #include <mutex>
 
-/** @brief Manages cached water placement instructions for all worldspaces and LOD levels. */
+/** @brief The water of every worldspace's cells, cached on disk, and the tiles that show it in a LOD chunk. */
 class WaterCache
 {
 public:
 	/** @brief Largest plausible worldspace extent in cells; plugins can set bounds far past any landscape. */
 	static constexpr int32_t kMaxWorldspaceCells = 512;
 
-	/** @brief Describes a single water tile placement with position, size, and water form data. */
+	/** @brief A square water tile: its south-west cell and its size in cells. */
 	struct Instruction
 	{
-		union Form
-		{
-			uint32_t id;
-			RE::TESWaterForm* ptr = nullptr;
-		};
-
-		uint32_t lodLevel{};
-		Form form{};
+		RE::TESWaterForm* form = nullptr;
 		int32_t x{};
 		int32_t y{};
 		uint32_t size{};
@@ -33,8 +26,9 @@ public:
 		std::atomic<uint32_t> failed{ 0 };  // of the last build
 	};
 
-	/** @brief Any thread. The tiles of the LOD chunk that starts at cell x, y, or null if it has none. */
-	std::shared_ptr<const std::vector<Instruction>> GetInstructions(RE::TESWorldSpace* worldSpace, uint32_t lodLevel, int32_t x, int32_t y) const;
+	/** @brief Any thread. The tiles of the LOD chunk whose south-west cell is x, y; none if it has no water. A worldspace's LOD settings can start
+	 * its chunks at any cell, so only the chunk itself says which cells it covers. */
+	std::vector<Instruction> GetInstructions(RE::TESWorldSpace* worldSpace, uint32_t lodLevel, int32_t x, int32_t y) const;
 
 	/** @brief Main thread. Loads each worldspace's file, and first builds those that are missing or weren't made for identity: the files name water by
 	 * form ID, so they only fit the load order they were built with. False if one could not be built. */
@@ -69,12 +63,25 @@ private:
 		int32_t dataCount{};
 	};
 
+	struct Bounds
+	{
+		int32_t minX{};
+		int32_t minY{};
+		int32_t width{};
+		int32_t height{};
+
+		bool Valid() const { return width > 0 && height > 0 && width <= kMaxWorldspaceCells && height <= kMaxWorldspaceCells; }
+		/** @brief Whether cellCount is that of these bounds. A worldspace with unusable bounds has an empty file. */
+		bool Holds(size_t cellCount) const { return cellCount == (Valid() ? static_cast<size_t>(width) * height : 0); }
+	};
+
 	/** @brief Of a .wc file. A new label makes files of an older layout count as missing. */
 	struct CacheHeader
 	{
-		uint32_t label = Util::FCC("WTC2");
+		uint32_t label = Util::FCC("WTC3");
 		int32_t dataCount{};
 		uint64_t identity{};
+		Bounds bounds{};
 	};
 
 	struct Heights
@@ -83,11 +90,17 @@ private:
 		float water = FLT_MAX;
 	};
 
-	struct CellData
+	/** @brief A cell in a .wc file. Without water, the form ID is 0. */
+	struct DiskCell
 	{
-		Heights heights{};
 		RE::FormID formID{};
+		float waterHeight{};
+	};
+
+	struct Cell
+	{
 		RE::TESWaterForm* form = nullptr;
+		float waterHeight{};
 	};
 
 	// Precache contains height data generated with sheson's extended Tamriel data set
@@ -98,17 +111,14 @@ private:
 		std::vector<Heights> heights;
 	};
 
-	// Per WorldSpace DiskCache that contains a list of instructions for water placement for all LOD levels in series
-	struct DiskCache
+	/** @brief The cells row by row from the south-west one. */
+	struct World
 	{
-		WorldSpaceHeader header;
-		std::vector<Instruction> instructions;
+		Bounds bounds;
+		std::vector<Cell> cells;
 	};
-
-	/** @brief The instructions of each LOD chunk with water, by ChunkKey. */
-	using Chunks = ankerl::unordered_dense::map<std::uint64_t, std::vector<Instruction>>;
 	/** @brief By worldspace. */
-	using Worlds = ankerl::unordered_dense::map<RE::FormID, Chunks>;
+	using Worlds = ankerl::unordered_dense::map<RE::FormID, World>;
 
 	Progress progress;
 
@@ -123,18 +133,26 @@ private:
 	void Build(const std::vector<RE::TESWorldSpace*>& worldSpaces, uint64_t identity);
 
 	using PluginCopies = ankerl::unordered_dense::set<RE::TESFile*>;
-	void BuildDiskCache(RE::TESWorldSpace* worldSpace, DiskCache& diskCache);
-	static void GenerateInstructions(int32_t lodLevel, DiskCache& diskCache, const std::vector<CellData>& cellData, int32_t& instructionCount);
-	static Chunks ChunksOf(const std::vector<Instruction>& instructions);
+	/** @brief The cells of worldSpace from its plugins, and their bounds; empty if it has no usable bounds. */
+	std::vector<DiskCell> ReadCells(RE::TESWorldSpace* worldSpace, Bounds& bounds);
+	static std::vector<Cell> Resolve(const std::vector<DiskCell>& diskCells);
 	static std::vector<RE::TESWorldSpace*> GetValidWorldSpaces();
-	static void GetLODCoords(int32_t lodLevel, int32_t x, int32_t y, int32_t& outX, int32_t& outY);
 
-	static bool TryGetCellData(RE::TESWorldSpace* worldSpace, RE::TESFileArray* files, int32_t x, int32_t y, RE::FormID& outFormID, float& outWaterHeight, float& outLandHeight, PluginCopies& copies);
+	/** @brief The records that the plugins have for a cell. */
+	enum class CellRecords
+	{
+		kNone,
+		/** Without landscape, the game and the LOD have flat ground there at the worldspace's default land height. */
+		kCell,
+		kCellAndLand
+	};
+
+	static CellRecords ReadCellRecords(RE::TESWorldSpace* worldSpace, RE::TESFileArray* files, int32_t x, int32_t y, RE::FormID& outFormID, float& outWaterHeight, float& outLandHeight, PluginCopies& copies);
 	static void ReadWaterData(RE::TESFile* file, float& waterHeight, RE::FormID& formID);
 	static void ReadMinLandHeightData(RE::TESFile* file, float& minHeight);
 
 	static std::string FileName(const RE::TESWorldSpace* worldSpace);
-	static void TryWriteCacheToFile(const std::string& name, const CacheHeader& header, const std::vector<Instruction>& vec);
+	static void TryWriteCacheToFile(const std::string& name, const CacheHeader& header, const std::vector<DiskCell>& vec);
 
 	template <class Header, class T>
 	static bool TryReadCacheFromFile(const std::string& name, Header& header, std::vector<T>& vec);

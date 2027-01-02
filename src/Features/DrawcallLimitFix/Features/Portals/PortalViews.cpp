@@ -63,8 +63,10 @@ namespace DCLF
 			// The same address is a new graph's when any graph ended since.
 			const bool newGraph = !graph || graph->graph != live || ended != graphEnded;
 			graphEnded = ended;
-			if (newGraph)
+			if (newGraph) {
 				edgeFlags.clear();
+				++graphSerial;
+			}
 			Index(Portals::GraphCopy::Take(live, std::move(edgeFlags)), newGraph);
 			if (Features::Portals::History::Active())
 				Features::Portals::History::NoteRooms(graphVersion, graph->rooms);
@@ -198,8 +200,10 @@ namespace DCLF
 		// AE 108602: the plane through the light along its camera's forward (the rotation's first column).
 		const PortalWalk::Sphere sphere{ position, a_rooms.reach, { r[0][0], r[1][0], r[2][0], (position.y * r[1][0] + r[0][0] * position.x) + position.z * r[2][0] },
 			lightProcess && At<std::uint64_t>(lightProcess, kProcessBackAccumulator) != 0 };
-		walk.RunLight(bytes, sphere, edgeFlags);
+		walk.RunLight(bytes, sphere, edgeFlags, a_rooms.roomGraph == graphSerial ? a_rooms.room : nullptr);
 		const auto& reached = walk.Current();
+		a_rooms.room = reached.cameraRoom;
+		a_rooms.roomGraph = graphSerial;
 		a_rooms.visibleUnbound = reached.visibleUnbound;
 		a_rooms.rooms = reached.accumulated;
 		a_rooms.walk = kLightWalked;

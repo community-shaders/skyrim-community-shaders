@@ -226,7 +226,8 @@ namespace DCLF::Features::Grass
 		Buckets buckets;
 		ankerl::unordered_dense::map<BucketKey, std::uint32_t, BucketKeyHash> bucketIndex;
 		MarkedSlots shapeSlots, bucketSlots;
-		std::vector<Group> groups;  // by shape slot, empty when free
+		std::vector<std::uint32_t> bucketGenerations;  // by slot: the buckets that left it, for TextureFeedback::TenancyOf
+		std::vector<Group> groups;                     // by shape slot, empty when free
 		bool layoutStale = false;
 		LeasedMeshes<Mesh> meshes;
 		// A mesh's range stays where it is while the mesh lives. GrassIndicesCS writes every range again each frame before the draws, so a range

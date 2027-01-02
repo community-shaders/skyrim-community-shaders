@@ -237,6 +237,7 @@ namespace SceneRenderer::Draws
 		const std::uint32_t pass = tables.materialSlotKey[m].second;
 		const auto& family = Extensions::FamilyRulesOfKind(material.kind);
 		const bool projected = Projected(family, pass);
+		a_header.feedbackTenancy = tables.materialTenancy[m];
 		a_header.slot = m;
 		a_header.feedbackRef = DCLF::TextureFeedback::Ref();
 		a_header.featureFlags = material.featureFlags;

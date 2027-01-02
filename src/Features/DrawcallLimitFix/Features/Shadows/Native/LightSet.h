@@ -168,4 +168,7 @@ namespace DCLF::Features::Shadows::Native
 	 * the shadow maps.
 	 */
 	bool DrewLocalMap(const ShadowLight& a_light);
+
+	/** @brief Whether this frame's submitted shadow epoch drew the sun's cascades into kSHADOWMAPS_ESRAM. Render side, after the shadow maps. */
+	bool DrewSunMaps();
 }

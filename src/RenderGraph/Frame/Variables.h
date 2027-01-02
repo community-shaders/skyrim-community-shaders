@@ -86,6 +86,7 @@ namespace RenderGraph::Frame::Vars
 		bool taaWater = false;               // bTAAWater, or the console's ttaaw
 		bool ldrSlots = false;               // the blurs draw after the tonemap (only a console command changes it)
 		bool sao = false;                    // Screen Space GI's Vanilla SSAO, or the INI's setting without the feature
+		bool saoHalf = false;                // the raw AO and its blur are half size (an INI setting, or the console's ConfigureSAO downscaled)
 		friend bool operator==(const ImageSpaceShape&, const ImageSpaceShape&) = default;
 	};
 
@@ -340,9 +341,9 @@ namespace RenderGraph::Frame::Vars
 
 	inline std::string Describe(const ImageSpaceShape& a_value)
 	{
-		return std::format("luminance {} displacement {} effects {} states {}{}{}{}", a_value.luminanceLevels,
+		return std::format("luminance {} displacement {} effects {} states {}{}{}{}{}", a_value.luminanceLevels,
 			a_value.displacementSize, a_value.effects, a_value.states,
-			a_value.taaWater ? " TAA water" : "", a_value.ldrSlots ? " blurs after the tonemap" : "", a_value.sao ? " SAO on" : "");
+			a_value.taaWater ? " TAA water" : "", a_value.ldrSlots ? " blurs after the tonemap" : "", a_value.sao ? " SAO on" : "", a_value.saoHalf ? " SAO at half size" : "");
 	}
 
 	inline std::string Describe(const ::RenderGraph::Engine::Targets::ShapeTable& a_value)

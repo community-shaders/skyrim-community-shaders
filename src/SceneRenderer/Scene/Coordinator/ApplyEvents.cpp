@@ -519,22 +519,28 @@ namespace SceneRenderer::Scene
 			return std::uint32_t{ 0 };
 		};
 		// Every event numbered below the floor is applied by now, so a store a hook reported is never taken for one nobody saw.
+		const auto apply = [&](const HiddenSweep::Sample& a_sample, std::uint64_t a_sequence) {
+			const auto* record = mirror.Node(a_sample.Key());
+			if (HiddenSweep::Judge(record, a_sample.Hidden(), a_sequence) != HiddenSweep::Verdict::Differs)
+				return false;
+			HiddenSweep::NoteMismatch({ .key = a_sample.Key(), .hidden = a_sample.Hidden(), .name = record->name.c_str(), .form = formOf(record) });
+			Node bit;
+			bit.key = a_sample.Key();
+			bit.flags = a_sample.Hidden() ? 1u : 0u;
+			SceneCapture::Update update{ Node::kHidden, std::move(bit) };
+			update.sequence = a_sequence;
+			update.hiddenEvent = true;
+			ApplyMirrorUpdate(update);
+			return true;
+		};
+		std::vector<std::unique_ptr<HiddenSweep::Asked>> asked;
+		HiddenSweep::TakeAsked(a_floor, asked);
+		for (const auto& entry : asked)
+			(void)apply(entry->sample, entry->sequence);
 		while (auto* batch = HiddenSweep::Take(a_floor)) {
 			std::uint32_t differ = 0;
-			for (const auto& sample : batch->Samples()) {
-				const auto* record = mirror.Node(sample.Key());
-				if (HiddenSweep::Judge(record, sample.Hidden(), batch->sequence) != HiddenSweep::Verdict::Differs)
-					continue;
-				++differ;
-				HiddenSweep::NoteMismatch({ .key = sample.Key(), .hidden = sample.Hidden(), .name = record->name.c_str(), .form = formOf(record) });
-				Node bit;
-				bit.key = sample.Key();
-				bit.flags = sample.Hidden() ? 1u : 0u;
-				SceneCapture::Update update{ Node::kHidden, std::move(bit) };
-				update.sequence = batch->sequence;
-				update.hiddenEvent = true;
-				ApplyMirrorUpdate(update);
-			}
+			for (const auto& sample : batch->Samples())
+				differ += apply(sample, batch->sequence) ? 1u : 0u;
 			HiddenSweep::NoteShare(differ, batch->count);
 			HiddenSweep::Return(batch);
 		}

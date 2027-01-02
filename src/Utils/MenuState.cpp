@@ -7,6 +7,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <string_view>
 
 namespace Util::MenuState
@@ -24,6 +25,7 @@ namespace Util::MenuState
 			RE::MessageBoxMenu::MENU_NAME };
 
 		std::array<std::atomic<bool>, kCount> g_open{};
+		std::array<std::atomic<std::uint32_t>, kCount> g_openings{};
 		std::atomic<bool> g_watched{ false };
 
 		struct Sink final : RE::BSTEventSink<RE::MenuOpenCloseEvent>
@@ -34,6 +36,8 @@ namespace Util::MenuState
 					return RE::BSEventNotifyControl::kContinue;
 				for (std::size_t i = 0; i < kCount; ++i)
 					if (a_event->menuName == kNames[i]) {
+						if (a_event->opening)
+							g_openings[i].fetch_add(1, std::memory_order_relaxed);
 						g_open[i].store(a_event->opening, std::memory_order_release);
 						// The cursor comes with other menus.
 						if (const auto menu = static_cast<Menu>(i); menu != Menu::Cursor) {
@@ -68,5 +72,10 @@ namespace Util::MenuState
 	bool Open(Menu a_menu) noexcept
 	{
 		return g_open[static_cast<std::size_t>(a_menu)].load(std::memory_order_acquire);
+	}
+
+	std::uint32_t Openings(Menu a_menu) noexcept
+	{
+		return g_openings[static_cast<std::size_t>(a_menu)].load(std::memory_order_relaxed);
 	}
 }
