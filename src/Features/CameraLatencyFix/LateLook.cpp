@@ -492,15 +492,18 @@ namespace CameraLatency::LateLook
 		return gains;
 	}
 
-	void Install()
+	bool Install()
 	{
 		g_trueDirectionalMovement.store(GetModuleHandleW(L"TrueDirectionalMovement.dll") != nullptr, std::memory_order_release);
 		stl::detour_thunk<CameraShake>(REL::RelocationID(49896, 50829));
+		if (!CameraShake::func.address())
+			return false;
 		if (!TrueDirectionalMovementLoaded())
 			stl::write_vfunc<0xD, FreeRotationMode>(RE::VTABLE_ThirdPersonState[0]);
 		Snapshot::RegisterCapture(&Capture);
 		logger::info("[CameraLatencyFix] late look: the look capture is registered{}",
 			TrueDirectionalMovementLoaded() ? "; True Directional Movement is loaded: third person's yaw is unlocked" : "");
+		return true;
 	}
 
 	std::vector<LookHooks::OwnHook> OwnHooks()

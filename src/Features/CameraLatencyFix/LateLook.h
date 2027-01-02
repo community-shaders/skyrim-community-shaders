@@ -76,8 +76,8 @@ namespace CameraLatency::LateLook
 	};
 	LookGains ReadGains();
 
-	/** @brief At load. */
-	void Install();
+	/** @brief At load. False, with nothing installed, when the camera shake cannot be hooked. */
+	bool Install();
 
 	/** @brief For LookHooks. Any thread, after Install. */
 	std::vector<LookHooks::OwnHook> OwnHooks();

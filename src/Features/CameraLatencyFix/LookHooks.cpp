@@ -4,6 +4,7 @@
 #include "Features/CameraLatencyFix/InputTap.h"
 #include "Features/CameraLatencyFix/LateLook.h"
 #include "Features/CameraLatencyFix/UpdateChain.h"
+#include "Utils/CodeAddress.h"
 
 namespace CameraLatency::LookHooks
 {
@@ -33,11 +34,13 @@ namespace CameraLatency::LookHooks
 			std::uintptr_t now = 0;
 			if (hook.slot)
 				now = *reinterpret_cast<const std::uintptr_t*>(hook.site);
-			else if (const auto op = *reinterpret_cast<const std::uint8_t*>(hook.site); op == 0xE8 || op == 0xE9)
+			else if (const auto op = *reinterpret_cast<const std::uint8_t*>(hook.site); op == 0xE8)
 				now = CC::BranchTarget(hook.site);
+			else  // a detour may be any kind of jump
+				now = reinterpret_cast<std::uintptr_t>(Util::CodeAddress::JumpTarget(reinterpret_cast<const void*>(hook.site)));
 			std::string held;
 			if (!now)
-				held = "overwritten: the site is no longer a branch, so CS's hook does not run";
+				held = "overwritten: the site no longer calls or jumps, so CS's hook does not run";
 			else if (CC::IsOwnCode(CC::FollowJumps(now)))
 				held = "held by CS";
 			else

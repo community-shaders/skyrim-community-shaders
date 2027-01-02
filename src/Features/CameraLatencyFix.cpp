@@ -79,9 +79,13 @@ void CameraLatencyFix::PostPostLoad()
 		logger::warn("[CameraLatencyFix] the early poll and late look are not installed: the game reads its input itself");
 		return;
 	}
+	// Late look first, since it alone can fail, and the others then must not go in.
+	if (!CameraLatency::LateLook::Install()) {
+		logger::warn("[CameraLatencyFix] the camera shake could not be hooked, so nothing is installed: the game reads its input itself");
+		return;
+	}
 	CameraLatency::UpdateChain::Install();
 	CameraLatency::InputTap::Install();
-	CameraLatency::LateLook::Install();
 	hooksInstalled = true;
 }
 
