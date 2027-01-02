@@ -314,7 +314,7 @@ bool State::Load(bool a_allowReload)
 	// A file that can't be parsed (a stray comma) may hold all of the user's settings. The next save replaces it, so keep a copy, and
 	// don't save during this start.
 	std::error_code fileError;
-	const bool unreadable = userSettings.empty() && std::filesystem::file_size(userConfigFilePath, fileError) > 2 && !fileError;
+	const bool unreadable = !userSettingsRead && std::filesystem::file_size(userConfigFilePath, fileError) > 2 && !fileError;
 	if (unreadable) {
 		auto copy = std::filesystem::path(userConfigFilePath);
 		copy += ".broken";

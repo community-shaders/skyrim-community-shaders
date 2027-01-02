@@ -426,6 +426,7 @@ public:
 #ifdef TRACY_ENABLE
 			const bool tracy = TracyIsConnected;
 			char name[128];
+			name[0] = '\0';  // the zone measures it without a connection too
 			if (tracy)
 				FormatZoneName(name, feature->GetShortName(), methodName);
 			ZoneTransientN(___tracy_feature_zone, name, tracy);
