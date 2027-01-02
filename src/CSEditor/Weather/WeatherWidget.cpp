@@ -383,7 +383,7 @@ void WeatherWidget::DrawWidget()
 			drawSingleRecordSection(T(TKEY("record_visual_effect"), "Visual Effect"), WeatherRecord::kVisualEffect, "ReferenceEffect", T(TKEY("record_visual_effect"), "Visual Effect"), "##ReferenceEffect", settings.referenceEffect, parentReferenceEffect, editorWindow->referenceEffectWidgets, std::format("{}##RefEffect", T(TKEY("open"), "Open")), T(TKEY("open_visual_effect_edit"), "Open this Visual Effect for editing"));
 
 			if (pendingReinit) {
-				ApplyChanges();
+				RequestApply();
 			}
 
 			EndScrollableContent();
@@ -474,7 +474,7 @@ void WeatherWidget::LoadSettings()
 	InitializeInheritFlags();
 	originalSettings = settings;
 	pendingReinit = true;
-	ApplyChanges();
+	RequestApply();
 }
 
 void WeatherWidget::SaveSettings()
@@ -530,7 +530,7 @@ bool WeatherWidget::InheritsFromParent() const
 	return EditorWindow::GetSingleton()->settings.enableInheritFromParent && HasParent();
 }
 
-void WeatherWidget::SetWeatherValues()
+void WeatherWidget::ApplyChanges(Settings& settings)
 {
 	std::map<std::string, int>& weatherProps = settings.weatherProperties;
 	std::map<std::string, float3>& weatherColors = settings.weatherColors;
@@ -1146,7 +1146,7 @@ void WeatherWidget::DrawCloudSettings()
 	if (enableChanged) {
 		// Apply enable/disable immediately for instant feedback, regardless of autoApplyChanges.
 		pendingReinit = true;
-		ApplyChanges();
+		RequestApply();
 	} else {
 		AutoApply(changed);
 	}
@@ -1381,7 +1381,7 @@ void WeatherWidget::SyncInheritedValuesFromParent()
 	syncRecord("Precipitation", settings.precipitationData, parentWidget->settings.precipitationData);
 	syncRecord("ReferenceEffect", settings.referenceEffect, parentWidget->settings.referenceEffect);
 
-	ApplyChanges();
+	RequestApply();
 }
 
 void WeatherWidget::PropagateToChildren()
@@ -1510,13 +1510,14 @@ void WeatherWidget::InheritAllFromParent()
 		Util::Colors::GetSuccess());
 }
 
-void WeatherWidget::ApplyChanges()
+void WeatherWidget::RequestApply()
 {
-	SetWeatherValues();
-	if (pendingReinit) {
+	// Here too, since the form gets a copy: the editor shows and saves what the form has.
+	auto& thunderFrequency = settings.weatherProperties["Thunder Lightning Frequency"];
+	thunderFrequency = std::clamp(thunderFrequency, kMinThunderLightningFrequency, static_cast<int>(UINT8_MAX));
+	SettingsWidget::RequestApply();
+	if (std::exchange(pendingReinit, false))
 		Widget::ForceWeatherReinit(weather);
-		pendingReinit = false;
-	}
 	PropagateToChildren();
 }
 
@@ -1636,16 +1637,15 @@ ID3D11ShaderResourceView* WeatherWidget::GetCloudTexture(int layerIndex)
 
 	const auto resourcePath = WeatherUtils::TexturePath::Normalize(WeatherUtils::TexturePath::BuildResourcePath(texturePath));
 	auto [entry, inserted] = cloudTextureCache.try_emplace(resourcePath);
-	if (!inserted)
-		return entry->second.get();
-
-	ID3D11ShaderResourceView* srv = nullptr;
-	ImVec2 textureSize;
-
-	if (Util::LoadDDSTextureFromFile(globals::d3d::device, resourcePath.c_str(), &srv, textureSize)) {
-		entry->second.attach(srv);
-		return srv;
-	}
-
-	return nullptr;
+	auto& preview = entry->second;
+	if (inserted)
+		preview.read.Start(Util::MenuFiles(), [resourcePath] {
+			winrt::com_ptr<ID3D11ShaderResourceView> srv;
+			ImVec2 textureSize;
+			Util::LoadDDSTextureFromFile(globals::d3d::device, resourcePath.c_str(), srv.put(), textureSize);
+			return srv;
+		});
+	if (auto srv = preview.read.Take())
+		preview.srv = std::move(*srv);
+	return preview.srv.get();
 }

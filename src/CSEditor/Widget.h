@@ -5,6 +5,7 @@
 #include "UndoHistory.h"
 #include "Util.h"
 #include "Utils/Form.h"
+#include "Utils/GameThread.h"
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -233,14 +234,8 @@ public:
 	 */
 	void Load(bool showNotification = true);
 
-	/** @brief Returns true if a saved JSON file exists on disk for this widget; false when the check fails. */
+	/** @brief As of the last read of the editor's files. */
 	bool HasSavedFile() const;
-
-	/**
-	 * @brief Checks whether a saved JSON file exists on disk for this widget.
-	 * @return Whether the file exists, or std::nullopt when the filesystem query fails.
-	 */
-	std::optional<bool> CheckSavedFile() const;
 
 	/** @brief Delete this widget's saved JSON file from disk. */
 	virtual void Delete();
@@ -262,8 +257,11 @@ public:
 	/** @brief Save widget-specific settings to the internal JSON object. Must be implemented by subclasses. */
 	virtual void SaveSettings() = 0;
 
-	/** @brief Apply the current widget settings to the live game form. Must be implemented by subclasses. */
-	virtual void ApplyChanges() = 0;
+	/**
+	 * @brief Applies a copy of the settings to the form through GameThread::Write. A queued apply does not hold the widget: whoever
+	 * destroys one while the game runs sends it through the queue too (EditorWindow::OpenCellLighting).
+	 */
+	virtual void RequestApply() = 0;
 
 	/** @brief Revert widget settings to the last loaded state. Default implementation calls LoadSettings. */
 	virtual void RevertChanges() { LoadSettings(); }
@@ -278,7 +276,8 @@ public:
 	virtual void RestoreEdits(const UndoHistory::Snapshot&) {}
 
 	/**
-	 * @brief Reinitialize a weather form to apply form references that are only read at load time.
+	 * @brief Reinitialize a weather form to apply form references that are only read at load time. On the game thread (queued
+	 * from elsewhere).
 	 * @param weather The weather form to reinitialize.
 	 */
 	static void ForceWeatherReinit(RE::TESWeather* weather);
@@ -551,17 +550,24 @@ public:
 	void RevertChanges() override
 	{
 		settings = vanillaSettings;
-		ApplyChanges();
+		RequestApply();
+	}
+	void RequestApply() override
+	{
+		GameThread::Write("CS Editor: apply a widget to its form", [this, edits = settings]() mutable { ApplyChanges(edits); });
 	}
 	bool HasUnsavedChanges() const override { return !(settings == originalSettings); }
 	UndoHistory::SnapshotPtr CaptureEdits() const override { return UndoHistory::Capture(settings); }
 	void RestoreEdits(const UndoHistory::Snapshot& snapshot) override
 	{
 		settings = UndoHistory::Get<Settings>(snapshot);
-		ApplyChanges();
+		RequestApply();
 	}
 
 protected:
+	/** @brief Game thread. Writes a copy of the settings to the live game form. The parameter hides the member, which the menu may be changing. */
+	virtual void ApplyChanges(Settings& settings) = 0;
+
 	/** @brief Records the form's current settings as both its vanilla and its saved state. Call once the
 	 *  constructor has read them from the game. */
 	void CaptureVanillaSettings() { vanillaSettings = originalSettings = settings; }
@@ -583,7 +589,7 @@ protected:
 			}
 		}
 		originalSettings = settings;
-		ApplyChanges();
+		RequestApply();
 	}
 
 	/** @brief LoadSavedSettings for Settings with JSON serializers: saved keys override vanilla, missing ones keep it. */
@@ -626,5 +632,5 @@ public:
 	const char* GetWidgetTypeName() const override { return ""; }
 	void LoadSettings() override {}
 	void SaveSettings() override {}
-	void ApplyChanges() override {}
+	void RequestApply() override {}
 };

@@ -14,6 +14,8 @@ namespace SettingsSectionIds
 	inline constexpr std::string_view kShadersCache = "ShadersCache";
 	inline constexpr std::string_view kKeybindings = "Keybindings";
 	inline constexpr std::string_view kLanguage = "Language";
+	inline constexpr std::string_view kSimulation = "Simulation";
+	inline constexpr std::string_view kCapture = "Capture";
 	// Appearance
 	inline constexpr std::string_view kTheme = "Theme";
 	inline constexpr std::string_view kFonts = "Fonts";
@@ -24,7 +26,6 @@ namespace SettingsSectionIds
 	inline constexpr std::string_view kDeveloper = "Developer";
 	inline constexpr std::string_view kLogging = "Logging";
 	inline constexpr std::string_view kShaderDebug = "ShaderDebug";
-	inline constexpr std::string_view kActiveShaders = "ActiveShaders";
 	inline constexpr std::string_view kTesting = "Testing";
 	inline constexpr std::string_view kDisableAtBoot = "DisableAtBoot";
 }

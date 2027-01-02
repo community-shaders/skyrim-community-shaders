@@ -3,6 +3,7 @@
 #include "../EditorWindow.h"
 #include "../WeatherUtils.h"
 #include "Globals.h"
+#include "Snapshot/EngineReads.h"
 
 #include <format>
 
@@ -115,7 +116,7 @@ void ReferenceEffectWidget::SaveSettings()
 	originalSettings = settings;
 }
 
-void ReferenceEffectWidget::ApplyChanges()
+void ReferenceEffectWidget::ApplyChanges(Settings& settings)
 {
 	if (!referenceEffect)
 		return;
@@ -139,14 +140,14 @@ void ReferenceEffectWidget::ApplyChanges()
 
 void ReferenceEffectWidget::RestartStaleSkyEffect(bool a_recordChanged) const
 {
-	auto* sky = globals::game::sky;
+	auto* sky = CS_ENGINE_READ(Sky, globals::game::sky);
 	if (!sky || !sky->currentWeather || sky->currentWeather->referenceEffect != referenceEffect)
 		return;
 
 	// The live effect was built from the record, so a shader or flag edit needs a restart as much as new art does.
 	auto& liveEffect = sky->currentReferenceEffect;
 	const auto* modelEffect = netimmerse_cast<RE::ModelReferenceEffect*>(liveEffect.get());
-	if (!modelEffect || (!a_recordChanged && modelEffect->artObject == settings.artObject))
+	if (!modelEffect || (!a_recordChanged && modelEffect->artObject == referenceEffect->data.artObject))
 		return;
 
 	// Mirrors the engine teardown: a controller-less effect plays stopEffect, then Sky::Update spawns one with the new art.

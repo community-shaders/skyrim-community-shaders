@@ -39,6 +39,9 @@ public:
 	virtual void DrawSettings() override;
 	virtual void PostPostLoad() override;
 	virtual void DataLoaded() override;
+	virtual void FormsUnloading() override;
+	/** @brief The next frame in the world makes the widgets again, which apply the saved form edits to the new forms. */
+	virtual void FormsReloaded() override;
 	virtual void Prepass() override;
 
 	static void OpenEditorWindow();
@@ -80,10 +83,9 @@ public:
 	// --- Refactor helpers for RenderCoreWeatherDetails ---
 	/**
 	 * Renders the weather information display section.
-	 * @param sky Active sky instance.
 	 * @param showInteractiveElements Enables interactive controls when true.
 	 */
-	static void RenderWeatherInformationDisplay(RE::Sky* sky, bool showInteractiveElements = true, bool showSectionHeader = true);
+	static void RenderWeatherInformationDisplay(bool showInteractiveElements = true, bool showSectionHeader = true);
 
 	struct WeatherDetailsWindowSettings
 	{
@@ -128,16 +130,16 @@ public:
 	// Shared weather-control backend, used by both the feature page and the Weather Picker Window.
 	/** @brief Rebuilds the filtered weather list (and clears the selection) if the flag filter changed. */
 	static void SyncWeatherFilter();
-	/** @brief Switches to the weather at @p filteredIdx of the filtered list, honouring accelerate and the weather lock. */
-	static void SelectWeather(RE::Sky* sky, int filteredIdx);
-	/** @brief Returns the sky to its default weather, releasing the weather lock first so the reset can take hold. */
-	static void ResetWeatherToDefault(RE::Sky* sky);
+	/** @brief Switches to the weather at @p filteredIdx of the filtered list on the game thread, honouring accelerate and the weather lock. */
+	static void SelectWeather(int filteredIdx);
+	/** @brief Returns the sky to its default weather on the game thread, releasing the weather lock first so the reset can take hold. */
+	static void ResetWeatherToDefault();
 	/**
 	 * Draws the transition progress bar for the current -> last weather blend.
 	 * @param width Bar width in pixels (negative fills the available width).
 	 * @param verboseOverlay Include the "Transitioning from X" text in the overlay.
 	 */
-	static void DrawWeatherTransitionBar(RE::Sky* sky, float width, bool verboseOverlay);
+	static void DrawWeatherTransitionBar(float width, bool verboseOverlay);
 	/**
 	 * Draws the weather-type filter chips plus the accelerate toggle as a 2-column grid of
 	 * colour-coded text toggles (dim = off, bright = on). Updates the shared filter state.
@@ -148,9 +150,11 @@ public:
 	void DrawOverlay() override;
 	bool IsOverlayVisible() const override;
 
-	/** @brief Re-resolves form edits after the active preset pack changed, reloading the built widgets it affects. */
+	/** @brief The active preset pack changed: reads the form edits again on a worker. The widgets load them once they are read. */
 	static void ReloadFormEdits();
-	/** @brief Whether a form edit file exists, the user's or the active pack's; cached until ReloadFormEdits. */
+	/** @brief Main tick. Makes the editor's widgets for Prepass when there are form edits to apply. */
+	static void ReadFormsIfWanted();
+	/** @brief The user's or the active pack's. False until a worker has looked. */
 	static bool HasWidgetJsonFiles();
 
 private:
@@ -167,12 +171,12 @@ private:
 	static inline bool s_dataAvailable = false;
 	static inline bool s_weathersLoaded = false;
 	static inline bool s_resourcesInitialized = false;
-	static inline bool s_checkedWidgetJsonFiles = false;
-	static inline bool s_hasWidgetJsonFiles = false;
+	static inline bool s_formsAsked = false;  // Prepass asked the main tick for the widgets
 	static inline std::vector<RE::TESWeather*> s_allWeathers;
 	static inline std::vector<RE::TESWeather*> s_filteredWeathers;
 	static inline int s_selectedWeatherIdx = -1;
-	static inline uint32_t s_weatherFlagFilter = ALL_WEATHER_FLAGS;  // Start with all filters enabled by default (bits 0-6)
+	static inline std::atomic<RE::TESWeather*> s_resetToWeather{ nullptr };  // set by a reset on the game thread, taken by SyncWeatherFilter
+	static inline uint32_t s_weatherFlagFilter = ALL_WEATHER_FLAGS;          // Start with all filters enabled by default (bits 0-6)
 	static inline uint32_t s_lastWeatherFlagFilter = UNCLASSIFIED_FLAG;
 	static inline bool s_accelerateWeatherChange = true;
 	static inline float s_accelerationRate = 5.0f;
@@ -199,10 +203,15 @@ private:
 	static void DisplayWindInfo(RE::TESWeather* weather);
 
 	// Helper functions
+	/** @brief Takes over what a worker read, and has the built widgets load what changed. */
+	static void TakeFormEdits();
 	static bool ShouldPreloadEditorResources();
 	static void EnsureWeatherListLoaded();
+	/** @brief In the ImGui frame, for an editor that opens before Prepass set it up. */
 	static void EnsureDataLoaded();
-	static void LoadAllWeathers();
+	/** @brief Every weather, sorted for the picker. Game thread or the ImGui frame. */
+	static std::vector<RE::TESWeather*> ReadWeathers();
+	static void SetWeathers(std::vector<RE::TESWeather*> weathers);
 	static void UpdateFilteredWeathers();
 	static std::vector<std::string> GetWeatherFlagNames(RE::TESWeather* weather);
 };

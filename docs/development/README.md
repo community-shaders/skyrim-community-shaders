@@ -1,10 +1,21 @@
 # Development Documentation
 
-## Getting Started
+New here? Install what the [README](../../README.md) lists, run `./BuildDev.bat` once, and read [Engine rules](./engine-rules.md). Then copy
+[the feature template](../new-feature-template/NewFeatureReadme.md) and see it change the picture.
 
-- **[VSCode Setup](./vscode-setup.md)** - IDE configuration, extensions, and auto-deploy
-- **[Shader Workflow](./shader-workflow.md)** - Fast shader iteration and deployment
-- **[Nsight Perf](./nsight-perf.md)** - GPU hardware counters per render pass (Developer Tools, `NVPERF_SUPPORT`)
+| You want to                                                      | Read                                                                                                    |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Change any code that runs in a frame                             | [Engine rules](./engine-rules.md)                                                                       |
+| Add a feature, or port one from D3D11                            | [Feature template](../new-feature-template/NewFeatureReadme.md), then [Writing passes](./org-passes.md) |
+| Write or change a shader                                         | [Shader rules](./shader-rules.md), [Shader workflow](./shader-workflow.md)                              |
+| Change threading, snapshots or how engine objects are held       | [The render thread](./render-thread.md)                                                                 |
+| Change the scene renderer (DCLF)                                 | [DCLF architecture](./dclf-architecture.md)                                                             |
+| Change how command lists, descriptors, images or memory are made | [Driver traps](./driver-traps.md)                                                                       |
+| Fix a flicker, crash or slow frame, or read a user's capture     | [Debugging](./debugging.md), [Nsight Perf](./nsight-perf.md) for GPU counters                           |
+| Work with another mod                                            | [Mod compatibility](./mod-compatibility.md), [Known mod issues](./known-mod-issues.md)                  |
+| Set up the IDE                                                   | [VSCode setup](./vscode-setup.md)                                                                       |
+
+Everything else is explained in the code, in the header of the part you work on.
 
 ## Subsystems
 
@@ -16,7 +27,7 @@
 
 - **Fast shader deployment:** `cmake --build build/ALL --target COPY_SHADERS`
 - **Full build with deployment:** `.\BuildRelease.bat ALL-WITH-AUTO-DEPLOYMENT`
-- **Validate shader permutations:** `hlslkit-compile` (see `.claude/CLAUDE.md` "Shader validation")
+- **Validate shader permutations:** `tools/validate-shaders.py` (see [the validation configs](../../.github/configs/README.md) and [Shader Workflow](./shader-workflow.md))
 - **Create a worktree with submodules + local preset:** `pwsh ./tools/new-worktree.ps1 -Name my-branch`
 - **Install optional git alias:** `pwsh ./tools/install-worktree-alias.ps1`
 
@@ -25,7 +36,7 @@
 - `ALL` - Standard build (no auto-deployment)
 - `ALL-WITH-AUTO-DEPLOYMENT` - Build + deploy to game directory
 - `Dev` - Optimized DLL + AIO folder (`BuildDev.bat`)
-- `Dev-Fast` - Fastest iteration: Ninja, /Od, DLL only (`BuildDevFast.bat`)
+- `Dev-Fast` - Fastest iteration: /Od, DLL only (`BuildDevFast.bat`)
 
 See `CMakePresets.json` for all available presets.
 

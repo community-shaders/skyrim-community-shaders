@@ -113,12 +113,6 @@ using json = nlohmann::json;
  * Icon fonts (FA / Tabler / Game Icons) are standalone ImFonts under Icons\glyphs\
  * (see Icons::FA / LC / TI helpers); they are not merged into UI role fonts.
  *
- * BLUR SHADER SYSTEM:
- * ===================
- * Separable Gaussian blur (horizontal + vertical passes) rendered at eighth resolution.
- * Hardcoded intensity (0.04) for consistent appearance. Toggle via BackgroundBlurEnabled.
- * Based on Unrimp rendering engine: https://github.com/cofenberg/unrimp
- *
  * MIGRATION FROM OLD CONFIGS:
  * ===========================
  * Legacy "FontName" field still supported for backward compatibility.
@@ -438,9 +432,6 @@ public:
 		static constexpr float SURFACE_PREVIEW_MARGIN = 14.0f;                // Margin around the surface preview sample, at 1080p
 		static constexpr float SURFACE_PREVIEW_MAX_WIDTH_FONT_SIZES = 18.0f;  // Surface preview width cap, in font sizes
 		static constexpr float DISABLE_AT_BOOT_MIN_SEARCH_FRAMES = 4.0f;      // Disable at Boot search field never narrower than this many frame heights
-		static constexpr float BLOCKED_SHADER_BOX_ROUNDING = 8.0f;            // Corner radius of the blocked-shader info box, at 1080p
-		static constexpr float BLOCKED_SHADER_BOX_BG_ALPHA = 0.15f;           // Error-tinted background opacity of that box
-		static constexpr float BLOCKED_SHADER_BOX_MAX_HEIGHT_RATIO = 0.3f;    // Max box height as a share of the space left, keeping Active Shaders visible
 
 		// Presets page
 		static constexpr float PRESET_ROW_PADDING = 6.0f;                                      // Vertical padding inside a preset pack row, at 1080p
@@ -474,16 +465,6 @@ public:
 		static constexpr float PRESET_POSTER_MAX_ASPECT = 16.0f / 9.0f;                        // Widest a cover may make the detail poster
 		static constexpr float PRESET_THUMB_HEIGHT_FRAMES = 4.0f;                              // Screenshot thumbnail width, in frame heights
 		static constexpr float SCREENSHOT_ASPECT = 16.0f / 9.0f;                               // Screenshot width over height
-
-		// Shader compile breakdown bar (ShaderCacheStatusWidget)
-		static constexpr float SHADER_BREAKDOWN_BAR_HEIGHT = 14.0f;  // Bar height, 1080p baseline
-		static constexpr ImU32 SHADER_BAR_BACKGROUND = IM_COL32(40, 40, 40, 255);
-		static constexpr ImU32 SHADER_BAR_DEDUPLICATED = IM_COL32(120, 120, 120, 255);
-		static constexpr ImU32 SHADER_BAR_DISK_CACHE = IM_COL32(70, 130, 200, 255);
-		static constexpr ImU32 SHADER_BAR_FAST = IM_COL32(80, 180, 80, 255);
-		static constexpr ImU32 SHADER_BAR_SLOW = IM_COL32(220, 180, 50, 255);
-		static constexpr ImU32 SHADER_BAR_VERY_SLOW = IM_COL32(220, 60, 60, 255);
-		static constexpr ImU32 SHADER_BAR_FAILED = IM_COL32(160, 30, 30, 255);
 
 		// CS Editor (sizes are before UI scale unless noted)
 		static constexpr float CSE_PALETTE_BUTTON_SIZE = 24.0f;                                // Palette swatch button edge, before UI scale

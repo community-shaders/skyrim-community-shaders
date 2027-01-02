@@ -19,6 +19,9 @@ struct SceneManager : Feature, SceneSettingsManager
 	void DrawSettings() override;
 	void SetupResources() override;
 	void DataLoaded() override;
+	void FormsUnloading() override;
+	void FormsReloaded() override;
+	void PostPostLoad() override;
 	/** @brief Scene resolution, forwarded to SceneSettingsManager::Update; repeat calls within a frame are no-ops. */
 	void Update();
 };

@@ -1,13 +1,18 @@
 #include "SceneSettingsManager.h"
+#include "Snapshot/EngineReads.h"
 
 #include "I18n/I18n.h"
 #include "SceneSettingsContextRules.h"
 #include "SceneSettingsInternal.h"
 #include "SceneSettingsLocationTargets.h"
+#include "Utils/FormReload.h"
+#include "Utils/Game.h"
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <set>
+#include <tuple>
 
 using namespace SceneSettingsInternal;
 using namespace SceneSettingsLocationTargets;
@@ -92,11 +97,39 @@ const std::vector<SceneSettingsManager::LocationTarget>& SceneSettingsManager::G
 	return cachedLocationTargets;
 }
 
+void SceneSettingsManager::CaptureLocation(ContextBlock& a_block)
+{
+	auto* player = CS_ENGINE_READ(Player, RE::PlayerCharacter::GetSingleton());
+	auto* cell = player ? player->GetParentCell() : nullptr;
+	if (!player || !cell)
+		return;
+	a_block.hasPlayerCell = true;
+	a_block.interior = Util::IsGameInterior();
+	a_block.interiorCell = cell->IsInteriorCell();
+	if (const auto* lighting = cell->GetRuntimeData().lightingTemplate)
+		a_block.lightingTemplateId = lighting->GetFormID();
+	auto* location = player->GetCurrentLocation();
+	if (!location)
+		location = cell->GetLocation();
+	const auto* worldspace = player->GetWorldspace();
+	a_block.locationId = location ? location->GetFormID() : 0;
+	a_block.cellId = cell->GetFormID();
+	a_block.worldspaceId = worldspace ? worldspace->GetFormID() : 0;
+	a_block.regionId = GetActiveRegionId(cell);
+	// Lasts until the player changes place or the forms are loaded again, so snapshots share it. Game thread only.
+	static std::tuple<RE::FormID, RE::FormID, RE::FormID, std::uint32_t> place;
+	static std::shared_ptr<const std::vector<LocationTarget>> chain;
+	if (const std::tuple now{ a_block.locationId, a_block.cellId, a_block.regionId, Util::FormReload::Generation() }; !chain || place != now) {
+		place = now;
+		chain = std::make_shared<const std::vector<LocationTarget>>(BuildLocationTargetChain(location, cell, false));
+	}
+	a_block.locationTargets = chain;
+}
+
 const std::vector<SceneSettingsManager::LocationTarget>& SceneSettingsManager::GetCurrentLocationTargetKeys() const
 {
-	auto* player = RE::PlayerCharacter::GetSingleton();
-	auto* cell = player ? player->GetParentCell() : nullptr;
-	if (!player || !cell) {
+	const auto* context = CapturedContext();
+	if (!context || !context->hasPlayerCell) {
 		cachedTargetLocationId = 0;
 		cachedTargetCellId = 0;
 		cachedTargetRegionId = 0;
@@ -104,23 +137,14 @@ const std::vector<SceneSettingsManager::LocationTarget>& SceneSettingsManager::G
 		cachedLocationTargets.clear();
 		return cachedLocationTargets;
 	}
-
-	auto* location = player->GetCurrentLocation();
-	if (!location)
-		location = cell->GetLocation();
-	const auto locationId = location ? location->GetFormID() : 0;
-	const auto cellId = cell->GetFormID();
-	// Regions overlap within a cell, so the winning one can change without the cell changing.
-	const auto regionId = GetActiveRegionId(cell);
-	if (locationTargetsCached && cachedTargetLocationId == locationId &&
-		cachedTargetCellId == cellId && cachedTargetRegionId == regionId)
+	if (locationTargetsCached && cachedTargetLocationId == context->locationId && cachedTargetCellId == context->cellId &&
+		cachedTargetRegionId == context->regionId)
 		return cachedLocationTargets;
-
-	cachedLocationTargets = BuildLocationTargetChain(location, cell, false);
+	cachedLocationTargets = *context->locationTargets;
 	locationTargetsDescribed = false;
-	cachedTargetRegionId = regionId;
-	cachedTargetLocationId = locationId;
-	cachedTargetCellId = cellId;
+	cachedTargetRegionId = context->regionId;
+	cachedTargetLocationId = context->locationId;
+	cachedTargetCellId = context->cellId;
 	locationTargetsCached = true;
 	return cachedLocationTargets;
 }

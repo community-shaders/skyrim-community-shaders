@@ -6,16 +6,15 @@
 #include "Menu.h"
 #include "Menu/ThemeManager.h"
 #include "Utils/D3D.h"
+#include "Utils/FileLane.h"
 #include "Utils/FileSystem.h"
+#include "Utils/PrivateData.h"
 
 #include <algorithm>
 #include <array>
-#include <atomic>
-#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <stb_image.h>
-#include <thread>
 #include <vector>
 
 namespace Util
@@ -25,42 +24,12 @@ namespace Util
 		/// {6c1c5f0e-6f6e-4c8e-9a1d-3f0b7b2d5a11}: private data on an icon's full view, holding its per-level views.
 		constexpr GUID kIconMipViewsGuid = { 0x6c1c5f0e, 0x6f6e, 0x4c8e, { 0x9a, 0x1d, 0x3f, 0x0b, 0x7b, 0x2d, 0x5a, 0x11 } };
 
-		/** @brief One single-level view per mip of an icon, owned by the icon's full view through D3D private data. */
-		class IconMipViews final : public IUnknown
+		/** @brief One view per mip of an icon, owned by the full view through D3D private data. */
+		struct IconMipViews
 		{
-		public:
-			IconMipViews(std::vector<ID3D11ShaderResourceView*> levelViews, int texWidth, int texHeight) :
-				views(std::move(levelViews)), width(texWidth), height(texHeight) {}
-
-			HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override
-			{
-				if (riid == __uuidof(IUnknown)) {
-					*out = static_cast<IUnknown*>(this);
-					AddRef();
-					return S_OK;
-				}
-				*out = nullptr;
-				return E_NOINTERFACE;
-			}
-			ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
-			ULONG STDMETHODCALLTYPE Release() override
-			{
-				const ULONG left = --refs;
-				if (left == 0) {
-					for (auto* view : views)
-						if (view)
-							view->Release();
-					delete this;
-				}
-				return left;
-			}
-
-			std::vector<ID3D11ShaderResourceView*> views;
+			std::vector<winrt::com_ptr<ID3D11ShaderResourceView>> views;
 			int width;
 			int height;
-
-		private:
-			std::atomic<ULONG> refs{ 1 };
 		};
 
 		/** @brief sRGB byte to linear light, so downsampling averages light rather than encoded values. */
@@ -125,19 +94,24 @@ namespace Util
 
 	bool LoadTextureFromFile(ID3D11Device* device, const char* filename, ID3D11ShaderResourceView** out_srv, ImVec2& out_size)
 	{
-		int image_width = 0;
-		int image_height = 0;
-		unsigned char* image_data = stbi_load(filename, &image_width, &image_height, nullptr, 4);
-		if (image_data == nullptr) {
+		int width = 0;
+		int height = 0;
+		unsigned char* data = stbi_load(filename, &width, &height, nullptr, 4);
+		if (data == nullptr) {
 			return false;
 		}
+		std::vector<uint8_t> pixels(data, data + static_cast<size_t>(width) * height * 4);
+		stbi_image_free(data);
+		return LoadTextureFromPixels(device, filename, std::move(pixels), width, height, out_srv, out_size);
+	}
 
+	bool LoadTextureFromPixels(ID3D11Device* device, const char* name, std::vector<uint8_t> pixels, int width, int height, ID3D11ShaderResourceView** out_srv, ImVec2& out_size)
+	{
 		// The whole mip chain is built here, alpha-correct, because ImGui's sampler never leaves level 0 on its own
 		std::vector<std::vector<uint8_t>> levels;
 		std::vector<std::pair<int, int>> dims;
-		levels.emplace_back(image_data, image_data + static_cast<size_t>(image_width) * image_height * 4);
-		dims.emplace_back(image_width, image_height);
-		stbi_image_free(image_data);
+		levels.push_back(std::move(pixels));
+		dims.emplace_back(width, height);
 		while (dims.back().first > 1 || dims.back().second > 1) {
 			int nextW = 0;
 			int nextH = 0;
@@ -153,8 +127,8 @@ namespace Util
 		}
 
 		D3D11_TEXTURE2D_DESC desc = {};
-		desc.Width = image_width;
-		desc.Height = image_height;
+		desc.Width = width;
+		desc.Height = height;
 		desc.MipLevels = static_cast<UINT>(levels.size());
 		desc.ArraySize = 1;
 		desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -168,7 +142,7 @@ namespace Util
 		if (!pTexture) {
 			return false;
 		}
-		Util::SetResourceName(pTexture, "IconLoader::%s", filename);
+		Util::SetResourceName(pTexture, "IconLoader::%s", name);
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
 		srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -181,24 +155,21 @@ namespace Util
 			pTexture->Release();
 			return false;
 		}
-		Util::SetResourceName(*out_srv, "IconLoader::%s SRV", filename);
+		Util::SetResourceName(*out_srv, "IconLoader::%s SRV", name);
 
 		// One view per level, so a draw can start from the level nearest its size (see IconLoader::ViewForSize)
-		std::vector<ID3D11ShaderResourceView*> levelViews(levels.size(), nullptr);
+		std::vector<winrt::com_ptr<ID3D11ShaderResourceView>> levelViews(levels.size());
 		for (size_t i = 0; i < levels.size(); i++) {
 			D3D11_SHADER_RESOURCE_VIEW_DESC levelDesc = srvDesc;
 			levelDesc.Texture2D.MipLevels = 1;
 			levelDesc.Texture2D.MostDetailedMip = static_cast<UINT>(i);
-			if (FAILED(device->CreateShaderResourceView(pTexture, &levelDesc, &levelViews[i])))
-				levelViews[i] = nullptr;
+			device->CreateShaderResourceView(pTexture, &levelDesc, levelViews[i].put());
 		}
-		auto* holder = new IconMipViews(std::move(levelViews), image_width, image_height);
-		(*out_srv)->SetPrivateDataInterface(kIconMipViewsGuid, holder);
-		holder->Release();  // The view keeps its own reference
+		PrivateData<IconMipViews>::Make(std::move(levelViews), width, height)->Attach(*out_srv, kIconMipViewsGuid);
 
 		pTexture->Release();
 
-		out_size = ImVec2(static_cast<float>(image_width), static_cast<float>(image_height));
+		out_size = ImVec2(static_cast<float>(width), static_cast<float>(height));
 		return true;
 	}
 }
@@ -209,21 +180,19 @@ namespace Util::IconLoader
 	{
 		if (!texture || drawSize.x <= 0.0f || drawSize.y <= 0.0f)
 			return texture;
-		IUnknown* raw = nullptr;
-		UINT dataSize = sizeof(raw);
-		if (FAILED(texture->GetPrivateData(Util::kIconMipViewsGuid, &dataSize, &raw)) || !raw)
+		const auto holder = Util::PrivateData<Util::IconMipViews>::Of(texture, Util::kIconMipViewsGuid);
+		if (!holder)
 			return texture;
-		auto* holder = static_cast<Util::IconMipViews*>(raw);
+		const auto& mips = holder->value;
 		// How many times smaller the icon is drawn than stored; each level halves the source
-		const float ratio = std::min(static_cast<float>(holder->width) / drawSize.x, static_cast<float>(holder->height) / drawSize.y);
+		const float ratio = std::min(static_cast<float>(mips.width) / drawSize.x, static_cast<float>(mips.height) / drawSize.y);
 		ID3D11ShaderResourceView* view = texture;
 		if (ratio > 1.0f) {
 			const int level = std::clamp(static_cast<int>(std::floor(std::log2(ratio) + ThemeManager::Constants::ICON_MIP_SELECT_BIAS)), 0,
-				static_cast<int>(holder->views.size()) - 1);
-			if (holder->views[level])
-				view = holder->views[level];
+				static_cast<int>(mips.views.size()) - 1);
+			if (mips.views[level])
+				view = mips.views[level].get();
 		}
-		raw->Release();  // GetPrivateData added a reference
 		return view;
 	}
 
@@ -312,54 +281,92 @@ namespace Util::IconLoader
 			};
 		}
 
-		void LoadThemeSpecificIcons(Menu* menu, ID3D11Device* device, const std::vector<IconDefinition>& iconDefs)
+		/** @brief Where one icon's picture may be, best first. */
+		struct IconSource
 		{
-			const auto& selectedTheme = menu->GetSettings().SelectedThemePreset;
-			if (selectedTheme.empty()) {
-				return;
-			}
+			std::string themed;  // empty: the theme can't replace this icon
+			std::string base;
+			std::string coloured;  // when a monochrome icon is missing
+		};
 
-			std::filesystem::path themeIconsPath = Util::PathHelpers::GetThemesPath() / selectedTheme;
-			if (!std::filesystem::exists(themeIconsPath) || !std::filesystem::is_directory(themeIconsPath)) {
-				logger::debug("LoadThemeSpecificIcons: Theme folder does not exist: {}", themeIconsPath.string());
-				return;
-			}
+		struct LoadedIcon
+		{
+			winrt::com_ptr<ID3D11ShaderResourceView> texture;
+			ImVec2 size{};
+		};
 
-			logger::info("LoadThemeSpecificIcons: Checking for custom icons in theme '{}' at path: {}", selectedTheme, themeIconsPath.string());
-
-			ID3D11DeviceContext* context = globals::d3d::context;
-			if (context)
-				context->Flush();
-
-			int iconsOverridden = 0;
-
-			for (const auto& iconDef : iconDefs) {
-				// The monochrome logo is the white base the theme list tints per theme; a theme's coloured cs-logo.png must not replace it
-				if (iconDef.texture == &GetIcons().logoMonochrome.texture)
-					continue;
-
-				std::filesystem::path iconPath = themeIconsPath / std::filesystem::path(iconDef.filename).filename();
-
-				logger::trace("LoadThemeSpecificIcons: Checking for icon: {}", iconPath.string());
-
-				if (std::filesystem::exists(iconPath)) {
-					if (*iconDef.texture) {
-						(*iconDef.texture)->Release();
-						*iconDef.texture = nullptr;
-					}
-
-					if (Util::LoadTextureFromFile(device, iconPath.string().c_str(), iconDef.texture, *iconDef.size)) {
-						logger::debug("LoadThemeSpecificIcons: Loaded custom icon: {}", iconPath.filename().string());
-						iconsOverridden++;
-					}
+		std::vector<IconSource> GetIconSources(const Menu& menu, const std::vector<IconDefinition>& a_defs)
+		{
+			const std::string basePath = Util::PathHelpers::GetIconsPath().string() + "\\";
+			const auto& selectedTheme = menu.GetSettings().SelectedThemePreset;
+			const auto themeIconsPath = Util::PathHelpers::GetThemesPath() / selectedTheme;
+			std::vector<IconSource> sources;
+			for (const auto& iconDef : a_defs) {
+				IconSource source;
+				source.base = basePath + iconDef.filename;
+				if (const size_t pos = source.base.find("\\Monochrome"); pos != std::string::npos) {
+					source.coloured = source.base;
+					source.coloured.erase(pos, 11);  // Remove "\Monochrome"
 				}
+				// The monochrome logo is the white base the theme list tints per theme; a theme's coloured cs-logo.png must not replace it
+				if (!selectedTheme.empty() && iconDef.texture != &GetIcons().logoMonochrome.texture)
+					source.themed = (themeIconsPath / std::filesystem::path(iconDef.filename).filename()).string();
+				sources.push_back(std::move(source));
 			}
+			return sources;
+		}
 
-			if (iconsOverridden > 0) {
-				logger::info("LoadThemeSpecificIcons: Loaded {} custom icon(s) from theme '{}'", iconsOverridden, selectedTheme);
+		/** @brief Any thread. An icon that can't be read has no texture. */
+		std::vector<LoadedIcon> ReadIcons(const std::vector<IconSource>& a_sources)
+		{
+			std::vector<LoadedIcon> icons;
+			int iconsLoaded = 0;
+			int iconsThemed = 0;
+			for (const auto& source : a_sources) {
+				LoadedIcon icon;
+				const auto load = [&](const std::string& a_path) {
+					return !a_path.empty() && Util::LoadTextureFromFile(globals::d3d::device, a_path.c_str(), icon.texture.put(), icon.size);
+				};
+				if (load(source.themed))
+					++iconsThemed;
+				else if (!load(source.base) && !load(source.coloured))
+					logger::warn("Failed to load the menu icon {}", source.base);
+				if (icon.texture)
+					++iconsLoaded;
+				icons.push_back(std::move(icon));
 			}
+			logger::info("Loaded {}/{} menu icons, {} of them the theme's", iconsLoaded, a_sources.size(), iconsThemed);
+			return icons;
+		}
+
+		/** @brief False, and nothing changes, when no icon was read. */
+		bool InstallIcons(const std::vector<IconDefinition>& a_defs, std::vector<LoadedIcon> a_icons)
+		{
+			if (std::ranges::none_of(a_icons, [](const LoadedIcon& a_icon) { return a_icon.texture != nullptr; }))
+				return false;
+			GetIcons().ReleaseAll();
+			for (size_t i = 0; i < a_defs.size() && i < a_icons.size(); ++i) {
+				if (!a_icons[i].texture)
+					continue;
+				*a_defs[i].texture = a_icons[i].texture.detach();
+				*a_defs[i].size = a_icons[i].size;
+			}
+			return true;
 		}
 	}  // namespace
+
+	void UpdateReload(Menu& menu)
+	{
+		// Never destroyed: an icon not taken yet may outlive the device.
+		static auto* read = new Util::FileRead<std::vector<LoadedIcon>>();
+		if (auto icons = read->Take(); icons && !InstallIcons(GetIconDefinitions(&menu), std::move(*icons)))
+			logger::warn("The menu keeps its icons: none of the new ones could be read");
+		// One read at a time, so the icons also follow a setting that changes every frame.
+		if (PendingReload() && !read->Pending() && globals::d3d::device) {
+			PendingReload() = false;
+			read->Start(Util::MenuFiles(), [sources = GetIconSources(menu, GetIconDefinitions(&menu))] { return ReadIcons(sources); });
+		}
+	}
 
 	bool InitializeMenuIcons(Menu* menu)
 	{
@@ -367,63 +374,11 @@ namespace Util::IconLoader
 			logger::warn("InitializeMenuIcons: Menu pointer is null");
 			return false;
 		}
-
-		ID3D11Device* device = globals::d3d::device;
-		ID3D11DeviceContext* context = globals::d3d::context;
-		if (!device || !context) {
-			logger::warn("InitializeMenuIcons: D3D device or context is null");
+		if (!globals::d3d::device) {
+			logger::warn("InitializeMenuIcons: D3D device is null");
 			return false;
 		}
-
-		// Flush and wait for GPU idle before releasing textures
-		context->Flush();
-		winrt::com_ptr<ID3D11Query> eventQuery;
-		D3D11_QUERY_DESC queryDesc = { D3D11_QUERY_EVENT, 0 };
-		if (SUCCEEDED(device->CreateQuery(&queryDesc, eventQuery.put()))) {
-			context->End(eventQuery.get());
-			BOOL queryData = FALSE;
-			for (int i = 0; i < 1000 && context->GetData(eventQuery.get(), &queryData, sizeof(BOOL), 0) != S_OK; i++) {
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			}
-		}
-
-		std::string basePath = Util::PathHelpers::GetIconsPath().string() + "\\";
-		logger::info("InitializeMenuIcons: Loading icons from base path: {}", basePath);
-
-		auto iconDefs = GetIconDefinitions(menu);
-
-		GetIcons().ReleaseAll();
-
-		bool anyIconLoaded = false;
-		int iconsLoaded = 0;
-
-		for (const auto& iconDef : iconDefs) {
-			std::string fullPath = basePath + iconDef.filename;
-			if (Util::LoadTextureFromFile(device, fullPath.c_str(), iconDef.texture, *iconDef.size)) {
-				iconsLoaded++;
-				anyIconLoaded = true;
-			} else {
-				// If monochrome icon failed to load, try fallback to colored version
-				std::string fallbackPath = fullPath;
-				const size_t pos = fallbackPath.find("\\Monochrome");
-				if (pos != std::string::npos) {
-					fallbackPath.erase(pos, 11);  // Remove "\Monochrome"
-					if (Util::LoadTextureFromFile(device, fallbackPath.c_str(), iconDef.texture, *iconDef.size)) {
-						iconsLoaded++;
-						anyIconLoaded = true;
-					} else {
-						logger::warn("InitializeMenuIcons: Failed to load icon from: {} (and fallback: {})", fullPath, fallbackPath);
-					}
-				} else {
-					logger::warn("InitializeMenuIcons: Failed to load icon from: {}", fullPath);
-				}
-			}
-		}
-
-		logger::info("InitializeMenuIcons: Loaded {}/{} icons successfully", iconsLoaded, iconDefs.size());
-
-		LoadThemeSpecificIcons(menu, device, iconDefs);
-
-		return anyIconLoaded;
+		const auto iconDefs = GetIconDefinitions(menu);
+		return InstallIcons(iconDefs, ReadIcons(GetIconSources(*menu, iconDefs)));
 	}
 }

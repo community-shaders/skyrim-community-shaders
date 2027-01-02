@@ -142,7 +142,6 @@ namespace GoToIndex
 			}
 		}
 
-		/// The Settings page's own labels (Use Custom Shaders, Toggle Key, ...), from each renderer's search index.
 		void AddSettingsPageLabels(std::vector<Entry>& out)
 		{
 			const std::string settings = T("menu.features.settings", "Settings");

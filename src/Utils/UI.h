@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 #include <windows.h>  // For WPARAM and virtual key constants
 
@@ -18,6 +19,7 @@
 #include "../Menu/Icons/helpers/IconFonts.h"
 #include "../Menu/ThemeManager.h"
 #include "Utils/Input.h"
+#include "Utils/Setting.h"
 
 // Forward declarations
 struct ID3D11Device;
@@ -29,27 +31,6 @@ struct ImVec2;
 class Menu;
 class Feature;
 
-// Helper macro for displaying texture buffers in ImGui with resolution info
-#define BUFFER_VIEWER_NODE_IMPL(a_value, a_label, a_scale)                                                       \
-	if (a_value && a_value->srv.get()) {                                                                         \
-		char buf[128];                                                                                           \
-		snprintf(buf, sizeof(buf), "%s (%ux%u)", a_label, a_value->desc.Width, a_value->desc.Height);            \
-		if (ImGui::TreeNode(buf)) {                                                                              \
-			ImGui::Image(a_value->srv.get(), { a_value->desc.Width * a_scale, a_value->desc.Height * a_scale }); \
-			ImGui::TreePop();                                                                                    \
-		}                                                                                                        \
-	}
-
-#define BUFFER_VIEWER_NODE(a_value, a_scale) \
-	BUFFER_VIEWER_NODE_IMPL(a_value, #a_value, a_scale)
-
-#define BUFFER_VIEWER_NODE_TITLE(a_value, a_title, a_scale) \
-	BUFFER_VIEWER_NODE_IMPL(a_value, a_title, a_scale)
-
-#define BUFFER_VIEWER_NODE_BULLET(a_value, a_scale) \
-	ImGui::BulletText(#a_value);                    \
-	ImGui::Image(a_value->srv.get(), { a_value->desc.Width * a_scale, a_value->desc.Height * a_scale });
-
 #define ADDRESS_NODE(a_value) Util::AddressButton(#a_value, reinterpret_cast<uintptr_t>(a_value))
 
 namespace Util
@@ -59,6 +40,9 @@ namespace Util
 
 	/** @brief Feeds ImGui the display size and the mouse position, mapped from window to render-target pixels, and drops stick values short of a press. */
 	void UpdateImGuiInput(HWND hwnd, float bufferWidth, float bufferHeight);
+
+	/** @brief Render-target pixels in a window pixel, as of the last UpdateImGuiInput. */
+	ImVec2 GetScreenScaleRatio();
 	/**
 	 * Represents a single line and its color for any colored text rendering (tooltips, legends, etc.).
 	 */
@@ -194,11 +178,32 @@ namespace Util
 	/** @brief True when the worldspace's editor ID is in the list, case-insensitive like the engine. */
 	bool IsWorldspaceListed(std::span<const std::string> a_list, const RE::TESWorldSpace* a_worldspace);
 
-	/**
-	 * @brief Draws an editable list of worldspace editor IDs with an Add Current button; true when it changed.
-	 * Edits a copy and writes it back under a_mutex, so readers holding a_mutex never see the list change mid-scan.
-	 */
-	bool WorldspaceListEditor(std::vector<std::string>& a_list, std::mutex& a_mutex);
+	/** @brief The game thread's copy of a worldspace list. It searches again only for another worldspace or list. */
+	class WorldspaceFilter
+	{
+	public:
+		void Set(std::vector<std::string> a_list)
+		{
+			list = std::move(a_list);
+			asked = nullptr;
+			listed = false;
+		}
+
+		bool Lists(const RE::TESWorldSpace* a_worldspace)
+		{
+			if (std::exchange(asked, a_worldspace) != a_worldspace)
+				listed = IsWorldspaceListed(list, a_worldspace);
+			return listed;
+		}
+
+	private:
+		std::vector<std::string> list;
+		const RE::TESWorldSpace* asked = nullptr;
+		bool listed = false;  // asked is in the list; no worldspace never is
+	};
+
+	/** @brief Draws an editable list of worldspace editor IDs with an Add Current button; true when it changed. */
+	bool WorldspaceListEditor(std::vector<std::string>& a_list);
 
 	/** @brief ImGui::SeparatorText in the given font role. */
 	void SeparatorTextWithFont(const char* a_text, Menu::FontRole a_role);
@@ -405,51 +410,38 @@ namespace Util
 	/** @brief Number of live DefaultsWhileActive scopes, across all settings types. */
 	inline int g_activeDefaultsScopes = 0;
 
-	/** @brief True while some feature's settings show defaults, so saving them would not yield the saved values. */
+	/** @brief True while a page shows defaults in place of a feature's settings, so its controls lead to no setting. */
 	inline bool AreSettingsShowingDefaults()
 	{
 		return g_activeDefaultsScopes > 0;
 	}
 
-	/**
-	 * @brief While active, shows a default-constructed copy in place of the saved settings until the scope ends.
-	 * @param a_mutex Held during each swap, for settings that other threads read under it.
-	 */
+	/** @brief The settings a page draws: the feature's own, or while active a default-constructed copy. An edit made while active is lost, so lock the page. */
 	template <class Settings>
 	class DefaultsWhileActive
 	{
 	public:
-		DefaultsWhileActive(Settings& a_settings, bool a_active, std::mutex* a_mutex = nullptr) :
-			m_settings(a_settings), m_mutex(a_mutex), m_active(a_active)
+		DefaultsWhileActive(Settings& a_settings, bool a_active) :
+			m_shown(a_active ? m_defaults : a_settings), m_active(a_active)
 		{
-			if (m_active) {
-				Swap();
+			if (m_active)
 				++g_activeDefaultsScopes;
-			}
 		}
 		~DefaultsWhileActive()
 		{
-			if (m_active) {
+			if (m_active)
 				--g_activeDefaultsScopes;
-				Swap();
-			}
 		}
 
 		DefaultsWhileActive(const DefaultsWhileActive&) = delete;
 		DefaultsWhileActive& operator=(const DefaultsWhileActive&) = delete;
 
-	private:
-		void Swap()
-		{
-			std::unique_lock<std::mutex> lock;
-			if (m_mutex)
-				lock = std::unique_lock(*m_mutex);
-			std::swap(m_settings, m_saved);
-		}
+		/** @brief What the page's controls bind. */
+		Settings& Shown() { return m_shown; }
 
-		Settings& m_settings;
-		Settings m_saved{};
-		std::mutex* m_mutex;
+	private:
+		Settings m_defaults{};
+		Settings& m_shown;
 		bool m_active;
 	};
 
@@ -747,8 +739,6 @@ namespace Util
 		const char* title = "";              /**< @brief Heading-sized title. */
 		const char* status = nullptr;        /**< @brief Short status line under the title, or null. */
 		ImVec4 statusColor{ 1, 1, 1, 1 };    /**< @brief Colour of the status line. */
-		const char* status2 = nullptr;       /**< @brief Second status segment after a divider, in its own colour, or null. */
-		ImVec4 status2Color{ 1, 1, 1, 1 };   /**< @brief Colour of the second status segment. */
 		const char* cornerIcon = nullptr;    /**< @brief Tabler glyph of a small button on the top right corner (e.g. a power toggle), or null. */
 		const char* cornerTooltip = nullptr; /**< @brief Hover text of the corner button, or null. */
 		bool cornerActive = false;           /**< @brief Tints the corner button with the accent while the option is on. */
@@ -974,6 +964,33 @@ namespace Util
 	/** @brief Slider that shows a 0..1 member as a percentage (lb..ub) and writes back only on edit. */
 	bool PercentageSlider(const char* label, float* data, float lb = 0.f, float ub = 100.f, const char* format = "%.1f %%", ImGuiSliderFlags flags = 0);
 
+	// ImGui's controls over a CS::Setting, true when edited. Each edits a copy and calls Set, so the write raises the setting's event.
+	// The copy stands for the setting in scene authoring, as PercentageSlider's temporary does.
+
+	bool Checkbox(const char* label, CS::Setting<bool>& setting);
+	bool Checkbox(const char* label, CS::Setting<std::uint32_t>& setting);
+	bool SliderInt(const char* label, CS::Setting<int>& setting, int min, int max, const char* format = "%d", ImGuiSliderFlags flags = 0);
+
+	/** @brief Negative slider values clamp to zero. */
+	bool SliderInt(const char* label, CS::Setting<std::uint32_t>& setting, int min, int max, const char* format = "%d", ImGuiSliderFlags flags = 0);
+
+	bool SliderFloat(const char* label, CS::Setting<float>& setting, float min, float max, const char* format = "%.3f", ImGuiSliderFlags flags = 0);
+
+	/** @brief One element of an array setting. An edit sets the whole array. */
+	template <class S>
+	bool SliderFloat(const char* label, CS::SettingElement<S, float> element, float min, float max, const char* format = "%.3f", ImGuiSliderFlags flags = 0)
+	{
+		float value = element.Get();
+		if (!ImGui::SliderFloat(label, &value, min, max, format, flags))
+			return false;
+		element = value;
+		return true;
+	}
+
+	bool Combo(const char* label, CS::Setting<int>& setting, const char* const items[], int itemCount, int popupMaxHeightInItems = -1);
+	bool Combo(const char* label, CS::Setting<std::uint32_t>& setting, const char* const items[], int itemCount, int popupMaxHeightInItems = -1);
+	bool RadioButton(const char* label, CS::Setting<int>& setting, int v_button);
+
 	/**
 	 * @brief Drop-in for ImGui::ColorEdit3 that keeps HDR HSV inputs bounded: H and S in [0, 1], V from 0 up.
 	 * ImGui leaves all three unbounded under ImGuiColorEditFlags_HDR, and its HSV conversion breaks outside [0, 1].
@@ -1011,6 +1028,15 @@ namespace Util
 	// `device` must remain alive for the SRV lifetime. Caller owns *out_srv and must `Release()` it.
 	bool LoadTextureFromFile(ID3D11Device* device,
 		const char* filename,
+		ID3D11ShaderResourceView** out_srv,
+		ImVec2& out_size);
+
+	/** @brief LoadTextureFromFile for a decoded image: RGBA8 rows with straight alpha. `name` is for debuggers. */
+	bool LoadTextureFromPixels(ID3D11Device* device,
+		const char* name,
+		std::vector<uint8_t> pixels,
+		int width,
+		int height,
 		ID3D11ShaderResourceView** out_srv,
 		ImVec2& out_size);
 
@@ -1231,9 +1257,6 @@ namespace Util
 	 * @param customSorts Vector of custom comparator functions, one per column.
 	 *        Each function should compare two rows and return true if the first should come before the second.
 	 * @param cellRender Function to render a cell: (rowIdx, colIdx, const T& row).
-	 * @param footerRows Optional static footer rows (not sorted, rendered after main rows).
-	 * @param outerSize Optional outer size for the table (0,0 = auto-size).
-	 * @param flags Table flags. Keep ImGuiTableFlags_Sortable for the sort to apply.
 	 */
 	template <typename T>
 	void ShowSortedStringTableCustom(
@@ -1243,16 +1266,10 @@ namespace Util
 		size_t sortColumn,
 		bool ascending,
 		const std::vector<std::function<bool(const T&, const T&, bool)>>& customSorts,
-		std::function<void(int, int, const T&)> cellRender,
-		const std::vector<T>& footerRows = {},
-		const ImVec2& outerSize = ImVec2(0, 0),
-		ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Sortable | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)
+		std::function<void(int, int, const T&)> cellRender)
 	{
-		ImVec2 tableSize = outerSize;
-		if (outerSize.y == 0.0f) {
-			size_t totalRows = rows.size() + footerRows.size();
-			tableSize.y = ImGui::GetTextLineHeightWithSpacing() * (static_cast<float>((totalRows < 15) ? totalRows : 15) + 1.2f);
-		}
+		constexpr ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Sortable | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
+		const ImVec2 tableSize(0.0f, ImGui::GetTextLineHeightWithSpacing() * (static_cast<float>((std::min)(rows.size(), std::size_t{ 15 })) + 1.2f));
 		if (ImGui::BeginTable(table_id, static_cast<int>(headers.size()), flags, tableSize)) {
 			// Set up columns with content-based sizing
 			for (size_t i = 0; i < headers.size(); ++i) {
@@ -1262,7 +1279,6 @@ namespace Util
 
 			SortTableRows(rows, ReadTableSortSpec(static_cast<int>(sortColumn), ascending), customSorts);
 
-			// Render main (sorted) rows
 			for (size_t rowIdx = 0; rowIdx < rows.size(); ++rowIdx) {
 				const auto& row = rows[rowIdx];
 				ImGui::TableNextRow();
@@ -1274,20 +1290,6 @@ namespace Util
 				}
 			}
 
-			// Render static footer rows (not sorted), tinted like the header so they read as one summary block
-			const ImVec4 headerBg = ImGui::GetStyleColorVec4(ImGuiCol_TableHeaderBg);
-			const ImU32 footerBg = ImGui::GetColorU32(ImVec4(headerBg.x, headerBg.y, headerBg.z, headerBg.w * 0.6f));
-			for (size_t rowIdx = 0; rowIdx < footerRows.size(); ++rowIdx) {
-				const auto& row = footerRows[rowIdx];
-				ImGui::TableNextRow();
-				ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, footerBg);
-				for (size_t col = 0; col < headers.size(); ++col) {
-					ImGui::TableSetColumnIndex(static_cast<int>(col));
-					if (cellRender) {
-						cellRender(static_cast<int>(rows.size() + rowIdx), static_cast<int>(col), row);
-					}
-				}
-			}
 			ImGui::EndTable();
 		}
 	}
@@ -1663,311 +1665,6 @@ namespace Util
 		if (textColor.w > 0.0f) {
 			ImGui::PopStyleColor();
 		}
-	}
-
-	/**
-	 * @brief Configuration for a table column (text-only, click handling is row-level)
-	 */
-	template <typename T>
-	struct TableColumnConfig
-	{
-		std::string header;
-		std::string tooltip;
-		std::function<std::string(const T&)> getValue;
-	};
-
-	/**
-	 * @brief Represents different types of input events that can occur on table rows
-	 */
-	enum class TableInputEventType
-	{
-		MouseClick,
-		MouseDoubleClick,
-		KeyPress,
-		ContextMenu
-	};
-
-	/**
-	 * @brief Configuration for a specific input event handler
-	 * @tparam T The row type
-	 */
-	template <typename T>
-	struct TableInputEvent
-	{
-		TableInputEventType type;
-		int mouseButton = 0;                     // For mouse events (0=left, 1=right, 2=middle)
-		ImGuiKey key = ImGuiKey_None;            // For keyboard events
-		std::string label;                       // Display label for context menus
-		std::function<void(const T&)> callback;  // Action to perform
-		bool enabled = true;                     // Whether this event is currently enabled
-
-		TableInputEvent(TableInputEventType t, std::function<void(const T&)> cb,
-			const std::string& lbl = "", int btn = 0, ImGuiKey k = ImGuiKey_None) :
-			type(t), mouseButton(btn), key(k), label(lbl), callback(cb) {}
-	};
-
-	/**
-	 * @brief Manages the state and logic for table filtering
-	 * @tparam T The row type
-	 */
-	template <typename T>
-	struct TableFilterState
-	{
-		std::string filterText;
-		int searchColumn = 0;  // 0 = All Columns, 1+ = specific column
-		std::function<std::vector<std::string>(const T&)> getFilterableFields;
-
-		TableFilterState(std::function<std::vector<std::string>(const T&)> fieldsFunc) :
-			getFilterableFields(fieldsFunc) {}
-
-		/**
-		 * @brief Apply filtering to the original rows and return filtered results
-		 */
-		std::vector<T> ApplyFilter(const std::vector<T>& originalRows) const
-		{
-			if (filterText.empty()) {
-				return originalRows;
-			}
-
-			std::vector<T> filteredRows;
-			std::string filterLower = filterText;
-			std::transform(filterLower.begin(), filterLower.end(), filterLower.begin(), ::tolower);
-
-			for (const auto& row : originalRows) {
-				bool passesFilter = false;
-				auto filterableFields = getFilterableFields(row);
-
-				if (searchColumn == 0) {  // All Columns
-					for (const auto& field : filterableFields) {
-						std::string fieldLower = field;
-						std::transform(fieldLower.begin(), fieldLower.end(), fieldLower.begin(), ::tolower);
-						if (fieldLower.find(filterLower) != std::string::npos) {
-							passesFilter = true;
-							break;
-						}
-					}
-				} else {  // Specific column (searchColumn is 1-indexed for columns)
-					int columnIndex = searchColumn - 1;
-					if (columnIndex >= 0 && static_cast<size_t>(columnIndex) < filterableFields.size()) {
-						std::string fieldLower = filterableFields[columnIndex];
-						std::transform(fieldLower.begin(), fieldLower.end(), fieldLower.begin(), ::tolower);
-						passesFilter = fieldLower.find(filterLower) != std::string::npos;
-					}
-				}
-
-				if (passesFilter) {
-					filteredRows.push_back(row);
-				}
-			}
-
-			return filteredRows;
-		}
-
-		/**
-		 * @brief Render the filter UI controls
-		 */
-		void RenderControls(const std::vector<std::string>& columnHeaders)
-		{
-			SearchField("##TableFilter", filterText, ::T("ui.search", "Search..."), ImGui::CalcItemWidth(), false);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text("%s", ::T("ui.table_filter.filter_tooltip", "Filter table by the selected column. Case-insensitive."));
-			}
-
-			// Create search column options
-			std::vector<std::string> searchOptions = { ::T("ui.table_filter.all_columns", "All Columns") };
-			for (const auto& col : columnHeaders) {
-				searchOptions.push_back(col);
-			}
-			std::vector<const char*> searchOptionsCStr;
-			for (const auto& option : searchOptions) {
-				searchOptionsCStr.push_back(option.c_str());
-			}
-
-			ImGui::Combo(::T("ui.table_filter.search_in", "Search In"), &searchColumn, searchOptionsCStr.data(), static_cast<int>(searchOptionsCStr.size()));
-		}
-	};
-
-	/**
-	 * @brief Enhanced filtered table with general input event support and theme integration
-	 * @tparam T The row type
-	 * @param table_id Unique ImGui table ID
-	 * @param columns Column configurations (text-only, click handling is row-level)
-	 * @param originalRows Original table data (not modified - filtering creates a copy)
-	 * @param sortColumn Default sort column index
-	 * @param ascending Default sort direction
-	 * @param customSorts Vector of custom comparator functions, one per column
-	 * @param filterState Filter state management
-	 * @param inputEvents Vector of input event handlers for row interactions
-	 * @param getRowTooltip Optional function to get tooltip for entire row
-	 * @param getRowBgColor Optional function to get background color for row (for highlighting blocked/disabled items)
-	 * @param getRowTextColor Optional function to get text color for row (for highlighting blocked/disabled items)
-	 * @param tableHeight Maximum height for the table container (0 = auto)
-	 */
-	template <typename T>
-	void ShowInteractiveTable(
-		const char* table_id,
-		const std::vector<TableColumnConfig<T>>& columns,
-		const std::vector<T>& originalRows,
-		size_t sortColumn,
-		bool ascending,
-		const std::vector<std::function<bool(const T&, const T&, bool)>>& customSorts,
-		TableFilterState<T>& filterState,
-		const std::vector<TableInputEvent<T>>& inputEvents = {},
-		std::function<std::string(const T&)> getRowTooltip = nullptr,
-		std::function<ImVec4(const T&)> getRowBgColor = nullptr,
-		std::function<ImVec4(const T&)> getRowTextColor = nullptr,
-		float tableHeight = 400.0f)
-	{
-		// Render filter controls
-		filterState.RenderControls([&]() {
-			std::vector<std::string> headers;
-			for (const auto& col : columns) {
-				headers.push_back(col.header);
-			}
-			return headers;
-		}());
-
-		// Apply filtering
-		auto filteredRows = filterState.ApplyFilter(originalRows);
-
-		// Handle filter change scrolling
-		static std::string previousFilterText = "";
-		bool filterChanged = (filterState.filterText != previousFilterText);
-		if (filterChanged) {
-			ImGui::SetScrollHereY(0.5f);
-			previousFilterText = filterState.filterText;
-		}
-
-		// Constrain table height to prevent infinite scrolling appearance
-		std::string containerId = std::string(table_id) + "_Container";
-		ImGui::BeginChild(containerId.c_str(), ImVec2(0, tableHeight), true, ImGuiWindowFlags_HorizontalScrollbar);
-		ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(4, 2));
-
-		// The table scrolls inside the container, so its header row stays in view
-		ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Sortable | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY;
-		if (ImGui::BeginTable(table_id, static_cast<int>(columns.size()), flags)) {
-			// Set up columns
-			for (size_t i = 0; i < columns.size(); ++i) {
-				ImGui::TableSetupColumn(columns[i].header.c_str());
-			}
-			ImGui::TableSetupScrollFreeze(0, 1);
-			ImGui::TableHeadersRow();
-
-			SortTableRows(filteredRows, ReadTableSortSpec(static_cast<int>(sortColumn), ascending), customSorts);
-
-			// Render rows with input event support
-			for (size_t rowIdx = 0; rowIdx < filteredRows.size(); ++rowIdx) {
-				const auto& row = filteredRows[rowIdx];
-				ImGui::TableNextRow();
-
-				// Set custom row background color if provided (for blocked/disabled items)
-				if (getRowBgColor) {
-					ImVec4 bgColor = getRowBgColor(row);
-					if (bgColor.w > 0.0f) {  // Only set if color has alpha > 0
-						ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(bgColor));
-					}
-				}
-
-				// Render all columns first to establish proper row layout
-				for (size_t col = 0; col < columns.size(); ++col) {
-					ImGui::TableSetColumnIndex(static_cast<int>(col));
-					const auto& column = columns[col];
-
-					// All columns are now text-only with highlighting
-					std::string value = column.getValue(row);
-					ImVec4 textColor = getRowTextColor ? getRowTextColor(row) : ImVec4(0, 0, 0, 0);
-					Util::RenderTableCell(value, filterState.filterText, column.tooltip, nullptr, ImVec4(1.0f, 1.0f, 0.0f, 1.0f), true, textColor);
-				}
-
-				// Now create the invisible button that covers the entire rendered row
-				// Get the position after all cells are rendered
-				ImVec2 rowMin = ImGui::GetItemRectMin();
-				ImVec2 rowMax = ImGui::GetItemRectMax();
-
-				// Find the actual row boundaries by checking all columns
-				float minY = FLT_MAX;
-				float maxY = -FLT_MAX;
-				float minX = FLT_MAX;
-				float maxX = -FLT_MAX;
-
-				for (size_t col = 0; col < columns.size(); ++col) {
-					ImGui::TableSetColumnIndex(static_cast<int>(col));
-					ImVec2 cellMin = ImGui::GetItemRectMin();
-					ImVec2 cellMax = ImGui::GetItemRectMax();
-
-					minX = std::min(minX, cellMin.x);
-					maxX = std::max(maxX, cellMax.x);
-					minY = std::min(minY, cellMin.y);
-					maxY = std::max(maxY, cellMax.y);
-				}
-
-				ImVec2 rowStartPos = ImVec2(minX, minY);
-				ImVec2 rowSize = ImVec2(maxX - minX, maxY - minY);
-
-				// Position the button absolutely over the rendered row
-				ImGui::SetCursorScreenPos(rowStartPos);
-				ImGui::PushID(static_cast<int>(rowIdx));
-
-				std::string buttonId = "##row_" + std::to_string(rowIdx);
-				ImGui::InvisibleButton(buttonId.c_str(), rowSize);
-
-				// Handle input events on the invisible button
-				for (const auto& event : inputEvents) {
-					if (!event.enabled)
-						continue;
-
-					bool shouldTrigger = false;
-					switch (event.type) {
-					case TableInputEventType::MouseClick:
-						shouldTrigger = ImGui::IsItemClicked() && event.mouseButton == 0;  // Left click
-						break;
-					case TableInputEventType::MouseDoubleClick:
-						shouldTrigger = ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(event.mouseButton);
-						break;
-					case TableInputEventType::KeyPress:
-						shouldTrigger = ImGui::IsItemFocused() && ImGui::IsKeyPressed(event.key);
-						break;
-					case TableInputEventType::ContextMenu:
-						if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(event.mouseButton)) {
-							std::string popupId = "row_context_" + std::to_string(rowIdx);
-							ImGui::OpenPopup(popupId.c_str());
-						}
-						break;
-					}
-
-					if (shouldTrigger && event.callback) {
-						event.callback(row);
-					}
-				}
-
-				// Render context menus
-				for (const auto& event : inputEvents) {
-					if (event.type == TableInputEventType::ContextMenu) {
-						std::string popupId = "row_context_" + std::to_string(rowIdx);
-						if (ImGui::BeginPopup(popupId.c_str())) {
-							if (ImGui::MenuItem(event.label.c_str()) && event.callback) {
-								event.callback(row);
-							}
-							ImGui::EndPopup();
-						}
-					}
-				}
-
-				// Row tooltip
-				if (getRowTooltip && ImGui::IsItemHovered()) {
-					if (auto _tt = Util::HoverTooltipWrapper()) {
-						std::string tooltip = getRowTooltip(row);
-						ImGui::Text("%s", tooltip.c_str());
-					}
-				}
-
-				ImGui::PopID();
-			}
-			ImGui::EndTable();
-		}
-
-		ImGui::PopStyleVar();
-		ImGui::EndChild();
 	}
 
 	/**

@@ -48,9 +48,13 @@ namespace NativeMenu
 		ButtonPress onPress = nullptr;
 	};
 
+	/** @brief A row's commit, on the game's side: saves the user config at the start of the next ImGui frame, on its thread. */
 	void __stdcall CommitAndSave(float value);
 
-	/** @brief Whether a feature's base settings are editable from here; false for scene-controlled features,
+	/** @brief Main thread, as the game closes and while the render thread stands (GameExit): finishes the saves no ImGui frame has run. */
+	void FinishSaves();
+
+	/** @brief The game's side. Whether a feature's base settings are editable from here; false for scene-controlled features,
 	 *  whose live settings the Scene Manager reverts on its next resolve. */
 	bool IsFeatureEditable(const std::string& featureShortName);
 

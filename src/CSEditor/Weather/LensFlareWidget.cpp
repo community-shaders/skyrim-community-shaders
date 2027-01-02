@@ -60,7 +60,7 @@ void LensFlareWidget::SaveSettings()
 	SaveSettingsToJson();
 }
 
-void LensFlareWidget::ApplyChanges()
+void LensFlareWidget::ApplyChanges(Settings& settings)
 {
 	if (!lensFlare)
 		return;

@@ -1,14 +1,15 @@
 #include "ThemeManager.h"
 #include "../Menu.h"
+#include "Snapshot/EngineReads.h"
 #include "ThemePresets.h"
 
-#include "BackgroundBlur.h"
 #include "FontAtlasState.h"
 #include "Fonts.h"
 #include "I18n/I18n.h"
 #include "IconsFontAwesome5.h"
 #include "IconsGameIcons.h"
 #include "IconsTabler.h"
+#include "ImGuiRenderer.h"
 
 #include <algorithm>
 #include <array>
@@ -18,11 +19,11 @@
 #include <ctime>
 #include <filesystem>
 #include <format>
-#include <thread>
+#include <limits>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
-#include <imgui_impl_dx11.h>
 #include <imgui_internal.h>
 
 #include "RE/Skyrim.h"
@@ -56,15 +57,6 @@ namespace
 		} catch (...) {
 			return 0;
 		}
-	}
-
-	bool IsSimplifiedChineseLocale(const std::string& locale)
-	{
-		return locale == "zh" ||
-		       locale == "zh_CN" ||
-		       locale == "zh_SG" ||
-		       locale == "zh_Hans" ||
-		       locale.starts_with("zh-Hans");
 	}
 
 	bool IsTraditionalChineseLocale(const std::string& locale)
@@ -122,6 +114,25 @@ namespace
 			result += std::format("{} exists={}", candidate, std::filesystem::exists(candidate) ? "yes" : "no");
 		}
 		return result;
+	}
+
+	/** @brief Empty when it can't be mapped. The mapping lasts for the process: the atlas reads the bytes only when it is built, and Windows'
+	 * Chinese, Japanese and Korean fonts are 10 to 20 MB each. */
+	std::span<std::byte> MapFontFile(const std::string& a_path)
+	{
+		static std::unordered_map<std::string, std::span<std::byte>> mapped;
+		if (const auto found = mapped.find(a_path); found != mapped.end())
+			return found->second;
+		const winrt::file_handle file{ CreateFileW(std::filesystem::path(a_path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr) };
+		LARGE_INTEGER size{};
+		if (!file || !GetFileSizeEx(file.get(), &size) || size.QuadPart <= 0 || size.QuadPart > std::numeric_limits<int>::max())
+			return {};
+		// The view keeps the file open after its handles close.
+		const winrt::handle section{ CreateFileMappingW(file.get(), nullptr, PAGE_READONLY, 0, 0, nullptr) };
+		auto* bytes = section ? static_cast<std::byte*>(MapViewOfFile(section.get(), FILE_MAP_READ, 0, 0, 0)) : nullptr;
+		if (!bytes)
+			return {};
+		return mapped[a_path] = { bytes, static_cast<std::size_t>(size.QuadPart) };
 	}
 
 	bool ContainsNonAscii(std::string_view text)
@@ -362,14 +373,6 @@ bool ThemeManager::ReloadFont(const Menu& menu, float& cachedFontSize)
 		return false;
 	}
 
-	// Verify D3D11 device is valid
-	auto device = globals::d3d::device;
-	auto context = globals::d3d::context;
-	if (!device || !context) {
-		logger::error("ReloadFont: D3D11 device or context is null");
-		return false;
-	}
-
 	// Clear existing fonts from the atlas
 	io.Fonts->Clear();
 	MenuFonts::InvalidatePreviewFonts();
@@ -563,8 +566,11 @@ bool ThemeManager::ReloadFont(const Menu& menu, float& cachedFontSize)
 					mergeCfg.OversampleV = Constants::FCONF_OVERSAMPLE_V;
 					mergeCfg.PixelSnapH = Constants::FCONF_PIXELSNAP_H;
 
+					mergeCfg.FontDataOwnedByAtlas = false;
+
 					for (const auto& cjkFontPath : fontPaths) {
-						if (io.Fonts->AddFontFromFileTTF(cjkFontPath.c_str(), roleSize, &mergeCfg, glyphRanges)) {
+						const auto file = MapFontFile(cjkFontPath);
+						if (!file.empty() && io.Fonts->AddFontFromMemoryTTF(file.data(), static_cast<int>(file.size()), roleSize, &mergeCfg, glyphRanges)) {
 							mergedAnyCJKFont = true;
 							return;
 						}
@@ -655,51 +661,8 @@ bool ThemeManager::ReloadFont(const Menu& menu, float& cachedFontSize)
 		}
 	}
 
-	// Recreate device objects - this is where crashes can occur
-	// Must be done between frames with no active rendering state
-
-	// Flush and wait for GPU idle before invalidating resources
-	context->Flush();
-
-	winrt::com_ptr<ID3D11Query> eventQuery;
-	D3D11_QUERY_DESC queryDesc = { D3D11_QUERY_EVENT, 0 };
-	if (SUCCEEDED(device->CreateQuery(&queryDesc, eventQuery.put()))) {
-		context->End(eventQuery.get());
-		BOOL queryData = FALSE;
-		for (int i = 0; i < 1000 && context->GetData(eventQuery.get(), &queryData, sizeof(BOOL), 0) != S_OK; i++) {
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		}
-	}
-
-	ImGui_ImplDX11_InvalidateDeviceObjects();
-
-	if (!ImGui_ImplDX11_CreateDeviceObjects()) {
-		logger::error("ReloadFont: Failed to create device objects");
-
-		// Emergency fallback: restore with default font and retry device objects
-		io.Fonts->Clear();
-		MenuFonts::InvalidatePreviewFonts();
-		ClearStandaloneIconFonts(atlas);
-		ImFont* fallbackFont = io.Fonts->AddFontDefault();
-		LoadStandaloneIconFonts(io.Fonts, atlas, fontSize);
-
-		bool recoverySucceeded = false;
-		if (fallbackFont && io.Fonts->Build()) {
-			ImGui_ImplDX11_InvalidateDeviceObjects();
-			if (ImGui_ImplDX11_CreateDeviceObjects()) {
-				atlas.loadedFontRoles.fill(fallbackFont);
-				io.FontDefault = fallbackFont;
-				atlas.cachedFontName = "ImGui Default";
-				recoverySucceeded = true;
-			}
-		}
-
-		if (!recoverySucceeded) {
-			logger::error("ReloadFont: Critical failure - unable to recover device objects");
-		}
-
-		return false;
-	}
+	// ImGui creates its textures again with the next frame, from the new atlas
+	ImGuiRenderer::InvalidateTextures();
 
 	// Verify font texture was created successfully
 	if (!io.Fonts->TexIsBuilt) {
@@ -1043,9 +1006,10 @@ float ThemeManager::ResolveFontSize(const Menu& menu)
 
 	// Compute dynamic size from screen resolution
 	float dynamicSize;
-	if (globals::game::graphicsState && globals::game::graphicsState->screenHeight > 0) {
+	const auto* graphicsState = CS_ENGINE_READ(GraphicsState, globals::game::graphicsState);
+	if (graphicsState && graphicsState->screenHeight > 0) {
 		// Use current screen height
-		dynamicSize = (float)globals::game::graphicsState->screenHeight * Constants::DEFAULT_FONT_RATIO;
+		dynamicSize = (float)graphicsState->screenHeight * Constants::DEFAULT_FONT_RATIO;
 	} else {
 		// Fallback: use default font size
 		logger::warn("ThemeManager::ResolveFontSize() - Falling back to Constants::DEFAULT_FONT_SIZE due to missing screen height.");

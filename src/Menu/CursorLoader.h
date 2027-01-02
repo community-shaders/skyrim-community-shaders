@@ -16,18 +16,13 @@ namespace Util::CursorLoader
 	void MigrateLegacyCursorSettings(Menu::ThemeSettings& theme);
 
 	/**
-	 * @brief Reloads all custom cursor textures from disk.
+	 * @brief Render thread, between ImGui frames. Reads the cursors on a worker when pending asks for it, clears pending, and
+	 * swaps them once they are read. The menu shows the last ones until then, and none as soon as custom cursors are off.
 	 *
-	 * Releases any previously loaded cursors, then loads cursor images for each
-	 * ImGui cursor type from the active theme directory, the directory of the
-	 * theme the image came from (SourceTheme) or the shared cursors directory.
-	 * Does nothing if custom cursors are disabled in the theme.
-	 *
-	 * @param menu Pointer to the Menu instance providing theme and path context.
-	 * @return true if the reload completed (even if no images were found), false
-	 *         if the D3D device was unavailable or menu was null.
+	 * Each ImGui cursor type's image comes from the active theme directory, the directory of the theme the image came from
+	 * (SourceTheme) or the shared cursors directory.
 	 */
-	bool Reload(Menu* menu);
+	void UpdateReload(Menu& menu, bool& pending);
 
 	/**
 	 * @brief Records in each cursor type of theme which theme's folder supplies the active theme's image.

@@ -12,7 +12,6 @@
 #include <string_view>
 #ifdef TRACY_ENABLE
 #	include <Tracy/Tracy.hpp>
-#	include <Tracy/TracyD3D11.hpp>
 #endif
 
 struct SharedLighting;
@@ -185,13 +184,13 @@ public:
 	 */
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() { return {}; }
 
-	/** @brief Allocates GPU resources (textures, buffers) needed by this feature. */
+	/** @brief Once, on the game thread, when the device and the render graph exist. Set the feature's graph port up here. A failure is fatal. */
 	virtual void SetupResources() {}
-	// All loaded features have finished allocating resources.
+	/** @brief As SetupResources, after every loaded feature's. */
 	virtual void PostSetupResources() {}
 	virtual void ModifySharedLighting(SharedLighting&) {}
 
-	/** @brief Releases and recreates transient state (e.g. on resolution change). */
+	/** @brief Render thread, after each present: the feature's state of the frame that was just shown. */
 	virtual void Reset() {}
 
 	virtual void DrawSettings() {}
@@ -205,61 +204,23 @@ public:
 	/** @brief Draws the UI shown when this feature failed to load. */
 	virtual void DrawUnloadedUI();
 
-	/** @brief Per-frame work executed before the reflections pass. */
-	virtual void ReflectionsPrepass() {};
+	/**
+	 * @brief Render thread, at each render's start: after the snapshot, the settings and the camera are taken and before the render's first
+	 * shared constants (State::BeginRender). For the state a feature makes once for the whole render. Also in renders without a world.
+	 */
+	virtual void BeginRender() {}
 
-	/** @brief Per-frame work executed before the main rendering pass. */
+	// The three below run on the render thread, once per render, just before the anchor of the same name (FrameAnchors.h). A render can
+	// repeat or skip a game update (Snapshot::GameStep). For CPU work only: a draw or dispatch made here is dropped, GPU work is a graph pass.
+
+	/** @brief Before the frame's reflection cubemap faces. */
+	virtual void ReflectionsPrepass() {}
+
+	/** @brief After the Z-prepass and before the G-buffer. */
 	virtual void Prepass() {}
 
-	/** @brief Per-frame work after every feature's Prepass, so it sees the depth they wrote. */
-	virtual void PostPrepass() {}
-
-	/** @brief Per-frame work after shadow rendering and before Prepass. */
+	/** @brief After the shadow maps and before the Z-prepass. */
 	virtual void EarlyPrepass() {}
-
-	/** @brief Opt into preparation before the engine renders shadow maps. */
-	virtual bool WantsPreShadowMapsHook() const { return false; }
-
-	/** @brief Prepare shadow rendering while custom shaders are enabled. */
-	virtual void PreShadowMaps() {}
-
-	/** @brief Opt into shadow completion before EarlyPrepass. */
-	virtual bool WantsPostShadowMapsHook() const { return false; }
-
-	/** @brief Finish shadow rendering before lighting samples the maps. */
-	virtual void PostShadowMaps() {}
-
-	/**
-	 * @brief Opt-in flag checked once, when the draw hook's feature list is built: return true to
-	 * have OnDraw() visited for every draw the shader cache sets up.
-	 */
-	virtual bool WantsDrawHook() const { return false; }
-
-	/**
-	 * @brief Called on the render thread for every draw the shader cache sets up, after the
-	 * shaders and their constant buffers are bound, for every loaded feature that opted in via
-	 * WantsDrawHook(). Runs thousands of times a frame.
-	 * @note Runs only while the shader cache is enabled, and never for compute dispatches.
-	 */
-	virtual void OnDraw() {}
-
-	/**
-	 * @brief Opt-in flag checked once, when the skip hook's feature list is built: return true to
-	 * have ShouldSkipRenderPass() consulted before every batched render pass draws. Default false
-	 * keeps the per-pass hot path free of the call for features that never drop passes.
-	 * @note AE alpha groups require the optional persistent pass list hook.
-	 */
-	virtual bool WantsRenderPassSkipHook() const { return false; }
-
-	/**
-	 * @brief Visited in feature order until one skips the pass, only with CS enabled.
-	 * @param a_pass The render pass about to draw.
-	 * @return True to drop the pass.
-	 */
-	virtual bool ShouldSkipRenderPass(const RE::BSRenderPass* /*a_pass*/) { return false; }
-
-	/** @brief Receives loading menu edges in order on the render thread. */
-	virtual void OnSceneTransitionReset(bool /*opening*/) {}
 
 	/**
 	 * @brief Called during disk-cache shader loading to generate additional shader permutations.
@@ -273,19 +234,28 @@ public:
 	 */
 	virtual void GenerateShaderPermutations(RE::BSShader*) {}
 
-	/** @brief Called during SKSE Load -- earliest hook point, only for critical hooks like D3D. */
+	/** @brief Main thread, at SKSE's Load: the earliest point, only for critical hooks like D3D. */
 	virtual void Load() {}
 
-	/** @brief Called after all game data files have been loaded. */
+	/** @brief Main thread, after the game's data files are loaded. */
 	virtual void DataLoaded() {}
 
-	/** @brief Invalidates session state before loading a save or on starting a new game. */
+	/**
+	 * @brief Main thread, render thread parked: the game is about to free every form and load them again (Util::FormReload). Let go
+	 * of every form pointer, and of data built from forms.
+	 */
+	virtual void FormsUnloading() {}
+
+	/** @brief Main thread, render thread parked: the game has loaded its forms again. Their IDs may have changed. */
+	virtual void FormsReloaded() {}
+
+	/** @brief Main thread, before a save loads or a new game starts: forget the session. */
 	virtual void GameReset() {}
 
-	/** @brief Called after loading an existing save. */
+	/** @brief Main thread, after a save has loaded. */
 	virtual void GameLoaded() {}
 
-	/** @brief Called after all SKSE plugins have finished PostLoad. */
+	/** @brief Main thread, after every SKSE plugin finished PostLoad. */
 	virtual void PostPostLoad() {}
 
 	/**
@@ -300,6 +270,14 @@ public:
 	void Save(json& o_json);
 	virtual void SaveSettings(json&) {}
 	virtual void LoadSettings(json&) {}
+	/**
+	 * @brief Loads a whole settings document that differs from the current settings only in a few objects.
+	 *
+	 * Scene blends call this many times a second, so a feature with many settings overrides it to read only those objects.
+	 * If it throws, the caller loads the previous document with LoadSettings.
+	 * @param a_changed The innermost object of each changed value, as "cloudLayer/wind", or the member itself at the root. Sorted, no repeats.
+	 */
+	virtual void LoadChangedSettings(json& a_document, [[maybe_unused]] std::span<const std::string_view> a_changed) { LoadSettings(a_document); }
 	/** @brief Entry schema of each map setting whose keys are data, by setting path. */
 	virtual json GetSettingMapEntrySchemas() const { return nullptr; }
 	/**
@@ -323,6 +301,16 @@ public:
 	 * @return The new disabled state (true = disabled at boot).
 	 */
 	virtual bool ToggleAtBootSetting();
+
+	/** @brief Why the menu's on/off toggle is locked this session. Both are null when it is not locked. */
+	struct BootToggleLock
+	{
+		const char* note = nullptr;  // short, shown in place of the toggle's caption
+		const char* why = nullptr;   // the toggle's tooltip
+	};
+
+	/** @brief A locked toggle is drawn disabled, and the feature's ToggleAtBootSetting should refuse the change too. */
+	virtual BootToggleLock GetBootToggleLock() const { return {}; }
 
 	/**
 	 * Weather analysis configuration for features that want to provide weather analysis.
@@ -360,39 +348,10 @@ public:
 	 */
 	virtual std::vector<FeatureConstraints::Constraint> GetActiveConstraints() const { return {}; }
 
-	/**
-	 * @brief Validates this feature's disk-cache entry against current install state.
-	 * @param a_ini The cache INI to read from.
-	 * @return True if the cache entry matches the current feature version and load state.
-	 */
-	virtual bool ValidateCache(CSimpleIniA& a_ini);
-
-	/**
-	 * @brief Writes this feature's version and enabled state into the disk-cache INI.
-	 * @param a_ini The cache INI to write to.
-	 */
-	virtual void WriteDiskCacheInfo(CSimpleIniA& a_ini);
-
 	/** @brief Invalidates any cached compiled shaders owned by this feature. */
 	virtual void ClearShaderCache() {}
 
-	/**
-	 * @brief Receives a watched shader source edit on the file watcher thread. Queue graphics work for the render thread.
-	 * @param a_path The edited .hlsl or .hlsli file.
-	 */
-	virtual void OnShaderSourceChanged(const std::filesystem::path& /*a_path*/) {}
-
 	static const std::vector<Feature*>& GetFeatureList();
-
-	/** @brief Visits OnDraw() on every loaded feature that opted in via WantsDrawHook(); the list is cached once. */
-	static void ApplyDrawHooks();
-
-	/**
-	 * @brief Asks every loaded feature that opted in via WantsRenderPassSkipHook() whether to drop a render pass; the list is cached once.
-	 * @param a_pass The render pass about to draw.
-	 * @return True when any of them drops it.
-	 */
-	static bool ShouldSkipRenderPassForFeatures(const RE::BSRenderPass* a_pass);
 
 	/**
 	 * @brief Finds a loaded feature by its short name.
@@ -437,16 +396,6 @@ public:
 	 */
 	static bool IsFeatureKnown(const std::string& shortName, REL::Version* outVersion = nullptr);
 
-	// Injected once from State after TracyD3D11Context is created so ForEachLoadedFeature
-	// can emit GPU timer zones without pulling in State headers here.
-#ifdef TRACY_ENABLE
-	inline static TracyD3D11Ctx s_tracyCtx = nullptr;
-
-	/** @brief Sets the Tracy GPU context used by ForEachLoadedFeature for GPU profiling zones. */
-	static void SetTracyCtx(TracyD3D11Ctx ctx) noexcept { s_tracyCtx = ctx; }
-#endif
-
-#ifdef TRACY_ENABLE
 	/** @brief Writes "<a_shortName>::<a_method>" into a_buffer without allocating, truncating to fit; returns a_buffer. */
 	static const char* FormatZoneName(std::span<char> a_buffer, std::string_view a_shortName, std::string_view a_method) noexcept
 	{
@@ -462,40 +411,27 @@ public:
 		a_buffer[length] = '\0';
 		return a_buffer.data();
 	}
-#endif
 
 	/**
 	 * @brief Invokes a callback on every loaded feature with optional Tracy profiling.
 	 * @param methodName Label for the Tracy zone (e.g. "Reset", "Prepass").
 	 * @param callback Callable receiving a Feature* for each loaded feature.
-	 * @param emitGpuZone When true and Tracy is enabled, also emits a GPU timer zone.
-	 * @param filter Optional opt-in check before opening profiling zones.
 	 */
 	template <typename Func>
-	static inline void ForEachLoadedFeature(std::string_view methodName, Func&& callback, bool emitGpuZone = false,
-		bool (Feature::*filter)() const = nullptr)
+	static inline void ForEachLoadedFeature([[maybe_unused]] std::string_view methodName, Func&& callback)
 	{
 		for (auto* feature : GetFeatureList()) {
-			if (feature->loaded && (!filter || (feature->*filter)())) {
+			if (!feature->loaded)
+				continue;
 #ifdef TRACY_ENABLE
-				// Zones are only worth their name lookup while a Tracy client is recording.
-				if (!TracyIsConnected) {
-					callback(feature);
-				} else {
-					char zoneNameBuffer[128];
-					const auto* zoneName = FormatZoneName(zoneNameBuffer, feature->GetShortName(), methodName);
-					ZoneTransientN(___tracy_feature_zone, zoneName, true);
-					if (emitGpuZone) {
-						TracyD3D11ZoneTransientS(s_tracyCtx, ___tracy_d3d11_feature_zone, zoneName, 0, s_tracyCtx != nullptr);
-						callback(feature);
-					} else {
-						callback(feature);
-					}
-				}
-#else
-				callback(feature);
+			const bool tracy = TracyIsConnected;
+			char name[128];
+			name[0] = '\0';  // the zone measures it without a connection too
+			if (tracy)
+				FormatZoneName(name, feature->GetShortName(), methodName);
+			ZoneTransientN(___tracy_feature_zone, name, tracy);
 #endif
-			}
+			callback(feature);
 		}
 	}
 };

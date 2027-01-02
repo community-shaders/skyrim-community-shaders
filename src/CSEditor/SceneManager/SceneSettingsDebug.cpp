@@ -60,19 +60,16 @@ SceneSettingsManager::DebugSnapshot SceneSettingsManager::GetDebugSnapshot() con
 	snapshot.currentWeatherName = FormatDebugFormName(snapshot.weather.currentWeatherId);
 	snapshot.previousWeatherName = FormatDebugFormName(snapshot.weather.previousWeatherId);
 
-	auto* player = RE::PlayerCharacter::GetSingleton();
-	auto* cell = player ? player->GetParentCell() : nullptr;
-	snapshot.playerReady = player && cell;
-	if (cell) {
-		snapshot.cellId = cell->GetFormID();
+	const auto* context = CapturedContext();
+	snapshot.playerReady = context && context->hasPlayerCell;
+	if (snapshot.playerReady) {
+		snapshot.cellId = context->cellId;
 		snapshot.cellName = FormatDebugFormName(snapshot.cellId);
-		snapshot.cellEditorId = Util::GetFormEditorID(cell);
+		if (const auto* cell = RE::TESForm::LookupByID(snapshot.cellId))
+			snapshot.cellEditorId = Util::GetFormEditorID(cell);
 	}
-	auto* location = player ? player->GetCurrentLocation() : nullptr;
-	if (!location && cell)
-		location = cell->GetLocation();
-	if (location) {
-		snapshot.locationId = location->GetFormID();
+	if (snapshot.playerReady && context->locationId) {
+		snapshot.locationId = context->locationId;
 		snapshot.locationName = FormatDebugFormName(snapshot.locationId);
 	}
 	snapshot.locationTargets = GetCurrentLocationTargets();

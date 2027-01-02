@@ -121,13 +121,6 @@ namespace FeatureIssues
 	bool HasObsoleteShaderModifyingFeatures();
 
 	/**
-	 * Check if any features that may have modified core shaders are present
-	 * This includes obsolete shader-modifying features and unknown features
-	 * @return true if any potentially shader-modifying features are detected
-	 */
-	bool HasPotentialShaderModifyingFeatures();
-
-	/**
 	 * Get detailed file information for a feature
 	 * This helps users understand the actual file structure
 	 *

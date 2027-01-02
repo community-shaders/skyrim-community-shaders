@@ -168,7 +168,7 @@ void ImageSpaceWidget::SaveSettings()
 	originalSettings = settings;
 }
 
-void ImageSpaceWidget::SetImageSpaceValues()
+void ImageSpaceWidget::ApplyChanges(Settings& settings)
 {
 	if (!imageSpace)
 		return;
@@ -239,11 +239,6 @@ void ImageSpaceWidget::LoadImageSpaceValues()
 void ImageSpaceWidget::LoadFromGameSettings()
 {
 	LoadImageSpaceValues();
-}
-
-void ImageSpaceWidget::ApplyChanges()
-{
-	SetImageSpaceValues();
 }
 
 std::vector<Widget::SearchResult> ImageSpaceWidget::CollectSearchableSettings() const

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ORGModuleServices/Async/LatestSlot.h>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -23,6 +24,10 @@ using json = nlohmann::json;
 #include "Feature.h"
 #include "Globals.h"
 #include "Presets/UnifiedPresetCatalog.h"
+#include "SceneOverwriteFiles.h"
+#include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameSnapshot.h"
+#include "Utils/FileLane.h"
 #include "Utils/Form.h"
 #include "Utils/Logging.h"
 
@@ -134,7 +139,7 @@ public:
 				return true;
 
 			static MenuOpenCloseEventHandler singleton;
-			auto ui = globals::game::ui;
+			auto ui = CS_ENGINE_READ(UI, globals::game::ui);
 			if (!ui) {
 				logger::error("[SceneSettings] UI event source not found");
 				return false;
@@ -301,7 +306,7 @@ public:
 
 	// --- Scene Application ---
 
-	/// Called every frame from State::Draw().
+	/// Every frame, from State::Reset().
 	void Update();
 
 	/// Called by MenuOpenCloseEventHandler once a loading screen closes.
@@ -322,6 +327,8 @@ public:
 	/// Whether the scene layer is currently driving this feature, so a settings UI without sketch
 	/// support must not offer its base settings: the next resolve would revert the edit.
 	bool IsFeatureSceneControlled(const std::string& featureShortName) const;
+	/** @brief The game's own menu, one thread at a time: IsFeatureSceneControlled as of the last Update. */
+	bool IsFeatureSceneControlledInGameMenu(const std::string& featureShortName);
 	/// Whether any applied value of the feature differs from its base, i.e. a layer is visibly overriding it.
 	bool IsFeatureOverridingBase(const std::string& featureShortName) const;
 
@@ -353,11 +360,11 @@ public:
 	/** @brief Replaces one scene type's overwrite entries with those found in the active pack. */
 	void DiscoverOverwrites(SceneType type);
 
-	/// Re-reads every overwrite file from disk, replacing the mod layer. User entries are untouched.
+	/// Has a worker read every overwrite file again, then replaces the mod layer. User entries are untouched.
 	/// Picks up files an export just wrote, and drops entries whose file is gone.
 	void ReloadOverwrites();
 
-	/// Discover weather-specific overwrite files from Weather/{SPID}/ folders.
+	/// From the Weather/{SPID}/ folders that were read.
 	void DiscoverWeatherOverwrites();
 
 	/// Load non-weather scene types (overwrites + user settings). Called early from Setup().
@@ -387,7 +394,7 @@ public:
 	static const char* GetPeriodDisplayName(TimeOfDayPeriod period);
 	/** @brief Inverse of GetPeriodName; Count when the name matches no period. */
 	static TimeOfDayPeriod GetPeriodFromName(const std::string& name);
-	/** @brief Game hour in [0, 24), read from the calendar first since the sky lags while time is paused. */
+	/** @brief In [0, 24). A render frame reads the adopted snapshot's hour, or the main tick's published view before the first. */
 	static float GetCurrentGameHour();
 
 	/// Writes the game hour every reader, including GetCurrentGameHour, resolves against.
@@ -545,7 +552,46 @@ public:
 		std::string editorId;
 		std::string cocCode;
 		RE::FormID formId = 0;
+
+		bool operator==(const LocationTarget&) const = default;
 	};
+
+	/** @brief What the resolver and the editor read of the game's clock, sky and cell, captured into the frame snapshot. */
+	struct ContextBlock
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::SceneSettings;
+		bool dataReady = false;  // the data handler exists
+		bool skyReady = false;
+		bool hasPlayerCell = false;
+		bool interior = false;
+		bool interiorCell = false;  // the cell is one, whichever sky it shows
+		bool hasCalendar = false;
+		bool fullSky = false;  // not an interior's
+		RE::FormID cellId = 0, locationId = 0, worldspaceId = 0, regionId = 0;
+		RE::FormID lightingTemplateId = 0;  // the cell's
+		RE::FormID currentWeatherId = 0, lastWeatherId = 0;
+		RE::FormID climateId = 0;
+		float currentWeatherPct = 0.0f;
+		float gameHour = 12.0f;  // the calendar's, else the sky's, in [0, 24)
+		float timeScale = 20.0f;
+		float skyGameHour = 12.0f;  // currentGameHour, which lags the calendar's while time is paused
+		float skyWindSpeed = 0.0f;
+		std::array<float, kPeriodCount> periodStarts{};
+		std::shared_ptr<const std::vector<LocationTarget>> locationTargets;  // GetCurrentLocationTargetKeys, set with hasPlayerCell
+
+		bool operator==(const ContextBlock&) const = default;
+	};
+
+	/** @brief Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
+
+	/** @brief Game thread. */
+	static void CaptureLocation(ContextBlock& a_block);
+
+	/** @brief The adopted snapshot's, null before the first. */
+	static const ContextBlock* CapturedContext();
+	/** @brief CapturedContext, or an empty one. For the menu, which looks its forms up where it draws them. */
+	static const ContextBlock& ContextOrEmpty();
 
 	/** @brief A location target's entries plus the identity needed to persist and display it. */
 	struct LocationSceneConfig : PeriodicSceneConfig
@@ -863,6 +909,9 @@ public:
 
 	/// Enables location discovery once Skyrim form data is guaranteed to be available.
 	void OnDataLoaded();
+	/** @brief Main thread, render thread parked, before the game frees its forms: writes a waiting save and forgets the weathers' settings,
+	 * which are kept by form ID. OnDataLoaded reads them again. */
+	void DropForms();
 
 	/// Current and outgoing weather with the sky's blend factor. Ids are 0 when no weather is active.
 	struct WeatherBlend
@@ -1020,6 +1069,7 @@ private:
 	std::map<SceneType, std::vector<json>> unresolvedUserEntries;
 	std::uint64_t entryPresentationRevision = 0;
 	json preservedUserSettingsRoot = json::object();
+	bool preservedUserSettingsUnsaved = false;  // it has changes the file lacks
 	bool userSettingsDocumentLoaded = false;
 	bool userSettingsDocumentWritable = true;
 	Util::OnceFlag userSettingsWriteBlockedWarning;
@@ -1029,6 +1079,8 @@ private:
 	bool locationUserSettingsModified = false;
 	bool locationTransitionModified = false;
 	std::optional<PresetMetadata> activePresetMetadata;
+	std::shared_ptr<const SceneOverwriteFiles> overwriteFiles;  // the last complete read
+	Util::FileRead<std::shared_ptr<const SceneOverwriteFiles>> overwriteRead;
 	TransitionControlValues userTransitionControls;
 	std::array<float, kTransitionControlCount> transitionControls = GetDefaultTransitionControls();
 	bool dataLoaded = false;
@@ -1065,7 +1117,7 @@ private:
 	static const LocationSceneConfig kEmptyLocationConfig;
 	json unresolvedLocationUserSettings = json::object();
 	bool locationDataLoaded = false;
-	std::atomic<bool> gameDataReady = false;  // Set on the SKSE thread, read by the render thread
+	std::atomic<bool> gameDataReady = false;  // set on the main thread, read by the render thread
 
 	using SettingAddress = SettingIdentity;
 	/** @brief One value pushed into a feature through its catalog-backed settings document. */
@@ -1081,6 +1133,11 @@ private:
 	using ResolvedSettingMap = std::map<SettingAddress, json>;
 	ResolvedSettingMap baselineSettings;
 	ResolvedSettingMap appliedSettings;
+	/// The features appliedSettings names, sorted, as last posted to the game's side.
+	std::vector<std::string> postedControlledFeatures;
+	org::async::LatestSlot<std::vector<std::string>> controlledFeatures;
+	std::vector<std::string> gameControlledFeatures;  ///< The game's side: the newest list it took.
+	void PostControlledFeatures();
 	/// Pre-map values lifted by a suspend while the map is open; the map cannot re-resolve them on resume.
 	ResolvedSettingMap mapHeldSettings;
 	/// Sketched addresses, each with the base it held before its first sketch. One feature at a time.
@@ -1125,8 +1182,6 @@ private:
 	/// Signature each feature last kept, verified once: later values of that update set are trusted.
 	std::map<std::string, size_t> verifiedApplySignatures;
 	bool resolverDirty = true;
-	/// A base snapshot was refused while settings showed defaults; the resolve reruns once that ends.
-	bool baselineSnapshotDeferred = false;
 	bool resolverSuspended = false;
 	bool activeEntryCacheDirty = true;
 	bool hasActiveSceneEntries = false;
@@ -1137,6 +1192,7 @@ private:
 	RE::FormID lastResolvedWorldspaceId = 0;
 	RE::FormID lastResolvedRegionId = 0;
 	float lastResolvedHour = -1.0f;
+	std::array<float, kPeriodCount> lastResolvedTimeOfDayFactors{};
 	RE::FormID lastResolvedCurrentWeatherId = 0;
 	RE::FormID lastResolvedPreviousWeatherId = 0;
 	float lastResolvedWeatherLerp = -1.0f;
@@ -1244,7 +1300,7 @@ private:
 		const std::vector<std::string>& settingPath, const std::string& settingKey, TimeOfDayPeriod period,
 		std::optional<EntrySource> source = std::nullopt);
 	/** @brief The outgoing weather while blending, cached because the sky can drop it; 0 once the blend completes. */
-	RE::FormID GetEffectivePreviousWeatherId(const RE::Sky* sky, float weatherLerp) const;
+	RE::FormID GetEffectivePreviousWeatherId(RE::FormID currentWeatherId, RE::FormID lastWeatherId, float weatherLerp) const;
 	/** @brief Samples the sky's current and outgoing weather and their blend factor. */
 	WeatherBlend GetWeatherBlend() const;
 	/** @brief The time-of-day layer's value for one period, user over overwrite, else the base value. */
@@ -1458,6 +1514,14 @@ private:
 	/// Raw user-document keys that resolve to one target: a form can be spelled several ways in the file.
 	static std::vector<std::string> MatchingRawLocationKeys(const json& section, LocationTargetType type,
 		std::string_view formKey);
+	/** @brief The active packs' scene folders. */
+	static std::vector<std::filesystem::path> GetOverwriteRoots();
+	/** @brief Once a frame: takes over what a worker read, and applies it. */
+	void TakeOverwriteFiles();
+	/** @brief Whether the files are read and no newer read is under way. */
+	bool OverwriteFilesReady() const { return overwriteFiles && !overwriteRead.Pending(); }
+	/** @brief Replaces the mod layer with what the files say. */
+	void ApplyOverwriteReload();
 	/** @brief Loads the active pack's location overwrites, one folder per target. */
 	void DiscoverLocationOverwrites();
 	/** @brief Loads one target folder, taking the target type from the form its name resolves to. */

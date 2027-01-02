@@ -155,6 +155,19 @@ namespace
 	}
 }
 
+void I18n::InitEarly()
+{
+	Init();
+	const auto settings = Util::FileHelpers::ReadJsonObject(Util::PathHelpers::GetSettingsUserPath(), "user config (language)");
+	if (!settings)
+		return;
+	const auto general = settings->find("General");
+	if (general == settings->end() || !general->is_object())
+		return;
+	const auto language = general->find("Language");
+	SetLocale(language != general->end() && language->is_string() ? language->get<std::string>() : DetectSystemLocale());
+}
+
 void I18n::Init()
 {
 	std::unique_lock lock(mutex_);
@@ -169,7 +182,7 @@ void I18n::Init()
 	DiscoverLocales();
 
 	// Determine which locale to use.
-	// The saved locale preference is read from SettingsUser.json by State::Load()
+	// The saved locale preference is read from SettingsUser.json by InitEarly() and State::Load(),
 	// and forwarded here via SetLocale() before or after Init().
 	// If currentLocale_ was already set (via an early SetLocale call), honour it.
 	if (currentLocale_ != "en") {

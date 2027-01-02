@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../I18n/I18n.h"
+#include "Snapshot/EngineReads.h"
 #include "Util.h"
 #include "Widget.h"
 #include <format>
@@ -171,7 +172,7 @@ namespace WidgetFactory
 	}
 
 	/**
-	 * @brief Populate a widget container from the game's form array.
+	 * @brief Populate a widget container from the game's form array. The widgets hold the forms' own values; Widget::Load adds the saved ones.
 	 *
 	 * WidgetType must have a constructor taking FormType*.
 	 * @tparam WidgetType The widget class to instantiate per form.
@@ -181,18 +182,17 @@ namespace WidgetFactory
 	template <typename WidgetType, typename FormType>
 	void PopulateWidgets(std::vector<std::unique_ptr<Widget>>& widgets)
 	{
-		auto dataHandler = RE::TESDataHandler::GetSingleton();
+		auto dataHandler = CS_ENGINE_READ(Data, RE::TESDataHandler::GetSingleton());
 		if (!dataHandler)
 			return;
 
-		auto& formArray = dataHandler->GetFormArray<FormType>();
+		auto& formArray = dataHandler->template GetFormArray<FormType>();
 		widgets.reserve(widgets.size() + formArray.size());
 
 		for (auto form : formArray) {
 			if (form) {
 				auto widget = std::make_unique<WidgetType>(form);
 				widget->CacheFormData();
-				widget->Load(false);
 				widgets.push_back(std::move(widget));
 			}
 		}
@@ -206,11 +206,11 @@ namespace WidgetFactory
 	template <typename FormType>
 	void PopulateSimpleWidgets(std::vector<std::unique_ptr<Widget>>& widgets)
 	{
-		auto dataHandler = RE::TESDataHandler::GetSingleton();
+		auto dataHandler = CS_ENGINE_READ(Data, RE::TESDataHandler::GetSingleton());
 		if (!dataHandler)
 			return;
 
-		auto& formArray = dataHandler->GetFormArray<FormType>();
+		auto& formArray = dataHandler->template GetFormArray<FormType>();
 		widgets.reserve(widgets.size() + formArray.size());
 
 		for (auto form : formArray) {

@@ -3,6 +3,7 @@
 #include "ExternalTool.h"
 #include "LightPicker.h"
 #include "UndoHistory.h"
+#include "Utils/FileLane.h"
 #include <chrono>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -28,16 +29,20 @@ struct LightEditor : ExternalTool
 	/** @brief Gather all active scene lights into the internal list for display and editing. */
 	void GatherLights();
 
+	/** @brief Main thread, at a tick with no engine jobs beside it. */
+	static void CopySceneLightsIfWanted();
+
+	/** @brief The editor closed: lets go of the lights kept for the list. */
+	static void ReleaseSceneLights();
+
 	/** @brief Reset all light overrides to their original values. */
 	void ResetOverrides();
 
-	/**
-	 * @brief Apply editor overrides to a specific light during rendering.
-	 * @param niLight     The NiLight scene node to potentially override.
-	 * @param runtimeData The runtime light data extension to modify.
-	 * @return True if the light should be rendered, false if it should be suppressed.
-	 */
-	bool ApplyOverrides(RE::NiLight* niLight, LLFCommon::RuntimeLightDataExt* runtimeData) const;
+	/** @brief Main thread, render thread parked, before the game frees its forms. */
+	void DropForms();
+
+	/** @brief Main thread: writes the selected light's edits, or the hovered one's blink. False when niLight has neither. */
+	static bool ApplyOverrides(RE::NiLight* niLight);
 
 	const char* GetTargetName() const override { return "Light Placer"; }
 	std::string DescribeChanges() const override { return selected.name; }
@@ -73,7 +78,8 @@ private:
 
 		bool operator==(const LightInfo& other) const noexcept
 		{
-			return id == other.id && index == other.index;
+			// Without an owner there is no id, so the address tells the lights apart.
+			return id == other.id && index == other.index && (id != 0 || ptr == other.ptr);
 		}
 	};
 
@@ -161,7 +167,7 @@ private:
 	std::string lightSearch;
 
 	std::vector<LightInfo> lights = {};
-	std::unordered_map<RE::TESObjectREFR*, uint32_t> lightsAttached = {};
+	std::unordered_map<const void*, uint32_t> lightsAttached = {};  // keys, never followed
 
 	LightInfo selected = {};
 	LightInfo previous = {};
@@ -196,19 +202,13 @@ private:
 	// External-emittance color preview (CS-driven, selected bulb only): the game only drives emittance
 	// color for refs in the cell's emittance maps, so we track the source region's live color ourselves.
 	RE::TESForm* activeEmittanceSource = nullptr;
-	bool emittanceColorActive = false;  // gates ApplyOverrides to the emittance color below
+	bool emittanceColorActive = false;  // SendEdits sends the emittance color below
 	RE::NiColor emittanceColor{};
 
 	// Emittance state at selection time, so Reset reverts a changed source (it lives outside LightSettings).
 	RE::TESForm* originalEmittanceSource = nullptr;
 	std::string originalExternalEmittanceEdid;
 	bool originalUseExternalEmittance = false;
-
-	// Deferred 3D rebuild after a light-flag edit: the engine's async despawn/respawn can complete out of
-	// order if issued back-to-back, so Disable now and Enable a few frames later (coalescing repeat edits).
-	RE::ObjectRefHandle pendingRefreshRefr;
-	int32_t pendingRefreshFrames = 0;
-	static constexpr int32_t kRefreshEnableDelay = 3;
 
 	float shadowDepthBias = 0.0f;
 	float originalShadowDepthBias = 0.0f;
@@ -243,10 +243,13 @@ private:
 	void RestoreOriginal();
 	/** @brief Writes shadowDepthBias to the active shadow light's runtime data. */
 	void ApplyShadowDepthBias();
-	/** @brief Disables refr now and schedules its Enable kRefreshEnableDelay frames later to force a light-flag rebuild. */
+	/** @brief Disables refr and enables it once its 3D is gone, so its light is made again with the base form's new flags. */
 	void RequestRefRefresh(RE::TESObjectREFR* refr);
-	/** @brief Counts down a pending refresh and fires the deferred Enable; call once per frame before any early-out. */
-	void UpdateRefRefresh();
+	/** @brief Hands the selected light's values to the main thread, which keeps writing them (ApplyOverrides). */
+	void SendEdits() const;
+	void SendHoverFlash() const;
+	/** @brief Also gives the light its fade back. */
+	void EndHoverFlash();
 
 	/** @brief Builds the cached LIGH form list on first use. */
 	static void EnsureLighFormListBuilt();
@@ -445,12 +448,21 @@ private:
 	void DrawLightRecordCombo(const char* searchId);
 	/** @brief Kicks off the timed reload/disable/enable/respawn sequence for the picked mesh. */
 	void BeginAttachSequence(const std::string& configPath);
-	/** @brief Scans Data\LightPlacer for config files, returning their extension-less relative paths. */
-	std::vector<std::string> ScanLPConfigPaths() const;
+	struct LPConfigScan
+	{
+		std::vector<std::string> paths;  // lpConfigPaths
+		std::vector<FilterListEntry> filterListEntries;
+	};
+	Util::FileRead<LPConfigScan> lpConfigRead;
+	/** @brief Any thread. The config files' paths under Data\LightPlacer, relative and without extension. */
+	static std::vector<std::string> ScanLPConfigPaths();
 	/** @brief Collects the LP bulbs live-attached to refr into attachedBulbs. */
 	void GatherAttachedBulbs(RE::TESObjectREFR* refr);
-	/** @brief Collects the whitelist/blacklist entries where refr appears into filterListEntries, scanning the given configs. */
-	void ScanFilterListEntries(RE::TESObjectREFR* refr, const std::vector<std::string>& configPaths);
+	/** @brief Reads the Light Placer files for refr on a worker. TakeLPConfigs takes them over. */
+	void RequestLPConfigs(RE::TESObjectREFR* refr);
+	void TakeLPConfigs();
+	/** @brief Any thread. The whitelist and blacklist entries that name one of the candidates. */
+	static std::vector<FilterListEntry> ScanFilterListEntries(const std::vector<std::string>& candidates, const std::vector<std::string>& configPaths);
 	/** @brief Validates the Add-Light selections; false with a reason when a bulb can't be added. */
 	bool CanAddBulb(std::string& reasonOut) const;
 	/** @brief The target string (model/formID/EditorID) for a new entry per the chosen attach mode. */

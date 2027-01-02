@@ -14,6 +14,7 @@
 #include "CSEditor/EditorWindow.h"
 #include "CSEditor/SceneManager/SceneLayerHeader.h"
 #include "CSEditor/SceneManager/SceneSettingsUI.h"
+#include "Compat/ReShade.h"
 #include "Feature.h"
 #include "FeatureIssues.h"
 #include "Features/CSEditor.h"
@@ -31,9 +32,9 @@
 #include "Menu/MenuIcons.h"
 #include "Menu/MenuLinks.h"
 #include "Menu/MenuShortcuts.h"
+#include "Menu/OverlayRenderer.h"
 #include "Menu/PresetsPageRenderer.h"
 #include "Menu/SettingsTabRenderer.h"
-#include "Menu/ShaderCacheStatusWidget.h"
 #include "Menu/ThemeManager.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "ShaderCache.h"
@@ -345,47 +346,33 @@ namespace
 			Util::RequestClearShaderCacheConfirmation();
 	}
 
-	/** @brief The last shader build: compile breakdown, duration and failures. */
 	void RenderShadersCard()
 	{
 		Card card("##HomeShaders", Icons::TI(MenuIcons::kShaders), T("menu.home.shaders_title", "Shaders"));
 
 		auto* shaderCache = globals::shaderCache;
 		auto* i18n = I18n::GetSingleton();
-		const uint64_t failed = shaderCache->GetFailedTasks();
 		if (shaderCache->IsCompiling()) {
 			ImGui::TextColored(Util::Colors::GetInfo(), "%s",
 				i18n->Format("menu.status.compiling",
 						{ { "done", std::to_string(shaderCache->GetCompletedTasks()) }, { "total", std::to_string(shaderCache->GetTotalTasks()) } },
 						"Compiling shaders {done}/{total}")
 					.c_str());
-		} else if (shaderCache->GetTotalTasks() == 0) {
-			Util::Text::Disabled("%s", T("menu.home.shaders_none", "No shaders compiled yet"));
 		} else {
 			ImGui::TextUnformatted(i18n->Format("menu.home.shaders_build_time",
-										   { { "time", shaderCache->GetShaderStatsString(true) } }, "Last build: {time}")
+										   { { "time", shaderCache->GetCompileTime() } }, "Last build: {time}")
 					.c_str());
 		}
 		DrawClearCacheButton();
-		if (failed > 0)
-			ImGui::TextColored(Util::Colors::GetError(), "%s",
-				i18n->Format("menu.status.failed_shaders", { { "count", std::to_string(failed) } }, "Failed shaders: {count}").c_str());
-		else if (shaderCache->GetTotalTasks() > 0)
-			Util::Text::Success("%s", T("menu.home.shaders_no_failures", "No failed shaders"));
 
-		ShaderCacheStatusWidget::DrawBreakdownBar();
-
-		if (failed > 0) {
+		if (OverlayRenderer::HasEffectErrors()) {
 			BeginActions();
 			const char* errorsLabel = shaderCache->IsHideErrors() ? T("menu.home.show_errors", "Show Errors") :
 			                                                        T("menu.home.hide_errors", "Hide Errors");
 			if (Action("##HomeShaderErrors", Icons::TI(ICON_TI_EYE), errorsLabel, true))
 				shaderCache->ToggleErrorMessages();
-			Util::AddTooltip(T("menu.toggle_error_message_tooltip",
-				"Hide or show the shader failure message. "
-				"Your installation is broken and will likely see errors in game. "
-				"Please double check you have updated all features and that your load order is correct. "
-				"See CommunityShaders.log for details and check the Nexus Mods page or Discord server."));
+			Util::AddTooltip(T("menu.home.toggle_effect_errors_tooltip",
+				"Hide or show the message about Effects 11 files that failed to load. The Effects 11 editor keeps listing them."));
 		}
 	}
 
@@ -422,12 +409,12 @@ namespace
 		const size_t constraintCount = IssuesPageRenderer::GetConstraintCount();
 		const auto restartPending = GetRestartPendingFeatures();
 		const bool unsaved = globals::state->HasUnsavedChanges();
-		const bool allClear = !unsaved && issueCount == 0 && noticeCount == 0 && integrityCount == 0 && constraintCount == 0 && restartPending.empty();
+		const bool allClear = !unsaved && issueCount == 0 && noticeCount == 0 && integrityCount == 0 && constraintCount == 0 && restartPending.empty() && Compat::ReShade::IdleFile().empty();
 
 		const ImVec4 warning = Util::Colors::GetWarning();
 		const ImVec4 error = Util::Colors::GetError();
 		const ImVec4 unsavedColor = Util::Colors::GetUnsaved();
-		const ImVec4 border = issueCount + integrityCount > 0 ? error : (restartPending.empty() && noticeCount == 0 && constraintCount == 0 ? unsavedColor : warning);
+		const ImVec4 border = issueCount + integrityCount > 0 ? error : (restartPending.empty() && noticeCount == 0 && constraintCount == 0 && Compat::ReShade::IdleFile().empty() ? unsavedColor : warning);
 		Card card("##HomeAttention", Icons::TI(MenuIcons::kIssues), T("menu.home.attention_title", "Needs Attention"),
 			allClear ? nullptr : &border);
 
@@ -483,6 +470,15 @@ namespace
 			if (dismissed)
 				FeatureIssues::DismissPresetNotices();
 			ImGui::EndChild();
+		}
+
+		if (const auto& reshade = Compat::ReShade::IdleFile(); !reshade.empty()) {
+			entryGap();
+			IconLine(warning, Icons::TI(MenuIcons::kIssues), T("menu.home.reshade_idle", "ReShade is installed for DirectX and does nothing"));
+			Util::AddTooltip(i18n->Format("menu.home.reshade_idle_tooltip", { { "file", reshade } },
+									 "Community Shaders draws the game with Vulkan. To use ReShade, remove {file} from the game folder and run its installer again with "
+									 "Vulkan chosen, or choose DirectX 12 on the Graphics API page.")
+					.c_str());
 		}
 
 		// Restart pending
@@ -713,7 +709,6 @@ void HomePageRenderer::RenderHelpPopover()
 	ImGui::TextUnformatted(buildTag.empty() ? title.c_str() : std::format("{} {}", title, buildTag).c_str());
 	ImGui::TextUnformatted(MenuHeaderRenderer::GetGameVersionText().c_str());
 	ImGui::TextUnformatted(MenuHeaderRenderer::GetGpuText().c_str());
-	ImGui::TextUnformatted(MenuHeaderRenderer::GetSwapChainText().c_str());
 
 	ImGui::EndPopup();
 }

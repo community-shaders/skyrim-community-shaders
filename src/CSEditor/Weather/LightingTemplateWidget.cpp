@@ -163,12 +163,7 @@ void LightingTemplateWidget::DrawDALCSettings()
 
 #undef I18N_KEY_PREFIX
 
-void LightingTemplateWidget::ApplyChanges()
-{
-	SetLightingTemplateValues();
-}
-
-void LightingTemplateWidget::SetLightingTemplateValues()
+void LightingTemplateWidget::ApplyChanges(Settings& settings)
 {
 	auto& data = lightingTemplate->data;
 

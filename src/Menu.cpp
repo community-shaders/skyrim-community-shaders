@@ -1,6 +1,7 @@
 #include "Menu.h"
 #include "Menu/FeatureUndo.h"
 #include "Menu/FontAtlasState.h"
+#include "Snapshot/EngineReads.h"
 #include "Utils/Logging.h"
 #include "Utils/Notifications.h"
 
@@ -13,7 +14,6 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
@@ -26,16 +26,19 @@
 #include "Feature.h"
 #include "FeatureIssues.h"
 #include "FeatureVersions.h"
+#include "Features/DrawcallLimitFix.h"
 #include "Features/RenderDoc.h"
 #include "Features/Upscaling.h"
 #include "I18n/I18n.h"
-#include "Menu/BackgroundBlur.h"
+#include "Menu/AdvancedSettingsRenderer.h"
+#include "Menu/CaptureControls.h"
 #include "Menu/CursorLoader.h"
 #include "Menu/FeatureListRenderer.h"
 #include "Menu/Fonts.h"
 #include "Menu/GoToPalette.h"
 #include "Menu/HomePageRenderer.h"
 #include "Menu/IconLoader.h"
+#include "Menu/ImGuiRenderer.h"
 #include "Menu/MenuHeaderRenderer.h"
 #include "Menu/MenuShortcuts.h"
 #include "Menu/OverlayRenderer.h"
@@ -58,9 +61,8 @@
 #include "Features/Effects11.h"
 #include "Features/Effects11/Editor/Effects11Editor.h"
 #include "Features/PerformanceOverlay.h"
-#include "Features/PerformanceOverlay/ABTesting/ABTestAggregator.h"
-#include "Features/PerformanceOverlay/ABTesting/ABTesting.h"
 #include "Features/ScreenshotFeature.h"
+#include "RenderGraph/MemoryWindow.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Menu::ThemeSettings::PaletteColors,
@@ -177,7 +179,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ShowFooter,
 	CenterHeader,
 	TooltipHoverDelay,
-	BackgroundBlurEnabled,
 	MenuFadeEnabled,
 	UseCustomCursor,
 	Cursor,
@@ -192,12 +193,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Menu::Settings,
 	ToggleKey,
 	SkipCompilationKey,
-	EffectToggleKey,
 	OverlayToggleKey,
-	ShaderBlockPrevKey,
-	ShaderBlockNextKey,
 	CSEditorToggleKey,
-	EnableShaderBlocking,
 	FirstTimeSetupCompleted,
 	SkipClearCacheConfirmation,
 	ShowPerformanceOverlay,
@@ -207,6 +204,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FeatureListSort,
 	SkipConstraintWarning,
 	RequireShiftToDock,
+	UseHardwareCursor,
 	UseResolutionFont,
 	Theme,
 	SelectedThemePreset)
@@ -422,13 +420,10 @@ Menu::~Menu()
 
 	Util::CursorLoader::Shutdown();
 
-	// Clean up blur resources
-	BackgroundBlur::Cleanup();
-
 	if (!initialized)
 		return;
 
-	ImGui_ImplDX11_Shutdown();
+	ImGuiRenderer::Shutdown();
 	ImGui_ImplWin32_Shutdown();
 	ImGui::DestroyContext();
 	dxgiAdapter3 = nullptr;
@@ -457,14 +452,12 @@ void Menu::Load(json& o_json)
 
 	migrateKey(o_json, "ToggleKey", settings.ToggleKey);
 	migrateKey(o_json, "SkipCompilationKey", settings.SkipCompilationKey);
-	migrateKey(o_json, "EffectToggleKey", settings.EffectToggleKey);
 	migrateKey(o_json, "OverlayToggleKey", settings.OverlayToggleKey);
-	migrateKey(o_json, "ShaderBlockPrevKey", settings.ShaderBlockPrevKey);
-	migrateKey(o_json, "ShaderBlockNextKey", settings.ShaderBlockNextKey);
 	migrateKey(o_json, "CSEditorToggleKey", settings.CSEditorToggleKey);
 	migrateKey(o_json, "ScreenshotKey", settings.ScreenshotKey);
 	migrateKey(o_json, "Effects11ToggleKey", settings.Effects11ToggleKey);
 	migrateKey(o_json, "Effects11EditorKey", settings.Effects11EditorKey);
+	migrateKey(o_json, "DiagnosticCaptureKey", settings.DiagnosticCaptureKey);
 
 	// Helper for new smart serialization with error handling
 	auto loadComboList = [](const json& j, const char* keyName, std::vector<InputCombo>& target) {
@@ -480,14 +473,12 @@ void Menu::Load(json& o_json)
 
 	loadComboList(o_json, "ToggleKey", settings.ToggleKey);
 	loadComboList(o_json, "SkipCompilationKey", settings.SkipCompilationKey);
-	loadComboList(o_json, "EffectToggleKey", settings.EffectToggleKey);
 	loadComboList(o_json, "OverlayToggleKey", settings.OverlayToggleKey);
-	loadComboList(o_json, "ShaderBlockPrevKey", settings.ShaderBlockPrevKey);
-	loadComboList(o_json, "ShaderBlockNextKey", settings.ShaderBlockNextKey);
 	loadComboList(o_json, "CSEditorToggleKey", settings.CSEditorToggleKey);
 	loadComboList(o_json, "ScreenshotKey", settings.ScreenshotKey);
 	loadComboList(o_json, "Effects11ToggleKey", settings.Effects11ToggleKey);
 	loadComboList(o_json, "Effects11EditorKey", settings.Effects11EditorKey);
+	loadComboList(o_json, "DiagnosticCaptureKey", settings.DiagnosticCaptureKey);
 
 	// Unknown or malformed values (hand-edited config, a section that no longer exists) open the first section
 	settings.LastSettingsSection = std::string(SettingsPageRenderer::GetFirstSection());
@@ -577,14 +568,12 @@ void Menu::Save(json& o_json)
 	// Manually save input combos using the smart serializer
 	InputCombo::ComboList::to_json(o_json["ToggleKey"], settings.ToggleKey);
 	InputCombo::ComboList::to_json(o_json["SkipCompilationKey"], settings.SkipCompilationKey);
-	InputCombo::ComboList::to_json(o_json["EffectToggleKey"], settings.EffectToggleKey);
 	InputCombo::ComboList::to_json(o_json["OverlayToggleKey"], settings.OverlayToggleKey);
-	InputCombo::ComboList::to_json(o_json["ShaderBlockPrevKey"], settings.ShaderBlockPrevKey);
-	InputCombo::ComboList::to_json(o_json["ShaderBlockNextKey"], settings.ShaderBlockNextKey);
 	InputCombo::ComboList::to_json(o_json["CSEditorToggleKey"], settings.CSEditorToggleKey);
 	InputCombo::ComboList::to_json(o_json["ScreenshotKey"], settings.ScreenshotKey);
 	InputCombo::ComboList::to_json(o_json["Effects11ToggleKey"], settings.Effects11ToggleKey);
 	InputCombo::ComboList::to_json(o_json["Effects11EditorKey"], settings.Effects11EditorKey);
+	InputCombo::ComboList::to_json(o_json["DiagnosticCaptureKey"], settings.DiagnosticCaptureKey);
 
 	o_json["LastSettingsSection"] = settings.LastSettingsSection;
 	o_json["FeatureListFilter"] = settings.FeatureListFilter;
@@ -616,8 +605,6 @@ void Menu::LoadTheme(json& o_json)
 			settings.Theme.FontName = defaults.File;
 		}
 
-		// Apply background blur enabled state from theme
-		BackgroundBlur::SetEnabled(settings.Theme.BackgroundBlurEnabled);
 	} catch (const std::exception& e) {
 		logger::warn("Error loading theme: {}", e.what());
 		settings.Theme = backupTheme;
@@ -689,9 +676,6 @@ bool Menu::LoadThemePreset(const std::string& themeName)
 			Util::IconLoader::PendingReload() = true;
 			pendingCursorReload = true;
 
-			// Apply background blur enabled state from theme
-			BackgroundBlur::SetEnabled(settings.Theme.BackgroundBlurEnabled);
-
 			logger::info("Applied theme preset: {}", themeName);
 			return true;
 		} catch (const std::exception& e) {
@@ -748,7 +732,10 @@ void Menu::Init()
 	}
 
 	auto& imgui_io = ImGui::GetIO();
-	imgui_io.ConfigFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_DockingEnable;
+	// SetCursor acts only on the calling thread's input queue, and this need not be the window's thread. HardwareCursor sets the
+	// cursor there, or the menu draws it (MouseDrawCursor).
+	imgui_io.ConfigFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_DockingEnable |
+	                       ImGuiConfigFlags_NoMouseCursorChange;
 	// Skyrim delivers input as a frame-sized batch. ImGui's default trickle mode may consume only
 	// part of such a batch to spread rapid transitions over subsequent frames. High-rate wheel input
 	// can therefore grow InputEventsQueue without bound and replay stale cursor/input state seconds
@@ -769,7 +756,7 @@ void Menu::Init()
 	handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler* h, void*, const char* line) {
 		float w, ht;
 		if (sscanf(line, "DisplaySize=%f,%f", &w, &ht) == 2)
-			*static_cast<float2*>(h->UserData) = { w, ht };
+			*static_cast<float2*>(h->UserData) = float2{ w, ht };
 	};
 	handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* buf) {
 		auto& ds = ImGui::GetIO().DisplaySize;
@@ -782,7 +769,7 @@ void Menu::Init()
 
 	// Setup Platform/Renderer backends
 	ImGui_ImplWin32_Init(desc.OutputWindow);
-	ImGui_ImplDX11_Init(globals::d3d::device, globals::d3d::context);
+	ImGuiRenderer::Init();
 
 	ThemeManager::ReloadFont(*this, MenuFonts::GetAtlasState().cachedFontSize);
 
@@ -800,12 +787,7 @@ void Menu::Init()
 		logger::warn("Menu::Init() - Failed to load UI icons. Will fallback to text buttons");
 	}
 
-	Util::CursorLoader::Reload(this);
-
-	// Initialize background blur system
-	if (!BackgroundBlur::Initialize()) {
-		logger::warn("Menu::Init() - Failed to initialize background blur system");
-	}
+	pendingCursorReload = true;
 
 	// Detours must land before any feature draws, and this is the first guaranteed render-thread
 	// point; Install logs its own failure and leaves the interceptor inert.
@@ -830,10 +812,10 @@ void Menu::Init()
  */
 void Menu::DrawSettings()
 {
-	if (focusChanged) {
-		OnFocusChanged();
-		focusChanged = false;
-	}
+	settingsDrawnThisFrame = true;
+	// The ImGui half of a focus change's reset: allows tab to work again after alt+tabbing back in.
+	if (imguiKeysReset.exchange(false, std::memory_order_acq_rel))
+		ImGui::GetIO().ClearInputKeys();
 
 	// Outside the feature body and its baseline interceptor scope, before anything reads the settings this frame
 	ApplyPendingUndo();
@@ -927,6 +909,8 @@ void Menu::DrawSettings()
 	}
 	ImGui::End();
 
+	RenderGraphMemory::DrawWindow();
+
 	// After every watched feature has drawn; records the change an interaction that ended this frame made
 	undoHistory.EndFrame();
 	// The overlay also hosts the toasts; Draw() only draws once per frame
@@ -998,15 +982,13 @@ void Menu::DrawSettingsPage(bool navOnly)
 		.section = settings.LastSettingsSection,
 		.keys = {
 			.settingToggleKey = settingToggleKey,
-			.settingsEffectsToggle = settingsEffectsToggle,
 			.settingSkipCompilationKey = settingSkipCompilationKey,
 			.settingOverlayToggleKey = settingOverlayToggleKey,
-			.settingShaderBlockPrevKey = settingShaderBlockPrevKey,
-			.settingShaderBlockNextKey = settingShaderBlockNextKey,
 			.settingCSEditorToggleKey = settingCSEditorToggleKey,
 			.settingScreenshotKey = settingScreenshotKey,
 			.settingEffects11ToggleKey = settingEffects11ToggleKey,
-			.settingEffects11EditorKey = settingEffects11EditorKey },
+			.settingEffects11EditorKey = settingEffects11EditorKey,
+			.settingDiagnosticCaptureKey = settingDiagnosticCaptureKey },
 		.drawDisableAtBoot = [this]() { DrawDisableAtBootSettings(); }
 	};
 
@@ -1045,7 +1027,7 @@ void Menu::DrawDisableAtBootSettings()
 	const std::string query(disableAtBootSearch.data());
 	std::vector<std::pair<std::string, std::string>> entries;  // display name, short name
 	for (auto* feature : Feature::GetFeatureList()) {
-		if (feature->IsHiddenUnreleased() || !Util::FeatureMatchesSearch(feature, query))
+		if (feature->IsAlwaysEnabled() || feature->IsHiddenUnreleased() || !Util::FeatureMatchesSearch(feature, query))
 			continue;
 		const std::string shortName(feature->GetShortName());
 		if (disableAtBootDisabledOnly && !(disabledFeatures.contains(shortName) && disabledFeatures[shortName]))
@@ -1075,65 +1057,18 @@ void Menu::DrawDisableAtBootSettings()
 	ImGui::EndTable();
 }
 
-/**
- * @brief Main overlay rendering coordinator
- *
- * Delegates all overlay rendering to OverlayRenderer while providing necessary
- * callbacks for input processing, settings rendering, and key mapping. This method
- * serves as the bridge between Menu's state and the extracted overlay rendering logic.
- *
- * Handles input event processing, shader compilation status, feature overlays,
- * A/B testing, and ImGui frame management through the specialized renderer component.
- */
 void Menu::DrawOverlay()
 {
 	// Only process reloads when ImGui is NOT in an active frame
 	ImGuiContext* ctx = ImGui::GetCurrentContext();
 	bool canReload = ctx && !ctx->WithinFrameScope && ctx->WithinEndChildID == 0;
 
-	if (auto& atlas = MenuFonts::GetAtlasState(); !open && atlas.wantsFontPreviewAtlas) {
-		atlas.wantsFontPreviewAtlas = false;
-		atlas.pendingFontReload = true;
+	if (canReload) {
+		Util::IconLoader::UpdateReload(*this);
+		Util::CursorLoader::UpdateReload(*this, pendingCursorReload);
 	}
 
-	// Deferred font reload, before any ImGui operation: the safest place to modify the font atlas.
-	// The flag stays set on failure, so it retries next frame.
-	if (MenuFonts::GetAtlasState().pendingFontReload && canReload) {
-		if (ThemeManager::ReloadFont(*this, MenuFonts::GetAtlasState().cachedFontSize))
-			MenuFonts::GetAtlasState().pendingFontReload = false;
-		else
-			logger::warn("Menu::DrawOverlay() - Font reload failed, will retry next frame");
-	}
-
-	// Deferred icon reload, before rendering
-	if (Util::IconLoader::PendingReload() && canReload) {
-		if (Util::IconLoader::InitializeMenuIcons(this))
-			Util::IconLoader::PendingReload() = false;
-		else
-			logger::warn("Menu::DrawOverlay() - Icon reload failed, will retry next frame");
-	}
-
-	if (pendingCursorReload && canReload) {
-		static Util::OnceFlag loggedCursorReloadRetry;
-		if (Util::CursorLoader::Reload(this)) {
-			pendingCursorReload = false;
-			loggedCursorReloadRetry.Reset();
-		} else if (loggedCursorReloadRetry.First()) {
-			logger::warn("Menu::DrawOverlay() - Cursor reload deferred (will retry when ready)");
-		}
-	}
-
-	OverlayRenderer::RenderOverlay(
-		*this,
-		[this]() { ProcessInputEventQueue(); },
-		[this]() { DrawSettings(); },
-		[](std::vector<InputCombo> keys) -> const char* {
-			static std::string result_cache;
-			result_cache = Util::Input::KeyIdToString(keys);
-			return result_cache.c_str();
-		},
-		MenuFonts::GetAtlasState().cachedFontSize,
-		ThemeManager::ResolveFontSize(*this));
+	OverlayRenderer::RenderOverlay(*this);
 }
 
 /** @brief The CS Editor key derived from the menu key: Shift plus its base key; empty when the menu key already uses Shift or has no base key. */
@@ -1172,6 +1107,15 @@ static std::vector<InputCombo> DeriveCSEditorKey(const std::vector<InputCombo>& 
  */
 void Menu::ProcessInputEventQueue()
 {
+	// Outside the lock, as a task may post another.
+	std::vector<std::function<void()>> tasks;
+	{
+		std::unique_lock<std::shared_mutex> mutex(_inputEventMutex);
+		tasks.swap(_uiTasks);
+	}
+	for (auto& task : tasks)
+		task();
+
 	std::unique_lock<std::shared_mutex> mutex(_inputEventMutex);
 	ImGuiIO& io = ImGui::GetIO();
 	for (auto& event : _keyEventQueue) {
@@ -1200,19 +1144,21 @@ void Menu::ProcessInputEventQueue()
 		if (event.device == RE::INPUT_DEVICE::kKeyboard) {
 			uint32_t key = Util::Input::DIKToVK(event.keyCode);
 			logger::trace("Detected key code {} ({})", event.keyCode, key);
+			// The layout is per thread, and the player switches the window thread's.
 			if (key == event.keyCode)
-				key = MapVirtualKeyEx(event.keyCode, MAPVK_VSC_TO_VK_EX, GetKeyboardLayout(0));
+				key = MapVirtualKeyEx(event.keyCode, MAPVK_VSC_TO_VK_EX, GetKeyboardLayout(GetWindowThreadProcessId(Util::GameWindow(), nullptr)));
 
 			const bool wasCapturingHotkey = IsCapturingHotkeyInput();
 
 			// Dispatch bound hotkey actions for `key`. Combo bindings (modifier + key)
-			// fire on key-down for responsiveness; single-key bindings fire on key-up.
+			// and actions marked onPress fire on key-down for responsiveness; other single-key bindings fire on key-up.
 			bool effects11EditorToggled = false;
-			auto dispatchHotkeyActions = [this, key, &effects11EditorToggled](bool combosOnly) {
+			auto dispatchHotkeyActions = [this, key, &effects11EditorToggled](bool keyDown) {
 				struct KeyAction
 				{
 					std::vector<InputCombo>& settingKey;
 					std::function<void()> action;
+					bool onPress = false;
 				};
 				auto shaderCache = globals::shaderCache;
 				KeyAction keyActions[] = {
@@ -1229,10 +1175,8 @@ void Menu::ProcessInputEventQueue()
 							 HomePageRenderer::MarkFirstTimeSetupComplete();
 						 }
 					 } },
-					{ settings.SkipCompilationKey, [this, shaderCache]() { if (!ShouldSwallowInput() && shaderCache->IsCompiling()) shaderCache->SetBackgroundCompilation(true); } },
-					{ settings.EffectToggleKey, [shaderCache]() { shaderCache->SetEnabled(!shaderCache->IsEnabled()); } },
-					{ settings.ShaderBlockPrevKey, [this, shaderCache]() { if (settings.EnableShaderBlocking) shaderCache->IterateShaderBlock(); } },
-					{ settings.ShaderBlockNextKey, [this, shaderCache]() { if (settings.EnableShaderBlocking) shaderCache->IterateShaderBlock(false); } },
+					// Also skips DCLF's startup pipeline step, whose builds go on in the background.
+					{ settings.SkipCompilationKey, [this, shaderCache]() { if (!ShouldSwallowInput() && (shaderCache->IsCompiling() || globals::features::drawcallLimitFix.GetPipelinePrecompileProgress().pending)) shaderCache->backgroundCompilation = true; } },
 					{ settings.OverlayToggleKey, []() { auto& overlay = globals::features::performanceOverlay; if (overlay.loaded) overlay.SetShowInOverlay(!overlay.IsOverlayVisible()); } },
 					{ settings.CSEditorToggleKey, []() {
 						 auto* ew = EditorWindow::GetSingleton();
@@ -1262,13 +1206,15 @@ void Menu::ProcessInputEventQueue()
 							 effects11EditorToggled = true;
 						 }
 					 } },
+					// On press: the problem may be gone by the time the key is released.
+					{ settings.DiagnosticCaptureKey, &CaptureControls::RequestNow, true },
 				};
 				// RenderDoc's capture key is a single, unmodified key; only consider it on key-up.
-				if (!combosOnly && globals::features::renderDoc.HandleCaptureHotkey(key))
+				if (!keyDown && globals::features::renderDoc.HandleCaptureHotkey(key))
 					return true;
 				for (const auto& ka : keyActions) {
-					const bool isCombo = ka.settingKey.size() > 1;
-					if (isCombo == combosOnly && InputCombo::MatchesKeyboardCombo(ka.settingKey, key)) {
+					const bool firesOnPress = ka.onPress || ka.settingKey.size() > 1;
+					if (firesOnPress == keyDown && InputCombo::MatchesKeyboardCombo(ka.settingKey, key)) {
 						ka.action();
 						return true;
 					}
@@ -1295,14 +1241,12 @@ void Menu::ProcessInputEventQueue()
 							 settings.CSEditorToggleKey = DeriveCSEditorKey(keys);
 					 } },
 					{ &settings.SkipCompilationKey, &settingSkipCompilationKey, [this](std::vector<InputCombo> keys) { settings.SkipCompilationKey = keys; settingSkipCompilationKey = false; } },
-					{ &settings.EffectToggleKey, &settingsEffectsToggle, [this](std::vector<InputCombo> keys) { settings.EffectToggleKey = keys; settingsEffectsToggle = false; } },
 					{ &settings.OverlayToggleKey, &settingOverlayToggleKey, [this](std::vector<InputCombo> keys) { settings.OverlayToggleKey = keys; settingOverlayToggleKey = false; } },
-					{ &settings.ShaderBlockPrevKey, &settingShaderBlockPrevKey, [this](std::vector<InputCombo> keys) { settings.ShaderBlockPrevKey = keys; settingShaderBlockPrevKey = false; } },
-					{ &settings.ShaderBlockNextKey, &settingShaderBlockNextKey, [this](std::vector<InputCombo> keys) { settings.ShaderBlockNextKey = keys; settingShaderBlockNextKey = false; } },
 					{ &settings.CSEditorToggleKey, &settingCSEditorToggleKey, [this](std::vector<InputCombo> keys) { settings.CSEditorToggleKey = keys; settingCSEditorToggleKey = false; } },
 					{ &settings.ScreenshotKey, &settingScreenshotKey, [this](std::vector<InputCombo> keys) { settings.ScreenshotKey = keys; settingScreenshotKey = false; } },
 					{ &settings.Effects11ToggleKey, &settingEffects11ToggleKey, [this](std::vector<InputCombo> keys) { settings.Effects11ToggleKey = keys; settingEffects11ToggleKey = false; } },
 					{ &settings.Effects11EditorKey, &settingEffects11EditorKey, [this](std::vector<InputCombo> keys) { settings.Effects11EditorKey = keys; settingEffects11EditorKey = false; } },
+					{ &settings.DiagnosticCaptureKey, &settingDiagnosticCaptureKey, [this](std::vector<InputCombo> keys) { settings.DiagnosticCaptureKey = keys; settingDiagnosticCaptureKey = false; } },
 				};
 				// Single-key hotkeys fire on key-up; skip them if this key's key-down was already consumed,
 				// even if that press closed the popup that owned it. Every release clears the record.
@@ -1377,7 +1321,7 @@ void Menu::ProcessInputEventQueue()
 					}
 				}
 			} else if (event.IsDown() && !wasCapturingHotkey) {
-				// Fire combo hotkeys on the key-down transition so they respond on
+				// Fire combo and onPress hotkeys on the key-down transition so they respond on
 				// press rather than release. IsDown() (not IsPressed()) ensures we
 				// trigger only once instead of every frame the key is held.
 				if (dispatchHotkeyActions(true) || setupPopupOwnsKey)
@@ -1389,12 +1333,13 @@ void Menu::ProcessInputEventQueue()
 			// Don't forward hotkey events to ImGui when input is captured (prevents e.g. End key scrolling the feature list)
 			// SkipCompilationKey (ESC) is excluded — ESC must reach ImGui for menu/dialog close.
 			const std::vector<InputCombo>* hotkeys[] = {
-				&settings.ToggleKey, &settings.EffectToggleKey,
-				&settings.OverlayToggleKey, &settings.ShaderBlockPrevKey, &settings.ShaderBlockNextKey,
+				&settings.ToggleKey,
+				&settings.OverlayToggleKey,
 				&settings.CSEditorToggleKey,
 				&settings.ScreenshotKey,
 				&settings.Effects11ToggleKey,
-				&settings.Effects11EditorKey
+				&settings.Effects11EditorKey,
+				&settings.DiagnosticCaptureKey
 			};
 			bool isHotkey = ShouldSwallowInput() && std::any_of(std::begin(hotkeys), std::end(hotkeys),
 														[key](const auto* combo) { return InputCombo::MatchesKeyboardCombo(*combo, key); });
@@ -1433,9 +1378,9 @@ void Menu::RecordDirectInputWheelDelta(std::int32_t delta)
 
 bool Menu::IsCapturingHotkeyInput() const
 {
-	return settingToggleKey || settingSkipCompilationKey || settingsEffectsToggle ||
-	       settingOverlayToggleKey || settingShaderBlockPrevKey || settingShaderBlockNextKey || settingCSEditorToggleKey || settingScreenshotKey || settingEffects11ToggleKey ||
-	       settingEffects11EditorKey;
+	return settingToggleKey || settingSkipCompilationKey ||
+	       settingOverlayToggleKey || settingCSEditorToggleKey || settingScreenshotKey || settingEffects11ToggleKey ||
+	       settingEffects11EditorKey || settingDiagnosticCaptureKey;
 }
 
 void Menu::addToEventQueue(KeyEvent e)
@@ -1444,15 +1389,25 @@ void Menu::addToEventQueue(KeyEvent e)
 	_keyEventQueue.emplace_back(e);
 }
 
-void Menu::OnFocusChanged()
+void Menu::PublishInputState()
 {
+	publishedSwallow.store(ShouldSwallowInput(), std::memory_order_release);
+	publishedFlying.store(IsPreviewFlying(), std::memory_order_release);
+	publishedSettingsDrawn.store(std::exchange(settingsDrawnThisFrame, false), std::memory_order_release);
+}
+
+void Menu::UpdateGameSide()
+{
+	SyncVanityCamera();
+	// A focus change waits until the settings window shows.
+	if (!publishedSettingsDrawn.load(std::memory_order_acquire) || !focusChanged.exchange(false, std::memory_order_acq_rel))
+		return;
 	// Solves the alt+tab stuck issue, but disables tab after tabbing back in.
 	if (const auto& inputMgr = RE::BSInputDeviceManager::GetSingleton()) {
 		if (const auto& device = inputMgr->GetKeyboard())
 			device->ClearInputState();
 	}
-	// Allows tab to work again after alt+tabbing back in.
-	ImGui::GetIO().ClearInputKeys();
+	imguiKeysReset.store(true, std::memory_order_release);
 }
 
 void Menu::ProcessInputEvents(RE::InputEvent* const* a_events)
@@ -1492,10 +1447,10 @@ bool Menu::ShouldSwallowInput()
 
 void Menu::SyncVanityCamera()
 {
-	const bool wantDisabled = ShouldSwallowInput();
+	const bool wantDisabled = SwallowsGameInput();
 	static RE::Setting* setting = nullptr;
 	if (!setting)
-		setting = RE::GetINISetting("fAutoVanityModeDelay:Camera");
+		setting = CS_ENGINE_READ(Ini, RE::GetINISetting("fAutoVanityModeDelay:Camera"));
 	if (!setting)
 		return;
 
@@ -1531,6 +1486,22 @@ void Menu::RecordRecentFeature(const std::string& shortName)
 void Menu::Open()
 {
 	open = true;
+}
+
+void Menu::RequestOpen(bool a_open)
+{
+	PostUiTask([this, a_open] {
+		if (a_open)
+			Open();
+		else
+			Close();
+	});
+}
+
+void Menu::PostUiTask(std::function<void()> a_task)
+{
+	std::unique_lock<std::shared_mutex> mutex(_inputEventMutex);
+	_uiTasks.push_back(std::move(a_task));
 }
 
 void Menu::Close()

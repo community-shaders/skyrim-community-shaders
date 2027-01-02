@@ -7,26 +7,29 @@ This file provides guidance for AI assistants working with the Skyrim Community 
 **For development guidance, see `.claude/CLAUDE.md`** which covers:
 
 - Build wrappers and shader validation
+- The render engine's rules in short, and which guide to read for each task
 - Feature layout and SE/AE runtime targeting (CommonLibSSE-NG)
 - Feature release stages (Alpha / Beta / Unreleased) and versioning
-- Project conventions (D3D11 resource naming, UI constants, i18n)
+- Project conventions (resource naming, UI constants, i18n)
 - Commit and branch rules
+
+**Before changing code that runs in a frame**, read `docs/development/engine-rules.md`.
 
 ## Quick Reference
 
 ### Project Type
 
-SKSE plugin providing advanced DirectX 11 graphics modifications for Skyrim SE/AE.
+SKSE plugin providing advanced graphics modifications for Skyrim SE/AE. It draws the game through OpenRenderGraph (ORG), on Vulkan (the default) or D3D12. There is no D3D11 device: the engine's D3D11 objects are handles of ours. VR is not supported.
 
 ### Essential Commands
 
 - **Build**: `./BuildRelease.bat [PRESET]` (WSL: use `powershell.exe -Command`)
-- **Shader Test**: `hlslkit-compile --shader-dir [target]` (install via pip first)
+- **Shader Test**: `python tools/validate-shaders.py --from-source --filter <regex>`
 - **Feature Access**: `globals::features::*` namespace
 
 ### Build Options
 
-**Presets**: `ALL` (universal SE/AE, default), `ALL-VS2022`, `ALL-DEBUG`, `Dev-Fast`, `PR` (see `CMakePresets.json`)
+**Presets**: `ALL` (universal SE/AE, default), `ALL-VS2022`, `ALL-DEBUG`, `Dev-Fast`, `PR`, `Release` (see `CMakePresets.json`)
 
 **CMake Options** (set in user preset):
 
@@ -55,3 +58,7 @@ AI-based training, scraping, and other automated or human reuse do not waive the
 **Key Focus**: Performance impact awareness, runtime compatibility (SE/AE), complete working solutions, DirectX/HLSL best practices.
 
 For detailed explanations, examples, and comprehensive guidance, refer to `.claude/CLAUDE.md`.
+
+### Shader Rule: No Equality-`||` Guards
+
+Never guard an early `return`, `continue`, `break` or `discard` in a shader with an `||` of equality tests, or an `&&` of inequality tests: AMD's compiler for RDNA2 builds it wrong. `docs/development/shader-rules.md` shows what to write instead. Rewrite any such guard you find.

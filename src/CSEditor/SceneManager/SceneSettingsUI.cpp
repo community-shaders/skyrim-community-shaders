@@ -1155,10 +1155,10 @@ std::optional<SceneSettingsManager::SceneContextId> SceneSettingsUI::ResolveCurr
 		return SceneSettingsManager::SceneContextId{ .type = Interior };
 	case Weather:
 		{
-			auto* sky = globals::game::sky;
-			if (!sky || !sky->currentWeather)
+			const auto* captured = SceneSettingsManager::CapturedContext();
+			if (!captured || !captured->currentWeatherId)
 				return std::nullopt;
-			return SceneSettingsManager::SceneContextId{ .type = Weather, .weatherId = sky->currentWeather->GetFormID() };
+			return SceneSettingsManager::SceneContextId{ .type = Weather, .weatherId = captured->currentWeatherId };
 		}
 	default:
 		{

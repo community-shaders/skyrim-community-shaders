@@ -5,6 +5,7 @@
 #include "Globals.h"
 #include "RE/B/BSShaderManager.h"
 #include "RE/N/NiSourceTexture.h"
+#include "Snapshot/EngineReads.h"
 #include "Utils/UI.h"
 
 #include <cmath>
@@ -242,7 +243,7 @@ void PrecipitationWidget::SaveSettings()
 	SaveSettingsToJson();
 }
 
-void PrecipitationWidget::ApplyChanges()
+void PrecipitationWidget::ApplyChanges(Settings& settings)
 {
 	if (!precipitation)
 		return;
@@ -279,7 +280,7 @@ void PrecipitationWidget::ApplyLiveParticleTexture(const std::string& path)
 		return;
 	}
 
-	auto* sky = globals::game::sky;
+	auto* sky = CS_ENGINE_READ(Sky, globals::game::sky);
 	if (!sky || !sky->precip)
 		return;
 
@@ -313,12 +314,9 @@ void PrecipitationWidget::RevertChanges()
 {
 	settings = vanillaSettings;
 	strncpy_s(textureBuffer, sizeof(textureBuffer), settings.particleTexture.c_str(), _TRUNCATE);
-	lastAppliedTexture.clear();
-	lastAppliedPrecip.reset();
-	lastInvalidTexture.clear();
 	lastCheckedBuffer.clear();
 	lastCheckedExists = false;
-	ApplyChanges();
+	RequestApply();
 }
 
 std::vector<Widget::SearchResult> PrecipitationWidget::CollectSearchableSettings() const

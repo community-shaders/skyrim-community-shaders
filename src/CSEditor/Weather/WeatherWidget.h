@@ -2,6 +2,7 @@
 
 #include "../Widget.h"
 #include "DALCSettings.h"
+#include "Utils/FileLane.h"
 
 using TESWeather = RE::TESWeather;
 using ColorTypes = TESWeather::ColorTypes;
@@ -91,8 +92,13 @@ public:
 		CaptureVanillaSettings();
 	}
 
-	// Null entries cache failed loads until the cache is cleared.
-	std::map<std::string, winrt::com_ptr<ID3D11ShaderResourceView>> cloudTextureCache;
+	/** @brief Null while it is read, and after a failed read until the cache is cleared. */
+	struct CloudPreview
+	{
+		winrt::com_ptr<ID3D11ShaderResourceView> srv;
+		Util::FileRead<winrt::com_ptr<ID3D11ShaderResourceView>> read;
+	};
+	std::map<std::string, CloudPreview> cloudTextureCache;
 
 	/** @brief Renders the full weather editor UI with tabs for properties, DALC, atmosphere, clouds, fog, and records. */
 	void DrawWidget() override;
@@ -118,14 +124,13 @@ public:
 	/** @brief Whether the editor lets weathers inherit and this one has a parent to inherit from. */
 	bool InheritsFromParent() const;
 
-	/** @brief Writes the current widget settings into the game's TESWeather data. */
-	void SetWeatherValues();
+	void ApplyChanges(Settings& settings) override;
 
 	/** @brief Reads the game's TESWeather data into the widget settings. */
 	void LoadWeatherValues();
 
-	/** @brief Applies the current settings to the game's weather form. */
-	void ApplyChanges() override;
+	/** @brief Also reinitializes the weather when a form reference changed, and hands inherited values to the children. */
+	void RequestApply() override;
 
 	/** @brief Reverted form references are only read when the weather reinitializes. */
 	void RevertChanges() override

@@ -9,6 +9,7 @@
 #include "SceneRenderer/Extensions/SceneResources.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 #include "SceneRenderer/Gpu/PooledBackings.h"
+#include "SceneRenderer/Observe/DrawEvents.h"
 #include "SceneRenderer/Render/Internal.h"
 #include "SceneRenderer/Render/Readback/FoliageDemand.h"
 #include "SceneRenderer/Render/Resources/FoliageLayout.h"

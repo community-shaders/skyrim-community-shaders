@@ -8,6 +8,7 @@
 
 #include "AdvancedSettingsRenderer.h"
 #include "CSEditor/Browser/BrowserWidgets.h"
+#include "CaptureControls.h"
 #include "FeatureListRenderer.h"
 #include "FontAtlasState.h"
 #include "Fonts.h"
@@ -50,6 +51,8 @@ namespace
 				} },
 		Section{ Ids::kKeybindings, Group::General, false, [](PageState& state) { SettingsTabRenderer::RenderKeybindingsSection(state.keys); } },
 		Section{ Ids::kLanguage, Group::General, false, [](PageState&) { SettingsTabRenderer::RenderLanguageSection(); } },
+		Section{ Ids::kSimulation, Group::General, false, [](PageState&) { AdvancedSettingsRenderer::RenderSimulationSection(); } },
+		Section{ Ids::kCapture, Group::General, false, [](PageState&) { CaptureControls::Draw(); } },
 		Section{ Ids::kTheme, Group::Appearance, true, [](PageState&) { SettingsTabRenderer::RenderThemesSection(); } },
 		Section{ Ids::kFonts, Group::Appearance, true, [](PageState&) { SettingsTabRenderer::RenderFontsSection(); } },
 		Section{ Ids::kColors, Group::Appearance, true, [](PageState&) { SettingsTabRenderer::RenderColorsSection(); } },
@@ -58,7 +61,6 @@ namespace
 		Section{ Ids::kDeveloper, Group::Advanced, false, [](PageState&) { AdvancedSettingsRenderer::RenderDeveloperSection(); } },
 		Section{ Ids::kLogging, Group::Advanced, false, [](PageState&) { AdvancedSettingsRenderer::RenderLoggingSection(); } },
 		Section{ Ids::kShaderDebug, Group::Advanced, false, [](PageState&) { AdvancedSettingsRenderer::RenderShaderDebugSection(); } },
-		Section{ Ids::kActiveShaders, Group::Advanced, false, [](PageState&) { AdvancedSettingsRenderer::RenderActiveShadersSection(); } },
 		Section{ Ids::kTesting, Group::Advanced, false, [](PageState&) { AdvancedSettingsRenderer::RenderTestingSection(); } },
 		Section{ Ids::kDisableAtBoot, Group::Advanced, false, [](PageState& state) {
 					if (state.drawDisableAtBoot)
@@ -98,6 +100,10 @@ namespace
 			return T("menu.settings.tab_keybindings", "Keybindings");
 		if (id == Ids::kLanguage)
 			return T("menu.settings.section_language", "Language");
+		if (id == Ids::kSimulation)
+			return T("menu.settings.nav_simulation", "Simulation");
+		if (id == Ids::kCapture)
+			return T("menu.settings.nav_capture", "Diagnostic Capture");
 		if (id == Ids::kTheme)
 			return T("menu.settings.nav_theme", "Theme");
 		if (id == Ids::kFonts)
@@ -114,8 +120,6 @@ namespace
 			return T("menu.advanced.tab_logging", "Logging");
 		if (id == Ids::kShaderDebug)
 			return T("menu.advanced.tab_shader_debug", "Shader Debug");
-		if (id == Ids::kActiveShaders)
-			return T("menu.advanced.active_shaders", "Active Shaders");
 		if (id == Ids::kTesting)
 			return T("menu.advanced.tab_testing", "Testing");
 		if (id == Ids::kDisableAtBoot)
@@ -127,11 +131,15 @@ namespace
 	const char* GetSectionDescription(std::string_view id)
 	{
 		if (id == Ids::kShadersCache)
-			return T("menu.settings.desc_shaders_cache", "Whether Community Shaders replaces the game's shaders, how compiled shaders are cached, and how many threads compile them.");
+			return T("menu.settings.desc_shaders_cache", "How compiled shaders are cached.");
 		if (id == Ids::kKeybindings)
 			return T("menu.settings.desc_keybindings", "Keys that open the menu and editors, toggle overlays, take screenshots and drive debugging.");
 		if (id == Ids::kLanguage)
 			return T("menu.settings.desc_language", "The language of the Community Shaders menu.");
+		if (id == Ids::kSimulation)
+			return T("menu.settings.desc_simulation", "How often the game steps non-player characters and the world, apart from your own character, camera and menus.");
+		if (id == Ids::kCapture)
+			return T("menu.settings.desc_capture", "Records a problem while it is visible into one zip to send to the developer.");
 		if (id == Ids::kTheme)
 			return T("menu.settings.desc_theme", "Pick a theme preset, or save the current look as your own theme.");
 		if (id == Ids::kFonts)
@@ -141,15 +149,13 @@ namespace
 		if (id == Ids::kStyling)
 			return T("menu.settings.desc_styling", "Animations, layout, spacing and rounding, and the surfaces behind cards, toasts and panels.");
 		if (id == Ids::kHeaderEffects)
-			return T("menu.settings.desc_header_effects", "The header's icons and layout, the status bar, and effects such as background blur and menu fade.");
+			return T("menu.settings.desc_header_effects", "The header's icons and layout, the status bar, and the menu fade.");
 		if (id == Ids::kDeveloper)
 			return T("menu.advanced.desc_developer", "Developer mode, shader compiler flags and build statistics, for working on Community Shaders itself.");
 		if (id == Ids::kLogging)
 			return T("menu.advanced.desc_logging", "How much goes into CommunityShaders.log, extra shader defines, and quick access to the logs.");
 		if (id == Ids::kShaderDebug)
-			return T("menu.advanced.desc_shader_debug", "Choose which game shaders Community Shaders replaces, to compare against vanilla or isolate a problem.");
-		if (id == Ids::kActiveShaders)
-			return T("menu.advanced.desc_active_shaders", "Shaders drawn in the last second. Click a row to block that shader, right-click to copy its details.");
+			return T("menu.advanced.desc_shader_debug", "A viewer for the textures of the frame, to find where a rendering problem starts.");
 		if (id == Ids::kTesting)
 			return T("menu.advanced.desc_testing", "A/B comparisons and test setups for checking changes in game.");
 		if (id == Ids::kDisableAtBoot)

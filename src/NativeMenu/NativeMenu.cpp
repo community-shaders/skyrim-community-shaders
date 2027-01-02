@@ -5,20 +5,41 @@
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
+#include "Menu.h"
 #include "State.h"
+
+#include <atomic>
 
 namespace NativeMenu
 {
+	namespace
+	{
+		std::atomic<std::uint32_t> g_unfinishedSaves{ 0 };  // posted, or running on the ImGui frame's thread
+	}
+
 	void __stdcall CommitAndSave(float)
 	{
-		if (auto* state = globals::state)
-			state->Save();
+		if (!globals::state || !globals::menu)
+			return;
+		// A save lifts the scene's values off the features and puts them back, which only the thread that draws the ImGui frame may do.
+		g_unfinishedSaves.fetch_add(1, std::memory_order_acq_rel);
+		globals::menu->PostUiTask([] {
+			globals::state->Save();
+			g_unfinishedSaves.fetch_sub(1, std::memory_order_acq_rel);
+		});
+	}
+
+	void FinishSaves()
+	{
+		if (g_unfinishedSaves.load(std::memory_order_acquire) == 0)
+			return;
+		globals::state->Save();
 	}
 
 	bool IsFeatureEditable(const std::string& featureShortName)
 	{
 		auto* sceneSettingsManager = globals::sceneSettingsManager;
-		return !sceneSettingsManager || !sceneSettingsManager->IsFeatureSceneControlled(featureShortName);
+		return !sceneSettingsManager || !sceneSettingsManager->IsFeatureSceneControlledInGameMenu(featureShortName);
 	}
 
 	void RegisterRows(const char* tab, const std::vector<Row>& rows)

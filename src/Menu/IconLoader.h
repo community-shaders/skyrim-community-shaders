@@ -78,13 +78,18 @@ namespace Util
 		[[nodiscard]] bool& PendingReload();
 
 		/**
-		 * @brief Loads all menu icon textures including theme-specific overrides.
+		 * @brief Render thread, between ImGui frames. Starts the reload PendingReload asks for on a worker, and swaps the icons once
+		 * it is done. The menu shows the last icons until then.
+		 */
+		void UpdateReload(Menu& menu);
+
+		/**
+		 * @brief Loads all menu icon textures at once, for the menu's setup.
 		 *
-		 * Releases any previously loaded icon textures, then loads the full set of
-		 * action icons, category icons, and the logo from the base icon directory.
+		 * Loads the action icons, category icons and the logo: the active theme's
+		 * own picture if its folder has one, else the one from the icon directory.
 		 * Falls back from monochrome to colored variants when a monochrome icon is
-		 * missing. After loading base icons, applies any theme-specific overrides
-		 * from the active theme directory.
+		 * missing.
 		 *
 		 * @param menu Pointer to the Menu instance (theme settings / paths).
 		 * @return true if at least one icon was loaded successfully, false otherwise.

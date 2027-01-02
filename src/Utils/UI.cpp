@@ -14,8 +14,8 @@
 #include "Menu/Icons/helpers/IconFonts.h"
 #include "Menu/MenuIcons.h"
 #include "Menu/ThemeManager.h"
-#include "PerfUtils.h"
 #include "ShaderCache.h"
+#include "Snapshot/CoreFrame.h"
 #include "State.h"
 #include "Utils/UIAnim.h"
 #include "Utils/UISurface.h"
@@ -48,7 +48,15 @@
 #include <mutex>
 #include <numbers>
 #include <sstream>
+#if defined(__clang__) && defined(_MSC_VER)
+#	pragma push_macro("__cpuid")
+#	undef __cpuid
+#	define __cpuid(regs, leaf) __cpuidex(regs, leaf, 0)
+#endif
 #include <stb_image.h>
+#if defined(__clang__) && defined(_MSC_VER)
+#	pragma pop_macro("__cpuid")
+#endif
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -94,6 +102,11 @@ namespace Util
 
 		g_lastWindowWidth = rect.right;
 		g_lastWindowHeight = rect.bottom;
+	}
+
+	ImVec2 GetScreenScaleRatio()
+	{
+		return g_screenScaleRatio;
 	}
 
 	void UpdateImGuiInput(HWND hwnd, float bufferWidth, float bufferHeight)
@@ -214,30 +227,19 @@ namespace Util
 		return editorID && std::ranges::any_of(a_list, [editorID](const std::string& listed) { return !_stricmp(listed.c_str(), editorID); });
 	}
 
-	bool WorldspaceListEditor(std::vector<std::string>& a_list, std::mutex& a_mutex)
+	bool WorldspaceListEditor(std::vector<std::string>& a_list)
 	{
-		std::vector<std::string> list;
-		{
-			const std::scoped_lock lock(a_mutex);
-			list = a_list;
-		}
-		const auto commit = [&] {
-			const std::scoped_lock lock(a_mutex);
-			a_list = std::move(list);
-			return true;
-		};
-
 		std::optional<size_t> removed;
 		if (ImGui::BeginTable("##WorldspaceList", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
 			ImGui::TableSetupColumn(T("ui.worldspace_list.editor_id", "Worldspace Editor ID"), ImGuiTableColumnFlags_WidthStretch);
 			ImGui::TableSetupColumn("##Remove", ImGuiTableColumnFlags_WidthFixed);
 			ImGui::TableHeadersRow();
-			for (size_t i = 0; i < list.size(); ++i) {
+			for (size_t i = 0; i < a_list.size(); ++i) {
 				// By index, since a hand-edited list may hold duplicates
 				ImGui::PushID(static_cast<int>(i));
 				ImGui::TableNextRow();
 				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(list[i].c_str());
+				ImGui::TextUnformatted(a_list[i].c_str());
 				ImGui::TableNextColumn();
 				if (ImGui::SmallButton("X"))
 					removed = i;
@@ -247,18 +249,18 @@ namespace Util
 			ImGui::EndTable();
 		}
 		if (removed) {
-			list.erase(list.begin() + *removed);
-			return commit();
+			a_list.erase(a_list.begin() + *removed);
+			return true;
 		}
 
-		const auto player = RE::PlayerCharacter::GetSingleton();
-		const auto worldspace = player ? player->GetWorldspace() : nullptr;
+		// The menu's draw holds the game's forms (OverlayRenderer::RenderOverlay).
+		const auto* worldspace = Snapshot::Core().worldspace;
 		const std::string editorID = worldspace && worldspace->GetFormEditorID() ? worldspace->GetFormEditorID() : "";
-		auto addGuard = DisableGuard(editorID.empty() || IsWorldspaceListed(list, worldspace));
+		auto addGuard = DisableGuard(editorID.empty() || IsWorldspaceListed(a_list, worldspace));
 		const auto addLabel = I18n::GetSingleton()->Format("ui.worldspace_list.add_current", { { "name", editorID.empty() ? std::string("-") : editorID } }, "Add Current Worldspace ({name})");
 		if (Button(addLabel.c_str())) {
-			list.push_back(editorID);
-			return commit();
+			a_list.push_back(editorID);
+			return true;
 		}
 		return false;
 	}
@@ -837,7 +839,8 @@ namespace Util
 			if (shaderCache->IsDiskCache()) {
 				shaderCache->DeleteDiskCache();
 			}
-			shaderCache->ClearContentStore();
+			// Written whether the disk cache is on or not.
+			shaderCache->DeletePipelineCaches();
 			shaderCache->SetRecachePending(true);
 		}
 	}
@@ -892,20 +895,6 @@ namespace Util
 				"%s", T("ui.clear_cache_explainer",
 						  "The shader cache is the collection of compiled shaders that replace the vanilla shaders at runtime. "
 						  "The disk cache is a copy of those compiled shaders kept on disk."));
-			if (globals::shaderCache) {
-				// Measured once when the popup opens, since it walks the store directory.
-				static std::optional<SIE::ShaderCache::ContentStoreUsage> storeUsage;
-				if (ImGui::IsWindowAppearing() || !storeUsage)
-					storeUsage = globals::shaderCache->GetContentStoreUsage();
-				if (storeUsage->blobs > 0) {
-					ImGui::Spacing();
-					ImGui::TextWrapped("%s", I18n::GetSingleton()->Format("ui.clear_cache_store_note",
-																	 { { "count", std::to_string(storeUsage->blobs) },
-																		 { "size", std::format("{:.0f}", static_cast<double>(storeUsage->bytes) / (1024.0 * 1024.0)) } },
-																	 "This also deletes the persistent shader store ({count} shaders, {size} MB).")
-												 .c_str());
-				}
-			}
 			ImGui::Spacing();
 			ImGui::Spacing();
 			ImGui::Separator();
@@ -1078,6 +1067,67 @@ namespace Util
 		if (retval && !SceneWidgetInterceptor::IsArmed())
 			(*data) = percentageData / kPercentageScale;
 		return retval;
+	}
+
+	namespace
+	{
+		/** @brief Draws a control over a copy of a_setting held as Shown, and sets the setting on an edit. */
+		template <class Shown, class T, class Draw>
+		bool EditSettingCopy(CS::Setting<T>& a_setting, Draw&& a_draw)
+		{
+			// The control binds a copy, so name the setting it stands for or scene authoring misses it.
+			SceneWidgetInterceptor::ProxyScope sceneProxy(a_setting.Raw(), 1.0f);
+			Shown shown = static_cast<Shown>(a_setting.Get());
+			const bool changed = a_draw(shown);
+			// A scene replica edits its scene entry, not the setting.
+			if (changed && !SceneWidgetInterceptor::IsArmed()) {
+				if constexpr (std::is_unsigned_v<T> && std::is_signed_v<Shown>)
+					a_setting.Set(static_cast<T>(std::max<Shown>(shown, 0)));
+				else
+					a_setting.Set(static_cast<T>(shown));
+			}
+			return changed;
+		}
+	}
+
+	bool Checkbox(const char* label, CS::Setting<bool>& setting)
+	{
+		return EditSettingCopy<bool>(setting, [&](bool& a_value) { return ImGui::Checkbox(label, &a_value); });
+	}
+
+	bool Checkbox(const char* label, CS::Setting<std::uint32_t>& setting)
+	{
+		return EditSettingCopy<bool>(setting, [&](bool& a_value) { return ImGui::Checkbox(label, &a_value); });
+	}
+
+	bool SliderInt(const char* label, CS::Setting<int>& setting, int min, int max, const char* format, ImGuiSliderFlags flags)
+	{
+		return EditSettingCopy<int>(setting, [&](int& a_value) { return ImGui::SliderInt(label, &a_value, min, max, format, flags); });
+	}
+
+	bool SliderInt(const char* label, CS::Setting<std::uint32_t>& setting, int min, int max, const char* format, ImGuiSliderFlags flags)
+	{
+		return EditSettingCopy<int>(setting, [&](int& a_value) { return ImGui::SliderInt(label, &a_value, min, max, format, flags); });
+	}
+
+	bool SliderFloat(const char* label, CS::Setting<float>& setting, float min, float max, const char* format, ImGuiSliderFlags flags)
+	{
+		return EditSettingCopy<float>(setting, [&](float& a_value) { return ImGui::SliderFloat(label, &a_value, min, max, format, flags); });
+	}
+
+	bool Combo(const char* label, CS::Setting<int>& setting, const char* const items[], int itemCount, int popupMaxHeightInItems)
+	{
+		return EditSettingCopy<int>(setting, [&](int& a_value) { return ImGui::Combo(label, &a_value, items, itemCount, popupMaxHeightInItems); });
+	}
+
+	bool Combo(const char* label, CS::Setting<std::uint32_t>& setting, const char* const items[], int itemCount, int popupMaxHeightInItems)
+	{
+		return EditSettingCopy<int>(setting, [&](int& a_value) { return ImGui::Combo(label, &a_value, items, itemCount, popupMaxHeightInItems); });
+	}
+
+	bool RadioButton(const char* label, CS::Setting<int>& setting, int v_button)
+	{
+		return EditSettingCopy<int>(setting, [&](int& a_value) { return ImGui::RadioButton(label, &a_value, v_button); });
 	}
 
 	/** @brief ImGui's colour drag step, one 8-bit level per pixel. */
@@ -1790,13 +1840,6 @@ namespace Util
 		if (content.status) {
 			y += m.gap;
 			drawList->AddText(ImVec2(inner.x, y), faded(content.statusColor), content.status);
-			if (content.status2) {
-				const char* divider = " | ";
-				float x = inner.x + ImGui::CalcTextSize(content.status).x;
-				drawList->AddText(ImVec2(x, y), faded(style.Colors[ImGuiCol_TextDisabled]), divider);
-				x += ImGui::CalcTextSize(divider).x;
-				drawList->AddText(ImVec2(x, y), faded(content.status2Color), content.status2);
-			}
 			y += m.statusHeight;
 		}
 		if (content.description) {
