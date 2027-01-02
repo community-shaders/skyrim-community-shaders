@@ -114,8 +114,9 @@ public:
 	 * @brief Loads settings: the code's defaults, then enabled Baseline packs, then the user's edits
 	 *        from SettingsUser.json.
 	 * @param a_allowReload If true, retries once after a parse error.
+	 * @return False when the user's edits could not be read or applied, which is logged.
 	 */
-	void Load(bool a_allowReload = true);
+	bool Load(bool a_allowReload = true);
 	/** @brief Writes the user's edits and the core settings to SettingsUser.json. @return False when that failed, which is logged. */
 	bool Save();
 	/**
