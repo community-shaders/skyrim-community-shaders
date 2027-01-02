@@ -1,13 +1,15 @@
 #pragma once
 
-#include "Buffer.h"
+#include "BokehResources.h"
 #include "PostProcessFeature.h"
+#include "Utils/Setting.h"
 
 #include <array>
-#include <chrono>
 
 struct DoF : public PostProcessFeature
 {
+	DoF();
+
 	virtual inline std::string GetType() const override { return "Depth of Field"; }
 	virtual inline std::string GetDisplayName() const override { return T("feature.post_processing.do_f.name", "Depth of Field"); }
 	virtual inline std::string GetDesc() const override { return T("feature.post_processing.do_f.description", "Depth of Field, based on CinematicDOF by Frans Bouma."); }
@@ -24,9 +26,10 @@ struct DoF : public PostProcessFeature
 		float SensorWidthMM = 36.0f;
 		float FarPlaneMaxBlur = 1.0f;
 		float NearPlaneMaxBlur = 0.2f;
-		bool UseAdaptiveGather = true;
-		int GatherQuality = 0;
-		int BokehMode = 0;
+		// CS::Setting: these set the render graph's pass list.
+		CS::Setting<bool> UseAdaptiveGather = true;
+		CS::Setting<int> GatherQuality = 0;
+		CS::Setting<int> BokehMode = 0;
 		int BokehBladeCount = 6;
 		float BokehBladeRoundness = 1.0f;
 		float BlurQuality = 7.0f;
@@ -35,14 +38,15 @@ struct DoF : public PostProcessFeature
 		float HighlightBoost = 0.0f;
 		float PostBlurSmoothing = 0.0f;
 		float PetzvalStrength = 0.0f;
-		int HighlightShape = 0;
+		CS::Setting<int> HighlightShape = 0;
 		float HighlightShapeRotationAngle = 0.0f;
 		// Max blur disc radius, as a fraction of the screen width.
 		float MaxNearCoCRadius = 0.025f;
 		float MaxFarCoCRadius = 0.025f;
-		bool targetFocus = false;
+		// CS::Setting: Post Processing's capture reads these on the game thread.
+		CS::Setting<bool> targetFocus = false;
 		float targetFocusFocalLength = 50.0f;
-		bool consoleSelection = true;
+		CS::Setting<bool> consoleSelection = true;
 	} settings;
 
 	struct alignas(16) DoFCB
@@ -82,64 +86,10 @@ struct DoF : public PostProcessFeature
 	};
 	static_assert(sizeof(DoFCB) == 128, "DoFCB must match the cbuffer layout in dof.cs.hlsl");
 
-	eastl::unique_ptr<ConstantBuffer> dofCB = nullptr;
-	eastl::unique_ptr<StructuredBuffer> proceduralBokehSamples = nullptr;
 	int cachedBokehBladeCount = -1;
 	float cachedBokehBladeRoundness = -1.0f;
 	float proceduralBokehMaxRadius = 1.0f;
 	float proceduralBokehAreaScale = 1.0f;
-
-	/** @brief Creates the working textures on first use; false while creation is failing. */
-	bool EnsureTextures();
-	void ReleaseTextures();
-	uint32_t idleFrames = 0;
-	uint32_t textureFailFrame = 0u - kTextureRetryFrames;
-	static constexpr uint32_t kIdleReleaseFrames = 600;
-	static constexpr uint32_t kTextureRetryFrames = 300;
-
-	eastl::unique_ptr<Texture2D> texPreBlurred = nullptr;
-	eastl::unique_ptr<Texture2D> texFarBlurred = nullptr;
-	eastl::unique_ptr<Texture2D> texNearBlurred = nullptr;
-	eastl::unique_ptr<Texture2D> texBlurredFiltered = nullptr;
-	eastl::unique_ptr<Texture2D> texPostSmooth = nullptr;
-	eastl::unique_ptr<Texture2D> texPostSmooth2 = nullptr;
-	eastl::unique_ptr<Texture2D> texFocus = nullptr;
-	eastl::unique_ptr<Texture2D> texPreFocus = nullptr;
-	eastl::unique_ptr<Texture2D> texCoC = nullptr;
-	eastl::unique_ptr<Texture2D> texCoCHalf = nullptr;
-	eastl::unique_ptr<Texture2D> texCoCTile = nullptr;
-	eastl::unique_ptr<Texture2D> texCoCTileTmp = nullptr;
-	eastl::unique_ptr<Texture2D> texCoCTileDilated = nullptr;
-	// Quarter/eighth/sixteenth-resolution gather inputs. Color and signed CoC stay separate because
-	// the scene color target format is not guaranteed to have an alpha channel.
-	std::array<eastl::unique_ptr<Texture2D>, 3> texGatherColor = {};
-	std::array<eastl::unique_ptr<Texture2D>, 3> texGatherCoC = {};
-	// Bokeh shapes are provided by PostProcessing::bokehResources (shared with LensFlare)
-
-	winrt::com_ptr<ID3D11ComputeShader> UpdateFocusCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> CalculateCoCCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> CoCTileFlattenCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> CoCTileDilateHCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> CoCTileDilateVCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> DownsampleCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> DownsampleLegacyCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> ReduceColorCoCCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> ReduceColorCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> FarBlurCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> NearBlurCS = nullptr;
-	std::array<winrt::com_ptr<ID3D11ComputeShader>, 2> FarGatherCS = {};
-	std::array<winrt::com_ptr<ID3D11ComputeShader>, 2> NearGatherCS = {};
-	winrt::com_ptr<ID3D11ComputeShader> GatherPostfilterCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> CombinerCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> PostSmoothing1CS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> PostSmoothing2AndFocusingCS = nullptr;
-
-	winrt::com_ptr<ID3D11SamplerState> linearSampler = nullptr;
-
-	virtual void SetupResources() override;
-	virtual void ClearShaderCache() override;
-	virtual void ReleaseIdleResources() override;
-	void CompileComputeShaders();
 
 	virtual void RestoreDefaultSettings() override;
 	virtual void LoadSettings(json&) override;
@@ -149,17 +99,30 @@ struct DoF : public PostProcessFeature
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
 
-	virtual void Draw(TextureInfo&) override;
-	void UpdateProceduralBokehSamples(int bladeCount, float bladeRoundness, bool force = false);
+	void UpdateProceduralBokehSamples(int bladeCount, float bladeRoundness);
 
-	/// Resolved, smoothed GPU focus in kilometres, only valid on the published frame.
-	ID3D11Texture2D* GetFocusTexture(unsigned frame) const { return frame == focusFrame && texFocus ? texFocus->resource.get() : nullptr; }
-	unsigned focusFrame = ~0u;
+	// C4324: the aligned constants pad the struct.
+#pragma warning(push)
+#pragma warning(disable: 4324)
+	struct Frame
+	{
+		bool run = false;            // false: the image stays as it is this frame (Target Focus without a target)
+		bool postSmoothing = false;  // the two post smoothing passes run
+		bool cameraLens = false;     // a Cinematic Camera lens
+		int customShapeIndex = 0;    // the custom aperture, when constants.BokehMode is 1
+		DoFCB constants{};
+	};
+#pragma warning(pop)
+
+	/** @brief This frame's lens, focus and bokeh for an image of this size. It resolves the focus target, so call it once a frame. */
+	Frame PrepareFrame(float a_width, float a_height);
+
+	/** @brief The custom shape's gather samples or the procedural ones. */
+	const std::array<BokehResources::ShapeSample, BokehResources::GATHER_SAMPLE_COUNT>& BokehSamples(const Frame& a_frame) const;
+
+	std::array<BokehResources::ShapeSample, BokehResources::GATHER_SAMPLE_COUNT> proceduralSamples{};
+
 	float debugDistance = 0.0f;
 	float debugFocusPlane = 0.0f;
 	uint currentRef = 0;
-
-private:
-	bool EnsurePostSmoothingTargets(const D3D11_TEXTURE2D_DESC& colorDesc);
-	std::chrono::steady_clock::time_point nextPostSmoothingAttempt{};
 };

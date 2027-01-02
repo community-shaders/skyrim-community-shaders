@@ -1,4 +1,3 @@
-#include "Common/PreExposure.hlsli"
 // Physical Glare — Threshold extraction and zero-padded downsampling
 // Community Shaders / Post Processing — Author: Jiaye, 2026
 //
@@ -11,39 +10,23 @@
 // References:
 //   [1] Delavennat (2021), Physically-based Real-time Glare, LiU.
 
-RWTexture2D<float2> RWTexFFT_R : register(u0);
-RWTexture2D<float2> RWTexFFT_G : register(u1);
-RWTexture2D<float2> RWTexFFT_B : register(u2);
+#define ORG_SHARED_CONSTANTS
+#include "PostProcessing/PhysicalGlare/glare.hlsli"
 
-Texture2D<float4> TexColor : register(t0);
+// The push block holds the shared constants' handles, so it comes before the header that declares them.
+#define THRESHOLD_RESOURCES(X)                 \
+	X(SHARED, ConstantBuffer, Shared, 0)       \
+	X(SRV, Texture2D<float4>, TexColor, 0)     \
+	X(UAV, RWTexture2D<float2>, RWTexFFT_R, 0) \
+	X(UAV, RWTexture2D<float2>, RWTexFFT_G, 1) \
+	X(UAV, RWTexture2D<float2>, RWTexFFT_B, 2) \
+	X(LATCH, GlareConstants, Glare, 1)
+ORG_PUSH_BLOCK(THRESHOLD_RESOURCES(ORG_HANDLE))
 
-cbuffer GlareCB : register(b1)
-{
-	float Threshold;
-	float Intensity;
-	float ScatterStrength;
-	uint ApertureMode;
+#include "Common/PreExposure.hlsli"
 
-	int ApertureBlades;
-	float ApertureRotation;
-	float AdaptSpeed;
-	float DeltaTime;
-
-	uint FFTResolution;
-	float PaddingRatio;
-	float ScreenWidth;
-	float ScreenHeight;
-
-	uint ChannelIndex;
-	float FresnelExponent;
-	float ChromaticSpread;
-	float ApertureSize;
-
-	float PSFSharpness;
-	float PSFNoiseFloor;
-	uint EnableEyelashes;
-	float EyelashCurvature;
-};
+THRESHOLD_RESOURCES(ORG_RESOURCE)
+GLARE_CB_FIELDS(ORG_GLOBAL_STATIC)
 
 [numthreads(8, 8, 1)] void CS_Threshold(uint2 tid : SV_DispatchThreadID) {
 	if (tid.x >= FFTResolution || tid.y >= FFTResolution)

@@ -4,22 +4,21 @@
 #include "Common/Color.hlsli"
 #include "PostProcessing/common.hlsli"
 
-// The same constants and LUT are used by the standalone and fused pixel shaders.
+#include "Common/OrgResources.hlsli"
+
+// colorgrading.hlsl declares TexLUT and GradingSampler in its own resource list before it includes this file. Composite applies the
+// grading with the entries after its own list, and samples with its LinearSampler, the same linear clamp.
 #ifdef COMPOSITE_APPLY_LUT
-#	define COLOR_GRADING_CB b0
-Texture3D<float4> TexLUT : register(t15);
-SamplerState GradingSampler : register(s2);
-#else
-#	define COLOR_GRADING_CB b1
-Texture3D<float4> TexLUT : register(t1);
-SamplerState GradingSampler : register(s0);
+#	define OrgHandle_GradingSampler OrgHandle_LinearSampler
+ORG_RESOURCE(SRV, Texture3D<float4>, TexLUT, 15)
+ORG_RESOURCE(SAMPLER, SamplerState, GradingSampler, 2)
 #endif
 
 #define LUT_SIZE 64
 
 #include "PostProcessing/ColorGrading/Include/OpenDRTConfig.hlsli"
 
-#define MAX_EXTERNAL_LUTS 4
+#define MAX_EXTERNAL_LUTS 4  // Mirrors ColorGrading::kMaxExternalLuts
 
 struct DisplayTransformLutSlotCB
 {
@@ -36,59 +35,57 @@ struct FinishingLutSlotCB
 	float4 dimsAndWeight;  // .xyz = LUT 3D dimensions, .w = effective weight (sceneWeight * strength)
 };
 
-cbuffer ColorCB : register(COLOR_GRADING_CB)
+// ColorGrading::ColorCB. The fields are read through statics of the same names.
+#define COLOR_CB_FIELDS(M, A)                                                                    \
+	A(float4, asccdl, 3)                                                                         \
+	A(float4, liftgammagain, 3) /* lift，gamma，gain */                                          \
+	M(float4, inOutGamma)       /* .z = input gamma, .w = output gamma */                        \
+	M(float4, oklchSaturation)                                                                   \
+	A(float4, oklchColorMixer, 7)                                                                \
+	M(float4, contrast)                                                                          \
+	M(float4, pivot)                                                                             \
+	M(float4, exposureTemperatureTint)                                                           \
+	M(float4, shadows)                                                                           \
+	M(float4, midtones)                                                                          \
+	M(float4, highlights)                                                                        \
+	M(float4, shadowsHighlightsRange) /* shadowBegin, shadowEnd, highlightBegin, highlightEnd */ \
+	A(float4, tonemapParams, 2)                                                                  \
+	A(float4, inputToWorking, 3)   /* scene RGB → working color space */                         \
+	A(float4, workingToTonemap, 3) /* working → tonemapper native space */                       \
+	A(float4, tonemapToOutput, 3)  /* tonemapper native → output space */                        \
+	A(float4, workingToXYZ, 3)     /* working → XYZ D65 (white balance and Oklab) */             \
+	A(float4, xyzToWorking, 3)     /* XYZ D65 → working */                                       \
+	M(float4, workingWhitePoint)   /* .xy = D65 reference white of the XYZ matrices */           \
+	M(float4, shadowsOffset)       /* SMH color offsets */                                       \
+	M(float4, midtonesOffset)                                                                    \
+	M(float4, highlightsOffset)                                                                  \
+	M(float4, cinematic) /* game value: saturation, brightness, contrast */                      \
+	M(float4, fade)      /* color */                                                             \
+	M(float4, tint)      /* color */                                                             \
+	M(uint, logType)                                                                             \
+	M(uint, skipLDR)                                                                             \
+	M(uint, skipLUT)                                                                             \
+	M(uint, enableTonemap)                                                                       \
+	M(uint, enableColorSpaceTransform)                                                           \
+	M(uint, enableHDR)          /* HDR display is enabled (auto-set from HDR feature) */         \
+	M(float, hdrPeakNits)       /* Maximum display brightness in nits for HDR */                 \
+	M(float, hdrPaperWhiteNits) /* Reference white brightness in nits for HDR */                 \
+	M(OpenDRTConfig, odrtConfig)                                                                 \
+	M(float, builtinGradingWeight)                                                               \
+	M(uint, displayLutCount)                                                                     \
+	M(float, finishingIdentityWeight)                                                            \
+	M(uint, finishingLutCount)                                                                   \
+	A(DisplayTransformLutSlotCB, displayLuts, MAX_EXTERNAL_LUTS)                                 \
+	A(FinishingLutSlotCB, finishingLuts, MAX_EXTERNAL_LUTS)
+
+struct ColorConstants
 {
-	float4 asccdl[3];
-	float4 liftgammagain[3];  // lift，gamma，gain
-	float4 inOutGamma;        // .z = input gamma, .w = output gamma
-	float4 oklchSaturation;
-	float4 oklchColorMixer[7];
-	float4 contrast;
-	float4 pivot;
-	float4 exposureTemperatureTint;
-	float4 shadows;
-	float4 midtones;
-	float4 highlights;
-	float4 shadowsHighlightsRange;  // shadowBegin, shadowEnd, highlightBegin, highlightEnd
-
-	float4 tonemapParams[2];
-	float4 inputToWorking[3];    // scene RGB → working color space
-	float4 workingToTonemap[3];  // working → tonemapper native space
-	float4 tonemapToOutput[3];   // tonemapper native → output space
-
-	float4 workingToXYZ[3];  // working → XYZ D65 (white balance and Oklab)
-	float4 xyzToWorking[3];  // XYZ D65 → working
-
-	float4 workingWhitePoint;  // .xy = D65 reference white of the XYZ matrices
-
-	float4 shadowsOffset;  // SMH color offsets
-	float4 midtonesOffset;
-	float4 highlightsOffset;
-
-	// game value
-	float4 cinematic;  // saturation, brightness, contrast
-	float4 fade;       // color
-	float4 tint;       // color
-
-	uint logType;
-	uint skipLDR;
-	uint skipLUT;
-	uint enableTonemap;
-	uint enableColorSpaceTransform;
-	uint enableHDR;           // HDR display is enabled (auto-set from HDR feature)
-	float hdrPeakNits;        // Maximum display brightness in nits for HDR
-	float hdrPaperWhiteNits;  // Reference white brightness in nits for HDR
-
-	OpenDRTConfig odrtConfig;
-
-	float builtinGradingWeight;
-	uint displayLutCount;
-	float finishingIdentityWeight;
-	uint finishingLutCount;
-	DisplayTransformLutSlotCB displayLuts[MAX_EXTERNAL_LUTS];
-	FinishingLutSlotCB finishingLuts[MAX_EXTERNAL_LUTS];
+	COLOR_CB_FIELDS(ORG_GLOBAL_MEMBER, ORG_GLOBAL_ARRAY)
 };
-#undef COLOR_GRADING_CB
+ORG_RESOURCE(CBUFFER, ColorConstants, ColorGradingFrame, 1)
+#define ORG_GLOBAL_LATCH ORG_CB(ColorGradingFrame)
+COLOR_CB_FIELDS(ORG_GLOBAL_STATIC, ORG_GLOBAL_STATIC_ARRAY)
+#undef ORG_GLOBAL_LATCH
 
 float3 LogToLinear(float3 logColor)
 {
@@ -135,9 +132,51 @@ float3 ApplyGameTintFade(float3 color)
 	return lerp(color, outputFade, fade.w);
 }
 
-float4 ApplyGradeOutput(float3 color)
+namespace NeutralGrading
 {
-	return float4(ApplyGameTintFade(pow(abs(color), inOutGamma.w)), 1);
+	static const uint Input = 1u << 0;
+	static const uint Output = 1u << 1;
+	static const uint CDL = 1u << 2;
+	static const uint Contrast = 1u << 3;
+	static const uint TintFade = 1u << 4;
+}
+
+/** The NeutralGrading stages that change nothing this draw. */
+uint NeutralGradingControls()
+{
+	uint neutral = 0;
+	// Input, Output and TintFade also run around the LUT, so the flags apply with or without skipLUT.
+	if (inOutGamma.z == 1.0 && all(cinematic.xyz == 1.0))
+		neutral |= NeutralGrading::Input;
+	if (inOutGamma.w == 1.0)
+		neutral |= NeutralGrading::Output;
+	if (all(asccdl[0].xyz == 1.0) && all(asccdl[1].xyz == 1.0) && all(asccdl[2].xyz == 0.0))
+		neutral |= NeutralGrading::CDL;
+	if (!logType && all(contrast.xyz == 1.0) && all(pivot.xyz != 0.0) && all(isfinite(pivot.xyz)))
+		neutral |= NeutralGrading::Contrast;
+	if (tint.w == 0.0 && fade.w == 0.0 && all(isfinite(tint.xyz)) && all(isfinite(fade.xyz)))
+		neutral |= NeutralGrading::TintFade;
+	return neutral;
+}
+
+/** The game's cinematic input, before the LUT or the direct grading. */
+float3 GradeInput(float3 color, uint neutral)
+{
+	[branch] if (!(neutral & NeutralGrading::Input))
+		color = ApplyGameCinematic(color);
+	else color = abs(color);
+	return color;
+}
+
+/** The output gamma and the game's tint and fade, after the LUT or the direct grading. */
+float4 GradeOutput(float3 color, uint neutral)
+{
+	color = abs(color);
+	[branch] if (!(neutral & NeutralGrading::Output))
+		color = pow(color, inOutGamma.w);
+	[branch] if (!(neutral & NeutralGrading::TintFade))
+		color = ApplyGameTintFade(color);
+	return float4(color, 1);
 }
 
 #endif

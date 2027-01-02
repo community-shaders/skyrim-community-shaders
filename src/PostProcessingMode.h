@@ -33,6 +33,12 @@ namespace PostProcessingMode
 	/** @brief Applies a mode read by Load() once Effects 11 is ready, running the installed default while its pipeline cannot. */
 	void ApplyPending();
 
+	/** @brief Runs the installed default while Effects 11's preset does not work, as a start without a preset does, and keeps the choice for ReturnHeld(). */
+	void LeaveEffects11();
+
+	/** @brief Back to the chosen mode once its pipeline can run again, such as after a repaired preset was reloaded. */
+	void ReturnHeld();
+
 	/** @brief Applies a mode re-read after startup right away, since nothing else would without Effects 11 loaded. */
 	void ApplyReloaded();
 

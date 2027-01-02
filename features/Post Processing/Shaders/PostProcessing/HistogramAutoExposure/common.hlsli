@@ -1,4 +1,5 @@
-cbuffer AutoExposureCB : register(b1)
+// HistogramAutoExposure::AutoExposureCB. The padding is a vector, not an array, so the struct packs tightly for the latch.
+struct AutoExposureConstants
 {
 	float2 AdaptArea;
 	float2 AdaptationRange;

@@ -1,21 +1,28 @@
 // Screenshot Feature
-// Non-blocking screenshot tool. GPU copy and readback run on the
-// render thread; encoding and disk I/O run on a dedicated worker thread so
+// Non-blocking screenshot tool. The GPU copy is submitted on the
+// render thread; readback, encoding and disk I/O run on the screenshot lane (background tasks) so
 // capture does not stall the frame.
 
 #include "Features/ScreenshotFeature.h"
+#include "Snapshot/EngineReads.h"
 
 #include <PCH.h>
 
+#include "EnginePorts/Targets/EngineTargetSet.h"
+#include "EnginePorts/UiTargets.h"
 #include "Features/HDRDisplay.h"
 #include "Features/Screenshot/Avif.h"
-#include "Features/Upscaling.h"
+#include "Features/Screenshot/ScreenshotPasses.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
+#include "Menu/TextureViewer.h"
+#include "Snapshot/Publication.h"
 #include "State.h"
-#include "Utils/D3D.h"
+#include "Utils/Clipboard.h"
+#include "Utils/ComScope.h"
 #include "Utils/FileSystem.h"
+#include "Utils/GameThread.h"
 
 #define I18N_KEY_PREFIX "feature.screenshot."
 
@@ -25,6 +32,7 @@
 #include <sk_hdr_png.hpp>
 #pragma warning(pop)
 
+#include <cstring>
 #include <format>
 #include <fstream>
 #include <functional>
@@ -32,133 +40,6 @@
 
 namespace
 {
-	// Capture source for the current runtime. SRV is non-owning - the texture's
-	// lifetime is owned by the slot or a caller-held com_ptr.
-	struct CaptureSource
-	{
-		ID3D11Texture2D* texture = nullptr;
-		ID3D11ShaderResourceView* srv = nullptr;
-		// kFRAMEBUFFER's SRV aliases the swap-chain backbuffer, which ImGui's DX11
-		// backend can't sample directly. When true, the preview path copies through
-		// the SRV-readable cache instead.
-		bool needsPreviewCache = false;
-		const char* description = "(none)";
-	};
-
-	struct CaptureStateGuard
-	{
-		ID3D11DeviceContext* context;
-		ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
-		winrt::com_ptr<ID3D11DepthStencilView> dsv;
-		winrt::com_ptr<ID3D11ComputeShader> shader;
-		ID3D11ClassInstance* instances[256]{};
-		UINT instanceCount = ARRAYSIZE(instances);
-		ID3D11ShaderResourceView* srvs[2]{};
-		winrt::com_ptr<ID3D11UnorderedAccessView> uav;
-		winrt::com_ptr<ID3D11Buffer> cb;
-
-		explicit CaptureStateGuard(ID3D11DeviceContext* a_context) :
-			context(a_context)
-		{
-			context->OMGetRenderTargets(ARRAYSIZE(rtvs), rtvs, dsv.put());
-			context->CSGetShader(shader.put(), instances, &instanceCount);
-			context->CSGetShaderResources(0, ARRAYSIZE(srvs), srvs);
-			context->CSGetUnorderedAccessViews(0, 1, uav.put());
-			context->CSGetConstantBuffers(0, 1, cb.put());
-			context->OMSetRenderTargets(0, nullptr, nullptr);
-			ID3D11UnorderedAccessView* nullUAV = nullptr;
-			context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
-		}
-
-		~CaptureStateGuard()
-		{
-			ID3D11ShaderResourceView* nullSRVs[2]{};
-			context->CSSetShaderResources(0, ARRAYSIZE(nullSRVs), nullSRVs);
-			auto* savedUAV = uav.get();
-			const UINT keepCounter = UINT32_MAX;
-			context->CSSetUnorderedAccessViews(0, 1, &savedUAV, &keepCounter);
-			context->OMSetRenderTargets(ARRAYSIZE(rtvs), rtvs, dsv.get());
-			context->CSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
-			auto* savedCB = cb.get();
-			context->CSSetConstantBuffers(0, 1, &savedCB);
-			context->CSSetShader(shader.get(), instances, instanceCount);
-			for (auto* rtv : rtvs)
-				if (rtv)
-					rtv->Release();
-			for (auto* srv : srvs)
-				if (srv)
-					srv->Release();
-			for (UINT i = 0; i < instanceCount; ++i)
-				if (instances[i])
-					instances[i]->Release();
-		}
-	};
-
-	/**
-	 * @brief Copies a staging texture into `image` without stalling on the GPU. Render thread only.
-	 * @return DXGI_ERROR_WAS_STILL_DRAWING while the GPU copy is in flight, S_OK on success, E_FAIL otherwise.
-	 */
-	HRESULT PopulateScratchImageFromStagingTexture(
-		ID3D11DeviceContext* context,
-		ID3D11Texture2D* stagingTexture,
-		DXGI_FORMAT format,
-		uint32_t width,
-		uint32_t height,
-		DirectX::ScratchImage& image)
-	{
-		D3D11_MAPPED_SUBRESOURCE mapped{};
-		if (const HRESULT mapHr = context->Map(stagingTexture, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped); FAILED(mapHr)) {
-			return mapHr == DXGI_ERROR_WAS_STILL_DRAWING ? mapHr : E_FAIL;
-		}
-		if (!mapped.pData || mapped.RowPitch == 0) {
-			context->Unmap(stagingTexture, 0);
-			return E_FAIL;
-		}
-
-		const HRESULT initHr = image.Initialize2D(format, width, height, 1, 1);
-		if (FAILED(initHr)) {
-			context->Unmap(stagingTexture, 0);
-			return E_FAIL;
-		}
-
-		const auto* destImage = image.GetImage(0, 0, 0);
-		if (!destImage) {
-			context->Unmap(stagingTexture, 0);
-			return E_FAIL;
-		}
-
-		// Driver-mapped region can be smaller than height * mapped.RowPitch
-		// (alignment quirks, partial mappings). Cap by mapped.DepthPitch and
-		// clamp each row's copy to whichever of source/dest pitches is smaller -
-		// stepping past either side hits unmapped memory and the copy crashes
-		// inside rep movsb (see crash 2026-05-19).
-		const size_t bytesPerRow = std::min<size_t>(destImage->rowPitch, mapped.RowPitch);
-		const size_t mappedDepth = mapped.DepthPitch != 0 ? mapped.DepthPitch :
-		                                                    mapped.RowPitch * destImage->height;
-		const size_t maxRowsBySize = mapped.RowPitch > 0 ? (mappedDepth / mapped.RowPitch) : 0;
-		const size_t rowsToCopy = std::min<size_t>(destImage->height, maxRowsBySize);
-
-		auto* destPixels = image.GetPixels();
-		const auto* srcPixels = static_cast<const uint8_t*>(mapped.pData);
-
-		// Initialize2D leaves the pixel buffer uninitialized. If the mapped
-		// region is short (rowsToCopy < height) or narrow (bytesPerRow <
-		// destImage->rowPitch), the gaps would otherwise read back as
-		// undefined memory and SaveToWICFile would encode garbage. Zero-fill
-		// up front so any uncopied bytes encode as deterministic black.
-		std::memset(destPixels, 0, image.GetPixelsSize());
-
-		for (size_t row = 0; row < rowsToCopy; ++row) {
-			memcpy(
-				destPixels + row * destImage->rowPitch,
-				srcPixels + row * mapped.RowPitch,
-				bytesPerRow);
-		}
-
-		context->Unmap(stagingTexture, 0);
-		return S_OK;
-	}
-
 	const DirectX::Image* PrepareSdrImage(const DirectX::ScratchImage& sourceImage, DirectX::ScratchImage& convertedImage)
 	{
 		if (sourceImage.GetMetadata().format == DXGI_FORMAT_B8G8R8X8_UNORM) {
@@ -194,52 +75,6 @@ namespace
 		return std::filesystem::absolute(path, ec);
 	}
 
-	bool CopyFilePathToClipboardHDrop(const std::wstring& absolutePath)
-	{
-		if (absolutePath.empty()) {
-			return false;
-		}
-
-		const size_t pathChars = absolutePath.size();
-		const size_t bytes = sizeof(DROPFILES) + (pathChars + 2) * sizeof(wchar_t);
-		HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
-		if (!hMem) {
-			return false;
-		}
-
-		auto* drop = static_cast<DROPFILES*>(GlobalLock(hMem));
-		if (!drop) {
-			GlobalFree(hMem);
-			return false;
-		}
-
-		drop->pFiles = sizeof(DROPFILES);
-		drop->fWide = TRUE;
-
-		auto* files = reinterpret_cast<wchar_t*>(reinterpret_cast<BYTE*>(drop) + sizeof(DROPFILES));
-		memcpy(files, absolutePath.c_str(), (pathChars + 1) * sizeof(wchar_t));
-
-		GlobalUnlock(hMem);
-
-		for (int attempt = 0; attempt < 8; ++attempt) {
-			if (attempt > 0) {
-				Sleep(1 << (attempt - 1));
-			}
-			if (!OpenClipboard(nullptr)) {
-				continue;
-			}
-			EmptyClipboard();
-			const bool placed = SetClipboardData(CF_HDROP, hMem) != nullptr;
-			CloseClipboard();
-			if (placed) {
-				return true;
-			}
-		}
-
-		GlobalFree(hMem);
-		return false;
-	}
-
 	void RunOnMainThread(std::function<void()> fn)
 	{
 		if (auto* taskInterface = SKSE::GetTaskInterface()) {
@@ -258,137 +93,49 @@ namespace
 		const auto absolutePath = ResolveToAbsoluteGamePath(path);
 		std::error_code ec;
 		if (!std::filesystem::exists(absolutePath, ec)) {
-			logger::warn("Screenshot not found for clipboard: {}", absolutePath.string());
+			logger::warn("Screenshot not found for clipboard: {}", Util::PathHelpers::ToUtf8(absolutePath));
 			return;
 		}
 		if (std::filesystem::file_size(absolutePath, ec) == 0) {
-			logger::warn("Screenshot file is empty, skipping clipboard: {}", absolutePath.string());
+			logger::warn("Screenshot file is empty, skipping clipboard: {}", Util::PathHelpers::ToUtf8(absolutePath));
 			return;
 		}
 
-		if (!CopyFilePathToClipboardHDrop(absolutePath.wstring())) {
+		if (!Util::CopyFileToClipboard(absolutePath)) {
 			logger::warn("Screenshot saved but clipboard copy failed.");
 		}
-	}
-
-	// Resolves the slot's underlying texture, falling back to QueryInterface on
-	// SRV/RTV when slot.texture is null (kFRAMEBUFFER on flat aliases the swap-
-	// chain backbuffer that way). `holder` keeps the QI refcount alive across
-	// the caller's use of the returned pointer.
-	ID3D11Texture2D* ResolveSlotTexture(
-		const RE::BSGraphics::RenderTargetData& slot,
-		winrt::com_ptr<ID3D11Texture2D>& holder)
-	{
-		if (slot.texture) {
-			return REX::W32::AsReal(slot.texture);
-		}
-		auto resolveFromView = [&](ID3D11View* view) -> ID3D11Texture2D* {
-			if (!view) {
-				return nullptr;
-			}
-			winrt::com_ptr<ID3D11Resource> resource;
-			view->GetResource(resource.put());
-			if (!resource) {
-				return nullptr;
-			}
-			if (FAILED(resource->QueryInterface(__uuidof(ID3D11Texture2D), holder.put_void()))) {
-				return nullptr;
-			}
-			return holder.get();
-		};
-		if (auto* tex = resolveFromView(REX::W32::AsReal(slot.SRV))) {
-			return tex;
-		}
-		return resolveFromView(REX::W32::AsReal(slot.RTV));
-	}
-
-	// ApplyHDR has encoded the back buffer before the actual Present.
-	ID3D11Texture2D* ResolveDisplayedBackBuffer(winrt::com_ptr<ID3D11Texture2D>& holder)
-	{
-		auto& upscaling = globals::features::upscaling;
-		if (upscaling.d3d12SwapChainActive &&
-			upscaling.dx12SwapChain.swapChainBufferWrapped &&
-			upscaling.dx12SwapChain.swapChainBufferWrapped->resource11) {
-			holder.copy_from(upscaling.dx12SwapChain.swapChainBufferWrapped->resource11);
-			return holder.get();
-		}
-
-		if (!globals::d3d::swapChain) {
-			return nullptr;
-		}
-
-		winrt::com_ptr<ID3D11Texture2D> backBuffer;
-		if (FAILED(globals::d3d::swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), backBuffer.put_void()))) {
-			return nullptr;
-		}
-		holder = std::move(backBuffer);
-		return holder.get();
 	}
 
 	bool IsFlatHdrScreenshotCapture()
 	{
 		return globals::features::hdrDisplay.loaded &&
-		       globals::features::hdrDisplay.settings.enableHDR;
+		       globals::features::hdrDisplay.IsHDREnabledForFrame();
 	}
 
-	// Picks the capture source:
-	//   HDR + CS menu open -> clean HDR composite (no UI, no menu blur).
-	//   HDR / D3D12        -> swap-chain back buffer after ApplyHDR, plus separate FG UI.
-	//   otherwise          -> kFRAMEBUFFER (tonemapped UNORM).
-	// forCapture: post-blur screenshot uses the snapshot; pre-blur preview uses hdrTexture.
-	CaptureSource SelectCaptureSource(winrt::com_ptr<ID3D11Texture2D>& holder, bool forCapture)
+	/** @brief Whether the user's shot leaves the interface out. With HDR on it does so only for CS's menu, so the HUD shows while that is closed. */
+	bool ShootsCleanScene()
 	{
-		CaptureSource src;
-		auto* renderer = globals::game::renderer;
-		if (!renderer) {
-			return src;
+		return !IsFlatHdrScreenshotCapture() || Menu::GetSingleton()->IsOpen();
+	}
+
+	/**
+	* @brief The requested engine target. Without one, the scene without the interface when this frame made it for the user's capture, or
+	* else the back buffer. Without a_cleanScene always the back buffer.
+	*/
+	ScreenshotPasses::Source SelectCaptureSource(std::int32_t a_engineTarget, bool a_cleanScene = true)
+	{
+		namespace Targets = RenderGraph::Engine::Targets;
+		if (a_engineTarget >= 0 && a_engineTarget != RE::RENDER_TARGETS::kFRAMEBUFFER) {
+			const auto target = Targets::Colour(static_cast<std::uint32_t>(a_engineTarget));
+			return { .texture = FrameAnchors::EngineTexture(target), .format = Targets::ViewFormat(target), .description = "an engine target (the request's)", .frame = false };
 		}
 
-		if (IsFlatHdrScreenshotCapture()) {
-			// Recompose from the clean scene with no UI buffer.
-			auto& hdr = globals::features::hdrDisplay;
-			if (!hdr.hdrTexture || !hdr.outputTexture || !hdr.hdrDataCB || !hdr.GetHDROutputCS())
-				return src;
-
-			if (Menu::GetSingleton()->IsOpen() && hdr.outputTexture && hdr.outputTexture->srv) {
-				ID3D11ShaderResourceView* sceneSRV =
-					(forCapture && hdr.IsCleanSceneCaptureFresh()) ? hdr.cleanSceneCapture->srv.get() :
-																	 (hdr.hdrTexture ? hdr.hdrTexture->srv.get() : nullptr);
-				if (sceneSRV) {
-					if (ID3D11Texture2D* clean = hdr.ComposeCleanCapture(sceneSRV, /*sdrPreview=*/!forCapture)) {
-						src.texture = clean;
-						src.srv = hdr.outputTexture->srv.get();
-						src.needsPreviewCache = false;
-						src.description = "HDR clean composite (no UI, no menu blur)";
-						return src;
-					}
-				}
-			}
-		}
-
-		if (!IsFlatHdrScreenshotCapture()) {
-			if (auto* clean = globals::features::screenshotFeature.GetFreshCleanScene()) {
-				src.texture = clean;
-				src.description = "Pre-UI scene snapshot (no HUD, no menu blur)";
-				return src;
-			}
-		}
-
-		auto& upscaling = globals::features::upscaling;
-		if (IsFlatHdrScreenshotCapture() || upscaling.d3d12SwapChainActive) {
-			// With frame gen the HUD lives in a separate UI buffer, so the back buffer is UI-free.
-			src.texture = ResolveDisplayedBackBuffer(holder);
-			src.needsPreviewCache = true;
-			src.description = "Swap chain back buffer (display composite)";
-			return src;
-		}
-
-		auto& slot = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER];
-		src.texture = ResolveSlotTexture(slot, holder);
-		src.srv = REX::W32::AsReal(slot.SRV);
-		src.needsPreviewCache = true;
-		src.description = "kFRAMEBUFFER";
-		return src;
+		// Everything below has the back buffer's format.
+		const auto format = Targets::FramebufferFormat();
+		if (a_cleanScene && ScreenshotPasses::Get().HasFreshCleanScene())
+			return { .texture = ScreenshotPasses::Get().CleanSceneTexture(), .format = format, .description = "the scene before the interface" };
+		// The present copies kFRAMEBUFFER's slot into the swap chain, HDR's composite included.
+		return { .texture = RenderGraph::Engine::UiTargets::Current().backBuffer, .format = format, .description = "the back buffer" };
 	}
 
 	// True when our hotkey is the single PrintScreen key vanilla binds. Anything
@@ -400,30 +147,6 @@ namespace
 		return combo.size() == 1 &&
 		       combo[0].GetDevice() == InputDeviceType::Keyboard &&
 		       combo[0].GetKey() == VK_SNAPSHOT;
-	}
-
-	// Forces BlendEnable=FALSE and opaque alpha for the preview Image draw.
-	// Paired with ImDrawCallback_ResetRenderState queued by Subrect::DrawEditor.
-	void OpaquePreviewBlendCallback(const ImDrawList*, const ImDrawCmd*)
-	{
-		const bool writeAlpha = IsFlatHdrScreenshotCapture() && Menu::GetSingleton()->IsOpen();
-
-		static winrt::com_ptr<ID3D11BlendState> rgbBlend;
-		static winrt::com_ptr<ID3D11BlendState> rgbaBlend;
-		auto& blend = writeAlpha ? rgbaBlend : rgbBlend;
-		if (!blend) {
-			D3D11_BLEND_DESC desc{};
-			desc.RenderTarget[0].BlendEnable = FALSE;
-			desc.RenderTarget[0].RenderTargetWriteMask =
-				D3D11_COLOR_WRITE_ENABLE_RED |
-				D3D11_COLOR_WRITE_ENABLE_GREEN |
-				D3D11_COLOR_WRITE_ENABLE_BLUE |
-				(writeAlpha ? D3D11_COLOR_WRITE_ENABLE_ALPHA : 0);
-			globals::d3d::device->CreateBlendState(&desc, blend.put());
-		}
-		if (blend) {
-			globals::d3d::context->OMSetBlendState(blend.get(), nullptr, 0xFFFFFFFF);
-		}
 	}
 
 	std::filesystem::path BuildScreenshotPath(const std::string& screenshotPath, const char* extension)
@@ -604,10 +327,7 @@ namespace
 
 }
 
-ScreenshotFeature::~ScreenshotFeature()
-{
-	StopWorkerThread();
-}
+ScreenshotFeature::~ScreenshotFeature() = default;
 
 bool ScreenshotFeature::IsInMenu() const
 {
@@ -619,19 +339,26 @@ void ScreenshotFeature::PostPostLoad()
 	ApplyVanillaScreenshotSetting();
 }
 
+void ScreenshotFeature::SetupResources()
+{
+	ScreenshotPasses::Get().Setup();
+}
+
 void ScreenshotFeature::ApplyVanillaScreenshotSetting()
 {
 	// Toggles the in-memory value only; Skyrim.ini on disk is never rewritten.
-	auto* setting = RE::GetINISetting("bAllowScreenShot:Display");
-	if (!setting || setting->GetType() != RE::Setting::Type::kBool)
-		return;
-	if (!vanillaScreenshotDefault)
-		vanillaScreenshotDefault = setting->GetBool();
-	const bool allow = disableVanillaScreenshot ? false : *vanillaScreenshotDefault;
-	if (setting->GetBool() != allow) {
-		setting->data.b = allow;
-		logger::info("[Screenshot] Vanilla screenshots {}", allow ? "enabled" : "disabled");
-	}
+	GameThread::Write("Screenshot: bAllowScreenShot", [this, disable = disableVanillaScreenshot] {
+		auto* setting = CS_ENGINE_READ(Ini, RE::GetINISetting("bAllowScreenShot:Display"));
+		if (!setting || setting->GetType() != RE::Setting::Type::kBool)
+			return;
+		if (!vanillaScreenshotDefault)
+			vanillaScreenshotDefault = setting->GetBool();
+		const bool allow = disable ? false : *vanillaScreenshotDefault;
+		if (setting->GetBool() != allow) {
+			setting->data.b = allow;
+			logger::info("[Screenshot] Vanilla screenshots {}", allow ? "enabled" : "disabled");
+		}
+	});
 }
 
 void ScreenshotFeature::SuppressVanillaMultiScreenshot() const
@@ -639,7 +366,7 @@ void ScreenshotFeature::SuppressVanillaMultiScreenshot() const
 	// The engine's Multi-Screenshot toggle ignores bAllowScreenShot, so the queued request is cleared directly.
 	if (!disableVanillaScreenshot)
 		return;
-	if (auto* controls = RE::MenuControls::GetSingleton(); controls && controls->screenshotHandler)
+	if (auto* controls = CS_ENGINE_READ(UI, RE::MenuControls::GetSingleton()); controls && controls->screenshotHandler)
 		controls->screenshotHandler->multiScreenshotQueued = false;
 }
 
@@ -684,7 +411,7 @@ void ScreenshotFeature::DrawSettings()
 	ImGui::TextWrapped("%s", T(TKEY("async_note"), "Capture and save run asynchronously without stalling the game."));
 
 	const bool hdrCaptureAvailable = globals::features::hdrDisplay.loaded &&
-	                                 globals::features::hdrDisplay.settings.enableHDR;
+	                                 globals::features::hdrDisplay.IsHDREnabledForFrame();
 
 	if (hdrCaptureAvailable) {
 		int hdrFormat = hdrUseAvif ? 1 : 0;
@@ -796,253 +523,199 @@ void ScreenshotFeature::DrawSettings()
 
 	ImGui::SeparatorText(T(TKEY("crop"), "Crop"));
 
-	// Preview reflects what Capture() would save; asks next frame's pre-UI hook for a snapshot.
 	previewVisible = true;
-	CaptureStateGuard guard(globals::d3d::context);
-	winrt::com_ptr<ID3D11Texture2D> previewTextureKeepAlive;
-	const auto src = SelectCaptureSource(previewTextureKeepAlive, /*forCapture=*/false);
-
-	ID3D11ShaderResourceView* previewView = src.srv;
-	if (src.texture && (src.needsPreviewCache || !previewView)) {
-		EnsurePreviewCache(src.texture);
-		if (previewCacheSRV && previewCacheTexture) {
-			globals::d3d::context->CopySubresourceRegion(
-				previewCacheTexture.get(), 0, 0, 0, 0, src.texture, 0, nullptr);
-			previewView = previewCacheSRV.get();
-		}
+	auto& passes = ScreenshotPasses::Get();
+	const auto preview = passes.HasFreshCleanScene() ? passes.CleanSceneTexture() : FrameAnchors::Texture{};
+	const auto width = preview.Width(), height = preview.Height();
+	if (!width || !height) {
+		subrect.DrawEditor({}, 1.0f);
+		return;
 	}
-
-	subrect.DrawEditor(previewView, src.texture, 1.0f, 0.0f, OpaquePreviewBlendCallback);
+	// With HDR on, the clean scene is the composite, in the display's encoding.
+	const auto& hdr = globals::features::hdrDisplay;
+	const TextureViewer::View view{ .paperWhite = passes.CleanSceneIsHdr() ? static_cast<float>(hdr.settings.hdrPaperWhite) : 0.0f };
+	subrect.DrawEditor([&](float a_width) { TextureViewer::Image(preview, view, a_width); }, static_cast<float>(width) / static_cast<float>(height));
 }
 
-void ScreenshotFeature::EnsurePreviewCache(ID3D11Texture2D* sourceTexture)
+bool ScreenshotFeature::UserCapturePending() const
 {
-	if (!sourceTexture) {
-		return;
-	}
-	D3D11_TEXTURE2D_DESC srcDesc{};
-	sourceTexture->GetDesc(&srcDesc);
-
-	// Reuse the cache when the source dimensions/format haven't changed.
-	if (previewCacheTexture) {
-		D3D11_TEXTURE2D_DESC cacheDesc{};
-		previewCacheTexture->GetDesc(&cacheDesc);
-		if (cacheDesc.Width == srcDesc.Width &&
-			cacheDesc.Height == srcDesc.Height &&
-			cacheDesc.Format == srcDesc.Format) {
-			return;
-		}
-		previewCacheSRV = nullptr;
-		previewCacheTexture = nullptr;
-	}
-
-	// SRV-readable copy. Match source format for CopySubresourceRegion compatibility.
-	D3D11_TEXTURE2D_DESC cacheDesc = srcDesc;
-	cacheDesc.MipLevels = 1;
-	cacheDesc.ArraySize = 1;
-	cacheDesc.SampleDesc.Count = 1;
-	cacheDesc.SampleDesc.Quality = 0;
-	cacheDesc.Usage = D3D11_USAGE_DEFAULT;
-	cacheDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-	cacheDesc.CPUAccessFlags = 0;
-	cacheDesc.MiscFlags = 0;
-
-	if (FAILED(globals::d3d::device->CreateTexture2D(&cacheDesc, nullptr, previewCacheTexture.put()))) {
-		previewCacheTexture = nullptr;
-		return;
-	}
-	Util::SetResourceName(previewCacheTexture.get(), "Screenshot::PreviewCache");
-	if (FAILED(globals::d3d::device->CreateShaderResourceView(
-			previewCacheTexture.get(), nullptr, previewCacheSRV.put()))) {
-		previewCacheSRV = nullptr;
-		previewCacheTexture = nullptr;
-		return;
-	}
-	Util::SetResourceName(previewCacheSRV.get(), "Screenshot::PreviewCache SRV");
+	return loaded && (captureRequested || captureDeferred);
 }
 
-void ScreenshotFeature::Reset()
+void ScreenshotFeature::SnapshotCleanSceneOnGraph()
 {
-	if (previewCacheTexture && !Menu::GetSingleton()->IsOpen()) {
-		previewCacheSRV = nullptr;
-		previewCacheTexture = nullptr;
-	}
-}
-
-void ScreenshotFeature::SnapshotCleanScene()
-{
-	const bool previewWanted = std::exchange(previewVisible, false);
-	if (!loaded || !(captureRequested || previewWanted) || IsFlatHdrScreenshotCapture() || !globals::game::renderer) {
-		if (cleanSceneTexture && globals::state->frameCount - cleanSceneFrame > 600)
-			cleanSceneTexture.reset();
-		return;
-	}
-
-	winrt::com_ptr<ID3D11Texture2D> sceneKeepAlive;
-	auto* scene = globals::features::upscaling.d3d12SwapChainActive ?
-	                  ResolveDisplayedBackBuffer(sceneKeepAlive) :
-	                  ResolveSlotTexture(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER], sceneKeepAlive);
-	if (!scene)
-		return;
-
-	D3D11_TEXTURE2D_DESC desc{};
-	scene->GetDesc(&desc);
-	if (!cleanSceneTexture || cleanSceneTexture->desc.Width != desc.Width || cleanSceneTexture->desc.Height != desc.Height || cleanSceneTexture->desc.Format != desc.Format) {
-		desc.MipLevels = 1;
-		desc.ArraySize = 1;
-		desc.SampleDesc.Count = 1;
-		desc.SampleDesc.Quality = 0;
-		desc.Usage = D3D11_USAGE_DEFAULT;
-		desc.BindFlags = 0;
-		desc.CPUAccessFlags = 0;
-		desc.MiscFlags = 0;
-		cleanSceneTexture = std::make_unique<Texture2D>(desc, "Screenshot::CleanScene");
-	}
-	globals::d3d::context->CopyResource(cleanSceneTexture->resource.get(), scene);
-	cleanSceneFrame = globals::state->frameCount;
-}
-
-ID3D11Texture2D* ScreenshotFeature::GetFreshCleanScene() const
-{
-	return cleanSceneTexture && cleanSceneFrame == globals::state->frameCount ? cleanSceneTexture->resource.get() : nullptr;
+	const bool preview = std::exchange(previewVisible, false);
+	if (loaded && (preview || (UserCapturePending() && ShootsCleanScene()) || PictureWantsCleanScene()))
+		ScreenshotPasses::Get().SnapshotCleanScene();
 }
 
 void ScreenshotFeature::ProcessCaptureRequest()
 {
-	ProcessPendingReadbacks();
-	if (!captureRequested.exchange(false))
-		return;
-
-	// Hotkeys and the button are handled after the UI draws, so the pre-UI snapshot needs a one-frame wait.
-	if (!IsFlatHdrScreenshotCapture() && !GetFreshCleanScene() && !captureDeferred) {
-		captureDeferred = true;
-		captureRequested = true;
-		return;
+	// The user's capture comes first, then the scripted ones in order.
+	std::optional<RequestedCapture> request;
+	if (captureDeferred || captureRequested.exchange(false)) {
+		request.emplace();
+	} else {
+		std::lock_guard lock(requestedPathsMutex);
+		// A request waits for a frame that renders the snapshot it names.
+		if (!requestedPaths.empty() &&
+			Snapshot::CurrentId() >= requestedPaths.front().minSnapshot) {
+			request = std::move(requestedPaths.front());
+			requestedPaths.pop();
+		}
 	}
-	captureDeferred = false;
-
-	try {
-		Capture();
-	} catch (const std::exception& e) {
-		logger::error("Screenshot capture failed: {}", e.what());
-	} catch (...) {
-		logger::error("Screenshot capture failed with an unknown exception.");
+	auto& passes = ScreenshotPasses::Get();
+	if (request) {
+		// The user's capture is asked for after the UI drew, so the scene without it comes with a later frame, once the revision that makes its
+		// texture is adopted. A frame that then has none, such as the main menu's, is shot as it is.
+		captureDeferred = request->path.empty() && passes.IsActive() && ShootsCleanScene() && !passes.HasFreshCleanScene() &&
+		                  (!captureDeferred || !passes.CleanSceneReady());
+		if (!captureDeferred)
+			Capture(std::move(*request));
 	}
+	// The copies finish in the order they were submitted.
+	while (!copying.empty() && copying.front().copy->Done()) {
+		EnqueueScreenshot(std::move(copying.front()));
+		copying.pop_front();
+	}
+	ProcessPicture();
+	passes.WantCleanScene(previewVisible || (UserCapturePending() && ShootsCleanScene()) || PictureWantsCleanScene());
 }
 
-void ScreenshotFeature::ProcessPendingReadbacks()
+void ScreenshotFeature::RequestPicture(std::uint64_t a_minSnapshot, bool a_withoutInterface, PictureCallback a_onPicture)
 {
-	std::erase_if(pendingReadbacks, [this](PendingScreenshot& screenshot) {
-		const HRESULT hr = PopulateScratchImageFromStagingTexture(
-			globals::d3d::context,
-			screenshot.stagingTexture.get(),
-			screenshot.format,
-			screenshot.width,
-			screenshot.height,
-			screenshot.image);
-		if (hr == DXGI_ERROR_WAS_STILL_DRAWING) {
-			return false;
-		}
-		screenshot.stagingTexture = nullptr;
-		if (FAILED(hr)) {
-			logger::error("Failed to map screenshot staging texture.");
-		} else {
-			// Throwing out of the predicate would leave moved-from entries in pendingReadbacks.
+	askedPicture.Post(std::make_unique<PictureRequest>(PictureRequest{ a_minSnapshot, a_withoutInterface, std::move(a_onPicture) }));
+}
+
+bool ScreenshotFeature::PictureWantsCleanScene()
+{
+	if (auto asked = askedPicture.Take())
+		picture = std::move(asked);
+	return picture && picture->withoutInterface && Snapshot::CurrentId() >= picture->minSnapshot;
+}
+
+void ScreenshotFeature::ProcessPicture()
+{
+	auto& passes = ScreenshotPasses::Get();
+	if (const bool clean = PictureWantsCleanScene(); picture && Snapshot::CurrentId() >= picture->minSnapshot) {
+		// As the user's capture: a later frame has the scene without the interface, once the revision that makes its texture is adopted.
+		const bool defers = clean && passes.IsActive() && !passes.HasFreshCleanScene() && (!picture->deferred || !passes.CleanSceneReady());
+		picture->deferred = true;
+		if (!defers) {
+			const auto request = std::exchange(picture, nullptr);
 			try {
-				EnsureWorkerThread();
-				EnqueueScreenshot(std::move(screenshot));
+				const auto source = SelectCaptureSource(-1, clean);
+				PictureCopy taken{ .format = source.format, .width = source.texture.Width(), .height = source.texture.Height(), .onPicture = request->onPicture };
+				if (IsFlatHdrScreenshotCapture()) {
+					const auto hdr = globals::features::hdrDisplay.FrameHDRData();
+					taken.hdr = { hdr.paperWhite, hdr.peakNits };
+				}
+				taken.copy = RenderGraph::HostCopy::SubmitTexture("cs.screenshot.picture", source.texture);
+				copyingPicture = std::move(taken);
+				logger::debug("Picture for another plugin copied from {}", source.description);
 			} catch (const std::exception& e) {
-				logger::error("Screenshot failed: could not hand off to worker thread: {}", e.what());
+				logger::error("The picture for another plugin could not be copied: {}", e.what());
+				request->onPicture(nullptr);
 			}
 		}
-		return true;
-	});
+	}
+	if (!copyingPicture || !copyingPicture->copy->Done())
+		return;
+	auto taken = *std::exchange(copyingPicture, std::nullopt);
+	const auto onPicture = taken.onPicture;
+	if (!RenderGraph::Frame::Detach(RenderGraph::Frame::Executor::Background, "picture for a plugin", [taken = std::move(taken)] {
+			const auto bytes = taken.copy->Bytes(0);
+			const std::size_t pitch = taken.copy->RowPitch();
+			// WIC converts some formats, and needs COM.
+			const Util::ComScope com;
+			auto made = Screenshot::MakeSdrPicture(
+				{ taken.width, taken.height, taken.format, pitch, pitch * taken.height, reinterpret_cast<std::uint8_t*>(const_cast<std::byte*>(bytes.data())) }, taken.hdr);
+			if (!made)
+				logger::error("The picture for another plugin could not be made ({}x{}, format {})", taken.width, taken.height, static_cast<int>(taken.format));
+			taken.onPicture(std::move(made));
+		}))
+		onPicture(nullptr);
 }
 
-void ScreenshotFeature::EnsureWorkerThread()
+bool ScreenshotFeature::PendingScreenshot::CropReadback()
 {
-	if (screenshotWorker.joinable()) {
+	const auto source = std::exchange(copy, nullptr);
+	const std::size_t texelBytes = DirectX::BitsPerPixel(format) / 8;
+	const std::size_t rowBytes = width * texelBytes;
+	const std::size_t start = static_cast<std::size_t>(cropY) * source->RowPitch() + cropX * texelBytes;
+	const auto bytes = source->Bytes(0);
+	if (!rowBytes || !height || start + static_cast<std::size_t>(height - 1) * source->RowPitch() + rowBytes > bytes.size() ||
+		FAILED(image.Initialize2D(format, width, height, 1, 1)))
+		return false;
+	const auto* target = image.GetImage(0, 0, 0);
+	for (std::size_t row = 0; row < height; ++row)
+		std::memcpy(target->pixels + row * target->rowPitch, bytes.data() + start + row * source->RowPitch(), rowBytes);
+	return true;
+}
+
+bool ScreenshotFeature::EnqueueScreenshot(PendingScreenshot&& screenshot)
+try {
+	std::call_once(screenshotLaneMade, [this] {
+		screenshotLane = new RenderGraph::Frame::JobLane<PendingScreenshot>({ "screenshot", RenderGraph::Frame::Executor::Background },
+			[this](PendingScreenshot& a_screenshot) { ProcessScreenshot(a_screenshot); });
+	});
+	const bool posted = screenshotLane->Post(std::move(screenshot));
+	if (!posted)
+		logger::error("Screenshot failed: could not hand off to the screenshot lane: the screenshot lane stopped");
+	return posted;
+} catch (const std::exception& e) {
+	// Short of memory, lose the picture rather than the game.
+	logger::error("Screenshot failed: could not hand off to the screenshot lane: {}", e.what());
+	return false;
+}
+
+void ScreenshotFeature::ProcessScreenshot(PendingScreenshot& screenshot)
+{
+	// WIC needs COM on the thread that encodes.
+	const Util::ComScope com;
+	// Let go once the file is written, whichever way this returns.
+	const auto keep = std::move(screenshot.keep);
+
+	if (!screenshot.CropReadback()) {
+		logger::error("Screenshot failed: the readback does not hold the {}x{} capture at {},{}.", screenshot.width, screenshot.height, screenshot.cropX,
+			screenshot.cropY);
+		NotifyFailed();
 		return;
 	}
 
-	screenshotWorkerRunning = true;
-	screenshotWorker = std::thread(&ScreenshotFeature::ScreenshotWorkerLoop, this);
-}
+	Util::FileHelpers::EnsureDirectoryExists(screenshot.outputPath.parent_path());
 
-void ScreenshotFeature::StopWorkerThread()
-{
-	{
-		std::lock_guard<std::mutex> lock(screenshotQueueMutex);
-		screenshotWorkerRunning = false;
+	const bool saveOk = SaveScreenshotToDisk(
+		screenshot.image,
+		screenshot.outputPath,
+		screenshot.format,
+		screenshot.hdrPngBitDepth,
+		screenshot.saveAsHdrPng,
+		screenshot.saveAsHdrAvif,
+		screenshot.saveAsSdrPng);
+	if (!saveOk) {
+		logger::error(
+			"Failed to save {} screenshot.",
+			screenshot.saveAsHdrAvif ? "HDR AVIF" : (screenshot.saveAsHdrPng ? "HDR PNG" : "SDR"));
 	}
-	screenshotQueueCV.notify_all();
 
-	if (screenshotWorker.joinable()) {
-		screenshotWorker.join();
+	if (saveOk && screenshot.saveAsHdrPng && screenshot.fixDiscordHdr && !StripPngCicpChunk(screenshot.outputPath)) {
+		logger::warn("Failed to strip cICP chunk from HDR PNG for Discord.");
 	}
-}
 
-void ScreenshotFeature::EnqueueScreenshot(PendingScreenshot&& screenshot)
-{
-	{
-		std::lock_guard<std::mutex> lock(screenshotQueueMutex);
-		screenshotQueue.push(std::move(screenshot));
+	if (saveOk) {
+		CopySavedPathToClipboard(screenshot.copyToClipboard, screenshot.outputPath);
 	}
-	screenshotQueueCV.notify_one();
-}
 
-void ScreenshotFeature::ScreenshotWorkerLoop()
-{
-	CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-	while (true) {
-		PendingScreenshot screenshot;
-		{
-			std::unique_lock<std::mutex> lock(screenshotQueueMutex);
-			screenshotQueueCV.wait(lock, [this] {
-				return !screenshotQueue.empty() || !screenshotWorkerRunning;
-			});
-
-			if (!screenshotWorkerRunning && screenshotQueue.empty()) {
-				break;
-			}
-
-			screenshot = std::move(screenshotQueue.front());
-			screenshotQueue.pop();
-		}
-
-		Util::FileHelpers::EnsureDirectoryExists(screenshot.outputPath.parent_path());
-
-		const bool saveOk = SaveScreenshotToDisk(
-			screenshot.image,
-			screenshot.outputPath,
-			screenshot.format,
-			screenshot.hdrPngBitDepth,
-			screenshot.saveAsHdrPng,
-			screenshot.saveAsHdrAvif,
-			screenshot.saveAsSdrPng);
-		if (!saveOk) {
-			logger::error(
-				"Failed to save {} screenshot.",
-				screenshot.saveAsHdrAvif ? "HDR AVIF" : (screenshot.saveAsHdrPng ? "HDR PNG" : "SDR"));
-		}
-
-		if (saveOk && screenshot.saveAsHdrPng && screenshot.fixDiscordHdr && !StripPngCicpChunk(screenshot.outputPath)) {
-			logger::warn("Failed to strip cICP chunk from HDR PNG for Discord.");
-		}
-
-		if (saveOk) {
-			CopySavedPathToClipboard(screenshot.copyToClipboard, screenshot.outputPath);
-		}
-
-		if (!saveOk) {
-			ShowInGameNotification("Screenshot failed - see CommunityShaders.log");
-		} else {
-			logger::info("Saved screenshot to {}", screenshot.outputPath.string());
+	if (!saveOk) {
+		NotifyFailed();
+	} else {
+		logger::info("Saved screenshot to {}", Util::PathHelpers::ToUtf8(screenshot.outputPath));
+		// A scripted capture's notification would show in the next one.
+		if (screenshot.notify)
 			ShowInGameNotification(std::format("Screenshot saved: {}",
-				screenshot.outputPath.filename().string()));
-		}
+				Util::PathHelpers::ToUtf8(screenshot.outputPath.filename())));
 	}
-	CoUninitialize();
 }
 
 void ScreenshotFeature::ShowInGameNotification(std::string message)
@@ -1053,93 +726,89 @@ void ScreenshotFeature::ShowInGameNotification(std::string message)
 	});
 }
 
-void ScreenshotFeature::Capture()
+void ScreenshotFeature::NotifyFailed()
 {
-	auto device = globals::d3d::device;
-	auto context = globals::d3d::context;
-
-	if (!device || !context)
-		return;
-
-	CaptureStateGuard guard(context);
-	winrt::com_ptr<ID3D11Texture2D> sourceTextureKeepAlive;
-	const auto src = SelectCaptureSource(sourceTextureKeepAlive, /*forCapture=*/true);
-	logger::debug("Capturing from {}", src.description);
-
-	if (!src.texture) {
-		logger::error("Failed to acquire screenshot source texture ({}).", src.description);
-		return;
-	}
-	ID3D11Texture2D* sourceTexture = src.texture;
-
-	D3D11_TEXTURE2D_DESC srcDesc{};
-	sourceTexture->GetDesc(&srcDesc);
-
-	uint32_t copyX = 0;
-	uint32_t copyY = 0;
-	uint32_t copyW = srcDesc.Width;
-	uint32_t copyH = srcDesc.Height;
-
-	if (applyCropToScreenshot) {
-		auto region = subrect.GetPixelRegion(srcDesc.Width, srcDesc.Height);
-		copyX = region.x;
-		copyY = region.y;
-		copyW = region.w;
-		copyH = region.h;
-	}
-
-	D3D11_TEXTURE2D_DESC stagingDesc = srcDesc;
-	stagingDesc.Width = copyW;
-	stagingDesc.Height = copyH;
-	stagingDesc.MipLevels = 1;
-	stagingDesc.ArraySize = 1;
-	stagingDesc.SampleDesc.Count = 1;
-	stagingDesc.SampleDesc.Quality = 0;
-	stagingDesc.Usage = D3D11_USAGE_STAGING;
-	stagingDesc.BindFlags = 0;
-	stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-	stagingDesc.MiscFlags = 0;
-
-	winrt::com_ptr<ID3D11Texture2D> stagingTexture;
-	if (FAILED(device->CreateTexture2D(&stagingDesc, nullptr, stagingTexture.put()))) {
-		logger::error("Failed to create screenshot staging texture.");
-		return;
-	}
-	Util::SetResourceName(stagingTexture.get(), "Screenshot::Staging");
-
-	D3D11_BOX sourceRegion{};
-	sourceRegion.left = copyX;
-	sourceRegion.top = copyY;
-	sourceRegion.front = 0;
-	sourceRegion.right = copyX + copyW;
-	sourceRegion.bottom = copyY + copyH;
-	sourceRegion.back = 1;
-
-	context->CopySubresourceRegion(stagingTexture.get(), 0, 0, 0, 0, sourceTexture, 0, &sourceRegion);
-
-	// Match SelectCaptureSource: only the flat HDR back-buffer path uses HDR encoding.
-	// Do not key off DXGI format alone — kFRAMEBUFFER can be float/HDR-sized in SDR mode.
-	const bool flatHdrCapture = IsFlatHdrScreenshotCapture();
-	if (flatHdrCapture && !IsHdrCaptureFormat(srcDesc.Format)) {
-		logger::error("Unsupported HDR screenshot format: {}", static_cast<uint32_t>(srcDesc.Format));
-		return;
-	}
-	const bool saveAsHdrPng = flatHdrCapture && !hdrUseAvif;
-	const bool saveAsHdrAvif = flatHdrCapture && hdrUseAvif;
-	const bool saveAsSdrPng = !flatHdrCapture && sdrUsePng;
-
-	PendingScreenshot screenshot;
-	screenshot.stagingTexture = std::move(stagingTexture);
-	screenshot.format = srcDesc.Format;
-	screenshot.width = copyW;
-	screenshot.height = copyH;
-	screenshot.saveAsHdrPng = saveAsHdrPng;
-	screenshot.saveAsHdrAvif = saveAsHdrAvif;
-	screenshot.saveAsSdrPng = saveAsSdrPng;
-	screenshot.hdrPngBitDepth = static_cast<int>(hdrPngBitDepth);
-	screenshot.fixDiscordHdr = fixDiscordHdr;
-	screenshot.outputPath = BuildScreenshotPath(screenshotPath, saveAsHdrAvif ? ".avif" : (saveAsHdrPng || saveAsSdrPng ? ".png" : ".bmp"));
-	screenshot.copyToClipboard = copyToClipboard;
-	pendingReadbacks.push_back(std::move(screenshot));
+	ShowInGameNotification("Screenshot failed - see CommunityShaders.log");
 }
+
+void ScreenshotFeature::Capture(RequestedCapture&& a_request)
+{
+	std::string why;
+	try {
+		const auto source = SelectCaptureSource(a_request.engineTarget);
+		PendingScreenshot shot;
+		if (Prepare(shot, source, a_request.path, why)) {
+			shot.keep = std::move(a_request.keep);
+			shot.copy = RenderGraph::HostCopy::SubmitTexture("cs.screenshot", source.texture);
+			copying.push_back(std::move(shot));
+			logger::debug("Screenshot copied from {}", source.description);
+		}
+	} catch (const std::exception& e) {
+		why = e.what();
+	}
+	if (a_request.path.empty()) {
+		if (!why.empty()) {
+			logger::error("Screenshot failed: {}.", why);
+			NotifyFailed();
+		}
+		return;
+	}
+	if (!why.empty())
+		logger::error("[Screenshot] {} was lost ({}); it has no file", Util::PathHelpers::ToUtf8(a_request.path.filename()), why);
+}
+
+bool ScreenshotFeature::Prepare(PendingScreenshot& a_screenshot, const ScreenshotPasses::Source& a_source, const std::filesystem::path& a_outputPath, std::string& a_why)
+{
+	a_screenshot.width = a_source.texture.Width();
+	a_screenshot.height = a_source.texture.Height();
+	// One texel stands for a texture that does not exist now.
+	if (a_screenshot.width <= 1 && a_screenshot.height <= 1) {
+		a_why = fmt::format("no source: {}", a_source.description);
+		return false;
+	}
+	// A scripted capture stays whole, since what reads it goes by pixel positions.
+	if (applyCropToScreenshot && a_outputPath.empty()) {
+		const auto region = subrect.GetPixelRegion(a_screenshot.width, a_screenshot.height);
+		a_screenshot.cropX = region.x;
+		a_screenshot.cropY = region.y;
+		a_screenshot.width = region.w;
+		a_screenshot.height = region.h;
+	}
+
+	// Not from the format alone: the back buffer has an HDR format in SDR too, once HDR Display is loaded.
+	const bool flatHdrCapture = a_source.frame && IsFlatHdrScreenshotCapture();
+	if (flatHdrCapture && !IsHdrCaptureFormat(a_source.format)) {
+		logger::error("Unsupported HDR screenshot format: {}", static_cast<uint32_t>(a_source.format));
+		a_why = "unsupported HDR format";
+		return false;
+	}
+	a_screenshot.format = a_source.format;
+	a_screenshot.saveAsHdrPng = flatHdrCapture && !hdrUseAvif;
+	a_screenshot.saveAsHdrAvif = flatHdrCapture && hdrUseAvif;
+	a_screenshot.saveAsSdrPng = !flatHdrCapture && sdrUsePng;
+	a_screenshot.hdrPngBitDepth = static_cast<int>(hdrPngBitDepth);
+	a_screenshot.fixDiscordHdr = fixDiscordHdr;
+
+	const char* extension = a_screenshot.saveAsHdrAvif ? ".avif" : (a_screenshot.saveAsHdrPng || a_screenshot.saveAsSdrPng ? ".png" : ".bmp");
+	a_screenshot.outputPath = a_outputPath.empty() ? BuildScreenshotPath(screenshotPath, extension) :
+	                                                 std::filesystem::path(a_outputPath).replace_extension(extension);
+	a_screenshot.copyToClipboard = copyToClipboard && a_outputPath.empty();
+	a_screenshot.notify = a_outputPath.empty();
+	return true;
+}
+
+std::shared_ptr<const void> ScreenshotFeature::CountInFlight(std::shared_ptr<const void> a_keep)
+{
+	scriptedInFlight.fetch_add(1, std::memory_order_acq_rel);
+	return std::shared_ptr<const void>(&scriptedInFlight,
+		[keep = std::move(a_keep)](std::atomic<std::uint32_t>* a_inFlight) { a_inFlight->fetch_sub(1, std::memory_order_acq_rel); });
+}
+
+void ScreenshotFeature::RequestCapture(std::filesystem::path a_outputPath, std::uint64_t a_minSnapshot, std::int32_t a_engineTarget, std::shared_ptr<const void> a_keep)
+{
+	auto counted = CountInFlight(std::move(a_keep));
+	std::lock_guard lock(requestedPathsMutex);
+	requestedPaths.push({ .path = std::move(a_outputPath), .minSnapshot = a_minSnapshot, .engineTarget = a_engineTarget, .keep = std::move(counted) });
+}
+
 #undef I18N_KEY_PREFIX

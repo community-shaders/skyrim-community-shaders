@@ -3,39 +3,45 @@
 /// http://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare
 ///
 /// Fullscreen-triangle bloom chain. Each mip pass renders into its target mip
-/// with a viewport sized to that mip. The upsample accumulation is done by
-/// fixed-function blending: the PS emits the upsample contribution scaled by
-/// UpsampleMult and the blend stage adds it to the destination mip
-/// pre-multiplied by CurrentMipMult (SrcBlend = ONE, DestBlend = BLEND_FACTOR,
-/// blend factor = CurrentMipMult).
+/// with a viewport sized to that mip. The upsample passes add up by
+/// fixed-function blending: the shader returns CurrentMipMult in alpha, and the
+/// blend multiplies the target by source alpha (alpha is not written).
 
-#include "PostProcessing/fullscreen.hlsli"
+// The push block holds the shared constants' handles, so it comes before the headers that declare them.
+#define ORG_SHARED_CONSTANTS
+#include "Common/OrgResources.hlsli"
 
-#include "PostProcessing/common.hlsli"
-
-Texture2D<float4> TexColor : register(t0);
-Texture2D<float4> TexBloomIn : register(t1);
-
-cbuffer BloomCB : register(b1)
+struct BloomConstants
 {
 	// threshold
-	float Threshold : packoffset(c0.x);
+	float Threshold;
 	// upsample
-	float UpsampleRadius : packoffset(c0.y);
-	float UpsampleMult : packoffset(c0.z);  // in composite: bloom mult
-	float CurrentMipMult : packoffset(c0.w);
+	float UpsampleRadius;
+	float UpsampleMult;
+	float CurrentMipMult;
 };
 
-SamplerState SampColor : register(s0);
+#define BLOOM_RESOURCES(X)                   \
+	X(SHARED, ConstantBuffer, Shared, 0)     \
+	X(SRV, Texture2D<float4>, TexColor, 0)   \
+	X(SRV, Texture2D<float4>, TexBloomIn, 1) \
+	X(SAMPLER, SamplerState, SampColor, 0)   \
+	X(LATCH, BloomConstants, Bloom, 1)
+ORG_PUSH_BLOCK(BLOOM_RESOURCES(ORG_HANDLE))
+
+#include "PostProcessing/common.hlsli"
+#include "PostProcessing/fullscreen.hlsli"
+
+BLOOM_RESOURCES(ORG_RESOURCE)
 
 bool3 IsNaN(float3 x)
 {
-	return !(x < 0.f || x > 0.f || x == 0.f);
+	return !or (or (x < 0.f, x > 0.f), x == 0.f);
 }
 
 float3 Sanitise(float3 v)
 {
-	bool3 err = IsNaN(v) || (v < 0);
+	bool3 err = or (IsNaN(v), (v < 0));
 	v.x = err.x ? 0 : v.x;
 	v.y = err.y ? 0 : v.y;
 	v.z = err.z ? 0 : v.z;
@@ -67,7 +73,7 @@ float4 PS_Threshold(FullscreenTriangleVSOutput input) : SV_Target
 
 	float3 col = col_input;
 	col = Sanitise(col);
-	col = ThresholdColor(col, PreExposure::Encode(Threshold.x));
+	col = ThresholdColor(col, PreExposure::Encode(Bloom.Threshold));
 	return float4(col, 1);
 };
 
@@ -93,16 +99,6 @@ float4 PS_Upsample(FullscreenTriangleVSOutput input) : SV_Target
 	float2 px_size = fwidth(input.TexCoord);
 	float2 uv = input.TexCoord;
 
-	float3 col = UpsampleCOD(TexBloomIn, uv, px_size * UpsampleRadius).rgb * UpsampleMult;
-	return float4(col, 1);
-};
-
-float4 PS_Composite(FullscreenTriangleVSOutput input) : SV_Target
-{
-	float2 px_size = fwidth(input.TexCoord);
-	float2 uv = input.TexCoord;
-
-	float3 col = TexColor[input.Position.xy].rgb + UpsampleCOD(TexBloomIn, uv, px_size * UpsampleRadius).rgb * UpsampleMult;
-
-	return float4(col, 1);
+	float3 col = UpsampleCOD(TexBloomIn, uv, px_size * Bloom.UpsampleRadius).rgb * Bloom.UpsampleMult;
+	return float4(col, Bloom.CurrentMipMult);
 };

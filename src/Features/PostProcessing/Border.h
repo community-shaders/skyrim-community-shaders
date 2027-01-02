@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Buffer.h"
 #include "PostProcessFeature.h"
 
 struct Border : public PostProcessFeature
@@ -24,14 +23,6 @@ struct Border : public PostProcessFeature
 		float4 Scale;
 		float4 BufferDim;
 	};
-	eastl::unique_ptr<ConstantBuffer> borderCB = nullptr;
-
-	winrt::com_ptr<ID3D11ComputeShader> borderCS = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> borderClearMVCS = nullptr;
-
-	virtual void SetupResources() override;
-	virtual void ClearShaderCache() override;
-	void CompileComputeShaders();
 
 	virtual void RestoreDefaultSettings() override;
 	virtual void LoadSettings(json&) override;
@@ -39,8 +30,6 @@ struct Border : public PostProcessFeature
 
 	virtual void DrawSettings() override;
 
-	virtual void Draw(TextureInfo&) override;
-
-	/// Clear the copied frame-generation vectors after the border color is committed.
-	void ClearMotionVectorsForFrameGen();
+	/** @brief The constants for a dispatch over a_dim pixels. The ORG chain latches them (Passes/Border.cpp). */
+	BorderCB Constants(float2 a_dim) const;
 };
