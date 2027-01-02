@@ -34,6 +34,10 @@ public:
 	/** @brief After the ImageSpace chain, before the UI. Copies nothing before CleanSceneReady. */
 	void SnapshotCleanScene();
 
+	/** @brief Whether this frame's stage copies the clean scene. For what the same frame draws with it, such as the crop preview. */
+	bool StagedCleanScene() const;
+
+	/** @brief Whether this frame's copy was submitted. False for one whose stage was dropped, so a capture never saves an older scene. */
 	bool HasFreshCleanScene() const;
 
 	FrameAnchors::Texture CleanSceneTexture() const;

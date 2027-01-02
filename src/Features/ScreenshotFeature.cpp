@@ -525,7 +525,7 @@ void ScreenshotFeature::DrawSettings()
 
 	previewVisible = true;
 	auto& passes = ScreenshotPasses::Get();
-	const auto preview = passes.HasFreshCleanScene() ? passes.CleanSceneTexture() : FrameAnchors::Texture{};
+	const auto preview = passes.StagedCleanScene() ? passes.CleanSceneTexture() : FrameAnchors::Texture{};
 	const auto width = preview.Width(), height = preview.Height();
 	if (!width || !height) {
 		subrect.DrawEditor({}, 1.0f);
@@ -575,7 +575,8 @@ void ScreenshotFeature::ProcessCaptureRequest()
 	}
 	// The copies finish in the order they were submitted.
 	while (!copying.empty() && copying.front().copy->Done()) {
-		EnqueueScreenshot(std::move(copying.front()));
+		if (!EnqueueScreenshot(std::move(copying.front())))
+			NotifyFailed();
 		copying.pop_front();
 	}
 	ProcessPicture();
@@ -624,14 +625,20 @@ void ScreenshotFeature::ProcessPicture()
 	auto taken = *std::exchange(copyingPicture, std::nullopt);
 	const auto onPicture = taken.onPicture;
 	if (!RenderGraph::Frame::Detach(RenderGraph::Frame::Executor::Background, "picture for a plugin", [taken = std::move(taken)] {
-			const auto bytes = taken.copy->Bytes(0);
-			const std::size_t pitch = taken.copy->RowPitch();
-			// WIC converts some formats, and needs COM.
-			const Util::ComScope com;
-			auto made = Screenshot::MakeSdrPicture(
-				{ taken.width, taken.height, taken.format, pitch, pitch * taken.height, reinterpret_cast<std::uint8_t*>(const_cast<std::byte*>(bytes.data())) }, taken.hdr);
-			if (!made)
-				logger::error("The picture for another plugin could not be made ({}x{}, format {})", taken.width, taken.height, static_cast<int>(taken.format));
+			// The plugin gets its answer whatever happens here.
+			std::shared_ptr<const DirectX::ScratchImage> made;
+			try {
+				const auto bytes = taken.copy->Bytes(0);
+				const std::size_t pitch = taken.copy->RowPitch();
+				// WIC converts some formats, and needs COM.
+				const Util::ComScope com;
+				made = Screenshot::MakeSdrPicture(
+					{ taken.width, taken.height, taken.format, pitch, pitch * taken.height, reinterpret_cast<std::uint8_t*>(const_cast<std::byte*>(bytes.data())) }, taken.hdr);
+				if (!made)
+					logger::error("The picture for another plugin could not be made ({}x{}, format {})", taken.width, taken.height, static_cast<int>(taken.format));
+			} catch (const std::exception& e) {
+				logger::error("The picture for another plugin could not be made: {}", e.what());
+			}
 			taken.onPicture(std::move(made));
 		}))
 		onPicture(nullptr);
@@ -670,7 +677,7 @@ try {
 }
 
 void ScreenshotFeature::ProcessScreenshot(PendingScreenshot& screenshot)
-{
+try {
 	// WIC needs COM on the thread that encodes.
 	const Util::ComScope com;
 	// Let go once the file is written, whichever way this returns.
@@ -716,6 +723,9 @@ void ScreenshotFeature::ProcessScreenshot(PendingScreenshot& screenshot)
 			ShowInGameNotification(std::format("Screenshot saved: {}",
 				Util::PathHelpers::ToUtf8(screenshot.outputPath.filename())));
 	}
+} catch (const std::exception& e) {
+	logger::error("Screenshot failed: {}", e.what());
+	NotifyFailed();
 }
 
 void ScreenshotFeature::ShowInGameNotification(std::string message)
@@ -735,7 +745,8 @@ void ScreenshotFeature::Capture(RequestedCapture&& a_request)
 {
 	std::string why;
 	try {
-		const auto source = SelectCaptureSource(a_request.engineTarget);
+		// Only the user's capture leaves the interface out. The crop preview makes the clean scene too.
+		const auto source = SelectCaptureSource(a_request.engineTarget, a_request.path.empty() && ShootsCleanScene());
 		PendingScreenshot shot;
 		if (Prepare(shot, source, a_request.path, why)) {
 			shot.keep = std::move(a_request.keep);

@@ -42,7 +42,8 @@ namespace
 		std::shared_ptr<RenderGraph::RunGate> gate;
 		std::shared_ptr<org::LatchBlock> latch;  // the HDR composite's constants
 		bool armed = false;                      // SnapshotCleanScene is running the anchor
-		std::uint32_t copied = ~0u;              // the frame that copied it
+		std::uint32_t staged = ~0u;              // the last frame whose stage copies it
+		std::uint32_t copied = ~0u;              // the last frame whose copy was submitted
 		// WantCleanScene. The texture exists only then.
 		RenderGraph::Frame::Observed<bool> wanted{ "Screenshot.CleanSceneWanted" };
 	};
@@ -100,7 +101,11 @@ namespace
 			} else {
 				current->gate->OpenDraw(0);
 			}
-			current->copied = globals::state->frameCount;
+			current->staged = globals::state->frameCount;
+			FrameAnchors::AfterSubmit([weak, frame = current->staged] {
+				if (const auto submitted = weak.lock())
+					submitted->copied = frame;
+			});
 		};
 		// The hudless copy's tap uses the same step in the frame.
 		a_client.repeats = true;
@@ -180,6 +185,11 @@ void ScreenshotPasses::SnapshotCleanScene()
 	clean.armed = true;
 	(void)FrameAnchors::Run(FrameAnchors::Anchor::FrameGeneration);
 	clean.armed = false;
+}
+
+bool ScreenshotPasses::StagedCleanScene() const
+{
+	return impl && impl->clean->staged == globals::state->frameCount;
 }
 
 bool ScreenshotPasses::HasFreshCleanScene() const
