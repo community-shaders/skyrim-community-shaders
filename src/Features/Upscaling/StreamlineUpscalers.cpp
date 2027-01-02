@@ -33,6 +33,23 @@ namespace
 {
 	// The history the upscalers keep between their evaluates. Render thread.
 	RenderGraph::Frame::HistoryReset g_upscalerHistory;
+	// An evaluate was wanted and not recorded, so the history lacks its frame. Any thread.
+	std::atomic<bool> g_evaluateMissed{ false };
+
+	/** @brief One evaluate, from its frame's request to its recording. If it goes away unrecorded, the next one starts the history again. */
+	struct EvaluateRun
+	{
+		EvaluateRun() = default;
+		~EvaluateRun()
+		{
+			if (!recorded.load(std::memory_order_acquire))
+				g_evaluateMissed.store(true, std::memory_order_release);
+		}
+		EvaluateRun(const EvaluateRun&) = delete;
+		EvaluateRun& operator=(const EvaluateRun&) = delete;
+
+		std::atomic<bool> recorded{ false };
+	};
 
 	// The newest frame with a DLSS evaluate, or 0 once its memory's free is queued. Render thread.
 	std::uint64_t g_dlssFrame = 0;
@@ -256,7 +273,10 @@ namespace StreamlineDetail
 		using RenderGraph::Engine::Native::ExternalImageInfo;
 		const uint32_t frame = g_sl.renderFrameId.load(std::memory_order_acquire);
 		const auto feature = SdkOf(a_kind).feature;
-		// Every way out below without a recorded evaluate lets the order go unserved, so the next evaluate resets instead.
+		// Every way out below without a recorded evaluate lets the run and the order go, so the next evaluate resets instead.
+		if (g_evaluateMissed.exchange(false, std::memory_order_acq_rel))
+			g_upscalerHistory.Stale();
+		const auto run = std::make_shared<EvaluateRun>();
 		const auto reset = g_upscalerHistory.Next({ static_cast<uint32_t>(feature), a_qualityMode, a_sizes.displayWidth, a_sizes.displayHeight }, globals::state->HistoryBreaks());
 		sl::Constants consts;
 		if (!cs_BuildConstants(consts, reset != nullptr))
@@ -291,6 +311,7 @@ namespace StreamlineDetail
 				return false;
 			if (const auto refused = Refusals(a_kind).Recovered())
 				logger::info("[Streamline] {} works again after {} refused frames", SdkOf(a_kind).name, refused);
+			run->recorded.store(true, std::memory_order_release);
 			if (reset)
 				reset->Served();
 			return true;

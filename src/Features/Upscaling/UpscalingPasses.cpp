@@ -132,6 +132,9 @@ namespace
 		UpscalingPasses::EvaluateRecord record;
 	};
 	using SdkRuns = RenderGraph::RunSlots<SdkWork>;
+
+	// The SDK refused the upscale recorded last. Any thread.
+	std::atomic<bool> g_evaluateRefused{ false };
 }
 
 struct UpscalingPasses::Impl
@@ -268,8 +271,10 @@ namespace
 			}();
 			// Streamline may bind its own descriptor heaps, so restore the frame's.
 			a_recording.RestoreDescriptorHeaps();
+			if (!generation)
+				g_evaluateRefused.store(!accepted, std::memory_order_release);
 			if (!accepted) {
-				static Util::ReasonLog s_evaluate("[ORG] Upscaling: the SDK refused, so the frame keeps the previous output", spdlog::level::err);
+				static Util::ReasonLog s_evaluate("[ORG] Upscaling: the SDK refused, so frames show the world without it while this lasts", spdlog::level::err);
 				static Util::ReasonLog s_generation("[ORG] Upscaling: the SDK refused, so the frame is presented without generation", spdlog::level::err);
 				(generation ? s_generation : s_evaluate).Report(work->label);
 			}
@@ -385,10 +390,12 @@ namespace
 	/**
 	* @brief Render thread, at the Upscale anchor's commit: whether the run's evaluate writes the display pair's colour. The evaluate
 	* is in the post stage's build only once the build made for an SDK upscaler has switched in; until then its output is not written.
+	* While the SDK refuses, it writes nothing either. A refusal is known only after the commit, so the first refused frame keeps the last
+	* picture, and the first accepted one is still covered by the display client, which draws after it.
 	*/
 	bool Upscales(const Impl& a_impl)
 	{
-		return a_impl.evaluate && FrameAnchors::Place(kEvaluateClientId, FrameAnchors::Anchor::Upscale).draws;
+		return a_impl.evaluate && !g_evaluateRefused.load(std::memory_order_acquire) && FrameAnchors::Place(kEvaluateClientId, FrameAnchors::Anchor::Upscale).draws;
 	}
 
 	/** @brief How the display client fills the display pair, which everything after the upscale reads. */
