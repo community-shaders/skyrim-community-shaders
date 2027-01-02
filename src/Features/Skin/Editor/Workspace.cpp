@@ -340,7 +340,7 @@ void Skin::SaveMaterial(const std::filesystem::path& a_root)
 	if (editor.draftKey.empty())
 		throw std::runtime_error(T("feature.skin.select_skin_texture", "Select a skin texture first."));
 	Validate(editor.material);
-	RunJob([root = a_root, key = editor.draftKey, changes = editor.material, recordFingerprint = editor.recordFingerprint]() -> EditorResult {
+	RunJob([root = a_root, key = editor.draftKey, request = editor.draftRequest, changes = editor.material, recordFingerprint = editor.recordFingerprint]() -> EditorResult {
 		const auto material = Apply({}, changes);
 		CheckTextures(material);
 		std::optional<SkinMaterials::Fingerprint> fingerprint;
@@ -355,10 +355,10 @@ void Skin::SaveMaterial(const std::filesystem::path& a_root)
 		const auto text = Encode(material, fingerprint).dump(2) + "\n";
 		const auto relative = SidecarPath(key);
 		PublishResource(root, relative, Bytes(text.begin(), text.end()));
-		return [key, changes, destination = UTF8(root / std::filesystem::u8path(relative))](Skin& a_skin) {
+		return [key, request, changes, destination = UTF8(root / std::filesystem::u8path(relative))](Skin& a_skin) {
 			auto& editor = a_skin.editor;
-			// What was edited since the save started stays unsaved.
-			if (editor.draftKey == key) {
+			// What was edited since the save started stays unsaved. A draft that was discarded since is read from the file again.
+			if (editor.draftKey == key && (editor.draftRequest == request || editor.material == changes)) {
 				editor.materialBaseline = changes;
 				editor.fingerprintWarning.clear();
 			}

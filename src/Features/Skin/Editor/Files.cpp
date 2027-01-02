@@ -162,6 +162,7 @@ namespace SkinEditor
 			const Output* output = nullptr;
 			bool existed = false;
 			bool replaced = false;
+			bool claimed = false;  // an empty file of ours has the name
 		};
 		std::vector<File> files;
 		std::set<std::wstring> destinations;
@@ -216,7 +217,7 @@ namespace SkinEditor
 					const HANDLE claim = CreateFileW(file.path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
 					if (claim != INVALID_HANDLE_VALUE) {
 						CloseHandle(claim);
-						file.replaced = true;
+						file.claimed = true;
 					} else if (GetLastError() == ERROR_FILE_EXISTS)
 						throw std::runtime_error(T("feature.skin.output_changed_during_publication", "Output changed during publication: ") + UTF8(file.path));
 				}
@@ -267,6 +268,9 @@ namespace SkinEditor
 			for (const auto& file : files) {
 				std::error_code ignored;
 				std::filesystem::remove(file.temporary, ignored);
+				// One with contents is another program's by now.
+				if (file.claimed && !file.replaced && std::filesystem::file_size(file.path, ignored) == 0)
+					std::filesystem::remove(file.path, ignored);
 			}
 			throw std::runtime_error(message);
 		}
