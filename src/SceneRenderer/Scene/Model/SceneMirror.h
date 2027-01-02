@@ -6,6 +6,7 @@
 
 #include <ankerl/unordered_dense.h>
 
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <span>
@@ -167,6 +168,12 @@ namespace SceneRenderer
 		std::vector<const void*> TakeMeshHolders() { return meshHolders.Take(); }
 
 		const SceneCapture::NodeRecord* Node(const void* a_key) const { return EntryOf(nodes, a_key); }
+		/** @brief A read after the number a_sequence found the recorded hidden bit, so an older read counts no more. */
+		void HiddenBitSeen(const void* a_key, std::uint64_t a_sequence)
+		{
+			if (auto* record = EntryOf(nodes, a_key))
+				record->hiddenSequence = (std::max)(record->hiddenSequence, a_sequence);
+		}
 		const void* Parent(const void* a_key) const
 		{
 			const auto* record = Node(a_key);

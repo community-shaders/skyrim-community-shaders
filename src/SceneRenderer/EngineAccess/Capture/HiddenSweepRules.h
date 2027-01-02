@@ -106,7 +106,7 @@ namespace SceneRenderer::HiddenSweep
 	{
 		Unknown,  // no record: nothing here is drawn from it
 		Same,
-		Outranked,  // the record's bit was written or captured after the read
+		Outranked,  // the record's bit was written, captured or read again after the read
 		Differs
 	};
 

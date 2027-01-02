@@ -521,7 +521,11 @@ namespace SceneRenderer::Scene
 		// Every event numbered below the floor is applied by now, so a store a hook reported is never taken for one nobody saw.
 		const auto apply = [&](const HiddenSweep::Sample& a_sample, std::uint64_t a_sequence) {
 			const auto* record = mirror.Node(a_sample.Key());
-			if (HiddenSweep::Judge(record, a_sample.Hidden(), a_sequence) != HiddenSweep::Verdict::Differs)
+			const auto verdict = HiddenSweep::Judge(record, a_sample.Hidden(), a_sequence);
+			// The asked ones come before batches that may be older.
+			if (verdict == HiddenSweep::Verdict::Same)
+				mirror.HiddenBitSeen(a_sample.Key(), a_sequence);
+			if (verdict != HiddenSweep::Verdict::Differs)
 				return false;
 			HiddenSweep::NoteMismatch({ .key = a_sample.Key(), .hidden = a_sample.Hidden(), .name = record->name.c_str(), .form = formOf(record) });
 			Node bit;

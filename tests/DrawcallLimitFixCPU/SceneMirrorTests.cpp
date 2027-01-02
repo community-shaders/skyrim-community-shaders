@@ -517,6 +517,12 @@ namespace
 		scene.Capture(25, { Node(kA, kCell) });
 		Require(judge(true, 28) == Verdict::Outranked, "a read between an older capture and the store");
 		Require(judge(true, 40) == Verdict::Differs, "a read after both");
+		// A read that finds the recorded bit outranks an older one that is judged later.
+		scene.mirror.HiddenBitSeen(kA, 50);
+		Require(judge(true, 45) == Verdict::Outranked, "a read before one that found the recorded bit");
+		scene.mirror.HiddenBitSeen(kA, 42);
+		Require(judge(true, 45) == Verdict::Outranked, "an older read does not lower the number");
+		Require(judge(true, 51) == Verdict::Differs, "a store after the read");
 	}
 
 	// A material written in place, against the attach, the swap and the updates of a property that names it.
