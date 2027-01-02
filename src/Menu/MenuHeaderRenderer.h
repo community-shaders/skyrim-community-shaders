@@ -68,9 +68,6 @@ public:
 	/** @brief "Game Version: <runtime> <version>". */
 	static std::string GetGameVersionText();
 
-	/** @brief "D3D12 Swap Chain: Active|Inactive". */
-	static std::string GetSwapChainText();
-
 	/** @brief "GPU: <adapter name>". */
 	static std::string GetGpuText();
 

@@ -54,6 +54,9 @@ public:
 		return &singleton;
 	}
 
+	/** @brief Init with the player's language from SettingsUser.json, for messages before State::Load. English when it cannot be read. */
+	void InitEarly();
+
 	/**
 	 * Initialize the i18n system.
 	 * Discovers available locales, loads the saved locale (or falls back to "en"),

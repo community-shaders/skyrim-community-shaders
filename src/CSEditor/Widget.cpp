@@ -1,5 +1,6 @@
 #include "Widget.h"
 #include "Menu/IconLoader.h"
+#include "Snapshot/EngineReads.h"
 
 #include <format>
 #include <functional>
@@ -15,6 +16,7 @@
 #include "Menu/MenuIcons.h"
 #include "SaveManager.h"
 #include "Util.h"
+#include "Utils/GameThread.h"
 #include "Utils/UI.h"
 #include "Utils/UIAnim.h"
 #include "imgui_internal.h"
@@ -58,6 +60,7 @@ void Widget::Save()
 			logger::error("{}: Failed to write settings file: {}", GetEditorID(), file);
 			return;
 		}
+		FormEditSources::NoteSaved(GetFormKey(), js);
 		EditorWindow::GetSingleton()->OnWidgetJsonAttachmentChanged(this);
 	} catch (const std::exception& e) {
 		logger::error("{}: Unexpected error saving settings file: {}", GetEditorID(), e.what());
@@ -66,7 +69,7 @@ void Widget::Save()
 
 void Widget::Load(bool showNotification)
 {
-	const std::string filePath = FormEditSources::ResolveFile(GetFormKey()).string();
+	auto [filePath, document, error] = FormEditSources::Read(GetFormKey());
 
 	if (filePath.empty()) {
 		js = json();
@@ -85,8 +88,6 @@ void Widget::Load(bool showNotification)
 			EditorWindow::GetSingleton()->ShowNotification(message, color);
 	};
 
-	std::string error;
-	auto document = Util::FileHelpers::ReadJsonFile(filePath, "editor widget settings", 0, &error);
 	if (!document && error.empty()) {
 		logger::warn("Failed to open settings file: {}", filePath);
 		notify(FormatName(T(TKEY("failed_open_file"), "Failed to open file for {}"), GetEditorID()), Util::Colors::GetWarning());
@@ -121,10 +122,11 @@ void Widget::Delete()
 
 	try {
 		std::filesystem::remove(filePath);
+		FormEditSources::NoteDeleted(GetFormKey());
 
 		// The active preset's file, when it has one, takes over from the deleted user file.
 		Load(false);
-		ApplyChanges();
+		RequestApply();
 
 		EditorWindow::GetSingleton()->OnWidgetJsonAttachmentChanged(this);
 
@@ -142,16 +144,7 @@ void Widget::Delete()
 
 bool Widget::HasSavedFile() const
 {
-	return CheckSavedFile().value_or(false);
-}
-
-std::optional<bool> Widget::CheckSavedFile() const
-{
-	std::error_code ec;
-	const bool exists = std::filesystem::exists(GetSaveFilePath(), ec);
-	if (ec)
-		return std::nullopt;
-	return exists;
+	return FormEditSources::HasUserFile(GetFormKey());
 }
 
 std::optional<Widget::PackBadge> Widget::GetPackBadge() const
@@ -336,21 +329,25 @@ bool Widget::BeginWidgetWindow(bool showApply, bool showSaveLoadRevert, bool sho
 
 void Widget::ForceWeatherReinit(RE::TESWeather* weather)
 {
-	auto* sky = globals::game::sky;
-	if (weather && sky && sky->currentWeather == weather) {
-		Util::ForceWeather(sky, weather, true);
-		// An engaged lock owns the override slot; releasing it flickers the sky until the lock reasserts.
-		if (EditorWindow::GetSingleton()->IsWeatherLocked())
-			EditorWindow::MaintainWeatherLock();
-		else
-			sky->ReleaseWeatherOverride();
-	}
+	GameThread::Write("CS Editor: reinitialise a weather", [weather] {
+		auto* sky = CS_ENGINE_READ(Sky, globals::game::sky);
+		if (weather && sky && sky->currentWeather == weather) {
+			Util::ForceWeather(sky, weather, true);
+			// An engaged lock owns the override slot; releasing it flickers the sky until the lock reasserts.
+			if (EditorWindow::GetSingleton()->IsWeatherLocked())
+				EditorWindow::MaintainWeatherLock();
+			else
+				sky->ReleaseWeatherOverride();
+		}
+	});
 }
 
 void Widget::ForceCurrentWeatherReinit()
 {
-	if (auto* sky = globals::game::sky)
-		ForceWeatherReinit(sky->currentWeather);
+	GameThread::Write("CS Editor: reinitialise the current weather", [] {
+		if (auto* sky = CS_ENGINE_READ(Sky, globals::game::sky))
+			ForceWeatherReinit(sky->currentWeather);
+	});
 }
 
 namespace
@@ -448,7 +445,7 @@ bool Widget::DrawTitleBarActions(bool showApply, bool showSaveLoadRevert, bool s
 	// Apply
 	if (showApply && (!editorWindow->settings.autoApplyChanges || RequiresManualApply())) {
 		const char* tooltip = T(TKEY("apply_changes"), "Apply changes to the game");
-		auto onClick = [this]() { ApplyChanges(); };
+		auto onClick = [this]() { RequestApply(); };
 		if (useIcons && Util::IconLoader::GetIcons().applyToGame.texture) {
 			addIcon("##TitleApply", Util::IconLoader::GetIcons().applyToGame.texture, tooltip, onClick);
 		} else {
@@ -779,11 +776,11 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 		// Apply button
 		if (inlineActions && showApply && (!editorWindow->settings.autoApplyChanges || RequiresManualApply())) {
 			if (Util::IconLoader::GetIcons().applyToGame.texture) {
-				iconButton("_Apply", Util::IconLoader::GetIcons().applyToGame.texture, T(TKEY("apply_changes"), "Apply changes to the game"), [&]() { ApplyChanges(); });
+				iconButton("_Apply", Util::IconLoader::GetIcons().applyToGame.texture, T(TKEY("apply_changes"), "Apply changes to the game"), [&]() { RequestApply(); });
 			} else {
 				ImGui::SameLine();
 				if (Util::Button(T(TKEY("apply"), "Apply")))
-					ApplyChanges();
+					RequestApply();
 				Util::AddTooltip(T(TKEY("apply_changes"), "Apply changes to the game"));
 			}
 		}
@@ -846,7 +843,7 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 			if (inlineActions && showApply && (!editorWindow->settings.autoApplyChanges || RequiresManualApply())) {
 				ImGui::SameLine();
 				if (Util::SuccessButton(T(TKEY("apply"), "Apply")))
-					ApplyChanges();
+					RequestApply();
 				Util::AddTooltip(T(TKEY("apply_changes"), "Apply changes to the game"));
 			}
 
@@ -1029,7 +1026,7 @@ bool Widget::MatchesSearch(const std::string& settingId) const
 void Widget::AutoApply(bool changed)
 {
 	if (changed && EditorWindow::GetSingleton()->settings.autoApplyChanges)
-		ApplyChanges();
+		RequestApply();
 }
 
 bool Widget::MatchesAnySearch(std::initializer_list<const char*> settingIds) const

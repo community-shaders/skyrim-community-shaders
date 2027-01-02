@@ -88,8 +88,7 @@ void SceneSettingsManager::DiscoverOverwritesInDir(SceneType type, const std::fi
 {
 	auto typeName = GetSceneTypeName(type);
 
-	std::error_code ec;
-	if (!std::filesystem::exists(dir, ec))
+	if (!overwriteFiles->Contains(dir))
 		return;
 
 	logger::info("[SceneSettings] Discovering {} overwrites in: {}", typeName, Util::PathHelpers::ToUtf8(dir));
@@ -99,11 +98,12 @@ void SceneSettingsManager::DiscoverOverwritesInDir(SceneType type, const std::fi
 	int filesFound = 0, overwritesLoaded = 0;
 	FeatureSettingsCache featureSettingsCache;
 
-	for (const auto& filePath : GetSortedJsonFiles(dir, std::format("{} overwrite files", typeName))) {
+	for (const auto& filePath : overwriteFiles->Files(dir)) {
 		filesFound++;
 		try {
 			std::vector<SettingEntry> parsedEntries;
-			if (!ParseOverwriteFileEntries(filePath, type, requireNumeric, parsedEntries, &featureSettingsCache))
+			const auto* data = overwriteFiles->Document(filePath);
+			if (!data || !ParseOverwriteFileEntries(*data, filePath, type, requireNumeric, parsedEntries, &featureSettingsCache))
 				continue;
 			for (auto& entry : parsedEntries) {
 				entry.period = period;
@@ -229,6 +229,13 @@ try {
 	if (!IsValidPresetVersion(info.version)) {
 		logger::error("[SceneSettings] Preset '{}' not exported: version '{}' is not MAJOR.MINOR.PATCH", info.name, info.version);
 		return false;
+	}
+
+	// The bake needs every layer, so files a worker is still reading are read here.
+	if (overwriteRead.Pending()) {
+		overwriteRead.Cancel();
+		overwriteFiles = SceneOverwriteFiles::Read(GetOverwriteRoots());
+		ApplyOverwriteReload();
 	}
 
 	const bool exportEffects11 = info.type == PresetType::E11;
@@ -708,11 +715,7 @@ void SceneSettingsManager::DiscoverPresetMetadata()
 void SceneSettingsManager::DiscoverLocationOverwrites()
 {
 	for (const auto& packRoot : UnifiedPresetCatalog::GetSingleton().GetActivePackRoots()) {
-		const auto root = GetLocationOverwritesDir(packRoot);
-		std::error_code ec;
-		if (!std::filesystem::exists(root, ec))
-			continue;
-		for (const auto& directory : GetSortedDirectoryPaths(root, true, "location overwrite directories"))
+		for (const auto& directory : overwriteFiles->Directories(GetLocationOverwritesDir(packRoot)))
 			DiscoverLocationOverwritesForTarget(directory);
 	}
 }
@@ -754,15 +757,13 @@ void SceneSettingsManager::DiscoverLocationOverwritesForTarget(const std::filesy
 	}
 
 	FeatureSettingsCache featureSettingsCache;
-	ForEachOverwriteSetDir(targetDir, [&](const std::filesystem::path& directory, TimeOfDayPeriod period) {
-		for (const auto& filePath : GetSortedJsonFiles(directory, "location overwrite files")) {
+	ForEachOverwriteSetDir(*overwriteFiles, targetDir, [&](const std::filesystem::path& directory, TimeOfDayPeriod period) {
+		for (const auto& filePath : overwriteFiles->Files(directory)) {
 			try {
-				json data;
-				if (!ReadBoundedSceneJson(filePath, data)) {
-					logger::warn("[SceneSettings] Location overwrite '{}' is invalid or exceeds {} bytes",
-						Util::PathHelpers::ToUtf8(filePath), kMaxSceneOverwriteFileSize);
+				const auto* document = overwriteFiles->Document(filePath);
+				if (!document)
 					continue;
-				}
+				const json& data = *document;
 
 				std::optional<LocationTargetType> metadataType;
 				std::string metadataName;
@@ -835,11 +836,10 @@ void SceneSettingsManager::DiscoverWeatherOverwrites()
 	const auto previousEntryCount = countWeatherEntries();
 	for (const auto& packRoot : UnifiedPresetCatalog::GetSingleton().GetActivePackRoots()) {
 		const auto baseDir = GetWeatherOverwritesDir(packRoot);
-		std::error_code ec;
-		if (!std::filesystem::exists(baseDir, ec))
+		if (!overwriteFiles->Contains(baseDir))
 			continue;
 		logger::info("[SceneSettings] Discovering weather overwrites in: {}", Util::PathHelpers::ToUtf8(baseDir));
-		for (const auto& weatherDirectory : GetSortedDirectoryPaths(baseDir, true, "weather overwrite directories")) {
+		for (const auto& weatherDirectory : overwriteFiles->Directories(baseDir)) {
 			auto folderName = Util::PathHelpers::ToUtf8(weatherDirectory.filename());
 			RE::FormID weatherId = Util::SpidToFormId(folderName);
 			if (weatherId == 0) {
@@ -858,13 +858,14 @@ void SceneSettingsManager::DiscoverWeatherOverwritesForSpid(RE::FormID weatherId
 {
 	FeatureSettingsCache featureSettingsCache;
 
-	ForEachOverwriteSetDir(weatherDir, [&](const std::filesystem::path& directory, TimeOfDayPeriod period) {
-		for (const auto& filePath : GetSortedJsonFiles(directory, "weather overwrite files")) {
+	ForEachOverwriteSetDir(*overwriteFiles, weatherDir, [&](const std::filesystem::path& directory, TimeOfDayPeriod period) {
+		for (const auto& filePath : overwriteFiles->Files(directory)) {
 			try {
 				std::vector<SettingEntry> parsedEntries;
 				std::optional<bool> timeOfDayEnabled;
-				if (!ParseOverwriteFileEntries(filePath, SceneType::TimeOfDay, true, parsedEntries, &featureSettingsCache,
-						&timeOfDayEnabled))
+				const auto* data = overwriteFiles->Document(filePath);
+				if (!data || !ParseOverwriteFileEntries(*data, filePath, SceneType::TimeOfDay, true, parsedEntries, &featureSettingsCache,
+								 &timeOfDayEnabled))
 					continue;
 				// Created only once a file yields entries, so a rejected file leaves no empty weather behind.
 				MergeOverwriteFileEntries(GetWeatherConfigMut(weatherId), std::move(parsedEntries), timeOfDayEnabled,

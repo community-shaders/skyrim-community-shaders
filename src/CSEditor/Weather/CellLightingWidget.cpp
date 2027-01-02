@@ -326,7 +326,7 @@ void CellLightingWidget::SaveSettings()
 	originalSettings = settings;
 }
 
-void CellLightingWidget::ApplyChanges()
+void CellLightingWidget::ApplyChanges(Settings& settings)
 {
 	if (!cell || !cell->IsInteriorCell())
 		return;

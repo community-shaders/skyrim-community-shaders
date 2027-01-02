@@ -1,4 +1,12 @@
 #include "State.h"
+#include "RenderGraph/Frame/Variables.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Step.h"
+#include "Snapshot/CoreFrame.h"
+#include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
+#include "Snapshot/PresentationClock.h"
+#include "Snapshot/Publication.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,480 +19,227 @@
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
 #include "Deferred.h"
-#include "EngineFixes/LODBlendRingFix.h"
-#include "EngineFixes/LandscapeSeamsFix.h"
-#include "EngineFixes/SunShadowMaskFix.h"
+#include "Diagnostics/Sections/Sections.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/ImageSpace/ImageSpace.h"
 #include "FeatureIssues.h"
 #include "Features/CSEditor.h"
-#include "Features/CloudShadows.h"
+#include "Features/DrawcallLimitFix.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExtendedMaterials.h"
 #include "Features/HDRDisplay.h"
-#include "Features/HairSpecular.h"
 #include "Features/InteriorSun.h"
 #include "Features/LinearLighting.h"
 #include "Features/PerformanceOverlay.h"
 #include "Features/PostProcessing.h"
 #include "Features/PostProcessing/HistogramAutoExposure.h"
 #include "Features/RealRain.h"
-#include "Features/RemoteControl/NvPerf.h"
-#include "Features/Skin.h"
+#include "Features/RemoteControl/DevBenchBridge.h"
+#include "Features/RenderDoc.h"
 #include "Features/SkySync.h"
 #include "Features/Skylighting.h"
-#include "Features/TerrainBlending.h"
-#include "Features/TerrainHelper.h"
 #include "Features/TreeWind.h"
 #include "Features/Upscaling.h"
 #include "Features/ViewAtmosphere.h"
 #include "Features/VolumetricShadows.h"
-#include "HiZPyramid.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "PostProcessingMode.h"
 #include "Presets/UnifiedPresetCatalog.h"
+#include "RenderGraph/Port.h"
+#include "RenderGraph/RenderGraphRuntime.h"
+#include "SceneDepth.h"
 #include "ShaderCache.h"
 #include "TruePBR.h"
 #include "Utils/FileSystem.h"
 #include "Utils/SettingsCatalog.h"
 #include "Utils/SphericalHarmonics.h"
-#include "VanillaBinding.h"
+#include "Utils/Switches.h"
 #include "Wind.h"
-
-#ifdef TRACY_ENABLE
-static thread_local std::vector<TracyCZoneCtx> s_tracyPerfZones;
-#endif
-static thread_local std::vector<bool> s_perfEventEmitted;
 
 namespace
 {
-	class LoadingMenuEvents final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+	/** @brief Whether a_switch (CS_DISABLE_FEATURES or CS_ENABLE_FEATURES, short names) sets this feature at boot, for this run only. */
+	bool ListedInSwitch(std::string_view a_switch, const std::string& a_featureName)
 	{
-	public:
-		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
-		{
-			if (event && event->menuName == RE::LoadingMenu::MENU_NAME) {
-				std::scoped_lock lock(mutex);
-				pending.push_back(event->opening);
-			}
-			return RE::BSEventNotifyControl::kContinue;
+		return std::ranges::contains(Switches::List(a_switch), a_featureName);
+	}
+
+	/** @brief Precompiling a cold cache would hold the main menu far longer than a test run, so a change of shader defines compiles on demand. */
+	void CompileOnDemandForRunFeatureSet(Feature* a_feature, const char* a_switch)
+	{
+		const bool changesDefines = !a_feature->GetShaderDefineName().empty() || !a_feature->GetCommonShaderDefines().empty();
+		if (changesDefines && !globals::shaderCache->backgroundCompilation) {
+			globals::shaderCache->backgroundCompilation = true;
+			logger::info("{}: shaders compile in the background, on demand (no startup precompile)", a_switch);
 		}
-
-		std::vector<bool> TakePending()
-		{
-			std::scoped_lock lock(mutex);
-			return std::exchange(pending, {});
-		}
-
-	private:
-		std::mutex mutex;
-		std::vector<bool> pending;
-	};
-
-	LoadingMenuEvents loadingMenuEvents;
-}
-
-void State::RegisterSceneTransitions()
-{
-	if (auto* ui = globals::game::ui)
-		ui->AddEventSink<RE::MenuOpenCloseEvent>(&loadingMenuEvents);
-	else
-		logger::error("Cannot register scene transitions: UI event source not found");
-}
-
-void State::DispatchSceneTransitions()
-{
-	// Never invalidate caches between shadow and world passes in one frame.
-	if (!sceneTransitionFrame.IsNewFrame(frameCount))
-		return;
-
-	for (bool opening : loadingMenuEvents.TakePending()) {
-		isLoadingMenuOpen = opening;
-		logger::debug("Dispatching loading menu {} on frame {}", opening ? "open" : "close", frameCount);
-		Feature::ForEachLoadedFeature("OnSceneTransitionReset", [opening](Feature* feature) { feature->OnSceneTransitionReset(opening); });
 	}
 }
 
-void State::UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass)
+void State::UpdateSkyShaderPermutation(std::uint32_t a_skyObjectType, const void* a_geometry)
 {
-	constexpr auto additiveLighting = static_cast<uint32_t>(ExtraShaderDescriptors::AdditiveLighting);
-	constexpr auto hairNormalFlow = static_cast<uint32_t>(ExtraShaderDescriptors::HairNormalFlow);
-	constexpr auto leafCards = static_cast<uint32_t>(ExtraShaderDescriptors::LeafCards);
-	permutationData.ExtraShaderDescriptor &= ~(additiveLighting | hairNormalFlow | leafCards);
-
-	if (!a_pass || !a_pass->geometry)
-		return;
-
-	if (HairSpecular::HasNormalFlow(a_pass->shaderProperty))
-		permutationData.ExtraShaderDescriptor |= hairNormalFlow;
-
-	using enum RE::BSShaderProperty::EShaderPropertyFlag;
-	// Decals lie on another surface, so a two-sided one is not a free-standing card.
-	const auto* property = a_pass->shaderProperty;
-	if (property && (property->flags.any(kTreeAnim) || (property->flags.any(kTwoSided) && property->flags.none(kDecal, kDynamicDecal))))
-		permutationData.ExtraShaderDescriptor |= leafCards;
-
-	auto* alphaProperty = a_pass->geometry->GetGeometryRuntimeData().alphaProperty.get();
-	if (alphaProperty && alphaProperty->GetAlphaBlending() &&
-		alphaProperty->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kOne) {
-		permutationData.ExtraShaderDescriptor |= additiveLighting;
-	}
-}
-
-void State::UpdateSkyShaderPermutation(RE::BSRenderPass* a_pass)
-{
+	using SkyObject = RE::BSSkyShaderProperty::SkyObject;
 	permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::IsSun);
 	permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::IsMoon);
 	permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::IsSecunda);
 	permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::NoSkyScattering);
 
-	if (!a_pass || !a_pass->shaderProperty)
-		return;
-
-	auto* skyProperty = static_cast<const RE::BSSkyShaderProperty*>(a_pass->shaderProperty);
-	if (skyProperty->uiSkyObjectType == RE::BSSkyShaderProperty::SkyObject::SO_CLOUDS) {
-		// Bottled Shaders keeps cloud layer 28 out of the scattering
-		constexpr std::uint16_t kNoScatteringCloudLayer = 28;
-		auto* sky = globals::game::sky;
-		if (sky && sky->clouds && kNoScatteringCloudLayer < sky->clouds->numLayers &&
-			sky->clouds->clouds[kNoScatteringCloudLayer].get() == a_pass->geometry)
+	const auto type = static_cast<SkyObject>(a_skyObjectType);
+	if (type == SkyObject::SO_CLOUDS) {
+		// Cloud layer 28 is drawn without Effects 11's cloud scattering.
+		if (Snapshot::Core().noScatteringCloud.Names(a_geometry))
 			permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::NoSkyScattering);
 	}
-	if (skyProperty->uiSkyObjectType == RE::BSSkyShaderProperty::SkyObject::SO_SUN ||
-		skyProperty->uiSkyObjectType == RE::BSSkyShaderProperty::SkyObject::SO_SUN_GLARE) {
+	if (type == SkyObject::SO_SUN || type == SkyObject::SO_SUN_GLARE) {
 		permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::IsSun);
 	}
-	if (skyProperty->uiSkyObjectType == RE::BSSkyShaderProperty::SkyObject::SO_MOON ||
-		skyProperty->uiSkyObjectType == RE::BSSkyShaderProperty::SkyObject::SO_MOON_SHADOW) {
-		if (skyProperty->uiSkyObjectType == RE::BSSkyShaderProperty::SkyObject::SO_MOON)
+	if (type == SkyObject::SO_MOON || type == SkyObject::SO_MOON_SHADOW) {
+		if (type == SkyObject::SO_MOON)
 			permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::IsMoon);
-		const auto* sky = globals::game::sky;
-		if (sky && sky->secunda && (a_pass->geometry == sky->secunda->moonMesh.get() || a_pass->geometry == sky->secunda->shadowMesh.get()))
+		const auto& core = Snapshot::Core();
+		if (core.secundaMoonMesh.Names(a_geometry) || core.secundaShadowMesh.Names(a_geometry))
 			permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::IsSecunda);
-	}
-}
-
-void State::UpdateEffectShaderPermutation(RE::BSRenderPass* a_pass)
-{
-	constexpr auto isAurora = static_cast<uint32_t>(ExtraShaderDescriptors::IsAurora);
-	permutationData.ExtraShaderDescriptor &= ~isAurora;
-
-	if (!a_pass || !a_pass->geometry)
-		return;
-	if (!(currentVertexDescriptor & static_cast<uint32_t>(SIE::ShaderCache::EffectShaderFlags::SkyObject)))
-		return;
-
-	const auto sky = globals::game::sky;
-	if (!sky || !sky->auroraRoot)
-		return;
-
-	for (const RE::NiAVObject* node = a_pass->geometry; node; node = node->parent) {
-		if (node == sky->auroraRoot.get()) {
-			permutationData.ExtraShaderDescriptor |= isAurora;
-			return;
-		}
-	}
-}
-
-void State::Draw(bool a_isCompute)
-{
-	ZoneScoped;
-	if (globals::features::sceneManager.loaded)
-		globals::features::sceneManager.Update();
-
-	auto shaderCache = globals::shaderCache;
-	auto& terrainBlending = globals::features::terrainBlending;
-	auto& terrainHelper = globals::features::terrainHelper;
-	auto& cloudShadows = globals::features::cloudShadows;
-	auto& skin = globals::features::skin;
-	auto& truePBR = globals::features::truePBR;
-	auto context = globals::d3d::context;
-	auto& volumetricShadows = globals::features::volumetricShadows;
-	auto& skylighting = globals::features::skylighting;
-
-	if (shaderCache->IsEnabled()) {
-		if (terrainBlending.loaded && terrainBlending.settings.Enabled) {
-			ZoneScopedN("TerrainBlending::TerrainShaderHacks");
-			terrainBlending.TerrainShaderHacks();
-		}
-
-		if (cloudShadows.loaded) {
-			ZoneScopedN("CloudShadows::SkyShaderHacks");
-			cloudShadows.SkyShaderHacks();
-		}
-
-		if (globals::features::realRain.loaded) {
-			ZoneScopedN("RealRain::ParticleShaderHacks");
-			globals::features::realRain.ParticleShaderHacks();
-		}
-
-		if (terrainHelper.loaded) {
-			ZoneScopedN("TerrainHelper::SetShaderResources");
-			terrainHelper.SetShaderResources(context);
-		}
-
-		if (skin.loaded) {
-			ZoneScopedN("Skin::SetShaderResources");
-			skin.SetShaderResources(context);
-		}
-
-		if (truePBR.loaded) {
-			ZoneScopedN("TruePBR::SetShaderResources");
-			truePBR.SetShaderResources(context);
-		}
-
-		// Dispatches keep the last graphics shader in currentShader, and their compute shaders read no wind
-		if (globals::features::treeWind.loaded && !a_isCompute) {
-			ZoneScopedN("TreeWind::SetShaderResources");
-			globals::features::treeWind.SetShaderResources(context);
-		}
-
-		if (globals::features::extendedMaterials.loaded) {
-			ZoneScopedN("ExtendedMaterials::PrepareHeightPyramids");
-			globals::features::extendedMaterials.PrepareHeightPyramids(context);
-		}
-
-		if (permutationData != permutationDataPrevious) {
-			permutationCB->Update(permutationData);
-			permutationDataPrevious = permutationData;
-		}
-
-		// Last, so the bake's target, viewport and shaders replace whatever the hooks above bound.
-		if (globals::features::extendedMaterials.loaded) {
-			if (globals::features::extendedMaterials.terrainVTBake.IsBaking())
-				globals::features::extendedMaterials.terrainVTBake.ShaderHacks();
-		}
-
-		if (currentShader && updateShader) {
-			if (currentShader->shaderType.get() == RE::BSShader::Type::Utility) {
-				if (currentPixelDescriptor & static_cast<uint32_t>(SIE::ShaderCache::UtilityShaderFlags::RenderShadowmask)) {
-					if (volumetricShadows.loaded)
-						volumetricShadows.CopyShadowLightData();
-					globals::deferred->CaptureDirectionalShadowMap();
-					if (skylighting.loaded)
-						skylighting.CaptureShadowCascadeSRV();
-				}
-			}
-		}
-
-		// SetDirtyStates also runs for dispatches, and currentShader keeps the last graphics technique
-		if (currentShader && !a_isCompute)
-			Feature::ApplyDrawHooks();
-
-		if (globals::features::performanceOverlay.loaded && globals::features::performanceOverlay.IsOverlayVisible())
-			Debug();
-
-		// Active Shaders counts draws per frame whether or not the performance overlay is up
-		if (IsDeveloperMode() && shaderTrackingFrameChecker.IsNewFrame())
-			globals::shaderCache->ResetFrameShaderTracking();
-
-		updateShader = false;
-	}
-}
-
-void State::Debug()
-{
-	auto lock = Lock();
-
-	if (frameChecker.IsNewFrame()) {
-		// Smooth draw calls and frame times for all shader types
-		for (int i = 0; i < magic_enum::enum_integer(RE::BSShader::Type::Total) + 1; ++i) {
-			smoothDrawCalls[i] = smoothDrawCalls[i] * static_cast<float>(0.95) + drawCalls[i] * static_cast<float>(0.05);
-			smoothFrameTimePerType[i] = smoothFrameTimePerType[i] * static_cast<float>(0.95) + frameTimePerType[i] * static_cast<float>(0.05);
-		}
-		// Reset counters for next frame
-		for (auto& c : drawCalls)
-			c = 0;
-		for (auto& ft : frameTimePerType)
-			ft = 0.0f;
-
-		// Start timing for this frame
-		if (frameTimingFrequency.QuadPart == 0) {
-			QueryPerformanceFrequency(&frameTimingFrequency);
-		}
-		QueryPerformanceCounter(&frameStartTime);
-		frameTimingActive = true;
-	}
-
-	// Track time for current shader type if timing is active
-	if (frameTimingActive && currentShader) {
-		LARGE_INTEGER currentTime;
-		QueryPerformanceCounter(&currentTime);
-
-		// Calculate elapsed time in milliseconds
-		float elapsed = (currentTime.QuadPart - frameStartTime.QuadPart) * 1000.0f / frameTimingFrequency.QuadPart;
-
-		// Add elapsed time to the current shader type
-		frameTimePerType[magic_enum::enum_integer(currentShader->shaderType.get())] += elapsed;
-		frameTimePerType[magic_enum::enum_integer(RE::BSShader::Type::Total)] += elapsed;
-
-		// Update start time for next measurement
-		frameStartTime = currentTime;
-	}
-
-	if (currentShader) {
-		drawCalls[magic_enum::enum_integer(currentShader->shaderType.get())]++;
-		drawCalls[magic_enum::enum_integer(RE::BSShader::Type::Total)]++;
-	}
-
-	if (currentShader && updateShader && AnnotateDraws()) {
-		BeginPerfEvent(std::format("Draw: CS {}::{:x}::{}", magic_enum::enum_name(currentShader->shaderType.get()), permutationData.PixelShaderDescriptor, currentShader->fxpFilename));
-		SetPerfMarker(std::format("Defines: {}", SIE::ShaderCache::GetDefinesString(*currentShader, permutationData.PixelShaderDescriptor)));
-		EndPerfEvent();
 	}
 }
 
 State::TonemapOwner State::GetTonemapOwner()
 {
-	if (tonemapOwner)
+	const auto frame = Snapshot::Render().Tick();
+	if (tonemapOwner && tonemapOwnerFrame == frame)
 		return *tonemapOwner;
+	tonemapOwner = TonemapOwnerFor(IsMainOrLoadingMenuOpen());
+	tonemapOwnerFrame = frame;
+	globals::features::postProcessing.UpdateVanillaEffects(*tonemapOwner == TonemapOwner::kPostProcessing);
+	return *tonemapOwner;
+}
+
+State::TonemapOwner State::TonemapOwnerFor(bool a_mainOrLoadingOpen) const
+{
 	auto& effects11 = globals::features::effects11;
 	auto& postProcessing = globals::features::postProcessing;
-
 	// Effects11 does not run over the main menu or loading screen: those composite UI and
 	// scene into one buffer, so an ENB preset would grade the menu itself. It must not claim
 	// ownership there either, or Post Processing would lose its tonemap to a pass that never
 	// renders.
-	const bool effects11CanRender = !IsMainOrLoadingMenuOpen();
-
 	// Effects11 wins ties: its effects form a complete ENB preset (tonemap, bloom, lens,
 	// adaptation) that looks wrong when only partially applied.
-	if (effects11.loaded && effects11CanRender && effects11.WantsTonemapOwnership())
-		tonemapOwner = TonemapOwner::kEffects11;
-	else if (postProcessing.loaded && postProcessing.WantsTonemapOwnership())
-		tonemapOwner = TonemapOwner::kPostProcessing;
-	else
-		tonemapOwner = TonemapOwner::kVanilla;
-	postProcessing.UpdateVanillaEffects(*tonemapOwner == TonemapOwner::kPostProcessing);
-	return *tonemapOwner;
+	if (effects11.loaded && !a_mainOrLoadingOpen && effects11.WantsTonemapOwnership())
+		return TonemapOwner::kEffects11;
+	if (postProcessing.loaded && postProcessing.WantsTonemapOwnership(a_mainOrLoadingOpen))
+		return TonemapOwner::kPostProcessing;
+	return TonemapOwner::kVanilla;
 }
 
-void State::SetPostProcessingFallback(bool fallback)
+void State::PublishTonemapOwner()
 {
-	postProcessingFallback = fallback;
-	const auto owner = static_cast<uint>(fallback ? TonemapOwner::kPostProcessingFallback : GetTonemapOwner());
-	if (sharedData.TonemapOwner == owner)
-		return;
-
-	sharedData.TonemapOwner = owner;
-	sharedDataCB->Update(sharedData);
+	lastSharedData.TonemapOwner = static_cast<uint>(GetTonemapOwner());
 }
 
-void State::SetFirstPersonView(bool firstPersonView)
+State::TonemapOwner State::PeekTonemapOwner() const
 {
-	sharedData.FirstPersonView = firstPersonView;
-	sharedDataCB->Update(sharedData);
+	if (tonemapOwner && tonemapOwnerFrame == Snapshot::Render().Tick())
+		return *tonemapOwner;
+	return TonemapOwnerFor(IsMainOrLoadingMenuOpen());
 }
 
-bool State::HandlePostProcessing(RE::RENDER_TARGET a_input, RE::RENDER_TARGET a_output)
-{
-	if (GetTonemapOwner() != TonemapOwner::kEffects11)
-		return false;
-
-	if (!globals::features::effects11.RenderTonemap(a_input, a_output))
-		return false;
-
-	auto renderer = globals::game::renderer;
-	auto& outputRT = renderer->GetRuntimeData().renderTargets[a_output];
-	globals::d3d::context->OMSetRenderTargets(1, REX::W32::AsReal(&outputRT.RTV), nullptr);
-
-	auto shadowState = globals::game::shadowState;
-	auto& stateData = shadowState->GetRuntimeData();
-	stateData.renderTargets[0] = a_output;
-	stateData.setRenderTargetMode[0] = RE::BSGraphics::SetRenderTargetMode::SRTM_NO_CLEAR;
-	for (int i = 1; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; i++) {
-		stateData.renderTargets[i] = RE::RENDER_TARGET::kNONE;
-		stateData.setRenderTargetMode[i] = RE::BSGraphics::SetRenderTargetMode::SRTM_NO_CLEAR;
-	}
-	stateData.depthStencil = static_cast<uint32_t>(-1);
-
-	return true;
-}
-
-void State::SetGrassFlags(bool sphereNormal, bool pbr)
-{
-	constexpr auto sphereNormalFlag = static_cast<uint32_t>(ExtraShaderDescriptors::GrassSphereNormal);
-	constexpr auto pbrFlag = static_cast<uint32_t>(ExtraShaderDescriptors::GrassPBR);
-	permutationData.ExtraShaderDescriptor = (permutationData.ExtraShaderDescriptor & ~(sphereNormalFlag | pbrFlag)) |
-	                                        (sphereNormal ? sphereNormalFlag : 0) | (pbr ? pbrFlag : 0);
-}
-
-/**
- * @brief Resets per-frame state and publishes frame counter to off-thread readers.
- *
- * Ends the current profiler frame, resets all loaded features, updates the
- * timer if the game is not paused, caches current menu open states, clears
- * shader descriptor tracking, increments and atomically publishes the frame
- * count, and disables reflection and improved snow shaders.
- */
 void State::Reset()
 {
 	globals::profiler->EndFrame();
+	globals::features::renderDoc.Poll();
+	DevBenchBridge::RunRenderJobs();
 
-	// Cache menu open states once per frame to avoid repeated IsMenuOpen calls
-	// (each call constructs a BSFixedString, which is expensive at scale).
-	if (auto ui = globals::game::ui) {
-		if (!ui->GameIsPaused())
-			timer += RE::GetSecondsSinceLastFrame();
-
-		isMainMenuOpen = ui->IsMenuOpen(RE::MainMenu::MENU_NAME);
-		isLoadingMenuOpen = ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
-		isMapMenuOpen = ui->IsMenuOpen(RE::MapMenu::MENU_NAME);
-		isStatsMenuOpen = ui->IsMenuOpen(RE::StatsMenu::MENU_NAME);
-	} else {
-		isMainMenuOpen = false;
-		isLoadingMenuOpen = false;
-		isMapMenuOpen = false;
-		isStatsMenuOpen = false;
-	}
-
+	// From the adopted snapshot's context, for the next render's BeginRender.
+	if (globals::features::sceneManager.loaded)
+		globals::features::sceneManager.Update();
+	Diagnostics::Sections::OnPresent();
+	globals::shaderCache->ServiceFrameEnd();
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
-	LandscapeSeamsFix::GetInstance().Reset();
-	LODBlendRingFix::GetInstance().Update();
-	SunShadowMaskFix::Update();
 
-	worldRenderedThisFrame = false;
-
-	lastModifiedPixelDescriptor = 0;
-	lastModifiedVertexDescriptor = 0;
-	lastPixelDescriptor = 0;
-	lastVertexDescriptor = 0;
-	std::memset(&permutationDataPrevious, 0xFF, sizeof(PermutationCB));
 	frameCount++;
 	tonemapOwner.reset();
-	postProcessingFallback = false;
 	// Publish for off-thread readers (e.g. the MCP listener thread).
 	frameCountAtomic.store(frameCount, std::memory_order_relaxed);
 
-	// Disable "improved" snow shader, unsupported
-	static RE::Setting* improvedSnow = nullptr;
-	if (!improvedSnow)
-		improvedSnow = RE::GetINISetting("bEnableImprovedSnow:Display");
+	activeReflections = false;
+}
+
+void State::BeginRender()
+{
+	Feature::ForEachLoadedFeature("BeginRender", [](Feature* feature) { feature->BeginRender(); });
+}
+
+void State::WriteCsEngineState()
+{
+	// Reflections are applied to water only: the console's ToggleAR is the engine's only writer of ApplyReflections' flag.
+	if (auto* manager = CS_ENGINE_READ(ImageSpace, RE::ImageSpaceManager::GetSingleton())) {
+		// CommonLib types this field as the effect, but the engine keeps a 16-byte struct there. The effect's own `active` (+0x98)
+		// would land in the next heap block.
+		struct ApplyReflectionsParams
+		{
+			RE::ImageSpaceEffect* effect;  // 00
+			bool active;                   // 08
+		};
+		if (auto* const params = reinterpret_cast<ApplyReflectionsParams*>(manager->GetRuntimeData().BSImagespaceShaderApplyReflections.get()))
+			params->active = false;
+	}
+	// The "improved" snow shader is unsupported.
+	static RE::Setting* const improvedSnow = CS_ENGINE_READ(Ini, RE::GetINISetting("bEnableImprovedSnow:Display"));
 	if (improvedSnow)
 		improvedSnow->data.b = false;
+}
 
-	activeReflections = false;
+bool State::ShouldResetHistory() const
+{
+	return frameCount == historyResetFrame || Snapshot::HistoryBreak() || RenderGraph::Engine::ImageSpace::TaaResetDue();
+}
+
+std::uint32_t State::HistoryBreaks()
+{
+	if (historyBreakFrame != frameCount && ShouldResetHistory()) {
+		historyBreakFrame = frameCount;
+		++historyBreaks;
+	}
+	return historyBreaks;
+}
+
+float State::Timer() const
+{
+	const auto& snapshot = Snapshot::Current();
+	return snapshot ? static_cast<float>(Snapshot::PresentationClock::GameTime(*snapshot)) : 0.0f;
 }
 
 void State::Setup()
 {
 	globals::features::truePBR.SetupResources();
 	SetupResources();
-	globals::hiZPyramid->SetupResources();
 
-	// Probe typed UAV load support before features set up their resources, so any
-	// gating logic that wants to read the log can run during feature SetupResources.
-	CheckTypedUAVLoadSupport();
+	PublishCommonDefines();
+	// Features make their resources through the graph.
+	RenderGraphRuntime::Get().Initialize();
+	// Effects11's preset decides common defines, which the programs set up from here on compile with.
+	if (auto& effects11 = globals::features::effects11; effects11.loaded) {
+		effects11.SetupPreset();
+		PublishCommonDefines();
+	}
+	// The engine's targets move to ORG, then the engine subsystems that use them set up, before any feature reads them.
+	RenderGraph::Engine::Setup();
 
 	Feature::ForEachLoadedFeature("SetupResources", [](Feature* feature) { feature->SetupResources(); });
 	globals::deferred->SetupResources();
 	Feature::ForEachLoadedFeature("PostSetupResources", [](Feature* feature) { feature->PostSetupResources(); });
+	featuresSetUp = true;
+	RenderGraph::Engine::PostSetup();
 	PostProcessingMode::ApplyPending();
 	tonemapOwner.reset();
 }
 
 namespace
 {
+	using Util::Settings::DiffFromBase;
+	using Util::Settings::RemoveSharedSettings;
+	using Util::Settings::SharesSettings;
+
 	/** @brief Loads layered settings into a feature, putting current back when a malformed layer throws partway.
 	 *  @return Whether the layered settings were applied. */
 	bool LoadLayeredSettings(Feature* feature, json& layered, json& current)
@@ -502,62 +257,6 @@ namespace
 		}
 	}
 
-	/** @brief Equality that tolerates float noise: JSON stores float64 while features hold float32. */
-	bool ValuesMatch(const json& lhs, const json& rhs)
-	{
-		if (lhs.is_number() && rhs.is_number()) {
-			const double lhsValue = lhs.get<double>();
-			const double rhsValue = rhs.get<double>();
-			return std::abs(lhsValue - rhsValue) <= std::max(1e-6, std::abs(rhsValue) * 1e-5);
-		}
-		if (lhs.is_array() && rhs.is_array()) {
-			if (lhs.size() != rhs.size())
-				return false;
-			for (size_t index = 0; index < lhs.size(); ++index)
-				if (!ValuesMatch(lhs[index], rhs[index]))
-					return false;
-			return true;
-		}
-		if (lhs.is_object() && rhs.is_object()) {
-			if (lhs.size() != rhs.size())
-				return false;
-			for (const auto& [key, value] : lhs.items())
-				if (const auto found = rhs.find(key); found == rhs.end() || !ValuesMatch(value, *found))
-					return false;
-			return true;
-		}
-		return lhs == rhs;
-	}
-
-	/** @brief Whether edits set any setting the pack data also sets. */
-	bool SharesSettings(const json& edits, const json& packData)
-	{
-		for (const auto& [key, value] : packData.items()) {
-			const auto found = edits.find(key);
-			if (found == edits.end())
-				continue;
-			if (!value.is_object() || !found->is_object() || SharesSettings(*found, value))
-				return true;
-		}
-		return false;
-	}
-
-	/** @brief Removes from edits every setting the pack data sets, and any group left empty. */
-	void RemoveSharedSettings(json& edits, const json& packData)
-	{
-		for (const auto& [key, value] : packData.items()) {
-			const auto found = edits.find(key);
-			if (found == edits.end())
-				continue;
-			if (value.is_object() && found->is_object()) {
-				RemoveSharedSettings(*found, value);
-				if (!found->empty())
-					continue;
-			}
-			edits.erase(found);
-		}
-	}
-
 	/** @brief What one Baseline pack sets for a feature, merged across its files. */
 	json GetPackFeatureData(std::string_view packId, const std::string& featureShortName)
 	{
@@ -568,25 +267,6 @@ namespace
 		return data;
 	}
 
-	/** @brief The parts of current that differ from base: objects compare key by key, anything else whole. */
-	json DiffFromBase(const json& current, const json& base)
-	{
-		json diff = json::object();
-		if (!current.is_object())
-			return diff;
-		for (const auto& [key, value] : current.items()) {
-			const auto found = base.find(key);
-			if (found == base.end()) {
-				diff[key] = value;
-			} else if (value.is_object() && found->is_object()) {
-				if (auto nested = DiffFromBase(value, *found); !nested.empty())
-					diff[key] = std::move(nested);
-			} else if (!ValuesMatch(value, *found)) {
-				diff[key] = value;
-			}
-		}
-		return diff;
-	}
 }
 
 void State::Load(bool a_allowReload)
@@ -629,6 +309,17 @@ void State::Load(bool a_allowReload)
 	} else {
 		logger::info("No usable user config at: {}", userConfigFilePath.string());
 	}
+	// A file that can't be parsed (a stray comma) may hold all of the user's settings. The next save replaces it, so keep a copy, and
+	// don't save during this start.
+	std::error_code fileError;
+	const bool unreadable = userSettings.empty() && std::filesystem::file_size(userConfigFilePath, fileError) > 2 && !fileError;
+	if (unreadable) {
+		auto copy = std::filesystem::path(userConfigFilePath);
+		copy += ".broken";
+		std::filesystem::copy_file(userConfigFilePath, copy, std::filesystem::copy_options::overwrite_existing, fileError);
+		logger::error("The settings in {} could not be read, so the defaults are used. {}", userConfigFilePath.string(),
+			fileError ? "No copy of the file could be made: " + fileError.message() : "Its copy: " + copy.string());
+	}
 
 	// Renamed features keep the settings and boot toggle saved under their former names
 	for (auto* feature : Feature::GetFeatureList()) {
@@ -658,6 +349,7 @@ void State::Load(bool a_allowReload)
 	featureBases.clear();
 	InvalidateEditsUnderBaselines();
 	userFeatureEdits.clear();
+	releasedFeatureEdits.clear();
 	for (auto* feature : Feature::GetFeatureList()) {
 		if (!feature->UsesMainSettings())
 			continue;
@@ -688,7 +380,7 @@ void State::Load(bool a_allowReload)
 		settings[key] = value;
 
 	try {
-		// Load core settings (Menu, Advanced, General, Replace Original Shaders)
+		// Load core settings (Menu, Advanced, General)
 		logger::info("Loading core settings");
 		LoadFromJson(settings);
 		// Ensure 'Disable at Boot' section exists in the JSON
@@ -729,7 +421,20 @@ void State::Load(bool a_allowReload)
 					logger::info("Feature '{}' is disabled by default", featureName);
 				}
 				bool isDisabled = !feature->IsAlwaysEnabled() && disabledFeatures.contains(featureName) && disabledFeatures[featureName];
-				if (!isDisabled) {
+				const bool disabledForRun = ListedInSwitch("CS_DISABLE_FEATURES", featureName);
+				if (!isDisabled && !feature->IsAlwaysEnabled() && disabledForRun) {
+					isDisabled = true;
+					logger::info("Feature '{}' is disabled at boot by CS_DISABLE_FEATURES (this run only)", featureName);
+					CompileOnDemandForRunFeatureSet(feature, "CS_DISABLE_FEATURES");
+				} else if (isDisabled && feature->installed && !disabledForRun && ListedInSwitch("CS_ENABLE_FEATURES", featureName)) {
+					isDisabled = false;
+					logger::info("Feature '{}' is enabled at boot by CS_ENABLE_FEATURES (this run only)", featureName);
+					CompileOnDemandForRunFeatureSet(feature, "CS_ENABLE_FEATURES");
+				}
+				if (!isDisabled && featuresSetUp && !feature->loaded) {
+					// Loaded now it would run without its resources, and the next save would replace its stored settings with defaults.
+					logger::info("Feature '{}' was not loaded at boot, so it needs a restart", featureName);
+				} else if (!isDisabled) {
 					logger::info("Loading Feature: '{}'", featureName);
 
 					// Settings arrive already layered: defaults, Baseline packs, then the user's edits
@@ -749,8 +454,9 @@ void State::Load(bool a_allowReload)
 
 		if (settings["Version"].is_string() && settings["Version"].get<std::string>() != Plugin::VERSION.string()) {
 			logger::info("Found older config for version {}; upgrading to {}", (std::string)settings["Version"], Plugin::VERSION.string());
-			Save();
-		} else if (packBootToggles) {
+			if (!unreadable)
+				Save();
+		} else if (packBootToggles && !unreadable) {
 			// Unsaved, the pack's boot toggles would fall back to the feature defaults next launch.
 			Save();
 		}
@@ -798,30 +504,20 @@ void State::SaveCoreToJson(json& settings)
 	advanced["Log Level"] = logLevel;
 	advanced["Developer Mode"] = enableDeveloperMode;
 	advanced["Shader Defines"] = GetDefinesString();
-	advanced["Compiler Threads"] = shaderCache->compilationThreadCount;
-	advanced["Background Compiler Threads"] = shaderCache->backgroundCompilationThreadCount;
 	advanced["Use FileWatcher"] = shaderCache->UseFileWatcher();
-	advanced["Frame Annotations"] = frameAnnotations;
-	advanced["Partial Precision"] = enablePartialPrecision.load(std::memory_order_relaxed);
-	advanced["Content Store"] = enableContentStore.load(std::memory_order_relaxed);
-	advanced["Content Store Max MB"] = contentStoreMaxMB.load(std::memory_order_relaxed);
+	advanced["Shader Store Max MB"] = shaderStoreMaxMB.load(std::memory_order_relaxed);
+	advanced["Update Rate Cap"] = updateRateCap.load(std::memory_order_relaxed);
+	advanced["Simulation Lane"] = { { "Mode", Simulation::Setting() == Simulation::Variant::EngineUpdate ? "Off" : "Decoupled" },
+		{ "Rate", Simulation::Lane::GetRate() } };
+	advanced["Motion Interpolation"] = Snapshot::PresentationClock::Setting();
 	settings["Advanced"] = advanced;
 
 	json general;
-	general["Enable Shaders"] = shaderCache->IsEnabled();
 	general["Enable Disk Cache"] = shaderCache->IsDiskCache();
-	general["Skip Unchanged Shaders"] = shaderCache->IsSkipUnchangedShaders();
-	general["Enable Async"] = shaderCache->IsAsync();
 	general["Language"] = I18n::GetSingleton()->GetCurrentLocale();
 	PostProcessingMode::Save(general);
 
 	settings["General"] = general;
-
-	json originalShaders;
-	ForEachShaderTypeWithIndex([&](auto type, int classIndex) {
-		originalShaders[magic_enum::enum_name(type)] = enabledClasses[classIndex];
-	});
-	settings["Replace Original Shaders"] = originalShaders;
 
 	json disabledFeaturesJson;
 	for (const auto& [featureName, isDisabled] : disabledFeatures) {
@@ -950,32 +646,27 @@ void State::LoadFromJson(nlohmann::json& settings)
 			enableDeveloperMode = advanced["Developer Mode"];
 		if (advanced.contains("Shader Defines") && advanced["Shader Defines"].is_string())
 			SetDefines(advanced["Shader Defines"]);
-		if (advanced.contains("Compiler Threads") && advanced["Compiler Threads"].is_number_integer())
-			shaderCache->compilationThreadCount = std::clamp(advanced["Compiler Threads"].get<int32_t>(), 1, static_cast<int32_t>(std::thread::hardware_concurrency()));
-		if (advanced.contains("Background Compiler Threads") && advanced["Background Compiler Threads"].is_number_integer())
-			shaderCache->backgroundCompilationThreadCount = std::clamp(advanced["Background Compiler Threads"].get<int32_t>(), 1, static_cast<int32_t>(std::thread::hardware_concurrency()));
 		if (advanced.contains("Use FileWatcher") && advanced["Use FileWatcher"].is_boolean())
 			shaderCache->SetFileWatcher(advanced["Use FileWatcher"]);
-		if (advanced.contains("Frame Annotations") && advanced["Frame Annotations"].is_boolean())
-			frameAnnotations = advanced["Frame Annotations"];
-		if (advanced.contains("Partial Precision") && advanced["Partial Precision"].is_boolean())
-			enablePartialPrecision.store(advanced["Partial Precision"].get<bool>(), std::memory_order_relaxed);
-		if (advanced.contains("Content Store") && advanced["Content Store"].is_boolean())
-			enableContentStore.store(advanced["Content Store"].get<bool>(), std::memory_order_relaxed);
-		if (advanced.contains("Content Store Max MB") && advanced["Content Store Max MB"].is_number_unsigned())
-			contentStoreMaxMB.store(static_cast<uint32_t>(std::clamp<uint64_t>(advanced["Content Store Max MB"].get<uint64_t>(), kContentStoreMinMB, kContentStoreMaxMB)), std::memory_order_relaxed);
+		if (advanced.contains("Shader Store Max MB") && advanced["Shader Store Max MB"].is_number_unsigned())
+			shaderStoreMaxMB.store(static_cast<uint32_t>(std::clamp<uint64_t>(advanced["Shader Store Max MB"].get<uint64_t>(), kShaderStoreMinMB, kShaderStoreMaxMB)), std::memory_order_relaxed);
+		if (advanced.contains("Update Rate Cap") && advanced["Update Rate Cap"].is_number_unsigned())
+			updateRateCap.store(static_cast<uint32_t>(std::min<uint64_t>(advanced["Update Rate Cap"].get<uint64_t>(), kUpdateRateCapMax)), std::memory_order_relaxed);
+		if (advanced.contains("Simulation Lane") && advanced["Simulation Lane"].is_object()) {
+			const auto& lane = advanced["Simulation Lane"];
+			if (lane.contains("Mode") && lane["Mode"].is_string())
+				Simulation::SetSetting(lane["Mode"].get<std::string>() == "Decoupled" ? Simulation::Variant::Lane : Simulation::Variant::EngineUpdate);
+			if (lane.contains("Rate") && lane["Rate"].is_number_unsigned())
+				Simulation::Lane::SetRate(static_cast<std::uint32_t>(std::min<std::uint64_t>(lane["Rate"].get<std::uint64_t>(), Simulation::Lane::kRateMax)));
+		}
+		if (advanced.contains("Motion Interpolation") && advanced["Motion Interpolation"].is_boolean())
+			Snapshot::PresentationClock::SetSetting(advanced["Motion Interpolation"].get<bool>());
 	}
 
 	if (settings.contains("General") && settings["General"].is_object()) {
 		json& general = settings["General"];
-		if (general.contains("Enable Shaders") && general["Enable Shaders"].is_boolean())
-			shaderCache->SetEnabled(general["Enable Shaders"]);
 		if (general.contains("Enable Disk Cache") && general["Enable Disk Cache"].is_boolean())
 			shaderCache->SetDiskCache(general["Enable Disk Cache"]);
-		if (general.contains("Skip Unchanged Shaders") && general["Skip Unchanged Shaders"].is_boolean())
-			shaderCache->SetSkipUnchangedShaders(general["Skip Unchanged Shaders"]);
-		if (general.contains("Enable Async") && general["Enable Async"].is_boolean())
-			shaderCache->SetAsync(general["Enable Async"]);
 		PostProcessingMode::Load(general);
 
 		// Load i18n locale preference
@@ -996,18 +687,6 @@ void State::LoadFromJson(nlohmann::json& settings)
 		}
 	}
 
-	if (settings.contains("Replace Original Shaders") && settings["Replace Original Shaders"].is_object()) {
-		json& originalShaders = settings["Replace Original Shaders"];
-		ForEachShaderTypeWithIndex([&](auto type, int classIndex) {
-			auto name = magic_enum::enum_name(type);
-			if (originalShaders.contains(name) && originalShaders[name].is_boolean()) {
-				enabledClasses[classIndex] = originalShaders[name];
-			} else {
-				logger::warn("Invalid entry for shader class '{}', using current value", name);
-			}
-		});
-	}
-
 	if (settings.contains("Favorites") && settings["Favorites"].is_object()) {
 		favoriteFeatures.clear();
 		for (auto& [featureName, isFavorite] : settings["Favorites"].items()) {
@@ -1025,7 +704,7 @@ void State::LoadFromJson(nlohmann::json& settings)
 	InvalidateEditsUnderBaselines();
 }
 
-void State::Save()
+bool State::Save()
 {
 	const auto configPath = Util::PathHelpers::GetSettingsUserPath().string();
 
@@ -1040,14 +719,16 @@ void State::Save()
 		settings[UnifiedPresetCatalog::kUserSettingsKey] = catalog.SerializeActiveState();
 	} catch (const std::exception& e) {
 		logger::error("Failed to serialize settings, leaving {} untouched. Error: {}", configPath, e.what());
-		return;
+		return false;
 	}
 
-	if (Util::FileHelpers::WriteJsonAtomically(configPath, settings, 1, "config")) {
-		logger::info("Saving settings to {}", configPath);
-		userFeatureEdits = std::move(savedEdits);
-		MarkSettingsSaved();
-	}
+	if (!Util::FileHelpers::WriteJsonAtomically(configPath, settings, 1, "config"))
+		return false;
+	logger::info("Saving settings to {}", configPath);
+	userFeatureEdits = std::move(savedEdits);
+	releasedFeatureEdits.clear();
+	MarkSettingsSaved();
+	return true;
 }
 
 std::filesystem::path State::DumpFeatureDefaults() const
@@ -1074,6 +755,17 @@ json State::BuildFeatureBase(Feature* feature)
 	return base;
 }
 
+bool State::IsSettingChosen(Feature* feature, const std::string& key) const
+{
+	const auto name = feature->GetName();
+	const auto released = releasedFeatureEdits.find(name);
+	const bool isReleased = released != releasedFeatureEdits.end() && (released->second.all || released->second.settings.contains(key));
+	const auto edits = userFeatureEdits.find(name);
+	if (!isReleased && edits != userFeatureEdits.end() && edits->second.contains(key))
+		return true;
+	return std::ranges::any_of(BaselineManager::GetSingleton()->GetFeatureFiles(feature->GetShortName()), [&](const auto* file) { return file->values.contains(key); });
+}
+
 json State::DiffFromFeatureBase(const std::string& featureName, const json& current) const
 {
 	static const json empty = json::object();
@@ -1091,7 +783,7 @@ std::unordered_map<std::string, json> State::KeepOnlyUserEdits(json& settings) c
 		// A feature that never loaded holds defaults, not the user's values, so its stored edits carry over.
 		if (feature->loaded) {
 			const auto current = settings.find(name);
-			edits[name] = current == settings.end() ? json::object() : DiffFromFeatureBase(name, *current);
+			edits[name] = current == settings.end() ? json::object() : FeatureEditsToSave(name, *current);
 		}
 		const auto found = edits.find(name);
 		if (found == edits.end() || found->second.empty())
@@ -1100,6 +792,17 @@ std::unordered_map<std::string, json> State::KeepOnlyUserEdits(json& settings) c
 			settings[name] = found->second;
 	}
 	return edits;
+}
+
+json State::FeatureEditsToSave(const std::string& featureName, const json& current) const
+{
+	static const json empty = json::object();
+	const auto* found = GetFeatureBase(featureName);
+	const json& base = found ? *found : empty;
+	const auto stored = userFeatureEdits.find(featureName);
+	const auto released = releasedFeatureEdits.find(featureName);
+	return Util::Settings::EditsToSave(current, base, stored != userFeatureEdits.end() ? stored->second : empty,
+		released != releasedFeatureEdits.end() ? released->second : Util::Settings::ReleasedEdits{});
 }
 
 void State::ReapplySettingsLayers()
@@ -1121,7 +824,7 @@ void State::ReapplySettingsLayers()
 		json current;
 		feature->SaveSettings(current);
 		json layered = newBase;
-		Util::Settings::MergeSettings(layered, DiffFromBase(current, base));
+		Util::Settings::MergeSettings(layered, FeatureEditsToSave(feature->GetName(), current));
 		if (LoadLayeredSettings(feature, layered, current))
 			base = std::move(newBase);
 	}
@@ -1147,6 +850,10 @@ std::vector<Feature*> State::FindEditsUnderPack(const std::string& packId)
 
 void State::DropEditsUnder(Feature* feature, const json& packData)
 {
+	// The next save drops these settings from the user's file too.
+	auto& released = releasedFeatureEdits[feature->GetName()];
+	if (!released.all)
+		Util::Settings::MergeSettings(released.settings, packData);
 	const auto& base = featureBases[feature->GetName()];
 	json current;
 	feature->SaveSettings(current);
@@ -1257,6 +964,8 @@ void State::ClearFeatureEditsUnderBaselines(Feature* feature)
 void State::RestoreFeatureLayers(Feature* feature)
 {
 	SceneSettingsManager::SceneLayerGuard sceneLayerGuard;
+	// The next save drops every edit to this feature from the user's file.
+	releasedFeatureEdits[feature->GetName()].all = true;
 	// Defaults first, so settings a partial base leaves out still reset.
 	feature->RestoreDefaultSettings();
 	const auto base = featureBases.find(feature->GetName());
@@ -1270,20 +979,6 @@ void State::RestoreFeatureLayers(Feature* feature)
 		}
 	}
 	CheckFeatureSettingsChanged(feature);
-}
-
-bool State::ValidateCache(CSimpleIniA& a_ini)
-{
-	bool valid = true;
-	for (auto* feature : Feature::GetFeatureList())
-		valid = valid && feature->ValidateCache(a_ini);
-	return valid;
-}
-
-void State::WriteDiskCacheInfo(CSimpleIniA& a_ini)
-{
-	for (auto* feature : Feature::GetFeatureList())
-		feature->WriteDiskCacheInfo(a_ini);
 }
 
 void State::SetLogLevel(spdlog::level::level_enum a_level)
@@ -1301,7 +996,7 @@ spdlog::level::level_enum State::GetLogLevel()
 
 void State::SetDefines(std::string a_defines)
 {
-	std::vector<std::pair<std::string, std::string>> parsedDefines;
+	Defines parsedDefines;
 	std::string definesString;
 	auto defines = pystring::split(a_defines, ";");
 	for (const auto& define : defines) {
@@ -1323,8 +1018,82 @@ void State::SetDefines(std::string a_defines)
 	{
 		std::scoped_lock lock(shaderDefinesMutex);
 		shaderDefinesString = std::move(definesString);
-		shaderDefines = std::make_shared<const std::vector<std::pair<std::string, std::string>>>(std::move(parsedDefines));
+		userShaderDefines = std::move(parsedDefines);
+		PublishShaderDefines();
 	}
+}
+
+void State::SetFeatureDefine(std::string_view a_name, bool a_enabled)
+{
+	std::scoped_lock lock(shaderDefinesMutex);
+	const auto found = std::ranges::find(featureShaderDefines, a_name);
+	if (a_enabled == (found != featureShaderDefines.end()))
+		return;
+	if (a_enabled)
+		featureShaderDefines.emplace_back(a_name);
+	else
+		featureShaderDefines.erase(found);
+	PublishShaderDefines();
+}
+
+void State::PublishShaderDefines()
+{
+	auto defines = userShaderDefines;
+	std::string compiled = shaderDefinesString;
+	for (const auto& name : featureShaderDefines) {
+		if (std::ranges::any_of(defines, [&](const auto& a_define) { return a_define.first == name; }))
+			continue;
+		defines.emplace_back(name, std::string{});
+		compiled += (compiled.empty() ? "" : ";") + name;
+	}
+	if (defines == *shaderDefines)
+		return;
+	shaderDefines = std::make_shared<const Defines>(std::move(defines));
+	++shaderDefinesRevision;
+	logger::info("Shader Defines compiled: {} (revision {})", compiled, shaderDefinesRevision);
+	JoinCommonDefines();
+}
+
+void State::PublishCommonDefines()
+{
+	Defines defines;
+	Defines imageSpace;
+	for (auto* feature : Feature::GetFeatureList()) {
+		if (!feature->loaded)
+			continue;
+		for (const auto& [name, value] : feature->GetCommonShaderDefines())
+			defines.emplace_back(name, value);
+		if (!feature->HasShaderDefine(RE::BSShader::Type::ImageSpace))
+			continue;
+		imageSpace.emplace_back(feature->GetShaderDefineName(), "");
+		for (const auto& [name, value] : feature->GetShaderDefineOptions())
+			imageSpace.emplace_back(name, value);
+	}
+	std::scoped_lock lock(shaderDefinesMutex);
+	if (imageSpace != *imageSpaceDefines) {
+		// First, for the same reason as in JoinCommonDefines.
+		commonDefinesRevision.fetch_add(1, std::memory_order_acq_rel);
+		imageSpaceDefines = std::make_shared<const Defines>(std::move(imageSpace));
+	}
+	featureCommonDefines = std::move(defines);
+	JoinCommonDefines();
+}
+
+void State::JoinCommonDefines()
+{
+	auto defines = *shaderDefines;
+	for (const auto& define : featureCommonDefines)
+		if (std::ranges::none_of(defines, [&](const auto& a_define) { return a_define.first == define.first; }))
+			defines.push_back(define);
+	if (defines == *commonDefines)
+		return;
+	std::string names;
+	for (const auto& [name, value] : defines)
+		names += (names.empty() ? "" : ";") + name + (value.empty() ? "" : "=" + value);
+	logger::info("Graph programs' common defines: {}", names);
+	// First, so a pipeline reload that has a pipeline built with the new list also sees that the list moved.
+	commonDefinesRevision.fetch_add(1, std::memory_order_acq_rel);
+	commonDefines = std::make_shared<const Defines>(std::move(defines));
 }
 
 std::string State::GetDefinesString()
@@ -1333,21 +1102,28 @@ std::string State::GetDefinesString()
 	return shaderDefinesString;
 }
 
-std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> State::GetDefines()
+State::DefinesPtr State::GetDefines()
 {
 	std::scoped_lock lock(shaderDefinesMutex);
 	return shaderDefines;
 }
 
-bool State::ShaderEnabled(const RE::BSShader::Type a_type)
+State::DefinesPtr State::GetCommonDefines()
 {
-	return a_type > RE::BSShader::Type::None && a_type < RE::BSShader::Type::Total &&
-	       enabledClasses[static_cast<size_t>(a_type) - 1];
+	std::scoped_lock lock(shaderDefinesMutex);
+	return commonDefines;
 }
 
-bool State::IsShaderEnabled(const RE::BSShader& a_shader)
+State::DefinesPtr State::GetImageSpaceDefines()
 {
-	return ShaderEnabled(a_shader.shaderType.get());
+	std::scoped_lock lock(shaderDefinesMutex);
+	return imageSpaceDefines;
+}
+
+std::uint64_t State::GetDefinesRevision()
+{
+	std::scoped_lock lock(shaderDefinesMutex);
+	return shaderDefinesRevision;
 }
 
 bool State::IsDeveloperMode()
@@ -1361,120 +1137,21 @@ void State::ModifyRenderTarget(RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::B
 	logger::debug("Adding UAV access to {}", magic_enum::enum_name(a_target));
 }
 
-void State::CheckTypedUAVLoadSupport()
-{
-	auto device = globals::d3d::device;
-	if (!device) {
-		logger::warn("[TypedUAVLoad] Device unavailable; skipping format support probe.");
-		return;
-	}
-
-	// Formats this codebase does typed UAV loads on (RWTexture<T> read via subscript).
-	// Identified by static analysis; keep in sync with new typed reads.
-	// All require the optional D3D11 feature D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD —
-	// guaranteed only for R32_FLOAT/R32_UINT/R32_SINT, otherwise gated by
-	// D3D11_FEATURE_DATA_D3D11_OPTIONS2.TypedUAVLoadAdditionalFormats (FL12+).
-	struct FormatEntry
-	{
-		DXGI_FORMAT format;
-		const char* name;
-		const char* usage;
-	};
-	static const FormatEntry kFormats[] = {
-		{ DXGI_FORMAT_R11G11B10_FLOAT, "R11G11B10_FLOAT", "Dynamic Cubemaps (envCapture/Raw/Position) — non-HDR" },
-		{ DXGI_FORMAT_R16G16B16A16_FLOAT, "R16G16B16A16_FLOAT", "Dynamic Cubemaps (HDR), Skylighting outProbeArray" },
-		{ DXGI_FORMAT_R32G32B32A32_FLOAT, "R32G32B32A32_FLOAT", "Grass Collision (collisionTexture)" },
-		{ DXGI_FORMAT_R16G16_UNORM, "R16G16_UNORM", "Terrain Shadows (RWTexShadowHeights)" },
-		{ DXGI_FORMAT_R8G8B8A8_UNORM, "R8G8B8A8_UNORM", "HDR Display UI brightness (uiTexture)" },
-		{ DXGI_FORMAT_R8_UINT, "R8_UINT", "Skylighting accumulation frames (outAccumFramesArray)" },
-		{ DXGI_FORMAT_R16_FLOAT, "R16_FLOAT", "Vanilla volumetric lighting density (DensityRW)" },
-	};
-
-	bool anyUnsupported = false;
-	logger::info("[TypedUAVLoad] Probing per-format UAV typed-load support:");
-	for (const auto& entry : kFormats) {
-		D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support2{};
-		support2.InFormat = entry.format;
-		HRESULT hr = device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support2, sizeof(support2));
-		if (FAILED(hr)) {
-			logger::warn("[TypedUAVLoad] {} ({}): CheckFeatureSupport failed (hr=0x{:08x})", entry.name, entry.usage, static_cast<uint32_t>(hr));
-			anyUnsupported = true;
-			continue;
-		}
-		const bool supported = (support2.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD) != 0;
-		if (supported) {
-			logger::info("[TypedUAVLoad] {} — supported ({})", entry.name, entry.usage);
-		} else {
-			logger::warn("[TypedUAVLoad] {} — UNSUPPORTED ({})", entry.name, entry.usage);
-			anyUnsupported = true;
-		}
-	}
-
-	if (anyUnsupported) {
-		logger::warn(
-			"[TypedUAVLoad] One or more required formats lack typed-UAV-load support on this GPU. "
-			"Affected features will read undefined data and may produce visual artifacts. "
-			"Consider disabling: Dynamic Cubemaps, Grass Collision, Terrain Shadows, Skylighting, HDR Display.");
-	}
-}
-
 void State::SetupResources()
 {
-	for (auto& c : drawCalls)
-		c = 0;
-	for (auto& c : smoothDrawCalls)
-		c = 0;
-	for (auto& ft : frameTimePerType)
-		ft = 0.0f;
-	for (auto& sft : smoothFrameTimePerType)
-		sft = 0.0f;
-
-	frameTimingActive = false;
-
-	auto renderer = globals::game::renderer;
-
-	permutationCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<PermutationCB>(), "State::PermutationCB");
-	sharedDataCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<SharedDataCB>(), "State::SharedDataCB");
-
-	auto [data, size] = GetFeatureBufferData(false);
-	(void)data;
-	featureDataCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc((uint32_t)size), "State::FeatureDataCB");
-
-	// Grab main texture to get resolution
-	D3D11_TEXTURE2D_DESC texDesc{};
-	REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&texDesc);
-
-	pPerf = nullptr;
-	globals::d3d::context->QueryInterface(__uuidof(ID3DUserDefinedAnnotation), pPerf.put_void());
-
-	featureLevel = globals::d3d::device->GetFeatureLevel();
-
-	tracyCtx = TracyD3D11Context(globals::d3d::device, globals::d3d::context);
-#ifdef TRACY_ENABLE
-	Feature::SetTracyCtx(tracyCtx);
-#endif
-
-	globals::profiler->Initialize(globals::d3d::device, globals::d3d::context);
-
-	// Checked per pass rather than bound once, so annotations forced on at runtime (RenderDoc capture, Nsight Perf)
-	// also cover the profiler's passes. Toggles happen between frames, so a pass's begin and end agree.
-	globals::profiler->SetPerfEventCallbacks(
-		[this](std::string_view name) {
-			if (frameAnnotations)
-				BeginPerfEvent(name);
-		},
-		[this](std::string_view) {
-			if (frameAnnotations)
-				EndPerfEvent();
-		});
+	featureDataBytes = static_cast<std::uint32_t>(GetFeatureBufferData(false, true).size());
+	lastFeatureData.clear();
 }
 
-void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescriptor, uint& a_pixelDescriptor, bool a_forceDeferred)
+void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescriptor, uint& a_pixelDescriptor, bool a_deferred)
 {
-	auto deferred = globals::deferred;
+	ModifyShaderLookup(a_shader.shaderType.get(), a_vertexDescriptor, a_pixelDescriptor, a_deferred);
+}
 
-	if (a_shader.shaderType.get() != RE::BSShader::Type::Utility && a_shader.shaderType.get() != RE::BSShader::Type::ImageSpace) {
-		switch (a_shader.shaderType.get()) {
+void State::ModifyShaderLookup(RE::BSShader::Type a_shaderType, uint& a_vertexDescriptor, uint& a_pixelDescriptor, bool a_deferred)
+{
+	if (a_shaderType != RE::BSShader::Type::Utility && a_shaderType != RE::BSShader::Type::ImageSpace) {
+		switch (a_shaderType) {
 		case RE::BSShader::Type::Lighting:
 			{
 				a_vertexDescriptor &= ~((uint32_t)SIE::ShaderCache::LightingShaderFlags::AdditionalAlphaMask |
@@ -1518,16 +1195,15 @@ void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescr
 					a_pixelDescriptor &= ~(uint32_t)SIE::ShaderCache::LightingShaderFlags::AdditionalAlphaMask;
 				}
 
-				// Improved snow is unsupported (forced off in Reset), and Lighting.hlsl has no SNOW permutation.
+				// Improved snow is unsupported (WriteCsEngineState turns it off), and Lighting.hlsl has no SNOW permutation.
 				a_pixelDescriptor &= ~((uint32_t)SIE::ShaderCache::LightingShaderFlags::Snow);
 
-				// LOD terrain that carries the real landscape layers (Extended Materials LodTerrain) matches loaded
-				// terrain, which then draws MTLandLODBlend as MTLand instead of fading to the LOD diffuse.
-				if (globals::features::extendedMaterials.ExtendsTerrainIntoLod() &&
-					SIE::ShaderCache::GetLightingTechnique(a_pixelDescriptor) == SIE::ShaderCache::LightingShaderTechniques::MTLandLODBlend)
+				// MTLandLODBlend draws as MTLand. Whether loaded land fades to its LOD diffuse is a define of the whole reload
+				// (LOD_LAND_BLEND in Lighting.hlsl), and each vertex has its weight.
+				if (SIE::ShaderCache::GetLightingTechnique(a_pixelDescriptor) == SIE::ShaderCache::LightingShaderTechniques::MTLandLODBlend)
 					a_pixelDescriptor = (a_pixelDescriptor & ~(0x3Fu << 24)) | ((uint32_t)SIE::ShaderCache::LightingShaderTechniques::MTLand << 24);
 
-				if (deferred->deferredPass || a_forceDeferred)
+				if (a_deferred)
 					a_pixelDescriptor |= (uint32_t)SIE::ShaderCache::LightingShaderFlags::Deferred;
 
 				{
@@ -1567,24 +1243,24 @@ void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescr
 				a_vertexDescriptor &= flags;
 				a_pixelDescriptor &= flags;
 
-				if (deferred->deferredPass || a_forceDeferred)
+				if (a_deferred)
 					a_pixelDescriptor |= (uint32_t)SIE::ShaderCache::EffectShaderFlags::Deferred;
 			}
 			break;
 		case RE::BSShader::Type::DistantTree:
 			{
-				if (deferred->deferredPass || a_forceDeferred)
+				if (a_deferred)
 					a_pixelDescriptor |= (uint32_t)SIE::ShaderCache::DistantTreeShaderFlags::Deferred;
 			}
 			break;
 		case RE::BSShader::Type::Sky:
 			{
-				if (deferred->deferredPass || a_forceDeferred)
+				if (a_deferred)
 					a_pixelDescriptor |= 256;
 			}
 			break;
 		}
-	} else if (a_shader.shaderType.get() == RE::BSShader::Type::Utility) {
+	} else if (a_shaderType == RE::BSShader::Type::Utility) {
 		a_vertexDescriptor &= ~(uint32_t)SIE::ShaderCache::UtilityShaderFlags::TruePbr;
 	}
 }
@@ -1595,84 +1271,34 @@ uint32_t State::GetRuntimePixelBits(const RE::BSShader& a_shader)
 	return a_shader.shaderType.get() == RE::BSShader::Type::Water ? static_cast<uint32_t>(SIE::ShaderCache::WaterShaderFlags::Wading) : 0u;
 }
 
-bool State::PerfEventsConsumed() const
-{
-	if ((pPerf && pPerf->GetStatus()) || NvPerf::RangesActive())
-		return true;
-#ifdef TRACY_ENABLE
-	return TracyIsConnected;
-#else
-	return false;
-#endif
-}
-
-void State::BeginPerfEvent(std::string_view title)
-{
-	// Record whether this event was emitted, so EndPerfEvent stays balanced if a consumer attaches or leaves in between.
-	const bool emit = PerfEventsConsumed();
-	s_perfEventEmitted.push_back(emit);
-	if (!emit)
-		return;
-#ifdef TRACY_ENABLE
-	// Use dynamic source location so Tracy displays the title as the zone name
-	// rather than the static function name "BeginPerfEvent".
-	const auto srcloc = ___tracy_alloc_srcloc_name(
-		static_cast<uint32_t>(__LINE__),
-		__FILE__, sizeof(__FILE__) - 1,
-		__func__, sizeof(__func__) - 1,
-		title.data(), title.size(),
-		0);
-	const TracyCZoneCtx ctx = ___tracy_emit_zone_begin_alloc(srcloc, true);
-	s_tracyPerfZones.push_back(ctx);
-#endif
-	pPerf->BeginEvent(std::wstring(title.begin(), title.end()).c_str());
-	if (NvPerf::RangesActive())
-		NvPerf::PushRange(title);
-}
-
-void State::EndPerfEvent()
-{
-	if (s_perfEventEmitted.empty()) {
-		logger::warn("EndPerfEvent called without a matching BeginPerfEvent");
-		return;
-	}
-	const bool emitted = s_perfEventEmitted.back();
-	s_perfEventEmitted.pop_back();
-	if (!emitted)
-		return;
-#ifdef TRACY_ENABLE
-	if (!s_tracyPerfZones.empty()) {
-		TracyCZoneEnd(s_tracyPerfZones.back());
-		s_tracyPerfZones.pop_back();
-	} else {
-		logger::warn("EndPerfEvent called without a matching BeginPerfEvent");
-	}
-#endif
-	if (NvPerf::RangesActive())
-		NvPerf::PopRange();
-	pPerf->EndEvent();
-}
-
-void State::SetPerfMarker(std::string_view title)
-{
-	if (!PerfEventsConsumed())
-		return;
-	pPerf->SetMarker(std::wstring(title.begin(), title.end()).c_str());
-}
-
 void State::SetAdapterDescription(const std::wstring& description)
 {
 	std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
 	adapterDescription = converter.to_bytes(description);
 }
 
-void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] bool a_prepass)
+float4 State::SharedBufferDim()
+{
+	auto size = Util::DisplaySize();
+	// The world draws into render-sized targets: its passes see the render size until the upscale.
+	if (!Snapshot::FrameCamera::PastUpscale()) {
+		size = Util::RenderSize();
+	}
+	return { size.x, size.y, 1.0f / size.x, 1.0f / size.y };
+}
+
+void State::RefreshBufferDim()
+{
+	lastSharedData.BufferDim = SharedBufferDim();
+}
+
+void State::MakeSharedData()
 {
 	if (preExposureFrame != frameCount) {
 		preExposureFrame = frameCount;
 		previousPreExposure = preExposure;
 		preExposure = 1.0f;
-		if (globals::shaderCache->IsEnabled() && globals::features::linearLighting.IsLinearLightingActive() && !IsMainOrLoadingMenuOpen()) {
+		if (globals::features::linearLighting.IsLinearLightingActive() && !IsMainOrLoadingMenuOpen()) {
 			auto& post = globals::features::postProcessing;
 			if (auto* exposure = post.GetPipelineFeature<HistogramAutoExposure>(PostProcessing::FeaturePipelineIndex::AutoExposure); exposure && post.IsPipelineRunning())
 				preExposure = exposure->GetPreExposure();
@@ -1683,158 +1309,149 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 			preExposure = std::clamp(preExposure, 1e-20f, 65504.0f);
 		}
 	}
-	{
-		auto& data = sharedData;
-		data = {};
-		data.PreExposure = preExposure;
-		data.RcpPreExposure = 1.0f / preExposure;
-		data.PreviousPreExposure = previousPreExposure;
-		data.PreExposureHistoryRatio = preExposure / previousPreExposure;
-		SharedLighting lighting{};
+	auto& data = lastSharedData;
+	data = {};
+	data.PreExposure = preExposure;
+	data.RcpPreExposure = 1.0f / preExposure;
+	data.PreviousPreExposure = previousPreExposure;
+	data.PreExposureHistoryRatio = preExposure / previousPreExposure;
+	// Game data comes from the adopted snapshot's core block (Snapshot::CoreFrame), captured once per game update.
+	const auto& core = Snapshot::Core();
+	SharedLighting lighting{};
+	lighting.directionalOverridden = core.dirLightOverridden;
+	lighting.directional.color = core.dirLightColor;
+	lighting.directional.intensity = core.dirLightFade * core.sunlightScale;
+	lighting.directional.alpha = lighting.directional.intensity;
 
-		const auto shaderManager = globals::game::smState;
-		const RE::NiTransform& dalcTransform = shaderManager->directionalAmbientTransform;
+	// Menu frames reach this while a load has the sun light torn down; a zero direction would normalize to NaN in shaders.
+	if (core.dirLightDirection.SqrLength() == 0.0f)
+		data.DirLightDirection = float4{ 0.0f, 0.0f, 1.0f, 0.0f };
+	else
+		data.DirLightDirection = float4{ -core.dirLightDirection.x, -core.dirLightDirection.y, -core.dirLightDirection.z, 0.0f };
+	data.DirLightDirection.Normalize();
 
-		// Menu frames reach this while a load has the sun light torn down; a zero direction would normalize to NaN in shaders.
-		data.DirLightDirection = { 0.0f, 0.0f, 1.0f, 0.0f };
-		const auto* sunLight = isLoadingMenuOpen ? nullptr : shaderManager->shadowSceneNode[0]->GetRuntimeData().sunLight;
-		if (auto* dirLight = sunLight ? skyrim_cast<RE::NiDirectionalLight*>(sunLight->light.get()) : nullptr) {
-			auto& lightRuntimeData = dirLight->GetLightRuntimeData();
-			lighting.directionalLight = dirLight;
-			lighting.directional.color = lightRuntimeData.diffuse;
-			lighting.directional.intensity = lightRuntimeData.fade;
-			lighting.directional.intensity *= globals::features::linearLighting.GetSunlightScale(dirLight);
-			lighting.directional.alpha = lighting.directional.intensity;
+	data.CameraData = Util::GetCameraData();
+	data.Timer = Timer();
 
-			const auto& direction = dirLight->GetWorldDirection();
-			data.DirLightDirection = { -direction.x, -direction.y, -direction.z, 0.0f };
-			data.DirLightDirection.Normalize();
-		}
+	data.FrameCountAlwaysActive = frameCount;
+	data.ResetHistory = ShouldResetHistory();
+	// Every world render comes here, so no break goes uncounted while the histories' producers are off.
+	(void)HistoryBreaks();
 
-		data.CameraData = Util::GetCameraData();
-		data.BufferDim = { (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight, 1.0f / (float)globals::game::graphicsState->screenWidth, 1.0f / (float)globals::game::graphicsState->screenHeight };
-		data.Timer = timer;
+	data.InInterior = core.noSky;
+	data.HasDirectionalShadows = HasDirectionalShadows();
+	data.HideSky = core.hideSky;
+	data.InMapMenu = isMapMenuOpen;
 
-		auto temporal = Util::GetTemporal();
+	data.SunDirection = core.sunDirection;
+	data.MasserDirection = core.masserDirection;
+	data.SecundaDirection = core.secundaDirection;
+	lighting.sun = core.sun;
+	lighting.masser = core.masser;
+	lighting.secunda = core.secunda;
 
-		data.FrameCount = frameCount * temporal;
-		data.FrameCountAlwaysActive = frameCount;
-		data.ResetHistory = ShouldResetHistory();
+	// DALC to SH
+	const auto& dalc = core.dalc;
+	const auto m = [&](int a_row, int a_column) { return dalc[a_row * 3 + a_column]; };
+	const float3 t{ dalc[9], dalc[10], dalc[11] };
+	float3 dalcColors[6];
+	dalcColors[0] = float3{ m(0, 0) + t.x, m(1, 0) + t.y, m(2, 0) + t.z };     // +X
+	dalcColors[1] = float3{ -m(0, 0) + t.x, -m(1, 0) + t.y, -m(2, 0) + t.z };  // -X
+	dalcColors[2] = float3{ m(0, 1) + t.x, m(1, 1) + t.y, m(2, 1) + t.z };     // +Y
+	dalcColors[3] = float3{ -m(0, 1) + t.x, -m(1, 1) + t.y, -m(2, 1) + t.z };  // -Y
+	dalcColors[4] = float3{ m(0, 2) + t.x, m(1, 2) + t.y, m(2, 2) + t.z };     // +Z
+	dalcColors[5] = float3{ -m(0, 2) + t.x, -m(1, 2) + t.y, -m(2, 2) + t.z };  // -Z
 
-		if (a_inWorld) {
-			for (int i = -2; i <= 2; i++) {
-				for (int k = -2; k <= 2; k++) {
-					int waterTile = (i + 2) + ((k + 2) * 5);
-					data.WaterData[waterTile] = Util::TryGetWaterData((float)i * 4096.0f, (float)k * 4096.0f);
+	SphericalHarmonics::SH2Color dalcSH = SphericalHarmonics::DALCToSH(dalcColors);
+	data.AmbientSHR = float4{ dalcSH.r.c0, dalcSH.r.c1[0], dalcSH.r.c1[1], dalcSH.r.c1[2] };
+	data.AmbientSHG = float4{ dalcSH.g.c0, dalcSH.g.c1[0], dalcSH.g.c1[1], dalcSH.g.c1[2] };
+	data.AmbientSHB = float4{ dalcSH.b.c0, dalcSH.b.c1[0], dalcSH.b.c1[1], dalcSH.b.c1[2] };
+
+	data.HDRData = globals::features::hdrDisplay.GetSharedDataHDR();
+
+	Wind::Update();
+
+	for (auto* feature : Feature::GetFeatureList())
+		if (feature->loaded)
+			feature->ModifySharedLighting(lighting);
+	data.DirLightColor = lighting.directional.GetColor();
+	data.SunColor = lighting.sun.GetColor();
+	data.MasserColor = lighting.masser.GetColor();
+	data.SecundaColor = lighting.secunda.GetColor();
+	data.TonemapOwner = static_cast<uint>(GetTonemapOwner());
+}
+
+void State::UpdateLateSharedData(bool a_inWorld)
+{
+	auto& data = lastSharedData;
+	data.BufferDim = SharedBufferDim();
+	const auto temporal = Util::GetTemporal();
+	data.FrameCount = frameCount * temporal;
+
+	std::ranges::fill(data.WaterData, float4{});
+	if (a_inWorld) {
+		const auto& core = Snapshot::Core();
+		// The shaders count WaterData's cells from the drawn eye's (SharedData::GetWaterData) and compare its heights with positions
+		// relative to that eye. Late look draws from an eye the snapshot never had, which can stand a cell away from the snapshot's,
+		// so the 5x5 is taken here around the drawn eye's cell and its heights made relative to it.
+		const auto eye = Util::GetEyePosition();
+		const int shiftX = static_cast<int>(std::floor(eye.x / 4096.0f)) - core.waterCell[0];
+		const int shiftY = static_cast<int>(std::floor(eye.y / 4096.0f)) - core.waterCell[1];
+		constexpr int reach = Snapshot::kWaterCells / 2;
+		for (int k = -2; k <= 2; ++k)
+			for (int i = -2; i <= 2; ++i) {
+				const int x = i + shiftX, y = k + shiftY;
+				float4 cell(1.0f, 1.0f, 1.0f, -FLT_MAX);
+				if (std::abs(x) <= reach && std::abs(y) <= reach) {
+					cell = core.water[(x + reach) + (y + reach) * Snapshot::kWaterCells];
+					cell.w -= eye.z;
 				}
+				data.WaterData[(i + 2) + (k + 2) * 5] = cell;
 			}
-			const auto eyePosition = Util::GetEyePosition();
-			data.WorldEyePosition = { eyePosition.x, eyePosition.y, eyePosition.z };
-		}
+	}
 
-		data.WaterSystemHeight = -RE::NI_INFINITY;
-		data.PostWaterComposite = a_inWorld && globals::features::viewAtmosphere.CompositeEnabled() ? 1u : 0u;
+	data.PostWaterComposite = a_inWorld ? globals::features::viewAtmosphere.CompositeState() : 0u;
 
-		data.InInterior = Util::IsInterior();
-		data.HasDirectionalShadows = HasDirectionalShadows();
+	auto& upscaling = globals::features::upscaling;
 
-		if (globals::game::sky)
-			data.HideSky = globals::game::sky->flags.any(RE::Sky::Flags::kHideSky);
-		else
-			data.HideSky = false;
-
-		data.InMapMenu = isMapMenuOpen;
-
-		auto& upscaling = globals::features::upscaling;
-
-		if (upscaling.loaded) {
-			auto upscaleMethod = upscaling.GetUpscaleMethod();
-			if (temporal && upscaleMethod != Upscaling::UpscaleMethod::kTAA) {
-				float2 screenSz{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight };
-				auto renderSize = Util::ConvertToDynamic(screenSz, true);
-				data.MipBias = std::log2f(renderSize.x / screenSz.x);
-				if (upscaleMethod == Upscaling::UpscaleMethod::kDLSS)
-					data.MipBias -= 1.0f;
-			} else {
-				data.MipBias = 0;
-			}
+	if (upscaling.loaded) {
+		auto upscaleMethod = upscaling.FrameUpscaleMethod();
+		const auto display = Util::DisplaySize();
+		if (temporal && upscaleMethod != Upscaling::UpscaleMethod::kTAA) {
+			// Only a frame that draws the world renders below the display size.
+			const auto renderSize = Upscaling::FrameRendersWorld() ? Util::RenderSize() : display;
+			data.MipBias = std::log2f(renderSize.x / display.x);
+			// DLSS keeps detail a mip sharper.
+			if (upscaleMethod == Upscaling::UpscaleMethod::kDLSS)
+				data.MipBias -= 1.0f;
 		} else {
 			data.MipBias = 0;
 		}
-		data.TerrainMipBias = globals::features::extendedMaterials.terrainVT.LimitMipBias(data.MipBias);
-
-		if (auto sky = globals::game::sky) {
-			const auto& skySync = globals::features::skySync;
-			auto getMoonColor = [&](const RE::Moon* moon, const Util::ColorSpace::LightColor& baseColor) {
-				return Util::Moon::GetLightColor(moon, baseColor, globals::features::skySync.settings.NewMoonIntensity, globals::features::skySync.settings.CrescentMoonIntensity, globals::features::skySync.settings.FullMoonIntensity);
-			};
-
-			// Process sun
-			if (auto sun = sky->sun; sun && sun->root && sky->root) {
-				const auto sunDirection = skySync.GetCelestialDirection(sky, SkySync::Caster::Sun);
-				data.SunDirection = { sunDirection.x, sunDirection.y, sunDirection.z, 0.0f };
-
-				if (sun->sunBase) {
-					if (const auto prop = skyrim_cast<RE::BSSkyShaderProperty*>(sun->sunBase->GetGeometryRuntimeData().shaderProperty.get())) {
-						const auto& sunColor = prop->kBlendColor;
-						lighting.sun = { .color = { sunColor.red, sunColor.green, sunColor.blue }, .intensity = sunColor.alpha, .alpha = sunColor.alpha };
-					}
-				}
-			}
-
-			if (auto masser = sky->masser) {
-				auto dir = skySync.GetCelestialDirection(sky, SkySync::Caster::Masser);
-				data.MasserDirection = { dir.x, dir.y, dir.z, 0.0f };
-				if (masser->root && !masser->root->GetFlags().any(RE::NiAVObject::Flag::kHidden))
-					lighting.masser = getMoonColor(masser, Util::Moon::MasserBaseColor);
-			}
-
-			if (auto secunda = sky->secunda) {
-				auto dir = skySync.GetCelestialDirection(sky, SkySync::Caster::Secunda);
-				data.SecundaDirection = { dir.x, dir.y, dir.z, 0.0f };
-				if (secunda->root && !secunda->root->GetFlags().any(RE::NiAVObject::Flag::kHidden))
-					lighting.secunda = getMoonColor(secunda, Util::Moon::SecundaBaseColor);
-			}
-		}
-
-		// DALC to SH
-		const auto& m = dalcTransform.rotate;
-		const auto& t = dalcTransform.translate;
-		float3 dalcColors[6];
-		dalcColors[0] = float3{ m.entry[0][0] + t.x, m.entry[1][0] + t.y, m.entry[2][0] + t.z };     // +X
-		dalcColors[1] = float3{ -m.entry[0][0] + t.x, -m.entry[1][0] + t.y, -m.entry[2][0] + t.z };  // -X
-		dalcColors[2] = float3{ m.entry[0][1] + t.x, m.entry[1][1] + t.y, m.entry[2][1] + t.z };     // +Y
-		dalcColors[3] = float3{ -m.entry[0][1] + t.x, -m.entry[1][1] + t.y, -m.entry[2][1] + t.z };  // -Y
-		dalcColors[4] = float3{ m.entry[0][2] + t.x, m.entry[1][2] + t.y, m.entry[2][2] + t.z };     // +Z
-		dalcColors[5] = float3{ -m.entry[0][2] + t.x, -m.entry[1][2] + t.y, -m.entry[2][2] + t.z };  // -Z
-
-		SphericalHarmonics::SH2Color dalcSH = SphericalHarmonics::DALCToSH(dalcColors);
-		data.AmbientSHR = { dalcSH.r.c0, dalcSH.r.c1[0], dalcSH.r.c1[1], dalcSH.r.c1[2] };
-		data.AmbientSHG = { dalcSH.g.c0, dalcSH.g.c1[0], dalcSH.g.c1[1], dalcSH.g.c1[2] };
-		data.AmbientSHB = { dalcSH.b.c0, dalcSH.b.c1[0], dalcSH.b.c1[1], dalcSH.b.c1[2] };
-
-		data.HDRData = globals::features::hdrDisplay.GetSharedDataHDR();
-
-		Wind::Update();
-
-		for (auto* feature : Feature::GetFeatureList())
-			if (feature->loaded)
-				feature->ModifySharedLighting(lighting);
-		data.DirLightColor = lighting.directional.GetColor();
-		data.SunColor = lighting.sun.GetColor();
-		data.MasserColor = lighting.masser.GetColor();
-		data.SecundaColor = lighting.secunda.GetColor();
-		data.TonemapOwner = static_cast<uint>(postProcessingFallback ? TonemapOwner::kPostProcessingFallback : GetTonemapOwner());
-		sharedDataCB->Update(data);
+	} else {
+		data.MipBias = 0;
 	}
+	data.TerrainMipBias = std::min(data.MipBias + terrainBiasEase, 0.0f);
+}
+
+void State::UpdateSharedData(bool a_inWorld)
+{
+	ZoneScopedN("CS.State.UpdateSharedData");
+	const auto render = RenderGraph::FrameClock::BeginFrame();
+	const bool newRender = std::exchange(sharedDataRender, render) != render;
+	if (newRender) {
+		// Once a render, since its depth and colour draws need the same mips.
+		terrainBiasEase = globals::features::extendedMaterials.TerrainBiasEase();
+		MakeSharedData();
+	}
+	UpdateLateSharedData(a_inWorld);
 
 	{
-		auto [data, size] = GetFeatureBufferData(a_inWorld);
-
-		featureDataCB->Update(data, size);
+		ZoneScopedN("CS.State.SharedData.FeatureData");
+		const auto data = GetFeatureBufferData(a_inWorld, newRender);
+		lastFeatureData.assign(data.begin(), data.end());
 	}
 
-	VanillaBinding::BindSceneDepth();
+	SceneDepth::Note();
 }
 
 void State::ClearDisabledFeatures()
@@ -1899,13 +1516,6 @@ bool State::IsFeatureFavorite(const std::string& featureName)
 {
 	const auto found = favoriteFeatures.find(featureName);
 	return found != favoriteFeatures.end() && found->second;
-}
-
-// --- Utility Method Implementations ---
-
-float State::GetTotalSmoothedDrawCalls() const
-{
-	return static_cast<float>(smoothDrawCalls[magic_enum::enum_integer(RE::BSShader::Type::Total)]);
 }
 
 void State::LoadTheme()

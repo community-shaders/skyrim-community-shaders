@@ -48,7 +48,6 @@ namespace
 	constexpr const char* kEnabledScenePackIdsKey = "enabledScenePackIds";
 	constexpr const char* kLoadOrderKey = "loadOrder";
 	constexpr const char* kLegacyMetaFileName = "preset.json";
-	constexpr const char* kEffects11PackSubdir = UnifiedPresetCatalog::kEffects11PackSubdir;
 	// The colon keeps it out of the pack folder namespace, like orphan "e11:" ids.
 	constexpr const char* kEffects11LegacyPackId = "legacy:effects11";
 	constexpr std::string_view kEffects11OrphanPrefix = "e11:";
@@ -475,19 +474,28 @@ const std::vector<std::string>& UnifiedPresetCatalog::GetConflictingSettings(con
 
 std::filesystem::path UnifiedPresetCatalog::ResolveActivePackPath(std::string_view utf8Path) const
 {
+	return ResolvePackPath(utf8Path, activePackId, enabledScenePackIds);
+}
+
+std::filesystem::path UnifiedPresetCatalog::ResolvePackPath(std::string_view utf8Path, const std::string& activeId, const std::vector<std::string>& scenePackIds)
+{
 	const auto path = Util::PathHelpers::FromUtf8(utf8Path);
 	std::error_code ec;
 	if (path.empty() || path.is_absolute() || std::filesystem::exists(path, ec))
 		return path;
+	const auto findIn = [&](const std::string& id) -> std::optional<std::filesystem::path> {
+		// An orphan's id is no folder name (GetActivePackRoot).
+		if (id.empty() || id.contains(':'))
+			return std::nullopt;
+		auto packPath = Util::PathHelpers::GetUnifiedPackPath(id) / path;
+		return std::filesystem::exists(packPath, ec) ? std::optional(std::move(packPath)) : std::nullopt;
+	};
 	// The active pack wins, so a stacked pack cannot redirect a path the pipeline owner ships.
-	auto packRoots = GetActivePackRoots();
-	if (const auto activeRoot = GetActivePackRoot(); !activeRoot.empty()) {
-		std::erase(packRoots, activeRoot);
-		packRoots.insert(packRoots.begin(), activeRoot);
-	}
-	for (const auto& packRoot : packRoots)
-		if (auto packPath = packRoot / path; std::filesystem::exists(packPath, ec))
-			return packPath;
+	if (auto found = findIn(activeId))
+		return *found;
+	for (const auto& id : scenePackIds | std::views::reverse)
+		if (auto found = findIn(id))
+			return *found;
 	return path;
 }
 
@@ -963,21 +971,29 @@ bool UnifiedPresetCatalog::EnsureArtwork(PackInfo& pack)
 	if (pack.artworkLoaded)
 		return true;
 
-	LoadTextureSRV(pack.logoPath, pack.logoSRV);
-	LoadTextureSRV(pack.coverPath, pack.coverSRV);
-	// List thumbs need something: fall back to cover when logo is missing/unloadable.
-	if (!pack.logoSRV && pack.coverSRV)
-		pack.logoSRV = pack.coverSRV;
-
-	pack.screenshotSRVs.clear();
-	pack.screenshotSRVs.reserve(pack.screenshotPaths.size());
-	for (const auto& shot : pack.screenshotPaths) {
-		winrt::com_ptr<ID3D11ShaderResourceView> srv;
-		if (LoadTextureSRV(shot, srv))
-			pack.screenshotSRVs.push_back(std::move(srv));
+	if (auto artwork = pack.artworkRead.Take()) {
+		pack.logoSRV = std::move(artwork->logo);
+		pack.coverSRV = std::move(artwork->cover);
+		pack.screenshotSRVs = std::move(artwork->screenshots);
+		pack.artworkLoaded = true;
+		return true;
 	}
-	pack.artworkLoaded = true;
-	return true;
+	if (!pack.artworkRead.Pending())
+		pack.artworkRead.Start(Util::MenuFiles(), [logo = pack.logoPath, cover = pack.coverPath, screenshots = pack.screenshotPaths] {
+			PackInfo::Artwork artwork;
+			LoadTextureSRV(logo, artwork.logo);
+			LoadTextureSRV(cover, artwork.cover);
+			// List thumbs need something: fall back to cover when logo is missing/unloadable.
+			if (!artwork.logo && artwork.cover)
+				artwork.logo = artwork.cover;
+			for (const auto& shot : screenshots) {
+				winrt::com_ptr<ID3D11ShaderResourceView> srv;
+				if (LoadTextureSRV(shot, srv))
+					artwork.screenshots.push_back(std::move(srv));
+			}
+			return artwork;
+		});
+	return false;
 }
 
 void UnifiedPresetCatalog::ReleaseAllArtwork()
@@ -987,6 +1003,7 @@ void UnifiedPresetCatalog::ReleaseAllArtwork()
 		pack.coverSRV = nullptr;
 		pack.screenshotSRVs.clear();
 		pack.artworkLoaded = false;
+		pack.artworkRead.Cancel();
 	}
 }
 

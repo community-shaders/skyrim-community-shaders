@@ -1,5 +1,8 @@
 #include "CSEditor.h"
 #include "I18n/I18n.h"
+#include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
+#include "Snapshot/Publication.h"
 
 #define I18N_KEY_PREFIX "feature.cs_editor."
 
@@ -10,6 +13,8 @@
 #include "State.h"
 #include "Util.h"
 #include "Utils/Game.h"
+#include "Utils/GameThread.h"
+#include "Utils/MenuState.h"
 #include "Utils/UI.h"
 
 #include "CSEditor/EditorWindow.h"
@@ -19,19 +24,30 @@
 #include "Menu/FeatureListRenderer.h"
 #include "Menu/ThemeManager.h"
 #include "imgui_internal.h"
+#include <ORGModuleServices/Async/LatestSlot.h>
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <nlohmann/json.hpp>
-
-namespace
-{
-	constexpr const char* kJsonExtension = ".json";
-}
+#include <utility>
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	CSEditor::WeatherDetailsWindowSettings,
 	Enabled)
+
+namespace
+{
+	/** @brief What setting up the editor reads of the game's forms. */
+	struct EditorForms
+	{
+		FormWidgets widgets;
+		std::vector<RE::TESWeather*> weathers;
+	};
+
+	std::atomic<bool> g_formsWanted{ false };     // set by Prepass, cleared by the main tick
+	org::async::LatestSlot<EditorForms> g_forms;  // from the main tick to Prepass
+}
 
 void CSEditor::PostPostLoad()
 {
@@ -45,63 +61,54 @@ void CSEditor::DataLoaded()
 	EditorWindow::MenuOpenCloseEventHandler::Register();
 }
 
+void CSEditor::FormsUnloading()
+{
+	s_dataAvailable = false;
+	s_resourcesInitialized = false;
+	s_formsAsked = false;
+	g_formsWanted.store(false);
+	g_forms.Take();
+	FormEditSources::Reset();
+	s_weathersLoaded = false;
+	s_allWeathers.clear();
+	s_filteredWeathers.clear();
+	s_selectedWeatherIdx = -1;
+	s_resetToWeather = nullptr;
+	s_cachedLastWeather = nullptr;
+}
+
+void CSEditor::FormsReloaded()
+{
+	s_dataAvailable = true;
+}
+
 bool CSEditor::HasWidgetJsonFiles()
 {
-	if (s_checkedWidgetJsonFiles)
-		return s_hasWidgetJsonFiles;
+	TakeFormEdits();
+	return FormEditSources::HasFormEdits();
+}
 
-	const auto communityShaderPath = Util::PathHelpers::GetCommunityShaderPath();
-	for (const auto folderName : Widget::kSaveFolderNames) {
-		const auto widgetSettingsPath = communityShaderPath / std::filesystem::path(folderName);
-		std::error_code ec;
-		const bool isDirectory = std::filesystem::is_directory(widgetSettingsPath, ec);
-		if (ec) {
-			// A missing folder is the normal case (the user simply has no saved
-			// widgets for this category), so don't treat it as a warning.
-			if (ec != std::errc::no_such_file_or_directory)
-				logger::warn("[CSEditor] Failed to inspect widget settings path '{}': {}", Util::PathHelpers::ToUtf8(widgetSettingsPath), ec.message());
-			continue;
-		}
-		if (!isDirectory)
-			continue;
-
-		for (std::filesystem::directory_iterator it(widgetSettingsPath, ec), end; !ec && it != end; it.increment(ec)) {
-			std::error_code entryEc;
-			const bool isRegularFile = it->is_regular_file(entryEc);
-			if (entryEc) {
-				logger::warn("[CSEditor] Failed to inspect widget settings file '{}': {}", Util::PathHelpers::ToUtf8(it->path()), entryEc.message());
-				continue;
-			}
-			if (isRegularFile && _stricmp(Util::PathHelpers::ToUtf8(it->path().extension()).c_str(), kJsonExtension) == 0) {
-				logger::info("[CSEditor] Detected widget settings in '{}'", Util::PathHelpers::ToUtf8(widgetSettingsPath));
-				s_hasWidgetJsonFiles = true;
-				s_checkedWidgetJsonFiles = true;
-				return true;
-			}
-		}
-		if (ec) {
-			logger::warn("[CSEditor] Failed to scan widget settings path '{}': {}", Util::PathHelpers::ToUtf8(widgetSettingsPath), ec.message());
-			continue;
-		}
-	}
-
-	s_hasWidgetJsonFiles = FormEditSources::HasPackFormEdits();
-	s_checkedWidgetJsonFiles = true;
-	return s_hasWidgetJsonFiles;
+void CSEditor::TakeFormEdits()
+{
+	const auto changedKeys = FormEditSources::TakeFiles();
+	// Without widgets yet, SetupResources loads them.
+	if (changedKeys && s_resourcesInitialized)
+		EditorWindow::GetSingleton()->ReloadFormEdits(*changedKeys);
 }
 
 bool CSEditor::ShouldPreloadEditorResources()
 {
-	return s_dataAvailable && !s_resourcesInitialized && EditorWindow::CanBeOpen() && HasWidgetJsonFiles();
+	if (!s_dataAvailable || s_resourcesInitialized)
+		return false;
+	// Prepass is render side.
+	const auto& snapshot = Snapshot::Current();
+	return snapshot && snapshot->worldLoaded && !snapshot->menus.main && !snapshot->menus.loading && FormEditSources::HasFormEdits();
 }
 
 void CSEditor::ReloadFormEdits()
 {
-	const auto changedKeys = FormEditSources::Refresh();
-	// Lets the next Prepass build the widgets when the new pack is the first source of form edits.
-	s_checkedWidgetJsonFiles = false;
-	if (s_resourcesInitialized)
-		EditorWindow::GetSingleton()->ReloadFormEdits(changedKeys);
+	// Prepass takes them, and builds the widgets when the new pack is the first source of form edits.
+	FormEditSources::RequestFiles();
 }
 
 void CSEditor::EnsureWeatherListLoaded()
@@ -109,7 +116,8 @@ void CSEditor::EnsureWeatherListLoaded()
 	if (!s_dataAvailable)
 		return;
 
-	LoadAllWeathers();
+	if (!s_weathersLoaded)
+		SetWeathers(ReadWeathers());
 }
 
 void CSEditor::EnsureDataLoaded()
@@ -118,10 +126,18 @@ void CSEditor::EnsureDataLoaded()
 		return;
 
 	if (!s_resourcesInitialized) {
-		EditorWindow::GetSingleton()->SetupResources();
+		TakeFormEdits();
+		FormEditSources::EnsureFiles();
+		EditorWindow::GetSingleton()->SetupResources(FormWidgets::Read());
 		s_resourcesInitialized = true;
 	}
-	LoadAllWeathers();
+	EnsureWeatherListLoaded();
+}
+
+void CSEditor::ReadFormsIfWanted()
+{
+	if (g_formsWanted.exchange(false))
+		g_forms.Post(std::make_unique<EditorForms>(FormWidgets::Read(), ReadWeathers()));
 }
 
 void CSEditor::OpenEditorWindow()
@@ -203,11 +219,16 @@ void CSEditor::DrawSettings()
 
 void CSEditor::Prepass()
 {
-	if (ShouldPreloadEditorResources()) {
-		EnsureDataLoaded();
+	TakeFormEdits();
+	// When the editor was opened meanwhile it has its own, and these are dropped here.
+	if (auto forms = g_forms.Take(); forms && !s_resourcesInitialized) {
+		EditorWindow::GetSingleton()->SetupResources(std::move(forms->widgets));
+		s_resourcesInitialized = true;
+		if (!s_weathersLoaded)
+			SetWeathers(std::move(forms->weathers));
+	} else if (ShouldPreloadEditorResources() && !std::exchange(s_formsAsked, true)) {
+		g_formsWanted.store(true);
 	}
-
-	EditorWindow::MaintainWeatherLock();
 }
 
 void CSEditor::LerpWeather(RE::TESWeather* oldWeather, RE::TESWeather* newWeather, float currentWeatherPct)
@@ -299,7 +320,7 @@ void CSEditor::RenderWeatherDetailsWindow(bool* open, bool showSectionHeaders)
 	if (!open || !*open)
 		return;
 
-	auto player = RE::PlayerCharacter::GetSingleton();
+	auto player = CS_ENGINE_READ(Player, RE::PlayerCharacter::GetSingleton());
 	if (!player || !player->parentCell)
 		return;
 
@@ -317,10 +338,11 @@ void CSEditor::RenderWeatherDetailsWindow(bool* open, bool showSectionHeaders)
 
 	ImGui::SetNextWindowSize(ImVec2(600 * scale, 800 * scale), ImGuiCond_FirstUseEver);
 	if (Util::BeginWithRoundedClose("Weather Details##Popup", open, ImGuiWindowFlags_None)) {
-		// Enable interactive elements when a menu is open
+		// The ImGui frame may run off the main thread, so the cursor menu comes from the menu event flags, not the UI's menu map.
 		auto shouldEnableInteractiveElements = []() -> bool {
-			return (Menu::GetSingleton()->ShouldSwallowInput() ||
-					(globals::game::ui && globals::game::ui->IsMenuOpen(RE::CursorMenu::MENU_NAME)));
+			if (Menu::GetSingleton()->ShouldSwallowInput())
+				return true;
+			return Util::MenuState::Open(Util::MenuState::Menu::Cursor);
 		};
 
 		RenderCoreWeatherDetails(shouldEnableInteractiveElements(), showSectionHeaders);
@@ -346,10 +368,9 @@ void CSEditor::DrawWeatherDebugWindow(bool* open)
 	const std::string title = std::string(T(TKEY("weather_debug"), "Weather Debug")) + "##CSEditorWeatherDebugCompact";
 	if (Util::BeginWithRoundedClose(title.c_str(), open, ImGuiWindowFlags_None)) {
 		const auto& theme = Menu::GetSingleton()->GetTheme();
-		auto* sky = globals::game::sky;
 
-		if (sky && sky->currentWeather) {
-			if (globals::sceneSettingsManager->HasWeatherConfig(sky->currentWeather->GetFormID()))
+		if (const auto* weather = EditorWindow::CurrentWeather()) {
+			if (globals::sceneSettingsManager->HasWeatherConfig(weather->GetFormID()))
 				ImGui::TextColored(theme.StatusPalette.SuccessColor, "%s", T(TKEY("has_custom_settings"), "Has Custom Settings"));
 		} else {
 			ImGui::TextColored(theme.StatusPalette.Warning, "%s", T(TKEY("no_active_weather"), "No Active Weather"));
@@ -511,8 +532,8 @@ void CSEditor::DisplayLightningInfo(RE::TESWeather* weather, bool showInteractiv
 
 void CSEditor::DisplayWindInfo(RE::TESWeather* weather)
 {
-	auto sky = globals::game::sky;
-	if (!weather || (weather->data.windSpeed <= 0 && (!sky || sky->windSpeed <= 0.0f)))
+	const auto& context = SceneSettingsManager::ContextOrEmpty();
+	if (!weather || (weather->data.windSpeed <= 0 && context.skyWindSpeed <= 0.0f))
 		return;
 	const auto& theme = Menu::GetSingleton()->GetTheme();
 	float windSpeedDisplay = weather->data.windSpeed / 255.0f;
@@ -522,8 +543,8 @@ void CSEditor::DisplayWindInfo(RE::TESWeather* weather)
 		Util::DrawMultiLineTooltip({ T(TKEY("wind_speed_tooltip_0"), "Wind speed from weather definition"),
 			windStr.c_str() });
 	}
-	if (sky) {
-		ImGui::BulletText(T(TKEY("sky_wind_speed"), "Sky Wind Speed: %.2f"), sky->windSpeed);
+	if (context.skyReady) {
+		ImGui::BulletText(T(TKEY("sky_wind_speed"), "Sky Wind Speed: %.2f"), context.skyWindSpeed);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			Util::DrawMultiLineTooltip({ T(TKEY("sky_wind_tooltip_0"), "Current active wind speed from the sky system"),
 				T(TKEY("sky_wind_tooltip_1"), "This affects particle behavior and wind-based effects") });
@@ -539,7 +560,7 @@ void CSEditor::DisplayWindInfo(RE::TESWeather* weather)
 	float weatherWindRangeDegrees = Util::Units::DirectionRangeToDegrees(weather->data.windDirectionRange);
 	ImGui::BulletText(T(TKEY("wind_direction_range"), "Wind Direction Range: %.1f\xc2\xb0 (raw %d)"), weatherWindRangeDegrees, weather->data.windDirectionRange);
 
-	if (auto player = RE::PlayerCharacter::GetSingleton()) {
+	if (auto player = CS_ENGINE_READ(Player, RE::PlayerCharacter::GetSingleton())) {
 		float playerAngleZ = player->GetAngleZ();
 		float playerAngleDegrees = Util::Units::NormalizeDegrees0To360(Util::Units::RadiansToDegrees(playerAngleZ));
 		ImGui::BulletText(T(TKEY("player_direction"), "Player Direction: %.1f\xc2\xb0"), playerAngleDegrees);
@@ -585,6 +606,9 @@ void CSEditor::DisplayWeatherInfo(RE::TESWeather* weather, float weatherPct, boo
 
 void CSEditor::SyncWeatherFilter()
 {
+	// A reset on the game thread names the default weather it went back to.
+	if (auto* reset = s_resetToWeather.exchange(nullptr))
+		s_selectedWeatherIdx = FindWeatherIndex(reset);
 	if (s_lastWeatherFlagFilter != s_weatherFlagFilter) {
 		UpdateFilteredWeathers();
 		s_selectedWeatherIdx = -1;
@@ -592,18 +616,23 @@ void CSEditor::SyncWeatherFilter()
 	}
 }
 
-void CSEditor::SelectWeather(RE::Sky* sky, int filteredIdx)
+void CSEditor::SelectWeather(int filteredIdx)
 {
-	if (!sky || filteredIdx < 0 || filteredIdx >= static_cast<int>(s_filteredWeathers.size()))
+	if (filteredIdx < 0 || filteredIdx >= static_cast<int>(s_filteredWeathers.size()))
 		return;
 
 	s_selectedWeatherIdx = filteredIdx;
 	auto selectedWeather = s_filteredWeathers[filteredIdx];
 
-	if (s_accelerateWeatherChange)
-		Util::ForceWeather(sky, selectedWeather, false);
-	else
-		sky->SetWeather(selectedWeather, true, false);
+	GameThread::Queue("CS Editor: change the weather", [selectedWeather, accelerate = s_accelerateWeatherChange] {
+		auto* sky = CS_ENGINE_READ(Sky, globals::game::sky);
+		if (!sky)
+			return;
+		if (accelerate)
+			Util::ForceWeather(sky, selectedWeather, false);
+		else
+			sky->SetWeather(selectedWeather, true, false);
+	});
 
 	auto editorWindow = EditorWindow::GetSingleton();
 	if (editorWindow->IsWeatherLocked())
@@ -612,32 +641,35 @@ void CSEditor::SelectWeather(RE::Sky* sky, int filteredIdx)
 	logger::info("[CSEditor] Changed weather to: {}", Util::FormatWeather(selectedWeather));
 }
 
-void CSEditor::ResetWeatherToDefault(RE::Sky* sky)
+void CSEditor::ResetWeatherToDefault()
 {
-	if (!sky)
-		return;
-
 	// A held lock redirects every engine SetWeather/ForceWeather back to the locked weather,
 	// which would swallow the reset.
 	auto editorWindow = EditorWindow::GetSingleton();
 	if (editorWindow->IsWeatherLocked())
 		editorWindow->UnlockWeather();
 
-	sky->ResetWeather();
-	s_selectedWeatherIdx = FindWeatherIndex(sky->defaultWeather);
-	logger::info("[CSEditor] Reset weather to default");
+	GameThread::Queue("CS Editor: reset the weather", [] {
+		auto* sky = CS_ENGINE_READ(Sky, globals::game::sky);
+		if (!sky)
+			return;
+		sky->ResetWeather();
+		s_resetToWeather = sky->defaultWeather;
+		logger::info("[CSEditor] Reset weather to default");
+	});
 }
 
-void CSEditor::DrawWeatherTransitionBar(RE::Sky* sky, float width, bool verboseOverlay)
+void CSEditor::DrawWeatherTransitionBar(float width, bool verboseOverlay)
 {
-	if (!sky)
+	const auto& context = SceneSettingsManager::ContextOrEmpty();
+	if (!context.skyReady)
 		return;
 
-	if (sky->lastWeather)
-		s_cachedLastWeather = sky->lastWeather;
+	auto* lastWeather = EditorWindow::LastWeather();
+	if (lastWeather)
+		s_cachedLastWeather = lastWeather;
 
-	auto* lastWeather = sky->lastWeather;
-	const float lerpFactor = sky->currentWeatherPct;
+	const float lerpFactor = context.currentWeatherPct;
 	const bool isTransitioning = lastWeather && lerpFactor < 1.0f;
 	const float displayPct = isTransitioning ? lerpFactor : 1.0f;
 
@@ -753,7 +785,7 @@ void CSEditor::DrawWeatherFilterChips()
 	ImGui::PopStyleVar();
 }
 
-void CSEditor::RenderWeatherInformationDisplay(RE::Sky* sky, bool showInteractiveElements, bool showSectionHeader)
+void CSEditor::RenderWeatherInformationDisplay(bool showInteractiveElements, bool showSectionHeader)
 {
 	ImGui::Spacing();
 	ImGui::Spacing();
@@ -763,19 +795,16 @@ void CSEditor::RenderWeatherInformationDisplay(RE::Sky* sky, bool showInteractiv
 	}
 
 	// Update cache: store current lastWeather if it exists, otherwise keep the cached one
-	if (sky->lastWeather) {
-		s_cachedLastWeather = sky->lastWeather;
-	}
-
-	// Use cached last weather for display if sky->lastWeather is null
-	RE::TESWeather* displayLastWeather = sky->lastWeather ? sky->lastWeather : s_cachedLastWeather;
+	const float currentWeatherPct = SceneSettingsManager::ContextOrEmpty().currentWeatherPct;
+	if (auto* lastWeather = EditorWindow::LastWeather())
+		s_cachedLastWeather = lastWeather;
 
 	ImGui::TextUnformatted(T(TKEY("current_weather_column"), "Current Weather"));
-	DisplayWeatherInfo(sky->currentWeather, sky->currentWeatherPct, showInteractiveElements);
+	DisplayWeatherInfo(EditorWindow::CurrentWeather(), currentWeatherPct, showInteractiveElements);
 
 	ImGui::Spacing();
 	ImGui::TextUnformatted(T(TKEY("last_weather_column"), "Last Weather"));
-	DisplayWeatherInfo(displayLastWeather, std::abs(sky->currentWeatherPct - 1.0f), showInteractiveElements);
+	DisplayWeatherInfo(s_cachedLastWeather, std::abs(currentWeatherPct - 1.0f), showInteractiveElements);
 }
 
 void CSEditor::RenderCoreWeatherDetails(bool showInteractiveElements, bool showSectionHeaders)
@@ -786,13 +815,13 @@ void CSEditor::RenderCoreWeatherDetails(bool showInteractiveElements, bool showS
 		ImGui::TextColored(theme.StatusPalette.Error, "%s", msg);
 	};
 
-	if (auto sky = globals::game::sky) {
-		if (sky->mode.get() == RE::Sky::Mode::kFull) {
+	if (const auto& context = SceneSettingsManager::ContextOrEmpty(); context.skyReady) {
+		if (context.fullSky) {
 			if (showInteractiveElements) {
 				// Same picker as the editor's Weather Picker window (combo, filter chips, reset, transition).
 				WeatherPickerWindow::GetSingleton()->DrawContents();
 			}
-			RenderWeatherInformationDisplay(sky, showInteractiveElements, showSectionHeaders);
+			RenderWeatherInformationDisplay(showInteractiveElements, showSectionHeaders);
 			ImGui::Spacing();
 		} else {
 			showError(T(TKEY("sky_not_full"), "Sky not in full mode"));
@@ -802,28 +831,30 @@ void CSEditor::RenderCoreWeatherDetails(bool showInteractiveElements, bool showS
 	}
 }
 
-void CSEditor::LoadAllWeathers()
+std::vector<RE::TESWeather*> CSEditor::ReadWeathers()
 {
-	if (s_weathersLoaded)
-		return;
-
-	auto dataHandler = RE::TESDataHandler::GetSingleton();
-	if (dataHandler) {
+	std::vector<RE::TESWeather*> weathers;
+	if (auto* dataHandler = CS_ENGINE_READ(Data, RE::TESDataHandler::GetSingleton())) {
 		auto& weatherArray = dataHandler->GetFormArray<RE::TESWeather>();
-		s_allWeathers.clear();
-		s_allWeathers.reserve(weatherArray.size());
+		weathers.reserve(weatherArray.size());
 		for (auto weather : weatherArray) {
 			if (weather) {
-				s_allWeathers.push_back(weather);
+				weathers.push_back(weather);
 			}
 		}
 
 		// Sort by name, then editorID, then formID for consistent ordering
-		std::sort(s_allWeathers.begin(), s_allWeathers.end(), WeatherNameComparator{});
-		s_weathersLoaded = true;
-		// Initial population of filtered weathers
-		UpdateFilteredWeathers();
+		std::sort(weathers.begin(), weathers.end(), WeatherNameComparator{});
 	}
+	return weathers;
+}
+
+void CSEditor::SetWeathers(std::vector<RE::TESWeather*> weathers)
+{
+	s_allWeathers = std::move(weathers);
+	s_weathersLoaded = true;
+	// Initial population of filtered weathers
+	UpdateFilteredWeathers();
 }
 
 void CSEditor::UpdateFilteredWeathers()
@@ -1102,7 +1133,7 @@ std::string CSEditor::GetDisplayName(const RE::TESWeather* weather)
 
 void CSEditor::DrawOverlay()
 {
-	auto player = RE::PlayerCharacter::GetSingleton();
+	auto player = CS_ENGINE_READ(Player, RE::PlayerCharacter::GetSingleton());
 	if (!player || !player->parentCell)
 		return;
 

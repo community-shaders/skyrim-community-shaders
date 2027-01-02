@@ -26,10 +26,16 @@
 - Any terminal of your choice (e.g., PowerShell)
 - [Visual Studio Community 2026](https://visualstudio.microsoft.com/)
     - Desktop development with C++
+    - C++ Clang tools for Windows (an individual component). The build needs LLVM 22: if yours is another version, install LLVM 22 from [its releases](https://github.com/llvm/llvm-project/releases) and set `CS_LLVM_DIR` to its folder
     - CMake Tools for Windows
     - HLSL Tools
 - [Git](https://git-scm.com/downloads)
+    - Install [Git LFS](https://git-lfs.com/) and run `git lfs install`
     - Edit the `PATH` environment variable and add the Git.exe install path as a new value
+- [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows) with `VULKAN_SDK` set by the installer
+- [Python 3.10 or newer](https://www.python.org/downloads/)
+    - Install the DXVK build tools with `python -m pip install meson ninja`
+- [7-Zip](https://www.7-zip.org/) for the compressed AIO archive
 
 ## Optional Requirements
 
@@ -53,6 +59,8 @@ Install them manually only if you want them in everywhere.
 - [Address Library for SKSE](https://www.nexusmods.com/skyrimspecialedition/mods/32444)
     - Needed for SSE/AE
 - [SSE Engine Fixes](https://www.nexusmods.com/skyrimspecialedition/mods/17230)
+- One of these game versions: Skyrim Special Edition 1.5.97, Anniversary Edition 1.6.1170 or 1.7.104, or the GOG version 1.6.1179. Skyrim VR is not supported. On another version the plugin stops the game with a message
+- A GPU and a current driver that support Vulkan 1.3, or DirectX 12 with Shader Model 6.6. If the GPU lacks a needed feature, a message names it at the start of the game
 
 ## Build Instructions
 
@@ -63,18 +71,18 @@ To clone the repository with all submodules, run the following command in your t
 ```bash
 git clone https://github.com/community-shaders/skyrim-community-shaders.git --recursive
 cd skyrim-community-shaders
+git -C extern/Streamline lfs pull --include "external/**"
 ```
 
 ### Visual Studio build
 
-To build the project, just open `./skyrim-community-shaders` with Visual Studio's "Open Folder" feature. (Ensure you have `CMake Tools for Windows` selected when installing VS)
+Open `./skyrim-community-shaders` with Visual Studio's "Open Folder" feature for editing and CMake integration. Use `BuildRelease.bat` from the repository root for a complete build with all diagnostics, or `BuildReleaseProfile.bat` for the build that players get; both build the pinned DXVK and Streamline dependencies before configuring CMake. The AIO folder is written to `./build/ALL/aio`, and the distributable archive is written to `./dist/`.
 
-Follow the prompts to `Configure` and `Build` the project.
-It should generate the AIO package in the `./build/ALL/aio` folder by default.
+Every preset builds with Clang and Ninja, so there is no Visual Studio solution file. The `ALL-VS2022` preset uses Visual Studio 2022's libraries, and needs LLVM 22 installed as above.
 
-#### Zip package & Optional targets
+#### Feature package targets
 
-If you change the `Solution Explorer` into `CMake Targets View`, you can find optional targets to create zip packages for each feature.
+If you change `Solution Explorer` to `CMake Targets View`, you can find optional targets that create ZIP packages for individual features.
 Right click on the target and select `Build` to create the zip package in `./dist/`.
 
 ### Advanced build with CMake in command line
@@ -84,6 +92,10 @@ Open the "Developer PowerShell for VS 2026" or the "x64 Native Tools Command Pro
 Then from the repository root run:
 
 ```pwsh
+# Build the Vulkan runtime dependencies first
+./tools/build-dxvk.ps1
+./tools/build-streamline.ps1
+
 # Generate the build files (uses the ALL preset)
 cmake --preset ALL
 
@@ -91,25 +103,23 @@ cmake --preset ALL
 cmake --build --preset ALL
 
 # Install an AIO package somewhere, e.g. $MOD_FOLDER
-cmake --install --preset ALL -- --prefix $MOD_FOLDER
+cmake --install ./build/ALL --config Release --prefix $MOD_FOLDER
 ```
 
 # Notes
 
 - If you prefer to run the VC environment manually, launch Developer PowerShell or the x64 Native Tools prompt instead of calling vcvarsall.bat directly from PowerShell.
-- The convenience wrapper `BuildRelease.bat` also captures these steps.
+- `BuildRelease.bat` makes an optimized package with all diagnostics. `BuildReleaseProfile.bat` makes the package that is released. Both fail if the required DXVK or Streamline outputs cannot be produced.
+- Runtime DLLs and their notices are staged under `SKSE/Plugins/CommunityShaders/bin`.
 
-#### Build a zip package
+#### Build a package
 
-You can build zip packages for optional cmake targets.
-Currently support `AIO_ZIP_PACKAGE`, `Package-AIO-Manual`, `Package-Core`, and `Package-<Feature>`:
+You can build packages for optional CMake targets. AIO targets use maximum-compression solid 7z.
+Feature and Core targets remain ZIP files.
+Currently support `Package-AIO-Manual`, `Package-Core`, and `Package-<Feature>`:
 
 ```pwsh
 # Create a AIO package in ./dist/
-# Automated AIO zip (requires AIO_ZIP_TO_DIST=ON)
-cmake --build ./build/ALL --config Release --target AIO_ZIP_PACKAGE
-
-# Manual AIO package (install + tar)
 cmake --build ./build/ALL --config Release --target Package-AIO-Manual
 
 # Create a CommunityShaders core package in ./dist/
@@ -119,7 +129,7 @@ cmake --build ./build/ALL --config Release --target Package-Core
 cmake --build ./build/ALL --config Release --target Package-GrassLighting
 ```
 
-For more details about packaging targets, options, and the difference between automated and manual packaging, see the "Manual packaging targets (detailed)" section in `.claude/CLAUDE.md`.
+The AIO package is also part of a build of everything when `AIO_ZIP_TO_DIST` is on.
 
 #### CMAKE Options (optional)
 
@@ -134,41 +144,13 @@ If you want an example CMakeUserPreset to start off with you can copy the `CMake
 #### TRACY_SUPPORT
 
 - This option is default `"OFF"`
-- This will enable tracy support, might need to delete build folder when this option is changed
+- `"ON"` builds the Tracy profiler into the plugin and the render graph. It starts when a profiler on the same computer connects
+- `"OFF"` compiles it out of both. The `Release` preset always has it off
 
 When using custom preset you can call BuildRelease.bat with an parameter to specify which preset to configure eg:
 `.\BuildRelease.bat ALL-WITH-AUTO-DEPLOYMENT`
 
 When switching between different presets you might need to remove the build folder
-
-### Build with Docker
-
-For those who prefer to not install Visual Studio or other build dependencies on their machine, this encapsulates it. This uses Windows Containers, so no WSL for now.
-
-1. Install [Docker](https://www.docker.com/products/docker-desktop/) first if not already there.
-2. In a shell of your choice run to switch to Windows containers and create the build container:
-
-```pwsh
-& 'C:\Program Files\Docker\Docker\DockerCli.exe' -SwitchWindowsEngine; `
-docker build -t skyrim-community-shaders .
-```
-
-3. Then run the build:
-
-```pwsh
-docker run -it --rm -v .:C:/skyrim-community-shaders skyrim-community-shaders:latest
-```
-
-4. Retrieve the generated build files from the `build/aio` folder.
-5. In subsequent builds only run the build step (3.)
-
-#### Troubleshooting Build with Docker
-
-If you run into `Access violation` build errors during step 3, you can try adding [`--isolation=process`](https://learn.microsoft.com/en-us/virtualization/windowscontainers/manage-containers/hyperv-container):
-
-```pwsh
-docker run -it --rm --isolation=process -v .:C:/skyrim-community-shaders skyrim-community-shaders:latest
-```
 
 ## Debugging
 
@@ -203,7 +185,7 @@ In Launch Application Menu, use the following settings:
 Specifically, the Modded Code includes:
 
 - Skyrim (and its variants)
-- Hardware drivers to enable additional functionality provided via proprietary SDKs, such as [Nvidia DLSS](https://developer.nvidia.com/rtx/dlss/get-started) and [AMD FidelityFX FSR3](https://gpuopen.com/fidelityfx-super-resolution-3/)
+- Hardware drivers to enable additional functionality provided via proprietary SDKs, such as [Nvidia DLSS](https://developer.nvidia.com/rtx/dlss/get-started) and [AMD FidelityFX FSR](https://gpuopen.com/amd-fsr-sdk/)
 
 The Modding Libraries include:
 

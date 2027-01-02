@@ -1,4 +1,5 @@
 #include "PresetCompatibility.h"
+#include "Snapshot/EngineReads.h"
 
 #include "Feature.h"
 #include "Globals.h"
@@ -121,7 +122,7 @@ namespace PresetCompatibility
 	std::vector<std::string> MissingRequiredPlugins(const std::vector<std::string>& requiredPlugins)
 	{
 		std::vector<std::string> missing;
-		auto* dataHandler = RE::TESDataHandler::GetSingleton();
+		auto* dataHandler = CS_ENGINE_READ(Data, RE::TESDataHandler::GetSingleton());
 		if (!dataHandler || !IsLoadOrderKnown())
 			return missing;
 		for (const auto& plugin : requiredPlugins) {

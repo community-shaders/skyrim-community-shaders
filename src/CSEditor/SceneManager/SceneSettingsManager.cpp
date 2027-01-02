@@ -1,4 +1,6 @@
 #include "SceneSettingsManager.h"
+#include "Snapshot/EngineReads.h"
+#include "Snapshot/Publication.h"
 
 #include "Feature.h"
 #include "Globals.h"
@@ -11,6 +13,7 @@
 #include "Utils/FileSystem.h"
 #include "Utils/Format.h"
 #include "Utils/Game.h"
+#include "Utils/GameThread.h"
 #include "Utils/SettingsCatalog.h"
 
 #include <algorithm>
@@ -108,8 +111,15 @@ bool SceneSettingsManager::ApplyCatalogSceneSettings(
 				featureShortName, *catalogSettings[index], updates[index].value, targetValue);
 	}
 
+	std::vector<std::string_view> changedObjects;
+	changedObjects.reserve(catalogSettings.size());
+	for (const auto* setting : catalogSettings)
+		changedObjects.push_back(setting->serializedPath.empty() ? setting->serializedKey : setting->serializedPath);
+	std::ranges::sort(changedObjects);
+	changedObjects.erase(std::ranges::unique(changedObjects).begin(), changedObjects.end());
+
 	try {
-		feature.LoadSettings(settingsDocument);
+		feature.LoadChangedSettings(settingsDocument, changedObjects);
 		return true;
 	} catch (const std::exception& e) {
 		logger::warn("[SceneSettings] Failed to apply settings for {}: {}", featureShortName, e.what());
@@ -307,48 +317,101 @@ namespace
 	constexpr std::array<float, SceneSettingsManager::kPeriodCount> kBlendOffsets = { 0.5f, 0.0f, -0.5f, 0.5f, 0.0f, -0.5f };
 }
 
+namespace
+{
+	/** @brief In [0, 24). A bad value is noon. */
+	float NormalizedHour(float a_hour)
+	{
+		if (!std::isfinite(a_hour))
+			return 12.0f;
+		a_hour = std::clamp(a_hour, 0.0f, 24.0f);
+		return a_hour >= 24.0f ? 0.0f : a_hour;
+	}
+}
+
 float SceneSettingsManager::GetCurrentGameHour()
 {
-	// Prefer calendar (ground truth), which the Weather Editor slider writes to.
-	// sky->currentGameHour may lag when timeScale is 0 (time paused).
-	auto calendar = Util::Climate::GetCalendar();
-	float hour = 12.0f;
-	if (calendar && calendar->gameHour)
-		hour = calendar->gameHour->value;
-	else if (auto sky = globals::game::sky)
-		hour = sky->currentGameHour;
-	if (!std::isfinite(hour))
-		hour = 12.0f;
-
-	// Normalize into [0, 24) so midnight is 0 and never 24.
-	hour = std::clamp(hour, 0.0f, 24.0f);
-	if (hour >= 24.0f)
-		hour = 0.0f;
-	return hour;
+	// The hour of the frame being rendered.
+	return ContextOrEmpty().gameHour;
 }
 
 void SceneSettingsManager::SetGameHour(float hour)
 {
 	if (!std::isfinite(hour))
 		return;
-	auto calendar = Util::Climate::GetCalendar();
-	if (calendar && calendar->gameHour)
-		calendar->gameHour->value = std::clamp(hour, 0.0f, 24.0f);
+	GameThread::Write("Scene settings: set the game hour", [hour] {
+		auto calendar = Util::Climate::GetCalendar();
+		if (calendar && calendar->gameHour)
+			calendar->gameHour->value = std::clamp(hour, 0.0f, 24.0f);
+	});
 }
 
 SceneSettingsManager::PeriodStartHours SceneSettingsManager::GetPeriodStartHours()
 {
-	const auto sky = globals::game::sky;
-	if (!sky || !sky->currentClimate)
-		return kFallbackPeriodStartHours;
+	const auto* context = CapturedContext();
+	return context && context->skyReady ? context->periodStarts : kFallbackPeriodStartHours;
+}
 
-	const auto day = Util::Climate::GetDayHours(*sky->currentClimate);
-	const PeriodStartHours starts = { day.nightEnd, day.sunrisePeak, day.dayStart,
-		day.dayEnd, day.sunsetPeak, day.nightStart };
-	// Every period needs some length, Night included across midnight.
-	const bool valid = std::ranges::adjacent_find(starts, std::greater_equal<>{}) == starts.end() &&
-	                   starts.back() < starts.front() + 24.0f;
-	return valid ? starts : kFallbackPeriodStartHours;
+const SceneSettingsManager::ContextBlock* SceneSettingsManager::CapturedContext()
+{
+	return Snapshot::CurrentBlock<ContextBlock>();
+}
+
+const SceneSettingsManager::ContextBlock& SceneSettingsManager::ContextOrEmpty()
+{
+	static const ContextBlock empty{};
+	const auto* context = CapturedContext();
+	return context ? *context : empty;
+}
+
+namespace
+{
+	/** @brief From the climate's sky colour timing, or the fallback. */
+	SceneSettingsManager::PeriodStartHours PeriodStartHoursOf(const RE::TESClimate* a_climate)
+	{
+		using Manager = SceneSettingsManager;
+		if (!a_climate)
+			return Manager::kFallbackPeriodStartHours;
+		const auto day = Util::Climate::GetDayHours(*a_climate);
+		const Manager::PeriodStartHours starts = { day.nightEnd, day.sunrisePeak, day.dayStart,
+			day.dayEnd, day.sunsetPeak, day.nightStart };
+		// Every period needs some length, Night included across midnight.
+		const bool valid = std::ranges::adjacent_find(starts, std::greater_equal<>{}) == starts.end() &&
+		                   starts.back() < starts.front() + 24.0f;
+		return valid ? starts : Manager::kFallbackPeriodStartHours;
+	}
+}
+
+void SceneSettingsManager::Capture(Snapshot::Builder& a_builder)
+{
+	ContextBlock block{};
+	block.dataReady = CS_ENGINE_READ(Data, RE::TESDataHandler::GetSingleton()) != nullptr;
+	const auto* sky = CS_ENGINE_READ(Sky, globals::game::sky);
+	block.skyReady = sky != nullptr;
+	// The calendar first: the sky's hour lags while time is paused.
+	const auto* calendar = CS_ENGINE_READ(Calendar, RE::Calendar::GetSingleton());
+	if (calendar && calendar->gameHour && calendar->timeScale) {
+		block.hasCalendar = true;
+		block.timeScale = calendar->timeScale->value;
+	}
+	if (calendar && calendar->gameHour)
+		block.gameHour = NormalizedHour(calendar->gameHour->value);
+	else if (sky)
+		block.gameHour = NormalizedHour(sky->currentGameHour);
+	if (sky) {
+		block.currentWeatherId = sky->currentWeather ? sky->currentWeather->GetFormID() : 0;
+		block.lastWeatherId = sky->lastWeather ? sky->lastWeather->GetFormID() : 0;
+		block.currentWeatherPct = sky->currentWeatherPct;
+		block.climateId = sky->currentClimate ? sky->currentClimate->GetFormID() : 0;
+		block.fullSky = sky->mode.get() == RE::Sky::Mode::kFull;
+		block.skyGameHour = sky->currentGameHour;
+		block.skyWindSpeed = sky->windSpeed;
+		block.periodStarts = PeriodStartHoursOf(sky->currentClimate);
+	} else {
+		block.periodStarts = kFallbackPeriodStartHours;
+	}
+	CaptureLocation(block);
+	a_builder.Set(std::move(block));
 }
 
 float SceneSettingsManager::GetPeriodEndHour(const PeriodStartHours& starts, int index)
@@ -704,11 +767,35 @@ void SceneSettingsManager::Update()
 		DropSketches();
 	VerifyPendingApplies();
 	FlushDeferredSceneChanges();
+	TakeOverwriteFiles();
 
 	if (queuedLoadingTransition.exchange(false, std::memory_order_relaxed))
 		OnLoadingTransition();
 	else
 		ResolveAndApply();
+	PostControlledFeatures();
+}
+
+void SceneSettingsManager::PostControlledFeatures()
+{
+	// Sorted addresses put each feature in one run and the names in order.
+	std::size_t count = 0;
+	bool changed = false;
+	const std::string* last = nullptr;
+	for (const auto& [address, value] : appliedSettings) {
+		if (last && *last == address.featureShortName)
+			continue;
+		last = &address.featureShortName;
+		changed = changed || count >= postedControlledFeatures.size() || postedControlledFeatures[count] != *last;
+		++count;
+	}
+	if (!changed && count == postedControlledFeatures.size())
+		return;
+	postedControlledFeatures.clear();
+	for (const auto& [address, value] : appliedSettings)
+		if (postedControlledFeatures.empty() || postedControlledFeatures.back() != address.featureShortName)
+			postedControlledFeatures.push_back(address.featureShortName);
+	controlledFeatures.Post(std::make_unique<std::vector<std::string>>(postedControlledFeatures));
 }
 
 void SceneSettingsManager::OnLoadingTransition()
@@ -948,7 +1035,7 @@ std::optional<SceneSettingsManager::SceneContextId> SceneSettingsManager::FindSu
 	for (auto target = locationTargets.rbegin(); target != locationTargets.rend(); ++target)
 		candidates.push_back(withActiveSet(
 			{ .type = SceneContextType::Location, .locationType = target->type, .locationFormKey = target->formKey }));
-	if (Util::IsInterior()) {
+	if (const auto* captured = CapturedContext(); captured && captured->interior) {
 		candidates.push_back({ .type = SceneContextType::Interior });
 	} else {
 		if (weatherId != 0)
@@ -1029,6 +1116,12 @@ bool SceneSettingsManager::IsFeatureSceneControlled(const std::string& featureSh
 	return HasActiveSettingsForFeature(featureShortName);
 }
 
+bool SceneSettingsManager::IsFeatureSceneControlledInGameMenu(const std::string& featureShortName)
+{
+	controlledFeatures.TakeInto(gameControlledFeatures);
+	return std::ranges::binary_search(gameControlledFeatures, featureShortName);
+}
+
 void SceneSettingsManager::SuspendSceneLayer()
 {
 	if (++sceneLayerSuspendDepth > 1)
@@ -1081,6 +1174,8 @@ void SceneSettingsManager::LoadAll()
 				logger::warn("[SceneSettings] {} is no longer read; its settings now live in {}",
 					Util::PathHelpers::ToUtf8(legacy), Util::PathHelpers::ToUtf8(GetUserSettingsFilePath()));
 		}
+		// Before the first frame, so the files are read here.
+		overwriteFiles = SceneOverwriteFiles::Read(GetOverwriteRoots());
 		DiscoverOverwrites(SceneType::InteriorOnly);
 		DiscoverOverwrites(SceneType::TimeOfDay);
 		DiscoverPresetMetadata();
@@ -1095,7 +1190,33 @@ void SceneSettingsManager::ReloadOverwrites()
 	// Nothing has been discovered yet, so the first load will read the current files anyway.
 	if (!dataLoaded)
 		return;
+	// The entries follow when they are read.
+	DiscoverPresetMetadata();
+	static auto* lane = new Util::FileLane("Scene overwrite files");
+	overwriteRead.Start(*lane, [roots = GetOverwriteRoots()] { return SceneOverwriteFiles::Read(roots); });
+}
 
+std::vector<std::filesystem::path> SceneSettingsManager::GetOverwriteRoots()
+{
+	std::vector<std::filesystem::path> roots;
+	for (const auto& packRoot : UnifiedPresetCatalog::GetSingleton().GetActivePackRoots())
+		for (auto root : { GetOverwritesPath(SceneType::InteriorOnly, packRoot), GetOverwritesPath(SceneType::TimeOfDay, packRoot),
+				 GetWeatherOverwritesDir(packRoot), GetLocationOverwritesDir(packRoot) })
+			roots.push_back(std::move(root));
+	return roots;
+}
+
+void SceneSettingsManager::TakeOverwriteFiles()
+{
+	auto files = overwriteRead.Take();
+	if (!files)
+		return;
+	overwriteFiles = std::move(*files);
+	ApplyOverwriteReload();
+}
+
+void SceneSettingsManager::ApplyOverwriteReload()
+{
 	const auto dropOverwrites = [](std::vector<SettingEntry>& sourceEntries) {
 		std::erase_if(sourceEntries,
 			[](const SettingEntry& entry) { return entry.source == EntrySource::Overwrite; });
@@ -1113,7 +1234,6 @@ void SceneSettingsManager::ReloadOverwrites()
 
 	DiscoverOverwrites(SceneType::InteriorOnly);
 	DiscoverOverwrites(SceneType::TimeOfDay);
-	DiscoverPresetMetadata();
 	// Discovery for a layer that never loaded would run without its user settings, so it waits.
 	if (weatherDataLoaded)
 		DiscoverWeatherOverwrites();
@@ -1133,11 +1253,28 @@ void SceneSettingsManager::OnDataLoaded()
 	gameDataReady = true;
 }
 
+void SceneSettingsManager::DropForms()
+{
+	// Under the new load order's IDs these settings would go to other weathers.
+	if (deferredSceneChangesPending)
+		WriteUserSettings();
+	gameDataReady = false;
+	weatherDataLoaded = false;
+	weatherSceneConfigs.clear();
+	unresolvedWeatherUserSettings = json::object();
+	cachedLocationCatalog.reset();
+	locationTargetsCached = false;
+	MarkEntriesLoaded();
+}
+
 bool SceneSettingsManager::TryEnsureLocationDataLoaded()
 {
 	if (locationDataLoaded)
 		return true;
-	if (!gameDataReady || !RE::TESDataHandler::GetSingleton())
+	const auto* context = CapturedContext();
+	if (!gameDataReady || !context || !context->dataReady)
+		return false;
+	if (!OverwriteFilesReady())
 		return false;
 	if (!userSettingsDocumentLoaded)
 		LoadAllUserSettings();
@@ -1161,7 +1298,10 @@ bool SceneSettingsManager::TryEnsureWeatherDataLoaded()
 {
 	if (weatherDataLoaded)
 		return true;
-	if (!globals::game::sky || !RE::TESDataHandler::GetSingleton())
+	const auto* context = CapturedContext();
+	if (!gameDataReady || !context || !context->skyReady || !context->dataReady)
+		return false;
+	if (!OverwriteFilesReady())
 		return false;
 	if (!userSettingsDocumentLoaded)
 		LoadAllUserSettings();

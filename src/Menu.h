@@ -127,10 +127,14 @@ public:
 
 	/** @brief Whether the main menu is open. */
 	bool IsOpen() const { return open; }
-	/** @brief Opens the main menu. */
+	/** @brief The ImGui frame's thread. Other code calls RequestOpen. */
 	void Open();
-	/** @brief Closes the main menu and saves the State::SELF_SAVING_SETTINGS that changed. */
+	/** @brief The ImGui frame's thread. Also saves the State::SELF_SAVING_SETTINGS that changed. */
 	void Close();
+	/** @brief Any thread. Opens or closes the main menu at the start of the next ImGui frame. */
+	void RequestOpen(bool a_open);
+	/** @brief Any thread. Runs a_task on the ImGui frame's thread at the start of the next frame, before it takes input. */
+	void PostUiTask(std::function<void()> a_task);
 	float openFade = 0.0f;  // 0 = closed, 1 = fully open; eased toward IsOpen() each frame
 
 	/** @brief Eases openFade toward IsOpen(), or snaps to it when the menu fade setting is off. */
@@ -164,6 +168,8 @@ public:
 
 	/** @brief Draws the in-game performance/debug overlay */
 	void DrawOverlay();
+	/** @brief The start of the ImGui frame, on the render thread. Gives ImGui the input that the poll and the window proc queued. */
+	void ProcessInputEventQueue();
 	/** @brief Draws the detached weather details editor window */
 	void DrawWeatherDetailsWindow();
 
@@ -173,10 +179,16 @@ public:
 	void RecordDirectInputWheelDelta(std::int32_t delta);
 	/** @brief Returns true if the menu should consume all input (menu open or capturing hotkey) */
 	bool ShouldSwallowInput();
-	/** @brief Keeps Skyrim's AFK vanity camera off while any CS UI is open (settings, editor, first-time setup). */
-	void SyncVanityCamera();
 	/** @brief Returns true if the free camera preview is in flying mode */
 	bool IsPreviewFlying();
+	/** @brief The end of each ImGui frame: publishes the UI state the game thread reads. */
+	void PublishInputState();
+	/** @brief Game thread. ShouldSwallowInput as of the last ImGui frame. */
+	bool SwallowsGameInput() const { return publishedSwallow.load(std::memory_order_acquire); }
+	/** @brief Game thread. IsPreviewFlying as of the last ImGui frame. */
+	bool PreviewFliesPublished() const { return publishedFlying.load(std::memory_order_acquire); }
+	/** @brief Game thread, at the input poll: the UI's writes into game state, for the AFK vanity camera and after a focus change. */
+	void UpdateGameSide();
 	/**
 	 * @brief Claims the Escape press ImGui reports this frame for a widget, such as a search field
 	 * clearing its text or a popup closing, so the same press does not also close the CS Editor or
@@ -211,14 +223,12 @@ public:
 	// Input handling flags (made public for InputEventHandler access)
 	bool settingToggleKey = false;
 	bool settingSkipCompilationKey = false;
-	bool settingsEffectsToggle = false;
 	bool settingOverlayToggleKey = false;
-	bool settingShaderBlockPrevKey = false;  // Debug: capture shader block prev key
-	bool settingShaderBlockNextKey = false;  // Debug: capture shader block next key
-	bool settingCSEditorToggleKey = false;   // CS Editor toggle key
-	bool settingScreenshotKey = false;       // Screenshot capture key
-	bool settingEffects11ToggleKey = false;  // Effects 11 toggle key
-	bool settingEffects11EditorKey = false;  // Effects 11 editor key
+	bool settingCSEditorToggleKey = false;     // CS Editor toggle key
+	bool settingScreenshotKey = false;         // Screenshot capture key
+	bool settingEffects11ToggleKey = false;    // Effects 11 toggle key
+	bool settingEffects11EditorKey = false;    // Effects 11 editor key
+	bool settingDiagnosticCaptureKey = false;  // diagnostic capture key
 
 	// Deferred reload systems (public for SettingsTabRenderer access)
 	bool pendingCursorReload = false;
@@ -227,10 +237,8 @@ public:
 	float2 lastDisplaySize{};
 	bool resetLayout = false;
 
-	// Used for resetting input keys to solve alt-tab stuck issue
+	// Resets the input keys against stuck alt-tab. Set by the window proc, taken by UpdateGameSide.
 	std::atomic<bool> focusChanged = false;
-	/** @brief Called on window focus change to reset stuck modifier key state */
-	void OnFocusChanged();
 
 	struct Constants
 	{
@@ -269,16 +277,15 @@ public:
 			return roles;
 		}();
 
-		bool UseSimplePalette = false;      // DEPRECATED: No longer affects behavior. UI now shows both Simple and Advanced controls.
-		bool ShowActionIcons = true;        // obsolete: still read from JSON so old configs load, but ignored; header icons always show
-		bool UseMonochromeIcons = false;    // whether to use monochrome (white) action icons with text color tinting
-		bool UseMonochromeLogo = false;     // whether to use monochrome CS logo
-		bool ShowFooter = true;             // whether to show the status bar (status, GPU, game version) at the bottom
-		bool CenterHeader = false;          // whether to center the header title and logo
-		float TooltipHoverDelay = 0.5f;     // tooltip hover delay in seconds
-		bool BackgroundBlurEnabled = true;  // enable background blur effect
-		bool MenuFadeEnabled = true;        // fade the menu and its blur in and out when it is toggled
-		bool UseCustomCursor = true;        // use theme cursor images instead of default ImGui cursors (each bundled theme ships a set)
+		bool UseSimplePalette = false;    // DEPRECATED: No longer affects behavior. UI now shows both Simple and Advanced controls.
+		bool ShowActionIcons = true;      // obsolete: still read from JSON so old configs load, but ignored; header icons always show
+		bool UseMonochromeIcons = false;  // whether to use monochrome (white) action icons with text color tinting
+		bool UseMonochromeLogo = false;   // whether to use monochrome CS logo
+		bool ShowFooter = true;           // whether to show the status bar (status, GPU, game version) at the bottom
+		bool CenterHeader = false;        // whether to center the header title and logo
+		float TooltipHoverDelay = 0.5f;   // tooltip hover delay in seconds
+		bool MenuFadeEnabled = true;      // fade the menu in and out when it is toggled
+		bool UseCustomCursor = true;      // use theme cursor images instead of default ImGui cursors (each bundled theme ships a set)
 		struct CursorImageSettings
 		{
 			std::string File;
@@ -453,15 +460,12 @@ public:
 	{
 		std::vector<InputCombo> ToggleKey = { InputCombo::Keyboard(VK_END) };
 		std::vector<InputCombo> SkipCompilationKey = { InputCombo::Keyboard(VK_ESCAPE) };
-		std::vector<InputCombo> EffectToggleKey = { InputCombo::Keyboard(VK_MULTIPLY) };                                     // toggle all effects
 		std::vector<InputCombo> OverlayToggleKey = { InputCombo::Keyboard(VK_F10) };                                         // Global overlay toggle key for all overlays
-		std::vector<InputCombo> ShaderBlockPrevKey = { InputCombo::Keyboard(VK_PRIOR) };                                     // Debug: cycle backward through shaders (PageUp)
-		std::vector<InputCombo> ShaderBlockNextKey = { InputCombo::Keyboard(VK_NEXT) };                                      // Debug: cycle forward through shaders (PageDown)
 		std::vector<InputCombo> CSEditorToggleKey = { InputCombo::Keyboard(VK_SHIFT), InputCombo::Keyboard(VK_END) };        // CS Editor toggle key
 		std::vector<InputCombo> ScreenshotKey = { InputCombo::Keyboard(VK_SNAPSHOT) };                                       // Screenshot capture key
 		std::vector<InputCombo> Effects11ToggleKey = { InputCombo::Keyboard(VK_SHIFT), InputCombo::Keyboard(VK_MULTIPLY) };  // Effects 11 toggle key
 		std::vector<InputCombo> Effects11EditorKey = { InputCombo::Keyboard(VK_SHIFT), InputCombo::Keyboard(VK_RETURN) };    // Effects 11 editor key
-		bool EnableShaderBlocking = false;                                                                                   // Enable shader blocking hotkeys for debugging
+		std::vector<InputCombo> DiagnosticCaptureKey = { InputCombo::Keyboard(VK_SHIFT), InputCombo::Keyboard(VK_F10) };     // diagnostic capture key
 		bool FirstTimeSetupCompleted = false;                                                                                // Track if first-time setup has been completed
 		bool SkipClearCacheConfirmation = false;                                                                             // Skip confirmation dialog when clearing shader cache
 		bool ShowPerformanceOverlay = false;                                                                                 // Performance overlay window shown
@@ -472,6 +476,7 @@ public:
 		FeatureSortMode FeatureListSort = FeatureSortMode::Category;                                                         // Feature list order in the left menu column
 		bool SkipConstraintWarning = false;                                                                                  // Skip popup when a setting change creates new constraints
 		bool RequireShiftToDock = true;                                                                                      // Require holding Shift to dock windows
+		bool UseHardwareCursor = true;                                                                                       // Windows shows the menu's cursor (HardwareCursor); off, it is drawn into the frame
 		bool UseResolutionFont = true;                                                                                       // When true, runtime font size scales with screen resolution; when persisted to theme files, FontSize is zeroed for backward compatibility
 		ThemeSettings Theme;
 		std::string SelectedThemePreset = "";     // Currently selected theme preset (empty = custom/user theme)
@@ -590,8 +595,19 @@ private:
 
 	// Input event handling
 	std::vector<KeyEvent> _keyEventQueue;
+	std::vector<std::function<void()>> _uiTasks;  // under _inputEventMutex
 	mutable std::shared_mutex _inputEventMutex;
 	std::atomic<int64_t> _directInputWheelDelta = 0;
+
+	// Published for the game thread by PublishInputState.
+	std::atomic<bool> publishedSwallow = false;
+	std::atomic<bool> publishedFlying = false;
+	std::atomic<bool> publishedSettingsDrawn = false;
+	bool settingsDrawnThisFrame = false;  // the ImGui frame's thread
+	// Set by the game thread after a focus change.
+	std::atomic<bool> imguiKeysReset = false;
+	/** @brief Game thread. Keeps Skyrim's AFK vanity camera off while any CS UI is open. */
+	void SyncVanityCamera();
 
 	// Keys whose key-down was consumed (a combo hotkey fired, or the setup's open popup owned it).
 	// Their matching key-up skips single-key hotkeys, e.g. End after releasing a combo's modifier first.
@@ -632,7 +648,6 @@ private:
 	void DispatchShortcuts();
 
 	void addToEventQueue(KeyEvent e);
-	void ProcessInputEventQueue();
 	bool IsCapturingHotkeyInput() const;
 	winrt::com_ptr<IDXGIAdapter3> dxgiAdapter3;
 };

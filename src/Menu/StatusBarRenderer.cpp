@@ -246,19 +246,6 @@ namespace StatusBarRenderer
 			row.Advance(0.0f);
 		}
 
-		// Failed shaders; clicking shows or hides the in-game error message
-		if (const auto failed = shaderCache->GetFailedTasks()) {
-			nextSegment();
-			const auto label = i18n->Format("menu.status.failed_shaders", { { "count", std::to_string(failed) } }, "Failed shaders: {count}");
-			if (Segment(row, "##StatusFailed", Icons::TI(ICON_TI_CIRCLE_X), label.c_str(), Util::Colors::GetError(),
-					T("menu.toggle_error_message_tooltip",
-						"Hide or show the shader failure message. "
-						"Your installation is broken and will likely see errors in game. "
-						"Please double check you have updated all features and that your load order is correct. "
-						"See CommunityShaders.log for details and check the Nexus Mods page or Discord server.")))
-				shaderCache->ToggleErrorMessages();
-		}
-
 		// Nothing needs attention: say so, so the left side is never empty
 		if (first) {
 			nextSegment();
@@ -270,7 +257,7 @@ namespace StatusBarRenderer
 			row.Advance(0.0f);
 		}
 
-		// GPU, runtime and swap chain on the right, in whatever room the left side leaves
+		// GPU and runtime on the right, in whatever room the left side leaves
 		std::string info;
 		const auto addPart = [&info](const std::string& part) {
 			if (part.empty())
@@ -282,7 +269,6 @@ namespace StatusBarRenderer
 		addPart(globals::state->adapterDescription);
 		addPart(std::format("{} {}", magic_enum::enum_name(REL::Module::GetRuntime()),
 			Util::GetFormattedVersion(REL::Module::get().version())));
-		addPart(MenuHeaderRenderer::GetSwapChainText());
 
 		// The right edge mirrors the left: the window padding only
 		const float helpWidth = HomePageRenderer::GetHelpButtonWidth();

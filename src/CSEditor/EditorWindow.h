@@ -17,10 +17,29 @@
 #include "WeatherUtils.h"
 #include "Widget.h"
 
+#include <filesystem>
 #include <optional>
 #include <unordered_map>
 
-class EditorWindow
+/** @brief A widget for every form the editor edits or names. */
+struct FormWidgets
+{
+	using WidgetVec = std::vector<std::unique_ptr<Widget>>;
+	WidgetVec weatherWidgets;
+	WidgetVec lightingTemplateWidgets;
+	WidgetVec imageSpaceWidgets;
+	WidgetVec volumetricLightingWidgets;
+	WidgetVec precipitationWidgets;
+	WidgetVec lensFlareWidgets;
+	WidgetVec referenceEffectWidgets;
+	WidgetVec artObjectWidgets;
+	WidgetVec effectShaderWidgets;
+
+	/** @brief Game thread or the ImGui frame. Makes the widgets from the game's forms, without the saved settings. Changes nothing else. */
+	static FormWidgets Read();
+};
+
+class EditorWindow : public FormWidgets
 {
 public:
 	/** @brief Returns the global EditorWindow singleton instance. */
@@ -47,19 +66,6 @@ public:
 	float widgetsFade = 1.0f;         // 1 = widgets shown, 0 = hidden; eased toward widgetsHidden each frame
 	PreviewMode previewMode = PreviewMode::None;
 	const static int maxRecordMarkers = 10;
-
-	// Owned by EditorWindow, created in Draw(), released in destructor
-	Texture2D* tempTexture = nullptr;
-
-	// Widget collections owned by EditorWindow, created in SetupResources(), released in destructor
-	using WidgetVec = std::vector<std::unique_ptr<Widget>>;
-	WidgetVec weatherWidgets;
-	WidgetVec lightingTemplateWidgets;
-	WidgetVec imageSpaceWidgets;
-	WidgetVec volumetricLightingWidgets;
-	WidgetVec precipitationWidgets;
-	WidgetVec lensFlareWidgets;
-	WidgetVec referenceEffectWidgets;
 
 	/** @brief Returns references to all editable widget collections for centralized iteration. */
 	std::array<WidgetVec*, 7> GetWidgetCollections()
@@ -89,8 +95,6 @@ public:
 	 *          pass, which catches closed widgets changed by Load or Undo, runs on a short interval.
 	 */
 	bool HasUnsavedChanges();
-	std::vector<std::unique_ptr<Widget>> artObjectWidgets;
-	std::vector<std::unique_ptr<Widget>> effectShaderWidgets;
 
 	// Owned by EditorWindow, created on demand in ShowObjectsWindow(), released in destructor
 	std::unique_ptr<CellLightingWidget> currentCellLightingWidget;
@@ -121,9 +125,6 @@ public:
 
 	/** @brief Editor dockspace ID from the last frame, read by the action bar to find nodes docked against it. */
 	ImGuiID dockSpaceId = 0;
-
-	/** @brief Last frame's viewport collapse state, so Draw() can skip the framebuffer copy. */
-	bool viewportCollapsed = false;
 
 	// Time control constants
 	static constexpr float kVanillaTimeScale = 20.0f;
@@ -205,22 +206,38 @@ public:
 	/** @brief Render the full editor UI including menu bar, windows, and overlays. */
 	void RenderUI();
 
-	/** @brief Create widget instances for all game forms and load saved settings. */
-	void SetupResources();
+	/** @brief Takes over the widgets of all game forms and loads their saved settings. */
+	void SetupResources(FormWidgets&& widgets);
+
+	/** @brief Main thread, render thread parked, before the game frees its forms: closes the editor and lets go of every form. Unsaved changes are lost. */
+	void DropForms();
 
 	/** @brief Reloads every built widget whose form is in @p keys from its resolved file, then refreshes the JSON markers. */
 	void ReloadFormEdits(const FormEditSources::FormKeySet& keys);
 
+	static std::filesystem::path GetSettingsPath();
+
 	/** @brief Top-level draw entry point called once per frame when the editor is open. */
 	void Draw();
 
+	// Of the frame being drawn, for the menu's frame, which holds the game's forms (Util::FormReload::Reading). Null for none.
+	static RE::TESWeather* CurrentWeather();
+	/** @brief The one being left in a transition. */
+	static RE::TESWeather* LastWeather();
+	/** @brief The player's cell, when it is an interior. */
+	static RE::TESObjectCELL* CurrentInterior();
+
+	/** @brief Main thread, at plugin load: starts the work of every main tick: the weather lock's, the time pause's and the light list's. */
+	static void InstallGameTick();
+
 	/**
-	 * @brief Lock the game to a specific weather for editing.
+	 * @brief Lock the game to a specific weather for editing. The lock takes effect at once; the sky is changed on the game
+	 * thread (through the game-thread queue).
 	 * @param weather The weather form to force active and guard against engine weather changes.
 	 */
 	void LockWeather(RE::TESWeather* weather);
 
-	/** @brief Unlock the weather, releasing the override so natural progression resumes. */
+	/** @brief Unlock the weather, releasing the override so natural progression resumes. The sky is restored on the game thread. */
 	void UnlockWeather();
 
 	/** @brief Returns true if a weather is currently locked for editing. */
@@ -259,10 +276,10 @@ public:
 	/** @brief Returns true if InstallWeatherLockHooks successfully redirected both call sets. */
 	static bool AreWeatherLockHooksInstalled();
 
-	/** @brief Repair the locked weather if the engine changed it or queued an override release. Call once per frame. */
+	/** @brief Game thread, every main tick: repairs the locked weather if the engine changed it. An interior keeps its cell's weather. */
 	static void MaintainWeatherLock();
 
-	// Time controls
+	// Time controls. The calendar is written on the game thread, which these reach by themselves.
 	/** @brief Pause in-game time by setting the timescale to zero. */
 	void PauseTime();
 
@@ -270,13 +287,18 @@ public:
 	void ResumeTime();
 
 	/** @brief Toggle between paused and resumed time states. */
-	inline void TogglePause() { timePaused ? ResumeTime() : PauseTime(); }
+	inline void TogglePause() { IsTimePaused() ? ResumeTime() : PauseTime(); }
 
 	/** @brief Reset the timescale to the vanilla default (20x). */
 	void ResetTimeScale();
 
+	/** @brief Sets the game hour (0-24) and renews a held weather lock's expiry. */
+	void SetGameHour(float a_hour);
+
+	void SetTimeScale(float a_scale);
+
 	/** @brief Returns true if in-game time is currently paused. */
-	bool IsTimePaused() const { return timePaused; }
+	bool IsTimePaused() const { return timePaused.load(std::memory_order_acquire); }
 
 	/**
 	 * @brief Restores time around menus the engine cannot complete with a zero timescale, and
@@ -319,7 +341,7 @@ public:
 	bool DrawTimePauseToggle(const char* id, const ImVec2& size = ImVec2(0, 0));
 
 	/** @brief Logarithmic time-scale slider synced to the calendar, disabled while time is paused. */
-	void DrawTimeScaleSlider(const char* id, RE::Calendar* calendar);
+	void DrawTimeScaleSlider(const char* id, float gameTimeScale);
 
 	/** @brief Draw the full time controls panel (pause, game time, timescale). */
 	void DrawTimeControls();
@@ -501,7 +523,6 @@ private:
 	void ShowSettingsWindow();
 	void Load();
 	json j;
-	std::string settingsFilename = "EditorSettings";
 	bool showSettingsWindow = false;
 	std::string settingsSelectedCategory = "Flags";
 
@@ -511,8 +532,8 @@ private:
 	/** @brief Locks the current weather once any in-progress transition finishes, unless the user already locked one. */
 	void LockWeatherForOverlay();
 
-	/// True while the lock belongs to the overlay, so closing it only releases what it took.
-	bool weatherLockedByOverlay = false;
+	/// True while the lock belongs to the overlay, so closing it only releases what it took. Set by the game thread too.
+	std::atomic<bool> weatherLockedByOverlay = false;
 	/** @brief The main menu was open when the editor opened, so closing the editor reopens it. */
 	bool returnToMenu = false;
 
@@ -526,17 +547,21 @@ private:
 	/** @brief Acts on the answer to toolPrompt. */
 	void DrawToolPrompt();
 
-	/// True from overlay open until its weather lock engages or the overlay closes.
-	bool overlayWeatherLockPending = false;
-	/// Sky region at lock time, restored on unlock since ForceWeather clears it.
+	/// True from overlay open until its weather lock engages or the overlay closes. Cleared by the game thread too.
+	std::atomic<bool> overlayWeatherLockPending = false;
+	/// An attempt is queued for the game thread.
+	std::atomic<bool> overlayWeatherLockQueued = false;
+	/// Sky region at lock time, restored on unlock since ForceWeather clears it. Game thread.
 	RE::TESRegion* regionBeforeLock = nullptr;
 
-	// Time control state
-	bool timePaused = false;
-	float savedTimeScale = kVanillaTimeScale;
+	// Time control state. timePaused and savedTimeScale are the game thread's; the menu reads them.
+	std::atomic<bool> timePaused = false;
+	std::atomic<float> savedTimeScale = kVanillaTimeScale;
 	float timeScaleSlider = kVanillaTimeScale;
-	bool timeRestoredForMenu = false;
-	bool wasPausedBeforeMenu = false;
+	float gameHourSlider = 12.0f;  // shown while dragged, ahead of the published hour
+	bool gameHourDragging = false;
+	bool timeRestoredForMenu = false;  // the menu event sink's (the UI pump's thread)
+	bool wasPausedBeforeMenu = false;  // the menu event sink's
 	// Each refresh recomputes the whole terrain shadow map, so scrubbing is throttled well below frame rate.
 	static constexpr double kGameHourScrubRefreshIntervalSeconds = 0.1;
 	double lastGameHourScrubRefreshTime = 0.0;

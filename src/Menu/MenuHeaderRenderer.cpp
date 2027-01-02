@@ -181,13 +181,6 @@ std::string MenuHeaderRenderer::GetGameVersionText()
 		"Game Version: {runtime} {version}");
 }
 
-std::string MenuHeaderRenderer::GetSwapChainText()
-{
-	return I18n::GetSingleton()->Format("menu.footer.d3d12_swap_chain",
-		{ { "status", globals::features::upscaling.d3d12SwapChainActive ? std::string(T("common.active", "Active")) : std::string(T("common.inactive", "Inactive")) } },
-		"D3D12 Swap Chain: {status}");
-}
-
 std::string MenuHeaderRenderer::GetGpuText()
 {
 	return I18n::GetSingleton()->Format("menu.footer.gpu", { { "name", globals::state->adapterDescription } }, "GPU: {name}");

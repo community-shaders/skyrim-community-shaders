@@ -240,21 +240,6 @@ namespace SceneSettingsOverwrites
 		return WriteOverwriteJson(path, data);
 	}
 
-	bool ParseOverwriteFileEntries(const std::filesystem::path& filePath,
-		SceneSettingsManager::SceneType allowedType, bool requireNumeric,
-		std::vector<SceneSettingsManager::SettingEntry>& outEntries, FeatureSettingsCache* featureSettingsCache,
-		std::optional<bool>* timeOfDayEnabled)
-	{
-		json data;
-		if (!ReadBoundedSceneJson(filePath, data)) {
-			logger::warn("[SceneSettings] Overwrite '{}' is invalid or exceeds {} bytes", Util::PathHelpers::ToUtf8(filePath),
-				kMaxSceneOverwriteFileSize);
-			return false;
-		}
-		return ParseOverwriteFileEntries(data, filePath, allowedType, requireNumeric, outEntries,
-			featureSettingsCache, timeOfDayEnabled);
-	}
-
 	bool ParseOverwriteFileEntries(const json& data, const std::filesystem::path& filePath,
 		SceneSettingsManager::SceneType allowedType, bool requireNumeric,
 		std::vector<SceneSettingsManager::SettingEntry>& outEntries, FeatureSettingsCache* featureSettingsCache,
@@ -295,6 +280,7 @@ namespace SceneSettingsOverwrites
 			if (lastUnderscore != std::string::npos)
 				featureShortName = stem.substr(lastUnderscore + 1);
 		}
+		featureShortName = Feature::CurrentShortName(featureShortName);
 
 		if (!Feature::FindFeatureByShortName(featureShortName)) {
 			logger::warn("[SceneSettings] Overwrite '{}' targets feature '{}', which is not loaded - skipping",

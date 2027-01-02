@@ -159,15 +159,6 @@ namespace FeatureIssues
 			});
 	}
 
-	bool HasPotentialShaderModifyingFeatures()
-	{
-		return std::any_of(s_featureIssues.begin(), s_featureIssues.end(),
-			[](const auto& issue) {
-				return (issue.issueType == FeatureIssueInfo::IssueType::OBSOLETE && issue.ModifiedShaderDirectory()) ||
-				       issue.issueType == FeatureIssueInfo::IssueType::UNKNOWN;
-			});
-	}
-
 	FeatureFileInfo GetFeatureFileInfo(const std::string& featureName)
 	{
 		FeatureFileInfo info;
@@ -858,7 +849,7 @@ namespace FeatureIssues
 		return feature ? feature->loaded : false;
 	}
 
-	std::string FeatureIssues::GetFeatureModLink(const std::string& featureName)
+	std::string GetFeatureModLink(const std::string& featureName)
 	{
 		Feature* feature = s_featureLookupCache.FindFeature(featureName);
 		if (feature && !feature->IsCore()) {

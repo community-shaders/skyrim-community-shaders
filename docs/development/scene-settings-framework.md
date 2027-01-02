@@ -46,7 +46,8 @@ translation units so no single file stays unreadable. Find a member by what it d
 | `SceneSettingsManager.cpp`                               | Singleton (the constructor registers `this`, so it is `globals::features::sceneManager`), lifecycle, `Update()`, name/path resolution. |
 | `SceneSettingsResolve.cpp`                               | `ResolveAndApply()` and the apply/restore pipeline.                                                                                    |
 | `SceneSettingsSerialization.cpp`                         | `SceneManager.json` load and save.                                                                                                     |
-| `SceneSettingsDiscovery.cpp`                             | Overwrite-file scanning and preset baking.                                                                                             |
+| `SceneSettingsDiscovery.cpp`                             | Overwrite entries from the files that were read, and preset baking.                                                                    |
+| `SceneOverwriteFiles.cpp`                                | A class of its own: the overwrite folders' files, read whole into memory. The entries are made from it.                                |
 | `SceneSettingsContext.cpp`                               | Context add / update / remove.                                                                                                         |
 | `SceneSettingsCopy.cpp`                                  | The [generic copy API](#generic-scene-copy-api).                                                                                       |
 | `SceneSettingsWeather.cpp` / `SceneSettingsLocation.cpp` | The weather and location layers.                                                                                                       |
@@ -101,13 +102,14 @@ the tonemap ownership switch persisted as `ppsettings`), so another feature's `S
 ## Runtime flow
 
 1.  **Boot** — `SceneManager::SetupResources()` calls `LoadAll()` (overwrites + user settings for
-    non-weather scene types). `globals::sceneSettingsManager` is wired in `globals::OnInit()`.
+    non-weather scene types). It reads the files itself, as no frame is drawn yet. A later `ReloadOverwrites()` reads them on a worker,
+    and `Update()` swaps the mod layer once they are read; the old layer stays until then. `globals::sceneSettingsManager` is wired in `globals::OnInit()`.
 2.  **Data loaded** — `SceneManager::DataLoaded()` calls `OnDataLoaded()` (weather/location data needs
     `TESDataHandler` for SPID resolution) and registers `MenuOpenCloseEventHandler`, which flags a cell
     transition when the loading menu closes.
-3.  **Per frame** — `State::Draw()` calls `SceneManager::Update()` → `SceneSettingsManager::Update()` →
+3.  **Per frame** — `State::Reset()` calls `SceneManager::Update()` → `SceneSettingsManager::Update()` →
     `ResolveAndApply()`. The resolver early-outs unless something it depends on moved: interior flag,
-    location/cell FormID, game hour (`kHourUpdateThreshold`), or weather pair + lerp.
+    location/cell FormID, game hour (`kHourUpdateThreshold`, while a cross-fade moves the period weights), or weather pair + lerp.
 
 ### How values are applied
 
@@ -116,7 +118,8 @@ There is no per-setting writer and no pointer patching. `ApplyCatalogSceneSettin
 1.  take the feature's `featureApplyDocuments` entry, seeding it from `feature.SaveSettings(json)` on first use
 2.  resolve every catalog address up front and reject the whole batch on a type mismatch, before mutating
 3.  overwrite the primitives, clamping each into its control's range (see [Numeric bounds](#numeric-bounds))
-4.  `feature.LoadSettings(json)` to push the whole block back
+4.  `feature.LoadChangedSettings(json, changed)` to push the block back. It loads the whole document unless the feature overrides it to read only
+    the named objects. Physical Sky and Post Processing do, since a blend applies up to 30 times a second and their documents are large
 5.  on exception, roll the originals back into the document and reload it
 
 The document is **kept between applies**, so a per-frame location transition costs no `SaveSettings` and no
@@ -453,7 +456,7 @@ payload. `DragFloat2` interception binds input and output intervals separately t
 four-component range. The scene stores cirrus weather as one `SceneBlend` value rather than one entry
 per coverage/type field.
 
-`PhysicalSky::LoadSettings` only restores the serialized settings. Atmosphere LUTs and cloud constants
+`PhysicalSky::LoadSettings` and `LoadChangedSettings` only restore the serialized settings. Atmosphere LUTs and cloud constants
 already update during rendering; no resource reload or shader compilation is added to the scene apply
 path. Cloud shape/map changes retain existing temporal-history invalidation, including during blends;
 wind-only changes keep motion reprojection. Existing settings paths and the versioned cloud-map payload

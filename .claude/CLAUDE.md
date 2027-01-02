@@ -2,7 +2,7 @@
 
 ## Build
 
-Windows-only (Visual Studio + Windows SDK). From WSL, run build commands through PowerShell:
+Windows-only (Visual Studio with its Clang component + Windows SDK). From WSL, run build commands through PowerShell:
 
 ```bash
 powershell.exe -Command "./BuildRelease.bat [BUILD_PRESET]"
@@ -11,12 +11,19 @@ powershell.exe -Command "./BuildRelease.bat [BUILD_PRESET]"
 One-click wrappers (configure CMake automatically on first run):
 
 ```bash
-./BuildRelease.bat   # Shipping: ALL preset, /O2 /GL /LTCG, full PDB, AIO package in dist/
+./BuildRelease.bat   # Shipping: ALL preset, /O2, full PDB, AIO package in dist/
 ./BuildDev.bat       # Optimized DLL + AIO folder in build/ALL/aio
-./BuildDevFast.bat   # Fastest iteration: Ninja, /Od, incremental link, DLL only
+./BuildDevFast.bat   # Fastest iteration: /Od, DLL only
 ./BuildPR.bat        # CI parity: /O2 no LTO, public-symbols PDB, AIO package
 ./BuildDebug.bat     # Debug-config DLL + AIO folder (ALL-DEBUG preset)
+./BuildReleaseProfile.bat   # What players get: as BuildRelease, with the diagnostics off
 ```
+
+Every preset compiles with clang-cl from LLVM 22 and Ninja (`cmake/toolchains/clang-cl.cmake`). Differences from MSVC:
+
+- `__try` catches only faults inside calls. Put a guarded read in a `__declspec(noinline)` function of its own.
+- Intrinsics past SSE4.1 need a file of their own or a target attribute.
+- An engine function that compares 32 bits must be declared with a 32-bit argument, not `bool`: Clang leaves the rest of the register undefined.
 
 Generic form: `./BuildRelease.bat [BUILD_PRESET] [CONFIGURE_PRESET]` (configure preset defaults to the build preset). Presets are in `CMakePresets.json`; local overrides go in `CMakeUserPresets.json` (copy from `CMakeUserPresets.json.template`).
 
@@ -24,39 +31,57 @@ When asked to check that a C++ change compiles, use `./BuildDevFast.bat`.
 
 Formatting: `pre-commit run --all-files` (clang-format, prettier, gersemi), or `cmake --build ./build/ALL --target FORMAT_CODE` for C++/HLSL only.
 
+To keep builds fast and CI green:
+
+- Don't add project headers to the precompiled headers, and don't include often edited headers (`RenderGraph/Frame/FrameDescription.h`) from widely included ones.
+- `Dev-Fast` compiles several files as one (unity build), and CI doesn't. File-local names must be unique in `src/SceneRenderer/`, `src/RenderGraph/`, `src/EnginePorts/` and DCLF, and a missing include stays hidden: check changed files with `-DSC_UNITY_BUILD=OFF`.
+- A file includes only its own layer and the ones below it (`tools/layer-rules.txt`, checked by `python tools/layer-check.py`). Don't add exceptions.
+
+## Render engine
+
+Community Shaders draws the game through OpenRenderGraph (ORG), on Vulkan or D3D12 and on a render thread of its own. There is no D3D11 device. **Read `docs/development/engine-rules.md` before you change code that runs in a frame.** In short:
+
+- The render thread waits for nothing but the GPU. What isn't ready joins the scene later.
+- Threads hand each other immutable values. No mutex around shared state, no new threads.
+- Engine memory is read only in write hooks and snapshot captures, on the game thread, and written only through `GameThread::Write`. The menu runs on the render thread.
+- No frame counts or time windows as a fix: find the hook or event that orders the work.
+- GPU work is a render graph pass, never a D3D11 call. Passes are recorded once, so per-frame values go in latches.
+- A setup or shader failure is fatal. Don't add a fallback.
+
+| Task                                          | Read                                                     |
+| --------------------------------------------- | -------------------------------------------------------- |
+| Add or port a feature                         | `docs/new-feature-template/NewFeatureReadme.md`          |
+| Write a pass, draw the scene from own cameras | `docs/development/org-passes.md`                         |
+| Write a shader                                | `docs/development/shader-rules.md`, `shader-workflow.md` |
+| Touch threads, snapshots or engine objects    | `docs/development/render-thread.md`                      |
+| Change the scene renderer (DCLF)              | `docs/development/dclf-architecture.md`                  |
+| Find a bug, crash or slow pass                | `docs/development/debugging.md`                          |
+
 ## Shader validation
 
+DXC (from the Vulkan SDK) builds every shader to SPIR-V and DXIL. CI validates all of them.
+
 ```bash
-pip install git+https://github.com/alandtse/hlslkit.git   # once
-cmake --build ./build/ALL --target prepare_shaders         # required before validating
+# Every variant whose shader path or name matches
+python tools/validate-shaders.py --from-source --filter <regex>
 
-# Validate only what you changed (file or directory under build/ALL/aio/Shaders/)
-hlslkit-compile --shader-dir build/ALL/aio/Shaders/<path> --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml
+# Only what your changes touch
+python tools/validate_changed_shaders.py -- python tools/validate-shaders.py --from-source
 
-# GPU register conflicts across features
+# Prove that a refactor changes nothing: exit 0 = identical, 2 = differs
+python tools/verify-shader-refactor.py package/Shaders/Foo.hlsl
+
+# GPU register conflicts across features (pip install git+https://github.com/alandtse/hlslkit.git)
 hlslkit-buffer-scan --features-dir features/
 ```
 
-CI validates the full shader suite with `--max-warnings 0 --suppress-warnings X1519`.
-
-Shaders compiled at runtime (`Util::CompileShader`, `CompileComputeShadersAsync`) are not in the hlslkit config, and a failure there only disables the feature. Check them with
-`python tools/validate-runtime-shaders.py --from-source` (Windows, needs fxc). Variants whose defines C++ builds dynamically go in `.github/configs/runtime-shader-variants.json`.
-To validate only what a diff touches: `python tools/validate_changed_shaders.py --base HEAD -- hlslkit-compile ...`.
-
-When refactoring an existing shader (especially decompile-transcription shaders like
-`ISTemporalAA.hlsl`), prove the change is behavior-preserving with
-`pwsh tools/verify-shader-refactor.ps1 package/Shaders/Foo.hlsl` (bash: `tools/verify-shader-refactor.sh`).
-It compares DXBC against the base ref across HDR_OUTPUT permutations; exit 0 = identical, 2 = differs.
-If the refactor legitimately reorders ops (bytecode differs, behavior shouldn't), use the runtime A/B
-harness instead: capture one frame, swap just that shader, diff against the shipping baseline
-(`tools/taa-renderdoc-ab.py`). Details: `docs/development/shader-workflow.md`,
-`docs/development/shader-runtime-ab.md`.
+Details: `docs/development/shader-workflow.md`.
 
 ## Features
 
 - A feature is a `Feature` subclass (`src/Feature.h`) in `src/Features/<Name>.cpp/h`, with shaders in `features/<Name>/Shaders/` and a versioned `features/<Name>/Shaders/Features/<Name>.ini`. A `CORE` marker file in `features/<Name>/` bundles it with the main mod.
 - Features reach each other through `globals::features` (`src/Globals.h`).
-- New features: start from `docs/new-feature-template/`; `NewFeatureReadme.md` there lists the required registration edits. GPU-heavy features need a user toggle.
+- New features: start from `docs/new-feature-template/`, a small working render graph port; `NewFeatureReadme.md` there lists the registration edits. GPU-heavy features need a user toggle.
 - Changing a feature's settings structure requires a version bump in its `.ini`.
 
 ## SE/AE runtime targeting (CommonLibSSE-NG)
@@ -96,28 +121,26 @@ Versioning (enforced by `tools/feature_version_audit.py`):
 
 ## Project conventions
 
-- **D3D11 resource naming**: every D3D11 resource must be named for RenderDoc. After raw `device->Create*` calls use `Util::SetResourceName(ptr, "Feature::ResourceDescription")`. Wrapper types in `src/Buffer.h` (`Texture2D`, `Buffer`, `ConstantBuffer`, ...) take the name in the constructor and name their views automatically (`"Feature::Name SRV"` / `"Feature::Name UAV"`). The single implementation is `Util::SetResourceName` in `src/Utils/D3D.cpp`; never duplicate the GUID or re-implement it inline. Forward-declare in headers and delegate.
-- **Feature Debug sections**: opt in with `HasDebugSection()` / `DrawDebugSection()` and open the body with `Util::DebugSection section; if (!section) return;` (`src/Utils/DebugSection.h`). Do not hand-roll a `TreeNode`/`CollapsingHeader` titled "Debug", gate on `ShowDebugSections()` yourself, or draw a `BUFFER_VIEWER_NODE` outside a Debug section (`python tools/check-debug-sections.py` enforces all three in CI). Diagnostics, statistics, visualisations and buffer viewers belong there. The scene settings catalog generator reads `DrawDebugSection` bodies like `DrawSettings`. Large read-only panels go in their own file (`PostProcessing/ImageSpaceDebug.cpp`, `SkySync/SkySyncDebug.cpp`).
+- **Resource naming**: name every resource for RenderDoc. Graph resources (`src/RenderGraph/GraphResources.h`) take the name, `"Feature::Name"`, when made. For a raw D3D11 handle use `Util::SetResourceName`; never re-implement it.
+- **Feature Debug sections**: opt in with `HasDebugSection()` / `DrawDebugSection()` and open the body with `Util::DebugSection section; if (!section) return;` (`src/Utils/DebugSection.h`). Do not hand-roll a `TreeNode`/`CollapsingHeader` titled "Debug" or gate on `ShowDebugSections()` yourself (`python tools/check-debug-sections.py` enforces both in CI). Diagnostics, statistics, visualisations and buffer viewers belong there. The scene settings catalog generator reads `DrawDebugSection` bodies like `DrawSettings`. Large read-only panels go in their own file (`PostProcessing/ImageSpaceDebug.cpp`, `SkySync/SkySyncDebug.cpp`).
 - UI spacing, padding and colors come from `ThemeManager::Constants` (`src/Menu/ThemeManager.h`), not hardcoded values.
 - ImGui: always pair `BeginTable()` / `EndTable()`; use RAII for style changes.
 - UI components extracted from `Menu` (`src/Menu/*Renderer`) access its private methods via callbacks rather than making them public; UI state lives in `Menu` and is passed to components as parameters.
 - Doxygen comments on public methods.
-- Comments describe the code as it is now: what it does and why (physics, invariants, references, "Mirrors X" sync notes). Record history (what changed, approaches tried, dates) in the commit message. When you change code, rewrite its comment so it describes the new behaviour.
+- Comments say, in plain language, what a reader can't infer from the code: mostly why (physics, invariants, engine or driver behaviour, references, "Mirrors X" sync notes). They describe the code as it is now. Record history (what changed, approaches tried, dates) in the commit message, and don't point at plans or test runs. When you change code, rewrite its comment so it describes the new behaviour.
 - Document a feature's behaviour in its code comments, and keep `docs/` for guides that stay true as the code evolves.
-- Minimize D3D state changes and restore state after modifying it. Respect the split between Skyrim's rendering thread and game logic thread.
 - Validate `.ini` files and user settings: malformed configs can crash Skyrim.
-- Features must disable cleanly on shader compilation failure.
 - No TODO/FIXME placeholders unless explicitly asked for planning.
 
 ## Dear ImGui conventions
 
 - Version: 1.92.6 (pinned in `vcpkg.json` `overrides`), docking branch (`docking-experimental` vcpkg feature; `ImGuiConfigFlags_DockingEnable` is set in `Menu.cpp`). Keyboard and gamepad nav are enabled.
-- Backend: DX11 + Win32 (`imgui_impl_dx11.h` / `imgui_impl_win32.h`), driven from `src/Menu.cpp`, `src/Menu/OverlayRenderer.cpp` and `src/Menu/ThemeManager.cpp`. Do not modify backend, renderer or font-atlas setup code unless asked.
+- Backend: Win32 for input (`imgui_impl_win32.h`), and a render graph pass that draws it. Driven from `src/Menu.cpp`, `src/Menu/OverlayRenderer.cpp` and `src/Menu/ThemeManager.cpp`. Do not modify backend, renderer or font-atlas setup code unless asked.
 - ImGui headers come from vcpkg, not the repo. Before using an API, check its signature in the pinned `imgui.h` (in the vcpkg-installed `imgui` package) and use `imgui_demo.cpp` as the reference for correct usage. Recent releases changed several APIs (1.92: dynamic fonts and `PushFont(font, size)`; 1.90: `ImGuiChildFlags` replacing the `BeginChild` border bool), so do not copy snippets written for older versions.
 - `imgui.h` is included by `include/PCH.h`. `imgui_internal.h` and `imgui_stdlib.h` are included per file; prefer public API and only reach into internals when nothing public works.
 - ImVec2/ImVec4 operators are not enabled (`IMGUI_DEFINE_MATH_OPERATORS` is not defined, and defining it in a `.cpp` is too late because the PCH already included `imgui.h`). Write arithmetic component-wise, as the existing code does: `ImVec2(a.x + b.x, a.y + b.y)`.
 - Give repeated or empty-label widgets unique IDs with `PushID`/`PopID` or a `##suffix` (`"##AdvancedSettingsTabs"`). Widgets built in loops (per feature, per row) should push an ID derived from a stable key rather than the loop index when the list can reorder.
-- Prefer the RAII guards over raw Push/Pop for state: `Util::DisableGuard` (`src/Utils/UI.h`), `MenuFonts::FontRoleGuard`, `MenuFonts::ImFontGuard`, `MenuFonts::TabBarPaddingGuard` (`src/Menu/Fonts.h`).
+- Prefer the RAII guards over raw Push/Pop for state: `Util::DisableGuard` (`src/Utils/UI.h`), `MenuFonts::FontRoleGuard`, `MenuFonts::ImFontGuard` (`src/Menu/Fonts.h`).
 - Spacing, padding and colors come from `ThemeManager::Constants`, not literals. Scale sizes by the font/global scale rather than hardcoding pixels.
 - Use `Util::Button`, not `ImGui::Button` (eased hover, hand cursor).
 - Colours drawn straight to an `ImDrawList` go through `ImGui::GetColorU32`, or they skip the menu fade.

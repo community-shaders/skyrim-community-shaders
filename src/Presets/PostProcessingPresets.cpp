@@ -11,6 +11,7 @@
 #include "Globals.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "State.h"
+#include "Utils/FileRename.h"
 #include "Utils/FileSystem.h"
 #include "Utils/SettingsCatalog.h"
 
@@ -95,7 +96,7 @@ void PostProcessingPresets::MigrateLegacyPresets()
 
 		auto migratedPath = source;
 		migratedPath += kMigratedSuffix;
-		std::filesystem::rename(source, migratedPath, ec);
+		Util::RenameSerialized(source, migratedPath, ec);
 		if (ec)
 			logger::warn("[PostProcessingPresets] Converted '{}' but could not rename the original: {}", name, ec.message());
 		logger::info("[PostProcessingPresets] Moved Post Processing preset '{}' to the Presets pack '{}'", name, packId);

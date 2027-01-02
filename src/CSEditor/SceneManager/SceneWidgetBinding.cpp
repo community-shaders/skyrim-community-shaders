@@ -27,6 +27,7 @@
 #include "SceneWidgetInterceptor.h"
 #include "State.h"
 #include "Utils/Game.h"
+#include "Utils/Setting.h"
 #include "Utils/UI.h"
 
 #define I18N_KEY_PREFIX "cs_editor."
@@ -219,9 +220,9 @@ namespace
 
 		switch (a_page.type) {
 		case SceneContextType::Location:
-			if (const auto* sky = globals::game::sky; sky && sky->currentWeather)
+			if (const auto* captured = SceneSettingsManager::CapturedContext(); captured && captured->currentWeatherId)
 				lower.push_back(WithActiveSet({ .type = SceneContextType::Weather,
-					.weatherId = sky->currentWeather->GetFormID() }));
+					.weatherId = captured->currentWeatherId }));
 			[[fallthrough]];
 		case SceneContextType::Weather:
 			lower.push_back({ .type = SceneContextType::TimeOfDay, .period = SceneSettingsManager::kPeriods[0] });
@@ -343,9 +344,9 @@ namespace
 		case SceneContextType::TimeOfDay:
 			if (interior)
 				return upper;
-			if (const auto* sky = globals::game::sky; sky && sky->currentWeather)
+			if (const auto* captured = SceneSettingsManager::CapturedContext(); captured && captured->currentWeatherId)
 				upper.push_back(WithActiveSet({ .type = SceneContextType::Weather,
-					.weatherId = sky->currentWeather->GetFormID() }));
+					.weatherId = captured->currentWeatherId }));
 			break;
 		case SceneContextType::Weather:
 			if (interior)
@@ -1513,6 +1514,8 @@ void SceneWidgetBinding::Guard::SetTombstoned(bool a_tombstoned)
 
 bool SceneWidgetBinding::Guard::Finish(bool a_changed)
 {
+	// The widget and this guard write the bound address directly, so a setting there raises its event here once its bytes differ.
+	const SKSE::stl::scope_exit raiseSettingWrite([this]() noexcept { CS::SettingRegistry::RaiseAt(value.data); });
 	if (mixedFlagPushed) {
 		ImGui::PopItemFlag();
 		mixedFlagPushed = false;

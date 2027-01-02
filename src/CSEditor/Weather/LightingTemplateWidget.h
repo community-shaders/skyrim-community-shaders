@@ -68,17 +68,13 @@ public:
 	/** @brief Collects all searchable lighting template settings for the search dropdown. */
 	std::vector<SearchResult> CollectSearchableSettings() const override;
 
-	/** @brief Writes the current widget settings into the game's BGSLightingTemplate data. */
-	void SetLightingTemplateValues();
+	void ApplyChanges(Settings& settings) override;
 
 	/** @brief Reads the game's BGSLightingTemplate data into the widget settings. */
 	void LoadLightingTemplateValues();
 
 	/** @brief Initializes widget settings from the current game lighting template data. */
 	void LoadFromGameSettings();
-
-	/** @brief Applies the current settings to the game's lighting template form. */
-	void ApplyChanges() override;
 
 private:
 	void DrawDALCSettings();

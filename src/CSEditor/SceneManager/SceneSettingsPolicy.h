@@ -78,8 +78,6 @@ namespace SceneSettingsPolicy
 		{ "ScreenSpaceGI", "EnableGI" },
 		{ "ScreenSpaceGI", "EnableTemporalDenoiser" },
 		{ "ScreenSpaceGI", "EnableExperimentalSpecularGI" },
-		// Debug section: backend log verbosity, read only at startup
-		{ "Upscaling", "streamlineLogLevel" },
 		{ "VolumetricLighting" },
 		{ "ViewAtmosphere" },
 	};
@@ -88,6 +86,7 @@ namespace SceneSettingsPolicy
 		{ "ExponentialHeightFog" },
 		{ "ExtendedHorizon" },
 		{ "ImageBasedLighting" },
+		{ "InteriorSun", "WindowShadows" },
 		{ "InteriorSun", "DetectOpenings" },
 		{ "InteriorSun", "TraceOpeningRims" },
 		{ "InteriorSun", "MinimumOpeningWidth" },

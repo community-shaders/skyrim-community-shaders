@@ -7,6 +7,7 @@
 #include "Util.h"
 #include "Utils/FileSystem.h"
 #include "Utils/SettingsCatalog.h"
+#include "Utils/SettingsEdits.h"
 
 #include <algorithm>
 #include <format>

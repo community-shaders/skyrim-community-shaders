@@ -10,7 +10,7 @@
 #include <vector>
 #include <windows.h>
 
-#include "BackgroundBlur.h"
+#include "CSEditor/Browser/BrowserWidgets.h"
 #include "CursorLoader.h"
 #include "Features/ScreenshotFeature.h"
 #include "FontAtlasState.h"
@@ -23,7 +23,6 @@
 #include "Menu.h"
 #include "MenuIcons.h"
 #include "ShaderCache.h"
-#include "ShaderCacheStatusWidget.h"
 #include "State.h"
 #include "ThemeManager.h"
 #include "Utils/UI.h"
@@ -40,22 +39,20 @@ namespace
 	// Setting labels the Settings page search matches, per section; keep in step with the widgets below
 	constexpr SettingsSearchEntry kSearchIndex[] = {
 		// Shaders & Cache
-		{ Ids::kShadersCache, "menu.settings.use_custom_shaders", "Use Custom Shaders" },
 		{ Ids::kShadersCache, "menu.settings.enable_disk_cache", "Enable Disk Cache" },
-		{ Ids::kShadersCache, "menu.settings.skip_unchanged_shaders", "Skip Unchanged Shaders" },
-		{ Ids::kShadersCache, "menu.settings.enable_async", "Enable Async" },
 		{ Ids::kShadersCache, "menu.settings.skip_clear_cache_dialogue", "Skip Clear Cache Dialogue" },
+		// Diagnostic capture
+		{ Ids::kCapture, "menu.capture.button", "Create diagnostic capture" },
+		{ Ids::kCapture, "menu.capture.amd.label", "AMD GPU capture" },
 		// Keybindings
 		{ Ids::kKeybindings, "menu.settings.toggle_key", "Toggle Key:" },
 		{ Ids::kKeybindings, "menu.settings.cs_editor_toggle_key", "CS Editor Toggle Key:" },
 		{ Ids::kKeybindings, "menu.settings.effects11_editor_key", "Effects 11 Editor Key:" },
 		{ Ids::kKeybindings, "menu.settings.overlay_toggle_key", "Overlay Toggle Key:" },
 		{ Ids::kKeybindings, "menu.settings.screenshot_key", "Screenshot Key:" },
-		{ Ids::kKeybindings, "menu.settings.effect_toggle_key", "Effect Toggle Key:" },
+		{ Ids::kKeybindings, "menu.settings.capture_key", "Diagnostic Capture Key:" },
 		{ Ids::kKeybindings, "menu.settings.effects11_toggle_key", "Effects 11 Toggle Key:" },
 		{ Ids::kKeybindings, "menu.settings.skip_compilation_key", "Skip Compilation Key:" },
-		{ Ids::kKeybindings, "menu.settings.shader_block_prev_key", "Shader Block Previous Key:" },
-		{ Ids::kKeybindings, "menu.settings.shader_block_next_key", "Shader Block Next Key:" },
 		// Language
 		{ Ids::kLanguage, "menu.settings.language", "Language" },
 		// Behavior
@@ -113,8 +110,8 @@ namespace
 		{ Ids::kHeaderEffects, "menu.settings.use_monochrome_icons", "Use Monochrome Icons" },
 		{ Ids::kHeaderEffects, "menu.settings.use_monochrome_cs_logo", "Use Monochrome CS Logo" },
 		{ Ids::kHeaderEffects, "menu.settings.center_header_title", "Center Header Title" },
-		{ Ids::kHeaderEffects, "menu.settings.background_blur", "Background Blur" },
 		{ Ids::kHeaderEffects, "menu.settings.menu_fade", "Menu Fade" },
+		{ Ids::kHeaderEffects, "menu.settings.use_hardware_cursor", "Use Hardware Cursor" },
 		{ Ids::kHeaderEffects, "menu.settings.use_custom_cursor", "Use Custom Theme Cursor" },
 	};
 
@@ -683,44 +680,22 @@ void SettingsTabRenderer::RenderShadersSection()
 	// Status: the last build at a glance and the cache actions
 	{
 		Util::SectionCard card("##ShaderCacheStatus", MenuIcons::kShaders, T("menu.settings.card_shader_cache", "Shader Cache"));
-		const uint64_t failed = shaderCache->GetFailedTasks();
 		if (shaderCache->IsCompiling()) {
 			ImGui::TextColored(Util::Colors::GetInfo(), "%s",
 				i18n->Format("menu.status.compiling",
 						{ { "done", std::to_string(shaderCache->GetCompletedTasks()) }, { "total", std::to_string(shaderCache->GetTotalTasks()) } },
 						"Compiling shaders {done}/{total}")
 					.c_str());
-		} else if (shaderCache->GetTotalTasks() == 0) {
-			Util::Text::Disabled("%s", T("menu.home.shaders_none", "No shaders compiled yet"));
 		} else {
 			ImGui::TextUnformatted(i18n->Format("menu.home.shaders_build_time",
-										   { { "time", shaderCache->GetShaderStatsString(true) } }, "Last build: {time}")
+										   { { "time", shaderCache->GetCompileTime() } }, "Last build: {time}")
 					.c_str());
-			ImGui::SameLine();
-			if (failed > 0)
-				ImGui::TextColored(Util::Colors::GetError(), "%s",
-					i18n->Format("menu.status.failed_shaders", { { "count", std::to_string(failed) } }, "Failed shaders: {count}").c_str());
-			else
-				Util::Text::Success("%s", T("menu.home.shaders_no_failures", "No failed shaders"));
-		}
-
-		if (shaderCache->GetTotalTasks() > 0) {
-			ShaderCacheStatusWidget::DrawBreakdownBar();
-			ShaderCacheStatusWidget::DrawBreakdownLegend();
-			if (globals::state->IsDeveloperMode()) {
-				MenuFonts::FontRoleGuard subtext(Menu::FontRole::Subtext);
-				ImGui::TextDisabled(T("menu.settings.shader_thread_summary", "Threads: %d compile, %d background, %d pool | P-cores: %d"),
-					(int)shaderCache->compilationThreadCount,
-					(int)shaderCache->backgroundCompilationThreadCount,
-					(int)shaderCache->compilationPool.get_thread_count(),
-					(int)Util::GetPerformanceCoreCount());
-			}
 		}
 
 		ImGui::Spacing();
-		if (Util::Button(T("menu.advanced.clear_shader_cache", "Clear Shader Cache")))
+		if (Util::Button(T("menu.advanced.reload_shaders", "Reload shaders")))
 			shaderCache->Clear();
-		Util::HoverTip(T("menu.advanced.clear_shader_cache_tooltip", "Clear all compiled shaders from memory. Forces recompilation of all shaders on next use."));
+		Util::HoverTip(T("menu.advanced.reload_shaders_tooltip", "Reads the shader files again and compiles the shaders that changed. The game keeps drawing with the old ones until the new ones are ready."));
 		ImGui::SameLine();
 		if (Util::Button(T("menu.settings.full_recache", "Full Recache...")))
 			Util::RequestClearShaderCacheConfirmation();
@@ -734,43 +709,12 @@ void SettingsTabRenderer::RenderShadersSection()
 		}
 	}
 
-	// Shaders and the disk cache side by side: whether CS replaces the game's shaders, and how they are kept
 	{
 		Util::SectionCard card("##ShaderOptions", ICON_TI_SPARKLES, T("menu.settings.card_shader_options", "Shaders & Disk Cache"));
-		Util::SettingColumns columns("##ShaderOptionColumns");
-
-		bool useCustomShaders = shaderCache->IsEnabled();
-		if (ImGui::Checkbox(T("menu.settings.use_custom_shaders", "Use Custom Shaders"), &useCustomShaders))
-			shaderCache->SetEnabled(useCustomShaders);
-		Util::SettingHint(T("menu.settings.use_custom_shaders_tooltip", "Disabling this effectively disables all features."));
-
-		ImGui::Spacing();
-		bool useAsync = shaderCache->IsAsync();
-		if (ImGui::Checkbox(T("menu.settings.enable_async", "Enable Async"), &useAsync))
-			shaderCache->SetAsync(useAsync);
-		Util::SettingHint(T("menu.settings.enable_async_hint", "Draws the game's own shader until its replacement is compiled, so startup is much faster."));
-
-		columns.Next();
 		bool useDiskCache = shaderCache->IsDiskCache();
 		if (ImGui::Checkbox(T("menu.settings.enable_disk_cache", "Enable Disk Cache"), &useDiskCache))
 			shaderCache->SetDiskCache(useDiskCache);
 		Util::SettingHint(T("menu.settings.enable_disk_cache_hint", "Saves compiled shaders to disk, so later starts load them instead of compiling."));
-
-		ImGui::Spacing();
-		bool skipUnchanged = shaderCache->IsSkipUnchangedShaders();
-		{
-			Util::DisableGuard noDiskCache(!useDiskCache);
-			if (ImGui::Checkbox(T("menu.settings.skip_unchanged_shaders", "Skip Unchanged Shaders"), &skipUnchanged))
-				shaderCache->SetSkipUnchangedShaders(skipUnchanged);
-			Util::HoverTip(T("menu.settings.skip_unchanged_shaders_tooltip",
-				"When enabled, each shader is recompiled from source only if its .hlsl file "
-				"is newer than the cached .bin on disk. "
-				"Shaders whose source has not changed are loaded directly from the disk cache, "
-				"avoiding the full startup compilation cost. "
-				"Useful for iterative testing: change a shader file and only that shader is rebuilt. "
-				"Requires 'Enable Disk Cache' to be active."));
-			Util::SettingHint(T("menu.settings.skip_unchanged_shaders_hint", "Rebuilds only shaders whose source changed since they were cached. Needs the disk cache."));
-		}
 	}
 }
 
@@ -790,19 +734,13 @@ void SettingsTabRenderer::RenderKeybindingsSection(SettingsState& state)
 		Util::SectionCard card("##KeysOverlaysCapture", MenuIcons::kProfiling, T("menu.settings.keys_overlays_capture", "Overlays & Capture"));
 		KeybindingRow(T("menu.settings.overlay_toggle_key", "Overlay Toggle Key:"), settings.OverlayToggleKey, defaults.OverlayToggleKey, state.settingOverlayToggleKey, "Change##OverlayToggle");
 		KeybindingRow(T("menu.settings.screenshot_key", "Screenshot Key:"), settings.ScreenshotKey, defaults.ScreenshotKey, state.settingScreenshotKey, "Change##Screenshot");
+		KeybindingRow(T("menu.settings.capture_key", "Diagnostic Capture Key:"), settings.DiagnosticCaptureKey, defaults.DiagnosticCaptureKey, state.settingDiagnosticCaptureKey, "Change##Capture");
+		Util::SettingHint(T("menu.settings.capture_key_hint", "Starts a diagnostic capture at once and writes one zip to send to the developer."), false);
 	}
 
 	Util::SectionCard card("##KeysDebug", Util::GetCategoryIcon("Utility"), T("menu.settings.keys_debug", "Debug"));
-	KeybindingRow(T("menu.settings.effect_toggle_key", "Effect Toggle Key:"), settings.EffectToggleKey, defaults.EffectToggleKey, state.settingsEffectsToggle, "Change##EffectToggle");
 	KeybindingRow(T("menu.settings.effects11_toggle_key", "Effects 11 Toggle Key:"), settings.Effects11ToggleKey, defaults.Effects11ToggleKey, state.settingEffects11ToggleKey, "Change##Effects11Toggle");
 	KeybindingRow(T("menu.settings.skip_compilation_key", "Skip Compilation Key:"), settings.SkipCompilationKey, defaults.SkipCompilationKey, state.settingSkipCompilationKey, "Change##skip");
-	KeybindingRow(T("menu.settings.shader_block_prev_key", "Shader Block Previous Key:"), settings.ShaderBlockPrevKey, defaults.ShaderBlockPrevKey, state.settingShaderBlockPrevKey, "Change##ShaderBlockPrev");
-	KeybindingRow(T("menu.settings.shader_block_next_key", "Shader Block Next Key:"), settings.ShaderBlockNextKey, defaults.ShaderBlockNextKey, state.settingShaderBlockNextKey, "Change##ShaderBlockNext");
-	if (!settings.EnableShaderBlocking) {
-		Util::SettingHint(T("menu.settings.shader_block_keys_hint",
-							  "The shader block keys work while Enable Shader Blocking is on (Shader Debug, Developer Mode only)."),
-			false);
-	}
 }
 
 void SettingsTabRenderer::RenderLanguageCombo(const char* label)
@@ -919,16 +857,16 @@ void SettingsTabRenderer::RenderHeaderEffectsSection()
 	Util::CheckboxTip(T("menu.settings.center_header_title", "Center Header Title"), &themeSettings.CenterHeader, T("menu.settings.center_header_title_tooltip", "Centers the Community Shaders title and logo in the header title bar"));
 
 	Util::CheckboxTip(T("menu.settings.show_status_bar", "Show Status Bar"), &themeSettings.ShowFooter, T("menu.settings.show_status_bar_tooltip",
-																											"Shows a bar at the bottom of the window with unsaved changes, shader compilation, "
-																											"failed shaders and feature issues, plus the GPU, game version and swap chain"));
+																											"Shows a bar at the bottom of the window with unsaved changes, shader compilation "
+																											"and feature issues, plus the GPU and game version"));
 
 	Util::SeparatorTextWithFont(T("menu.settings.visual_effects", "Visual Effects"), Menu::FontRole::Subheading);
 
-	if (Util::CheckboxTip(T("menu.settings.background_blur", "Background Blur"), &themeSettings.BackgroundBlurEnabled, T("menu.settings.background_blur_tooltip", "Applies a blur effect to the background behind the menu window."))) {
-		BackgroundBlur::SetEnabled(themeSettings.BackgroundBlurEnabled);
-	}
+	Util::CheckboxTip(T("menu.settings.menu_fade", "Menu Fade"), &themeSettings.MenuFadeEnabled, T("menu.settings.menu_fade_tooltip", "Fades the menu in and out when it is opened or closed."));
 
-	Util::CheckboxTip(T("menu.settings.menu_fade", "Menu Fade"), &themeSettings.MenuFadeEnabled, T("menu.settings.menu_fade_tooltip", "Fades the menu and its background blur in and out when it is opened or closed."));
+	Util::CheckboxTip(T("menu.settings.use_hardware_cursor", "Use Hardware Cursor"), &globals::menu->GetSettings().UseHardwareCursor, T("menu.settings.use_hardware_cursor_tooltip",
+																																		  "Lets Windows show the menu's cursor, so it follows the mouse without waiting for the game's frames.\n"
+																																		  "Turn it off to draw the cursor into the frame instead, for example to have it in recordings."));
 
 	if (Util::CheckboxTip(T("menu.settings.use_custom_cursor", "Use Custom Theme Cursor"), &themeSettings.UseCustomCursor, T("menu.settings.use_custom_cursor_tooltip",
 																															   "Loads cursor PNGs from the active theme folder (Themes/<preset>/).\n"

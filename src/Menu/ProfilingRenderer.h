@@ -12,7 +12,7 @@
 #include "Utils/LegitProfiler.h"
 
 /**
- * @brief Renders the Profiling page, GPU and CPU profiling statistics, timing graphs, and per-feature timer breakdowns.
+ * @brief Renders the Profiling page, GPU profiling statistics, timing graphs, and per-feature timer breakdowns.
  *
  * Provides the Profiling page in the menu: a card per tool (Pass Timings, and the Performance Overlay feature's
  * settings) over the selected tool's panel. Pass Timings holds the frame time graphs and sortable timing tables
@@ -41,23 +41,15 @@ public:
 	 */
 	static void SelectTab(Tab tab);
 
-	/** @brief Selects whether profiling displays GPU or CPU timing data. */
-	enum class TimingMode
-	{
-		GPU,
-		CPU
-	};
-
 	/**
 	 * @brief Renders the main profiling statistics view with timing graph and pass table.
 	 *
-	 * Draws a frame time graph, a GPU/CPU mode toggle, and a grouped table of
+	 * Draws a frame time graph and a grouped table of
 	 * per-pass timing statistics with average, P95, and P99 columns.
 	 *
 	 * @param showTable If true, renders the detailed timing table below the graph.
-	 * @param showModeToggle If true, renders the GPU/CPU timing mode toggle.
 	 */
-	static void RenderStatistics(bool showTable = true, bool showModeToggle = true);
+	static void RenderStatistics(bool showTable = true);
 
 	/**
 	 * @brief Draws a feature's cost chip at the cursor: its total average time, which opens a popover with the
@@ -95,6 +87,9 @@ public:
 	 */
 	static void RenderOverlayGraph();
 
+	/** @brief When no pass has a GPU time, says why in place of an empty graph and returns true. */
+	static bool DrawNoGpuTimes();
+
 	/**
 	 * @brief Gets the profiler groups (timer name prefixes before "::") reporting right now, in pass order.
 	 */
@@ -120,7 +115,6 @@ public:
 	static void OpenProfilingPage(const std::string& group);
 
 private:
-	static inline TimingMode timingMode = TimingMode::GPU;
 	// UI state only: the Profiling page's selected tool
 	static inline Tab selectedTab = Tab::PassTimings;
 	static inline float timeSinceLastUpdate = 0.0f;
@@ -154,9 +148,6 @@ private:
 		float avgMs;
 		float p95Ms;
 		float p99Ms;
-		float cpuAvgMs;
-		float cpuP95Ms;
-		float cpuP99Ms;
 	};
 
 	struct GraphState
@@ -183,7 +174,6 @@ private:
 	static inline GraphState overlayGraph;
 	static inline std::unordered_map<std::string, GraphState> featureGraphs;
 
-	/** @brief One of a feature's passes, timed in the current mode. */
 	struct FeatureTimerEntry
 	{
 		std::string label;
@@ -215,17 +205,15 @@ private:
 	static uint32_t ToLegitColor(ImU32 imColor);
 	static ImVec4 HeatColor(float value, float maxValue);
 	static void TextHeat(const char* fmt, float value, float maxValue);
-	static void RenderTimingModeToggle();
 	static void SetupTimingTableColumns(bool includePercentColumn);
 	static void RenderGraph();
 	static std::string GetFeatureTimerPrefix(const std::string& featurePrefix);
 	static std::string GetGroupName(std::string_view timerName);
-	/** @brief Gathers a feature's timings in the current mode, refreshing its cached statistics once a second. */
+	/** @brief Refreshes the feature's cached statistics once a second. */
 	static FeatureTimings CollectFeatureTimings(const std::string& featurePrefix, GraphState& state);
-	/** @brief The cost chip's text: the timing mode and the feature's total average time. */
+	/** @brief The feature's total average GPU time. */
 	static std::string FeatureCostChipLabel(const FeatureTimings& timings);
 	static std::vector<legit::ProfilerTask> BuildFeatureTasks(const std::string& featurePrefix, const FeatureTimings& timings);
-	/** @brief The popover's body: mode toggle, graph, per-pass table, overlay toggle and the Profiling page link. */
+	/** @brief Graph, per-pass table, overlay toggle and the Profiling page link. */
 	static void RenderFeatureTimersPopover(const std::string& featurePrefix, GraphState& state, const FeatureTimings& timings);
-	static bool IsFeatureTimerResult(const Profiler::TimerResult& result, std::string_view prefix);
 };

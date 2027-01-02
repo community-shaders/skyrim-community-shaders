@@ -17,6 +17,7 @@
 #include "PostProcessingMode.h"
 #include "PresetActivation.h"
 #include "PresetCompatibility.h"
+#include "Utils/FileLane.h"
 #include "Utils/UI.h"
 
 struct Feature;
@@ -82,10 +83,19 @@ public:
 		std::filesystem::path coverPath;
 		std::vector<std::filesystem::path> screenshotPaths;
 
+		/** @brief Null or missing when a picture can't be read. */
+		struct Artwork
+		{
+			winrt::com_ptr<ID3D11ShaderResourceView> logo;
+			winrt::com_ptr<ID3D11ShaderResourceView> cover;
+			std::vector<winrt::com_ptr<ID3D11ShaderResourceView>> screenshots;
+		};
+
 		winrt::com_ptr<ID3D11ShaderResourceView> logoSRV;
 		winrt::com_ptr<ID3D11ShaderResourceView> coverSRV;
 		std::vector<winrt::com_ptr<ID3D11ShaderResourceView>> screenshotSRVs;
 		bool artworkLoaded = false;
+		Util::FileRead<Artwork> artworkRead;
 
 		/** @brief Grouped as E11: the declared type, else whether an Effects 11 payload was found. */
 		bool IsE11() const { return type ? *type == PresetType::E11 : hasEffects11; }
@@ -171,6 +181,8 @@ public:
 	 *  other enabled scene packs, highest priority first.
 	 *  @return The first existing candidate, or the path unchanged when none exists. */
 	std::filesystem::path ResolveActivePackPath(std::string_view utf8Path) const;
+	/** @brief ResolveActivePackPath for the given pack ids. Any thread. */
+	static std::filesystem::path ResolvePackPath(std::string_view utf8Path, const std::string& activeId, const std::vector<std::string>& scenePackIds);
 
 	/** @brief The pack with this id, or null. */
 	PackInfo* FindPack(const std::string& id);
@@ -186,7 +198,8 @@ public:
 	/** @brief Indices of packs of the given type (any when null) matching a case-insensitive name/author/description/tag search. */
 	std::vector<size_t> Query(std::optional<PresetType> typeFilter, const std::string& search) const;
 
-	/** @brief Loads a pack's logo, cover and screenshots once; the cover stands in for a missing logo. */
+	/** @brief Reads a pack's logo, cover and screenshots once, on a worker; the cover stands in for a missing logo.
+	 *  @return False while they are read. Call it again each frame the pack is shown. */
 	bool EnsureArtwork(PackInfo& pack);
 	/** @brief Drops every pack's artwork textures. */
 	void ReleaseAllArtwork();

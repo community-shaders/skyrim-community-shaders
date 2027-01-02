@@ -136,7 +136,7 @@ void VolumetricLightingWidget::SaveSettings()
 	SaveSettingsToJson();
 }
 
-void VolumetricLightingWidget::ApplyChanges()
+void VolumetricLightingWidget::ApplyChanges(Settings& settings)
 {
 	if (!volumetricLighting)
 		return;

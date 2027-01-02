@@ -63,10 +63,10 @@ public:
 	/** @brief Serializes current precipitation settings to the JSON blob. */
 	void SaveSettings() override;
 
-	/** @brief Writes the current settings into the game's particle data and reloads the live texture. */
-	void ApplyChanges() override;
+	/** @brief Also reloads the live texture. */
+	void ApplyChanges(Settings& settings) override;
 
-	/** @brief Reverts settings to vanilla values, clears texture caches, and re-applies. */
+	/** @brief Puts the vanilla values back and applies them. */
 	void RevertChanges() override;
 
 	/** @brief Collects all searchable precipitation settings for the search dropdown. */

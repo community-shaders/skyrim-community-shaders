@@ -2,7 +2,6 @@
 
 #include <Tracy/Tracy.hpp>
 #include <Tracy/TracyC.h>
-#include <Tracy/TracyD3D11.hpp>
 
 #include <Buffer.h>
 #include <array>
@@ -17,91 +16,63 @@
 using json = nlohmann::json;
 
 #include "SharedData.h"
+#include "Snapshot/FrameSnapshot.h"
+#include "Utils/MenuState.h"
+#include "Utils/SettingsEdits.h"
 #include <FeatureBuffer.h>
 
 #include <Hooks.h>
-#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 
 struct Feature;
 
+// lastSharedData (an alignas(16) block) pads the class.
+#pragma warning(push)
+#pragma warning(disable: 4324)
 class State
 {
 public:
-	State()
-	{
-		std::lock_guard<std::mutex> lock(statsMutex);
-		for (auto& v : smoothDrawCalls) v = 0.0;
-		for (auto& v : drawCalls) v = 0;
-		for (auto& v : frameTimePerType) v = 0.0f;
-		for (auto& v : smoothFrameTimePerType) v = 0.0f;
-		for (auto& v : enabledClasses) v = true;
-
-		// Initialize QueryPerformanceCounter frequency
-		frameTimingFrequency.QuadPart = 0;
-		frameStartTime.QuadPart = 0;
-	}
-	/** @brief Acquires the stats mutex and returns a scoped lock guard. */
-	std::lock_guard<std::mutex> Lock() { return std::lock_guard<std::mutex>(statsMutex); }
-
 	static State* GetSingleton()
 	{
 		static State singleton;
 		return &singleton;
 	}
 
-	bool enabledClasses[RE::BSShader::Type::Total - 1];
-	bool enablePShaders = true;
-	bool enableVShaders = true;
-	bool enableCShaders = true;
-
-	bool updateShader = true;
-	bool settingCustomShader = false;
-	RE::BSGraphics::VertexShader* customVertexShader = nullptr;
-	RE::BSGraphics::PixelShader* customPixelShader = nullptr;
-	RE::BSShader* currentShader = nullptr;
 	std::string adapterDescription = "";
 
-	uint32_t currentVertexDescriptor = 0;
-	uint32_t currentPixelDescriptor = 0;
 	spdlog::level::level_enum logLevel = spdlog::level::info;
 	bool enableDeveloperMode = false;  ///< Explicit developer mode toggle; also enabled when log level is debug/trace.
+	/** @brief Names and values. A published list is replaced, never changed, so a build on another thread can keep its own. */
+	using Defines = std::vector<std::pair<std::string, std::string>>;
+	using DefinesPtr = std::shared_ptr<const Defines>;
+
 	// Guarded by shaderDefinesMutex; read it through GetDefinesString().
 	std::string shaderDefinesString = "";
-	std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> shaderDefines = std::make_shared<const std::vector<std::pair<std::string, std::string>>>();  // data structure to parse string into; needed to avoid dangling pointers
+	DefinesPtr shaderDefines = std::make_shared<const Defines>();  // the user's defines, then the feature defines; needed to avoid dangling pointers
+	Defines userShaderDefines;                                     // parsed from shaderDefinesString
+	std::vector<std::string> featureShaderDefines;                 // set by features through SetFeatureDefine()
+	std::uint64_t shaderDefinesRevision = 1;                       // moves when shaderDefines changes, under the same mutex
+	// Guarded by shaderDefinesMutex: the loaded features' common defines as last published, and the whole list the graph's programs build with.
+	Defines featureCommonDefines;
+	DefinesPtr commonDefines = std::make_shared<const Defines>();
+	std::atomic<std::uint64_t> commonDefinesRevision{ 0 };  // moves, under the mutex, before commonDefines or imageSpaceDefines does
+	// Guarded by shaderDefinesMutex: the loaded features' ImageSpace defines as last published.
+	DefinesPtr imageSpaceDefines = std::make_shared<const Defines>();
 	std::mutex shaderDefinesMutex;
 
-	float timer = 0;
-	double smoothDrawCalls[RE::BSShader::Type::Total + 1];
-	int drawCalls[RE::BSShader::Type::Total + 1];
-
-	// Frame time tracking per shader type (in milliseconds)
-	float frameTimePerType[RE::BSShader::Type::Total + 1];        ///< Per-type frame time in milliseconds.
-	float smoothFrameTimePerType[RE::BSShader::Type::Total + 1];  ///< EMA-smoothed per-type frame time in milliseconds.
-	float smoothPresentTimeMs = 0.0f;                             ///< EMA-smoothed CPU time blocked in Present, in milliseconds.
-
-	// Timing state for per-type frame time tracking using QueryPerformanceCounter
-	LARGE_INTEGER frameTimingFrequency;
-	LARGE_INTEGER frameStartTime;
-	bool frameTimingActive = false;
-
-	/**
-	 * @brief Per-draw-call hook: updates feature state, constant buffers, and overlay.
-	 * @param a_isCompute True when the engine is setting up a compute dispatch rather than a draw.
-	 */
-	void Draw(bool a_isCompute);
-	/** @brief Accumulates per-shader-type draw call counts and frame timing for the performance overlay. */
-	void Debug();
-	/** @brief Queue loading menu edges without touching render resources. */
-	static void RegisterSceneTransitions();
-	/** @brief Drain transitions before the frame's first rendering pass. */
-	void DispatchSceneTransitions();
-	/** @brief Per-frame reset: advances timer, caches menu state, resets descriptors and frame counters. */
+	/** @brief The render frame's end, after its Present: feature resets and the render frame counter. */
 	void Reset();
 
-	/** @brief Selects sphere-normal lighting and TruePBR for the next grass draw. */
-	void SetGrassFlags(bool sphereNormal, bool pbr);
+	/** @brief Every render's start, after Renderer::Begin's work: the features' state for this render. Render thread. */
+	void BeginRender();
+
+	/** @brief CS's own engine writes, once per game update. Game thread, after the snapshot's capture. */
+	static void WriteCsEngineState();
+
+	/** @brief The shaders' Timer: game seconds at the render's presentation time, stopped while paused and never past the newest snapshot. */
+	float Timer() const;
+
 	/** @brief One-time post-D3D setup: creates resources, probes GPU caps, initializes features. */
 	void Setup();
 
@@ -114,14 +85,13 @@ public:
 	 */
 	enum class TonemapOwner : uint
 	{
-		kVanilla = 0,                ///< Vanilla ISHDR tonemap runs unmodified.
-		kPostProcessing = 1,         ///< Post Processing pipeline drives tonemapping.
-		kEffects11 = 2,              ///< Effects11 (ENB-compatible) replaces the pass entirely.
-		kPostProcessingFallback = 3  ///< ISHDR receives raw scene color after a failed Post Processing pass.
+		kVanilla = 0,         ///< Vanilla ISHDR tonemap runs unmodified.
+		kPostProcessing = 1,  ///< Post Processing pipeline drives tonemapping.
+		kEffects11 = 2        ///< Effects11 (ENB-compatible) replaces the pass entirely.
 	};
 
 	/**
-	 * @brief Resolves the tonemap owner for the current frame (cached once per frame).
+	 * @brief Resolves the tonemap owner for the current render frame (cached once per render frame, from its adopted menus).
 	 *
 	 * Effects11 wins when both features want the pass, because it applies a whole-preset
 	 * look that degrades badly when partially applied. The choice is surfaced in both
@@ -131,20 +101,14 @@ public:
 	 */
 	TonemapOwner GetTonemapOwner();
 
-	/// Publishes the tone pass result to ISHDR and HDR Display without changing frame ownership.
-	void SetPostProcessingFallback(bool fallback);
-	bool IsPostProcessingFallback() const { return postProcessingFallback; }
+	/** @brief Puts the frame's tonemap owner into the shared data ISHDR and HDR Display read, when that holds another frame's. */
+	void PublishTonemapOwner();
 
-	/** @brief Tells shaders the first-person pass is drawing, so they take absolute positions from the world eye. */
-	void SetFirstPersonView(bool firstPersonView);
+	/** @brief What GetTonemapOwner gives this frame, for a reader earlier in the frame: caches nothing and tells no feature. */
+	TonemapOwner PeekTonemapOwner() const;
 
-	/**
-	 * @brief Dispatches the HDR tonemap pass to the resolved owner.
-	 * @param a_input Render target holding the scene color to tonemap.
-	 * @param a_output Render target receiving the tonemapped result.
-	 * @return True if the vanilla pass was fully replaced and must not be invoked.
-	 */
-	bool HandlePostProcessing(RE::RENDER_TARGET a_input, RE::RENDER_TARGET a_output);
+	/** @brief The owner with these menus open. Caches nothing and tells no feature; the snapshot capture asks with the menus it captured. */
+	TonemapOwner TonemapOwnerFor(bool a_mainOrLoadingOpen) const;
 
 	/**
 	 * @brief Loads settings: the code's defaults, then enabled Baseline packs, then the user's edits
@@ -152,8 +116,8 @@ public:
 	 * @param a_allowReload If true, retries once after a parse error.
 	 */
 	void Load(bool a_allowReload = true);
-	/** @brief Writes the user's edits and the core settings to SettingsUser.json. */
-	void Save();
+	/** @brief Writes the user's edits and the core settings to SettingsUser.json. @return False when that failed, which is logged. */
+	bool Save();
 	/**
 	 * @brief Writes every feature's code defaults to FeatureDefaults.json, for reference.
 	 * @return The written file, or an empty path if the write failed.
@@ -261,6 +225,12 @@ public:
 	}
 
 	/**
+	 * @brief Whether the user's file or an enabled Baseline pack holds this setting, also when its value is the code's default.
+	 * @param key The setting's name at the top of the feature's settings.
+	 */
+	bool IsSettingChosen(Feature* feature, const std::string& key) const;
+
+	/**
 	 * @brief A feature's code defaults, captured on the first load before any settings layer applies.
 	 * @param featureName The feature's GetName().
 	 * @return Null before the first load or when the feature has no settings.
@@ -276,20 +246,6 @@ public:
 
 	/** @brief Loads the active theme preset from the menu settings. */
 	void LoadTheme();
-	/** @brief No-op kept for backward compatibility; theme is now saved with user settings. */
-	void SaveTheme();
-
-	/**
-	 * @brief Validates the disk shader cache against all loaded features.
-	 * @param a_ini The cache INI to validate against.
-	 * @return True if all feature cache entries are still valid.
-	 */
-	bool ValidateCache(CSimpleIniA& a_ini);
-	/**
-	 * @brief Writes each feature's cache metadata into the disk cache INI.
-	 * @param a_ini The cache INI to write into.
-	 */
-	void WriteDiskCacheInfo(CSimpleIniA& a_ini);
 
 	/**
 	 * @brief Sets the global log level and flushes on that level.
@@ -303,23 +259,25 @@ public:
 	 * @param defines Semicolon-separated define string (e.g. "FOO=1;BAR=2").
 	 */
 	void SetDefines(std::string defines);
-	std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> GetDefines();
+	/** @brief Adds or removes a feature's own define, which has no value and is not saved or shown in the user's Shader Defines setting. */
+	void SetFeatureDefine(std::string_view name, bool enabled);
+	/** @brief The defines every shader compiles with: the user's, then the feature defines the user did not set. */
+	DefinesPtr GetDefines();
+	/** @brief Any thread. Moves each time GetDefines() changes, and only then. Graph programs of an earlier revision are built again. */
+	std::uint64_t GetDefinesRevision();
+	/** @brief Any thread. What every graph program compiles with after its own defines: GetDefines(), then the features' common defines. */
+	DefinesPtr GetCommonDefines();
+	/** @brief Any thread. Moves each time GetCommonDefines() or GetImageSpaceDefines() changes, before a build can read the new list. */
+	std::uint64_t GetCommonDefinesRevision() const { return commonDefinesRevision.load(std::memory_order_acquire); }
+	/** @brief Any thread. The loaded features' defines for ImageSpace shaders. A graph program takes them with CommonDefines::kImageSpaceFeatures. */
+	DefinesPtr GetImageSpaceDefines();
+	/**
+	 * @brief Render owner. Collects the loaded features' common and ImageSpace defines, which builds read on other threads. Whoever changes a
+	 * value they follow publishes, then reloads the shaders (ShaderCache::Reload does both).
+	 */
+	void PublishCommonDefines();
 	/** @brief Returns a copy of the normalized define string; safe to call from any thread. */
 	std::string GetDefinesString();
-
-	/**
-	 * @brief Checks whether the given shader type is enabled.
-	 * @param a_type The type of shader to check.
-	 * @return True if the shader type is enabled.
-	 */
-	bool ShaderEnabled(const RE::BSShader::Type a_type);
-
-	/**
-	 * @brief Checks whether the given shader is enabled.
-	 * @param a_shader The shader to check.
-	 * @return True if the shader is enabled.
-	 */
-	bool IsShaderEnabled(const RE::BSShader& a_shader);
 
 	/**
 	 * @brief Checks whether developer mode is active.
@@ -337,26 +295,18 @@ public:
 	 */
 	void ModifyRenderTarget(RE::RENDER_TARGETS::RENDER_TARGET a_targetIndex, RE::BSGraphics::RenderTargetProperties& a_properties);
 
-	/** @brief Allocates constant buffers, Tracy context, and profiler resources. */
+	/** @brief Sizes FeatureData and starts the profiler. */
 	void SetupResources();
 
-	/**
-	 * @brief Logs per-format support for D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD.
-	 *
-	 * We perform typed UAV loads on a number of non-guaranteed formats; on GPUs
-	 * that lack TypedUAVLoadAdditionalFormats those reads return undefined data.
-	 * Called once at startup; emits one info line per supported format and one
-	 * warn line per unsupported format with the feature that needs it.
-	 */
-	void CheckTypedUAVLoadSupport();
 	/**
 	 * @brief Strips and rewrites shader descriptor bits for Community Shaders' pipeline.
 	 * @param a_shader The shader being compiled.
 	 * @param a_vertexDescriptor Vertex descriptor flags (modified in place).
 	 * @param a_pixelDescriptor Pixel descriptor flags (modified in place).
-	 * @param a_forceDeferred If true, forces the Deferred flag regardless of current pass.
+	 * @param a_deferred Whether the draw is the deferred pass's, which sets the Deferred flag.
 	 */
-	void ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescriptor, uint& a_pixelDescriptor, bool a_forceDeferred = false);
+	void ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescriptor, uint& a_pixelDescriptor, bool a_deferred = false);
+	void ModifyShaderLookup(RE::BSShader::Type a_shaderType, uint& a_vertexDescriptor, uint& a_pixelDescriptor, bool a_deferred = false);
 
 	/**
 	 * @brief Pixel descriptor bits a shader type reads at runtime although they also take part in the lookup.
@@ -364,60 +314,19 @@ public:
 	 */
 	[[nodiscard]] static uint32_t GetRuntimePixelBits(const RE::BSShader& a_shader);
 
-	/** @brief Whether perf events reach a consumer: an attached capture tool, a connected Tracy client, or an Nsight Perf pass. */
-	[[nodiscard]] bool PerfEventsConsumed() const;
-	/** @brief Whether Frame Annotations' per-draw events are worth building: the setting is on and consumed. */
-	[[nodiscard]] bool AnnotateDraws() const { return frameAnnotations && PerfEventsConsumed(); }
-	/** @brief Opens a named GPU performance event (D3D annotation + Tracy zone). */
-	void BeginPerfEvent(std::string_view title);
-	/** @brief Closes the most recent GPU performance event. */
-	void EndPerfEvent();
-	/** @brief Inserts a single-point GPU performance marker. */
-	void SetPerfMarker(std::string_view title);
-
 	/** @brief Converts and stores the GPU adapter description from wide string. */
 	void SetAdapterDescription(const std::wstring& description);
 
-	bool frameAnnotations = false;
+	/// Size limit of the shader store in MB. It applies at startup, and never evicts what recent starts used.
+	/// Atomic: written from the UI thread.
+	std::atomic<uint32_t> shaderStoreMaxMB{ 4096 };
+	static constexpr uint32_t kShaderStoreMinMB = 512;
+	static constexpr uint32_t kShaderStoreMaxMB = 32768;
 
-	// Pass D3DCOMPILE_PARTIAL_PRECISION to fxc. With explicit min16float types this is
-	// mostly belt-and-braces in SM5, but it lets the compiler downgrade unmarked float
-	// ops to FP16 where it can prove safety. On by default; toggle off when reversing
-	// shaders or chasing a precision bug.
-	// Atomic: written from the UI thread, read from compilation pool workers.
-	std::atomic_bool enablePartialPrecision{ false };
-
-	// Pass D3DCOMPILE_AVOID_FLOW_CONTROL to fxc. Forces the compiler to flatten branches
-	// into predicated ops instead of using dynamic flow control. Can win on uniform-branch
-	// or short-body branches; can lose on long divergent branches that vanilla flow
-	// control would skip. Transient (session-only); not saved to config because the
-	// right setting depends on the current scene/work, not the user.
-	// Atomic: written from the UI thread, read from compilation pool workers.
-	std::atomic_bool enableAvoidFlowControl{ false };
-
-	// Keep compiled shaders in Data/ShaderCache/ContentStore, keyed by their preprocessed source and
-	// compile inputs, so a cache wipe or plugin update restores unchanged shaders instead of recompiling.
-	// Atomic: written from the UI thread, read from compilation pool workers.
-	std::atomic_bool enableContentStore{ true };
-	/// Size limit of the persistent shader store in MB; least recently used shaders beyond it are evicted.
-	std::atomic<uint32_t> contentStoreMaxMB{ 1024 };
-	static constexpr uint32_t kContentStoreMinMB = 512;
-	static constexpr uint32_t kContentStoreMaxMB = 32768;
-
-	uint lastVertexDescriptor = 0;
-	uint lastPixelDescriptor = 0;
-	uint modifiedVertexDescriptor = 0;
-	uint modifiedPixelDescriptor = 0;
-	uint lastModifiedVertexDescriptor = 0;
-	uint lastModifiedPixelDescriptor = 0;
-	uint lastExtraDescriptor = 0;
-	uint lastExtraFeatureDescriptor = 0;
-
-	/**
-	 * Updates Lighting shader permutation state from the current render pass.
-	 * @param a_pass The Lighting render pass whose blend state should be inspected.
-	 */
-	void UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass);
+	/// The game thread's update-rate cap, in updates per second; 0 is uncapped.
+	/// Atomic: written from the UI thread, read on the game thread.
+	std::atomic<uint32_t> updateRateCap{ 60 };
+	static constexpr uint32_t kUpdateRateCapMax = 1000;
 
 	/** @brief Bitflags describing extra shader-specific properties. */
 	enum class ExtraShaderDescriptors : uint32_t
@@ -435,11 +344,10 @@ public:
 		IsAurora = 1 << 10,
 		IsMoon = 1 << 11,
 		ProjectedTextureIsSRGB = 1 << 12,
-		GrassPBR = 1 << 13,
+		Forward = 1 << 13,  ///< DCLF draw of the engine's blended pass, whose second target takes the color
 		IsSecunda = 1 << 14,
-		WaterFlowmapAtlas = 1 << 15,  ///< Water draw whose ObjectUV and CellTexCoordOffset hold Unified Water flowmap atlas values
-		HairNormalFlow = 1 << 16,     ///< Hair normal map holds the normal xy in RG and the flow xy in BA (HairSpecular)
-		LeafCards = 1 << 17,          ///< Tree-animated or free-standing two-sided shape: leaf cards when it is also alpha-tested
+		HairNormalFlow = 1 << 16,  ///< Hair normal map holds the normal xy in RG and the flow xy in BA (HairSpecular)
+		LeafCards = 1 << 17,       ///< Tree-animated or free-standing two-sided shape: leaf cards when it is also alpha-tested
 	};
 
 	/** @brief Bitflags describing extra feature-specific properties related to terrain displacement and material models. */
@@ -452,22 +360,25 @@ public:
 		THLand4HasDisplacement = 1 << 4,
 		THLand5HasDisplacement = 1 << 5,
 		ETMaterialModel = 0b111 << 6,
-		THLandHasDisplacement = 1 << 9,
-		TVMeshVariation = 1 << 10,
-		TerrainNoBlend = 1 << 11
+		THLandHasDisplacement = 1 << 9
 	};
 
-	bool inWorld = false;
-	bool worldRenderedThisFrame = false;  // Main_RenderWorld ran this frame; Reset() clears it after Present
 	bool activeReflections = false;
 
-	// Cached menu open states, updated once per frame in Reset().
-	// Avoids repeated IsMenuOpen calls (each constructs a BSFixedString).
+	// The adopted snapshot's menu states, set at each render frame's Begin (AdoptMenus).
 	bool isMainMenuOpen = false;
 	bool isLoadingMenuOpen = false;
 	bool isMapMenuOpen = false;
 	bool isStatsMenuOpen = false;
 	bool flatWorldMapLoaded = false;  ///< FlatMapMarkersSSE is loaded, which flat world map mods (e.g. FWMF) rely on
+	/** @brief Takes the render frame's menu states from its adopted snapshot. Renderer::Begin, after the adoption. */
+	void AdoptMenus(const Snapshot::MenuStates& a_menus)
+	{
+		isMainMenuOpen = a_menus.main;
+		isLoadingMenuOpen = a_menus.loading;
+		isMapMenuOpen = a_menus.map;
+		isStatsMenuOpen = a_menus.stats;
+	}
 	/** @brief The map menu is open while a flat world map mod is installed. */
 	bool IsFlatWorldMapOpen() const { return isMapMenuOpen && flatWorldMapLoaded; }
 	/**
@@ -476,97 +387,69 @@ public:
 	 */
 	bool IsMainOrLoadingMenuOpen() const { return isMainMenuOpen || isLoadingMenuOpen; }
 	/**
-	 * @brief Checks whether the main menu or loading menu is open, querying the UI if provided.
-	 * @param ui Pointer to the UI manager; if non-null, performs live menu checks as a fallback.
+	 * @brief Checks whether the main menu or loading menu is open. Any thread.
+	 * @param ui Pointer to the UI manager; if non-null, also checks the menu event flags, which can be ahead of the cached ones.
 	 * @returns true if the main menu or loading menu is open, false otherwise.
 	 */
 	bool IsMainOrLoadingMenuOpen(RE::UI* ui) const
 	{
 		return IsMainOrLoadingMenuOpen() ||
-		       (ui && (ui->IsMenuOpen(RE::MainMenu::MENU_NAME) || ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME)));
+		       (ui && (Util::MenuState::Open(Util::MenuState::Menu::Main) || Util::MenuState::Open(Util::MenuState::Menu::Loading)));
 	}
 	/** @brief Full-screen menus drawing their own art, which must not be graded by post-process effects. */
 	bool IsFullScreenMenuOpen() const { return IsMainOrLoadingMenuOpen() || isMapMenuOpen || isStatsMenuOpen; }
-	/** @brief The main menu, a loading screen or the flat world map is open. */
-	bool IsMainLoadingOrFlatMapOpen() const { return IsMainOrLoadingMenuOpen() || IsFlatWorldMapOpen(); }
-	/** @brief Gameplay is paused or suspended behind a menu. Cached menus are kept explicit in case a mod clears kPausesGame. */
-	bool IsPausedOrMenuOpen(RE::UI* ui) const
-	{
-		return (ui && ui->GameIsPaused()) || IsMainOrLoadingMenuOpen(ui) || isMapMenuOpen;
-	}
 
 	/**
-	 * @brief Updates the shared constant buffer data based on world state and rendering pass.
-	 * @param a_inWorld Whether the camera is in world space.
-	 * @param a_prepass Whether this is a prepass rendering phase.
+	 * @brief Fills the shared constants. The first call of a render makes them whole; the later ones write only what changes within a
+	 * render (UpdateLateSharedData, and UpdateLateBlocks in FeatureBuffer.cpp). A function of the adopted snapshot's core block
+	 * (Snapshot::CoreFrame), CS settings and render state: it reads no engine object.
+	 * @param a_inWorld Whether the main world view renders (fills the water tiles and the post-water composite flag).
 	 */
-	void UpdateSharedData(bool a_inWorld, bool a_prepass);
-	/**
-	 * @brief Updates sky shader permutation based on the current render pass.
-	 * @param a_pass The render pass to inspect.
-	 */
-	void UpdateSkyShaderPermutation(RE::BSRenderPass* a_pass);
-	/**
-	 * @brief Flags effect shader passes that draw the aurora (sky objects under the sky's aurora root).
-	 * @param a_pass The render pass to inspect.
-	 */
-	void UpdateEffectShaderPermutation(RE::BSRenderPass* a_pass);
+	void UpdateSharedData(bool a_inWorld);
+
+	/** @brief SharedData::BufferDim as it stands now: the render size for native's world before the upscale, the display size otherwise. */
+	float4 SharedBufferDim();
+
+	/** @brief Puts SharedBufferDim into the shared data, for the passes after the upscale. Render thread. */
+	void RefreshBufferDim();
+	/** @brief Sets the sky bits of the permutation. The geometry is only a key and is not read. */
+	void UpdateSkyShaderPermutation(std::uint32_t a_skyObjectType, const void* a_geometry);
 	/**
 	 * @brief Checks whether directional shadows are available for the current scene.
 	 * @returns true if directional shadows are present, false otherwise.
 	 */
 	bool HasDirectionalShadows() const;
 
+	/** @brief Permutation.hlsli's block (Permutation, b4). */
 	struct PermutationCB
 	{
 		uint VertexShaderDescriptor;
 		uint PixelShaderDescriptor;
 		uint ExtraShaderDescriptor;
 		uint ExtraFeatureDescriptor;
-
-		float EffectRadius;
-		uint BaseTextureIsWorking;
-		uint RenderToUI;
-		// Model-space height of the grass mesh being drawn, for root-to-tip canopy occlusion.
-		float GrassCanopyHeight;
-
-		// Extended Materials height pyramid slices of the draw's height sources, two 16-bit
-		// slices per element (ExtendedMaterials::PrepareHeightPyramids).
-		uint HeightPyramidSlices[4];
-
-		// Interior Sun window glow scale for the current lighting draw; 1 leaves emittance unchanged.
-		float MaterialEmissiveMultiplier = 1.0f;
-		float PerShaderPadding[3]{};
-
-		bool operator==(const PermutationCB& other) const
-		{
-			return VertexShaderDescriptor == other.VertexShaderDescriptor &&
-			       PixelShaderDescriptor == other.PixelShaderDescriptor &&
-			       ExtraShaderDescriptor == other.ExtraShaderDescriptor &&
-			       ExtraFeatureDescriptor == other.ExtraFeatureDescriptor &&
-			       EffectRadius == other.EffectRadius && BaseTextureIsWorking == other.BaseTextureIsWorking && RenderToUI == other.RenderToUI &&
-			       GrassCanopyHeight == other.GrassCanopyHeight &&
-			       std::equal(std::begin(HeightPyramidSlices), std::end(HeightPyramidSlices), std::begin(other.HeightPyramidSlices)) &&
-			       MaterialEmissiveMultiplier == other.MaterialEmissiveMultiplier;
-		}
 	};
 	STATIC_ASSERT_ALIGNAS_16(PermutationCB);
-
-	std::unique_ptr<ConstantBuffer> permutationCB;
+	static_assert(sizeof(PermutationCB) == 16);
 
 	using SharedDataCB = ::SharedDataCB;
 
-	std::unique_ptr<ConstantBuffer> sharedDataCB;
-	std::unique_ptr<ConstantBuffer> featureDataCB;
+	/** @brief SharedData as UpdateSharedData last filled it. Its readers copy it into buffers of their own. */
+	SharedDataCB lastSharedData{};
+
+	/** @brief FeatureData as UpdateSharedData last filled it, read as lastSharedData is. */
+	std::vector<std::byte> lastFeatureData;
+	/** @brief FeatureData's size, fixed at build time. */
+	std::uint32_t featureDataBytes = 0;
 
 	PermutationCB permutationData{};
-	PermutationCB permutationDataPrevious{};
-
-	Util::FrameChecker frameChecker;
-	/// Resets the Active Shaders counts once per frame; separate from frameChecker, which only ticks while the performance overlay shows.
-	Util::FrameChecker shaderTrackingFrameChecker;
 	void RequestHistoryReset() { historyResetFrame = frameCount + 1u; }
-	bool ShouldResetHistory() const { return frameCount == historyResetFrame; }
+	/** @brief The render frame resets temporal histories: a requested reset, a snapshot event that breaks them, or the game's TAA reset. */
+	bool ShouldResetHistory() const;
+	/**
+	* @brief How many render frames have reset temporal histories, this one included. A history written at another count is from before a
+	* break, also when its producer did not run in that frame. Render owner.
+	*/
+	std::uint32_t HistoryBreaks();
 
 	uint frameCount = 0;
 	// Frozen for all views/passes in a frame, including reflection rendering.
@@ -578,11 +461,6 @@ public:
 	// instead of touching frameCount directly to avoid a data race.
 	std::atomic<uint32_t> frameCountAtomic{ 0 };
 
-	// Skyrim constants
-	D3D_FEATURE_LEVEL featureLevel;
-
-	TracyD3D11Ctx tracyCtx = nullptr;  // Tracy context
-
 	void ClearDisabledFeatures();
 	bool SetFeatureDisabled(const std::string& featureName, bool isDisabled);
 	bool IsFeatureDisabled(const std::string& featureName);
@@ -590,76 +468,11 @@ public:
 	void SetFeatureFavorite(const std::string& featureName, bool isFavorite);
 	bool IsFeatureFavorite(const std::string& featureName);
 
-	bool useFrameAnnotations = false;
-
-	// --- Utility Methods ---
-	/**
-	 * @brief Gets the total smoothed draw calls from the global state
-	 * @return Total number of draw calls as float
-	 */
-	float GetTotalSmoothedDrawCalls() const;
-
-	/**
-	 * @brief Base helper that iterates through valid shader types (excluding None and Total)
-	 * @param callback Function to call for each valid shader type with parameters: (type, typeIndex, classIndex)
-	 */
-	template <typename Callback>
-	static void ForEachValidShaderType(Callback callback)
-	{
-		for (auto type : magic_enum::enum_values<RE::BSShader::Type>()) {
-			if (type == RE::BSShader::Type::None || type == RE::BSShader::Type::Total)
-				continue;
-			int typeIndex = magic_enum::enum_integer(type);
-			int classIndex = typeIndex - 1;
-			callback(type, typeIndex, classIndex);
-		}
-	}
-
-	/**
-	 * @brief Iterates through valid shader types with performance metrics
-	 * @param callback Function to call for each shader type with parameters: (type, typeIndex, drawCalls, frameTime, percent, costPerCall)
-	 */
-	template <typename Callback>
-	static void ForEachShaderTypeWithMetrics(Callback callback)
-	{
-		ForEachValidShaderType([&](auto type, int typeIndex, [[maybe_unused]] int classIndex) {
-			float drawCalls = static_cast<float>(GetSingleton()->smoothDrawCalls[typeIndex]);
-			float frameTime = static_cast<float>(GetSingleton()->smoothFrameTimePerType[typeIndex]);
-			float percent = (frameTime > 0.0f && GetSingleton()->smoothFrameTimePerType[magic_enum::enum_integer(RE::BSShader::Type::Total)] > 0.0f) ?
-			                    (frameTime / GetSingleton()->smoothFrameTimePerType[magic_enum::enum_integer(RE::BSShader::Type::Total)] * 100.0f) :
-			                    0.0f;
-			float costPerCall = (drawCalls > 0.0f) ? (frameTime / drawCalls) : 0.0f;
-			callback(type, typeIndex, drawCalls, frameTime, percent, costPerCall);
-		});
-	}
-
-	/**
-	 * @brief Iterates through valid shader types with class indices for UI operations
-	 * @param callback Function to call for each shader type with parameters: (type, classIndex)
-	 */
-	template <typename Callback>
-	static void ForEachShaderTypeWithIndex(Callback callback)
-	{
-		ForEachValidShaderType([&](auto type, [[maybe_unused]] int typeIndex, int classIndex) {
-			callback(type, classIndex);
-		});
-	}
-
 	std::unordered_map<std::string, bool> disabledFeatures;
 	std::unordered_map<std::string, bool> favoriteFeatures;
 	std::mutex m_mutex;
 
-	inline ~State()
-	{
-#ifdef TRACY_ENABLE
-		if (tracyCtx)
-			TracyD3D11Destroy(tracyCtx);
-#endif
-	}
-
 private:
-	Util::FrameChecker sceneTransitionFrame;
-
 	/// The code's defaults, captured on the first load; the bottom settings layer.
 	nlohmann::json defaultSettings;
 	/// Per feature (keyed by GetName()): defaults with the enabled Baseline packs applied. The user's
@@ -674,6 +487,8 @@ private:
 	/// Per feature: the edits SettingsUser.json holds, kept for features that are not loaded so a save
 	/// carries them over untouched.
 	std::unordered_map<std::string, nlohmann::json> userFeatureEdits;
+	/// Per feature: edits the user handed back to the layers since the last save or load. The next save drops them.
+	std::unordered_map<std::string, Util::Settings::ReleasedEdits> releasedFeatureEdits;
 
 	/** @brief Defaults with the enabled Baseline packs applied, for one feature. */
 	nlohmann::json BuildFeatureBase(Feature* feature);
@@ -681,6 +496,8 @@ private:
 	nlohmann::json DiffFromFeatureBase(const std::string& featureName, const nlohmann::json& current) const;
 	/** @brief Strips a config to user edits; returns them for Save to commit. */
 	std::unordered_map<std::string, nlohmann::json> KeepOnlyUserEdits(nlohmann::json& settings) const;
+	/** @brief A loaded feature's edits to save: what differs from its base and what the user's file already holds, less the released edits. */
+	nlohmann::json FeatureEditsToSave(const std::string& featureName, const nlohmann::json& current) const;
 
 	/** @brief Writes the sections that are not feature settings; the caller holds m_mutex. */
 	void SaveCoreToJson(nlohmann::json& settings);
@@ -695,13 +512,28 @@ private:
 	/// GetName() of each feature whose settings differ from the last save or load.
 	std::unordered_set<std::string> changedFeatures;
 	bool coreSettingsChanged = false;
+	bool featuresSetUp = false;  ///< The loaded features have their resources: no other feature can start before a restart.
+
+	/** @brief Rebuilds shaderDefines from the user's and the feature defines; the caller holds shaderDefinesMutex. */
+	void PublishShaderDefines();
+	/** @brief Makes commonDefines from shaderDefines and featureCommonDefines; the caller holds shaderDefinesMutex. */
+	void JoinCommonDefines();
 	/// The core sections as last saved or loaded; partial saves patch it.
 	nlohmann::json savedCore;
 
 	std::optional<TonemapOwner> tonemapOwner;
-	bool postProcessingFallback = false;
-	inline static SharedDataCB sharedData{};
+	Snapshot::RenderTick tonemapOwnerFrame;  // the render frame tonemapOwner was resolved in
+	/** @brief lastSharedData for a new render, but the late fields. */
+	void MakeSharedData();
+	/**
+	 * @brief The fields that differ between a render's points: the target size and what upscaling and TAA read (the upscale comes between
+	 * the world and the UI), and the water cells and the water composite, which only the world has.
+	 */
+	void UpdateLateSharedData(bool a_inWorld);
+	std::uint64_t sharedDataRender = UINT64_MAX;  // the FrameClock frame MakeSharedData last ran in
+	float terrainBiasEase = 0.0f;                 // ExtendedMaterials::TerrainBiasEase in that frame
 	uint historyResetFrame = UINT_MAX;
-	winrt::com_ptr<ID3DUserDefinedAnnotation> pPerf;
-	std::mutex statsMutex;
+	uint historyBreakFrame = UINT_MAX;  // the frame historyBreaks last counted
+	std::uint32_t historyBreaks = 0;
 };
+#pragma warning(pop)
