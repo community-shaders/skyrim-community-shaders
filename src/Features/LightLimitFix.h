@@ -515,6 +515,7 @@ struct LightLimitFix : OverlayFeature
 	static constexpr uint8_t kNoRoomNumber = 0xFF;
 	eastl::hash_map<RE::NiNode*, uint8_t> roomNodes;      // each room a light reaches, by its number (kept while a light reaches it)
 	eastl::hash_map<RE::NiNode*, uint8_t> nextRoomNodes;  // reused scratch; never invalidates the published mapping
+	std::size_t nextRoomNumber = 0;                       // where the search for a free number starts
 	std::uint64_t roomMapGeneration = 0;
 
 	/** @brief The room a_object is under, or null. Reads the engine, on the game thread. */

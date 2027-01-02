@@ -810,8 +810,9 @@ void LightLimitFix::UpdateLights()
 	for (const auto& captured : prepared.pointLights->lights)
 		addLight(captured);
 	// A room keeps its number while any light reaches it. DCLF's objects carry the number from its copy of this map, which reaches
-	// their draws a few frames late: a renumbered room would gate them as another room until then. A newly reached room takes the
-	// lowest free number. The shader's room flags hold 128 rooms: a room past them has no number, and its objects are not gated (-1).
+	// their draws a few frames late: a renumbered room would gate them as another room until then. So a newly reached room takes the
+	// next free number in a circle, which leaves the one a room just gave up for last. The shader's room flags hold 128 rooms: a room
+	// past them has no number, and its objects are not gated (-1).
 	{
 		std::bitset<kRoomNumbers> taken;
 		for (auto& [node, number] : nextRoomNodes)
@@ -819,16 +820,20 @@ void LightLimitFix::UpdateLights()
 				number = kept->second;
 				taken.set(number);
 			}
-		std::size_t free = 0;
+		std::size_t tried = 0;
 		for (auto& [node, number] : nextRoomNodes) {
 			if (number != kNoRoomNumber)
 				continue;
-			while (free < kRoomNumbers && taken.test(free))
-				++free;
-			if (free == kRoomNumbers)
+			while (tried < kRoomNumbers && taken.test(nextRoomNumber)) {
+				nextRoomNumber = (nextRoomNumber + 1) % kRoomNumbers;
+				++tried;
+			}
+			if (tried == kRoomNumbers)
 				break;
-			number = static_cast<uint8_t>(free);
-			taken.set(free);
+			number = static_cast<uint8_t>(nextRoomNumber);
+			taken.set(nextRoomNumber);
+			nextRoomNumber = (nextRoomNumber + 1) % kRoomNumbers;
+			++tried;
 		}
 		for (auto it = nextRoomNodes.begin(); it != nextRoomNodes.end();) {
 			if (it->second == kNoRoomNumber)
