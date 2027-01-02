@@ -229,6 +229,10 @@ void Profiler::CollectResults()
 		if (hr != S_OK)
 			break;
 
+		// AMD's driver can return the disjoint query before the GPU has finished the passes
+		if (UINT64 last = 0; frame.activeCount && context->GetData(frame.timers[frame.activeCount - 1].end.get(), &last, sizeof(last), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+			break;
+
 		readFrame = (readFrame + 1) % kFrameLatency;
 		pendingFrames--;
 		collected = true;
