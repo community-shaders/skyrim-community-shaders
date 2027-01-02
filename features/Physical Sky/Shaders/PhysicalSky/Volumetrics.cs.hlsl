@@ -9,23 +9,75 @@
 #endif
 #define PS_SKY_SAMPLERS
 #define PS_PREPASS_RSRCS
-#define PS_NO_RSRCS
 #define OMIT_PS_NAMESPACE
 #ifdef CLOUD_AP_SHADOW
 #	define PS_ENABLE_DIRLIGHT_TRANSMITTANCE
 #	define PS_LINEAR_SHADOW_SAMPLER
-#	define AP_DIRECT_SHADOW_REGISTER t7
-#	define TERRAIN_SHADOW_REGISTER t36
-#	define CLOUD_SHADOW_REGISTER t37
 #endif
-Texture3D<float> TexShadowVolume : register(t14);
+
+// Every program of this file has one push block, and reads the other handles from the table in CloudTableList.hlsli.
+#define ORG_SHARED_CONSTANTS
+#define ORG_HEADER_RESOURCES
+#define PS_CLOUD_TRANSPORT_EXTERN
+#include "Common/ConstantFields.hlsli"
+#include "Common/OrgResources.hlsli"
+#include "PhysicalSky/CloudConstants.hlsli"
+#include "PhysicalSky/CloudTableList.hlsli"
+
+// 25 words, or 24 with CLOUD_CONSTANT_TABLE. Each latch is a handle and a byte offset, and a constant buffer view is one handle.
+// CloudDispatch is one uint4 (StormScreenRect, or VoxelScreenRect in the voxel view). The last four latches are arrays packed at
+// their strides: 1840, 16, 96 and 32 bytes. Every program lists all of them, read or not.
+#if defined(CLOUD_CONSTANT_TABLE)
+#	define PHYSSKY_CLOUD_TABLE_ENTRY(X) X(CBUFFER, PhysSkyCloudTable, CloudTable, 0)
+#else
+#	define PHYSSKY_CLOUD_TABLE_ENTRY(X) X(LATCH, PhysSkyCloudTable, CloudTable, 0)
+#endif
+#define PHYSSKY_CLOUD_PUSH(X)                                               \
+	X(SHARED, ConstantBuffer, Shared, 0)                                    \
+	PHYSSKY_CLOUD_TABLE_ENTRY(X)                                            \
+	X(EXTERN, CloudConstantsData, CloudConstants, 1)                        \
+	X(EXTERN_LATCH, CloudDispatchData, CloudDispatch, 3)                    \
+	X(EXTERN_LATCH, CloudAmbientVolumeData, CloudAmbientVolumeConstants, 2) \
+	X(EXTERN_LATCH, CloudStormData, StormInstanceConstants, 0)              \
+	X(EXTERN_LATCH, VoxelLightingData, VoxelLightingUpdate, 4)              \
+	X(EXTERN_LATCH, DirectionalShadowLightData, ApShadowLight, 98)          \
+	X(EXTERN_LATCH, CloudStormData, CloudStorms, 57)                        \
+	X(EXTERN_LATCH, float4, LocalNdfWeights, 35)                            \
+	X(EXTERN_LATCH, VoxelCloudData, VoxelClouds, 77)                        \
+	X(EXTERN_LATCH, LightningSegment, LightningSegments, 94)
+
+#define PHYSSKY_CLOUD_TABLE_FIELD(D, N) uint OrgHandle_##N;
+struct PhysSkyCloudTable
+{
+	PHYSSKY_CLOUD_TABLE(PHYSSKY_CLOUD_TABLE_FIELD)
+};
+#undef PHYSSKY_CLOUD_TABLE_FIELD
+ORG_PUSH_BLOCK(PHYSSKY_CLOUD_PUSH(ORG_HANDLE))
+PHYSSKY_CLOUD_TABLE_ENTRY(ORG_RESOURCE)
+#if defined(CLOUD_CONSTANT_TABLE)
+#	define PHYSSKY_CLOUD_TABLE_STATIC(D, N) static uint OrgHandle_##N = ORG_CB(CloudTable).OrgHandle_##N;
+#else
+#	define PHYSSKY_CLOUD_TABLE_STATIC(D, N) static uint OrgHandle_##N = CloudTable.OrgHandle_##N;
+#endif
+PHYSSKY_CLOUD_TABLE(PHYSSKY_CLOUD_TABLE_STATIC)
+#undef PHYSSKY_CLOUD_TABLE_STATIC
+
+#define PHYSSKY_CLOUD_LATCH(N) static ByteAddressBuffer OrgLatch_##N = ResourceDescriptorHeap[OrgHandle_##N];
+PHYSSKY_CLOUD_LATCH(StormInstanceConstants)
+PHYSSKY_CLOUD_LATCH(CloudStorms)
+PHYSSKY_CLOUD_LATCH(LocalNdfWeights)
+PHYSSKY_CLOUD_LATCH(VoxelClouds)
+PHYSSKY_CLOUD_LATCH(LightningSegments)
+#undef PHYSSKY_CLOUD_LATCH
+
+ORG_HEADER_SRV(Texture3D<float>, TexShadowVolume, 14)
 #include "Common/FlareOcclusion.hlsli"
+#include "Common/PhysicalSky/CloudGeometry.hlsli"
+#include "Common/PhysicalSky/Common.hlsli"
+#include "Common/PhysicalSky/Lightning.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
-#include "PhysicalSky/CloudGeometry.hlsli"
 #include "PhysicalSky/CloudMotion.hlsli"
 #include "PhysicalSky/CloudNoise.hlsli"
-#include "PhysicalSky/Common.hlsli"
-#include "PhysicalSky/Lightning.hlsli"
 #ifdef CLOUD_AP_SHADOW
 #	include "PhysicalSky/ApShadow.hlsli"
 #endif
@@ -42,7 +94,7 @@ float DecodeCloudDepth(float encodedDepth)
 	return encodedDepth * 1000.0 * GAME_UNITS_PER_METER;
 }
 
-SamplerState TileableSampler : register(s2);
+ORG_HEADER_SAMPLER(SamplerState, TileableSampler, 2)
 #define TransmittanceSampler SampTr
 #define SkyViewSampler SampSv
 
@@ -56,128 +108,56 @@ struct CloudLayer
 
 struct VolumetricCloudData
 {
-	float rayMarchRange;
-	float shadowVolumeRange;
-	float marchStepScale;
-	uint cloudFrameIndex;
-
-	float2 rcpFrameDim;
-	float2 activeFrameDim;
-	float2 lowFrameDim;
-	float2 previousFrameDim;
-
-	float3 dirlightDir;
-	float bottomZ;
-	float3 previousCamera;
-	float planetRadius;
-
-	float lowestCloudAltitude;
-	float highestCloudAltitude;
-	float lowCloudBaseAltitude;
-	float lowCloudTopAltitude;
-
-	float lowCloudTraceBottomAltitude;
-	float lowCloudTraceTopAltitude;
-	float cloudCurvatureRadius;
-	float cloudEvolutionDelta;
-
-	float shadowVolumeBottom;
-	float shadowVolumeTop;
-	uint historyValid;
-	uint cirrusEnabled;
-
-	float2 lowNdfFrequency;
-	float2 noiseWindOffset;
-	float2 cloudWindDelta;
-	float2 cloudShapeShear;
-	float2 previousShapeShear;
-	float2 cirrusWindOffset;
-
-	float2 cirrusWindDelta;
-	float cirrusAltitude;
-	float cirrusUvInvSize;
-
-	float cirrusDensityScale;
-	float cirrusLightThickness;
-	float phaseForwardG;
-	float phaseBackwardG;
-
-	float lowDensityScale;
-	float coverageBottomPower;
-	float coverageHeightRange;
-	float bottomDensityPower;
-
-	float bottomDensityWidth;
-	float topExpansion;
-	float scatterDensityThreshold;
-	float scatterDensityPower;
-
-	float cloudLightingScale;
-	float sunExtinction;
-	float viewExtinction;
-	float ambientStrength;
-
-	float msAlbedo;
-	float msStrength;
-	float msBoundaryWidth;
-	float msTransportExtinction;
-
-	float4 cloudEvolution;
-	row_major float4x4 previousViewProj;
-
-	float4 ndfBoundaryRect;
-	float4 localNdfRect;
-	float4 localNdfAltitude;
-	float4 localNdfAuxiliary;
-	float4 lowCloudPhase;
-	uint stormCount;
-	uint voxelCount;
-	float2 voxelAltitude;
-	uint skipShapeNoise;
-	uint useVoxelNoise;
-	float2 noisePadding;  // previous curvature radius, weather-history refresh weight
-	float4 middleLayer;   // bottom/top (game units), extinction/metre, weather UV/game unit
-	float4 middleShape;   // edge softness, reserved, detail UV/game unit, 3D detail
+	PHYSSKY_CLOUD_DATA_FIELDS(CONSTANT_FIELD, CONSTANT_FIELD_ARRAY)
 };
 
-cbuffer VolumetricCloudConstants : register(b1)
+struct CloudConstantsData
 {
-	VolumetricCloudData VolumetricCloudBuffer[1];
-	float4 CloudMsCalibration[49];
-	float4 MiddleCloudCells;      // frequency, Ac modulation, As modulation, warp
-	float4 MiddleCloudBands;      // world wave vector (cycles/game unit), bend (wavelengths), organization
-	float4 MiddleCloudBandShape;  // thickness contrast, displacement (game units), wavelength (game units), enabled
-	uint CloudTraceScale;
-	uint CloudAmbientSHOnly;
-	uint CloudCascadeShadows;
+	VolumetricCloudData data[1];
+	PHYSSKY_CLOUD_TRACE_FIELDS(CONSTANT_FIELD, CONSTANT_FIELD_ARRAY)
 };
-Texture2D<float4> TexTransmittance : register(t1);
-Texture3D<float4> TexAerialPerspective : register(t2);
+ORG_RESOURCE(CBUFFER, CloudConstantsData, CloudConstants, 1)
 
-Texture2D<float> TexDepth : register(t3);
+// The data is read once, here. NVIDIA's Vulkan compiler (621.47) crashes on the storms-only renderCubemap when every function reads it
+// from the buffer again.
+static const VolumetricCloudData VolumetricCloudBuffer[1] = { ORG_CB(CloudConstants).data[0] };
 
-Texture3D<unorm float4> TexCloudShapeNoise : register(t4);
-Texture3D<float4> NoiseVoxel : register(t76);
-Texture2D<float4> TexCloudHeight : register(t5);
-Texture2D<float3> TexCloudModeling : register(t6);
-Texture2D<float4> TexCloudAtmosphereMs : register(t8);
-Texture2D<float2> TexCirrusWeather : register(t9);
-Texture2D<float3> TexCirrusPatterns : register(t10);
-Texture2D<unorm float2> TexCloudProfileLUT : register(t11);
-Texture2D<unorm float3> TexCloudAdjustmentLUT : register(t12);
-Texture2D<sh2> TexCloudAmbientSH : register(t13);
-TextureCube<float4> TexCloudGroundReflection : register(t39);
+// These name the buffer in place, so a dynamic index into the calibration rows reads one row.
+#define CloudMsCalibration ORG_CB(CloudConstants).msCalibration
+#define MiddleCloudCells ORG_CB(CloudConstants).middleCells
+#define MiddleCloudBands ORG_CB(CloudConstants).middleBands
+#define MiddleCloudBandShape ORG_CB(CloudConstants).middleBandShape
+#define CloudTraceScale ORG_CB(CloudConstants).cloudTraceScale
+#define CloudAmbientSHOnly ORG_CB(CloudConstants).cloudAmbientSHOnly
+#define CloudCascadeShadows ORG_CB(CloudConstants).cloudCascadeShadows
 
-Texture2D<float4> TexCloudBoundary : register(t15);
-Texture2D<float2> TexCloudHeightBounds : register(t16);
-Texture2D<float4> TexCloudHeightBoundsTiles : register(t54);
-Texture2D<float2> TexCloudWeatherBounds : register(t89);
-Texture2D<float2> TexLightningTrace : register(t90);
-Texture2D<float2> TexLightningHistory : register(t91);
-TextureCube<float2> TexLightningCubeTrace : register(t92);
-TextureCube<float2> TexLightningCubeHistory : register(t93);
-RWTexture2D<float2> RWLightningMask : register(u3);
-RWTexture2DArray<float2> RWLightningCubeMask : register(u3);
+ORG_HEADER_SRV(Texture2D<float4>, TexTransmittance, 1)
+ORG_HEADER_SRV(Texture3D<float4>, TexAerialPerspective, 2)
+
+ORG_HEADER_SRV(Texture2D<float>, TexDepth, 3)
+
+ORG_HEADER_SRV(Texture3D<unorm float4>, TexCloudShapeNoise, 4)
+ORG_HEADER_SRV(Texture3D<float4>, NoiseVoxel, 76)
+ORG_HEADER_SRV(Texture2D<float4>, TexCloudHeight, 5)
+ORG_HEADER_SRV(Texture2D<float3>, TexCloudModeling, 6)
+ORG_HEADER_SRV(Texture2D<float4>, TexCloudAtmosphereMs, 8)
+ORG_HEADER_SRV(Texture2D<float2>, TexCirrusWeather, 9)
+ORG_HEADER_SRV(Texture2D<float3>, TexCirrusPatterns, 10)
+ORG_HEADER_SRV(Texture2D<unorm float2>, TexCloudProfileLUT, 11)
+ORG_HEADER_SRV(Texture2D<unorm float3>, TexCloudAdjustmentLUT, 12)
+ORG_HEADER_SRV(Texture2D<sh2>, TexCloudAmbientSH, 13)
+ORG_HEADER_SRV(TextureCube<float4>, TexCloudGroundReflection, 39)
+
+ORG_HEADER_SRV(Texture2D<float4>, TexCloudBoundary, 15)
+ORG_HEADER_SRV(Texture2D<float2>, TexCloudHeightBounds, 16)
+ORG_HEADER_SRV(Texture2D<float4>, TexCloudHeightBoundsTiles, 54)
+ORG_HEADER_SRV(Texture2D<float2>, TexCloudWeatherBounds, 89)
+ORG_HEADER_SRV(Texture2D<float2>, TexLightningTrace, 90)
+ORG_HEADER_SRV(Texture2D<float2>, TexLightningHistory, 91)
+ORG_HEADER_SRV(TextureCube<float2>, TexLightningCubeTrace, 92)
+ORG_HEADER_SRV(TextureCube<float2>, TexLightningCubeHistory, 93)
+ORG_HEADER_UAV(RWTexture2D<float2>, RWLightningMask, 3)
+ORG_HEADER_UAV(RWTexture2DArray<float2>, RWLightningCubeMask, 3)
 
 CloudLayer GetCloudLayer(VolumetricCloudData info)
 {
@@ -200,26 +180,31 @@ CloudLayer GetCloudLayer(VolumetricCloudData info)
 	return cloud;
 }
 
-Texture2D<float> TexVolHistoryTr : register(t17);
-Texture2D<float4> TexVolHistoryLum : register(t18);
-Texture2D<float4> TexVolHistoryAux : register(t19);
-Texture2D<float> TexVolLowTr : register(t20);
-Texture2D<float4> TexVolLowLum : register(t21);
-Texture2D<float4> TexVolLowAux : register(t22);
-Texture2D<float4> TexVolLowStormMotion : register(t58);
-TextureCube<float4> TexCubeStormMotion : register(t59);
-RWTexture2D<float4> RWStormMotion : register(u6);
-RWTexture2DArray<float4> RWCubeStormMotion : register(u7);
-TextureCube<float> TexCubeHistoryTr : register(t23);
-TextureCube<float4> TexCubeHistoryLum : register(t24);
-TextureCube<float4> TexCubeHistoryAux : register(t25);
-TextureCube<float> TexCubeTraceTr : register(t26);
-TextureCube<float4> TexCubeTraceLum : register(t27);
-TextureCube<float4> TexCubeTraceAux : register(t28);
-Texture2DArray<float4> TexLocalNdfHeight : register(t32);
-Texture2DArray<float4> TexLocalNdfModeling : register(t33);
-Texture2DArray<float4> TexLocalNdfMaximum : register(t34);
-StructuredBuffer<float4> LocalNdfWeights : register(t35);
+ORG_HEADER_SRV(Texture2D<float>, TexVolHistoryTr, 17)
+ORG_HEADER_SRV(Texture2D<float4>, TexVolHistoryLum, 18)
+ORG_HEADER_SRV(Texture2D<float4>, TexVolHistoryAux, 19)
+ORG_HEADER_SRV(Texture2D<float>, TexVolLowTr, 20)
+ORG_HEADER_SRV(Texture2D<float4>, TexVolLowLum, 21)
+ORG_HEADER_SRV(Texture2D<float4>, TexVolLowAux, 22)
+ORG_HEADER_SRV(Texture2D<float4>, TexVolLowStormMotion, 58)
+ORG_HEADER_SRV(TextureCube<float4>, TexCubeStormMotion, 59)
+ORG_HEADER_UAV(RWTexture2D<float4>, RWStormMotion, 6)
+ORG_HEADER_UAV(RWTexture2DArray<float4>, RWCubeStormMotion, 7)
+ORG_HEADER_SRV(TextureCube<float>, TexCubeHistoryTr, 23)
+ORG_HEADER_SRV(TextureCube<float4>, TexCubeHistoryLum, 24)
+ORG_HEADER_SRV(TextureCube<float4>, TexCubeHistoryAux, 25)
+ORG_HEADER_SRV(TextureCube<float>, TexCubeTraceTr, 26)
+ORG_HEADER_SRV(TextureCube<float4>, TexCubeTraceLum, 27)
+ORG_HEADER_SRV(TextureCube<float4>, TexCubeTraceAux, 28)
+ORG_HEADER_SRV(Texture2DArray<float4>, TexLocalNdfHeight, 32)
+ORG_HEADER_SRV(Texture2DArray<float4>, TexLocalNdfModeling, 33)
+ORG_HEADER_SRV(Texture2DArray<float4>, TexLocalNdfMaximum, 34)
+// One float4 per local NDF layer, localNdfAltitude.w of them.
+struct OrgLocalNdfWeights
+{
+	float4 operator[](uint a_index) { return asfloat(OrgLatch_LocalNdfWeights.Load4(OrgOffset_LocalNdfWeights + a_index * 16u)); }
+};
+static OrgLocalNdfWeights LocalNdfWeights;
 uint CloudStormCount()
 {
 #ifdef NO_CLOUD_STORMS
@@ -231,13 +216,35 @@ uint CloudStormCount()
 #endif
 }
 
-Texture2DArray<float4> TexStormHeight : register(t55);
-Texture2DArray<float4> TexStormModeling : register(t56);
+ORG_HEADER_SRV(Texture2DArray<float4>, TexStormHeight, 55)
+ORG_HEADER_SRV(Texture2DArray<float4>, TexStormModeling, 56)
+// CloudStormParcelAt and CloudStormMsCalibration load one element. A dynamic index into the whole struct would copy all 1840 bytes
+// into function memory.
+static const uint kCloudStormStride = 1840u;              // Mirrors sizeof(CloudStormData)
+static const uint kCloudStormMsCalibrationOffset = 112u;  // Mirrors offsetof(CloudStormData, msCalibration)
+static const uint kCloudStormParcelsOffset = 896u;        // Mirrors offsetof(CloudStormData, parcels)
+static const uint kCloudStormParcelStride = 112u;         // Mirrors sizeof(CloudStormParcel)
 #ifdef SINGLE_CLOUD_STORM
-cbuffer StormInstanceConstants : register(b0) { CloudStormData CloudStorms[1]; };
+static ByteAddressBuffer OrgCloudStormBytes = OrgLatch_StormInstanceConstants;
+static uint OrgCloudStormBase = OrgOffset_StormInstanceConstants;
 #else
-StructuredBuffer<CloudStormData> CloudStorms : register(t57);
+static ByteAddressBuffer OrgCloudStormBytes = OrgLatch_CloudStorms;
+static uint OrgCloudStormBase = OrgOffset_CloudStorms;
 #endif
+uint CloudStormOffset(uint a_index) { return OrgCloudStormBase + a_index * kCloudStormStride; }
+struct OrgCloudStorms
+{
+	CloudStormData operator[](uint a_index) { return OrgCloudStormBytes.Load<CloudStormData>(CloudStormOffset(a_index)); }
+};
+static OrgCloudStorms CloudStorms;
+CloudStormParcel CloudStormParcelAt(uint a_index, uint a_parcel)
+{
+	return OrgCloudStormBytes.Load<CloudStormParcel>(CloudStormOffset(a_index) + kCloudStormParcelsOffset + a_parcel * kCloudStormParcelStride);
+}
+float4 CloudStormMsCalibration(uint a_index, uint a_row)
+{
+	return asfloat(OrgCloudStormBytes.Load4(CloudStormOffset(a_index) + kCloudStormMsCalibrationOffset + a_row * 16u));
+}
 
 float2 LocalNdfUV(float2 worldXY, VolumetricCloudData info)
 {
@@ -374,16 +381,16 @@ float3 GetCloudDirectionalLightColor()
 	return Color::Light(SharedData::DirLightColor.xyz);
 }
 
-RWTexture2D<float> RWTexTr : register(u0);
-RWTexture2D<float4> RWTexLum : register(u1);
-RWTexture2D<float4> RWTexAux : register(u2);
+ORG_HEADER_UAV(RWTexture2D<float>, RWTexTr, 0)
+ORG_HEADER_UAV(RWTexture2D<float4>, RWTexLum, 1)
+ORG_HEADER_UAV(RWTexture2D<float4>, RWTexAux, 2)
 
-RWTexture3D<float> RWShadowVolume : register(u0);
+ORG_HEADER_UAV(RWTexture3D<float>, RWShadowVolume, 0)
 
-RWTexture2DArray<float> RWTexCubeTr : register(u0);
-RWTexture2DArray<float4> RWTexCubeLum : register(u1);
-RWTexture2DArray<float4> RWTexCubeAux : register(u2);
-RWTexture2D<sh2> RWCloudAmbientSH : register(u0);
+ORG_HEADER_UAV(RWTexture2DArray<float>, RWTexCubeTr, 0)
+ORG_HEADER_UAV(RWTexture2DArray<float4>, RWTexCubeLum, 1)
+ORG_HEADER_UAV(RWTexture2DArray<float4>, RWTexCubeAux, 2)
+ORG_HEADER_UAV(RWTexture2D<sh2>, RWCloudAmbientSH, 0)
 
 float RayIntersectSphereCentered(float3 orig, float3 dir, float r)
 {
@@ -396,6 +403,14 @@ float3 SampleCloudAmbientRadiance()
 	return max(0.0, -float3(TexCloudAmbientSH[int2(0, 0)].y,
 						TexCloudAmbientSH[int2(1, 0)].y, TexCloudAmbientSH[int2(2, 0)].y) *
 						(RCP_PI / 0.4886025119));
+}
+
+/** @brief True when Atmosphere and Fog's post-water composite puts the air in front of the clouds, so the cloud passes leave it out. */
+bool CloudAirFromViewAtmosphere()
+{
+	// The cloud programs do not bind the view medium, so ViewAtmosphere::Enabled() is always false here. Bit 1 is the shared volume's:
+	// the composite also runs for the fog alone, which puts no air in front of the clouds.
+	return (SharedData::PostWaterComposite & 2u) != 0u;
 }
 
 float4 SampleCloudAerialPerspective(float3 viewDir, float distance, float shadow)
@@ -414,13 +429,15 @@ float4 SampleCloudAerialPerspective(float3 viewDir, float distance, float shadow
 	return ap;
 }
 
-RWTexture2D<float4> RWCloudAmbientPartial : register(u1);
-Texture2D<float4> TexCloudAmbientPartial : register(t90);
+ORG_HEADER_UAV(RWTexture2D<float4>, RWCloudAmbientPartial, 1)
+ORG_HEADER_SRV(Texture2D<float4>, TexCloudAmbientPartial, 90)
 groupshared float4 gCloudAmbientPartial[8][32];
 
 float3 CloudAmbientAtmosphereSource(uint lightIndex, float3 position, float3 direction, float3 lightDirection, float3 color, float3 rayleigh, float3 mie)
 {
-	if (!any(color > 0.0) || dot(lightDirection, lightDirection) < 0.5)
+	// One relational test: an early return behind an || with a negation miscompiles on AMD RDNA2.
+	const float source = dot(lightDirection, lightDirection) >= 0.5 ? max(color.r, max(color.g, color.b)) : 0.0;
+	if (source <= 0.0)
 		return 0.0;
 	const float cosine = dot(direction, lightDirection);
 	const float3 direct = SampleAtmosphereLightTr(TexTransmittance, TransmittanceSampler, position, lightDirection, SharedData::physSkyData.diskAngularRadius[lightIndex]) *
@@ -826,7 +843,9 @@ float sampleCloudDensityFromContext(
 {
 	density_context.light_density = 0.0;
 	const NDFInfo ndf = density_context.ndf;
-	if (!ndf.in_layer || ndf.dimension_profile <= 1e-10)
+	// One relational test: an early return behind an || with a negation miscompiles on AMD RDNA2.
+	const float layerProfile = ndf.in_layer ? ndf.dimension_profile : 0.0;
+	if (layerProfile <= 1e-10)
 		return 0.0;
 
 	const VolumetricCloudData info = VolumetricCloudBuffer[0];
@@ -941,7 +960,9 @@ float sampleWeatherCloudDensity(
 	const float2 fieldMeters = CloudFieldPosition((pos.xy - info.noiseWindOffset) * GAME_UNIT_TO_M, info.cloudEvolution.xy);
 	density_context.ndf = sampleNDF(fieldMeters * GAME_UNITS_PER_METER, pos.xy, profileAltitude);
 	density_context.weather_height_fraction = density_context.ndf.height_fraction;
-	if (!density_context.ndf.in_layer || density_context.ndf.dimension_profile <= 0.0)
+	// One relational test: an early return behind an || with a negation miscompiles on AMD RDNA2.
+	const float layerProfile = density_context.ndf.in_layer ? density_context.ndf.dimension_profile : 0.0;
+	if (layerProfile <= 0.0)
 		return 0;
 
 	density_context.noise_coordinates = WeatherCloudNoisePosition(pos.z * GAME_UNIT_TO_M, fieldMeters, density_context.ndf.height_fraction, info);
@@ -989,9 +1010,25 @@ struct VolumetricCloudResult
 #endif
 };
 
+#define PHYSSKY_CLOUD_SLOT(D, N) kCloudSlot_##N,
+enum CloudTableSlot : uint
+{
+	PHYSSKY_CLOUD_TABLE(PHYSSKY_CLOUD_SLOT)
+};
+#undef PHYSSKY_CLOUD_SLOT
+
 float CirrusDensity(float2 position, out float profile)
 {
 	const VolumetricCloudData info = VolumetricCloudBuffer[0];
+	// No program with CLOUD_CONSTANT_TABLE samples the cirrus.
+#if !defined(CLOUD_CONSTANT_TABLE)
+	// Works around a suspected NVIDIA D3D12 driver fault. With the handles loaded at the shader's start, projectCloudAmbient's cirrus
+	// sample read a wrong address and hung the GPU, though the table, descriptors and textures were right. Loading them here avoids it.
+	// The offset is always 0. The compiler can't know that, so it doesn't merge these loads with the ones at the start.
+	const uint offset = info.cirrusUvInvSize > 1e30 ? 4u : 0u;
+	Texture2D<float2> TexCirrusWeather = ResourceDescriptorHeap[OrgLatch_CloudTable.Load(OrgOffset_CloudTable + kCloudSlot_TexCirrusWeather * 4u + offset)];
+	Texture2D<float3> TexCirrusPatterns = ResourceDescriptorHeap[OrgLatch_CloudTable.Load(OrgOffset_CloudTable + kCloudSlot_TexCirrusPatterns * 4u + offset)];
+#endif
 	const float2 weather = saturate(TexCirrusWeather.SampleLevel(TileableSampler, position * (GAME_UNIT_TO_M / 16384.0 * info.cirrusUvInvSize) + 0.5, 0));
 	const float3 patterns = TexCirrusPatterns.SampleLevel(TileableSampler, (position - info.cirrusWindOffset) * (GAME_UNIT_TO_M * 0.0002331 * info.cirrusUvInvSize), 0);
 	const float3 squared = patterns * patterns;
@@ -1235,7 +1272,7 @@ VolumetricCloudResult RenderVolumetricCloudRay(float3 direction, float3 eye, flo
 	const float nearArc = max(arc.y - arc.x, 0.0);
 	const float farArc = max(arc.w - arc.z, 0.0);
 	const float2 coordinate = raySegment * (nearArc + farArc);
-	const float2 mapped = (exp2(coordinate <= nearArc ? arc.xx + coordinate : arc.zz + coordinate - nearArc) - 1.0) * offset;
+	const float2 mapped = (exp2(select(coordinate <= nearArc, arc.xx + coordinate, arc.zz + coordinate - nearArc)) - 1.0) * offset;
 	// Include a cirrus sheet outside the finite low-cloud intervals in the first
 	// or last segment, without integrating an infinite volume step.
 	raySegment = float2(raySegment.x == 0.0 ? 0.0 : mapped.x, raySegment.y == 1.0 ? 1e30 : mapped.y);
@@ -1318,7 +1355,9 @@ VolumetricCloudResult RenderVolumetricCloudRay(float3 direction, float3 eye, flo
 #endif
 			cirrusPending = false;
 		}
-		if (end <= begin || !CloudIntervalContains(low, 0.5 * (begin + end)))
+		// One relational test: a continue behind an || with a negation miscompiles on AMD RDNA2.
+		const float pieceLength = CloudIntervalContains(low, 0.5 * (begin + end)) ? end - begin : 0.0;
+		if (pieceLength <= 0.0)
 			continue;
 		float distance = begin;
 		float reflectionEnd = begin;
@@ -1545,7 +1584,7 @@ VolumetricCloudResult RenderVolumetricCloudRay(float3 direction, float3 eye, flo
 		result.stormMotion *= (1.0 - result.transmittance.x) / weightSum;
 		result.motionMetadata = float2(saturate(cirrusWeight / weightSum), saturate(heightSum / weightSum));
 #	ifdef CLOUD_AP_SHADOW
-		if (!ViewAtmosphere::Enabled()) {
+		if (!CloudAirFromViewAtmosphere()) {
 			// Foreground air must not inherit visibility averaged through the scene behind the cloud.
 			if (SharedData::physSkyData.apLumMix > 0.0)
 				apShadow = AtmosphereShadow::TraceShadow(direction, result.cloud_depth, jitter.x);
@@ -1630,7 +1669,8 @@ float ShadowExtinction(float lowExtinction, NDFInfo ndf, float middleExtinction)
 	const bool is_valid = is_valid_x || is_valid_y || is_valid_z;
 
 	const float3 thread_uv = raw_thread_uv - floor(raw_thread_uv);  // wraparound
-	const uint3 thread_px_coord = thread_uv * dims;
+	// raw - floor(raw) can round to 1.0 for a tiny negative raw, so the texel is clamped inside the volume.
+	const uint3 thread_px_coord = min(uint3(thread_uv * dims), dims - 1u);
 
 	float density = 0.0;
 	float localExtinction = 0.0;
@@ -1662,9 +1702,8 @@ float ShadowExtinction(float lowExtinction, NDFInfo ndf, float middleExtinction)
 	uint read_base = 0;
 	[unroll] for (uint offset = 1; offset < NTHREADS; offset <<= 1)
 	{
-		// Uniform across the group; vertical columns need only six scan steps.
-		if (offset >= ray_steps)
-			continue;
+		// Vertical columns need only six steps, but the barriers stay outside branches: native D3D12 on NVIDIA does not hold the group
+		// at a barrier under a branch. The extra steps add nothing, because the lanes they read are in other columns, thus other segments.
 		g_density[read_base + gtid] = accumulated_density;
 		GroupMemoryBarrierWithGroupSync();
 		if (is_valid && gtid >= offset) {
@@ -1720,7 +1759,8 @@ float ShadowExtinction(float lowExtinction, NDFInfo ndf, float middleExtinction)
 	{
 		const float3 rawUv = startUv + step * uvIncrement;
 		const float3 uv = rawUv - floor(rawUv);
-		const uint3 pixel = uv * dims;
+		// rawUv - floor(rawUv) can round to 1.0 for a tiny negative rawUv, so the texel is clamped inside the volume.
+		const uint3 pixel = min(uint3(uv * dims), dims - 1u);
 		const uint3 wrap = asuint(int3(floor(rawUv))) & 255u;
 		const uint segment = wrap.x | (wrap.y << 8u) | (wrap.z << 16u);
 		// Crossing a side of the finite volume starts a new light column.
@@ -1739,7 +1779,7 @@ float ShadowExtinction(float lowExtinction, NDFInfo ndf, float middleExtinction)
 	}
 }
 
-Texture3D<float> TexShadowVolumeHistory : register(t38);
+ORG_HEADER_SRV(Texture3D<float>, TexShadowVolumeHistory, 38)
 // Spreads a shadow change over ~10 frames so a cloud crossing a voxel fades instead of popping.
 static const float SHADOW_HISTORY_WEIGHT = 0.1;
 
@@ -1758,11 +1798,16 @@ static const float SHADOW_HISTORY_WEIGHT = 0.1;
 	float3 offset = frac(0.5 + rayStep * increment) - 0.5;
 	offset = float3(axis == 0u ? 0.0 : offset.x, axis == 1u ? 0.0 : offset.y, axis == 2u ? 0.0 : offset.z);
 	const float current = TexShadowVolume.SampleLevel(TransmittanceSampler, (float3(pixel) + 0.5 - offset) / float3(dims), 0);
-	RWShadowVolume[pixel] = info.historyValid != 0u ? lerp(TexShadowVolumeHistory[pixel], current, SHADOW_HISTORY_WEIGHT) : current;
+	// The grid follows the camera in whole voxels, so the history of this place can be at another index.
+	const float2 cellSize = info.shadowVolumeRange / float2(dims.xy);
+	const int2 moved = int2(floor(FrameBuffer::CameraPosAdjust.xy / cellSize)) - int2(floor(info.previousCamera.xy / cellSize));
+	const int3 previous = int3(int2(pixel.xy) + moved, pixel.z);
+	const bool useHistory = info.historyValid != 0u && all(previous.xy >= 0) && all(previous.xy < int2(dims.xy));
+	RWShadowVolume[pixel] = useHistory ? lerp(TexShadowVolumeHistory[previous], current, SHADOW_HISTORY_WEIGHT) : current;
 }
 
-RWTexture2D<float4> RWCloudShadowMean : register(u0);
-groupshared float ShadowMeanSamples[64];
+ORG_HEADER_UAV(RWTexture2D<float4>, RWCloudShadowMean, 0)
+	groupshared float ShadowMeanSamples[64];
 
 // One 8x8 spatial quadrature per height. Reuse complete local prefixes; where
 // the finite box truncates a ray, integrate the actual curved cloud layer.
@@ -1800,8 +1845,7 @@ groupshared float ShadowMeanSamples[64];
 		} else {
 			const float stepLength = pathLength / 32.0;
 			float opticalDepth = 0.0;
-			// FXC's loop analysis is expensive for storm/voxel density bodies.
-			// fastopt preserves their DXBC while avoiding speculative loop work.
+			// The storm and voxel density bodies are large: fastopt keeps the compiler's loop work on them small.
 #ifdef NO_CLOUD_STORMS
 			[loop]
 #else

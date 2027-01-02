@@ -1,21 +1,35 @@
-#define COMPUTESHADER
-#include "Common/ViewAtmosphere.hlsli"
-#include "PhysicalSky/Common.hlsli"
-#include "PhysicalSky/Lightning.hlsli"
-#define SKYLIGHTING_PROBE_REGISTER t50
-#include "Skylighting/Skylighting.hlsli"
+#ifndef COMPUTESHADER
+#	define COMPUTESHADER
+#endif
 
-Texture3D<float4> MediumSource : register(t0);
-RWTexture3D<float4> IntegratedLuminance : register(u0);
-RWTexture3D<float4> IntegratedTransmittance : register(u1);
-cbuffer MediumDispatch : register(b0)
+#include "ViewAtmosphere/MediumTable.hlsli"
+
+struct ViewAtmosphereIntegrateTable
 {
-	uint MediumLevel;
-	uint3 MediumPadding;
+	VIEW_ATMOSPHERE_INTEGRATE_TABLE(VIEW_ATMOSPHERE_TABLE_FIELD)
 };
+#define VIEW_ATMOSPHERE_INTEGRATE_PUSH(X) X(SHARED, ConstantBuffer, Shared, 0) X(LATCH, ViewAtmosphereIntegrateTable, MediumTable, 0) X(PUSH, uint, MediumLevel, 0) X(EXTERN, Parameters, ViewAtmosphereConstants, 0)
+ORG_PUSH_BLOCK(VIEW_ATMOSPHERE_INTEGRATE_PUSH(ORG_HANDLE))
+ORG_RESOURCE(LATCH, ViewAtmosphereIntegrateTable, MediumTable, 0)
+VIEW_ATMOSPHERE_INTEGRATE_TABLE(VIEW_ATMOSPHERE_TABLE_STATIC)
+// Declared by the headers, never read here, as those of MediumTable.hlsli.
+ORG_RESOURCE(UNREAD, Texture2D<float4>, TexTrLut, 61)
+ORG_RESOURCE(UNREAD, Texture2D<float4>, MeanProfile, 69)
+ORG_RESOURCE(UNREAD, Texture2D<float4>, TexDiskPhaseLut, 106)
+ORG_RESOURCE(UNREAD, Texture3D<float>, TexShadowVolume, 112)
+
+#include "Common/PhysicalSky/Common.hlsli"
+#include "Common/PhysicalSky/Lightning.hlsli"
+#include "Common/ViewAtmosphere.hlsli"
+#define SKYLIGHTING_PROBE_REGISTER t50
+#include "Common/Skylighting.hlsli"
+
+ORG_HEADER_SRV(Texture3D<float4>, MediumSource, 0)
+ORG_HEADER_UAV(RWTexture3D<float4>, IntegratedLuminance, 0)
+ORG_HEADER_UAV(RWTexture3D<float4>, IntegratedTransmittance, 1)
 
 [numthreads(8, 8, 1)] void main(uint2 coord : SV_DispatchThreadID) {
-	const ViewAtmosphere::Grid grid = ViewAtmosphere::Data[0].grids[MediumLevel];
+	const ViewAtmosphere::Grid grid = VIEW_ATMOSPHERE_PARAMETERS.grids[MediumLevel];
 	if (any(coord >= grid.size.xy))
 		return;
 	float3 light = 0.0;
@@ -40,14 +54,14 @@ cbuffer MediumDispatch : register(b0)
 		if (SharedData::physSkyData.lightningColorIntensity.w > 0.0) {
 			const float3 worldPosition = position + FrameBuffer::CameraPosAdjust.xyz;
 			sh2 visibilitySH = Skylighting::UNIT_SH;
-			if (ViewAtmosphere::Data[0].flags.z & 8u)
+			if (VIEW_ATMOSPHERE_PARAMETERS.flags.z & 8u)
 				visibilitySH = Skylighting::Sample(position, 0.0);
 			[unroll] for (uint emitter = 0u; emitter < 2u; ++emitter)
 			{
 				const float3 direction = normalize(Lightning::Emitter(emitter).xyz - worldPosition);
 				const float cosine = dot(normalize(position), direction);
 				float visibility = SharedData::InInterior ? 0.0 : 1.0;
-				if (ViewAtmosphere::Data[0].flags.z & 8u)
+				if (VIEW_ATMOSPHERE_PARAMETERS.flags.z & 8u)
 					visibility *= Skylighting::EvaluateDiffuse(visibilitySH, direction, Skylighting::GetFadeOutFactor(position));
 				transient += Lightning::IncidentFrom(emitter, worldPosition) * visibility *
 				             (rayleigh * PhysSky::Phase::Rayleigh(cosine) + mie * PhysSky::Phase::CornetteShanks(cosine, SharedData::physSkyData.aerosolPhaseG) + source.a * (1.0 / (4.0 * 3.14159265)));

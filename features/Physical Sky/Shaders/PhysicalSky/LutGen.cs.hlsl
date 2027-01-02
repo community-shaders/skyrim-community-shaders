@@ -5,24 +5,61 @@
 #	define LUTGEN 0
 #endif
 
-#define PS_PREPASS_SAMPLERS
+// A LUT that a variant does not read is handle 0. SKY_TAIL also reads the cloud shadow volume, its mean and the cloud diffuse
+// transport.
+#define ORG_SHARED_CONSTANTS
+#ifdef SKY_TAIL
+#	define ORG_HEADER_RESOURCES
+#	define PS_CLOUD_TRANSPORT_EXTERN
+#endif
+#include "Common/OrgResources.hlsli"
+
+#if LUTGEN == 3
+#	define LUTGEN_OUTPUT RWTexture3D<float4>
+#else
+#	define LUTGEN_OUTPUT RWTexture2D<float4>
+#endif
+
+// The sky-view and AP LUTs (t2, t3) are outputs here.
+#define LUTGEN_RESOURCES(X)                         \
+	X(SHARED, ConstantBuffer, Shared, 0)            \
+	X(SRV, Texture2D<float4>, TexTrLut, 0)          \
+	X(SRV, Texture2D<float4>, TexMsLut, 1)          \
+	X(SRV, Texture2D<float4>, TexDiskPhaseLut, 106) \
+	X(UAV, LUTGEN_OUTPUT, RWTexOutput, 0)           \
+	X(SAMPLER, SamplerState, SampTr, 0)             \
+	X(SAMPLER, SamplerState, SampSv, 1)             \
+	X(SAMPLER, SamplerState, SampNoise, 2)
+#ifdef SKY_TAIL
+#	define LUTGEN_SKY_TAIL_RESOURCES(X)                           \
+		X(SRV, Texture3D<float>, TexShadowVolume, 112)             \
+		X(EXTERN, Texture2D<float4>, MeanProfile, 69)              \
+		X(EXTERN, Texture2D<float4>, TexCloudDiffuseTransport, 70) \
+		X(UNREAD, Texture2D<float4>, DepthTexture, 17)             \
+		X(UNREAD, TextureCube<float>, CloudShadowsTexture, 25)     \
+		X(UNREAD, TextureCube<float>, CloudSelfShadowTexture, 26)
+#else
+#	define LUTGEN_SKY_TAIL_RESOURCES(X)
+#endif
+// The sky-view pass also keeps the sun's transmittance at the camera, which lighting reads instead of integrating it per pixel.
+#if LUTGEN == 2 && !defined(SKY_TAIL)
+#	define LUTGEN_DIR_LIGHT_RESOURCES(X) X(UAV, RWTexture2D<float4>, RWTexDirLightTr, 1)
+#else
+#	define LUTGEN_DIR_LIGHT_RESOURCES(X)
+#endif
+ORG_PUSH_BLOCK(LUTGEN_RESOURCES(ORG_HANDLE) LUTGEN_DIR_LIGHT_RESOURCES(ORG_HANDLE) LUTGEN_SKY_TAIL_RESOURCES(ORG_HANDLE))
+LUTGEN_RESOURCES(ORG_RESOURCE)
+LUTGEN_DIR_LIGHT_RESOURCES(ORG_RESOURCE)
+
 #define PS_PREPASS_RSRCS
+#define PS_DISK_PHASE_DECLARED
 #define OMIT_PS_NAMESPACE
 #ifdef SKY_TAIL
 #	define PS_ENABLE_DIRLIGHT_TRANSMITTANCE
 #	define PS_LINEAR_SHADOW_SAMPLER
-Texture3D<float> TexShadowVolume : register(t112);
 #endif
-#include "PhysicalSky/Common.hlsli"
-
-#if LUTGEN == 3
-RWTexture3D<float4> RWTexOutput : register(u0);
-#else
-RWTexture2D<float4> RWTexOutput : register(u0);
-#	if LUTGEN == 2 && !defined(SKY_TAIL)
-RWTexture2D<float4> RWTexDirLightTr : register(u1);
-#	endif
-#endif
+LUTGEN_SKY_TAIL_RESOURCES(ORG_RESOURCE)
+#include "Common/PhysicalSky/Common.hlsli"
 
 float TransmittanceRayDistance(float u, float distance, float closest)
 {
@@ -210,7 +247,8 @@ void rayMarch(
 	if (tGround > 0) {
 		float3 hit_pos = pos + tGround * rayDir;
 		if (dot(pos, sunDir) > 0) {
-			hit_pos = normalize(hit_pos) * data.rPlanet;
+			// Just above the surface: a point rounded below the planet's radius counts as underground and gets no light.
+			hit_pos = normalize(hit_pos) * (data.rPlanet * (1.0 + 1e-6));
 			lum += tr * data.groundAlbedo * SampleAtmosphereLightTr(TexTrLut, SampTr, hit_pos, sunDir, data.diskAngularRadius.x);
 		}
 	}

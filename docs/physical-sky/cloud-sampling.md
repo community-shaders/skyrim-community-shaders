@@ -33,9 +33,9 @@ approximation; the individual Beer step integral is invariant to subdivision for
 
 ## Wind
 
-Wind speed is metres per unpaused second. `PhysicalSky::Reset` integrates the
-normalized horizontal direction and speed once per frame using
-`RE::GetSecondsSinceLastFrame()`. Displacement and elapsed time accumulate in
+Wind speed is metres per unpaused second. `PhysicalSky::BeginRender` integrates the
+normalized horizontal direction and speed once per render by the game time that
+render shows (`Snapshot::PresentationClock::StepGameTime`). Displacement and elapsed time accumulate in
 double precision, independently of render passes and history validity. A zero
 direction retains the positive-X fallback; zero speed stops translation at its
 current position. Speed or direction changes affect subsequent displacement,

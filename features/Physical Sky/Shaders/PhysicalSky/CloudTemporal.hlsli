@@ -21,7 +21,7 @@ uint2 CloudTracePixel(uint2 tid)
 float2 CloudScreenUv(uint2 pixel)
 {
 	const VolumetricCloudData info = VolumetricCloudBuffer[0];
-	return FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition((pixel + 0.5) * info.rcpFrameDim);
+	return (pixel + 0.5) * info.rcpFrameDim;
 }
 
 float3 CloudScreenRay(uint2 pixel)
@@ -182,16 +182,26 @@ CloudTemporalSample ReconstructCloud(Texture2D<float> transmittance, Texture2D<f
 	return ReconstructCloudSamples(transmittances, colors, metadata, masks, saturate(position - floor(position)), reweightEmpty);
 }
 
-bool CloudFootprintHasCloud(Texture2D<float4> color, float2 position, int2 maximum)
+/**
+ * @brief Whether a cloudy history survives a trace footprint with no depth-matched sample.
+ * @return True if a footprint trace saw cloud, or if every footprint trace stopped at
+ *         geometry nearer than sceneDepth and so could not see the clouds behind it.
+ */
+bool CloudFootprintKeepsHistory(float2 position, float sceneDepth, int2 maximum)
 {
 	const int2 base = int2(floor(position));
 	float opacity = 0.0;
+	bool allNearer = true;
 	[unroll] for (uint i = 0u; i < 4u; ++i)
-		opacity = max(opacity, color[clamp(base + int2(i & 1u, i >> 1u), 0, maximum)].a);
-	return opacity > 0.0;
+	{
+		const int2 pixel = clamp(base + int2(i & 1u, i >> 1u), 0, maximum);
+		opacity = max(opacity, TexVolLowLum[pixel].a);
+		allNearer = allNearer && TexVolLowAux[pixel].y < sceneDepth - 0.064;
+	}
+	return opacity > 0.0 || allNearer;
 }
 
-/** @brief Trace texels searched beyond the bilinear 2x2 when none of it matches the pixel's scene depth. */
+/** @brief Trace texels searched beyond the bilinear 2x2 when none of it matches the pixel's scene depth. CloudSurfaceMatches is written for 2. */
 static const int CloudSurfaceSearchRadius = 2;
 
 /** @brief Running sums over the depth-matched trace samples around one full-resolution pixel. */
@@ -247,6 +257,30 @@ void AccumulateCloudSurface(inout CloudSurfaceAccumulator accumulator, int2 pixe
 	accumulator.found = true;
 }
 
+/** @brief One bit per texel of the wide search, row by row: set where its scene depth matches, or may match at the frame's edge. */
+uint2 CloudSurfaceMatches(int2 first, float sceneDepth, int2 maximum)
+{
+	// The clamped texels at the edge repeat, which a gather doesn't show: leave the test of all 36 to the caller.
+	const int2 room = min(first, maximum - 5 - first);
+	if (min(room.x, room.y) < 0)
+		return uint2(0x3ffffu, 0x3ffffu);
+	uint2 dimensions;
+	TexVolLowAux.GetDimensions(dimensions.x, dimensions.y);
+	uint2 matches = 0u;
+	[unroll] for (uint i = 0u; i < 9u; ++i)
+	{
+		const uint2 quad = uint2(i % 3u, i / 3u) * 2u;
+		const float4 depths = TexVolLowAux.GatherGreen(TransmittanceSampler, float2(first + int2(quad) + 1) / dimensions);
+		const uint4 match = uint4(abs(depths - sceneDepth) <= 0.064);
+		// Gather order: (0,1), (1,1), (1,0), (0,0). A row has six bits, and each half of the mask three rows.
+		const uint upper = (match.w | match.z << 1u) << quad.x, lower = (match.x | match.y << 1u) << quad.x;
+		const uint row = quad.y;
+		matches += uint2(row < 3u ? upper << (row * 6u) : 0u, row < 3u ? 0u : upper << ((row - 3u) * 6u));
+		matches += uint2(row + 1u < 3u ? lower << ((row + 1u) * 6u) : 0u, row + 1u < 3u ? 0u : lower << ((row - 2u) * 6u));
+	}
+	return matches;
+}
+
 bool ReconstructCloudSurface(float2 position, float sceneDepth, out CloudTemporalSample result,
 	out float2 depthRange, out float4 sampleMinimum, out float4 sampleMaximum, out float motionDepth, out float4 stormMotion)
 {
@@ -260,12 +294,17 @@ bool ReconstructCloudSurface(float2 position, float sceneDepth, out CloudTempora
 		AccumulateCloudSurface(accumulator, clamp(base + int2(i & 1u, i >> 1u), 0, maximum), position, sceneDepth,
 			((i & 1u) != 0u ? fraction.x : 1.0 - fraction.x) * (i >= 2u ? fraction.y : 1.0 - fraction.y));
 	// Sky gaps in foliage often have only foreground traces nearby, whose rays stop before the clouds behind.
+	// Few of the searches find anything, so gathered depths pick the texels worth the full reads.
 	[branch] if (!accumulator.found)
 	{
-		[loop] for (int y = -CloudSurfaceSearchRadius; y <= 1 + CloudSurfaceSearchRadius; ++y)
-			[loop] for (int x = -CloudSurfaceSearchRadius; x <= 1 + CloudSurfaceSearchRadius; ++x)
+		const int2 first = base - CloudSurfaceSearchRadius;
+		uint2 matches = CloudSurfaceMatches(first, sceneDepth, maximum);
+		[loop] while (any(matches != 0u))
 		{
-			const int2 pixel = clamp(base + int2(x, y), 0, maximum);
+			const uint part = matches.x != 0u ? 0u : 1u;
+			const uint bit = firstbitlow(part == 0u ? matches.x : matches.y);
+			matches &= part == 0u ? uint2(~(1u << bit), ~0u) : uint2(~0u, ~(1u << bit));
+			const int2 pixel = clamp(first + int2(bit % 6u, bit / 6u + part * 3u), 0, maximum);
 			const float2 offset = float2(pixel) - position;
 			AccumulateCloudSurface(accumulator, pixel, position, sceneDepth, rcp(1.0 + dot(offset, offset)));
 		}
@@ -313,7 +352,7 @@ void ResolveCloudHistoryVisibility(inout CloudTemporalSample history, CloudTempo
 	const float4 currentValue = float4(current.color.rgb, current.transmittance);
 	const float4 difference = float4(history.color.rgb, history.transmittance) - currentValue;
 	const float4 extent = max(lerp(currentValue - sampleMinimum, sampleMaximum - currentValue, step(0.0, difference)), 0.0);
-	const float4 ratio = abs(difference) > 1e-6 ? extent / max(abs(difference), 1e-6) : 1.0;
+	const float4 ratio = select(abs(difference) > 1e-6, extent / max(abs(difference), 1e-6), 1.0);
 	const float clippedWeight = depthValid ? saturate(min(min(ratio.x, ratio.y), min(ratio.z, ratio.w))) : 0.0;
 	const float historyWeight = lerp(1.0, clippedWeight, confidence);
 	// Clip along the current-to-history segment: premultiplied radiance and
@@ -341,7 +380,11 @@ float4 LoadCloudBoundary(uint2 pixel, float3 ray)
 }
 
 #ifdef CLOUD_MAIN_DISPATCH
-cbuffer CloudDispatch : register(b3) { uint4 StormScreenRect; };
+// ORG: the CloudDispatch latch (Volumetrics.cs.hlsl's push block).
+ORG_GLOBAL_LATCH_BEGIN(CloudDispatchData, CloudDispatch, 3)
+uint4 StormScreenRect;
+ORG_GLOBAL_LATCH_END(CloudDispatchData, CloudDispatch, 3)
+static uint4 StormScreenRect = CloudDispatch.StormScreenRect;
 #endif
 
 #if defined(CLOUD_MAIN_DISPATCH) && defined(SINGLE_CLOUD_STORM)
@@ -363,7 +406,8 @@ cbuffer CloudDispatch : register(b3) { uint4 StormScreenRect; };
 	}
 #	else
 	tid += StormScreenRect.xy;
-	if (any(tid >= StormScreenRect.zw) || TexStormTiles[tid / 8u] == 0u)
+	// One test: an early return behind an || of equality tests miscompiles on AMD RDNA2. Tiles hold 0 or 1.
+	if (min(uint(all(tid < StormScreenRect.zw)), TexStormTiles[tid / 8u]) == 0u)
 		return;
 #	endif
 #endif
@@ -442,7 +486,8 @@ void RenderUpperViewPixel(uint2 tid)
 #ifdef CLOUD_FAST_RECONSTRUCTION
 	uint2 traceDimensions;
 	TexVolLowAux.GetDimensions(traceDimensions.x, traceDimensions.y);
-	const float2 traceUv = (clamp(currentPosition, 0.0, float2(traceMaximum)) + 0.5) / traceDimensions;
+	const float2 tracePosition = clamp(currentPosition, 0.0, float2(traceMaximum));
+	const float2 traceUv = (tracePosition + 0.5) / traceDimensions;
 	CloudTemporalSample spatial;
 	spatial.transmittance = TexVolLowTr.SampleLevel(TransmittanceSampler, traceUv, 0);
 	spatial.color = TexVolLowLum.SampleLevel(TransmittanceSampler, traceUv, 0);
@@ -453,6 +498,19 @@ void RenderUpperViewPixel(uint2 tid)
 	bool currentValid = all(abs(background - sceneDepth) <= 0.064);
 	current = spatial;
 	motionDepth = spatial.metadata.x;
+	// Empty rays carry the distance to the edge of the cloud volume, often far nearer than the clouds. Filtered into the
+	// depth, it would move the sky beside a cloud too fast and drag the cloud's history out over it.
+	[branch] if (spatial.color.a > 0.0)
+	{
+		const float2 fraction = frac(tracePosition);
+		// Gather order: (0,1), (1,1), (1,0), (0,0).
+		const float4 weights = TexVolLowLum.GatherAlpha(TransmittanceSampler, traceUv) *
+		                       float4((1.0 - fraction.x) * fraction.y, fraction.x * fraction.y, fraction.x * (1.0 - fraction.y), (1.0 - fraction.x) * (1.0 - fraction.y));
+		const float weightSum = dot(weights, float4(1, 1, 1, 1));
+		if (weightSum > 0.0)
+			motionDepth = dot(TexVolLowAux.GatherRed(TransmittanceSampler, traceUv), weights) / weightSum;
+	}
+	const float spatialMotionDepth = motionDepth;
 	stormMotion = spatialStormMotion;
 	// Most sky pixels can use hardware bilinear filtering. At a depth edge
 	// keep the same per-tap rejection as the higher quality path.
@@ -472,6 +530,7 @@ void RenderUpperViewPixel(uint2 tid)
 	} else {
 #ifdef CLOUD_FAST_RECONSTRUCTION
 		motionMetadata = spatial.metadata;
+		motionMetadata.x = spatialMotionDepth;
 		motionOpacity = spatial.color.a;
 		stormMotion = spatialStormMotion;
 #else
@@ -505,10 +564,18 @@ void RenderUpperViewPixel(uint2 tid)
 		const float3 historyPosition = RebaseCloudHistoryDepth(result, ray, previousPosition, cameraDelta);
 		const bool tracedPhase = all(((pixel >> (CloudTraceScale - 1u)) & 3u) == CloudPhaseOffset());
 		const bool traced = tracedPhase && (CloudTraceScale == 1u || abs(TexVolLowAux[tracePixel].y - sceneDepth) <= 0.064);
-		// The traced phase supplies its own current surface sample. The
-		// background-depth rejection only governs the other checkerboard phases.
-		useHistory = traced || abs(sceneDepth - result.metadata.y) <= 0.064;
-#ifndef CLOUD_FAST_RECONSTRUCTION
+		const bool historyMatches = abs(sceneDepth - result.metadata.y) <= 0.064;
+		// The traced phase supplies its own current surface sample, so it keeps a
+		// history from another surface only to replace it with that sample below.
+		useHistory = traced || historyMatches;
+#ifdef CLOUD_FAST_RECONSTRUCTION
+		// Every ray around this pixel saw clear sky, so cloud in a moving history has left it.
+		[branch] if (useHistory && currentValid && current.color.a == 0.0 && result.color.a > 0.0 && any(cameraDelta != 0.0))
+		{
+			const float4 clearSky = float4(current.color.rgb, current.transmittance);
+			ResolveCloudHistoryVisibility(result, current, current.metadata.xx, clearSky, clearSky, historyPosition, uv, 0.0);
+		}
+#else
 		// Sparse phase neighbours are not a visibility change in a static medium.
 		// Keep their changing bounds from overwriting the other 15 history phases.
 		float localRotationConfidence = 0.0;
@@ -528,7 +595,10 @@ void RenderUpperViewPixel(uint2 tid)
 			ResolveCloudHistoryVisibility(result, current, currentDepthRange, currentMinimum, currentMaximum, historyPosition, uv, max(evolutionBlend * 2.0, localRotationConfidence));
 #endif
 		if (useHistory && traced) {
-			const float weight = max(CloudHistoryBlend(previousUv - uv), evolutionBlend * 2.0);
+			// History from a nearer surface (a leaf that has since moved) ended its
+			// rays before the clouds. Blending it in would leave a cloud-free hole
+			// that only fades as the other checkerboard phases come round.
+			const float weight = historyMatches ? max(CloudHistoryBlend(previousUv - uv), evolutionBlend * 2.0) : 1.0;
 			result.transmittance = BlendCloudTransmittance(result.transmittance, TexVolLowTr[tracePixel], weight);
 			result.color = lerp(result.color, TexVolLowLum[tracePixel], weight);
 			result.metadata = lerp(result.metadata, TexVolLowAux[tracePixel], weight);
@@ -540,11 +610,15 @@ void RenderUpperViewPixel(uint2 tid)
 			result.metadata = lerp(result.metadata, current.metadata, evolutionBlend);
 			result.lightning = lerp(result.lightning, current.lightning, evolutionBlend);
 		}
+		// Without a depth-matched sample, an empty footprint clears the history's
+		// cloud only if its rays reached at least this pixel's depth. Rays stopped
+		// by nearer geometry, such as the leaves around a sky gap, say nothing
+		// about the clouds behind it.
 		if (useHistory && result.color.a > 0.0 && !currentValid)
 #ifdef CLOUD_FAST_RECONSTRUCTION
-			useHistory = spatial.color.a > 0.0;
+			useHistory = spatial.color.a > 0.0 || all(background < sceneDepth - 0.064);
 #else
-			useHistory = CloudFootprintHasCloud(TexVolLowLum, currentPosition, traceMaximum);
+			useHistory = CloudFootprintKeepsHistory(currentPosition, sceneDepth, traceMaximum);
 #endif
 	}
 	if (!useHistory) {
@@ -571,8 +645,9 @@ void RenderUpperViewPixel(uint2 tid)
 	RWTexTr[pixel] = saturate(result.transmittance);
 	RWTexLum[pixel] = float4(clamp(result.color.rgb, 0.0, 65504.0), saturate(result.color.a));
 	RWTexAux[pixel] = result.metadata;
-	// A new source invalidates only its mask, not the cloud's color history.
-	RWLightningMask[pixel] = Lightning::ResolveMasks(result.lightning, currentValid ? current.lightning : float2(0, 0));
+	// A new source invalidates only its mask, not the cloud's color history. Without a source the masks may be one texel.
+	if (Lightning::HasAnySource())
+		RWLightningMask[pixel] = Lightning::ResolveMasks(result.lightning, currentValid ? current.lightning : float2(0, 0));
 }
 
 float3 CloudCubeDirection(float2 pixel, uint face, uint size)

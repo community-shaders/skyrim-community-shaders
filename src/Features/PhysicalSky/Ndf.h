@@ -1,32 +1,45 @@
 #pragma once
 
-#include "Buffer.h"
+#include "Features/PhysicalSky/CloudTexture.h"
+#include "Utils/ChangeKey.h"
+#include "Utils/FileLane.h"
 #include "Utils/SceneBlend.h"
 #include "Utils/Serialize.h"
 
-namespace Util
-{
-	class AsyncShaderSet;
-}
+/** @brief The lane that reads Physical Sky's textures and instance files. */
+Util::FileLane& PhysicalSkyFiles();
 
+/** @brief The clouds' file textures by path. A worker reads them, TakeLoaded takes them, and revision counts the arrivals. */
 struct TextureManager
 {
+	struct Loaded
+	{
+		CloudFile file;
+		HRESULT result = E_FAIL;
+	};
+
 	std::string name;
 	uint64_t revision = 0;
-	ankerl::unordered_dense::map<std::string, winrt::com_ptr<ID3D11ShaderResourceView>> texList;
+	ankerl::unordered_dense::map<std::string, CloudFile> texList;
+	// S_FALSE: a missing optional file, or a texture the player removed.
 	ankerl::unordered_dense::map<std::string, HRESULT> loadResults;
 
-	bool LoadTexture(std::filesystem::path path);
-	void EnsureLoaded(const std::string& path);
+	/** @brief Reads the file, even if it was read before. The old texture stays until the new one is there. */
+	void LoadTexture(const std::filesystem::path& path, bool optional = false);
+	void EnsureLoaded(const std::string& path, bool optional = false);
 	void Reload();
+	/** @brief Once a frame, before the textures are used. */
+	void TakeLoaded();
+	/** @brief Whether the file's first read is still under way. */
+	bool Waiting(const std::string& path) const;
+	/** @brief Whether the file is optional and does not exist. */
+	bool Absent(const std::string& path) const;
 	static std::string Key(const std::filesystem::path& path);
 
-	inline ID3D11ShaderResourceView* Query(const std::string& path) const
+	CloudFile Query(const std::string& path) const
 	{
-		const auto key = Key(std::filesystem::u8path(path));
-		if (texList.contains(key))
-			return texList.at(key).get();
-		return nullptr;
+		const auto found = texList.find(Key(std::filesystem::u8path(path)));
+		return found != texList.end() ? found->second : nullptr;
 	}
 
 	inline std::vector<std::string> ListPaths()
@@ -39,6 +52,13 @@ struct TextureManager
 
 	std::string uiPath;
 	void DrawUI();
+
+	struct Load
+	{
+		Util::FileRead<Loaded> read;
+		bool optional = false;
+	};
+	ankerl::unordered_dense::map<std::string, Load> loads;  // under way
 };
 
 namespace nlohmann
@@ -51,6 +71,8 @@ struct TexNdfSettings
 {
 	std::string heightPath;
 	std::string modelingPath;
+
+	bool operator==(const TexNdfSettings&) const = default;
 };
 
 struct NdfNoiseParameters
@@ -66,6 +88,8 @@ struct NdfNoiseParameters
 	uint32_t repetitions = 1;
 	float responseExponent = 1.f;
 	float2 padding = {};
+
+	bool operator==(const NdfNoiseParameters&) const = default;
 };
 static_assert(sizeof(NdfNoiseParameters) == 48);
 
@@ -73,6 +97,29 @@ struct NdfNoiseInput
 {
 	NdfNoiseParameters parameters;
 	std::string texturePath;
+
+	bool operator==(const NdfNoiseInput&) const = default;
+
+	/** @brief Whether only contrast, bias, persistence and response differ. */
+	bool SameShape(const NdfNoiseInput& a_other) const
+	{
+		const auto shape = [](const NdfNoiseInput& a_input) {
+			const auto& p = a_input.parameters;
+			return std::tie(p.type, p.seed, p.frequency, p.octaves, p.lacunarity, p.repetitions, a_input.texturePath);
+		};
+		return shape(*this) == shape(a_other);
+	}
+};
+
+// What gives the generated noise its shape. A change invalidates cloud history. The other parameters only regenerate the noise.
+struct NdfNoiseTopology
+{
+	std::array<NdfNoiseInput, 4> inputs;
+
+	explicit NdfNoiseTopology(const std::array<NdfNoiseInput, 4>& a_inputs) :
+		inputs(a_inputs) {}
+
+	bool operator==(const std::array<NdfNoiseInput, 4>& a_inputs) const { return std::ranges::equal(inputs, a_inputs, &NdfNoiseInput::SameShape); }
 };
 
 struct NdfNoiseLayer
@@ -84,6 +131,8 @@ struct NdfNoiseLayer
 	float2 offset = {};
 	float2 padding1 = {};
 	float4 range = { -1.f, 1.f, 0.f, 1.f };
+
+	bool operator==(const NdfNoiseLayer&) const = default;
 };
 static_assert(sizeof(NdfNoiseLayer) == 48);
 
@@ -109,6 +158,8 @@ struct NdfGenerationParameters
 	uint32_t imported = 0;
 	uint32_t preview = 0;
 	float3 padding = {};
+
+	bool operator==(const NdfGenerationParameters&) const = default;
 };
 static_assert(sizeof(NdfGenerationParameters) == 384);
 
@@ -121,6 +172,8 @@ struct ProceduralNdfSettings
 		{ { .type = 2, .frequency = 12, .contrast = 1.1f, .bias = -0.05f, .responseExponent = 2.f } } } };
 	TexNdfSettings local;
 	std::string localMaskPath;
+
+	bool operator==(const ProceduralNdfSettings&) const = default;
 };
 
 enum class NdfType : uint32_t
@@ -169,21 +222,18 @@ struct NdfSettings
 
 struct NdfTextureSet
 {
-	ID3D11ShaderResourceView* height = nullptr;
-	ID3D11ShaderResourceView* modeling = nullptr;
+	CloudTexture height;
+	CloudTexture modeling;
 	explicit operator bool() const { return height && modeling; }
 };
 
 struct NdfManager
 {
 	constexpr static uint16_t kNdfDim = 512;
-	eastl::unique_ptr<Texture2D> texHeight = nullptr;
-	eastl::unique_ptr<Texture2D> texModeling = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> generatorProgram = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> noiseProgram = nullptr;
+	CloudMap2D texHeight;
+	CloudMap2D texModeling;
 
 	void SetupResources();
-	void CompileShaders(Util::AsyncShaderSet& a_shaders);
 	static const char* GetSettingsTypeName(const NdfSettings& settings);
 	static const char* GetSettingsHint(const NdfSettings& settings);
 
@@ -200,9 +250,9 @@ struct NdfManager
 	static void DrawNdfNoise(NdfSettings& settings, TextureManager& textures);
 
 	bool UpdateNdf(const NdfSettings& settings, TextureManager& textures);
-	NdfTextureSet GetNdf(const NdfSettings& settings, TextureManager& textures);
+	NdfTextureSet GetNdf() const;
 
-	const std::array<ID3D11ShaderResourceView*, 4>& GetNoiseInputs() const { return noiseInputs; }
+	const std::array<CloudTexture, 4>& GetNoiseInputs() const { return noiseInputs; }
 	uint64_t GetRevision() const { return generatedRevision; }
 	/// Tracks noise input changes independently of weather-field advection.
 	uint64_t GetNoiseRevision() const { return noiseRevision; }
@@ -210,31 +260,27 @@ struct NdfManager
 	uint64_t GetWeatherNoiseRevision() const { return weatherNoiseRevision; }
 	float2 GetWeatherOffset() const { return generatedData.windOffset; }
 	float4 GetHeightAuxiliaryRange() const { return generatedData.heightAuxiliaryRange; }
-	/// Channel picker plus a preview of the generated weather map. Debug and the Clouds page share it.
-	void DrawPreview(float a_size = 384.0f);
+	/// Channel picker plus a preview of the generated weather map.
+	void DrawPreview();
 
-	static bool IsTextureNdf(ID3D11ShaderResourceView* srv, uint32_t channels);
+	static bool IsTextureNdf(const CloudFile& file, uint32_t channels);
 	static bool IsLinearFormat(DXGI_FORMAT format, uint32_t channels);
-	static bool IsTexturePair(NdfTextureSet maps);
+	static bool IsTexturePair(const NdfTextureSet& maps);
 
 private:
 	static NdfTextureSet QueryTextures(const TexNdfSettings& settings, TextureManager& textures);
-	eastl::unique_ptr<ConstantBuffer> generatorCb;
-	eastl::unique_ptr<ConstantBuffer> noiseCb;
-	winrt::com_ptr<ID3D11SamplerState> sampler;
-	std::array<eastl::unique_ptr<Texture2D>, 4> noiseTextures;
+	std::array<CloudMap2D, 4> noiseTextures;
 	std::array<NdfNoiseParameters, 4> generatedNoise = {};
 	std::array<bool, 4> noiseValid = {};
 	NdfGenerationParameters generatedData = {};
-	std::array<ID3D11ShaderResourceView*, 7> generatedSources = {};
+	std::array<CloudTexture, 7> generatedSources;
 	std::array<std::string, 9> sourcePaths = {};
 	uint64_t generatedRevision = 0;
 	uint64_t noiseRevision = 0;
 	uint64_t weatherNoiseRevision = 0;
 	uint64_t textureRevision = 0;
-	std::array<ID3D11ShaderResourceView*, 4> noiseInputs = {};
-	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 4> noiseInputResources;
-	eastl::unique_ptr<Texture2D> texPreview;
+	std::array<CloudTexture, 4> noiseInputs;
+	CloudMap2D texPreview;
 	int preview = 0;
 	bool generatedValid = false;
 };
@@ -255,6 +301,8 @@ struct LowCloudSettings
 	float2 GetNdfAltitudeRangeKm() const;
 	float GetCurvatureRadiusKm() const;
 	float GetShadowBottomKm(float bottomKm, float rangeKm, uint32_t resolution) const;
+
+	bool operator==(const LowCloudSettings&) const = default;
 };
 
 struct CirrusNoiseLayer
@@ -313,6 +361,8 @@ struct CirrusSettings
 
 	float GetAltitudeKm() const;
 	float GetUvSize() const;
+
+	bool operator==(const CirrusSettings&) const = default;
 };
 
 struct CloudLightingSettings
@@ -330,6 +380,8 @@ struct CloudLightingSettings
 	float scatterDensityThreshold = 0.001f;
 	float scatterDensityPower = 1.f;
 	float cirrusLightThickness = 200.f;
+
+	bool operator==(const CloudLightingSettings&) const = default;
 };
 
 struct CloudWindSettings
@@ -350,6 +402,8 @@ struct MidCloudBands
 	float coverage = 0.f;
 	float thickness = 0.f;
 	float displacement = 0.f;
+
+	bool operator==(const MidCloudBands&) const = default;
 };
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(MidCloudBands, direction, wavelength, warp, coverage, thickness, displacement)
 
@@ -373,20 +427,20 @@ struct MidCloudSettings
 	SceneBlend weather;
 	/// Conservative curved-layer support, in metres above the atmosphere base.
 	float2 GetAltitudeRange() const;
+
+	bool operator==(const MidCloudSettings&) const = default;
 };
 
 struct MidCloudMapManager
 {
-	/// Allocate the weather-map accumulation pair and generation constants.
+	/// Allocate the weather-map accumulation pair.
 	void SetupResources();
-	/// Queue the generation shader and invalidate the cached output.
-	void CompileShaders(Util::AsyncShaderSet& a_shaders);
 	/// Regenerate changed scene/noise inputs; returns true when the map changes.
 	bool Update(const MidCloudSettings& settings, TextureManager& textures, const NdfManager& ndf);
 	/// Draw middle-layer and scene weather controls.
 	static void DrawSettings(MidCloudSettings& settings, TextureManager& textures);
 	/// Return the generated map, or null when generation is unavailable.
-	ID3D11ShaderResourceView* Weather() const { return valid ? output.get() : nullptr; }
+	CloudTexture Weather() const { return valid ? output : CloudTexture(); }
 
 private:
 	struct Parameters
@@ -399,12 +453,9 @@ private:
 		float4 shape;
 	};
 	static_assert(sizeof(Parameters) == 192);
-	std::array<eastl::unique_ptr<Texture2D>, 2> maps;
-	eastl::unique_ptr<ConstantBuffer> parameters;
-	winrt::com_ptr<ID3D11ComputeShader> shader;
-	winrt::com_ptr<ID3D11SamplerState> sampler;
-	winrt::com_ptr<ID3D11ShaderResourceView> output;
-	std::string key;
+	std::array<CloudMap2D, 2> maps;
+	CloudTexture output;
+	Util::ChangeKey<SceneBlend, float, float> key;  // weather, heightPower, bands.displacement
 	uint64_t textureRevision = 0, noiseRevision = 0;
 	bool valid = false;
 };
@@ -420,16 +471,14 @@ struct CloudLayer
 
 struct CirrusTextureSet
 {
-	ID3D11ShaderResourceView* weather = nullptr;
-	ID3D11ShaderResourceView* patterns = nullptr;
+	CloudTexture weather;
+	CloudTexture patterns;
 	explicit operator bool() const { return weather && patterns; }
 };
 
 struct CirrusMapManager
 {
 	void SetupResources();
-	void CompileShaders(Util::AsyncShaderSet& a_shaders);
-	bool ShadersReady(const CirrusSettings& settings) const;
 	static void DrawSettings(CirrusSettings& settings, CloudLightingSettings& lighting, TextureManager& textures);
 	bool Update(const CirrusSettings& settings, TextureManager& textures, const NdfManager& ndf);
 	CirrusTextureSet GetTextures() const;
@@ -448,15 +497,11 @@ private:
 		float padding = 0.f;
 	};
 	static_assert(sizeof(GenerationParameters) == 96);
-	std::array<eastl::unique_ptr<Texture2D>, 2> texWeather;
-	eastl::unique_ptr<ConstantBuffer> generationCb;
-	winrt::com_ptr<ID3D11ComputeShader> weatherProgram;
-	winrt::com_ptr<ID3D11SamplerState> sampler;
-	std::string generatedKey;
+	std::array<CloudMap2D, 2> texWeather;
+	Util::ChangeKey<SceneBlend, float> generatedKey;  // weather, uv size
 	float2 generatedWind = {};
 	uint64_t generatedRevision = 0;
 	uint64_t noiseRevision = 0;
 	bool generatedValid = false;
 	CirrusTextureSet outputs;
-	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 2> outputResources;
 };

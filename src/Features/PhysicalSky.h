@@ -1,19 +1,29 @@
 #pragma once
 
-#include "Utils/AsyncShaderSet.h"
-#include "Utils/TexturePreview.h"
+#include "RenderGraph/ConstantFields.h"
+#include "Snapshot/FrameSnapshot.h"
+#include "Snapshot/PresentationClock.h"
+#include "Utils/ChangeKey.h"
+#include "Utils/Setting.h"
 
+#include "../../features/Physical Sky/Shaders/PhysicalSky/CloudConstants.hlsli"
+#include "../../features/Physical Sky/Shaders/PhysicalSky/DiskPhaseConstants.hlsli"
 #include "PhysicalSky/Aerosol.h"
 #include "PhysicalSky/AtmosphereLutCache.h"
 #include "PhysicalSky/CloudNoiseGenerator.h"
+#include "PhysicalSky/CloudPlacement.h"
 #include "PhysicalSky/Lightning.h"
 #include "PhysicalSky/LocalNdf.h"
 #include "PhysicalSky/Ndf.h"
 #include "PhysicalSky/Storm.h"
 #include "PhysicalSky/VoxelCloud.h"
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 struct PhysicalSky final : public Feature
 {
+	/** @brief Binds the toggles to their frame variables, so there can be only one instance. */
+	PhysicalSky();
+
 	////////////////////////////////////////////////// Boilerplate
 
 	// Metadata
@@ -41,20 +51,22 @@ struct PhysicalSky final : public Feature
 
 	// Settings & UI
 	void DataLoaded() override;
+	void FormsUnloading() override;
+	void FormsReloaded() override;
 	void RestoreDefaultSettings() override;
 	void LoadSettings(json& o_json) override;
+	void LoadChangedSettings(json& a_document, std::span<const std::string_view> a_changed) override;
 	void SaveSettings(json& o_json) override;
 	json GetSettingMapEntrySchemas() const override;
 
-	/** @brief Whether Physical Sky can run with the current lighting mode and cell settings. */
+	/** @brief Whether the adopted revision has the sky on, and the lighting mode and the cell allow it. */
 	bool IsActive() const;
 	/** @brief Whether Physical Sky rendered this frame. */
 	bool IsRendering() const { return loaded && cbData.enabled; }
-	/** @brief Whether Physical Sky rendered this frame and Sky Sync steers the directional light, not the scene's own. */
-	bool OwnsDirectionalLight() const { return IsRendering() && cbData.directionalLightEnabled; }
-	/** @brief Whether volumetric clouds are enabled and their screen targets have not failed to allocate. */
-	bool VolumetricCloudsEnabled() const { return settings.enableVolumetricClouds && !volumetricScreenResourcesFailed; }
-
+	/** @brief Whether the adopted revision has the volumetric clouds on. */
+	bool VolumetricCloudsEnabled() const;
+	/** @brief Whether the sky would render this frame if it were enabled, for Atmosphere and Fog's composite key. Render thread. */
+	bool RendersWhenEnabled() const { return rendersWhenEnabled; }
 	void DrawSettings() override;
 	bool HasDebugSection() const override { return true; }
 	void DrawDebugSection() override;
@@ -81,27 +93,39 @@ struct PhysicalSky final : public Feature
 
 	// Resources
 	void SetupResources() override;
-	void ClearShaderCache() override;
-	/** @brief Queues the sky LUT and aerial perspective shaders. */
-	void CompileShaders();
-	/** @brief Render thread: publishes finished shaders and queues each group the first frame it is needed. */
-	void UpdateShaders();
-	bool ShadersOK();
+	/** @brief Whether the clouds' file textures and maps are loaded. */
+	bool CloudInputsReady() const;
+
+	/** @brief Physical Sky's snapshot block. */
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::PhysicalSky;
+
+		std::string worldspace;  // the current worldspace's editor ID, or empty
+		std::uint32_t screenWidth = 0;
+		std::uint32_t screenHeight = 0;
+		float sunTan = 0.f;  // billboards' half tangents as seen from the sky root, 0 for none
+		float masserTan = 0.f;
+		float secundaTan = 0.f;
+		// Masser and Secunda: the texture the mesh has bound, and the full-moon texture. Empty for none.
+		std::array<std::string, 2> moonBoundTexture{};
+		std::array<std::string, 2> moonFullTexture{};
+		bool operator==(const Block&) const = default;
+	};
+
+	/** @brief Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
 
 	// Draw
-	void Reset() override;
+	void BeginRender() override;
 	void EarlyPrepass() override;
-	void ReflectionsPrepass() override;
 	void Prepass() override;
-	void GenerateLuts();
-	void AccumShadow();
-	inline void PostPostLoad() override { Hooks::Install(); }
+	void PostPostLoad() override;
 
 	////////////////////////////////////////////////// Feature Specific Data
-	constexpr static std::wstring_view kShaderDir = L"Data\\Shaders\\PhysicalSky";
-	constexpr static float kClearTransmittance[4] = { 1.f, 1.f, 1.f, 1.f };
-	constexpr static float kClearLuminance[4] = {};
-	constexpr static float kClearShadowVolume[4] = { 1.f, 0.f, 0.f, 0.f };
+	constexpr static std::array<float, 4> kClearTransmittance{ 1.f, 1.f, 1.f, 1.f };
+	constexpr static std::array<float, 4> kClearLuminance{};
+	constexpr static std::array<float, 4> kClearShadowVolume{ 1.f, 0.f, 0.f, 0.f };
 	constexpr static uint16_t kTrLutW = 256;
 	constexpr static uint16_t kTrLutH = 64;
 	constexpr static uint16_t kMsLutW = 32;
@@ -133,11 +157,12 @@ struct PhysicalSky final : public Feature
 	constexpr static CloudQualityPreset kCloudQualityMedium = { 10.f, 8.f, 0.8f, 1, true, false, true, true };
 	constexpr static CloudQualityPreset kCloudQualityHigh = { 32.f, 8.f, 0.5f, 1, false, false, false, true };
 
+	// The toggles change which graph clients and textures exist, so they are CS::Setting.
 	struct Settings
 	{
-		bool enabled = true;
+		CS::Setting<bool> enabled = true;
 		bool enableAllExteriorCells = false;
-		bool forceEnableAllInteriorCells = false;
+		CS::Setting<bool> forceEnableAllInteriorCells = false;  // read by Sky Sync and Interior Sun on the game thread
 		bool overrideDirLight = true;
 		bool lightSkyStatics = true;
 		float skyStaticsBrightness = 1.0f;
@@ -203,7 +228,7 @@ struct PhysicalSky final : public Feature
 		float silverLiningSpread = 0.f;
 
 		// VOLUMETRIC CLOUDS
-		bool enableVolumetricClouds = false;
+		CS::Setting<bool> enableVolumetricClouds = false;
 		float lightningIntensity = 0.f;  // zero restores vanilla weather lightning
 		struct LightningSettings
 		{
@@ -340,40 +365,28 @@ struct PhysicalSky final : public Feature
 	};
 	std::array<MoonPhotometry, 2> moonPhotometry;  // Masser, Secunda
 
-	eastl::unique_ptr<Texture2D> texTrLut = nullptr;  // transmittance
-	eastl::unique_ptr<Texture2D> texDirLightTr = nullptr;
 	constexpr static uint32_t kDiskPhaseLutSize = 2048;
-	eastl::unique_ptr<Texture2D> texDiskPhaseLut;
-	eastl::unique_ptr<ConstantBuffer> diskPhaseCb;
-	std::array<float, 12> diskPhaseParameters = {};
-	bool diskPhaseValid = false;
-	/** @brief Rebuilds normalized finite-disc scattering responses when angular radii or particle optics change. */
-	void UpdateDiskPhaseLut();
-	eastl::unique_ptr<Texture2D> texMsLut = nullptr;  // multiscattering
+	struct DiskPhaseConstants
+	{
+		DISK_PHASE_FIELDS(CONSTANT_FIELD, CONSTANT_FIELD_ARRAY)
+		bool operator==(const DiskPhaseConstants&) const = default;
+	};
+	/** @brief For DiskPhaseLut.cs.hlsl: finite-disc scattering, from the angular radii and the particle optics. */
+	DiskPhaseConstants DiskPhaseParameters() const;
 	PhysicalSkyLut::AtmosphereLutCache atmosphereLutCache;
-	eastl::unique_ptr<Texture2D> texSvLut = nullptr;  // sky view
-	eastl::unique_ptr<Texture2D> texSkyTail = nullptr;
-	eastl::unique_ptr<Texture3D> texApLut = nullptr;
-	eastl::unique_ptr<Texture2D> texApShadow = nullptr;
 
-	// Volumetric cloud resources
+	// Volumetric cloud resources, which VolumetricCloudsPasses keeps for the session.
 	constexpr static uint16_t kShadowVolW = 256;
 	constexpr static uint16_t kShadowVolH = 256;
 	constexpr static uint16_t kShadowVolD = 64;
 	constexpr static uint16_t kShadowMeanHeights = 64;
 	constexpr static uint16_t kVolCubeSize = 64;
 	constexpr static uint32_t kCloudBoundaryCells = 256;
-	eastl::unique_ptr<Texture2D> texCloudBoundary = nullptr;
-	eastl::unique_ptr<Texture2D> texCloudHeightBounds = nullptr;
-	eastl::unique_ptr<Texture2D> texCloudHeightBoundsTiles = nullptr;
-	eastl::unique_ptr<Texture2D> texCloudWeatherBounds = nullptr;
-	eastl::unique_ptr<Texture2D> texStormTiles = nullptr;
-	winrt::com_ptr<ID3D11Buffer> cloudBoundaryIndices = nullptr;
-	winrt::com_ptr<ID3D11BlendState> cloudBoundaryBlend = nullptr;
-	winrt::com_ptr<ID3D11RasterizerState> cloudBoundaryRasterizer = nullptr;
-	winrt::com_ptr<ID3D11DepthStencilState> cloudBoundaryDepth = nullptr;
-	winrt::com_ptr<ID3D11VertexShader> vsCloudBoundary = nullptr;
-	winrt::com_ptr<ID3D11PixelShader> psCloudBoundary = nullptr;
+	const GraphResources::Texture2D* texCloudBoundary = nullptr;
+	const GraphResources::Texture2D* texCloudHeightBounds = nullptr;
+	const GraphResources::Texture2D* texCloudHeightBoundsTiles = nullptr;
+	const GraphResources::Texture2D* texCloudWeatherBounds = nullptr;
+	const GraphResources::Texture2D* texStormTiles = nullptr;
 	struct alignas(16) CloudBoundaryCB
 	{
 		float4 gridOriginSpacing;
@@ -391,79 +404,51 @@ struct PhysicalSky final : public Feature
 		uint32_t padding[3] = {};
 	};
 	static_assert(sizeof(CloudBoundaryCB) == 144);
-	eastl::unique_ptr<ConstantBuffer> cloudBoundaryCB = nullptr;
 
-	eastl::unique_ptr<Texture2D> texVolTr = nullptr;           // full-resolution volumetric transmittance result
-	eastl::unique_ptr<Texture2D> texVolLum = nullptr;          // full-resolution volumetric luminance result
-	eastl::unique_ptr<Texture2D> texVolAux = nullptr;          // full-resolution cloud depth/metadata
-	eastl::unique_ptr<Texture2D> texVolLowTr = nullptr;        // quarter-resolution trace transmittance
-	eastl::unique_ptr<Texture2D> texVolLowLum = nullptr;       // quarter-resolution trace luminance
-	eastl::unique_ptr<Texture2D> texVolLowAux = nullptr;       // quarter-resolution trace depth/metadata
-	eastl::unique_ptr<Texture2D> texVolFilteredTr = nullptr;   // blurred transmittance for compositing
-	eastl::unique_ptr<Texture2D> texVolFilteredLum = nullptr;  // blurred luminance for compositing
-	eastl::unique_ptr<Texture2D> texVolFilteredAux = nullptr;
-	eastl::unique_ptr<Texture2D> texVolHistoryTr = nullptr;
-	eastl::unique_ptr<Texture2D> texVolHistoryLum = nullptr;
-	eastl::unique_ptr<Texture2D> texVolHistoryAux = nullptr;
-	eastl::unique_ptr<Texture2D> texVolCubeTr = nullptr;   // low-resolution cubemap transmittance result
-	eastl::unique_ptr<Texture2D> texVolCubeLum = nullptr;  // low-resolution cubemap luminance result
-	eastl::unique_ptr<Texture2D> texVolCubeAux = nullptr;
-	eastl::unique_ptr<Texture2D> texVolCubeHistoryTr = nullptr;
-	eastl::unique_ptr<Texture2D> texVolCubeHistoryLum = nullptr;
-	eastl::unique_ptr<Texture2D> texVolCubeHistoryAux = nullptr;
-	eastl::unique_ptr<Texture2D> texVolCubeTraceTr = nullptr;
-	eastl::unique_ptr<Texture2D> texVolCubeTraceLum = nullptr;
-	eastl::unique_ptr<Texture2D> texVolCubeTraceAux = nullptr;
+	const GraphResources::Texture2D* texVolTr = nullptr;           // full-resolution volumetric transmittance result
+	const GraphResources::Texture2D* texVolLum = nullptr;          // full-resolution volumetric luminance result
+	const GraphResources::Texture2D* texVolAux = nullptr;          // full-resolution cloud depth/metadata
+	const GraphResources::Texture2D* texVolLowTr = nullptr;        // quarter-resolution trace transmittance
+	const GraphResources::Texture2D* texVolLowLum = nullptr;       // quarter-resolution trace luminance
+	const GraphResources::Texture2D* texVolLowAux = nullptr;       // quarter-resolution trace depth/metadata
+	const GraphResources::Texture2D* texVolFilteredTr = nullptr;   // blurred transmittance for compositing
+	const GraphResources::Texture2D* texVolFilteredLum = nullptr;  // blurred luminance for compositing
+	const GraphResources::Texture2D* texVolFilteredAux = nullptr;
+	const GraphResources::Texture2D* texVolHistoryTr = nullptr;
+	const GraphResources::Texture2D* texVolHistoryLum = nullptr;
+	const GraphResources::Texture2D* texVolHistoryAux = nullptr;
+	const GraphResources::Texture2D* texVolCubeTr = nullptr;   // low-resolution cubemap transmittance result
+	const GraphResources::Texture2D* texVolCubeLum = nullptr;  // low-resolution cubemap luminance result
+	const GraphResources::Texture2D* texVolCubeAux = nullptr;
+	const GraphResources::Texture2D* texVolCubeHistoryTr = nullptr;
+	const GraphResources::Texture2D* texVolCubeHistoryLum = nullptr;
+	const GraphResources::Texture2D* texVolCubeHistoryAux = nullptr;
+	const GraphResources::Texture2D* texVolCubeTraceTr = nullptr;
+	const GraphResources::Texture2D* texVolCubeTraceLum = nullptr;
+	const GraphResources::Texture2D* texVolCubeTraceAux = nullptr;
 	SkyLightning lightning;
-	eastl::unique_ptr<Texture2D> texLightningTrace, texLightningMask, texLightningHistory;
-	eastl::unique_ptr<Texture2D> texLightningCubeTrace, texLightningCubeMask, texLightningCubeHistory;
-	eastl::unique_ptr<Texture2D> texLightningChannels, texLightningCubeLum;
-	winrt::com_ptr<ID3D11ComputeShader> csLightningQuery, csLightningComposite, csLightningCubeComposite;
-	eastl::unique_ptr<Texture3D> texShadowVolume = nullptr;  // cloud shadow volume 3D
-	eastl::unique_ptr<Texture3D> texShadowVolumeRaw = nullptr;
-	eastl::unique_ptr<Texture3D> texShadowVolumeHistory = nullptr;  // previous frame's texShadowVolume, swapped each shadow pass
+	const GraphResources::Texture2D *texLightningTrace = nullptr, *texLightningMask = nullptr, *texLightningHistory = nullptr;
+	const GraphResources::Texture2D *texLightningCubeTrace = nullptr, *texLightningCubeMask = nullptr, *texLightningCubeHistory = nullptr;
+	const GraphResources::Texture2D *texLightningChannels = nullptr, *texLightningCubeLum = nullptr;
+	const GraphResources::Texture3D* texShadowVolume = nullptr;  // cloud shadow volume 3D
+	const GraphResources::Texture3D* texShadowVolumeRaw = nullptr;
+	const GraphResources::Texture3D* texShadowVolumeHistory = nullptr;  // the previous frame's
 
-	/// Inputs the last shadow-volume march was built from. If any differs, texShadowVolumeRaw holds
-	/// voxels for another place or direction and the next frame must march instead of reusing it.
-	struct ShadowVolumeKey
-	{
-		int64_t cellX = INT64_MIN;  ///< CloudShadowVolume::GridCenter's cell index: the camera snapped to whole voxels
-		int64_t cellY = INT64_MIN;
-		uint32_t axis = UINT32_MAX;  ///< March axis: the sun direction's dominant component in voxel units
-		float bottom = 0.f;
-		float top = 0.f;
-		float range = 0.f;
-		ID3D11ComputeShader* shader = nullptr;  ///< Identity only: which march variant wrote the grid
-		bool operator==(const ShadowVolumeKey&) const = default;
-	};
-	ShadowVolumeKey shadowVolumeKey{};
-	float3 shadowVolumeMarchIncrement{};                         ///< Per-step voxel increment of the last march; the resample derives its sub-voxel offsets from it
 	constexpr static float kShadowVolumeMaxDriftVoxels = 0.25f;  ///< Sun-direction drift, in voxels along a ray, that forces a fresh march
-	bool shadowVolumeMarchedLastFrame = false;
-	eastl::unique_ptr<Texture2D> texCloudShadowMean = nullptr;
+	const GraphResources::Texture2D* texCloudShadowMean = nullptr;
 
-	// ImGui::Image cannot sample a cubemap or a volume texture, so those are shown
-	// through a 2D view built from the resource itself.
-	ankerl::unordered_dense::map<ID3D11Resource*, winrt::com_ptr<ID3D11ShaderResourceView>> debugCubeFaceSrvs;
-	int32_t debugCubeFace = 0;
-	eastl::unique_ptr<Texture2D> debugApSlice = nullptr;
-	TexturePreview texturePreview;
 	std::array<bool, 2> showCloudWeatherPreview{};
 	std::array<int, 2> cloudWeatherPreviewChannel{};
-	void DrawDebugCloudTexture(ID3D11ShaderResourceView* srv, const char* id, const char* label, float scale, bool scalar = false);
-	ID3D11ShaderResourceView* GetDebugCubeFaceSrv(Texture2D* a_texture);
-	ID3D11ShaderResourceView* GetDebugVolumeSliceSrv(ID3D11ShaderResourceView* a_srv, eastl::unique_ptr<Texture2D>& a_target);
-	void DrawDebugCube(Texture2D* a_texture, const char* a_label, float a_scale);
-	void DrawDebugVolume(ID3D11ShaderResourceView* a_srv, const char* a_label, eastl::unique_ptr<Texture2D>& a_target, float a_scale);
 
-	winrt::com_ptr<ID3D11ShaderResourceView> baseShapeNoiseSrv = nullptr;
-	winrt::com_ptr<ID3D11ShaderResourceView> cloudProfileLutSrv = nullptr;
-	winrt::com_ptr<ID3D11ShaderResourceView> cloudAdjustmentLutSrv = nullptr;
-	winrt::com_ptr<ID3D11ShaderResourceView> importedShapeNoiseSrv = nullptr;
-	winrt::com_ptr<ID3D11ShaderResourceView> importedAdjustmentLutSrv = nullptr;
+	CloudTexture baseShapeNoise;
+	CloudFile cloudProfileLut;
+	CloudTexture cloudAdjustmentLut;
+	CloudFile importedShapeNoise;
+	CloudFile importedAdjustmentLut;
+	std::array<CloudFile, 3> adoptedCloudTextures;  // before the checks that may refuse one
+	uint64_t adoptedCloudRevision = 0;              // ndfTexManager's at the last adoption
 	CloudNoiseGenerator cloudNoiseGenerator;
 	TextureManager ndfTexManager{ "Cloud Map" };
-	bool SetLocalCloudState(const LocalNdfState& state);
 	NdfManager ndfManager;
 	LocalNdfManager localNdfManager;
 	CirrusMapManager cirrusMapManager;
@@ -474,117 +459,10 @@ struct PhysicalSky final : public Feature
 	// Volumetric cloud constants (compute-only)
 	struct VolumetricCloudCB
 	{
-		float rayMarchRange;
-		float shadowVolumeRange;
-		float marchStepScale;
-		uint cloudFrameIndex;
-
-		float2 rcpFrameDim;
-		float2 activeFrameDim;
-		float2 lowFrameDim;
-		float2 previousFrameDim;
-
-		float3 dirlightDir;
-		float bottomZ;
-		float3 previousCamera;
-		float planetRadius;
-
-		float lowestCloudAltitude;
-		float highestCloudAltitude;
-		float lowCloudBaseAltitude;
-		float lowCloudTopAltitude;
-
-		float lowCloudTraceBottomAltitude;
-		float lowCloudTraceTopAltitude;
-		float cloudCurvatureRadius;
-		float cloudEvolutionDelta;
-
-		float shadowVolumeBottom;
-		float shadowVolumeTop;
-		uint historyValid;
-		uint cirrusEnabled;
-
-		float2 lowNdfFrequency;
-		float2 noiseWindOffset;
-		float2 cloudWindDelta;
-		float2 cloudShapeShear;
-		float2 previousShapeShear;
-		float2 cirrusWindOffset;
-
-		float2 cirrusWindDelta;
-		float cirrusAltitude;
-		float cirrusUvInvSize;
-
-		float cirrusDensityScale;
-		float cirrusLightThickness;
-		float phaseForwardG;
-		float phaseBackwardG;
-
-		float lowDensityScale;
-		float coverageBottomPower;
-		float coverageHeightRange;
-		float bottomDensityPower;
-
-		float bottomDensityWidth;
-		float topExpansion;
-		float scatterDensityThreshold;
-		float scatterDensityPower;
-
-		float cloudLightingScale;
-		float sunExtinction;
-		float viewExtinction;
-		float ambientStrength;
-
-		float msAlbedo;
-		float msStrength;
-		float msBoundaryWidth;
-		float msTransportExtinction;
-
-		float4 cloudEvolution;
-		float4x4 previousViewProj;
-
-		float4 ndfBoundaryRect;
-		float4 localNdfRect;
-		float4 localNdfAltitude;
-		float4 localNdfAuxiliary;
-		float4 lowCloudPhase;
-		uint32_t stormCount;
-		uint32_t voxelCount;
-		float2 voxelAltitude;
-		uint32_t skipShapeNoise;
-		uint32_t useVoxelNoise;
-		float2 noisePadding;  // Previous curvature radius, weather-history refresh weight.
-		float4 middleLayer;
-		float4 middleShape;
-		std::array<float4, kCloudMsCalibrationSize> msCalibration;
-		float4 middleCells;
-		float4 middleBands;
-		float4 middleBandShape;
-		uint32_t cloudTraceScale;
-		uint32_t cloudAmbientSHOnly;
-		uint32_t cloudCascadeShadows;
-		uint32_t qualityPadding = 0;
+		PHYSSKY_CLOUD_CONSTANT_FIELDS(CONSTANT_FIELD, CONSTANT_FIELD_ARRAY)
 	};
-	static_assert(sizeof(VolumetricCloudCB) == 1344);
-	static_assert(offsetof(VolumetricCloudCB, dirlightDir) == 48);
-	static_assert(offsetof(VolumetricCloudCB, previousCamera) == 64);
-	static_assert(offsetof(VolumetricCloudCB, lowNdfFrequency) == 128);
-	static_assert(offsetof(VolumetricCloudCB, cirrusWindDelta) == 176);
-	static_assert(offsetof(VolumetricCloudCB, cloudLightingScale) == 240);
-	static_assert(offsetof(VolumetricCloudCB, cloudEvolution) == 272);
-	static_assert(offsetof(VolumetricCloudCB, previousViewProj) == 288);
-	static_assert(offsetof(VolumetricCloudCB, localNdfRect) == 368);
-	static_assert(offsetof(VolumetricCloudCB, lowCloudPhase) == 416);
-	static_assert(offsetof(VolumetricCloudCB, stormCount) == 432);
-	static_assert(offsetof(VolumetricCloudCB, middleLayer) == 464);
-	static_assert(offsetof(VolumetricCloudCB, msCalibration) == 496);
-	static_assert(offsetof(VolumetricCloudCB, middleCells) == 1280);
-	static_assert(offsetof(VolumetricCloudCB, middleBands) == 1296);
-	static_assert(offsetof(VolumetricCloudCB, middleBandShape) == 1312);
-	static_assert(offsetof(VolumetricCloudCB, cloudTraceScale) == 1328);
-	eastl::unique_ptr<ConstantBuffer> volCloudCb = nullptr;
-	eastl::unique_ptr<ConstantBuffer> cloudDispatchCb;
-	eastl::unique_ptr<Texture2D> texVolStormMotion, texVolCubeStormMotion;
+	static_assert(kCloudMsCalibrationSize == PHYSSKY_CLOUD_MS_CALIBRATION);
+	const GraphResources::Texture2D *texVolStormMotion = nullptr, *texVolCubeStormMotion = nullptr;
 	/** @brief Mirrors CloudReflectionLayer in CloudReflection.hlsli. */
 	struct CloudReflectionLayer
 	{
@@ -595,24 +473,22 @@ struct PhysicalSky final : public Feature
 		float transmission;
 	};
 	static_assert(sizeof(CloudReflectionLayer) == 60);
-	eastl::unique_ptr<StructuredBuffer> cloudReflectionLower;  ///< Low layer of each reflection trace texel.
-	eastl::unique_ptr<Texture2D> texVoxelTraceTr, texVoxelTraceLum, texVoxelTraceAux, texVoxelTraceMotion, texVoxelTraceLightning;
+	const GraphResources::Texture2D *texVoxelTraceTr = nullptr, *texVoxelTraceLum = nullptr, *texVoxelTraceAux = nullptr, *texVoxelTraceMotion = nullptr, *texVoxelTraceLightning = nullptr;
 
-	eastl::unique_ptr<Texture2D> texVolCloudAmbientSH = nullptr;
-	eastl::unique_ptr<Texture2D> texCloudAmbientPartial;
-	eastl::unique_ptr<Texture2D> texCloudAmbientLighting = nullptr;
+	const GraphResources::Texture2D* texVolCloudAmbientSH = nullptr;
+	const GraphResources::Texture2D* texCloudAmbientPartial = nullptr;
+	const GraphResources::Texture2D* texCloudAmbientLighting = nullptr;
 	static constexpr uint32_t kCloudAmbientVolumeWidth = 32;
 	static constexpr uint32_t kCloudAmbientVolumeDepth = 16;
 	static constexpr uint32_t kCloudAmbientCascadeCount = 4;
-	eastl::unique_ptr<Texture3D> texCloudAmbientDensity;
-	std::array<std::array<eastl::unique_ptr<Texture3D>, 2>, kCloudAmbientCascadeCount> texCloudAmbientSource;
-	std::array<eastl::unique_ptr<Texture3D>, kCloudAmbientCascadeCount> texCloudAmbientView;
-	eastl::unique_ptr<Texture3D> texCloudAmbientSweep;
-	std::array<eastl::unique_ptr<Texture2D>, 2> texCloudAmbientLayout;
-	eastl::unique_ptr<Texture2D> texCloudAmbientBoundary;
+	const GraphResources::Texture3D* texCloudAmbientDensity = nullptr;
+	std::array<std::array<const GraphResources::Texture3D*, 2>, kCloudAmbientCascadeCount> texCloudAmbientSource{};
+	std::array<const GraphResources::Texture3D*, kCloudAmbientCascadeCount> texCloudAmbientView{};
+	const GraphResources::Texture3D* texCloudAmbientSweep = nullptr;
+	std::array<const GraphResources::Texture2D*, 2> texCloudAmbientLayout{};
+	const GraphResources::Texture2D* texCloudAmbientBoundary = nullptr;
 	std::array<uint32_t, kCloudAmbientCascadeCount> cloudAmbientIterations = {};
 	bool cloudAmbientValid = false;
-	bool cloudAmbientResourcesFailed = false;
 	std::string cloudAmbientWorldspace;
 	uint32_t cloudAmbientUpdateIndex = 0;
 	struct CloudAmbientVolumeCB
@@ -624,10 +500,8 @@ struct PhysicalSky final : public Feature
 		uint32_t iterations;
 	};
 	static_assert(sizeof(CloudAmbientVolumeCB) == 32);
-	eastl::unique_ptr<ConstantBuffer> cloudAmbientVolumeCB = nullptr;
 	uint32_t volFrameIndex = 0;
 	bool volMainHistoryValid = false;
-	bool cloudHeightBoundsDirty = true;
 	bool cloudWeatherChanged = false;
 	bool volHistoryUnifiedMedium = false;
 	float2 volHistoryFrameDim = {};
@@ -645,15 +519,19 @@ struct PhysicalSky final : public Feature
 	CloudWindState volHistoryWind;
 	float4x4 volHistoryViewProj = {};
 	float3 volHistoryCamera = {};
-	std::string volCloudSettingsKey;
-	std::string volCloudHistoryKey;
+	// What the clouds' weather bounds depend on. A change refreshes the bounds and keeps history.
+	Util::ChangeKey<NdfType, TexNdfSettings, ProceduralNdfSettings, float, bool, bool, LowCloudSettings, MidCloudSettings,
+		CirrusSettings, CloudLightingSettings, uint64_t, float, float, bool, float, float>
+		volCloudSettingsKey;
+	// What cloud history depends on. A change drops it.
+	Util::ChangeKey<NdfType, TexNdfSettings, NdfNoiseTopology, uint64_t, bool, bool, bool, bool, bool, bool, uint32_t, bool,
+		uint64_t, bool, float, float, std::string>
+		volCloudHistoryKey;
 
 	// Static low-cloud cross-section shown on the Clouds page.
 	static constexpr uint32_t kCloudCrossSectionW = 512;
 	static constexpr uint32_t kCloudCrossSectionH = 160;
-	eastl::unique_ptr<Texture2D> texCloudCrossSection = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudCrossSection = nullptr;
-	eastl::unique_ptr<ConstantBuffer> cloudCrossSectionCB = nullptr;
+	CloudMap2D texCloudCrossSection;
 	bool cloudCrossSectionDirty = true;
 	bool cloudCrossSectionReady = false;
 	float2 cloudCrossSectionCamera = {};
@@ -666,184 +544,49 @@ struct PhysicalSky final : public Feature
 	};
 	static_assert(sizeof(CloudCrossSectionCB) == 64);
 
-	winrt::com_ptr<ID3D11ComputeShader> csVolMainView = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csUpperView = nullptr, csUpperSunDepth = nullptr;
-	eastl::unique_ptr<Texture2D> texUpperSunDepth;
+	const GraphResources::Texture2D* texUpperSunDepth = nullptr;
 	static constexpr uint32_t kMiddleBoundsSize = 32, kMiddleBoundsLevels = 6;
-	eastl::unique_ptr<Texture2D> texMiddleBounds;
-	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, kMiddleBoundsLevels> middleBoundsSrvs;
-	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kMiddleBoundsLevels> middleBoundsUavs;
-	winrt::com_ptr<ID3D11ComputeShader> csMiddleBounds, csMiddleBoundsReduce;
-	winrt::com_ptr<ID3D11ComputeShader> csUpperTiles, csUpperViewTiles;
-	eastl::unique_ptr<Texture2D> texUpperTiles;
-	bool middleBoundsDirty = true;
-	winrt::com_ptr<ID3D11ComputeShader> csVolMainWithoutStorm = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csVolMainWeather = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csStormTiles = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csVolMainVolcanic, csVolCubemapVolcanic, csVolShadowVolcanic, csCloudAmbientDensityVolcanic;
-	winrt::com_ptr<ID3D11ComputeShader> csVolMainSingleVolcanic;
-	winrt::com_ptr<ID3D11ComputeShader> csVoxelView, csVoxelViewSingle, csVolCubemapVoxel, csVolShadowVoxel, csCloudAmbientDensityVoxel, csVoxelLighting;
-	winrt::com_ptr<ID3D11ComputeShader> csVolFilter, csVolFilterWide, csVolFilterWideFast;
-	winrt::com_ptr<ID3D11ComputeShader> csVolReproject, csVolReprojectFast;
-	winrt::com_ptr<ID3D11ComputeShader> csVolCubeReproject = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csVolShadowVolume = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csVolShadowWeather, csVolShadowColumns, csCloudShadowMeanWeather;
-	winrt::com_ptr<ID3D11ComputeShader> csVolShadowResample = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudShadowMean, csCloudShadowMeanVolcanic, csCloudShadowMeanVoxel;
-	winrt::com_ptr<ID3D11ComputeShader> csVolCubemap = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csVolCubemapUpper;  ///< Adds the upper layers to every cubemap variant's output.
-	winrt::com_ptr<ID3D11ComputeShader> csVolAmbientSH = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientReduce;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientLighting = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientDensity = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientBoundary = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientSweep = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientSweepFar = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientProject = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientLayout = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientView = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudHeightBounds = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csCloudHeightBoundsReduce = nullptr;
-
-	winrt::com_ptr<ID3D11SamplerState> sampTileable = nullptr;
-
+	const GraphResources::Texture2D* texMiddleBounds = nullptr;
+	const GraphResources::Texture2D* texUpperTiles = nullptr;
 	// Volumetric cloud methods
-	enum class VolumetricCloudPass
-	{
-		kShadowVolume,
-		kMainViewAndCubemap
-	};
 	void SetupVolumetricResources();
-	/// Allocates the ambient transport volumes when the grid is first used.
-	bool EnsureCloudAmbientTransportResources();
-	/** @brief Creates the full-resolution cloud targets on first use; on failure disables volumetric clouds for the session. @return True when they exist. */
-	bool EnsureVolumetricScreenResources();
-	/** @brief Frees the full-resolution cloud targets; EnsureVolumetricScreenResources recreates them. */
-	void ReleaseVolumetricScreenResources();
-	uint32_t volumetricIdleFrames = 0;
-	static constexpr uint32_t kVolumetricIdleReleaseFrames = 600;
-	bool volumetricScreenResourcesFailed = false;
-	/** @brief Clears every cloud output to white transmittance and black luminance. */
-	void ClearVolumetricToNeutral();
-	bool volumetricNeutralCleared = false;  ///< Disabled-cloud targets already hold neutral values.
-	/** @brief Queues every volumetric cloud shader, including the cloud managers'. */
-	void CompileVolumetricShaders();
-	Util::AsyncShaderSet shaders;  ///< Every Physical Sky shader; compiled off the render thread.
-	bool baseShadersQueued = false;
-	bool volumetricShadersQueued = false;
-	std::atomic_bool recompileRequested{ false };  ///< Set by ClearShaderCache, which the file watcher calls off the render thread.
-	void RenderCloudBoundary(const CloudBoundaryCB& a_data, NdfTextureSet a_textures);
+	bool rendersWhenEnabled = false;  ///< BeginRender's checks but the toggle
+	/** @brief A worker reads them, and AdoptCloudTextures takes them over. */
 	void LoadCloudTextures();
+	void AdoptCloudTextures();
+	bool CloudTexturesWaiting() const;
 	void UpdateCloudWind();
+	/// The game seconds since the last render, 0 while paused. Lightning and the wind step by it.
+	double frameGameDelta = 0.0;
+	Snapshot::PresentationClock::GameClock gameClock;  ///< at the last BeginRender
 	/// Resolves the worldspace-scoped storm and rejects invalid authored parameters.
 	void UpdateCloudStorm(const std::string& worldspace);
-	/// Identifies geometry owned by the configured reference while its cloud replacement is ready.
+	/// Whether an active storm replaces an object under the sky root. For the capture only, as it reads the object.
+	/// StormReplacement judges the world's objects by their records.
 	bool IsReplacedSkyGeometry(const RE::BSGeometry* geometry) const;
 	CloudStormManager cloudStormManager;
+	/// The storm replacement while the sky draws. BeginRender publishes it once a render, with its references as form ids.
+	org::async::PublishedValue<const CloudStormManager::Replacement> skyReplacementSpec;
+	/// skyReplacementSpec with its references looked up, for the sky's capture and the scene lane.
+	org::async::PublishedValue<const CloudStormManager::Replacement> skyReplacement;
+	std::shared_ptr<const CloudStormManager::Replacement> resolvedSpec;  ///< what skyReplacement was made from; game side
+	/// Publishes skyReplacement again when the spec changed. Game side, at the capture.
+	void ResolveSkyReplacement();
+	/// Game side.
+	void PublishReplacement(std::shared_ptr<const CloudStormManager::Replacement> a_replacement);
 	VoxelCloudManager voxelCloudManager;
-	void RenderVolumetricClouds(VolumetricCloudPass a_pass);
+	/// All per-frame values of placed clouds come from it, not from the managers.
+	CloudPlacement cloudPlacement;
+	/// Follows the adopted cloud registration's maps.
+	void BindCloudPlacement();
+	/// The altitudes (km) the shadow volume covers: the low, middle and placed clouds.
+	float2 CloudVolumeRangeKm() const;
+	void SetCloudAltitudes();
+	void RenderVolumetricClouds();
+	/** @brief Brings loaded settings into the ranges the shaders need. */
+	void SanitizeSettings();
 	/// Rebuilds the low-cloud slab preview used by DrawCloudLayerProfile().
 	void RenderCloudCrossSection();
-	void GenerateSkyTail();
-
-	winrt::com_ptr<ID3D11SamplerState> sampTr = nullptr;
-	winrt::com_ptr<ID3D11SamplerState> sampSv = nullptr;
-	winrt::com_ptr<ID3D11SamplerState> sampNoise = nullptr;
-
-	winrt::com_ptr<ID3D11ComputeShader> csTrLutGen = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csDiskPhaseLutGen;
-	winrt::com_ptr<ID3D11ComputeShader> csMsLutGen = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csSvLutGen = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csSkyTailGen = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csApLutGen = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csShadowAccum = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> csShadowAccumHalfRes = nullptr;
-
-	ID3D11SamplerState* originalPSSamplers[2] = { nullptr, nullptr };
-	winrt::com_ptr<ID3D11Buffer> originalVSSkyFeatureBuffer = nullptr;
-	winrt::com_ptr<ID3D11SamplerState> originalPSGrassSampler = nullptr;
-	winrt::com_ptr<ID3D11SamplerState> originalPSWaterSampler = nullptr;
-	uint32_t originalPSWaterSamplerModifiedBits = 0;
-	bool grassSamplerModified = false;
-	bool waterSamplerModified = false;
-
-	void ModifySky();
-	void RestoreSamplers();
-	void ModifyGrass();
-	void RestoreGrassSampler();
-	/** @brief Render thread, start of a water batch: binds the sky sampler to s13 once for every draw in it. */
-	void ModifyWater();
-	/** @brief Render thread, each water draw: keeps the renderer from re-binding s13. */
-	void HoldWaterSampler();
-	void RestoreWaterSampler();
-	struct Hooks
-	{
-		struct BSCullingProcess_AppendVirtual
-		{
-			static void thunk(RE::BSCullingProcess* process, RE::BSGeometry& geometry, std::int32_t alphaGroupIndex);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct BSEffectShaderProperty_GetRenderPasses
-		{
-			static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSEffectShaderProperty* property, RE::BSGeometry* geometry, std::uint32_t renderMode, RE::BSShaderAccumulator* accumulator);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct BSSkyShader_SetupGeometry
-		{
-			static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct BSSkyShader_RestoreGeometry
-		{
-			static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct BSGrassShader_SetupGeometry
-		{
-			static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct BSGrassShader_RestoreGeometry
-		{
-			static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct BSWaterShader_SetupGeometry
-		{
-			static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct BSWaterShader_SetupTechnique
-		{
-			static bool thunk(RE::BSShader* This, uint32_t Technique);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct BSWaterShader_RestoreTechnique
-		{
-			static void thunk(RE::BSShader* This, uint32_t Technique);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		static void Install()
-		{
-			SkyLightning::InstallHooks();
-			stl::write_vfunc<0x18, BSCullingProcess_AppendVirtual>(RE::VTABLE_BSCullingProcess[0]);
-			stl::write_vfunc<0x2A, BSEffectShaderProperty_GetRenderPasses>(RE::VTABLE_BSEffectShaderProperty[0]);
-			stl::write_vfunc<0x6, BSSkyShader_SetupGeometry>(RE::VTABLE_BSSkyShader[0]);
-			stl::write_vfunc<0x7, BSSkyShader_RestoreGeometry>(RE::VTABLE_BSSkyShader[0]);
-			stl::write_vfunc<0x6, BSGrassShader_SetupGeometry>(RE::VTABLE_BSGrassShader[0]);
-			stl::write_vfunc<0x7, BSGrassShader_RestoreGeometry>(RE::VTABLE_BSGrassShader[0]);
-			stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
-			stl::write_vfunc<0x2, BSWaterShader_SetupTechnique>(RE::VTABLE_BSWaterShader[0]);
-			stl::write_vfunc<0x3, BSWaterShader_RestoreTechnique>(RE::VTABLE_BSWaterShader[0]);
-		}
-	};
 };
+
+CS_ASSERT_CONSTANT_LAYOUT(PhysicalSky::VolumetricCloudCB, PHYSSKY_CLOUD_CONSTANT_FIELDS);

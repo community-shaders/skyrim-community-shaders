@@ -2,9 +2,7 @@
 
 #include "Buffer.h"
 #include "Feature.h"
-
-#include <atomic>
-#include <mutex>
+#include "Snapshot/FrameSnapshot.h"
 
 /** @brief Extends the exterior's own LOD water past the far plane. Based on hakasapl/HorizonFix. */
 struct ExtendedHorizon : Feature
@@ -49,29 +47,36 @@ struct ExtendedHorizon : Feature
 	void LoadSettings(json& o_json) override;
 	void RestoreDefaultSettings() override;
 
-	/** @brief Binds the water vertex shader settings and the skirt-only depth state. */
 	void PostPostLoad() override;
 	/** @brief Listens for map menu changes even while the world is paused. */
 	void DataLoaded() override;
 	/** @brief Releases geometry belonging to the previous game. */
 	void GameReset() override;
-	/** @brief Publishes changes to the resolved scene settings after Present. */
+	/** @brief Sends changed scene settings to the game thread. */
 	void Reset() override;
 	/** @brief Places and culls the skirt on the main thread before scene traversal. */
 	void OnSkyUpdate();
+
+	/** @brief What the skirt shows, and the worldspace's own height. */
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::ExtendedHorizon;
+
+		float farWaterDistance = 0.0f;  // the skirt's radius while it is shown, else 0
+		float automaticHeight = 0.0f;   // the exterior's LOD water height
+		bool hasHeight = false;         // automaticHeight is usable
+		bool operator==(const Block&) const = default;
+	};
+
+	/** @brief Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
+
 	/** @brief A positive distance enables far-water shading only while the skirt is present. */
 	Settings GetCommonBufferData() const;
 
 	static constexpr auto kTileName = "CS_ExtendedHorizon_Water";
 
 private:
-	std::mutex worldspaceListMutex;
-	std::atomic_bool worldspaceListChanged{ true };
-	// Reset caches membership on the render thread; only the resolved request crosses threads.
-	const RE::TESWorldSpace* lastWorldspace = nullptr;
-	bool worldspaceAllowed = false;
-	bool IsWorldspaceAllowed(const RE::TESWorldSpace* world);
-
 	static constexpr float kMaxHeight = 1000000.0f;
 	static float GetLODWaterHeight(const RE::TESWorldSpace* world);
 };

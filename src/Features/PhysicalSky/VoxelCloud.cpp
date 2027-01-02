@@ -1,6 +1,7 @@
 #include "Features/PhysicalSky.h"
 
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
+#include "Features/PhysicalSky/CloudMaps.h"
 #include "I18n/I18n.h"
 #include "Util.h"
 #include <DirectXTex.h>
@@ -24,7 +25,7 @@ namespace
 		return std::filesystem::path(kRoot) / relative;
 	}
 
-	winrt::com_ptr<ID3D11ShaderResourceView> LoadVolume(const std::filesystem::path& path, bool slices, const char* name = nullptr)
+	CloudFile LoadVolume(const std::filesystem::path& path, bool slices, const char* name = nullptr)
 	{
 		DirectX::ScratchImage source, decoded;
 		DX::ThrowIfFailed(DirectX::LoadFromDDSFile(path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, source));
@@ -63,7 +64,10 @@ namespace
 		winrt::com_ptr<ID3D11Resource> resource;
 		view->GetResource(resource.put());
 		Util::SetResourceName(resource.get(), "%s", resourceName.c_str());
-		return view;
+		auto file = MakeCloudFile(std::move(view));
+		if (!file)
+			throw std::runtime_error("Could not be put on the render graph: " + path.string());
+		return file;
 	}
 
 	float3 HalfBounds(const VoxelCloudData& cloud)
@@ -91,24 +95,15 @@ void from_json(const nlohmann::json& json, VoxelCloudAsset& asset)
 	asset.placement = json.value("placement", asset.placement);
 	if (json.contains("BoxCenter") && !(json.contains("placement") && json.at("placement").contains("center"))) {
 		const auto& center = json.at("BoxCenter");
-		asset.placement.center = { center.at("X").get<float>(), center.at("Y").get<float>(), center.at("Z").get<float>() };
+		asset.placement.center = float3{ center.at("X").get<float>(), center.at("Y").get<float>(), center.at("Z").get<float>() };
 	}
 	if (json.contains("BoxSize") && !(std::isfinite(asset.boxSize) && asset.boxSize > 0.f))
 		throw std::runtime_error("BoxSize must be finite and positive");
 }
 
-void VoxelCloudManager::LoadInstances()
+VoxelCloudManager::AssetFiles VoxelCloudManager::ReadAssets()
 {
-	assets.clear();
-	resources.clear();
-	noiseVoxel = nullptr;
-	noiseAttempted = false;
-	lightingValid = false;
-	active.clear();
-	bindings.fill(nullptr);
-	key.clear();
-	error.clear();
-	scanned = true;
+	AssetFiles files;
 	std::error_code ec;
 	for (std::filesystem::directory_iterator it(kRoot, ec), end; !ec && it != end; it.increment(ec)) {
 		const auto file = it->path() / "Instance.json";
@@ -128,11 +123,55 @@ void VoxelCloudManager::LoadInstances()
 			}
 			if (!(asset.size.x > 0.f && asset.size.y > 0.f && asset.size.z > 0.f && asset.noiseFrequency > 0.f && asset.noiseMipDistance > 0.f))
 				throw std::runtime_error("Volume size and noise scales must be positive");
-			assets.emplace(it->path().filename().string(), std::move(asset));
+			files.assets.emplace(it->path().filename().string(), std::move(asset));
 		} catch (const std::exception& exception) {
-			error = Util::PathHelpers::ToUtf8(file) + ": " + exception.what();
-			logger::error("PhysicalSky voxel cloud: {}", error);
+			files.error = Util::PathHelpers::ToUtf8(file) + ": " + exception.what();
+			logger::error("PhysicalSky voxel cloud: {}", files.error);
 		}
+	}
+	return files;
+}
+
+void VoxelCloudManager::LoadInstances()
+{
+	assetRead.Start(PhysicalSkyFiles(), &VoxelCloudManager::ReadAssets);
+	scanned = true;
+}
+
+void VoxelCloudManager::TakeLoaded()
+{
+	bool changed = false;
+	if (auto files = assetRead.Take()) {
+		assets = std::move(files->assets);
+		error = std::move(files->error);
+		// The volumes may have changed too. The old ones draw until then.
+		std::erase_if(resources, [this](const auto& item) { return !assets.contains(item.first); });
+		for (auto& [id, resource] : resources)
+			resource.attempted = false;
+		noiseAttempted = false;
+		changed = true;
+	}
+	const auto fail = [this](const std::string& what) {
+		error = what;
+		logger::error("PhysicalSky voxel cloud: {}", error);
+	};
+	for (auto& [id, resource] : resources) {
+		if (auto volumes = resource.read.Take()) {
+			resource.files = std::move(volumes->files);
+			if (!volumes->error.empty())
+				fail(id + ": " + volumes->error);
+			changed = true;
+		}
+	}
+	if (auto volumes = noiseRead.Take()) {
+		noiseVoxel = std::move(volumes->files[0]);
+		if (!volumes->error.empty())
+			fail(volumes->error);
+		changed = true;
+	}
+	if (changed) {
+		key.clear();
+		lightingValid = false;
 	}
 }
 
@@ -141,42 +180,49 @@ VoxelCloudManager::Resource& VoxelCloudManager::LoadResource(const std::string& 
 	auto& resource = resources[id];
 	if (!resource.attempted) {
 		resource.attempted = true;
-		try {
-			resource.views = { LoadVolume(AssetPath(id, asset.modeling), true), LoadVolume(AssetPath(id, asset.distance), true) };
-		} catch (const std::exception& exception) {
-			resource.views = {};
-			error = id + ": " + exception.what();
-			logger::error("PhysicalSky voxel cloud: {}", error);
-		}
+		resource.read.Start(PhysicalSkyFiles(), [id, modeling = asset.modeling, distance = asset.distance] {
+			Volumes volumes;
+			try {
+				volumes.files = { LoadVolume(AssetPath(id, modeling), true), LoadVolume(AssetPath(id, distance), true) };
+			} catch (const std::exception& exception) {
+				volumes.error = exception.what();
+			}
+			return volumes;
+		});
 	}
 	return resource;
 }
 
-ID3D11ShaderResourceView* VoxelCloudManager::Noise()
+const CloudFile& VoxelCloudManager::Noise()
 {
 	if (!noiseAttempted) {
 		noiseAttempted = true;
-		try {
-			noiseVoxel = LoadVolume("Data/Textures/PhysicalSky/NoiseVoxel.dds", false, "PhysicalSky::NoiseVoxel");
-		} catch (const std::exception& exception) {
-			error = exception.what();
-			logger::error("PhysicalSky voxel cloud: {}", error);
-		}
+		noiseRead.Start(PhysicalSkyFiles(), [] {
+			Volumes volumes;
+			try {
+				volumes.files[0] = LoadVolume("Data/Textures/PhysicalSky/NoiseVoxel.dds", false, "PhysicalSky::NoiseVoxel");
+			} catch (const std::exception& exception) {
+				volumes.error = exception.what();
+			}
+			return volumes;
+		});
 	}
-	return noiseVoxel.get();
+	return noiseVoxel;
 }
 
 void VoxelCloudManager::Update(const SceneBlend& selection, const std::string& worldspace, bool enabled)
 {
 	if (!scanned)
 		LoadInstances();
+	TakeLoaded();
 	const std::string nextKey = worldspace + (enabled ? selection.states.dump() : "disabled");
 	if (key == nextKey)
 		return;
 	key = nextKey;
-	active.clear();
-	bindings.fill(nullptr);
-	altitude = {};
+	clouds.active.clear();
+	const auto previousBindings = std::exchange(bindings, {});
+	const auto previousLighting = lighting;
+	clouds.altitude = float2{};
 	if (!enabled)
 		return;
 	// Merge identical placements shared by scene endpoints. Their weights should
@@ -205,7 +251,7 @@ void VoxelCloudManager::Update(const SceneBlend& selection, const std::string& w
 		return;
 	if (!Noise())
 		return;
-	bindings[kAssetSlots * 2] = noiseVoxel.get();
+	bindings[kAssetSlots * 2] = noiseVoxel;
 	std::map<std::string, uint32_t> slots;
 	for (const auto& [_, entry] : placements) {
 		const auto& [placement, weight] = entry;
@@ -218,7 +264,7 @@ void VoxelCloudManager::Update(const SceneBlend& selection, const std::string& w
 			error = "At most 8 different voxel cloud assets can be visible across scene transition endpoints";
 			continue;
 		}
-		if (active.size() >= D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION / 32u) {
+		if (clouds.active.size() >= D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION / 32u) {
 			error = "Voxel cloud lighting supports at most 64 simultaneous placements";
 			break;
 		}
@@ -230,12 +276,12 @@ void VoxelCloudManager::Update(const SceneBlend& selection, const std::string& w
 		const float mipDistance = placement.noiseMipDistance > 0.f ? placement.noiseMipDistance : asset.noiseMipDistance;
 		const bool noiseMips = placement.noiseMipsEnabled >= 0 ? placement.noiseMipsEnabled != 0 : asset.noiseMipsEnabled;
 		auto& resource = LoadResource(placement.asset, asset);
-		if (!resource.views[0])
+		if (!resource.files[0])
 			continue;
 		const auto [slot, inserted] = slots.try_emplace(placement.asset, static_cast<uint32_t>(slots.size()));
 		if (inserted)
-			for (uint32_t channel = 0; channel < resource.views.size(); ++channel)
-				bindings[channel * kAssetSlots + slot->second] = resource.views[channel].get();
+			for (uint32_t channel = 0; channel < resource.files.size(); ++channel)
+				bindings[channel * kAssetSlots + slot->second] = resource.files[channel];
 		const auto angle = placement.rotation * (std::numbers::pi_v<float> / 180.f);
 		const auto rotation = DirectX::SimpleMath::Matrix::CreateRotationX(angle.x) *
 		                      DirectX::SimpleMath::Matrix::CreateRotationY(angle.y) * DirectX::SimpleMath::Matrix::CreateRotationZ(angle.z);
@@ -251,46 +297,19 @@ void VoxelCloudManager::Update(const SceneBlend& selection, const std::string& w
 			.noise = { frequency, noiseMips ? 1.f / mipDistance : 0.f, adjustmentDistance, 0.f }
 		};
 		const auto half = HalfBounds(cloud);
-		if (active.empty())
-			altitude = { placement.center.z - half.z, placement.center.z + half.z };
+		if (clouds.active.empty())
+			clouds.altitude = float2{ placement.center.z - half.z, placement.center.z + half.z };
 		else {
-			altitude.x = std::min(altitude.x, placement.center.z - half.z);
-			altitude.y = std::max(altitude.y, placement.center.z + half.z);
+			clouds.altitude.x = std::min(clouds.altitude.x, placement.center.z - half.z);
+			clouds.altitude.y = std::max(clouds.altitude.y, placement.center.z + half.z);
 		}
-		active.push_back(cloud);
+		clouds.active.push_back(cloud);
 	}
-	if (active.empty())
+	if (clouds.active.empty())
 		return;
-	if (capacity != Count()) {
-		capacity = Count();
-		data = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<VoxelCloudData>(capacity, true), capacity, "PhysicalSky::VoxelCloudPlacements");
-		data->CreateSRV();
-	}
-	data->Update(active.data(), active.size() * sizeof(VoxelCloudData));
-	bindings.back() = data->SRV();
-}
-
-void VoxelCloudManager::Bind() const
-{
-	globals::d3d::context->CSSetShaderResources(60, static_cast<UINT>(bindings.size()), bindings.data());
-}
-
-void VoxelCloudManager::UpdateLighting(ID3D11ComputeShader* shader, float3 direction)
-{
-	if (!shader || active.empty())
-		return;
-	auto geometry = active;
-	for (auto& cloud : geometry) {
-		// The cached integral is in local UVW under a directional light. Moving
-		// the placement cannot change it; density and fade are applied at lookup.
-		cloud.centerWeight = {};
-		cloud.parameters.y = 0.f;
-		cloud.noise = {};
-	}
-	const bool changed = geometry.size() != lightingGeometry.size() ||
-	                     std::memcmp(geometry.data(), lightingGeometry.data(), geometry.size() * sizeof(VoxelCloudData)) != 0;
-	const UINT slices = Count() * 32u;
-	if (!lighting || lighting->desc.ArraySize != slices) {
+	// Made before the first cloud pass, which reads it.
+	const UINT slices = clouds.Count() * 32u;
+	if (!lighting || lighting->Desc().ArraySize != slices) {
 		D3D11_TEXTURE2D_DESC desc{};
 		desc.Width = desc.Height = 256;
 		desc.ArraySize = slices;
@@ -298,61 +317,60 @@ void VoxelCloudManager::UpdateLighting(ID3D11ComputeShader* shader, float3 direc
 		desc.Format = DXGI_FORMAT_R16_FLOAT;
 		desc.Usage = D3D11_USAGE_DEFAULT;
 		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-		lighting = eastl::make_unique<Texture2D>(desc, "PhysicalSky::VoxelCloudLighting");
-		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-		srv.Format = desc.Format;
-		srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
-		srv.Texture2DArray.MipLevels = 1;
-		srv.Texture2DArray.ArraySize = slices;
-		lighting->CreateSRV(srv);
-		D3D11_UNORDERED_ACCESS_VIEW_DESC uav{};
-		uav.Format = desc.Format;
-		uav.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
-		uav.Texture2DArray.ArraySize = slices;
-		lighting->CreateUAV(uav);
+		lighting = CloudMaps::MakeTexture2D(desc, "PhysicalSky::VoxelCloudLighting", true);
 		lightingValid = false;
 	}
-	if (!lightingConstants)
-		lightingConstants = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<std::array<uint32_t, 4>>());
+	if (bindings != previousBindings || lighting != previousLighting)
+		++mapSet;
+}
+
+std::optional<std::array<uint32_t, 2>> VoxelCloudManager::PlanLighting(const VoxelCloudSet& drawn, float3 direction)
+{
+	if (drawn.active.empty())
+		return std::nullopt;
+	auto geometry = drawn.active;
+	for (auto& cloud : geometry) {
+		// The cached integral is in local UVW under a directional light. Moving
+		// the placement cannot change it; density and fade are applied at lookup.
+		cloud.centerWeight = float4{};
+		cloud.parameters.y = 0.f;
+		cloud.noise = float4{};
+	}
+	const bool changed = geometry.size() != lightingGeometry.size() ||
+	                     std::memcmp(geometry.data(), lightingGeometry.data(), geometry.size() * sizeof(VoxelCloudData)) != 0;
+	// A new array size means a new texture.
+	const uint32_t slices = drawn.Count() * 32u;
+	if (plannedSlices != slices) {
+		plannedSlices = slices;
+		lightingValid = false;
+	}
 	const bool rebuild = changed || !lightingValid;
 	if (rebuild || (lightingRemaining == 0 && (direction - lightingDirection).LengthSquared() > 1e-8f)) {
 		lightingGeometry = std::move(geometry);
 		lightingDirection = direction;
 		lightingNextSlice = 0;
 		lightingRemaining = slices;
+		// Until LightingBuilt, so a dropped run's rebuild is planned again whole.
+		if (rebuild)
+			lightingValid = false;
 	}
-	auto* context = globals::d3d::context;
-	if (lightingRemaining > 0) {
-		ID3D11ShaderResourceView* nullView = nullptr;
-		context->CSSetShaderResources(85, 1, &nullView);
-		const uint32_t count = rebuild ? lightingRemaining : std::min(lightingRemaining, 4u);
-		lightingConstants->Update(std::array<uint32_t, 4>{ lightingNextSlice, count, 0u, 0u });
-		auto* cb = lightingConstants->CB();
-		context->CSSetConstantBuffers(4, 1, &cb);
-		auto* output = lighting->uav.get();
-		context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
-		context->CSSetShader(shader, nullptr, 0);
-		globals::profiler->BeginPass("PhysicalSky::VoxelCloudLighting");
-		context->Dispatch(64, 64, (count + 3u) / 4u);
-		globals::profiler->EndPass();
-		output = nullptr;
-		context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
-		cb = nullptr;
-		context->CSSetConstantBuffers(4, 1, &cb);
-		lightingNextSlice += count;
-		lightingRemaining -= count;
-		lightingValid = true;
-	}
-	auto* view = lighting->srv.get();
-	context->CSSetShaderResources(85, 1, &view);
+	if (lightingRemaining == 0)
+		return std::nullopt;
+	const uint32_t count = rebuild ? lightingRemaining : std::min(lightingRemaining, 4u);
+	return std::array<uint32_t, 2>{ lightingNextSlice, count };
 }
 
-Util::ScreenRect VoxelCloudManager::ScreenRect(float bottomZ, uint32_t width, uint32_t height) const
+void VoxelCloudManager::LightingBuilt(uint32_t count)
+{
+	lightingNextSlice += count;
+	lightingRemaining -= count;
+	lightingValid = true;
+}
+
+Util::ScreenRect VoxelCloudSet::ScreenRect(float bottomZ, uint32_t width, uint32_t height) const
 {
 	if (active.empty())
 		return {};
-	if (REL::Module::IsVR())
-		return { 0, 0, width, height };
 	Util::ScreenRect rect;
 	for (const auto& cloud : active) {
 		// Match the longest local lighting probe, as for storm screen rectangles.

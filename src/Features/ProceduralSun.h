@@ -2,6 +2,7 @@
 
 #include "Buffer.h"
 #include "Feature.h"
+#include "Snapshot/FrameSnapshot.h"
 
 /** @brief Replaces the vanilla sun texture with an angular procedural disc. */
 struct ProceduralSun : Feature
@@ -81,4 +82,17 @@ struct ProceduralSun : Feature
 
 	/** @brief Returns the settings uploaded to the shared feature buffer. */
 	PerFrameData GetCommonBufferData() const;
+
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::ProceduralSun;
+
+		float sunModelRadius = 0.0f;  // the sun base's model bound radius, 0 without a sun
+		bool operator==(const Block&) const = default;
+	};
+
+	/** @brief Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
+
+	virtual void PostPostLoad() override;
 };

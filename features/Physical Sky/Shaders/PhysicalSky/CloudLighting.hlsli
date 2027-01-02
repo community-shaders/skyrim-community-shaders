@@ -245,13 +245,13 @@ CloudMsProfile PrepareCloudMsProfile(NDFInfo ndf, float densityScale)
 		return result;
 	const float coordinate = clamp((log2(referenceDepth) + 12.0) * 2.0, 0.0, 48.0);
 	const uint index = min((uint)coordinate, 47u);
-	float4 low = ndf.stormVolume ? CloudStorms[ndf.stormIndex].msCalibration[index] : CloudMsCalibration[index];
-	float4 high = ndf.stormVolume ? CloudStorms[ndf.stormIndex].msCalibration[index + 1u] : CloudMsCalibration[index + 1u];
+	float4 low = ndf.stormVolume ? CloudStormMsCalibration(ndf.stormIndex, index) : CloudMsCalibration[index];
+	float4 high = ndf.stormVolume ? CloudStormMsCalibration(ndf.stormIndex, index + 1u) : CloudMsCalibration[index + 1u];
 #if !defined(NO_CLOUD_STORMS) && !defined(VOLCANIC_STORMS_ONLY)
 	[branch] if (ndf.stormVolume && ndf.stormSecondaryBlend > 0.0)
 	{
-		low = lerp(low, CloudStorms[ndf.stormSecondaryIndex].msCalibration[index], ndf.stormSecondaryBlend);
-		high = lerp(high, CloudStorms[ndf.stormSecondaryIndex].msCalibration[index + 1u], ndf.stormSecondaryBlend);
+		low = lerp(low, CloudStormMsCalibration(ndf.stormSecondaryIndex, index), ndf.stormSecondaryBlend);
+		high = lerp(high, CloudStormMsCalibration(ndf.stormSecondaryIndex, index + 1u), ndf.stormSecondaryBlend);
 	}
 #endif
 	[branch] if (ndf.stormVolume && ndf.stormBlend < 1.0)

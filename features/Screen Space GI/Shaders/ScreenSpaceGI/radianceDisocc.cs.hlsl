@@ -1,27 +1,37 @@
+#define ORG_SHARED_CONSTANTS
+#include "Common/OrgResources.hlsli"
+
+#define RADIANCE_DISOCC_RESOURCES(X)                    \
+	X(SHARED, ConstantBuffer, Shared, 0)                \
+	X(EXTERN, SSGIConstants, SsgiConstants, 1)          \
+	X(EXTERN, SamplerState, samplerPointClamp, 0)       \
+	X(EXTERN, SamplerState, samplerLinearClamp, 1)      \
+	X(SRV, Texture2D<half4>, srcDiffuse, 0)             \
+	X(SRV, Texture2D<half>, srcCurrDepth, 1)            \
+	X(SRV, Texture2D<half4>, srcCurrNormal, 2)          \
+	X(SRV, Texture2D<half3>, srcPrevGeo, 3)             \
+	X(SRV, Texture2D<float4>, srcMotionVec, 4)          \
+	X(SRV, Texture2D<unorm float>, srcAccumFrames, 5)   \
+	X(SRV, Texture2D<half>, srcPrevAo, 6)               \
+	X(SRV, Texture2D<half4>, srcPrevIlY, 7)             \
+	X(SRV, Texture2D<half2>, srcPrevIlCoCg, 8)          \
+	X(SRV, Texture2D<half4>, srcPrevGISpecular, 9)      \
+	X(SRV, Texture2D<float>, srcNDCDepth, 10)           \
+	X(UAV, RWTexture2D<float3>, outRadianceDisocc, 0)   \
+	X(UAV, RWTexture2D<unorm float>, outAccumFrames, 1) \
+	X(UAV, RWTexture2D<float>, outRemappedAo, 2)        \
+	X(UAV, RWTexture2D<float4>, outRemappedIlY, 3)      \
+	X(UAV, RWTexture2D<float2>, outRemappedIlCoCg, 4)   \
+	X(UAV, RWTexture2D<float4>, outRemappedPrevGISpecular, 5)
+ORG_PUSH_BLOCK(RADIANCE_DISOCC_RESOURCES(ORG_HANDLE))
+
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
 #include "Common/Math.hlsli"
 #include "ScreenSpaceGI/common.hlsli"
 
-Texture2D<half4> srcDiffuse : register(t0);
-Texture2D<half> srcCurrDepth : register(t1);
-Texture2D<half4> srcCurrNormal : register(t2);
-Texture2D<half3> srcPrevGeo : register(t3);  // maybe half-res
-Texture2D<float4> srcMotionVec : register(t4);
-Texture2D<unorm float> srcAccumFrames : register(t5);  // maybe half-res
-Texture2D<half> srcPrevAo : register(t6);              // maybe half-res
-Texture2D<half4> srcPrevIlY : register(t7);            // maybe half-res
-Texture2D<half2> srcPrevIlCoCg : register(t8);         // maybe half-res
-Texture2D<half4> srcPrevGISpecular : register(t9);     // maybe half-res
-Texture2D<float> srcNDCDepth : register(t10);
-
-RWTexture2D<float3> outRadianceDisocc : register(u0);
-RWTexture2D<unorm float> outAccumFrames : register(u1);
-RWTexture2D<float> outRemappedAo : register(u2);
-RWTexture2D<float4> outRemappedIlY : register(u3);
-RWTexture2D<float2> outRemappedIlCoCg : register(u4);
-RWTexture2D<float4> outRemappedPrevGISpecular : register(u5);
+RADIANCE_DISOCC_RESOURCES(ORG_RESOURCE)
 
 #if defined(TEMPORAL_DENOISER) || defined(HALF_RATE)
 #	define REPROJECTION
@@ -33,7 +43,8 @@ void readHistory(
 {
 	const float2 uv = (pixCoord + .5) * RCP_OUT_FRAME_DIM;
 	const float2 screen_pos = uv;
-	if (any(screen_pos < 0) || any(screen_pos > 1))
+	// The texel past the last written one holds no history of this frame size (OutFrameLastTexel).
+	if (any(pixCoord < 0) || any(pixCoord > int2(OutFrameLastTexel())))
 		return;
 
 	const half3 prev_geo = srcPrevGeo[pixCoord];
@@ -44,16 +55,16 @@ void readHistory(
 	// expensive world-space reconstruction.  Use a wider threshold than the
 	// world-space check to avoid rejecting valid taps displaced by parallax
 	// (e.g. camera rotation).
-	if (abs(curr_depth - prev_depth) > curr_depth * DepthDisocclusion * 3)
+	if (abs(curr_depth - prev_depth) > curr_depth * SsgiFrame.DepthDisocclusion * 3)
 		return;
 
 	float3 prev_pos = ScreenToViewPosition(screen_pos, prev_depth);
-	prev_pos = ViewToWorldPosition(prev_pos, PrevInvViewMat) + FrameBuffer::CameraPreviousPosAdjust.xyz;
+	prev_pos = ViewToWorldPosition(prev_pos, SsgiPrevInvViewMat()) + FrameBuffer::CameraPreviousPosAdjust.xyz;
 
 	float3 delta_pos = curr_pos - prev_pos;
 	// float normal_prod = dot(curr_normal, prev_normal);
 
-	const float movement_thres = curr_depth * DepthDisocclusion;
+	const float movement_thres = curr_depth * SsgiFrame.DepthDisocclusion;
 
 	bool depth_pass = dot(delta_pos, delta_pos) < movement_thres * movement_thres;
 	// bool normal_pass = normal_prod * normal_prod > NormalDisocclusion;
@@ -98,7 +109,10 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 }
 
 [numthreads(8, 8, 1)] void main(const uint2 pixCoord : SV_DispatchThreadID) {
-	const float2 frameScale = FrameDim * RcpTexDim;
+	// Early exit if dispatch thread is outside frame bounds
+	if (any(pixCoord >= uint2(OUT_FRAME_DIM)))
+		return;
+	const float2 frameScale = SsgiFrame.FrameDim * SsgiFrame.RcpTexDim;
 
 	const float2 uv = (pixCoord + .5) * RCP_OUT_FRAME_DIM;
 	const float2 screen_pos = uv;
@@ -126,11 +140,19 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 		outAccumFrames[pixCoord] = 1.0 / 255.0;
 		outRemappedIlY[pixCoord] = half4(0, 0, 0, 0);
 		outRemappedIlCoCg[pixCoord] = half2(0, 0);
+#ifdef TEMPORAL_DENOISER
+		// GI's history clamp reads these as neighbours. On the graph path they can be aliased memory, so write them too.
+		outRemappedAo[pixCoord] = 0;
+#	ifdef GI_SPECULAR
+		outRemappedPrevGISpecular[pixCoord] = half4(0, 0, 0, 0);
+#	endif
+#endif
 		return;
 	}
 
 #ifdef REPROJECTION
-	if ((curr_depth <= DepthFadeRange.y) && !(any(prev_screen_pos < 0) || any(prev_screen_pos > 1))) {
+	// Without a valid history nothing accumulates, and GI takes this frame alone.
+	if (SsgiFrame.HistoryValid > 0 && (curr_depth <= SsgiFrame.DepthFadeRange.y) && !(any(prev_screen_pos < 0) || any(prev_screen_pos > 1))) {
 		// float3 curr_normal = GBuffer::DecodeNormal(srcCurrNormal[pixCoord]);
 		// curr_normal = ViewToWorldVector(curr_normal, FrameBuffer::CameraViewInverse);
 		float3 curr_pos = ScreenToViewPosition(screen_pos, curr_depth);
@@ -180,7 +202,7 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 	half3 radiance = 0;
 #ifdef GI
 	// Keep GI radiance and temporal history independent of scene pre-exposure.
-	radiance = ColorManagement::SceneToLinear(PreExposure::Decode(LoadSurfaceRadiance(pixCoord, uv * frameScale)) * GIStrength);
+	radiance = ColorManagement::SceneToLinear(PreExposure::Decode(LoadSurfaceRadiance(pixCoord, uv * frameScale)) * SsgiFrame.GIStrength);
 	radiance = filterNaN(radiance);
 	radiance = filterInf(radiance);
 	outRadianceDisocc[pixCoord] = radiance;
@@ -196,14 +218,16 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 
 	// Lag ~ speed x history: cap it at ~16 px of motion at 2160 lines. Only the motion the camera
 	// does not explain counts, so turning the camera keeps the history of stationary surfaces.
-	float2 motionVec = (prev_screen_pos - staticPrevScreenPos) * float2(FrameDim.x * RcpFrameDim.y, 1);
-	float motionMaxAccum = min(max((16.0 / 2160.0) / max(length(motionVec), 1e-6), 2.0), MaxAccumFrames);
+	float2 motionVec = (prev_screen_pos - staticPrevScreenPos) * float2(SsgiFrame.FrameDim.x * SsgiFrame.RcpFrameDim.y, 1);
+	float motionMaxAccum = min(max((16.0 / 2160.0) / max(length(motionVec), 1e-6), 2.0), SsgiFrame.MaxAccumFrames);
 
 	accum_frames = max(1, min(prevAccum + 1, motionMaxAccum));
 	outAccumFrames[pixCoord] = accum_frames / 255.0;
 	outRemappedAo[pixCoord] = prev_ao;
 	outRemappedIlY[pixCoord] = prev_y;
 	outRemappedIlCoCg[pixCoord] = prev_co_cg;
+#	ifdef GI_SPECULAR
 	outRemappedPrevGISpecular[pixCoord] = prev_gi_specular;
+#	endif
 #endif
 }

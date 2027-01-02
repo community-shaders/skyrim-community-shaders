@@ -49,7 +49,7 @@ through the translation system like every other control.
 ## Status header and altitude profile
 
 - The **Enable Volumetric Clouds** toggle sits at the top with a `Ready` / `Not Ready` badge while
-  the feature is on. The badge reflects the same `ShadersOK()` check the renderer uses.
+  the feature is on. The badge reflects the same `CloudInputsReady()` check the renderer uses.
 - The **altitude profile** is drawn with `ImDrawList` from the live settings: a filled band for the
   low deck, a line for cirrus, and a ground line. It is not an input; it is a readout that makes the
   altitude sliders and the cirrus height legible together.

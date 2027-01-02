@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Buffer.h"
+#include "Snapshot/FrameSnapshot.h"
+#include "Utils/Setting.h"
 
 /**
  * Handles menu open and close events.
@@ -33,25 +34,9 @@ public:
 struct DynamicCubemaps : Feature
 {
 public:
+	DynamicCubemaps();
+
 	const std::string defaultDynamicCubeMapSavePath = "Data\\textures\\DynamicCubemaps";
-
-	// Specular irradiance
-
-	ID3D11SamplerState* computeSampler = nullptr;
-
-	struct alignas(16) SpecularMapFilterSettingsCB
-	{
-		float roughness;
-		float pad[3];
-	};
-	STATIC_ASSERT_ALIGNAS_16(SpecularMapFilterSettingsCB);
-
-	ID3D11ComputeShader* specularIrradianceCS = nullptr;
-	ConstantBuffer* spmapCB = nullptr;
-	Texture2D* envTexture = nullptr;
-	Texture2D* envReflectionsTexture = nullptr;
-	Texture2D* envFilteredTexture = nullptr;
-	ID3D11UnorderedAccessView* uavArray[8];
 
 	// Reflection capture
 
@@ -74,91 +59,78 @@ public:
 	};
 	STATIC_ASSERT_ALIGNAS_16(CaptureLightingState);
 
-	std::unique_ptr<StructuredBuffer> captureLightingState;
-	ID3D11ComputeShader* detectCaptureLightingCS = nullptr;
 	float3 cameraPreviousPosAdjust[2] = {};
 	float previousCaptureTime[2] = {};
-
-	ID3D11ComputeShader* updateCubemapCS = nullptr;
-	ID3D11ComputeShader* updateCubemapReflectionsCS = nullptr;
-	ID3D11ComputeShader* updateCubemapFakeReflectionsCS = nullptr;
-
-	ConstantBuffer* updateCubemapCB = nullptr;
-
-	ID3D11ComputeShader* inferCubemapCS = nullptr;
-	ID3D11ComputeShader* inferCubemapReflectionsCS = nullptr;
-	ID3D11ComputeShader* inferCubemapFakeReflectionsCS = nullptr;
-
-	Texture2D* envCaptureTexture = nullptr;
-	Texture2D* envCaptureRawTexture = nullptr;
-	Texture2D* envCapturePositionTexture = nullptr;
-
-	Texture2D* envCaptureReflectionsTexture = nullptr;
-	Texture2D* envCaptureRawReflectionsTexture = nullptr;
-	Texture2D* envCapturePositionReflectionsTexture = nullptr;
-
-	Texture2D* envInferredTexture = nullptr;
-
-	ID3D11ShaderResourceView* defaultCubemap = nullptr;
 
 	bool activeReflections = false;
 	bool fakeReflections = false;
 
-	bool resetCapture[2] = { true, true };
+	// Set by the game thread's menu event (the end of a load) and by the render side, taken by the render side's next capture.
+	std::atomic<bool> resetCapture[2] = { true, true };
+	bool resetTaken[2] = {};  // render owner: a taken reset, until a capture with it is submitted
 	bool cubemapValid[2] = {};
-	bool recompileFlag = false;
 	float previousHoursPassed = 0.0f;
 
-	enum class NextTask
+	/** @brief Where the update pipeline is: a cubemap, and which of its three frames is due. */
+	struct UpdatePosition
 	{
-		kCaptureInferAndIrradianceA,
-		kIrradianceBA,
-		kIrradianceBBAndBC6H,
-		kCaptureInferAndIrradianceA2,
-		kIrradianceBA2,
-		kIrradianceBBAndBC6H2,
+		bool reflections = false;
+		uint32_t frame = 0;
 	};
 
-	NextTask nextTask = NextTask::kCaptureInferAndIrradianceA;
+	UpdatePosition nextUpdate;
 
-	// BC6H compression
-	struct alignas(16) BC6HEncodeCB
-	{
-		uint TextureSizeInBlocksX;
-		uint TextureSizeInBlocksY;
-		uint MipLevel;
-		uint pad;
-	};
-	STATIC_ASSERT_ALIGNAS_16(BC6HEncodeCB);
-
-	ID3D11ComputeShader* bc6hEncodeCS = nullptr;
-	ConstantBuffer* bc6hEncodeCB = nullptr;
-
-	ID3D11ShaderResourceView* envFilteredTextureArraySRV = nullptr;
-
-	Texture2D* envTextureBC6H = nullptr;
-	Texture2D* envReflectionsTextureBC6H = nullptr;
-	Texture2D* bc6hScratchTexture = nullptr;
-	Texture2D* bc6hTailScratchTexture = nullptr;
-
-	uint32_t bc6hMipLevels = 0;
-	uint32_t bc6hScratchMipLevels = 0;
-
-	ID3D11UnorderedAccessView* bc6hScratchUAVs[9] = {};
+	// The published id of the reflections cubemap the next frame's draws read, or empty for none.
+	std::string_view boundReflectionsId;
 
 	// Editor window
 
 	struct Settings
 	{
 		uint EnabledCreator = false;
+		// Chooses the SSR shader's permutation (ENABLESSR).
+		CS::Setting<std::uint32_t> EnabledSSR = 1;
+		float4 CubemapColor{ 1.0f, 1.0f, 1.0f, 0.0f };
+	};
+
+	/** @brief In the feature buffer. */
+	struct GpuSettings
+	{
+		uint EnabledCreator = false;
 		uint EnabledSSR = true;
 		uint pad0[2];
 		float4 CubemapColor{ 1.0f, 1.0f, 1.0f, 0.0f };
 	};
+	static_assert(sizeof(GpuSettings) == 32);
 
 	Settings settings;
-	Settings GetCommonBufferData() const;
-	void UpdateCubemap();
+	GpuSettings GetCommonBufferData() const;
+
+	/** @brief One frame's work of the update pipeline. */
+	struct UpdateStep
+	{
+		bool reflections = false;      // the reflections cubemap; else the environment one
+		bool capture = false;          // capture and infer, then copy mip 0 and build the mips for the irradiance
+		uint32_t irradianceStart = 0;  // the specular irradiance mips [irradianceStart, irradianceEnd)
+		uint32_t irradianceEnd = 0;
+		bool publish = false;  // encode BC6H and publish
+		UpdatePosition next;
+		// The capture's, which its cubemap's next capture blends from.
+		float captureTime = 0.0f;
+		float3 captureEye;
+	};
+
+	/** @brief Before a step: resets the capture after a game time jump. */
+	void BeginUpdate();
+
+	/** @brief The same one until StepDone. */
+	UpdateStep NextUpdateStep() const;
+
+	/** @brief Also sets a_step's captureTime and captureEye. */
+	UpdateCubemapCB CaptureConstants(UpdateStep& a_step);
+
+	/** @brief a_step's work is submitted: advances past it. */
+	void StepDone(const UpdateStep& a_step);
 
 	void PostDeferred();
 
@@ -176,8 +148,6 @@ public:
 				T("feature.dynamic_cubemaps.key_feature_4", "Optimized cubemap inference and irradiance calculation") } };
 	};
 
-	virtual std::vector<std::pair<std::string_view, std::string_view>> GetShaderDefineOptions() override;
-
 	/**
  * Indicates whether the feature applies shader defines to the given shader type.
  * @returns Always `true`.
@@ -185,7 +155,7 @@ public:
 	bool HasShaderDefine(RE::BSShader::Type) override { return true; };
 
 	/**
-	 * Initialize Direct3D resources required for dynamic cubemap generation.
+	 * Declares the graph passes that update the cubemaps, and makes their textures.
 	 */
 	virtual void SetupResources() override;
 	virtual void Reset() override;
@@ -195,29 +165,8 @@ public:
 	virtual void RestoreDefaultSettings() override;
 	virtual void DrawSettings() override;
 	virtual void DataLoaded() override;
-	virtual void PostPostLoad() override;
 
 	virtual void ClearShaderCache() override;
-	ID3D11ComputeShader* GetComputeShaderDetectLighting();
-	ID3D11ComputeShader* GetComputeShaderUpdate();
-	ID3D11ComputeShader* GetComputeShaderUpdateReflections();
-	ID3D11ComputeShader* GetComputeShaderUpdateFakeReflections();
-
-	ID3D11ComputeShader* GetComputeShaderInferrence();
-	ID3D11ComputeShader* GetComputeShaderInferrenceReflections();
-	ID3D11ComputeShader* GetComputeShaderInferrenceFakeReflections();
-
-	ID3D11ComputeShader* GetComputeShaderSpecularIrradiance();
-
-	void UpdateCubemapCapture(bool a_reflections);
-
-	void Inferrence(bool a_reflections);
-
-	void Irradiance(bool a_reflections, uint32_t a_startLevel, uint32_t a_endLevel, bool a_doSetup);
-
-	void CompressToBC6H(bool a_reflections);
-
-	ID3D11ComputeShader* GetComputeShaderBC6HEncode();
 
 	virtual bool IsCore() const override { return true; };
 };

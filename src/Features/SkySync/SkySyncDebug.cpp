@@ -1,6 +1,7 @@
 #include "Features/SkySync.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
+#include "Snapshot/Publication.h"
 #include "Utils/DebugSection.h"
 
 #define I18N_KEY_PREFIX "feature.sky_sync."
@@ -51,41 +52,33 @@ void SkySync::DrawDebugSection()
 		}
 	};
 
-	auto getPhase = [](const RE::Moon* moon) -> const char* {
-		if (!moon || !moon->moonMesh)
-			return T(TKEY("debug_unknown"), "Unknown");
-		if (const auto prop = skyrim_cast<RE::BSSkyShaderProperty*>(moon->moonMesh->GetGeometryRuntimeData().shaderProperty.get())) {
-			if (auto tex = prop->GetBaseTexture())
-				return PhaseName(Util::Moon::GetPhaseFromTexture(tex->name.c_str()));
-		}
-		return T(TKEY("debug_unknown"), "Unknown");
-	};
+	const auto* current = Snapshot::CurrentBlock<Block>();
+	const Block::Debug state = current ? current->debug : Block::Debug{};
 
-	auto drawMoonEntry = [&](const char* label, Caster caster, const char* phase) {
-		auto& color = colors[static_cast<int>(caster)];
+	auto drawMoonEntry = [](const char* label, const Block::Debug::MoonLight& moon) {
+		const auto& color = moon.color;
+		const char* phase = moon.phase ? PhaseName(*moon.phase) : T(TKEY("debug_unknown"), "Unknown");
 		ImVec4 swatch = { color.x, color.y, color.z, 1.0f };
 		ImGui::ColorButton(label, swatch, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker, { ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight() });
 		ImGui::SameLine();
 		ImGui::Text(T(TKEY("debug_moon_entry"), "%s  [%s]  color (%.3f, %.3f, %.3f, %.3f)"), label, phase, color.x, color.y, color.z, color.w);
 	};
 
-	const auto sky = globals::game::sky;
-	const char* unknown = T(TKEY("debug_unknown"), "Unknown");
-	drawMoonEntry("Masser", Caster::Masser, sky ? getPhase(sky->masser) : unknown);
-	drawMoonEntry("Secunda", Caster::Secunda, sky ? getPhase(sky->secunda) : unknown);
+	drawMoonEntry("Masser", state.masser);
+	drawMoonEntry("Secunda", state.secunda);
 
-	ImGui::Text(T(TKEY("debug_dim"), "Dim: %.3f"), currentDim);
+	ImGui::Text(T(TKEY("debug_dim"), "Dim: %.3f"), state.horizonDim);
 
 	ImGui::Spacing();
 	ImGui::Separator();
 	ImGui::Spacing();
 
-	ImGui::Text(T(TKEY("debug_shadow_target"), "Shadow target: %s"), casterName(shadowFader.target));
-	ImGui::Text(T(TKEY("debug_shadow_dir"), "Shadow dir: (%.2f, %.2f, %.2f)"), shadowFader.currentDir.x, shadowFader.currentDir.y, shadowFader.currentDir.z);
-	ImGui::Text(T(TKEY("debug_transition_intensity_factor"), "Transition intensity factor: %.3f"), shadowFader.intensityFactor);
-	ImGui::Text(T(TKEY("debug_caster_fade"), "Caster fade: %.3f"), shadowFader.casterFade);
-	if (shadowFader.transitioning) {
-		const float t = shadowFader.Progress(settings.ShadowTransitionDuration);
+	ImGui::Text(T(TKEY("debug_shadow_target"), "Shadow target: %s"), casterName(state.shadowTarget));
+	ImGui::Text(T(TKEY("debug_shadow_dir"), "Shadow dir: (%.2f, %.2f, %.2f)"), state.shadowDirection.x, state.shadowDirection.y, state.shadowDirection.z);
+	ImGui::Text(T(TKEY("debug_transition_intensity_factor"), "Transition intensity factor: %.3f"), state.transitionIntensity);
+	ImGui::Text(T(TKEY("debug_caster_fade"), "Caster fade: %.3f"), state.casterFade);
+	if (state.transition) {
+		const float t = *state.transition;
 		ImGui::ProgressBar(t, { -1.0f, 0.0f }, "");
 		ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
 		ImGui::Text(T(TKEY("debug_transitioning"), "Transitioning %.0f%%"), t * 100.0f);
