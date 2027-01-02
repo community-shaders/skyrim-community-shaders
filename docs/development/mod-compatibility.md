@@ -5,6 +5,8 @@ What other SKSE plugins can rely on when Community Shaders (CS) is installed, wh
 CS draws every frame itself, on Vulkan or D3D12, and usually on a thread of its own. The engine's D3D11 device, context and swap chain are only handles that CS
 answers. The engine's functions that draw the world are never entered.
 
+[Known mod issues](./known-mod-issues.md) lists particular mods: what goes wrong with each, and what it would have to change.
+
 ## Drawing with D3D11
 
 Menus made with ImGui, crosshairs and other overlays work unchanged. CS sends a plugin's D3D11 calls to a second D3D11 device on the same GPU, and lays
@@ -92,17 +94,6 @@ if (swf)
 - **Lights need no report** for radius, fade and diffuse colour. Move a light with `NiAVObject::Update`.
 - **Writes to actors' bones from the main thread can race the NPC work** that runs on after `Main::Update` returns, reported or not. CS makes that work
   wait for the plugins it knows (`src/Simulation/Lane/LaneWindows.cpp`).
-
-### Mods that need to report
-
-**Leash Framework.** Each frame, after the engine's update, it stores the world transforms of the rope's node and bones, clears the hidden bit with
-`SetAppCulled(false)`, and then calls only `UpdateWorldBound`. CS sees none of these, so the rope can stay hidden or be drawn at an old place. This is
-read from the mod's source. The mod needs to do this each frame, once its stores are done:
-
-```c
-swf->Write(SWF_WRITE_HIDDEN, root, 0);           /* in place of SetAppCulled(false) */
-swf->NotifyWritten(root, SWF_FIELD_TRANSFORM);   /* for a rope on an actor: the parent of the rope's first bone */
-```
 
 ## Running code once per simulation step
 
